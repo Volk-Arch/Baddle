@@ -485,3 +485,51 @@ def test_workspace_orthogonal_to_ltm_count(clean_graph):
     })
     assert len(workspace.list_pending()) == 1
     assert len(_graph["nodes"]) == 2
+
+
+# ── W14.9 lazy LTM recall queue ─────────────────────────────────────────
+
+
+def test_add_note_query_attaches_to_node(clean_graph):
+    idx = workspace.record_committed(
+        actor="baddle", action_kind="assist_reply", text="reply",
+    )
+    assert workspace.add_note_query(idx, "context about plan X",
+                                     source="execute_deep") is True
+    node = _graph["nodes"][idx]
+    queries = node["notes"]["queries"]
+    assert len(queries) == 1
+    assert queries[0]["text"] == "context about plan X"
+    assert queries[0]["source"] == "execute_deep"
+    assert queries[0]["answered"] is False
+    assert isinstance(queries[0]["created_at"], float)
+
+
+def test_add_note_query_invalid_node(clean_graph):
+    assert workspace.add_note_query(999, "irrelevant") is False
+
+
+def test_list_pending_queries_only_unanswered(clean_graph):
+    a = workspace.record_committed(actor="baddle", action_kind="x", text="a")
+    b = workspace.record_committed(actor="baddle", action_kind="x", text="b")
+    workspace.add_note_query(a, "q1")
+    workspace.add_note_query(a, "q2")
+    workspace.add_note_query(b, "q3")
+    pending = workspace.list_pending_queries()
+    assert {(n, qi, q["text"]) for n, qi, q in pending} == {
+        (a, 0, "q1"), (a, 1, "q2"), (b, 0, "q3"),
+    }
+    workspace.mark_query_answered(a, 1)
+    pending2 = workspace.list_pending_queries()
+    assert {(n, qi, q["text"]) for n, qi, q in pending2} == {
+        (a, 0, "q1"), (b, 0, "q3"),
+    }
+
+
+def test_mark_query_answered_invalid(clean_graph):
+    a = workspace.record_committed(actor="baddle", action_kind="x", text="a")
+    workspace.add_note_query(a, "q1")
+    assert workspace.mark_query_answered(a, 999) is False
+    assert workspace.mark_query_answered(999, 0) is False
+    # query untouched
+    assert workspace.list_pending_queries()[0][2]["answered"] is False

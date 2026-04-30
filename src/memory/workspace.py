@@ -204,6 +204,80 @@ def record_committed(actor: str, action_kind: str, text: str,
         return None
 
 
+# ── W14.9: Lazy LTM recall queue ────────────────────────────────────
+#
+# Дневной hot path не делает broad LTM recall на каждое user-message
+# (cheap workspace ops only). Вместо — opt-in: при commit committed-нода
+# может содержать `notes.queries: [...]` если LLM-response generation
+# определила что нужен deep context, но не получила (max_tokens cap или
+# low-confidence). Эти queries — input для ночного W14.8 processing.
+# Утром answers ждут в workspace (action_kind="ltm_recall_overnight").
+
+
+def add_note_query(node_id: int, query_text: str,
+                    source: str = "execute_deep") -> bool:
+    """Прикрепить LTM-query к ноде (W14.9 lazy recall pattern).
+
+    LLM сценарий: max_tokens cap'нул retrieval, или surprise indicator
+    показал low-confidence ответа. Вместо immediate RAG (дорого, hot
+    path) — note query, которую W14.8 ночью обработает.
+
+    Args:
+        node_id: idx ноды куда вешаем query (typically committed assist
+                  reply либо bookmark).
+        query_text: human-readable что нужно искать (≤300 chars).
+        source: trigger origin (execute_deep / assist_low_conf / explicit).
+
+    Returns: True если query добавлена, False если node не найдена.
+    """
+    with graph_lock:
+        nodes = _graph["nodes"]
+        if not (0 <= node_id < len(nodes)):
+            return False
+        node = nodes[node_id]
+        notes = node.setdefault("notes", {})
+        queries = notes.setdefault("queries", [])
+        queries.append({
+            "text": str(query_text)[:300],
+            "source": str(source),
+            "created_at": time.time(),
+            "answered": False,
+        })
+    return True
+
+
+def list_pending_queries() -> list[tuple[int, int, dict]]:
+    """Snapshot всех unanswered notes.queries по графу.
+
+    Используется ночным W14.8 для batch-processing. Возвращает
+    `(node_idx, query_idx, query_dict_copy)` — query_idx позволяет
+    `mark_query_answered` после повешения answer в workspace.
+    """
+    out: list[tuple[int, int, dict]] = []
+    with graph_lock:
+        for i, node in enumerate(_graph["nodes"]):
+            notes = node.get("notes")
+            if not notes:
+                continue
+            for qi, q in enumerate(notes.get("queries", []) or []):
+                if not q.get("answered"):
+                    out.append((i, qi, dict(q)))
+    return out
+
+
+def mark_query_answered(node_id: int, query_idx: int) -> bool:
+    """Mark query as answered после W14.8 повесил response в next-morning ws."""
+    with graph_lock:
+        nodes = _graph["nodes"]
+        if not (0 <= node_id < len(nodes)):
+            return False
+        queries = (nodes[node_id].get("notes") or {}).get("queries") or []
+        if 0 <= query_idx < len(queries):
+            queries[query_idx]["answered"] = True
+            return True
+    return False
+
+
 def synthesize_similar(node_idxs: list[int]) -> Optional[int]:
     """N pending workspace-нод → 1 синтезированный кандидат (W14.5).
 

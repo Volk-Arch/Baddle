@@ -149,7 +149,7 @@ Plus `src/io/state.py` (273 LOC) — state helpers (extracted из assistant.py 
 
 DMN/REM heavy work (`_run_*`) остаётся в core — complex state interaction. `pump.py` (mental operator) + `consolidation.py` (night housekeeping) остаются отдельно как и было.
 
-### W14.8 — Sequential integration (NREM + emergent REM в одном проходе, ~3-4ч) ⏳ pending
+### W14.8 — Sequential integration (NREM + emergent REM в одном проходе, ~3-4ч) ✅ done 2026-04-30
 
 **Ключевая переработка:** не два отдельных cycle'а (NREM consolidation + REM scout), а **один пошаговый pass** по workspace-нодам где insight'ы **emerge** из integration. Дешевле и точнее resonance с memory replay в hippocampus.
 
@@ -200,7 +200,7 @@ for node N in workspace_nodes_by_quality_desc():
 
 **Cap:** time budget на ночной pass (например max 5 мин). Если workspace переполнен — приоритет high-quality нод, остальные archive с меткой "недо-integrated".
 
-### W14.10 — Cross-batch REM scout (~2-3ч) ⏳ pending
+### W14.10 — Cross-batch REM scout (~2-3ч) ✅ done 2026-04-30
 
 После W14.8 phase 1 (integration), Phase 2: scout между сегодняшними promoted-нодами + random sample давнего LTM.
 
@@ -232,7 +232,7 @@ for new in today_batch:
 
 **Performance:** небольшой today_batch (типично 10-30 нод за день) × small old_sample → manageable. Heavy ops только на found bridges.
 
-### W14.11 — Synaptic homeostasis (~1-2ч) — **astrocyte-pattern** ⏳ pending
+### W14.11 — Synaptic homeostasis (~1-2ч) — **astrocyte-pattern** ✅ done 2026-04-30
 
 Параллель с biological astrocytes (queue.txt 2026-04-28): non-neuronal слой который делает housekeeping ночью (глимфатическая clean-up). У нас — **отдельный async loop** от main cognitive_loop, не блокирует neurons-слой. Investigate возможность разделить:
 - **Neurons слой** = main cognitive_loop tick + workspace integration
@@ -265,7 +265,7 @@ for node in graph.nodes:
 
 **Risk:** confidence потеряет ground truth если decay incorrectly tuned. Mitigation: сохранять `confidence_at_promote` отдельным полем, чтобы можно было восстановить если decay over-aggressive.
 
-### W14.9 — Lazy LTM recall queue (~1-2ч) ⏳ pending
+### W14.9 — Lazy LTM recall queue (~1-2ч) ✅ done 2026-04-30 (infra only — wiring `execute_deep` to add queries deferred)
 
 Дневной режим: workspace **не делает** broad recall на каждое user-message. Hot path остаётся cheap (in-memory operations only).
 

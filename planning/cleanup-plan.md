@@ -23,11 +23,10 @@ state-indicator detectors → split assistant.py
 
 ### Recommended next session actions
 
-- ✅ **W14.7 cognitive_loop split** (done 2026-04-30) — `process/bookkeeping.py` (674 LOC, BookkeepingMixin с 11 *check**) + `process/briefings.py` (242 LOC, 10 free functions + registry). cognitive_loop.py 2719 → 1894 LOC (−30%).
-- **W14.8-11 ночной cycle** (~6-9ч итого) — sequential integration NREM (8) + lazy queue (9) + cross-batch REM (10) + synaptic homeostasis (11). Точка приложения = `process/night_cycle.py` mixin.
 - **W12 part Б jsonl_store primitive** (~1-2ч) → `src/storage/jsonl_store.py`. Лечит дубликат API в goals_store/plans/recurring/activity_log.
-- **W16.2 Analogy injection** (~3-3.5ч) → `src/transfer/analogies.py`. теперь разблокирован после W14.6
-- **W15 Power formula** (~16-22ч) → `src/capacity/power.py`. Большая, не блокер.
+- **W16.2 Analogy injection** (~3-3.5ч) → `src/transfer/analogies.py`. Разблокирован после W14.6.
+- **W15 Power formula** (~16-22ч) → `src/capacity/power.py`. Большая, не блокер. Подключит W14.9 (`execute_deep` retrieval-gate → add_note_query) и закроет W13 #6 deferred (`daily_spent` через `Power.cogload`).
+- **W14 → memory/ migration (post-W14.8-11):** consolidation в `memory/`, граф helpers (graph_logic) — opportunistic. Plan: переоценить теперь когда W14.8-11 done (см. Open углы #1).
 - **W11 #5 chat package** (low) → подразумевается W14.6 закрыло путём split на io/routes/chat.py.
 
 **Не tech debt (decided 2026-04-29):**
@@ -218,21 +217,20 @@ class JsonlStore:
 Декомпозиция файлов:
 
 - ✅ **W14.6** assistant.py split → `src/io/routes/*.py` (done 2026-04-29: 2964 → 55 LOC bootstrap, 8 route модулей)
-- ⏳ **W14.7** cognitive_loop.py split → `bookkeeping.py` + briefings extract (`process/cognitive_loop.py` ещё ~2670 LOC)
+- ✅ **W14.7** cognitive_loop.py split → bookkeeping.py + briefings extract (done 2026-04-30)
 
 Ночь — 3-фазный sleep cycle:
 
-- ⏳ **W14.8** Phase 1 — Sequential integration NREM (workspace nodes → merge/promote/insight emergence)
-- ⏳ **W14.10** Phase 2 — Cross-batch REM scout (today_batch × random_old_LTM pump.scout)
-- ⏳ **W14.11** Phase 3 — Synaptic homeostasis (DECAY_FACTOR ночное на all LTM)
+- ✅ **W14.8** Phase 1 — Sequential integration NREM (workspace nodes → merge/promote/insight emergence) — done 2026-04-30
+- ✅ **W14.9** Lazy LTM recall queue infra (notes.queries field + add_note_query / list_pending_queries / mark_query_answered) — done 2026-04-30
+- ✅ **W14.10** Phase 2 — Cross-batch REM scout (today_batch × random_old_LTM pump.scout) — done 2026-04-30
+- ✅ **W14.11** Phase 3 — Synaptic homeostasis (DECAY_FACTOR × RESTORE_TOUCHED) — done 2026-04-30
 
-**Достигнуто 2026-04-29:** assistant.py 2964 → 55 (bootstrap shell), workspace primitive working end-to-end (detector → Signal → Dispatcher → workspace → committed graph → UI graph queries). _alerts_queue + _recent_bridges + ACCUMULATING_ALERT_KINDS const удалены. 535 passed pyflakes 0.
+**Достигнуто 2026-04-30:** assistant.py 2964 → 55 (bootstrap shell), cognitive_loop.py 2719 → 1258 LOC через 4 mixin'a (BookkeepingMixin / DMNRunnersMixin / NightCycleMixin + briefings extract). Ночной cycle: 9 phases (W14.8 integration → legacy scout/REM → W14.10 cross-batch → W14.11 homeostasis → consolidation/patterns/rotation). 556 passed, pyflakes 0.
 
-**Осталось:** W14.7 (~~2-3ч) + W14.8-11 ночной cycle (~~6-9ч). Это extensions над workspace primitive — не блокеры, но завершают полный design.
+**Risk (актуальный):** over-aggressive decay в W14.11 (DECAY_FACTOR=0.95/ночь = ≈half-life 14 дней — calibrate через 1-2 мес).
 
-**Risk (актуальный):** ночной cycle time budget per phase; over-aggressive decay в W14.11.
-
-**Закрывает / разблокирует:** Backlog #11 (STM/LTM) ✅ закрыт через scope mutation, Backlog #12 (pruning) ⏳ ждёт W14.11, W6 investigate-tier ✅ multiple routes теперь legitimate (committed action queries), W16.2 (analogy injection) разблокирован — chat unification done.
+**Закрывает / разблокирует:** Backlog #11 (STM/LTM) ✅ closed через scope mutation, Backlog #12 (pruning) ✅ closed через W14.11 archive, W6 investigate-tier ✅ multiple routes теперь legitimate (committed action queries), W16.2 (analogy injection) разблокирован — chat unification done. W14.9 wiring (`execute_deep` add_note_query trigger points) — deferred под W16/W15 territory когда retrieval / surprise gate'ы будут заточены под Power formula.
 
 ---
 

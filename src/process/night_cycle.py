@@ -21,25 +21,164 @@ REM (cross-batch random_old × today), synaptic homeostasis (decay all LTM).
 Этот mixin — точка приложения для тех расширений.
 """
 import logging
+import time
 from typing import Optional
 
-from ..graph_logic import _graph
+import numpy as np
+
+from ..graph_logic import _graph, graph_lock, _bump_evidence
+from ..main import cosine_similarity
+from ..memory import workspace
 from .signals import Signal
 
 log = logging.getLogger(__name__)
 
 
+# ── W14.8 sequential integration thresholds ─────────────────────────
+
+# Quality gate: workspace ноды с urgency ниже — archive (не интегрируем).
+WORKSPACE_QUALITY_THRESHOLD = 0.2
+
+# Cosine similarity thresholds для merge / related decisions.
+# MERGE: «уже знаем эту мысль» — link + evidence bump на existing.
+# RELATED (mid-distance): «semantically resonant но не связаны» — новый edge.
+# Ниже RELATED — ноды слишком далеки, не emit edge.
+MERGE_THRESHOLD = 0.92
+RELATED_THRESHOLD = 0.7
+
+# Если ≥ N mid-distance neighbors — very_resonant → emit overnight_insight.
+INSIGHT_RESONANCE_TH = 2
+
+# Cap на batch — не интегрируем больше 50 нод за ночь (time budget).
+MAX_INTEGRATION_BATCH = 50
+
+# Cap на noted queries за ночь (W14.9 lazy recall consumer).
+MAX_QUERIES_PROCESSED = 20
+
+# ── W14.10 cross-batch REM scout caps ───────────────────────────────
+
+INTERNAL_PAIRS_CAP = 3              # сколько pairs внутри today_batch проверить
+REMOTE_PAIRS_CAP = 3                # сколько old random LTM нод сэмплировать
+INTERNAL_QUALITY_TH = 0.5           # порог bridge.quality для cross_batch_insight
+REMOTE_QUALITY_TH = 0.6             # порог для remote_association
+
+# ── W14.11 synaptic homeostasis (Tononi & Cirelli 2014) ─────────────
+
+DECAY_FACTOR = 0.95                 # ночное ослабление confidence на all LTM
+RESTORE_TOUCHED = 1.0 / DECAY_FACTOR  # touched_today nodes — net stable
+ARCHIVE_THRESHOLD = 0.05            # confidence ниже → soft-archive
+
+# Considered "touched today" если last_accessed моложе TOUCH_RECENT_S.
+# 24ч = типичное окно дня. Используется для restore-decision в homeostasis.
+TOUCH_RECENT_S = 86400.0
+
+
+def _find_similar_ltm(target_emb, k: int = 20,
+                       exclude_idx: Optional[int] = None
+                       ) -> list[tuple[float, int]]:
+    """Top-k LTM-нод (scope='graph') по cosine similarity. desc по sim.
+
+    Returns: [(similarity, node_idx), ...]. Empty если target_emb пуст
+    или нет LTM нод с embedding'ами.
+    """
+    if not target_emb:
+        return []
+    try:
+        target = np.asarray(target_emb, dtype=np.float32)
+    except Exception:
+        return []
+    nodes = _graph.get("nodes") or []
+    out: list[tuple[float, int]] = []
+    for i, n in enumerate(nodes):
+        if i == exclude_idx:
+            continue
+        if n.get("scope") != "graph":
+            continue
+        emb = n.get("embedding")
+        if not emb:
+            continue
+        try:
+            sim = float(cosine_similarity(
+                target, np.asarray(emb, dtype=np.float32)))
+        except Exception:
+            continue
+        out.append((sim, i))
+    out.sort(key=lambda x: -x[0])
+    return out[:k]
+
+
+def _edge_exists(a: int, b: int) -> bool:
+    """Check manual_link edge между нодами (undirected)."""
+    edges = _graph.get("edges") or {}
+    pair = (min(a, b), max(a, b))
+    for ml in edges.get("manual_links", []) or []:
+        if isinstance(ml, (list, tuple)) and len(ml) == 2:
+            if (min(ml[0], ml[1]), max(ml[0], ml[1])) == pair:
+                return True
+    return False
+
+
+def _add_related_edge(a: int, b: int) -> bool:
+    """Add manual_link если ещё не существует. Returns True если добавлено."""
+    with graph_lock:
+        manual_links = _graph.setdefault("edges", {}).setdefault(
+            "manual_links", [])
+        pair = [min(a, b), max(a, b)]
+        if pair in manual_links:
+            return False
+        manual_links.append(pair)
+        return True
+
+
+def _record_overnight_insight(text: str, refs: list[int]) -> Optional[int]:
+    """Workspace кандидат для morning briefing — mid-distance discovery."""
+    return workspace.record_committed(
+        actor="baddle",
+        action_kind="overnight_insight",
+        text=(text or "")[:200],
+        urgency=0.6,
+        ttl_seconds=86400,        # 24h — морнинг briefing успевает
+        extras={"references": list(refs)},
+    )
+
+
+def _record_ltm_recall(query_text: str, answer_idxs: list[int],
+                        source_node_idx: int) -> Optional[int]:
+    """W14.9 query answer — workspace кандидат для next-morning."""
+    nodes = _graph.get("nodes") or []
+    answers = []
+    for i in answer_idxs[:3]:
+        if 0 <= i < len(nodes):
+            answers.append({
+                "idx": int(i),
+                "text": (nodes[i].get("text") or "")[:120],
+            })
+    text_summary = (
+        f"Recall «{(query_text or '')[:60]}»: " +
+        "; ".join(a["text"] for a in answers)
+    )[:280]
+    return workspace.record_committed(
+        actor="baddle",
+        action_kind="ltm_recall_overnight",
+        text=text_summary,
+        urgency=0.4,
+        ttl_seconds=43200,        # 12h
+        extras={
+            "query": (query_text or "")[:200],
+            "source_node": int(source_node_idx),
+            "answers": answers,
+        },
+    )
+
+
 class NightCycleMixin:
-    """Ночной 24ч cycle с 6 phases. См. module docstring."""
+    """Ночной 24ч cycle. См. module docstring."""
 
     def _run_night_cycle(self, ctx) -> Optional[Signal]:
-        """24ч ночной цикл — Scout + REM emotional + REM creative + Consolidation.
-
-        5 phases: scout pump+save, REM emotional pump, REM creative merge,
-        consolidation (decay/prune/archive), patterns detect, goals rotation.
+        """24ч ночной цикл: W14.8 sequential integration + legacy scout/REM
+        + W14.10/11 cross-batch + homeostasis + consolidation/patterns/rotation.
 
         Side effects: _last_night_summary, scout_bridge action в графе.
-        Phase B (2026-04-25): экстрагировано из _check_night_cycle.
         Returns: Signal с urgency=0.6 (fixed daily) или None.
         """
         if not self._throttled_idle("_last_night_cycle", self.NIGHT_CYCLE_INTERVAL):
@@ -49,7 +188,10 @@ class NightCycleMixin:
 
         summary: dict = {}
 
-        # Phase 1: Scout pump+save
+        # Phase 1: W14.8 Sequential integration (workspace → LTM, emergent insights)
+        summary["integration"] = self._integrate_workspace()
+
+        # Phase 2: Scout pump+save (legacy LTM-graph scout)
         if len(_graph.get("nodes", [])) >= 5:
             bridge = self._run_pump_bridge(max_iterations=2, save=True)
             summary["scout"] = {
@@ -66,13 +208,20 @@ class NightCycleMixin:
         else:
             summary["scout"] = {"skipped": "graph_too_small"}
 
-        # Phase 2: REM emotional
+        # Phase 3: REM emotional (legacy state_graph high-RPE pump)
         summary["rem_emotional"] = self._rem_emotional()
 
-        # Phase 3: REM creative
+        # Phase 4: REM creative (legacy embedding-close × path-far merge)
         summary["rem_creative"] = self._rem_creative()
 
-        # Phase 4: Consolidation (decay → prune → archive)
+        # Phase 5: W14.10 Cross-batch REM scout (today_batch × random old LTM)
+        promoted_idxs = (summary.get("integration") or {}).get("promoted_idxs") or []
+        summary["cross_batch"] = self._cross_batch_scout(promoted_idxs)
+
+        # Phase 6: W14.11 Synaptic homeostasis (global confidence decay/restore)
+        summary["homeostasis"] = self._synaptic_homeostasis()
+
+        # Phase 7: Consolidation (decay → prune → archive)
         try:
             from .consolidation import consolidate_all
             res = consolidate_all()
@@ -84,7 +233,7 @@ class NightCycleMixin:
         except Exception as e:
             summary["consolidation"] = {"error": str(e)}
 
-        # Phase 5: Patterns detector (weekday × activity → исход)
+        # Phase 8: Patterns detector (weekday × activity → исход)
         try:
             from ..patterns import detect_all
             detected = detect_all(days_back=21)
@@ -92,7 +241,7 @@ class NightCycleMixin:
         except Exception as e:
             summary["patterns"] = {"error": str(e)}
 
-        # Phase 6: Rotation goals.jsonl (gzip старых завершённых событий)
+        # Phase 9: Rotation goals.jsonl (gzip старых завершённых событий)
         try:
             from ..goals_store import rotate_if_needed
             rotated = rotate_if_needed()
@@ -102,11 +251,17 @@ class NightCycleMixin:
 
         s = summary
         cs = s.get("consolidation", {}) or {}
+        ig = s.get("integration", {}) or {}
+        cb = s.get("cross_batch", {}) or {}
+        ho = s.get("homeostasis", {}) or {}
         text = (
             f"Ночной цикл: "
+            f"Integ {ig.get('promoted', 0)}↑/{ig.get('merged', 0)}~/{ig.get('insights', 0)}💡 · "
             f"Scout {'+мост' if s['scout'].get('bridge_saved') else 'пропуск'} · "
             f"REM эмо pump {s['rem_emotional'].get('pumped', 0)} · "
             f"REM merge {s['rem_creative'].get('merged', 0)} · "
+            f"X-batch {cb.get('internal_bridges_found', 0)}+{cb.get('remote_bridges_found', 0)} · "
+            f"Homeo {ho.get('decayed', 0)}↓/{ho.get('restored', 0)}↑/{ho.get('archived', 0)}🗑 · "
             f"decay {cs.get('decayed', 0)} / "
             f"прунинг {cs.get('pruned', 0)} / "
             f"архив {cs.get('archived', 0)}"
@@ -136,6 +291,281 @@ class NightCycleMixin:
             dedup_key=f"night_cycle:{today_str}",
             source="detect_night_cycle",
         )
+
+    # ── W14.8 Sequential integration: workspace → LTM with emergent insights ──
+
+    def _integrate_workspace(self) -> dict:
+        """Pass over workspace nodes (NREM + emergent REM в одном проходе).
+
+        Per node N в порядке urgency desc (quality proxy):
+          - urgency < WORKSPACE_QUALITY_THRESHOLD → archive (skip integrate)
+          - top-similar ≥ MERGE_THRESHOLD → merge: link + evidence bump на existing
+          - else: mid-distance neighbors → manual_link edges (insight emergence);
+            если ≥ INSIGHT_RESONANCE_TH mid → emit overnight_insight кандидат;
+            promote N (scope: workspace → graph)
+
+        Process W14.9 noted queries on each node — повешена nodes_near answer
+        в next-morning workspace под `ltm_recall_overnight`.
+
+        Returns summary dict с promoted_idxs (input для W14.10 cross-batch).
+        """
+        summary = {
+            "scanned": 0,
+            "merged": 0,
+            "promoted": 0,
+            "related_edges": 0,
+            "insights": 0,
+            "archived_low_quality": 0,
+            "queries_processed": 0,
+            "promoted_idxs": [],
+        }
+
+        pending = workspace.list_pending()
+        if not pending:
+            return summary
+
+        pending.sort(key=lambda n: float(n.get("urgency") or 0.5), reverse=True)
+        summary["scanned"] = len(pending)
+
+        queries_processed = 0
+        for node in pending[:MAX_INTEGRATION_BATCH]:
+            try:
+                idx = int(node.get("id"))
+            except Exception:
+                continue
+            urgency = float(node.get("urgency") or 0.5)
+
+            if urgency < WORKSPACE_QUALITY_THRESHOLD:
+                summary["archived_low_quality"] += 1
+                continue
+
+            emb = node.get("embedding")
+            similar = _find_similar_ltm(emb, k=20, exclude_idx=idx) if emb else []
+
+            if similar and similar[0][0] >= MERGE_THRESHOLD:
+                # Merge: link + evidence bump на existing. Не promote N —
+                # она УСИЛИВАЕТ existing (workspace expire'нет естественно).
+                _, top_idx = similar[0]
+                try:
+                    _add_related_edge(idx, top_idx)
+                    with graph_lock:
+                        nodes = _graph.get("nodes") or []
+                        if 0 <= top_idx < len(nodes):
+                            _bump_evidence(nodes[top_idx],
+                                            supports=True, strength=1.0)
+                    summary["merged"] += 1
+                except Exception as e:
+                    log.debug(f"[w14.8] merge failed idx={idx}: {e}")
+            else:
+                # Promote path: mid-distance edges + insight emergence
+                mid = [(s, i) for s, i in similar
+                       if MERGE_THRESHOLD > s >= RELATED_THRESHOLD]
+                for sim, mi in mid:
+                    if not _edge_exists(idx, mi):
+                        if _add_related_edge(idx, mi):
+                            summary["related_edges"] += 1
+
+                if len(mid) >= INSIGHT_RESONANCE_TH:
+                    refs = [int(idx)] + [int(mi) for _, mi in mid[:3]]
+                    insight_text = (
+                        f"Mid-distance паттерн: "
+                        f"«{(node.get('text') or '')[:80]}» + "
+                        f"{len(mid)} resonant нод"
+                    )
+                    _record_overnight_insight(insight_text, refs)
+                    summary["insights"] += 1
+
+                # Promote (scope: workspace → graph, expires_at=None)
+                workspace.commit([idx])
+                summary["promoted"] += 1
+                summary["promoted_idxs"].append(idx)
+
+            # Process W14.9 noted queries
+            notes = node.get("notes") or {}
+            queries = notes.get("queries") or []
+            for qi, q in enumerate(queries):
+                if queries_processed >= MAX_QUERIES_PROCESSED:
+                    break
+                if q.get("answered"):
+                    continue
+                query_text = q.get("text") or ""
+                if not query_text:
+                    continue
+                # LTM search via embedding
+                q_emb = None
+                try:
+                    from ..api_backend import api_get_embedding
+                    q_emb = api_get_embedding(query_text)
+                except Exception as e:
+                    log.debug(f"[w14.8] query embedding failed: {e}")
+
+                answer_idxs: list[int] = []
+                if q_emb:
+                    sim = _find_similar_ltm(q_emb, k=3, exclude_idx=idx)
+                    answer_idxs = [i for _, i in sim]
+
+                if answer_idxs:
+                    _record_ltm_recall(query_text, answer_idxs,
+                                        source_node_idx=idx)
+                    workspace.mark_query_answered(idx, qi)
+                    queries_processed += 1
+                    summary["queries_processed"] += 1
+
+        return summary
+
+    # ── W14.10 Cross-batch REM scout (today_batch × today_batch + × old LTM) ──
+
+    def _cross_batch_scout(self, today_batch_idxs: list[int]) -> dict:
+        """REM-style remote associations над свежим батчем W14.8.
+
+        Phase 2a — pump.scout pairs внутри today_batch (сегодняшние promoted
+        нод между собой). Insight emerge из combinations не покрытых W14.8
+        sequential pass (он смотрит каждую ноду в LTM, но не между сегодняшними).
+
+        Phase 2b — pump.scout (today × random old LTM) для remote associations
+        (Walker, Stickgold REM): связи через большие embedding-distances могут
+        дать неочевидные мосты.
+
+        Heavy ops capped: max INTERNAL_PAIRS_CAP + REMOTE_PAIRS_CAP × today.
+        Bridges с quality > threshold → workspace кандидаты (TTL=24h).
+        """
+        summary = {
+            "internal_pairs_tried": 0,
+            "internal_bridges_found": 0,
+            "remote_pairs_tried": 0,
+            "remote_bridges_found": 0,
+        }
+        if not today_batch_idxs:
+            return summary
+
+        from itertools import combinations
+        import random as _r
+        from .pump import pump
+
+        # Phase 2a — internal pairs (≥ 2 today_batch nodes)
+        pairs = list(combinations(today_batch_idxs, 2))
+        _r.shuffle(pairs)
+        for i, j in pairs[:INTERNAL_PAIRS_CAP]:
+            try:
+                result = pump(int(i), int(j), max_iterations=1)
+                summary["internal_pairs_tried"] += 1
+                bridges = result.get("all_bridges") or []
+                if bridges and float(bridges[0].get("quality", 0)) >= INTERNAL_QUALITY_TH:
+                    best = bridges[0]
+                    workspace.record_committed(
+                        actor="baddle",
+                        action_kind="cross_batch_insight",
+                        text=f"Cross-batch: {(best.get('text') or '')[:120]}",
+                        urgency=0.6,
+                        ttl_seconds=86400,
+                        extras={
+                            "references": [int(i), int(j)],
+                            "quality": round(float(best.get("quality", 0)), 3),
+                        },
+                    )
+                    summary["internal_bridges_found"] += 1
+            except Exception as e:
+                log.debug(f"[w14.10] internal pump failed {i}-{j}: {e}")
+
+        # Phase 2b — remote associations (today × random old LTM)
+        nodes = _graph.get("nodes") or []
+        today_set = set(int(i) for i in today_batch_idxs)
+        old_candidates = [
+            i for i, n in enumerate(nodes)
+            if i not in today_set
+            and n.get("scope") == "graph"
+            and n.get("embedding")
+        ]
+        if old_candidates:
+            _r.shuffle(old_candidates)
+            old_sample = old_candidates[:REMOTE_PAIRS_CAP]
+            for new_idx in today_batch_idxs:
+                # Один old per new чтобы общая cap = today × 1
+                for old_idx in old_sample[:1]:
+                    try:
+                        result = pump(int(new_idx), int(old_idx),
+                                       max_iterations=1)
+                        summary["remote_pairs_tried"] += 1
+                        bridges = result.get("all_bridges") or []
+                        if bridges and float(bridges[0].get("quality", 0)) >= REMOTE_QUALITY_TH:
+                            best = bridges[0]
+                            workspace.record_committed(
+                                actor="baddle",
+                                action_kind="remote_association",
+                                text=f"Remote: {(best.get('text') or '')[:120]}",
+                                urgency=0.65,
+                                ttl_seconds=86400,
+                                extras={
+                                    "references": [int(new_idx), int(old_idx)],
+                                    "quality": round(float(best.get("quality", 0)), 3),
+                                },
+                            )
+                            summary["remote_bridges_found"] += 1
+                    except Exception as e:
+                        log.debug(f"[w14.10] remote pump failed: {e}")
+
+        return summary
+
+    # ── W14.11 Synaptic homeostasis (Tononi & Cirelli 2014 — global rebalance) ──
+
+    def _synaptic_homeostasis(self) -> dict:
+        """Global confidence rebalance: untouched ноды slowly decay, touched
+        восстанавливаются (net stable). При confidence < ARCHIVE_THRESHOLD —
+        soft-archive (`scope="archive"`) — нода не удаляется, но скрыта.
+
+        Эффект: bandwidth освобождается для нового, важное удерживается.
+        Дополняет per-node hebbian decay из consolidation.py — это batch
+        global, один pass за ночь.
+        """
+        summary = {
+            "scanned": 0,
+            "decayed": 0,
+            "restored": 0,
+            "archived": 0,
+        }
+        now = time.time()
+        with graph_lock:
+            nodes = _graph.get("nodes") or []
+            for n in nodes:
+                if n.get("scope") != "graph":
+                    continue
+                conf = n.get("confidence")
+                if not isinstance(conf, (int, float)):
+                    continue
+                summary["scanned"] += 1
+
+                # Touched today? Last access young enough.
+                last_acc = n.get("last_accessed") or n.get("created_at") or 0
+                try:
+                    if isinstance(last_acc, str):
+                        from datetime import datetime
+                        last_ts = datetime.fromisoformat(
+                            last_acc.replace("Z", "+00:00")
+                        ).timestamp()
+                    else:
+                        last_ts = float(last_acc)
+                except Exception:
+                    last_ts = 0.0
+                touched = (now - last_ts) < TOUCH_RECENT_S
+
+                # Save pre-decay для restoration if needed
+                if "confidence_at_promote" not in n:
+                    n["confidence_at_promote"] = float(conf)
+
+                new_conf = float(conf) * DECAY_FACTOR
+                if touched:
+                    new_conf *= RESTORE_TOUCHED  # net stable
+                    summary["restored"] += 1
+                else:
+                    summary["decayed"] += 1
+
+                if new_conf < ARCHIVE_THRESHOLD:
+                    n["scope"] = "archive"
+                    n["archived_at"] = now
+                    summary["archived"] += 1
+                else:
+                    n["confidence"] = round(new_conf, 4)
+        return summary
 
     # ── REM emotional: прогон эпизодов с высоким |rpe| через Pump ──
 
