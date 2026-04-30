@@ -1,0 +1,325 @@
+"""W12 part А — tasks layer tests."""
+import time
+from datetime import date
+
+import pytest
+
+from src import tasks
+from src.tasks import (
+    STATUS_BACKLOG, STATUS_SCHEDULED, STATUS_IN_PROGRESS,
+    STATUS_DONE, STATUS_DEFERRED, STATUS_ABANDONED,
+)
+
+
+# temp_data_dir fixture (conftest.py) — изолированный tmp_path/tasks.jsonl
+# на каждый тест. Применяем module-wide через usefixtures.
+pytestmark = pytest.mark.usefixtures("temp_data_dir")
+
+
+# ── add_task ──────────────────────────────────────────────────────────────
+
+
+def test_add_task_minimal_returns_id():
+    tid = tasks.add_task("buy bread")
+    assert isinstance(tid, str)
+    assert len(tid) == 12
+    t = tasks.get_task(tid)
+    assert t["text"] == "buy bread"
+    assert t["status"] == STATUS_BACKLOG
+    assert t["touched_today"] is False
+    assert t["category"] is None
+    assert t["estimated_complexity"] is None
+
+
+def test_add_task_full_fields():
+    deadline = time.time() + 3600
+    tid = tasks.add_task(
+        "write report",
+        category="work",
+        estimated_complexity=0.7,
+        estimated_duration_min=45,
+        deadline=deadline,
+        parent_goal_id="goal-abc",
+    )
+    t = tasks.get_task(tid)
+    assert t["text"] == "write report"
+    assert t["category"] == "work"
+    assert t["estimated_complexity"] == 0.7
+    assert t["estimated_duration_min"] == 45
+    assert t["deadline"] == deadline
+    assert t["parent_goal_id"] == "goal-abc"
+
+
+def test_add_task_complexity_clamped_to_unit_range():
+    t1 = tasks.get_task(tasks.add_task("a", estimated_complexity=2.0))
+    t2 = tasks.get_task(tasks.add_task("b", estimated_complexity=-0.5))
+    assert t1["estimated_complexity"] == 1.0
+    assert t2["estimated_complexity"] == 0.0
+
+
+def test_add_task_strips_whitespace():
+    tid = tasks.add_task("   spaced text   ")
+    assert tasks.get_task(tid)["text"] == "spaced text"
+
+
+def test_add_task_empty_text_raises():
+    with pytest.raises(ValueError):
+        tasks.add_task("")
+    with pytest.raises(ValueError):
+        tasks.add_task("   ")
+
+
+# ── schedule / defer / abandon / complete ─────────────────────────────────
+
+
+def test_schedule_task_default_today():
+    tid = tasks.add_task("a")
+    tasks.schedule_task(tid)
+    t = tasks.get_task(tid)
+    assert t["status"] == STATUS_SCHEDULED
+    assert t["scheduled_for"] == date.today().isoformat()
+
+
+def test_schedule_task_explicit_date():
+    tid = tasks.add_task("a")
+    tasks.schedule_task(tid, "2030-01-15")
+    assert tasks.get_task(tid)["scheduled_for"] == "2030-01-15"
+
+
+def test_complete_task():
+    tid = tasks.add_task("a")
+    tasks.complete_task(tid)
+    t = tasks.get_task(tid)
+    assert t["status"] == STATUS_DONE
+    assert t["completed_at"] is not None
+
+
+def test_defer_task_with_new_deadline():
+    tid = tasks.add_task("a", deadline=1000.0)
+    tasks.defer_task(tid, new_deadline=5000.0)
+    t = tasks.get_task(tid)
+    assert t["status"] == STATUS_DEFERRED
+    assert t["deadline"] == 5000.0
+    assert t["deferred_at"] is not None
+
+
+def test_abandon_task_with_reason():
+    tid = tasks.add_task("a")
+    tasks.abandon_task(tid, reason="changed priorities")
+    t = tasks.get_task(tid)
+    assert t["status"] == STATUS_ABANDONED
+    assert t["abandon_reason"] == "changed priorities"
+
+
+def test_touch_task_returns_to_backlog_with_flag():
+    tid = tasks.add_task("a")
+    # Симулируем что task был in_progress
+    tasks._append({"action": "start", "id": tid, "activity_id": "fake-aid"})
+    assert tasks.get_task(tid)["status"] == STATUS_IN_PROGRESS
+    tasks.touch_task(tid)
+    t = tasks.get_task(tid)
+    assert t["status"] == STATUS_BACKLOG
+    assert t["touched_today"] is True
+
+
+def test_reset_touched_flags_clears_all():
+    tid_a = tasks.add_task("a")
+    tid_b = tasks.add_task("b")
+    tasks.touch_task(tid_a)
+    tasks.touch_task(tid_b)
+    assert tasks.get_task(tid_a)["touched_today"] is True
+    tasks.reset_touched_flags()
+    assert tasks.get_task(tid_a)["touched_today"] is False
+    assert tasks.get_task(tid_b)["touched_today"] is False
+
+
+# ── start_task / activity_log integration ────────────────────────────────
+
+
+def test_start_task_creates_activity_link():
+    from src import activity_log
+    tid = tasks.add_task("write code", category="work")
+    aid = tasks.start_task(tid)
+    assert aid is not None
+    t = tasks.get_task(tid)
+    assert t["status"] == STATUS_IN_PROGRESS
+    assert t["activity_id"] == aid
+    # Activity записан с task_id
+    act = activity_log.get_active()
+    assert act["id"] == aid
+    assert act["task_id"] == tid
+
+
+def test_start_task_returns_none_for_done_or_abandoned():
+    tid = tasks.add_task("a")
+    tasks.complete_task(tid)
+    assert tasks.start_task(tid) is None
+    tid2 = tasks.add_task("b")
+    tasks.abandon_task(tid2)
+    assert tasks.start_task(tid2) is None
+
+
+def test_start_task_returns_none_for_unknown_id():
+    assert tasks.start_task("nonexistent-id") is None
+
+
+def test_activity_log_switch_touches_linked_task():
+    """Auto-stop предыдущей activity при start новой → touch_task для linked."""
+    from src import activity_log
+    tid_a = tasks.add_task("first task", category="work")
+    tasks.start_task(tid_a)
+    assert tasks.get_task(tid_a)["status"] == STATUS_IN_PROGRESS
+
+    tid_b = tasks.add_task("second task", category="work")
+    tasks.start_task(tid_b)
+    # Switch: первый task получил touch (через activity_log auto-switch)
+    a = tasks.get_task(tid_a)
+    assert a["status"] == STATUS_BACKLOG
+    assert a["touched_today"] is True
+
+
+def test_activity_log_stop_with_day_end_touches_task():
+    from src import activity_log
+    tid = tasks.add_task("evening unfinished")
+    tasks.start_task(tid)
+    activity_log.stop_activity(reason="day_end")
+    t = tasks.get_task(tid)
+    # status переход in_progress → backlog с touched_today
+    assert t["status"] == STATUS_BACKLOG
+    assert t["touched_today"] is True
+
+
+def test_activity_log_manual_stop_no_touch():
+    """Manual stop НЕ должен touch'ать task — это explicit user action,
+    скорее всего готовится done через UI confirmation."""
+    from src import activity_log
+    tid = tasks.add_task("done by user")
+    tasks.start_task(tid)
+    activity_log.stop_activity(reason="manual")
+    t = tasks.get_task(tid)
+    # task остаётся в in_progress (status не менялся, manual stop —
+    # explicit action, UI должен спросить done?)
+    assert t["status"] == STATUS_IN_PROGRESS
+    assert t["touched_today"] is False
+
+
+# ── list_tasks / list_backlog_for_day / get_touched_today ────────────────
+
+
+def test_list_tasks_filters_by_status():
+    tasks.add_task("a")
+    tid_b = tasks.add_task("b")
+    tasks.complete_task(tid_b)
+    backlog = tasks.list_tasks(status=STATUS_BACKLOG)
+    done = tasks.list_tasks(status=STATUS_DONE)
+    assert len(backlog) == 1
+    assert backlog[0]["text"] == "a"
+    assert len(done) == 1
+    assert done[0]["text"] == "b"
+
+
+def test_list_tasks_filters_by_category():
+    tasks.add_task("work-a", category="work")
+    tasks.add_task("food-a", category="food")
+    work = tasks.list_tasks(category="work")
+    assert len(work) == 1
+    assert work[0]["text"] == "work-a"
+
+
+def test_list_backlog_for_day_excludes_done_and_abandoned():
+    tasks.add_task("alive-a")
+    tid_b = tasks.add_task("done-b")
+    tasks.complete_task(tid_b)
+    tid_c = tasks.add_task("abandoned-c")
+    tasks.abandon_task(tid_c)
+    backlog = tasks.list_backlog_for_day()
+    texts = {t["text"] for t in backlog}
+    assert texts == {"alive-a"}
+
+
+def test_list_backlog_for_day_priority_deadline_urgent_first():
+    """Tasks с deadline <48h приоритетнее обычных backlog."""
+    tasks.add_task("plain-old")
+    urgent = tasks.add_task("urgent-deadline", deadline=time.time() + 3600)
+    backlog = tasks.list_backlog_for_day()
+    assert backlog[0]["id"] == urgent
+
+
+def test_list_backlog_for_day_touched_priority():
+    """Touched_today priority выше plain backlog."""
+    tasks.add_task("plain-old")
+    tid_t = tasks.add_task("was-touched")
+    tasks.touch_task(tid_t)
+    backlog = tasks.list_backlog_for_day()
+    assert backlog[0]["id"] == tid_t
+
+
+def test_list_backlog_excludes_other_day_scheduled():
+    tasks.add_task("today-task")
+    tid_other = tasks.add_task("other-day")
+    tasks.schedule_task(tid_other, "2030-01-01")
+    backlog = tasks.list_backlog_for_day(date.today().isoformat())
+    texts = {t["text"] for t in backlog}
+    assert "other-day" not in texts
+
+
+def test_get_touched_today_returns_only_flagged():
+    tid_a = tasks.add_task("a")
+    tasks.add_task("b")
+    tasks.touch_task(tid_a)
+    touched = tasks.get_touched_today()
+    assert len(touched) == 1
+    assert touched[0]["id"] == tid_a
+
+
+# ── select_tasks_for_briefing — capacity-aware matching ──────────────────
+
+
+def test_select_for_briefing_red_zone_empty():
+    tasks.add_task("a")
+    tasks.add_task("b")
+    selected = tasks.select_tasks_for_briefing("red")
+    assert selected == []
+
+
+def test_select_for_briefing_yellow_caps_at_2_and_complexity_05():
+    # 5 задач: 3 light (≤0.5), 2 heavy (>0.5)
+    for i in range(3):
+        tasks.add_task(f"light-{i}", category=f"c{i}",
+                        estimated_complexity=0.3)
+    for i in range(2):
+        tasks.add_task(f"heavy-{i}", category=f"h{i}",
+                        estimated_complexity=0.8)
+    selected = tasks.select_tasks_for_briefing("yellow")
+    assert len(selected) == 2
+    for t in selected:
+        assert (t["estimated_complexity"] or 0.5) <= 0.5
+
+
+def test_select_for_briefing_green_caps_at_4_any_complexity():
+    for i in range(6):
+        tasks.add_task(f"task-{i}", category=f"c{i}",
+                        estimated_complexity=0.9)
+    selected = tasks.select_tasks_for_briefing("green")
+    assert len(selected) == 4
+
+
+def test_select_for_briefing_diversifies_by_category():
+    # 3 work задачи + 1 food
+    for i in range(3):
+        tasks.add_task(f"work-{i}", category="work", estimated_complexity=0.3)
+    food_id = tasks.add_task("food-a", category="food",
+                              estimated_complexity=0.3)
+    selected = tasks.select_tasks_for_briefing("yellow", max_count=2)
+    cats = [t["category"] for t in selected]
+    # Должна быть и food, и work — diversification
+    assert "food" in cats
+    assert "work" in cats
+
+
+def test_select_for_briefing_none_complexity_treated_as_05():
+    """Tasks без complexity (None) считаются обычными (0.5) — yellow zone OK."""
+    tasks.add_task("a", category="work")  # complexity=None
+    tasks.add_task("b", category="food")  # complexity=None
+    selected = tasks.select_tasks_for_briefing("yellow")
+    assert len(selected) == 2

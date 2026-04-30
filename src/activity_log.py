@@ -95,6 +95,7 @@ def _fold_activity_event(state: dict, e: dict) -> None:
             "name": e.get("name", ""),
             "category": e.get("category"),
             "node_index": e.get("node_index"),
+            "task_id": e.get("task_id"),  # W12 part А: link к tasks.py
             "started_at": e.get("ts"),
             "stopped_at": None,
             "duration_s": None,
@@ -158,7 +159,8 @@ def get_active() -> Optional[dict]:
 def start_activity(name: str,
                    category: Optional[str] = None,
                    node_index: Optional[int] = None,
-                   _reason: str = "manual") -> str:
+                   _reason: str = "manual",
+                   _task_id: Optional[str] = None) -> str:
     """Начать новую задачу. Если уже есть активная — автоматически стопает её
     со `stop_reason='switch'` (поведение кнопки «Следующая»).
 
@@ -168,7 +170,12 @@ def start_activity(name: str,
 
     Stop'ает auto-switch предыдущей задачи также с `surprise_at_stop` —
     чтобы посчитать `surprise_delta` (как изменилась модель за время
-    задачи).
+    задачи). Auto-switch вызывает `tasks.touch_task` для linked task если
+    она ещё не done — флаг touched_today выставляется (см. W12 part А).
+
+    Args:
+        _task_id: optional link на task из tasks.py — записывается на
+                  activity event и используется при stop для touch hook.
 
     Возвращает id новой активной задачи.
     """
@@ -184,23 +191,36 @@ def start_activity(name: str,
     except Exception:
         pass
 
-    # Автостоп текущей со snapshot surprise_delta
+    # Автостоп текущей со snapshot surprise_delta + task touch hook
     cur = get_active()
     if cur:
         stop_event = {"action": "stop", "id": cur["id"], "reason": "switch",
                        "surprise_at_stop": surprise_at_start}
         _append(stop_event)
+        # W12 part А: switch предыдущей task (если linked) → touched_today flag
+        prev_task_id = cur.get("task_id")
+        if prev_task_id:
+            try:
+                from .tasks import touch_task, get_task, STATUS_DONE, STATUS_ABANDONED
+                task = get_task(prev_task_id)
+                if task and task.get("status") not in (STATUS_DONE, STATUS_ABANDONED):
+                    touch_task(prev_task_id)
+            except Exception as e:
+                log.debug(f"[activity_log] touch_task on switch failed: {e}")
 
     cat = category or detect_category(name)
     aid = uuid.uuid4().hex[:12]
-    _append({
+    entry = {
         "action": "start",
         "id": aid,
         "name": name,
         "category": cat,
         "node_index": node_index,
         "surprise_at_start": round(surprise_at_start, 4),
-    })
+    }
+    if _task_id:
+        entry["task_id"] = _task_id
+    _append(entry)
     return aid
 
 
@@ -289,6 +309,10 @@ def stop_activity(reason: str = "manual") -> Optional[dict]:
     `surprise_delta = stop - start` в `_replay()`. Sign:
         delta > 0 — surprise вырос за время задачи (перемоделирование)
         delta < 0 — surprise упал (модель стабилизировалась)
+
+    W12 part А: если activity linked к task через `task_id`, и reason
+    в {switch, day_end} → `tasks.touch_task` для флага touched_today
+    (если task ещё не done).
     """
     cur = get_active()
     if not cur:
@@ -299,11 +323,24 @@ def stop_activity(reason: str = "manual") -> Optional[dict]:
         surprise_at_stop = float(get_global_rgk().project("user_state")["imbalance"])
     except Exception:
         pass
+    reason = reason or "manual"
     _append({
         "action": "stop", "id": cur["id"],
-        "reason": reason or "manual",
+        "reason": reason,
         "surprise_at_stop": round(surprise_at_stop, 4),
     })
+
+    # W12 part А — touch task if linked + reason indicates non-completion
+    task_id = cur.get("task_id")
+    if task_id and reason in ("switch", "day_end"):
+        try:
+            from .tasks import touch_task, get_task, STATUS_DONE, STATUS_ABANDONED
+            task = get_task(task_id)
+            if task and task.get("status") not in (STATUS_DONE, STATUS_ABANDONED):
+                touch_task(task_id)
+        except Exception as e:
+            log.debug(f"[activity_log] touch_task on stop failed: {e}")
+
     # Перечитаем — получим вычисленный duration_s + surprise_delta
     return _replay().get(cur["id"])
 

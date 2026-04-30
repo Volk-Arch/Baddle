@@ -29,6 +29,7 @@ def temp_data_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "CHECKINS_FILE",       tmp_data / "checkins.jsonl")
     monkeypatch.setattr(paths, "PATTERNS_FILE",       tmp_data / "patterns.jsonl")
     monkeypatch.setattr(paths, "PLANS_FILE",          tmp_data / "plans.jsonl")
+    monkeypatch.setattr(paths, "TASKS_FILE",          tmp_data / "tasks.jsonl")
     monkeypatch.setattr(paths, "STATE_GRAPH_FILE",    tmp_data / "state_graph.jsonl")
 
     # goals_store уже импортирован и держит ссылку на _GOALS_FILE — патчим его
@@ -45,6 +46,10 @@ def temp_data_dir(monkeypatch, tmp_path):
     from src import plans
     monkeypatch.setattr(plans, "_PLANS_FILE", tmp_data / "plans.jsonl")
     monkeypatch.setattr(plans._store, "path", tmp_data / "plans.jsonl")
+
+    from src import tasks
+    monkeypatch.setattr(tasks, "_TASKS_FILE", tmp_data / "tasks.jsonl")
+    monkeypatch.setattr(tasks._store, "path", tmp_data / "tasks.jsonl")
 
     # checkins/patterns/user_profile тоже делают `from .paths import X as Y`
     # — monkey-patch на paths.Y не меняет module.Y. Патчим явно.

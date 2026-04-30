@@ -129,26 +129,6 @@ W18 Фаза 3 (storage/) — теперь ✅. Расширения когда 
 
 ---
 
-### W13 — Audit (после всех волн)
-
-**Что искать:**
-
-1. **Magic numbers** — hardcoded значения которые должны быть РГК const'ами или EMA decay'ями.
-2. **Inline формулы** — расчёты которые дублируют `_rgk.X` методы.
-3. **Прямые state mutations** — `_rgk.user.gain.value = X` вместо `_rgk.u_X(...)`.
-4. **Bespoke flows которые могут быть Signal-producers** — Правило 1.
-5. **Routes vs Signal/Dispatcher несоответствие** — архитектурное напряжение.
-6. **Переплетение IO с business** — `_load_state` → mutate → `_save_state`.
-7. **Legacy code paths** — комментарии «Phase A», «before W3», «pre-Signal».
-
-**Подход:**
-
-1. Прогон Explore-агента на файл с конкретными вопросами выше
-2. По находкам — оценка: trivial fix / wave / architectural redesign
-3. Тривиальные → один commit. Wave-tier → отдельные подпункты.
-
----
-
 ### W14 — Workspace primitive + sleep cycle — ✅ closed 2026-04-30
 
 **Verify cleanup landed:** `git log --grep="W14"` → 11 sub-waves; `src/memory/workspace.py`
@@ -372,5 +352,25 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 | `chat_history.py` trim        | **Не trim** — UI persistence layer complementary с workspace. См. module docstring + [chat-history-trim-plan.md](chat-history-trim-plan.md) если позже решим. | —                                                                                                   |
 | `synthesize_similar` strategy | **Generic text-concat MVP** (W14.5). Per-kind dispatch (`pump.scout` / `consolidation._collapse_cluster_to_node` / `SmartDC`) деферится — `_collapse_cluster_to_node` не реализован, SmartDC не callable primitive. ~3-5ч если делать. | Use observations покажут что concat-synthesis insufficient (low-quality summarized cards в feed)    |
 | Scout/bridges commit path     | **Immediate `record_committed`** для scout / dmn_bridge / dmn_deep. Accumulate=True path (cross-processing над bridges) — speculative. | Bridges станут потоком (background scout каждые 5 мин с регулярными hits) → переключить на accumulating |
+
+### W19 — Audit (после всех волн)
+
+**Что искать:**
+
+1. **Magic numbers** — hardcoded значения которые должны быть РГК const'ами или EMA decay'ями.
+2. **Inline формулы** — расчёты которые дублируют `_rgk.X` методы.
+3. **Прямые state mutations** — `_rgk.user.gain.value = X` вместо `_rgk.u_X(...)`.
+4. **Bespoke flows которые могут быть Signal-producers** — Правило 1.
+5. **Routes vs Signal/Dispatcher несоответствие** — архитектурное напряжение.
+6. **Переплетение IO с business** — `_load_state` → mutate → `_save_state`.
+7. **Legacy code paths** — комментарии «Phase A», «before W3», «pre-Signal».
+
+**Подход:**
+
+1. Прогон Explore-агента на файл с конкретными вопросами выше
+2. По находкам — оценка: trivial fix / wave / architectural redesign
+3. Тривиальные → один commit. Wave-tier → отдельные подпункты.
+
+---
 
 
