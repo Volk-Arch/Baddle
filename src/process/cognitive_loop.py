@@ -36,6 +36,27 @@ from .signals import Signal, Dispatcher
 log = logging.getLogger(__name__)
 
 
+# ── Module-level constants (W13 audit cleanup) ──────────────────────────
+
+# DMN sampling temperature: T_baseline − dopamine, clamped at T_min.
+# DA=0 → T=baseline (flat softmax, broader exploration);
+# DA=1 → T=min (sharp softmax, top-pair concentration).
+DMN_TEMP_MIN = 0.1
+DMN_TEMP_BASELINE = 1.1
+
+# Silence severity thresholds для briefing/sync_seeking severity hint.
+SILENCE_LIGHT_THRESHOLD = 0.4
+SILENCE_MEDIUM_THRESHOLD = 0.7
+
+
+def _uncertainty_from_confidence(conf: float) -> float:
+    """Peak-at-0.5 uncertainty curve: confidence=0 или 1 → 0; confidence=0.5 → 1.
+
+    Используется для curiosity ranking (untouched + uncertain → высший relevance).
+    """
+    return 1.0 - abs(conf - 0.5) * 2.0
+
+
 def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
     """Intrinsic pull — dopamine-modulated curiosity вместо случайного pivot.
 
@@ -83,8 +104,7 @@ def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
     def _relevance(node) -> float:
         # Недавно тронутая нода + неочевидная (confidence около 0.5 = макс любопытство)
         r = _recency(node.get("last_accessed") or node.get("created_at"))
-        conf = node.get("confidence", 0.5)
-        uncertainty = 1.0 - abs(conf - 0.5) * 2.0   # пик 1.0 при conf=0.5
+        uncertainty = _uncertainty_from_confidence(node.get("confidence", 0.5))
         return 0.5 * r + 0.5 * uncertainty
 
     relevance = {i: _relevance(nodes[i]) for i in candidates}
@@ -114,7 +134,7 @@ def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
         dopamine = float(get_global_state().rgk.system.gain.value)
     except Exception:
         dopamine = 0.5
-    T = max(0.1, 1.1 - dopamine)   # DA=0 → T=1.1 (flat); DA=1 → T=0.1 (sharp)
+    T = max(DMN_TEMP_MIN, DMN_TEMP_BASELINE - dopamine)   # DA=0 → T=base (flat); DA=1 → T=min (sharp)
 
     score_vec = np.asarray([s[2] for s in scores], dtype=np.float64)
     score_vec = score_vec / T
@@ -2128,9 +2148,9 @@ class CognitiveLoop:
         else:                    time_of_day = "ночь"
 
         # Уровень тишины → severity hint
-        if silence < 0.4:    severity = "лёгкий"
-        elif silence < 0.7:  severity = "средний"
-        else:                 severity = "высокий"
+        if silence < SILENCE_LIGHT_THRESHOLD:    severity = "лёгкий"
+        elif silence < SILENCE_MEDIUM_THRESHOLD: severity = "средний"
+        else:                                     severity = "высокий"
 
         # Last activity category
         last_activity = ""

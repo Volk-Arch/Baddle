@@ -15,6 +15,9 @@ from ..state import _get_context, _load_state, _save_state, _log_decision
 
 log = logging.getLogger(__name__)
 
+# Weekly review lookback (используется и в /assist/weekly + bridges scout digest).
+WEEKLY_LOOKBACK_SECONDS = 7 * 86400
+
 
 @assistant_bp.route("/assist/morning", methods=["POST"])
 def assist_morning():
@@ -95,7 +98,7 @@ def assist_weekly():
     lang = request.get_json(force=True).get("lang", "ru") if request.is_json else "ru"
 
     # Filter last 7 days
-    cutoff = time.time() - 7 * 86400
+    cutoff = time.time() - WEEKLY_LOOKBACK_SECONDS
     recent = [h for h in history if h.get("ts", 0) > cutoff]
 
     # Count by mode
@@ -287,7 +290,7 @@ def assist_weekly():
     # Food variety (уникальных блюд + суммарное время food)
     try:
         from ...activity_log import _replay as _act_replay
-        week_start = time.time() - 7 * 86400
+        week_start = time.time() - WEEKLY_LOOKBACK_SECONDS
         food_names = []
         food_time_s = 0
         for a in _act_replay().values():
@@ -313,7 +316,7 @@ def assist_weekly():
     try:
         from ...memory import workspace
         now_ts = time.time()
-        week_ago = now_ts - 7 * 86400
+        week_ago = now_ts - WEEKLY_LOOKBACK_SECONDS
         bridges = workspace.list_recent_bridges(since_ts=week_ago, limit=10)
         digest["scout_bridges"] = [{
             "text": (b.get("text") or "")[:120],

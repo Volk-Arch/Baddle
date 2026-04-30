@@ -24,6 +24,9 @@ from ..sensors.manager import get_manager as get_hrv_manager
 
 log = logging.getLogger(__name__)
 
+# История decision events: trim к последним N entries при append.
+HISTORY_MAX_ENTRIES = 200
+
 
 # ── Category detection (lightweight keyword-first) ─────────────────────
 # Категория используется для инжекции profile.preferences/constraints
@@ -190,8 +193,8 @@ def _log_decision(state: dict, kind: str, meta: dict = None, mode_id: str = None
     if meta:
         entry.update(meta)
     state.setdefault("history", []).append(entry)
-    if len(state["history"]) > 200:
-        state["history"] = state["history"][-200:]
+    if len(state["history"]) > HISTORY_MAX_ENTRIES:
+        state["history"] = state["history"][-HISTORY_MAX_ENTRIES:]
 
 
 # ── Shared context helper (state + HRV + energy) ──────────────────────

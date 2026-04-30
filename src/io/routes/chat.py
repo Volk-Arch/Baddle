@@ -21,6 +21,11 @@ from ..state import (
 
 log = logging.getLogger(__name__)
 
+# Feedback → pseudo-distance для neurochem EMA. См. /assist/feedback docstring.
+# accepted = низкое d (модель угадала); rejected = высокое d (промах).
+D_CONFIRM = 0.2
+D_SURPRISE = 0.8
+
 # Late imports inside routes для lazy loading + circular avoidance:
 # from ...modes import get_mode  (через _response_for_mode)
 # from ...sensors.manager import get_manager as get_hrv_manager (через state.py)
@@ -804,8 +809,8 @@ def assist_status():
 def assist_feedback():
     """User feedback — converted to pseudo-d and fed into neurochem EMA.
 
-    accepted → d=0.2 (low distance = system guessed right, dopamine EMA drifts down toward confirmation)
-    rejected → d=0.8 (high distance = system was wrong, dopamine spike + freeze accumulator grows)
+    accepted → D_CONFIRM (low distance = system guessed right, dopamine EMA drifts down)
+    rejected → D_SURPRISE (high distance = system was wrong, dopamine spike + freeze accumulator)
     ignored  → no update
 
     Body: { "feedback": "accepted" | "rejected" | "ignored" }
@@ -818,7 +823,7 @@ def assist_feedback():
     cs = get_global_state()
     # Feedback маппится в d: accepted (модель угадала) → низкое d,
     # rejected (промах) → высокое d, ignored — ничего
-    d_map = {"accepted": 0.2, "rejected": 0.8, "ignored": None}
+    d_map = {"accepted": D_CONFIRM, "rejected": D_SURPRISE, "ignored": None}
     d_val = d_map.get(kind)
     if d_val is not None:
         cs.update_neurochem(d=d_val)
