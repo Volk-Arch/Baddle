@@ -557,7 +557,8 @@ class BookkeepingMixin:
 
         Spec: docs/capacity-design.md §Дневная метрика.
         """
-        if not self._throttled("_last_cognitive_load_update", 300):
+        if not self._throttled("_last_cognitive_load_update",
+                                self.COGNITIVE_LOAD_UPDATE_INTERVAL):
             return
         try:
             from ..user_dynamics import update_cognitive_load

@@ -53,6 +53,20 @@ DMN_TEMP_BASELINE = 1.1
 SILENCE_LIGHT_THRESHOLD = 0.4
 SILENCE_MEDIUM_THRESHOLD = 0.7
 
+# PE normalization: 3-channel chem space — нормируем на √3 чтобы max(0..1).
+import math as _math
+SQRT3 = _math.sqrt(3.0)
+
+# Adaptive sleep factor: TICK_INTERVAL × max(MIN, BASE − ne).
+# NE=0 (quiet) → factor=BASE (медленнее), NE=1 (high) → factor=MIN (чаще).
+ADAPTIVE_TICK_MIN_FACTOR = 0.5
+ADAPTIVE_TICK_BASE_FACTOR = 1.2
+
+# DMN converge step confidence defaults (см. _run_dmn_converge).
+HYPOTHESIS_DEFAULT_CONFIDENCE = 0.5   # brainstorm-seed нода
+EVIDENCE_DEFAULT_CONFIDENCE = 0.65    # elaborate-step нода
+COLLAPSE_MAX_CONFIDENCE = 0.95        # cap при collapse hub boost (+0.1)
+
 
 def _uncertainty_from_confidence(conf: float) -> float:
     """Peak-at-0.5 uncertainty curve: confidence=0 или 1 → 0; confidence=0.5 → 1.
@@ -60,6 +74,13 @@ def _uncertainty_from_confidence(conf: float) -> float:
     Используется для curiosity ranking (untouched + uncertain → высший relevance).
     """
     return 1.0 - abs(conf - 0.5) * 2.0
+
+
+def _clamp_01(x: float, cap: float = 1.0) -> float:
+    """Normalize x ∈ [0, cap] → [0.0, 1.0]. Используется везде где raw count → [0,1] feeder."""
+    if cap <= 0:
+        return 0.0
+    return min(1.0, max(0.0, x / cap))
 
 
 def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
@@ -186,6 +207,7 @@ class CognitiveLoop(BookkeepingMixin):
 
     # Heartbeat: сводный снапшот в state_graph для DMN/scout substrate
     HEARTBEAT_INTERVAL = 300          # раз в 5 мин — пишет single state_node со стримами
+    COGNITIVE_LOAD_UPDATE_INTERVAL = 300  # раз в 5 мин — capacity load aggregate (Phase C)
 
     # Workspace hygiene: archive nodes которые прошли expires_at без commit'а.
     # 10 мин — без него scope='workspace' накапливаются вечно (W14.5+ для
@@ -460,10 +482,9 @@ class CognitiveLoop(BookkeepingMixin):
             gs.rgk.tick_s_pred()
 
             # 4 PE-канала, все в [0, 1]
-            sqrt3 = 1.7320508
             up = gs.rgk.project("user_state")
-            user_pe = float(up["imbalance"]) / sqrt3
-            self_pe = float(gs.rgk.project("system")["self_imbalance"]) / sqrt3
+            user_pe = float(up["imbalance"]) / SQRT3
+            self_pe = float(gs.rgk.project("system")["self_imbalance"]) / SQRT3
             agency_gap = float(up["agency_gap"])
             hrv_pe = float(up["hrv_surprise"])
             combined_imbalance = max(user_pe, self_pe, agency_gap, hrv_pe)
@@ -674,7 +695,10 @@ class CognitiveLoop(BookkeepingMixin):
             # state не устаревал.
             try:
                 ne = get_global_state().rgk.system.aperture.value
-                scaled = self.TICK_INTERVAL * max(0.5, 1.2 - ne)
+                scaled = self.TICK_INTERVAL * max(
+                    ADAPTIVE_TICK_MIN_FACTOR,
+                    ADAPTIVE_TICK_BASE_FACTOR - ne,
+                )
             except Exception:
                 scaled = self.TICK_INTERVAL
             scaled = min(scaled, float(self.HRV_PUSH_INTERVAL))
@@ -1000,7 +1024,7 @@ class CognitiveLoop(BookkeepingMixin):
             # Quality proxy = min(1.0, nodes_created/10) — research breadth.
             try:
                 from ..substrate.horizon import get_global_state
-                deep_quality = min(1.0, max(0.0, nodes_created / 10.0))
+                deep_quality = _clamp_01(nodes_created, cap=10.0)
                 get_global_state().rgk.s_ach_feed(
                     node_creation_rate=0.0, bridge_quality=deep_quality)
             except Exception as e:
@@ -1009,7 +1033,7 @@ class CognitiveLoop(BookkeepingMixin):
         self.clear_thinking()
 
         # urgency: novelty proxy = nodes_created (clamped 0..1 на 10 нод max)
-        novelty = min(1.0, max(0.0, nodes_created / 10.0))
+        novelty = _clamp_01(nodes_created, cap=10.0)
         return Signal(
             type="dmn_deep_research",
             urgency=0.4 + 0.3 * novelty,
@@ -1119,7 +1143,8 @@ class CognitiveLoop(BookkeepingMixin):
                     for line in res.split("\n"):
                         t = line.strip(" -•*1234567890.")
                         if len(t) > 8:
-                            _add_node(t, depth=1, node_type="hypothesis", confidence=0.5)
+                            _add_node(t, depth=1, node_type="hypothesis",
+                                       confidence=HYPOTHESIS_DEFAULT_CONFIDENCE)
                 elif action == "elaborate" and isinstance(target, int):
                     if 0 <= target < len(nodes):
                         t_text = nodes[target].get("text", "")
@@ -1132,14 +1157,17 @@ class CognitiveLoop(BookkeepingMixin):
                         for line in res.split("\n"):
                             t = line.strip(" -•*1234567890.")
                             if len(t) > 8:
-                                eidx = _add_node(t, depth=2, node_type="evidence", confidence=0.65)
+                                eidx = _add_node(t, depth=2, node_type="evidence",
+                                                  confidence=EVIDENCE_DEFAULT_CONFIDENCE)
                                 _graph["edges"].setdefault("directed", []).append([target, eidx])
                 elif action == "collapse" and isinstance(target, list) and len(target) >= 2:
                     # Server-side minimal collapse: mark first as hub, drop similar
                     # Упрощённо: просто поднимаем confidence первого, не удаляем — safer.
                     if 0 <= target[0] < len(nodes):
-                        nodes[target[0]]["confidence"] = min(0.95,
-                            nodes[target[0]].get("confidence", 0.5) + 0.1)
+                        nodes[target[0]]["confidence"] = min(
+                            COLLAPSE_MAX_CONFIDENCE,
+                            nodes[target[0]].get("confidence", HYPOTHESIS_DEFAULT_CONFIDENCE) + 0.1,
+                        )
                 elif action == "smartdc" and isinstance(target, int):
                     if 0 <= target < len(nodes):
                         t_text = nodes[target].get("text", "")
@@ -1510,11 +1538,12 @@ class CognitiveLoop(BookkeepingMixin):
                 bits.append("Береги энергию, лёгкие задачи первыми.")
 
         # Overnight Scout / DMN findings — что нашёл пока юзер спал.
-        # Graph query (W14.5c-3): bridge action nodes за 10ч.
+        # Graph query (W14.5c-3): bridge action nodes за окно briefings.BRIDGES_LOOKBACK_SECONDS.
         try:
             from ..memory import workspace
+            from .briefings import BRIDGES_LOOKBACK_SECONDS
             now_ts = time.time()
-            cutoff = now_ts - 10 * 3600
+            cutoff = now_ts - BRIDGES_LOOKBACK_SECONDS
             recent = workspace.list_recent_bridges(since_ts=cutoff, limit=10)
             if recent:
                 top = recent[:2]

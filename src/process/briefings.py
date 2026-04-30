@@ -108,10 +108,13 @@ def _briefing_capacity(loop) -> Optional[dict]:
     return {"emoji": emoji, "title": f"Capacity {cap_zone}", "subtitle": sub, "kind": kind}
 
 
+BRIDGES_LOOKBACK_SECONDS = 10 * 3600  # окно для briefing «ночные мосты»
+
+
 def _briefing_bridges(loop=None) -> Optional[dict]:
-    """Briefing section: bridges за 10ч из workspace.list_recent_bridges (W14.5c)."""
+    """Briefing section: bridges за BRIDGES_LOOKBACK_SECONDS из workspace.list_recent_bridges (W14.5c)."""
     from ..memory import workspace
-    cutoff = time.time() - 10 * 3600
+    cutoff = time.time() - BRIDGES_LOOKBACK_SECONDS
     recent = workspace.list_recent_bridges(since_ts=cutoff, limit=10)
     if not recent:
         return None
