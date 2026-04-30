@@ -1015,13 +1015,19 @@ def assist_bookmark():
     Через год: distinct(query) на insight bookmarks → найти «где сегодня
     случился сдвиг похожий на текущий». Бесплатно для long-term self-research.
 
+    Storage shape (W13 #4 alignment, 2026-04-30):
+        record_committed(actor="user", action_kind="insight_bookmark",
+                          text, context, extras={"session_indices": [...]})
+        → нода type="action", action_kind="insight_bookmark", context=ctx,
+        session_indices в extras top-level.
+
     Body:
         {text: str, session_indices?: list[int]}
     Returns:
         {ok: True, node_id: int, context: dict}
     """
-    from ...graph_logic import _add_node, _graph
     from ...substrate.rgk import get_global_rgk
+    from ...memory.workspace import record_committed
 
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
@@ -1046,17 +1052,18 @@ def assist_bookmark():
         context = {}
 
     session_indices = data.get("session_indices") or []
+    extras = {"session_indices": list(session_indices)} if session_indices else None
 
-    node_id = _add_node(text, depth=0, topic="insight",
-                        confidence=1.0, node_type="insight_bookmark")
-    # Прикрепляем context как extra fields на ноде (не в _make_node signature).
-    try:
-        node = _graph["nodes"][node_id]
-        node["bookmark_context"] = context
-        if session_indices:
-            node["session_indices"] = list(session_indices)
-    except Exception:
-        pass
+    node_id = record_committed(
+        actor="user",
+        action_kind="insight_bookmark",
+        text=text,
+        urgency=1.0,           # explicit user marker = max urgency
+        context=context,
+        extras=extras,
+    )
+    if node_id is None:
+        return jsonify({"ok": False, "error": "record failed"}), 500
 
     return jsonify({"ok": True, "node_id": node_id, "context": context})
 
