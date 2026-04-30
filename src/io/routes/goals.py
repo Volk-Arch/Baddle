@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 @assistant_bp.route("/goals", methods=["GET"])
 def goals_list():
     """Query: ?status=open|done|abandoned &category=Y &limit=N"""
-    from ...goals_store import list_goals
+    from ...storage.goals_store import list_goals
     status = request.args.get("status")
     cat = request.args.get("category")
     try:
@@ -30,7 +30,7 @@ def goals_list():
 
 @assistant_bp.route("/goals/stats", methods=["GET"])
 def goals_stats():
-    from ...goals_store import goal_stats
+    from ...storage.goals_store import goal_stats
     return jsonify(goal_stats())
 
 
@@ -48,7 +48,7 @@ def goals_add():
     schedule: {times_per_day, days?, time_windows?} — для recurring
     polarity: "avoid" | "prefer" — для constraint
     """
-    from ...goals_store import add_goal
+    from ...storage.goals_store import add_goal
     d = request.get_json(force=True) or {}
     kind = d.get("kind", "oneshot")
     text = d.get("text", "")
@@ -81,7 +81,7 @@ def goals_add():
 @assistant_bp.route("/goals/instance", methods=["POST"])
 def goals_instance():
     """Отметить выполнение recurring-цели. Body: {id, note?}"""
-    from ...goals_store import record_instance, get_goal
+    from ...storage.goals_store import record_instance, get_goal
     d = request.get_json(force=True) or {}
     gid = d.get("id", "")
     g = get_goal(gid)
@@ -91,7 +91,7 @@ def goals_instance():
         return jsonify({"error": "not_recurring",
                         "kind": g.get("kind")}), 400
     record_instance(gid, note=d.get("note", ""))
-    from ...recurring import get_progress
+    from ...storage.recurring import get_progress
     return jsonify({"ok": True, "progress": get_progress(gid)})
 
 
@@ -101,7 +101,7 @@ def goals_violation():
 
     detected: "manual" (default) | "llm_scan" | "tick"
     """
-    from ...goals_store import record_violation, get_goal
+    from ...storage.goals_store import record_violation, get_goal
     d = request.get_json(force=True) or {}
     gid = d.get("id", "")
     g = get_goal(gid)
@@ -124,7 +124,7 @@ def goals_confirm_draft():
 
     Создаёт соответствующий goal через `add_goal` и возвращает ID.
     """
-    from ...goals_store import add_goal
+    from ...storage.goals_store import add_goal
     d = request.get_json(force=True) or {}
     draft = d.get("draft") or {}
     kind_sub = draft.get("kind") or "new_goal"
@@ -156,7 +156,7 @@ def goals_confirm_draft():
 @assistant_bp.route("/goals/recurring", methods=["GET"])
 def goals_recurring_list():
     """Recurring-цели с прогрессом за сегодня."""
-    from ...recurring import list_recurring, get_progress
+    from ...storage.recurring import list_recurring, get_progress
     out = []
     for g in list_recurring(active_only=True):
         p = get_progress(g["id"])
@@ -168,14 +168,14 @@ def goals_recurring_list():
 @assistant_bp.route("/goals/constraints", methods=["GET"])
 def goals_constraints_list():
     """Constraint-цели со статусом нарушений за 7 дней."""
-    from ...recurring import list_constraint_status
+    from ...storage.recurring import list_constraint_status
     return jsonify({"constraints": list_constraint_status(days=7)})
 
 
 @assistant_bp.route("/goals/complete", methods=["POST"])
 def goals_complete():
     """Body: {id, reason}"""
-    from ...goals_store import complete_goal
+    from ...storage.goals_store import complete_goal
     d = request.get_json(force=True) or {}
     complete_goal(d.get("id", ""), reason=d.get("reason", ""))
     return jsonify({"ok": True})
@@ -184,7 +184,7 @@ def goals_complete():
 @assistant_bp.route("/goals/abandon", methods=["POST"])
 def goals_abandon():
     """Body: {id, reason}"""
-    from ...goals_store import abandon_goal
+    from ...storage.goals_store import abandon_goal
     d = request.get_json(force=True) or {}
     abandon_goal(d.get("id", ""), reason=d.get("reason", ""))
     return jsonify({"ok": True})
@@ -196,7 +196,7 @@ def goals_postpone():
 
     Body: {id, until?: "tomorrow"|"next_week"}  — default "tomorrow"
     """
-    from ...goals_store import update_goal, get_goal
+    from ...storage.goals_store import update_goal, get_goal
     from ...user_profile import load_profile
     import datetime as _dt
     d = request.get_json(force=True) or {}

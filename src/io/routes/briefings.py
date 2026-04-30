@@ -220,7 +220,7 @@ def assist_weekly():
     # Activity summary last 7d → mean work/health/food hours — дополнительная
     # рекомендация при сильном перекосе
     try:
-        from ...activity_log import _replay as _replay_act
+        from ...storage.activity_log import _replay as _replay_act
         week_cutoff = cutoff
         totals: dict[str, float] = {}
         for a in _replay_act().values():
@@ -250,10 +250,10 @@ def assist_weekly():
     digest: dict = {}
     # Habits completion rate (plans.recurring)
     try:
-        from ...plans import _replay as _plans_replay
+        from ...storage.plans import _replay as _plans_replay
         import datetime as _dt
         today_d = _dt.date.today()
-        from ...plans import _matches_recurring as _mr
+        from ...storage.plans import _matches_recurring as _mr
         completed = 0
         planned = 0
         top_habits = []
@@ -289,7 +289,7 @@ def assist_weekly():
 
     # Food variety (уникальных блюд + суммарное время food)
     try:
-        from ...activity_log import _replay as _act_replay
+        from ...storage.activity_log import _replay as _act_replay
         week_start = time.time() - WEEKLY_LOOKBACK_SECONDS
         food_names = []
         food_time_s = 0

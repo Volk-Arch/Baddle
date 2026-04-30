@@ -12,7 +12,7 @@ from . import assistant_bp
 @assistant_bp.route("/plan/today", methods=["GET"])
 def plans_today():
     """Расписание на сегодня (или ?date=YYYY-MM-DD). Разворачивает recurring."""
-    from ...plans import schedule_for_day
+    from ...storage.plans import schedule_for_day
     import datetime as _dt
     ds = request.args.get("date")
     target = None
@@ -32,7 +32,7 @@ def plans_add():
     `goal_id` — привязка к recurring-цели (goals_store). Complete plan
     будет auto-увеличивать прогресс этой цели.
     """
-    from ...plans import add_plan
+    from ...storage.plans import add_plan
     d = request.get_json(force=True) or {}
     name = (d.get("name") or "").strip()
     if not name:
@@ -57,7 +57,7 @@ def plans_complete():
     Если у plan есть `goal_id`, возвращает `linked_goal` с прогрессом
     увеличенной recurring-цели (UI показывает badge «♻✓»).
     """
-    from ...plans import complete_plan
+    from ...storage.plans import complete_plan
     d = request.get_json(force=True) or {}
     pid = d.get("id")
     if not pid:
@@ -73,7 +73,7 @@ def plans_complete():
     # молча ломалось после того как surprise стал derived @property.
     # Правильный fix: nudge expectation baseline через shared helper.
     try:
-        from ...plans import get_plan
+        from ...storage.plans import get_plan
         from ...substrate.rgk import get_global_rgk
         p = get_plan(pid)
         if p and p.get("expected_difficulty") and d.get("actual_difficulty"):
@@ -92,7 +92,7 @@ def plans_complete():
 @assistant_bp.route("/plan/skip", methods=["POST"])
 def plans_skip():
     """Body: {id, for_date?, reason?}"""
-    from ...plans import skip_plan
+    from ...storage.plans import skip_plan
     d = request.get_json(force=True) or {}
     if not d.get("id"):
         return jsonify({"error": "id_required"}), 400
@@ -102,7 +102,7 @@ def plans_skip():
 
 @assistant_bp.route("/plan/delete", methods=["POST"])
 def plans_delete():
-    from ...plans import delete_plan
+    from ...storage.plans import delete_plan
     d = request.get_json(force=True) or {}
     if not d.get("id"):
         return jsonify({"error": "id_required"}), 400

@@ -243,7 +243,7 @@ def _fastpath_activity(router_intent: dict, message: str, lang: str):
     с /activity/start).
     """
     from ...intent_router import extract_activity_name
-    from ...activity_log import (start_activity, try_match_recurring_instance,
+    from ...storage.activity_log import (start_activity, try_match_recurring_instance,
                                detect_category)
     act_name = extract_activity_name(message, lang=lang)
     if not act_name:
@@ -281,8 +281,8 @@ def _fastpath_activity(router_intent: dict, message: str, lang: str):
 
 def _fastpath_instance(router_intent: dict, message: str, lang: str):
     """fact/instance — «только что выпил воды» → засчитать recurring."""
-    from ...goals_store import record_instance, get_goal
-    from ...recurring import get_progress
+    from ...storage.goals_store import record_instance, get_goal
+    from ...storage.recurring import get_progress
     gid = router_intent["target_goal_id"]
     goal = get_goal(gid)
     if not goal:
@@ -505,7 +505,7 @@ def assist():
     # Пример: юзер спрашивает «что поесть» — в промпте видит
     # «привычка: покушать 3 раза (1/3 сегодня)» + «ограничение: не орехи».
     try:
-        from ...recurring import build_active_context_summary
+        from ...storage.recurring import build_active_context_summary
         recurring_ctx = build_active_context_summary()
         if recurring_ctx:
             profile_hint = (profile_hint + "\n" + recurring_ctx).strip()
@@ -723,7 +723,7 @@ def assist():
     violations_found = []
     if not api_offline:
         try:
-            from ...recurring import scan_message_for_violations
+            from ...storage.recurring import scan_message_for_violations
             violations_found = scan_message_for_violations(message, lang=lang)
         except Exception as _e:
             log.debug(f"[assist] violation scan failed: {_e}")

@@ -131,7 +131,7 @@ Replay в памяти восстанавливает `dict[task_id, task_state]
 
 ## Новый модуль
 
-`src/tasks.py` по аналогии с `activity_log.py`:
+`src/storage/tasks.py` по аналогии с `activity_log.py`:
 
 - `add_task(text, category?, estimated_complexity?, estimated_duration_min?, deadline?, parent_goal_id?) -> id` — создаёт.
 - `schedule_task(id, for_date)` — помещает в план дня.
@@ -186,7 +186,7 @@ return filtered[:max_count]
 
 Нет breaking change — новый слой, существующие (goals, recurring, activity_log, plans) не трогаются. Путь:
 
-1. `src/tasks.py` + endpoints + UI-панель backlog.
+1. `src/storage/tasks.py` + endpoints + UI-панель backlog.
 2. Briefing расширяется с auto-scheduling. Изначально — простой алгоритм без капасити (только deadline + touched).
 3. Когда [capacity-design.md](capacity-design.md) войдёт в фазу 2 — matching начинает использовать капасити-зону.
 4. Калибровка сложности включается в фазе 3 капасити (когда накоплены surprise_at_start данные).

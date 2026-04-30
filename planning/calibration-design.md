@@ -157,4 +157,4 @@ filtered = [t for t in candidates
 
 ---
 
-**Связано:** [task-tracker-design.md](../docs/task-tracker-design.md) §Калибровка сложности, [capacity-design.md](../docs/capacity-design.md) §Дневная метрика, [src/tasks.py](../src/tasks.py) `update_task_complexity` + `list_needing_estimate`.
+**Связано:** [task-tracker-design.md](../docs/task-tracker-design.md) §Калибровка сложности, [capacity-design.md](../docs/capacity-design.md) §Дневная метрика, [src/storage/tasks.py](../src/storage/tasks.py) `update_task_complexity` + `list_needing_estimate`.

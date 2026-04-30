@@ -307,7 +307,7 @@ def route(message: str, lang: str = "ru",
 
     if top_kind == "fact":
         try:
-            from .recurring import list_recurring
+            from .storage.recurring import list_recurring
             recs = list_recurring(active_only=True)
         except Exception:
             recs = []

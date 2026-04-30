@@ -4,8 +4,8 @@ from datetime import date
 
 import pytest
 
-from src import tasks
-from src.tasks import (
+from src.storage import tasks
+from src.storage.tasks import (
     STATUS_BACKLOG, STATUS_SCHEDULED, STATUS_IN_PROGRESS,
     STATUS_DONE, STATUS_DEFERRED, STATUS_ABANDONED,
 )
@@ -137,7 +137,7 @@ def test_reset_touched_flags_clears_all():
 
 
 def test_start_task_creates_activity_link():
-    from src import activity_log
+    from src.storage import activity_log
     tid = tasks.add_task("write code", category="work")
     aid = tasks.start_task(tid)
     assert aid is not None
@@ -165,7 +165,7 @@ def test_start_task_returns_none_for_unknown_id():
 
 def test_activity_log_switch_touches_linked_task():
     """Auto-stop предыдущей activity при start новой → touch_task для linked."""
-    from src import activity_log
+    from src.storage import activity_log
     tid_a = tasks.add_task("first task", category="work")
     tasks.start_task(tid_a)
     assert tasks.get_task(tid_a)["status"] == STATUS_IN_PROGRESS
@@ -179,7 +179,7 @@ def test_activity_log_switch_touches_linked_task():
 
 
 def test_activity_log_stop_with_day_end_touches_task():
-    from src import activity_log
+    from src.storage import activity_log
     tid = tasks.add_task("evening unfinished")
     tasks.start_task(tid)
     activity_log.stop_activity(reason="day_end")
@@ -192,7 +192,7 @@ def test_activity_log_stop_with_day_end_touches_task():
 def test_activity_log_manual_stop_no_touch():
     """Manual stop НЕ должен touch'ать task — это explicit user action,
     скорее всего готовится done через UI confirmation."""
-    from src import activity_log
+    from src.storage import activity_log
     tid = tasks.add_task("done by user")
     tasks.start_task(tid)
     activity_log.stop_activity(reason="manual")

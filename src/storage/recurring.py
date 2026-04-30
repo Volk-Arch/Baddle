@@ -264,7 +264,7 @@ def scan_message_for_violations(message: str, lang: str = "ru") -> list[dict]:
         return []
     from .goals_store import record_violation
     try:
-        from .memory.graph_logic import _graph_generate
+        from ..memory.graph_logic import _graph_generate
     except Exception:
         return []
 

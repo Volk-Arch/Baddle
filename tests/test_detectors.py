@@ -153,7 +153,7 @@ def _ctx_with_capacity(ctx, zone, reasons):
 
 def test_low_capacity_emits_with_heavy_goal(ctx):
     _ctx_with_capacity(ctx, "red", ["serotonin_low", "cogload_high"])
-    with patch("src.goals_store.list_goals") as mock_goals:
+    with patch("src.storage.goals_store.list_goals") as mock_goals:
         mock_goals.return_value = [
             {"id": 42, "text": "Switch tech stack", "mode": "decision"}
         ]
@@ -171,7 +171,7 @@ def test_low_capacity_critical_when_all_fail(ctx):
     """4 fail'а (max possible — все 4 reason тегов) → critical 0.95."""
     _ctx_with_capacity(ctx, "red",
         ["hrv_coherence_low", "burnout_high", "serotonin_low", "cogload_high"])
-    with patch("src.goals_store.list_goals") as mock_goals:
+    with patch("src.storage.goals_store.list_goals") as mock_goals:
         mock_goals.return_value = [
             {"id": 1, "text": "decision", "mode": "decision"}
         ]
@@ -183,7 +183,7 @@ def test_low_capacity_critical_when_all_fail(ctx):
 def test_low_capacity_none_when_zone_not_red(ctx):
     """zone=yellow или green — не fire, юзер не в красной зоне."""
     _ctx_with_capacity(ctx, "yellow", ["serotonin_low"])
-    with patch("src.goals_store.list_goals") as mock_goals:
+    with patch("src.storage.goals_store.list_goals") as mock_goals:
         mock_goals.return_value = [
             {"id": 1, "text": "decision", "mode": "decision"}
         ]
@@ -193,7 +193,7 @@ def test_low_capacity_none_when_zone_not_red(ctx):
 def test_low_capacity_none_without_heavy_goal(ctx):
     """red zone + только light-mode goal → не fire."""
     _ctx_with_capacity(ctx, "red", ["serotonin_low", "cogload_high"])
-    with patch("src.goals_store.list_goals") as mock_goals:
+    with patch("src.storage.goals_store.list_goals") as mock_goals:
         mock_goals.return_value = [
             {"id": 1, "text": "lightweight", "mode": "fan"}
         ]
@@ -208,7 +208,7 @@ def test_plan_reminder_emits_within_window(ctx):
              "planned_ts": ctx.now + 300,   # 5 min from now
              "for_date": "2026-04-25",
              "done": False, "skipped": False}
-    with patch("src.plans.schedule_for_day", return_value=[plan]):
+    with patch("src.storage.plans.schedule_for_day", return_value=[plan]):
         sig = detect_plan_reminder(ctx)
     assert sig is not None
     assert sig.type == "plan_reminder"
@@ -223,7 +223,7 @@ def test_plan_reminder_critical_when_imminent(ctx):
              "planned_ts": ctx.now + 60,   # 1 min
              "for_date": "2026-04-25",
              "done": False, "skipped": False}
-    with patch("src.plans.schedule_for_day", return_value=[plan]):
+    with patch("src.storage.plans.schedule_for_day", return_value=[plan]):
         sig = detect_plan_reminder(ctx)
     assert sig is not None
     assert sig.urgency >= 0.95
@@ -233,14 +233,14 @@ def test_plan_reminder_none_outside_window(ctx):
     plan = {"id": 1, "name": "Far",
              "planned_ts": ctx.now + 7200,   # 2 hours
              "done": False, "skipped": False}
-    with patch("src.plans.schedule_for_day", return_value=[plan]):
+    with patch("src.storage.plans.schedule_for_day", return_value=[plan]):
         assert detect_plan_reminder(ctx) is None
 
 
 def test_plan_reminder_none_when_done(ctx):
     plan = {"id": 1, "name": "Done", "planned_ts": ctx.now + 300,
              "done": True, "skipped": False}
-    with patch("src.plans.schedule_for_day", return_value=[plan]):
+    with patch("src.storage.plans.schedule_for_day", return_value=[plan]):
         assert detect_plan_reminder(ctx) is None
 
 
@@ -254,7 +254,7 @@ def test_plan_reminder_picks_closest(ctx):
         {"id": 3, "name": "C", "planned_ts": ctx.now + 360,
          "done": False, "skipped": False},
     ]
-    with patch("src.plans.schedule_for_day", return_value=plans):
+    with patch("src.storage.plans.schedule_for_day", return_value=plans):
         sig = detect_plan_reminder(ctx)
     assert sig is not None
     assert sig.content["plan_id"] == 2
@@ -265,7 +265,7 @@ def test_plan_reminder_picks_closest(ctx):
 def test_recurring_lag_emits(ctx):
     lagging = [{"goal_id": "g1", "text": "Drink water",
                 "lag": 2, "done_today": 1, "times_per_day": 3}]
-    with patch("src.recurring.list_lagging", return_value=lagging):
+    with patch("src.storage.recurring.list_lagging", return_value=lagging):
         sig = detect_recurring_lag(ctx)
     assert sig is not None
     assert sig.type == "recurring_lag"
@@ -279,7 +279,7 @@ def test_recurring_lag_emits(ctx):
 def test_recurring_lag_high_urgency_at_max_lag(ctx):
     lagging = [{"goal_id": "g1", "text": "Lag5",
                 "lag": 5, "done_today": 0, "times_per_day": 5}]
-    with patch("src.recurring.list_lagging", return_value=lagging):
+    with patch("src.storage.recurring.list_lagging", return_value=lagging):
         sig = detect_recurring_lag(ctx)
     # urgency = 0.3 + 0.15*5 = 1.05 → clamped 1.0
     assert sig.urgency == pytest.approx(1.0, abs=1e-6)
@@ -291,13 +291,13 @@ def test_recurring_lag_picks_highest(ctx):
         {"goal_id": "high", "lag": 4, "text": "y", "done_today": 0, "times_per_day": 4},
         {"goal_id": "mid", "lag": 2, "text": "z", "done_today": 0, "times_per_day": 2},
     ]
-    with patch("src.recurring.list_lagging", return_value=lagging):
+    with patch("src.storage.recurring.list_lagging", return_value=lagging):
         sig = detect_recurring_lag(ctx)
     assert sig.content["goal_id"] == "high"
 
 
 def test_recurring_lag_none_when_empty(ctx):
-    with patch("src.recurring.list_lagging", return_value=[]):
+    with patch("src.storage.recurring.list_lagging", return_value=[]):
         assert detect_recurring_lag(ctx) is None
 
 
@@ -374,7 +374,7 @@ def test_evening_retro_emits_after_retro_hour(ctx, monkeypatch):
 
     with patch("src.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}), \
-         patch("src.plans.schedule_for_day", return_value=[
+         patch("src.storage.plans.schedule_for_day", return_value=[
              {"id": 1, "name": "Task A", "done": False, "skipped": False},
          ]):
         sig = detect_evening_retro(ctx)
@@ -724,8 +724,8 @@ def test_all_detectors_handle_exceptions_gracefully(ctx):
     with patch("src.sensors.manager.get_manager", side_effect=RuntimeError("boom")), \
          patch("src.assistant._get_context", side_effect=RuntimeError("boom")), \
          patch("src.assistant._load_state", side_effect=RuntimeError("boom")), \
-         patch("src.plans.schedule_for_day", side_effect=RuntimeError("boom")), \
-         patch("src.recurring.list_lagging", side_effect=RuntimeError("boom")), \
+         patch("src.storage.plans.schedule_for_day", side_effect=RuntimeError("boom")), \
+         patch("src.storage.recurring.list_lagging", side_effect=RuntimeError("boom")), \
          patch("src.user_profile.load_profile", side_effect=RuntimeError("boom")), \
          patch("src.suggestions.collect_suggestions", side_effect=RuntimeError("boom")), \
          patch("src.memory.state_graph.get_state_graph", side_effect=RuntimeError("boom")), \

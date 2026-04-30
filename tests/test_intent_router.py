@@ -106,7 +106,7 @@ def test_fact_no_recurring_but_activity(mock_llm, clean_router_cache,
 def test_fact_with_matched_recurring(mock_llm, clean_router_cache,
                                       temp_data_dir):
     """fact + активный recurring → matcher возвращает goal_id."""
-    from src.goals_store import add_goal
+    from src.storage.goals_store import add_goal
     gid = add_goal(text="пить воду", kind="recurring",
                    schedule={"times_per_day": 4})
 
@@ -121,7 +121,7 @@ def test_fact_with_matched_recurring(mock_llm, clean_router_cache,
 
 def test_fact_activity_when_no_match(mock_llm, clean_router_cache,
                                       temp_data_dir):
-    from src.goals_store import add_goal
+    from src.storage.goals_store import add_goal
     add_goal(text="пить воду", kind="recurring",
              schedule={"times_per_day": 4})
 

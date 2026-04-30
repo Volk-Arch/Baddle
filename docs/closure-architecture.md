@@ -215,10 +215,10 @@ similarity по goal-text embedding'у, возвращает
 ## Где в коде
 
 - `src/intent_router.py` — 2-level classifier + draft card builder
-- `src/goals_store.py` — kind/schedule/polarity + instances/violations
-- `src/recurring.py` — progress, lag, context summary, LLM scanner
-- `src/plans.py` — time events + goal_id link
-- `src/activity_log.py` — taskplayer + try_match / try_detect
+- `src/storage/goals_store.py` — kind/schedule/polarity + instances/violations
+- `src/storage/recurring.py` — progress, lag, context summary, LLM scanner
+- `src/storage/plans.py` — time events + goal_id link
+- `src/storage/activity_log.py` — taskplayer + try_match / try_detect
 - `src/suggestions.py` — 4 источника → draft pipeline
 - `src/solved_archive.py` — RAG-lite через cosine
 - `src/process/cognitive_loop.py` — `_check_observation_suggestions`,

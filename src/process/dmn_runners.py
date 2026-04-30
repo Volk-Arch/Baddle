@@ -55,7 +55,7 @@ class DMNRunnersMixin:
         if not self._throttled_idle("_last_dmn_deep", self.DMN_DEEP_INTERVAL):
             return None
         try:
-            from ..goals_store import list_goals
+            from ..storage.goals_store import list_goals
             open_goals = list_goals(status="open", limit=5)
         except Exception:
             return None

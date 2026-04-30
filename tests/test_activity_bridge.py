@@ -25,9 +25,9 @@ def mock_llm_ir(monkeypatch):
 def test_try_match_recurring_matches(temp_data_dir, mock_llm_ir,
                                        clean_router_cache):
     """«Обед» → находит recurring «покушать 3 раза» по LLM-выбору (#1)."""
-    from src.goals_store import add_goal
-    from src.activity_log import try_match_recurring_instance
-    from src.recurring import get_progress
+    from src.storage.goals_store import add_goal
+    from src.storage.activity_log import try_match_recurring_instance
+    from src.storage.recurring import get_progress
 
     gid = add_goal(text="покушать 3 раза в день", kind="recurring",
                    schedule={"times_per_day": 3}, category="food",
@@ -44,8 +44,8 @@ def test_try_match_recurring_matches(temp_data_dir, mock_llm_ir,
 def test_try_match_recurring_no_match(temp_data_dir, mock_llm_ir,
                                         clean_router_cache):
     """«Код» → LLM говорит 'activity', не matched."""
-    from src.goals_store import add_goal
-    from src.activity_log import try_match_recurring_instance
+    from src.storage.goals_store import add_goal
+    from src.storage.activity_log import try_match_recurring_instance
 
     add_goal(text="покушать 3 раза в день", kind="recurring",
              schedule={"times_per_day": 3}, category="food")
@@ -57,7 +57,7 @@ def test_try_match_recurring_no_match(temp_data_dir, mock_llm_ir,
 
 def test_try_match_recurring_empty_recurring(temp_data_dir, mock_llm_ir):
     """Нет recurring → сразу None, LLM не зовётся."""
-    from src.activity_log import try_match_recurring_instance
+    from src.storage.activity_log import try_match_recurring_instance
     r = try_match_recurring_instance("Обед", activity_category="food", lang="ru")
     assert r is None
     # LLM не должен был вызываться
@@ -67,8 +67,8 @@ def test_try_match_recurring_empty_recurring(temp_data_dir, mock_llm_ir):
 def test_try_match_category_narrows(temp_data_dir, mock_llm_ir,
                                      clean_router_cache):
     """Если category matches — сужаем до неё (уменьшает false positives)."""
-    from src.goals_store import add_goal
-    from src.activity_log import try_match_recurring_instance
+    from src.storage.goals_store import add_goal
+    from src.storage.activity_log import try_match_recurring_instance
 
     food_id = add_goal(text="покушать", kind="recurring",
                         schedule={"times_per_day": 3}, category="food")
@@ -85,7 +85,7 @@ def test_try_match_category_narrows(temp_data_dir, mock_llm_ir,
 
 def test_auto_stop_previous_on_start(temp_data_dir):
     """start_activity с автостопом предыдущей (поведение «Следующая»)."""
-    from src.activity_log import start_activity, stop_activity, get_active
+    from src.storage.activity_log import start_activity, stop_activity, get_active
 
     aid1 = start_activity("Task A")
     assert get_active()["id"] == aid1
@@ -104,7 +104,7 @@ def test_auto_stop_previous_on_start(temp_data_dir):
 
 def test_category_autodetect_from_name(temp_data_dir):
     """Простая keyword-based категоризация без LLM."""
-    from src.activity_log import detect_category
+    from src.storage.activity_log import detect_category
     assert detect_category("Обед") == "food"
     assert detect_category("Код") == "work"
     assert detect_category("Сон") == "health"
@@ -113,7 +113,7 @@ def test_category_autodetect_from_name(temp_data_dir):
 
 
 def test_day_summary_aggregates(temp_data_dir):
-    from src.activity_log import start_activity, stop_activity, day_summary
+    from src.storage.activity_log import start_activity, stop_activity, day_summary
     import time
 
     start_activity("Код", category="work")

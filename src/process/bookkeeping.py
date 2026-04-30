@@ -433,7 +433,7 @@ class BookkeepingMixin:
         snapshot: dict = {"ts": now}
         # 1. Active activity
         try:
-            from ..activity_log import get_active, day_summary
+            from ..storage.activity_log import get_active, day_summary
             active = get_active()
             if active:
                 snapshot["active_activity"] = {
@@ -452,7 +452,7 @@ class BookkeepingMixin:
 
         # 2. Plans today (pending + completed ratio)
         try:
-            from ..plans import schedule_for_day
+            from ..storage.plans import schedule_for_day
             sched = schedule_for_day()
             snapshot["plans_today"] = {
                 "total": len(sched),
@@ -488,7 +488,7 @@ class BookkeepingMixin:
 
         # 4. Open goals
         try:
-            from ..goals_store import list_goals
+            from ..storage.goals_store import list_goals
             open_count = len(list_goals(status="open", limit=50))
             snapshot["open_goals"] = open_count
         except Exception:
@@ -593,7 +593,7 @@ class BookkeepingMixin:
         if not self._throttled("_last_agency_update", self.AGENCY_UPDATE_INTERVAL):
             return
         try:
-            from ..plans import schedule_for_day
+            from ..storage.plans import schedule_for_day
         except Exception:
             return
         try:
@@ -630,7 +630,7 @@ class BookkeepingMixin:
             return
         self._last_touch_reset_date = today_str
         try:
-            from .. import tasks
+            from ..storage import tasks
             tasks.reset_touched_flags()
             log.debug(f"[touch_reset] cleared touched_today flags для {today_str}")
         except Exception as e:
@@ -658,7 +658,7 @@ class BookkeepingMixin:
             return
 
         try:
-            from ..activity_log import get_active, cost_per_min
+            from ..storage.activity_log import get_active, cost_per_min
             act = get_active()
             if not act:
                 self._last_activity_tick = now

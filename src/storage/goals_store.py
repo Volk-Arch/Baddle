@@ -34,8 +34,8 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from .paths import GOALS_FILE as _GOALS_FILE, DATA_DIR
-from .storage.jsonl_store import JsonlStore
+from ..paths import GOALS_FILE as _GOALS_FILE, DATA_DIR
+from .jsonl_store import JsonlStore
 
 _GOALS_ARCHIVE_DIR = DATA_DIR / "archives"
 

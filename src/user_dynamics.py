@@ -39,7 +39,7 @@ def update_cognitive_load(rgk) -> None:
     context_switches = 0
     complexity_sum = 0.0
     try:
-        from .activity_log import _replay
+        from .storage.activity_log import _replay
         start_of_day = _dt.datetime.combine(today, _dt.time.min).timestamp()
         for act in _replay().values():
             started = act.get("started_at") or 0

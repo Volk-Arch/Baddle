@@ -72,7 +72,7 @@ CATEGORY_CONTOUR_PROFILE = {
 
 Это **W12 task tracker** из cleanup-plan, расширенное под Power. Объединяем — реализуем сразу с Power-полями.
 
-**Файл:** `src/tasks.py` (~250 LOC) + `data/tasks.jsonl` append-only.
+**Файл:** `src/storage/tasks.py` (~250 LOC) + `data/tasks.jsonl` append-only.
 
 **API:**
 ```python

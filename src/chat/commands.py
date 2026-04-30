@@ -100,9 +100,9 @@ def _match_any(message: str, patterns) -> Optional[re.Match]:
 def _card_status(lang: str = "ru") -> dict:
     """Текущее состояние юзера одной карточкой."""
     from .substrate.horizon import get_global_state
-    from .activity_log import get_active, day_summary
+    from .storage.activity_log import get_active, day_summary
     from .checkins import latest_checkin
-    from .plans import schedule_for_day
+    from .storage.plans import schedule_for_day
 
     cs = get_global_state()
     m = cs.get_metrics()
@@ -216,7 +216,7 @@ def _card_status(lang: str = "ru") -> dict:
 
 def _card_start(name: str, lang: str = "ru") -> dict:
     """Запустить activity."""
-    from .activity_log import start_activity, detect_category
+    from .storage.activity_log import start_activity, detect_category
     name = name.strip().strip(".").strip('"')[:200]
     if not name:
         return _card_error("name_required", lang)
@@ -246,7 +246,7 @@ def _card_start(name: str, lang: str = "ru") -> dict:
 
 
 def _card_stop(lang: str = "ru") -> dict:
-    from .activity_log import stop_activity, get_active
+    from .storage.activity_log import stop_activity, get_active
     cur = get_active()
     if not cur:
         text = "Нет активной задачи." if lang == "ru" else "No active task."
@@ -267,7 +267,7 @@ def _card_stop(lang: str = "ru") -> dict:
 
 
 def _card_plan_today(lang: str = "ru") -> dict:
-    from .plans import schedule_for_day
+    from .storage.plans import schedule_for_day
     import datetime as _dt
     sched = schedule_for_day()
     if not sched:
@@ -313,7 +313,7 @@ def _card_plan_today(lang: str = "ru") -> dict:
 
 def _card_food_history(message: str, lang: str = "ru") -> dict:
     """Filter activity history by category=food. По умолчанию 7 дней."""
-    from .activity_log import list_activities
+    from .storage.activity_log import list_activities
     low = message.lower()
     days = 7
     if "вчера" in low or "yesterday" in low:

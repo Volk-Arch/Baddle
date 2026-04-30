@@ -97,7 +97,7 @@ Backward-compat: legacy nodes без alpha/beta получают priors derived 
 
 **API:** `add_goal(text, mode, workspace, kind, schedule, polarity) → id`, `record_instance`, `record_violation`, `complete_goal`, `abandon_goal`, `update_goal`, `list_goals(status, workspace, category, limit)`, `goal_stats()`.
 
-**Progress helpers** (`src/recurring.py`): `get_progress` (done_today / expected_by_now / lag / period), `list_lagging`, `list_constraint_status`, `build_active_context_summary` (текст для LLM-prompt инжектится в /assist).
+**Progress helpers** (`src/storage/recurring.py`): `get_progress` (done_today / expected_by_now / lag / period), `list_lagging`, `list_constraint_status`, `build_active_context_summary` (текст для LLM-prompt инжектится в /assist).
 
 **Lifecycle hook:** `/graph/add` с `node_type=goal` автоматически зовёт `add_goal()` и сохраняет `goal_id` в ноде. `nand.tick_emergent` при STOP CHECK когда goal resolved → `archive_solved()` + `complete_goal()`, маркирует нод `_goal_completed=True` (идемпотентность).
 
@@ -256,7 +256,7 @@ UI показывает textarea + кнопки Сохранить / Пропу�
 ## Где в коде
 
 - [src/user_profile.py](../src/user_profile.py) — Profile
-- [src/goals_store.py](../src/goals_store.py) — Goals event log
+- [src/storage/goals_store.py](../src/storage/goals_store.py) — Goals event log
 - [src/solved_archive.py](../src/solved_archive.py) — Archive
 - [src/sensors/stream.py](../src/sensors/stream.py) — SensorStream + SensorReading, взвешенный агрегат, persist
 - [src/sensors/adapters.py](../src/sensors/adapters.py) — адаптеры Polar / Apple

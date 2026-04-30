@@ -29,7 +29,7 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from .paths import ACTIVITY_FILE as _ACTIVITY_FILE
+from ..paths import ACTIVITY_FILE as _ACTIVITY_FILE
 
 
 # ── Keyword → category mapping (быстрый фолбэк для шаблонов) ──────────────
@@ -66,7 +66,7 @@ def detect_category(name: str) -> Optional[str]:
 
 # ── Storage primitives ────────────────────────────────────────────────────
 
-from .storage.jsonl_store import JsonlStore
+from .jsonl_store import JsonlStore
 
 _store = JsonlStore(_ACTIVITY_FILE, log_prefix="activity_log")
 
@@ -186,7 +186,7 @@ def start_activity(name: str,
     # Snapshot surprise (РГК.project("user_state")["imbalance"]) — complexity tracking
     surprise_at_start = 0.0
     try:
-        from .substrate.rgk import get_global_rgk
+        from ..substrate.rgk import get_global_rgk
         surprise_at_start = float(get_global_rgk().project("user_state")["imbalance"])
     except Exception:
         pass
@@ -243,7 +243,7 @@ def try_match_recurring_instance(activity_name: str,
     try:
         from .recurring import list_recurring, get_progress
         from .goals_store import record_instance
-        from .intent_router import _classify_subtype_fact
+        from ..intent_router import _classify_subtype_fact
     except Exception as e:
         log.debug(f"[activity→recurring] import failed: {e}")
         return None
@@ -319,7 +319,7 @@ def stop_activity(reason: str = "manual") -> Optional[dict]:
         return None
     surprise_at_stop = 0.0
     try:
-        from .substrate.rgk import get_global_rgk
+        from ..substrate.rgk import get_global_rgk
         surprise_at_stop = float(get_global_rgk().project("user_state")["imbalance"])
     except Exception:
         pass
@@ -589,7 +589,7 @@ DEFAULT_TEMPLATES = [
 def get_templates() -> list[dict]:
     """Шаблоны quick-tasks. В будущем — из profile.context.activity_templates."""
     try:
-        from .user_profile import load_profile
+        from ..user_profile import load_profile
         p = load_profile()
         custom = p.get("context", {}).get("activity_templates")
         if isinstance(custom, list) and custom:

@@ -38,7 +38,7 @@ def test_weekly_aggregate_collects_checkins(temp_data_dir):
 
 
 def test_weekly_aggregate_recurring(temp_data_dir):
-    from src.goals_store import add_goal, record_instance
+    from src.storage.goals_store import add_goal, record_instance
     from src.suggestions import _weekly_aggregate
 
     gid = add_goal(text="пить воду", kind="recurring",

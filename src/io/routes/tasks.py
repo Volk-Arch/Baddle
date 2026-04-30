@@ -16,7 +16,7 @@ import logging
 from flask import request, jsonify
 
 from . import assistant_bp
-from ... import tasks as tasks_module
+from ...storage import tasks as tasks_module
 
 log = logging.getLogger(__name__)
 

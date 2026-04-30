@@ -8,7 +8,7 @@ from datetime import datetime, date as date_type
 
 
 def test_add_recurring_goal(temp_data_dir):
-    from src.goals_store import add_goal, get_goal
+    from src.storage.goals_store import add_goal, get_goal
 
     gid = add_goal(
         text="пить воду 4 раза в день",
@@ -27,7 +27,7 @@ def test_add_recurring_goal(temp_data_dir):
 
 
 def test_add_constraint_goal(temp_data_dir):
-    from src.goals_store import add_goal, get_goal
+    from src.storage.goals_store import add_goal, get_goal
 
     gid = add_goal(
         text="не ем сахар",
@@ -42,8 +42,8 @@ def test_add_constraint_goal(temp_data_dir):
 
 
 def test_record_instance_and_progress(temp_data_dir):
-    from src.goals_store import add_goal, record_instance
-    from src.recurring import get_progress
+    from src.storage.goals_store import add_goal, record_instance
+    from src.storage.recurring import get_progress
 
     gid = add_goal(
         text="пить воду 4 раза",
@@ -63,8 +63,8 @@ def test_record_instance_and_progress(temp_data_dir):
 
 
 def test_record_violation_and_status(temp_data_dir):
-    from src.goals_store import add_goal, record_violation
-    from src.recurring import list_constraint_status
+    from src.storage.goals_store import add_goal, record_violation
+    from src.storage.recurring import list_constraint_status
 
     gid = add_goal(
         text="не ем сладкое",
@@ -84,7 +84,7 @@ def test_record_violation_and_status(temp_data_dir):
 
 def test_oneshot_default_kind(temp_data_dir):
     """Legacy-совместимость: add_goal без kind даёт oneshot."""
-    from src.goals_store import add_goal, get_goal
+    from src.storage.goals_store import add_goal, get_goal
 
     gid = add_goal(text="выучить испанский")
     g = get_goal(gid)
@@ -93,8 +93,8 @@ def test_oneshot_default_kind(temp_data_dir):
 
 
 def test_list_recurring_filters_kind(temp_data_dir):
-    from src.goals_store import add_goal
-    from src.recurring import list_recurring, list_constraints
+    from src.storage.goals_store import add_goal
+    from src.storage.recurring import list_recurring, list_constraints
 
     oneshot = add_goal(text="разово", kind="oneshot")
     recurring = add_goal(text="каждый день", kind="recurring",
@@ -117,8 +117,8 @@ def test_list_recurring_filters_kind(temp_data_dir):
 
 def test_list_lagging(temp_data_dir, monkeypatch):
     """При отсутствии instance'ов lag должен быть > 0 если день в разгаре."""
-    from src import recurring as R
-    from src.goals_store import add_goal
+    from src.storage import recurring as R
+    from src.storage.goals_store import add_goal
 
     # Фиксируем "середину дня" чтобы lag был детерминирован
     fake_now = datetime(2026, 5, 1, 14, 0, 0).timestamp()
@@ -134,7 +134,7 @@ def test_list_lagging(temp_data_dir, monkeypatch):
 
 def test_expected_by_now_with_time_windows(temp_data_dir):
     """Если заданы time_windows, expected считается по окнам, а не линейно."""
-    from src.recurring import _expected_by_now
+    from src.storage.recurring import _expected_by_now
     from datetime import datetime
 
     # Окна завтрак (7-9), обед (12-14), ужин (18-20)
@@ -155,13 +155,13 @@ def test_expected_by_now_with_time_windows(temp_data_dir):
 
 def test_build_active_context_summary_empty(temp_data_dir):
     """Пустой state → пустая строка."""
-    from src.recurring import build_active_context_summary
+    from src.storage.recurring import build_active_context_summary
     assert build_active_context_summary() == ""
 
 
 def test_build_active_context_summary_full(temp_data_dir):
-    from src.goals_store import add_goal, record_instance
-    from src.recurring import build_active_context_summary
+    from src.storage.goals_store import add_goal, record_instance
+    from src.storage.recurring import build_active_context_summary
 
     add_goal(text="пить воду", kind="recurring",
              schedule={"times_per_day": 4})
@@ -176,8 +176,8 @@ def test_build_active_context_summary_full(temp_data_dir):
 
 def test_weekly_recurring_progress(temp_data_dir):
     """times_per_week считает instances за неделю, не за день."""
-    from src.goals_store import add_goal, record_instance
-    from src.recurring import get_progress
+    from src.storage.goals_store import add_goal, record_instance
+    from src.storage.recurring import get_progress
 
     gid = add_goal(
         text="играть на фортепиано",
@@ -200,9 +200,9 @@ def test_weekly_recurring_progress(temp_data_dir):
 
 def test_weekly_expected_grows_during_week(temp_data_dir, monkeypatch):
     """К концу недели ожидаем больше instance'ов."""
-    from src.goals_store import add_goal
-    from src.recurring import get_progress
-    from src import recurring as R
+    from src.storage.goals_store import add_goal
+    from src.storage.recurring import get_progress
+    from src.storage import recurring as R
     import datetime as _dt
 
     gid = add_goal(text="спорт", kind="recurring",
@@ -221,8 +221,8 @@ def test_weekly_expected_grows_during_week(temp_data_dir, monkeypatch):
 
 
 def test_abandoned_recurring_excluded(temp_data_dir):
-    from src.goals_store import add_goal, abandon_goal
-    from src.recurring import list_recurring
+    from src.storage.goals_store import add_goal, abandon_goal
+    from src.storage.recurring import list_recurring
 
     gid = add_goal(text="test", kind="recurring",
                    schedule={"times_per_day": 1})

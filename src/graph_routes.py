@@ -284,7 +284,7 @@ def graph_add():
     if node_type == "goal":
         # Store only mode_id — Horizon preset handles behavior (no primitive switches)
         from .modes import get_mode
-        from .goals_store import add_goal
+        from .storage.goals_store import add_goal
         mode_id = d.get("mode", "horizon")
         mode_cfg = get_mode(mode_id)
         nodes[new_idx]["mode"] = mode_id

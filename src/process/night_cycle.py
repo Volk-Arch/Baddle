@@ -257,7 +257,7 @@ class NightCycleMixin:
 
         # Phase 9: Rotation goals.jsonl (gzip старых завершённых событий)
         try:
-            from ..goals_store import rotate_if_needed
+            from ..storage.goals_store import rotate_if_needed
             rotated = rotate_if_needed()
             summary["rotation"] = {"archived_file": rotated}
         except Exception as e:

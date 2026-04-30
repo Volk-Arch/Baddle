@@ -57,7 +57,7 @@ def _window_for_hour(h: int) -> str:
 
 def _replay_activities() -> list[dict]:
     """Построить список завершённых task'ов с weekday/window метаданными."""
-    from .activity_log import _replay
+    from .storage.activity_log import _replay
     activities = []
     for a in _replay().values():
         start = a.get("started_at")
@@ -218,7 +218,7 @@ def detect_habit_skips(days_back: int = 14,
     """
     import datetime as _dt
     try:
-        from .plans import _replay as _plans_replay, _matches_recurring
+        from .storage.plans import _replay as _plans_replay, _matches_recurring
     except Exception:
         return []
 

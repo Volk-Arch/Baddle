@@ -128,7 +128,7 @@ surprise gate в low-conf assist) → Open угол #2.
 - `cognitive_load_today` 6-observable → sum P_cogload
 - `urgency` arbitrary → power-derived
 - `dispatcher.budget = 5/hour` константа → `available_capacity_now`
-- **activity-based energy spend** (W13 #6 deferral) → wire `cost_per_min(activity)` table из [activity_log.py:464](../src/activity_log.py:464) в `Power.cogload` aggregation. Сейчас `_check_activity_cost` collector пишет `state["daily_spent"]` без consumer (Phase B/C extension over `decision_cost`, осиротел после dual-pool→3-zone в Phase C). Правильная shape: `_rgk.spend_power(cogload, cost_per_min(act) × time × interest × chem_modulator)`. До W15 — collector работает no-op, не удаляем чтобы не терять rate constants.
+- **activity-based energy spend** (W13 #6 deferral) → wire `cost_per_min(activity)` table из [activity_log.py:464](../src/storage/activity_log.py:464) в `Power.cogload` aggregation. Сейчас `_check_activity_cost` collector пишет `state["daily_spent"]` без consumer (Phase B/C extension over `decision_cost`, осиротел после dual-pool→3-zone в Phase C). Правильная shape: `_rgk.spend_power(cogload, cost_per_min(act) × time × interest × chem_modulator)`. До W15 — collector работает no-op, не удаляем чтобы не терять rate constants.
 
 **7 sub-waves:** primitive → live tracking → interest → calibration loop → dispatcher closure → vector capacity check + bias correction (см. [calibration-design.md](calibration-design.md) — отдельный design doc для tasks bias correction Phase 3).
 
@@ -276,7 +276,7 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 - ✅ `memory/` — done (W14.1 + W18 Фаза 2, 2026-04-30) — `workspace.py` (W14.1) + `graph_logic.py` + `state_graph.py` + `consolidation.py` (Фаза 2 mechanical migration).
 - ⏳ `transfer/` — ждёт W16.2
 - ⏳ `capacity/` — ждёт W15 (Power) + extract из user_state.py
-- ✅ `storage/` — done (W12 part Б, 2026-04-30) — `jsonl_store.py` + 3 migrated stores (goals_store / plans / activity_log)
+- ✅ `storage/` — done (W12 part Б + W18 Фаза 3 polish 2026-04-30) — `jsonl_store.py` + 5 modules (`goals_store / plans / activity_log / tasks / recurring`) полностью внутри `src/storage/`
 - ✅ `chat/` — done (W11 #5, 2026-04-30) — `routes.py` + `history.py` (UI persistence, decided не trim) + `commands.py` (slash-prefilter)
 - ⏳ `ui_render/` — пусто пока. Capacity/named_state/cone_ui rendering helpers могут переехать сюда позже (после W15 Power).
 

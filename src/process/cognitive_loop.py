@@ -803,13 +803,13 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         если юзер откроет /assist/morning — получит расширенную LLM-версию.
         """
         from ..sensors.manager import get_manager as get_hrv_manager
-        from ..goals_store import list_goals
+        from ..storage.goals_store import list_goals
 
         bits = ["Доброе утро."]
 
         # Sleep duration (из activity idle-gap или явной задачи «Сон»)
         try:
-            from ..activity_log import estimate_last_sleep_hours
+            from ..storage.activity_log import estimate_last_sleep_hours
             sleep = estimate_last_sleep_hours()
             if sleep and sleep.get("hours"):
                 hrs = sleep["hours"]
@@ -907,7 +907,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
 
         # Вчерашний activity summary — ground truth прошедшего дня
         try:
-            from ..activity_log import day_summary
+            from ..storage.activity_log import day_summary
             import time as _time
             yday = day_summary(ts=_time.time() - 86400)
             if (yday.get("activity_count") or 0) > 0:
@@ -961,7 +961,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # Last activity category
         last_activity = ""
         try:
-            from ..activity_log import list_activities
+            from ..storage.activity_log import list_activities
             recent = list_activities(limit=1)
             if recent:
                 la = recent[0]

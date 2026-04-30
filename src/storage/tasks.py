@@ -36,8 +36,8 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from .paths import TASKS_FILE as _TASKS_FILE
-from .storage.jsonl_store import JsonlStore
+from ..paths import TASKS_FILE as _TASKS_FILE
+from .jsonl_store import JsonlStore
 
 _store = JsonlStore(_TASKS_FILE, log_prefix="tasks")
 

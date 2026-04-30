@@ -42,7 +42,7 @@ def _get_recent_draft_texts(limit: int = 8) -> list[str]:
     except Exception:
         pass
     try:
-        from .recurring import list_recurring
+        from .storage.recurring import list_recurring
         for g in list_recurring():
             t = (g.get("text") or "").strip()
             if t:
@@ -68,7 +68,7 @@ def _get_user_context_lines(max_activities: int = 3) -> list[str]:
     generic, а зацеплялся за реальные данные. Возвращает список строк."""
     lines: list[str] = []
     try:
-        from .activity_log import list_activities
+        from .storage.activity_log import list_activities
         acts = list_activities(limit=max_activities)
         if acts:
             short = ", ".join(f"«{(a.get('name') or '')[:30]}»"
@@ -78,7 +78,7 @@ def _get_user_context_lines(max_activities: int = 3) -> list[str]:
     except Exception:
         pass
     try:
-        from .goals_store import list_goals
+        from .storage.goals_store import list_goals
         open_goals = [g for g in list_goals() if not g.get("solved")][:3]
         if open_goals:
             short = "; ".join(f"«{(g.get('text') or '')[:40]}»"
@@ -343,9 +343,9 @@ def _weekly_aggregate(days_this: int = 7, days_prev: int = 7) -> Optional[dict]:
     import time as _time
     try:
         from .checkins import _read_all as _checkins_all
-        from .activity_log import _replay as _acts_replay
-        from .goals_store import _read_all as _goals_all
-        from .recurring import list_recurring
+        from .storage.activity_log import _replay as _acts_replay
+        from .storage.goals_store import _read_all as _goals_all
+        from .storage.recurring import list_recurring
     except Exception:
         return None
 
@@ -489,7 +489,7 @@ def suggest_from_stress_activity(tail_n: int = 50,
     «ограничить сессии работы до 2ч».
     """
     try:
-        from .activity_log import list_activities
+        from .storage.activity_log import list_activities
     except Exception:
         return None
 

@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 @assistant_bp.route("/activity/active", methods=["GET"])
 def activity_active():
     """Текущая активная задача + список шаблонов."""
-    from ...activity_log import get_active, get_templates
+    from ...storage.activity_log import get_active, get_templates
     cur = get_active()
     if cur:
         cur = dict(cur)
@@ -86,8 +86,8 @@ def activity_start():
         этим name + category, стартуем через tasks.start_task.
       - Иначе fallback на plain start_activity без task linking.
     """
-    from ...activity_log import start_activity, get_active, update_activity
-    from ... import tasks as tasks_module
+    from ...storage.activity_log import start_activity, get_active, update_activity
+    from ...storage import tasks as tasks_module
 
     d = request.get_json(force=True) or {}
     name = (d.get("name") or "").strip()
@@ -148,7 +148,7 @@ def activity_start():
     # цели «покушать 3 раза в день». Не блокирующий LLM-call (~0.5-1 сек).
     matched_recurring = None
     try:
-        from ...activity_log import try_match_recurring_instance
+        from ...storage.activity_log import try_match_recurring_instance
         matched_recurring = try_match_recurring_instance(
             activity_name=name, activity_category=category, lang="ru",
         )
@@ -159,7 +159,7 @@ def activity_start():
     # пишем violation.
     violations = []
     try:
-        from ...activity_log import try_detect_constraint_violation
+        from ...storage.activity_log import try_detect_constraint_violation
         violations = try_detect_constraint_violation(name, lang="ru")
     except Exception as _e:
         log.debug(f"[/activity/start] violation scan failed: {_e}")
@@ -191,7 +191,7 @@ def activity_start():
 @assistant_bp.route("/activity/stop", methods=["POST"])
 def activity_stop():
     """Остановить текущую активную задачу. Body: {reason?}"""
-    from ...activity_log import stop_activity
+    from ...storage.activity_log import stop_activity
     d = request.get_json(silent=True) or {}
     rec = stop_activity(reason=d.get("reason") or "manual")
     if not rec:
@@ -221,7 +221,7 @@ def activity_stop():
 @assistant_bp.route("/activity/today", methods=["GET"])
 def activity_today():
     """Агрегат по локальному дню: total / by_category / top_names / switches."""
-    from ...activity_log import day_summary
+    from ...storage.activity_log import day_summary
     return jsonify(day_summary())
 
 
@@ -233,7 +233,7 @@ def activity_history():
     Фильтр по category + days даёт ответ на вопросы типа «что я ел за неделю»,
     «сколько времени на работу за 30 дней».
     """
-    from ...activity_log import list_activities
+    from ...storage.activity_log import list_activities
     try:
         limit = int(request.args.get("limit", 100))
     except ValueError:
@@ -259,7 +259,7 @@ def activity_update():
     started_at/stopped_at — unix timestamps, для коррекции времени
     («забыл выключить Код → подрежь»).
     """
-    from ...activity_log import update_activity
+    from ...storage.activity_log import update_activity
     d = request.get_json(force=True) or {}
     aid = d.get("id", "")
     if not aid:
@@ -274,7 +274,7 @@ def activity_update():
 @assistant_bp.route("/activity/delete", methods=["POST"])
 def activity_delete():
     """Body: {id}. Мягкое удаление — событие `delete` в activity.jsonl."""
-    from ...activity_log import delete_activity
+    from ...storage.activity_log import delete_activity
     d = request.get_json(force=True) or {}
     aid = d.get("id", "")
     if not aid:

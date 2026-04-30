@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 
 def _briefing_sleep(loop) -> Optional[dict]:
-    from ..activity_log import estimate_last_sleep_hours
+    from ..storage.activity_log import estimate_last_sleep_hours
     sleep = estimate_last_sleep_hours()
     if not sleep or not sleep.get("hours"):
         return None
@@ -147,7 +147,7 @@ def _last_bridge_for_status() -> Optional[dict]:
 
 
 def _briefing_yesterday(loop) -> Optional[dict]:
-    from ..activity_log import day_summary
+    from ..storage.activity_log import day_summary
     yday = day_summary(ts=time.time() - 86400)
     if (yday.get("activity_count") or 0) <= 0:
         return None
@@ -160,7 +160,7 @@ def _briefing_yesterday(loop) -> Optional[dict]:
 
 
 def _briefing_open_goals(loop) -> Optional[dict]:
-    from ..goals_store import list_goals
+    from ..storage.goals_store import list_goals
     open_goals = list_goals(status="open", limit=3)
     if not open_goals:
         return None
@@ -184,7 +184,7 @@ def _briefing_pattern(loop) -> Optional[dict]:
 
 
 def _briefing_schedule(loop) -> Optional[dict]:
-    from ..plans import schedule_for_day
+    from ..storage.plans import schedule_for_day
     sched = schedule_for_day()
     if not sched:
         return None
@@ -206,7 +206,7 @@ def _briefing_schedule(loop) -> Optional[dict]:
 
 def _briefing_food(loop) -> Optional[dict]:
     from ..user_profile import load_profile, get_category
-    from ..plans import schedule_for_day
+    from ..storage.plans import schedule_for_day
     import datetime as _dt
     food_cat = get_category("food", load_profile())
     has_prefs = bool(food_cat.get("preferences") or food_cat.get("constraints"))
@@ -243,7 +243,7 @@ def _briefing_tasks(loop=None) -> Optional[dict]:
     user = get_global_state().get_metrics().get("user_state") or {}
     cap_zone = user.get("capacity_zone") or "green"
 
-    from .. import tasks as tasks_module
+    from ..storage import tasks as tasks_module
     candidates = tasks_module.select_tasks_for_briefing(cap_zone)
     if not candidates:
         if cap_zone == "red":
@@ -277,7 +277,7 @@ def _briefing_tasks(loop=None) -> Optional[dict]:
 def _briefing_touched_yesterday(loop=None) -> Optional[dict]:
     """W12 part А: «работал но не закончил» (touched_today из вчера) —
     приоритет в morning briefing для продолжения сегодня."""
-    from .. import tasks as tasks_module
+    from ..storage import tasks as tasks_module
     touched = tasks_module.get_touched_today()
     if not touched:
         return None

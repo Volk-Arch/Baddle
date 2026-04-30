@@ -3,7 +3,7 @@ import pytest
 from flask import Flask
 
 from src.io.routes import assistant_bp
-from src import tasks
+from src.storage import tasks
 
 
 pytestmark = pytest.mark.usefixtures("temp_data_dir")

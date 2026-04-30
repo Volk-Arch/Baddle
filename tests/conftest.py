@@ -33,21 +33,21 @@ def temp_data_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "STATE_GRAPH_FILE",    tmp_data / "state_graph.jsonl")
 
     # goals_store уже импортирован и держит ссылку на _GOALS_FILE — патчим его
-    from src import goals_store
+    from src.storage import goals_store
     monkeypatch.setattr(goals_store, "_GOALS_FILE", tmp_data / "goals.jsonl")
     monkeypatch.setattr(goals_store, "_GOALS_ARCHIVE_DIR", tmp_data / "archives")
     # W12 part Б: JsonlStore instance держит свою копию path — патчим тоже.
     monkeypatch.setattr(goals_store._store, "path", tmp_data / "goals.jsonl")
 
-    from src import activity_log
+    from src.storage import activity_log
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_data / "activity.jsonl")
     monkeypatch.setattr(activity_log._store, "path", tmp_data / "activity.jsonl")
 
-    from src import plans
+    from src.storage import plans
     monkeypatch.setattr(plans, "_PLANS_FILE", tmp_data / "plans.jsonl")
     monkeypatch.setattr(plans._store, "path", tmp_data / "plans.jsonl")
 
-    from src import tasks
+    from src.storage import tasks
     monkeypatch.setattr(tasks, "_TASKS_FILE", tmp_data / "tasks.jsonl")
     monkeypatch.setattr(tasks._store, "path", tmp_data / "tasks.jsonl")
 

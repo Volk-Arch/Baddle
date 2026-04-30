@@ -302,7 +302,7 @@ def detect_low_capacity_heavy(ctx: DetectorContext) -> Optional[Signal]:
         if ctx.rgk.project("capacity")["zone"] != "red":
             return None
 
-        from ..goals_store import list_goals
+        from ..storage.goals_store import list_goals
         open_goals = list_goals(status="open", limit=20)
         heavy = [g for g in open_goals if g.get("mode") in ctx.loop.HEAVY_MODES]
         if not heavy:
@@ -368,7 +368,7 @@ def detect_plan_reminder(ctx: DetectorContext) -> Optional[Signal]:
     `ctx.now`.
     """
     try:
-        from ..plans import schedule_for_day
+        from ..storage.plans import schedule_for_day
         sched = schedule_for_day()
         window_s = ctx.loop.PLAN_REMINDER_MINUTES * 60   # 10 min default
         best = None    # ближайший pending plan в окне
@@ -433,7 +433,7 @@ def detect_recurring_lag(ctx: DetectorContext) -> Optional[Signal]:
     Defensive: внешние вызовы (recurring.list_lagging) могут упасть → None.
     """
     try:
-        from ..recurring import list_lagging
+        from ..storage.recurring import list_lagging
         lagging = list_lagging(min_lag=ctx.loop.RECURRING_LAG_MIN)
         if not lagging:
             return None
@@ -577,7 +577,7 @@ def detect_evening_retro(ctx: DetectorContext) -> Optional[Signal]:
             return None
 
         try:
-            from ..plans import schedule_for_day
+            from ..storage.plans import schedule_for_day
             sched = schedule_for_day()
             unfinished = [
                 {"id": s["id"], "name": s.get("name", ""),
@@ -594,7 +594,7 @@ def detect_evening_retro(ctx: DetectorContext) -> Optional[Signal]:
         task_summary = None
         tasks_needing_estimate = None
         try:
-            from .. import tasks as _tasks
+            from ..storage import tasks as _tasks
             today_iso = _dt.date.today().isoformat()
             all_tasks = _tasks._replay()["tasks"]
             done_today = [
