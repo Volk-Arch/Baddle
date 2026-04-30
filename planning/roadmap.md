@@ -149,9 +149,17 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 
 #### W16.2 ✅ done 2026-04-30 — Analogy injection layer
 
-`src/transfer/analogies.py` (~330 LOC): 10 questions × {empty/axis_5/phase} deficits + `pick_analogy` (rate limit 1-2/day, dedup by deficit_kind 24h) + `apply_response` (resonance score → blend chem `α = 1 − 0.5·resonance` к target_state из 8-region map) + `data/analogies_log.jsonl` для replay. 3 detectors в `src/process/detectors.py`: `detect_empty_state_probe` (no goals + empty profile) / `detect_axis_mismatch_probe` (`sync_error_wave.max_value > 0.4`) / `detect_phase_mismatch_probe` (`_mismatch_count >= 2`). Все три эмитят `Signal(type="analogy_probe", accumulating=True)` → workspace → `/assist/alerts` → JS card. Endpoint `POST /analogy/answer {key, text}` в `src/io/routes/transfer.py`. UI card с textarea + submit/dismiss в `assistRenderCard`. `workspace.archive_by_dedup` helper для отзыва probe после ответа.
+`src/transfer/analogies.py` (~340 LOC): 12 questions × {empty/axis_5/phase/valence/physical} deficits + `pick_analogy` (rate limit 1-2/day, dedup by deficit_kind 24h, **round-robin внутри deficit'а**) + `apply_response` (resonance score → blend chem `α = 1 − 0.5·resonance` к target_state из 8-region map) + `data/analogies_log.jsonl` для replay. 5 detectors в `src/process/detectors.py`:
 
-Resonance scoring — MVP: длина текста + dismissive markers (`не знаю` etc). 0..0.8 (0.8 reserved для embedding-based в W16.5). 26 tests, 679 passed total. Browser smoke verified (probe card → fill → submit → chem shift `da, serotonin, ne, ach, gaba → explore`).
+- `detect_empty_state_probe` — no goals + empty profile
+- `detect_axis_mismatch_probe` — `sync_error_wave.max_value > 0.4`
+- `detect_phase_mismatch_probe` — `phase_per_axis._mismatch_count >= 2`
+- `detect_valence_drift_probe` — `valence < -0.25` (sentiment EMA negative)
+- `detect_physical_strain_probe` — NE high + HRV coherence low + capacity zone='red'
+
+Все эмитят `Signal(type="analogy_probe", accumulating=True)` → workspace → `/assist/alerts` → JS card. Endpoint `POST /analogy/answer {key, text}` в `src/io/routes/transfer.py`. UI card с textarea + submit/dismiss в `assistRenderCard`. `workspace.archive_by_dedup` helper для отзыва probe после ответа. Round-robin: после emit q1 (empty_ideal_day), через 24h next pick → q2 (empty_important), wrap around после всех 4.
+
+Resonance scoring — MVP: длина текста + dismissive markers (`не знаю` etc). 0..0.8 (0.8 reserved для embedding-based в W16.5). 33 tests, 686 passed total. Browser smoke verified (probe card → fill → submit → chem shift `da, serotonin, ne, ach, gaba → explore`).
 
 **Like/Dislike 👎 segmentation** отложен на W16.5 (нужен outbound LLM reformulation).
 

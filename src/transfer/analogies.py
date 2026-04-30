@@ -150,6 +150,18 @@ QUESTIONS: list[Question] = [
              text_ru="Что сейчас меняется в твоём состоянии? На что обратил внимание сегодня?",
              target_state_key="explore",
              deficit_kind="phase"),
+
+    # ── Valence drift (sentiment EMA negative) — target = stable (calm) ──────
+    Question(key="valence_drift",
+             text_ru="Что радует или беспокоит сейчас? Назови 1-2 вещи.",
+             target_state_key="stable",
+             deficit_kind="valence"),
+
+    # ── Physical strain (NE high + HRV low + capacity red) — target = stable ─
+    Question(key="physical_strain",
+             text_ru="Устал? Что сегодня было физически тяжёлым?",
+             target_state_key="stable",
+             deficit_kind="physical"),
 ]
 
 
@@ -162,6 +174,9 @@ def questions_for_deficit(deficit_kind: str) -> list[Question]:
 
 # {deficit_kind: last_emit_ts}. Один probe per deficit_kind per day.
 _LAST_EMITTED: dict[str, float] = {}
+# {deficit_kind: last_question_key}. Round-robin внутри deficit'а — следующий
+# emit берёт next по порядку из questions_for_deficit (wrap around).
+_LAST_EMITTED_KEY: dict[str, str] = {}
 # {YYYY-MM-DD: count}. Для daily cap.
 _DAILY_COUNT: dict[str, int] = {}
 
@@ -174,8 +189,8 @@ def _today_key(now: Optional[float] = None) -> str:
 
 def _ensure_state_replayed():
     """Lazy replay из analogies_log.jsonl при первом call. Восстанавливает
-    `_LAST_EMITTED` + `_DAILY_COUNT` — переживает restart процесса."""
-    if _LAST_EMITTED or _DAILY_COUNT:
+    `_LAST_EMITTED` + `_LAST_EMITTED_KEY` + `_DAILY_COUNT` — переживает restart."""
+    if _LAST_EMITTED or _LAST_EMITTED_KEY or _DAILY_COUNT:
         return  # уже replayed
     if not ANALOGIES_LOG_FILE.exists():
         return
@@ -191,9 +206,12 @@ def _ensure_state_replayed():
                     continue
                 if e.get("event") == "emit":
                     deficit = e.get("deficit_kind")
+                    qkey = e.get("question_key")
                     ts = float(e.get("ts") or 0)
                     if deficit and ts:
                         _LAST_EMITTED[deficit] = ts
+                        if qkey:
+                            _LAST_EMITTED_KEY[deficit] = qkey
                         day = _today_key(ts)
                         _DAILY_COUNT[day] = _DAILY_COUNT.get(day, 0) + 1
     except Exception as ex:
@@ -227,21 +245,31 @@ def pick_analogy(deficit_kind: str,
 
     axis_name — для axis_mismatch выбираем правильную ось ('dopamine_gain' /
     'serotonin_hysteresis' / etc., см. _AXIS_FIELDS в user_state.py).
+
+    Round-robin внутри deficit_kind: если был previous emit, выбираем next
+    question по порядку в QUESTIONS list (wrap around). Empty state имеет
+    4 questions → ротируется каждые 24ч до возврата к первому.
     """
     if not can_emit(deficit_kind, now=now):
         return None
 
     if deficit_kind == "axis" and axis_name:
         # Convert axis_name → specific deficit_kind for lookup
-        candidates = questions_for_deficit(f"axis_{axis_name}")
+        actual_kind = f"axis_{axis_name}"
     else:
-        candidates = questions_for_deficit(deficit_kind)
+        actual_kind = deficit_kind
+    candidates = questions_for_deficit(actual_kind)
 
     if not candidates:
         return None
 
-    # Round-robin: первый что не был задан недавно. Сейчас простой first-of —
-    # rate limit cooldown 24h гарантирует что одни и те же не повторяются часто.
+    # Round-robin: pick next after last emitted (если есть в этой группе)
+    last_key = _LAST_EMITTED_KEY.get(actual_kind)
+    if last_key:
+        keys = [c.key for c in candidates]
+        if last_key in keys:
+            idx = (keys.index(last_key) + 1) % len(keys)
+            return candidates[idx]
     return candidates[0]
 
 
@@ -250,6 +278,7 @@ def _record_emit(question: Question, now: Optional[float] = None):
     if now is None:
         now = time.time()
     _LAST_EMITTED[question.deficit_kind] = now
+    _LAST_EMITTED_KEY[question.deficit_kind] = question.key
     today = _today_key(now)
     _DAILY_COUNT[today] = _DAILY_COUNT.get(today, 0) + 1
     _append_log({

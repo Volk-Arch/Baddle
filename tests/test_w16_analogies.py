@@ -28,6 +28,7 @@ from src.transfer.analogies import (
     mark_emitted,
     questions_for_deficit,
     _LAST_EMITTED,
+    _LAST_EMITTED_KEY,
     _DAILY_COUNT,
     MAX_PROBES_PER_DAY,
 )
@@ -37,6 +38,7 @@ from src.transfer.analogies import (
 def _reset_rate_limit_state(monkeypatch, tmp_path):
     """Каждый тест начинает с чистым rate-limit state + temp log file."""
     _LAST_EMITTED.clear()
+    _LAST_EMITTED_KEY.clear()
     _DAILY_COUNT.clear()
     log_file = tmp_path / "analogies_log.jsonl"
     monkeypatch.setattr("src.transfer.analogies.ANALOGIES_LOG_FILE", log_file)
@@ -288,4 +290,106 @@ def test_detect_phase_mismatch_skips_at_1():
         "_mismatch_count": 1, "_snapshot_age_s": 60.0,
     }):
         sig = detect_phase_mismatch_probe(ctx)
+    assert sig is None
+
+
+# ── Round-robin ───────────────────────────────────────────────────────────
+
+def test_round_robin_picks_next_question():
+    """Empty state имеет 4 questions. После emit q1, через 24+ч pick должен
+    дать q2, не q1."""
+    empty_qs = questions_for_deficit("empty")
+    assert len(empty_qs) >= 2
+    q1, q2 = empty_qs[0], empty_qs[1]
+
+    # First emit
+    picked1 = pick_analogy("empty", now=1000)
+    mark_emitted(picked1, now=1000)
+    assert picked1.key == q1.key
+
+    # 25 часов спустя — round-robin к next
+    picked2 = pick_analogy("empty", now=1000 + 25 * 3600)
+    assert picked2.key == q2.key
+
+
+def test_round_robin_wraps_around():
+    """После последнего question возвращаемся к первому."""
+    empty_qs = questions_for_deficit("empty")
+    n = len(empty_qs)
+    now = 1000
+    keys_emitted = []
+    for i in range(n + 1):
+        q = pick_analogy("empty", now=now)
+        keys_emitted.append(q.key)
+        mark_emitted(q, now=now)
+        now += 25 * 3600  # 25h later, past cooldown
+    # После n emits возвращаемся к первому
+    assert keys_emitted[0] == keys_emitted[n]
+
+
+# ── New detectors: valence + physical ─────────────────────────────────────
+
+def test_detect_valence_drift_fires_when_negative():
+    from src.process.detectors import detect_valence_drift_probe
+
+    r = РГК()
+    r.valence.value = -0.4
+    ctx = _build_ctx(r)
+
+    sig = detect_valence_drift_probe(ctx)
+    assert sig is not None
+    assert sig.content["card"]["deficit_kind"] == "valence"
+
+
+def test_detect_valence_drift_skips_at_neutral():
+    from src.process.detectors import detect_valence_drift_probe
+
+    r = РГК()
+    r.valence.value = 0.1
+    ctx = _build_ctx(r)
+
+    sig = detect_valence_drift_probe(ctx)
+    assert sig is None
+
+
+def test_detect_physical_strain_fires_all_conditions():
+    """NE high + HRV low + capacity red → physical strain probe."""
+    from src.process.detectors import detect_physical_strain_probe
+
+    r = РГК()
+    r.user.aperture.value = 0.85   # NE high
+    r.hrv_coherence = 0.3          # HRV low
+    ctx = _build_ctx(r)
+
+    with patch.object(r, "project", return_value={"zone": "red"}):
+        sig = detect_physical_strain_probe(ctx)
+    assert sig is not None
+    assert sig.content["card"]["deficit_kind"] == "physical"
+
+
+def test_detect_physical_strain_skips_partial():
+    """Без всех 3 conditions → None."""
+    from src.process.detectors import detect_physical_strain_probe
+
+    r = РГК()
+    r.user.aperture.value = 0.85
+    r.hrv_coherence = 0.3
+    ctx = _build_ctx(r)
+
+    # Capacity green — fail condition
+    with patch.object(r, "project", return_value={"zone": "green"}):
+        sig = detect_physical_strain_probe(ctx)
+    assert sig is None
+
+
+def test_detect_physical_strain_skips_no_hrv():
+    """Без HRV (coherence=None) → None."""
+    from src.process.detectors import detect_physical_strain_probe
+
+    r = РГК()
+    r.user.aperture.value = 0.85
+    r.hrv_coherence = None
+    ctx = _build_ctx(r)
+
+    sig = detect_physical_strain_probe(ctx)
     assert sig is None

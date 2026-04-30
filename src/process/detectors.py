@@ -1187,6 +1187,60 @@ def detect_phase_mismatch_probe(ctx: DetectorContext) -> Optional[Signal]:
         return None
 
 
+def detect_valence_drift_probe(ctx: DetectorContext) -> Optional[Signal]:
+    """Valence drift: r.valence < -0.25 (sentiment EMA negative).
+
+    Юзер устойчиво в негативном эмоциональном тоне (LLM-based sentiment EMA).
+    Probe — открытый вопрос «что радует или беспокоит». Target = stable
+    (recovery через грязнение).
+    """
+    try:
+        valence = float(ctx.rgk.valence.value)
+        if valence > -0.25:
+            return None
+
+        from ..transfer.analogies import pick_analogy, mark_emitted
+        question = pick_analogy("valence", now=ctx.now)
+        if question is None:
+            return None
+        sig = _build_analogy_signal(question, ctx)
+        mark_emitted(question, now=ctx.now)
+        return sig
+    except Exception as e:
+        log.debug(f"[detect_valence_drift_probe] failed: {e}")
+        return None
+
+
+def detect_physical_strain_probe(ctx: DetectorContext) -> Optional[Signal]:
+    """Physical strain: NE high + HRV coherence low + capacity zone='red'.
+
+    Все три условия — устойчивая физическая перегрузка (NE chronic + ВНС
+    рассогласованная + capacity exhausted). Probe — про физическую усталость.
+    Target = stable (recovery).
+    """
+    try:
+        ne = float(ctx.rgk.user.aperture.value)
+        if ne < 0.7:
+            return None
+        hrv = ctx.rgk.hrv_coherence
+        if hrv is None or float(hrv) >= 0.4:
+            return None
+        cap = ctx.rgk.project("capacity") or {}
+        if cap.get("zone") != "red":
+            return None
+
+        from ..transfer.analogies import pick_analogy, mark_emitted
+        question = pick_analogy("physical", now=ctx.now)
+        if question is None:
+            return None
+        sig = _build_analogy_signal(question, ctx)
+        mark_emitted(question, now=ctx.now)
+        return sig
+    except Exception as e:
+        log.debug(f"[detect_physical_strain_probe] failed: {e}")
+        return None
+
+
 # ── DETECTORS registry — все 13 ────────────────────────────────────────────
 
 DETECTORS: list[Callable[[DetectorContext], DetectorReturn]] = [
@@ -1212,10 +1266,12 @@ DETECTORS: list[Callable[[DetectorContext], DetectorReturn]] = [
     detect_dmn_deep_research,
     detect_dmn_converge,
     detect_night_cycle,
-    # W16.2 — Analogy injection probes
+    # W16.2 — Analogy injection probes (5 deficit kinds)
     detect_empty_state_probe,
     detect_axis_mismatch_probe,
     detect_phase_mismatch_probe,
+    detect_valence_drift_probe,
+    detect_physical_strain_probe,
 ]
 
 
