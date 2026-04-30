@@ -184,49 +184,18 @@ class JsonlStore:
 
 ---
 
-### W14 — Workspace primitive + декомпозиция (статус 2026-04-29)
+### W14 — Workspace primitive + sleep cycle — ✅ closed 2026-04-30
 
-**Главный архитектурный шаг после B5.** Концепция — [docs/workspace.md](../docs/workspace.md). Implementation план — [workspace-design.md](workspace-design.md).
+**Verify cleanup landed:** `git log --grep="W14"` → 11 sub-waves; `src/memory/workspace.py`
+существует с lazy queue API (W14.9); `CognitiveLoop` наследует `NightCycleMixin`
+с методами `_integrate_workspace` / `_cross_batch_scout` / `_synaptic_homeostasis`
+(W14.8 / W14.10 / W14.11).
 
-Идея: **«не ограничиваем систему в действиях, но выбираем из того что она сделала»**. Активное пред-сознательное пространство между divergent generation (детекторы / scout / brief / dmn-bridge / assist reply) и committed graph. Параллель — Global Workspace Theory (Bernard Baars, 1988).
+**Risk:** over-aggressive decay в W14.11 (DECAY_FACTOR=0.95/ночь = half-life 14
+дней для untouched). Calibrate через 1-2 мес use observations.
 
-**Реализация:** workspace = **scope над графом**, не отдельный store. Поля `scope: "workspace" | "graph"` + `expires_at` на нодах.
-
-**Asymmetric cost:** дневной режим — cheap (workspace in-memory + bayesian/chem); ночной режим — thoughtful (3 фазы integration). Ночь: NREM replay → REM remote associations → Synaptic homeostasis.
-
-**Sub-waves (11 шагов, статус):**
-
-День — cheap workspace operations:
-
-- ✅ **W14.1** `src/memory/workspace.py` primitive + scope/expires_at fields (done 2026-04-29, +archive_expired bonus)
-- ✅ **W14.2** `/assist` + `/assist/chat/append` через workspace (done 2026-04-29)
-- ✅ **W14.3** alerts → workspace (done 2026-04-29 + W14.5c-state добавил state-indicator detectors)
-- ✅ **W14.4** briefings → workspace (done 2026-04-29; scout/dmn-bridge через _record_baddle_action в W14.5c-3)
-- ✅ **W14.5** Cross-processing (synthesize_similar generic + auto-trigger, done 2026-04-29 в a/b/c/final/state)
-- ⏳ **W14.9** Lazy LTM recall queue (`notes.queries` pattern + ночной recall) — отдельная wave
-
-Декомпозиция файлов:
-
-- ✅ **W14.6** assistant.py split → `src/io/routes/*.py` (done 2026-04-29: 2964 → 55 LOC bootstrap, 8 route модулей)
-- ✅ **W14.7** cognitive_loop.py split → bookkeeping.py + briefings extract (done 2026-04-30)
-
-Ночь — 3-фазный sleep cycle:
-
-- ✅ **W14.8** Phase 1 — Sequential integration NREM (workspace nodes → merge/promote/insight emergence)
-- 🔶 **W14.9** Lazy LTM recall queue — infra done (workspace API + W14.8 consumer), wiring callsites pending → см. Open углы
-- ✅ **W14.10** Phase 2 — Cross-batch REM scout (today_batch × random_old_LTM pump.scout)
-- ✅ **W14.11** Phase 3 — Synaptic homeostasis (DECAY_FACTOR × RESTORE_TOUCHED)
-
-**Risk:** over-aggressive decay в W14.11 (DECAY_FACTOR=0.95/ночь = ≈half-life 14 дней — calibrate через 1-2 мес use observations).
-
-**Закрывает:**
-- Backlog #11 (STM/LTM) ✅ — scope mutation (W14.1) + W14.8 promote.
-- Backlog #12 (pruning) ✅ — W14.11 archive (scope='archive' при confidence < 0.05).
-
-**Разблокирует (требует follow-up wave):**
-- **W6 investigate-tier re-audit** — committed action queries теперь legitimate path для DEAD-routes; нужен pass через W6 table заново (что live, что delete).
-- **W16.2 (analogy injection)** — chat unification (W14.5+W14.6) done, можно стартовать.
-- **W18 Фаза 2 (memory/)** — `graph_logic` + `state_graph` + `consolidation` всё ещё в `src/` корне (W14.7-11 не делали git mv). Open угол #1.
+**Что осталось pending:** W14.9 wiring callsites (`execute_deep` retrieval-gate,
+surprise gate в low-conf assist) → Open угол #2.
 
 ---
 
@@ -428,17 +397,6 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 | 4   | W14.8 overflow nodes (>50/ночь) не явно archived — workspace TTL чистит самостоятельно                                                                                | `src/process/night_cycle.py` MAX_INTEGRATION_BATCH | Spec говорит «archive с меткой 'недо-integrated'». Сейчас expire через TTL без marker. Низкий приоритет — TTL handles cleanup, marker для analytics |
 | 5   | W6 routes investigate-tier — после W14 несколько DEAD-routes стали legitimate, нужен re-audit                                                                          | `src/io/routes/misc.py` + W6 table в этом плане  | Pass через W6 table (lines 50+): для каждой DEAD/USED? row решить keep / delete. Workspace + committed action queries дают новый legitimate use case |
 
-
-### Design deviations — статус 2026-04-30
-
-✅ **4 deviations документированы** в [workspace-design.md](workspace-design.md) inline через **«Реальность W14.X»** блоки. Дизайн теперь reflect'ит actual implementation; будущая сессия читает design = читает код.
-
-**Закрытые (design = реальность):**
-
-1. `add(source, kind)` → `add(actor, action_kind)` — Action Memory taxonomy
-2. `actor="baddle"` only → `actor: "baddle"|"user"` — user_chat тоже в workspace
-3. Briefings `accumulate=True, ttl=3600` → `accumulate=False, immediate, ttl=24h/7d` — explicit POST publication
-4. `commit()` пишет `chat_log.jsonl` → scope mutation only + parallel `chat_history.jsonl` UI layer
 
 ### Decisions (не tech debt, не deviations — explicit choices)
 
