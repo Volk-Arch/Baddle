@@ -269,17 +269,20 @@ for node in graph.nodes:
 
 **Сделано:** workspace API (`add_note_query` / `list_pending_queries` /
 `mark_query_answered`) + W14.8 consumer (queries → `nodes_near` → answer
-в `ltm_recall_overnight` workspace для morning).
+в `ltm_recall_overnight` workspace для morning) + **`/assist/recall`
+endpoint** (W14.9 wiring A, 2026-04-30) — explicit user-recall path
+(POST `{q, limit≤20, node_id?}`), optional `node_id` вешает query через
+`add_note_query` для analytics.
 
-**TODO:** wiring callsites — нет caller'ов которые добавляют queries:
-- `execute_deep` если max_tokens cap'нул retrieval (отложено в W15 Power
-  territory когда retrieval-gate заточится под energy budget).
-- assist response с low-confidence через surprise indicator (нужен W14.X
-  surprise gate hook).
-- `/assist/recall?q=...` immediate-recall endpoint (cheap, можно сейчас).
+**TODO (auto-caller'ы):** queue без system-driven наполнения:
+- `execute_deep` если max_tokens cap'нул retrieval — **W15 Power territory**
+  (Power.cogload даст cap-сигнал когда retrieval-gate станет energy-driven).
+- assist response с low-confidence через surprise indicator — **W16 territory**
+  (analogy injection прояснит low-conf signal flow).
 
-Без caller'ов queue infra работает но не наполняется → W14.8 query
-processing — no-op ветка пока wiring не подключён.
+Без auto-caller'ов queue наполняется только через manual `/assist/recall`
+с `node_id`. W14.8 query processing работает но triggers редко. После
+W15 + W16 — automatic flow восстановится.
 
 Дневной режим: workspace **не делает** broad recall на каждое user-message. Hot path остаётся cheap (in-memory operations only).
 

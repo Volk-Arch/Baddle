@@ -1068,6 +1068,87 @@ def assist_bookmark():
     return jsonify({"ok": True, "node_id": node_id, "context": context})
 
 
+@assistant_bp.route("/assist/recall", methods=["POST"])
+def assist_recall():
+    """W14.9 wiring A — explicit user recall (synchronous LTM hit).
+
+    Дневной hot path не делает broad LTM recall (W14.9 lazy queue pattern —
+    notes.queries для ночного W14.8 processing). Этот endpoint — единственный
+    случай immediate LTM lookup: explicit user request «уточни X в моих
+    заметках».
+
+    Body:
+        {
+            "q": str,                  # query text
+            "limit": int = 5,          # max results (cap 20)
+            "node_id": int | None,     # optional: attach query как note
+                                       #   на committed-ноду (analytics)
+        }
+    Returns:
+        {ok: True, query: str,
+         results: [{idx, text, similarity, type, action_kind?, created_at?}, ...]}
+
+    Errors:
+        400 если q пустая
+        503 если embedding недоступен (camera mode / API down)
+    """
+    from ...api_backend import api_get_embedding
+    from ...memory.graph_logic import _graph
+    from ...memory import workspace
+    from ...process.night_cycle import _find_similar_ltm
+
+    data = request.get_json(silent=True) or {}
+    query = (data.get("q") or "").strip()
+    if not query:
+        return jsonify({"ok": False, "error": "q required"}), 400
+
+    limit = int(data.get("limit") or 5)
+    limit = max(1, min(limit, 20))   # clamp [1, 20]
+    node_id = data.get("node_id")
+
+    # Embedding — может fail при camera mode / LLM down
+    try:
+        q_emb = api_get_embedding(query)
+    except Exception as e:
+        log.debug(f"[recall] embedding failed: {e}")
+        return jsonify({"ok": False, "error": "embedding unavailable"}), 503
+    if not q_emb:
+        return jsonify({"ok": False, "error": "embedding unavailable"}), 503
+
+    similar = _find_similar_ltm(q_emb, k=limit)
+    nodes = _graph.get("nodes") or []
+    results: list[dict] = []
+    for sim, idx in similar:
+        if not (0 <= idx < len(nodes)):
+            continue
+        node = nodes[idx]
+        entry = {
+            "idx": int(idx),
+            "text": (node.get("text") or "")[:200],
+            "similarity": round(float(sim), 4),
+            "type": node.get("type"),
+        }
+        if node.get("action_kind"):
+            entry["action_kind"] = node["action_kind"]
+        if node.get("created_at"):
+            entry["created_at"] = node["created_at"]
+        results.append(entry)
+
+    # Optional: attach query как note на источник (для long-term analytics
+    # — какие recall'ы юзер делает чаще всего).
+    attached = False
+    if isinstance(node_id, int):
+        attached = workspace.add_note_query(
+            int(node_id), query, source="explicit_recall")
+
+    return jsonify({
+        "ok": True,
+        "query": query,
+        "results": results,
+        "note_attached": attached,
+    })
+
+
 # Profile routes extracted в src/io/routes/profile.py (W14.6b2).
 
 
