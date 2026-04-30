@@ -168,6 +168,19 @@ class JsonlStore:
 
 ### W13 — Audit assistant.py + cognitive_loop.py (4-8ч, fallback к W14)
 
+**Status 2026-04-30: 🟡 partial closure (60%)** — два прохода audit'a + closure pass:
+- ✅ Trivials done: 7+6 magic numbers → named constants, helpers extracted (`_clamp_01`, `_uncertainty_from_confidence`)
+- ✅ Premature commit fix: DMN action records defer post-dispatch (no graph node duplicate)
+- ✅ 1 architectural: `r.s_ne_decay()` API закрыл direct `aperture.value =` mutation
+- ⏳ **5 углов остались для full closure** — см. Open углы #6-10 ниже:
+  - #6 daily_spent dead metric (~10 мин)
+  - #7 DMN runners extract → `process/dmn_runners.py` (~1ч)
+  - #8 Night cycle + REM extract → `process/night_cycle.py` (~45 мин)
+  - #9 PE normalization → `r.combined_imbalance()` API (~30 мин)
+  - #10 `_check_prime_directive_record` IO+state split (~20 мин)
+
+**Когда W13 → ✅ closed:** после закрытия углов #6-10 (~3ч). Move в `git log --grep="W13"`.
+
 **Заменён W14** — оригинальный W13 был «искать magic numbers в больших файлах». W14 это включает + предлагает архитектурное решение для split. Если W14 невозможен/не подходит — fallback к audit-only W13.
 
 Эти два файла = **5733 LOC = 23% всего проекта**. Самые большие, активные, бизнес-логические. Hypothesis: там же скрыты следующие 12 расхождений с РГК (по аналогии с W0 для facade).
