@@ -21,7 +21,7 @@
 **Что дальше** — wave-by-wave впадание продолжается:
 ### Recommended next session actions
 
-- **W14.7 cognitive_loop split** (~2-3ч) — `process/bookkeeping.py` + briefings extract из cognitive_loop. Файл всё ещё ~2670 LOC. естественное продолжение W14.6
+- ✅ **W14.7 cognitive_loop split** (done 2026-04-30) — `process/bookkeeping.py` (674 LOC, BookkeepingMixin с 11 _check_*) + `process/briefings.py` (242 LOC, 10 free functions + registry). cognitive_loop.py 2719 → 1894 LOC (−30%).
 - **W14.8-11 ночной cycle** (~6-9ч итого) — sequential integration NREM (8) + lazy queue (9) + cross-batch REM (10) + synaptic homeostasis (11). Расширения над workspace primitive.
 - **W12 part Б jsonl_store primitive** (~1-2ч) → `src/storage/jsonl_store.py`. Лечит дубликат API в goals_store/plans/recurring/activity_log.
 - **W16.2 Analogy injection** (~3-3.5ч) → `src/transfer/analogies.py`. теперь разблокирован после W14.6
@@ -35,19 +35,6 @@
   [planning/chat-history-trim-plan.md](chat-history-trim-plan.md) (~2-2.5ч).
 
 См. подробности в [W18](#w18--file-structure-as-ontology-mirror-meta-wave-ontology-derived) ниже.
-
----
-
-## Закрытые waves
-
-Источники истины:
-- **`git log --oneline`** — what was committed when, с descriptive messages
-- **`memory/project_session_*`** snapshots — narrative summaries по сессиям
-  (включая context, lessons, design deviations)
-
-Done log как отдельная таблица **удалена 2026-04-29** — дублировала git log
-без added value (per `feedback_decisions_minimal` принцип). Если нужен
-aggregated view закрытого — `git log --oneline --grep="^W"` достаточно.
 
 ---
 

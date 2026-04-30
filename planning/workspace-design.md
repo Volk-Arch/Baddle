@@ -140,17 +140,14 @@ Plus `src/io/state.py` (273 LOC) — state helpers (extracted из assistant.py 
 
 `assistant.py` остаётся как **bootstrap shell** (55 LOC): re-exports из io.state + import io.routes (trigger blueprint registration). Backward-compat для `from src.assistant import _load_state` (cognitive_loop / detectors / assistant_exec / tests) + `from src.assistant import assistant_bp` (ui.py) + `from src.assistant import get_hrv_manager` (test_capacity monkeypatch).
 
-### W14.7 — Decompose cognitive_loop.py (~2-3ч) ⏳ pending
+### W14.7 — Decompose cognitive_loop.py ✅ done 2026-04-30
 
-После migration `_check_*` детекторов в workspace.add — _cognitive_loop сильно упрощается:
+**Реальность:**
+- `process/bookkeeping.py` (674 LOC) — `BookkeepingMixin` class с 11 `_check_*`: workspace_cleanup/select, action_outcomes, user_surprise, prime_directive_record, hrv_push, heartbeat, cognitive_load_update, agency_update, activity_cost, graph_flush. CognitiveLoop наследует mixin.
+- `process/briefings.py` (242 LOC) — 10 `_briefing_*` free functions + 2 status helpers + `_BRIEFING_SECTIONS` registry. Все функции принимают `loop` arg, не имеют state.
+- `process/cognitive_loop.py` 2719 → **1894 LOC** (−30%). Что осталось: main loop body, _advance_tick, _run_dmn_*/run_pump_bridge/_run_night_cycle (heavy DMN), _find_distant_pair + helpers, get_status, singleton.
 
-- `cognitive_loop.py` — main loop + `_advance_tick` (~1200, ужмётся ещё после W11 #2 NAND consolidation)
-- `bookkeeping.py` — `_check_heartbeat` / `_check_graph_flush` / `_check_activity_cost` / `_check_cognitive_load_update` (~400)
-- `briefings.py` — `_build_morning_briefing_*` / `_build_current_state_signature` (~500)
-
-DMN/REM heavy work остаётся отдельно: `pump.py` (mental operator, day+night) и `consolidation.py` (night housekeeping) — разная семантика, склейка отвергнута. См. cleanup-plan W11 #3.
-
-**Pending state:** `process/cognitive_loop.py` ещё ~2670 LOC. После W14.7 → ~1200 main + 400 bookkeeping + 500 briefings.
+DMN/REM heavy work (`_run_*`) остаётся в core — complex state interaction. `pump.py` (mental operator) + `consolidation.py` (night housekeeping) остаются отдельно как и было.
 
 ### W14.8 — Sequential integration (NREM + emergent REM в одном проходе, ~3-4ч) ⏳ pending
 
