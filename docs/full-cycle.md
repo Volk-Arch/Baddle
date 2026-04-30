@@ -16,9 +16,9 @@
 **Динамика** живёт в двух симметричных объектах:
 
 - **Состояние пользователя** (UserState) — дофамин от feedback'а, серотонин от когерентности HRV, норадреналин от HRV-стресса, выгорание от отказов, валентность от подписанного feedback'а, ожидания как EMA от реальности.
-- **Состояние системы** (Neurochem) — дофамин от различия (d) в тике, серотонин от стабильности изменений весов (ΔW), норадреналин от энтропии распределения весов, накопитель конфликтов от d·(1−серотонин), недавняя ошибка предсказания награды (RPE) от модуля разности posterior и prior, зрелость растёт по verifieds.
+- **Состояние системы** (`_rgk.system` Resonator) — дофамин (gain) от различия (d) в тике, серотонин (hyst) от стабильности изменений весов (ΔW), норадреналин (aperture) от энтропии распределения весов, ацетилхолин (plasticity) от частоты добавления нод и качества DMN-мостов, ГАМК (damping) от freeze-flag и scattering-proxy. Pressure layer (`_rgk.conflict/silence_press/imbalance_press`) — накопитель конфликтов от d·(1−серотонин) и др. Недавняя ошибка предсказания награды (RPE) от модуля разности posterior и prior, зрелость растёт по verifieds.
 
-Плюс: **рассогласование** (sync_error) = ‖UserState − Neurochem‖ в 3D, **граф контента** с embedding-ами и матрицей различий в тике (зоны NAND: согласие / исследование / конфликт), **цикл когнитивной петли** (DMN 10 минут, state_walk 20 минут, ночной цикл 24 часа, briefing 24 часа, foreground-тик при `/graph/tick`), **state_graph** как append-only git-аудит (каждый тик → запись), **meta-tick** на хвосте из 20 последних состояний (паттерны stuck / rejection / rpe / monotony).
+Плюс: **рассогласование** (sync_error) = ‖`_rgk.user.vector()` − `_rgk.system.vector()`‖ в 5D chem-пространстве (DA/5HT/NE/ACh/GABA), **граф контента** с embedding-ами и матрицей различий в тике (зоны NAND: согласие / исследование / конфликт), **цикл когнитивной петли** (DMN 10 минут, state_walk 20 минут, ночной цикл 24 часа, briefing 24 часа, foreground-тик при `/graph/tick`), **state_graph** как append-only git-аудит (каждый тик → запись), **meta-tick** на хвосте из 20 последних состояний (паттерны stuck / rejection / rpe / monotony).
 
 Статика хранится и меняется редко (когда явно добавляешь / решаешь). Динамика живёт каждую секунду — апдейт от сигналов, от тика, от ночного цикла. Статика читается в LLM-промпт; динамика при резолве пишется в статику (goals / архив), валентность / нейрохимия реагируют на feedback.
 
@@ -26,7 +26,7 @@
 
 ## Прайм-директива
 
-Одна метрика меряет всё: **рассогласование** (sync_error) = ‖UserState − Neurochem‖ в 3D нейрохимическом пространстве (дофамин / серотонин / норадреналин). Фича оценивается по одному критерию — снижает ли она рассинхрон с конкретным пользователем.
+Одна метрика меряет всё: **рассогласование** (sync_error) = ‖`_rgk.user.vector()` − `_rgk.system.vector()`‖ в 5D chem-пространстве (DA/5HT/NE/ACh/GABA). Per-axis breakdown — `sync_error_wave`, диагностика «по которой частоте расхождение». Фича оценивается по одному критерию — снижает ли она рассинхрон с конкретным пользователем.
 
 Отсюда **режим синхронизации** (sync_regime) ∈ {FLOW / REST / PROTECT / CONFESS} — адаптивное поведение. Детали — [symbiosis-design.md](symbiosis-design.md). Полный предиктивный контур — [friston-loop.md](friston-loop.md).
 
@@ -100,15 +100,15 @@
 
 ## Где что живёт
 
-**Статика:** [user_profile.py](../src/user_profile.py), [goals_store.py](../src/goals_store.py), [solved_archive.py](../src/solved_archive.py) → [storage.md](storage.md).
+**Статика:** [user_profile.py](../src/user_profile.py), [goals_store.py](../src/storage/goals_store.py), [solved_archive.py](../src/solved_archive.py) → [storage.md](storage.md).
 
 **Динамическое состояние:** [user_state.py](../src/user_state.py) + [neurochem.py](../src/neurochem.py) + [horizon.py](../src/horizon.py) → [symbiosis-design.md](symbiosis-design.md), [friston-loop.md](friston-loop.md).
 
-**Динамическая работа:** [cognitive_loop.py](../src/cognitive_loop.py) + [tick_nand.py](../src/tick_nand.py) + [thinking.py](../src/thinking.py) + [meta_tick.py](../src/meta_tick.py) → [tick-design.md](tick-design.md), [dmn-scout-design.md](dmn-scout-design.md), [episodic-memory.md](episodic-memory.md).
+**Динамическая работа:** [cognitive_loop.py](../src/process/cognitive_loop.py) + [nand.py](../src/process/nand.py) → [tick-design.md](tick-design.md), [dmn-scout-design.md](dmn-scout-design.md), [episodic-memory.md](episodic-memory.md).
 
-**Операции:** [pump_logic.py](../src/pump_logic.py) + SmartDC + embedding-first → [thinking-operations.md](thinking-operations.md).
+**Операции:** [pump.py](../src/pump.py) + SmartDC + embedding-first → [thinking-operations.md](thinking-operations.md).
 
-**Граф / persistence:** [graph_logic.py](../src/graph_logic.py) + [state_graph.py](../src/state_graph.py) + [consolidation.py](../src/consolidation.py) → [nand-architecture.md](nand-architecture.md), [episodic-memory.md](episodic-memory.md).
+**Граф / persistence:** [graph_logic.py](../src/memory/graph_logic.py) + [state_graph.py](../src/memory/state_graph.py) + [consolidation.py](../src/memory/consolidation.py) → [nand-architecture.md](nand-architecture.md), [episodic-memory.md](episodic-memory.md).
 
 **UI:** `templates/index.html`, `static/js/{assistant,graph,modes}.js`, `static/css/style.css`.
 

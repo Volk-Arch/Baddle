@@ -23,7 +23,7 @@ import random
 import numpy as np
 import pytest
 
-from src.rgk import (
+from src.substrate.rgk import (
     РГК,
     Resonator,
     _USER_DECAYS,
@@ -197,40 +197,193 @@ class TestCouplingConsistency:
     См. docs/neurochem-design.md §10A.
     """
 
+    _ALL_AXES = ("gain", "hyst", "aperture", "plasticity", "damping")
+
     def test_sync_error_zero_when_vectors_equal(self):
         r = РГК()
-        for axis in ("gain", "hyst", "aperture"):
+        for axis in self._ALL_AXES:
             getattr(r.user, axis).value = 0.5
             getattr(r.system, axis).value = 0.5
         assert r.sync_error() == pytest.approx(0.0, abs=TOL)
 
     def test_sync_error_symmetric(self):
-        """‖a-b‖ == ‖b-a‖."""
+        """‖a-b‖ == ‖b-a‖ через все 5 axes."""
         r = РГК()
-        r.user.gain.value, r.user.hyst.value, r.user.aperture.value = 0.7, 0.3, 0.5
-        r.system.gain.value, r.system.hyst.value, r.system.aperture.value = 0.3, 0.7, 0.5
+        u_vals = {"gain": 0.7, "hyst": 0.3, "aperture": 0.5, "plasticity": 0.8, "damping": 0.2}
+        s_vals = {"gain": 0.3, "hyst": 0.7, "aperture": 0.5, "plasticity": 0.2, "damping": 0.8}
+        for axis in self._ALL_AXES:
+            getattr(r.user, axis).value = u_vals[axis]
+            getattr(r.system, axis).value = s_vals[axis]
         e1 = r.sync_error()
-        # Swap user ↔ system
-        for axis in ("gain", "hyst", "aperture"):
+        for axis in self._ALL_AXES:
             u, s = getattr(r.user, axis), getattr(r.system, axis)
             u.value, s.value = s.value, u.value
         e2 = r.sync_error()
         assert e1 == pytest.approx(e2, abs=TOL)
 
     def test_sync_error_max_distance(self):
-        """Worst case [0,0,0] vs [1,1,1] = √3."""
+        """Worst case [0,0,0,0,0] vs [1,1,1,1,1] = √5 (5D chem-space)."""
         r = РГК()
-        for axis in ("gain", "hyst", "aperture"):
+        for axis in self._ALL_AXES:
             getattr(r.user, axis).value = 0.0
             getattr(r.system, axis).value = 1.0
-        assert r.sync_error() == pytest.approx(math.sqrt(3), abs=TOL)
+        assert r.sync_error() == pytest.approx(math.sqrt(5), abs=TOL)
 
     @pytest.mark.parametrize("seed", SEEDS)
     def test_sync_error_in_bounds_random(self, seed):
         r = _run_random_trace(seed, steps=100)
         e = r.sync_error()
-        assert 0.0 <= e <= math.sqrt(3) + TOL, \
-            f"seed={seed} sync_error={e:.4f} out of [0, √3]"
+        assert 0.0 <= e <= math.sqrt(5) + TOL, \
+            f"seed={seed} sync_error={e:.4f} out of [0, √5]"
+
+    # ── W16.1: per-axis breakdown ──────────────────────────────────────
+
+    def test_sync_error_wave_zero_when_vectors_equal(self):
+        """Все 5 axes = 0 когда user/system совпадают."""
+        r = РГК()
+        for axis in ("gain", "hyst", "aperture", "plasticity", "damping"):
+            getattr(r.user, axis).value = 0.5
+            getattr(r.system, axis).value = 0.5
+        wave = r.sync_error_wave()
+        for axis_name, val in wave["axes"].items():
+            assert val == pytest.approx(0.0, abs=TOL), \
+                f"{axis_name} expected 0.0, got {val}"
+        assert wave["max_value"] == pytest.approx(0.0, abs=TOL)
+        assert wave["scalar_5d"] == pytest.approx(0.0, abs=TOL)
+
+    def test_sync_error_wave_max_axis_correct(self):
+        """Max axis identifier правильно показывает наибольшее расхождение."""
+        r = РГК()
+        # baseline 0.5/0.5 на всех; намеренно разводим ACh
+        for axis in ("gain", "hyst", "aperture", "plasticity", "damping"):
+            getattr(r.user, axis).value = 0.5
+            getattr(r.system, axis).value = 0.5
+        r.user.plasticity.value = 0.9
+        r.system.plasticity.value = 0.1  # 0.8 расхождение по ACh
+        wave = r.sync_error_wave()
+        assert wave["max_axis"] == "acetylcholine_plasticity"
+        assert wave["max_value"] == pytest.approx(0.8, abs=TOL)
+
+    def test_sync_error_wave_keys_complete(self):
+        """Wave dict содержит все 5 chem axes + meta-поля."""
+        r = РГК()
+        wave = r.sync_error_wave()
+        assert set(wave["axes"].keys()) == {
+            "dopamine_gain", "serotonin_hysteresis", "norepinephrine_aperture", "acetylcholine_plasticity", "gaba_damping"
+        }
+        assert "max_axis" in wave
+        assert "max_value" in wave
+        assert "scalar_5d" in wave
+
+    @pytest.mark.parametrize("seed", SEEDS)
+    def test_sync_error_wave_axes_in_bounds_random(self, seed):
+        """Каждое axis amplitude ∈ [0, 1] на random traces."""
+        r = _run_random_trace(seed, steps=100)
+        wave = r.sync_error_wave()
+        for axis_name, val in wave["axes"].items():
+            assert 0.0 <= val <= 1.0 + TOL, \
+                f"seed={seed} {axis_name}={val} out of [0, 1]"
+        # scalar_5d ≤ √5 (worst case all 5 axes maxed)
+        assert 0.0 <= wave["scalar_5d"] <= math.sqrt(5) + TOL, \
+            f"seed={seed} scalar_5d={wave['scalar_5d']}"
+
+    def test_sync_error_wave_scalar_5d_matches_compute_sync_error(self):
+        """После 5D clean break (2026-04-28) scalar_5d == compute_sync_error.
+        Wave всё равно полезен для axes/max_axis breakdown.
+
+        Tol 1e-3 потому что wave round'ит scalar_5d до 4 знаков перед exposure.
+        """
+        r = РГК()
+        r.user.plasticity.value = 0.8
+        r.system.plasticity.value = 0.3
+        r.user.damping.value = 0.3
+        r.system.damping.value = 0.7
+        r.user.gain.value = 0.6
+        r.system.gain.value = 0.4
+        scalar = r.sync_error()
+        wave = r.sync_error_wave()
+        assert wave["scalar_5d"] == pytest.approx(scalar, abs=1e-3)
+
+    # ── W16.1b: phase-aware comparison ────────────────────────────────
+
+    def test_phase_per_axis_first_call_zero_velocities(self):
+        """Первый call — нет baseline snapshot, все velocities = 0."""
+        r = РГК()
+        phase = r.phase_per_axis()
+        for axis in self._ALL_AXES:
+            # _ALL_AXES = ("gain", "hyst", "aperture", "plasticity", "damping")
+            # phase keys = compound naming через _AXIS_FIELDS
+            pass
+        # Use compound axis keys that compute_sync_error_wave produces
+        for axis_key in ("dopamine_gain", "serotonin_hysteresis",
+                         "norepinephrine_aperture", "acetylcholine_plasticity",
+                         "gaba_damping"):
+            assert phase[axis_key]["user_velocity"] == 0.0
+            assert phase[axis_key]["system_velocity"] == 0.0
+            assert phase[axis_key]["mismatch"] is False
+        assert phase["_snapshot_age_s"] is None
+        assert phase["_mismatch_count"] == 0
+
+    def test_phase_detects_opposite_velocities(self):
+        """User вверх + system вниз на одной axis — mismatch=True."""
+        import time as _t
+        r = РГК()
+        # Установить baseline
+        r.user.gain.value = 0.5
+        r.system.gain.value = 0.5
+        r.phase_per_axis()  # creates snapshot
+        # Симулируем что прошло 30s — minimal age для refresh
+        snap = r._phase_snapshot
+        snap["ts"] = _t.time() - 30.0
+        # User поднял gain на 0.4, system опустил на 0.4 → velocity ±0.0133 > 0.005 noise
+        r.user.gain.value = 0.9
+        r.system.gain.value = 0.1
+        phase = r.phase_per_axis()
+        da = phase["dopamine_gain"]
+        assert da["user_velocity"] > 0
+        assert da["system_velocity"] < 0
+        assert da["mismatch"] is True
+        assert phase["_mismatch_count"] >= 1
+
+    def test_phase_no_mismatch_below_noise(self):
+        """Velocity ниже noise threshold → mismatch=False даже при opposite signs."""
+        import time as _t
+        r = РГК()
+        r.user.gain.value = 0.5
+        r.system.gain.value = 0.5
+        r.phase_per_axis()
+        snap = r._phase_snapshot
+        snap["ts"] = _t.time() - 60.0
+        # Микроскопическое движение в opposite directions — ниже noise
+        r.user.gain.value = 0.5001
+        r.system.gain.value = 0.4999
+        phase = r.phase_per_axis()
+        da = phase["dopamine_gain"]
+        # Velocities ~ ±1.6e-6 / sec — заведомо ниже PHASE_VELOCITY_NOISE=0.005
+        assert da["mismatch"] is False
+
+    def test_phase_no_mismatch_same_direction(self):
+        """Both вверх или оба вниз — sync drift, не mismatch."""
+        import time as _t
+        r = РГК()
+        r.user.gain.value = 0.3
+        r.system.gain.value = 0.3
+        r.phase_per_axis()
+        snap = r._phase_snapshot
+        snap["ts"] = _t.time() - 60.0
+        # Both up — sync drift
+        r.user.gain.value = 0.7
+        r.system.gain.value = 0.6
+        phase = r.phase_per_axis()
+        assert phase["dopamine_gain"]["mismatch"] is False
+
+    def test_phase_included_in_sync_error_wave(self):
+        """compute_sync_error_wave включает 'phases' field."""
+        r = РГК()
+        wave = r.sync_error_wave()
+        assert "phases" in wave
+        assert "_mismatch_count" in wave["phases"]
+        assert "dopamine_gain" in wave["phases"]
 
     @pytest.mark.skip(reason="Requires actual counter-wave generation (step(obs, dt) with delay buffer), Tier 2 — see TODO.md")
     def test_counter_wave_reduces_sync_error(self):
@@ -345,7 +498,7 @@ class TestPhaseAIdentity:
 
     def test_user_state_scalars(self, rgk):
         got = rgk.project("user_state")
-        for k in ("dopamine", "serotonin", "norepinephrine",
+        for k in ("dopamine_gain", "serotonin_hysteresis", "norepinephrine_aperture",
                   "valence", "burnout", "agency", "expectation",
                   "surprise", "imbalance"):
             assert got[k] == pytest.approx(EXPECTED_USER[k], abs=TOL), \
@@ -372,7 +525,7 @@ class TestPhaseAIdentity:
 
     def test_system_identity(self, rgk):
         got = rgk.project("system")
-        for k in ("dopamine", "serotonin", "norepinephrine",
+        for k in ("dopamine_gain", "serotonin_hysteresis", "norepinephrine_aperture",
                   "gamma", "recent_rpe", "self_imbalance"):
             assert got[k] == pytest.approx(EXPECTED_SYS[k], abs=TOL), \
                 f"{k}: got={got[k]} exp={EXPECTED_SYS[k]}"
@@ -401,19 +554,19 @@ class TestPhaseDFeeders:
     """
 
     def test_user_acetylcholine_default(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         us = UserState()
         assert us.acetylcholine == pytest.approx(0.5, abs=TOL)
 
     def test_user_acetylcholine_novelty(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         us = UserState()
         # Initial 0.5, decay 0.9 → after feed(0.8): 0.9*0.5 + 0.1*0.8 = 0.53
         us.feed_acetylcholine(novelty=0.8)
         assert us.acetylcholine == pytest.approx(0.53, abs=TOL)
 
     def test_user_acetylcholine_boost_clamps_to_min_085(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         us = UserState()
         # boost=True with low novelty → still bumps to ≥0.85
         us.feed_acetylcholine(novelty=0.3, boost=True)
@@ -422,19 +575,19 @@ class TestPhaseDFeeders:
         assert us.acetylcholine == pytest.approx(0.5525, abs=TOL)
 
     def test_user_gaba_default(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         us = UserState()
         assert us.gaba == pytest.approx(0.5, abs=TOL)
 
     def test_user_gaba_high_when_focused(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         us = UserState()
         # focus_residue=0.0 (default) → 1-0 = 1.0 → 0.95*0.5+0.05*1.0 = 0.525
         us.feed_gaba()
         assert us.gaba == pytest.approx(0.525, abs=TOL)
 
     def test_user_gaba_low_when_scattered(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         us = UserState()
         us.focus_residue = 0.9
         # 1-0.9 = 0.1 → 0.95*0.5+0.05*0.1 = 0.48
@@ -468,7 +621,7 @@ class TestPhaseDFeeders:
         assert r.system.damping.value == pytest.approx(0.5388, abs=1e-4)
 
     def test_user_balance_method(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         us = UserState(dopamine=0.7, serotonin=0.6, norepinephrine=0.4)
         # plasticity=damping=0.5 default → (0.7·0.4·0.5)/(0.6·0.5) = 0.14/0.30 = 0.467
         assert us.balance() == pytest.approx(0.4667, abs=1e-3)
@@ -500,14 +653,14 @@ class TestNamedState8Region:
         ("insight",  0.85, 0.50, 0.40, 0.95, 0.50),
     ])
     def test_target_profile_maps_to_region(self, region, da, s, ne, ach, gaba):
-        from src.user_state_map import nearest_named_state
+        from src.substrate.user_state_map import nearest_named_state
         result = nearest_named_state(da=da, s=s, ne=ne, ach=ach, gaba=gaba)
         assert result["key"] == region, \
             f"target profile for {region} mapped to {result['key']}"
         assert result["distance"] == pytest.approx(0.0, abs=1e-6)
 
     def test_list_named_states_returns_8(self):
-        from src.user_state_map import list_named_states
+        from src.substrate.user_state_map import list_named_states
         states = list_named_states()
         assert len(states) == 8
         assert {s["key"] for s in states} == {
@@ -517,14 +670,14 @@ class TestNamedState8Region:
 
     def test_ach_gaba_default_05_for_legacy_callers(self):
         """ACh/GABA необязательные — default 0.5 для backward-compat."""
-        from src.user_state_map import nearest_named_state
+        from src.substrate.user_state_map import nearest_named_state
         result = nearest_named_state(da=0.7, s=0.6, ne=0.6)
         # ach/gaba defaulted to 0.5 — ближе к flow (его профиль 0.7,0.6,0.6,0.7,0.5)
         # дистанция не нулевая (ach offset 0.2) но flow ближайший
         assert result["key"] == "flow"
 
     def test_user_named_state_uses_chem_profile(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         us = UserState(dopamine=0.6, serotonin=0.5, norepinephrine=0.3)
         us.acetylcholine = 0.9
         # Профиль (0.6, 0.5, 0.3, 0.9, 0.5) совпадает с explore exact
@@ -589,7 +742,8 @@ class TestApertureDerivation:
         """Resonance-aware cap: при frequency_regime='short_wave' (стресс)
         панорамная апертура капится в 0.4 — не запускать длинную волну
         когда юзер на коротком ритме."""
-        from src import api_backend, user_state
+        from src import api_backend
+        from src.substrate import user_state
         # Force short_wave: coherence < 0.4 OR NE > 0.75
         api_backend._settings["deep_aperture"] = 0.95   # raw панорамный
         user_state._global_user = None
@@ -605,7 +759,8 @@ class TestApertureDerivation:
         assert get_aperture() == pytest.approx(0.95, abs=1e-6)
 
     def teardown_method(self):
-        from src import api_backend, user_state
+        from src import api_backend
+        from src.substrate import user_state
         api_backend._settings.pop("deep_aperture", None)
         user_state._global_user = None
 
@@ -619,7 +774,7 @@ class TestCounterWaveActivation:
     """
 
     def test_user_state_mode_default_R(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         u = UserState()
         assert u.mode == "R"
 
@@ -629,7 +784,7 @@ class TestCounterWaveActivation:
 
     def test_user_state_mode_flips_on_perturbation(self):
         """Гистерезис ACT=0.15 / REC=0.08."""
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         u = UserState()
         # R → C при perturbation > 0.15
         u.update_mode(0.20)
@@ -649,7 +804,7 @@ class TestCounterWaveActivation:
         assert r.system.mode == "R"
 
     def test_user_state_to_dict_includes_mode(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         u = UserState()
         u.update_mode(0.2)
         d = u.to_dict()
@@ -670,13 +825,13 @@ class TestSingletonRGK:
     один объект."""
 
     def test_get_global_rgk_returns_singleton(self):
-        from src.rgk import get_global_rgk
+        from src.substrate.rgk import get_global_rgk
         a = get_global_rgk()
         b = get_global_rgk()
         assert a is b
 
     def test_reset_global_rgk_returns_fresh(self):
-        from src.rgk import get_global_rgk, reset_global_rgk
+        from src.substrate.rgk import get_global_rgk, reset_global_rgk
         a = get_global_rgk()
         b = reset_global_rgk()
         assert a is not b
@@ -685,32 +840,32 @@ class TestSingletonRGK:
 
     def test_user_state_default_creates_own_rgk(self):
         """Backward compat: UserState() без rgk= создаёт собственный РГК."""
-        from src.user_state import UserState
-        from src.rgk import get_global_rgk
+        from src.substrate.user_state import UserState
+        from src.substrate.rgk import get_global_rgk
         u = UserState()
         assert u._rgk is not get_global_rgk()
 
     def test_user_state_with_explicit_rgk_shares(self):
         """Explicit rgk= sharing — production pattern."""
-        from src.user_state import UserState
-        from src.rgk import РГК
+        from src.substrate.user_state import UserState
+        from src.substrate.rgk import РГК
         rgk = РГК()
         u = UserState(rgk=rgk)
         assert u._rgk is rgk
 
     def test_production_bootstrap_shares_global(self):
         """get_user_state() + CognitiveState — каскад зеркал на одном РГК."""
-        from src.rgk import reset_global_rgk
+        from src.substrate.rgk import reset_global_rgk
         reset_global_rgk()
         # Reset global UserState и global CognitiveState — иначе видим
         # инстансы из прошлых тестов с другим _rgk.
-        import src.user_state
-        src.user_state._global_user = None
-        import src.horizon
-        src.horizon._global_state = None
+        import src.substrate.user_state
+        src.substrate.user_state._global_user = None
+        import src.substrate.horizon
+        src.substrate.horizon._global_state = None
 
-        from src.user_state import get_user_state
-        from src.horizon import get_global_state
+        from src.substrate.user_state import get_user_state
+        from src.substrate.horizon import get_global_state
         u = get_user_state()
         gs = get_global_state()
         assert u._rgk is gs.rgk
@@ -722,30 +877,30 @@ class TestProjectExpansion:
     """B4 Wave 1: project() расширен chem-only derivations."""
 
     def test_user_state_project_has_phase_d_chem(self):
-        from src.rgk import РГК
+        from src.substrate.rgk import РГК
         r = РГК()
         p = r.project("user_state")
         # Phase D 5-axis + B0 mode
-        assert "acetylcholine" in p
-        assert "gaba" in p
+        assert "acetylcholine_plasticity" in p
+        assert "gaba_damping" in p
         assert "balance" in p
         assert "mode" in p
         assert p["mode"] == "R"
 
     def test_user_state_project_has_attribution(self):
-        from src.rgk import РГК
+        from src.substrate.rgk import РГК
         r = РГК()
         # Сместим user vector чтобы attribution был не "none"
         r.user.gain.value = 0.9    # dopamine high
         r.user.hyst.value = 0.5
         r.user.aperture.value = 0.5
         p = r.project("user_state")
-        assert p["attribution"] == "dopamine"
+        assert p["attribution"] == "dopamine_gain"
         assert p["attribution_signed"] > 0
         assert p["attribution_magnitude"] > 0
 
     def test_user_state_project_attribution_none_when_small(self):
-        from src.rgk import РГК
+        from src.substrate.rgk import РГК
         r = РГК()
         # vector ≈ baseline → mag < 0.05 → "none"
         p = r.project("user_state")
@@ -753,24 +908,24 @@ class TestProjectExpansion:
         assert p["attribution_signed"] == 0.0
 
     def test_user_state_agency_gap(self):
-        from src.rgk import РГК
+        from src.substrate.rgk import РГК
         r = РГК()
         r.agency.value = 0.3
         p = r.project("user_state")
         assert p["agency_gap"] == pytest.approx(0.7, abs=1e-6)
 
     def test_system_project_has_phase_d_chem(self):
-        from src.rgk import РГК
+        from src.substrate.rgk import РГК
         r = РГК()
         p = r.project("system")
-        assert "acetylcholine" in p
-        assert "gaba" in p
+        assert "acetylcholine_plasticity" in p
+        assert "gaba_damping" in p
         assert "balance" in p
         assert "mode" in p
 
     def test_user_state_property_delegates_match_project(self):
         """UserState properties и project() должны давать идентичные значения."""
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         u = UserState()
         u._rgk.user.gain.value = 0.8
         p = u._rgk.project("user_state")
@@ -791,7 +946,7 @@ class TestStateMoveAndProjectors:
 
     def test_user_state_hrv_proxy_writes_to_rgk(self):
         """UserState.hrv_coherence теперь @property → читает/пишет _rgk."""
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         u = UserState()
         assert u.hrv_coherence is None
         u.hrv_coherence = 0.7
@@ -801,19 +956,19 @@ class TestStateMoveAndProjectors:
         assert u.hrv_coherence == 0.3
 
     def test_user_state_activity_proxy(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         u = UserState()
         u.activity_magnitude = 0.8
         assert u._rgk.activity_magnitude == 0.8
 
     def test_user_state_day_summary_proxy(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         u = UserState()
         u.day_summary["2026-04-25"] = {"tasks_started": 3}
         assert u._rgk.day_summary["2026-04-25"]["tasks_started"] == 3
 
     def test_frequency_regime_long_wave(self):
-        from src.rgk import РГК
+        from src.substrate.rgk import РГК
         r = РГК()
         r.hrv_coherence = 0.7
         r.hrv_rmssd = 35.0
@@ -822,32 +977,32 @@ class TestStateMoveAndProjectors:
         assert r.project("user_state")["frequency_regime"] == "long_wave"
 
     def test_frequency_regime_short_wave_low_coh(self):
-        from src.rgk import РГК
+        from src.substrate.rgk import РГК
         r = РГК()
         r.hrv_coherence = 0.3
         r.hrv_rmssd = 20.0
         assert r.frequency_regime() == "short_wave"
 
     def test_frequency_regime_flat_no_hrv(self):
-        from src.rgk import РГК
+        from src.substrate.rgk import РГК
         r = РГК()
         assert r.frequency_regime() == "flat"
 
     def test_hrv_surprise_zero_when_no_baseline(self):
-        from src.rgk import РГК
+        from src.substrate.rgk import РГК
         r = РГК()
         r.hrv_coherence = 0.7
         # baseline не seeded → 0
         assert r.hrv_surprise() == 0.0
 
     def test_activity_zone_no_hrv(self):
-        from src.rgk import РГК
+        from src.substrate.rgk import РГК
         r = РГК()
         z = r.activity_zone()
         assert z["key"] is None
 
     def test_activity_zone_recovery(self):
-        from src.rgk import РГК
+        from src.substrate.rgk import РГК
         r = РГК()
         r.hrv_coherence = 0.7
         r.activity_magnitude = 0.1   # not active
@@ -856,7 +1011,7 @@ class TestStateMoveAndProjectors:
 
     def test_user_state_delegates_match_rgk(self):
         """UserState.frequency_regime/hrv_surprise/activity_zone делегируют."""
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         u = UserState()
         u.hrv_coherence = 0.5
         u.activity_magnitude = 0.6
@@ -873,7 +1028,7 @@ class TestWave3Projectors:
     _feedback_counts больше не дублируется — все callers пишут в _rgk._fb."""
 
     def test_project_named_state_returns_8_region_dict(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         u = UserState(dopamine=0.6, serotonin=0.5, norepinephrine=0.3)
         u.acetylcholine = 0.9
         ns = u._rgk.project("named_state")
@@ -882,14 +1037,14 @@ class TestWave3Projectors:
 
     def test_user_named_state_property_matches_project(self):
         """UserState.named_state ≡ project("named_state")."""
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         u = UserState(dopamine=0.4, serotonin=0.7, norepinephrine=0.5)
         u.acetylcholine = 0.5
         u.gaba = 0.8
         assert u.named_state == u._rgk.project("named_state")
 
     def test_project_capacity_returns_indicators_dict(self):
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         u = UserState(dopamine=0.6, serotonin=0.6, burnout=0.0)
         u.hrv_coherence = 0.7
         u.cognitive_load_today = 0.2
@@ -902,7 +1057,7 @@ class TestWave3Projectors:
     def test_capacity_failures_match_old_compute(self):
         """compute_capacity_indicators(user) ≡ project('capacity')
         ≡ исходная логика — все три fail-конфигурации (phys/affect/cogload)."""
-        from src.user_state import UserState, compute_capacity_indicators
+        from src.substrate.user_state import UserState, compute_capacity_indicators
         u = UserState(dopamine=0.2, serotonin=0.2, burnout=0.5)
         u.hrv_coherence = 0.3
         u.cognitive_load_today = 0.8
@@ -920,7 +1075,7 @@ class TestWave3Projectors:
     def test_feedback_counts_shared_with_rgk_fb(self):
         """`apply_feedback` пишет в `_rgk._fb` (single source); _feedback_counts
         дубликат удалён."""
-        from src.user_state import UserState
+        from src.substrate.user_state import UserState
         u = UserState()
         assert not hasattr(u, "_feedback_counts"), \
             "_feedback_counts удалён в Wave 3 — UserState не должен его держать"

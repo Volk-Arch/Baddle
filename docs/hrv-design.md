@@ -23,7 +23,7 @@ HRV **не модулирует системную нейрохимию**. HRV �
 - **Норадреналин пользователя** (UserState.norepinephrine) — через стресс
 - **Величину активности** (UserState.activity_magnitude) — через акселерометр
 
-Neurochem (системная сторона) эволюционирует по собственной динамике графа. Разделение — в [symbiosis-design.md](symbiosis-design.md).
+`_rgk.system` (системная сторона) эволюционирует по собственной динамике графа. Разделение — в [symbiosis-design.md](symbiosis-design.md).
 
 Движение + когерентность дают 4-зонную классификацию (activity_zone): recovery / stress_rest / healthy_load / overload. Детали — в [user-model-design.md § Activity zone](user-model-design.md).
 
@@ -192,10 +192,10 @@ Neurochem (системная сторона) эволюционирует по 
 
 ## Где в коде
 
-- [src/hrv_manager.py](../src/hrv_manager.py) — HRVManager с симулятором и скелетом для Polar.
-- [src/hrv_metrics.py](../src/hrv_metrics.py) — `calculate_rmssd`, `calculate_hrv_metrics`, `hrv_to_baddle_state` (mapping в ширину/ориентацию).
-- [cognitive_loop._check_hrv_push](../src/cognitive_loop.py) — раз в 15 секунд синхронизирует stream → UserState.
-- Endpoints `/hrv/*` в [assistant.py](../src/assistant.py).
+- [src/sensors/manager.py](../src/sensors/manager.py) — HRVManager с симулятором и скелетом для Polar.
+- [src/sensors/metrics.py](../src/sensors/metrics.py) — `calculate_rmssd`, `calculate_hrv_metrics`, `hrv_to_baddle_state` (mapping в ширину/ориентацию).
+- [cognitive_loop._check_hrv_push](../src/process/cognitive_loop.py) — раз в 15 секунд синхронизирует stream → UserState.
+- Endpoints `/hrv/*` в [src/graph_routes.py](../src/graph_routes.py).
 
 ---
 

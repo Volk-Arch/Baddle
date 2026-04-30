@@ -17,14 +17,14 @@ from __future__ import annotations
 
 
 def _fresh_node(confidence=0.5):
-    from src.graph_logic import _make_node
+    from src.memory.graph_logic import _make_node
     return _make_node(node_id=0, text="test", confidence=confidence)
 
 
 # ── Inv 1: support → mean → 1.0, total ↑ ────────────────────────────────────
 
 def test_supports_pushes_mean_up_and_total_up():
-    from src.graph_logic import _bump_evidence, _beta_mean_ci
+    from src.memory.graph_logic import _bump_evidence, _beta_mean_ci
     node = _fresh_node(confidence=0.5)
     initial_total = node["confidence_total"]
     initial_mean = _beta_mean_ci(node["alpha"], node["beta"])["mean"]
@@ -41,7 +41,7 @@ def test_supports_pushes_mean_up_and_total_up():
 # ── Inv 2: contradicts → mean → 0.0, total ↑ ─────────────────────────────────
 
 def test_contradicts_pushes_mean_down():
-    from src.graph_logic import _bump_evidence, _beta_mean_ci
+    from src.memory.graph_logic import _bump_evidence, _beta_mean_ci
     node = _fresh_node(confidence=0.5)
     for _ in range(10):
         _bump_evidence(node, supports=False, strength=1.0)
@@ -53,7 +53,7 @@ def test_contradicts_pushes_mean_down():
 # ── Inv 3: CI сужается с накоплением evidence ────────────────────────────────
 
 def test_ci_narrows_with_more_evidence():
-    from src.graph_logic import _bump_evidence, _beta_mean_ci
+    from src.memory.graph_logic import _bump_evidence, _beta_mean_ci
 
     # Node A: только инициализация (4 prior weight)
     node_a = _fresh_node(confidence=0.7)
@@ -74,7 +74,7 @@ def test_ci_narrows_with_more_evidence():
 # ── Inv 4: _make_node back-derives alpha/beta из confidence ─────────────────
 
 def test_make_node_alpha_beta_match_confidence():
-    from src.graph_logic import _make_node, _beta_mean_ci
+    from src.memory.graph_logic import _make_node, _beta_mean_ci
 
     for conf in (0.1, 0.3, 0.5, 0.7, 0.9):
         node = _make_node(node_id=0, text="t", confidence=conf)
@@ -89,7 +89,7 @@ def test_make_node_alpha_beta_match_confidence():
 # ── Inv 5: _ensure_node_fields backward-compat для legacy ───────────────────
 
 def test_ensure_node_fields_migrates_legacy_node():
-    from src.graph_logic import _ensure_node_fields
+    from src.memory.graph_logic import _ensure_node_fields
     # Legacy node — только confidence scalar, без alpha/beta/CI
     legacy = [{"id": 0, "text": "old", "confidence": 0.6, "type": "thought"}]
     _ensure_node_fields(legacy)
@@ -109,7 +109,7 @@ def test_bump_evidence_does_not_overwrite_confidence():
     """Confidence — authoritative из _bayesian_update_distinct path.
     alpha/beta — sidecar; _bump_evidence ОБЯЗАН не трогать node["confidence"].
     """
-    from src.graph_logic import _bump_evidence
+    from src.memory.graph_logic import _bump_evidence
     node = _fresh_node(confidence=0.42)
     for _ in range(5):
         _bump_evidence(node, supports=True, strength=1.0)
@@ -120,7 +120,7 @@ def test_bump_evidence_does_not_overwrite_confidence():
 # ── Inv 7: CI cached при _bump_evidence ────────────────────────────────────
 
 def test_bump_evidence_caches_ci_on_node():
-    from src.graph_logic import _bump_evidence
+    from src.memory.graph_logic import _bump_evidence
     node = _fresh_node(confidence=0.5)
     initial_ci = list(node["confidence_ci"])
     for _ in range(5):

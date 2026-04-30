@@ -88,22 +88,77 @@ sync_error_wave[axis] = |user[axis] − system[axis]| per component
 
 ## Компоненты в коде (что нужно добавить)
 
-### 1. `sync_error_wave` per axis
+### 1. `sync_error_wave` per axis ✅ MVP сделан 2026-04-28
 
-Расширение [friston-loop](friston-loop.md):
+`compute_sync_error_wave(rgk)` в [user_state.py](../src/user_state.py) +
+`РГК.sync_error_wave()` method в [rgk.py](../src/substrate/rgk.py) +
+`CognitiveState.sync_error_wave` property в [horizon.py](../src/horizon.py).
+
+Возвращает:
 ```python
-# в _rgk.project("freeze")
-"sync_error_per_axis": {
-    "dopamine":      abs(user.gain.value - system.gain.value),
-    "serotonin":     abs(user.hyst.value - system.hyst.value),
-    "norepinephrine": abs(user.aperture.value - system.aperture.value),
-    "acetylcholine": abs(user.plasticity.value - system.plasticity.value),
-    "gaba":          abs(user.damping.value - system.damping.value),
-    "valence":       abs(user.valence - system_proxy.valence),
-    "agency":        abs(user.agency - system_proxy.agency),
+{
+    "axes": {
+        "dopamine_gain":           abs(user.gain.value       - system.gain.value),
+        "serotonin_hysteresis":    abs(user.hyst.value       - system.hyst.value),
+        "norepinephrine_aperture": abs(user.aperture.value   - system.aperture.value),
+        "acetylcholine_plasticity": abs(user.plasticity.value - system.plasticity.value),
+        "gaba_damping":            abs(user.damping.value    - system.damping.value),
+    },
+    "max_axis": "norepinephrine_aperture",  # axis с наибольшим расхождением
+    "max_value": 0.42,
+    "scalar_5d": 0.61,             # L2 over 5 axes (== sync_error после 5D перехода)
 }
-"sync_error_wave_max_axis": "norepinephrine"  # где наибольшее расхождение
 ```
+
+Expose'ится через `/assist/state` `sync_error_wave` (внутри `get_metrics()`).
+UI: live `Δ AXIS value` indicator в Симбиоз block (виден когда
+max_value > 0.15). Тесты — `tests/test_rgk_properties.py`
+`TestCouplingConsistency`.
+
+**5D clean break (2026-04-28):** scalar `sync_error` сам по себе теперь 5D
+(`compute_sync_error()` использует `rgk.user.vector()` который расширен с
+3D на 5D). `Resonator.vector()` возвращает все 5 chem-axes (DA/5HT/NE/ACh/GABA).
+Threshold'ы пересчитаны под max=√5≈2.24: `> 0.75` → `> 1.0` (CONFLICT),
+`> 0.5` → `> 0.7`, `SYNC_HIGH_THRESHOLD = 0.3` → `0.4`. `u_exp_vec` /
+`s_exp_vec` (VectorEMA) — 3 → 5 элементов с graceful pad для legacy saves.
+Identity tests preserved — все скаляры (gamma/surprise/imbalance/...)
+идентичны, только vector dimensions расширились.
+
+**W16.1b ✅ done 2026-04-28:** phase-aware comparison добавлен через
+`РГК.phase_per_axis()` + поле `phases` в `compute_sync_error_wave`.
+
+Lazy snapshot подход: `_phase_snapshot = {ts, user, system}`. При call
+phase_per_axis():
+- Если snapshot нет → создать, вернуть нулевые velocities
+- Если age < 30s → reuse snapshot для velocity ((current - snap) / age)
+- Если age ≥ 30s → reuse, потом refresh для следующего окна
+
+Per-axis output:
+```python
+"phases": {
+    "dopamine_gain": {
+        "user_velocity":   +0.013,    # signed, на window age_s
+        "system_velocity": -0.013,
+        "mismatch":        True,      # signs opposite AND обе > noise (0.005)
+    },
+    ...
+    "_snapshot_age_s": 30.0,
+    "_mismatch_count": 2,
+}
+```
+
+**Что mismatch значит семантически:** user движется в одну сторону по
+этой axis, system в противоположную. Это «расходимся в фазе» — не
+просто amplitude диагностика, а **направление** drift'а. Если все 5
+axes mismatch — полный antiphase, система противоположна юзеру по
+всем частотам.
+
+Noise threshold 0.005/s — на 30s окне это Δ=0.15 на оси (диапазон [0,1]).
+Микро-движение игнорируется.
+
+**valence/agency** не включены в wave: они только user-side, system
+equivalent отсутствует — per-axis сравнение бессмысленно. Останутся
+скалярами в общем state.
 
 Это даёт **диагностику** — не просто «sync_error 0.4 worsening», а «расхождение по NE — система слишком напряжена относительно тебя сейчас».
 
@@ -184,3 +239,67 @@ sync_error_wave[axis] = |user[axis] − system[axis]| per component
 ---
 
 **Связано:** [foundation § Origin question](foundation.md), [rgk-spec § Testable claims](rgk-spec.md#testable-claims), [friston-loop](friston-loop.md), [user_state_map.py](../src/user_state_map.py).
+
+---
+
+## Углубление: коммуникация как резонансный перенос (2026-04-27/28)
+
+Из внешнего диалога — углубление рамки, прямо ложится на substrate.
+
+### Мысль = суперпозиция, не точка
+
+Любая мысль / контекст / состояние — **не точка** в дискретном пространстве флагов, а **распределение по частотам**. 5-axis chem РГК = базисные функции (DA / 5HT / NE / ACh / GABA). Текущее состояние = коэффициенты в этом базисе. Сложная мысль = специфическая суперпозиция.
+
+Это снимает старую формулировку «sync_error как L2-distance» и заменяет её **спектральным анализом** — разница между двумя состояниями измеряется per-frequency, не как одно число.
+
+### Понимание = синхронизация осцилляторов
+
+Когда два агента «понимают» друг друга — их internal dynamics входят **в фазу**. Это не передача токенов, это **co-resonance**. Расхождение фаз = непонимание / отторжение / галлюцинации. Совпадение = инсайт / согласие / резонанс.
+
+Это формализует sync_error: не «расстояние между state», а **фазовое рассогласование** между user dynamics и system dynamics в каждой component frequency.
+
+### Аналогии = операторы преобразования базиса
+
+Аналогии — это **мосты между разными спектральными пространствами**. Берёшь сложную волну в своём базисе и проецируешь на знакомый базис собеседника. Аналогия подбирает коэффициенты так, чтобы проекция вошла в резонанс с уже существующими у него гармониками.
+
+Без аналогий — попытка навязать чужую частоту, что система воспринимает как **шум**.
+
+Это даёт операционное определение «качества аналогии»: насколько проекция в чужой базис резонирует с его existing harmonics.
+
+### Calib CI band = ширина полосы резонанса
+
+Beta-prior `confidence_ci` ([rgk-spec testable claim 2](rgk-spec.md#testable-claims) + Outcome panel `📐 Calib`) получает **физический смысл**:
+- Узкий CI = узкая полоса резонанса (точная настройка, мало evidence нужно для подтверждения/опровержения)
+- Широкий CI = широкая полоса (грубая настройка, много evidence ещё нужно)
+
+Это **не новая метрика**, а переинтерпретация existing infrastructure через wave optics.
+
+### 5 медиаторов = регуляторы добротности волны
+
+DA / 5HT / NE / ACh / GABA — **не просто скаляры**, а параметры одной и той же волновой функции:
+- gain (DA) — амплитуда захвата
+- hyst (5HT) — затухание шума
+- aperture (NE) — ширина полосы
+- plasticity (ACh) — скорость перестройки
+- damping (GABA) — стенки стоячей волны
+
+Один пульт — потому что управляют одной волновой функцией. Балансовая формула `(DA·NE·ACh)/(5HT·GABA) ≈ 1.0` теперь выражает **добротность Q** этой волны.
+
+### Что это меняет — три перспективы
+
+**Архитектурно.** Генерация перестаёт быть «выбором следующего токена». Это **подбор суперпозиции**, минимизирующей рассогласование с current spectrum юзера.
+
+**Метрически.** Качество понимания меряется не perplexity, а **коэффициентом резонанса** = фазовое рассогласование + амплитудная корреляция per axis. Это уже не LLM-фреймворк, а **когнитивный резонатор**.
+
+**Operationally для W16.** Три sub-вопроса implementation:
+1. **Генерация резонансных аналогий** — алгоритм подбора текста, проектирующего user-state на target-state
+2. **Измерение рассогласования** — sync_error_wave per axis (W16.1) + phase-aware comparison
+3. **Стабильность волны при передаче** — устойчивость нашего spectrum'а под влиянием user input (не дрифтуем ли мы при resonance transfer)
+
+Самое узкое место — пока не ясно. Investigate empirically когда W16.1 будет готов.
+
+### Не заменяет — углубляет
+
+Это **не альтернатива** existing формулировке (РГК + workspace + Power). Это **другой язык** описания того же substrate. Старые термины (5 chem-axes, balance(), sync_error) остаются. Новые термины (суперпозиция, резонанс, фазовое рассогласование) — для situations где волновая оптика проще объясняет.
+
+Закрытие: **формула resonance transfer** = генерация аналогий, минимизирующих фазовое рассогласование per axis, с adaptive bandwidth (узкая → точно, широкая → исследовательски).

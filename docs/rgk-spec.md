@@ -124,28 +124,31 @@ Mode C активен пока S(t) > Thr_high
 
 | РГК | Baddle |
 |---|---|
-| Gain (DA) | `Neurochem.dopamine` EMA ✓ |
-| Hysteresis (5-HT) | `serotonin` EMA + `ProtectiveFreeze.THETA_ACTIVE/RECOVERY` ✓ |
-| Aperture (NE) | `norepinephrine` EMA + γ-формула ✓ (UI-aperture для depth engine — Tier 2) |
-| Threshold + hysteresis | `ProtectiveFreeze.THETA_ACTIVE=0.15` / `THETA_RECOVERY=0.08` ✓ |
-| Perturbation | `sync_error = ‖user − system‖` или `imbalance_pressure` ✓ |
-| Mode switching | `sync_regime` FLOW/REST/PROTECT/CONFESS (близко но 4 режима, не R/C) |
+| Gain (DA) | `_rgk.system.gain` EMA ✓ (после B5 W4 — Neurochem удалён) |
+| Hysteresis (5-HT) | `_rgk.system.hyst` EMA + `_rgk.FREEZE_ACTIVE/RECOVERY_THRESHOLD` ✓ |
+| Aperture (NE) | `_rgk.system.aperture` EMA + γ-формула ✓ (UI-aperture для depth engine — Tier 2) |
+| Threshold + hysteresis | `FREEZE_ACTIVE_THRESHOLD=0.15` / `FREEZE_RECOVERY_THRESHOLD=0.08` ✓ |
+| Perturbation | `sync_error = ‖user − system‖` (5D) или `imbalance_press` ✓ |
+| Mode switching | R/C bit на резонаторе ✓ (Counter-wave Правило 7); legacy `sync_regime` FLOW/REST/PROTECT/CONFESS — derived label для UI |
 
 ### Расхождения
 
-**1. sync_regime 4 режима vs R/C bit.**
-Похоже что 4 режима — проекция R/C × (user_state, system_state) на 2D плоскость. РГК говорит «один битовый switch», sync_regime — производное. Упрощение возможно: `sync_regime = project_regime(R_or_C, user_level, system_level)`.
+**1. ✅ sync_regime 4 режима vs R/C bit (closed W8 2026-04-30).**
+`compute_sync_regime` — table-проекция (`user.mode`, `system.mode`, level) → 4 ярлыка FLOW/REST/PROTECT/CONFESS. Гистерезис R↔C наследуется автоматически (THETA_ACT/THETA_REC). Реализация — `src/substrate/user_state.py:compute_sync_regime`.
 
-**2. Counter-wave размазана.**
-РГК: один C-режим + проекция выбирает канал (text/tone/silence/regime). Сейчас 13 детекторов независимо решают «должен ли я вернуть юзера». Объединимо как `if user_mode == "C": emit_counter(channel_selector(state))`.
+**2. ✅ Counter-wave размазана (closed W8 audit 2026-04-30 как no-op).**
+13 детекторов уже остались независимыми наблюдателями, а **гашение** push'a централизовано: 2-layer penalty в `Dispatcher.dispatch(push_muted=…)` + `workspace.select`/`_effective_urgency`. `is_push_muted(rgk)` объединяет `mode == 'C'` и balance > 1.5 (см. #3).
 
-**3. 3-axis vs 5-axis.**
-ACh + GABA отсутствуют. Без них балансовая формула не замыкается. Сейчас `γ = 2 + 3·NE·(1−S)` — частная пара. Полная `(DA·NE·ACh)/(5HT·GABA)` — другой уровень diagnostic.
+**3. ✅ balance() как control signal (closed W8 2026-04-30).**
+balance из чисто диагностического скаляра промотан в управляющий: `is_push_muted(rgk)` = (`mode == 'C'`) ∨ (`balance() > 1.5`) — extension существующего R/C логика без новой подсистемы. Apathy (`balance() < 0.5`) — gate в `cognitive_loop._sync_seeking` tone block: gentle (`caring`/`simple`) тон сохраняется даже в mode='C'.
+
+**4. 3-axis vs 5-axis.**
+ACh + GABA добавлены в Phase D (5-axis subset Glutamate-free). Полная `(DA·NE·ACh)/(5HT·GABA)` работает в `Resonator.balance()`. Glutamate (6-я ось) не реализована — нет clear feeder.
 
 ### Что РГК даёт нового
 
-- **`balance()` как один скаляр** — diagnostic «насколько в резонансе». Сейчас нет.
-- **R/C как primary state**, остальное проекции. Сейчас — много state объектов с derived sync_regime/capacity_zone.
+- **`balance()` как один скаляр** — diagnostic «насколько в резонансе» + control signal для push-mute (W8 2026-04-30).
+- **R/C как primary state**, остальное проекции. После W8: `sync_regime` теперь полностью derived от mode bits + levels.
 - **Симметрия химия → физика → режим → протокол** — один словарь от метрик до UI-кнопок.
 - **Aperture как явный UI-параметр** (Tier 2 spec) — один slider вместо 3 несвязанных knob'ов.
 
@@ -156,7 +159,7 @@ ACh + GABA отсутствуют. Без них балансовая форму
 ### Целевая архитектура
 
 ```python
-# src/rgk.py  ~200 строк
+# src/substrate/rgk.py  ~200 строк
 class РГК:
     """One resonator-generator circuit. State + dynamics + projections."""
 
@@ -191,17 +194,28 @@ class РГК:
 
 ### Размер
 
-Текущий код:
+Pre-B5 (2026-04-25 prediction):
 - `src/user_state.py`: 1300 строк
 - `src/neurochem.py`: 400 строк
 - `src/horizon.py`: 600 строк
-- `src/signals.py` + `src/detectors.py`: 1200 строк
-- `src/cognitive_loop.py`: 2500 строк
+- `src/process/signals.py` + `src/process/detectors.py`: 1200 строк
+- `src/process/cognitive_loop.py`: 2500 строк
 
-≈ **6150 строк state + dynamics**, всё это в РГК сворачивается в **~200 строк ядра + 5 проекторов по ~50 строк**.
+≈ **6150 строк state + dynamics**, прогноз — коллапс в **~200 строк ядра + 5 проекторов по ~50 строк**.
+
+**Фактически после B5 (2026-04-26):**
+- `src/substrate/rgk.py`: 1053 строки (РГК-ядро + 5 проекторов)
+- `src/user_state.py`: 451 строка (shim для test fixtures, под W10 deletion)
+- `src/neurochem.py`: 35 строк (deprecated stub — historical mapping table)
+- `src/horizon.py`: 597 строк
+- `src/process/signals.py` + `src/process/detectors.py`: 301 + 1296 = 1597 строк (включая user-side surprise после W11 #1)
+- `src/process/cognitive_loop.py`: 2628 строк
+- `src/process/nand.py`: 867 строк (NAND tick engine, после W11 #2)
+
+Substrate (state + dynamics) = 1053 + 451 + 35 + 597 = **2136 строк** (vs prognozed 6150). Реальный коллапс substrate: **−65%** через delete facades в B5 W3-W5.
 
 После коллапса:
-- РГК-ядро: ~200 строк
+- РГК-ядро: ~200 строк (формулы)
 - Проекции (signal/capacity/regime/ui/heartbeat): ~250 строк
 - IO (HRV/LLM/HTTP/persistence): ~500 строк (нельзя сжать)
 - DMN/REM heavy work (pump_bridge, REM emotional): ~1000 строк (реальные алгоритмы)
@@ -239,7 +253,7 @@ Phase A identity (10 тестов) фиксирует bit-identical EMA values. 
 
 ## 9. Реализация
 
-Реализовано 2026-04-25: `src/rgk.py` (Resonator + 2 связанных + balance + проекторы); UserState / Neurochem / ProtectiveFreeze работают как facades поверх `_rgk`. 5-axis ACh+GABA с feeders v1 — ограничения описаны в [docs/neurochem-design.md § 5-axis](../docs/neurochem-design.md). Mapping наших полей к внешним психологическим словарям — [docs/world-model.md § Mapping](../docs/world-model.md).
+Реализовано 2026-04-25 (Phase D): `src/substrate/rgk.py` (Resonator + 2 связанных + balance + проекторы). После B5 (2026-04-26): facades `Neurochem` (W4) и `ProtectiveFreeze` (W3) удалены полностью; `UserState` остался как 451-LOC shim для test fixtures (под W10 deletion). РГК — единственный substrate state + dynamics. 5-axis ACh+GABA с feeders v1 — ограничения описаны в [docs/neurochem-design.md § Источники сигнала](../docs/neurochem-design.md). Mapping наших полей к внешним психологическим словарям — [docs/world-model.md § Mapping](../docs/world-model.md).
 
 История миграции — `memory/project_session_20260425_phase_d.md`.
 

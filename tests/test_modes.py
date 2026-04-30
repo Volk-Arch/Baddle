@@ -5,7 +5,7 @@
 """
 import pytest
 
-from src.modes import _MODES, get_mode, list_modes, DEFAULT_MODE
+from src.substrate.modes import _MODES, get_mode, list_modes, DEFAULT_MODE
 
 
 # Канонические 14 modes (из src/modes.py _MODES dict).

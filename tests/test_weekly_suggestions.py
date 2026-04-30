@@ -5,7 +5,7 @@ import time
 
 @pytest.fixture
 def mock_llm(monkeypatch):
-    from src import graph_logic
+    from src.memory import graph_logic
     responses: list = []
 
     def fake(messages, **kwargs):
@@ -18,13 +18,13 @@ def mock_llm(monkeypatch):
 
 def test_weekly_aggregate_no_data(temp_data_dir):
     """Пустые данные → None."""
-    from src.suggestions import _weekly_aggregate
+    from src.process.suggestions import _weekly_aggregate
     assert _weekly_aggregate() is None
 
 
 def test_weekly_aggregate_collects_checkins(temp_data_dir):
-    from src.checkins import add_checkin
-    from src.suggestions import _weekly_aggregate
+    from src.storage.checkins import add_checkin
+    from src.process.suggestions import _weekly_aggregate
 
     # 3 checkins сегодня
     add_checkin(stress=70, focus=40)
@@ -38,8 +38,8 @@ def test_weekly_aggregate_collects_checkins(temp_data_dir):
 
 
 def test_weekly_aggregate_recurring(temp_data_dir):
-    from src.goals_store import add_goal, record_instance
-    from src.suggestions import _weekly_aggregate
+    from src.storage.goals_store import add_goal, record_instance
+    from src.process.suggestions import _weekly_aggregate
 
     gid = add_goal(text="пить воду", kind="recurring",
                    schedule={"times_per_day": 4})
@@ -58,8 +58,8 @@ def test_weekly_aggregate_recurring(temp_data_dir):
 
 
 def test_suggest_from_weekly_review(temp_data_dir, mock_llm):
-    from src.checkins import add_checkin
-    from src.suggestions import suggest_from_weekly_review
+    from src.storage.checkins import add_checkin
+    from src.process.suggestions import suggest_from_weekly_review
 
     # Накопим данные
     for _ in range(4):
@@ -77,5 +77,5 @@ def test_suggest_from_weekly_review(temp_data_dir, mock_llm):
 
 def test_suggest_from_weekly_no_data(temp_data_dir):
     """Без данных — sкорее None без LLM call."""
-    from src.suggestions import suggest_from_weekly_review
+    from src.process.suggestions import suggest_from_weekly_review
     assert suggest_from_weekly_review(lang="ru") is None

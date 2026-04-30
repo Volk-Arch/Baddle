@@ -7,14 +7,15 @@
 import json
 import pytest
 
-from src.signals import Signal, Dispatcher
+from src.process.signals import Signal, Dispatcher
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────
 
 def _sig(type_: str, urgency: float = 0.5, *,
          expires_at: float = 1_000_000.0,
-         dedup_key=None, source=None) -> Signal:
+         dedup_key=None, source=None,
+         accumulating: bool = False) -> Signal:
     """Build a Signal with sane defaults для test."""
     return Signal(
         type=type_,
@@ -23,6 +24,7 @@ def _sig(type_: str, urgency: float = 0.5, *,
         expires_at=expires_at,
         dedup_key=dedup_key,
         source=source,
+        accumulating=accumulating,
     )
 
 
@@ -310,38 +312,80 @@ def test_recurring_lag_per_goal_dedup(disp):
 # ── Counter-wave (Правило 7) ───────────────────────────────────────────────
 
 def test_counter_wave_reduces_push_urgency(disp):
-    """user_mode='C' понижает urgency push-style сигналов на 0.3."""
+    """push_muted=True понижает urgency push-style сигналов на 0.3."""
     sync_seeking = _sig("sync_seeking", urgency=0.95)   # critical → emit normally
-    out = disp.dispatch([sync_seeking], now=100.0, user_mode="C")
+    out = disp.dispatch([sync_seeking], now=100.0, push_muted=True)
     # After −0.3: 0.65, не critical, попадает в budget
     assert len(out) == 1
     assert out[0].urgency == pytest.approx(0.65, abs=1e-6)
 
 
 def test_counter_wave_does_not_affect_non_push(disp):
-    """user_mode='C' не трогает urgency не-push сигналов (dmn_bridge etc)."""
+    """push_muted=True не трогает urgency не-push сигналов (dmn_bridge etc)."""
     bridge = _sig("dmn_bridge", urgency=0.6)
-    out = disp.dispatch([bridge], now=100.0, user_mode="C")
+    out = disp.dispatch([bridge], now=100.0, push_muted=True)
     assert len(out) == 1
     assert out[0].urgency == pytest.approx(0.6, abs=1e-6)
 
 
 def test_counter_wave_default_mode_R_no_effect(disp):
-    """Default user_mode='R' (resonance) — push-сигналы проходят без изменений."""
+    """Default push_muted=False (resonance) — push-сигналы проходят без изменений."""
     sync = _sig("sync_seeking", urgency=0.7)
-    out = disp.dispatch([sync], now=100.0)   # default user_mode="R"
+    out = disp.dispatch([sync], now=100.0)   # default push_muted=False
     assert len(out) == 1
     assert out[0].urgency == pytest.approx(0.7, abs=1e-6)
 
 
 def test_counter_wave_critical_loses_bypass(disp):
-    """При user_mode='C' даже critical sync_seeking (0.95→0.65) теряет bypass
+    """При push_muted=True даже critical sync_seeking (0.95→0.65) теряет bypass
     и попадает в budget gate. Это сознательно: при desync push'ить нельзя
     даже критическим тоном — нужна counter-wave (пауза/смена несущей)."""
     # Заполняем budget=3 не-push сигналами
     fillers = [_sig(f"dmn_bridge", urgency=0.5, dedup_key=f"f{i}") for i in range(3)]
     disp.dispatch(fillers, now=100.0)
-    # Теперь critical sync_seeking при mode='C' попадает в budget (full)
+    # Теперь critical sync_seeking при push_muted=True попадает в budget (full)
     sync = _sig("sync_seeking", urgency=0.95)
-    out = disp.dispatch([sync], now=101.0, user_mode="C")
+    out = disp.dispatch([sync], now=101.0, push_muted=True)
     assert out == []   # budget full + reduced urgency не bypass'ит
+
+
+# ── W14.5c: accumulating bypass ────────────────────────────────────────────
+
+
+def test_accumulating_bypasses_counter_wave(disp):
+    """W14.5c: accumulating Signals не получают counter-wave penalty
+    в Dispatcher (workspace.select применяет её позже). Urgency сохраняется."""
+    sig = _sig("observation_suggestion", urgency=0.7, accumulating=True)
+    out = disp.dispatch([sig], now=100.0, push_muted=True)
+    assert len(out) == 1
+    assert out[0].urgency == 0.7  # без −0.3 penalty
+
+
+def test_accumulating_bypasses_budget(disp):
+    """W14.5c: accumulating не считается в budget. 5 ноды → все 5 emitted
+    (несмотря на budget=3 у non-accumulating)."""
+    sigs = [_sig("observation_suggestion", urgency=0.5, dedup_key=f"o{i}",
+                  accumulating=True) for i in range(5)]
+    out = disp.dispatch(sigs, now=100.0)
+    assert len(out) == 5
+
+
+def test_accumulating_keeps_dedup(disp):
+    """W14.5c: accumulating всё ещё dedup'ятся в Dispatcher (window dedup
+    защищает от рапид-фаер дубликатов)."""
+    sig1 = _sig("observation_suggestion", urgency=0.5, dedup_key="same",
+                 accumulating=True)
+    sig2 = _sig("observation_suggestion", urgency=0.5, dedup_key="same",
+                 accumulating=True)
+    out1 = disp.dispatch([sig1], now=100.0)
+    out2 = disp.dispatch([sig2], now=101.0)  # within window_s
+    assert len(out1) == 1
+    assert len(out2) == 0
+
+
+def test_accumulating_drops_expired(disp):
+    """W14.5c: expired filter работает для accumulating тоже."""
+    sig = _sig("observation_suggestion", urgency=0.5,
+                expires_at=99.0, accumulating=True)
+    out = disp.dispatch([sig], now=100.0)
+    assert out == []

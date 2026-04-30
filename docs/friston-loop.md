@@ -12,7 +12,7 @@
 
 Плюс **self-петля:** Baddle предсказывает **собственную** нейрохимию. Когда граф уезжает в экзотику или LLM деградирует — это тоже surprise, отдельный канал.
 
-**Главное:** PE не просто пишется как observation. Растущее давление дисбаланса замедляет все investigation-циклы (DMN / pump / scout / night) через регулятор простоя ([_throttled_idle](../src/cognitive_loop.py)). Петля замкнута от предсказания до поведения системы.
+**Главное:** PE не просто пишется как observation. Растущее давление дисбаланса замедляет все investigation-циклы (DMN / pump / scout / night) через регулятор простоя ([_throttled_idle](../src/process/cognitive_loop.py)). Петля замкнута от предсказания до поведения системы.
 
 ---
 
@@ -42,7 +42,7 @@ Baddle предсказывает **пользователя** (пять баз�
 
 ### Агрегация
 
-Все пять нормализованы в диапазон [0, 1] и собираются через максимум в [cognitive_loop._advance_tick](../src/cognitive_loop.py): агрегат идёт в [ProtectiveFreeze.feed_tick](../src/horizon.py) вместе с рассогласованием (sync_error) → EMA с временной константой в сутки → **давление дисбаланса** (imbalance_pressure).
+Все пять нормализованы в диапазон [0, 1] и собираются через максимум в [cognitive_loop._advance_tick](../src/process/cognitive_loop.py): агрегат идёт в `_rgk.p_tick(dt, sync_err, imbalance)` вместе с рассогласованием (sync_error) → EMA с временной константой в сутки → **давление дисбаланса** (`_rgk.imbalance_press`).
 
 Давление дисбаланса — один из трёх feeder'ов отображаемого выгорания (display_burnout), вместе с **накопителем конфликтов** (conflict_accumulator) и **давлением тишины** (silence_pressure). Подробно про замедление циклов — [alerts-and-cycles.md § Adaptive idle](alerts-and-cycles.md).
 
@@ -126,7 +126,7 @@ Friston-loop — **операциональное основание** пяти 
 - **Творчество требует двух фаз.** Сначала замкнутый контур (генерация без сопротивления, низкий сюрприз), потом открытый (проверка полем, коррекция). В Baddle это уже живёт как deep-mode synthesis → user accept/reject.
 - **Переключение «мечта ↔ реальность» дорого.** Это не просто поворот конуса, а смена топологии контура: замкнутый открывается, начинает принимать сигнал извне. Ещё одна статья E_донастройки — структурный налог за режим.
 
-Реализация замкнутого контура уже корректна: EMA `UserState.expectation` и `Neurochem.expectation_vec` ждут нового значения, и при отсутствии сигнала не обновляются. Рядом живёт другой канал — давление тишины (silence_pressure) в ProtectiveFreeze, которое растёт по времени с последнего сигнала. Противоречия нет: PE по фактическим сигналам = 0, а метрика «как долго нет сигналов» — отдельный источник сигнала для замедления циклов (см. [alerts-and-cycles § Adaptive idle](alerts-and-cycles.md)).
+Реализация замкнутого контура уже корректна: EMA `_rgk.u_exp` и `_rgk.s_exp_vec` ждут нового значения, и при отсутствии сигнала не обновляются. Рядом живёт другой канал — давление тишины (`_rgk.silence_press`), которое растёт по времени с последнего сигнала. Противоречия нет: PE по фактическим сигналам = 0, а метрика «как долго нет сигналов» — отдельный источник сигнала для замедления циклов (см. [alerts-and-cycles § Adaptive idle](alerts-and-cycles.md)).
 
 Общая резонансная картина этого режима — в [resonance-model.md](resonance-model.md). Цена поворота конуса как геометрия — в [cone-design.md](cone-design.md). Нейромодуляторы как регуляторы E_удержания и чистоты — в [neurochem-design.md](neurochem-design.md).
 
@@ -161,9 +161,9 @@ curl http://localhost:7860/assist/prime-directive?window_days=1
 ## Где в коде
 
 - [src/user_state.py](../src/user_state.py) — ожидание, ожидание по времени суток, вектор ожидания, baseline HRV по времени суток, вектор surprise, дисбаланс, attribution, apply_surprise_boost
-- [src/neurochem.py](../src/neurochem.py) — вектор self-ожидания Neurochem, self-дисбаланс; ProtectiveFreeze.feed_tick (EMA sync_error + дисбаланс)
-- [src/cognitive_loop.py](../src/cognitive_loop.py) — `_advance_tick` (агрегация 5 каналов), `_check_user_surprise` (детектор user-side surprise), `_check_prime_directive_record`
-- [src/surprise_detector.py](../src/surprise_detector.py) — HRV + текст + LLM детекторы
+- [src/substrate/rgk.py](../src/substrate/rgk.py) — `_rgk.s_exp_vec` (вектор self-ожидания) + `self_imbalance` через `project("system")`; pressure layer `_rgk.p_tick(dt, sync_err, imbalance)` (EMA sync_error + дисбаланс).
+- [src/process/cognitive_loop.py](../src/process/cognitive_loop.py) — `_advance_tick` (агрегация 5 каналов), `_check_user_surprise` (детектор user-side surprise), `_check_prime_directive_record`
+- [src/process/detectors.py](../src/process/detectors.py) `detect_user_surprise` — HRV + текст + LLM каналы (отдельный API внизу файла, не Signal-style)
 - [src/prime_directive.py](../src/prime_directive.py) — JSONL-writer + backend aggregate-endpoint'а
 - [src/ema.py](../src/ema.py) — реестр Decays (все константы затухания) + EMA / VectorEMA
 

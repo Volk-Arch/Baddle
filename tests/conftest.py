@@ -29,29 +29,38 @@ def temp_data_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "CHECKINS_FILE",       tmp_data / "checkins.jsonl")
     monkeypatch.setattr(paths, "PATTERNS_FILE",       tmp_data / "patterns.jsonl")
     monkeypatch.setattr(paths, "PLANS_FILE",          tmp_data / "plans.jsonl")
+    monkeypatch.setattr(paths, "TASKS_FILE",          tmp_data / "tasks.jsonl")
     monkeypatch.setattr(paths, "STATE_GRAPH_FILE",    tmp_data / "state_graph.jsonl")
 
     # goals_store уже импортирован и держит ссылку на _GOALS_FILE — патчим его
-    from src import goals_store
+    from src.storage import goals_store
     monkeypatch.setattr(goals_store, "_GOALS_FILE", tmp_data / "goals.jsonl")
     monkeypatch.setattr(goals_store, "_GOALS_ARCHIVE_DIR", tmp_data / "archives")
+    # W12 part Б: JsonlStore instance держит свою копию path — патчим тоже.
+    monkeypatch.setattr(goals_store._store, "path", tmp_data / "goals.jsonl")
 
-    from src import activity_log
+    from src.storage import activity_log
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_data / "activity.jsonl")
+    monkeypatch.setattr(activity_log._store, "path", tmp_data / "activity.jsonl")
 
-    from src import plans
+    from src.storage import plans
     monkeypatch.setattr(plans, "_PLANS_FILE", tmp_data / "plans.jsonl")
+    monkeypatch.setattr(plans._store, "path", tmp_data / "plans.jsonl")
+
+    from src.storage import tasks
+    monkeypatch.setattr(tasks, "_TASKS_FILE", tmp_data / "tasks.jsonl")
+    monkeypatch.setattr(tasks._store, "path", tmp_data / "tasks.jsonl")
 
     # checkins/patterns/user_profile тоже делают `from .paths import X as Y`
     # — monkey-patch на paths.Y не меняет module.Y. Патчим явно.
-    from src import checkins
+    from src.storage import checkins
     monkeypatch.setattr(checkins, "_CHECKIN_FILE", tmp_data / "checkins.jsonl")
 
-    from src import patterns
+    from src.process import patterns
     monkeypatch.setattr(patterns, "_PATTERNS_FILE", tmp_data / "patterns.jsonl")
 
     try:
-        from src import user_profile
+        from src.storage import user_profile
         monkeypatch.setattr(user_profile, "_PROFILE_FILE",
                             tmp_data / "user_profile.json")
     except ImportError:
@@ -77,7 +86,7 @@ def temp_data_dir(monkeypatch, tmp_path):
 @pytest.fixture
 def clean_router_cache():
     """Сбросить LRU-кэш intent_router."""
-    from src import intent_router
+    from src.process import intent_router
     intent_router._cache.clear()
     yield
     intent_router._cache.clear()

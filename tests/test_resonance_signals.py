@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src.user_state import UserState
+from src.substrate.user_state import UserState
 
 
 # ── frequency_regime ───────────────────────────────────────────────────────
@@ -154,7 +154,7 @@ def test_observation_suggestions_skipped_on_high_residue():
     """focus_residue > 0.5 → silent skip без update throttle."""
     from types import SimpleNamespace
     from unittest.mock import MagicMock
-    from src.detectors import DetectorContext, detect_observation_suggestions
+    from src.process.detectors import DetectorContext, detect_observation_suggestions
 
     user = SimpleNamespace(_last_input_ts=None, focus_residue=0.7,
                             hrv_surprise=0.0)
@@ -167,7 +167,7 @@ def test_observation_suggestions_skipped_on_high_residue():
                            
                            rgk=SimpleNamespace(silence_press=0.0),
                            loop=loop)
-    with patch("src.suggestions.collect_suggestions") as mock_collect:
+    with patch("src.process.suggestions.collect_suggestions") as mock_collect:
         result = list(detect_observation_suggestions(ctx))
     assert result == []
     # Throttle не trigger'ится — collect не вызвана

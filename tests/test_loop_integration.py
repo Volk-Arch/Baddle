@@ -1,16 +1,17 @@
-"""Integration smoke test for Phase B Signal dispatcher.
+"""Integration smoke test for Phase B Signal dispatcher (W14.5c-aware).
 
 Проверяет что _loop body корректно собирает кандидатов из DETECTORS,
-dispatcher decides emit/drop, _add_alert получает финальные. Все сетевые
-вызовы (LLM, embeddings) мокнуты.
+dispatcher decides emit/drop, _emit_alert маршрутизирует через workspace
+(immediate → record_committed; accumulating → add+select+commit). Все
+сетевые вызовы (LLM, embeddings) мокнуты.
 """
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.cognitive_loop import CognitiveLoop
-from src.detectors import DETECTORS, build_detector_context
-from src.signals import Signal
+from src.process.cognitive_loop import CognitiveLoop
+from src.process.detectors import DETECTORS, build_detector_context
+from src.process.signals import Signal
 
 
 # ── Smoke: end-to-end loop path ────────────────────────────────────────────
@@ -34,7 +35,7 @@ def test_all_run_methods_exist():
 def test_build_context_works(tmp_path, monkeypatch):
     """Build context from real loop without crashing."""
     # Patch hrv_manager чтобы не требовать сенсоры
-    with patch("src.hrv_manager.get_manager") as mock_hrv:
+    with patch("src.sensors.manager.get_manager") as mock_hrv:
         mgr = MagicMock()
         mgr.is_running = False
         mock_hrv.return_value = mgr
@@ -51,27 +52,158 @@ def test_build_context_works(tmp_path, monkeypatch):
 
 
 def test_dispatcher_collects_and_dispatches_signals(tmp_path):
-    """Когда детекторы возвращают Signal, dispatcher эмитит через _add_alert."""
-    loop = CognitiveLoop()
-    # Patch dispatcher's drops_file для tmp
-    loop._dispatcher._drops_file = tmp_path / "throttle_drops.jsonl"
+    """Когда детекторы возвращают Signal, dispatcher эмитит через _emit_alert
+    → workspace.record_committed → committed action нода с severity (W14.5c)."""
+    from src.memory.graph_logic import _graph
+    from src.memory import workspace
+    saved = list(_graph["nodes"])
+    _graph["nodes"] = []
+    try:
+        loop = CognitiveLoop()
+        loop._dispatcher._drops_file = tmp_path / "throttle_drops.jsonl"
 
-    import time
-    now = time.time()
-    # Build candidates manually — expires_at в будущем
-    sig1 = Signal(type="test_a", urgency=0.8, content={"type": "test_a", "text": "A"},
-                   expires_at=now + 3600, dedup_key="test_a")
-    sig2 = Signal(type="test_b", urgency=0.5, content={"type": "test_b", "text": "B"},
-                   expires_at=now + 3600, dedup_key="test_b")
+        import time
+        now = time.time()
+        sig1 = Signal(type="test_a", urgency=0.8,
+                       content={"type": "test_a", "text": "A", "severity": "info"},
+                       expires_at=now + 3600, dedup_key="test_a")
+        sig2 = Signal(type="test_b", urgency=0.5,
+                       content={"type": "test_b", "text": "B", "severity": "info"},
+                       expires_at=now + 3600, dedup_key="test_b")
 
-    emitted = loop._dispatcher.dispatch([sig1, sig2], now)
-    for sig in emitted:
-        loop._add_alert(sig.content)
+        emitted = loop._dispatcher.dispatch([sig1, sig2], now)
+        for sig in emitted:
+            loop._emit_alert(sig, now)
 
-    alerts = loop.get_alerts()
-    types = [a.get("type") for a in alerts]
-    assert "test_a" in types
-    assert "test_b" in types
+        # UI читает через graph query — list_recent_alerts
+        recent = workspace.list_recent_alerts(since_ts=0.0)
+        types = [n.get("action_kind") for n in recent]
+        assert "test_a" in types
+        assert "test_b" in types
+    finally:
+        _graph["nodes"] = saved
+
+
+def test_emit_alert_accumulating_path(tmp_path):
+    """W14.5b/c: Signal с accumulating=True → workspace.add(accumulate=True),
+    БЕЗ commit и БЕЗ queue mirror. Ждёт _check_workspace_select.
+    """
+    from src.memory.graph_logic import _graph
+    saved = list(_graph["nodes"])
+    _graph["nodes"] = []
+    try:
+        loop = CognitiveLoop()
+        loop._dispatcher._drops_file = tmp_path / "throttle_drops.jsonl"
+
+        import time
+        now = time.time()
+        sig = Signal(type="observation_suggestion", urgency=0.5,
+                      content={"type": "observation_suggestion",
+                                "text": "Утром bottoms растут после кофе",
+                                "card": {"title": "Pattern A"}},
+                      expires_at=now + 21600,
+                      dedup_key="observation_suggestion:test",
+                      accumulating=True)
+
+        loop._emit_alert(sig, now)
+
+        # В workspace pending (accumulate=True, no commit)
+        assert len(_graph["nodes"]) == 1
+        node = _graph["nodes"][0]
+        assert node["scope"] == "workspace"
+        assert node["accumulate"] is True
+        assert node["action_kind"] == "observation_suggestion"
+        # Не в committed alerts feed (scope='workspace' исключён)
+        from src.memory import workspace as ws
+        assert ws.list_recent_alerts(since_ts=0.0) == []
+    finally:
+        _graph["nodes"] = saved
+
+
+def test_workspace_select_periodic_commits(tmp_path, monkeypatch):
+    """W14.5b/c: _check_workspace_select делает workspace.select+commit.
+    UI потом видит committed через list_recent_alerts.
+    """
+    from src.memory.graph_logic import _graph
+    saved = list(_graph["nodes"])
+    _graph["nodes"] = []
+
+    class FakeUser:
+        mode = "R"
+
+    class FakeRGK:
+        user = FakeUser()
+    monkeypatch.setattr("src.substrate.rgk.get_global_rgk", lambda: FakeRGK())
+
+    try:
+        from src.memory import workspace as ws
+        # Add accumulating с severity (чтобы попало в alerts feed после commit)
+        ws.add(actor="baddle", action_kind="observation_suggestion",
+               text="A", urgency=0.4, accumulate=True,
+               extras={"severity": "info"})
+        ws.add(actor="baddle", action_kind="observation_suggestion",
+               text="B", urgency=0.6, accumulate=True,
+               extras={"severity": "info"})
+
+        loop = CognitiveLoop()
+        loop._last_workspace_select = 0.0
+        loop._check_workspace_select()
+
+        committed = [n for n in _graph["nodes"]
+                      if n.get("action_kind") == "observation_suggestion"
+                      and n.get("scope") == "graph"]
+        assert len(committed) >= 1
+
+        # UI poll path
+        recent = ws.list_recent_alerts(since_ts=0.0)
+        assert any(n.get("action_kind") == "observation_suggestion"
+                    for n in recent)
+    finally:
+        _graph["nodes"] = saved
+
+
+def test_emit_alert_writes_workspace_then_graph(tmp_path):
+    """W14.3: emitted Signal → workspace.add+commit → action нода в графе.
+
+    Action Memory: alert получает actor='baddle', action_kind=sig.type,
+    text из sig.content, scope='graph' (committed), expires_at=None.
+    Доступен через graph queries по action_kind для outcome tracking.
+    """
+    from src.memory.graph_logic import _graph
+    saved = list(_graph["nodes"])
+    _graph["nodes"] = []
+    try:
+        loop = CognitiveLoop()
+        loop._dispatcher._drops_file = tmp_path / "throttle_drops.jsonl"
+
+        import time
+        now = time.time()
+        sig = Signal(type="capacity_red", urgency=0.95,
+                      content={"type": "capacity_red", "text": "Capacity red — отложи",
+                               "severity": "warning"},
+                      expires_at=now + 3600, dedup_key="capacity_red")
+
+        loop._emit_alert(sig, now)
+
+        # Workspace path → action нода в графе (committed)
+        action_nodes = [n for n in _graph["nodes"]
+                         if n.get("type") == "action"
+                         and n.get("action_kind") == "capacity_red"]
+        assert len(action_nodes) == 1
+        node = action_nodes[0]
+        assert node["actor"] == "baddle"
+        assert node["scope"] == "graph"  # immediate commit
+        assert node["expires_at"] is None
+        assert node["text"].startswith("Capacity red")
+        assert node["urgency"] == 0.95
+        assert node["severity"] == "warning"  # alert marker для list_recent_alerts
+
+        # UI feed path
+        from src.memory import workspace as ws
+        recent = ws.list_recent_alerts(since_ts=0.0)
+        assert any(n.get("action_kind") == "capacity_red" for n in recent)
+    finally:
+        _graph["nodes"] = saved
 
 
 def test_dmn_eligible_gates_heavy_detectors(tmp_path):
@@ -80,7 +212,7 @@ def test_dmn_eligible_gates_heavy_detectors(tmp_path):
     Проверяем что при dmn_eligible=False (frozen / high NE / foreground)
     все 5 DMN-эвристических детекторов skip без работы.
     """
-    from src.detectors import (
+    from src.process.detectors import (
         detect_dmn_bridge, detect_dmn_deep_research, detect_dmn_converge,
         detect_state_walk, detect_night_cycle, DetectorContext,
     )
@@ -108,10 +240,10 @@ def test_loop_body_one_iteration(tmp_path):
     Все детекторы должны либо вернуть None, либо валидный Signal — без
     исключений в наружу.
     """
-    with patch("src.hrv_manager.get_manager") as mock_hrv, \
+    with patch("src.sensors.manager.get_manager") as mock_hrv, \
          patch("src.api_backend.api_get_embedding", return_value=None), \
-         patch("src.suggestions.collect_suggestions", return_value=[]), \
-         patch("src.user_profile.load_profile",
+         patch("src.process.suggestions.collect_suggestions", return_value=[]), \
+         patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}):
         mgr = MagicMock()
         mgr.is_running = False
@@ -161,9 +293,9 @@ class TestModeTrajectoryAdvanceTick:
         внутри __init__ (через get_global_rgk()), поэтому достаточно
         reset_global_rgk() до его конструктора.
         """
-        from src.rgk import reset_global_rgk
-        from src.user_state import UserState, set_user_state, get_user_state
-        from src.horizon import CognitiveState, set_global_state, get_global_state
+        from src.substrate.rgk import reset_global_rgk
+        from src.substrate.user_state import UserState, set_user_state, get_user_state
+        from src.substrate.horizon import CognitiveState, set_global_state, get_global_state
         rgk = reset_global_rgk()
         set_user_state(UserState(rgk=rgk))
         set_global_state(CognitiveState())
@@ -171,8 +303,8 @@ class TestModeTrajectoryAdvanceTick:
 
     def test_high_sync_err_drives_user_to_C(self, monkeypatch):
         """sync_err >> THETA_ACT (0.15) через advance_tick → user.mode='C'."""
-        from src.cognitive_loop import CognitiveLoop
-        import src.cognitive_loop as cl_mod
+        from src.process.cognitive_loop import CognitiveLoop
+        import src.process.cognitive_loop as cl_mod
         u, gs = self._fresh_state()
         loop = CognitiveLoop()
 
@@ -193,8 +325,8 @@ class TestModeTrajectoryAdvanceTick:
 
     def test_low_sync_err_restores_user_to_R(self, monkeypatch):
         """C → R при sync_err < THETA_REC (0.08) (full cycle через _advance_tick)."""
-        from src.cognitive_loop import CognitiveLoop
-        import src.cognitive_loop as cl_mod
+        from src.process.cognitive_loop import CognitiveLoop
+        import src.process.cognitive_loop as cl_mod
         u, gs = self._fresh_state()
         loop = CognitiveLoop()
 
@@ -216,8 +348,8 @@ class TestModeTrajectoryAdvanceTick:
 
     def test_hysteresis_band_keeps_C(self, monkeypatch):
         """Между THETA_REC (0.08) и THETA_ACT (0.15) — mode не дребезжит."""
-        from src.cognitive_loop import CognitiveLoop
-        import src.cognitive_loop as cl_mod
+        from src.process.cognitive_loop import CognitiveLoop
+        import src.process.cognitive_loop as cl_mod
         u, gs = self._fresh_state()
         loop = CognitiveLoop()
 
@@ -242,8 +374,8 @@ class TestModeTrajectoryAdvanceTick:
     def test_neuro_mode_independent_from_user_mode(self, monkeypatch):
         """user.mode и neuro.mode качаются независимо: user от sync_err,
         neuro от combined_imbalance (max 4 PE-каналов)."""
-        from src.cognitive_loop import CognitiveLoop
-        import src.cognitive_loop as cl_mod
+        from src.process.cognitive_loop import CognitiveLoop
+        import src.process.cognitive_loop as cl_mod
         u, gs = self._fresh_state()
         loop = CognitiveLoop()
 

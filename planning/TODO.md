@@ -6,9 +6,10 @@
 > - [docs/architecture-rules.md](../docs/architecture-rules.md) — 7 правил архитектуры + фильтр для новых фич.
 > - [docs/resonance-model.md](../docs/resonance-model.md) — резонансная оптика, 5 аксиом.
 > - [cleanup-plan.md](cleanup-plan.md) — следующий раунд polish (routes audit, docs sync, rgk-spec gaps, file consolidation).
-> - [../docs/workspace.md](../docs/workspace.md) + [workspace-design.md](workspace-design.md) — **W14**: рабочая память (STM) между divergent generation и graph (LTM). Scope над графом + cross-кандидатная обработка. Закрывает Backlog #11.
+> - [../docs/workspace.md](../docs/workspace.md) + [workspace-design.md](workspace-design.md) — **W14** ✅ done 2026-04-30: рабочая память (STM) между divergent generation и graph (LTM). Scope над графом + cross-кандидатная обработка + 3-фазный sleep cycle (W14.8 integration / W14.10 cross-batch / W14.11 homeostasis).
 > - [../docs/power.md](../docs/power.md) + [power-implementation.md](power-implementation.md) — **W15**: единая метрика сложности/нагрузки. Унифицирует estimated_complexity, cognitive_load, urgency, dispatcher.budget через `Power = U × V × P × interest × chem_modulator` (Фристон / Мощность из физики).
-> - [breathing-mode.md](breathing-mode.md), [resonance-prompt-preset.md](resonance-prompt-preset.md) — Tier 2 design specs.
+> - [breathing-mode.md](breathing-mode.md) — Tier 2 design spec.
+> - [../docs/resonance-prompt-preset.md](../docs/resonance-prompt-preset.md) — Chat UI 🔵/🔴 preset (✅ done 2026-04-30).
 
 ---
 
@@ -28,7 +29,7 @@
 
 | Что | Источник данных | Что смотреть | Действие когда соберём |
 |---|---|---|---|
-| Phase B urgency формулы | `data/throttle_drops.jsonl` | доля `reason="budget"` дропов с `urgency≥0.7`; распределение urgency по детекторам | крутка `compute_urgency` в `src/detectors.py` (~1ч) |
+| Phase B urgency формулы | `data/throttle_drops.jsonl` | доля `reason="budget"` дропов с `urgency≥0.7`; распределение urgency по детекторам | крутка `compute_urgency` в `src/process/detectors.py` (~1ч) |
 | Phase C cognitive_load | `day_summary` в `user_state.json` | соответствие `cognitive_load_today` реальному ощущению; распределение по cap'ам | крутка коэффициентов `0.20/0.30/0.30/0.25/0.25`; `CAPACITY_*` thresholds (~1ч) |
 | Phase D balance corridor | `prime_directive.jsonl` aggregate | distribution `balance()` user/system; 95%+ ли в `[0.3, 1.5]` | если 95% в [0.4, 0.7] → формула плоская, нужны жёстче feeders (~1-2ч) |
 | Phase D ACh/GABA caps | то же | реальный effect cap'ов (10 нод/час, freeze.active boolean) | крутка cap'ов; решение про подключение отложенных feeders |
@@ -39,9 +40,7 @@
 
 ## ⚡ Cheap (validation / self-research)
 
-- [x] ~~**Outcome tracking dashboard**~~ ✅ done 2026-04-26. `📊 Outcome` кнопка в Состоянии открывает panel с sync_error EMA daily chart (slow + fast) + 3 distribution bars (capacity_zone / frequency_regime / mode R/C) + trend verdict (improving/stable/worsening). Источник — `data/prime_directive.jsonl` (расширен полями balance_user/balance_system/capacity_zone/frequency_regime/mode). Заменил Sparkline + Sync-график (оба читали state_graph, который heartbeat без chem snapshot — графики были пустые).
-- [x] ~~**Insight bookmark**~~ ✅ done 2026-04-26. ⭐ кнопка между `/` и `→` в чат-вводе → modal с textarea + auto-context snapshot (capacity_zone/mode/balance/frequency_regime/named_state). POST `/assist/bookmark` создаёт ноду `type="insight_bookmark"` с `bookmark_context` field. Бесплатно для long-term self-research через год.
-- [ ] **Insight viewer (⭐ list)** — UI для просмотра сохранённых bookmarks. Без него фича — write-only: сохраняем но не возвращаемся. Spec: GET `/assist/bookmarks?limit=50` отдаёт ноды `type="insight_bookmark"` отсортированные `created_at` desc + полный `bookmark_context` + `session_indices`. UI — 5-й tab «⭐ Insights» в Outcome panel: timeline list, каждый item = textarea-style card с text + chip-row (`zone · mode · regime · state`) + дата. Опц.: filter по zone/mode, text-search, click → переход к ноде в графе. **~2-3ч.**
+- [ ] **Insight viewer (⭐ list)** — UI для просмотра сохранённых bookmarks. Без него фича — write-only: сохраняем но не возвращаемся. Spec: GET `/assist/bookmarks?limit=50` отдаёт ноды с `action_kind="insight_bookmark"` (фильтр на graph nodes по этому полю) отсортированные `created_at` desc + `context` (capacity_zone/mode/balance/regime/named_state) + `session_indices` extras. UI — 5-й tab «⭐ Insights» в Outcome panel: timeline list, каждый item = textarea-style card с text + chip-row (`zone · mode · regime · state`) + дата. Опц.: filter по zone/mode, text-search, click → переход к ноде в графе. **~2-3ч.**
 
 ---
 
@@ -49,9 +48,9 @@
 
 ### Резонансные
 
-- [ ] **Resonance transfer onboarding (W16)** — direction для главного вопроса проекта (как нейросеть быстро попадает в узор нового юзера). Активация component waves через 5-7 «вспомни случай когда…» с target named_state'ами. Few-shot bias calibration по 3-5 examples per category. `sync_error_wave` per axis вместо scalar L2. Adiabatic adjustment когда axis-drift замечен. Spec — [docs/synchronization.md](../docs/synchronization.md). **~6-10ч**. **Зависит:** W14 (workspace) + W15 (Power) — substrate расширение. **Validation:** Testable claim 8 в rgk-spec — A/B test resonance transfer vs passive accumulation, differential ≥3x подтверждает.
+- [ ] **Resonance transfer (W16)** — direction для главного вопроса проекта (как нейросеть быстро попадает в узор нового юзера). ~~`sync_error_wave` per axis~~ ✅ 2026-04-28 (W16.1a + W16.1b — amplitude + phase). **W16.2 — analogy injection layer** (sync deficit detector → probe в чате, не Settings). Empty state probe ⭐ critical first contact (без goals — нечем sync'аться). Like/Dislike segmentation на 👎. **W14 ✅ done 2026-04-30 → разблокирован.** Spec — [cleanup-plan W16.2](cleanup-plan.md). **~3-3.5ч**. W16.3 few-shot bias / W16.4 adiabatic / W16.5 outbound LLM reformulation — отдельные sub-waves. **Validation:** Testable claim 8 в rgk-spec — A/B test, differential ≥3x подтверждает.
 - [ ] **Дыхательный режим** — Baddle предлагает 5→5 / 4-4-4-4 / 4-7-8 при рассогласовании frequency_regime. Action Memory cycle закрывает обучение по outcome. Bonus: User GABA boost feeder через breathing detection. Spec — [breathing-mode.md](breathing-mode.md). **~5ч**.
-- [ ] **Резонансный промпт-preset** — Chat UI dropdown 🔵/🔴/⚪ + шаблон `[Контекст волны] [Состояние] [Запрос] [Параметры]`. Опционально auto-detect через `frequency_regime`. Spec — [resonance-prompt-preset.md](resonance-prompt-preset.md). **~1-2ч**.
+- [x] ~~**Резонансный промпт-preset**~~ ✅ done 2026-04-30. Chat UI dropdown 🔵/🔴/⚪/✏️ + шаблон `[Контекст волны] [Состояние] [Запрос] [Параметры]` через `/` cmd menu (4 preset items). Auto-detect через `frequency_regime` → `freq_hint_*` инжектится в system prompt в `_fastpath_chat` + `execute_deep`. Spec — [../docs/resonance-prompt-preset.md](../docs/resonance-prompt-preset.md).
 - [ ] **Snapshot-якорь узора при перерыве** — когда юзер прерывает работу (close session, switch context, idle >10мин), фиксировать текущую геометрию конуса + frequency_regime + active session_indices в `data/anchor_snapshots.jsonl`. При возврате — restore-предложение «продолжить узор» с этими параметрами. Идея: вход в поток после перерыва стоит 15-40 мин восстановления — anchor может сократить. A/B измеримо. **~3ч** (backend + UI prompt). Из chat-export 2026-04-22..24.
 - [ ] **Cone-viz controls (рычаги конуса как инструмент)** — текущий `baddle-cone-svg` показывает форму как индикатор. Сделать его **управляемым**: ширина (aperture slider), длина (horizon slider), направление (mode dropdown). Юзер видит и управляет геометрией внимания напрямую. Зависит от aperture фичи (cheap). **~2ч** UI после aperture. Из chat-export.
 
@@ -59,7 +58,6 @@
 
 - [ ] **RAG в `execute_deep` и `_fastpath_chat`** — similar past nodes/outcomes через `distinct()` к query, инжект в prompt. Pump/DMN частично делают это, нужно довести до всех путей. **~3-5ч**.
 - [ ] **META-вопросы — ночная генерация «что ты не заметил»** — два scout-моста обнаруживают общий абстрактный паттерн → вопрос. Зависит от того что scout реально находит мосты. **~2-3ч**.
-- [x] ~~**Beta-prior на confidence**~~ ✅ done 2026-04-26. Sidecar Beta-prior на nodes: `alpha/beta` + cached `confidence_total` + `confidence_ci` рядом с scalar `confidence` (last остался authoritative из `_bayesian_update_distinct` + RPE feedback). `_bump_evidence(node, supports, strength)` обновляет alpha/beta параллельно в evidence path. UI: 5-й tab «📐 Calib» в Outcome dashboard — 95% CI band вокруг `sync_error_ema_slow` daily + verdict («CI узкий — калибровка установилась» / средний / широкий). 7 property tests. Через 2 мес use покажет сужение CI = реальная calibration.
 - [ ] **Beta-prior consumers — подключить CI к решениям** — сейчас `confidence_ci` чистый observable. Behavioral change только когда поmkdir consumers:
   - **Action Memory tone-scoring через CI overlap** — `score_action_candidates` сейчас выбирает greedy max. С CI: «два кандидата с overlap'ом → пробуем оба пополам, не winner-take-all». Закладывается exploration на маленьких выборках. **~1-2ч.**
   - **Conservative confidence gate** — где сейчас `if confidence > 0.6` (verify threshold) → `if confidence_ci_lower > 0.6` (примет решение только когда CI узкий И mean высокий). Применимо к auto-promote thought→hypothesis, evidence sufficiency check, suggest-when-confident. Trade-off: slower decisions, точнее. **~2ч.**
@@ -147,6 +145,19 @@
 
 ---
 
+## 🔬 Research notes (queue.txt 2026-04-27/28)
+
+Из заметок Игоря — направления для исследования, не immediate impl.
+
+- **openmythos-style архитектура** — данные снова и снова прогоняются по слоям (iterative refinement через layered passes). Resonance с W14.5 cross-обработка между similar workspace candidates. Investigate: применимо ли как фоновый pass в DMN cycle?
+- **Звуковой интерфейс без текста** — alternative I/O channel. Resonance с резонансной оптикой проекта (другая bandwidth для коммуникации). После реальных HRV adapter'ов и B2C pilot.
+- **EEG интеграция** — альтернативный sensor (брат HRV, но для мозга). Подходит к sensors package (W11 #4). Прямо измеряет brain oscillations что в РГК — 5-axis chem (corollary к W16 sync_error_wave).
+- **Астроциты как архитектурный pattern** — non-neuronal слой который modulate synapses + housekeeping ночью (глимфатическая clean-up). Resonance с W14.11 synaptic homeostasis. **Возможный architectural insight:** разделить «neurons-слой» (active processing) и «glia-слой» (background cleanup). У нас сейчас всё в одном workspace. Глия = ночной cycle? Investigate.
+- **Procrastination на тяжёлых задачах** (низкий DA expected, высокий 5HT cost) — мозг скатывается в простые решения. Detect через РГК-state (low DA + high freeze.imbalance + open heavy goal): предлагать decompose в малые шаги. Counter-wave principle (не давить, разбивать). ~2-3ч когда W15 готов.
+- **Evening seed для завтра** — 1-2 конкретных следующих шага вечером перед сном. Снижает morning friction. Расширение `_check_evening_retro`. ~1-2ч.
+
+---
+
 ## 💡 Бэклог идей (думать, не делать)
 
 > Не задачи — направления. Оценка P×R = полезность × реалистичность (из 5).
@@ -164,18 +175,31 @@
 - **#13 Constraints/preferences как узлы графа** (P4/R2). *Мнение:* **не делать** — `profile.json` editable руками, git-backup, viewable.
 - **#15 История чата влияет на reasoning** (P4/R3). *Мнение:* **делать** — это Tier 2 RAG в execute_deep.
 
-### Пакет «Память и pruning»
-
-- **#11 Оперативная vs долговременная память** (P4/R3). → **закрывается через [workspace](../docs/workspace.md) (W14)**: scope="workspace" с `expires_at` = STM, scope="graph" = LTM, ночной cycle promote workspace-нод по hebbian-принципам в LTM. Не отдельная подсистема, расширение Правила 3.
-- **#12 Pruning: коллапсировать похожие** (P3/R4). → **частично через [workspace](../docs/workspace.md) cross-processing (W14.5)**: similar workspace-кандидаты consolidate в один summary через REM-style collapse. Для LTM — отдельно, по необходимости.
-
 ### Пакет «Эмоциональная модель»
 
 - **#14 Emergent emotions из 2D** (P3/R2). *Мнение:* **не делать.** Дискретизация навязчива, риск psychological harm.
 
 ### Пакет «Задачный слой»
 
-- [ ] Расширение taskplayer'а — отдельное хранилище `data/tasks.jsonl`, оценка сложности при создании, auto-scheduling через capacity-зону. Spec — [docs/task-tracker-design.md](../docs/task-tracker-design.md).
+- [ ] **Generic suggestion pipeline + goal→tasks auto-suggest** (~4-5ч) — единый механизм «Baddle предлагает, юзер accept/dismiss/postpone, не повторяемся». Использовать для:
+   - **Goal → small tasks** (главное): goal висит open X дней без progress → детектор кидает «декомпозиция: сделать N маленьких tasks?». Iterative — track `suggested_task_ids` per goal, не повторяем accepted/dismissed.
+   - **Food suggestions** (existing): mit'грация `food_suggest` action из briefings → unified pipeline.
+   - **Observation suggestions** (existing W14.5): pattern-detect → suggestion → `dismissed_topics` blacklist → не повторяем.
+   - **Recurring lag reminders**: same pattern.
+
+   **Storage:** `data/suggestions.jsonl` append-only. Events: `propose / accept / dismiss / postpone / expire`. Replay даёт `{suggestion_id: state}` + per-source dedup (`source_kind`+`source_id` → последний propose).
+
+   **Detector:** `detect_goal_decomposition_needed(ctx)` — для каждого open goal: если age > 7 days AND lags AND нет recently dismissed/proposed для этого goal → emit Signal с `kind="goal_task_proposal"` + content `{goal_id, candidate_tasks: [3 LLM-generated subtasks]}`.
+
+   **UX:** carousel в morning briefing «По цели X — попробовать?» + 3 chips: 🟢 add to backlog / ⏭ позже / ✕ dismissed. Click "add" → tasks.add_task(parent_goal_id=X) для каждой.
+
+   **Анти-спам:** ≤1 proposal per goal per week. Auto-expire через 3 дня без response. Suggestion archive в `data/suggestions.archive.jsonl` для post-hoc analytics («какие предложения юзер чаще принимает»).
+
+   **Relation с W14.5 cross-processing:** existing observation_suggestion идёт через workspace.add(accumulate=True) → `synthesize_similar` если ≥3 похожих. Goal-task proposals — opt-in alternative path: scope='workspace', accumulate=False, immediate broadcast в briefing card.
+
+   **Зависимости:** W14 (workspace) ✅ + W12 part А (tasks) ✅. Можно стартовать сейчас.
+
+   **Migration plan для существующих:** `food_suggest` пока остаётся рядом для backward-compat, после A/B через 2-3 нед — переключить.
 
 ### Пакет «UX/работа графа»
 

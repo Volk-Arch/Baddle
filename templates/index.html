@@ -151,10 +151,24 @@
           <span class="neuro-side-title">🌊 СИНХРОН</span>
         </div>
         <!-- Симбиоз: regime + sync% (был status-strip card #1) -->
-        <div class="sync-block" title="Симбиоз: близость ТЫ↔BADDLE в 4D нейро-пространстве. Прайм-директива.">
+        <div class="sync-block" title="Симбиоз: близость ТЫ↔BADDLE в 5D chem-пространстве (DA/5HT/NE/ACh/GABA). Прайм-директива.">
           <div class="sync-block-label">Симбиоз <span class="sync-block-tech">‖user − system‖</span></div>
           <div class="sync-block-value" id="dash-sync-regime">—</div>
           <div class="sync-block-sub" id="dash-sync-error">sync —</div>
+          <!-- Per-axis расхождение (5D chem). Большая площадь = больше desync.
+               Live snapshot. Daily тренд по осям — Outcome → Spread tab. -->
+          <svg id="dash-axis-radar" class="dash-axis-radar" viewBox="0 0 120 120"
+               title="Per-axis расхождение user − system по 5 chem-осям (live).
+DA/5HT/NE — top three; ACh/GABA — bottom two.
+Полная картина = резонанс, расхождения — рассинхрон.
+Daily история — Outcome 🪞 Spread.">
+            <!-- Static background: pentagon at radius 1.0 + guideline circles -->
+            <g class="radar-bg"></g>
+            <!-- Dynamic data polygon -->
+            <polygon class="radar-data" points=""></polygon>
+            <!-- Axis labels (static) -->
+            <g class="radar-labels"></g>
+          </svg>
         </div>
         <!-- Резонанс + R/C bit (был balance widget в top-header) -->
         <div class="sync-block" id="assist-balance" title="🌊 Резонанс (Phase D): User × System balance. Формула (DA·NE·ACh)/(5HT·GABA). Зелёный [0.5–1.5] = резонанс, жёлтый [0.3–0.5]/[1.5–2.0] = пограничный, красный = срыв или застой. R/C — Counter-wave bit: R = passive resonance, C = active compensation.">
@@ -519,6 +533,13 @@
           <button id="activity-stop-btn" class="activity-btn activity-btn-danger"
                   onclick="activityStopClick()" title="Остановить"
                   style="display:none">⏹</button>
+          <!-- W12 part А: opt-in auto-create task — добавить в backlog при старте -->
+          <label id="activity-autocreate-label"
+                 style="display:none;font-size:11px;color:#a1a1aa;align-items:center;gap:4px;cursor:pointer"
+                 title="Если activity не матчит существующую задачу — создать новую в backlog">
+            <input type="checkbox" id="activity-autocreate-task" style="margin:0">
+            <span>+ в backlog</span>
+          </label>
         </div>
       </div>
       <div id="activity-templates" class="activity-templates"></div>
@@ -569,6 +590,34 @@
           </div>
         </div>
       </details>
+      <!-- Backlog задач (W12 part А) — между goals и activity_log -->
+      <details id="tasks-panel" class="activity-timeline-panel" ontoggle="if(this.open){ tasksRender(); tasksGoalLinkRefresh(); }">
+        <summary>📋 Backlog задач <span id="tasks-badge" class="activity-timeline-badge"></span></summary>
+        <div id="tasks-list" class="plan-list"></div>
+        <div class="plan-add-form">
+          <input type="text" id="tasks-text" placeholder="Что сделать?" maxlength="200">
+          <select id="tasks-category">
+            <option value="">категория</option>
+            <option value="food">🍽 food</option>
+            <option value="work">💼 work</option>
+            <option value="health">🧘 health</option>
+            <option value="social">👥 social</option>
+            <option value="learning">📚 learning</option>
+          </select>
+          <select id="tasks-complexity" title="Оценённая сложность">
+            <option value="">сложность</option>
+            <option value="0.2">🟢 легко</option>
+            <option value="0.5">🟡 обычно</option>
+            <option value="0.8">🔴 концентрация</option>
+          </select>
+          <input type="number" id="tasks-duration" placeholder="мин" min="5" max="480" style="width:60px">
+          <select id="tasks-goal" title="Привязать к цели (опционально)">
+            <option value="">без цели</option>
+          </select>
+          <button class="plan-btn done" onclick="tasksAddNew()">＋ Добавить</button>
+        </div>
+      </details>
+
       <!-- История: прошлые задачи (не только сегодня) с редактированием + фильтр -->
       <details id="activity-history-panel" class="activity-timeline-panel" ontoggle="if(this.open) activityRenderHistory()">
         <summary>📜 История задач <span id="activity-history-badge" class="activity-timeline-badge"></span></summary>
@@ -679,13 +728,9 @@
     <div class="assist-input-row">
       <textarea id="assist-input" placeholder="Спроси или поставь задачу..." rows="1"></textarea>
       <div class="chat-cmd-wrap">
-        <button id="chat-cmd-btn" class="chat-cmd-btn" onclick="toggleCmdMenu(event)" aria-label="Команды" title="Быстрые команды">/</button>
+        <button id="chat-cmd-btn" class="chat-cmd-btn" onclick="toggleCmdMenu(event)" aria-label="Команды" title="Быстрые команды + ⭐ bookmark + 📡 резонансные пресеты">/</button>
         <div id="chat-cmd-menu" class="chat-cmd-menu" style="display:none" onclick="event.stopPropagation()"></div>
       </div>
-      <!-- ⭐ Insight bookmark: пометить «эта мысль повлияла» с context-снимком. -->
-      <button id="assist-bookmark-btn" onclick="assistOpenBookmark()"
-              aria-label="Bookmark insight"
-              title="Insight bookmark: сохранить мысль вместе со снимком текущего состояния (capacity, mode, balance, regime). Через год можно найти где сегодня был сдвиг.">⭐</button>
       <!-- ↳ Продолжить: показывается только если есть предыдущая сессия -->
       <button id="assist-continue-btn" onclick="assistSend(true)"
               aria-label="Продолжить тему"

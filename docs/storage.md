@@ -36,7 +36,7 @@ data/
 
 Формат: append-only JSONL или atomic-replace JSON. Всё gitignored через `data/` в `.gitignore` — личные данные не коммитятся.
 
-**Seed.** `roles.json` и `templates.json` при первом запуске пишутся из `src/defaults.py`. Юзер может править — не перетрутся. После `/data/reset` дефолты запишутся снова.
+**Seed.** `roles.json` и `templates.json` при первом запуске пишутся из `src/seed.py`. Юзер может править — не перетрутся. После `/data/reset` дефолты запишутся снова.
 
 ---
 
@@ -67,7 +67,7 @@ graphs/
 
 Backward-compat: legacy nodes без alpha/beta получают priors derived из confidence (`_confidence_to_alpha_beta`) при первом load через `_ensure_node_fields`.
 
-**state_graph.jsonl** — кто-что-когда системы. Источник истины для DMN walks, meta_tick `analyze_tail`, Markov transitions. Полный дизайн — [episodic-memory.md](episodic-memory.md).
+**state_graph.jsonl** — кто-что-когда системы. Источник истины для DMN walks, meta-tick `analyze_tail`, Markov transitions. Полный дизайн — [episodic-memory.md](episodic-memory.md).
 
 **solved/** — когда tick эмитит `action=stable, reason=GOAL REACHED`, `archive_solved()` пишет полный snapshot (копия графа + tail state_graph + final_synthesis). Юзер открывает в 🎯 → Завершённые.
 
@@ -97,9 +97,9 @@ Backward-compat: legacy nodes без alpha/beta получают priors derived 
 
 **API:** `add_goal(text, mode, workspace, kind, schedule, polarity) → id`, `record_instance`, `record_violation`, `complete_goal`, `abandon_goal`, `update_goal`, `list_goals(status, workspace, category, limit)`, `goal_stats()`.
 
-**Progress helpers** (`src/recurring.py`): `get_progress` (done_today / expected_by_now / lag / period), `list_lagging`, `list_constraint_status`, `build_active_context_summary` (текст для LLM-prompt инжектится в /assist).
+**Progress helpers** (`src/storage/recurring.py`): `get_progress` (done_today / expected_by_now / lag / period), `list_lagging`, `list_constraint_status`, `build_active_context_summary` (текст для LLM-prompt инжектится в /assist).
 
-**Lifecycle hook:** `/graph/add` с `node_type=goal` автоматически зовёт `add_goal()` и сохраняет `goal_id` в ноде. `tick_nand` при STOP CHECK когда goal resolved → `archive_solved()` + `complete_goal()`, маркирует нод `_goal_completed=True` (идемпотентность).
+**Lifecycle hook:** `/graph/add` с `node_type=goal` автоматически зовёт `add_goal()` и сохраняет `goal_id` в ноде. `nand.tick_emergent` при STOP CHECK когда goal resolved → `archive_solved()` + `complete_goal()`, маркирует нод `_goal_completed=True` (идемпотентность).
 
 ---
 
@@ -256,14 +256,14 @@ UI показывает textarea + кнопки Сохранить / Пропу�
 ## Где в коде
 
 - [src/user_profile.py](../src/user_profile.py) — Profile
-- [src/goals_store.py](../src/goals_store.py) — Goals event log
+- [src/storage/goals_store.py](../src/storage/goals_store.py) — Goals event log
 - [src/solved_archive.py](../src/solved_archive.py) — Archive
-- [src/sensor_stream.py](../src/sensor_stream.py) — SensorStream + SensorReading, взвешенный агрегат, persist
-- [src/sensor_adapters.py](../src/sensor_adapters.py) — адаптеры Polar / Apple
-- [src/assistant.py](../src/assistant.py) — endpoints + profile-aware flow + uncertainty trigger
+- [src/sensors/stream.py](../src/sensors/stream.py) — SensorStream + SensorReading, взвешенный агрегат, persist
+- [src/sensors/adapters.py](../src/sensors/adapters.py) — адаптеры Polar / Apple
+- [src/io/routes/chat.py](../src/io/routes/chat.py) — `/assist` endpoints + profile-aware flow + uncertainty trigger
 - [src/assistant_exec.py](../src/assistant_exec.py) — profile_hint injection в execute
 - [src/graph_routes.py](../src/graph_routes.py) — hook на `/graph/add` goal type, sensor endpoints (`/sensor/readings`, `/sensor/aggregate`)
-- [src/tick_nand.py](../src/tick_nand.py) — STOP CHECK → archive + complete
+- [src/process/nand.py](../src/process/nand.py) — STOP CHECK → archive + complete
 
 **Открыто:** inventory для еды (сейчас работает без — LLM знает constraints), LLM-based category detection (keyword покрывает 90%), solved-archive visualization (UI показывает список, но не SVG replay графа), cross-goal patterns («когда решаю X — обычно abandoned»), goal hierarchy (parent_goal_id).
 

@@ -7,7 +7,7 @@ import pytest
 
 def test_plan_add_with_goal_id(temp_data_dir):
     """Plan создаётся с goal_id, persist'ится, видится в get_plan."""
-    from src.plans import add_plan, get_plan
+    from src.storage.plans import add_plan, get_plan
 
     pid = add_plan(
         name="Обед 13:00",
@@ -22,9 +22,9 @@ def test_plan_add_with_goal_id(temp_data_dir):
 
 def test_plan_complete_triggers_instance(temp_data_dir):
     """complete_plan с linked goal_id → record_instance на linked goal."""
-    from src.goals_store import add_goal, get_goal
-    from src.plans import add_plan, complete_plan
-    from src.recurring import get_progress
+    from src.storage.goals_store import add_goal, get_goal
+    from src.storage.plans import add_plan, complete_plan
+    from src.storage.recurring import get_progress
 
     gid = add_goal(
         text="пить воду 4 раза",
@@ -50,9 +50,9 @@ def test_plan_complete_triggers_instance(temp_data_dir):
 
 def test_plan_complete_no_goal_id_no_side_effect(temp_data_dir):
     """Plan без goal_id — complete не трогает goals_store."""
-    from src.goals_store import add_goal
-    from src.plans import add_plan, complete_plan
-    from src.recurring import get_progress
+    from src.storage.goals_store import add_goal
+    from src.storage.plans import add_plan, complete_plan
+    from src.storage.recurring import get_progress
 
     # Добавим recurring-цель, но plan НЕ линкован
     gid = add_goal(text="привычка", kind="recurring",
@@ -68,8 +68,8 @@ def test_plan_complete_no_goal_id_no_side_effect(temp_data_dir):
 
 def test_plan_complete_closed_goal_ignored(temp_data_dir):
     """Если linked goal абандонен/завершён — complete plan не пишет instance."""
-    from src.goals_store import add_goal, abandon_goal
-    from src.plans import add_plan, complete_plan
+    from src.storage.goals_store import add_goal, abandon_goal
+    from src.storage.plans import add_plan, complete_plan
 
     gid = add_goal(text="привычка", kind="recurring",
                    schedule={"times_per_day": 1})
@@ -82,8 +82,8 @@ def test_plan_complete_closed_goal_ignored(temp_data_dir):
 
 def test_plan_complete_oneshot_goal_ignored(temp_data_dir):
     """Plan linked к oneshot goal (не recurring) — instance не пишем."""
-    from src.goals_store import add_goal
-    from src.plans import add_plan, complete_plan
+    from src.storage.goals_store import add_goal
+    from src.storage.plans import add_plan, complete_plan
 
     gid = add_goal(text="разовая цель", kind="oneshot")
     pid = add_plan(name="event", ts_start=1776000000, goal_id=gid)
@@ -94,7 +94,7 @@ def test_plan_complete_oneshot_goal_ignored(temp_data_dir):
 
 def test_plan_update_goal_id(temp_data_dir):
     """Можно обновить goal_id через update_plan."""
-    from src.plans import add_plan, update_plan, get_plan
+    from src.storage.plans import add_plan, update_plan, get_plan
 
     pid = add_plan(name="event", ts_start=1776000000)
     update_plan(pid, {"goal_id": "new123"})

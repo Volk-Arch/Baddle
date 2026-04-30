@@ -129,9 +129,9 @@ GET  /activity/history  ?limit=100
 
 ## Где в коде
 
-- `src/activity_log.py` — event store, replay, detect_category,
+- `src/storage/activity_log.py` — event store, replay, detect_category,
   try_match_recurring_instance / try_detect_constraint_violation
-- `src/assistant.py` — `/activity/*` endpoints
+- `src/io/routes/activity.py` — `/activity/*` endpoints
 - Integration: `_push_event_to_chat`, action-memory hook для
   `user_activity_start/stop`
 

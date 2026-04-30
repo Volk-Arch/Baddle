@@ -89,9 +89,9 @@ hypotheses с validation paths через `data/prime_directive.jsonl` и accumu
 ### 💭 Глава 3 — Cognitive layer (115 мин)
 *Состояние системы во времени: что ей хорошо, что плохо.*
 
-7. [tick-design.md](tick-design.md) *(15 мин)* — атомарный шаг мышления, фазы tick_nand, emergent через NAND.
+7. [tick-design.md](tick-design.md) *(15 мин)* — атомарный шаг мышления, фазы NAND-tick'а, emergent через distinct-зоны.
 8. [horizon-design.md](horizon-design.md) *(20 мин)* — `CognitiveState`: precision, policy, γ, T, семь когнитивных состояний.
-9. [neurochem-design.md](neurochem-design.md) *(15 мин)* — dopamine / serotonin / norepinephrine, формулы EMA, RPE, ProtectiveFreeze.
+9. [neurochem-design.md](neurochem-design.md) *(15 мин)* — DA / 5HT / NE / ACh / GABA (5-axis chem), формулы EMA, RPE, pressure layer (`_rgk.freeze_active`).
 10. [symbiosis-design.md](symbiosis-design.md) *(15 мин)* — двойной state-вектор USER ↕ SYSTEM, `sync_error` как прайм-директива, 4 режима (flow/rest/protect/confess), таблица трёх схем классификации состояния.
 11. [user-model-design.md](user-model-design.md) *(20 мин)* — `UserState`: surprise, 10 named_states (Voronoi), day simulator.
 12. [hrv-design.md](hrv-design.md) *(20 мин)* — HRV как физический вход: coherence → θ/φ конуса, 4 activity zones, ВНС как переключатель несущей.
@@ -163,6 +163,7 @@ imbalance_pressure без контекста.
 | [workspace.md](workspace.md) | Рабочая память (STM) между divergent generation и graph (LTM). Scope над графом, дневной/ночной циклы, NREM/REM/homeostasis параллели |
 | [power.md](power.md) | Единая метрика сложности/нагрузки. `Power = U × V × P × interest × chem_modulator` через 3 контура capacity. Унифицирует estimated_complexity / cognitive_load / urgency / dispatcher.budget |
 | [synchronization.md](synchronization.md) | Resonance transfer — как новый юзер быстро попадает в узор через analogies (coarse → fine). Direction для ответа на Origin question (foundation § Origin) |
+| [positioning.md](positioning.md) | AHI как когнитивный шлюз (manifesto). Почему прослойка между человеком и AGI обязательна — даже при зрелом AGI. 4 структурные причины (исполнение vs вероятность, bandwidth ~50 бит/с, регуляторика, эпистемологический зазор). Корни Habr-статьи |
 | [alerts-and-cycles.md](alerts-and-cycles.md) | Полная карта фоновых check'ов + alert types + throttling math |
 | [action-memory-design.md](action-memory-design.md) | Действия / outcomes как ноды графа |
 | [TECH_README.md](TECH_README.md) | Технический обзор (параллельно с этим index'ом) |
@@ -170,8 +171,10 @@ imbalance_pressure без контекста.
 
 **Планирование** — [../planning/](../planning/):
 [TODO.md](../planning/TODO.md) (все задачи + открытые архитектурные вопросы),
-[breathing-mode.md](../planning/breathing-mode.md) (guided дыхательная сессия),
-[resonance-prompt-preset.md](../planning/resonance-prompt-preset.md) (chat UI 🔵/🔴 preset).
+[breathing-mode.md](../planning/breathing-mode.md) (guided дыхательная сессия).
+
+**Реализованные фичи** (выехали из planning):
+[resonance-prompt-preset.md](resonance-prompt-preset.md) (chat UI 🔵/🔴 preset, ✅ done 2026-04-30).
 
 ---
 
@@ -202,7 +205,7 @@ Docs-дерево растёт как книга, а не как свалка.
 
 Ключевые термины проекта в одну строку. При первой встрече в коде или docs — смотри сюда.
 
-**РГК** — Резонансно-Генерирующий Контур. Substrate state+dynamics. Пара связанных резонаторов (user mirror + system mirror) + 5-axis chem (DA/5HT/NE/ACh/GABA) + R/C bit + balance(). [src/rgk.py](../src/rgk.py).
+**РГК** — Резонансно-Генерирующий Контур. Substrate state+dynamics. Пара связанных резонаторов (user mirror + system mirror) + 5-axis chem (DA/5HT/NE/ACh/GABA) + R/C bit + balance(). [src/substrate/rgk.py](../src/substrate/rgk.py).
 
 **Каскад зеркал** — реальность → человек → Baddle. Метафора оптики проекта: Baddle настроен на одного юзера через двойной резонатор. См. [world-model.md](world-model.md).
 

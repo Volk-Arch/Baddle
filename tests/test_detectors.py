@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.detectors import (
+from src.process.detectors import (
     DetectorContext,
     detect_coherence_crit,
     detect_low_energy,
@@ -29,8 +29,11 @@ from src.detectors import (
     detect_dmn_deep_research,
     detect_dmn_converge,
     detect_night_cycle,
+    detect_regime_state,
+    detect_capacity_red_state,
+    detect_activity_zone,
 )
-from src.signals import Signal
+from src.process.signals import Signal
 
 
 # ── Fixtures: stub context ─────────────────────────────────────────────────
@@ -91,7 +94,7 @@ def ctx(stub_loop):
 # ── detect_coherence_crit ──────────────────────────────────────────────────
 
 def test_coherence_crit_emits_when_low(ctx):
-    with patch("src.hrv_manager.get_manager") as mock_get:
+    with patch("src.sensors.manager.get_manager") as mock_get:
         mgr = MagicMock()
         mgr.is_running = True
         mgr.get_baddle_state.return_value = {"coherence": 0.2}
@@ -105,7 +108,7 @@ def test_coherence_crit_emits_when_low(ctx):
 
 
 def test_coherence_crit_critical_when_very_low(ctx):
-    with patch("src.hrv_manager.get_manager") as mock_get:
+    with patch("src.sensors.manager.get_manager") as mock_get:
         mgr = MagicMock()
         mgr.is_running = True
         mgr.get_baddle_state.return_value = {"coherence": 0.05}
@@ -116,7 +119,7 @@ def test_coherence_crit_critical_when_very_low(ctx):
 
 
 def test_coherence_crit_none_when_above_threshold(ctx):
-    with patch("src.hrv_manager.get_manager") as mock_get:
+    with patch("src.sensors.manager.get_manager") as mock_get:
         mgr = MagicMock()
         mgr.is_running = True
         mgr.get_baddle_state.return_value = {"coherence": 0.5}
@@ -125,7 +128,7 @@ def test_coherence_crit_none_when_above_threshold(ctx):
 
 
 def test_coherence_crit_none_when_hrv_off(ctx):
-    with patch("src.hrv_manager.get_manager") as mock_get:
+    with patch("src.sensors.manager.get_manager") as mock_get:
         mgr = MagicMock()
         mgr.is_running = False
         mock_get.return_value = mgr
@@ -133,7 +136,7 @@ def test_coherence_crit_none_when_hrv_off(ctx):
 
 
 def test_coherence_crit_none_when_no_data(ctx):
-    with patch("src.hrv_manager.get_manager") as mock_get:
+    with patch("src.sensors.manager.get_manager") as mock_get:
         mgr = MagicMock()
         mgr.is_running = True
         mgr.get_baddle_state.return_value = {"coherence": None}
@@ -150,7 +153,7 @@ def _ctx_with_capacity(ctx, zone, reasons):
 
 def test_low_capacity_emits_with_heavy_goal(ctx):
     _ctx_with_capacity(ctx, "red", ["serotonin_low", "cogload_high"])
-    with patch("src.goals_store.list_goals") as mock_goals:
+    with patch("src.storage.goals_store.list_goals") as mock_goals:
         mock_goals.return_value = [
             {"id": 42, "text": "Switch tech stack", "mode": "decision"}
         ]
@@ -168,7 +171,7 @@ def test_low_capacity_critical_when_all_fail(ctx):
     """4 fail'а (max possible — все 4 reason тегов) → critical 0.95."""
     _ctx_with_capacity(ctx, "red",
         ["hrv_coherence_low", "burnout_high", "serotonin_low", "cogload_high"])
-    with patch("src.goals_store.list_goals") as mock_goals:
+    with patch("src.storage.goals_store.list_goals") as mock_goals:
         mock_goals.return_value = [
             {"id": 1, "text": "decision", "mode": "decision"}
         ]
@@ -180,7 +183,7 @@ def test_low_capacity_critical_when_all_fail(ctx):
 def test_low_capacity_none_when_zone_not_red(ctx):
     """zone=yellow или green — не fire, юзер не в красной зоне."""
     _ctx_with_capacity(ctx, "yellow", ["serotonin_low"])
-    with patch("src.goals_store.list_goals") as mock_goals:
+    with patch("src.storage.goals_store.list_goals") as mock_goals:
         mock_goals.return_value = [
             {"id": 1, "text": "decision", "mode": "decision"}
         ]
@@ -190,7 +193,7 @@ def test_low_capacity_none_when_zone_not_red(ctx):
 def test_low_capacity_none_without_heavy_goal(ctx):
     """red zone + только light-mode goal → не fire."""
     _ctx_with_capacity(ctx, "red", ["serotonin_low", "cogload_high"])
-    with patch("src.goals_store.list_goals") as mock_goals:
+    with patch("src.storage.goals_store.list_goals") as mock_goals:
         mock_goals.return_value = [
             {"id": 1, "text": "lightweight", "mode": "fan"}
         ]
@@ -205,7 +208,7 @@ def test_plan_reminder_emits_within_window(ctx):
              "planned_ts": ctx.now + 300,   # 5 min from now
              "for_date": "2026-04-25",
              "done": False, "skipped": False}
-    with patch("src.plans.schedule_for_day", return_value=[plan]):
+    with patch("src.storage.plans.schedule_for_day", return_value=[plan]):
         sig = detect_plan_reminder(ctx)
     assert sig is not None
     assert sig.type == "plan_reminder"
@@ -220,7 +223,7 @@ def test_plan_reminder_critical_when_imminent(ctx):
              "planned_ts": ctx.now + 60,   # 1 min
              "for_date": "2026-04-25",
              "done": False, "skipped": False}
-    with patch("src.plans.schedule_for_day", return_value=[plan]):
+    with patch("src.storage.plans.schedule_for_day", return_value=[plan]):
         sig = detect_plan_reminder(ctx)
     assert sig is not None
     assert sig.urgency >= 0.95
@@ -230,14 +233,14 @@ def test_plan_reminder_none_outside_window(ctx):
     plan = {"id": 1, "name": "Far",
              "planned_ts": ctx.now + 7200,   # 2 hours
              "done": False, "skipped": False}
-    with patch("src.plans.schedule_for_day", return_value=[plan]):
+    with patch("src.storage.plans.schedule_for_day", return_value=[plan]):
         assert detect_plan_reminder(ctx) is None
 
 
 def test_plan_reminder_none_when_done(ctx):
     plan = {"id": 1, "name": "Done", "planned_ts": ctx.now + 300,
              "done": True, "skipped": False}
-    with patch("src.plans.schedule_for_day", return_value=[plan]):
+    with patch("src.storage.plans.schedule_for_day", return_value=[plan]):
         assert detect_plan_reminder(ctx) is None
 
 
@@ -251,7 +254,7 @@ def test_plan_reminder_picks_closest(ctx):
         {"id": 3, "name": "C", "planned_ts": ctx.now + 360,
          "done": False, "skipped": False},
     ]
-    with patch("src.plans.schedule_for_day", return_value=plans):
+    with patch("src.storage.plans.schedule_for_day", return_value=plans):
         sig = detect_plan_reminder(ctx)
     assert sig is not None
     assert sig.content["plan_id"] == 2
@@ -262,7 +265,7 @@ def test_plan_reminder_picks_closest(ctx):
 def test_recurring_lag_emits(ctx):
     lagging = [{"goal_id": "g1", "text": "Drink water",
                 "lag": 2, "done_today": 1, "times_per_day": 3}]
-    with patch("src.recurring.list_lagging", return_value=lagging):
+    with patch("src.storage.recurring.list_lagging", return_value=lagging):
         sig = detect_recurring_lag(ctx)
     assert sig is not None
     assert sig.type == "recurring_lag"
@@ -276,7 +279,7 @@ def test_recurring_lag_emits(ctx):
 def test_recurring_lag_high_urgency_at_max_lag(ctx):
     lagging = [{"goal_id": "g1", "text": "Lag5",
                 "lag": 5, "done_today": 0, "times_per_day": 5}]
-    with patch("src.recurring.list_lagging", return_value=lagging):
+    with patch("src.storage.recurring.list_lagging", return_value=lagging):
         sig = detect_recurring_lag(ctx)
     # urgency = 0.3 + 0.15*5 = 1.05 → clamped 1.0
     assert sig.urgency == pytest.approx(1.0, abs=1e-6)
@@ -288,13 +291,13 @@ def test_recurring_lag_picks_highest(ctx):
         {"goal_id": "high", "lag": 4, "text": "y", "done_today": 0, "times_per_day": 4},
         {"goal_id": "mid", "lag": 2, "text": "z", "done_today": 0, "times_per_day": 2},
     ]
-    with patch("src.recurring.list_lagging", return_value=lagging):
+    with patch("src.storage.recurring.list_lagging", return_value=lagging):
         sig = detect_recurring_lag(ctx)
     assert sig.content["goal_id"] == "high"
 
 
 def test_recurring_lag_none_when_empty(ctx):
-    with patch("src.recurring.list_lagging", return_value=[]):
+    with patch("src.storage.recurring.list_lagging", return_value=[]):
         assert detect_recurring_lag(ctx) is None
 
 
@@ -369,9 +372,9 @@ def test_evening_retro_emits_after_retro_hour(ctx, monkeypatch):
     monkeypatch.setattr(_dt, "datetime", _FakeDT)
     monkeypatch.setattr(_dt, "date", _FakeDate)
 
-    with patch("src.user_profile.load_profile",
+    with patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}), \
-         patch("src.plans.schedule_for_day", return_value=[
+         patch("src.storage.plans.schedule_for_day", return_value=[
              {"id": 1, "name": "Task A", "done": False, "skipped": False},
          ]):
         sig = detect_evening_retro(ctx)
@@ -393,7 +396,7 @@ def test_evening_retro_none_before_hour(ctx, monkeypatch):
             return fake_dt
     monkeypatch.setattr(_dt, "datetime", _FakeDT)
 
-    with patch("src.user_profile.load_profile",
+    with patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}):
         assert detect_evening_retro(ctx) is None
 
@@ -424,7 +427,7 @@ def test_morning_briefing_emits_after_wake_hour_and_interval(ctx, monkeypatch):
     monkeypatch.setattr(_dt, "datetime", _FakeDT)
 
     ctx.loop._last_briefing = 0.0   # never run
-    with patch("src.user_profile.load_profile",
+    with patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}), \
          patch("src.assistant._load_state", return_value={}), \
          patch("src.assistant._save_state"):
@@ -446,7 +449,7 @@ def test_morning_briefing_none_before_wake_hour(ctx, monkeypatch):
             return fake_dt
     monkeypatch.setattr(_dt, "datetime", _FakeDT)
     ctx.loop._last_briefing = 0.0
-    with patch("src.user_profile.load_profile",
+    with patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}), \
          patch("src.assistant._load_state", return_value={}):
         assert detect_morning_briefing(ctx) is None
@@ -468,8 +471,8 @@ def test_observation_returns_list_of_signals(ctx):
         {"title": "Card A", "draft": {"text": "card a body", "kind": "habit"}},
         {"title": "Card B", "draft": {"text": "card b body", "kind": "habit"}},
     ]
-    with patch("src.suggestions.collect_suggestions", return_value=items), \
-         patch("src.suggestions.make_suggestion_card", side_effect=cards):
+    with patch("src.process.suggestions.collect_suggestions", return_value=items), \
+         patch("src.process.suggestions.make_suggestion_card", side_effect=cards):
         result = detect_observation_suggestions(ctx)
     sigs = list(result)
     assert len(sigs) == 2
@@ -483,8 +486,8 @@ def test_observation_returns_list_of_signals(ctx):
 def test_observation_caps_at_max_per_day(ctx):
     items = [{"trigger": {"type": f"p{i}"}, "strength": 0.5} for i in range(5)]
     card = {"title": "Card", "draft": {"text": "txt", "kind": "habit"}}
-    with patch("src.suggestions.collect_suggestions", return_value=items), \
-         patch("src.suggestions.make_suggestion_card", return_value=card):
+    with patch("src.process.suggestions.collect_suggestions", return_value=items), \
+         patch("src.process.suggestions.make_suggestion_card", return_value=card):
         result = list(detect_observation_suggestions(ctx))
     assert len(result) <= ctx.loop.SUGGESTIONS_MAX_PER_DAY
 
@@ -492,7 +495,7 @@ def test_observation_caps_at_max_per_day(ctx):
 def test_observation_skipped_when_user_active(ctx):
     """user_active < 10 min → silent skip без update _last_suggestions_check."""
     ctx.rgk._last_input_ts = ctx.now - 60   # 1 min ago
-    with patch("src.suggestions.collect_suggestions") as mock_collect:
+    with patch("src.process.suggestions.collect_suggestions") as mock_collect:
         result = list(detect_observation_suggestions(ctx))
     assert result == []
     mock_collect.assert_not_called()   # not even called — full skip
@@ -500,7 +503,7 @@ def test_observation_skipped_when_user_active(ctx):
 
 def test_observation_throttled_returns_empty(ctx):
     ctx.loop._throttled.return_value = False   # throttle blocks
-    with patch("src.suggestions.collect_suggestions") as mock_collect:
+    with patch("src.process.suggestions.collect_suggestions") as mock_collect:
         result = list(detect_observation_suggestions(ctx))
     assert result == []
     mock_collect.assert_not_called()
@@ -510,8 +513,8 @@ def test_observation_skips_empty_drafts(ctx):
     """Cards с пустым draft.text или title не пушатся."""
     items = [{"trigger": {"type": "p1"}, "strength": 0.5}]
     bad_card = {"title": "", "draft": {"text": "", "kind": "habit"}}
-    with patch("src.suggestions.collect_suggestions", return_value=items), \
-         patch("src.suggestions.make_suggestion_card", return_value=bad_card):
+    with patch("src.process.suggestions.collect_suggestions", return_value=items), \
+         patch("src.process.suggestions.make_suggestion_card", return_value=bad_card):
         result = list(detect_observation_suggestions(ctx))
     assert result == []
 
@@ -525,7 +528,7 @@ def test_state_walk_emits_with_match(ctx):
         {"hash": "abc123", "action": "synthesize",
          "reason": "old reason", "timestamp": old_ts, "score": 0.7}
     ]
-    with patch("src.state_graph.get_state_graph") as mock_get_sg, \
+    with patch("src.memory.state_graph.get_state_graph") as mock_get_sg, \
          patch("src.api_backend.api_get_embedding", return_value=[0.1] * 768):
         sg = MagicMock()
         sg.count.return_value = 50
@@ -539,7 +542,7 @@ def test_state_walk_emits_with_match(ctx):
 
 
 def test_state_walk_none_when_state_graph_small(ctx):
-    with patch("src.state_graph.get_state_graph") as mock_get_sg:
+    with patch("src.memory.state_graph.get_state_graph") as mock_get_sg:
         sg = MagicMock()
         sg.count.return_value = 5   # < 10
         mock_get_sg.return_value = sg
@@ -548,7 +551,7 @@ def test_state_walk_none_when_state_graph_small(ctx):
 
 def test_state_walk_none_when_throttled(ctx):
     ctx.loop._throttled_idle.return_value = False
-    with patch("src.state_graph.get_state_graph") as mock_get_sg:
+    with patch("src.memory.state_graph.get_state_graph") as mock_get_sg:
         sg = MagicMock()
         sg.count.return_value = 50
         mock_get_sg.return_value = sg
@@ -564,7 +567,7 @@ def test_state_walk_filters_recent_matches(ctx):
         {"hash": "x", "action": "walk", "reason": "r",
          "timestamp": recent_ts, "score": 0.9},
     ]
-    with patch("src.state_graph.get_state_graph") as mock_get_sg, \
+    with patch("src.memory.state_graph.get_state_graph") as mock_get_sg, \
          patch("src.api_backend.api_get_embedding", return_value=[0.1] * 768):
         sg = MagicMock()
         sg.count.return_value = 50
@@ -617,10 +620,95 @@ def test_heavy_detector_swallows_exception(ctx, detector, method_name):
     assert detector(ctx) is None
 
 
-def test_all_13_detectors_registered():
-    """Sanity check: DETECTORS has all 13 (4 simple + 5 medium + 4 heavy)."""
-    from src.detectors import DETECTORS
-    assert len(DETECTORS) == 13
+# ── detect_regime_state / detect_capacity_red_state / detect_activity_zone (W14.5c) ─
+
+
+def _patch_regime(monkeypatch, regime: str, sync_err: float = 0.5):
+    fake_cs = SimpleNamespace(sync_regime=regime, sync_error=sync_err)
+    monkeypatch.setattr("src.substrate.horizon.get_global_state",
+                         lambda: fake_cs)
+
+
+def test_regime_state_emits_for_rest(ctx, monkeypatch):
+    _patch_regime(monkeypatch, "rest", sync_err=0.7)
+    sig = detect_regime_state(ctx)
+    assert sig is not None
+    assert sig.type == "regime_rest"
+    assert sig.content["severity"] == "info"
+    assert sig.dedup_key == "regime_rest"
+    assert sig.content["sync_error"] == 0.7
+
+
+def test_regime_state_emits_for_protect(ctx, monkeypatch):
+    _patch_regime(monkeypatch, "protect")
+    sig = detect_regime_state(ctx)
+    assert sig is not None
+    assert sig.type == "regime_protect"
+
+
+def test_regime_state_emits_for_confess(ctx, monkeypatch):
+    _patch_regime(monkeypatch, "confess")
+    sig = detect_regime_state(ctx)
+    assert sig is not None
+    assert sig.type == "regime_confess"
+
+
+def test_regime_state_none_for_flow(ctx, monkeypatch):
+    """flow regime — no alert (positive state, не нужно push'ить)."""
+    _patch_regime(monkeypatch, "flow")
+    assert detect_regime_state(ctx) is None
+
+
+def test_capacity_red_state_emits_when_red(ctx, monkeypatch):
+    _ctx_with_capacity(ctx, "red", ["serotonin_low"])
+    monkeypatch.setattr("src.assistant._capacity_reason_text",
+                         lambda r, lang: "RU reason" if lang == "ru" else "EN reason")
+    sig = detect_capacity_red_state(ctx)
+    assert sig is not None
+    assert sig.type == "capacity_red"
+    assert sig.content["severity"] == "warning"
+    assert sig.content["zone"] == "red"
+    assert "RU reason" in sig.content["text"]
+
+
+def test_capacity_red_state_none_when_yellow(ctx):
+    _ctx_with_capacity(ctx, "yellow", ["serotonin_low"])
+    assert detect_capacity_red_state(ctx) is None
+
+
+def test_activity_zone_emits_overload(ctx):
+    ctx.rgk.activity_zone = lambda: {
+        "key": "overload", "label": "Overload",
+        "advice": "Снизь нагрузку",
+    }
+    sig = detect_activity_zone(ctx)
+    assert sig is not None
+    assert sig.type == "zone_overload"
+    assert sig.content["severity"] == "warning"
+
+
+def test_activity_zone_emits_stress_rest(ctx):
+    ctx.rgk.activity_zone = lambda: {
+        "key": "stress_rest", "label": "Stress at rest",
+        "advice": "Дыхание",
+    }
+    sig = detect_activity_zone(ctx)
+    assert sig is not None
+    assert sig.type == "zone_stress_rest"
+    assert sig.content["severity"] == "info"
+
+
+def test_activity_zone_none_for_normal(ctx):
+    ctx.rgk.activity_zone = lambda: {"key": "normal", "label": "OK"}
+    assert detect_activity_zone(ctx) is None
+
+
+def test_all_detectors_registered():
+    """Sanity check: DETECTORS has all (3 state + 4 simple + 5 medium + 4 heavy = 16).
+    State indicators (regime/capacity_red/activity_zone) добавлены в W14.5c.
+    """
+    from src.process.detectors import DETECTORS
+    assert len(DETECTORS) == 16
 
 
 # ── Common contract ───────────────────────────────────────────────────────
@@ -631,16 +719,16 @@ def test_all_detectors_handle_exceptions_gracefully(ctx):
     Симулируем падающие внешние вызовы и проверяем что результат возвращается
     в одной из валидных форм (None / Signal / list[Signal]).
     """
-    from src.signals import Signal as _Sig
-    from src.detectors import DETECTORS
-    with patch("src.hrv_manager.get_manager", side_effect=RuntimeError("boom")), \
+    from src.process.signals import Signal as _Sig
+    from src.process.detectors import DETECTORS
+    with patch("src.sensors.manager.get_manager", side_effect=RuntimeError("boom")), \
          patch("src.assistant._get_context", side_effect=RuntimeError("boom")), \
          patch("src.assistant._load_state", side_effect=RuntimeError("boom")), \
-         patch("src.plans.schedule_for_day", side_effect=RuntimeError("boom")), \
-         patch("src.recurring.list_lagging", side_effect=RuntimeError("boom")), \
-         patch("src.user_profile.load_profile", side_effect=RuntimeError("boom")), \
-         patch("src.suggestions.collect_suggestions", side_effect=RuntimeError("boom")), \
-         patch("src.state_graph.get_state_graph", side_effect=RuntimeError("boom")), \
+         patch("src.storage.plans.schedule_for_day", side_effect=RuntimeError("boom")), \
+         patch("src.storage.recurring.list_lagging", side_effect=RuntimeError("boom")), \
+         patch("src.storage.user_profile.load_profile", side_effect=RuntimeError("boom")), \
+         patch("src.process.suggestions.collect_suggestions", side_effect=RuntimeError("boom")), \
+         patch("src.memory.state_graph.get_state_graph", side_effect=RuntimeError("boom")), \
          patch("src.api_backend.api_get_embedding", side_effect=RuntimeError("boom")):
         for det in DETECTORS:
             try:

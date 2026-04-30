@@ -58,21 +58,28 @@
 
 ## Progress tracking через activity_log
 
-Когда задача запускается через кнопку из briefing-карточки:
-1. Статус задачи меняется на `in_progress`.
-2. Вызывается `activity_log.start_activity(name=task.text, category=task.category, _task_id=id)`.
-3. Задача оживает в taskplayer как обычная активность.
+Запуск задачи — **3 пути** (W12 part А polish, 2026-04-30):
 
-Дальше два сценария:
+1. **Briefing-card кнопка** — утренний briefing предложил → юзер тыкнул кнопку в карточке → `tasks.start_task(id)` → activity_log linked старт.
+2. **Backlog panel «▶ start»** — открыл `📋 Backlog задач` → ▶ кнопка на задаче.
+3. **Manual activity input + auto-link** — печатает «Что делаешь?» в `activity-input` → `/activity/start` ищет live task с тем же text (case-insensitive exact) → если match → автоматически `tasks.start_task(matched_id)`. Без disruption если match нет — обычный activity start.
 
-**Завершил работу.** Жмёшь **Стоп** в taskplayer → activity останавливается, задача помечается `done`. В evening retro попадает в «сделано сегодня».
+Если match нет AND юзер хочет добавить в backlog — checkbox **«+ в backlog»** рядом с input → `auto_create_task: true` → новая task создаётся + стартует. Default checkbox off (избегаем phantom tasks для ad-hoc activities).
 
-**Прервал, не закончил.** Тип (а) switch на другую задачу через **Следующую**, (б) день кончился с активной задачей. В обоих случаях:
-- В активити-логе фиксируется stop с reason `switch` или `day_end`.
-- Задача в backlog переводится из `in_progress` в `backlog`, но получает флаг `touched_today`.
-- В evening retro выводится: «работал 45 минут над X, не закончил; продолжить завтра?».
+### Stop scenarios (2 branches + UI prompt)
 
-Флаг `touched_today` сбрасывается на следующий день в полночь. В auto-scheduling на завтра — приоритет перед свежим backlog.
+Когда есть активная задача с `task_id`, кнопка **⏹ Stop** показывает 2-button modal:
+
+| Choice | Backend |
+|--------|---------|
+| **✓ Готово, задача закрыта** | POST `/tasks/<id>/done` → status='done'; затем `/activity/stop` reason='manual' (touch hook skip'ает done task) |
+| **⏸ Не закончил, продолжу позже** | `/activity/stop` reason='day_end' → backend touch hook возвращает task в backlog с `touched_today=true` |
+
+Если **НЕТ** linked task — обычный stop без modal'а.
+
+**Auto-switch** (Следующая) — `/activity/start` нового → внутри auto-stop предыдущей с reason='switch'. Linked task получает touch автоматически (status: in_progress → backlog с touched_today).
+
+Флаг `touched_today` сбрасывается на следующий день в полночь cron'ом (`bookkeeping._check_touch_reset`). В auto-scheduling следующего дня — приоритет 3 (выше deferred=2 / scheduled=1 / plain backlog=0).
 
 ---
 
@@ -83,9 +90,9 @@
 - **`estimated_complexity`** (что юзер думал когда создавал) — сохраняется в задаче.
 - **`surprise_at_start`** (фактическая PE в момент запуска, см. [capacity-design](capacity-design.md)) — снимается activity_log'ом.
 
-Разница `surprise_at_start − estimated_complexity` = ошибка оценки. На месяце накапливается bias — недооценивает или переоценивает. Коррекционный коэффициент в auto-scheduling («этот юзер систематически занижает сложность в 1.4 раза — reality-check перед подтверждением»).
+**Polish (2026-04-30):** Если задача создана без оценки сложности — **evening retro** показывает секцию «⏱ ОЦЕНИ СЛОЖНОСТЬ» с 3 кнопками per task (🟢 0.2 / 🟡 0.5 / 🔴 0.8) → POST `/tasks/<id>/complexity {value}` → `update_task_complexity` event. Это лекарство против calibration drift — без оценок Phase 3 loop не запустится.
 
-Это прямое расширение [Action Memory](action-memory-design.md) на уровне типов задач: не просто «какой тон sync_seeking работает», а «какую сложность этот юзер реально держит».
+Расширение [Action Memory](action-memory-design.md) на уровне типов задач: не просто «какой тон sync_seeking работает», а «какую сложность этот юзер реально держит». Bias coefficient → корректирует estimated_complexity перед zone-matching в `select_tasks_for_briefing`. Детали: [planning/calibration-design.md](../planning/calibration-design.md).
 
 ---
 
@@ -124,7 +131,7 @@ Replay в памяти восстанавливает `dict[task_id, task_state]
 
 ## Новый модуль
 
-`src/tasks.py` по аналогии с `activity_log.py`:
+`src/storage/tasks.py` по аналогии с `activity_log.py`:
 
 - `add_task(text, category?, estimated_complexity?, estimated_duration_min?, deadline?, parent_goal_id?) -> id` — создаёт.
 - `schedule_task(id, for_date)` — помещает в план дня.
@@ -179,7 +186,7 @@ return filtered[:max_count]
 
 Нет breaking change — новый слой, существующие (goals, recurring, activity_log, plans) не трогаются. Путь:
 
-1. `src/tasks.py` + endpoints + UI-панель backlog.
+1. `src/storage/tasks.py` + endpoints + UI-панель backlog.
 2. Briefing расширяется с auto-scheduling. Изначально — простой алгоритм без капасити (только deadline + touched).
 3. Когда [capacity-design.md](capacity-design.md) войдёт в фазу 2 — matching начинает использовать капасити-зону.
 4. Калибровка сложности включается в фазе 3 капасити (когда накоплены surprise_at_start данные).

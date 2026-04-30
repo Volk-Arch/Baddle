@@ -17,8 +17,8 @@ import logging
 import re
 from typing import List, Dict, Optional
 
-from .graph_logic import _graph, _add_node, _graph_generate, _clean_thought, _ensure_embeddings
-from .modes import get_mode
+from .memory.graph_logic import _graph, _add_node, _graph_generate, _clean_thought, _ensure_embeddings
+from .substrate.modes import get_mode
 from .prompts import _p
 
 log = logging.getLogger(__name__)
@@ -68,7 +68,7 @@ def _parse_options(message: str, max_count: int = MAX_OPTIONS) -> List[str]:
 
 def execute_dispute(message: str, lang: str = "ru") -> Dict:
     """Run Smart DC on the message — thesis/antithesis/synthesis."""
-    from .dialectic import dialectic_flow
+    from .process.dialectic import dialectic_flow
     result = dialectic_flow(message, lang=lang, temp=0.7, top_k=40, concise=True)
 
     intro_text = "Диалектический анализ:" if lang == "ru" else "Dialectical analysis:"
@@ -269,13 +269,13 @@ def execute_rhythm(message: str, lang: str = "ru") -> Dict:
         entry = {"date": today, "streak_at_time": streak}
         # Snapshot CognitiveState for trend viz
         try:
-            from .horizon import get_global_state
+            from .substrate.horizon import get_global_state
             cs_metrics = get_global_state().get_metrics()
             chem = cs_metrics.get("neurochem", {})
             entry["state"] = {
-                "norepinephrine": chem.get("norepinephrine"),
-                "dopamine": chem.get("dopamine"),
-                "serotonin": chem.get("serotonin"),
+                "norepinephrine_aperture": chem.get("norepinephrine_aperture"),
+                "dopamine_gain": chem.get("dopamine_gain"),
+                "serotonin_hysteresis": chem.get("serotonin_hysteresis"),
                 "burnout": chem.get("burnout"),
                 "hrv_coherence": (cs_metrics.get("hrv") or {}).get("coherence"),
             }
@@ -557,7 +557,7 @@ def _deepen_round(weak_idx: int, message: str, lang: str, system: str,
     Используется iterative deepening'ом execute_deep'а. Один раунд меняет
     уверенность ноды (вверх или вниз) на основе нового smartdc.
     """
-    from .graph_logic import _graph_generate
+    from .memory.graph_logic import _graph_generate
     nodes = _graph.get("nodes", [])
     if not (0 <= weak_idx < len(nodes)):
         return {"skipped": "invalid_idx"}
@@ -567,7 +567,7 @@ def _deepen_round(weak_idx: int, message: str, lang: str, system: str,
     # Elaborate
     ev_added = []
     try:
-        from .graph_logic import parse_lines_clean, parse_smartdc_triple
+        from .memory.graph_logic import parse_lines_clean, parse_smartdc_triple
         elab_prompt = (
             f"Гипотеза: «{weak_text}».\n"
             f"Контекст цели: {message[:150]}.\n"
@@ -664,13 +664,13 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
     Возвращает `deep_research` card: trace шагов + final synthesis +
     список созданных нод (юзер видит реальную работу системы).
     """
-    from .graph_logic import _compute_edges
+    from .memory.graph_logic import _compute_edges
     from .api_backend import get_neural_defaults, get_mode_depth
 
     # Thinking → cone в UI будет дышать пока идёт deep-research. Один trigger
     # покрывает и user-triggered /assist, и cognitive_loop._check_dmn_deep_research.
     try:
-        from .cognitive_loop import get_cognitive_loop
+        from .process.cognitive_loop import get_cognitive_loop
         get_cognitive_loop().set_thinking("synthesize",
                                             {"mode_id": mode_id, "message": message[:80]})
     except Exception:
@@ -719,17 +719,29 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
     # Phase D prompt-routing: добавляем chem-state hint в system prompt.
     # 8-region РГК-карта (named_state) определяет когнитивный режим юзера,
     # из РГК v1.0 §«Влияние на промпт-роутинг». Тонкий hint, не override.
+    #
+    # Resonance preset (Variant C, docs/resonance-prompt-preset.md): к нему
+    # добавляется frequency_regime → freq_hint. Independent от named_state —
+    # named_state описывает «где» юзер (regions), frequency_regime описывает
+    # «с какой скоростью». Mixed/flat regime → no hint (silent fallback).
     try:
-        from .rgk import get_global_rgk
-        ns = (get_global_rgk().project("named_state") or {})
+        from .substrate.rgk import get_global_rgk
+        rgk = get_global_rgk()
+        ns = (rgk.project("named_state") or {})
         ns_key = ns.get("key")
         if ns_key:
             from .prompts import _p
             chem_hint = _p(lang, f"ns_hint_{ns_key}")
             if chem_hint:
                 system += chem_hint
+        freq_regime = rgk.frequency_regime()
+        if freq_regime in ("short_wave", "long_wave"):
+            from .prompts import _p
+            freq_hint = _p(lang, f"freq_hint_{freq_regime}")
+            if freq_hint:
+                system += freq_hint
     except Exception as e:
-        log.debug(f"[execute_deep] chem hint failed: {e}")
+        log.debug(f"[execute_deep] chem/freq hint failed: {e}")
 
     try:
         mode_cfg = get_mode(mode_id) or {}
@@ -758,7 +770,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
         except Exception as e:
             log.warning(f"[execute_deep] brainstorm failed: {e}")
             return execute_via_zones(message, lang, mode_id, profile_hint)
-        from .graph_logic import parse_lines_clean
+        from .memory.graph_logic import parse_lines_clean
         ideas = parse_lines_clean(result, min_len=8, max_n=5)
     added_hyp = []
     for text in ideas:
@@ -785,9 +797,11 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
     # ближайшей парой чтобы добавить альтернативную ось.
     avg_d = None
     if not use_user_options and len(added_hyp) >= 3:
+        # `or 0.30` ловит как отсутствие key, так и явный None в config
+        # (float(None) бы крашился до выхода в except).
         try:
             from .api_backend import get_depth_defaults
-            div_min = float(get_depth_defaults().get("deep_diversity_min", 0.30))
+            div_min = float(get_depth_defaults().get("deep_diversity_min") or 0.30)
         except Exception:
             div_min = 0.30
         try:
@@ -799,7 +813,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
             log.info(f"[execute_deep] diversity={avg_d:.2f} < {div_min} — "
                      f"pumping {closest_pair} for axis injection")
             try:
-                from .pump_logic import pump
+                from .process.pump import pump
                 pres = pump(closest_pair[0], closest_pair[1],
                             max_iterations=1, lang=lang,
                             temp=_nd_temp, top_k=_nd_topk)
@@ -856,7 +870,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
                          {"role": "user", "content": p}],
                         max_tokens=1200, temp=0.6, top_k=40,
                     )
-                    from .graph_logic import parse_lines_clean
+                    from .memory.graph_logic import parse_lines_clean
                     ev_lines = parse_lines_clean(res, min_len=8, max_n=2)
                     for et in ev_lines:
                         # Маркируем тип argument через node_type=evidence +
@@ -947,7 +961,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
                  {"role": "user", "content": elaborate_prompt}],
                 max_tokens=2000, temp=0.6, top_k=40,
             )
-            from .graph_logic import parse_lines_clean
+            from .memory.graph_logic import parse_lines_clean
             ev_lines = parse_lines_clean(ev_result, min_len=8, max_n=2)
             ev_added = []
             for et in ev_lines[:2]:
@@ -991,7 +1005,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
                  {"role": "user", "content": dc_prompt}],
                 max_tokens=3000, temp=0.4, top_k=30,
             )
-            from .graph_logic import parse_smartdc_triple
+            from .memory.graph_logic import parse_smartdc_triple
             thesis, antithesis, synthesis_text = parse_smartdc_triple(dc_result)
             # Rough confidence heuristic: длины аргументов (более полный = более уверенный)
             confidence_t = min(0.9, 0.5 + len(thesis) / 200)
@@ -1019,7 +1033,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
     # Базовые шаги (seed/brainstorm/elaborate/smartdc) считаем как ~3
     # раунда. При mode_steps=5 делаем +2 раунда углубления на weakest
     # hypothesis. Exit через `should_stop(cl, graph, horizon, goal_node)` —
-    # тот же адаптивный алгоритм сходимости что в `tick_nand` STOP CHECK:
+    # тот же адаптивный алгоритм сходимости что в `nand.tick_emergent` STOP CHECK:
     #   (1) subgoals AND/OR, (2) synthesis близко к goal (d < τ_in),
     #   (3) convergence: 3+ verified, avg conf > 85%, нет pending,
     #   (4) novelty exhaustion: precision > 0.85 + нет работы.
@@ -1046,9 +1060,9 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
     # наш iter loop (single-user реалистично редко, но multi-agent сценарий
     # без snapshot ломался бы). Читаем один раз → shim-объект с атрибутами.
     try:
-        from .horizon import get_global_state
-        from .thinking import classify_nodes
-        from .modes import should_stop
+        from .substrate.horizon import get_global_state
+        from .process.nand import classify_nodes
+        from .substrate.modes import should_stop
         _live = get_global_state()
         class _HorizonSnap:
             __slots__ = ("tau_in", "tau_out", "precision")
@@ -1106,7 +1120,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
             conf_after = float(round_res.get("conf_after", conf_before))
             d_val = min(1.0, abs(conf_after - conf_before) * 2.5)  # 0.12 delta → d=0.30
             if d_val > 0:
-                from .horizon import get_global_state as _gs
+                from .substrate.horizon import get_global_state as _gs
                 _gs().update_neurochem(d=d_val)
         except Exception:
             pass
@@ -1180,7 +1194,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
                 session_indices.append(idx)
 
     try:
-        from .graph_logic import force_synthesize_top
+        from .memory.graph_logic import force_synthesize_top
         from .api_backend import get_deep_response_format, is_deep_batched
         _fmt = get_deep_response_format()
         _batched = is_deep_batched()
@@ -1316,7 +1330,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
 
     # Clear thinking — deep-research завершён
     try:
-        from .cognitive_loop import get_cognitive_loop
+        from .process.cognitive_loop import get_cognitive_loop
         get_cognitive_loop().clear_thinking()
     except Exception:
         pass
@@ -1373,7 +1387,7 @@ def execute_via_zones(message: str, lang: str = "ru", mode_id: str = "horizon",
     Specials (rhythm, bayes) не проходят сюда — они диспатчатся в execute().
     """
     from .prompts import _p
-    from .modes import get_mode
+    from .substrate.modes import get_mode
 
     mode = get_mode(mode_id)
     style = mode.get("renderer_style", "ideas")

@@ -16,7 +16,7 @@
 
 **Контракт:** `Signal(type, urgency, content, expires_at, dedup_key, source)`. Детектор — pure-function `(ctx) -> Optional[Signal]`. Один dispatcher с attention-budget per window решает что эмитить, что дропнуть в `data/throttle_drops.jsonl`.
 
-**Каркас:** [src/signals.py](../src/signals.py) — `Dispatcher` + `Signal`. [src/detectors.py](../src/detectors.py) — 13 pure-function детекторов с urgency-эвристиками. Подключение: `cognitive_loop._loop` → собирает кандидаты → `dispatcher.dispatch(candidates, now, user_mode=...)` → `_add_alert` для emitted.
+**Каркас:** [src/process/signals.py](../src/process/signals.py) — `Dispatcher` + `Signal`. [src/process/detectors.py](../src/process/detectors.py) — 13 pure-function детекторов с urgency-эвристиками. Подключение: `cognitive_loop._loop` → собирает кандидаты → `dispatcher.dispatch(candidates, now, push_muted=...)` → `_add_alert` для emitted.
 
 **Что коллапсируется:** 21 throttle-каскад, 15+ `*_INTERVAL` констант, `_log_throttle_drop`, `SUGGESTIONS_MAX_PER_DAY`, per-detector quiet logic — всё либо встроено в dispatcher (budget/dedup/expires), либо умирает.
 
@@ -28,7 +28,7 @@
 
 **Контракт:** `EMA(initial, decay=...)` или `EMA(initial, time_const=...)`. Один primitive, один файл констант (`Decays`/`TimeConsts`).
 
-**Каркас:** [src/ema.py](../src/ema.py) — `EMA`/`VectorEMA` + `Decays`/`TimeConsts`. После Phase D `Resonator` ([src/rgk.py](../src/rgk.py)) хранит 5 chem-параметров как EMA-атрибуты, feeders explicit (`feed_acetylcholine(novelty, boost=False)`), без event-routing layer.
+**Каркас:** [src/ema.py](../src/ema.py) — `EMA`/`VectorEMA` + `Decays`/`TimeConsts`. После Phase D `Resonator` ([src/substrate/rgk.py](../src/substrate/rgk.py)) хранит 5 chem-параметров как EMA-атрибуты, feeders explicit (`feed_acetylcholine(novelty, boost=False)`), без event-routing layer.
 
 **Что коллапсируется:** 20+ `update_from_*` методов → explicit `feed_*` методы на Resonator/UserState. Scattered decay constants → один `Decays` namespace. 3D legacy vector (DA, 5HT, NE) → `Resonator.vector()`. Capacity (3 параллельных контура) — derived поверх Resonator.
 
@@ -40,11 +40,11 @@
 
 **Контракт:** `record(type, content, refs=[])` — нода с типом и ссылками. Поиск через `nodes_where(type=...)`/`nodes_near(embedding=...)`. Связи через `distinct()` (см. Правило 4).
 
-**Каркас:** [src/graph_logic.py](../src/graph_logic.py) — операции над графом. [src/graph_store.py](../src/graph_store.py) — persist. Производные: `state_graph` (история тиков), `solved_archive` (RAG over solved goals), `consolidation` (REM/прорастание).
+**Каркас:** [src/memory/graph_logic.py](../src/memory/graph_logic.py) — операции над графом. [src/graph_store.py](../src/graph_store.py) — persist. Производные: `state_graph` (история тиков), `solved_archive` (RAG over solved goals), `consolidation` (REM/прорастание).
 
 **Что коллапсируется (условно — правило спорное):** часть `goals_store.py` / `recurring.py` / `activity_log.py` / `patterns.jsonl` могла бы стать filter'ами над графом. Trade-off: goals имеют transactional семантику (atomic `record_instance`) — append-only граф при crash даёт half-states. Компромисс — `goal_instance` как нода с ref в goals_store, не замена store'а. Параллельные хранилища допустимы там, где transactional семантика реально нужна.
 
-**Beta-prior sidecar на confidence:** каждая нода держит `alpha/beta` (Beta-distribution) рядом со scalar `confidence`. Confidence остаётся authoritative из `_bayesian_update_distinct` (γ-modulation + RPE feedback). alpha/beta — independent evidence accumulator: total = alpha+beta растёт монотонно с каждым observation через `_bump_evidence(node, supports, strength)`. UI получает `confidence_total` + `confidence_ci` (95% credible interval) — отличает «пусто 0.5» от «conflicting 0.5». См. [src/graph_logic.py](../src/graph_logic.py) `_beta_*` helpers + Outcome Calib tab.
+**Beta-prior sidecar на confidence:** каждая нода держит `alpha/beta` (Beta-distribution) рядом со scalar `confidence`. Confidence остаётся authoritative из `_bayesian_update_distinct` (γ-modulation + RPE feedback). alpha/beta — independent evidence accumulator: total = alpha+beta растёт монотонно с каждым observation через `_bump_evidence(node, supports, strength)`. UI получает `confidence_total` + `confidence_ci` (95% credible interval) — отличает «пусто 0.5» от «conflicting 0.5». См. [src/memory/graph_logic.py](../src/memory/graph_logic.py) `_beta_*` helpers + Outcome Calib tab.
 
 **Связано:** [ontology.md](ontology.md) — схемы node-типов; [storage.md](storage.md) — persistence формат.
 
@@ -54,7 +54,7 @@
 
 **Контракт:** `d = distinct(A, B) ∈ [0, 1]` — мера различия двух идей. Все операции (SmartDC, Pump, Novelty, Embedding-first) — надстройки над `distinct`. Зоны (`τ_in=0.3`, `τ_out=0.7`) разбивают d на согласие / исследование / конфликт.
 
-**Каркас:** [src/main.py:distinct_decision](../src/main.py) + [src/tick_nand.py](../src/tick_nand.py). Адаптивная чувствительность `γ = 2.0 + 3.0·NE·(1−S)` — байесовское обновление в логарифмическом пространстве: `new_logit = old_logit − γ·d + log(prior)` → softmax с температурой T (адаптивна по KL между тиками).
+**Каркас:** [src/main.py:distinct_decision](../src/main.py) + [src/process/nand.py](../src/process/nand.py). Адаптивная чувствительность `γ = 2.0 + 3.0·NE·(1−S)` — байесовское обновление в логарифмическом пространстве: `new_logit = old_logit − γ·d + log(prior)` → softmax с температурой T (адаптивна по KL между тиками).
 
 **Дисциплина:** не писать cosine_similarity мимо `distinct()`. Один путь к мере различия — один файл констант — один трейс отладки.
 
@@ -66,7 +66,7 @@
 
 **Контракт:** 5 PE-каналов (`user_pe`, `agency_gap`, `hrv_pe`, `self_pe`, plus optional channels) → max → `imbalance_pressure` (EMA) → `_idle_multiplier` (замедляет циклы при перегрузе) и intensity для alerts. Всё что система делает «сама» — отсюда.
 
-**Каркас:** агрегация в [cognitive_loop._advance_tick](../src/cognitive_loop.py) — `combined_imbalance = max(user_pe, self_pe, agency_gap, hrv_pe)`. ProtectiveFreeze получает feed_tick + sync_error EMA. `imbalance_pressure` peak'ит когда модель stale → idle slowdown сохраняет budget.
+**Каркас:** агрегация в [`РГК.combined_imbalance()`](../src/substrate/rgk.py) — `max(user_pe, self_pe, agency_gap, hrv_pe)`. [cognitive_loop._advance_tick](../src/process/cognitive_loop.py) → `r.combined_imbalance()` → `r.p_tick(dt, sync_err, imbalance)` обновляет pressure layer. `_rgk.imbalance_press` peak'ит когда модель stale → idle slowdown сохраняет budget.
 
 **Что коллапсируется:** мета-controller decisions (когда замедлить, когда гасить, когда тревожить) — все из одной величины. Новые PE-каналы добавляются в max, поведение наследуется.
 
@@ -78,7 +78,7 @@
 
 **Контракт:** один `Resonator` (5 chem axes — gain/hyst/aperture/plasticity/damping = DA/5HT/NE/ACh/GABA + R/C bit + balance()). `РГК = два связанных резонатора` (user mirror + system mirror) + auxiliary state (valence/agency/burnout, predictive baselines, pressure accumulators). Всё остальное — проекции через `project(domain)`.
 
-**Каркас:** [src/rgk.py](../src/rgk.py) — `Resonator` + `РГК` + `project()`. Singleton `get_global_rgk()` (B0): production bootstrap shares один объект между UserState/Neurochem/ProtectiveFreeze (каскад зеркал — один резонатор, не три). UserState/Neurochem facades остаются как thin proxies через `@property`.
+**Каркас:** [src/substrate/rgk.py](../src/substrate/rgk.py) — `Resonator` + `РГК` + `project()`. Singleton `get_global_rgk()`: production bootstrap shares один объект (каскад зеркал — один резонатор, не три). После B5 facades удалены: `Neurochem` (W4) и `ProtectiveFreeze` (W3) — нет, всё в `_rgk` напрямую; `UserState` — shim 393 LOC только для test fixtures, под W10 deletion.
 
 **Балансовая формула:** `balance = (DA · NE · ACh) / (5HT · GABA)`. Корридор `[0.3, 1.5]` маркирует здоровый резонанс. Diagnostic скаляр для долгосрочного здоровья системы.
 
@@ -90,9 +90,9 @@
 
 ## Правило 7 — Не давить, а инвертировать
 
-**Контракт:** R/C bit на резонаторе через гистерезис (THETA_ACT=0.15 / THETA_REC=0.08). Mode `R` (passive resonance) — пассивный приёмник, следует за полем. Mode `C` (counter-wave) — генератор инверсной волны, разрывает деструктивный аттрактор. При `user.mode == 'C'` push-style сигналы (sync_seeking, recurring_lag, observation_suggestion, morning_briefing) понижают urgency на 0.3 — не усиливают давление.
+**Контракт:** R/C bit на резонаторе через гистерезис (`Resonator.MODE_ACT=0.15 / MODE_REC=0.08` — численно совпадают с `_rgk.FREEZE_*` thresholds, физически одно явление с разных точек зрения). Mode `R` (passive resonance) — пассивный приёмник, следует за полем. Mode `C` (counter-wave) — генератор инверсной волны, разрывает деструктивный аттрактор. При `user.mode == 'C'` ИЛИ `user.balance() > 1.5` (гиперрезонанс — мания/срыв) push-style сигналы (sync_seeking, recurring_lag, observation_suggestion, morning_briefing) понижают urgency на 0.3 — не усиливают давление. Disjunction формализована в `is_push_muted(rgk)` — counter-wave (mode bit) и гиперрезонанс (chem balance) сходятся в одну подавляющую логику.
 
-**Каркас:** `Resonator.update_mode(perturbation)` — гистерезисный flip. `cognitive_loop._advance_tick` вызывает каждый tick с `sync_err` (user mirror) и `combined_imbalance` (system mirror). `signals.py` определяет `COUNTER_WAVE_PUSH_TYPES`; `Dispatcher.dispatch()` принимает `user_mode='R'/'C'` параметр.
+**Каркас:** `Resonator.update_mode(perturbation)` — гистерезисный flip. `cognitive_loop._advance_tick` вызывает каждый tick с `sync_err` (user mirror) и `combined_imbalance` (system mirror). `signals.py` определяет `COUNTER_WAVE_PUSH_TYPES`; `Dispatcher.dispatch()` принимает `push_muted: bool` параметр (caller вычисляет через `is_push_muted(rgk)`).
 
 **Три способа инверсии (без давления):**
 - **Инверсия частоты** — генерировать сигнал противоположный фундаментальной гармонике паттерна (парадоксальная интенция Франкла).

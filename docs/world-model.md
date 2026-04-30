@@ -51,7 +51,7 @@ UI показывает максимум трёх. Усталость польз
 
 Не пользователь решает что забыть, не я — **частота использования**.
 
-[consolidation.py](../src/consolidation.py) делает прунинг слабых и архив, время последнего доступа обновляется при каждом обращении. Затухание confidence у неиспользуемых нод вводится отдельным шагом в ночном цикле; константы подбираются под реальное использование.
+[consolidation.py](../src/memory/consolidation.py) делает прунинг слабых и архив, время последнего доступа обновляется при каждом обращении. Затухание confidence у неиспользуемых нод вводится отдельным шагом в ночном цикле; константы подбираются под реальное использование.
 
 ### 4. Циклы мышления затухают без пищи
 
@@ -114,7 +114,7 @@ UI показывает максимум трёх. Усталость польз
 
 - sync_error — уже первичная метрика, нужно добавить EMA-накопитель
 - [Neurochem.burnout](../src/neurochem.py) — уже есть, нужен второй feeder от sync_error
-- [consolidation.py](../src/consolidation.py) — уже чистит слабые, нужно добавить затухание по времени без обращений
+- [consolidation.py](../src/memory/consolidation.py) — уже чистит слабые, нужно добавить затухание по времени без обращений
 - `cognitive_loop._check_*` — уже структура, нужно 1 новый check (`_check_sync_seeking`) и 1 adaptive throttle (stable-count для pump / DMN)
 
 Подробные задачи → [TODO § Resonance protocol](../planning/TODO.md).
@@ -132,16 +132,16 @@ UI показывает максимум трёх. Усталость польз
 | Free Energy / surprise (Friston) | UserState.surprise + вектор surprise (3D) | [user_state.py::tick_expectation](../src/user_state.py), подробно → [friston-loop.md](friston-loop.md) | 3D PE-вектор + attribution |
 | Prediction Error (active inference) | 5 каналов PE → давление дисбаланса (imbalance_pressure) | [friston-loop.md § Анатомия](friston-loop.md) | user 3D + TOD + goal + HRV + self, max-агрегирование |
 | Valence-Arousal-Dominance (VAD, Russell+Mehrabian) | DA/S/NE + UserState.valence + UserState.agency | [neurochem.py](../src/neurochem.py) + [user_state.py](../src/user_state.py) | 3 оси арусала, valence отдельно, Dominance = agency (OQ #2 measurements) |
-| 5-axis резонансная нейрохимия (РГК) | DA/5HT/NE/ACh/GABA + balance() = (DA·NE·ACh)/(5HT·GABA) | [src/rgk.py](../src/rgk.py), facades в [user_state.py](../src/user_state.py) и [neurochem.py](../src/neurochem.py) | Полная 5-axis; balance() как diagnostic скаляр; ACh/GABA fed из cognitive_loop как proxy (см. [neurochem-design.md](neurochem-design.md)) |
+| 5-axis резонансная нейрохимия (РГК) | DA/5HT/NE/ACh/GABA + balance() = (DA·NE·ACh)/(5HT·GABA) | [src/substrate/rgk.py](../src/substrate/rgk.py), facades в [user_state.py](../src/user_state.py) и [neurochem.py](../src/neurochem.py) | Полная 5-axis; balance() как diagnostic скаляр; ACh/GABA fed из cognitive_loop как proxy (см. [neurochem-design.md](neurochem-design.md)) |
 | Belief space / state distribution | UserState.vector() (3D DA/5HT/NE) | [user_state.py](../src/user_state.py) | Непрерывный, EMA-сглаженный, выгорание/agency отдельным полем |
 | Precision weighting | CognitiveState.precision, effective_precision | [horizon.py](../src/horizon.py) | Уже есть, гейтит policy weights |
 | Cost of control / регуляторное усилие | 3-zone capacity (физио/эмо/когн контуры) + cognitive_load_today | [user_state.py](../src/user_state.py), [capacity-design.md](capacity-design.md) | Three-channel capacity gate, не статический счётчик; dual-pool legacy удалён в Phase C |
-| Allostatic load | ProtectiveFreeze (conflict + silence + imbalance feeders) | [neurochem.py](../src/neurochem.py) | Три feeder'а, один display_burnout, плюс совмещённое выгорание с user для множителя простоя |
+| Allostatic load | `_rgk` pressure layer (conflict + silence + imbalance feeders) | [rgk.py](../src/substrate/rgk.py) | Три feeder'а, один display_burnout, плюс совмещённое выгорание с user для множителя простоя |
 | Affective inertia / smoothing | EMA затухание (0.9–0.98) во всех апдейтах | везде | Даёт ту же плавность что explicit velocity, без второго поля |
 | Soft context blending | sync_regime, derived из continuous sync_error | [user_state.py](../src/user_state.py) | Не if/else, derived-state |
-| Recovery / return-to-baseline | ProtectiveFreeze.THETA_RECOVERY + падение давления тишины | [neurochem.py](../src/neurochem.py) | Гистерезис, не жёсткий reset |
+| Recovery / return-to-baseline | `_rgk.FREEZE_RECOVERY_THRESHOLD` + падение `silence_press` | [rgk.py](../src/substrate/rgk.py) | Гистерезис, не жёсткий reset |
 | Pre-activation / anticipatory computation (зрачки, [ixbt 2026-04](https://www.ixbt.com/live/science/)) | UserState.expectation_by_tod (baseline по времени суток) + CognitiveState.precision | [user_state.py](../src/user_state.py), [friston-loop.md](friston-loop.md) | Ожидание контекстуально (morning/day/evening/night), не один глобальный baseline |
-| User-side surprise detection | [src/surprise_detector.py](../src/surprise_detector.py) (HRV + текст + LLM) | см. [friston-loop.md § User-side surprise](friston-loop.md#user-side-surprise) | MVP A+B+C |
+| User-side surprise detection | [src/process/detectors.py](../src/process/detectors.py) `detect_user_surprise` (HRV + текст + LLM) | см. [friston-loop.md § User-side surprise](friston-loop.md#user-side-surprise) | MVP A+B+C |
 | Self-prediction (симметрия Friston-loop) | Neurochem.expectation_vec + self-дисбаланс | [neurochem.py](../src/neurochem.py) | Baddle предсказывает собственную (DA, S, NE) |
 
 **Что это значит на практике:**

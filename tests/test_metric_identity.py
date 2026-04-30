@@ -1,22 +1,24 @@
 """Identity sentinel: фиксированный event-sequence через UserState /
 Neurochem / ProtectiveFreeze должен давать тот же snapshot. EXPECTED
-захвачен 2026-04-24. Если тест падает — семантика формул изменилась.
+захвачен 2026-04-24, расширен на 5D 2026-04-28 (vector/expectation_vec
+с 3 → 5 элементов, скаляры идентичны — формулы не изменились).
+Если тест падает — семантика формул изменилась.
 
 Пересоздать EXPECTED: capture-script + вставка. Валидно только при
 сознательной смене формулы — иначе тест ловит регрессию.
 """
 import pytest
 
-from src.user_state import UserState
-from src.rgk import РГК
+from src.substrate.user_state import UserState
+from src.substrate.rgk import РГК
 
 
 # ── Expected snapshot (captured 2026-04-24, pre-migration) ─────────────────
 
 EXPECTED_USER_STATE = {
-    "dopamine": 0.566345,
-    "serotonin": 0.540951,
-    "norepinephrine": 0.418098,
+    "dopamine_gain": 0.566345,
+    "serotonin_hysteresis": 0.540951,
+    "norepinephrine_aperture": 0.418098,
     "valence": 0.103027,
     "burnout": 0.19,
     "agency": 0.505,
@@ -27,27 +29,27 @@ EXPECTED_USER_STATE = {
         "evening": 0.5,
         "night": 0.5,
     },
-    "expectation_vec": [0.529848, 0.518119, 0.463763],
+    "expectation_vec": [0.529848, 0.518119, 0.463763, 0.5, 0.5],
     "hrv_baseline_by_tod": {
         "morning": None,
         "day": 0.6,
         "evening": None,
         "night": None,
     },
-    "vector": [0.566345, 0.540951, 0.418098],
+    "vector": [0.566345, 0.540951, 0.418098, 0.5, 0.5],
     "surprise": 0.03628,
     "imbalance": 0.062759,
 }
 
 EXPECTED_NEUROCHEM = {
-    "dopamine": 0.424359,
-    "serotonin": 0.598492,
-    "norepinephrine": 0.700003,
-    "expectation_vec": [0.495359, 0.508601, 0.517466],
+    "dopamine_gain": 0.424359,
+    "serotonin_hysteresis": 0.598492,
+    "norepinephrine_aperture": 0.700003,
+    "expectation_vec": [0.495359, 0.508601, 0.517466, 0.5, 0.5],
     "gamma": 2.84317,
     "recent_rpe": -0.15,
     "self_imbalance": 0.215502,
-    "vector": [0.424359, 0.598492, 0.700003],
+    "vector": [0.424359, 0.598492, 0.700003, 0.5, 0.5],
 }
 
 EXPECTED_FREEZE = {
@@ -72,7 +74,7 @@ def states(monkeypatch):
     TOD запинен в 'day' через monkeypatch — без этого tests на разных часах
     падают (`_current_tod` использует datetime.now()).
     """
-    from src.rgk import РГК
+    from src.substrate.rgk import РГК
     monkeypatch.setattr(РГК, "_current_tod", lambda self: "day")
 
     us = UserState()
@@ -122,10 +124,10 @@ def states(monkeypatch):
 
 def test_user_state_scalar_metrics(states):
     us, _, _ = states
-    assert us.dopamine == pytest.approx(EXPECTED_USER_STATE["dopamine"], abs=TOL)
-    assert us.serotonin == pytest.approx(EXPECTED_USER_STATE["serotonin"], abs=TOL)
+    assert us.dopamine == pytest.approx(EXPECTED_USER_STATE["dopamine_gain"], abs=TOL)
+    assert us.serotonin == pytest.approx(EXPECTED_USER_STATE["serotonin_hysteresis"], abs=TOL)
     assert us.norepinephrine == pytest.approx(
-        EXPECTED_USER_STATE["norepinephrine"], abs=TOL)
+        EXPECTED_USER_STATE["norepinephrine_aperture"], abs=TOL)
     assert us.valence == pytest.approx(EXPECTED_USER_STATE["valence"], abs=TOL)
     assert us.burnout == pytest.approx(EXPECTED_USER_STATE["burnout"], abs=TOL)
     assert us.agency == pytest.approx(EXPECTED_USER_STATE["agency"], abs=TOL)
@@ -170,10 +172,10 @@ def test_user_state_vector_and_derived(states):
 
 def test_neurochem_scalars(states):
     _, nc, _ = states
-    assert nc.system.gain.value == pytest.approx(EXPECTED_NEUROCHEM["dopamine"], abs=TOL)
-    assert nc.system.hyst.value == pytest.approx(EXPECTED_NEUROCHEM["serotonin"], abs=TOL)
+    assert nc.system.gain.value == pytest.approx(EXPECTED_NEUROCHEM["dopamine_gain"], abs=TOL)
+    assert nc.system.hyst.value == pytest.approx(EXPECTED_NEUROCHEM["serotonin_hysteresis"], abs=TOL)
     assert nc.system.aperture.value == pytest.approx(
-        EXPECTED_NEUROCHEM["norepinephrine"], abs=TOL)
+        EXPECTED_NEUROCHEM["norepinephrine_aperture"], abs=TOL)
 
 
 def test_neurochem_predictive_and_derived(states):
@@ -220,9 +222,9 @@ def test_checkin_event_identity(monkeypatch):
     старом checkins.py (до миграции). Формулы не менялись, маршрут — apply_checkin
     после Phase D Step 3c.
     """
-    from src.rgk import РГК
+    from src.substrate.rgk import РГК
     monkeypatch.setattr(РГК, "_current_tod", lambda self: "day")
-    from src.ema import Decays
+    from src.substrate.ema import Decays
 
     # Path A — ручной inline EMA через setters (semantics старого checkins)
     us_a = UserState()
@@ -253,7 +255,7 @@ def test_apply_subjective_surprise_identity(monkeypatch):
     """apply_subjective_surprise должен быть эквивалентен старому
     inline nudge `expectation.feed(reality - s, decay_override=0.6)`.
     """
-    from src.rgk import РГК
+    from src.substrate.rgk import РГК
     monkeypatch.setattr(РГК, "_current_tod", lambda self: "day")
 
     # Path A — ручной nudge (то что делал старый checkins после fix'а)
@@ -288,9 +290,9 @@ def test_checkins_apply_to_user_state_end_to_end(monkeypatch, tmp_path):
     """
     from src import paths
     monkeypatch.setattr(paths, "CHECKINS_FILE", tmp_path / "checkins.jsonl")
-    from src import checkins
+    from src.storage import checkins
     monkeypatch.setattr(checkins, "_CHECKIN_FILE", tmp_path / "checkins.jsonl")
-    from src.rgk import РГК, reset_global_rgk
+    from src.substrate.rgk import РГК, reset_global_rgk
     monkeypatch.setattr(РГК, "_current_tod", lambda self: "day")
 
     # Reset global РГК — checkins.apply_to_user_state работает с singleton

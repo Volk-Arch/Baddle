@@ -147,7 +147,7 @@ MVP: применено в `_check_sync_seeking` для выбора тона (c
 
 ## Где в коде
 
-Ключевые точки: [graph_logic.record_action / score_action_candidates](../src/graph_logic.py), [sentiment.classify_message_sentiment](../src/sentiment.py), [cognitive_loop._check_action_outcomes](../src/cognitive_loop.py), [consolidation](../src/consolidation.py) per-type archive. Связь: [world-model.md](world-model.md) (5-я механика), [alerts-and-cycles.md](alerts-and-cycles.md) (в таблице 21 check), [episodic-memory.md § Consolidation](episodic-memory.md#consolidation).
+Ключевые точки: [graph_logic.record_action / score_action_candidates](../src/memory/graph_logic.py), [sentiment.classify_message_sentiment](../src/sentiment.py), [cognitive_loop._check_action_outcomes](../src/process/cognitive_loop.py), [consolidation](../src/memory/consolidation.py) per-type archive. Связь: [world-model.md](world-model.md) (5-я механика), [alerts-and-cycles.md](alerts-and-cycles.md) (в таблице 21 check), [episodic-memory.md § Consolidation](episodic-memory.md#consolidation).
 
 ---
 

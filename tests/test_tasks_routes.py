@@ -1,0 +1,136 @@
+"""W12 part А Phase 2 — /tasks/* endpoint smoke tests."""
+import pytest
+from flask import Flask
+
+from src.io.routes import assistant_bp
+from src.storage import tasks
+
+
+pytestmark = pytest.mark.usefixtures("temp_data_dir")
+
+
+@pytest.fixture
+def client():
+    app = Flask(__name__)
+    app.register_blueprint(assistant_bp)
+    return app.test_client()
+
+
+def test_add_endpoint_creates_task(client):
+    resp = client.post("/tasks/add", json={
+        "text": "buy bread",
+        "category": "food",
+        "estimated_complexity": 0.3,
+    })
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    tid = data["id"]
+    assert tasks.get_task(tid)["text"] == "buy bread"
+
+
+def test_add_endpoint_empty_text_400(client):
+    resp = client.post("/tasks/add", json={"text": "  "})
+    assert resp.status_code == 400
+
+
+def test_schedule_endpoint(client):
+    tid = tasks.add_task("a")
+    resp = client.post(f"/tasks/{tid}/schedule",
+                       json={"for_date": "2030-06-15"})
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["task"]["scheduled_for"] == "2030-06-15"
+
+
+def test_schedule_unknown_id_404(client):
+    resp = client.post("/tasks/nonexistent/schedule", json={})
+    assert resp.status_code == 404
+
+
+def test_start_endpoint_returns_activity_id(client):
+    tid = tasks.add_task("a", category="work")
+    resp = client.post(f"/tasks/{tid}/start", json={})
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["activity_id"]
+    assert data["task"]["status"] == tasks.STATUS_IN_PROGRESS
+
+
+def test_start_done_task_409(client):
+    tid = tasks.add_task("a")
+    tasks.complete_task(tid)
+    resp = client.post(f"/tasks/{tid}/start", json={})
+    assert resp.status_code == 409
+
+
+def test_done_endpoint(client):
+    tid = tasks.add_task("a")
+    resp = client.post(f"/tasks/{tid}/done", json={})
+    assert resp.status_code == 200
+    assert resp.get_json()["task"]["status"] == tasks.STATUS_DONE
+
+
+def test_defer_endpoint_with_new_deadline(client):
+    tid = tasks.add_task("a")
+    resp = client.post(f"/tasks/{tid}/defer",
+                       json={"new_deadline": 9999.9})
+    assert resp.status_code == 200
+    t = resp.get_json()["task"]
+    assert t["status"] == tasks.STATUS_DEFERRED
+    assert t["deadline"] == 9999.9
+
+
+def test_abandon_endpoint_with_reason(client):
+    tid = tasks.add_task("a")
+    resp = client.post(f"/tasks/{tid}/abandon",
+                       json={"reason": "out of scope"})
+    assert resp.status_code == 200
+    t = resp.get_json()["task"]
+    assert t["status"] == tasks.STATUS_ABANDONED
+    assert t["abandon_reason"] == "out of scope"
+
+
+def test_list_endpoint_filters_by_status(client):
+    tasks.add_task("a")
+    tid_b = tasks.add_task("b")
+    tasks.complete_task(tid_b)
+    resp = client.get("/tasks?status=done")
+    items = resp.get_json()["tasks"]
+    assert len(items) == 1
+    assert items[0]["text"] == "b"
+
+
+def test_backlog_for_day_endpoint(client):
+    tasks.add_task("alive")
+    tid = tasks.add_task("done")
+    tasks.complete_task(tid)
+    resp = client.get("/tasks/backlog-for-day")
+    data = resp.get_json()
+    assert data["ok"] is True
+    texts = {t["text"] for t in data["tasks"]}
+    assert "alive" in texts
+    assert "done" not in texts
+
+
+# ── /tasks/<id>/complexity endpoint ─────────────────────────────────────
+
+
+def test_complexity_endpoint(client):
+    tid = tasks.add_task("a")
+    resp = client.post(f"/tasks/{tid}/complexity", json={"value": 0.7})
+    assert resp.status_code == 200
+    assert resp.get_json()["task"]["estimated_complexity"] == 0.7
+
+
+def test_complexity_missing_value_400(client):
+    tid = tasks.add_task("a")
+    resp = client.post(f"/tasks/{tid}/complexity", json={})
+    assert resp.status_code == 400
+
+
+def test_complexity_unknown_id_404(client):
+    resp = client.post("/tasks/nope/complexity", json={"value": 0.5})
+    assert resp.status_code == 404

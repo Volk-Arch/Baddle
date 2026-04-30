@@ -15,12 +15,12 @@
 """
 import pytest
 
-from src.rgk import (
+from src.substrate.rgk import (
     РГК, RPE_GAIN, RPE_WINDOW,
     FREEZE_TAU_STABLE, FREEZE_THETA_ACTIVE, FREEZE_THETA_RECOVERY,
 )
 # Neurochem class удалён в W4 — все state и dynamics в РГК.
-from src.user_state import UserState
+from src.substrate.user_state import UserState
 
 
 # #4 ─────────────────────────────────────────────────────────────────────────
@@ -138,17 +138,12 @@ def test_rpe_constants_single_source():
     assert RPE_WINDOW == 20
 
 
-def test_neurochem_class_removed():
-    """W4: class Neurochem удалён, остался stub-модуль с migration примечанием."""
-    import src.neurochem as nc_mod
-    assert not hasattr(nc_mod, "Neurochem")
-    assert not hasattr(nc_mod, "ProtectiveFreeze")
-
-
 def test_freeze_thresholds_single_source():
-    """ProtectiveFreeze class удалён в W3 — все freeze constants только в РГК."""
-    import src.neurochem as nc
-    assert not hasattr(nc, "ProtectiveFreeze")
+    """ProtectiveFreeze class удалён в W3 — все freeze constants только в РГК.
+
+    `src.neurochem` stub удалён в W18 stragglers migration (2026-04-30) —
+    constants всегда читались из РГК, проверка module-stub была tombstone.
+    """
     assert FREEZE_TAU_STABLE == 0.6
     assert FREEZE_THETA_ACTIVE == 0.15
     assert FREEZE_THETA_RECOVERY == 0.08
