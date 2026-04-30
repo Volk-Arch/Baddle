@@ -56,11 +56,12 @@ log = logging.getLogger(__name__)
 
 
 # Counter-wave (Правило 7): типы сигналов которые «давят» — их urgency
-# понижается при user.mode == 'C', чтобы не усиливать desync. Идея: когда
-# юзер уже в counter-wave регулировании, push-style alerts (sync_seeking,
-# recurring_lag, observation_suggestion) только усиливают рассогласование.
-# Counter-wave подразумевает смену тактики: пауза, инверсия тона, смена
-# несущей. Реализуется простым понижением urgency на 0.3.
+# понижается когда push приглушён. Триггер push-mute = user.mode == 'C' OR
+# balance > 1.5 (см. user_state.is_push_muted, rgk-spec §6 #3). Идея: когда
+# юзер уже в counter-wave регулировании или гиперрезонансе, push-style alerts
+# (sync_seeking, recurring_lag, observation_suggestion) только усиливают
+# рассогласование. Counter-wave подразумевает смену тактики: пауза, инверсия
+# тона, смена несущей. Реализуется простым понижением urgency на 0.3.
 COUNTER_WAVE_PUSH_TYPES = frozenset({
     "sync_seeking",
     "recurring_lag",
@@ -156,15 +157,15 @@ class Dispatcher:
     def dispatch(self,
                  candidates: list[Signal],
                  now: float,
-                 user_mode: str = "R") -> list[Signal]:
+                 push_muted: bool = False) -> list[Signal]:
         """Решить какие сигналы эмитить, остальное дропнуть в JSONL.
 
         Algorithm:
-          0. Counter-wave (Правило 7): если user_mode == 'C', понизить
-             urgency push-style сигналов (COUNTER_WAVE_PUSH_TYPES) на 0.3.
-             Critical (≥0.9) фактически перестаёт быть critical и попадает
-             в budget — это сознательно: при desync push'ить нельзя даже
-             критическим тоном, нужна counter-wave (пауза, смена несущей).
+          0. Push-mute (Правило 7 + балансовая ось): если push_muted=True,
+             понизить urgency push-style сигналов (COUNTER_WAVE_PUSH_TYPES)
+             на 0.3. Critical (≥0.9) фактически перестаёт быть critical и
+             попадает в budget — это сознательно: при desync push'ить нельзя
+             даже критическим тоном, нужна counter-wave (пауза, смена несущей).
           1. Prune sliding window (forget emissions старше window_s)
           2. Filter expired (signal.expires_at ≤ now)
           3. Dedup (same dedup_key уже был в окне)
@@ -177,8 +178,9 @@ class Dispatcher:
         Args:
             candidates: всё что детекторы вернули за этот tick.
             now: unix ts текущего момента.
-            user_mode: 'R' (resonance) или 'C' (counter-wave). Передаётся
-                из cognitive_loop, отражает state.user.mode после _advance_tick.
+            push_muted: True если push-сигналы должны быть приглушены.
+                Disjunction условий — см. user_state.is_push_muted:
+                user.mode == 'C' OR user.balance() > HYPERRESONANCE_THRESHOLD.
 
         Returns:
             Список signals одобренных к emit. Caller вызывает `_emit_alert`
@@ -198,8 +200,8 @@ class Dispatcher:
             # ── Path 1: non-accumulating через Dispatcher (counter-wave +
             # expired + dedup + budget gate) ─────────────────────────────────
 
-            # 0. Counter-wave urgency reduction (только non-accumulating)
-            if user_mode == "C" and non_acc:
+            # 0. Push-mute urgency reduction (только non-accumulating)
+            if push_muted and non_acc:
                 from dataclasses import replace
                 adjusted = []
                 for sig in non_acc:

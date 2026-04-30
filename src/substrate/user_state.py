@@ -27,9 +27,15 @@ REST = "rest"
 PROTECT = "protect"
 CONFESS = "confess"
 
-SYNC_HIGH_THRESHOLD = 0.4       # err < 0.4 → sync высокий (max √5 ≈ 2.24)
 STATE_HIGH_THRESHOLD = 0.55     # mean(D,S) > 0.55 → state высокий
 STATE_LOW_THRESHOLD = 0.35
+
+# ── Balance corridor (rgk-spec.md §3.5 + §6 #3) ───────────────────────────
+# balance() ∈ [HYPOSTABILITY, HYPERRESONANCE] = здоровый коридор. Вне — push
+# приглушаем (мания) или тон смягчаем (апатия). Используется is_push_muted /
+# is_apathic ниже + signals.dispatch + cognitive_loop tone gate.
+HYPERRESONANCE_THRESHOLD = 1.5
+HYPOSTABILITY_THRESHOLD = 0.5
 
 # Capacity thresholds (per docs/capacity-design.md §Формулы) — читаются из
 # rgk.project("capacity"), но импортируются также для теста compute_cognitive_load.
@@ -167,21 +173,68 @@ def compute_sync_error_wave(rgk) -> dict:
 
 
 def compute_sync_regime(rgk) -> str:
-    """4 режима симбиоза. Spec: TODO «Симбиоз»."""
-    err = compute_sync_error(rgk)
+    """Проекция (user.mode, system.mode, levels) → 4-метка симбиоза.
+
+    Spec: docs/rgk-spec.md §6 #1. R/C bit на каждом резонаторе уже несёт
+    «есть рассинхрон» с гистерезисом (THETA_ACT=0.15 / THETA_REC=0.08 mirror
+    ProtectiveFreeze). sync_regime — derived UI label, не самостоятельная
+    подсистема.
+
+    Таблица:
+        u.mode  s.mode  level                 regime
+        R       R       both low              REST
+        R       R       *                     FLOW
+        R       C       *                     PROTECT (system rebalances, user passive)
+        C       R       *                     CONFESS (user disturbed, system stable)
+        C       C       u low + s high        PROTECT (system carrying)
+        C       C       u high + s low        CONFESS (user pushing)
+        C       C       *                     FLOW (mutual rebalance, ambiguous)
+    """
+    u_mode = rgk.user.mode
+    s_mode = rgk.system.mode
     u_level = (float(rgk.user.gain.value) + float(rgk.user.hyst.value)) / 2.0
     s_level = system_state_level(rgk)
-    if err < SYNC_HIGH_THRESHOLD:
-        # Высокая синхронизация: оба низкие → REST, иначе FLOW.
-        if u_level < STATE_LOW_THRESHOLD and s_level < STATE_LOW_THRESHOLD:
-            return REST
-        return FLOW
-    # Рассинхрон: полярные states → PROTECT/CONFESS, иначе ambiguous → FLOW.
-    if u_level < STATE_LOW_THRESHOLD and s_level > STATE_HIGH_THRESHOLD:
+    u_low = u_level < STATE_LOW_THRESHOLD
+    u_high = u_level > STATE_HIGH_THRESHOLD
+    s_low = s_level < STATE_LOW_THRESHOLD
+    s_high = s_level > STATE_HIGH_THRESHOLD
+
+    if u_mode == "R" and s_mode == "R":
+        return REST if (u_low and s_low) else FLOW
+    if u_mode == "R" and s_mode == "C":
         return PROTECT
-    if u_level > STATE_HIGH_THRESHOLD and s_level < STATE_LOW_THRESHOLD:
+    if u_mode == "C" and s_mode == "R":
+        return CONFESS
+    # CC — both rebalancing, level-asymmetry distinguishes flavor.
+    if u_low and s_high:
+        return PROTECT
+    if u_high and s_low:
         return CONFESS
     return FLOW
+
+
+# ── Balance() как control signal (rgk-spec.md §6 #3) ──────────────────────
+
+def is_push_muted(rgk) -> bool:
+    """True если push-сигналы должны быть приглушены. Disjunction двух триггеров:
+      - user.mode == 'C' (counter-wave: рассинхрон через perturbation, гистерезис)
+      - user.balance() > HYPERRESONANCE_THRESHOLD (мания/срыв через химию)
+
+    Один из них достаточен для urgency penalty в Dispatcher и workspace.select.
+    Перетекание из mode='R' с высоким balance — extension R/C logic, не
+    отдельная подсистема. См. docs/rgk-spec.md §6 #3.
+    """
+    return rgk.user.mode == "C" or rgk.user.balance() > HYPERRESONANCE_THRESHOLD
+
+
+def is_apathic(rgk) -> bool:
+    """True при balance() < HYPOSTABILITY_THRESHOLD — гипостабильность (апатия).
+
+    Используется как gate в tone-selection: при апатии не сдвигаем gentle тон
+    (caring/simple) даже в mode='C', потому что апатия требует мягкости.
+    См. cognitive_loop._sync_seeking tone block.
+    """
+    return rgk.user.balance() < HYPOSTABILITY_THRESHOLD
 
 
 # ── UserState — thin facade над _rgk ──────────────────────────────────────

@@ -107,10 +107,15 @@ def list_pending(now: Optional[float] = None) -> list[dict]:
                 and (n.get("expires_at") or 0) > now]
 
 
-def _effective_urgency(node: dict, user_mode: str) -> float:
-    """Urgency с counter-wave penalty при mode='C' для push-style kinds."""
+def _effective_urgency(node: dict, push_muted: bool) -> float:
+    """Urgency с push-mute penalty для push-style kinds.
+
+    push_muted = user.mode == 'C' OR user.balance() > 1.5 (см. is_push_muted).
+    Counter-wave (mode) и гиперрезонанс (balance) — два независимых триггера
+    одной и той же подавляющей логики.
+    """
     u = float(node.get("urgency", 0.5))
-    if user_mode == "C" and node.get("action_kind") in PUSH_KINDS:
+    if push_muted and node.get("action_kind") in PUSH_KINDS:
         u -= COUNTER_WAVE_PENALTY
     return u
 
@@ -120,7 +125,7 @@ def select(now: Optional[float] = None, max_emit: int = 1) -> list[int]:
 
     1. Drop expired (now > expires_at).
     2. Immediate channel: accumulate=False всегда выходят (preempt budget).
-    3. Accumulating channel: counter-wave penalty → urgency-sort → top-(max_emit).
+    3. Accumulating channel: push-mute penalty → urgency-sort → top-(max_emit).
 
     Не мутирует ноды — это работа commit().
     """
@@ -133,15 +138,16 @@ def select(now: Optional[float] = None, max_emit: int = 1) -> list[int]:
 
     try:
         from ..substrate.rgk import get_global_rgk
-        user_mode = get_global_rgk().user.mode
+        from ..substrate.user_state import is_push_muted
+        push_muted = is_push_muted(get_global_rgk())
     except Exception:
-        user_mode = "R"
+        push_muted = False
 
     immediate = [n for n in pending if not bool(n.get("accumulate", True))]
     accumulating = [n for n in pending if bool(n.get("accumulate", True))]
 
     accumulating.sort(
-        key=lambda n: _effective_urgency(n, user_mode),
+        key=lambda n: _effective_urgency(n, push_muted),
         reverse=True,
     )
 

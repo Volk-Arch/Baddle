@@ -133,19 +133,22 @@ Mode C активен пока S(t) > Thr_high
 
 ### Расхождения
 
-**1. sync_regime 4 режима vs R/C bit.**
-Похоже что 4 режима — проекция R/C × (user_state, system_state) на 2D плоскость. РГК говорит «один битовый switch», sync_regime — производное. Упрощение возможно: `sync_regime = project_regime(R_or_C, user_level, system_level)`.
+**1. ✅ sync_regime 4 режима vs R/C bit (closed W8 2026-04-30).**
+`compute_sync_regime` — table-проекция (`user.mode`, `system.mode`, level) → 4 ярлыка FLOW/REST/PROTECT/CONFESS. Гистерезис R↔C наследуется автоматически (THETA_ACT/THETA_REC). Реализация — `src/substrate/user_state.py:compute_sync_regime`.
 
-**2. Counter-wave размазана.**
-РГК: один C-режим + проекция выбирает канал (text/tone/silence/regime). Сейчас 13 детекторов независимо решают «должен ли я вернуть юзера». Объединимо как `if user_mode == "C": emit_counter(channel_selector(state))`.
+**2. ✅ Counter-wave размазана (closed W8 audit 2026-04-30 как no-op).**
+13 детекторов уже остались независимыми наблюдателями, а **гашение** push'a централизовано: 2-layer penalty в `Dispatcher.dispatch(push_muted=…)` + `workspace.select`/`_effective_urgency`. `is_push_muted(rgk)` объединяет `mode == 'C'` и balance > 1.5 (см. #3).
 
-**3. 3-axis vs 5-axis.**
-ACh + GABA отсутствуют. Без них балансовая формула не замыкается. Сейчас `γ = 2 + 3·NE·(1−S)` — частная пара. Полная `(DA·NE·ACh)/(5HT·GABA)` — другой уровень diagnostic.
+**3. ✅ balance() как control signal (closed W8 2026-04-30).**
+balance из чисто диагностического скаляра промотан в управляющий: `is_push_muted(rgk)` = (`mode == 'C'`) ∨ (`balance() > 1.5`) — extension существующего R/C логика без новой подсистемы. Apathy (`balance() < 0.5`) — gate в `cognitive_loop._sync_seeking` tone block: gentle (`caring`/`simple`) тон сохраняется даже в mode='C'.
+
+**4. 3-axis vs 5-axis.**
+ACh + GABA добавлены в Phase D (5-axis subset Glutamate-free). Полная `(DA·NE·ACh)/(5HT·GABA)` работает в `Resonator.balance()`. Glutamate (6-я ось) не реализована — нет clear feeder.
 
 ### Что РГК даёт нового
 
-- **`balance()` как один скаляр** — diagnostic «насколько в резонансе». Сейчас нет.
-- **R/C как primary state**, остальное проекции. Сейчас — много state объектов с derived sync_regime/capacity_zone.
+- **`balance()` как один скаляр** — diagnostic «насколько в резонансе» + control signal для push-mute (W8 2026-04-30).
+- **R/C как primary state**, остальное проекции. После W8: `sync_regime` теперь полностью derived от mode bits + levels.
 - **Симметрия химия → физика → режим → протокол** — один словарь от метрик до UI-кнопок.
 - **Aperture как явный UI-параметр** (Tier 2 spec) — один slider вместо 3 несвязанных knob'ов.
 

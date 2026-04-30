@@ -21,6 +21,10 @@ from .user_state import (
     compute_sync_error,
     compute_sync_error_wave,
     compute_sync_regime,
+    is_push_muted,
+    is_apathic,
+    HYPERRESONANCE_THRESHOLD,
+    HYPOSTABILITY_THRESHOLD,
 )
 
 __all__ = [
@@ -39,4 +43,8 @@ __all__ = [
     "compute_sync_error",
     "compute_sync_error_wave",
     "compute_sync_regime",
+    "is_push_muted",
+    "is_apathic",
+    "HYPERRESONANCE_THRESHOLD",
+    "HYPOSTABILITY_THRESHOLD",
 ]

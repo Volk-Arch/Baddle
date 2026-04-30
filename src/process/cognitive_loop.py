@@ -633,15 +633,17 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                                         f"non-iterable non-Signal: {type(result)}")
 
                 # 3. Dispatch — urgency sort + budget gate + dedup + drop logging.
-                # Counter-wave (Правило 7): user_mode='C' понижает urgency
-                # push-style сигналов на 0.3 (см. signals.py COUNTER_WAVE_PUSH_TYPES).
-                user_mode = "R"
+                # Push-mute (Правило 7 + балансовая ось): is_push_muted() = True
+                # при mode='C' OR balance>1.5 — понижает urgency push-style
+                # сигналов на 0.3 (см. signals.py COUNTER_WAVE_PUSH_TYPES).
+                push_muted = False
                 try:
-                    user_mode = get_global_state().rgk.user.mode
+                    from ..substrate.user_state import is_push_muted
+                    push_muted = is_push_muted(get_global_state().rgk)
                 except Exception:
                     pass
                 emitted = self._dispatcher.dispatch(candidates, now,
-                                                     user_mode=user_mode)
+                                                     push_muted=push_muted)
                 for sig in emitted:
                     self._emit_alert(sig, now)
 
@@ -1038,8 +1040,15 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # есть topics) или curious (мягкое любопытство без оценки).
         # Симметрия с signals.COUNTER_WAVE_PUSH_TYPES — там тот же тип
         # сигнала понижается по urgency, здесь — по тону.
+        #
+        # Apathy override (rgk-spec §6 #3): при balance < 0.5 (гипостабильность)
+        # gentle тон сохраняем — апатия требует мягкости, не reference/curious.
         try:
-            if get_global_state().rgk.user.mode == "C" and heuristic_tone in ("caring", "simple"):
+            from ..substrate.user_state import is_apathic
+            rgk_user = get_global_state().rgk.user
+            if (rgk_user.mode == "C"
+                and heuristic_tone in ("caring", "simple")
+                and not is_apathic(get_global_state().rgk)):
                 _old = heuristic_tone
                 heuristic_tone = "reference" if recent_topics else "curious"
                 log.debug(f"[counter-wave] sync_seeking tone {_old}→{heuristic_tone}")

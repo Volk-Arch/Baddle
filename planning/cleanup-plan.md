@@ -16,15 +16,13 @@ state-indicator detectors → split assistant.py
 - W18 Phase 4 (io/) — assistant.py 2964 → 55 LOC (bootstrap-shell), 9 routes
 модулей в `src/io/`
 
-535 passed, pyflakes 0. Workspace primitive — единственный path для events
-системы → committed graph actions → UI читает graph queries.
-
 **Что дальше** — wave-by-wave впадание продолжается:
 
 ### Recommended next session actions
 
 - **W16.2 Analogy injection** (~3-3.5ч) → `src/transfer/analogies.py`. Разблокирован после W14.6.
 - **W15 Power formula** (~16-22ч) → `src/capacity/power.py`. Большая, не блокер. Подключит W14.9 (`execute_deep` retrieval-gate → add_note_query) и закроет W13 #6 deferred (`daily_spent` через `Power.cogload`).
+- ~~**W8 rgk-spec gaps** (~2-3ч)~~ ✅ closed 2026-04-30: #1 sync_regime → R/C projection, #3 balance() как control signal. См. [W8](#w8--rgk-spec-strategic-gaps---closed-2026-04-30) ниже.
 
 **Не tech debt (decided 2026-04-29):**
 
@@ -66,24 +64,14 @@ Workspace primitive (W14.1+) станет промежуточным храни�
 
 ---
 
-### W8 — rgk-spec strategic gaps (2-4ч, medium risk per item)
+### W8 — rgk-spec strategic gaps — ✅ closed 2026-04-30
 
-`[docs/rgk-spec.md](../docs/rgk-spec.md)` §6 «Расхождения» — 2 оставшихся пункта (#2 closed 2026-04-30 audit как no-op — counter-wave 2-layer penalty в Dispatcher + workspace.select).
+`[docs/rgk-spec.md](../docs/rgk-spec.md)` §6 «Расхождения» — все актуальные пункты закрыты:
 
-#### #1. sync_regime 4 режима → R/C projection (1-2ч)
-
-`compute_sync_regime` returns FLOW/REST/PROTECT/CONFESS — но это **проекция** R/C × (user_state, system_state) на 2D. РГК-spec предлагает: `sync_regime = project_regime(R_or_C, user_level, system_level)`.
-
-**Action:** переписать `compute_sync_regime` через `r.user.mode` + `system.mode` + state_levels. 4 strings остаются как UI labels. Логика становится таблицей не if-каскадом.
-
-#### #3. balance() как control signal (1-2ч)
-
-balance ∈ [0.3, 1.5] — diagnostic scalar, **не используется** для решений.
-
-**Action:** проверить TODO консьюмеров (Beta-prior consumers — гайдлайн). Возможно candidates: `if r.user.balance() > 1.5` → mute push-сигналы (гиперрезонанс — мания); `if < 0.5` → нежнее тон (апатия). Это extension существующего R/C logic, без новой подсистемы.
-
-#### #4. glutamate
-glutamate axis (rgk-spec §4) — **6-я ось**, не реализована. Spec: «Base_amplitude + Propagation, сырая энергия колебаний». Нет clear feeder.
+- **#1 ✅** sync_regime → R/C projection (table over `user.mode` × `system.mode` × levels). `compute_sync_regime` теперь derived label, гистерезис R↔C наследуется автоматически.
+- **#2 ✅** Counter-wave (closed 2026-04-30 audit как no-op — 2-layer penalty в Dispatcher + workspace.select уже централизована).
+- **#3 ✅** balance() как control signal: `is_push_muted(rgk) = (mode == 'C') OR (balance > 1.5)` — extension R/C logic. Apathy (`balance < 0.5`) — tone gate (gentle тон сохраняется).
+- **#4 deferred** glutamate (rgk-spec §4) — 6-я ось, нет clear feeder. Не делаем пока.
 
 ---
 

@@ -16,7 +16,7 @@
 
 **Контракт:** `Signal(type, urgency, content, expires_at, dedup_key, source)`. Детектор — pure-function `(ctx) -> Optional[Signal]`. Один dispatcher с attention-budget per window решает что эмитить, что дропнуть в `data/throttle_drops.jsonl`.
 
-**Каркас:** [src/process/signals.py](../src/process/signals.py) — `Dispatcher` + `Signal`. [src/process/detectors.py](../src/process/detectors.py) — 13 pure-function детекторов с urgency-эвристиками. Подключение: `cognitive_loop._loop` → собирает кандидаты → `dispatcher.dispatch(candidates, now, user_mode=...)` → `_add_alert` для emitted.
+**Каркас:** [src/process/signals.py](../src/process/signals.py) — `Dispatcher` + `Signal`. [src/process/detectors.py](../src/process/detectors.py) — 13 pure-function детекторов с urgency-эвристиками. Подключение: `cognitive_loop._loop` → собирает кандидаты → `dispatcher.dispatch(candidates, now, push_muted=...)` → `_add_alert` для emitted.
 
 **Что коллапсируется:** 21 throttle-каскад, 15+ `*_INTERVAL` констант, `_log_throttle_drop`, `SUGGESTIONS_MAX_PER_DAY`, per-detector quiet logic — всё либо встроено в dispatcher (budget/dedup/expires), либо умирает.
 
@@ -90,9 +90,9 @@
 
 ## Правило 7 — Не давить, а инвертировать
 
-**Контракт:** R/C bit на резонаторе через гистерезис (`Resonator.MODE_ACT=0.15 / MODE_REC=0.08` — численно совпадают с `_rgk.FREEZE_*` thresholds, физически одно явление с разных точек зрения). Mode `R` (passive resonance) — пассивный приёмник, следует за полем. Mode `C` (counter-wave) — генератор инверсной волны, разрывает деструктивный аттрактор. При `user.mode == 'C'` push-style сигналы (sync_seeking, recurring_lag, observation_suggestion, morning_briefing) понижают urgency на 0.3 — не усиливают давление.
+**Контракт:** R/C bit на резонаторе через гистерезис (`Resonator.MODE_ACT=0.15 / MODE_REC=0.08` — численно совпадают с `_rgk.FREEZE_*` thresholds, физически одно явление с разных точек зрения). Mode `R` (passive resonance) — пассивный приёмник, следует за полем. Mode `C` (counter-wave) — генератор инверсной волны, разрывает деструктивный аттрактор. При `user.mode == 'C'` ИЛИ `user.balance() > 1.5` (гиперрезонанс — мания/срыв) push-style сигналы (sync_seeking, recurring_lag, observation_suggestion, morning_briefing) понижают urgency на 0.3 — не усиливают давление. Disjunction формализована в `is_push_muted(rgk)` — counter-wave (mode bit) и гиперрезонанс (chem balance) сходятся в одну подавляющую логику.
 
-**Каркас:** `Resonator.update_mode(perturbation)` — гистерезисный flip. `cognitive_loop._advance_tick` вызывает каждый tick с `sync_err` (user mirror) и `combined_imbalance` (system mirror). `signals.py` определяет `COUNTER_WAVE_PUSH_TYPES`; `Dispatcher.dispatch()` принимает `user_mode='R'/'C'` параметр.
+**Каркас:** `Resonator.update_mode(perturbation)` — гистерезисный flip. `cognitive_loop._advance_tick` вызывает каждый tick с `sync_err` (user mirror) и `combined_imbalance` (system mirror). `signals.py` определяет `COUNTER_WAVE_PUSH_TYPES`; `Dispatcher.dispatch()` принимает `push_muted: bool` параметр (caller вычисляет через `is_push_muted(rgk)`).
 
 **Три способа инверсии (без давления):**
 - **Инверсия частоты** — генерировать сигнал противоположный фундаментальной гармонике паттерна (парадоксальная интенция Франкла).
