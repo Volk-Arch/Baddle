@@ -98,17 +98,23 @@ Preferences + constraints по 5 категориям + произвольный
 
 ```jsonc
 {"action":"start", "id":"act01", "ts":..., "name":"Код",
- "category":"work", "workspace":"main", "node_index":12}
+ "category":"work", "workspace":"main", "node_index":12,
+ "task_id":"abc12def345",                 // W12 part А: link к tasks.jsonl
+ "surprise_at_start": 0.42}                // Phase C: PE snapshot для capacity
 {"action":"update", "id":"act01", "fields":{"node_index":12}}
-{"action":"stop", "id":"act01", "reason":"switch"|"manual"|"auto",
- "ts":...}
+{"action":"stop", "id":"act01", "reason":"switch"|"manual"|"auto"|"day_end",
+ "ts":..., "surprise_at_stop": 0.51}       // surprise_delta = stop - start
 {"action":"update", "id":"act01",
  "fields":{"name":"Рефактор","started_at":...,"stopped_at":...}}
 {"action":"delete", "id":"act01"}   // soft delete — replay пропускает
 ```
 
 Replay строит `{id → {name, category, started_at, stopped_at, duration_s,
-status, node_index}}`.
+status, node_index, task_id, surprise_at_start, surprise_at_stop, surprise_delta}}`.
+
+**Stop hook (W12 part А, 2026-04-30):** при `reason ∈ {switch, day_end}` и
+linked task через `task_id` — вызывается `tasks.touch_task(task_id)` если
+task не done/abandoned (флаг `touched_today=true`).
 
 ---
 
@@ -134,6 +140,65 @@ Oneshot events + recurring habits в одной модели.
 
 Replay выдаёт `{id → {..., completions:[...], skips:[...], status}}`.
 `schedule_for_day(date)` разворачивает recurring под конкретный день.
+
+---
+
+## 5b. `tasks.jsonl` (append-only, задачный слой W12 part А)
+
+Промежуточное звено между goals (долгосрочные направления) и activity_log
+(что прямо сейчас). Spec — [task-tracker-design.md](task-tracker-design.md).
+
+```jsonc
+{"action":"create", "id":"t01", "ts":..., "text":"Написать тест",
+ "category":"work", "estimated_complexity":0.6,
+ "estimated_duration_min":45, "deadline":1717603200.0,
+ "parent_goal_id":"goal-abc"}                // optional link к goals.jsonl
+{"action":"schedule", "id":"t01", "for_date":"2026-04-30", "ts":...}
+{"action":"start", "id":"t01", "activity_id":"act-12abc", "ts":...}
+                                              // ↑ ссылка в activity_log
+{"action":"done",   "id":"t01", "ts":...}
+{"action":"defer",  "id":"t01", "new_deadline":1718000000.0, "ts":...}
+{"action":"abandon","id":"t01", "reason":"out of scope", "ts":...}
+{"action":"touch",  "id":"t01", "ts":...}    // back to backlog с touched_today
+                                              // (called by activity_log hook)
+{"action":"touch_reset", "ts":...}            // global event — midnight cron
+                                              // clearит touched_today всем
+{"action":"update", "id":"t01",
+ "fields":{"estimated_complexity":0.8}}       // post-factum estimate
+                                              // (evening retro prompt)
+```
+
+Replay строит `{tasks: {id → task_state}, last_touch_reset_ts}`. Task state:
+
+```jsonc
+{
+  "id":"t01", "text":"Написать тест",
+  "category":"work",
+  "estimated_complexity":0.8,                  // user'ская оценка [0..1]
+  "estimated_duration_min":45,
+  "deadline":1717603200.0,
+  "parent_goal_id":"goal-abc",                 // optional — link к goals.jsonl
+  "status":"backlog"|"scheduled"|"in_progress"|"done"|"deferred"|"abandoned",
+  "scheduled_for":"2026-04-30",                // null если статус ≠ scheduled
+  "activity_id":"act-12abc",                   // null если ещё не запускалась
+  "touched_today":false,                       // см. spec auto-scheduling
+  "created_at":..., "completed_at":..., "deferred_at":..., "abandoned_at":...
+}
+```
+
+**Auto-scheduling matching** (`select_tasks_for_briefing(capacity_zone)`):
+- `red` → 0 tasks (только рекомендация отдохнуть)
+- `yellow` → ≤2 tasks с `complexity ≤ 0.5`
+- `green` → ≤4 tasks любой complexity
+- diversify by category (≤1 в каждой категории если возможно)
+- priority: deadline_urgent (<48ч) > touched_today > deferred > scheduled > backlog
+
+**Auto-link с activity_log** (`/activity/start` hook):
+- Exact text match (case-insensitive) среди live tasks → start_task(matched_id)
+- Body `auto_create_task: true` + no match → create + start (opt-in)
+
+**Калибровка сложности** — отдельный pass через 1-2 мес use, см.
+[planning/calibration-design.md](../planning/calibration-design.md).
 
 ---
 

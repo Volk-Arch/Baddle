@@ -591,7 +591,7 @@ Daily история — Outcome 🪞 Spread.">
         </div>
       </details>
       <!-- Backlog задач (W12 part А) — между goals и activity_log -->
-      <details id="tasks-panel" class="activity-timeline-panel" ontoggle="if(this.open) tasksRender()">
+      <details id="tasks-panel" class="activity-timeline-panel" ontoggle="if(this.open){ tasksRender(); tasksGoalLinkRefresh(); }">
         <summary>📋 Backlog задач <span id="tasks-badge" class="activity-timeline-badge"></span></summary>
         <div id="tasks-list" class="plan-list"></div>
         <div class="plan-add-form">
@@ -611,6 +611,9 @@ Daily история — Outcome 🪞 Spread.">
             <option value="0.8">🔴 концентрация</option>
           </select>
           <input type="number" id="tasks-duration" placeholder="мин" min="5" max="480" style="width:60px">
+          <select id="tasks-goal" title="Привязать к цели (опционально)">
+            <option value="">без цели</option>
+          </select>
           <button class="plan-btn done" onclick="tasksAddNew()">＋ Добавить</button>
         </div>
       </details>

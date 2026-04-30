@@ -4559,7 +4559,10 @@ async function tasksRender() {
       else if (t.touched_today) badges.push('<span class="plan-badge plan-badge-streak">🔄 touched</span>');
       else if (t.status === 'scheduled') badges.push('<span class="plan-badge">📅 scheduled</span>');
       else if (t.status === 'deferred') badges.push('<span class="plan-badge">⏸ deferred</span>');
-      if (t.parent_goal_id) badges.push(`<span class="plan-badge" style="background:#052e16;color:#86efac" title="связано с целью ${_esc(t.parent_goal_id)}">♻ goal</span>`);
+      if (t.parent_goal_id) {
+        const goalText = _tasksGoalsCache[t.parent_goal_id] || t.parent_goal_id;
+        badges.push(`<span class="plan-badge" style="background:#052e16;color:#86efac" title="связано с целью: ${_esc(goalText)}">♻ ${_esc(goalText.slice(0,30))}</span>`);
+      }
       if (t.category) badges.push(`<span class="plan-badge">${_esc(t.category)}</span>`);
       if (t.estimated_complexity != null) {
         const cmpx = t.estimated_complexity;
@@ -4600,6 +4603,8 @@ async function tasksAddNew() {
   const category = document.getElementById('tasks-category').value || null;
   const cmpxStr = document.getElementById('tasks-complexity').value;
   const durationStr = document.getElementById('tasks-duration').value;
+  const goalSel = document.getElementById('tasks-goal');
+  const goalId = goalSel ? goalSel.value : '';
   const body = { text };
   if (category) body.category = category;
   if (cmpxStr) body.estimated_complexity = parseFloat(cmpxStr);
@@ -4607,6 +4612,7 @@ async function tasksAddNew() {
     const d = parseInt(durationStr, 10);
     if (!isNaN(d) && d > 0) body.estimated_duration_min = d;
   }
+  if (goalId) body.parent_goal_id = goalId;
   try {
     const r = await fetch('/tasks/add', {
       method: 'POST', headers: {'Content-Type':'application/json'},
@@ -4620,7 +4626,35 @@ async function tasksAddNew() {
     document.getElementById('tasks-text').value = '';
     document.getElementById('tasks-duration').value = '';
     document.getElementById('tasks-complexity').value = '';
+    if (goalSel) goalSel.value = '';
     await tasksRender();
+  } catch (e) { /* silent */ }
+}
+
+// Populate «к цели» dropdown активными goals (W12 part А polish 2026-04-30).
+// Cache в _tasksGoalsCache для resolve goal text → badge в tasksRender.
+let _tasksGoalsCache = {};
+async function tasksGoalLinkRefresh() {
+  const sel = document.getElementById('tasks-goal');
+  try {
+    const r = await fetch('/goals?status=open&limit=50').then(r => r.json());
+    const items = r.goals || [];
+    _tasksGoalsCache = {};
+    items.forEach(g => {
+      _tasksGoalsCache[g.id] = (g.text || '').slice(0, 80);
+    });
+    if (!sel) return;
+    const cur = sel.value;
+    sel.innerHTML = '<option value="">без цели</option>';
+    items.forEach(g => {
+      const opt = document.createElement('option');
+      opt.value = g.id;
+      const kindEmoji = (g.kind === 'recurring') ? '♻ '
+                     : (g.kind === 'constraint') ? '🚫 ' : '🎯 ';
+      opt.textContent = kindEmoji + (g.text || '—').slice(0, 50);
+      sel.appendChild(opt);
+    });
+    if (cur) sel.value = cur;
   } catch (e) { /* silent */ }
 }
 

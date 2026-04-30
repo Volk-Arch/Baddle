@@ -183,7 +183,27 @@
 
 ### Пакет «Задачный слой»
 
-- [ ] Расширение taskplayer'а — отдельное хранилище `data/tasks.jsonl`, оценка сложности при создании, auto-scheduling через capacity-зону. Spec — [docs/task-tracker-design.md](../docs/task-tracker-design.md).
+- [x] ~~Расширение taskplayer'а~~ ✅ done 2026-04-30 (W12 part А) — `data/tasks.jsonl`, оценка сложности при создании, auto-scheduling через capacity-зону + auto-link manual activity, opt-in auto-create, stop-modal, evening retro estimate prompt. Spec — [docs/task-tracker-design.md](../docs/task-tracker-design.md). Calibration phase 3 — [planning/calibration-design.md](calibration-design.md).
+
+- [ ] **Generic suggestion pipeline + goal→tasks auto-suggest** (~4-5ч) — единый механизм «Baddle предлагает, юзер accept/dismiss/postpone, не повторяемся». Использовать для:
+   - **Goal → small tasks** (главное): goal висит open X дней без progress → детектор кидает «декомпозиция: сделать N маленьких tasks?». Iterative — track `suggested_task_ids` per goal, не повторяем accepted/dismissed.
+   - **Food suggestions** (existing): mit'грация `food_suggest` action из briefings → unified pipeline.
+   - **Observation suggestions** (existing W14.5): pattern-detect → suggestion → `dismissed_topics` blacklist → не повторяем.
+   - **Recurring lag reminders**: same pattern.
+
+   **Storage:** `data/suggestions.jsonl` append-only. Events: `propose / accept / dismiss / postpone / expire`. Replay даёт `{suggestion_id: state}` + per-source dedup (`source_kind`+`source_id` → последний propose).
+
+   **Detector:** `detect_goal_decomposition_needed(ctx)` — для каждого open goal: если age > 7 days AND lags AND нет recently dismissed/proposed для этого goal → emit Signal с `kind="goal_task_proposal"` + content `{goal_id, candidate_tasks: [3 LLM-generated subtasks]}`.
+
+   **UX:** carousel в morning briefing «По цели X — попробовать?» + 3 chips: 🟢 add to backlog / ⏭ позже / ✕ dismissed. Click "add" → tasks.add_task(parent_goal_id=X) для каждой.
+
+   **Анти-спам:** ≤1 proposal per goal per week. Auto-expire через 3 дня без response. Suggestion archive в `data/suggestions.archive.jsonl` для post-hoc analytics («какие предложения юзер чаще принимает»).
+
+   **Relation с W14.5 cross-processing:** existing observation_suggestion идёт через workspace.add(accumulate=True) → `synthesize_similar` если ≥3 похожих. Goal-task proposals — opt-in alternative path: scope='workspace', accumulate=False, immediate broadcast в briefing card.
+
+   **Зависимости:** W14 (workspace) ✅ + W12 part А (tasks) ✅. Можно стартовать сейчас.
+
+   **Migration plan для существующих:** `food_suggest` пока остаётся рядом для backward-compat, после A/B через 2-3 нед — переключить.
 
 ### Пакет «UX/работа графа»
 
