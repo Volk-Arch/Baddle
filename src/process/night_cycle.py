@@ -57,15 +57,13 @@ MAX_QUERIES_PROCESSED = 20
 
 # ── W14.10 cross-batch REM scout caps ───────────────────────────────
 #
-# LLM budget trade-off: spec (workspace-design.md W14.10) показывает
-# `for new in today_batch: for old in random_old[:3]: pump(...)` — 3 olds
-# per new = today_batch_size × 3 LLM calls. У нас более консервативно:
-# REMOTE_PAIRS_CAP = pool size, но в loop'е используется `old_sample[:1]`
-# = 1 random old per new = today_batch_size LLM calls. Если remote bridges
-# окажутся полезным сигналом — расширить до [:K] позже.
+# LLM budget: today_batch_size × REMOTE_OLDS_PER_NEW calls для remote phase.
+# Match'им spec (workspace-design.md W14.10): 3 olds per new. На today=20
+# нод → 60 calls, ночной cycle не hot path. Если по use observations
+# remote bridges окажутся слишком шумными — снизить до 2 или 1.
 
 INTERNAL_PAIRS_CAP = 3              # сколько pairs внутри today_batch проверить
-REMOTE_PAIRS_CAP = 3                # pool size для random old sample
+REMOTE_OLDS_PER_NEW = 3             # сколько random old LTM нод за каждую today
 INTERNAL_QUALITY_TH = 0.5           # порог bridge.quality для cross_batch_insight
 REMOTE_QUALITY_TH = 0.6             # порог для remote_association
 
@@ -438,7 +436,7 @@ class NightCycleMixin:
         (Walker, Stickgold REM): связи через большие embedding-distances могут
         дать неочевидные мосты.
 
-        Heavy ops capped: max INTERNAL_PAIRS_CAP + REMOTE_PAIRS_CAP × today.
+        Heavy ops capped: max INTERNAL_PAIRS_CAP + today × REMOTE_OLDS_PER_NEW.
         Bridges с quality > threshold → workspace кандидаты (TTL=24h).
         """
         summary = {
@@ -490,10 +488,9 @@ class NightCycleMixin:
         ]
         if old_candidates:
             _r.shuffle(old_candidates)
-            old_sample = old_candidates[:REMOTE_PAIRS_CAP]
+            old_sample = old_candidates[:REMOTE_OLDS_PER_NEW]
             for new_idx in today_batch_idxs:
-                # Один old per new чтобы общая cap = today × 1
-                for old_idx in old_sample[:1]:
+                for old_idx in old_sample:
                     try:
                         result = pump(int(new_idx), int(old_idx),
                                        max_iterations=1)
