@@ -39,6 +39,12 @@ _PROMPTS = {
         "ns_hint_burnout":  "\nUser burned out — gentle, no pressure, recovery over tasks.",
         "ns_hint_insight":  "\nUser in insight — help capture/structure the new connection.",
 
+        # Frequency-regime hints — приставка к system prompt по resonance preset.
+        # rgk.frequency_regime() ∈ {long_wave, short_wave, mixed, flat}; mixed/flat
+        # → no hint. Используется в execute_deep / _fastpath_chat.
+        "freq_hint_short_wave": "\nUser is in short-wave state (high arousal, low coherence) — keep response terse, concrete, action-oriented.",
+        "freq_hint_long_wave":  "\nUser is in long-wave state (high coherence, reflective) — be expansive, use metaphors and longer explanations.",
+
         # Multi-line system prompts (A6 cleanup) — assistant_exec.py
         "judge_system": (
             "/no_think\nYou are a judge. Compare, pick best. "
@@ -92,6 +98,12 @@ _PROMPTS = {
         "ns_hint_apathy":   "\nЮзер в застое — разбей на микро-шаги ≤2 минуты. Фокус на «начать», не «сделать».",
         "ns_hint_burnout":  "\nЮзер в выгорании — мягко, без давления, восстановление приоритетнее задач.",
         "ns_hint_insight":  "\nЮзер в инсайте — помоги зафиксировать аттрактор, структурировать только что найденную связь.",
+
+        # Frequency-regime hints — short_wave/long_wave bias на тон ответа.
+        # rgk.frequency_regime() ∈ {long_wave, short_wave, mixed, flat}; mixed/flat
+        # → no hint. Используется в execute_deep / _fastpath_chat.
+        "freq_hint_short_wave": "\nЮзер в коротковолновом состоянии (высокая arousal, низкая coherence) — отвечай кратко, конкретно, действенно.",
+        "freq_hint_long_wave":  "\nЮзер в длинноволновом состоянии (высокая coherence, рефлексия) — развёрнуто, образно, с аналогиями.",
 
         # Active sync-seeking (cognitive_loop._generate_sync_seeking_message).
         # System prompt подставляет idle_hours/severity через .format().

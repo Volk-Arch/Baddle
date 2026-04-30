@@ -2,10 +2,19 @@
 
 Chat-фича: пользователь описывает своё состояние через шаблон
 («контекст волны»), Baddle/LLM зеркалит параметры в ответе.
-Делает active inference юзера явным. Без backend-изменений —
-только preset в chat UI.
+Делает active inference юзера явным.
 
-Статус: **черновик**. Простая фича, можно сделать за 1-2ч.
+Статус: **✅ done 2026-04-30** (Variant A через `/` cmd menu + Variant C
+через `freq_hint_*` в system prompt). Реализация ниже отражает actual
+state — не черновик.
+
+**Где в коде:**
+- Frontend (Variant A): [static/js/assistant.js](../static/js/assistant.js)
+  `_CHAT_COMMANDS` — 4 resonance items (🔵/🔴/⚪/✏️) с `template`-pre-fill.
+- Backend (Variant C): [src/prompts.py](../src/prompts.py)
+  `freq_hint_short_wave` / `freq_hint_long_wave`; auto-инжект в
+  [src/io/routes/chat.py](../src/io/routes/chat.py) `_fastpath_chat` +
+  [src/assistant_exec.py](../src/assistant_exec.py) `execute_deep`.
 
 ---
 
@@ -105,77 +114,49 @@ control.
 fallback (когда юзер не думает об этом). Sla`sh`-команду можно
 добавить позже как power-user shortcut.
 
-## Реализация (Variant A)
+## Реализация (как сделано)
 
-### Frontend
+### Frontend (Variant A — через `/` cmd menu)
 
-**[templates/partials/chat_input.html](../templates/partials/chat_input.html) (или существующий
-input-row в [templates/index.html](../templates/index.html)):**
+Чтобы не плодить кнопки в input row, 4 пресета добавлены items'ами в
+существующий `/` cmd menu (вместе с `как я?`/`план`/`check-in`/`help`).
 
-Добавить dropdown перед input:
-```html
-<div class="resonance-preset">
-  <button id="resonance-btn">📡 Резонанс</button>
-  <div class="resonance-menu hidden">
-    <a data-preset="long">🔵 Длинная волна</a>
-    <a data-preset="short">🔴 Короткая волна</a>
-    <a data-preset="reset">⚪ Сброс</a>
-    <a data-preset="custom">✏️ Настроить</a>
-  </div>
-</div>
-```
-
-**[static/js/assistant.js](../static/js/assistant.js):**
+[static/js/assistant.js](../static/js/assistant.js) — `_CHAT_COMMANDS`:
 
 ```js
-const PRESETS = {
-  long: `[Контекст волны] 🔵 длинная
-[Состояние] %STATE%
-[Запрос] %REQUEST%
-[Темп] медленно, с паузами
-[Формат] диалог, образы`,
-  short: `[Контекст волны] 🔴 короткая
-[Состояние] %STATE%
-[Запрос] %REQUEST%
-[Темп] быстро
-[Формат] нумерованный список`,
-  reset: `[Контекст волны] ⚪ сброс
-[Состояние] много переключений, много шума
-[Запрос] помоги выбрать одно главное
-[Темп] средний
-[Формат] 3-5 bullet'ов`,
-};
-
-function applyPreset(key) {
-  const input = document.querySelector('#chat-input');
-  input.value = PRESETS[key].replace(/%STATE%/g, '[опиши как чувствуется]').replace(/%REQUEST%/g, '[что нужно]');
-  input.focus();
-}
+{icon: '🔵', name: '📡 длинная волна',
+ template: '[Контекст волны] 🔵 длинная\n[Состояние] [опиши как чувствуется]\n...',
+ desc: 'Резонанс: исследовательская — медленный темп, образы', autoSubmit: false},
+// + 🔴 короткая / ⚪ сброс / ✏️ настроить
 ```
 
-### Backend
+`_applyChatCommand` существующим flow заполняет input шаблоном с
+placeholder'ами `[опиши как чувствуется]` / `[что нужно]` — юзер
+заполняет и отправляет. Фокус на textarea, курсор в конец.
 
-**Нулевые изменения.** Шаблон просто становится частью user
-message, LLM его понимает (современные модели хорошо реагируют
-на structured prompts).
+⭐ Insight bookmark тоже коллапсирован в этот же menu через `action: 'bookmark'` —
+открывает modal вместо template-flow.
 
-### Опционально: auto-detect (Variant C)
+### Backend (Variant C — auto-detect)
 
-[src/assistant.py](../src/assistant.py) в `/assist` — перед вызовом
-LLM добавить system hint если `frequency_regime` not flat:
+[src/prompts.py](../src/prompts.py) добавляет два hint-ключа:
 
 ```python
-if user_state.frequency_regime == "short_wave":
-    system_hints.append(
-        "User appears to be in a fast, focused state. "
-        "Keep response terse and action-oriented."
-    )
-elif user_state.frequency_regime == "long_wave":
-    system_hints.append(
-        "User appears to be in a reflective, associative state. "
-        "Use metaphors and longer explanations."
-    )
+"freq_hint_short_wave": "\nЮзер в коротковолновом состоянии (...) — отвечай кратко, конкретно, действенно.",
+"freq_hint_long_wave":  "\nЮзер в длинноволновом состоянии (...) — развёрнуто, образно, с аналогиями.",
 ```
+
+Auto-инжект в system prompt происходит в двух точках:
+
+- [src/io/routes/chat.py](../src/io/routes/chat.py) `_fastpath_chat` —
+  быстрый chat-pathway без графа.
+- [src/assistant_exec.py](../src/assistant_exec.py) `execute_deep` —
+  после chem-state hint (`ns_hint_*`), до tools.
+
+Логика: `rgk.frequency_regime() ∈ {long_wave, short_wave, mixed, flat}`.
+`mixed` / `flat` → no hint (silent fallback). Independent от
+named_state — named_state описывает «где» юзер (regions Voronoi),
+frequency_regime описывает «с какой скоростью».
 
 ## Ценность
 
@@ -214,11 +195,10 @@ elif user_state.frequency_regime == "long_wave":
 
 ## Связь
 
-- [TODO.md](TODO.md) — ссылка.
-- [resonance-model.md](../docs/resonance-model.md) — теоретическая
-  рамка.
-- [docs/hrv-design.md § Frequency regime](../docs/hrv-design.md) —
-  auto-detect variant зависит от этой классификации.
-- [breathing-mode.md](breathing-mode.md) — parallel UX-фича,
-  похожая семантика (оба помогают пользователю осознать
-  резонанс).
+- [../planning/TODO.md](../planning/TODO.md) — задача-индекс.
+- [resonance-model.md](resonance-model.md) — теоретическая рамка.
+- [hrv-design.md § Frequency regime](hrv-design.md) — auto-detect
+  variant зависит от этой классификации.
+- [../planning/breathing-mode.md](../planning/breathing-mode.md) —
+  parallel UX-фича, похожая семантика (оба помогают пользователю
+  осознать резонанс).

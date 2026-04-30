@@ -728,13 +728,9 @@ Daily история — Outcome 🪞 Spread.">
     <div class="assist-input-row">
       <textarea id="assist-input" placeholder="Спроси или поставь задачу..." rows="1"></textarea>
       <div class="chat-cmd-wrap">
-        <button id="chat-cmd-btn" class="chat-cmd-btn" onclick="toggleCmdMenu(event)" aria-label="Команды" title="Быстрые команды">/</button>
+        <button id="chat-cmd-btn" class="chat-cmd-btn" onclick="toggleCmdMenu(event)" aria-label="Команды" title="Быстрые команды + ⭐ bookmark + 📡 резонансные пресеты">/</button>
         <div id="chat-cmd-menu" class="chat-cmd-menu" style="display:none" onclick="event.stopPropagation()"></div>
       </div>
-      <!-- ⭐ Insight bookmark: пометить «эта мысль повлияла» с context-снимком. -->
-      <button id="assist-bookmark-btn" onclick="assistOpenBookmark()"
-              aria-label="Bookmark insight"
-              title="Insight bookmark: сохранить мысль вместе со снимком текущего состояния (capacity, mode, balance, regime). Через год можно найти где сегодня был сдвиг.">⭐</button>
       <!-- ↳ Продолжить: показывается только если есть предыдущая сессия -->
       <button id="assist-continue-btn" onclick="assistSend(true)"
               aria-label="Продолжить тему"

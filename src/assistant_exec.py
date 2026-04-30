@@ -719,17 +719,29 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
     # Phase D prompt-routing: добавляем chem-state hint в system prompt.
     # 8-region РГК-карта (named_state) определяет когнитивный режим юзера,
     # из РГК v1.0 §«Влияние на промпт-роутинг». Тонкий hint, не override.
+    #
+    # Resonance preset (Variant C, docs/resonance-prompt-preset.md): к нему
+    # добавляется frequency_regime → freq_hint. Independent от named_state —
+    # named_state описывает «где» юзер (regions), frequency_regime описывает
+    # «с какой скоростью». Mixed/flat regime → no hint (silent fallback).
     try:
         from .substrate.rgk import get_global_rgk
-        ns = (get_global_rgk().project("named_state") or {})
+        rgk = get_global_rgk()
+        ns = (rgk.project("named_state") or {})
         ns_key = ns.get("key")
         if ns_key:
             from .prompts import _p
             chem_hint = _p(lang, f"ns_hint_{ns_key}")
             if chem_hint:
                 system += chem_hint
+        freq_regime = rgk.frequency_regime()
+        if freq_regime in ("short_wave", "long_wave"):
+            from .prompts import _p
+            freq_hint = _p(lang, f"freq_hint_{freq_regime}")
+            if freq_hint:
+                system += freq_hint
     except Exception as e:
-        log.debug(f"[execute_deep] chem hint failed: {e}")
+        log.debug(f"[execute_deep] chem/freq hint failed: {e}")
 
     try:
         mode_cfg = get_mode(mode_id) or {}

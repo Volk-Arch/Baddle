@@ -5143,14 +5143,30 @@ async function stepAction(action, btn) {
 // в инпут чтобы юзер заполнил аргумент.
 // Команды в / меню. `requiresActiveTask: true` — показываем только когда
 // есть активная activity (стоп / следующая без задачи бессмысленны).
+// `action: 'bookmark'` → открыть bookmark modal (не template-flow).
+// 📡 Резонансные пресеты — pre-fill шаблон запроса под несущую волну.
+// См. docs/resonance-prompt-preset.md.
 const _CHAT_COMMANDS = [
-  {icon: '💬', name: 'как я?',        template: 'как я?',        desc: 'Текущее состояние: резерв, нейрохим, задача, план', autoSubmit: true},
-  {icon: '📋', name: 'план',          template: 'план',           desc: 'Что у меня на сегодня', autoSubmit: true},
-  {icon: '▶', name: 'запусти ...',   template: 'запусти ',       desc: 'Стартовать задачу в трекере', autoSubmit: false},
-  {icon: '⏹', name: 'стоп',          template: 'стоп',           desc: 'Остановить текущую задачу', autoSubmit: true, requiresActiveTask: true},
-  {icon: '↻', name: 'следующая ...', template: 'следующая ',     desc: 'Переключить на другую задачу', autoSubmit: false, requiresActiveTask: true},
-  {icon: '📝', name: 'check-in',     template: 'check-in',       desc: 'Subjective energy/focus/stress', autoSubmit: true},
-  {icon: '?',  name: 'help',          template: 'help',           desc: 'Список всех команд', autoSubmit: true},
+  {icon: '💬', name: 'как я?',         template: 'как я?',     desc: 'Текущее состояние: резерв, нейрохим, задача, план', autoSubmit: true},
+  {icon: '📋', name: 'план',            template: 'план',       desc: 'Что у меня на сегодня', autoSubmit: true},
+  {icon: '▶', name: 'запусти ...',     template: 'запусти ',   desc: 'Стартовать задачу в трекере', autoSubmit: false},
+  {icon: '⏹', name: 'стоп',            template: 'стоп',       desc: 'Остановить текущую задачу', autoSubmit: true, requiresActiveTask: true},
+  {icon: '↻', name: 'следующая ...',   template: 'следующая ', desc: 'Переключить на другую задачу', autoSubmit: false, requiresActiveTask: true},
+  {icon: '📝', name: 'check-in',       template: 'check-in',   desc: 'Subjective energy/focus/stress', autoSubmit: true},
+  {icon: '⭐', name: 'bookmark insight', desc: 'Сохранить мысль + снимок состояния (capacity, mode, balance, regime)', action: 'bookmark'},
+  {icon: '🔵', name: '📡 длинная волна',
+   template: '[Контекст волны] 🔵 длинная\n[Состояние] [опиши как чувствуется]\n[Запрос] [что нужно]\n[Параметры] медленно, метафоры и аналогии, диалог',
+   desc: 'Резонанс: исследовательская — медленный темп, образы', autoSubmit: false},
+  {icon: '🔴', name: '📡 короткая волна',
+   template: '[Контекст волны] 🔴 короткая\n[Состояние] [опиши как чувствуется]\n[Запрос] [что нужно]\n[Параметры] быстро, факты и шаги, нумерованный список',
+   desc: 'Резонанс: действие — быстрый темп, конкретные шаги', autoSubmit: false},
+  {icon: '⚪', name: '📡 сброс',
+   template: '[Контекст волны] ⚪ сброс\n[Состояние] [опиши как чувствуется]\n[Запрос] [что нужно]\n[Параметры] средний темп, 3-5 bullet\'ов, заземлённый тон',
+   desc: 'Резонанс: из стресса/перегруза — выбрать одно главное', autoSubmit: false},
+  {icon: '✏️', name: '📡 настроить',
+   template: '[Контекст волны] 🔵 / 🔴 / ⚪\n[Состояние] [опиши как чувствуется]\n[Запрос] [что нужно]\n[Параметры]\n  • Темп: медленно / быстро\n  • Глубина: образы / факты\n  • Формат: список / эссе / диалог\n  • Тон: поддерживающий / нейтральный / прямой\n[Якорь] [опционально: ключевая фраза/метафора]',
+   desc: 'Резонанс: полный шаблон — темп, глубина, формат, тон', autoSubmit: false},
+  {icon: '?',  name: 'help',            template: 'help',       desc: 'Список всех команд', autoSubmit: true},
 ];
 
 function _renderCmdMenu() {
@@ -5181,18 +5197,25 @@ function _renderCmdMenu() {
 
 function _applyChatCommand(c) {
   if (!c) return;
+  closeCmdMenu();
+  // Custom action: открыть modal/handler вместо template-flow.
+  if (c.action === 'bookmark') {
+    try { assistOpenBookmark(); } catch(e){}
+    return;
+  }
   const inp = document.getElementById('assist-input');
   if (!inp) return;
-  inp.value = c.template;
-  closeCmdMenu();
+  inp.value = c.template || '';
   if (c.autoSubmit) {
     // Небольшая задержка чтобы DOM-update + focus прошли
     setTimeout(() => { try { assistSend(); } catch(e){} }, 50);
   } else {
     inp.focus();
-    // Курсор в конец (после «запусти »)
+    // Курсор в конец (после «запусти » / шаблона)
     const len = inp.value.length;
     inp.setSelectionRange(len, len);
+    // Auto-grow textarea если есть resize handler
+    try { inp.dispatchEvent(new Event('input', {bubbles: true})); } catch(e){}
   }
 }
 
@@ -5400,16 +5423,15 @@ async function assistSaveBookmark() {
     const data = await res.json();
     if (data.ok) {
       bookmarkClose();
-      // Лёгкий toast — переиспользуем title attribute через alert? Лучше
-      // мини-визуальный feedback на самой ⭐ кнопке.
-      const star = document.getElementById('assist-bookmark-btn');
-      if (star) {
-        const orig = star.textContent;
-        star.textContent = '✓';
-        star.style.color = '#10b981';
+      // Лёгкий toast: flash ✓ на / cmd кнопке (откуда юзер открывал bookmark).
+      const cmdBtn = document.getElementById('chat-cmd-btn');
+      if (cmdBtn) {
+        const orig = cmdBtn.textContent;
+        cmdBtn.textContent = '✓';
+        cmdBtn.style.color = '#10b981';
         setTimeout(() => {
-          star.textContent = orig;
-          star.style.color = '';
+          cmdBtn.textContent = orig;
+          cmdBtn.style.color = '';
         }, 1200);
       }
     } else {

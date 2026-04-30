@@ -8,7 +8,8 @@
 > - [cleanup-plan.md](cleanup-plan.md) — следующий раунд polish (routes audit, docs sync, rgk-spec gaps, file consolidation).
 > - [../docs/workspace.md](../docs/workspace.md) + [workspace-design.md](workspace-design.md) — **W14** ✅ done 2026-04-30: рабочая память (STM) между divergent generation и graph (LTM). Scope над графом + cross-кандидатная обработка + 3-фазный sleep cycle (W14.8 integration / W14.10 cross-batch / W14.11 homeostasis).
 > - [../docs/power.md](../docs/power.md) + [power-implementation.md](power-implementation.md) — **W15**: единая метрика сложности/нагрузки. Унифицирует estimated_complexity, cognitive_load, urgency, dispatcher.budget через `Power = U × V × P × interest × chem_modulator` (Фристон / Мощность из физики).
-> - [breathing-mode.md](breathing-mode.md), [resonance-prompt-preset.md](resonance-prompt-preset.md) — Tier 2 design specs.
+> - [breathing-mode.md](breathing-mode.md) — Tier 2 design spec.
+> - [../docs/resonance-prompt-preset.md](../docs/resonance-prompt-preset.md) — Chat UI 🔵/🔴 preset (✅ done 2026-04-30).
 
 ---
 
@@ -39,8 +40,6 @@
 
 ## ⚡ Cheap (validation / self-research)
 
-- [x] ~~**Outcome tracking dashboard**~~ ✅ done 2026-04-26. `📊 Outcome` кнопка в Состоянии открывает panel с sync_error EMA daily chart (slow + fast) + 3 distribution bars (capacity_zone / frequency_regime / mode R/C) + trend verdict (improving/stable/worsening). Источник — `data/prime_directive.jsonl` (расширен полями balance_user/balance_system/capacity_zone/frequency_regime/mode). Заменил Sparkline + Sync-график (оба читали state_graph, который heartbeat без chem snapshot — графики были пустые).
-- [x] ~~**Insight bookmark**~~ ✅ done 2026-04-26. ⭐ кнопка между `/` и `→` в чат-вводе → modal с textarea + auto-context snapshot (capacity_zone/mode/balance/frequency_regime/named_state). POST `/assist/bookmark` создаёт action-ноду через `workspace.record_committed(actor="user", action_kind="insight_bookmark", context=ctx, extras={session_indices})` (W13 #4 alignment 2026-04-30). Бесплатно для long-term self-research через год.
 - [ ] **Insight viewer (⭐ list)** — UI для просмотра сохранённых bookmarks. Без него фича — write-only: сохраняем но не возвращаемся. Spec: GET `/assist/bookmarks?limit=50` отдаёт ноды с `action_kind="insight_bookmark"` (фильтр на graph nodes по этому полю) отсортированные `created_at` desc + `context` (capacity_zone/mode/balance/regime/named_state) + `session_indices` extras. UI — 5-й tab «⭐ Insights» в Outcome panel: timeline list, каждый item = textarea-style card с text + chip-row (`zone · mode · regime · state`) + дата. Опц.: filter по zone/mode, text-search, click → переход к ноде в графе. **~2-3ч.**
 
 ---
@@ -51,7 +50,7 @@
 
 - [ ] **Resonance transfer (W16)** — direction для главного вопроса проекта (как нейросеть быстро попадает в узор нового юзера). ~~`sync_error_wave` per axis~~ ✅ 2026-04-28 (W16.1a + W16.1b — amplitude + phase). **W16.2 — analogy injection layer** (sync deficit detector → probe в чате, не Settings). Empty state probe ⭐ critical first contact (без goals — нечем sync'аться). Like/Dislike segmentation на 👎. **W14 ✅ done 2026-04-30 → разблокирован.** Spec — [cleanup-plan W16.2](cleanup-plan.md). **~3-3.5ч**. W16.3 few-shot bias / W16.4 adiabatic / W16.5 outbound LLM reformulation — отдельные sub-waves. **Validation:** Testable claim 8 в rgk-spec — A/B test, differential ≥3x подтверждает.
 - [ ] **Дыхательный режим** — Baddle предлагает 5→5 / 4-4-4-4 / 4-7-8 при рассогласовании frequency_regime. Action Memory cycle закрывает обучение по outcome. Bonus: User GABA boost feeder через breathing detection. Spec — [breathing-mode.md](breathing-mode.md). **~5ч**.
-- [ ] **Резонансный промпт-preset** — Chat UI dropdown 🔵/🔴/⚪ + шаблон `[Контекст волны] [Состояние] [Запрос] [Параметры]`. Опционально auto-detect через `frequency_regime`. Spec — [resonance-prompt-preset.md](resonance-prompt-preset.md). **~1-2ч**.
+- [x] ~~**Резонансный промпт-preset**~~ ✅ done 2026-04-30. Chat UI dropdown 🔵/🔴/⚪/✏️ + шаблон `[Контекст волны] [Состояние] [Запрос] [Параметры]` через `/` cmd menu (4 preset items). Auto-detect через `frequency_regime` → `freq_hint_*` инжектится в system prompt в `_fastpath_chat` + `execute_deep`. Spec — [../docs/resonance-prompt-preset.md](../docs/resonance-prompt-preset.md).
 - [ ] **Snapshot-якорь узора при перерыве** — когда юзер прерывает работу (close session, switch context, idle >10мин), фиксировать текущую геометрию конуса + frequency_regime + active session_indices в `data/anchor_snapshots.jsonl`. При возврате — restore-предложение «продолжить узор» с этими параметрами. Идея: вход в поток после перерыва стоит 15-40 мин восстановления — anchor может сократить. A/B измеримо. **~3ч** (backend + UI prompt). Из chat-export 2026-04-22..24.
 - [ ] **Cone-viz controls (рычаги конуса как инструмент)** — текущий `baddle-cone-svg` показывает форму как индикатор. Сделать его **управляемым**: ширина (aperture slider), длина (horizon slider), направление (mode dropdown). Юзер видит и управляет геометрией внимания напрямую. Зависит от aperture фичи (cheap). **~2ч** UI после aperture. Из chat-export.
 
@@ -59,7 +58,6 @@
 
 - [ ] **RAG в `execute_deep` и `_fastpath_chat`** — similar past nodes/outcomes через `distinct()` к query, инжект в prompt. Pump/DMN частично делают это, нужно довести до всех путей. **~3-5ч**.
 - [ ] **META-вопросы — ночная генерация «что ты не заметил»** — два scout-моста обнаруживают общий абстрактный паттерн → вопрос. Зависит от того что scout реально находит мосты. **~2-3ч**.
-- [x] ~~**Beta-prior на confidence**~~ ✅ done 2026-04-26. Sidecar Beta-prior на nodes: `alpha/beta` + cached `confidence_total` + `confidence_ci` рядом с scalar `confidence` (last остался authoritative из `_bayesian_update_distinct` + RPE feedback). `_bump_evidence(node, supports, strength)` обновляет alpha/beta параллельно в evidence path. UI: 5-й tab «📐 Calib» в Outcome dashboard — 95% CI band вокруг `sync_error_ema_slow` daily + verdict («CI узкий — калибровка установилась» / средний / широкий). 7 property tests. Через 2 мес use покажет сужение CI = реальная calibration.
 - [ ] **Beta-prior consumers — подключить CI к решениям** — сейчас `confidence_ci` чистый observable. Behavioral change только когда поmkdir consumers:
   - **Action Memory tone-scoring через CI overlap** — `score_action_candidates` сейчас выбирает greedy max. С CI: «два кандидата с overlap'ом → пробуем оба пополам, не winner-take-all». Закладывается exploration на маленьких выборках. **~1-2ч.**
   - **Conservative confidence gate** — где сейчас `if confidence > 0.6` (verify threshold) → `if confidence_ci_lower > 0.6` (примет решение только когда CI узкий И mean высокий). Применимо к auto-promote thought→hypothesis, evidence sufficiency check, suggest-when-confident. Trade-off: slower decisions, точнее. **~2ч.**
@@ -182,8 +180,6 @@
 - **#14 Emergent emotions из 2D** (P3/R2). *Мнение:* **не делать.** Дискретизация навязчива, риск psychological harm.
 
 ### Пакет «Задачный слой»
-
-- [x] ~~Расширение taskplayer'а~~ ✅ done 2026-04-30 (W12 part А) — `data/tasks.jsonl`, оценка сложности при создании, auto-scheduling через capacity-зону + auto-link manual activity, opt-in auto-create, stop-modal, evening retro estimate prompt. Spec — [docs/task-tracker-design.md](../docs/task-tracker-design.md). Calibration phase 3 — [planning/calibration-design.md](calibration-design.md).
 
 - [ ] **Generic suggestion pipeline + goal→tasks auto-suggest** (~4-5ч) — единый механизм «Baddle предлагает, юзер accept/dismiss/postpone, не повторяемся». Использовать для:
    - **Goal → small tasks** (главное): goal висит open X дней без progress → детектор кидает «декомпозиция: сделать N маленьких tasks?». Iterative — track `suggested_task_ids` per goal, не повторяем accepted/dismissed.

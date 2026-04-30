@@ -171,8 +171,10 @@ imbalance_pressure без контекста.
 
 **Планирование** — [../planning/](../planning/):
 [TODO.md](../planning/TODO.md) (все задачи + открытые архитектурные вопросы),
-[breathing-mode.md](../planning/breathing-mode.md) (guided дыхательная сессия),
-[resonance-prompt-preset.md](../planning/resonance-prompt-preset.md) (chat UI 🔵/🔴 preset).
+[breathing-mode.md](../planning/breathing-mode.md) (guided дыхательная сессия).
+
+**Реализованные фичи** (выехали из planning):
+[resonance-prompt-preset.md](resonance-prompt-preset.md) (chat UI 🔵/🔴 preset, ✅ done 2026-04-30).
 
 ---
 

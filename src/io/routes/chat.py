@@ -314,6 +314,18 @@ def _fastpath_chat(router_intent: dict, message: str, lang: str):
              "и по делу, 1-2 предложения."
              if lang == "ru" else
              "/no_think\nYou're a friendly assistant. Reply briefly, 1-2 sentences.")
+    # Resonance preset (Variant C): frequency_regime → freq_hint.
+    # См. docs/resonance-prompt-preset.md.
+    try:
+        from ...substrate.rgk import get_global_rgk
+        from ...prompts import _p
+        freq_regime = get_global_rgk().frequency_regime()
+        if freq_regime in ("short_wave", "long_wave"):
+            freq_hint = _p(lang, f"freq_hint_{freq_regime}")
+            if freq_hint:
+                sys_p += freq_hint
+    except Exception as e:
+        log.debug(f"[_fastpath_chat] freq hint failed: {e}")
     reply, _ = _graph_generate(
         [{"role": "system", "content": sys_p},
          {"role": "user", "content": message[:400]}],
