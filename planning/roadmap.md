@@ -29,13 +29,14 @@
 
 ## 📍 Где сейчас
 
-**End of 2026-04-30 (после W8 closure + резонансного preset).**
+**End of 2026-04-30 (W8 + резонансный preset + W16 resonance protocol + W18 transfer/ closed).**
 
 Active candidates (`git log --oneline -10` для последних коммитов):
 
 - **W15 Power formula** (~16-22ч) — большая, центральная.
 - **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5445 LOC → 12 файлов по UI домену. Аналог W18 для frontend.
 - **W6 routes re-audit** (~1-1.5ч) — после W14 часть DEAD routes стали orphan.
+- **#5 Card branching pilot** (~6-7ч) — generalize «answer in card» pattern. См. [card-branching-design.md](card-branching-design.md).
 
 Bootstrap для новой сессии:
 
@@ -43,7 +44,7 @@ Bootstrap для новой сессии:
 2. `head -60 planning/roadmap.md` — где сейчас + active waves
 3. Выбор waves ниже.
 
-556 → 653 passed после W8. cognitive_loop.py 2719 → 1258 LOC через 4 mixin'a. Workspace primitive — единственный path: detector → Signal → Dispatcher → workspace → committed graph → UI graph queries.
+749 passed (до W17/W15). Substrate end-to-end ready: РГК + workspace + Power-substrate + resonance transfer (см. [docs/synchronization.md](../docs/synchronization.md), [docs/calibration.md](../docs/calibration.md)). Workspace primitive — единственный path: detector → Signal → Dispatcher → workspace → committed graph → UI graph queries.
 
 ---
 
@@ -136,22 +137,6 @@ W12 (tasks layer) ✅ done independently — W15 подключит `Power.coglo
 
 ---
 
-### W16 ✅ closed 2026-04-30 — Resonance transfer protocol
-
-**Главный архитектурный bet проекта закрыт end-to-end.** 5/5 sub-waves done. Дизайн + реализация: [docs/synchronization.md](../docs/synchronization.md), [docs/calibration.md](../docs/calibration.md). Substrate готов для validation 2-го юзера (Testable Claim 8 в [docs/rgk-spec.md](../docs/rgk-spec.md)).
-
-| Sub-wave | Status | Что закрыто |
-|---|---|---|
-| W16.1 | ✅ done 2026-04-28 | substrate: amplitude + phase per axis (`compute_sync_error_wave` + `phase_per_axis`) |
-| W16.2 | ✅ done 2026-04-30 | analogy injection: 12 questions × 5 deficits + 5 detectors + endpoint + JS card + embedding-based resonance + chem blend |
-| W16.3 | ✅ done 2026-04-30 | few-shot bias calibration (cold-start, 5 ref tasks × 5 categories, linear fit, wire в `select_tasks_for_briefing`) — см. [docs/calibration.md](../docs/calibration.md) |
-| W16.4 | ✅ done 2026-04-30 | adiabatic adjustment (interactive probe в morning briefing, tier1 info / tier2 probe, rate-limit coordination) |
-| W16.5 | ✅ done 2026-04-30 | outbound LLM refine на 👎 (segmentation modal + few-shot из истории графа + refined inline) |
-
-**Углы остаточные** (см. § Open углы выше): EN i18n (#5), bias UI surfacing (#6), resonance examples narrow source (#7), embedding sync API call latency (#8).
-
----
-
 ### W17 — Frontend file structure split (3-4ч, medium risk)
 
 **Аналог W18 для frontend.** Сейчас `static/js/assistant.js` — 5445 LOC: чат + рендер карточек + neurochem panel + outcome dashboard + alerts polling + activity tracker + plan + tasks + 3 modals + HRV + header + step-actions + cmd menu + bookmark. Один файл нечитаемый, onboarding нового разработчика заблокирован, touching одной области риcкует другую.
@@ -179,7 +164,7 @@ static/js/
 └── chat.js               — Lab page chat (existing, отдельный — не трогаем)
 ```
 
-**Не блокирует** другие waves. Параллельно с W15/W16.
+**Не блокирует** другие waves. Параллельно с W15.
 
 **Risk: medium** — global window functions вызываются из inline `onclick=""` handlers в HTML. Два варианта миграции:
 
@@ -200,7 +185,7 @@ static/js/
 
 **Готовность по подгруппам (8/10 done):**
 
-✅ `sensors/` (W11 #4) · `substrate/` + `process/` (Фаза 1, 2026-04-29) · `io/` (Фаза 4 / W14.6) · `memory/` (Фаза 2, 2026-04-30) · `storage/` (Фаза 3 / W12 part Б, 2026-04-30) · `chat/` (W11 #5, 2026-04-30) · `transfer/` (Фаза 5b ✅ как W16.2 + W16.5, 2026-04-30 — `analogies.py` + `refine.py`)
+✅ `sensors/` (W11 #4) · `substrate/` + `process/` (Фаза 1, 2026-04-29) · `io/` (Фаза 4 / W14.6) · `memory/` (Фаза 2, 2026-04-30) · `storage/` (Фаза 3 / W12 part Б, 2026-04-30) · `chat/` (W11 #5, 2026-04-30) · `transfer/` (Фаза 5b ✅ 2026-04-30 — `analogies.py` + `refine.py`, см. [docs/synchronization.md](../docs/synchronization.md))
 
 ⏳ `capacity/` (после W15) · `ui_render/` (post-W15)
 
@@ -257,7 +242,7 @@ static/js/
 
 ## 🌊 Tier 2 — фичи (большие, по очереди когда appetite)
 
-> W16 ✅ closed 2026-04-30 — см. closure table выше + [docs/synchronization.md](../docs/synchronization.md). Резонансные фичи новые приходят сюда.
+> Resonance transfer protocol реализован (см. [docs/synchronization.md](../docs/synchronization.md)). Резонансные фичи новые приходят сюда.
 
 ### Резонансные
 
@@ -324,7 +309,7 @@ static/js/
 
 ## 🤔 Открытые архитектурные вопросы
 
-> Multi-user replication через resonance transfer — **substrate готов (W16 ✅ closed)**, validation pending 2-го юзера. Не открытый вопрос: see [docs/synchronization.md](../docs/synchronization.md).
+> Multi-user replication через resonance transfer — substrate готов, validation pending 2-го юзера. См. [docs/synchronization.md](../docs/synchronization.md).
 
 ### #1 Personal capacity — prior, не constant
 **Проблема:** capacity thresholds хардкод. Один юзер — физик 14ч/день, другой — бабушка; система обрабатывает одинаково.
@@ -347,12 +332,12 @@ static/js/
 **Три варианта:** A. Active pointer; B. Cognitive pause; C. Dual runtime (`_graph` для main, `_lab_graph` для scratch).
 **Блок:** понять после 1-2 мес daily-use есть ли реальная потребность.
 
-### #5 Card как primitive ветвления графа (Игорь, 2026-04-30 после W16.2)
+### #5 Card как primitive ветвления графа (Игорь, 2026-04-30 после resonance protocol)
 
 **Implementation план:** [card-branching-design.md](card-branching-design.md) (~6-7ч pilot для deep_research family).
 
 
-**Триггер:** W16.2 `analogy_probe` card имеет inline textarea + submit — ответ юзера живёт в самой карточке. Если каждая карточка может принять ответ, **от неё естественно идёт ветвь графа**: ответ = новый node с edge к node-карточке.
+**Триггер:** `analogy_probe` card имеет inline textarea + submit — ответ юзера живёт в самой карточке (см. [src/transfer/analogies.py](../src/transfer/analogies.py)). Если каждая карточка может принять ответ, **от неё естественно идёт ветвь графа**: ответ = новый node с edge к node-карточке.
 
 **Унификация трёх механизмов:** сейчас раздельно, после — один gesture:
 
@@ -368,7 +353,7 @@ static/js/
 - `workspace.add(extras=card)` создаёт action ноду — ✅
 - `record_action(parent_id=card_node_id)` для edge — ✅
 - `execute_deep(message, prev_session_indices=[card_id])` — ✅
-- Per-card endpoint pattern — ✅ из W16.2
+- Per-card endpoint pattern — ✅ (`POST /analogy/answer` reference impl)
 
 **Что нужно investigate:**
 - Какие card types branchable, какие — terminal? (deep_research result — branchable; food_pick chip — terminal)
@@ -376,28 +361,28 @@ static/js/
 - Connection с W17 frontend split: cards.js должен иметь contract `acceptAnswer(card, text|action) → POST /<kind>/answer` для branchable types
 - Action Memory: per-card-type engagement scoring
 
-**Связь с Origin question:** W16 даёт active probing для onboarding. Card-as-branch-point даёт **continuous probing** — каждый ответ/ignore = высокочастотный signal sync_error. Не replacement W16.2, а естественное распространение.
+**Связь с Origin question:** существующий resonance transfer protocol даёт active probing для onboarding (см. [docs/synchronization.md](../docs/synchronization.md)). Card-as-branch-point даёт **continuous probing** — каждый ответ/ignore = высокочастотный signal sync_error. Не replacement, а естественное распространение.
 
-**Блок:** 1-2 мес daily-use чтобы понять какие cards юзер реально хочет branch'ить. Может оказаться что 90% case'ов — продолжить через chat input (free associative), а branch-from-card нужен только для probe-style карточек. Тогда не unification а просто escape valve для W16.2-style flows.
+**Блок:** 1-2 мес daily-use чтобы понять какие cards юзер реально хочет branch'ить. Может оказаться что 90% case'ов — продолжить через chat input (free associative), а branch-from-card нужен только для probe-style карточек. Тогда не unification а просто escape valve для probe flow.
 
 **Не блокирует** другие waves. Если станет приоритетом — wave-tier (~5-8ч): generalize POST endpoint, добавить контракт в cards.js, миграция 2-3 card types как pilot, observe.
 
 ---
 
-## 🔧 Open углы (tech debt после W14 + W18 audit 2026-04-29)
+## 🔧 Open углы (tech debt)
 
 Single source of truth для известного tech debt и documented отклонений от дизайн-документов. Каждый item имеет explicit статус: «закрыть в wave X» / «осознанно отложен» / «обновить design под реальность».
 
 | #   | Угол                                                                                                                                                                | Где                                            | Plan                                                                                                                                                                                  |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | Test coverage для 8 новых io/routes/ файлов не добавлен                                                                                                             | `tests/`                                       | Wire smoke tests `tests/test_routes_smoke.py` через Flask test_client при touching любой route. Не блокер пока existing integration tests pass                                        |
-| 2   | W14.9 wiring callsites не подключены — queue infra без auto-caller'ов (manual recall работает) | `src/assistant_exec.py` execute_deep + `src/io/routes/chat.py` /assist | 2 hook'а оставшиеся: **(B)** `execute_deep` retrieval-gate (max_tokens cap → `add_note_query`) — **W15 territory** (Power.cogload даст cap-сигнал когда retrieval gating станет energy-driven). **(C)** Surprise gate в low-conf assist response — **W16 territory** (analogy injection прояснит low-conf signal flow). **(A) ✅ done 2026-04-30** — `/assist/recall?q=...` endpoint в `io/routes/chat.py` (POST с `q`, `limit≤20`, optional `node_id` для analytics через `add_note_query`). |
+| 2   | W14.9 wiring callsites не подключены — queue infra без auto-caller'ов (manual recall работает) | `src/assistant_exec.py` execute_deep + `src/io/routes/chat.py` /assist | 1 hook оставшийся: **(B)** `execute_deep` retrieval-gate (max_tokens cap → `add_note_query`) — **W15 territory** (Power.cogload даст cap-сигнал когда retrieval gating станет energy-driven). **(A) ✅ done 2026-04-30** — `/assist/recall?q=...` endpoint в `io/routes/chat.py` (POST с `q`, `limit≤20`, optional `node_id` для analytics через `add_note_query`). **(C) ✅ done 2026-04-30** — surprise gate в low-conf assist response закрыт через analogy_probe detectors (см. [docs/synchronization.md](../docs/synchronization.md)). |
 | 3   | W14.8 quality(N) = urgency only — спецификация требует «evidence/references/recency» composite                                                                        | `src/process/night_cycle.py:_integrate_workspace` | Текущее MVP: workspace ноды с urgency < 0.2 → archived_low_quality. Расширить когда W15 Power даст explicit quality formula или после use observations покажут где simplification жмёт |
 | 4   | W6 routes investigate-tier — после W14 несколько DEAD-routes стали legitimate, нужен re-audit                                                                          | `src/io/routes/misc.py` + W6 table выше          | Pass через W6 table: для каждой DEAD/USED? row решить keep / delete. Workspace + committed action queries дают новый legitimate use case |
-| 5   | **W16 EN i18n** — все probe questions / briefing axis labels / refine prompts только RU. Modal status / interpretation strings RU-only тоже                              | `src/transfer/analogies.py` `QUESTIONS` + `src/process/briefings.py` `_AXIS_LABELS_RU` + `static/js/assistant.js` calibrate/probe modals | Для второго юзера русскоговорящего — не блокер. До B2C — добавить EN versions всех strings (~1-2ч если делать целиком). Можно поэтапно по мере появления EN-юзеров |
-| 6   | **W16.3 bias correction не surface'ится в UI** — backlog показывает raw `estimated_complexity`, не `adjusted_complexity`                                                | `static/js/assistant.js` tasksRender + briefing tasks card | Phase 3.5 из [calibration-tasks.md](calibration/calibration-tasks.md) — tooltip «🟡 0.5 → 🔴 0.7 (×1.4)» для transparency. Без — юзер не видит как bias меняет scheduling. ~30 мин |
-| 7   | **W16.5 resonance examples narrow source** — `pull_resonance_examples` читает только `analogies_log.jsonl` (accepted answers). Не включает `user_chat` сообщения / accepted feedback на cards / morning briefing engagement | `src/transfer/refine.py` | Расширить source до broader user-style sample: workspace nodes `actor='user'` + accepted feedback context. ~30-60 мин. Block: убедиться что quality > noise |
-| 8   | **W16 embedding sync API call** — `_resonance_score` делает `api_get_embedding` на каждый user submit (~2-3s latency)                                                     | `src/transfer/analogies.py` apply_response | Async: показать accepted state immediately, blend chem в background. Или batched через workspace.add. Не блокер пока latency приемлима. ~1-2ч |
+| 5   | **Resonance / calibration EN i18n** — все probe questions / briefing axis labels / refine prompts / calibrate modal только RU                                              | `src/transfer/analogies.py` `QUESTIONS` + `src/process/briefings.py` `_AXIS_LABELS_RU` + `static/js/assistant.js` calibrate/probe modals | Для второго юзера русскоговорящего — не блокер. До B2C — добавить EN versions всех strings (~1-2ч если делать целиком). Можно поэтапно по мере появления EN-юзеров |
+| 6   | **Bias correction не surface'ится в UI** — backlog показывает raw `estimated_complexity`, не `adjusted_complexity`                                                          | `static/js/assistant.js` tasksRender + briefing tasks card | Phase 3.5 из [calibration-tasks.md](calibration/calibration-tasks.md) — tooltip «🟡 0.5 → 🔴 0.7 (×1.4)» для transparency. Без — юзер не видит как bias меняет scheduling. ~30 мин. См. [docs/calibration.md](../docs/calibration.md) |
+| 7   | **Resonance refine examples narrow source** — `pull_resonance_examples` читает только `analogies_log.jsonl` (accepted answers). Не включает `user_chat` / accepted feedback / morning briefing engagement | `src/transfer/refine.py` | Расширить source до broader user-style sample: workspace nodes `actor='user'` + accepted feedback context. ~30-60 мин. Block: убедиться что quality > noise |
+| 8   | **Resonance embedding sync API call** — `_resonance_score` делает `api_get_embedding` на каждый user submit (~2-3s latency)                                                | `src/transfer/analogies.py` apply_response | Async: показать accepted state immediately, blend chem в background. Или batched через workspace.add. Не блокер пока latency приемлима. ~1-2ч |
 
 ---
 
@@ -423,11 +408,11 @@ Single source of truth для известного tech debt и documented от�
 
 - **openmythos-style архитектура** — данные снова и снова прогоняются по слоям (iterative refinement через layered passes). Resonance с W14.5 cross-обработка между similar workspace candidates. Investigate: применимо ли как фоновый pass в DMN cycle?
 - **Звуковой интерфейс без текста** — alternative I/O channel. Resonance с резонансной оптикой проекта (другая bandwidth для коммуникации). После реальных HRV adapter'ов и B2C pilot.
-- **EEG интеграция** — альтернативный sensor (брат HRV, но для мозга). Подходит к sensors package (W11 #4). Прямо измеряет brain oscillations что в РГК — 5-axis chem (corollary к W16 sync_error_wave).
+- **EEG интеграция** — альтернативный sensor (брат HRV, но для мозга). Подходит к sensors package (W11 #4). Прямо измеряет brain oscillations что в РГК — 5-axis chem (corollary к sync_error_wave, см. [docs/synchronization.md](../docs/synchronization.md)).
 - **Астроциты как архитектурный pattern** — non-neuronal слой который modulate synapses + housekeeping ночью (глимфатическая clean-up). Resonance с W14.11 synaptic homeostasis. **Возможный architectural insight:** разделить «neurons-слой» (active processing) и «glia-слой» (background cleanup). У нас сейчас всё в одном workspace. Глия = ночной cycle? Investigate.
 - **Procrastination на тяжёлых задачах** (низкий DA expected, высокий 5HT cost) — мозг скатывается в простые решения. Detect через РГК-state (low DA + high freeze.imbalance + open heavy goal): предлагать decompose в малые шаги. Counter-wave principle (не давить, разбивать). ~2-3ч когда W15 готов.
 - **Evening seed для завтра** — 1-2 конкретных следующих шага вечером перед сном. Снижает morning friction. Расширение `_check_evening_retro`. ~1-2ч.
-- **Ответы в карточках вместо chat input** (Игорь, 2026-04-30) — W16.2 `analogy_probe` имеет inline textarea + submit. Pattern мог бы заменить bookmark modal, intent_confirm, profile_clarify, decompose, food_pick, checkin. Локальность контекста (вопрос + ответ вместе), меньше modals, чистота chat history. → **архитектурная импликация в Open arch question #5** «Card как primitive ветвления графа»: ответ в карточку = новая нода с edge к card-node = topic selection становится физическим выбором. Три механизма (создание/выбор темы/ветвление) коллапсируются в один gesture. **Implementation план:** [card-branching-design.md](card-branching-design.md).
+- **Ответы в карточках вместо chat input** (Игорь, 2026-04-30) — `analogy_probe` card имеет inline textarea + submit (reference impl). Pattern мог бы заменить bookmark modal, intent_confirm, profile_clarify, decompose, food_pick, checkin. Локальность контекста (вопрос + ответ вместе), меньше modals, чистота chat history. → **архитектурная импликация в Open arch question #5** «Card как primitive ветвления графа»: ответ в карточку = новая нода с edge к card-node = topic selection становится физическим выбором. Три механизма (создание/выбор темы/ветвление) коллапсируются в один gesture. **Implementation план:** [card-branching-design.md](card-branching-design.md).
 
 ---
 
