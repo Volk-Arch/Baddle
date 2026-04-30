@@ -50,9 +50,9 @@ Bootstrap для новой сессии:
 
 ## 🌊 Активные волны
 
-### W6 — Routes investigate-tier (после W14)
+### W6 — Routes investigate-tier
 
-Workspace primitive (W14.1+) стал промежуточным хранилищем: компоненты пишут туда → единый append в чат. Часть routes ниже либо мигрируют под workspace API, либо станут не нужны:
+После workspace primitive (закрыт 2026-04-30 — см. [docs/workspace.md](../docs/workspace.md)) часть routes ниже либо мигрируют под workspace API, либо станут не нужны:
 
 
 | Route                                                    | Status    | Причина оставить пока                                                           |
@@ -100,16 +100,6 @@ UserState shim 451 LOC — backward-compat для 132 test refs. Production не
 - Final user_state.py: ~150 LOC (только helpers + sync constants)
 
 **Не приоритет:** identity preserved через test (как mocking surface). Делать только если shim начнёт мешать.
-
----
-
-### W14 — Workspace primitive + sleep cycle — ✅ closed 2026-04-30
-
-`git log --grep="W14"` → 11 sub-waves; `src/memory/workspace.py` существует с lazy queue API (W14.9); `CognitiveLoop` наследует `NightCycleMixin` с методами `_integrate_workspace` / `_cross_batch_scout` / `_synaptic_homeostasis` (W14.8 / W14.10 / W14.11).
-
-**Risk:** over-aggressive decay в W14.11 (DECAY_FACTOR=0.95/ночь = half-life 14 дней для untouched). Calibrate через 1-2 мес use observations.
-
-**Что осталось pending:** W14.9 wiring callsites (`execute_deep` retrieval-gate, surprise gate в low-conf assist) — см. Open углы #2 ниже.
 
 ---
 
@@ -234,8 +224,6 @@ static/js/
 
 ## ⚡ Cheap (validation / self-research)
 
-- [x] ~~**Outcome tracking dashboard**~~ ✅ done 2026-04-26. `📊 Outcome` кнопка в Состоянии открывает panel с sync_error EMA daily chart (slow + fast) + 3 distribution bars (capacity_zone / frequency_regime / mode R/C) + trend verdict (improving/stable/worsening). Источник — `data/prime_directive.jsonl` (расширен полями balance_user/balance_system/capacity_zone/frequency_regime/mode). Заменил Sparkline + Sync-график (оба читали state_graph, который heartbeat без chem snapshot — графики были пустые).
-- [x] ~~**Insight bookmark**~~ ✅ done 2026-04-26. ⭐ кнопка в `/` cmd menu (W14.6c collapse: bookmark insight item) → modal с textarea + auto-context snapshot (capacity_zone/mode/balance/frequency_regime/named_state). POST `/assist/bookmark` создаёт action-ноду через `workspace.record_committed(actor="user", action_kind="insight_bookmark", context=ctx, extras={session_indices})` (W13 #4 alignment 2026-04-30). Бесплатно для long-term self-research через год.
 - [ ] **Insight viewer (⭐ list)** — UI для просмотра сохранённых bookmarks. Без него фича — write-only: сохраняем но не возвращаемся. Spec: GET `/assist/bookmarks?limit=50` отдаёт ноды с `action_kind="insight_bookmark"` (фильтр на graph nodes по этому полю) отсортированные `created_at` desc + `context` (capacity_zone/mode/balance/regime/named_state) + `session_indices` extras. UI — 5-й tab «⭐ Insights» в Outcome panel: timeline list, каждый item = textarea-style card с text + chip-row (`zone · mode · regime · state`) + дата. Опц.: filter по zone/mode, text-search, click → переход к ноде в графе. **~2-3ч.**
 
 ---
