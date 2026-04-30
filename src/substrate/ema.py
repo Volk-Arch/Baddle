@@ -3,7 +3,7 @@
 Единое место для всех EMA-обновлений в Baddle. До 2026-04-23 паттерн
 `x = decay * x + (1-decay) * signal` был разбросан по 20+ сайтам с
 8 разными decay константами. Кристаллизовано в рамках
-[planning/TODO.md](../planning/TODO.md) Stage 2.
+[planning/roadmap.md](../planning/roadmap.md) Stage 2.
 
 ## Два режима
 
@@ -103,8 +103,8 @@ class Decays:
     CHECKIN_STRESS = 0.7           # stress 0-100 → norepinephrine
     CHECKIN_FOCUS = 0.7            # focus 0-100 → serotonin
     CHECKIN_VALENCE = 0.6          # reality rating → valence
-    # checkins.py:193 was assigning to user.surprise (now @property) —
-    # see planning/TODO.md 5.1 side-discovery. Removed.
+    # checkins.py:193 was assigning to user.surprise (now @property);
+    # historical side-discovery during EMA migration. Removed.
 
 
 class TimeConsts:

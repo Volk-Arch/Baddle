@@ -219,7 +219,7 @@ Hebbian decay + REM-style сборка + archive. Раз в 24 часа: нод�
 #### `[75]` Analogy injection layer (W16.2, planning)
 - **Тип:** hypothesis | **Confidence:** 0.7 | **Status:** planning
 - **Realizes:** `[38]` Совмещение конусов, `[39]` Аналогия как инструмент, `[49]` Резонансная настройка
-- **Spec:** `planning/cleanup-plan.md § W16.2`
+- **Spec:** `planning/roadmap.md § W16.2`
 
 Слой analogy injection в существующие chat/alert flows — там, где deficit замечается. **Прямая реализация** `[39]` «аналогия = инструмент совмещения». Когда система детектирует sync deficit (axis mismatch / phase mismatch / empty state) — она генерирует probe («вспомни случай когда…») чтобы активировать у юзера тот же chem-profile.
 

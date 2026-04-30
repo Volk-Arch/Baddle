@@ -1,6 +1,6 @@
 # Power — implementation план
 
-> Концепция: [docs/power.md](../docs/power.md). Этот файл — sub-waves для cleanup-plan W15.
+> Концепция: [docs/power.md](../docs/power.md). Этот файл — sub-waves для [roadmap § W15](roadmap.md).
 
 ---
 
@@ -70,7 +70,7 @@ CATEGORY_CONTOUR_PROFILE = {
 
 ### W15.2 — Storage task lifecycle (~3-4ч)
 
-Это **W12 task tracker** из cleanup-plan, расширенное под Power. Объединяем — реализуем сразу с Power-полями.
+Это **W12 task tracker** из roadmap, расширенное под Power. Объединяем — реализуем сразу с Power-полями.
 
 **Файл:** `src/storage/tasks.py` (~250 LOC) + `data/tasks.jsonl` append-only.
 
@@ -206,7 +206,7 @@ Modify `Dispatcher.dispatch()`:
 
 ```python
 class Dispatcher:
-    def dispatch(self, candidates, now, user_mode='R'):
+    def dispatch(self, candidates, now, push_muted=False):
         capacity = available_capacity_now()  # из rgk.project("capacity")
         # capacity_zone → budget mapping
         budget = {"green": 5.0, "yellow": 2.0, "red": 0.5}[capacity["zone"]]

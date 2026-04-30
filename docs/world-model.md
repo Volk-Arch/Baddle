@@ -117,9 +117,9 @@ UI показывает максимум трёх. Усталость польз
 - [consolidation.py](../src/memory/consolidation.py) — уже чистит слабые, нужно добавить затухание по времени без обращений
 - `cognitive_loop._check_*` — уже структура, нужно 1 новый check (`_check_sync_seeking`) и 1 adaptive throttle (stable-count для pump / DMN)
 
-Подробные задачи → [TODO § Resonance protocol](../planning/TODO.md).
+Подробные задачи → [roadmap § Tier 2 Резонансные](../planning/roadmap.md).
 
-Открытые вопросы по параметрам (какие пороги, скорости затухания, размеры окон) — [TODO § Открытые вопросы](../planning/TODO.md).
+Открытые вопросы по параметрам (какие пороги, скорости затухания, размеры окон) — [roadmap § Открытые архитектурные вопросы](../planning/roadmap.md).
 
 ---
 
@@ -152,9 +152,9 @@ UI показывает максимум трёх. Усталость польз
 - Когда предлагается «UserModel параллельно CognitiveState» — у нас уже UserState симметричен Neurochem + sync_error как расстояние между ними.
 
 Открытые направления (не переоткрытия существующего):
-- **6-я ось** — `UserState.agency` (VAD-Dominance) собирается; через 2-3 мес use смотрим, нужна ли SDT meaning/relatedness как 6-я ось ([TODO § OQ #2](../planning/TODO.md)).
-- **ACh/GABA proxy quality** — реализованы как proxy от формы графа ([neurochem-design § Источники сигнала](neurochem-design.md)); калибровка по distribution `balance()` через 2 мес ([TODO § Calibration](../planning/TODO.md)).
+- **6-я ось** — `UserState.agency` (VAD-Dominance) собирается; через 2-3 мес use смотрим, нужна ли SDT meaning/relatedness как 6-я ось ([roadmap § Открытые архитектурные вопросы #2](../planning/roadmap.md)).
+- **ACh/GABA proxy quality** — реализованы как proxy от формы графа ([neurochem-design § Источники сигнала](neurochem-design.md)); калибровка по distribution `balance()` через 2 мес ([roadmap § Calibration](../planning/roadmap.md)).
 
 ---
 
-**Навигация:** [← Closure architecture](closure-architecture.md) · [Индекс](README.md) · [Open questions →](../planning/TODO.md)
+**Навигация:** [← Closure architecture](closure-architecture.md) · [Индекс](README.md) · [Open questions →](../planning/roadmap.md)

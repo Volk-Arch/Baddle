@@ -385,7 +385,7 @@ class TestCouplingConsistency:
         assert "_mismatch_count" in wave["phases"]
         assert "dopamine_gain" in wave["phases"]
 
-    @pytest.mark.skip(reason="Requires actual counter-wave generation (step(obs, dt) with delay buffer), Tier 2 — see TODO.md")
+    @pytest.mark.skip(reason="Requires actual counter-wave generation (step(obs, dt) with delay buffer), Tier 2 — see roadmap.md")
     def test_counter_wave_reduces_sync_error(self):
         """Когда оба resonator в mode=C и генерируют counter-wave,
         sync_error должен монотонно падать. Реализуется после step(obs, dt)

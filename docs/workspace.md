@@ -59,7 +59,7 @@ Workspace вводит **STM-слой**:
 
 **Перенос STM → LTM** — это уже существующая `consolidation.py` логика, переосмысленная: ночной cycle забирает workspace-ноды которые **выжили** (frequent access, used in synthesis, accumulated supporting evidence) и переводит их в LTM (убирает `expires_at`). Остальные expire или archive — отбор по тем же hebbian-принципам что в [world-model § Естественный отбор мыслей](world-model.md).
 
-Это закрывает [TODO Backlog #11](../planning/TODO.md) «Оперативная vs долговременная память» — естественное следствие workspace-as-scope, не отдельная подсистема.
+Это закрывает старый Backlog #11 «Оперативная vs долговременная память» (✅ done 2026-04-30 — see memory snapshot) — естественное следствие workspace-as-scope, не отдельная подсистема.
 
 ---
 

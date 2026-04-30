@@ -66,7 +66,7 @@ hypotheses с validation paths через `data/prime_directive.jsonl` и accumu
 | «STM/LTM, рабочая память?» | [workspace](workspace.md) — scope над графом + дневной/ночной циклы |
 | «Сложность, нагрузка, capacity budget?» | [power](power.md) — единая метрика через `Power = U×V×P×interest×chem_modulator` |
 | «Как другой юзер быстро попадёт в узор?» | [synchronization](synchronization.md) — resonance transfer через аналогии (coarse → fine) |
-| «Что не решено?» | [planning/TODO § Открытые вопросы](../planning/TODO.md) |
+| «Что не решено?» | [planning/roadmap § Открытые архитектурные вопросы](../planning/roadmap.md) |
 
 ---
 
@@ -170,7 +170,7 @@ imbalance_pressure без контекста.
 | [mockup.html](mockup.html) | Интерактивный мокап UI |
 
 **Планирование** — [../planning/](../planning/):
-[TODO.md](../planning/TODO.md) (все задачи + открытые архитектурные вопросы),
+[roadmap.md](../planning/roadmap.md) (все задачи + открытые архитектурные вопросы),
 [breathing-mode.md](../planning/breathing-mode.md) (guided дыхательная сессия).
 
 **Реализованные фичи** (выехали из planning):
@@ -195,7 +195,7 @@ imbalance_pressure без контекста.
 1. Напиши design-doc в подходящей главе (не создавай лишний файл если тема естественно ложится в существующий).
 2. Добавь ссылку в этот index с временем чтения.
 3. Обнови [ontology.md](ontology.md) если меняется формат данных.
-4. Обнови [../planning/TODO.md](../planning/TODO.md) если не всё закрыто.
+4. Обнови [../planning/roadmap.md](../planning/roadmap.md) если не всё закрыто.
 
 Docs-дерево растёт как книга, а не как свалка.
 

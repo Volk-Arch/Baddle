@@ -92,7 +92,7 @@
 
 **Polish (2026-04-30):** Если задача создана без оценки сложности — **evening retro** показывает секцию «⏱ ОЦЕНИ СЛОЖНОСТЬ» с 3 кнопками per task (🟢 0.2 / 🟡 0.5 / 🔴 0.8) → POST `/tasks/<id>/complexity {value}` → `update_task_complexity` event. Это лекарство против calibration drift — без оценок Phase 3 loop не запустится.
 
-Расширение [Action Memory](action-memory-design.md) на уровне типов задач: не просто «какой тон sync_seeking работает», а «какую сложность этот юзер реально держит». Bias coefficient → корректирует estimated_complexity перед zone-matching в `select_tasks_for_briefing`. Детали: [planning/calibration-design.md](../planning/calibration-design.md).
+Расширение [Action Memory](action-memory-design.md) на уровне типов задач: не просто «какой тон sync_seeking работает», а «какую сложность этот юзер реально держит». Bias coefficient → корректирует estimated_complexity перед zone-matching в `select_tasks_for_briefing`. Детали: [planning/calibration/calibration-tasks.md](../planning/calibration/calibration-tasks.md).
 
 ---
 

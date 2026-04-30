@@ -3,7 +3,7 @@
 > AHI Protocol — Augmented Human Intelligence.
 > Не искусственный интеллект. Усиленный человеческий.
 
-**[Установка](../SETUP.md)** | **[TODO](../planning/TODO.md)** | **[Docs](README.md)**
+**[Установка](../SETUP.md)** | **[Roadmap](../planning/roadmap.md)** | **[Docs](README.md)**
 
 ---
 
@@ -355,7 +355,7 @@ Single primitive + 5 stores с одинаковым `_append/_read_all/_replay` 
 ### `transfer/` ⏳ pending W16.2
 
 Будет содержать analogy injection layer + outbound LLM reformulation
-(W16.5). См. [planning/cleanup-plan.md](../planning/cleanup-plan.md) §W16.
+(W16.5). См. [planning/roadmap.md](../planning/roadmap.md) §W16.
 
 ### `capacity/` ⏳ pending W15
 

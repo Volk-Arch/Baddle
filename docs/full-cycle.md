@@ -94,7 +94,7 @@
 - **Один пользователь — один контекст.** UserState глобальный per-person (HRV один на человека), профиль один — один набор preferences на всю систему. Baddle не поддерживает мульти-контексты, и не стремится: попытка разделить work / personal так и не получила живого use-case.
 - **`cognitive_loop.tick_foreground`** синхронный в request-контексте Flask. Thread-safety через `graph_lock` в `_add_node` / `_remove_node`, остальное полагается на GIL.
 
-Реестр workstreams — [planning/TODO.md](../planning/TODO.md).
+Реестр workstreams — [planning/roadmap.md](../planning/roadmap.md).
 
 ---
 

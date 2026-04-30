@@ -169,7 +169,7 @@ NAND primitive один. Семантически оправдано: оба г�
 
 **Открыто:** ротация archive.jsonl (gzip / cut-off), lineage-aware prune,
 калибровка DECAY_PER_RUN после недели реальных данных
-(см. [OQ #1](../planning/TODO.md)), multi-parent state_graph для
+(см. [roadmap § Открытые архитектурные вопросы #1](../planning/roadmap.md)), multi-parent state_graph для
 CONFLICT-ветвления, DMN walks по state-графу.
 
 ---

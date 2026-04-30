@@ -198,7 +198,7 @@ Replay строит `{tasks: {id → task_state}, last_touch_reset_ts}`. Task st
 - Body `auto_create_task: true` + no match → create + start (opt-in)
 
 **Калибровка сложности** — отдельный pass через 1-2 мес use, см.
-[planning/calibration-design.md](../planning/calibration-design.md).
+[planning/calibration/calibration-tasks.md](../planning/calibration/calibration-tasks.md).
 
 ---
 

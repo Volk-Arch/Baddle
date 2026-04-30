@@ -1,6 +1,6 @@
 # Workspace — implementation план
 
-> Концепция: [docs/workspace.md](../docs/workspace.md). Этот файл — sub-waves для cleanup-plan W14.
+> Концепция: [docs/workspace.md](../docs/workspace.md). Этот файл — sub-waves для [roadmap § W14](roadmap.md) (✅ closed 2026-04-30).
 >
 > **Sync 2026-04-29:** документ обновлён под реальную имплементацию W14.1-6.
 > Изменения от изначального плана документированы inline (помечены **«Реальность:»**).
@@ -63,7 +63,7 @@ Workspace = **scope над графом**, не отдельный store. Все
 
 User message: `workspace.record_committed(actor="user", action_kind="user_chat", context={sentiment, ...}, ...)` (immediate). Один path для всего что попадает в граф+chat.
 
-**Реальность:** оба пути используют helper `record_committed` (W14 cleanup commit), который consolidates 5 callsites одного паттерна `add+commit+log`. См. cleanup-plan W14 cleanup.
+**Реальность:** оба пути используют helper `record_committed` (W14 cleanup commit), который consolidates 5 callsites одного паттерна `add+commit+log`. См. roadmap § W14 closure.
 
 **Verify:** identity 492 passed после migration.
 
@@ -190,9 +190,9 @@ for node N in workspace_nodes_by_quality_desc():
 ```
 
 Это закрывает:
-- [TODO Backlog #11](TODO.md#пакет-память-и-pruning) — STM/LTM transfer через scope mutation
-- [TODO Backlog #12](TODO.md#пакет-память-и-pruning) — pruning через merge-on-close
-- [TODO Tier 2 «META-вопросы — ночная генерация»](TODO.md) — emergent insight'ы из mid-distance edges
+- Старый Backlog #11 «Оперативная vs долговременная память» (✅ done 2026-04-30) — STM/LTM transfer через scope mutation
+- Старый Backlog #12 «Pruning» (✅ done 2026-04-30) — pruning через merge-on-close
+- [roadmap § Tier 2 Memory/RAG «META-вопросы»](roadmap.md) — emergent insight'ы из mid-distance edges
 
 Без отдельного REM scout — он **не нужен** как separate pass. Insight'ы emerge естественно при integration.
 
