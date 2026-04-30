@@ -28,7 +28,7 @@
 
 | Что | Источник данных | Что смотреть | Действие когда соберём |
 |---|---|---|---|
-| Phase B urgency формулы | `data/throttle_drops.jsonl` | доля `reason="budget"` дропов с `urgency≥0.7`; распределение urgency по детекторам | крутка `compute_urgency` в `src/detectors.py` (~1ч) |
+| Phase B urgency формулы | `data/throttle_drops.jsonl` | доля `reason="budget"` дропов с `urgency≥0.7`; распределение urgency по детекторам | крутка `compute_urgency` в `src/process/detectors.py` (~1ч) |
 | Phase C cognitive_load | `day_summary` в `user_state.json` | соответствие `cognitive_load_today` реальному ощущению; распределение по cap'ам | крутка коэффициентов `0.20/0.30/0.30/0.25/0.25`; `CAPACITY_*` thresholds (~1ч) |
 | Phase D balance corridor | `prime_directive.jsonl` aggregate | distribution `balance()` user/system; 95%+ ли в `[0.3, 1.5]` | если 95% в [0.4, 0.7] → формула плоская, нужны жёстче feeders (~1-2ч) |
 | Phase D ACh/GABA caps | то же | реальный effect cap'ов (10 нод/час, freeze.active boolean) | крутка cap'ов; решение про подключение отложенных feeders |

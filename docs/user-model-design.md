@@ -87,7 +87,7 @@ UserState отвечает за состояние пользователя; р�
 
 - [src/user_state.py](../src/user_state.py) — UserState, EMA-объекты через [src/ema.py](../src/ema.py).
 - [src/user_state_map.py](../src/user_state_map.py) — 8 РГК-регионов с целевыми химическими профилями.
-- [src/assistant.py](../src/assistant.py) — persistence через `_load_state` / `_save_state`, endpoints `/assist/simulate-day`, `/assist/named-states`.
+- [src/io/state.py](../src/io/state.py) — persistence через `_load_state` / `_save_state`.
 
 **Открыто:** multi-context expectation (работа vs отношения), N-day simulator, циркадный дрейф baseline (дофамин утром / серотонин вечером).
 

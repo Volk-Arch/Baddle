@@ -156,7 +156,7 @@ ACh + GABA отсутствуют. Без них балансовая форму
 ### Целевая архитектура
 
 ```python
-# src/rgk.py  ~200 строк
+# src/substrate/rgk.py  ~200 строк
 class РГК:
     """One resonator-generator circuit. State + dynamics + projections."""
 
@@ -195,19 +195,19 @@ Pre-B5 (2026-04-25 prediction):
 - `src/user_state.py`: 1300 строк
 - `src/neurochem.py`: 400 строк
 - `src/horizon.py`: 600 строк
-- `src/signals.py` + `src/detectors.py`: 1200 строк
-- `src/cognitive_loop.py`: 2500 строк
+- `src/process/signals.py` + `src/process/detectors.py`: 1200 строк
+- `src/process/cognitive_loop.py`: 2500 строк
 
 ≈ **6150 строк state + dynamics**, прогноз — коллапс в **~200 строк ядра + 5 проекторов по ~50 строк**.
 
 **Фактически после B5 (2026-04-26):**
-- `src/rgk.py`: 1053 строки (РГК-ядро + 5 проекторов)
+- `src/substrate/rgk.py`: 1053 строки (РГК-ядро + 5 проекторов)
 - `src/user_state.py`: 451 строка (shim для test fixtures, под W10 deletion)
 - `src/neurochem.py`: 35 строк (deprecated stub — historical mapping table)
 - `src/horizon.py`: 597 строк
-- `src/signals.py` + `src/detectors.py`: 301 + 1296 = 1597 строк (включая user-side surprise после W11 #1)
-- `src/cognitive_loop.py`: 2628 строк
-- `src/nand.py`: 867 строк (NAND tick engine, после W11 #2)
+- `src/process/signals.py` + `src/process/detectors.py`: 301 + 1296 = 1597 строк (включая user-side surprise после W11 #1)
+- `src/process/cognitive_loop.py`: 2628 строк
+- `src/process/nand.py`: 867 строк (NAND tick engine, после W11 #2)
 
 Substrate (state + dynamics) = 1053 + 451 + 35 + 597 = **2136 строк** (vs prognozed 6150). Реальный коллапс substrate: **−65%** через delete facades в B5 W3-W5.
 
@@ -250,7 +250,7 @@ Phase A identity (10 тестов) фиксирует bit-identical EMA values. 
 
 ## 9. Реализация
 
-Реализовано 2026-04-25 (Phase D): `src/rgk.py` (Resonator + 2 связанных + balance + проекторы). После B5 (2026-04-26): facades `Neurochem` (W4) и `ProtectiveFreeze` (W3) удалены полностью; `UserState` остался как 451-LOC shim для test fixtures (под W10 deletion). РГК — единственный substrate state + dynamics. 5-axis ACh+GABA с feeders v1 — ограничения описаны в [docs/neurochem-design.md § Источники сигнала](../docs/neurochem-design.md). Mapping наших полей к внешним психологическим словарям — [docs/world-model.md § Mapping](../docs/world-model.md).
+Реализовано 2026-04-25 (Phase D): `src/substrate/rgk.py` (Resonator + 2 связанных + balance + проекторы). После B5 (2026-04-26): facades `Neurochem` (W4) и `ProtectiveFreeze` (W3) удалены полностью; `UserState` остался как 451-LOC shim для test fixtures (под W10 deletion). РГК — единственный substrate state + dynamics. 5-axis ACh+GABA с feeders v1 — ограничения описаны в [docs/neurochem-design.md § Источники сигнала](../docs/neurochem-design.md). Mapping наших полей к внешним психологическим словарям — [docs/world-model.md § Mapping](../docs/world-model.md).
 
 История миграции — `memory/project_session_20260425_phase_d.md`.
 

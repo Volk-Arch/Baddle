@@ -203,7 +203,7 @@ Docs-дерево растёт как книга, а не как свалка.
 
 Ключевые термины проекта в одну строку. При первой встрече в коде или docs — смотри сюда.
 
-**РГК** — Резонансно-Генерирующий Контур. Substrate state+dynamics. Пара связанных резонаторов (user mirror + system mirror) + 5-axis chem (DA/5HT/NE/ACh/GABA) + R/C bit + balance(). [src/rgk.py](../src/rgk.py).
+**РГК** — Резонансно-Генерирующий Контур. Substrate state+dynamics. Пара связанных резонаторов (user mirror + system mirror) + 5-axis chem (DA/5HT/NE/ACh/GABA) + R/C bit + balance(). [src/substrate/rgk.py](../src/substrate/rgk.py).
 
 **Каскад зеркал** — реальность → человек → Baddle. Метафора оптики проекта: Baddle настроен на одного юзера через двойной резонатор. См. [world-model.md](world-model.md).
 

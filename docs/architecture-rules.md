@@ -16,7 +16,7 @@
 
 **Контракт:** `Signal(type, urgency, content, expires_at, dedup_key, source)`. Детектор — pure-function `(ctx) -> Optional[Signal]`. Один dispatcher с attention-budget per window решает что эмитить, что дропнуть в `data/throttle_drops.jsonl`.
 
-**Каркас:** [src/signals.py](../src/signals.py) — `Dispatcher` + `Signal`. [src/detectors.py](../src/detectors.py) — 13 pure-function детекторов с urgency-эвристиками. Подключение: `cognitive_loop._loop` → собирает кандидаты → `dispatcher.dispatch(candidates, now, user_mode=...)` → `_add_alert` для emitted.
+**Каркас:** [src/process/signals.py](../src/process/signals.py) — `Dispatcher` + `Signal`. [src/process/detectors.py](../src/process/detectors.py) — 13 pure-function детекторов с urgency-эвристиками. Подключение: `cognitive_loop._loop` → собирает кандидаты → `dispatcher.dispatch(candidates, now, user_mode=...)` → `_add_alert` для emitted.
 
 **Что коллапсируется:** 21 throttle-каскад, 15+ `*_INTERVAL` констант, `_log_throttle_drop`, `SUGGESTIONS_MAX_PER_DAY`, per-detector quiet logic — всё либо встроено в dispatcher (budget/dedup/expires), либо умирает.
 
@@ -28,7 +28,7 @@
 
 **Контракт:** `EMA(initial, decay=...)` или `EMA(initial, time_const=...)`. Один primitive, один файл констант (`Decays`/`TimeConsts`).
 
-**Каркас:** [src/ema.py](../src/ema.py) — `EMA`/`VectorEMA` + `Decays`/`TimeConsts`. После Phase D `Resonator` ([src/rgk.py](../src/rgk.py)) хранит 5 chem-параметров как EMA-атрибуты, feeders explicit (`feed_acetylcholine(novelty, boost=False)`), без event-routing layer.
+**Каркас:** [src/ema.py](../src/ema.py) — `EMA`/`VectorEMA` + `Decays`/`TimeConsts`. После Phase D `Resonator` ([src/substrate/rgk.py](../src/substrate/rgk.py)) хранит 5 chem-параметров как EMA-атрибуты, feeders explicit (`feed_acetylcholine(novelty, boost=False)`), без event-routing layer.
 
 **Что коллапсируется:** 20+ `update_from_*` методов → explicit `feed_*` методы на Resonator/UserState. Scattered decay constants → один `Decays` namespace. 3D legacy vector (DA, 5HT, NE) → `Resonator.vector()`. Capacity (3 параллельных контура) — derived поверх Resonator.
 
@@ -54,7 +54,7 @@
 
 **Контракт:** `d = distinct(A, B) ∈ [0, 1]` — мера различия двух идей. Все операции (SmartDC, Pump, Novelty, Embedding-first) — надстройки над `distinct`. Зоны (`τ_in=0.3`, `τ_out=0.7`) разбивают d на согласие / исследование / конфликт.
 
-**Каркас:** [src/main.py:distinct_decision](../src/main.py) + [src/nand.py](../src/nand.py). Адаптивная чувствительность `γ = 2.0 + 3.0·NE·(1−S)` — байесовское обновление в логарифмическом пространстве: `new_logit = old_logit − γ·d + log(prior)` → softmax с температурой T (адаптивна по KL между тиками).
+**Каркас:** [src/main.py:distinct_decision](../src/main.py) + [src/process/nand.py](../src/process/nand.py). Адаптивная чувствительность `γ = 2.0 + 3.0·NE·(1−S)` — байесовское обновление в логарифмическом пространстве: `new_logit = old_logit − γ·d + log(prior)` → softmax с температурой T (адаптивна по KL между тиками).
 
 **Дисциплина:** не писать cosine_similarity мимо `distinct()`. Один путь к мере различия — один файл констант — один трейс отладки.
 
@@ -78,7 +78,7 @@
 
 **Контракт:** один `Resonator` (5 chem axes — gain/hyst/aperture/plasticity/damping = DA/5HT/NE/ACh/GABA + R/C bit + balance()). `РГК = два связанных резонатора` (user mirror + system mirror) + auxiliary state (valence/agency/burnout, predictive baselines, pressure accumulators). Всё остальное — проекции через `project(domain)`.
 
-**Каркас:** [src/rgk.py](../src/rgk.py) — `Resonator` + `РГК` + `project()`. Singleton `get_global_rgk()`: production bootstrap shares один объект (каскад зеркал — один резонатор, не три). После B5 facades удалены: `Neurochem` (W4) и `ProtectiveFreeze` (W3) — нет, всё в `_rgk` напрямую; `UserState` — shim 393 LOC только для test fixtures, под W10 deletion.
+**Каркас:** [src/substrate/rgk.py](../src/substrate/rgk.py) — `Resonator` + `РГК` + `project()`. Singleton `get_global_rgk()`: production bootstrap shares один объект (каскад зеркал — один резонатор, не три). После B5 facades удалены: `Neurochem` (W4) и `ProtectiveFreeze` (W3) — нет, всё в `_rgk` напрямую; `UserState` — shim 393 LOC только для test fixtures, под W10 deletion.
 
 **Балансовая формула:** `balance = (DA · NE · ACh) / (5HT · GABA)`. Корридор `[0.3, 1.5]` маркирует здоровый резонанс. Diagnostic скаляр для долгосрочного здоровья системы.
 

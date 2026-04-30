@@ -104,11 +104,11 @@
 
 **Динамическое состояние:** [user_state.py](../src/user_state.py) + [neurochem.py](../src/neurochem.py) + [horizon.py](../src/horizon.py) → [symbiosis-design.md](symbiosis-design.md), [friston-loop.md](friston-loop.md).
 
-**Динамическая работа:** [cognitive_loop.py](../src/cognitive_loop.py) + [nand.py](../src/nand.py) → [tick-design.md](tick-design.md), [dmn-scout-design.md](dmn-scout-design.md), [episodic-memory.md](episodic-memory.md).
+**Динамическая работа:** [cognitive_loop.py](../src/process/cognitive_loop.py) + [nand.py](../src/process/nand.py) → [tick-design.md](tick-design.md), [dmn-scout-design.md](dmn-scout-design.md), [episodic-memory.md](episodic-memory.md).
 
 **Операции:** [pump.py](../src/pump.py) + SmartDC + embedding-first → [thinking-operations.md](thinking-operations.md).
 
-**Граф / persistence:** [graph_logic.py](../src/graph_logic.py) + [state_graph.py](../src/state_graph.py) + [consolidation.py](../src/consolidation.py) → [nand-architecture.md](nand-architecture.md), [episodic-memory.md](episodic-memory.md).
+**Граф / persistence:** [graph_logic.py](../src/graph_logic.py) + [state_graph.py](../src/state_graph.py) + [consolidation.py](../src/process/consolidation.py) → [nand-architecture.md](nand-architecture.md), [episodic-memory.md](episodic-memory.md).
 
 **UI:** `templates/index.html`, `static/js/{assistant,graph,modes}.js`, `static/css/style.css`.
 

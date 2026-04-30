@@ -216,8 +216,9 @@ Decision gate всё равно использует computed `capacity_zone` в
 
 - [src/user_state.py](../src/user_state.py) — поля `day_summary`, `cognitive_load_today`, `capacity_zone` (property), `capacity_reason`. Метод `rollover_day()` вызывается в полуночный reset.
 - [src/activity_log.py](../src/activity_log.py) — `surprise_at_start` при `start_activity`, `surprise_delta` при `stop_activity`, `context_switches` как category diff между последовательными запусками.
-- [src/cognitive_loop.py](../src/cognitive_loop.py) — `_check_cognitive_load_update` (раз в 5 минут) пересчитывает `cognitive_load_today` из накопленных событий. `_check_evening_retro` включает отчёт дня. `_check_daily_briefing` включает текущее состояние capacity и causal explanation зоны.
-- [src/assistant.py](../src/assistant.py) — gate решения идёт через `capacity_zone` + `cognitive_load_today`, не через арифметику пула. Endpoint `/assist/simulate-day` прогнозирует зоны от плана.
+- [src/process/cognitive_loop.py](../src/process/cognitive_loop.py) — `_check_cognitive_load_update` (раз в 5 минут) пересчитывает `cognitive_load_today` из накопленных событий. `_check_evening_retro` включает отчёт дня. `_check_daily_briefing` включает текущее состояние capacity и causal explanation зоны.
+- [src/io/state.py](../src/io/state.py) — `_capacity_reason_text` для UI hint per capacity zone.
+- [src/io/routes/chat.py](../src/io/routes/chat.py) — `/assist` decision flow гейтит через `capacity_zone` + `cognitive_load_today`, не через арифметику пула.
 
 ---
 

@@ -200,9 +200,9 @@ Append-rate растёт, когда юзер копирует одно и то 
 
 ## Где в коде
 
-- [src/rgk.py](../src/rgk.py) — `Resonator` (5-axis chem) + `РГК` (composition: user/system Resonator'ы + pressure layer + auxiliary state). Класс `Neurochem` удалён в B5 W4, `ProtectiveFreeze` — в B5 W3; всё в `_rgk` напрямую.
+- [src/substrate/rgk.py](../src/substrate/rgk.py) — `Resonator` (5-axis chem) + `РГК` (composition: user/system Resonator'ы + pressure layer + auxiliary state). Класс `Neurochem` удалён в B5 W4, `ProtectiveFreeze` — в B5 W3; всё в `_rgk` напрямую.
 - [src/horizon.py::CognitiveState](../src/horizon.py) держит `self.rgk`, делегирует через `apply_to_bayes`, `update_neurochem`, `inject_ne`.
-- [src/nand.py](../src/nand.py) — после матрицы различий вызывает `update_neurochem(d=mean_d, weights=confidences)` — замыкает контур: граф → нейрохимия → apply_to_bayes → граф.
+- [src/process/nand.py](../src/process/nand.py) — после матрицы различий вызывает `update_neurochem(d=mean_d, weights=confidences)` — замыкает контур: граф → нейрохимия → apply_to_bayes → граф.
 - [src/ema.py::Decays](../src/ema.py) — все константы затухания в одном месте.
 - Endpoint `/assist/state` выдаёт `neurochem: {dopamine_gain, serotonin_hysteresis, norepinephrine_aperture, acetylcholine_plasticity, gaba_damping, balance, mode, burnout, gamma, freeze_active, ...}`.
 

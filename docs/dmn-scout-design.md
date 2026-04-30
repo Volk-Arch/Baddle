@@ -21,7 +21,7 @@
 
 | Check | Интервал | Что делает | Файл |
 |---|---|---|---|
-| `_check_dmn_continuous` | 10 мин | Pump между парой далёких нод текущего графа | `src/cognitive_loop.py:DMN_INTERVAL` |
+| `_check_dmn_continuous` | 10 мин | Pump между парой далёких нод текущего графа | `src/process/cognitive_loop.py:DMN_INTERVAL` |
 | `_check_dmn_deep_research` | 30 мин | Polный pipeline (brainstorm → elaborate → smartdc) на одной open-цели | `DMN_DEEP_INTERVAL` |
 | `_check_dmn_converge` | 60 мин | Server-side autorun до STABLE (max 100 steps, 15 min wall) | `DMN_CONVERGE_INTERVAL` |
 | `_check_state_walk` | 20 мин | Эпизодическая память через state_graph similarity | `STATE_WALK_INTERVAL` |
@@ -41,7 +41,7 @@
 
 1. Взять текущий content graph
 2. Найти **distant pair** — две ноды с большим `distinct()` (см.
-   [`_find_distant_pair`](../src/cognitive_loop.py) — softmax по
+   [`_find_distant_pair`](../src/process/cognitive_loop.py) — softmax по
    `novelty × relevance` с температурой от dopamine)
 3. Запустить [Pump](thinking-operations.md#pump--поиск-скрытых-мостов) —
    поиск 3 осей между облаками
@@ -225,7 +225,7 @@ active workspace с unverified hypotheses).
 
 ## Файлы
 
-- **Main loop:** [src/cognitive_loop.py](../src/cognitive_loop.py) —
+- **Main loop:** [src/process/cognitive_loop.py](../src/process/cognitive_loop.py) —
   `CognitiveLoop._loop` + все `_check_*` methods + интервал constants
   (DMN_INTERVAL / DMN_DEEP_INTERVAL / DMN_CONVERGE_INTERVAL /
   DMN_CROSS_GRAPH_INTERVAL / NIGHT_CYCLE_INTERVAL / HEARTBEAT_INTERVAL)
@@ -233,7 +233,7 @@ active workspace с unverified hypotheses).
   `pump()`, `_verify_bridge()` используется всеми DMN-check'ами
 - **State graph:** [src/state_graph.py](../src/state_graph.py) —
   `query_similar`, `tail`, heartbeat append
-- **Consolidation:** [src/consolidation.py](../src/consolidation.py) —
+- **Consolidation:** [src/process/consolidation.py](../src/process/consolidation.py) —
   `consolidate_all()` вызывается из night_cycle
 - **Action recording:** [src/graph_logic.py::record_action](../src/graph_logic.py) +
   `_record_baddle_action` в cognitive_loop

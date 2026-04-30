@@ -89,7 +89,7 @@ State_graph линейный. Зона конфликта (d выше порог
 
 ## Зоны как семантические ярлыки
 
-Три зоны различия (d) — не абстрактные «аналоги булевой логики», а именованные ветки кода в [nand.py](../src/nand.py) § «emergent routing by zone density»:
+Три зоны различия (d) — не абстрактные «аналоги булевой логики», а именованные ветки кода в [nand.py](../src/process/nand.py) § «emergent routing by zone density»:
 
 | Зона | Что делает tick |
 |---|---|
@@ -136,7 +136,7 @@ State_graph линейный. Зона конфликта (d выше порог
 - чувствительность (γ) адаптивна через нейрохимию (norepinephrine / serotonin); температура (T) — через KL между тиками; пороги (τ_in / τ_out) — статичные defaults плюс mode preset
 
 **Фоновый поиск** (DMN, default mode network):
-- ночная творческая фаза ищет пары близкие в embedding-пространстве, но далёкие в графе ([cognitive_loop._rem_creative](../src/cognitive_loop.py))
+- ночная творческая фаза ищет пары близкие в embedding-пространстве, но далёкие в графе ([cognitive_loop._rem_creative](../src/process/cognitive_loop.py))
 - pump-мосты между парами ([pump.pump](../src/pump.py)) в continuous-режиме
 - детали — [dmn-scout-design.md](dmn-scout-design.md)
 

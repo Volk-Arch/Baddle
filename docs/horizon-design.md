@@ -133,8 +133,8 @@ UI overlay: `Step 15 · EXECUTION · Π=0.78 · 4/6 verified`.
 ## Где в коде
 
 - [src/horizon.py](../src/horizon.py) — CognitiveState, `get_global_state()`, `create_horizon()`, 14 пресетов; методы `apply_to_bayes`, `update_neurochem`, `effective_temperature`, `horizon_budget`, `get_metrics`, `to_dict`/`from_dict`.
-- [src/rgk.py](../src/rgk.py) — `Resonator` + `РГК` substrate. После B5 W3+W4 классы `Neurochem` и `ProtectiveFreeze` удалены, всё в `_rgk` напрямую (CognitiveState держит `self.rgk`).
-- [src/nand.py](../src/nand.py) — тик загружает Horizon, считает матрицу различий, кормит нейрохимию, маршрутизирует по зонам.
+- [src/substrate/rgk.py](../src/substrate/rgk.py) — `Resonator` + `РГК` substrate. После B5 W3+W4 классы `Neurochem` и `ProtectiveFreeze` удалены, всё в `_rgk` напрямую (CognitiveState держит `self.rgk`).
+- [src/process/nand.py](../src/process/nand.py) — тик загружает Horizon, считает матрицу различий, кормит нейрохимию, маршрутизирует по зонам.
 - Endpoint `/graph/horizon-feedback` — autorun отправляет удивление обратно.
 
 ---

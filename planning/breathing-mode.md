@@ -45,7 +45,7 @@ Baddle предлагает тот режим, который физически
 
 ### Когда предлагать
 
-Proactive check в [cognitive_loop.py](../src/cognitive_loop.py) —
+Proactive check в [cognitive_loop.py](../src/process/cognitive_loop.py) —
 новый `_check_breathing_suggestion` (22-й фоновый check):
 
 **Триггеры предложения:**

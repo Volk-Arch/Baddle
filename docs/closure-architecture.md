@@ -221,7 +221,7 @@ similarity по goal-text embedding'у, возвращает
 - `src/activity_log.py` — taskplayer + try_match / try_detect
 - `src/suggestions.py` — 4 источника → draft pipeline
 - `src/solved_archive.py` — RAG-lite через cosine
-- `src/cognitive_loop.py` — `_check_observation_suggestions`,
+- `src/process/cognitive_loop.py` — `_check_observation_suggestions`,
   `_check_recurring_lag` + DMN checks
 
 ---
