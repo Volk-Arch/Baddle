@@ -53,10 +53,6 @@ DMN_TEMP_BASELINE = 1.1
 SILENCE_LIGHT_THRESHOLD = 0.4
 SILENCE_MEDIUM_THRESHOLD = 0.7
 
-# PE normalization: 3-channel chem space — нормируем на √3 чтобы max(0..1).
-import math as _math
-SQRT3 = _math.sqrt(3.0)
-
 # Adaptive sleep factor: TICK_INTERVAL × max(MIN, BASE − ne).
 # NE=0 (quiet) → factor=BASE (медленнее), NE=1 (high) → factor=MIN (чаще).
 ADAPTIVE_TICK_MIN_FACTOR = 0.5
@@ -453,13 +449,9 @@ class CognitiveLoop(BookkeepingMixin):
           • neuro.tick_expectation()                         (self-baseline Baddle)
           • user.tick_expectation() уже вызван из update_from_* обёрток
 
-        4 источника imbalance (все нормализованы в [0, 1], берём max):
-          • user ‖PE_vec‖ / √3        — behaviour surprise по 3 осям
-          • user.agency_gap           — goal-prediction miss (1 − agency)
-          • user.hrv_surprise         — physical PE (real Polar baseline)
-          • neuro.self_imbalance / √3 — Baddle's PE на самой себе
-
-        Все EMA — time-constant based (независимы от tick frequency).
+        4 источника imbalance — агрегат через `r.combined_imbalance()` API
+        (см. docstring там). Все EMA — time-constant based (независимы от
+        tick frequency).
         """
         now = time.time()
         if self._last_loop_tick_ts <= 0:
@@ -477,17 +469,8 @@ class CognitiveLoop(BookkeepingMixin):
         try:
             gs = get_global_state()
             sync_err = float(gs.sync_error)
-
-            # Self-prediction: Baddle предсказывает собственную нейрохимию
-            gs.rgk.tick_s_pred()
-
-            # 4 PE-канала, все в [0, 1]
-            up = gs.rgk.project("user_state")
-            user_pe = float(up["imbalance"]) / SQRT3
-            self_pe = float(gs.rgk.project("system")["self_imbalance"]) / SQRT3
-            agency_gap = float(up["agency_gap"])
-            hrv_pe = float(up["hrv_surprise"])
-            combined_imbalance = max(user_pe, self_pe, agency_gap, hrv_pe)
+            gs.rgk.tick_s_pred()                          # Baddle self-prediction
+            combined_imbalance = gs.rgk.combined_imbalance()  # max of 4 PE-каналов
         except Exception:
             pass
         r.p_tick(dt=dt, sync_err=sync_err, imbalance=combined_imbalance)

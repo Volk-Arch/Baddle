@@ -66,7 +66,7 @@
 
 **Контракт:** 5 PE-каналов (`user_pe`, `agency_gap`, `hrv_pe`, `self_pe`, plus optional channels) → max → `imbalance_pressure` (EMA) → `_idle_multiplier` (замедляет циклы при перегрузе) и intensity для alerts. Всё что система делает «сама» — отсюда.
 
-**Каркас:** агрегация в [cognitive_loop._advance_tick](../src/cognitive_loop.py) — `combined_imbalance = max(user_pe, self_pe, agency_gap, hrv_pe)`. `_rgk.p_tick(dt, sync_err, imbalance)` обновляет pressure layer. `_rgk.imbalance_press` peak'ит когда модель stale → idle slowdown сохраняет budget.
+**Каркас:** агрегация в [`РГК.combined_imbalance()`](../src/substrate/rgk.py) — `max(user_pe, self_pe, agency_gap, hrv_pe)`. [cognitive_loop._advance_tick](../src/process/cognitive_loop.py) → `r.combined_imbalance()` → `r.p_tick(dt, sync_err, imbalance)` обновляет pressure layer. `_rgk.imbalance_press` peak'ит когда модель stale → idle slowdown сохраняет budget.
 
 **Что коллапсируется:** мета-controller decisions (когда замедлить, когда гасить, когда тревожить) — все из одной величины. Новые PE-каналы добавляются в max, поведение наследуется.
 

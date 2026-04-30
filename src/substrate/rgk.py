@@ -45,6 +45,10 @@ FREEZE_TAU_STABLE = 0.6        # порог за которым d считает
 FREEZE_THETA_ACTIVE = 0.15     # вход во freeze (на conflict EMA steady-state)
 FREEZE_THETA_RECOVERY = 0.08   # выход из freeze (гистерезис)
 
+# PE normalization scale (Правило 5): ‖PE_vec‖ / √3 — behaviour surprise по
+# 3 dominant axes. Preserves Phase A identity через все рефакторы.
+_PE_NORM_SCALE = float(np.sqrt(3.0))
+
 
 # ────────────────────────────────────────────────────────────────────────────
 # 1. Resonator — один зеркальный контур
@@ -476,6 +480,27 @@ class РГК:
         display = max(self.conflict.value, self.silence_press,
                        self.imbalance_press.value)
         return max(display, ub)
+
+    def combined_imbalance(self) -> float:
+        """Spec Правило 5 — max of 4 PE-каналов, агрегат для p_tick.
+
+        Aggregated prediction error → imbalance_pressure EMA → idle slowdown
+        + counter-wave gating (system mode update).
+
+        4 channels normalized to [0, 1]:
+          • user_pe   = ‖user.vector() − u_exp_vec‖ / √3   (behaviour surprise по 3 осям)
+          • self_pe   = ‖system.vector() − s_exp_vec‖ / √3 (Baddle PE на самой себе)
+          • agency_gap = 1 − agency                          (goal-prediction miss)
+          • hrv_pe     = z-score |HRV − baseline| → tanh    (physical PE)
+        """
+        up = self.project("user_state")
+        sp = self.project("system")
+        return max(
+            float(up["imbalance"]) / _PE_NORM_SCALE,
+            float(sp["self_imbalance"]) / _PE_NORM_SCALE,
+            float(up["agency_gap"]),
+            float(up["hrv_surprise"]),
+        )
 
     def serialize_freeze(self) -> dict:
         """Freeze (pressure layer) snapshot для state.json. Симметрично
