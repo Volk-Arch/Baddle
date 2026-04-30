@@ -174,12 +174,12 @@ class JsonlStore:
 - ✅ 1 architectural: `r.s_ne_decay()` API закрыл direct `aperture.value =` mutation
 - ✅ #9 PE normalization → `r.combined_imbalance()` API (4 PE-каналов агрегат на РГК substrate; SQRT3 const ушёл в rgk.py)
 - ✅ #10 `_check_prime_directive_record` split → pure `_compute_prime_directive_snapshot()` + thin write wrapper
-- ⏳ **2 угла остались для full closure** — см. Open углы #7,8 ниже:
-  - #7 DMN runners extract → `process/dmn_runners.py` (~1ч)
+- ✅ #7 DMN runners extract → `process/dmn_runners.py` (DMNRunnersMixin + 3 runners + clamp helper, cognitive_loop.py 1894 → 1521 LOC)
+- ⏳ **1 угол остался для full closure** — см. Open углы #8 ниже:
   - #8 Night cycle + REM extract → `process/night_cycle.py` (~45 мин)
 - 🔀 #6 daily_spent — **deferred в W15** (не tech debt, а disconnect фичи Phase B/C → должен жить через `Power.cogload`)
 
-**Когда W13 → ✅ closed:** после закрытия углов #7,8 (~1.75ч). Move в `git log --grep="W13"`.
+**Когда W13 → ✅ closed:** после закрытия угла #8 (~45 мин). Move в `git log --grep="W13"`.
 
 **Заменён W14** — оригинальный W13 был «искать magic numbers в больших файлах». W14 это включает + предлагает архитектурное решение для split. Если W14 невозможен/не подходит — fallback к audit-only W13.
 
@@ -447,7 +447,7 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 | 4   | `bookmark` route использует `graph_logic._add_node` напрямую, не через workspace                                                                                    | `src/io/routes/chat.py` /assist/bookmark       | Defensible (insight_bookmark = explicit user mark, не event) — но inconsistent с другими routes. При W14.7+ выровнять на `workspace.record_committed(action_kind='insight_bookmark')` |
 | 5   | `ui.py` импортирует `from src.assistant import assistant_bp` — backward-compat                                                                                      | `ui.py:34`                                     | Обновить на `from src.io.routes import assistant_bp` (cosmetic). Cleanup в любой touch ui.py wave                                                                                     |
 | 6   | `daily_spent` dead metric (post-Phase C dual-pool removal) — пишется в `state["daily_spent"]` через `_check_activity_cost`, но никто не читает (grep src/ + UI = 0) | `bookkeeping.py:_check_activity_cost`          | 🔀 **Deferred в W15** (см. perimeter list). Не dead-by-design а dead-by-disconnect: Phase B/C extension over `decision_cost`, осиротела после dual-pool→3-zone. Правильное место — `Power.cogload` через `cost_per_min` table. Не удаляем — collector работает no-op, rate constants reusable. |
-| 7   | DMN runners (~350 LOC) внутри `cognitive_loop.py` — `_run_dmn_continuous` / `_run_dmn_deep_research` / `_run_dmn_converge`. Audit (2026-04-30): «feasible extract — uses _graph + _find_distant_pair, no mixin deps» | `cognitive_loop.py`                            | Extract в `src/process/dmn_runners.py` (module-level functions с loop arg, либо `DMNRunnersMixin`). ~1ч mechanical                                                                    |
+| ~~7~~ | ✅ Closed 2026-04-30 — `process/dmn_runners.py` создан (DMNRunnersMixin + 3 runners + `_clamp_01` helper + 3 confidence consts). `cognitive_loop.py` 1894 → 1521 LOC (−373). `_run_pump_bridge` остался на CognitiveLoop как shared helper для DMN+night. | — | — |
 | 8   | Night cycle + REM (~250 LOC) — `_run_night_cycle` / `_rem_emotional` / `_rem_creative`. Self-contained                                                              | `cognitive_loop.py`                            | Extract в `src/process/night_cycle.py`. ~45 мин. Связано с W14.8-11 (ночной cycle) — лучше делать вместе                                                                              |
 | ~~9~~ | ✅ Closed 2026-04-30 — `r.combined_imbalance()` API method добавлен в РГК (rgk.py), `_PE_NORM_SCALE` const переехал туда же. `_advance_tick` callsite сжат до 1 line. `architecture-rules.md` Правило 5 sync. | — | — |
 | ~~10~~ | ✅ Closed 2026-04-30 — split: pure `_compute_prime_directive_snapshot()` (RGK + freeze + sync_error → kwargs dict) + thin `_check_prime_directive_record` wrapper (throttle gate + `record_tick(**snap)`). | — | — |
