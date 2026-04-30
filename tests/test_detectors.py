@@ -528,7 +528,7 @@ def test_state_walk_emits_with_match(ctx):
         {"hash": "abc123", "action": "synthesize",
          "reason": "old reason", "timestamp": old_ts, "score": 0.7}
     ]
-    with patch("src.state_graph.get_state_graph") as mock_get_sg, \
+    with patch("src.memory.state_graph.get_state_graph") as mock_get_sg, \
          patch("src.api_backend.api_get_embedding", return_value=[0.1] * 768):
         sg = MagicMock()
         sg.count.return_value = 50
@@ -542,7 +542,7 @@ def test_state_walk_emits_with_match(ctx):
 
 
 def test_state_walk_none_when_state_graph_small(ctx):
-    with patch("src.state_graph.get_state_graph") as mock_get_sg:
+    with patch("src.memory.state_graph.get_state_graph") as mock_get_sg:
         sg = MagicMock()
         sg.count.return_value = 5   # < 10
         mock_get_sg.return_value = sg
@@ -551,7 +551,7 @@ def test_state_walk_none_when_state_graph_small(ctx):
 
 def test_state_walk_none_when_throttled(ctx):
     ctx.loop._throttled_idle.return_value = False
-    with patch("src.state_graph.get_state_graph") as mock_get_sg:
+    with patch("src.memory.state_graph.get_state_graph") as mock_get_sg:
         sg = MagicMock()
         sg.count.return_value = 50
         mock_get_sg.return_value = sg
@@ -567,7 +567,7 @@ def test_state_walk_filters_recent_matches(ctx):
         {"hash": "x", "action": "walk", "reason": "r",
          "timestamp": recent_ts, "score": 0.9},
     ]
-    with patch("src.state_graph.get_state_graph") as mock_get_sg, \
+    with patch("src.memory.state_graph.get_state_graph") as mock_get_sg, \
          patch("src.api_backend.api_get_embedding", return_value=[0.1] * 768):
         sg = MagicMock()
         sg.count.return_value = 50
@@ -728,7 +728,7 @@ def test_all_detectors_handle_exceptions_gracefully(ctx):
          patch("src.recurring.list_lagging", side_effect=RuntimeError("boom")), \
          patch("src.user_profile.load_profile", side_effect=RuntimeError("boom")), \
          patch("src.suggestions.collect_suggestions", side_effect=RuntimeError("boom")), \
-         patch("src.state_graph.get_state_graph", side_effect=RuntimeError("boom")), \
+         patch("src.memory.state_graph.get_state_graph", side_effect=RuntimeError("boom")), \
          patch("src.api_backend.api_get_embedding", side_effect=RuntimeError("boom")):
         for det in DETECTORS:
             try:

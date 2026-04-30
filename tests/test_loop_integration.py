@@ -54,7 +54,7 @@ def test_build_context_works(tmp_path, monkeypatch):
 def test_dispatcher_collects_and_dispatches_signals(tmp_path):
     """Когда детекторы возвращают Signal, dispatcher эмитит через _emit_alert
     → workspace.record_committed → committed action нода с severity (W14.5c)."""
-    from src.graph_logic import _graph
+    from src.memory.graph_logic import _graph
     from src.memory import workspace
     saved = list(_graph["nodes"])
     _graph["nodes"] = []
@@ -88,7 +88,7 @@ def test_emit_alert_accumulating_path(tmp_path):
     """W14.5b/c: Signal с accumulating=True → workspace.add(accumulate=True),
     БЕЗ commit и БЕЗ queue mirror. Ждёт _check_workspace_select.
     """
-    from src.graph_logic import _graph
+    from src.memory.graph_logic import _graph
     saved = list(_graph["nodes"])
     _graph["nodes"] = []
     try:
@@ -124,7 +124,7 @@ def test_workspace_select_periodic_commits(tmp_path, monkeypatch):
     """W14.5b/c: _check_workspace_select делает workspace.select+commit.
     UI потом видит committed через list_recent_alerts.
     """
-    from src.graph_logic import _graph
+    from src.memory.graph_logic import _graph
     saved = list(_graph["nodes"])
     _graph["nodes"] = []
 
@@ -169,7 +169,7 @@ def test_emit_alert_writes_workspace_then_graph(tmp_path):
     text из sig.content, scope='graph' (committed), expires_at=None.
     Доступен через graph queries по action_kind для outcome tracking.
     """
-    from src.graph_logic import _graph
+    from src.memory.graph_logic import _graph
     saved = list(_graph["nodes"])
     _graph["nodes"] = []
     try:

@@ -5,7 +5,7 @@ import time
 import numpy as np
 import pytest
 
-from src.graph_logic import _graph
+from src.memory.graph_logic import _graph
 from src.memory import workspace
 from src.process import night_cycle
 from src.process.cognitive_loop import CognitiveLoop

@@ -154,14 +154,14 @@ NAND primitive один. Семантически оправдано: оба г�
 
 ## Где в коде
 
-- `src/state_graph.py` — `StateGraph` class: `append`, `read_all`,
+- `src/memory/state_graph.py` — `StateGraph` class: `append`, `read_all`,
   `tail`, `query_similar`, `ensure_embedding`
 - `src/process/nand.py` — `analyze_tail`, `apply_policy_nudge` (секция meta-tick);
   также `tick_emergent`: `analyze_tail` в ASK check, `_emit()` добавляет
   state-ноды
-- `src/process/consolidation.py` — `decay_unused_nodes`, `consolidate_content_graph`,
+- `src/memory/consolidation.py` — `decay_unused_nodes`, `consolidate_content_graph`,
   `consolidate_state_graph`, `consolidate_all`
-- `src/graph_logic.py` — `touch_node` (hebbian boost)
+- `src/memory/graph_logic.py` — `touch_node` (hebbian boost)
 - `src/process/cognitive_loop.py` — `_check_night_cycle` вызывает
   `consolidate_all`, `_check_heartbeat` пишет periodic state-ноды
 - `src/graph_routes.py` — endpoints `/graph/consolidate`,

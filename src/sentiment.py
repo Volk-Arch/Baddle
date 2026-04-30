@@ -53,7 +53,7 @@ def classify_message_sentiment(text: str) -> float:
         return _cache[h]
 
     try:
-        from .graph_logic import _graph_generate
+        from .memory.graph_logic import _graph_generate
         system = (
             "/no_think\n"
             "Return ONE number between -1.0 and 1.0 — sentiment of the user message.\n"

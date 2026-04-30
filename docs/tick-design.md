@@ -139,7 +139,7 @@ Merge отслеживает происхождение: `collapsed_from: [3, 5,
 - [src/process/nand.py](../src/process/nand.py) — `tick_emergent()` (единственный tick engine) + helpers (`classify_nodes`, `_pick_target`, `_pick_distant_pair`) + meta-tick (`analyze_tail`, `apply_policy_nudge`)
 - [src/process/cognitive_loop.py](../src/process/cognitive_loop.py) — `CognitiveLoop.tick_foreground()` для `/graph/tick` + фоновый поток
 - [src/horizon.py](../src/horizon.py) — `select_phase`, `update`, `to_llm_params`, `apply_to_bayes`
-- [src/state_graph.py](../src/state_graph.py) — hook на каждый тик emit
+- [src/memory/state_graph.py](../src/memory/state_graph.py) — hook на каждый тик emit
 - Endpoint `/graph/tick` → `loop.tick_foreground()`
 - `static/js/graph.js` — autorun с обработкой действия «ask»
 

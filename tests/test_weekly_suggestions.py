@@ -5,7 +5,7 @@ import time
 
 @pytest.fixture
 def mock_llm(monkeypatch):
-    from src import graph_logic
+    from src.memory import graph_logic
     responses: list = []
 
     def fake(messages, **kwargs):

@@ -26,7 +26,7 @@ from typing import Optional
 
 import numpy as np
 
-from ..graph_logic import _graph, graph_lock, _bump_evidence
+from ..memory.graph_logic import _graph, graph_lock, _bump_evidence
 from ..main import cosine_similarity
 from ..memory import workspace
 from .signals import Signal
@@ -233,7 +233,7 @@ class NightCycleMixin:
 
         # Phase 7: Consolidation (decay → prune → archive)
         try:
-            from .consolidation import consolidate_all
+            from ..memory.consolidation import consolidate_all
             res = consolidate_all()
             summary["consolidation"] = {
                 "decayed": res.get("decay", {}).get("decayed", 0),
@@ -585,7 +585,7 @@ class NightCycleMixin:
         Эффект: эмоционально-насыщенные эпизоды получают новую переработку —
         рождаются новые связи именно поверх тех нод которые удивили.
         """
-        from ..state_graph import get_state_graph
+        from ..memory.state_graph import get_state_graph
         from .pump import pump
 
         try:
@@ -656,7 +656,7 @@ class NightCycleMixin:
 
         # Adjacency из similarity-edges + directed
         adj = defaultdict(set)
-        from ..graph_logic import _compute_edges
+        from ..memory.graph_logic import _compute_edges
         try:
             sim_edges = _compute_edges(nodes, threshold=0.91, sim_mode="embedding")
         except Exception as e:

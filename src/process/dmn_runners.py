@@ -20,7 +20,7 @@ import logging
 import time
 from typing import Optional
 
-from ..graph_logic import _graph
+from ..memory.graph_logic import _graph
 from .signals import Signal
 
 log = logging.getLogger(__name__)
@@ -159,7 +159,7 @@ class DMNRunnersMixin:
                  f"(nodes={nodes_n} max_steps={max_steps} max_wall={max_wall_s}s stall={stall_window})")
 
         from .nand import tick_emergent
-        from ..graph_logic import _compute_edges, _add_node, _graph_generate
+        from ..memory.graph_logic import _compute_edges, _add_node, _graph_generate
         # executor dispatcher server-side
         steps_taken = 0
         actions_log = []
@@ -290,7 +290,7 @@ class DMNRunnersMixin:
         forced_synthesis = None
         forced_confidence = None
         try:
-            from ..graph_logic import force_synthesize_top
+            from ..memory.graph_logic import force_synthesize_top
             syn = force_synthesize_top(n=5, lang="ru", max_tokens=3000)
             if syn:
                 forced_synthesis = syn["text"]

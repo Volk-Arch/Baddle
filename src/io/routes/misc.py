@@ -68,7 +68,7 @@ def graph_assist():
       { "lang": "ru", "answer": "...",          # materialize an answer
         "question": "...", "mode": "bayes" }
     """
-    from ...graph_logic import _graph, _graph_generate, _add_node
+    from ...memory.graph_logic import _graph, _graph_generate, _add_node
     d = request.get_json(force=True) or {}
     lang = d.get("lang", "ru")
     answer = (d.get("answer") or "").strip()
@@ -96,7 +96,7 @@ def graph_assist():
 
         if mode_id == "bayes" and goal_idx is not None:
             # Answer → evidence on the hypothesis (goal). Auto-classify support vs contradict.
-            from ...graph_logic import _auto_evidence_relation, _bayesian_update_distinct, _d_from_relation
+            from ...memory.graph_logic import _auto_evidence_relation, _bayesian_update_distinct, _d_from_relation
             rel, strength = _auto_evidence_relation(goal_node["text"], answer)
             d_val = _d_from_relation(rel, strength)
             old_conf = goal_node["confidence"]
@@ -261,7 +261,7 @@ def assist_decompose():
         "raw": "..."
       }
     """
-    from ...graph_logic import _graph_generate
+    from ...memory.graph_logic import _graph_generate
     d = request.get_json(force=True)
     message = d.get("message", "")
     lang = d.get("lang", "ru")

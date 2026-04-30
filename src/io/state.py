@@ -267,7 +267,7 @@ def _push_event_to_chat(text: str, mode_name: str = "Событие"):
     # Новая цель и т.д.). Позволяет искать мосты между проактивным
     # сообщением и последующим user-behavior.
     try:
-        from ..graph_logic import record_action
+        from ..memory.graph_logic import record_action
         # Слоганируем mode_name в snake_case для action_kind
         kind_slug = (mode_name or "event").lower().replace(" ", "_")[:40]
         record_action(actor="baddle", action_kind=f"chat_event_{kind_slug}",

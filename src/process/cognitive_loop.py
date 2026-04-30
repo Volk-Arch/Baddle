@@ -27,7 +27,7 @@ import logging
 import random
 from typing import Optional, Tuple
 
-from ..graph_logic import _graph
+from ..memory.graph_logic import _graph
 from ..substrate.horizon import get_global_state, PROTECTIVE_FREEZE
 # NOTE: get_user_state удалён в W5; используем get_global_state().rgk напрямую
 from .signals import Signal, Dispatcher
@@ -480,7 +480,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # User ACh не fed здесь — только при surprise boost (см. _check_user_surprise).
         # См. docs/neurochem-design.md «ACh+GABA feeders».
         try:
-            from ..graph_logic import nodes_created_within
+            from ..memory.graph_logic import nodes_created_within
             from ..memory import workspace
             rate = min(1.0, nodes_created_within(3600) / 10.0)
             gs.rgk.s_ach_feed(node_creation_rate=rate)
@@ -559,7 +559,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         следующие FOREGROUND_COOLDOWN секунд.
         """
         from .nand import tick_emergent
-        from ..graph_logic import _compute_edges
+        from ..memory.graph_logic import _compute_edges
 
         self._last_foreground_tick = time.time()
         # Юзер тикнул руками → снижаем silence_pressure (user-event)
@@ -680,7 +680,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         save=True → новый node + связи с обоими источниками (Scout path).
         save=False → только возвращаем bridge-дикт (DMN suggest).
         """
-        from ..graph_logic import _add_node, _ensure_embeddings
+        from ..memory.graph_logic import _add_node, _ensure_embeddings
         from .pump import pump
 
         nodes = _graph.get("nodes", [])
@@ -755,7 +755,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         Формат зеркалит `StateGraph._compute_embedding_text` — чтобы
         сравнение current vs past было эквивалентным.
         """
-        from ..graph_logic import _graph
+        from ..memory.graph_logic import _graph
         cs = get_global_state()
         sys = cs.rgk.system
         bits = [f"state:{cs.state}"]
@@ -970,7 +970,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # Recent graph topics (top 3 by access)
         recent_topics = []
         try:
-            from ..graph_logic import _graph
+            from ..memory.graph_logic import _graph
             nodes = _graph.get("nodes", [])[-10:]  # последние 10 для context
             seen = set()
             for n in nodes:
@@ -1048,7 +1048,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # outcomes, override heuristic_tone если есть явный winner.
         # Cold start (<3 closed actions) → scoring=all 0 → heuristic wins.
         try:
-            from ..graph_logic import score_action_candidates
+            from ..memory.graph_logic import score_action_candidates
             tone_candidates = ["caring", "ambient", "curious", "reference", "simple"]
             # Map time_of_day русский → english для context-match
             tod_map = {"утро": "morning", "день": "day",
@@ -1090,7 +1090,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         user_prompt = "\n".join(user_ctx_parts) + "\n\n" + _p("ru", "sync_seeking_ctx_message_label")
 
         try:
-            from ..graph_logic import _graph_generate
+            from ..memory.graph_logic import _graph_generate
             res, _ent = _graph_generate(
                 [{"role": "system", "content": system},
                  {"role": "user", "content": user_prompt}],

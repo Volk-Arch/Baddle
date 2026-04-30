@@ -8,7 +8,7 @@ import pytest
 @pytest.fixture
 def mock_llm_suggestions(monkeypatch):
     """Mock `_graph_generate` в graph_logic — suggestions импортирует его локально."""
-    from src import graph_logic
+    from src.memory import graph_logic
     responses: list = []
 
     def fake(messages, **kwargs):

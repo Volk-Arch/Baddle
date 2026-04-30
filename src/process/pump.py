@@ -13,7 +13,7 @@ over both contexts.
 import logging
 import numpy as np
 
-from ..graph_logic import (
+from ..memory.graph_logic import (
     _graph, _graph_generate, _clean_thought,
     cosine_similarity, touch_node,
 )

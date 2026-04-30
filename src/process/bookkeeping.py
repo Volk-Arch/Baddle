@@ -94,7 +94,7 @@ class BookkeepingMixin:
             return
 
         try:
-            from ..graph_logic import list_open_actions, close_action, _graph
+            from ..memory.graph_logic import list_open_actions, close_action, _graph
         except Exception:
             return
 
@@ -305,7 +305,7 @@ class BookkeepingMixin:
         # 2. Record user-action в граф для action memory / DMN
         #    (не baddle-action — это сам юзер произвёл surprise)
         try:
-            from ..graph_logic import record_action
+            from ..memory.graph_logic import record_action
             summary = (f"User surprise ({source}): "
                        f"{(latest_msg_text or '')[:80]}" if latest_msg_text
                        else f"User surprise (hrv-only, Δ={hrv_info.get('delta_ms')}ms)")
@@ -546,7 +546,7 @@ class BookkeepingMixin:
         reason = "heartbeat · " + (" ".join(bits) if bits else "idle")
 
         try:
-            from ..state_graph import get_state_graph
+            from ..memory.state_graph import get_state_graph
             sg = get_state_graph()
             # state_origin: 1_held если есть active activity, иначе 1_rest
             origin = "1_held" if snapshot.get("active_activity") else "1_rest"

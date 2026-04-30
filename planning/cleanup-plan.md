@@ -26,7 +26,6 @@ state-indicator detectors → split assistant.py
 - **W12 part Б jsonl_store primitive** (~1-2ч) → `src/storage/jsonl_store.py`. Лечит дубликат API в goals_store/plans/recurring/activity_log.
 - **W16.2 Analogy injection** (~3-3.5ч) → `src/transfer/analogies.py`. Разблокирован после W14.6.
 - **W15 Power formula** (~16-22ч) → `src/capacity/power.py`. Большая, не блокер. Подключит W14.9 (`execute_deep` retrieval-gate → add_note_query) и закроет W13 #6 deferred (`daily_spent` через `Power.cogload`).
-- **W14 → memory/ migration (post-W14.8-11):** consolidation в `memory/`, граф helpers (graph_logic) — opportunistic. Plan: переоценить теперь когда W14.8-11 done (см. Open углы #1).
 - **W11 #5 chat package** (low) → подразумевается W14.6 закрыло путём split на io/routes/chat.py.
 
 **Не tech debt (decided 2026-04-29):**
@@ -399,7 +398,7 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 - ✅ `substrate/` — done (W18 Phase 1.1, 2026-04-29)
 - ✅ `process/` — done (W18 Phase 1.2, 2026-04-29)
 - ✅ `io/` — done (W14.6, 2026-04-29) — state.py + 8 routes/{chat,goals,activity,plans,checkins,profile,briefings,misc}
-- 🔶 `memory/` — частично (W14.1, 2026-04-29) — только `workspace.py`. **`graph_logic` + `state_graph` + `consolidation` всё ещё в `src/` корне или `process/`** — W14.7-11 не делали git mv, это отдельный mechanical pass (Open угол #1).
+- ✅ `memory/` — done (W14.1 + W18 Фаза 2, 2026-04-30) — `workspace.py` (W14.1) + `graph_logic.py` + `state_graph.py` + `consolidation.py` (Фаза 2 mechanical migration).
 - ⏳ `transfer/` — ждёт W16.2
 - ⏳ `capacity/` — ждёт W15 (Power) + extract из user_state.py
 - ⏳ `storage/` — ждёт W12 part Б
@@ -408,7 +407,7 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 **Как это делать (по фазам):**
 
 1. ✅ **Фаза 1 — стабильные подгруппы** (2026-04-29). substrate/ + process/ через `git mv`. 2 commit, identity preserved.
-2. 🔶 **Фаза 2 — memory/** (частично, 2026-04-29). `workspace.py` создан в W14.1. **TODO:** `git mv` для `graph_logic.py` + `state_graph.py` (`src/` → `src/memory/`) + `consolidation.py` (`src/process/` → `src/memory/`). После W14.7-11 done — judgment call ready (Open угол #1).
+2. ✅ **Фаза 2 — memory/** (2026-04-30). `workspace.py` (W14.1) + `graph_logic.py` + `state_graph.py` + `consolidation.py` через `git mv` + bulk import sweep (~50 sites src/ + tests/). 556 passed, pyflakes 0.
 3. **Фаза 3 — storage/** ждёт W12 part Б. jsonl_store → goals + plans + recurring + activity_log.
 4. ✅ **Фаза 4 — io/** (2026-04-29). assistant.py 2964 → 55 LOC. state.py + 8 routes файлов. W14.6 done.
 5. **Фаза 5 — capacity + transfer.** capacity/ после W15 (Power), transfer/ после W16.2.
@@ -433,12 +432,11 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 
 | #   | Угол                                                                                                                                                                | Где                                            | Plan                                                                                                                                                                                  |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | W18 Фаза 2 (memory/) incomplete: `graph_logic` + `state_graph` (в `src/`) + `consolidation` (в `process/`) — не мигрировали git mv в `memory/`                       | `src/graph_logic.py`, `src/state_graph.py`, `src/process/consolidation.py` | После W14.7-11 done (2026-04-30) — judgment ready. Plan: `git mv` 3 файла в `memory/` + import sweep. Опасности: graph_logic огромный (1700 LOC) + ≥20 importers; mechanical но требует pyflakes pass. ~1-1.5ч |
-| 2   | Test coverage для 8 новых io/routes/ файлов не добавлен                                                                                                             | `tests/`                                       | Wire smoke tests `tests/test_routes_smoke.py` через Flask test_client при touching любой route. Не блокер пока existing integration tests pass                                        |
-| 3   | W14.9 wiring callsites не подключены — queue infra пуста без caller'ов                                                                                              | `src/io/routes/chat.py` /assist, `src/assistant_exec.py` execute_deep | Hooks в W15/W16 territory: execute_deep retrieval-gate (max_tokens cap → `add_note_query`), surprise gate в low-conf assist response. Эндпоинт `/assist/recall?q=...` immediate-recall — cheap, можно и сейчас (~30 мин) |
-| 4   | W14.8 quality(N) = urgency only — спецификация требует «evidence/references/recency» composite                                                                        | `src/process/night_cycle.py:_integrate_workspace` | Текущее MVP: workspace ноды с urgency < 0.2 → archived_low_quality. Расширить когда W15 Power даст explicit quality formula или после use observations покажут где simplification жмёт |
-| 5   | W14.8 overflow nodes (>50/ночь) не явно archived — workspace TTL чистит самостоятельно                                                                                | `src/process/night_cycle.py` MAX_INTEGRATION_BATCH | Spec говорит «archive с меткой 'недо-integrated'». Сейчас expire через TTL без marker. Низкий приоритет — TTL handles cleanup, marker для analytics |
-| 6   | W6 routes investigate-tier — после W14 несколько DEAD-routes стали legitimate, нужен re-audit                                                                          | `src/io/routes/misc.py` + W6 table в этом плане  | Pass через W6 table (lines 50+): для каждой DEAD/USED? row решить keep / delete. Workspace + committed action queries дают новый legitimate use case |
+| 1   | Test coverage для 8 новых io/routes/ файлов не добавлен                                                                                                             | `tests/`                                       | Wire smoke tests `tests/test_routes_smoke.py` через Flask test_client при touching любой route. Не блокер пока existing integration tests pass                                        |
+| 2   | W14.9 wiring callsites не подключены — queue infra пуста без caller'ов                                                                                              | `src/io/routes/chat.py` /assist, `src/assistant_exec.py` execute_deep | Hooks в W15/W16 territory: execute_deep retrieval-gate (max_tokens cap → `add_note_query`), surprise gate в low-conf assist response. Эндпоинт `/assist/recall?q=...` immediate-recall — cheap, можно и сейчас (~30 мин) |
+| 3   | W14.8 quality(N) = urgency only — спецификация требует «evidence/references/recency» composite                                                                        | `src/process/night_cycle.py:_integrate_workspace` | Текущее MVP: workspace ноды с urgency < 0.2 → archived_low_quality. Расширить когда W15 Power даст explicit quality formula или после use observations покажут где simplification жмёт |
+| 4   | W14.8 overflow nodes (>50/ночь) не явно archived — workspace TTL чистит самостоятельно                                                                                | `src/process/night_cycle.py` MAX_INTEGRATION_BATCH | Spec говорит «archive с меткой 'недо-integrated'». Сейчас expire через TTL без marker. Низкий приоритет — TTL handles cleanup, marker для analytics |
+| 5   | W6 routes investigate-tier — после W14 несколько DEAD-routes стали legitimate, нужен re-audit                                                                          | `src/io/routes/misc.py` + W6 table в этом плане  | Pass через W6 table (lines 50+): для каждой DEAD/USED? row решить keep / delete. Workspace + committed action queries дают новый legitimate use case |
 
 
 ### Design deviations — статус 2026-04-29

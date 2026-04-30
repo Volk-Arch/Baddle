@@ -52,7 +52,7 @@ def checkin_add():
     _push_event_to_chat(f"📝 Check-in: {summary}", mode_name="Check-in")
     # Action Memory: user_checkin — значимый event, часто после alert
     try:
-        from ...graph_logic import record_action
+        from ...memory.graph_logic import record_action
         record_action(actor="user", action_kind="user_checkin",
                       text=f"Check-in: {summary[:120]}",
                       extras={"energy": entry.get("energy"),

@@ -250,7 +250,7 @@ def parse_category_answer(text: str, cat: str, lang: str = "ru") -> dict:
 
     Если LLM недоступна — очень простая heuristic: запятые → все в preferences.
     """
-    from .graph_logic import _graph_generate
+    from .memory.graph_logic import _graph_generate
 
     text = (text or "").strip()
     if not text:

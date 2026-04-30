@@ -794,7 +794,7 @@ def detect_state_walk(ctx: DetectorContext) -> Optional[Signal]:
     if not ctx.dmn_eligible:
         return None
     try:
-        from ..state_graph import get_state_graph
+        from ..memory.state_graph import get_state_graph
         sg = get_state_graph()
         if sg.count() < 10:
             return None
@@ -1299,7 +1299,7 @@ def llm_surprise_score(text: str) -> float:
         return _llm_cache[h]
 
     try:
-        from ..graph_logic import _graph_generate
+        from ..memory.graph_logic import _graph_generate
         system = (
             "/no_think\n"
             "Return ONE number between 0.0 and 1.0 — how strongly the user "

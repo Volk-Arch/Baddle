@@ -108,7 +108,7 @@
 
 **Операции:** [pump.py](../src/pump.py) + SmartDC + embedding-first → [thinking-operations.md](thinking-operations.md).
 
-**Граф / persistence:** [graph_logic.py](../src/graph_logic.py) + [state_graph.py](../src/state_graph.py) + [consolidation.py](../src/process/consolidation.py) → [nand-architecture.md](nand-architecture.md), [episodic-memory.md](episodic-memory.md).
+**Граф / persistence:** [graph_logic.py](../src/memory/graph_logic.py) + [state_graph.py](../src/memory/state_graph.py) + [consolidation.py](../src/memory/consolidation.py) → [nand-architecture.md](nand-architecture.md), [episodic-memory.md](episodic-memory.md).
 
 **UI:** `templates/index.html`, `static/js/{assistant,graph,modes}.js`, `static/css/style.css`.
 

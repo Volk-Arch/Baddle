@@ -28,7 +28,7 @@ import time
 import re
 from typing import Optional
 
-from .graph_logic import _graph_generate
+from .memory.graph_logic import _graph_generate
 
 log = logging.getLogger(__name__)
 

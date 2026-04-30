@@ -112,7 +112,7 @@ def classify_intent_llm(message: str, context: str = "", state_hint: str = "",
         "source": "llm" | "fallback"
       }
     """
-    from ...graph_logic import _graph_generate
+    from ...memory.graph_logic import _graph_generate
 
     if not message.strip():
         return {"mode": "free", "intent": "direct", "confidence": 1.0, "source": "empty"}
@@ -309,7 +309,7 @@ def _fastpath_instance(router_intent: dict, message: str, lang: str):
 
 def _fastpath_chat(router_intent: dict, message: str, lang: str):
     """chat — свободный разговор, быстрый LLM-ответ без графа."""
-    from ...graph_logic import _graph_generate
+    from ...memory.graph_logic import _graph_generate
     sys_p = ("/no_think\nТы дружелюбный ассистент. Отвечай кратко "
              "и по делу, 1-2 предложения."
              if lang == "ru" else
@@ -532,7 +532,7 @@ def assist():
     # Recent context from state_graph (last 3 user-initiated actions)
     context_parts = []
     try:
-        from ...state_graph import get_state_graph
+        from ...memory.state_graph import get_state_graph
         sg = get_state_graph()
         recent = [e for e in sg.tail(10) if e.get("user_initiated")][-3:]
         for e in recent:
@@ -627,7 +627,7 @@ def assist():
 
     # Ambiguous → задать clarifying question вместо полноценного execute
     if intent == "ambiguous" or confidence < 0.4:
-        from ...graph_logic import _graph_generate
+        from ...memory.graph_logic import _graph_generate
         if lang == "ru":
             sys_prompt = ("/no_think\nПользователь написал короткое/неясное сообщение. "
                           "Задай ОДИН уточняющий вопрос (максимум 20 слов) чтобы понять что он хочет. "
@@ -752,7 +752,7 @@ def assist():
     # уже отдельные action-ноды — они не дублируются здесь.
     if response_text:
         from ...memory import workspace
-        from ...graph_logic import link_chat_continuation
+        from ...memory.graph_logic import link_chat_continuation
         br_idx = workspace.record_committed(
             actor="baddle", action_kind="baddle_reply",
             text=response_text[:200], urgency=1.0, accumulate=False,
@@ -834,7 +834,7 @@ def assist_feedback():
     # baddle-actions (suggestion_*) через `_check_action_outcomes`.
     if kind in ("accepted", "rejected"):
         try:
-            from ...graph_logic import record_action
+            from ...memory.graph_logic import record_action
             action_kind = "user_accept" if kind == "accepted" else "user_reject"
             record_action(actor="user", action_kind=action_kind,
                           text=f"User {kind}", context=None)
@@ -901,7 +901,7 @@ def assist_history():
         "top_rejected_modes": [{mode, count}, ...]  — top-3
       }
     """
-    from ...state_graph import get_state_graph
+    from ...memory.state_graph import get_state_graph
     from datetime import datetime
 
     try:
@@ -1135,7 +1135,7 @@ def assist_chat_append():
                 # 3. user_chat через workspace (W14.2): один path для всего
                 # что попадает в граф+chat.
                 from ...memory import workspace
-                from ...graph_logic import _current_snapshot, link_chat_continuation
+                from ...memory.graph_logic import _current_snapshot, link_chat_continuation
                 ctx = _current_snapshot()
                 ctx["sentiment"] = round(float(sentiment), 3)
                 uc_idx = workspace.record_committed(

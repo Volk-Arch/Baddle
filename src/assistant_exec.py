@@ -17,7 +17,7 @@ import logging
 import re
 from typing import List, Dict, Optional
 
-from .graph_logic import _graph, _add_node, _graph_generate, _clean_thought, _ensure_embeddings
+from .memory.graph_logic import _graph, _add_node, _graph_generate, _clean_thought, _ensure_embeddings
 from .modes import get_mode
 from .prompts import _p
 
@@ -557,7 +557,7 @@ def _deepen_round(weak_idx: int, message: str, lang: str, system: str,
     Используется iterative deepening'ом execute_deep'а. Один раунд меняет
     уверенность ноды (вверх или вниз) на основе нового smartdc.
     """
-    from .graph_logic import _graph_generate
+    from .memory.graph_logic import _graph_generate
     nodes = _graph.get("nodes", [])
     if not (0 <= weak_idx < len(nodes)):
         return {"skipped": "invalid_idx"}
@@ -567,7 +567,7 @@ def _deepen_round(weak_idx: int, message: str, lang: str, system: str,
     # Elaborate
     ev_added = []
     try:
-        from .graph_logic import parse_lines_clean, parse_smartdc_triple
+        from .memory.graph_logic import parse_lines_clean, parse_smartdc_triple
         elab_prompt = (
             f"Гипотеза: «{weak_text}».\n"
             f"Контекст цели: {message[:150]}.\n"
@@ -664,7 +664,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
     Возвращает `deep_research` card: trace шагов + final synthesis +
     список созданных нод (юзер видит реальную работу системы).
     """
-    from .graph_logic import _compute_edges
+    from .memory.graph_logic import _compute_edges
     from .api_backend import get_neural_defaults, get_mode_depth
 
     # Thinking → cone в UI будет дышать пока идёт deep-research. Один trigger
@@ -758,7 +758,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
         except Exception as e:
             log.warning(f"[execute_deep] brainstorm failed: {e}")
             return execute_via_zones(message, lang, mode_id, profile_hint)
-        from .graph_logic import parse_lines_clean
+        from .memory.graph_logic import parse_lines_clean
         ideas = parse_lines_clean(result, min_len=8, max_n=5)
     added_hyp = []
     for text in ideas:
@@ -858,7 +858,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
                          {"role": "user", "content": p}],
                         max_tokens=1200, temp=0.6, top_k=40,
                     )
-                    from .graph_logic import parse_lines_clean
+                    from .memory.graph_logic import parse_lines_clean
                     ev_lines = parse_lines_clean(res, min_len=8, max_n=2)
                     for et in ev_lines:
                         # Маркируем тип argument через node_type=evidence +
@@ -949,7 +949,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
                  {"role": "user", "content": elaborate_prompt}],
                 max_tokens=2000, temp=0.6, top_k=40,
             )
-            from .graph_logic import parse_lines_clean
+            from .memory.graph_logic import parse_lines_clean
             ev_lines = parse_lines_clean(ev_result, min_len=8, max_n=2)
             ev_added = []
             for et in ev_lines[:2]:
@@ -993,7 +993,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
                  {"role": "user", "content": dc_prompt}],
                 max_tokens=3000, temp=0.4, top_k=30,
             )
-            from .graph_logic import parse_smartdc_triple
+            from .memory.graph_logic import parse_smartdc_triple
             thesis, antithesis, synthesis_text = parse_smartdc_triple(dc_result)
             # Rough confidence heuristic: длины аргументов (более полный = более уверенный)
             confidence_t = min(0.9, 0.5 + len(thesis) / 200)
@@ -1182,7 +1182,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
                 session_indices.append(idx)
 
     try:
-        from .graph_logic import force_synthesize_top
+        from .memory.graph_logic import force_synthesize_top
         from .api_backend import get_deep_response_format, is_deep_batched
         _fmt = get_deep_response_format()
         _batched = is_deep_batched()

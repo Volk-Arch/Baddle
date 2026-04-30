@@ -103,7 +103,7 @@ def _llm_draft_from_trigger(trigger_description: str,
                polarity?}` или None если не получилось.
     """
     try:
-        from .graph_logic import _graph_generate
+        from .memory.graph_logic import _graph_generate
     except Exception:
         return None
 

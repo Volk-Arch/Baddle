@@ -10,8 +10,8 @@ from typing import Optional
 
 import numpy as np
 
-from .main import cosine_similarity
-from .prompts import _p
+from ..main import cosine_similarity
+from ..prompts import _p
 
 log = logging.getLogger(__name__)
 

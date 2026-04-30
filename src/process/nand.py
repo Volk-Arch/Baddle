@@ -580,7 +580,7 @@ def tick_emergent(nodes, edges, graph, threshold=0.91, stable_threshold=0.8,
         # ── State graph append (v5e) ──
         # Record every tick emission as a state_node. Non-blocking, best-effort.
         try:
-            from ..state_graph import get_state_graph
+            from ..memory.state_graph import get_state_graph
             sg = get_state_graph()
             target = action_dict.get("target")
             if isinstance(target, list):
@@ -669,7 +669,7 @@ def tick_emergent(nodes, edges, graph, threshold=0.91, stable_threshold=0.8,
     # эмитим ask / compare или толкаем policy weights. Второй порядок поверх
     # мгновенного решения выше.
     try:
-        from ..state_graph import get_state_graph
+        from ..memory.state_graph import get_state_graph
         from ..substrate.horizon import INTEGRATION, PROTECTIVE_FREEZE
         sg = get_state_graph()
         tail = sg.tail(20)

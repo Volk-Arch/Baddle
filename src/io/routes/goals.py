@@ -69,7 +69,7 @@ def goals_add():
     _push_event_to_chat(f"{icon} {label}: «{text[:120]}»", mode_name=label)
     # Action Memory: user создал цель/привычку/ограничение
     try:
-        from ...graph_logic import record_action
+        from ...memory.graph_logic import record_action
         record_action(actor="user", action_kind=f"user_goal_create_{kind}",
                       text=f"{label}: {text[:120]}",
                       extras={"goal_id": gid, "goal_kind": kind})

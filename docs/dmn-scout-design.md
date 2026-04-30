@@ -231,11 +231,11 @@ active workspace с unverified hypotheses).
   DMN_CROSS_GRAPH_INTERVAL / NIGHT_CYCLE_INTERVAL / HEARTBEAT_INTERVAL)
 - **Pump core:** [src/pump.py](../src/pump.py) —
   `pump()`, `_verify_bridge()` используется всеми DMN-check'ами
-- **State graph:** [src/state_graph.py](../src/state_graph.py) —
+- **State graph:** [src/memory/state_graph.py](../src/memory/state_graph.py) —
   `query_similar`, `tail`, heartbeat append
-- **Consolidation:** [src/process/consolidation.py](../src/process/consolidation.py) —
+- **Consolidation:** [src/memory/consolidation.py](../src/memory/consolidation.py) —
   `consolidate_all()` вызывается из night_cycle
-- **Action recording:** [src/graph_logic.py::record_action](../src/graph_logic.py) +
+- **Action recording:** [src/memory/graph_logic.py::record_action](../src/memory/graph_logic.py) +
   `_record_baddle_action` в cognitive_loop
 
 ---

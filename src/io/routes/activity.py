@@ -41,7 +41,7 @@ def _sync_activity_to_graph(activity_id: str, name: str, category,
     Нейтрально к ошибкам — activity-лог не должен падать из-за графа.
     """
     try:
-        from ...graph_logic import _graph, _add_node, graph_lock
+        from ...memory.graph_logic import _graph, _add_node, graph_lock
         if finalize and node_index is not None:
             with graph_lock:
                 nodes = _graph.get("nodes") or []
@@ -142,7 +142,7 @@ def activity_start():
     _push_event_to_chat(f"▶ Задача: «{name[:120]}»{cat_s}", mode_name="Activity")
     # Action Memory: user_activity_start
     try:
-        from ...graph_logic import record_action
+        from ...memory.graph_logic import record_action
         record_action(actor="user", action_kind="user_activity_start",
                       text=f"Start activity: {name[:120]}",
                       extras={"activity_id": aid, "category": category})
@@ -170,7 +170,7 @@ def activity_stop():
         )
     # Action Memory: user_activity_stop
     try:
-        from ...graph_logic import record_action
+        from ...memory.graph_logic import record_action
         record_action(actor="user", action_kind="user_activity_stop",
                       text=f"Stop activity: {rec.get('name', '')[:120]}",
                       extras={"activity_id": rec.get("id"),

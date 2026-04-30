@@ -4,7 +4,7 @@ import time
 import pytest
 
 from src.memory import workspace
-from src.graph_logic import _graph
+from src.memory.graph_logic import _graph
 
 
 @pytest.fixture

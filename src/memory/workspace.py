@@ -14,7 +14,7 @@ Workspace это **scope-флаг на нодах графа**, не отдел�
 import time
 from typing import Optional
 
-from ..graph_logic import _graph, graph_lock, record_action
+from ..memory.graph_logic import _graph, graph_lock, record_action
 
 # action_kind'ы которые считаются push-style — получают counter-wave penalty
 # при r.user.mode == 'C' (counter-режим, юзер копит, не реактивен).

@@ -11,7 +11,7 @@ from flask import Blueprint, request, jsonify
 
 from .prompts import _p
 from .main import cosine_similarity
-from .graph_logic import (
+from .memory.graph_logic import (
     _graph, reset_graph,
     _auto_type_and_confidence, _auto_evidence_relation,
     _bayesian_update_distinct, _d_from_relation, _bump_evidence,
@@ -447,7 +447,7 @@ def graph_collapse():
     # Если юзер передал кастомный prompt — он перекрывает стандартный instruction
     final_instruction = user_prompt or instruction
 
-    from .graph_logic import _collapse_cluster_to_node
+    from .memory.graph_logic import _collapse_cluster_to_node
     res = _collapse_cluster_to_node(
         indices=indices, lang=d["lang"],
         custom_system=system,
@@ -1204,7 +1204,7 @@ def graph_self():
       user_initiated: "true"/"false" (filter)
       tail: "true" → last N instead of first N
     """
-    from .state_graph import get_state_graph
+    from .memory.state_graph import get_state_graph
     sg = get_state_graph()
     limit = int(request.args.get("limit", 50))
     action = request.args.get("action")
@@ -1241,7 +1241,7 @@ def graph_self_similar():
 
     Body: { "query": "text to embed", "k": 5 } OR { "embedding": [...], "k": 5 }
     """
-    from .state_graph import get_state_graph
+    from .memory.state_graph import get_state_graph
     from .api_backend import api_get_embedding
     d = request.get_json(force=True) or {}
     k = int(d.get("k", 5))
@@ -1393,7 +1393,7 @@ def graph_consolidate():
 
     Возвращает summary {content, state}.
     """
-    from .process.consolidation import consolidate_all
+    from .memory.consolidation import consolidate_all
 
     d = request.get_json(force=True) or {}
     result = consolidate_all(
@@ -1412,7 +1412,7 @@ def graph_synthesize():
 
     Body: {n: 5, lang: "ru", max_tokens: 3000}
     """
-    from .graph_logic import force_synthesize_top
+    from .memory.graph_logic import force_synthesize_top
     d = _p_data()
     n = int(d.get("n", 5))
     max_tokens = int(d.get("max_tokens", 3000))

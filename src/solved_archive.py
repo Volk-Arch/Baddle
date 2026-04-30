@@ -45,8 +45,8 @@ def archive_solved(goal_id: str,
 
     Пишется в `graphs/main/solved/{snapshot_ref}.json`.
     """
-    from .graph_logic import _graph
-    from .state_graph import get_state_graph
+    from .memory.graph_logic import _graph
+    from .memory.state_graph import get_state_graph
 
     archive_dir = _ensure_dir()
     snapshot_ref = f"{int(time.time())}_{goal_id}_{uuid.uuid4().hex[:6]}"

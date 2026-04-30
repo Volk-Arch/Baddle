@@ -10,7 +10,7 @@ import logging
 from typing import Dict
 
 from .prompts import _p
-from .graph_logic import _graph_generate
+from .memory.graph_logic import _graph_generate
 
 log = logging.getLogger(__name__)
 
