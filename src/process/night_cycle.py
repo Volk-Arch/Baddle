@@ -49,8 +49,12 @@ RELATED_THRESHOLD = 0.7
 # Если ≥ N mid-distance neighbors — very_resonant → emit overnight_insight.
 INSIGHT_RESONANCE_TH = 2
 
-# Cap на batch — не интегрируем больше 50 нод за ночь (time budget).
+# Cap на batch — не интегрируем больше 50 нод за ночь.
 MAX_INTEGRATION_BATCH = 50
+
+# Wall-time cap per integration pass (spec: max 5 мин). После — break loop,
+# remaining nodes archive с reason='time_budget_exceeded'.
+MAX_INTEGRATION_TIME_S = 300.0
 
 # Cap на noted queries за ночь (W14.9 lazy recall consumer).
 MAX_QUERIES_PROCESSED = 20
@@ -267,7 +271,11 @@ class NightCycleMixin:
         text = (
             f"Ночной цикл: "
             f"Integ {ig.get('promoted', 0)}↑/{ig.get('merged', 0)}~/{ig.get('insights', 0)}💡"
-            + (f"/{ig.get('underintegrated', 0)}⏭" if ig.get("underintegrated", 0) else "")
+            + (
+                f"/{ig.get('underintegrated', 0) + ig.get('time_budget_exceeded', 0) + ig.get('archived_low_quality', 0)}🗄"
+                if (ig.get("underintegrated", 0) + ig.get("time_budget_exceeded", 0) + ig.get("archived_low_quality", 0))
+                else ""
+            )
             + " · "
             f"Scout {'+мост' if s['scout'].get('bridge_saved') else 'пропуск'} · "
             f"REM эмо pump {s['rem_emotional'].get('pumped', 0)} · "
@@ -329,6 +337,7 @@ class NightCycleMixin:
             "insights": 0,
             "archived_low_quality": 0,
             "underintegrated": 0,
+            "time_budget_exceeded": 0,
             "queries_processed": 0,
             "promoted_idxs": [],
         }
@@ -341,17 +350,36 @@ class NightCycleMixin:
         summary["scanned"] = len(pending)
 
         # Overflow: nodes beyond MAX_INTEGRATION_BATCH (low-priority по urgency
-        # после sort) не интегрируем — пометить «underintegrated» для analytics.
-        # TTL чистит их сам, marker нужен для post-hoc «что не успело».
+        # после sort) не успеют интегрироваться — soft-archive с reason='underintegrated'.
+        # `scope='archive'` выводит из workspace.list_pending следующих ночей
+        # (immediate effect, без ожидания TTL).
         if len(pending) > MAX_INTEGRATION_BATCH:
             now = time.time()
             with graph_lock:
                 for overflow_node in pending[MAX_INTEGRATION_BATCH:]:
-                    overflow_node["underintegrated_at"] = now
+                    overflow_node["scope"] = "archive"
+                    overflow_node["archived_at"] = now
+                    overflow_node["archive_reason"] = "underintegrated"
                     summary["underintegrated"] += 1
 
+        batch = pending[:MAX_INTEGRATION_BATCH]
         queries_processed = 0
-        for node in pending[:MAX_INTEGRATION_BATCH]:
+        integration_start = time.time()
+
+        for processed_count, node in enumerate(batch):
+            # Time budget guard: spec'овский 5-мин cap на ночной pass.
+            if time.time() - integration_start > MAX_INTEGRATION_TIME_S:
+                # Archive оставшиеся (включая current) с reason='time_budget_exceeded'
+                tb_now = time.time()
+                with graph_lock:
+                    for unprocessed in batch[processed_count:]:
+                        if unprocessed.get("scope") == "workspace":
+                            unprocessed["scope"] = "archive"
+                            unprocessed["archived_at"] = tb_now
+                            unprocessed["archive_reason"] = "time_budget_exceeded"
+                            summary["time_budget_exceeded"] += 1
+                break
+
             try:
                 idx = int(node.get("id"))
             except Exception:
@@ -359,6 +387,12 @@ class NightCycleMixin:
             urgency = float(node.get("urgency") or 0.5)
 
             if urgency < WORKSPACE_QUALITY_THRESHOLD:
+                # Low-quality archive (soft-delete) — node не претендует на
+                # integration, но trace остаётся в графе.
+                with graph_lock:
+                    node["scope"] = "archive"
+                    node["archived_at"] = time.time()
+                    node["archive_reason"] = "low_quality"
                 summary["archived_low_quality"] += 1
                 continue
 

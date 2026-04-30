@@ -110,14 +110,19 @@ def test_integrate_empty_workspace_returns_zero_summary(clean_graph, force_user_
 
 
 def test_integrate_archives_low_quality(clean_graph, force_user_mode_R):
-    """urgency < WORKSPACE_QUALITY_THRESHOLD → archived_low_quality, not promoted."""
-    workspace.add(actor="baddle", action_kind="alert", text="low",
-                  urgency=0.1, ttl_seconds=600)
+    """urgency < WORKSPACE_QUALITY_THRESHOLD → scope='archive' с reason='low_quality'."""
+    idx = workspace.add(actor="baddle", action_kind="alert", text="low",
+                        urgency=0.1, ttl_seconds=600)
     loop = CognitiveLoop()
     s = loop._integrate_workspace()
     assert s["scanned"] == 1
     assert s["archived_low_quality"] == 1
     assert s["promoted"] == 0
+    # Node soft-archived — scope mutated immediately, не ждёт TTL
+    node = _graph["nodes"][idx]
+    assert node["scope"] == "archive"
+    assert node["archive_reason"] == "low_quality"
+    assert "archived_at" in node
 
 
 def test_integrate_promotes_unique_node(clean_graph, force_user_mode_R):
@@ -151,17 +156,14 @@ def test_integrate_merges_when_top_similar_above_merge_threshold(
     assert _graph["nodes"][ws_idx]["scope"] == "workspace"
 
 
-def test_integrate_marks_overflow_underintegrated(clean_graph, force_user_mode_R):
-    """>MAX_INTEGRATION_BATCH workspace nodes — нижний хвост по urgency
-    маркируется underintegrated_at для post-hoc analytics. TTL сам чистит."""
+def test_integrate_archives_overflow_underintegrated(clean_graph, force_user_mode_R):
+    """>MAX_INTEGRATION_BATCH workspace nodes — soft-archive с
+    reason='underintegrated' для нижнего хвоста по urgency."""
     cap = night_cycle.MAX_INTEGRATION_BATCH
-    # Создаём cap+5 нод, urgency-range 0.5..1.0 — gradient'ом чтобы sort'а
-    # picked top-cap, оставшиеся 5 (низший urgency) → overflow.
     overflow_count = 5
     total = cap + overflow_count
     for i in range(total):
-        # urgency desc: i=0 → 1.0, i=total-1 → нижний
-        urgency = 1.0 - (i / total) * 0.5  # in [0.5, 1.0]
+        urgency = 1.0 - (i / total) * 0.5  # gradient 0.5..1.0
         idx = workspace.add(actor="baddle", action_kind="thought",
                              text=f"node-{i}", urgency=urgency,
                              ttl_seconds=600)
@@ -172,18 +174,18 @@ def test_integrate_marks_overflow_underintegrated(clean_graph, force_user_mode_R
     assert s["scanned"] == total
     assert s["underintegrated"] == overflow_count
 
-    # Лоwest-urgency nodes имеют underintegrated_at marker
-    underintegrated_nodes = [n for n in _graph["nodes"]
-                             if n.get("underintegrated_at")]
-    assert len(underintegrated_nodes) == overflow_count
-    # Они остаются scope='workspace' (TTL почистит), не promoted/merged
-    for n in underintegrated_nodes:
-        assert n["scope"] == "workspace"
+    # Overflow nodes archived с reason
+    archived = [n for n in _graph["nodes"]
+                if n.get("scope") == "archive"
+                and n.get("archive_reason") == "underintegrated"]
+    assert len(archived) == overflow_count
+    for n in archived:
+        assert "archived_at" in n
 
 
 def test_integrate_no_overflow_when_pending_below_cap(
         clean_graph, force_user_mode_R):
-    """≤ MAX_INTEGRATION_BATCH нод → underintegrated=0."""
+    """≤ MAX_INTEGRATION_BATCH нод → underintegrated=0, никаких archive='underintegrated'."""
     for i in range(3):
         idx = workspace.add(actor="baddle", action_kind="thought",
                              text=f"node-{i}", urgency=0.7, ttl_seconds=600)
@@ -191,7 +193,63 @@ def test_integrate_no_overflow_when_pending_below_cap(
     loop = CognitiveLoop()
     s = loop._integrate_workspace()
     assert s["underintegrated"] == 0
-    assert all("underintegrated_at" not in n for n in _graph["nodes"])
+    assert all(n.get("archive_reason") != "underintegrated" for n in _graph["nodes"])
+
+
+def test_integrate_time_budget_exceeded_archives_remaining(
+        clean_graph, force_user_mode_R, monkeypatch):
+    """Когда integration loop превышает MAX_INTEGRATION_TIME_S — remaining
+    nodes (включая current) archive с reason='time_budget_exceeded'."""
+    # 5 workspace нод
+    idxs = []
+    for i in range(5):
+        idx = workspace.add(actor="baddle", action_kind="thought",
+                             text=f"n-{i}", urgency=0.7, ttl_seconds=600)
+        _set_ws_embedding(idx, [1.0, 0.0])
+        idxs.append(idx)
+
+    # Mock time.time(): первый call (integration_start) = 0.
+    # Каждый следующий +400 сек. Итог: после первой ноды time check скажет
+    # 400 > 300 → break, remaining 4 archive.
+    fake_t = [0.0]
+    real_time = time.time
+    call_count = [0]
+
+    def fake_time():
+        call_count[0] += 1
+        # Первый call — integration_start = 0
+        # Второй call — time check для node #0 = 0 (within budget)
+        # Третий call — archive timestamp на node #0 после processing
+        # Четвёртый call — time check для node #1 = 400 (exceeded!)
+        # И дальше для archive timestamps
+        if call_count[0] == 1:
+            return 0.0  # integration_start
+        if call_count[0] <= 3:
+            return 0.0  # within node #0 processing
+        return 400.0  # exceeded
+
+    monkeypatch.setattr("src.process.night_cycle.time.time", fake_time)
+
+    loop = CognitiveLoop()
+    s = loop._integrate_workspace()
+    assert s["time_budget_exceeded"] >= 1
+    # Хотя бы первая нода успела обработаться (promoted/merged) и хотя бы
+    # последние стали time_budget_exceeded
+    archived_tb = [n for n in _graph["nodes"]
+                   if n.get("archive_reason") == "time_budget_exceeded"]
+    assert len(archived_tb) >= 1
+
+
+def test_integrate_time_budget_unused_when_fast(
+        clean_graph, force_user_mode_R):
+    """Reasonable batch (<5 мин wall) → time_budget_exceeded=0."""
+    for i in range(3):
+        idx = workspace.add(actor="baddle", action_kind="thought",
+                             text=f"n-{i}", urgency=0.7, ttl_seconds=600)
+        _set_ws_embedding(idx, [1.0, 0.0])
+    loop = CognitiveLoop()
+    s = loop._integrate_workspace()
+    assert s["time_budget_exceeded"] == 0
 
 
 def test_integrate_emits_overnight_insight_on_mid_distance_resonance(
