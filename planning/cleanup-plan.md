@@ -9,19 +9,21 @@
 ## 🎯 Следующий шаг: W14 + W18 Phase 4 закрыты — выбор waves
 
 **Что закрылось 2026-04-29 (long session, 22 commits):**
+
 - W18 Phase 1 (substrate/ + process/) — два commit
 - W14 целиком (1-6): primitive → chat → alerts → briefings → cross-processing →
-  state-indicator detectors → split assistant.py
+state-indicator detectors → split assistant.py
 - W18 Phase 4 (io/) — assistant.py 2964 → 55 LOC (bootstrap-shell), 9 routes
-  модулей в `src/io/`
+модулей в `src/io/`
 
 535 passed, pyflakes 0. Workspace primitive — единственный path для events
 системы → committed graph actions → UI читает graph queries.
 
 **Что дальше** — wave-by-wave впадание продолжается:
+
 ### Recommended next session actions
 
-- ✅ **W14.7 cognitive_loop split** (done 2026-04-30) — `process/bookkeeping.py` (674 LOC, BookkeepingMixin с 11 _check_*) + `process/briefings.py` (242 LOC, 10 free functions + registry). cognitive_loop.py 2719 → 1894 LOC (−30%).
+- ✅ **W14.7 cognitive_loop split** (done 2026-04-30) — `process/bookkeeping.py` (674 LOC, BookkeepingMixin с 11 *check**) + `process/briefings.py` (242 LOC, 10 free functions + registry). cognitive_loop.py 2719 → 1894 LOC (−30%).
 - **W14.8-11 ночной cycle** (~6-9ч итого) — sequential integration NREM (8) + lazy queue (9) + cross-batch REM (10) + synaptic homeostasis (11). Расширения над workspace primitive.
 - **W12 part Б jsonl_store primitive** (~1-2ч) → `src/storage/jsonl_store.py`. Лечит дубликат API в goals_store/plans/recurring/activity_log.
 - **W16.2 Analogy injection** (~3-3.5ч) → `src/transfer/analogies.py`. теперь разблокирован после W14.6
@@ -29,10 +31,11 @@
 - **W11 #5 chat package** (low) → подразумевается W14.6 закрыло путём split на io/routes/chat.py.
 
 **Не tech debt (decided 2026-04-29):**
+
 - `chat_history.py` — UI persistence layer, complementary с workspace. Не trim.
-  См. [src/chat_history.py module docstring](../src/chat_history.py).
-  Если позже захотим trim — детальный план в
-  [planning/chat-history-trim-plan.md](chat-history-trim-plan.md) (~2-2.5ч).
+См. [src/chat_history.py module docstring](../src/chat_history.py).
+Если позже захотим trim — детальный план в
+[planning/chat-history-trim-plan.md](chat-history-trim-plan.md) (~2-2.5ч).
 
 См. подробности в [W18](#w18--file-structure-as-ontology-mirror-meta-wave-ontology-derived) ниже.
 
@@ -44,20 +47,22 @@
 
 Workspace primitive (W14.1+) станет промежуточным хранилищем: компоненты пишут туда → единый append в чат. Часть routes ниже либо мигрируют под workspace API, либо станут не нужны:
 
-| Route | Status | Причина оставить пока |
-|---|---|---|
-| `/assist/history` | DEAD | Time-series snapshots — может пригодиться для timeline после workspace |
-| `/goals/solved/<ref>` | DEAD | Single snapshot retrieval — для UI deep-link на завершённую цель |
-| `/patterns`, `/patterns/run` | DEAD | Legacy weekday×category pattern-detector (pre-Signal) — оценить после workspace |
-| `/sensor/readings`, `/sensor/aggregate` | DEAD | Wire когда реальные адаптеры (Polar/AppleWatch) появятся |
-| `/graph/self`, `/graph/self/similar` | DEAD | History-as-graph view — может уйти в workspace timeline |
-| `/graph/actions-timeline` | DEAD | Action Memory timeline — wire в /lab или workspace |
-| `/graph/render-node` | DEAD | Partial render — orphan, скорее delete после W14 |
-| `/graph/brainstorm-seed` | DEAD | Seed для DMN bridge — internal? |
-| `/graph/consolidate`, `/graph/synthesize`, `/graph/tick` | DEAD/STUB | Manual triggers — часть может быть STUB логикой, exp-tier |
-| `/graph/horizon-feedback` | USED? | Feedback в Horizon — проверить deeper grep |
-| `/graph/compare` | USED? | Diff UI — проверить deeper grep |
-| `/hrv/calibrate` | DEAD | Для setup-flow physical device |
+
+| Route                                                    | Status    | Причина оставить пока                                                           |
+| -------------------------------------------------------- | --------- | ------------------------------------------------------------------------------- |
+| `/assist/history`                                        | DEAD      | Time-series snapshots — может пригодиться для timeline после workspace          |
+| `/goals/solved/<ref>`                                    | DEAD      | Single snapshot retrieval — для UI deep-link на завершённую цель                |
+| `/patterns`, `/patterns/run`                             | DEAD      | Legacy weekday×category pattern-detector (pre-Signal) — оценить после workspace |
+| `/sensor/readings`, `/sensor/aggregate`                  | DEAD      | Wire когда реальные адаптеры (Polar/AppleWatch) появятся                        |
+| `/graph/self`, `/graph/self/similar`                     | DEAD      | History-as-graph view — может уйти в workspace timeline                         |
+| `/graph/actions-timeline`                                | DEAD      | Action Memory timeline — wire в /lab или workspace                              |
+| `/graph/render-node`                                     | DEAD      | Partial render — orphan, скорее delete после W14                                |
+| `/graph/brainstorm-seed`                                 | DEAD      | Seed для DMN bridge — internal?                                                 |
+| `/graph/consolidate`, `/graph/synthesize`, `/graph/tick` | DEAD/STUB | Manual triggers — часть может быть STUB логикой, exp-tier                       |
+| `/graph/horizon-feedback`                                | USED?     | Feedback в Horizon — проверить deeper grep                                      |
+| `/graph/compare`                                         | USED?     | Diff UI — проверить deeper grep                                                 |
+| `/hrv/calibrate`                                         | DEAD      | Для setup-flow physical device                                                  |
+
 
 **Re-audit когда W14.1 готов** — часть routes исчезнет естественно.
 
@@ -67,7 +72,7 @@ Workspace primitive (W14.1+) станет промежуточным храни�
 
 ### W8 — rgk-spec strategic gaps (3-5ч, medium risk per item)
 
-[`docs/rgk-spec.md`](../docs/rgk-spec.md) §6 «Расхождения» отмечает 3 не-сделанных пункта. Пост-B5 substrate готов их закрыть.
+`[docs/rgk-spec.md](../docs/rgk-spec.md)` §6 «Расхождения» отмечает 3 не-сделанных пункта. Пост-B5 substrate готов их закрыть.
 
 #### #1. sync_regime 4 режима → R/C projection (1-2ч)
 
@@ -96,6 +101,7 @@ balance ∈ [0.3, 1.5] — diagnostic scalar, **не используется** 
 ### W10 — Optional: UserState shim deletion (2-4ч, high risk)
 
 UserState shim 451 LOC — backward-compat для 132 test refs. Production не использует. Если sweep:
+
 - Все `tests/test_capacity.py`, `test_metric_identity.py`, `test_rgk_properties.py`, `test_rgk_consolidation.py` переписать на `РГК()` + helper-фабрику для `set_capacity(rgk, zone, reasons)` etc.
 - Удалить class UserState + module-level `get_user_state/set_user_state`
 - `compute_sync_error/regime` остаются module-level (принимают rgk)
@@ -121,9 +127,10 @@ UserState shim 451 LOC — backward-compat для 132 test refs. Production не
 
 #### Часть А: добавить `tasks` слой (по spec)
 
-[`docs/task-tracker-design.md`](../docs/task-tracker-design.md) описывает **новое промежуточное звено** между goals (долгосрочные направления) и activity_log (что прямо сейчас). Текущие 6 слоёв (goals / recurring / constraints / plans / activity_log / patterns) — semantically разные, не объединяемые. `tasks` — седьмое звено: «конкретная работа с оценкой сложности».
+`[docs/task-tracker-design.md](../docs/task-tracker-design.md)` описывает **новое промежуточное звено** между goals (долгосрочные направления) и activity_log (что прямо сейчас). Текущие 6 слоёв (goals / recurring / constraints / plans / activity_log / patterns) — semantically разные, не объединяемые. `tasks` — седьмое звено: «конкретная работа с оценкой сложности».
 
 **Action:**
+
 1. `src/tasks.py` (~250 LOC) по spec §«Реализация»: add_task / schedule_task / start_task (через activity_log link) / complete_task / list_backlog_for_day.
 2. `data/tasks.jsonl` append-only.
 3. Endpoints `/tasks/add /schedule /start /done /defer /abandon`.
@@ -133,12 +140,14 @@ UserState shim 451 LOC — backward-compat для 132 test refs. Production не
 #### Часть Б: shared storage primitive (1-2ч, low risk)
 
 В trio `plans.py` + `recurring.py` + `goals_store.py` (1112 LOC) — каждый имеет **дубликат** API:
+
 - `_append(entry)` — atomic append в jsonl
 - `_read_all() -> list[dict]` — read raw events
 - `_replay() -> dict[id, state]` — fold events to current state
 - file lock + atomic write + rotation
 
 Один `src/jsonl_store.py` (~80 LOC):
+
 ```python
 class JsonlStore:
     def __init__(self, path, lock): ...
@@ -165,7 +174,7 @@ class JsonlStore:
 
 #### Что искать (audit аналогично W0)
 
-1. **Magic numbers** — hardcoded значения которые должны быть РГК const'ами или EMA decay'ями.
+1. **Magic numbers** — hardcoded значвфения которые должны быть РГК const'ами или EMA decay'ями.
 2. **Inline формулы** — расчёты которые дублируют `_rgk.X` методы.
 3. **Прямые state mutations** — `_rgk.user.gain.value = X` вместо `_rgk.u_X(...)`.
 4. **Bespoke flows которые могут быть Signal-producers** — Правило 1.
@@ -198,6 +207,7 @@ class JsonlStore:
 **Sub-waves (11 шагов, статус):**
 
 День — cheap workspace operations:
+
 - ✅ **W14.1** `src/memory/workspace.py` primitive + scope/expires_at fields (done 2026-04-29, +archive_expired bonus)
 - ✅ **W14.2** `/assist` + `/assist/chat/append` через workspace (done 2026-04-29)
 - ✅ **W14.3** alerts → workspace (done 2026-04-29 + W14.5c-state добавил state-indicator detectors)
@@ -206,17 +216,19 @@ class JsonlStore:
 - ⏳ **W14.9** Lazy LTM recall queue (`notes.queries` pattern + ночной recall) — отдельная wave
 
 Декомпозиция файлов:
+
 - ✅ **W14.6** assistant.py split → `src/io/routes/*.py` (done 2026-04-29: 2964 → 55 LOC bootstrap, 8 route модулей)
 - ⏳ **W14.7** cognitive_loop.py split → `bookkeeping.py` + briefings extract (`process/cognitive_loop.py` ещё ~2670 LOC)
 
 Ночь — 3-фазный sleep cycle:
+
 - ⏳ **W14.8** Phase 1 — Sequential integration NREM (workspace nodes → merge/promote/insight emergence)
 - ⏳ **W14.10** Phase 2 — Cross-batch REM scout (today_batch × random_old_LTM pump.scout)
 - ⏳ **W14.11** Phase 3 — Synaptic homeostasis (DECAY_FACTOR ночное на all LTM)
 
 **Достигнуто 2026-04-29:** assistant.py 2964 → 55 (bootstrap shell), workspace primitive working end-to-end (detector → Signal → Dispatcher → workspace → committed graph → UI graph queries). _alerts_queue + _recent_bridges + ACCUMULATING_ALERT_KINDS const удалены. 535 passed pyflakes 0.
 
-**Осталось:** W14.7 (~2-3ч) + W14.8-11 ночной cycle (~6-9ч). Это extensions над workspace primitive — не блокеры, но завершают полный design.
+**Осталось:** W14.7 (~~2-3ч) + W14.8-11 ночной cycle (~~6-9ч). Это extensions над workspace primitive — не блокеры, но завершают полный design.
 
 **Risk (актуальный):** ночной cycle time budget per phase; over-aggressive decay в W14.11.
 
@@ -230,9 +242,10 @@ class JsonlStore:
 
 Эволюция мысли (Игорь, 2026-04-27): «формула сложности задачи... по идее это разница между ожиданием и реальностью по Фристону. А вообще это чистая формула сколько энергии требуется за какой период».
 
-**`Power = U × V × P × interest × chem_modulator`** где `P = max(1, (T_norm/T_actual)^γ)`. Векторно по 3 контурам (phys/affect/cogload).
+`**Power = U × V × P × interest × chem_modulator`** где `P = max(1, (T_norm/T_actual)^γ)`. Векторно по 3 контурам (phys/affect/cogload).
 
 Унифицирует:
+
 - `estimated_complexity` arbitrary → derived
 - `cognitive_load_today` 6-observable → sum P_cogload
 - `urgency` arbitrary → power-derived
@@ -264,38 +277,37 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 
 **Concept:** «sync deficit → analogy injection». Всё что блокирует синхронизацию = повод для probe.
 
-| Deficit | Detector | Probe |
-|---|---|---|
-| **Empty content** ⭐ critical first contact | no goals + empty profile + low activity | «что для тебя сейчас важно? опиши день идеальный» |
-| Axis amplitude mismatch | `sync_error_wave.max_value > 0.4` | «вспомни случай когда [target_state]» (axis-specific) |
-| Phase mismatch | `_mismatch_count >= 2` | «опиши что сейчас меняется в твоём состоянии» |
-| Valence drift | sentiment EMA дрейф | «что радует/беспокоит?» |
-| Physical strain | NE high + HRV low + capacity red | «устал? что делал сегодня?» |
-| **Dislike-reformulate** | feedback=rejected с rephrase intent | LLM analogy → W16.5 |
+
+| Deficit                                    | Detector                                | Probe                                                 |
+| ------------------------------------------ | --------------------------------------- | ----------------------------------------------------- |
+| **Empty content** ⭐ critical first contact | no goals + empty profile + low activity | «что для тебя сейчас важно? опиши день идеальный»     |
+| Axis amplitude mismatch                    | `sync_error_wave.max_value > 0.4`       | «вспомни случай когда [target_state]» (axis-specific) |
+| Phase mismatch                             | `_mismatch_count >= 2`                  | «опиши что сейчас меняется в твоём состоянии»         |
+| Valence drift                              | sentiment EMA дрейф                     | «что радует/беспокоит?»                               |
+| Physical strain                            | NE high + HRV low + capacity red        | «устал? что делал сегодня?»                           |
+| **Dislike-reformulate**                    | feedback=rejected с rephrase intent     | LLM analogy → W16.5                                   |
+
 
 **Empty state — самое главное.** Новый юзер пустой → нет goals → Baddle буквально не с чем sync'аться → sync_error_wave всегда максимальный по дефолту.
 
 **Implementation:**
 
 1. **Core engine** (`src/analogies.py`):
-   - Question library — 10-15 questions × 8-region map ([user_state_map.py](../src/user_state_map.py)) — single source of truth для target_axes.
-   - `pick_analogy(context, rgk_state)` → relevant question по deficit kind.
-   - `apply_response(text, target_axes)` → embedding similarity → resonance score → blend `current = α·current + (1−α)·target` с `α = 0.5 · resonance_score`.
-   - Rate limiting — 1-2 probe в день, dedup by deficit kind.
-   - `data/analogies_log.jsonl` для replay + cross-reference в W16.5.
-
+  - Question library — 10-15 questions × 8-region map ([user_state_map.py](../src/user_state_map.py)) — single source of truth для target_axes.
+  - `pick_analogy(context, rgk_state)` → relevant question по deficit kind.
+  - `apply_response(text, target_axes)` → embedding similarity → resonance score → blend `current = α·current + (1−α)·target` с `α = 0.5 · resonance_score`.
+  - Rate limiting — 1-2 probe в день, dedup by deficit kind.
+  - `data/analogies_log.jsonl` для replay + cross-reference в W16.5.
 2. **Detectors:** `detect_empty_state_probe`, `detect_axis_mismatch_probe`, `detect_phase_mismatch_probe`. Valence/physical — opt-in последующие waves.
-
 3. **Signal kind** = новый `analogy_probe` (отличается от `observation_suggestion` — request user content, не feed). Card kind=`analogy_probe` рендерится в чате с textarea + submit.
-
 4. **Endpoint:** `POST /analogy/answer` `{key, text}` → `{target_state, resonance, axes_updated, accepted}`.
-
 5. **Like/Dislike segmentation** на 👎 ([assistant.js:1014](../static/js/assistant.js)):
-   - 👎 → modal popup «плохой ответ / надо переформулировать?» (2 кнопки).
-   - «плохой» → existing rejected feedback flow.
-   - «переформулировать» → log `data/feedback_refinements.jsonl` с reason=`rephrase_requested` + `POST /feedback/refine`. LLM = W16.5.
+  - 👎 → modal popup «плохой ответ / надо переформулировать?» (2 кнопки).
+  - «плохой» → existing rejected feedback flow.
+  - «переформулировать» → log `data/feedback_refinements.jsonl` с reason=`rephrase_requested` + `POST /feedback/refine`. LLM = W16.5.
 
 **Empty state behaviour (mild + повторение):**
+
 - Initial trigger при empty профиле → 1 probe.
 - Repeat если still empty → каждые 2-3 дня с другим вопросом.
 - Stop после первого goal или 3+ profile entries.
@@ -330,15 +342,18 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 
 **Соответствие подгрупп графа → директории:**
 
-| Граф | Директория | Что внутри |
-|---|---|---|
-| H.1 Substrate (узлы 56-62) | `src/substrate/` | РГК (rgk.py), 5-axis chem, balance(), R/C, sync_error_wave, phase_per_axis |
-| H.2 Process (узлы 63-67) | `src/process/` | NAND tick (nand.py), detectors, signals + dispatcher, cognitive_loop, Friston PE |
-| H.3 Memory (узлы 68-72) | `src/memory/` | graph_logic (LTM), workspace.py (W14.1), action_memory, consolidation, state_graph |
-| H.4 Transfer (узлы 73-76) | `src/transfer/` | analogies.py (W16.2), feedback_refinements, outbound LLM (W16.5) |
-| H.5 Capacity & UI (узлы 77-82) | `src/capacity/` + `src/ui_render/` | capacity 3-zone, power.py (W15), named_state, cone_ui logic, outcome dashboard |
+
+| Граф                           | Директория                         | Что внутри                                                                         |
+| ------------------------------ | ---------------------------------- | ---------------------------------------------------------------------------------- |
+| H.1 Substrate (узлы 56-62)     | `src/substrate/`                   | РГК (rgk.py), 5-axis chem, balance(), R/C, sync_error_wave, phase_per_axis         |
+| H.2 Process (узлы 63-67)       | `src/process/`                     | NAND tick (nand.py), detectors, signals + dispatcher, cognitive_loop, Friston PE   |
+| H.3 Memory (узлы 68-72)        | `src/memory/`                      | graph_logic (LTM), workspace.py (W14.1), action_memory, consolidation, state_graph |
+| H.4 Transfer (узлы 73-76)      | `src/transfer/`                    | analogies.py (W16.2), feedback_refinements, outbound LLM (W16.5)                   |
+| H.5 Capacity & UI (узлы 77-82) | `src/capacity/` + `src/ui_render/` | capacity 3-zone, power.py (W15), named_state, cone_ui logic, outcome dashboard     |
+
 
 Плюс две технических группы (не из графа, но необходимые):
+
 - `src/sensors/` — уже сделано (W11 #4) — телесный интерфейс
 - `src/io/` — Flask routes (HTTP layer)
 - `src/storage/` — jsonl primitives (W12 part Б), отделённые от концептуальной memory
@@ -351,6 +366,7 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 4. ✅ **Разделено `memory/` (концепции) и `storage/` (jsonl primitives).** Memory — что и как помнится; storage — техническая I/O. Это разрешает напряжение W12 part Б.
 
 **Симптомы текущей структуры (что лечится):**
+
 - РГК substrate разбит между `rgk.py` + `horizon.py` + `user_state.py` → собирается в `substrate/`.
 - Mental operators (distinct / pump / elaborate / smartdc / collapse) — больше **не отдельная группа**, а часть `process/`. Решает W11 #7 без extract preconditions.
 - Storage primitives (`goals_store` + `plans` + `recurring` + `activity_log`) → `storage/` с общим `jsonl_store.py`.
@@ -358,6 +374,7 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 - `cognitive_loop.py` 2628 LOC → `process/cognitive_loop.py` + extract bookkeeping/briefings.
 
 **Связь с existing waves (что куда после реализации):**
+
 - W11 #5 (chat package) → `ui_render/chat.py` или `io/routes/chat.py`
 - W11 #7 (operators) → **отменяется**: операторы остаются в `process/` рядом с NAND
 - W12 part Б (jsonl_store) → `storage/jsonl_store.py`
@@ -371,6 +388,7 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 То есть **многие waves становятся частями W18**, не самостоятельными. Это согласует план.
 
 **Готовность по подгруппам:**
+
 - ✅ `sensors/` — done (W11 #4)
 - ✅ `substrate/` — done (W18 Phase 1.1, 2026-04-29)
 - ✅ `process/` — done (W18 Phase 1.2, 2026-04-29)
@@ -406,14 +424,16 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 
 ### Открытые углы (tech debt)
 
-| # | Угол | Где | Plan |
-|---|---|---|---|
-| 1 | `consolidation` остаётся в `process/`, не перенесён в `memory/` | `src/process/consolidation.py` | Переоценить после W14.7-11 — если используется только в night cycle (не в process tick), мигрировать в `memory/` |
-| 2 | Test coverage для 8 новых io/routes/ файлов не добавлен | `tests/` | Wire smoke tests `tests/test_routes_smoke.py` через Flask test_client при touching любой route. Не блокер пока existing integration tests pass |
-| 3 | CLAUDE.md / docs/ не обновлены про новую `src/io/` структуру | docs/architecture-rules.md, docs/foundation.md | Update при следующей docs-sync wave (после W14.7 наверное) |
-| 4 | `bookmark` route использует `graph_logic._add_node` напрямую, не через workspace | `src/io/routes/chat.py` /assist/bookmark | Defensible (insight_bookmark = explicit user mark, не event) — но inconsistent с другими routes. При W14.7+ выровнять на `workspace.record_committed(action_kind='insight_bookmark')` |
-| 5 | `ui.py` импортирует `from src.assistant import assistant_bp` — backward-compat | `ui.py:34` | Обновить на `from src.io.routes import assistant_bp` (cosmetic). Cleanup в любой touch ui.py wave |
-| 6 | `daily_spent` dead metric (post-Phase C dual-pool removal) — пишется в `state["daily_spent"]` через `_check_activity_cost`, но никто не читает (grep src/ + UI = 0) | `bookkeeping.py:_check_activity_cost` | Либо удалить `_check_activity_cost` целиком (dead collector), либо wire `daily_spent` в capacity computation (W15 territory). Текущий cost-write — no-op для cognition |
+
+| #   | Угол                                                                                                                                                                | Где                                            | Plan                                                                                                                                                                                  |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `consolidation` остаётся в `process/`, не перенесён в `memory/`                                                                                                     | `src/process/consolidation.py`                 | Переоценить после W14.7-11 — если используется только в night cycle (не в process tick), мигрировать в `memory/`                                                                      |
+| 2   | Test coverage для 8 новых io/routes/ файлов не добавлен                                                                                                             | `tests/`                                       | Wire smoke tests `tests/test_routes_smoke.py` через Flask test_client при touching любой route. Не блокер пока existing integration tests pass                                        |
+| 3   | CLAUDE.md / docs/ не обновлены про новую `src/io/` структуру                                                                                                        | docs/architecture-rules.md, docs/foundation.md | Update при следующей docs-sync wave (после W14.7 наверное)                                                                                                                            |
+| 4   | `bookmark` route использует `graph_logic._add_node` напрямую, не через workspace                                                                                    | `src/io/routes/chat.py` /assist/bookmark       | Defensible (insight_bookmark = explicit user mark, не event) — но inconsistent с другими routes. При W14.7+ выровнять на `workspace.record_committed(action_kind='insight_bookmark')` |
+| 5   | `ui.py` импортирует `from src.assistant import assistant_bp` — backward-compat                                                                                      | `ui.py:34`                                     | Обновить на `from src.io.routes import assistant_bp` (cosmetic). Cleanup в любой touch ui.py wave                                                                                     |
+| 6   | `daily_spent` dead metric (post-Phase C dual-pool removal) — пишется в `state["daily_spent"]` через `_check_activity_cost`, но никто не читает (grep src/ + UI = 0) | `bookkeeping.py:_check_activity_cost`          | Либо удалить `_check_activity_cost` целиком (dead collector), либо wire `daily_spent` в capacity computation (W15 territory). Текущий cost-write — no-op для cognition                |
+
 
 ### Design deviations — статус 2026-04-29
 
@@ -421,14 +441,17 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 
 ⏳ **2 deviations остаются TODO** для W14.5+ (will close через **code update**, не design):
 
-| # | Что сейчас | Что должно стать | Wave |
-|---|---|---|---|
-| 5 | Generic `synthesize_similar` (text concatenation) для всех kinds | Per-kind strategies: `pump.scout` для sync_seeking; `consolidation._collapse_cluster_to_node` для observation_suggestion; `SmartDC` для alerts | W14.5+ |
-| 4b | Scout/dmn-bridge immediate `record_committed` | Если bridges станут потоком (background scout каждые 5 мин с регулярными hits) — переключить на `accumulate=True` path для cross-processing над bridges | W14.5+ или W14.7 |
+
+| #   | Что сейчас                                                       | Что должно стать                                                                                                                                        | Wave             |
+| --- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| 5   | Generic `synthesize_similar` (text concatenation) для всех kinds | Per-kind strategies: `pump.scout` для sync_seeking; `consolidation._collapse_cluster_to_node` для observation_suggestion; `SmartDC` для alerts          | W14.5+           |
+| 4b  | Scout/dmn-bridge immediate `record_committed`                    | Если bridges станут потоком (background scout каждые 5 мин с регулярными hits) — переключить на `accumulate=True` path для cross-processing над bridges | W14.5+ или W14.7 |
+
 
 См. **TODO для W14.5+** в `planning/workspace-design.md` §W14.5.
 
 **Закрытые deviations (в design):**
+
 1. `add(source, kind)` → `add(actor, action_kind)` — Action Memory taxonomy
 2. `actor="baddle"` only → `actor: "baddle"|"user"` — user_chat тоже в workspace
 3. Briefings `accumulate=True, ttl=3600` → `accumulate=False, immediate, ttl=24h/7d` — explicit POST publication
@@ -436,6 +459,9 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 
 ### Decisions (не tech debt, не deviations — explicit choices)
 
-| Item | Decision | Документация |
-|---|---|---|
+
+| Item                   | Decision                                                     | Документация                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
 | `chat_history.py` trim | **Не trim** — UI persistence layer complementary с workspace | Module docstring `src/chat_history.py` + детальный план если позже решим: [chat-history-trim-plan.md](chat-history-trim-plan.md) |
+
+
