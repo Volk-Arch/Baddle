@@ -1013,13 +1013,11 @@ class CognitiveLoop(BookkeepingMixin):
         nodes_created = card.get("nodes_created") or 0
         trace_len = len(card.get("trace") or [])
 
-        # Side effect: action в графе для morning_briefing query (W14.5c-3).
+        # Action граф запись делегирована _emit_alert (W13 audit fix):
+        # дубликата не было — раньше _record_baddle_action писал ноду до
+        # Dispatcher decision, _emit_alert писал вторую после. Теперь
+        # одна запись, после успешного dispatch.
         if synthesis:
-            self._record_baddle_action(
-                "dmn_deep",
-                text=f"[deep-research] {goal_text[:40]}: {synthesis[:80]}",
-                extras={"quality": 0.7, "source": "dmn_deep"},
-            )
             # Phase D: System ACh boost — DMN deep research success.
             # Quality proxy = min(1.0, nodes_created/10) — research breadth.
             try:
@@ -1309,16 +1307,6 @@ class CognitiveLoop(BookkeepingMixin):
         bridge_text = (bridge.get("text") or "").strip()
         if quality <= 0.5 or len(bridge_text) < 10:
             return None
-
-        # Side effects (произошли — bridge production реален независимо от
-        # dispatcher decision). _recent_bridges deque удалён в W14.5c-3:
-        # _record_baddle_action сразу пишет в граф, list_recent_bridges
-        # читает.
-        self._record_baddle_action(
-            "dmn_bridge",
-            text=f"DMN bridge: {bridge_text[:120]}",
-            extras={"quality": round(quality, 3), "source": "dmn"},
-        )
 
         # Phase D: System ACh boost — DMN нашёл значимый мост (quality > 0.5).
         # Closes 50% отложенных Phase D feeders (см. docs/neurochem-design.md §6.5).
@@ -1827,12 +1815,19 @@ class CognitiveLoop(BookkeepingMixin):
             )
             return
 
-        workspace.record_committed(
+        idx = workspace.record_committed(
             actor="baddle", action_kind=sig.type, text=text,
             urgency=float(sig.urgency), accumulate=False,
             dedup_key=sig.dedup_key, ttl_seconds=ttl,
             extras=dict(sig.content),
         )
+        # W13 audit fix: outcome tracking buffer для DMN/scout/sync_seeking
+        # actions. Раньше делалось preemptively через _record_baddle_action в
+        # _run_* (до Dispatcher decision → дубль граф ноды). Теперь только
+        # post-dispatch. Recovery от created_at в _check_action_outcomes
+        # handles missing entries.
+        if idx is not None:
+            self._open_actions[idx] = now
 
     def get_status(self) -> dict:
         now = time.time()
