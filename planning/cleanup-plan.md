@@ -67,23 +67,15 @@ Workspace primitive (W14.1+) станет промежуточным храни�
 
 ---
 
-### W8 — rgk-spec strategic gaps (3-5ч, medium risk per item)
+### W8 — rgk-spec strategic gaps (2-4ч, medium risk per item)
 
-`[docs/rgk-spec.md](../docs/rgk-spec.md)` §6 «Расхождения» отмечает 3 не-сделанных пункта. Пост-B5 substrate готов их закрыть.
+`[docs/rgk-spec.md](../docs/rgk-spec.md)` §6 «Расхождения» — 2 оставшихся пункта (#2 closed 2026-04-30 audit как no-op — counter-wave 2-layer penalty в Dispatcher + workspace.select).
 
 #### #1. sync_regime 4 режима → R/C projection (1-2ч)
 
 `compute_sync_regime` returns FLOW/REST/PROTECT/CONFESS — но это **проекция** R/C × (user_state, system_state) на 2D. РГК-spec предлагает: `sync_regime = project_regime(R_or_C, user_level, system_level)`.
 
 **Action:** переписать `compute_sync_regime` через `r.user.mode` + `system.mode` + state_levels. 4 strings остаются как UI labels. Логика становится таблицей не if-каскадом.
-
-#### #2. Counter-wave channel selector (2-3ч)
-
-13 детекторов независимо решают «давить или нет». РГК §6 предлагает: `if user_mode == 'C': emit_counter(channel_selector(state))`. Сейчас в W0 я только понизил urgency push-style сигналов на 0.3 при mode='C' — это базовая инверсия.
-
-**Action:** проверить — реально ли 13 детекторов имеют bespoke counter-wave logic, или dispatcher's urgency_penalty достаточно. Возможно single function `select_counter_channel(state) → "text" | "tone" | "silence" | "regime"` уже излишня — Dispatcher делает то же.
-
-**Risk:** может оказаться что existing dispatcher penalty закрывает. Тогда W8.#2 = no-op + закрыть как «уже сделано».
 
 #### #3. balance() как control signal (1-2ч)
 
