@@ -68,9 +68,6 @@ Workspace primitive (W14.1+) станет промежуточным храни�
 
 `[docs/rgk-spec.md](../docs/rgk-spec.md)` §6 «Расхождения» — все актуальные пункты закрыты:
 
-- **#1 ✅** sync_regime → R/C projection (table over `user.mode` × `system.mode` × levels). `compute_sync_regime` теперь derived label, гистерезис R↔C наследуется автоматически.
-- **#2 ✅** Counter-wave (closed 2026-04-30 audit как no-op — 2-layer penalty в Dispatcher + workspace.select уже централизована).
-- **#3 ✅** balance() как control signal: `is_push_muted(rgk) = (mode == 'C') OR (balance > 1.5)` — extension R/C logic. Apathy (`balance < 0.5`) — tone gate (gentle тон сохраняется).
 - **#4 deferred** glutamate (rgk-spec §4) — 6-я ось, нет clear feeder. Не делаем пока.
 
 ---
