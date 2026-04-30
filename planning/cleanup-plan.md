@@ -413,6 +413,7 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 | 3 | CLAUDE.md / docs/ не обновлены про новую `src/io/` структуру | docs/architecture-rules.md, docs/foundation.md | Update при следующей docs-sync wave (после W14.7 наверное) |
 | 4 | `bookmark` route использует `graph_logic._add_node` напрямую, не через workspace | `src/io/routes/chat.py` /assist/bookmark | Defensible (insight_bookmark = explicit user mark, не event) — но inconsistent с другими routes. При W14.7+ выровнять на `workspace.record_committed(action_kind='insight_bookmark')` |
 | 5 | `ui.py` импортирует `from src.assistant import assistant_bp` — backward-compat | `ui.py:34` | Обновить на `from src.io.routes import assistant_bp` (cosmetic). Cleanup в любой touch ui.py wave |
+| 6 | `daily_spent` dead metric (post-Phase C dual-pool removal) — пишется в `state["daily_spent"]` через `_check_activity_cost`, но никто не читает (grep src/ + UI = 0) | `bookkeeping.py:_check_activity_cost` | Либо удалить `_check_activity_cost` целиком (dead collector), либо wire `daily_spent` в capacity computation (W15 territory). Текущий cost-write — no-op для cognition |
 
 ### Design deviations — статус 2026-04-29
 
