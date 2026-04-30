@@ -2,7 +2,7 @@
 
 W16 sub-waves:
   - W16.2 ✅ analogies — sync deficit detector → probe в чате → blend chem
-  - W16.5 ⏳ outbound — LLM reformulation на feedback=rejected с rephrase intent
+  - W16.5 ✅ refine — LLM reformulation на feedback=rejected с rephrase intent
 
 Concept: «sync deficit → analogy injection». Каждое блокирование синхронизации
 (empty content / axis amplitude / phase mismatch / valence drift / physical
@@ -20,6 +20,11 @@ from .analogies import (
     QUESTIONS,
     Question,
 )
+from .refine import (
+    pull_resonance_examples,
+    refine_via_llm,
+    log_refinement,
+)
 
 __all__ = [
     "pick_analogy",
@@ -27,4 +32,7 @@ __all__ = [
     "questions_for_deficit",
     "QUESTIONS",
     "Question",
+    "pull_resonance_examples",
+    "refine_via_llm",
+    "log_refinement",
 ]

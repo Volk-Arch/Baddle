@@ -34,7 +34,7 @@
 Active candidates (`git log --oneline -10` для последних коммитов):
 
 - **W16.3 Few-shot bias calibration** (~1-2ч) — initial bias_coefficient через 3-5 examples при первом task в category.
-- **W16.5 Outbound LLM analogies** (~2-3ч) — reformulation на 👎 reject. Открывает Like/Dislike segmentation.
+- **W16.4 Adiabatic adjustment** (thin glue) — analogies в morning briefing для axis с большим sync_error_wave. Slim wave над W16.2 + W16.5.
 - **W15 Power formula** (~16-22ч) — большая, центральная.
 - **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5445 LOC → 12 файлов по UI домену. Аналог W18 для frontend.
 - **W6 routes re-audit** (~1-1.5ч) — после W14 часть DEAD routes стали orphan.
@@ -168,7 +168,7 @@ Resonance scoring — двухслойная:
 
 44 tests, 697 passed total. Browser smoke verified (probe card → fill → submit → chem shift `da, serotonin, ne, ach, gaba → explore`).
 
-**Like/Dislike 👎 segmentation** отложен на W16.5 (нужен outbound LLM reformulation).
+**Like/Dislike 👎 segmentation** ✅ done в W16.5 — см. ниже.
 
 #### W16.3 — Few-shot bias calibration (1-2ч)
 
@@ -178,9 +178,32 @@ Resonance scoring — двухслойная:
 
 При больших sync_error_wave[axis] — система генерирует analogies для axis в morning briefing. Закрывает sub-task **«стабильность волны при передаче»** — система проверяет не дрифтует ли её spectrum под user input. После W16.2 (analogy engine) и W16.5 (outbound) — может быть thin glue layer над ними.
 
-#### W16.5 — Outbound LLM analogies (2-3ч, после W16.2)
+#### W16.5 ✅ done 2026-04-30 — Outbound LLM analogies / response refine
 
-При feedback=rejected + reason=`rephrase_requested` (segmented dislike из W16.2) → LLM генерит reformulation через user's known patterns (analogies_log + accepted responses). Hook в deep response retry path. Substrate готовится в W16.2 — feedback_refinements jsonl + analogies log.
+**👎 segmentation modal** на любой card с feedback row (dialectic / comparison / ideas_list): «плохой по сути» → existing rejected flow; «надо переформулировать» → POST `/feedback/refine`.
+
+**Backend** ([src/transfer/refine.py](../src/transfer/refine.py), ~150 LOC):
+
+- `pull_resonance_examples(limit=5)` — accepted answers из `data/analogies_log.jsonl` (event=answer, accepted=True), newest-first, минимум 10 chars text. Это «стиль юзера» — что он сам писал в моменты резонанса.
+- `refine_via_llm(original, examples, lang)` — LLM rewrite original в стиле examples. RU/EN system prompts. Пустые examples → generic rewrite. None при API failure.
+- `log_refinement(...)` → `data/feedback_refinements.jsonl` для replay/audit.
+
+**Endpoint** `POST /feedback/refine {original, lang}` ([src/io/routes/transfer.py](../src/io/routes/transfer.py)) — pull examples → refine → log → return `{ok, refined, examples_used}` или 503 на LLM failure.
+
+**Frontend** ([static/js/assistant.js](../static/js/assistant.js)):
+
+- `_feedbackButtons(messageText)` теперь принимает text → embed в `data-msg-text` attr.
+- `assistFeedbackOnCard(kind, btn)` — на 👎 + есть text → modal segmentation, иначе старый `assistFeedback(kind)`.
+- `_showRejectModal` — inline modal под feedback row, два варианта.
+- 3 callers (dialectic / comparison / ideas_list) обновлены передавать synthesis/reason/ideas как text.
+
+**Tests** ([tests/test_w16_refine.py](../tests/test_w16_refine.py)) — 15 tests:
+- `pull_examples`: empty / accepted-only filter / newest-first / too-short skip / limit
+- `refine_via_llm`: LLM call mock / empty original → None / LLM failure → None / no examples generic / prompt structure
+- `log_refinement`: jsonl append (success + failure entries)
+- Route `/feedback/refine`: missing original → 400 / LLM failure → 503 / success → refined / log written
+
+712 passed. Browser smoke (mocked LLM): 👎 dialectic card → modal → «переформулировать» → refined message появляется новым assistant msg под original card. No console errors.
 
 ---
 

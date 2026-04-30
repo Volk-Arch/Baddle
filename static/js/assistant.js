@@ -812,7 +812,7 @@ function assistRenderCard(card) {
           <div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:4px;">SYNTHESIS${card.confidence ? ` · confidence ${Math.round(card.confidence*100)}%` : ''}</div>
           <div style="font-size:13px;color:#e4e4e7;">${_esc(card.synthesis)}</div>
         </div>
-        ${_feedbackButtons()}
+        ${_feedbackButtons(card.synthesis)}
       </div>`;
   }
   else if (card.type === 'comparison') {
@@ -831,7 +831,7 @@ function assistRenderCard(card) {
         ${optionsHtml}
         ${card.reason ? `<div style="margin-top:10px;font-size:12px;color:#a1a1aa;"><b style="color:#818cf8;">Почему:</b> ${_esc(card.reason)}</div>` : ''}
         ${card.risk ? `<div style="margin-top:6px;font-size:12px;color:#f59e0b;"><b>⚠ Риск:</b> ${_esc(card.risk)}</div>` : ''}
-        ${_feedbackButtons()}
+        ${_feedbackButtons([card.reason, card.risk].filter(Boolean).join(' / '))}
       </div>`;
   }
   else if (card.type === 'bayesian') {
@@ -863,7 +863,7 @@ function assistRenderCard(card) {
       <div style="padding:14px;background:#1f1f23;border-radius:14px;">
         ${ideasHtml}
         ${verifiedHtml}
-        ${_feedbackButtons()}
+        ${_feedbackButtons((card.verified_first && card.verified_first.synthesis) || (card.ideas || []).join(' / '))}
       </div>`;
   }
   else if (card.type === 'decompose_suggestion') {
@@ -1063,6 +1063,7 @@ function _esc(s) {
 
 // ── User feedback buttons on cards (FE-5) ──────────────────────────────
 // Sends feedback to CognitiveState → DA_phasic + S drift.
+// W16.5: на 👎 — modal segmentation «плохой / переформулировать».
 async function assistFeedback(kind) {
   try {
     const r = await fetch('/assist/feedback', {
@@ -1081,11 +1082,87 @@ async function assistFeedback(kind) {
   }
 }
 
-function _feedbackButtons() {
-  return `<div class="assist-feedback-row">
-    <button onclick="assistFeedback('accepted')" class="assist-fb-btn assist-fb-accept" title="Полезно: +DA, S↑">👍</button>
-    <button onclick="assistFeedback('rejected')" class="assist-fb-btn assist-fb-reject" title="Не то: −DA, S↓">👎</button>
-    <button onclick="assistFeedback('ignored')" class="assist-fb-btn" title="Нейтрально">—</button>
+// W16.5: 👎 segmentation handler. Если есть text — спрашиваем юзера
+// «плохой ответ или надо переформулировать?». Без text — просто rejected.
+async function assistFeedbackOnCard(kind, btn) {
+  // Find text from data attr на ближайшем .assist-feedback-row
+  const row = btn?.closest?.('.assist-feedback-row');
+  const text = row?.dataset?.msgText || '';
+
+  if (kind !== 'rejected' || !text) {
+    return assistFeedback(kind);
+  }
+  // 👎 + есть оригинал → modal segmentation
+  _showRejectModal(row, text);
+}
+
+function _showRejectModal(row, originalText) {
+  // Inline modal под feedback row — два варианта.
+  const existing = row.parentElement.querySelector('.fb-reject-modal');
+  if (existing) { existing.remove(); }
+
+  const modal = document.createElement('div');
+  modal.className = 'fb-reject-modal';
+  modal.style.cssText = 'margin-top:8px;padding:10px 12px;background:#1c1010;border:1px solid #7f1d1d;border-radius:8px';
+  modal.innerHTML = `
+    <div style="font-size:11px;color:#fca5a5;margin-bottom:8px">
+      Что не так с ответом?
+    </div>
+    <div style="display:flex;gap:6px">
+      <button data-fb-bad style="flex:1;background:#27272a;color:#e4e4e7;border:1px solid #3f3f46;border-radius:6px;padding:6px 12px;font-size:11px;cursor:pointer">Плохой по сути</button>
+      <button data-fb-rephrase style="flex:1;background:#1e3a5f;color:#bfdbfe;border:1px solid #1e40af;border-radius:6px;padding:6px 12px;font-size:11px;cursor:pointer">Надо переформулировать</button>
+    </div>
+    <div data-fb-result style="margin-top:8px;font-size:10px;color:#52525b;display:none"></div>
+  `;
+  row.parentElement.appendChild(modal);
+
+  modal.querySelector('[data-fb-bad]').addEventListener('click', async () => {
+    modal.remove();
+    await assistFeedback('rejected');
+  });
+
+  modal.querySelector('[data-fb-rephrase]').addEventListener('click', async () => {
+    const btn = modal.querySelector('[data-fb-rephrase]');
+    const result = modal.querySelector('[data-fb-result]');
+    btn.disabled = true; btn.textContent = 'Перефразирую…';
+    result.style.display = 'block';
+    result.textContent = 'LLM rewrite через стиль твоих accepted ответов…';
+    try {
+      const lang = (document.getElementById('lang-select') || {}).value || 'ru';
+      const r = await fetch('/feedback/refine', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ original: originalText, lang }),
+      });
+      const d = await r.json();
+      if (d.ok && d.refined) {
+        // Render refined как новое сообщение под оригиналом
+        const meta = lang === 'ru' ? 'Перефразировано' : 'Rephrased';
+        const sub = `↻ на основе ${d.examples_used || 0} accepted examples`;
+        assistAddMsg('assistant', d.refined, { mode_name: meta, mode_sub: sub });
+        modal.remove();
+      } else {
+        result.style.color = '#f87171';
+        result.textContent = '⚠ ' + (d.error || 'refine failed');
+        btn.disabled = false; btn.textContent = 'Надо переформулировать';
+      }
+    } catch (e) {
+      result.style.color = '#f87171';
+      result.textContent = '⚠ network error';
+      btn.disabled = false; btn.textContent = 'Надо переформулировать';
+    }
+  });
+}
+
+function _feedbackButtons(messageText) {
+  // messageText — для W16.5 segmentation. Encoded в data-attr (HTML-escaped).
+  // Длинные тексты обрезаем до 4000 chars (DOM attr practical limit).
+  const text = (messageText || '').slice(0, 4000);
+  const escText = _esc(text).replace(/\n/g, ' ').replace(/\r/g, '');
+  return `<div class="assist-feedback-row" data-msg-text="${escText}">
+    <button onclick="assistFeedbackOnCard('accepted', this)" class="assist-fb-btn assist-fb-accept" title="Полезно: +DA, S↑">👍</button>
+    <button onclick="assistFeedbackOnCard('rejected', this)" class="assist-fb-btn assist-fb-reject" title="Не то: −DA, S↓">👎</button>
+    <button onclick="assistFeedbackOnCard('ignored', this)" class="assist-fb-btn" title="Нейтрально">—</button>
   </div>`;
 }
 
