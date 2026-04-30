@@ -704,11 +704,13 @@ def test_activity_zone_none_for_normal(ctx):
 
 
 def test_all_detectors_registered():
-    """Sanity check: DETECTORS has all (3 state + 4 simple + 5 medium + 4 heavy = 16).
+    """Sanity check: DETECTORS has all (3 state + 4 simple + 5 medium + 4 heavy
+    + 3 W16.2 analogy probes = 19).
     State indicators (regime/capacity_red/activity_zone) добавлены в W14.5c.
+    Analogy probes (empty/axis/phase) добавлены в W16.2.
     """
     from src.process.detectors import DETECTORS
-    assert len(DETECTORS) == 16
+    assert len(DETECTORS) == 19
 
 
 # ── Common contract ───────────────────────────────────────────────────────

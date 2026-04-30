@@ -1049,6 +1049,144 @@ def detect_night_cycle(ctx: DetectorContext) -> Optional[Signal]:
     return _delegate_heavy(ctx, "_run_night_cycle", "detect_night_cycle")
 
 
+# ── W16.2 — Analogy injection probes ─────────────────────────────────────────
+#
+# Sync deficit detector → probe в чате через workspace. См.
+# docs/synchronization.md + docs/foundation.md § Origin question.
+# Реализация: src/transfer/analogies.py.
+
+def _build_analogy_signal(question, ctx: DetectorContext) -> Signal:
+    """Helper: Signal envelope для analogy_probe из Question."""
+    return Signal(
+        type="analogy_probe",
+        urgency=0.6,
+        content={
+            "type": "analogy_probe",
+            "severity": "info",
+            "text": f"📡 {question.text_ru}",
+            "card": {
+                "type": "analogy_probe",
+                "title": question.text_ru,
+                "question_key": question.key,
+                "deficit_kind": question.deficit_kind,
+                "target_state_key": question.target_state_key,
+            },
+        },
+        # Probe живёт 2 часа — после либо ответил, либо не критично сейчас
+        expires_at=ctx.now + 7200,
+        dedup_key=f"analogy_probe:{question.deficit_kind}",
+        source="detect_analogy_probe",
+        # Accumulating: пройдёт через workspace.select с push-mute если mode='C'
+        accumulating=True,
+    )
+
+
+def detect_empty_state_probe(ctx: DetectorContext) -> Optional[Signal]:
+    """Empty state ⭐ critical first contact: no goals + empty profile.
+
+    Новый юзер без goals и preferences → нечем sync'аться → sync_error_wave
+    максимальный по дефолту. Один probe раз в 2-3 дня (dedup_key: 24h cooldown
+    + analogies_log replay).
+
+    Stop condition (handled в pick_analogy через rate limit + caller):
+    после первого goal или 3+ profile entries — деффект исчезает естественно
+    (detector возвращает None).
+    """
+    try:
+        from ..storage.goals_store import list_goals
+        from ..storage.user_profile import load_profile, CATEGORIES
+
+        # Skip если есть active goals
+        try:
+            open_goals = list_goals(status="open")
+            if open_goals:
+                return None
+        except Exception:
+            pass
+
+        # Skip если profile не пустой (≥3 entries в любой категории)
+        try:
+            profile = load_profile()
+            cats = profile.get("categories") or {}
+            total_entries = sum(
+                len((cats.get(c) or {}).get("preferences") or [])
+                + len((cats.get(c) or {}).get("constraints") or [])
+                for c in CATEGORIES
+            )
+            if total_entries >= 3:
+                return None
+        except Exception:
+            pass
+
+        # Pick question (rate-limited internally)
+        from ..transfer.analogies import pick_analogy, mark_emitted
+        question = pick_analogy("empty", now=ctx.now)
+        if question is None:
+            return None
+        sig = _build_analogy_signal(question, ctx)
+        # Mark emitted now (rate-limit accounting). Дублирующий dedup_key в
+        # workspace + Dispatcher dedup надёжно блокируют повтор внутри сессии,
+        # rate limit 24h — между сессиями.
+        mark_emitted(question, now=ctx.now)
+        return sig
+    except Exception as e:
+        log.debug(f"[detect_empty_state_probe] failed: {e}")
+        return None
+
+
+def detect_axis_mismatch_probe(ctx: DetectorContext) -> Optional[Signal]:
+    """Axis amplitude mismatch: sync_error_wave.max_value > 0.4.
+
+    Один axis расходится больше остальных → пробинг axis-specific question.
+    Question library покрывает все 5 user-low directions (см. _AXIS_FIELDS
+    в user_state.py — DA/5HT/NE/ACh/GABA).
+    """
+    try:
+        wave = ctx.rgk.sync_error_wave()
+        max_val = float(wave.get("max_value") or 0)
+        if max_val < 0.4:
+            return None
+        max_axis = wave.get("max_axis")
+        if not max_axis:
+            return None
+
+        from ..transfer.analogies import pick_analogy, mark_emitted
+        question = pick_analogy("axis", now=ctx.now, axis_name=max_axis)
+        if question is None:
+            return None
+        sig = _build_analogy_signal(question, ctx)
+        mark_emitted(question, now=ctx.now)
+        return sig
+    except Exception as e:
+        log.debug(f"[detect_axis_mismatch_probe] failed: {e}")
+        return None
+
+
+def detect_phase_mismatch_probe(ctx: DetectorContext) -> Optional[Signal]:
+    """Phase mismatch: phases._mismatch_count >= 2.
+
+    Юзер и system расходятся в фазе по 2+ осям одновременно — сигнал что
+    user меняет состояние в одну сторону, system в другую. Generic question
+    про что меняется в состоянии.
+    """
+    try:
+        phases = ctx.rgk.phase_per_axis()
+        mismatch_count = int(phases.get("_mismatch_count") or 0)
+        if mismatch_count < 2:
+            return None
+
+        from ..transfer.analogies import pick_analogy, mark_emitted
+        question = pick_analogy("phase", now=ctx.now)
+        if question is None:
+            return None
+        sig = _build_analogy_signal(question, ctx)
+        mark_emitted(question, now=ctx.now)
+        return sig
+    except Exception as e:
+        log.debug(f"[detect_phase_mismatch_probe] failed: {e}")
+        return None
+
+
 # ── DETECTORS registry — все 13 ────────────────────────────────────────────
 
 DETECTORS: list[Callable[[DetectorContext], DetectorReturn]] = [
@@ -1074,6 +1212,10 @@ DETECTORS: list[Callable[[DetectorContext], DetectorReturn]] = [
     detect_dmn_deep_research,
     detect_dmn_converge,
     detect_night_cycle,
+    # W16.2 — Analogy injection probes
+    detect_empty_state_probe,
+    detect_axis_mismatch_probe,
+    detect_phase_mismatch_probe,
 ]
 
 

@@ -29,6 +29,7 @@ PUSH_KINDS = {
     "brief_morning",
     "brief_weekly",
     "overnight_insight",
+    "analogy_probe",        # W16.2 — system asks user a probe question
 }
 
 COUNTER_WAVE_PENALTY = 0.3
@@ -421,6 +422,25 @@ def archive_expired(now: Optional[float] = None) -> int:
         for node in _graph["nodes"]:
             if (node.get("scope") == "workspace"
                     and (node.get("expires_at") or 0) <= now):
+                node["scope"] = "archived"
+                count += 1
+    return count
+
+
+def archive_by_dedup(dedup_key: str) -> int:
+    """Workspace-ноды с заданным dedup_key → scope='archived'.
+
+    Используется для «отозвать probe» когда юзер ответил (W16.2 /analogy/answer):
+    workspace.add создал probe-карточку с dedup_key, после ответа маркируем
+    archived чтобы UI убрал из feed. Не удаляем — replay сохраняется.
+    """
+    if not dedup_key:
+        return 0
+    count = 0
+    with graph_lock:
+        for node in _graph["nodes"]:
+            if (node.get("scope") == "workspace"
+                    and node.get("dedup_key") == dedup_key):
                 node["scope"] = "archived"
                 count += 1
     return count

@@ -11,6 +11,7 @@ Blueprint объявляется здесь, child modules регистриру�
   profile.py    — /profile/* (get/add/remove/context/learn)
   briefings.py  — /assist/morning + /assist/weekly + /assist/alerts
   tasks.py      — /tasks/* (W12 part А)
+  transfer.py   — /analogy/* (W16.2 analogy injection)
   misc.py       — /sensor/* + /patterns/* + /debug/* + /assist/decompose
 
 Naming `assistant_bp` сохранено backward-compat (ui.py делает
@@ -21,6 +22,6 @@ from flask import Blueprint
 assistant_bp = Blueprint("assistant", __name__)
 
 # Child modules регистрируют routes (импорт triggers @assistant_bp.route).
-from . import chat, goals, profile, activity, plans, checkins, briefings, misc, tasks
+from . import chat, goals, profile, activity, plans, checkins, briefings, misc, tasks, transfer
 __all__ = ["assistant_bp", "chat", "goals", "profile", "activity", "plans",
-           "checkins", "briefings", "misc", "tasks"]
+           "checkins", "briefings", "misc", "tasks", "transfer"]

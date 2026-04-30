@@ -32,7 +32,8 @@
 
 Active candidates (`git log --oneline -10` для последних коммитов):
 
-- **W16.2 Analogy injection** (~3-3.5ч) — разблокирован после W14 closure.
+- **W16.3 Few-shot bias calibration** (~1-2ч) — initial bias_coefficient через 3-5 examples при первом task в category.
+- **W16.5 Outbound LLM analogies** (~2-3ч) — reformulation на 👎 reject. Открывает Like/Dislike segmentation.
 - **W15 Power formula** (~16-22ч) — большая, центральная.
 - **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5445 LOC → 12 файлов по UI домену. Аналог W18 для frontend.
 - **W6 routes re-audit** (~1-1.5ч) — после W14 часть DEAD routes стали orphan.
@@ -146,46 +147,13 @@ W12 (tasks layer) ✅ done independently — W15 подключит `Power.coglo
 
 W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. Spectral diagnosis: где расхождение + в каких axes user ускоряется относительно system.
 
-#### W16.2 — Analogy injection layer (3-3.5ч)
+#### W16.2 ✅ done 2026-04-30 — Analogy injection layer
 
-**Сдвиг от первоначального plan'а:** не отдельный onboarding endpoint в Settings (никто туда не зайдёт), а **слой analogy injection** в chat/alert flows — там где deficit замечается. Делать **после** W14 chat unification ✅ — probe = ещё один component с тем же контрактом.
+`src/transfer/analogies.py` (~330 LOC): 10 questions × {empty/axis_5/phase} deficits + `pick_analogy` (rate limit 1-2/day, dedup by deficit_kind 24h) + `apply_response` (resonance score → blend chem `α = 1 − 0.5·resonance` к target_state из 8-region map) + `data/analogies_log.jsonl` для replay. 3 detectors в `src/process/detectors.py`: `detect_empty_state_probe` (no goals + empty profile) / `detect_axis_mismatch_probe` (`sync_error_wave.max_value > 0.4`) / `detect_phase_mismatch_probe` (`_mismatch_count >= 2`). Все три эмитят `Signal(type="analogy_probe", accumulating=True)` → workspace → `/assist/alerts` → JS card. Endpoint `POST /analogy/answer {key, text}` в `src/io/routes/transfer.py`. UI card с textarea + submit/dismiss в `assistRenderCard`. `workspace.archive_by_dedup` helper для отзыва probe после ответа.
 
-**Concept:** «sync deficit → analogy injection». Всё что блокирует синхронизацию = повод для probe.
+Resonance scoring — MVP: длина текста + dismissive markers (`не знаю` etc). 0..0.8 (0.8 reserved для embedding-based в W16.5). 26 tests, 679 passed total. Browser smoke verified (probe card → fill → submit → chem shift `da, serotonin, ne, ach, gaba → explore`).
 
-
-| Deficit                                    | Detector                                | Probe                                                 |
-| ------------------------------------------ | --------------------------------------- | ----------------------------------------------------- |
-| **Empty content** ⭐ critical first contact | no goals + empty profile + low activity | «что для тебя сейчас важно? опиши день идеальный»     |
-| Axis amplitude mismatch                    | `sync_error_wave.max_value > 0.4`       | «вспомни случай когда [target_state]» (axis-specific) |
-| Phase mismatch                             | `_mismatch_count >= 2`                  | «опиши что сейчас меняется в твоём состоянии»         |
-| Valence drift                              | sentiment EMA дрейф                     | «что радует/беспокоит?»                               |
-| Physical strain                            | NE high + HRV low + capacity red        | «устал? что делал сегодня?»                           |
-| **Dislike-reformulate**                    | feedback=rejected с rephrase intent     | LLM analogy → W16.5                                   |
-
-
-**Empty state — самое главное.** Новый юзер пустой → нет goals → Baddle буквально не с чем sync'аться → sync_error_wave всегда максимальный по дефолту.
-
-**Implementation:**
-
-1. **Core engine** (`src/transfer/analogies.py`):
-  - Question library — 10-15 questions × 8-region map ([user_state_map.py](../src/substrate/user_state_map.py)) — single source of truth для target_axes.
-  - `pick_analogy(context, rgk_state)` → relevant question по deficit kind.
-  - `apply_response(text, target_axes)` → embedding similarity → resonance score → blend `current = α·current + (1−α)·target` с `α = 0.5 · resonance_score`.
-  - Rate limiting — 1-2 probe в день, dedup by deficit kind.
-  - `data/analogies_log.jsonl` для replay + cross-reference в W16.5.
-2. **Detectors:** `detect_empty_state_probe`, `detect_axis_mismatch_probe`, `detect_phase_mismatch_probe`. Valence/physical — opt-in последующие waves.
-3. **Signal kind** = новый `analogy_probe` (отличается от `observation_suggestion` — request user content, не feed). Card kind=`analogy_probe` рендерится в чате с textarea + submit.
-4. **Endpoint:** `POST /analogy/answer` `{key, text}` → `{target_state, resonance, axes_updated, accepted}`.
-5. **Like/Dislike segmentation** на 👎 ([assistant.js](../static/js/assistant.js)):
-  - 👎 → modal popup «плохой ответ / надо переформулировать?» (2 кнопки).
-  - «плохой» → existing rejected feedback flow.
-  - «переформулировать» → log `data/feedback_refinements.jsonl` с reason=`rephrase_requested` + `POST /feedback/refine`. LLM = W16.5.
-
-**Empty state behaviour (mild + повторение):**
-
-- Initial trigger при empty профиле → 1 probe.
-- Repeat если still empty → каждые 2-3 дня с другим вопросом.
-- Stop после первого goal или 3+ profile entries.
+**Like/Dislike 👎 segmentation** отложен на W16.5 (нужен outbound LLM reformulation).
 
 #### W16.3 — Few-shot bias calibration (1-2ч)
 

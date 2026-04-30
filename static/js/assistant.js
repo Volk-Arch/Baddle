@@ -433,6 +433,79 @@ function assistRenderCard(card) {
     return wrapper;
   }
 
+  if (card.type === 'analogy_probe') {
+    // W16.2 — sync deficit detector → probe в чате. Юзер пишет ответ в textarea
+    // → POST /analogy/answer → blend chem к target_state. См. docs/synchronization.md.
+    const cardId = 'analogy-probe-' + Math.random().toString(36).slice(2, 9);
+    const deficitLabel = ({
+      empty: 'первичный контакт',
+      phase: 'фазовый сдвиг',
+    }[card.deficit_kind] || (card.deficit_kind || '').replace(/^axis_/, 'ось ').replace(/_/g, ' '));
+    wrapper.innerHTML = `
+      <div id="${cardId}" style="padding:12px 14px;background:#0c1220;border:1px solid #1e3a5f;border-radius:12px;color:#e4e4e7">
+        <div style="font-size:10px;color:#60a5fa;font-weight:600;margin-bottom:6px">
+          📡 RESONANCE PROBE · ${_esc(deficitLabel)}
+        </div>
+        <div style="font-size:13px;margin-bottom:10px;line-height:1.4">${_esc(card.title)}</div>
+        <textarea data-probe-text rows="2" placeholder="Ответь свободно, любыми словами"
+                  style="width:100%;background:#18181b;color:#e4e4e7;border:1px solid #27272a;border-radius:6px;padding:8px;font-size:12px;font-family:inherit;resize:vertical;box-sizing:border-box"></textarea>
+        <div style="margin-top:8px;display:flex;gap:6px;justify-content:flex-end">
+          <button data-probe-dismiss style="background:transparent;color:#71717a;border:1px solid #3f3f46;border-radius:6px;padding:5px 12px;font-size:11px;cursor:pointer">Пропустить</button>
+          <button data-probe-submit style="background:#1e40af;color:white;border:none;border-radius:6px;padding:5px 14px;font-size:11px;font-weight:600;cursor:pointer">Ответить</button>
+        </div>
+        <div data-probe-result style="margin-top:8px;font-size:10px;color:#52525b;display:none"></div>
+      </div>`;
+    const submitBtn = wrapper.querySelector('[data-probe-submit]');
+    const dismissBtn = wrapper.querySelector('[data-probe-dismiss]');
+    const ta = wrapper.querySelector('[data-probe-text]');
+    const resultEl = wrapper.querySelector('[data-probe-result]');
+
+    submitBtn.addEventListener('click', async () => {
+      const text = (ta.value || '').trim();
+      if (text.length < 3) { ta.focus(); return; }
+      submitBtn.disabled = true; submitBtn.textContent = 'Отправляю…';
+      try {
+        const res = await fetch('/analogy/answer', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({key: card.question_key, text}),
+        });
+        const d = await res.json();
+        if (d.ok) {
+          // Show тонкий feedback и закрываем card
+          const r = (d.resonance || 0).toFixed(2);
+          const updated = (d.axes_updated || []).join(', ');
+          resultEl.style.display = 'block';
+          resultEl.textContent = d.accepted
+            ? `✓ resonance ${r} · сдвиг: ${updated || '—'} → ${d.target_state}`
+            : `… слабая вовлечённость (resonance ${r}), не достаточно для сдвига`;
+          submitBtn.style.display = 'none';
+          dismissBtn.textContent = 'Закрыть';
+          ta.disabled = true;
+        } else {
+          resultEl.style.display = 'block';
+          resultEl.style.color = '#f87171';
+          resultEl.textContent = '⚠ ' + (d.error || 'failed');
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Ответить';
+        }
+      } catch (e) {
+        resultEl.style.display = 'block';
+        resultEl.style.color = '#f87171';
+        resultEl.textContent = '⚠ network error';
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Ответить';
+      }
+    });
+
+    dismissBtn.addEventListener('click', () => {
+      const c = document.getElementById(cardId);
+      if (c) c.style.display = 'none';
+    });
+
+    return wrapper;
+  }
+
   if (card.type === 'deep_comparison') {
     // Comparative deep: opt1 vs opt2 vs opt3 — pro/con + pairwise winner.
     const detail = card.hypothesis_detail || [];
@@ -3102,6 +3175,22 @@ async function assistPollAlerts() {
           if (container && typeof assistRenderCard === 'function') {
             container.appendChild(assistRenderCard(cardWithIntro));
             _chatStorePush({ kind: 'card', card: cardWithIntro });
+            container.scrollTop = container.scrollHeight;
+          }
+          if (typeof _incrChatUnread === 'function') _incrChatUnread();
+          return;
+        }
+        // W16.2 Analogy probe: sync deficit detector → probe в чате.
+        // Card содержит question_key + deficit_kind + target_state_key.
+        // Юзер пишет ответ в textarea → POST /analogy/answer → blend chem.
+        if (a.type === 'analogy_probe' && a.card) {
+          const key = 'analogy:' + (a.card.deficit_kind || '') + ':' + (a.card.question_key || '');
+          if (_assistLastAlertTypes.has(key)) return;
+          _assistLastAlertTypes.add(key);
+          const container = document.getElementById('assist-messages');
+          if (container && typeof assistRenderCard === 'function') {
+            container.appendChild(assistRenderCard(a.card));
+            _chatStorePush({ kind: 'card', card: a.card });
             container.scrollTop = container.scrollHeight;
           }
           if (typeof _incrChatUnread === 'function') _incrChatUnread();
