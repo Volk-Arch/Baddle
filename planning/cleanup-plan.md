@@ -99,25 +99,6 @@ UserState shim 451 LOC — backward-compat для 132 test refs. Production не
 
 ---
 
-### W12 — Tasks redesign + shared storage primitive — ✅ closed 2026-04-30
-
-**Verify cleanup landed:**
-- `git log --grep="W12"` → 4 commits (part Б primitive + 3 phases part А)
-- `src/tasks.py` exists (~410 LOC), `src/storage/jsonl_store.py` (118 LOC)
-- `src/io/routes/tasks.py` (8 endpoints)
-- `tests/test_tasks.py` (30) + `tests/test_tasks_routes.py` (11) + `tests/test_jsonl_store.py` (11)
-- Briefings: `_briefing_tasks` + `_briefing_touched_yesterday` в `_BRIEFING_SECTIONS`
-- Bookkeeping: `_check_touch_reset` в midnight cron
-- UI: `#tasks-panel` в taskplayer, `tasksRender()` / `tasksAddNew()` / etc в assistant.js
-- Briefing-card actions: `task_start:<id>` через `_BRIEF_ACTION_MAP['task_start']` → `tasksStartFromBriefing`
-- evening_retro: `task_summary` field в content + UI render
-
-**Что осталось pending:**
-- Часть В: `docs/ontology.md` § tasks — sync под spec (низкий приоритет, opportunistic при следующем docs-pass).
-- Калибровка сложности bias correction loop (Phase 3 spec) — passive 1-2 мес data accumulation. Инфра готова: `surprise_at_start` пишется в activity_log, evening retro prompt'ит на estimate, `update_task_complexity` API. Loop само-калибровки (estimated vs actual) ещё не реализован — TODO когда данных хватит.
-
----
-
 ### W14 — Workspace primitive + sleep cycle — ✅ closed 2026-04-30
 
 **Verify cleanup landed:** `git log --grep="W14"` → 11 sub-waves; `src/memory/workspace.py`
@@ -149,11 +130,11 @@ surprise gate в low-conf assist) → Open угол #2.
 - `dispatcher.budget = 5/hour` константа → `available_capacity_now`
 - **activity-based energy spend** (W13 #6 deferral) → wire `cost_per_min(activity)` table из [activity_log.py:464](../src/activity_log.py:464) в `Power.cogload` aggregation. Сейчас `_check_activity_cost` collector пишет `state["daily_spent"]` без consumer (Phase B/C extension over `decision_cost`, осиротел после dual-pool→3-zone в Phase C). Правильная shape: `_rgk.spend_power(cogload, cost_per_min(act) × time × interest × chem_modulator)`. До W15 — collector работает no-op, не удаляем чтобы не терять rate constants.
 
-**7 sub-waves:** primitive → tasks storage (W12 объединён) → live tracking → interest → calibration loop → dispatcher closure → vector capacity check.
+**7 sub-waves:** primitive → live tracking → interest → calibration loop → dispatcher closure → vector capacity check + bias correction (см. [calibration-design.md](calibration-design.md) — отдельный design doc для tasks bias correction Phase 3).
 
 **Не блокирует** B5 / W6-11 / W14. Параллельно или после.
 
-W12 (tasks redesign) **поглощается** в W15.2 — реализуем сразу с Power-полями.
+W12 (tasks layer) ✅ done independently — W15 подключит `Power.cogload` к существующим `estimated_complexity` через bias correction (см. calibration-design.md Phase 3.3).
 
 ---
 
@@ -303,7 +284,7 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 
 1. ✅ **Фаза 1 — стабильные подгруппы** (2026-04-29). substrate/ + process/ через `git mv`. 2 commit, identity preserved.
 2. ✅ **Фаза 2 — memory/** (2026-04-30). `workspace.py` (W14.1) + `graph_logic.py` + `state_graph.py` + `consolidation.py` через `git mv` + bulk import sweep (~50 sites src/ + tests/). 556 passed, pyflakes 0.
-3. ✅ **Фаза 3 — storage/** (2026-04-30). `jsonl_store.py` + migrated 3 stores (plans / goals_store / activity_log). recurring.py использует goals_store через `_replay` импорт. Tasks слой (W12 part А) при появлении подключится тривиально (5 строк).
+3. ✅ **Фаза 3 — storage/** (2026-04-30). `jsonl_store.py` + migrated 4 stores (plans / goals_store / activity_log / tasks). recurring.py использует goals_store через `_replay` импорт.
 4. ✅ **Фаза 4 — io/** (2026-04-29). assistant.py 2964 → 55 LOC. state.py + 8 routes файлов. W14.6 done.
 5. **Фаза 5 — capacity + transfer.** capacity/ после W15 (Power), transfer/ после W16.2.
 
