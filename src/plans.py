@@ -32,7 +32,6 @@ Plan ↔ Recurring goal: `goal_id` связывает plan с recurring-цель
 Одно действие в UI — два обновлённых источника истины.
 """
 from __future__ import annotations
-import json
 import logging
 import time
 import uuid
@@ -42,37 +41,68 @@ from typing import Optional
 log = logging.getLogger(__name__)
 
 from .paths import PLANS_FILE as _PLANS_FILE
+from .storage.jsonl_store import JsonlStore
+
+_store = JsonlStore(_PLANS_FILE, log_prefix="plans")
 
 
 def _append(entry: dict):
-    entry.setdefault("ts", time.time())
-    try:
-        with _PLANS_FILE.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except Exception as e:
-        log.warning(f"[plans] append failed: {e}")
+    _store.append(entry)
 
 
 def _read_all() -> list[dict]:
-    if not _PLANS_FILE.exists():
-        return []
-    out = []
-    try:
-        with _PLANS_FILE.open("r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    out.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-    except Exception as e:
-        log.warning(f"[plans] read failed: {e}")
-    return out
+    return _store.read_all()
 
 
 # ── Replay: build current state from events ────────────────────────────────
+
+def _fold_plan_event(state: dict, e: dict) -> None:
+    pid = e.get("id")
+    if not pid:
+        return
+    act = e.get("action")
+    if act == "create":
+        state[pid] = {
+            "id": pid,
+            "name": e.get("name", ""),
+            "category": e.get("category"),
+            "ts_start": e.get("ts_start"),
+            "ts_end": e.get("ts_end"),
+            "recurring": e.get("recurring"),
+            "goal_id": e.get("goal_id"),  # link к recurring goal
+            "expected_difficulty": e.get("expected_difficulty"),
+            "note": e.get("note", ""),
+            "created_at": e.get("ts"),
+            "status": "active",
+            "completions": [],
+            "skips": [],
+        }
+    elif pid in state:
+        p = state[pid]
+        if act == "complete":
+            p["completions"].append({
+                "for_date": e.get("for_date"),
+                "actual_ts": e.get("actual_ts") or e.get("ts"),
+                "actual_difficulty": e.get("actual_difficulty"),
+                "note": e.get("note"),
+            })
+            if not p.get("recurring"):
+                p["status"] = "done"
+        elif act == "skip":
+            p["skips"].append({
+                "for_date": e.get("for_date"),
+                "ts": e.get("ts"),
+                "reason": e.get("reason"),
+            })
+        elif act == "update":
+            for k, v in (e.get("fields") or {}).items():
+                if k in {"name", "category", "ts_start", "ts_end",
+                        "recurring", "goal_id",
+                        "expected_difficulty", "note"}:
+                    p[k] = v
+        elif act == "delete":
+            p["status"] = "deleted"
+
 
 def _replay() -> dict[str, dict]:
     """Вернуть {plan_id: plan} с полями:
@@ -81,54 +111,7 @@ def _replay() -> dict[str, dict]:
       completions: list[{for_date, actual_ts, actual_difficulty, note}],
       skips: list[{for_date, reason}]
     """
-    state: dict[str, dict] = {}
-    for e in _read_all():
-        pid = e.get("id")
-        if not pid:
-            continue
-        act = e.get("action")
-        if act == "create":
-            state[pid] = {
-                "id": pid,
-                "name": e.get("name", ""),
-                "category": e.get("category"),
-                "ts_start": e.get("ts_start"),
-                "ts_end": e.get("ts_end"),
-                "recurring": e.get("recurring"),
-                "goal_id": e.get("goal_id"),  # link к recurring goal
-                "expected_difficulty": e.get("expected_difficulty"),
-                "note": e.get("note", ""),
-                "created_at": e.get("ts"),
-                "status": "active",
-                "completions": [],
-                "skips": [],
-            }
-        elif pid in state:
-            p = state[pid]
-            if act == "complete":
-                p["completions"].append({
-                    "for_date": e.get("for_date"),
-                    "actual_ts": e.get("actual_ts") or e.get("ts"),
-                    "actual_difficulty": e.get("actual_difficulty"),
-                    "note": e.get("note"),
-                })
-                if not p.get("recurring"):
-                    p["status"] = "done"
-            elif act == "skip":
-                p["skips"].append({
-                    "for_date": e.get("for_date"),
-                    "ts": e.get("ts"),
-                    "reason": e.get("reason"),
-                })
-            elif act == "update":
-                for k, v in (e.get("fields") or {}).items():
-                    if k in {"name", "category", "ts_start", "ts_end",
-                            "recurring", "goal_id",
-                            "expected_difficulty", "note"}:
-                        p[k] = v
-            elif act == "delete":
-                p["status"] = "deleted"
-    return state
+    return _store.replay(_fold_plan_event)
 
 
 # ── CRUD ──────────────────────────────────────────────────────────────────

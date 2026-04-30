@@ -23,7 +23,6 @@ state-indicator detectors → split assistant.py
 
 ### Recommended next session actions
 
-- **W12 part Б jsonl_store primitive** (~1-2ч) → `src/storage/jsonl_store.py`. Лечит дубликат API в goals_store/plans/recurring/activity_log.
 - **W16.2 Analogy injection** (~3-3.5ч) → `src/transfer/analogies.py`. Разблокирован после W14.6.
 - **W15 Power formula** (~16-22ч) → `src/capacity/power.py`. Большая, не блокер. Подключит W14.9 (`execute_deep` retrieval-gate → add_note_query) и закроет W13 #6 deferred (`daily_spent` через `Power.cogload`).
 
@@ -114,28 +113,15 @@ UserState shim 451 LOC — backward-compat для 132 test refs. Production не
 4. `_check_daily_briefing` расширяется: candidate'ы из backlog по capacity-зоне (zone red → 0 task; yellow → ≤2 light; green → ≤4 любых).
 5. UI taskplayer panel — backlog + briefing-карточка с кнопками-задачами.
 
-#### Часть Б: shared storage primitive (1-2ч, low risk)
+#### Часть Б ✅ closed 2026-04-30 — `src/storage/jsonl_store.py`
 
-В trio `plans.py` + `recurring.py` + `goals_store.py` (1112 LOC) — каждый имеет **дубликат** API:
+`JsonlStore(path, log_prefix)` с `append/read_all/replay(fold_fn)` API.
+Migrated `plans.py / goals_store.py / activity_log.py` — каждый держит
+`_store = JsonlStore(...)` instance + thin `_append/_read_all/_replay`
+wrappers + extracted `_fold_*_event` функции.
 
-- `_append(entry)` — atomic append в jsonl
-- `_read_all() -> list[dict]` — read raw events
-- `_replay() -> dict[id, state]` — fold events to current state
-- file lock + atomic write + rotation
-
-Один `src/jsonl_store.py` (~80 LOC):
-
-```python
-class JsonlStore:
-    def __init__(self, path, lock): ...
-    def append(self, event): ...
-    def read_all(self) -> list[dict]: ...
-    def replay(self, fold_fn) -> dict: ...
-```
-
-Использует: `plans / recurring / goals_store / activity_log / tasks`. Каждый передаёт свой `fold_fn`. Дубликат `_append/_read_all/_replay` исчезает в 5 файлах. Ожидаемый delta: −150..−250 LOC.
-
-**Risk:** атомарность file ops critical (concurrent /assist requests мутируют). Тесты на race conditions обязательны.
+W18 Фаза 3 (storage/) — теперь ✅. Расширения когда tasks слой (Часть А)
+прибавится — добавляет 5-линейный module setup.
 
 #### Часть В: ontology drift (опц)
 
@@ -340,7 +326,7 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 - ✅ `memory/` — done (W14.1 + W18 Фаза 2, 2026-04-30) — `workspace.py` (W14.1) + `graph_logic.py` + `state_graph.py` + `consolidation.py` (Фаза 2 mechanical migration).
 - ⏳ `transfer/` — ждёт W16.2
 - ⏳ `capacity/` — ждёт W15 (Power) + extract из user_state.py
-- ⏳ `storage/` — ждёт W12 part Б
+- ✅ `storage/` — done (W12 part Б, 2026-04-30) — `jsonl_store.py` + 3 migrated stores (goals_store / plans / activity_log)
 - ✅ `chat/` — done (W11 #5, 2026-04-30) — `routes.py` + `history.py` (UI persistence, decided не trim) + `commands.py` (slash-prefilter)
 - ⏳ `ui_render/` — пусто пока. Capacity/named_state/cone_ui rendering helpers могут переехать сюда позже (после W15 Power).
 
@@ -348,7 +334,7 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 
 1. ✅ **Фаза 1 — стабильные подгруппы** (2026-04-29). substrate/ + process/ через `git mv`. 2 commit, identity preserved.
 2. ✅ **Фаза 2 — memory/** (2026-04-30). `workspace.py` (W14.1) + `graph_logic.py` + `state_graph.py` + `consolidation.py` через `git mv` + bulk import sweep (~50 sites src/ + tests/). 556 passed, pyflakes 0.
-3. **Фаза 3 — storage/** ждёт W12 part Б. jsonl_store → goals + plans + recurring + activity_log.
+3. ✅ **Фаза 3 — storage/** (2026-04-30). `jsonl_store.py` + migrated 3 stores (plans / goals_store / activity_log). recurring.py использует goals_store через `_replay` импорт. Tasks слой (W12 part А) при появлении подключится тривиально (5 строк).
 4. ✅ **Фаза 4 — io/** (2026-04-29). assistant.py 2964 → 55 LOC. state.py + 8 routes файлов. W14.6 done.
 5. **Фаза 5 — capacity + transfer.** capacity/ после W15 (Power), transfer/ после W16.2.
 

@@ -35,12 +35,16 @@ def temp_data_dir(monkeypatch, tmp_path):
     from src import goals_store
     monkeypatch.setattr(goals_store, "_GOALS_FILE", tmp_data / "goals.jsonl")
     monkeypatch.setattr(goals_store, "_GOALS_ARCHIVE_DIR", tmp_data / "archives")
+    # W12 part Б: JsonlStore instance держит свою копию path — патчим тоже.
+    monkeypatch.setattr(goals_store._store, "path", tmp_data / "goals.jsonl")
 
     from src import activity_log
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_data / "activity.jsonl")
+    monkeypatch.setattr(activity_log._store, "path", tmp_data / "activity.jsonl")
 
     from src import plans
     monkeypatch.setattr(plans, "_PLANS_FILE", tmp_data / "plans.jsonl")
+    monkeypatch.setattr(plans._store, "path", tmp_data / "plans.jsonl")
 
     # checkins/patterns/user_profile тоже делают `from .paths import X as Y`
     # — monkey-patch на paths.Y не меняет module.Y. Патчим явно.

@@ -22,7 +22,6 @@ Baddle знает скаляры (HRV, DA/S/NE, daily_remaining), но не зн
 
 Активная задача — последний `start` без последующего `stop` для того же id.
 """
-import json
 import logging
 import time
 import uuid
@@ -67,35 +66,75 @@ def detect_category(name: str) -> Optional[str]:
 
 # ── Storage primitives ────────────────────────────────────────────────────
 
+from .storage.jsonl_store import JsonlStore
+
+_store = JsonlStore(_ACTIVITY_FILE, log_prefix="activity_log")
+
+
 def _append(entry: dict):
-    entry.setdefault("ts", time.time())
-    try:
-        with _ACTIVITY_FILE.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except Exception as e:
-        log.warning(f"[activity_log] append failed: {e}")
+    _store.append(entry)
 
 
 def _read_all() -> list[dict]:
-    if not _ACTIVITY_FILE.exists():
-        return []
-    out: list[dict] = []
-    try:
-        with _ACTIVITY_FILE.open("r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    out.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-    except Exception as e:
-        log.warning(f"[activity_log] read failed: {e}")
-    return out
+    return _store.read_all()
 
 
 # ── Replay: восстановление состояния задач ───────────────────────────────
+
+def _fold_activity_event(state: dict, e: dict) -> None:
+    aid = e.get("id")
+    if not aid:
+        return
+    act = e.get("action")
+    if act == "delete":
+        state.pop(aid, None)
+        return
+    if act == "start":
+        state[aid] = {
+            "id": aid,
+            "name": e.get("name", ""),
+            "category": e.get("category"),
+            "node_index": e.get("node_index"),
+            "started_at": e.get("ts"),
+            "stopped_at": None,
+            "duration_s": None,
+            "status": "active",
+            "stop_reason": None,
+            # Phase C: surprise tracking для cognitive_load complexity
+            "surprise_at_start": float(e.get("surprise_at_start") or 0.0),
+            "surprise_at_stop": None,
+            "surprise_delta": None,
+        }
+    elif aid in state:
+        rec = state[aid]
+        if act == "stop":
+            rec["status"] = "done"
+            rec["stopped_at"] = e.get("ts")
+            rec["stop_reason"] = e.get("reason") or "manual"
+            if rec.get("started_at"):
+                rec["duration_s"] = float(rec["stopped_at"]) - float(rec["started_at"])
+            # Phase C: surprise_delta = stop - start
+            if "surprise_at_stop" in e:
+                try:
+                    stop_v = float(e.get("surprise_at_stop") or 0.0)
+                    rec["surprise_at_stop"] = stop_v
+                    rec["surprise_delta"] = round(
+                        stop_v - rec.get("surprise_at_start", 0.0), 4)
+                except (TypeError, ValueError):
+                    pass
+        elif act == "update":
+            for k, v in (e.get("fields") or {}).items():
+                if k in {"name", "category", "node_index"}:
+                    rec[k] = v
+                elif k in {"started_at", "stopped_at"}:
+                    try:
+                        rec[k] = float(v)
+                    except (TypeError, ValueError):
+                        continue
+            # Пересчёт duration при изменении времени
+            if rec.get("started_at") and rec.get("stopped_at"):
+                rec["duration_s"] = float(rec["stopped_at"]) - float(rec["started_at"])
+
 
 def _replay() -> dict[str, dict]:
     """Построить {activity_id: {...}} по event log.
@@ -103,61 +142,7 @@ def _replay() -> dict[str, dict]:
     Поля: id, name, category, node_index, started_at, stopped_at,
           duration_s, status ("active" | "done").
     """
-    state: dict[str, dict] = {}
-    for e in _read_all():
-        aid = e.get("id")
-        if not aid:
-            continue
-        act = e.get("action")
-        if act == "delete":
-            state.pop(aid, None)
-            continue
-        if act == "start":
-            state[aid] = {
-                "id": aid,
-                "name": e.get("name", ""),
-                "category": e.get("category"),
-                "node_index": e.get("node_index"),
-                "started_at": e.get("ts"),
-                "stopped_at": None,
-                "duration_s": None,
-                "status": "active",
-                "stop_reason": None,
-                # Phase C: surprise tracking для cognitive_load complexity
-                "surprise_at_start": float(e.get("surprise_at_start") or 0.0),
-                "surprise_at_stop": None,
-                "surprise_delta": None,
-            }
-        elif aid in state:
-            rec = state[aid]
-            if act == "stop":
-                rec["status"] = "done"
-                rec["stopped_at"] = e.get("ts")
-                rec["stop_reason"] = e.get("reason") or "manual"
-                if rec.get("started_at"):
-                    rec["duration_s"] = float(rec["stopped_at"]) - float(rec["started_at"])
-                # Phase C: surprise_delta = stop - start
-                if "surprise_at_stop" in e:
-                    try:
-                        stop_v = float(e.get("surprise_at_stop") or 0.0)
-                        rec["surprise_at_stop"] = stop_v
-                        rec["surprise_delta"] = round(
-                            stop_v - rec.get("surprise_at_start", 0.0), 4)
-                    except (TypeError, ValueError):
-                        pass
-            elif act == "update":
-                for k, v in (e.get("fields") or {}).items():
-                    if k in {"name", "category", "node_index"}:
-                        rec[k] = v
-                    elif k in {"started_at", "stopped_at"}:
-                        try:
-                            rec[k] = float(v)
-                        except (TypeError, ValueError):
-                            continue
-                # Пересчёт duration при изменении времени
-                if rec.get("started_at") and rec.get("stopped_at"):
-                    rec["duration_s"] = float(rec["stopped_at"]) - float(rec["started_at"])
-    return state
+    return _store.replay(_fold_activity_event)
 
 
 def get_active() -> Optional[dict]:

@@ -35,20 +35,19 @@ from typing import Optional
 log = logging.getLogger(__name__)
 
 from .paths import GOALS_FILE as _GOALS_FILE, DATA_DIR
+from .storage.jsonl_store import JsonlStore
+
 _GOALS_ARCHIVE_DIR = DATA_DIR / "archives"
 
 # Rotation parameters
 _ROTATE_SIZE_BYTES = 2 * 1024 * 1024   # 2 MB
 _ROTATE_EVENT_AGE_DAYS = 120           # события старше 4 месяцев — кандидаты
 
+_store = JsonlStore(_GOALS_FILE, log_prefix="goals_store")
+
 
 def _append(entry: dict):
-    entry.setdefault("ts", time.time())
-    try:
-        with _GOALS_FILE.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except Exception as e:
-        log.warning(f"[goals_store] append failed: {e}")
+    _store.append(entry)
 
 
 # ── Rotation: gzip архив старых событий при превышении размера ────────────
@@ -117,22 +116,7 @@ def rotate_if_needed(force: bool = False) -> Optional[str]:
 
 
 def _read_all() -> list[dict]:
-    if not _GOALS_FILE.exists():
-        return []
-    out: list[dict] = []
-    try:
-        with _GOALS_FILE.open("r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    out.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-    except Exception as e:
-        log.warning(f"[goals_store] read failed: {e}")
-    return out
+    return _store.read_all()
 
 
 # ── Mutators ──────────────────────────────────────────────────────────────
@@ -246,6 +230,56 @@ def update_goal(goal_id: str, fields: dict):
 
 # ── Replay: текущее состояние из event log ───────────────────────────────
 
+def _fold_goal_event(state: dict, e: dict) -> None:
+    gid = e.get("id")
+    if not gid:
+        return
+    action = e.get("action")
+    if action == "create":
+        state[gid] = {
+            "id": gid,
+            "text": e.get("text", ""),
+            "mode": e.get("mode"),
+            "priority": e.get("priority"),
+            "deadline": e.get("deadline"),
+            "category": e.get("category"),
+            # Legacy records без kind считаем oneshot.
+            "kind": e.get("kind") or "oneshot",
+            "schedule": e.get("schedule"),
+            "polarity": e.get("polarity"),
+            "status": "open",
+            "created_at": e.get("ts"),
+            "instances": [],     # [{ts, note}, ...]
+            "violations": [],    # [{ts, note, detected}, ...]
+        }
+    elif gid in state:
+        g = state[gid]
+        if action == "complete":
+            g["status"] = "done"
+            g["completed_at"] = e.get("ts")
+            g["complete_reason"] = e.get("reason")
+            g["snapshot_ref"] = e.get("snapshot_ref")
+            g["energy_pct"] = e.get("energy_pct")
+        elif action == "abandon":
+            g["status"] = "abandoned"
+            g["abandoned_at"] = e.get("ts")
+            g["abandon_reason"] = e.get("reason")
+        elif action == "update":
+            for k, v in (e.get("fields") or {}).items():
+                g[k] = v
+        elif action == "instance":
+            g["instances"].append({
+                "ts": e.get("ts"),
+                "note": e.get("note", ""),
+            })
+        elif action == "violation":
+            g["violations"].append({
+                "ts": e.get("ts"),
+                "note": e.get("note", ""),
+                "detected": e.get("detected", "manual"),
+            })
+
+
 def _replay() -> dict[str, dict]:
     """Построить current-state dict по event log.
 
@@ -253,56 +287,7 @@ def _replay() -> dict[str, dict]:
                           category, kind, schedule, polarity, status,
                           created_at, completed_at, instances, violations}}
     """
-    state: dict[str, dict] = {}
-    for e in _read_all():
-        gid = e.get("id")
-        if not gid:
-            continue
-        action = e.get("action")
-        if action == "create":
-            state[gid] = {
-                "id": gid,
-                "text": e.get("text", ""),
-                "mode": e.get("mode"),
-                "priority": e.get("priority"),
-                "deadline": e.get("deadline"),
-                "category": e.get("category"),
-                # Legacy records без kind считаем oneshot.
-                "kind": e.get("kind") or "oneshot",
-                "schedule": e.get("schedule"),
-                "polarity": e.get("polarity"),
-                "status": "open",
-                "created_at": e.get("ts"),
-                "instances": [],     # [{ts, note}, ...]
-                "violations": [],    # [{ts, note, detected}, ...]
-            }
-        elif gid in state:
-            g = state[gid]
-            if action == "complete":
-                g["status"] = "done"
-                g["completed_at"] = e.get("ts")
-                g["complete_reason"] = e.get("reason")
-                g["snapshot_ref"] = e.get("snapshot_ref")
-                g["energy_pct"] = e.get("energy_pct")
-            elif action == "abandon":
-                g["status"] = "abandoned"
-                g["abandoned_at"] = e.get("ts")
-                g["abandon_reason"] = e.get("reason")
-            elif action == "update":
-                for k, v in (e.get("fields") or {}).items():
-                    g[k] = v
-            elif action == "instance":
-                g["instances"].append({
-                    "ts": e.get("ts"),
-                    "note": e.get("note", ""),
-                })
-            elif action == "violation":
-                g["violations"].append({
-                    "ts": e.get("ts"),
-                    "note": e.get("note", ""),
-                    "detected": e.get("detected", "manual"),
-                })
-    return state
+    return _store.replay(_fold_goal_event)
 
 
 def list_goals(status: Optional[str] = None,
