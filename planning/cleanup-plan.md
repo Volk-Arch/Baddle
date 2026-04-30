@@ -164,13 +164,7 @@ class JsonlStore:
 
 ---
 
-### W13 — Audit cognitive_loop.py — ✅ closed 2026-04-30
-
-**Verify cleanup landed:** `git log --grep="W13" --oneline` → 5 closure commits;
-`wc -l src/process/cognitive_loop.py` < 1300 LOC; `CognitiveLoop` наследует
-`BookkeepingMixin` / `DMNRunnersMixin` / `NightCycleMixin`.
-
-#### Audit recipe (reusable для аналогичных cleanup waves)
+### W13 — Audit (после всех волн)
 
 **Что искать:**
 
@@ -187,8 +181,6 @@ class JsonlStore:
 1. Прогон Explore-агента на файл с конкретными вопросами выше
 2. По находкам — оценка: trivial fix / wave / architectural redesign
 3. Тривиальные → один commit. Wave-tier → отдельные подпункты.
-
-**Risk:** горячий путь (`/assist` каждый call; `cognitive_loop.py` — background loop каждые 5s) — identity test недостаточен, нужны smoke tests или manual runs после изменений.
 
 ---
 
@@ -220,12 +212,10 @@ class JsonlStore:
 
 Ночь — 3-фазный sleep cycle:
 
-- ✅ **W14.8** Phase 1 — Sequential integration NREM (workspace nodes → merge/promote/insight emergence) — done 2026-04-30
+- ✅ **W14.8** Phase 1 — Sequential integration NREM (workspace nodes → merge/promote/insight emergence)
 - 🔶 **W14.9** Lazy LTM recall queue — infra done (workspace API + W14.8 consumer), wiring callsites pending → см. Open углы
-- ✅ **W14.10** Phase 2 — Cross-batch REM scout (today_batch × random_old_LTM pump.scout) — done 2026-04-30
-- ✅ **W14.11** Phase 3 — Synaptic homeostasis (DECAY_FACTOR × RESTORE_TOUCHED) — done 2026-04-30
-
-**Достигнуто 2026-04-30:** assistant.py 2964 → 55 (bootstrap shell), cognitive_loop.py 2719 → 1258 LOC через 4 mixin'a (BookkeepingMixin / DMNRunnersMixin / NightCycleMixin + briefings extract). Ночной cycle: 9 phases (W14.8 integration → legacy scout/REM → W14.10 cross-batch → W14.11 homeostasis → consolidation/patterns/rotation). 556 passed, pyflakes 0.
+- ✅ **W14.10** Phase 2 — Cross-batch REM scout (today_batch × random_old_LTM pump.scout)
+- ✅ **W14.11** Phase 3 — Synaptic homeostasis (DECAY_FACTOR × RESTORE_TOUCHED)
 
 **Risk:** over-aggressive decay в W14.11 (DECAY_FACTOR=0.95/ночь = ≈half-life 14 дней — calibrate через 1-2 мес use observations).
 
@@ -439,22 +429,11 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 | 5   | W6 routes investigate-tier — после W14 несколько DEAD-routes стали legitimate, нужен re-audit                                                                          | `src/io/routes/misc.py` + W6 table в этом плане  | Pass через W6 table (lines 50+): для каждой DEAD/USED? row решить keep / delete. Workspace + committed action queries дают новый legitimate use case |
 
 
-### Design deviations — статус 2026-04-29
+### Design deviations — статус 2026-04-30
 
 ✅ **4 deviations документированы** в [workspace-design.md](workspace-design.md) inline через **«Реальность W14.X»** блоки. Дизайн теперь reflect'ит actual implementation; будущая сессия читает design = читает код.
 
-⏳ **2 deviations остаются TODO** для W14.5+ (will close через **code update**, не design):
-
-
-| #   | Что сейчас                                                       | Что должно стать                                                                                                                                        | Wave             |
-| --- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| 5   | Generic `synthesize_similar` (text concatenation) для всех kinds | Per-kind strategies: `pump.scout` для sync_seeking; `consolidation._collapse_cluster_to_node` для observation_suggestion; `SmartDC` для alerts          | W14.5+           |
-| 4b  | Scout/dmn-bridge immediate `record_committed`                    | Если bridges станут потоком (background scout каждые 5 мин с регулярными hits) — переключить на `accumulate=True` path для cross-processing над bridges | W14.5+ или W14.7 |
-
-
-См. **TODO для W14.5+** в `planning/workspace-design.md` §W14.5.
-
-**Закрытые deviations (в design):**
+**Закрытые (design = реальность):**
 
 1. `add(source, kind)` → `add(actor, action_kind)` — Action Memory taxonomy
 2. `actor="baddle"` only → `actor: "baddle"|"user"` — user_chat тоже в workspace
@@ -464,8 +443,10 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 ### Decisions (не tech debt, не deviations — explicit choices)
 
 
-| Item                   | Decision                                                     | Документация                                                                                                                     |
-| ---------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `chat_history.py` trim | **Не trim** — UI persistence layer complementary с workspace | Module docstring `src/chat_history.py` + детальный план если позже решим: [chat-history-trim-plan.md](chat-history-trim-plan.md) |
+| Item                          | Decision                                                                                                                          | Re-trigger condition                                                                                |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `chat_history.py` trim        | **Не trim** — UI persistence layer complementary с workspace. См. module docstring + [chat-history-trim-plan.md](chat-history-trim-plan.md) если позже решим. | —                                                                                                   |
+| `synthesize_similar` strategy | **Generic text-concat MVP** (W14.5). Per-kind dispatch (`pump.scout` / `consolidation._collapse_cluster_to_node` / `SmartDC`) деферится — `_collapse_cluster_to_node` не реализован, SmartDC не callable primitive. ~3-5ч если делать. | Use observations покажут что concat-synthesis insufficient (low-quality summarized cards в feed)    |
+| Scout/bridges commit path     | **Immediate `record_committed`** для scout / dmn_bridge / dmn_deep. Accumulate=True path (cross-processing над bridges) — speculative. | Bridges станут потоком (background scout каждые 5 мин с регулярными hits) → переключить на accumulating |
 
 
