@@ -246,7 +246,7 @@ class BookkeepingMixin:
         latest_msg_text = None
         latest_msg_ts = 0.0
         try:
-            from ..chat_history import load_history
+            from ..chat.history import load_history
             history = load_history()
             for entry in reversed(history[-20:]):  # достаточно 20 свежих
                 if (entry.get("role") or "").lower() == "user":

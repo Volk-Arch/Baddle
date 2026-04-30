@@ -36,7 +36,7 @@ data/
 
 Формат: append-only JSONL или atomic-replace JSON. Всё gitignored через `data/` в `.gitignore` — личные данные не коммитятся.
 
-**Seed.** `roles.json` и `templates.json` при первом запуске пишутся из `src/defaults.py`. Юзер может править — не перетрутся. После `/data/reset` дефолты запишутся снова.
+**Seed.** `roles.json` и `templates.json` при первом запуске пишутся из `src/seed.py`. Юзер может править — не перетрутся. После `/data/reset` дефолты запишутся снова.
 
 ---
 

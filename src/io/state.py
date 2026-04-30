@@ -254,7 +254,7 @@ def _push_event_to_chat(text: str, mode_name: str = "Событие"):
     (Action Memory). Silent on failure.
     """
     try:
-        from ..chat_history import append_entry
+        from ..chat.history import append_entry
         append_entry({
             "kind": "msg", "role": "assistant",
             "content": text,

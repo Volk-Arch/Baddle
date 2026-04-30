@@ -413,7 +413,7 @@ def assist():
     # «что я ел» — обрабатываем локально без LLM. Экономит токены и даёт
     # мгновенный UX. Если ни один паттерн не матчится — продолжаем как обычно.
     try:
-        from ...chat_commands import try_handle
+        from ...chat.commands import try_handle
         cmd_res = try_handle(message, lang=lang)
         if cmd_res is not None:
             # Минимальный engagement-ping — РГК видит что юзер активен
@@ -1093,13 +1093,13 @@ def assist_bookmark():
 
 @assistant_bp.route("/assist/chat/history", methods=["GET"])
 def assist_chat_history():
-    from ...chat_history import load_history
+    from ...chat.history import load_history
     return jsonify({"entries": load_history()})
 
 
 @assistant_bp.route("/assist/chat/append", methods=["POST"])
 def assist_chat_append():
-    from ...chat_history import append_entry
+    from ...chat.history import append_entry
     entry = request.get_json(force=True, silent=True)
     if not isinstance(entry, dict):
         return jsonify({"error": "entry must be object"}), 400
@@ -1153,7 +1153,7 @@ def assist_chat_append():
 
 @assistant_bp.route("/assist/chat/clear", methods=["POST"])
 def assist_chat_clear():
-    from ...chat_history import clear_history
+    from ...chat.history import clear_history
     removed = clear_history()
     return jsonify({"ok": True, "removed": removed})
 

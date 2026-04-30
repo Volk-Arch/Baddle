@@ -43,7 +43,7 @@ app.register_blueprint(assistant_bp)
 # Seed-on-empty: первый запуск (нет `graphs/main/`) — заливаем демо-контент,
 # чтобы UI не выглядел мёртвым.
 try:
-    from src.demo import should_auto_seed, seed_demo
+    from src.seed import should_auto_seed, seed_demo
     if should_auto_seed():
         seed_demo()
         print("  [demo] auto-seed: main (first run)")
@@ -81,7 +81,7 @@ except Exception as _e:
 # следующий старт снова создаст дефолты — это фича (сброс = чистое состояние).
 
 from src.paths import ROLES_FILE as _ROLES_FILE, TEMPLATES_FILE as _TEMPLATES_FILE
-from src.defaults import DEFAULT_ROLES, DEFAULT_TEMPLATES
+from src.seed import DEFAULT_ROLES, DEFAULT_TEMPLATES
 
 
 def _ensure_defaults_seed(path: Path, defaults: list):
@@ -188,7 +188,7 @@ def demo_reload():
     if data.get("confirm") != "DEMO":
         return jsonify({"error": "need {\"confirm\": \"DEMO\"}"}), 400
     try:
-        from src.demo import reset_and_seed
+        from src.seed import reset_and_seed
         result = reset_and_seed()
         # После wipe+seed — перезагружаем граф в runtime
         try:

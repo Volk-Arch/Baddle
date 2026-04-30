@@ -32,7 +32,7 @@ import logging
 import threading
 from typing import Optional
 
-from .paths import CHAT_HISTORY_FILE
+from ..paths import CHAT_HISTORY_FILE
 
 log = logging.getLogger(__name__)
 

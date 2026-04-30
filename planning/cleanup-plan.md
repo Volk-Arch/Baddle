@@ -26,12 +26,11 @@ state-indicator detectors → split assistant.py
 - **W12 part Б jsonl_store primitive** (~1-2ч) → `src/storage/jsonl_store.py`. Лечит дубликат API в goals_store/plans/recurring/activity_log.
 - **W16.2 Analogy injection** (~3-3.5ч) → `src/transfer/analogies.py`. Разблокирован после W14.6.
 - **W15 Power formula** (~16-22ч) → `src/capacity/power.py`. Большая, не блокер. Подключит W14.9 (`execute_deep` retrieval-gate → add_note_query) и закроет W13 #6 deferred (`daily_spent` через `Power.cogload`).
-- **W11 #5 chat package** (low) → подразумевается W14.6 закрыло путём split на io/routes/chat.py.
 
 **Не tech debt (decided 2026-04-29):**
 
 - `chat_history.py` — UI persistence layer, complementary с workspace. Не trim.
-См. [src/chat_history.py module docstring](../src/chat_history.py).
+См. [src/chat/history.py module docstring](../src/chat/history.py).
 Если позже захотим trim — детальный план в
 [planning/chat-history-trim-plan.md](chat-history-trim-plan.md) (~2-2.5ч).
 
@@ -106,18 +105,6 @@ UserState shim 451 LOC — backward-compat для 132 test refs. Production не
 - Final user_state.py: ~150 LOC (только helpers + sync constants)
 
 **Не приоритет:** identity preserved через test (как mocking surface). Делать только если shim начнёт мешать.
-
----
-
-### W11 — File consolidation — remaining
-
-#### #5 Chat → src/chat/ package (low)
-
-`chat.py` 65 + `chat_history.py` 189 + `chat_commands.py` 425 = **679 LOC**. Один UI-слой, split по historical reasons. `src/chat/{routes.py, history.py, commands.py}`. Польза не огромна — но naming чище. Opportunistic.
-
-#### #6 Seed → src/seed.py (low effort, low value)
-
-`demo.py` 309 + `defaults.py` 60 = **369 LOC**. Оба про initial bootstrap. Объединить в `seed.py`. Maybe `dev_only` flag чтобы не тащить в prod. Opportunistic.
 
 ---
 
@@ -339,7 +326,8 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 
 **Связь с existing waves (что куда после реализации):**
 
-- W11 #5 (chat package) → `ui_render/chat.py` или `io/routes/chat.py`
+- W11 #5 (chat package) ✅ done 2026-04-30 → `src/chat/{routes,history,commands}.py`
+- W11 #6 (seed merge) ✅ done 2026-04-30 → `src/seed.py` (demo.py + defaults.py merged)
 - W11 #7 (operators) → **отменяется**: операторы остаются в `process/` рядом с NAND
 - W12 part Б (jsonl_store) → `storage/jsonl_store.py`
 - W14.1 (workspace primitive) → `memory/workspace.py`
@@ -361,7 +349,8 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 - ⏳ `transfer/` — ждёт W16.2
 - ⏳ `capacity/` — ждёт W15 (Power) + extract из user_state.py
 - ⏳ `storage/` — ждёт W12 part Б
-- ⏳ `ui_render/` — `chat_history.py` остаётся UI persistence layer (decided 2026-04-29 — complementary с workspace, не trim). Возможно frontend-side helpers в эту подгруппу позже.
+- ✅ `chat/` — done (W11 #5, 2026-04-30) — `routes.py` + `history.py` (UI persistence, decided не trim) + `commands.py` (slash-prefilter)
+- ⏳ `ui_render/` — пусто пока. Capacity/named_state/cone_ui rendering helpers могут переехать сюда позже (после W15 Power).
 
 **Как это делать (по фазам):**
 

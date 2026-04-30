@@ -7,7 +7,7 @@ with it (save as node, copy, etc).
 
 from flask import Blueprint, request, jsonify
 
-from .api_backend import api_chat_completion
+from ..api_backend import api_chat_completion
 
 chat_bp = Blueprint("chat", __name__)
 

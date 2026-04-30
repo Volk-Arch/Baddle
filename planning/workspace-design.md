@@ -44,7 +44,7 @@ Workspace = **scope над графом**, не отдельный store. Все
 
 2. **`actor` расширен с `"baddle"` до `"baddle"|"user"`.** Изначально workspace был только для baddle-side decisions. Реальность: `user_chat` тоже идёт через workspace для cross-processing над user msgs (3 повторяющихся sync_seeking → один insight). Single path для всех events.
 
-3. **`commit()` не пишет в `data/chat_log.jsonl`.** Изначально планировался parallel jsonl для UI delivery. Реальность: scope mutation only — UI читает committed actions через `list_recent_alerts` graph query. Single source of truth (graph). Параллельный `chat_history.jsonl` остаётся для UI presentation (msg + card formatting), но это complementary layer (не event substrate). См. [src/chat_history.py module docstring](../src/chat_history.py).
+3. **`commit()` не пишет в `data/chat_log.jsonl`.** Изначально планировался parallel jsonl для UI delivery. Реальность: scope mutation only — UI читает committed actions через `list_recent_alerts` graph query. Single source of truth (graph). Параллельный `chat_history.jsonl` остаётся для UI presentation (msg + card formatting), но это complementary layer (не event substrate). См. [src/chat/history.py module docstring](../src/chat/history.py).
 
 4. **Bonus: `archive_expired()` + periodic check.** Не было в изначальном плане; добавлен для предотвращения накопления expired workspace nodes. `_check_workspace_cleanup` (10 мин) в cognitive_loop tick.
 

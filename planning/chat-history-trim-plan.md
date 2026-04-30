@@ -147,7 +147,7 @@ def assist_chat_clear():
 
 ```python
 # src/paths.py — remove CHAT_HISTORY_FILE
-# Delete src/chat_history.py
+# Delete src/chat/history.py
 # Update imports in src/io/routes/chat.py + src/io/state.py + src/process/cognitive_loop.py
 ```
 

@@ -1,21 +1,22 @@
-"""Demo seeder — наполняет единственный граф Baddle реалистичным контентом.
+"""Seed — initial bootstrap: demo content + default roles/templates (W11 #6).
 
-Пустой Baddle не демонстрирует ничего: morning briefing без данных пуст,
-pump без графа ничего не находит, dashboard без checkins — нули. DEMO
-заливает `graphs/main/` содержательными нодами, recurring-целями и
-7 днями истории (activity + checkins), чтобы система сразу работала как
-задумано.
+Объединяет два файла initial-bootstrap (W11 #6, 2026-04-30):
+  - DEFAULT_ROLES / DEFAULT_TEMPLATES — ship-with-code constants для
+    `data/roles.json` + `data/templates.json` при первом запуске. Юзер
+    может править — не перетрутся. После /data/reset дефолты заполнят снова.
+  - seed_demo / wipe_all_runtime / reset_and_seed / should_auto_seed —
+    runtime функции для bootstrap демо-графа `graphs/main/` (морнинг
+    briefing, recurring goals, 7 дней activity + checkins).
 
-Тематика: wellbeing + сторонние треки (сон / движение / кофе / вода /
-работа / код) — отражает обычный микс юзера, а не чистый «work».
+Тематика DEMO: wellbeing + сторонние треки (сон / движение / кофе / вода /
+работа / код). Timestamps относительные (now() − N часов/дней) — DEMO
+всегда выглядит свежим независимо от того когда его загрузили.
 
 Использование:
-  from src.demo import seed_demo, wipe_all_runtime
+  from src.seed import seed_demo, wipe_all_runtime
+  from src.seed import DEFAULT_ROLES, DEFAULT_TEMPLATES
   wipe_all_runtime()   # удалить существующие данные
   seed_demo()          # заполнить graphs/main/
-
-Timestamps относительные (now() − N часов/дней) — DEMO всегда выглядит
-свежим независимо от того когда его загрузили.
 """
 from __future__ import annotations
 import json
@@ -307,3 +308,64 @@ def should_auto_seed() -> bool:
     if (_GRAPH_DIR / "graph.json").exists():
         return False
     return True
+
+
+# ── Default roles / templates (was src/defaults.py — merged W11 #6) ──────
+#
+# Roles (персоны для /graph/think) и Templates (шаблоны для быстрых chat-
+# промптов) живут в data/ как user-editable JSON. При первом запуске
+# (файл отсутствует) пишем эти дефолты туда же — юзер может править/удалять/
+# добавлять. Если юзер удалил файл через /data/reset — дефолты снова
+# заполнят data/ на следующем старте.
+
+DEFAULT_ROLES = [
+    {"name": "(none)",           "text": "",                                                                   "lang": "en"},
+    {"name": "(нет)",            "text": "",                                                                   "lang": "ru"},
+    {"name": "Assistant",        "text": "You are a helpful assistant. Answer concisely and to the point.",   "lang": "en"},
+    {"name": "Ассистент",        "text": "Ты полезный ассистент. Отвечай кратко и по делу.",                 "lang": "ru"},
+    {"name": "Brief",            "text": "Answer as briefly as possible — 1-3 sentences.",                   "lang": "en"},
+    {"name": "Краткий",          "text": "Отвечай максимально кратко — 1-3 предложения.",                    "lang": "ru"},
+    {"name": "Writer",           "text": "You are a writer. Continue the story.",                             "lang": "en"},
+    {"name": "Писатель",         "text": "Ты писатель. Продолжи историю.",                                   "lang": "ru"},
+    {"name": "Programmer",       "text": "You are an experienced programmer. Write clean, correct code.",    "lang": "en"},
+    {"name": "Программист",      "text": "Ты опытный программист. Пиши чистый, корректный код.",             "lang": "ru"},
+    {"name": "Translator EN→RU", "text": "Translate everything into Russian. Do not add explanations.",      "lang": "en"},
+    {"name": "Переводчик RU→EN", "text": "Переводи всё на английский язык. Не добавляй пояснений.",          "lang": "ru"},
+    {"name": "Analyst",          "text": "You are a systems analyst. Provide detailed, structured analysis.", "lang": "en"},
+    {"name": "Аналитик",         "text": "Ты системный аналитик. Давай детальный, структурированный анализ.","lang": "ru"},
+]
+
+
+DEFAULT_TEMPLATES = [
+    {
+        "name": "Ревью кода",
+        "name_en": "Code review",
+        "text": "Ты — {{role}}. Проанализируй код.\nФокус: {{focus}}.\nФормат вывода: {{format}}.",
+        "text_en": "You are a {{role}}. Analyze the provided code.\nFocus on: {{focus}}.\nOutput format: {{format}}.",
+        "defaults": {
+            "role":   "Senior Security Engineer",
+            "focus":  "уязвимости, лучшие практики",
+            "format": "список",
+        },
+    },
+    {
+        "name": "Переводчик",
+        "name_en": "Translator",
+        "text": "Переведи текст с {{source_lang}} на {{target_lang}}. Сохрани тон оригинала. Без пояснений.",
+        "text_en": "Translate all text from {{source_lang}} to {{target_lang}}. Keep the original tone. Do not add explanations.",
+        "defaults": {
+            "source_lang": "English",
+            "target_lang": "Russian",
+        },
+    },
+    {
+        "name": "Резюме",
+        "name_en": "Summarizer",
+        "text": "Резюмируй текст в {{length}}. Язык: {{language}}.",
+        "text_en": "Summarize the following text in {{length}}. Language: {{language}}.",
+        "defaults": {
+            "length":   "2-3 предложения",
+            "language": "как в оригинале",
+        },
+    },
+]
