@@ -379,11 +379,11 @@ class UserState:
     def feed_gaba(self): self._rgk.u_gaba_feed()
 
     def update_cognitive_load(self):
-        from ..user_dynamics import update_cognitive_load
+        from .user_dynamics import update_cognitive_load
         update_cognitive_load(self._rgk)
 
     def rollover_day(self, hrv_recovery=None):
-        from ..user_dynamics import rollover_day
+        from .user_dynamics import rollover_day
         rollover_day(self._rgk, hrv_recovery)
 
     # ── Vector + derived properties (delegate в _rgk.project) ─────────────

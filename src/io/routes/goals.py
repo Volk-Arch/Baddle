@@ -197,7 +197,7 @@ def goals_postpone():
     Body: {id, until?: "tomorrow"|"next_week"}  — default "tomorrow"
     """
     from ...storage.goals_store import update_goal, get_goal
-    from ...user_profile import load_profile
+    from ...storage.user_profile import load_profile
     import datetime as _dt
     d = request.get_json(force=True) or {}
     gid = d.get("id") or ""
@@ -221,7 +221,7 @@ def goals_postpone():
 
 @assistant_bp.route("/goals/solved", methods=["GET"])
 def goals_solved_list():
-    from ...solved_archive import list_solved
+    from ...memory.solved_archive import list_solved
     try:
         limit = int(request.args.get("limit", 50))
     except ValueError:
@@ -231,7 +231,7 @@ def goals_solved_list():
 
 @assistant_bp.route("/goals/solved/<snapshot_ref>", methods=["GET"])
 def goals_solved_get(snapshot_ref):
-    from ...solved_archive import load_solved
+    from ...memory.solved_archive import load_solved
     data = load_solved(snapshot_ref)
     if not data:
         return jsonify({"error": "not_found"}), 404

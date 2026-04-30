@@ -18,7 +18,7 @@ import time
 from datetime import datetime
 from typing import Optional, Dict
 
-from ..modes import get_mode
+from ..substrate.modes import get_mode
 from ..paths import USER_STATE_FILE as _STATE_FILE
 from ..sensors.manager import get_manager as get_hrv_manager
 
@@ -166,7 +166,7 @@ def _ensure_daily_reset(state: dict) -> dict:
         if prev_date:
             try:
                 from ..substrate.rgk import get_global_rgk
-                from ..user_dynamics import rollover_day
+                from ..substrate.user_dynamics import rollover_day
                 hrv_mgr = get_hrv_manager()
                 rec = None
                 if hrv_mgr.is_running:

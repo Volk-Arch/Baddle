@@ -40,7 +40,7 @@ from .io.state import (
     _response_for_mode,
     _STATE_FILE,
 )
-from .modes import get_mode
+from .substrate.modes import get_mode
 from .sensors.manager import get_manager as get_hrv_manager
 
 # Trigger blueprint + route registration через io.routes/__init__.py

@@ -21,7 +21,7 @@ def mock_llm_suggestions(monkeypatch):
 
 
 def test_parse_draft_recurring():
-    from src.suggestions import _parse_draft_response
+    from src.process.suggestions import _parse_draft_response
 
     raw = """KIND: recurring
 TEXT: завтрак каждое утро
@@ -33,7 +33,7 @@ FREQ: 1/day"""
 
 
 def test_parse_draft_constraint():
-    from src.suggestions import _parse_draft_response
+    from src.process.suggestions import _parse_draft_response
 
     raw = """KIND: constraint
 TEXT: не работать после 23:00
@@ -44,7 +44,7 @@ POLARITY: avoid"""
 
 
 def test_parse_draft_weekly():
-    from src.suggestions import _parse_draft_response
+    from src.process.suggestions import _parse_draft_response
 
     raw = """KIND: recurring
 TEXT: спорт
@@ -55,7 +55,7 @@ FREQ: 3/week"""
 
 
 def test_parse_draft_malformed():
-    from src.suggestions import _parse_draft_response
+    from src.process.suggestions import _parse_draft_response
 
     # Без обязательных полей
     assert _parse_draft_response("") is None
@@ -67,7 +67,7 @@ def test_suggest_from_pattern_builds_draft(mock_llm_suggestions):
     mock_llm_suggestions.append(
         "KIND: recurring\nTEXT: завтрак в 8:00\nFREQ: 1/day"
     )
-    from src.suggestions import suggest_from_pattern
+    from src.process.suggestions import suggest_from_pattern
 
     pattern = {
         "kind": "skip_breakfast",
@@ -82,7 +82,7 @@ def test_suggest_from_pattern_builds_draft(mock_llm_suggestions):
 
 
 def test_suggest_from_pattern_no_hint_returns_none(mock_llm_suggestions):
-    from src.suggestions import suggest_from_pattern
+    from src.process.suggestions import suggest_from_pattern
     # pattern без hint_ru — не вызываем LLM, сразу None
     assert suggest_from_pattern({"kind": "x"}, lang="ru") is None
 
@@ -90,7 +90,7 @@ def test_suggest_from_pattern_no_hint_returns_none(mock_llm_suggestions):
 def test_suggest_from_checkins_stress_streak(mock_llm_suggestions,
                                                temp_data_dir):
     """Высокий stress 7 дней → LLM предлагает восстановительную привычку."""
-    from src.checkins import add_checkin
+    from src.storage.checkins import add_checkin
     # 5 checkins с высоким stress
     for _ in range(5):
         add_checkin(stress=80, focus=40)
@@ -98,7 +98,7 @@ def test_suggest_from_checkins_stress_streak(mock_llm_suggestions,
     mock_llm_suggestions.append(
         "KIND: recurring\nTEXT: медитация 10 минут\nFREQ: 1/day"
     )
-    from src.suggestions import suggest_from_checkins
+    from src.process.suggestions import suggest_from_checkins
     result = suggest_from_checkins(days=7, lang="ru")
     assert result is not None
     assert "стресс" in result["trigger"]["reasons"][0]
@@ -106,13 +106,13 @@ def test_suggest_from_checkins_stress_streak(mock_llm_suggestions,
 
 def test_suggest_from_checkins_no_data(temp_data_dir):
     """Нет checkins → None, без LLM call."""
-    from src.suggestions import suggest_from_checkins
+    from src.process.suggestions import suggest_from_checkins
     assert suggest_from_checkins(days=7) is None
 
 
 def test_collect_suggestions_dedup(mock_llm_suggestions, temp_data_dir):
     """Если два источника выдали одинаковый text — dedup."""
-    from src.checkins import add_checkin
+    from src.storage.checkins import add_checkin
     for _ in range(5):
         add_checkin(stress=80)
 
@@ -121,7 +121,7 @@ def test_collect_suggestions_dedup(mock_llm_suggestions, temp_data_dir):
         "KIND: recurring\nTEXT: отдых\nFREQ: 1/day",
         "KIND: recurring\nTEXT: отдых\nFREQ: 1/day",
     ])
-    from src.suggestions import collect_suggestions
+    from src.process.suggestions import collect_suggestions
     items = collect_suggestions(lang="ru", include_stress=False)
     # Dedup → не более 1 с текстом "отдых"
     texts = [(it["draft"] or {}).get("text") for it in items]
@@ -129,7 +129,7 @@ def test_collect_suggestions_dedup(mock_llm_suggestions, temp_data_dir):
 
 
 def test_make_suggestion_card_recurring():
-    from src.suggestions import make_suggestion_card
+    from src.process.suggestions import make_suggestion_card
     item = {
         "draft": {"kind": "new_recurring", "text": "test",
                    "schedule": {"times_per_day": 1}, "mode": "rhythm"},

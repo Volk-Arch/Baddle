@@ -382,7 +382,7 @@ class BookkeepingMixin:
             snapshot = self._compute_prime_directive_snapshot()
             if snapshot is None:
                 return
-            from ..prime_directive import record_tick
+            from ..storage.prime_directive import record_tick
             record_tick(**snapshot)
         except Exception as e:
             log.debug(f"[cognitive_loop] prime_directive record failed: {e}")
@@ -473,7 +473,7 @@ class BookkeepingMixin:
 
         # 3. Latest check-in
         try:
-            from ..checkins import latest_checkin
+            from ..storage.checkins import latest_checkin
             ci = latest_checkin(hours=48)
             if ci:
                 snapshot["last_checkin"] = {
@@ -577,7 +577,7 @@ class BookkeepingMixin:
                                 self.COGNITIVE_LOAD_UPDATE_INTERVAL):
             return
         try:
-            from ..user_dynamics import update_cognitive_load
+            from ..substrate.user_dynamics import update_cognitive_load
             update_cognitive_load(get_global_state().rgk)
         except Exception as e:
             log.debug(f"[cognitive_load] update failed: {e}")
@@ -701,7 +701,7 @@ class BookkeepingMixin:
         if not self._throttled("_last_graph_flush", self.GRAPH_FLUSH_INTERVAL):
             return
         try:
-            from ..graph_store import save_graph
+            from ..memory.graph_store import save_graph
             save_graph()
         except Exception as e:
             log.debug(f"[cognitive_loop] graph flush failed: {e}")

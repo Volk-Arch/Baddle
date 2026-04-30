@@ -24,7 +24,7 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from .paths import CHECKINS_FILE as _CHECKIN_FILE
+from ..paths import CHECKINS_FILE as _CHECKIN_FILE
 
 
 def _append(entry: dict):
@@ -92,7 +92,7 @@ def add_checkin(energy: Optional[int] = None,
     # Дублируем в sensor_stream — UserState читает и HRV и manual как единый
     # полиморфный поток. Источник = 'manual', confidence = 0.7 (субъективно).
     try:
-        from .sensors.stream import push_subjective
+        from ..sensors.stream import push_subjective
         # Приводим к [0,1] нормализованные копии для HRV-совместимости
         energy_norm = (entry["energy"] / 100.0) if entry.get("energy") is not None else None
         focus_norm = (entry["focus"] / 100.0) if entry.get("focus") is not None else None
@@ -172,7 +172,7 @@ def apply_to_user_state(entry: dict):
     корректировать модель сильнее чем автоматические feeders.
     """
     try:
-        from .substrate.rgk import get_global_rgk
+        from ..substrate.rgk import get_global_rgk
         r = get_global_rgk()
         # Stress/focus/reality → NE/serotonin/valence (per-event decay_override).
         r.u_apply_checkin(

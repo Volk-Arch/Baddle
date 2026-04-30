@@ -21,7 +21,7 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from .paths import USER_PROFILE_FILE as _PROFILE_FILE
+from ..paths import USER_PROFILE_FILE as _PROFILE_FILE
 
 CATEGORIES = ("food", "work", "health", "social", "learning")
 CATEGORY_LABELS_RU = {
@@ -136,8 +136,8 @@ def _relevance_filter(items: list[str], query_emb, threshold: float) -> list[str
     if query_emb is None or not items:
         return list(items)
     try:
-        from .api_backend import api_get_embedding
-        from .main import distinct
+        from ..api_backend import api_get_embedding
+        from ..main import distinct
         import numpy as np
     except Exception:
         return list(items)
@@ -192,7 +192,7 @@ def profile_summary_for_prompt(
     q_emb = None
     if query:
         try:
-            from .api_backend import api_get_embedding
+            from ..api_backend import api_get_embedding
             import numpy as np
             q_emb_raw = api_get_embedding(query)
             if q_emb_raw:
@@ -250,7 +250,7 @@ def parse_category_answer(text: str, cat: str, lang: str = "ru") -> dict:
 
     Если LLM недоступна — очень простая heuristic: запятые → все в preferences.
     """
-    from .memory.graph_logic import _graph_generate
+    from ..memory.graph_logic import _graph_generate
 
     text = (text or "").strip()
     if not text:

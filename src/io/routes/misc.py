@@ -22,7 +22,7 @@ def patterns_list():
 
     Query: ?today=1 — only today's weekday, ?hours=N — lookback (default 36).
     """
-    from ...patterns import read_recent_patterns, patterns_for_today
+    from ...process.patterns import read_recent_patterns, patterns_for_today
     only_today = (request.args.get("today", "0") in ("1", "true"))
     if only_today:
         return jsonify({"patterns": patterns_for_today()})
@@ -38,7 +38,7 @@ def patterns_run():
     """Manual trigger — запускает детектор сейчас (полезно для тестов и
     когда night_cycle ещё не отработал).
     """
-    from ...patterns import detect_all
+    from ...process.patterns import detect_all
     d = request.get_json(silent=True) or {}
     try:
         days = int(d.get("days_back", 21))

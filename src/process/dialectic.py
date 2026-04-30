@@ -9,8 +9,8 @@ Extracted to avoid duplicating 4 LLM-call flow in two places.
 import logging
 from typing import Dict
 
-from .prompts import _p
-from .memory.graph_logic import _graph_generate
+from ..prompts import _p
+from ..memory.graph_logic import _graph_generate
 
 log = logging.getLogger(__name__)
 

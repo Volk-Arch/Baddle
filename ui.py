@@ -29,7 +29,7 @@ except ImportError:
 from src.paths import ensure_data_dir
 ensure_data_dir()
 
-from src.graph_routes import graph_bp
+from src.io.routes.graph import graph_bp
 from src.chat import chat_bp
 from src.io.routes import assistant_bp
 from src.api_backend import get_settings, update_settings, fetch_models
@@ -53,7 +53,7 @@ except Exception as _e:
 # Bootstrap: загрузить граф (nodes + embeddings) в runtime-state. Без этого
 # embeddings/ноды терялись бы на рестарт.
 try:
-    from src.graph_store import bootstrap as _bootstrap_graph
+    from src.memory.graph_store import bootstrap as _bootstrap_graph
     _bootstrap_graph()
 except Exception as _e:
     print(f"  [graph_store] bootstrap failed: {_e}")
@@ -65,7 +65,7 @@ get_cognitive_loop().start()
 # симулятор при инициализации процесса (без него HRV-петля не видит юзера
 # и sync_error всегда фикция). Закрывает блокер daily-use.
 try:
-    from src.user_profile import load_profile
+    from src.storage.user_profile import load_profile
     from src.sensors.manager import get_manager as get_hrv_manager
     _prof = load_profile()
     if (_prof.get("context") or {}).get("hrv_autostart"):
@@ -147,7 +147,7 @@ def model_info():
 
 @app.route("/modes")
 def get_modes():
-    from src.modes import list_modes
+    from src.substrate.modes import list_modes
     return jsonify(list_modes())
 
 
@@ -192,7 +192,7 @@ def demo_reload():
         result = reset_and_seed()
         # После wipe+seed — перезагружаем граф в runtime
         try:
-            from src.graph_store import bootstrap as _bootstrap_graph
+            from src.memory.graph_store import bootstrap as _bootstrap_graph
             _bootstrap_graph()
         except Exception as e:
             return jsonify({"ok": True, "result": result,

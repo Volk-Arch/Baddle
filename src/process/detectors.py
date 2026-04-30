@@ -566,7 +566,7 @@ def detect_evening_retro(ctx: DetectorContext) -> Optional[Signal]:
             return None
 
         try:
-            from ..user_profile import load_profile
+            from ..storage.user_profile import load_profile
             wake = int((load_profile().get("context") or {}).get(
                 "wake_hour", ctx.loop.DEFAULT_WAKE_HOUR))
         except Exception:
@@ -700,7 +700,7 @@ def detect_morning_briefing(ctx: DetectorContext) -> Optional[Signal]:
             return None
 
         try:
-            from ..user_profile import load_profile
+            from ..storage.user_profile import load_profile
             wake_hour = int((load_profile().get("context") or {}).get(
                 "wake_hour", ctx.loop.DEFAULT_WAKE_HOUR))
         except Exception:
@@ -783,7 +783,7 @@ def detect_observation_suggestions(ctx: DetectorContext) -> Iterable[Signal]:
                                     ctx.loop.SUGGESTIONS_CHECK_INTERVAL):
             return []
 
-        from ..suggestions import collect_suggestions, make_suggestion_card
+        from .suggestions import collect_suggestions, make_suggestion_card
         items = collect_suggestions(lang="ru")
         if not items:
             return []

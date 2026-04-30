@@ -167,7 +167,7 @@ def test_observation_suggestions_skipped_on_high_residue():
                            
                            rgk=SimpleNamespace(silence_press=0.0),
                            loop=loop)
-    with patch("src.suggestions.collect_suggestions") as mock_collect:
+    with patch("src.process.suggestions.collect_suggestions") as mock_collect:
         result = list(detect_observation_suggestions(ctx))
     assert result == []
     # Throttle не trigger'ится — collect не вызвана

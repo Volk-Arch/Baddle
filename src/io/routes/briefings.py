@@ -328,14 +328,14 @@ def assist_weekly():
 
     # Check-in averages (7-day)
     try:
-        from ...checkins import rolling_averages
+        from ...storage.checkins import rolling_averages
         digest["checkin"] = rolling_averages(days=7)
     except Exception as e:
         digest["checkin"] = {"error": str(e)}
 
     # Patterns detected recently
     try:
-        from ...patterns import read_recent_patterns
+        from ...process.patterns import read_recent_patterns
         digest["patterns"] = read_recent_patterns(hours=7 * 24)[:5]
     except Exception:
         digest["patterns"] = []

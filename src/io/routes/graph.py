@@ -9,9 +9,9 @@ import numpy as np
 
 from flask import Blueprint, request, jsonify
 
-from .prompts import _p
-from .main import cosine_similarity
-from .memory.graph_logic import (
+from ...prompts import _p
+from ...main import cosine_similarity
+from ...memory.graph_logic import (
     _graph, reset_graph,
     _auto_type_and_confidence, _auto_evidence_relation,
     _bayesian_update_distinct, _d_from_relation, _bump_evidence,
@@ -22,7 +22,7 @@ from .memory.graph_logic import (
     sample_in_embedding_space,
     touch_node, TOUCH_BOOST_DEFAULT,
 )
-from .sensors.manager import get_manager as get_hrv_manager
+from ...sensors.manager import get_manager as get_hrv_manager
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ def _with_thinking(kind: str):
         @_functools.wraps(fn)
         def wrapper(*args, **kwargs):
             try:
-                from .process.cognitive_loop import get_cognitive_loop
+                from ...process.cognitive_loop import get_cognitive_loop
                 get_cognitive_loop().set_thinking(kind)
             except Exception:
                 get_cognitive_loop = None
@@ -48,7 +48,7 @@ def _with_thinking(kind: str):
                 return fn(*args, **kwargs)
             finally:
                 try:
-                    from .process.cognitive_loop import get_cognitive_loop as _gcl
+                    from ...process.cognitive_loop import get_cognitive_loop as _gcl
                     _gcl().clear_thinking()
                 except Exception:
                     pass
@@ -185,7 +185,7 @@ def graph_think():
                 texts = _get_texts(nodes)
                 _ensure_embeddings(texts)
                 cache = _graph.get("embeddings", [])
-                from .api_backend import api_get_embedding
+                from ...api_backend import api_get_embedding
                 new_emb = api_get_embedding(t)
                 if new_emb:
                     too_similar = False
@@ -283,8 +283,8 @@ def graph_add():
 
     if node_type == "goal":
         # Store only mode_id — Horizon preset handles behavior (no primitive switches)
-        from .modes import get_mode
-        from .storage.goals_store import add_goal
+        from ...substrate.modes import get_mode
+        from ...storage.goals_store import add_goal
         mode_id = d.get("mode", "horizon")
         mode_cfg = get_mode(mode_id)
         nodes[new_idx]["mode"] = mode_id
@@ -447,7 +447,7 @@ def graph_collapse():
     # Если юзер передал кастомный prompt — он перекрывает стандартный instruction
     final_instruction = user_prompt or instruction
 
-    from .memory.graph_logic import _collapse_cluster_to_node
+    from ...memory.graph_logic import _collapse_cluster_to_node
     res = _collapse_cluster_to_node(
         indices=indices, lang=d["lang"],
         custom_system=system,
@@ -596,7 +596,7 @@ def graph_expand():
             nodes[new_idx]["evidence_target"] = idx
             nodes[new_idx]["type"] = "evidence"
             # Live Bayesian update if enabled
-            from .api_backend import _settings
+            from ...api_backend import _settings
             if _settings.get("live_bayes"):
                 old_conf = nodes[idx]["confidence"]
                 d_val = _d_from_relation(rel, strength)
@@ -637,7 +637,7 @@ def graph_elaborate():
     goal_context = ""
     goal_nodes = [n for n in nodes if n.get("type") == "goal" and n.get("depth", 0) >= 0]
     if goal_nodes:
-        from .modes import get_elaborate_hint
+        from ...substrate.modes import get_elaborate_hint
         hint = get_elaborate_hint(goal_nodes[0], d["lang"])
         if hint:
             goal_context = "\n" + hint
@@ -692,7 +692,7 @@ def graph_elaborate():
             nodes[new_idx]["evidence_target"] = idx
             nodes[new_idx]["type"] = "evidence"
             # Live Bayesian update if enabled
-            from .api_backend import _settings as _s2
+            from ...api_backend import _settings as _s2
             if _s2.get("live_bayes"):
                 old_conf = nodes[idx]["confidence"]
                 d_val = _d_from_relation(rel, strength)
@@ -857,7 +857,7 @@ def graph_smartdc():
         )
 
     # Phase 1: Divergence — generate 3 poles (shared with execute_dispute)
-    from .dialectic import generate_poles, synthesize
+    from ...process.dialectic import generate_poles, synthesize
     context_block = ""
     if evidence_context:
         context_block = "\n\nExisting evidence:\n" + "\n".join(evidence_context[:5])
@@ -885,7 +885,7 @@ def graph_smartdc():
     print(f"[smartdc] synthesis: {synthesis_text[:80]}...")
 
     # Phase 3: Get embeddings for centroid confidence
-    from .api_backend import api_get_embedding
+    from ...api_backend import api_get_embedding
     pole_embs = []
     syn_emb = None
     try:
@@ -977,7 +977,7 @@ def graph_smartdc():
 @_with_thinking("pump")
 def graph_pump():
     """Find the hidden axis between two ideas via bilateral expansion."""
-    from .process.pump import pump
+    from ...process.pump import pump
 
     d = _p_data()
     node_a = int(d.get("node_a", -1))
@@ -994,7 +994,7 @@ def graph_pump():
 @graph_bp.route("/graph/horizon-params")
 def graph_horizon_params():
     """Get current Horizon LLM params for manual operations."""
-    from .substrate.horizon import CognitiveState, create_horizon
+    from ...substrate.horizon import CognitiveState, create_horizon
     horizon_data = _graph.get("_horizon")
     if horizon_data:
         h = CognitiveState.from_dict(horizon_data)
@@ -1204,7 +1204,7 @@ def graph_self():
       user_initiated: "true"/"false" (filter)
       tail: "true" → last N instead of first N
     """
-    from .memory.state_graph import get_state_graph
+    from ...memory.state_graph import get_state_graph
     sg = get_state_graph()
     limit = int(request.args.get("limit", 50))
     action = request.args.get("action")
@@ -1241,8 +1241,8 @@ def graph_self_similar():
 
     Body: { "query": "text to embed", "k": 5 } OR { "embedding": [...], "k": 5 }
     """
-    from .memory.state_graph import get_state_graph
-    from .api_backend import api_get_embedding
+    from ...memory.state_graph import get_state_graph
+    from ...api_backend import api_get_embedding
     d = request.get_json(force=True) or {}
     k = int(d.get("k", 5))
     query_emb = d.get("embedding")
@@ -1269,7 +1269,7 @@ def graph_brainstorm_seed():
 
     Body: { "topic": "...", "n": 5, "sigma": 0.15, "novelty_threshold": 0.25 }
     """
-    from .api_backend import api_get_embedding
+    from ...api_backend import api_get_embedding
     d = request.get_json(force=True) or {}
     topic = (d.get("topic") or "").strip()
     n = int(d.get("n", 5))
@@ -1393,7 +1393,7 @@ def graph_consolidate():
 
     Возвращает summary {content, state}.
     """
-    from .memory.consolidation import consolidate_all
+    from ...memory.consolidation import consolidate_all
 
     d = request.get_json(force=True) or {}
     result = consolidate_all(
@@ -1412,7 +1412,7 @@ def graph_synthesize():
 
     Body: {n: 5, lang: "ru", max_tokens: 3000}
     """
-    from .memory.graph_logic import force_synthesize_top
+    from ...memory.graph_logic import force_synthesize_top
     d = _p_data()
     n = int(d.get("n", 5))
     max_tokens = int(d.get("max_tokens", 3000))
@@ -1434,7 +1434,7 @@ def graph_tick():
     Mode config тюнит Horizon пресеты (τ_in/τ_out/γ/policy); логика сама
     эмерджентна из distinct-зон в nand.tick_emergent.
     """
-    from .process.cognitive_loop import get_cognitive_loop
+    from ...process.cognitive_loop import get_cognitive_loop
 
     d = _p_data()
     result = get_cognitive_loop().tick_foreground(
@@ -1874,7 +1874,7 @@ def hrv_metrics():
 
     # Push to UserState — HRV — сигнал тела пользователя, не системы.
     # Системная нейрохимия эволюционирует по собственным сигналам графа.
-    from .substrate.rgk import get_global_rgk
+    from ...substrate.rgk import get_global_rgk
     get_global_rgk().u_hrv(
         coherence=state.get("coherence"),
         rmssd=state.get("rmssd"),

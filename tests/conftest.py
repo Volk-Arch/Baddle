@@ -53,14 +53,14 @@ def temp_data_dir(monkeypatch, tmp_path):
 
     # checkins/patterns/user_profile тоже делают `from .paths import X as Y`
     # — monkey-patch на paths.Y не меняет module.Y. Патчим явно.
-    from src import checkins
+    from src.storage import checkins
     monkeypatch.setattr(checkins, "_CHECKIN_FILE", tmp_data / "checkins.jsonl")
 
-    from src import patterns
+    from src.process import patterns
     monkeypatch.setattr(patterns, "_PATTERNS_FILE", tmp_data / "patterns.jsonl")
 
     try:
-        from src import user_profile
+        from src.storage import user_profile
         monkeypatch.setattr(user_profile, "_PROFILE_FILE",
                             tmp_data / "user_profile.json")
     except ImportError:
@@ -86,7 +86,7 @@ def temp_data_dir(monkeypatch, tmp_path):
 @pytest.fixture
 def clean_router_cache():
     """Сбросить LRU-кэш intent_router."""
-    from src import intent_router
+    from src.process import intent_router
     intent_router._cache.clear()
     yield
     intent_router._cache.clear()

@@ -18,7 +18,7 @@ import re
 from typing import List, Dict, Optional
 
 from .memory.graph_logic import _graph, _add_node, _graph_generate, _clean_thought, _ensure_embeddings
-from .modes import get_mode
+from .substrate.modes import get_mode
 from .prompts import _p
 
 log = logging.getLogger(__name__)
@@ -68,7 +68,7 @@ def _parse_options(message: str, max_count: int = MAX_OPTIONS) -> List[str]:
 
 def execute_dispute(message: str, lang: str = "ru") -> Dict:
     """Run Smart DC on the message — thesis/antithesis/synthesis."""
-    from .dialectic import dialectic_flow
+    from .process.dialectic import dialectic_flow
     result = dialectic_flow(message, lang=lang, temp=0.7, top_k=40, concise=True)
 
     intro_text = "Диалектический анализ:" if lang == "ru" else "Dialectical analysis:"
@@ -1050,7 +1050,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
     try:
         from .substrate.horizon import get_global_state
         from .process.nand import classify_nodes
-        from .modes import should_stop
+        from .substrate.modes import should_stop
         _live = get_global_state()
         class _HorizonSnap:
             __slots__ = ("tau_in", "tau_out", "precision")
@@ -1375,7 +1375,7 @@ def execute_via_zones(message: str, lang: str = "ru", mode_id: str = "horizon",
     Specials (rhythm, bayes) не проходят сюда — они диспатчатся в execute().
     """
     from .prompts import _p
-    from .modes import get_mode
+    from .substrate.modes import get_mode
 
     mode = get_mode(mode_id)
     style = mode.get("renderer_style", "ideas")

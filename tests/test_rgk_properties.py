@@ -653,14 +653,14 @@ class TestNamedState8Region:
         ("insight",  0.85, 0.50, 0.40, 0.95, 0.50),
     ])
     def test_target_profile_maps_to_region(self, region, da, s, ne, ach, gaba):
-        from src.user_state_map import nearest_named_state
+        from src.substrate.user_state_map import nearest_named_state
         result = nearest_named_state(da=da, s=s, ne=ne, ach=ach, gaba=gaba)
         assert result["key"] == region, \
             f"target profile for {region} mapped to {result['key']}"
         assert result["distance"] == pytest.approx(0.0, abs=1e-6)
 
     def test_list_named_states_returns_8(self):
-        from src.user_state_map import list_named_states
+        from src.substrate.user_state_map import list_named_states
         states = list_named_states()
         assert len(states) == 8
         assert {s["key"] for s in states} == {
@@ -670,7 +670,7 @@ class TestNamedState8Region:
 
     def test_ach_gaba_default_05_for_legacy_callers(self):
         """ACh/GABA необязательные — default 0.5 для backward-compat."""
-        from src.user_state_map import nearest_named_state
+        from src.substrate.user_state_map import nearest_named_state
         result = nearest_named_state(da=0.7, s=0.6, ne=0.6)
         # ach/gaba defaulted to 0.5 — ближе к flow (его профиль 0.7,0.6,0.6,0.7,0.5)
         # дистанция не нулевая (ach offset 0.2) но flow ближайший

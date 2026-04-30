@@ -240,118 +240,145 @@ check в [alerts-and-cycles.md](alerts-and-cycles.md).
 
 ---
 
-## Карта src/
+## Карта src/ — ontology branch H
 
-51 файл, ≈24.5k LOC (post-B5, 2026-04-26). Группировка по responsibility — не по тому где сейчас живёт код, а **что код делает**. После W11 file consolidation некоторые файлы сольются.
+Файлы организованы по концептуальным подгруппам ветви H онтологии
+([examples/ontology-v3.json](../examples/ontology-v3.json)). Каждая
+директория = онтологический узел; новый код добавляется в **существующую
+подгруппу**, не плодим parallel hierarchy.
 
-### Substrate — state + dynamics (≈1956 LOC)
+### `substrate/` — state + dynamics (H.1, узлы 56-62)
 
-Substrate всех state и формул. После B5 Track B closed — РГК authoritative; UserState/Neurochem stub'ы для backward-compat.
+Single source of truth для всех формул и state. РГК authoritative; legacy
+shims под W10 deletion. W18 stragglers domigrated 2026-04-30.
 
-| Файл | LOC | Что |
-|---|---|---|
-| `rgk.py` | 1038 | **Substrate.** Resonator (5 chem-axes + R/C bit + balance), РГК (пара mirrors + auxiliaries + projectors). Все формулы и state. Single source of truth |
-| `horizon.py` | 587 | `CognitiveState` — adaptive controller (precision, policy, T, KL, maturity drift, state machine). Делегирует chem/freeze в `self.rgk` |
-| `ema.py` | 329 | `EMA` / `VectorEMA` primitives + `Decays` / `TimeConsts` namespaces. Правило 2 каркас |
-| `user_state.py` | 393 | Backward-compat shim над `_rgk.user`. После B5 W5 final — все методы 1-line delegates. Удалится в W10 |
-| `user_dynamics.py` | 118 | Filesystem-touching helpers (`update_cognitive_load`, `rollover_day`) — выделены из user_state в B5 W2 |
-| `neurochem.py` | 34 | Stub после удаления `Neurochem` + `ProtectiveFreeze` в B5 W3+W4. Migration mapping в комментариях |
+| Файл | Что |
+|---|---|
+| `rgk.py` | `Resonator` (5 chem-axes + R/C bit + balance) + `РГК` (mirrors + auxiliaries + projectors) + `combined_imbalance()` aggregator. **Single source.** |
+| `horizon.py` | `CognitiveState` — adaptive controller (precision, policy, T, KL, maturity drift, state machine). Делегирует chem/freeze в `self.rgk` |
+| `user_state.py` | UserState shim (W10 deletion candidate) — backward-compat для tests |
+| `ema.py` | EMA / VectorEMA / Decays / TimeConsts — единое место всех EMA-обновлений |
+| `user_state_map.py` | 8-region РГК-карта именованных состояний (nearest-neighbor по 5D chem) |
+| `modes.py` | 14 режимов мышления (presets для horizon: precision + policy + target_surprise) |
+| `user_dynamics.py` | I/O-touching функции над РГК (cognitive_load aggregation, daily rollover) |
 
-### Loop — background cognitive processing (≈4019 LOC)
+### `process/` — periodic / reactive operations (H.2, узлы 63-67)
 
-Continuous cycle над substrate. После W14 — workspace станет central convergence-точкой.
+Background loop + детекторы + dispatcher + mental operators. NAND рядом с
+pump/consolidation — все mental ops в одном месте. После W13/W14.7 — split
+на 4 mixin'a (cognitive_loop ~1258 LOC, было 2719).
 
-| Файл | LOC | Что |
-|---|---|---|
-| `cognitive_loop.py` | 2628 | Main background loop, `_advance_tick`, `_check_*` детекторы, throttle, briefings. **W14.7 split candidate**: bookkeeping + briefings + advance_tick |
-| `detectors.py` | 1296 | 13 pure-function `Signal`-producer детекторов (Правило 1) + user-side `detect_user_surprise` (HRV/text/LLM, отдельный API в конце файла) |
-| `signals.py` | 301 | `Signal` + `Dispatcher` (budget, dedup, expires, counter-wave penalty). Правило 1 каркас |
+| Файл | Что |
+|---|---|
+| `cognitive_loop.py` | Main background loop + foreground tick + helpers (`_run_pump_bridge` shared между DMN/night). Inherits 4 mixins. |
+| `bookkeeping.py` | 12 periodic `_check_*` методов (workspace cleanup/select / hrv push / heartbeat / agency / activity_cost / prime_directive / etc.) |
+| `dmn_runners.py` | 3 DMN runners (continuous / deep / converge) + `_find_distant_pair` + confidence consts |
+| `night_cycle.py` | 24ч ночной cycle: W14.8 sequential integration / W14.10 cross-batch / W14.11 synaptic homeostasis + legacy scout / REM emotional / REM creative |
+| `briefings.py` | Morning briefing section builders + `_BRIEFING_SECTIONS` registry (12 секций: sleep/checkin/recovery/capacity/touched/bridges/yesterday/open_goals/pattern/schedule/tasks/food) |
+| `signals.py` | `Signal` + `Dispatcher` (budget, dedup, expires, counter-wave penalty). Правило 1 |
+| `detectors.py` | 13 pure-function детекторов + user-side `detect_user_surprise` |
+| `nand.py` | NAND tick engine: classify → distinct-zones → Bayes → emit + meta-tick |
+| `pump.py` | Mental operator: bridge-finding между нодами (LLM hidden axis) |
+| `dialectic.py` | Mental operator: thesis/antithesis/neutral/synthesis poles (smartdc + execute_dispute) |
+| `intent_router.py` | 2-level LLM-классификатор первичного intent (task/fact/constraint_event/chat) + draft cards |
+| `patterns.py` | weekday × category × behaviour → outcome detector (legacy, daily run) |
+| `suggestions.py` | observation → draft suggestion pipeline (patterns / checkins / state-derived) |
+| `sentiment.py` | Light LLM sentiment classifier `[-1, 1]` для valence feeder |
 
-### Graph — knowledge structures (≈3527 LOC)
+### `memory/` — STM + LTM substrate (H.3, узлы 68-72)
 
-Граф мыслей + операции. Правило 3 (нода) + Правило 4 (distinct) каркас.
+Workspace (STM scope) + graph operations (LTM) + episodic + consolidation.
 
-| Файл | LOC | Что |
-|---|---|---|
-| `graph_logic.py` | 1682 | Operations: nodes/edges, `record_action`, `_bayesian_update_distinct`, snapshot, capacity-aware Bayes-freeze. Правило 3+4 |
-| `nand.py` | 867 | NAND tick engine: classify → distinct-zones → Bayes → emit + meta-tick (state_graph tail patterns) + policy nudge. Inner loop |
-| `consolidation.py` | 442 | Hebbian decay, REM-style сборка, archive. Night cycle housekeeping (24ч авто + manual `/graph/consolidate`). W14.8 расширит sequential integration |
-| `pump.py` | 374 | Mental operator: bridge-finding между двумя идеями (LLM hidden axis). 4 callsite — scout/DMN/EXPLORE/UI. Кандидат на `src/operators/` package (W11 #7) |
-| `state_graph.py` | 368 | History тиков (otdellsy от main graph). Pulse heartbeat, state replay |
-| `graph_store.py` | 122 | Persistence для graph (jsonl + atomic write) |
+| Файл | Что |
+|---|---|
+| `workspace.py` | W14.1 scope primitive (`scope="workspace"\|"graph"` + `expires_at`) + select/commit + W14.5 cross-processing + W14.9 lazy queue (`add_note_query` / `list_pending_queries` / `mark_query_answered`) |
+| `graph_logic.py` | LTM operations: nodes/edges, `record_action`, `_bayesian_update_distinct`, snapshot, capacity-aware Bayes-freeze, Beta-prior |
+| `state_graph.py` | Episodic memory — append-only тиков history, pulse heartbeat, replay |
+| `consolidation.py` | Hebbian decay + REM-style merge + archive. Night cycle housekeeping |
+| `graph_store.py` | Graph persistence — atomic read/write `graph.json` + StateGraph singleton bootstrap |
+| `solved_archive.py` | Snapshot graph при goal-resolved → `graphs/main/solved/<ref>.json` для replay |
 
-### IO / HTTP routes (≈5519 LOC)
+### `io/` — Flask routes layer (W14.6, W18 Phase 4)
 
-Inherent IO. После W14.5 split: `assistant.py` 3105 → ~150 + `src/routes/*.py`.
+assistant.py 2964 → 55 LOC bootstrap-shell. Endpoints split по доменам.
 
-| Файл | LOC | Что |
-|---|---|---|
-| `assistant.py` | 3105 | **Главный** Flask blueprint. 60+ endpoints: /assist + chat + alerts + goals + activity + plans + checkins + profile + briefings + sensors. **W14.5 candidate**: split в `src/routes/{chat,goals,activity,plans,checkins,profile,briefings,misc}.py` |
-| `graph_routes.py` | 1912 | Graph-related Flask endpoints: /graph/*, smartdc, pump triggers, lab UI. **W6 candidate**: 9 dead routes review |
-| `api_backend.py` | 437 | LLM client wrapper (OpenAI-compat), embedding cache, depth/aperture defaults |
-| `chat.py` | 65 | Tiny Flask blueprint для chat endpoints. **W11 #5 candidate**: merge с chat_history + chat_commands в `src/chat/` |
-| `main.py` | 65 | Entry point — gunicorn / Flask app initialization |
+| Файл | Что |
+|---|---|
+| `state.py` | `_load_state / _save_state / _get_context / _capacity_reason_text / _today_date / ...` (state helpers extracted) |
+| `routes/__init__.py` | `assistant_bp` Blueprint declaration + child imports |
+| `routes/chat.py` | `/assist` + `/assist/{state,feedback,camera,status,history,prime-directive,bookmark,recall}` + `/assist/chat/{history,append,clear}` + `/loop/{start,stop,status}` |
+| `routes/goals.py` | `/goals/*` (list/add/complete/recurring/constraints/...) |
+| `routes/activity.py` | `/activity/*` (start с auto-link/auto-create / stop / today / history / update / delete) |
+| `routes/plans.py` | `/plan/*` (today/add/complete/skip/delete) |
+| `routes/checkins.py` | `/checkin/*` (add/latest/history) |
+| `routes/profile.py` | `/profile/*` (get/add/remove/context/learn) |
+| `routes/briefings.py` | `/assist/morning` + `/assist/weekly` + `/assist/alerts` |
+| `routes/tasks.py` | `/tasks/*` (W12 part А — 8 endpoints add/schedule/start/done/defer/abandon/list/backlog-for-day + complexity) |
+| `routes/graph.py` | `/graph/*` + `/hrv/*` (40+ endpoints — graph manipulation, smartdc, bayes, walk/navigate, save/load, HRV calibrate) |
+| `routes/misc.py` | `/sensor/*` + `/patterns/*` + `/debug/*` + `/assist/decompose` + `/graph/assist` |
 
-### Domain logic — features (≈3722 LOC)
+### `storage/` — append-only event logs + jsonl primitive (W12 part Б + W18 Фаза 3)
 
-Specific business logic слой. Не substrate, не loop — конкретные вещи которые Baddle делает.
+Single primitive + 5 stores с одинаковым `_append/_read_all/_replay` pattern.
 
-| Файл | LOC | Что |
-|---|---|---|
-| `assistant_exec.py` | 1469 | Heavy execution для chat: 14 modes router (`execute_deep` + variants), prompt building, RAG, depth engine |
-| `suggestions.py` | 703 | Observation → suggestion pattern (от detect к UI card) |
-| `chat_commands.py` | 425 | Slash-commands (`/как я?`, `/план`, `/запусти`, `/help`, etc.). **W11 #5**: merge в `chat/` |
-| `intent_router.py` | 370 | LLM-классификация intent (какой mode подходит для message) |
-| `modes.py` | 288 | 14 chat modes definitions (name, intro, prompts) |
-| `chat_history.py` | 189 | Chat persistence + replay. **W11 #5**: merge в `chat/` |
-| `prompts.py` | 167 | LLM prompts templates |
-| `dialectic.py` | 106 | Thesis/antithesis/synthesis для SmartDC + chat |
-| `demo.py` | 309 | Initial seeder — demo workspaces (work-demo + personal-demo) при первом запуске |
-| `defaults.py` | 60 | Ship-with-code defaults (roles, templates) — JSON если data/ пуста. **W11 #6**: merge с demo в `seed.py` |
+| Файл | Что |
+|---|---|
+| `jsonl_store.py` | `JsonlStore(path, log_prefix)` primitive — `.append() / .read_all() / .replay(fold_fn)` |
+| `goals_store.py` | Долгосрочные цели (oneshot/recurring/constraint) + rotation для архивации старых |
+| `plans.py` | Карта будущего: events на конкретное время + recurring habits |
+| `activity_log.py` | Manual ground-truth трекер (start / stop / surprise tracking) + auto-link с `tasks.py` |
+| `tasks.py` | Задачный слой (W12 part А) — backlog + auto-scheduling по capacity + bias correction prep |
+| `recurring.py` | Read-only filter view над `goals_store` (progress / lag / context summary) |
+| `checkins.py` | Daily check-in — ручной ввод energy/focus/stress/expected/reality (subjective signals) |
+| `prime_directive.py` | Append-only лог sync_error EMA для long-term валидации главной метрики |
+| `user_profile.py` | JSON-based persistent profile (food/work/health/social/learning preferences + context) |
 
-### Tasks / goals / plans (≈1112 LOC)
+### `chat/` — UI persistence + slash commands (W11 #5)
 
-Three storage layers с overlapping API patterns. **W12 candidate** (поглощается в W15.2): shared `jsonl_store.py` primitive + добавление `tasks.py`.
+| Файл | Что |
+|---|---|
+| `routes.py` | Tiny Flask blueprint для прямого `/chat/*` (отдельно от `/assist/*`) |
+| `history.py` | UI persistence layer (`chat_history.jsonl`) — complementary с workspace, decided не trim |
+| `commands.py` | Slash-commands (`/как я?`, `/план`, `/запусти`, etc.) — prefilter перед classify_intent_llm |
 
-| Файл | LOC | Что |
-|---|---|---|
-| `plans.py` | 368 | Daily plans (events на конкретное время). schedule_for_day, recurring matching |
-| `recurring.py` | 373 | Циклические привычки (N раз в день/неделю). Streak counter, lag detection |
-| `goals_store.py` | 371 | Долгосрочные цели + violations + solved archive. Rotation cycle |
+### `sensors/` — body как вход (W11 #4)
 
-### User model — persona / activity / sentiment (≈1374 LOC)
+Растущий пакет под HRV / Apple Watch / EEG адаптеры.
 
-Не substrate (то живёт в РГК), а dimensions data о юзере.
+| Файл | Что |
+|---|---|
+| `manager.py` | HRV state manager (running / paused), simulator + real adapter dispatch |
+| `metrics.py` | RMSSD, coherence, stress derivation из RR-интервалов |
+| `stream.py` | Generic sensor reading stream + adapter abstraction |
+| `adapters.py` | Polar H10 + simulator |
 
-| Файл | LOC | Что |
-|---|---|---|
-| `activity_log.py` | 577 | TaskPlayer event log (`activity.jsonl`), surprise tracking, replay |
-| `patterns.py` | 400 | Pattern detection (паттерны поведения для предложений привычек) |
-| `user_profile.py` | 308 | Профиль (preferences, constraints), 5 категорий, profile.json |
-| `checkins.py` | 188 | Manual check-in (energy/focus/stress/reality), `_apply_to_user_state` |
-| `sentiment.py` | 100 | LLM-classify message sentiment (light feeder в `valence`) |
-| `user_state_map.py` | 85 | 8-region named_state карта (Voronoi-style по chem-профилю) |
+### `transfer/` ⏳ pending W16.2
 
-### Sensors / HRV (≈862 LOC)
+Будет содержать analogy injection layer + outbound LLM reformulation
+(W16.5). См. [planning/cleanup-plan.md](../planning/cleanup-plan.md) §W16.
 
-`src/sensors/` package — растёт, новые адаптеры (real Polar BLE / Apple Watch / EEG) добавляются как отдельные модули.
+### `capacity/` ⏳ pending W15
 
-| Файл | LOC | Что |
-|---|---|---|
-| `sensors/stream.py` | 290 | Generic sensor reading stream + adapter abstraction |
-| `sensors/metrics.py` | 272 | RMSSD, coherence, stress derivation из RR-интервалов |
-| `sensors/manager.py` | 205 | HRV state manager (running / paused), simulator + real adapter dispatch |
-| `sensors/adapters.py` | 95 | Polar H10 (in development), simulator |
+Будет содержать Power formula + 3-zone capacity + named_state. extract из
+`user_state.py` после W15.
 
-### Utility / specialized helpers
+### `ui_render/` ⏳ pending (post-W15)
 
-| Файл | LOC | Что |
-|---|---|---|
-| `prime_directive.py` | 299 | Hourly write of sync_error EMA в `data/prime_directive.jsonl`; `/assist/prime-directive` aggregate endpoint |
-| `solved_archive.py` | 233 | RAG over solved goals (для retrieval похожих past решений) |
-| `paths.py` | 70 | Все file paths в одном месте (DATA_DIR, GRAPHS_DIR, etc.) |
-| `http_utils.py` | 61 | Atomic write + thread-safe Flask helpers |
-| `__init__.py` | 0 | пакет marker |
+Будет содержать capacity / named_state / cone_ui rendering helpers.
+
+### Stays в `src/` корне (low-level / entry / config)
+
+| Файл | Зачем |
+|---|---|
+| `__init__.py` | пакет marker |
+| `main.py` | gunicorn entry point |
+| `paths.py` | все runtime file paths (config) |
+| `api_backend.py` | LLM client wrapper (используется всеми слоями) |
+| `prompts.py` | LLM prompt templates (общий ресурс) |
+| `assistant.py` | bootstrap shell (W14.6 backward-compat re-exports) |
+| `assistant_exec.py` | heavy chat execution orchestrator (14 modes router) |
+| `seed.py` | initial bootstrap (W11 #6 demo + defaults) |
+| `http_utils.py` | Flask atomic write + thread-safe helpers |
 
 ---
 

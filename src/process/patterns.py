@@ -34,7 +34,7 @@ from datetime import datetime
 
 log = logging.getLogger(__name__)
 
-from .paths import PATTERNS_FILE as _PATTERNS_FILE
+from ..paths import PATTERNS_FILE as _PATTERNS_FILE
 
 # Интервалы (в ISO weekday: 0=понедельник ... 6=воскресенье)
 WEEKDAYS_RU = ["понедельник", "вторник", "среду", "четверг", "пятницу", "субботу", "воскресенье"]
@@ -57,7 +57,7 @@ def _window_for_hour(h: int) -> str:
 
 def _replay_activities() -> list[dict]:
     """Построить список завершённых task'ов с weekday/window метаданными."""
-    from .storage.activity_log import _replay
+    from ..storage.activity_log import _replay
     activities = []
     for a in _replay().values():
         start = a.get("started_at")
@@ -218,7 +218,7 @@ def detect_habit_skips(days_back: int = 14,
     """
     import datetime as _dt
     try:
-        from .storage.plans import _replay as _plans_replay, _matches_recurring
+        from ..storage.plans import _replay as _plans_replay, _matches_recurring
     except Exception:
         return []
 

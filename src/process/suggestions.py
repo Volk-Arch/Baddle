@@ -31,7 +31,7 @@ def _get_recent_draft_texts(limit: int = 8) -> list[str]:
     try:
         # W14.5c-2: pending accumulating workspace nodes (observation_suggestion
         # ещё не committed через select cycle). Drafts из card field.
-        from .memory import workspace
+        from ..memory import workspace
         for n in workspace.list_pending():
             if n.get("action_kind") != "observation_suggestion":
                 continue
@@ -42,7 +42,7 @@ def _get_recent_draft_texts(limit: int = 8) -> list[str]:
     except Exception:
         pass
     try:
-        from .storage.recurring import list_recurring
+        from ..storage.recurring import list_recurring
         for g in list_recurring():
             t = (g.get("text") or "").strip()
             if t:
@@ -68,7 +68,7 @@ def _get_user_context_lines(max_activities: int = 3) -> list[str]:
     generic, а зацеплялся за реальные данные. Возвращает список строк."""
     lines: list[str] = []
     try:
-        from .storage.activity_log import list_activities
+        from ..storage.activity_log import list_activities
         acts = list_activities(limit=max_activities)
         if acts:
             short = ", ".join(f"«{(a.get('name') or '')[:30]}»"
@@ -78,7 +78,7 @@ def _get_user_context_lines(max_activities: int = 3) -> list[str]:
     except Exception:
         pass
     try:
-        from .storage.goals_store import list_goals
+        from ..storage.goals_store import list_goals
         open_goals = [g for g in list_goals() if not g.get("solved")][:3]
         if open_goals:
             short = "; ".join(f"«{(g.get('text') or '')[:40]}»"
@@ -103,7 +103,7 @@ def _llm_draft_from_trigger(trigger_description: str,
                polarity?}` или None если не получилось.
     """
     try:
-        from .memory.graph_logic import _graph_generate
+        from ..memory.graph_logic import _graph_generate
     except Exception:
         return None
 
@@ -285,7 +285,7 @@ def suggest_from_checkins(days: int = 7,
     Если сработало — LLM генерит draft.
     """
     try:
-        from .checkins import rolling_averages
+        from ..storage.checkins import rolling_averages
     except Exception:
         return None
 
@@ -342,10 +342,10 @@ def _weekly_aggregate(days_this: int = 7, days_prev: int = 7) -> Optional[dict]:
     """
     import time as _time
     try:
-        from .checkins import _read_all as _checkins_all
-        from .storage.activity_log import _replay as _acts_replay
-        from .storage.goals_store import _read_all as _goals_all
-        from .storage.recurring import list_recurring
+        from ..storage.checkins import _read_all as _checkins_all
+        from ..storage.activity_log import _replay as _acts_replay
+        from ..storage.goals_store import _read_all as _goals_all
+        from ..storage.recurring import list_recurring
     except Exception:
         return None
 
@@ -489,7 +489,7 @@ def suggest_from_stress_activity(tail_n: int = 50,
     «ограничить сессии работы до 2ч».
     """
     try:
-        from .storage.activity_log import list_activities
+        from ..storage.activity_log import list_activities
     except Exception:
         return None
 
@@ -575,7 +575,7 @@ def suggest_from_dmn_bridge(bridge: dict, lang: str = "ru") -> Optional[dict]:
 
 def _collect_dmn(lang: str) -> list[dict]:
     """До 2 suggestion'ов из недавних DMN-мостов с quality≥0.4 (последние 48ч)."""
-    from .process.cognitive_loop import get_cognitive_loop
+    from .cognitive_loop import get_cognitive_loop
     import time as _time
     cl = get_cognitive_loop()
     cutoff = _time.time() - 48 * 3600

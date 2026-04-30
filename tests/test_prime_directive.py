@@ -12,7 +12,7 @@ import json
 
 def _isolate_log(monkeypatch, tmp_path):
     """Перенаправить _LOG_PATH на tmp файл, чистый для каждого теста."""
-    from src import prime_directive
+    from src.storage import prime_directive
     log_file = tmp_path / "prime_directive.jsonl"
     monkeypatch.setattr(prime_directive, "_LOG_PATH", str(log_file))
     return log_file
@@ -21,7 +21,7 @@ def _isolate_log(monkeypatch, tmp_path):
 def test_record_tick_writes_outcome_fields(monkeypatch, tmp_path):
     """Новые kwargs (balance/capacity_zone/frequency_regime/mode) пишутся в jsonl."""
     log_file = _isolate_log(monkeypatch, tmp_path)
-    from src.prime_directive import record_tick
+    from src.storage.prime_directive import record_tick
 
     ok = record_tick(
         sync_error=0.2, sync_error_ema_fast=0.18, sync_error_ema_slow=0.15,
@@ -45,7 +45,7 @@ def test_record_tick_writes_outcome_fields(monkeypatch, tmp_path):
 def test_record_tick_omits_outcome_fields_when_none(monkeypatch, tmp_path):
     """Backward-compat: без kwargs Outcome поля НЕ пишутся (старые logs совместимы)."""
     log_file = _isolate_log(monkeypatch, tmp_path)
-    from src.prime_directive import record_tick
+    from src.storage.prime_directive import record_tick
 
     record_tick(
         sync_error=0.2, sync_error_ema_fast=0.18, sync_error_ema_slow=0.15,
@@ -62,7 +62,7 @@ def test_aggregate_returns_distributions(monkeypatch, tmp_path):
     """capacity_zone_counts / frequency_regime_counts / mode_*_counts
     собирают категориальные распределения."""
     _isolate_log(monkeypatch, tmp_path)
-    from src.prime_directive import record_tick, aggregate
+    from src.storage.prime_directive import record_tick, aggregate
 
     # 3 green, 1 yellow, 1 red zones
     zones = ["green", "green", "green", "yellow", "red"]
@@ -86,7 +86,7 @@ def test_aggregate_returns_distributions(monkeypatch, tmp_path):
 def test_aggregate_balance_means_skip_none(monkeypatch, tmp_path):
     """mean_balance_user/_system считают только entries с явным balance."""
     _isolate_log(monkeypatch, tmp_path)
-    from src.prime_directive import record_tick, aggregate
+    from src.storage.prime_directive import record_tick, aggregate
 
     # 2 entries без balance, 3 с balance (среднее 1.0)
     for _ in range(2):

@@ -243,7 +243,7 @@ def try_match_recurring_instance(activity_name: str,
     try:
         from .recurring import list_recurring, get_progress
         from .goals_store import record_instance
-        from ..intent_router import _classify_subtype_fact
+        from ..process.intent_router import _classify_subtype_fact
     except Exception as e:
         log.debug(f"[activity→recurring] import failed: {e}")
         return None
@@ -589,7 +589,7 @@ DEFAULT_TEMPLATES = [
 def get_templates() -> list[dict]:
     """Шаблоны quick-tasks. В будущем — из profile.context.activity_templates."""
     try:
-        from ..user_profile import load_profile
+        from .user_profile import load_profile
         p = load_profile()
         custom = p.get("context", {}).get("activity_templates")
         if isinstance(custom, list) and custom:

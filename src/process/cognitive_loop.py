@@ -894,7 +894,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
 
         # Pattern hint для сегодняшнего weekday (если ночью что-то нашли)
         try:
-            from ..patterns import patterns_for_today
+            from .patterns import patterns_for_today
             todays = patterns_for_today()
             if todays:
                 # Один самый свежий — не заваливаем briefing

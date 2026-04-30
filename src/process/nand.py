@@ -605,7 +605,7 @@ def tick_emergent(nodes, edges, graph, threshold=0.91, stable_threshold=0.8,
 
     # ── STOP CHECK: universal should_stop via distinct zones ──
     if goal_node is not None:
-        from ..modes import should_stop
+        from ..substrate.modes import should_stop
         stop = should_stop(cl, graph, horizon, goal_node=goal_node)
         if stop["resolved"]:
             log.info(f"[tick-nand] GOAL REACHED: {stop['reason']}")
@@ -623,7 +623,7 @@ def tick_emergent(nodes, edges, graph, threshold=0.91, stable_threshold=0.8,
             try:
                 if not goal_node.get("_goal_completed"):
                     from ..storage.goals_store import complete_goal
-                    from ..solved_archive import archive_solved
+                    from ..memory.solved_archive import archive_solved
                     gid = goal_node.get("goal_id")
                     if gid:
                         snapshot_ref = archive_solved(

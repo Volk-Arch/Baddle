@@ -205,7 +205,7 @@ def should_stop(cl: dict, graph: dict, horizon, goal_node: dict = None) -> dict:
     # ── Case 1: subgoals — emergent AND/OR via subgoal distinct zone ──
     if subgoals:
         import numpy as np
-        from .main import distinct
+        from ..main import distinct
 
         sub_confidences = []
         sub_vecs = []
@@ -258,7 +258,7 @@ def should_stop(cl: dict, graph: dict, horizon, goal_node: dict = None) -> dict:
     # ── Case 2: synthesis близко к цели ──
     if goal_idx is not None and 0 <= goal_idx < len(embeddings) and cl["verified"]:
         import numpy as np
-        from .main import distinct
+        from ..main import distinct
 
         goal_emb = embeddings[goal_idx]
         if goal_emb:

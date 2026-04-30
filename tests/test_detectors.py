@@ -372,7 +372,7 @@ def test_evening_retro_emits_after_retro_hour(ctx, monkeypatch):
     monkeypatch.setattr(_dt, "datetime", _FakeDT)
     monkeypatch.setattr(_dt, "date", _FakeDate)
 
-    with patch("src.user_profile.load_profile",
+    with patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}), \
          patch("src.storage.plans.schedule_for_day", return_value=[
              {"id": 1, "name": "Task A", "done": False, "skipped": False},
@@ -396,7 +396,7 @@ def test_evening_retro_none_before_hour(ctx, monkeypatch):
             return fake_dt
     monkeypatch.setattr(_dt, "datetime", _FakeDT)
 
-    with patch("src.user_profile.load_profile",
+    with patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}):
         assert detect_evening_retro(ctx) is None
 
@@ -427,7 +427,7 @@ def test_morning_briefing_emits_after_wake_hour_and_interval(ctx, monkeypatch):
     monkeypatch.setattr(_dt, "datetime", _FakeDT)
 
     ctx.loop._last_briefing = 0.0   # never run
-    with patch("src.user_profile.load_profile",
+    with patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}), \
          patch("src.assistant._load_state", return_value={}), \
          patch("src.assistant._save_state"):
@@ -449,7 +449,7 @@ def test_morning_briefing_none_before_wake_hour(ctx, monkeypatch):
             return fake_dt
     monkeypatch.setattr(_dt, "datetime", _FakeDT)
     ctx.loop._last_briefing = 0.0
-    with patch("src.user_profile.load_profile",
+    with patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}), \
          patch("src.assistant._load_state", return_value={}):
         assert detect_morning_briefing(ctx) is None
@@ -471,8 +471,8 @@ def test_observation_returns_list_of_signals(ctx):
         {"title": "Card A", "draft": {"text": "card a body", "kind": "habit"}},
         {"title": "Card B", "draft": {"text": "card b body", "kind": "habit"}},
     ]
-    with patch("src.suggestions.collect_suggestions", return_value=items), \
-         patch("src.suggestions.make_suggestion_card", side_effect=cards):
+    with patch("src.process.suggestions.collect_suggestions", return_value=items), \
+         patch("src.process.suggestions.make_suggestion_card", side_effect=cards):
         result = detect_observation_suggestions(ctx)
     sigs = list(result)
     assert len(sigs) == 2
@@ -486,8 +486,8 @@ def test_observation_returns_list_of_signals(ctx):
 def test_observation_caps_at_max_per_day(ctx):
     items = [{"trigger": {"type": f"p{i}"}, "strength": 0.5} for i in range(5)]
     card = {"title": "Card", "draft": {"text": "txt", "kind": "habit"}}
-    with patch("src.suggestions.collect_suggestions", return_value=items), \
-         patch("src.suggestions.make_suggestion_card", return_value=card):
+    with patch("src.process.suggestions.collect_suggestions", return_value=items), \
+         patch("src.process.suggestions.make_suggestion_card", return_value=card):
         result = list(detect_observation_suggestions(ctx))
     assert len(result) <= ctx.loop.SUGGESTIONS_MAX_PER_DAY
 
@@ -495,7 +495,7 @@ def test_observation_caps_at_max_per_day(ctx):
 def test_observation_skipped_when_user_active(ctx):
     """user_active < 10 min → silent skip без update _last_suggestions_check."""
     ctx.rgk._last_input_ts = ctx.now - 60   # 1 min ago
-    with patch("src.suggestions.collect_suggestions") as mock_collect:
+    with patch("src.process.suggestions.collect_suggestions") as mock_collect:
         result = list(detect_observation_suggestions(ctx))
     assert result == []
     mock_collect.assert_not_called()   # not even called — full skip
@@ -503,7 +503,7 @@ def test_observation_skipped_when_user_active(ctx):
 
 def test_observation_throttled_returns_empty(ctx):
     ctx.loop._throttled.return_value = False   # throttle blocks
-    with patch("src.suggestions.collect_suggestions") as mock_collect:
+    with patch("src.process.suggestions.collect_suggestions") as mock_collect:
         result = list(detect_observation_suggestions(ctx))
     assert result == []
     mock_collect.assert_not_called()
@@ -513,8 +513,8 @@ def test_observation_skips_empty_drafts(ctx):
     """Cards с пустым draft.text или title не пушатся."""
     items = [{"trigger": {"type": "p1"}, "strength": 0.5}]
     bad_card = {"title": "", "draft": {"text": "", "kind": "habit"}}
-    with patch("src.suggestions.collect_suggestions", return_value=items), \
-         patch("src.suggestions.make_suggestion_card", return_value=bad_card):
+    with patch("src.process.suggestions.collect_suggestions", return_value=items), \
+         patch("src.process.suggestions.make_suggestion_card", return_value=bad_card):
         result = list(detect_observation_suggestions(ctx))
     assert result == []
 
@@ -726,8 +726,8 @@ def test_all_detectors_handle_exceptions_gracefully(ctx):
          patch("src.assistant._load_state", side_effect=RuntimeError("boom")), \
          patch("src.storage.plans.schedule_for_day", side_effect=RuntimeError("boom")), \
          patch("src.storage.recurring.list_lagging", side_effect=RuntimeError("boom")), \
-         patch("src.user_profile.load_profile", side_effect=RuntimeError("boom")), \
-         patch("src.suggestions.collect_suggestions", side_effect=RuntimeError("boom")), \
+         patch("src.storage.user_profile.load_profile", side_effect=RuntimeError("boom")), \
+         patch("src.process.suggestions.collect_suggestions", side_effect=RuntimeError("boom")), \
          patch("src.memory.state_graph.get_state_graph", side_effect=RuntimeError("boom")), \
          patch("src.api_backend.api_get_embedding", side_effect=RuntimeError("boom")):
         for det in DETECTORS:

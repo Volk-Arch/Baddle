@@ -28,7 +28,7 @@ import time
 import re
 from typing import Optional
 
-from .memory.graph_logic import _graph_generate
+from ..memory.graph_logic import _graph_generate
 
 log = logging.getLogger(__name__)
 
@@ -307,7 +307,7 @@ def route(message: str, lang: str = "ru",
 
     if top_kind == "fact":
         try:
-            from .storage.recurring import list_recurring
+            from ..storage.recurring import list_recurring
             recs = list_recurring(active_only=True)
         except Exception:
             recs = []

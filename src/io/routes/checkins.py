@@ -22,7 +22,7 @@ def checkin_add():
     stress→NE, focus→serotonin, reality→valence,
     (reality−expected)→surprise. Replaces HRV-контур когда трекера нет.
     """
-    from ...checkins import add_checkin, apply_to_user_state
+    from ...storage.checkins import add_checkin, apply_to_user_state
     d = request.get_json(force=True) or {}
     entry = add_checkin(
         energy=d.get("energy"),
@@ -66,14 +66,14 @@ def checkin_add():
 @assistant_bp.route("/checkin/latest", methods=["GET"])
 def checkin_latest():
     """Последний check-in за последние 24ч (для UI-восстановления формы)."""
-    from ...checkins import latest_checkin
+    from ...storage.checkins import latest_checkin
     return jsonify({"entry": latest_checkin(hours=24)})
 
 
 @assistant_bp.route("/checkin/history", methods=["GET"])
 def checkin_history():
     """Список за последние N дней (?days=14, default)."""
-    from ...checkins import list_checkins, rolling_averages
+    from ...storage.checkins import list_checkins, rolling_averages
     try:
         days = int(request.args.get("days", 14))
     except ValueError:

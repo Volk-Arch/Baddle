@@ -21,7 +21,7 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from .paths import PROJECT_ROOT
+from ..paths import PROJECT_ROOT
 
 _ARCHIVE_DIR = PROJECT_ROOT / "graphs" / "main" / "solved"
 
@@ -45,8 +45,8 @@ def archive_solved(goal_id: str,
 
     Пишется в `graphs/main/solved/{snapshot_ref}.json`.
     """
-    from .memory.graph_logic import _graph
-    from .memory.state_graph import get_state_graph
+    from .graph_logic import _graph
+    from .state_graph import get_state_graph
 
     archive_dir = _ensure_dir()
     snapshot_ref = f"{int(time.time())}_{goal_id}_{uuid.uuid4().hex[:6]}"
@@ -146,8 +146,8 @@ def find_similar_solved(query_text: str, top_k: int = 3,
     """
     import numpy as np
     try:
-        from .api_backend import api_get_embedding
-        from .main import cosine_similarity
+        from ..api_backend import api_get_embedding
+        from ..main import cosine_similarity
     except Exception:
         return []
     q_text = (query_text or "").strip()

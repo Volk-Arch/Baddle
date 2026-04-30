@@ -7,7 +7,7 @@ from . import assistant_bp
 @assistant_bp.route("/profile", methods=["GET"])
 def profile_get():
     """Return full user profile."""
-    from ...user_profile import load_profile, CATEGORIES, CATEGORY_LABELS_RU
+    from ...storage.user_profile import load_profile, CATEGORIES, CATEGORY_LABELS_RU
     return jsonify({
         "profile": load_profile(),
         "categories": list(CATEGORIES),
@@ -18,7 +18,7 @@ def profile_get():
 @assistant_bp.route("/profile/add", methods=["POST"])
 def profile_add():
     """Body: {category, kind: preferences|constraints, text}"""
-    from ...user_profile import add_item
+    from ...storage.user_profile import add_item
     d = request.get_json(force=True) or {}
     try:
         p = add_item(d.get("category", ""), d.get("kind", ""), d.get("text", ""))
@@ -30,7 +30,7 @@ def profile_add():
 @assistant_bp.route("/profile/remove", methods=["POST"])
 def profile_remove():
     """Body: {category, kind, text}"""
-    from ...user_profile import remove_item
+    from ...storage.user_profile import remove_item
     d = request.get_json(force=True) or {}
     p = remove_item(d.get("category", ""), d.get("kind", ""), d.get("text", ""))
     return jsonify({"ok": True, "profile": p})
@@ -39,7 +39,7 @@ def profile_remove():
 @assistant_bp.route("/profile/context", methods=["POST"])
 def profile_context():
     """Body: {key, value} для свободного context-поля."""
-    from ...user_profile import set_context
+    from ...storage.user_profile import set_context
     d = request.get_json(force=True) or {}
     p = set_context(d.get("key", ""), d.get("value"))
     return jsonify({"ok": True, "profile": p})
@@ -55,7 +55,7 @@ def profile_learn():
     Парсит answer на preferences/constraints, сохраняет в profile[category].
     Возвращает добавленные items + сохраняет в profile автоматически.
     """
-    from ...user_profile import parse_category_answer, add_item, CATEGORIES
+    from ...storage.user_profile import parse_category_answer, add_item, CATEGORIES
     d = request.get_json(force=True) or {}
     cat = d.get("category")
     answer = (d.get("answer") or "").strip()

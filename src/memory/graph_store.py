@@ -27,7 +27,7 @@ def ensure_dirs() -> None:
 def load_graph() -> bool:
     """Подгружает `graph.json` в runtime `_graph`. Возвращает True если файл
     существует и загружен, False — если fresh install / файл сломан."""
-    from .memory.graph_logic import _graph, reset_graph
+    from .graph_logic import _graph, reset_graph
 
     ensure_dirs()
     if not GRAPH_FILE.exists():
@@ -59,7 +59,7 @@ def load_graph() -> bool:
 
 def save_graph() -> None:
     """Пишет текущий `_graph` в `graph.json`. Atomic replace."""
-    from .memory.graph_logic import _graph
+    from .graph_logic import _graph
 
     try:
         ensure_dirs()
@@ -86,14 +86,14 @@ def save_graph() -> None:
 def bootstrap() -> bool:
     """Bootstrap-путь для ui.py: подгрузить графа в runtime, привязать
     StateGraph singleton. Вызывается один раз при старте процесса."""
-    from .memory.state_graph import StateGraph, set_state_graph
+    from .state_graph import StateGraph, set_state_graph
 
     ensure_dirs()
     loaded = load_graph()
     set_state_graph(StateGraph(base_dir=GRAPH_DIR))
     _touch_meta()
     if loaded:
-        from .memory.graph_logic import _graph
+        from .graph_logic import _graph
         n = len(_graph.get("nodes") or [])
         e = len(_graph.get("embeddings") or [])
         log.info(f"[graph_store] restored from disk: {n} nodes, {e} embeddings")

@@ -10,7 +10,7 @@ import pytest
 @pytest.fixture
 def mock_llm_ir(monkeypatch):
     """Mock `_graph_generate` в intent_router (разные responses по call)."""
-    from src import intent_router
+    from src.process import intent_router
     responses: list = []
 
     def fake(messages, **kwargs):

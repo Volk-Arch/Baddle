@@ -249,7 +249,7 @@ class NightCycleMixin:
 
         # Phase 8: Patterns detector (weekday × activity → исход)
         try:
-            from ..patterns import detect_all
+            from .patterns import detect_all
             detected = detect_all(days_back=21)
             summary["patterns"] = {"detected": len(detected)}
         except Exception as e:

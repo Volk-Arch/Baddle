@@ -224,7 +224,7 @@ def test_checkin_event_identity(monkeypatch):
     """
     from src.substrate.rgk import РГК
     monkeypatch.setattr(РГК, "_current_tod", lambda self: "day")
-    from src.ema import Decays
+    from src.substrate.ema import Decays
 
     # Path A — ручной inline EMA через setters (semantics старого checkins)
     us_a = UserState()
@@ -290,7 +290,7 @@ def test_checkins_apply_to_user_state_end_to_end(monkeypatch, tmp_path):
     """
     from src import paths
     monkeypatch.setattr(paths, "CHECKINS_FILE", tmp_path / "checkins.jsonl")
-    from src import checkins
+    from src.storage import checkins
     monkeypatch.setattr(checkins, "_CHECKIN_FILE", tmp_path / "checkins.jsonl")
     from src.substrate.rgk import РГК, reset_global_rgk
     monkeypatch.setattr(РГК, "_current_tod", lambda self: "day")

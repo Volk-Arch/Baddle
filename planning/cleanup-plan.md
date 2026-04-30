@@ -33,7 +33,7 @@ state-indicator detectors → split assistant.py
 Если позже захотим trim — детальный план в
 [planning/chat-history-trim-plan.md](chat-history-trim-plan.md) (~2-2.5ч).
 
-См. подробности в [W18](#w18--file-structure-as-ontology-mirror-meta-wave-ontology-derived) ниже.
+См. подробности в [W18](#w18--file-structure-as-ontology-mirror--pending-phases) ниже.
 
 ---
 
@@ -82,7 +82,8 @@ balance ∈ [0.3, 1.5] — diagnostic scalar, **не используется** 
 
 **Action:** проверить TODO консьюмеров (Beta-prior consumers — гайдлайн). Возможно candidates: `if r.user.balance() > 1.5` → mute push-сигналы (гиперрезонанс — мания); `if < 0.5` → нежнее тон (апатия). Это extension существующего R/C logic, без новой подсистемы.
 
-**Опционально:** glutamate axis (rgk-spec §4) — **6-я ось**, не реализована. Spec: «Base_amplitude + Propagation, сырая энергия колебаний». Нет clear feeder. Отложить пока balance() не покажет нужду.
+#### #4. glutamate
+glutamate axis (rgk-spec §4) — **6-я ось**, не реализована. Spec: «Base_amplitude + Propagation, сырая энергия колебаний». Нет clear feeder.
 
 ---
 
@@ -213,86 +214,23 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 
 ---
 
-### W18 — File structure as ontology mirror (meta-wave, ontology-derived)
+### W18 — File structure as ontology mirror — pending phases
 
-**История:** идея 2026-04-28 — структура файлов порождает сложность реализаций; по закону Конвея структура файлов = mental model. Первоначальный план был software-design intuition (9 групп: substrate / cycle / operators / signals / memory / storage / sensors / io / ui).
+**Концепция и full layout** — [docs/TECH_README.md §«Карта src/»](../docs/TECH_README.md#карта-src--ontology-branch-h). 10 подгрупп ветви H онтологии ([examples/ontology-v3.json](../examples/ontology-v3.json)); каждая директория = онтологический узел, новый код добавляется в **существующую** подгруппу.
 
-**Пересмотр 2026-04-29 после онтологии v3:** появился граф [examples/ontology-v3.json](../examples/ontology-v3.json) с ветвью H «Реализация в Baddle», где Baddle разделён на **5 концептуальных подгрупп** через `realizes` связи к онтологическим узлам. Это даёт **более чистый** план, выведенный из онтологии, а не из software intuition.
+**Готовность по подгруппам (7/10 done):**
 
-**Соответствие подгрупп графа → директории:**
+✅ `sensors/` (W11 #4) · `substrate/` + `process/` (Фаза 1, 2026-04-29) · `io/` (Фаза 4 / W14.6) · `memory/` (Фаза 2, 2026-04-30) · `storage/` (Фаза 3 / W12 part Б, 2026-04-30) · `chat/` (W11 #5, 2026-04-30)
 
+⏳ `transfer/` (после W16.2) · `capacity/` (после W15) · `ui_render/` (post-W15)
 
-| Граф                           | Директория                         | Что внутри                                                                         |
-| ------------------------------ | ---------------------------------- | ---------------------------------------------------------------------------------- |
-| H.1 Substrate (узлы 56-62)     | `src/substrate/`                   | РГК (rgk.py), 5-axis chem, balance(), R/C, sync_error_wave, phase_per_axis         |
-| H.2 Process (узлы 63-67)       | `src/process/`                     | NAND tick (nand.py), detectors, signals + dispatcher, cognitive_loop, Friston PE   |
-| H.3 Memory (узлы 68-72)        | `src/memory/`                      | graph_logic (LTM), workspace.py (W14.1), action_memory, consolidation, state_graph |
-| H.4 Transfer (узлы 73-76)      | `src/transfer/`                    | analogies.py (W16.2), feedback_refinements, outbound LLM (W16.5)                   |
-| H.5 Capacity & UI (узлы 77-82) | `src/capacity/` + `src/ui_render/` | capacity 3-zone, power.py (W15), named_state, cone_ui logic, outcome dashboard     |
+**Stays в `src/` корне** (low-level / entry / config) — см. [TECH_README §«Stays в src/ корне»](../docs/TECH_README.md#stays-в-src-корне-low-level--entry--config). Кратко: `__init__ / main / paths / api_backend / prompts / assistant (bootstrap-shell) / assistant_exec / seed / http_utils`.
 
+**Осталось делать в W18:**
 
-Плюс две технических группы (не из графа, но необходимые):
-
-- `src/sensors/` — уже сделано (W11 #4) — телесный интерфейс
-- `src/io/` — Flask routes (HTTP layer)
-- `src/storage/` — jsonl primitives (W12 part Б), отделённые от концептуальной memory
-
-**Что изменилось vs первоначальный план:**
-
-1. ❌ **Убрано `cycle/`, `signals/`, `operators/` как отдельные группы.** Граф показывает что они все часть **process** (H.2) — детекторы, сигналы, диспетчер, NAND, cognitive_loop = одна операция разворачивания. Это устраняет проблему W11 #7 false modularity (mental operators).
-2. ✅ **Добавлено `transfer/`.** Раньше не было — теперь явная подгруппа для W16 (resonance transfer). Это **новое** в плане, до v3 неочевидное.
-3. ✅ **Добавлено `capacity/`.** Раньше capacity жила в `user_state.py`. Теперь — отдельная подгруппа для измерительных метрик (capacity zones, power, named state).
-4. ✅ **Разделено `memory/` (концепции) и `storage/` (jsonl primitives).** Memory — что и как помнится; storage — техническая I/O. Это разрешает напряжение W12 part Б.
-
-**Симптомы текущей структуры (что лечится):**
-
-- РГК substrate разбит между `rgk.py` + `horizon.py` + `user_state.py` → собирается в `substrate/`.
-- Mental operators (distinct / pump / elaborate / smartdc / collapse) — больше **не отдельная группа**, а часть `process/`. Решает W11 #7 без extract preconditions.
-- Storage primitives (`goals_store` + `plans` + `recurring` + `activity_log`) → `storage/` с общим `jsonl_store.py`.
-- `assistant.py` 3105 LOC → split по доменам в `io/routes/` + business в соответствующих подсистемах.
-- `cognitive_loop.py` 2628 LOC → `process/cognitive_loop.py` + extract bookkeeping/briefings.
-
-**Связь с existing waves (что куда после реализации):**
-
-- W11 #5 (chat package) ✅ done 2026-04-30 → `src/chat/{routes,history,commands}.py`
-- W11 #6 (seed merge) ✅ done 2026-04-30 → `src/seed.py` (demo.py + defaults.py merged)
-- W11 #7 (operators) → **отменяется**: операторы остаются в `process/` рядом с NAND
-- W12 part Б (jsonl_store) → `storage/jsonl_store.py`
-- W14.1 (workspace primitive) → `memory/workspace.py`
-- W14.6 (assistant.py split) → `io/routes/*.py`
-- W14.7 (cognitive_loop split) → `process/cognitive_loop.py` + `process/bookkeeping.py`
-- W15 (Power) → `capacity/power.py`
-- W16.2 (Analogy injection) → `transfer/analogies.py`
-- W16.5 (Outbound LLM) → `transfer/outbound.py`
-
-То есть **многие waves становятся частями W18**, не самостоятельными. Это согласует план.
-
-**Готовность по подгруппам:**
-
-- ✅ `sensors/` — done (W11 #4)
-- ✅ `substrate/` — done (W18 Phase 1.1, 2026-04-29)
-- ✅ `process/` — done (W18 Phase 1.2, 2026-04-29)
-- ✅ `io/` — done (W14.6, 2026-04-29) — state.py + 8 routes/{chat,goals,activity,plans,checkins,profile,briefings,misc}
-- ✅ `memory/` — done (W14.1 + W18 Фаза 2, 2026-04-30) — `workspace.py` (W14.1) + `graph_logic.py` + `state_graph.py` + `consolidation.py` (Фаза 2 mechanical migration).
-- ⏳ `transfer/` — ждёт W16.2
-- ⏳ `capacity/` — ждёт W15 (Power) + extract из user_state.py
-- ✅ `storage/` — done (W12 part Б + W18 Фаза 3 polish 2026-04-30) — `jsonl_store.py` + 5 modules (`goals_store / plans / activity_log / tasks / recurring`) полностью внутри `src/storage/`
-- ✅ `chat/` — done (W11 #5, 2026-04-30) — `routes.py` + `history.py` (UI persistence, decided не trim) + `commands.py` (slash-prefilter)
-- ⏳ `ui_render/` — пусто пока. Capacity/named_state/cone_ui rendering helpers могут переехать сюда позже (после W15 Power).
-
-**Как это делать (по фазам):**
-
-1. ✅ **Фаза 1 — стабильные подгруппы** (2026-04-29). substrate/ + process/ через `git mv`. 2 commit, identity preserved.
-2. ✅ **Фаза 2 — memory/** (2026-04-30). `workspace.py` (W14.1) + `graph_logic.py` + `state_graph.py` + `consolidation.py` через `git mv` + bulk import sweep (~50 sites src/ + tests/). 556 passed, pyflakes 0.
-3. ✅ **Фаза 3 — storage/** (2026-04-30). `jsonl_store.py` + migrated 4 stores (plans / goals_store / activity_log / tasks). recurring.py использует goals_store через `_replay` импорт.
-4. ✅ **Фаза 4 — io/** (2026-04-29). assistant.py 2964 → 55 LOC. state.py + 8 routes файлов. W14.6 done.
-5. **Фаза 5 — capacity + transfer.** capacity/ после W15 (Power), transfer/ после W16.2.
-
-Это **разворачивающийся план**, не «один большой refactor». Каждая фаза — самостоятельная.
-
-**Артефакт когда придёт время:** `planning/file-structure-physics.md` — narrative design doc с rationale per группа + migration plan + соответствие узлам графа.
-
-**Главное преимущество ontology-derived плана:** структура файлов **совпадает** с структурой графа, и каждая директория имеет **онтологическое обоснование** (через `realizes` связи в ветви H). Когда новый разработчик или LLM открывает проект — структура **сама объясняет**, что есть что. Это и есть «mental model для bootstrapping» в чистом виде.
+1. **Фаза 5a — `capacity/`** (после W15 Power formula) — `capacity/power.py` + extract 3-zone / named_state из `user_state.py`.
+2. **Фаза 5b — `transfer/`** (после W16.2) — `transfer/analogies.py` (W16.2) + `transfer/outbound.py` (W16.5).
+3. **Фаза 5c — `ui_render/`** (post-W15) — capacity / named_state / cone_ui rendering helpers.
 
 ---
 
@@ -342,5 +280,3 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 3. Тривиальные → один commit. Wave-tier → отдельные подпункты.
 
 ---
-
-

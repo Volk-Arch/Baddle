@@ -40,7 +40,7 @@ def _briefing_sleep(loop) -> Optional[dict]:
 
 
 def _briefing_checkin(loop) -> Optional[dict]:
-    from ..checkins import latest_checkin
+    from ..storage.checkins import latest_checkin
     ci = latest_checkin(hours=36)
     if not ci:
         return None
@@ -171,7 +171,7 @@ def _briefing_open_goals(loop) -> Optional[dict]:
 
 
 def _briefing_pattern(loop) -> Optional[dict]:
-    from ..patterns import patterns_for_today
+    from .patterns import patterns_for_today
     today_patterns = patterns_for_today()
     if not today_patterns:
         return None
@@ -205,7 +205,7 @@ def _briefing_schedule(loop) -> Optional[dict]:
 
 
 def _briefing_food(loop) -> Optional[dict]:
-    from ..user_profile import load_profile, get_category
+    from ..storage.user_profile import load_profile, get_category
     from ..storage.plans import schedule_for_day
     import datetime as _dt
     food_cat = get_category("food", load_profile())

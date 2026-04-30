@@ -242,7 +242,7 @@ def _fastpath_activity(router_intent: dict, message: str, lang: str):
     Запускаем taskplayer-трекер + матчинг recurring-цели (симметрично
     с /activity/start).
     """
-    from ...intent_router import extract_activity_name
+    from ...process.intent_router import extract_activity_name
     from ...storage.activity_log import (start_activity, try_match_recurring_instance,
                                detect_category)
     act_name = extract_activity_name(message, lang=lang)
@@ -332,7 +332,7 @@ def _fastpath_draft(router_intent: dict, message: str, lang: str):
 
     Не тратим токены на execute_mode пока юзер не решил что создавать.
     """
-    from ...intent_router import make_draft_card
+    from ...process.intent_router import make_draft_card
     card = make_draft_card(
         router_intent["kind"], router_intent["subtype"],
         message, lang=lang,
@@ -446,7 +446,7 @@ def assist():
     # это сильно экономит tokens на простых сообщениях.
     router_intent = None
     try:
-        from ...intent_router import route as _route_intent
+        from ...process.intent_router import route as _route_intent
         router_intent = _route_intent(message, lang=lang)
     except Exception as _e:
         log.debug(f"[/assist] intent_router failed: {_e}")
@@ -487,7 +487,7 @@ def assist():
                   f"burnout={neuro.get('burnout', 0):.2f}")
 
     # Profile-aware: detect category → pull profile constraints/preferences
-    from ...user_profile import profile_summary_for_prompt, is_category_empty, load_profile
+    from ...storage.user_profile import profile_summary_for_prompt, is_category_empty, load_profile
     detected_category = _detect_category(message)
     _user_profile = load_profile()
     # Relevance-фильтр: `query=message` отбрасывает preferences далёкие
@@ -517,7 +517,7 @@ def assist():
     # решил похожее вопросом X, ответ был Y».
     similar_past = []
     try:
-        from ...solved_archive import find_similar_solved
+        from ...memory.solved_archive import find_similar_solved
         similar_past = find_similar_solved(message, top_k=2, min_similarity=0.6)
         if similar_past:
             rag_lines = ["Похожие решённые раньше задачи (для контекста):"]
@@ -588,7 +588,7 @@ def assist():
     # (Работает и при intent=ambiguous — category keyword match сам по себе
     # уже даёт достаточный сигнал что юзер хочет вопрос именно в этой теме.)
     if (detected_category and is_category_empty(detected_category, _user_profile)):
-        from ...user_profile import CATEGORY_LABELS_RU
+        from ...storage.user_profile import CATEGORY_LABELS_RU
         label = (CATEGORY_LABELS_RU.get(detected_category, detected_category)
                  if lang == "ru" else detected_category)
         if lang == "ru":
@@ -984,7 +984,7 @@ def assist_prime_directive():
     Валидация через 2 мес use: если `trend_slow_delta` < 0 (mean slow EMA
     упал) — резонансный протокол работает, прайм-директива validates.
     """
-    from ...prime_directive import aggregate, daily_bins
+    from ...storage.prime_directive import aggregate, daily_bins
 
     try:
         window_str = request.args.get("window_days", "").strip()
@@ -995,7 +995,7 @@ def assist_prime_directive():
 
     summary = aggregate(window_days=window_days)
     if include_daily:
-        from ...prime_directive import _CHEM_DAILY_FIELDS, _PE_DAILY_FIELDS
+        from ...storage.prime_directive import _CHEM_DAILY_FIELDS, _PE_DAILY_FIELDS
         days = int(window_days) if window_days else 30
         summary["daily"] = daily_bins(window_days=days)  # sync EMA fast/slow
         summary["daily_chem"] = daily_bins(window_days=days, fields=_CHEM_DAILY_FIELDS)
@@ -1199,7 +1199,7 @@ def assist_chat_append():
                 # 1. Sentiment classify (light LLM, cached)
                 sentiment = 0.0
                 try:
-                    from ...sentiment import classify_message_sentiment
+                    from ...process.sentiment import classify_message_sentiment
                     sentiment = classify_message_sentiment(msg_text)
                 except Exception as e:
                     log.debug(f"[sentiment] classify failed: {e}")
