@@ -24,8 +24,7 @@ state-indicator detectors → split assistant.py
 ### Recommended next session actions
 
 - ✅ **W14.7 cognitive_loop split** (done 2026-04-30) — `process/bookkeeping.py` (674 LOC, BookkeepingMixin с 11 *check**) + `process/briefings.py` (242 LOC, 10 free functions + registry). cognitive_loop.py 2719 → 1894 LOC (−30%).
-- ✅ **W13 closed** (done 2026-04-30) — углы #7-10 + #6 deferred в W15. cognitive_loop.py 1894 → 1258 LOC (−34%): DMNRunnersMixin (`process/dmn_runners.py`) + NightCycleMixin (`process/night_cycle.py`) + `r.combined_imbalance()` API + prime_directive split. Подробности — `git log --grep="W13"`.
-- **W14.8-11 ночной cycle** (~6-9ч итого) — sequential integration NREM (8) + lazy queue (9) + cross-batch REM (10) + synaptic homeostasis (11). Точка приложения = `process/night_cycle.py` mixin (создан в W13 #8).
+- **W14.8-11 ночной cycle** (~6-9ч итого) — sequential integration NREM (8) + lazy queue (9) + cross-batch REM (10) + synaptic homeostasis (11). Точка приложения = `process/night_cycle.py` mixin.
 - **W12 part Б jsonl_store primitive** (~1-2ч) → `src/storage/jsonl_store.py`. Лечит дубликат API в goals_store/plans/recurring/activity_log.
 - **W16.2 Analogy injection** (~3-3.5ч) → `src/transfer/analogies.py`. теперь разблокирован после W14.6
 - **W15 Power formula** (~16-22ч) → `src/capacity/power.py`. Большая, не блокер.
@@ -167,43 +166,11 @@ class JsonlStore:
 
 ---
 
-### W13 — Audit assistant.py + cognitive_loop.py — ✅ closed 2026-04-30
+### W13 — Audit cognitive_loop.py — ✅ closed 2026-04-30
 
-**Closure summary:** два прохода audit'a + 5 углов закрыто + 1 deferred:
-- ✅ Trivials: 7+6 magic numbers → named constants, helpers extracted (`_clamp_01`, `_uncertainty_from_confidence`)
-- ✅ Premature commit fix: DMN action records defer post-dispatch (no graph node duplicate)
-- ✅ Architectural: `r.s_ne_decay()` API закрыл direct `aperture.value =` mutation
-- ✅ #7 DMN runners extract → `process/dmn_runners.py` (DMNRunnersMixin + 3 runners + clamp helper)
-- ✅ #8 Night cycle + REM extract → `process/night_cycle.py` (NightCycleMixin + 3 phases)
-- ✅ #9 PE normalization → `r.combined_imbalance()` API (РГК substrate)
-- ✅ #10 `_check_prime_directive_record` split → pure compute + thin write wrapper
-- 🔀 #6 daily_spent — **deferred в W15** (не tech debt, а disconnect фичи Phase B/C → должен жить через `Power.cogload`)
-
-**Итог cognitive_loop.py:** 2719 → 1258 LOC (−54%). Bookkeeping/DMN/night все в `process/*Mixin`. Подробности: `git log --grep="W13"`.
-
-**Заменён W14** — оригинальный W13 был «искать magic numbers в больших файлах». W14 это включает + предлагает архитектурное решение для split. Если W14 невозможен/не подходит — fallback к audit-only W13.
-
-Эти два файла = **5733 LOC = 23% всего проекта**. Самые большие, активные, бизнес-логические. Hypothesis: там же скрыты следующие 12 расхождений с РГК (по аналогии с W0 для facade).
-
-#### Что искать (audit аналогично W0)
-
-1. **Magic numbers** — hardcoded значвфения которые должны быть РГК const'ами или EMA decay'ями.
-2. **Inline формулы** — расчёты которые дублируют `_rgk.X` методы.
-3. **Прямые state mutations** — `_rgk.user.gain.value = X` вместо `_rgk.u_X(...)`.
-4. **Bespoke flows которые могут быть Signal-producers** — Правило 1.
-5. **104 routes vs 1 Signal/Dispatcher несоответствие** — архитектурное напряжение.
-6. **Переплетение IO с business** — `_load_state` → mutate → `_save_state`.
-7. **Legacy code paths** — комментарии «Phase A», «before W3», «pre-Signal».
-
-#### Подход
-
-1. Прогон Explore-агента на оба файла с конкретными вопросами выше
-2. По находкам — оценка: trivial fix / wave / architectural redesign
-3. Тривиальные → один commit. Wave-tier → отдельные подпункты W13.X.
-
-#### Risk
-
-Эти два файла — **горячий путь** (assistant.py — каждый /assist call; cognitive_loop.py — background loop каждые 5s). Identity test недостаточен — нужны smoke tests или manual /assist runs после изменений.
+**Verify cleanup landed:** `git log --grep="W13" --oneline` → 5 closure commits;
+`wc -l src/process/cognitive_loop.py` < 1300 LOC; `CognitiveLoop` наследует
+`BookkeepingMixin` / `DMNRunnersMixin` / `NightCycleMixin`.
 
 ---
 
@@ -446,11 +413,6 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 | 3   | CLAUDE.md / docs/ не обновлены про новую `src/io/` структуру                                                                                                        | docs/architecture-rules.md, docs/foundation.md | Update при следующей docs-sync wave (после W14.7 наверное)                                                                                                                            |
 | 4   | `bookmark` route использует `graph_logic._add_node` напрямую, не через workspace                                                                                    | `src/io/routes/chat.py` /assist/bookmark       | Defensible (insight_bookmark = explicit user mark, не event) — но inconsistent с другими routes. При W14.7+ выровнять на `workspace.record_committed(action_kind='insight_bookmark')` |
 | 5   | `ui.py` импортирует `from src.assistant import assistant_bp` — backward-compat                                                                                      | `ui.py:34`                                     | Обновить на `from src.io.routes import assistant_bp` (cosmetic). Cleanup в любой touch ui.py wave                                                                                     |
-| 6   | `daily_spent` dead metric (post-Phase C dual-pool removal) — пишется в `state["daily_spent"]` через `_check_activity_cost`, но никто не читает (grep src/ + UI = 0) | `bookkeeping.py:_check_activity_cost`          | 🔀 **Deferred в W15** (см. perimeter list). Не dead-by-design а dead-by-disconnect: Phase B/C extension over `decision_cost`, осиротела после dual-pool→3-zone. Правильное место — `Power.cogload` через `cost_per_min` table. Не удаляем — collector работает no-op, rate constants reusable. |
-| ~~7~~ | ✅ Closed 2026-04-30 — `process/dmn_runners.py` создан (DMNRunnersMixin + 3 runners + `_clamp_01` helper + 3 confidence consts). `cognitive_loop.py` 1894 → 1521 LOC (−373). `_run_pump_bridge` остался на CognitiveLoop как shared helper для DMN+night. | — | — |
-| ~~8~~ | ✅ Closed 2026-04-30 — `process/night_cycle.py` создан (NightCycleMixin + 3 phases: scout/REM emotional/REM creative + consolidation/patterns/rotation). `cognitive_loop.py` 1521 → 1258 LOC (−263). Точка приложения для W14.8-11 расширений. | — | — |
-| ~~9~~ | ✅ Closed 2026-04-30 — `r.combined_imbalance()` API method добавлен в РГК (rgk.py), `_PE_NORM_SCALE` const переехал туда же. `_advance_tick` callsite сжат до 1 line. `architecture-rules.md` Правило 5 sync. | — | — |
-| ~~10~~ | ✅ Closed 2026-04-30 — split: pure `_compute_prime_directive_snapshot()` (RGK + freeze + sync_error → kwargs dict) + thin `_check_prime_directive_record` wrapper (throttle gate + `record_tick(**snap)`). | — | — |
 
 
 ### Design deviations — статус 2026-04-29
