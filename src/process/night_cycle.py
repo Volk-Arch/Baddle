@@ -56,13 +56,25 @@ MAX_INTEGRATION_BATCH = 50
 MAX_QUERIES_PROCESSED = 20
 
 # ── W14.10 cross-batch REM scout caps ───────────────────────────────
+#
+# LLM budget trade-off: spec (workspace-design.md W14.10) показывает
+# `for new in today_batch: for old in random_old[:3]: pump(...)` — 3 olds
+# per new = today_batch_size × 3 LLM calls. У нас более консервативно:
+# REMOTE_PAIRS_CAP = pool size, но в loop'е используется `old_sample[:1]`
+# = 1 random old per new = today_batch_size LLM calls. Если remote bridges
+# окажутся полезным сигналом — расширить до [:K] позже.
 
 INTERNAL_PAIRS_CAP = 3              # сколько pairs внутри today_batch проверить
-REMOTE_PAIRS_CAP = 3                # сколько old random LTM нод сэмплировать
+REMOTE_PAIRS_CAP = 3                # pool size для random old sample
 INTERNAL_QUALITY_TH = 0.5           # порог bridge.quality для cross_batch_insight
 REMOTE_QUALITY_TH = 0.6             # порог для remote_association
 
 # ── W14.11 synaptic homeostasis (Tononi & Cirelli 2014) ─────────────
+#
+# DECAY_FACTOR = 0.95 → untouched ноды ≈half-life 14 дней (0.95^14 ≈ 0.49).
+# Если archive слишком агрессивный per use observations через 1-2 мес —
+# поднять до 0.97 (half-life ≈ 23 дня) или 0.98 (≈34 дня). Calibration =
+# data-driven, не tuning сейчас.
 
 DECAY_FACTOR = 0.95                 # ночное ослабление confidence на all LTM
 RESTORE_TOUCHED = 1.0 / DECAY_FACTOR  # touched_today nodes — net stable

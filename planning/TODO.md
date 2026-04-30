@@ -6,7 +6,7 @@
 > - [docs/architecture-rules.md](../docs/architecture-rules.md) — 7 правил архитектуры + фильтр для новых фич.
 > - [docs/resonance-model.md](../docs/resonance-model.md) — резонансная оптика, 5 аксиом.
 > - [cleanup-plan.md](cleanup-plan.md) — следующий раунд polish (routes audit, docs sync, rgk-spec gaps, file consolidation).
-> - [../docs/workspace.md](../docs/workspace.md) + [workspace-design.md](workspace-design.md) — **W14**: рабочая память (STM) между divergent generation и graph (LTM). Scope над графом + cross-кандидатная обработка. Закрывает Backlog #11.
+> - [../docs/workspace.md](../docs/workspace.md) + [workspace-design.md](workspace-design.md) — **W14** ✅ done 2026-04-30: рабочая память (STM) между divergent generation и graph (LTM). Scope над графом + cross-кандидатная обработка + 3-фазный sleep cycle (W14.8 integration / W14.10 cross-batch / W14.11 homeostasis).
 > - [../docs/power.md](../docs/power.md) + [power-implementation.md](power-implementation.md) — **W15**: единая метрика сложности/нагрузки. Унифицирует estimated_complexity, cognitive_load, urgency, dispatcher.budget через `Power = U × V × P × interest × chem_modulator` (Фристон / Мощность из физики).
 > - [breathing-mode.md](breathing-mode.md), [resonance-prompt-preset.md](resonance-prompt-preset.md) — Tier 2 design specs.
 
@@ -49,7 +49,7 @@
 
 ### Резонансные
 
-- [ ] **Resonance transfer (W16)** — direction для главного вопроса проекта (как нейросеть быстро попадает в узор нового юзера). ~~`sync_error_wave` per axis~~ ✅ 2026-04-28 (W16.1a + W16.1b — amplitude + phase). **W16.2 — analogy injection layer** (sync deficit detector → probe в чате, не Settings). Empty state probe ⭐ critical first contact (без goals — нечем sync'аться). Like/Dislike segmentation на 👎. **Зависит от W14 chat refactor** (промежуточное хранилище для сообщений). Spec — [cleanup-plan W16.2](cleanup-plan.md). **~3-3.5ч после W14**. W16.3 few-shot bias / W16.4 adiabatic / W16.5 outbound LLM reformulation — отдельные sub-waves. **Validation:** Testable claim 8 в rgk-spec — A/B test, differential ≥3x подтверждает.
+- [ ] **Resonance transfer (W16)** — direction для главного вопроса проекта (как нейросеть быстро попадает в узор нового юзера). ~~`sync_error_wave` per axis~~ ✅ 2026-04-28 (W16.1a + W16.1b — amplitude + phase). **W16.2 — analogy injection layer** (sync deficit detector → probe в чате, не Settings). Empty state probe ⭐ critical first contact (без goals — нечем sync'аться). Like/Dislike segmentation на 👎. **W14 ✅ done 2026-04-30 → разблокирован.** Spec — [cleanup-plan W16.2](cleanup-plan.md). **~3-3.5ч**. W16.3 few-shot bias / W16.4 adiabatic / W16.5 outbound LLM reformulation — отдельные sub-waves. **Validation:** Testable claim 8 в rgk-spec — A/B test, differential ≥3x подтверждает.
 - [ ] **Дыхательный режим** — Baddle предлагает 5→5 / 4-4-4-4 / 4-7-8 при рассогласовании frequency_regime. Action Memory cycle закрывает обучение по outcome. Bonus: User GABA boost feeder через breathing detection. Spec — [breathing-mode.md](breathing-mode.md). **~5ч**.
 - [ ] **Резонансный промпт-preset** — Chat UI dropdown 🔵/🔴/⚪ + шаблон `[Контекст волны] [Состояние] [Запрос] [Параметры]`. Опционально auto-detect через `frequency_regime`. Spec — [resonance-prompt-preset.md](resonance-prompt-preset.md). **~1-2ч**.
 - [ ] **Snapshot-якорь узора при перерыве** — когда юзер прерывает работу (close session, switch context, idle >10мин), фиксировать текущую геометрию конуса + frequency_regime + active session_indices в `data/anchor_snapshots.jsonl`. При возврате — restore-предложение «продолжить узор» с этими параметрами. Идея: вход в поток после перерыва стоит 15-40 мин восстановления — anchor может сократить. A/B измеримо. **~3ч** (backend + UI prompt). Из chat-export 2026-04-22..24.
@@ -176,11 +176,6 @@
 - **#7 Узел выполнения** (P3/R4). *Мнение:* **да, быстрый win.** Action Memory делает 80%, остаётся форма + endpoint.
 - **#13 Constraints/preferences как узлы графа** (P4/R2). *Мнение:* **не делать** — `profile.json` editable руками, git-backup, viewable.
 - **#15 История чата влияет на reasoning** (P4/R3). *Мнение:* **делать** — это Tier 2 RAG в execute_deep.
-
-### Пакет «Память и pruning»
-
-- **#11 Оперативная vs долговременная память** (P4/R3). → **закрывается через [workspace](../docs/workspace.md) (W14)**: scope="workspace" с `expires_at` = STM, scope="graph" = LTM, ночной cycle promote workspace-нод по hebbian-принципам в LTM. Не отдельная подсистема, расширение Правила 3.
-- **#12 Pruning: коллапсировать похожие** (P3/R4). → **частично через [workspace](../docs/workspace.md) cross-processing (W14.5)**: similar workspace-кандидаты consolidate в один summary через REM-style collapse. Для LTM — отдельно, по необходимости.
 
 ### Пакет «Эмоциональная модель»
 
