@@ -14,6 +14,9 @@
   - _check_activity_cost        energy debit per category (per tick)
   - _check_graph_flush          auto-save graph to disk (2 min)
 
+Pure helpers (W13 #10 split — IO + business mixing untangled):
+  - _compute_prime_directive_snapshot  RGK + freeze + sync_error → dict (no IO)
+
 Все методы — instance methods на CognitiveLoop через mixin inheritance.
 Constants (HEARTBEAT_INTERVAL, WORKSPACE_CLEANUP_INTERVAL, etc.) живут на
 CognitiveLoop class — mixin читает через self.X.
@@ -321,53 +324,65 @@ class BookkeepingMixin:
         except Exception as e:
             log.debug(f"[cognitive_loop] record user_surprise failed: {e}")
 
-    def _check_prime_directive_record(self):
-        """Раз в час пишем snapshot sync_error EMA в data/prime_directive.jsonl.
+    def _compute_prime_directive_snapshot(self) -> dict | None:
+        """Pure projection: РГК + freeze + sync_error → snapshot dict.
 
-        Пишется aggregate burnout_imbalance **плюс** decomposition на
-        4 канала (user_imbalance, self_imbalance, agency_gap, hrv_surprise) —
-        чтобы через 2 мес видеть не только общий тренд, но и какой именно
-        PE-канал реально двигал. Нулевые каналы покажут что сигнал слабый
-        (например Polar не подключен → hrv_surprise=0 везде).
+        Aggregate `imbalance_pressure` **плюс** decomposition на 4 PE-канала
+        (user_imbalance, self_imbalance, agency_gap, hrv_surprise) — чтобы
+        через 2 мес видеть не только общий тренд, но и какой именно канал
+        реально двигал. Нулевые каналы → сигнал слабый (например Polar не
+        подключен → hrv_surprise=0 везде).
+
+        Returns kwargs-готовый dict для `record_tick(**snapshot)`. None если
+        freeze state ещё не bootstrap'нут (cognitive_loop в init phase).
+        """
+        fz = self._get_freeze()
+        if fz is None:
+            return None
+        from ..substrate.rgk import get_global_rgk
+        r = get_global_rgk()
+        us, sys_, cap = r.project("user_state"), r.project("system"), r.project("capacity")
+        return {
+            "sync_error":           float(get_global_state().sync_error),
+            "sync_error_ema_fast":  float(fz.sync_error_ema_fast),
+            "sync_error_ema_slow":  float(fz.sync_error_ema_slow),
+            "imbalance_pressure":   float(fz.imbalance_pressure),
+            "silence_pressure":     float(fz.silence_pressure),
+            "conflict_accumulator": float(fz.conflict_accumulator),
+            "user_imbalance":       us["imbalance"],
+            "self_imbalance":       sys_["self_imbalance"],
+            "agency_gap":           us["agency_gap"],
+            "hrv_surprise":         us["hrv_surprise"],
+            "balance_user":         us["balance"],
+            "balance_system":       sys_["balance"],
+            "capacity_zone":        cap["zone"],
+            "frequency_regime":     us["frequency_regime"],
+            "mode_user":            us["mode"],
+            "mode_system":          sys_["mode"],
+            "chem": {
+                "da_user":   us["dopamine_gain"],   "s_user":    us["serotonin_hysteresis"],
+                "ne_user":   us["norepinephrine_aperture"],
+                "ach_user":  us["acetylcholine_plasticity"], "gaba_user": us["gaba_damping"],
+                "da_sys":    sys_["dopamine_gain"], "s_sys":     sys_["serotonin_hysteresis"],
+                "ne_sys":    sys_["norepinephrine_aperture"],
+                "ach_sys":   sys_["acetylcholine_plasticity"], "gaba_sys":  sys_["gaba_damping"],
+            },
+        }
+
+    def _check_prime_directive_record(self):
+        """Throttle gate + snapshot compute + JSONL append (1ч).
+
+        Раз в час пишем `data/prime_directive.jsonl` через pure
+        `_compute_prime_directive_snapshot()` + thin write wrapper.
         """
         if not self._throttled("_last_prime_directive", self.PRIME_DIRECTIVE_INTERVAL):
             return
-        fz = self._get_freeze()
-        if fz is None:
-            return
         try:
+            snapshot = self._compute_prime_directive_snapshot()
+            if snapshot is None:
+                return
             from ..prime_directive import record_tick
-            from ..substrate.rgk import get_global_rgk
-            r = get_global_rgk()
-            us, sys_, cap = r.project("user_state"), r.project("system"), r.project("capacity")
-            # B1: payload собран из projectors — facades в этом блоке больше не нужны.
-            # Sync_error остаётся на gs (deriv через CognitiveState.sync_error property).
-            record_tick(
-                sync_error=float(get_global_state().sync_error),
-                sync_error_ema_fast=float(fz.sync_error_ema_fast),
-                sync_error_ema_slow=float(fz.sync_error_ema_slow),
-                imbalance_pressure=float(fz.imbalance_pressure),
-                silence_pressure=float(fz.silence_pressure),
-                conflict_accumulator=float(fz.conflict_accumulator),
-                user_imbalance=us["imbalance"],
-                self_imbalance=sys_["self_imbalance"],
-                agency_gap=us["agency_gap"],
-                hrv_surprise=us["hrv_surprise"],
-                balance_user=us["balance"],
-                balance_system=sys_["balance"],
-                capacity_zone=cap["zone"],
-                frequency_regime=us["frequency_regime"],
-                mode_user=us["mode"],
-                mode_system=sys_["mode"],
-                chem={
-                    "da_user":   us["dopamine_gain"],   "s_user":    us["serotonin_hysteresis"],
-                    "ne_user":   us["norepinephrine_aperture"],
-                    "ach_user":  us["acetylcholine_plasticity"], "gaba_user": us["gaba_damping"],
-                    "da_sys":    sys_["dopamine_gain"], "s_sys":     sys_["serotonin_hysteresis"],
-                    "ne_sys":    sys_["norepinephrine_aperture"],
-                    "ach_sys":   sys_["acetylcholine_plasticity"], "gaba_sys":  sys_["gaba_damping"],
-                },
-            )
+            record_tick(**snapshot)
         except Exception as e:
             log.debug(f"[cognitive_loop] prime_directive record failed: {e}")
 

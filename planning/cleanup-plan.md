@@ -173,13 +173,13 @@ class JsonlStore:
 - ✅ Premature commit fix: DMN action records defer post-dispatch (no graph node duplicate)
 - ✅ 1 architectural: `r.s_ne_decay()` API закрыл direct `aperture.value =` mutation
 - ✅ #9 PE normalization → `r.combined_imbalance()` API (4 PE-каналов агрегат на РГК substrate; SQRT3 const ушёл в rgk.py)
-- ⏳ **3 угла остались для full closure** — см. Open углы #7,8,10 ниже:
+- ✅ #10 `_check_prime_directive_record` split → pure `_compute_prime_directive_snapshot()` + thin write wrapper
+- ⏳ **2 угла остались для full closure** — см. Open углы #7,8 ниже:
   - #7 DMN runners extract → `process/dmn_runners.py` (~1ч)
   - #8 Night cycle + REM extract → `process/night_cycle.py` (~45 мин)
-  - #10 `_check_prime_directive_record` IO+state split (~20 мин)
 - 🔀 #6 daily_spent — **deferred в W15** (не tech debt, а disconnect фичи Phase B/C → должен жить через `Power.cogload`)
 
-**Когда W13 → ✅ closed:** после закрытия углов #7,8,10 (~2ч). Move в `git log --grep="W13"`.
+**Когда W13 → ✅ closed:** после закрытия углов #7,8 (~1.75ч). Move в `git log --grep="W13"`.
 
 **Заменён W14** — оригинальный W13 был «искать magic numbers в больших файлах». W14 это включает + предлагает архитектурное решение для split. Если W14 невозможен/не подходит — fallback к audit-only W13.
 
@@ -450,7 +450,7 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 | 7   | DMN runners (~350 LOC) внутри `cognitive_loop.py` — `_run_dmn_continuous` / `_run_dmn_deep_research` / `_run_dmn_converge`. Audit (2026-04-30): «feasible extract — uses _graph + _find_distant_pair, no mixin deps» | `cognitive_loop.py`                            | Extract в `src/process/dmn_runners.py` (module-level functions с loop arg, либо `DMNRunnersMixin`). ~1ч mechanical                                                                    |
 | 8   | Night cycle + REM (~250 LOC) — `_run_night_cycle` / `_rem_emotional` / `_rem_creative`. Self-contained                                                              | `cognitive_loop.py`                            | Extract в `src/process/night_cycle.py`. ~45 мин. Связано с W14.8-11 (ночной cycle) — лучше делать вместе                                                                              |
 | ~~9~~ | ✅ Closed 2026-04-30 — `r.combined_imbalance()` API method добавлен в РГК (rgk.py), `_PE_NORM_SCALE` const переехал туда же. `_advance_tick` callsite сжат до 1 line. `architecture-rules.md` Правило 5 sync. | — | — |
-| 10  | `_check_prime_directive_record` IO+business mixing — load state → project chem → file write в одном методе                                                          | `bookkeeping.py:_check_prime_directive_record` | Split: pure `_compute_prime_directive_snapshot()` + thin write wrapper. ~20 мин wave                                                                                                  |
+| ~~10~~ | ✅ Closed 2026-04-30 — split: pure `_compute_prime_directive_snapshot()` (RGK + freeze + sync_error → kwargs dict) + thin `_check_prime_directive_record` wrapper (throttle gate + `record_tick(**snap)`). | — | — |
 
 
 ### Design deviations — статус 2026-04-29
