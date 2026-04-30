@@ -418,6 +418,20 @@ class РГК:
             inv = max(0.0, min(1.0, 1.0 - float(embedding_scattering)))
             self.system.damping.feed(inv, decay_override=0.95)
 
+    def s_ne_decay(self, rate: float, baseline: float):
+        """NE homeostasis: decay system.aperture toward baseline by rate per tick.
+
+        Заменяет direct write `state.rgk.system.aperture.value = ...` в
+        cognitive_loop tick. Замыкает RGK API encapsulation — substrate
+        mutations через named methods, не raw .value writes.
+
+        Formula: aperture := aperture * (1 - rate) + baseline * rate.
+        rate ∈ [0, 1] — fraction toward baseline per tick.
+        """
+        rate = max(0.0, min(1.0, float(rate)))
+        cur = self.system.aperture.value
+        self.system.aperture.value = cur * (1 - rate) + float(baseline) * rate
+
     def bayes_step(self, prior: float, d: float) -> float:
         """Signed NAND-Bayes: logit(post) = logit(prior) + γ · (1 − 2d)."""
         import math as _math

@@ -635,12 +635,8 @@ class CognitiveLoop(BookkeepingMixin):
                 # sync_error_ema_{fast,slow}.
                 self._advance_tick()
 
-                # 1. NE homeostasis (decay в сторону baseline)
-                ne = state.rgk.system.aperture.value
-                state.rgk.system.aperture.value = (
-                    ne * (1 - self.NE_DECAY_PER_TICK)
-                    + self.NE_BASELINE * self.NE_DECAY_PER_TICK
-                )
+                # 1. NE homeostasis (decay toward baseline)
+                state.rgk.s_ne_decay(self.NE_DECAY_PER_TICK, self.NE_BASELINE)
 
                 # 2. Build context once, iterate detectors
                 ctx = build_detector_context(self, now)
