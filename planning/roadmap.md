@@ -387,6 +387,38 @@ static/js/
 **Три варианта:** A. Active pointer; B. Cognitive pause; C. Dual runtime (`_graph` для main, `_lab_graph` для scratch).
 **Блок:** понять после 1-2 мес daily-use есть ли реальная потребность.
 
+### #5 Card как primitive ветвления графа (Игорь, 2026-04-30 после W16.2)
+
+**Триггер:** W16.2 `analogy_probe` card имеет inline textarea + submit — ответ юзера живёт в самой карточке. Если каждая карточка может принять ответ, **от неё естественно идёт ветвь графа**: ответ = новый node с edge к node-карточке.
+
+**Унификация трёх механизмов:** сейчас раздельно, после — один gesture:
+
+1. **Создание мысли** = chat input → execute_mode (сейчас единственный entry)
+2. **Выбор темы для углубления** = scroll chat history + повторный ввод (implicit)
+3. **Ветвление графа** = автоматически в deep modes (tournament/horizon)
+
+С card-as-branch-point: «ответил в эту карточку» делает все три в один шаг.
+
+**Choice surface переходит из flat (один input) в spatial (feed карточек).** Юзер физически выбирает где продолжить. Каждый «engage card» / «ignore card» = explicit signal в Action Memory + sync_error feedback. Богаче чем «угадал ли тон» — теперь «угадал ли о чём предложить думать».
+
+**Substrate уже готов** (нет новой подсистемы):
+- `workspace.add(extras=card)` создаёт action ноду — ✅
+- `record_action(parent_id=card_node_id)` для edge — ✅
+- `execute_deep(message, prev_session_indices=[card_id])` — ✅
+- Per-card endpoint pattern — ✅ из W16.2
+
+**Что нужно investigate:**
+- Какие card types branchable, какие — terminal? (deep_research result — branchable; food_pick chip — terminal)
+- Semantics: «answer in card» vs «free thought in chat» — где граница? (long-form / RAG / ad-hoc remain в chat input)
+- Connection с W17 frontend split: cards.js должен иметь contract `acceptAnswer(card, text|action) → POST /<kind>/answer` для branchable types
+- Action Memory: per-card-type engagement scoring
+
+**Связь с Origin question:** W16 даёт active probing для onboarding. Card-as-branch-point даёт **continuous probing** — каждый ответ/ignore = высокочастотный signal sync_error. Не replacement W16.2, а естественное распространение.
+
+**Блок:** 1-2 мес daily-use чтобы понять какие cards юзер реально хочет branch'ить. Может оказаться что 90% case'ов — продолжить через chat input (free associative), а branch-from-card нужен только для probe-style карточек. Тогда не unification а просто escape valve для W16.2-style flows.
+
+**Не блокирует** другие waves. Если станет приоритетом — wave-tier (~5-8ч): generalize POST endpoint, добавить контракт в cards.js, миграция 2-3 card types как pilot, observe.
+
 ---
 
 ## 🔧 Open углы (tech debt после W14 + W18 audit 2026-04-29)
@@ -428,7 +460,7 @@ Single source of truth для известного tech debt и documented от�
 - **Астроциты как архитектурный pattern** — non-neuronal слой который modulate synapses + housekeeping ночью (глимфатическая clean-up). Resonance с W14.11 synaptic homeostasis. **Возможный architectural insight:** разделить «neurons-слой» (active processing) и «glia-слой» (background cleanup). У нас сейчас всё в одном workspace. Глия = ночной cycle? Investigate.
 - **Procrastination на тяжёлых задачах** (низкий DA expected, высокий 5HT cost) — мозг скатывается в простые решения. Detect через РГК-state (low DA + high freeze.imbalance + open heavy goal): предлагать decompose в малые шаги. Counter-wave principle (не давить, разбивать). ~2-3ч когда W15 готов.
 - **Evening seed для завтра** — 1-2 конкретных следующих шага вечером перед сном. Снижает morning friction. Расширение `_check_evening_retro`. ~1-2ч.
-- **Ответы в карточках вместо chat input** (Игорь, 2026-04-30) — W16.2 `analogy_probe` имеет inline textarea + submit прямо в карточке. Pattern мог бы заменить multiple существующих flows: bookmark modal → inline card; intent_confirm draft cards; profile_clarify; decompose accept/edit; food_pick; checkin. **Возможные выигрыши:** локальность контекста (вопрос + ответ вместе), меньше modals, чистота chat history (нет ambiguity «к чему был ответ»), меньше связности card↔global input, легче UI restoration (карточка с answer persists как одна нода). **Investigate:** какие cards перевести (bookmark, decompose, profile_clarify, food_pick — кандидаты) vs оставить в chat input (long-form / RAG / reasoning). Возможный side effect — bookmarks становятся первоклассными узлами с `text` ответа, а не subset modal-flow.
+- **Ответы в карточках вместо chat input** (Игорь, 2026-04-30) — W16.2 `analogy_probe` имеет inline textarea + submit. Pattern мог бы заменить bookmark modal, intent_confirm, profile_clarify, decompose, food_pick, checkin. Локальность контекста (вопрос + ответ вместе), меньше modals, чистота chat history. → **архитектурная импликация в Open arch question #5** «Card как primitive ветвления графа»: ответ в карточку = новая нода с edge к card-node = topic selection становится физическим выбором. Три механизма (создание/выбор темы/ветвление) коллапсируются в один gesture.
 
 ---
 
