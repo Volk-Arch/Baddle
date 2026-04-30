@@ -172,6 +172,26 @@ class JsonlStore:
 `wc -l src/process/cognitive_loop.py` < 1300 LOC; `CognitiveLoop` наследует
 `BookkeepingMixin` / `DMNRunnersMixin` / `NightCycleMixin`.
 
+#### Audit recipe (reusable для аналогичных cleanup waves)
+
+**Что искать:**
+
+1. **Magic numbers** — hardcoded значения которые должны быть РГК const'ами или EMA decay'ями.
+2. **Inline формулы** — расчёты которые дублируют `_rgk.X` методы.
+3. **Прямые state mutations** — `_rgk.user.gain.value = X` вместо `_rgk.u_X(...)`.
+4. **Bespoke flows которые могут быть Signal-producers** — Правило 1.
+5. **Routes vs Signal/Dispatcher несоответствие** — архитектурное напряжение.
+6. **Переплетение IO с business** — `_load_state` → mutate → `_save_state`.
+7. **Legacy code paths** — комментарии «Phase A», «before W3», «pre-Signal».
+
+**Подход:**
+
+1. Прогон Explore-агента на файл с конкретными вопросами выше
+2. По находкам — оценка: trivial fix / wave / architectural redesign
+3. Тривиальные → один commit. Wave-tier → отдельные подпункты.
+
+**Risk:** горячий путь (`/assist` каждый call; `cognitive_loop.py` — background loop каждые 5s) — identity test недостаточен, нужны smoke tests или manual runs после изменений.
+
 ---
 
 ### W14 — Workspace primitive + декомпозиция (статус 2026-04-29)
