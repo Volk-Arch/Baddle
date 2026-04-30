@@ -77,9 +77,17 @@ def activity_start():
     """Начать новую задачу. Если есть активная — она автоматически стопается
     со `stop_reason='switch'` (поведение кнопки «Следующая» в Time Player).
 
-    Body: {name, category?}
+    Body: {name, category?, auto_create_task?: bool}
+
+    W12 part А auto-link/auto-create:
+      - Если name матчит активную task (case-insensitive exact) → задача
+        стартует через tasks.start_task (in_progress + activity link).
+      - Если auto_create_task=true и не было match → создаём task с
+        этим name + category, стартуем через tasks.start_task.
+      - Иначе fallback на plain start_activity без task linking.
     """
     from ...activity_log import start_activity, get_active, update_activity
+    from ... import tasks as tasks_module
 
     d = request.get_json(force=True) or {}
     name = (d.get("name") or "").strip()
@@ -98,9 +106,34 @@ def activity_start():
             duration_s=round(time.time() - float(started)),
         )
 
-    # Старт новой (автоматический stop_reason='switch' для предыдущей происходит внутри)
     category = d.get("category")
-    aid = start_activity(name=name, category=category)
+    auto_create_task = bool(d.get("auto_create_task"))
+
+    # W12 part А: auto-link с существующей task по exact name match
+    matched_task_id = tasks_module.find_active_task_by_text(name)
+    auto_created_task_id = None
+
+    if matched_task_id:
+        # Стартуем через tasks.start_task — он внутри вызывает
+        # activity_log.start_activity(_task_id=...) и записывает 'start' event.
+        aid = tasks_module.start_task(matched_task_id)
+        if aid is None:
+            # Edge case (race): fallback
+            aid = start_activity(name=name, category=category)
+    elif auto_create_task:
+        # Opt-in auto-create — создаём task и стартуем
+        try:
+            new_tid = tasks_module.add_task(text=name, category=category)
+            auto_created_task_id = new_tid
+            aid = tasks_module.start_task(new_tid)
+            if aid is None:
+                aid = start_activity(name=name, category=category)
+        except Exception as e:
+            log.debug(f"[/activity/start] auto-create task failed: {e}")
+            aid = start_activity(name=name, category=category)
+    else:
+        # Plain start без task linking
+        aid = start_activity(name=name, category=category)
 
     # Создаём ноду в графе и связываем
     node_idx = _sync_activity_to_graph(
@@ -133,6 +166,10 @@ def activity_start():
 
     resp = {"ok": True, "id": aid, "node_index": node_idx,
             "name": name}
+    if matched_task_id:
+        resp["matched_task_id"] = matched_task_id
+    if auto_created_task_id:
+        resp["auto_created_task_id"] = auto_created_task_id
     if matched_recurring:
         resp["matched_recurring"] = matched_recurring
     if violations:

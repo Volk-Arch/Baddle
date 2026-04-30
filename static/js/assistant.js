@@ -3240,6 +3240,30 @@ async function assistPollAlerts() {
             </div>`;
           }
 
+          // W12 part А: estimate prompt — задачи без оценки сложности
+          // (для phase 3 calibration data accumulation).
+          const needing = a.tasks_needing_estimate;
+          let estimatePromptHtml = '';
+          if (needing && needing.length) {
+            const items = needing.map(t => `
+              <div style="margin-bottom:8px;padding:6px 8px;background:#27272a;border-radius:6px">
+                <div style="color:#e4e4e7;font-size:12px;margin-bottom:4px">${_esc((t.text||'').slice(0,80))}</div>
+                <div style="display:flex;gap:4px">
+                  <button class="activity-btn" style="padding:2px 8px;font-size:11px"
+                          onclick="retroSetComplexity('${_esc(t.id)}', 0.2, this)">🟢 легко</button>
+                  <button class="activity-btn" style="padding:2px 8px;font-size:11px"
+                          onclick="retroSetComplexity('${_esc(t.id)}', 0.5, this)">🟡 обычно</button>
+                  <button class="activity-btn" style="padding:2px 8px;font-size:11px"
+                          onclick="retroSetComplexity('${_esc(t.id)}', 0.8, this)">🔴 сложно</button>
+                </div>
+              </div>`).join('');
+            estimatePromptHtml = `<div style="margin-bottom:10px;padding:8px;background:#1a1410;border-radius:6px;border:1px solid #92400e">
+              <div style="color:#fbbf24;font-size:10px;font-weight:600;margin-bottom:6px">⏱ ОЦЕНИ СЛОЖНОСТЬ</div>
+              <div style="color:#a1a1aa;font-size:11px;margin-bottom:8px">Без оценки калибровка не работает. ${needing.length} ${needing.length === 1 ? 'задача' : 'задач'} ждут.</div>
+              ${items}
+            </div>`;
+          }
+
           const card = document.createElement('div');
           card.className = 'assist-msg assist-assistant';
           card.style.cssText = 'max-width:95%;padding:14px 16px;background:#1e1b4b;border:1px solid #4338ca;border-radius:12px;margin-bottom:12px;';
@@ -3248,6 +3272,7 @@ async function assistPollAlerts() {
             <div style="font-size:13px;color:#e4e4e7;margin-bottom:10px">${_esc(a.text)}</div>
             <div style="margin-bottom:10px">${unList}</div>
             ${taskSummaryHtml}
+            ${estimatePromptHtml}
             <div style="display:flex;gap:8px">
               <button class="activity-btn activity-btn-primary" onclick="openCheckin()">Открыть check-in</button>
               <button class="activity-btn retro-refresh" style="display:none" onclick="planRender()">refresh</button>
@@ -3862,6 +3887,7 @@ function _renderActivityState(data) {
     _activityTick();
     _activityTimerInt = setInterval(_activityTick, 1000);
     if (inputEl) inputEl.style.display = 'none';
+    _activitySetInputVisible(false);
     if (startBtn) startBtn.style.display = 'none';
     if (nextBtn) nextBtn.style.display = '';
     if (stopBtn) stopBtn.style.display = '';
@@ -3880,6 +3906,7 @@ function _renderActivityState(data) {
     timerEl.textContent = '00:00:00';
     _activityStartedAt = null;
     if (inputEl) inputEl.style.display = 'none';
+    _activitySetInputVisible(false);
     if (startBtn) { startBtn.style.display = ''; startBtn.textContent = '＋ Начать'; }
     if (nextBtn) nextBtn.style.display = 'none';
     if (stopBtn) stopBtn.style.display = 'none';
@@ -3966,6 +3993,12 @@ function activityAskHelpClick() {
   }, 100);
 }
 
+function _activitySetInputVisible(visible) {
+  // W12 part А: sync autocreate checkbox visibility с input field.
+  const label = document.getElementById('activity-autocreate-label');
+  if (label) label.style.display = visible ? 'inline-flex' : 'none';
+}
+
 function activityStartClick() {
   // Toggle input
   const inputEl = document.getElementById('activity-input');
@@ -3975,6 +4008,7 @@ function activityStartClick() {
     inputEl.style.display = '';
     inputEl.value = '';
     inputEl.focus();
+    _activitySetInputVisible(true);
     if (startBtn) startBtn.textContent = 'OK';
   } else {
     activitySubmitInput();
@@ -3988,6 +4022,7 @@ function activityNextClick() {
   inputEl.value = '';
   inputEl.focus();
   inputEl.dataset.mode = 'next';
+  _activitySetInputVisible(true);
 }
 
 async function activitySubmitInput() {
@@ -3997,6 +4032,7 @@ async function activitySubmitInput() {
   if (!name) { inputEl.focus(); return; }
   inputEl.value = '';
   inputEl.style.display = 'none';
+  _activitySetInputVisible(false);
   delete inputEl.dataset.mode;
   await _activityStartRequest(name, null);
 }
@@ -4007,15 +4043,33 @@ async function activityStartFromTemplate(t) {
 }
 
 async function _activityStartRequest(name, category) {
+  // W12 part А: opt-in auto-create checkbox
+  const autoCreateChk = document.getElementById('activity-autocreate-task');
+  const autoCreate = autoCreateChk ? autoCreateChk.checked : false;
   try {
     const r = await fetch('/activity/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name, category: category || null })
+      body: JSON.stringify({
+        name: name,
+        category: category || null,
+        auto_create_task: autoCreate,
+      })
     });
     const d = await r.json();
     if (d && d.error) {
       assistAddMsg('system', 'Activity start: ' + d.error);
+    }
+    // W12 part А: notify юзера о task linking/creation
+    if (d && d.matched_task_id && typeof assistAddMsg === 'function') {
+      assistAddMsg('assistant',
+        `📋 Linked к существующей задаче (in_progress)`,
+        { mode_name: 'Tasks' });
+    }
+    if (d && d.auto_created_task_id && typeof assistAddMsg === 'function') {
+      assistAddMsg('assistant',
+        `📋➕ Добавил в backlog + стартовал`,
+        { mode_name: 'Tasks' });
     }
     // Если activity auto-matched recurring цель — уведомим юзера в chat
     if (d && d.matched_recurring) {
@@ -4035,19 +4089,83 @@ async function _activityStartRequest(name, category) {
         assistAddMsg('assistant', `⚠ Нарушение ограничения: ${vs}`);
       }
     }
+    // Re-render tasks-panel если открыт (status changed)
+    if (document.getElementById('tasks-panel')?.open && typeof tasksRender === 'function') {
+      tasksRender();
+    }
   } catch (e) { /* silent */ }
   await activityRefresh();
 }
 
 async function activityStopClick() {
+  // W12 part А: если активность linked с task — спросить mark as done?
+  let active = null;
   try {
-    await fetch('/activity/stop', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason: 'manual' })
-    });
-  } catch (e) { /* silent */ }
+    const r = await fetch('/activity/active').then(r => r.json());
+    active = r.active;
+  } catch (e) { /* silent — fallback на plain stop */ }
+
+  if (active && active.task_id) {
+    // Modal: 2 опции — Готово / Не закончил
+    const choice = await _askTaskStopChoice(active);
+    if (choice === 'cancel') return;
+    if (choice === 'done') {
+      try {
+        await fetch(`/tasks/${active.task_id}/done`, { method: 'POST' });
+      } catch (e) { /* silent */ }
+    }
+    // Reason: manual если done (task закрыта, hook не touch'нет),
+    //         day_end если не закончил (hook touch'нет → backlog touched).
+    const reason = (choice === 'done') ? 'manual' : 'day_end';
+    try {
+      await fetch('/activity/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason }),
+      });
+    } catch (e) { /* silent */ }
+    if (document.getElementById('tasks-panel')?.open) tasksRender();
+  } else {
+    // Plain stop без linked task
+    try {
+      await fetch('/activity/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'manual' })
+      });
+    } catch (e) { /* silent */ }
+  }
   await activityRefresh();
+}
+
+// W12 part А: 2-button modal для linked task stop. Returns 'done' | 'unfinished' | 'cancel'.
+function _askTaskStopChoice(active) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);'
+      + 'display:flex;align-items:center;justify-content:center;z-index:10000;';
+    const modal = document.createElement('div');
+    modal.style.cssText = 'background:#1f1f23;color:#e4e4e7;padding:18px 22px;'
+      + 'border-radius:10px;max-width:360px;border:1px solid #3f3f46;';
+    const taskText = (active.name || '').slice(0, 80);
+    modal.innerHTML = `
+      <div style="font-size:13px;font-weight:600;margin-bottom:8px">⏹ Остановить активность?</div>
+      <div style="font-size:12px;color:#a1a1aa;margin-bottom:14px">«${_esc(taskText)}»</div>
+      <div style="display:flex;gap:8px;flex-direction:column">
+        <button class="activity-btn activity-btn-primary" data-choice="done">✓ Готово, задача закрыта</button>
+        <button class="activity-btn activity-btn-secondary" data-choice="unfinished">⏸ Не закончил, продолжу позже</button>
+        <button class="activity-btn" data-choice="cancel" style="margin-top:6px">Отмена</button>
+      </div>`;
+    overlay.appendChild(modal);
+    modal.addEventListener('click', (e) => {
+      const c = e.target?.dataset?.choice;
+      if (c) {
+        document.body.removeChild(overlay);
+        resolve(c);
+      }
+    });
+    document.body.appendChild(overlay);
+  });
 }
 
 function activityBindInput() {
@@ -4062,6 +4180,7 @@ function activityBindInput() {
       e.preventDefault();
       inputEl.value = '';
       inputEl.style.display = 'none';
+      _activitySetInputVisible(false);
       const startBtn = document.getElementById('activity-start-btn');
       if (startBtn) startBtn.textContent = '＋ Начать';
     }
@@ -4440,6 +4559,7 @@ async function tasksRender() {
       else if (t.touched_today) badges.push('<span class="plan-badge plan-badge-streak">🔄 touched</span>');
       else if (t.status === 'scheduled') badges.push('<span class="plan-badge">📅 scheduled</span>');
       else if (t.status === 'deferred') badges.push('<span class="plan-badge">⏸ deferred</span>');
+      if (t.parent_goal_id) badges.push(`<span class="plan-badge" style="background:#052e16;color:#86efac" title="связано с целью ${_esc(t.parent_goal_id)}">♻ goal</span>`);
       if (t.category) badges.push(`<span class="plan-badge">${_esc(t.category)}</span>`);
       if (t.estimated_complexity != null) {
         const cmpx = t.estimated_complexity;
@@ -4561,6 +4681,26 @@ async function tasksStartFromBriefing(taskId) {
     if (typeof activityRefresh === 'function') activityRefresh();
     if (document.getElementById('tasks-panel')?.open) await tasksRender();
   } catch (e) { /* silent */ }
+}
+
+// Evening retro: handler для estimate-кнопок (W12 part А Phase 3 data prep).
+async function retroSetComplexity(taskId, value, btn) {
+  if (!taskId) return;
+  try {
+    await fetch(`/tasks/${taskId}/complexity`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({value}),
+    });
+  } catch (e) { /* silent */ }
+  // Удалить весь блок задачи (parent с .activity-btn group) после клика
+  if (btn) {
+    const block = btn.closest('div[style*="background:#27272a"]');
+    if (block) {
+      block.style.opacity = '0.5';
+      block.innerHTML = `<div style="color:#10b981;font-size:11px">✓ Оценено как ${value}</div>`;
+    }
+  }
 }
 
 // ── History filter by category + days ────────────────────────────────

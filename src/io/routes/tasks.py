@@ -101,6 +101,22 @@ def tasks_abandon(tid: str):
     return jsonify({"ok": True, "task": tasks_module.get_task(tid)})
 
 
+@assistant_bp.route("/tasks/<tid>/complexity", methods=["POST"])
+def tasks_complexity(tid: str):
+    """Body: {value: float [0..1]}. Post-factum estimate (evening retro)."""
+    data = request.get_json(silent=True) or {}
+    value = data.get("value")
+    if value is None:
+        return jsonify({"ok": False, "error": "value required"}), 400
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "value must be float"}), 400
+    if not tasks_module.update_task_complexity(tid, value):
+        return jsonify({"ok": False, "error": "task not found"}), 404
+    return jsonify({"ok": True, "task": tasks_module.get_task(tid)})
+
+
 @assistant_bp.route("/tasks", methods=["GET"])
 def tasks_list():
     """Query params: status, category, deadline_before (unix ts), limit (≤500)."""

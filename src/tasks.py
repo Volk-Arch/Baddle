@@ -142,6 +142,15 @@ def _fold_task_event(state: dict, e: dict) -> None:
         if t["status"] == STATUS_IN_PROGRESS:
             t["status"] = STATUS_BACKLOG
         t["touched_today"] = True
+    elif action == "update":
+        # Generic update event — fields dict mutation. Используется для
+        # пост-фактум estimate (вечернее ретро) и future field tweaks.
+        for k, v in (e.get("fields") or {}).items():
+            if k == "estimated_complexity":
+                t[k] = _clamp_complexity(v)
+            elif k in {"text", "category", "estimated_duration_min",
+                       "deadline", "parent_goal_id"}:
+                t[k] = v
 
 
 def _replay() -> dict:
@@ -364,6 +373,80 @@ def get_touched_today() -> list[dict]:
     """Tasks с флагом touched_today=True (для evening retro)."""
     state = _replay()
     return [t for t in state["tasks"].values() if t.get("touched_today")]
+
+
+def find_active_task_by_text(text: str) -> Optional[str]:
+    """Exact match (case-insensitive, trimmed) на text среди live tasks
+    {backlog, scheduled, deferred, in_progress}. Returns task_id или None.
+
+    Используется auto-link при manual /activity/start: если юзер пишет
+    активность с тем же названием что и существующая задача — линкуем.
+    """
+    if not text:
+        return None
+    needle = text.strip().lower()
+    if not needle:
+        return None
+    live = {STATUS_BACKLOG, STATUS_SCHEDULED, STATUS_DEFERRED, STATUS_IN_PROGRESS}
+    state = _replay()
+    for t in state["tasks"].values():
+        if t.get("status") not in live:
+            continue
+        if (t.get("text") or "").strip().lower() == needle:
+            return t["id"]
+    return None
+
+
+def update_task_complexity(task_id: str,
+                            estimated_complexity: float) -> bool:
+    """Обновить estimated_complexity post-factum (вечернее ретро prompt).
+
+    Returns True если applied. Spec phase 3 calibration: оценка сложности
+    при создании vs surprise_at_start (фактическая PE) → bias correction
+    через месяц. Без estimate'ов calibration loop не запустится.
+    """
+    if get_task(task_id) is None:
+        return False
+    clamped = _clamp_complexity(estimated_complexity)
+    if clamped is None:
+        return False
+    _append({
+        "action": "update",
+        "id": task_id,
+        "fields": {"estimated_complexity": clamped},
+    })
+    return True
+
+
+def list_needing_estimate(target_date: Optional[str] = None) -> list[dict]:
+    """Tasks без `estimated_complexity` создан в указанную дату (default
+    сегодня). Используется evening retro для prompt-section.
+
+    Filter: created_at в указанную дату AND estimated_complexity is None
+    AND status в active set (не done/abandoned).
+    """
+    target_date = target_date or _today_iso()
+    state = _replay()
+    live = {STATUS_BACKLOG, STATUS_SCHEDULED, STATUS_DEFERRED,
+            STATUS_IN_PROGRESS}
+    out = []
+    for t in state["tasks"].values():
+        if t.get("status") not in live:
+            continue
+        if t.get("estimated_complexity") is not None:
+            continue
+        ca = t.get("created_at")
+        if ca is None:
+            continue
+        try:
+            from datetime import datetime as _dt
+            created_iso = _dt.fromtimestamp(float(ca)).strftime("%Y-%m-%d")
+        except Exception:
+            continue
+        if created_iso != target_date:
+            continue
+        out.append(t)
+    return out
 
 
 # ── Auto-scheduling matching algorithm ────────────────────────────────────

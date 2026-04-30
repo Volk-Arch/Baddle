@@ -113,3 +113,24 @@ def test_backlog_for_day_endpoint(client):
     texts = {t["text"] for t in data["tasks"]}
     assert "alive" in texts
     assert "done" not in texts
+
+
+# ── /tasks/<id>/complexity endpoint ─────────────────────────────────────
+
+
+def test_complexity_endpoint(client):
+    tid = tasks.add_task("a")
+    resp = client.post(f"/tasks/{tid}/complexity", json={"value": 0.7})
+    assert resp.status_code == 200
+    assert resp.get_json()["task"]["estimated_complexity"] == 0.7
+
+
+def test_complexity_missing_value_400(client):
+    tid = tasks.add_task("a")
+    resp = client.post(f"/tasks/{tid}/complexity", json={})
+    assert resp.status_code == 400
+
+
+def test_complexity_unknown_id_404(client):
+    resp = client.post("/tasks/nope/complexity", json={"value": 0.5})
+    assert resp.status_code == 404

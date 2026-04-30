@@ -206,6 +206,8 @@ def test_update_cognitive_load_empty_activity_log(tmp_path, monkeypatch):
     from src import paths, activity_log
     monkeypatch.setattr(paths, "ACTIVITY_FILE", tmp_path / "act.jsonl")
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_path / "act.jsonl")
+    # W12 part Б: JsonlStore instance держит свою копию path
+    monkeypatch.setattr(activity_log._store, "path", tmp_path / "act.jsonl")
     # Mock global state freeze.sync_error_ema_slow to be stable
     from unittest.mock import MagicMock
     fake_state = MagicMock()
@@ -222,6 +224,8 @@ def test_update_cognitive_load_aggregates_from_activity_log(tmp_path, monkeypatc
     from src import paths, activity_log
     monkeypatch.setattr(paths, "ACTIVITY_FILE", tmp_path / "act.jsonl")
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_path / "act.jsonl")
+    # W12 part Б: JsonlStore instance держит свою копию path
+    monkeypatch.setattr(activity_log._store, "path", tmp_path / "act.jsonl")
 
     # Фиксированные surprise значения через mock UserState.imbalance
     from unittest.mock import MagicMock
@@ -258,6 +262,8 @@ def test_update_cognitive_load_progress_delta_from_dawn(tmp_path, monkeypatch):
     from src import paths, activity_log
     monkeypatch.setattr(paths, "ACTIVITY_FILE", tmp_path / "act.jsonl")
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_path / "act.jsonl")
+    # W12 part Б: JsonlStore instance держит свою копию path
+    monkeypatch.setattr(activity_log._store, "path", tmp_path / "act.jsonl")
 
     from unittest.mock import MagicMock
     fake_state = MagicMock()
@@ -311,6 +317,8 @@ def test_activity_log_records_surprise_at_start(tmp_path, monkeypatch):
     from src import paths, activity_log
     monkeypatch.setattr(paths, "ACTIVITY_FILE", tmp_path / "act.jsonl")
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_path / "act.jsonl")
+    # W12 part Б: JsonlStore instance держит свою копию path
+    monkeypatch.setattr(activity_log._store, "path", tmp_path / "act.jsonl")
 
     from unittest.mock import MagicMock
     mock_rgk = MagicMock(); mock_rgk.project = lambda dom: {"imbalance": 0.42} if dom == "user_state" else {}
@@ -328,6 +336,8 @@ def test_activity_log_computes_surprise_delta(tmp_path, monkeypatch):
     from src import paths, activity_log
     monkeypatch.setattr(paths, "ACTIVITY_FILE", tmp_path / "act.jsonl")
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_path / "act.jsonl")
+    # W12 part Б: JsonlStore instance держит свою копию path
+    monkeypatch.setattr(activity_log._store, "path", tmp_path / "act.jsonl")
 
     from unittest.mock import MagicMock
     mock_rgk = MagicMock(); mock_rgk.project = lambda dom: {"imbalance": 0.3} if dom == "user_state" else {}
@@ -400,6 +410,8 @@ def test_activity_log_auto_switch_records_surprise(tmp_path, monkeypatch):
     from src import paths, activity_log
     monkeypatch.setattr(paths, "ACTIVITY_FILE", tmp_path / "act.jsonl")
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_path / "act.jsonl")
+    # W12 part Б: JsonlStore instance держит свою копию path
+    monkeypatch.setattr(activity_log._store, "path", tmp_path / "act.jsonl")
 
     from unittest.mock import MagicMock
     mock_rgk = MagicMock(); mock_rgk.project = lambda dom: {"imbalance": 0.2} if dom == "user_state" else {}

@@ -592,6 +592,7 @@ def detect_evening_retro(ctx: DetectorContext) -> Optional[Signal]:
 
         # W12 part А: task summary for evening retro card.
         task_summary = None
+        tasks_needing_estimate = None
         try:
             from .. import tasks as _tasks
             today_iso = _dt.date.today().isoformat()
@@ -622,6 +623,14 @@ def detect_evening_retro(ctx: DetectorContext) -> Optional[Signal]:
                     for t in deferred
                 ],
             }
+            # W12 part А — calibration phase prep: if a task создана сегодня
+            # без estimate'а, retro предлагает оценить (3 кнопки 🟢🟡🔴).
+            needing = _tasks.list_needing_estimate()
+            if needing:
+                tasks_needing_estimate = [
+                    {"id": t["id"], "text": (t.get("text") or "")[:80]}
+                    for t in needing[:5]
+                ]
         except Exception:
             pass
 
@@ -650,6 +659,8 @@ def detect_evening_retro(ctx: DetectorContext) -> Optional[Signal]:
         }
         if task_summary is not None:
             content["task_summary"] = task_summary
+        if tasks_needing_estimate:
+            content["tasks_needing_estimate"] = tasks_needing_estimate
 
         return Signal(
             type="evening_retro",

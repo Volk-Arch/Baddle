@@ -114,7 +114,7 @@ UserState shim 451 LOC — backward-compat для 132 test refs. Production не
 
 **Что осталось pending:**
 - Часть В: `docs/ontology.md` § tasks — sync под spec (низкий приоритет, opportunistic при следующем docs-pass).
-- Калибровка сложности (Phase 3 spec) — passive accumulation surprise_at_start через 1-2 мес use → correction coefficient. Инфра готова (activity_log пишет `surprise_at_start` при start), TODO когда данных хватит.
+- Калибровка сложности bias correction loop (Phase 3 spec) — passive 1-2 мес data accumulation. Инфра готова: `surprise_at_start` пишется в activity_log, evening retro prompt'ит на estimate, `update_task_complexity` API. Loop само-калибровки (estimated vs actual) ещё не реализован — TODO когда данных хватит.
 
 ---
 

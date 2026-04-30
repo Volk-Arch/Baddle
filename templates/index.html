@@ -533,6 +533,13 @@ Daily история — Outcome 🪞 Spread.">
           <button id="activity-stop-btn" class="activity-btn activity-btn-danger"
                   onclick="activityStopClick()" title="Остановить"
                   style="display:none">⏹</button>
+          <!-- W12 part А: opt-in auto-create task — добавить в backlog при старте -->
+          <label id="activity-autocreate-label"
+                 style="display:none;font-size:11px;color:#a1a1aa;align-items:center;gap:4px;cursor:pointer"
+                 title="Если activity не матчит существующую задачу — создать новую в backlog">
+            <input type="checkbox" id="activity-autocreate-task" style="margin:0">
+            <span>+ в backlog</span>
+          </label>
         </div>
       </div>
       <div id="activity-templates" class="activity-templates"></div>

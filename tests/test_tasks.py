@@ -323,3 +323,74 @@ def test_select_for_briefing_none_complexity_treated_as_05():
     tasks.add_task("b", category="food")  # complexity=None
     selected = tasks.select_tasks_for_briefing("yellow")
     assert len(selected) == 2
+
+
+# ── find_active_task_by_text + auto-link ────────────────────────────────
+
+
+def test_find_active_task_by_text_exact_match():
+    tid = tasks.add_task("Buy bread")
+    assert tasks.find_active_task_by_text("buy bread") == tid
+    assert tasks.find_active_task_by_text("BUY BREAD") == tid
+    assert tasks.find_active_task_by_text("  buy bread  ") == tid
+
+
+def test_find_active_task_by_text_no_match():
+    tasks.add_task("a")
+    assert tasks.find_active_task_by_text("b") is None
+
+
+def test_find_active_task_by_text_skips_done_abandoned():
+    tid = tasks.add_task("X")
+    tasks.complete_task(tid)
+    assert tasks.find_active_task_by_text("X") is None
+    tid2 = tasks.add_task("Y")
+    tasks.abandon_task(tid2)
+    assert tasks.find_active_task_by_text("Y") is None
+
+
+def test_find_active_task_by_text_empty_query():
+    tasks.add_task("a")
+    assert tasks.find_active_task_by_text("") is None
+    assert tasks.find_active_task_by_text("   ") is None
+
+
+# ── update_task_complexity + list_needing_estimate ──────────────────────
+
+
+def test_update_task_complexity_applied():
+    tid = tasks.add_task("a")
+    assert tasks.get_task(tid)["estimated_complexity"] is None
+    assert tasks.update_task_complexity(tid, 0.7) is True
+    assert tasks.get_task(tid)["estimated_complexity"] == 0.7
+
+
+def test_update_task_complexity_clamps():
+    tid = tasks.add_task("a")
+    tasks.update_task_complexity(tid, 2.0)
+    assert tasks.get_task(tid)["estimated_complexity"] == 1.0
+    tasks.update_task_complexity(tid, -0.5)
+    assert tasks.get_task(tid)["estimated_complexity"] == 0.0
+
+
+def test_update_task_complexity_unknown_id_returns_false():
+    assert tasks.update_task_complexity("nope", 0.5) is False
+
+
+def test_list_needing_estimate_today_only():
+    """Tasks без estimate, созданные сегодня — в списке. Done/abandoned + с
+    estimate'ом — нет."""
+    tid_a = tasks.add_task("needs-est")
+    tasks.add_task("has-est", estimated_complexity=0.5)
+    tid_done = tasks.add_task("done-task")
+    tasks.complete_task(tid_done)
+    needing = tasks.list_needing_estimate()
+    ids = {t["id"] for t in needing}
+    assert tid_a in ids
+    assert len(ids) == 1
+
+
+def test_list_needing_estimate_excludes_other_dates():
+    tasks.add_task("today-no-est")
+    needing_other = tasks.list_needing_estimate("2030-01-01")
+    assert needing_other == []
