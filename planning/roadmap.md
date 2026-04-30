@@ -159,7 +159,13 @@ W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. S
 
 Все эмитят `Signal(type="analogy_probe", accumulating=True)` → workspace → `/assist/alerts` → JS card. Endpoint `POST /analogy/answer {key, text}` в `src/io/routes/transfer.py`. UI card с textarea + submit/dismiss в `assistRenderCard`. `workspace.archive_by_dedup` helper для отзыва probe после ответа. Round-robin: после emit q1 (empty_ideal_day), через 24h next pick → q2 (empty_important), wrap around после всех 4.
 
-Resonance scoring — MVP: длина текста + dismissive markers (`не знаю` etc). 0..0.8 (0.8 reserved для embedding-based в W16.5). 33 tests, 686 passed total. Browser smoke verified (probe card → fill → submit → chem shift `da, serotonin, ne, ach, gaba → explore`).
+Resonance scoring — двухслойная:
+
+- **Engagement gate** (length + dismissive): `len < 5 → 0`, `"не знаю" → cap 0.2`. Embedding API не вызывается при failed gate.
+- **Semantic** (cos_sim): user answer embedding vs target_seed embedding (label + advice из 8-region map). Cap [0, 0.9]. Target embeddings лениво кэшируются в `_TARGET_EMB_CACHE`.
+- **Fallback** на length-based (0.3/0.5/0.8) при API failure / offline.
+
+44 tests, 697 passed total. Browser smoke verified (probe card → fill → submit → chem shift `da, serotonin, ne, ach, gaba → explore`).
 
 **Like/Dislike 👎 segmentation** отложен на W16.5 (нужен outbound LLM reformulation).
 

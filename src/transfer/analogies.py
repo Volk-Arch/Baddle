@@ -22,9 +22,22 @@ Sync deficit (empty content / axis mismatch / phase mismatch) → пробинг
 
 ## Resonance scoring
 
-MVP: длина + dismissive markers. Embedding-based comparison (cos_sim text
-vs target advice) — отдельный wave, требует cached embeddings и не работает
-offline. Для starter MVP важна гранулярность 0/0.3/0.5/0.8, не точность.
+Двухслойная: **engagement gate** (length + dismissive markers) → **semantic
+score** (cos_sim user_answer vs target_state_seed_embedding).
+
+Engagement gate (binary, length-based):
+  - text len < 5 chars → resonance = 0 (no engagement, regardless of semantic)
+  - dismissive markers ("не знаю" etc) → cap 0.2 (engaged but rejected probe)
+
+Semantic score (graded, embedding-based):
+  - target seed = "Label. Advice" из 8-region map (e.g. "Поток. Оптимальная
+    вовлечённость. Сложные задачи сейчас.")
+  - target embeddings prefetched lazily, cached в `_TARGET_EMB_CACHE`
+  - user answer embedding на каждый response (unique)
+  - resonance = max(0, cos_sim) clamped to [0, 0.9]
+
+Fallback: при API failure (offline / network error) → length-based
+(0/0.3/0.5/0.8). Старый MVP сохранён как safe-degrade.
 
 ## Blend formula
 
@@ -32,8 +45,8 @@ offline. Для starter MVP важна гранулярность 0/0.3/0.5/0.8,
 
   resonance=0   → α=1.0 → нет blend (юзер не engaged)
   resonance=0.5 → α=0.75 → 25% сдвиг к target
-  resonance=0.8 → α=0.6 → 40% сдвиг
-  resonance=1.0 → α=0.5 → 50% сдвиг (max)
+  resonance=0.9 → α=0.55 → 45% сдвиг
+  resonance=1.0 → α=0.5 → 50% сдвиг (max теоретический)
 
 Roadmap spec имел опечатку (`α = 0.5·resonance` дал бы full-target при 0
 resonance — broken). Здесь скорректировано.
@@ -47,6 +60,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 from dataclasses import dataclass
@@ -300,34 +314,110 @@ def _append_log(entry: dict):
         log.warning(f"[analogies] log append failed: {e}")
 
 
-# ── Resonance scoring (MVP: length + dismissive markers) ────────────────────
+# ── Resonance scoring ───────────────────────────────────────────────────────
 
 _DISMISSIVE_RE = re.compile(
     r"\b(не\s+знаю|не\s+понимаю|пофиг|не\s+важно|nothing|idk|dunno)\b",
     re.IGNORECASE,
 )
 
+# Cache embeddings для target seeds — 8 регионов, ленивая загрузка по first call.
+_TARGET_EMB_CACHE: dict[str, list[float]] = {}
 
-def _resonance_score(text: str) -> float:
-    """Простая heuristic для starter MVP. Embedding-based — отдельный wave.
 
-    0.0 — пустой/слишком короткий ответ (no engagement)
-    0.3 — 5..30 chars (минимальная вовлечённость)
-    0.5 — 30..80 chars (нормальный ответ)
-    0.8 — 80+ chars (развёрнутый ответ)
-    Cap 0.2 — если содержит dismissive markers ("не знаю" и т.п.)
+def _target_seed_text(state_key: str) -> str:
+    """Семантический seed для cos_sim: 'Label. Advice' из 8-region map.
+
+    Используется один раз для каждого state_key (затем в `_TARGET_EMB_CACHE`).
+    Combine label + advice — label даёт topic, advice даёт описание ткани.
     """
-    s = (text or "").strip()
-    L = len(s)
-    if L < 5:
+    for entry in _STATES:
+        if entry[0] == state_key:
+            label = entry[7]
+            advice = entry[8]
+            return f"{label}. {advice}"
+    return ""
+
+
+def _target_embedding(state_key: str) -> Optional[list[float]]:
+    """Lazy-load + cache embedding для target state. None при API failure."""
+    cached = _TARGET_EMB_CACHE.get(state_key)
+    if cached is not None:
+        return cached
+    seed = _target_seed_text(state_key)
+    if not seed:
+        return None
+    try:
+        from ..api_backend import api_get_embedding
+        emb = api_get_embedding(seed)
+        if emb:
+            _TARGET_EMB_CACHE[state_key] = emb
+            return emb
+    except Exception as e:
+        log.debug(f"[analogies] target embedding failed for {state_key}: {e}")
+    return None
+
+
+def _cosine_sim(a: list[float], b: list[float]) -> float:
+    """Cos-similarity двух float-векторов. 0 если несовместимы."""
+    if not a or not b or len(a) != len(b):
         return 0.0
-    if _DISMISSIVE_RE.search(s):
-        return 0.2 if L >= 30 else 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+def _length_based_score(text: str) -> float:
+    """Fallback на случай API failure / offline. Старый MVP."""
+    L = len(text)
     if L < 30:
         return 0.3
     if L < 80:
         return 0.5
     return 0.8
+
+
+def _resonance_score(text: str, target_state_key: Optional[str] = None) -> float:
+    """Двухслойный resonance score: engagement gate + semantic similarity.
+
+    Layer 1 — engagement gate (binary):
+      - len < 5  → 0.0 (no input)
+      - dismissive markers ("не знаю" etc) → cap 0.2 (engaged but rejected)
+
+    Layer 2 — semantic (graded):
+      - cos_sim(user_emb, target_seed_emb) → clamp to [0, 0.9]
+      - Fallback на length-based если embedding API недоступен
+
+    target_state_key=None → fallback на length-based (старый MVP path).
+    Используется в legacy callers + parametrized tests.
+    """
+    s = (text or "").strip()
+    L = len(s)
+
+    # Layer 1 — engagement gate
+    if L < 5:
+        return 0.0
+    if _DISMISSIVE_RE.search(s):
+        return 0.2 if L >= 30 else 0.0
+
+    # Layer 2 — embedding-based если есть target
+    if target_state_key:
+        try:
+            target_emb = _target_embedding(target_state_key)
+            if target_emb:
+                from ..api_backend import api_get_embedding
+                user_emb = api_get_embedding(s)
+                if user_emb:
+                    sim = _cosine_sim(user_emb, target_emb)
+                    return max(0.0, min(0.9, sim))
+        except Exception as e:
+            log.debug(f"[analogies] embedding scoring failed: {e}")
+
+    # Fallback — length-based
+    return _length_based_score(s)
 
 
 # ── Apply response: blend chem ──────────────────────────────────────────────
@@ -357,7 +447,7 @@ def apply_response(question: Question, text: str, rgk: "РГК",
     if now is None:
         now = time.time()
 
-    resonance = _resonance_score(text)
+    resonance = _resonance_score(text, target_state_key=question.target_state_key)
     accepted = resonance >= 0.3
     alpha = 1.0 - MAX_BLEND_ALPHA * resonance   # см. blend formula выше
 

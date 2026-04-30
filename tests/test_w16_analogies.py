@@ -24,24 +24,32 @@ from src.transfer.analogies import (
     apply_response,
     get_question,
     _resonance_score,
+    _cosine_sim,
+    _target_seed_text,
     can_emit,
     mark_emitted,
     questions_for_deficit,
     _LAST_EMITTED,
     _LAST_EMITTED_KEY,
     _DAILY_COUNT,
+    _TARGET_EMB_CACHE,
     MAX_PROBES_PER_DAY,
 )
 
 
 @pytest.fixture(autouse=True)
 def _reset_rate_limit_state(monkeypatch, tmp_path):
-    """Каждый тест начинает с чистым rate-limit state + temp log file."""
+    """Каждый тест начинает с чистым rate-limit state + temp log file +
+    очищенным target embedding cache. По умолчанию api_get_embedding мокаем
+    в empty list — это форсит fallback на length-based scoring (старое
+    поведение). Embedding-specific tests сами override этот mock."""
     _LAST_EMITTED.clear()
     _LAST_EMITTED_KEY.clear()
     _DAILY_COUNT.clear()
+    _TARGET_EMB_CACHE.clear()
     log_file = tmp_path / "analogies_log.jsonl"
     monkeypatch.setattr("src.transfer.analogies.ANALOGIES_LOG_FILE", log_file)
+    monkeypatch.setattr("src.api_backend.api_get_embedding", lambda text: [])
     yield log_file
 
 
@@ -393,3 +401,132 @@ def test_detect_physical_strain_skips_no_hrv():
 
     sig = detect_physical_strain_probe(ctx)
     assert sig is None
+
+
+# ── Embedding-based resonance ─────────────────────────────────────────────
+
+def test_cosine_sim_basics():
+    assert _cosine_sim([1, 0], [1, 0]) == 1.0
+    assert _cosine_sim([1, 0], [0, 1]) == 0.0
+    assert abs(_cosine_sim([1, 1], [1, 0]) - 0.7071) < 0.01
+    assert _cosine_sim([], [1]) == 0.0
+    assert _cosine_sim([0, 0], [1, 1]) == 0.0
+
+
+def test_target_seed_text_combines_label_and_advice():
+    # explore region: label="Исследование", advice="Любопытство, аналогии..."
+    seed = _target_seed_text("explore")
+    assert "Исследование" in seed
+    assert "Любопытство" in seed
+
+
+def test_target_seed_text_unknown_returns_empty():
+    assert _target_seed_text("nonexistent") == ""
+
+
+def test_resonance_embedding_high_similarity(monkeypatch):
+    """Когда user_emb близок к target_seed_emb → высокий resonance."""
+    target_vec = [1.0, 0.0, 0.0]
+    user_vec   = [0.95, 0.05, 0.0]   # very close
+
+    def fake_embed(text):
+        # Если text содержит "Поток" — это target seed; иначе — user answer
+        if "Поток" in text or "Optim" in text:
+            return target_vec
+        return user_vec
+
+    monkeypatch.setattr("src.api_backend.api_get_embedding", fake_embed)
+    score = _resonance_score("ясно вижу куда двигаться, всё на месте, фокус есть",
+                              target_state_key="flow")
+    # cos_sim(user_vec, target_vec) ≈ 0.998, but capped at 0.9
+    assert score == pytest.approx(0.9, abs=0.05)
+
+
+def test_resonance_embedding_orthogonal(monkeypatch):
+    """Когда user_emb перпендикулярен target_seed_emb → 0."""
+    def fake_embed(text):
+        if "Поток" in text:
+            return [1.0, 0.0]
+        return [0.0, 1.0]
+
+    monkeypatch.setattr("src.api_backend.api_get_embedding", fake_embed)
+    score = _resonance_score("совсем не то, другая тема", target_state_key="flow")
+    assert score == 0.0
+
+
+def test_resonance_embedding_negative_clamped(monkeypatch):
+    """Cos_sim < 0 → clamp к 0 (не negative resonance)."""
+    def fake_embed(text):
+        if "Поток" in text:
+            return [1.0, 0.0]
+        return [-1.0, 0.0]   # cos_sim = -1
+
+    monkeypatch.setattr("src.api_backend.api_get_embedding", fake_embed)
+    score = _resonance_score("какой-то противоположный смысл", target_state_key="flow")
+    assert score == 0.0
+
+
+def test_resonance_embedding_fallback_on_api_failure(monkeypatch):
+    """API возвращает [] → fallback на length-based."""
+    monkeypatch.setattr("src.api_backend.api_get_embedding", lambda t: [])
+    # 35 chars → length-based бы дал 0.5
+    score = _resonance_score("a" * 35, target_state_key="flow")
+    assert score == 0.5
+
+
+def test_resonance_engagement_gate_blocks_dismissive(monkeypatch):
+    """Dismissive markers → 0.2 cap, embedding не вызывается."""
+    called = {"count": 0}
+    def fake_embed(text):
+        called["count"] += 1
+        return [1.0]
+
+    monkeypatch.setattr("src.api_backend.api_get_embedding", fake_embed)
+    score = _resonance_score("не знаю что вообще ответить, кажется без разницы",
+                              target_state_key="flow")
+    assert score == 0.2
+    # Embedding не должно было даже запрашиваться — engagement gate сработал first
+    assert called["count"] == 0
+
+
+def test_resonance_engagement_gate_blocks_short(monkeypatch):
+    """len < 5 → 0.0, embedding не вызывается."""
+    called = {"count": 0}
+    monkeypatch.setattr("src.api_backend.api_get_embedding",
+                          lambda t: (called.__setitem__("count", called["count"] + 1) or [1]))
+    score = _resonance_score("ok", target_state_key="flow")
+    assert score == 0.0
+    assert called["count"] == 0
+
+
+def test_resonance_target_cache_avoids_repeat_target_calls(monkeypatch):
+    """Target seed embedding кэшируется — не пересчитывается между calls."""
+    call_log = []
+    def fake_embed(text):
+        call_log.append(text[:10])
+        return [1.0, 0.0]
+
+    monkeypatch.setattr("src.api_backend.api_get_embedding", fake_embed)
+    # First call для flow target — должен embed target seed + user answer
+    _resonance_score("первое сообщение длинное", target_state_key="flow")
+    n1 = len(call_log)
+    # Second call — target уже кэширован, только user answer embedded
+    _resonance_score("второе сообщение длинное", target_state_key="flow")
+    n2 = len(call_log)
+    assert n2 - n1 == 1   # только user answer
+
+
+def test_apply_response_uses_target_state(monkeypatch):
+    """apply_response передаёт question.target_state_key в _resonance_score."""
+    captured = {}
+    def fake_score(text, target_state_key=None):
+        captured["target"] = target_state_key
+        captured["text"] = text
+        return 0.5
+
+    monkeypatch.setattr("src.transfer.analogies._resonance_score", fake_score)
+    r = РГК()
+    q = get_question("axis_da_low")   # target_state_key = "flow"
+    apply_response(q, "длинный ответ про мотивацию и желания", r)
+
+    assert captured["target"] == "flow"
