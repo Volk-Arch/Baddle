@@ -172,14 +172,14 @@ class JsonlStore:
 - ✅ Trivials done: 7+6 magic numbers → named constants, helpers extracted (`_clamp_01`, `_uncertainty_from_confidence`)
 - ✅ Premature commit fix: DMN action records defer post-dispatch (no graph node duplicate)
 - ✅ 1 architectural: `r.s_ne_decay()` API закрыл direct `aperture.value =` mutation
-- ⏳ **5 углов остались для full closure** — см. Open углы #6-10 ниже:
-  - #6 daily_spent dead metric (~10 мин)
+- ⏳ **4 угла остались для full closure** — см. Open углы #7-10 ниже:
   - #7 DMN runners extract → `process/dmn_runners.py` (~1ч)
   - #8 Night cycle + REM extract → `process/night_cycle.py` (~45 мин)
   - #9 PE normalization → `r.combined_imbalance()` API (~30 мин)
   - #10 `_check_prime_directive_record` IO+state split (~20 мин)
+- 🔀 #6 daily_spent — **deferred в W15** (не tech debt, а disconnect фичи Phase B/C → должен жить через `Power.cogload`)
 
-**Когда W13 → ✅ closed:** после закрытия углов #6-10 (~3ч). Move в `git log --grep="W13"`.
+**Когда W13 → ✅ closed:** после закрытия углов #7-10 (~2.5ч). Move в `git log --grep="W13"`.
 
 **Заменён W14** — оригинальный W13 был «искать magic numbers в больших файлах». W14 это включает + предлагает архитектурное решение для split. Если W14 невозможен/не подходит — fallback к audit-only W13.
 
@@ -263,6 +263,7 @@ class JsonlStore:
 - `cognitive_load_today` 6-observable → sum P_cogload
 - `urgency` arbitrary → power-derived
 - `dispatcher.budget = 5/hour` константа → `available_capacity_now`
+- **activity-based energy spend** (W13 #6 deferral) → wire `cost_per_min(activity)` table из [activity_log.py:464](../src/activity_log.py:464) в `Power.cogload` aggregation. Сейчас `_check_activity_cost` collector пишет `state["daily_spent"]` без consumer (Phase B/C extension over `decision_cost`, осиротел после dual-pool→3-zone в Phase C). Правильная shape: `_rgk.spend_power(cogload, cost_per_min(act) × time × interest × chem_modulator)`. До W15 — collector работает no-op, не удаляем чтобы не терять rate constants.
 
 **7 sub-waves:** primitive → tasks storage (W12 объединён) → live tracking → interest → calibration loop → dispatcher closure → vector capacity check.
 
@@ -445,7 +446,7 @@ explicit статус: «закрыть в wave X» / «осознанно от�
 | 3   | CLAUDE.md / docs/ не обновлены про новую `src/io/` структуру                                                                                                        | docs/architecture-rules.md, docs/foundation.md | Update при следующей docs-sync wave (после W14.7 наверное)                                                                                                                            |
 | 4   | `bookmark` route использует `graph_logic._add_node` напрямую, не через workspace                                                                                    | `src/io/routes/chat.py` /assist/bookmark       | Defensible (insight_bookmark = explicit user mark, не event) — но inconsistent с другими routes. При W14.7+ выровнять на `workspace.record_committed(action_kind='insight_bookmark')` |
 | 5   | `ui.py` импортирует `from src.assistant import assistant_bp` — backward-compat                                                                                      | `ui.py:34`                                     | Обновить на `from src.io.routes import assistant_bp` (cosmetic). Cleanup в любой touch ui.py wave                                                                                     |
-| 6   | `daily_spent` dead metric (post-Phase C dual-pool removal) — пишется в `state["daily_spent"]` через `_check_activity_cost`, но никто не читает (grep src/ + UI = 0) | `bookkeeping.py:_check_activity_cost`          | Либо удалить `_check_activity_cost` целиком (dead collector, ~10 мин), либо wire `daily_spent` в capacity computation (W15 territory). Текущий cost-write — no-op для cognition       |
+| 6   | `daily_spent` dead metric (post-Phase C dual-pool removal) — пишется в `state["daily_spent"]` через `_check_activity_cost`, но никто не читает (grep src/ + UI = 0) | `bookkeeping.py:_check_activity_cost`          | 🔀 **Deferred в W15** (см. perimeter list). Не dead-by-design а dead-by-disconnect: Phase B/C extension over `decision_cost`, осиротела после dual-pool→3-zone. Правильное место — `Power.cogload` через `cost_per_min` table. Не удаляем — collector работает no-op, rate constants reusable. |
 | 7   | DMN runners (~350 LOC) внутри `cognitive_loop.py` — `_run_dmn_continuous` / `_run_dmn_deep_research` / `_run_dmn_converge`. Audit (2026-04-30): «feasible extract — uses _graph + _find_distant_pair, no mixin deps» | `cognitive_loop.py`                            | Extract в `src/process/dmn_runners.py` (module-level functions с loop arg, либо `DMNRunnersMixin`). ~1ч mechanical                                                                    |
 | 8   | Night cycle + REM (~250 LOC) — `_run_night_cycle` / `_rem_emotional` / `_rem_creative`. Self-contained                                                              | `cognitive_loop.py`                            | Extract в `src/process/night_cycle.py`. ~45 мин. Связано с W14.8-11 (ночной cycle) — лучше делать вместе                                                                              |
 | 9   | PE normalization inline в `_advance_tick` — `combined_imbalance = max(user_pe, self_pe, agency_gap, hrv_pe)`. Audit: «belongs in RGK `combined_imbalance()` helper»  | `cognitive_loop.py:_advance_tick`              | Добавить `r.combined_imbalance()` API method в РГК, callsite → 1 line. ~30 мин architectural                                                                                          |
