@@ -3219,6 +3219,27 @@ async function assistPollAlerts() {
               <button class="activity-btn" style="padding:2px 8px" onclick="planSkipClick('${_esc(u.id)}','', event).then(() => this.closest('.assist-msg').querySelector('.retro-refresh')?.click())">пропустить</button>
             </div>`;
           }).join('') : '<div style="color:#10b981;font-size:12px">Всё выполнено!</div>';
+
+          // W12 part А: task summary section (если есть в content).
+          const ts = a.task_summary;
+          let taskSummaryHtml = '';
+          if (ts && (ts.done?.length || ts.touched?.length || ts.deferred?.length)) {
+            const renderRow = (label, items, color, action) => {
+              if (!items?.length) return '';
+              const list = items.slice(0, 5).map(t =>
+                `<span style="display:inline-block;padding:2px 8px;background:#27272a;border-radius:10px;margin:2px;font-size:11px;color:#e4e4e7">${_esc((t.text||'').slice(0,40))}</span>`
+              ).join('');
+              const more = items.length > 5 ? ` <span style="color:#71717a;font-size:11px">+${items.length-5}</span>` : '';
+              return `<div style="margin-bottom:6px"><span style="color:${color};font-size:11px;font-weight:600">${label} (${items.length}):</span> ${list}${more}</div>`;
+            };
+            taskSummaryHtml = `<div style="margin-bottom:10px;padding:8px;background:#0c0a18;border-radius:6px">
+              <div style="color:#a78bfa;font-size:10px;font-weight:600;margin-bottom:6px">📋 ЗАДАЧИ</div>
+              ${renderRow('Сделано', ts.done, '#10b981')}
+              ${renderRow('Незакончено', ts.touched, '#f59e0b')}
+              ${renderRow('Отложено', ts.deferred, '#71717a')}
+            </div>`;
+          }
+
           const card = document.createElement('div');
           card.className = 'assist-msg assist-assistant';
           card.style.cssText = 'max-width:95%;padding:14px 16px;background:#1e1b4b;border:1px solid #4338ca;border-radius:12px;margin-bottom:12px;';
@@ -3226,6 +3247,7 @@ async function assistPollAlerts() {
             <div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:8px">🌙 РЕТРО ДНЯ</div>
             <div style="font-size:13px;color:#e4e4e7;margin-bottom:10px">${_esc(a.text)}</div>
             <div style="margin-bottom:10px">${unList}</div>
+            ${taskSummaryHtml}
             <div style="display:flex;gap:8px">
               <button class="activity-btn activity-btn-primary" onclick="openCheckin()">Открыть check-in</button>
               <button class="activity-btn retro-refresh" style="display:none" onclick="planRender()">refresh</button>
@@ -3455,11 +3477,14 @@ async function saveCheckin() {
   } catch (e) { /* silent */ }
 }
 
-// Map action-id → handler-function-name (for onclick inlining in briefing sections)
+// Map action-id → handler-function-name (for onclick inlining in briefing sections).
+// Format: 'name' либо 'name:<arg>' — colon-arg передаётся handler'у как первый
+// аргумент (см. _briefActionHtml split). Используется для task_start:<id>.
 const _BRIEF_ACTION_MAP = {
   'food_suggest': 'briefingAcceptFood',
   'open_checkin': 'openCheckin',
   'open_plan': 'briefingOpenPlan',
+  'task_start': 'tasksStartFromBriefing',
 };
 
 function briefingOpenPlan() {
@@ -3492,8 +3517,14 @@ function renderMorningBriefingCard(sections, hour) {
   const _briefActionHtml = (actions) => {
     if (!Array.isArray(actions) || !actions.length) return '';
     return '<div class="brief-actions">' + actions.map(a => {
-      const fn = _BRIEF_ACTION_MAP[a.action] || 'console.warn';
-      return `<button class="activity-btn activity-btn-primary" onclick="${fn}(); this.closest('.brief-section').classList.add('acted')">${_esc(a.label || 'OK')}</button>`;
+      const action = a.action || '';
+      // Format «name:arg1:arg2» — args передаются handler'у. См. _BRIEF_ACTION_MAP.
+      const [name, ...args] = action.split(':');
+      const fn = _BRIEF_ACTION_MAP[name] || 'console.warn';
+      const argList = args.length
+        ? args.map(s => `'${s.replace(/'/g, "\\'")}'`).join(',')
+        : '';
+      return `<button class="activity-btn activity-btn-primary" onclick="${fn}(${argList}); this.closest('.brief-section').classList.add('acted')">${_esc(a.label || 'OK')}</button>`;
     }).join('') + '</div>';
   };
   const sectionsHtml = sections.map(s => {
@@ -4361,6 +4392,174 @@ async function planDeleteClick(id, ev) {
       body: JSON.stringify({ id }),
     });
     await planRender();
+  } catch (e) { /* silent */ }
+}
+
+// ── W12 part А: Tasks backlog UI ──────────────────────────────────────
+
+async function tasksRender() {
+  const host = document.getElementById('tasks-list');
+  const badge = document.getElementById('tasks-badge');
+  if (!host) return;
+  try {
+    // Backlog (живые) — backlog/scheduled/deferred/in_progress
+    const liveStatuses = ['backlog', 'scheduled', 'deferred', 'in_progress'];
+    const responses = await Promise.all(liveStatuses.map(s =>
+      fetch(`/tasks?status=${s}&limit=200`).then(r => r.json()).catch(_ => ({tasks:[]}))
+    ));
+    const all = responses.flatMap(r => r.tasks || []);
+    // Sort: in_progress first, then deadline urgent, then touched, then created desc
+    const now = Date.now() / 1000;
+    all.sort((a, b) => {
+      const prio = (t) => {
+        if (t.status === 'in_progress') return 5;
+        if (t.deadline && t.deadline - now < 48 * 3600) return 4;
+        if (t.touched_today) return 3;
+        if (t.status === 'deferred') return 2;
+        if (t.status === 'scheduled') return 1;
+        return 0;
+      };
+      const pa = prio(a), pb = prio(b);
+      if (pa !== pb) return pb - pa;
+      return (b.created_at || 0) - (a.created_at || 0);
+    });
+
+    if (badge) {
+      badge.textContent = all.length ? `· ${all.length}` : '';
+    }
+    if (!all.length) {
+      host.innerHTML = '<div style="padding:10px;color:#52525b;font-size:11px;text-align:center">Backlog пуст. Добавь задачу ниже.</div>';
+      return;
+    }
+
+    const html = all.map(t => {
+      const cls = (t.status === 'in_progress') ? 'overdue' :
+                  (t.touched_today ? 'streak' : '');
+      const badges = [];
+      if (t.status === 'in_progress') badges.push('<span class="plan-badge plan-badge-streak">▶ active</span>');
+      else if (t.touched_today) badges.push('<span class="plan-badge plan-badge-streak">🔄 touched</span>');
+      else if (t.status === 'scheduled') badges.push('<span class="plan-badge">📅 scheduled</span>');
+      else if (t.status === 'deferred') badges.push('<span class="plan-badge">⏸ deferred</span>');
+      if (t.category) badges.push(`<span class="plan-badge">${_esc(t.category)}</span>`);
+      if (t.estimated_complexity != null) {
+        const cmpx = t.estimated_complexity;
+        const emoji = cmpx <= 0.3 ? '🟢' : (cmpx <= 0.5 ? '🟡' : '🔴');
+        badges.push(`<span class="plan-badge">${emoji} ${cmpx.toFixed(1)}</span>`);
+      }
+      if (t.estimated_duration_min) badges.push(`<span class="plan-badge">${t.estimated_duration_min}мин</span>`);
+      if (t.deadline) {
+        const dlMins = Math.round((t.deadline - now) / 60);
+        if (dlMins < 60 * 48) {
+          const dlText = dlMins < 60 ? `${dlMins}м` : `${Math.round(dlMins/60)}ч`;
+          badges.push(`<span class="plan-badge plan-badge-diff">⏰ ${dlText}</span>`);
+        }
+      }
+
+      const actions = (t.status === 'in_progress')
+        ? '<span style="font-size:11px;color:#52525b">в работе…</span>'
+        : `<button class="plan-btn done" title="Запустить" onclick="tasksStartItem('${_esc(t.id)}', event)">▶</button>
+           <button class="plan-btn done" title="Готово" onclick="tasksDoneItem('${_esc(t.id)}', event)">✓</button>
+           <button class="plan-btn skip" title="Перенести" onclick="tasksDeferItem('${_esc(t.id)}', event)">⏭</button>
+           <button class="plan-btn skip" title="Отменить" onclick="tasksAbandonItem('${_esc(t.id)}', event)">✕</button>`;
+
+      return `<div class="plan-item ${cls}">
+        <span class="plan-name">${_esc(t.text || '—')}</span>
+        <span class="plan-badges">${badges.join('')}</span>
+        <span class="plan-actions">${actions}</span>
+      </div>`;
+    }).join('');
+    host.innerHTML = html;
+  } catch (e) {
+    host.innerHTML = '<div style="color:#ef4444;padding:8px;font-size:11px">Ошибка загрузки backlog</div>';
+  }
+}
+
+async function tasksAddNew() {
+  const text = (document.getElementById('tasks-text').value || '').trim();
+  if (!text) return;
+  const category = document.getElementById('tasks-category').value || null;
+  const cmpxStr = document.getElementById('tasks-complexity').value;
+  const durationStr = document.getElementById('tasks-duration').value;
+  const body = { text };
+  if (category) body.category = category;
+  if (cmpxStr) body.estimated_complexity = parseFloat(cmpxStr);
+  if (durationStr) {
+    const d = parseInt(durationStr, 10);
+    if (!isNaN(d) && d > 0) body.estimated_duration_min = d;
+  }
+  try {
+    const r = await fetch('/tasks/add', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) {
+      const err = await r.json().catch(_ => ({error:'fail'}));
+      alert('Ошибка: ' + (err.error || 'неизвестно'));
+      return;
+    }
+    document.getElementById('tasks-text').value = '';
+    document.getElementById('tasks-duration').value = '';
+    document.getElementById('tasks-complexity').value = '';
+    await tasksRender();
+  } catch (e) { /* silent */ }
+}
+
+async function tasksStartItem(id, ev) {
+  if (ev) ev.stopPropagation();
+  try {
+    const r = await fetch(`/tasks/${id}/start`, {method:'POST'});
+    if (!r.ok) {
+      if (r.status === 409) {
+        alert('Задача уже завершена или отменена');
+      }
+      return;
+    }
+    // Activity_log auto-стартует — UI обновим
+    if (typeof activityRefresh === 'function') activityRefresh();
+    await tasksRender();
+  } catch (e) { /* silent */ }
+}
+
+async function tasksDoneItem(id, ev) {
+  if (ev) ev.stopPropagation();
+  try {
+    await fetch(`/tasks/${id}/done`, {method:'POST'});
+    await tasksRender();
+  } catch (e) { /* silent */ }
+}
+
+async function tasksDeferItem(id, ev) {
+  if (ev) ev.stopPropagation();
+  // Optional: prompt for new deadline (default = no change)
+  try {
+    await fetch(`/tasks/${id}/defer`, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({}),
+    });
+    await tasksRender();
+  } catch (e) { /* silent */ }
+}
+
+async function tasksAbandonItem(id, ev) {
+  if (ev) ev.stopPropagation();
+  if (!confirm('Отменить задачу?')) return;
+  try {
+    await fetch(`/tasks/${id}/abandon`, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({}),
+    });
+    await tasksRender();
+  } catch (e) { /* silent */ }
+}
+
+// Briefing-card action: «Запустить задачу X» — действие task_start:<id>
+async function tasksStartFromBriefing(taskId) {
+  if (!taskId) return;
+  try {
+    const r = await fetch(`/tasks/${taskId}/start`, {method:'POST'});
+    if (!r.ok) return;
+    if (typeof activityRefresh === 'function') activityRefresh();
+    if (document.getElementById('tasks-panel')?.open) await tasksRender();
   } catch (e) { /* silent */ }
 }
 

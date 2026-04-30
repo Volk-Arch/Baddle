@@ -99,33 +99,22 @@ UserState shim 451 LOC — backward-compat для 132 test refs. Production не
 
 ---
 
-### W12 — Tasks redesign + shared storage primitive (4-6ч)
+### W12 — Tasks redesign + shared storage primitive — ✅ closed 2026-04-30
 
-#### Часть А: добавить `tasks` слой (по spec)
+**Verify cleanup landed:**
+- `git log --grep="W12"` → 4 commits (part Б primitive + 3 phases part А)
+- `src/tasks.py` exists (~410 LOC), `src/storage/jsonl_store.py` (118 LOC)
+- `src/io/routes/tasks.py` (8 endpoints)
+- `tests/test_tasks.py` (30) + `tests/test_tasks_routes.py` (11) + `tests/test_jsonl_store.py` (11)
+- Briefings: `_briefing_tasks` + `_briefing_touched_yesterday` в `_BRIEFING_SECTIONS`
+- Bookkeeping: `_check_touch_reset` в midnight cron
+- UI: `#tasks-panel` в taskplayer, `tasksRender()` / `tasksAddNew()` / etc в assistant.js
+- Briefing-card actions: `task_start:<id>` через `_BRIEF_ACTION_MAP['task_start']` → `tasksStartFromBriefing`
+- evening_retro: `task_summary` field в content + UI render
 
-`[docs/task-tracker-design.md](../docs/task-tracker-design.md)` описывает **новое промежуточное звено** между goals (долгосрочные направления) и activity_log (что прямо сейчас). Текущие 6 слоёв (goals / recurring / constraints / plans / activity_log / patterns) — semantically разные, не объединяемые. `tasks` — седьмое звено: «конкретная работа с оценкой сложности».
-
-**Action:**
-
-1. `src/tasks.py` (~250 LOC) по spec §«Реализация»: add_task / schedule_task / start_task (через activity_log link) / complete_task / list_backlog_for_day.
-2. `data/tasks.jsonl` append-only.
-3. Endpoints `/tasks/add /schedule /start /done /defer /abandon`.
-4. `_check_daily_briefing` расширяется: candidate'ы из backlog по capacity-зоне (zone red → 0 task; yellow → ≤2 light; green → ≤4 любых).
-5. UI taskplayer panel — backlog + briefing-карточка с кнопками-задачами.
-
-#### Часть Б ✅ closed 2026-04-30 — `src/storage/jsonl_store.py`
-
-`JsonlStore(path, log_prefix)` с `append/read_all/replay(fold_fn)` API.
-Migrated `plans.py / goals_store.py / activity_log.py` — каждый держит
-`_store = JsonlStore(...)` instance + thin `_append/_read_all/_replay`
-wrappers + extracted `_fold_*_event` функции.
-
-W18 Фаза 3 (storage/) — теперь ✅. Расширения когда tasks слой (Часть А)
-прибавится — добавляет 5-линейный module setup.
-
-#### Часть В: ontology drift (опц)
-
-`docs/ontology.md` § tasks — пока не актуализирован под spec. Sync после реализации.
+**Что осталось pending:**
+- Часть В: `docs/ontology.md` § tasks — sync под spec (низкий приоритет, opportunistic при следующем docs-pass).
+- Калибровка сложности (Phase 3 spec) — passive accumulation surprise_at_start через 1-2 мес use → correction coefficient. Инфра готова (activity_log пишет `surprise_at_start` при start), TODO когда данных хватит.
 
 ---
 

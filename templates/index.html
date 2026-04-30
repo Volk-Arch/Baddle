@@ -583,6 +583,31 @@ Daily история — Outcome 🪞 Spread.">
           </div>
         </div>
       </details>
+      <!-- Backlog задач (W12 part А) — между goals и activity_log -->
+      <details id="tasks-panel" class="activity-timeline-panel" ontoggle="if(this.open) tasksRender()">
+        <summary>📋 Backlog задач <span id="tasks-badge" class="activity-timeline-badge"></span></summary>
+        <div id="tasks-list" class="plan-list"></div>
+        <div class="plan-add-form">
+          <input type="text" id="tasks-text" placeholder="Что сделать?" maxlength="200">
+          <select id="tasks-category">
+            <option value="">категория</option>
+            <option value="food">🍽 food</option>
+            <option value="work">💼 work</option>
+            <option value="health">🧘 health</option>
+            <option value="social">👥 social</option>
+            <option value="learning">📚 learning</option>
+          </select>
+          <select id="tasks-complexity" title="Оценённая сложность">
+            <option value="">сложность</option>
+            <option value="0.2">🟢 легко</option>
+            <option value="0.5">🟡 обычно</option>
+            <option value="0.8">🔴 концентрация</option>
+          </select>
+          <input type="number" id="tasks-duration" placeholder="мин" min="5" max="480" style="width:60px">
+          <button class="plan-btn done" onclick="tasksAddNew()">＋ Добавить</button>
+        </div>
+      </details>
+
       <!-- История: прошлые задачи (не только сегодня) с редактированием + фильтр -->
       <details id="activity-history-panel" class="activity-timeline-panel" ontoggle="if(this.open) activityRenderHistory()">
         <summary>📜 История задач <span id="activity-history-badge" class="activity-timeline-badge"></span></summary>
