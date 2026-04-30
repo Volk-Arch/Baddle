@@ -301,12 +301,65 @@ def _briefing_touched_yesterday(loop=None) -> Optional[dict]:
     }
 
 
+# ── W16.4 — Adiabatic adjustment (thin glue над W16.2 + W16.5) ──────────
+# Briefing section про top axis drift — context для interactive probe который
+# отдельно эмитится через detect_axis_mismatch_probe (если drift > 0.4).
+# Адиабатика = медленная настройка: morning context — лучшее время для
+# re-tuning ткани перед активным днём.
+
+_AXIS_LABELS_RU = {
+    "dopamine_gain":            "мотивация (DA)",
+    "serotonin_hysteresis":     "терпение (5-HT)",
+    "norepinephrine_aperture":  "фокус (NE)",
+    "acetylcholine_plasticity": "обучение (ACh)",
+    "gaba_damping":             "границы (GABA)",
+}
+
+
+def _briefing_resonance_check(loop) -> Optional[dict]:
+    """W16.4 adiabatic adjustment visibility.
+
+    Если sync_error_wave показывает drift по axis (>0.3) — упоминаем в
+    briefing «сегодня настраиваемся по оси X». Interactive probe (textarea
+    + submit) приходит отдельно через detect_axis_mismatch_probe (W16.2)
+    при drift >= 0.4. Briefing даёт context, probe даёт action.
+
+    Threshold 0.3 ниже чем у detect_axis_mismatch_probe (0.4) — чтобы
+    visibility в morning ловила ранний slow drift до того как он выйдет
+    в interactive probe range.
+    """
+    try:
+        from ..substrate.rgk import get_global_rgk
+        rgk = get_global_rgk()
+        wave = rgk.sync_error_wave()
+        max_val = float(wave.get("max_value") or 0)
+        if max_val < 0.3:
+            return None
+        max_axis = wave.get("max_axis") or ""
+        label = _AXIS_LABELS_RU.get(max_axis, max_axis)
+        if max_val >= 0.4:
+            sub = f"Drift {max_val:.2f} — probe в чате чтобы настроить."
+            kind = "highlight"
+        else:
+            sub = f"Drift {max_val:.2f} — мягкая настройка через день."
+            kind = "info"
+        return {
+            "emoji":    "📡",
+            "title":    f"Сегодня настройка: {label}",
+            "subtitle": sub,
+            "kind":     kind,
+        }
+    except Exception:
+        return None
+
+
 # Order = render order. Skip section'у легко: убрать строку из registry.
 _BRIEFING_SECTIONS: list = [
     ("sleep",      _briefing_sleep),
     ("checkin",    _briefing_checkin),
     ("recovery",   _briefing_recovery),
     ("capacity",   _briefing_capacity),
+    ("resonance",  _briefing_resonance_check),   # W16.4 — после capacity factual
     ("touched",    _briefing_touched_yesterday),
     ("bridges",    _briefing_bridges),
     ("yesterday",  _briefing_yesterday),

@@ -33,8 +33,7 @@
 
 Active candidates (`git log --oneline -10` для последних коммитов):
 
-- **W16.3 Few-shot bias calibration** (~1-2ч) — initial bias_coefficient через 3-5 examples при первом task в category.
-- **W16.4 Adiabatic adjustment** (thin glue) — analogies в morning briefing для axis с большим sync_error_wave. Slim wave над W16.2 + W16.5.
+- **W16.3 Few-shot bias calibration** (~1-2ч) — initial bias_coefficient через 3-5 examples при первом task в category. Не центральный для W16, можно отложить до W15.
 - **W15 Power formula** (~16-22ч) — большая, центральная.
 - **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5445 LOC → 12 файлов по UI домену. Аналог W18 для frontend.
 - **W6 routes re-audit** (~1-1.5ч) — после W14 часть DEAD routes стали orphan.
@@ -174,9 +173,18 @@ Resonance scoring — двухслойная:
 
 При первом task в category — UI с 3-5 examples, linear fit → initial bias_coefficient. **Calib CI band получает физический смысл**: ширина полосы резонанса. Узкий CI = узкая полоса (точная настройка). Переинтерпретация existing Beta-prior infrastructure через wave optics — не новая метрика.
 
-#### W16.4 — Adiabatic adjustment (thin glue)
+#### W16.4 ✅ done 2026-04-30 — Adiabatic adjustment (thin glue)
 
-При больших sync_error_wave[axis] — система генерирует analogies для axis в morning briefing. Закрывает sub-task **«стабильность волны при передаче»** — система проверяет не дрифтует ли её spectrum под user input. После W16.2 (analogy engine) и W16.5 (outbound) — может быть thin glue layer над ними.
+`_briefing_resonance_check` section в [src/process/briefings.py](../src/process/briefings.py) — проверяет `rgk.sync_error_wave().max_value`:
+- `< 0.3` → секция skip
+- `0.3..0.4` → kind="info", «мягкая настройка через день»
+- `>= 0.4` → kind="highlight", «probe в чате чтобы настроить» (visibility того что W16.2 detect_axis_mismatch_probe прямо сейчас firing'ит)
+
+Section добавлен в `_BRIEFING_SECTIONS` после `capacity` (после factual статуса, до bridges). Russian axis labels: «мотивация (DA) / терпение (5-HT) / фокус (NE) / обучение (ACh) / границы (GABA)».
+
+**Truly thin glue:** новые механизмы не вводятся. Briefing **визуализирует** что W16.2 обнаружил drift, interactive probe сам firing'ится отдельно через `detect_axis_mismatch_probe` если drift >= 0.4. Briefing даёт context, probe даёт action — два UI элемента работают в concert.
+
+8 tests, 720 passed total. Закрывает sub-task «стабильность волны при передаче».
 
 #### W16.5 ✅ done 2026-04-30 — Outbound LLM analogies / response refine
 
