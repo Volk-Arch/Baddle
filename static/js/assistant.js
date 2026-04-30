@@ -5395,6 +5395,7 @@ const _CHAT_COMMANDS = [
   {icon: '↻', name: 'следующая ...',   template: 'следующая ', desc: 'Переключить на другую задачу', autoSubmit: false, requiresActiveTask: true},
   {icon: '📝', name: 'check-in',       template: 'check-in',   desc: 'Subjective energy/focus/stress', autoSubmit: true},
   {icon: '⭐', name: 'bookmark insight', desc: 'Сохранить мысль + снимок состояния (capacity, mode, balance, regime)', action: 'bookmark'},
+  {icon: '⚖', name: 'calibrate complexity', desc: 'Калибровать оценку сложности по category (3-5 reference tasks)', action: 'calibrate'},
   {icon: '🔵', name: '📡 длинная волна',
    template: '[Контекст волны] 🔵 длинная\n[Состояние] [опиши как чувствуется]\n[Запрос] [что нужно]\n[Параметры] медленно, метафоры и аналогии, диалог',
    desc: 'Резонанс: исследовательская — медленный темп, образы', autoSubmit: false},
@@ -5442,6 +5443,10 @@ function _applyChatCommand(c) {
   // Custom action: открыть modal/handler вместо template-flow.
   if (c.action === 'bookmark') {
     try { assistOpenBookmark(); } catch(e){}
+    return;
+  }
+  if (c.action === 'calibrate') {
+    try { calibrateOpen(); } catch(e){ console.warn('calibrate open failed', e); }
     return;
   }
   const inp = document.getElementById('assist-input');
@@ -5682,5 +5687,112 @@ async function assistSaveBookmark() {
     console.warn('bookmark save error', e);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = 'Сохранить'; }
+  }
+}
+
+// ── ⚖ W16.3 — Few-shot bias calibration modal ────────────────────────────
+
+function calibrateOpen() {
+  const modal = document.getElementById('calibrate-modal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  calibrateLoadCategory();
+}
+
+function calibrateClose(ev) {
+  if (ev && ev.target.id !== 'calibrate-modal') return;
+  const modal = document.getElementById('calibrate-modal');
+  if (modal) modal.style.display = 'none';
+  // Reset result
+  const r = document.getElementById('calibrate-result');
+  if (r) { r.style.display = 'none'; r.textContent = ''; }
+}
+
+async function calibrateLoadCategory() {
+  const sel = document.getElementById('calibrate-category');
+  const tasksEl = document.getElementById('calibrate-tasks');
+  const status = document.getElementById('calibrate-status');
+  const result = document.getElementById('calibrate-result');
+  if (!sel || !tasksEl) return;
+  const cat = sel.value;
+  tasksEl.innerHTML = '<div style="font-size:11px;color:#52525b">Загрузка…</div>';
+  if (result) { result.style.display = 'none'; result.textContent = ''; }
+
+  try {
+    const r = await fetch(`/tasks/calibrate/reference/${encodeURIComponent(cat)}`);
+    const d = await r.json();
+    if (!d.ok || !d.items || !d.items.length) {
+      tasksEl.innerHTML = '<div style="color:#f87171">Нет reference tasks для этой category</div>';
+      return;
+    }
+    if (status) {
+      status.textContent = d.already_calibrated
+        ? '(уже калибровано — переcохранение перезапишет)'
+        : '(первая калибровка)';
+    }
+    tasksEl.innerHTML = d.items.map((t, i) => `
+      <div data-cal-row data-anchor="${t.anchor}" style="padding:6px 8px;background:#18181b;border:1px solid #27272a;border-radius:6px">
+        <div style="font-size:12px;color:#e4e4e7;margin-bottom:4px">${_esc(t.text)}</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input type="range" min="0" max="100" value="${Math.round(t.anchor*100)}"
+                 data-cal-slider style="flex:1"
+                 oninput="this.parentElement.querySelector('[data-cal-value]').textContent=(this.value/100).toFixed(2)">
+          <span data-cal-value style="font-family:ui-monospace,monospace;font-size:11px;color:#a1a1aa;min-width:40px;text-align:right">${t.anchor.toFixed(2)}</span>
+        </div>
+      </div>
+    `).join('');
+  } catch (e) {
+    tasksEl.innerHTML = `<div style="color:#f87171">⚠ ${_esc(e.message || 'load failed')}</div>`;
+  }
+}
+
+async function calibrateSave() {
+  const sel = document.getElementById('calibrate-category');
+  const btn = document.getElementById('calibrate-save-btn');
+  const result = document.getElementById('calibrate-result');
+  if (!sel || !btn) return;
+  const cat = sel.value;
+  const rows = document.querySelectorAll('[data-cal-row]');
+  const samples = Array.from(rows).map(row => {
+    const anchor = parseFloat(row.dataset.anchor);
+    const slider = row.querySelector('[data-cal-slider]');
+    const estimate = slider ? parseFloat(slider.value) / 100.0 : 0.5;
+    return {anchor, estimate};
+  }).filter(s => !isNaN(s.anchor));
+
+  if (samples.length < 3) {
+    if (result) { result.style.display = 'block'; result.style.color = '#f87171';
+      result.textContent = '⚠ нужно минимум 3 sample'; }
+    return;
+  }
+
+  btn.disabled = true; btn.textContent = 'Считаю…';
+  try {
+    const r = await fetch('/tasks/calibrate', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({category: cat, samples}),
+    });
+    const d = await r.json();
+    if (d.ok) {
+      const ratio = d.bias > 1 ? `недооцениваешь ×${d.bias}` :
+                     d.bias < 1 ? `переоцениваешь ×${(1/d.bias).toFixed(2)}` :
+                     'оценки точные';
+      if (result) {
+        result.style.display = 'block';
+        result.style.color = '#10b981';
+        result.textContent = `✓ bias=${d.bias} (${ratio}) · ${d.samples_count} samples · применяется в briefing`;
+      }
+      btn.textContent = '✓ Сохранено';
+      setTimeout(() => { btn.disabled = false; btn.textContent = 'Сохранить'; }, 1500);
+    } else {
+      if (result) { result.style.display = 'block'; result.style.color = '#f87171';
+        result.textContent = '⚠ ' + (d.error || 'failed'); }
+      btn.disabled = false; btn.textContent = 'Сохранить';
+    }
+  } catch (e) {
+    if (result) { result.style.display = 'block'; result.style.color = '#f87171';
+      result.textContent = '⚠ network error'; }
+    btn.disabled = false; btn.textContent = 'Сохранить';
   }
 }

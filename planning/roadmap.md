@@ -33,7 +33,6 @@
 
 Active candidates (`git log --oneline -10` для последних коммитов):
 
-- **W16.3 Few-shot bias calibration** (~1-2ч) — initial bias_coefficient через 3-5 examples при первом task в category. Не центральный для W16, можно отложить до W15.
 - **W15 Power formula** (~16-22ч) — большая, центральная.
 - **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5445 LOC → 12 файлов по UI домену. Аналог W18 для frontend.
 - **W6 routes re-audit** (~1-1.5ч) — после W14 часть DEAD routes стали orphan.
@@ -169,9 +168,27 @@ Resonance scoring — двухслойная:
 
 **Like/Dislike 👎 segmentation** ✅ done в W16.5 — см. ниже.
 
-#### W16.3 — Few-shot bias calibration (1-2ч)
+#### W16.3 ✅ done 2026-04-30 — Few-shot bias calibration
 
-При первом task в category — UI с 3-5 examples, linear fit → initial bias_coefficient. **Calib CI band получает физический смысл**: ширина полосы резонанса. Узкий CI = узкая полоса (точная настройка). Переинтерпретация existing Beta-prior infrastructure через wave optics — не новая метрика.
+Cold-start решение для tasks bias correction до того как накопится 30 samples для long-term loop ([calibration/calibration-tasks.md](calibration/calibration-tasks.md) Phase 3.1).
+
+**Backend** ([src/storage/calibration.py](../src/storage/calibration.py), ~150 LOC):
+
+- `REFERENCE_TASKS` library — 5 anchored tasks per 5 categories (work/health/food/social/learning). Anchor complexity hand-tuned baseline.
+- `set_initial_bias(category, samples)` — linear fit `mean(anchor / estimate)`, clamp [0.5, 2.0], save в `data/calibration.json`.
+- `get_bias_for_category` / `has_calibration` — read API.
+- `adjusted_complexity(estimated, category)` — apply bias correction (estimated × bias, clamp [0, 1]).
+- Wire в [src/storage/tasks.py:select_tasks_for_briefing](../src/storage/tasks.py) — фильтр по `adjusted_complexity ≤ max_complexity` (Phase 3.3 из calibration-tasks.md).
+
+**Endpoints** ([src/io/routes/tasks.py](../src/io/routes/tasks.py)):
+- `GET /tasks/calibrate/reference/<category>` — UI fetches reference tasks + already_calibrated flag.
+- `POST /tasks/calibrate {category, samples}` — receive estimates → linear fit → save → return bias.
+
+**Frontend**: ⚖ command в `/` cmd menu → modal с category dropdown + 5 sliders + submit. Result показывает bias + interpretation («недооцениваешь ×1.5» / «переоцениваешь ×0.7» / «оценки точные»).
+
+**Resonance reinterpretation:** Beta-prior CI band (existing `node["confidence_ci"]`) теперь имеет explicit semantic в docstring `src/storage/calibration.py`: «ширина полосы резонанса» — узкий CI = высокая Q-факторность (точная настройка), широкий CI = низкая Q-факторность (расфокус). Не новая метрика, другой lens.
+
+22 tests, 749 passed total. Browser smoke: modal → sliders → submit → bias=1.507 рассчитан + green status «применяется в briefing».
 
 #### W16.4 ✅ done 2026-04-30 — Adiabatic adjustment (interactive briefing probe)
 

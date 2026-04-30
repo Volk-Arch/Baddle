@@ -482,11 +482,14 @@ def select_tasks_for_briefing(capacity_zone: str = "green",
     cap = max(0, min(cap, 10))   # safety clamp
 
     candidates = list_backlog_for_day(target_date)
-    # Filter by complexity (None complexity → assume 0.5 default «обычная»)
+    # Filter by complexity. W16.3: per-category bias correction —
+    # estimated × bias_coefficient (если калиброван для category). Без
+    # calibration bias=1.0 (no correction). None complexity → assume 0.5.
+    from .calibration import adjusted_complexity
     filtered = [
         t for t in candidates
-        if (t.get("estimated_complexity") if t.get("estimated_complexity") is not None
-            else 0.5) <= cfg["max_complexity"]
+        if adjusted_complexity(t.get("estimated_complexity"),
+                                 t.get("category")) <= cfg["max_complexity"]
     ]
 
     # Diversify by category — first pass: один из каждой категории, далее
