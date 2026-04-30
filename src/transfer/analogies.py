@@ -234,7 +234,12 @@ def _ensure_state_replayed():
 
 def can_emit(deficit_kind: str, now: Optional[float] = None) -> bool:
     """True если можно эмитить probe для этого deficit. Считает daily cap +
-    same-deficit cooldown (24ч)."""
+    same-deficit cooldown (24ч).
+
+    `deficit_kind` должен быть **fully-qualified** (например `axis_dopamine_gain`,
+    не просто `axis`) — это ключ в `_LAST_EMITTED`. Каллер axis-routing path'а
+    конвертирует через `_resolve_kind`.
+    """
     _ensure_state_replayed()
     if now is None:
         now = time.time()
@@ -252,6 +257,14 @@ def can_emit(deficit_kind: str, now: Optional[float] = None) -> bool:
     return True
 
 
+def _resolve_kind(deficit_kind: str, axis_name: Optional[str] = None) -> str:
+    """Конвертация generic 'axis' в fully-qualified `axis_<axis_name>` для
+    coordination с _LAST_EMITTED ключами."""
+    if deficit_kind == "axis" and axis_name:
+        return f"axis_{axis_name}"
+    return deficit_kind
+
+
 def pick_analogy(deficit_kind: str,
                   now: Optional[float] = None,
                   axis_name: Optional[str] = None) -> Optional[Question]:
@@ -264,16 +277,11 @@ def pick_analogy(deficit_kind: str,
     question по порядку в QUESTIONS list (wrap around). Empty state имеет
     4 questions → ротируется каждые 24ч до возврата к первому.
     """
-    if not can_emit(deficit_kind, now=now):
+    actual_kind = _resolve_kind(deficit_kind, axis_name)
+    if not can_emit(actual_kind, now=now):
         return None
 
-    if deficit_kind == "axis" and axis_name:
-        # Convert axis_name → specific deficit_kind for lookup
-        actual_kind = f"axis_{axis_name}"
-    else:
-        actual_kind = deficit_kind
     candidates = questions_for_deficit(actual_kind)
-
     if not candidates:
         return None
 

@@ -3718,8 +3718,27 @@ function renderMorningBriefingCard(sections, hour) {
       return `<button class="activity-btn activity-btn-primary" onclick="${fn}(${argList}); this.closest('.brief-section').classList.add('acted')">${_esc(a.label || 'OK')}</button>`;
     }).join('') + '</div>';
   };
-  const sectionsHtml = sections.map(s => {
+  const sectionsHtml = sections.map((s, idx) => {
     const kind = s.kind || 'neutral';
+    // W16.4 — probe section: inline textarea + submit к /analogy/answer
+    if (kind === 'probe' && s.question_key) {
+      const sId = 'brief-probe-' + idx + '-' + Math.random().toString(36).slice(2, 7);
+      return `<div id="${sId}" class="brief-section brief-probe" data-question-key="${_esc(s.question_key)}">
+        <span class="brief-emoji">${_esc(s.emoji || '📡')}</span>
+        <div class="brief-body" style="flex:1">
+          <div class="brief-title">${_esc(s.title || '')}</div>
+          ${s.subtitle ? `<div class="brief-subtitle">${_esc(s.subtitle)}</div>` : ''}
+          <textarea data-probe-text rows="2"
+                    placeholder="Ответь свободно, любыми словами"
+                    style="width:100%;margin-top:6px;background:#18181b;color:#e4e4e7;border:1px solid #27272a;border-radius:6px;padding:6px;font-size:12px;font-family:inherit;resize:vertical;box-sizing:border-box"></textarea>
+          <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:6px">
+            <button data-probe-skip style="background:transparent;color:#71717a;border:1px solid #3f3f46;border-radius:4px;padding:4px 10px;font-size:11px;cursor:pointer">Пропустить</button>
+            <button data-probe-submit style="background:#1e40af;color:white;border:none;border-radius:4px;padding:4px 14px;font-size:11px;font-weight:600;cursor:pointer">Ответить</button>
+          </div>
+          <div data-probe-result style="margin-top:6px;font-size:10px;color:#52525b;display:none"></div>
+        </div>
+      </div>`;
+    }
     return `<div class="brief-section brief-${_esc(kind)}">
       <span class="brief-emoji">${_esc(s.emoji || '•')}</span>
       <div class="brief-body">
@@ -3741,8 +3760,64 @@ function renderMorningBriefingCard(sections, hour) {
   container.appendChild(card);
   container.scrollTop = container.scrollHeight;
 
+  // W16.4 — wire probe sections (post-DOM-insert чтобы querySelector работал)
+  card.querySelectorAll('.brief-probe').forEach(probeEl => _wireBriefingProbe(probeEl));
+
   // Persist в chat history КАК CARD — чтобы не потерять при reload
   _chatStorePush({ kind: 'card', card: { type: 'morning_briefing', sections: sections, hour: hour } });
+}
+
+// W16.4 — handler для inline probe в morning briefing (kind="probe" section).
+function _wireBriefingProbe(probeEl) {
+  const questionKey = probeEl.dataset.questionKey;
+  if (!questionKey) return;
+  const submit = probeEl.querySelector('[data-probe-submit]');
+  const skip = probeEl.querySelector('[data-probe-skip]');
+  const ta = probeEl.querySelector('[data-probe-text]');
+  const result = probeEl.querySelector('[data-probe-result]');
+  if (!submit || !skip || !ta || !result) return;
+
+  skip.addEventListener('click', () => {
+    probeEl.style.opacity = '0.5';
+    submit.style.display = 'none';
+    skip.style.display = 'none';
+    ta.disabled = true;
+  });
+
+  submit.addEventListener('click', async () => {
+    const text = (ta.value || '').trim();
+    if (text.length < 3) { ta.focus(); return; }
+    submit.disabled = true; submit.textContent = 'Отправляю…';
+    try {
+      const r = await fetch('/analogy/answer', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({key: questionKey, text}),
+      });
+      const d = await r.json();
+      if (d.ok) {
+        const updated = (d.axes_updated || []).join(', ');
+        result.style.display = 'block';
+        result.textContent = d.accepted
+          ? `✓ resonance ${(d.resonance || 0).toFixed(2)} · сдвиг: ${updated || '—'} → ${d.target_state}`
+          : `… слабая вовлечённость (resonance ${(d.resonance || 0).toFixed(2)}) — без сдвига`;
+        submit.style.display = 'none';
+        skip.textContent = 'Закрыть';
+        skip.disabled = false;
+        ta.disabled = true;
+      } else {
+        result.style.display = 'block';
+        result.style.color = '#f87171';
+        result.textContent = '⚠ ' + (d.error || 'failed');
+        submit.disabled = false; submit.textContent = 'Ответить';
+      }
+    } catch (e) {
+      result.style.display = 'block';
+      result.style.color = '#f87171';
+      result.textContent = '⚠ network error';
+      submit.disabled = false; submit.textContent = 'Ответить';
+    }
+  });
 }
 
 async function lowEnergyPostpone(goalId, btn) {

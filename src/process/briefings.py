@@ -317,16 +317,24 @@ _AXIS_LABELS_RU = {
 
 
 def _briefing_resonance_check(loop) -> Optional[dict]:
-    """W16.4 adiabatic adjustment visibility.
+    """W16.4 adiabatic adjustment — interactive probe в morning briefing.
 
-    Если sync_error_wave показывает drift по axis (>0.3) — упоминаем в
-    briefing «сегодня настраиваемся по оси X». Interactive probe (textarea
-    + submit) приходит отдельно через detect_axis_mismatch_probe (W16.2)
-    при drift >= 0.4. Briefing даёт context, probe даёт action.
+    «Адиабатика» = медленная re-настройка ткани в low-pressure окне (утро).
+    Spec: при drift по axis генерируем analogy probe прямо в briefing — у
+    юзера есть слот на ответ перед активным днём.
 
-    Threshold 0.3 ниже чем у detect_axis_mismatch_probe (0.4) — чтобы
-    visibility в morning ловила ранний slow drift до того как он выйдет
-    в interactive probe range.
+    Двухуровневая логика:
+      - drift < 0.3                → skip (нет существенного дрейфа)
+      - drift в [0.3, 0.4)         → info-only section, без probe (heads-up)
+      - drift >= 0.4               → kind="probe" с inline textarea + submit
+
+    Probe pulls вопрос через `pick_analogy("axis", axis_name=max_axis)` и
+    тут же `mark_emitted` — это **rate-limit coordination** с W16.2:
+    detect_axis_mismatch_probe в течение дня не дублирует тот же probe
+    (pick_analogy вернёт None из-за cooldown 24h).
+
+    Если сегодня тот axis уже был эмитнут (cooldown active) — pick_analogy
+    возвращает None, section deвgrades в info-only.
     """
     try:
         from ..substrate.rgk import get_global_rgk
@@ -337,19 +345,42 @@ def _briefing_resonance_check(loop) -> Optional[dict]:
             return None
         max_axis = wave.get("max_axis") or ""
         label = _AXIS_LABELS_RU.get(max_axis, max_axis)
-        if max_val >= 0.4:
-            sub = f"Drift {max_val:.2f} — probe в чате чтобы настроить."
-            kind = "highlight"
-        else:
-            sub = f"Drift {max_val:.2f} — мягкая настройка через день."
-            kind = "info"
+
+        # Tier 1 — info-only при умеренном drift
+        if max_val < 0.4:
+            return {
+                "emoji":    "📡",
+                "title":    f"Слежу: {label}",
+                "subtitle": f"Drift {max_val:.2f} — в коридоре, мягкая настройка.",
+                "kind":     "info",
+            }
+
+        # Tier 2 — interactive probe при существенном drift
+        from ..transfer.analogies import pick_analogy, mark_emitted
+        question = pick_analogy("axis", axis_name=max_axis) if max_axis else None
+
+        if question is None:
+            # Rate-limited (already emitted today для этого axis) — info fallback
+            return {
+                "emoji":    "📡",
+                "title":    f"Drift: {label}",
+                "subtitle": f"{max_val:.2f} — probe сегодня уже был. Завтра следующий.",
+                "kind":     "info",
+            }
+
+        # Mark emitted — detect_axis_mismatch_probe в течение дня не дублирует
+        mark_emitted(question)
         return {
-            "emoji":    "📡",
-            "title":    f"Сегодня настройка: {label}",
-            "subtitle": sub,
-            "kind":     kind,
+            "emoji":           "📡",
+            "title":           question.text_ru,
+            "subtitle":        f"axis {label} · drift {max_val:.2f} → target {question.target_state_key}",
+            "kind":            "probe",
+            "question_key":    question.key,
+            "deficit_kind":    question.deficit_kind,
+            "target_state_key": question.target_state_key,
         }
-    except Exception:
+    except Exception as e:
+        log.debug(f"[briefing_resonance_check] failed: {e}")
         return None
 
 

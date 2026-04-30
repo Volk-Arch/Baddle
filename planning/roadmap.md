@@ -173,18 +173,28 @@ Resonance scoring — двухслойная:
 
 При первом task в category — UI с 3-5 examples, linear fit → initial bias_coefficient. **Calib CI band получает физический смысл**: ширина полосы резонанса. Узкий CI = узкая полоса (точная настройка). Переинтерпретация existing Beta-prior infrastructure через wave optics — не новая метрика.
 
-#### W16.4 ✅ done 2026-04-30 — Adiabatic adjustment (thin glue)
+#### W16.4 ✅ done 2026-04-30 — Adiabatic adjustment (interactive briefing probe)
 
-`_briefing_resonance_check` section в [src/process/briefings.py](../src/process/briefings.py) — проверяет `rgk.sync_error_wave().max_value`:
-- `< 0.3` → секция skip
-- `0.3..0.4` → kind="info", «мягкая настройка через день»
-- `>= 0.4` → kind="highlight", «probe в чате чтобы настроить» (visibility того что W16.2 detect_axis_mismatch_probe прямо сейчас firing'ит)
+`_briefing_resonance_check` section в [src/process/briefings.py](../src/process/briefings.py) — двухуровневый response на `rgk.sync_error_wave().max_value`:
 
-Section добавлен в `_BRIEFING_SECTIONS` после `capacity` (после factual статуса, до bridges). Russian axis labels: «мотивация (DA) / терпение (5-HT) / фокус (NE) / обучение (ACh) / границы (GABA)».
+- **< 0.3** → skip
+- **0.3..0.4** (Tier 1) → kind="info" — heads-up «слежу за этой осью, в коридоре»
+- **>= 0.4** (Tier 2) → kind="probe" — **interactive textarea + submit прямо в briefing card**
 
-**Truly thin glue:** новые механизмы не вводятся. Briefing **визуализирует** что W16.2 обнаружил drift, interactive probe сам firing'ится отдельно через `detect_axis_mismatch_probe` если drift >= 0.4. Briefing даёт context, probe даёт action — два UI элемента работают в concert.
+Tier 2 механика:
+1. `pick_analogy("axis", axis_name=max_axis)` — выбирает question (round-robin внутри axis)
+2. `mark_emitted(question)` сразу — **rate-limit coordination** с `detect_axis_mismatch_probe`: тот же probe не дублируется в течение дня
+3. Section dict с `question_key` + `target_state_key` + question text как title
 
-8 tests, 720 passed total. Закрывает sub-task «стабильность волны при передаче».
+Если pick_analogy возвращает None (cooldown active или axis без вопросов) — section degrades в Tier 1 info fallback.
+
+**JS** ([renderMorningBriefingCard](../static/js/assistant.js)): kind="probe" sections рендерятся специально с inline textarea + Пропустить/Ответить + result line. `_wireBriefingProbe(probeEl)` подключает submit handler → POST `/analogy/answer` → blend chem → render result inline.
+
+**Bug-fix bonus:** в W16.2 `pick_analogy("axis", axis_name=...)` проверял cooldown по `"axis"` (generic), но `mark_emitted` сохранял по `axis_<name>` (specific) → ключи не совпадали → cooldown не работал. Добавлен `_resolve_kind` helper, axis routing теперь честно coordinated.
+
+15 tests (test_w16_briefing_resonance.py): tier1/tier2 thresholds, mark_emitted coordination, fallback при rate-limit, axis labels (5 параметризованных), defensive (exceptions / unknown axis / empty axis). 727 passed total.
+
+Browser smoke verified: probe section отрендерен, fill textarea → submit → POST /analogy/answer → embedding-based resonance score → result inline + textarea disabled + skip → «Закрыть».
 
 #### W16.5 ✅ done 2026-04-30 — Outbound LLM analogies / response refine
 
