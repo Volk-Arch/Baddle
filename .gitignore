@@ -24,3 +24,6 @@ graphs/*
 # Workspace index (список воркспейсов + cross_edges — user-specific)
 workspaces/*
 !workspaces/.gitkeep
+
+# Accidental subprocess wrote here once — runtime data, not source
+src/graphs/
