@@ -66,6 +66,7 @@ hypotheses с validation paths через `data/prime_directive.jsonl` и accumu
 | «STM/LTM, рабочая память?» | [workspace](workspace.md) — scope над графом + дневной/ночной циклы |
 | «Сложность, нагрузка, capacity budget?» | [power](power.md) — единая метрика через `Power = U×V×P×interest×chem_modulator` |
 | «Как другой юзер быстро попадёт в узор?» | [synchronization](synchronization.md) — resonance transfer через аналогии (coarse → fine) |
+| «Как откалибровать оценку сложности задач?» | [calibration](calibration.md) — few-shot cold-start (W16.3) + long-term loop (pending data) |
 | «Что не решено?» | [planning/roadmap § Открытые архитектурные вопросы](../planning/roadmap.md) |
 
 ---
@@ -162,7 +163,8 @@ imbalance_pressure без контекста.
 | [universe-as-git.md](universe-as-git.md) | Универсальный паттерн divergence ↔ convergence (Глава 8 — память, творчество). Корни workspace/Power концепций |
 | [workspace.md](workspace.md) | Рабочая память (STM) между divergent generation и graph (LTM). Scope над графом, дневной/ночной циклы, NREM/REM/homeostasis параллели |
 | [power.md](power.md) | Единая метрика сложности/нагрузки. `Power = U × V × P × interest × chem_modulator` через 3 контура capacity. Унифицирует estimated_complexity / cognitive_load / urgency / dispatcher.budget |
-| [synchronization.md](synchronization.md) | Resonance transfer — как новый юзер быстро попадает в узор через analogies (coarse → fine). Direction для ответа на Origin question (foundation § Origin) |
+| [synchronization.md](synchronization.md) | Resonance transfer protocol (W16 ✅). Концепция + реализация: analogy injection / few-shot calibration / adiabatic morning briefing / outbound LLM refine. Ответ на Origin question (foundation § Origin) |
+| [calibration.md](calibration.md) | Bias correction для tasks complexity (W16.3). Few-shot cold-start (5 ref tasks × 5 categories) + long-term loop (Phase 3.1 pending data). Resonance reinterpretation Beta-prior CI band |
 | [positioning.md](positioning.md) | AHI как когнитивный шлюз (manifesto). Почему прослойка между человеком и AGI обязательна — даже при зрелом AGI. 4 структурные причины (исполнение vs вероятность, bandwidth ~50 бит/с, регуляторика, эпистемологический зазор). Корни Habr-статьи |
 | [alerts-and-cycles.md](alerts-and-cycles.md) | Полная карта фоновых check'ов + alert types + throttling math |
 | [action-memory-design.md](action-memory-design.md) | Действия / outcomes как ноды графа |

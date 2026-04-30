@@ -136,117 +136,19 @@ W12 (tasks layer) ✅ done independently — W15 подключит `Power.coglo
 
 ---
 
-### W16 — Resonance transfer (sub-waves)
+### W16 ✅ closed 2026-04-30 — Resonance transfer protocol
 
-**Главный архитектурный вопрос проекта.** Концепт — [../docs/synchronization.md](../docs/synchronization.md). Мотивация — [../docs/foundation.md § Origin question](../docs/foundation.md#origin-question--главный-вопрос-проекта).
+**Главный архитектурный bet проекта закрыт end-to-end.** 5/5 sub-waves done. Дизайн + реализация: [docs/synchronization.md](../docs/synchronization.md), [docs/calibration.md](../docs/calibration.md). Substrate готов для validation 2-го юзера (Testable Claim 8 в [docs/rgk-spec.md](../docs/rgk-spec.md)).
 
-Превращает onboarding нового юзера из 1.5 мес passive accumulation в 1-2 недели active probing. **Каждая задача = стоячая волна = сумма component waves.** 5-axis chem РГК уже = 5 component frequencies — substrate готов.
+| Sub-wave | Status | Что закрыто |
+|---|---|---|
+| W16.1 | ✅ done 2026-04-28 | substrate: amplitude + phase per axis (`compute_sync_error_wave` + `phase_per_axis`) |
+| W16.2 | ✅ done 2026-04-30 | analogy injection: 12 questions × 5 deficits + 5 detectors + endpoint + JS card + embedding-based resonance + chem blend |
+| W16.3 | ✅ done 2026-04-30 | few-shot bias calibration (cold-start, 5 ref tasks × 5 categories, linear fit, wire в `select_tasks_for_briefing`) — см. [docs/calibration.md](../docs/calibration.md) |
+| W16.4 | ✅ done 2026-04-30 | adiabatic adjustment (interactive probe в morning briefing, tier1 info / tier2 probe, rate-limit coordination) |
+| W16.5 | ✅ done 2026-04-30 | outbound LLM refine на 👎 (segmentation modal + few-shot из истории графа + refined inline) |
 
-#### W16.1 ✅ done — substrate готов
-
-W16.1a (amplitude per axis) + W16.1b (phase-aware) — `git log --grep=W16.1`. Spectral diagnosis: где расхождение + в каких axes user ускоряется относительно system.
-
-#### W16.2 ✅ done 2026-04-30 — Analogy injection layer
-
-`src/transfer/analogies.py` (~340 LOC): 12 questions × {empty/axis_5/phase/valence/physical} deficits + `pick_analogy` (rate limit 1-2/day, dedup by deficit_kind 24h, **round-robin внутри deficit'а**) + `apply_response` (resonance score → blend chem `α = 1 − 0.5·resonance` к target_state из 8-region map) + `data/analogies_log.jsonl` для replay. 5 detectors в `src/process/detectors.py`:
-
-- `detect_empty_state_probe` — no goals + empty profile
-- `detect_axis_mismatch_probe` — `sync_error_wave.max_value > 0.4`
-- `detect_phase_mismatch_probe` — `phase_per_axis._mismatch_count >= 2`
-- `detect_valence_drift_probe` — `valence < -0.25` (sentiment EMA negative)
-- `detect_physical_strain_probe` — NE high + HRV coherence low + capacity zone='red'
-
-Все эмитят `Signal(type="analogy_probe", accumulating=True)` → workspace → `/assist/alerts` → JS card. Endpoint `POST /analogy/answer {key, text}` в `src/io/routes/transfer.py`. UI card с textarea + submit/dismiss в `assistRenderCard`. `workspace.archive_by_dedup` helper для отзыва probe после ответа. Round-robin: после emit q1 (empty_ideal_day), через 24h next pick → q2 (empty_important), wrap around после всех 4.
-
-Resonance scoring — двухслойная:
-
-- **Engagement gate** (length + dismissive): `len < 5 → 0`, `"не знаю" → cap 0.2`. Embedding API не вызывается при failed gate.
-- **Semantic** (cos_sim): user answer embedding vs target_seed embedding (label + advice из 8-region map). Cap [0, 0.9]. Target embeddings лениво кэшируются в `_TARGET_EMB_CACHE`.
-- **Fallback** на length-based (0.3/0.5/0.8) при API failure / offline.
-
-44 tests, 697 passed total. Browser smoke verified (probe card → fill → submit → chem shift `da, serotonin, ne, ach, gaba → explore`).
-
-**Like/Dislike 👎 segmentation** ✅ done в W16.5 — см. ниже.
-
-#### W16.3 ✅ done 2026-04-30 — Few-shot bias calibration
-
-Cold-start решение для tasks bias correction до того как накопится 30 samples для long-term loop ([calibration/calibration-tasks.md](calibration/calibration-tasks.md) Phase 3.1).
-
-**Backend** ([src/storage/calibration.py](../src/storage/calibration.py), ~150 LOC):
-
-- `REFERENCE_TASKS` library — 5 anchored tasks per 5 categories (work/health/food/social/learning). Anchor complexity hand-tuned baseline.
-- `set_initial_bias(category, samples)` — linear fit `mean(anchor / estimate)`, clamp [0.5, 2.0], save в `data/calibration.json`.
-- `get_bias_for_category` / `has_calibration` — read API.
-- `adjusted_complexity(estimated, category)` — apply bias correction (estimated × bias, clamp [0, 1]).
-- Wire в [src/storage/tasks.py:select_tasks_for_briefing](../src/storage/tasks.py) — фильтр по `adjusted_complexity ≤ max_complexity` (Phase 3.3 из calibration-tasks.md).
-
-**Endpoints** ([src/io/routes/tasks.py](../src/io/routes/tasks.py)):
-- `GET /tasks/calibrate/reference/<category>` — UI fetches reference tasks + already_calibrated flag.
-- `POST /tasks/calibrate {category, samples}` — receive estimates → linear fit → save → return bias.
-
-**Frontend**: ⚖ command в `/` cmd menu → modal с category dropdown + 5 sliders + submit. Result показывает bias + interpretation («недооцениваешь ×1.5» / «переоцениваешь ×0.7» / «оценки точные»).
-
-**Resonance reinterpretation:** Beta-prior CI band (existing `node["confidence_ci"]`) теперь имеет explicit semantic в docstring `src/storage/calibration.py`: «ширина полосы резонанса» — узкий CI = высокая Q-факторность (точная настройка), широкий CI = низкая Q-факторность (расфокус). Не новая метрика, другой lens.
-
-22 tests, 749 passed total. Browser smoke: modal → sliders → submit → bias=1.507 рассчитан + green status «применяется в briefing».
-
-#### W16.4 ✅ done 2026-04-30 — Adiabatic adjustment (interactive briefing probe)
-
-`_briefing_resonance_check` section в [src/process/briefings.py](../src/process/briefings.py) — двухуровневый response на `rgk.sync_error_wave().max_value`:
-
-- **< 0.3** → skip
-- **0.3..0.4** (Tier 1) → kind="info" — heads-up «слежу за этой осью, в коридоре»
-- **>= 0.4** (Tier 2) → kind="probe" — **interactive textarea + submit прямо в briefing card**
-
-Tier 2 механика:
-1. `pick_analogy("axis", axis_name=max_axis)` — выбирает question (round-robin внутри axis)
-2. `mark_emitted(question)` сразу — **rate-limit coordination** с `detect_axis_mismatch_probe`: тот же probe не дублируется в течение дня
-3. Section dict с `question_key` + `target_state_key` + question text как title
-
-Если pick_analogy возвращает None (cooldown active или axis без вопросов) — section degrades в Tier 1 info fallback.
-
-**JS** ([renderMorningBriefingCard](../static/js/assistant.js)): kind="probe" sections рендерятся специально с inline textarea + Пропустить/Ответить + result line. `_wireBriefingProbe(probeEl)` подключает submit handler → POST `/analogy/answer` → blend chem → render result inline.
-
-**Bug-fix bonus:** в W16.2 `pick_analogy("axis", axis_name=...)` проверял cooldown по `"axis"` (generic), но `mark_emitted` сохранял по `axis_<name>` (specific) → ключи не совпадали → cooldown не работал. Добавлен `_resolve_kind` helper, axis routing теперь честно coordinated.
-
-15 tests (test_w16_briefing_resonance.py): tier1/tier2 thresholds, mark_emitted coordination, fallback при rate-limit, axis labels (5 параметризованных), defensive (exceptions / unknown axis / empty axis). 727 passed total.
-
-Browser smoke verified: probe section отрендерен, fill textarea → submit → POST /analogy/answer → embedding-based resonance score → result inline + textarea disabled + skip → «Закрыть».
-
-#### W16.5 ✅ done 2026-04-30 — Outbound LLM analogies / response refine
-
-**👎 segmentation modal** на любой card с feedback row (dialectic / comparison / ideas_list): «плохой по сути» → existing rejected flow; «надо переформулировать» → POST `/feedback/refine`.
-
-**Backend** ([src/transfer/refine.py](../src/transfer/refine.py), ~150 LOC):
-
-- `pull_resonance_examples(limit=5)` — accepted answers из `data/analogies_log.jsonl` (event=answer, accepted=True), newest-first, минимум 10 chars text. Это «стиль юзера» — что он сам писал в моменты резонанса.
-- `refine_via_llm(original, examples, lang)` — LLM rewrite original в стиле examples. RU/EN system prompts. Пустые examples → generic rewrite. None при API failure.
-- `log_refinement(...)` → `data/feedback_refinements.jsonl` для replay/audit.
-
-**Endpoint** `POST /feedback/refine {original, lang}` ([src/io/routes/transfer.py](../src/io/routes/transfer.py)) — pull examples → refine → log → return `{ok, refined, examples_used}` или 503 на LLM failure.
-
-**Frontend** ([static/js/assistant.js](../static/js/assistant.js)):
-
-- `_feedbackButtons(messageText)` теперь принимает text → embed в `data-msg-text` attr.
-- `assistFeedbackOnCard(kind, btn)` — на 👎 + есть text → modal segmentation, иначе старый `assistFeedback(kind)`.
-- `_showRejectModal` — inline modal под feedback row, два варианта.
-- 3 callers (dialectic / comparison / ideas_list) обновлены передавать synthesis/reason/ideas как text.
-
-**Tests** ([tests/test_w16_refine.py](../tests/test_w16_refine.py)) — 15 tests:
-- `pull_examples`: empty / accepted-only filter / newest-first / too-short skip / limit
-- `refine_via_llm`: LLM call mock / empty original → None / LLM failure → None / no examples generic / prompt structure
-- `log_refinement`: jsonl append (success + failure entries)
-- Route `/feedback/refine`: missing original → 400 / LLM failure → 503 / success → refined / log written
-
-712 passed. Browser smoke (mocked LLM): 👎 dialectic card → modal → «переформулировать» → refined message появляется новым assistant msg под original card. No console errors.
-
----
-
-**Главный архитектурный shift после W16:** качество понимания меряется не через perplexity, а через **коэффициент резонанса** (фазовое рассогласование + амплитудная корреляция per axis). Не LLM-фреймворк, **когнитивный резонатор**.
-
-**Validation (Testable claim 8 в rgk-spec):** A/B test 2+ users — Group A passive, Group B onboarding analogies. Если differential ≥3x — подтверждено. Если <1.5x — analogies маргинальны.
-
-**Risk:** **первое реальное трение проекта**. До W16 все insights накладывались без трения. Если works — модель universal. Если нет — переосмысление (что universal vs personal в РГК?).
+**Углы остаточные** (см. § Open углы выше): EN i18n (#5), bias UI surfacing (#6), resonance examples narrow source (#7), embedding sync API call latency (#8).
 
 ---
 
@@ -296,19 +198,18 @@ static/js/
 
 **Концепция и full layout** — [docs/TECH_README.md §«Карта src/»](../docs/TECH_README.md#карта-src--ontology-branch-h). 10 подгрупп ветви H онтологии ([examples/ontology-v3.json](../examples/ontology-v3.json)); каждая директория = онтологический узел, новый код добавляется в **существующую** подгруппу.
 
-**Готовность по подгруппам (7/10 done):**
+**Готовность по подгруппам (8/10 done):**
 
-✅ `sensors/` (W11 #4) · `substrate/` + `process/` (Фаза 1, 2026-04-29) · `io/` (Фаза 4 / W14.6) · `memory/` (Фаза 2, 2026-04-30) · `storage/` (Фаза 3 / W12 part Б, 2026-04-30) · `chat/` (W11 #5, 2026-04-30)
+✅ `sensors/` (W11 #4) · `substrate/` + `process/` (Фаза 1, 2026-04-29) · `io/` (Фаза 4 / W14.6) · `memory/` (Фаза 2, 2026-04-30) · `storage/` (Фаза 3 / W12 part Б, 2026-04-30) · `chat/` (W11 #5, 2026-04-30) · `transfer/` (Фаза 5b ✅ как W16.2 + W16.5, 2026-04-30 — `analogies.py` + `refine.py`)
 
-⏳ `transfer/` (после W16.2) · `capacity/` (после W15) · `ui_render/` (post-W15)
+⏳ `capacity/` (после W15) · `ui_render/` (post-W15)
 
 **Stays в `src/` корне** (low-level / entry / config) — см. [TECH_README §«Stays в src/ корне»](../docs/TECH_README.md#stays-в-src-корне-low-level--entry--config). Кратко: `__init__ / main / paths / api_backend / prompts / assistant (bootstrap-shell) / assistant_exec / seed / http_utils`.
 
 **Осталось делать в W18:**
 
 1. **Фаза 5a — `capacity/`** (после W15 Power formula) — `capacity/power.py` + extract 3-zone / named_state из `user_state.py`.
-2. **Фаза 5b — `transfer/`** (после W16.2) — `transfer/analogies.py` (W16.2) + `transfer/outbound.py` (W16.5).
-3. **Фаза 5c — `ui_render/`** (post-W15) — capacity / named_state / cone_ui rendering helpers.
+2. **Фаза 5c — `ui_render/`** (post-W15) — capacity / named_state / cone_ui rendering helpers.
 
 ---
 
@@ -356,7 +257,7 @@ static/js/
 
 ## 🌊 Tier 2 — фичи (большие, по очереди когда appetite)
 
-> Резонансный transfer (W16) — **в активных волнах** выше. Не дублируется здесь.
+> W16 ✅ closed 2026-04-30 — см. closure table выше + [docs/synchronization.md](../docs/synchronization.md). Резонансные фичи новые приходят сюда.
 
 ### Резонансные
 
@@ -423,7 +324,7 @@ static/js/
 
 ## 🤔 Открытые архитектурные вопросы
 
-> Multi-user replication через resonance transfer — **в активных волнах W16**, не здесь.
+> Multi-user replication через resonance transfer — **substrate готов (W16 ✅ closed)**, validation pending 2-го юзера. Не открытый вопрос: see [docs/synchronization.md](../docs/synchronization.md).
 
 ### #1 Personal capacity — prior, не constant
 **Проблема:** capacity thresholds хардкод. Один юзер — физик 14ч/день, другой — бабушка; система обрабатывает одинаково.
@@ -493,6 +394,10 @@ Single source of truth для известного tech debt и documented от�
 | 2   | W14.9 wiring callsites не подключены — queue infra без auto-caller'ов (manual recall работает) | `src/assistant_exec.py` execute_deep + `src/io/routes/chat.py` /assist | 2 hook'а оставшиеся: **(B)** `execute_deep` retrieval-gate (max_tokens cap → `add_note_query`) — **W15 territory** (Power.cogload даст cap-сигнал когда retrieval gating станет energy-driven). **(C)** Surprise gate в low-conf assist response — **W16 territory** (analogy injection прояснит low-conf signal flow). **(A) ✅ done 2026-04-30** — `/assist/recall?q=...` endpoint в `io/routes/chat.py` (POST с `q`, `limit≤20`, optional `node_id` для analytics через `add_note_query`). |
 | 3   | W14.8 quality(N) = urgency only — спецификация требует «evidence/references/recency» composite                                                                        | `src/process/night_cycle.py:_integrate_workspace` | Текущее MVP: workspace ноды с urgency < 0.2 → archived_low_quality. Расширить когда W15 Power даст explicit quality formula или после use observations покажут где simplification жмёт |
 | 4   | W6 routes investigate-tier — после W14 несколько DEAD-routes стали legitimate, нужен re-audit                                                                          | `src/io/routes/misc.py` + W6 table выше          | Pass через W6 table: для каждой DEAD/USED? row решить keep / delete. Workspace + committed action queries дают новый legitimate use case |
+| 5   | **W16 EN i18n** — все probe questions / briefing axis labels / refine prompts только RU. Modal status / interpretation strings RU-only тоже                              | `src/transfer/analogies.py` `QUESTIONS` + `src/process/briefings.py` `_AXIS_LABELS_RU` + `static/js/assistant.js` calibrate/probe modals | Для второго юзера русскоговорящего — не блокер. До B2C — добавить EN versions всех strings (~1-2ч если делать целиком). Можно поэтапно по мере появления EN-юзеров |
+| 6   | **W16.3 bias correction не surface'ится в UI** — backlog показывает raw `estimated_complexity`, не `adjusted_complexity`                                                | `static/js/assistant.js` tasksRender + briefing tasks card | Phase 3.5 из [calibration-tasks.md](calibration/calibration-tasks.md) — tooltip «🟡 0.5 → 🔴 0.7 (×1.4)» для transparency. Без — юзер не видит как bias меняет scheduling. ~30 мин |
+| 7   | **W16.5 resonance examples narrow source** — `pull_resonance_examples` читает только `analogies_log.jsonl` (accepted answers). Не включает `user_chat` сообщения / accepted feedback на cards / morning briefing engagement | `src/transfer/refine.py` | Расширить source до broader user-style sample: workspace nodes `actor='user'` + accepted feedback context. ~30-60 мин. Block: убедиться что quality > noise |
+| 8   | **W16 embedding sync API call** — `_resonance_score` делает `api_get_embedding` на каждый user submit (~2-3s latency)                                                     | `src/transfer/analogies.py` apply_response | Async: показать accepted state immediately, blend chem в background. Или batched через workspace.add. Не блокер пока latency приемлима. ~1-2ч |
 
 ---
 
