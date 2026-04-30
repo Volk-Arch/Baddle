@@ -151,6 +151,49 @@ def test_integrate_merges_when_top_similar_above_merge_threshold(
     assert _graph["nodes"][ws_idx]["scope"] == "workspace"
 
 
+def test_integrate_marks_overflow_underintegrated(clean_graph, force_user_mode_R):
+    """>MAX_INTEGRATION_BATCH workspace nodes — нижний хвост по urgency
+    маркируется underintegrated_at для post-hoc analytics. TTL сам чистит."""
+    cap = night_cycle.MAX_INTEGRATION_BATCH
+    # Создаём cap+5 нод, urgency-range 0.5..1.0 — gradient'ом чтобы sort'а
+    # picked top-cap, оставшиеся 5 (низший urgency) → overflow.
+    overflow_count = 5
+    total = cap + overflow_count
+    for i in range(total):
+        # urgency desc: i=0 → 1.0, i=total-1 → нижний
+        urgency = 1.0 - (i / total) * 0.5  # in [0.5, 1.0]
+        idx = workspace.add(actor="baddle", action_kind="thought",
+                             text=f"node-{i}", urgency=urgency,
+                             ttl_seconds=600)
+        _set_ws_embedding(idx, [1.0, 0.0, 0.0])
+
+    loop = CognitiveLoop()
+    s = loop._integrate_workspace()
+    assert s["scanned"] == total
+    assert s["underintegrated"] == overflow_count
+
+    # Лоwest-urgency nodes имеют underintegrated_at marker
+    underintegrated_nodes = [n for n in _graph["nodes"]
+                             if n.get("underintegrated_at")]
+    assert len(underintegrated_nodes) == overflow_count
+    # Они остаются scope='workspace' (TTL почистит), не promoted/merged
+    for n in underintegrated_nodes:
+        assert n["scope"] == "workspace"
+
+
+def test_integrate_no_overflow_when_pending_below_cap(
+        clean_graph, force_user_mode_R):
+    """≤ MAX_INTEGRATION_BATCH нод → underintegrated=0."""
+    for i in range(3):
+        idx = workspace.add(actor="baddle", action_kind="thought",
+                             text=f"node-{i}", urgency=0.7, ttl_seconds=600)
+        _set_ws_embedding(idx, [1.0, 0.0])
+    loop = CognitiveLoop()
+    s = loop._integrate_workspace()
+    assert s["underintegrated"] == 0
+    assert all("underintegrated_at" not in n for n in _graph["nodes"])
+
+
 def test_integrate_emits_overnight_insight_on_mid_distance_resonance(
         clean_graph, force_user_mode_R):
     """≥ INSIGHT_RESONANCE_TH (=2) mid-distance neighbors → overnight_insight emit."""

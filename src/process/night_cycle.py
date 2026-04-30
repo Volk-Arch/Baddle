@@ -266,7 +266,9 @@ class NightCycleMixin:
         ho = s.get("homeostasis", {}) or {}
         text = (
             f"Ночной цикл: "
-            f"Integ {ig.get('promoted', 0)}↑/{ig.get('merged', 0)}~/{ig.get('insights', 0)}💡 · "
+            f"Integ {ig.get('promoted', 0)}↑/{ig.get('merged', 0)}~/{ig.get('insights', 0)}💡"
+            + (f"/{ig.get('underintegrated', 0)}⏭" if ig.get("underintegrated", 0) else "")
+            + " · "
             f"Scout {'+мост' if s['scout'].get('bridge_saved') else 'пропуск'} · "
             f"REM эмо pump {s['rem_emotional'].get('pumped', 0)} · "
             f"REM merge {s['rem_creative'].get('merged', 0)} · "
@@ -326,6 +328,7 @@ class NightCycleMixin:
             "related_edges": 0,
             "insights": 0,
             "archived_low_quality": 0,
+            "underintegrated": 0,
             "queries_processed": 0,
             "promoted_idxs": [],
         }
@@ -336,6 +339,16 @@ class NightCycleMixin:
 
         pending.sort(key=lambda n: float(n.get("urgency") or 0.5), reverse=True)
         summary["scanned"] = len(pending)
+
+        # Overflow: nodes beyond MAX_INTEGRATION_BATCH (low-priority по urgency
+        # после sort) не интегрируем — пометить «underintegrated» для analytics.
+        # TTL чистит их сам, marker нужен для post-hoc «что не успело».
+        if len(pending) > MAX_INTEGRATION_BATCH:
+            now = time.time()
+            with graph_lock:
+                for overflow_node in pending[MAX_INTEGRATION_BATCH:]:
+                    overflow_node["underintegrated_at"] = now
+                    summary["underintegrated"] += 1
 
         queries_processed = 0
         for node in pending[:MAX_INTEGRATION_BATCH]:
