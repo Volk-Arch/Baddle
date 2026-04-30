@@ -105,7 +105,7 @@ def _bayesian_update_distinct(prior: float, d: float) -> float:
     PROTECTIVE_FREEZE), затем кормит **RPE** (prior, posterior) в neurochem
     — автономный dopamine drift по неожиданности Δconfidence (без юзера).
     """
-    from .substrate.horizon import get_global_state
+    from ..substrate.horizon import get_global_state
     cs = get_global_state()
     posterior = cs.rgk.bayes_step(prior, d)
     try:
@@ -146,7 +146,7 @@ def sample_in_embedding_space(
     Экономит токены (не генерируем текст до вычисления novelty).
     """
     import numpy as np
-    from .main import distinct
+    from ..main import distinct
 
     seed_vec = np.asarray(seed_embedding, dtype=np.float32)
     if seed_vec.size == 0:
@@ -446,7 +446,7 @@ def _current_snapshot() -> dict:
 
     # User state (4 скаляра + agency + valence) — read directly from РГК
     try:
-        from .substrate.rgk import get_global_rgk
+        from ..substrate.rgk import get_global_rgk
         r = get_global_rgk()
         snap["user_state_before"] = {
             "dopamine_gain":        round(float(r.user.gain.value), 3),
@@ -461,7 +461,7 @@ def _current_snapshot() -> dict:
 
     # System state (Neurochem + freeze) + sync_error + regimes
     try:
-        from .substrate.horizon import get_global_state
+        from ..substrate.horizon import get_global_state
         gs = get_global_state()
         snap["system_state_before"] = {
             "dopamine_gain":             round(gs.rgk.system.gain.value, 3),
@@ -480,7 +480,7 @@ def _current_snapshot() -> dict:
 
     # HRV regime (activity_zone из РГК)
     try:
-        from .substrate.rgk import get_global_rgk
+        from ..substrate.rgk import get_global_rgk
         snap["hrv_regime"] = get_global_rgk().activity_zone()
     except Exception:
         pass
@@ -537,7 +537,7 @@ def record_action(actor: str, action_kind: str, text: str,
     # Вне graph_lock — bump_focus_residue сама thread-safe (atomic float ops).
     if str(actor or "") == "user":
         try:
-            from .substrate.rgk import get_global_rgk
+            from ..substrate.rgk import get_global_rgk
             mode_id = (extras or {}).get("mode_id") if extras else None
             get_global_rgk().u_focus_bump(mode_id)
         except Exception as e:
@@ -812,7 +812,7 @@ def _collapse_cluster_to_node(
 
     # Smart context truncation — то же что было в /graph/collapse endpoint
     try:
-        from .api_backend import _settings
+        from ..api_backend import _settings
         ctx_size = int(_settings.get("local_ctx", 8192))
     except Exception:
         ctx_size = 8192
@@ -973,7 +973,7 @@ def _group_for_collapse(
                      and nodes[i].get("type") not in ("evidence", "goal")]
             # Lineage filter
             try:
-                from .process.nand import _filter_lineage
+                from ..process.nand import _filter_lineage
                 group = _filter_lineage(group, nodes)
             except Exception:
                 pass
@@ -990,7 +990,7 @@ def _group_for_collapse(
             by_topic[nodes[i].get("topic", "") or ""].append(i)
     for topic_group in sorted(by_topic.values(), key=len, reverse=True):
         try:
-            from .process.nand import _filter_lineage
+            from ..process.nand import _filter_lineage
             topic_group = _filter_lineage(topic_group, nodes)
         except Exception:
             pass
@@ -1307,7 +1307,11 @@ def _graph_generate(messages: list[dict], max_tokens: int = 60, temp: float = 0.
     """Generate text from chat messages via OpenAI-compatible API backend.
     If horizon_params provided, uses dynamic temperature/top_k from CognitiveState.
     Returns (text, entropy_info)."""
-    from .api_backend import api_chat_completion
+    # W18 Phase 2 regression fix: graph_logic переехал из src/ в src/memory/,
+    # но `.api_backend` (в src/memory/api_backend.py) не существует — нужен
+    # `..api_backend` (в src/api_backend.py). Все callers через chat / fastpath
+    # / execute_deep страдали тихо: text=='' → empty assistant response.
+    from ..api_backend import api_chat_completion
 
     # Horizon overrides fixed params
     if horizon_params:
@@ -1421,9 +1425,9 @@ def _ensure_embeddings(texts: list[str]):
     would be needed, fall back to None (system keeps thinking on existing
     embeddings only, no new fetches).
     """
-    from .api_backend import api_get_embedding
+    from ..api_backend import api_get_embedding
     try:
-        from .substrate.horizon import get_global_state
+        from ..substrate.horizon import get_global_state
         llm_off = get_global_state().llm_disabled
     except Exception:
         llm_off = False

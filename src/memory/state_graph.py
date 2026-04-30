@@ -232,7 +232,7 @@ class StateGraph:
         if h in self._emb_cache:
             return self._emb_cache[h]
         # Compute
-        from .api_backend import api_get_embedding
+        from ..api_backend import api_get_embedding
         text = self._compute_embedding_text(entry)
         if not text:
             return None
@@ -318,7 +318,7 @@ class StateGraph:
         that would be expensive). Call `ensure_embedding` to pre-populate.
         """
         import numpy as np
-        from .main import distinct
+        from ..main import distinct
 
         self._load_embedding_cache()
         if not self._emb_cache:
