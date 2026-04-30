@@ -10,6 +10,7 @@
 > - [docs/workspace.md](../docs/workspace.md) + [workspace-design.md](workspace-design.md) — рабочая память (STM) между divergent generation и graph (LTM). 3-фазный sleep cycle.
 > - [docs/power.md](../docs/power.md) + [power-implementation.md](power-implementation.md) — единая метрика сложности/нагрузки. Унифицирует estimated_complexity / cognitive_load / urgency / dispatcher.budget через `Power = U × V × P × interest × chem_modulator`.
 > - [breathing-mode.md](breathing-mode.md) — Tier 2 design spec.
+> - [card-branching-design.md](card-branching-design.md) — Open arch #5 implementation план: card как primitive ветвления графа (~6-7ч pilot).
 > - [../docs/resonance-prompt-preset.md](../docs/resonance-prompt-preset.md) — chat UI 🔵/🔴 preset (✅ done 2026-04-30).
 
 ---
@@ -389,6 +390,9 @@ static/js/
 
 ### #5 Card как primitive ветвления графа (Игорь, 2026-04-30 после W16.2)
 
+**Implementation план:** [card-branching-design.md](card-branching-design.md) (~6-7ч pilot для deep_research family).
+
+
 **Триггер:** W16.2 `analogy_probe` card имеет inline textarea + submit — ответ юзера живёт в самой карточке. Если каждая карточка может принять ответ, **от неё естественно идёт ветвь графа**: ответ = новый node с edge к node-карточке.
 
 **Унификация трёх механизмов:** сейчас раздельно, после — один gesture:
@@ -460,7 +464,7 @@ Single source of truth для известного tech debt и documented от�
 - **Астроциты как архитектурный pattern** — non-neuronal слой который modulate synapses + housekeeping ночью (глимфатическая clean-up). Resonance с W14.11 synaptic homeostasis. **Возможный architectural insight:** разделить «neurons-слой» (active processing) и «glia-слой» (background cleanup). У нас сейчас всё в одном workspace. Глия = ночной cycle? Investigate.
 - **Procrastination на тяжёлых задачах** (низкий DA expected, высокий 5HT cost) — мозг скатывается в простые решения. Detect через РГК-state (low DA + high freeze.imbalance + open heavy goal): предлагать decompose в малые шаги. Counter-wave principle (не давить, разбивать). ~2-3ч когда W15 готов.
 - **Evening seed для завтра** — 1-2 конкретных следующих шага вечером перед сном. Снижает morning friction. Расширение `_check_evening_retro`. ~1-2ч.
-- **Ответы в карточках вместо chat input** (Игорь, 2026-04-30) — W16.2 `analogy_probe` имеет inline textarea + submit. Pattern мог бы заменить bookmark modal, intent_confirm, profile_clarify, decompose, food_pick, checkin. Локальность контекста (вопрос + ответ вместе), меньше modals, чистота chat history. → **архитектурная импликация в Open arch question #5** «Card как primitive ветвления графа»: ответ в карточку = новая нода с edge к card-node = topic selection становится физическим выбором. Три механизма (создание/выбор темы/ветвление) коллапсируются в один gesture.
+- **Ответы в карточках вместо chat input** (Игорь, 2026-04-30) — W16.2 `analogy_probe` имеет inline textarea + submit. Pattern мог бы заменить bookmark modal, intent_confirm, profile_clarify, decompose, food_pick, checkin. Локальность контекста (вопрос + ответ вместе), меньше modals, чистота chat history. → **архитектурная импликация в Open arch question #5** «Card как primitive ветвления графа»: ответ в карточку = новая нода с edge к card-node = topic selection становится физическим выбором. Три механизма (создание/выбор темы/ветвление) коллапсируются в один gesture. **Implementation план:** [card-branching-design.md](card-branching-design.md).
 
 ---
 
