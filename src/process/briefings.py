@@ -1,0 +1,242 @@
+"""Briefings — morning briefing section builders + bridge status helpers.
+
+Extracted из cognitive_loop.py (W14.7 split). 12 free functions
+(_briefing_sleep / checkin / recovery / capacity / bridges / yesterday /
+open_goals / pattern / schedule / food) + 2 status helpers
+(_bridges_for_status / _last_bridge_for_status) + _BRIEFING_SECTIONS
+registry для render order.
+
+Все функции принимают `loop` (CognitiveLoop) для shared state access —
+get_active_activity / plans_today / etc. Не имеют собственного state.
+"""
+import logging
+import time
+from typing import Optional
+
+from ..substrate.horizon import get_global_state
+
+log = logging.getLogger(__name__)
+
+
+# ── Morning briefing section builders (Wave 3 cleanup A5) ────────────
+# Каждый builder: (CognitiveLoop) -> dict | None. None = section skipped.
+# Try/except + fallback централизован в `_build_morning_briefing_sections`.
+
+
+def _briefing_sleep(loop) -> Optional[dict]:
+    from ..activity_log import estimate_last_sleep_hours
+    sleep = estimate_last_sleep_hours()
+    if not sleep or not sleep.get("hours"):
+        return None
+    hrs = sleep["hours"]
+    src = "из трекера" if sleep.get("source") == "explicit" else "из пауз активности"
+    if hrs >= 7:
+        sub, kind = f"Полноценный сон · {src}", "info"
+    elif hrs >= 5:
+        sub, kind = f"Короткий сон · береги ресурс · {src}", "warn"
+    else:
+        sub, kind = f"Сильно недоспал · сложные задачи позже · {src}", "warn"
+    return {"emoji": "💤", "title": f"Сон {hrs}ч", "subtitle": sub, "kind": kind}
+
+
+def _briefing_checkin(loop) -> Optional[dict]:
+    from ..checkins import latest_checkin
+    ci = latest_checkin(hours=36)
+    if not ci:
+        return None
+    parts = []
+    if ci.get("energy") is not None:  parts.append(f"E {int(ci['energy'])}")
+    if ci.get("focus")  is not None:  parts.append(f"F {int(ci['focus'])}")
+    if ci.get("stress") is not None:  parts.append(f"S {int(ci['stress'])}")
+    surprise_part = None
+    if ci.get("expected") is not None and ci.get("reality") is not None:
+        s = ci["reality"] - ci["expected"]
+        surprise_part = f"Δ{'+' if s >= 0 else ''}{int(s)}"
+    bits = []
+    if parts:          bits.append(" · ".join(parts))
+    if surprise_part:  bits.append(f"вчера ожидание vs реальность: {surprise_part}")
+    if ci.get("note"): bits.append(f"«{ci['note'][:50]}»")
+    if not bits:
+        return None
+    kind = "warn" if (ci.get("stress") or 0) > 70 else "info"
+    return {"emoji": "📝", "title": "Последний check-in",
+            "subtitle": " · ".join(bits), "kind": kind}
+
+
+def _briefing_recovery(loop) -> Optional[dict]:
+    from ..sensors.manager import get_manager as get_hrv_mgr
+    recovery_pct = None
+    named_label = None
+    try:
+        mgr = get_hrv_mgr()
+        if mgr.is_running:
+            rec = (mgr.get_baddle_state() or {}).get("energy_recovery")
+            if rec is not None:
+                recovery_pct = int(rec * 100)
+        ns = (get_global_state().get_metrics().get("user_state") or {}).get("named_state") or {}
+        named_label = ns.get("label") or ns.get("key")
+    except Exception:
+        pass
+    if recovery_pct is None and not named_label:
+        return None
+    title = "Восстановление"
+    if recovery_pct is not None:
+        title += f" {recovery_pct}%"
+    kind = "neutral"
+    subtitle = f"Состояние: {named_label.lower()}" if named_label else ""
+    if recovery_pct is not None:
+        if recovery_pct >= 80:
+            subtitle = (subtitle + " · хороший день для сложного") if subtitle else "Хороший день для сложного"
+            kind = "info"
+        elif recovery_pct >= 60:
+            subtitle = (subtitle + " · начни с важного") if subtitle else "Начни с важного"
+        else:
+            subtitle = (subtitle + " · лёгкие задачи первыми") if subtitle else "Лёгкие задачи первыми"
+            kind = "warn"
+    return {"emoji": "⚡", "title": title, "subtitle": subtitle or "—", "kind": kind}
+
+
+def _briefing_capacity(loop) -> Optional[dict]:
+    user = get_global_state().get_metrics().get("user_state") or {}
+    cap_zone = user.get("capacity_zone")
+    if not cap_zone:
+        return None
+    emoji = {"green": "🟢", "yellow": "🟡", "red": "🔴"}.get(cap_zone, "⚪")
+    reasons = user.get("capacity_reason") or []
+    kind = "info" if cap_zone == "green" else "warn" if cap_zone == "yellow" else "alert"
+    sub = ", ".join(reasons) if reasons else "все три контура ok"
+    return {"emoji": emoji, "title": f"Capacity {cap_zone}", "subtitle": sub, "kind": kind}
+
+
+def _briefing_bridges(loop=None) -> Optional[dict]:
+    """Briefing section: bridges за 10ч из workspace.list_recent_bridges (W14.5c)."""
+    from ..memory import workspace
+    cutoff = time.time() - 10 * 3600
+    recent = workspace.list_recent_bridges(since_ts=cutoff, limit=10)
+    if not recent:
+        return None
+    first = (recent[0].get("text") or "")[:80]
+    if len(recent) == 1:
+        return {"emoji": "🌙", "title": "Scout нашёл 1 мост",
+                "subtitle": f"«{first}»", "kind": "highlight"}
+    return {"emoji": "🌙", "title": f"Scout нашёл {len(recent)} мостов",
+            "subtitle": f"Первый: «{first}»", "kind": "highlight"}
+
+
+def _bridges_for_status(limit: int = 5) -> list:
+    """Helper для get_status: legacy формат [{ts, text, source, quality}]
+    из committed bridge actions. UI продолжает читать тот же shape.
+    """
+    from ..memory import workspace
+    nodes = workspace.list_recent_bridges(since_ts=0.0, limit=limit)
+    return [{
+        "ts": float(n.get("committed_at") or 0),
+        "text": n.get("text") or "",
+        "source": n.get("source") or n.get("action_kind"),
+        "quality": n.get("quality"),
+    } for n in nodes]
+
+
+def _last_bridge_for_status() -> Optional[dict]:
+    """Last bridge для DMN gate diagnostics (legacy shape)."""
+    items = _bridges_for_status(limit=1)
+    return items[0] if items else None
+
+
+def _briefing_yesterday(loop) -> Optional[dict]:
+    from ..activity_log import day_summary
+    yday = day_summary(ts=time.time() - 86400)
+    if (yday.get("activity_count") or 0) <= 0:
+        return None
+    cat_h = yday.get("by_category_h") or {}
+    top = sorted(cat_h.items(), key=lambda kv: kv[1], reverse=True)[:2]
+    by_cat = ", ".join(f"{c} {h}ч" for c, h in top if h > 0.1)
+    return {"emoji": "📊", "title": f"Вчера: {yday['total_tracked_h']}ч",
+            "subtitle": f"{by_cat or '—'} · {yday.get('switches', 0)} переключений",
+            "kind": "neutral"}
+
+
+def _briefing_open_goals(loop) -> Optional[dict]:
+    from ..goals_store import list_goals
+    open_goals = list_goals(status="open", limit=3)
+    if not open_goals:
+        return None
+    first = (open_goals[0].get("text") or "")[:70]
+    return {"emoji": "🎯",
+            "title": f"Открытых целей: {len(open_goals)}",
+            "subtitle": f"Первая: «{first}»", "kind": "neutral"}
+
+
+def _briefing_pattern(loop) -> Optional[dict]:
+    from ..patterns import patterns_for_today
+    today_patterns = patterns_for_today()
+    if not today_patterns:
+        return None
+    today_patterns.sort(key=lambda p: p.get("detected_at", 0), reverse=True)
+    hint = today_patterns[0].get("hint_ru") or ""
+    if not hint:
+        return None
+    return {"emoji": "💡", "title": "Паттерн на сегодня",
+            "subtitle": hint, "kind": "highlight"}
+
+
+def _briefing_schedule(loop) -> Optional[dict]:
+    from ..plans import schedule_for_day
+    sched = schedule_for_day()
+    if not sched:
+        return None
+    todo = [s for s in sched if not s.get("done") and not s.get("skipped")]
+    recurring = [s for s in sched if s.get("kind") == "recurring"]
+    n_todo, n_total, n_rec = len(todo), len(sched), len(recurring)
+    import datetime as _dt
+    preview_parts = []
+    for it in sorted(todo, key=lambda x: x.get("planned_ts") or 0)[:3]:
+        t = _dt.datetime.fromtimestamp(it.get("planned_ts") or 0).strftime("%H:%M")
+        preview_parts.append(f"{t} {it.get('name', '')[:30]}")
+    preview = "; ".join(preview_parts) if preview_parts else "все выполнено"
+    title = f"План: {n_todo}/{n_total}"
+    if n_rec > 0:
+        title += f" · {n_rec} привычек"
+    kind = "highlight" if n_todo > 0 else "info"
+    return {"emoji": "📋", "title": title, "subtitle": preview, "kind": kind}
+
+
+def _briefing_food(loop) -> Optional[dict]:
+    from ..user_profile import load_profile, get_category
+    from ..plans import schedule_for_day
+    import datetime as _dt
+    food_cat = get_category("food", load_profile())
+    has_prefs = bool(food_cat.get("preferences") or food_cat.get("constraints"))
+    if not has_prefs:
+        return None
+    has_morning_food = any(
+        s for s in schedule_for_day()
+        if s.get("category") == "food"
+        and (s.get("planned_ts") or 0)
+        and _dt.datetime.fromtimestamp(s["planned_ts"]).hour < 11
+    )
+    if has_morning_food:
+        return None
+    prefs = food_cat.get("preferences") or []
+    cons = food_cat.get("constraints") or []
+    pref_str   = " · любишь: " + ", ".join(prefs[:2]) if prefs else ""
+    constr_str = " · избегай: " + ", ".join(cons[:2]) if cons else ""
+    return {"emoji": "🍳", "title": "Завтрак?",
+            "subtitle": f"Нет плана на утро{pref_str}{constr_str}.",
+            "kind": "info",
+            "actions": [{"label": "Выбери для меня", "action": "food_suggest"}]}
+
+
+# Order = render order. Skip section'у легко: убрать строку из registry.
+_BRIEFING_SECTIONS: list = [
+    ("sleep",      _briefing_sleep),
+    ("checkin",    _briefing_checkin),
+    ("recovery",   _briefing_recovery),
+    ("capacity",   _briefing_capacity),
+    ("bridges",    _briefing_bridges),
+    ("yesterday",  _briefing_yesterday),
+    ("open_goals", _briefing_open_goals),
+    ("pattern",    _briefing_pattern),
+    ("schedule",   _briefing_schedule),
+    ("food",       _briefing_food),
+]
