@@ -590,6 +590,41 @@ def detect_evening_retro(ctx: DetectorContext) -> Optional[Signal]:
         except Exception:
             unfinished = []
 
+        # W12 part А: task summary for evening retro card.
+        task_summary = None
+        try:
+            from .. import tasks as _tasks
+            today_iso = _dt.date.today().isoformat()
+            all_tasks = _tasks._replay()["tasks"]
+            done_today = [
+                t for t in all_tasks.values()
+                if t.get("status") == _tasks.STATUS_DONE
+                and t.get("completed_at")
+                and _dt.date.fromtimestamp(
+                    float(t["completed_at"])).isoformat() == today_iso
+            ]
+            touched = [t for t in all_tasks.values() if t.get("touched_today")]
+            deferred = [
+                t for t in all_tasks.values()
+                if t.get("status") == _tasks.STATUS_DEFERRED
+            ]
+            task_summary = {
+                "done": [
+                    {"id": t["id"], "text": (t.get("text") or "")[:80]}
+                    for t in done_today
+                ],
+                "touched": [
+                    {"id": t["id"], "text": (t.get("text") or "")[:80]}
+                    for t in touched
+                ],
+                "deferred": [
+                    {"id": t["id"], "text": (t.get("text") or "")[:80]}
+                    for t in deferred
+                ],
+            }
+        except Exception:
+            pass
+
         # Set state BEFORE return — same legacy semantic
         ctx.loop._last_evening_retro_date = today_str
 
@@ -605,17 +640,21 @@ def detect_evening_retro(ctx: DetectorContext) -> Optional[Signal]:
         # End of day — expires_at = midnight local
         midnight = local_dt.replace(hour=23, minute=59, second=59).timestamp()
 
+        content = {
+            "type": "evening_retro",
+            "severity": "info",
+            "text": text,
+            "text_en": text,
+            "unfinished": unfinished,
+            "hour": local_dt.hour,
+        }
+        if task_summary is not None:
+            content["task_summary"] = task_summary
+
         return Signal(
             type="evening_retro",
             urgency=0.7,
-            content={
-                "type": "evening_retro",
-                "severity": "info",
-                "text": text,
-                "text_en": text,
-                "unfinished": unfinished,
-                "hour": local_dt.hour,
-            },
+            content=content,
             expires_at=midnight,
             dedup_key=f"evening_retro:{today_str}",
             source="detect_evening_retro",

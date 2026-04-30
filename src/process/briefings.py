@@ -230,16 +230,89 @@ def _briefing_food(loop) -> Optional[dict]:
             "actions": [{"label": "Выбери для меня", "action": "food_suggest"}]}
 
 
+def _briefing_tasks(loop=None) -> Optional[dict]:
+    """W12 part А: morning task suggestions per capacity zone.
+
+    Algorithm: capacity_zone → select_tasks_for_briefing → up to N tasks
+    отсортированных по priority (deadline urgent → touched → deferred →
+    scheduled → backlog) + diversified by category.
+
+    Render: title с count, subtitle первой задачи, action buttons на
+    каждую (UI рендерит как кнопки `task_start:<id>`).
+    """
+    user = get_global_state().get_metrics().get("user_state") or {}
+    cap_zone = user.get("capacity_zone") or "green"
+
+    from .. import tasks as tasks_module
+    candidates = tasks_module.select_tasks_for_briefing(cap_zone)
+    if not candidates:
+        if cap_zone == "red":
+            return {"emoji": "🔴", "title": "Сегодня — отдых",
+                    "subtitle": "capacity red — задачи не предлагаю",
+                    "kind": "warn"}
+        return None
+
+    # Format: «N задач сегодня»
+    n = len(candidates)
+    first_text = (candidates[0].get("text") or "")[:60]
+    title = f"{n} {'задача' if n == 1 else 'задач'} на сегодня"
+    subtitle = f"начни с «{first_text}»" if n == 1 else \
+               f"первая: «{first_text}»"
+    actions = [
+        {
+            "label": (t.get("text") or "")[:40],
+            "action": f"task_start:{t['id']}",
+        }
+        for t in candidates
+    ]
+    return {
+        "emoji": "📋",
+        "title": title,
+        "subtitle": subtitle,
+        "kind": "highlight",
+        "actions": actions,
+    }
+
+
+def _briefing_touched_yesterday(loop=None) -> Optional[dict]:
+    """W12 part А: «работал но не закончил» (touched_today из вчера) —
+    приоритет в morning briefing для продолжения сегодня."""
+    from .. import tasks as tasks_module
+    touched = tasks_module.get_touched_today()
+    if not touched:
+        return None
+    n = len(touched)
+    first = (touched[0].get("text") or "")[:60]
+    title = (f"Не закончил вчера: «{first}»" if n == 1
+             else f"{n} незавершённых вчера")
+    actions = [
+        {
+            "label": (t.get("text") or "")[:40],
+            "action": f"task_start:{t['id']}",
+        }
+        for t in touched[:5]
+    ]
+    return {
+        "emoji": "🔄",
+        "title": title,
+        "subtitle": "продолжить или абандонить",
+        "kind": "info",
+        "actions": actions,
+    }
+
+
 # Order = render order. Skip section'у легко: убрать строку из registry.
 _BRIEFING_SECTIONS: list = [
     ("sleep",      _briefing_sleep),
     ("checkin",    _briefing_checkin),
     ("recovery",   _briefing_recovery),
     ("capacity",   _briefing_capacity),
+    ("touched",    _briefing_touched_yesterday),
     ("bridges",    _briefing_bridges),
     ("yesterday",  _briefing_yesterday),
     ("open_goals", _briefing_open_goals),
     ("pattern",    _briefing_pattern),
     ("schedule",   _briefing_schedule),
+    ("tasks",      _briefing_tasks),
     ("food",       _briefing_food),
 ]

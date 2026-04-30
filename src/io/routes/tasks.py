@@ -1,0 +1,128 @@
+"""Task endpoints — /tasks/* (W12 part А Phase 2).
+
+POST /tasks/add                      создать
+POST /tasks/<id>/schedule            на день
+POST /tasks/<id>/start               запустить через activity_log
+POST /tasks/<id>/done                закрыть
+POST /tasks/<id>/defer               перенести
+POST /tasks/<id>/abandon             отменить
+GET  /tasks                          list с фильтрами
+GET  /tasks/backlog-for-day          candidates для briefing
+
+Spec: docs/task-tracker-design.md §Endpoints.
+"""
+import logging
+
+from flask import request, jsonify
+
+from . import assistant_bp
+from ... import tasks as tasks_module
+
+log = logging.getLogger(__name__)
+
+
+@assistant_bp.route("/tasks/add", methods=["POST"])
+def tasks_add():
+    """Body: {text, category?, estimated_complexity?, estimated_duration_min?,
+    deadline?, parent_goal_id?}.
+
+    Returns: {ok, id} on success; 400 если text пустой.
+    """
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"ok": False, "error": "text required"}), 400
+
+    try:
+        tid = tasks_module.add_task(
+            text=text,
+            category=data.get("category"),
+            estimated_complexity=data.get("estimated_complexity"),
+            estimated_duration_min=data.get("estimated_duration_min"),
+            deadline=data.get("deadline"),
+            parent_goal_id=data.get("parent_goal_id"),
+        )
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    return jsonify({"ok": True, "id": tid})
+
+
+@assistant_bp.route("/tasks/<tid>/schedule", methods=["POST"])
+def tasks_schedule(tid: str):
+    """Body: {for_date: 'YYYY-MM-DD'?} — default сегодня."""
+    data = request.get_json(silent=True) or {}
+    for_date = data.get("for_date")
+    if not tasks_module.get_task(tid):
+        return jsonify({"ok": False, "error": "task not found"}), 404
+    tasks_module.schedule_task(tid, for_date=for_date)
+    return jsonify({"ok": True, "task": tasks_module.get_task(tid)})
+
+
+@assistant_bp.route("/tasks/<tid>/start", methods=["POST"])
+def tasks_start(tid: str):
+    """Запустить через activity_log. Returns {ok, activity_id}."""
+    if not tasks_module.get_task(tid):
+        return jsonify({"ok": False, "error": "task not found"}), 404
+    aid = tasks_module.start_task(tid)
+    if aid is None:
+        return jsonify({"ok": False, "error": "task already done/abandoned"}), 409
+    return jsonify({
+        "ok": True,
+        "activity_id": aid,
+        "task": tasks_module.get_task(tid),
+    })
+
+
+@assistant_bp.route("/tasks/<tid>/done", methods=["POST"])
+def tasks_done(tid: str):
+    if not tasks_module.get_task(tid):
+        return jsonify({"ok": False, "error": "task not found"}), 404
+    tasks_module.complete_task(tid)
+    return jsonify({"ok": True, "task": tasks_module.get_task(tid)})
+
+
+@assistant_bp.route("/tasks/<tid>/defer", methods=["POST"])
+def tasks_defer(tid: str):
+    """Body: {new_deadline?: float (unix ts)}."""
+    if not tasks_module.get_task(tid):
+        return jsonify({"ok": False, "error": "task not found"}), 404
+    data = request.get_json(silent=True) or {}
+    tasks_module.defer_task(tid, new_deadline=data.get("new_deadline"))
+    return jsonify({"ok": True, "task": tasks_module.get_task(tid)})
+
+
+@assistant_bp.route("/tasks/<tid>/abandon", methods=["POST"])
+def tasks_abandon(tid: str):
+    """Body: {reason?: str}."""
+    if not tasks_module.get_task(tid):
+        return jsonify({"ok": False, "error": "task not found"}), 404
+    data = request.get_json(silent=True) or {}
+    tasks_module.abandon_task(tid, reason=data.get("reason"))
+    return jsonify({"ok": True, "task": tasks_module.get_task(tid)})
+
+
+@assistant_bp.route("/tasks", methods=["GET"])
+def tasks_list():
+    """Query params: status, category, deadline_before (unix ts), limit (≤500)."""
+    status = request.args.get("status") or None
+    category = request.args.get("category") or None
+    deadline_before = request.args.get("deadline_before")
+    if deadline_before:
+        try:
+            deadline_before = float(deadline_before)
+        except ValueError:
+            deadline_before = None
+    limit = min(500, max(1, int(request.args.get("limit") or 100)))
+    items = tasks_module.list_tasks(
+        status=status, category=category,
+        deadline_before=deadline_before, limit=limit,
+    )
+    return jsonify({"ok": True, "tasks": items, "count": len(items)})
+
+
+@assistant_bp.route("/tasks/backlog-for-day", methods=["GET"])
+def tasks_backlog_for_day():
+    """Query: date (YYYY-MM-DD?). Returns candidate'ы для briefing."""
+    target_date = request.args.get("date") or None
+    items = tasks_module.list_backlog_for_day(target_date=target_date)
+    return jsonify({"ok": True, "tasks": items, "count": len(items)})

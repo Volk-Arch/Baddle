@@ -289,6 +289,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # _notified_lag, _last_sync_seeking, _last_proactive_alert_ts удалены
         # — их роль берёт Dispatcher (budget + dedup_key + window_s).
         self._last_evening_retro_date: str = ""  # YYYY-MM-DD последнего ретро (используется detector'ом)
+        self._last_touch_reset_date: str = ""    # YYYY-MM-DD последнего W12 touch reset
         self._last_heartbeat = 0.0
         self._last_dmn_deep = 0.0  # таймер DMN autonomous deep-research
         self._last_dmn_converge = 0.0  # таймер server-side tick-autorun до STABLE
@@ -656,6 +657,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                 self._check_user_surprise()         # HRV spike + text markers
                 self._check_workspace_cleanup()     # archive expired ws nodes (10 min)
                 self._check_workspace_select()      # W14.5b: emit accumulating (5 min)
+                self._check_touch_reset()           # W12 part А: midnight tasks touched_today reset
             except Exception as e:
                 log.warning(f"[cognitive_loop] error: {e}")
 

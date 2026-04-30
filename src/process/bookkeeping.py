@@ -1,6 +1,6 @@
 """BookkeepingMixin — все periodic _check_* для CognitiveLoop (W14.7 extract).
 
-Из cognitive_loop.py extracted 11 _check_* методов (~628 LOC):
+Из cognitive_loop.py extracted 12 _check_* методов (~628 LOC):
 
   - _check_workspace_cleanup    archive expired workspace nodes (10 min)
   - _check_workspace_select     periodic select+commit accumulating (5 min)
@@ -13,6 +13,7 @@
   - _check_agency_update        plan completion EMA (1 hour)
   - _check_activity_cost        energy debit per category (per tick)
   - _check_graph_flush          auto-save graph to disk (2 min)
+  - _check_touch_reset          W12 part А: midnight tasks touched_today (1/day)
 
 Pure helpers (W13 #10 split — IO + business mixing untangled):
   - _compute_prime_directive_snapshot  RGK + freeze + sync_error → dict (no IO)
@@ -615,6 +616,25 @@ class BookkeepingMixin:
     # Phase B (2026-04-25): сама logic переехала в `detect_sync_seeking`
     # (src/detectors.py). Helper `_generate_sync_seeking_message` остаётся
     # здесь — детектор вызывает его через `ctx.loop._generate_sync_seeking_message(...)`.
+
+    def _check_touch_reset(self):
+        """W12 part А: midnight cron — clear touched_today flags.
+
+        Once per local date: при первом tick'е после смены даты вызывает
+        `tasks.reset_touched_flags()`. Tracking — `_last_touch_reset_date`
+        (str YYYY-MM-DD).
+        """
+        from datetime import date as _date
+        today_str = _date.today().isoformat()
+        if self._last_touch_reset_date == today_str:
+            return
+        self._last_touch_reset_date = today_str
+        try:
+            from .. import tasks
+            tasks.reset_touched_flags()
+            log.debug(f"[touch_reset] cleared touched_today flags для {today_str}")
+        except Exception as e:
+            log.debug(f"[touch_reset] failed: {e}")
 
     def _check_activity_cost(self):
         """Списывает daily energy по категории текущей активной задачи.
