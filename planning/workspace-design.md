@@ -265,7 +265,21 @@ for node in graph.nodes:
 
 **Risk:** confidence потеряет ground truth если decay incorrectly tuned. Mitigation: сохранять `confidence_at_promote` отдельным полем, чтобы можно было восстановить если decay over-aggressive.
 
-### W14.9 — Lazy LTM recall queue (~1-2ч) ✅ done 2026-04-30 (infra only — wiring `execute_deep` to add queries deferred)
+### W14.9 — Lazy LTM recall queue (~1-2ч) 🔶 partial 2026-04-30
+
+**Сделано:** workspace API (`add_note_query` / `list_pending_queries` /
+`mark_query_answered`) + W14.8 consumer (queries → `nodes_near` → answer
+в `ltm_recall_overnight` workspace для morning).
+
+**TODO:** wiring callsites — нет caller'ов которые добавляют queries:
+- `execute_deep` если max_tokens cap'нул retrieval (отложено в W15 Power
+  territory когда retrieval-gate заточится под energy budget).
+- assist response с low-confidence через surprise indicator (нужен W14.X
+  surprise gate hook).
+- `/assist/recall?q=...` immediate-recall endpoint (cheap, можно сейчас).
+
+Без caller'ов queue infra работает но не наполняется → W14.8 query
+processing — no-op ветка пока wiring не подключён.
 
 Дневной режим: workspace **не делает** broad recall на каждое user-message. Hot path остаётся cheap (in-memory operations only).
 
