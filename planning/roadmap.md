@@ -66,43 +66,9 @@ Workspace primitive — единственный path: detector → Signal → D
 
 ## 🌊 Активные волны
 
-### W6 — Routes investigate-tier
+### W6 — Routes audit ✅ closed 2026-05-01
 
-После workspace primitive (закрыт 2026-04-30 — см. [docs/workspace.md](../docs/workspace.md)) часть routes ниже либо мигрируют под workspace API, либо станут не нужны:
-
-
-| Route                                                    | Status    | Причина оставить пока                                                           |
-| -------------------------------------------------------- | --------- | ------------------------------------------------------------------------------- |
-| `/assist/history`                                        | DEAD      | Time-series snapshots — может пригодиться для timeline после workspace          |
-| `/goals/solved/<ref>`                                    | DEAD      | Single snapshot retrieval — для UI deep-link на завершённую цель                |
-| `/patterns`, `/patterns/run`                             | DEAD      | Legacy weekday×category pattern-detector (pre-Signal) — оценить после workspace |
-| `/sensor/readings`, `/sensor/aggregate`                  | DEAD      | Wire когда реальные адаптеры (Polar/AppleWatch) появятся                        |
-| `/graph/self`, `/graph/self/similar`                     | DEAD      | History-as-graph view — может уйти в workspace timeline                         |
-| `/graph/actions-timeline`                                | DEAD      | Action Memory timeline — wire в /lab или workspace                              |
-| `/graph/render-node`                                     | DEAD      | Partial render — orphan, скорее delete                                          |
-| `/graph/brainstorm-seed`                                 | DEAD      | Seed для DMN bridge — internal?                                                 |
-| `/graph/consolidate`, `/graph/synthesize`, `/graph/tick` | DEAD/STUB | Manual triggers — часть может быть STUB логикой, exp-tier                       |
-| `/graph/horizon-feedback`                                | USED?     | Feedback в Horizon — проверить deeper grep                                      |
-| `/graph/compare`                                         | USED?     | Diff UI — проверить deeper grep                                                 |
-| `/hrv/calibrate`                                         | DEAD      | Для setup-flow physical device                                                  |
-
-
-**Re-audit pass:** для каждой DEAD/USED? row решить keep / delete. Workspace + committed action queries дают новый legitimate use case.
-
-**Dev-only (keep):** `/debug/alerts/trigger-all` — force-run всех alert checkers, curl для отладки.
-
----
-
-### W8 — rgk-spec strategic gaps — ✅ closed 2026-04-30
-
-[docs/rgk-spec.md](../docs/rgk-spec.md) §6 «Расхождения» — все актуальные пункты закрыты:
-
-- **#1 ✅** sync_regime → R/C projection (table over `user.mode` × `system.mode` × levels). `compute_sync_regime` теперь derived label, гистерезис R↔C наследуется автоматически.
-- **#2 ✅** Counter-wave (closed 2026-04-30 audit как no-op — 2-layer penalty в Dispatcher + workspace.select уже централизована).
-- **#3 ✅** balance() как control signal: `is_push_muted(rgk) = (mode == 'C') OR (balance > 1.5)` — extension R/C logic. Apathy (`balance < 0.5`) — tone gate (gentle тон сохраняется).
-- **#4 deferred** glutamate (rgk-spec §4) — 6-я ось, нет clear feeder. Подключим когда Polar H10 BLE adapter даст реальную physical activity intensity.
-
-Memory snapshot: `git log --grep="W8"`.
+11 routes без frontend usage классифицированы (см. [cleanup-plan.md § Routes audit](cleanup-plan.md)): 0 legacy для drop, 10 **forgotten-to-wire** (см. § 🔌 Forgotten-to-wire выше с UI sketches + estimates), 3 debug helpers keep. Smoke tests: [tests/test_routes_smoke.py](../tests/test_routes_smoke.py) — registry guard.
 
 ---
 
@@ -223,7 +189,6 @@ Tasks bias correction — absorbed в Slice 0e per-category PersonalState poster
 ### Резонансные
 
 - [ ] **Дыхательный режим** — Baddle предлагает 5→5 / 4-4-4-4 / 4-7-8 при рассогласовании frequency_regime. Action Memory cycle закрывает обучение по outcome. Bonus: User GABA boost feeder через breathing detection. Spec — [breathing-mode.md](breathing-mode.md). **~5ч**.
-- [x] ~~**Резонансный промпт-preset**~~ ✅ done 2026-04-30. Chat UI dropdown 🔵/🔴/⚪/✏️ + шаблон `[Контекст волны] [Состояние] [Запрос] [Параметры]` через `/` cmd menu (4 preset items). Auto-detect через `frequency_regime` → `freq_hint_*` инжектится в system prompt в `_fastpath_chat` + `execute_deep`. Spec — [../docs/resonance-prompt-preset.md](../docs/resonance-prompt-preset.md).
 - [ ] **Snapshot-якорь узора при перерыве** — когда юзер прерывает работу (close session, switch context, idle >10мин), фиксировать текущую геометрию конуса + frequency_regime + active session_indices в `data/anchor_snapshots.jsonl`. При возврате — restore-предложение «продолжить узор» с этими параметрами. Идея: вход в поток после перерыва стоит 15-40 мин восстановления — anchor может сократить. A/B измеримо. **~3ч** (backend + UI prompt). Из chat-export 2026-04-22..24.
 - [ ] **Cone-viz controls (рычаги конуса как инструмент)** — текущий `baddle-cone-svg` показывает форму как индикатор. Сделать его **управляемым**: ширина (aperture slider), длина (horizon slider), направление (mode dropdown). Юзер видит и управляет геометрией внимания напрямую. Зависит от aperture фичи (cheap). **~2ч** UI после aperture. Из chat-export.
 
@@ -231,7 +196,6 @@ Tasks bias correction — absorbed в Slice 0e per-category PersonalState poster
 
 - [ ] **RAG в `execute_deep` и `_fastpath_chat`** — similar past nodes/outcomes через `distinct()` к query, инжект в prompt. Pump/DMN частично делают это, нужно довести до всех путей. **~3-5ч**.
 - [ ] **META-вопросы — ночная генерация «что ты не заметил»** — два scout-моста обнаруживают общий абстрактный паттерн → вопрос. Зависит от того что scout реально находит мосты. **~2-3ч**.
-- [x] ~~**Beta-prior на confidence**~~ ✅ done 2026-04-26. Sidecar Beta-prior на nodes: `alpha/beta` + cached `confidence_total` + `confidence_ci` рядом с scalar `confidence` (last остался authoritative из `_bayesian_update_distinct` + RPE feedback). `_bump_evidence(node, supports, strength)` обновляет alpha/beta параллельно в evidence path. UI: 5-й tab «📐 Calib» в Outcome dashboard — 95% CI band вокруг `sync_error_ema_slow` daily + verdict («CI узкий — калибровка установилась» / средний / широкий). 7 property tests. Через 2 мес use покажет сужение CI = реальная calibration.
 - [ ] **Beta-prior consumers — подключить CI к решениям** — сейчас `confidence_ci` чистый observable. Behavioral change только когда подключим consumers:
   - **Action Memory tone-scoring через CI overlap** — `score_action_candidates` сейчас выбирает greedy max. С CI: «два кандидата с overlap'ом → пробуем оба пополам, не winner-take-all». Закладывается exploration на маленьких выборках. **~1-2ч.**
   - **Conservative confidence gate** — где сейчас `if confidence > 0.6` (verify threshold) → `if confidence_ci_lower > 0.6` (примет решение только когда CI узкий И mean высокий). Применимо к auto-promote thought→hypothesis, evidence sufficiency check, suggest-when-confident. Trade-off: slower decisions, точнее. **~2ч.**
@@ -372,14 +336,12 @@ Single source of truth для известного tech debt и documented от�
 
 | #   | Угол                                                                                                                                                                | Где                                            | Plan                                                                                                                                                                                  |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Test coverage для 8 новых io/routes/ файлов не добавлен                                                                                                             | `tests/`                                       | Wire smoke tests `tests/test_routes_smoke.py` через Flask test_client при touching любой route. Не блокер пока existing integration tests pass                                        |
-| 2   | W14.9 wiring callsites не подключены — queue infra без auto-caller'ов (manual recall работает) | `src/assistant_exec.py` execute_deep + `src/io/routes/chat.py` /assist | 1 hook оставшийся: **(B)** `execute_deep` retrieval-gate (max_tokens cap → `add_note_query`) — **W15 territory** (Power.cogload даст cap-сигнал когда retrieval gating станет energy-driven). **(A) ✅ done 2026-04-30** — `/assist/recall?q=...` endpoint в `io/routes/chat.py` (POST с `q`, `limit≤20`, optional `node_id` для analytics через `add_note_query`). **(C) ✅ done 2026-04-30** — surprise gate в low-conf assist response закрыт через analogy_probe detectors (см. [docs/synchronization.md](../docs/synchronization.md)). |
-| 3   | W14.8 quality(N) = urgency only — спецификация требует «evidence/references/recency» composite                                                                        | `src/process/night_cycle.py:_integrate_workspace` | Текущее MVP: workspace ноды с urgency < 0.2 → archived_low_quality. Расширить когда W15 Power даст explicit quality formula или после use observations покажут где simplification жмёт |
-| 4   | W6 routes investigate-tier — после W14 несколько DEAD-routes стали legitimate, нужен re-audit                                                                          | `src/io/routes/misc.py` + W6 table выше          | Pass через W6 table: для каждой DEAD/USED? row решить keep / delete. Workspace + committed action queries дают новый legitimate use case |
-| 5   | **Resonance / calibration EN i18n** — все probe questions / briefing axis labels / refine prompts / calibrate modal только RU                                              | `src/transfer/analogies.py` `QUESTIONS` + `src/process/briefings.py` `_AXIS_LABELS_RU` + `static/js/assistant.js` calibrate/probe modals | Для второго юзера русскоговорящего — не блокер. До B2C — добавить EN versions всех strings (~1-2ч если делать целиком). Можно поэтапно по мере появления EN-юзеров |
-| 6   | **Resonance refine examples narrow source** — `pull_resonance_examples` читает только `analogies_log.jsonl` (accepted answers). Не включает `user_chat` / accepted feedback / morning briefing engagement | `src/transfer/refine.py` | Расширить source до broader user-style sample: workspace nodes `actor='user'` + accepted feedback context. ~30-60 мин. Block: убедиться что quality > noise |
-| 7   | **Resonance embedding sync API call** — `_resonance_score` делает `api_get_embedding` на каждый user submit (~2-3s latency)                                                | `src/transfer/analogies.py` apply_response | Async: показать accepted state immediately, blend chem в background. Или batched через workspace.add. Не блокер пока latency приемлима. ~1-2ч |
-| 8   | **assistant.js orphan calibrate UI code** — fetch к `/tasks/calibrate*` routes которые удалены в Slice 0e snос demo seed. Modal код в assistant.js dead-on-call | `static/js/assistant.js` (~lines 5722, 5771) | Wave: W17 frontend split или dedicated 30-min cleanup — удалить calibrateModal block + fetch wrappers |
+| 1   | W14.9 wiring callsites не подключены — queue infra без auto-caller'ов (manual recall работает) | `src/assistant_exec.py` execute_deep + `src/io/routes/chat.py` /assist | 1 hook оставшийся: **(B)** `execute_deep` retrieval-gate (max_tokens cap → `add_note_query`) — **W15 territory** (Power.cogload даст cap-сигнал когда retrieval gating станет energy-driven). **(A) ✅ done 2026-04-30** — `/assist/recall?q=...` endpoint в `io/routes/chat.py` (POST с `q`, `limit≤20`, optional `node_id` для analytics через `add_note_query`). **(C) ✅ done 2026-04-30** — surprise gate в low-conf assist response закрыт через analogy_probe detectors (см. [docs/synchronization.md](../docs/synchronization.md)). |
+| 2   | W14.8 quality(N) = urgency only — спецификация требует «evidence/references/recency» composite                                                                        | `src/process/night_cycle.py:_integrate_workspace` | Текущее MVP: workspace ноды с urgency < 0.2 → archived_low_quality. Расширить когда W15 Power даст explicit quality formula или после use observations покажут где simplification жмёт |
+| 3   | **Resonance / calibration EN i18n** — все probe questions / briefing axis labels / refine prompts / calibrate modal только RU                                              | `src/transfer/analogies.py` `QUESTIONS` + `src/process/briefings.py` `_AXIS_LABELS_RU` + `static/js/assistant.js` calibrate/probe modals | Для второго юзера русскоговорящего — не блокер. До B2C — добавить EN versions всех strings (~1-2ч если делать целиком). Можно поэтапно по мере появления EN-юзеров |
+| 4   | **Resonance refine examples narrow source** — `pull_resonance_examples` читает только `analogies_log.jsonl` (accepted answers). Не включает `user_chat` / accepted feedback / morning briefing engagement | `src/transfer/refine.py` | Расширить source до broader user-style sample: workspace nodes `actor='user'` + accepted feedback context. ~30-60 мин. Block: убедиться что quality > noise |
+| 5   | **Resonance embedding sync API call** — `_resonance_score` делает `api_get_embedding` на каждый user submit (~2-3s latency)                                                | `src/transfer/analogies.py` apply_response | Async: показать accepted state immediately, blend chem в background. Или batched через workspace.add. Не блокер пока latency приемлима. ~1-2ч |
+| 6   | **assistant.js orphan calibrate UI code** — fetch к `/tasks/calibrate*` routes которые удалены в Slice 0e snос demo seed. Modal код в assistant.js dead-on-call | `static/js/assistant.js` (~lines 5722, 5771) | Wave: W17 frontend split или dedicated 30-min cleanup — удалить calibrateModal block + fetch wrappers |
 
 ---
 
@@ -399,17 +361,17 @@ Single source of truth для известного tech debt и documented от�
 
 ---
 
-## 🔬 Research notes (queue.txt 2026-04-27/28)
+## 🔬 Research notes
 
-Из заметок Игоря — направления для исследования, не immediate impl.
+Направления для исследования, не immediate impl.
 
-- **openmythos-style архитектура** — данные снова и снова прогоняются по слоям (iterative refinement через layered passes). Resonance с W14.5 cross-обработка между similar workspace candidates. Investigate: применимо ли как фоновый pass в DMN cycle?
-- **Звуковой интерфейс без текста** — alternative I/O channel. Resonance с резонансной оптикой проекта (другая bandwidth для коммуникации). После реальных HRV adapter'ов и B2C pilot.
-- **EEG интеграция** — альтернативный sensor (брат HRV, но для мозга). Подходит к sensors package (W11 #4). Прямо измеряет brain oscillations что в РГК — 5-axis chem (corollary к sync_error_wave, см. [docs/synchronization.md](../docs/synchronization.md)).
-- **Астроциты как архитектурный pattern** — non-neuronal слой который modulate synapses + housekeeping ночью (глимфатическая clean-up). Resonance с W14.11 synaptic homeostasis. **Возможный architectural insight:** разделить «neurons-слой» (active processing) и «glia-слой» (background cleanup). У нас сейчас всё в одном workspace. Глия = ночной cycle? Investigate.
-- **Procrastination на тяжёлых задачах** (низкий DA expected, высокий 5HT cost) — мозг скатывается в простые решения. Detect через РГК-state (low DA + high freeze.imbalance + open heavy goal): предлагать decompose в малые шаги. Counter-wave principle (не давить, разбивать). ~2-3ч когда W15 готов.
-- **Evening seed для завтра** — 1-2 конкретных следующих шага вечером перед сном. Снижает morning friction. Расширение `_check_evening_retro`. ~1-2ч.
-- **Ответы в карточках вместо chat input** (Игорь, 2026-04-30) — `analogy_probe` card имеет inline textarea + submit (reference impl). Pattern мог бы заменить bookmark modal, intent_confirm, profile_clarify, decompose, food_pick, checkin. Локальность контекста (вопрос + ответ вместе), меньше modals, чистота chat history. → **архитектурная импликация в Open arch question #5** «Card как primitive ветвления графа»: ответ в карточку = новая нода с edge к card-node = topic selection становится физическим выбором. Три механизма (создание/выбор темы/ветвление) коллапсируются в один gesture. **Implementation план:** [card-branching-design.md](card-branching-design.md).
+- **openmythos-style** — iterative layered refinement passes; resonance с W14.5 cross-processing. Применимо как фоновый DMN pass?
+- **Звуковой интерфейс** — alternative I/O bandwidth. После реальных HRV adapter'ов и B2C pilot.
+- **EEG** — альтернативный sensor (брат HRV); прямо измеряет brain oscillations corollary к sync_error_wave. Sensors package (W11 #4).
+- **Астроциты как pattern** — split «neurons-слой» (active processing) vs «glia-слой» (background housekeeping). Глия = ночной cycle?
+- **Procrastination на тяжёлых задачах** — low DA + high 5HT cost → детект и decompose в малые шаги (counter-wave). ~2-3ч.
+- **Evening seed** — 1-2 конкретных шага вечером перед сном, снижает morning friction. Расширение `_check_evening_retro`. ~1-2ч.
+- **Ответы в карточках** — pattern из `analogy_probe`. Архитектурная импликация → Open Q #5 (card branching).
 
 ---
 
