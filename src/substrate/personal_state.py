@@ -31,8 +31,21 @@ obs_var → wider CI, evidence накапливается медленнее.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import time
+from collections import deque
+from dataclasses import dataclass, field
 from typing import Optional
+
+
+# Recovery tracking constants (Slice 0g): how много recovery events
+# нужно для valid personal_τ estimate; max буфер.
+_RECOVERY_MIN_SAMPLES = 3
+_RECOVERY_BUFFER_SIZE = 20
+# Deviation detection — sustained-signal approach (counts consecutive obs):
+_DEVIATION_OBS_SIGMA_HIGH = 2.0    # obs > 2σ from posterior_mean = deviating
+_DEVIATION_OBS_SIGMA_LOW = 1.0     # obs < 1σ = calm
+_DEVIATION_PERSIST_COUNT = 3       # 3 consecutive deviating → entry
+_RECOVERY_PERSIST_COUNT = 3        # 3 consecutive calm → exit
 
 
 # ── Median-person prior loader ────────────────────────────────────────────
@@ -193,24 +206,42 @@ class PersonalState:
 
     Self-knowledge: `state.is_confident(threshold)` показывает сходимость
     posterior'а — system знает где не уверена.
+
+    Slice 0g: tracks recovery τ — медианное время от deviation event
+    (|mean - prior_mean| > 2σ) до возврата (< 1σ). `personal_tau_s` →
+    seconds, observable. Replaces hardcoded `Decays.X` концептуально:
+    отражает реальную inertia этого юзера на этой оси.
     """
     mean: float
     variance: float
     evidence_count: int = 0
     axis_name: str = ""
+    # Slice 0g: recovery tracking. Frozen prior reference + state machine
+    # с sustained-signal counters (отлавливает persistent shift, не outliers).
+    _prior_mean: float = 0.5
+    _prior_var: float = 1.0
+    _is_deviated: bool = False
+    _deviation_start_ts: Optional[float] = None
+    _consecutive_deviating: int = 0
+    _consecutive_calm: int = 0
+    _recovery_durations: deque = field(
+        default_factory=lambda: deque(maxlen=_RECOVERY_BUFFER_SIZE)
+    )
 
     @classmethod
     def from_prior(cls, axis_name: str) -> "PersonalState":
         """Cold-start с median-person prior. Posterior wide; работает с
         первого тика, сужается с evidence."""
         m, v = get_axis_prior(axis_name)
-        return cls(mean=m, variance=v, evidence_count=0, axis_name=axis_name)
+        return cls(mean=m, variance=v, evidence_count=0, axis_name=axis_name,
+                   _prior_mean=m, _prior_var=v)
 
-    def update(self, observations: dict) -> bool:
+    def update(self, observations: dict, ts: Optional[float] = None) -> bool:
         """Online Bayesian update от multi-source observations.
 
         Args:
             observations: `{sensor_name: value}` available channels.
+            ts: optional timestamp для recovery tracking. Default time.time().
 
         Returns:
             True если хотя бы один sensor применился (positive weight для
@@ -219,12 +250,69 @@ class PersonalState:
         agg = aggregate_multi_source(observations, self.axis_name)
         if agg is None:
             return False
-        obs_mean, obs_var = agg
+        obs_mean, _obs_var = agg
+        wall_ts = ts if ts is not None else time.time()
+        # Slice 0g: track recovery on incoming observation (before update).
+        # Sharp obs > 2σ from posterior → deviation start; close obs → recovery.
+        self._track_recovery(obs_mean, wall_ts)
         self.mean, self.variance = bayesian_update(
-            self.mean, self.variance, obs_mean, obs_var,
+            self.mean, self.variance, obs_mean, _obs_var,
         )
         self.evidence_count += 1
         return True
+
+    def _track_recovery(self, obs_value: float, ts: float) -> None:
+        """Sustained-signal state machine: calm → deviated → calm.
+
+        Uses **prior sigma** как fixed reference scale (не posterior sigma
+        который shrinks с evidence). Deviation от prior baseline detected
+        consistently regardless того сколько evidence накопилось.
+
+        Counts consecutive observations:
+        - |obs - prior_mean| > 2σ_prior → consecutive_deviating++
+        - |obs - prior_mean| < 1σ_prior → consecutive_calm++
+        - Между (1σ-2σ) — ambiguous, oba counter не растут
+
+        Entry: 3 consecutive deviating obs (sustained perturbation).
+        Exit: 3 consecutive calm obs (sustained recovery).
+
+        Эта logic robust к outliers и не affected variance shrinkage.
+        """
+        sigma = self._prior_var ** 0.5
+        if sigma <= 1e-9:
+            return
+        obs_dev = abs(obs_value - self._prior_mean) / sigma
+        if obs_dev > _DEVIATION_OBS_SIGMA_HIGH:
+            self._consecutive_deviating += 1
+            self._consecutive_calm = 0
+        elif obs_dev < _DEVIATION_OBS_SIGMA_LOW:
+            self._consecutive_calm += 1
+            self._consecutive_deviating = 0
+        # Между порогами — counters stay (no progress, no reset).
+        if (not self._is_deviated and
+                self._consecutive_deviating >= _DEVIATION_PERSIST_COUNT):
+            self._is_deviated = True
+            self._deviation_start_ts = ts
+        elif (self._is_deviated and
+              self._consecutive_calm >= _RECOVERY_PERSIST_COUNT):
+            if self._deviation_start_ts is not None:
+                duration = ts - self._deviation_start_ts
+                if duration > 0:
+                    self._recovery_durations.append(duration)
+            self._is_deviated = False
+            self._deviation_start_ts = None
+
+    @property
+    def personal_tau_s(self) -> Optional[float]:
+        """Median recovery time in seconds. None пока меньше N samples.
+
+        Replaces concept «`Decays.X = 0.9` тik-window»: actual inertia
+        этого юзера на этой оси. Бабушкин τ может быть 600s, парня 60s.
+        """
+        if len(self._recovery_durations) < _RECOVERY_MIN_SAMPLES:
+            return None
+        sorted_durs = sorted(self._recovery_durations)
+        return sorted_durs[len(sorted_durs) // 2]
 
     @property
     def ci_width(self) -> float:
@@ -255,18 +343,33 @@ class PersonalState:
         return (float(current) - self.mean) / sigma
 
     def to_dict(self) -> dict:
-        return {
+        out = {
             "mean": self.mean,
             "variance": self.variance,
             "evidence_count": self.evidence_count,
             "axis_name": self.axis_name,
+            "_prior_mean": self._prior_mean,
+            "_prior_var": self._prior_var,
         }
+        if self._recovery_durations:
+            out["_recovery_durations"] = list(self._recovery_durations)
+        return out
 
     @classmethod
     def from_dict(cls, d: dict) -> "PersonalState":
-        return cls(
+        state = cls(
             mean=float(d.get("mean", 0.5)),
             variance=float(d.get("variance", 1.0)),
             evidence_count=int(d.get("evidence_count", 0)),
             axis_name=str(d.get("axis_name", "")),
+            _prior_mean=float(d.get("_prior_mean", 0.5)),
+            _prior_var=float(d.get("_prior_var", 1.0)),
         )
+        recovery = d.get("_recovery_durations") or []
+        if isinstance(recovery, list):
+            for dur in recovery[-_RECOVERY_BUFFER_SIZE:]:
+                try:
+                    state._recovery_durations.append(float(dur))
+                except (TypeError, ValueError):
+                    continue
+        return state

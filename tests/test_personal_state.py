@@ -321,3 +321,97 @@ def test_cold_start_behavior_first_tick(mock_median_person):
     # normalized_deviation работает с первого тика
     dev = state.normalized_deviation(0.6)
     assert dev > 0
+
+
+# ── Slice 0g: personal τ recovery tracker ────────────────────────────────
+
+
+def test_personal_tau_none_until_min_samples(mock_median_person):
+    """Без recovery events — personal_tau_s = None."""
+    state = PersonalState.from_prior("hyst")
+    assert state.personal_tau_s is None
+
+
+def test_recovery_event_recorded_on_return_to_baseline(mock_median_person):
+    """Deviation > 2σ затем возврат < 1σ → recovery duration recorded."""
+    state = PersonalState.from_prior("hyst")
+    # Push posterior strongly (low obs_var) toward 0.9 — fast deviation
+    base_ts = 1000.0
+    # Multiple sharp updates → mean drift into deviated zone
+    for i in range(15):
+        state.update({"hrv_coherence": 0.95}, ts=base_ts + i)
+    # Mean now far from prior 0.5 — deviated
+    assert state._is_deviated is True
+    # Now drive back toward 0.5
+    for i in range(50):
+        state.update({"hrv_coherence": 0.5}, ts=base_ts + 100 + i)
+    # Should have recorded one recovery duration
+    assert len(state._recovery_durations) >= 1
+    duration = state._recovery_durations[0]
+    assert duration > 0
+
+
+def test_personal_tau_median_after_three_recoveries(mock_median_person):
+    """3+ recovery events → median = personal_tau_s."""
+    state = PersonalState.from_prior("hyst")
+    # Manually pump 3 deviation/recovery cycles
+    for cycle in range(3):
+        base = 1000.0 + cycle * 1000
+        # Deviate
+        for i in range(15):
+            state.update({"hrv_coherence": 0.95}, ts=base + i)
+        # Recover
+        for i in range(30):
+            state.update({"hrv_coherence": 0.5}, ts=base + 100 + i * 5)
+    assert len(state._recovery_durations) >= 3
+    tau = state.personal_tau_s
+    assert tau is not None
+    assert tau > 0
+
+
+def test_recovery_duration_persists_via_to_dict(mock_median_person):
+    """_recovery_durations serializes / restores."""
+    state = PersonalState.from_prior("hyst")
+    state._recovery_durations.append(120.0)
+    state._recovery_durations.append(180.0)
+    state._recovery_durations.append(240.0)
+    d = state.to_dict()
+    assert "_recovery_durations" in d
+    restored = PersonalState.from_dict(d)
+    assert len(restored._recovery_durations) == 3
+    assert restored.personal_tau_s == 180.0  # median
+
+
+def test_no_recovery_for_continuous_baseline_obs(mock_median_person):
+    """Constant baseline observations → no deviations registered."""
+    state = PersonalState.from_prior("hyst")
+    for i in range(30):
+        state.update({"hrv_coherence": 0.5}, ts=1000.0 + i)
+    assert state._is_deviated is False
+    assert len(state._recovery_durations) == 0
+    assert state.personal_tau_s is None
+
+
+def test_granny_vs_guy_different_recovery_rates(mock_median_person):
+    """Бабушка медленно восстанавливается (τ большой), парень быстро."""
+    granny = PersonalState.from_prior("hyst")
+    guy = PersonalState.from_prior("hyst")
+
+    # Both have 3 deviation cycles; granny takes 5x longer to recover
+    for cycle in range(3):
+        # Granny: deviation at base, recovery 500s later
+        granny_base = 1000.0 + cycle * 5000
+        for i in range(15):
+            granny.update({"hrv_coherence": 0.95}, ts=granny_base + i)
+        for i in range(30):
+            granny.update({"hrv_coherence": 0.5}, ts=granny_base + 100 + i * 20)
+        # Guy: deviation at base, recovery 100s later (5x faster)
+        guy_base = 1000.0 + cycle * 1000
+        for i in range(15):
+            guy.update({"hrv_coherence": 0.95}, ts=guy_base + i)
+        for i in range(30):
+            guy.update({"hrv_coherence": 0.5}, ts=guy_base + 50 + i * 4)
+
+    assert granny.personal_tau_s is not None
+    assert guy.personal_tau_s is not None
+    assert granny.personal_tau_s > guy.personal_tau_s
