@@ -19,7 +19,7 @@ order + вспомогательные (reference / context) + deprecated.
 
 2. **РГК — резонатор как substrate.** Не «контейнер state», а **физическая модель**: 5 chem-параметров (DA/5-HT/NE/ACh/GABA) + R/C bit + balance() формула. Всё остальное (capacity-зоны, sync_regime, named_state) — **проекции** одного резонатора через `project(domain)`. Каскад зеркал = **пара** связанных резонаторов (user mirror + system mirror) ([rgk-spec.md](rgk-spec.md), [neurochem-design.md](neurochem-design.md)).
 
-3. **7 правил как проекции одной модели.** Любая фича — выражение одного из них. Сигнал → Signal/Dispatcher. Метрика → EMA. Знание → нода графа. Рассуждение → distinct(). Автономное поведение → PE. State → резонатор. Не давить → R/C инверсия ([architecture-rules.md](architecture-rules.md)).
+3. **10 правил как проекции одной модели.** Любая фича — выражение одного из них. Сигнал → Signal/Dispatcher. Метрика → EMA. Знание → нода графа. Рассуждение → distinct(). Автономное поведение → PE. State → резонатор. Не давить → R/C инверсия. Continuous decision layer (Rule 8). Substrate posteriors не stored constants (Rule 9). Никаких legacy fallback (Rule 10) ([architecture-rules.md](architecture-rules.md)).
 
 **Bottom-up инкрементальная разработка.** Проект не спроектирован сверху — concepts накопились (нейрохимия + Bayes + конус + HRV + Friston), потом коллапсировали в РГК как unifying frame. То же продолжается: `workspace` (STM/LTM scope), `Power` (единая метрика нагрузки) — добавляются через scope над графом и derived метрики, без новых подсистем.
 
@@ -62,9 +62,9 @@ hypotheses с validation paths через `data/prime_directive.jsonl` и accumu
 | «Резонансная оптика / единый словарь?» | [resonance-model](resonance-model.md) — mapping «концепт ↔ Baddle ↔ код» |
 | «Что такое РГК?» | [rgk-spec](rgk-spec.md) — спецификация физической модели + mapping к коду |
 | «Divergence / convergence как универсальный паттерн?» | [universe-as-git](universe-as-git.md) Глава 8 — память, обучение, творчество |
-| «Какие принципы дизайна?» | [architecture-rules](architecture-rules.md) — 7 правил + фильтр для новых фич |
+| «Какие принципы дизайна?» | [architecture-rules](architecture-rules.md) — 10 правил + фильтр для новых фич |
 | «STM/LTM, рабочая память?» | [workspace](workspace.md) — scope над графом + дневной/ночной циклы |
-| «Сложность, нагрузка, capacity budget?» | [power](power.md) — единая метрика через `Power = U×V×P×interest×chem_modulator` |
+| «Сложность, нагрузка, capacity budget?» | [power](power.md) — концепты V/U/P/interest/contours; форма реализации [loop-engine](loop-engine.md) — 5 петель + Dispatcher policy + per-task vector cost |
 | «Как другой юзер быстро попадёт в узор?» | [synchronization](synchronization.md) — resonance transfer через аналогии (coarse → fine) |
 | «Как откалибровать оценку сложности задач?» | [calibration](calibration.md) — few-shot cold-start (W16.3) + long-term loop (pending data) |
 | «Что не решено?» | [planning/roadmap § Открытые архитектурные вопросы](../planning/roadmap.md) |
@@ -82,7 +82,7 @@ hypotheses с validation paths через `data/prime_directive.jsonl` и accumu
 *Архитектура мышления на фундаментальном уровне.*
 
 2. [full-cycle.md](full-cycle.md) *(20 мин)* — полный цикл: статика + динамика, data flow одного запроса, lifecycle goal'а, три контура замкнутости.
-3. [architecture-rules.md](architecture-rules.md) *(15 мин)* — 7 правил архитектуры (Signal / EMA / Graph / distinct / PE / Resonator / Counter-wave) + фильтр для новых фич. Meta-обзор поверх остальных глав.
+3. [architecture-rules.md](architecture-rules.md) *(15 мин)* — 10 правил архитектуры (Signal / EMA / Graph / distinct / PE / Resonator / Counter-wave / Continuous decision layer / Personal posteriors / No fallback) + фильтр для новых фич. Meta-обзор поверх остальных глав.
 4. [nand-architecture.md](nand-architecture.md) *(30 мин)* — весь Baddle на одном примитиве `distinct()`. Эмерджентная логика, Git-версионирование графа.
 5. [cone-design.md](cone-design.md) *(15 мин)* — байесовский конус: 5 операций вокруг prediction error + универсальный ритм divergence/convergence, резонансные параметры конуса.
 6. [friston-loop.md](friston-loop.md) *(20 мин)* — **canonical PE layer**: 2 предиктора (user/self), 5 PE-каналов, `imbalance_pressure` aggregate, прайм-директива через `prime_directive.jsonl`. Читается рано — все последующие главы опираются на эту оптику.
@@ -162,7 +162,8 @@ imbalance_pressure без контекста.
 | [rgk-spec.md](rgk-spec.md) | **Спецификация физической модели РГК.** Аксиомы + математическое выражение + маппинг к коду. Стратегический документ — корни большинства последующих правил |
 | [universe-as-git.md](universe-as-git.md) | Универсальный паттерн divergence ↔ convergence (Глава 8 — память, творчество). Корни workspace/Power концепций |
 | [workspace.md](workspace.md) | Рабочая память (STM) между divergent generation и graph (LTM). Scope над графом, дневной/ночной циклы, NREM/REM/homeostasis параллели |
-| [power.md](power.md) | Единая метрика сложности/нагрузки. `Power = U × V × P × interest × chem_modulator` через 3 контура capacity. Унифицирует estimated_complexity / cognitive_load / urgency / dispatcher.budget |
+| [power.md](power.md) | Единая метрика сложности/нагрузки. Концепции V/U/P/interest/contours/daily_spent через 3 контура capacity (phys/affect/cogload). Унифицирует estimated_complexity / cognitive_load / urgency / dispatcher.budget |
+| [loop-engine.md](loop-engine.md) | Реализация loop engine (Slice 5 closed): 5 stateless петель → POLICY_TABLE → Dispatcher policy. Per-task vector cost projection (V/U/interest/contours) для briefing filter |
 | [synchronization.md](synchronization.md) | Resonance transfer protocol (W16 ✅). Концепция + реализация: analogy injection / few-shot calibration / adiabatic morning briefing / outbound LLM refine. Ответ на Origin question (foundation § Origin) |
 | [calibration.md](calibration.md) | Bias correction для tasks complexity (W16.3). Few-shot cold-start (5 ref tasks × 5 categories) + long-term loop (Phase 3.1 pending data). Resonance reinterpretation Beta-prior CI band |
 | [positioning.md](positioning.md) | AHI как когнитивный шлюз (manifesto). Почему прослойка между человеком и AGI обязательна — даже при зрелом AGI. 4 структурные причины (исполнение vs вероятность, bandwidth ~50 бит/с, регуляторика, эпистемологический зазор). Корни Habr-статьи |
@@ -233,7 +234,7 @@ Docs-дерево растёт как книга, а не как свалка.
 
 **Workspace** — рабочая память (STM). Scope над графом с `expires_at`. Дневной режим — cheap in-memory; ночной — sequential integration с LTM. См. [workspace.md](workspace.md).
 
-**Power** — единая метрика сложности/нагрузки. `U × V × P × interest × chem_modulator`. Унифицирует estimated_complexity / cognitive_load / urgency / budget. Vector по 3 контурам capacity. См. [power.md](power.md).
+**Power** — единая метрика сложности/нагрузки. Концепции V (volume) / U (uncertainty) / P (time pressure) / interest / contours (phys/affect/cogload) / daily_spent. Реализована через loop engine + per-task vector cost. См. [power.md](power.md) + [loop-engine.md](loop-engine.md).
 
 **ProtectiveFreeze** *(deprecated)* — был отдельный класс, удалён в B5 W3. Pressure-layer (conflict_accumulator + silence_pressure + imbalance_pressure + sync_error EMA + freeze_active flag) живёт в `_rgk` напрямую.
 

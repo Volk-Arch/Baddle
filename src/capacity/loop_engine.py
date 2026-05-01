@@ -9,7 +9,7 @@ fallback B1_Homeostasis). `B4_Calibration` не competing — параллель
 always-on signal пропорциональный sync_error_slow; `is_calibrating`
 exposes его как boolean для caller integration.
 
-См. `planning/loop-engine-design.md` для математики и обоснования весов.
+См. `docs/loop-engine.md` для математики и обоснования весов.
 """
 from __future__ import annotations
 

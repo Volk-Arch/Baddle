@@ -4,7 +4,7 @@
 > **Триггеры:**
 > - [architecture-rules.md § Правило 8](../docs/architecture-rules.md) — discrete buckets и hardcoded thresholds в decision layer = архитектурный долг.
 > - [architecture-rules.md § Правило 9](../docs/architecture-rules.md) — substrate parameters это distributions, не stored constants. Personal через данные, не подгонку.
-> **Заменяет:** [power-implementation.md](power-implementation.md) (sub-waves под старую формулу — устарел).
+> **Реализован:** loop engine = живая система (см. [docs/loop-engine.md](../docs/loop-engine.md)).
 > **Не реализован.** Этот документ — план перехода project-wide.
 > **Эффект:** ожидаемое сокращение кода + единый source of truth (РГК + cone), вместо параллельных bucket-слоёв и stored tuning constants.
 
@@ -454,7 +454,7 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 | **2. frequency_regime in decisions** | ✅ done | — | См. ниже § Slice 2 deferred |
 | **3. named_state branching** | ✅ done | — | См. ниже § Slice 3 deferred |
 | **4. severity buckets** | ✅ done | — | См. ниже § Slice 4 deferred |
-| **5. Power formula → loop engine** | ✅ done | — | Phase A: `src/capacity/` standalone (21 tests). Phase B: loop fields в `prime_directive.jsonl`. Phase C: `Dispatcher.dispatch(..., policy=...)` urgency floor + budget override (10 tests). Phase D: `_project_task_cost` + `can_take_task` per Power inputs + `select_tasks_for_briefing(rgk=)` vector cost filter (17 tests). Phase E: audit-only — detector gates `pressure>=0.66` keep как semantic protection, не redundant с dispatcher floor. См. ниже § Slice 5 deferred |
+| **5. Power formula → loop engine** | ✅ done | — | См. [docs/loop-engine.md](../docs/loop-engine.md) (live arch). Phase A: `src/capacity/` standalone. Phase B: loop fields в `prime_directive.jsonl`. Phase C: `Dispatcher.dispatch(..., policy=...)` urgency floor + budget override. Phase D: `_project_task_cost` + `can_take_task` per Power inputs + `select_tasks_for_briefing(rgk=)` vector cost filter. Phase E: audit-only — detector gates `pressure>=0.66` keep как semantic protection. 48 tests. См. ниже § Slice 5 deferred |
 | 6. bias_per_category | ✅ via 0e | — | absorbed в Slice 0e — `РГК.personal_categories` |
 | **7. surprise/HRV thresholds** | ✅ done | — | См. ниже § Slice 7 deferred |
 | **8. consolidation thresholds** | ✅ audit-only | — | См. ниже § Slice 8 audit |

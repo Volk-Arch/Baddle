@@ -9,7 +9,7 @@ Policy router (`policy_router.py`) maps dominant loop → dispatcher policy
 {filter, tone, suggest, budget_mode}. BUDGET_MAP and FILTER_URGENCY_FLOOR
 parameterize emission strictness per loop.
 
-См. `planning/loop-engine-design.md` для full spec.
+См. `docs/loop-engine.md` для arch reference.
 """
 
 from .loop_engine import (
