@@ -454,7 +454,7 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 | **2. frequency_regime in decisions** | ✅ done | — | См. ниже § Slice 2 deferred |
 | **3. named_state branching** | ✅ done | — | См. ниже § Slice 3 deferred |
 | **4. severity buckets** | ✅ done | — | См. ниже § Slice 4 deferred |
-| 5. Power formula → loop engine | 🚧 Phases A+B+C done | 4-7ч left | Phase A: `src/capacity/` standalone + 21 tests. Phase B: `dominant_loop` + `loop_activations` в `prime_directive.jsonl` через `record_tick`. Phase C: `Dispatcher.dispatch(..., policy=...)` urgency floor + budget override; cognitive_loop wires policy from dominant. 10 integration tests. Phases D-E pending — full spec [loop-engine-design.md](loop-engine-design.md) |
+| **5. Power formula → loop engine** | ✅ done | — | Phase A: `src/capacity/` standalone (21 tests). Phase B: loop fields в `prime_directive.jsonl`. Phase C: `Dispatcher.dispatch(..., policy=...)` urgency floor + budget override (10 tests). Phase D: `_project_task_cost` + `can_take_task` per Power inputs + `select_tasks_for_briefing(rgk=)` vector cost filter (17 tests). Phase E: audit-only — detector gates `pressure>=0.66` keep как semantic protection, не redundant с dispatcher floor. См. ниже § Slice 5 deferred |
 | 6. bias_per_category | ✅ via 0e | — | absorbed в Slice 0e — `РГК.personal_categories` |
 | **7. surprise/HRV thresholds** | ✅ done | — | См. ниже § Slice 7 deferred |
 | **8. consolidation thresholds** | ✅ audit-only | — | См. ниже § Slice 8 audit |
@@ -597,16 +597,18 @@ duplication**. Иначе долг копится тихо.
 
 **What changed:** docstrings classification only. No code change in this slice.
 
-#### Slice 5 Phases A+B+C (loop engine + observability + dispatcher policy) deferred
+#### Slice 5 deferred (closed wave)
 
-- **Phase D (task cost projection)** — `_project_task_cost` + `can_take_task` в `tasks.py`; `select_tasks_for_briefing` filter'ит per Power inputs (V/U/interest/contours) после complexity-based filter. Следующий отрезок.
-- **Phase E (detector cleanup)** — `detect_capacity_red_state` / `detect_low_capacity_heavy` могут читать `dominant_loop == "B3_Recovery"` вместо `pressure >= 0.66`. Optional simplification, после Phase D.
+- **Phase E (detector cleanup) — audit-only.** Spec предлагал `detect_capacity_red_state` / `detect_low_capacity_heavy` читать `dominant_loop == "B3_Recovery"` вместо `pressure >= 0.66`. После audit: gate в детекторе **semantic protection**, не redundant. detect_capacity_red_state emit'ит `urgency = 0.5 + 0.4 × pressure` ∈ [0.5, 0.9]; при `pressure = 0` urgency = 0.5 что эмитилось бы для B1 (adaptive floor 0.5) даже когда нет «red state» — это noise. Dispatcher policy floor (Phase C) дополнительный filter на urgency, не замена detector semantic gate. Detector gate keep, no code change.
 - **Initial weights bio-prior** — coefficient'ы `2.0 * drift + 1.5 * lw_p + ...` в activation funcs выбраны из spec (bio-обоснованы качественно, конкретные значения произвольны). Calibration через B4 future Slice 5b. До observation jsonl — distribution dominant_loop неизвестна.
 - **Loop transition smoothness** — sharp R1→R2 при one observation pulse может cause UX whiplash. EMA на dominant_loop переход (require sustained N ticks) — defer to v2.
 - **B4 как always-on signal** — текущий choice: `select_dominant` исключает B4, parallel signal через `is_calibrating`. Альтернатива (B4 dominant если sync_error > 0.6) deferred.
-- **Phase C: `int(BUDGET_MAP[mode])` floor** — float→int conversion для compatibility с `budget_per_window: int`. R2_Stress: 1.5 → 1; B3_Recovery: 0.5 → 0 (only critical bypass). Semantically OK (нельзя emit 1.5 alerts/window), но фактически расширяет default 5 → variable {8, 5, 4, 1, 0}. Future: переключить `budget_per_window` на float если нужно «soft» rate (например через probabilistic emit per tick). Deferred.
+- **Phase C: `int(BUDGET_MAP[mode])` floor** — float→int conversion для compatibility с `budget_per_window: int`. R2_Stress: 1.5 → 1; B3_Recovery: 0.5 → 0 (only critical bypass). Semantically OK (нельзя emit 1.5 alerts/window), но фактически расширяет default 5 → variable {8, 5, 4, 1, 0}. Future: переключить `budget_per_window` на float если нужно «soft» rate (probabilistic emit per tick). Deferred.
 - **Phase C: policy не affects accumulating path.** Workspace accumulating signals идут через workspace.add(accumulate=True), bypass'ят dispatcher counter-wave + budget gate. Loop policy (urgency_floor + budget) не применяется к accumulating. Per Rule 7: workspace.select сам применяет throttling. Spec § «Dispatcher rewrites accumulating signals path» — deferred (не v1 scope).
 - **`is_calibrating` consumer.** B4_Calibration сейчас logged через `loop_activations` dict но боевой consumer (UI / weight adjustment) ещё не wired. Future Slice 5b: B4 trend модулирует loop weights (sync_error_slow → reduce contributing input weights в R/B activations).
+- **Phase D: `select_tasks_for_briefing(rgk=None)` остаётся optional.** Все existing callers кроме `briefings.py:_briefing_tasks` не передают rgk → backward compat. Если хотим vector cost universal — sweep callers и сделать rgk required. Не блокирует функциональность.
+- **Phase D: `_project_task_cost` math константы.** `(0.5 + 0.5×U)` U-modulation, `(2.0 - interest)` interest-anti-modulation — multiplicative form chosen для preserving spec. Per Rule 8 это уже weighted blend, не if/branch — но конкретные коэффициенты эмпирические. Будущая calibration через B4 sync_error feedback может tune.
+- **Phase D: `_DEFAULT_CONTOURS_PER_CATEGORY` median-person prior.** 5 hardcoded distributions (work cogload-heavy, health phys-heavy, etc.). Per Rule 9 § Median-person prior acceptable, но конкретные значения произвольные. Future: posterior per user (как `personal_categories` в Slice 0e — но для контуров). Deferred — не блокирует, fallback ОК.
 
 #### Slice 9 (final audit) — 2 fixes + classification всех остальных constants
 

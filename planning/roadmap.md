@@ -31,9 +31,9 @@
 
 ## 📍 Где сейчас
 
-**End of 2026-05-01 (Rule 9 + Slice 0 + decision layer continuous: Slices 1-4, 7-9 closed).**
+**End of 2026-05-01 (Rule 9 + Slice 0 + decision layer continuous: Slices 1-9 closed).**
 
-608 passed, 1 skipped. Pyflakes 0. Substrate level Rule 9 closed:
+656 passed, 1 skipped. Pyflakes 0. Substrate level Rule 9 closed:
 - 8 axes держат `PersonalState(mean, var, evidence)` posterior с median-person prior
 - 25+ sensors (HRV + 6 proxies + checkin/ach/gaba/surprise/conflict/RPE/activity_log/task feedback)
 - Per-category posteriors replaced W16.3 `calibration.json`
@@ -41,11 +41,13 @@
 
 Decision layer continuous: capacity_pressure / frequency_proximities / named_state proximities / severity_score / surprise strength — все continuous; UI labels (`zone`/`regime`/`ns_key`) живут параллельно для display/log only.
 
+Slice 5 loop engine закрыт: 5 stateless петель (R1_Flow / R2_Stress / B1_Homeostasis / B3_Recovery / B4_Calibration) с lateral inhibition; POLICY_TABLE → Dispatcher policy (urgency floor + budget); per-task vector cost projection (V/U/interest/contours) → `select_tasks_for_briefing` filter. Dominant loop пишется в `prime_directive.jsonl` для observability.
+
 Active candidates (`git log --oneline -10` для последних коммитов):
 
-- **Continuous substrate Slice 5** (~8-12ч) — Power → loop engine. Full spec в [loop-engine-design.md](loop-engine-design.md), 5 phases (A-E). Slice 0h (B4_Calibration sync_error feedback) встроена. Запускается отрезками 2-3ч.
-- **Slice 0g+** (replace `Decays.X` для substrate axes EMAs на personal_τ) — отложен, invasive (~50 feed sites + time_const mode). `personal_tau_s` уже observable; loop_engine может потреблять без replacement.
-- **Power inputs UI** (~2-3ч) — frontend chips/sliders для V/U/interest/contours. Backend готов (commit `1b8b8b4`). См. [continuous-substrate.md § Power frontend](continuous-substrate.md).
+- **Slice 0g+** (replace `Decays.X` для substrate axes EMAs на personal_τ) — отложен, invasive (~50 feed sites + time_const mode). `personal_tau_s` observable; loop_engine потребляет posteriors через mean без τ-aware. Запускается когда нужен time-aware decay.
+- **Slice 5b** (B4 adaptive weight calibration) — sync_error trend → tune coefficients в `_activate_*` activation funcs. Требует 7-30d real data для baseline distribution `dominant_loop`. См. [continuous-substrate.md § Slice 5 deferred](continuous-substrate.md).
+- **Power inputs UI** (~2-3ч) — frontend chips/sliders для V/U/interest/contours. Backend готов; vector cost projection теперь consumed.
 - **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5445 LOC → 12 файлов по UI домену.
 - **W6 routes re-audit** (~1-1.5ч) — после W14 часть DEAD routes стали orphan.
 - **#5 Card branching pilot** (~6-7ч) — generalize «answer in card» pattern. См. [card-branching-design.md](card-branching-design.md).

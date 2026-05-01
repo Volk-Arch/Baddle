@@ -750,24 +750,130 @@ def list_missing_power_inputs(target_date: Optional[str] = None) -> list[dict]:
 
 # ── Auto-scheduling matching algorithm ────────────────────────────────────
 
+# ── Power inputs cost projection (Slice 5 Phase D) ─────────────────────────
+
+
+_DEFAULT_CONTOURS_PER_CATEGORY: dict = {
+    "work":     {"phys": 0.05, "affect": 0.15, "cogload": 0.80},
+    "health":   {"phys": 0.70, "affect": 0.10, "cogload": 0.20},
+    "food":     {"phys": 0.60, "affect": 0.10, "cogload": 0.30},
+    "social":   {"phys": 0.10, "affect": 0.70, "cogload": 0.20},
+    "learning": {"phys": 0.00, "affect": 0.20, "cogload": 0.80},
+}
+_FALLBACK_CONTOURS = {"phys": 0.20, "affect": 0.30, "cogload": 0.50}
+
+
+def _default_contours_for_category(category: Optional[str]) -> dict:
+    """Median-person prior — куда задача данной category бьёт.
+
+    Из docs/power.md historical reference: marathon (health) — phys; LLM
+    chat (social/affect-heavy) — affect; работа над кодом (work) — cogload.
+    Если custom category → fallback distribution.
+    """
+    if category is None:
+        return dict(_FALLBACK_CONTOURS)
+    return dict(_DEFAULT_CONTOURS_PER_CATEGORY.get(category, _FALLBACK_CONTOURS))
+
+
+def _project_task_cost(task: dict) -> tuple[float, float, float]:
+    """Power inputs (V/U/interest/contours) → vector cost per контур.
+
+    V (volume) — объём шагов; U (uncertainty) — сколько неизвестных;
+    interest — мотивация (low interest усиливает «трату» при той же V/U).
+
+    Math:
+        base = V × (0.5 + 0.5×U) × (2 - interest), clamp [0, 1]
+        cost_phys    = base × contours.phys
+        cost_affect  = base × contours.affect
+        cost_cogload = base × contours.cogload
+
+    None-defaults: V=0.5, U=0.3, interest=0.5 (median-person prior).
+
+    Args:
+        task: task dict (см. `add_task`); читает volume/uncertainty/interest/
+              contours/category.
+
+    Returns:
+        (phys_cost, affect_cost, cogload_cost) ∈ [0, 1] each.
+    """
+    V = task.get("volume")
+    if V is None:
+        V = 0.5
+    U = task.get("uncertainty")
+    if U is None:
+        U = 0.3
+    interest = task.get("interest")
+    if interest is None:
+        interest = 0.5
+    V = max(0.0, min(1.0, float(V)))
+    U = max(0.0, min(1.0, float(U)))
+    interest = max(0.0, min(1.0, float(interest)))
+
+    base = V * (0.5 + 0.5 * U) * (2.0 - interest)
+    base = max(0.0, min(1.0, base))
+
+    contours = task.get("contours") or _default_contours_for_category(task.get("category"))
+    return (
+        base * float(contours.get("phys", 0.2)),
+        base * float(contours.get("affect", 0.3)),
+        base * float(contours.get("cogload", 0.5)),
+    )
+
+
+def can_take_task(task: dict, rgk) -> tuple[bool, Optional[str]]:
+    """Vector capacity check — выдержит ли user эту task сейчас.
+
+    Каждый контур имеет headroom = 1 - pressure_per_contour. Cost > headroom
+    на любом контуре → блокируем + возвращаем blocking contour name.
+
+    Args:
+        task: task dict с Power inputs (или их default).
+        rgk: РГК instance — `rgk.project("capacity")` даёт per-contour pressure.
+
+    Returns:
+        (ok: bool, blocking_contour: str | None). Когда ok=False — second
+        element name of overloaded contour ("phys" / "affect" / "cogload").
+    """
+    cost = _project_task_cost(task)
+    cap = rgk.project("capacity")
+    pressure_per_contour = (
+        float(cap.get("phys_pressure", 0.0)),
+        float(cap.get("affect_pressure", 0.0)),
+        float(cap.get("cogload_pressure", 0.0)),
+    )
+    contour_names = ("phys", "affect", "cogload")
+    for name, c, p in zip(contour_names, cost, pressure_per_contour):
+        if c > (1.0 - p):
+            return False, name
+    return True, None
+
+
 def select_tasks_for_briefing(pressure: float = 0.0,
                                 max_count: Optional[int] = None,
                                 target_date: Optional[str] = None,
+                                rgk=None,
                                 ) -> list[dict]:
-    """Slice 1 (Rule 8): continuous capacity-aware matching.
+    """Slice 1 (Rule 8): continuous capacity-aware matching + Slice 5 Phase D
+    vector cost projection.
 
     Args:
         pressure: capacity pressure ∈ [0, 1] (см. РГК.project("capacity")
                   ["pressure"]). 0 = green/no load, 1 = red/full overload.
         max_count: override default count.
         target_date: YYYY-MM-DD (default — сегодня).
+        rgk: optional РГК instance для per-contour vector cost filter (Slice 5
+             Phase D). None → only complexity filter (backward compat).
 
     Returns: 0..max_count tasks отфильтрованных + diversified by category.
 
-    Algorithm: smooth gradient вместо bucket-based:
-    - max_complexity = 1.0 - 0.7 × pressure   (0.0 → 1.0; 1.0 → 0.3)
-    - max_count       = round(4 × (1 - pressure))   (0.0 → 4; 1.0 → 0)
-    - Diversify by category — не более 1 на category если есть выбор.
+    Algorithm:
+      1. Smooth gradient bucket replacement (Slice 1):
+         - max_complexity = 1.0 - 0.7 × pressure   (0.0 → 1.0; 1.0 → 0.3)
+         - max_count       = round(4 × (1 - pressure))   (0.0 → 4; 1.0 → 0)
+      2. Bias-adjusted complexity filter (Slice 0e per-category posteriors).
+      3. Vector cost filter (Slice 5 Phase D) — если rgk задан, отбрасываем
+         tasks где `can_take_task` = False (cost > headroom на любом контуре).
+      4. Diversify by category — не более 1 на category если есть выбор.
     """
     pressure = max(0.0, min(1.0, float(pressure)))
     derived_max_complexity = max(0.0, 1.0 - 0.7 * pressure)
@@ -786,6 +892,11 @@ def select_tasks_for_briefing(pressure: float = 0.0,
         if adjusted_complexity(t.get("estimated_complexity"),
                                  t.get("category")) <= derived_max_complexity
     ]
+
+    # Slice 5 Phase D: vector cost filter. Skip tasks которые перегрузят
+    # любой контур поверх текущего pressure.
+    if rgk is not None:
+        filtered = [t for t in filtered if can_take_task(t, rgk)[0]]
 
     # Diversify by category — one of each first, then fill by priority.
     seen_categories: set = set()
