@@ -47,6 +47,11 @@
       "mean": 0.0,
       "variance": 0.04,
       "source": "Usage-driven counter. Starts clean (0); rises with conflict / silence / imbalance."
+    },
+    "category_default": {
+      "mean": 0.5,
+      "variance": 0.06,
+      "source": "Per-category estimation accuracy posterior (Slice 0e). Cold start = neutral 0.5 (perfect would-be calibration); evidence от completed tasks shifts mean. Replaces W16.3 bias_per_category."
     }
   },
 
@@ -164,6 +169,9 @@
       "agency": 0.3,
       "plasticity": 0.3
     },
+    "task_estimation_ratio": {
+      "category_default": 1.0
+    },
     "task_completion_event": {
       "gain": 0.4,
       "agency": 0.5
@@ -171,6 +179,11 @@
     "task_abandon_event": {
       "burnout": 0.4,
       "gain": 0.3
+    },
+    "task_complexity_revision": {
+      "plasticity": 0.5,
+      "gain": 0.3,
+      "category_default": 0.7
     },
 
     "session_duration": {

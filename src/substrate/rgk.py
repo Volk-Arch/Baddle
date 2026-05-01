@@ -241,6 +241,11 @@ class РГК:
         self._valence_recent: deque = deque(maxlen=_PROXY_VALENCE_WINDOW)
         self._mode_switch_ts: deque = deque(maxlen=_PROXY_MODE_WINDOW)
 
+        # Slice 0e: per-category personal posteriors (estimation accuracy
+        # tracker). Lazily created on first observation per category.
+        # Replaces W16.3 bias_per_category in data/calibration.json.
+        self.personal_categories: dict = {}
+
     # ── Personal posteriors (Rule 9) ──────────────────────────────────────
 
     def update_personal(self, observations: dict) -> int:
@@ -262,6 +267,34 @@ class РГК:
             if state.update(observations):
                 applied += 1
         return applied
+
+    def update_personal_category(self, category: str, observations: dict) -> bool:
+        """Per-category posterior update (Slice 0e).
+
+        Tracks estimation accuracy / completion patterns per category.
+        Replaces W16.3 `bias_per_category` (data/calibration.json).
+        Lazily creates PersonalState на первое observation для category.
+
+        Args:
+            category: task category name (work / health / etc. или custom).
+            observations: `{sensor_name: value}` — same convention as
+                          update_personal. Sensors lookups через global
+                          median_person.json sensor_reliability.
+
+        Returns: True если evidence applied, False иначе.
+        """
+        if not category or not observations:
+            return False
+        from .personal_state import PersonalState
+        if category not in self.personal_categories:
+            # All category posteriors share axis_name="category_default" —
+            # sensor weights resolved через единый axis в sensor_reliability.
+            # Posteriors сами independent (один dict entry per category),
+            # но share interpretation framework.
+            self.personal_categories[category] = PersonalState.from_prior(
+                "category_default"
+            )
+        return self.personal_categories[category].update(observations)
 
     def _compute_proxy_observations(self) -> dict:
         """Build proxy sensor values из rolling buffers. ∅ если samples < min.
@@ -813,9 +846,12 @@ class РГК:
                                          "rmssd":     self.hrv_rmssd}
                                      if self.hrv_coherence is not None else None,
             "_fb":                    dict(self._fb),
-            # Rule 9: personal posteriors per axis (Slice 0).
+            # Rule 9: personal posteriors per axis (Slice 0a/b).
             "personal":               {axis: state.to_dict()
                                           for axis, state in self.personal.items()},
+            # Slice 0e: per-category posteriors (replaces W16.3 calibration.json).
+            "personal_categories":    {cat: state.to_dict()
+                                          for cat, state in self.personal_categories.items()},
         }
 
     def load_user(self, d: dict) -> None:
@@ -891,6 +927,14 @@ class РГК:
                 axis_dump = personal_dump.get(axis)
                 if isinstance(axis_dump, dict):
                     self.personal[axis] = PersonalState.from_dict(axis_dump)
+        # Slice 0e: per-category posteriors restore. Empty dict если legacy.
+        cat_dump = d.get("personal_categories") or {}
+        if isinstance(cat_dump, dict):
+            self.personal_categories = {
+                cat: PersonalState.from_dict(state_d)
+                for cat, state_d in cat_dump.items()
+                if isinstance(state_d, dict)
+            }
 
     # ── Coupling + projections ────────────────────────────────────────────
 

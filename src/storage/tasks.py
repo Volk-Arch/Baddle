@@ -320,6 +320,82 @@ def add_task(text: str,
     return tid
 
 
+def _emit_personal_observations(observations: dict, category: Optional[str] = None) -> None:
+    """Slice 0e: feed task lifecycle events into PersonalState posteriors.
+
+    Best-effort — не должен ломать core task lifecycle если RGK недоступен
+    (например в isolated tests без singleton).
+    """
+    if not observations:
+        return
+    try:
+        from src.substrate import get_global_rgk
+        rgk = get_global_rgk()
+        rgk.update_personal(observations)
+        if category:
+            rgk.update_personal_category(category, observations)
+    except Exception as e:
+        log.debug(f"_emit_personal_observations failed: {e}")
+
+
+def _resolve_actual_duration_min(task: dict) -> Optional[float]:
+    """Lookup actual duration через activity_log link.
+
+    Returns minutes (float) либо None если activity не linked / не stopped.
+    """
+    activity_id = task.get("activity_id")
+    if not activity_id:
+        return None
+    try:
+        from .activity_log import _replay as _act_replay
+        acts = _act_replay()
+        act = acts.get(activity_id)
+        if not act:
+            return None
+        started = act.get("started_at")
+        stopped = act.get("stopped_at")
+        if started is None or stopped is None:
+            return None
+        seconds = float(stopped) - float(started)
+        if seconds <= 0:
+            return None
+        return seconds / 60.0
+    except Exception:
+        return None
+
+
+def _task_completion_observations(task: dict) -> dict:
+    """Compute observations dict для completed task.
+
+    Always emits `task_completion_event = 1.0`. Если есть estimated_duration_min
+    + actual из activity_log, добавляет:
+      - `task_estimation_accuracy` ∈ [0, 1]: 1.0 = идеальная calibration
+        (feeds plasticity / gain — learning need).
+      - `task_estimation_ratio` ∈ [0, 1]: 0.5 = perfect, 1.0 = 2× under-est,
+        0.0 = 2× over-est (feeds category_default — directional bias).
+    """
+    obs = {"task_completion_event": 1.0}
+    estimated = task.get("estimated_duration_min")
+    if estimated is None:
+        return obs
+    try:
+        estimated = float(estimated)
+        if estimated <= 0:
+            return obs
+    except (TypeError, ValueError):
+        return obs
+    actual = _resolve_actual_duration_min(task)
+    if actual is None:
+        return obs
+    ratio = actual / estimated
+    # Symmetric accuracy bounded [0, 1]
+    dev = abs(ratio - 1.0)
+    obs["task_estimation_accuracy"] = max(0.0, 1.0 - min(1.0, dev))
+    # Directional ratio normalized: 0.5 = perfect, 1.0 = 2× under (or more).
+    obs["task_estimation_ratio"] = max(0.0, min(1.0, ratio / 2.0))
+    return obs
+
+
 def schedule_task(task_id: str, for_date: Optional[str] = None) -> None:
     """Постановить задачу на день. Default: сегодня."""
     _append({
@@ -360,7 +436,14 @@ def start_task(task_id: str) -> Optional[str]:
 
 
 def complete_task(task_id: str) -> None:
+    """Mark task done. Slice 0e: emits task_completion_event +
+    task_estimation_accuracy (если есть actual duration) → personal posteriors,
+    включая per-category."""
+    task = get_task(task_id)
     _append({"action": "done", "id": task_id})
+    if task is not None:
+        obs = _task_completion_observations(task)
+        _emit_personal_observations(obs, category=task.get("category"))
 
 
 def defer_task(task_id: str, new_deadline: Optional[float] = None) -> None:
@@ -374,10 +457,17 @@ def defer_task(task_id: str, new_deadline: Optional[float] = None) -> None:
 
 
 def abandon_task(task_id: str, reason: Optional[str] = None) -> None:
+    """Slice 0e: abandon emits task_abandon_event → burnout / gain / category posteriors."""
+    task = get_task(task_id)
     entry = {"action": "abandon", "id": task_id}
     if reason:
         entry["reason"] = reason
     _append(entry)
+    if task is not None:
+        _emit_personal_observations(
+            {"task_abandon_event": 1.0},
+            category=task.get("category"),
+        )
 
 
 def touch_task(task_id: str) -> None:
@@ -505,20 +595,31 @@ def update_task_complexity(task_id: str,
                             estimated_complexity: float) -> bool:
     """Обновить estimated_complexity post-factum (вечернее ретро prompt).
 
-    Returns True если applied. Spec phase 3 calibration: оценка сложности
-    при создании vs surprise_at_start (фактическая PE) → bias correction
-    через месяц. Без estimate'ов calibration loop не запустится.
+    Returns True если applied. Slice 0e: revision = explicit user evidence —
+    delta vs old value feeds task_complexity_revision sensor (per-category +
+    plasticity/gain).
     """
-    if get_task(task_id) is None:
+    task = get_task(task_id)
+    if task is None:
         return False
     clamped = _clamp_unit(estimated_complexity)
     if clamped is None:
         return False
+    old_value = task.get("estimated_complexity")
     _append({
         "action": "update",
         "id": task_id,
         "fields": {"estimated_complexity": clamped},
     })
+    # Revision strength: |new - old|; max 1.0 mismatch = strong evidence.
+    if old_value is not None:
+        try:
+            delta = abs(float(clamped) - float(old_value))
+            # accuracy = 1 - delta (perfect calibration if no revision needed)
+            obs = {"task_complexity_revision": max(0.0, 1.0 - delta)}
+            _emit_personal_observations(obs, category=task.get("category"))
+        except (TypeError, ValueError):
+            pass
     return True
 
 

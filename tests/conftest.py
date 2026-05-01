@@ -51,9 +51,11 @@ def temp_data_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(tasks, "_TASKS_FILE", tmp_data / "tasks.jsonl")
     monkeypatch.setattr(tasks._store, "path", tmp_data / "tasks.jsonl")
 
-    from src.storage import calibration
-    monkeypatch.setattr(calibration, "CALIBRATION_FILE",
-                        tmp_data / "calibration.json")
+    # Slice 0e: calibration moved to РГК.personal_categories. Reset global
+    # rgk per-test, чтобы posteriors не protekали между tests (calibration
+    # tests + task feedback tests могут ставить per-category state).
+    from src.substrate import reset_global_rgk
+    reset_global_rgk()
 
     # checkins/patterns/user_profile тоже делают `from .paths import X as Y`
     # — monkey-patch на paths.Y не меняет module.Y. Патчим явно.

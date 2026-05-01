@@ -1,10 +1,14 @@
-"""W16.3 — Few-shot bias calibration для tasks.
+"""W16.3 → Slice 0e: bias calibration через personal posteriors (Rule 9).
 
-Cold-start решение для bias correction: до того как накопится 30 samples
-для long-term loop (см. planning/calibration/calibration-tasks.md), юзер
-оценивает 3-5 reference tasks → linear fit → initial bias_coefficient
-для category. Bias применяется в `select_tasks_for_briefing` через
-`adjusted_complexity = estimated × bias`.
+Few-shot bias storage для tasks. До 2026-05-01 — отдельный JSON store с
+hard-coded clamp (W16.3). После Slice 0e bias живёт в `РГК.personal_categories`
+PersonalState posteriors per task category — continuous Bayesian update
+от каждого completed task.
+
+Поверх posterior сохранён few-shot interface для **cold-start seeding**:
+юзер на onboarding оценивает 3-5 reference tasks → posterior mean
+устанавливается на computed initial value, evidence_count seeded.
+После — каждый complete_task feeds posterior через update_personal_category.
 
 ## Resonance reinterpretation (W16.3 концептуальная часть)
 
@@ -18,40 +22,28 @@ Beta-prior CI band (existing infra: `node["confidence_ci"]`) получает
 Не новая метрика — другой lens на existing observable. UI tooltip может
 mention это в graph viewer.
 
-## Substrate
+## Storage
 
-Storage: `data/calibration.json` shape:
+`personal_categories[category]` — `PersonalState(mean, var, evidence)`,
+serialized в `serialize_user()` под ключом `personal_categories`. См.
+src/substrate/rgk.py.
 
-```json
-{
-  "by_category": {
-    "work":  {"bias": 1.4, "samples": 4, "method": "few_shot", "ts": 1234567890},
-    "food":  {"bias": 0.95, "samples": 3, "method": "few_shot", "ts": 1234567899}
-  },
-  "global_bias": 1.2,                           ← вычисляется отдельно (Phase 3.1)
-  "updated_at": 1234567890
-}
-```
+Bias factor = `posterior.mean × 2` (mean=0.5 → bias=1.0 perfect calib;
+mean=0.7 → 1.4× underestimation; mean=0.3 → 0.6× overestimation).
 
 См. также:
-  - planning/calibration/calibration-tasks.md (long-term loop spec)
+  - docs/architecture-rules.md § Правило 9
+  - planning/continuous-substrate.md § Slice 0e
   - docs/task-tracker-design.md §Калибровка сложности
 """
 from __future__ import annotations
 
-import json
 import logging
-import time
 from typing import Optional
-
-from ..paths import DATA_DIR
 
 log = logging.getLogger(__name__)
 
-CALIBRATION_FILE = DATA_DIR / "calibration.json"
-
-# Clamp на bias чтобы единичные huge outliers не крутили scheduling.
-# Разумный коридор для real-world planning fallacy.
+# Bias clamp коридор для real-world planning fallacy (preserved для UX).
 BIAS_MIN = 0.5
 BIAS_MAX = 2.0
 
@@ -110,49 +102,36 @@ def list_reference_tasks(category: str) -> list[dict]:
     return list(REFERENCE_TASKS.get(category) or [])
 
 
-# ── Storage ────────────────────────────────────────────────────────────────
-
-def _load() -> dict:
-    if not CALIBRATION_FILE.exists():
-        return {"by_category": {}, "global_bias": None, "updated_at": None}
-    try:
-        return json.loads(CALIBRATION_FILE.read_text(encoding="utf-8"))
-    except Exception as e:
-        log.warning(f"[calibration] load failed: {e}")
-        return {"by_category": {}, "global_bias": None, "updated_at": None}
-
-
-def _save(data: dict) -> None:
-    try:
-        CALIBRATION_FILE.parent.mkdir(parents=True, exist_ok=True)
-        CALIBRATION_FILE.write_text(
-            json.dumps(data, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
-    except Exception as e:
-        log.warning(f"[calibration] save failed: {e}")
-
+# ── Posterior accessor (Slice 0e — replaces calibration.json) ─────────────
 
 def get_bias_for_category(category: str) -> Optional[float]:
-    """Возвращает bias_coefficient для category или None если не калиброван.
+    """Bias factor для category из personal posterior.
 
-    Caller получает None → должен использовать 1.0 (no correction).
+    Returns: clamped bias ∈ [BIAS_MIN, BIAS_MAX] или None если posterior
+    cold (evidence_count == 0). Caller получает None → должен использовать
+    1.0 (no correction).
+
+    Math: bias = posterior_mean × 2.0
+        posterior 0.5 (perfect calibration prior) → bias 1.0
+        posterior 0.7 (consistently under-estimating) → bias 1.4
+        posterior 0.3 (consistently over-estimating) → bias 0.6
     """
-    data = _load()
-    entry = (data.get("by_category") or {}).get(category)
-    if not entry:
-        return None
-    bias = entry.get("bias")
-    if bias is None:
+    if not category:
         return None
     try:
-        return float(bias)
-    except (TypeError, ValueError):
+        from ..substrate import get_global_rgk
+        rgk = get_global_rgk()
+    except Exception:
         return None
+    state = rgk.personal_categories.get(category)
+    if state is None or state.evidence_count == 0:
+        return None
+    bias = state.mean * 2.0
+    return max(BIAS_MIN, min(BIAS_MAX, bias))
 
 
 def has_calibration(category: str) -> bool:
-    """True если для category уже есть calibration entry."""
+    """True если posterior для category имеет evidence (was seeded или updated)."""
     return get_bias_for_category(category) is not None
 
 
@@ -177,31 +156,41 @@ def _compute_bias_from_samples(samples: list[tuple[float, float]]) -> Optional[f
 
 def set_initial_bias(category: str,
                       samples: list[tuple[float, float]]) -> Optional[float]:
-    """Принять few-shot samples → compute bias → save в storage.
+    """Few-shot seed для personal_categories[category] posterior.
 
-    samples: [(anchor, user_estimate), ...]. Anchor = из REFERENCE_TASKS,
-    user_estimate = что юзер поставил на slider'е [0..1]. После N samples
-    (3-5 typical) → linear fit → save.
+    Принимает [(anchor, user_estimate), ...]. Anchor = из REFERENCE_TASKS,
+    user_estimate = что юзер поставил на slider'е [0..1]. Linear fit → bias →
+    seed posterior с computed initial mean (variance уменьшается через
+    `evidence_count` симулированный = len(samples)).
 
-    Returns: computed bias coefficient, или None если samples invalid.
+    Returns: computed bias coefficient, либо None если samples invalid.
     """
     if not samples or len(samples) < MIN_FEW_SHOT_SAMPLES:
         return None
     bias = _compute_bias_from_samples(samples)
     if bias is None:
         return None
-
-    data = _load()
-    by_cat = data.setdefault("by_category", {})
-    by_cat[category] = {
-        "bias":    round(bias, 3),
-        "samples": len(samples),
-        "method":  "few_shot",
-        "ts":      time.time(),
-    }
-    data["updated_at"] = time.time()
-    _save(data)
-    log.info(f"[calibration] {category}: bias={bias:.3f} from {len(samples)} samples")
+    try:
+        from ..substrate import get_global_rgk
+        from ..substrate.personal_state import PersonalState
+        rgk = get_global_rgk()
+    except Exception as e:
+        log.warning(f"[calibration] cannot seed posterior: {e}")
+        return bias
+    # Convert bias factor → ratio_normalized ∈ [0, 1]:
+    # bias 1.0 (no adjust) → mean 0.5; bias 2.0 → mean 1.0; bias 0.5 → mean 0.25
+    initial_mean = max(0.0, min(1.0, bias / 2.0))
+    # Initial variance reduced based on N samples — конvergence simulation.
+    # Default category_default prior var ≈ 0.06; after few-shot уменьшим до ~0.02.
+    initial_var = max(0.01, 0.06 / max(1, len(samples)))
+    rgk.personal_categories[category] = PersonalState(
+        mean=initial_mean,
+        variance=initial_var,
+        evidence_count=len(samples),
+        axis_name="category_default",
+    )
+    log.info(f"[calibration] {category}: seeded posterior mean={initial_mean:.3f} "
+             f"(bias={bias:.3f}) from {len(samples)} samples")
     return bias
 
 

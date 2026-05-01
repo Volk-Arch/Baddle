@@ -1,24 +1,21 @@
-"""W16.3 — Few-shot bias calibration tests.
+"""W16.3 → Slice 0e: bias calibration через personal posteriors.
 
 Покрывает:
   - Reference tasks library coverage по 5 categories
   - _compute_bias_from_samples (linear fit + clamp)
-  - set_initial_bias / get_bias_for_category storage round-trip
+  - set_initial_bias / get_bias_for_category posterior round-trip
   - has_calibration / adjusted_complexity behaviour
   - Endpoint /tasks/calibrate validation + happy path
   - Wire в select_tasks_for_briefing — bias filtering
+
+Slice 0e (2026-05-01): bias storage moved из calibration.json в РГК.personal_categories
+посterior. `temp_data_dir` autouse → resets global РГК per-test.
 """
 from __future__ import annotations
 
 import pytest
 
-
-@pytest.fixture(autouse=True)
-def _isolated_calibration(monkeypatch, tmp_path):
-    """Каждый тест с изолированным calibration.json."""
-    cal_file = tmp_path / "calibration.json"
-    monkeypatch.setattr("src.storage.calibration.CALIBRATION_FILE", cal_file)
-    yield cal_file
+pytestmark = pytest.mark.usefixtures("temp_data_dir")
 
 
 # ── Reference tasks library ────────────────────────────────────────────────
@@ -117,17 +114,18 @@ def test_has_calibration():
     assert has_calibration("work") is True
 
 
-def test_save_creates_proper_json(_isolated_calibration):
-    """Saved JSON содержит by_category + ts + samples count + method."""
-    import json
+def test_set_initial_bias_seeds_posterior():
+    """Posterior populated в РГК.personal_categories с evidence_count = len(samples)."""
     from src.storage.calibration import set_initial_bias
+    from src.substrate import get_global_rgk
     set_initial_bias("food", [(0.4, 0.5), (0.6, 0.7), (0.2, 0.3)])
-    data = json.loads(_isolated_calibration.read_text(encoding="utf-8"))
-    assert "food" in data["by_category"]
-    e = data["by_category"]["food"]
-    assert "bias" in e and "samples" in e and "method" in e and "ts" in e
-    assert e["method"] == "few_shot"
-    assert e["samples"] == 3
+    rgk = get_global_rgk()
+    state = rgk.personal_categories.get("food")
+    assert state is not None
+    assert state.evidence_count == 3
+    assert state.axis_name == "category_default"
+    # mean ≈ bias / 2 (under-est ratio normalized)
+    assert 0.0 < state.mean < 1.0
 
 
 # ── adjusted_complexity ────────────────────────────────────────────────────
@@ -141,11 +139,9 @@ def test_adjusted_complexity_no_calibration():
 
 def test_adjusted_complexity_with_calibration():
     from src.storage.calibration import set_initial_bias, adjusted_complexity
-    # Bias 1.5
     set_initial_bias("work", [(0.6, 0.4), (0.4, 0.25), (0.8, 0.5)])
-    bias = 1.55  # ~1.5 (rounded)
     adjusted = adjusted_complexity(0.5, "work")
-    assert 0.7 < adjusted < 0.85   # 0.5 * 1.5 ≈ 0.75
+    assert 0.7 < adjusted < 0.85   # 0.5 × ~1.5 ≈ 0.75
 
 
 def test_adjusted_complexity_clamped_to_1():
@@ -157,7 +153,7 @@ def test_adjusted_complexity_clamped_to_1():
 # ── Endpoint /tasks/calibrate ─────────────────────────────────────────────
 
 @pytest.fixture
-def client(_isolated_calibration):
+def client():
     from ui import app
     app.config["TESTING"] = True
     with app.test_client() as c:
