@@ -1,6 +1,8 @@
 """Detector layer — pure-function детекторы для Signal dispatcher.
 
-Заменяют 13 alert-emitting check-функций из `cognitive_loop.py`. Контракт:
+21 детектор: 3 state indicators + 4 simple + 5 medium + 4 heavy + 5
+analogy probes. Заменили исторический блок из 13 alert-emitting
+check-функций в `cognitive_loop.py`. Контракт:
 
     detect_X(ctx: DetectorContext) -> Optional[Signal]
 
@@ -1242,7 +1244,7 @@ def detect_physical_strain_probe(ctx: DetectorContext) -> Optional[Signal]:
         return None
 
 
-# ── DETECTORS registry — все 13 ────────────────────────────────────────────
+# ── DETECTORS registry — все 21 ────────────────────────────────────────────
 
 DETECTORS: list[Callable[[DetectorContext], DetectorReturn]] = [
     # State indicators (W14.5c) — заменили computed-on-the-fly блок в /assist/alerts.

@@ -1,6 +1,6 @@
 # Архитектурные правила Baddle
 
-> Девять правил, на которые проект коллапсирует. Каждая фича — выражение одного из них; новый тип логики — расширение конкретного правила, не отдельная подсистема.
+> Десять правил, на которые проект коллапсирует. Каждая фича — выражение одного из них; новый тип логики — расширение конкретного правила, не отдельная подсистема.
 
 ---
 
@@ -16,7 +16,7 @@
 
 **Контракт:** `Signal(type, urgency, content, expires_at, dedup_key, source)`. Детектор — pure-function `(ctx) -> Optional[Signal]`. Один dispatcher с attention-budget per window решает что эмитить, что дропнуть в `data/throttle_drops.jsonl`.
 
-**Каркас:** [src/process/signals.py](../src/process/signals.py) — `Dispatcher` + `Signal`. [src/process/detectors.py](../src/process/detectors.py) — 13 pure-function детекторов с urgency-эвристиками. Подключение: `cognitive_loop._loop` → собирает кандидаты → `dispatcher.dispatch(candidates, now, push_muted=...)` → `_add_alert` для emitted.
+**Каркас:** [src/process/signals.py](../src/process/signals.py) — `Dispatcher` + `Signal`. [src/process/detectors.py](../src/process/detectors.py) — 21 pure-function детектор с urgency-эвристиками (3 state indicators + 4 simple + 5 medium + 4 heavy + 5 analogy probes). Подключение: `cognitive_loop._loop` → собирает кандидаты → `dispatcher.dispatch(candidates, now, push_muted=..., policy=...)` → `_emit_alert` для emitted.
 
 **Что коллапсируется:** 21 throttle-каскад, 15+ `*_INTERVAL` констант, `_log_throttle_drop`, `SUGGESTIONS_MAX_PER_DAY`, per-detector quiet logic — всё либо встроено в dispatcher (budget/dedup/expires), либо умирает.
 

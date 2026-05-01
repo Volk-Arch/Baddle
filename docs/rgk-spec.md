@@ -1,8 +1,8 @@
 # РГК — Резонансно-Генерирующий Контур: спецификация физической модели Baddle
 
-> Зафиксировано 2026-04-25 после Phase A+B+C (consolidation phase done) — поверх 6 правил simplification-plan'а появилась **единая физическая модель**. РГК = унифицированный язык от химии до UI: волновая физика + 5-axis нейрохимия + порог с гистерезисом + R/C режимы.
+> Зафиксировано 2026-04-25. Единая физическая модель — волновая физика + 5-axis нейрохимия + порог с гистерезисом + R/C режимы.
 >
-> Документ — **стратегический** для следующей фазы рефакторинга. Цель: коллапсировать ~10000 строк Baddle в выражение одной модели (~2200 строк). Phase A/B/C — это слои проекций; РГК — субстрат под ними.
+> **Реализация:** Phase A+B+C+D (5-axis substrate + dual-pool→3-zone capacity + MetricRegistry + Signal/Dispatcher) closed 2026-04-25; Slice 0 (Rule 9: substrate parameters = personal posteriors через PersonalState) closed 2026-05-01. User-side `_rgk.user` теперь projection от 8 axes posteriors; system-side остался EMA-based. Decision layer (Slices 1-9) перешёл на continuous реализацию (capacity_pressure / frequency_proximities / named_state proximities / loop engine) — см. [planning/continuous-substrate.md](../planning/continuous-substrate.md).
 
 ---
 

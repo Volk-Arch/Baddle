@@ -66,7 +66,7 @@ hypotheses с validation paths через `data/prime_directive.jsonl` и accumu
 | «STM/LTM, рабочая память?» | [workspace](workspace.md) — scope над графом + дневной/ночной циклы |
 | «Сложность, нагрузка, capacity budget?» | [power](power.md) — концепты V/U/P/interest/contours; форма реализации [loop-engine](loop-engine.md) — 5 петель + Dispatcher policy + per-task vector cost |
 | «Как другой юзер быстро попадёт в узор?» | [synchronization](synchronization.md) — resonance transfer через аналогии (coarse → fine) |
-| «Как откалибровать оценку сложности задач?» | [calibration](calibration.md) — few-shot cold-start (W16.3) + long-term loop (pending data) |
+| «Как откалибровать оценку сложности задач?» | [calibration](calibration.md) — Slice 0e: per-category PersonalState posteriors через `complete_task` feedback (continuous Bayesian update, no separate calibration phase) |
 | «Что не решено?» | [planning/roadmap § Открытые архитектурные вопросы](../planning/roadmap.md) |
 
 ---

@@ -5,6 +5,12 @@
 >
 > **Pass-style:** chunked execution (2-3ч отрезки), priority order — сначала high-signal/low-effort, потом крупное.
 
+## Progress
+
+- ✅ **Pass 1 — Quick fixes** (D1-D8 + drops + roadmap touches). Drift fixed; calibration-tasks.md absorbed; chat-history-trim-plan.md dropped; orphan calibrate UI code zafiksирован как Y8.
+- ⏸ **Pass 4 — Decisions:** все 3 design docs **keep** per Igor 2026-05-01 (`ui-split-plan.md` live; `workspace-design.md` keep — W14.9 (B) недоделан + `docs/workspace.md` неполное описание = D10; `card-branching-design.md` keep для Q5).
+- 🔍 **D10 (новый finding):** `docs/workspace.md` не отражает реальную имплементацию workspace primitive end-to-end. **Add to Pass 5 — `src/memory/` subsystem audit** — sync под current code.
+
 ---
 
 ## Inventory snapshot

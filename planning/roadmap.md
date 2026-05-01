@@ -206,7 +206,7 @@ static/js/
 
 **Остаётся осознанное ожидание данных** для validation Testable Claim 8 (multi-user resonance transfer): через 2-3 нед use distribution `sync_error_ema_slow` сравнить before/after refactor + между users (single → 2-й юзер).
 
-Tasks bias correction (W16.3 reference anchors) — initial seed weights для loop activations; continuous adaptation через `B4_Calibration` петлю в substrate refactor. Spec: [calibration/calibration-tasks.md](calibration/calibration-tasks.md).
+Tasks bias correction — absorbed в Slice 0e per-category PersonalState posteriors. Continuous adaptation через `complete_task` feedback. См. [docs/calibration.md](../docs/calibration.md).
 
 ---
 
@@ -288,11 +288,8 @@ Tasks bias correction (W16.3 reference anchors) — initial seed weights для 
 > Multi-user replication через resonance transfer — substrate готов, validation pending 2-го юзера. См. [docs/synchronization.md](../docs/synchronization.md).
 
 ### #1 Personal capacity — prior, не constant
-**Проблема:** capacity thresholds хардкод. Один юзер — физик 14ч/день, другой — бабушка; система обрабатывает одинаково.
-**Направление:** Bayesian online EMA на `daily_spent + stop_events + nightly_hrv_rmssd` → per-user `{daily_max, daily_max_by_hour[weekday]}`.
-**Критерий:** A/B 2 недели static vs estimated. Принимаем если avg `sync_error` падает >15%.
-**Где:** новый `src/capacity/estimator.py`.
-**Блок:** минимум 1 мес реальных данных.
+
+**Status (2026-05-01):** **частично resolved через Slice 0** — все 8 substrate axes теперь PersonalState posteriors с median-person prior + multi-source proxy aggregator (Rule 9). Posterior sharpens с evidence, behaviour дрейфует к personal automatically. **Не закрыто:** `personal_capacity` per контур (peak observed daily throughput) — пока не tracked отдельно от axis posteriors. Future Slice 0g++ если нужен explicit per-contour throughput limit. Блок: 1 мес data.
 
 ### #2 6-я ось — VAD-Dominance уже есть, что после
 **Контекст:** 5-axis (DA/5HT/NE/ACh/GABA) реализована Phase D + B0/B4. `UserState.agency` (VAD-Dominance) собирается как aux observable.
@@ -356,9 +353,9 @@ Single source of truth для известного tech debt и documented от�
 | 3   | W14.8 quality(N) = urgency only — спецификация требует «evidence/references/recency» composite                                                                        | `src/process/night_cycle.py:_integrate_workspace` | Текущее MVP: workspace ноды с urgency < 0.2 → archived_low_quality. Расширить когда W15 Power даст explicit quality formula или после use observations покажут где simplification жмёт |
 | 4   | W6 routes investigate-tier — после W14 несколько DEAD-routes стали legitimate, нужен re-audit                                                                          | `src/io/routes/misc.py` + W6 table выше          | Pass через W6 table: для каждой DEAD/USED? row решить keep / delete. Workspace + committed action queries дают новый legitimate use case |
 | 5   | **Resonance / calibration EN i18n** — все probe questions / briefing axis labels / refine prompts / calibrate modal только RU                                              | `src/transfer/analogies.py` `QUESTIONS` + `src/process/briefings.py` `_AXIS_LABELS_RU` + `static/js/assistant.js` calibrate/probe modals | Для второго юзера русскоговорящего — не блокер. До B2C — добавить EN versions всех strings (~1-2ч если делать целиком). Можно поэтапно по мере появления EN-юзеров |
-| 6   | **Bias correction не surface'ится в UI** — backlog показывает raw `estimated_complexity`, не `adjusted_complexity`                                                          | `static/js/assistant.js` tasksRender + briefing tasks card | Phase 3.5 из [calibration-tasks.md](calibration/calibration-tasks.md) — tooltip «🟡 0.5 → 🔴 0.7 (×1.4)» для transparency. Без — юзер не видит как bias меняет scheduling. ~30 мин. См. [docs/calibration.md](../docs/calibration.md) |
-| 7   | **Resonance refine examples narrow source** — `pull_resonance_examples` читает только `analogies_log.jsonl` (accepted answers). Не включает `user_chat` / accepted feedback / morning briefing engagement | `src/transfer/refine.py` | Расширить source до broader user-style sample: workspace nodes `actor='user'` + accepted feedback context. ~30-60 мин. Block: убедиться что quality > noise |
-| 8   | **Resonance embedding sync API call** — `_resonance_score` делает `api_get_embedding` на каждый user submit (~2-3s latency)                                                | `src/transfer/analogies.py` apply_response | Async: показать accepted state immediately, blend chem в background. Или batched через workspace.add. Не блокер пока latency приемлима. ~1-2ч |
+| 6   | **Resonance refine examples narrow source** — `pull_resonance_examples` читает только `analogies_log.jsonl` (accepted answers). Не включает `user_chat` / accepted feedback / morning briefing engagement | `src/transfer/refine.py` | Расширить source до broader user-style sample: workspace nodes `actor='user'` + accepted feedback context. ~30-60 мин. Block: убедиться что quality > noise |
+| 7   | **Resonance embedding sync API call** — `_resonance_score` делает `api_get_embedding` на каждый user submit (~2-3s latency)                                                | `src/transfer/analogies.py` apply_response | Async: показать accepted state immediately, blend chem в background. Или batched через workspace.add. Не блокер пока latency приемлима. ~1-2ч |
+| 8   | **assistant.js orphan calibrate UI code** — fetch к `/tasks/calibrate*` routes которые удалены в Slice 0e snос demo seed. Modal код в assistant.js dead-on-call | `static/js/assistant.js` (~lines 5722, 5771) | Wave: W17 frontend split или dedicated 30-min cleanup — удалить calibrateModal block + fetch wrappers |
 
 ---
 
@@ -366,7 +363,7 @@ Single source of truth для известного tech debt и documented от�
 
 | Item                          | Decision                                                                                                                          | Re-trigger condition                                                                                |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `chat_history.py` trim        | **Не trim** — UI persistence layer complementary с workspace. См. module docstring + [chat-history-trim-plan.md](chat-history-trim-plan.md) если позже решим. | —                                                                                                   |
+| `chat_history.py` trim        | **Не trim** — UI persistence layer complementary с workspace. См. module docstring. | Если истории чата начнут перегружать UI / диск — пересмотр |
 | `synthesize_similar` strategy | **Generic text-concat MVP** (W14.5). Per-kind dispatch (`pump.scout` / `consolidation._collapse_cluster_to_node` / `SmartDC`) деферится — `_collapse_cluster_to_node` не реализован, SmartDC не callable primitive. ~3-5ч если делать. | Use observations покажут что concat-synthesis insufficient (low-quality summarized cards в feed)    |
 | Scout/bridges commit path     | **Immediate `record_committed`** для scout / dmn_bridge / dmn_deep. Accumulate=True path (cross-processing над bridges) — speculative. | Bridges станут потоком (background scout каждые 5 мин с регулярными hits) → переключить на accumulating |
 

@@ -748,7 +748,7 @@ UI layer чистый — branches на label string для rendering.
 - [docs/architecture-rules.md § Правило 8](../docs/architecture-rules.md) — discrete decision layer как долг
 - [docs/architecture-rules.md § Правило 9](../docs/architecture-rules.md) — substrate parameters это distributions, не stored constants. Rule 9 фундамент Slice 0
 - [docs/power.md](../docs/power.md) — concepts V/U/P/interest/contours preserved, форма как Power inputs (data layer) + Power activation (loop engine, Slice 5)
-- [calibration/calibration-tasks.md](calibration/calibration-tasks.md) — long-term loop spec для tasks (Phase 3.1) — absorbed в `B4_Calibration` + Slice 0 personal_baseline
+- Tasks bias coefficient — absorbed в Slice 0e (per-category posteriors через `complete_task` feedback); historical spec был в planning/calibration/calibration-tasks.md (drop'нут 2026-05-01)
 - [docs/synchronization.md](../docs/synchronization.md) — W16 substrate (cone+rgk) уже даёт inputs; Beta-prior infrastructure расширяется на Slice 0
 - [roadmap.md § W15](roadmap.md) — wave entry, теперь Slice 5 (после Slice 0)
 - [docs/calibration.md](../docs/calibration.md) — W16.3 reference tasks → median-person prior per substrate axis (Slice 0)
