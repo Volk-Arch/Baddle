@@ -17,7 +17,7 @@ import pytest
 from src.process.detectors import (
     DetectorContext,
     detect_coherence_crit,
-    detect_low_energy,
+    detect_low_capacity_heavy,
     detect_plan_reminder,
     detect_recurring_lag,
     detect_sync_seeking,
@@ -164,9 +164,9 @@ def test_low_capacity_emits_with_heavy_goal(ctx):
         mock_goals.return_value = [
             {"id": 42, "text": "Switch tech stack", "mode": "decision"}
         ]
-        sig = detect_low_energy(ctx)
+        sig = detect_low_capacity_heavy(ctx)
     assert sig is not None
-    assert sig.type == "low_energy_heavy"   # backward-compat alert.type
+    assert sig.type == "low_energy_heavy"   # UI contract — frontend reads этот type
     assert sig.dedup_key == "low_energy_heavy:42"
     assert sig.content["goal_id"] == 42
     assert "serotonin_low" in sig.content["reason"]
@@ -181,7 +181,7 @@ def test_low_capacity_critical_when_all_fail(ctx):
         mock_goals.return_value = [
             {"id": 1, "text": "decision", "mode": "decision"}
         ]
-        sig = detect_low_energy(ctx)
+        sig = detect_low_capacity_heavy(ctx)
     assert sig is not None
     assert sig.urgency >= 0.9
 
@@ -193,7 +193,7 @@ def test_low_capacity_none_when_zone_not_red(ctx):
         mock_goals.return_value = [
             {"id": 1, "text": "decision", "mode": "decision"}
         ]
-        assert detect_low_energy(ctx) is None
+        assert detect_low_capacity_heavy(ctx) is None
 
 
 def test_low_capacity_none_without_heavy_goal(ctx):
@@ -203,7 +203,7 @@ def test_low_capacity_none_without_heavy_goal(ctx):
         mock_goals.return_value = [
             {"id": 1, "text": "lightweight", "mode": "fan"}
         ]
-        assert detect_low_energy(ctx) is None
+        assert detect_low_capacity_heavy(ctx) is None
 
 
 # ── detect_plan_reminder ───────────────────────────────────────────────────

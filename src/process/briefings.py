@@ -127,8 +127,9 @@ def _briefing_bridges(loop=None) -> Optional[dict]:
 
 
 def _bridges_for_status(limit: int = 5) -> list:
-    """Helper для get_status: legacy формат [{ts, text, source, quality}]
-    из committed bridge actions. UI продолжает читать тот же shape.
+    """Helper для get_status — UI shape contract:
+    [{ts, text, source, quality}] из committed bridge actions
+    (read frontend через /loop/status).
     """
     from ..memory import workspace
     nodes = workspace.list_recent_bridges(since_ts=0.0, limit=limit)
@@ -141,7 +142,7 @@ def _bridges_for_status(limit: int = 5) -> list:
 
 
 def _last_bridge_for_status() -> Optional[dict]:
-    """Last bridge для DMN gate diagnostics (legacy shape)."""
+    """Last bridge для DMN gate diagnostics (UI shape contract)."""
     items = _bridges_for_status(limit=1)
     return items[0] if items else None
 

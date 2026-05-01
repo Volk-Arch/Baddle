@@ -309,12 +309,13 @@ class Dispatcher:
         self._dedup_seen = {k: t for k, t in self._dedup_seen.items() if t > cutoff}
 
     def _log_drop(self, sig: Signal, reason: str, now: float) -> None:
-        """Append drop в throttle_drops.jsonl. Формат backward-compatible
-        со старым `cognitive_loop._log_throttle_drop`:
+        """Append drop в throttle_drops.jsonl. Format contract для
+        analytics tools (`_log_throttle_drop` shape):
             {"ts": ts, "check": type, "ctx": {reason, urgency, ...}}
 
         Дополнительные поля в ctx: urgency, dedup_key, expires_in_s, source.
-        Старые анализаторы продолжают работать (читали ts/check/ctx.reason).
+        Analytics tools читают ts/check/ctx.reason — этот shape сохраняется
+        как stable contract.
         """
         try:
             entry = {

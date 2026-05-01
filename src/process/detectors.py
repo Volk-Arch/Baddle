@@ -293,7 +293,8 @@ def detect_low_capacity_heavy(ctx: DetectorContext) -> Optional[Signal]:
     """High pressure + heavy-mode goal → предложить перенести.
 
     Slice 1 (Rule 8): continuous pressure gate (≥ 0.66) + heavy-mode goal.
-    Type alert остаётся `low_energy_heavy` для UI backward-compat.
+    `alert.type = "low_energy_heavy"` — UI contract (frontend reads
+    `a.type === 'low_energy_heavy'` для goal_id postpone action).
 
     urgency scales с pressure × heavy_count:
         pressure ~0.66 + 1 heavy: 0.6
@@ -326,7 +327,7 @@ def detect_low_capacity_heavy(ctx: DetectorContext) -> Optional[Signal]:
         reason_en = _capacity_reason_text(reason_tags[:2], "en")
 
         return Signal(
-            type="low_energy_heavy",   # backward-compat alert.type
+            type="low_energy_heavy",   # UI contract — frontend reads этот type
             urgency=urgency,
             content={
                 "type": "low_energy_heavy",
@@ -353,10 +354,6 @@ def detect_low_capacity_heavy(ctx: DetectorContext) -> Optional[Signal]:
         )
     except Exception:
         return None
-
-
-# Backward-compat alias — старое имя в DETECTORS list
-detect_low_energy = detect_low_capacity_heavy
 
 
 def detect_plan_reminder(ctx: DetectorContext) -> Optional[Signal]:
@@ -1254,7 +1251,7 @@ DETECTORS: list[Callable[[DetectorContext], DetectorReturn]] = [
     detect_activity_zone,
     # Simple — ~30 строк каждая, pure compute
     detect_coherence_crit,
-    detect_low_energy,
+    detect_low_capacity_heavy,
     detect_plan_reminder,
     detect_recurring_lag,
     # Medium — compute-throttle для дорогих работ (state_walk embedding,
