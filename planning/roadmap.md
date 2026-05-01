@@ -283,6 +283,30 @@ Tasks bias correction — absorbed в Slice 0e per-category PersonalState poster
 
 ---
 
+## 🔌 Forgotten-to-wire (backend готов, ждёт UI / consumer)
+
+Routes у которых готовый backend, но UI / consumer не подключён. Outcome **Pass 2 audit** (2026-05-01) — см. [cleanup-plan.md § Routes audit table](cleanup-plan.md). Не блокеры — opportunistic, поднимаются когда соответствующая UI / lab feature нужна.
+
+| Wire-up | Backend route | UI sketch | Est |
+|---|---|---|---|
+| **Pattern viewer** | `/patterns` GET | Outcome dashboard panel или `/lab` tab — list recent patterns с context (weekday RU, category, hint_ru). `patterns.py` module pegins `night_cycle.detect_all()` каждые 24ч; `morning_briefing` уже подтягивает single card, но full history viewer нет | ~1-2ч |
+| **Valence chart** | `/assist/history` GET | Outcome dashboard chart — feedback valence timeline (sentiment over week / month) | ~1-2ч |
+| **Goal detail page** | `/goals/solved/<ref>` GET | Modal или separate page при click на завершённую goal в `/goals?status=done` | ~1-2ч |
+| **Sensor lab page** | `/sensor/readings` + `/sensor/aggregate` GET | `/lab` tab для devices debug — recent readings (kind/source/ts/metrics) + aggregate widget (window-weighted HRV) | ~1-2ч |
+| **Episodic recall button** | `/graph/self/similar` POST | UI «find similar past states» button на state_node viewer; k=5 default | ~1-2ч |
+| **Brainstorm flow** | `/graph/brainstorm-seed` + `/graph/render-node` POST | Pair UI: seed N perturbed nodes (без LLM текста, только embeddings), пользователь кликает unrendered «💭» node → lazy `render-node` через LLM. Embedding-first thinking | ~2-3ч |
+| **Action timeline** | `/graph/actions-timeline` GET | Timeline panel в `/lab` или workspace tab — committed actions in chronological order с filter по action_kind | ~1-2ч |
+| **HRV setup wizard** | `/hrv/calibrate` POST | Onboarding flow для Polar adapter: detect device, baseline calibration session (5 min), save personal `hrv_base_tod` seed | ~1-2ч |
+
+**Total potential:** ~10-15ч если все 8 wire. Каждый — independent, в любом порядке когда appetite.
+
+**Debug helpers keep without UI** (3 routes — manual triggers для dev/lab workflow):
+- `/patterns/run` POST — manual `detect_all()` trigger
+- `/graph/consolidate` POST — manual night cycle prune
+- `/graph/synthesize` POST — manual workspace synthesize
+
+---
+
 ## 🤔 Открытые архитектурные вопросы
 
 > Multi-user replication через resonance transfer — substrate готов, validation pending 2-го юзера. См. [docs/synchronization.md](../docs/synchronization.md).

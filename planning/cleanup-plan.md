@@ -16,30 +16,32 @@
 
 ## Routes audit table (Pass 2)
 
-11 routes без frontend usage. Не значит «удалить» — могут быть **forgotten-to-wire** features (готовый backend ждёт UI / consumer), **debug helpers** (dev workflow), либо **legacy** (replaced by newer mechanism). Per-row decision при wiring или standalone cleanup.
+11 routes без frontend usage. Не «удалить» — все либо **forgotten-to-wire** (backend готов, нет UI consumer), либо **debug helpers** (dev workflow). После проверки: **никаких legacy для drop** — `patterns.py` module использует night_cycle / briefings / cognitive_loop / suggestions (raз в сутки, daily / weekly briefing pull, observation suggestions).
 
-| URL | File | Purpose | Internal callers | Type | Wire-up cost |
-|---|---|---|---|---|---|
-| `/assist/history` | `chat.py:906` | Feedback valence over time (timeseries) | patterns.py docstring mention | **forgotten** — analytics chart consumer не wired | low — UI graph |
-| `/goals/solved/<snapshot_ref>` | `goals.py` | Single goal snapshot retrieval | — | **forgotten** — UI deep-link на завершённую goal не wired (нет goal detail page) | low |
-| `/patterns`, `/patterns/run` | `misc.py` | Weekday × category × outcome detector | `patterns.py` module logic | **legacy** — pre-Signal architecture, replaced by Signal/Detectors pipeline. Module + routes можно drop вместе. | n/a — drop candidate |
-| `/sensor/readings`, `/sensor/aggregate` | `misc.py` | Unified sensor stream readings | `sensors/stream.py` | **forgotten** — backend ready, нет UI consumer (debug page для devices не wired) | medium — sensors lab UI |
-| `/graph/self/similar` | `graph.py:1238` | Episodic query: k similar state_nodes | — | **forgotten** — episodic recall API без consumer | medium |
-| `/graph/brainstorm-seed` | `graph.py:1262` | Embedding-first brainstorm (N perturbed seeds) | `graph_logic.py` mentions | **forgotten** — UI flow «лениво развернуть seed» не wired | medium — пара UI |
-| `/graph/render-node` | `graph.py:1316` | Text-on-demand для unrendered nodes (lazy LLM) | `graph_logic.py` mentions | **forgotten** — pair с brainstorm-seed flow | medium |
-| `/graph/consolidate` | `graph.py:1382` | Manual trigger night cycle prune | `consolidation.py` docstring | **debug helper** — useful для dev/lab workflow | n/a — keep |
-| `/graph/synthesize` | `graph.py:1408` | Manual workspace synthesize trigger | — | **debug helper** — same | n/a — keep |
-| `/graph/actions-timeline` | `graph.py:1659` | Action Memory timeline | — | **forgotten** — timeline UI consumer не wired (workspace + committed action queries дают legitimate use case) | low — `/lab` page |
-| `/hrv/calibrate` | `graph.py:1891` | Physical device setup-flow | — | **forgotten** — setup wizard для real Polar adapter (Polar mode уже есть в коде) | low — onboarding flow |
+| URL | File | Purpose | Internal callers | Type |
+|---|---|---|---|---|
+| `/assist/history` | `chat.py:906` | Feedback valence over time (timeseries) | — (route только) | **forgotten** — analytics chart UI |
+| `/goals/solved/<snapshot_ref>` | `goals.py` | Single goal snapshot retrieval | — | **forgotten** — UI deep-link на завершённую goal |
+| `/patterns` | `misc.py` | List recent patterns | — | **forgotten** — UI panel «pattern history» |
+| `/patterns/run` | `misc.py` | Manual detect_all() trigger | — | **debug helper** — keep |
+| `/sensor/readings` | `misc.py` | Recent sensor readings stream | `sensors/stream.py` | **forgotten** — sensors lab UI |
+| `/sensor/aggregate` | `misc.py` | Weighted HRV aggregate | `sensors/stream.py` | **forgotten** — same |
+| `/graph/self/similar` | `graph.py:1238` | Episodic query: k similar state_nodes | — | **forgotten** — «find similar» UI button |
+| `/graph/brainstorm-seed` | `graph.py:1262` | Embedding-first brainstorm seeds | `graph_logic.py` mentions | **forgotten** — pair UI flow с render-node |
+| `/graph/render-node` | `graph.py:1316` | Text-on-demand для unrendered nodes | `graph_logic.py` mentions | **forgotten** — pair с brainstorm-seed |
+| `/graph/consolidate` | `graph.py:1382` | Manual night cycle prune | `consolidation.py` docstring | **debug helper** — keep |
+| `/graph/synthesize` | `graph.py:1408` | Manual workspace synthesize | — | **debug helper** — keep |
+| `/graph/actions-timeline` | `graph.py:1659` | Action Memory timeline | — | **forgotten** — `/lab` timeline panel |
+| `/hrv/calibrate` | `graph.py:1891` | Physical device setup-flow | — | **forgotten** — onboarding wizard для Polar |
 
 **Summary:**
-- 1 **legacy drop candidate** (`/patterns*` + `patterns.py` module) — pre-Signal layer
-- 2 **debug helpers keep** (`/graph/consolidate`, `/graph/synthesize`)
-- 8 **forgotten-to-wire** — backend готов, ждут UI/consumer
+- 0 legacy для drop. Initial roadmap classification «patterns = pre-Signal legacy» неточная — module активный (4 internal callers, daily night cycle).
+- 3 **debug helpers keep** (`/patterns/run`, `/graph/consolidate`, `/graph/synthesize`).
+- 10 **forgotten-to-wire** — все backend готовы, ждут UI/consumer.
 
-**Recommended action per row:** при wiring соответствующего UI feature (e.g. workspace timeline UI → wire `/graph/actions-timeline`; valence chart → wire `/assist/history`; etc.) — keep as is. При decommissioning старого подхода (Signal pipeline matured → drop `/patterns*` + module) — drop вместе с module.
+**Recommended action:** keep all routes; forgotten-to-wire entries → roadmap.md § 🔌 Forgotten-to-wire (actionable backlog с UI sketch + estimate per item).
 
-**Not for this pass:** blanket delete. Каждый row требует context-aware решения «нужен ли feature в Baddle vision» — это твой call when scope актуализуется.
+**Not for this pass:** blanket delete. Module `patterns.py` особенно — 4 active callers, любая попытка drop потребует replace через Signal/Detectors path (~рефактор-волна, отдельный scope).
 
 ---
 
