@@ -1,0 +1,136 @@
+{
+  "_meta": {
+    "purpose": "Cold-start prior для PersonalState (Rule 9). Substrate axes начинают с этих distributions; Bayesian update'ы dragging posterior к personal по мере накопления evidence.",
+    "spec": "src/substrate/personal_state.py + planning/continuous-substrate.md § Slice 0",
+    "version": "0.1 (2026-05-01)",
+    "review_status": "initial estimates — TODO: replace per-axis значения с cited population norms (Shaffer & Ginsberg 2017 для HRV, Woods et al. 2015 для RT, NHANES для daily activity counts, etc.)",
+    "variance_convention": "variance ≈ (σ population)². Wide variance (0.04 = σ=0.2) reflects широкая variability adults; узкое CI потребует ~30+ observations для convergence."
+  },
+
+  "axes": {
+    "gain": {
+      "mean": 0.5,
+      "variance": 0.04,
+      "source": "DA-aligned drive baseline. Neutral [0,1] midpoint as prior; Engagement signal (accept rate, click-through, response speed) feeds posterior. TODO: cite review of motivation norms."
+    },
+    "hyst": {
+      "mean": 0.5,
+      "variance": 0.04,
+      "source": "5HT-aligned stability via HRV coherence. HeartMath coherence median ~0.5 (range 0-1) for adults at rest. TODO: replace с cited population study."
+    },
+    "aperture": {
+      "mean": 0.4,
+      "variance": 0.04,
+      "source": "NE-aligned arousal via HRV stress. Most adults baseline slightly below neutral (0.5 ≈ neutral, 0.4 = relaxed-default). TODO: cite stress baseline norms."
+    },
+    "plasticity": {
+      "mean": 0.5,
+      "variance": 0.04,
+      "source": "ACh-aligned learning. No direct sensor; neutral prior, surprise/novelty/strategy-switch events feed posterior."
+    },
+    "damping": {
+      "mean": 0.5,
+      "variance": 0.04,
+      "source": "GABA-aligned recovery/inhibition. No direct sensor; neutral prior, rest-period/calm-streak/low-activity intervals feed posterior."
+    },
+    "valence": {
+      "mean": 0.0,
+      "variance": 0.16,
+      "source": "Sentiment EMA bounded [-1, 1]. Wide variance reflects high volatility of in-the-moment affect. TODO: cite affect baseline."
+    },
+    "agency": {
+      "mean": 0.5,
+      "variance": 0.06,
+      "source": "Plan completion ratio. Neutral prior; observed plan_done/plan_set feeds posterior."
+    },
+    "burnout": {
+      "mean": 0.0,
+      "variance": 0.04,
+      "source": "Usage-driven counter. Starts clean (0); rises with conflict / silence / imbalance."
+    }
+  },
+
+  "sensor_reliability": {
+    "_meta": "Weight 1.0 = primary direct sensor; 0.3-0.6 = proxy (correlated indirectly); 0.0 = irrelevant. Multi-source aggregator suммирует weights → obs_var = 1/Σw. Высокая total reliability → posterior сужается быстрее.",
+
+    "hrv_coherence": {
+      "hyst": 1.0
+    },
+    "hrv_stress": {
+      "aperture": 1.0
+    },
+    "hrv_rmssd": {
+      "hyst": 0.7,
+      "damping": 0.4
+    },
+    "engagement_signal": {
+      "gain": 1.0
+    },
+
+    "response_latency_var": {
+      "hyst": 0.4,
+      "aperture": 0.3
+    },
+    "sentiment_volatility": {
+      "hyst": 0.3,
+      "valence": 0.6
+    },
+    "inter_interaction_regularity": {
+      "hyst": 0.3
+    },
+
+    "mode_switch_frequency": {
+      "aperture": 0.4,
+      "plasticity": 0.4
+    },
+    "urgency_phrasing": {
+      "aperture": 0.3
+    },
+    "rapid_input_burst": {
+      "aperture": 0.4
+    },
+
+    "feedback_accept_rate": {
+      "gain": 0.5
+    },
+    "plan_completion_rate": {
+      "gain": 0.4,
+      "agency": 1.0
+    },
+    "response_speed": {
+      "gain": 0.3
+    },
+    "valence_trend": {
+      "gain": 0.4,
+      "valence": 0.7
+    },
+
+    "strategy_switch_event": {
+      "plasticity": 0.5
+    },
+    "surprise_frequency": {
+      "plasticity": 0.4
+    },
+    "novelty_event": {
+      "plasticity": 0.4
+    },
+
+    "rest_period": {
+      "damping": 0.5
+    },
+    "calm_sentiment_streak": {
+      "damping": 0.4,
+      "valence": 0.4
+    },
+    "low_activity_interval": {
+      "damping": 0.4
+    },
+
+    "conflict_event": {
+      "burnout": 0.7
+    },
+    "silence_pressure": {
+      "burnout": 0.5
+    }
+  }
+}
