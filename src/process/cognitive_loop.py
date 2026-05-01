@@ -1016,16 +1016,21 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         try:
             r = get_global_state().rgk
             ns_key = (r.project("named_state") or {}).get("key")
-            freq = r.frequency_regime()
+            proximities = r.frequency_proximities()
         except Exception:
             ns_key = None
-            freq = "flat"
+            proximities = {"short_wave": 0.0, "long_wave": 0.0}
 
+        # Slice 2 (Rule 8): continuous tone selection. Threshold 0.5 на
+        # proximity — sustained signal (mixed/flat → fall through к
+        # silence/hrv/topic heuristics).
+        sw_p = proximities["short_wave"]
+        lw_p = proximities["long_wave"]
         if ns_key in _NAMED_TO_TONE:
             heuristic_tone = _NAMED_TO_TONE[ns_key]
-        elif freq == "short_wave":
+        elif sw_p > 0.5 and sw_p >= lw_p:
             heuristic_tone = "simple" if not recent_topics else "reference"
-        elif freq == "long_wave":
+        elif lw_p > 0.5:
             heuristic_tone = "curious" if recent_topics else "ambient"
         elif silence > 0.7:           heuristic_tone = "caring"
         elif hrv_hint == "напряжён":  heuristic_tone = "caring"

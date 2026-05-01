@@ -734,10 +734,19 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
             chem_hint = _p(lang, f"ns_hint_{ns_key}")
             if chem_hint:
                 system += chem_hint
-        freq_regime = rgk.frequency_regime()
-        if freq_regime in ("short_wave", "long_wave"):
-            from .prompts import _p
-            freq_hint = _p(lang, f"freq_hint_{freq_regime}")
+        # Slice 2 (Rule 8): continuous frequency proximity → blend hint.
+        # Emit dominant hint только если proximity > 0.5 (sustained signal,
+        # не граничное mixed-state). Threshold 0.5 = «реально в этом режиме».
+        proximities = rgk.frequency_proximities()
+        sw_p = proximities["short_wave"]
+        lw_p = proximities["long_wave"]
+        from .prompts import _p
+        if sw_p > 0.5 and sw_p >= lw_p:
+            freq_hint = _p(lang, "freq_hint_short_wave")
+            if freq_hint:
+                system += freq_hint
+        elif lw_p > 0.5:
+            freq_hint = _p(lang, "freq_hint_long_wave")
             if freq_hint:
                 system += freq_hint
     except Exception as e:

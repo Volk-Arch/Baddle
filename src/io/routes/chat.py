@@ -314,14 +314,20 @@ def _fastpath_chat(router_intent: dict, message: str, lang: str):
              "и по делу, 1-2 предложения."
              if lang == "ru" else
              "/no_think\nYou're a friendly assistant. Reply briefly, 1-2 sentences.")
-    # Resonance preset (Variant C): frequency_regime → freq_hint.
-    # См. docs/resonance-prompt-preset.md.
+    # Resonance preset (Variant C): continuous frequency proximity → blend hint.
+    # См. docs/resonance-prompt-preset.md + Slice 2 § continuous-substrate.
     try:
         from ...substrate.rgk import get_global_rgk
         from ...prompts import _p
-        freq_regime = get_global_rgk().frequency_regime()
-        if freq_regime in ("short_wave", "long_wave"):
-            freq_hint = _p(lang, f"freq_hint_{freq_regime}")
+        proximities = get_global_rgk().frequency_proximities()
+        sw_p = proximities["short_wave"]
+        lw_p = proximities["long_wave"]
+        if sw_p > 0.5 and sw_p >= lw_p:
+            freq_hint = _p(lang, "freq_hint_short_wave")
+            if freq_hint:
+                sys_p += freq_hint
+        elif lw_p > 0.5:
+            freq_hint = _p(lang, "freq_hint_long_wave")
             if freq_hint:
                 sys_p += freq_hint
     except Exception as e:

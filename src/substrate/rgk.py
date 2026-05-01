@@ -1152,6 +1152,7 @@ class РГК:
     def frequency_regime(self) -> str:
         """Несущая частота: long_wave (coh>0.6 + rmssd>30 + ne<0.5) /
         short_wave (coh<0.4 OR ne>0.75) / mixed / flat (no HRV).
+        Discrete label для UI/log; decisions используют `frequency_proximities()`.
         См. docs/hrv-design.md § Frequency regime."""
         if self.hrv_coherence is None:
             return "flat"
@@ -1163,6 +1164,35 @@ class РГК:
         if hrv < 0.4 or ne > 0.75:
             return "short_wave"
         return "mixed"
+
+    def frequency_proximities(self) -> dict:
+        """Slice 2 (Rule 8): continuous proximity к long_wave / short_wave anchors.
+
+        Без HRV → both 0.0 (flat). Иначе sigmoid distance от physiological
+        thresholds; values ∈ [0, 1] могут сосуществовать (smooth blending).
+        Decision layer (LLM hint, response cap) использует эти scalars
+        вместо `if regime == "X"` branching.
+
+        Math:
+          long_wave: peaks при hrv>0.6, rmssd>30ms, ne<0.5 (relaxed reflective).
+          short_wave: peaks при hrv<0.4 OR ne>0.75 (high arousal, low coherence).
+        """
+        if self.hrv_coherence is None:
+            return {"short_wave": 0.0, "long_wave": 0.0}
+        import math as _m
+        def _sig(x: float, gain: float = 6.0) -> float:
+            return 1.0 / (1.0 + _m.exp(-x * gain))
+        hrv = float(self.hrv_coherence)
+        rmssd_norm = float(self.hrv_rmssd or 0.0) / 80.0  # 80ms = excellent
+        ne = float(self.user.aperture.value)
+        # Long wave: high coherence + high rmssd + low arousal — все три
+        # должны быть above threshold; берём min (бутылочное горлышко).
+        long_wave = min(_sig(hrv - 0.6),
+                         _sig(rmssd_norm - 0.375),  # ~30ms
+                         _sig(0.5 - ne))
+        # Short wave: либо low coherence либо high arousal — берём max.
+        short_wave = max(_sig(0.4 - hrv), _sig(ne - 0.75))
+        return {"short_wave": short_wave, "long_wave": long_wave}
 
     def activity_zone(self) -> dict:
         """4-зонная classification (HRV coherence × activity_magnitude).

@@ -451,7 +451,7 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 | Slice | Status | Estimate | Что меняется |
 |---|---|---|---|
 | **1. capacity_zone in decisions** | ✅ done | — | См. ниже § Slice 1 deferred |
-| 2. frequency_regime in decisions | pending | 1-2ч | _fastpath_chat / execute_deep / api_backend resonance cap |
+| **2. frequency_regime in decisions** | ✅ done | — | См. ниже § Slice 2 deferred |
 | 3. named_state branching | pending | 2ч | assistant_exec.py:730 ns_hint injection blending |
 | 4. severity buckets | pending | 1-2ч | cognitive_loop.py sync_seeking severity |
 | 5. Power formula → loop engine | pending | 8-12ч | `src/capacity/loop_engine.py` + `policy_router.py` (потребляет PersonalState) |
@@ -504,6 +504,25 @@ duplication**. Иначе долг копится тихо.
 - **Magic threshold `0.66`** в `detect_capacity_red_state` / `detect_low_capacity_heavy` для emit gate. Smooth alternative: emit always с urgency proportional pressure (no threshold). Stays на сейчас потому что dispatcher всё ещё дискретный.
 
 - **`CAPACITY_PHYS_COHERENCE_MIN` / `BURNOUT_MAX` / `AFFECT_SEROTONIN_MIN` / `DOPAMINE_MIN` / `COGLOAD_MAX` constants** в `user_state.py` — physiological thresholds для sigmoid distance. Хардкоды, в спецификациях capacity-design.md помечены как «physical boundaries». Acceptable per Rule 9 § Physical boundaries, но конкретные значения произвольны.
+
+#### Slice 2 (frequency_regime → proximities) deferred
+
+- **`frequency_regime()` discrete label остаётся**. Computed через 4-way branching (`if hrv > 0.6 and rmssd > 30 and ne < 0.5: long_wave; if hrv < 0.4 or ne > 0.75: short_wave; ...`) и читается:
+  - `serialize_user` dump (line 927) — UI/log
+  - `bookkeeping.py:360` — log entry
+  - `prime_directive.py` — categorical histogram
+  - `routes/chat.py:1057` — context dump (insight_bookmark)
+  - `user_state.py:475` — facade @property
+  
+  **Decisions** теперь `frequency_proximities()` (sigmoid blends), **labels/logs** через `frequency_regime()`. Two compute paths — `regime` мог бы быть derived label из proximities (`short_wave if sw_p > 0.5 and sw_p >= lw_p else long_wave if lw_p > 0.5 else mixed/flat`).
+
+- **Magic threshold `0.5` для emit hint** в 3 sites (`assistant_exec.py`, `routes/chat.py`, `cognitive_loop.py`). Sustained-signal gate для не-emit'а в mixed/border state. Smooth alternative: emit с `intensity = sw_p` встроенным в hint template — потребует prompt rewrite, deferred.
+
+- **Magic constants `0.6 / 30ms / 0.5 / 0.4 / 0.75`** в `frequency_proximities()` для sigmoid centers. Те же physiological thresholds что в legacy `frequency_regime()` — Rule 9 § Physical boundaries acceptable, но конкретные значения произвольны (`docs/hrv-design.md` reference только).
+
+- **`api_backend._aperture_cap` lerp** между `raw` и `min(0.4, raw)` пропорционально `sw_proximity` — `0.4` magic absolute cap. Rule 9 § Physical boundary (deep response aperture upper bound при стрессе) — acceptable, но конкретное значение `0.4` произвольно.
+
+- **`heuristic_tone` selection в `cognitive_loop.py`** всё ещё имеет цепочку `elif silence > 0.7 / elif hrv_hint == "напряжён"` после frequency-driven branches. Эти — **не frequency-related deferred** (это severity bucket / discrete signal), отдельная Slice 4 / 7 чистка.
 
 ### Power frontend (data layer ready, UI pending)
 

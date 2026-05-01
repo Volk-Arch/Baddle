@@ -138,10 +138,10 @@ def get_aperture() -> float:
     Default 0.5 (сбалансированный). Single-user — нет fallback из legacy
     `deep_response_format` ключей, новая система.
 
-    Resonance-aware cap: при `user.frequency_regime == 'short_wave'`
-    (симпатика/стресс) effective aperture капится в `min(0.4, raw)` —
-    не запускать панорамное рассуждение когда юзер не может резонировать
-    с длинной волной (Counter-wave принцип).
+    Resonance-aware cap (Slice 2 Rule 8): continuous short-wave proximity
+    смягчает aperture cap. Cap = lerp(raw, 0.4, sw_proximity) — proximity 0
+    оставляет raw, proximity 1 капит к 0.4. Counter-wave принцип: high
+    arousal/low coherence → не запускаем панорамное рассуждение.
     """
     try:
         raw = max(0.0, min(1.0, float(_settings.get("deep_aperture", 0.5))))
@@ -149,8 +149,10 @@ def get_aperture() -> float:
         raw = 0.5
     try:
         from .substrate.rgk import get_global_rgk
-        if get_global_rgk().frequency_regime() == "short_wave":
-            return min(0.4, raw)
+        sw_p = get_global_rgk().frequency_proximities()["short_wave"]
+        # Smooth lerp toward 0.4 cap: при sw_p=0 → raw; при sw_p=1 → 0.4
+        target = min(0.4, raw)
+        return raw + (target - raw) * sw_p
     except Exception:
         pass
     return raw
