@@ -456,7 +456,7 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 | **4. severity buckets** | ✅ done | — | См. ниже § Slice 4 deferred |
 | 5. Power formula → loop engine | pending | 8-12ч | `src/capacity/loop_engine.py` + `policy_router.py` (потребляет PersonalState) |
 | 6. bias_per_category | ✅ via 0e | — | absorbed в Slice 0e — `РГК.personal_categories` |
-| 7. surprise/HRV thresholds | pending | 1-2ч | detectors.py event detection |
+| **7. surprise/HRV thresholds** | ✅ done | — | См. ниже § Slice 7 deferred |
 | 8. consolidation thresholds | pending | 1-2ч | night_cycle.py + consolidation.py |
 | 9. final audit | pending | 2ч | grep оставшихся артефактов |
 
@@ -554,6 +554,24 @@ duplication**. Иначе долг копится тихо.
 - **`severity_score` в LLM prompt — numeric `{:.0%}`** placeholder. LLM сам калибрует тон под numeric «уровень молчания 65%» — relies on LLM understanding. Альтернатива: signed labels-with-intensity или separate intensity argument. Stays simple.
 
 - **Other discrete severity bucket places**: проверка `severity_label_high == True` etc. остались только в `workspace.py:317` (alert severity = node["severity"] or "info") — это **alert routing**, не silence severity. Отдельная Slice (когда alerts всех типов переходят на continuous urgency).
+
+#### Slice 7 (surprise/HRV thresholds → continuous strength) deferred
+
+- **`_threshold_strength(score, threshold, gain)` helper** — ReLU-like + asymptotic saturation. Strict zero ниже threshold, smooth approach к 1 above. Параметр `gain` (default 6.0) — структурный hyperparameter (controls sharpness), но default value произвольно.
+
+- **`HRV_THRESHOLD_SIGMA = 1.5`, `HRV_MIN_DROP_MS = 5.0`, `TEXT_SURPRISE_THRESHOLD = 0.35`, `LLM_SURPRISE_THRESHOLD = 0.5`** — anchor points для `_threshold_strength`. Physical thresholds (z-score sigma, RMSSD ms, regex score, LLM score scale) — Rule 9 § Physical boundaries acceptable, но конкретные значения произвольны.
+
+- **`HRV_ACTIVITY_THRESHOLD = 0.5` removed** — replaced by tanh attenuation `activity_factor = exp(-2.0 × activity)`. activity 0 → factor 1.0; 0.5 → 0.27; 1.0 → 0.07. Strength multiplied by factor (smooth gating вместо binary cutoff).
+
+- **Sub-noise gate `strength < 0.1`** в `bookkeeping._check_user_surprise` — skip processing если signal слишком слабый. Magic threshold (suppresses log/record на quiet signals). Без него: каждый event с tiny strength будет logged + recorded → noise. Smooth alternative: emit always с u_ach_feed(novelty=strength) который уже no-op при 0 — но record_action / log spam остаются.
+
+- **`boost = strength > 0.5`** в `u_ach_feed` call — discrete decision threshold для fast-decay override. Smooth alternative: variable decay rate proportional к strength. Pragmatic stays simple.
+
+- **`active = [name for name, s in channels if s >= composite * 0.5]`** в composite source — derived label «which channels contributed». 0.5 of max — conservative threshold for «significantly active». UI/log only, не decision.
+
+- **`text_surprise_score` weights** (`+0.45 / +0.30 / +0.15 / +0.25`) для regex match buckets — это feature engineering (Rule 8/9 не покрывает feature extractor design). Stays.
+
+- **`LLM_BORDERLINE_HIGH = 0.45 / LLM_MIN_TEXT_LEN = 15`** — LLM call gate (skip LLM при confident regex). Cost optimization, не decision threshold. Stays.
 
 ### Power frontend (data layer ready, UI pending)
 

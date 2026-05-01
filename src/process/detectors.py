@@ -1326,28 +1326,31 @@ def detect_hrv_surprise(activity_magnitude: Optional[float] = None) -> dict:
 
     Returns:
         {
-            "event": bool,
+            "strength": float,             # [0, 1] continuous surprise strength
             "score": float,                # |Δ| / baseline_std (z-score-like)
             "latest_rmssd": float | None,
             "baseline_mean": float | None,
             "baseline_std": float | None,
             "reason": str,                 # "no_data" | "insufficient_baseline" |
-                                            # "activity_filter" | "stable" |
+                                            # "activity_attenuated" | "stable" |
                                             # "surprise_detected"
         }
     """
     try:
         from ..sensors.stream import get_stream, KIND_HRV_SNAPSHOT
     except Exception as e:
-        return {"event": False, "reason": f"import_failed:{e}", "score": 0.0}
+        return {"strength": 0.0, "reason": f"import_failed:{e}", "score": 0.0}
 
-    # Activity gate
-    if (activity_magnitude is not None
-            and float(activity_magnitude) > HRV_ACTIVITY_THRESHOLD):
-        return {
-            "event": False, "reason": "activity_filter",
-            "score": 0.0, "activity": float(activity_magnitude),
-        }
+    # Slice 7 (Rule 8): activity attenuation continuous (smooth gating
+    # вместо HRV_ACTIVITY_THRESHOLD bool gate). High activity reduces
+    # strength но не nullify completely — extreme HRV drop при стрессе
+    # под нагрузкой всё ещё может signal.
+    activity_factor = 1.0
+    if activity_magnitude is not None:
+        # tanh attenuation: activity 0 → factor 1.0, activity 0.5 → ~0.27,
+        # activity 1.0 → ~0.07. Smooth, не binary.
+        import math as _m
+        activity_factor = _m.exp(-2.0 * float(activity_magnitude))
 
     stream = get_stream()
     baseline_readings = stream.recent(
@@ -1359,7 +1362,7 @@ def detect_hrv_surprise(activity_magnitude: Optional[float] = None) -> dict:
               if r.metrics and r.metrics.get("rmssd") is not None]
     if len(rmssds) < HRV_MIN_BASELINE_SAMPLES:
         return {
-            "event": False, "reason": "insufficient_baseline",
+            "strength": 0.0, "reason": "insufficient_baseline",
             "samples": len(rmssds), "score": 0.0,
         }
 
@@ -1375,7 +1378,7 @@ def detect_hrv_surprise(activity_magnitude: Optional[float] = None) -> dict:
                     and r.metrics.get("rmssd") is not None]
     if not recent_short:
         return {
-            "event": False, "reason": "no_recent_reading",
+            "strength": 0.0, "reason": "no_recent_reading",
             "score": 0.0, "baseline_mean": round(mean, 2),
             "baseline_std": round(std, 2),
         }
@@ -1384,24 +1387,36 @@ def detect_hrv_surprise(activity_magnitude: Optional[float] = None) -> dict:
     # Z-score-like (robust если std близка к 0 → защита)
     abs_delta = abs(latest_rmssd - mean)
     if std < 1.0:
-        # Baseline почти плоский — можем ловить только большие абсолютные drop'ы
-        # чтобы не триггерить на микро-шум.
+        # Baseline почти плоский — score scaled но требует абс drop ≥ 2× MIN
         score = abs_delta / max(1.0, std)
-        is_surprise = abs_delta >= HRV_MIN_DROP_MS * 2  # нужен более сильный сигнал
+        # Strength: linear ramp от 2×MIN_DROP к 4×MIN_DROP
+        if abs_delta < HRV_MIN_DROP_MS * 2:
+            raw_strength = 0.0
+        else:
+            raw_strength = min(1.0, (abs_delta - HRV_MIN_DROP_MS * 2)
+                                       / (HRV_MIN_DROP_MS * 2))
     else:
         score = abs_delta / std
-        is_surprise = (score >= HRV_THRESHOLD_SIGMA
-                       and abs_delta >= HRV_MIN_DROP_MS)
+        # Both gates must pass для non-zero strength
+        if score < HRV_THRESHOLD_SIGMA or abs_delta < HRV_MIN_DROP_MS:
+            raw_strength = 0.0
+        else:
+            raw_strength = _threshold_strength(score, HRV_THRESHOLD_SIGMA,
+                                                  gain=2.0)
+
+    strength = raw_strength * activity_factor   # smooth activity attenuation
 
     return {
-        "event": bool(is_surprise),
-        "reason": "surprise_detected" if is_surprise else "stable",
+        "strength": round(strength, 3),
+        "reason": "surprise_detected" if strength > 0 else (
+            "activity_attenuated" if activity_factor < 0.3 else "stable"),
         "score": round(score, 2),
         "latest_rmssd": round(latest_rmssd, 2),
         "baseline_mean": round(mean, 2),
         "baseline_std": round(std, 2),
         "delta_ms": round(latest_rmssd - mean, 2),  # signed
         "samples": len(rmssds),
+        "activity_factor": round(activity_factor, 3),
     }
 
 
@@ -1447,7 +1462,24 @@ _SOFT_RE = re.compile("|".join(SOFT_MARKERS), re.IGNORECASE)
 _QUESTION_BURST = re.compile(r"\?{2,}")
 _EXCLAIM_BURST = re.compile(r"!{3,}")
 
-TEXT_SURPRISE_THRESHOLD = 0.35   # выше — event
+TEXT_SURPRISE_THRESHOLD = 0.35   # anchor для continuous strength (Slice 7)
+
+
+def _threshold_strength(score: float, threshold: float, gain: float = 6.0) -> float:
+    """Slice 7 (Rule 8): ReLU-like + asymptotic saturation.
+
+    score ≤ threshold → 0.0 (strict zero, не leaky sigmoid).
+    score > threshold → 1 - exp(-(score-threshold)*gain), asymptotic к 1.
+
+    Сравни с sigmoid((score-threshold)*gain) который имеет 0.5 strength
+    на threshold и 11% leakage когда score=0. Эта функция строго zero ниже
+    threshold — нет ложных срабатываний на тихих signals.
+    """
+    import math as _m
+    x = float(score) - float(threshold)
+    if x <= 0:
+        return 0.0
+    return 1.0 - _m.exp(-x * gain)
 
 
 def text_surprise_score(text: str) -> dict:
@@ -1458,10 +1490,10 @@ def text_surprise_score(text: str) -> dict:
     borderline (0.2–0.4) случаи.
     """
     if not text or not isinstance(text, str):
-        return {"event": False, "score": 0.0, "markers": []}
+        return {"strength": 0.0, "score": 0.0, "markers": []}
     snippet = text.strip()
     if len(snippet) < 2:
-        return {"event": False, "score": 0.0, "markers": []}
+        return {"strength": 0.0, "score": 0.0, "markers": []}
 
     score = 0.0
     markers: list = []
@@ -1499,7 +1531,7 @@ def text_surprise_score(text: str) -> dict:
 
     score = min(1.0, score)
     return {
-        "event": score >= TEXT_SURPRISE_THRESHOLD,
+        "strength": _threshold_strength(score, TEXT_SURPRISE_THRESHOLD),
         "score": round(score, 2),
         "markers": markers,
     }
@@ -1634,21 +1666,25 @@ def detect_user_surprise(text: Optional[str] = None,
         llm_score = llm_surprise_score(text)
         llm_info = {"used": True, "score": round(llm_score, 2)}
 
-    hrv_event = bool(hrv.get("event"))
-    txt_event = bool(txt.get("event"))
-    llm_event = llm_info["used"] and llm_info["score"] >= LLM_SURPRISE_THRESHOLD
+    # Slice 7 (Rule 8): continuous strengths per channel + composite max.
+    hrv_strength = float(hrv.get("strength", 0.0))
+    txt_strength = float(txt.get("strength", 0.0))
+    llm_strength = (_threshold_strength(float(llm_info["score"]),
+                                          LLM_SURPRISE_THRESHOLD)
+                    if llm_info["used"] else 0.0)
 
-    if not (hrv_event or txt_event or llm_event):
+    composite = max(hrv_strength, txt_strength, llm_strength)
+    if composite <= 0:
         return {
-            "event": False, "source": None, "confidence": 0.0,
+            "strength": 0.0, "source": None,
             "hrv": hrv, "text": txt, "llm": llm_info,
         }
 
-    # source label — учитываем сколько сигналов сработало
-    active = []
-    if hrv_event: active.append("hrv")
-    if txt_event: active.append("text")
-    if llm_event: active.append("llm")
+    # Source label = dominant channel(s); если несколько channels близки к max
+    # — composite source.
+    channels = [("hrv", hrv_strength), ("text", txt_strength),
+                ("llm", llm_strength)]
+    active = [name for name, s in channels if s >= composite * 0.5]
     if len(active) == 3:
         source = "triple"
     elif len(active) == 2:
@@ -1656,14 +1692,8 @@ def detect_user_surprise(text: Optional[str] = None,
     else:
         source = active[0]
 
-    hrv_conf = min(1.0, float(hrv.get("score", 0.0)) / 3.0)
-    txt_conf = txt_score
-    llm_conf = float(llm_info.get("score", 0.0)) if llm_info["used"] else 0.0
-    confidence = max(hrv_conf, txt_conf, llm_conf)
-
     return {
-        "event": True,
+        "strength": round(composite, 3),
         "source": source,
-        "confidence": round(confidence, 2),
         "hrv": hrv, "text": txt, "llm": llm_info,
     }
