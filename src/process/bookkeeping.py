@@ -369,6 +369,11 @@ class BookkeepingMixin:
                 "ne_sys":    sys_["norepinephrine_aperture"],
                 "ach_sys":   sys_["acetylcholine_plasticity"], "gaba_sys":  sys_["gaba_damping"],
             },
+            # Slice 5 Phase B: cached loop engine snapshot. None если _loop tick
+            # ещё не отработал (cognitive_loop не инициализирован) — record_tick
+            # пропустит эти поля для backward compat.
+            "dominant_loop":     getattr(self, "_latest_dominant_loop", None),
+            "loop_activations":  getattr(self, "_latest_loop_activations", None),
         }
 
     def _check_prime_directive_record(self):

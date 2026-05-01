@@ -53,7 +53,10 @@ def record_tick(sync_error: float,
                 mode_user: str | None = None,
                 mode_system: str | None = None,
                 # Chem timeline (added 2026-04-26 evening):
-                chem: dict | None = None) -> bool:
+                chem: dict | None = None,
+                # Slice 5 Phase B (2026-05-01): loop engine observability
+                dominant_loop: str | None = None,
+                loop_activations: dict | None = None) -> bool:
     """Append one snapshot. Возвращает True если записалось.
 
     Все аргументы — float scalars (или string для categorical). Failed write
@@ -71,6 +74,12 @@ def record_tick(sync_error: float,
     - `chem` — dict с 10 chem axis snapshots для Chem timeline:
         {da_user, s_user, ne_user, ach_user, gaba_user,
          da_sys,  s_sys,  ne_sys,  ach_sys,  gaba_sys}
+
+    Slice 5 Phase B fields (2026-05-01):
+    - `dominant_loop` — name из {R1_Flow, R2_Stress, B1_Homeostasis, B3_Recovery}
+    - `loop_activations` — dict {loop_name: float [0, 1]} для всех 5 петель
+        включая B4_Calibration
+
     Все optional с None default — старые logs совместимы.
     """
     _ensure_dir()
@@ -100,6 +109,14 @@ def record_tick(sync_error: float,
             v = chem.get(k)
             if v is not None:
                 entry[k] = round(float(v), 4)
+    # Slice 5 Phase B: loop engine fields
+    if dominant_loop is not None:
+        entry["dominant_loop"] = str(dominant_loop)
+    if loop_activations:
+        # 5 floats round'ed
+        entry["loop_activations"] = {
+            k: round(float(v), 3) for k, v in loop_activations.items()
+        }
     try:
         with open(_LOG_PATH, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -197,6 +214,8 @@ def aggregate(window_days: Optional[float] = None) -> dict:
         "frequency_regime_counts": _categorical_counts("frequency_regime"),
         "mode_user_counts":        _categorical_counts("mode_user"),
         "mode_system_counts":      _categorical_counts("mode_system"),
+        # Slice 5 Phase B: dominant_loop distribution.
+        "dominant_loop_counts":    _categorical_counts("dominant_loop"),
     }
 
     # Trend detection: первая треть vs последняя треть — по slow EMA.

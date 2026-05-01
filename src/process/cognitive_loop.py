@@ -337,6 +337,13 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
             critical_threshold=0.9,      # urgency≥0.9 bypass budget
         )
 
+        # Slice 5 Phase B (2026-05-01): cache последнего loop engine snapshot.
+        # _loop tick вычисляет activate_loops + select_dominant один раз
+        # и кладёт сюда; bookkeeping._compute_prime_directive_snapshot
+        # подхватывает в jsonl entry. Default None — до первого tick'а.
+        self._latest_loop_activations: dict | None = None
+        self._latest_dominant_loop: str | None = None
+
     def set_thinking(self, kind: str, detail: Optional[dict] = None):
         """Отметить текущее тяжёлое действие (pump / elaborate / ...).
         UI polls /assist/state и рисует соответствующий cone-режим. Вызывать
@@ -645,8 +652,22 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                     push_muted = is_push_muted(get_global_state().rgk)
                 except Exception:
                     pass
+                # Slice 5 Phase B + C: dominant loop drives dispatcher policy
+                # (urgency_floor + budget) и пишется в prime_directive.
+                policy = None
+                try:
+                    from ..capacity.loop_engine import activate_loops, select_dominant
+                    from ..capacity.policy_router import get_policy
+                    activations = activate_loops(state.rgk)
+                    dominant = select_dominant(activations)
+                    policy = get_policy(dominant)
+                    self._latest_loop_activations = activations
+                    self._latest_dominant_loop = dominant
+                except Exception as e:
+                    log.debug(f"[cognitive_loop] loop engine compute failed: {e}")
                 emitted = self._dispatcher.dispatch(candidates, now,
-                                                     push_muted=push_muted)
+                                                     push_muted=push_muted,
+                                                     policy=policy)
                 for sig in emitted:
                     self._emit_alert(sig, now)
 
