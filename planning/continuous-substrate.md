@@ -450,7 +450,7 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 
 | Slice | Status | Estimate | Что меняется |
 |---|---|---|---|
-| 1. capacity_zone in decisions | pending | 2-3ч | tasks.py / briefings / alert detectors |
+| **1. capacity_zone in decisions** | ✅ done | — | См. ниже § Slice 1 deferred |
 | 2. frequency_regime in decisions | pending | 1-2ч | _fastpath_chat / execute_deep / api_backend resonance cap |
 | 3. named_state branching | pending | 2ч | assistant_exec.py:730 ns_hint injection blending |
 | 4. severity buckets | pending | 1-2ч | cognitive_loop.py sync_seeking severity |
@@ -460,7 +460,50 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 | 8. consolidation thresholds | pending | 1-2ч | night_cycle.py + consolidation.py |
 | 9. final audit | pending | 2ч | grep оставшихся артефактов |
 
-**Total estimate** на оставшиеся (1-5, 7-9): ~17-23ч.
+**Total estimate** на оставшиеся (2-5, 7-9): ~14-20ч.
+
+### Convention: каждый closed slice фиксирует deferred items
+
+Чтобы избежать «параллельных слоёв без явного учёта» — каждая closed wave
+фиксирует список того, что **сознательно отложено** или **legitimate UI/log
+duplication**. Иначе долг копится тихо.
+
+#### Slice 0a-g deferred
+
+- **`personal_tau_s` без consumer.** Tracker observable, никто не читает. Consumer = Slice 5 loop_engine (loops могут использовать personal time-constants).
+- **Aux EMAs остались** для valence/agency/burnout (signed [-1,1] OR usage-driven), `Decays.USER_DOPAMINE_FEEDBACK / USER_VALENCE_* / USER_AGENCY / USER_BURNOUT_ENERGY`. Это **observables не substrate axes**; Rule 9 не требует posterior. Если в будущем валenco также станет primary substrate — будет отдельный refactor.
+- **`Decays.CHECKIN_*` декей constants** для aux EMAs остались. Same reason.
+- **`hrv_base_tod` per time-of-day baseline** — 24h окно. Personal_baseline 7-30d window не реализовано (заменило бы это). Deferred — потенциально Slice 0g++ когда Slice 5 потребует.
+
+#### Slice 0e (task feedback) deferred
+
+- **`task_estimation_ratio = clamp(ratio/2, 0, 1)`** — `2.0` denominator implicit assumption «2× = max meaningful bias». Magic. Future: derive from observed std-dev of ratios.
+- **`BIAS_MIN/MAX = 0.5/2.0`** в calibration.py — safety bounds на bias factor. Per Rule 9 § Physical boundaries acceptable, но граница «2.0» произвольна.
+
+#### Slice 0g+ replacement deferred
+
+- **System side остаётся `Resonator(_SYS_DECAYS)` EMA-based**. System axes (gain/hyst/aperture/plasticity/damping) описывают **graph dynamics**, не biological state юзера. Decay constants `NEURO_DOPAMINE = 0.9` и подобные остаются. Если позже захотим personal-aware system side — отдельный refactor.
+
+#### Slice 1 (capacity_zone → pressure) deferred
+
+- **Параллельная UI logic.** `capacity_zone` (green/yellow/red) всё ещё computed в `project("capacity")` через 3 booleans (`phys_ok` / `affect_ok` / `cogload_ok`) и сохраняется в `serialize_user` dump. Read by:
+  - `chat/commands.py:114-123` — UI emoji + title для `/state` chip
+  - `briefings.py:101-108` — UI emoji + title для briefing capacity section
+  - `cognitive_loop.py:846-847` — informational status text
+  - `bookkeeping.py:359/509` — log entries (label-only)
+  - `prime_directive.py` — categorical histogram in jsonl
+  - `io/routes/chat.py:1056` — context dump
+  - `io/state.py:227-229` — UI metrics dump
+  
+  **Decisions** теперь `pressure`, **labels/logs** через `zone`. Single source: zone мог бы быть **derived от pressure** (`<0.33 green / <0.66 yellow / else red`) — сейчас два независимых compute (n_ok из booleans vs pressure из sigmoids). Future: collapse to one.
+
+- **`phys_ok` / `affect_ok` / `cogload_ok` booleans** в `project("capacity")` output остаются. Used только для UI labels (`io/state.py:227-229`). Можно убрать через label derive из `*_pressure < 0.5`.
+
+- **Magic coefficients в `select_tasks_for_briefing`**: `1 - 0.7 × pressure` (max_complexity), `4 × (1 - pressure)` (max_count). Структурные mapping coefficients (не подгоняемые offline), но не выводятся из substrate. Future: parametrize или absorb в loop engine policy (Slice 5).
+
+- **Magic threshold `0.66`** в `detect_capacity_red_state` / `detect_low_capacity_heavy` для emit gate. Smooth alternative: emit always с urgency proportional pressure (no threshold). Stays на сейчас потому что dispatcher всё ещё дискретный.
+
+- **`CAPACITY_PHYS_COHERENCE_MIN` / `BURNOUT_MAX` / `AFFECT_SEROTONIN_MIN` / `DOPAMINE_MIN` / `COGLOAD_MAX` constants** в `user_state.py` — physiological thresholds для sigmoid distance. Хардкоды, в спецификациях capacity-design.md помечены как «physical boundaries». Acceptable per Rule 9 § Physical boundaries, но конкретные значения произвольны.
 
 ### Power frontend (data layer ready, UI pending)
 
