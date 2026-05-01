@@ -8,7 +8,7 @@ always-on signal не маппится в Policy — affects logging only.
 `dispatcher.budget_per_window=5`). `FILTER_URGENCY_FLOOR` per `filter` →
 minimum urgency для emission (strictness gradient).
 
-См. `planning/loop-engine-design.md` § POLICY_TABLE.
+См. `planning/loop-engine-design.md` § «5 петель — semantic».
 """
 from __future__ import annotations
 

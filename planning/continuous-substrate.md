@@ -610,6 +610,16 @@ duplication**. Иначе долг копится тихо.
 - **Phase D: `_project_task_cost` math константы.** `(0.5 + 0.5×U)` U-modulation, `(2.0 - interest)` interest-anti-modulation — multiplicative form chosen для preserving spec. Per Rule 8 это уже weighted blend, не if/branch — но конкретные коэффициенты эмпирические. Будущая calibration через B4 sync_error feedback может tune.
 - **Phase D: `_DEFAULT_CONTOURS_PER_CATEGORY` median-person prior.** 5 hardcoded distributions (work cogload-heavy, health phys-heavy, etc.). Per Rule 9 § Median-person prior acceptable, но конкретные значения произвольные. Future: posterior per user (как `personal_categories` в Slice 0e — но для контуров). Deferred — не блокирует, fallback ОК.
 
+- **Slice 5c — Action attribution reverse engineering.** «Какая петля dominated когда action была успешной» для long-term per-loop calibration. Sketch: action close с positive outcome → bump weight подкормивший R/B activations в момент start; negative → reduce. Требует action-memory close events + dominant_loop history join (jsonl). Future после Slice 5b weights baseline.
+
+- **Slice 5d — Per-task personal_τ_recovery integration.** Task scheduling может учитывать «через какое время user обычно recovers после похожей задачи». `select_tasks_for_briefing` / morning briefings смотрят personal_tau_s от категории task'а + время с last completion → block если recovery не закончен. Требует личной accumulator per category (Slice 0g personal_τ уже есть, но per-axis, не per-category). Future после Slice 0g+ если станет полезным.
+
+- **Push-mute interaction redundancy.** `is_push_muted(rgk)` (mode=='C' OR balance>1.5) понижает urgency push-style сигналов на 0.3 — в `signals.py`. С dominant_loop policy floor (B3_Recovery=0.9, R2_Stress=0.75) часть push-mute behavior дублируется. Возможный refactor: push_muted derived от `dominant_loop in {B3_Recovery, R2_Stress}` вместо отдельного `mode/balance` check. Не приоритет — оба paths сейчас идут параллельно без конфликта; deferred decision на later observation.
+
+- **Workspace.select() loop-aware integration.** `workspace.select()` имеет own selection logic для accumulating signals (cross-process, urgency sort). Dominant_loop policy могла бы влиять: promote ratio в R1_Flow (больше суmmaries/ideas), suppress в B3_Recovery (только critical). v1 не trogaет — workspace path bypass'ит dispatcher policy полностью (см. accumulating note выше). Future Slice 5e если workspace ratios нужно адаптировать.
+
+- **`Dispatcher.budget_per_window = 5` default kept.** Spec предлагал «удалить — становится derived от policy». Сейчас default fallback оставлен для backward compat (callers без `policy=`). Strict mode (требовать policy у всех callers) → отдельный sweep + удаление default. Deferred.
+
 #### Slice 9 (final audit) — 2 fixes + classification всех остальных constants
 
 Систематический grep `_THRESHOLD` constants + `if X == "label"` decision branching после Slices 0-4, 7-8.
