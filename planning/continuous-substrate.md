@@ -457,7 +457,7 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 | 5. Power formula → loop engine | pending | 8-12ч | `src/capacity/loop_engine.py` + `policy_router.py` (потребляет PersonalState) |
 | 6. bias_per_category | ✅ via 0e | — | absorbed в Slice 0e — `РГК.personal_categories` |
 | **7. surprise/HRV thresholds** | ✅ done | — | См. ниже § Slice 7 deferred |
-| 8. consolidation thresholds | pending | 1-2ч | night_cycle.py + consolidation.py |
+| **8. consolidation thresholds** | ✅ audit-only | — | См. ниже § Slice 8 audit |
 | 9. final audit | pending | 2ч | grep оставшихся артефактов |
 
 **Total estimate** на оставшиеся (2-5, 7-9): ~14-20ч.
@@ -572,6 +572,30 @@ duplication**. Иначе долг копится тихо.
 - **`text_surprise_score` weights** (`+0.45 / +0.30 / +0.15 / +0.25`) для regex match buckets — это feature engineering (Rule 8/9 не покрывает feature extractor design). Stays.
 
 - **`LLM_BORDERLINE_HIGH = 0.45 / LLM_MIN_TEXT_LEN = 15`** — LLM call gate (skip LLM при confident regex). Cost optimization, не decision threshold. Stays.
+
+#### Slice 8 (consolidation thresholds) — audit-only
+
+После audit обнаружено что все 6 candidate constants — **physical floors / identity anchors / quality bounds**, не decision-layer Rule 8 artifacts. Continuous score не имеет смысла для бинарных structural actions (delete / merge / archive). Все остаются под Rule 9 § Physical boundaries exception.
+
+**Classification:**
+
+- **`CONTENT_CONFIDENCE_THRESHOLD = 0.3`** (consolidation.py) — quality floor для prune candidate. Confidence < 0.3 + age > 30d → prune. Bookended structural decision: «delete or keep». Continuous interpretation не имеет смысла (нельзя «частично удалить»). **Stays as quality floor.**
+
+- **`ACTION_SIGNAL_THRESHOLD = 0.05`** (consolidation.py) — noise floor для action-signal archiving. |delta_sync_error| < 0.05 = noise. **Physical noise floor.** Stays.
+
+- **`WORKSPACE_QUALITY_THRESHOLD = 0.2`** (night_cycle.py) — urgency floor для workspace-to-LTM integration. urgency < 0.2 → soft-archive. **Quality floor.** Stays.
+
+- **`MERGE_THRESHOLD = 0.92`** (night_cycle.py) — cosine similarity threshold для «essentially identical» merge. **Identity threshold** (semantically defines what counts as «duplicate»). Stays as physical anchor.
+
+- **`RELATED_THRESHOLD = 0.7`** (night_cycle.py) — cosine threshold для weak related-edge link. **Semantic anchor**. Bucket `[0.7, 0.92)` = related, `≥0.92` = merge. Bucketing structural — alternative requires graph schema change (continuous edge weights). Deferred.
+
+- **`ARCHIVE_THRESHOLD = 0.05`** (night_cycle.py) — confidence floor near zero для soft-archive. **Quality floor near noise.** Stays.
+
+- **`REM_RPE_THRESHOLD = 0.15`** (cognitive_loop.py / night_cycle.py) — emotional intensity floor для REM episode pump. |rpe| < 0.15 = emotional noise. **Physical intensity floor.** Stays. Plus episodes уже sorted desc by `|rpe|` + top-N taken — natural priority без threshold.
+
+**Why audit-only:** Slice 8 plan name suggested «continuous quality score» replacement. После audit — все 7 constants describe **structural facts о graph contents** (что считается «identical», «noise», «too low quality to keep»), не decision under uncertainty. Replacing с continuous score менял бы graph schema (edge weights) — invasive, отдельная wave если станет нужно. Сейчас принимается как **legitimate Rule 9 § Physical boundaries**.
+
+**What changed:** docstrings classification only. No code change in this slice.
 
 ### Power frontend (data layer ready, UI pending)
 
