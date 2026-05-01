@@ -51,9 +51,12 @@ log = logging.getLogger(__name__)
 DMN_TEMP_MIN = 0.1
 DMN_TEMP_BASELINE = 1.1
 
-# Silence severity thresholds для briefing/sync_seeking severity hint.
-SILENCE_LIGHT_THRESHOLD = 0.4
-SILENCE_MEDIUM_THRESHOLD = 0.7
+# Slice 4 (Rule 8): silence severity = continuous score, не discrete buckets.
+# Anchors 0.2 / 0.55 / 0.85 — centers of 3 zones для proximity-weighted
+# fallback template selection (см. _select_silence_fallback). LLM prompt
+# получает continuous score numerically.
+_SILENCE_ANCHORS = {"лёгкий": 0.2, "средний": 0.55, "высокий": 0.85}
+_SILENCE_ANCHOR_SIGMA = 0.15
 
 # Adaptive sleep factor: TICK_INTERVAL × max(MIN, BASE − ne).
 # NE=0 (quiet) → factor=BASE (медленнее), NE=1 (high) → factor=MIN (чаще).
@@ -955,10 +958,10 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         elif 17 <= hour < 23:   time_of_day = "вечер"
         else:                    time_of_day = "ночь"
 
-        # Уровень тишины → severity hint
-        if silence < SILENCE_LIGHT_THRESHOLD:    severity = "лёгкий"
-        elif silence < SILENCE_MEDIUM_THRESHOLD: severity = "средний"
-        else:                                     severity = "высокий"
+        # Slice 4 (Rule 8): silence как continuous score [0, 1].
+        # Discrete severity label не вычисляется — fallback selection
+        # делает proximity-weighted pool ниже.
+        severity_score = max(0.0, min(1.0, float(silence)))
 
         # Last activity category
         last_activity = ""
@@ -1101,7 +1104,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # --- LLM prompt --- (templates in src/prompts.py § sync_seeking_*)
         from ..prompts import _p
         system = _p("ru", "sync_seeking_system").format(
-            idle_hours=idle_hours, severity=severity)
+            idle_hours=idle_hours, severity_score=severity_score)
         user_ctx_parts = [_p("ru", "sync_seeking_ctx_time").format(value=time_of_day)]
         if last_activity:
             user_ctx_parts.append(
@@ -1141,8 +1144,21 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         except Exception as e:
             log.debug(f"[cognitive_loop] sync_seeking LLM failed: {e}")
 
-        # Fallback: случайный мягкий шаблон (см. src/prompts.py § sync_seeking_fallback_*)
-        return random.choice(_p("ru", f"sync_seeking_fallback_{severity}")), "simple"
+        # Slice 4: proximity-weighted fallback pool вместо bucket lookup.
+        # Все 3 fallback lists pool'ятся, каждое сообщение получает Gaussian
+        # weight по proximity к anchor. silence=0.3 → mostly «лёгкий»
+        # candidates но иногда «средний» — smooth gradient.
+        import math as _m
+        weighted_pool: list[tuple[str, float]] = []
+        for label, anchor in _SILENCE_ANCHORS.items():
+            w = _m.exp(-((severity_score - anchor) ** 2)
+                        / (2 * _SILENCE_ANCHOR_SIGMA ** 2))
+            for msg in _p("ru", f"sync_seeking_fallback_{label}"):
+                weighted_pool.append((msg, w))
+        if weighted_pool:
+            messages, weights = zip(*weighted_pool)
+            return random.choices(messages, weights=weights, k=1)[0], "simple"
+        return "Как ты?", "simple"
 
     # ── Activity → energy cost (category-based) ──────────────────────────
 

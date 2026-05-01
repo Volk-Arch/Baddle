@@ -106,11 +106,13 @@ _PROMPTS = {
         "freq_hint_long_wave":  "\nЮзер в длинноволновом состоянии (высокая coherence, рефлексия) — развёрнуто, образно, с аналогиями.",
 
         # Active sync-seeking (cognitive_loop._generate_sync_seeking_message).
-        # System prompt подставляет idle_hours/severity через .format().
+        # System prompt подставляет idle_hours + severity_score (continuous
+        # [0, 1] silence pressure — Slice 4) через .format(). LLM сам
+        # калибрует тон под numeric severity.
         "sync_seeking_system": (
             "/no_think\n"
             "Ты — Baddle, партнёр по мышлению одного человека. Он не писал тебе "
-            "{idle_hours:.0f} часов. Молчание {severity}.\n"
+            "{idle_hours:.0f} часов. Уровень молчания {severity_score:.0%}.\n"
             "Напиши ОДНО короткое (1 предложение, макс 100 знаков) мягкое "
             "сообщение — попытка восстановить контакт. Это НЕ приветствие, "
             "НЕ представление возможностей, НЕ напоминание. Просто присутствие.\n"

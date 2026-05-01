@@ -453,7 +453,7 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 | **1. capacity_zone in decisions** | ✅ done | — | См. ниже § Slice 1 deferred |
 | **2. frequency_regime in decisions** | ✅ done | — | См. ниже § Slice 2 deferred |
 | **3. named_state branching** | ✅ done | — | См. ниже § Slice 3 deferred |
-| 4. severity buckets | pending | 1-2ч | cognitive_loop.py sync_seeking severity |
+| **4. severity buckets** | ✅ done | — | См. ниже § Slice 4 deferred |
 | 5. Power formula → loop engine | pending | 8-12ч | `src/capacity/loop_engine.py` + `policy_router.py` (потребляет PersonalState) |
 | 6. bias_per_category | ✅ via 0e | — | absorbed в Slice 0e — `РГК.personal_categories` |
 | 7. surprise/HRV thresholds | pending | 1-2ч | detectors.py event detection |
@@ -542,6 +542,18 @@ duplication**. Иначе долг копится тихо.
 - **8 anchor coordinates в `_STATES`** в user_state_map.py — целевой профиль для каждого state (DA, 5HT, NE, ACh, GABA). Эти **physical anchors** (per docs/neurochem-design.md), Rule 9 § Median-person prior acceptable, но конкретные значения 0.7/0.85/etc выбраны по «среднему юзеру».
 
 - **`_NAMED_TO_TONE` mapping в cognitive_loop.py** — discrete state → tone label. 6 of 8 anchors mapped (flow / focus / explore / overload / apathy / burnout / insight; stable не имеет mapping). Mapping keep — это label-to-label translation, не decision threshold. Slice 4/7 может пересмотреть когда переходим tone selection целиком на continuous activations.
+
+#### Slice 4 (severity buckets → continuous score) deferred
+
+- **3 anchor centers `_SILENCE_ANCHORS = {лёгкий: 0.2, средний: 0.55, высокий: 0.85}`** в cognitive_loop.py — proximity-anchored Gaussian для weighted fallback selection. Per Rule 8 § labels via proximity acceptable, но конкретные значения 0.2/0.55/0.85 произвольны (исторические bucket centers). Будущее: derive anchors из observed silence distribution или absorb в loop policy (Slice 5).
+
+- **`_SILENCE_ANCHOR_SIGMA = 0.15` Gaussian width** для weighted pool. Структурный hyperparameter (controls sharpness of blending), но конкретное значение произвольно.
+
+- **3 fallback message lists** в `prompts.py` (`sync_seeking_fallback_лёгкий / средний / высокий`) остаются как «прокси-anchors» для proximity weighted pool. Если переходим на единый pool — удалить bucket suffix в keys (deferred — touches translation files).
+
+- **`severity_score` в LLM prompt — numeric `{:.0%}`** placeholder. LLM сам калибрует тон под numeric «уровень молчания 65%» — relies on LLM understanding. Альтернатива: signed labels-with-intensity или separate intensity argument. Stays simple.
+
+- **Other discrete severity bucket places**: проверка `severity_label_high == True` etc. остались только в `workspace.py:317` (alert severity = node["severity"] or "info") — это **alert routing**, не silence severity. Отдельная Slice (когда alerts всех типов переходят на continuous urgency).
 
 ### Power frontend (data layer ready, UI pending)
 
