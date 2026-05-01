@@ -209,6 +209,41 @@ class РГК:
         self._surprise_boost_remaining: int = 0
         self._last_user_surprise_ts = None # type: float | None
 
+        # Rule 9: personal posteriors per substrate axis. Cold start =
+        # median-person prior (src/substrate/median_person.json); update'ятся
+        # online от multi-source observations через update_personal().
+        # См. docs/architecture-rules.md § Правило 9 + Slice 0a/0b.
+        from .personal_state import PersonalState
+        self.personal: dict = {
+            axis: PersonalState.from_prior(axis)
+            for axis in (
+                "gain", "hyst", "aperture", "plasticity", "damping",
+                "valence", "agency", "burnout",
+            )
+        }
+
+    # ── Personal posteriors (Rule 9) ──────────────────────────────────────
+
+    def update_personal(self, observations: dict) -> int:
+        """Multi-axis Bayesian posterior update от any subset available
+        sensors. Каждый PersonalState видит обсервации только от своих
+        weighted sensors (через aggregate_multi_source).
+
+        Returns: количество axes которые применили update (≥1 sensor с
+        positive weight для axis).
+
+        Args:
+            observations: `{sensor_name: value}` available channels.
+                          Missing sensors просто отсутствуют в dict.
+        """
+        if not observations:
+            return 0
+        applied = 0
+        for state in self.personal.values():
+            if state.update(observations):
+                applied += 1
+        return applied
+
     # ── User feeds ────────────────────────────────────────────────────────
 
     def u_hrv(self, coherence=None, stress=None, rmssd=None, activity=None):
@@ -228,10 +263,24 @@ class РГК:
             self.user.aperture.feed(self.hrv_stress)
         if activity is not None:
             self.activity_magnitude = float(activity)  # clamp в setter
+        # Rule 9 personal posterior update — параллельно EMA feed
+        obs: dict = {}
+        if coherence is not None:
+            obs["hrv_coherence"] = self.hrv_coherence
+        if stress is not None:
+            obs["hrv_stress"] = self.hrv_stress
+        if rmssd is not None:
+            # Normalize RMSSD ms к [0, 1]: 80ms ≈ excellent → 1.0
+            obs["hrv_rmssd"] = max(0.0, min(1.0, float(rmssd) / 80.0))
+        if obs:
+            self.update_personal(obs)
         self.tick_u_pred()
 
     def u_engage(self, signal: float = 0.65):
-        self.user.gain.feed(max(0.0, min(1.0, float(signal))))
+        sig = max(0.0, min(1.0, float(signal)))
+        self.user.gain.feed(sig)
+        # Rule 9 personal posterior — engagement_signal primary для gain
+        self.update_personal({"engagement_signal": sig})
 
     _FB_KINDS = ("accepted", "rejected", "ignored")
 
@@ -253,14 +302,26 @@ class РГК:
             if diff >= 3:
                 self.valence.value = max(-1.0, min(1.0,
                     self.valence.value - 0.05 * min(5, diff - 2)))
+        # Rule 9: feedback accept rate = running ratio (proxy для gain)
+        total = self._fb["accepted"] + self._fb["rejected"] + self._fb["ignored"]
+        if total > 0:
+            ratio = self._fb["accepted"] / total
+            self.update_personal({"feedback_accept_rate": ratio})
         self.tick_u_pred()
 
     def u_chat(self, sentiment: float):
-        self.valence.feed(max(-1.0, min(1.0, float(sentiment))))
+        s = max(-1.0, min(1.0, float(sentiment)))
+        self.valence.feed(s)
+        # Rule 9: sentiment normalized к [0, 1] для valence_trend proxy
+        # (valence axis sам уже [-1, 1], для PersonalState нормализуем).
+        self.update_personal({"valence_trend": (s + 1.0) / 2.0})
 
     def u_plan(self, completed: int, planned: int):
         if planned > 0:
-            self.agency.feed(max(0.0, min(1.0, completed / float(planned))))
+            ratio = max(0.0, min(1.0, completed / float(planned)))
+            self.agency.feed(ratio)
+            # Rule 9: plan_completion_rate primary для agency, proxy для gain
+            self.update_personal({"plan_completion_rate": ratio})
 
     def u_energy(self, decisions: int, max_budget: float = 100.0):
         self.burnout.feed(min(1.0, max(0.0,
@@ -609,6 +670,9 @@ class РГК:
                                          "rmssd":     self.hrv_rmssd}
                                      if self.hrv_coherence is not None else None,
             "_fb":                    dict(self._fb),
+            # Rule 9: personal posteriors per axis (Slice 0).
+            "personal":               {axis: state.to_dict()
+                                          for axis, state in self.personal.items()},
         }
 
     def load_user(self, d: dict) -> None:
@@ -674,6 +738,16 @@ class РГК:
                         self._fb[k] = int(fb_dump[k])
                     except (TypeError, ValueError):
                         pass
+        # Rule 9: personal posteriors restore. Если в dump'е axis нет —
+        # оставляем prior'овский PersonalState (cold start). Legacy save
+        # без `personal` key → все axes start fresh prior.
+        from .personal_state import PersonalState
+        personal_dump = d.get("personal") or {}
+        if isinstance(personal_dump, dict):
+            for axis, state in self.personal.items():
+                axis_dump = personal_dump.get(axis)
+                if isinstance(axis_dump, dict):
+                    self.personal[axis] = PersonalState.from_dict(axis_dump)
 
     # ── Coupling + projections ────────────────────────────────────────────
 
