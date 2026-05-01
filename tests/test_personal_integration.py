@@ -421,3 +421,188 @@ def test_proxy_observations_cleared_after_serialization(proxy_prior):
     assert len(rgk2._input_intervals) == 0
     # Но posteriors восстановлены (evidence_count preserved)
     assert rgk2.personal["hyst"].evidence_count == rgk1.personal["hyst"].evidence_count
+
+
+# ── Slice 0d: РГК-level sources (checkin, ach, gaba, surprise, conflict, RPE) ─
+
+
+@pytest.fixture
+def slice_0d_prior():
+    """Prior с покрытием всех Slice 0d sensors + chat path."""
+    data = {
+        "axes": {
+            "gain":      {"mean": 0.5, "variance": 0.04},
+            "hyst":      {"mean": 0.5, "variance": 0.04},
+            "aperture":  {"mean": 0.4, "variance": 0.04},
+            "plasticity": {"mean": 0.5, "variance": 0.04},
+            "damping":    {"mean": 0.5, "variance": 0.04},
+            "valence":    {"mean": 0.5, "variance": 0.16},
+            "agency":     {"mean": 0.5, "variance": 0.06},
+            "burnout":    {"mean": 0.0, "variance": 0.04},
+        },
+        "sensor_reliability": {
+            "checkin_stress":    {"aperture": 1.0},
+            "checkin_focus":     {"hyst": 1.0},
+            "checkin_valence":   {"valence": 1.0},
+            "ach_novelty":       {"plasticity": 1.0},
+            "novelty_event":     {"plasticity": 0.4},
+            "gaba_focus_residue": {"damping": 1.0},
+            "surprise_event":    {"plasticity": 0.6, "aperture": 0.4},
+            "rpe_magnitude":     {"plasticity": 0.4, "gain": 0.3},
+            "surprise_frequency": {"plasticity": 0.4},
+            "conflict_event":    {"burnout": 0.7},
+            "silence_pressure":  {"burnout": 0.5},
+            # Chat path
+            "valence_trend":     {"valence": 0.7, "gain": 0.4},
+            "sentiment_volatility": {"valence": 0.6},
+            "calm_sentiment_streak": {"valence": 0.4, "damping": 0.4},
+        },
+    }
+    set_prior_cache(data)
+    yield data
+    reset_prior_cache()
+
+
+def test_u_apply_checkin_updates_relevant_posteriors(slice_0d_prior):
+    """Manual checkin = highest reliability (1.0 primary)."""
+    rgk = РГК()
+    rgk.u_apply_checkin(stress=70, focus=80, reality=1.5)
+    assert rgk.personal["aperture"].evidence_count == 1   # checkin_stress
+    assert rgk.personal["hyst"].evidence_count == 1       # checkin_focus
+    assert rgk.personal["valence"].evidence_count == 1    # checkin_valence
+    # Posteriors moved toward observation values
+    assert rgk.personal["aperture"].mean > 0.4   # initial 0.4, obs 0.7
+    assert rgk.personal["hyst"].mean > 0.5       # initial 0.5, obs 0.8
+
+
+def test_u_apply_checkin_partial_reports(slice_0d_prior):
+    """Только stress (focus/reality None) → только aperture update."""
+    rgk = РГК()
+    rgk.u_apply_checkin(stress=50)
+    assert rgk.personal["aperture"].evidence_count == 1
+    assert rgk.personal["hyst"].evidence_count == 0
+    assert rgk.personal["valence"].evidence_count == 0
+
+
+def test_u_ach_feed_updates_plasticity(slice_0d_prior):
+    """ach_novelty primary для plasticity."""
+    rgk = РГК()
+    initial_var = rgk.personal["plasticity"].variance
+    rgk.u_ach_feed(0.7)
+    assert rgk.personal["plasticity"].evidence_count == 1
+    assert rgk.personal["plasticity"].variance < initial_var
+    assert rgk.personal["plasticity"].mean > 0.5
+
+
+def test_u_ach_feed_boost_higher_evidence(slice_0d_prior):
+    """boost=True → ≥0.85 sig — same observation reliability, но higher value.
+    Posterior moves further toward 0.85 чем без boost (0.5 only)."""
+    rgk_normal = РГК()
+    rgk_boost = РГК()
+    rgk_normal.u_ach_feed(0.5, boost=False)
+    rgk_boost.u_ach_feed(0.5, boost=True)
+    # Boost'ed posterior дальше от prior (0.5) toward 0.85
+    assert rgk_boost.personal["plasticity"].mean > rgk_normal.personal["plasticity"].mean
+    # Boost ≥ 0.85 → posterior moves up from 0.5
+    assert rgk_boost.personal["plasticity"].mean > 0.5
+
+
+def test_u_gaba_feed_updates_damping(slice_0d_prior):
+    """gaba_focus_residue primary для damping. sig = 1 - focus_residue."""
+    rgk = РГК()
+    rgk.focus_residue = 0.2  # low residue → sig = 0.8 (high damping signal)
+    initial_var = rgk.personal["damping"].variance
+    rgk.u_gaba_feed()
+    assert rgk.personal["damping"].evidence_count == 1
+    assert rgk.personal["damping"].variance < initial_var
+    assert rgk.personal["damping"].mean > 0.5
+
+
+def test_u_apply_surprise_updates_plasticity_aperture(slice_0d_prior):
+    """surprise_event proxy для plasticity (0.6) + aperture (0.4)."""
+    rgk = РГК()
+    rgk.u_apply_surprise(0.6, blend=0.4)
+    assert rgk.personal["plasticity"].evidence_count == 1
+    assert rgk.personal["aperture"].evidence_count == 1
+
+
+def test_p_conflict_updates_burnout(slice_0d_prior):
+    """Conflict event → burnout posterior."""
+    rgk = РГК()
+    initial_var = rgk.personal["burnout"].variance
+    # d > FREEZE_TAU_STABLE (0.6) + low serotonin → high sig
+    rgk.p_conflict(d=0.9, serotonin=0.2)
+    assert rgk.personal["burnout"].evidence_count == 1
+    assert rgk.personal["burnout"].variance < initial_var
+    # Posterior pulled up (burnout signal positive)
+    assert rgk.personal["burnout"].mean > 0.0
+
+
+def test_p_conflict_zero_d_no_update(slice_0d_prior):
+    rgk = РГК()
+    rgk.p_conflict(d=None)
+    assert rgk.personal["burnout"].evidence_count == 0
+
+
+def test_p_tick_emits_silence_pressure(slice_0d_prior):
+    """p_tick → silence_pressure observation для burnout."""
+    rgk = РГК()
+    rgk.p_tick(dt=60.0, sync_err=0.1, imbalance=0.0)
+    assert rgk.personal["burnout"].evidence_count == 1
+
+
+def test_s_outcome_emits_rpe_magnitude(slice_0d_prior):
+    """s_outcome → rpe_magnitude (plasticity + gain)."""
+    rgk = РГК()
+    rgk.s_outcome(prior=0.3, posterior=0.7)  # actual = 0.4, no history → rpe=0
+    # Even rpe=0 → rpe_magnitude=0 emitted. Evidence registered.
+    assert rgk.personal["plasticity"].evidence_count == 1
+
+
+def test_s_outcome_emits_surprise_frequency_after_window(slice_0d_prior):
+    """После 5+ RPE events → surprise_frequency proxy emits."""
+    rgk = РГК()
+    for i in range(6):
+        rgk.s_outcome(prior=0.3, posterior=0.8)  # actual = 0.5
+    # surprise_frequency proxy (fraction RPE > 0.3) emitted
+    # plasticity получает rpe_magnitude каждый раз + surprise_frequency после 5
+    # (т.е. evidence_count >= 6 от rpe_magnitude alone)
+    assert rgk.personal["plasticity"].evidence_count >= 6
+
+
+# ── Convention check: valence in [0, 1] domain ───────────────────────────
+
+
+def test_valence_personal_uses_unit_domain(slice_0d_prior):
+    """All PersonalState axes use [0, 1] convention. Valence prior mean=0.5
+    (neutral); raw [-1, 1] sentiment normalized via (raw + 1) / 2."""
+    rgk = РГК()
+    # Negative sentiment -1 → 0.0 (strongly negative)
+    rgk.u_chat(-1.0)
+    # Positive sentiment +1 → 1.0
+    rgk2 = РГК()
+    rgk2.u_chat(1.0)
+    # Negative pulls below 0.5 (initial), positive above
+    assert rgk.personal["valence"].mean < 0.5
+    assert rgk2.personal["valence"].mean > 0.5
+
+
+# ── Granny-vs-guy через checkin (highest-reliability path) ───────────────
+
+
+def test_granny_vs_guy_via_checkin(slice_0d_prior):
+    """Manual checkin (highest reliability) — самый sharp convergence."""
+    granny = РГК()
+    guy = РГК()
+    for _ in range(20):
+        granny.u_apply_checkin(stress=20, focus=40)   # low stress, low focus
+        guy.u_apply_checkin(stress=70, focus=80)       # high stress, high focus
+    # aperture diverged via checkin_stress (1.0 primary)
+    assert granny.personal["aperture"].mean < 0.4
+    assert guy.personal["aperture"].mean > 0.5
+    # hyst diverged via checkin_focus
+    assert granny.personal["hyst"].mean < 0.5
+    assert guy.personal["hyst"].mean > 0.5
+    # CI tighter (manual reports — high reliability)
+    assert granny.personal["aperture"].is_confident(threshold=0.5)
+    assert guy.personal["aperture"].is_confident(threshold=0.5)

@@ -34,9 +34,9 @@
       "source": "GABA-aligned recovery/inhibition. No direct sensor; neutral prior, rest-period/calm-streak/low-activity intervals feed posterior."
     },
     "valence": {
-      "mean": 0.0,
+      "mean": 0.5,
       "variance": 0.16,
-      "source": "Sentiment EMA bounded [-1, 1]. Wide variance reflects high volatility of in-the-moment affect. TODO: cite affect baseline."
+      "source": "Sentiment normalized к [0, 1] (raw [-1, 1] mapped via (raw+1)/2). Convention: 0.5=neutral, 0=strongly negative, 1=strongly positive. Wide variance — affect volatile."
     },
     "agency": {
       "mean": 0.5,
@@ -131,6 +131,54 @@
     },
     "silence_pressure": {
       "burnout": 0.5
+    },
+
+    "checkin_stress": {
+      "aperture": 1.0
+    },
+    "checkin_focus": {
+      "hyst": 1.0
+    },
+    "checkin_valence": {
+      "valence": 1.0
+    },
+
+    "ach_novelty": {
+      "plasticity": 1.0
+    },
+    "gaba_focus_residue": {
+      "damping": 1.0
+    },
+
+    "surprise_event": {
+      "plasticity": 0.6,
+      "aperture": 0.4
+    },
+    "rpe_magnitude": {
+      "plasticity": 0.4,
+      "gain": 0.3
+    },
+
+    "task_estimation_accuracy": {
+      "gain": 0.5,
+      "agency": 0.3,
+      "plasticity": 0.3
+    },
+    "task_completion_event": {
+      "gain": 0.4,
+      "agency": 0.5
+    },
+    "task_abandon_event": {
+      "burnout": 0.4,
+      "gain": 0.3
+    },
+
+    "session_duration": {
+      "hyst": 0.3,
+      "damping": 0.3
+    },
+    "rest_gap": {
+      "damping": 0.5
     }
   }
 }

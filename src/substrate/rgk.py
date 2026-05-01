@@ -382,9 +382,10 @@ class РГК:
         self.valence.feed(s)
         # Slice 0c: track raw valence для volatility / calm-streak proxies
         self._valence_recent.append(s)
-        # Rule 9: direct valence_trend (instantaneous) + proxy aggregates
-        # из rolling buffer.
-        obs = {"valence_trend": (s + 1.0) / 2.0}
+        # Rule 9: PersonalState convention — все axes в [0, 1] (см. Rule 9
+        # § Physical boundaries). raw sentiment [-1,1] → (raw+1)/2.
+        v_norm = (s + 1.0) / 2.0
+        obs = {"valence_trend": v_norm}
         proxy_obs = self._compute_proxy_observations()
         obs.update(proxy_obs)
         self.update_personal(obs)
@@ -452,25 +453,46 @@ class РГК:
 
     def u_apply_surprise(self, signed_surprise: float, blend: float = 0.4):
         """Nudge expectation baseline из субъективного surprise observation.
-        Алгебра: new_expectation = reality - signed_surprise (decay = 1-blend)."""
+        Алгебра: new_expectation = reality - signed_surprise (decay = 1-blend).
+
+        Slice 0d: |signed_surprise| → surprise_event observation для
+        plasticity / aperture posteriors (high surprise = ACh/NE response).
+        """
         sl = (float(self.user.gain.value) + float(self.user.hyst.value)) / 2.0
         target = max(0.0, min(1.0, sl - float(signed_surprise)))
         override = max(0.001, min(0.999, 1.0 - float(blend)))
         self.u_exp.feed(target, decay_override=override)
         self.u_exp_tod[self._current_tod()].feed(target, decay_override=override)
+        # |surprise| ∈ [0, 1+] → clamped, used как event magnitude
+        self.update_personal({
+            "surprise_event": min(1.0, abs(float(signed_surprise))),
+        })
 
     def u_apply_checkin(self, stress=None, focus=None, reality=None):
         """Manual checkin: stress (0-100)→NE, focus (0-100)→5HT, reality (-2..+2)→valence.
-        Aggressive decay overrides из Decays.CHECKIN_*."""
+        Aggressive decay overrides из Decays.CHECKIN_*.
+
+        Slice 0d: explicit user reports — **highest reliability** sensor (1.0
+        primary weight) для соответствующих posteriors.
+        """
+        obs: dict = {}
         if stress is not None:
-            self.user.aperture.feed(float(stress) / 100.0,
+            stress_norm = max(0.0, min(1.0, float(stress) / 100.0))
+            self.user.aperture.feed(stress_norm,
                                      decay_override=Decays.CHECKIN_STRESS)
+            obs["checkin_stress"] = stress_norm
         if focus is not None:
-            self.user.hyst.feed(float(focus) / 100.0,
+            focus_norm = max(0.0, min(1.0, float(focus) / 100.0))
+            self.user.hyst.feed(focus_norm,
                                  decay_override=Decays.CHECKIN_FOCUS)
+            obs["checkin_focus"] = focus_norm
         if reality is not None:
-            self.valence.feed(float(reality) / 2.0,
-                               decay_override=Decays.CHECKIN_VALENCE)
+            r = max(-2.0, min(2.0, float(reality)))
+            self.valence.feed(r / 2.0, decay_override=Decays.CHECKIN_VALENCE)
+            # PersonalState convention [0, 1]: raw [-2, 2] → (raw + 2) / 4
+            obs["checkin_valence"] = (r + 2.0) / 4.0
+        if obs:
+            self.update_personal(obs)
 
     def u_apply_boost(self, n_ticks: int = 3):
         """Trigger fast-decay режим на N tick'ов (модель мира юзера изменилась).
@@ -482,17 +504,29 @@ class РГК:
         self._last_user_surprise_ts = _t.time()
 
     def u_ach_feed(self, novelty: float, boost: bool = False):
-        """Plasticity feeder. boost=True → bump до 0.85 c override 0.85."""
+        """Plasticity feeder. boost=True → bump до 0.85 c override 0.85.
+
+        Slice 0d: ach_novelty primary sensor для plasticity posterior.
+        """
         sig = max(0.0, min(1.0, float(novelty)))
         if boost:
-            self.user.plasticity.feed(max(sig, 0.85), decay_override=0.85)
+            sig_eff = max(sig, 0.85)
+            self.user.plasticity.feed(sig_eff, decay_override=0.85)
+            self.update_personal({"ach_novelty": sig_eff,
+                                   "novelty_event": sig_eff})
         else:
             self.user.plasticity.feed(sig)
+            self.update_personal({"ach_novelty": sig,
+                                   "novelty_event": sig})
 
     def u_gaba_feed(self):
-        """Damping feeder — derived из focus_residue (1.0 - focus_residue)."""
+        """Damping feeder — derived из focus_residue (1.0 - focus_residue).
+
+        Slice 0d: gaba_focus_residue primary sensor для damping posterior.
+        """
         sig = max(0.0, min(1.0, 1.0 - float(self.focus_residue)))
         self.user.damping.feed(sig)
+        self.update_personal({"gaba_focus_residue": sig})
 
     def tick_u_pred(self):
         # Surprise boost: если _surprise_boost_remaining > 0, fast-decay
@@ -544,6 +578,8 @@ class РГК:
         self.s_exp_vec.feed(self.system.vector())
 
     def s_outcome(self, prior: float, posterior: float) -> float:
+        """Slice 0d: RPE magnitude feeds plasticity / gain posteriors.
+        High |rpe| = unexpected outcome → ACh response + DA shift signal."""
         actual = abs(float(posterior) - float(prior))
         predicted = (sum(self._rpe_hist) / len(self._rpe_hist)
                      if self._rpe_hist else actual)
@@ -555,6 +591,13 @@ class РГК:
         self._rpe_hist.append(actual)
         if len(self._rpe_hist) > RPE_WINDOW:
             self._rpe_hist = self._rpe_hist[-RPE_WINDOW:]
+        # |rpe| ∈ [0, 1]: surprise event magnitude.
+        # surprise_frequency: fraction recent RPE > moderate threshold.
+        rpe_obs = {"rpe_magnitude": min(1.0, abs(rpe))}
+        if len(self._rpe_hist) >= 5:
+            high_rpe = sum(1 for x in self._rpe_hist if x > 0.3)
+            rpe_obs["surprise_frequency"] = high_rpe / len(self._rpe_hist)
+        self.update_personal(rpe_obs)
         return rpe
 
     def s_ach_feed(self, node_creation_rate: float = 0.0,
@@ -602,6 +645,7 @@ class РГК:
     # ── Pressure ──────────────────────────────────────────────────────────
 
     def p_conflict(self, d: float, serotonin=None):
+        """Slice 0d: conflict events feed burnout posterior."""
         if d is None:
             return
         s = float(self.system.hyst.value) if serotonin is None else float(serotonin)
@@ -611,8 +655,12 @@ class РГК:
             self.freeze_active = False
         elif (not self.freeze_active) and self.conflict.value > FREEZE_THETA_ACTIVE:
             self.freeze_active = True
+        # sig ∈ [0, 1] (magnitude × suppression factor) — direct evidence
+        self.update_personal({"conflict_event": sig})
 
     def p_tick(self, dt: float, sync_err: float = 0.0, imbalance: float = 0.0):
+        """Slice 0d: silence_press emits silence_pressure observation для
+        burnout posterior; sync_error → posterior через B4-style (Slice 0h)."""
         if dt <= 0:
             return
         self.silence_press = max(0.0, min(1.0,
@@ -621,6 +669,8 @@ class РГК:
         snorm = max(0.0, min(1.0, float(sync_err) / 1.732))
         self.sync_fast.feed(snorm, dt=dt)
         self.sync_slow.feed(snorm, dt=dt)
+        # Burnout proxy via silence pressure (slow accumulator).
+        self.update_personal({"silence_pressure": self.silence_press})
 
     def add_silence(self, delta: float):
         """User-event input: snижение (−) при активности, рост (+) — редко."""
