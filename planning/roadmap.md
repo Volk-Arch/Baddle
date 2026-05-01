@@ -31,18 +31,19 @@
 
 ## 📍 Где сейчас
 
-**End of 2026-05-01 (Rule 9 + Slice 0a-g + Power inputs data layer).**
+**End of 2026-05-01 (Rule 9 + Slice 0 + decision layer continuous: Slices 1-4, 7-9 closed).**
 
-859 passed, 1 skipped. Substrate level Rule 9 closed:
+608 passed, 1 skipped. Pyflakes 0. Substrate level Rule 9 closed:
 - 8 axes держат `PersonalState(mean, var, evidence)` posterior с median-person prior
 - 25+ sensors (HRV + 6 proxies + checkin/ach/gaba/surprise/conflict/RPE/activity_log/task feedback)
 - Per-category posteriors replaced W16.3 `calibration.json`
 - Personal τ recovery tracker observable
 
+Decision layer continuous: capacity_pressure / frequency_proximities / named_state proximities / severity_score / surprise strength — все continuous; UI labels (`zone`/`regime`/`ns_key`) живут параллельно для display/log only.
+
 Active candidates (`git log --oneline -10` для последних коммитов):
 
-- **Continuous substrate Slices 1-5, 7-9** (~17-23ч) — decision layer continuous + Power activation (loop engine). См. [continuous-substrate.md § Migration plan](continuous-substrate.md). Slice 0 (substrate layer) DONE; remaining замоменты после.
-- **Slice 0h** (B4_Calibration sync_error feedback) — отложен в Slice 5, делается там естественно. См. [continuous-substrate.md § Slice 0 sub-slices](continuous-substrate.md).
+- **Continuous substrate Slice 5** (~8-12ч) — Power → loop engine. Full spec в [loop-engine-design.md](loop-engine-design.md), 5 phases (A-E). Slice 0h (B4_Calibration sync_error feedback) встроена. Запускается отрезками 2-3ч.
 - **Slice 0g+** (replace `Decays.X` для substrate axes EMAs на personal_τ) — отложен, invasive (~50 feed sites + time_const mode). `personal_tau_s` уже observable; loop_engine может потреблять без replacement.
 - **Power inputs UI** (~2-3ч) — frontend chips/sliders для V/U/interest/contours. Backend готов (commit `1b8b8b4`). См. [continuous-substrate.md § Power frontend](continuous-substrate.md).
 - **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5445 LOC → 12 файлов по UI домену.

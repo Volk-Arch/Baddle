@@ -454,7 +454,7 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 | **2. frequency_regime in decisions** | ✅ done | — | См. ниже § Slice 2 deferred |
 | **3. named_state branching** | ✅ done | — | См. ниже § Slice 3 deferred |
 | **4. severity buckets** | ✅ done | — | См. ниже § Slice 4 deferred |
-| 5. Power formula → loop engine | pending | 8-12ч | `src/capacity/loop_engine.py` + `policy_router.py` — full design spec в [loop-engine-design.md](loop-engine-design.md) |
+| 5. Power formula → loop engine | 🚧 Phase A done | 6-10ч left | Phase A: `src/capacity/loop_engine.py` + `policy_router.py` standalone (21 tests). Phases B-E pending — full spec [loop-engine-design.md](loop-engine-design.md) |
 | 6. bias_per_category | ✅ via 0e | — | absorbed в Slice 0e — `РГК.personal_categories` |
 | **7. surprise/HRV thresholds** | ✅ done | — | См. ниже § Slice 7 deferred |
 | **8. consolidation thresholds** | ✅ audit-only | — | См. ниже § Slice 8 audit |
@@ -596,6 +596,16 @@ duplication**. Иначе долг копится тихо.
 **Why audit-only:** Slice 8 plan name suggested «continuous quality score» replacement. После audit — все 7 constants describe **structural facts о graph contents** (что считается «identical», «noise», «too low quality to keep»), не decision under uncertainty. Replacing с continuous score менял бы graph schema (edge weights) — invasive, отдельная wave если станет нужно. Сейчас принимается как **legitimate Rule 9 § Physical boundaries**.
 
 **What changed:** docstrings classification only. No code change in this slice.
+
+#### Slice 5 Phase A (loop engine standalone) deferred
+
+- **Phase B (parallel run logging)** — `dominant_loop` + `loop_activations` поля в `prime_directive.record_tick`. Cognitive_loop вычисляет dominance но не consume yet. Следующий отрезок.
+- **Phase C (dispatcher loop-aware)** — `Dispatcher.dispatch` принимает policy; `budget_per_window=5` magic заменяется `BUDGET_MAP[budget_mode]`. Следующий отрезок.
+- **Phase D (task cost projection)** — `_project_task_cost` + `can_take_task` в `tasks.py`; `select_tasks_for_briefing` filter'ит per Power inputs (V/U/interest/contours). Следующий отрезок.
+- **Phase E (detector cleanup)** — `detect_capacity_red_state` / `detect_low_capacity_heavy` могут читать `dominant_loop == "B3_Recovery"` вместо `pressure >= 0.66`. Optional simplification, после Phase C.
+- **Initial weights bio-prior** — coefficient'ы `2.0 * drift + 1.5 * lw_p + ...` в activation funcs выбраны из spec (bio-обоснованы качественно, но конкретные значения произвольны). Calibration через B4 future Slice 5b. До testing на realistic data — distribution dominant_loop неизвестна.
+- **Loop transition smoothness** — sharp R1→R2 при one observation pulse может cause UX whiplash. EMA на dominant_loop переход (require sustained N ticks) — defer to v2.
+- **B4 как always-on signal** — текущий choice: `select_dominant` исключает B4, parallel signal через `is_calibrating`. Альтернатива (B4 dominant если sync_error > 0.6) deferred — потребует separate budget mode и UX consideration.
 
 #### Slice 9 (final audit) — 2 fixes + classification всех остальных constants
 
