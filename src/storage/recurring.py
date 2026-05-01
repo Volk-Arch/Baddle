@@ -182,7 +182,7 @@ def get_progress(goal_id: str) -> Optional[dict]:
             "times_per_day": 0,
             "expected_by_now": expected_now,
             "done_this_week": done_week,
-            "done_today": done_week,   # UI backward-compat
+            "done_today": done_week,   # UI contract: unified field name через периоды (frontend агностичен к periodicity, читает done_today)
             "lag": lag,
             "active_today": active,
             "period": "week",

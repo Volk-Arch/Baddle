@@ -243,8 +243,7 @@ def _fold_goal_event(state: dict, e: dict) -> None:
             "priority": e.get("priority"),
             "deadline": e.get("deadline"),
             "category": e.get("category"),
-            # Legacy records без kind считаем oneshot.
-            "kind": e.get("kind") or "oneshot",
+            "kind": e.get("kind"),
             "schedule": e.get("schedule"),
             "polarity": e.get("polarity"),
             "status": "open",

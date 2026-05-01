@@ -682,8 +682,8 @@ def list_needing_estimate(target_date: Optional[str] = None,
     Args:
         target_date: YYYY-MM-DD (default — сегодня).
         field: какое поле missing считать. Default `estimated_complexity`
-               для backward-compat (evening retro flow); значения V/U/
-               interest принимаются для targeted retro по другим осям.
+               (исторически evening retro смотрел только эту ось); значения
+               V/U/interest принимаются для targeted retro по другим осям.
 
     Filter: created_at в указанную дату AND <field> is None AND status в
     active set (не done/abandoned).
@@ -862,7 +862,8 @@ def select_tasks_for_briefing(pressure: float = 0.0,
         max_count: override default count.
         target_date: YYYY-MM-DD (default — сегодня).
         rgk: optional РГК instance для per-contour vector cost filter (Slice 5
-             Phase D). None → only complexity filter (backward compat).
+             Phase D). None → только complexity filter (caller сам выбирает
+             включать vector cost — explicit optional configuration).
 
     Returns: 0..max_count tasks отфильтрованных + diversified by category.
 
