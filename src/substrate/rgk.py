@@ -1313,14 +1313,19 @@ class РГК:
         if domain == "named_state":
             # 8-region РГК-карта по 5D chem профилю. UserState.named_state
             # property делегирует сюда. См. user_state_map.py.
-            from .user_state_map import nearest_named_state
-            return nearest_named_state(
-                da=float(self.user.gain.value),
-                s=float(self.user.hyst.value),
-                ne=float(self.user.aperture.value),
-                ach=float(self.user.plasticity.value),
-                gaba=float(self.user.damping.value),
+            # Slice 3 (Rule 8): добавлено `proximities` continuous vector
+            # для decision layer — softmax(−d / scale) over 8 anchors.
+            from .user_state_map import nearest_named_state, named_state_proximities
+            da = float(self.user.gain.value)
+            s = float(self.user.hyst.value)
+            ne = float(self.user.aperture.value)
+            ach = float(self.user.plasticity.value)
+            gaba = float(self.user.damping.value)
+            result = nearest_named_state(da=da, s=s, ne=ne, ach=ach, gaba=gaba)
+            result["proximities"] = named_state_proximities(
+                da=da, s=s, ne=ne, ach=ach, gaba=gaba,
             )
+            return result
         if domain == "capacity":
             # Phase C 3-zone модель: phys/affect/cogload индикаторы + reasons.
             # UserState.capacity_* properties делегируют сюда; module-level

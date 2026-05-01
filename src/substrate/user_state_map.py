@@ -83,3 +83,44 @@ def list_named_states() -> list[dict]:
          "emoji": emoji, "label": label, "advice": advice}
         for k, d, h, n, a, g, emoji, label, advice in _STATES
     ]
+
+
+def named_state_proximities(da: float, s: float, ne: float,
+                              ach: float = 0.5, gaba: float = 0.5,
+                              scale: float = 0.3) -> dict:
+    """Slice 3 (Rule 8): continuous proximity vector к каждому из 8 anchors.
+
+    softmax(−d / scale) — close anchors получают высокую proximity, далёкие
+    близко к 0. Sum proximities = 1.0 (probability distribution).
+
+    `scale` controls how «sharp» blending: малый scale → almost one-hot
+    (ближе к argmax); большой scale → uniform-ish blend. Default 0.3
+    выбран эмпирически — typical L2 в 5D ∈ [0.3, 1.5], scale 0.3 даёт
+    dominant 0.5-0.8 при clear winner и более равномерную dist при
+    border-state.
+
+    Returns: `dict[key → proximity ∈ [0, 1]]`. Используется decision layer
+    (LLM hint blending, tone selection) вместо `if ns_key == "X"` branching.
+    """
+    import math as _m
+    target = (
+        max(0.0, min(1.0, float(da))),
+        max(0.0, min(1.0, float(s))),
+        max(0.0, min(1.0, float(ne))),
+        max(0.0, min(1.0, float(ach))),
+        max(0.0, min(1.0, float(gaba))),
+    )
+    keys = []
+    weights = []
+    for entry in _STATES:
+        key, td, ts, tn, ta, tg, _emoji, _label, _advice = entry
+        candidate = (td, ts, tn, ta, tg)
+        d = sum((target[i] - candidate[i]) ** 2 for i in range(5)) ** 0.5
+        keys.append(key)
+        weights.append(_m.exp(-d / max(scale, 1e-6)))
+    total = sum(weights)
+    if total <= 0:
+        # Degenerate: uniform fallback
+        n = len(keys)
+        return {k: 1.0 / n for k in keys}
+    return {keys[i]: weights[i] / total for i in range(len(keys))}

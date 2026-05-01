@@ -1015,19 +1015,28 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         }
         try:
             r = get_global_state().rgk
-            ns_key = (r.project("named_state") or {}).get("key")
-            proximities = r.frequency_proximities()
+            ns = r.project("named_state") or {}
+            ns_proximities = ns.get("proximities") or {}
+            freq_proximities = r.frequency_proximities()
         except Exception:
-            ns_key = None
-            proximities = {"short_wave": 0.0, "long_wave": 0.0}
+            ns_proximities = {}
+            freq_proximities = {"short_wave": 0.0, "long_wave": 0.0}
 
-        # Slice 2 (Rule 8): continuous tone selection. Threshold 0.5 на
-        # proximity — sustained signal (mixed/flat → fall through к
-        # silence/hrv/topic heuristics).
-        sw_p = proximities["short_wave"]
-        lw_p = proximities["long_wave"]
-        if ns_key in _NAMED_TO_TONE:
-            heuristic_tone = _NAMED_TO_TONE[ns_key]
+        # Slice 3 (Rule 8): continuous tone selection через named_state
+        # proximities. Pick dominant anchor только если proximity > 0.30
+        # (significantly above uniform 0.125); иначе fall through к
+        # frequency / silence / hrv heuristics.
+        sw_p = freq_proximities["short_wave"]
+        lw_p = freq_proximities["long_wave"]
+        ns_dominant = None
+        ns_dominant_p = 0.0
+        for k, p in ns_proximities.items():
+            if k in _NAMED_TO_TONE and p > ns_dominant_p:
+                ns_dominant = k
+                ns_dominant_p = p
+
+        if ns_dominant is not None and ns_dominant_p > 0.30:
+            heuristic_tone = _NAMED_TO_TONE[ns_dominant]
         elif sw_p > 0.5 and sw_p >= lw_p:
             heuristic_tone = "simple" if not recent_topics else "reference"
         elif lw_p > 0.5:

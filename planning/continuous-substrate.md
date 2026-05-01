@@ -452,7 +452,7 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 |---|---|---|---|
 | **1. capacity_zone in decisions** | ✅ done | — | См. ниже § Slice 1 deferred |
 | **2. frequency_regime in decisions** | ✅ done | — | См. ниже § Slice 2 deferred |
-| 3. named_state branching | pending | 2ч | assistant_exec.py:730 ns_hint injection blending |
+| **3. named_state branching** | ✅ done | — | См. ниже § Slice 3 deferred |
 | 4. severity buckets | pending | 1-2ч | cognitive_loop.py sync_seeking severity |
 | 5. Power formula → loop engine | pending | 8-12ч | `src/capacity/loop_engine.py` + `policy_router.py` (потребляет PersonalState) |
 | 6. bias_per_category | ✅ via 0e | — | absorbed в Slice 0e — `РГК.personal_categories` |
@@ -523,6 +523,25 @@ duplication**. Иначе долг копится тихо.
 - **`api_backend._aperture_cap` lerp** между `raw` и `min(0.4, raw)` пропорционально `sw_proximity` — `0.4` magic absolute cap. Rule 9 § Physical boundary (deep response aperture upper bound при стрессе) — acceptable, но конкретное значение `0.4` произвольно.
 
 - **`heuristic_tone` selection в `cognitive_loop.py`** всё ещё имеет цепочку `elif silence > 0.7 / elif hrv_hint == "напряжён"` после frequency-driven branches. Эти — **не frequency-related deferred** (это severity bucket / discrete signal), отдельная Slice 4 / 7 чистка.
+
+#### Slice 3 (named_state → proximities) deferred
+
+- **`nearest_named_state()` discrete winner остаётся.** Computed через L2-min к 8 anchors и читается:
+  - `serialize_user` dump (line 925) — UI/log (`{key, label, advice, emoji}`)
+  - `bookkeeping.py:511` — log entry (named field)
+  - `briefings.py:76` — UI emoji + label для briefing chip
+  - `chat/commands.py:126` — UI chip
+  - `routes/chat.py:1066` — context для insight_bookmark
+  
+  **Decisions** теперь `proximities` (softmax vector), **labels/logs** через `key`. Two compute paths внутри одной `project("named_state")` (winner + proximities) — single source но два consumer'а.
+
+- **Magic threshold `0.30` для emit hint** в 2 sites (`assistant_exec.py`, `cognitive_loop.py`). Significantly-above-uniform-0.125 gate, sustained-signal. Smooth alternative: emit все hints с intensity = proximity × hint_template — потребовало бы prompt template с placeholder для intensity, deferred.
+
+- **Magic `scale = 0.3` в `named_state_proximities()`** — softmax temperature. Малый scale → almost one-hot; большой → uniform-ish blend. 0.3 эмпирически выбрано — typical L2 в 5D ∈ [0.3, 1.5]. Не подгоняемая (структурная hyperparameter), но конкретное значение произвольно.
+
+- **8 anchor coordinates в `_STATES`** в user_state_map.py — целевой профиль для каждого state (DA, 5HT, NE, ACh, GABA). Эти **physical anchors** (per docs/neurochem-design.md), Rule 9 § Median-person prior acceptable, но конкретные значения 0.7/0.85/etc выбраны по «среднему юзеру».
+
+- **`_NAMED_TO_TONE` mapping в cognitive_loop.py** — discrete state → tone label. 6 of 8 anchors mapped (flow / focus / explore / overload / apathy / burnout / insight; stable не имеет mapping). Mapping keep — это label-to-label translation, не decision threshold. Slice 4/7 может пересмотреть когда переходим tone selection целиком на continuous activations.
 
 ### Power frontend (data layer ready, UI pending)
 

@@ -728,9 +728,15 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
         from .substrate.rgk import get_global_rgk
         rgk = get_global_rgk()
         ns = (rgk.project("named_state") or {})
-        ns_key = ns.get("key")
-        if ns_key:
-            from .prompts import _p
+        # Slice 3 (Rule 8): continuous proximities → emit hint(s) only
+        # для anchors с dominant proximity (>0.30 = significantly above
+        # uniform 0.125). Multiple high-proximity anchors → multiple hints
+        # blend (system prompt accumulates).
+        proximities = ns.get("proximities") or {}
+        from .prompts import _p
+        for ns_key, p in proximities.items():
+            if p < 0.30:
+                continue
             chem_hint = _p(lang, f"ns_hint_{ns_key}")
             if chem_hint:
                 system += chem_hint
