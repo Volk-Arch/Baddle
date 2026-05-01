@@ -454,7 +454,7 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 | **2. frequency_regime in decisions** | ✅ done | — | См. ниже § Slice 2 deferred |
 | **3. named_state branching** | ✅ done | — | См. ниже § Slice 3 deferred |
 | **4. severity buckets** | ✅ done | — | См. ниже § Slice 4 deferred |
-| 5. Power formula → loop engine | pending | 8-12ч | `src/capacity/loop_engine.py` + `policy_router.py` (потребляет PersonalState) |
+| 5. Power formula → loop engine | pending | 8-12ч | `src/capacity/loop_engine.py` + `policy_router.py` — full design spec в [loop-engine-design.md](loop-engine-design.md) |
 | 6. bias_per_category | ✅ via 0e | — | absorbed в Slice 0e — `РГК.personal_categories` |
 | **7. surprise/HRV thresholds** | ✅ done | — | См. ниже § Slice 7 deferred |
 | **8. consolidation thresholds** | ✅ audit-only | — | См. ниже § Slice 8 audit |
@@ -596,6 +596,35 @@ duplication**. Иначе долг копится тихо.
 **Why audit-only:** Slice 8 plan name suggested «continuous quality score» replacement. После audit — все 7 constants describe **structural facts о graph contents** (что считается «identical», «noise», «too low quality to keep»), не decision under uncertainty. Replacing с continuous score менял бы graph schema (edge weights) — invasive, отдельная wave если станет нужно. Сейчас принимается как **legitimate Rule 9 § Physical boundaries**.
 
 **What changed:** docstrings classification only. No code change in this slice.
+
+---
+
+## Future deferred waves (не numbered slices)
+
+Эти не входят в основную migration timeline, но fixed как archived items. Поднимаются если станут load-bearing.
+
+### Graph schema: continuous edge weights (deferred)
+
+**Триггер:** Slice 8 audit обнаружил что `MERGE_THRESHOLD = 0.92` / `RELATED_THRESHOLD = 0.7` — bucket assignment в `night_cycle.py:402,419`. Сейчас:
+- `sim ≥ 0.92` → merge (бинарное «duplicate»)
+- `0.7 ≤ sim < 0.92` → related-edge link
+- `sim < 0.7` → ничего
+
+**Continuous альтернатива:** edge weight = cosine similarity directly. Все edges с sim ≥ некоторого quality floor сохраняются с numeric weight; downstream consumers (recall, sort, visualize) используют weight directly. Никакой bucket assignment в decision layer.
+
+**Required changes:**
+- Graph edge schema: добавить `weight: float` field на related edges
+- `_add_related_edge` принимает weight argument
+- Recall / sort / synthesis consumers читают edge weight
+- Merge logic: высокий weight (>0.92) → evidence bump on parent (current behavior preserved через consumer logic, не через threshold check)
+
+**Why not now:** invasive (graph schema change + ~10 callers + storage migration). Не блокирует Slice 5. Поднимаем когда graph queries реально потребуют smooth similarity gradient (например для node embedding visualization или semantic search ranking).
+
+### Continuous urgency для alerts (deferred)
+
+**Триггер:** Slice 4 deferred mentioned `workspace.py:317 alert severity = node["severity"] or "info"` — alert routing использует discrete severity labels. Continuous альтернатива: всё alerts emitted с numeric urgency (already the case в Signal), severity label derived через proximity к anchors (info < 0.4 < warn < 0.75 < alert). Workspace consumer читает urgency directly для prioritization.
+
+**Why not now:** workspace + dispatcher integration уже работают на urgency continuous; severity label — UI-only artifact. Поднимаем когда workspace selection rules станут более sophisticated и потребуют smooth severity gradient.
 
 ### Power frontend (data layer ready, UI pending)
 
