@@ -81,7 +81,7 @@ def ctx(stub_loop):
     rgk = SimpleNamespace(
         silence_press=0.0,
         _last_input_ts=None,
-        _capacity={"zone": "green", "reasons": []},
+        _capacity={"zone": "green", "reasons": [], "pressure": 0.2},
         hrv_surprise=lambda: 0.0,
     )
     rgk.project = lambda dom: rgk._capacity if dom == "capacity" else {}
@@ -146,9 +146,16 @@ def test_coherence_crit_none_when_no_data(ctx):
 
 # ── detect_low_capacity_heavy (Phase C: capacity_zone gate) ───────────────
 
-def _ctx_with_capacity(ctx, zone, reasons):
-    """Helper: устанавливает capacity на rgk mock."""
-    ctx.rgk._capacity = {"zone": zone, "reasons": reasons}
+def _ctx_with_capacity(ctx, zone, reasons, pressure=None):
+    """Helper: устанавливает capacity на rgk mock.
+
+    Slice 1: detector code теперь reads `pressure` (continuous). Mock дает
+    pressure derived от zone label если не указан: green=0.2, yellow=0.5,
+    red=0.8 (выше threshold 0.66 для red detection).
+    """
+    if pressure is None:
+        pressure = {"green": 0.2, "yellow": 0.5, "red": 0.8}.get(zone, 0.0)
+    ctx.rgk._capacity = {"zone": zone, "reasons": reasons, "pressure": pressure}
 
 
 def test_low_capacity_emits_with_heavy_goal(ctx):
@@ -162,7 +169,6 @@ def test_low_capacity_emits_with_heavy_goal(ctx):
     assert sig.type == "low_energy_heavy"   # backward-compat alert.type
     assert sig.dedup_key == "low_energy_heavy:42"
     assert sig.content["goal_id"] == 42
-    assert sig.content["zone"] == "red"
     assert "serotonin_low" in sig.content["reason"]
     assert sig.urgency >= 0.6
 
@@ -667,7 +673,7 @@ def test_capacity_red_state_emits_when_red(ctx, monkeypatch):
     assert sig is not None
     assert sig.type == "capacity_red"
     assert sig.content["severity"] == "warning"
-    assert sig.content["zone"] == "red"
+    assert sig.content["pressure"] >= 0.66
     assert "RU reason" in sig.content["text"]
 
 

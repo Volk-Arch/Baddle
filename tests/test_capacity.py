@@ -78,8 +78,17 @@ def test_indicators_all_ok_green():
     us = _fresh_user(coherence=0.7, serotonin=0.5, dopamine=0.5,
                       burnout=0.0, cogload=0.2)
     ind = compute_capacity_indicators(us)
-    assert ind == {"phys_ok": True, "affect_ok": True, "cogload_ok": True,
-                    "reasons": [], "zone": "green"}
+    # Discrete labels (UI)
+    assert ind["phys_ok"] is True
+    assert ind["affect_ok"] is True
+    assert ind["cogload_ok"] is True
+    assert ind["reasons"] == []
+    assert ind["zone"] == "green"
+    # Slice 1: continuous pressure components present, all low
+    assert ind["pressure"] < 0.5
+    assert ind["phys_pressure"] < 0.5
+    assert ind["affect_pressure"] < 0.5
+    assert ind["cogload_pressure"] < 0.5
 
 
 def test_indicators_low_coherence_phys_fail():

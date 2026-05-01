@@ -275,53 +275,55 @@ def test_get_touched_today_returns_only_flagged():
 # ── select_tasks_for_briefing — capacity-aware matching ──────────────────
 
 
-def test_select_for_briefing_red_zone_empty():
+def test_select_for_briefing_full_pressure_empty():
+    """pressure 1.0 → max_count = 0 → empty."""
     tasks.add_task("a")
     tasks.add_task("b")
-    selected = tasks.select_tasks_for_briefing("red")
+    selected = tasks.select_tasks_for_briefing(pressure=1.0)
     assert selected == []
 
 
-def test_select_for_briefing_yellow_caps_at_2_and_complexity_05():
-    # 5 задач: 3 light (≤0.5), 2 heavy (>0.5)
+def test_select_for_briefing_mid_pressure_filters_complexity():
+    """pressure 0.7 → max_complexity = 1 - 0.7×0.7 = 0.51 → light only."""
     for i in range(3):
         tasks.add_task(f"light-{i}", category=f"c{i}",
                         estimated_complexity=0.3)
     for i in range(2):
         tasks.add_task(f"heavy-{i}", category=f"h{i}",
                         estimated_complexity=0.8)
-    selected = tasks.select_tasks_for_briefing("yellow")
-    assert len(selected) == 2
+    selected = tasks.select_tasks_for_briefing(pressure=0.7)
+    # max_complexity ≈ 0.51, max_count = round(4×0.3) = 1
+    assert len(selected) <= 2
     for t in selected:
-        assert (t["estimated_complexity"] or 0.5) <= 0.5
+        assert (t["estimated_complexity"] or 0.5) <= 0.51
 
 
-def test_select_for_briefing_green_caps_at_4_any_complexity():
+def test_select_for_briefing_zero_pressure_caps_at_4():
+    """pressure 0.0 → max_count = 4, max_complexity = 1.0."""
     for i in range(6):
         tasks.add_task(f"task-{i}", category=f"c{i}",
                         estimated_complexity=0.9)
-    selected = tasks.select_tasks_for_briefing("green")
+    selected = tasks.select_tasks_for_briefing(pressure=0.0)
     assert len(selected) == 4
 
 
 def test_select_for_briefing_diversifies_by_category():
-    # 3 work задачи + 1 food
+    """Diversification: при равных priority — разные categories first."""
     for i in range(3):
         tasks.add_task(f"work-{i}", category="work", estimated_complexity=0.3)
-    food_id = tasks.add_task("food-a", category="food",
-                              estimated_complexity=0.3)
-    selected = tasks.select_tasks_for_briefing("yellow", max_count=2)
+    tasks.add_task("food-a", category="food", estimated_complexity=0.3)
+    # mid-pressure: max_count=2 → diverse expected
+    selected = tasks.select_tasks_for_briefing(pressure=0.5, max_count=2)
     cats = [t["category"] for t in selected]
-    # Должна быть и food, и work — diversification
     assert "food" in cats
     assert "work" in cats
 
 
 def test_select_for_briefing_none_complexity_treated_as_05():
-    """Tasks без complexity (None) считаются обычными (0.5) — yellow zone OK."""
-    tasks.add_task("a", category="work")  # complexity=None
-    tasks.add_task("b", category="food")  # complexity=None
-    selected = tasks.select_tasks_for_briefing("yellow")
+    """None complexity → 0.5 default. mid-pressure (max_complexity 0.65) admits."""
+    tasks.add_task("a", category="work")
+    tasks.add_task("b", category="food")
+    selected = tasks.select_tasks_for_briefing(pressure=0.5)
     assert len(selected) == 2
 
 

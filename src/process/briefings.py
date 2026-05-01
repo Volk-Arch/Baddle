@@ -231,24 +231,24 @@ def _briefing_food(loop) -> Optional[dict]:
 
 
 def _briefing_tasks(loop=None) -> Optional[dict]:
-    """W12 part А: morning task suggestions per capacity zone.
+    """Slice 1 (Rule 8): continuous capacity-aware briefing.
 
-    Algorithm: capacity_zone → select_tasks_for_briefing → up to N tasks
-    отсортированных по priority (deadline urgent → touched → deferred →
-    scheduled → backlog) + diversified by category.
-
-    Render: title с count, subtitle первой задачи, action buttons на
-    каждую (UI рендерит как кнопки `task_start:<id>`).
+    Algorithm: capacity_pressure ∈ [0, 1] → select_tasks_for_briefing →
+    up to N tasks (smooth gradient, ниже pressure меньше budget) priority-
+    sorted + diversified by category.
     """
-    user = get_global_state().get_metrics().get("user_state") or {}
-    cap_zone = user.get("capacity_zone") or "green"
+    from ..substrate import get_global_rgk
+    rgk = get_global_rgk()
+    cap = rgk.project("capacity")
+    pressure = float(cap.get("pressure", 0.0))
 
     from ..storage import tasks as tasks_module
-    candidates = tasks_module.select_tasks_for_briefing(cap_zone)
+    candidates = tasks_module.select_tasks_for_briefing(pressure)
     if not candidates:
-        if cap_zone == "red":
+        # High-pressure rest hint (pressure >= 0.66 ≈ 2 of 3 contours overloaded)
+        if pressure >= 0.66:
             return {"emoji": "🔴", "title": "Сегодня — отдых",
-                    "subtitle": "capacity red — задачи не предлагаю",
+                    "subtitle": f"capacity pressure {pressure:.2f} — задачи не предлагаю",
                     "kind": "warn"}
         return None
 

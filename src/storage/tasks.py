@@ -750,49 +750,44 @@ def list_missing_power_inputs(target_date: Optional[str] = None) -> list[dict]:
 
 # ── Auto-scheduling matching algorithm ────────────────────────────────────
 
-def select_tasks_for_briefing(capacity_zone: str = "green",
+def select_tasks_for_briefing(pressure: float = 0.0,
                                 max_count: Optional[int] = None,
                                 target_date: Optional[str] = None,
                                 ) -> list[dict]:
-    """Phase 2 capacity-aware matching для morning briefing.
+    """Slice 1 (Rule 8): continuous capacity-aware matching.
 
     Args:
-        capacity_zone: green / yellow / red.
-        max_count: override default per zone.
+        pressure: capacity pressure ∈ [0, 1] (см. РГК.project("capacity")
+                  ["pressure"]). 0 = green/no load, 1 = red/full overload.
+        max_count: override default count.
         target_date: YYYY-MM-DD (default — сегодня).
 
     Returns: 0..max_count tasks отфильтрованных + diversified by category.
 
-    Algorithm (per task-tracker-design.md §Auto-scheduling):
-    - red: 0 tasks (только рекомендация отдохнуть).
-    - yellow: ≤ 2 tasks с complexity ≤ 0.5.
-    - green: ≤ 4 tasks любой complexity.
-    - Diversify by category — не more 1 на category если есть выбор.
+    Algorithm: smooth gradient вместо bucket-based:
+    - max_complexity = 1.0 - 0.7 × pressure   (0.0 → 1.0; 1.0 → 0.3)
+    - max_count       = round(4 × (1 - pressure))   (0.0 → 4; 1.0 → 0)
+    - Diversify by category — не более 1 на category если есть выбор.
     """
-    if capacity_zone == "red":
+    pressure = max(0.0, min(1.0, float(pressure)))
+    derived_max_complexity = max(0.0, 1.0 - 0.7 * pressure)
+    derived_max_count = max(0, int(round(4.0 * (1.0 - pressure))))
+    cap = max_count if max_count is not None else derived_max_count
+    cap = max(0, min(cap, 10))
+    if cap == 0:
         return []
 
-    zone_caps = {
-        "green":  {"max_count": 4, "max_complexity": 1.0},
-        "yellow": {"max_count": 2, "max_complexity": 0.5},
-    }
-    cfg = zone_caps.get(capacity_zone, zone_caps["green"])
-    cap = max_count if max_count is not None else cfg["max_count"]
-    cap = max(0, min(cap, 10))   # safety clamp
-
     candidates = list_backlog_for_day(target_date)
-    # Filter by complexity. W16.3: per-category bias correction —
-    # estimated × bias_coefficient (если калиброван для category). Без
-    # calibration bias=1.0 (no correction). None complexity → assume 0.5.
+    # Bias-adjusted complexity (Slice 0e posterior). Without per-category
+    # evidence bias=1.0 (no correction). None complexity → 0.5 default.
     from .calibration import adjusted_complexity
     filtered = [
         t for t in candidates
         if adjusted_complexity(t.get("estimated_complexity"),
-                                 t.get("category")) <= cfg["max_complexity"]
+                                 t.get("category")) <= derived_max_complexity
     ]
 
-    # Diversify by category — first pass: один из каждой категории, далее
-    # дозабиваем оставшимися отсортированными по приоритету.
+    # Diversify by category — one of each first, then fill by priority.
     seen_categories: set = set()
     diversified: list[dict] = []
     leftovers: list[dict] = []

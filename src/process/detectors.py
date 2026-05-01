@@ -221,28 +221,31 @@ def detect_regime_state(ctx: DetectorContext) -> Optional[Signal]:
 
 
 def detect_capacity_red_state(ctx: DetectorContext) -> Optional[Signal]:
-    """capacity_zone == "red" → state alert (W14.5c).
+    """High capacity pressure → state alert (Slice 1: continuous gate).
 
-    Отличается от detect_low_capacity_heavy: тот gate'нут по heavy-goal
-    presence, этот — общий state indicator при red zone (без или с heavy).
-    Если оба triggers одновременно — Dispatcher dedup'ит по разным ключам:
-    `capacity_red` vs `low_energy_heavy`.
+    Triggered when pressure >= 0.66 (≈ 2 of 3 contours overloaded). Urgency
+    smoothly scales с pressure (0.66→0.66, 1.0→0.9). Отличается от
+    detect_low_capacity_heavy: тот gate'нут по heavy-goal presence, этот —
+    общий state indicator. Если оба triggers одновременно — Dispatcher
+    dedup'ит по разным ключам: `capacity_red` vs `low_energy_heavy`.
     """
     try:
         cap = ctx.rgk.project("capacity")
-        zone = cap.get("zone")
-        if zone != "red":
+        pressure = float(cap.get("pressure", 0.0))
+        if pressure < 0.66:
             return None
-        reasons = cap.get("reason") or []
+        reasons = cap.get("reasons") or []
         from ..assistant import _capacity_reason_text
         reason_ru = _capacity_reason_text(reasons, "ru")
         reason_en = _capacity_reason_text(reasons, "en")
+        # Urgency scales smoothly: pressure 0.66 → 0.66, 1.0 → 0.9
+        urgency = min(0.9, 0.5 + 0.4 * pressure)
         return Signal(
-            type="capacity_red", urgency=0.75,
+            type="capacity_red", urgency=urgency,
             content={"type": "capacity_red", "severity": "warning",
-                      "text": f"Capacity red — {reason_ru}. Отложи сложные решения.",
-                      "text_en": f"Capacity red — {reason_en}. Postpone heavy decisions.",
-                      "zone": "red", "reason": reasons},
+                      "text": f"Capacity pressure {pressure:.2f} — {reason_ru}. Отложи сложные решения.",
+                      "text_en": f"Capacity pressure {pressure:.2f} — {reason_en}. Postpone heavy decisions.",
+                      "pressure": pressure, "reason": reasons},
             expires_at=ctx.now + 600, dedup_key="capacity_red",
             source="detect_capacity_red_state",
         )
@@ -285,21 +288,22 @@ def detect_activity_zone(ctx: DetectorContext) -> Optional[Signal]:
 
 
 def detect_low_capacity_heavy(ctx: DetectorContext) -> Optional[Signal]:
-    """capacity_zone == red + есть heavy-mode goal → предложить перенести.
+    """High pressure + heavy-mode goal → предложить перенести.
 
-    Phase C migration: legacy `daily_energy < 30` gate → 3-zone capacity.
-    Type alert остаётся `low_energy_heavy` для UI backward-compat (alert.type
-    consumed by JS handlers, ext libs etc).
+    Slice 1 (Rule 8): continuous pressure gate (≥ 0.66) + heavy-mode goal.
+    Type alert остаётся `low_energy_heavy` для UI backward-compat.
 
-    urgency:
-        2 fail (red minimal): 0.6
-        3 fail (всё провисает — exhausted): 0.95 critical
-    Heavy modes (HEAVY_MODES на CognitiveLoop): tournament/bayes/race/etc.
+    urgency scales с pressure × heavy_count:
+        pressure ~0.66 + 1 heavy: 0.6
+        pressure ~1.0 + multiple heavy: 0.95
+    Heavy modes (HEAVY_MODES): tournament/bayes/race/etc.
 
     Defensive: external calls могут упасть → None.
     """
     try:
-        if ctx.rgk.project("capacity")["zone"] != "red":
+        cap = ctx.rgk.project("capacity")
+        pressure = float(cap.get("pressure", 0.0))
+        if pressure < 0.66:
             return None
 
         from ..storage.goals_store import list_goals
@@ -310,14 +314,11 @@ def detect_low_capacity_heavy(ctx: DetectorContext) -> Optional[Signal]:
         g0 = heavy[0]
         txt = (g0.get("text") or "")[:80]
 
-        # urgency: чем больше fail'ов тем выше. capacity_reason — list строк.
-        n_fails = len(ctx.rgk.project("capacity")["reasons"] or [])
-        urgency = 0.6 + 0.1 * min(3, n_fails)   # 0.6..0.9
-        if n_fails >= 4:
-            urgency = 0.95   # critical: physical+emotional+cognitive все провисают
+        # Urgency scales smoothly с pressure × heavy_count
+        urgency = min(0.95, 0.6 + 0.4 * pressure + 0.05 * min(2, len(heavy) - 1))
 
         # Reason для UI — переводим первые 2 reason'а в человеческую строку
-        reason_tags = ctx.rgk.project("capacity")["reasons"] or []
+        reason_tags = cap.get("reasons") or []
         from ..assistant import _capacity_reason_text
         reason_ru = _capacity_reason_text(reason_tags[:2], "ru")
         reason_en = _capacity_reason_text(reason_tags[:2], "en")
@@ -328,10 +329,10 @@ def detect_low_capacity_heavy(ctx: DetectorContext) -> Optional[Signal]:
             content={
                 "type": "low_energy_heavy",
                 "severity": "warning",
-                "text": f"Capacity red — {reason_ru}. Тяжёлое решение «{txt}» — "
-                        f"перенести на утро?",
-                "text_en": f"Capacity red — {reason_en}. Heavy decision '{txt}' — "
-                           f"move to tomorrow morning?",
+                "text": f"Capacity pressure {pressure:.2f} — {reason_ru}. "
+                        f"Тяжёлое решение «{txt}» — перенести на утро?",
+                "text_en": f"Capacity pressure {pressure:.2f} — {reason_en}. "
+                           f"Heavy decision '{txt}' — move to tomorrow morning?",
                 "goal_id": g0.get("id"),
                 "goal_text": txt,
                 "goal_mode": g0.get("mode"),

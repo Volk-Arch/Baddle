@@ -1325,12 +1325,34 @@ class РГК:
             if not cogload_ok: reasons.append("cogload_high")
             n_ok = sum([phys_ok, affect_ok, cogload_ok])
             zone = "green" if n_ok == 3 else "yellow" if n_ok == 2 else "red"
+            # Slice 1 (Rule 8): continuous capacity_pressure ∈ [0, 1] для
+            # decision layer. Per-contour sigmoid distance from threshold.
+            import math as _m
+            def _sig(x: float, gain: float = 6.0) -> float:
+                return 1.0 / (1.0 + _m.exp(-x * gain))
+            burnout_pressure = _sig(burnout - CAPACITY_PHYS_BURNOUT_MAX)
+            if coh is not None:
+                coh_pressure = _sig(CAPACITY_PHYS_COHERENCE_MIN - float(coh))
+                phys_pressure = max(coh_pressure, burnout_pressure)
+            else:
+                phys_pressure = burnout_pressure
+            sero_pressure = _sig(CAPACITY_AFFECT_SEROTONIN_MIN - serotonin)
+            da_pressure = _sig(CAPACITY_AFFECT_DOPAMINE_MIN - dopamine)
+            affect_pressure = max(sero_pressure, da_pressure)
+            cogload_pressure = _sig(cogload - CAPACITY_COGLOAD_MAX)
             return {
                 "phys_ok": phys_ok,
                 "affect_ok": affect_ok,
                 "cogload_ok": cogload_ok,
                 "reasons": reasons,
                 "zone": zone,
+                # Slice 1: continuous pressure для decision-layer consumers.
+                # Aggregate = max bottleneck contour. Per-contour доступно для
+                # cost projection (Slice 5).
+                "phys_pressure":    phys_pressure,
+                "affect_pressure":  affect_pressure,
+                "cogload_pressure": cogload_pressure,
+                "pressure":         max(phys_pressure, affect_pressure, cogload_pressure),
             }
         return {}
 
