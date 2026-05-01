@@ -42,6 +42,65 @@ Workspace — **не отдельная подсистема**, это **tempora
 
 ---
 
+## API живой реализации
+
+[src/memory/workspace.py](../src/memory/workspace.py) — public functions:
+
+| Function | Что делает |
+|---|---|
+| `add(actor, action_kind, text, urgency=0.5, ttl_seconds=3600, accumulate=True, dedup_key=None, context=None, extras=None) → int` | Создать workspace-ноду через `record_action(scope="workspace", expires_at=now+ttl)`. `dedup_key` — повторный add с тем же key возвращает существующую pending-ноду. `accumulate=True` triggers cross-processing на N similar (см. ниже). |
+| `record_committed(actor, action_kind, text, urgency=0.5, accumulate=False, ttl_seconds=3600, dedup_key=None, context=None, extras=None) → Optional[int]` | `add()` + immediate `commit()`. Один helper для explicit-emit источников (chat msgs, alerts, briefings) — нода живёт в workspace миллисекунды, потом promote в LTM. Swallow exceptions. |
+| `list_pending(now=None) → list[dict]` | Все workspace-ноды с `expires_at > now`. |
+| `select(now=None, max_emit=1) → list[int]` | Convergence rule: drop expired → immediate (`accumulate=False`) preempt → push-mute penalty (см. ниже) → urgency-sort → top-`max_emit`. Не мутирует. |
+| `commit(node_indices) → int` | Promote workspace-ноды в LTM: `scope="graph"`, `expires_at=None`, `committed_at=now`. Returns count actually promoted. |
+| `archive_expired(now=None) → int` | Workspace-ноды с истёкшим TTL → `scope="archived"`. Не удаляются (post-hoc trace). |
+| `archive_by_dedup(dedup_key) → int` | Workspace-ноды с `dedup_key` → `scope="archived"`. Используется при «отозвать probe» когда юзер ответил (W16.2 `/analogy/answer`). |
+| `list_recent_alerts(since_ts) → list[dict]` | UI poll path (`/assist/alerts`): committed `actor='baddle'` ноды с `severity` field + `committed_at > since_ts`. Заменяет legacy `_alerts_queue`. |
+| `list_recent_bridges(since_ts=0.0, limit=10) → list[dict]` | DMN/scout findings: committed action nodes с `action_kind ∈ BRIDGE_KINDS`. Sort `committed_at` desc. Заменяет `_recent_bridges` deque (W14.5c-3). |
+| `synthesize_similar(node_idxs) → Optional[int]` | N pending ноды → 1 синтезированный кандидат (text concat + max urgency + first source's severity). Sources mark'аются `superseded_by`. |
+| `_maybe_cross_process(action_kind)` | Если ≥ `THRESHOLD_SIMILAR_CANDIDATES` (=3) pending `accumulate=True` ноды одного `action_kind` без `synthesized_from` / `superseded_by` — auto-trigger `synthesize_similar`. |
+
+### W14.9 — Lazy LTM recall queue
+
+Дневной hot path не делает broad LTM recall на каждое user-message; вместо — opt-in note-query на committed-ноде, обработать W14.8 ночью.
+
+| Function | Что делает |
+|---|---|
+| `add_note_query(node_id, query_text, source="execute_deep") → bool` | Прикрепить query (≤300 chars) к `node["notes"]["queries"]`. Trigger: max_tokens cap'нул retrieval, или low-confidence ответ — note query, ночью обработается. |
+| `list_pending_queries() → list[(node_idx, query_idx, query_dict)]` | Snapshot всех unanswered queries — input для W14.8 batch processing. |
+| `mark_query_answered(node_id, query_idx) → bool` | После того как W14.8 повесил answer в next-morning workspace. |
+
+**Status:** infrastructure готова, **wiring (B) `execute_deep` retrieval-gate** (max_tokens cap → `add_note_query`) — open угол #1 в roadmap, requires Power.cogload signal интеграцию.
+
+### Constants
+
+```python
+PUSH_KINDS = frozenset({
+    "alert", "observation_suggestion", "sync_seeking", "dmn_bridge",
+    "scout", "brief_morning", "brief_weekly", "overnight_insight",
+    "analogy_probe",
+})  # action_kinds которые получают counter-wave penalty при push_muted
+
+COUNTER_WAVE_PENALTY = 0.3
+DEFAULT_TTL_SECONDS = 3600.0           # 1 час
+THRESHOLD_SIMILAR_CANDIDATES = 3       # cross-processing trigger threshold
+
+BRIDGE_KINDS = frozenset({
+    "dmn_bridge", "scout_bridge", "dmn_deep",
+    "dmn_converge_pump", "dmn_converge_synthesis",
+})  # для list_recent_bridges
+```
+
+### Push-mute mechanic
+
+`select()` берёт `is_push_muted(rgk)` (`mode == 'C'` OR `balance() > 1.5`) — если True, `_effective_urgency` understanding: `u -= COUNTER_WAVE_PENALTY` для `action_kind ∈ PUSH_KINDS`. Counter-wave (mode) и гиперрезонанс (balance) — два независимых триггера одной подавляющей логики.
+
+### Night cycle integration
+
+[src/process/night_cycle.py:_integrate_workspace](../src/process/night_cycle.py) — Phase 1 ночного cycle вызывает workspace processing на pending nodes (sequential integration, см. ниже § «Ночной режим»).
+
+---
+
 ## Кратковременная и долговременная память
 
 Это закрывает разрыв между cognitive ambition и текущей архитектурой. Сейчас Baddle не имеет working memory — только LTM (граф). Это значит:

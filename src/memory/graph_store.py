@@ -40,7 +40,9 @@ def load_graph() -> bool:
         _graph["edges"] = data.get("edges", {
             "manual_links": [], "manual_unlinks": [], "directed": []
         })
-        # Legacy migration: Action Memory edge-types
+        # Schema migration: Action Memory edge-types (caused_by /
+        # followed_by) добавлены позже initial graph schema; ensure
+        # presence для loaded older graph.json files.
         _graph["edges"].setdefault("caused_by", [])
         _graph["edges"].setdefault("followed_by", [])
         _graph["meta"] = data.get("meta", {"topic": "", "hub_nodes": set(), "mode": "horizon"})

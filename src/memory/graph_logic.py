@@ -201,9 +201,9 @@ def _d_from_relation(relation: str, strength: float) -> float:
 # update). Beta хранит (alpha, beta) → mean=alpha/total, total=alpha+beta
 # (накопленный evidence weight), CI=mean±1.96·std (степень уверенности).
 #
-# Ноды держат оба: `confidence` (scalar mean — backward-compat для всех
-# readers) + `alpha/beta` (для CI computation на serialize). Update пишет
-# в alpha/beta, синхронизирует confidence.
+# Ноды держат оба: `confidence` (scalar mean — readers' contract) +
+# `alpha/beta` (для CI computation на serialize). Update пишет в
+# alpha/beta, синхронизирует confidence.
 
 def _beta_prior_update(alpha: float, beta: float, supports: bool,
                         strength: float = 1.0) -> tuple:
@@ -248,12 +248,14 @@ def _beta_mean_ci(alpha: float, beta: float) -> dict:
 
 
 def _confidence_to_alpha_beta(confidence: float, total: float = 4.0) -> tuple:
-    """Default alpha/beta для legacy nodes без явных Beta-параметров.
+    """Schema migration: derive (alpha, beta) из scalar confidence.
 
-    Backward-compat: при load старых nodes восстанавливаем (alpha, beta)
-    из scalar confidence. total=4 — слабый prior (как «после ~2 supports
-    или ~2 contradicts»). Когда node получит первое явное evidence через
-    _bump_evidence, total начнёт расти честно.
+    Используется в `_ensure_node_fields` при load graph.json для nodes
+    которые были созданы до Beta-prior layer (W14.5 era). total=4 —
+    слабый prior (как «после ~2 supports или ~2 contradicts»). После
+    первого `_bump_evidence` total растёт honestly. Это **schema
+    upgrade**, не Rule 10 violation: graph.json содержит мысли юзера,
+    schema эволюционирует, старые nodes upgrad'ятся при load.
     """
     confidence = max(0.0, min(1.0, float(confidence)))
     total = max(1.0, float(total))
@@ -348,9 +350,9 @@ def _ensure_node_fields(nodes: list[dict]):
         node.setdefault("depth", 0)
         node.setdefault("topic", "")
         node.setdefault("confidence", 0.5)
-        # Beta-prior backing: legacy nodes без alpha/beta получают defaults
-        # derived из confidence (total=4 — слабый prior). При первом
-        # _bump_evidence начнут расти честно от текущей точки.
+        # Schema migration: nodes без alpha/beta (созданы до Beta-prior
+        # layer) получают defaults derived из confidence — total=4 слабый
+        # prior. При первом _bump_evidence начнут расти честно.
         if "alpha" not in node or "beta" not in node:
             a, b = _confidence_to_alpha_beta(node.get("confidence", 0.5), total=4.0)
             node.setdefault("alpha", a)
@@ -360,11 +362,11 @@ def _ensure_node_fields(nodes: list[dict]):
             node.setdefault("confidence_total", ci["total"])
             node.setdefault("confidence_ci", [ci["ci_lower"], ci["ci_upper"]])
         node.setdefault("type", "thought")
-        node.setdefault("rendered", True)    # legacy nodes считаются уже отрендеренными
+        node.setdefault("rendered", True)    # nodes без поля считаются уже отрендеренными
         node.setdefault("created_at", None)
         node.setdefault("last_accessed", None)
-        # Workspace primitive (W14.1): legacy nodes — все LTM (scope="graph"),
-        # без TTL. Поля присутствуют у всех нод единообразно.
+        # Workspace primitive (W14.1) schema: все pre-W14 nodes — LTM
+        # (scope="graph"), без TTL. Поля присутствуют у всех нод единообразно.
         node.setdefault("scope", "graph")
         node.setdefault("expires_at", None)
         # Action Memory fields (only populated for type=action/outcome nodes)
