@@ -259,10 +259,10 @@ UI показывает textarea + кнопки Сохранить / Пропу�
 - [src/storage/goals_store.py](../src/storage/goals_store.py) — Goals event log
 - [src/solved_archive.py](../src/solved_archive.py) — Archive
 - [src/sensors/stream.py](../src/sensors/stream.py) — SensorStream + SensorReading, взвешенный агрегат, persist
-- [src/sensors/adapters.py](../src/sensors/adapters.py) — адаптеры Polar / Apple
 - [src/io/routes/chat.py](../src/io/routes/chat.py) — `/assist` endpoints + profile-aware flow + uncertainty trigger
+- [src/io/routes/misc.py](../src/io/routes/misc.py) — sensor endpoints (`/sensor/readings`, `/sensor/aggregate`)
 - [src/assistant_exec.py](../src/assistant_exec.py) — profile_hint injection в execute
-- [src/graph_routes.py](../src/graph_routes.py) — hook на `/graph/add` goal type, sensor endpoints (`/sensor/readings`, `/sensor/aggregate`)
+- [src/io/routes/graph.py](../src/io/routes/graph.py) — hook на `/graph/add` goal type
 - [src/process/nand.py](../src/process/nand.py) — STOP CHECK → archive + complete
 
 **Открыто:** inventory для еды (сейчас работает без — LLM знает constraints), LLM-based category detection (keyword покрывает 90%), solved-archive visualization (UI показывает список, но не SVG replay графа), cross-goal patterns («когда решаю X — обычно abandoned»), goal hierarchy (parent_goal_id).

@@ -145,7 +145,7 @@ text подстраивается под неё.
 
 ## Где в коде
 
-- `src/graph_routes.py` — endpoints `/graph/smartdc`, `/graph/pump`,
+- `src/io/routes/graph.py` — endpoints `/graph/smartdc`, `/graph/pump`,
   `/graph/think`, `/graph/brainstorm-seed`, `/graph/render-node`
 - `src/pump.py` — `pump()`, `_expand_cloud()`, `_find_bridges()`,
   `_verify_bridge()`, `_compute_bridge_quality()`

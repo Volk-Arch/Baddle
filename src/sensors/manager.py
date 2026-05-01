@@ -51,7 +51,8 @@ class HRVManager:
         """Start HRV monitoring.
 
         mode='simulator': synthetic data
-        mode='polar': real Polar H10 via BLE
+        mode='polar': real Polar H10 via BLE — **stub** (см. _start_polar
+                      docstring; roadmap Tier 2 Sensors)
         """
         if self.is_running:
             self.stop()
@@ -117,11 +118,19 @@ class HRVManager:
         log.info(f"[hrv] simulator started: hr={target_hr} coh={target_coherence}")
         return True
 
-    def _start_polar(self, **kwargs):
-        # Polar support stubbed for now — would import bleak + bleakheart here
-        # For this implementation we focus on simulator; real Polar requires async BLE
-        log.warning("[hrv] polar mode not yet implemented — falling back to simulator")
-        return self._start_simulator(**kwargs)
+    def _start_polar(self, **_kwargs):
+        """Polar H10 BLE adapter — pending (см. roadmap Tier 2 § Sensors).
+
+        Per Rule 10 (no fallback): не silent-fall back в simulator —
+        caller получает False explicitly. Хочешь simulator — вызывай
+        с mode='simulator'.
+        """
+        log.warning("[hrv] polar mode not implemented (real BLE pending: "
+                    "bleak + bleakheart); start with mode='simulator' "
+                    "for synthetic data")
+        self.is_running = False
+        self.mode = "off"
+        return False
 
     # ── Simulator control ──────────────────────────────────────────────
 

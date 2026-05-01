@@ -14,8 +14,8 @@
 - dict → jsonify автоматически. Flask Response / tuple — пропускаются как есть.
 
 Цель: убрать boilerplate `return jsonify({"error": str(e)})` в catch-all
-блоках (их в graph_routes.py 7 штук), и дать единую точку для новых
-endpoint'ов. Декоратор применяется ПОСЛЕ @app.route, ближе к функции.
+блоках, и дать единую точку для новых endpoint'ов. Декоратор применяется
+ПОСЛЕ @app.route, ближе к функции.
 """
 import functools
 import logging

@@ -98,9 +98,9 @@ baddle/
 ├── src/
 │   ├── main.py          # утилиты: StreamCfg, cosine_similarity
 │   ├── thinking.py      # автономное мышление (tick, фазы)
-│   ├── graph_logic.py   # граф, Байес, SmartDC, генерация через API
-│   ├── graph_routes.py  # Flask роуты графа
-│   ├── chat.py          # чат-режим
+│   ├── memory/graph_logic.py   # граф, Байес, SmartDC, генерация через API
+│   ├── io/routes/graph.py      # Flask роуты графа (W14.6 split)
+│   ├── chat/                   # чат-режим
 │   ├── api_backend.py   # OpenAI-совместимый HTTP клиент
 │   └── prompts.py       # системные промпты (EN/RU)
 ├── static/

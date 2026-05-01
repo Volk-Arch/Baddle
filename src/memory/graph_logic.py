@@ -271,8 +271,8 @@ def _bump_evidence(node: dict, supports: bool, strength: float = 1.0) -> None:
     total = alpha+beta растёт монотонно с каждым observation, что позволяет
     считать CI `mean ± 1.96·std` для UI «насколько вообще накоплен evidence».
 
-    Используется в parallel со старым flow в caller'ах (graph_routes evidence
-    add). При serialize ноды отдают `confidence_total` + `confidence_ci`
+    Используется в parallel со старым flow в caller'ах (`io/routes/graph.py`
+    evidence add). При serialize ноды отдают `confidence_total` + `confidence_ci`
     derived из alpha/beta — независимый layer над scalar confidence.
     """
     alpha = node.get("alpha")

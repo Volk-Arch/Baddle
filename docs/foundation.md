@@ -93,7 +93,7 @@ Task tracker (Telegram Mini App). Планирование дня, задачи 
 
 Чтение вариабельности сердечного ритма через Polar H10: Bluetooth → межсокращательные интервалы (RR, миллисекунды) → HRV-метрики → реалтайм-UI. Метрики: **корень из среднеквадратичного изменения RR** (RMSSD — парасимпатический тонус), **стандартное отклонение RR** (SDNN — общая вариабельность), **доля пар RR различающихся более чем на 50 мс** (pNN50), **отношение мощностей в низко- и высокочастотной полосах** (LF/HF — баланс симпатика/парасимпатики через FFT), **когерентность** (синхронизация дыхания и сердца).
 
-**В Baddle:** `src/sensors/manager.py` + `src/sensors/metrics.py` реализуют HRV pipeline; `src/sensors/adapters.py` имеет `polar_h10` adapter (real BLE через bleak/bleakheart) + `simulator` mode (synthetic RR для demo/dev). Метрики питают `_rgk.user` posteriors per Rule 9. Детали — [hrv-design.md](hrv-design.md).
+**В Baddle:** `src/sensors/manager.py` + `src/sensors/metrics.py` реализуют HRV pipeline; `simulator` mode (synthetic RR для demo/dev) работает; **real Polar через BLE — stub** (pending в roadmap Tier 2 Sensors). Метрики питают `_rgk.user` posteriors per Rule 9. Детали — [hrv-design.md](hrv-design.md).
 
 ---
 
