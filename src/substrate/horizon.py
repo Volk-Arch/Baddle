@@ -541,8 +541,13 @@ class CognitiveState:
         h._prev_policy_weights = d.get("_prev_policy_weights")
         h.tau_in = d.get("tau_in", 0.3)
         h.tau_out = d.get("tau_out", 0.7)
-        h.rgk.load_system(d.get("neuro", {}))
-        h.rgk.load_freeze(d.get("freeze", {}))
+        # Restore только если sections присутствуют (Rule 10: load_*
+        # strict — на partial raise; horizon dump без neuro/freeze =
+        # initial fresh substrate сохраняется).
+        if d.get("neuro"):
+            h.rgk.load_system(d["neuro"])
+        if d.get("freeze"):
+            h.rgk.load_freeze(d["freeze"])
         h._burnout_trip_count = d.get("_burnout_trip_count", 0)
         h.maturity = float(d.get("maturity", 0.0))
         h.llm_disabled = d.get("llm_disabled", False)

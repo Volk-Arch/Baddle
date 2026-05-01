@@ -824,8 +824,7 @@ class РГК:
         )
 
     def serialize_freeze(self) -> dict:
-        """Freeze (pressure layer) snapshot для state.json. Симметрично
-        старому ProtectiveFreeze.to_dict — keys preserved для backward-compat."""
+        """Freeze (pressure layer) snapshot для state.json."""
         display = max(self.conflict.value, self.silence_press,
                        self.imbalance_press.value)
         return {
@@ -839,18 +838,19 @@ class РГК:
         }
 
     def load_freeze(self, d: dict) -> None:
-        """Restore freeze layer из state.json dump. Симметрично старому
-        ProtectiveFreeze.from_dict."""
-        self.conflict.value      = float(d.get("conflict_accumulator", 0.0))
-        self.silence_press       = max(0.0, min(1.0, float(d.get("silence_pressure", 0.0))))
-        self.imbalance_press.value = float(d.get("imbalance_pressure", 0.0))
-        self.sync_fast.value     = float(d.get("sync_error_ema_fast", 0.0))
-        self.sync_slow.value     = float(d.get("sync_error_ema_slow", 0.0))
-        self.freeze_active       = bool(d.get("active", False))
+        """Restore freeze layer из state.json dump. Strict — все fields
+        требуются в dump (raise KeyError на partial). Caller должен либо
+        передавать полный serialize_freeze() output, либо вообще не
+        вызывать load_freeze (свежий state останется initial)."""
+        self.conflict.value      = float(d["conflict_accumulator"])
+        self.silence_press       = max(0.0, min(1.0, float(d["silence_pressure"])))
+        self.imbalance_press.value = float(d["imbalance_pressure"])
+        self.sync_fast.value     = float(d["sync_error_ema_fast"])
+        self.sync_slow.value     = float(d["sync_error_ema_slow"])
+        self.freeze_active       = bool(d["active"])
 
     def serialize_system(self) -> dict:
-        """System (Neurochem) snapshot для state.json. Симметрично старому
-        Neurochem.to_dict — keys preserved."""
+        """System (Neurochem) snapshot для state.json."""
         return {
             "dopamine_gain":       round(float(self.system.gain.value), 3),
             "serotonin_hysteresis":      round(float(self.system.hyst.value), 3),
@@ -867,26 +867,24 @@ class РГК:
         }
 
     def load_system(self, d: dict) -> None:
-        """Restore system layer из state.json dump. Симметрично старому
-        Neurochem.from_dict (incl. Phase D 5-axis defaults для legacy)."""
-        self.system.gain.value     = max(0.0, min(1.0, float(d.get("dopamine_gain", 0.5))))
-        self.system.hyst.value     = max(0.0, min(1.0, float(d.get("serotonin_hysteresis", 0.5))))
-        self.system.aperture.value = max(0.0, min(1.0, float(d.get("norepinephrine_aperture", 0.5))))
-        self.system.plasticity.value = max(0.0, min(1.0, float(d.get("acetylcholine_plasticity", 0.5))))
-        self.system.damping.value  = max(0.0, min(1.0, float(d.get("gaba_damping", 0.5))))
-        self.recent_rpe = float(d.get("recent_rpe", 0.0))
-        self._rpe_hist = list(d.get("_delta_history", []))
-        vec = d.get("expectation_vec")
-        if isinstance(vec, (list, tuple)) and len(vec) == 5:
-            try:
-                arr = np.array([float(x) for x in vec], dtype=np.float32)
-                self.s_exp_vec.value = np.clip(arr, 0.0, 1.0).astype(np.float32)
-            except Exception:
-                pass
+        """Restore system layer из state.json dump. Strict — все 5 chem
+        axes + recent_rpe + expectation_vec требуются. Raise KeyError на
+        partial dump (Rule 10: caller передаёт полный serialize_system()
+        output либо вообще не вызывает load_system)."""
+        self.system.gain.value     = max(0.0, min(1.0, float(d["dopamine_gain"])))
+        self.system.hyst.value     = max(0.0, min(1.0, float(d["serotonin_hysteresis"])))
+        self.system.aperture.value = max(0.0, min(1.0, float(d["norepinephrine_aperture"])))
+        self.system.plasticity.value = max(0.0, min(1.0, float(d["acetylcholine_plasticity"])))
+        self.system.damping.value  = max(0.0, min(1.0, float(d["gaba_damping"])))
+        self.recent_rpe = float(d["recent_rpe"])
+        self._rpe_hist = list(d["_delta_history"])
+        arr = np.array([float(x) for x in d["expectation_vec"]], dtype=np.float32)
+        self.s_exp_vec.value = np.clip(arr, 0.0, 1.0).astype(np.float32)
 
     def serialize_user(self) -> dict:
-        """User layer snapshot для state.json. Симметрично старому
-        UserState.to_dict — keys preserved (incl. derived projections)."""
+        """User layer snapshot для state.json (incl. derived projections
+        для UI / analytics — `attribution`, `named_state`, `activity_zone`,
+        `frequency_regime`, `capacity_zone`)."""
         proj = self.project("user_state")
         named = self.project("named_state")
         az = self.activity_zone()
@@ -939,79 +937,60 @@ class РГК:
         }
 
     def load_user(self, d: dict) -> None:
-        """Restore user layer из state.json dump. Симметрично UserState.from_dict."""
-        self.user.gain.value     = max(0.0, min(1.0, float(d.get("dopamine_gain", 0.5))))
-        self.user.hyst.value     = max(0.0, min(1.0, float(d.get("serotonin_hysteresis", 0.5))))
-        self.user.aperture.value = max(0.0, min(1.0, float(d.get("norepinephrine_aperture", 0.5))))
-        self.user.plasticity.value = max(0.0, min(1.0, float(d.get("acetylcholine_plasticity", 0.5))))
-        self.user.damping.value  = max(0.0, min(1.0, float(d.get("gaba_damping", 0.5))))
-        self.burnout.value       = max(0.0, min(1.0, float(d.get("burnout", 0.0))))
-        self.agency.value        = max(0.0, min(1.0, float(d.get("agency", 0.5))))
-        self.valence.value       = max(-1.0, min(1.0, float(d.get("valence", 0.0))))
-        self.u_exp.value         = max(0.0, min(1.0, float(d.get("expectation", 0.5))))
-        self.activity_magnitude  = float(d.get("activity_magnitude", 0.0))  # clamp в setter
-        self.focus_residue       = max(0.0, min(1.0, float(d.get("focus_residue", 0.0))))
-        self.cognitive_load_today = max(0.0, min(1.0, float(d.get("cognitive_load_today", 0.0))))
-        ds = d.get("day_summary")
-        if isinstance(ds, dict):
-            self.day_summary = {str(k): dict(v) for k, v in ds.items()
-                                  if isinstance(v, dict)}
-        # TOD-scoped baselines (optional; legacy без них = defaults)
-        tod_map = d.get("expectation_by_tod") or {}
-        if isinstance(tod_map, dict):
-            for t in _TOD:
-                if t in tod_map:
-                    try:
-                        self.u_exp_tod[t].value = max(0.0, min(1.0, float(tod_map[t])))
-                    except Exception:
-                        pass
-        vec = d.get("expectation_vec")
-        if isinstance(vec, (list, tuple)) and len(vec) == 5:
-            try:
-                arr = np.array([float(x) for x in vec], dtype=np.float32)
-                self.u_exp_vec.value = np.clip(arr, 0.0, 1.0).astype(np.float32)
-            except Exception:
-                pass
-        hrv_base = d.get("hrv_baseline_by_tod") or {}
-        if isinstance(hrv_base, dict):
-            for t in _TOD:
-                if t not in hrv_base:
-                    continue
-                v = hrv_base[t]
-                ema = self.hrv_base_tod[t]
-                if v is None:
-                    ema.value = 0.0
-                    ema._seeded = False
-                else:
-                    try:
-                        ema.value = max(0.0, min(1.0, float(v)))
-                        ema._seeded = True
-                    except Exception:
-                        pass
+        """Restore user layer из state.json dump. Strict — все required
+        scalar/vector fields присутствуют в полном `serialize_user()`
+        output, raise KeyError на partial. Caller передаёт complete dump
+        либо вообще не вызывает load_user (initial state останется).
+
+        Personal posteriors (`personal`, `personal_categories`) — opt-in
+        через Rule 9 § Cold start prior: dump без них = свежий prior
+        (новый user, no evidence yet)."""
+        self.user.gain.value     = max(0.0, min(1.0, float(d["dopamine_gain"])))
+        self.user.hyst.value     = max(0.0, min(1.0, float(d["serotonin_hysteresis"])))
+        self.user.aperture.value = max(0.0, min(1.0, float(d["norepinephrine_aperture"])))
+        self.user.plasticity.value = max(0.0, min(1.0, float(d["acetylcholine_plasticity"])))
+        self.user.damping.value  = max(0.0, min(1.0, float(d["gaba_damping"])))
+        self.burnout.value       = max(0.0, min(1.0, float(d["burnout"])))
+        self.agency.value        = max(0.0, min(1.0, float(d["agency"])))
+        self.valence.value       = max(-1.0, min(1.0, float(d["valence"])))
+        self.u_exp.value         = max(0.0, min(1.0, float(d["expectation"])))
+        self.activity_magnitude  = float(d["activity_magnitude"])  # clamp в setter
+        self.focus_residue       = max(0.0, min(1.0, float(d["focus_residue"])))
+        self.cognitive_load_today = max(0.0, min(1.0, float(d["cognitive_load_today"])))
+        self.day_summary = {str(k): dict(v) for k, v in d["day_summary"].items()
+                              if isinstance(v, dict)}
+        # TOD-scoped baselines — required dicts (могут быть пустые если HRV
+        # никогда не запускался; ключи _TOD должны присутствовать).
+        for t in _TOD:
+            self.u_exp_tod[t].value = max(0.0, min(1.0, float(d["expectation_by_tod"][t])))
+        arr = np.array([float(x) for x in d["expectation_vec"]], dtype=np.float32)
+        self.u_exp_vec.value = np.clip(arr, 0.0, 1.0).astype(np.float32)
+        for t in _TOD:
+            v = d["hrv_baseline_by_tod"][t]
+            ema = self.hrv_base_tod[t]
+            if v is None:
+                ema.value = 0.0
+                ema._seeded = False
+            else:
+                ema.value = max(0.0, min(1.0, float(v)))
+                ema._seeded = True
+        # `hrv` — None когда HRV не запущен (легитимная runtime variability,
+        # не legacy compat).
         hrv = d.get("hrv") or {}
         self.hrv_coherence = hrv.get("coherence")
         self.hrv_stress    = hrv.get("stress")
         self.hrv_rmssd     = hrv.get("rmssd")
-        # Feedback counter restore
-        fb_dump = d.get("_fb")
-        if isinstance(fb_dump, dict):
-            for k in self._FB_KINDS:
-                if k in fb_dump:
-                    try:
-                        self._fb[k] = int(fb_dump[k])
-                    except (TypeError, ValueError):
-                        pass
-        # Rule 9: personal posteriors restore. Если в dump'е axis нет —
-        # оставляем prior'овский PersonalState (cold start). Legacy save
-        # без `personal` key → все axes start fresh prior.
+        for k in self._FB_KINDS:
+            self._fb[k] = int(d["_fb"][k])
+        # Rule 9 § Cold start prior: личные posteriors могут отсутствовать
+        # (новый user без evidence) — оставляем prior'ы. Если есть — restore.
         from .personal_state import PersonalState
         personal_dump = d.get("personal") or {}
         if isinstance(personal_dump, dict):
-            for axis, state in self.personal.items():
+            for axis in self.personal:
                 axis_dump = personal_dump.get(axis)
                 if isinstance(axis_dump, dict):
                     self.personal[axis] = PersonalState.from_dict(axis_dump)
-        # Slice 0e: per-category posteriors restore. Empty dict если legacy.
         cat_dump = d.get("personal_categories") or {}
         if isinstance(cat_dump, dict):
             self.personal_categories = {

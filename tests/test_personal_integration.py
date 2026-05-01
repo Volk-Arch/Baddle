@@ -189,20 +189,6 @@ def test_load_user_restores_personal(mock_prior):
     assert rgk2.personal["gain"].evidence_count == rgk1.personal["gain"].evidence_count
 
 
-def test_load_user_legacy_dump_keeps_priors(mock_prior):
-    """Legacy dump без 'personal' key → personal остаётся cold-start prior."""
-    rgk = РГК()
-    legacy_dump = {
-        "dopamine_gain": 0.6,
-        "serotonin_hysteresis": 0.5,
-        # no "personal" key
-    }
-    rgk.load_user(legacy_dump)
-    # Все posteriors остались на prior — evidence_count=0
-    for state in rgk.personal.values():
-        assert state.evidence_count == 0
-
-
 # ── Showcase integration test ────────────────────────────────────────────
 
 
