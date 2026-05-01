@@ -19,9 +19,9 @@
       "source": "5HT-aligned stability via HRV coherence. HeartMath coherence median ~0.5 (range 0-1) for adults at rest. TODO: replace с cited population study."
     },
     "aperture": {
-      "mean": 0.4,
+      "mean": 0.5,
       "variance": 0.04,
-      "source": "NE-aligned arousal via HRV stress. Most adults baseline slightly below neutral (0.5 ≈ neutral, 0.4 = relaxed-default). TODO: cite stress baseline norms."
+      "source": "NE-aligned arousal via HRV stress. Neutral [0,1] midpoint as prior; balance() formula assumes all axes neutral = 0.5 для baseline consensus. TODO: cite stress baseline norms."
     },
     "plasticity": {
       "mean": 0.5,
@@ -88,9 +88,6 @@
       "aperture": 0.4,
       "plasticity": 0.4
     },
-    "urgency_phrasing": {
-      "aperture": 0.3
-    },
     "rapid_input_burst": {
       "aperture": 0.4
     },
@@ -102,17 +99,11 @@
       "gain": 0.4,
       "agency": 1.0
     },
-    "response_speed": {
-      "gain": 0.3
-    },
     "valence_trend": {
       "gain": 0.4,
       "valence": 0.7
     },
 
-    "strategy_switch_event": {
-      "plasticity": 0.5
-    },
     "surprise_frequency": {
       "plasticity": 0.4
     },
@@ -120,15 +111,9 @@
       "plasticity": 0.4
     },
 
-    "rest_period": {
-      "damping": 0.5
-    },
     "calm_sentiment_streak": {
       "damping": 0.4,
       "valence": 0.4
-    },
-    "low_activity_interval": {
-      "damping": 0.4
     },
 
     "conflict_event": {

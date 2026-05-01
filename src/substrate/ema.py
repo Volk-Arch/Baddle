@@ -79,11 +79,10 @@ class Decays:
     NEURO_NOREPINEPHRINE = 0.9     # entropy of active weights
     NEURO_CONFLICT_ACCUMULATOR = 0.95   # ProtectiveFreeze feeder (conflict path)
 
-    # ── UserState neurochemical mirrors (HRV + feedback) ────────────────────
-    USER_SEROTONIN_HRV = 0.9       # hrv_coherence → serotonin
-    USER_NOREPINEPHRINE_HRV = 0.9  # hrv_stress → norepinephrine
-    USER_DOPAMINE_ENGAGEMENT = 0.95   # any message → +0.007 to DA
-    USER_DOPAMINE_FEEDBACK = 0.9   # accept/reject button
+    # ── User-side aux observables (NOT substrate axes — Slice 0g+ Rule 9
+    # удалил USER_DOPAMINE_ENGAGEMENT / USER_SEROTONIN_HRV / USER_NOREPINEPHRINE_HRV
+    # вместе с переходом substrate axes на PersonalState projection).
+    USER_DOPAMINE_FEEDBACK = 0.9   # accept/reject → valence (signed aux EMA)
     USER_VALENCE_FEEDBACK = 0.9    # accept/reject → valence
     USER_VALENCE_SENTIMENT = 0.92  # LLM classify chat sentiment → valence
     USER_AGENCY = 0.95             # completed/planned plan ratio

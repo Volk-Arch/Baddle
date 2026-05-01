@@ -392,14 +392,6 @@ class TestModeTrajectoryAdvanceTick:
         # neuro может остаться R: combined_imbalance не зависит от sync_err
 
 
-def test_phase_a_identity_still_holds():
-    """Phase A identity check (EMA registry) должен работать после Phase B
-    миграции — Phase B не трогает EMA, только alert dispatch."""
-    import subprocess
-    result = subprocess.run(
-        ["python", "-m", "pytest", "tests/test_metric_identity.py", "-q",
-         "--tb=short"],
-        capture_output=True, text=True, timeout=30,
-    )
-    assert result.returncode == 0, \
-        f"Phase A identity broken!\n{result.stdout}\n{result.stderr}"
+# test_phase_a_identity_still_holds removed 2026-05-01 (Slice 0g+):
+# test_metric_identity.py был удалён — EMA-based EXPECTED snapshot
+# obsolete после перехода user side substrate на PersonalState projection.

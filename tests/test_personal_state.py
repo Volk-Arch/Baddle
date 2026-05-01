@@ -25,7 +25,7 @@ def mock_median_person():
         "axes": {
             "gain":      {"mean": 0.5, "variance": 0.04},
             "hyst":      {"mean": 0.5, "variance": 0.04},
-            "aperture":  {"mean": 0.4, "variance": 0.04},
+            "aperture":  {"mean": 0.5, "variance": 0.04},
             "valence":   {"mean": 0.0, "variance": 0.16},
         },
         "sensor_reliability": {
@@ -313,13 +313,13 @@ def test_cold_start_behavior_first_tick(mock_median_person):
     """С первого тика state работает (на prior); evidence_count=0."""
     state = PersonalState.from_prior("aperture")
     # Без updates — values из prior
-    assert state.mean == 0.4   # median person aperture
+    assert state.mean == 0.5   # neutral midpoint per Slice 0g+ aperture prior
     assert state.variance == 0.04
     assert state.evidence_count == 0
     # is_confident на default threshold False (CI ≈ 0.4 > 0.1)
     assert not state.is_confident()
     # normalized_deviation работает с первого тика
-    dev = state.normalized_deviation(0.6)
+    dev = state.normalized_deviation(0.7)
     assert dev > 0
 
 

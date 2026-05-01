@@ -122,13 +122,6 @@ class Resonator:
         return self.mode
 
 
-_USER_DECAYS = {
-    "gain":       Decays.USER_DOPAMINE_ENGAGEMENT,    # 0.95
-    "hyst":       Decays.USER_SEROTONIN_HRV,          # 0.9
-    "aperture":   Decays.USER_NOREPINEPHRINE_HRV,     # 0.9
-    "plasticity": 0.9,
-    "damping":    0.95,
-}
 _SYS_DECAYS = {
     "gain":       Decays.NEURO_DOPAMINE,              # 0.9
     "hyst":       Decays.NEURO_SEROTONIN,             # 0.95
@@ -136,6 +129,96 @@ _SYS_DECAYS = {
     "plasticity": 0.9,
     "damping":    0.95,
 }
+
+
+# Slice 0g+ replacement (Rule 9): user side substrate axes больше не
+# stored EMA constants — proжекции от PersonalState posteriors. Каждый axis
+# имеет mapping primary sensor для feed translation. Decays.USER_* удалены
+# из Decays registry — они представляли подгоняемую инерцию для всех users
+# одинаково (Rule 9 violation).
+_USER_AXIS_PRIMARY_SENSOR = {
+    "gain":       "engagement_signal",
+    "hyst":       "hrv_coherence",
+    "aperture":   "hrv_stress",
+    "plasticity": "ach_novelty",
+    "damping":    "gaba_focus_residue",
+}
+
+
+class _UserAxisProjection:
+    """Read-only посterior projection + write-back через update_personal.
+
+    `value` getter → posterior mean из РГК.personal[axis].
+    `value` setter → direct overwrite posterior mean (для load_user / analogies).
+    `feed(v, decay_override=None)` → single-observation update_personal call.
+
+    decay_override параметр игнорируется (legacy EMA semantics) — Bayesian
+    update сам определяет насколько сдвинуть mean пропорционально
+    sensor reliability.
+    """
+    __slots__ = ("_rgk", "_axis", "_sensor")
+
+    def __init__(self, rgk, axis: str):
+        self._rgk = rgk
+        self._axis = axis
+        self._sensor = _USER_AXIS_PRIMARY_SENSOR[axis]
+
+    @property
+    def value(self) -> float:
+        return self._rgk.personal[self._axis].mean
+
+    @value.setter
+    def value(self, v) -> None:
+        # Direct posterior write (used by load_user, transient injection).
+        # Bypasses Bayesian update; variance unchanged.
+        self._rgk.personal[self._axis].mean = max(0.0, min(1.0, float(v)))
+
+    def feed(self, value, decay_override=None) -> None:
+        # Translate to single-sensor observation. decay_override ignored —
+        # see class docstring.
+        self._rgk.update_personal({self._sensor: float(value)})
+
+
+class _UserSubstrateProjection:
+    """User side substrate — все axes proжектируются от PersonalState.
+
+    Заменяет `Resonator(_USER_DECAYS)`. Personal posteriors (8 axes)
+    держат `(mean, var, evidence)`; этот class — adapter exposing legacy
+    interface (`gain`/`hyst`/etc. с `.value` и `.feed`) над posteriors.
+
+    `vector()` / `balance()` / `update_mode(perturbation)` — те же что в
+    Resonator, но read posterior means.
+    """
+    THETA_ACT = 0.15
+    THETA_REC = 0.08
+
+    def __init__(self, rgk):
+        self._rgk = rgk
+        self.gain       = _UserAxisProjection(rgk, "gain")
+        self.hyst       = _UserAxisProjection(rgk, "hyst")
+        self.aperture   = _UserAxisProjection(rgk, "aperture")
+        self.plasticity = _UserAxisProjection(rgk, "plasticity")
+        self.damping    = _UserAxisProjection(rgk, "damping")
+        self.mode = "R"
+
+    def vector(self) -> np.ndarray:
+        p = self._rgk.personal
+        return np.array([p["gain"].mean, p["hyst"].mean, p["aperture"].mean,
+                         p["plasticity"].mean, p["damping"].mean],
+                        dtype=np.float32)
+
+    def balance(self) -> float:
+        p = self._rgk.personal
+        num = float(p["gain"].mean) * float(p["aperture"].mean) * float(p["plasticity"].mean)
+        den = float(p["hyst"].mean) * float(p["damping"].mean)
+        return num / max(den, 1e-6)
+
+    def update_mode(self, perturbation: float) -> str:
+        if self.mode == "R" and perturbation > self.THETA_ACT:
+            self.mode = "C"
+        elif self.mode == "C" and perturbation < self.THETA_REC:
+            self.mode = "R"
+        return self.mode
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -165,7 +248,20 @@ class РГК:
     """
 
     def __init__(self):
-        self.user   = Resonator(_USER_DECAYS)
+        # Slice 0g+ Rule 9: user side substrate axes — projection от PersonalState
+        # (см. `_UserSubstrateProjection` выше). System side остаётся EMA-based —
+        # описывает graph dynamics, не biological state юзера.
+        # IMPORTANT: personal posteriors must initialize BEFORE self.user
+        # projection (projection reads personal[axis].mean).
+        from .personal_state import PersonalState
+        self.personal: dict = {
+            axis: PersonalState.from_prior(axis)
+            for axis in (
+                "gain", "hyst", "aperture", "plasticity", "damping",
+                "valence", "agency", "burnout",
+            )
+        }
+        self.user   = _UserSubstrateProjection(self)
         self.system = Resonator(_SYS_DECAYS)
 
         # Aux axes (отдельные observables — НЕ chem-параметры)
@@ -220,19 +316,6 @@ class РГК:
         self._last_input_ts = None         # type: float | None
         self._surprise_boost_remaining: int = 0
         self._last_user_surprise_ts = None # type: float | None
-
-        # Rule 9: personal posteriors per substrate axis. Cold start =
-        # median-person prior (src/substrate/median_person.json); update'ятся
-        # online от multi-source observations через update_personal().
-        # См. docs/architecture-rules.md § Правило 9 + Slice 0a/0b.
-        from .personal_state import PersonalState
-        self.personal: dict = {
-            axis: PersonalState.from_prior(axis)
-            for axis in (
-                "gain", "hyst", "aperture", "plasticity", "damping",
-                "valence", "agency", "burnout",
-            )
-        }
 
         # Slice 0c: rolling buffers для proxy signal extraction. Без HRV
         # (Polar отключен) эти proxies feed'ят hyst/aperture/plasticity
@@ -372,54 +455,54 @@ class РГК:
     # ── User feeds ────────────────────────────────────────────────────────
 
     def u_hrv(self, coherence=None, stress=None, rmssd=None, activity=None):
-        # Save raw values на self (single source — раньше дублировано в
-        # UserState.update_from_hrv через @property proxies). Без storage
-        # frequency_regime() / activity_zone() возвращали бы flat / None.
+        """Slice 0g+ Rule 9: HRV observations → update_personal directly.
+
+        User-side substrate axes (hyst/aperture) projected from posteriors;
+        old `self.user.X.feed(...)` path удалён (был duplicate с posterior
+        update). `hrv_base_tod` остаётся EMA — это per-time-of-day baseline,
+        не substrate axis.
+        """
         if rmssd is not None:
             self.hrv_rmssd = float(rmssd)
             if stress is None:
                 stress = max(0.0, min(1.0, 1.0 - float(rmssd) / 80.0))
         if coherence is not None:
             self.hrv_coherence = max(0.0, min(1.0, float(coherence)))
-            self.user.hyst.feed(self.hrv_coherence)
             self.hrv_base_tod[self._current_tod()].feed(self.hrv_coherence)
         if stress is not None:
             self.hrv_stress = max(0.0, min(1.0, float(stress)))
-            self.user.aperture.feed(self.hrv_stress)
         if activity is not None:
             self.activity_magnitude = float(activity)  # clamp в setter
-        # Rule 9 personal posterior update — параллельно EMA feed
+        # Rule 9 personal posterior update — единственный path для substrate axes
         obs: dict = {}
         if coherence is not None:
             obs["hrv_coherence"] = self.hrv_coherence
         if stress is not None:
             obs["hrv_stress"] = self.hrv_stress
         if rmssd is not None:
-            # Normalize RMSSD ms к [0, 1]: 80ms ≈ excellent → 1.0
             obs["hrv_rmssd"] = max(0.0, min(1.0, float(rmssd) / 80.0))
         if obs:
             self.update_personal(obs)
         self.tick_u_pred()
 
     def u_engage(self, signal: float = 0.65):
+        """Slice 0g+ Rule 9: engagement → update_personal (gain primary)."""
         sig = max(0.0, min(1.0, float(signal)))
-        self.user.gain.feed(sig)
-        # Rule 9 personal posterior — engagement_signal primary для gain
         self.update_personal({"engagement_signal": sig})
 
     _FB_KINDS = ("accepted", "rejected", "ignored")
 
     def u_feedback(self, kind: str):
-        # Skip unknown kinds — раньше facade'ом, теперь в РГК (single source).
+        """Slice 0g+ Rule 9: substrate axes via update_personal только.
+        valence/burnout остаются как EMA aux observables.
+        """
         if kind not in self._FB_KINDS:
             return
         self._fb[kind] = self._fb.get(kind, 0) + 1
         ov = Decays.USER_DOPAMINE_FEEDBACK
         if kind == "accepted":
-            self.user.gain.feed(0.9, decay_override=ov)
             self.valence.feed(0.7, decay_override=ov)
         elif kind == "rejected":
-            self.user.gain.feed(0.2, decay_override=ov)
             self.valence.feed(-0.7, decay_override=ov)
             # Bespoke: burnout bump + streak bias
             self.burnout.value = max(0.0, min(1.0, self.burnout.value + 0.05))
@@ -427,7 +510,7 @@ class РГК:
             if diff >= 3:
                 self.valence.value = max(-1.0, min(1.0,
                     self.valence.value - 0.05 * min(5, diff - 2)))
-        # Rule 9: feedback accept rate = running ratio (proxy для gain)
+        # Rule 9: feedback accept rate = running ratio для gain posterior
         total = self._fb["accepted"] + self._fb["rejected"] + self._fb["ignored"]
         if total > 0:
             ratio = self._fb["accepted"] / total
@@ -526,22 +609,16 @@ class РГК:
         })
 
     def u_apply_checkin(self, stress=None, focus=None, reality=None):
-        """Manual checkin: stress (0-100)→NE, focus (0-100)→5HT, reality (-2..+2)→valence.
-        Aggressive decay overrides из Decays.CHECKIN_*.
-
-        Slice 0d: explicit user reports — **highest reliability** sensor (1.0
-        primary weight) для соответствующих posteriors.
+        """Slice 0g+ Rule 9: manual checkin — explicit user reports
+        (primary 1.0 weight) → personal posteriors directly.
+        valence остаётся EMA aux (signed [-1, 1]).
         """
         obs: dict = {}
         if stress is not None:
             stress_norm = max(0.0, min(1.0, float(stress) / 100.0))
-            self.user.aperture.feed(stress_norm,
-                                     decay_override=Decays.CHECKIN_STRESS)
             obs["checkin_stress"] = stress_norm
         if focus is not None:
             focus_norm = max(0.0, min(1.0, float(focus) / 100.0))
-            self.user.hyst.feed(focus_norm,
-                                 decay_override=Decays.CHECKIN_FOCUS)
             obs["checkin_focus"] = focus_norm
         if reality is not None:
             r = max(-2.0, min(2.0, float(reality)))
@@ -561,28 +638,16 @@ class РГК:
         self._last_user_surprise_ts = _t.time()
 
     def u_ach_feed(self, novelty: float, boost: bool = False):
-        """Plasticity feeder. boost=True → bump до 0.85 c override 0.85.
-
-        Slice 0d: ach_novelty primary sensor для plasticity posterior.
-        """
+        """Slice 0g+ Rule 9: ach_novelty (primary) → plasticity posterior."""
         sig = max(0.0, min(1.0, float(novelty)))
-        if boost:
-            sig_eff = max(sig, 0.85)
-            self.user.plasticity.feed(sig_eff, decay_override=0.85)
-            self.update_personal({"ach_novelty": sig_eff,
-                                   "novelty_event": sig_eff})
-        else:
-            self.user.plasticity.feed(sig)
-            self.update_personal({"ach_novelty": sig,
-                                   "novelty_event": sig})
+        sig_eff = max(sig, 0.85) if boost else sig
+        self.update_personal({"ach_novelty": sig_eff,
+                               "novelty_event": sig_eff})
 
     def u_gaba_feed(self):
-        """Damping feeder — derived из focus_residue (1.0 - focus_residue).
-
-        Slice 0d: gaba_focus_residue primary sensor для damping posterior.
-        """
+        """Slice 0g+ Rule 9: gaba_focus_residue (primary) → damping posterior.
+        sig = 1 - focus_residue (low residue = recovered)."""
         sig = max(0.0, min(1.0, 1.0 - float(self.focus_residue)))
-        self.user.damping.feed(sig)
         self.update_personal({"gaba_focus_residue": sig})
 
     def tick_u_pred(self):
@@ -1303,148 +1368,9 @@ def reset_global_rgk() -> "РГК":
 # 4. Identity diagnostic — прогон фиксированного event sequence
 # ────────────────────────────────────────────────────────────────────────────
 
-def _run_identity_sequence() -> "РГК":
-    """Reproduce фиксированный event sequence из tests/test_metric_identity.py.
-
-    Цель: после прогона значения через `project()` сравнить с EXPECTED
-    snapshot (зафиксирован 2026-04-24 на legacy-коде).
-    """
-    r = РГК()
-    # Fixate TOD для repeatability (вместо реального datetime.now()).
-    r._current_tod = lambda: "day"
-
-    # User events
-    for _ in range(5):
-        r.u_hrv(coherence=0.6, stress=0.3, rmssd=40.0)
-    for _ in range(10):
-        r.u_engage(signal=0.65)
-    for _ in range(3):
-        r.u_feedback("accepted")
-    for _ in range(2):
-        r.u_feedback("rejected")
-    for s in (0.4, 0.2, -0.1, 0.5, 0.3):
-        r.u_chat(s)
-    r.u_plan(completed=3, planned=5)
-    r.u_energy(decisions=20)
-    for _ in range(10):
-        r.tick_u_pred()
-
-    # System events
-    for d, wc, w in [
-        (0.4,  [0.1, -0.05, 0.2],   [0.3,  0.4,  0.3]),
-        (0.3,  [0.05, -0.02, 0.1],  [0.35, 0.3,  0.35]),
-        (0.5,  [0.0, 0.0, 0.1],     [0.25, 0.45, 0.3]),
-        (0.2,  [-0.05, 0.1, -0.02], [0.4,  0.3,  0.3]),
-        (0.45, [0.1, 0.05, -0.05],  [0.3,  0.3,  0.4]),
-    ]:
-        r.s_graph(d=d, w_change=wc, weights=w)
-    for _ in range(3):
-        r.tick_s_pred()
-    r.s_outcome(prior=0.5, posterior=0.7)
-    r.s_outcome(prior=0.6, posterior=0.55)
-
-    # Pressure events
-    r.p_conflict(d=0.7, serotonin=0.4)
-    r.p_conflict(d=0.65, serotonin=0.45)
-    for _ in range(20):
-        r.p_tick(dt=60.0, sync_err=0.5, imbalance=0.3)
-
-    return r
-
-
-# EXPECTED captured 2026-04-24 на legacy commit (mirror tests/test_metric_identity.py)
-EXPECTED_USER = {
-    "dopamine_gain": 0.566345, "serotonin_hysteresis": 0.540951, "norepinephrine_aperture": 0.418098,
-    "valence": 0.103027, "burnout": 0.19, "agency": 0.505,
-    "expectation": 0.517369,
-    "expectation_by_tod": {"morning": 0.5, "day": 0.517369,
-                            "evening": 0.5, "night": 0.5},
-    "expectation_vec": [0.529848, 0.518119, 0.463763, 0.5, 0.5],
-    "hrv_baseline_by_tod": {"morning": None, "day": 0.6,
-                              "evening": None, "night": None},
-    "vector": [0.566345, 0.540951, 0.418098, 0.5, 0.5],
-    "surprise": 0.03628, "imbalance": 0.062759,
-}
-EXPECTED_SYS = {
-    "dopamine_gain": 0.424359, "serotonin_hysteresis": 0.598492, "norepinephrine_aperture": 0.700003,
-    "expectation_vec": [0.495359, 0.508601, 0.517466, 0.5, 0.5],
-    "gamma": 2.84317, "recent_rpe": -0.15, "self_imbalance": 0.215502,
-    "vector": [0.424359, 0.598492, 0.700003, 0.5, 0.5],
-}
-EXPECTED_FREEZE = {
-    "conflict_accumulator": 0.004225, "silence_pressure": 0.001984,
-    "imbalance_pressure": 0.004138, "sync_error_ema_fast": 0.081833,
-    "sync_error_ema_slow": 0.001333, "display_burnout": 0.004225,
-    "active": False,
-}
-
-
-def _diff(label: str, got, exp, tol: float = 1e-5) -> tuple[int, int]:
-    """Recursive comparator. Returns (n_ok, n_diff)."""
-    if isinstance(exp, dict):
-        ok = bad = 0
-        for k, v in exp.items():
-            sub_ok, sub_bad = _diff(f"{label}.{k}",
-                                     got.get(k) if isinstance(got, dict) else None, v, tol)
-            ok += sub_ok; bad += sub_bad
-        return ok, bad
-    if isinstance(exp, (list, tuple)):
-        ok = bad = 0
-        for i, e in enumerate(exp):
-            g = got[i] if isinstance(got, (list, tuple)) and i < len(got) else None
-            sub_ok, sub_bad = _diff(f"{label}[{i}]", g, e, tol)
-            ok += sub_ok; bad += sub_bad
-        return ok, bad
-    if exp is None or got is None:
-        same = (exp is None and got is None)
-        tag = "OK  " if same else "MISS"
-        print(f"  [{tag}] {label:50s}  got={got}  exp={exp}")
-        return (1, 0) if same else (0, 1)
-    if isinstance(exp, bool):
-        same = bool(got) == exp
-        tag = "OK  " if same else "DIFF"
-        print(f"  [{tag}] {label:50s}  got={got}  exp={exp}")
-        return (1, 0) if same else (0, 1)
-    try:
-        d = abs(float(got) - float(exp))
-        same = d < tol
-        tag = "OK  " if same else "DIFF"
-        print(f"  [{tag}] {label:50s}  got={float(got): .6f}  exp={float(exp): .6f}  Δ={d:.2e}")
-        return (1, 0) if same else (0, 1)
-    except (TypeError, ValueError):
-        same = got == exp
-        tag = "OK  " if same else "DIFF"
-        print(f"  [{tag}] {label:50s}  got={got}  exp={exp}")
-        return (1, 0) if same else (0, 1)
-
-
-if __name__ == "__main__":
-    rgk = _run_identity_sequence()
-
-    print("=" * 78)
-    print("РГК prototype identity check vs legacy EXPECTED (TOL=1e-5)")
-    print("=" * 78)
-
-    print("\n── domain: user_state ──")
-    u_ok, u_bad = _diff("user", rgk.project("user_state"), EXPECTED_USER)
-
-    print("\n── domain: system (Neurochem) ──")
-    s_ok, s_bad = _diff("sys", rgk.project("system"), EXPECTED_SYS)
-
-    print("\n── domain: freeze (ProtectiveFreeze) ──")
-    f_ok, f_bad = _diff("pf", rgk.project("freeze"), EXPECTED_FREEZE)
-
-    print("\n── new diagnostic (РГК-only): balance + R/C ──")
-    bal = rgk.project("balance")
-    print(f"  user.balance   = {bal['user']:.4f}  (≈1.0 = резонанс)")
-    print(f"  system.balance = {bal['system']:.4f}")
-    print(f"  user.mode/system.mode = {bal['user_mode']}/{bal['system_mode']}")
-    print(f"  coupling sync_error    = {rgk.sync_error():.4f}")
-
-    total_ok = u_ok + s_ok + f_ok
-    total_bad = u_bad + s_bad + f_bad
-    print("\n" + "=" * 78)
-    print(f"SUMMARY:  {total_ok} OK  /  {total_bad} DIFF/MISS  "
-          f"({total_ok}/{total_ok + total_bad} = "
-          f"{100.0*total_ok/(total_ok+total_bad):.1f}%)")
-    print("=" * 78)
+# Note (2026-05-01 Slice 0g+): legacy `_run_identity_sequence` + EXPECTED_*
+# constants + `_diff` + `__main__` debug script removed.
+# Они валидировали EMA-based user side (Decays.USER_*); user side теперь
+# PersonalState projection (Rule 9) — те snapshot values нерелевантны.
+# Если нужен debug entry — `python -c "from src.substrate.rgk import РГК;
+# rgk = РГК(); rgk.u_hrv(0.6, 0.3, 40.0); print(rgk.project('user_state'))"`.

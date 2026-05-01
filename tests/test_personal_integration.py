@@ -18,7 +18,7 @@ def mock_prior():
         "axes": {
             "gain":      {"mean": 0.5, "variance": 0.04},
             "hyst":      {"mean": 0.5, "variance": 0.04},
-            "aperture":  {"mean": 0.4, "variance": 0.04},
+            "aperture":  {"mean": 0.5, "variance": 0.04},
             "plasticity": {"mean": 0.5, "variance": 0.04},
             "damping":    {"mean": 0.5, "variance": 0.04},
             "valence":    {"mean": 0.0, "variance": 0.16},
@@ -251,7 +251,7 @@ def proxy_prior():
         "axes": {
             "gain":      {"mean": 0.5, "variance": 0.04},
             "hyst":      {"mean": 0.5, "variance": 0.04},
-            "aperture":  {"mean": 0.4, "variance": 0.04},
+            "aperture":  {"mean": 0.5, "variance": 0.04},
             "plasticity": {"mean": 0.5, "variance": 0.04},
             "damping":    {"mean": 0.5, "variance": 0.04},
             "valence":    {"mean": 0.0, "variance": 0.16},
@@ -433,7 +433,7 @@ def slice_0d_prior():
         "axes": {
             "gain":      {"mean": 0.5, "variance": 0.04},
             "hyst":      {"mean": 0.5, "variance": 0.04},
-            "aperture":  {"mean": 0.4, "variance": 0.04},
+            "aperture":  {"mean": 0.5, "variance": 0.04},
             "plasticity": {"mean": 0.5, "variance": 0.04},
             "damping":    {"mean": 0.5, "variance": 0.04},
             "valence":    {"mean": 0.5, "variance": 0.16},
