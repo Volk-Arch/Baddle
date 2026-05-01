@@ -192,6 +192,12 @@ class PolarH10Adapter:
 
         Magnitude L2 - 1g (gravity baseline) → manager._activity_magnitude
         обновляется на полной частоте; SensorStream push throttle 1Hz.
+
+        Note: raw axes (x/y/z) **не сохраняются** — Baddle интересует
+        scalar activity intensity, не направление движения. Если позже
+        потребуется gyro-style heading detection (например для posture
+        analytics) — добавить отдельный stream kind `accel_3axis` без
+        magnitude reduction.
         """
         try:
             if len(data) < 3 or data[0] != 'ACC':

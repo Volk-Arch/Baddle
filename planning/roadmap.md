@@ -209,7 +209,8 @@ Tasks bias correction — absorbed в Slice 0e per-category PersonalState poster
 - [ ] **`UserState → sensor stream` migration** — мигрировать `update_from_hrv` на `stream.latest_hrv_aggregate()` + `stream.recent_activity()`. ~15 call-sites. Блокирует реальные адаптеры.
 - [ ] **`AppleWatchAdapter`** — через HealthKit export или Shortcuts API. Sparse HR. Confidence 0.8.
 - [ ] **HRV-аналитика** — VO2max тест (Cooper / Åstrand / step), HRR (Heart Rate Recovery), «Аварийный режим коробки» детектор (хронический симпатический перегруз).
-- [ ] **Event-based HRV compression** — `hrv_events.jsonl` вместо raw RR. События: `rest_baseline_update`, `activity_start/peak/recovery`, `coherence_shift`, `anomaly_spike`, `autonomic_strain`.
+- [ ] **Event-based HRV compression** — `hrv_events.jsonl` вместо raw RR. События: `rest_baseline_update`, `activity_start/peak/recovery`, `coherence_shift`, `anomaly_spike`, `autonomic_strain`. Сейчас `data/sensor_readings.jsonl` пишет каждый 10-й RR (≥6h непрерывной записи без compression растёт linearly).
+- [ ] **Adaptive RMSSD baseline** — `hrv_to_baddle_state` сейчас использует hardcoded thresholds (`rmssd/80.0` для stress, `(rmssd-15)/65` для recovery — Shaffer & Ginsberg median-person). По Rule 9 baseline должен быть personal: feed observed RMSSD в `personal["hyst"]` posterior уже происходит через `u_hrv()`, но `hrv_to_baddle_state` посterior НЕ читает — bias'ит классификацию для users с low/high baseline. Fix: stress = `1 - (rmssd / personal_p95)` где `personal_p95` derived from posterior. ~1-2ч.
 
 ### UX / еда / план
 
@@ -257,6 +258,7 @@ Routes у которых готовый backend, но UI / consumer не под�
 | **Valence chart** | `/assist/history` GET | Outcome dashboard chart — feedback valence timeline (sentiment over week / month) | ~1-2ч |
 | **Goal detail page** | `/goals/solved/<ref>` GET | Modal или separate page при click на завершённую goal в `/goals?status=done` | ~1-2ч |
 | **Sensor lab page** | `/sensor/readings` + `/sensor/aggregate` GET | `/lab` tab для devices debug — recent readings (kind/source/ts/metrics) + aggregate widget (window-weighted HRV) | ~1-2ч |
+| **4-zone activity chart** | `rgk.activity_zone()` (живая) + `/sensor/readings` history | Outcome dashboard timeline: 4 зоны (recovery / stress_rest / healthy_load / overload) распределены по времени дня — bar chart или heatmap. Видишь когда было restorative окно vs overload. Backend готов; UI panel | ~1-2ч |
 | **Episodic recall button** | `/graph/self/similar` POST | UI «find similar past states» button на state_node viewer; k=5 default | ~1-2ч |
 | **Brainstorm flow** | `/graph/brainstorm-seed` + `/graph/render-node` POST | Pair UI: seed N perturbed nodes (без LLM текста, только embeddings), пользователь кликает unrendered «💭» node → lazy `render-node` через LLM. Embedding-first thinking | ~2-3ч |
 | **Action timeline** | `/graph/actions-timeline` GET | Timeline panel в `/lab` или workspace tab — committed actions in chronological order с filter по action_kind | ~1-2ч |
