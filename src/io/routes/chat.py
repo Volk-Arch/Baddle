@@ -578,19 +578,20 @@ def assist():
     confidence = classification.get("confidence", 0.5)
     response = _response_for_mode(mode_id, message, lang)
 
-    # Check capacity — warn if zone red (Phase C decision gate).
-    # Заменяет старый `energy < 20` gate на 3-зонную модель из docs/capacity-design.md.
+    # Slice 9 audit fix: continuous pressure gate (≥ 0.66) — same threshold
+    # as detect_capacity_red_state. Slice 1 missed это место (UI route).
     warnings = []
     capacity = ctx.get("capacity") or {}
-    if capacity.get("zone") == "red":
+    pressure = float(capacity.get("pressure", 0.0))
+    if pressure >= 0.66:
         reason_ru = _capacity_reason_text(capacity.get("reason"), "ru")
         reason_en = _capacity_reason_text(capacity.get("reason"), "en")
         warnings.append({
             "type": "low_capacity",
-            "zone": "red",
+            "pressure": round(pressure, 2),
             "reason": capacity.get("reason"),
-            "text": f"Capacity red — {reason_ru}. Сложные решения лучше отложить." if lang == "ru"
-                    else f"Capacity red — {reason_en}. Heavy decisions better postponed.",
+            "text": f"Capacity pressure {pressure:.0%} — {reason_ru}. Сложные решения лучше отложить." if lang == "ru"
+                    else f"Capacity pressure {pressure:.0%} — {reason_en}. Heavy decisions better postponed.",
         })
     if hrv_state and hrv_state.get("coherence") is not None and hrv_state["coherence"] < 0.3:
         warnings.append({

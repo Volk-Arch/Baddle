@@ -1308,7 +1308,9 @@ HRV_BASELINE_WINDOW_S = 300.0  # baseline (последние 5 мин)
 HRV_MIN_BASELINE_SAMPLES = 5   # без этого — невозможно std оценить
 HRV_THRESHOLD_SIGMA = 1.5      # отклонение больше 1.5σ считается surprise
 HRV_MIN_DROP_MS = 5.0          # минимальная абс разница (ignore шум при низком std)
-HRV_ACTIVITY_THRESHOLD = 0.5   # выше — физнагрузка, игнорим (не surprise)
+# HRV_ACTIVITY_THRESHOLD = 0.5 удалён 2026-05-01 (Slice 7+9): binary
+# activity gate заменён tanh attenuation `exp(-2*activity_magnitude)` —
+# смотри detect_hrv_surprise. Constant был dead после Slice 7.
 
 
 def detect_hrv_surprise(activity_magnitude: Optional[float] = None) -> dict:
@@ -1320,9 +1322,9 @@ def detect_hrv_surprise(activity_magnitude: Optional[float] = None) -> dict:
       3. surprise = |current − baseline_mean| > max(1.5σ, 5ms)
 
     Args:
-        activity_magnitude: если > HRV_ACTIVITY_THRESHOLD (физнагрузка) —
-            forced no-surprise (HRV drop от бега не считается surprise).
-            None → проверка пропускается.
+        activity_magnitude: tanh attenuation `factor = exp(-2*activity)`
+            смягчает strength — physical activity reduces (не nullify) HRV
+            surprise weight. None → factor=1.0 (no attenuation).
 
     Returns:
         {

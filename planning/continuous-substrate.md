@@ -458,7 +458,7 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 | 6. bias_per_category | ✅ via 0e | — | absorbed в Slice 0e — `РГК.personal_categories` |
 | **7. surprise/HRV thresholds** | ✅ done | — | См. ниже § Slice 7 deferred |
 | **8. consolidation thresholds** | ✅ audit-only | — | См. ниже § Slice 8 audit |
-| 9. final audit | pending | 2ч | grep оставшихся артефактов |
+| **9. final audit** | ✅ done | — | См. ниже § Slice 9 final audit |
 
 **Total estimate** на оставшиеся (2-5, 7-9): ~14-20ч.
 
@@ -597,9 +597,46 @@ duplication**. Иначе долг копится тихо.
 
 **What changed:** docstrings classification only. No code change in this slice.
 
----
+#### Slice 9 (final audit) — 2 fixes + classification всех остальных constants
 
-## Future deferred waves (не numbered slices)
+Систематический grep `_THRESHOLD` constants + `if X == "label"` decision branching после Slices 0-4, 7-8.
+
+**Real fixes applied:**
+
+1. **`HRV_ACTIVITY_THRESHOLD = 0.5` (detectors.py)** — DEAD constant. Slice 7 заменил binary gate на tanh attenuation (`exp(-2*activity)`). Constant был не used после Slice 7 (только docstring). Удалён.
+
+2. **`io/routes/chat.py:585`** — `if capacity.get("zone") == "red"` decision branch для emit warning (low_capacity warning в response context). Slice 1 missed это место (UI route, выглядит как UI label code но реально decision). Replaced на `pressure >= 0.66` (same threshold as detect_capacity_red_state).
+
+**Classification всех оставшихся constants (acceptable per Rule 8/9 exceptions):**
+
+| Constant | Location | Classification |
+|---|---|---|
+| `STATE_HIGH_THRESHOLD = 0.55` | user_state.py | Anchor для derived label `sync_regime`. Rule 8 § Labels via proximity acceptable |
+| `STATE_LOW_THRESHOLD = 0.35` | user_state.py | Same anchor pair с STATE_HIGH |
+| `HYPERRESONANCE_THRESHOLD = 1.5` | user_state.py | Structural — balance corridor (Rule 8 § Bistable structure) |
+| `HYPOSTABILITY_THRESHOLD = 0.5` | user_state.py | Same — balance corridor lower bound |
+| `ACTIVITY_THRESHOLD = 0.5` | rgk.py:1203 (внутри activity_zone) | Anchor для derived label `activity_zone.key` |
+| `STUCK_THRESHOLD = 3` | nand.py:515 | Structural — counter с bistable detection (synaptic depression analog) |
+| `TEXT_SURPRISE_THRESHOLD = 0.35` / `LLM_SURPRISE_THRESHOLD = 0.5` | detectors.py | Anchors для `_threshold_strength` (Slice 7) |
+| `CONTENT_CONFIDENCE_THRESHOLD = 0.3` etc. (5 consolidation) | consolidation.py / night_cycle.py | Physical floors / identity (Slice 8) |
+| `REM_RPE_THRESHOLD = 0.15` | cognitive_loop.py | Emotional intensity floor (Slice 8) |
+
+**Discrete-label decision dispatchers (legitimate per Rule 8 exception):**
+
+- `detect_regime_state` (detectors.py:188-217) — `if regime == "rest" / "protect" / "confess"` → emit corresponding signal type. Sync_regime — derived UI label через STATE_HIGH/LOW anchor proximity; signal types categorically discrete (one alert at a time per regime).
+
+- `detect_activity_zone` (detectors.py:265-284) — `if key == "overload" / "stress_rest"` → emit corresponding signal type. activity_zone.key — derived label через ACTIVITY_THRESHOLD + COHERENCE_HEALTHY anchors.
+
+Эти **NOT** decision-layer artifacts — это label→signal-type mapping (UI/dispatcher routing). Сохраняем как Rule 8 § Labels exception.
+
+**UI label rendering (legitimate UI layer):**
+
+- `chat/commands.py:118-119, 137` — emoji + kind для `/state` chip
+- `briefings.py:106` — kind для briefing capacity section header
+
+UI layer чистый — branches на label string для rendering.
+
+**Total Slice 9 changes:** 2 файла modified (~10 LOC delta). 608 passed, pyflakes clean.
 
 Эти не входят в основную migration timeline, но fixed как archived items. Поднимаются если станут load-bearing.
 
