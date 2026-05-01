@@ -1,278 +1,87 @@
 # Crystal pass — cleanup plan
 
-> **Status:** inventory зафиксирован 2026-05-01 (после Slice 5 + Rule 10 closure).
-> **Цель:** привести проект в стабильное состояние перед открытым review (Habr/onboarding/2-й юзер). Не «v1 release» — **кристаллизация архитектуры**: docs ↔ code synced, dup paths удалены, open questions либо resolved либо явно data-blocked, dead code ушёл.
+> **Status:** crystal pass в процессе (started 2026-05-01).
+> **Цель:** docs ↔ code synced, dup paths удалены, open questions явно
+> data-blocked. Не «v1 release» — кристаллизация архитектуры перед открытым review.
 >
-> **Pass-style:** chunked execution (2-3ч отрезки), priority order — сначала high-signal/low-effort, потом крупное.
+> **Pass-style:** chunked execution (2-3ч), priority order.
+>
+> **Где actionable items:** не здесь. Forgotten-to-wire UI / wave items / Slice 5b /
+> tech debt — в [roadmap.md](roadmap.md). Slice 5 deferred архитектурные items —
+> в [continuous-substrate.md](continuous-substrate.md). Этот файл = work plan для
+> crystal pass'а + closed-pass summary.
+
+---
 
 ## Progress
 
-- ✅ **Pass 1 — Quick fixes** (D1-D8 + drops + roadmap touches). Drift fixed; calibration-tasks.md absorbed; chat-history-trim-plan.md dropped; orphan calibrate UI code zafiksирован как Y8.
-- ✅ **Pass 2 — Routes audit + smoke tests** (no deletions yet). Per-row review table ниже; smoke test = registry-level (ловит blueprint регистрацию). Igor 2026-05-01: «не факт что dead — могли просто забыть подключить». Подход: **keep all, mark intent per-row, decide deletion при wiring**.
-- ⏸ **Pass 4 — Decisions:** все 3 design docs **keep** per Igor 2026-05-01 (`ui-split-plan.md` live; `workspace-design.md` keep — W14.9 (B) недоделан + `docs/workspace.md` неполное описание = D10; `card-branching-design.md` keep для Q5).
-- 🔍 **D10 (новый finding):** `docs/workspace.md` не отражает реальную имплементацию workspace primitive end-to-end. **Add to Pass 5 — `src/memory/` subsystem audit** — sync под current code.
+- ✅ **Pass 1 — Quick fixes** (commit `c0ae5cf` + `2285fd3`). Drift D1-D8 fixed; calibration-tasks.md absorbed; chat-history-trim-plan.md dropped; W14.6 stale `graph_routes.py` refs swept; Q1 partial-resolved note в roadmap.
+- ✅ **Pass 2 — Routes audit + smoke tests** (commit `d134485`). 0 drops (per Igor: «не факт что dead — могли просто забыть подключить»). 11 routes без frontend usage классифицированы → 10 forgotten-to-wire (мигрированы в roadmap.md § 🔌 Forgotten-to-wire с UI sketches) + 3 debug helpers keep. Smoke tests `tests/test_routes_smoke.py` (registry guard, 5 tests).
+- ✅ **Pass 3 — Roadmap cosmetic** (commit `4f45bad`). W6 routes table → 1-line pointer, W8 closed section dropped, Tier 2 strikethrough done items dropped, research notes длинные абзацы → bullets, Open углы Y1+Y4 dropped (closed в Pass 2). 467 → 428 LOC.
+- ✅ **Pass 4 — Decisions** settled per Igor 2026-05-01: все 3 design docs в planning keep (`ui-split-plan.md` live, `workspace-design.md` keep — D10 + W14.9 (B), `card-branching-design.md` для Q5).
+- ✅ **Pass 5.1 — sensors subsystem** (commits `e0e6cb0` + `75e3685` + `6744727` + `b0d0989`). Drop `adapters.py` (96 LOC dead); fix `manager._start_polar` silent fallback (Rule 10); revert `foundation.md` Polar status; sync `hrv-design.md` UserState→`_rgk.user`. **Bonus side-quest:** real `PolarH10Adapter` implementation (`src/sensors/polar_reader.py` через `bleak + bleakheart` — adapted из Igor's working code). Adaptive baseline + 4-zone chart + event compression spec → roadmap.
+- 🔍 **D10 (live finding):** `docs/workspace.md` не отражает живую имплементацию workspace primitive. Пройдём в Pass 5.5 (`src/memory/`).
 
 ---
 
-## Routes audit table (Pass 2)
+## Remaining passes
 
-11 routes без frontend usage. Не «удалить» — все либо **forgotten-to-wire** (backend готов, нет UI consumer), либо **debug helpers** (dev workflow). После проверки: **никаких legacy для drop** — `patterns.py` module использует night_cycle / briefings / cognitive_loop / suggestions (raз в сутки, daily / weekly briefing pull, observation suggestions).
+### Pass 5.2 — `src/storage/` (~2ч)
 
-| URL | File | Purpose | Internal callers | Type |
-|---|---|---|---|---|
-| `/assist/history` | `chat.py:906` | Feedback valence over time (timeseries) | — (route только) | **forgotten** — analytics chart UI |
-| `/goals/solved/<snapshot_ref>` | `goals.py` | Single goal snapshot retrieval | — | **forgotten** — UI deep-link на завершённую goal |
-| `/patterns` | `misc.py` | List recent patterns | — | **forgotten** — UI panel «pattern history» |
-| `/patterns/run` | `misc.py` | Manual detect_all() trigger | — | **debug helper** — keep |
-| `/sensor/readings` | `misc.py` | Recent sensor readings stream | `sensors/stream.py` | **forgotten** — sensors lab UI |
-| `/sensor/aggregate` | `misc.py` | Weighted HRV aggregate | `sensors/stream.py` | **forgotten** — same |
-| `/graph/self/similar` | `graph.py:1238` | Episodic query: k similar state_nodes | — | **forgotten** — «find similar» UI button |
-| `/graph/brainstorm-seed` | `graph.py:1262` | Embedding-first brainstorm seeds | `graph_logic.py` mentions | **forgotten** — pair UI flow с render-node |
-| `/graph/render-node` | `graph.py:1316` | Text-on-demand для unrendered nodes | `graph_logic.py` mentions | **forgotten** — pair с brainstorm-seed |
-| `/graph/consolidate` | `graph.py:1382` | Manual night cycle prune | `consolidation.py` docstring | **debug helper** — keep |
-| `/graph/synthesize` | `graph.py:1408` | Manual workspace synthesize | — | **debug helper** — keep |
-| `/graph/actions-timeline` | `graph.py:1659` | Action Memory timeline | — | **forgotten** — `/lab` timeline panel |
-| `/hrv/calibrate` | `graph.py:1891` | Physical device setup-flow | — | **forgotten** — onboarding wizard для Polar |
+Subsystem audit: `tasks.py`, `calibration.py` (post Slice 0e), `goals_store.py`, `recurring.py`, `plans.py`, `activity_log.py`, `jsonl_store.py`, `state_graph.py`, `prime_directive.py`, `user_profile.py`, `checkins.py`. Cross-ref с `docs/ontology.md` + `docs/storage.md` + `docs/task-tracker-design.md`. Найти dup paths, dead helpers, drift, anchor tests.
 
-**Summary:**
-- 0 legacy для drop. Initial roadmap classification «patterns = pre-Signal legacy» неточная — module активный (4 internal callers, daily night cycle).
-- 3 **debug helpers keep** (`/patterns/run`, `/graph/consolidate`, `/graph/synthesize`).
-- 10 **forgotten-to-wire** — все backend готовы, ждут UI/consumer.
+### Pass 5.3 — `src/process/` (~2-3ч)
 
-**Recommended action:** keep all routes; forgotten-to-wire entries → roadmap.md § 🔌 Forgotten-to-wire (actionable backlog с UI sketch + estimate per item).
+Detectors (21 — verify all wired), bookkeeping, night_cycle, signals (recently touched в Slice 5 Phase C / Rule 10), suggestions, dmn_runners, cognitive_loop. Cross-ref с `docs/architecture-rules.md § Правило 1` + `docs/dmn-scout-design.md` + `docs/alerts-and-cycles.md`.
 
-**Not for this pass:** blanket delete. Module `patterns.py` особенно — 4 active callers, любая попытка drop потребует replace через Signal/Detectors path (~рефактор-волна, отдельный scope).
+### Pass 5.4 — `src/substrate/` (~1.5ч)
+
+Recently refactored под Slice 0 — light pass. `rgk.py` orphan helpers post-collapse, `personal_state.py`, `user_state.py` (UserState shim — W10 candidate), `user_state_map.py`, `horizon.py`, `modes.py`. Cross-ref `docs/rgk-spec.md` + `docs/neurochem-design.md` + `docs/horizon-design.md`.
+
+### Pass 5.5 — `src/memory/` + D10 (~2-3ч)
+
+Workspace primitive + graph_logic + consolidation + state_graph + graph_store. **D10:** `docs/workspace.md` под живую имплементацию (workspace.add accumulating + commit path + select + cross-processing). Cross-ref `planning/workspace-design.md` (W14 closed history) + `docs/workspace.md` (live arch) + `docs/episodic-memory.md` + `docs/thinking-operations.md`.
+
+### Pass 5.6 — `src/io/` (без routes) + `src/chat/` (~1ч)
+
+`io/state.py`, `io/graphs/`, остальные io non-routes. `chat/commands.py`, `chat/history.py`, `chat/routes.py`. Cross-ref `docs/closure-architecture.md`. Quick.
+
+### Pass Final — Crystallization (~1ч)
+
+- MEMORY.md «Recent state» pointer на «v1 stable / crystal pass closed»
+- Optional `docs/CHANGELOG.md` summarizing waves для onboarding
 
 ---
 
-## Inventory snapshot
-
-| Что | Размер | Health |
-|---|---|---|
-| `src/` | 30 334 LOC, 9 sub-packages (capacity / chat / graphs / io / memory / process / sensors / storage / substrate + transfer) | recent refactor (Slice 5, Rule 10) |
-| `tests/` | 35 файлов, 8 931 LOC, 657 passed | mix concept-tests + shape-anchor tests |
-| `docs/` | 36 файлов, 7 826 LOC | концепт-rich, drift точечный |
-| `planning/` | 7 файлов, ~2 000 LOC | mix live + closed-spec + черновики |
-| Routes | 117 endpoints (44 в graph.py, 12 chat.py, 10 tasks.py, etc.) | ~10-12 known DEAD (W6 pending) |
-| Frontend | `assistant.js` 5 445 LOC, остальные модулярны | W17 split pending |
-
----
-
-## Drift findings (docs ↔ code mismatch)
-
-| # | Where | What |
-|---|---|---|
-| D1 | `docs/architecture-rules.md:3` | Header «Девять правил» — теперь 10 (Rule 10 added). Также «20+ параллельных подсистем» в § Зачем — устарело post-collapse |
-| D2 | `docs/symbiosis-design.md:3` | «3D пространстве нейрохимии (DA, 5HT, NE)» — Phase D ввёл 5D (DA/5HT/NE/ACh/GABA). Sync_error теперь L2 в 5D |
-| D3 | `docs/calibration.md:5` | «W16.3 done; long-term loop pending data» — устарело, Slice 0e absorbed calibration в personal_categories posteriors. `data/calibration.json` удалён |
-| D4 | `docs/synchronization.md:3` | W16 закрыт + «validation pending 2-го юзера» — verify до сих пор актуально или закрыто |
-| D5 | `docs/rgk-spec.md:3` | Header «зафиксировано 2026-04-25 после Phase A+B+C» — теперь Phase D + Slice 0 (PersonalState posteriors) тоже done. Возможно нужен § «что добавилось» |
-| D6 | `docs/foundation.md:96` | «Реальный Polar через BLE — задача в TODO» — verify status (sensors package — есть adapter или симулятор только) |
-| D7 | `docs/README.md:67` (Quick paths) | «как калибровать оценку сложности» → `docs/calibration.md` describes few-shot mechanism. Слой `personal_categories` (Slice 0e) не upмянут |
-| D8 | `docs/architecture-rules.md` § «Каркас» Rule 1 | «13 детекторов в DETECTORS list» — verify count после migration |
-| D9 | `docs/README.md:242` (Словарь) | UserState entry: «backward-compat shim над `_rgk.user`» — корректно, но добавить «удаление = W10 open question» |
-
----
-
-## Dead / orphan candidates
-
-### Routes (W6 audit — known DEAD из roadmap)
-
-```
-/assist/history                    DEAD  (time-series snapshots)
-/goals/solved/<ref>                DEAD  (UI deep-link)
-/patterns, /patterns/run           DEAD  (legacy pre-Signal pattern detector)
-/sensor/readings, /sensor/aggregate DEAD (для real Polar adapter)
-/graph/self, /graph/self/similar   DEAD  (history-as-graph view)
-/graph/actions-timeline            DEAD  (Action Memory timeline)
-/graph/render-node                 DEAD orphan
-/graph/brainstorm-seed             DEAD  (DMN seed)
-/graph/consolidate, /graph/synthesize, /graph/tick  DEAD/STUB (manual triggers)
-/graph/horizon-feedback            USED? (требует deeper grep)
-/hrv/calibrate                     DEAD  (setup-flow physical device)
-```
-
-**Action:** для каждого — keep / delete decision. Workspace + committed action queries дают новый legitimate use case для некоторых (e.g. `/graph/actions-timeline` мог бы wire в `/lab`).
-
-### Code TODOs / FIXME
-
-78 occurrences across 30 files. Большая часть — calibration notes / future-pointers (acceptable per Rule 10 § exceptions). Серьёзные:
-- `src/process/detectors.py` (9 mentions) — verify какие реально DEAD vs «TODO calibrate»
-- `src/substrate/rgk.py` (11 mentions) — ditto
-- `src/substrate/median_person.json` (4 mentions) — «TODO: cite published norms» — это исследовательский pointer, OK
-
-### Big files (potential split candidates)
-
-- `src/io/routes/graph.py` — 1 912 LOC, 44 routes. Подозреваю много lab/exp routes которые можно отделить.
-- `src/io/routes/chat.py` — 1 278 LOC, 12 routes. Ассистент-side.
-- `static/js/assistant.js` — 5 445 LOC. W17 frontend split pending.
-
----
-
-## Open architectural questions — все data-blocked, ничего сейчас не resolvable
-
-Все 5 в roadmap «🤔 Открытые архитектурные вопросы». **Decision crystal pass:** explicitly mark each — «accepted / resolved partially / pending data N мес».
-
-| # | Question | Block | Note |
-|---|---|---|---|
-| Q1 | Personal capacity — prior, не constant | 1 мес data | **Partially resolved Slice 0:** PersonalState posteriors per axis. `personal_capacity` per контур остался как future. Update note в roadmap |
-| Q2 | 6-я ось — VAD-D / SDT / glutamate | 2-3 мес data | accepted as-is — wait for `mean_pe_agency` distribution |
-| Q3 | Память как ключ настройки vs text+embedding | 1-2 мес data | accepted — wait for use observations |
-| Q4 | Lab-scratch isolated graph | 1-2 мес data | accepted — wait |
-| Q5 | Card как primitive ветвления | 1-2 мес daily-use | accepted — pilot после observations |
-
-**Pass action:** в roadmap каждый Q пометить «accepted / pending Nм data», убрать перформативные «дилеммы», оставить только блок + criterion.
-
----
-
-## Open углы (8 actionable tech debt items в roadmap)
-
-| # | Угол | Status sense | Action |
-|---|---|---|---|
-| Y1 | Test coverage routes (smoke tests) | live | один отрезок — `tests/test_routes_smoke.py` через Flask test_client. Wire после W6 audit (тестируем только keep'd routes) |
-| Y2 | W14.9 wiring callsites | partial done (A, C ✅; B = execute_deep retrieval-gate pending) | **Re-evaluate:** Slice 5 закрыл Power → loop_engine. Точка B (cogload cap для retrieval) теперь expressible через `dominant_loop` policy; check |
-| Y3 | W14.8 quality(N) — urgency only | MVP, defer | accept as-is, не lifting сейчас |
-| Y4 | W6 routes investigate-tier | pending | **Главный pass — routes audit + delete** ~1.5-2ч |
-| Y5 | EN i18n | non-blocker | defer (no EN user yet) |
-| Y6 | Bias correction UI | **STALE** — calibration.json удалён в Slice 0e; bias теперь живёт в `personal_categories`. Этот item больше не актуален — UI-tooltip нужно описывать через Bayesian posterior, не через bias × ratio | rewrite / drop |
-| Y7 | Resonance refine examples narrow source | minor enhancement | defer or drop в 1ч pass |
-| Y8 | Resonance embedding sync API call latency | minor | defer |
-
----
-
-## Pending planning docs status
-
-| File | Status | Action |
-|---|---|---|
-| `breathing-mode.md` | черновик; impl pending after frequency_regime stable data | **Keep** — live design spec |
-| `card-branching-design.md` | черновик pilot; не блокирует | **Keep** — связан с Q5 |
-| `chat-history-trim-plan.md` | decided NOT to trim (2026-04-29) | **Drop** — explicit decision уже в roadmap § Decisions; this file = paranoid backup, занимает место |
-| `continuous-substrate.md` | main refactor doc, Slices 1-9 closed; § deferred contains live items | **Keep** — single source для Slice 5 deferred |
-| `roadmap.md` | main living doc | **Trim heavily** — много протухших Tier 2 items + research notes (~445 LOC) |
-| `ui-split-plan.md` | план разделения assistant vs graph lab; не реализован | **Decision needed:** keep как live wave plan / merge в roadmap / drop |
-| `workspace-design.md` | closed wave (W14 done); updated under real impl | **Move to docs/** или **drop** — план closed, sub-waves исторические; реальность описана в `docs/workspace.md` |
-
----
-
-## Tests categorization (estimate)
-
-Из 657 passing tests (35 файлов, 8 931 LOC):
-
-| Kind | Approx % | Что содержит | Action |
-|---|---|---|---|
-| Math primitives + invariants | ~25% | Bayesian update, balance formula, sigmoid, distinct, EMA, Personal posterior | **Keep** — переживают refactor |
-| Architectural contracts | ~20% | dispatcher pipeline, signal envelope, workspace lifecycle, jsonl roundtrip | **Keep** — переживают |
-| Integration / smoke main path | ~10% | task → backlog → briefing, detector → workspace → UI feed | **Keep** |
-| Specific output shapes | ~25% | hardcoded values, exact text strings, specific budget=N | **Anchor — drop при следующем refactor concept** |
-| Identity / snapshots | ~5% | post-event-sequence specific values | **Drop** — уже частично сделано (test_metric_identity removed) |
-| Implementation paths | ~15% | testят internal helpers / branch coverage | **Review — drop если duplicate** |
-
-**Pass action:** не trogaем сейчас. Test cleanup происходит **во время** subsystem audit — каждый pass смотрит свои tests, drop'ает anchor'ы и duplicates.
-
----
-
-## Prioritized passes (по signal/effort)
-
-### Pass 1 — Quick fixes (single chunk ~2ч) ⭐ recommended next
-
-Low-effort high-signal — drift fixes + удаление obsolete docs. Не требует решений.
-
-- D1: Update `architecture-rules.md` header (9→10 правил, «20+ подсистем» context refresh)
-- D2: Update `symbiosis-design.md` (3D → 5D nейрохимии)
-- D3: Update `calibration.md` — Slice 0e absorbed long-term loop через `personal_categories`
-- D5: Update `rgk-spec.md` header — добавить «Phase D + Slice 0 (PersonalState) closed»
-- D6, D8, D9: verify + fix
-- Drop `chat-history-trim-plan.md` (decision уже в roadmap)
-- Drop Y6 (stale)
-- Update roadmap.md: Q1 partial-resolved note, drop stale items
-
-**Estimate:** ~2ч. Net: −300-400 LOC в planning + ясные docs headers.
-
-### Pass 2 — Routes audit + delete (Y4 / W6) (~2ч)
-
-Грep'аем frontend на каждую DEAD route → если не вызывается **и** нет workspace use case → delete. Wire smoke tests на keep'd routes.
-
-**Outcome:** −500-1000 LOC routes + tests/test_routes_smoke.py. Y1 closed implicit.
-
-### Pass 3 — Roadmap.md major trim (~2ч)
-
-Roadmap = 445 LOC. Много исторического:
-- Tier 2 backlog packages: «Сенсоры», «UX/еда/план», «Эмоциональная модель» — proverить какие живые, drop dead
-- Research notes (queue.txt 2026-04-27/28) — переехать в `memory/` (личные исследовательские заметки) или drop
-- Backlog ideas packages — keep (long-term direction) но collapse format
-- W18 «pending phases» — verify status, possibly close
-
-**Outcome:** roadmap ~250 LOC, single-screen navigable.
-
-### Pass 4 — Decision: ui-split-plan.md + workspace-design.md (требует твоё решение)
-
-- `ui-split-plan.md`: keep / merge в roadmap / drop. Если ассистент vs graph lab разделение — **fundamental** UX direction → keep как design doc; иначе drop.
-- `workspace-design.md`: после W14 closed — implementation reality в `docs/workspace.md`. План = историческая запись. **Drop** или **move в docs/ как «Phase summary»**.
-
-**Estimate:** ~30 мин если решено сразу, иначе data point для отдельного отрезка.
-
-### Pass 5 — Per-subsystem audit (5-7 chunks по 2-3ч each)
-
-Самая крупная часть. Per subsystem (substrate / capacity / process / storage / memory / io / sensors), каждый pass:
-
-1. Read code subsystem
-2. Cross-reference docs/X.md
-3. Find dup paths внутри subsystem
-4. Identify dead helpers / unused exports
-5. Test files в subsystem — drop anchors
-6. Если drift — sync с docs
-
-**Order по pain (estimate):**
-1. `src/io/routes/` (Pass 2 покрывает routes audit; subsystem audit идёт после)
-2. `src/sensors/` — потенциально много orphan (HRV simulator + adapter stubs)
-3. `src/storage/` — calibration.py (после Slice 0e + demo seed deletion) — verify shape; tasks.py — Power inputs auto-fill (deferred); recurring/plans/goals — settled
-4. `src/process/` — detectors.py audit (DEAD detectors?), bookkeeping (recently touched), night_cycle
-5. `src/substrate/` — recently refactored под Slice 0; check rgk.py для orphan helpers post-collapse
-6. `src/memory/` — workspace + graph_logic; settled
-7. `src/capacity/` — fresh, no audit needed
-8. `src/chat/` — commands + history; UI-side, может быть quick
-
-### Pass Final — Crystallization commit + announcement (~1ч)
-
-- Update MEMORY.md «Recent state» pointer на «v1 stable / crystal pass closed»
-- Optional: `docs/CHANGELOG.md` summarizing waves для onboarding
-- Habr article material — reference в memory
-
----
-
-## Что делается inline во всех passes (не отдельный pass)
+## Что делается inline во всех passes
 
 - Stale ссылки fix (как находим)
-- Header counts (правила N, axes M) — fix в touched файлах
-- Pyflakes warnings — fix в touched файлах
+- Header counts (правила N, axes M) в touched файлах
+- Pyflakes warnings в touched файлах
 - Test anchors → drop при concept refactor
-
----
 
 ## Что точно НЕ делается в crystal pass
 
-- Implementation новых фич (Power inputs UI, Task progress live tracking, Slice 5b adaptive weights, Slice 0g+) — это после crystal
-- Slice 5b / 5c / 5d / 5e — все требуют 7-30d real data, не actionable сейчас
+- Implementation новых фич (Power inputs UI, Task progress live tracking, adaptive RMSSD baseline, event-based HRV compression, Slice 5b adaptive weights, Slice 0g+) — после crystal, в roadmap
 - B2C / EN i18n — wait for use case
-- Real Polar BLE adapter — sensors hardware
+- Forgotten-to-wire UI panels — в roadmap, opportunistic
 
 ---
 
 ## Total estimate
 
-| Pass | Effort | Cumulative |
+| Pass | Effort | Status |
 |---|---|---|
-| 1 — Quick fixes | 2ч | 2ч |
-| 2 — Routes audit | 2ч | 4ч |
-| 3 — Roadmap trim | 2ч | 6ч |
-| 4 — UI/workspace decisions | 0.5ч decisions + 1ч exec | 7.5ч |
-| 5 — Per-subsystem (~6 chunks × 2-3ч) | 12-18ч | 19.5-25.5ч |
-| Final | 1ч | 20.5-26.5ч |
+| 1 — Quick fixes | 2ч | ✅ |
+| 2 — Routes audit + smoke | 2ч | ✅ |
+| 3 — Roadmap cosmetic | 1ч | ✅ |
+| 4 — Decisions | — | ✅ |
+| 5.1 — sensors + Polar adapter | 3ч | ✅ |
+| 5.2 — storage | ~2ч | next |
+| 5.3 — process | ~2-3ч | |
+| 5.4 — substrate | ~1.5ч | |
+| 5.5 — memory + D10 | ~2-3ч | |
+| 5.6 — io non-routes + chat | ~1ч | |
+| Final | 1ч | |
 
-**~7-9 chunked sessions** at current pace (2-3ч).
-
----
-
-## Suggested first chunk
-
-**Pass 1 — Quick fixes (drift + obsolete drops).** Низкий риск, видимый эффект, не требует решений. Включает: D1-D9 + drop chat-history-trim-plan + drop Y6 + Q1 partial note + минорные roadmap touch.
+**~5-6 chunked sessions remaining.**

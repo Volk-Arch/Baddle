@@ -684,16 +684,6 @@ UI layer чистый — branches на label string для rendering.
 
 **Why not now:** workspace + dispatcher integration уже работают на urgency continuous; severity label — UI-only artifact. Поднимаем когда workspace selection rules станут более sophisticated и потребуют smooth severity gradient.
 
-### Power frontend (data layer ready, UI pending)
-
-| Wave | Status | Estimate | Что |
-|---|---|---|---|
-| **Power inputs UI** | pending | 2-3ч | Frontend chips/sliders для V/U/interest/contours при `add_task` + post-factum revision UI на `/tasks/<id>/estimates`. Backend готов (Power inputs commit `1b8b8b4`). |
-
-См. [docs/power.md § Two-layer split](../docs/power.md) — backend инвалидирует data layer без UI; UI Pulls посterior через адаптированные briefing/dispatcher hooks (Slice 5).
-
----
-
 ## Validation strategy
 
 ### Per slice
