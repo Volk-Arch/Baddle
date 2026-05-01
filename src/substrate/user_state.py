@@ -435,9 +435,9 @@ class UserState:
         from .user_dynamics import update_cognitive_load
         update_cognitive_load(self._rgk)
 
-    def rollover_day(self, hrv_recovery=None):
+    def rollover_day(self):
         from .user_dynamics import rollover_day
-        rollover_day(self._rgk, hrv_recovery)
+        rollover_day(self._rgk)
 
     # ── Vector + derived properties (delegate в _rgk.project) ─────────────
 

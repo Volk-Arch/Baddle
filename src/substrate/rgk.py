@@ -150,11 +150,8 @@ class _UserAxisProjection:
 
     `value` getter → posterior mean из РГК.personal[axis].
     `value` setter → direct overwrite posterior mean (для load_user / analogies).
-    `feed(v, decay_override=None)` → single-observation update_personal call.
-
-    decay_override параметр игнорируется (legacy EMA semantics) — Bayesian
-    update сам определяет насколько сдвинуть mean пропорционально
-    sensor reliability.
+    `feed(v)` → single-observation update_personal call (Bayesian update
+    сам определяет step пропорционально sensor reliability).
     """
     __slots__ = ("_rgk", "_axis", "_sensor")
 
@@ -173,21 +170,19 @@ class _UserAxisProjection:
         # Bypasses Bayesian update; variance unchanged.
         self._rgk.personal[self._axis].mean = max(0.0, min(1.0, float(v)))
 
-    def feed(self, value, decay_override=None) -> None:
-        # Translate to single-sensor observation. decay_override ignored —
-        # see class docstring.
+    def feed(self, value) -> None:
+        """Single observation → posterior update via Bayesian aggregator."""
         self._rgk.update_personal({self._sensor: float(value)})
 
 
 class _UserSubstrateProjection:
-    """User side substrate — все axes proжектируются от PersonalState.
+    """User side substrate — все axes проектируются от PersonalState.
 
-    Заменяет `Resonator(_USER_DECAYS)`. Personal posteriors (8 axes)
-    держат `(mean, var, evidence)`; этот class — adapter exposing legacy
-    interface (`gain`/`hyst`/etc. с `.value` и `.feed`) над posteriors.
-
-    `vector()` / `balance()` / `update_mode(perturbation)` — те же что в
-    Resonator, но read posterior means.
+    Personal posteriors (8 axes) держат `(mean, var, evidence)`; этот
+    class — interface adapter (`gain`/`hyst`/etc. с `.value` и `.feed`)
+    поверх posteriors, чтобы consumers читали substrate как обычный
+    Resonator. `vector()` / `balance()` / `update_mode(perturbation)` —
+    те же что в Resonator, но read posterior means.
     """
     THETA_ACT = 0.15
     THETA_REC = 0.08

@@ -40,14 +40,11 @@ _STATES = [
 
 
 def nearest_named_state(da: float, s: float, ne: float,
-                         ach: float = 0.5, gaba: float = 0.5) -> dict:
+                         ach: float, gaba: float) -> dict:
     """Ближайший регион РГК-карты к (da, 5ht, ne, ach, gaba) по L2-дистанции.
 
     Возвращает {key, label, advice, emoji, distance, coord} где coord — целевой
     профиль ближайшего региона в порядке (da, 5ht, ne, ach, gaba).
-
-    ACh/GABA имеют default 0.5 для backward-compat когда вызывающий код
-    не передаёт их (например, legacy snapshots до Phase D).
     """
     target = (
         max(0.0, min(1.0, float(da))),
@@ -86,7 +83,7 @@ def list_named_states() -> list[dict]:
 
 
 def named_state_proximities(da: float, s: float, ne: float,
-                              ach: float = 0.5, gaba: float = 0.5,
+                              ach: float, gaba: float,
                               scale: float = 0.3) -> dict:
     """Slice 3 (Rule 8): continuous proximity vector к каждому из 8 anchors.
 
