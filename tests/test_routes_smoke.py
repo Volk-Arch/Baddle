@@ -11,8 +11,9 @@
 Не покрывает:
 - Behavior (HTTP status / response shape) — тестируется отдельными
   feature tests (test_tasks_routes / test_assist_recall / etc.)
-- Frontend usage matching — tracked в planning/cleanup-plan.md § Routes
-  audit table.
+- Frontend usage matching — Crystal pass 2026-05-01 audit (git log
+  `Pass 2`); forgotten-to-wire backlog в planning/roadmap.md §
+  🔌 Forgotten-to-wire.
 
 При добавлении новой route: добавить URL в EXPECTED_ROUTES внизу.
 При намеренном удалении: убрать из EXPECTED_ROUTES + delete handler.

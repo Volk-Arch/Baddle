@@ -68,7 +68,7 @@ Workspace primitive — единственный path: detector → Signal → D
 
 ### W6 — Routes audit ✅ closed 2026-05-01
 
-11 routes без frontend usage классифицированы (см. [cleanup-plan.md § Routes audit](cleanup-plan.md)): 0 legacy для drop, 10 **forgotten-to-wire** (см. § 🔌 Forgotten-to-wire выше с UI sketches + estimates), 3 debug helpers keep. Smoke tests: [tests/test_routes_smoke.py](../tests/test_routes_smoke.py) — registry guard.
+11 routes без frontend usage классифицированы: 0 legacy для drop, 10 **forgotten-to-wire** (см. § 🔌 Forgotten-to-wire выше с UI sketches + estimates), 3 debug helpers keep. Smoke tests: [tests/test_routes_smoke.py](../tests/test_routes_smoke.py) — registry guard.
 
 ---
 
@@ -265,7 +265,7 @@ Tasks bias correction — absorbed в Slice 0e per-category PersonalState poster
 
 ## 🔌 Forgotten-to-wire (backend готов, ждёт UI / consumer)
 
-Routes у которых готовый backend, но UI / consumer не подключён. Outcome **Pass 2 audit** (2026-05-01) — см. [cleanup-plan.md § Routes audit table](cleanup-plan.md). Не блокеры — opportunistic, поднимаются когда соответствующая UI / lab feature нужна.
+Routes у которых готовый backend, но UI / consumer не подключён. Outcome Crystal pass 2026-05-01 (см. git log `Pass 2`). Не блокеры — opportunistic, поднимаются когда соответствующая UI / lab feature нужна.
 
 | Wire-up | Backend route | UI sketch | Est |
 |---|---|---|---|
