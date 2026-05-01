@@ -20,6 +20,9 @@
 - ✅ **Pass 3 — Roadmap cosmetic** (commit `4f45bad`). W6 routes table → 1-line pointer, W8 closed section dropped, Tier 2 strikethrough done items dropped, research notes длинные абзацы → bullets, Open углы Y1+Y4 dropped (closed в Pass 2). 467 → 428 LOC.
 - ✅ **Pass 4 — Decisions** settled per Igor 2026-05-01: все 3 design docs в planning keep (`ui-split-plan.md` live, `workspace-design.md` keep — D10 + W14.9 (B), `card-branching-design.md` для Q5).
 - ✅ **Pass 5.1 — sensors subsystem** (commits `e0e6cb0` + `75e3685` + `6744727` + `b0d0989`). Drop `adapters.py` (96 LOC dead); fix `manager._start_polar` silent fallback (Rule 10); revert `foundation.md` Polar status; sync `hrv-design.md` UserState→`_rgk.user`. **Bonus side-quest:** real `PolarH10Adapter` implementation (`src/sensors/polar_reader.py` через `bleak + bleakheart` — adapted из Igor's working code). Adaptive baseline + 4-zone chart + event compression spec → roadmap.
+- ✅ **Pass 5.2 — storage subsystem** (commits `8ae9a4c` + `e0494f7`). Migrate `prime_directive.py` + `checkins.py` на `JsonlStore` primitive (2 dup paths, raw `open()` без primitive). Add `paths.PRIME_DIRECTIVE_FILE`. 4-row backward-compat audit: 3 wording cleanups (default args, UI/format contracts), 1 real fallback drop (`goals_store.py:246` `kind or "oneshot"` legacy fallback).
+- ✅ **Pass 5.3 — process subsystem** (commit `cd8d7f0`). Drop `detect_low_energy = detect_low_capacity_heavy` alias + DETECTORS list update + tests rename. 4 wording cleanups: «backward-compat» → «UI/format contract preservation» в `_log_drop` jsonl format, `_bridges_for_status` shape, `low_energy_heavy` alert.type.
+- ✅ **Pass 5.4 — substrate subsystem** (commits `191ea77` + `2047d43` strict break). Drop 3 dead parameter chains (`_UserAxisProjection.feed(decay_override)`, `rollover_day(hrv_recovery)` chain через user_dynamics + UserState + `io/state._ensure_daily_reset` (drop `rec` calculation), `_log_decision(mode_id, hrv_recovery)`). Drop ach/gaba defaults в `user_state_map`. Strict break per Igor: drop graceful defaults в `load_freeze/load_system/load_user` (~12 required scalars + dicts → `d["X"]` direct, raise KeyError на partial dump). `horizon._from_dict` → conditional skip if section missing. Drop `test_load_user_legacy_dump_keeps_priors`. Personal posteriors / hrv stay graceful (Rule 9 § Cold start prior + runtime variability — не legacy compat).
 - 🔍 **D10 (live finding):** `docs/workspace.md` не отражает живую имплементацию workspace primitive. Пройдём в Pass 5.5 (`src/memory/`).
 
 ---
@@ -77,10 +80,10 @@ Workspace primitive + graph_logic + consolidation + state_graph + graph_store. *
 | 3 — Roadmap cosmetic | 1ч | ✅ |
 | 4 — Decisions | — | ✅ |
 | 5.1 — sensors + Polar adapter | 3ч | ✅ |
-| 5.2 — storage | ~2ч | next |
-| 5.3 — process | ~2-3ч | |
-| 5.4 — substrate | ~1.5ч | |
-| 5.5 — memory + D10 | ~2-3ч | |
+| 5.2 — storage | 2ч | ✅ |
+| 5.3 — process | 1.5ч | ✅ |
+| 5.4 — substrate (+ strict break) | 2ч | ✅ |
+| 5.5 — memory + D10 | ~2-3ч | next |
 | 5.6 — io non-routes + chat | ~1ч | |
 | Final | 1ч | |
 
