@@ -8,8 +8,38 @@
 ## Progress
 
 - ✅ **Pass 1 — Quick fixes** (D1-D8 + drops + roadmap touches). Drift fixed; calibration-tasks.md absorbed; chat-history-trim-plan.md dropped; orphan calibrate UI code zafiksирован как Y8.
+- ✅ **Pass 2 — Routes audit + smoke tests** (no deletions yet). Per-row review table ниже; smoke test = registry-level (ловит blueprint регистрацию). Igor 2026-05-01: «не факт что dead — могли просто забыть подключить». Подход: **keep all, mark intent per-row, decide deletion при wiring**.
 - ⏸ **Pass 4 — Decisions:** все 3 design docs **keep** per Igor 2026-05-01 (`ui-split-plan.md` live; `workspace-design.md` keep — W14.9 (B) недоделан + `docs/workspace.md` неполное описание = D10; `card-branching-design.md` keep для Q5).
 - 🔍 **D10 (новый finding):** `docs/workspace.md` не отражает реальную имплементацию workspace primitive end-to-end. **Add to Pass 5 — `src/memory/` subsystem audit** — sync под current code.
+
+---
+
+## Routes audit table (Pass 2)
+
+11 routes без frontend usage. Не значит «удалить» — могут быть **forgotten-to-wire** features (готовый backend ждёт UI / consumer), **debug helpers** (dev workflow), либо **legacy** (replaced by newer mechanism). Per-row decision при wiring или standalone cleanup.
+
+| URL | File | Purpose | Internal callers | Type | Wire-up cost |
+|---|---|---|---|---|---|
+| `/assist/history` | `chat.py:906` | Feedback valence over time (timeseries) | patterns.py docstring mention | **forgotten** — analytics chart consumer не wired | low — UI graph |
+| `/goals/solved/<snapshot_ref>` | `goals.py` | Single goal snapshot retrieval | — | **forgotten** — UI deep-link на завершённую goal не wired (нет goal detail page) | low |
+| `/patterns`, `/patterns/run` | `misc.py` | Weekday × category × outcome detector | `patterns.py` module logic | **legacy** — pre-Signal architecture, replaced by Signal/Detectors pipeline. Module + routes можно drop вместе. | n/a — drop candidate |
+| `/sensor/readings`, `/sensor/aggregate` | `misc.py` | Unified sensor stream readings | `sensors/stream.py` | **forgotten** — backend ready, нет UI consumer (debug page для devices не wired) | medium — sensors lab UI |
+| `/graph/self/similar` | `graph.py:1238` | Episodic query: k similar state_nodes | — | **forgotten** — episodic recall API без consumer | medium |
+| `/graph/brainstorm-seed` | `graph.py:1262` | Embedding-first brainstorm (N perturbed seeds) | `graph_logic.py` mentions | **forgotten** — UI flow «лениво развернуть seed» не wired | medium — пара UI |
+| `/graph/render-node` | `graph.py:1316` | Text-on-demand для unrendered nodes (lazy LLM) | `graph_logic.py` mentions | **forgotten** — pair с brainstorm-seed flow | medium |
+| `/graph/consolidate` | `graph.py:1382` | Manual trigger night cycle prune | `consolidation.py` docstring | **debug helper** — useful для dev/lab workflow | n/a — keep |
+| `/graph/synthesize` | `graph.py:1408` | Manual workspace synthesize trigger | — | **debug helper** — same | n/a — keep |
+| `/graph/actions-timeline` | `graph.py:1659` | Action Memory timeline | — | **forgotten** — timeline UI consumer не wired (workspace + committed action queries дают legitimate use case) | low — `/lab` page |
+| `/hrv/calibrate` | `graph.py:1891` | Physical device setup-flow | — | **forgotten** — setup wizard для real Polar adapter (Polar mode уже есть в коде) | low — onboarding flow |
+
+**Summary:**
+- 1 **legacy drop candidate** (`/patterns*` + `patterns.py` module) — pre-Signal layer
+- 2 **debug helpers keep** (`/graph/consolidate`, `/graph/synthesize`)
+- 8 **forgotten-to-wire** — backend готов, ждут UI/consumer
+
+**Recommended action per row:** при wiring соответствующего UI feature (e.g. workspace timeline UI → wire `/graph/actions-timeline`; valence chart → wire `/assist/history`; etc.) — keep as is. При decommissioning старого подхода (Signal pipeline matured → drop `/patterns*` + module) — drop вместе с module.
+
+**Not for this pass:** blanket delete. Каждый row требует context-aware решения «нужен ли feature в Baddle vision» — это твой call when scope актуализуется.
 
 ---
 
