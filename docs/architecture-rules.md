@@ -192,6 +192,45 @@
 
 ---
 
+## Правило 10 — Никаких backward-compat fallback'ов
+
+**Контракт:** Baddle в активной разработке (single-user). Никаких backward-compat hacks для legacy state / saves / API contracts / hardcoded defaults «на всякий случай». Чистый break > shim. Старые saves пусть падают / re-init'ятся; deprecated имена удаляются `git mv` + sweep callers, не оставляются как alias; default'ы чьё значение объявляет policy — удаляются, policy required.
+
+**Откуда долг возникает:** «оставлю default чтобы не ломать существующие callers» / «pad из старого формата на случай старых saves» / «alias на старое имя пусть будет». Каждый такой shim — лишний branch в loaders, скрытый предположение в init, mental overhead при чтении кода. Через год — слой shim'ов вокруг чистой формы.
+
+**Anti-patterns:**
+- `if old_format: convert; else: use_new` ветки в loaders / state load
+- `kwargs.get("legacy_field", default)` на removed поля
+- `if hasattr(obj, 'new_attr'): ... else: pad_default` shims
+- `def fn(x, policy=None)` с `policy or get_policy("default")` внутри — если policy теперь источник правды, она required; centralized fallback к default policy = тот же hack
+- Hardcoded `=5` defaults на параметрах которые теперь должна давать policy
+- Re-export deleted symbols из нового module под старым именем
+
+**Структурные исключения:**
+- **Defensive try/except runtime stability** — explicit fallback при actual exception (loop engine raised → log + use named default policy explicitly). Это не legacy-compat, это resilience. Granularity важна: один централизованный explicit fallback на named exception ≠ implicit None default «на всякий».
+- **Calibration notes** — `# TODO: calibrate after 1-2 mo data` на physical constants OK, это future-pointer не fallback.
+
+**Что замена даёт:**
+
+- Каждое имя в коде — текущая правда, не «может быть старая семантика». Чтение прямое.
+- Удаление dead code тривиально (нет `if old_format` ветки которую страшно убрать).
+- Migration boundaries чистые: один commit «новая форма + удаление старой», не цепочка «add new → maintain both → eventually remove».
+- Loaders/init не несут implicit assumption stack про historical formats.
+
+**Применение:**
+- При смене dimension / shape state (3D → 5D vectors, новые поля): не делать graceful pad — старые saves пусть re-init'ятся.
+- При rename: `git mv` + sweep callers + удалить старое имя, без alias.
+- При удалении endpoint / поля / метода: удалять, не deprecate.
+- При смене формул / threshold'ов: заменить полностью, не dual-maintenance.
+- При добавлении required parameter (policy после loop engine): убрать default, обновить callers — все, не «пусть кто-то пользуется старым default».
+- prime_directive.jsonl и подобные накопления: если formula меняется — trend break OK. Не цеплять scale за старые числа.
+
+**Каркас:** не отдельный модуль — это политика над всеми модулями. Single-user проект делает clean break дешёвым (нет внешних потребителей). Это правило кодифицирует принцип «B5 урок: facade прячет inconsistencies — backward-compat = facade во времени».
+
+**Связано:** [Правило 8](#правило-8--discrete-buckets-и-hardcoded-thresholds--архитектурный-долг) и [Правило 9](#правило-9--параметры-это-distributions-не-константы) (когда новая форма заменяет старую — удаляем старую целиком, не оставляем dual code paths).
+
+---
+
 ## Фильтр для новых фич
 
 Любая новая фича проходит через filter:
@@ -202,7 +241,8 @@
 4. **Это новый chem axis?** — OK, добавить в `Resonator.__init__` + `balance()` coverage + 1 feeder (Правило 6).
 5. **Branch'ит ли на дискретный bucket / hardcoded threshold для решения?** — **СТОП по Правилу 8**. Reformulate в continuous: `dev ∈ [0,1]` + weighted sum + smooth nonlinearity. Discrete остаётся только как UI label или physically bistable structure (R/C, balance corridor). «Нужно подождать данные подкрутить» = тот же признак — параметр не выводится из субстрата.
 6. **Хранит stored constant как substrate parameter (decay / baseline / weight / threshold)?** — **СТОП по Правилу 9**. Reformulate как `PersonalState(mean, var, evidence)` posterior с median-person prior + multi-source observations. Если параметр действительно структурный (physical boundary, topology sign, Bayesian primitive) — задокументировать в exception list.
-7. **Это что-то что не влезает?** — **СТОП**. Или поверх 1-4 (тогда reformulate), или новое правило (редкий случай — серьёзно думать прежде чем добавлять).
+7. **Оставляет fallback / default / shim для legacy формы или удалённого API?** — **СТОП по Правилу 10**. Clean break: удалить старую форму целиком, sweep callers, ни одного `or default_value` который маскирует removed parameter. Defensive try/except для runtime exception ≠ legacy-compat fallback.
+8. **Это что-то что не влезает?** — **СТОП**. Или поверх 1-4 (тогда reformulate), или новое правило (редкий случай — серьёзно думать прежде чем добавлять).
 
 Если через 3+ месяца появляется реальная фича которая **честно не укладывается** — расширяем осознанно: документируем почему не влезло, обсуждаем что добавить (новое правило? изменить существующее?), не делаем bespoke escape hatch «на этот раз». Полу-абстракция хуже consistent bespoke — даёт иллюзию структуры без её гарантий.
 

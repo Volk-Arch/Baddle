@@ -17,11 +17,15 @@ from src.process.signals import Signal
 # ── Smoke: end-to-end loop path ────────────────────────────────────────────
 
 def test_loop_initializes_with_dispatcher():
-    """Phase B: CognitiveLoop.__init__ создаёт Dispatcher."""
+    """Phase B: CognitiveLoop.__init__ создаёт Dispatcher.
+
+    Slice 5: budget управляется per-call через policy от dominant loop —
+    Dispatcher не хранит budget_per_window.
+    """
     loop = CognitiveLoop()
     assert loop._dispatcher is not None
-    assert loop._dispatcher.budget_per_window == 5
     assert loop._dispatcher.window_s == 3600.0
+    assert loop._dispatcher.critical_threshold == 0.9
 
 
 def test_all_run_methods_exist():
@@ -71,7 +75,10 @@ def test_dispatcher_collects_and_dispatches_signals(tmp_path):
                        content={"type": "test_b", "text": "B", "severity": "info"},
                        expires_at=now + 3600, dedup_key="test_b")
 
-        emitted = loop._dispatcher.dispatch([sig1, sig2], now)
+        from src.capacity.policy_router import get_policy
+        policy = get_policy("B1_Homeostasis")
+        emitted = loop._dispatcher.dispatch([sig1, sig2], now,
+                                              push_muted=False, policy=policy)
         for sig in emitted:
             loop._emit_alert(sig, now)
 
@@ -270,7 +277,10 @@ def test_loop_body_one_iteration(tmp_path):
                 candidates.extend(list(result))
 
         # Dispatch (даже пустой список не должен крашить)
-        emitted = loop._dispatcher.dispatch(candidates, time.time())
+        from src.capacity.policy_router import get_policy
+        policy = get_policy("B1_Homeostasis")
+        emitted = loop._dispatcher.dispatch(candidates, time.time(),
+                                              push_muted=False, policy=policy)
         assert isinstance(emitted, list)
         for sig in emitted:
             assert isinstance(sig, Signal)

@@ -1,10 +1,10 @@
 """Slice 5 Phase C: Dispatcher.dispatch policy integration.
 
-Verifies что policy override действительно меняет behavior dispatcher'а:
-- BUDGET_MAP[budget_mode] заменяет default budget per call
+Verifies что policy управляет поведением Dispatcher'а:
+- BUDGET_MAP[budget_mode] определяет budget per call
 - FILTER_URGENCY_FLOOR[filter] отбрасывает ниже-floor non-critical signals
 - Critical signals (≥critical_threshold) bypass urgency floor
-- policy=None — backward compat default behavior
+- policy required (Rule 10 — no fallback)
 """
 import json
 
@@ -29,7 +29,6 @@ def _sig(type_: str, urgency: float, *,
 @pytest.fixture
 def disp(tmp_path):
     return Dispatcher(
-        budget_per_window=5,
         window_s=3600.0,
         critical_threshold=0.9,
         drops_file=tmp_path / "throttle_drops.jsonl",
@@ -42,46 +41,25 @@ def _read_drops(path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
-# ── Backward compat (policy=None) ───────────────────────────────────────────
+# ── Budget per policy ──────────────────────────────────────────────────────
 
 
-def test_dispatch_no_policy_uses_default_budget(disp):
-    """policy=None → use self.budget_per_window (5), no urgency floor."""
-    candidates = [
-        _sig("a", 0.4, dedup_key="a"),
-        _sig("b", 0.3, dedup_key="b"),
-        _sig("c", 0.2, dedup_key="c"),
-    ]
-    emitted = disp.dispatch(candidates, now=1.0)
-    # All under budget, no urgency floor — все 3 эмитятся
-    assert len(emitted) == 3
-
-
-# ── Budget override (Phase C) ───────────────────────────────────────────────
-
-
-def test_r1_flow_expanded_budget(disp, tmp_path):
-    """R1_Flow policy → expanded budget=8 (vs default 5)."""
+def test_r1_flow_expanded_budget(disp):
+    """R1_Flow policy → expanded budget=8."""
     policy = get_policy("R1_Flow")
     # 7 candidates с urgency выше R1 floor (loose=0.3) → emit все 7
     candidates = [_sig(f"t{i}", 0.5, dedup_key=f"k{i}") for i in range(7)]
-    emitted = disp.dispatch(candidates, now=1.0, policy=policy)
+    emitted = disp.dispatch(candidates, now=1.0, push_muted=False, policy=policy)
     assert len(emitted) == 7
-    # 8th over budget — пишется в drops
+    # 8-й влезает, потом — drop
     candidates2 = [_sig(f"u{i}", 0.5, dedup_key=f"q{i}") for i in range(3)]
-    emitted2 = disp.dispatch(candidates2, now=2.0, policy=policy)
+    emitted2 = disp.dispatch(candidates2, now=2.0, push_muted=False, policy=policy)
     # budget_used уже 7; expanded=8 → ещё 1 emit, остальные 2 в drops
     assert len(emitted2) == 1
 
 
-def test_r2_stress_minimal_budget(tmp_path):
+def test_r2_stress_minimal_budget(disp, tmp_path):
     """R2_Stress policy → minimal budget=1 (int(1.5)=1) + strict floor=0.75."""
-    disp = Dispatcher(
-        budget_per_window=5,
-        window_s=3600.0,
-        critical_threshold=0.9,
-        drops_file=tmp_path / "throttle_drops.jsonl",
-    )
     policy = get_policy("R2_Stress")
     # Mix: некоторые выше floor=0.75, некоторые ниже
     candidates = [
@@ -90,7 +68,7 @@ def test_r2_stress_minimal_budget(tmp_path):
         _sig("alert1", 0.8, dedup_key="a1"),  # above floor, non-critical
         _sig("alert2", 0.78, dedup_key="a2"),  # above floor, non-critical
     ]
-    emitted = disp.dispatch(candidates, now=1.0, policy=policy)
+    emitted = disp.dispatch(candidates, now=1.0, push_muted=False, policy=policy)
     # Floor отбрасывает 2 noise → 2 alerts pass; budget=1 → 1 emit (top urgency)
     assert len(emitted) == 1
     assert emitted[0].type == "alert1"
@@ -101,42 +79,30 @@ def test_r2_stress_minimal_budget(tmp_path):
     assert len(budget_drops) == 1
 
 
-def test_b3_recovery_only_critical(tmp_path):
+def test_b3_recovery_only_critical(disp):
     """B3_Recovery policy → recovery budget=0 + rest_only floor=0.9.
 
     Только critical signals (urgency >= critical_threshold=0.9) пройдут.
     """
-    disp = Dispatcher(
-        budget_per_window=5,
-        window_s=3600.0,
-        critical_threshold=0.9,
-        drops_file=tmp_path / "throttle_drops.jsonl",
-    )
     policy = get_policy("B3_Recovery")
     candidates = [
         _sig("normal", 0.7, dedup_key="n"),       # ниже floor 0.9 → drop
         _sig("high", 0.85, dedup_key="h"),        # ниже floor 0.9 → drop
         _sig("critical", 0.95, dedup_key="c"),    # critical bypass floor + budget
     ]
-    emitted = disp.dispatch(candidates, now=1.0, policy=policy)
+    emitted = disp.dispatch(candidates, now=1.0, push_muted=False, policy=policy)
     assert len(emitted) == 1
     assert emitted[0].type == "critical"
 
 
-def test_critical_bypasses_urgency_floor(tmp_path):
+def test_critical_bypasses_urgency_floor(disp):
     """Critical urgency (≥0.9) bypass urgency floor независимо от policy."""
-    disp = Dispatcher(
-        budget_per_window=5,
-        window_s=3600.0,
-        critical_threshold=0.9,
-        drops_file=tmp_path / "throttle_drops.jsonl",
-    )
     policy = get_policy("R2_Stress")  # floor=0.75
     candidates = [
         _sig("crit1", 0.95, dedup_key="c1"),   # critical
         _sig("crit2", 0.92, dedup_key="c2"),   # critical
     ]
-    emitted = disp.dispatch(candidates, now=1.0, policy=policy)
+    emitted = disp.dispatch(candidates, now=1.0, push_muted=False, policy=policy)
     # Оба критические — bypass floor И budget
     assert len(emitted) == 2
 
@@ -144,18 +110,12 @@ def test_critical_bypasses_urgency_floor(tmp_path):
 # ── B1 default ──────────────────────────────────────────────────────────────
 
 
-def test_b1_homeostasis_matches_default_behavior(tmp_path):
-    """B1 derived budget=5, adaptive floor=0.5 — близко к pre-Slice 5 default."""
-    disp = Dispatcher(
-        budget_per_window=5,
-        window_s=3600.0,
-        critical_threshold=0.9,
-        drops_file=tmp_path / "throttle_drops.jsonl",
-    )
+def test_b1_homeostasis_derived_budget(disp):
+    """B1 derived budget=5, adaptive floor=0.5."""
     policy = get_policy("B1_Homeostasis")
     # 4 signals выше floor=0.5 → эмитятся
     candidates = [_sig(f"t{i}", 0.6, dedup_key=f"k{i}") for i in range(4)]
-    emitted = disp.dispatch(candidates, now=1.0, policy=policy)
+    emitted = disp.dispatch(candidates, now=1.0, push_muted=False, policy=policy)
     assert len(emitted) == 4
 
 

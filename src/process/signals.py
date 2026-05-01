@@ -12,26 +12,29 @@
      (top-K за окно), critical (urgency≥0.9) bypass.
 
   3. **Throttle drops** пишутся natively dispatcher'ом в
-     `data/throttle_drops.jsonl` (формат сохраняется backward-compatible
-     со старым `_log_throttle_drop`).
+     `data/throttle_drops.jsonl` (формат `_log_throttle_drop`-like).
 
 См. правило 1 в [docs/architecture-rules.md](../docs/architecture-rules.md).
 
 ## Использование
 
-```python
-from src.signals import Signal, Dispatcher
+Slice 5: budget + filter управляются `Policy` от dominant loop. Caller
+обязан передать policy в `dispatch()`.
 
-dispatcher = Dispatcher(budget_per_window=5, window_s=3600.0)
+```python
+from src.process.signals import Signal, Dispatcher
+from src.capacity.loop_engine import activate_loops, select_dominant
+from src.capacity.policy_router import get_policy
+
+dispatcher = Dispatcher(window_s=3600.0)
 
 # В _loop tick'е:
-candidates = []
-for detector in DETECTORS:
-    sig = detector(ctx)
-    if sig:
-        candidates.append(sig)
+activations = activate_loops(rgk)
+dominant = select_dominant(activations)
+policy = get_policy(dominant)
 
-emitted = dispatcher.dispatch(candidates, now)
+candidates = [sig for d in DETECTORS if (sig := d(ctx)) is not None]
+emitted = dispatcher.dispatch(candidates, now, push_muted=..., policy=policy)
 for sig in emitted:
     loop._emit_alert(sig, now)  # W14.5c: → workspace primitive
 ```
@@ -127,16 +130,11 @@ class Dispatcher:
     """
 
     def __init__(self,
-                 budget_per_window: int = 5,
                  window_s: float = 3600.0,
                  critical_threshold: float = 0.9,
                  drops_file=None):
         """
         Args:
-            budget_per_window: max non-critical alerts за окно. По умолчанию
-                5 в час — достаточно для morning_briefing + sync_seeking +
-                observation×2 + recurring_lag без переполнения. Critical
-                (urgency≥critical_threshold) bypass'ит budget.
             window_s: размер sliding window для budget и dedup. По умолчанию
                 1 час. Короче → plan_reminder + sync_seeking могут не влезть
                 одновременно. Длиннее → backlog старых dedup_key'ев растёт.
@@ -145,8 +143,10 @@ class Dispatcher:
                 plan_reminder<2min, low_energy<5).
             drops_file: путь для throttle_drops.jsonl. По умолчанию
                 `paths.THROTTLE_DROPS_FILE`. Тесты переопределяют.
+
+        Note: budget управляется per-call через `policy` в `dispatch()` —
+        Dispatcher не хранит budget_per_window (Slice 5 + Rule 10).
         """
-        self.budget_per_window = budget_per_window
         self.window_s = window_s
         self.critical_threshold = critical_threshold
         self._drops_file = drops_file
@@ -157,8 +157,8 @@ class Dispatcher:
     def dispatch(self,
                  candidates: list[Signal],
                  now: float,
-                 push_muted: bool = False,
-                 policy: Optional[dict] = None) -> list[Signal]:
+                 push_muted: bool,
+                 policy: dict) -> list[Signal]:
         """Решить какие сигналы эмитить, остальное дропнуть в JSONL.
 
         Algorithm:
@@ -167,11 +167,11 @@ class Dispatcher:
              на 0.3. Critical (≥0.9) фактически перестаёт быть critical и
              попадает в budget — это сознательно: при desync push'ить нельзя
              даже критическим тоном, нужна counter-wave (пауза, смена несущей).
-          0b. Loop policy gate (Slice 5 Phase C): если `policy` задан —
-             apply urgency floor (отбрасывает signals с urgency ниже
-             FILTER_URGENCY_FLOOR[policy.filter]) + override budget с
-             BUDGET_MAP[policy.budget_mode]. Default budget остаётся если
-             policy=None (backward compat).
+          0b. Loop policy gate (Slice 5 Phase C):
+             - `BUDGET_MAP[policy.budget_mode]` определяет budget per call.
+             - `FILTER_URGENCY_FLOOR[policy.filter]` отбрасывает non-critical
+               сигналы с urgency ниже floor (critical ≥ critical_threshold
+               bypass'ится).
           1. Prune sliding window (forget emissions старше window_s)
           2. Filter expired (signal.expires_at ≤ now)
           3. Dedup (same dedup_key уже был в окне)
@@ -184,28 +184,20 @@ class Dispatcher:
         Args:
             candidates: всё что детекторы вернули за этот tick.
             now: unix ts текущего момента.
-            push_muted: True если push-сигналы должны быть приглушены.
-                Disjunction условий — см. user_state.is_push_muted:
-                user.mode == 'C' OR user.balance() > HYPERRESONANCE_THRESHOLD.
-            policy: optional Policy bundle от dominant loop (Slice 5).
-                Когда задан — `BUDGET_MAP[policy.budget_mode]` overrides
-                self.budget_per_window для этого call;
-                `FILTER_URGENCY_FLOOR[policy.filter]` filters non-critical
-                candidates с urgency ниже floor (critical bypass'ится).
-                None → use default budget, no urgency floor (backward compat).
+            push_muted: True если push-сигналы должны быть приглушены
+                (`is_push_muted(rgk)` = mode='C' OR balance>1.5).
+            policy: Policy bundle от dominant loop (см.
+                `src.capacity.policy_router.get_policy`). Required —
+                budget и filter strictness derive целиком от него
+                (Rule 10: never fallback to default).
 
         Returns:
             Список signals одобренных к emit. Caller вызывает `_emit_alert`
             для каждого (W14.5c — был `_add_alert`).
         """
-        # Slice 5 Phase C: policy-derived budget + urgency floor.
-        if policy is not None:
-            from ..capacity.policy_router import BUDGET_MAP, FILTER_URGENCY_FLOOR
-            effective_budget = int(BUDGET_MAP[policy["budget_mode"]])
-            urgency_floor = FILTER_URGENCY_FLOOR[policy["filter"]]
-        else:
-            effective_budget = self.budget_per_window
-            urgency_floor = 0.0
+        from ..capacity.policy_router import BUDGET_MAP, FILTER_URGENCY_FLOOR
+        effective_budget = int(BUDGET_MAP[policy["budget_mode"]])
+        urgency_floor = FILTER_URGENCY_FLOOR[policy["filter"]]
 
         with self._lock:
             self._prune_history(now)
@@ -356,17 +348,18 @@ class Dispatcher:
     # ── Diagnostics ─────────────────────────────────────────────────────────
 
     def status(self, now: Optional[float] = None) -> dict:
-        """Текущее состояние budget/dedup для /status endpoint."""
+        """Текущее состояние budget/dedup для /status endpoint.
+
+        Slice 5: budget управляется per-call через policy, поэтому
+        `budget_remaining` снимается из status'а (нет single global value).
+        """
         if now is None:
             now = time.time()
         with self._lock:
             self._prune_history(now)
             return {
-                "budget_per_window": self.budget_per_window,
                 "window_s": self.window_s,
                 "critical_threshold": self.critical_threshold,
                 "emitted_in_window": len(self._emitted_history),
-                "budget_remaining": max(0,
-                    self.budget_per_window - len(self._emitted_history)),
                 "dedup_keys_active": list(self._dedup_seen.keys()),
             }

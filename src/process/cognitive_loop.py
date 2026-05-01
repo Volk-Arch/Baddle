@@ -331,8 +331,9 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # Signal dispatcher — Phase B (2026-04-25). 13 детекторов в DETECTORS
         # collect signals → dispatcher решает emit/drop по urgency+budget+dedup.
         # См. правило 1 в docs/architecture-rules.md.
+        # Slice 5: budget определяется per-call через `policy` от dominant
+        # loop (см. policy_router.BUDGET_MAP). Dispatcher без своего budget.
         self._dispatcher = Dispatcher(
-            budget_per_window=5,        # max 5 non-critical alerts/час
             window_s=3600.0,             # 1 час окно для budget + dedup
             critical_threshold=0.9,      # urgency≥0.9 bypass budget
         )
@@ -654,17 +655,22 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                     pass
                 # Slice 5 Phase B + C: dominant loop drives dispatcher policy
                 # (urgency_floor + budget) и пишется в prime_directive.
-                policy = None
+                # Defensive: если loop engine raises (Rule 10 § exceptions:
+                # explicit fallback на named B1_Homeostasis policy при actual
+                # exception ≠ legacy-compat fallback).
+                from ..capacity.loop_engine import activate_loops, select_dominant
+                from ..capacity.policy_router import get_policy
                 try:
-                    from ..capacity.loop_engine import activate_loops, select_dominant
-                    from ..capacity.policy_router import get_policy
                     activations = activate_loops(state.rgk)
                     dominant = select_dominant(activations)
-                    policy = get_policy(dominant)
-                    self._latest_loop_activations = activations
-                    self._latest_dominant_loop = dominant
                 except Exception as e:
-                    log.debug(f"[cognitive_loop] loop engine compute failed: {e}")
+                    log.warning(f"[cognitive_loop] loop engine failed, "
+                                f"using B1_Homeostasis: {e}")
+                    activations = None
+                    dominant = "B1_Homeostasis"
+                policy = get_policy(dominant)
+                self._latest_loop_activations = activations
+                self._latest_dominant_loop = dominant
                 emitted = self._dispatcher.dispatch(candidates, now,
                                                      push_muted=push_muted,
                                                      policy=policy)
