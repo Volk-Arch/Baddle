@@ -1,380 +1,233 @@
-# Power — единая метрика сложности и нагрузки
+# Power — единая ось измерения нагрузки и стоимости
 
 Любое действие в Baddle — задача, ответ на сообщение, прочтение briefing'а, выполнение чек-ина — имеет **энергетическую стоимость**. Сейчас она моделируется отдельными скалярами: `estimated_complexity` для tasks, `cognitive_load_today` для capacity, `urgency` для signals, hardcoded `budget=5/hour` для dispatcher. Все они описывают **одно** явление, но без общей основы.
 
-Power — единая метрика, выводящая эти скаляры из одной физически корректной формулы. Не product-feature, а **дисциплина измерения**: одна формула для всего, одни оси, одна калибровка.
+Power — **единая ось измерения** (что считаем) этих скаляров. Не product-feature, а **дисциплина measurement**: одни оси, одни inputs, один substrate.
+
+> **Status (2026-05-01):** концепции зафиксированы; форма реализации перерабатывается под Правило 8 в continuous feedback-loop architecture. Текущая страница описывает concepts (что измеряем) и connection с substrate. Migration spec — [planning/continuous-substrate.md](../planning/continuous-substrate.md). Старая multiplicative-формула `Power = U × V × P × interest × chem_modulator` (история раздела ниже) — устарела как форма, концепты внутри неё остаются.
 
 ---
 
-## Формула
+## Концепции (что Power измеряет)
 
-База — мощность из физики (`Работа / Время`), интерпретированная через свободную энергию Фристона. Полный вид:
+Это **направления измерения**, primitive проекта. Bio-обоснованы, не калибруются — они и есть ground truth.
 
-```
-Power = (U × V × P × interest_factor × chem_modulator)
-```
+| Концепция | Что измеряет | Почему важно |
+|---|---|---|
+| **V (Volume / объём)** | Сколько шагов / переключений / контента нужно для completion | Большая задача физически тяжелее малой. Independent от сложности per-step. |
+| **U (Uncertainty / неизвестные)** | Сколько неизвестных требует prediction в процессе | ВНС реагирует на неопределённость. Высокая U = высокая cogload даже при низкой V. |
+| **P (Time pressure / сроки)** | Насколько сжаты сроки относительно норм | Compressed deadline активирует NE → стресс-loop. Open-ended цели → P нет. |
+| **interest (мотивация)** | Engagement multiplier — сопротивление vs тяга | DA-related drive. Снижает субъективную стоимость в flow; повышает через procrastination в low-interest. |
+| **chem_state (состояние юзера)** | Текущая ёмкость / усталость / chem-профиль | Та же задача в green vs red zone имеет разную реальную cost. Distributed effect. |
+| **3 контура (phys / affect / cogload)** | Куда задача бьёт | Marathon vs reading code vs argument — разные контуры. Cost — vector, не скаляр. |
+| **daily_spent (накопление)** | Что юзер реально потратил во времени | Activity log → integration of cost. Замыкает energy economy на уровне дня. |
 
-Покомпонентно (всё в безразмерных шкалах для composability):
-
-| Component | Что моделирует | Диапазон | Источник |
-|---|---|---|---|
-| **U** (uncertainty) | Энтропия процесса — сколько неизвестных требует prediction | 1–5 | LLM-классификация при создании задачи / similar tasks из history |
-| **V** (volume) | Работа — количество шагов / переключений / энергии для completion | 1–5 | LLM-оценка / explicit user input |
-| **P** (time pressure) | Темпоральная точность — насколько сжаты сроки | 1–N (≥1) | `max(1, (T_norm / T_actual)^γ)`, γ ≈ 1.5–2.0 |
-| **interest_factor** | Engagement multiplier — как сильно motivation либо снижает, либо повышает cost | 0.5–1.5 | Explicit user rating + auto from valence/DA recent state |
-| **chem_modulator** | РГК-state эффект на subjective ability | 0.7–1.5 | Function of (DA, ACh, NE, valence, balance) |
-
-**Формула P** (из chat 2026-04-27):
-```
-P = max(1, (T_norm / T_actual)^γ)
-```
-Если времени достаточно — `P = 1` (нет давления). Если сжато — `P > 1` нелинейно.
-
-**Open-ended цели** (без дедлайна) → `T_actual = ∞` → `P = 1`. Это **правильно**: цель «изучить React» не давит сама по себе, давит конкретная задача внутри неё.
+**Каждая концепция — observable substrate'а**, не free parameter. Меняется только форма комбинирования.
 
 ---
 
-## Векторность
+## Векторность по контурам
 
-3 контура capacity ([capacity-design.md](capacity-design.md)) уже даны: `phys / affect / cogload`. Power должна быть **вектор** по этим контурам, а не скаляр:
+3 контура capacity ([capacity-design.md](capacity-design.md)) уже даны: `phys / affect / cogload`. Power — **vector** по этим контурам, не скаляр:
 
 ```
-Power = (P_phys, P_affect, P_cogload)
+Power_dev = (phys_dev, affect_dev, cogload_dev)  — отклонение от baseline per-contour
 ```
 
 Готовка курицы по-французски:
-- `P_phys` ≈ 2.5 (моторика, многозадачность on stove)
-- `P_affect` ≈ 1.0 (нет emotional load если рутина)
-- `P_cogload` ≈ 1.8 (planning, timing, parallel processes)
+- `phys_dev` высокий (моторика, многозадачность)
+- `affect_dev` низкий (нет emotional load)
+- `cogload_dev` средний (planning, timing)
 
 Программирование сложного фичера:
-- `P_phys` ≈ 0.3 (только сидение)
-- `P_affect` ≈ 1.5 (frustration на bugs)
-- `P_cogload` ≈ 4.0 (deep mental work)
+- `phys_dev` минимальный (только сидение)
+- `affect_dev` средний (frustration на bugs)
+- `cogload_dev` высокий (deep mental work)
 
-**Класcификация контуров** для задачи происходит при создании через LLM (категория задачи + типовой профиль). Уточняется через action_memory accumulated patterns.
-
-Это **естественно соединяет** Power с capacity-зонами: можно проверять `P_cogload ≤ available_cogload` отдельно от `P_phys`. Юзер в красной зоне по cogload, но зелёной по phys — может разгрузить голову через моторику.
+Per-контурный вердикт даёт точечные рекомендации: красный по cogload, зелёный по phys → разгрузить голову через моторику. Не «вы устали → ничего не делайте», а **где именно** перегружено.
 
 ---
 
-## Chem-modulator: РГК-state эффект на subjective cost
+## Форма (как Power концепции живут в continuous architecture)
 
-Объективная задача и субъективная стоимость её выполнения **расходятся** в зависимости от состояния. РГК-axes дают chem-modulator:
+### Что было (multiplicative chain) — устаревшая форма
 
-| Axis state | Эффект на cost |
-|---|---|
-| High DA (motivation, gain↑) | Cost ниже — work «легче» в flow |
-| High valence (positive) | Cost ниже — emotional fit |
-| High ACh (plasticity) | U-cost ниже — open для нового, learning mode |
-| High NE (aperture narrow, stress) | V-cost ниже (фокус на одном), но P-cost выше |
-| Low DA + low valence | Cost выше — resistance, procrastination |
-| balance() < 0.5 (гипостабильность) | Все cost'ы выше — общая вялость |
-| balance() > 1.5 (гиперрезонанс) | V-cost ниже но риск burnout — дешёвый сейчас, дорогой завтра |
+Изначальная спецификация (2026-04-27):
 
-Function:
-```python
-def chem_modulator(rgk):
-    base = 1.0
-    base *= (1 - 0.2 * rgk.user.gain.value)        # DA → cost lower
-    base *= (1 + 0.3 * (1 - rgk.valence.value))    # neg valence → cost higher
-    if rgk.user.balance() < 0.5:
-        base *= 1.2                                  # apathy
-    if rgk.user.balance() > 1.5:
-        base *= 0.8                                  # mania (sub-cost)
-    return clamp(base, 0.7, 1.5)
+```
+Power = (U × V × P × interest_factor × chem_modulator)
+P = max(1, (T_norm / T_actual)^γ)
 ```
 
-Конкретные коэффициенты — за калибровку через 1-2 мес use.
+С коэффициентами `γ ≈ 1.5-2.0`, `category_weights {phys: 0.3, affect: 0.5, cogload: 0.8}`, `chem_modulator()` с 8+ if/coeff, отдельным `bias_per_category EMA decay=0.9`. Эта форма — **архитектурный долг по Правилу 8** ([architecture-rules.md](architecture-rules.md)): требует калибровки коэффициентов, hardcoded thresholds, multiplicative chain без physical reason.
+
+### Что станет (continuous feedback graph)
+
+Концепции сохраняются, форма меняется:
+
+| Концепт Power | Старая форма | Новая форма |
+|---|---|---|
+| V — объём задачи | scalar в произведении | continuous `V_dev ∈ [0, 1]` (отклонение от daily baseline), узел в feedback graph |
+| U — неизвестные | scalar в произведении | continuous `U_dev` + `trend` (растёт ли неопределённость?) |
+| P — time pressure | `(T_norm/T_actual)^γ` с free γ | continuous `P_dev` + linear weight + `active_if` gate (active при `deadline_near`) |
+| interest | multiplier 0.5..1.5 | узел `interest_dev`, участвует в R1_Flow loop (`interest↑ → drive → progress↑`) |
+| chem_state | `chem_modulator()` 8+ if/coeff | distributed edge gain modulation на edges feedback graph (а не multiplier на финальный скаляр) |
+| 3 контура | `category_weights` hardcoded | 3 параллельных feedback graph с одинаковой топологией (один концепт, три substrate'а) |
+| daily_spent | `_check_activity_cost` collector + Power.cogload aggregation | observable substrate'а `cogload_consumed_today`, loops читают directly |
+| bias_per_category | offline EMA с `decay=0.9` | initial seed + continuous adaptation через `B4_Calibration` петлю |
+
+**Каждая концепция → узел в feedback graph** с continuous `dev ∈ [0, 1]` + `trend ∈ [-1, 1]`. Связи между узлами — signed weighted edges с structural priors. Решения — competition доминантной петли + policy table.
+
+Полный design — [planning/continuous-substrate.md § Slice 5](../planning/continuous-substrate.md). Кратко: 5 петель (R1_Flow / R2_Stress / B1_Homeostasis / B3_Recovery / B4_Calibration) определяются через weighted sum + `tanh`. POLICY_TABLE даёт `{filter, tone, suggest, budget_mode}` per dominant loop.
 
 ---
 
-## Динамика — live tracking
+## Connection с substrate
 
-Static estimation (при создании) даёт expected. Real нагрузка проявляется **в процессе** через progress-tracking:
+Power концепции **выводятся из substrate** (РГК + cone), не из отдельных Power-полей:
 
-```
-при start задачи:
-    snapshot rgk_state, surprise_at_start, time_started
-    expected_total_power = (U × V × P × ...)
+| Power концепт | Substrate source | Где |
+|---|---|---|
+| V (объём) | task fields + activity_log integration | `tasks.estimated_complexity` × duration estimate |
+| U (uncertainty) | LLM-классификация + `surprise_at_start` | `_check_user_surprise` в substrate |
+| P (time pressure) | `task.deadline` + `time_remaining / work_remaining` | derived при start |
+| interest | `valence` EMA + accept rate per category + explicit chip | `rgk.valence`, action memory scoring |
+| chem_state | RGK 5-axis + balance + capacity_zone | `rgk.user.gain/hyst/aperture/...`, `rgk.balance()`, `rgk.project("capacity")` |
+| 3 контура | capacity computation | `rgk.project("capacity")` per-contour |
+| daily_spent | `_check_activity_cost` collector | substrate `cogload_consumed_today` observable |
 
-каждые 5 мин (heartbeat):
-    progress_estimate = LLM или explicit input ([0, 1])
-    elapsed = now - time_started
-    expected_progress = elapsed / T_norm
-    drift = progress_estimate / expected_progress
-
-    если drift > 1.2: задача идёт быстрее ожидаемого → effective_P снижается
-    если drift < 0.8: медленнее → effective_P растёт
-    update workspace candidate metadata с current_power
-
-при done / switch / abandon:
-    actual_total_time = elapsed_at_stop
-    actual_total_power = recompute с actual time
-    surprise_delta = actual_total_power - expected_total_power
-    record в task event log для calibration
-```
-
-Это **continuous Friston** на уровне самой задачи: prediction (estimate at create) → observation (live progress) → update model для будущих оценок. Та же math что у нас уже есть в chemistry RPE.
+**Никакого отдельного Power.state.** Все inputs — continuous observables substrate'а; loop activations читают их directly через `activate_loops(cone, rgk)`.
 
 ---
 
-## Calibration loop — bias accumulation
+## Calibration — continuous, не offline
 
-После каждого `done` задачи:
-```
-actual_complexity = surprise_at_stop - surprise_at_start (через activity_log)
-bias = actual_complexity / estimated_complexity
+Старая форма требовала offline accumulation: `bias_per_category EMA` с `decay=0.9`, ожидание 20+ done tasks per category для convergence. Это **архитектурный долг** (Правило 8).
 
-обновить bias_per_category[category] EMA с decay 0.9:
-    bias_per_category[c] = 0.9 * bias_per_category[c] + 0.1 * bias
+Новая форма: `B4_Calibration` петля **continuously модулирует sensitivity** loops через `sync_error trend`. При росте sync_error edge weights ведущих к рассинхрону drift'ят вниз; ведущих к компенсации — вверх. Нет «фазы калибровки» — есть continuous topological adaptation.
 
-при следующей оценке задачи в category c:
-    formula_estimated = U × V × P × ...
-    final_estimated = formula_estimated × bias_per_category[c]
-```
-
-После месяца use bias_per_category отражает реальные patterns:
-- `cooking` bias = 1.4 → user систематически **недооценивает** сложность готовки
-- `coding` bias = 0.7 → **переоценивает** сложность кода
-
-Auto-adjust до того как юзер увидит estimate. Это **седьмая ось action memory** — не «какой тон работает», а «насколько user точен в самооценке».
-
----
-
-## Interest factor
-
-Два источника:
-
-**1. Explicit input при создании** (опционально):
-- 🚫 «Не хочу делать вообще» → 1.5 (resistance multiplier)
-- 😐 «Нейтрально, нужно» → 1.0
-- 🙂 «Интересно» → 0.85
-- 🔥 «Очень хочу» → 0.7
-
-**2. Auto inference из state**:
-- Recent valence для category > 0.5 (positive history) → interest ↑
-- Recent DA при работе с similar tasks → interest ↑
-- Frequent abandonment в category → interest ↓
-
-Combine: `interest_factor = explicit if provided else auto`.
-
-**Почему важно:** interest — не косметический параметр. High interest сглаживает все cost'ы (flow state в Csikszentmihalyi terms). Low interest — multiplier на resistance, real cost растёт через procrastination + context switching. Без interest formula систематически переоценивает «легко и интересно» tasks и недооценивает «нужно но скучно».
+**Reference tasks library (W16.3)** остаётся — но как **initial seed weights** для loop activations per category (median-person prior), не как separate calibration concept. См. [calibration.md](calibration.md).
 
 ---
 
 ## Closure с dispatcher budget
 
-Сейчас `Dispatcher.budget_per_window = 5/hour` — arbitrary константа. По физике:
+Сейчас `Dispatcher.budget_per_window = 5/hour` — arbitrary константа.
+
+В новой форме:
 
 ```
-budget_per_window = available_capacity_now
-cost(candidate) = power_per_candidate × time_to_attend
-
-dispatch:
-    while remaining_budget >= top_candidate.cost:
-        emit(top_candidate)
-        remaining_budget -= top_candidate.cost
+dominant_loop = select_dominant(activate_loops(cone, rgk))
+budget = BUDGET_MAP[POLICY_TABLE[dominant_loop]["budget_mode"]]
 ```
 
-Это закрывает gap «budget arbitrary vs capacity actual»:
-- В зелёной зоне `available_capacity` высокое → больше signals пропускается
-- В красной зоне → почти все droped (защита overload)
-- Counter-wave (mode='C') пенализирует push-style cost (existing logic уже здесь)
+`BUDGET_MAP` — декларативная таблица (expanded / derived / minimal / recovery / adaptive). Не magic constant, а derived от dominant loop. В R1_Flow → expanded; в R2_Stress → minimal; в B3_Recovery → recovery_only.
 
-Power becomes **derived** от РГК-state, не хардкод.
+---
+
+## Closure с capacity zones
+
+Per-contour vector cost (P_phys, P_affect, P_cogload) сравнивается с continuous `capacity_dev` per contour (не bucket green/yellow/red в decision layer):
+
+```
+filter_strictness[contour] = tanh(2 × capacity_pressure[contour] - 1)  # smooth gradient
+```
+
+UI всё ещё показывает color через nearest-zone label (proximity к anchors), но **decisions** делаются на continuous gradient.
+
+---
+
+## Прогностическая сила (testable claims)
+
+Если concepts корректны — наблюдаемые corollary остаются:
+
+1. **HRV recovery × overnight insights** (W14.10 REM scout): хороший сон → больший workspace integration → утром `capacity_dev` низкий → больше signals пропускается через loose filter.
+
+2. **Bias coefficient ≠ 1 per category** — predictable patterns user'а. После 2 мес use seed weights drift'ят к user-specific values через `B4_Calibration`.
+
+3. **Workspace overflow** = sum of P_dev > capacity_pressure. Detector → suggest defer one task / break batch.
+
+4. **balance() out of corridor** correlates с increased subjective cost — distributed edge gain modulation повышает loop activation на R2_Stress / B3_Recovery. Validation через `data/prime_directive.jsonl`.
 
 ---
 
 ## Storage = task lifecycle events
 
-Из [task-tracker-design.md](task-tracker-design.md): `data/tasks.jsonl` append-only. Под Power каждый event несёт полный state:
+Из [task-tracker-design.md](task-tracker-design.md): `data/tasks.jsonl` append-only. Каждый event несёт substrate snapshot:
 
 ```jsonl
 {"ts": ..., "action": "create", "id": ..., "text": ...,
- "category": ..., "U": 3, "V": 4, "P": 1.5, "interest": 1.0,
- "chem_modulator_at_create": 1.1, "estimated_power": 19.8}
+ "category": ..., "U_dev": 0.6, "V_dev": 0.4, "P_dev": 0.3,
+ "interest_dev": 0.7, "rgk_snapshot": {balance: 1.0, capacity_dev: 0.3}}
 {"ts": ..., "action": "start", "id": ..., "rgk_snapshot": {...},
  "surprise_at_start": 0.42}
 {"ts": ..., "action": "progress", "id": ..., "progress": 0.4,
- "elapsed_min": 25, "drift": 0.85}
+ "drift": 0.85, "loop_activations": {R1_Flow: 0.6, ...}}
 {"ts": ..., "action": "done", "id": ..., "actual_total_min": 80,
- "surprise_at_stop": 0.65, "actual_power": 26.0}
+ "surprise_at_stop": 0.65, "loop_dominant_at_close": "B1_Homeostasis"}
 ```
 
-Replay даёт текущий backlog + accumulated bias coefficients. Без модификаций других хранилищ.
-
----
-
-## Унификация: что было vs что становится — механика перехода
-
-Каждый из существующих скаляров получает **формулу замены через Power**. Старый код продолжает работать; formula добавляется поверх как explanatory layer; после калибровки (1-2 мес) старые скаляры phase out.
-
-### 1. `estimated_complexity` (task-tracker)
-
-**Было:** `estimated_complexity ∈ [0, 1]` — subjective скаляр, выставляется вручную при создании. Без physical interpretation.
-
-**Стало:**
-```
-estimated_power = U × V × P × interest × chem_modulator × bias_per_category
-```
-
-Components считаются автоматически (LLM + state) или explicit (UI). `estimated_complexity` для backward-compat = `clamp(estimated_power / 25, 0, 1)` (25 ≈ верхняя граница `5×5×~3×~1×~1.5×~1.5` после калибровки).
-
-### 2. `cognitive_load_today` (capacity)
-
-**Было:** 6-observable formula
-```
-load = 0.20·tasks_started + 0.30·context_switches + 0.30·complexity_sum
-     - 0.25·tasks_completed - 0.25·max(0, -progress_delta)
-```
-
-**Стало:**
-```python
-cognitive_load_today = sum(
-    event.P_cogload for event in events_today
-    if event.committed
-) / cogload_max_capacity
-```
-
-`events_today` включает не только tasks — все events которые требовали cognitive attention (assist responses, читанные briefings, отвечанные alerts). 6-observable formula становится **derivable**: `tasks_started ≈ count of P_cogload > 1.5`, `context_switches ≈ count of high-P_cogload transitions`. Калибровка через 2-нед окно показывает корреляцию старой формулы с новой sum.
-
-### 3. `decisions_today` (burnout feeder)
-
-**Было:** плоский counter → `burnout = decisions × 6 / max_budget` (`6` magic).
-
-**Стало:**
-```python
-burnout_today = sum(
-    event.Power_total for event in events_today
-) / daily_capacity
-```
-
-Не каждое decision стоит одинаково. Decision «что съесть на обед» (P=2) ≠ «уходить ли с работы» (P=20). Counter учитывает реальную stress-нагрузку. Magic `6` исчезает — replaced by actual `Power_total`.
-
-### 4. `urgency` (signals/dispatcher)
-
-**Было:** каждый детектор имеет свою `compute_urgency` heuristic, output ∈ [0, 1].
-
-**Стало:** urgency для signal — это `attention demand`. Mapping:
-```python
-def signal_to_power(sig):
-    # Power для прочтения + understanding + потенциального response
-    return Power(
-        U=sig.uncertainty,         # `evidence_count` или fixed по sig.type
-        V=1,                        # signal — единичный event
-        P=time_pressure(sig.expires_at),
-        contour="cogload",
-    )
-
-# Urgency остаётся как УI-метка (0..1 для colour-coding),
-# но selection в dispatcher через cost = signal_to_power(sig)
-```
-
-Per-detector heuristics → **derived** из общей формулы. Counter-wave penalty (mode='C') уже работает на urgency — после миграции работает на cost.
-
-### 5. `dispatcher.budget = 5/hour`
-
-**Было:** константа 5 emits per hour. Hardcoded в `Dispatcher.budget_per_window`.
-
-**Стало:**
-```python
-def budget_per_window(rgk):
-    cap = rgk.project("capacity")  # уже derived
-    zone_to_budget = {"green": 5.0, "yellow": 2.0, "red": 0.5}
-    base = zone_to_budget[cap["zone"]]
-    # Counter-wave дополнительно сокращает push-headroom
-    if rgk.user.mode == "C":
-        base *= 0.7
-    return base
-```
-
-В зелёной зоне budget большой — много signals доходит. В красной — почти все drop (защита от overload). Не magic 5/hour, а **derived от состояния юзера**.
-
-### 6. `capacity` зоны (3 контура)
-
-**Было:** 3 boolean'а `phys_ok / affect_ok / cogload_ok` → один скаляр zone (green/yellow/red). Disconnected от complexity.
-
-**Стало:**
-```python
-P_vec = (P_phys, P_affect, P_cogload)  # vector per task
-available_vec = (
-    5.0 if cap["phys_ok"] else 1.0,
-    5.0 if cap["affect_ok"] else 1.0,
-    5.0 if cap["cogload_ok"] else 1.0,
-)
-
-def can_take(P_vec, available_vec):
-    for p, a in zip(P_vec, available_vec):
-        if p > a:
-            return False
-    return True
-```
-
-Per-контур verdict вместо global zone. Юзер красный по cogload, но зелёный по phys → может разгрузить голову через моторику. Точечнее чем «вы устали → ничего не делайте».
+Replay даёт текущий backlog + accumulated edge weights. Нет отдельного `Power.calibration` хранилища.
 
 ---
 
 ## Не только tasks — events
 
-Power **применима к любому event** в системе, не только task. Каждый event имеет `(U, V, P, contour)`:
+Power применима к любому event в системе. Каждый event имеет vector cost и contour:
 
-| Event type | U source | V | P | Контур |
+| Event type | V source | U source | P source | Контур |
 |---|---|---|---|---|
-| `task` create | LLM или explicit | LLM или explicit | `T_norm/T_actual` | category profile |
-| `assist_reply` outgoing | response complexity (LLM tokens) | 1 | depends on user state | cogload |
-| `alert` push | `1 - dedup_confidence` | 1 (просто прочесть) | `expires_at - now` | cogload |
-| `briefing` morning | `5` (digest various) | num sections | `wake_window` | cogload + affect |
-| `checkin` request | low (formulaic) | low (4 questions) | low (`time_to_evening`) | cogload |
-| `breathing_session` | low | medium | low (опц. 5 мин) | phys + affect |
-| `decision_prompt` (фоном) | high (uncertainty это его definition) | 1 | depends on user | cogload + affect |
+| `task` create | LLM или explicit | LLM or similar tasks | `T_norm/T_actual` (continuous) | category profile |
+| `assist_reply` outgoing | response complexity | response uncertainty | depends on user state | cogload |
+| `alert` push | dedup confidence | event surprise | `expires_at - now` | cogload |
+| `briefing` morning | num sections | digest variance | `wake_window` | cogload + affect |
+| `checkin` request | low | low | `time_to_evening` | cogload |
+| `breathing_session` | low | low | low | phys + affect |
+| `decision_prompt` | high | high (decision uncertainty) | depends on user | cogload + affect |
 
-Это **унифицирует event budgeting**: dispatcher learns не только про push-style alerts, но про all proactive system actions (включая system-initiated chat). Каждое action имеет energy cost. В сумме per-day они должны соответствовать `daily_capacity`.
+**Closed energy economy:**
 
-**Закрытый цикл:**
 ```
-прибытие event → estimate Power → проверить budget → emit или drop
+event arrival → estimate Power (V/U/P/contour) от substrate
+              → loop activations consider cost
+              → policy filter emit/drop
 emitted event → consumed budget = Power × time_to_attend
-конец дня → sum(Powers committed) ≈ cognitive_load_today
-сравнение с capacity → calibration coefficient на завтра
+end of day → sum(Powers committed) ≈ cognitive_load_today
+            → sync_error continuous calibration через B4
 ```
 
 Это **closed energy economy** в Baddle — то что старые arbitrary скаляры приближали через 5 disconnected formulas.
 
 ---
 
-Итого: не «новая подсистема» — **переинтерпретация existing скаляров через одну ось**. Старый код работает, formula добавляется поверх как explanatory layer.
+## Что это **не**
+
+- **Не отдельная подсистема.** Переинтерпретация existing observables через единую ось.
+- **Не точная shipping-формула.** Loop weights — структурные приоры (bio-обоснованные), continuous adaptation через `sync_error` без отдельной калибровочной фазы.
+- **Не product feature «оценка сложности» в UI.** Measure под капотом, влияет на dispatcher / scheduling / workspace. Юзер видит только последствия (briefing предложил 3 задачи вместо 5; alert не отправлен в high cogload_pressure).
+- **Не замена manual estimation.** Юзер может выставить U/V/interest explicitly; chem_state + P считаются от substrate.
+- **Не калибровка коэффициентов.** Структура feedback graph — bio-обоснованный prior, sync_error continuously модулирует edge weights в рантайме.
 
 ---
 
-## Прогностическая сила
+## История раздела
 
-Если formula корректна — наблюдаемые corollary:
+**2026-04-27.** Эволюция мысли (Игорь): «формула сложности задачи... по идее это разница между ожиданием и реальностью по Фристону. А вообще это чистая формула сколько энергии требуется за какой период».
 
-1. **HRV recovery × overnight insights** (W14.10 REM scout): хороший сон → больший workspace integration → утром `available_capacity` выше → больше signals пропускается.
+**Первая форма:** multiplicative chain `Power = U × V × P × interest × chem_modulator` с γ exponent + chem_modulator() function + bias_per_category EMA. См. git history до 2026-05-01 — была попыткой быстро отмапить концепты на implementation. Содержала артефакты Правила 8 (free coefficients требующие калибровки).
 
-2. **Bias coefficient ≠ 1 per category** — predictable patterns user'а. После 2 мес use каждый user имеет свой bias-vector (cooking = 1.3, coding = 0.8, ...).
-
-3. **Workspace overflow** = sum of P_total > available_capacity. Detector → suggest defer one task / break batch in 2 days. Auto-scheduling в morning briefing.
-
-4. **balance() out of corridor** correlates с increased chem_modulator → subjective cost spike → больше abandons / context switches. Validation через `data/prime_directive.jsonl`.
+**2026-05-01.** Игорь увидел: «количество пунктов "подождать данные откалибровать" — это не темп калибровки, это архитектурный долг». Sparked Правило 8 ([architecture-rules.md](architecture-rules.md)) и project-wide refactor от discrete buckets к continuous decision layer ([planning/continuous-substrate.md](../planning/continuous-substrate.md)). Power концепции остались как primitive проекта; форма перешла в continuous feedback graph.
 
 ---
 
 ## Связано
 
+- [planning/continuous-substrate.md](../planning/continuous-substrate.md) — project-wide migration spec, Power formula → loop engine как Slice 5
+- [docs/architecture-rules.md § Правило 8](architecture-rules.md) — discrete buckets как архитектурный долг
 - [task-tracker-design.md](task-tracker-design.md) — storage layer (tasks.jsonl), создание/выполнение задач
 - [capacity-design.md](capacity-design.md) — 3 контура (phys/affect/cogload) — Power vector mapping
-- [rgk-spec.md](rgk-spec.md) — РГК-axes (DA/5HT/NE/ACh/GABA) → chem_modulator
+- [rgk-spec.md](rgk-spec.md) — РГК-axes (DA/5HT/NE/ACh/GABA) — distributed edge gain modulation
 - [friston-loop.md](friston-loop.md) — prediction error как driver автономного поведения; Power = power demand prediction
-- [action-memory-design.md](action-memory-design.md) — calibration через accumulated bias-coefficient
-- [workspace.md](workspace.md) — batch-planning через cumulative power vs capacity (W14.5 cross-обработка)
-- [planning/power-implementation.md](../planning/power-implementation.md) — implementation план
-
----
-
-## Что это **не**
-
-- Не точная shipping-формула. Коэффициенты (γ, chem-веса, interest mapping) — за калибровкой через 1-2 мес use.
-- Не product feature «оценка сложности» в UI. Это measure под капотом, который влияет на dispatcher / scheduling / workspace, но юзер видит только последствия (briefing предложил 3 задачи вместо 5; alert не отправлен в красной зоне).
-- Не замена estimated_complexity вручную. Юзер может установить U/V/interest explicitly; chem_modulator + P считаются автоматически.
+- [action-memory-design.md](action-memory-design.md) — calibration через accumulated bias-coefficient (reinterpreted как seed + continuous drift)
+- [workspace.md](workspace.md) — batch-planning через cumulative power vs capacity
+- [calibration.md](calibration.md) — W16.3 reference anchors как initial seed для loop weights

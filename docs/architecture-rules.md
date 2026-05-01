@@ -105,6 +105,51 @@
 
 ---
 
+## Правило 8 — Discrete buckets и hardcoded thresholds = архитектурный долг
+
+**Контракт:** в decision layer все substrate readers потребляют **continuous signals**. Если код branch'ит на дискретный bucket (`if zone == "red"`, `if level == "high"`) или сравнивает с hardcoded threshold (`if balance > 1.5`) для **принятия решения** — это артефакт, не структура. Дискретные вещи допустимы только как (a) UI labels для людей или (b) physically bistable structure с био-обоснованным hysteresis.
+
+**Откуда долг возникает:** параметр не выводится из субстрата — либо free (можно крутить как удобно), либо ad-hoc (удобная точка, не следствие структуры). Признак: «нужно подождать данные и подкрутить» → калибровочная фаза вместо архитектурной convergence.
+
+**Структурные исключения (остаются дискретными):**
+- **R/C mode bit + hysteresis** на резонаторе (`THETA_ACT=0.15` / `THETA_REC=0.08`) — physically bistable, mirror ProtectiveFreeze. Это primitive РГК.
+- **Balance corridor** (`[0.5, 1.5]`) — boundaries health'а, био-обоснованы (гиперрезонанс/гипостабильность).
+- **EMA time constants** — `decay=0.9` означает «инерция в секундах», физически интерпретируется. Не free coefficient.
+- **Beta-prior primitives** (`alpha/beta/CI`) — bayesian inference primitive, не калибрация.
+- **Reference anchors как seed** (W16.3 median-person prior) — initial baseline, далее continuous adaptation.
+- **`sync_error` как prime directive** — единственная метрика ценности. Continuously модулирует edge weights в decision layer.
+
+**Артефакты (формы, должны стать continuous — концепции preserved):**
+
+- Hardcoded thresholds в decision layer (`STATE_HIGH_THRESHOLD = 0.55`, `CAPACITY_*_MIN`, surprise/urgency thresholds, etc.) — пороги артефакт, observable continuous остаётся
+- Discrete buckets над continuous observable (`capacity_zone: green/yellow/red`, `severity: light/medium/severe`, `level: low/med/high`) — bucket артефакт, underlying continuous signal остаётся
+- Discrete classifiers как input для решения (`frequency_regime: short_wave/long_wave/mixed/flat`) — classifier артефакт, HRV signals continuous остаются
+- Branching на дискретный label (`if regime == "stress": ...`, `if named_state.key == "overload": ...`) — branching артефакт, состояние continuous остаётся
+- Multiplicative chains с free coefficients как форма (`Power = U × V × P × interest × chem_modulator`) — **форма (произведение скаляров с фиксированными γ/weights) артефакт; концепции V/U/P/interest/chem_state остаются** (направление измерений)
+- Magic budgets (`budget = 5/hour`) — magic constant артефакт, budget концепт остаётся (derived от dominant loop)
+- Decay parameters как free variables (`λ` в leaky integrator) — λ артефакт, decay как явление emerges из substrate
+- `bias_per_category EMA` как separate calibration loop — separate offline pass артефакт, концепт «личная систематическая ошибка» остаётся (continuous adaptation через sync_error)
+
+**Принцип:** в каждой паре артефакт/концепция — концепция (что измеряем / какое явление) остаётся; артефакт (форма реализации) меняется на continuous.
+
+**Что замена даёт:**
+- `dev ∈ [0, 1]` (отклонение от baseline) + `trend ∈ [-1, 1]` (скорость) — состояния
+- Weighted sum + smooth nonlinearity (`tanh`) вместо if/else
+- Competition (softmax с lateral inhibition) вместо max(scores) с buckets
+- sync_error continuously модулирует edge weights — нет offline calibration
+- Decay emerges из baseline pull substrate'а + ресурсного истощения + competition R↔B петель
+- Labels для UI вычисляются как proximity к anchors (continuous Voronoi)
+
+**Каркас:** не отдельный модуль. Это **filter для всех остальных правил** + **single source of truth = РГК + cone**. Decisions читают continuous substrate. Discrete labels только для UI/логирования.
+
+**Что коллапсируется:** 59 `_THRESHOLD` constants пересматриваются (большая часть удаляется); capacity_zone branching заменяется на `capacity_dev[contour]`; frequency_regime classification — на continuous HRV signals напрямую; named_state branching — на proximity vector; severity buckets — на continuous score; chem_modulator + bias_per_category EMA — на continuous edge gain modulation через sync_error.
+
+**Migration spec:** [planning/continuous-substrate.md](../planning/continuous-substrate.md) — project-wide refactor по slice'ам.
+
+**Связано:** [foundation § Метод](foundation.md), [planning/continuous-substrate.md](../planning/continuous-substrate.md) (project-wide migration), [docs/synchronization.md](synchronization.md) (cone+rgk как single source).
+
+---
+
 ## Фильтр для новых фич
 
 Любая новая фича проходит через filter:
@@ -113,7 +158,8 @@
 2. **Это новый derived metric?** — OK, EMA-атрибут на Resonator/UserState + 1 feeder (Правило 2).
 3. **Это новый тип ноды графа?** — OK, через `record(type=...)` (Правило 3).
 4. **Это новый chem axis?** — OK, добавить в `Resonator.__init__` + `balance()` coverage + 1 feeder (Правило 6).
-5. **Это что-то что не влезает?** — **СТОП**. Или поверх 1-4 (тогда reformulate), или 8-е правило (редкий случай — серьёзно думать прежде чем добавлять).
+5. **Branch'ит ли на дискретный bucket / hardcoded threshold для решения?** — **СТОП по Правилу 8**. Reformulate в continuous: `dev ∈ [0,1]` + weighted sum + smooth nonlinearity. Discrete остаётся только как UI label или physically bistable structure (R/C, balance corridor). «Нужно подождать данные подкрутить» = тот же признак — параметр не выводится из субстрата.
+6. **Это что-то что не влезает?** — **СТОП**. Или поверх 1-4 (тогда reformulate), или новое правило (редкий случай — серьёзно думать прежде чем добавлять).
 
 Если через 3+ месяца появляется реальная фича которая **честно не укладывается** — расширяем осознанно: документируем почему не влезло, обсуждаем что добавить (новое правило? изменить существующее?), не делаем bespoke escape hatch «на этот раз». Полу-абстракция хуже consistent bespoke — даёт иллюзию структуры без её гарантий.
 

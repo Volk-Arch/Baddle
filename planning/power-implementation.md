@@ -1,6 +1,18 @@
-# Power — implementation план
+# Power — implementation план (УСТАРЕЛ — заменён continuous-substrate.md)
 
-> Концепция: [docs/power.md](../docs/power.md). Этот файл — sub-waves для [roadmap § W15](roadmap.md).
+> ⚠️ **STATUS 2026-05-01:** Этот документ описывал sub-waves под изначальную **multiplicative-формулу** `Power = U × V × P × interest × chem_modulator`. Формула признана архитектурным долгом по [Правилу 8](../docs/architecture-rules.md) — требует калибровки коэффициентов, hardcoded thresholds, multiplicative chain без physical reason.
+>
+> **Концепции Power preserved** (V/U/P/interest/chem_state/contours/daily_spent — направления измерения правильные). **Форма реализации** перешла в continuous feedback graph.
+>
+> **Актуальный план:** [continuous-substrate.md § Slice 5](continuous-substrate.md) — Power formula → loop engine + policy router. 8-12ч (vs 16-22ч было).
+>
+> **Актуальная concept-страница:** [docs/power.md](../docs/power.md) — концепты + connection с substrate + новая форма.
+>
+> Документ ниже сохранён как historical reference на изначальный замысел.
+
+---
+
+> Концепция (устаревшая форма): [docs/power.md](../docs/power.md). Этот файл — sub-waves для [roadmap § W15](roadmap.md).
 
 ---
 

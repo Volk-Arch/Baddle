@@ -3,12 +3,14 @@
 > 🗺 **Где что:**
 > - **Эта страница** — единый живой план: что в работе, что впереди, что отложено.
 > - [docs/](../docs/) — как код работает (по подсистемам).
-> - [docs/architecture-rules.md](../docs/architecture-rules.md) — 7 правил архитектуры + фильтр для новых фич.
+> - [docs/architecture-rules.md](../docs/architecture-rules.md) — 8 правил архитектуры + фильтр для новых фич.
 > - [docs/foundation.md](../docs/foundation.md) — почему проект существует.
 > - [docs/positioning.md](../docs/positioning.md) — AHI vs AGI, что это за класс инструмента.
 > - [docs/rgk-spec.md](../docs/rgk-spec.md) — физическая модель + 10 testable claims.
 > - [docs/workspace.md](../docs/workspace.md) + [workspace-design.md](workspace-design.md) — рабочая память (STM) между divergent generation и graph (LTM). 3-фазный sleep cycle.
-> - [docs/power.md](../docs/power.md) + [power-implementation.md](power-implementation.md) — единая метрика сложности/нагрузки. Унифицирует estimated_complexity / cognitive_load / urgency / dispatcher.budget через `Power = U × V × P × interest × chem_modulator`.
+> - [continuous-substrate.md](continuous-substrate.md) — **project-wide refactor** от discrete buckets к continuous decision layer (Правило 8). Включает W15 Power redesign как один из 9 slices.
+> - [docs/power.md](../docs/power.md) — концепты Power (V/U/P/interest/chem_state/contours) + connection с substrate. Формa описана на новый continuous lad.
+> - [power-implementation.md](power-implementation.md) — устаревший sub-waves план под старую multiplicative-формулу. Историческая reference.
 > - [breathing-mode.md](breathing-mode.md) — Tier 2 design spec.
 > - [card-branching-design.md](card-branching-design.md) — Open arch #5 implementation план: card как primitive ветвления графа (~6-7ч pilot).
 > - [../docs/resonance-prompt-preset.md](../docs/resonance-prompt-preset.md) — chat UI 🔵/🔴 preset (✅ done 2026-04-30).
@@ -33,8 +35,8 @@
 
 Active candidates (`git log --oneline -10` для последних коммитов):
 
-- **W15 Power formula** (~16-22ч) — большая, центральная.
-- **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5445 LOC → 12 файлов по UI домену. Аналог W18 для frontend.
+- **Continuous substrate refactor** (~20-30ч, 9 slices) — project-wide шиfт от discrete buckets к continuous decisions. См. [continuous-substrate.md](continuous-substrate.md). Включает W15 Power formula как slice 5.
+- **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5445 LOC → 12 файлов по UI домену.
 - **W6 routes re-audit** (~1-1.5ч) — после W14 часть DEAD routes стали orphan.
 - **#5 Card branching pilot** (~6-7ч) — generalize «answer in card» pattern. См. [card-branching-design.md](card-branching-design.md).
 
@@ -103,27 +105,57 @@ UserState shim 451 LOC — backward-compat для 132 test refs. Production не
 
 ---
 
-### W15 — Power: единая метрика сложности/нагрузки (16-22ч)
+### W15 — Power: loop engine вместо формулы (slice 5 of project-wide refactor)
 
-Концепт: [../docs/power.md](../docs/power.md). Implementation: [power-implementation.md](power-implementation.md).
+**Стал одним slice из 9** в project-wide continuous substrate refactor — см. [continuous-substrate.md](continuous-substrate.md). Все decision-makers в проекте читают continuous substrate (РГК + cone), discrete остаётся только для UI labels или physically bistable structure (R/C, balance corridor). 8 других slices (capacity_zone / frequency_regime / named_state branching / severity / surprise thresholds / consolidation thresholds / bias_ema / final audit) преобразуют параллельные bucket-слои.
 
-Эволюция мысли (Игорь, 2026-04-27): «формула сложности задачи... по идее это разница между ожиданием и реальностью по Фристону. А вообще это чистая формула сколько энергии требуется за какой период».
+**Архитектурный сдвиг (Игорь, 2026-05-01):** изначальная спецификация `Power = U × V × P × interest × chem_modulator` — формула с фиксированными коэффициентами, требующими калибровки. Это **архитектурный долг по Правилу 8** ([architecture-rules.md](../docs/architecture-rules.md)). Заменяется на **loop engine** — stateless активацию петель из cone+rgk, без магических чисел, без отдельной фазы калибровки. **Power концепции (V/U/P/interest/chem_state/contours) остаются** — это направление измерений; меняется форма (multiplicative chain → continuous feedback graph).
 
-`**Power = U × V × P × interest × chem_modulator`** где `P = max(1, (T_norm/T_actual)^γ)`. Векторно по 3 контурам (phys/affect/cogload).
+**Основной сдвиг:**
 
-Унифицирует:
+| Было (формула) | Станет (loop engine) |
+|---|---|
+| `Power = U × V × P × interest × chem_modulator` (скаляр) | `activate_loops(cone, rgk) → {R1_Flow: 0.7, R2_Stress: 0.2, ...}` (вектор активаций [0..1]) |
+| Явные оси `DA/5HT/NE/ACh/GABA` × `chem_modulator()` | Нейрохимия emerges как label от geometry конуса + balance РГК |
+| `budget = 5/hour`, `BALANCE_CORRIDOR = [0.3, 1.5]` | `POLICY_TABLE[dominant_loop] → {filter, tone, suggest, budget_mode}` |
+| `decay = λ × (value − baseline)` + таймеры | Возврат к baseline emerges: substrate EMA дрейфует + ресурсное истощение → R-петли вытесняются B-петлями |
+| `bias_per_category EMA`, ожидание 2 нед | `sync_error` continuously модулирует sensitivity (`_calibration_sensitivity`) |
+| `if level == "high"` discrete buckets | Continuous floats + `tanh` nonlinearity + competition (`select_dominant`) |
 
-- `estimated_complexity` arbitrary → derived
-- `cognitive_load_today` 6-observable → sum P_cogload
-- `urgency` arbitrary → power-derived
-- `dispatcher.budget = 5/hour` константа → `available_capacity_now`
-- **activity-based energy spend** (W13 #6 deferral) → wire `cost_per_min(activity)` table из [activity_log.py](../src/storage/activity_log.py) в `Power.cogload` aggregation. Сейчас `_check_activity_cost` collector пишет `state["daily_spent"]` без consumer (Phase B/C extension over `decision_cost`, осиротел после dual-pool→3-zone в Phase C). Правильная shape: `_rgk.spend_power(cogload, cost_per_min(act) × time × interest × chem_modulator)`. До W15 — collector работает no-op, не удаляем чтобы не терять rate constants.
+**5 петель** (определяются через weighted sum + smooth saturation от cone+rgk):
+- **R1_Flow** — стабильный прогресс + ресурс + долгий горизонт
+- **R2_Stress** — узкая апертура + низкий баланс + рассинхрон
+- **B1_Homeostasis** — дефолт при отсутствии крайностей
+- **B3_Recovery** — истощение зоны или падение баланса
+- **B4_Calibration** — пропорциональна `sync_error`, всегда активна при ошибке
 
-**7 sub-waves:** primitive → live tracking → interest → calibration loop → dispatcher closure → vector capacity check + bias correction (см. [calibration/calibration-tasks.md](calibration/calibration-tasks.md) — отдельный design doc для tasks bias correction Phase 3).
+**Что коллапсируется (~−200 LOC):**
+- `chem_modulator()` (8+ if/coeff) → `nt_modulation_map` декларация
+- `urgency_heuristics` per-detector → `policy["dispatcher_filter"]`
+- `bias_ema` + cold_start_wait → `B4_Calibration` встроена
+- `dispatcher.budget = 5.0` magic → `BUDGET_MAP[budget_mode]`
+- `QualState(low/med/high)` (если бы был) — заменяется на float
 
-**Не блокирует** другие waves. Параллельно или после.
+**Что preserved:**
+- РГК substrate (5-axis EMA) — гомеостатическая память, инерция уже там
+- `sync_error` как prime directive — теперь модулирует edge weights
+- workspace + dispatcher (только budget meaning меняется на policy-derived)
+- 8-region map + named_state — становятся observation labels
+- Beta-prior infrastructure
+- Reference tasks library (W16.3) — initial baseline anchors для bias drift через sync_error
 
-W12 (tasks layer) ✅ done independently — W15 подключит `Power.cogload` к существующим `estimated_complexity` через bias correction (см. calibration/calibration-tasks.md Phase 3.3).
+**4 фазы:**
+
+1. **Loop engine + policy router** (~3ч) — `src/capacity/loop_engine.py` (`activate_loops`, `select_dominant`) + `policy_router.py` (`POLICY_TABLE`, `BUDGET_MAP`). Stateless, без if/else в активации (только weighted sum + tanh).
+2. **Dispatcher integration** (~2ч) — заменить `budget_per_window = 5.0` на `get_budget_for_loop(dominant)`. Tone hint inject. Parallel run с legacy.
+3. **Activity cost wire** (~1-2ч) — `_check_activity_cost` пишет в substrate (existing collector), petels читают через `rgk.cogload_pressure` instead через `Power.cogload`. W13 #6 deferral закрывается без отдельной shape.
+4. **Calibration loop wire** (~2ч) — `B4_Calibration` continuously adjusts `_calibration_sensitivity` от `sync_error` trend. `bias_per_category` (W16.3) переинтерпретируется как initial weights, sync_error потом дрейфует.
+
+**Validation:** parallel run 3-7 дней — legacy `Power` → лог, `loop_engine` → решения. Если `sync_error_ema_slow` падает быстрее или стабильнее → переключить и удалить legacy.
+
+**Connect к W18:** `src/capacity/` подгруппа закрывает Phase 5a через loop_engine + policy_router (вместо `power.py` формулы).
+
+**Связано:** [docs/power.md](../docs/power.md) (нужно переписать под loop approach), [power-implementation.md](power-implementation.md) (старый sub-wave план — устарел), [docs/architecture-rules.md § Правило 8](../docs/architecture-rules.md).
 
 ---
 
@@ -208,17 +240,13 @@ static/js/
 
 ---
 
-## 🚦 Calibration (ждём 2 нед данных)
+## 🚦 Calibration
 
-| Что | Источник данных | Что смотреть | Действие когда соберём |
-|---|---|---|---|
-| Phase B urgency формулы | `data/throttle_drops.jsonl` | доля `reason="budget"` дропов с `urgency≥0.7`; распределение urgency по детекторам | крутка `compute_urgency` в `src/process/detectors.py` (~1ч) |
-| Phase C cognitive_load | `day_summary` в `user_state.json` | соответствие `cognitive_load_today` реальному ощущению; распределение по cap'ам | крутка коэффициентов `0.20/0.30/0.30/0.25/0.25`; `CAPACITY_*` thresholds (~1ч) |
-| Phase D balance corridor | `prime_directive.jsonl` aggregate | distribution `balance()` user/system; 95%+ ли в `[0.3, 1.5]` | если 95% в [0.4, 0.7] → формула плоская, нужны жёстче feeders (~1-2ч) |
-| Phase D ACh/GABA caps | то же | реальный effect cap'ов (10 нод/час, freeze.active boolean) | крутка cap'ов; решение про подключение отложенных feeders |
-| Tasks bias correction | `data/tasks.jsonl` actual vs estimated | sliding EMA по category — стабилизируется ли к ±0.1 после 20 tasks | spec — [calibration/calibration-tasks.md](calibration/calibration-tasks.md). Часть W15 Phase 3 |
+> **После continuous substrate refactor** ([continuous-substrate.md](continuous-substrate.md)) большая часть calibration markers исчезает — параметры выводятся из substrate'а напрямую через continuous decision layer. Phase B urgency / Phase C cogload weights / ACh/GABA caps / Phase D corridor → continuous реализация.
 
-Корректировка: ~1-2ч на крутку. Не задача для отдельной сессии до накопления данных.
+**Остаётся осознанное ожидание данных** для validation Testable Claim 8 (multi-user resonance transfer): через 2-3 нед use distribution `sync_error_ema_slow` сравнить before/after refactor + между users (single → 2-й юзер).
+
+Tasks bias correction (W16.3 reference anchors) — initial seed weights для loop activations; continuous adaptation через `B4_Calibration` петлю в substrate refactor. Spec: [calibration/calibration-tasks.md](calibration/calibration-tasks.md).
 
 ---
 
