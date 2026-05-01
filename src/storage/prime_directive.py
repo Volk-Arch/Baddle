@@ -1,9 +1,7 @@
 """Прайм-директива — append-only лог sync_error EMA для валидации.
 
-Главная метрика проекта — `sync_error = ‖user − system‖`. TODO обещает
-«через 2 мес use сравнить avg weekly sync_error» — для этого нужен
-долгосрочный регистр. state_graph.jsonl конкурирует с consolidation
-(архив старого), поэтому ведём отдельный файл `data/prime_directive.jsonl`.
+Главная метрика проекта — `sync_error = ‖user − system‖`. Через 2 мес use
+сравниваем avg weekly sync_error для validation резонансного протокола.
 
 Раз в час cognitive_loop._check_prime_directive_record пишет одну строку:
 
@@ -16,23 +14,17 @@
      "conflict_accumulator": 0.012}
 
 Endpoint `/assist/prime-directive` агрегирует файл по окну и возвращает
-mean/trend — для валидации резонансного протокола через 2 мес use.
+mean/trend.
 """
 from __future__ import annotations
 
-import json
-import os
 import time
 from typing import Optional
 
-_LOG_PATH = os.path.join("data", "prime_directive.jsonl")
+from ..paths import PRIME_DIRECTIVE_FILE
+from .jsonl_store import JsonlStore
 
-
-def _ensure_dir() -> None:
-    try:
-        os.makedirs(os.path.dirname(_LOG_PATH), exist_ok=True)
-    except Exception:
-        pass
+_store = JsonlStore(PRIME_DIRECTIVE_FILE, log_prefix="prime_directive")
 
 
 def record_tick(sync_error: float,
@@ -82,7 +74,6 @@ def record_tick(sync_error: float,
 
     Все optional с None default — старые logs совместимы.
     """
-    _ensure_dir()
     entry = {
         "ts": round(time.time(), 2),
         "sync_error":           round(float(sync_error), 4),
@@ -117,9 +108,10 @@ def record_tick(sync_error: float,
         entry["loop_activations"] = {
             k: round(float(v), 3) for k, v in loop_activations.items()
         }
+    # default_ts=False — entry уже содержит свой `ts` (round 2 digits для
+    # consistency со старым форматом).
     try:
-        with open(_LOG_PATH, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        _store.append(entry, default_ts=False)
         return True
     except Exception:
         return False
@@ -129,23 +121,9 @@ def read_all() -> list:
     """Читает весь jsonl. Возвращает list[dict], sorted by ts ascending.
     Пропускает битые строки без крика.
     """
-    out: list = []
-    if not os.path.exists(_LOG_PATH):
-        return out
-    try:
-        with open(_LOG_PATH, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    out.append(json.loads(line))
-                except Exception:
-                    continue
-    except Exception:
-        return out
-    out.sort(key=lambda e: float(e.get("ts", 0)))
-    return out
+    entries = _store.read_all()
+    entries.sort(key=lambda e: float(e.get("ts", 0)))
+    return entries
 
 
 def aggregate(window_days: Optional[float] = None) -> dict:

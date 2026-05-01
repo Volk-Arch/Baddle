@@ -27,6 +27,7 @@ SENSOR_READINGS_FILE  = DATA_DIR / "sensor_readings.jsonl"
 THROTTLE_DROPS_FILE   = DATA_DIR / "throttle_drops.jsonl"  # когда proactive check
                                                            # детектил сигнал но
                                                            # throttle заблокировал
+PRIME_DIRECTIVE_FILE  = DATA_DIR / "prime_directive.jsonl"  # sync_error EMA лог
 
 # ── UI defaults (персистентные, но перезаписываемые; см. ui.py fallback) ──
 ROLES_FILE            = DATA_DIR / "roles.json"

@@ -131,7 +131,7 @@ def test_record_tick_accepts_loop_engine_fields(tmp_path, monkeypatch):
     """prime_directive.record_tick: dominant_loop + loop_activations пишутся в jsonl."""
     from src.storage import prime_directive
 
-    monkeypatch.setattr(prime_directive, "_LOG_PATH", str(tmp_path / "pd.jsonl"))
+    monkeypatch.setattr(prime_directive._store, "path", tmp_path / "pd.jsonl")
 
     ok = prime_directive.record_tick(
         sync_error=0.3,
@@ -165,7 +165,7 @@ def test_record_tick_omits_loop_fields_when_none(tmp_path, monkeypatch):
     """Backward compat — старые callers без loop fields пишут entry без них."""
     from src.storage import prime_directive
 
-    monkeypatch.setattr(prime_directive, "_LOG_PATH", str(tmp_path / "pd.jsonl"))
+    monkeypatch.setattr(prime_directive._store, "path", tmp_path / "pd.jsonl")
 
     ok = prime_directive.record_tick(
         sync_error=0.3,
@@ -185,7 +185,7 @@ def test_aggregate_dominant_loop_counts(tmp_path, monkeypatch):
     """aggregate() returns categorical distribution for dominant_loop."""
     from src.storage import prime_directive
 
-    monkeypatch.setattr(prime_directive, "_LOG_PATH", str(tmp_path / "pd.jsonl"))
+    monkeypatch.setattr(prime_directive._store, "path", tmp_path / "pd.jsonl")
 
     for loop in ("R1_Flow", "R1_Flow", "B1_Homeostasis", "R2_Stress"):
         prime_directive.record_tick(

@@ -61,6 +61,7 @@ def temp_data_dir(monkeypatch, tmp_path):
     # — monkey-patch на paths.Y не меняет module.Y. Патчим явно.
     from src.storage import checkins
     monkeypatch.setattr(checkins, "_CHECKIN_FILE", tmp_data / "checkins.jsonl")
+    monkeypatch.setattr(checkins._store, "path", tmp_data / "checkins.jsonl")
 
     from src.process import patterns
     monkeypatch.setattr(patterns, "_PATTERNS_FILE", tmp_data / "patterns.jsonl")

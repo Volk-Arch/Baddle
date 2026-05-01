@@ -6,7 +6,7 @@ activity_log.py` (1112 LOC raw) собрался в один primitive. Кажд
 
 Pattern (per module):
 
-    from .storage.jsonl_store import JsonlStore
+    from .jsonl_store import JsonlStore
 
     _store = JsonlStore(PATH_TO_FILE, log_prefix="goals_store")
 
