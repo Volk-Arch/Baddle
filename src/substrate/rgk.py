@@ -23,10 +23,22 @@ identity check для регрессий формул. OK = совпало с TO
 from __future__ import annotations
 
 import time
+from collections import deque
 
 import numpy as np
 
 from .ema import EMA, VectorEMA, Decays, TimeConsts
+
+
+# ── Proxy extractor windows (Rule 9 Slice 0c) ─────────────────────────────
+# Rolling buffer sizes для derived sensor signals. Values — bounded statistics
+# (CV, fraction in range, std-dev) — natural [0, 1] без personal scale assumption;
+# PersonalState учится своему baseline.
+_PROXY_INPUT_WINDOW = 30      # last N input intervals для latency var
+_PROXY_VALENCE_WINDOW = 20    # last N valence values для volatility
+_PROXY_MODE_WINDOW = 20       # last N mode switches для frequency
+_PROXY_MIN_SAMPLES = 5        # minimum samples перед emitting proxy
+_RAPID_INPUT_THRESHOLD_S = 60.0  # input <60s = "rapid" (heuristic, normaliz.)
 
 
 _TOD = ("morning", "day", "evening", "night")
@@ -222,6 +234,13 @@ class РГК:
             )
         }
 
+        # Slice 0c: rolling buffers для proxy signal extraction. Без HRV
+        # (Polar отключен) эти proxies feed'ят hyst/aperture/plasticity
+        # posteriors через update_personal — graceful degradation.
+        self._input_intervals: deque = deque(maxlen=_PROXY_INPUT_WINDOW)
+        self._valence_recent: deque = deque(maxlen=_PROXY_VALENCE_WINDOW)
+        self._mode_switch_ts: deque = deque(maxlen=_PROXY_MODE_WINDOW)
+
     # ── Personal posteriors (Rule 9) ──────────────────────────────────────
 
     def update_personal(self, observations: dict) -> int:
@@ -243,6 +262,55 @@ class РГК:
             if state.update(observations):
                 applied += 1
         return applied
+
+    def _compute_proxy_observations(self) -> dict:
+        """Build proxy sensor values из rolling buffers. ∅ если samples < min.
+
+        Bounded statistics (CV, fraction-in-range, std-dev) — natural [0, 1]
+        без personal scale assumption; PersonalState учит свой baseline.
+        Slice 0c (Rule 9): graceful degradation без HRV.
+        """
+        obs: dict = {}
+
+        # Latency-based proxies из _input_intervals
+        n_intervals = len(self._input_intervals)
+        if n_intervals >= _PROXY_MIN_SAMPLES:
+            mean_iv = sum(self._input_intervals) / n_intervals
+            if mean_iv > 0:
+                # Coefficient of variation (sigma/mean) — bounded ~[0, 1] для
+                # most distributions; >1 = high jitter.
+                squared_diffs = [(x - mean_iv) ** 2 for x in self._input_intervals]
+                stdev = (sum(squared_diffs) / n_intervals) ** 0.5
+                cv = min(1.0, stdev / mean_iv)
+                obs["response_latency_var"] = cv
+                obs["inter_interaction_regularity"] = 1.0 - cv
+            # Rapid input fraction — natural [0, 1]
+            rapid = sum(1 for iv in self._input_intervals
+                         if iv < _RAPID_INPUT_THRESHOLD_S)
+            obs["rapid_input_burst"] = rapid / n_intervals
+
+        # Sentiment volatility из _valence_recent (signed [-1, 1]).
+        n_val = len(self._valence_recent)
+        if n_val >= _PROXY_MIN_SAMPLES:
+            mean_v = sum(self._valence_recent) / n_val
+            squared = [(v - mean_v) ** 2 for v in self._valence_recent]
+            stdev_v = (sum(squared) / n_val) ** 0.5
+            # stdev для valence ∈ [-1, 1] bounded ~[0, 1].
+            obs["sentiment_volatility"] = min(1.0, stdev_v)
+            # Calm streak: fraction recent valence > 0 (positive sentiment).
+            calm = sum(1 for v in self._valence_recent if v > 0)
+            obs["calm_sentiment_streak"] = calm / n_val
+
+        # Mode switch frequency: switches per minute в окне.
+        n_sw = len(self._mode_switch_ts)
+        if n_sw >= _PROXY_MIN_SAMPLES:
+            span = self._mode_switch_ts[-1] - self._mode_switch_ts[0]
+            if span > 0:
+                rate_per_min = (n_sw - 1) / (span / 60.0)
+                # Normalize: ~1 switch/min = high (1.0), 0 = none.
+                obs["mode_switch_frequency"] = min(1.0, rate_per_min / 2.0)
+
+        return obs
 
     # ── User feeds ────────────────────────────────────────────────────────
 
@@ -312,9 +380,14 @@ class РГК:
     def u_chat(self, sentiment: float):
         s = max(-1.0, min(1.0, float(sentiment)))
         self.valence.feed(s)
-        # Rule 9: sentiment normalized к [0, 1] для valence_trend proxy
-        # (valence axis sам уже [-1, 1], для PersonalState нормализуем).
-        self.update_personal({"valence_trend": (s + 1.0) / 2.0})
+        # Slice 0c: track raw valence для volatility / calm-streak proxies
+        self._valence_recent.append(s)
+        # Rule 9: direct valence_trend (instantaneous) + proxy aggregates
+        # из rolling buffer.
+        obs = {"valence_trend": (s + 1.0) / 2.0}
+        proxy_obs = self._compute_proxy_observations()
+        obs.update(proxy_obs)
+        self.update_personal(obs)
 
     def u_plan(self, completed: int, planned: int):
         if planned > 0:
@@ -331,22 +404,42 @@ class РГК:
     # ── User bespoke (focus residue, checkin, ACh/GABA feeders, boost) ─────
 
     def u_register_input(self, now=None):
-        """User-event timestamp save. Используется для idle-timer / sync-seeking."""
+        """User-event timestamp save. Используется для idle-timer / sync-seeking
+        + Slice 0c proxy extraction (latency variance / rapid burst)."""
         import time as _t
-        self._last_input_ts = now if now is not None else _t.time()
+        ts = now if now is not None else _t.time()
+        if self._last_input_ts is not None:
+            interval = ts - self._last_input_ts
+            if interval > 0:
+                self._input_intervals.append(interval)
+        self._last_input_ts = ts
+        # Rule 9: feed proxy posterior с computed observations
+        proxy_obs = self._compute_proxy_observations()
+        if proxy_obs:
+            self.update_personal(proxy_obs)
 
     def u_focus_bump(self, mode_id, now=None):
         """+0.05 если rapid input (<30 сек) + 0.15 если mode switch.
-        Tracking timer в _last_focus_input_ts, _last_focus_mode_id."""
+        Tracking timer в _last_focus_input_ts, _last_focus_mode_id.
+
+        Slice 0c: mode switches tracked in _mode_switch_ts → mode_switch_frequency
+        proxy для aperture/plasticity posteriors.
+        """
         import time as _t
         if now is None:
             now = _t.time()
         if (self._last_focus_input_ts is not None
                 and (now - self._last_focus_input_ts) < 30):
             self.focus_residue = min(1.0, self.focus_residue + 0.05)
-        if (mode_id and self._last_focus_mode_id
-                and mode_id != self._last_focus_mode_id):
+        switched = (mode_id and self._last_focus_mode_id
+                    and mode_id != self._last_focus_mode_id)
+        if switched:
             self.focus_residue = min(1.0, self.focus_residue + 0.15)
+            self._mode_switch_ts.append(now)
+            # Rule 9: feed proxy posterior с computed observations
+            proxy_obs = self._compute_proxy_observations()
+            if proxy_obs:
+                self.update_personal(proxy_obs)
         self._last_focus_mode_id = mode_id or self._last_focus_mode_id
         self._last_focus_input_ts = now
 
