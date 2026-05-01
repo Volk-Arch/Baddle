@@ -246,6 +246,10 @@ class РГК:
         # Replaces W16.3 bias_per_category in data/calibration.json.
         self.personal_categories: dict = {}
 
+        # Slice 0f: activity_log integration — last stop timestamp для
+        # rest_gap computation. Не сериализуется (transient).
+        self._last_activity_stop_ts: float | None = None
+
     # ── Personal posteriors (Rule 9) ──────────────────────────────────────
 
     def update_personal(self, observations: dict) -> int:
@@ -267,6 +271,26 @@ class РГК:
             if state.update(observations):
                 applied += 1
         return applied
+
+    def emit_session_completed(self, duration_min: float) -> None:
+        """Slice 0f: activity_log → session_duration observation.
+
+        tanh-normalized duration: 30min→0.46, 60min→0.76, 120min→0.96.
+        Long sustained focus → high session_duration → hyst + damping ↑.
+        """
+        if duration_min <= 0:
+            return
+        import math as _m
+        sig = _m.tanh(float(duration_min) / 60.0)
+        self.update_personal({"session_duration": max(0.0, min(1.0, sig))})
+
+    def emit_rest_gap(self, gap_min: float) -> None:
+        """Slice 0f: gap между sessions → rest_gap observation для damping."""
+        if gap_min <= 0:
+            return
+        import math as _m
+        sig = _m.tanh(float(gap_min) / 30.0)  # 30min → ~0.76
+        self.update_personal({"rest_gap": max(0.0, min(1.0, sig))})
 
     def update_personal_category(self, category: str, observations: dict) -> bool:
         """Per-category posterior update (Slice 0e).

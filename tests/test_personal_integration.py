@@ -456,6 +456,9 @@ def slice_0d_prior():
             "valence_trend":     {"valence": 0.7, "gain": 0.4},
             "sentiment_volatility": {"valence": 0.6},
             "calm_sentiment_streak": {"valence": 0.4, "damping": 0.4},
+            # Slice 0f activity_log signals
+            "session_duration":  {"hyst": 0.3, "damping": 0.3},
+            "rest_gap":          {"damping": 0.5},
         },
     }
     set_prior_cache(data)
@@ -588,6 +591,33 @@ def test_valence_personal_uses_unit_domain(slice_0d_prior):
 
 
 # ── Granny-vs-guy через checkin (highest-reliability path) ───────────────
+
+
+def test_emit_session_completed_updates_hyst_damping(slice_0d_prior):
+    """Slice 0f: session_duration → hyst (0.3) + damping (0.3)."""
+    rgk = РГК()
+    initial_hyst = rgk.personal["hyst"].evidence_count
+    initial_damping = rgk.personal["damping"].evidence_count
+    rgk.emit_session_completed(60.0)  # 60 min focused session
+    assert rgk.personal["hyst"].evidence_count == initial_hyst + 1
+    assert rgk.personal["damping"].evidence_count == initial_damping + 1
+
+
+def test_emit_session_zero_duration_no_op(slice_0d_prior):
+    rgk = РГК()
+    rgk.emit_session_completed(0)
+    rgk.emit_session_completed(-5)
+    for state in rgk.personal.values():
+        assert state.evidence_count == 0
+
+
+def test_emit_rest_gap_updates_damping(slice_0d_prior):
+    """Slice 0f: rest_gap → damping (0.5 primary)."""
+    rgk = РГК()
+    initial_damping = rgk.personal["damping"].variance
+    rgk.emit_rest_gap(30.0)
+    assert rgk.personal["damping"].evidence_count >= 1
+    assert rgk.personal["damping"].variance < initial_damping
 
 
 def test_granny_vs_guy_via_checkin(slice_0d_prior):
