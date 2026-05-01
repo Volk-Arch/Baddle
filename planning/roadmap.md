@@ -209,7 +209,22 @@ Tasks bias correction — absorbed в Slice 0e per-category PersonalState poster
 - [ ] **`UserState → sensor stream` migration** — мигрировать `update_from_hrv` на `stream.latest_hrv_aggregate()` + `stream.recent_activity()`. ~15 call-sites. Блокирует реальные адаптеры.
 - [ ] **`AppleWatchAdapter`** — через HealthKit export или Shortcuts API. Sparse HR. Confidence 0.8.
 - [ ] **HRV-аналитика** — VO2max тест (Cooper / Åstrand / step), HRR (Heart Rate Recovery), «Аварийный режим коробки» детектор (хронический симпатический перегруз).
-- [ ] **Event-based HRV compression** — `hrv_events.jsonl` вместо raw RR. События: `rest_baseline_update`, `activity_start/peak/recovery`, `coherence_shift`, `anomaly_spike`, `autonomic_strain`. Сейчас `data/sensor_readings.jsonl` пишет каждый 10-й RR (≥6h непрерывной записи без compression растёт linearly).
+- [ ] **Event-based HRV compression** — `hrv_events.jsonl` вместо raw RR на диске. Сейчас `data/sensor_readings.jsonl` пишет каждый 10-й RR (≥6h без compression растёт linearly).
+
+   **Принцип:** в RAM держим full RR (rolling 2-5 минут — `manager.rr_buffer` + `SensorStream._buf` уже это делают), на диск пишем **только события**: смены зоны + anomalies + periodic baseline checkpoints. «10 минут возле RR≈700 в healthy_load» → один `zone_window` event, не 600 raw записей.
+
+   **Event типы:**
+   - `zone_window` — accumulator: `{start_ts, end_ts, zone, mean_rr, mean_rmssd, mean_coherence, sample_count}`. Открывается на zone enter, закрывается на exit.
+   - `transition` — `{ts, from_zone, to_zone, trigger}`. Trigger = «coherence_drop» / «activity_spike» / «recovery» / «sustained_stress».
+   - `anomaly_spike` — `{ts, kind, value, baseline_dev}`. Где `kind ∈ {rmssd_crash, coherence_loss, hr_jump}` и `baseline_dev = (current - personal_baseline) / personal_sigma` (читает `personal["hyst"]` per Rule 9, требует **adaptive baseline** item выше).
+   - `rest_baseline_update` — periodic checkpoint каждые N минут стабильности: «baseline drift'нул на X».
+   - `autonomic_strain` — sustained симпатикa >Tмин (chronic stress signal).
+
+   **Implementation:** `src/sensors/event_compressor.py` (~150 LOC) — состояние `current_zone`, `zone_buffer`, `last_transition_ts`. Hook в `SensorStream.push()` или отдельный consumer на `manager.rr_buffer` snapshots. Disk write только на event emit. `sensor_readings.jsonl` raw RR — отключить.
+
+   **Зависимости:** Adaptive RMSSD baseline (выше) — без personal baseline anomaly_spike thresholds median-person. Можно делать blanket с physical thresholds сначала, переключиться когда baseline ready.
+
+   **Estimate:** ~2-3ч после adaptive baseline.
 - [ ] **Adaptive RMSSD baseline** — `hrv_to_baddle_state` сейчас использует hardcoded thresholds (`rmssd/80.0` для stress, `(rmssd-15)/65` для recovery — Shaffer & Ginsberg median-person). По Rule 9 baseline должен быть personal: feed observed RMSSD в `personal["hyst"]` posterior уже происходит через `u_hrv()`, но `hrv_to_baddle_state` посterior НЕ читает — bias'ит классификацию для users с low/high baseline. Fix: stress = `1 - (rmssd / personal_p95)` где `personal_p95` derived from posterior. ~1-2ч.
 
 ### UX / еда / план
