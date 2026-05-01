@@ -394,3 +394,150 @@ def test_list_needing_estimate_excludes_other_dates():
     tasks.add_task("today-no-est")
     needing_other = tasks.list_needing_estimate("2030-01-01")
     assert needing_other == []
+
+
+# ── Power inputs (V / U / interest / contours) — data layer 2026-05-01 ───
+
+
+def test_add_task_with_power_inputs():
+    tid = tasks.add_task(
+        "deep work",
+        category="work",
+        volume=0.8,
+        uncertainty=0.6,
+        interest=0.9,
+        contours={"phys": 0.05, "affect": 0.15, "cogload": 0.8},
+    )
+    t = tasks.get_task(tid)
+    assert t["volume"] == 0.8
+    assert t["uncertainty"] == 0.6
+    assert t["interest"] == 0.9
+    assert t["contours"] == {"phys": 0.05, "affect": 0.15, "cogload": 0.8}
+
+
+def test_add_task_power_inputs_default_none():
+    tid = tasks.add_task("plain")
+    t = tasks.get_task(tid)
+    assert t["volume"] is None
+    assert t["uncertainty"] is None
+    assert t["interest"] is None
+    assert t["contours"] is None
+
+
+def test_add_task_power_inputs_clamped_to_unit():
+    tid = tasks.add_task("a", volume=2.0, uncertainty=-0.5, interest=1.5)
+    t = tasks.get_task(tid)
+    assert t["volume"] == 1.0
+    assert t["uncertainty"] == 0.0
+    assert t["interest"] == 1.0
+
+
+def test_add_task_contours_normalized_to_sum_one():
+    """Юзер может дать ratio (1,1,1) — нормализуется в (1/3,1/3,1/3)."""
+    tid = tasks.add_task("a", contours={"phys": 1.0, "affect": 1.0, "cogload": 1.0})
+    c = tasks.get_task(tid)["contours"]
+    assert abs(sum(c.values()) - 1.0) < 1e-6
+    assert all(abs(v - 1.0/3) < 1e-6 for v in c.values())
+
+
+def test_add_task_contours_missing_key_rejected():
+    tid = tasks.add_task("a", contours={"phys": 0.5, "cogload": 0.5})  # affect missing
+    assert tasks.get_task(tid)["contours"] is None
+
+
+def test_add_task_contours_negative_rejected():
+    tid = tasks.add_task(
+        "a",
+        contours={"phys": -0.1, "affect": 0.5, "cogload": 0.6},
+    )
+    assert tasks.get_task(tid)["contours"] is None
+
+
+def test_add_task_contours_non_dict_rejected():
+    tid = tasks.add_task("a", contours=[0.3, 0.3, 0.4])
+    assert tasks.get_task(tid)["contours"] is None
+
+
+def test_add_task_contours_zero_total_rejected():
+    tid = tasks.add_task("a", contours={"phys": 0.0, "affect": 0.0, "cogload": 0.0})
+    assert tasks.get_task(tid)["contours"] is None
+
+
+def test_update_task_estimates_partial():
+    tid = tasks.add_task("a", volume=0.5)
+    assert tasks.update_task_estimates(tid, uncertainty=0.7) is True
+    t = tasks.get_task(tid)
+    assert t["volume"] == 0.5  # untouched
+    assert t["uncertainty"] == 0.7
+
+
+def test_update_task_estimates_all_fields():
+    tid = tasks.add_task("a")
+    assert tasks.update_task_estimates(
+        tid,
+        volume=0.4, uncertainty=0.3, interest=0.6,
+        estimated_complexity=0.5,
+        contours={"phys": 0.2, "affect": 0.3, "cogload": 0.5},
+    ) is True
+    t = tasks.get_task(tid)
+    assert t["volume"] == 0.4
+    assert t["uncertainty"] == 0.3
+    assert t["interest"] == 0.6
+    assert t["estimated_complexity"] == 0.5
+    assert t["contours"] == {"phys": 0.2, "affect": 0.3, "cogload": 0.5}
+
+
+def test_update_task_estimates_none_args_returns_false():
+    tid = tasks.add_task("a")
+    assert tasks.update_task_estimates(tid) is False
+
+
+def test_update_task_estimates_unknown_id_false():
+    assert tasks.update_task_estimates("nope", volume=0.5) is False
+
+
+def test_update_task_estimates_invalid_contours_skipped():
+    """Invalid contours не прерывает остальные fields."""
+    tid = tasks.add_task("a")
+    assert tasks.update_task_estimates(
+        tid, volume=0.7, contours={"phys": 0.5},  # missing keys
+    ) is True
+    t = tasks.get_task(tid)
+    assert t["volume"] == 0.7
+    assert t["contours"] is None
+
+
+def test_list_needing_estimate_field_param():
+    tasks.add_task("has-vol", volume=0.5)
+    tid_no_vol = tasks.add_task("no-vol")
+    needing = tasks.list_needing_estimate(field="volume")
+    ids = {t["id"] for t in needing}
+    assert tid_no_vol in ids
+    assert len(ids) == 1
+
+
+def test_list_needing_estimate_invalid_field_raises():
+    with pytest.raises(ValueError):
+        tasks.list_needing_estimate(field="not_a_power_input")
+
+
+def test_list_missing_power_inputs_reports_all_missing():
+    tid_a = tasks.add_task("a", volume=0.5)  # missing U/interest/complexity
+    tid_b = tasks.add_task(
+        "b", volume=0.5, uncertainty=0.5, interest=0.5,
+        estimated_complexity=0.5,
+    )  # nothing missing
+    missing = tasks.list_missing_power_inputs()
+    by_id = {t["id"]: t for t in missing}
+    assert tid_a in by_id
+    assert tid_b not in by_id
+    assert set(by_id[tid_a]["_missing"]) == {
+        "uncertainty", "interest", "estimated_complexity",
+    }
+
+
+def test_list_missing_power_inputs_excludes_done():
+    tid = tasks.add_task("a")
+    tasks.complete_task(tid)
+    missing = tasks.list_missing_power_inputs()
+    assert missing == []

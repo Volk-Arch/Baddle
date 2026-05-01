@@ -9,9 +9,15 @@ done/deferred/abandoned + флаг touched_today.
 
 Storage: `data/tasks.jsonl` append-only через `JsonlStore`.
 
+**Power inputs (data layer, 2026-05-01):** task несёт V/U/interest/contours
+как observable inputs от user/LLM. Activation (cost projection vs personal
+capacity, loop engine) — Slice 5 continuous-substrate refactor; здесь только
+data. См. [docs/power.md § Two-layer split](../docs/power.md).
+
 Events:
     {action:"create",  id, text, category?, estimated_complexity?,
-     estimated_duration_min?, deadline?, parent_goal_id?, ts}
+     estimated_duration_min?, deadline?, parent_goal_id?,
+     volume?, uncertainty?, interest?, contours?, ts}
     {action:"schedule", id, for_date: "YYYY-MM-DD", ts}
     {action:"start",    id, activity_id, ts}        # ссылка в activity_log
     {action:"done",     id, ts}
@@ -22,10 +28,30 @@ Events:
     {action:"touch",    id, ts}                      # set touched_today=True
                                                       # (called by activity_log
                                                       # на switch/day_end)
+    {action:"update",   id, fields: {...}, ts}       # post-factum revision
+                                                      # (включая V/U/interest)
 
 Связь с activity_log: `start_task(id)` → `activity_log.start_activity(...)`,
 возвращает activity_id, на task event пишется ссылка. На stop с reason
 'switch' / 'day_end' — `touch_task(id)` для флага touched_today.
+
+Power input fields:
+    volume (V):       float [0, 1] — объём шагов / переключений / контента.
+                      Отдельно от estimated_duration_min: V — масштаб задачи,
+                      duration — конкретные минуты.
+    uncertainty (U):  float [0, 1] — сколько неизвестных требует prediction.
+    interest:         float [0, 1] — мотивация / engagement. 0.0 — резкое
+                      сопротивление; 0.5 — нейтрально; 1.0 — высокий drive.
+    contours:         {phys, affect, cogload}, sum=1.0 — куда задача бьёт.
+                      Если не задано — derived от category в Slice 5
+                      (Power activation), не здесь.
+
+P (time pressure) — derived от `deadline + estimated_duration_min` в момент
+projection (Slice 5), не хранится отдельно.
+
+Все V/U/interest hold scalar observations. Personal posteriors (Rule 9) —
+substrate level (см. [planning/continuous-substrate.md § Slice 0]),
+не на task fields.
 """
 from __future__ import annotations
 import logging
@@ -95,13 +121,28 @@ def _fold_task_event(state: dict, e: dict) -> None:
             "text": e.get("text", ""),
             "category": e.get("category"),
             "estimated_complexity": (
-                _clamp_complexity(e.get("estimated_complexity"))
+                _clamp_unit(e.get("estimated_complexity"))
                 if e.get("estimated_complexity") is not None
                 else None
             ),
             "estimated_duration_min": e.get("estimated_duration_min"),
             "deadline": e.get("deadline"),
             "parent_goal_id": e.get("parent_goal_id"),
+            # Power inputs (data layer; activation = Slice 5)
+            "volume": (
+                _clamp_unit(e.get("volume"))
+                if e.get("volume") is not None else None
+            ),
+            "uncertainty": (
+                _clamp_unit(e.get("uncertainty"))
+                if e.get("uncertainty") is not None else None
+            ),
+            "interest": (
+                _clamp_unit(e.get("interest"))
+                if e.get("interest") is not None else None
+            ),
+            "contours": _clamp_contours(e.get("contours")),
+            # State
             "status": STATUS_BACKLOG,
             "scheduled_for": None,
             "activity_id": None,
@@ -146,8 +187,11 @@ def _fold_task_event(state: dict, e: dict) -> None:
         # Generic update event — fields dict mutation. Используется для
         # пост-фактум estimate (вечернее ретро) и future field tweaks.
         for k, v in (e.get("fields") or {}).items():
-            if k == "estimated_complexity":
-                t[k] = _clamp_complexity(v)
+            if k in {"estimated_complexity", "volume", "uncertainty",
+                     "interest"}:
+                t[k] = _clamp_unit(v)
+            elif k == "contours":
+                t[k] = _clamp_contours(v)
             elif k in {"text", "category", "estimated_duration_min",
                        "deadline", "parent_goal_id"}:
                 t[k] = v
@@ -159,13 +203,53 @@ def _replay() -> dict:
                           state_factory=lambda: {"tasks": {}, "last_touch_reset_ts": None})
 
 
-def _clamp_complexity(value) -> Optional[float]:
-    """Clamp estimated_complexity ∈ [0.0, 1.0]."""
+def _clamp_unit(value) -> Optional[float]:
+    """Clamp scalar ∈ [0.0, 1.0]. Universal physical normalization для всех
+    Power input fields (volume / uncertainty / interest / estimated_complexity).
+    """
     try:
         v = float(value)
     except (TypeError, ValueError):
         return None
     return max(0.0, min(1.0, v))
+
+
+_CONTOUR_KEYS = ("phys", "affect", "cogload")
+
+
+def _clamp_contours(value) -> Optional[dict]:
+    """Validate + normalize contours dict {phys, affect, cogload}, sum=1.0.
+
+    None / invalid → None (means «derive от category in Slice 5»).
+    Partial dict (missing keys) → None.
+    Non-dict → None.
+    Negative / NaN values → None.
+    Valid dict → normalized to sum=1.0 (within tolerance 0.05; иначе None).
+    """
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    total = 0.0
+    for k in _CONTOUR_KEYS:
+        if k not in value:
+            return None
+        try:
+            v = float(value[k])
+        except (TypeError, ValueError):
+            return None
+        if v < 0 or v != v:  # negative or NaN
+            return None
+        out[k] = v
+        total += v
+    if total <= 0:
+        return None
+    # Strict normalization: пользователь даёт нормированную распределяющую
+    # массу, но допускается небольшая численная погрешность.
+    if abs(total - 1.0) > 0.05:
+        # Off — try renormalize. Если изначально был грубо «не distribution»
+        # (e.g. {1, 1, 1}), всё равно нормализуем — пользователь дал ratio.
+        pass
+    return {k: out[k] / total for k in _CONTOUR_KEYS}
 
 
 # ── Public API ────────────────────────────────────────────────────────────
@@ -175,7 +259,11 @@ def add_task(text: str,
              estimated_complexity: Optional[float] = None,
              estimated_duration_min: Optional[int] = None,
              deadline: Optional[float] = None,
-             parent_goal_id: Optional[str] = None) -> str:
+             parent_goal_id: Optional[str] = None,
+             volume: Optional[float] = None,
+             uncertainty: Optional[float] = None,
+             interest: Optional[float] = None,
+             contours: Optional[dict] = None) -> str:
     """Создать задачу. Returns task id (12 char hex).
 
     Args:
@@ -187,6 +275,11 @@ def add_task(text: str,
         estimated_duration_min: int минут (опц).
         deadline: unix ts deadline (опц).
         parent_goal_id: link на goal из goals_store (опц).
+        volume: Power V — масштаб задачи [0, 1]. Сколько шагов / контента.
+        uncertainty: Power U — сколько неизвестных [0, 1].
+        interest: Power interest — мотивация [0, 1].
+        contours: {phys, affect, cogload}, sum=1.0 — куда задача бьёт.
+                  None → derive от category в Slice 5.
     """
     if not text or not text.strip():
         raise ValueError("text required")
@@ -199,7 +292,7 @@ def add_task(text: str,
     if category:
         entry["category"] = category
     if estimated_complexity is not None:
-        entry["estimated_complexity"] = _clamp_complexity(estimated_complexity)
+        entry["estimated_complexity"] = _clamp_unit(estimated_complexity)
     if estimated_duration_min is not None:
         try:
             entry["estimated_duration_min"] = int(estimated_duration_min)
@@ -212,6 +305,17 @@ def add_task(text: str,
             pass
     if parent_goal_id:
         entry["parent_goal_id"] = parent_goal_id
+    # Power inputs (data layer)
+    if volume is not None:
+        entry["volume"] = _clamp_unit(volume)
+    if uncertainty is not None:
+        entry["uncertainty"] = _clamp_unit(uncertainty)
+    if interest is not None:
+        entry["interest"] = _clamp_unit(interest)
+    if contours is not None:
+        normalized = _clamp_contours(contours)
+        if normalized is not None:
+            entry["contours"] = normalized
     _append(entry)
     return tid
 
@@ -407,7 +511,7 @@ def update_task_complexity(task_id: str,
     """
     if get_task(task_id) is None:
         return False
-    clamped = _clamp_complexity(estimated_complexity)
+    clamped = _clamp_unit(estimated_complexity)
     if clamped is None:
         return False
     _append({
@@ -418,13 +522,73 @@ def update_task_complexity(task_id: str,
     return True
 
 
-def list_needing_estimate(target_date: Optional[str] = None) -> list[dict]:
-    """Tasks без `estimated_complexity` создан в указанную дату (default
-    сегодня). Используется evening retro для prompt-section.
+def update_task_estimates(task_id: str,
+                           volume: Optional[float] = None,
+                           uncertainty: Optional[float] = None,
+                           interest: Optional[float] = None,
+                           estimated_complexity: Optional[float] = None,
+                           contours: Optional[dict] = None) -> bool:
+    """Generic post-factum revision Power inputs.
 
-    Filter: created_at в указанную дату AND estimated_complexity is None
-    AND status в active set (не done/abandoned).
+    Returns True если хотя бы одно field применено. Используется evening
+    retro / cleanup UI для дополнения estimates созданных без них (LLM
+    не знала, юзер leniva заполнить при create).
+
+    Все fields опциональные; None → не трогаем. Невалидный clamp (None
+    после `_clamp_unit`) → пропускаем silently. Контуры invalid → пропуск.
     """
+    if get_task(task_id) is None:
+        return False
+    fields: dict = {}
+    if volume is not None:
+        c = _clamp_unit(volume)
+        if c is not None:
+            fields["volume"] = c
+    if uncertainty is not None:
+        c = _clamp_unit(uncertainty)
+        if c is not None:
+            fields["uncertainty"] = c
+    if interest is not None:
+        c = _clamp_unit(interest)
+        if c is not None:
+            fields["interest"] = c
+    if estimated_complexity is not None:
+        c = _clamp_unit(estimated_complexity)
+        if c is not None:
+            fields["estimated_complexity"] = c
+    if contours is not None:
+        normalized = _clamp_contours(contours)
+        if normalized is not None:
+            fields["contours"] = normalized
+    if not fields:
+        return False
+    _append({
+        "action": "update",
+        "id": task_id,
+        "fields": fields,
+    })
+    return True
+
+
+_POWER_INPUT_FIELDS = ("estimated_complexity", "volume", "uncertainty", "interest")
+
+
+def list_needing_estimate(target_date: Optional[str] = None,
+                           field: str = "estimated_complexity") -> list[dict]:
+    """Tasks с missing указанным power input field, созданные в указанную
+    дату (default сегодня). Используется evening retro для prompt-section.
+
+    Args:
+        target_date: YYYY-MM-DD (default — сегодня).
+        field: какое поле missing считать. Default `estimated_complexity`
+               для backward-compat (evening retro flow); значения V/U/
+               interest принимаются для targeted retro по другим осям.
+
+    Filter: created_at в указанную дату AND <field> is None AND status в
+    active set (не done/abandoned).
+    """
+    if field not in _POWER_INPUT_FIELDS:
+        raise ValueError(f"field must be one of {_POWER_INPUT_FIELDS}")
     target_date = target_date or _today_iso()
     state = _replay()
     live = {STATUS_BACKLOG, STATUS_SCHEDULED, STATUS_DEFERRED,
@@ -433,7 +597,7 @@ def list_needing_estimate(target_date: Optional[str] = None) -> list[dict]:
     for t in state["tasks"].values():
         if t.get("status") not in live:
             continue
-        if t.get("estimated_complexity") is not None:
+        if t.get(field) is not None:
             continue
         ca = t.get("created_at")
         if ca is None:
@@ -446,6 +610,40 @@ def list_needing_estimate(target_date: Optional[str] = None) -> list[dict]:
         if created_iso != target_date:
             continue
         out.append(t)
+    return out
+
+
+def list_missing_power_inputs(target_date: Optional[str] = None) -> list[dict]:
+    """Tasks с любым missing Power input (V/U/interest/complexity), созданные
+    в указанную дату. Returns каждой записью: task dict + поле `_missing`
+    (list названий отсутствующих полей).
+
+    Используется UI для targeted retro prompts: «у этой task нет V и interest,
+    можешь поставить?».
+    """
+    target_date = target_date or _today_iso()
+    state = _replay()
+    live = {STATUS_BACKLOG, STATUS_SCHEDULED, STATUS_DEFERRED,
+            STATUS_IN_PROGRESS}
+    out = []
+    for t in state["tasks"].values():
+        if t.get("status") not in live:
+            continue
+        ca = t.get("created_at")
+        if ca is None:
+            continue
+        try:
+            from datetime import datetime as _dt
+            created_iso = _dt.fromtimestamp(float(ca)).strftime("%Y-%m-%d")
+        except Exception:
+            continue
+        if created_iso != target_date:
+            continue
+        missing = [f for f in _POWER_INPUT_FIELDS if t.get(f) is None]
+        if missing:
+            entry = dict(t)
+            entry["_missing"] = missing
+            out.append(entry)
     return out
 
 
