@@ -1,6 +1,6 @@
 # Архитектурные правила Baddle
 
-> Семь правил, на которые проект коллапсирует. Каждая фича — выражение одного из них; новый тип логики — расширение конкретного правила, не отдельная подсистема.
+> Девять правил, на которые проект коллапсирует. Каждая фича — выражение одного из них; новый тип логики — расширение конкретного правила, не отдельная подсистема.
 
 ---
 
@@ -150,6 +150,48 @@
 
 ---
 
+## Правило 9 — Параметры это distributions, не константы
+
+**Контракт:** substrate primitive держит posterior distribution `(mean, variance, evidence_count)` от observations, не stored constant. Personal layer (baseline / range / time-constants / capacity per axis) обновляется online Bayesian update'ом по любым доступным sensor channels (multi-source proxy). Cold start = median-person prior из public norms; convergence к personal через накопление evidence — variance сужается, drift_rate замедляется автоматически.
+
+**Откуда долг возникает:** stored constant в substrate (`decay=0.9`, `baseline=0.5`, `threshold=0.35`, `weight=0.8`) предполагает «средний человек = константа, подкрутим под Igor'а». Реальность: бабушкин HRV baseline ≠ парня; женский цикл ≠ мужского; recovery после стресса — индивидуально. Любая stored constant либо overfit'ит под одного user'а, либо underfit'ит для всех остальных. Признак: «нужно подождать 2 недели и подкрутить» = калибровочная фаза вместо continuous Bayesian convergence.
+
+**Структурные исключения (числа допустимы):**
+- **Physical boundaries `[0, 1]` / `[-1, 1]`** — нормализация, physical constraint, не tuning.
+- **Topology signs (`±1` на edges)** — направление связи, structural не numeric.
+- **Bayesian primitives** (Beta-prior `α/β`, Gaussian `σ`) — математический primitive, не калибрация.
+- **Compensation `δ = k × personal_σ`** — derived from variance; `k` обоснован статистически (2σ ≈ 95% baseline tolerance), не free.
+- **Median-person prior seed** — initial baseline из public norms (HRV nominal range, RT distribution). Обоснован как «средний человек», не как «средний Igor». Drift'ит к personal по мере evidence.
+
+**Артефакты (формы — должны стать posterior'ами):**
+
+- Fixed `Decays.X = 0.9 / 0.95` для substrate axes — должен быть `personal_τ` derived from observed recovery times после deviation events
+- `baseline = 0.5` hardcoded — должен быть `personal_baseline` (long-window EMA 7-30d на каждом sensor)
+- `clamp(value, 0, 1)` без personal scale — должен быть `(value - personal_min) / (personal_max - personal_min)` с rolling window
+- One-sensor-per-axis маппинг (HRV→hyst, engagement→gain) — должен быть **multi-source weighted aggregate**. Если primary sensor (Polar) отсутствует — proxies (response latency, sentiment volatility, interaction regularity) поддерживают axis с более широким CI
+- Loop activation weights `r1 = 0.8 × d + 0.6 × h - ...` — initial seed weights из bio prior; адаптация через `B4_Calibration` пропорциональная `sync_error trend`, не stored constants
+- «Calibration phase» как отдельная стадия — заменяется continuous online posterior update с первого тика
+
+**Принцип:** substrate state = `(posterior_mean, posterior_variance, evidence_count)`, не один float. Variance известно — system **знает где она не уверена** и держится консервативнее (compensation triggers conservative при wide CI; prior dominates дольше). Convergence — emergent property Bayesian update, не отдельный step.
+
+**Что замена даёт:**
+
+- Persona = statistical signature substrate'а во времени, не enum. Бабушка / парень / девушка проявляются автоматически через personal posteriors — без явных полей возраст/пол.
+- Cold start работает с первого тика на median-person prior; не нужны calibration UI / «wait 2 weeks» notices.
+- Sensor-agnostic: HRV есть → narrow CI быстро; HRV нет → proxies держат axis с wider CI, system не падает.
+- Bayesian decay: variance сужается с evidence, drift_rate замедляется автоматически — нет ручной подкрутки.
+- Self-knowledge: system **знает что не знает** через variance — UI может честно показывать «calibration confidence».
+
+**Каркас:** не отдельный модуль. Это слой над Resonator (substrate primitives) и Power концептами. `PersonalState` wrapper с `(mean, var, sensors_weights, evidence_count)` per primitive. Multi-source aggregator для proxy feeds. Median-person seed из `data/median_person.json` (public norms). См. [planning/continuous-substrate.md § Slice 0](../planning/continuous-substrate.md).
+
+**Что коллапсируется:** `Decays.NEURO_DOPAMINE = 0.9` фиксированный → `personal_τ` derived; `hrv_base_tod` per time-of-day → расширяется на personal_baseline 7-30d; one-sensor-per-axis → multi-source aggregator; W15.4 calibration phase → встраивается в B4_Calibration петлю; «median-person bias» из W16.3 → переинтерпретация как initial seed для PersonalState'ов.
+
+**Связь с Правилом 8:** Правило 8 говорит «не дискретное в decision layer; continuous observable». Правило 9 идёт глубже: continuous значит **distribution per person**, не stored point. Composable: Rule 8 убирает discrete switch'и, Rule 9 говорит как хранить continuous primitives.
+
+**Связано:** [Правило 8](#правило-8--discrete-buckets-и-hardcoded-thresholds--архитектурный-долг) (composable), [planning/continuous-substrate.md § Slice 0](../planning/continuous-substrate.md) (implementation), [docs/synchronization.md](synchronization.md) (Beta-prior infrastructure уже в коде, расширяется на substrate primitives), [docs/calibration.md](calibration.md) (median-person prior как seed).
+
+---
+
 ## Фильтр для новых фич
 
 Любая новая фича проходит через filter:
@@ -159,7 +201,8 @@
 3. **Это новый тип ноды графа?** — OK, через `record(type=...)` (Правило 3).
 4. **Это новый chem axis?** — OK, добавить в `Resonator.__init__` + `balance()` coverage + 1 feeder (Правило 6).
 5. **Branch'ит ли на дискретный bucket / hardcoded threshold для решения?** — **СТОП по Правилу 8**. Reformulate в continuous: `dev ∈ [0,1]` + weighted sum + smooth nonlinearity. Discrete остаётся только как UI label или physically bistable structure (R/C, balance corridor). «Нужно подождать данные подкрутить» = тот же признак — параметр не выводится из субстрата.
-6. **Это что-то что не влезает?** — **СТОП**. Или поверх 1-4 (тогда reformulate), или новое правило (редкий случай — серьёзно думать прежде чем добавлять).
+6. **Хранит stored constant как substrate parameter (decay / baseline / weight / threshold)?** — **СТОП по Правилу 9**. Reformulate как `PersonalState(mean, var, evidence)` posterior с median-person prior + multi-source observations. Если параметр действительно структурный (physical boundary, topology sign, Bayesian primitive) — задокументировать в exception list.
+7. **Это что-то что не влезает?** — **СТОП**. Или поверх 1-4 (тогда reformulate), или новое правило (редкий случай — серьёзно думать прежде чем добавлять).
 
 Если через 3+ месяца появляется реальная фича которая **честно не укладывается** — расширяем осознанно: документируем почему не влезло, обсуждаем что добавить (новое правило? изменить существующее?), не делаем bespoke escape hatch «на этот раз». Полу-абстракция хуже consistent bespoke — даёт иллюзию структуры без её гарантий.
 

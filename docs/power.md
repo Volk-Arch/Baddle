@@ -4,7 +4,13 @@
 
 Power — **единая ось измерения** (что считаем) этих скаляров. Не product-feature, а **дисциплина measurement**: одни оси, одни inputs, один substrate.
 
-> **Status (2026-05-01):** концепции зафиксированы; форма реализации перерабатывается под Правило 8 в continuous feedback-loop architecture. Текущая страница описывает concepts (что измеряем) и connection с substrate. Migration spec — [planning/continuous-substrate.md](../planning/continuous-substrate.md). Старая multiplicative-формула `Power = U × V × P × interest × chem_modulator` (история раздела ниже) — устарела как форма, концепты внутри неё остаются.
+> **Status (2026-05-01, обновлено):** концепции зафиксированы; форма реализации под двумя правилами — [Правило 8](architecture-rules.md) (continuous decision layer) и [Правило 9](architecture-rules.md) (substrate parameters это personal posteriors, не stored constants). Текущая страница описывает concepts (что измеряем) и connection с personal substrate. Migration spec — [planning/continuous-substrate.md](../planning/continuous-substrate.md). Старая multiplicative-формула `Power = U × V × P × interest × chem_modulator` (история раздела ниже) — устарела как форма, концепты внутри неё остаются.
+
+**Two-layer split реализации:**
+- **Power inputs (data layer)** — V, U, P, interest, contours как task fields в `data/tasks.jsonl`. Не зависит от continuous-substrate refactor. Реализуется первым (≈3-4ч).
+- **Power activation (logic layer)** — loop engine, dispatcher integration, cost projection vs personal capacity. Зависит от continuous-substrate Slice 0 (PersonalState) + Slice 5 (loop engine). После шага.
+
+Inputs выживают любой refactor — V/U/P/interest/contours концептуально правильны независимо от формы activation. Не пишем activation в multiplicative форме как fallback — это закрепит подгонки.
 
 ---
 
@@ -61,52 +67,60 @@ P = max(1, (T_norm / T_actual)^γ)
 
 С коэффициентами `γ ≈ 1.5-2.0`, `category_weights {phys: 0.3, affect: 0.5, cogload: 0.8}`, `chem_modulator()` с 8+ if/coeff, отдельным `bias_per_category EMA decay=0.9`. Эта форма — **архитектурный долг по Правилу 8** ([architecture-rules.md](architecture-rules.md)): требует калибровки коэффициентов, hardcoded thresholds, multiplicative chain без physical reason.
 
-### Что станет (continuous feedback graph)
+### Что станет (continuous feedback graph + personal posteriors)
 
 Концепции сохраняются, форма меняется:
 
 | Концепт Power | Старая форма | Новая форма |
 |---|---|---|
-| V — объём задачи | scalar в произведении | continuous `V_dev ∈ [0, 1]` (отклонение от daily baseline), узел в feedback graph |
+| V — объём задачи | scalar в произведении | continuous `V_dev ∈ [0, 1]` (отклонение от **personal** daily baseline), узел в feedback graph |
 | U — неизвестные | scalar в произведении | continuous `U_dev` + `trend` (растёт ли неопределённость?) |
 | P — time pressure | `(T_norm/T_actual)^γ` с free γ | continuous `P_dev` + linear weight + `active_if` gate (active при `deadline_near`) |
 | interest | multiplier 0.5..1.5 | узел `interest_dev`, участвует в R1_Flow loop (`interest↑ → drive → progress↑`) |
-| chem_state | `chem_modulator()` 8+ if/coeff | distributed edge gain modulation на edges feedback graph (а не multiplier на финальный скаляр) |
-| 3 контура | `category_weights` hardcoded | 3 параллельных feedback graph с одинаковой топологией (один концепт, три substrate'а) |
-| daily_spent | `_check_activity_cost` collector + Power.cogload aggregation | observable substrate'а `cogload_consumed_today`, loops читают directly |
-| bias_per_category | offline EMA с `decay=0.9` | initial seed + continuous adaptation через `B4_Calibration` петлю |
+| chem_state | `chem_modulator()` 8+ if/coeff | distributed edge gain modulation на edges feedback graph через PersonalState substrate |
+| 3 контура | `category_weights` hardcoded | 3 параллельных feedback graph с одинаковой топологией; **personal_capacity per contour** |
+| daily_spent | `_check_activity_cost` collector + Power.cogload aggregation | observable substrate'а `cogload_consumed_today`, normalized к personal_capacity |
+| bias_per_category | offline EMA с `decay=0.9` ожидание 2 нед | initial seed → continuous Bayesian posterior update; absorbed в PersonalState |
 
-**Каждая концепция → узел в feedback graph** с continuous `dev ∈ [0, 1]` + `trend ∈ [-1, 1]`. Связи между узлами — signed weighted edges с structural priors. Решения — competition доминантной петли + policy table.
+**Каждая концепция → узел в feedback graph** с continuous `dev ∈ [0, 1]` + `trend ∈ [-1, 1]`. Substrate inputs приходят **personal-normalized** через PersonalState ([Rule 9](architecture-rules.md), Slice 0). Связи между узлами — signed weighted edges с **initial seed weights** (не fixed); адаптация через `B4_Calibration` пропорционально `sync_error trend`. Решения — competition доминантной петли + policy table.
 
-Полный design — [planning/continuous-substrate.md § Slice 5](../planning/continuous-substrate.md). Кратко: 5 петель (R1_Flow / R2_Stress / B1_Homeostasis / B3_Recovery / B4_Calibration) определяются через weighted sum + `tanh`. POLICY_TABLE даёт `{filter, tone, suggest, budget_mode}` per dominant loop.
+Полный design — [planning/continuous-substrate.md § Slice 5](../planning/continuous-substrate.md). Кратко: 5 петель (R1_Flow / R2_Stress / B1_Homeostasis / B3_Recovery / B4_Calibration) определяются через weighted sum + `tanh` от **personal-normalized substrate inputs**. POLICY_TABLE даёт `{filter, tone, suggest, budget_mode}` per dominant loop.
 
 ---
 
-## Connection с substrate
+## Connection с personal substrate
 
-Power концепции **выводятся из substrate** (РГК + cone), не из отдельных Power-полей:
+Power концепции **выводятся из substrate** (РГК + cone), но substrate сам — **personal posterior**, не absolute. Та же task имеет разную effective cost у бабушки vs парня — не через подгонку category_weights, а через personal-normalized substrate values.
 
-| Power концепт | Substrate source | Где |
+| Power концепт | Substrate source | Personal layer |
 |---|---|---|
-| V (объём) | task fields + activity_log integration | `tasks.estimated_complexity` × duration estimate |
-| U (uncertainty) | LLM-классификация + `surprise_at_start` | `_check_user_surprise` в substrate |
-| P (time pressure) | `task.deadline` + `time_remaining / work_remaining` | derived при start |
-| interest | `valence` EMA + accept rate per category + explicit chip | `rgk.valence`, action memory scoring |
-| chem_state | RGK 5-axis + balance + capacity_zone | `rgk.user.gain/hyst/aperture/...`, `rgk.balance()`, `rgk.project("capacity")` |
-| 3 контура | capacity computation | `rgk.project("capacity")` per-contour |
-| daily_spent | `_check_activity_cost` collector | substrate `cogload_consumed_today` observable |
+| V (объём) | task fields + activity_log integration | normalized к `personal_capacity` (peak observed daily throughput) |
+| U (uncertainty) | LLM-классификация + `surprise_at_start` | personal_baseline для surprise threshold |
+| P (time pressure) | `task.deadline` + `time_remaining / work_remaining` | personal_τ adaptation (бабушкина «достаточно времени» ≠ парня) |
+| interest | `valence` EMA + accept rate per category + explicit chip | personal valence baseline + range |
+| chem_state | RGK 5-axis posteriors | `personal_baseline / range / τ` per axis (Rule 9) |
+| 3 контура | capacity computation | `personal_capacity` per contour (phys/affect/cogload) |
+| daily_spent | `_check_activity_cost` collector | normalized к personal_capacity_today |
 
-**Никакого отдельного Power.state.** Все inputs — continuous observables substrate'а; loop activations читают их directly через `activate_loops(cone, rgk)`.
+**Никакого отдельного Power.state.** Все inputs — continuous observables substrate'а через PersonalState wrapper; loop activations читают их directly через `activate_loops(cone, rgk, personal)`.
+
+**Никакого global capacity baseline.** «Усталость» = `dev > personal_threshold`, где threshold derived from personal variance (`δ = 2σ_personal`), не fixed `0.5` для всех.
 
 ---
 
-## Calibration — continuous, не offline
+## Calibration — continuous Bayesian, не offline
 
-Старая форма требовала offline accumulation: `bias_per_category EMA` с `decay=0.9`, ожидание 20+ done tasks per category для convergence. Это **архитектурный долг** (Правило 8).
+Старая форма требовала offline accumulation: `bias_per_category EMA` с `decay=0.9`, ожидание 20+ done tasks per category для convergence. Это **архитектурный долг** (Правила 8 и 9).
 
-Новая форма: `B4_Calibration` петля **continuously модулирует sensitivity** loops через `sync_error trend`. При росте sync_error edge weights ведущих к рассинхрону drift'ят вниз; ведущих к компенсации — вверх. Нет «фазы калибровки» — есть continuous topological adaptation.
+Новая форма — **два встроенных уровня** continuous adaptation:
 
-**Reference tasks library (W16.3)** остаётся — но как **initial seed weights** для loop activations per category (median-person prior), не как separate calibration concept. См. [calibration.md](calibration.md).
+1. **Substrate level (Rule 9, Slice 0):** PersonalState `(mean, var, evidence)` обновляется online Bayesian update'ом по любым доступным sensor channels. Posterior CI сужается с evidence — drift_rate автоматически замедляется. Cold start = median-person prior из public norms (`data/median_person.json`); convergence к personal через 7-30 дней без явной calibration phase.
+
+2. **Loop weights level (Slice 5):** `B4_Calibration` петля continuously модулирует sensitivity loops через `sync_error trend`. При росте sync_error edge weights ведущих к рассинхрону drift'ят вниз; ведущих к компенсации — вверх. Нет «фазы калибровки» — continuous topological adaptation.
+
+**Reference tasks library (W16.3)** переинтерпретирована: **initial seed для PersonalState'ов** (median-person prior per substrate axis), не отдельный calibration concept. См. [calibration.md](calibration.md).
+
+**Self-knowledge property:** system **знает где не уверена** через variance posterior. Compensation triggers conservative при wide CI (низкая evidence) — не дёргается на шуме первую неделю; tight gate когда CI узкий — быстрая реакция когда уверены. UI может показывать «calibration confidence» как `1 - normalized_variance`.
 
 ---
 
@@ -127,13 +141,17 @@ budget = BUDGET_MAP[POLICY_TABLE[dominant_loop]["budget_mode"]]
 
 ## Closure с capacity zones
 
-Per-contour vector cost (P_phys, P_affect, P_cogload) сравнивается с continuous `capacity_dev` per contour (не bucket green/yellow/red в decision layer):
+Per-contour vector cost (P_phys, P_affect, P_cogload) сравнивается с continuous `capacity_dev` per contour, **personal-normalized** (не bucket green/yellow/red в decision layer):
 
 ```
-filter_strictness[contour] = tanh(2 × capacity_pressure[contour] - 1)  # smooth gradient
+capacity_pressure[contour] = (current_consumed[contour] - personal_baseline[contour])
+                             / personal_range[contour]
+filter_strictness[contour] = tanh(2 × capacity_pressure[contour] - 1)
 ```
 
-UI всё ещё показывает color через nearest-zone label (proximity к anchors), но **decisions** делаются на continuous gradient.
+`personal_baseline` и `personal_range` per contour приходят из PersonalState (Rule 9, Slice 0). Бабушкина «полная нагрузка» ≠ парня в absolute, но **одинаковая relative position в personal range**.
+
+UI всё ещё показывает color через nearest-zone label (proximity к anchors **personal**), но **decisions** делаются на continuous personal gradient.
 
 ---
 
@@ -203,10 +221,11 @@ end of day → sum(Powers committed) ≈ cognitive_load_today
 ## Что это **не**
 
 - **Не отдельная подсистема.** Переинтерпретация existing observables через единую ось.
-- **Не точная shipping-формула.** Loop weights — структурные приоры (bio-обоснованные), continuous adaptation через `sync_error` без отдельной калибровочной фазы.
+- **Не точная shipping-формула.** Loop weights — initial seed (bio prior), continuous adaptation через `sync_error` без отдельной калибровочной фазы.
 - **Не product feature «оценка сложности» в UI.** Measure под капотом, влияет на dispatcher / scheduling / workspace. Юзер видит только последствия (briefing предложил 3 задачи вместо 5; alert не отправлен в high cogload_pressure).
 - **Не замена manual estimation.** Юзер может выставить U/V/interest explicitly; chem_state + P считаются от substrate.
-- **Не калибровка коэффициентов.** Структура feedback graph — bio-обоснованный prior, sync_error continuously модулирует edge weights в рантайме.
+- **Не калибровка коэффициентов.** Substrate primitives — personal posteriors `(mean, var, evidence)` с Bayesian update'ом. Loop weights — initial seeds адаптируемые через sync_error в рантайме.
+- **Не universal под одного user'а.** Persona = statistical signature substrate'а (бабушка vs парень vs девушка) проявляется автоматически через personal posteriors. Без явных полей возраст/пол.
 
 ---
 
@@ -216,18 +235,21 @@ end of day → sum(Powers committed) ≈ cognitive_load_today
 
 **Первая форма:** multiplicative chain `Power = U × V × P × interest × chem_modulator` с γ exponent + chem_modulator() function + bias_per_category EMA. См. git history до 2026-05-01 — была попыткой быстро отмапить концепты на implementation. Содержала артефакты Правила 8 (free coefficients требующие калибровки).
 
-**2026-05-01.** Игорь увидел: «количество пунктов "подождать данные откалибровать" — это не темп калибровки, это архитектурный долг». Sparked Правило 8 ([architecture-rules.md](architecture-rules.md)) и project-wide refactor от discrete buckets к continuous decision layer ([planning/continuous-substrate.md](../planning/continuous-substrate.md)). Power концепции остались как primitive проекта; форма перешла в continuous feedback graph.
+**2026-05-01 (часть 1).** Игорь увидел: «количество пунктов "подождать данные откалибровать" — это не темп калибровки, это архитектурный долг». Sparked Правило 8 ([architecture-rules.md](architecture-rules.md)) и project-wide refactor от discrete buckets к continuous decision layer ([planning/continuous-substrate.md](../planning/continuous-substrate.md)). Power концепции остались как primitive проекта; форма перешла в continuous feedback graph.
+
+**2026-05-01 (часть 2).** Продолжение мысли: «у бабушки и парня разная настройка систем. Разные baseline, разная скорость, разный объём, разная пропускная способность. Polar чаще не будет — система должна сама сходиться постепенно». Sparked Правило 9 ([architecture-rules.md](architecture-rules.md)): substrate primitives — personal posteriors `(mean, var, evidence)`, не stored constants. Multi-source proxy aggregator (HRV когда есть, proxies всегда). Cold start = median-person prior, convergence через online Bayesian update. Power inputs (V/U/P/interest) реализуются early как data layer; Power activation встраивается в continuous-substrate Slice 5 после Slice 0 (PersonalState).
 
 ---
 
 ## Связано
 
-- [planning/continuous-substrate.md](../planning/continuous-substrate.md) — project-wide migration spec, Power formula → loop engine как Slice 5
+- [planning/continuous-substrate.md](../planning/continuous-substrate.md) — project-wide migration spec; Slice 0 (PersonalState) фундамент, Slice 5 — Power activation
 - [docs/architecture-rules.md § Правило 8](architecture-rules.md) — discrete buckets как архитектурный долг
-- [task-tracker-design.md](task-tracker-design.md) — storage layer (tasks.jsonl), создание/выполнение задач
-- [capacity-design.md](capacity-design.md) — 3 контура (phys/affect/cogload) — Power vector mapping
-- [rgk-spec.md](rgk-spec.md) — РГК-axes (DA/5HT/NE/ACh/GABA) — distributed edge gain modulation
+- [docs/architecture-rules.md § Правило 9](architecture-rules.md) — substrate parameters это distributions, не stored constants
+- [task-tracker-design.md](task-tracker-design.md) — storage layer (tasks.jsonl), Power inputs data layer
+- [capacity-design.md](capacity-design.md) — 3 контура (phys/affect/cogload) — Power vector mapping; personal_capacity per contour
+- [rgk-spec.md](rgk-spec.md) — РГК-axes (DA/5HT/NE/ACh/GABA) — distributed edge gain modulation; substrate primitives как PersonalState
 - [friston-loop.md](friston-loop.md) — prediction error как driver автономного поведения; Power = power demand prediction
-- [action-memory-design.md](action-memory-design.md) — calibration через accumulated bias-coefficient (reinterpreted как seed + continuous drift)
-- [workspace.md](workspace.md) — batch-planning через cumulative power vs capacity
-- [calibration.md](calibration.md) — W16.3 reference anchors как initial seed для loop weights
+- [action-memory-design.md](action-memory-design.md) — calibration через accumulated bias-coefficient (reinterpreted как seed + continuous Bayesian update)
+- [workspace.md](workspace.md) — batch-planning через cumulative power vs personal capacity
+- [calibration.md](calibration.md) — W16.3 reference anchors как initial seed для PersonalState'ов

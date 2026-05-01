@@ -1,21 +1,32 @@
 # Continuous substrate — project-wide refactor
 
 > **Status:** черновик 2026-05-01.
-> **Триггер:** [architecture-rules.md § Правило 8](../docs/architecture-rules.md) — discrete buckets и hardcoded thresholds в decision layer = архитектурный долг.
+> **Триггеры:**
+> - [architecture-rules.md § Правило 8](../docs/architecture-rules.md) — discrete buckets и hardcoded thresholds в decision layer = архитектурный долг.
+> - [architecture-rules.md § Правило 9](../docs/architecture-rules.md) — substrate parameters это distributions, не stored constants. Personal через данные, не подгонку.
 > **Заменяет:** [power-implementation.md](power-implementation.md) (sub-waves под старую формулу — устарел).
 > **Не реализован.** Этот документ — план перехода project-wide.
-> **Эффект:** ожидаемое сокращение кода + единый source of truth (РГК + cone), вместо параллельных bucket-слоёв.
+> **Эффект:** ожидаемое сокращение кода + единый source of truth (РГК + cone), вместо параллельных bucket-слоёв и stored tuning constants.
 
 ---
 
 ## Главная мысль
 
-**Все decision-makers в проекте читают continuous substrate (РГК + cone).** Никаких дискретных bucket'ов в decision layer. Дискретные вещи остаются только как:
+**Все decision-makers в проекте читают continuous substrate (РГК + cone). Все substrate primitives хранят personal posteriors (mean+variance), не stored constants.** Два слоя одного принципа:
 
-- (a) **UI labels** для людей — color/label/region вычисляются как proximity к anchors поверх continuous coordinate
-- (b) **Physically bistable structure** с био-обоснованным hysteresis (R/C mode bit, balance corridor)
+- **Rule 8** — никаких дискретных bucket'ов в decision layer. Continuous observable → weighted sum + smooth nonlinearity → competition.
+- **Rule 9** — никаких stored tuning constants в substrate. Personal posteriors с multi-source proxy → online Bayesian update → convergence через evidence.
 
-Все остальное (`capacity_zone == "red"` как gate, `frequency_regime == "short_wave"` как branching condition, `severity == "medium"`, `level: low/med/high`, magic thresholds, `bias_per_category EMA`, multiplicative chains с free coefficients) — **артефакты архитектурного долга**, должны исчезнуть.
+Дискретные / численные вещи остаются только как:
+
+- (a) **UI labels** для людей — color/label/region вычисляются как proximity к anchors поверх continuous coordinate.
+- (b) **Physically bistable structure** с био-обоснованным hysteresis (R/C mode bit, balance corridor).
+- (c) **Physical boundaries** `[0, 1]` / `[-1, 1]` — нормализация, не tuning.
+- (d) **Topology signs** `±1` на edges — направление связи, structural.
+- (e) **Bayesian primitives** (Beta `α/β`, Gaussian `σ`) — математика, не калибрация.
+- (f) **Median-person prior seed** — cold start из public norms, drift'ит к personal через evidence.
+
+Все остальное (`capacity_zone == "red"` как gate, `frequency_regime == "short_wave"` как branching condition, `severity == "medium"`, `level: low/med/high`, magic thresholds в decision layer, fixed `Decays.X = 0.9` для substrate axes, hardcoded `baseline = 0.5`, one-sensor-per-axis маппинг, `bias_per_category EMA`, multiplicative chains с free coefficients) — **артефакты архитектурного долга**, должны исчезнуть.
 
 ---
 
@@ -35,6 +46,56 @@ Substrate уже даёт **continuous представление** всего �
 | **EMA velocities** | Скорости изменений через time-const EMA | `EMA(time_const=...)` |
 
 Всё это уже **continuous**. Не нужно новых subsystems — нужно убрать **discretization layers** которые сейчас стоят между этими signals и decision-makers.
+
+**Что не закрыто:** primitives хранятся как **fixed EMA с фиксированным decay** — один global `Decays.X = 0.9` для всех. По [Правилу 9](../docs/architecture-rules.md) substrate primitive должен быть `(mean, var, evidence)` posterior с personal scale, не fixed point. См. ниже Personal substrate layer.
+
+---
+
+## Personal substrate layer (Rule 9)
+
+### Идея
+
+Бабушка vs парень vs девушка — разный absolute baseline (бабушкин HRV ~20ms RMSSD, парня ~40ms), разные time-constants recovery, разный объём capacity, разная пропускная способность. Если substrate primitives хранятся как fixed EMA с одним global `decay=0.9` — system либо overfit'ит под одного user'а, либо underfit'ит для всех остальных.
+
+**Personal layer = четыре observable per substrate axis**, все measured (не tuned):
+
+| Personal primitive | Что описывает | Form |
+|---|---|---|
+| `personal_baseline` | Точка возврата substrate'а у этого user'а | Long-window posterior (target 7-30d) |
+| `personal_range` | Границы нормализации `[0, 1]` для этого user'а | Rolling min/max (target 90d) |
+| `personal_τ_recovery` | Скорость возврата к baseline после deviation | Median observed recovery time |
+| `personal_capacity` | Объём / пропускная способность per контур | Peak observed daily throughput |
+
+Хранятся как **posterior distribution** `(mean, variance, evidence_count)`, не point estimate. Cold start = median-person prior из public norms (HRV, RT distribution); convergence к personal через online Bayesian update пропорциональный evidence quality.
+
+### Multi-source proxy chains
+
+Polar (HRV) **не всегда доступен**. Substrate должен работать на partial sensing с graceful degradation. Каждый axis — **weighted aggregate из всех доступных каналов**:
+
+| Substrate axis | Primary (когда есть) | Proxy channels (всегда) |
+|---|---|---|
+| `gain` (DA / drive) | engagement signal | feedback accept/reject ratio, plan completion rate, response speed, valence trend |
+| `hyst` (5HT / stability) | HRV coherence (Polar) | response latency variance, sentiment volatility, inter-interaction regularity |
+| `aperture` (NE / focus) | HRV stress (Polar) | rapid input bursts, mode switching frequency, urgency phrasing in chat |
+| `plasticity` (ACh / learning) | — (no direct sensor) | strategy switches, surprise frequency, novelty events |
+| `damping` (GABA / recovery) | — (no direct sensor) | rest periods, low-activity intervals, calm sentiment streaks |
+
+**Reliability weights:** primary sensor → вес 1.0 (доминирует), proxy → 0.3-0.6 (зависит от noise level). HRV есть → narrow CI быстро. HRV нет → proxies держат axis с wider CI, system **знает что не уверена** и держится консервативнее (compensation triggers требуют большего deviation для активации).
+
+### Convergence как emergent
+
+Никаких calibration phases. Никаких «wait 2 weeks» UI notices. С первого тика — work на median-person prior; posterior shrinks с evidence:
+- **Day 0-7:** prior dominates, behavior как «средний человек»
+- **Day 7-30:** evidence накапливается, CI сужается на axes с reliable feeds
+- **Day 30+:** prior weight < 5%, full personal model
+
+Drift_rate автоматически замедляется по мере уверенности (wide CI → быстрая адаптация, narrow CI → стабильность). Compensation `δ = 2 × personal_σ` — derived, не fixed.
+
+### Что preserved из existing infrastructure
+
+- **Beta-prior layer на confidence** ([Правило 3](../docs/architecture-rules.md)) — Bayesian primitive уже в коде, расширяется на substrate primitives.
+- **`hrv_base_tod`** ([rgk.py](../src/substrate/rgk.py)) — baseline per time-of-day (24h окно). Расширяется на 7-30d personal_baseline window per axis.
+- **W16.3 Reference tasks library** — переинтерпретация: median-person prior **per substrate axis** (не только per task category). `data/median_person.json` — public norms (HRV nominal, reaction time, baseline activity counts).
 
 ---
 
@@ -83,9 +144,13 @@ Substrate уже даёт **continuous представление** всего �
 | `chem_modulator()` 8+ if/coeff (плановый) | `docs/power.md` |
 | `dispatcher.budget = 5/hour` magic | `signals.py` |
 
-### EMA decay constants — структурные (остаются)
+### EMA decay constants для substrate axes — артефакты по Rule 9
 
-`Decays.NEURO_DOPAMINE = 0.9`, `USER_SEROTONIN_HRV = 0.9`, etc. — **не калибровка**. Это «инерция в секундах», физически интерпретируется через time-constant primitive. Уходит за пределы Правила 8.
+`Decays.NEURO_DOPAMINE = 0.9`, `USER_SEROTONIN_HRV = 0.9`, `Decays.USER_NOREPINEPHRINE_HRV = 0.9`, etc. — fixed для всех users. По [Правилу 9](../docs/architecture-rules.md) — артефакты: бабушкина recovery τ ≠ парня. Должны стать `personal_τ` derived from observed recovery times.
+
+**Структурные decays (остаются fixed):** не все decays под Rule 9. NAND iteration counters, technical timeouts (e.g. `_idle_multiplier` time-const), UI animation timings — **architectural**, не biological. Они описывают «как часто система проверяет себя», не «как user восстанавливается». Эти остаются global constants.
+
+**Граница:** decay описывает **substrate axis dynamics** (как user адаптируется) → personal. Decay описывает **system-level cadence** (как часто loop tick) → structural fixed.
 
 ---
 
@@ -109,6 +174,62 @@ Power даёт **что измерять** — какие оси реально 
 ---
 
 ## Что меняется (project-wide slices)
+
+### Slice 0 — Personal substrate layer (Rule 9)
+
+**Фундамент под все остальные slice'ы.** Без него loop_engine читает substrate без CI — не знает где не уверена.
+
+**Сейчас:**
+```python
+# rgk.py — fixed EMA для всех users
+self.gain = EMA(0.5, decay=0.95)
+self.hyst = EMA(0.5, decay=0.9)  # USER_SEROTONIN_HRV
+# Один HRV → один axis маппинг
+def u_hrv(self, coherence=None, stress=None):
+    if coherence is not None:
+        self.user.hyst.feed(coherence)  # only HRV → only hyst
+```
+
+**Станет:**
+```python
+# personal_state.py — posterior per axis
+class PersonalState:
+    mean: float        # current posterior estimate
+    variance: float    # CI = 2√var
+    evidence_count: int
+    sensor_weights: dict[str, float]  # multi-source aggregator
+
+    def update(self, observations: dict):
+        # Bayesian update only on available channels
+        # primary (HRV) → weight 1.0, proxy → 0.3-0.6
+        ...
+
+# rgk.py
+self.gain_state = PersonalState(prior=median_person.gain, ...)
+# Multi-source feed
+def feed_drive_signals(self, observations: dict):
+    # observations может содержать engagement, feedback_ratio,
+    # response_speed, valence — любые доступные
+    self.gain_state.update(observations)
+```
+
+**Что добавляется:**
+- `src/substrate/personal_state.py` (~80 LOC) — `PersonalState` wrapper с posterior
+- `src/substrate/proxy_aggregator.py` (~60 LOC) — sensor → axis weighted aggregate
+- `data/median_person.json` — public norms (HRV nominal, RT distribution, etc.) как cold-start prior
+- `personal_baseline / personal_range / personal_τ / personal_capacity` per substrate axis (5 axes × 4 = 20 personal primitives)
+
+**Что коллапсируется:**
+- Fixed `Decays.NEURO_DOPAMINE / USER_SEROTONIN_HRV / USER_NOREPINEPHRINE_HRV` для substrate axes → `personal_τ` derived
+- `hrv_base_tod` → расширяется на `personal_baseline` 7-30d window
+- One-sensor-per-axis маппинг в `u_hrv()` / `u_engage()` / `u_chat()` → multi-source aggregator
+- W15.4 calibration phase concept (W15 устарел, но idea «wait 2 weeks for bias») → built-in B4_Calibration петля
+
+**Tests:**
+- Synthetic «бабушка» (slow HRV target=20ms RMSSD, narrow range, slow recovery τ=600s) vs «парень» (fast all) → одинаковый код, разные posteriors, **те же compensation петли** срабатывают пропорционально personal deviation.
+- HRV missing (Polar отключен) → proxies берут управление, system не падает, CI шире на hyst/aperture, но work continues.
+- Cold start (день 0) → median-person prior работает с первого тика, behavior как «средний человек».
+- After 30 days simulated evidence → posterior CI < 5% от prior dominance.
 
 ### Slice 1 — capacity_zone в decision layer
 
@@ -192,11 +313,15 @@ severity_score = sigmoid((silence - 0.5) * 4.0)  # ∈ [0, 1]
 **5 петель** (определяются weighted sum от cone+rgk):
 - **R1_Flow** — стабильный прогресс + ресурс + долгий горизонт
 - **R2_Stress** — узкая апертура + низкий баланс + рассинхрон
-- **B1_Homeostasis** — дефолт при отсутствии крайностей
+- **B1_Homeostasis** — дефолт при отсутствии крайностей (default attractor)
 - **B3_Recovery** — истощение зоны или падение баланса
 - **B4_Calibration** — пропорциональна `sync_error`
 
+**Веса в loop activation — initial seed, не fixed (Rule 9):** `r1 = w_d × dev_drift + w_h × dev_horizon + ...` где `w_*` — initial seed из bio prior, **обновляются через `B4_Calibration`** пропорционально `sync_error trend`. Не stored constants. Substrate inputs (`dev_drift`, `dev_horizon`) — **personal-normalized** через PersonalState (Slice 0): отклонение от **personal_baseline**, scaled через **personal_range**.
+
 **Что коллапсируется:** `chem_modulator()` (8+ if/coeff) → `nt_modulation_map` декларация на edges; `urgency_heuristics` per-detector → `policy["dispatcher_filter"]`; `bias_ema` + cold_start_wait → `B4_Calibration` встроена; `dispatcher.budget = 5.0` magic → `BUDGET_MAP[budget_mode]`.
+
+**Зависимость:** Slice 5 потребляет PersonalState (Slice 0). Без personal layer loop activations будут калиброваться под одного user'а (overfit).
 
 ### Slice 6 — bias_per_category → seed weights + sync_error drift
 
@@ -224,18 +349,20 @@ weights += dt × sync_error_trend × ∂adjusted/∂weight  # continuous adjust
 
 ## Что preserved (структура, не артефакт)
 
-| Component | Почему остаётся |
-|---|---|
-| **РГК substrate (5-axis EMA)** | Continuous primitive, инерция через EMA |
-| **R/C mode bit + hysteresis** | Physically bistable резонатор. Primitive РГК. |
-| **balance corridor `[0.5, 1.5]`** | Био-обоснованные boundaries health'а |
-| **EMA time constants** | Primitive «инерция в секундах», физически интерпретируется |
-| **`sync_error` как prime directive** | Continuously модулирует edge weights |
-| **Beta-prior infrastructure** | Bayesian inference primitive |
-| **Reference tasks library (W16.3)** | Median-person prior как initial seed для loop weights |
-| **Power concepts (V, U, P, interest, chem_state, contours)** | Направление измерений — правильное |
-| **8-region map + named_state labels** | UI labels поверх continuous coordinate |
-| **sync_regime FLOW/REST/PROTECT/CONFESS** | Уже derived label (W8 closure) — keep as label |
+| Component | Почему остаётся | Расширение по Rule 9 |
+|---|---|---|
+| **РГК substrate (5-axis EMA infrastructure)** | Continuous primitive, инерция через EMA | EMA → PersonalState posterior per axis |
+| **R/C mode bit + hysteresis** | Physically bistable резонатор. Primitive РГК. | — (structural) |
+| **balance corridor `[0.5, 1.5]`** | Био-обоснованные boundaries health'а | — (structural physiological) |
+| **EMA time constants для system cadence** | NAND tick rate, idle multipliers — architectural | — (system-level fixed) |
+| **EMA time constants для substrate axes** | Primitive «инерция» — но **personal**, не fixed | `Decays.X` для axes → `personal_τ` derived |
+| **`sync_error` как prime directive** | Continuously модулирует edge weights | — |
+| **Beta-prior infrastructure** | Bayesian inference primitive | Расширяется на substrate primitives |
+| **Reference tasks library (W16.3)** | Median-person prior | Расширяется: prior per substrate axis, не только per task category |
+| **Power concepts (V, U, P, interest, chem_state, contours)** | Направление измерений — правильное | Personal capacity per contour |
+| **8-region map + named_state labels** | UI labels поверх continuous coordinate | — |
+| **sync_regime FLOW/REST/PROTECT/CONFESS** | Уже derived label (W8 closure) — keep as label | — |
+| **`hrv_base_tod` per time-of-day** | Personal baseline 24h окно | Расширяется на 7-30d window per axis |
 
 ---
 
@@ -273,25 +400,52 @@ Continuous adaptation. Нет фазы калибровки.
 ### 7. Labels вычисляются как proximity к anchors
 `label = anchors[argmax(proximities(state))]` — для UI, не для decisions.
 
+### 8. Substrate primitive — posterior `(mean, var, evidence)` (Rule 9)
+```
+substrate_axis = PersonalState(
+    mean = posterior estimate,
+    variance = uncertainty (CI = 2√var),
+    evidence_count = total observations,
+    sensor_weights = {primary: 1.0, proxy_a: 0.5, ...}
+)
+```
+Не один float. Compensation triggers, loop activations, dispatcher policies читают **mean** и адаптируют **conservativeness** через **variance** (wide CI → cautious; narrow CI → confident).
+
+### 9. Compensation `δ` derived from variance
+```
+δ = k × √variance,  k ≈ 2 (≈ 95% baseline tolerance)
+```
+Не fixed. Wide CI → wide compensation gate (avoid spurious activation на noisy data); narrow CI → tight gate (быстрая реакция когда уверены).
+
+### 10. Multi-source aggregator для feeds
+```
+observation_aggregate = Σ (sensor_value_i × reliability_weight_i)
+posterior_update = bayesian_update(prior, observation_aggregate, evidence_strength)
+```
+Не one-sensor-per-axis. Любой подмножество доступных каналов — graceful degradation.
+
 ---
 
 ## Migration plan (slice-by-slice)
 
 Не одной волной — параллельная замена bucket-by-bucket. Каждый slice — отдельный коммит, parallel run где возможно, `sync_error` как metric.
 
+**Slice 0 идёт первым** — это фундамент под все остальные. Без personal posteriors loop_engine не знает где не уверен.
+
 | Slice | Estimate | Что меняется |
 |---|---|---|
+| **0. Personal substrate layer (Rule 9)** | **3-4ч** | **`personal_state.py` + proxy aggregator + `data/median_person.json`** |
 | 1. capacity_zone in decisions | 2-3ч | tasks.py / briefings / alert detectors |
 | 2. frequency_regime in decisions | 1-2ч | _fastpath_chat / execute_deep / api_backend resonance cap |
 | 3. named_state branching | 2ч | assistant_exec.py:730 ns_hint injection blending |
 | 4. severity buckets | 1-2ч | cognitive_loop.py sync_seeking severity |
-| 5. Power formula → loop engine | 8-12ч | src/capacity/loop_engine.py + policy_router.py |
-| 6. bias_per_category | 1ч | W16.3 reinterpret as seed |
+| 5. Power formula → loop engine | 8-12ч | src/capacity/loop_engine.py + policy_router.py (потребляет PersonalState) |
+| 6. bias_per_category | 1ч | W16.3 reinterpret as seed (absorbed в Slice 0 если parametrize personal_baseline) |
 | 7. surprise/HRV thresholds | 1-2ч | detectors.py event detection |
 | 8. consolidation thresholds | 1-2ч | night_cycle.py + consolidation.py |
 | 9. final audit | 2ч | grep оставшихся артефактов |
 
-**Total estimate:** 20-30ч project-wide refactor (vs 16-22ч было только W15 Power formula).
+**Total estimate:** 23-34ч project-wide refactor (vs 16-22ч было только W15 Power formula).
 
 ---
 
@@ -312,11 +466,13 @@ Continuous adaptation. Нет фазы калибровки.
 
 ## Risks
 
-1. **Slice ordering** — некоторые slices зависят друг от друга. Capacity_zone используется во многих местах; если поменять до Power slice, dispatcher может временно работать на mix bucket+continuous. Mitigation: fallback paths в parallel run.
+1. **Slice ordering** — некоторые slices зависят друг от друга. **Slice 0 первый** (фундамент), потом 1-4 параллельно, 5 после 0+1, 6-9 в конце. Capacity_zone используется во многих местах; если поменять до Power slice, dispatcher может временно работать на mix bucket+continuous. Mitigation: fallback paths в parallel run.
 2. **Validation требует baseline** — нужен `sync_error_ema_slow` измеренный до начала refactor для сравнения.
 3. **Smooth blending vs binary inject** — для prompt injection (named_state, freq_hint) blending может давать «шумный» prompt. Нужен тест с реальным LLM.
 4. **W16.2 analogy probes** использует `named_state` как `target_state_key`. Может остаться как label, логика «прибиз к target после probe» уже использует embedding-based resonance — не затронется. Но нужен audit.
 5. **Discrete labels в jsonl logs** — capacity_zone в `prime_directive.jsonl` пишется как label. Сохранить (replay-compatibility) — labels для UI же остаются, decisions считают на continuous.
+6. **Slice 0 cold-start risk:** до накопления evidence (~7 дней) `personal_τ` / `range` posterior'ы держат wide CI. Compensation triggers conservative — system может пропустить сигналы первую неделю. Mitigation: median-person prior достаточно informative для baseline behavior; sync_error metric покажет если prior systematically off.
+7. **Slice 0 proxy correlation drift:** weights между primary (HRV) и proxy (response latency) выводятся из observed covariance. Если у user'а поменялась life situation (новая работа → другие patterns) — старые correlations стали wrong. Mitigation: rolling window для covariance estimation (~30d), не lifetime EMA.
 
 ---
 
@@ -324,23 +480,30 @@ Continuous adaptation. Нет фазы калибровки.
 
 1. **R/C mode bit как binary** — Защищено как структурное (bistability mirror ProtectiveFreeze). `THETA_ACT=0.15` / `THETA_REC=0.08` — исторический prior, не калибрация. Можно ли вынести как смягчённый sigmoid вместо bistable bit? Это physically менее правильно (нейрональный switch это и есть bistability). **Решение:** оставляем bistable.
 
-2. **Reference tasks library (W16.3) — judgment call:** anchors как initial seed loop weights. Continuous adaptation через `B4_Calibration`. **Trade-off:** seed нужен где-то, иначе cold start = bias=1.0 (тоже свободный выбор). Median-person prior — самое честное.
+2. **`active_if` conditions на edges** — могут содержать discrete check (`frequency_regime == "short_wave"`). Можно ли continuous? **Решение:** `active_if` как continuous gate `gate ∈ [0, 1]` вместо bool, edge weight модулируется gate'ом.
 
-3. **`active_if` conditions на edges** — могут содержать discrete check (`frequency_regime == "short_wave"`). Можно ли continuous? **Решение:** `active_if` как continuous gate `gate ∈ [0, 1]` вместо bool, edge weight модулируется gate'ом.
+3. **`docs/power.md` судьба** — переписан под personal posterior + loop activation principle (2026-05-01). Концепты V/U/P/interest/contours preserved, форма реализована через PersonalState + loop engine.
 
-4. **`docs/power.md` судьба** — переписать под loop approach / архивировать / удалить?
+4. **STUCK_THRESHOLD = 3 в NAND** — counter с bistable detection (выходим из stuck pattern после N итераций). Это **structural-ish** — счётчик одинаковых эмиссий, biological аналог: synaptic depression / habituation. Оставляем.
 
-5. **`bias_per_category` end state** — observable label vs управляющий параметр? **Текущий план:** observable label для UI tooltip, decisions через continuous loop activations.
+5. **Median-person prior data source (Rule 9 Slice 0):** откуда брать public norms для `data/median_person.json`? Кандидаты:
+   - HRV: Shaffer & Ginsberg 2017 (RMSSD norms by age/sex), широко цитируемое
+   - Reaction time: Woods et al. 2015 (visual RT distributions by age)
+   - Activity counts: NHANES daily steps median by demographic
+   **Trade-off:** более точный prior (per age/sex) требует self-report user'а на onboarding (compromises «нет enum возраст/пол» idea); generic median работает с первого тика без onboarding. **Текущий план:** generic median, evidence сужает posterior быстро для active users.
 
-6. **STUCK_THRESHOLD = 3 в NAND** — counter с bistable detection (выходим из stuck pattern после N итераций). Это **structural-ish** — счётчик одинаковых эмиссий, biological аналог: synaptic depression / habituation. Оставляем.
+6. **Proxy weights для multi-source aggregator (Rule 9 Slice 0):** sensor reliability weights (primary=1.0, proxy=0.3-0.6) — это сами не подгонки? **Ответ:** weights derived from observed correlation между proxy и primary sensor когда оба доступны. Если у user'а 2 недели был Polar, аккумулировано covariance(HRV_coh, response_latency_var) → weight = correlation strength. Cold-start: literature priors (response latency variance ↔ HRV coherence типичный r ≈ 0.3-0.5). Не free.
+
+7. **Personal `δ` validation:** `δ = 2σ` биологически обосновано (95% baseline tolerance), но требует надёжной estimation σ. Минимум evidence для reliable σ — ~30 observations (CLT). До этого `δ = max(2σ_personal, δ_prior)` где prior широкий. **Trade-off:** consistent с «system знает что не знает» — wide δ при low evidence = conservative compensation.
 
 ---
 
 ## Связь
 
-- [docs/architecture-rules.md § Правило 8](../docs/architecture-rules.md) — корневое обоснование
-- [docs/power.md](../docs/power.md) — устаревшая спецификация формы (subject of replacement) — **концепты Power правильные**, redesign про форму
-- [calibration/calibration-tasks.md](calibration/calibration-tasks.md) — long-term loop spec для tasks (Phase 3.1) — может быть absorbed в `B4_Calibration`
-- [docs/synchronization.md](../docs/synchronization.md) — W16 substrate (cone+rgk) уже даёт inputs для всех slices
-- [roadmap.md § W15](roadmap.md) — wave entry, теперь становится один slice из 9
-- [docs/calibration.md](../docs/calibration.md) — W16.3 — будет дополнен после Slice 5
+- [docs/architecture-rules.md § Правило 8](../docs/architecture-rules.md) — discrete decision layer как долг
+- [docs/architecture-rules.md § Правило 9](../docs/architecture-rules.md) — substrate parameters это distributions, не stored constants. Rule 9 фундамент Slice 0
+- [docs/power.md](../docs/power.md) — concepts V/U/P/interest/contours preserved, форма как Power inputs (data layer) + Power activation (loop engine, Slice 5)
+- [calibration/calibration-tasks.md](calibration/calibration-tasks.md) — long-term loop spec для tasks (Phase 3.1) — absorbed в `B4_Calibration` + Slice 0 personal_baseline
+- [docs/synchronization.md](../docs/synchronization.md) — W16 substrate (cone+rgk) уже даёт inputs; Beta-prior infrastructure расширяется на Slice 0
+- [roadmap.md § W15](roadmap.md) — wave entry, теперь Slice 5 (после Slice 0)
+- [docs/calibration.md](../docs/calibration.md) — W16.3 reference tasks → median-person prior per substrate axis (Slice 0)
