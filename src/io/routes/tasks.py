@@ -176,69 +176,8 @@ def tasks_backlog_for_day():
     return jsonify({"ok": True, "tasks": items, "count": len(items)})
 
 
-# ── W16.3 — Few-shot bias calibration ─────────────────────────────────────
-
-@assistant_bp.route("/tasks/calibrate/reference/<category>", methods=["GET"])
-def tasks_calibrate_reference(category: str):
-    """Reference tasks для UI калибровки. Returns 3-5 anchored tasks по category.
-
-    Каждая task: {text, anchor}. Anchor — наша baseline сложность, юзер
-    свою estimate ставит → сравниваем → bias coefficient.
-    """
-    from ...storage.calibration import list_reference_tasks, has_calibration
-    items = list_reference_tasks(category)
-    return jsonify({
-        "ok": True,
-        "category": category,
-        "items": items,
-        "count": len(items),
-        "already_calibrated": has_calibration(category),
-    })
-
-
-@assistant_bp.route("/tasks/calibrate", methods=["POST"])
-def tasks_calibrate():
-    """W16.3 — принять few-shot samples → linear fit → save bias.
-
-    Request: {category: str, samples: [{anchor: 0..1, estimate: 0..1}, ...]}
-    Response: {ok, bias, samples_count} или 400 на invalid input.
-
-    samples 3-5, anchor из REFERENCE_TASKS, estimate юзера 0..1. Bias =
-    mean(anchor / estimate) clamp [0.5, 2.0]. Записывается в
-    data/calibration.json для применения в select_tasks_for_briefing.
-    """
-    d = request.get_json(force=True, silent=True) or {}
-    category = (d.get("category") or "").strip()
-    raw_samples = d.get("samples") or []
-    if not category:
-        return jsonify({"ok": False, "error": "missing category"}), 400
-    if not isinstance(raw_samples, list) or len(raw_samples) < 3:
-        return jsonify({"ok": False, "error": "need ≥3 samples"}), 400
-
-    pairs: list[tuple[float, float]] = []
-    for s in raw_samples:
-        if not isinstance(s, dict):
-            continue
-        try:
-            anchor = float(s.get("anchor"))
-            estimate = float(s.get("estimate"))
-        except (TypeError, ValueError):
-            continue
-        if not (0.0 <= anchor <= 1.0 and 0.0 <= estimate <= 1.0):
-            continue
-        pairs.append((anchor, estimate))
-
-    if len(pairs) < 3:
-        return jsonify({"ok": False, "error": "need ≥3 valid samples"}), 400
-
-    from ...storage.calibration import set_initial_bias
-    bias = set_initial_bias(category, pairs)
-    if bias is None:
-        return jsonify({"ok": False,
-                        "error": "fit failed (estimates too small or invalid)"}), 400
-    return jsonify({
-        "ok": True,
-        "bias": round(bias, 3),
-        "category": category,
-        "samples_count": len(pairs),
-    })
+# Few-shot calibration endpoints (W16.3 demo seeding) удалены 2026-05-01:
+# bias теперь живёт в РГК.personal_categories posterior, заполняется
+# automatically через complete_task / abandon_task / update_task_complexity
+# (Slice 0e). Onboarding seed flow не нужен — posterior сходится с реальных
+# data за ~5-10 completed tasks per category.

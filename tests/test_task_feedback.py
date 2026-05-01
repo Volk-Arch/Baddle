@@ -10,8 +10,6 @@ from src.storage import tasks, activity_log
 from src.storage.calibration import (
     adjusted_complexity,
     get_bias_for_category,
-    has_calibration,
-    set_initial_bias,
 )
 from src.substrate import get_global_rgk
 
@@ -150,27 +148,26 @@ def test_adjusted_complexity_no_calibration_returns_raw():
     assert adjusted_complexity(None, "work") == 0.5
 
 
-def test_adjusted_complexity_with_seeded_bias():
-    """set_initial_bias seeds posterior → adjusted_complexity uses bias."""
-    set_initial_bias("work", [(0.6, 0.4), (0.4, 0.25), (0.8, 0.5)])
+def test_adjusted_complexity_after_completions_applies_bias():
+    """После N completed tasks с bias > 1.0 — adjusted_complexity scales up."""
+    for i in range(8):
+        tid = _craft_completed_task("work", 30, 45, ts_base=2000.0 + i * 1000)
+        tasks.complete_task(tid)
     bias = get_bias_for_category("work")
-    assert bias is not None and 1.4 < bias < 1.7
+    assert bias is not None and bias > 1.0
+    # 0.5 × bias > 0.5
     adj = adjusted_complexity(0.5, "work")
-    # 0.5 × ~1.5 ≈ 0.75
-    assert 0.7 < adj < 0.85
+    assert adj > 0.5
 
 
 def test_adjusted_complexity_clamped():
-    """Sensible upper-bound даже после high bias."""
-    set_initial_bias("work", [(0.9, 0.45), (0.8, 0.4), (0.7, 0.35)])  # bias=2.0
-    # 0.9 × 2.0 = 1.8 → clamp 1.0
+    """High consistent under-estimation → bias hits cap, adjusted clamps к 1.0."""
+    # 5x ratio (15min vs 75min actual) → posterior шифт sharp
+    for i in range(8):
+        tid = _craft_completed_task("work", 15, 75, ts_base=3000.0 + i * 1000)
+        tasks.complete_task(tid)
+    # 0.9 × bias_max=2.0 = 1.8 → clamp 1.0
     assert adjusted_complexity(0.9, "work") == 1.0
-
-
-def test_has_calibration_after_seed():
-    assert has_calibration("food") is False
-    set_initial_bias("food", [(0.4, 0.5), (0.6, 0.7), (0.2, 0.3)])
-    assert has_calibration("food") is True
 
 
 # ── Showcase: granny-vs-guy через task lifecycle ─────────────────────────
