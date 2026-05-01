@@ -432,20 +432,43 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 
 **Slice 0 идёт первым** — это фундамент под все остальные. Без personal posteriors loop_engine не знает где не уверен.
 
-| Slice | Estimate | Что меняется |
-|---|---|---|
-| **0. Personal substrate layer (Rule 9)** | **3-4ч** | **`personal_state.py` + proxy aggregator + `data/median_person.json`** |
-| 1. capacity_zone in decisions | 2-3ч | tasks.py / briefings / alert detectors |
-| 2. frequency_regime in decisions | 1-2ч | _fastpath_chat / execute_deep / api_backend resonance cap |
-| 3. named_state branching | 2ч | assistant_exec.py:730 ns_hint injection blending |
-| 4. severity buckets | 1-2ч | cognitive_loop.py sync_seeking severity |
-| 5. Power formula → loop engine | 8-12ч | src/capacity/loop_engine.py + policy_router.py (потребляет PersonalState) |
-| 6. bias_per_category | 1ч | W16.3 reinterpret as seed (absorbed в Slice 0 если parametrize personal_baseline) |
-| 7. surprise/HRV thresholds | 1-2ч | detectors.py event detection |
-| 8. consolidation thresholds | 1-2ч | night_cycle.py + consolidation.py |
-| 9. final audit | 2ч | grep оставшихся артефактов |
+### Slice 0 sub-slices (Rule 9 — substrate layer)
 
-**Total estimate:** 23-34ч project-wide refactor (vs 16-22ч было только W15 Power formula).
+| Slice | Status | Commit | Что |
+|---|---|---|---|
+| **0a** PersonalState primitive + median_person.json | ✅ | `8999e8a` | `(mean, var, evidence)` posterior, Bayesian update, multi-source aggregator |
+| **0b** РГК integration | ✅ | `e90f145` | u_hrv / u_engage / u_feedback / u_plan / u_chat hooks + serialize |
+| **0c** Proxy extractors | ✅ | `162c3bf` | latency variance, sentiment volatility, mode switch frequency, etc. |
+| **0d** All РГК-level sources | ✅ | `29d88ad` | u_apply_checkin / u_apply_surprise / u_ach_feed / u_gaba_feed / p_conflict / p_tick / s_outcome |
+| **0e** Task feedback loop | ✅ | `1afa1df` | complete/abandon/revise → personal_categories; replaces W16.3 calibration.json |
+| **0f** activity_log signals | ✅ | `1fb89b3` | session_duration / rest_gap → personal posteriors |
+| **0g** Personal τ recovery tracker | ✅ | `8611284` | Sustained-signal state machine; observable `personal_tau_s` |
+| **0h** Sync_error feedback (B4-style) | ⏳ deferred | — | Откладывается в Slice 5 (B4_Calibration loop) — feedback живёт там естественно |
+| **0g+** Replace `Decays.X` для substrate axes EMAs | ⏳ deferred | — | Invasive: ~50 feed call sites + переход на time_const mode. `personal_tau_s` сейчас observable; loop_engine может потреблять его без замены EMA infrastructure |
+
+### Decision-layer + downstream slices
+
+| Slice | Status | Estimate | Что меняется |
+|---|---|---|---|
+| 1. capacity_zone in decisions | pending | 2-3ч | tasks.py / briefings / alert detectors |
+| 2. frequency_regime in decisions | pending | 1-2ч | _fastpath_chat / execute_deep / api_backend resonance cap |
+| 3. named_state branching | pending | 2ч | assistant_exec.py:730 ns_hint injection blending |
+| 4. severity buckets | pending | 1-2ч | cognitive_loop.py sync_seeking severity |
+| 5. Power formula → loop engine | pending | 8-12ч | `src/capacity/loop_engine.py` + `policy_router.py` (потребляет PersonalState) |
+| 6. bias_per_category | ✅ via 0e | — | absorbed в Slice 0e — `РГК.personal_categories` |
+| 7. surprise/HRV thresholds | pending | 1-2ч | detectors.py event detection |
+| 8. consolidation thresholds | pending | 1-2ч | night_cycle.py + consolidation.py |
+| 9. final audit | pending | 2ч | grep оставшихся артефактов |
+
+**Total estimate** на оставшиеся (1-5, 7-9): ~17-23ч.
+
+### Power frontend (data layer ready, UI pending)
+
+| Wave | Status | Estimate | Что |
+|---|---|---|---|
+| **Power inputs UI** | pending | 2-3ч | Frontend chips/sliders для V/U/interest/contours при `add_task` + post-factum revision UI на `/tasks/<id>/estimates`. Backend готов (Power inputs commit `1b8b8b4`). |
+
+См. [docs/power.md § Two-layer split](../docs/power.md) — backend инвалидирует data layer без UI; UI Pulls посterior через адаптированные briefing/dispatcher hooks (Slice 5).
 
 ---
 

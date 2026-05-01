@@ -31,22 +31,31 @@
 
 ## 📍 Где сейчас
 
-**End of 2026-04-30 (W8 + резонансный preset + W16 resonance protocol + W18 transfer/ closed).**
+**End of 2026-05-01 (Rule 9 + Slice 0a-g + Power inputs data layer).**
+
+859 passed, 1 skipped. Substrate level Rule 9 closed:
+- 8 axes держат `PersonalState(mean, var, evidence)` posterior с median-person prior
+- 25+ sensors (HRV + 6 proxies + checkin/ach/gaba/surprise/conflict/RPE/activity_log/task feedback)
+- Per-category posteriors replaced W16.3 `calibration.json`
+- Personal τ recovery tracker observable
 
 Active candidates (`git log --oneline -10` для последних коммитов):
 
-- **Continuous substrate refactor** (~20-30ч, 9 slices) — project-wide шиfт от discrete buckets к continuous decisions. См. [continuous-substrate.md](continuous-substrate.md). Включает W15 Power formula как slice 5.
+- **Continuous substrate Slices 1-5, 7-9** (~17-23ч) — decision layer continuous + Power activation (loop engine). См. [continuous-substrate.md § Migration plan](continuous-substrate.md). Slice 0 (substrate layer) DONE; remaining замоменты после.
+- **Slice 0h** (B4_Calibration sync_error feedback) — отложен в Slice 5, делается там естественно. См. [continuous-substrate.md § Slice 0 sub-slices](continuous-substrate.md).
+- **Slice 0g+** (replace `Decays.X` для substrate axes EMAs на personal_τ) — отложен, invasive (~50 feed sites + time_const mode). `personal_tau_s` уже observable; loop_engine может потреблять без replacement.
+- **Power inputs UI** (~2-3ч) — frontend chips/sliders для V/U/interest/contours. Backend готов (commit `1b8b8b4`). См. [continuous-substrate.md § Power frontend](continuous-substrate.md).
 - **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5445 LOC → 12 файлов по UI домену.
 - **W6 routes re-audit** (~1-1.5ч) — после W14 часть DEAD routes стали orphan.
 - **#5 Card branching pilot** (~6-7ч) — generalize «answer in card» pattern. См. [card-branching-design.md](card-branching-design.md).
 
 Bootstrap для новой сессии:
 
-1. `git log --oneline -10` — где остановились
+1. `git log --oneline -15` — где остановились
 2. `head -60 planning/roadmap.md` — где сейчас + active waves
 3. Выбор waves ниже.
 
-749 passed (до W17/W15). Substrate end-to-end ready: РГК + workspace + Power-substrate + resonance transfer (см. [docs/synchronization.md](../docs/synchronization.md), [docs/calibration.md](../docs/calibration.md)). Workspace primitive — единственный path: detector → Signal → Dispatcher → workspace → committed graph → UI graph queries.
+Workspace primitive — единственный path: detector → Signal → Dispatcher → workspace → committed graph → UI graph queries.
 
 ---
 
