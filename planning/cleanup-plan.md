@@ -1,8 +1,11 @@
 # Crystal pass — cleanup plan
 
-> **Status:** crystal pass в процессе (started 2026-05-01).
-> **Цель:** docs ↔ code synced, dup paths удалены, open questions явно
-> data-blocked. Не «v1 release» — кристаллизация архитектуры перед открытым review.
+> **Status:** ✅ closed 2026-05-01 night. 18 commits + Polar BLE adapter
+> side-quest. Net: planning −403 LOC, docs +10, src +207 (incl. Polar
+> adapter +220), tests +232 (smoke +245). 661 passed, pyflakes 0.
+>
+> Этот файл сохраняется как **work plan reference + Methodology playbook**
+> для будущих audit'ов или новых subsystem walks.
 >
 > **Pass-style:** chunked execution (2-3ч), priority order.
 >
@@ -23,7 +26,9 @@
 - ✅ **Pass 5.2 — storage subsystem** (commits `8ae9a4c` + `e0494f7`). Migrate `prime_directive.py` + `checkins.py` на `JsonlStore` primitive (2 dup paths, raw `open()` без primitive). Add `paths.PRIME_DIRECTIVE_FILE`. 4-row backward-compat audit: 3 wording cleanups (default args, UI/format contracts), 1 real fallback drop (`goals_store.py:246` `kind or "oneshot"` legacy fallback).
 - ✅ **Pass 5.3 — process subsystem** (commit `cd8d7f0`). Drop `detect_low_energy = detect_low_capacity_heavy` alias + DETECTORS list update + tests rename. 4 wording cleanups: «backward-compat» → «UI/format contract preservation» в `_log_drop` jsonl format, `_bridges_for_status` shape, `low_energy_heavy` alert.type.
 - ✅ **Pass 5.4 — substrate subsystem** (commits `191ea77` + `2047d43` strict break). Drop 3 dead parameter chains (`_UserAxisProjection.feed(decay_override)`, `rollover_day(hrv_recovery)` chain через user_dynamics + UserState + `io/state._ensure_daily_reset` (drop `rec` calculation), `_log_decision(mode_id, hrv_recovery)`). Drop ach/gaba defaults в `user_state_map`. Strict break per Igor: drop graceful defaults в `load_freeze/load_system/load_user` (~12 required scalars + dicts → `d["X"]` direct, raise KeyError на partial dump). `horizon._from_dict` → conditional skip if section missing. Drop `test_load_user_legacy_dump_keeps_priors`. Personal posteriors / hrv stay graceful (Rule 9 § Cold start prior + runtime variability — не legacy compat).
-- 🔍 **D10 (live finding):** `docs/workspace.md` не отражает живую имплементацию workspace primitive. Пройдём в Pass 5.5 (`src/memory/`).
+- ✅ **Pass 5.5 — memory subsystem + D10 sync** (commit `4e60aeb`). `docs/workspace.md` дополнен разделом «API живой реализации» — 12 public funcs table + W14.9 lazy LTM recall queue subsection + constants reference (PUSH_KINDS, COUNTER_WAVE_PENALTY=0.3, DEFAULT_TTL_SECONDS=3600, THRESHOLD_SIMILAR_CANDIDATES=3, BRIDGE_KINDS) + push-mute mechanic + night cycle integration pointer. Wording cleanup в `graph_logic.py` + `graph_store.py`: «backward-compat / legacy» → «schema migration» (legitimate schema upgrade на read для существующих graph.json files).
+- ✅ **Pass 5.6 — io non-routes + chat** (commit `c4797cf`). Almost clean post Pass 5.4. `chat/history.py:72` `_migrate_intro_into_card` docstring «Legacy:» → «Schema migration:». 1-line fix.
+- ✅ **Pass Final — crystallization** (this commit). MEMORY.md «Recent state pointer» → «v1 stable foundation / crystal pass closed». 18 commits aggregate (planning −403 LOC, src +207 incl. Polar adapter, docs +10 incl. workspace.md API ref, tests +232 incl. smoke).
 
 ---
 
@@ -183,8 +188,10 @@ Per-row commit message — **must explain rationale**, не просто action.
 | 5.2 — storage | 2ч | ✅ |
 | 5.3 — process | 1.5ч | ✅ |
 | 5.4 — substrate (+ strict break) | 2ч | ✅ |
-| 5.5 — memory + D10 | ~2-3ч | next |
-| 5.6 — io non-routes + chat | ~1ч | |
-| Final | 1ч | |
+| 5.5 — memory + D10 | 2ч | ✅ |
+| 5.6 — io non-routes + chat | 0.5ч | ✅ |
+| Final — crystallization | 0.5ч | ✅ |
+
+**Total:** ~17ч за один день (todo-19 evening + night).
 
 **~5-6 chunked sessions remaining.**
