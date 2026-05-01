@@ -2,7 +2,8 @@
 
 Two modes:
   - "simulator": synthetic RR intervals (demo, no hardware)
-  - "polar": real Polar H10 via BLE (requires bleak + bleakheart)
+  - "polar": real Polar H10 via BLE (requires `bleak` + `bleakheart`,
+             см. `polar_reader.py`)
 
 Usage:
     from .sensors.manager import get_manager
@@ -11,9 +12,11 @@ Usage:
     metrics = mgr.get_metrics()
 """
 
+import asyncio
 import threading
 import time
 import logging
+import sys
 from typing import Dict, Optional, Callable
 from collections import deque
 
@@ -36,7 +39,10 @@ class HRVManager:
         self._lock = threading.Lock()
         self._simulator: Optional[HRVSimulator] = None
         self._sim_thread: Optional[threading.Thread] = None
+        # Polar adapter живёт в отдельном asyncio thread. См. polar_reader.py.
         self._polar_reader = None
+        self._polar_thread: Optional[threading.Thread] = None
+        self._polar_loop: Optional[asyncio.AbstractEventLoop] = None
         self._last_metrics: Dict = {}
         self._baseline: Optional[Dict] = None  # calibration
         self._listeners: list[Callable] = []
@@ -51,8 +57,9 @@ class HRVManager:
         """Start HRV monitoring.
 
         mode='simulator': synthetic data
-        mode='polar': real Polar H10 via BLE — **stub** (см. _start_polar
-                      docstring; roadmap Tier 2 Sensors)
+        mode='polar': real Polar H10 via BLE (см. `polar_reader.py`).
+
+        Returns False если start failed — is_running откатывается.
         """
         if self.is_running:
             self.stop()
@@ -61,20 +68,36 @@ class HRVManager:
         self.is_running = True
 
         if mode == "simulator":
-            return self._start_simulator(**kwargs)
+            ok = self._start_simulator(**kwargs)
         elif mode == "polar":
-            return self._start_polar(**kwargs)
+            ok = self._start_polar(**kwargs)
         else:
             log.warning(f"Unknown mode: {mode}")
+            ok = False
+
+        if not ok:
             self.is_running = False
-            return False
+            self.mode = "off"
+        return ok
 
     def stop(self):
         self.is_running = False
         if self._sim_thread:
             self._sim_thread.join(timeout=2.0)
             self._sim_thread = None
-        # Polar cleanup happens in its own thread
+        # Polar cleanup — request_stop через asyncio loop, потом join.
+        if self._polar_reader is not None and self._polar_loop is not None:
+            try:
+                self._polar_loop.call_soon_threadsafe(
+                    self._polar_reader.request_stop
+                )
+            except Exception as e:
+                log.debug(f"[hrv] polar stop signal failed: {e}")
+        if self._polar_thread is not None:
+            self._polar_thread.join(timeout=10.0)
+            self._polar_thread = None
+        self._polar_reader = None
+        self._polar_loop = None
         self.mode = "off"
 
     def _start_simulator(self, target_hr: float = 70.0, target_coherence: float = 0.7, **_):
@@ -118,19 +141,73 @@ class HRVManager:
         log.info(f"[hrv] simulator started: hr={target_hr} coh={target_coherence}")
         return True
 
-    def _start_polar(self, **_kwargs):
-        """Polar H10 BLE adapter — pending (см. roadmap Tier 2 § Sensors).
+    def _start_polar(self, mac_address: Optional[str] = None, **_kwargs) -> bool:
+        """Polar H10 BLE adapter — async loop в daemon thread.
 
-        Per Rule 10 (no fallback): не silent-fall back в simulator —
-        caller получает False explicitly. Хочешь simulator — вызывай
-        с mode='simulator'.
+        Requires `pip install bleak bleakheart`. Если library missing,
+        device not found, или BLE connect fails — returns False (caller
+        узнаёт через `manager.start()` return value).
+
+        Per Rule 10 — no silent fallback в simulator. Хочешь simulator —
+        вызывай `mode='simulator'` явно.
         """
-        log.warning("[hrv] polar mode not implemented (real BLE pending: "
-                    "bleak + bleakheart); start with mode='simulator' "
-                    "for synthetic data")
-        self.is_running = False
-        self.mode = "off"
-        return False
+        try:
+            from .polar_reader import PolarH10Adapter
+        except ImportError as e:
+            log.warning(f"[hrv] polar adapter unavailable: {e}; "
+                        f"`pip install bleak bleakheart`")
+            return False
+
+        adapter = PolarH10Adapter(self)
+        self._polar_reader = adapter
+        connect_ok = threading.Event()
+        connect_failed = threading.Event()
+
+        def run_loop():
+            try:
+                # Windows: ProactorEventLoopPolicy для bleak BLE backend
+                if sys.platform.startswith("win"):
+                    try:
+                        asyncio.set_event_loop_policy(
+                            asyncio.WindowsProactorEventLoopPolicy()
+                        )
+                    except AttributeError:
+                        pass
+
+                self._polar_loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(self._polar_loop)
+                try:
+                    ok = self._polar_loop.run_until_complete(
+                        adapter.connect(address=mac_address)
+                    )
+                    if not ok:
+                        connect_failed.set()
+                        return
+                    connect_ok.set()
+                    self._polar_loop.run_until_complete(adapter.run())
+                finally:
+                    try:
+                        self._polar_loop.close()
+                    except Exception as e:
+                        log.debug(f"[hrv] polar loop close failed: {e}")
+                    self._polar_loop = None
+            except Exception as e:
+                log.error(f"[hrv] polar thread error: {e}")
+                connect_failed.set()
+
+        self._polar_thread = threading.Thread(
+            target=run_loop, daemon=True, name="hrv-polar",
+        )
+        self._polar_thread.start()
+
+        # Ждём connect (scan timeout ~10s + connect ~2s + slack)
+        if not connect_ok.wait(timeout=15.0):
+            log.warning("[hrv] polar connect timed out")
+            return False
+        if connect_failed.is_set():
+            return False
+        log.info("[hrv] polar connected, snapshot loop active")
+        return True
 
     # ── Simulator control ──────────────────────────────────────────────
 
@@ -173,13 +250,17 @@ class HRVManager:
         return state
 
     def get_status(self) -> Dict:
-        return {
+        out: Dict = {
             "mode": self.mode,
             "running": self.is_running,
             "buffer_size": len(self.rr_buffer),
             "has_baseline": self._baseline is not None,
             "last_metrics": self._last_metrics,
         }
+        # Polar — expose battery if доступен
+        if self._polar_reader is not None and self._polar_reader.battery_level is not None:
+            out["battery_level"] = self._polar_reader.battery_level
+        return out
 
     # ── Calibration ────────────────────────────────────────────────────
 

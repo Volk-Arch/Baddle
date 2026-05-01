@@ -205,7 +205,7 @@ Tasks bias correction — absorbed в Slice 0e per-category PersonalState poster
 
 ### Sensors
 
-- [ ] **`PolarH10Adapter`** — `bleak` + `bleakheart` async BLE loop. Push `rr_ms` + accelerometer. Каждые 15с агрегат. **~2-3ч**. Bonus: даст feeder для glutamate (rgk-spec §4) — physical activity intensity → 6-я ось.
+- [x] ~~**`PolarH10Adapter`**~~ ✅ done 2026-05-01. `src/sensors/polar_reader.py` через `bleak` + `bleakheart`. Async BLE: HR + RR (HeartRate notify, unpack=True) + accelerometer (PolarMeasurementData stream 200Hz, ±2g). Push в `SensorStream` (downsample на диск) + `manager.rr_buffer`/`_activity_magnitude`. Snapshot HRV agg каждые 15с. `manager._start_polar` запускает adapter в asyncio thread; `manager.stop()` гасит через `loop.call_soon_threadsafe`. Без bleak — return False explicit (Rule 10).
 - [ ] **`UserState → sensor stream` migration** — мигрировать `update_from_hrv` на `stream.latest_hrv_aggregate()` + `stream.recent_activity()`. ~15 call-sites. Блокирует реальные адаптеры.
 - [ ] **`AppleWatchAdapter`** — через HealthKit export или Shortcuts API. Sparse HR. Confidence 0.8.
 - [ ] **HRV-аналитика** — VO2max тест (Cooper / Åstrand / step), HRR (Heart Rate Recovery), «Аварийный режим коробки» детектор (хронический симпатический перегруз).

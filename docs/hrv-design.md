@@ -192,9 +192,10 @@ HRV **не модулирует системную нейрохимию**. HRV �
 
 ## Где в коде
 
-- [src/sensors/manager.py](../src/sensors/manager.py) — `HRVManager` с симулятором; `mode='polar'` = stub (real BLE pending).
+- [src/sensors/manager.py](../src/sensors/manager.py) — `HRVManager` lifecycle (simulator + Polar modes).
 - [src/sensors/metrics.py](../src/sensors/metrics.py) — `calculate_rmssd`, `calculate_hrv_metrics`, `hrv_to_baddle_state` (mapping в ширину/ориентацию).
 - [src/sensors/stream.py](../src/sensors/stream.py) — `SensorStream` (jsonl persist + rolling window), polymorphic source/kind contract.
+- [src/sensors/polar_reader.py](../src/sensors/polar_reader.py) — real Polar H10 BLE adapter (`bleak + bleakheart`); HR + RR + accelerometer → `SensorStream` + `manager.rr_buffer`/`_activity_magnitude`.
 - [cognitive_loop._check_hrv_push](../src/process/cognitive_loop.py) — раз в 15 секунд синхронизирует stream → `_rgk.user`.
 - Endpoints `/hrv/*` в [src/io/routes/graph.py](../src/io/routes/graph.py) (после W14.6 split).
 
