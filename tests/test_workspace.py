@@ -533,3 +533,36 @@ def test_mark_query_answered_invalid(clean_graph):
     assert workspace.mark_query_answered(999, 0) is False
     # query untouched
     assert workspace.list_pending_queries()[0][2]["answered"] is False
+
+
+# ── W14.9 wiring B/C: auto-caller source labels ────────────────────────────
+#
+# Document contract что caller'ы используют для `source` поля. W14.8 ночной
+# consumer / future analytics могут фильтровать по этим labels.
+
+
+def test_auto_caller_source_labels_distinguishable(clean_graph):
+    """W14.9 B (execute_deep) + C (assist low-conf) — separate source values
+    позволяют ночному processor'у/analytics различать origin."""
+    goal = workspace.record_committed(
+        actor="user", action_kind="goal", text="research X")
+    reply = workspace.record_committed(
+        actor="baddle", action_kind="baddle_reply", text="не уверен в ответе")
+
+    # B: execute_deep stall_safety
+    workspace.add_note_query(goal, "research X",
+                              source="execute_deep_stall_safety")
+    # B: execute_deep max_steps_reached
+    workspace.add_note_query(goal, "research X",
+                              source="execute_deep_max_steps_reached")
+    # C: assist reply low-conf
+    workspace.add_note_query(reply, "user message",
+                              source="assist_low_conf")
+
+    pending = workspace.list_pending_queries()
+    sources = {q["source"] for _, _, q in pending}
+    assert sources == {
+        "execute_deep_stall_safety",
+        "execute_deep_max_steps_reached",
+        "assist_low_conf",
+    }

@@ -265,24 +265,30 @@ for node in graph.nodes:
 
 **Risk:** confidence потеряет ground truth если decay incorrectly tuned. Mitigation: сохранять `confidence_at_promote` отдельным полем, чтобы можно было восстановить если decay over-aggressive.
 
-### W14.9 — Lazy LTM recall queue (~1-2ч) 🔶 partial 2026-04-30
+### W14.9 — Lazy LTM recall queue (~1-2ч) ✅ closed 2026-05-02
 
-**Сделано:** workspace API (`add_note_query` / `list_pending_queries` /
-`mark_query_answered`) + W14.8 consumer (queries → `nodes_near` → answer
-в `ltm_recall_overnight` workspace для morning) + **`/assist/recall`
-endpoint** (W14.9 wiring A, 2026-04-30) — explicit user-recall path
-(POST `{q, limit≤20, node_id?}`), optional `node_id` вешает query через
-`add_note_query` для analytics.
+**Все три wiring закрыты:**
 
-**TODO (auto-caller'ы):** queue без system-driven наполнения:
-- `execute_deep` если max_tokens cap'нул retrieval — **W15 Power territory**
-  (Power.cogload даст cap-сигнал когда retrieval-gate станет energy-driven).
-- assist response с low-confidence через surprise indicator — **W16 territory**
-  (analogy injection прояснит low-conf signal flow).
+- **Wiring A** (2026-04-30) — `/assist/recall` endpoint, explicit user-recall
+  (synchronous LTM hit). POST `{q, limit≤20, node_id?}`; optional `node_id`
+  вешает query через `add_note_query` (source `explicit_recall`).
+- **Wiring B** (2026-05-02) — `execute_deep` при exit-by-stall / max_steps
+  вешает query на goal node (source `execute_deep_stall_safety` /
+  `execute_deep_max_steps_reached`). Сигнал что iterative deepening не
+  доехал до convergence в hot path → ночь подтянет context. См.
+  [src/assistant_exec.py § final_collapse](../src/assistant_exec.py).
+- **Wiring C** (2026-05-02) — `/assist` reply через `is_low_confidence_reply`
+  regex ([src/process/detectors.py](../src/process/detectors.py)) вешает
+  query на committed reply (source `assist_low_conf`). Hot path не делает
+  immediate RAG — assistant сам показал uncertainty markers («не уверен»,
+  «не знаю», «not sure»), W14.8 ночью подтянет context.
 
-Без auto-caller'ов queue наполняется только через manual `/assist/recall`
-с `node_id`. W14.8 query processing работает но triggers редко. После
-W15 + W16 — automatic flow восстановится.
+**Blocker rationale dropped:** в исходном дизайне B/C ждали Power.cogload
+(W15) и analogy injection (W16). После Slice 5 closure cogload_pressure
+доступен через `rgk.capacity()`; surprise/uncertainty markers уже живы
+через `text_surprise_score` + `is_low_confidence_reply`. Решено не ждать
+energy-driven retrieval gate — exit_reason достаточен как сигнал «hot
+path не сошёлся».
 
 Дневной режим: workspace **не делает** broad recall на каждое user-message. Hot path остаётся cheap (in-memory operations only).
 

@@ -1698,3 +1698,53 @@ def detect_user_surprise(text: Optional[str] = None,
         "source": source,
         "hrv": hrv, "text": txt, "llm": llm_info,
     }
+
+
+# ── W14.9 hook: low-confidence reply detection ─────────────────────────────
+#
+# Hot path не делает broad LTM recall на каждое assist-reply (W14.9 lazy
+# queue). Вместо — opt-in: если LLM-generated reply содержит uncertainty
+# markers («не уверен», «не знаю», «возможно»), вешаем note query на
+# committed reply node — W14.8 ночной cycle обработает через nodes_near
+# и положит answer в next-morning workspace.
+#
+# Семантически отличается от `text_surprise_score`: тот детектит surprise
+# в USER message, этот — uncertainty в ASSISTANT reply (другие patterns).
+
+LOW_CONFIDENCE_REPLY_MARKERS = [
+    # Russian — explicit uncertainty
+    r"\bне\s+уверен[а-я]*",
+    r"\bне\s+знаю\b",
+    r"\bне\s+могу\s+сказать\b",
+    r"\bтрудно\s+сказать\b",
+    r"\bсложно\s+ответить\b",
+    r"\bпока\s+не\s+понятно\b",
+    r"\bпока\s+неясно\b",
+    r"\bнужно\s+больше\s+(?:информации|контекста|данных)",
+    r"\bбез\s+(?:дополнительной\s+информации|контекста)",
+    r"\bне\s+хватает\s+(?:информации|контекста|данных)",
+    # English — explicit uncertainty
+    r"\bdon'?t\s+know\b",
+    r"\bnot\s+sure\b",
+    r"\bcan'?t\s+(?:say|tell)\b",
+    r"\bhard\s+to\s+(?:say|tell)\b",
+    r"\bunclear\b",
+    r"\bneed\s+more\s+(?:context|info|information|data)",
+    r"\bwithout\s+more\s+(?:context|info)",
+]
+
+_LOW_CONFIDENCE_REPLY_RE = re.compile(
+    "|".join(LOW_CONFIDENCE_REPLY_MARKERS), re.IGNORECASE | re.UNICODE,
+)
+
+
+def is_low_confidence_reply(text: str) -> bool:
+    """True если assistant-reply содержит uncertainty marker.
+
+    W14.9 hook: caller (`/assist`, `execute_deep`) вешает `add_note_query`
+    на committed reply node — W14.8 ночной cycle подтягивает context.
+    Hot path остаётся cheap (no immediate LTM recall).
+    """
+    if not text or not isinstance(text, str):
+        return False
+    return bool(_LOW_CONFIDENCE_REPLY_RE.search(text))

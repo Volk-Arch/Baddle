@@ -752,3 +752,60 @@ def test_all_detectors_handle_exceptions_gracefully(ctx):
             items = list(result)
             assert all(isinstance(s, _Sig) for s in items), \
                 f"{det.__name__} returned non-Signal items: {items!r}"
+
+
+# ── W14.9 hook: low-confidence reply detection ─────────────────────────────
+
+
+class TestIsLowConfidenceReply:
+    def test_empty_or_invalid(self):
+        from src.process.detectors import is_low_confidence_reply
+        assert is_low_confidence_reply("") is False
+        assert is_low_confidence_reply(None) is False  # type: ignore
+        assert is_low_confidence_reply(123) is False   # type: ignore
+
+    def test_neutral_reply_is_high_conf(self):
+        from src.process.detectors import is_low_confidence_reply
+        assert is_low_confidence_reply(
+            "Сегодня температура 20 градусов, ветер слабый.") is False
+        assert is_low_confidence_reply(
+            "The capital of France is Paris.") is False
+
+    def test_russian_uncertainty_markers(self):
+        from src.process.detectors import is_low_confidence_reply
+        assert is_low_confidence_reply("Не уверен, что это правильно.") is True
+        assert is_low_confidence_reply("Я не знаю ответа на этот вопрос.") is True
+        assert is_low_confidence_reply("Трудно сказать без контекста.") is True
+        assert is_low_confidence_reply("Не могу сказать точно.") is True
+        assert is_low_confidence_reply("Сложно ответить однозначно.") is True
+        assert is_low_confidence_reply("Пока не понятно, что делать.") is True
+        assert is_low_confidence_reply("Нужно больше информации.") is True
+        assert is_low_confidence_reply(
+            "Без дополнительной информации сложно судить.") is True
+        assert is_low_confidence_reply("Не хватает контекста.") is True
+
+    def test_english_uncertainty_markers(self):
+        from src.process.detectors import is_low_confidence_reply
+        assert is_low_confidence_reply("I don't know the answer.") is True
+        assert is_low_confidence_reply("I dont know.") is True
+        assert is_low_confidence_reply("Not sure about this.") is True
+        assert is_low_confidence_reply("Hard to tell from here.") is True
+        assert is_low_confidence_reply("Hard to say.") is True
+        assert is_low_confidence_reply("This is unclear.") is True
+        assert is_low_confidence_reply("Need more context to answer.") is True
+        assert is_low_confidence_reply("Can't say without more info.") is True
+
+    def test_case_insensitive(self):
+        from src.process.detectors import is_low_confidence_reply
+        assert is_low_confidence_reply("НЕ ЗНАЮ.") is True
+        assert is_low_confidence_reply("DON'T KNOW.") is True
+
+    def test_marker_inside_longer_text(self):
+        from src.process.detectors import is_low_confidence_reply
+        # Marker должен detect'иться даже если reply длинный с другим content
+        assert is_low_confidence_reply(
+            "Это сложный вопрос. Если честно, я не уверен в ответе. "
+            "Можно посмотреть документацию.") is True
+        assert is_low_confidence_reply(
+            "Here are some thoughts on this topic. However, I'm not sure "
+            "about the specifics. Let me know if you need clarification.") is True

@@ -70,7 +70,7 @@ Workspace — **не отдельная подсистема**, это **tempora
 | `list_pending_queries() → list[(node_idx, query_idx, query_dict)]` | Snapshot всех unanswered queries — input для W14.8 batch processing. |
 | `mark_query_answered(node_id, query_idx) → bool` | После того как W14.8 повесил answer в next-morning workspace. |
 
-**Status:** infrastructure готова, **wiring (B) `execute_deep` retrieval-gate** (max_tokens cap → `add_note_query`) — open угол #1 в roadmap, requires Power.cogload signal интеграцию.
+**Status:** ✅ closed 2026-05-02. Wiring A — `/assist/recall` endpoint (synchronous, source `explicit_recall`). Wiring B — `execute_deep` exit-by-stall/max_steps вешает query на goal node (source `execute_deep_stall_safety` / `execute_deep_max_steps_reached`), [src/assistant_exec.py § final_collapse](../src/assistant_exec.py). Wiring C — `/assist` reply через `is_low_confidence_reply(text)` ([src/process/detectors.py](../src/process/detectors.py)) вешает query на committed reply (source `assist_low_conf`).
 
 ### Constants
 

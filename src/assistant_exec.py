@@ -1254,6 +1254,19 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
     except Exception as e:
         log.debug(f"[execute_deep] final_collapse failed: {e}")
 
+    # ── W14.9 lazy LTM recall: hot path не сошёлся → note query на ночь ──
+    # Если exit_reason ≠ natural_convergence (max_steps_reached / stall_safety),
+    # значит iterative deepening не доехал до уверенного ответа. Вешаем query
+    # на goal node — W14.8 ночной cycle подтянет nodes_near и положит answer
+    # в next-morning workspace. Hot path остаётся cheap (no broad recall).
+    if exit_reason in ("max_steps_reached", "stall_safety"):
+        try:
+            from .memory.workspace import add_note_query
+            add_note_query(goal_idx, message,
+                            source=f"execute_deep_{exit_reason}")
+        except Exception as e:
+            log.debug(f"[execute_deep] add_note_query failed: {e}")
+
     # ── Финальная сборка карточки ── зависит от mode.renderer_style
     # Считаем все ноды трогаемые deepen/elaborate/per-option raунд'ами
     _countable_actions = ("elaborate", "elaborate_per_option", "deepen",

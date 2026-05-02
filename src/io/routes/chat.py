@@ -780,6 +780,16 @@ def assist():
         )
         if br_idx is not None:
             link_chat_continuation(br_idx)
+            # W14.9 lazy LTM recall: low-conf reply → note query на ночь.
+            # Assistant сам показал uncertainty («не уверен», «не знаю») —
+            # hot path не делает immediate RAG, W14.8 ночью подтянет context.
+            try:
+                from ...process.detectors import is_low_confidence_reply
+                if is_low_confidence_reply(response_text):
+                    workspace.add_note_query(br_idx, message,
+                                              source="assist_low_conf")
+            except Exception as e:
+                log.debug(f"[/assist] low-conf note_query failed: {e}")
 
     return jsonify({
         "text": response_text,
