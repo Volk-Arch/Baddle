@@ -30,34 +30,12 @@
 
 ---
 
-## 📍 Где сейчас
+## Active candidates
 
-**End of 2026-05-02 (W14 polish + Open углы cleanup; Rule 9 + Slice 0 + decision layer continuous: Slices 1-9 closed; Power inputs UI + auto-inference + Multi-goal task attachment + LLM goal coverage + Start flow symmetry + Yesterday recap closed todo-20).**
-
-807 passed. Pyflakes 0. Substrate level Rule 9 closed:
-- 8 axes держат `PersonalState(mean, var, evidence)` posterior с median-person prior
-- 25+ sensors (HRV + 6 proxies + checkin/ach/gaba/surprise/conflict/RPE/activity_log/task feedback)
-- Per-category posteriors replaced W16.3 `calibration.json`
-- Personal τ recovery tracker observable
-
-Decision layer continuous: capacity_pressure / frequency_proximities / named_state proximities / severity_score / surprise strength — все continuous; UI labels (`zone`/`regime`/`ns_key`) живут параллельно для display/log only.
-
-Slice 5 loop engine закрыт: 5 stateless петель (R1_Flow / R2_Stress / B1_Homeostasis / B3_Recovery / B4_Calibration) с lateral inhibition; POLICY_TABLE → Dispatcher policy (urgency floor + budget); per-task vector cost projection (V/U/interest/contours) → `select_tasks_for_briefing` filter. Dominant loop пишется в `prime_directive.jsonl` для observability.
-
-W14 fully closed: composite quality(N) (urgency 0.45 + recency 0.25 + evidence 0.20 + references 0.10), lazy LTM recall queue с 3 wiring (explicit_recall + execute_deep stall/max_steps + assist low-conf). `planning/workspace-design.md` retired — concept + API + arch decisions consolidated в `docs/workspace.md`.
-
-Bootstrap для новой сессии:
-
-1. `git log --oneline -15` — где остановились
-2. `head -60 planning/roadmap.md` — где сейчас + active waves
-3. Выбор waves ниже.
-
-Workspace primitive — единственный path: detector → Signal → Dispatcher → workspace → committed graph → UI graph queries.
-
----
-## Active candidates:
-
+- **Effective duration under fatigue** (~1.5-2ч) — `task.estimated_duration_min` × `fatigue_multiplier(rgk)`. Multiplier weighted sum: `0.5×max(0, cap_pressure − 0.3) + 0.3×|balance − 1| + 0.4×ns_overload + 0.3×ns_burnout + 0.2×ns_apathy`, clamp [1.0, 2.0]. UI: briefing tasks card показывает «30 мин (45 в текущей форме ⚡)». Personal calibration через Slice 5g `RatioStats` (actual/estimated per-category) — multiplier coefficients refine'ятся через B4_Calibration. MVP scalar; per-contour modulation — Tier 2.
 - **Task progress live tracking** (~2-3ч) — `tasks.update_progress` обновляется через taskplayer heartbeat (каждые 5 мин если task active). UI: optional self-report slider; auto: linear estimate от `T_norm_min`. Drift `actual_progress / expected_progress` пишется в task event log; if drift < 0.8 → workspace metadata escalation alert «может перенести?».
+- **Insight viewer (⭐ list)** (~2-3ч) — UI tab для bookmarks. GET `/assist/bookmarks?limit=50` отдаёт graph nodes с `action_kind="insight_bookmark"` desc + context (zone/mode/regime/state). 5-й tab в Outcome panel: timeline list, chip-row context, click → ноду в графе.
+- **Adaptive RMSSD baseline** (~1-2ч) — `hrv_to_baddle_state` сейчас hardcoded thresholds (Shaffer & Ginsberg median). По Rule 9 baseline должен быть personal: `stress = 1 − (rmssd / personal_p95)` где p95 derived from `personal["hyst"]` posterior.
 
 ## 🌊 Активные волны
 
@@ -218,7 +196,7 @@ Routes у которых готовый backend, но UI / consumer не под�
 | **Action timeline** | `/graph/actions-timeline` GET | Timeline panel в `/lab` или workspace tab — committed actions in chronological order с filter по action_kind | ~1-2ч |
 | **HRV setup wizard** | `/hrv/calibrate` POST | Onboarding flow для Polar adapter: detect device, baseline calibration session (5 min), save personal `hrv_base_tod` seed | ~1-2ч |
 
-**Total potential:** ~10-15ч если все 8 wire. Каждый — independent, в любом порядке когда appetite.
+**Total potential:** ~10-15ч если все 9 wire. Каждый — independent, в любом порядке когда appetite.
 
 **Debug helpers keep without UI** (3 routes — manual triggers для dev/lab workflow):
 - `/patterns/run` POST — manual `detect_all()` trigger
@@ -334,12 +312,10 @@ Single source of truth для известного tech debt и documented от�
 - Удалить Демо
 - Карточки в едином стиле, никаких прямых аппендов, единый роут
 - Описание рем итп где?
-- Оценка сложности задачи при заданном состоянии человека через LLM
 - Работает ли до сих пор автосужение и расширение параметров LLM внутренний конус
 - Глютамат
 - Поехала верстка утренних брифингов
 - 2 папки графа
-- запись действия к нескольким целям
 - генерить несколько вариантов до записи через ллм
 
 ---
