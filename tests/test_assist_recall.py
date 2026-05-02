@@ -54,7 +54,7 @@ def _stub_embed(monkeypatch, mapping):
             if key in text:
                 return emb
         return [0.0, 0.0, 1.0]   # дефолт «не похоже ни на что»
-    monkeypatch.setattr("src.api_backend.api_get_embedding", fake)
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding", fake)
 
 
 def test_recall_empty_query_400(client, clean_graph):
@@ -95,7 +95,7 @@ def test_recall_limit_clamped_to_20(client, clean_graph, monkeypatch):
 
 def test_recall_returns_503_on_embedding_failure(client, clean_graph, monkeypatch):
     _add_ltm_node("ltm", [1.0, 0.0])
-    monkeypatch.setattr("src.api_backend.api_get_embedding",
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding",
                          lambda t: (_ for _ in ()).throw(RuntimeError("LLM down")))
     resp = client.post("/assist/recall", json={"q": "anything"})
     assert resp.status_code == 503
@@ -104,7 +104,7 @@ def test_recall_returns_503_on_embedding_failure(client, clean_graph, monkeypatc
 
 def test_recall_returns_503_on_empty_embedding(client, clean_graph, monkeypatch):
     _add_ltm_node("ltm", [1.0, 0.0])
-    monkeypatch.setattr("src.api_backend.api_get_embedding", lambda t: None)
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding", lambda t: None)
     resp = client.post("/assist/recall", json={"q": "anything"})
     assert resp.status_code == 503
 

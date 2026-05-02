@@ -9,9 +9,8 @@
 оставляет thin wrappers для backward-compat (см. user_state.py).
 """
 import datetime as _dt
-from typing import Optional
 
-from .user_state import compute_cognitive_load
+from ..capacity.cognitive_load import compute_cognitive_load
 
 
 def update_cognitive_load(rgk) -> None:
@@ -78,7 +77,7 @@ def update_cognitive_load(rgk) -> None:
     rgk.cognitive_load_today = compute_cognitive_load(today_summary, progress_delta)
 
 
-def rollover_day(rgk, hrv_recovery: Optional[float] = None) -> None:
+def rollover_day(rgk) -> None:
     """Полуночный reset: persist yesterday в day_summary, обнулить load.
 
     Ровно один раз в день (вызов идемпотентен через date check). Saves:
@@ -86,10 +85,6 @@ def rollover_day(rgk, hrv_recovery: Optional[float] = None) -> None:
         - sync_error_at_dawn для следующего дня (snapshot для progress_delta)
     Resets:
         - cognitive_load_today = 0.0
-
-    hrv_recovery — параметр сохранён для backward-compat call signature
-    (Phase A/B вызывали с recovery), сейчас не используется (после Шага 6
-    long_reserve recovery удалён).
 
     Spec: docs/capacity-design.md §Поля UserState.
     """

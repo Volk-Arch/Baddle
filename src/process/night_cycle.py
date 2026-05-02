@@ -21,13 +21,14 @@ REM (cross-batch random_old × today), synaptic homeostasis (decay all LTM).
 Этот mixin — точка приложения для тех расширений.
 """
 import logging
+import math
 import time
 from typing import Optional
 
 import numpy as np
 
 from ..memory.graph_logic import _graph, graph_lock, _bump_evidence
-from ..main import cosine_similarity
+from ..substrate.distinct import cosine_similarity
 from ..memory import workspace
 from .signals import Signal
 
@@ -36,8 +37,84 @@ log = logging.getLogger(__name__)
 
 # ── W14.8 sequential integration thresholds ─────────────────────────
 
-# Quality gate: workspace ноды с urgency ниже — archive (не интегрируем).
+# Composite quality(N) cutoff: workspace ноды с quality ниже — archive
+# (не интегрируем). См. _quality() helper.
 WORKSPACE_QUALITY_THRESHOLD = 0.2
+
+# Composite quality(N) — spec'овский «evidence/references/recency» (Power
+# formula closed via Slice 5 → blocker rationale dropped). 4 канала с
+# разными весами, sum → ∈ [0, 1].
+QUALITY_W_URGENCY = 0.45        # primary push signal — dominant вес
+QUALITY_W_RECENCY = 0.25        # newer = relevant для night integration
+QUALITY_W_EVIDENCE = 0.20       # verified content (related_to/contradicts)
+QUALITY_W_REFERENCES = 0.10     # connected nodes (overnight_insight refs)
+
+QUALITY_RECENCY_HALFLIFE_H = 24.0   # 1-day half-life — past day работы priority
+QUALITY_EVIDENCE_CAP = 5.0          # 5 evidence items → score=1.0
+QUALITY_REFERENCES_CAP = 3.0        # 3 inbound refs → score=1.0
+
+
+def _node_timestamp(node: dict) -> Optional[float]:
+    """Extract Unix timestamp из node — handle оба формата.
+
+    `committed_at` хранится как float (workspace.record_committed на
+    `time.time()`). `created_at` хранится как ISO datetime string
+    (graph_logic._add_node на `datetime.now(timezone.utc).isoformat()`).
+    Returns None если ни одного валидного timestamp нет.
+    """
+    ts = node.get("committed_at")
+    if isinstance(ts, (int, float)):
+        return float(ts)
+    raw = node.get("created_at")
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    if isinstance(raw, str) and raw:
+        try:
+            from datetime import datetime
+            return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+        except (ValueError, AttributeError):
+            return None
+    return None
+
+
+def _quality(node: dict, now: Optional[float] = None) -> float:
+    """W14.8 composite quality(N) — urgency × recency × evidence × references.
+
+    Заменяет MVP «quality = urgency only». Power formula closed (Slice 5)
+    дал continuous decision layer — quality поднимается на тот же уровень
+    composite scoring вместо single-channel proxy.
+
+    Returns: ∈ [0, 1] weighted sum по 4 каналам.
+    """
+    now = now if now is not None else time.time()
+
+    # Explicit None check — urgency=0.0 валидное значение (низкий приоритет),
+    # `or` swallow'нул бы его в default 0.5.
+    u_raw = node.get("urgency")
+    u = float(u_raw if u_raw is not None else 0.5)
+
+    # Recency: exponential decay от commit time. Свежая нода ≈ 1.0,
+    # 24h ≈ 0.5, 48h ≈ 0.25. Если timestamp отсутствует — recency=1.0
+    # (treat as fresh, не штрафуем).
+    ts = _node_timestamp(node)
+    if ts is None:
+        recency = 1.0
+    else:
+        age_h = max(0.0, (float(now) - ts) / 3600.0)
+        recency = math.exp(-age_h * math.log(2) / QUALITY_RECENCY_HALFLIFE_H)
+
+    # Evidence: count supporting/contradicting items (через _bump_evidence).
+    e_n = len(node.get("evidence") or [])
+    e_score = min(1.0, e_n / QUALITY_EVIDENCE_CAP)
+
+    # References: outbound refs (overnight_insight refs / synthesized_from).
+    refs = node.get("references") or node.get("synthesized_from") or []
+    r_score = min(1.0, len(refs) / QUALITY_REFERENCES_CAP)
+
+    return (QUALITY_W_URGENCY * u
+            + QUALITY_W_RECENCY * recency
+            + QUALITY_W_EVIDENCE * e_score
+            + QUALITY_W_REFERENCES * r_score)
 
 # Cosine similarity thresholds для merge / related decisions.
 # MERGE: «уже знаем эту мысль» — link + evidence bump на existing.
@@ -62,9 +139,8 @@ MAX_QUERIES_PROCESSED = 20
 # ── W14.10 cross-batch REM scout caps ───────────────────────────────
 #
 # LLM budget: today_batch_size × REMOTE_OLDS_PER_NEW calls для remote phase.
-# Match'им spec (workspace-design.md W14.10): 3 olds per new. На today=20
-# нод → 60 calls, ночной cycle не hot path. Если по use observations
-# remote bridges окажутся слишком шумными — снизить до 2 или 1.
+# 3 olds per new — на today=20 нод → 60 calls, ночной cycle не hot path.
+# Если по use observations remote bridges окажутся шумными — снизить до 2/1.
 
 INTERNAL_PAIRS_CAP = 3              # сколько pairs внутри today_batch проверить
 REMOTE_OLDS_PER_NEW = 3             # сколько random old LTM нод за каждую today
@@ -317,8 +393,8 @@ class NightCycleMixin:
     def _integrate_workspace(self) -> dict:
         """Pass over workspace nodes (NREM + emergent REM в одном проходе).
 
-        Per node N в порядке urgency desc (quality proxy):
-          - urgency < WORKSPACE_QUALITY_THRESHOLD → archive (skip integrate)
+        Per node N в порядке quality desc (composite — see `_quality`):
+          - quality < WORKSPACE_QUALITY_THRESHOLD → archive (skip integrate)
           - top-similar ≥ MERGE_THRESHOLD → merge: link + evidence bump на existing
           - else: mid-distance neighbors → manual_link edges (insight emergence);
             если ≥ INSIGHT_RESONANCE_TH mid → emit overnight_insight кандидат;
@@ -346,10 +422,14 @@ class NightCycleMixin:
         if not pending:
             return summary
 
-        pending.sort(key=lambda n: float(n.get("urgency") or 0.5), reverse=True)
+        # Sort by composite quality desc — spec'овский «evidence/references/recency»
+        # (W14.8 angle #2 closed). Power formula closed via Slice 5 → blocker
+        # rationale dropped, threshold remains 0.2 (см. _quality весов).
+        sort_now = time.time()
+        pending.sort(key=lambda n: _quality(n, now=sort_now), reverse=True)
         summary["scanned"] = len(pending)
 
-        # Overflow: nodes beyond MAX_INTEGRATION_BATCH (low-priority по urgency
+        # Overflow: nodes beyond MAX_INTEGRATION_BATCH (low-priority по quality
         # после sort) не успеют интегрироваться — soft-archive с reason='underintegrated'.
         # `scope='archive'` выводит из workspace.list_pending следующих ночей
         # (immediate effect, без ожидания TTL).
@@ -384,9 +464,9 @@ class NightCycleMixin:
                 idx = int(node.get("id"))
             except Exception:
                 continue
-            urgency = float(node.get("urgency") or 0.5)
+            quality = _quality(node)
 
-            if urgency < WORKSPACE_QUALITY_THRESHOLD:
+            if quality < WORKSPACE_QUALITY_THRESHOLD:
                 # Low-quality archive (soft-delete) — node не претендует на
                 # integration, но trace остаётся в графе.
                 with graph_lock:
@@ -451,7 +531,7 @@ class NightCycleMixin:
                 # LTM search via embedding
                 q_emb = None
                 try:
-                    from ..api_backend import api_get_embedding
+                    from ..llm.api_backend import api_get_embedding
                     q_emb = api_get_embedding(query_text)
                 except Exception as e:
                     log.debug(f"[w14.8] query embedding failed: {e}")
@@ -693,7 +773,7 @@ class NightCycleMixin:
         путём. Creative merge — ночной мостик между ними. Без LLM синтеза
         (дорого) — просто manual_link + alert; collapse юзер делает явно.
         """
-        from ..main import distinct
+        from ..substrate.distinct import distinct
         from collections import defaultdict, deque
         import numpy as np
 

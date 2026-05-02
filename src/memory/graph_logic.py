@@ -10,8 +10,8 @@ from typing import Optional
 
 import numpy as np
 
-from ..main import cosine_similarity
-from ..prompts import _p
+from ..substrate.distinct import cosine_similarity
+from ..llm.prompts import _p
 
 log = logging.getLogger(__name__)
 
@@ -105,7 +105,7 @@ def _bayesian_update_distinct(prior: float, d: float) -> float:
     PROTECTIVE_FREEZE), затем кормит **RPE** (prior, posterior) в neurochem
     — автономный dopamine drift по неожиданности Δconfidence (без юзера).
     """
-    from .substrate.horizon import get_global_state
+    from ..substrate.horizon import get_global_state
     cs = get_global_state()
     posterior = cs.rgk.bayes_step(prior, d)
     try:
@@ -146,7 +146,7 @@ def sample_in_embedding_space(
     Экономит токены (не генерируем текст до вычисления novelty).
     """
     import numpy as np
-    from .main import distinct
+    from ..substrate.distinct import distinct
 
     seed_vec = np.asarray(seed_embedding, dtype=np.float32)
     if seed_vec.size == 0:
@@ -201,9 +201,9 @@ def _d_from_relation(relation: str, strength: float) -> float:
 # update). Beta хранит (alpha, beta) → mean=alpha/total, total=alpha+beta
 # (накопленный evidence weight), CI=mean±1.96·std (степень уверенности).
 #
-# Ноды держат оба: `confidence` (scalar mean — backward-compat для всех
-# readers) + `alpha/beta` (для CI computation на serialize). Update пишет
-# в alpha/beta, синхронизирует confidence.
+# Ноды держат оба: `confidence` (scalar mean — readers' contract) +
+# `alpha/beta` (для CI computation на serialize). Update пишет в
+# alpha/beta, синхронизирует confidence.
 
 def _beta_prior_update(alpha: float, beta: float, supports: bool,
                         strength: float = 1.0) -> tuple:
@@ -248,12 +248,14 @@ def _beta_mean_ci(alpha: float, beta: float) -> dict:
 
 
 def _confidence_to_alpha_beta(confidence: float, total: float = 4.0) -> tuple:
-    """Default alpha/beta для legacy nodes без явных Beta-параметров.
+    """Schema migration: derive (alpha, beta) из scalar confidence.
 
-    Backward-compat: при load старых nodes восстанавливаем (alpha, beta)
-    из scalar confidence. total=4 — слабый prior (как «после ~2 supports
-    или ~2 contradicts»). Когда node получит первое явное evidence через
-    _bump_evidence, total начнёт расти честно.
+    Используется в `_ensure_node_fields` при load graph.json для nodes
+    которые были созданы до Beta-prior layer (W14.5 era). total=4 —
+    слабый prior (как «после ~2 supports или ~2 contradicts»). После
+    первого `_bump_evidence` total растёт honestly. Это **schema
+    upgrade**, не Rule 10 violation: graph.json содержит мысли юзера,
+    schema эволюционирует, старые nodes upgrad'ятся при load.
     """
     confidence = max(0.0, min(1.0, float(confidence)))
     total = max(1.0, float(total))
@@ -271,8 +273,8 @@ def _bump_evidence(node: dict, supports: bool, strength: float = 1.0) -> None:
     total = alpha+beta растёт монотонно с каждым observation, что позволяет
     считать CI `mean ± 1.96·std` для UI «насколько вообще накоплен evidence».
 
-    Используется в parallel со старым flow в caller'ах (graph_routes evidence
-    add). При serialize ноды отдают `confidence_total` + `confidence_ci`
+    Используется в parallel со старым flow в caller'ах (`io/routes/graph.py`
+    evidence add). При serialize ноды отдают `confidence_total` + `confidence_ci`
     derived из alpha/beta — независимый layer над scalar confidence.
     """
     alpha = node.get("alpha")
@@ -348,9 +350,9 @@ def _ensure_node_fields(nodes: list[dict]):
         node.setdefault("depth", 0)
         node.setdefault("topic", "")
         node.setdefault("confidence", 0.5)
-        # Beta-prior backing: legacy nodes без alpha/beta получают defaults
-        # derived из confidence (total=4 — слабый prior). При первом
-        # _bump_evidence начнут расти честно от текущей точки.
+        # Schema migration: nodes без alpha/beta (созданы до Beta-prior
+        # layer) получают defaults derived из confidence — total=4 слабый
+        # prior. При первом _bump_evidence начнут расти честно.
         if "alpha" not in node or "beta" not in node:
             a, b = _confidence_to_alpha_beta(node.get("confidence", 0.5), total=4.0)
             node.setdefault("alpha", a)
@@ -360,11 +362,11 @@ def _ensure_node_fields(nodes: list[dict]):
             node.setdefault("confidence_total", ci["total"])
             node.setdefault("confidence_ci", [ci["ci_lower"], ci["ci_upper"]])
         node.setdefault("type", "thought")
-        node.setdefault("rendered", True)    # legacy nodes считаются уже отрендеренными
+        node.setdefault("rendered", True)    # nodes без поля считаются уже отрендеренными
         node.setdefault("created_at", None)
         node.setdefault("last_accessed", None)
-        # Workspace primitive (W14.1): legacy nodes — все LTM (scope="graph"),
-        # без TTL. Поля присутствуют у всех нод единообразно.
+        # Workspace primitive (W14.1) schema: все pre-W14 nodes — LTM
+        # (scope="graph"), без TTL. Поля присутствуют у всех нод единообразно.
         node.setdefault("scope", "graph")
         node.setdefault("expires_at", None)
         # Action Memory fields (only populated for type=action/outcome nodes)
@@ -446,7 +448,7 @@ def _current_snapshot() -> dict:
 
     # User state (4 скаляра + agency + valence) — read directly from РГК
     try:
-        from .substrate.rgk import get_global_rgk
+        from ..substrate.rgk import get_global_rgk
         r = get_global_rgk()
         snap["user_state_before"] = {
             "dopamine_gain":        round(float(r.user.gain.value), 3),
@@ -461,7 +463,7 @@ def _current_snapshot() -> dict:
 
     # System state (Neurochem + freeze) + sync_error + regimes
     try:
-        from .substrate.horizon import get_global_state
+        from ..substrate.horizon import get_global_state
         gs = get_global_state()
         snap["system_state_before"] = {
             "dopamine_gain":             round(gs.rgk.system.gain.value, 3),
@@ -480,7 +482,7 @@ def _current_snapshot() -> dict:
 
     # HRV regime (activity_zone из РГК)
     try:
-        from .substrate.rgk import get_global_rgk
+        from ..substrate.rgk import get_global_rgk
         snap["hrv_regime"] = get_global_rgk().activity_zone()
     except Exception:
         pass
@@ -537,7 +539,7 @@ def record_action(actor: str, action_kind: str, text: str,
     # Вне graph_lock — bump_focus_residue сама thread-safe (atomic float ops).
     if str(actor or "") == "user":
         try:
-            from .substrate.rgk import get_global_rgk
+            from ..substrate.rgk import get_global_rgk
             mode_id = (extras or {}).get("mode_id") if extras else None
             get_global_rgk().u_focus_bump(mode_id)
         except Exception as e:
@@ -812,7 +814,7 @@ def _collapse_cluster_to_node(
 
     # Smart context truncation — то же что было в /graph/collapse endpoint
     try:
-        from .api_backend import _settings
+        from ..llm.api_backend import _settings
         ctx_size = int(_settings.get("local_ctx", 8192))
     except Exception:
         ctx_size = 8192
@@ -973,7 +975,7 @@ def _group_for_collapse(
                      and nodes[i].get("type") not in ("evidence", "goal")]
             # Lineage filter
             try:
-                from .process.nand import _filter_lineage
+                from ..process.nand import _filter_lineage
                 group = _filter_lineage(group, nodes)
             except Exception:
                 pass
@@ -990,7 +992,7 @@ def _group_for_collapse(
             by_topic[nodes[i].get("topic", "") or ""].append(i)
     for topic_group in sorted(by_topic.values(), key=len, reverse=True):
         try:
-            from .process.nand import _filter_lineage
+            from ..process.nand import _filter_lineage
             topic_group = _filter_lineage(topic_group, nodes)
         except Exception:
             pass
@@ -1307,7 +1309,11 @@ def _graph_generate(messages: list[dict], max_tokens: int = 60, temp: float = 0.
     """Generate text from chat messages via OpenAI-compatible API backend.
     If horizon_params provided, uses dynamic temperature/top_k from CognitiveState.
     Returns (text, entropy_info)."""
-    from .api_backend import api_chat_completion
+    # W18 Phase 2 regression fix: graph_logic переехал из src/ в src/memory/,
+    # но `.api_backend` (в src/memory/api_backend.py) не существует — нужен
+    # `..api_backend` (в src/api_backend.py). Все callers через chat / fastpath
+    # / execute_deep страдали тихо: text=='' → empty assistant response.
+    from ..llm.api_backend import api_chat_completion
 
     # Horizon overrides fixed params
     if horizon_params:
@@ -1421,9 +1427,9 @@ def _ensure_embeddings(texts: list[str]):
     would be needed, fall back to None (system keeps thinking on existing
     embeddings only, no new fetches).
     """
-    from .api_backend import api_get_embedding
+    from ..llm.api_backend import api_get_embedding
     try:
-        from .substrate.horizon import get_global_state
+        from ..substrate.horizon import get_global_state
         llm_off = get_global_state().llm_disabled
     except Exception:
         llm_off = False

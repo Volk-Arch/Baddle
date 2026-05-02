@@ -29,7 +29,7 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from ..paths import ACTIVITY_FILE as _ACTIVITY_FILE
+from ..storage.paths import ACTIVITY_FILE as _ACTIVITY_FILE
 
 
 # ── Keyword → category mapping (быстрый фолбэк для шаблонов) ──────────────
@@ -221,6 +221,18 @@ def start_activity(name: str,
     if _task_id:
         entry["task_id"] = _task_id
     _append(entry)
+
+    # Slice 0f: rest_gap observation если был previous stop session.
+    try:
+        from ..substrate.rgk import get_global_rgk
+        rgk = get_global_rgk()
+        last_stop = rgk._last_activity_stop_ts
+        if last_stop is not None:
+            gap_min = (time.time() - float(last_stop)) / 60.0
+            if gap_min > 0:
+                rgk.emit_rest_gap(gap_min)
+    except Exception:
+        pass
     return aid
 
 
@@ -329,6 +341,20 @@ def stop_activity(reason: str = "manual") -> Optional[dict]:
         "reason": reason,
         "surprise_at_stop": round(surprise_at_stop, 4),
     })
+
+    # Slice 0f: emit session_duration observation для personal posteriors
+    # (hyst + damping). Compute duration from started_at.
+    try:
+        from ..substrate.rgk import get_global_rgk
+        rgk = get_global_rgk()
+        started = cur.get("started_at")
+        if started is not None:
+            duration_min = (time.time() - float(started)) / 60.0
+            if duration_min > 0:
+                rgk.emit_session_completed(duration_min)
+        rgk._last_activity_stop_ts = time.time()
+    except Exception:
+        pass
 
     # W12 part А — touch task if linked + reason indicates non-completion
     task_id = cur.get("task_id")

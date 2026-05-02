@@ -34,7 +34,7 @@ from datetime import datetime
 
 log = logging.getLogger(__name__)
 
-from ..paths import PATTERNS_FILE as _PATTERNS_FILE
+from ..storage.paths import PATTERNS_FILE as _PATTERNS_FILE
 
 # Интервалы (в ISO weekday: 0=понедельник ... 6=воскресенье)
 WEEKDAYS_RU = ["понедельник", "вторник", "среду", "четверг", "пятницу", "субботу", "воскресенье"]

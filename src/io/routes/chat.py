@@ -30,9 +30,9 @@ D_SURPRISE = 0.8
 # from ...modes import get_mode  (через _response_for_mode)
 # from ...sensors.manager import get_manager as get_hrv_manager (через state.py)
 # from ...process.cognitive_loop import get_cognitive_loop
-# from ...assistant_exec import execute as execute_mode
+# from ...process.assistant_exec import execute as execute_mode
 from ...process.cognitive_loop import get_cognitive_loop
-from ...assistant_exec import execute as execute_mode
+from ...process.assistant_exec import execute as execute_mode
 
 
 # ── Classify cache (TTL + LRU) ───────────────────────────────────────
@@ -314,14 +314,20 @@ def _fastpath_chat(router_intent: dict, message: str, lang: str):
              "и по делу, 1-2 предложения."
              if lang == "ru" else
              "/no_think\nYou're a friendly assistant. Reply briefly, 1-2 sentences.")
-    # Resonance preset (Variant C): frequency_regime → freq_hint.
-    # См. docs/resonance-prompt-preset.md.
+    # Resonance preset (Variant C): continuous frequency proximity → blend hint.
+    # См. docs/resonance-prompt-preset.md + Slice 2 § continuous-substrate.
     try:
         from ...substrate.rgk import get_global_rgk
-        from ...prompts import _p
-        freq_regime = get_global_rgk().frequency_regime()
-        if freq_regime in ("short_wave", "long_wave"):
-            freq_hint = _p(lang, f"freq_hint_{freq_regime}")
+        from ...llm.prompts import _p
+        proximities = get_global_rgk().frequency_proximities()
+        sw_p = proximities["short_wave"]
+        lw_p = proximities["long_wave"]
+        if sw_p > 0.5 and sw_p >= lw_p:
+            freq_hint = _p(lang, "freq_hint_short_wave")
+            if freq_hint:
+                sys_p += freq_hint
+        elif lw_p > 0.5:
+            freq_hint = _p(lang, "freq_hint_long_wave")
             if freq_hint:
                 sys_p += freq_hint
     except Exception as e:
@@ -572,19 +578,20 @@ def assist():
     confidence = classification.get("confidence", 0.5)
     response = _response_for_mode(mode_id, message, lang)
 
-    # Check capacity — warn if zone red (Phase C decision gate).
-    # Заменяет старый `energy < 20` gate на 3-зонную модель из docs/capacity-design.md.
+    # Slice 9 audit fix: continuous pressure gate (≥ 0.66) — same threshold
+    # as detect_capacity_red_state. Slice 1 missed это место (UI route).
     warnings = []
     capacity = ctx.get("capacity") or {}
-    if capacity.get("zone") == "red":
+    pressure = float(capacity.get("pressure", 0.0))
+    if pressure >= 0.66:
         reason_ru = _capacity_reason_text(capacity.get("reason"), "ru")
         reason_en = _capacity_reason_text(capacity.get("reason"), "en")
         warnings.append({
             "type": "low_capacity",
-            "zone": "red",
+            "pressure": round(pressure, 2),
             "reason": capacity.get("reason"),
-            "text": f"Capacity red — {reason_ru}. Сложные решения лучше отложить." if lang == "ru"
-                    else f"Capacity red — {reason_en}. Heavy decisions better postponed.",
+            "text": f"Capacity pressure {pressure:.0%} — {reason_ru}. Сложные решения лучше отложить." if lang == "ru"
+                    else f"Capacity pressure {pressure:.0%} — {reason_en}. Heavy decisions better postponed.",
         })
     if hrv_state and hrv_state.get("coherence") is not None and hrv_state["coherence"] < 0.3:
         warnings.append({
@@ -773,6 +780,16 @@ def assist():
         )
         if br_idx is not None:
             link_chat_continuation(br_idx)
+            # W14.9 lazy LTM recall: low-conf reply → note query на ночь.
+            # Assistant сам показал uncertainty («не уверен», «не знаю») —
+            # hot path не делает immediate RAG, W14.8 ночью подтянет context.
+            try:
+                from ...process.detectors import is_low_confidence_reply
+                if is_low_confidence_reply(response_text):
+                    workspace.add_note_query(br_idx, message,
+                                              source="assist_low_conf")
+            except Exception as e:
+                log.debug(f"[/assist] low-conf note_query failed: {e}")
 
     return jsonify({
         "text": response_text,
@@ -852,6 +869,19 @@ def assist_feedback():
                           text=f"User {kind}", context=None)
         except Exception as e:
             log.debug(f"[action-memory] feedback action record failed: {e}")
+        # Slice 5c: explicit outcome attribution → currently dominant loop.
+        # accepted=+1 (loop helped → boost), rejected=-1 (loop hurt → suppress).
+        # Approximation: dominant_loop now ≈ dominant_loop в момент reply emit
+        # (typically short timespan между assist response и feedback).
+        try:
+            from ...process.cognitive_loop import get_cognitive_loop
+            dominant = getattr(get_cognitive_loop(),
+                                "_latest_dominant_loop", None)
+            if dominant:
+                outcome = +1.0 if kind == "accepted" else -1.0
+                get_global_rgk().attribute_action_outcome(dominant, outcome)
+        except Exception as e:
+            log.debug(f"[5c] action attribution failed: {e}")
     return jsonify({"ok": True, "neurochem": cs.get_metrics().get("neurochem", {})})
 
 
@@ -885,7 +915,7 @@ def assist_state():
     в соответствии: dual cones для pump, pulse для идей, freeze-overlay и т.д.
     """
     from ...substrate.horizon import get_global_state
-    from ...api_backend import get_api_health
+    from ...llm.api_backend import get_api_health
     from ...process.cognitive_loop import get_cognitive_loop
     data = get_global_state().get_metrics()
     data["api_health"] = get_api_health()
@@ -1104,7 +1134,7 @@ def assist_recall():
         400 если q пустая
         503 если embedding недоступен (camera mode / API down)
     """
-    from ...api_backend import api_get_embedding
+    from ...llm.api_backend import api_get_embedding
     from ...memory.graph_logic import _graph
     from ...memory import workspace
     from ...process.night_cycle import _find_similar_ltm

@@ -121,7 +121,7 @@ morning_briefing · status_briefing · intent_confirm · activity_started · act
 | `elaborate` / `smartdc` / `think` | Соответствующий endpoint | Single cone + pulse |
 | `idle` | всё остальное | Ровное, label = horizon state |
 
-Декоратор `_with_thinking(kind)` в [graph_routes.py](../src/graph_routes.py) оборачивает 5 endpoint'ов (think / expand / elaborate / smartdc / pump). Прямые вызовы — в `execute_deep` ([assistant_exec.py](../src/assistant_exec.py)) для `/assist`.
+Декоратор `_with_thinking(kind)` в [io/routes/graph.py](../src/io/routes/graph.py) оборачивает 5 endpoint'ов (think / expand / elaborate / smartdc / pump). Прямые вызовы — в `execute_deep` ([assistant_exec.py](../src/assistant_exec.py)) для `/assist`.
 
 ---
 

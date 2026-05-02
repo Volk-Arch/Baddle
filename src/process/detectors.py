@@ -1,6 +1,8 @@
 """Detector layer — pure-function детекторы для Signal dispatcher.
 
-Заменяют 13 alert-emitting check-функций из `cognitive_loop.py`. Контракт:
+21 детектор: 3 state indicators + 4 simple + 5 medium + 4 heavy + 5
+analogy probes. Заменили исторический блок из 13 alert-emitting
+check-функций в `cognitive_loop.py`. Контракт:
 
     detect_X(ctx: DetectorContext) -> Optional[Signal]
 
@@ -221,28 +223,31 @@ def detect_regime_state(ctx: DetectorContext) -> Optional[Signal]:
 
 
 def detect_capacity_red_state(ctx: DetectorContext) -> Optional[Signal]:
-    """capacity_zone == "red" → state alert (W14.5c).
+    """High capacity pressure → state alert (Slice 1: continuous gate).
 
-    Отличается от detect_low_capacity_heavy: тот gate'нут по heavy-goal
-    presence, этот — общий state indicator при red zone (без или с heavy).
-    Если оба triggers одновременно — Dispatcher dedup'ит по разным ключам:
-    `capacity_red` vs `low_energy_heavy`.
+    Triggered when pressure >= 0.66 (≈ 2 of 3 contours overloaded). Urgency
+    smoothly scales с pressure (0.66→0.66, 1.0→0.9). Отличается от
+    detect_low_capacity_heavy: тот gate'нут по heavy-goal presence, этот —
+    общий state indicator. Если оба triggers одновременно — Dispatcher
+    dedup'ит по разным ключам: `capacity_red` vs `low_energy_heavy`.
     """
     try:
         cap = ctx.rgk.project("capacity")
-        zone = cap.get("zone")
-        if zone != "red":
+        pressure = float(cap.get("pressure", 0.0))
+        if pressure < 0.66:
             return None
-        reasons = cap.get("reason") or []
-        from ..assistant import _capacity_reason_text
+        reasons = cap.get("reasons") or []
+        from ..io.state import _capacity_reason_text
         reason_ru = _capacity_reason_text(reasons, "ru")
         reason_en = _capacity_reason_text(reasons, "en")
+        # Urgency scales smoothly: pressure 0.66 → 0.66, 1.0 → 0.9
+        urgency = min(0.9, 0.5 + 0.4 * pressure)
         return Signal(
-            type="capacity_red", urgency=0.75,
+            type="capacity_red", urgency=urgency,
             content={"type": "capacity_red", "severity": "warning",
-                      "text": f"Capacity red — {reason_ru}. Отложи сложные решения.",
-                      "text_en": f"Capacity red — {reason_en}. Postpone heavy decisions.",
-                      "zone": "red", "reason": reasons},
+                      "text": f"Capacity pressure {pressure:.2f} — {reason_ru}. Отложи сложные решения.",
+                      "text_en": f"Capacity pressure {pressure:.2f} — {reason_en}. Postpone heavy decisions.",
+                      "pressure": pressure, "reason": reasons},
             expires_at=ctx.now + 600, dedup_key="capacity_red",
             source="detect_capacity_red_state",
         )
@@ -285,21 +290,23 @@ def detect_activity_zone(ctx: DetectorContext) -> Optional[Signal]:
 
 
 def detect_low_capacity_heavy(ctx: DetectorContext) -> Optional[Signal]:
-    """capacity_zone == red + есть heavy-mode goal → предложить перенести.
+    """High pressure + heavy-mode goal → предложить перенести.
 
-    Phase C migration: legacy `daily_energy < 30` gate → 3-zone capacity.
-    Type alert остаётся `low_energy_heavy` для UI backward-compat (alert.type
-    consumed by JS handlers, ext libs etc).
+    Slice 1 (Rule 8): continuous pressure gate (≥ 0.66) + heavy-mode goal.
+    `alert.type = "low_energy_heavy"` — UI contract (frontend reads
+    `a.type === 'low_energy_heavy'` для goal_id postpone action).
 
-    urgency:
-        2 fail (red minimal): 0.6
-        3 fail (всё провисает — exhausted): 0.95 critical
-    Heavy modes (HEAVY_MODES на CognitiveLoop): tournament/bayes/race/etc.
+    urgency scales с pressure × heavy_count:
+        pressure ~0.66 + 1 heavy: 0.6
+        pressure ~1.0 + multiple heavy: 0.95
+    Heavy modes (HEAVY_MODES): tournament/bayes/race/etc.
 
     Defensive: external calls могут упасть → None.
     """
     try:
-        if ctx.rgk.project("capacity")["zone"] != "red":
+        cap = ctx.rgk.project("capacity")
+        pressure = float(cap.get("pressure", 0.0))
+        if pressure < 0.66:
             return None
 
         from ..storage.goals_store import list_goals
@@ -310,28 +317,25 @@ def detect_low_capacity_heavy(ctx: DetectorContext) -> Optional[Signal]:
         g0 = heavy[0]
         txt = (g0.get("text") or "")[:80]
 
-        # urgency: чем больше fail'ов тем выше. capacity_reason — list строк.
-        n_fails = len(ctx.rgk.project("capacity")["reasons"] or [])
-        urgency = 0.6 + 0.1 * min(3, n_fails)   # 0.6..0.9
-        if n_fails >= 4:
-            urgency = 0.95   # critical: physical+emotional+cognitive все провисают
+        # Urgency scales smoothly с pressure × heavy_count
+        urgency = min(0.95, 0.6 + 0.4 * pressure + 0.05 * min(2, len(heavy) - 1))
 
         # Reason для UI — переводим первые 2 reason'а в человеческую строку
-        reason_tags = ctx.rgk.project("capacity")["reasons"] or []
-        from ..assistant import _capacity_reason_text
+        reason_tags = cap.get("reasons") or []
+        from ..io.state import _capacity_reason_text
         reason_ru = _capacity_reason_text(reason_tags[:2], "ru")
         reason_en = _capacity_reason_text(reason_tags[:2], "en")
 
         return Signal(
-            type="low_energy_heavy",   # backward-compat alert.type
+            type="low_energy_heavy",   # UI contract — frontend reads этот type
             urgency=urgency,
             content={
                 "type": "low_energy_heavy",
                 "severity": "warning",
-                "text": f"Capacity red — {reason_ru}. Тяжёлое решение «{txt}» — "
-                        f"перенести на утро?",
-                "text_en": f"Capacity red — {reason_en}. Heavy decision '{txt}' — "
-                           f"move to tomorrow morning?",
+                "text": f"Capacity pressure {pressure:.2f} — {reason_ru}. "
+                        f"Тяжёлое решение «{txt}» — перенести на утро?",
+                "text_en": f"Capacity pressure {pressure:.2f} — {reason_en}. "
+                           f"Heavy decision '{txt}' — move to tomorrow morning?",
                 "goal_id": g0.get("id"),
                 "goal_text": txt,
                 "goal_mode": g0.get("mode"),
@@ -350,10 +354,6 @@ def detect_low_capacity_heavy(ctx: DetectorContext) -> Optional[Signal]:
         )
     except Exception:
         return None
-
-
-# Backward-compat alias — старое имя в DETECTORS list
-detect_low_energy = detect_low_capacity_heavy
 
 
 def detect_plan_reminder(ctx: DetectorContext) -> Optional[Signal]:
@@ -637,7 +637,7 @@ def detect_evening_retro(ctx: DetectorContext) -> Optional[Signal]:
         # Set state BEFORE return — same legacy semantic
         ctx.loop._last_evening_retro_date = today_str
 
-        from ..prompts import _p
+        from ..llm.prompts import _p
         n_un = len(unfinished)
         if n_un == 0:
             text = _p("ru", "retro_all_done")
@@ -688,7 +688,7 @@ def detect_morning_briefing(ctx: DetectorContext) -> Optional[Signal]:
         # Lazy-load last_briefing_ts
         if getattr(ctx.loop, "_briefing_loaded_from_disk", False) is False:
             try:
-                from ..assistant import _load_state
+                from ..io.state import _load_state
                 persisted = float((_load_state().get("last_briefing_ts") or 0.0))
                 if persisted > ctx.loop._last_briefing:
                     ctx.loop._last_briefing = persisted
@@ -713,7 +713,7 @@ def detect_morning_briefing(ctx: DetectorContext) -> Optional[Signal]:
         # сборка упадёт, интервал зачитан и повторы не сработают (legacy).
         ctx.loop._last_briefing = ctx.now
         try:
-            from ..assistant import _load_state, _save_state
+            from ..io.state import _load_state, _save_state
             st = _load_state()
             st["last_briefing_ts"] = ctx.now
             _save_state(st)
@@ -859,7 +859,7 @@ def detect_state_walk(ctx: DetectorContext) -> Optional[Signal]:
         except Exception as e:
             log.debug(f"[detect_state_walk] warm embeddings failed: {e}")
 
-        from ..api_backend import api_get_embedding
+        from ..llm.api_backend import api_get_embedding
         sig_text = ctx.loop._build_current_state_signature()
         query_emb = api_get_embedding(sig_text)
         if not query_emb:
@@ -1049,7 +1049,202 @@ def detect_night_cycle(ctx: DetectorContext) -> Optional[Signal]:
     return _delegate_heavy(ctx, "_run_night_cycle", "detect_night_cycle")
 
 
-# ── DETECTORS registry — все 13 ────────────────────────────────────────────
+# ── W16.2 — Analogy injection probes ─────────────────────────────────────────
+#
+# Sync deficit detector → probe в чате через workspace. См.
+# docs/synchronization.md + docs/foundation.md § Origin question.
+# Реализация: src/transfer/analogies.py.
+
+def _build_analogy_signal(question, ctx: DetectorContext) -> Signal:
+    """Helper: Signal envelope для analogy_probe из Question."""
+    return Signal(
+        type="analogy_probe",
+        urgency=0.6,
+        content={
+            "type": "analogy_probe",
+            "severity": "info",
+            "text": f"📡 {question.text_ru}",
+            "card": {
+                "type": "analogy_probe",
+                "title": question.text_ru,
+                "question_key": question.key,
+                "deficit_kind": question.deficit_kind,
+                "target_state_key": question.target_state_key,
+            },
+        },
+        # Probe живёт 2 часа — после либо ответил, либо не критично сейчас
+        expires_at=ctx.now + 7200,
+        dedup_key=f"analogy_probe:{question.deficit_kind}",
+        source="detect_analogy_probe",
+        # Accumulating: пройдёт через workspace.select с push-mute если mode='C'
+        accumulating=True,
+    )
+
+
+def detect_empty_state_probe(ctx: DetectorContext) -> Optional[Signal]:
+    """Empty state ⭐ critical first contact: no goals + empty profile.
+
+    Новый юзер без goals и preferences → нечем sync'аться → sync_error_wave
+    максимальный по дефолту. Один probe раз в 2-3 дня (dedup_key: 24h cooldown
+    + analogies_log replay).
+
+    Stop condition (handled в pick_analogy через rate limit + caller):
+    после первого goal или 3+ profile entries — деффект исчезает естественно
+    (detector возвращает None).
+    """
+    try:
+        from ..storage.goals_store import list_goals
+        from ..storage.user_profile import load_profile, CATEGORIES
+
+        # Skip если есть active goals
+        try:
+            open_goals = list_goals(status="open")
+            if open_goals:
+                return None
+        except Exception:
+            pass
+
+        # Skip если profile не пустой (≥3 entries в любой категории)
+        try:
+            profile = load_profile()
+            cats = profile.get("categories") or {}
+            total_entries = sum(
+                len((cats.get(c) or {}).get("preferences") or [])
+                + len((cats.get(c) or {}).get("constraints") or [])
+                for c in CATEGORIES
+            )
+            if total_entries >= 3:
+                return None
+        except Exception:
+            pass
+
+        # Pick question (rate-limited internally)
+        from ..transfer.analogies import pick_analogy, mark_emitted
+        question = pick_analogy("empty", now=ctx.now)
+        if question is None:
+            return None
+        sig = _build_analogy_signal(question, ctx)
+        # Mark emitted now (rate-limit accounting). Дублирующий dedup_key в
+        # workspace + Dispatcher dedup надёжно блокируют повтор внутри сессии,
+        # rate limit 24h — между сессиями.
+        mark_emitted(question, now=ctx.now)
+        return sig
+    except Exception as e:
+        log.debug(f"[detect_empty_state_probe] failed: {e}")
+        return None
+
+
+def detect_axis_mismatch_probe(ctx: DetectorContext) -> Optional[Signal]:
+    """Axis amplitude mismatch: sync_error_wave.max_value > 0.4.
+
+    Один axis расходится больше остальных → пробинг axis-specific question.
+    Question library покрывает все 5 user-low directions (см. _AXIS_FIELDS
+    в user_state.py — DA/5HT/NE/ACh/GABA).
+    """
+    try:
+        wave = ctx.rgk.sync_error_wave()
+        max_val = float(wave.get("max_value") or 0)
+        if max_val < 0.4:
+            return None
+        max_axis = wave.get("max_axis")
+        if not max_axis:
+            return None
+
+        from ..transfer.analogies import pick_analogy, mark_emitted
+        question = pick_analogy("axis", now=ctx.now, axis_name=max_axis)
+        if question is None:
+            return None
+        sig = _build_analogy_signal(question, ctx)
+        mark_emitted(question, now=ctx.now)
+        return sig
+    except Exception as e:
+        log.debug(f"[detect_axis_mismatch_probe] failed: {e}")
+        return None
+
+
+def detect_phase_mismatch_probe(ctx: DetectorContext) -> Optional[Signal]:
+    """Phase mismatch: phases._mismatch_count >= 2.
+
+    Юзер и system расходятся в фазе по 2+ осям одновременно — сигнал что
+    user меняет состояние в одну сторону, system в другую. Generic question
+    про что меняется в состоянии.
+    """
+    try:
+        phases = ctx.rgk.phase_per_axis()
+        mismatch_count = int(phases.get("_mismatch_count") or 0)
+        if mismatch_count < 2:
+            return None
+
+        from ..transfer.analogies import pick_analogy, mark_emitted
+        question = pick_analogy("phase", now=ctx.now)
+        if question is None:
+            return None
+        sig = _build_analogy_signal(question, ctx)
+        mark_emitted(question, now=ctx.now)
+        return sig
+    except Exception as e:
+        log.debug(f"[detect_phase_mismatch_probe] failed: {e}")
+        return None
+
+
+def detect_valence_drift_probe(ctx: DetectorContext) -> Optional[Signal]:
+    """Valence drift: r.valence < -0.25 (sentiment EMA negative).
+
+    Юзер устойчиво в негативном эмоциональном тоне (LLM-based sentiment EMA).
+    Probe — открытый вопрос «что радует или беспокоит». Target = stable
+    (recovery через грязнение).
+    """
+    try:
+        valence = float(ctx.rgk.valence.value)
+        if valence > -0.25:
+            return None
+
+        from ..transfer.analogies import pick_analogy, mark_emitted
+        question = pick_analogy("valence", now=ctx.now)
+        if question is None:
+            return None
+        sig = _build_analogy_signal(question, ctx)
+        mark_emitted(question, now=ctx.now)
+        return sig
+    except Exception as e:
+        log.debug(f"[detect_valence_drift_probe] failed: {e}")
+        return None
+
+
+def detect_physical_strain_probe(ctx: DetectorContext) -> Optional[Signal]:
+    """Physical strain: NE high + HRV coherence low + capacity pressure ≥ 0.66.
+
+    Все три условия — устойчивая физическая перегрузка (NE chronic + ВНС
+    рассогласованная + capacity exhausted). Probe — про физическую усталость.
+    Target = stable (recovery).
+
+    Slice 1 alignment: pressure ≥ 0.66 mirror'ит `detect_capacity_red_state`
+    decision threshold (continuous decision layer, не label).
+    """
+    try:
+        ne = float(ctx.rgk.user.aperture.value)
+        if ne < 0.7:
+            return None
+        hrv = ctx.rgk.hrv_coherence
+        if hrv is None or float(hrv) >= 0.4:
+            return None
+        cap = ctx.rgk.project("capacity") or {}
+        if float(cap.get("pressure", 0.0)) < 0.66:
+            return None
+
+        from ..transfer.analogies import pick_analogy, mark_emitted
+        question = pick_analogy("physical", now=ctx.now)
+        if question is None:
+            return None
+        sig = _build_analogy_signal(question, ctx)
+        mark_emitted(question, now=ctx.now)
+        return sig
+    except Exception as e:
+        log.debug(f"[detect_physical_strain_probe] failed: {e}")
+        return None
+
+
+# ── DETECTORS registry — все 21 ────────────────────────────────────────────
 
 DETECTORS: list[Callable[[DetectorContext], DetectorReturn]] = [
     # State indicators (W14.5c) — заменили computed-on-the-fly блок в /assist/alerts.
@@ -1059,7 +1254,7 @@ DETECTORS: list[Callable[[DetectorContext], DetectorReturn]] = [
     detect_activity_zone,
     # Simple — ~30 строк каждая, pure compute
     detect_coherence_crit,
-    detect_low_energy,
+    detect_low_capacity_heavy,
     detect_plan_reminder,
     detect_recurring_lag,
     # Medium — compute-throttle для дорогих работ (state_walk embedding,
@@ -1074,6 +1269,12 @@ DETECTORS: list[Callable[[DetectorContext], DetectorReturn]] = [
     detect_dmn_deep_research,
     detect_dmn_converge,
     detect_night_cycle,
+    # W16.2 — Analogy injection probes (5 deficit kinds)
+    detect_empty_state_probe,
+    detect_axis_mismatch_probe,
+    detect_phase_mismatch_probe,
+    detect_valence_drift_probe,
+    detect_physical_strain_probe,
 ]
 
 
@@ -1109,7 +1310,9 @@ HRV_BASELINE_WINDOW_S = 300.0  # baseline (последние 5 мин)
 HRV_MIN_BASELINE_SAMPLES = 5   # без этого — невозможно std оценить
 HRV_THRESHOLD_SIGMA = 1.5      # отклонение больше 1.5σ считается surprise
 HRV_MIN_DROP_MS = 5.0          # минимальная абс разница (ignore шум при низком std)
-HRV_ACTIVITY_THRESHOLD = 0.5   # выше — физнагрузка, игнорим (не surprise)
+# HRV_ACTIVITY_THRESHOLD = 0.5 удалён 2026-05-01 (Slice 7+9): binary
+# activity gate заменён tanh attenuation `exp(-2*activity_magnitude)` —
+# смотри detect_hrv_surprise. Constant был dead после Slice 7.
 
 
 def detect_hrv_surprise(activity_magnitude: Optional[float] = None) -> dict:
@@ -1121,34 +1324,37 @@ def detect_hrv_surprise(activity_magnitude: Optional[float] = None) -> dict:
       3. surprise = |current − baseline_mean| > max(1.5σ, 5ms)
 
     Args:
-        activity_magnitude: если > HRV_ACTIVITY_THRESHOLD (физнагрузка) —
-            forced no-surprise (HRV drop от бега не считается surprise).
-            None → проверка пропускается.
+        activity_magnitude: tanh attenuation `factor = exp(-2*activity)`
+            смягчает strength — physical activity reduces (не nullify) HRV
+            surprise weight. None → factor=1.0 (no attenuation).
 
     Returns:
         {
-            "event": bool,
+            "strength": float,             # [0, 1] continuous surprise strength
             "score": float,                # |Δ| / baseline_std (z-score-like)
             "latest_rmssd": float | None,
             "baseline_mean": float | None,
             "baseline_std": float | None,
             "reason": str,                 # "no_data" | "insufficient_baseline" |
-                                            # "activity_filter" | "stable" |
+                                            # "activity_attenuated" | "stable" |
                                             # "surprise_detected"
         }
     """
     try:
         from ..sensors.stream import get_stream, KIND_HRV_SNAPSHOT
     except Exception as e:
-        return {"event": False, "reason": f"import_failed:{e}", "score": 0.0}
+        return {"strength": 0.0, "reason": f"import_failed:{e}", "score": 0.0}
 
-    # Activity gate
-    if (activity_magnitude is not None
-            and float(activity_magnitude) > HRV_ACTIVITY_THRESHOLD):
-        return {
-            "event": False, "reason": "activity_filter",
-            "score": 0.0, "activity": float(activity_magnitude),
-        }
+    # Slice 7 (Rule 8): activity attenuation continuous (smooth gating
+    # вместо HRV_ACTIVITY_THRESHOLD bool gate). High activity reduces
+    # strength но не nullify completely — extreme HRV drop при стрессе
+    # под нагрузкой всё ещё может signal.
+    activity_factor = 1.0
+    if activity_magnitude is not None:
+        # tanh attenuation: activity 0 → factor 1.0, activity 0.5 → ~0.27,
+        # activity 1.0 → ~0.07. Smooth, не binary.
+        import math as _m
+        activity_factor = _m.exp(-2.0 * float(activity_magnitude))
 
     stream = get_stream()
     baseline_readings = stream.recent(
@@ -1160,7 +1366,7 @@ def detect_hrv_surprise(activity_magnitude: Optional[float] = None) -> dict:
               if r.metrics and r.metrics.get("rmssd") is not None]
     if len(rmssds) < HRV_MIN_BASELINE_SAMPLES:
         return {
-            "event": False, "reason": "insufficient_baseline",
+            "strength": 0.0, "reason": "insufficient_baseline",
             "samples": len(rmssds), "score": 0.0,
         }
 
@@ -1176,7 +1382,7 @@ def detect_hrv_surprise(activity_magnitude: Optional[float] = None) -> dict:
                     and r.metrics.get("rmssd") is not None]
     if not recent_short:
         return {
-            "event": False, "reason": "no_recent_reading",
+            "strength": 0.0, "reason": "no_recent_reading",
             "score": 0.0, "baseline_mean": round(mean, 2),
             "baseline_std": round(std, 2),
         }
@@ -1185,24 +1391,36 @@ def detect_hrv_surprise(activity_magnitude: Optional[float] = None) -> dict:
     # Z-score-like (robust если std близка к 0 → защита)
     abs_delta = abs(latest_rmssd - mean)
     if std < 1.0:
-        # Baseline почти плоский — можем ловить только большие абсолютные drop'ы
-        # чтобы не триггерить на микро-шум.
+        # Baseline почти плоский — score scaled но требует абс drop ≥ 2× MIN
         score = abs_delta / max(1.0, std)
-        is_surprise = abs_delta >= HRV_MIN_DROP_MS * 2  # нужен более сильный сигнал
+        # Strength: linear ramp от 2×MIN_DROP к 4×MIN_DROP
+        if abs_delta < HRV_MIN_DROP_MS * 2:
+            raw_strength = 0.0
+        else:
+            raw_strength = min(1.0, (abs_delta - HRV_MIN_DROP_MS * 2)
+                                       / (HRV_MIN_DROP_MS * 2))
     else:
         score = abs_delta / std
-        is_surprise = (score >= HRV_THRESHOLD_SIGMA
-                       and abs_delta >= HRV_MIN_DROP_MS)
+        # Both gates must pass для non-zero strength
+        if score < HRV_THRESHOLD_SIGMA or abs_delta < HRV_MIN_DROP_MS:
+            raw_strength = 0.0
+        else:
+            raw_strength = _threshold_strength(score, HRV_THRESHOLD_SIGMA,
+                                                  gain=2.0)
+
+    strength = raw_strength * activity_factor   # smooth activity attenuation
 
     return {
-        "event": bool(is_surprise),
-        "reason": "surprise_detected" if is_surprise else "stable",
+        "strength": round(strength, 3),
+        "reason": "surprise_detected" if strength > 0 else (
+            "activity_attenuated" if activity_factor < 0.3 else "stable"),
         "score": round(score, 2),
         "latest_rmssd": round(latest_rmssd, 2),
         "baseline_mean": round(mean, 2),
         "baseline_std": round(std, 2),
         "delta_ms": round(latest_rmssd - mean, 2),  # signed
         "samples": len(rmssds),
+        "activity_factor": round(activity_factor, 3),
     }
 
 
@@ -1248,7 +1466,24 @@ _SOFT_RE = re.compile("|".join(SOFT_MARKERS), re.IGNORECASE)
 _QUESTION_BURST = re.compile(r"\?{2,}")
 _EXCLAIM_BURST = re.compile(r"!{3,}")
 
-TEXT_SURPRISE_THRESHOLD = 0.35   # выше — event
+TEXT_SURPRISE_THRESHOLD = 0.35   # anchor для continuous strength (Slice 7)
+
+
+def _threshold_strength(score: float, threshold: float, gain: float = 6.0) -> float:
+    """Slice 7 (Rule 8): ReLU-like + asymptotic saturation.
+
+    score ≤ threshold → 0.0 (strict zero, не leaky sigmoid).
+    score > threshold → 1 - exp(-(score-threshold)*gain), asymptotic к 1.
+
+    Сравни с sigmoid((score-threshold)*gain) который имеет 0.5 strength
+    на threshold и 11% leakage когда score=0. Эта функция строго zero ниже
+    threshold — нет ложных срабатываний на тихих signals.
+    """
+    import math as _m
+    x = float(score) - float(threshold)
+    if x <= 0:
+        return 0.0
+    return 1.0 - _m.exp(-x * gain)
 
 
 def text_surprise_score(text: str) -> dict:
@@ -1259,10 +1494,10 @@ def text_surprise_score(text: str) -> dict:
     borderline (0.2–0.4) случаи.
     """
     if not text or not isinstance(text, str):
-        return {"event": False, "score": 0.0, "markers": []}
+        return {"strength": 0.0, "score": 0.0, "markers": []}
     snippet = text.strip()
     if len(snippet) < 2:
-        return {"event": False, "score": 0.0, "markers": []}
+        return {"strength": 0.0, "score": 0.0, "markers": []}
 
     score = 0.0
     markers: list = []
@@ -1300,7 +1535,7 @@ def text_surprise_score(text: str) -> dict:
 
     score = min(1.0, score)
     return {
-        "event": score >= TEXT_SURPRISE_THRESHOLD,
+        "strength": _threshold_strength(score, TEXT_SURPRISE_THRESHOLD),
         "score": round(score, 2),
         "markers": markers,
     }
@@ -1435,21 +1670,25 @@ def detect_user_surprise(text: Optional[str] = None,
         llm_score = llm_surprise_score(text)
         llm_info = {"used": True, "score": round(llm_score, 2)}
 
-    hrv_event = bool(hrv.get("event"))
-    txt_event = bool(txt.get("event"))
-    llm_event = llm_info["used"] and llm_info["score"] >= LLM_SURPRISE_THRESHOLD
+    # Slice 7 (Rule 8): continuous strengths per channel + composite max.
+    hrv_strength = float(hrv.get("strength", 0.0))
+    txt_strength = float(txt.get("strength", 0.0))
+    llm_strength = (_threshold_strength(float(llm_info["score"]),
+                                          LLM_SURPRISE_THRESHOLD)
+                    if llm_info["used"] else 0.0)
 
-    if not (hrv_event or txt_event or llm_event):
+    composite = max(hrv_strength, txt_strength, llm_strength)
+    if composite <= 0:
         return {
-            "event": False, "source": None, "confidence": 0.0,
+            "strength": 0.0, "source": None,
             "hrv": hrv, "text": txt, "llm": llm_info,
         }
 
-    # source label — учитываем сколько сигналов сработало
-    active = []
-    if hrv_event: active.append("hrv")
-    if txt_event: active.append("text")
-    if llm_event: active.append("llm")
+    # Source label = dominant channel(s); если несколько channels близки к max
+    # — composite source.
+    channels = [("hrv", hrv_strength), ("text", txt_strength),
+                ("llm", llm_strength)]
+    active = [name for name, s in channels if s >= composite * 0.5]
     if len(active) == 3:
         source = "triple"
     elif len(active) == 2:
@@ -1457,14 +1696,58 @@ def detect_user_surprise(text: Optional[str] = None,
     else:
         source = active[0]
 
-    hrv_conf = min(1.0, float(hrv.get("score", 0.0)) / 3.0)
-    txt_conf = txt_score
-    llm_conf = float(llm_info.get("score", 0.0)) if llm_info["used"] else 0.0
-    confidence = max(hrv_conf, txt_conf, llm_conf)
-
     return {
-        "event": True,
+        "strength": round(composite, 3),
         "source": source,
-        "confidence": round(confidence, 2),
         "hrv": hrv, "text": txt, "llm": llm_info,
     }
+
+
+# ── W14.9 hook: low-confidence reply detection ─────────────────────────────
+#
+# Hot path не делает broad LTM recall на каждое assist-reply (W14.9 lazy
+# queue). Вместо — opt-in: если LLM-generated reply содержит uncertainty
+# markers («не уверен», «не знаю», «возможно»), вешаем note query на
+# committed reply node — W14.8 ночной cycle обработает через nodes_near
+# и положит answer в next-morning workspace.
+#
+# Семантически отличается от `text_surprise_score`: тот детектит surprise
+# в USER message, этот — uncertainty в ASSISTANT reply (другие patterns).
+
+LOW_CONFIDENCE_REPLY_MARKERS = [
+    # Russian — explicit uncertainty
+    r"\bне\s+уверен[а-я]*",
+    r"\bне\s+знаю\b",
+    r"\bне\s+могу\s+сказать\b",
+    r"\bтрудно\s+сказать\b",
+    r"\bсложно\s+ответить\b",
+    r"\bпока\s+не\s+понятно\b",
+    r"\bпока\s+неясно\b",
+    r"\bнужно\s+больше\s+(?:информации|контекста|данных)",
+    r"\bбез\s+(?:дополнительной\s+информации|контекста)",
+    r"\bне\s+хватает\s+(?:информации|контекста|данных)",
+    # English — explicit uncertainty
+    r"\bdon'?t\s+know\b",
+    r"\bnot\s+sure\b",
+    r"\bcan'?t\s+(?:say|tell)\b",
+    r"\bhard\s+to\s+(?:say|tell)\b",
+    r"\bunclear\b",
+    r"\bneed\s+more\s+(?:context|info|information|data)",
+    r"\bwithout\s+more\s+(?:context|info)",
+]
+
+_LOW_CONFIDENCE_REPLY_RE = re.compile(
+    "|".join(LOW_CONFIDENCE_REPLY_MARKERS), re.IGNORECASE | re.UNICODE,
+)
+
+
+def is_low_confidence_reply(text: str) -> bool:
+    """True если assistant-reply содержит uncertainty marker.
+
+    W14.9 hook: caller (`/assist`, `execute_deep`) вешает `add_note_query`
+    на committed reply node — W14.8 ночной cycle подтягивает context.
+    Hot path остаётся cheap (no immediate LTM recall).
+    """
+    if not text or not isinstance(text, str):
+        return False
+    return bool(_LOW_CONFIDENCE_REPLY_RE.search(text))

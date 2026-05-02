@@ -164,12 +164,12 @@ NAND primitive один. Семантически оправдано: оба г�
 - `src/memory/graph_logic.py` — `touch_node` (hebbian boost)
 - `src/process/cognitive_loop.py` — `_check_night_cycle` вызывает
   `consolidate_all`, `_check_heartbeat` пишет periodic state-ноды
-- `src/graph_routes.py` — endpoints `/graph/consolidate`,
+- `src/io/routes/graph.py` — endpoints `/graph/consolidate`,
   `/graph/self`, `/graph/self/similar`
 
 **Открыто:** ротация archive.jsonl (gzip / cut-off), lineage-aware prune,
 калибровка DECAY_PER_RUN после недели реальных данных
-(см. [OQ #1](../planning/TODO.md)), multi-parent state_graph для
+(см. [roadmap § Открытые архитектурные вопросы #1](../planning/roadmap.md)), multi-parent state_graph для
 CONFLICT-ветвления, DMN walks по state-графу.
 
 ---

@@ -34,7 +34,7 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from ..paths import GOALS_FILE as _GOALS_FILE, DATA_DIR
+from ..storage.paths import GOALS_FILE as _GOALS_FILE, DATA_DIR
 from .jsonl_store import JsonlStore
 
 _GOALS_ARCHIVE_DIR = DATA_DIR / "archives"
@@ -243,8 +243,7 @@ def _fold_goal_event(state: dict, e: dict) -> None:
             "priority": e.get("priority"),
             "deadline": e.get("deadline"),
             "category": e.get("category"),
-            # Legacy records без kind считаем oneshot.
-            "kind": e.get("kind") or "oneshot",
+            "kind": e.get("kind"),
             "schedule": e.get("schedule"),
             "polarity": e.get("polarity"),
             "status": "open",

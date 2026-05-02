@@ -24,7 +24,10 @@ log = logging.getLogger(__name__)
 @assistant_bp.route("/tasks/add", methods=["POST"])
 def tasks_add():
     """Body: {text, category?, estimated_complexity?, estimated_duration_min?,
-    deadline?, parent_goal_id?}.
+    deadline?, parent_goal_id?, volume?, uncertainty?, interest?, contours?}.
+
+    Power inputs (volume / uncertainty / interest / contours) — optional;
+    None → derive in Slice 5 от substrate / category. См. docs/power.md.
 
     Returns: {ok, id} on success; 400 если text пустой.
     """
@@ -41,6 +44,10 @@ def tasks_add():
             estimated_duration_min=data.get("estimated_duration_min"),
             deadline=data.get("deadline"),
             parent_goal_id=data.get("parent_goal_id"),
+            volume=data.get("volume"),
+            uncertainty=data.get("uncertainty"),
+            interest=data.get("interest"),
+            contours=data.get("contours"),
         )
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
@@ -117,6 +124,31 @@ def tasks_complexity(tid: str):
     return jsonify({"ok": True, "task": tasks_module.get_task(tid)})
 
 
+@assistant_bp.route("/tasks/<tid>/estimates", methods=["POST"])
+def tasks_estimates(tid: str):
+    """Body: {volume?, uncertainty?, interest?, estimated_complexity?,
+    contours?}. Post-factum revision Power inputs (data layer).
+
+    Все fields опциональные; None → не трогаем. Любое валидное обновление
+    возвращает 200; если ни одно field не применилось — 400.
+    """
+    if not tasks_module.get_task(tid):
+        return jsonify({"ok": False, "error": "task not found"}), 404
+    data = request.get_json(silent=True) or {}
+    applied = tasks_module.update_task_estimates(
+        tid,
+        volume=data.get("volume"),
+        uncertainty=data.get("uncertainty"),
+        interest=data.get("interest"),
+        estimated_complexity=data.get("estimated_complexity"),
+        contours=data.get("contours"),
+    )
+    if not applied:
+        return jsonify({"ok": False,
+                        "error": "no valid fields to update"}), 400
+    return jsonify({"ok": True, "task": tasks_module.get_task(tid)})
+
+
 @assistant_bp.route("/tasks", methods=["GET"])
 def tasks_list():
     """Query params: status, category, deadline_before (unix ts), limit (≤500)."""
@@ -142,3 +174,10 @@ def tasks_backlog_for_day():
     target_date = request.args.get("date") or None
     items = tasks_module.list_backlog_for_day(target_date=target_date)
     return jsonify({"ok": True, "tasks": items, "count": len(items)})
+
+
+# Few-shot calibration endpoints (W16.3 demo seeding) удалены 2026-05-01:
+# bias теперь живёт в РГК.personal_categories posterior, заполняется
+# automatically через complete_task / abandon_task / update_task_complexity
+# (Slice 0e). Onboarding seed flow не нужен — posterior сходится с реальных
+# data за ~5-10 completed tasks per category.

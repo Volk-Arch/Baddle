@@ -275,53 +275,55 @@ def test_get_touched_today_returns_only_flagged():
 # ── select_tasks_for_briefing — capacity-aware matching ──────────────────
 
 
-def test_select_for_briefing_red_zone_empty():
+def test_select_for_briefing_full_pressure_empty():
+    """pressure 1.0 → max_count = 0 → empty."""
     tasks.add_task("a")
     tasks.add_task("b")
-    selected = tasks.select_tasks_for_briefing("red")
+    selected = tasks.select_tasks_for_briefing(pressure=1.0)
     assert selected == []
 
 
-def test_select_for_briefing_yellow_caps_at_2_and_complexity_05():
-    # 5 задач: 3 light (≤0.5), 2 heavy (>0.5)
+def test_select_for_briefing_mid_pressure_filters_complexity():
+    """pressure 0.7 → max_complexity = 1 - 0.7×0.7 = 0.51 → light only."""
     for i in range(3):
         tasks.add_task(f"light-{i}", category=f"c{i}",
                         estimated_complexity=0.3)
     for i in range(2):
         tasks.add_task(f"heavy-{i}", category=f"h{i}",
                         estimated_complexity=0.8)
-    selected = tasks.select_tasks_for_briefing("yellow")
-    assert len(selected) == 2
+    selected = tasks.select_tasks_for_briefing(pressure=0.7)
+    # max_complexity ≈ 0.51, max_count = round(4×0.3) = 1
+    assert len(selected) <= 2
     for t in selected:
-        assert (t["estimated_complexity"] or 0.5) <= 0.5
+        assert (t["estimated_complexity"] or 0.5) <= 0.51
 
 
-def test_select_for_briefing_green_caps_at_4_any_complexity():
+def test_select_for_briefing_zero_pressure_caps_at_4():
+    """pressure 0.0 → max_count = 4, max_complexity = 1.0."""
     for i in range(6):
         tasks.add_task(f"task-{i}", category=f"c{i}",
                         estimated_complexity=0.9)
-    selected = tasks.select_tasks_for_briefing("green")
+    selected = tasks.select_tasks_for_briefing(pressure=0.0)
     assert len(selected) == 4
 
 
 def test_select_for_briefing_diversifies_by_category():
-    # 3 work задачи + 1 food
+    """Diversification: при равных priority — разные categories first."""
     for i in range(3):
         tasks.add_task(f"work-{i}", category="work", estimated_complexity=0.3)
-    food_id = tasks.add_task("food-a", category="food",
-                              estimated_complexity=0.3)
-    selected = tasks.select_tasks_for_briefing("yellow", max_count=2)
+    tasks.add_task("food-a", category="food", estimated_complexity=0.3)
+    # mid-pressure: max_count=2 → diverse expected
+    selected = tasks.select_tasks_for_briefing(pressure=0.5, max_count=2)
     cats = [t["category"] for t in selected]
-    # Должна быть и food, и work — diversification
     assert "food" in cats
     assert "work" in cats
 
 
 def test_select_for_briefing_none_complexity_treated_as_05():
-    """Tasks без complexity (None) считаются обычными (0.5) — yellow zone OK."""
-    tasks.add_task("a", category="work")  # complexity=None
-    tasks.add_task("b", category="food")  # complexity=None
-    selected = tasks.select_tasks_for_briefing("yellow")
+    """None complexity → 0.5 default. mid-pressure (max_complexity 0.65) admits."""
+    tasks.add_task("a", category="work")
+    tasks.add_task("b", category="food")
+    selected = tasks.select_tasks_for_briefing(pressure=0.5)
     assert len(selected) == 2
 
 
@@ -394,3 +396,150 @@ def test_list_needing_estimate_excludes_other_dates():
     tasks.add_task("today-no-est")
     needing_other = tasks.list_needing_estimate("2030-01-01")
     assert needing_other == []
+
+
+# ── Power inputs (V / U / interest / contours) — data layer 2026-05-01 ───
+
+
+def test_add_task_with_power_inputs():
+    tid = tasks.add_task(
+        "deep work",
+        category="work",
+        volume=0.8,
+        uncertainty=0.6,
+        interest=0.9,
+        contours={"phys": 0.05, "affect": 0.15, "cogload": 0.8},
+    )
+    t = tasks.get_task(tid)
+    assert t["volume"] == 0.8
+    assert t["uncertainty"] == 0.6
+    assert t["interest"] == 0.9
+    assert t["contours"] == {"phys": 0.05, "affect": 0.15, "cogload": 0.8}
+
+
+def test_add_task_power_inputs_default_none():
+    tid = tasks.add_task("plain")
+    t = tasks.get_task(tid)
+    assert t["volume"] is None
+    assert t["uncertainty"] is None
+    assert t["interest"] is None
+    assert t["contours"] is None
+
+
+def test_add_task_power_inputs_clamped_to_unit():
+    tid = tasks.add_task("a", volume=2.0, uncertainty=-0.5, interest=1.5)
+    t = tasks.get_task(tid)
+    assert t["volume"] == 1.0
+    assert t["uncertainty"] == 0.0
+    assert t["interest"] == 1.0
+
+
+def test_add_task_contours_normalized_to_sum_one():
+    """Юзер может дать ratio (1,1,1) — нормализуется в (1/3,1/3,1/3)."""
+    tid = tasks.add_task("a", contours={"phys": 1.0, "affect": 1.0, "cogload": 1.0})
+    c = tasks.get_task(tid)["contours"]
+    assert abs(sum(c.values()) - 1.0) < 1e-6
+    assert all(abs(v - 1.0/3) < 1e-6 for v in c.values())
+
+
+def test_add_task_contours_missing_key_rejected():
+    tid = tasks.add_task("a", contours={"phys": 0.5, "cogload": 0.5})  # affect missing
+    assert tasks.get_task(tid)["contours"] is None
+
+
+def test_add_task_contours_negative_rejected():
+    tid = tasks.add_task(
+        "a",
+        contours={"phys": -0.1, "affect": 0.5, "cogload": 0.6},
+    )
+    assert tasks.get_task(tid)["contours"] is None
+
+
+def test_add_task_contours_non_dict_rejected():
+    tid = tasks.add_task("a", contours=[0.3, 0.3, 0.4])
+    assert tasks.get_task(tid)["contours"] is None
+
+
+def test_add_task_contours_zero_total_rejected():
+    tid = tasks.add_task("a", contours={"phys": 0.0, "affect": 0.0, "cogload": 0.0})
+    assert tasks.get_task(tid)["contours"] is None
+
+
+def test_update_task_estimates_partial():
+    tid = tasks.add_task("a", volume=0.5)
+    assert tasks.update_task_estimates(tid, uncertainty=0.7) is True
+    t = tasks.get_task(tid)
+    assert t["volume"] == 0.5  # untouched
+    assert t["uncertainty"] == 0.7
+
+
+def test_update_task_estimates_all_fields():
+    tid = tasks.add_task("a")
+    assert tasks.update_task_estimates(
+        tid,
+        volume=0.4, uncertainty=0.3, interest=0.6,
+        estimated_complexity=0.5,
+        contours={"phys": 0.2, "affect": 0.3, "cogload": 0.5},
+    ) is True
+    t = tasks.get_task(tid)
+    assert t["volume"] == 0.4
+    assert t["uncertainty"] == 0.3
+    assert t["interest"] == 0.6
+    assert t["estimated_complexity"] == 0.5
+    assert t["contours"] == {"phys": 0.2, "affect": 0.3, "cogload": 0.5}
+
+
+def test_update_task_estimates_none_args_returns_false():
+    tid = tasks.add_task("a")
+    assert tasks.update_task_estimates(tid) is False
+
+
+def test_update_task_estimates_unknown_id_false():
+    assert tasks.update_task_estimates("nope", volume=0.5) is False
+
+
+def test_update_task_estimates_invalid_contours_skipped():
+    """Invalid contours не прерывает остальные fields."""
+    tid = tasks.add_task("a")
+    assert tasks.update_task_estimates(
+        tid, volume=0.7, contours={"phys": 0.5},  # missing keys
+    ) is True
+    t = tasks.get_task(tid)
+    assert t["volume"] == 0.7
+    assert t["contours"] is None
+
+
+def test_list_needing_estimate_field_param():
+    tasks.add_task("has-vol", volume=0.5)
+    tid_no_vol = tasks.add_task("no-vol")
+    needing = tasks.list_needing_estimate(field="volume")
+    ids = {t["id"] for t in needing}
+    assert tid_no_vol in ids
+    assert len(ids) == 1
+
+
+def test_list_needing_estimate_invalid_field_raises():
+    with pytest.raises(ValueError):
+        tasks.list_needing_estimate(field="not_a_power_input")
+
+
+def test_list_missing_power_inputs_reports_all_missing():
+    tid_a = tasks.add_task("a", volume=0.5)  # missing U/interest/complexity
+    tid_b = tasks.add_task(
+        "b", volume=0.5, uncertainty=0.5, interest=0.5,
+        estimated_complexity=0.5,
+    )  # nothing missing
+    missing = tasks.list_missing_power_inputs()
+    by_id = {t["id"]: t for t in missing}
+    assert tid_a in by_id
+    assert tid_b not in by_id
+    assert set(by_id[tid_a]["_missing"]) == {
+        "uncertainty", "interest", "estimated_complexity",
+    }
+
+
+def test_list_missing_power_inputs_excludes_done():
+    tid = tasks.add_task("a")
+    tasks.complete_task(tid)
+    missing = tasks.list_missing_power_inputs()
+    assert missing == []

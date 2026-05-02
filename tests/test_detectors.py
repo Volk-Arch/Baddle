@@ -17,7 +17,7 @@ import pytest
 from src.process.detectors import (
     DetectorContext,
     detect_coherence_crit,
-    detect_low_energy,
+    detect_low_capacity_heavy,
     detect_plan_reminder,
     detect_recurring_lag,
     detect_sync_seeking,
@@ -81,7 +81,7 @@ def ctx(stub_loop):
     rgk = SimpleNamespace(
         silence_press=0.0,
         _last_input_ts=None,
-        _capacity={"zone": "green", "reasons": []},
+        _capacity={"zone": "green", "reasons": [], "pressure": 0.2},
         hrv_surprise=lambda: 0.0,
     )
     rgk.project = lambda dom: rgk._capacity if dom == "capacity" else {}
@@ -146,9 +146,16 @@ def test_coherence_crit_none_when_no_data(ctx):
 
 # ── detect_low_capacity_heavy (Phase C: capacity_zone gate) ───────────────
 
-def _ctx_with_capacity(ctx, zone, reasons):
-    """Helper: устанавливает capacity на rgk mock."""
-    ctx.rgk._capacity = {"zone": zone, "reasons": reasons}
+def _ctx_with_capacity(ctx, zone, reasons, pressure=None):
+    """Helper: устанавливает capacity на rgk mock.
+
+    Slice 1: detector code теперь reads `pressure` (continuous). Mock дает
+    pressure derived от zone label если не указан: green=0.2, yellow=0.5,
+    red=0.8 (выше threshold 0.66 для red detection).
+    """
+    if pressure is None:
+        pressure = {"green": 0.2, "yellow": 0.5, "red": 0.8}.get(zone, 0.0)
+    ctx.rgk._capacity = {"zone": zone, "reasons": reasons, "pressure": pressure}
 
 
 def test_low_capacity_emits_with_heavy_goal(ctx):
@@ -157,12 +164,11 @@ def test_low_capacity_emits_with_heavy_goal(ctx):
         mock_goals.return_value = [
             {"id": 42, "text": "Switch tech stack", "mode": "decision"}
         ]
-        sig = detect_low_energy(ctx)
+        sig = detect_low_capacity_heavy(ctx)
     assert sig is not None
-    assert sig.type == "low_energy_heavy"   # backward-compat alert.type
+    assert sig.type == "low_energy_heavy"   # UI contract — frontend reads этот type
     assert sig.dedup_key == "low_energy_heavy:42"
     assert sig.content["goal_id"] == 42
-    assert sig.content["zone"] == "red"
     assert "serotonin_low" in sig.content["reason"]
     assert sig.urgency >= 0.6
 
@@ -175,7 +181,7 @@ def test_low_capacity_critical_when_all_fail(ctx):
         mock_goals.return_value = [
             {"id": 1, "text": "decision", "mode": "decision"}
         ]
-        sig = detect_low_energy(ctx)
+        sig = detect_low_capacity_heavy(ctx)
     assert sig is not None
     assert sig.urgency >= 0.9
 
@@ -187,7 +193,7 @@ def test_low_capacity_none_when_zone_not_red(ctx):
         mock_goals.return_value = [
             {"id": 1, "text": "decision", "mode": "decision"}
         ]
-        assert detect_low_energy(ctx) is None
+        assert detect_low_capacity_heavy(ctx) is None
 
 
 def test_low_capacity_none_without_heavy_goal(ctx):
@@ -197,7 +203,7 @@ def test_low_capacity_none_without_heavy_goal(ctx):
         mock_goals.return_value = [
             {"id": 1, "text": "lightweight", "mode": "fan"}
         ]
-        assert detect_low_energy(ctx) is None
+        assert detect_low_capacity_heavy(ctx) is None
 
 
 # ── detect_plan_reminder ───────────────────────────────────────────────────
@@ -429,8 +435,8 @@ def test_morning_briefing_emits_after_wake_hour_and_interval(ctx, monkeypatch):
     ctx.loop._last_briefing = 0.0   # never run
     with patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}), \
-         patch("src.assistant._load_state", return_value={}), \
-         patch("src.assistant._save_state"):
+         patch("src.io.state._load_state", return_value={}), \
+         patch("src.io.state._save_state"):
         sig = detect_morning_briefing(ctx)
     assert sig is not None
     assert sig.type == "morning_briefing"
@@ -451,7 +457,7 @@ def test_morning_briefing_none_before_wake_hour(ctx, monkeypatch):
     ctx.loop._last_briefing = 0.0
     with patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}), \
-         patch("src.assistant._load_state", return_value={}):
+         patch("src.io.state._load_state", return_value={}):
         assert detect_morning_briefing(ctx) is None
 
 
@@ -529,7 +535,7 @@ def test_state_walk_emits_with_match(ctx):
          "reason": "old reason", "timestamp": old_ts, "score": 0.7}
     ]
     with patch("src.memory.state_graph.get_state_graph") as mock_get_sg, \
-         patch("src.api_backend.api_get_embedding", return_value=[0.1] * 768):
+         patch("src.llm.api_backend.api_get_embedding", return_value=[0.1] * 768):
         sg = MagicMock()
         sg.count.return_value = 50
         sg.tail.return_value = []
@@ -568,7 +574,7 @@ def test_state_walk_filters_recent_matches(ctx):
          "timestamp": recent_ts, "score": 0.9},
     ]
     with patch("src.memory.state_graph.get_state_graph") as mock_get_sg, \
-         patch("src.api_backend.api_get_embedding", return_value=[0.1] * 768):
+         patch("src.llm.api_backend.api_get_embedding", return_value=[0.1] * 768):
         sg = MagicMock()
         sg.count.return_value = 50
         sg.tail.return_value = []
@@ -661,13 +667,13 @@ def test_regime_state_none_for_flow(ctx, monkeypatch):
 
 def test_capacity_red_state_emits_when_red(ctx, monkeypatch):
     _ctx_with_capacity(ctx, "red", ["serotonin_low"])
-    monkeypatch.setattr("src.assistant._capacity_reason_text",
+    monkeypatch.setattr("src.io.state._capacity_reason_text",
                          lambda r, lang: "RU reason" if lang == "ru" else "EN reason")
     sig = detect_capacity_red_state(ctx)
     assert sig is not None
     assert sig.type == "capacity_red"
     assert sig.content["severity"] == "warning"
-    assert sig.content["zone"] == "red"
+    assert sig.content["pressure"] >= 0.66
     assert "RU reason" in sig.content["text"]
 
 
@@ -704,11 +710,13 @@ def test_activity_zone_none_for_normal(ctx):
 
 
 def test_all_detectors_registered():
-    """Sanity check: DETECTORS has all (3 state + 4 simple + 5 medium + 4 heavy = 16).
+    """Sanity check: DETECTORS has all (3 state + 4 simple + 5 medium + 4 heavy
+    + 5 W16.2 analogy probes = 21).
     State indicators (regime/capacity_red/activity_zone) добавлены в W14.5c.
+    Analogy probes (empty/axis/phase/valence/physical) добавлены в W16.2.
     """
     from src.process.detectors import DETECTORS
-    assert len(DETECTORS) == 16
+    assert len(DETECTORS) == 21
 
 
 # ── Common contract ───────────────────────────────────────────────────────
@@ -722,14 +730,14 @@ def test_all_detectors_handle_exceptions_gracefully(ctx):
     from src.process.signals import Signal as _Sig
     from src.process.detectors import DETECTORS
     with patch("src.sensors.manager.get_manager", side_effect=RuntimeError("boom")), \
-         patch("src.assistant._get_context", side_effect=RuntimeError("boom")), \
-         patch("src.assistant._load_state", side_effect=RuntimeError("boom")), \
+         patch("src.io.state._get_context", side_effect=RuntimeError("boom")), \
+         patch("src.io.state._load_state", side_effect=RuntimeError("boom")), \
          patch("src.storage.plans.schedule_for_day", side_effect=RuntimeError("boom")), \
          patch("src.storage.recurring.list_lagging", side_effect=RuntimeError("boom")), \
          patch("src.storage.user_profile.load_profile", side_effect=RuntimeError("boom")), \
          patch("src.process.suggestions.collect_suggestions", side_effect=RuntimeError("boom")), \
          patch("src.memory.state_graph.get_state_graph", side_effect=RuntimeError("boom")), \
-         patch("src.api_backend.api_get_embedding", side_effect=RuntimeError("boom")):
+         patch("src.llm.api_backend.api_get_embedding", side_effect=RuntimeError("boom")):
         for det in DETECTORS:
             try:
                 result = det(ctx)
@@ -744,3 +752,60 @@ def test_all_detectors_handle_exceptions_gracefully(ctx):
             items = list(result)
             assert all(isinstance(s, _Sig) for s in items), \
                 f"{det.__name__} returned non-Signal items: {items!r}"
+
+
+# ── W14.9 hook: low-confidence reply detection ─────────────────────────────
+
+
+class TestIsLowConfidenceReply:
+    def test_empty_or_invalid(self):
+        from src.process.detectors import is_low_confidence_reply
+        assert is_low_confidence_reply("") is False
+        assert is_low_confidence_reply(None) is False  # type: ignore
+        assert is_low_confidence_reply(123) is False   # type: ignore
+
+    def test_neutral_reply_is_high_conf(self):
+        from src.process.detectors import is_low_confidence_reply
+        assert is_low_confidence_reply(
+            "Сегодня температура 20 градусов, ветер слабый.") is False
+        assert is_low_confidence_reply(
+            "The capital of France is Paris.") is False
+
+    def test_russian_uncertainty_markers(self):
+        from src.process.detectors import is_low_confidence_reply
+        assert is_low_confidence_reply("Не уверен, что это правильно.") is True
+        assert is_low_confidence_reply("Я не знаю ответа на этот вопрос.") is True
+        assert is_low_confidence_reply("Трудно сказать без контекста.") is True
+        assert is_low_confidence_reply("Не могу сказать точно.") is True
+        assert is_low_confidence_reply("Сложно ответить однозначно.") is True
+        assert is_low_confidence_reply("Пока не понятно, что делать.") is True
+        assert is_low_confidence_reply("Нужно больше информации.") is True
+        assert is_low_confidence_reply(
+            "Без дополнительной информации сложно судить.") is True
+        assert is_low_confidence_reply("Не хватает контекста.") is True
+
+    def test_english_uncertainty_markers(self):
+        from src.process.detectors import is_low_confidence_reply
+        assert is_low_confidence_reply("I don't know the answer.") is True
+        assert is_low_confidence_reply("I dont know.") is True
+        assert is_low_confidence_reply("Not sure about this.") is True
+        assert is_low_confidence_reply("Hard to tell from here.") is True
+        assert is_low_confidence_reply("Hard to say.") is True
+        assert is_low_confidence_reply("This is unclear.") is True
+        assert is_low_confidence_reply("Need more context to answer.") is True
+        assert is_low_confidence_reply("Can't say without more info.") is True
+
+    def test_case_insensitive(self):
+        from src.process.detectors import is_low_confidence_reply
+        assert is_low_confidence_reply("НЕ ЗНАЮ.") is True
+        assert is_low_confidence_reply("DON'T KNOW.") is True
+
+    def test_marker_inside_longer_text(self):
+        from src.process.detectors import is_low_confidence_reply
+        # Marker должен detect'иться даже если reply длинный с другим content
+        assert is_low_confidence_reply(
+            "Это сложный вопрос. Если честно, я не уверен в ответе. "
+            "Можно посмотреть документацию.") is True
+        assert is_low_confidence_reply(
+            "Here are some thoughts on this topic. However, I'm not sure "
+            "about the specifics. Let me know if you need clarification.") is True

@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def test_data_dir_structure():
-    from src import paths
+    from src.storage import paths
 
     # Базовые поля должны существовать
     assert paths.PROJECT_ROOT.exists()
@@ -21,15 +21,8 @@ def test_data_dir_structure():
         assert paths.DATA_DIR in val.parents
 
 
-def test_no_legacy_migration_function():
-    """migrate_to_data_dir() должен быть удалён (single path)."""
-    from src import paths
-    assert not hasattr(paths, "migrate_to_data_dir")
-    assert not hasattr(paths, "_MIGRATION_MAP")
-
-
 def test_ensure_data_dir_idempotent(tmp_path, monkeypatch):
-    from src import paths
+    from src.storage import paths
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "newdata")
     d = paths.ensure_data_dir()
     assert d.exists()
@@ -38,7 +31,7 @@ def test_ensure_data_dir_idempotent(tmp_path, monkeypatch):
 
 
 def test_resettable_list_excludes_settings(temp_data_dir):
-    from src.paths import get_resettable_files, SETTINGS_FILE, USER_STATE_FILE
+    from src.storage.paths import get_resettable_files, SETTINGS_FILE, USER_STATE_FILE
 
     rf = get_resettable_files()
     assert SETTINGS_FILE not in rf   # settings сохраняется

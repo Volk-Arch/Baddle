@@ -195,7 +195,7 @@ frequency_regime описывает «с какой скоростью».
 
 ## Связь
 
-- [../planning/TODO.md](../planning/TODO.md) — задача-индекс.
+- [../planning/roadmap.md](../planning/roadmap.md) — задача-индекс.
 - [resonance-model.md](resonance-model.md) — теоретическая рамка.
 - [hrv-design.md § Frequency regime](hrv-design.md) — auto-detect
   variant зависит от этой классификации.

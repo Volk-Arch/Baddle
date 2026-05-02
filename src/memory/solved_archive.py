@@ -21,7 +21,7 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from ..paths import PROJECT_ROOT
+from ..storage.paths import PROJECT_ROOT
 
 _ARCHIVE_DIR = PROJECT_ROOT / "graphs" / "main" / "solved"
 
@@ -146,8 +146,8 @@ def find_similar_solved(query_text: str, top_k: int = 3,
     """
     import numpy as np
     try:
-        from ..api_backend import api_get_embedding
-        from ..main import cosine_similarity
+        from ..llm.api_backend import api_get_embedding
+        from ..substrate.distinct import cosine_similarity
     except Exception:
         return []
     q_text = (query_text or "").strip()

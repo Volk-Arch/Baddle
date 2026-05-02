@@ -17,11 +17,15 @@ from src.process.signals import Signal
 # ── Smoke: end-to-end loop path ────────────────────────────────────────────
 
 def test_loop_initializes_with_dispatcher():
-    """Phase B: CognitiveLoop.__init__ создаёт Dispatcher."""
+    """Phase B: CognitiveLoop.__init__ создаёт Dispatcher.
+
+    Slice 5: budget управляется per-call через policy от dominant loop —
+    Dispatcher не хранит budget_per_window.
+    """
     loop = CognitiveLoop()
     assert loop._dispatcher is not None
-    assert loop._dispatcher.budget_per_window == 5
     assert loop._dispatcher.window_s == 3600.0
+    assert loop._dispatcher.critical_threshold == 0.9
 
 
 def test_all_run_methods_exist():
@@ -71,7 +75,10 @@ def test_dispatcher_collects_and_dispatches_signals(tmp_path):
                        content={"type": "test_b", "text": "B", "severity": "info"},
                        expires_at=now + 3600, dedup_key="test_b")
 
-        emitted = loop._dispatcher.dispatch([sig1, sig2], now)
+        from src.capacity.policy_router import get_policy
+        policy = get_policy("B1_Homeostasis")
+        emitted = loop._dispatcher.dispatch([sig1, sig2], now,
+                                              push_muted=False, policy=policy)
         for sig in emitted:
             loop._emit_alert(sig, now)
 
@@ -241,7 +248,7 @@ def test_loop_body_one_iteration(tmp_path):
     исключений в наружу.
     """
     with patch("src.sensors.manager.get_manager") as mock_hrv, \
-         patch("src.api_backend.api_get_embedding", return_value=None), \
+         patch("src.llm.api_backend.api_get_embedding", return_value=None), \
          patch("src.process.suggestions.collect_suggestions", return_value=[]), \
          patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}):
@@ -270,7 +277,10 @@ def test_loop_body_one_iteration(tmp_path):
                 candidates.extend(list(result))
 
         # Dispatch (даже пустой список не должен крашить)
-        emitted = loop._dispatcher.dispatch(candidates, time.time())
+        from src.capacity.policy_router import get_policy
+        policy = get_policy("B1_Homeostasis")
+        emitted = loop._dispatcher.dispatch(candidates, time.time(),
+                                              push_muted=False, policy=policy)
         assert isinstance(emitted, list)
         for sig in emitted:
             assert isinstance(sig, Signal)
@@ -392,14 +402,185 @@ class TestModeTrajectoryAdvanceTick:
         # neuro может остаться R: combined_imbalance не зависит от sync_err
 
 
-def test_phase_a_identity_still_holds():
-    """Phase A identity check (EMA registry) должен работать после Phase B
-    миграции — Phase B не трогает EMA, только alert dispatch."""
-    import subprocess
-    result = subprocess.run(
-        ["python", "-m", "pytest", "tests/test_metric_identity.py", "-q",
-         "--tb=short"],
-        capture_output=True, text=True, timeout=30,
-    )
-    assert result.returncode == 0, \
-        f"Phase A identity broken!\n{result.stdout}\n{result.stderr}"
+# test_phase_a_identity_still_holds removed 2026-05-01 (Slice 0g+):
+# test_metric_identity.py был удалён — EMA-based EXPECTED snapshot
+# obsolete после перехода user side substrate на PersonalState projection.
+
+
+# ── Slice 5b: LoopCalibration B4 adaptive weights ────────────────────────
+
+
+class TestLoopCalibration:
+    def test_observe_welford_stable(self):
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for x in [(0.5, -0.1), (0.7, -0.2), (0.6, -0.15), (0.8, -0.25), (0.5, -0.05)]:
+            cal.observe(*x)
+        assert cal.n == 5
+        # Negative mean = loop helped (positive activation × negative Δ)
+        assert cal.contribution_mean < 0
+
+    def test_identity_below_clt_minimum(self):
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(20):
+            cal.observe(0.8, -0.5)
+        assert cal.weight_multiplier() == 1.0
+
+    def test_boost_at_clt_minimum_with_negative_contribution(self):
+        """Negative contribution_mean → multiplier boost (> 1.0)."""
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(30):
+            cal.observe(0.8, -0.5)
+        assert cal.weight_multiplier() > 1.0
+
+    def test_suppression_at_clt_minimum_with_positive_contribution(self):
+        """Positive contribution_mean → multiplier suppress (< 1.0)."""
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(30):
+            cal.observe(0.8, +0.5)
+        assert cal.weight_multiplier() < 1.0
+
+    def test_multiplier_bounded(self):
+        """Extreme contribution clamped к [floor, cap] — runaway prevented."""
+        from src.capacity.loop_engine import (
+            LoopCalibration, _LOOP_CAL_MULTIPLIER_MIN, _LOOP_CAL_MULTIPLIER_MAX,
+        )
+        cal = LoopCalibration()
+        for _ in range(30):
+            cal.observe(1.0, +100.0)
+        assert cal.weight_multiplier() == _LOOP_CAL_MULTIPLIER_MIN
+        cal2 = LoopCalibration()
+        for _ in range(30):
+            cal2.observe(1.0, -100.0)
+        assert cal2.weight_multiplier() == _LOOP_CAL_MULTIPLIER_MAX
+
+    def test_serialize_round_trip(self):
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(35):
+            cal.observe(0.6, -0.2)
+        d = cal.to_dict()
+        restored = LoopCalibration.from_dict(d)
+        assert restored.n == cal.n
+        assert restored.contribution_mean == pytest.approx(cal.contribution_mean)
+        assert restored.weight_multiplier() == pytest.approx(cal.weight_multiplier())
+
+
+class TestActivateLoopsWithCalibration:
+    def test_first_tick_no_observation(self):
+        """Первый tick — нет prev данных, observe пропускается, identity."""
+        from src.substrate.rgk import РГК
+        from src.capacity.loop_engine import activate_loops
+        rgk = РГК()
+        acts = activate_loops(rgk)
+        assert all(name in acts for name in
+                    ("R1_Flow", "R2_Stress", "B1_Homeostasis",
+                     "B3_Recovery", "B4_Calibration"))
+        # No observation yet (no prev data)
+        for cal in rgk._loop_calibrations.values():
+            assert cal.n == 0
+        # State stored для next tick
+        assert rgk._prev_loop_activations is not None
+        assert rgk._prev_sync_err_slow is not None
+
+    def test_second_tick_observes_outcome(self):
+        """Second tick — есть prev данные, observe выполняется."""
+        from src.substrate.rgk import РГК
+        from src.capacity.loop_engine import activate_loops
+        rgk = РГК()
+        activate_loops(rgk)
+        rgk.sync_slow.value = 0.2
+        activate_loops(rgk)
+        for name in ("R1_Flow", "R2_Stress", "B1_Homeostasis", "B3_Recovery"):
+            assert rgk._loop_calibrations[name].n == 1
+
+    def test_multipliers_applied_after_clt(self):
+        """После CLT — main loop activations modulated multiplier (boost > raw)."""
+        from src.substrate.rgk import РГК
+        from src.capacity.loop_engine import (
+            activate_loops, _read_substrate, _activate_r1_flow,
+        )
+        rgk = РГК()
+        # Force calibration state — strong negative contribution (boost)
+        for cal in rgk._loop_calibrations.values():
+            for _ in range(30):
+                cal.observe(0.8, -0.5)
+        acts = activate_loops(rgk)
+        s = _read_substrate(rgk)
+        raw_r1 = _activate_r1_flow(s)
+        # Multiplier > 1 → boosted output (or clamped to 1.0 если raw уже high)
+        # Direction matters, not exact factor (depends on tuning constants).
+        assert acts["R1_Flow"] >= raw_r1 or acts["R1_Flow"] == 1.0
+
+
+# ── Slice 5c: action outcome attribution ─────────────────────────────────
+
+
+class TestActionOutcomeAttribution:
+    def test_attribute_outcome_positive_boosts(self):
+        """outcome=+1 (helped) → multiplier boost (> 1.0)."""
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(30):
+            cal.attribute_outcome(+1.0)
+        assert cal.contribution_mean < 0  # drift к -strength
+        assert cal.weight_multiplier() > 1.0
+
+    def test_attribute_outcome_negative_suppresses(self):
+        """outcome=-1 (hurt) → multiplier suppress (< 1.0)."""
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(30):
+            cal.attribute_outcome(-1.0)
+        assert cal.contribution_mean > 0
+        assert cal.weight_multiplier() < 1.0
+
+    def test_attribute_outcome_partial_strength_weaker_effect(self):
+        """attribution_strength=0.5 → меньший effect чем strength=1.0."""
+        from src.capacity.loop_engine import LoopCalibration
+        full = LoopCalibration()
+        partial = LoopCalibration()
+        for _ in range(30):
+            full.attribute_outcome(+1.0, attribution_strength=1.0)
+            partial.attribute_outcome(+1.0, attribution_strength=0.5)
+        # Partial less aggressive boost
+        assert full.weight_multiplier() > partial.weight_multiplier() > 1.0
+
+    def test_attribute_outcome_zero_no_drift(self):
+        """outcome=0 (ignored) — multiplier identity (1.0)."""
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(30):
+            cal.attribute_outcome(0.0)
+        assert cal.weight_multiplier() == 1.0
+
+
+class TestRGKAttributeActionOutcome:
+    def test_unknown_loop_returns_false(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        assert rgk.attribute_action_outcome("UnknownLoop", +1.0) is False
+
+    def test_neutral_outcome_returns_false(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        assert rgk.attribute_action_outcome("R1_Flow", 0.0) is False
+        assert rgk._loop_calibrations["R1_Flow"].n == 0
+
+    def test_positive_outcome_bumps_calibration(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        assert rgk.attribute_action_outcome("R1_Flow", +1.0) is True
+        cal = rgk._loop_calibrations["R1_Flow"]
+        assert cal.n == 1
+        assert cal.contribution_mean == pytest.approx(-1.0)
+
+    def test_negative_outcome_bumps_calibration(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        rgk.attribute_action_outcome("R2_Stress", -1.0)
+        cal = rgk._loop_calibrations["R2_Stress"]
+        assert cal.contribution_mean == pytest.approx(+1.0)

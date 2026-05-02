@@ -15,44 +15,26 @@
   • surprise = reality - expected    → feed в UserState.surprise
   • valence_hint = reality / 2       → feed в valence
 
-Файл: `checkins.jsonl` append-only.
+Файл: `checkins.jsonl` append-only через `JsonlStore` primitive.
 """
-import json
 import logging
 import time
 from typing import Optional
 
+from ..storage.paths import CHECKINS_FILE as _CHECKIN_FILE
+from .jsonl_store import JsonlStore
+
 log = logging.getLogger(__name__)
 
-from ..paths import CHECKINS_FILE as _CHECKIN_FILE
+_store = JsonlStore(_CHECKIN_FILE, log_prefix="checkins")
 
 
 def _append(entry: dict):
-    entry.setdefault("ts", time.time())
-    try:
-        with _CHECKIN_FILE.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except Exception as e:
-        log.warning(f"[checkins] append failed: {e}")
+    _store.append(entry)
 
 
 def _read_all() -> list[dict]:
-    if not _CHECKIN_FILE.exists():
-        return []
-    out = []
-    try:
-        with _CHECKIN_FILE.open("r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    out.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-    except Exception as e:
-        log.warning(f"[checkins] read failed: {e}")
-    return out
+    return _store.read_all()
 
 
 def add_checkin(energy: Optional[int] = None,

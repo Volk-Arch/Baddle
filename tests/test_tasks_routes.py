@@ -134,3 +134,56 @@ def test_complexity_missing_value_400(client):
 def test_complexity_unknown_id_404(client):
     resp = client.post("/tasks/nope/complexity", json={"value": 0.5})
     assert resp.status_code == 404
+
+
+# ── Power inputs (V/U/interest/contours) endpoints — 2026-05-01 ──────────
+
+
+def test_add_endpoint_with_power_inputs(client):
+    resp = client.post("/tasks/add", json={
+        "text": "deep work",
+        "category": "work",
+        "volume": 0.7,
+        "uncertainty": 0.5,
+        "interest": 0.8,
+        "contours": {"phys": 0.05, "affect": 0.15, "cogload": 0.8},
+    })
+    assert resp.status_code == 200
+    tid = resp.get_json()["id"]
+    t = tasks.get_task(tid)
+    assert t["volume"] == 0.7
+    assert t["uncertainty"] == 0.5
+    assert t["interest"] == 0.8
+    assert t["contours"] == {"phys": 0.05, "affect": 0.15, "cogload": 0.8}
+
+
+def test_estimates_endpoint_partial_update(client):
+    tid = tasks.add_task("a", volume=0.3)
+    resp = client.post(f"/tasks/{tid}/estimates", json={
+        "uncertainty": 0.6, "interest": 0.7,
+    })
+    assert resp.status_code == 200
+    t = resp.get_json()["task"]
+    assert t["volume"] == 0.3   # untouched
+    assert t["uncertainty"] == 0.6
+    assert t["interest"] == 0.7
+
+
+def test_estimates_endpoint_no_valid_fields_400(client):
+    tid = tasks.add_task("a")
+    resp = client.post(f"/tasks/{tid}/estimates", json={})
+    assert resp.status_code == 400
+
+
+def test_estimates_endpoint_unknown_id_404(client):
+    resp = client.post("/tasks/nope/estimates", json={"volume": 0.5})
+    assert resp.status_code == 404
+
+
+def test_estimates_endpoint_invalid_contours_no_op(client):
+    """Только contours, и они invalid → 400 (никаких fields не применилось)."""
+    tid = tasks.add_task("a")
+    resp = client.post(f"/tasks/{tid}/estimates", json={
+        "contours": {"phys": 0.5, "cogload": 0.5},  # missing affect
+    })
+    assert resp.status_code == 400

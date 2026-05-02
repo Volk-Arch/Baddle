@@ -1,8 +1,8 @@
 # РГК — Резонансно-Генерирующий Контур: спецификация физической модели Baddle
 
-> Зафиксировано 2026-04-25 после Phase A+B+C (consolidation phase done) — поверх 6 правил simplification-plan'а появилась **единая физическая модель**. РГК = унифицированный язык от химии до UI: волновая физика + 5-axis нейрохимия + порог с гистерезисом + R/C режимы.
+> Зафиксировано 2026-04-25. Единая физическая модель — волновая физика + 5-axis нейрохимия + порог с гистерезисом + R/C режимы.
 >
-> Документ — **стратегический** для следующей фазы рефакторинга. Цель: коллапсировать ~10000 строк Baddle в выражение одной модели (~2200 строк). Phase A/B/C — это слои проекций; РГК — субстрат под ними.
+> **Реализация:** Phase A+B+C+D (5-axis substrate + dual-pool→3-zone capacity + MetricRegistry + Signal/Dispatcher) closed 2026-04-25; Slice 0 (Rule 9: substrate parameters = personal posteriors через PersonalState) closed 2026-05-01. User-side `_rgk.user` теперь projection от 8 axes posteriors; system-side остался EMA-based. Decision layer (Slices 1-9) перешёл на continuous реализацию (capacity_pressure / frequency_proximities / named_state proximities / loop engine) — см. [docs/continuous-substrate.md](continuous-substrate.md).
 
 ---
 
@@ -223,7 +223,7 @@ Substrate (state + dynamics) = 1053 + 451 + 35 + 597 = **2136 строк** (vs p
 
 **Итого ~2450 строк vs ~10000 текущих — 4x reduction (теоретический target).**
 
-> **Реализация:** Phase D сделан 2026-04-25, реалистичный target пересмотрен до 1.5-1.8× reduction (adapter overhead). Что реально в коде — [docs/neurochem-design.md § 5-axis](../docs/neurochem-design.md) и [docs/world-model.md § Mapping](../docs/world-model.md). Опциональный line-count cleanup — [TODO.md § 🧹 Cleanup](TODO.md).
+> **Реализация:** Phase D сделан 2026-04-25, реалистичный target пересмотрен до 1.5-1.8× reduction (adapter overhead). Что реально в коде — [docs/neurochem-design.md § 5-axis](../docs/neurochem-design.md) и [docs/world-model.md § Mapping](../docs/world-model.md). Опциональный line-count cleanup — [roadmap § W19 Audit](../planning/roadmap.md).
 
 ---
 
@@ -261,10 +261,10 @@ Phase A identity (10 тестов) фиксирует bit-identical EMA values. 
 
 ## 10. Связанные docs
 
-- **РГК v1.0** — исходная спецификация (диалог 2026-04-24, локально у автора). Этот документ — её адаптация под Baddle. Дополнительные слои из v1.0 (counter-wave generation, prompt-routing по химии, экстренные протоколы, 8-region map) → Tier 2 в [TODO.md](TODO.md).
+- **РГК v1.0** — исходная спецификация (диалог 2026-04-24, локально у автора). Этот документ — её адаптация под Baddle. Дополнительные слои из v1.0 (counter-wave generation, prompt-routing по химии, экстренные протоколы, 8-region map) → Tier 2 в [roadmap.md](../planning/roadmap.md).
 - [docs/neurochem-design.md § 5-axis](../docs/neurochem-design.md) — реализация (Phase D done): feeders v1 для ACh/GABA с лимитами.
 - [docs/world-model.md § Mapping](../docs/world-model.md) — таблица «внешние словари ↔ наши поля ↔ код».
-- [TODO.md § 🧹 Cleanup](TODO.md) — опциональный line-count cleanup (Phase E-I).
+- [roadmap § W19 Audit](../planning/roadmap.md) — опциональный line-count cleanup (Phase E-I).
 - [simplification-plan.md](simplification-plan.md) §4 — 6 правил, которые проекции РГК аксиом
 - [docs/resonance-model.md](../docs/resonance-model.md) — единый словарь
 - [docs/friston-loop.md](../docs/friston-loop.md) — PE как условие переключения R/C
@@ -285,7 +285,7 @@ Phase A identity (10 тестов) фиксирует bit-identical EMA values. 
 
 **Validation status:** ✅ подтверждено B5 cleanup (24 commits, 2026-04-26):
 - Substrate 2479 → 1583 LOC (−896, −36%) после удаления facades
-- 12 расхождений physics между facade и РГК устранены ([memory snapshot](../planning/cleanup-plan.md))
+- 12 расхождений physics между facade и РГК устранены (memory snapshot — `git log --grep="B5"`)
 - 473 tests passed, identity preserved через все 5 wave
 
 **Что бы опровергло:** если бы коллапс приводил к потере функциональности или взрыву complexity в одном файле — модель не unifying, а masking. Не случилось.
@@ -350,7 +350,7 @@ Phase A identity (10 тестов) фиксирует bit-identical EMA values. 
 
 ### Claim 7 — Bottom-up инкрементальная разработка через коллапс концептов работает как метод
 
-**Утверждение** ([memory project_philosophy_3branches](../planning/cleanup-plan.md)): концепты накапливаются через практику, потом коллапсируют в unifying frame (РГК) — не top-down дизайн, а pattern recognition.
+**Утверждение** ([memory project_philosophy_3branches](../memory/project_philosophy_3branches.md)): концепты накапливаются через практику, потом коллапсируют в unifying frame (РГК) — не top-down дизайн, а pattern recognition.
 
 **Validation status:** ✅ внутренне подтверждено за 1.5 мес use:
 - Phase A → B → C → D показывают каждый шаг как **ответ на конкретную проблему**, который в retrospect укладывается в одно из 7 правил.

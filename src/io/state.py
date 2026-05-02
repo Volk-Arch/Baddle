@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Optional, Dict
 
 from ..substrate.modes import get_mode
-from ..paths import USER_STATE_FILE as _STATE_FILE
+from ..storage.paths import USER_STATE_FILE as _STATE_FILE
 from ..sensors.manager import get_manager as get_hrv_manager
 
 log = logging.getLogger(__name__)
@@ -151,8 +151,7 @@ def _capacity_reason_text(reasons: list, lang: str = "ru") -> str:
 
 
 def _ensure_daily_reset(state: dict) -> dict:
-    """Reset daily counters if date changed. Phase C: вызывает
-    `UserState.rollover_day(hrv_recovery)` — он:
+    """Reset daily counters if date changed. Вызывает `UserState.rollover_day()`:
       • Persist'ит yesterday's cognitive_load в day_summary
       • Snapshot'ит sync_error_at_dawn для today (для progress_delta)
       • Reset'ит cognitive_load_today
@@ -167,23 +166,17 @@ def _ensure_daily_reset(state: dict) -> dict:
             try:
                 from ..substrate.rgk import get_global_rgk
                 from ..substrate.user_dynamics import rollover_day
-                hrv_mgr = get_hrv_manager()
-                rec = None
-                if hrv_mgr.is_running:
-                    rec = (hrv_mgr.get_baddle_state() or {}).get("energy_recovery")
-                rollover_day(get_global_rgk(), hrv_recovery=rec)
+                rollover_day(get_global_rgk())
             except Exception as e:
                 print(f"[assistant] overnight rollover error: {e}")
     return state
 
 
-def _log_decision(state: dict, kind: str, meta: dict = None, mode_id: str = None,
-                  hrv_recovery: Optional[float] = None):
+def _log_decision(state: dict, kind: str, meta: dict = None):
     """Record decision history + increment decisions_today counter.
 
-    Phase C: dual-pool debit removed. Cost per mode (`_MODE_COST`) удалён —
-    burnout EMA теперь питается через `update_from_energy(decisions_today)`,
-    а decision-gate идёт через `capacity_zone` (см. docs/capacity-design.md).
+    Burnout EMA питается через `update_from_energy(decisions_today)`,
+    decision-gate идёт через `capacity_zone` (см. docs/capacity-design.md).
     """
     state["decisions_today"] = state.get("decisions_today", 0) + 1
     state["total_decisions"] = state.get("total_decisions", 0) + 1

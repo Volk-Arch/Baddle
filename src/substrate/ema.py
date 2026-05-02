@@ -3,7 +3,7 @@
 Единое место для всех EMA-обновлений в Baddle. До 2026-04-23 паттерн
 `x = decay * x + (1-decay) * signal` был разбросан по 20+ сайтам с
 8 разными decay константами. Кристаллизовано в рамках
-[planning/TODO.md](../planning/TODO.md) Stage 2.
+[planning/roadmap.md](../planning/roadmap.md) Stage 2.
 
 ## Два режима
 
@@ -79,11 +79,10 @@ class Decays:
     NEURO_NOREPINEPHRINE = 0.9     # entropy of active weights
     NEURO_CONFLICT_ACCUMULATOR = 0.95   # ProtectiveFreeze feeder (conflict path)
 
-    # ── UserState neurochemical mirrors (HRV + feedback) ────────────────────
-    USER_SEROTONIN_HRV = 0.9       # hrv_coherence → serotonin
-    USER_NOREPINEPHRINE_HRV = 0.9  # hrv_stress → norepinephrine
-    USER_DOPAMINE_ENGAGEMENT = 0.95   # any message → +0.007 to DA
-    USER_DOPAMINE_FEEDBACK = 0.9   # accept/reject button
+    # ── User-side aux observables (NOT substrate axes — Slice 0g+ Rule 9
+    # удалил USER_DOPAMINE_ENGAGEMENT / USER_SEROTONIN_HRV / USER_NOREPINEPHRINE_HRV
+    # вместе с переходом substrate axes на PersonalState projection).
+    USER_DOPAMINE_FEEDBACK = 0.9   # accept/reject → valence (signed aux EMA)
     USER_VALENCE_FEEDBACK = 0.9    # accept/reject → valence
     USER_VALENCE_SENTIMENT = 0.92  # LLM classify chat sentiment → valence
     USER_AGENCY = 0.95             # completed/planned plan ratio
@@ -103,8 +102,8 @@ class Decays:
     CHECKIN_STRESS = 0.7           # stress 0-100 → norepinephrine
     CHECKIN_FOCUS = 0.7            # focus 0-100 → serotonin
     CHECKIN_VALENCE = 0.6          # reality rating → valence
-    # checkins.py:193 was assigning to user.surprise (now @property) —
-    # see planning/TODO.md 5.1 side-discovery. Removed.
+    # checkins.py:193 was assigning to user.surprise (now @property);
+    # historical side-discovery during EMA migration. Removed.
 
 
 class TimeConsts:

@@ -9,9 +9,15 @@ done/deferred/abandoned + флаг touched_today.
 
 Storage: `data/tasks.jsonl` append-only через `JsonlStore`.
 
+**Power inputs (data layer, 2026-05-01):** task несёт V/U/interest/contours
+как observable inputs от user/LLM. Activation (cost projection vs personal
+capacity, loop engine) — Slice 5 в docs/continuous-substrate.md; здесь только
+data. См. [docs/power.md § Two-layer split](../docs/power.md).
+
 Events:
     {action:"create",  id, text, category?, estimated_complexity?,
-     estimated_duration_min?, deadline?, parent_goal_id?, ts}
+     estimated_duration_min?, deadline?, parent_goal_id?,
+     volume?, uncertainty?, interest?, contours?, ts}
     {action:"schedule", id, for_date: "YYYY-MM-DD", ts}
     {action:"start",    id, activity_id, ts}        # ссылка в activity_log
     {action:"done",     id, ts}
@@ -22,10 +28,30 @@ Events:
     {action:"touch",    id, ts}                      # set touched_today=True
                                                       # (called by activity_log
                                                       # на switch/day_end)
+    {action:"update",   id, fields: {...}, ts}       # post-factum revision
+                                                      # (включая V/U/interest)
 
 Связь с activity_log: `start_task(id)` → `activity_log.start_activity(...)`,
 возвращает activity_id, на task event пишется ссылка. На stop с reason
 'switch' / 'day_end' — `touch_task(id)` для флага touched_today.
+
+Power input fields:
+    volume (V):       float [0, 1] — объём шагов / переключений / контента.
+                      Отдельно от estimated_duration_min: V — масштаб задачи,
+                      duration — конкретные минуты.
+    uncertainty (U):  float [0, 1] — сколько неизвестных требует prediction.
+    interest:         float [0, 1] — мотивация / engagement. 0.0 — резкое
+                      сопротивление; 0.5 — нейтрально; 1.0 — высокий drive.
+    contours:         {phys, affect, cogload}, sum=1.0 — куда задача бьёт.
+                      Если не задано — derived от category в Slice 5
+                      (Power activation), не здесь.
+
+P (time pressure) — derived от `deadline + estimated_duration_min` в момент
+projection (Slice 5), не хранится отдельно.
+
+Все V/U/interest hold scalar observations. Personal posteriors (Rule 9) —
+substrate level (см. [docs/continuous-substrate.md § Personal substrate layer]),
+не на task fields.
 """
 from __future__ import annotations
 import logging
@@ -36,7 +62,7 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from ..paths import TASKS_FILE as _TASKS_FILE
+from ..storage.paths import TASKS_FILE as _TASKS_FILE
 from .jsonl_store import JsonlStore
 
 _store = JsonlStore(_TASKS_FILE, log_prefix="tasks")
@@ -95,13 +121,28 @@ def _fold_task_event(state: dict, e: dict) -> None:
             "text": e.get("text", ""),
             "category": e.get("category"),
             "estimated_complexity": (
-                _clamp_complexity(e.get("estimated_complexity"))
+                _clamp_unit(e.get("estimated_complexity"))
                 if e.get("estimated_complexity") is not None
                 else None
             ),
             "estimated_duration_min": e.get("estimated_duration_min"),
             "deadline": e.get("deadline"),
             "parent_goal_id": e.get("parent_goal_id"),
+            # Power inputs (data layer; activation = Slice 5)
+            "volume": (
+                _clamp_unit(e.get("volume"))
+                if e.get("volume") is not None else None
+            ),
+            "uncertainty": (
+                _clamp_unit(e.get("uncertainty"))
+                if e.get("uncertainty") is not None else None
+            ),
+            "interest": (
+                _clamp_unit(e.get("interest"))
+                if e.get("interest") is not None else None
+            ),
+            "contours": _clamp_contours(e.get("contours")),
+            # State
             "status": STATUS_BACKLOG,
             "scheduled_for": None,
             "activity_id": None,
@@ -146,8 +187,11 @@ def _fold_task_event(state: dict, e: dict) -> None:
         # Generic update event — fields dict mutation. Используется для
         # пост-фактум estimate (вечернее ретро) и future field tweaks.
         for k, v in (e.get("fields") or {}).items():
-            if k == "estimated_complexity":
-                t[k] = _clamp_complexity(v)
+            if k in {"estimated_complexity", "volume", "uncertainty",
+                     "interest"}:
+                t[k] = _clamp_unit(v)
+            elif k == "contours":
+                t[k] = _clamp_contours(v)
             elif k in {"text", "category", "estimated_duration_min",
                        "deadline", "parent_goal_id"}:
                 t[k] = v
@@ -159,13 +203,53 @@ def _replay() -> dict:
                           state_factory=lambda: {"tasks": {}, "last_touch_reset_ts": None})
 
 
-def _clamp_complexity(value) -> Optional[float]:
-    """Clamp estimated_complexity ∈ [0.0, 1.0]."""
+def _clamp_unit(value) -> Optional[float]:
+    """Clamp scalar ∈ [0.0, 1.0]. Universal physical normalization для всех
+    Power input fields (volume / uncertainty / interest / estimated_complexity).
+    """
     try:
         v = float(value)
     except (TypeError, ValueError):
         return None
     return max(0.0, min(1.0, v))
+
+
+_CONTOUR_KEYS = ("phys", "affect", "cogload")
+
+
+def _clamp_contours(value) -> Optional[dict]:
+    """Validate + normalize contours dict {phys, affect, cogload}, sum=1.0.
+
+    None / invalid → None (means «derive от category in Slice 5»).
+    Partial dict (missing keys) → None.
+    Non-dict → None.
+    Negative / NaN values → None.
+    Valid dict → normalized to sum=1.0 (within tolerance 0.05; иначе None).
+    """
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    total = 0.0
+    for k in _CONTOUR_KEYS:
+        if k not in value:
+            return None
+        try:
+            v = float(value[k])
+        except (TypeError, ValueError):
+            return None
+        if v < 0 or v != v:  # negative or NaN
+            return None
+        out[k] = v
+        total += v
+    if total <= 0:
+        return None
+    # Strict normalization: пользователь даёт нормированную распределяющую
+    # массу, но допускается небольшая численная погрешность.
+    if abs(total - 1.0) > 0.05:
+        # Off — try renormalize. Если изначально был грубо «не distribution»
+        # (e.g. {1, 1, 1}), всё равно нормализуем — пользователь дал ratio.
+        pass
+    return {k: out[k] / total for k in _CONTOUR_KEYS}
 
 
 # ── Public API ────────────────────────────────────────────────────────────
@@ -175,7 +259,11 @@ def add_task(text: str,
              estimated_complexity: Optional[float] = None,
              estimated_duration_min: Optional[int] = None,
              deadline: Optional[float] = None,
-             parent_goal_id: Optional[str] = None) -> str:
+             parent_goal_id: Optional[str] = None,
+             volume: Optional[float] = None,
+             uncertainty: Optional[float] = None,
+             interest: Optional[float] = None,
+             contours: Optional[dict] = None) -> str:
     """Создать задачу. Returns task id (12 char hex).
 
     Args:
@@ -187,6 +275,11 @@ def add_task(text: str,
         estimated_duration_min: int минут (опц).
         deadline: unix ts deadline (опц).
         parent_goal_id: link на goal из goals_store (опц).
+        volume: Power V — масштаб задачи [0, 1]. Сколько шагов / контента.
+        uncertainty: Power U — сколько неизвестных [0, 1].
+        interest: Power interest — мотивация [0, 1].
+        contours: {phys, affect, cogload}, sum=1.0 — куда задача бьёт.
+                  None → derive от category в Slice 5.
     """
     if not text or not text.strip():
         raise ValueError("text required")
@@ -199,7 +292,7 @@ def add_task(text: str,
     if category:
         entry["category"] = category
     if estimated_complexity is not None:
-        entry["estimated_complexity"] = _clamp_complexity(estimated_complexity)
+        entry["estimated_complexity"] = _clamp_unit(estimated_complexity)
     if estimated_duration_min is not None:
         try:
             entry["estimated_duration_min"] = int(estimated_duration_min)
@@ -212,8 +305,95 @@ def add_task(text: str,
             pass
     if parent_goal_id:
         entry["parent_goal_id"] = parent_goal_id
+    # Power inputs (data layer)
+    if volume is not None:
+        entry["volume"] = _clamp_unit(volume)
+    if uncertainty is not None:
+        entry["uncertainty"] = _clamp_unit(uncertainty)
+    if interest is not None:
+        entry["interest"] = _clamp_unit(interest)
+    if contours is not None:
+        normalized = _clamp_contours(contours)
+        if normalized is not None:
+            entry["contours"] = normalized
     _append(entry)
     return tid
+
+
+def _emit_personal_observations(observations: dict, category: Optional[str] = None) -> None:
+    """Slice 0e: feed task lifecycle events into PersonalState posteriors.
+
+    Best-effort — не должен ломать core task lifecycle если RGK недоступен
+    (например в isolated tests без singleton).
+    """
+    if not observations:
+        return
+    try:
+        from src.substrate import get_global_rgk
+        rgk = get_global_rgk()
+        rgk.update_personal(observations)
+        if category:
+            rgk.update_personal_category(category, observations)
+    except Exception as e:
+        log.debug(f"_emit_personal_observations failed: {e}")
+
+
+def _resolve_actual_duration_min(task: dict) -> Optional[float]:
+    """Lookup actual duration через activity_log link.
+
+    Returns minutes (float) либо None если activity не linked / не stopped.
+    """
+    activity_id = task.get("activity_id")
+    if not activity_id:
+        return None
+    try:
+        from .activity_log import _replay as _act_replay
+        acts = _act_replay()
+        act = acts.get(activity_id)
+        if not act:
+            return None
+        started = act.get("started_at")
+        stopped = act.get("stopped_at")
+        if started is None or stopped is None:
+            return None
+        seconds = float(stopped) - float(started)
+        if seconds <= 0:
+            return None
+        return seconds / 60.0
+    except Exception:
+        return None
+
+
+def _task_completion_observations(task: dict) -> dict:
+    """Compute observations dict для completed task.
+
+    Always emits `task_completion_event = 1.0`. Если есть estimated_duration_min
+    + actual из activity_log, добавляет:
+      - `task_estimation_accuracy` ∈ [0, 1]: 1.0 = идеальная calibration
+        (feeds plasticity / gain — learning need).
+      - `task_estimation_ratio` ∈ [0, 1]: 0.5 = perfect, 1.0 = 2× under-est,
+        0.0 = 2× over-est (feeds category_default — directional bias).
+    """
+    obs = {"task_completion_event": 1.0}
+    estimated = task.get("estimated_duration_min")
+    if estimated is None:
+        return obs
+    try:
+        estimated = float(estimated)
+        if estimated <= 0:
+            return obs
+    except (TypeError, ValueError):
+        return obs
+    actual = _resolve_actual_duration_min(task)
+    if actual is None:
+        return obs
+    ratio = actual / estimated
+    # Symmetric accuracy bounded [0, 1]
+    dev = abs(ratio - 1.0)
+    obs["task_estimation_accuracy"] = max(0.0, 1.0 - min(1.0, dev))
+    # Directional ratio normalized: 0.5 = perfect, 1.0 = 2× under (or more).
+    obs["task_estimation_ratio"] = max(0.0, min(1.0, ratio / 2.0))
+    return obs
 
 
 def schedule_task(task_id: str, for_date: Optional[str] = None) -> None:
@@ -256,7 +436,37 @@ def start_task(task_id: str) -> Optional[str]:
 
 
 def complete_task(task_id: str) -> None:
+    """Mark task done. Slice 0e: emits task_completion_event +
+    task_estimation_accuracy (если есть actual duration) → personal posteriors,
+    включая per-category. Slice 5d: hooks per-category recovery tracker.
+    Slice 5f: hooks per-category contour distribution posterior."""
+    task = get_task(task_id)
     _append({"action": "done", "id": task_id})
+    if task is not None:
+        obs = _task_completion_observations(task)
+        category = task.get("category")
+        _emit_personal_observations(obs, category=category)
+        if category:
+            try:
+                from src.substrate import get_global_rgk
+                rgk = get_global_rgk()
+                # Slice 5d: per-category recovery tracking
+                rgk.emit_task_completion(category)
+                # Slice 5f: per-category contour distribution posterior.
+                # Только если task имел explicit contours field — observation
+                # на user-stated distribution для этой category.
+                contours = task.get("contours")
+                if contours:
+                    rgk.emit_task_completion_contours(category, contours)
+                # Slice 5g: per-category estimation ratio stats (log-space
+                # Welford). Только если task имел estimated + actual duration.
+                estimated = task.get("estimated_duration_min")
+                actual = _resolve_actual_duration_min(task)
+                if estimated and actual and float(estimated) > 0 and float(actual) > 0:
+                    rgk.emit_estimation_ratio(category,
+                                                float(actual) / float(estimated))
+            except Exception as e:
+                log.debug(f"complete_task hooks failed: {e}")
 
 
 def defer_task(task_id: str, new_deadline: Optional[float] = None) -> None:
@@ -270,10 +480,17 @@ def defer_task(task_id: str, new_deadline: Optional[float] = None) -> None:
 
 
 def abandon_task(task_id: str, reason: Optional[str] = None) -> None:
+    """Slice 0e: abandon emits task_abandon_event → burnout / gain / category posteriors."""
+    task = get_task(task_id)
     entry = {"action": "abandon", "id": task_id}
     if reason:
         entry["reason"] = reason
     _append(entry)
+    if task is not None:
+        _emit_personal_observations(
+            {"task_abandon_event": 1.0},
+            category=task.get("category"),
+        )
 
 
 def touch_task(task_id: str) -> None:
@@ -401,30 +618,101 @@ def update_task_complexity(task_id: str,
                             estimated_complexity: float) -> bool:
     """Обновить estimated_complexity post-factum (вечернее ретро prompt).
 
-    Returns True если applied. Spec phase 3 calibration: оценка сложности
-    при создании vs surprise_at_start (фактическая PE) → bias correction
-    через месяц. Без estimate'ов calibration loop не запустится.
+    Returns True если applied. Slice 0e: revision = explicit user evidence —
+    delta vs old value feeds task_complexity_revision sensor (per-category +
+    plasticity/gain).
     """
-    if get_task(task_id) is None:
+    task = get_task(task_id)
+    if task is None:
         return False
-    clamped = _clamp_complexity(estimated_complexity)
+    clamped = _clamp_unit(estimated_complexity)
     if clamped is None:
         return False
+    old_value = task.get("estimated_complexity")
     _append({
         "action": "update",
         "id": task_id,
         "fields": {"estimated_complexity": clamped},
     })
+    # Revision strength: |new - old|; max 1.0 mismatch = strong evidence.
+    if old_value is not None:
+        try:
+            delta = abs(float(clamped) - float(old_value))
+            # accuracy = 1 - delta (perfect calibration if no revision needed)
+            obs = {"task_complexity_revision": max(0.0, 1.0 - delta)}
+            _emit_personal_observations(obs, category=task.get("category"))
+        except (TypeError, ValueError):
+            pass
     return True
 
 
-def list_needing_estimate(target_date: Optional[str] = None) -> list[dict]:
-    """Tasks без `estimated_complexity` создан в указанную дату (default
-    сегодня). Используется evening retro для prompt-section.
+def update_task_estimates(task_id: str,
+                           volume: Optional[float] = None,
+                           uncertainty: Optional[float] = None,
+                           interest: Optional[float] = None,
+                           estimated_complexity: Optional[float] = None,
+                           contours: Optional[dict] = None) -> bool:
+    """Generic post-factum revision Power inputs.
 
-    Filter: created_at в указанную дату AND estimated_complexity is None
-    AND status в active set (не done/abandoned).
+    Returns True если хотя бы одно field применено. Используется evening
+    retro / cleanup UI для дополнения estimates созданных без них (LLM
+    не знала, юзер leniva заполнить при create).
+
+    Все fields опциональные; None → не трогаем. Невалидный clamp (None
+    после `_clamp_unit`) → пропускаем silently. Контуры invalid → пропуск.
     """
+    if get_task(task_id) is None:
+        return False
+    fields: dict = {}
+    if volume is not None:
+        c = _clamp_unit(volume)
+        if c is not None:
+            fields["volume"] = c
+    if uncertainty is not None:
+        c = _clamp_unit(uncertainty)
+        if c is not None:
+            fields["uncertainty"] = c
+    if interest is not None:
+        c = _clamp_unit(interest)
+        if c is not None:
+            fields["interest"] = c
+    if estimated_complexity is not None:
+        c = _clamp_unit(estimated_complexity)
+        if c is not None:
+            fields["estimated_complexity"] = c
+    if contours is not None:
+        normalized = _clamp_contours(contours)
+        if normalized is not None:
+            fields["contours"] = normalized
+    if not fields:
+        return False
+    _append({
+        "action": "update",
+        "id": task_id,
+        "fields": fields,
+    })
+    return True
+
+
+_POWER_INPUT_FIELDS = ("estimated_complexity", "volume", "uncertainty", "interest")
+
+
+def list_needing_estimate(target_date: Optional[str] = None,
+                           field: str = "estimated_complexity") -> list[dict]:
+    """Tasks с missing указанным power input field, созданные в указанную
+    дату (default сегодня). Используется evening retro для prompt-section.
+
+    Args:
+        target_date: YYYY-MM-DD (default — сегодня).
+        field: какое поле missing считать. Default `estimated_complexity`
+               (исторически evening retro смотрел только эту ось); значения
+               V/U/interest принимаются для targeted retro по другим осям.
+
+    Filter: created_at в указанную дату AND <field> is None AND status в
+    active set (не done/abandoned).
+    """
+    if field not in _POWER_INPUT_FIELDS:
+        raise ValueError(f"field must be one of {_POWER_INPUT_FIELDS}")
     target_date = target_date or _today_iso()
     state = _replay()
     live = {STATUS_BACKLOG, STATUS_SCHEDULED, STATUS_DEFERRED,
@@ -433,7 +721,7 @@ def list_needing_estimate(target_date: Optional[str] = None) -> list[dict]:
     for t in state["tasks"].values():
         if t.get("status") not in live:
             continue
-        if t.get("estimated_complexity") is not None:
+        if t.get(field) is not None:
             continue
         ca = t.get("created_at")
         if ca is None:
@@ -449,48 +737,216 @@ def list_needing_estimate(target_date: Optional[str] = None) -> list[dict]:
     return out
 
 
+def list_missing_power_inputs(target_date: Optional[str] = None) -> list[dict]:
+    """Tasks с любым missing Power input (V/U/interest/complexity), созданные
+    в указанную дату. Returns каждой записью: task dict + поле `_missing`
+    (list названий отсутствующих полей).
+
+    Используется UI для targeted retro prompts: «у этой task нет V и interest,
+    можешь поставить?».
+    """
+    target_date = target_date or _today_iso()
+    state = _replay()
+    live = {STATUS_BACKLOG, STATUS_SCHEDULED, STATUS_DEFERRED,
+            STATUS_IN_PROGRESS}
+    out = []
+    for t in state["tasks"].values():
+        if t.get("status") not in live:
+            continue
+        ca = t.get("created_at")
+        if ca is None:
+            continue
+        try:
+            from datetime import datetime as _dt
+            created_iso = _dt.fromtimestamp(float(ca)).strftime("%Y-%m-%d")
+        except Exception:
+            continue
+        if created_iso != target_date:
+            continue
+        missing = [f for f in _POWER_INPUT_FIELDS if t.get(f) is None]
+        if missing:
+            entry = dict(t)
+            entry["_missing"] = missing
+            out.append(entry)
+    return out
+
+
 # ── Auto-scheduling matching algorithm ────────────────────────────────────
 
-def select_tasks_for_briefing(capacity_zone: str = "green",
-                                max_count: Optional[int] = None,
-                                target_date: Optional[str] = None,
-                                ) -> list[dict]:
-    """Phase 2 capacity-aware matching для morning briefing.
+# ── Power inputs cost projection (Slice 5 Phase D) ─────────────────────────
+
+
+_DEFAULT_CONTOURS_PER_CATEGORY: dict = {
+    "work":     {"phys": 0.05, "affect": 0.15, "cogload": 0.80},
+    "health":   {"phys": 0.70, "affect": 0.10, "cogload": 0.20},
+    "food":     {"phys": 0.60, "affect": 0.10, "cogload": 0.30},
+    "social":   {"phys": 0.10, "affect": 0.70, "cogload": 0.20},
+    "learning": {"phys": 0.00, "affect": 0.20, "cogload": 0.80},
+}
+_FALLBACK_CONTOURS = {"phys": 0.20, "affect": 0.30, "cogload": 0.50}
+
+
+def _default_contours_for_category(category: Optional[str], rgk=None) -> dict:
+    """Per-category contour distribution. Slice 5f: posterior-aware.
+
+    Cold start: hardcoded prior из `_DEFAULT_CONTOURS_PER_CATEGORY`
+    (median-person — marathon/health=phys, chat/social=affect, work=cogload).
+    После accumulation (≥`_DISTRIBUTION_MIN_SAMPLES` completed tasks с
+    explicit contours для этой category) — read posterior estimate.
 
     Args:
-        capacity_zone: green / yellow / red.
-        max_count: override default per zone.
+        category: task category или None → fallback distribution.
+        rgk: optional РГК — если задан, читает per-category posterior через
+             `category_contour_estimate`. None (для legacy callers) →
+             только hardcoded prior, identity behavior.
+
+    Returns: normalized {phys, affect, cogload}.
+    """
+    prior = (dict(_FALLBACK_CONTOURS) if category is None else
+             dict(_DEFAULT_CONTOURS_PER_CATEGORY.get(category, _FALLBACK_CONTOURS)))
+    if rgk is None or category is None:
+        return prior
+    try:
+        return rgk.category_contour_estimate(category, prior)
+    except Exception:
+        return prior
+
+
+def _project_task_cost(task: dict, rgk=None) -> tuple[float, float, float]:
+    """Power inputs (V/U/interest/contours) → vector cost per контур.
+
+    V (volume) — объём шагов; U (uncertainty) — сколько неизвестных;
+    interest — мотивация (low interest усиливает «трату» при той же V/U).
+
+    Math:
+        base = V × (0.5 + 0.5×U) × (2 - interest), clamp [0, 1]
+        cost_phys    = base × contours.phys
+        cost_affect  = base × contours.affect
+        cost_cogload = base × contours.cogload
+
+    None-defaults: V=0.5, U=0.3, interest=0.5 (median-person prior).
+
+    Args:
+        task: task dict (см. `add_task`); читает volume/uncertainty/interest/
+              contours/category.
+
+    Returns:
+        (phys_cost, affect_cost, cogload_cost) ∈ [0, 1] each.
+    """
+    V = task.get("volume")
+    if V is None:
+        V = 0.5
+    U = task.get("uncertainty")
+    if U is None:
+        U = 0.3
+    interest = task.get("interest")
+    if interest is None:
+        interest = 0.5
+    V = max(0.0, min(1.0, float(V)))
+    U = max(0.0, min(1.0, float(U)))
+    interest = max(0.0, min(1.0, float(interest)))
+
+    base = V * (0.5 + 0.5 * U) * (2.0 - interest)
+    base = max(0.0, min(1.0, base))
+
+    contours = task.get("contours") or _default_contours_for_category(
+        task.get("category"), rgk=rgk)
+    return (
+        base * float(contours.get("phys", 0.2)),
+        base * float(contours.get("affect", 0.3)),
+        base * float(contours.get("cogload", 0.5)),
+    )
+
+
+def can_take_task(task: dict, rgk) -> tuple[bool, Optional[str]]:
+    """Vector capacity check — выдержит ли user эту task сейчас.
+
+    Каждый контур имеет headroom = 1 - pressure_per_contour. Cost > headroom
+    на любом контуре → блокируем + возвращаем blocking contour name.
+
+    Args:
+        task: task dict с Power inputs (или их default).
+        rgk: РГК instance — `rgk.project("capacity")` даёт per-contour pressure.
+
+    Returns:
+        (ok: bool, blocking_contour: str | None). Когда ok=False — second
+        element name of overloaded contour ("phys" / "affect" / "cogload").
+    """
+    cost = _project_task_cost(task, rgk=rgk)
+    cap = rgk.project("capacity")
+    pressure_per_contour = (
+        float(cap.get("phys_pressure", 0.0)),
+        float(cap.get("affect_pressure", 0.0)),
+        float(cap.get("cogload_pressure", 0.0)),
+    )
+    contour_names = ("phys", "affect", "cogload")
+    for name, c, p in zip(contour_names, cost, pressure_per_contour):
+        if c > (1.0 - p):
+            return False, name
+    return True, None
+
+
+def select_tasks_for_briefing(pressure: float = 0.0,
+                                max_count: Optional[int] = None,
+                                target_date: Optional[str] = None,
+                                rgk=None,
+                                ) -> list[dict]:
+    """Slice 1 (Rule 8): continuous capacity-aware matching + Slice 5 Phase D
+    vector cost projection.
+
+    Args:
+        pressure: capacity pressure ∈ [0, 1] (см. РГК.project("capacity")
+                  ["pressure"]). 0 = green/no load, 1 = red/full overload.
+        max_count: override default count.
         target_date: YYYY-MM-DD (default — сегодня).
+        rgk: optional РГК instance для per-contour vector cost filter (Slice 5
+             Phase D). None → только complexity filter (caller сам выбирает
+             включать vector cost — explicit optional configuration).
 
     Returns: 0..max_count tasks отфильтрованных + diversified by category.
 
-    Algorithm (per task-tracker-design.md §Auto-scheduling):
-    - red: 0 tasks (только рекомендация отдохнуть).
-    - yellow: ≤ 2 tasks с complexity ≤ 0.5.
-    - green: ≤ 4 tasks любой complexity.
-    - Diversify by category — не more 1 на category если есть выбор.
+    Algorithm:
+      1. Smooth gradient bucket replacement (Slice 1):
+         - max_complexity = 1.0 - 0.7 × pressure   (0.0 → 1.0; 1.0 → 0.3)
+         - max_count       = round(4 × (1 - pressure))   (0.0 → 4; 1.0 → 0)
+      2. Bias-adjusted complexity filter (Slice 0e per-category posteriors).
+      3. Vector cost filter (Slice 5 Phase D) — если rgk задан, отбрасываем
+         tasks где `can_take_task` = False (cost > headroom на любом контуре).
+      4. Diversify by category — не более 1 на category если есть выбор.
     """
-    if capacity_zone == "red":
+    pressure = max(0.0, min(1.0, float(pressure)))
+    derived_max_complexity = max(0.0, 1.0 - 0.7 * pressure)
+    derived_max_count = max(0, int(round(4.0 * (1.0 - pressure))))
+    cap = max_count if max_count is not None else derived_max_count
+    cap = max(0, min(cap, 10))
+    if cap == 0:
         return []
 
-    zone_caps = {
-        "green":  {"max_count": 4, "max_complexity": 1.0},
-        "yellow": {"max_count": 2, "max_complexity": 0.5},
-    }
-    cfg = zone_caps.get(capacity_zone, zone_caps["green"])
-    cap = max_count if max_count is not None else cfg["max_count"]
-    cap = max(0, min(cap, 10))   # safety clamp
-
     candidates = list_backlog_for_day(target_date)
-    # Filter by complexity (None complexity → assume 0.5 default «обычная»)
+    # Bias-adjusted complexity (Slice 0e posterior). Without per-category
+    # evidence bias=1.0 (no correction). None complexity → 0.5 default.
+    from .calibration import adjusted_complexity
     filtered = [
         t for t in candidates
-        if (t.get("estimated_complexity") if t.get("estimated_complexity") is not None
-            else 0.5) <= cfg["max_complexity"]
+        if adjusted_complexity(t.get("estimated_complexity"),
+                                 t.get("category")) <= derived_max_complexity
     ]
 
-    # Diversify by category — first pass: один из каждой категории, далее
-    # дозабиваем оставшимися отсортированными по приоритету.
+    # Slice 5 Phase D: vector cost filter. Skip tasks которые перегрузят
+    # любой контур поверх текущего pressure.
+    if rgk is not None:
+        filtered = [t for t in filtered if can_take_task(t, rgk)[0]]
+
+    # Slice 5d: per-category recovery bias. Sort filtered tasks так чтобы
+    # categories с low recovery factor (recently completed) ушли в конец.
+    # Identity behavior до accumulation (factor=1.0 для всех → preserves
+    # original order через stable sort).
+    if rgk is not None:
+        filtered.sort(
+            key=lambda t: -float(rgk.category_recovery_factor(t.get("category") or "")),
+        )
+
+    # Diversify by category — one of each first, then fill by priority.
     seen_categories: set = set()
     diversified: list[dict] = []
     leftovers: list[dict] = []

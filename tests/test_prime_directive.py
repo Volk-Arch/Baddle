@@ -11,10 +11,10 @@ import json
 
 
 def _isolate_log(monkeypatch, tmp_path):
-    """Перенаправить _LOG_PATH на tmp файл, чистый для каждого теста."""
+    """Перенаправить _store.path на tmp файл, чистый для каждого теста."""
     from src.storage import prime_directive
     log_file = tmp_path / "prime_directive.jsonl"
-    monkeypatch.setattr(prime_directive, "_LOG_PATH", str(log_file))
+    monkeypatch.setattr(prime_directive._store, "path", log_file)
     return log_file
 
 

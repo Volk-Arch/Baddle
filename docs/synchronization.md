@@ -1,6 +1,6 @@
 # Синхронизация — как нейросеть выстраивает узор похожий на твой
 
-> Зафиксировано 2026-04-27. Direction для ответа на [foundation § Origin question](foundation.md#origin-question--открытый-research-вопрос). Не реализовано — план направления.
+> Зафиксировано 2026-04-27. Direction для ответа на [foundation § Origin question](foundation.md#origin-question--открытый-research-вопрос). **W16 sub-waves закрыты 2026-04-30** — substrate end-to-end готов, validation pending 2-го юзера.
 
 ---
 
@@ -86,7 +86,7 @@ sync_error_wave[axis] = |user[axis] − system[axis]| per component
 
 ---
 
-## Компоненты в коде (что нужно добавить)
+## Компоненты в коде (✅ implemented 2026-04-30)
 
 ### 1. `sync_error_wave` per axis ✅ MVP сделан 2026-04-28
 
@@ -162,42 +162,62 @@ equivalent отсутствует — per-axis сравнение бессмыс
 
 Это даёт **диагностику** — не просто «sync_error 0.4 worsening», а «расхождение по NE — система слишком напряжена относительно тебя сейчас».
 
-### 2. Onboarding analogies endpoint
+### 2. Analogy injection layer (W16.2 ✅ done 2026-04-30)
 
-Новый flow:
-- `GET /onboarding/analogies?lang=ru` → список 5-7 questions с target chem-profile
-- `POST /onboarding/answer` с user-text → embedding → resonance с target → bias activation
-- Сохранение в `data/onboarding_calibration.jsonl` для replay
+[src/transfer/analogies.py](../src/transfer/analogies.py) — engine ветвления probe → blend chem.
 
-Каждая analogy:
-```yaml
-- key: flow_recall
-  question: "Вспомни случай когда было состояние потока — забывал о времени, всё получалось. Опиши коротко."
-  target_named_state: "flow"  # 8-region map
-  target_axes: {dopamine: 0.7, acetylcholine: 0.7, norepinephrine: 0.6, serotonin: 0.6}
+**Question library** — 12 вопросов × 5 deficits (`empty` / 5 axis-specific / `phase` / `valence` / `physical`). Каждый question целит в `target_state_key` из 8-region map. См. `QUESTIONS` constant.
 
-- key: overload_recall
-  question: "Вспомни день когда был перегружен — много задач, не успевал. Опиши."
-  target_named_state: "overload"
-  target_axes: {norepinephrine: 1.0, gaba: 0.15, serotonin: 0.2}
+**`pick_analogy(deficit_kind, axis_name=None)`** — round-robin внутри deficit (через `_LAST_EMITTED_KEY`), rate-limited (24h cooldown per deficit, max 2/day total). `_resolve_kind("axis", axis_name)` маппит generic → fully-qualified для coordination.
 
-# и так далее для focus / explore / apathy / burnout / insight / stable
-```
+**`apply_response(question, text, rgk)`** — двухслойный resonance score:
+- **Layer 1** (engagement gate): len < 5 → 0; dismissive markers («не знаю» etc) → cap 0.2
+- **Layer 2** (semantic): cos_sim(`api_get_embedding(user_text)`, target_seed_emb) clamp [0, 0.9]. Target seed = «Label. Advice» из 8-region map, lazy-cached в `_TARGET_EMB_CACHE`.
+- **Fallback** (length-based 0.3/0.5/0.8) при API failure.
 
-### 3. Few-shot bias calibration
+Blend formula: `current = α·current + (1−α)·target` где `α = 1 − 0.5·resonance` (resonance=0.9 → 45% сдвиг к target).
 
-Расширение [task-tracker-design](task-tracker-design.md) onboarding:
-- При первом создании task в category — UI: «вспомни 3 task'а из этой категории, оцени complexity 1-10».
-- 3 examples → linear fit → initial bias_coefficient для category.
-- Apply при future estimations до того как накопится 20+ done.
+**5 detectors** ([src/process/detectors.py](../src/process/detectors.py)) → Signal `analogy_probe`:
+| Detector | Trigger |
+|---|---|
+| `detect_empty_state_probe` | no goals AND <3 profile entries |
+| `detect_axis_mismatch_probe` | `sync_error_wave.max_value > 0.4` |
+| `detect_phase_mismatch_probe` | `phase_per_axis._mismatch_count >= 2` |
+| `detect_valence_drift_probe` | `valence < -0.25` (sentiment EMA negative) |
+| `detect_physical_strain_probe` | NE high + HRV coherence low + capacity zone='red' |
 
-### 4. Adiabatic adjustment
+**Endpoint** `POST /analogy/answer {key, text}` ([src/io/routes/transfer.py](../src/io/routes/transfer.py)) → blend chem + log в `data/analogies_log.jsonl` + return `{accepted, resonance, target_state, axes_updated}`.
 
-При больших sync_error_wave[axis] — система **сама** генерирует analogies для этой axis в morning briefing:
-- «Между нами расхождение по NE (напряжение). Расскажи о моменте когда был спокоен — это поможет мне настроиться».
-- User response → recalibration as in onboarding.
+**UI** — card type `analogy_probe` в [assistant.js](../static/js/assistant.js): textarea + submit + result line.
 
-Это **active learning loop** который продолжается после initial onboarding если drift замечен.
+### 3. Few-shot bias calibration (W16.3 ✅ done 2026-04-30)
+
+См. отдельный документ — [calibration.md](calibration.md) (cold-start mechanism + reference tasks library + linear fit + wire в `select_tasks_for_briefing`).
+
+### 4. Adiabatic adjustment в morning briefing (W16.4 ✅ done 2026-04-30)
+
+[`_briefing_resonance_check`](../src/process/briefings.py) section в `_BRIEFING_SECTIONS` — двухуровневый response на `sync_error_wave.max_value`:
+- **< 0.3** → skip (нет существенного дрейфа)
+- **0.3..0.4** → kind="info" — heads-up «слежу за этой осью, в коридоре»
+- **>= 0.4** → kind="probe" — **inline textarea + submit** прямо в briefing card
+
+Tier 2 механика: `pick_analogy("axis", axis_name=max_axis)` + `mark_emitted` → rate-limit coordination с `detect_axis_mismatch_probe` (тот же probe не дублирует в течение дня). Если cooldown active → degrades в Tier 1 fallback.
+
+JS [`renderMorningBriefingCard`](../static/js/assistant.js): kind="probe" sections рендерятся специально с textarea + Пропустить/Ответить + result line. `_wireBriefingProbe` подключает submit handler → POST `/analogy/answer`.
+
+### 5. Outbound LLM refine на 👎 (W16.5 ✅ done 2026-04-30)
+
+[src/transfer/refine.py](../src/transfer/refine.py) — reformulation в стиле юзера через past accepted answers.
+
+**Flow:**
+1. Юзер кликает 👎 на dialectic/comparison/ideas_list card → modal segmentation: «плохой по сути» / «надо переформулировать»
+2. «переформулировать» → POST `/feedback/refine {original, lang}`
+3. Backend: `pull_resonance_examples(limit=5)` — accepted answers из `analogies_log.jsonl` (newest-first) → user's resonance style
+4. `refine_via_llm(original, examples, lang)` — LLM rewrite в этом стиле (RU/EN system prompts)
+5. Лог в `data/feedback_refinements.jsonl` для replay/audit
+6. UI рендерит refined как новое assistant message под original card
+
+Это **первое реальное использование графовой истории для LLM-driven adaptation**. До W16.5 history жила только для replay state (rate limits + cache). Теперь — активный субстрат для outbound generation.
 
 ---
 

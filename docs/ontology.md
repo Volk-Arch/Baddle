@@ -197,8 +197,8 @@ Replay строит `{tasks: {id → task_state}, last_touch_reset_ts}`. Task st
 - Exact text match (case-insensitive) среди live tasks → start_task(matched_id)
 - Body `auto_create_task: true` + no match → create + start (opt-in)
 
-**Калибровка сложности** — отдельный pass через 1-2 мес use, см.
-[planning/calibration-design.md](../planning/calibration-design.md).
+**Калибровка сложности** — continuous Bayesian update через `complete_task`
+feedback (Slice 0e). См. [docs/calibration.md](calibration.md).
 
 ---
 

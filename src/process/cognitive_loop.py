@@ -51,9 +51,11 @@ log = logging.getLogger(__name__)
 DMN_TEMP_MIN = 0.1
 DMN_TEMP_BASELINE = 1.1
 
-# Silence severity thresholds для briefing/sync_seeking severity hint.
-SILENCE_LIGHT_THRESHOLD = 0.4
-SILENCE_MEDIUM_THRESHOLD = 0.7
+# Slice 4 (Rule 8): silence severity = continuous score, не discrete buckets.
+# Anchors 0.2 / 0.55 / 0.85 — centers of 3 zones для proximity-weighted
+# fallback template selection (см. _select_silence_fallback). LLM prompt
+# получает continuous score numerically.
+_SILENCE_ANCHOR_SIGMA = 0.15
 
 # Adaptive sleep factor: TICK_INTERVAL × max(MIN, BASE − ne).
 # NE=0 (quiet) → factor=BASE (медленнее), NE=1 (high) → factor=MIN (чаще).
@@ -83,7 +85,7 @@ def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
 
     Ограничение O(K²): берём top-K по relevance (K=20), пары только среди них.
     """
-    from ..main import distinct
+    from ..substrate.distinct import distinct
     from datetime import datetime, timezone
     import math
     import numpy as np
@@ -328,11 +330,19 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # Signal dispatcher — Phase B (2026-04-25). 13 детекторов в DETECTORS
         # collect signals → dispatcher решает emit/drop по urgency+budget+dedup.
         # См. правило 1 в docs/architecture-rules.md.
+        # Slice 5: budget определяется per-call через `policy` от dominant
+        # loop (см. policy_router.BUDGET_MAP). Dispatcher без своего budget.
         self._dispatcher = Dispatcher(
-            budget_per_window=5,        # max 5 non-critical alerts/час
             window_s=3600.0,             # 1 час окно для budget + dedup
             critical_threshold=0.9,      # urgency≥0.9 bypass budget
         )
+
+        # Slice 5 Phase B (2026-05-01): cache последнего loop engine snapshot.
+        # _loop tick вычисляет activate_loops + select_dominant один раз
+        # и кладёт сюда; bookkeeping._compute_prime_directive_snapshot
+        # подхватывает в jsonl entry. Default None — до первого tick'а.
+        self._latest_loop_activations: dict | None = None
+        self._latest_dominant_loop: str | None = None
 
     def set_thinking(self, kind: str, detail: Optional[dict] = None):
         """Отметить текущее тяжёлое действие (pump / elaborate / ...).
@@ -642,8 +652,27 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                     push_muted = is_push_muted(get_global_state().rgk)
                 except Exception:
                     pass
+                # Slice 5 Phase B + C: dominant loop drives dispatcher policy
+                # (urgency_floor + budget) и пишется в prime_directive.
+                # Defensive: если loop engine raises (Rule 10 § exceptions:
+                # explicit fallback на named B1_Homeostasis policy при actual
+                # exception ≠ legacy-compat fallback).
+                from ..capacity.loop_engine import activate_loops, select_dominant
+                from ..capacity.policy_router import get_policy
+                try:
+                    activations = activate_loops(state.rgk)
+                    dominant = select_dominant(activations)
+                except Exception as e:
+                    log.warning(f"[cognitive_loop] loop engine failed, "
+                                f"using B1_Homeostasis: {e}")
+                    activations = None
+                    dominant = "B1_Homeostasis"
+                policy = get_policy(dominant)
+                self._latest_loop_activations = activations
+                self._latest_dominant_loop = dominant
                 emitted = self._dispatcher.dispatch(candidates, now,
-                                                     push_muted=push_muted)
+                                                     push_muted=push_muted,
+                                                     policy=policy)
                 for sig in emitted:
                     self._emit_alert(sig, now)
 
@@ -955,10 +984,10 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         elif 17 <= hour < 23:   time_of_day = "вечер"
         else:                    time_of_day = "ночь"
 
-        # Уровень тишины → severity hint
-        if silence < SILENCE_LIGHT_THRESHOLD:    severity = "лёгкий"
-        elif silence < SILENCE_MEDIUM_THRESHOLD: severity = "средний"
-        else:                                     severity = "высокий"
+        # Slice 4 (Rule 8): silence как continuous score [0, 1].
+        # Discrete severity label не вычисляется — fallback selection
+        # делает proximity-weighted pool ниже.
+        severity_score = max(0.0, min(1.0, float(silence)))
 
         # Last activity category
         last_activity = ""
@@ -1015,17 +1044,31 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         }
         try:
             r = get_global_state().rgk
-            ns_key = (r.project("named_state") or {}).get("key")
-            freq = r.frequency_regime()
+            ns = r.project("named_state") or {}
+            ns_proximities = ns.get("proximities") or {}
+            freq_proximities = r.frequency_proximities()
         except Exception:
-            ns_key = None
-            freq = "flat"
+            ns_proximities = {}
+            freq_proximities = {"short_wave": 0.0, "long_wave": 0.0}
 
-        if ns_key in _NAMED_TO_TONE:
-            heuristic_tone = _NAMED_TO_TONE[ns_key]
-        elif freq == "short_wave":
+        # Slice 3 (Rule 8): continuous tone selection через named_state
+        # proximities. Pick dominant anchor только если proximity > 0.30
+        # (significantly above uniform 0.125); иначе fall through к
+        # frequency / silence / hrv heuristics.
+        sw_p = freq_proximities["short_wave"]
+        lw_p = freq_proximities["long_wave"]
+        ns_dominant = None
+        ns_dominant_p = 0.0
+        for k, p in ns_proximities.items():
+            if k in _NAMED_TO_TONE and p > ns_dominant_p:
+                ns_dominant = k
+                ns_dominant_p = p
+
+        if ns_dominant is not None and ns_dominant_p > 0.30:
+            heuristic_tone = _NAMED_TO_TONE[ns_dominant]
+        elif sw_p > 0.5 and sw_p >= lw_p:
             heuristic_tone = "simple" if not recent_topics else "reference"
-        elif freq == "long_wave":
+        elif lw_p > 0.5:
             heuristic_tone = "curious" if recent_topics else "ambient"
         elif silence > 0.7:           heuristic_tone = "caring"
         elif hrv_hint == "напряжён":  heuristic_tone = "caring"
@@ -1085,9 +1128,9 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
             log.debug(f"[action-memory] score tones failed: {e}")
 
         # --- LLM prompt --- (templates in src/prompts.py § sync_seeking_*)
-        from ..prompts import _p
+        from ..llm.prompts import _p
         system = _p("ru", "sync_seeking_system").format(
-            idle_hours=idle_hours, severity=severity)
+            idle_hours=idle_hours, severity_score=severity_score)
         user_ctx_parts = [_p("ru", "sync_seeking_ctx_time").format(value=time_of_day)]
         if last_activity:
             user_ctx_parts.append(
@@ -1127,8 +1170,22 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         except Exception as e:
             log.debug(f"[cognitive_loop] sync_seeking LLM failed: {e}")
 
-        # Fallback: случайный мягкий шаблон (см. src/prompts.py § sync_seeking_fallback_*)
-        return random.choice(_p("ru", f"sync_seeking_fallback_{severity}")), "simple"
+        # Slice 4 collapse 2026-05-02: unified pool с per-message `severity`
+        # anchor. Каждое сообщение получает Gaussian weight по proximity к
+        # своему severity (single source — anchor живёт в message data, не
+        # в bucket key). silence=0.3 → mostly severity≈0.2 candidates +
+        # иногда 0.55 (smooth gradient).
+        import math as _m
+        weighted_pool: list[tuple[str, float]] = []
+        for entry in _p("ru", "sync_seeking_fallback"):
+            anchor = float(entry["severity"])
+            w = _m.exp(-((severity_score - anchor) ** 2)
+                        / (2 * _SILENCE_ANCHOR_SIGMA ** 2))
+            weighted_pool.append((entry["text"], w))
+        if weighted_pool:
+            messages, weights = zip(*weighted_pool)
+            return random.choices(messages, weights=weights, k=1)[0], "simple"
+        return "Как ты?", "simple"
 
     # ── Activity → energy cost (category-based) ──────────────────────────
 

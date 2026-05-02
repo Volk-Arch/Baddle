@@ -31,14 +31,27 @@
 
 - **Текст** — что именно сделать.
 - **Категория** — одна из пяти из user_profile: work / health / social / learning / food (список расширяемый).
-- **Оценённая сложность** (estimated_complexity ∈ [0, 1]) — субъективная оценка «тяжести» при создании. 0.2 ~ рутинное, 0.5 ~ обычная работа, 0.8 ~ требует концентрации.
+- **Оценённая сложность** (estimated_complexity ∈ [0, 1]) — субъективная оценка «тяжести» при создании. 0.2 ~ рутинное, 0.5 ~ обычная работа, 0.8 ~ требует концентрации. Legacy scalar; параллельно начали дробить на V/U/interest (см. ниже).
 - **Оценённая длительность** (estimated_duration_min) — опционально, сколько минут займёт.
 - **Дедлайн** — опционально, timestamp.
 - **Родительская цель** (parent_goal_id) — опционально, связь с goal из [storage](storage.md).
 - **Статус** — `backlog` (в очереди), `scheduled` (поставлена на сегодня), `in_progress` (запущена через trackер), `done` (закрыта), `deferred` (перенесена), `abandoned` (отменена).
 - **Флаг touched_today** — нажата хотя бы раз сегодня, но не завершена.
 
-Все поля, кроме текста и статуса, опциональны. Минимальная задача — просто текст, Baddle помогает довести до более структурированного вида через LLM-parse.
+### Power inputs (data layer, 2026-05-01)
+
+Каждое поле опционально; None → derive в Slice 5 ([continuous-substrate § Slice 5](continuous-substrate.md)). Не комбинируются формулой здесь — это just data.
+
+- **volume (V) ∈ [0, 1]** — масштаб задачи: сколько шагов / переключений / контента. Отдельно от `estimated_duration_min`: V — относительный масштаб, duration — конкретные минуты.
+- **uncertainty (U) ∈ [0, 1]** — сколько неизвестных требует prediction в процессе.
+- **interest ∈ [0, 1]** — мотивация / engagement. 0.0 — резкое сопротивление; 0.5 — нейтрально; 1.0 — высокий drive.
+- **contours** — `{phys, affect, cogload}`, sum=1.0 — куда задача бьёт. Юзер может дать ratio (например `{1, 1, 1}`) — нормализуется.
+
+P (time pressure) — derived от `deadline + estimated_duration_min` в момент projection (Slice 5), не хранится отдельно.
+
+Все поля, кроме текста и статуса, опциональны. Минимальная задача — просто текст, Baddle помогает довести до более структурированного вида через LLM-parse / evening retro prompt.
+
+**Связь с Правилом 9:** Power inputs — это observed user judgments на момент создания. Personal posteriors (Rule 9) живут на substrate level (см. [continuous-substrate § Slice 0](continuous-substrate.md)), не на task fields. Task просто хранит что юзер сказал; substrate знает что это значит для **этого** юзера через personal scale.
 
 ---
 
@@ -92,7 +105,7 @@
 
 **Polish (2026-04-30):** Если задача создана без оценки сложности — **evening retro** показывает секцию «⏱ ОЦЕНИ СЛОЖНОСТЬ» с 3 кнопками per task (🟢 0.2 / 🟡 0.5 / 🔴 0.8) → POST `/tasks/<id>/complexity {value}` → `update_task_complexity` event. Это лекарство против calibration drift — без оценок Phase 3 loop не запустится.
 
-Расширение [Action Memory](action-memory-design.md) на уровне типов задач: не просто «какой тон sync_seeking работает», а «какую сложность этот юзер реально держит». Bias coefficient → корректирует estimated_complexity перед zone-matching в `select_tasks_for_briefing`. Детали: [planning/calibration-design.md](../planning/calibration-design.md).
+Расширение [Action Memory](action-memory-design.md) на уровне типов задач: не просто «какой тон sync_seeking работает», а «какую сложность этот юзер реально держит». Bias coefficient (per-category PersonalState posterior, Slice 0e) → корректирует estimated_complexity перед pressure-matching в `select_tasks_for_briefing`. Детали: [docs/calibration.md](calibration.md).
 
 ---
 
@@ -155,10 +168,12 @@ Replay в памяти восстанавливает `dict[task_id, task_state]
 
 ## Endpoints
 
-- `POST /tasks/add` — создать.
+- `POST /tasks/add` — создать. Body может включать Power inputs: `{volume, uncertainty, interest, contours}`.
 - `POST /tasks/{id}/schedule` — поставить на день.
 - `POST /tasks/{id}/start` — запустить (трекер стартует автоматически).
 - `POST /tasks/{id}/done`, `/tasks/{id}/defer`, `/tasks/{id}/abandon`.
+- `POST /tasks/{id}/complexity` — post-factum scalar complexity (legacy single-field).
+- `POST /tasks/{id}/estimates` — post-factum revision Power inputs. Body: `{volume?, uncertainty?, interest?, estimated_complexity?, contours?}`. Любое подмножество полей.
 - `GET /tasks?status=backlog&category=work` — список с фильтрами.
 - `GET /tasks/backlog-for-day?date=2026-04-26` — candidates для briefing.
 

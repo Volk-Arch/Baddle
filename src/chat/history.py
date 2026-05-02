@@ -32,7 +32,7 @@ import logging
 import threading
 from typing import Optional
 
-from ..paths import CHAT_HISTORY_FILE
+from ..storage.paths import CHAT_HISTORY_FILE
 
 log = logging.getLogger(__name__)
 
@@ -69,10 +69,11 @@ _CARDS_WITH_INTRO = ("intent_confirm", "bridge")
 
 
 def _migrate_intro_into_card(entries: list[dict]) -> list[dict]:
-    """Legacy: intro был отдельным msg перед card. Новый формат — встроен
-    в card.intro (один атомарный persist). Если видим pattern
-    `(intro msg) + (intent_confirm|bridge card)` — сливаем intro в card
-    и выкидываем msg.
+    """Schema migration: intro раньше был отдельным msg перед card,
+    теперь встроен в `card.intro` (один атомарный persist). При load
+    старых chat_history.jsonl записей сливаем pattern `(intro msg) +
+    (intent_confirm|bridge card)` в один merged card; orphan msg
+    выкидывается.
     """
     out: list[dict] = []
     i = 0

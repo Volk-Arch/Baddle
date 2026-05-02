@@ -251,7 +251,7 @@ Baddle **не спит** между запросами. Даже когда юз
 **Открыто:** DMN walks по state-графу (описано выше), combined
 patterns в meta-tick (сейчас первый побеждает), counterfactual honesty
 (намеренно пропускать 5–10% bridges для baseline — см.
-[planning/TODO.md](../planning/TODO.md) «Ждём данных»), long-window
+[planning/roadmap.md § Calibration](../planning/roadmap.md) «Ждём данных»), long-window
 meta-tick на уровне дней.
 
 ---

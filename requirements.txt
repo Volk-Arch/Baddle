@@ -3,3 +3,9 @@
 
 flask>=2.0
 numpy>=1.20
+
+# Optional — для real Polar H10 BLE (mode='polar' в HRVManager).
+# Без этих зависимостей simulator mode работает; polar mode возвращает
+# False с warning. См. src/sensors/polar_reader.py.
+bleak>=0.20
+bleakheart>=0.1

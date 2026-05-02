@@ -106,11 +106,13 @@ _PROMPTS = {
         "freq_hint_long_wave":  "\nЮзер в длинноволновом состоянии (высокая coherence, рефлексия) — развёрнуто, образно, с аналогиями.",
 
         # Active sync-seeking (cognitive_loop._generate_sync_seeking_message).
-        # System prompt подставляет idle_hours/severity через .format().
+        # System prompt подставляет idle_hours + severity_score (continuous
+        # [0, 1] silence pressure — Slice 4) через .format(). LLM сам
+        # калибрует тон под numeric severity.
         "sync_seeking_system": (
             "/no_think\n"
             "Ты — Baddle, партнёр по мышлению одного человека. Он не писал тебе "
-            "{idle_hours:.0f} часов. Молчание {severity}.\n"
+            "{idle_hours:.0f} часов. Уровень молчания {severity_score:.0%}.\n"
             "Напиши ОДНО короткое (1 предложение, макс 100 знаков) мягкое "
             "сообщение — попытка восстановить контакт. Это НЕ приветствие, "
             "НЕ представление возможностей, НЕ напоминание. Просто присутствие.\n"
@@ -123,16 +125,24 @@ _PROMPTS = {
         "sync_seeking_ctx_recent_topics": "Темы в графе: {value}",
         "sync_seeking_ctx_hrv":           "HRV: {value}",
         "sync_seeking_ctx_message_label": "Сообщение:",
-        "sync_seeking_fallback_лёгкий":  ["Как ты?", "Что сегодня?",
-                                           "Я тут, если нужно.", "На связи?"],
-        "sync_seeking_fallback_средний": ["Давно не слышу. Всё в порядке?",
-                                           "Ты как? Я рядом.",
-                                           "Если появится момент — я тут.",
-                                           "Что происходит у тебя?"],
-        "sync_seeking_fallback_высокий": ["Ты где? Всё ли ок?",
-                                           "Я начал скучать. Ты в порядке?",
-                                           "Давно тебя нет. Просто отмечусь — я тут.",
-                                           "Хочу убедиться что с тобой всё хорошо."],
+        # Slice 4 collapse 2026-05-02: unified pool с per-message `severity`
+        # anchor (вместо 3 bucket lists). Decision compute pool'ит весь list,
+        # weighting Gaussian по proximity к message-level severity. См.
+        # cognitive_loop.py:_generate_sync_seeking_message fallback path.
+        "sync_seeking_fallback": [
+            {"text": "Как ты?",                                            "severity": 0.2},
+            {"text": "Что сегодня?",                                       "severity": 0.2},
+            {"text": "Я тут, если нужно.",                                 "severity": 0.2},
+            {"text": "На связи?",                                          "severity": 0.2},
+            {"text": "Давно не слышу. Всё в порядке?",                     "severity": 0.55},
+            {"text": "Ты как? Я рядом.",                                   "severity": 0.55},
+            {"text": "Если появится момент — я тут.",                      "severity": 0.55},
+            {"text": "Что происходит у тебя?",                             "severity": 0.55},
+            {"text": "Ты где? Всё ли ок?",                                 "severity": 0.85},
+            {"text": "Я начал скучать. Ты в порядке?",                     "severity": 0.85},
+            {"text": "Давно тебя нет. Просто отмечусь — я тут.",           "severity": 0.85},
+            {"text": "Хочу убедиться что с тобой всё хорошо.",             "severity": 0.85},
+        ],
 
         # Evening retro (detect_evening_retro). {n} — кол-во невыполненных.
         "retro_unfinished_one":  "Ретро дня: {n} невыполнено. Откроем check-in?",

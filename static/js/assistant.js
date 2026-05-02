@@ -433,6 +433,79 @@ function assistRenderCard(card) {
     return wrapper;
   }
 
+  if (card.type === 'analogy_probe') {
+    // W16.2 — sync deficit detector → probe в чате. Юзер пишет ответ в textarea
+    // → POST /analogy/answer → blend chem к target_state. См. docs/synchronization.md.
+    const cardId = 'analogy-probe-' + Math.random().toString(36).slice(2, 9);
+    const deficitLabel = ({
+      empty: 'первичный контакт',
+      phase: 'фазовый сдвиг',
+    }[card.deficit_kind] || (card.deficit_kind || '').replace(/^axis_/, 'ось ').replace(/_/g, ' '));
+    wrapper.innerHTML = `
+      <div id="${cardId}" style="padding:12px 14px;background:#0c1220;border:1px solid #1e3a5f;border-radius:12px;color:#e4e4e7">
+        <div style="font-size:10px;color:#60a5fa;font-weight:600;margin-bottom:6px">
+          📡 RESONANCE PROBE · ${_esc(deficitLabel)}
+        </div>
+        <div style="font-size:13px;margin-bottom:10px;line-height:1.4">${_esc(card.title)}</div>
+        <textarea data-probe-text rows="2" placeholder="Ответь свободно, любыми словами"
+                  style="width:100%;background:#18181b;color:#e4e4e7;border:1px solid #27272a;border-radius:6px;padding:8px;font-size:12px;font-family:inherit;resize:vertical;box-sizing:border-box"></textarea>
+        <div style="margin-top:8px;display:flex;gap:6px;justify-content:flex-end">
+          <button data-probe-dismiss style="background:transparent;color:#71717a;border:1px solid #3f3f46;border-radius:6px;padding:5px 12px;font-size:11px;cursor:pointer">Пропустить</button>
+          <button data-probe-submit style="background:#1e40af;color:white;border:none;border-radius:6px;padding:5px 14px;font-size:11px;font-weight:600;cursor:pointer">Ответить</button>
+        </div>
+        <div data-probe-result style="margin-top:8px;font-size:10px;color:#52525b;display:none"></div>
+      </div>`;
+    const submitBtn = wrapper.querySelector('[data-probe-submit]');
+    const dismissBtn = wrapper.querySelector('[data-probe-dismiss]');
+    const ta = wrapper.querySelector('[data-probe-text]');
+    const resultEl = wrapper.querySelector('[data-probe-result]');
+
+    submitBtn.addEventListener('click', async () => {
+      const text = (ta.value || '').trim();
+      if (text.length < 3) { ta.focus(); return; }
+      submitBtn.disabled = true; submitBtn.textContent = 'Отправляю…';
+      try {
+        const res = await fetch('/analogy/answer', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({key: card.question_key, text}),
+        });
+        const d = await res.json();
+        if (d.ok) {
+          // Show тонкий feedback и закрываем card
+          const r = (d.resonance || 0).toFixed(2);
+          const updated = (d.axes_updated || []).join(', ');
+          resultEl.style.display = 'block';
+          resultEl.textContent = d.accepted
+            ? `✓ resonance ${r} · сдвиг: ${updated || '—'} → ${d.target_state}`
+            : `… слабая вовлечённость (resonance ${r}), не достаточно для сдвига`;
+          submitBtn.style.display = 'none';
+          dismissBtn.textContent = 'Закрыть';
+          ta.disabled = true;
+        } else {
+          resultEl.style.display = 'block';
+          resultEl.style.color = '#f87171';
+          resultEl.textContent = '⚠ ' + (d.error || 'failed');
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Ответить';
+        }
+      } catch (e) {
+        resultEl.style.display = 'block';
+        resultEl.style.color = '#f87171';
+        resultEl.textContent = '⚠ network error';
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Ответить';
+      }
+    });
+
+    dismissBtn.addEventListener('click', () => {
+      const c = document.getElementById(cardId);
+      if (c) c.style.display = 'none';
+    });
+
+    return wrapper;
+  }
+
   if (card.type === 'deep_comparison') {
     // Comparative deep: opt1 vs opt2 vs opt3 — pro/con + pairwise winner.
     const detail = card.hypothesis_detail || [];
@@ -739,7 +812,7 @@ function assistRenderCard(card) {
           <div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:4px;">SYNTHESIS${card.confidence ? ` · confidence ${Math.round(card.confidence*100)}%` : ''}</div>
           <div style="font-size:13px;color:#e4e4e7;">${_esc(card.synthesis)}</div>
         </div>
-        ${_feedbackButtons()}
+        ${_feedbackButtons(card.synthesis)}
       </div>`;
   }
   else if (card.type === 'comparison') {
@@ -758,7 +831,7 @@ function assistRenderCard(card) {
         ${optionsHtml}
         ${card.reason ? `<div style="margin-top:10px;font-size:12px;color:#a1a1aa;"><b style="color:#818cf8;">Почему:</b> ${_esc(card.reason)}</div>` : ''}
         ${card.risk ? `<div style="margin-top:6px;font-size:12px;color:#f59e0b;"><b>⚠ Риск:</b> ${_esc(card.risk)}</div>` : ''}
-        ${_feedbackButtons()}
+        ${_feedbackButtons([card.reason, card.risk].filter(Boolean).join(' / '))}
       </div>`;
   }
   else if (card.type === 'bayesian') {
@@ -790,7 +863,7 @@ function assistRenderCard(card) {
       <div style="padding:14px;background:#1f1f23;border-radius:14px;">
         ${ideasHtml}
         ${verifiedHtml}
-        ${_feedbackButtons()}
+        ${_feedbackButtons((card.verified_first && card.verified_first.synthesis) || (card.ideas || []).join(' / '))}
       </div>`;
   }
   else if (card.type === 'decompose_suggestion') {
@@ -990,6 +1063,7 @@ function _esc(s) {
 
 // ── User feedback buttons on cards (FE-5) ──────────────────────────────
 // Sends feedback to CognitiveState → DA_phasic + S drift.
+// W16.5: на 👎 — modal segmentation «плохой / переформулировать».
 async function assistFeedback(kind) {
   try {
     const r = await fetch('/assist/feedback', {
@@ -1008,11 +1082,87 @@ async function assistFeedback(kind) {
   }
 }
 
-function _feedbackButtons() {
-  return `<div class="assist-feedback-row">
-    <button onclick="assistFeedback('accepted')" class="assist-fb-btn assist-fb-accept" title="Полезно: +DA, S↑">👍</button>
-    <button onclick="assistFeedback('rejected')" class="assist-fb-btn assist-fb-reject" title="Не то: −DA, S↓">👎</button>
-    <button onclick="assistFeedback('ignored')" class="assist-fb-btn" title="Нейтрально">—</button>
+// W16.5: 👎 segmentation handler. Если есть text — спрашиваем юзера
+// «плохой ответ или надо переформулировать?». Без text — просто rejected.
+async function assistFeedbackOnCard(kind, btn) {
+  // Find text from data attr на ближайшем .assist-feedback-row
+  const row = btn?.closest?.('.assist-feedback-row');
+  const text = row?.dataset?.msgText || '';
+
+  if (kind !== 'rejected' || !text) {
+    return assistFeedback(kind);
+  }
+  // 👎 + есть оригинал → modal segmentation
+  _showRejectModal(row, text);
+}
+
+function _showRejectModal(row, originalText) {
+  // Inline modal под feedback row — два варианта.
+  const existing = row.parentElement.querySelector('.fb-reject-modal');
+  if (existing) { existing.remove(); }
+
+  const modal = document.createElement('div');
+  modal.className = 'fb-reject-modal';
+  modal.style.cssText = 'margin-top:8px;padding:10px 12px;background:#1c1010;border:1px solid #7f1d1d;border-radius:8px';
+  modal.innerHTML = `
+    <div style="font-size:11px;color:#fca5a5;margin-bottom:8px">
+      Что не так с ответом?
+    </div>
+    <div style="display:flex;gap:6px">
+      <button data-fb-bad style="flex:1;background:#27272a;color:#e4e4e7;border:1px solid #3f3f46;border-radius:6px;padding:6px 12px;font-size:11px;cursor:pointer">Плохой по сути</button>
+      <button data-fb-rephrase style="flex:1;background:#1e3a5f;color:#bfdbfe;border:1px solid #1e40af;border-radius:6px;padding:6px 12px;font-size:11px;cursor:pointer">Надо переформулировать</button>
+    </div>
+    <div data-fb-result style="margin-top:8px;font-size:10px;color:#52525b;display:none"></div>
+  `;
+  row.parentElement.appendChild(modal);
+
+  modal.querySelector('[data-fb-bad]').addEventListener('click', async () => {
+    modal.remove();
+    await assistFeedback('rejected');
+  });
+
+  modal.querySelector('[data-fb-rephrase]').addEventListener('click', async () => {
+    const btn = modal.querySelector('[data-fb-rephrase]');
+    const result = modal.querySelector('[data-fb-result]');
+    btn.disabled = true; btn.textContent = 'Перефразирую…';
+    result.style.display = 'block';
+    result.textContent = 'LLM rewrite через стиль твоих accepted ответов…';
+    try {
+      const lang = (document.getElementById('lang-select') || {}).value || 'ru';
+      const r = await fetch('/feedback/refine', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ original: originalText, lang }),
+      });
+      const d = await r.json();
+      if (d.ok && d.refined) {
+        // Render refined как новое сообщение под оригиналом
+        const meta = lang === 'ru' ? 'Перефразировано' : 'Rephrased';
+        const sub = `↻ на основе ${d.examples_used || 0} accepted examples`;
+        assistAddMsg('assistant', d.refined, { mode_name: meta, mode_sub: sub });
+        modal.remove();
+      } else {
+        result.style.color = '#f87171';
+        result.textContent = '⚠ ' + (d.error || 'refine failed');
+        btn.disabled = false; btn.textContent = 'Надо переформулировать';
+      }
+    } catch (e) {
+      result.style.color = '#f87171';
+      result.textContent = '⚠ network error';
+      btn.disabled = false; btn.textContent = 'Надо переформулировать';
+    }
+  });
+}
+
+function _feedbackButtons(messageText) {
+  // messageText — для W16.5 segmentation. Encoded в data-attr (HTML-escaped).
+  // Длинные тексты обрезаем до 4000 chars (DOM attr practical limit).
+  const text = (messageText || '').slice(0, 4000);
+  const escText = _esc(text).replace(/\n/g, ' ').replace(/\r/g, '');
+  return `<div class="assist-feedback-row" data-msg-text="${escText}">
+    <button onclick="assistFeedbackOnCard('accepted', this)" class="assist-fb-btn assist-fb-accept" title="Полезно: +DA, S↑">👍</button>
+    <button onclick="assistFeedbackOnCard('rejected', this)" class="assist-fb-btn assist-fb-reject" title="Не то: −DA, S↓">👎</button>
+    <button onclick="assistFeedbackOnCard('ignored', this)" class="assist-fb-btn" title="Нейтрально">—</button>
   </div>`;
 }
 
@@ -3107,6 +3257,22 @@ async function assistPollAlerts() {
           if (typeof _incrChatUnread === 'function') _incrChatUnread();
           return;
         }
+        // W16.2 Analogy probe: sync deficit detector → probe в чате.
+        // Card содержит question_key + deficit_kind + target_state_key.
+        // Юзер пишет ответ в textarea → POST /analogy/answer → blend chem.
+        if (a.type === 'analogy_probe' && a.card) {
+          const key = 'analogy:' + (a.card.deficit_kind || '') + ':' + (a.card.question_key || '');
+          if (_assistLastAlertTypes.has(key)) return;
+          _assistLastAlertTypes.add(key);
+          const container = document.getElementById('assist-messages');
+          if (container && typeof assistRenderCard === 'function') {
+            container.appendChild(assistRenderCard(a.card));
+            _chatStorePush({ kind: 'card', card: a.card });
+            container.scrollTop = container.scrollHeight;
+          }
+          if (typeof _incrChatUnread === 'function') _incrChatUnread();
+          return;
+        }
         // Active sync-seeking: Baddle пишет первым когда долго молчит +
         // рассинхрон высокий. LLM генерит разный текст каждый раз.
         // Рендерим как карточку с мягким intro (не push-alert).
@@ -3483,16 +3649,15 @@ async function saveCheckin() {
         const st = await (await fetch('/assist/state')).json();
         _updateNeurochemPanel(st);
         if (st.user_state?.capacity_zone) {
-          // /assist/state user_state.to_dict() даёт capacity_zone + capacity_reason
+          // serialize_user() exposes ok fields (single source — derived from
+          // pressure inside project("capacity")). Frontend больше не делает
+          // own derive из reasons array.
           _assistCapacity = {
             zone: st.user_state.capacity_zone,
             reason: st.user_state.capacity_reason || [],
-            phys_ok: !((st.user_state.capacity_reason || []).some(r =>
-              r === 'hrv_coherence_low' || r === 'burnout_high')),
-            affect_ok: !((st.user_state.capacity_reason || []).some(r =>
-              r === 'serotonin_low' || r === 'dopamine_low')),
-            cogload_ok: !((st.user_state.capacity_reason || []).some(r =>
-              r === 'cogload_high')),
+            phys_ok: st.user_state.capacity_phys_ok,
+            affect_ok: st.user_state.capacity_affect_ok,
+            cogload_ok: st.user_state.capacity_cogload_ok,
             cognitive_load_today: st.user_state.cognitive_load_today || 0,
           };
         }
@@ -3552,8 +3717,27 @@ function renderMorningBriefingCard(sections, hour) {
       return `<button class="activity-btn activity-btn-primary" onclick="${fn}(${argList}); this.closest('.brief-section').classList.add('acted')">${_esc(a.label || 'OK')}</button>`;
     }).join('') + '</div>';
   };
-  const sectionsHtml = sections.map(s => {
+  const sectionsHtml = sections.map((s, idx) => {
     const kind = s.kind || 'neutral';
+    // W16.4 — probe section: inline textarea + submit к /analogy/answer
+    if (kind === 'probe' && s.question_key) {
+      const sId = 'brief-probe-' + idx + '-' + Math.random().toString(36).slice(2, 7);
+      return `<div id="${sId}" class="brief-section brief-probe" data-question-key="${_esc(s.question_key)}">
+        <span class="brief-emoji">${_esc(s.emoji || '📡')}</span>
+        <div class="brief-body" style="flex:1">
+          <div class="brief-title">${_esc(s.title || '')}</div>
+          ${s.subtitle ? `<div class="brief-subtitle">${_esc(s.subtitle)}</div>` : ''}
+          <textarea data-probe-text rows="2"
+                    placeholder="Ответь свободно, любыми словами"
+                    style="width:100%;margin-top:6px;background:#18181b;color:#e4e4e7;border:1px solid #27272a;border-radius:6px;padding:6px;font-size:12px;font-family:inherit;resize:vertical;box-sizing:border-box"></textarea>
+          <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:6px">
+            <button data-probe-skip style="background:transparent;color:#71717a;border:1px solid #3f3f46;border-radius:4px;padding:4px 10px;font-size:11px;cursor:pointer">Пропустить</button>
+            <button data-probe-submit style="background:#1e40af;color:white;border:none;border-radius:4px;padding:4px 14px;font-size:11px;font-weight:600;cursor:pointer">Ответить</button>
+          </div>
+          <div data-probe-result style="margin-top:6px;font-size:10px;color:#52525b;display:none"></div>
+        </div>
+      </div>`;
+    }
     return `<div class="brief-section brief-${_esc(kind)}">
       <span class="brief-emoji">${_esc(s.emoji || '•')}</span>
       <div class="brief-body">
@@ -3575,8 +3759,64 @@ function renderMorningBriefingCard(sections, hour) {
   container.appendChild(card);
   container.scrollTop = container.scrollHeight;
 
+  // W16.4 — wire probe sections (post-DOM-insert чтобы querySelector работал)
+  card.querySelectorAll('.brief-probe').forEach(probeEl => _wireBriefingProbe(probeEl));
+
   // Persist в chat history КАК CARD — чтобы не потерять при reload
   _chatStorePush({ kind: 'card', card: { type: 'morning_briefing', sections: sections, hour: hour } });
+}
+
+// W16.4 — handler для inline probe в morning briefing (kind="probe" section).
+function _wireBriefingProbe(probeEl) {
+  const questionKey = probeEl.dataset.questionKey;
+  if (!questionKey) return;
+  const submit = probeEl.querySelector('[data-probe-submit]');
+  const skip = probeEl.querySelector('[data-probe-skip]');
+  const ta = probeEl.querySelector('[data-probe-text]');
+  const result = probeEl.querySelector('[data-probe-result]');
+  if (!submit || !skip || !ta || !result) return;
+
+  skip.addEventListener('click', () => {
+    probeEl.style.opacity = '0.5';
+    submit.style.display = 'none';
+    skip.style.display = 'none';
+    ta.disabled = true;
+  });
+
+  submit.addEventListener('click', async () => {
+    const text = (ta.value || '').trim();
+    if (text.length < 3) { ta.focus(); return; }
+    submit.disabled = true; submit.textContent = 'Отправляю…';
+    try {
+      const r = await fetch('/analogy/answer', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({key: questionKey, text}),
+      });
+      const d = await r.json();
+      if (d.ok) {
+        const updated = (d.axes_updated || []).join(', ');
+        result.style.display = 'block';
+        result.textContent = d.accepted
+          ? `✓ resonance ${(d.resonance || 0).toFixed(2)} · сдвиг: ${updated || '—'} → ${d.target_state}`
+          : `… слабая вовлечённость (resonance ${(d.resonance || 0).toFixed(2)}) — без сдвига`;
+        submit.style.display = 'none';
+        skip.textContent = 'Закрыть';
+        skip.disabled = false;
+        ta.disabled = true;
+      } else {
+        result.style.display = 'block';
+        result.style.color = '#f87171';
+        result.textContent = '⚠ ' + (d.error || 'failed');
+        submit.disabled = false; submit.textContent = 'Ответить';
+      }
+    } catch (e) {
+      result.style.display = 'block';
+      result.style.color = '#f87171';
+      result.textContent = '⚠ network error';
+      submit.disabled = false; submit.textContent = 'Ответить';
+    }
+  });
 }
 
 async function lowEnergyPostpone(goalId, btn) {
@@ -5443,3 +5683,4 @@ async function assistSaveBookmark() {
     if (btn) { btn.disabled = false; btn.textContent = 'Сохранить'; }
   }
 }
+

@@ -205,7 +205,7 @@ frequency_regime покажет стабильность порогов (1-2 н�
 
 ## Связь
 
-- [TODO.md](TODO.md) — ссылка в разделе 📌 Задачи.
+- [roadmap.md](roadmap.md) — ссылка в разделе 🌊 Tier 2 § Резонансные.
 - [resonance-model.md](../docs/resonance-model.md) — теоретическая
   рамка.
 - [hrv-design.md § ВНС](../docs/hrv-design.md#внс-как-частотный-переключатель) —

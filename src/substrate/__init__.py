@@ -26,6 +26,14 @@ from .user_state import (
     HYPERRESONANCE_THRESHOLD,
     HYPOSTABILITY_THRESHOLD,
 )
+from .personal_state import (
+    PersonalState,
+    bayesian_update,
+    aggregate_multi_source,
+    get_axis_prior,
+    get_sensor_weight,
+    reset_prior_cache,
+)
 
 __all__ = [
     "РГК",
@@ -47,4 +55,10 @@ __all__ = [
     "is_apathic",
     "HYPERRESONANCE_THRESHOLD",
     "HYPOSTABILITY_THRESHOLD",
+    "PersonalState",
+    "bayesian_update",
+    "aggregate_multi_source",
+    "get_axis_prior",
+    "get_sensor_weight",
+    "reset_prior_cache",
 ]

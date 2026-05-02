@@ -1,6 +1,7 @@
 """W14.8 sequential integration + W14.9 lazy queue consumer tests."""
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
@@ -110,9 +111,15 @@ def test_integrate_empty_workspace_returns_zero_summary(clean_graph, force_user_
 
 
 def test_integrate_archives_low_quality(clean_graph, force_user_mode_R):
-    """urgency < WORKSPACE_QUALITY_THRESHOLD → scope='archive' с reason='low_quality'."""
+    """Composite quality(N) < WORKSPACE_QUALITY_THRESHOLD → scope='archive'
+    с reason='low_quality'. Low urgency + stale (no recency boost) →
+    composite ниже порога."""
     idx = workspace.add(actor="baddle", action_kind="alert", text="low",
-                        urgency=0.1, ttl_seconds=600)
+                        urgency=0.05, ttl_seconds=600)
+    # Composite quality includes recency: stale → recency≈0; force created_at
+    # 7 days back чтобы recency не спасала low-urgency ноду.
+    _graph["nodes"][idx]["created_at"] = (
+        datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
     loop = CognitiveLoop()
     s = loop._integrate_workspace()
     assert s["scanned"] == 1
@@ -123,6 +130,23 @@ def test_integrate_archives_low_quality(clean_graph, force_user_mode_R):
     assert node["scope"] == "archive"
     assert node["archive_reason"] == "low_quality"
     assert "archived_at" in node
+
+
+def test_integrate_keeps_fresh_low_urgency_node(clean_graph, force_user_mode_R):
+    """W14.8 composite shift: свежая низко-urgency нода НЕ archive'ится —
+    recency boost вытягивает composite > threshold (design intent: дать
+    шанс новым нодам, evidence accumulation позже).
+
+    Контраст с MVP «urgency only» где urgency<0.2 archive'илось безусловно.
+    """
+    ws_idx = workspace.add(actor="baddle", action_kind="thought",
+                            text="fresh idea", urgency=0.1, ttl_seconds=600)
+    _set_ws_embedding(ws_idx, [1.0, 0.0, 0.0])
+    loop = CognitiveLoop()
+    s = loop._integrate_workspace()
+    assert s["archived_low_quality"] == 0
+    assert s["promoted"] == 1   # fresh + unique → promoted
+    assert _graph["nodes"][ws_idx]["scope"] == "graph"
 
 
 def test_integrate_promotes_unique_node(clean_graph, force_user_mode_R):
@@ -279,7 +303,7 @@ def test_integrate_processes_lazy_queries_with_answers(
         if "weather" in text:
             return [1.0, 0.0, 0.0]
         return [0.0, 1.0, 0.0]
-    monkeypatch.setattr("src.api_backend.api_get_embedding", fake_emb)
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding", fake_emb)
 
     # LTM нода с матч'ащим embedding
     ltm_idx = _add_ltm_node("Об облаках", [0.95, 0.1, 0.0])
@@ -442,3 +466,110 @@ def test_homeostasis_skips_workspace_and_archive_scope(clean_graph, force_user_m
     loop = CognitiveLoop()
     s = loop._synaptic_homeostasis()
     assert s["scanned"] == 0
+
+
+# ── W14.8 composite quality(N) helper unit tests ─────────────────────────
+
+
+class TestNodeTimestamp:
+    def test_committed_at_float_takes_priority(self):
+        from src.process.night_cycle import _node_timestamp
+        ts = _node_timestamp({"committed_at": 1234567.0,
+                                "created_at": "2026-01-01T00:00:00+00:00"})
+        assert ts == 1234567.0
+
+    def test_iso_created_at_parsed(self):
+        from src.process.night_cycle import _node_timestamp
+        # ISO string round-trip
+        dt = datetime(2026, 5, 1, 12, 0, 0, tzinfo=timezone.utc)
+        ts = _node_timestamp({"created_at": dt.isoformat()})
+        assert ts == pytest.approx(dt.timestamp())
+
+    def test_iso_with_z_suffix_parsed(self):
+        from src.process.night_cycle import _node_timestamp
+        ts = _node_timestamp({"created_at": "2026-05-01T12:00:00Z"})
+        assert ts is not None
+        assert ts == pytest.approx(
+            datetime(2026, 5, 1, 12, 0, 0, tzinfo=timezone.utc).timestamp())
+
+    def test_missing_returns_none(self):
+        from src.process.night_cycle import _node_timestamp
+        assert _node_timestamp({}) is None
+        assert _node_timestamp({"created_at": None}) is None
+
+    def test_invalid_iso_returns_none(self):
+        from src.process.night_cycle import _node_timestamp
+        assert _node_timestamp({"created_at": "not-a-date"}) is None
+
+
+class TestQuality:
+    def test_high_urgency_fresh_node_high_quality(self):
+        from src.process.night_cycle import _quality
+        q = _quality({"urgency": 0.9, "committed_at": time.time()})
+        # 0.45*0.9 + 0.25*1.0 = 0.405 + 0.25 = 0.655
+        assert q == pytest.approx(0.655, abs=0.01)
+
+    def test_low_urgency_stale_no_evidence_below_threshold(self):
+        from src.process.night_cycle import _quality
+        # 7 дней назад → recency ≈ exp(-7) ≈ 0.0009
+        q = _quality({"urgency": 0.05,
+                       "committed_at": time.time() - 7 * 24 * 3600})
+        assert q < 0.2  # archive territory
+
+    def test_low_urgency_fresh_above_threshold_thanks_to_recency(self):
+        from src.process.night_cycle import _quality
+        # urgency=0.1 + recency=1.0 → 0.045 + 0.25 = 0.295 > threshold
+        q = _quality({"urgency": 0.1, "committed_at": time.time()})
+        assert q > 0.2
+
+    def test_evidence_boosts_quality(self):
+        from src.process.night_cycle import _quality, QUALITY_EVIDENCE_CAP
+        base = _quality({"urgency": 0.3, "committed_at": time.time()})
+        # 5 evidence items → e_score=1.0 → +0.20 boost
+        with_evidence = _quality({
+            "urgency": 0.3, "committed_at": time.time(),
+            "evidence": [{"idx": i} for i in range(int(QUALITY_EVIDENCE_CAP))],
+        })
+        assert with_evidence == pytest.approx(base + 0.20, abs=0.01)
+
+    def test_references_boost_quality(self):
+        from src.process.night_cycle import _quality, QUALITY_REFERENCES_CAP
+        base = _quality({"urgency": 0.3, "committed_at": time.time()})
+        with_refs = _quality({
+            "urgency": 0.3, "committed_at": time.time(),
+            "references": list(range(int(QUALITY_REFERENCES_CAP))),
+        })
+        assert with_refs == pytest.approx(base + 0.10, abs=0.01)
+
+    def test_synthesized_from_counts_as_references(self):
+        from src.process.night_cycle import _quality
+        # synthesized_from альтернативное поле refs (W14.5 cross-processing)
+        with_synth = _quality({
+            "urgency": 0.3, "committed_at": time.time(),
+            "synthesized_from": [1, 2, 3],
+        })
+        without = _quality({"urgency": 0.3, "committed_at": time.time()})
+        assert with_synth > without
+
+    def test_missing_timestamp_treated_as_fresh(self):
+        from src.process.night_cycle import _quality
+        # No committed_at, no created_at → recency=1.0 fallback
+        q = _quality({"urgency": 0.5})
+        # 0.45*0.5 + 0.25*1.0 = 0.225 + 0.25 = 0.475
+        assert q == pytest.approx(0.475, abs=0.01)
+
+    def test_quality_bounded_in_unit_interval(self):
+        from src.process.night_cycle import _quality
+        # Max possible: urgency=1, recency=1, evidence_cap, refs_cap
+        q_max = _quality({
+            "urgency": 1.0, "committed_at": time.time(),
+            "evidence": [{} for _ in range(100)],   # over cap
+            "references": list(range(100)),          # over cap
+        })
+        assert q_max == pytest.approx(1.0, abs=0.001)
+        # Min: urgency=0, very stale, no evidence/refs
+        q_min = _quality({
+            "urgency": 0.0,
+            "committed_at": time.time() - 365 * 24 * 3600,  # 1 year
+        })
+        assert 0.0 <= q_min < 0.01

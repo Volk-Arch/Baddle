@@ -244,7 +244,7 @@ Baddle не строился по теории. Архитектура роди�
 - **Web-поиск / RAG** — в планах (для фактчекинга)
 - **Интеграции**: календарь, погода, гардероб, инвентарь еды — в TODO
 
-Полный список: **[planning/TODO.md](planning/TODO.md)**
+Полный список: **[planning/roadmap.md](planning/roadmap.md)**
 
 ---
 
@@ -278,7 +278,7 @@ Baddle не строился по теории. Архитектура роди�
 |---|---|
 | **[docs/README.md](docs/README.md)** | Путеводитель по 21 главе в порядке чтения (4-5 часов) |
 | **[docs/TECH_README.md](docs/TECH_README.md)** | Архитектурный overview: три контура, ядро, NAND |
-| **[planning/TODO.md](planning/TODO.md)** | Что в работе, что впереди |
+| **[planning/roadmap.md](planning/roadmap.md)** | Что в работе, что впереди |
 
 ---
 

@@ -139,7 +139,7 @@ balance = (DA · NE · ACh) / (5HT · GABA)
 
 Append-rate растёт, когда юзер копирует одно и то же — реальная пластичность при этом нулевая. Freeze-флаг как медленный индикатор даёт GABA→0 между активациями. Bridge-count как proxy scattering ловит количество, не семантическое разнообразие — 5 мостов на одну тему читаются как scattered. Continuous novelty без surprise-триггера и breathing-детектор для GABA — не реализованы. В стабильном состоянии ACh/GABA дрейфуют около 0.5, балансовая формула вырождается в `(DA·NE)/5HT` — частная γ-проекция, описывающая режим «фокус vs поиск» по двум осям. Полная 5-axis активируется на events — при surprise, freeze, всплеске создания нод, или нахождении DMN-моста.
 
-Распределение `balance()` в `data/prime_directive.jsonl` за 2-месячное окно покажет, нужны ли более точные источники: если 95%+ случаев в узком окне `[0.4, 0.7]` — формула слишком плоская. Кандидаты улучшения (embedding_scattering для GABA, continuous distinct(msg, recent) для User ACh) — в [planning/TODO.md](../planning/TODO.md).
+Распределение `balance()` в `data/prime_directive.jsonl` за 2-месячное окно покажет, нужны ли более точные источники: если 95%+ случаев в узком окне `[0.4, 0.7]` — формула слишком плоская. Кандидаты улучшения (embedding_scattering для GABA, continuous distinct(msg, recent) для User ACh) — в [planning/roadmap.md § Calibration](../planning/roadmap.md).
 
 ---
 

@@ -87,7 +87,7 @@ shared: src/   → оба читают тот же data/
 Прагматично:
 1. **Два HTML шаблона** (`templates/index.html` = Baddle, `templates/lab.html` = Graph Lab) с разными JS bundle'ами
 2. **Один Flask backend** (как сейчас)
-3. **Общий /api/* namespace** — переместить все endpoints из `graph_routes.py` и `assistant.py` под префикс `/api/` (опционально, для явности)
+3. **Общий /api/* namespace** — переместить все endpoints из `io/routes/graph.py` и `io/routes/*` под префикс `/api/` (опционально, для явности)
 4. **JS разнесён по доменам:**
    - `static/js/baddle/` — assistant.js, settings, chat, activity, plans, goals modal, workspace, HRV sim
    - `static/js/lab/` — graph.js, tick controls, mode chip, graph layouts, node manipulation
@@ -198,4 +198,4 @@ Split только про **интерфейсы** вокруг общего с�
 
 ---
 
-**Навигация:** [Docs index](../docs/README.md) · [TODO](TODO.md)
+**Навигация:** [Docs index](../docs/README.md) · [Roadmap](roadmap.md)

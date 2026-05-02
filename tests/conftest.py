@@ -14,7 +14,7 @@ from pathlib import Path
 @pytest.fixture
 def temp_data_dir(monkeypatch, tmp_path):
     """Перенаправляет все пути paths-модуля в tmp_path."""
-    from src import paths
+    from src.storage import paths
 
     tmp_data = tmp_path / "data"
     tmp_data.mkdir(parents=True, exist_ok=True)
@@ -51,10 +51,17 @@ def temp_data_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(tasks, "_TASKS_FILE", tmp_data / "tasks.jsonl")
     monkeypatch.setattr(tasks._store, "path", tmp_data / "tasks.jsonl")
 
+    # Slice 0e: calibration moved to РГК.personal_categories. Reset global
+    # rgk per-test, чтобы posteriors не protekали между tests (calibration
+    # tests + task feedback tests могут ставить per-category state).
+    from src.substrate import reset_global_rgk
+    reset_global_rgk()
+
     # checkins/patterns/user_profile тоже делают `from .paths import X as Y`
     # — monkey-patch на paths.Y не меняет module.Y. Патчим явно.
     from src.storage import checkins
     monkeypatch.setattr(checkins, "_CHECKIN_FILE", tmp_data / "checkins.jsonl")
+    monkeypatch.setattr(checkins._store, "path", tmp_data / "checkins.jsonl")
 
     from src.process import patterns
     monkeypatch.setattr(patterns, "_PATTERNS_FILE", tmp_data / "patterns.jsonl")

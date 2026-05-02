@@ -19,9 +19,9 @@ CognitiveState управляет конусом мышления через о�
 
 HRV **не модулирует системную нейрохимию**. HRV — сигнал тела **пользователя**. Он кормит:
 
-- **Серотонин пользователя** (UserState.serotonin) — через когерентность (связность ритмов)
-- **Норадреналин пользователя** (UserState.norepinephrine) — через стресс
-- **Величину активности** (UserState.activity_magnitude) — через акселерометр
+- **Серотонин пользователя** (`_rgk.user.hyst` через `personal["hyst"]` posterior, Rule 9) — через когерентность (связность ритмов)
+- **Норадреналин пользователя** (`_rgk.user.aperture` через `personal["aperture"]`) — через стресс
+- **Величину активности** (`_rgk.activity_magnitude`) — через акселерометр
 
 `_rgk.system` (системная сторона) эволюционирует по собственной динамике графа. Разделение — в [symbiosis-design.md](symbiosis-design.md).
 
@@ -192,10 +192,12 @@ HRV **не модулирует системную нейрохимию**. HRV �
 
 ## Где в коде
 
-- [src/sensors/manager.py](../src/sensors/manager.py) — HRVManager с симулятором и скелетом для Polar.
+- [src/sensors/manager.py](../src/sensors/manager.py) — `HRVManager` lifecycle (simulator + Polar modes).
 - [src/sensors/metrics.py](../src/sensors/metrics.py) — `calculate_rmssd`, `calculate_hrv_metrics`, `hrv_to_baddle_state` (mapping в ширину/ориентацию).
-- [cognitive_loop._check_hrv_push](../src/process/cognitive_loop.py) — раз в 15 секунд синхронизирует stream → UserState.
-- Endpoints `/hrv/*` в [src/graph_routes.py](../src/graph_routes.py).
+- [src/sensors/stream.py](../src/sensors/stream.py) — `SensorStream` (jsonl persist + rolling window), polymorphic source/kind contract.
+- [src/sensors/polar_reader.py](../src/sensors/polar_reader.py) — real Polar H10 BLE adapter (`bleak + bleakheart`); HR + RR + accelerometer → `SensorStream` + `manager.rr_buffer`/`_activity_magnitude`.
+- [cognitive_loop._check_hrv_push](../src/process/cognitive_loop.py) — раз в 15 секунд синхронизирует stream → `_rgk.user`.
+- Endpoints `/hrv/*` в [src/io/routes/graph.py](../src/io/routes/graph.py) (после W14.6 split).
 
 ---
 

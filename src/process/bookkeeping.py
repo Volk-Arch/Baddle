@@ -276,35 +276,36 @@ class BookkeepingMixin:
         if latest_msg_ts > 0:
             self._last_analyzed_msg_ts = latest_msg_ts
 
-        if not result.get("event"):
+        # Slice 7 (Rule 8): continuous strength gate. Sub-noise level (<0.1)
+        # skip — нет смысла записывать silent observations. Boost intensity
+        # пропорциональна strength: weak surprise (0.2) → mild boost,
+        # strong (0.9) → full boost.
+        strength = float(result.get("strength", 0.0))
+        if strength < 0.1:
             return
 
         source = result.get("source", "unknown")
-        conf = result.get("confidence", 0.0)
         hrv_info = result.get("hrv") or {}
         txt_info = result.get("text") or {}
 
         log.info(
             f"[cognitive_loop] user_surprise: source={source} "
-            f"conf={conf:.2f} "
+            f"strength={strength:.2f} "
             f"hrv_z={hrv_info.get('score', 0)} "
             f"text_markers={txt_info.get('markers', [])}"
         )
 
-        # 1. Apply boost к expectation EMA + ACh boost (Phase D Step 5b).
-        # User-side ACh feeder: surprise event = «юзер открыт новому» → bump
-        # plasticity до ≥0.85 с быстрым decay 0.85 (см. UserState.feed_acetylcholine).
-        # v1: novelty=conf от detector, boost=True. Документировано в
-        # docs/neurochem-design.md §6 «User-side ACh».
+        # 1. Apply boost к expectation EMA + ACh boost.
+        # novelty proportional к strength → continuous gradient. boost=True
+        # only при strong (>0.5) signal — кратковременный fast-decay.
         try:
             r = get_global_state().rgk
             r.u_apply_boost(n_ticks=3)
-            r.u_ach_feed(novelty=float(conf), boost=True)
+            r.u_ach_feed(novelty=strength, boost=strength > 0.5)
         except Exception as e:
             log.debug(f"[cognitive_loop] surprise_boost failed: {e}")
 
         # 2. Record user-action в граф для action memory / DMN
-        #    (не baddle-action — это сам юзер произвёл surprise)
         try:
             from ..memory.graph_logic import record_action
             summary = (f"User surprise ({source}): "
@@ -317,7 +318,7 @@ class BookkeepingMixin:
                 context=None,
                 extras={
                     "source": source,
-                    "confidence": round(conf, 2),
+                    "strength": round(strength, 3),
                     "hrv_z_score": hrv_info.get("score"),
                     "text_markers": txt_info.get("markers", []),
                 },
@@ -368,6 +369,11 @@ class BookkeepingMixin:
                 "ne_sys":    sys_["norepinephrine_aperture"],
                 "ach_sys":   sys_["acetylcholine_plasticity"], "gaba_sys":  sys_["gaba_damping"],
             },
+            # Slice 5 Phase B: cached loop engine snapshot. None если _loop tick
+            # ещё не отработал (cognitive_loop не инициализирован) — record_tick
+            # пропустит эти поля для backward compat.
+            "dominant_loop":     getattr(self, "_latest_dominant_loop", None),
+            "loop_activations":  getattr(self, "_latest_loop_activations", None),
         }
 
     def _check_prime_directive_record(self):
@@ -676,8 +682,8 @@ class BookkeepingMixin:
             self._activity_cost_carry = cost - whole
 
             if whole != 0:
-                # Импорт assistant state helpers (единый источник daily_spent)
-                from ..assistant import _get_context, _save_state
+                # Импорт io.state helpers (единый источник daily_spent)
+                from ..io.state import _get_context, _save_state
                 ctx = _get_context()
                 state = ctx["state"]
                 prev = float(state.get("daily_spent", 0.0))

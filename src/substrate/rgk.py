@@ -23,10 +23,23 @@ identity check для регрессий формул. OK = совпало с TO
 from __future__ import annotations
 
 import time
+from collections import deque
+from typing import Optional
 
 import numpy as np
 
 from .ema import EMA, VectorEMA, Decays, TimeConsts
+
+
+# ── Proxy extractor windows (Rule 9 Slice 0c) ─────────────────────────────
+# Rolling buffer sizes для derived sensor signals. Values — bounded statistics
+# (CV, fraction in range, std-dev) — natural [0, 1] без personal scale assumption;
+# PersonalState учится своему baseline.
+_PROXY_INPUT_WINDOW = 30      # last N input intervals для latency var
+_PROXY_VALENCE_WINDOW = 20    # last N valence values для volatility
+_PROXY_MODE_WINDOW = 20       # last N mode switches для frequency
+_PROXY_MIN_SAMPLES = 5        # minimum samples перед emitting proxy
+_RAPID_INPUT_THRESHOLD_S = 60.0  # input <60s = "rapid" (heuristic, normaliz.)
 
 
 _TOD = ("morning", "day", "evening", "night")
@@ -110,13 +123,6 @@ class Resonator:
         return self.mode
 
 
-_USER_DECAYS = {
-    "gain":       Decays.USER_DOPAMINE_ENGAGEMENT,    # 0.95
-    "hyst":       Decays.USER_SEROTONIN_HRV,          # 0.9
-    "aperture":   Decays.USER_NOREPINEPHRINE_HRV,     # 0.9
-    "plasticity": 0.9,
-    "damping":    0.95,
-}
 _SYS_DECAYS = {
     "gain":       Decays.NEURO_DOPAMINE,              # 0.9
     "hyst":       Decays.NEURO_SEROTONIN,             # 0.95
@@ -124,6 +130,91 @@ _SYS_DECAYS = {
     "plasticity": 0.9,
     "damping":    0.95,
 }
+
+
+# Slice 0g+ replacement (Rule 9): user side substrate axes больше не
+# stored EMA constants — proжекции от PersonalState posteriors. Каждый axis
+# имеет mapping primary sensor для feed translation. Decays.USER_* удалены
+# из Decays registry — они представляли подгоняемую инерцию для всех users
+# одинаково (Rule 9 violation).
+_USER_AXIS_PRIMARY_SENSOR = {
+    "gain":       "engagement_signal",
+    "hyst":       "hrv_coherence",
+    "aperture":   "hrv_stress",
+    "plasticity": "ach_novelty",
+    "damping":    "gaba_focus_residue",
+}
+
+
+class _UserAxisProjection:
+    """Read-only посterior projection + write-back через update_personal.
+
+    `value` getter → posterior mean из РГК.personal[axis].
+    `value` setter → direct overwrite posterior mean (для load_user / analogies).
+    `feed(v)` → single-observation update_personal call (Bayesian update
+    сам определяет step пропорционально sensor reliability).
+    """
+    __slots__ = ("_rgk", "_axis", "_sensor")
+
+    def __init__(self, rgk, axis: str):
+        self._rgk = rgk
+        self._axis = axis
+        self._sensor = _USER_AXIS_PRIMARY_SENSOR[axis]
+
+    @property
+    def value(self) -> float:
+        return self._rgk.personal[self._axis].mean
+
+    @value.setter
+    def value(self, v) -> None:
+        # Direct posterior write (used by load_user, transient injection).
+        # Bypasses Bayesian update; variance unchanged.
+        self._rgk.personal[self._axis].mean = max(0.0, min(1.0, float(v)))
+
+    def feed(self, value) -> None:
+        """Single observation → posterior update via Bayesian aggregator."""
+        self._rgk.update_personal({self._sensor: float(value)})
+
+
+class _UserSubstrateProjection:
+    """User side substrate — все axes проектируются от PersonalState.
+
+    Personal posteriors (8 axes) держат `(mean, var, evidence)`; этот
+    class — interface adapter (`gain`/`hyst`/etc. с `.value` и `.feed`)
+    поверх posteriors, чтобы consumers читали substrate как обычный
+    Resonator. `vector()` / `balance()` / `update_mode(perturbation)` —
+    те же что в Resonator, но read posterior means.
+    """
+    THETA_ACT = 0.15
+    THETA_REC = 0.08
+
+    def __init__(self, rgk):
+        self._rgk = rgk
+        self.gain       = _UserAxisProjection(rgk, "gain")
+        self.hyst       = _UserAxisProjection(rgk, "hyst")
+        self.aperture   = _UserAxisProjection(rgk, "aperture")
+        self.plasticity = _UserAxisProjection(rgk, "plasticity")
+        self.damping    = _UserAxisProjection(rgk, "damping")
+        self.mode = "R"
+
+    def vector(self) -> np.ndarray:
+        p = self._rgk.personal
+        return np.array([p["gain"].mean, p["hyst"].mean, p["aperture"].mean,
+                         p["plasticity"].mean, p["damping"].mean],
+                        dtype=np.float32)
+
+    def balance(self) -> float:
+        p = self._rgk.personal
+        num = float(p["gain"].mean) * float(p["aperture"].mean) * float(p["plasticity"].mean)
+        den = float(p["hyst"].mean) * float(p["damping"].mean)
+        return num / max(den, 1e-6)
+
+    def update_mode(self, perturbation: float) -> str:
+        if self.mode == "R" and perturbation > self.THETA_ACT:
+            self.mode = "C"
+        elif self.mode == "C" and perturbation < self.THETA_REC:
+            self.mode = "R"
+        return self.mode
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -153,7 +244,35 @@ class РГК:
     """
 
     def __init__(self):
-        self.user   = Resonator(_USER_DECAYS)
+        # Slice 0g+ Rule 9: user side substrate axes — projection от PersonalState
+        # (см. `_UserSubstrateProjection` выше). System side остаётся EMA-based —
+        # описывает graph dynamics, не biological state юзера.
+        # IMPORTANT: personal posteriors must initialize BEFORE self.user
+        # projection (projection reads personal[axis].mean).
+        from .personal_state import PersonalState, SensorCorrelationTracker
+        self.personal: dict = {
+            axis: PersonalState.from_prior(axis)
+            for axis in (
+                "gain", "hyst", "aperture", "plasticity", "damping",
+                "valence", "agency", "burnout",
+            )
+        }
+        # Open Q #6: online Pearson correlation между sensor pairs.
+        # Update'ится на каждом multi-sensor update_personal call;
+        # observed correlation overrides literature prior weights через
+        # `effective_sensor_weight` после CLT minimum (30 paired samples).
+        self._sensor_correlations = SensorCorrelationTracker()
+
+        # Slice 5b: per-main-loop calibration (Welford running stats над
+        # `activation × Δsync_err`). После CLT minimum (30 obs) loops которые
+        # систематически снижали sync_error получают boost через
+        # weight_multiplier; identity (1.0) до CLT. См. capacity/loop_engine.py.
+        from ..capacity.loop_engine import make_loop_calibrations
+        self._loop_calibrations = make_loop_calibrations()
+        # Observe hook state — populated by `activate_loops` after first tick.
+        self._prev_sync_err_slow: Optional[float] = None
+        self._prev_loop_activations: Optional[dict] = None
+        self.user   = _UserSubstrateProjection(self)
         self.system = Resonator(_SYS_DECAYS)
 
         # Aux axes (отдельные observables — НЕ chem-параметры)
@@ -209,43 +328,361 @@ class РГК:
         self._surprise_boost_remaining: int = 0
         self._last_user_surprise_ts = None # type: float | None
 
+        # Slice 0c: rolling buffers для proxy signal extraction. Без HRV
+        # (Polar отключен) эти proxies feed'ят hyst/aperture/plasticity
+        # posteriors через update_personal — graceful degradation.
+        self._input_intervals: deque = deque(maxlen=_PROXY_INPUT_WINDOW)
+        self._valence_recent: deque = deque(maxlen=_PROXY_VALENCE_WINDOW)
+        self._mode_switch_ts: deque = deque(maxlen=_PROXY_MODE_WINDOW)
+
+        # Slice 0e: per-category personal posteriors (estimation accuracy
+        # tracker). Lazily created on first observation per category.
+        # Replaces W16.3 bias_per_category in data/calibration.json.
+        self.personal_categories: dict = {}
+
+        # Slice 0f: activity_log integration — last stop timestamp для
+        # rest_gap computation. Не сериализуется (transient).
+        self._last_activity_stop_ts: float | None = None
+
+        # Slice 5d: per-category recovery tracking. Inter-completion gaps
+        # → running median estimate τ_recovery per category. Identity
+        # behavior до накопления данных (factor=1.0); после — recovery_factor
+        # ∈ [0, 1] gates task selection в `select_tasks_for_briefing`.
+        # Структура: {category: {"last_completion_ts": float, "gaps": deque[float]}}.
+        self._category_recovery_state: dict[str, dict] = {}
+
+        # Slice 5f: per-category contour distribution posterior. Each
+        # complete_task с explicit contours field → Welford update.
+        # `_default_contours_for_category(rgk=...)` reads posterior;
+        # identity (hardcoded prior) до min_samples accumulated.
+        from .personal_state import DistributionPosterior  # noqa: F401
+        self._personal_contours: dict[str, "DistributionPosterior"] = {}
+
+        # Slice 5g: per-category estimation ratio Welford stats (log space).
+        # `actual / estimated` ratios от complete_task → derive personal
+        # BIAS_MIN/MAX bounds (geometric ±2σ_log). Identity (hardcoded
+        # 0.5/2.0) до min_samples accumulated.
+        from .personal_state import RatioStats  # noqa: F401
+        self._estimation_ratio_stats: dict[str, "RatioStats"] = {}
+
+    # ── Personal posteriors (Rule 9) ──────────────────────────────────────
+
+    def update_personal(self, observations: dict) -> int:
+        """Multi-axis Bayesian posterior update от any subset available
+        sensors. Каждый PersonalState видит обсервации только от своих
+        weighted sensors (через aggregate_multi_source).
+
+        Также update'ит `_sensor_correlations` (Open Q #6): после 30 paired
+        samples observed correlation overrides literature prior weights —
+        proxy strength derived from data, не free hardcoded.
+
+        Returns: количество axes которые применили update (≥1 sensor с
+        positive weight для axis).
+
+        Args:
+            observations: `{sensor_name: value}` available channels.
+                          Missing sensors просто отсутствуют в dict.
+        """
+        if not observations:
+            return 0
+        # Update correlation tracker до aggregator — следующий update_personal
+        # уже увидит refined weights, current update использует pre-update state.
+        self._sensor_correlations.update(observations)
+        applied = 0
+        for state in self.personal.values():
+            if state.update(observations, tracker=self._sensor_correlations):
+                applied += 1
+        return applied
+
+    # ── Slice 5c: explicit action outcome attribution ────────────────────
+
+    def attribute_action_outcome(self, loop_name: str, outcome: float,
+                                   attribution_strength: float = 1.0) -> bool:
+        """Slice 5c: explicit feedback event → bump LoopCalibration.
+
+        Args:
+            loop_name: name петли которая dominated в момент action emit.
+                       Caller (assist_feedback / task close) responsible
+                       за выбор loop через `_latest_dominant_loop`.
+            outcome: ∈ [-1, +1]. accepted=+1, rejected=-1, ignored=0
+                     (returns False without effect).
+            attribution_strength: ∈ [0, 1]. Full credit = 1.0; lower —
+                                  indirect attribution.
+
+        Returns: True если bump applied; False если loop unknown или
+                 outcome neutral.
+        """
+        if outcome == 0.0:
+            return False
+        cal = self._loop_calibrations.get(loop_name)
+        if cal is None:
+            return False
+        cal.attribute_outcome(outcome, attribution_strength)
+        return True
+
+    # ── Slice 5g: per-category estimation ratio stats ─────────────────────
+
+    def emit_estimation_ratio(self, category: str, ratio: float) -> bool:
+        """Slice 5g hook: update per-category log-ratio Welford stats.
+
+        Called from complete_task when actual/estimated duration available.
+        Identity behavior до min_samples — `derived_bounds` returns fallback
+        (BIAS_MIN/MAX hardcoded). Returns True если applied.
+        """
+        if not category:
+            return False
+        from .personal_state import RatioStats
+        stats = self._estimation_ratio_stats.get(category)
+        if stats is None:
+            stats = RatioStats()
+            self._estimation_ratio_stats[category] = stats
+        stats.update(ratio)
+        return stats.n > 0
+
+    def category_bias_bounds(self, category: str,
+                              fallback_min: float = 0.5,
+                              fallback_max: float = 2.0) -> tuple:
+        """Personal-derived BIAS_MIN/MAX для category. Identity fallback
+        до min_samples observations."""
+        stats = self._estimation_ratio_stats.get(category)
+        if stats is None:
+            return (fallback_min, fallback_max)
+        return stats.derived_bounds(fallback_min=fallback_min,
+                                      fallback_max=fallback_max)
+
+    # ── Slice 5f: per-category contour distribution posterior ────────────
+
+    def emit_task_completion_contours(self, category: str,
+                                       contours: dict) -> bool:
+        """Slice 5f hook: update per-category contour distribution posterior.
+
+        contours = {phys, affect, cogload} — typically from completed task's
+        explicit contours field. Auto-normalized в DistributionPosterior.
+
+        Identity behavior до min_samples accumulated (used estimate falls
+        back на hardcoded prior). Returns True если applied.
+        """
+        if not category or not contours:
+            return False
+        from .personal_state import DistributionPosterior
+        state = self._personal_contours.get(category)
+        if state is None:
+            state = DistributionPosterior()
+            self._personal_contours[category] = state
+        state.update(contours)
+        return True
+
+    def category_contour_estimate(self, category: str,
+                                    prior: dict) -> dict:
+        """Posterior estimate per-category contour distribution.
+
+        Identity (returns prior) до min_samples — caller (`_default_contours_
+        for_category`) provides hardcoded prior как fallback.
+        """
+        state = self._personal_contours.get(category)
+        if state is None:
+            return dict(prior)
+        return state.estimate(prior)
+
+    # ── Slice 5d: per-category task recovery tracking ────────────────────
+
+    _CATEGORY_GAP_BUFFER_SIZE = 20      # rolling buffer для running median
+    _CATEGORY_GAP_MIN_SAMPLES = 3       # CLT-light minimum для tau estimate
+
+    def emit_task_completion(self, category: str, ts: Optional[float] = None) -> None:
+        """Slice 5d hook: track per-category recovery state.
+
+        Inter-completion gap = informal recovery time. Каждое complete_task
+        этой категории update'ит rolling gap buffer; tau_estimate = median.
+        Identity behavior до `_CATEGORY_GAP_MIN_SAMPLES` (тогда
+        `category_recovery_factor` returns 1.0 = «нет данных, assume rested»).
+        """
+        if not category:
+            return
+        wall_ts = ts if ts is not None else time.time()
+        state = self._category_recovery_state.setdefault(
+            category, {"last_completion_ts": None, "gaps": deque(
+                maxlen=self._CATEGORY_GAP_BUFFER_SIZE)})
+        prev_ts = state.get("last_completion_ts")
+        if prev_ts is not None:
+            gap = wall_ts - float(prev_ts)
+            if gap > 0:
+                state["gaps"].append(gap)
+        state["last_completion_ts"] = wall_ts
+
+    def category_recovery_factor(self, category: str,
+                                   now: Optional[float] = None) -> float:
+        """∈ [0, 1] — readiness для task этой категории.
+
+        1.0 = fully recovered (или нет data — assume rested).
+        <1.0 = recently completed; рост ∝ elapsed/tau до 1.0.
+
+        Slice 5d gradient (не binary block): consumer (select_tasks_for_briefing)
+        scaling priority пропорционально (1 - factor) — recently-touched
+        категории получают lower priority до recovery.
+        """
+        state = self._category_recovery_state.get(category)
+        if state is None or state.get("last_completion_ts") is None:
+            return 1.0
+        gaps = state.get("gaps") or []
+        if len(gaps) < self._CATEGORY_GAP_MIN_SAMPLES:
+            return 1.0  # Not enough data — assume rested (identity)
+        sorted_gaps = sorted(gaps)
+        tau = sorted_gaps[len(sorted_gaps) // 2]  # median
+        if tau <= 0:
+            return 1.0
+        wall_now = now if now is not None else time.time()
+        elapsed = max(0.0, wall_now - float(state["last_completion_ts"]))
+        return min(1.0, elapsed / tau)
+
+    def emit_session_completed(self, duration_min: float) -> None:
+        """Slice 0f: activity_log → session_duration observation.
+
+        tanh-normalized duration: 30min→0.46, 60min→0.76, 120min→0.96.
+        Long sustained focus → high session_duration → hyst + damping ↑.
+        """
+        if duration_min <= 0:
+            return
+        import math as _m
+        sig = _m.tanh(float(duration_min) / 60.0)
+        self.update_personal({"session_duration": max(0.0, min(1.0, sig))})
+
+    def emit_rest_gap(self, gap_min: float) -> None:
+        """Slice 0f: gap между sessions → rest_gap observation для damping."""
+        if gap_min <= 0:
+            return
+        import math as _m
+        sig = _m.tanh(float(gap_min) / 30.0)  # 30min → ~0.76
+        self.update_personal({"rest_gap": max(0.0, min(1.0, sig))})
+
+    def update_personal_category(self, category: str, observations: dict) -> bool:
+        """Per-category posterior update (Slice 0e).
+
+        Tracks estimation accuracy / completion patterns per category.
+        Replaces W16.3 `bias_per_category` (data/calibration.json).
+        Lazily creates PersonalState на первое observation для category.
+
+        Args:
+            category: task category name (work / health / etc. или custom).
+            observations: `{sensor_name: value}` — same convention as
+                          update_personal. Sensors lookups через global
+                          median_person.json sensor_reliability.
+
+        Returns: True если evidence applied, False иначе.
+        """
+        if not category or not observations:
+            return False
+        from .personal_state import PersonalState
+        if category not in self.personal_categories:
+            # All category posteriors share axis_name="category_default" —
+            # sensor weights resolved через единый axis в sensor_reliability.
+            # Posteriors сами independent (один dict entry per category),
+            # но share interpretation framework.
+            self.personal_categories[category] = PersonalState.from_prior(
+                "category_default"
+            )
+        return self.personal_categories[category].update(observations)
+
+    def _compute_proxy_observations(self) -> dict:
+        """Build proxy sensor values из rolling buffers. ∅ если samples < min.
+
+        Bounded statistics (CV, fraction-in-range, std-dev) — natural [0, 1]
+        без personal scale assumption; PersonalState учит свой baseline.
+        Slice 0c (Rule 9): graceful degradation без HRV.
+        """
+        obs: dict = {}
+
+        # Latency-based proxies из _input_intervals
+        n_intervals = len(self._input_intervals)
+        if n_intervals >= _PROXY_MIN_SAMPLES:
+            mean_iv = sum(self._input_intervals) / n_intervals
+            if mean_iv > 0:
+                # Coefficient of variation (sigma/mean) — bounded ~[0, 1] для
+                # most distributions; >1 = high jitter.
+                squared_diffs = [(x - mean_iv) ** 2 for x in self._input_intervals]
+                stdev = (sum(squared_diffs) / n_intervals) ** 0.5
+                cv = min(1.0, stdev / mean_iv)
+                obs["response_latency_var"] = cv
+                obs["inter_interaction_regularity"] = 1.0 - cv
+            # Rapid input fraction — natural [0, 1]
+            rapid = sum(1 for iv in self._input_intervals
+                         if iv < _RAPID_INPUT_THRESHOLD_S)
+            obs["rapid_input_burst"] = rapid / n_intervals
+
+        # Sentiment volatility из _valence_recent (signed [-1, 1]).
+        n_val = len(self._valence_recent)
+        if n_val >= _PROXY_MIN_SAMPLES:
+            mean_v = sum(self._valence_recent) / n_val
+            squared = [(v - mean_v) ** 2 for v in self._valence_recent]
+            stdev_v = (sum(squared) / n_val) ** 0.5
+            # stdev для valence ∈ [-1, 1] bounded ~[0, 1].
+            obs["sentiment_volatility"] = min(1.0, stdev_v)
+            # Calm streak: fraction recent valence > 0 (positive sentiment).
+            calm = sum(1 for v in self._valence_recent if v > 0)
+            obs["calm_sentiment_streak"] = calm / n_val
+
+        # Mode switch frequency: switches per minute в окне.
+        n_sw = len(self._mode_switch_ts)
+        if n_sw >= _PROXY_MIN_SAMPLES:
+            span = self._mode_switch_ts[-1] - self._mode_switch_ts[0]
+            if span > 0:
+                rate_per_min = (n_sw - 1) / (span / 60.0)
+                # Normalize: ~1 switch/min = high (1.0), 0 = none.
+                obs["mode_switch_frequency"] = min(1.0, rate_per_min / 2.0)
+
+        return obs
+
     # ── User feeds ────────────────────────────────────────────────────────
 
     def u_hrv(self, coherence=None, stress=None, rmssd=None, activity=None):
-        # Save raw values на self (single source — раньше дублировано в
-        # UserState.update_from_hrv через @property proxies). Без storage
-        # frequency_regime() / activity_zone() возвращали бы flat / None.
+        """Slice 0g+ Rule 9: HRV observations → update_personal directly.
+
+        User-side substrate axes (hyst/aperture) projected from posteriors;
+        old `self.user.X.feed(...)` path удалён (был duplicate с posterior
+        update). `hrv_base_tod` остаётся EMA — это per-time-of-day baseline,
+        не substrate axis.
+        """
         if rmssd is not None:
             self.hrv_rmssd = float(rmssd)
             if stress is None:
                 stress = max(0.0, min(1.0, 1.0 - float(rmssd) / 80.0))
         if coherence is not None:
             self.hrv_coherence = max(0.0, min(1.0, float(coherence)))
-            self.user.hyst.feed(self.hrv_coherence)
             self.hrv_base_tod[self._current_tod()].feed(self.hrv_coherence)
         if stress is not None:
             self.hrv_stress = max(0.0, min(1.0, float(stress)))
-            self.user.aperture.feed(self.hrv_stress)
         if activity is not None:
             self.activity_magnitude = float(activity)  # clamp в setter
+        # Rule 9 personal posterior update — единственный path для substrate axes
+        obs: dict = {}
+        if coherence is not None:
+            obs["hrv_coherence"] = self.hrv_coherence
+        if stress is not None:
+            obs["hrv_stress"] = self.hrv_stress
+        if rmssd is not None:
+            obs["hrv_rmssd"] = max(0.0, min(1.0, float(rmssd) / 80.0))
+        if obs:
+            self.update_personal(obs)
         self.tick_u_pred()
 
     def u_engage(self, signal: float = 0.65):
-        self.user.gain.feed(max(0.0, min(1.0, float(signal))))
+        """Slice 0g+ Rule 9: engagement → update_personal (gain primary)."""
+        sig = max(0.0, min(1.0, float(signal)))
+        self.update_personal({"engagement_signal": sig})
 
     _FB_KINDS = ("accepted", "rejected", "ignored")
 
     def u_feedback(self, kind: str):
-        # Skip unknown kinds — раньше facade'ом, теперь в РГК (single source).
+        """Slice 0g+ Rule 9: substrate axes via update_personal только.
+        valence/burnout остаются как EMA aux observables.
+        """
         if kind not in self._FB_KINDS:
             return
         self._fb[kind] = self._fb.get(kind, 0) + 1
         ov = Decays.USER_DOPAMINE_FEEDBACK
         if kind == "accepted":
-            self.user.gain.feed(0.9, decay_override=ov)
             self.valence.feed(0.7, decay_override=ov)
         elif kind == "rejected":
-            self.user.gain.feed(0.2, decay_override=ov)
             self.valence.feed(-0.7, decay_override=ov)
             # Bespoke: burnout bump + streak bias
             self.burnout.value = max(0.0, min(1.0, self.burnout.value + 0.05))
@@ -253,14 +690,32 @@ class РГК:
             if diff >= 3:
                 self.valence.value = max(-1.0, min(1.0,
                     self.valence.value - 0.05 * min(5, diff - 2)))
+        # Rule 9: feedback accept rate = running ratio для gain posterior
+        total = self._fb["accepted"] + self._fb["rejected"] + self._fb["ignored"]
+        if total > 0:
+            ratio = self._fb["accepted"] / total
+            self.update_personal({"feedback_accept_rate": ratio})
         self.tick_u_pred()
 
     def u_chat(self, sentiment: float):
-        self.valence.feed(max(-1.0, min(1.0, float(sentiment))))
+        s = max(-1.0, min(1.0, float(sentiment)))
+        self.valence.feed(s)
+        # Slice 0c: track raw valence для volatility / calm-streak proxies
+        self._valence_recent.append(s)
+        # Rule 9: PersonalState convention — все axes в [0, 1] (см. Rule 9
+        # § Physical boundaries). raw sentiment [-1,1] → (raw+1)/2.
+        v_norm = (s + 1.0) / 2.0
+        obs = {"valence_trend": v_norm}
+        proxy_obs = self._compute_proxy_observations()
+        obs.update(proxy_obs)
+        self.update_personal(obs)
 
     def u_plan(self, completed: int, planned: int):
         if planned > 0:
-            self.agency.feed(max(0.0, min(1.0, completed / float(planned))))
+            ratio = max(0.0, min(1.0, completed / float(planned)))
+            self.agency.feed(ratio)
+            # Rule 9: plan_completion_rate primary для agency, proxy для gain
+            self.update_personal({"plan_completion_rate": ratio})
 
     def u_energy(self, decisions: int, max_budget: float = 100.0):
         self.burnout.feed(min(1.0, max(0.0,
@@ -270,22 +725,42 @@ class РГК:
     # ── User bespoke (focus residue, checkin, ACh/GABA feeders, boost) ─────
 
     def u_register_input(self, now=None):
-        """User-event timestamp save. Используется для idle-timer / sync-seeking."""
+        """User-event timestamp save. Используется для idle-timer / sync-seeking
+        + Slice 0c proxy extraction (latency variance / rapid burst)."""
         import time as _t
-        self._last_input_ts = now if now is not None else _t.time()
+        ts = now if now is not None else _t.time()
+        if self._last_input_ts is not None:
+            interval = ts - self._last_input_ts
+            if interval > 0:
+                self._input_intervals.append(interval)
+        self._last_input_ts = ts
+        # Rule 9: feed proxy posterior с computed observations
+        proxy_obs = self._compute_proxy_observations()
+        if proxy_obs:
+            self.update_personal(proxy_obs)
 
     def u_focus_bump(self, mode_id, now=None):
         """+0.05 если rapid input (<30 сек) + 0.15 если mode switch.
-        Tracking timer в _last_focus_input_ts, _last_focus_mode_id."""
+        Tracking timer в _last_focus_input_ts, _last_focus_mode_id.
+
+        Slice 0c: mode switches tracked in _mode_switch_ts → mode_switch_frequency
+        proxy для aperture/plasticity posteriors.
+        """
         import time as _t
         if now is None:
             now = _t.time()
         if (self._last_focus_input_ts is not None
                 and (now - self._last_focus_input_ts) < 30):
             self.focus_residue = min(1.0, self.focus_residue + 0.05)
-        if (mode_id and self._last_focus_mode_id
-                and mode_id != self._last_focus_mode_id):
+        switched = (mode_id and self._last_focus_mode_id
+                    and mode_id != self._last_focus_mode_id)
+        if switched:
             self.focus_residue = min(1.0, self.focus_residue + 0.15)
+            self._mode_switch_ts.append(now)
+            # Rule 9: feed proxy posterior с computed observations
+            proxy_obs = self._compute_proxy_observations()
+            if proxy_obs:
+                self.update_personal(proxy_obs)
         self._last_focus_mode_id = mode_id or self._last_focus_mode_id
         self._last_focus_input_ts = now
 
@@ -298,25 +773,40 @@ class РГК:
 
     def u_apply_surprise(self, signed_surprise: float, blend: float = 0.4):
         """Nudge expectation baseline из субъективного surprise observation.
-        Алгебра: new_expectation = reality - signed_surprise (decay = 1-blend)."""
+        Алгебра: new_expectation = reality - signed_surprise (decay = 1-blend).
+
+        Slice 0d: |signed_surprise| → surprise_event observation для
+        plasticity / aperture posteriors (high surprise = ACh/NE response).
+        """
         sl = (float(self.user.gain.value) + float(self.user.hyst.value)) / 2.0
         target = max(0.0, min(1.0, sl - float(signed_surprise)))
         override = max(0.001, min(0.999, 1.0 - float(blend)))
         self.u_exp.feed(target, decay_override=override)
         self.u_exp_tod[self._current_tod()].feed(target, decay_override=override)
+        # |surprise| ∈ [0, 1+] → clamped, used как event magnitude
+        self.update_personal({
+            "surprise_event": min(1.0, abs(float(signed_surprise))),
+        })
 
     def u_apply_checkin(self, stress=None, focus=None, reality=None):
-        """Manual checkin: stress (0-100)→NE, focus (0-100)→5HT, reality (-2..+2)→valence.
-        Aggressive decay overrides из Decays.CHECKIN_*."""
+        """Slice 0g+ Rule 9: manual checkin — explicit user reports
+        (primary 1.0 weight) → personal posteriors directly.
+        valence остаётся EMA aux (signed [-1, 1]).
+        """
+        obs: dict = {}
         if stress is not None:
-            self.user.aperture.feed(float(stress) / 100.0,
-                                     decay_override=Decays.CHECKIN_STRESS)
+            stress_norm = max(0.0, min(1.0, float(stress) / 100.0))
+            obs["checkin_stress"] = stress_norm
         if focus is not None:
-            self.user.hyst.feed(float(focus) / 100.0,
-                                 decay_override=Decays.CHECKIN_FOCUS)
+            focus_norm = max(0.0, min(1.0, float(focus) / 100.0))
+            obs["checkin_focus"] = focus_norm
         if reality is not None:
-            self.valence.feed(float(reality) / 2.0,
-                               decay_override=Decays.CHECKIN_VALENCE)
+            r = max(-2.0, min(2.0, float(reality)))
+            self.valence.feed(r / 2.0, decay_override=Decays.CHECKIN_VALENCE)
+            # PersonalState convention [0, 1]: raw [-2, 2] → (raw + 2) / 4
+            obs["checkin_valence"] = (r + 2.0) / 4.0
+        if obs:
+            self.update_personal(obs)
 
     def u_apply_boost(self, n_ticks: int = 3):
         """Trigger fast-decay режим на N tick'ов (модель мира юзера изменилась).
@@ -328,17 +818,17 @@ class РГК:
         self._last_user_surprise_ts = _t.time()
 
     def u_ach_feed(self, novelty: float, boost: bool = False):
-        """Plasticity feeder. boost=True → bump до 0.85 c override 0.85."""
+        """Slice 0g+ Rule 9: ach_novelty (primary) → plasticity posterior."""
         sig = max(0.0, min(1.0, float(novelty)))
-        if boost:
-            self.user.plasticity.feed(max(sig, 0.85), decay_override=0.85)
-        else:
-            self.user.plasticity.feed(sig)
+        sig_eff = max(sig, 0.85) if boost else sig
+        self.update_personal({"ach_novelty": sig_eff,
+                               "novelty_event": sig_eff})
 
     def u_gaba_feed(self):
-        """Damping feeder — derived из focus_residue (1.0 - focus_residue)."""
+        """Slice 0g+ Rule 9: gaba_focus_residue (primary) → damping posterior.
+        sig = 1 - focus_residue (low residue = recovered)."""
         sig = max(0.0, min(1.0, 1.0 - float(self.focus_residue)))
-        self.user.damping.feed(sig)
+        self.update_personal({"gaba_focus_residue": sig})
 
     def tick_u_pred(self):
         # Surprise boost: если _surprise_boost_remaining > 0, fast-decay
@@ -390,6 +880,8 @@ class РГК:
         self.s_exp_vec.feed(self.system.vector())
 
     def s_outcome(self, prior: float, posterior: float) -> float:
+        """Slice 0d: RPE magnitude feeds plasticity / gain posteriors.
+        High |rpe| = unexpected outcome → ACh response + DA shift signal."""
         actual = abs(float(posterior) - float(prior))
         predicted = (sum(self._rpe_hist) / len(self._rpe_hist)
                      if self._rpe_hist else actual)
@@ -401,6 +893,13 @@ class РГК:
         self._rpe_hist.append(actual)
         if len(self._rpe_hist) > RPE_WINDOW:
             self._rpe_hist = self._rpe_hist[-RPE_WINDOW:]
+        # |rpe| ∈ [0, 1]: surprise event magnitude.
+        # surprise_frequency: fraction recent RPE > moderate threshold.
+        rpe_obs = {"rpe_magnitude": min(1.0, abs(rpe))}
+        if len(self._rpe_hist) >= 5:
+            high_rpe = sum(1 for x in self._rpe_hist if x > 0.3)
+            rpe_obs["surprise_frequency"] = high_rpe / len(self._rpe_hist)
+        self.update_personal(rpe_obs)
         return rpe
 
     def s_ach_feed(self, node_creation_rate: float = 0.0,
@@ -448,6 +947,7 @@ class РГК:
     # ── Pressure ──────────────────────────────────────────────────────────
 
     def p_conflict(self, d: float, serotonin=None):
+        """Slice 0d: conflict events feed burnout posterior."""
         if d is None:
             return
         s = float(self.system.hyst.value) if serotonin is None else float(serotonin)
@@ -457,8 +957,12 @@ class РГК:
             self.freeze_active = False
         elif (not self.freeze_active) and self.conflict.value > FREEZE_THETA_ACTIVE:
             self.freeze_active = True
+        # sig ∈ [0, 1] (magnitude × suppression factor) — direct evidence
+        self.update_personal({"conflict_event": sig})
 
     def p_tick(self, dt: float, sync_err: float = 0.0, imbalance: float = 0.0):
+        """Slice 0d: silence_press emits silence_pressure observation для
+        burnout posterior; sync_error → posterior через B4-style (Slice 0h)."""
         if dt <= 0:
             return
         self.silence_press = max(0.0, min(1.0,
@@ -467,6 +971,8 @@ class РГК:
         snorm = max(0.0, min(1.0, float(sync_err) / 1.732))
         self.sync_fast.feed(snorm, dt=dt)
         self.sync_slow.feed(snorm, dt=dt)
+        # Burnout proxy via silence pressure (slow accumulator).
+        self.update_personal({"silence_pressure": self.silence_press})
 
     def add_silence(self, delta: float):
         """User-event input: snижение (−) при активности, рост (+) — редко."""
@@ -503,8 +1009,7 @@ class РГК:
         )
 
     def serialize_freeze(self) -> dict:
-        """Freeze (pressure layer) snapshot для state.json. Симметрично
-        старому ProtectiveFreeze.to_dict — keys preserved для backward-compat."""
+        """Freeze (pressure layer) snapshot для state.json."""
         display = max(self.conflict.value, self.silence_press,
                        self.imbalance_press.value)
         return {
@@ -518,18 +1023,19 @@ class РГК:
         }
 
     def load_freeze(self, d: dict) -> None:
-        """Restore freeze layer из state.json dump. Симметрично старому
-        ProtectiveFreeze.from_dict."""
-        self.conflict.value      = float(d.get("conflict_accumulator", 0.0))
-        self.silence_press       = max(0.0, min(1.0, float(d.get("silence_pressure", 0.0))))
-        self.imbalance_press.value = float(d.get("imbalance_pressure", 0.0))
-        self.sync_fast.value     = float(d.get("sync_error_ema_fast", 0.0))
-        self.sync_slow.value     = float(d.get("sync_error_ema_slow", 0.0))
-        self.freeze_active       = bool(d.get("active", False))
+        """Restore freeze layer из state.json dump. Strict — все fields
+        требуются в dump (raise KeyError на partial). Caller должен либо
+        передавать полный serialize_freeze() output, либо вообще не
+        вызывать load_freeze (свежий state останется initial)."""
+        self.conflict.value      = float(d["conflict_accumulator"])
+        self.silence_press       = max(0.0, min(1.0, float(d["silence_pressure"])))
+        self.imbalance_press.value = float(d["imbalance_pressure"])
+        self.sync_fast.value     = float(d["sync_error_ema_fast"])
+        self.sync_slow.value     = float(d["sync_error_ema_slow"])
+        self.freeze_active       = bool(d["active"])
 
     def serialize_system(self) -> dict:
-        """System (Neurochem) snapshot для state.json. Симметрично старому
-        Neurochem.to_dict — keys preserved."""
+        """System (Neurochem) snapshot для state.json."""
         return {
             "dopamine_gain":       round(float(self.system.gain.value), 3),
             "serotonin_hysteresis":      round(float(self.system.hyst.value), 3),
@@ -546,26 +1052,24 @@ class РГК:
         }
 
     def load_system(self, d: dict) -> None:
-        """Restore system layer из state.json dump. Симметрично старому
-        Neurochem.from_dict (incl. Phase D 5-axis defaults для legacy)."""
-        self.system.gain.value     = max(0.0, min(1.0, float(d.get("dopamine_gain", 0.5))))
-        self.system.hyst.value     = max(0.0, min(1.0, float(d.get("serotonin_hysteresis", 0.5))))
-        self.system.aperture.value = max(0.0, min(1.0, float(d.get("norepinephrine_aperture", 0.5))))
-        self.system.plasticity.value = max(0.0, min(1.0, float(d.get("acetylcholine_plasticity", 0.5))))
-        self.system.damping.value  = max(0.0, min(1.0, float(d.get("gaba_damping", 0.5))))
-        self.recent_rpe = float(d.get("recent_rpe", 0.0))
-        self._rpe_hist = list(d.get("_delta_history", []))
-        vec = d.get("expectation_vec")
-        if isinstance(vec, (list, tuple)) and len(vec) == 5:
-            try:
-                arr = np.array([float(x) for x in vec], dtype=np.float32)
-                self.s_exp_vec.value = np.clip(arr, 0.0, 1.0).astype(np.float32)
-            except Exception:
-                pass
+        """Restore system layer из state.json dump. Strict — все 5 chem
+        axes + recent_rpe + expectation_vec требуются. Raise KeyError на
+        partial dump (Rule 10: caller передаёт полный serialize_system()
+        output либо вообще не вызывает load_system)."""
+        self.system.gain.value     = max(0.0, min(1.0, float(d["dopamine_gain"])))
+        self.system.hyst.value     = max(0.0, min(1.0, float(d["serotonin_hysteresis"])))
+        self.system.aperture.value = max(0.0, min(1.0, float(d["norepinephrine_aperture"])))
+        self.system.plasticity.value = max(0.0, min(1.0, float(d["acetylcholine_plasticity"])))
+        self.system.damping.value  = max(0.0, min(1.0, float(d["gaba_damping"])))
+        self.recent_rpe = float(d["recent_rpe"])
+        self._rpe_hist = list(d["_delta_history"])
+        arr = np.array([float(x) for x in d["expectation_vec"]], dtype=np.float32)
+        self.s_exp_vec.value = np.clip(arr, 0.0, 1.0).astype(np.float32)
 
     def serialize_user(self) -> dict:
-        """User layer snapshot для state.json. Симметрично старому
-        UserState.to_dict — keys preserved (incl. derived projections)."""
+        """User layer snapshot для state.json (incl. derived projections
+        для UI / analytics — `attribution`, `named_state`, `activity_zone`,
+        `frequency_regime`, `capacity_zone`)."""
         proj = self.project("user_state")
         named = self.project("named_state")
         az = self.activity_zone()
@@ -603,77 +1107,144 @@ class РГК:
             "cognitive_load_today":   round(float(self.cognitive_load_today), 3),
             "capacity_zone":          self.project("capacity")["zone"],
             "capacity_reason":        self.project("capacity")["reasons"],
+            "capacity_phys_ok":       self.project("capacity")["phys_ok"],
+            "capacity_affect_ok":     self.project("capacity")["affect_ok"],
+            "capacity_cogload_ok":    self.project("capacity")["cogload_ok"],
             "day_summary":            self.day_summary,
             "hrv":                    {"coherence": self.hrv_coherence,
                                          "stress":    self.hrv_stress,
                                          "rmssd":     self.hrv_rmssd}
                                      if self.hrv_coherence is not None else None,
             "_fb":                    dict(self._fb),
+            # Rule 9: personal posteriors per axis (Slice 0a/b).
+            "personal":               {axis: state.to_dict()
+                                          for axis, state in self.personal.items()},
+            # Slice 0e: per-category posteriors (replaces W16.3 calibration.json).
+            "personal_categories":    {cat: state.to_dict()
+                                          for cat, state in self.personal_categories.items()},
+            # Open Q #6: online sensor correlation tracker (proxy weight derivation).
+            "sensor_correlations":    self._sensor_correlations.to_dict(),
+            # Slice 5b: per-loop calibration stats (B4 adaptive weight calibration).
+            "loop_calibrations":      {name: cal.to_dict()
+                                          for name, cal in self._loop_calibrations.items()},
+            # Slice 5d: per-category recovery state (last completion + gap buffer).
+            "category_recovery":      {cat: {"last_completion_ts": s.get("last_completion_ts"),
+                                                "gaps": list(s.get("gaps") or [])}
+                                          for cat, s in self._category_recovery_state.items()},
+            # Slice 5f: per-category contour distribution posteriors.
+            "personal_contours":      {cat: posterior.to_dict()
+                                          for cat, posterior in self._personal_contours.items()},
+            # Slice 5g: per-category estimation ratio stats (Welford log space).
+            "estimation_ratio_stats": {cat: stats.to_dict()
+                                          for cat, stats in self._estimation_ratio_stats.items()},
         }
 
     def load_user(self, d: dict) -> None:
-        """Restore user layer из state.json dump. Симметрично UserState.from_dict."""
-        self.user.gain.value     = max(0.0, min(1.0, float(d.get("dopamine_gain", 0.5))))
-        self.user.hyst.value     = max(0.0, min(1.0, float(d.get("serotonin_hysteresis", 0.5))))
-        self.user.aperture.value = max(0.0, min(1.0, float(d.get("norepinephrine_aperture", 0.5))))
-        self.user.plasticity.value = max(0.0, min(1.0, float(d.get("acetylcholine_plasticity", 0.5))))
-        self.user.damping.value  = max(0.0, min(1.0, float(d.get("gaba_damping", 0.5))))
-        self.burnout.value       = max(0.0, min(1.0, float(d.get("burnout", 0.0))))
-        self.agency.value        = max(0.0, min(1.0, float(d.get("agency", 0.5))))
-        self.valence.value       = max(-1.0, min(1.0, float(d.get("valence", 0.0))))
-        self.u_exp.value         = max(0.0, min(1.0, float(d.get("expectation", 0.5))))
-        self.activity_magnitude  = float(d.get("activity_magnitude", 0.0))  # clamp в setter
-        self.focus_residue       = max(0.0, min(1.0, float(d.get("focus_residue", 0.0))))
-        self.cognitive_load_today = max(0.0, min(1.0, float(d.get("cognitive_load_today", 0.0))))
-        ds = d.get("day_summary")
-        if isinstance(ds, dict):
-            self.day_summary = {str(k): dict(v) for k, v in ds.items()
-                                  if isinstance(v, dict)}
-        # TOD-scoped baselines (optional; legacy без них = defaults)
-        tod_map = d.get("expectation_by_tod") or {}
-        if isinstance(tod_map, dict):
-            for t in _TOD:
-                if t in tod_map:
-                    try:
-                        self.u_exp_tod[t].value = max(0.0, min(1.0, float(tod_map[t])))
-                    except Exception:
-                        pass
-        vec = d.get("expectation_vec")
-        if isinstance(vec, (list, tuple)) and len(vec) == 5:
-            try:
-                arr = np.array([float(x) for x in vec], dtype=np.float32)
-                self.u_exp_vec.value = np.clip(arr, 0.0, 1.0).astype(np.float32)
-            except Exception:
-                pass
-        hrv_base = d.get("hrv_baseline_by_tod") or {}
-        if isinstance(hrv_base, dict):
-            for t in _TOD:
-                if t not in hrv_base:
-                    continue
-                v = hrv_base[t]
-                ema = self.hrv_base_tod[t]
-                if v is None:
-                    ema.value = 0.0
-                    ema._seeded = False
-                else:
-                    try:
-                        ema.value = max(0.0, min(1.0, float(v)))
-                        ema._seeded = True
-                    except Exception:
-                        pass
+        """Restore user layer из state.json dump. Strict — все required
+        scalar/vector fields присутствуют в полном `serialize_user()`
+        output, raise KeyError на partial. Caller передаёт complete dump
+        либо вообще не вызывает load_user (initial state останется).
+
+        Personal posteriors (`personal`, `personal_categories`) — opt-in
+        через Rule 9 § Cold start prior: dump без них = свежий prior
+        (новый user, no evidence yet)."""
+        self.user.gain.value     = max(0.0, min(1.0, float(d["dopamine_gain"])))
+        self.user.hyst.value     = max(0.0, min(1.0, float(d["serotonin_hysteresis"])))
+        self.user.aperture.value = max(0.0, min(1.0, float(d["norepinephrine_aperture"])))
+        self.user.plasticity.value = max(0.0, min(1.0, float(d["acetylcholine_plasticity"])))
+        self.user.damping.value  = max(0.0, min(1.0, float(d["gaba_damping"])))
+        self.burnout.value       = max(0.0, min(1.0, float(d["burnout"])))
+        self.agency.value        = max(0.0, min(1.0, float(d["agency"])))
+        self.valence.value       = max(-1.0, min(1.0, float(d["valence"])))
+        self.u_exp.value         = max(0.0, min(1.0, float(d["expectation"])))
+        self.activity_magnitude  = float(d["activity_magnitude"])  # clamp в setter
+        self.focus_residue       = max(0.0, min(1.0, float(d["focus_residue"])))
+        self.cognitive_load_today = max(0.0, min(1.0, float(d["cognitive_load_today"])))
+        self.day_summary = {str(k): dict(v) for k, v in d["day_summary"].items()
+                              if isinstance(v, dict)}
+        # TOD-scoped baselines — required dicts (могут быть пустые если HRV
+        # никогда не запускался; ключи _TOD должны присутствовать).
+        for t in _TOD:
+            self.u_exp_tod[t].value = max(0.0, min(1.0, float(d["expectation_by_tod"][t])))
+        arr = np.array([float(x) for x in d["expectation_vec"]], dtype=np.float32)
+        self.u_exp_vec.value = np.clip(arr, 0.0, 1.0).astype(np.float32)
+        for t in _TOD:
+            v = d["hrv_baseline_by_tod"][t]
+            ema = self.hrv_base_tod[t]
+            if v is None:
+                ema.value = 0.0
+                ema._seeded = False
+            else:
+                ema.value = max(0.0, min(1.0, float(v)))
+                ema._seeded = True
+        # `hrv` — None когда HRV не запущен (легитимная runtime variability,
+        # не legacy compat).
         hrv = d.get("hrv") or {}
         self.hrv_coherence = hrv.get("coherence")
         self.hrv_stress    = hrv.get("stress")
         self.hrv_rmssd     = hrv.get("rmssd")
-        # Feedback counter restore
-        fb_dump = d.get("_fb")
-        if isinstance(fb_dump, dict):
-            for k in self._FB_KINDS:
-                if k in fb_dump:
-                    try:
-                        self._fb[k] = int(fb_dump[k])
-                    except (TypeError, ValueError):
-                        pass
+        for k in self._FB_KINDS:
+            self._fb[k] = int(d["_fb"][k])
+        # Rule 9 § Cold start prior: личные posteriors могут отсутствовать
+        # (новый user без evidence) — оставляем prior'ы. Если есть — restore.
+        from .personal_state import PersonalState
+        personal_dump = d.get("personal") or {}
+        if isinstance(personal_dump, dict):
+            for axis in self.personal:
+                axis_dump = personal_dump.get(axis)
+                if isinstance(axis_dump, dict):
+                    self.personal[axis] = PersonalState.from_dict(axis_dump)
+        cat_dump = d.get("personal_categories") or {}
+        if isinstance(cat_dump, dict):
+            self.personal_categories = {
+                cat: PersonalState.from_dict(state_d)
+                for cat, state_d in cat_dump.items()
+                if isinstance(state_d, dict)
+            }
+        # Open Q #6: restore correlation tracker (optional — fresh tracker
+        # if dump missing means никаких observed correlations накоплено).
+        from .personal_state import SensorCorrelationTracker
+        self._sensor_correlations = SensorCorrelationTracker.from_dict(
+            d.get("sensor_correlations"))
+        # Slice 5b: restore per-loop calibrations (optional — fresh calibrations
+        # if missing → identity behavior at start).
+        from ..capacity.loop_engine import LoopCalibration, make_loop_calibrations
+        cal_dump = d.get("loop_calibrations") or {}
+        self._loop_calibrations = make_loop_calibrations()
+        if isinstance(cal_dump, dict):
+            for name, cal_d in cal_dump.items():
+                if name in self._loop_calibrations and isinstance(cal_d, dict):
+                    self._loop_calibrations[name] = LoopCalibration.from_dict(cal_d)
+        # Slice 5d: restore per-category recovery state (optional — fresh dict
+        # if missing → identity behavior at start, factor=1.0).
+        recovery_dump = d.get("category_recovery") or {}
+        self._category_recovery_state = {}
+        if isinstance(recovery_dump, dict):
+            for cat, cat_d in recovery_dump.items():
+                if not isinstance(cat_d, dict):
+                    continue
+                gaps = cat_d.get("gaps") or []
+                self._category_recovery_state[cat] = {
+                    "last_completion_ts": cat_d.get("last_completion_ts"),
+                    "gaps": deque(gaps, maxlen=self._CATEGORY_GAP_BUFFER_SIZE),
+                }
+        # Slice 5f: restore per-category contour posteriors.
+        from .personal_state import DistributionPosterior
+        contours_dump = d.get("personal_contours") or {}
+        self._personal_contours = {}
+        if isinstance(contours_dump, dict):
+            for cat, posterior_d in contours_dump.items():
+                if isinstance(posterior_d, dict):
+                    self._personal_contours[cat] = DistributionPosterior.from_dict(
+                        posterior_d)
+        # Slice 5g: restore per-category estimation ratio stats.
+        from .personal_state import RatioStats
+        ratio_dump = d.get("estimation_ratio_stats") or {}
+        self._estimation_ratio_stats = {}
+        if isinstance(ratio_dump, dict):
+            for cat, stats_d in ratio_dump.items():
+                if isinstance(stats_d, dict):
+                    self._estimation_ratio_stats[cat] = RatioStats.from_dict(stats_d)
 
     # ── Coupling + projections ────────────────────────────────────────────
 
@@ -800,19 +1371,57 @@ class РГК:
         return abs(float(self.hrv_coherence) - float(ema.value))
 
     def frequency_regime(self) -> str:
-        """Несущая частота: long_wave (coh>0.6 + rmssd>30 + ne<0.5) /
-        short_wave (coh<0.4 OR ne>0.75) / mixed / flat (no HRV).
-        См. docs/hrv-design.md § Frequency regime."""
+        """Несущая частота: long_wave / short_wave / mixed / flat.
+
+        Single-source (Slice 2 collapse 2026-05-02): derived из
+        `frequency_proximities()`. Equivalence — proximities используют
+        min/max над sigmoid'ами per-channel, threshold 0.5 на итоге даёт
+        идентичную семантику старому 4-way branching:
+          - long_wave > 0.5 ⇔ min(sigmoids) > 0.5 ⇔ all individual > 0.5
+            ⇔ hrv > 0.6 AND rmssd > 30 AND ne < 0.5
+          - short_wave > 0.5 ⇔ max(sigmoids) > 0.5 ⇔ any individual > 0.5
+            ⇔ hrv < 0.4 OR ne > 0.75
+
+        Discrete label для UI/log; decisions используют `frequency_proximities()`
+        напрямую. См. docs/hrv-design.md § Frequency regime.
+        """
         if self.hrv_coherence is None:
             return "flat"
-        hrv = float(self.hrv_coherence)
-        rmssd = float(self.hrv_rmssd or 0)
-        ne = float(self.user.aperture.value)
-        if hrv > 0.6 and rmssd > 30 and ne < 0.5:
+        p = self.frequency_proximities()
+        if p["long_wave"] > 0.5:
             return "long_wave"
-        if hrv < 0.4 or ne > 0.75:
+        if p["short_wave"] > 0.5:
             return "short_wave"
         return "mixed"
+
+    def frequency_proximities(self) -> dict:
+        """Slice 2 (Rule 8): continuous proximity к long_wave / short_wave anchors.
+
+        Без HRV → both 0.0 (flat). Иначе sigmoid distance от physiological
+        thresholds; values ∈ [0, 1] могут сосуществовать (smooth blending).
+        Decision layer (LLM hint, response cap) использует эти scalars
+        вместо `if regime == "X"` branching.
+
+        Math:
+          long_wave: peaks при hrv>0.6, rmssd>30ms, ne<0.5 (relaxed reflective).
+          short_wave: peaks при hrv<0.4 OR ne>0.75 (high arousal, low coherence).
+        """
+        if self.hrv_coherence is None:
+            return {"short_wave": 0.0, "long_wave": 0.0}
+        import math as _m
+        def _sig(x: float, gain: float = 6.0) -> float:
+            return 1.0 / (1.0 + _m.exp(-x * gain))
+        hrv = float(self.hrv_coherence)
+        rmssd_norm = float(self.hrv_rmssd or 0.0) / 80.0  # 80ms = excellent
+        ne = float(self.user.aperture.value)
+        # Long wave: high coherence + high rmssd + low arousal — все три
+        # должны быть above threshold; берём min (бутылочное горлышко).
+        long_wave = min(_sig(hrv - 0.6),
+                         _sig(rmssd_norm - 0.375),  # ~30ms
+                         _sig(0.5 - ne))
+        # Short wave: либо low coherence либо high arousal — берём max.
+        short_wave = max(_sig(0.4 - hrv), _sig(ne - 0.75))
+        return {"short_wave": short_wave, "long_wave": long_wave}
 
     def activity_zone(self) -> dict:
         """4-зонная classification (HRV coherence × activity_magnitude).
@@ -933,54 +1542,107 @@ class РГК:
         if domain == "named_state":
             # 8-region РГК-карта по 5D chem профилю. UserState.named_state
             # property делегирует сюда. См. user_state_map.py.
-            from .user_state_map import nearest_named_state
-            return nearest_named_state(
-                da=float(self.user.gain.value),
-                s=float(self.user.hyst.value),
-                ne=float(self.user.aperture.value),
-                ach=float(self.user.plasticity.value),
-                gaba=float(self.user.damping.value),
+            # Slice 3 (Rule 8): добавлено `proximities` continuous vector
+            # для decision layer — softmax(−d / scale) over 8 anchors.
+            from .user_state_map import nearest_named_state, named_state_proximities
+            da = float(self.user.gain.value)
+            s = float(self.user.hyst.value)
+            ne = float(self.user.aperture.value)
+            ach = float(self.user.plasticity.value)
+            gaba = float(self.user.damping.value)
+            result = nearest_named_state(da=da, s=s, ne=ne, ach=ach, gaba=gaba)
+            result["proximities"] = named_state_proximities(
+                da=da, s=s, ne=ne, ach=ach, gaba=gaba,
             )
+            return result
         if domain == "capacity":
             # Phase C 3-zone модель: phys/affect/cogload индикаторы + reasons.
             # UserState.capacity_* properties делегируют сюда; module-level
             # compute_capacity_indicators(user) — thin shim к project("capacity").
-            from .user_state import (
+            #
+            # Single-source compute (Slice 1 collapse 2026-05-02): per-contour
+            # sigmoid pressure ∈ [0, 1] первичен, UI labels (`*_ok` / `zone` /
+            # `reasons`) derived от sub-pressures > 0.5 — устраняет dual
+            # independent compute (n_ok из booleans + pressure из sigmoids).
+            from ..capacity.cognitive_load import (
                 CAPACITY_PHYS_COHERENCE_MIN, CAPACITY_PHYS_BURNOUT_MAX,
                 CAPACITY_AFFECT_SEROTONIN_MIN, CAPACITY_AFFECT_DOPAMINE_MIN,
                 CAPACITY_COGLOAD_MAX,
             )
+            from .personal_state import personal_threshold
+            import math as _m
+            def _sig(x: float, gain: float = 6.0) -> float:
+                return 1.0 / (1.0 + _m.exp(-x * gain))
+
             serotonin = float(self.user.hyst.value)
             burnout   = float(self.burnout.value)
             dopamine  = float(self.user.gain.value)
             cogload   = float(self.cognitive_load_today)
             coh       = self.hrv_coherence
+
+            # Slice 5h: personal-aware thresholds. Identity (hardcoded
+            # CAPACITY_*) до evidence_count >= CLT minimum (30); после —
+            # personal_baseline ± spread_k × safe_ci_width.
+            #   - "below": low values bad (coherence, serotonin, dopamine)
+            #             threshold = mean - 0.5σ
+            #   - "above": high values bad (burnout, cogload accumulators)
+            #             threshold = mean + 0.5σ
+            # Cogload не имеет direct posterior axis (это accumulator не
+            # chem level) — используем CAPACITY_COGLOAD_MAX hardcoded.
+            t_coh = personal_threshold(self.personal["hyst"],
+                                         CAPACITY_PHYS_COHERENCE_MIN,
+                                         direction="below")
+            t_burnout = personal_threshold(self.personal["burnout"],
+                                            CAPACITY_PHYS_BURNOUT_MAX,
+                                            direction="above")
+            t_sero = personal_threshold(self.personal["hyst"],
+                                          CAPACITY_AFFECT_SEROTONIN_MIN,
+                                          direction="below")
+            t_da = personal_threshold(self.personal["gain"],
+                                        CAPACITY_AFFECT_DOPAMINE_MIN,
+                                        direction="below")
+            t_cogload = CAPACITY_COGLOAD_MAX  # accumulator, no posterior axis
+
+            # Per-channel sigmoid distance from threshold (continuous primary).
+            burnout_pressure = _sig(burnout - t_burnout)
+            coh_pressure = (_sig(t_coh - float(coh))
+                            if coh is not None else 0.0)
+            phys_pressure = max(coh_pressure, burnout_pressure)
+            sero_pressure = _sig(t_sero - serotonin)
+            da_pressure   = _sig(t_da - dopamine)
+            affect_pressure = max(sero_pressure, da_pressure)
+            cogload_pressure = _sig(cogload - t_cogload)
+
+            # Reasons derived from individual sub-pressures > 0.5 (single source).
+            # Equivalence: sub_pressure > 0.5 ⇔ raw value past hard threshold
+            # (since _sig(0)=0.5, sub_pressure>0.5 iff x>0).
             reasons: list[str] = []
-            if coh is not None:
-                coh_ok = float(coh) > CAPACITY_PHYS_COHERENCE_MIN
-                burnout_ok = burnout < CAPACITY_PHYS_BURNOUT_MAX
-                phys_ok = coh_ok and burnout_ok
-                if not coh_ok:    reasons.append("hrv_coherence_low")
-                if not burnout_ok: reasons.append("burnout_high")
-            else:
-                burnout_ok = burnout < CAPACITY_PHYS_BURNOUT_MAX
-                phys_ok = burnout_ok
-                if not burnout_ok: reasons.append("burnout_high")
-            sero_ok = serotonin > CAPACITY_AFFECT_SEROTONIN_MIN
-            da_ok   = dopamine  > CAPACITY_AFFECT_DOPAMINE_MIN
-            affect_ok = sero_ok and da_ok
-            if not sero_ok: reasons.append("serotonin_low")
-            if not da_ok:   reasons.append("dopamine_low")
-            cogload_ok = cogload < CAPACITY_COGLOAD_MAX
-            if not cogload_ok: reasons.append("cogload_high")
+            if coh is not None and coh_pressure > 0.5:
+                reasons.append("hrv_coherence_low")
+            if burnout_pressure > 0.5: reasons.append("burnout_high")
+            if sero_pressure    > 0.5: reasons.append("serotonin_low")
+            if da_pressure      > 0.5: reasons.append("dopamine_low")
+            if cogload_pressure > 0.5: reasons.append("cogload_high")
+
+            # UI labels derived from per-contour pressure (single source).
+            # max(a, b) < 0.5 ⇔ a<0.5 AND b<0.5 — preserves AND semantics
+            # старого `coh_ok and burnout_ok` / `sero_ok and da_ok`.
+            phys_ok    = phys_pressure    < 0.5
+            affect_ok  = affect_pressure  < 0.5
+            cogload_ok = cogload_pressure < 0.5
             n_ok = sum([phys_ok, affect_ok, cogload_ok])
             zone = "green" if n_ok == 3 else "yellow" if n_ok == 2 else "red"
+
             return {
                 "phys_ok": phys_ok,
                 "affect_ok": affect_ok,
                 "cogload_ok": cogload_ok,
                 "reasons": reasons,
                 "zone": zone,
+                "phys_pressure":    phys_pressure,
+                "affect_pressure":  affect_pressure,
+                "cogload_pressure": cogload_pressure,
+                "pressure":         max(phys_pressure, affect_pressure, cogload_pressure),
             }
         return {}
 
@@ -1018,148 +1680,9 @@ def reset_global_rgk() -> "РГК":
 # 4. Identity diagnostic — прогон фиксированного event sequence
 # ────────────────────────────────────────────────────────────────────────────
 
-def _run_identity_sequence() -> "РГК":
-    """Reproduce фиксированный event sequence из tests/test_metric_identity.py.
-
-    Цель: после прогона значения через `project()` сравнить с EXPECTED
-    snapshot (зафиксирован 2026-04-24 на legacy-коде).
-    """
-    r = РГК()
-    # Fixate TOD для repeatability (вместо реального datetime.now()).
-    r._current_tod = lambda: "day"
-
-    # User events
-    for _ in range(5):
-        r.u_hrv(coherence=0.6, stress=0.3, rmssd=40.0)
-    for _ in range(10):
-        r.u_engage(signal=0.65)
-    for _ in range(3):
-        r.u_feedback("accepted")
-    for _ in range(2):
-        r.u_feedback("rejected")
-    for s in (0.4, 0.2, -0.1, 0.5, 0.3):
-        r.u_chat(s)
-    r.u_plan(completed=3, planned=5)
-    r.u_energy(decisions=20)
-    for _ in range(10):
-        r.tick_u_pred()
-
-    # System events
-    for d, wc, w in [
-        (0.4,  [0.1, -0.05, 0.2],   [0.3,  0.4,  0.3]),
-        (0.3,  [0.05, -0.02, 0.1],  [0.35, 0.3,  0.35]),
-        (0.5,  [0.0, 0.0, 0.1],     [0.25, 0.45, 0.3]),
-        (0.2,  [-0.05, 0.1, -0.02], [0.4,  0.3,  0.3]),
-        (0.45, [0.1, 0.05, -0.05],  [0.3,  0.3,  0.4]),
-    ]:
-        r.s_graph(d=d, w_change=wc, weights=w)
-    for _ in range(3):
-        r.tick_s_pred()
-    r.s_outcome(prior=0.5, posterior=0.7)
-    r.s_outcome(prior=0.6, posterior=0.55)
-
-    # Pressure events
-    r.p_conflict(d=0.7, serotonin=0.4)
-    r.p_conflict(d=0.65, serotonin=0.45)
-    for _ in range(20):
-        r.p_tick(dt=60.0, sync_err=0.5, imbalance=0.3)
-
-    return r
-
-
-# EXPECTED captured 2026-04-24 на legacy commit (mirror tests/test_metric_identity.py)
-EXPECTED_USER = {
-    "dopamine_gain": 0.566345, "serotonin_hysteresis": 0.540951, "norepinephrine_aperture": 0.418098,
-    "valence": 0.103027, "burnout": 0.19, "agency": 0.505,
-    "expectation": 0.517369,
-    "expectation_by_tod": {"morning": 0.5, "day": 0.517369,
-                            "evening": 0.5, "night": 0.5},
-    "expectation_vec": [0.529848, 0.518119, 0.463763, 0.5, 0.5],
-    "hrv_baseline_by_tod": {"morning": None, "day": 0.6,
-                              "evening": None, "night": None},
-    "vector": [0.566345, 0.540951, 0.418098, 0.5, 0.5],
-    "surprise": 0.03628, "imbalance": 0.062759,
-}
-EXPECTED_SYS = {
-    "dopamine_gain": 0.424359, "serotonin_hysteresis": 0.598492, "norepinephrine_aperture": 0.700003,
-    "expectation_vec": [0.495359, 0.508601, 0.517466, 0.5, 0.5],
-    "gamma": 2.84317, "recent_rpe": -0.15, "self_imbalance": 0.215502,
-    "vector": [0.424359, 0.598492, 0.700003, 0.5, 0.5],
-}
-EXPECTED_FREEZE = {
-    "conflict_accumulator": 0.004225, "silence_pressure": 0.001984,
-    "imbalance_pressure": 0.004138, "sync_error_ema_fast": 0.081833,
-    "sync_error_ema_slow": 0.001333, "display_burnout": 0.004225,
-    "active": False,
-}
-
-
-def _diff(label: str, got, exp, tol: float = 1e-5) -> tuple[int, int]:
-    """Recursive comparator. Returns (n_ok, n_diff)."""
-    if isinstance(exp, dict):
-        ok = bad = 0
-        for k, v in exp.items():
-            sub_ok, sub_bad = _diff(f"{label}.{k}",
-                                     got.get(k) if isinstance(got, dict) else None, v, tol)
-            ok += sub_ok; bad += sub_bad
-        return ok, bad
-    if isinstance(exp, (list, tuple)):
-        ok = bad = 0
-        for i, e in enumerate(exp):
-            g = got[i] if isinstance(got, (list, tuple)) and i < len(got) else None
-            sub_ok, sub_bad = _diff(f"{label}[{i}]", g, e, tol)
-            ok += sub_ok; bad += sub_bad
-        return ok, bad
-    if exp is None or got is None:
-        same = (exp is None and got is None)
-        tag = "OK  " if same else "MISS"
-        print(f"  [{tag}] {label:50s}  got={got}  exp={exp}")
-        return (1, 0) if same else (0, 1)
-    if isinstance(exp, bool):
-        same = bool(got) == exp
-        tag = "OK  " if same else "DIFF"
-        print(f"  [{tag}] {label:50s}  got={got}  exp={exp}")
-        return (1, 0) if same else (0, 1)
-    try:
-        d = abs(float(got) - float(exp))
-        same = d < tol
-        tag = "OK  " if same else "DIFF"
-        print(f"  [{tag}] {label:50s}  got={float(got): .6f}  exp={float(exp): .6f}  Δ={d:.2e}")
-        return (1, 0) if same else (0, 1)
-    except (TypeError, ValueError):
-        same = got == exp
-        tag = "OK  " if same else "DIFF"
-        print(f"  [{tag}] {label:50s}  got={got}  exp={exp}")
-        return (1, 0) if same else (0, 1)
-
-
-if __name__ == "__main__":
-    rgk = _run_identity_sequence()
-
-    print("=" * 78)
-    print("РГК prototype identity check vs legacy EXPECTED (TOL=1e-5)")
-    print("=" * 78)
-
-    print("\n── domain: user_state ──")
-    u_ok, u_bad = _diff("user", rgk.project("user_state"), EXPECTED_USER)
-
-    print("\n── domain: system (Neurochem) ──")
-    s_ok, s_bad = _diff("sys", rgk.project("system"), EXPECTED_SYS)
-
-    print("\n── domain: freeze (ProtectiveFreeze) ──")
-    f_ok, f_bad = _diff("pf", rgk.project("freeze"), EXPECTED_FREEZE)
-
-    print("\n── new diagnostic (РГК-only): balance + R/C ──")
-    bal = rgk.project("balance")
-    print(f"  user.balance   = {bal['user']:.4f}  (≈1.0 = резонанс)")
-    print(f"  system.balance = {bal['system']:.4f}")
-    print(f"  user.mode/system.mode = {bal['user_mode']}/{bal['system_mode']}")
-    print(f"  coupling sync_error    = {rgk.sync_error():.4f}")
-
-    total_ok = u_ok + s_ok + f_ok
-    total_bad = u_bad + s_bad + f_bad
-    print("\n" + "=" * 78)
-    print(f"SUMMARY:  {total_ok} OK  /  {total_bad} DIFF/MISS  "
-          f"({total_ok}/{total_ok + total_bad} = "
-          f"{100.0*total_ok/(total_ok+total_bad):.1f}%)")
-    print("=" * 78)
+# Note (2026-05-01 Slice 0g+): legacy `_run_identity_sequence` + EXPECTED_*
+# constants + `_diff` + `__main__` debug script removed.
+# Они валидировали EMA-based user side (Decays.USER_*); user side теперь
+# PersonalState projection (Rule 9) — те snapshot values нерелевантны.
+# Если нужен debug entry — `python -c "from src.substrate.rgk import РГК;
+# rgk = РГК(); rgk.u_hrv(0.6, 0.3, 40.0); print(rgk.project('user_state'))"`.

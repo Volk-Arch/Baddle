@@ -42,6 +42,78 @@ Workspace — **не отдельная подсистема**, это **tempora
 
 ---
 
+## API живой реализации
+
+[src/memory/workspace.py](../src/memory/workspace.py) — public functions:
+
+| Function | Что делает |
+|---|---|
+| `add(actor, action_kind, text, urgency=0.5, ttl_seconds=3600, accumulate=True, dedup_key=None, context=None, extras=None) → int` | Создать workspace-ноду через `record_action(scope="workspace", expires_at=now+ttl)`. `dedup_key` — повторный add с тем же key возвращает существующую pending-ноду. `accumulate=True` triggers cross-processing на N similar (см. ниже). |
+| `record_committed(actor, action_kind, text, urgency=0.5, accumulate=False, ttl_seconds=3600, dedup_key=None, context=None, extras=None) → Optional[int]` | `add()` + immediate `commit()`. Один helper для explicit-emit источников (chat msgs, alerts, briefings) — нода живёт в workspace миллисекунды, потом promote в LTM. Swallow exceptions. |
+| `list_pending(now=None) → list[dict]` | Все workspace-ноды с `expires_at > now`. |
+| `select(now=None, max_emit=1) → list[int]` | Convergence rule: drop expired → immediate (`accumulate=False`) preempt → push-mute penalty (см. ниже) → urgency-sort → top-`max_emit`. Не мутирует. |
+| `commit(node_indices) → int` | Promote workspace-ноды в LTM: `scope="graph"`, `expires_at=None`, `committed_at=now`. Returns count actually promoted. |
+| `archive_expired(now=None) → int` | Workspace-ноды с истёкшим TTL → `scope="archived"`. Не удаляются (post-hoc trace). |
+| `archive_by_dedup(dedup_key) → int` | Workspace-ноды с `dedup_key` → `scope="archived"`. Используется при «отозвать probe» когда юзер ответил (W16.2 `/analogy/answer`). |
+| `list_recent_alerts(since_ts) → list[dict]` | UI poll path (`/assist/alerts`): committed `actor='baddle'` ноды с `severity` field + `committed_at > since_ts`. Заменяет legacy `_alerts_queue`. |
+| `list_recent_bridges(since_ts=0.0, limit=10) → list[dict]` | DMN/scout findings: committed action nodes с `action_kind ∈ BRIDGE_KINDS`. Sort `committed_at` desc. Заменяет `_recent_bridges` deque (W14.5c-3). |
+| `synthesize_similar(node_idxs) → Optional[int]` | N pending ноды → 1 синтезированный кандидат (text concat + max urgency + first source's severity). Sources mark'аются `superseded_by`. |
+| `_maybe_cross_process(action_kind)` | Если ≥ `THRESHOLD_SIMILAR_CANDIDATES` (=3) pending `accumulate=True` ноды одного `action_kind` без `synthesized_from` / `superseded_by` — auto-trigger `synthesize_similar`. |
+
+### W14.9 — Lazy LTM recall queue
+
+Дневной hot path не делает broad LTM recall на каждое user-message; вместо — opt-in note-query на committed-ноде, обработать W14.8 ночью.
+
+| Function | Что делает |
+|---|---|
+| `add_note_query(node_id, query_text, source="execute_deep") → bool` | Прикрепить query (≤300 chars) к `node["notes"]["queries"]`. Trigger: max_tokens cap'нул retrieval, или low-confidence ответ — note query, ночью обработается. |
+| `list_pending_queries() → list[(node_idx, query_idx, query_dict)]` | Snapshot всех unanswered queries — input для W14.8 batch processing. |
+| `mark_query_answered(node_id, query_idx) → bool` | После того как W14.8 повесил answer в next-morning workspace. |
+
+**Status:** ✅ closed 2026-05-02. Wiring A — `/assist/recall` endpoint (synchronous, source `explicit_recall`). Wiring B — `execute_deep` exit-by-stall/max_steps вешает query на goal node (source `execute_deep_stall_safety` / `execute_deep_max_steps_reached`), [src/assistant_exec.py § final_collapse](../src/assistant_exec.py). Wiring C — `/assist` reply через `is_low_confidence_reply(text)` ([src/process/detectors.py](../src/process/detectors.py)) вешает query на committed reply (source `assist_low_conf`).
+
+### Constants
+
+```python
+PUSH_KINDS = frozenset({
+    "alert", "observation_suggestion", "sync_seeking", "dmn_bridge",
+    "scout", "brief_morning", "brief_weekly", "overnight_insight",
+    "analogy_probe",
+})  # action_kinds которые получают counter-wave penalty при push_muted
+
+COUNTER_WAVE_PENALTY = 0.3
+DEFAULT_TTL_SECONDS = 3600.0           # 1 час
+THRESHOLD_SIMILAR_CANDIDATES = 3       # cross-processing trigger threshold
+
+BRIDGE_KINDS = frozenset({
+    "dmn_bridge", "scout_bridge", "dmn_deep",
+    "dmn_converge_pump", "dmn_converge_synthesis",
+})  # для list_recent_bridges
+```
+
+### Push-mute mechanic
+
+`select()` берёт `is_push_muted(rgk)` (`mode == 'C'` OR `balance() > 1.5`) — если True, `_effective_urgency` understanding: `u -= COUNTER_WAVE_PENALTY` для `action_kind ∈ PUSH_KINDS`. Counter-wave (mode) и гиперрезонанс (balance) — два независимых триггера одной подавляющей логики.
+
+### Night cycle integration
+
+[src/process/night_cycle.py:_integrate_workspace](../src/process/night_cycle.py) — Phase 1 ночного cycle вызывает workspace processing на pending nodes (sequential integration, см. ниже § «Ночной режим»).
+
+### Composite quality(N)
+
+[`night_cycle._quality(node)`](../src/process/night_cycle.py) — weighted sum по 4 каналам, заменил MVP «quality = urgency only»:
+
+| Канал | Вес | Что измеряет |
+|---|---|---|
+| `urgency` | 0.45 | Primary push signal — dominant вес |
+| `recency` | 0.25 | `exp(-age_h × ln(2) / 24h)`, half-life 24h — newer = relevant для night integration |
+| `evidence` | 0.20 | `min(1, len/5)` — supports/contradicts items через `_bump_evidence` |
+| `references` | 0.10 | `min(1, len/3)` — overnight_insight refs / synthesized_from |
+
+Sort by `_quality(node)` desc. `WORKSPACE_QUALITY_THRESHOLD=0.2` cut-off. **Semantic shift:** свежая low-urgency нода больше НЕ archive'ится автоматически (recency вытягивает); stale low-urgency без evidence/refs archive как раньше.
+
+---
+
 ## Кратковременная и долговременная память
 
 Это закрывает разрыв между cognitive ambition и текущей архитектурой. Сейчас Baddle не имеет working memory — только LTM (граф). Это значит:
@@ -59,7 +131,7 @@ Workspace вводит **STM-слой**:
 
 **Перенос STM → LTM** — это уже существующая `consolidation.py` логика, переосмысленная: ночной cycle забирает workspace-ноды которые **выжили** (frequent access, used in synthesis, accumulated supporting evidence) и переводит их в LTM (убирает `expires_at`). Остальные expire или archive — отбор по тем же hebbian-принципам что в [world-model § Естественный отбор мыслей](world-model.md).
 
-Это закрывает [TODO Backlog #11](../planning/TODO.md) «Оперативная vs долговременная память» — естественное следствие workspace-as-scope, не отдельная подсистема.
+Это закрывает старый Backlog #11 «Оперативная vs долговременная память» (✅ done 2026-04-30 — see memory snapshot) — естественное следствие workspace-as-scope, не отдельная подсистема.
 
 ---
 
@@ -229,14 +301,38 @@ User message проходит через тот же workspace, просто imm
 
 ---
 
-## Открытые вопросы
+## Архитектурные решения (отклонения от изначального дизайна)
 
-1. **Workspace vs Dispatcher — слить или раздельно?** Dispatcher работает с immediate alerts; workspace — с накоплением. Возможна полная унификация (workspace c immediate flag = dispatcher behavior). Решить после prototype.
-2. **`accumulate=True/False` — hardcoded per source или driven by `r.user.mode`?** В `mode=C` всё переходит на accumulate (counter-wave: пауза вместо давления)?
-3. **Persistence overhead.** jsonl на каждый add/process/commit может стать hot path. Возможна in-memory + flush on tick.
-4. **Как scout/SmartDC активируются в workspace?** Trigger по counter > N similar candidates? Или каждый workspace tick? Performance vs latency.
-5. **Pruning policy.** Что с ноды которые expire без commit? Полный delete или archive (для post-hoc analysis «что не дошло до broadcast»)?
+Реализация W14.1-W14.11 (2026-04-29 → 2026-05-02) показала где исходный дизайн встретил реальность. Сохраняем для понимания «почему так, а не иначе»:
+
+1. **`source` field → `action_kind` taxonomy.** Изначально планировался отдельный `source` field на workspace-нодах. Заменён на единую Action Memory taxonomy (`action_kind`: user_chat / baddle_reply / brief_morning / sync_seeking / observation_suggestion / dmn_bridge / etc.). Согласует с [Правилом 6](architecture-rules.md) — единый taxonomy событий, без parallel taxonomy.
+
+2. **`actor` расширен `baddle` → `baddle | user`.** Изначально workspace был только для baddle-side decisions. Реальность: `user_chat` тоже идёт через workspace для cross-processing над user msgs (3 повторяющихся sync_seeking → один insight). Single path для всех events.
+
+3. **`commit()` не пишет parallel jsonl.** Изначально планировался `data/chat_log.jsonl` для UI delivery. Реальность: scope mutation only — UI читает committed actions через `list_recent_alerts` / `list_recent_bridges` graph queries. Single source of truth (граф). Параллельный `chat_history.jsonl` остаётся для UI presentation (msg + card formatting), но это complementary layer ([src/chat/history.py](../src/chat/history.py)).
+
+4. **Briefings/bridges immediate, не accumulating.** Изначально `accumulate=True, urgency=0.6, ttl=3600` — накопление через select cycle. Реальность: briefings = explicit user POST request (`/assist/morning`, `/assist/weekly`); bridges produced через explicit `pump.scout` calls — нет потока кандидатов для накопления. Immediate `record_committed` adequate. Если позже появится auto-morning brief / background scout каждые 5 мин — переключим на accumulating path.
+
+5. **Generic `synthesize_similar` (W14.5), per-kind strategies deferred.** Изначально per-kind: `pump.scout` для sync_seeking, `consolidation._collapse_cluster_to_node` для observation_suggestion, SmartDC для alerts. Реальность: generic text-aggregation для всех kinds (text concat + max urgency + first source's severity). Per-kind переключение по `action_kind` — work для будущих волн когда будут реальные accumulating flows за пределами `observation_suggestion`. Loop protection через `synthesized_from` + `superseded_by` filters в candidates pool.
+
+6. **Composite quality(N) — все 4 канала, не только urgency.** MVP archive cutoff был `urgency < 0.2`. Replaced 2026-05-02 на weighted composite (см. § Composite quality(N) выше). Power formula closed (Slice 5) → исходный blocker rationale (W15 territory) снят.
+
+7. **W14.9 lazy LTM recall — все 3 wiring закрыты.** Wiring B (execute_deep) и C (assist low-conf) изначально ждали W15 Power.cogload + W16 analogy injection. После Slice 5 closure cogload_pressure доступен через `rgk.capacity()`; uncertainty markers уже детектируются `is_low_confidence_reply` / `text_surprise_score`. Решено не ждать energy-driven retrieval gate — exit_reason достаточен как сигнал «hot path не сошёлся».
 
 ---
 
-**Связано:** [architecture-rules § Правило 3](architecture-rules.md), [universe-as-git § Глава 8 (divergence/convergence)](universe-as-git.md), [world-model § Механика 3+4 (естественный отбор + затухание циклов)](world-model.md), [planning/workspace-design.md](../planning/workspace-design.md) — implementation план.
+## Решённые архитектурные вопросы
+
+5 вопросов исходного дизайна — все имеют resolution в живой реализации:
+
+| # | Вопрос | Resolution |
+|---|---|---|
+| 1 | Workspace vs Dispatcher — слить или раздельно | **Hybrid kept.** Dispatcher остаётся как pre-emit gate (counter-wave/budget/dedup/expired для non-accumulating); accumulating bypass'ят counter-wave+budget (workspace.select их применяет на pending), но keep dedup+expired в Dispatcher. См. W14.3 в git log. |
+| 2 | `accumulate=True/False` — hardcoded или driven `r.user.mode` | **Hardcoded per source + push-mute mechanic.** `accumulate` задаётся источником (immediate для critical alerts / chat reply, accumulating для observation suggestions). Mode `C` влияет через `is_push_muted(rgk)` (см. § Push-mute mechanic) — penalty на `_effective_urgency`, не на `accumulate` flag. |
+| 3 | Persistence overhead на add/select/commit | **In-memory `_graph` only.** Workspace nodes живут в общем `_graph["nodes"]` с `scope="workspace"`, persistence через consolidation/save flow (как обычные ноды). Нет separate jsonl. |
+| 4 | Cross-processing trigger — counter или periodic | **Counter-based.** `_maybe_cross_process(action_kind)` triggers при `add()` если ≥ `THRESHOLD_SIMILAR_CANDIDATES=3` similar accumulating ноды. Не periodic tick — реагирует на actual flow. |
+| 5 | Pruning policy для expired без commit | **Soft-delete через scope mutation.** `archive_expired()` (periodic 10 мин) → `scope="archived"` + `archived_at`. Не hard delete — post-hoc trace остаётся в графе. `archive_by_dedup(key)` для probe withdrawal. |
+
+---
+
+**Связано:** [architecture-rules § Правило 3](architecture-rules.md), [universe-as-git § Глава 8 (divergence/convergence)](universe-as-git.md), [world-model § Механика 3+4 (естественный отбор + затухание циклов)](world-model.md).

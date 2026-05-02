@@ -127,8 +127,9 @@ def _briefing_bridges(loop=None) -> Optional[dict]:
 
 
 def _bridges_for_status(limit: int = 5) -> list:
-    """Helper для get_status: legacy формат [{ts, text, source, quality}]
-    из committed bridge actions. UI продолжает читать тот же shape.
+    """Helper для get_status — UI shape contract:
+    [{ts, text, source, quality}] из committed bridge actions
+    (read frontend через /loop/status).
     """
     from ..memory import workspace
     nodes = workspace.list_recent_bridges(since_ts=0.0, limit=limit)
@@ -141,7 +142,7 @@ def _bridges_for_status(limit: int = 5) -> list:
 
 
 def _last_bridge_for_status() -> Optional[dict]:
-    """Last bridge для DMN gate diagnostics (legacy shape)."""
+    """Last bridge для DMN gate diagnostics (UI shape contract)."""
     items = _bridges_for_status(limit=1)
     return items[0] if items else None
 
@@ -231,24 +232,25 @@ def _briefing_food(loop) -> Optional[dict]:
 
 
 def _briefing_tasks(loop=None) -> Optional[dict]:
-    """W12 part А: morning task suggestions per capacity zone.
+    """Slice 1 (Rule 8): continuous capacity-aware briefing.
 
-    Algorithm: capacity_zone → select_tasks_for_briefing → up to N tasks
-    отсортированных по priority (deadline urgent → touched → deferred →
-    scheduled → backlog) + diversified by category.
-
-    Render: title с count, subtitle первой задачи, action buttons на
-    каждую (UI рендерит как кнопки `task_start:<id>`).
+    Algorithm: capacity_pressure ∈ [0, 1] → select_tasks_for_briefing →
+    up to N tasks (smooth gradient, ниже pressure меньше budget) priority-
+    sorted + diversified by category.
     """
-    user = get_global_state().get_metrics().get("user_state") or {}
-    cap_zone = user.get("capacity_zone") or "green"
+    from ..substrate import get_global_rgk
+    rgk = get_global_rgk()
+    cap = rgk.project("capacity")
+    pressure = float(cap.get("pressure", 0.0))
 
     from ..storage import tasks as tasks_module
-    candidates = tasks_module.select_tasks_for_briefing(cap_zone)
+    # Slice 5 Phase D: pass rgk → per-contour vector cost filter после complexity.
+    candidates = tasks_module.select_tasks_for_briefing(pressure, rgk=rgk)
     if not candidates:
-        if cap_zone == "red":
+        # High-pressure rest hint (pressure >= 0.66 ≈ 2 of 3 contours overloaded)
+        if pressure >= 0.66:
             return {"emoji": "🔴", "title": "Сегодня — отдых",
-                    "subtitle": "capacity red — задачи не предлагаю",
+                    "subtitle": f"capacity pressure {pressure:.2f} — задачи не предлагаю",
                     "kind": "warn"}
         return None
 
@@ -301,12 +303,96 @@ def _briefing_touched_yesterday(loop=None) -> Optional[dict]:
     }
 
 
+# ── W16.4 — Adiabatic adjustment (thin glue над W16.2 + W16.5) ──────────
+# Briefing section про top axis drift — context для interactive probe который
+# отдельно эмитится через detect_axis_mismatch_probe (если drift > 0.4).
+# Адиабатика = медленная настройка: morning context — лучшее время для
+# re-tuning ткани перед активным днём.
+
+_AXIS_LABELS_RU = {
+    "dopamine_gain":            "мотивация (DA)",
+    "serotonin_hysteresis":     "терпение (5-HT)",
+    "norepinephrine_aperture":  "фокус (NE)",
+    "acetylcholine_plasticity": "обучение (ACh)",
+    "gaba_damping":             "границы (GABA)",
+}
+
+
+def _briefing_resonance_check(loop) -> Optional[dict]:
+    """W16.4 adiabatic adjustment — interactive probe в morning briefing.
+
+    «Адиабатика» = медленная re-настройка ткани в low-pressure окне (утро).
+    Spec: при drift по axis генерируем analogy probe прямо в briefing — у
+    юзера есть слот на ответ перед активным днём.
+
+    Двухуровневая логика:
+      - drift < 0.3                → skip (нет существенного дрейфа)
+      - drift в [0.3, 0.4)         → info-only section, без probe (heads-up)
+      - drift >= 0.4               → kind="probe" с inline textarea + submit
+
+    Probe pulls вопрос через `pick_analogy("axis", axis_name=max_axis)` и
+    тут же `mark_emitted` — это **rate-limit coordination** с W16.2:
+    detect_axis_mismatch_probe в течение дня не дублирует тот же probe
+    (pick_analogy вернёт None из-за cooldown 24h).
+
+    Если сегодня тот axis уже был эмитнут (cooldown active) — pick_analogy
+    возвращает None, section deвgrades в info-only.
+    """
+    try:
+        from ..substrate.rgk import get_global_rgk
+        rgk = get_global_rgk()
+        wave = rgk.sync_error_wave()
+        max_val = float(wave.get("max_value") or 0)
+        if max_val < 0.3:
+            return None
+        max_axis = wave.get("max_axis") or ""
+        label = _AXIS_LABELS_RU.get(max_axis, max_axis)
+
+        # Tier 1 — info-only при умеренном drift
+        if max_val < 0.4:
+            return {
+                "emoji":    "📡",
+                "title":    f"Слежу: {label}",
+                "subtitle": f"Drift {max_val:.2f} — в коридоре, мягкая настройка.",
+                "kind":     "info",
+            }
+
+        # Tier 2 — interactive probe при существенном drift
+        from ..transfer.analogies import pick_analogy, mark_emitted
+        question = pick_analogy("axis", axis_name=max_axis) if max_axis else None
+
+        if question is None:
+            # Rate-limited (already emitted today для этого axis) — info fallback
+            return {
+                "emoji":    "📡",
+                "title":    f"Drift: {label}",
+                "subtitle": f"{max_val:.2f} — probe сегодня уже был. Завтра следующий.",
+                "kind":     "info",
+            }
+
+        # Mark emitted — detect_axis_mismatch_probe в течение дня не дублирует
+        mark_emitted(question)
+        return {
+            "emoji":           "📡",
+            "title":           question.text_ru,
+            "subtitle":        f"axis {label} · drift {max_val:.2f} → target {question.target_state_key}",
+            "kind":            "probe",
+            "question_key":    question.key,
+            "deficit_kind":    question.deficit_kind,
+            "target_state_key": question.target_state_key,
+        }
+    except Exception as e:
+        log.debug(f"[briefing_resonance_check] failed: {e}")
+        return None
+
+
 # Order = render order. Skip section'у легко: убрать строку из registry.
 _BRIEFING_SECTIONS: list = [
     ("sleep",      _briefing_sleep),
     ("checkin",    _briefing_checkin),
     ("recovery",   _briefing_recovery),
     ("capacity",   _briefing_capacity),
+    ("resonance",  _briefing_resonance_check),   # W16.4 — после capacity factual
     ("touched",    _briefing_touched_yesterday),
     ("bridges",    _briefing_bridges),
     ("yesterday",  _briefing_yesterday),
