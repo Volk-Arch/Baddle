@@ -1,6 +1,6 @@
 """Tests for PersonalState — substrate primitive с posterior (Rule 9, Slice 0).
 
-См. src/substrate/personal_state.py + planning/continuous-substrate.md.
+См. src/substrate/personal_state.py + docs/continuous-substrate.md.
 """
 import pytest
 

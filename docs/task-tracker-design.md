@@ -40,7 +40,7 @@
 
 ### Power inputs (data layer, 2026-05-01)
 
-Каждое поле опционально; None → derive в Slice 5 ([continuous-substrate § Slice 5](../planning/continuous-substrate.md)). Не комбинируются формулой здесь — это just data.
+Каждое поле опционально; None → derive в Slice 5 ([continuous-substrate § Slice 5](continuous-substrate.md)). Не комбинируются формулой здесь — это just data.
 
 - **volume (V) ∈ [0, 1]** — масштаб задачи: сколько шагов / переключений / контента. Отдельно от `estimated_duration_min`: V — относительный масштаб, duration — конкретные минуты.
 - **uncertainty (U) ∈ [0, 1]** — сколько неизвестных требует prediction в процессе.
@@ -51,7 +51,7 @@ P (time pressure) — derived от `deadline + estimated_duration_min` в мом
 
 Все поля, кроме текста и статуса, опциональны. Минимальная задача — просто текст, Baddle помогает довести до более структурированного вида через LLM-parse / evening retro prompt.
 
-**Связь с Правилом 9:** Power inputs — это observed user judgments на момент создания. Personal posteriors (Rule 9) живут на substrate level (см. [continuous-substrate § Slice 0](../planning/continuous-substrate.md)), не на task fields. Task просто хранит что юзер сказал; substrate знает что это значит для **этого** юзера через personal scale.
+**Связь с Правилом 9:** Power inputs — это observed user judgments на момент создания. Personal posteriors (Rule 9) живут на substrate level (см. [continuous-substrate § Slice 0](continuous-substrate.md)), не на task fields. Task просто хранит что юзер сказал; substrate знает что это значит для **этого** юзера через personal scale.
 
 ---
 

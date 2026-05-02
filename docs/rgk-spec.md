@@ -2,7 +2,7 @@
 
 > Зафиксировано 2026-04-25. Единая физическая модель — волновая физика + 5-axis нейрохимия + порог с гистерезисом + R/C режимы.
 >
-> **Реализация:** Phase A+B+C+D (5-axis substrate + dual-pool→3-zone capacity + MetricRegistry + Signal/Dispatcher) closed 2026-04-25; Slice 0 (Rule 9: substrate parameters = personal posteriors через PersonalState) closed 2026-05-01. User-side `_rgk.user` теперь projection от 8 axes posteriors; system-side остался EMA-based. Decision layer (Slices 1-9) перешёл на continuous реализацию (capacity_pressure / frequency_proximities / named_state proximities / loop engine) — см. [planning/continuous-substrate.md](../planning/continuous-substrate.md).
+> **Реализация:** Phase A+B+C+D (5-axis substrate + dual-pool→3-zone capacity + MetricRegistry + Signal/Dispatcher) closed 2026-04-25; Slice 0 (Rule 9: substrate parameters = personal posteriors через PersonalState) closed 2026-05-01. User-side `_rgk.user` теперь projection от 8 axes posteriors; system-side остался EMA-based. Decision layer (Slices 1-9) перешёл на continuous реализацию (capacity_pressure / frequency_proximities / named_state proximities / loop engine) — см. [docs/continuous-substrate.md](continuous-substrate.md).
 
 ---
 

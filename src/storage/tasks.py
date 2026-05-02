@@ -11,7 +11,7 @@ Storage: `data/tasks.jsonl` append-only через `JsonlStore`.
 
 **Power inputs (data layer, 2026-05-01):** task несёт V/U/interest/contours
 как observable inputs от user/LLM. Activation (cost projection vs personal
-capacity, loop engine) — Slice 5 continuous-substrate refactor; здесь только
+capacity, loop engine) — Slice 5 в docs/continuous-substrate.md; здесь только
 data. См. [docs/power.md § Two-layer split](../docs/power.md).
 
 Events:
@@ -50,7 +50,7 @@ P (time pressure) — derived от `deadline + estimated_duration_min` в мом
 projection (Slice 5), не хранится отдельно.
 
 Все V/U/interest hold scalar observations. Personal posteriors (Rule 9) —
-substrate level (см. [planning/continuous-substrate.md § Slice 0]),
+substrate level (см. [docs/continuous-substrate.md § Personal substrate layer]),
 не на task fields.
 """
 from __future__ import annotations

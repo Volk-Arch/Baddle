@@ -8,7 +8,7 @@
 > - [docs/positioning.md](../docs/positioning.md) — AHI vs AGI, что это за класс инструмента.
 > - [docs/rgk-spec.md](../docs/rgk-spec.md) — физическая модель + 10 testable claims.
 > - [docs/workspace.md](../docs/workspace.md) — рабочая память (STM) между divergent generation и graph (LTM). 3-фазный sleep cycle + composite quality(N) + lazy LTM recall queue.
-> - [continuous-substrate.md](continuous-substrate.md) — **project-wide refactor** от discrete buckets к continuous decision layer (Правило 8). Slices 1-9 закрыты; deferred items живут в § Slice X deferred subsections.
+> - [docs/continuous-substrate.md](../docs/continuous-substrate.md) — concept + per-slice rubric + live deferred items (acceptable Rule 8/9 exceptions). Все 17 slices ✅ closed (substrate 0a-0h + decision-layer 1-9); 0g+ единственный deferred (active candidate).
 > - [docs/power.md](../docs/power.md) — концепты Power (V/U/P/interest/chem_state/contours) + connection с substrate.
 > - [docs/loop-engine.md](../docs/loop-engine.md) — реализация loop engine (5 петель + Dispatcher policy + Power vector cost). Slice 5 closed.
 > - [breathing-mode.md](breathing-mode.md) — Tier 2 design spec.
@@ -48,7 +48,7 @@ W14 fully closed: composite quality(N) (urgency 0.45 + recency 0.25 + evidence 0
 Active candidates:
 
 - **Slice 0g+** (replace `Decays.X` для substrate axes EMAs на personal_τ) — отложен, invasive (~50 feed sites + time_const mode). `personal_tau_s` observable; loop_engine потребляет posteriors через mean без τ-aware. Запускается когда нужен time-aware decay.
-- **Slice 5b** (B4 adaptive weight calibration) — sync_error trend → tune coefficients в `_activate_*` activation funcs. Требует 7-30d real data для baseline distribution `dominant_loop`. См. [continuous-substrate.md § Slice 5 deferred](continuous-substrate.md).
+- **Slice 5b** (B4 adaptive weight calibration) — sync_error trend → tune coefficients в `_activate_*` activation funcs. Требует 7-30d real data для baseline distribution `dominant_loop`. См. [continuous-substrate.md § Slice 5](../docs/continuous-substrate.md).
 - **Power inputs UI** (~2-3ч) — frontend chips/sliders для V/U/interest/contours при `add_task` + post-factum revision на `/tasks/<id>/estimates`. Backend готов; vector cost projection теперь consumed.
 - **Power inputs auto-inference** (~2-3ч) — auto-fill V/U/interest при `add_task` если user не задал: V/U через LLM-classification по тексту task; interest через valence EMA per category + abandon rate. Explicit user input всегда wins.
 - **Task progress live tracking** (~2-3ч) — `tasks.update_progress` обновляется через taskplayer heartbeat (каждые 5 мин если task active). UI: optional self-report slider; auto: linear estimate от `T_norm_min`. Drift `actual_progress / expected_progress` пишется в task event log; if drift < 0.8 → workspace metadata escalation alert «может перенести?».
@@ -163,7 +163,7 @@ static/js/
 
 ## 🚦 Calibration
 
-> **После continuous substrate refactor** ([continuous-substrate.md](continuous-substrate.md)) большая часть calibration markers исчезает — параметры выводятся из substrate'а напрямую через continuous decision layer. Phase B urgency / Phase C cogload weights / ACh/GABA caps / Phase D corridor → continuous реализация.
+> **После continuous substrate refactor** ([continuous-substrate.md](../docs/continuous-substrate.md)) большая часть calibration markers исчезает — параметры выводятся из substrate'а напрямую через continuous decision layer. Phase B urgency / Phase C cogload weights / ACh/GABA caps / Phase D corridor → continuous реализация.
 
 **Остаётся осознанное ожидание данных** для validation Testable Claim 8 (multi-user resonance transfer): через 2-3 нед use distribution `sync_error_ema_slow` сравнить before/after refactor + между users (single → 2-й юзер).
 

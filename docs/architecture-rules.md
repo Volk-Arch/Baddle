@@ -144,9 +144,9 @@
 
 **Что коллапсируется:** 59 `_THRESHOLD` constants пересматриваются (большая часть удаляется); capacity_zone branching заменяется на `capacity_dev[contour]`; frequency_regime classification — на continuous HRV signals напрямую; named_state branching — на proximity vector; severity buckets — на continuous score; chem_modulator + bias_per_category EMA — на continuous edge gain modulation через sync_error.
 
-**Migration spec:** [planning/continuous-substrate.md](../planning/continuous-substrate.md) — project-wide refactor по slice'ам.
+**Migration spec:** [docs/continuous-substrate.md](continuous-substrate.md) — project-wide refactor по slice'ам.
 
-**Связано:** [foundation § Метод](foundation.md), [planning/continuous-substrate.md](../planning/continuous-substrate.md) (project-wide migration), [docs/synchronization.md](synchronization.md) (cone+rgk как single source).
+**Связано:** [foundation § Метод](foundation.md), [docs/continuous-substrate.md](continuous-substrate.md) (project-wide migration), [docs/synchronization.md](synchronization.md) (cone+rgk как single source).
 
 ---
 
@@ -182,13 +182,13 @@
 - Bayesian decay: variance сужается с evidence, drift_rate замедляется автоматически — нет ручной подкрутки.
 - Self-knowledge: system **знает что не знает** через variance — UI может честно показывать «calibration confidence».
 
-**Каркас:** не отдельный модуль. Это слой над Resonator (substrate primitives) и Power концептами. `PersonalState` wrapper с `(mean, var, sensors_weights, evidence_count)` per primitive. Multi-source aggregator для proxy feeds. Median-person seed из `data/median_person.json` (public norms). См. [planning/continuous-substrate.md § Slice 0](../planning/continuous-substrate.md).
+**Каркас:** не отдельный модуль. Это слой над Resonator (substrate primitives) и Power концептами. `PersonalState` wrapper с `(mean, var, sensors_weights, evidence_count)` per primitive. Multi-source aggregator для proxy feeds. Median-person seed из `data/median_person.json` (public norms). См. [docs/continuous-substrate.md § Personal substrate layer](continuous-substrate.md).
 
 **Что коллапсируется:** `Decays.NEURO_DOPAMINE = 0.9` фиксированный → `personal_τ` derived; `hrv_base_tod` per time-of-day → расширяется на personal_baseline 7-30d; one-sensor-per-axis → multi-source aggregator; W15.4 calibration phase → встраивается в B4_Calibration петлю; «median-person bias» из W16.3 → переинтерпретация как initial seed для PersonalState'ов.
 
 **Связь с Правилом 8:** Правило 8 говорит «не дискретное в decision layer; continuous observable». Правило 9 идёт глубже: continuous значит **distribution per person**, не stored point. Composable: Rule 8 убирает discrete switch'и, Rule 9 говорит как хранить continuous primitives.
 
-**Связано:** [Правило 8](#правило-8--discrete-buckets-и-hardcoded-thresholds--архитектурный-долг) (composable), [planning/continuous-substrate.md § Slice 0](../planning/continuous-substrate.md) (implementation), [docs/synchronization.md](synchronization.md) (Beta-prior infrastructure уже в коде, расширяется на substrate primitives), [docs/calibration.md](calibration.md) (median-person prior как seed).
+**Связано:** [Правило 8](#правило-8--discrete-buckets-и-hardcoded-thresholds--архитектурный-долг) (composable), [docs/continuous-substrate.md § Personal substrate layer](continuous-substrate.md) (implementation), [docs/synchronization.md](synchronization.md) (Beta-prior infrastructure уже в коде, расширяется на substrate primitives), [docs/calibration.md](calibration.md) (median-person prior как seed).
 
 ---
 

@@ -4,7 +4,7 @@ Loop engine читает substrate (РГК + cone + Personal posteriors) каж�
 
 **Живая реализация:** [src/capacity/](../src/capacity/) (loop_engine.py + policy_router.py).
 
-> **Status:** реализовано в Slice 5 (continuous-substrate refactor). Этот документ описывает что работает в коде. Migration plan + deferred items — [planning/continuous-substrate.md § Slice 5](../planning/continuous-substrate.md).
+> **Status:** реализовано в Slice 5 (continuous-substrate refactor). Этот документ описывает что работает в коде. Migration plan + deferred items — [docs/continuous-substrate.md § Slice 5](../docs/continuous-substrate.md).
 
 ---
 
@@ -14,7 +14,7 @@ Loop engine читает substrate (РГК + cone + Personal posteriors) каж�
 
 Никаких stored loop activations — пересчитываются каждый tick. Decay петель **emerges** от substrate drift (Rule 9 § Slice 0g+: substrate axes уже personal, posteriors сами дрейфуют к personal baseline когда стимул исчезает).
 
-`B4_Calibration` встроена как петля — пропорциональна `sync_error_slow`. V1 = static seeds; B4 trend → adaptive weights = future Slice 5b ([planning/continuous-substrate.md § Slice 5 deferred](../planning/continuous-substrate.md)).
+`B4_Calibration` встроена как петля — пропорциональна `sync_error_slow`. V1 = static seeds; B4 trend → adaptive weights = future Slice 5b ([docs/continuous-substrate.md § Slice 5 deferred](../docs/continuous-substrate.md)).
 
 ---
 
@@ -125,6 +125,6 @@ Defaults: V=0.5, U=0.3, interest=0.5 (median-person prior). Contours fallback pe
 - [docs/architecture-rules.md § Правило 9](architecture-rules.md) — substrate posteriors fed personal-aware inputs в activations
 - [docs/architecture-rules.md § Правило 10](architecture-rules.md) — policy required, no fallback default
 - [docs/power.md](power.md) — Power концепты (V/U/P/interest/contours/daily_spent), форма реализации = loop activation + per-task cost projection
-- [planning/continuous-substrate.md § Slice 5](../planning/continuous-substrate.md) — migration history + deferred items (Slice 5b adaptive weights, 5c action attribution, 5d task τ_recovery, 5e workspace integration)
+- [docs/continuous-substrate.md § Slice 5](../docs/continuous-substrate.md) — migration history + deferred items (Slice 5b adaptive weights, 5c action attribution, 5d task τ_recovery, 5e workspace integration)
 - [src/capacity/](../src/capacity/) — loop_engine.py + policy_router.py
 - [tests/test_loop_engine.py](../tests/test_loop_engine.py), [test_policy_router.py](../tests/test_policy_router.py), [test_loop_dispatcher_integration.py](../tests/test_loop_dispatcher_integration.py), [test_task_cost_projection.py](../tests/test_task_cost_projection.py) — 48 tests

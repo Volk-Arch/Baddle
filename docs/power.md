@@ -4,7 +4,7 @@
 
 Power — **единая ось измерения** (что считаем) этих скаляров. Не product-feature, а **дисциплина measurement**: одни оси, одни inputs, один substrate.
 
-> **Status (2026-05-01, обновлено):** концепции зафиксированы; форма реализации под двумя правилами — [Правило 8](architecture-rules.md) (continuous decision layer) и [Правило 9](architecture-rules.md) (substrate parameters это personal posteriors, не stored constants). Текущая страница описывает concepts (что измеряем) и connection с personal substrate. Migration spec — [planning/continuous-substrate.md](../planning/continuous-substrate.md). Старая multiplicative-формула `Power = U × V × P × interest × chem_modulator` (история раздела ниже) — устарела как форма, концепты внутри неё остаются.
+> **Status (2026-05-01, обновлено):** концепции зафиксированы; форма реализации под двумя правилами — [Правило 8](architecture-rules.md) (continuous decision layer) и [Правило 9](architecture-rules.md) (substrate parameters это personal posteriors, не stored constants). Текущая страница описывает concepts (что измеряем) и connection с personal substrate. Migration spec — [docs/continuous-substrate.md](continuous-substrate.md). Старая multiplicative-формула `Power = U × V × P × interest × chem_modulator` (история раздела ниже) — устарела как форма, концепты внутри неё остаются.
 
 **Two-layer split реализации:**
 - **Power inputs (data layer)** — V, U, P, interest, contours как task fields в `data/tasks.jsonl`. Не зависит от continuous-substrate refactor. Реализуется первым (≈3-4ч).
@@ -84,7 +84,7 @@ P = max(1, (T_norm / T_actual)^γ)
 
 **Каждая концепция → узел в feedback graph** с continuous `dev ∈ [0, 1]` + `trend ∈ [-1, 1]`. Substrate inputs приходят **personal-normalized** через PersonalState ([Rule 9](architecture-rules.md), Slice 0). Связи между узлами — signed weighted edges с **initial seed weights** (не fixed); адаптация через `B4_Calibration` пропорционально `sync_error trend`. Решения — competition доминантной петли + policy table.
 
-Полный design — [planning/continuous-substrate.md § Slice 5](../planning/continuous-substrate.md). Кратко: 5 петель (R1_Flow / R2_Stress / B1_Homeostasis / B3_Recovery / B4_Calibration) определяются через weighted sum + `tanh` от **personal-normalized substrate inputs**. POLICY_TABLE даёт `{filter, tone, suggest, budget_mode}` per dominant loop.
+Полный design — [docs/loop-engine.md](loop-engine.md). Кратко: 5 петель (R1_Flow / R2_Stress / B1_Homeostasis / B3_Recovery / B4_Calibration) определяются через weighted sum + `tanh` от **personal-normalized substrate inputs**. POLICY_TABLE даёт `{filter, tone, suggest, budget_mode}` per dominant loop.
 
 ---
 
@@ -235,7 +235,7 @@ end of day → sum(Powers committed) ≈ cognitive_load_today
 
 **Первая форма:** multiplicative chain `Power = U × V × P × interest × chem_modulator` с γ exponent + chem_modulator() function + bias_per_category EMA. См. git history до 2026-05-01 — была попыткой быстро отмапить концепты на implementation. Содержала артефакты Правила 8 (free coefficients требующие калибровки).
 
-**2026-05-01 (часть 1).** Игорь увидел: «количество пунктов "подождать данные откалибровать" — это не темп калибровки, это архитектурный долг». Sparked Правило 8 ([architecture-rules.md](architecture-rules.md)) и project-wide refactor от discrete buckets к continuous decision layer ([planning/continuous-substrate.md](../planning/continuous-substrate.md)). Power концепции остались как primitive проекта; форма перешла в continuous feedback graph.
+**2026-05-01 (часть 1).** Игорь увидел: «количество пунктов "подождать данные откалибровать" — это не темп калибровки, это архитектурный долг». Sparked Правило 8 ([architecture-rules.md](architecture-rules.md)) и project-wide refactor от discrete buckets к continuous decision layer ([docs/continuous-substrate.md](continuous-substrate.md)). Power концепции остались как primitive проекта; форма перешла в continuous feedback graph.
 
 **2026-05-01 (часть 2).** Продолжение мысли: «у бабушки и парня разная настройка систем. Разные baseline, разная скорость, разный объём, разная пропускная способность. Polar чаще не будет — система должна сама сходиться постепенно». Sparked Правило 9 ([architecture-rules.md](architecture-rules.md)): substrate primitives — personal posteriors `(mean, var, evidence)`, не stored constants. Multi-source proxy aggregator (HRV когда есть, proxies всегда). Cold start = median-person prior, convergence через online Bayesian update. Power inputs (V/U/P/interest) реализуются early как data layer; Power activation встраивается в continuous-substrate Slice 5 после Slice 0 (PersonalState).
 
@@ -243,7 +243,7 @@ end of day → sum(Powers committed) ≈ cognitive_load_today
 
 ## Связано
 
-- [planning/continuous-substrate.md](../planning/continuous-substrate.md) — project-wide migration spec; Slice 0 (PersonalState) фундамент, Slice 5 — Power activation
+- [docs/continuous-substrate.md](continuous-substrate.md) — project-wide migration spec; Slice 0 (PersonalState) фундамент, Slice 5 — Power activation
 - [docs/architecture-rules.md § Правило 8](architecture-rules.md) — discrete buckets как архитектурный долг
 - [docs/architecture-rules.md § Правило 9](architecture-rules.md) — substrate parameters это distributions, не stored constants
 - [task-tracker-design.md](task-tracker-design.md) — storage layer (tasks.jsonl), Power inputs data layer

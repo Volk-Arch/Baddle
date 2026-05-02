@@ -86,7 +86,7 @@ Beta-prior CI band (existing infrastructure: posterior `variance`) получа�
 ## Связанное
 
 - [docs/architecture-rules.md § Правило 9](architecture-rules.md) — substrate parameters это posteriors (фундамент Slice 0)
-- [planning/continuous-substrate.md § Slice 0e](../planning/continuous-substrate.md) — task feedback flow
+- [docs/continuous-substrate.md § Per-slice rubric (0e)](continuous-substrate.md) — task feedback flow
 - [docs/task-tracker-design.md](task-tracker-design.md) §Калибровка сложности — место в Action Memory
 - [src/storage/calibration.py](../src/storage/calibration.py) — реализация
 - [src/storage/tasks.py](../src/storage/tasks.py) `complete_task` + `select_tasks_for_briefing`

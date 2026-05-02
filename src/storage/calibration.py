@@ -16,7 +16,7 @@ Math: bias = posterior_mean × 2.0
 
 См. также:
   - docs/architecture-rules.md § Правило 9
-  - planning/continuous-substrate.md § Slice 0e
+  - docs/continuous-substrate.md § Per-slice rubric (0e)
   - docs/task-tracker-design.md
 """
 from __future__ import annotations

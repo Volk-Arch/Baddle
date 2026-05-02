@@ -1,7 +1,7 @@
 """PersonalState — Bayesian posterior для substrate primitives (Rule 9).
 
 См. [docs/architecture-rules.md § Правило 9](../docs/architecture-rules.md) +
-[planning/continuous-substrate.md § Slice 0](../planning/continuous-substrate.md).
+[docs/continuous-substrate.md § Personal substrate layer](../docs/continuous-substrate.md).
 
 Substrate axis = `(mean, variance, evidence_count)` — distribution, не
 stored constant. Cold start = median-person prior из

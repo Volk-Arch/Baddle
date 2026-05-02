@@ -1,7 +1,7 @@
 {
   "_meta": {
     "purpose": "Cold-start prior для PersonalState (Rule 9). Substrate axes начинают с этих distributions; Bayesian update'ы dragging posterior к personal по мере накопления evidence.",
-    "spec": "src/substrate/personal_state.py + planning/continuous-substrate.md § Slice 0",
+    "spec": "src/substrate/personal_state.py + docs/continuous-substrate.md § Personal substrate layer",
     "version": "0.1 (2026-05-01)",
     "review_status": "initial estimates — TODO: replace per-axis значения с cited population norms (Shaffer & Ginsberg 2017 для HRV, Woods et al. 2015 для RT, NHANES для daily activity counts, etc.)",
     "variance_convention": "variance ≈ (σ population)². Wide variance (0.04 = σ=0.2) reflects широкая variability adults; узкое CI потребует ~30+ observations для convergence."
