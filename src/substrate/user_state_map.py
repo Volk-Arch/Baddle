@@ -39,36 +39,51 @@ _STATES = [
 ]
 
 
-def nearest_named_state(da: float, s: float, ne: float,
-                         ach: float, gaba: float) -> dict:
-    """Ближайший регион РГК-карты к (da, 5ht, ne, ach, gaba) по L2-дистанции.
-
-    Возвращает {key, label, advice, emoji, distance, coord} где coord — целевой
-    профиль ближайшего региона в порядке (da, 5ht, ne, ach, gaba).
-    """
-    target = (
+def _clamp_target(da: float, s: float, ne: float,
+                   ach: float, gaba: float) -> tuple:
+    """Clamp neurochem axes в [0, 1]^5 — общий вход для _compute_distances."""
+    return (
         max(0.0, min(1.0, float(da))),
         max(0.0, min(1.0, float(s))),
         max(0.0, min(1.0, float(ne))),
         max(0.0, min(1.0, float(ach))),
         max(0.0, min(1.0, float(gaba))),
     )
-    best = None
-    best_d = float("inf")
+
+
+def _compute_distances(target: tuple) -> list[tuple]:
+    """Single-source compute (Slice 3 collapse 2026-05-02): L2 distances
+    target → каждому из 8 anchors. Используется обе публичные функции —
+    nearest (argmin) и proximities (softmax). Returns list of
+    (key, distance, coord, emoji, label, advice).
+    """
+    out: list[tuple] = []
     for entry in _STATES:
         key, td, ts, tn, ta, tg, emoji, label, advice = entry
         candidate = (td, ts, tn, ta, tg)
         d = sum((target[i] - candidate[i]) ** 2 for i in range(5)) ** 0.5
-        if d < best_d:
-            best_d = d
-            best = (key, label, advice, emoji, candidate)
-    key, label, advice, emoji, coord = best
+        out.append((key, d, candidate, emoji, label, advice))
+    return out
+
+
+def nearest_named_state(da: float, s: float, ne: float,
+                         ach: float, gaba: float) -> dict:
+    """Ближайший регион РГК-карты к (da, 5ht, ne, ach, gaba) по L2-дистанции.
+
+    Returns {key, label, advice, emoji, distance, coord} где coord — целевой
+    профиль ближайшего региона в порядке (da, 5ht, ne, ach, gaba).
+
+    Single-source через `_compute_distances` (общий с `named_state_proximities`).
+    """
+    target = _clamp_target(da, s, ne, ach, gaba)
+    distances = _compute_distances(target)
+    key, dist, coord, emoji, label, advice = min(distances, key=lambda x: x[1])
     return {
         "key": key,
         "label": label,
         "advice": advice,
         "emoji": emoji,
-        "distance": round(best_d, 3),
+        "distance": round(dist, 3),
         "coord": list(coord),
     }
 
@@ -98,26 +113,17 @@ def named_state_proximities(da: float, s: float, ne: float,
 
     Returns: `dict[key → proximity ∈ [0, 1]]`. Используется decision layer
     (LLM hint blending, tone selection) вместо `if ns_key == "X"` branching.
+
+    Single-source через `_compute_distances` (общий с `nearest_named_state`).
     """
     import math as _m
-    target = (
-        max(0.0, min(1.0, float(da))),
-        max(0.0, min(1.0, float(s))),
-        max(0.0, min(1.0, float(ne))),
-        max(0.0, min(1.0, float(ach))),
-        max(0.0, min(1.0, float(gaba))),
-    )
-    keys = []
-    weights = []
-    for entry in _STATES:
-        key, td, ts, tn, ta, tg, _emoji, _label, _advice = entry
-        candidate = (td, ts, tn, ta, tg)
-        d = sum((target[i] - candidate[i]) ** 2 for i in range(5)) ** 0.5
-        keys.append(key)
-        weights.append(_m.exp(-d / max(scale, 1e-6)))
-    total = sum(weights)
+    target = _clamp_target(da, s, ne, ach, gaba)
+    distances = _compute_distances(target)
+    weights = [(key, _m.exp(-d / max(scale, 1e-6)))
+               for key, d, _coord, _emoji, _label, _advice in distances]
+    total = sum(w for _, w in weights)
     if total <= 0:
         # Degenerate: uniform fallback
-        n = len(keys)
-        return {k: 1.0 / n for k in keys}
-    return {keys[i]: weights[i] / total for i in range(len(keys))}
+        n = len(weights)
+        return {k: 1.0 / n for k, _ in weights}
+    return {k: w / total for k, w in weights}

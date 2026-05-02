@@ -1127,18 +1127,26 @@ class РГК:
         return abs(float(self.hrv_coherence) - float(ema.value))
 
     def frequency_regime(self) -> str:
-        """Несущая частота: long_wave (coh>0.6 + rmssd>30 + ne<0.5) /
-        short_wave (coh<0.4 OR ne>0.75) / mixed / flat (no HRV).
-        Discrete label для UI/log; decisions используют `frequency_proximities()`.
-        См. docs/hrv-design.md § Frequency regime."""
+        """Несущая частота: long_wave / short_wave / mixed / flat.
+
+        Single-source (Slice 2 collapse 2026-05-02): derived из
+        `frequency_proximities()`. Equivalence — proximities используют
+        min/max над sigmoid'ами per-channel, threshold 0.5 на итоге даёт
+        идентичную семантику старому 4-way branching:
+          - long_wave > 0.5 ⇔ min(sigmoids) > 0.5 ⇔ all individual > 0.5
+            ⇔ hrv > 0.6 AND rmssd > 30 AND ne < 0.5
+          - short_wave > 0.5 ⇔ max(sigmoids) > 0.5 ⇔ any individual > 0.5
+            ⇔ hrv < 0.4 OR ne > 0.75
+
+        Discrete label для UI/log; decisions используют `frequency_proximities()`
+        напрямую. См. docs/hrv-design.md § Frequency regime.
+        """
         if self.hrv_coherence is None:
             return "flat"
-        hrv = float(self.hrv_coherence)
-        rmssd = float(self.hrv_rmssd or 0)
-        ne = float(self.user.aperture.value)
-        if hrv > 0.6 and rmssd > 30 and ne < 0.5:
+        p = self.frequency_proximities()
+        if p["long_wave"] > 0.5:
             return "long_wave"
-        if hrv < 0.4 or ne > 0.75:
+        if p["short_wave"] > 0.5:
             return "short_wave"
         return "mixed"
 

@@ -499,14 +499,7 @@ duplication**. Иначе долг копится тихо.
 
 #### Slice 2 (frequency_regime → proximities) deferred
 
-- **`frequency_regime()` discrete label остаётся**. Computed через 4-way branching (`if hrv > 0.6 and rmssd > 30 and ne < 0.5: long_wave; if hrv < 0.4 or ne > 0.75: short_wave; ...`) и читается:
-  - `serialize_user` dump (line 927) — UI/log
-  - `bookkeeping.py:360` — log entry
-  - `prime_directive.py` — categorical histogram
-  - `routes/chat.py:1057` — context dump (insight_bookmark)
-  - `user_state.py:475` — facade @property
-  
-  **Decisions** теперь `frequency_proximities()` (sigmoid blends), **labels/logs** через `frequency_regime()`. Two compute paths — `regime` мог бы быть derived label из proximities (`short_wave if sw_p > 0.5 and sw_p >= lw_p else long_wave if lw_p > 0.5 else mixed/flat`).
+- **`frequency_regime()` collapsed ✅ done 2026-05-02.** Derived из `frequency_proximities()`: `long_wave > 0.5 → "long_wave"; elif short_wave > 0.5 → "short_wave"; else → "mixed"; flat если no HRV`. Equivalence — `min(sigmoids) > 0.5 ⇔ all individual > 0.5` (long_wave AND-семантика); `max(sigmoids) > 0.5 ⇔ any individual > 0.5` (short_wave OR-семантика). Идентично old 4-way branching. Single source — no dual compute. Sites (`serialize_user` dump line 927, `bookkeeping.py:360`, `prime_directive.py`, `routes/chat.py:1057`, `user_state.py:475` facade) читают через единый source.
 
 - **Magic threshold `0.5` для emit hint** в 3 sites (`assistant_exec.py`, `routes/chat.py`, `cognitive_loop.py`). Sustained-signal gate для не-emit'а в mixed/border state. Smooth alternative: emit с `intensity = sw_p` встроенным в hint template — потребует prompt rewrite, deferred.
 
@@ -518,14 +511,7 @@ duplication**. Иначе долг копится тихо.
 
 #### Slice 3 (named_state → proximities) deferred
 
-- **`nearest_named_state()` discrete winner остаётся.** Computed через L2-min к 8 anchors и читается:
-  - `serialize_user` dump (line 925) — UI/log (`{key, label, advice, emoji}`)
-  - `bookkeeping.py:511` — log entry (named field)
-  - `briefings.py:76` — UI emoji + label для briefing chip
-  - `chat/commands.py:126` — UI chip
-  - `routes/chat.py:1066` — context для insight_bookmark
-  
-  **Decisions** теперь `proximities` (softmax vector), **labels/logs** через `key`. Two compute paths внутри одной `project("named_state")` (winner + proximities) — single source но два consumer'а.
+- **`nearest_named_state()` collapsed ✅ done 2026-05-02.** Internal `_compute_distances(target)` — single L2 vector, обе публичные функции consume: `nearest_named_state` берёт `argmin(distances)`, `named_state_proximities` берёт `softmax(-d/scale)`. Equivalence — `argmin(L2) ⇔ argmax(softmax)` через монотонность. Никаких dup compute distance. Sites (`serialize_user` dump line 925, `bookkeeping.py:511`, `briefings.py:76`, `chat/commands.py:126`, `routes/chat.py:1066`) читают labels через единый winner.
 
 - **Magic threshold `0.30` для emit hint** в 2 sites (`assistant_exec.py`, `cognitive_loop.py`). Significantly-above-uniform-0.125 gate, sustained-signal. Smooth alternative: emit все hints с intensity = proximity × hint_template — потребовало бы prompt template с placeholder для intensity, deferred.
 
