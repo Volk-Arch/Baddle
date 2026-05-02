@@ -116,21 +116,7 @@ static/js/
 
 **Validation:** браузер preview smoke (как W14.6 test) — открыть страницу, кликнуть каждый интерактивный элемент. console errors = 0. Затем pytest (бэкенд не трогается).
 
-**Side benefit:** имя `assistant.js` после split становится bootstrap (~150 LOC) — соответствует роли (как `src/assistant.py` после W18 Фаза 4 стал 55-LOC bootstrap-shell).
-
----
-
-### W18 — File structure as ontology mirror ✅ done 2026-05-02
-
-**Концепция и full layout** — [docs/TECH_README.md §«Карта src/»](../docs/TECH_README.md#карта-src--ontology-branch-h). 9 reachable подгрупп ветви H онтологии ([examples/ontology-v3.json](../examples/ontology-v3.json)); каждая директория = онтологический узел.
-
-**Все done:**
-
-✅ `sensors/` (W11 #4) · `substrate/` + `process/` (Фаза 1, 2026-04-29) · `io/` (Фаза 4 / W14.6) · `memory/` (Фаза 2, 2026-04-30) · `storage/` (Фаза 3 / W12 part Б, 2026-04-30) · `chat/` (W11 #5, 2026-04-30) · `transfer/` (Фаза 5b 2026-04-30 — `analogies.py` + `refine.py`) · `capacity/` (Slice 5 + Phase 5a 2026-05-02 — `loop_engine.py` + `policy_router.py` + `cognitive_load.py`)
-
-**Phase 5c `ui_render/` ⚪ moot** — UI rendering helpers уже distributed по proper subpackages (`chat/commands.py` для chip rendering, `io/routes/briefings.py` для briefing section UI, `io/state.py` для metrics dump, `static/js/` для frontend). Никаких concentrated rendering helpers в backend требующих extract'а в отдельный `ui_render/`. Re-trigger: если появится substantial UI rendering layer в backend (server-side templates, cone SVG generation) — поднять.
-
-**Stays в `src/` корне** (low-level / entry / config) — см. [TECH_README §«Stays в src/ корне»](../docs/TECH_README.md#stays-в-src-корне-low-level--entry--config). Кратко: `__init__ / main / paths / api_backend / prompts / assistant (bootstrap-shell) / assistant_exec / seed / http_utils`.
+**Side benefit:** имя `assistant.js` после split становится bootstrap (~150 LOC) — соответствует роли (как `src/io/routes/__init__.py` после W14.6 split → `assistant_bp` blueprint registration).
 
 ---
 
