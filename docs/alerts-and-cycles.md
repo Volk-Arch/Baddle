@@ -66,7 +66,7 @@ UI poll'ит `GET /assist/alerts` примерно раз в 30 секунд. Р
 
 | Alert | UI |
 |---|---|
-| `morning_briefing` | Rich card с секциями (☀️ Утро + 📝 Check-in + ⚡ Recovery + 🎯 Цели + 💡 Pattern) |
+| `morning_briefing` | Rich card. Секции из registry [`_BRIEFING_SECTIONS`](../src/process/briefings.py) (см. ниже) |
 | `night_cycle` | Summary ночи: scout-мосты, REM merge, прунинг |
 | `observation_suggestion` | Intent-confirm карточка с intro + Да/Изменить/Нет |
 | `dmn_bridge` / `dmn_cross_graph` | Bridge card с A↔B + скрытая ось |
@@ -80,6 +80,52 @@ UI poll'ит `GET /assist/alerts` примерно раз в 30 секунд. Р
 | `low_energy_heavy` / `low_energy` | «⚠ Энергия низкая для этой задачи» |
 | `coherence_crit` | HRV упал — пауза |
 | `regime_rest` / `regime_protect` / `regime_confess` | Подсказки из режима синхронизации |
+
+---
+
+## Morning briefing — секции
+
+Registry [`_BRIEFING_SECTIONS`](../src/process/briefings.py) — 13 builders, render order = registry order. Каждый builder возвращает `dict` либо `None` (skip если нет данных). Try/except централизован в `_build_morning_briefing_sections`.
+
+| # | Section | Trigger / условие |
+|---|---|---|
+| 1 | 💤 **Sleep** | HRV sleep estimate ≥1ч |
+| 2 | 📝 **Checkin** | Last 36ч есть checkin (energy/focus/stress) |
+| 3 | ⚡ **Recovery** | HRV mgr running ИЛИ named_state ≠ none |
+| 4 | 🟢 **Capacity** | substrate `capacity_zone` set (green/yellow/red) |
+| 5 | 📡 **Resonance** | `sync_error_wave.max_value ≥ 0.3` (W16.4 adiabatic probe) |
+| 6 | 🔄 **Touched yesterday** | Есть unfinished tasks с `touched_today=True` |
+| 7 | 🌙 **Bridges** | Scout мосты в graph за 10ч |
+| 8 | 📊 **Yesterday recap** | См. ниже |
+| 9 | 🎯 **Open goals** | Есть открытые goals |
+| 10 | 💡 **Pattern** | `patterns_for_today()` нашёл паттерн |
+| 11 | 📋 **Schedule** | Есть recurring/plans на сегодня |
+| 12 | 📋 **Tasks** | `select_tasks_for_briefing(rgk)` вернул ≥1 (capacity-aware filter) |
+| 13 | 🍳 **Food** | Food prefs/constraints в profile + нет утреннего food плана |
+
+Каждая section = `{emoji, title, subtitle, kind, items?, actions?}`. `kind ∈ {info, warn, highlight, neutral, alert, probe}` — CSS-класс. `actions: [{label, action}]` — кнопки которые мапятся через `_BRIEF_ACTION_MAP` в JS-handler.
+
+### Yesterday recap (#8) — детальная семантика
+
+[`_briefing_yesterday`](../src/process/briefings.py) — расширенный recap прошлых суток:
+
+**Структура card:**
+- **Title:** `Вчера: Xч` (total_tracked_h из `day_summary`)
+- **Subtitle:** `<top-2 категории по часам> · <N переключений>`
+- **Items chips** (chip list с цветовой кодировкой kind):
+  - `⚠ violation` — нарушения constraint (priority first)
+  - `✓ done` — закрытые tasks (имя 28 char + ellipsis)
+  - `✕ abandoned` — отменённые tasks
+  - `♻ covered` — recurring instances `×N`
+  - `⏭ deferred` — отложённые tasks
+  - Cap = 10 items
+- **Action button** `📝 Подробнее` → `briefingExpandYesterday` → `POST /briefings/yesterday-summary` → LLM 1-2 предложения personal recap. **Tap anywhere on chip row тоже triggers expand** (тот же handler).
+
+**Источники данных:**
+- [`process.yesterday_stats.collect_yesterday_stats()`](../src/process/yesterday_stats.py) — pure aggregator (no LLM, fast). One pass по `activity_log` + `tasks` + `goals.jsonl` events с local-day window. Returns `{date, activity, tasks, goals}`.
+- LLM-summary в [`llm.yesterday_summary.generate_yesterday_summary()`](../src/llm/yesterday_summary.py) — on-demand only через `/briefings/yesterday-summary`, НЕ call'ится при render briefing (slow path). Empty days = fast skip без LLM.
+
+**Skip условия:** `has_meaningful_data(stats)` → False (нет activity ≥ 0ч AND нет task closures AND нет goal events).
 
 ---
 
