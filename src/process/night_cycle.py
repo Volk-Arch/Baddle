@@ -139,9 +139,8 @@ MAX_QUERIES_PROCESSED = 20
 # ── W14.10 cross-batch REM scout caps ───────────────────────────────
 #
 # LLM budget: today_batch_size × REMOTE_OLDS_PER_NEW calls для remote phase.
-# Match'им spec (workspace-design.md W14.10): 3 olds per new. На today=20
-# нод → 60 calls, ночной cycle не hot path. Если по use observations
-# remote bridges окажутся слишком шумными — снизить до 2 или 1.
+# 3 olds per new — на today=20 нод → 60 calls, ночной cycle не hot path.
+# Если по use observations remote bridges окажутся шумными — снизить до 2/1.
 
 INTERNAL_PAIRS_CAP = 3              # сколько pairs внутри today_batch проверить
 REMOTE_OLDS_PER_NEW = 3             # сколько random old LTM нод за каждую today

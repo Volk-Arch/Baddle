@@ -171,16 +171,14 @@ Mismatch flag (signs opposite AND velocity > noise) детектирует **р�
 
 Baddle не хранит копии — он сохраняет **протоколы воспроизведения**. Все 4 подсистемы памяти работают на этом принципе.
 
-#### `[69]` Workspace — STM scope над графом (W14, planning)
-- **Тип:** hypothesis | **Confidence:** 0.7 | **Status:** planning
+#### `[69]` Workspace — STM scope над графом (W14, ✅ done)
+- **Тип:** fact | **Confidence:** 0.9 | **Status:** done 2026-04-30
 - **Realizes:** `[2]` Возможности (свёрнутое), `[21]` Каскад, `[19]` Фокус
-- **Spec:** `docs/workspace.md`, `planning/workspace-design.md`
+- **Spec:** `docs/workspace.md`
 
-Промежуточное хранилище между divergent generation (детекторы / scout / brief / dmn-bridge / assist reply) и committed graph. Реализация `scope: "workspace" | "graph"` + `expires_at` на нодах. **Прямая реализация** двух режимов «свёрнутое vs развёрнутое»: workspace = STM (можно ещё передумать), graph = LTM (зафиксировано).
+Промежуточное хранилище между divergent generation (детекторы / scout / brief / dmn-bridge / assist reply) и committed graph. Реализация `scope: "workspace" | "graph" | "archived"` + `expires_at` на нодах. **Прямая реализация** двух режимов «свёрнутое vs развёрнутое»: workspace = STM (можно ещё передумать), graph = LTM (зафиксировано).
 
-Параллель — Global Workspace Theory (Baars 1988). Закрывает Backlog #11 (STM/LTM), Backlog #12 (pruning). 11 sub-waves, ~22-30ч.
-
-Сейчас в planning — это самая близкая к корню онтологии implementation, которая ждёт реализации.
+Параллель — Global Workspace Theory (Baars 1988). Закрывает Backlog #11 (STM/LTM), Backlog #12 (pruning). 11 sub-waves закрыты (W14.1-W14.11) — composite quality(N), lazy LTM recall queue, sequential integration с insight emergence из mid-distance edges.
 
 #### `[70]` Action Memory bias coefficients
 - **Тип:** fact | **Confidence:** 0.85 | **Status:** done

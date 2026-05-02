@@ -1,6 +1,6 @@
 """Workspace — рабочая память между генерацией и LTM (W14.1 Scope primitive).
 
-Концепция: docs/workspace.md. Implementation план: planning/workspace-design.md.
+Концепция + API + ночной cycle: docs/workspace.md.
 
 Workspace это **scope-флаг на нодах графа**, не отдельный store. Источники
 вызывают `add()` — создаётся нода через `record_action` с `scope="workspace"`
