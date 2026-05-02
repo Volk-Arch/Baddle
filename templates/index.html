@@ -611,8 +611,7 @@ Daily история — Outcome 🪞 Spread.">
             <option value="0.8">🔴 концентрация</option>
           </select>
           <input type="number" id="tasks-duration" placeholder="мин" min="5" max="480" style="width:60px">
-          <select id="tasks-goal" title="Привязать к цели (опционально)">
-            <option value="">без цели</option>
+          <select id="tasks-goals" multiple size="2" title="Привязать к целям (Ctrl-click для нескольких — задача может покрывать recurring + constraint одновременно)" style="min-width:130px">
           </select>
           <button class="plan-btn done" onclick="tasksAddNew()">＋ Добавить</button>
         </div>

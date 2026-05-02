@@ -118,6 +118,7 @@ EXPECTED_ROUTES = {
     "/tasks/<tid>/abandon",
     "/tasks/<tid>/complexity",
     "/tasks/<tid>/estimates",
+    "/tasks/<tid>/goals",
     "/tasks",
     "/tasks/backlog-for-day",
 

@@ -255,6 +255,37 @@ def test_classify_power_inputs_extracts_json_from_fenced():
     assert parsed == {"V": 0.6, "U": 0.4, "reason": "test"}
 
 
+def test_add_endpoint_multi_goal(client):
+    resp = client.post("/tasks/add", json={
+        "text": "приготовить ужин",
+        "category": "food",
+        "parent_goal_ids": ["goal-eat-3x", "goal-healthy-food"],
+    })
+    assert resp.status_code == 200
+    tid = resp.get_json()["id"]
+    assert tasks.get_task(tid)["parent_goal_ids"] == ["goal-eat-3x", "goal-healthy-food"]
+
+
+def test_set_goals_endpoint_replaces(client):
+    tid = tasks.add_task("x", parent_goal_ids=["g1", "g2"])
+    resp = client.post(f"/tasks/{tid}/goals",
+                        json={"goal_ids": ["g3", "g4", "g5"]})
+    assert resp.status_code == 200
+    assert resp.get_json()["task"]["parent_goal_ids"] == ["g3", "g4", "g5"]
+
+
+def test_set_goals_endpoint_unlink_all(client):
+    tid = tasks.add_task("x", parent_goal_ids=["g1"])
+    resp = client.post(f"/tasks/{tid}/goals", json={"goal_ids": []})
+    assert resp.status_code == 200
+    assert resp.get_json()["task"]["parent_goal_ids"] == []
+
+
+def test_set_goals_endpoint_unknown_id(client):
+    resp = client.post("/tasks/nope/goals", json={"goal_ids": ["g1"]})
+    assert resp.status_code == 404
+
+
 def test_classify_power_inputs_clamps_out_of_range(monkeypatch):
     """LLM может вернуть V=1.5; clamp до [0, 1]."""
     from src.llm import task_power

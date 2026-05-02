@@ -16,7 +16,7 @@ data. См. [docs/power.md § Two-layer split](../docs/power.md).
 
 Events:
     {action:"create",  id, text, category?, estimated_complexity?,
-     estimated_duration_min?, deadline?, parent_goal_id?,
+     estimated_duration_min?, deadline?, parent_goal_ids?,
      volume?, uncertainty?, interest?, contours?, ts}
     {action:"schedule", id, for_date: "YYYY-MM-DD", ts}
     {action:"start",    id, activity_id, ts}        # ссылка в activity_log
@@ -127,7 +127,7 @@ def _fold_task_event(state: dict, e: dict) -> None:
             ),
             "estimated_duration_min": e.get("estimated_duration_min"),
             "deadline": e.get("deadline"),
-            "parent_goal_id": e.get("parent_goal_id"),
+            "parent_goal_ids": _normalize_goal_ids(e),
             # Power inputs (data layer; activation = Slice 5)
             "volume": (
                 _clamp_unit(e.get("volume"))
@@ -192,8 +192,15 @@ def _fold_task_event(state: dict, e: dict) -> None:
                 t[k] = _clamp_unit(v)
             elif k == "contours":
                 t[k] = _clamp_contours(v)
+            elif k == "parent_goal_ids":
+                t["parent_goal_ids"] = _clamp_goal_ids(v)
+            elif k == "parent_goal_id":
+                # Old single-field update event (existing jsonl history) —
+                # tolerant read, normalize в list. Новые update events
+                # пишут только parent_goal_ids.
+                t["parent_goal_ids"] = _clamp_goal_ids([v] if v else [])
             elif k in {"text", "category", "estimated_duration_min",
-                       "deadline", "parent_goal_id"}:
+                       "deadline"}:
                 t[k] = v
 
 
@@ -212,6 +219,37 @@ def _clamp_unit(value) -> Optional[float]:
     except (TypeError, ValueError):
         return None
     return max(0.0, min(1.0, v))
+
+
+def _clamp_goal_ids(value) -> list:
+    """Validate parent_goal_ids → unique non-empty list[str]. Empty list = no
+    links (replaces None). Invalid input → empty list."""
+    if not value:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        return []
+    out: list = []
+    seen: set = set()
+    for x in value:
+        if not isinstance(x, str):
+            continue
+        s = x.strip()
+        if not s or s in seen:
+            continue
+        seen.add(s)
+        out.append(s)
+    return out
+
+
+def _normalize_goal_ids(e: dict) -> list:
+    """Read parent_goal_ids (new) или parent_goal_id (old single) из event,
+    return clean list. Tolerant к existing jsonl history."""
+    if "parent_goal_ids" in e:
+        return _clamp_goal_ids(e.get("parent_goal_ids"))
+    legacy = e.get("parent_goal_id")
+    return _clamp_goal_ids([legacy] if legacy else [])
 
 
 _CONTOUR_KEYS = ("phys", "affect", "cogload")
@@ -259,7 +297,7 @@ def add_task(text: str,
              estimated_complexity: Optional[float] = None,
              estimated_duration_min: Optional[int] = None,
              deadline: Optional[float] = None,
-             parent_goal_id: Optional[str] = None,
+             parent_goal_ids: Optional[list] = None,
              volume: Optional[float] = None,
              uncertainty: Optional[float] = None,
              interest: Optional[float] = None,
@@ -274,7 +312,10 @@ def add_task(text: str,
                                0.5 ~ обычная работа, 0.8 ~ концентрация.
         estimated_duration_min: int минут (опц).
         deadline: unix ts deadline (опц).
-        parent_goal_id: link на goal из goals_store (опц).
+        parent_goal_ids: list of goal ids из goals_store (опц). Use case —
+                          задача может закрывать одновременно recurring
+                          («кушать 3 раза в день») и constraint («здоровое
+                          питание»).
         volume: Power V — масштаб задачи [0, 1]. Сколько шагов / контента.
         uncertainty: Power U — сколько неизвестных [0, 1].
         interest: Power interest — мотивация [0, 1].
@@ -303,8 +344,9 @@ def add_task(text: str,
             entry["deadline"] = float(deadline)
         except (TypeError, ValueError):
             pass
-    if parent_goal_id:
-        entry["parent_goal_id"] = parent_goal_id
+    cleaned_goals = _clamp_goal_ids(parent_goal_ids)
+    if cleaned_goals:
+        entry["parent_goal_ids"] = cleaned_goals
     # Power inputs (data layer)
     if volume is not None:
         entry["volume"] = _clamp_unit(volume)
@@ -653,6 +695,24 @@ def update_task_complexity(task_id: str,
             _emit_personal_observations(obs, category=task.get("category"))
         except (TypeError, ValueError):
             pass
+    return True
+
+
+def set_task_goals(task_id: str, goal_ids: list) -> bool:
+    """Replace parent_goal_ids на task. Empty list = unlink all goals.
+
+    Используется UI re-link (per-task editor). Возвращает True если task
+    found, False иначе. Не валидирует существование goal_ids в goals_store
+    (caller-responsible если нужно).
+    """
+    if get_task(task_id) is None:
+        return False
+    cleaned = _clamp_goal_ids(goal_ids)
+    _append({
+        "action": "update",
+        "id": task_id,
+        "fields": {"parent_goal_ids": cleaned},
+    })
     return True
 
 

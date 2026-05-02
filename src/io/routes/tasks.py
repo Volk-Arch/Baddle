@@ -6,6 +6,7 @@ POST /tasks/<id>/start               запустить через activity_log
 POST /tasks/<id>/done                закрыть
 POST /tasks/<id>/defer               перенести
 POST /tasks/<id>/abandon             отменить
+POST /tasks/<id>/goals               replace parent_goal_ids list
 GET  /tasks                          list с фильтрами
 GET  /tasks/backlog-for-day          candidates для briefing
 
@@ -24,10 +25,15 @@ log = logging.getLogger(__name__)
 @assistant_bp.route("/tasks/add", methods=["POST"])
 def tasks_add():
     """Body: {text, category?, estimated_complexity?, estimated_duration_min?,
-    deadline?, parent_goal_id?, volume?, uncertainty?, interest?, contours?}.
+    deadline?, parent_goal_ids?: list[str], volume?, uncertainty?, interest?,
+    contours?}.
 
     Power inputs (volume / uncertainty / interest / contours) — optional;
     None → derive in Slice 5 от substrate / category. См. docs/power.md.
+
+    Multi-goal: `parent_goal_ids: list[str]` — задача может одновременно
+    закрывать несколько целей (recurring + constraint и т.д.). Empty list /
+    missing = no goal links.
 
     Returns: {ok, id} on success; 400 если text пустой.
     """
@@ -43,7 +49,7 @@ def tasks_add():
             estimated_complexity=data.get("estimated_complexity"),
             estimated_duration_min=data.get("estimated_duration_min"),
             deadline=data.get("deadline"),
-            parent_goal_id=data.get("parent_goal_id"),
+            parent_goal_ids=data.get("parent_goal_ids"),
             volume=data.get("volume"),
             uncertainty=data.get("uncertainty"),
             interest=data.get("interest"),
@@ -52,6 +58,23 @@ def tasks_add():
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     return jsonify({"ok": True, "id": tid})
+
+
+@assistant_bp.route("/tasks/<tid>/goals", methods=["POST"])
+def tasks_set_goals(tid: str):
+    """Body: {goal_ids: list[str]}. Replace task's parent_goal_ids list.
+
+    Empty list = unlink all goals. Used UI per-task editor + post-factum
+    re-link при изменении понимания «что это покрывает».
+
+    Returns: {ok, task} on success; 404 если task not found.
+    """
+    if not tasks_module.get_task(tid):
+        return jsonify({"ok": False, "error": "task not found"}), 404
+    data = request.get_json(silent=True) or {}
+    goal_ids = data.get("goal_ids") or []
+    tasks_module.set_task_goals(tid, goal_ids)
+    return jsonify({"ok": True, "task": tasks_module.get_task(tid)})
 
 
 @assistant_bp.route("/tasks/<tid>/schedule", methods=["POST"])

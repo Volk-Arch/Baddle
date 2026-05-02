@@ -2806,6 +2806,19 @@ select {
   border-radius: 4px; padding: 6px;
   margin: 4px 0 6px 24px; font-size: 11px;
 }
+.plan-estimates-goals-row {
+  display: flex; gap: 6px; align-items: center;
+  padding: 6px; border-top: 1px solid #27272a; margin-top: 4px;
+}
+.plan-estimates-goals-label {
+  font-size: 10px; color: #d4d4d8; flex: 0 0 auto;
+}
+.plan-estimates-goals-row select {
+  flex: 1 1 auto; min-width: 120px;
+  background: #18181b; color: #e4e4e7;
+  border: 1px solid #27272a; border-radius: 4px;
+  font-size: 11px; padding: 2px 4px;
+}
 
 .plan-add-form {
   /* Две строки: (1) широкий input названия, (2) category/time/link/диф/Add.

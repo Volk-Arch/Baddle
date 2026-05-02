@@ -4801,10 +4801,11 @@ async function tasksRender() {
       else if (t.touched_today) badges.push('<span class="plan-badge plan-badge-streak">🔄 touched</span>');
       else if (t.status === 'scheduled') badges.push('<span class="plan-badge">📅 scheduled</span>');
       else if (t.status === 'deferred') badges.push('<span class="plan-badge">⏸ deferred</span>');
-      if (t.parent_goal_id) {
-        const goalText = _tasksGoalsCache[t.parent_goal_id] || t.parent_goal_id;
+      const linkedGoalIds = Array.isArray(t.parent_goal_ids) ? t.parent_goal_ids : [];
+      linkedGoalIds.forEach(gid => {
+        const goalText = _tasksGoalsCache[gid] || gid;
         badges.push(`<span class="plan-badge" style="background:#052e16;color:#86efac" title="связано с целью: ${_esc(goalText)}">♻ ${_esc(goalText.slice(0,30))}</span>`);
-      }
+      });
       if (t.category) badges.push(`<span class="plan-badge">${_esc(t.category)}</span>`);
       if (t.estimated_complexity != null) {
         const cmpx = t.estimated_complexity;
@@ -4981,8 +4982,10 @@ async function tasksAddNew() {
   const category = document.getElementById('tasks-category').value || null;
   const cmpxStr = document.getElementById('tasks-complexity').value;
   const durationStr = document.getElementById('tasks-duration').value;
-  const goalSel = document.getElementById('tasks-goal');
-  const goalId = goalSel ? goalSel.value : '';
+  const goalSel = document.getElementById('tasks-goals');
+  const goalIds = goalSel
+    ? Array.from(goalSel.selectedOptions).map(o => o.value).filter(Boolean)
+    : [];
   const body = { text };
   if (category) body.category = category;
   if (cmpxStr) body.estimated_complexity = parseFloat(cmpxStr);
@@ -4990,7 +4993,7 @@ async function tasksAddNew() {
     const d = parseInt(durationStr, 10);
     if (!isNaN(d) && d > 0) body.estimated_duration_min = d;
   }
-  if (goalId) body.parent_goal_id = goalId;
+  if (goalIds.length) body.parent_goal_ids = goalIds;
   Object.assign(body, _powerReadGrid('#tasks-power-grid'));
   try {
     const r = await fetch('/tasks/add', {
@@ -5005,17 +5008,17 @@ async function tasksAddNew() {
     document.getElementById('tasks-text').value = '';
     document.getElementById('tasks-duration').value = '';
     document.getElementById('tasks-complexity').value = '';
-    if (goalSel) goalSel.value = '';
+    if (goalSel) Array.from(goalSel.options).forEach(o => o.selected = false);
     tasksClearPower();
     await tasksRender();
   } catch (e) { /* silent */ }
 }
 
-// Populate «к цели» dropdown активными goals (W12 part А polish 2026-04-30).
+// Populate «к целям» multi-select (multi-goal attachment, todo-20).
 // Cache в _tasksGoalsCache для resolve goal text → badge в tasksRender.
 let _tasksGoalsCache = {};
 async function tasksGoalLinkRefresh() {
-  const sel = document.getElementById('tasks-goal');
+  const sel = document.getElementById('tasks-goals');
   try {
     const r = await fetch('/goals?status=open&limit=50').then(r => r.json());
     const items = r.goals || [];
@@ -5024,17 +5027,19 @@ async function tasksGoalLinkRefresh() {
       _tasksGoalsCache[g.id] = (g.text || '').slice(0, 80);
     });
     if (!sel) return;
-    const cur = sel.value;
-    sel.innerHTML = '<option value="">без цели</option>';
+    const prevSelected = new Set(
+      Array.from(sel.selectedOptions).map(o => o.value)
+    );
+    sel.innerHTML = '';
     items.forEach(g => {
       const opt = document.createElement('option');
       opt.value = g.id;
       const kindEmoji = (g.kind === 'recurring') ? '♻ '
                      : (g.kind === 'constraint') ? '🚫 ' : '🎯 ';
       opt.textContent = kindEmoji + (g.text || '—').slice(0, 50);
+      if (prevSelected.has(g.id)) opt.selected = true;
       sel.appendChild(opt);
     });
-    if (cur) sel.value = cur;
   } catch (e) { /* silent */ }
 }
 
@@ -5080,6 +5085,12 @@ async function tasksToggleEstimates(id, ev) {
     </label>`;
   };
 
+  const goalsId = `estimates-goals-${id}`;
+  const linkedSet = new Set(Array.isArray(task?.parent_goal_ids) ? task.parent_goal_ids : []);
+  const goalsOptionsHtml = Object.entries(_tasksGoalsCache).map(([gid, text]) =>
+    `<option value="${_esc(gid)}"${linkedSet.has(gid) ? ' selected' : ''}>♻ ${_esc(text.slice(0,50))}</option>`
+  ).join('');
+
   const editor = document.createElement('div');
   editor.className = 'plan-estimates-editor';
   editor.dataset.taskId = id;
@@ -5091,6 +5102,13 @@ async function tasksToggleEstimates(id, ev) {
       ${cell('phys',        '🏃 phys',     0.2, true)}
       ${cell('affect',      '❤ affect',    0.3, true)}
       ${cell('cogload',     '🧠 cog',      0.5, true)}
+    </div>
+    <div class="plan-estimates-goals-row">
+      <label class="plan-estimates-goals-label">Цели:</label>
+      <select id="${goalsId}" multiple size="2" title="Ctrl-click для нескольких">
+        ${goalsOptionsHtml || '<option value="" disabled>нет открытых целей</option>'}
+      </select>
+      <button class="plan-btn" onclick="tasksSaveGoals('${id}')">💾 Goals</button>
     </div>
     <div class="plan-power-actions">
       <button class="plan-btn" onclick="tasksSuggestEstimates('${id}')">🤖 Оценить</button>
@@ -5121,6 +5139,33 @@ async function tasksToggleEstimates(id, ev) {
     }
   }
   _powerInitAll('#' + gridId);
+}
+
+async function tasksSaveGoals(id) {
+  const sel = document.getElementById(`estimates-goals-${id}`);
+  const goal_ids = sel
+    ? Array.from(sel.selectedOptions).map(o => o.value).filter(Boolean)
+    : [];
+  const msg = document.getElementById(`estimates-msg-${id}`);
+  try {
+    const r = await fetch(`/tasks/${id}/goals`, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ goal_ids }),
+    });
+    if (!r.ok) {
+      if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'ошибка goals'; }
+      return;
+    }
+    if (msg) {
+      msg.className = 'plan-power-msg ok';
+      msg.textContent = goal_ids.length
+        ? `✓ привязано к ${goal_ids.length} целям`
+        : '✓ цели отвязаны';
+    }
+    setTimeout(() => tasksRender(), 400);
+  } catch (e) {
+    if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'ошибка'; }
+  }
 }
 
 async function tasksSuggestEstimates(id) {
