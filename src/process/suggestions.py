@@ -524,6 +524,159 @@ def suggest_from_stress_activity(tail_n: int = 50,
 
 # ── 4. DMN bridge → suggestion ───────────────────────────────────────────
 
+def _existing_recurring_texts() -> list[str]:
+    """Lower-case stripped texts of active recurring goals + plans.
+
+    Used by `suggest_from_regular_activity` чтобы не предлагать habit
+    которая уже формализована.
+    """
+    out: list[str] = []
+    try:
+        from ..storage.recurring import list_recurring
+        for g in list_recurring(active_only=True):
+            t = (g.get("text") or "").strip().lower()
+            if t:
+                out.append(t)
+    except Exception:
+        pass
+    try:
+        from ..storage.goals_store import list_goals
+        for g in list_goals(status="open", limit=100):
+            if g.get("kind") != "recurring":
+                continue
+            t = (g.get("text") or "").strip().lower()
+            if t:
+                out.append(t)
+    except Exception:
+        pass
+    return out
+
+
+def _activity_signature(name: str) -> str:
+    """First 2 значимых words в lower-case — fuzzy cluster key. «Гулял в
+    парке вечером» / «Гулял с собакой» → both group под "гулял ...».
+    """
+    if not name:
+        return ""
+    words = [w for w in name.lower().split() if len(w) >= 3]
+    return " ".join(words[:2])
+
+
+def suggest_from_regular_activity(days: int = 14,
+                                    min_distinct_days: int = 4,
+                                    lang: str = "ru") -> Optional[dict]:
+    """Положительный паттерн: повторяющаяся activity без формального recurring.
+
+    «Гулял в парке вечером» 5 разных дней за 2 недели + нет recurring goal
+    «гулять» → предложить «Сделать целью гулять каждый день?».
+
+    Algorithm:
+      1. activities за last `days` дней.
+      2. Group by `(category, first-2-words signature)`.
+      3. Filter: signature имеет ≥`min_distinct_days` distinct dates AND
+         signature НЕ матчится на existing recurring text (substring check).
+      4. Take top cluster (most distinct days), emit suggestion.
+
+    Это complementary 5-й trigger — pattern.py детектирует **анти**-паттерны
+    (skip / overload), здесь — **позитивные регулярности**, которые user
+    уже делает но не формализовал.
+    """
+    try:
+        from ..storage.activity_log import list_activities
+    except Exception:
+        return None
+    import time as _time
+    cutoff = _time.time() - days * 86400
+    acts = list_activities(limit=500)
+    acts = [a for a in acts if (a.get("started_at") or 0) >= cutoff]
+    if len(acts) < min_distinct_days:
+        return None
+
+    from datetime import datetime as _dt
+    clusters: dict[str, dict] = {}
+    for a in acts:
+        sig = _activity_signature(a.get("name") or "")
+        if not sig:
+            continue
+        cat = a.get("category") or "uncategorized"
+        key = f"{cat}::{sig}"
+        c = clusters.setdefault(key, {
+            "category": cat, "signature": sig,
+            "names": [], "dates": set(),
+        })
+        c["names"].append(a.get("name") or "")
+        try:
+            day = _dt.fromtimestamp(float(a.get("started_at") or 0)).strftime("%Y-%m-%d")
+            c["dates"].add(day)
+        except Exception:
+            pass
+
+    candidates = [
+        c for c in clusters.values()
+        if len(c["dates"]) >= min_distinct_days
+    ]
+    if not candidates:
+        return None
+
+    existing = _existing_recurring_texts()
+    def _conflicts_with_existing(sig: str) -> bool:
+        for ex in existing:
+            if sig in ex or ex in sig:
+                return True
+        return False
+    candidates = [c for c in candidates if not _conflicts_with_existing(c["signature"])]
+    if not candidates:
+        return None
+
+    # Pick most regular cluster (most distinct days first; tie → most events)
+    candidates.sort(key=lambda c: (-len(c["dates"]), -len(c["names"])))
+    top = candidates[0]
+    n_days = len(top["dates"])
+
+    # Sample 2 unique names как examples для LLM
+    seen: list[str] = []
+    for n in top["names"]:
+        if n and n not in seen:
+            seen.append(n)
+        if len(seen) >= 3:
+            break
+    examples = ", ".join(f"«{n[:40]}»" for n in seen)
+
+    if lang == "ru":
+        desc = (f"Юзер уже {n_days} разных дней за {days} последних совершал "
+                f"схожую activity: {examples}. Это не формализовано как "
+                f"recurring цель.")
+        hint = ("recurring: предложить превратить регулярную привычку в "
+                f"recurring habit с реальной частотой ({n_days}/{days}д)")
+    else:
+        desc = (f"User did similar activity on {n_days} distinct days within "
+                f"last {days}: {examples}. Not formalized as recurring goal.")
+        hint = "recurring: turn it into a recurring habit"
+
+    draft = _llm_draft_from_trigger(desc, hint, lang=lang)
+    if not draft:
+        return None
+    # Force kind=new_recurring (5-й trigger именно про habit formalization)
+    if draft.get("kind") != "new_recurring":
+        draft["kind"] = "new_recurring"
+        if "schedule" not in draft:
+            draft["schedule"] = {"times_per_week": min(7, n_days)}
+        draft["mode"] = "rhythm"
+    return {
+        "draft": draft,
+        "strength": min(1.0, n_days / 7.0),
+        "trigger": {
+            "type": "regular_activity",
+            "category": top["category"],
+            "signature": top["signature"],
+            "distinct_days": n_days,
+            "window_days": days,
+            "examples": seen[:3],
+            "description": desc[:300],
+        },
+    }
+
+
 def suggest_from_dmn_bridge(bridge: dict, lang: str = "ru") -> Optional[dict]:
     """DMN/Scout нашёл мост между двумя нодами графа — предложить goal
     на основе реальной найденной связи. Это настоящий «DMN → observation».
@@ -614,13 +767,19 @@ def _collect_weekly(lang: str) -> list[dict]:
     return [s] if s else []
 
 
+def _collect_regular_activity(lang: str) -> list[dict]:
+    s = suggest_from_regular_activity(lang=lang)
+    return [s] if s else []
+
+
 # Order matters: dmn first (real signal), остальные — fallback'и.
 _SUGGESTION_SOURCES = [
-    ("dmn",      _collect_dmn),
-    ("patterns", _collect_patterns),
-    ("checkins", _collect_checkins),
-    ("stress",   _collect_stress),
-    ("weekly",   _collect_weekly),
+    ("dmn",              _collect_dmn),
+    ("patterns",         _collect_patterns),
+    ("checkins",         _collect_checkins),
+    ("stress",           _collect_stress),
+    ("weekly",           _collect_weekly),
+    ("regular_activity", _collect_regular_activity),
 ]
 
 
@@ -629,7 +788,8 @@ def collect_suggestions(lang: str = "ru",
                         include_checkins: bool = True,
                         include_stress: bool = True,
                         include_weekly: bool = True,
-                        include_dmn: bool = True) -> list[dict]:
+                        include_dmn: bool = True,
+                        include_regular_activity: bool = True) -> list[dict]:
     """Прогнать все источники, вернуть список draft-suggestions.
 
     Cheap guard — пропускаем если нет данных. Не дублирует одинаковые
@@ -639,6 +799,7 @@ def collect_suggestions(lang: str = "ru",
         "dmn": include_dmn, "patterns": include_patterns,
         "checkins": include_checkins, "stress": include_stress,
         "weekly": include_weekly,
+        "regular_activity": include_regular_activity,
     }
     results: list[dict] = []
     seen_texts: set[str] = set()
@@ -685,11 +846,12 @@ def make_suggestion_card(item: dict, lang: str = "ru") -> dict:
         # Fallback на тип триггера — никогда не оставляем «Потому что:» пустым.
         ttype = trigger.get("type") or ""
         _TYPE_HINT = {
-            "pattern":        "замечен паттерн в твоём поведении",
-            "checkin_streak": "серия check-in'ов показала изменение",
-            "state_stress":   "накопился стресс от долгих задач",
-            "weekly_review":  "недельная динамика изменилась",
-            "dmn_bridge":     "DMN нашла связь в твоём графе",
+            "pattern":          "замечен паттерн в твоём поведении",
+            "checkin_streak":   "серия check-in'ов показала изменение",
+            "state_stress":     "накопился стресс от долгих задач",
+            "weekly_review":    "недельная динамика изменилась",
+            "dmn_bridge":       "DMN нашла связь в твоём графе",
+            "regular_activity": "ты делаешь это регулярно но без формальной цели",
         }
         trig_desc = _TYPE_HINT.get(ttype, "система заметила изменение")
     return {
