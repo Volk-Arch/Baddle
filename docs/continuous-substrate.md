@@ -193,6 +193,98 @@ User-side substrate axes уже posteriors (Slice 0a-h); 0g+ как «replace De
 
 ---
 
+## Constants kept hardcoded by design (не auto-calibrate, rationale)
+
+После Slice 5b/c/d/f/g/h closure все reasonable auto-calibration кандидаты implemented (см. § Per-slice rubric). Что осталось hardcoded — **сознательное решение** per group ниже. Каждая категория имеет explicit re-trigger condition если paradigm shift.
+
+### A. Physical floors / boundaries (нормализация, не tuning)
+
+`[0, 1]` clamping, `±1` topology signs на edges, sigmoid input centering — это **математические primitives**, не data-driven. Replacing их auto-calibration не имеет смысла (не «free parameter» что подгоняется к user'у).
+
+| Constant | Где | Что |
+|---|---|---|
+| `[0, 1]` clamps | везде | Physical normalization |
+| `±1` edge signs | graph_logic | Topology direction |
+| `BIAS_MIN/MAX` clamping bounds (ceiling 5.0) | calibration.py / RatioStats | Sanity ceiling даже на personal-derived (no 10× bias) |
+| `_DISTRIBUTION_MIN_SAMPLES = 5`, `_RATIO_MIN_SAMPLES = 5`, `_CLT_MIN_EVIDENCE = 30` | personal_state.py | CLT-light minimums — statistical theory, not tuning |
+
+**Re-trigger:** never (physical primitives).
+
+### B. Structural hyperparameters (sharpness controls)
+
+Параметры что управляют **shape** функции, не **value**. Подгонка возможна но low value (sharpness — design choice, не personal trait).
+
+| Constant | Где | Что |
+|---|---|---|
+| `gain = 6.0` в `_threshold_strength` | detectors.py | ReLU sharpness → asymptotic saturation |
+| `_SILENCE_ANCHOR_SIGMA = 0.15` | cognitive_loop.py | Gaussian width для weighted pool |
+| `scale = 0.3` в `named_state_proximities` | user_state_map.py | Softmax temperature для blending |
+| `spread_k = 0.5` в `personal_threshold` | personal_state.py | Multiplier для safe_ci_width в derived threshold |
+| `_LOOP_CAL_LEARNING_RATE = 0.1` | loop_engine.py | Welford update step для loop weights |
+| `_LOOP_CAL_MULTIPLIER_MIN/MAX = 0.5/2.0` | loop_engine.py | Loop never disabled полностью / runaway prevention |
+
+**Re-trigger:** observation что user-specific sharpness needed (e.g. некоторые users отзываются на чёткие emit'ы, другие на gradient — нужна A/B).
+
+### C. Emit gate thresholds (Slice 5i — explicitly skipped)
+
+`pressure >= 0.66`, `proximity >= 0.5`, `proximity >= 0.30` для emit decisions в detectors. Auto-calibration **сознательно не делается**:
+
+| Constant | Где | Rationale |
+|---|---|---|
+| `0.66` red gate | `detect_capacity_red_state`, `detect_low_capacity_heavy`, `detect_physical_strain_probe` | Sustained-signal protection: short pressure spikes ≠ red state |
+| `0.5` для freq_hint emit | `assistant_exec.py` / `routes/chat.py` / `cognitive_loop.py` | Mixed/border state — не emit; smooth alternative требует prompt template rewrite |
+| `0.30` для named_state hint | `assistant_exec.py` / `cognitive_loop.py` | Significantly-above-uniform 0.125 gate |
+
+**Why not auto:** **emit gate semantics ≠ tunable parameter** — это «threshold за которым state становится emit-worthy», design choice. Personal sensitivity already feeds через **Slice 5b/c LoopCalibration** (loop weight multipliers + dispatcher policy adapts indirectly). Direct adaptation gates marginal value поверх existing feedback path.
+
+**Re-trigger:** если 5b/c per-loop adaptation окажется недостаточным granularity (нужна per-detector calibration, не per-loop) — extend на percentile-of-history per detector. До тех пор — gates structural.
+
+### D. Feature engineering weights
+
+Параметры feature extractor'ов (regex match scores, LLM cost gates). Это design extractor'а, не data-driven calibration.
+
+| Constant | Где | Что |
+|---|---|---|
+| `text_surprise_score` weights `0.45 / 0.30 / 0.15 / 0.25` | detectors.py | Regex marker categories (strong/medium/soft/burst) |
+| `LLM_BORDERLINE_HIGH = 0.45` | detectors.py | Cost gate — skip LLM при confident regex |
+| `LLM_MIN_TEXT_LEN = 15` | detectors.py | Min text length для LLM call (cost optimization) |
+
+**Re-trigger:** Feature extractor redesign (заменить regex на embeddings, etc.) — auto-calibration не применима к этим constants in current form.
+
+### E. Median-person prior seed values
+
+Cold-start значения для PersonalState posteriors. **By design** — drift'ят к personal через evidence (это и есть Rule 9 § Cold start prior).
+
+| Constant | Где | Что |
+|---|---|---|
+| `mean=0.5, var=0.04` per axis в `median_person.json` | substrate/median_person.json | Cited norms (Shaffer 2017 / Woods 2015 / NHANES) — Open Q #5 closed |
+| `_DEFAULT_CONTOURS_PER_CATEGORY` | tasks.py | Cold-start prior per category — Slice 5f reads posterior после accumulation |
+| `_FALLBACK_CONTOURS = {phys: 0.20, affect: 0.30, cogload: 0.50}` | tasks.py | Fallback для unknown category |
+| `_STATES` 8 anchor coordinates | user_state_map.py | Physical anchors per neurochem-design.md |
+| Sensor reliability priors в `median_person.json` | substrate/median_person.json | Literature priors — observed correlation overrides через `effective_sensor_weight` (Open Q #6) |
+
+**Re-trigger:** never as constants (это by design priors). Re-trigger для **values themselves** — обновление literature norms (e.g. new HRV population study).
+
+### F. Operational / structural decisions (не behavior)
+
+| Constant | Где | Что |
+|---|---|---|
+| `_SYS_DECAYS` для system Resonator | rgk.py | System axes describe graph dynamics, не biological state — design decision keep EMA-based |
+| Aux EMAs (`Decays.USER_VALENCE` / `AGENCY` / `BURNOUT_ENERGY` / `CHECKIN_*`) | rgk.py / ema.py | Observables, not substrate axes — Rule 9 не требует posterior |
+| `_NAMED_TO_TONE` mapping (6 of 8 anchors) | cognitive_loop.py | Label-to-label translation, не decision threshold |
+| Magic coefficients в `select_tasks_for_briefing` (`1 - 0.7×p`, `4×(1-p)`) | tasks.py | Structural mapping — pressure → max_complexity / max_count gradient |
+| `_project_task_cost` shape `(0.5+0.5×U)`, `(2.0-interest)` | tasks.py | Multiplicative shape function — auto-calibration требует gradient descent, low priority |
+
+**Re-trigger:** Personal-aware system Resonator (если хотим mirror personal на system side); или Power formula tuning через completed task feedback gradient.
+
+### G. Identity / quality bounds (Slice 8 audit-only)
+
+7 consolidation thresholds — **physical floors / identity anchors / quality bounds**, не decision artifacts. См. § Slice 8 audit table выше.
+
+**Re-trigger:** Graph schema change (continuous edge weights) — заменит bucket thresholds.
+
+---
+
 ## Что preserved (структура, не артефакт)
 
 | Component | Почему остаётся | Расширение по Rule 9 |
