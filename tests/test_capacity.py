@@ -6,11 +6,11 @@ import datetime as _dt
 
 import pytest
 
-from src.substrate.user_state import (
-    UserState,
-    compute_cognitive_load,
+from src.capacity.cognitive_load import (
     compute_capacity_indicators,
+    compute_cognitive_load,
 )
+from src.substrate.user_state import UserState
 
 
 # ── compute_cognitive_load ─────────────────────────────────────────────────

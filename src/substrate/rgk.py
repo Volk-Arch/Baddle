@@ -1564,7 +1564,7 @@ class РГК:
             # sigmoid pressure ∈ [0, 1] первичен, UI labels (`*_ok` / `zone` /
             # `reasons`) derived от sub-pressures > 0.5 — устраняет dual
             # independent compute (n_ok из booleans + pressure из sigmoids).
-            from .user_state import (
+            from ..capacity.cognitive_load import (
                 CAPACITY_PHYS_COHERENCE_MIN, CAPACITY_PHYS_BURNOUT_MAX,
                 CAPACITY_AFFECT_SEROTONIN_MIN, CAPACITY_AFFECT_DOPAMINE_MIN,
                 CAPACITY_COGLOAD_MAX,

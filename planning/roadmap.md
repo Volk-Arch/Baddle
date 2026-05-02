@@ -120,32 +120,17 @@ static/js/
 
 ---
 
-### W18 — File structure as ontology mirror — pending phases
+### W18 — File structure as ontology mirror ✅ done 2026-05-02
 
-**Концепция и full layout** — [docs/TECH_README.md §«Карта src/»](../docs/TECH_README.md#карта-src--ontology-branch-h). 10 подгрупп ветви H онтологии ([examples/ontology-v3.json](../examples/ontology-v3.json)); каждая директория = онтологический узел, новый код добавляется в **существующую** подгруппу.
+**Концепция и full layout** — [docs/TECH_README.md §«Карта src/»](../docs/TECH_README.md#карта-src--ontology-branch-h). 9 reachable подгрупп ветви H онтологии ([examples/ontology-v3.json](../examples/ontology-v3.json)); каждая директория = онтологический узел.
 
-**Готовность по подгруппам (9/10 done):**
+**Все done:**
 
-✅ `sensors/` (W11 #4) · `substrate/` + `process/` (Фаза 1, 2026-04-29) · `io/` (Фаза 4 / W14.6) · `memory/` (Фаза 2, 2026-04-30) · `storage/` (Фаза 3 / W12 part Б, 2026-04-30) · `chat/` (W11 #5, 2026-04-30) · `transfer/` (Фаза 5b ✅ 2026-04-30 — `analogies.py` + `refine.py`, см. [docs/synchronization.md](../docs/synchronization.md)) · `capacity/` (Slice 5 closure — `loop_engine.py` + `policy_router.py`)
+✅ `sensors/` (W11 #4) · `substrate/` + `process/` (Фаза 1, 2026-04-29) · `io/` (Фаза 4 / W14.6) · `memory/` (Фаза 2, 2026-04-30) · `storage/` (Фаза 3 / W12 part Б, 2026-04-30) · `chat/` (W11 #5, 2026-04-30) · `transfer/` (Фаза 5b 2026-04-30 — `analogies.py` + `refine.py`) · `capacity/` (Slice 5 + Phase 5a 2026-05-02 — `loop_engine.py` + `policy_router.py` + `cognitive_load.py`)
 
-⏳ `ui_render/` — capacity / named_state / cone_ui rendering helpers.
+**Phase 5c `ui_render/` ⚪ moot** — UI rendering helpers уже distributed по proper subpackages (`chat/commands.py` для chip rendering, `io/routes/briefings.py` для briefing section UI, `io/state.py` для metrics dump, `static/js/` для frontend). Никаких concentrated rendering helpers в backend требующих extract'а в отдельный `ui_render/`. Re-trigger: если появится substantial UI rendering layer в backend (server-side templates, cone SVG generation) — поднять.
 
 **Stays в `src/` корне** (low-level / entry / config) — см. [TECH_README §«Stays в src/ корне»](../docs/TECH_README.md#stays-в-src-корне-low-level--entry--config). Кратко: `__init__ / main / paths / api_backend / prompts / assistant (bootstrap-shell) / assistant_exec / seed / http_utils`.
-
-**Осталось делать в W18:**
-
-1. **Фаза 5a leftover — extract из `user_state.py`** в `capacity/`: 3-zone / named_state helpers рядом с `loop_engine.py`. `user_state.py` после extract → ~150 LOC (только sync helpers).
-2. **Фаза 5c — `ui_render/`** — capacity / named_state / cone_ui rendering helpers.
-
----
-
-## 🚦 Calibration
-
-> **После continuous substrate refactor** ([continuous-substrate.md](../docs/continuous-substrate.md)) большая часть calibration markers исчезает — параметры выводятся из substrate'а напрямую через continuous decision layer. Phase B urgency / Phase C cogload weights / ACh/GABA caps / Phase D corridor → continuous реализация.
-
-**Остаётся осознанное ожидание данных** для validation Testable Claim 8 (multi-user resonance transfer): через 2-3 нед use distribution `sync_error_ema_slow` сравнить before/after refactor + между users (single → 2-й юзер).
-
-Tasks bias correction — absorbed в Slice 0e per-category PersonalState posteriors. Continuous adaptation через `complete_task` feedback. См. [docs/calibration.md](../docs/calibration.md).
 
 ---
 
@@ -358,7 +343,16 @@ Single source of truth для известного tech debt и documented от�
 - **Procrastination на тяжёлых задачах** — low DA + high 5HT cost → детект и decompose в малые шаги (counter-wave). ~2-3ч.
 - **Evening seed** — 1-2 конкретных шага вечером перед сном, снижает morning friction. Расширение `_check_evening_retro`. ~1-2ч.
 - **Ответы в карточках** — pattern из `analogy_probe`. Архитектурная импликация → Open Q #5 (card branching).
-- **** 
+- Профессия влияет на предложения
+- Переводить DA итп на обычный язык для ллм (отдавать в нейросеть интерпретацию энергии и медиаторов)
+- Увлечения итп в онбординге
+- Конус говорили не работает и не подключен
+- Тесты с ЛЛМ а не на моках
+- Коллапсы хранить без промежуточных, если плохо заново (сейчас даже если коллапсировало, продолжает участвовать в синтезе)
+- Удалить Демо
+- Карточки в едином стиле, никаких прямых аппендов, единый роут
+- Описание рем итп где?
+- Оценка сложности задачи при заданном состоянии человека через LLM
 
 ---
 
@@ -367,8 +361,6 @@ Single source of truth для известного tech debt и documented от�
 > Не задачи — направления. Оценка P×R = полезность × реалистичность (из 5).
 >
 > **Метанаблюдение.** Половина идей — вариации «переписать всё через одну абстракцию» (граф = мозг). Это то же искушение что NAND-эксперимент 2026-04-24 (null-result). Unified abstractions приятны для архитектора, но часто проигрывают гибриду.
->
-> **Блокер для большей части бэклога:** 1-2 мес реальных данных через прайм-директиву.
 
 ### Пакет «Всё через граф»
 

@@ -37,45 +37,17 @@ STATE_LOW_THRESHOLD = 0.35
 HYPERRESONANCE_THRESHOLD = 1.5
 HYPOSTABILITY_THRESHOLD = 0.5
 
-# Capacity thresholds (per docs/capacity-design.md §Формулы) — читаются из
-# rgk.project("capacity"), но импортируются также для теста compute_cognitive_load.
-CAPACITY_PHYS_COHERENCE_MIN = 0.5
-CAPACITY_PHYS_BURNOUT_MAX = 0.3
-CAPACITY_AFFECT_SEROTONIN_MIN = 0.4
-CAPACITY_AFFECT_DOPAMINE_MIN = 0.35
-CAPACITY_COGLOAD_MAX = 0.6
+# W18 Phase 5a 2026-05-02: CAPACITY_* + compute_cognitive_load extracted в
+# `src/capacity/cognitive_load.py` (capacity domain belongs к capacity/
+# подгруппе ontology mirror). Substrate sync helpers (compute_sync_*,
+# is_push_muted, is_apathic) + UserState facade остаются здесь.
 
 SURPRISE_BOOST_DEFAULT_TICKS = 3   # default в UserState.apply_surprise_boost
 
 _TOD_NAMES = ("morning", "day", "evening", "night")
 
 
-# ── Module-level helpers (используются user_dynamics + tests) ─────────────
-
-def _normalize(value, cap):
-    if cap is None or cap <= 0:
-        return 0.0
-    try:
-        return min(1.0, max(0.0, float(value) / float(cap)))
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def compute_cognitive_load(day_summary_today: dict, progress_delta: float) -> float:
-    """Дневная когнитивная нагрузка [0, 1] из 6 observable.
-    Spec: docs/capacity-design.md §Формулы. Используется user_dynamics."""
-    s = day_summary_today or {}
-    return max(0.0, min(1.0,
-        0.20 * _normalize(s.get("tasks_started", 0), cap=8)
-        + 0.30 * _normalize(s.get("context_switches", 0), cap=10)
-        + 0.30 * _normalize(s.get("complexity_sum", 0.0), cap=3.0)
-        - 0.25 * _normalize(s.get("tasks_completed", 0), cap=5)
-        - 0.25 * max(0.0, -float(progress_delta or 0.0))))
-
-
-def compute_capacity_indicators(user) -> dict:
-    """Thin shim к `RGK.project("capacity")` — backward-compat для tests."""
-    return user._rgk.project("capacity")
+# ── Module-level helpers (sync substrate layer) ───────────────────────────
 
 
 def system_vector(rgk) -> np.ndarray:

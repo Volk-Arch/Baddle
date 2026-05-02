@@ -352,19 +352,26 @@ Single primitive + 5 stores с одинаковым `_append/_read_all/_replay` 
 | `stream.py` | Generic sensor reading stream + adapter abstraction |
 | `adapters.py` | Polar H10 + simulator |
 
-### `transfer/` ⏳ pending W16.2
+### `transfer/` ✅ done (Фаза 5b 2026-04-30)
 
-Будет содержать analogy injection layer + outbound LLM reformulation
-(W16.5). См. [planning/roadmap.md](../planning/roadmap.md) §W16.
+`analogies.py` — analogy probe / answer / reformulation; `refine.py` — outbound
+LLM reformulation в стиле user'а (W16.5).
 
-### `capacity/` ⏳ pending W15
+### `capacity/` ✅ done (Slice 5 + Phase 5a 2026-05-02)
 
-Будет содержать Power formula + 3-zone capacity + named_state. extract из
-`user_state.py` после W15.
+| Файл | Зачем |
+|---|---|
+| `loop_engine.py` | 5 stateless loop activations (R1_Flow / R2_Stress / B1_Homeostasis / B3_Recovery / B4_Calibration) + LoopCalibration (Slice 5b) |
+| `policy_router.py` | dominant loop → dispatcher policy {filter, tone, suggest, budget_mode} |
+| `cognitive_load.py` | CAPACITY_* fallback thresholds + compute_cognitive_load + compute_capacity_indicators (W18 Phase 5a 2026-05-02 — extract из user_state.py) |
 
-### `ui_render/` ⏳ pending (post-W15)
+### `ui_render/` ⚪ moot (UI helpers already distributed)
 
-Будет содержать capacity / named_state / cone_ui rendering helpers.
+UI rendering helpers в proper subpackages: `chat/commands.py` для chip
+rendering, `io/routes/briefings.py` для briefing UI, `io/state.py` для
+metrics dump, `static/js/` для frontend. Никаких concentrated rendering
+helpers в backend требующих отдельный пакет. Re-trigger: substantial
+backend UI rendering layer (server templates, cone SVG generation).
 
 ### Stays в `src/` корне (low-level / entry / config)
 

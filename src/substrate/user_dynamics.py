@@ -10,7 +10,7 @@
 """
 import datetime as _dt
 
-from .user_state import compute_cognitive_load
+from ..capacity.cognitive_load import compute_cognitive_load
 
 
 def update_cognitive_load(rgk) -> None:
