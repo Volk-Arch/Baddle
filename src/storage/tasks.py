@@ -465,6 +465,8 @@ def complete_task(task_id: str) -> None:
                 if estimated and actual and float(estimated) > 0 and float(actual) > 0:
                     rgk.emit_estimation_ratio(category,
                                                 float(actual) / float(estimated))
+                # Power inputs auto-inference: per-category outcome counts.
+                rgk.emit_task_outcome(category, "complete")
             except Exception as e:
                 log.debug(f"complete_task hooks failed: {e}")
 
@@ -487,10 +489,18 @@ def abandon_task(task_id: str, reason: Optional[str] = None) -> None:
         entry["reason"] = reason
     _append(entry)
     if task is not None:
+        category = task.get("category")
         _emit_personal_observations(
             {"task_abandon_event": 1.0},
-            category=task.get("category"),
+            category=category,
         )
+        # Power inputs auto-inference: per-category outcome counts.
+        if category:
+            try:
+                from src.substrate import get_global_rgk
+                get_global_rgk().emit_task_outcome(category, "abandon")
+            except Exception as e:
+                log.debug(f"abandon_task outcome hook failed: {e}")
 
 
 def touch_task(task_id: str) -> None:

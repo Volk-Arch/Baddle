@@ -31,9 +31,9 @@
 
 ## 📍 Где сейчас
 
-**End of 2026-05-02 (W14 polish + Open углы cleanup; Rule 9 + Slice 0 + decision layer continuous: Slices 1-9 closed).**
+**End of 2026-05-02 (W14 polish + Open углы cleanup; Rule 9 + Slice 0 + decision layer continuous: Slices 1-9 closed; Power inputs UI + auto-inference closed todo-20).**
 
-682 passed. Pyflakes 0. Substrate level Rule 9 closed:
+772 passed. Pyflakes 0. Substrate level Rule 9 closed:
 - 8 axes держат `PersonalState(mean, var, evidence)` posterior с median-person prior
 - 25+ sensors (HRV + 6 proxies + checkin/ach/gaba/surprise/conflict/RPE/activity_log/task feedback)
 - Per-category posteriors replaced W16.3 `calibration.json`
@@ -45,14 +45,6 @@ Slice 5 loop engine закрыт: 5 stateless петель (R1_Flow / R2_Stress 
 
 W14 fully closed: composite quality(N) (urgency 0.45 + recency 0.25 + evidence 0.20 + references 0.10), lazy LTM recall queue с 3 wiring (explicit_recall + execute_deep stall/max_steps + assist low-conf). `planning/workspace-design.md` retired — concept + API + arch decisions consolidated в `docs/workspace.md`.
 
-Active candidates:
-
-- **Power inputs UI** (~2-3ч) — frontend chips/sliders для V/U/interest/contours при `add_task` + post-factum revision на `/tasks/<id>/estimates`. Backend готов; vector cost projection теперь consumed.
-- **Power inputs auto-inference** (~2-3ч) — auto-fill V/U/interest при `add_task` если user не задал: V/U через LLM-classification по тексту task; interest через valence EMA per category + abandon rate. Explicit user input всегда wins.
-- **Task progress live tracking** (~2-3ч) — `tasks.update_progress` обновляется через taskplayer heartbeat (каждые 5 мин если task active). UI: optional self-report slider; auto: linear estimate от `T_norm_min`. Drift `actual_progress / expected_progress` пишется в task event log; if drift < 0.8 → workspace metadata escalation alert «может перенести?».
-- **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5687 LOC → 12 файлов по UI домену.
-- **#5 Card branching pilot** (~6-7ч) — generalize «answer in card» pattern. См. [card-branching-design.md](card-branching-design.md).
-
 Bootstrap для новой сессии:
 
 1. `git log --oneline -15` — где остановились
@@ -62,6 +54,12 @@ Bootstrap для новой сессии:
 Workspace primitive — единственный path: detector → Signal → Dispatcher → workspace → committed graph → UI graph queries.
 
 ---
+## Active candidates:
+
+- **Task progress live tracking** (~2-3ч) — `tasks.update_progress` обновляется через taskplayer heartbeat (каждые 5 мин если task active). UI: optional self-report slider; auto: linear estimate от `T_norm_min`. Drift `actual_progress / expected_progress` пишется в task event log; if drift < 0.8 → workspace metadata escalation alert «может перенести?».
+- **Multi-goal task attachment** (~2-3ч) — `parent_goal_id: str` → `parent_goal_ids: list[str]`. Schema migration (replay aware), `tasks_module.add_task` + `update_task` accept multiple, UI multi-select dropdown, briefing/progress aggregation учитывает все linked goals. Use case: «приготовить ужин» одновременно покрывает recurring «кушать 3 раза» + constraint «здоровое питание».
+- **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5687 LOC → 12 файлов по UI домену.
+- **#5 Card branching pilot** (~6-7ч) — generalize «answer in card» pattern. См. [card-branching-design.md](card-branching-design.md).
 
 ## 🌊 Активные волны
 
@@ -343,6 +341,7 @@ Single source of truth для известного tech debt и documented от�
 - Глютамат
 - Поехала верстка утренних брифингов
 - 2 папки графа
+- запись действия к нескольким целям
 
 ---
 

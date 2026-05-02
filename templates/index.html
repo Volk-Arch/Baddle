@@ -616,6 +616,43 @@ Daily история — Outcome 🪞 Spread.">
           </select>
           <button class="plan-btn done" onclick="tasksAddNew()">＋ Добавить</button>
         </div>
+        <!-- Power inputs (V/U/interest + contours) — opt-in.
+             Default sliders в auto-mode (visual dim, value не передаётся).
+             🤖 Оценить → /tasks/suggest-power = LLM V/U + per-category interest. -->
+        <details class="plan-power-details">
+          <summary>🔋 Power inputs <span class="plan-power-hint">(объём / неизв. / интерес / контуры)</span></summary>
+          <div class="plan-power-grid" id="tasks-power-grid">
+            <label class="plan-power-cell auto-mode" data-field="volume">
+              <span class="plan-power-label">V <span class="plan-power-val">—</span></span>
+              <input type="range" min="0" max="1" step="0.05" value="0.5">
+            </label>
+            <label class="plan-power-cell auto-mode" data-field="uncertainty">
+              <span class="plan-power-label">U <span class="plan-power-val">—</span></span>
+              <input type="range" min="0" max="1" step="0.05" value="0.3">
+            </label>
+            <label class="plan-power-cell auto-mode" data-field="interest">
+              <span class="plan-power-label">интерес <span class="plan-power-val">—</span></span>
+              <input type="range" min="0" max="1" step="0.05" value="0.5">
+            </label>
+            <label class="plan-power-cell auto-mode plan-power-contour" data-field="phys">
+              <span class="plan-power-label">🏃 phys <span class="plan-power-val">—</span></span>
+              <input type="range" min="0" max="1" step="0.05" value="0.2">
+            </label>
+            <label class="plan-power-cell auto-mode plan-power-contour" data-field="affect">
+              <span class="plan-power-label">❤ affect <span class="plan-power-val">—</span></span>
+              <input type="range" min="0" max="1" step="0.05" value="0.3">
+            </label>
+            <label class="plan-power-cell auto-mode plan-power-contour" data-field="cogload">
+              <span class="plan-power-label">🧠 cog <span class="plan-power-val">—</span></span>
+              <input type="range" min="0" max="1" step="0.05" value="0.5">
+            </label>
+          </div>
+          <div class="plan-power-actions">
+            <button class="plan-btn" onclick="tasksSuggestPower()" title="LLM V/U + per-category interest/contours">🤖 Оценить</button>
+            <button class="plan-btn skip" onclick="tasksClearPower()" title="Сбросить (auto)">↺ Сброс</button>
+            <span id="tasks-power-msg" class="plan-power-msg"></span>
+          </div>
+        </details>
       </details>
 
       <!-- История: прошлые задачи (не только сегодня) с редактированием + фильтр -->

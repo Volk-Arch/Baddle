@@ -4760,6 +4760,8 @@ async function tasksRender() {
   const host = document.getElementById('tasks-list');
   const badge = document.getElementById('tasks-badge');
   if (!host) return;
+  // Bind power sliders в add form (idempotent через dataset.bound).
+  _powerInitAll('#tasks-power-grid');
   try {
     // Backlog (живые) — backlog/scheduled/deferred/in_progress
     const liveStatuses = ['backlog', 'scheduled', 'deferred', 'in_progress'];
@@ -4818,14 +4820,21 @@ async function tasksRender() {
         }
       }
 
+      // ⚙ — open inline Power inputs editor для post-factum revision
+      // (V/U/interest + contours). На rendere показывает текущие values если
+      // были заданы; ↺ сбрасывает в auto (= field в backend становится None
+      // при clearing? нет — `update_task_estimates` skips None silently, не
+      // ставит None обратно. То есть «↺ + сохранить» = no-op. Это OK).
+      const editBtn = `<button class="plan-btn skip" title="Power inputs (V/U/interest/contours)" onclick="tasksToggleEstimates('${_esc(t.id)}', event)">⚙</button>`;
       const actions = (t.status === 'in_progress')
-        ? '<span style="font-size:11px;color:#52525b">в работе…</span>'
+        ? `<span style="font-size:11px;color:#52525b">в работе…</span> ${editBtn}`
         : `<button class="plan-btn done" title="Запустить" onclick="tasksStartItem('${_esc(t.id)}', event)">▶</button>
            <button class="plan-btn done" title="Готово" onclick="tasksDoneItem('${_esc(t.id)}', event)">✓</button>
            <button class="plan-btn skip" title="Перенести" onclick="tasksDeferItem('${_esc(t.id)}', event)">⏭</button>
-           <button class="plan-btn skip" title="Отменить" onclick="tasksAbandonItem('${_esc(t.id)}', event)">✕</button>`;
+           <button class="plan-btn skip" title="Отменить" onclick="tasksAbandonItem('${_esc(t.id)}', event)">✕</button>
+           ${editBtn}`;
 
-      return `<div class="plan-item ${cls}">
+      return `<div class="plan-item ${cls}" data-task-id="${_esc(t.id)}">
         <span class="plan-name">${_esc(t.text || '—')}</span>
         <span class="plan-badges">${badges.join('')}</span>
         <span class="plan-actions">${actions}</span>
@@ -4837,9 +4846,138 @@ async function tasksRender() {
   }
 }
 
+// ── Power inputs sliders (V/U/interest + 3 contours) ──────────────────
+// Контракт: cell.classList.contains('auto-mode') === slider untouched (skip
+// при submit). Любой touch (input/change) или suggest-fill снимает auto.
+
+function _powerInitSlider(cell) {
+  const slider = cell.querySelector('input[type=range]');
+  const valSpan = cell.querySelector('.plan-power-val');
+  if (!slider || !valSpan) return;
+  if (slider.dataset.bound === '1') return;
+  slider.dataset.bound = '1';
+  const update = (touched) => {
+    if (touched) cell.classList.remove('auto-mode');
+    valSpan.textContent = cell.classList.contains('auto-mode')
+      ? '—' : parseFloat(slider.value).toFixed(2);
+  };
+  slider.addEventListener('input', () => update(true));
+  update(false);
+}
+function _powerInitAll(rootSel) {
+  document.querySelectorAll(rootSel + ' .plan-power-cell').forEach(_powerInitSlider);
+}
+function _powerReadGrid(rootSel) {
+  // Returns {volume?, uncertainty?, interest?, contours?} — только touched
+  // sliders. contours включается только если хотя бы один из 3 touched →
+  // auto-renormalize в backend `_clamp_contours`.
+  const out = {};
+  const cont = {};
+  let contTouched = 0;
+  document.querySelectorAll(rootSel + ' .plan-power-cell').forEach(cell => {
+    const slider = cell.querySelector('input[type=range]');
+    if (!slider) return;
+    const field = cell.dataset.field;
+    const isAuto = cell.classList.contains('auto-mode');
+    if (cell.classList.contains('plan-power-contour')) {
+      if (!isAuto) {
+        cont[field] = parseFloat(slider.value);
+        contTouched++;
+      }
+    } else if (!isAuto) {
+      out[field] = parseFloat(slider.value);
+    }
+  });
+  if (contTouched > 0) {
+    // Заполнить недостающие контуры текущим (auto) значением — backend
+    // нормализует sum=1.
+    const ALL = ['phys','affect','cogload'];
+    ALL.forEach(k => {
+      if (!(k in cont)) {
+        const cell = document.querySelector(rootSel + ' .plan-power-cell[data-field="' + k + '"]');
+        const slider = cell ? cell.querySelector('input[type=range]') : null;
+        cont[k] = slider ? parseFloat(slider.value) : 0;
+      }
+    });
+    out.contours = cont;
+  }
+  return out;
+}
+function _powerSetGrid(rootSel, vals) {
+  // vals: {volume?, uncertainty?, interest?, contours?: {phys, affect, cogload}}.
+  // Sets sliders + removes auto-mode для каждого provided field.
+  const setCell = (field, value) => {
+    if (value == null || isNaN(value)) return;
+    const cell = document.querySelector(rootSel + ' .plan-power-cell[data-field="' + field + '"]');
+    if (!cell) return;
+    const slider = cell.querySelector('input[type=range]');
+    if (!slider) return;
+    slider.value = String(value);
+    cell.classList.remove('auto-mode');
+    const valSpan = cell.querySelector('.plan-power-val');
+    if (valSpan) valSpan.textContent = parseFloat(slider.value).toFixed(2);
+  };
+  if (vals.V != null) setCell('volume', vals.V);
+  if (vals.U != null) setCell('uncertainty', vals.U);
+  if (vals.volume != null) setCell('volume', vals.volume);
+  if (vals.uncertainty != null) setCell('uncertainty', vals.uncertainty);
+  if (vals.interest != null) setCell('interest', vals.interest);
+  if (vals.contours) {
+    setCell('phys',    vals.contours.phys);
+    setCell('affect',  vals.contours.affect);
+    setCell('cogload', vals.contours.cogload);
+  }
+}
+function _powerClearGrid(rootSel) {
+  document.querySelectorAll(rootSel + ' .plan-power-cell').forEach(cell => {
+    cell.classList.add('auto-mode');
+    const valSpan = cell.querySelector('.plan-power-val');
+    if (valSpan) valSpan.textContent = '—';
+  });
+}
+
+async function tasksSuggestPower() {
+  const text = (document.getElementById('tasks-text').value || '').trim();
+  const msg = document.getElementById('tasks-power-msg');
+  if (msg) { msg.className = 'plan-power-msg'; msg.textContent = ''; }
+  if (!text) {
+    if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'нужен текст задачи'; }
+    return;
+  }
+  const category = document.getElementById('tasks-category').value || null;
+  if (msg) msg.textContent = '🤖 анализ…';
+  try {
+    const r = await fetch('/tasks/suggest-power', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ text, category }),
+    });
+    if (!r.ok) {
+      if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'нет данных'; }
+      return;
+    }
+    const data = await r.json();
+    _powerSetGrid('#tasks-power-grid', data);
+    if (msg) {
+      msg.className = 'plan-power-msg ok';
+      const tip = data.llm_ok ? (data.reason || 'готово')
+                              : 'LLM offline — interest/contours из substrate';
+      msg.textContent = tip.slice(0, 90);
+    }
+  } catch (e) {
+    if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'ошибка'; }
+  }
+}
+
+function tasksClearPower() {
+  _powerClearGrid('#tasks-power-grid');
+  const msg = document.getElementById('tasks-power-msg');
+  if (msg) { msg.className = 'plan-power-msg'; msg.textContent = ''; }
+}
+
 async function tasksAddNew() {
   const text = (document.getElementById('tasks-text').value || '').trim();
   if (!text) return;
+  _powerInitAll('#tasks-power-grid');  // idempotent — на случай первого add до open details
   const category = document.getElementById('tasks-category').value || null;
   const cmpxStr = document.getElementById('tasks-complexity').value;
   const durationStr = document.getElementById('tasks-duration').value;
@@ -4853,6 +4991,7 @@ async function tasksAddNew() {
     if (!isNaN(d) && d > 0) body.estimated_duration_min = d;
   }
   if (goalId) body.parent_goal_id = goalId;
+  Object.assign(body, _powerReadGrid('#tasks-power-grid'));
   try {
     const r = await fetch('/tasks/add', {
       method: 'POST', headers: {'Content-Type':'application/json'},
@@ -4867,6 +5006,7 @@ async function tasksAddNew() {
     document.getElementById('tasks-duration').value = '';
     document.getElementById('tasks-complexity').value = '';
     if (goalSel) goalSel.value = '';
+    tasksClearPower();
     await tasksRender();
   } catch (e) { /* silent */ }
 }
@@ -4896,6 +5036,150 @@ async function tasksGoalLinkRefresh() {
     });
     if (cur) sel.value = cur;
   } catch (e) { /* silent */ }
+}
+
+// Inline post-factum estimates editor. Toggles row под task с 6 sliders
+// + 🤖 Suggest + 💾 Save. Save calls POST /tasks/<id>/estimates.
+async function tasksToggleEstimates(id, ev) {
+  if (ev) ev.stopPropagation();
+  const item = document.querySelector(`.plan-item[data-task-id="${id}"]`);
+  if (!item) return;
+  const existing = item.nextElementSibling;
+  if (existing && existing.classList.contains('plan-estimates-editor')
+      && existing.dataset.taskId === id) {
+    existing.remove();
+    return;
+  }
+  // Закрыть любой другой open editor (одновременно один)
+  document.querySelectorAll('.plan-estimates-editor').forEach(e => e.remove());
+
+  // Получить текущие values из task (для preset sliders).
+  let task = null;
+  try {
+    const r = await fetch(`/tasks?limit=500`).then(r => r.json());
+    task = (r.tasks || []).find(t => t.id === id) || null;
+  } catch (e) { /* silent */ }
+
+  const gridId = `estimates-grid-${id}`;
+  const msgId  = `estimates-msg-${id}`;
+  const cell = (field, label, fallback, isCont) => {
+    const cls = 'plan-power-cell auto-mode' + (isCont ? ' plan-power-contour' : '');
+    const v = (task && task[field] != null) ? task[field]
+              : (task && field === 'phys' && task.contours) ? task.contours.phys
+              : (task && field === 'affect' && task.contours) ? task.contours.affect
+              : (task && field === 'cogload' && task.contours) ? task.contours.cogload
+              : fallback;
+    const has = (task && (
+      (field === 'volume' || field === 'uncertainty' || field === 'interest')
+        ? task[field] != null
+        : (task.contours != null)
+    ));
+    return `<label class="${cls}${has ? '' : ''}" data-field="${field}">
+      <span class="plan-power-label">${label} <span class="plan-power-val">${has ? parseFloat(v).toFixed(2) : '—'}</span></span>
+      <input type="range" min="0" max="1" step="0.05" value="${v}">
+    </label>`;
+  };
+
+  const editor = document.createElement('div');
+  editor.className = 'plan-estimates-editor';
+  editor.dataset.taskId = id;
+  editor.innerHTML = `
+    <div class="plan-power-grid" id="${gridId}">
+      ${cell('volume',      'V',           0.5, false)}
+      ${cell('uncertainty', 'U',           0.3, false)}
+      ${cell('interest',    'интерес',     0.5, false)}
+      ${cell('phys',        '🏃 phys',     0.2, true)}
+      ${cell('affect',      '❤ affect',    0.3, true)}
+      ${cell('cogload',     '🧠 cog',      0.5, true)}
+    </div>
+    <div class="plan-power-actions">
+      <button class="plan-btn" onclick="tasksSuggestEstimates('${id}')">🤖 Оценить</button>
+      <button class="plan-btn done" onclick="tasksSaveEstimates('${id}')">💾 Сохранить</button>
+      <button class="plan-btn skip" onclick="tasksToggleEstimates('${id}', event)">×</button>
+      <span id="${msgId}" class="plan-power-msg"></span>
+    </div>
+  `;
+  // Если task имел values — снять auto-mode на этих cell'ах.
+  item.insertAdjacentElement('afterend', editor);
+  if (task) {
+    const setIfHas = (field, value) => {
+      if (value == null) return;
+      const c = editor.querySelector(`.plan-power-cell[data-field="${field}"]`);
+      if (c) {
+        c.classList.remove('auto-mode');
+        const vs = c.querySelector('.plan-power-val');
+        if (vs) vs.textContent = parseFloat(value).toFixed(2);
+      }
+    };
+    setIfHas('volume',      task.volume);
+    setIfHas('uncertainty', task.uncertainty);
+    setIfHas('interest',    task.interest);
+    if (task.contours) {
+      setIfHas('phys',    task.contours.phys);
+      setIfHas('affect',  task.contours.affect);
+      setIfHas('cogload', task.contours.cogload);
+    }
+  }
+  _powerInitAll('#' + gridId);
+}
+
+async function tasksSuggestEstimates(id) {
+  const editor = document.querySelector(`.plan-estimates-editor[data-task-id="${id}"]`);
+  if (!editor) return;
+  const item = document.querySelector(`.plan-item[data-task-id="${id}"]`);
+  const text = item ? (item.querySelector('.plan-name')?.textContent || '').trim() : '';
+  const catBadge = item ? Array.from(item.querySelectorAll('.plan-badge'))
+    .map(b => b.textContent.trim())
+    .find(t => ['food','work','health','social','learning'].includes(t)) : null;
+  const msg = document.getElementById(`estimates-msg-${id}`);
+  if (msg) { msg.className = 'plan-power-msg'; msg.textContent = '🤖 анализ…'; }
+  try {
+    const r = await fetch('/tasks/suggest-power', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ text, category: catBadge || null }),
+    });
+    if (!r.ok) {
+      if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'нет данных'; }
+      return;
+    }
+    const data = await r.json();
+    _powerSetGrid(`#estimates-grid-${id}`, data);
+    if (msg) {
+      msg.className = 'plan-power-msg ok';
+      msg.textContent = (data.llm_ok ? (data.reason || 'готово')
+                                     : 'LLM offline').slice(0, 90);
+    }
+  } catch (e) {
+    if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'ошибка'; }
+  }
+}
+
+async function tasksSaveEstimates(id) {
+  const body = _powerReadGrid(`#estimates-grid-${id}`);
+  const msg = document.getElementById(`estimates-msg-${id}`);
+  if (Object.keys(body).length === 0) {
+    if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'нечего сохранять'; }
+    return;
+  }
+  try {
+    const r = await fetch(`/tasks/${id}/estimates`, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) {
+      if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'ошибка save'; }
+      return;
+    }
+    if (msg) { msg.className = 'plan-power-msg ok'; msg.textContent = '✓ сохранено'; }
+    // Закрыть editor и обновить render через короткую паузу
+    setTimeout(() => {
+      const editor = document.querySelector(`.plan-estimates-editor[data-task-id="${id}"]`);
+      if (editor) editor.remove();
+      tasksRender();
+    }, 400);
+  } catch (e) {
+    if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'ошибка'; }
+  }
 }
 
 async function tasksStartItem(id, ev) {

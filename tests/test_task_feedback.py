@@ -306,3 +306,100 @@ class TestCategoryRecoveryTracking:
         # Health must come первой (higher recovery factor)
         assert len(result) >= 1
         assert result[0]["category"] == "health"
+
+
+# ── Power inputs auto-inference: per-category interest estimate ──────────
+
+
+class TestCategoryInterestEstimate:
+    def test_no_data_returns_prior(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        assert rgk.category_interest_estimate("work") == 0.5
+        assert rgk.category_interest_estimate("work", prior=0.7) == 0.7
+
+    def test_below_min_samples_returns_prior(self):
+        """До 3 outcomes — identity behavior (prior wins)."""
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        rgk.emit_task_outcome("work", "complete")
+        rgk.emit_task_outcome("work", "complete")
+        # 2 < 3 → still prior
+        assert rgk.category_interest_estimate("work", prior=0.5) == 0.5
+
+    def test_after_min_samples_complete_fraction(self):
+        """≥3 outcomes → complete / total."""
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        for _ in range(3):
+            rgk.emit_task_outcome("work", "complete")
+        assert rgk.category_interest_estimate("work") == pytest.approx(1.0)
+
+    def test_mixed_outcomes_partial(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        for _ in range(3):
+            rgk.emit_task_outcome("work", "complete")
+        rgk.emit_task_outcome("work", "abandon")
+        # 3 / 4 = 0.75
+        assert rgk.category_interest_estimate("work") == pytest.approx(0.75)
+
+    def test_only_abandons_returns_zero(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        for _ in range(3):
+            rgk.emit_task_outcome("work", "abandon")
+        assert rgk.category_interest_estimate("work") == 0.0
+
+    def test_empty_or_invalid_outcome_no_op(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        rgk.emit_task_outcome("", "complete")           # empty category
+        rgk.emit_task_outcome("work", "weird")          # invalid outcome
+        rgk.emit_task_outcome(None, "complete")         # None category
+        assert "work" not in rgk._category_outcomes
+
+    def test_per_category_independence(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        for _ in range(3):
+            rgk.emit_task_outcome("work", "complete")
+        for _ in range(3):
+            rgk.emit_task_outcome("health", "abandon")
+        assert rgk.category_interest_estimate("work") == 1.0
+        assert rgk.category_interest_estimate("health") == 0.0
+        assert rgk.category_interest_estimate("food", prior=0.5) == 0.5
+
+    def test_complete_task_hooks_outcome(self, temp_data_dir):
+        """tasks.complete_task → rgk.emit_task_outcome вызывается."""
+        from src.storage import tasks
+        from src.substrate import get_global_rgk, reset_global_rgk
+        reset_global_rgk()
+        rgk = get_global_rgk()
+        for _ in range(3):
+            tid = tasks.add_task("t", category="work")
+            tasks.complete_task(tid)
+        assert rgk._category_outcomes["work"]["complete"] == 3
+
+    def test_abandon_task_hooks_outcome(self, temp_data_dir):
+        from src.storage import tasks
+        from src.substrate import get_global_rgk, reset_global_rgk
+        reset_global_rgk()
+        rgk = get_global_rgk()
+        for _ in range(3):
+            tid = tasks.add_task("t", category="work")
+            tasks.abandon_task(tid)
+        assert rgk._category_outcomes["work"]["abandon"] == 3
+
+    def test_serialize_load_roundtrip(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        for _ in range(3):
+            rgk.emit_task_outcome("work", "complete")
+        rgk.emit_task_outcome("work", "abandon")
+        dump = rgk.serialize_user()
+        rgk2 = РГК()
+        rgk2.load_user(dump)
+        assert rgk2._category_outcomes["work"]["complete"] == 3
+        assert rgk2._category_outcomes["work"]["abandon"] == 1
+        assert rgk2.category_interest_estimate("work") == pytest.approx(0.75)

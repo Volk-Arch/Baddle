@@ -358,6 +358,14 @@ class РГК:
         from .personal_state import DistributionPosterior  # noqa: F401
         self._personal_contours: dict[str, "DistributionPosterior"] = {}
 
+        # Power inputs auto-inference: per-category complete/abandon counts.
+        # `category_interest_estimate(cat)` returns complete-fraction после
+        # `_CATEGORY_OUTCOME_MIN_SAMPLES` total tasks (prior 0.5 до accumulation).
+        # Used для auto-fill `interest` при add_task если user не задал —
+        # explicit user input всегда wins. Same Welford-light pattern что и
+        # `_category_recovery_state`.
+        self._category_outcomes: dict[str, dict] = {}
+
         # Slice 5g: per-category estimation ratio Welford stats (log space).
         # `actual / estimated` ratios от complete_task → derive personal
         # BIAS_MIN/MAX bounds (geometric ±2σ_log). Identity (hardcoded
@@ -534,6 +542,41 @@ class РГК:
         wall_now = now if now is not None else time.time()
         elapsed = max(0.0, wall_now - float(state["last_completion_ts"]))
         return min(1.0, elapsed / tau)
+
+    # ── Per-category outcome counts (interest auto-inference) ────────────
+
+    _CATEGORY_OUTCOME_MIN_SAMPLES = 3   # CLT-light prior gate
+
+    def emit_task_outcome(self, category: str, outcome: str) -> None:
+        """Track per-category complete/abandon counts.
+
+        outcome ∈ {"complete", "abandon"}. Used by `category_interest_estimate`
+        для auto-fill `interest` при add_task. Same identity pattern что и
+        Slice 5d/5f — first N samples = prior, posterior читается после.
+        """
+        if not category or outcome not in ("complete", "abandon"):
+            return
+        state = self._category_outcomes.setdefault(
+            category, {"complete": 0, "abandon": 0})
+        state[outcome] += 1
+
+    def category_interest_estimate(self, category: str,
+                                     prior: float = 0.5) -> float:
+        """Posterior estimate interest [0, 1] для category из outcome ratio.
+
+        Identity (returns prior) до `_CATEGORY_OUTCOME_MIN_SAMPLES` total tasks
+        (complete + abandon) для category. После — `complete / total` ∈ [0, 1].
+
+        Semantic: high abandon-rate → low interest signal (procrastination /
+        resistance); high completion-rate → category sustained drive.
+        """
+        state = self._category_outcomes.get(category)
+        if state is None:
+            return prior
+        total = state["complete"] + state["abandon"]
+        if total < self._CATEGORY_OUTCOME_MIN_SAMPLES:
+            return prior
+        return state["complete"] / total
 
     def emit_session_completed(self, duration_min: float) -> None:
         """Slice 0f: activity_log → session_duration observation.
@@ -1137,6 +1180,9 @@ class РГК:
             # Slice 5g: per-category estimation ratio stats (Welford log space).
             "estimation_ratio_stats": {cat: stats.to_dict()
                                           for cat, stats in self._estimation_ratio_stats.items()},
+            # Power inputs auto-inference: per-category complete/abandon counts.
+            "category_outcomes":      {cat: dict(s) for cat, s in
+                                          self._category_outcomes.items()},
         }
 
     def load_user(self, d: dict) -> None:
@@ -1245,6 +1291,16 @@ class РГК:
             for cat, stats_d in ratio_dump.items():
                 if isinstance(stats_d, dict):
                     self._estimation_ratio_stats[cat] = RatioStats.from_dict(stats_d)
+        # Power inputs auto-inference: restore per-category outcome counts.
+        outcomes_dump = d.get("category_outcomes") or {}
+        self._category_outcomes = {}
+        if isinstance(outcomes_dump, dict):
+            for cat, cat_d in outcomes_dump.items():
+                if isinstance(cat_d, dict):
+                    self._category_outcomes[cat] = {
+                        "complete": int(cat_d.get("complete") or 0),
+                        "abandon": int(cat_d.get("abandon") or 0),
+                    }
 
     # ── Coupling + projections ────────────────────────────────────────────
 

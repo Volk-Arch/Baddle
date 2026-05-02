@@ -149,6 +149,62 @@ def tasks_estimates(tid: str):
     return jsonify({"ok": True, "task": tasks_module.get_task(tid)})
 
 
+@assistant_bp.route("/tasks/suggest-power", methods=["POST"])
+def tasks_suggest_power():
+    """Body: {text, category?}. Returns suggested Power inputs для add_task UI.
+
+    - V, U: LLM-classification по тексту (`src/llm/task_power.classify_power_inputs`).
+            None если LLM недоступен.
+    - interest: `rgk.category_interest_estimate(category)` — per-category
+                complete/abandon ratio. Identity 0.5 до min_samples.
+    - contours: `_default_contours_for_category(category, rgk=...)` — посterior
+                если ≥5 completed tasks с explicit contours, иначе hardcoded
+                prior per-category.
+
+    Не пишет в storage. Caller (frontend) fills sliders из response, user
+    может modify перед /tasks/add. Explicit user input всегда wins.
+
+    Returns: {ok, V?, U?, interest, contours, reason?, llm_ok}.
+    """
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"ok": False, "error": "text required"}), 400
+    category = data.get("category") or None
+
+    # LLM V/U classification (best-effort).
+    from ...llm.task_power import classify_power_inputs
+    vu = classify_power_inputs(text, category=category)
+    llm_ok = vu is not None
+
+    # interest + contours from РГК substrate (no LLM).
+    interest_val = 0.5
+    contours = None
+    try:
+        from src.substrate import get_global_rgk
+        rgk = get_global_rgk()
+        interest_val = float(rgk.category_interest_estimate(
+            category or "", prior=0.5))
+        contours = tasks_module._default_contours_for_category(
+            category, rgk=rgk)
+    except Exception as e:
+        log.debug(f"suggest-power substrate fetch failed: {e}")
+        contours = tasks_module._default_contours_for_category(category)
+
+    out = {
+        "ok": True,
+        "interest": interest_val,
+        "contours": contours,
+        "llm_ok": llm_ok,
+    }
+    if vu is not None:
+        out["V"] = vu["V"]
+        out["U"] = vu["U"]
+        if vu.get("reason"):
+            out["reason"] = vu["reason"]
+    return jsonify(out)
+
+
 @assistant_bp.route("/tasks", methods=["GET"])
 def tasks_list():
     """Query params: status, category, deadline_before (unix ts), limit (≤500)."""

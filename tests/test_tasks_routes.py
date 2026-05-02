@@ -187,3 +187,85 @@ def test_estimates_endpoint_invalid_contours_no_op(client):
         "contours": {"phys": 0.5, "cogload": 0.5},  # missing affect
     })
     assert resp.status_code == 400
+
+
+# ── /tasks/suggest-power — Power inputs auto-inference endpoint ──────────
+
+
+def test_suggest_power_no_text_400(client):
+    resp = client.post("/tasks/suggest-power", json={"text": "  "})
+    assert resp.status_code == 400
+
+
+def test_suggest_power_llm_offline_returns_substrate(client, monkeypatch):
+    """LLM unavailable → no V/U но interest+contours из substrate."""
+    monkeypatch.setattr("src.llm.task_power.classify_power_inputs",
+                        lambda text, category=None: None)
+    resp = client.post("/tasks/suggest-power",
+                        json={"text": "buy bread", "category": "food"})
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["llm_ok"] is False
+    assert "V" not in data and "U" not in data
+    assert 0.0 <= data["interest"] <= 1.0
+    # contours fallback от _DEFAULT_CONTOURS_PER_CATEGORY['food']
+    assert data["contours"] is not None
+    assert sum(data["contours"].values()) == pytest.approx(1.0, abs=0.01)
+
+
+def test_suggest_power_llm_ok_returns_vu(client, monkeypatch):
+    """LLM ok → V/U в response + reason."""
+    monkeypatch.setattr(
+        "src.llm.task_power.classify_power_inputs",
+        lambda text, category=None: {"V": 0.7, "U": 0.4, "reason": "deep work"},
+    )
+    resp = client.post("/tasks/suggest-power",
+                        json={"text": "rewrite scheduler", "category": "work"})
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["llm_ok"] is True
+    assert data["V"] == 0.7
+    assert data["U"] == 0.4
+    assert data["reason"] == "deep work"
+
+
+def test_suggest_power_interest_from_substrate(client, monkeypatch):
+    """interest приходит из rgk.category_interest_estimate после accumulation."""
+    monkeypatch.setattr("src.llm.task_power.classify_power_inputs",
+                        lambda text, category=None: None)
+    from src.substrate import get_global_rgk, reset_global_rgk
+    reset_global_rgk()
+    rgk = get_global_rgk()
+    for _ in range(3):
+        rgk.emit_task_outcome("work", "complete")
+    rgk.emit_task_outcome("work", "abandon")
+    resp = client.post("/tasks/suggest-power",
+                        json={"text": "task", "category": "work"})
+    data = resp.get_json()
+    # 3 / 4 = 0.75
+    assert data["interest"] == pytest.approx(0.75)
+
+
+def test_classify_power_inputs_extracts_json_from_fenced():
+    """LLM может обернуть JSON в ``` fences или return text вокруг — extract."""
+    from src.llm.task_power import _extract_json
+    raw = 'Some preamble\n```json\n{"V": 0.6, "U": 0.4, "reason": "test"}\n```'
+    parsed = _extract_json(raw)
+    assert parsed == {"V": 0.6, "U": 0.4, "reason": "test"}
+
+
+def test_classify_power_inputs_clamps_out_of_range(monkeypatch):
+    """LLM может вернуть V=1.5; clamp до [0, 1]."""
+    from src.llm import task_power
+    def fake_call(messages, max_tokens, temperature, top_k):
+        return ('{"V": 1.5, "U": -0.2, "reason": "bad"}',
+                0, 0, [], [])
+    monkeypatch.setattr(task_power, "api_chat_completion", fake_call,
+                        raising=False)
+    # Wrap import: classify_power_inputs imports api_chat_completion внутри функции.
+    monkeypatch.setattr("src.llm.api_backend.api_chat_completion", fake_call)
+    out = task_power.classify_power_inputs("test")
+    assert out is not None
+    assert out["V"] == 1.0
+    assert out["U"] == 0.0

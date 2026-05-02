@@ -2768,6 +2768,45 @@ select {
 .plan-item .plan-btn.done { color: #10b981; border-color: #166534; }
 .plan-item .plan-btn.skip { color: #ef4444; border-color: #7f1d1d; }
 
+/* Power inputs (data layer) — V/U/interest + 3 contours sliders в add form.
+   Auto-mode dim'ит slider до user touch / suggest fill; submit берёт только
+   touched. Также reused для inline post-factum estimates editor per task. */
+.plan-power-details { margin-top: 6px; font-size: 11px; color: #a1a1aa; }
+.plan-power-details > summary {
+  cursor: pointer; padding: 4px 6px; user-select: none;
+}
+.plan-power-hint { color: #71717a; font-size: 10px; }
+.plan-power-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 6px;
+}
+.plan-power-cell {
+  display: flex; flex-direction: column; gap: 2px;
+  background: #18181b; border: 1px solid #27272a;
+  border-radius: 4px; padding: 4px 6px;
+}
+.plan-power-cell.auto-mode { opacity: 0.5; }
+.plan-power-cell.auto-mode .plan-power-val { color: #71717a; }
+.plan-power-label {
+  display: flex; justify-content: space-between;
+  font-size: 10px; color: #d4d4d8;
+}
+.plan-power-val { color: #a78bfa; font-variant-numeric: tabular-nums; }
+.plan-power-cell input[type="range"] { width: 100%; margin: 0; }
+.plan-power-actions {
+  display: flex; gap: 6px; align-items: center; padding: 0 6px 6px;
+}
+.plan-power-msg { font-size: 10px; color: #a1a1aa; flex: 1 1 auto; }
+.plan-power-msg.error { color: #ef4444; }
+.plan-power-msg.ok { color: #10b981; }
+.plan-estimates-editor {
+  background: #0f0f12; border: 1px solid #27272a;
+  border-radius: 4px; padding: 6px;
+  margin: 4px 0 6px 24px; font-size: 11px;
+}
+
 .plan-add-form {
   /* Две строки: (1) широкий input названия, (2) category/time/link/диф/Add.
      Раньше был grid с 6 колонок в одну строку — input «Что запланировать?»

@@ -110,6 +110,7 @@ EXPECTED_ROUTES = {
 
     # assistant_bp / tasks
     "/tasks/add",
+    "/tasks/suggest-power",
     "/tasks/<tid>/schedule",
     "/tasks/<tid>/start",
     "/tasks/<tid>/done",
