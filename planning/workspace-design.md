@@ -200,6 +200,14 @@ for node N in workspace_nodes_by_quality_desc():
 
 **Cap:** time budget на ночной pass (например max 5 мин). Если workspace переполнен — приоритет high-quality нод, остальные archive с меткой "недо-integrated".
 
+**Composite quality(N)** ✅ done 2026-05-02 ([`night_cycle._quality`](../src/process/night_cycle.py)) — заменил MVP «quality = urgency only». 4 канала с весами:
+- `urgency` × 0.45 — primary push signal
+- `recency` × 0.25 — `exp(-age_h × ln(2) / 24h)`, half-life 24h
+- `evidence` × 0.20 — `min(1, len(evidence) / 5)`, supports/contradicts через `_bump_evidence`
+- `references` × 0.10 — `min(1, len(references | synthesized_from) / 3)`, overnight_insight refs
+
+Threshold `WORKSPACE_QUALITY_THRESHOLD=0.2` остаётся, sort by quality desc. Power formula closed (Slice 5) → blocker rationale dropped. Semantic shift: свежая low-urgency нода больше НЕ archive'ится автоматически (recency boost вытягивает); stale low-urgency без evidence/refs archive как раньше. См. [tests/test_night_integration.py § TestQuality](../tests/test_night_integration.py).
+
 ### W14.10 — Cross-batch REM scout (~2-3ч) ✅ done 2026-04-30
 
 После W14.8 phase 1 (integration), Phase 2: scout между сегодняшними promoted-нодами + random sample давнего LTM.
