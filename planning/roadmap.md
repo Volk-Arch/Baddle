@@ -31,9 +31,9 @@
 
 ## 📍 Где сейчас
 
-**End of 2026-05-01 (Rule 9 + Slice 0 + decision layer continuous: Slices 1-9 closed).**
+**End of 2026-05-02 (W14 polish + Open углы cleanup; Rule 9 + Slice 0 + decision layer continuous: Slices 1-9 closed).**
 
-656 passed, 1 skipped. Pyflakes 0. Substrate level Rule 9 closed:
+682 passed. Pyflakes 0. Substrate level Rule 9 closed:
 - 8 axes держат `PersonalState(mean, var, evidence)` posterior с median-person prior
 - 25+ sensors (HRV + 6 proxies + checkin/ach/gaba/surprise/conflict/RPE/activity_log/task feedback)
 - Per-category posteriors replaced W16.3 `calibration.json`
@@ -43,15 +43,16 @@ Decision layer continuous: capacity_pressure / frequency_proximities / named_sta
 
 Slice 5 loop engine закрыт: 5 stateless петель (R1_Flow / R2_Stress / B1_Homeostasis / B3_Recovery / B4_Calibration) с lateral inhibition; POLICY_TABLE → Dispatcher policy (urgency floor + budget); per-task vector cost projection (V/U/interest/contours) → `select_tasks_for_briefing` filter. Dominant loop пишется в `prime_directive.jsonl` для observability.
 
-Active candidates (`git log --oneline -10` для последних коммитов):
+W14 fully closed: composite quality(N) (urgency 0.45 + recency 0.25 + evidence 0.20 + references 0.10), lazy LTM recall queue с 3 wiring (explicit_recall + execute_deep stall/max_steps + assist low-conf). `planning/workspace-design.md` retired — concept + API + arch decisions consolidated в `docs/workspace.md`.
+
+Active candidates:
 
 - **Slice 0g+** (replace `Decays.X` для substrate axes EMAs на personal_τ) — отложен, invasive (~50 feed sites + time_const mode). `personal_tau_s` observable; loop_engine потребляет posteriors через mean без τ-aware. Запускается когда нужен time-aware decay.
 - **Slice 5b** (B4 adaptive weight calibration) — sync_error trend → tune coefficients в `_activate_*` activation funcs. Требует 7-30d real data для baseline distribution `dominant_loop`. См. [continuous-substrate.md § Slice 5 deferred](continuous-substrate.md).
 - **Power inputs UI** (~2-3ч) — frontend chips/sliders для V/U/interest/contours при `add_task` + post-factum revision на `/tasks/<id>/estimates`. Backend готов; vector cost projection теперь consumed.
 - **Power inputs auto-inference** (~2-3ч) — auto-fill V/U/interest при `add_task` если user не задал: V/U через LLM-classification по тексту task; interest через valence EMA per category + abandon rate. Explicit user input всегда wins.
 - **Task progress live tracking** (~2-3ч) — `tasks.update_progress` обновляется через taskplayer heartbeat (каждые 5 мин если task active). UI: optional self-report slider; auto: linear estimate от `T_norm_min`. Drift `actual_progress / expected_progress` пишется в task event log; if drift < 0.8 → workspace metadata escalation alert «может перенести?».
-- **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5445 LOC → 12 файлов по UI домену.
-- **W6 routes re-audit** (~1-1.5ч) — после W14 часть DEAD routes стали orphan.
+- **W17 Frontend split** (~3-4ч, medium risk) — `assistant.js` 5687 LOC → 12 файлов по UI домену.
 - **#5 Card branching pilot** (~6-7ч) — generalize «answer in card» pattern. См. [card-branching-design.md](card-branching-design.md).
 
 Bootstrap для новой сессии:
@@ -65,12 +66,6 @@ Workspace primitive — единственный path: detector → Signal → D
 ---
 
 ## 🌊 Активные волны
-
-### W6 — Routes audit ✅ closed 2026-05-01
-
-11 routes без frontend usage классифицированы: 0 legacy для drop, 10 **forgotten-to-wire** (см. § 🔌 Forgotten-to-wire выше с UI sketches + estimates), 3 debug helpers keep. Smoke tests: [tests/test_routes_smoke.py](../tests/test_routes_smoke.py) — registry guard.
-
----
 
 ### W10 — Optional: UserState shim deletion (2-4ч, low priority)
 
@@ -131,18 +126,18 @@ static/js/
 
 **Концепция и full layout** — [docs/TECH_README.md §«Карта src/»](../docs/TECH_README.md#карта-src--ontology-branch-h). 10 подгрупп ветви H онтологии ([examples/ontology-v3.json](../examples/ontology-v3.json)); каждая директория = онтологический узел, новый код добавляется в **существующую** подгруппу.
 
-**Готовность по подгруппам (8/10 done):**
+**Готовность по подгруппам (9/10 done):**
 
-✅ `sensors/` (W11 #4) · `substrate/` + `process/` (Фаза 1, 2026-04-29) · `io/` (Фаза 4 / W14.6) · `memory/` (Фаза 2, 2026-04-30) · `storage/` (Фаза 3 / W12 part Б, 2026-04-30) · `chat/` (W11 #5, 2026-04-30) · `transfer/` (Фаза 5b ✅ 2026-04-30 — `analogies.py` + `refine.py`, см. [docs/synchronization.md](../docs/synchronization.md))
+✅ `sensors/` (W11 #4) · `substrate/` + `process/` (Фаза 1, 2026-04-29) · `io/` (Фаза 4 / W14.6) · `memory/` (Фаза 2, 2026-04-30) · `storage/` (Фаза 3 / W12 part Б, 2026-04-30) · `chat/` (W11 #5, 2026-04-30) · `transfer/` (Фаза 5b ✅ 2026-04-30 — `analogies.py` + `refine.py`, см. [docs/synchronization.md](../docs/synchronization.md)) · `capacity/` (Slice 5 closure — `loop_engine.py` + `policy_router.py`)
 
-⏳ `capacity/` (после W15) · `ui_render/` (post-W15)
+⏳ `ui_render/` — capacity / named_state / cone_ui rendering helpers.
 
 **Stays в `src/` корне** (low-level / entry / config) — см. [TECH_README §«Stays в src/ корне»](../docs/TECH_README.md#stays-в-src-корне-low-level--entry--config). Кратко: `__init__ / main / paths / api_backend / prompts / assistant (bootstrap-shell) / assistant_exec / seed / http_utils`.
 
 **Осталось делать в W18:**
 
-1. **Фаза 5a — `capacity/`** (после W15 Power formula) — `capacity/power.py` + extract 3-zone / named_state из `user_state.py`.
-2. **Фаза 5c — `ui_render/`** (post-W15) — capacity / named_state / cone_ui rendering helpers.
+1. **Фаза 5a leftover — extract из `user_state.py`** в `capacity/`: 3-zone / named_state helpers рядом с `loop_engine.py`. `user_state.py` после extract → ~150 LOC (только sync helpers).
+2. **Фаза 5c — `ui_render/`** — capacity / named_state / cone_ui rendering helpers.
 
 ---
 
@@ -205,7 +200,6 @@ Tasks bias correction — absorbed в Slice 0e per-category PersonalState poster
 
 ### Sensors
 
-- [x] ~~**`PolarH10Adapter`**~~ ✅ done 2026-05-01. `src/sensors/polar_reader.py` через `bleak` + `bleakheart`. Async BLE: HR + RR (HeartRate notify, unpack=True) + accelerometer (PolarMeasurementData stream 200Hz, ±2g). Push в `SensorStream` (downsample на диск) + `manager.rr_buffer`/`_activity_magnitude`. Snapshot HRV agg каждые 15с. `manager._start_polar` запускает adapter в asyncio thread; `manager.stop()` гасит через `loop.call_soon_threadsafe`. Без bleak — return False explicit (Rule 10).
 - [ ] **`UserState → sensor stream` migration** — мигрировать `update_from_hrv` на `stream.latest_hrv_aggregate()` + `stream.recent_activity()`. ~15 call-sites. Блокирует реальные адаптеры.
 - [ ] **`AppleWatchAdapter`** — через HealthKit export или Shortcuts API. Sparse HR. Confidence 0.8.
 - [ ] **HRV-аналитика** — VO2max тест (Cooper / Åstrand / step), HRR (Heart Rate Recovery), «Аварийный режим коробки» детектор (хронический симпатический перегруз).
@@ -353,12 +347,9 @@ Single source of truth для известного tech debt и documented от�
 
 | #   | Угол                                                                                                                                                                | Где                                            | Plan                                                                                                                                                                                  |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | ~~W14.9 wiring callsites~~ ✅ closed 2026-05-02 — все три auto-caller'а закрыты: **(A)** `/assist/recall` endpoint, **(B)** `execute_deep` exit-by-stall/max_steps → query на goal node, **(C)** `/assist` reply через `is_low_confidence_reply` regex → query на committed reply. См. [docs/workspace.md § W14.9](../docs/workspace.md). | — | — |
-| 2   | ~~W14.8 quality(N) = urgency only~~ ✅ closed 2026-05-02 — composite weighted sum (urgency 0.45 + recency 0.25 + evidence 0.20 + references 0.10) в `_quality(node)` helper. Power formula closed (Slice 5) → blocker rationale dropped. См. [docs/workspace.md § Composite quality(N)](../docs/workspace.md). | — | — |
-| 3   | **Resonance EN i18n** — все probe questions / briefing axis labels / refine prompts только RU                                              | `src/transfer/analogies.py` `QUESTIONS` + `src/process/briefings.py` `_AXIS_LABELS_RU` + `static/js/assistant.js` probe modal | Для второго юзера русскоговорящего — не блокер. До B2C — добавить EN versions всех strings (~1-2ч если делать целиком). Можно поэтапно по мере появления EN-юзеров |
-| 4   | **Resonance refine examples narrow source** — `pull_resonance_examples` читает только `analogies_log.jsonl` (accepted answers). Не включает `user_chat` / accepted feedback / morning briefing engagement | `src/transfer/refine.py` | Расширить source до broader user-style sample: workspace nodes `actor='user'` + accepted feedback context. ~30-60 мин. Block: убедиться что quality > noise |
-| 5   | **Resonance embedding sync API call** — `_resonance_score` делает `api_get_embedding` на каждый user submit (~2-3s latency)                                                | `src/transfer/analogies.py` apply_response | Async: показать accepted state immediately, blend chem в background. Или batched через workspace.add. Не блокер пока latency приемлима. ~1-2ч |
-| 6   | ~~assistant.js orphan calibrate UI code~~ ✅ closed 2026-05-02 — drop'нут cmd menu entry + handler + 4 calibrate functions (assistant.js −106 LOC) + calibrate-modal HTML block (index.html −33 LOC). Routes `/tasks/calibrate*` удалены ещё в Slice 0e. | — | — |
+| 1   | **Resonance EN i18n** — все probe questions / briefing axis labels / refine prompts только RU                                              | `src/transfer/analogies.py` `QUESTIONS` + `src/process/briefings.py` `_AXIS_LABELS_RU` + `static/js/assistant.js` probe modal | Для второго юзера русскоговорящего — не блокер. До B2C — добавить EN versions всех strings (~1-2ч если делать целиком). Можно поэтапно по мере появления EN-юзеров |
+| 2   | **Resonance refine examples narrow source** — `pull_resonance_examples` читает только `analogies_log.jsonl` (accepted answers). Не включает `user_chat` / accepted feedback / morning briefing engagement | `src/transfer/refine.py` | Расширить source до broader user-style sample: workspace nodes `actor='user'` + accepted feedback context. ~30-60 мин. Block: убедиться что quality > noise |
+| 3   | **Resonance embedding sync API call** — `_resonance_score` делает `api_get_embedding` на каждый user submit (~2-3s latency)                                                | `src/transfer/analogies.py` apply_response | Async: показать accepted state immediately, blend chem в background. Или batched через workspace.add. Не блокер пока latency приемлима. ~1-2ч |
 
 ---
 
