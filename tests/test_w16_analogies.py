@@ -361,7 +361,7 @@ def test_detect_valence_drift_skips_at_neutral():
 
 
 def test_detect_physical_strain_fires_all_conditions():
-    """NE high + HRV low + capacity red → physical strain probe."""
+    """NE high + HRV low + capacity pressure ≥ 0.66 → physical strain probe."""
     from src.process.detectors import detect_physical_strain_probe
 
     r = РГК()
@@ -369,7 +369,9 @@ def test_detect_physical_strain_fires_all_conditions():
     r.hrv_coherence = 0.3          # HRV low
     ctx = _build_ctx(r)
 
-    with patch.object(r, "project", return_value={"zone": "red"}):
+    # Slice 1 alignment: detector reads pressure (continuous decision layer),
+    # не zone label.
+    with patch.object(r, "project", return_value={"pressure": 0.8}):
         sig = detect_physical_strain_probe(ctx)
     assert sig is not None
     assert sig.content["card"]["deficit_kind"] == "physical"
@@ -384,8 +386,8 @@ def test_detect_physical_strain_skips_partial():
     r.hrv_coherence = 0.3
     ctx = _build_ctx(r)
 
-    # Capacity green — fail condition
-    with patch.object(r, "project", return_value={"zone": "green"}):
+    # Capacity pressure low (зона была бы green) — fail condition
+    with patch.object(r, "project", return_value={"pressure": 0.2}):
         sig = detect_physical_strain_probe(ctx)
     assert sig is None
 

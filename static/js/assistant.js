@@ -3649,16 +3649,15 @@ async function saveCheckin() {
         const st = await (await fetch('/assist/state')).json();
         _updateNeurochemPanel(st);
         if (st.user_state?.capacity_zone) {
-          // /assist/state user_state.to_dict() даёт capacity_zone + capacity_reason
+          // serialize_user() exposes ok fields (single source — derived from
+          // pressure inside project("capacity")). Frontend больше не делает
+          // own derive из reasons array.
           _assistCapacity = {
             zone: st.user_state.capacity_zone,
             reason: st.user_state.capacity_reason || [],
-            phys_ok: !((st.user_state.capacity_reason || []).some(r =>
-              r === 'hrv_coherence_low' || r === 'burnout_high')),
-            affect_ok: !((st.user_state.capacity_reason || []).some(r =>
-              r === 'serotonin_low' || r === 'dopamine_low')),
-            cogload_ok: !((st.user_state.capacity_reason || []).some(r =>
-              r === 'cogload_high')),
+            phys_ok: st.user_state.capacity_phys_ok,
+            affect_ok: st.user_state.capacity_affect_ok,
+            cogload_ok: st.user_state.capacity_cogload_ok,
             cognitive_load_today: st.user_state.cognitive_load_today || 0,
           };
         }

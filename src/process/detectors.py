@@ -1212,11 +1212,14 @@ def detect_valence_drift_probe(ctx: DetectorContext) -> Optional[Signal]:
 
 
 def detect_physical_strain_probe(ctx: DetectorContext) -> Optional[Signal]:
-    """Physical strain: NE high + HRV coherence low + capacity zone='red'.
+    """Physical strain: NE high + HRV coherence low + capacity pressure ≥ 0.66.
 
     Все три условия — устойчивая физическая перегрузка (NE chronic + ВНС
     рассогласованная + capacity exhausted). Probe — про физическую усталость.
     Target = stable (recovery).
+
+    Slice 1 alignment: pressure ≥ 0.66 mirror'ит `detect_capacity_red_state`
+    decision threshold (continuous decision layer, не label).
     """
     try:
         ne = float(ctx.rgk.user.aperture.value)
@@ -1226,7 +1229,7 @@ def detect_physical_strain_probe(ctx: DetectorContext) -> Optional[Signal]:
         if hrv is None or float(hrv) >= 0.4:
             return None
         cap = ctx.rgk.project("capacity") or {}
-        if cap.get("zone") != "red":
+        if float(cap.get("pressure", 0.0)) < 0.66:
             return None
 
         from ..transfer.analogies import pick_analogy, mark_emitted

@@ -486,18 +486,10 @@ duplication**. Иначе долг копится тихо.
 
 #### Slice 1 (capacity_zone → pressure) deferred
 
-- **Параллельная UI logic.** `capacity_zone` (green/yellow/red) всё ещё computed в `project("capacity")` через 3 booleans (`phys_ok` / `affect_ok` / `cogload_ok`) и сохраняется в `serialize_user` dump. Read by:
-  - `chat/commands.py:114-123` — UI emoji + title для `/state` chip
-  - `briefings.py:101-108` — UI emoji + title для briefing capacity section
-  - `cognitive_loop.py:846-847` — informational status text
-  - `bookkeeping.py:359/509` — log entries (label-only)
-  - `prime_directive.py` — categorical histogram in jsonl
-  - `io/routes/chat.py:1056` — context dump
-  - `io/state.py:227-229` — UI metrics dump
-  
-  **Decisions** теперь `pressure`, **labels/logs** через `zone`. Single source: zone мог бы быть **derived от pressure** (`<0.33 green / <0.66 yellow / else red`) — сейчас два независимых compute (n_ok из booleans vs pressure из sigmoids). Future: collapse to one.
-
-- **`phys_ok` / `affect_ok` / `cogload_ok` booleans** в `project("capacity")` output остаются. Used только для UI labels (`io/state.py:227-229`). Можно убрать через label derive из `*_pressure < 0.5`.
+- **UI labels collapse ✅ done 2026-05-02.** Per-channel sigmoid `*_pressure` теперь **single source**: `phys_ok` / `affect_ok` / `cogload_ok` derived из `*_pressure < 0.5` (equivalent AND-семантика через `max(a,b)<0.5 ⇔ a<0.5 AND b<0.5`); `reasons[]` derived из individual sub-pressures > 0.5; `zone` derived из `n_ok` count. Drop'нут dual independent compute (n_ok из booleans vs pressure из sigmoids). См. [src/substrate/rgk.py:project("capacity")](../src/substrate/rgk.py).
+- **Decision site `detect_physical_strain_probe`** ✅ done 2026-05-02 — `cap.get("zone") != "red"` → `cap.get("pressure") < 0.66`. Mirror Slice 1 fix `chat.py:585`.
+- **Frontend fallback drop** ✅ done 2026-05-02 — `assistant.js` больше не derive ok из `capacity_reason` array. `serialize_user()` exposes `capacity_phys_ok` / `capacity_affect_ok` / `capacity_cogload_ok` (single source, project("capacity") direct). Drop ~6 LOC frontend derive logic.
+- Labels/logs места (`chat/commands.py:114-123` UI chip, `briefings.py:101-108` briefing section, `cognitive_loop.py:846-847` status text, `bookkeeping.py:359/509` log entries, `prime_directive.py` categorical histogram, `io/routes/chat.py:1056` context dump, `io/state.py:227-229` UI metrics) — keep, читают labels через единый `project("capacity")` без dual compute.
 
 - **Magic coefficients в `select_tasks_for_briefing`**: `1 - 0.7 × pressure` (max_complexity), `4 × (1 - pressure)` (max_count). Структурные mapping coefficients (не подгоняемые offline), но не выводятся из substrate. Future: parametrize или absorb в loop engine policy (Slice 5).
 

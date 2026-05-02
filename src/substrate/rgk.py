@@ -922,6 +922,9 @@ class РГК:
             "cognitive_load_today":   round(float(self.cognitive_load_today), 3),
             "capacity_zone":          self.project("capacity")["zone"],
             "capacity_reason":        self.project("capacity")["reasons"],
+            "capacity_phys_ok":       self.project("capacity")["phys_ok"],
+            "capacity_affect_ok":     self.project("capacity")["affect_ok"],
+            "capacity_cogload_ok":    self.project("capacity")["cogload_ok"],
             "day_summary":            self.day_summary,
             "hrv":                    {"coherence": self.hrv_coherence,
                                          "stress":    self.hrv_stress,
@@ -1304,60 +1307,62 @@ class РГК:
             # Phase C 3-zone модель: phys/affect/cogload индикаторы + reasons.
             # UserState.capacity_* properties делегируют сюда; module-level
             # compute_capacity_indicators(user) — thin shim к project("capacity").
+            #
+            # Single-source compute (Slice 1 collapse 2026-05-02): per-contour
+            # sigmoid pressure ∈ [0, 1] первичен, UI labels (`*_ok` / `zone` /
+            # `reasons`) derived от sub-pressures > 0.5 — устраняет dual
+            # independent compute (n_ok из booleans + pressure из sigmoids).
             from .user_state import (
                 CAPACITY_PHYS_COHERENCE_MIN, CAPACITY_PHYS_BURNOUT_MAX,
                 CAPACITY_AFFECT_SEROTONIN_MIN, CAPACITY_AFFECT_DOPAMINE_MIN,
                 CAPACITY_COGLOAD_MAX,
             )
+            import math as _m
+            def _sig(x: float, gain: float = 6.0) -> float:
+                return 1.0 / (1.0 + _m.exp(-x * gain))
+
             serotonin = float(self.user.hyst.value)
             burnout   = float(self.burnout.value)
             dopamine  = float(self.user.gain.value)
             cogload   = float(self.cognitive_load_today)
             coh       = self.hrv_coherence
-            reasons: list[str] = []
-            if coh is not None:
-                coh_ok = float(coh) > CAPACITY_PHYS_COHERENCE_MIN
-                burnout_ok = burnout < CAPACITY_PHYS_BURNOUT_MAX
-                phys_ok = coh_ok and burnout_ok
-                if not coh_ok:    reasons.append("hrv_coherence_low")
-                if not burnout_ok: reasons.append("burnout_high")
-            else:
-                burnout_ok = burnout < CAPACITY_PHYS_BURNOUT_MAX
-                phys_ok = burnout_ok
-                if not burnout_ok: reasons.append("burnout_high")
-            sero_ok = serotonin > CAPACITY_AFFECT_SEROTONIN_MIN
-            da_ok   = dopamine  > CAPACITY_AFFECT_DOPAMINE_MIN
-            affect_ok = sero_ok and da_ok
-            if not sero_ok: reasons.append("serotonin_low")
-            if not da_ok:   reasons.append("dopamine_low")
-            cogload_ok = cogload < CAPACITY_COGLOAD_MAX
-            if not cogload_ok: reasons.append("cogload_high")
-            n_ok = sum([phys_ok, affect_ok, cogload_ok])
-            zone = "green" if n_ok == 3 else "yellow" if n_ok == 2 else "red"
-            # Slice 1 (Rule 8): continuous capacity_pressure ∈ [0, 1] для
-            # decision layer. Per-contour sigmoid distance from threshold.
-            import math as _m
-            def _sig(x: float, gain: float = 6.0) -> float:
-                return 1.0 / (1.0 + _m.exp(-x * gain))
+
+            # Per-channel sigmoid distance from threshold (continuous primary).
             burnout_pressure = _sig(burnout - CAPACITY_PHYS_BURNOUT_MAX)
-            if coh is not None:
-                coh_pressure = _sig(CAPACITY_PHYS_COHERENCE_MIN - float(coh))
-                phys_pressure = max(coh_pressure, burnout_pressure)
-            else:
-                phys_pressure = burnout_pressure
+            coh_pressure = (_sig(CAPACITY_PHYS_COHERENCE_MIN - float(coh))
+                            if coh is not None else 0.0)
+            phys_pressure = max(coh_pressure, burnout_pressure)
             sero_pressure = _sig(CAPACITY_AFFECT_SEROTONIN_MIN - serotonin)
-            da_pressure = _sig(CAPACITY_AFFECT_DOPAMINE_MIN - dopamine)
+            da_pressure   = _sig(CAPACITY_AFFECT_DOPAMINE_MIN - dopamine)
             affect_pressure = max(sero_pressure, da_pressure)
             cogload_pressure = _sig(cogload - CAPACITY_COGLOAD_MAX)
+
+            # Reasons derived from individual sub-pressures > 0.5 (single source).
+            # Equivalence: sub_pressure > 0.5 ⇔ raw value past hard threshold
+            # (since _sig(0)=0.5, sub_pressure>0.5 iff x>0).
+            reasons: list[str] = []
+            if coh is not None and coh_pressure > 0.5:
+                reasons.append("hrv_coherence_low")
+            if burnout_pressure > 0.5: reasons.append("burnout_high")
+            if sero_pressure    > 0.5: reasons.append("serotonin_low")
+            if da_pressure      > 0.5: reasons.append("dopamine_low")
+            if cogload_pressure > 0.5: reasons.append("cogload_high")
+
+            # UI labels derived from per-contour pressure (single source).
+            # max(a, b) < 0.5 ⇔ a<0.5 AND b<0.5 — preserves AND semantics
+            # старого `coh_ok and burnout_ok` / `sero_ok and da_ok`.
+            phys_ok    = phys_pressure    < 0.5
+            affect_ok  = affect_pressure  < 0.5
+            cogload_ok = cogload_pressure < 0.5
+            n_ok = sum([phys_ok, affect_ok, cogload_ok])
+            zone = "green" if n_ok == 3 else "yellow" if n_ok == 2 else "red"
+
             return {
                 "phys_ok": phys_ok,
                 "affect_ok": affect_ok,
                 "cogload_ok": cogload_ok,
                 "reasons": reasons,
                 "zone": zone,
-                # Slice 1: continuous pressure для decision-layer consumers.
-                # Aggregate = max bottleneck contour. Per-contour доступно для
-                # cost projection (Slice 5).
                 "phys_pressure":    phys_pressure,
                 "affect_pressure":  affect_pressure,
                 "cogload_pressure": cogload_pressure,
