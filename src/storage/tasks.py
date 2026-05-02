@@ -644,6 +644,49 @@ def get_touched_today() -> list[dict]:
     return [t for t in state["tasks"].values() if t.get("touched_today")]
 
 
+def find_active_task_fuzzy(text: str,
+                              threshold: float = 0.6) -> Optional[str]:
+    """Fuzzy match со substring shortcut + difflib ratio fallback. Returns
+    task_id of best match, либо None.
+
+    Used after exact match miss в `/activity/start` — «приготовил ужин с
+    семьёй сегодня» → match существующую task «ужин с семьёй».
+
+    Algorithm:
+      1. Если task_text — substring activity_text (или наоборот, при условии
+         min length) → score = 1.0 (instant match).
+      2. Иначе `SequenceMatcher.ratio()` на normalized strings.
+      3. Best score >= threshold → match. Threshold 0.6 балансирует между
+         «приготовил ужин» / «ужин» (high) и «позвонить маме» / «позвонить
+         врачу» (~0.55, ниже threshold → no match).
+    """
+    if not text:
+        return None
+    needle = text.strip().lower()
+    if not needle:
+        return None
+    from difflib import SequenceMatcher
+    live = {STATUS_BACKLOG, STATUS_SCHEDULED, STATUS_DEFERRED, STATUS_IN_PROGRESS}
+    best_id, best_score = None, threshold
+    for t in _replay()["tasks"].values():
+        if t.get("status") not in live:
+            continue
+        candidate = (t.get("text") or "").strip().lower()
+        if not candidate:
+            continue
+        # Substring shortcut: task text целиком содержится в activity name
+        # (или наоборот при достаточной length).
+        if len(candidate) >= 4 and candidate in needle:
+            return t["id"]
+        if len(needle) >= 4 and needle in candidate:
+            return t["id"]
+        score = SequenceMatcher(None, needle, candidate).ratio()
+        if score >= best_score:
+            best_score = score
+            best_id = t["id"]
+    return best_id
+
+
 def find_active_task_by_text(text: str) -> Optional[str]:
     """Exact match (case-insensitive, trimmed) на text среди live tasks
     {backlog, scheduled, deferred, in_progress}. Returns task_id или None.

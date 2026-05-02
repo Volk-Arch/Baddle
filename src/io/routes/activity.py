@@ -79,14 +79,18 @@ def activity_start():
 
     Body: {name, category?, auto_create_task?: bool}
 
-    W12 part А auto-link/auto-create:
-      - Если name матчит активную task (case-insensitive exact) → задача
-        стартует через tasks.start_task (in_progress + activity link).
-      - Если auto_create_task=true и не было match → создаём task с
-        этим name + category, стартуем через tasks.start_task.
+    Auto-link / auto-create:
+      - Если name матчит активную task (exact или fuzzy) → задача стартует
+        через tasks.start_task (in_progress + activity link).
+      - Иначе по умолчанию **создаём task** + стартуем через `tasks.start_task`
+        (todo-20: симметрия start = task + activity, см. docs/three-levels.md).
+        Skip auto-create если caller передал `auto_create_task=false` явно
+        ИЛИ если activity матчит break-heuristic (паузы/перерывы — не tasks).
       - Иначе fallback на plain start_activity без task linking.
     """
-    from ...storage.activity_log import start_activity, get_active, update_activity
+    from ...storage.activity_log import (
+        start_activity, get_active, update_activity, is_break_activity,
+    )
     from ...storage import tasks as tasks_module
 
     d = request.get_json(force=True) or {}
@@ -107,10 +111,16 @@ def activity_start():
         )
 
     category = d.get("category")
-    auto_create_task = bool(d.get("auto_create_task"))
+    # Default flip: auto_create_task=true unless explicit false. Skip для break.
+    if "auto_create_task" in d:
+        auto_create_task = bool(d.get("auto_create_task"))
+    else:
+        auto_create_task = not is_break_activity(name, category)
 
-    # W12 part А: auto-link с существующей task по exact name match
+    # auto-link с существующей task: exact match → fuzzy fallback
     matched_task_id = tasks_module.find_active_task_by_text(name)
+    if not matched_task_id:
+        matched_task_id = tasks_module.find_active_task_fuzzy(name)
     auto_created_task_id = None
 
     if matched_task_id:

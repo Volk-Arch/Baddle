@@ -4283,9 +4283,11 @@ async function activityStartFromTemplate(t) {
 }
 
 async function _activityStartRequest(name, category) {
-  // W12 part А: opt-in auto-create checkbox
+  // todo-20 default flip: checkbox checked → auto_create_task=true. Сним
+  // чекбокс для break/перерыв если auto-detect не сработал. Backend сам
+  // skip'ает auto-create если activity матчит break-heuristic.
   const autoCreateChk = document.getElementById('activity-autocreate-task');
-  const autoCreate = autoCreateChk ? autoCreateChk.checked : false;
+  const autoCreate = autoCreateChk ? autoCreateChk.checked : true;
   try {
     const r = await fetch('/activity/start', {
       method: 'POST',

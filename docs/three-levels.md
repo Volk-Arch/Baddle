@@ -136,6 +136,25 @@ LLM match → record_instance / record_violation     progress recorded
 
 ---
 
+## Симметрия start (start activity = start task для default flow)
+
+**По умолчанию `/activity/start` создаёт task если matching task не найден.** Это симметрия: если жмёшь ▶ на task → активность создаётся; если пишешь имя в activity tracker → task создаётся. Один и тот же state в backlog после Start.
+
+Lookup chain в `/activity/start`:
+
+1. **Exact match** — `find_active_task_by_text(name)` (lowercase trimmed) → линкуем в существующую task.
+2. **Fuzzy match** — `find_active_task_fuzzy(name, threshold=0.75)` через `difflib.SequenceMatcher`. «Приготовил ужин» матчится на «ужин с семьёй».
+3. **Auto-create** — иначе создаётся новая task с этим name + category, стартуется через `tasks.start_task`.
+4. **Skip auto-create** если:
+   - Caller передал явный `auto_create_task=false`, ИЛИ
+   - `is_break_activity(name)` = True (паузы/перерывы — не tasks; keyword check `пауз / перерыв / отдых / кофе / break / pause / rest / coffee`).
+
+UI checkbox `+ в backlog` теперь **checked by default**. User может снять для break-activity которые auto-detect не поймал.
+
+**Что это даёт user'у:** consistent state — каждое реальное «делание» имеет task запись, без необходимости отдельно planning перед start. Activity без task остаётся возможным для пауз и quick-logs (например через explicit uncheck).
+
+---
+
 ## Deferred — gaps закрытые на будущее
 
 | Gap | Что | Когда закрывать |

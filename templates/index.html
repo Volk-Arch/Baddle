@@ -533,11 +533,13 @@ Daily история — Outcome 🪞 Spread.">
           <button id="activity-stop-btn" class="activity-btn activity-btn-danger"
                   onclick="activityStopClick()" title="Остановить"
                   style="display:none">⏹</button>
-          <!-- W12 part А: opt-in auto-create task — добавить в backlog при старте -->
+          <!-- todo-20: default checked. Если name матчит existing task (exact
+               or fuzzy) → линкуем. Иначе по умолчанию создаём task. Сним
+               чекбокс если activity = пауза / перерыв и не нужно task. -->
           <label id="activity-autocreate-label"
                  style="display:none;font-size:11px;color:#a1a1aa;align-items:center;gap:4px;cursor:pointer"
-                 title="Если activity не матчит существующую задачу — создать новую в backlog">
-            <input type="checkbox" id="activity-autocreate-task" style="margin:0">
+                 title="Создать task в backlog (сними если это break/перерыв)">
+            <input type="checkbox" id="activity-autocreate-task" checked style="margin:0">
             <span>+ в backlog</span>
           </label>
         </div>

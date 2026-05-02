@@ -96,6 +96,36 @@ def test_set_task_goals_unknown_id():
     assert tasks.set_task_goals("nope", ["g1"]) is False
 
 
+def test_find_active_task_fuzzy_matches_close_text():
+    tid = tasks.add_task("ужин с семьёй", category="food")
+    # Exact miss → fuzzy hit
+    assert tasks.find_active_task_by_text("приготовил ужин") is None
+    assert tasks.find_active_task_fuzzy("приготовил ужин с семьёй") == tid
+
+
+def test_find_active_task_fuzzy_below_threshold_returns_none():
+    tasks.add_task("сделать вёрстку", category="work")
+    # Очень разные тексты — no match
+    assert tasks.find_active_task_fuzzy("позвонить маме") is None
+
+
+def test_find_active_task_fuzzy_skips_done_tasks():
+    tid = tasks.add_task("вёрстка проекта", category="work")
+    tasks.complete_task(tid)
+    # Done task не выдаётся даже на 100% match
+    assert tasks.find_active_task_fuzzy("вёрстка проекта") is None
+
+
+def test_find_active_task_fuzzy_picks_best():
+    """Из нескольких живых task выбирает best score."""
+    tid1 = tasks.add_task("позвонить маме", category="social")
+    tid2 = tasks.add_task("позвонить врачу", category="health")
+    # Запрос ближе к врачу
+    assert tasks.find_active_task_fuzzy("позвонить врачу сегодня") == tid2
+    # Запрос ближе к маме
+    assert tasks.find_active_task_fuzzy("позвонить маме сейчас") == tid1
+
+
 def test_replay_tolerant_to_legacy_single_field(monkeypatch):
     """Existing jsonl events с `parent_goal_id` (single string) — должны
     нормализоваться в `parent_goal_ids` list при replay. Backward read-only,
