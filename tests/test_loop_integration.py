@@ -405,3 +405,114 @@ class TestModeTrajectoryAdvanceTick:
 # test_phase_a_identity_still_holds removed 2026-05-01 (Slice 0g+):
 # test_metric_identity.py был удалён — EMA-based EXPECTED snapshot
 # obsolete после перехода user side substrate на PersonalState projection.
+
+
+# ── Slice 5b: LoopCalibration B4 adaptive weights ────────────────────────
+
+
+class TestLoopCalibration:
+    def test_observe_welford_stable(self):
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for x in [(0.5, -0.1), (0.7, -0.2), (0.6, -0.15), (0.8, -0.25), (0.5, -0.05)]:
+            cal.observe(*x)
+        assert cal.n == 5
+        # Negative mean = loop helped (positive activation × negative Δ)
+        assert cal.contribution_mean < 0
+
+    def test_identity_below_clt_minimum(self):
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(20):
+            cal.observe(0.8, -0.5)
+        assert cal.weight_multiplier() == 1.0
+
+    def test_boost_at_clt_minimum_with_negative_contribution(self):
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(30):
+            cal.observe(0.8, -0.5)
+        # contribution_mean = -0.4; multiplier = 1 - 0.1×(-0.4) = 1.04
+        m = cal.weight_multiplier()
+        assert m > 1.0
+        assert m == pytest.approx(1.04, abs=0.001)
+
+    def test_suppression_at_clt_minimum_with_positive_contribution(self):
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(30):
+            cal.observe(0.8, +0.5)
+        m = cal.weight_multiplier()
+        assert m < 1.0
+        assert m == pytest.approx(0.96, abs=0.001)
+
+    def test_multiplier_bounded(self):
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(30):
+            cal.observe(1.0, +100.0)
+        # Floor at 0.5 — loop never fully disabled
+        assert cal.weight_multiplier() == 0.5
+        cal2 = LoopCalibration()
+        for _ in range(30):
+            cal2.observe(1.0, -100.0)
+        # Cap at 2.0 — runaway feedback prevented
+        assert cal2.weight_multiplier() == 2.0
+
+    def test_serialize_round_trip(self):
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(35):
+            cal.observe(0.6, -0.2)
+        d = cal.to_dict()
+        restored = LoopCalibration.from_dict(d)
+        assert restored.n == cal.n
+        assert restored.contribution_mean == pytest.approx(cal.contribution_mean)
+        assert restored.weight_multiplier() == pytest.approx(cal.weight_multiplier())
+
+
+class TestActivateLoopsWithCalibration:
+    def test_first_tick_no_observation(self):
+        """Первый tick — нет prev данных, observe пропускается, identity."""
+        from src.substrate.rgk import РГК
+        from src.capacity.loop_engine import activate_loops
+        rgk = РГК()
+        acts = activate_loops(rgk)
+        assert all(name in acts for name in
+                    ("R1_Flow", "R2_Stress", "B1_Homeostasis",
+                     "B3_Recovery", "B4_Calibration"))
+        # No observation yet (no prev data)
+        for cal in rgk._loop_calibrations.values():
+            assert cal.n == 0
+        # State stored для next tick
+        assert rgk._prev_loop_activations is not None
+        assert rgk._prev_sync_err_slow is not None
+
+    def test_second_tick_observes_outcome(self):
+        """Second tick — есть prev данные, observe выполняется."""
+        from src.substrate.rgk import РГК
+        from src.capacity.loop_engine import activate_loops
+        rgk = РГК()
+        activate_loops(rgk)
+        rgk.sync_slow.value = 0.2
+        activate_loops(rgk)
+        for name in ("R1_Flow", "R2_Stress", "B1_Homeostasis", "B3_Recovery"):
+            assert rgk._loop_calibrations[name].n == 1
+
+    def test_multipliers_applied_after_clt(self):
+        """После CLT — multipliers активны, raw activation modulated."""
+        from src.substrate.rgk import РГК
+        from src.capacity.loop_engine import (
+            activate_loops, _read_substrate, _activate_r1_flow,
+        )
+        rgk = РГК()
+        # Force calibration state — strong negative contribution (boost)
+        for cal in rgk._loop_calibrations.values():
+            for _ in range(30):
+                cal.observe(0.8, -0.5)
+        acts = activate_loops(rgk)
+        s = _read_substrate(rgk)
+        raw_r1 = _activate_r1_flow(s)
+        # multiplier = 1.04, output = clamped(1.04 × raw_r1, 0, 1)
+        expected = max(0.0, min(1.0, 1.04 * raw_r1))
+        assert acts["R1_Flow"] == pytest.approx(expected, abs=0.001)

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
+from typing import Optional
 
 import numpy as np
 
@@ -261,6 +262,16 @@ class РГК:
         # observed correlation overrides literature prior weights через
         # `effective_sensor_weight` после CLT minimum (30 paired samples).
         self._sensor_correlations = SensorCorrelationTracker()
+
+        # Slice 5b: per-main-loop calibration (Welford running stats над
+        # `activation × Δsync_err`). После CLT minimum (30 obs) loops которые
+        # систематически снижали sync_error получают boost через
+        # weight_multiplier; identity (1.0) до CLT. См. capacity/loop_engine.py.
+        from ..capacity.loop_engine import make_loop_calibrations
+        self._loop_calibrations = make_loop_calibrations()
+        # Observe hook state — populated by `activate_loops` after first tick.
+        self._prev_sync_err_slow: Optional[float] = None
+        self._prev_loop_activations: Optional[dict] = None
         self.user   = _UserSubstrateProjection(self)
         self.system = Resonator(_SYS_DECAYS)
 
@@ -951,6 +962,9 @@ class РГК:
                                           for cat, state in self.personal_categories.items()},
             # Open Q #6: online sensor correlation tracker (proxy weight derivation).
             "sensor_correlations":    self._sensor_correlations.to_dict(),
+            # Slice 5b: per-loop calibration stats (B4 adaptive weight calibration).
+            "loop_calibrations":      {name: cal.to_dict()
+                                          for name, cal in self._loop_calibrations.items()},
         }
 
     def load_user(self, d: dict) -> None:
@@ -1020,6 +1034,15 @@ class РГК:
         from .personal_state import SensorCorrelationTracker
         self._sensor_correlations = SensorCorrelationTracker.from_dict(
             d.get("sensor_correlations"))
+        # Slice 5b: restore per-loop calibrations (optional — fresh calibrations
+        # if missing → identity behavior at start).
+        from ..capacity.loop_engine import LoopCalibration, make_loop_calibrations
+        cal_dump = d.get("loop_calibrations") or {}
+        self._loop_calibrations = make_loop_calibrations()
+        if isinstance(cal_dump, dict):
+            for name, cal_d in cal_dump.items():
+                if name in self._loop_calibrations and isinstance(cal_d, dict):
+                    self._loop_calibrations[name] = LoopCalibration.from_dict(cal_d)
 
     # ── Coupling + projections ────────────────────────────────────────────
 

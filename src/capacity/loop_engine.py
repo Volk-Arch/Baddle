@@ -9,11 +9,19 @@ fallback B1_Homeostasis). `B4_Calibration` не competing — параллель
 always-on signal пропорциональный sync_error_slow; `is_calibrating`
 exposes его как boolean для caller integration.
 
+Slice 5b (B4 adaptive weight calibration): `LoopCalibration` — Welford
+running stats per main loop (`activation × Δsync_err`). После CLT minimum
+(30 observations) `weight_multiplier()` адаптирует raw activation: loops
+которые систематически снижали sync_error получают boost, увеличивавшие —
+suppression. До CLT — multiplier=1.0 (identity behavior).
+
 См. `docs/loop-engine.md` для математики и обоснования весов.
 """
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass, field
+from typing import Optional
 
 
 # ── Substrate reader ────────────────────────────────────────────────────────
@@ -134,17 +142,138 @@ _LATERAL_INHIBITION_GAP = 0.10
 _DOMINANCE_FLOOR = 0.45
 _CALIBRATION_THRESHOLD = 0.5
 
+# Slice 5b — B4 adaptive weight calibration (LoopCalibration constants).
+# Identity behavior до CLT minimum (30 observations) — same approach как
+# safe_ci_width / SensorCorrelationTracker (Open Q #6/#7 pattern).
+_LOOP_CAL_CLT_MIN = 30
+_LOOP_CAL_LEARNING_RATE = 0.1   # gentle correction — avoid oscillation
+_LOOP_CAL_MULTIPLIER_MIN = 0.5  # floor — loop never fully disabled
+_LOOP_CAL_MULTIPLIER_MAX = 2.0  # cap — avoid runaway feedback
+
+
+@dataclass
+class LoopCalibration:
+    """Welford running mean/var над `activation × Δsync_err` per loop.
+
+    Negative `contribution_mean` (loop activation correlated с sync_err
+    reduction) → positive multiplier boost. Positive (correlated с
+    increase) → suppression. Identity (1.0) до CLT minimum.
+
+    Slice 5b implementation Open Q pattern (Rule 9 § auto-calibration):
+    infrastructure активна с tick 0, behavior identity накопления — нет
+    отдельной phase, нет stored constants. Floor от identity multiplier
+    (`max(_MIN, ...)`) — loop никогда не disabled полностью.
+    """
+    n: int = 0
+    contribution_mean: float = 0.0  # E[activation × Δsync_err]
+    M2: float = 0.0                  # для variance (диагностика)
+
+    def observe(self, activation: float, delta_sync_err: float) -> None:
+        """Welford online update — numerically stable streaming."""
+        x = float(activation) * float(delta_sync_err)
+        self.n += 1
+        delta = x - self.contribution_mean
+        self.contribution_mean += delta / self.n
+        self.M2 += delta * (x - self.contribution_mean)
+
+    def weight_multiplier(self,
+                           learning_rate: float = _LOOP_CAL_LEARNING_RATE,
+                           clt_min: int = _LOOP_CAL_CLT_MIN) -> float:
+        """Adaptive multiplier; identity (1.0) до CLT minimum samples.
+
+        Sign convention: contribution_mean < 0 — loop helped (Δsync_err
+        был negative когда активация была high) → boost. > 0 — hurt →
+        reduce. Bounded `[_MIN, _MAX]` — loop никогда не fully disabled,
+        runaway feedback prevented.
+        """
+        if self.n < clt_min:
+            return 1.0
+        raw = 1.0 - learning_rate * self.contribution_mean
+        return max(_LOOP_CAL_MULTIPLIER_MIN, min(_LOOP_CAL_MULTIPLIER_MAX, raw))
+
+    def to_dict(self) -> dict:
+        return {"n": self.n, "contribution_mean": self.contribution_mean,
+                "M2": self.M2}
+
+    @classmethod
+    def from_dict(cls, d: Optional[dict]) -> "LoopCalibration":
+        if not d:
+            return cls()
+        return cls(
+            n=int(d.get("n", 0)),
+            contribution_mean=float(d.get("contribution_mean", 0.0)),
+            M2=float(d.get("M2", 0.0)),
+        )
+
+
+def make_loop_calibrations() -> dict[str, LoopCalibration]:
+    """Fresh calibration per main loop. РГК owns these."""
+    return {name: LoopCalibration() for name in _MAIN_LOOPS}
+
+
+def observe_loop_outcome(calibrations: dict[str, "LoopCalibration"],
+                          activations: dict[str, float],
+                          delta_sync_err: float) -> None:
+    """Apply observation to all main loop calibrations.
+
+    Caller вызывает каждый tick (или N-tick batch) с current activations
+    и `Δsync_err = sync_err_slow_now - sync_err_slow_prev`. Negative delta
+    = improvement; positive = degradation.
+    """
+    for name in _MAIN_LOOPS:
+        cal = calibrations.get(name)
+        if cal is None:
+            continue
+        cal.observe(activations.get(name, 0.0), delta_sync_err)
+
 
 def activate_loops(rgk) -> dict[str, float]:
-    """Все 5 петель → activation ∈ [0, 1]. Stateless — пересчитывается каждый tick."""
+    """Все 5 петель → activation ∈ [0, 1]. Stateless по substrate read —
+    но Slice 5b добавляет calibration update side-effect:
+
+    1. Если у RGK есть `_prev_loop_activations` + `_prev_sync_err_slow` от
+       previous tick → observe outcome (`Δsync_err = current - prev`,
+       attribute к prev activations через LoopCalibration.observe).
+    2. Compute current raw activations, apply per-loop weight_multiplier
+       (identity 1.0 до CLT minimum, observed correction после).
+    3. Store current raw + sync_err для next tick observation.
+
+    B4_Calibration не calibrated — сама feedback signal (proportional
+    sync_err).
+    """
     s = _read_substrate(rgk)
-    return {
+    cals = getattr(rgk, "_loop_calibrations", None) or {}
+
+    # Slice 5b observe hook — outcome от previous tick.
+    prev_acts = getattr(rgk, "_prev_loop_activations", None)
+    prev_sync = getattr(rgk, "_prev_sync_err_slow", None)
+    current_sync = s["sync_err_slow"]
+    if prev_acts is not None and prev_sync is not None and cals:
+        observe_loop_outcome(cals, prev_acts, current_sync - prev_sync)
+
+    raw = {
         "R1_Flow":         _activate_r1_flow(s),
         "R2_Stress":       _activate_r2_stress(s),
         "B1_Homeostasis":  _activate_b1_homeostasis(s),
         "B3_Recovery":     _activate_b3_recovery(s),
         "B4_Calibration":  _activate_b4_calibration(s),
     }
+
+    # Store raw activations + sync_err для next tick observe.
+    if hasattr(rgk, "_prev_loop_activations"):
+        rgk._prev_loop_activations = dict(raw)
+    if hasattr(rgk, "_prev_sync_err_slow") or prev_sync is None:
+        rgk._prev_sync_err_slow = current_sync
+
+    out = {}
+    for name, value in raw.items():
+        if name in _MAIN_LOOPS and name in cals:
+            multiplier = cals[name].weight_multiplier()
+            # Bound to [0, 1] после multiplier — может выйти за range.
+            out[name] = max(0.0, min(1.0, multiplier * value))
+        else:
+            out[name] = value
+    return out
 
 
 def select_dominant(activations: dict[str, float]) -> str:
