@@ -313,6 +313,48 @@ class SensorCorrelationTracker:
         )
 
 
+# ── Personal threshold derivation (Slice 5h) ──────────────────────────────
+
+
+def personal_threshold(posterior: "PersonalState",
+                        fallback: float,
+                        direction: str = "below",
+                        min_evidence: int = _CLT_MIN_EVIDENCE,
+                        spread_k: float = 0.5) -> float:
+    """Personal-derived "below/above typical" threshold для capacity gates.
+
+    Open Q #6/#7 pattern (auto-calibration): hardcoded median-person
+    `CAPACITY_PHYS_COHERENCE_MIN = 0.5` etc. — это «below 50% baseline = pressure»
+    для среднего человека. Personal version — `below personal baseline =
+    pressure`. Identity (returns `fallback`) до evidence_count >= CLT minimum.
+
+    Args:
+        posterior: PersonalState с personal_baseline (mean) + uncertainty (var).
+        fallback: hardcoded prior threshold (cold start).
+        direction:
+            "below" — low values bad (e.g. coherence, dopamine).
+                      Threshold = mean - spread_k × safe_ci_width
+                      (current value below this → pressure).
+            "above" — high values bad (e.g. burnout, cogload).
+                      Threshold = mean + spread_k × safe_ci_width
+                      (current value above this → pressure).
+        min_evidence: CLT minimum для switch на personal (Open Q #7 pattern).
+        spread_k: множитель safe_ci_width для derive threshold от mean.
+                   0.5 default = «полу-σ от типичного» (умеренно sensitive).
+
+    Returns:
+        Threshold ∈ [0, 1] для использования в sigmoid pressure compute.
+    """
+    if posterior is None or posterior.evidence_count < min_evidence:
+        return float(fallback)
+    spread = float(spread_k) * posterior.safe_ci_width()
+    if direction == "above":
+        threshold = posterior.mean + spread
+    else:  # 'below' (default)
+        threshold = posterior.mean - spread
+    return max(0.0, min(1.0, threshold))
+
+
 # ── Estimation ratio stats (Welford log-ratio) ────────────────────────────
 
 # CLT-light minimum для switch с literature-prior bounds на personal-derived

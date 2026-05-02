@@ -15,6 +15,7 @@ from src.substrate.personal_state import (
     get_axis_prior,
     get_primary_sensor,
     get_sensor_weight,
+    personal_threshold,
     reset_prior_cache,
     set_prior_cache,
 )
@@ -843,3 +844,64 @@ class TestGetBiasForCategoryWithDerivedBounds:
         assert bias is not None
         # Bias > 1.0 — under-estimation correction
         assert bias > 1.0
+
+
+# ── personal_threshold helper (Slice 5h) ─────────────────────────────────
+
+
+class TestPersonalThreshold:
+    def test_below_clt_returns_fallback(self, mock_median_person):
+        state = PersonalState(mean=0.5, variance=0.04, axis_name="hyst",
+                              _prior_var=0.04, evidence_count=10)
+        # Below CLT minimum (30) → fallback
+        assert personal_threshold(state, fallback=0.5,
+                                    direction="below") == 0.5
+
+    def test_below_direction_after_clt(self, mock_median_person):
+        """direction='below': threshold = mean - 0.5 × safe_ci_width."""
+        state = PersonalState(mean=0.7, variance=0.04, axis_name="hyst",
+                              _prior_var=0.04, evidence_count=30)
+        # safe_ci_width = 2 × √0.04 = 0.4
+        # threshold = 0.7 - 0.5 × 0.4 = 0.5
+        threshold = personal_threshold(state, fallback=0.5,
+                                        direction="below")
+        assert threshold == pytest.approx(0.5, abs=0.01)
+
+    def test_above_direction_after_clt(self, mock_median_person):
+        """direction='above': threshold = mean + 0.5 × safe_ci_width."""
+        state = PersonalState(mean=0.3, variance=0.04, axis_name="burnout",
+                              _prior_var=0.04, evidence_count=30)
+        # safe_ci_width ≈ 0.4
+        # threshold = 0.3 + 0.5 × 0.4 = 0.5
+        threshold = personal_threshold(state, fallback=0.4,
+                                        direction="above")
+        assert threshold == pytest.approx(0.5, abs=0.01)
+
+    def test_clamped_to_unit_interval(self, mock_median_person):
+        """Threshold ∈ [0, 1] — clamped даже при extreme mean."""
+        state = PersonalState(mean=0.95, variance=0.04, axis_name="hyst",
+                              _prior_var=0.04, evidence_count=30)
+        # mean + 0.5σ = 0.95 + 0.2 = 1.15 → clamp 1.0
+        t_above = personal_threshold(state, fallback=0.5,
+                                       direction="above")
+        assert t_above == 1.0
+        # mean - 0.5σ = 0.95 - 0.2 = 0.75 (no clamp needed)
+        t_below = personal_threshold(state, fallback=0.5,
+                                       direction="below")
+        assert t_below == pytest.approx(0.75, abs=0.01)
+
+    def test_none_posterior_returns_fallback(self):
+        assert personal_threshold(None, fallback=0.5) == 0.5
+
+    def test_custom_spread_k(self, mock_median_person):
+        """spread_k controls sensitivity."""
+        state = PersonalState(mean=0.7, variance=0.04, axis_name="hyst",
+                              _prior_var=0.04, evidence_count=30)
+        # spread_k=0 — threshold = mean exactly
+        t0 = personal_threshold(state, fallback=0.5,
+                                  direction="below", spread_k=0.0)
+        assert t0 == pytest.approx(0.7, abs=0.01)
+        # spread_k=1 — threshold = mean - safe_ci_width
+        t1 = personal_threshold(state, fallback=0.5,
+                                  direction="below", spread_k=1.0)
+        assert t1 == pytest.approx(0.3, abs=0.01)

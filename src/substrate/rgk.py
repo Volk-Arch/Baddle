@@ -1569,6 +1569,7 @@ class РГК:
                 CAPACITY_AFFECT_SEROTONIN_MIN, CAPACITY_AFFECT_DOPAMINE_MIN,
                 CAPACITY_COGLOAD_MAX,
             )
+            from .personal_state import personal_threshold
             import math as _m
             def _sig(x: float, gain: float = 6.0) -> float:
                 return 1.0 / (1.0 + _m.exp(-x * gain))
@@ -1579,15 +1580,38 @@ class РГК:
             cogload   = float(self.cognitive_load_today)
             coh       = self.hrv_coherence
 
+            # Slice 5h: personal-aware thresholds. Identity (hardcoded
+            # CAPACITY_*) до evidence_count >= CLT minimum (30); после —
+            # personal_baseline ± spread_k × safe_ci_width.
+            #   - "below": low values bad (coherence, serotonin, dopamine)
+            #             threshold = mean - 0.5σ
+            #   - "above": high values bad (burnout, cogload accumulators)
+            #             threshold = mean + 0.5σ
+            # Cogload не имеет direct posterior axis (это accumulator не
+            # chem level) — используем CAPACITY_COGLOAD_MAX hardcoded.
+            t_coh = personal_threshold(self.personal["hyst"],
+                                         CAPACITY_PHYS_COHERENCE_MIN,
+                                         direction="below")
+            t_burnout = personal_threshold(self.personal["burnout"],
+                                            CAPACITY_PHYS_BURNOUT_MAX,
+                                            direction="above")
+            t_sero = personal_threshold(self.personal["hyst"],
+                                          CAPACITY_AFFECT_SEROTONIN_MIN,
+                                          direction="below")
+            t_da = personal_threshold(self.personal["gain"],
+                                        CAPACITY_AFFECT_DOPAMINE_MIN,
+                                        direction="below")
+            t_cogload = CAPACITY_COGLOAD_MAX  # accumulator, no posterior axis
+
             # Per-channel sigmoid distance from threshold (continuous primary).
-            burnout_pressure = _sig(burnout - CAPACITY_PHYS_BURNOUT_MAX)
-            coh_pressure = (_sig(CAPACITY_PHYS_COHERENCE_MIN - float(coh))
+            burnout_pressure = _sig(burnout - t_burnout)
+            coh_pressure = (_sig(t_coh - float(coh))
                             if coh is not None else 0.0)
             phys_pressure = max(coh_pressure, burnout_pressure)
-            sero_pressure = _sig(CAPACITY_AFFECT_SEROTONIN_MIN - serotonin)
-            da_pressure   = _sig(CAPACITY_AFFECT_DOPAMINE_MIN - dopamine)
+            sero_pressure = _sig(t_sero - serotonin)
+            da_pressure   = _sig(t_da - dopamine)
             affect_pressure = max(sero_pressure, da_pressure)
-            cogload_pressure = _sig(cogload - CAPACITY_COGLOAD_MAX)
+            cogload_pressure = _sig(cogload - t_cogload)
 
             # Reasons derived from individual sub-pressures > 0.5 (single source).
             # Equivalence: sub_pressure > 0.5 ⇔ raw value past hard threshold

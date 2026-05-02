@@ -136,7 +136,8 @@ User-side substrate axes уже posteriors (Slice 0a-h); 0g+ как «replace De
 
 - **Magic coefficients в `select_tasks_for_briefing`** — `1 - 0.7 × pressure` (max_complexity), `4 × (1 - pressure)` (max_count). Структурные mapping coefficients. Future: parametrize или absorb в loop engine policy.
 - **Magic threshold `0.66`** в `detect_capacity_red_state` / `detect_low_capacity_heavy` для emit gate. Smooth alternative deferred — dispatcher всё ещё дискретный.
-- **`CAPACITY_PHYS_COHERENCE_MIN` / `BURNOUT_MAX` / `AFFECT_SEROTONIN_MIN` / `DOPAMINE_MIN` / `COGLOAD_MAX` constants** — physiological thresholds. Rule 9 § Physical boundaries acceptable, конкретные значения произвольны.
+- **`CAPACITY_PHYS_COHERENCE_MIN` / `BURNOUT_MAX` / `AFFECT_SEROTONIN_MIN` / `DOPAMINE_MIN`** — Slice 5h closed 2026-05-02: personal-derived через [`personal_threshold(posterior, fallback, direction)`](../src/substrate/personal_state.py). `mean ± spread_k × safe_ci_width` как «below/above typical» line; identity (hardcoded fallback) до evidence_count >= CLT minimum (30). Coherence/sero/dopamine — `direction="below"` (low values bad); burnout — `direction="above"` (high values bad).
+- **`CAPACITY_COGLOAD_MAX`** остаётся hardcoded — это session accumulator, не chemical posterior axis. Future: per-day cogload distribution → personal p80 baseline.
 
 ### Slice 2 (frequency_regime)
 
