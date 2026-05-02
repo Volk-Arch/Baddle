@@ -148,10 +148,10 @@ def _last_bridge_for_status() -> Optional[dict]:
 
 
 def _briefing_yesterday(loop) -> Optional[dict]:
-    """Richer yesterday card: hours by category + tasks closed + goal events.
-
-    LLM-summary не call'ится здесь (slow path). UI имеет button «📝 Подробнее»
-    которая делает /briefings/yesterday-summary on demand.
+    """Richer yesterday card: items list of done/abandoned tasks +
+    recurring instances + constraint violations. Each item — short label
+    (2-3 words) с emoji marker. Tap item / button → LLM summary
+    через `/briefings/yesterday-summary` (on-demand, не call'им здесь).
     """
     from .yesterday_stats import collect_yesterday_stats, has_meaningful_data
     stats = collect_yesterday_stats()
@@ -162,40 +162,67 @@ def _briefing_yesterday(loop) -> Optional[dict]:
     tasks_st = stats["tasks"]
     goals_st = stats["goals"]
 
+    # Compact subtitle: hours by category + switches (одна строка контекста).
     parts: list = []
     cat_h = act.get("by_category_h") or {}
     top = sorted(cat_h.items(), key=lambda kv: kv[1], reverse=True)[:2]
     by_cat = ", ".join(f"{c} {h}ч" for c, h in top if h > 0.1)
     if by_cat:
         parts.append(by_cat)
-    n_done = len(tasks_st.get("done") or [])
-    n_aban = len(tasks_st.get("abandoned") or [])
-    n_def  = len(tasks_st.get("deferred") or [])
-    if n_done or n_aban or n_def:
-        bits = []
-        if n_done: bits.append(f"✓{n_done}")
-        if n_aban: bits.append(f"✕{n_aban}")
-        if n_def:  bits.append(f"⏭{n_def}")
-        parts.append(" ".join(bits))
-    n_inst = sum((goals_st.get("recurring_instances") or {}).values())
-    n_viol = sum((goals_st.get("violations") or {}).values())
-    if n_inst or n_viol:
-        bits = []
-        if n_inst: bits.append(f"♻×{n_inst}")
-        if n_viol: bits.append(f"⚠×{n_viol}")
-        parts.append(" ".join(bits))
     sw = act.get("switches", 0)
     if sw:
         parts.append(f"{sw} переключений")
-
     subtitle = " · ".join(parts) if parts else "—"
     total_h = act.get("total_h") or 0
     title = f"Вчера: {total_h}ч" if total_h else "Вчера"
+
+    # Items list — short labels per task / goal event. Order by priority:
+    # violations (warning) → done (positive) → abandoned → recurring →
+    # deferred. Cap = 10 items total чтобы card не разрастался.
+    def _short(s: str, n: int = 28) -> str:
+        s = (s or "").strip()
+        if len(s) <= n:
+            return s
+        return s[:n - 1].rstrip() + "…"
+
+    items: list = []
+    # Violations first (the most actionable signal)
+    for d in (goals_st.get("details") or []):
+        if d.get("role") != "violated":
+            continue
+        cnt = d.get("count", 1)
+        suffix = f" ×{cnt}" if cnt > 1 else ""
+        items.append({"kind": "violation", "emoji": "⚠",
+                       "label": _short(d.get("goal_text") or "") + suffix})
+    # Done tasks
+    for t in (tasks_st.get("done") or []):
+        items.append({"kind": "done", "emoji": "✓",
+                       "label": _short(t.get("text") or "")})
+    # Abandoned
+    for t in (tasks_st.get("abandoned") or []):
+        items.append({"kind": "abandoned", "emoji": "✕",
+                       "label": _short(t.get("text") or "")})
+    # Recurring instances (covered) — после tasks потому что often noisy
+    for d in (goals_st.get("details") or []):
+        if d.get("role") != "covered":
+            continue
+        cnt = d.get("count", 1)
+        suffix = f" ×{cnt}" if cnt > 1 else ""
+        items.append({"kind": "covered", "emoji": "♻",
+                       "label": _short(d.get("goal_text") or "") + suffix})
+    # Deferred
+    for t in (tasks_st.get("deferred") or []):
+        items.append({"kind": "deferred", "emoji": "⏭",
+                       "label": _short(t.get("text") or "")})
+
+    if len(items) > 10:
+        items = items[:10]
 
     return {
         "emoji": "📊",
         "title": title,
         "subtitle": subtitle,
+        "items": items,
         "kind": "neutral",
         "actions": [{"label": "📝 Подробнее", "action": "yesterday_summary"}],
     }

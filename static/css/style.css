@@ -2819,6 +2819,38 @@ select {
   border: 1px solid #27272a; border-radius: 4px;
   font-size: 11px; padding: 2px 4px;
 }
+/* Briefing items — chip list per section (e.g. yesterday recap items).
+   Tap anywhere on row → expand summary (delegated через onclick на
+   wrapper). Each chip colored по kind. */
+.brief-items {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  margin-top: 6px; cursor: pointer;
+}
+.brief-items:hover { opacity: 0.85; }
+.brief-item {
+  display: inline-flex; align-items: center;
+  padding: 2px 7px; border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 10px; line-height: 1.4;
+  background: #18181b; color: #d4d4d8;
+}
+.brief-item-done {
+  background: #052e16; color: #86efac; border-color: #14532d;
+}
+.brief-item-violation {
+  background: #3f1d1d; color: #fca5a5; border-color: #7f1d1d;
+}
+.brief-item-abandoned {
+  background: #2c1810; color: #fdba74; border-color: #5a2e0a;
+}
+.brief-item-deferred {
+  background: #1a1a2e; color: #93c5fd; border-color: #1e3a8a;
+}
+.brief-item-covered {
+  background: #052e16; color: #86efac; border-color: #14532d;
+  opacity: 0.85;
+}
+
 /* Yesterday card LLM summary expansion target. Hidden пока кнопка не
    нажата; fade-in при load. */
 .brief-yesterday-summary {

@@ -728,6 +728,7 @@ function assistRenderCard(card) {
         <div class="brief-body">
           <div class="brief-title">${_esc(s.title || '')}</div>
           ${s.subtitle ? `<div class="brief-subtitle">${_esc(s.subtitle)}</div>` : ''}
+          ${_briefItemsHtml(s.items)}
           ${_briefActionHtml(s.actions)}
         </div>
       </div>`;
@@ -776,6 +777,7 @@ function assistRenderCard(card) {
         <div class="brief-body">
           <div class="brief-title">${_esc(s.title || '')}</div>
           ${s.subtitle ? `<div class="brief-subtitle">${_esc(s.subtitle)}</div>` : ''}
+          ${_briefItemsHtml(s.items)}
           ${_briefActionHtml(s.actions)}
         </div>
       </div>`;
@@ -3678,6 +3680,19 @@ const _BRIEF_ACTION_MAP = {
   'yesterday_summary': 'briefingExpandYesterday',
 };
 
+// Items list рядом с briefing section (e.g. yesterday recap: ✓ task ⚠ goal).
+// Click anywhere в .brief-items → expand summary (через briefingExpandYesterday).
+function _briefItemsHtml(items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const html = items.map(it => {
+    const kind = (it.kind || 'neutral').replace(/[^a-z]/g, '');
+    const emoji = _esc(it.emoji || '•');
+    const label = _esc(it.label || '');
+    return `<span class="brief-item brief-item-${kind}">${emoji} ${label}</span>`;
+  }).join('');
+  return `<div class="brief-items" onclick="briefingExpandYesterday(null, event)" title="нажми для подробного пересказа">${html}</div>`;
+}
+
 // «Подробнее» в yesterday card → fetch LLM summary + render into card.
 async function briefingExpandYesterday(_arg, ev) {
   // Найти ближайшую section card (все три места рендеринга помечены
@@ -3787,6 +3802,7 @@ function renderMorningBriefingCard(sections, hour) {
       <div class="brief-body">
         <div class="brief-title">${_esc(s.title || '')}</div>
         ${s.subtitle ? `<div class="brief-subtitle">${_esc(s.subtitle)}</div>` : ''}
+        ${_briefItemsHtml(s.items)}
         ${_briefActionHtml(s.actions)}
       </div>
     </div>`;

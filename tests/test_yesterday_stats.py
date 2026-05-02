@@ -156,6 +156,58 @@ def test_format_stats_block_empty():
     assert _format_stats_block({}, "en") == "No data."
 
 
+def test_briefing_yesterday_returns_items_list():
+    """_briefing_yesterday строит items[] с kind/emoji/label per task/goal."""
+    from src.process.briefings import _briefing_yesterday
+    yday_ts = _yesterday_mid_ts()
+    # 1 done + 1 abandoned task + 1 recurring instance + 1 violation
+    tid_done = tasks.add_task("сделать вёрстку", category="work")
+    tid_aban = tasks.add_task("позвонить врачу", category="health")
+    tasks._store.append({"action": "done", "id": tid_done, "ts": yday_ts})
+    tasks._store.append({"action": "abandon", "id": tid_aban,
+                          "ts": yday_ts, "reason": "test"})
+    gid_rec = goals_store.add_goal("кушать 3 раза", kind="recurring",
+                                      schedule={"times_per_day": 3})
+    gid_con = goals_store.add_goal("здоровое питание", kind="constraint",
+                                      polarity="avoid")
+    goals_store._store.append({"action": "instance", "id": gid_rec,
+                                "note": "x", "ts": yday_ts})
+    goals_store._store.append({"action": "instance", "id": gid_rec,
+                                "note": "x", "ts": yday_ts + 60})
+    goals_store._store.append({"action": "violation", "id": gid_con,
+                                "note": "x", "detected": "auto",
+                                "ts": yday_ts})
+
+    section = _briefing_yesterday(loop=None)
+    assert section is not None
+    items = section.get("items") or []
+    kinds = [it["kind"] for it in items]
+    # Violation ставится first (priority order)
+    assert kinds[0] == "violation"
+    assert "done" in kinds
+    assert "abandoned" in kinds
+    assert "covered" in kinds
+    # Recurring x2 — multiplicity в label
+    cov_item = next(it for it in items if it["kind"] == "covered")
+    assert "×2" in cov_item["label"]
+    # Action button preserved
+    assert any(a.get("action") == "yesterday_summary"
+                for a in section.get("actions") or [])
+
+
+def test_briefing_yesterday_short_label_truncation():
+    """Длинные task names обрезаются до ~28 chars + ellipsis."""
+    from src.process.briefings import _briefing_yesterday
+    yday_ts = _yesterday_mid_ts()
+    long_text = "это очень длинное название задачи которое нужно обрезать"
+    tid = tasks.add_task(long_text)
+    tasks._store.append({"action": "done", "id": tid, "ts": yday_ts})
+    section = _briefing_yesterday(loop=None)
+    item = next(it for it in section["items"] if it["kind"] == "done")
+    assert len(item["label"]) <= 30
+    assert item["label"].endswith("…")
+
+
 def test_format_stats_block_includes_done_tasks():
     from src.llm.yesterday_summary import _format_stats_block
     stats = {
