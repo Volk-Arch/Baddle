@@ -5,6 +5,7 @@
 import pytest
 
 from src.substrate.personal_state import (
+    DistributionPosterior,
     PersonalState,
     SensorCorrelationTracker,
     aggregate_multi_source,
@@ -590,3 +591,114 @@ class TestAggregateMultiSourceWithTracker:
         obs_mean, obs_var = agg
         assert obs_mean == pytest.approx(0.6)
         assert obs_var == pytest.approx(1.0)  # weight 1.0 → var 1/1.0
+
+
+# ── DistributionPosterior (Slice 5f) ─────────────────────────────────────
+
+
+class TestDistributionPosterior:
+    def test_empty_returns_prior(self):
+        post = DistributionPosterior()
+        prior = {"phys": 0.2, "affect": 0.3, "cogload": 0.5}
+        assert post.estimate(prior) == prior
+
+    def test_below_min_samples_returns_prior(self):
+        post = DistributionPosterior()
+        for _ in range(3):
+            post.update({"phys": 0.5, "affect": 0.3, "cogload": 0.2})
+        prior = {"phys": 0.05, "affect": 0.15, "cogload": 0.80}
+        # min_samples=5 by default → still prior
+        assert post.estimate(prior) == prior
+
+    def test_after_min_samples_returns_posterior(self):
+        post = DistributionPosterior()
+        # 5 samples с heavy phys distribution
+        for _ in range(5):
+            post.update({"phys": 0.7, "affect": 0.2, "cogload": 0.1})
+        prior = {"phys": 0.05, "affect": 0.15, "cogload": 0.80}
+        est = post.estimate(prior)
+        # Posterior dominates — closer to observed
+        assert est["phys"] > 0.5
+        assert est["cogload"] < 0.3
+        # Sums to 1.0
+        assert sum(est.values()) == pytest.approx(1.0)
+
+    def test_input_normalized(self):
+        """Input auto-normalized к sum=1.0."""
+        post = DistributionPosterior()
+        # Sum = 2.0 — будет нормализовано в 0.5/0.25/0.25
+        for _ in range(5):
+            post.update({"phys": 1.0, "affect": 0.5, "cogload": 0.5})
+        prior = {"phys": 0.0, "affect": 0.0, "cogload": 0.0}
+        est = post.estimate(prior, min_samples=3)
+        assert est["phys"] == pytest.approx(0.5, abs=0.01)
+        assert est["affect"] == pytest.approx(0.25, abs=0.01)
+        assert est["cogload"] == pytest.approx(0.25, abs=0.01)
+
+    def test_output_renormalized(self):
+        """estimate() output sum=1.0 даже если means не sum=1.0 (Welford
+        independent per component)."""
+        post = DistributionPosterior()
+        for _ in range(10):
+            post.update({"phys": 0.4, "affect": 0.4, "cogload": 0.2})
+        prior = {"phys": 0.2, "affect": 0.3, "cogload": 0.5}
+        est = post.estimate(prior)
+        assert sum(est.values()) == pytest.approx(1.0)
+
+    def test_serialize_round_trip(self):
+        post = DistributionPosterior()
+        for _ in range(7):
+            post.update({"phys": 0.3, "affect": 0.5, "cogload": 0.2})
+        d = post.to_dict()
+        restored = DistributionPosterior.from_dict(d)
+        assert restored.n == post.n
+        prior = {"phys": 0.0, "affect": 0.0, "cogload": 0.0}
+        assert restored.estimate(prior) == post.estimate(prior)
+
+    def test_from_dict_empty_returns_fresh(self):
+        post = DistributionPosterior.from_dict(None)
+        assert post.n == 0
+        post2 = DistributionPosterior.from_dict({})
+        assert post2.n == 0
+
+    def test_zero_sum_input_skipped(self):
+        post = DistributionPosterior()
+        post.update({"phys": 0.0, "affect": 0.0, "cogload": 0.0})
+        assert post.n == 0
+        post.update({})
+        assert post.n == 0
+
+
+class TestRGKContourPosterior:
+    def test_emit_task_completion_contours_creates_posterior(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        assert rgk.emit_task_completion_contours("work",
+                                                   {"phys": 0.1, "affect": 0.2,
+                                                    "cogload": 0.7}) is True
+        assert "work" in rgk._personal_contours
+
+    def test_emit_skipped_for_empty_inputs(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        assert rgk.emit_task_completion_contours("", {"phys": 0.5}) is False
+        assert rgk.emit_task_completion_contours("work", {}) is False
+
+    def test_category_contour_estimate_no_data_returns_prior(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        prior = {"phys": 0.05, "affect": 0.15, "cogload": 0.80}
+        assert rgk.category_contour_estimate("work", prior) == prior
+
+    def test_category_contour_estimate_after_accumulation(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        for _ in range(10):
+            rgk.emit_task_completion_contours(
+                "work", {"phys": 0.3, "affect": 0.4, "cogload": 0.3})
+        prior = {"phys": 0.05, "affect": 0.15, "cogload": 0.80}
+        est = rgk.category_contour_estimate("work", prior)
+        # Posterior shifted toward observed (0.3/0.4/0.3)
+        assert est["affect"] > prior["affect"]
+        assert est["cogload"] < prior["cogload"]
+        assert sum(est.values()) == pytest.approx(1.0)

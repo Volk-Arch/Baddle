@@ -438,22 +438,28 @@ def start_task(task_id: str) -> Optional[str]:
 def complete_task(task_id: str) -> None:
     """Mark task done. Slice 0e: emits task_completion_event +
     task_estimation_accuracy (если есть actual duration) → personal posteriors,
-    включая per-category. Slice 5d: hooks per-category recovery tracker."""
+    включая per-category. Slice 5d: hooks per-category recovery tracker.
+    Slice 5f: hooks per-category contour distribution posterior."""
     task = get_task(task_id)
     _append({"action": "done", "id": task_id})
     if task is not None:
         obs = _task_completion_observations(task)
         category = task.get("category")
         _emit_personal_observations(obs, category=category)
-        # Slice 5d: per-category recovery tracking — inter-completion gap
-        # → running median tau estimate per category. select_tasks_for_briefing
-        # reads category_recovery_factor для bias.
         if category:
             try:
                 from src.substrate import get_global_rgk
-                get_global_rgk().emit_task_completion(category)
+                rgk = get_global_rgk()
+                # Slice 5d: per-category recovery tracking
+                rgk.emit_task_completion(category)
+                # Slice 5f: per-category contour distribution posterior.
+                # Только если task имел explicit contours field — observation
+                # на user-stated distribution для этой category.
+                contours = task.get("contours")
+                if contours:
+                    rgk.emit_task_completion_contours(category, contours)
             except Exception as e:
-                log.debug(f"emit_task_completion failed: {e}")
+                log.debug(f"complete_task hooks failed: {e}")
 
 
 def defer_task(task_id: str, new_deadline: Optional[float] = None) -> None:
@@ -773,19 +779,33 @@ _DEFAULT_CONTOURS_PER_CATEGORY: dict = {
 _FALLBACK_CONTOURS = {"phys": 0.20, "affect": 0.30, "cogload": 0.50}
 
 
-def _default_contours_for_category(category: Optional[str]) -> dict:
-    """Median-person prior — куда задача данной category бьёт.
+def _default_contours_for_category(category: Optional[str], rgk=None) -> dict:
+    """Per-category contour distribution. Slice 5f: posterior-aware.
 
-    Из docs/power.md historical reference: marathon (health) — phys; LLM
-    chat (social/affect-heavy) — affect; работа над кодом (work) — cogload.
-    Если custom category → fallback distribution.
+    Cold start: hardcoded prior из `_DEFAULT_CONTOURS_PER_CATEGORY`
+    (median-person — marathon/health=phys, chat/social=affect, work=cogload).
+    После accumulation (≥`_DISTRIBUTION_MIN_SAMPLES` completed tasks с
+    explicit contours для этой category) — read posterior estimate.
+
+    Args:
+        category: task category или None → fallback distribution.
+        rgk: optional РГК — если задан, читает per-category posterior через
+             `category_contour_estimate`. None (для legacy callers) →
+             только hardcoded prior, identity behavior.
+
+    Returns: normalized {phys, affect, cogload}.
     """
-    if category is None:
-        return dict(_FALLBACK_CONTOURS)
-    return dict(_DEFAULT_CONTOURS_PER_CATEGORY.get(category, _FALLBACK_CONTOURS))
+    prior = (dict(_FALLBACK_CONTOURS) if category is None else
+             dict(_DEFAULT_CONTOURS_PER_CATEGORY.get(category, _FALLBACK_CONTOURS)))
+    if rgk is None or category is None:
+        return prior
+    try:
+        return rgk.category_contour_estimate(category, prior)
+    except Exception:
+        return prior
 
 
-def _project_task_cost(task: dict) -> tuple[float, float, float]:
+def _project_task_cost(task: dict, rgk=None) -> tuple[float, float, float]:
     """Power inputs (V/U/interest/contours) → vector cost per контур.
 
     V (volume) — объём шагов; U (uncertainty) — сколько неизвестных;
@@ -822,7 +842,8 @@ def _project_task_cost(task: dict) -> tuple[float, float, float]:
     base = V * (0.5 + 0.5 * U) * (2.0 - interest)
     base = max(0.0, min(1.0, base))
 
-    contours = task.get("contours") or _default_contours_for_category(task.get("category"))
+    contours = task.get("contours") or _default_contours_for_category(
+        task.get("category"), rgk=rgk)
     return (
         base * float(contours.get("phys", 0.2)),
         base * float(contours.get("affect", 0.3)),
@@ -844,7 +865,7 @@ def can_take_task(task: dict, rgk) -> tuple[bool, Optional[str]]:
         (ok: bool, blocking_contour: str | None). Когда ok=False — second
         element name of overloaded contour ("phys" / "affect" / "cogload").
     """
-    cost = _project_task_cost(task)
+    cost = _project_task_cost(task, rgk=rgk)
     cap = rgk.project("capacity")
     pressure_per_contour = (
         float(cap.get("phys_pressure", 0.0)),

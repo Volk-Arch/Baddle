@@ -312,6 +312,69 @@ class SensorCorrelationTracker:
         )
 
 
+# ── Distribution posterior (вектор Welford) ──────────────────────────────
+
+# Identity behavior до min — same pattern как SensorCorrelationTracker /
+# LoopCalibration / category_recovery — fresh data noisy, prior dominates.
+_DISTRIBUTION_MIN_SAMPLES = 5
+
+
+@dataclass
+class DistributionPosterior:
+    """Welford running mean per component для normalized distribution.
+
+    Use case: per-category contour distribution (`{phys, affect, cogload}`,
+    sum=1.0) — каждое complete_task с explicit contours updates posterior.
+    `estimate(prior, min_samples)` returns prior до accumulation, normalized
+    posterior после.
+
+    Generic — может использоваться для любого fixed-key normalized vector.
+    """
+    n: int = 0
+    means: dict = field(default_factory=dict)   # component → running mean
+    M2: dict = field(default_factory=dict)       # component → running M2 (variance accumulator)
+
+    def update(self, sample: dict) -> None:
+        """Add observation. Sample auto-normalized к sum=1.0."""
+        if not sample:
+            return
+        total = sum(float(v) for v in sample.values() if v is not None)
+        if total <= 0:
+            return
+        normalized = {k: float(v) / total for k, v in sample.items()
+                      if v is not None}
+        self.n += 1
+        for k, v in normalized.items():
+            old_mean = self.means.get(k, 0.0)
+            delta = v - old_mean
+            new_mean = old_mean + delta / self.n
+            self.means[k] = new_mean
+            self.M2[k] = self.M2.get(k, 0.0) + delta * (v - new_mean)
+
+    def estimate(self, prior: dict,
+                  min_samples: int = _DISTRIBUTION_MIN_SAMPLES) -> dict:
+        """Posterior estimate normalized к sum=1.0; identity (prior) до min."""
+        if self.n < min_samples or not self.means:
+            return dict(prior)
+        # Posterior may not sum to 1.0 (Welford means independent per component);
+        # renormalize.
+        total = sum(self.means.get(k, 0.0) for k in prior) or 1.0
+        return {k: self.means.get(k, 0.0) / total for k in prior}
+
+    def to_dict(self) -> dict:
+        return {"n": self.n, "means": dict(self.means), "M2": dict(self.M2)}
+
+    @classmethod
+    def from_dict(cls, d: Optional[dict]) -> "DistributionPosterior":
+        if not d:
+            return cls()
+        return cls(
+            n=int(d.get("n", 0)),
+            means=dict(d.get("means", {})),
+            M2=dict(d.get("M2", {})),
+        )
+
+
 # ── Multi-source aggregation ──────────────────────────────────────────────
 
 def aggregate_multi_source(

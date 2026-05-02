@@ -351,6 +351,13 @@ class РГК:
         # Структура: {category: {"last_completion_ts": float, "gaps": deque[float]}}.
         self._category_recovery_state: dict[str, dict] = {}
 
+        # Slice 5f: per-category contour distribution posterior. Each
+        # complete_task с explicit contours field → Welford update.
+        # `_default_contours_for_category(rgk=...)` reads posterior;
+        # identity (hardcoded prior) до min_samples accumulated.
+        from .personal_state import DistributionPosterior  # noqa: F401
+        self._personal_contours: dict[str, "DistributionPosterior"] = {}
+
     # ── Personal posteriors (Rule 9) ──────────────────────────────────────
 
     def update_personal(self, observations: dict) -> int:
@@ -405,6 +412,40 @@ class РГК:
             return False
         cal.attribute_outcome(outcome, attribution_strength)
         return True
+
+    # ── Slice 5f: per-category contour distribution posterior ────────────
+
+    def emit_task_completion_contours(self, category: str,
+                                       contours: dict) -> bool:
+        """Slice 5f hook: update per-category contour distribution posterior.
+
+        contours = {phys, affect, cogload} — typically from completed task's
+        explicit contours field. Auto-normalized в DistributionPosterior.
+
+        Identity behavior до min_samples accumulated (used estimate falls
+        back на hardcoded prior). Returns True если applied.
+        """
+        if not category or not contours:
+            return False
+        from .personal_state import DistributionPosterior
+        state = self._personal_contours.get(category)
+        if state is None:
+            state = DistributionPosterior()
+            self._personal_contours[category] = state
+        state.update(contours)
+        return True
+
+    def category_contour_estimate(self, category: str,
+                                    prior: dict) -> dict:
+        """Posterior estimate per-category contour distribution.
+
+        Identity (returns prior) до min_samples — caller (`_default_contours_
+        for_category`) provides hardcoded prior как fallback.
+        """
+        state = self._personal_contours.get(category)
+        if state is None:
+            return dict(prior)
+        return state.estimate(prior)
 
     # ── Slice 5d: per-category task recovery tracking ────────────────────
 
@@ -1053,6 +1094,9 @@ class РГК:
             "category_recovery":      {cat: {"last_completion_ts": s.get("last_completion_ts"),
                                                 "gaps": list(s.get("gaps") or [])}
                                           for cat, s in self._category_recovery_state.items()},
+            # Slice 5f: per-category contour distribution posteriors.
+            "personal_contours":      {cat: posterior.to_dict()
+                                          for cat, posterior in self._personal_contours.items()},
         }
 
     def load_user(self, d: dict) -> None:
@@ -1144,6 +1188,15 @@ class РГК:
                     "last_completion_ts": cat_d.get("last_completion_ts"),
                     "gaps": deque(gaps, maxlen=self._CATEGORY_GAP_BUFFER_SIZE),
                 }
+        # Slice 5f: restore per-category contour posteriors.
+        from .personal_state import DistributionPosterior
+        contours_dump = d.get("personal_contours") or {}
+        self._personal_contours = {}
+        if isinstance(contours_dump, dict):
+            for cat, posterior_d in contours_dump.items():
+                if isinstance(posterior_d, dict):
+                    self._personal_contours[cat] = DistributionPosterior.from_dict(
+                        posterior_d)
 
     # ── Coupling + projections ────────────────────────────────────────────
 
