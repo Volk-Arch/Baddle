@@ -129,7 +129,10 @@ def refine_via_llm(original: str,
 
     Caller сам решает что делать на None — fallback на оригинал.
     """
-    if not original:
+    # `not original` пропускает whitespace-only ("   ") как truthy → LLM
+    # получит «оригинал = пустышка» и галлюцинирует ответ типа «дай больше
+    # информации». Bail сразу — caller fallback'ом и ограничится.
+    if not original or not original.strip():
         return None
     examples = examples if examples is not None else pull_resonance_examples()
     if len(examples) < MIN_EXAMPLES_FOR_REFINE:
