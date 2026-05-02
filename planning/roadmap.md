@@ -33,6 +33,7 @@
 ## Active candidates
 
 - **Task progress live tracking** (~2-3ч) — `tasks.update_progress` обновляется через taskplayer heartbeat (каждые 5 мин если task active). UI: optional self-report slider; auto: linear estimate от `T_norm_min`. Drift `actual_progress / expected_progress` пишется в task event log; if drift < 0.8 → workspace metadata escalation alert «может перенести?».
+- **Future-scheduled tasks** (~3-6ч) — расширение `scheduled_for: "YYYY-MM-DD"`: добавить `start_after: ts` (lazy не-pickup до даты) + **conditional triggers** `trigger: {kind: "weekend" | "guests_arrive" | "category_done:cat" | ...}`. Briefing/dispatcher проверяет condition при tick; если match → перевод scheduled. *Мнение:* дата — простая +1ч; conditional triggers требуют event resolver (тип triggers нужен registry + matcher). Лучше делать в две фазы: сначала date-based, потом conditional после реального use.
 - **Insight viewer (⭐ list)** (~2-3ч) — UI tab для bookmarks. GET `/assist/bookmarks?limit=50` отдаёт graph nodes с `action_kind="insight_bookmark"` desc + context (zone/mode/regime/state). 5-й tab в Outcome panel: timeline list, chip-row context, click → ноду в графе.
 - **Adaptive RMSSD baseline** (~1-2ч) — `hrv_to_baddle_state` сейчас hardcoded thresholds (Shaffer & Ginsberg median). По Rule 9 baseline должен быть personal: `stress = 1 − (rmssd / personal_p95)` где p95 derived from `personal["hyst"]` posterior.
 
@@ -112,6 +113,7 @@ static/js/
 ### Memory / RAG
 
 - [ ] **RAG в `execute_deep` и `_fastpath_chat`** — similar past nodes/outcomes через `distinct()` к query, инжект в prompt. Pump/DMN частично делают это, нужно довести до всех путей. **~3-5ч**.
+- [ ] **Финальный коллапс — повторы** — сейчас наблюдаются дубли в финальном synthesize (одни идеи перефразированы, не новые). Audit: log raw responses каждого collapse pass, embedding-similarity между frames. Two paths: (a) +1 validation pass с explicit «выкинь повторы и допиши недостающее» — лёгкий fix, всегда дороже на токены; (b) root cause — temperature/diversity_min/seed варьировать между frames через `deep_diversity_min`. *Мнение:* сначала диагностика 30 мин (просто log + посмотреть pattern). Если повторы token-level — temperature/seed. Если semantic-level — нужен embedding-dedup перед commit. **~2-3ч после диагностики**.
 - [ ] **META-вопросы — ночная генерация «что ты не заметил»** — два scout-моста обнаруживают общий абстрактный паттерн → вопрос. Зависит от того что scout реально находит мосты. **~2-3ч**.
 - [ ] **Beta-prior consumers — подключить CI к решениям** — сейчас `confidence_ci` чистый observable. Behavioral change только когда подключим consumers:
   - **Action Memory tone-scoring через CI overlap** — `score_action_candidates` сейчас выбирает greedy max. С CI: «два кандидата с overlap'ом → пробуем оба пополам, не winner-take-all». Закладывается exploration на маленьких выборках. **~1-2ч.**
@@ -159,6 +161,15 @@ static/js/
 ### Action Memory расширения
 
 - [ ] **Расширение `score_action_candidates`** на детекторы помимо `detect_sync_seeking` — кандидаты: suggestion-tone, morning-briefing section prioritization, recurring-lag reminder timing.
+- [ ] **Прогностическая модель expectation vs reality** — не просто конечный DA/5HT/NE, а **дельта между ожиданием и реальностью за день**. Считать в двух плоскостях:
+   - **Personal axis:** для user'а — `expected_axis_eod = predict(morning_axis, planned_load, recent_pattern)` vs `actual_axis_eod`. Накопление daily PE → axis posterior (как Friston-loop, но на end-of-day a не per-tick).
+   - **Baddle-axis:** Baddle предсказывает «к вечеру user в overload» vs реальность — это **calibration** prediction-quality самой системы.
+
+   Substrate basis уже частично есть: `mean_pe_*` aggregates, `sync_error_wave`, `B4_Calibration` loop. Не реализовано — **explicit daily prediction commitment** (snapshot утром «к вечеру X») + diff на closure дня + posterior weighting следующих predictions.
+
+   *Мнение:* самая глубокая item из всех. Закрывает Friston-loop на дневном уровне, complement к Slice 5b/c (per-action attribution). UI side — yesterday recap может показывать «утром обещал X, вечером Y, разница ↑/↓» — встроится в существующий card. **~5-7ч полный loop** (commitment storage + closure diff + posterior wiring + UI). Можно начать с **observation-only** (just record + show) на ~2-3ч.
+
+   **Блок:** 2-3 нед data чтобы `mean_pe_*` за полные дни накопились.
 - [ ] **Dialog pivot detection** в surprise detector — embedding distance между последовательными user-сообщениями. Третий канал OR рядом с HRV+text markers. **~2ч**.
 
 ### Capacity полишинг (после Phase C)
@@ -368,3 +379,13 @@ Single source of truth для известного tech debt и documented от�
 ### Долгосрочно
 
 - **#1 Определение СДВГ и прочих паттернов** (P?/R1). Без корпуса + ethical layer — false positives могут навредить. 6+ мес реальных данных.
+
+   **Reframe (Игорь, 2026-05-02):** не binary diagnosis, а **граничное состояние параметров которые есть у всех**. Substrate уже даёт 5-axis posterior (DA/5HT/NE/ACh/GABA + balance + agency + burnout). Подход:
+   - Построить **матрицу параметров** — координата user'а в 8D пространстве posterior means.
+   - **Syndrome anchors** — типичные signatures (СДВГ ≈ high NE + low DA + low GABA — hyperarousal × low reward × disinhibition; аутизм ≈ high ACh + low GABA — sensory × overstimulation; депрессия ≈ low DA + high 5HT × prolonged).
+   - **Distance map** — расстояние user posterior vs anchor + direction shift (какие axes pull в anchor side).
+   - UI: радар или 8D-projection с подсветкой «у тебя сдвиг по NE+ACh, ближе к hyperarousal cluster». **Observation tool, не diagnosis.**
+
+   Важно: anchors — research-grade priors, не clinical. Текст всегда «у тебя сдвиг по таким-то параметрам», never «у тебя X». Ethical guardrail required.
+
+   *Мнение:* substrate ready, anchors можно набросать за 1ч из литературы. UI ~2-3ч. Прототип viewable за 4-5ч; ethical guardrails (texts, disclaimers, opt-in for syndrome view) — отдельный effort. Block: 6+ мес data + правовая консультация для B2C release.
