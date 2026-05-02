@@ -119,6 +119,10 @@ EXPECTED_ROUTES = {
     "/tasks/<tid>/complexity",
     "/tasks/<tid>/estimates",
     "/tasks/<tid>/goals",
+
+    # assistant_bp / briefings (yesterday recap)
+    "/briefings/yesterday",
+    "/briefings/yesterday-summary",
     "/tasks",
     "/tasks/backlog-for-day",
 

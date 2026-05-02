@@ -32,9 +32,9 @@
 
 ## 📍 Где сейчас
 
-**End of 2026-05-02 (W14 polish + Open углы cleanup; Rule 9 + Slice 0 + decision layer continuous: Slices 1-9 closed; Power inputs UI + auto-inference + Multi-goal task attachment + LLM goal coverage classification closed todo-20).**
+**End of 2026-05-02 (W14 polish + Open углы cleanup; Rule 9 + Slice 0 + decision layer continuous: Slices 1-9 closed; Power inputs UI + auto-inference + Multi-goal task attachment + LLM goal coverage + Start flow symmetry + Yesterday recap closed todo-20).**
 
-788 passed. Pyflakes 0. Substrate level Rule 9 closed:
+807 passed. Pyflakes 0. Substrate level Rule 9 closed:
 - 8 axes держат `PersonalState(mean, var, evidence)` posterior с median-person prior
 - 25+ sensors (HRV + 6 proxies + checkin/ach/gaba/surprise/conflict/RPE/activity_log/task feedback)
 - Per-category posteriors replaced W16.3 `calibration.json`

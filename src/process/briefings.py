@@ -148,16 +148,57 @@ def _last_bridge_for_status() -> Optional[dict]:
 
 
 def _briefing_yesterday(loop) -> Optional[dict]:
-    from ..storage.activity_log import day_summary
-    yday = day_summary(ts=time.time() - 86400)
-    if (yday.get("activity_count") or 0) <= 0:
+    """Richer yesterday card: hours by category + tasks closed + goal events.
+
+    LLM-summary не call'ится здесь (slow path). UI имеет button «📝 Подробнее»
+    которая делает /briefings/yesterday-summary on demand.
+    """
+    from .yesterday_stats import collect_yesterday_stats, has_meaningful_data
+    stats = collect_yesterday_stats()
+    if not has_meaningful_data(stats):
         return None
-    cat_h = yday.get("by_category_h") or {}
+
+    act = stats["activity"]
+    tasks_st = stats["tasks"]
+    goals_st = stats["goals"]
+
+    parts: list = []
+    cat_h = act.get("by_category_h") or {}
     top = sorted(cat_h.items(), key=lambda kv: kv[1], reverse=True)[:2]
     by_cat = ", ".join(f"{c} {h}ч" for c, h in top if h > 0.1)
-    return {"emoji": "📊", "title": f"Вчера: {yday['total_tracked_h']}ч",
-            "subtitle": f"{by_cat or '—'} · {yday.get('switches', 0)} переключений",
-            "kind": "neutral"}
+    if by_cat:
+        parts.append(by_cat)
+    n_done = len(tasks_st.get("done") or [])
+    n_aban = len(tasks_st.get("abandoned") or [])
+    n_def  = len(tasks_st.get("deferred") or [])
+    if n_done or n_aban or n_def:
+        bits = []
+        if n_done: bits.append(f"✓{n_done}")
+        if n_aban: bits.append(f"✕{n_aban}")
+        if n_def:  bits.append(f"⏭{n_def}")
+        parts.append(" ".join(bits))
+    n_inst = sum((goals_st.get("recurring_instances") or {}).values())
+    n_viol = sum((goals_st.get("violations") or {}).values())
+    if n_inst or n_viol:
+        bits = []
+        if n_inst: bits.append(f"♻×{n_inst}")
+        if n_viol: bits.append(f"⚠×{n_viol}")
+        parts.append(" ".join(bits))
+    sw = act.get("switches", 0)
+    if sw:
+        parts.append(f"{sw} переключений")
+
+    subtitle = " · ".join(parts) if parts else "—"
+    total_h = act.get("total_h") or 0
+    title = f"Вчера: {total_h}ч" if total_h else "Вчера"
+
+    return {
+        "emoji": "📊",
+        "title": title,
+        "subtitle": subtitle,
+        "kind": "neutral",
+        "actions": [{"label": "📝 Подробнее", "action": "yesterday_summary"}],
+    }
 
 
 def _briefing_open_goals(loop) -> Optional[dict]:

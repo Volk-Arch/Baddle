@@ -3675,7 +3675,51 @@ const _BRIEF_ACTION_MAP = {
   'open_checkin': 'openCheckin',
   'open_plan': 'briefingOpenPlan',
   'task_start': 'tasksStartFromBriefing',
+  'yesterday_summary': 'briefingExpandYesterday',
 };
+
+// «Подробнее» в yesterday card → fetch LLM summary + render into card.
+async function briefingExpandYesterday(_arg, ev) {
+  // Найти ближайшую section card (все три места рендеринга помечены
+  // .brief-section с data-section атрибутом). Расширяем именно ту card
+  // в которой нажали кнопку.
+  let card = null;
+  if (ev && ev.target) {
+    const t = ev.target.closest('.brief-section, .briefing-section');
+    if (t) card = t;
+  }
+  if (!card) {
+    card = document.querySelector('[data-section="yesterday"]') ||
+           Array.from(document.querySelectorAll('.brief-section, .briefing-section'))
+             .find(c => /Вчера/.test(c.textContent || ''));
+  }
+  // Status placeholder
+  let host = card ? card.querySelector('.brief-yesterday-summary') : null;
+  if (card && !host) {
+    host = document.createElement('div');
+    host.className = 'brief-yesterday-summary';
+    card.appendChild(host);
+  }
+  if (host) host.textContent = '🤖 анализ…';
+  try {
+    const r = await fetch('/briefings/yesterday-summary', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ lang: 'ru' }),
+    });
+    const data = await r.json();
+    if (host) {
+      if (data.summary) {
+        host.textContent = data.summary;
+      } else if (data.has_data === false) {
+        host.textContent = 'Нет данных за вчера';
+      } else {
+        host.textContent = 'LLM offline';
+      }
+    }
+  } catch (e) {
+    if (host) host.textContent = 'ошибка';
+  }
+}
 
 function briefingOpenPlan() {
   // plan-panel живёт в sub-page «Задачи» — из чата он в DOM есть, но не

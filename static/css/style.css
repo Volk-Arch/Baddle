@@ -2819,6 +2819,19 @@ select {
   border: 1px solid #27272a; border-radius: 4px;
   font-size: 11px; padding: 2px 4px;
 }
+/* Yesterday card LLM summary expansion target. Hidden пока кнопка не
+   нажата; fade-in при load. */
+.brief-yesterday-summary {
+  margin-top: 6px;
+  padding: 6px 8px;
+  background: #18181b;
+  border-left: 2px solid #6366f1;
+  border-radius: 3px;
+  font-size: 11px;
+  color: #d4d4d8;
+  font-style: italic;
+}
+
 /* Suggested goal coverage chips (LLM extension /tasks/suggest-power).
    ♻ cover (info, green) / ⚠ violate (warning, amber-red). */
 .plan-suggest-chips {

@@ -88,6 +88,53 @@ def assist_morning():
     })
 
 
+# ── Yesterday recap ────────────────────────────────────────────────────
+
+
+@assistant_bp.route("/briefings/yesterday", methods=["GET"])
+def briefings_yesterday():
+    """Structural stats за вчера (no LLM call). Used UI для richer card.
+
+    Returns: stats dict из `process.yesterday_stats.collect_yesterday_stats`
+    + `has_data: bool` flag.
+    """
+    from ...process.yesterday_stats import (
+        collect_yesterday_stats, has_meaningful_data,
+    )
+    stats = collect_yesterday_stats()
+    return jsonify({
+        "ok": True,
+        "stats": stats,
+        "has_data": has_meaningful_data(stats),
+    })
+
+
+@assistant_bp.route("/briefings/yesterday-summary", methods=["POST"])
+def briefings_yesterday_summary():
+    """LLM-summary за вчера (1-2 sentence personal recap). On-demand only.
+
+    Body: {lang?: 'ru'|'en'}.
+    Returns: {ok, summary?: str, llm_ok: bool, has_data}.
+    """
+    data = request.get_json(silent=True) or {}
+    lang = data.get("lang") or "ru"
+    from ...process.yesterday_stats import (
+        collect_yesterday_stats, has_meaningful_data,
+    )
+    stats = collect_yesterday_stats()
+    has_data = has_meaningful_data(stats)
+    if not has_data:
+        return jsonify({"ok": True, "has_data": False, "llm_ok": False})
+    from ...llm.yesterday_summary import generate_yesterday_summary
+    summary = generate_yesterday_summary(stats, lang=lang)
+    return jsonify({
+        "ok": True,
+        "has_data": True,
+        "llm_ok": summary is not None,
+        "summary": summary,
+    })
+
+
 # ── Weekly review ─────────────────────────────────────────────────────
 
 @assistant_bp.route("/assist/weekly", methods=["POST"])
