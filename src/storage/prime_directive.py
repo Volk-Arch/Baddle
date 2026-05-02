@@ -21,7 +21,7 @@ from __future__ import annotations
 import time
 from typing import Optional
 
-from ..paths import PRIME_DIRECTIVE_FILE
+from ..storage.paths import PRIME_DIRECTIVE_FILE
 from .jsonl_store import JsonlStore
 
 _store = JsonlStore(PRIME_DIRECTIVE_FILE, log_prefix="prime_directive")

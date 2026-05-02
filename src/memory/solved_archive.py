@@ -21,7 +21,7 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from ..paths import PROJECT_ROOT
+from ..storage.paths import PROJECT_ROOT
 
 _ARCHIVE_DIR = PROJECT_ROOT / "graphs" / "main" / "solved"
 

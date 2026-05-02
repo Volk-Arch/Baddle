@@ -20,7 +20,7 @@ import logging
 import time
 from typing import Optional
 
-from ..paths import DATA_DIR
+from ..storage.paths import DATA_DIR
 from .analogies import ANALOGIES_LOG_FILE
 
 log = logging.getLogger(__name__)

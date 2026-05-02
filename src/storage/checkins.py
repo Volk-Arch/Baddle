@@ -21,7 +21,7 @@ import logging
 import time
 from typing import Optional
 
-from ..paths import CHECKINS_FILE as _CHECKIN_FILE
+from ..storage.paths import CHECKINS_FILE as _CHECKIN_FILE
 from .jsonl_store import JsonlStore
 
 log = logging.getLogger(__name__)

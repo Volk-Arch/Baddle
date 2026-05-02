@@ -66,7 +66,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional, TYPE_CHECKING
 
-from ..paths import DATA_DIR
+from ..storage.paths import DATA_DIR
 from ..substrate.user_state_map import _STATES
 
 if TYPE_CHECKING:

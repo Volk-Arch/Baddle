@@ -8,7 +8,7 @@ import urllib.error
 
 log = logging.getLogger(__name__)
 
-from ..paths import SETTINGS_FILE as _SETTINGS_FILE, ensure_data_dir
+from ..storage.paths import SETTINGS_FILE as _SETTINGS_FILE, ensure_data_dir
 ensure_data_dir()
 
 _settings = {

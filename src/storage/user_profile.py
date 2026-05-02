@@ -21,7 +21,7 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from ..paths import USER_PROFILE_FILE as _PROFILE_FILE
+from ..storage.paths import USER_PROFILE_FILE as _PROFILE_FILE
 
 CATEGORIES = ("food", "work", "health", "social", "learning")
 CATEGORY_LABELS_RU = {

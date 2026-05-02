@@ -212,7 +212,7 @@ def test_rollover_trims_history():
 
 def test_update_cognitive_load_empty_activity_log(tmp_path, monkeypatch):
     """Пустой activity_log → tasks_started=0, complexity_sum=0 → load=0."""
-    from src import paths
+    from src.storage import paths
     from src.storage import activity_log
     monkeypatch.setattr(paths, "ACTIVITY_FILE", tmp_path / "act.jsonl")
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_path / "act.jsonl")
@@ -231,7 +231,7 @@ def test_update_cognitive_load_empty_activity_log(tmp_path, monkeypatch):
 
 def test_update_cognitive_load_aggregates_from_activity_log(tmp_path, monkeypatch):
     """Реальные activity_log events → правильные aggregates → правильный load."""
-    from src import paths
+    from src.storage import paths
     from src.storage import activity_log
     monkeypatch.setattr(paths, "ACTIVITY_FILE", tmp_path / "act.jsonl")
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_path / "act.jsonl")
@@ -270,7 +270,7 @@ def test_update_cognitive_load_aggregates_from_activity_log(tmp_path, monkeypatc
 def test_update_cognitive_load_progress_delta_from_dawn(tmp_path, monkeypatch):
     """progress_delta вычисляется как (sync_now − sync_at_dawn).
     Первый update в день фиксирует sync_at_dawn."""
-    from src import paths
+    from src.storage import paths
     from src.storage import activity_log
     monkeypatch.setattr(paths, "ACTIVITY_FILE", tmp_path / "act.jsonl")
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_path / "act.jsonl")
@@ -326,7 +326,7 @@ def test_capacity_roundtrip_from_dict():
 
 def test_activity_log_records_surprise_at_start(tmp_path, monkeypatch):
     """start_activity снимает UserState.imbalance в surprise_at_start."""
-    from src import paths
+    from src.storage import paths
     from src.storage import activity_log
     monkeypatch.setattr(paths, "ACTIVITY_FILE", tmp_path / "act.jsonl")
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_path / "act.jsonl")
@@ -346,7 +346,7 @@ def test_activity_log_records_surprise_at_start(tmp_path, monkeypatch):
 
 def test_activity_log_computes_surprise_delta(tmp_path, monkeypatch):
     """stop_activity записывает surprise_at_stop, replay считает delta."""
-    from src import paths
+    from src.storage import paths
     from src.storage import activity_log
     monkeypatch.setattr(paths, "ACTIVITY_FILE", tmp_path / "act.jsonl")
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_path / "act.jsonl")
@@ -421,7 +421,7 @@ def test_get_context_returns_capacity(tmp_path, monkeypatch):
 
 def test_activity_log_auto_switch_records_surprise(tmp_path, monkeypatch):
     """При auto-switch (start второй задачи) — первая получает surprise_delta."""
-    from src import paths
+    from src.storage import paths
     from src.storage import activity_log
     monkeypatch.setattr(paths, "ACTIVITY_FILE", tmp_path / "act.jsonl")
     monkeypatch.setattr(activity_log, "_ACTIVITY_FILE", tmp_path / "act.jsonl")

@@ -29,7 +29,7 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from ..paths import ACTIVITY_FILE as _ACTIVITY_FILE
+from ..storage.paths import ACTIVITY_FILE as _ACTIVITY_FILE
 
 
 # ── Keyword → category mapping (быстрый фолбэк для шаблонов) ──────────────

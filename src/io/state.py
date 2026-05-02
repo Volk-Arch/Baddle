@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Optional, Dict
 
 from ..substrate.modes import get_mode
-from ..paths import USER_STATE_FILE as _STATE_FILE
+from ..storage.paths import USER_STATE_FILE as _STATE_FILE
 from ..sensors.manager import get_manager as get_hrv_manager
 
 log = logging.getLogger(__name__)

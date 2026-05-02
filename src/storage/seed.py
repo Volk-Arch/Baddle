@@ -13,8 +13,8 @@
 всегда выглядит свежим независимо от того когда его загрузили.
 
 Использование:
-  from src.seed import seed_demo, wipe_all_runtime
-  from src.seed import DEFAULT_ROLES, DEFAULT_TEMPLATES
+  from src.storage.seed import seed_demo, wipe_all_runtime
+  from src.storage.seed import DEFAULT_ROLES, DEFAULT_TEMPLATES
   wipe_all_runtime()   # удалить существующие данные
   seed_demo()          # заполнить graphs/main/
 """

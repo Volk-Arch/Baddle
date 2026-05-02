@@ -133,3 +133,23 @@ git log --oneline --grep="Pass [1-5]" b710e17..5dd83d7
 ```
 
 Каждый commit message содержит per-row rationale — pattern reusable для аналогичных decisions.
+
+### Final audit (после всех волн)
+
+**Что искать:**
+
+1. **Magic numbers** — hardcoded значения которые должны быть РГК const'ами или EMA decay'ями.
+2. **Inline формулы** — расчёты которые дублируют `_rgk.X` методы.
+3. **Прямые state mutations** — `_rgk.user.gain.value = X` вместо `_rgk.u_X(...)`.
+4. **Bespoke flows которые могут быть Signal-producers** — Правило 1.
+5. **Routes vs Signal/Dispatcher несоответствие** — архитектурное напряжение.
+6. **Переплетение IO с business** — `_load_state` → mutate → `_save_state`.
+7. **Legacy code paths** — комментарии «Phase A», «before W3», «pre-Signal».
+
+**Подход:**
+
+1. Прогон Explore-агента на файл с конкретными вопросами выше
+2. По находкам — оценка: trivial fix / wave / architectural redesign
+3. Тривиальные → один commit. Wave-tier → отдельные подпункты.
+
+---

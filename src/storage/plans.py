@@ -40,7 +40,7 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
-from ..paths import PLANS_FILE as _PLANS_FILE
+from ..storage.paths import PLANS_FILE as _PLANS_FILE
 from .jsonl_store import JsonlStore
 
 _store = JsonlStore(_PLANS_FILE, log_prefix="plans")

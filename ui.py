@@ -26,7 +26,7 @@ try:
 except ImportError:
     sys.exit("[error] flask not found.  pip install flask")
 
-from src.paths import ensure_data_dir
+from src.storage.paths import ensure_data_dir
 ensure_data_dir()
 
 from src.io.routes.graph import graph_bp
@@ -43,7 +43,7 @@ app.register_blueprint(assistant_bp)
 # Seed-on-empty: первый запуск (нет `graphs/main/`) — заливаем демо-контент,
 # чтобы UI не выглядел мёртвым.
 try:
-    from src.seed import should_auto_seed, seed_demo
+    from src.storage.seed import should_auto_seed, seed_demo
     if should_auto_seed():
         seed_demo()
         print("  [demo] auto-seed: main (first run)")
@@ -80,8 +80,8 @@ except Exception as _e:
 # из src/defaults.py, дальше юзер может править. /data/reset удалит файлы,
 # следующий старт снова создаст дефолты — это фича (сброс = чистое состояние).
 
-from src.paths import ROLES_FILE as _ROLES_FILE, TEMPLATES_FILE as _TEMPLATES_FILE
-from src.seed import DEFAULT_ROLES, DEFAULT_TEMPLATES
+from src.storage.paths import ROLES_FILE as _ROLES_FILE, TEMPLATES_FILE as _TEMPLATES_FILE
+from src.storage.seed import DEFAULT_ROLES, DEFAULT_TEMPLATES
 
 
 def _ensure_defaults_seed(path: Path, defaults: list):
@@ -188,7 +188,7 @@ def demo_reload():
     if data.get("confirm") != "DEMO":
         return jsonify({"error": "need {\"confirm\": \"DEMO\"}"}), 400
     try:
-        from src.seed import reset_and_seed
+        from src.storage.seed import reset_and_seed
         result = reset_and_seed()
         # После wipe+seed — перезагружаем граф в runtime
         try:
@@ -216,7 +216,7 @@ def data_reset():
     if data.get("confirm") != "RESET":
         return jsonify({"ok": False, "error": "confirm=RESET required"}), 400
     try:
-        from src.paths import get_resettable_files
+        from src.storage.paths import get_resettable_files
         removed, failed = [], []
         for p in get_resettable_files():
             try:

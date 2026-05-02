@@ -14,7 +14,7 @@ from pathlib import Path
 @pytest.fixture
 def temp_data_dir(monkeypatch, tmp_path):
     """Перенаправляет все пути paths-модуля в tmp_path."""
-    from src import paths
+    from src.storage import paths
 
     tmp_data = tmp_path / "data"
     tmp_data.mkdir(parents=True, exist_ok=True)
