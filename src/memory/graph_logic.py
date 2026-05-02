@@ -10,7 +10,7 @@ from typing import Optional
 
 import numpy as np
 
-from ..main import cosine_similarity
+from ..substrate.distinct import cosine_similarity
 from ..llm.prompts import _p
 
 log = logging.getLogger(__name__)
@@ -146,7 +146,7 @@ def sample_in_embedding_space(
     Экономит токены (не генерируем текст до вычисления novelty).
     """
     import numpy as np
-    from ..main import distinct
+    from ..substrate.distinct import distinct
 
     seed_vec = np.asarray(seed_embedding, dtype=np.float32)
     if seed_vec.size == 0:

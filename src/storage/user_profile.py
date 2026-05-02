@@ -137,7 +137,7 @@ def _relevance_filter(items: list[str], query_emb, threshold: float) -> list[str
         return list(items)
     try:
         from ..llm.api_backend import api_get_embedding
-        from ..main import distinct
+        from ..substrate.distinct import distinct
         import numpy as np
     except Exception:
         return list(items)

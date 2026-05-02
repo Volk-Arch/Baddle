@@ -28,7 +28,7 @@ from typing import Optional
 import numpy as np
 
 from ..memory.graph_logic import _graph, graph_lock, _bump_evidence
-from ..main import cosine_similarity
+from ..substrate.distinct import cosine_similarity
 from ..memory import workspace
 from .signals import Signal
 
@@ -773,7 +773,7 @@ class NightCycleMixin:
         путём. Creative merge — ночной мостик между ними. Без LLM синтеза
         (дорого) — просто manual_link + alert; collapse юзер делает явно.
         """
-        from ..main import distinct
+        from ..substrate.distinct import distinct
         from collections import defaultdict, deque
         import numpy as np
 

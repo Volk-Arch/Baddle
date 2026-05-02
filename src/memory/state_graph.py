@@ -318,7 +318,7 @@ class StateGraph:
         that would be expensive). Call `ensure_embedding` to pre-populate.
         """
         import numpy as np
-        from ..main import distinct
+        from ..substrate.distinct import distinct
 
         self._load_embedding_cache()
         if not self._emb_cache:

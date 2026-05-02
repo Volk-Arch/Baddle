@@ -71,7 +71,7 @@ class DMNRunnersMixin:
         log.info(f"[cognitive_loop] DMN deep-research starting on goal: {goal_text[:60]}")
         self.set_thinking("synthesize", {"goal": goal_text[:60]})
         try:
-            from ..assistant_exec import execute_deep
+            from ..process.assistant_exec import execute_deep
             result = execute_deep(goal_text, lang="ru", mode_id="horizon",
                                    profile_hint="")
         except Exception as e:

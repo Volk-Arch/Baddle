@@ -1,24 +1,19 @@
-#!/usr/bin/env python3
-"""baddle — shared utilities (API-only mode).
+"""distinct() + cosine_similarity — substrate primitives для NAND architecture.
 
-Heavy lifting (generation, embeddings, logprobs) is done via OpenAI-compatible API
-backend — see api_backend.py. This module keeps only helpers that don't need a model
-in process: data classes, similarity math, entropy.
+`distinct(a, b) = 1 - cos_sim` — мера различия embedding'ов в [0, 1].
+Equivalent к predictive error (Free Energy). Используется по всему коду
+для distance-based decisions (consolidation merge, pump scout, dispatcher).
+
+`cosine_similarity` — raw cosine, base для distinct.
+
+`distinct_decision(d)` — mapping d → CONFIRM/CONFLICT/EXPLORE label
+для NAND tick architecture (см. docs/nand-architecture.md).
+
+W18 closure 2026-05-02: extracted из src/main.py (был shared utilities
+header) в substrate/ package. Dead `StreamCfg` dataclass dropped.
 """
 
-import dataclasses
 import numpy as np
-
-
-# ── config dataclass ──────────────────────────────────────────────────────────
-
-@dataclasses.dataclass
-class StreamCfg:
-    label: str
-    temp:  float = 0.7
-    top_k: int   = 40
-    color: str   = "cyan"
-    seed:  int   = -1     # -1 = random
 
 
 # ── math helpers ──────────────────────────────────────────────────────────────

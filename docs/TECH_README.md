@@ -240,12 +240,18 @@ check в [alerts-and-cycles.md](alerts-and-cycles.md).
 
 ---
 
-## Карта src/ — ontology branch H
+## Карта src/ — ontology branch H (W18 closure 2026-05-02)
 
 Файлы организованы по концептуальным подгруппам ветви H онтологии
 ([examples/ontology-v3.json](../examples/ontology-v3.json)). Каждая
 директория = онтологический узел; новый код добавляется в **существующую
-подгруппу**, не плодим parallel hierarchy.
+подгруппу**, не плодим parallel hierarchy. После W18 final cleanup
+src/ корень содержит только `__init__.py` (Python package marker).
+
+10 packages = full ontology mirror coverage:
+- `substrate/` (H.1) · `process/` (H.2) · `memory/` + `storage/` + `chat/` (H.3)
+- `transfer/` (H.4) · `capacity/` + `io/` (H.5)
+- `sensors/` + `llm/` (utility — external dependencies, parallel sensor channels)
 
 ### `substrate/` — state + dynamics (H.1, узлы 56-62)
 
@@ -261,6 +267,8 @@ shims под W10 deletion. W18 stragglers domigrated 2026-04-30.
 | `user_state_map.py` | 8-region РГК-карта именованных состояний (nearest-neighbor по 5D chem) |
 | `modes.py` | 14 режимов мышления (presets для horizon: precision + policy + target_surprise) |
 | `user_dynamics.py` | I/O-touching функции над РГК (cognitive_load aggregation, daily rollover) |
+| `personal_state.py` | PersonalState posterior (Slice 0a) + SensorCorrelationTracker / DistributionPosterior / RatioStats / personal_threshold |
+| `distinct.py` | distinct() / cosine_similarity / distinct_decision — NAND substrate primitives (W18 extract из main.py) |
 
 ### `process/` — periodic / reactive operations (H.2, узлы 63-67)
 
@@ -281,6 +289,7 @@ pump/consolidation — все mental ops в одном месте. После W1
 | `pump.py` | Mental operator: bridge-finding между нодами (LLM hidden axis) |
 | `dialectic.py` | Mental operator: thesis/antithesis/neutral/synthesis poles (smartdc + execute_dispute) |
 | `intent_router.py` | 2-level LLM-классификатор первичного intent (task/fact/constraint_event/chat) + draft cards |
+| `assistant_exec.py` | Heavy chat execution orchestrator — 14 modes router (W18 closure 2026-05-02 — extract из src/ root) |
 | `patterns.py` | weekday × category × behaviour → outcome detector (legacy, daily run) |
 | `suggestions.py` | observation → draft suggestion pipeline (patterns / checkins / state-derived) |
 | `sentiment.py` | Light LLM sentiment classifier `[-1, 1]` для valence feeder |
@@ -357,6 +366,15 @@ Single primitive + 5 stores с одинаковым `_append/_read_all/_replay` 
 `analogies.py` — analogy probe / answer / reformulation; `refine.py` — outbound
 LLM reformulation в стиле user'а (W16.5).
 
+### `llm/` ✅ done (W18 closure 2026-05-02)
+
+External LLM dependency layer (parallel `sensors/` для HRV).
+
+| Файл | Что |
+|---|---|
+| `api_backend.py` | OpenAI-compatible client (chat completion + embedding + settings + models discovery). Used everywhere через `from ..llm.api_backend import ...` |
+| `prompts.py` | RU/EN prompt template registry (`_p(lang, key)`) |
+
 ### `capacity/` ✅ done (Slice 5 + Phase 5a 2026-05-02)
 
 | Файл | Зачем |
@@ -373,19 +391,25 @@ metrics dump, `static/js/` для frontend. Никаких concentrated renderin
 helpers в backend требующих отдельный пакет. Re-trigger: substantial
 backend UI rendering layer (server templates, cone SVG generation).
 
-### Stays в `src/` корне (low-level / entry / config)
+### `src/` корень (W18 closure 2026-05-02 — только marker)
 
-| Файл | Зачем |
-|---|---|
-| `__init__.py` | пакет marker |
-| `main.py` | gunicorn entry point |
-| `paths.py` | все runtime file paths (config) |
-| `api_backend.py` | LLM client wrapper (используется всеми слоями) |
-| `prompts.py` | LLM prompt templates (общий ресурс) |
-| `assistant.py` | bootstrap shell (W14.6 backward-compat re-exports) |
-| `assistant_exec.py` | heavy chat execution orchestrator (14 modes router) |
-| `seed.py` | initial bootstrap (W11 #6 demo + defaults) |
-| `http_utils.py` | Flask atomic write + thread-safe helpers |
+После W18 final cleanup в src/ остался только `__init__.py` (Python
+package marker). Всё перенесено в proper подгруппы по ontology mirror:
+
+| Был | Перенесён в | Причина |
+|---|---|---|
+| `paths.py` | `storage/paths.py` | Data file path config = storage concern |
+| `seed.py` | `storage/seed.py` | Initial bootstrap data |
+| `api_backend.py` | `llm/api_backend.py` | LLM external client = own subpackage |
+| `prompts.py` | `llm/prompts.py` | LLM prompt templates |
+| `main.py` | `substrate/distinct.py` | distinct/cosine_similarity = substrate primitives (StreamCfg dropped — dead code) |
+| `assistant_exec.py` | `process/assistant_exec.py` | Heavy chat execution orchestrator = process |
+| `assistant.py` | (dropped, Rule 10) | Backward-compat shim — callers use direct paths |
+| `http_utils.py` | (dropped) | Dead code — zero callers |
+
+ui.py (Flask entry в project root, не в src/) делает direct imports
+из new paths: `from src.io.routes import assistant_bp`,
+`from src.llm.api_backend import ...`, etc.
 
 ---
 

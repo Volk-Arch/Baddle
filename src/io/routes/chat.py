@@ -30,9 +30,9 @@ D_SURPRISE = 0.8
 # from ...modes import get_mode  (через _response_for_mode)
 # from ...sensors.manager import get_manager as get_hrv_manager (через state.py)
 # from ...process.cognitive_loop import get_cognitive_loop
-# from ...assistant_exec import execute as execute_mode
+# from ...process.assistant_exec import execute as execute_mode
 from ...process.cognitive_loop import get_cognitive_loop
-from ...assistant_exec import execute as execute_mode
+from ...process.assistant_exec import execute as execute_mode
 
 
 # ── Classify cache (TTL + LRU) ───────────────────────────────────────

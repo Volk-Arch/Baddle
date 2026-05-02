@@ -85,7 +85,7 @@ def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
 
     Ограничение O(K²): берём top-K по relevance (K=20), пары только среди них.
     """
-    from ..main import distinct
+    from ..substrate.distinct import distinct
     from datetime import datetime, timezone
     import math
     import numpy as np

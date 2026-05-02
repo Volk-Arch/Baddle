@@ -396,7 +396,7 @@ def tick_emergent(nodes, edges, graph, threshold=0.91, stable_threshold=0.8,
     CONFIRM/EXPLORE/CONFLICT zones, and routes to collapse/pump/smartdc/compare
     accordingly.
     """
-    from ..main import distinct, distinct_decision
+    from ..substrate.distinct import distinct, distinct_decision
 
     if not nodes:
         return {"action": "none", "reason": "Graph is empty.", "phase": "none"}

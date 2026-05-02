@@ -10,7 +10,7 @@ import numpy as np
 from flask import Blueprint, request, jsonify
 
 from ...llm.prompts import _p
-from ...main import cosine_similarity
+from ...substrate.distinct import cosine_similarity
 from ...memory.graph_logic import (
     _graph, reset_graph,
     _auto_type_and_confidence, _auto_evidence_relation,
