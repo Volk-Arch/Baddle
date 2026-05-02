@@ -237,7 +237,7 @@ def detect_capacity_red_state(ctx: DetectorContext) -> Optional[Signal]:
         if pressure < 0.66:
             return None
         reasons = cap.get("reasons") or []
-        from ..assistant import _capacity_reason_text
+        from ..io.state import _capacity_reason_text
         reason_ru = _capacity_reason_text(reasons, "ru")
         reason_en = _capacity_reason_text(reasons, "en")
         # Urgency scales smoothly: pressure 0.66 → 0.66, 1.0 → 0.9
@@ -322,7 +322,7 @@ def detect_low_capacity_heavy(ctx: DetectorContext) -> Optional[Signal]:
 
         # Reason для UI — переводим первые 2 reason'а в человеческую строку
         reason_tags = cap.get("reasons") or []
-        from ..assistant import _capacity_reason_text
+        from ..io.state import _capacity_reason_text
         reason_ru = _capacity_reason_text(reason_tags[:2], "ru")
         reason_en = _capacity_reason_text(reason_tags[:2], "en")
 
@@ -688,7 +688,7 @@ def detect_morning_briefing(ctx: DetectorContext) -> Optional[Signal]:
         # Lazy-load last_briefing_ts
         if getattr(ctx.loop, "_briefing_loaded_from_disk", False) is False:
             try:
-                from ..assistant import _load_state
+                from ..io.state import _load_state
                 persisted = float((_load_state().get("last_briefing_ts") or 0.0))
                 if persisted > ctx.loop._last_briefing:
                     ctx.loop._last_briefing = persisted
@@ -713,7 +713,7 @@ def detect_morning_briefing(ctx: DetectorContext) -> Optional[Signal]:
         # сборка упадёт, интервал зачитан и повторы не сработают (legacy).
         ctx.loop._last_briefing = ctx.now
         try:
-            from ..assistant import _load_state, _save_state
+            from ..io.state import _load_state, _save_state
             st = _load_state()
             st["last_briefing_ts"] = ctx.now
             _save_state(st)

@@ -682,8 +682,8 @@ class BookkeepingMixin:
             self._activity_cost_carry = cost - whole
 
             if whole != 0:
-                # Импорт assistant state helpers (единый источник daily_spent)
-                from ..assistant import _get_context, _save_state
+                # Импорт io.state helpers (единый источник daily_spent)
+                from ..io.state import _get_context, _save_state
                 ctx = _get_context()
                 state = ctx["state"]
                 prev = float(state.get("daily_spent", 0.0))

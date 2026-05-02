@@ -248,7 +248,7 @@ def execute_rhythm(message: str, lang: str = "ru") -> Dict:
     Each call counts as a habit tick. If today's already tracked, streak stays.
     Otherwise increments streak, appends to history, updates 7-day snapshot.
     """
-    from .assistant import _load_state, _save_state
+    from .io.state import _load_state, _save_state
     from datetime import datetime
 
     state = _load_state()

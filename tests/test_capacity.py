@@ -369,20 +369,20 @@ def test_activity_log_computes_surprise_delta(tmp_path, monkeypatch):
 # ── assistant.py: capacity helpers + _get_context dict shape ──────────────
 
 def test_capacity_reason_text_ru():
-    from src.assistant import _capacity_reason_text
+    from src.io.state import _capacity_reason_text
     txt = _capacity_reason_text(["hrv_coherence_low", "cogload_high"], "ru")
     assert "когерентность HRV" in txt
     assert "когнитивная нагрузка" in txt
 
 
 def test_capacity_reason_text_en():
-    from src.assistant import _capacity_reason_text
+    from src.io.state import _capacity_reason_text
     txt = _capacity_reason_text(["burnout_high"], "en")
     assert txt == "burnout high"
 
 
 def test_capacity_reason_text_empty():
-    from src.assistant import _capacity_reason_text
+    from src.io.state import _capacity_reason_text
     txt_ru = _capacity_reason_text([], "ru")
     assert "общая нагрузка" in txt_ru
     txt_en = _capacity_reason_text([], "en")
@@ -391,7 +391,7 @@ def test_capacity_reason_text_empty():
 
 def test_capacity_reason_unknown_tag_passthrough():
     """Unknown reason tag должен сохраняться raw (для forward compat)."""
-    from src.assistant import _capacity_reason_text
+    from src.io.state import _capacity_reason_text
     txt = _capacity_reason_text(["new_unknown_reason"], "ru")
     assert "new_unknown_reason" in txt
 
@@ -399,16 +399,16 @@ def test_capacity_reason_unknown_tag_passthrough():
 def test_get_context_returns_capacity(tmp_path, monkeypatch):
     """_get_context добавляет capacity dict рядом с energy/hrv/state."""
     from unittest.mock import patch, MagicMock
-    monkeypatch.setattr("src.assistant._load_state",
+    monkeypatch.setattr("src.io.state._load_state",
                          lambda: {"last_reset_date": None})
-    monkeypatch.setattr("src.assistant._save_state", lambda *a, **k: None)
+    monkeypatch.setattr("src.io.state._save_state", lambda *a, **k: None)
 
     fake_hrv = MagicMock()
     fake_hrv.is_running = False
-    monkeypatch.setattr("src.assistant.get_hrv_manager",
+    monkeypatch.setattr("src.io.state.get_hrv_manager",
                          lambda: fake_hrv)
 
-    from src.assistant import _get_context
+    from src.io.state import _get_context
     ctx = _get_context(reset_daily=False)
     assert "capacity" in ctx
     cap = ctx["capacity"]

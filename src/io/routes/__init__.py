@@ -14,8 +14,9 @@ Blueprint объявляется здесь, child modules регистриру�
   transfer.py   — /analogy/* (W16.2 analogy injection)
   misc.py       — /sensor/* + /patterns/* + /debug/* + /assist/decompose
 
-Naming `assistant_bp` сохранено backward-compat (ui.py делает
-`from src.assistant import assistant_bp`). assistant.py re-export'ит.
+`assistant_bp` Blueprint регистрируется ui.py через
+`from src.io.routes import assistant_bp` (assistant.py shim
+dropped W18 closure 2026-05-02 per Rule 10).
 """
 from flask import Blueprint
 

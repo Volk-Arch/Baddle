@@ -435,8 +435,8 @@ def test_morning_briefing_emits_after_wake_hour_and_interval(ctx, monkeypatch):
     ctx.loop._last_briefing = 0.0   # never run
     with patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}), \
-         patch("src.assistant._load_state", return_value={}), \
-         patch("src.assistant._save_state"):
+         patch("src.io.state._load_state", return_value={}), \
+         patch("src.io.state._save_state"):
         sig = detect_morning_briefing(ctx)
     assert sig is not None
     assert sig.type == "morning_briefing"
@@ -457,7 +457,7 @@ def test_morning_briefing_none_before_wake_hour(ctx, monkeypatch):
     ctx.loop._last_briefing = 0.0
     with patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}), \
-         patch("src.assistant._load_state", return_value={}):
+         patch("src.io.state._load_state", return_value={}):
         assert detect_morning_briefing(ctx) is None
 
 
@@ -667,7 +667,7 @@ def test_regime_state_none_for_flow(ctx, monkeypatch):
 
 def test_capacity_red_state_emits_when_red(ctx, monkeypatch):
     _ctx_with_capacity(ctx, "red", ["serotonin_low"])
-    monkeypatch.setattr("src.assistant._capacity_reason_text",
+    monkeypatch.setattr("src.io.state._capacity_reason_text",
                          lambda r, lang: "RU reason" if lang == "ru" else "EN reason")
     sig = detect_capacity_red_state(ctx)
     assert sig is not None
@@ -730,8 +730,8 @@ def test_all_detectors_handle_exceptions_gracefully(ctx):
     from src.process.signals import Signal as _Sig
     from src.process.detectors import DETECTORS
     with patch("src.sensors.manager.get_manager", side_effect=RuntimeError("boom")), \
-         patch("src.assistant._get_context", side_effect=RuntimeError("boom")), \
-         patch("src.assistant._load_state", side_effect=RuntimeError("boom")), \
+         patch("src.io.state._get_context", side_effect=RuntimeError("boom")), \
+         patch("src.io.state._load_state", side_effect=RuntimeError("boom")), \
          patch("src.storage.plans.schedule_for_day", side_effect=RuntimeError("boom")), \
          patch("src.storage.recurring.list_lagging", side_effect=RuntimeError("boom")), \
          patch("src.storage.user_profile.load_profile", side_effect=RuntimeError("boom")), \
