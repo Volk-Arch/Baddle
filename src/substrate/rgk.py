@@ -380,6 +380,32 @@ class РГК:
                 applied += 1
         return applied
 
+    # ── Slice 5c: explicit action outcome attribution ────────────────────
+
+    def attribute_action_outcome(self, loop_name: str, outcome: float,
+                                   attribution_strength: float = 1.0) -> bool:
+        """Slice 5c: explicit feedback event → bump LoopCalibration.
+
+        Args:
+            loop_name: name петли которая dominated в момент action emit.
+                       Caller (assist_feedback / task close) responsible
+                       за выбор loop через `_latest_dominant_loop`.
+            outcome: ∈ [-1, +1]. accepted=+1, rejected=-1, ignored=0
+                     (returns False without effect).
+            attribution_strength: ∈ [0, 1]. Full credit = 1.0; lower —
+                                  indirect attribution.
+
+        Returns: True если bump applied; False если loop unknown или
+                 outcome neutral.
+        """
+        if outcome == 0.0:
+            return False
+        cal = self._loop_calibrations.get(loop_name)
+        if cal is None:
+            return False
+        cal.attribute_outcome(outcome, attribution_strength)
+        return True
+
     # ── Slice 5d: per-category task recovery tracking ────────────────────
 
     _CATEGORY_GAP_BUFFER_SIZE = 20      # rolling buffer для running median

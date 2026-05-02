@@ -869,6 +869,19 @@ def assist_feedback():
                           text=f"User {kind}", context=None)
         except Exception as e:
             log.debug(f"[action-memory] feedback action record failed: {e}")
+        # Slice 5c: explicit outcome attribution → currently dominant loop.
+        # accepted=+1 (loop helped → boost), rejected=-1 (loop hurt → suppress).
+        # Approximation: dominant_loop now ≈ dominant_loop в момент reply emit
+        # (typically short timespan между assist response и feedback).
+        try:
+            from ...process.cognitive_loop import get_cognitive_loop
+            dominant = getattr(get_cognitive_loop(),
+                                "_latest_dominant_loop", None)
+            if dominant:
+                outcome = +1.0 if kind == "accepted" else -1.0
+                get_global_rgk().attribute_action_outcome(dominant, outcome)
+        except Exception as e:
+            log.debug(f"[5c] action attribution failed: {e}")
     return jsonify({"ok": True, "neurochem": cs.get_metrics().get("neurochem", {})})
 
 

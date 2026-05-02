@@ -176,6 +176,22 @@ class LoopCalibration:
         self.contribution_mean += delta / self.n
         self.M2 += delta * (x - self.contribution_mean)
 
+    def attribute_outcome(self, outcome: float,
+                            attribution_strength: float = 1.0) -> None:
+        """Slice 5c: explicit positive/negative outcome attribution.
+
+        Outcome > 0 = loop helped (e.g. user accepted) → contribution_mean
+        drift'ит negative → multiplier boost.
+        Outcome < 0 = loop hurt (e.g. user rejected) → contribution_mean
+        drift'ит positive → multiplier suppress.
+
+        Equivalent к `observe(activation=attribution_strength,
+        delta_sync_err=-outcome)` — re-uses Welford accumulator. Default
+        attribution_strength=1.0 = full credit к currently-dominant loop.
+        Sub-1.0 — partial credit (для actions с indirect contribution).
+        """
+        self.observe(float(attribution_strength), -float(outcome))
+
     def weight_multiplier(self,
                            learning_rate: float = _LOOP_CAL_LEARNING_RATE,
                            clt_min: int = _LOOP_CAL_CLT_MIN) -> float:

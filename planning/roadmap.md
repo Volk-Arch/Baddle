@@ -47,7 +47,6 @@ W14 fully closed: composite quality(N) (urgency 0.45 + recency 0.25 + evidence 0
 
 Active candidates:
 
-- **Slice 5c** (action attribution reverse engineering) — какая петля dominated когда action была успешной → fine-grained per-action calibration поверх Slice 5b loop-level. Требует 7-30d data baseline + accumulated dominant_loop history. См. [continuous-substrate.md § Slice 5](../docs/continuous-substrate.md).
 - **Power inputs UI** (~2-3ч) — frontend chips/sliders для V/U/interest/contours при `add_task` + post-factum revision на `/tasks/<id>/estimates`. Backend готов; vector cost projection теперь consumed.
 - **Power inputs auto-inference** (~2-3ч) — auto-fill V/U/interest при `add_task` если user не задал: V/U через LLM-classification по тексту task; interest через valence EMA per category + abandon rate. Explicit user input всегда wins.
 - **Task progress live tracking** (~2-3ч) — `tasks.update_progress` обновляется через taskplayer heartbeat (каждые 5 мин если task active). UI: optional self-report slider; auto: linear estimate от `T_norm_min`. Drift `actual_progress / expected_progress` пишется в task event log; if drift < 0.8 → workspace metadata escalation alert «может перенести?».
@@ -137,26 +136,6 @@ static/js/
 
 1. **Фаза 5a leftover — extract из `user_state.py`** в `capacity/`: 3-zone / named_state helpers рядом с `loop_engine.py`. `user_state.py` после extract → ~150 LOC (только sync helpers).
 2. **Фаза 5c — `ui_render/`** — capacity / named_state / cone_ui rendering helpers.
-
----
-
-### W19 — Final audit (после всех волн)
-
-**Что искать:**
-
-1. **Magic numbers** — hardcoded значения которые должны быть РГК const'ами или EMA decay'ями.
-2. **Inline формулы** — расчёты которые дублируют `_rgk.X` методы.
-3. **Прямые state mutations** — `_rgk.user.gain.value = X` вместо `_rgk.u_X(...)`.
-4. **Bespoke flows которые могут быть Signal-producers** — Правило 1.
-5. **Routes vs Signal/Dispatcher несоответствие** — архитектурное напряжение.
-6. **Переплетение IO с business** — `_load_state` → mutate → `_save_state`.
-7. **Legacy code paths** — комментарии «Phase A», «before W3», «pre-Signal».
-
-**Подход:**
-
-1. Прогон Explore-агента на файл с конкретными вопросами выше
-2. По находкам — оценка: trivial fix / wave / architectural redesign
-3. Тривиальные → один commit. Wave-tier → отдельные подпункты.
 
 ---
 
@@ -379,6 +358,7 @@ Single source of truth для известного tech debt и documented от�
 - **Procrastination на тяжёлых задачах** — low DA + high 5HT cost → детект и decompose в малые шаги (counter-wave). ~2-3ч.
 - **Evening seed** — 1-2 конкретных шага вечером перед сном, снижает morning friction. Расширение `_check_evening_retro`. ~1-2ч.
 - **Ответы в карточках** — pattern из `analogy_probe`. Архитектурная импликация → Open Q #5 (card branching).
+- **** 
 
 ---
 

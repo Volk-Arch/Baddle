@@ -516,3 +516,76 @@ class TestActivateLoopsWithCalibration:
         # multiplier = 1.04, output = clamped(1.04 × raw_r1, 0, 1)
         expected = max(0.0, min(1.0, 1.04 * raw_r1))
         assert acts["R1_Flow"] == pytest.approx(expected, abs=0.001)
+
+
+# ── Slice 5c: action outcome attribution ─────────────────────────────────
+
+
+class TestActionOutcomeAttribution:
+    def test_attribute_outcome_positive_drift_negative(self):
+        """outcome=+1 → contribution_mean drift'ит к -attribution_strength."""
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(30):
+            cal.attribute_outcome(+1.0, attribution_strength=1.0)
+        # contribution_mean = 1.0 × -1.0 = -1.0
+        assert cal.contribution_mean == pytest.approx(-1.0)
+        # multiplier = 1 - 0.1×(-1) = 1.1, capped at 2.0
+        assert cal.weight_multiplier() == pytest.approx(1.1)
+
+    def test_attribute_outcome_negative_drift_positive(self):
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(30):
+            cal.attribute_outcome(-1.0)
+        assert cal.contribution_mean == pytest.approx(+1.0)
+        assert cal.weight_multiplier() == pytest.approx(0.9)
+
+    def test_attribute_outcome_partial_strength(self):
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        for _ in range(30):
+            cal.attribute_outcome(+1.0, attribution_strength=0.5)
+        # contribution_mean = 0.5 × -1.0 = -0.5
+        assert cal.contribution_mean == pytest.approx(-0.5)
+        assert cal.weight_multiplier() == pytest.approx(1.05)
+
+    def test_attribute_outcome_zero_skipped(self):
+        """outcome=0 (ignored) — caller (РГК) skip'ит, тут direct call check."""
+        from src.capacity.loop_engine import LoopCalibration
+        cal = LoopCalibration()
+        # attribute_outcome(0) делает observe(strength, -0) = observe(strength, 0)
+        # → contribution = 0, не shifts mean. Ok behavior, но caller обычно
+        # пропускает чтобы не накапливать noise.
+        for _ in range(30):
+            cal.attribute_outcome(0.0)
+        # Mean остаётся 0; multiplier = 1.0
+        assert cal.weight_multiplier() == 1.0
+
+
+class TestRGKAttributeActionOutcome:
+    def test_unknown_loop_returns_false(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        assert rgk.attribute_action_outcome("UnknownLoop", +1.0) is False
+
+    def test_neutral_outcome_returns_false(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        assert rgk.attribute_action_outcome("R1_Flow", 0.0) is False
+        assert rgk._loop_calibrations["R1_Flow"].n == 0
+
+    def test_positive_outcome_bumps_calibration(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        assert rgk.attribute_action_outcome("R1_Flow", +1.0) is True
+        cal = rgk._loop_calibrations["R1_Flow"]
+        assert cal.n == 1
+        assert cal.contribution_mean == pytest.approx(-1.0)
+
+    def test_negative_outcome_bumps_calibration(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        rgk.attribute_action_outcome("R2_Stress", -1.0)
+        cal = rgk._loop_calibrations["R2_Stress"]
+        assert cal.contribution_mean == pytest.approx(+1.0)
