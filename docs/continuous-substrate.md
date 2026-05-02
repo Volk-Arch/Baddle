@@ -160,11 +160,11 @@ User-side substrate axes уже posteriors (Slice 0a-h); 0g+ как «replace De
 
 ### Slice 5 (loop engine)
 
-- **Slice 5b — B4 adaptive weight calibration** — sync_error trend → tune coefficients в `_activate_*` activation funcs. Требует 7-30d real data.
-- **Slice 5c — Action attribution reverse engineering** — какая петля dominated когда action была успешной. Future после Slice 5b weights baseline.
-- **Slice 5d — Per-task personal_τ_recovery integration** — task scheduling может учитывать personal recovery time per category.
+- **Slice 5b — B4 adaptive weight calibration** ✅ implemented 2026-05-02. [`LoopCalibration`](../src/capacity/loop_engine.py) — Welford running stats `(activation × Δsync_err)` per main loop. После CLT minimum (30 obs) `weight_multiplier()` boost'ит loops снижавшие sync_err / suppress'ит увеличивавшие. Identity (1.0) до CLT — same pattern как Open Q #6/#7.
+- **Slice 5c — Action attribution reverse engineering** — какая петля dominated когда action была успешной. Future после Slice 5b weights baseline (~7-30d data).
+- **Slice 5d — Per-task personal_τ_recovery integration** ✅ implemented 2026-05-02. [`РГК.emit_task_completion(category)`](../src/substrate/rgk.py) tracks inter-completion gaps per category; `category_recovery_factor(category, now) ∈ [0, 1]` — readiness gradient. `select_tasks_for_briefing` sorts filtered tasks по recovery factor desc — recently-completed категории идут в конец. Identity (1.0) до min_samples (3 gaps).
 - **Slice 5e — Workspace.select() loop-aware integration** — promote ratio в R1_Flow, suppress в B3_Recovery. v1 не trogает (workspace path bypass'ит dispatcher policy).
-- **Phase D `_project_task_cost` math константы** — `(0.5 + 0.5×U)`, `(2.0 - interest)` multiplicative. Future calibration через B4.
+- **Phase D `_project_task_cost` math константы** — `(0.5 + 0.5×U)`, `(2.0 - interest)` multiplicative. Future calibration через B4 (Slice 5b теперь живёт; будет влиять как накопится data).
 - **Phase D `_DEFAULT_CONTOURS_PER_CATEGORY`** — 5 hardcoded distributions. Rule 9 § Median-person prior acceptable.
 
 ### Slice 7 (surprise)

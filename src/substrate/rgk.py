@@ -344,6 +344,13 @@ class РГК:
         # rest_gap computation. Не сериализуется (transient).
         self._last_activity_stop_ts: float | None = None
 
+        # Slice 5d: per-category recovery tracking. Inter-completion gaps
+        # → running median estimate τ_recovery per category. Identity
+        # behavior до накопления данных (factor=1.0); после — recovery_factor
+        # ∈ [0, 1] gates task selection в `select_tasks_for_briefing`.
+        # Структура: {category: {"last_completion_ts": float, "gaps": deque[float]}}.
+        self._category_recovery_state: dict[str, dict] = {}
+
     # ── Personal posteriors (Rule 9) ──────────────────────────────────────
 
     def update_personal(self, observations: dict) -> int:
@@ -372,6 +379,57 @@ class РГК:
             if state.update(observations, tracker=self._sensor_correlations):
                 applied += 1
         return applied
+
+    # ── Slice 5d: per-category task recovery tracking ────────────────────
+
+    _CATEGORY_GAP_BUFFER_SIZE = 20      # rolling buffer для running median
+    _CATEGORY_GAP_MIN_SAMPLES = 3       # CLT-light minimum для tau estimate
+
+    def emit_task_completion(self, category: str, ts: Optional[float] = None) -> None:
+        """Slice 5d hook: track per-category recovery state.
+
+        Inter-completion gap = informal recovery time. Каждое complete_task
+        этой категории update'ит rolling gap buffer; tau_estimate = median.
+        Identity behavior до `_CATEGORY_GAP_MIN_SAMPLES` (тогда
+        `category_recovery_factor` returns 1.0 = «нет данных, assume rested»).
+        """
+        if not category:
+            return
+        wall_ts = ts if ts is not None else time.time()
+        state = self._category_recovery_state.setdefault(
+            category, {"last_completion_ts": None, "gaps": deque(
+                maxlen=self._CATEGORY_GAP_BUFFER_SIZE)})
+        prev_ts = state.get("last_completion_ts")
+        if prev_ts is not None:
+            gap = wall_ts - float(prev_ts)
+            if gap > 0:
+                state["gaps"].append(gap)
+        state["last_completion_ts"] = wall_ts
+
+    def category_recovery_factor(self, category: str,
+                                   now: Optional[float] = None) -> float:
+        """∈ [0, 1] — readiness для task этой категории.
+
+        1.0 = fully recovered (или нет data — assume rested).
+        <1.0 = recently completed; рост ∝ elapsed/tau до 1.0.
+
+        Slice 5d gradient (не binary block): consumer (select_tasks_for_briefing)
+        scaling priority пропорционально (1 - factor) — recently-touched
+        категории получают lower priority до recovery.
+        """
+        state = self._category_recovery_state.get(category)
+        if state is None or state.get("last_completion_ts") is None:
+            return 1.0
+        gaps = state.get("gaps") or []
+        if len(gaps) < self._CATEGORY_GAP_MIN_SAMPLES:
+            return 1.0  # Not enough data — assume rested (identity)
+        sorted_gaps = sorted(gaps)
+        tau = sorted_gaps[len(sorted_gaps) // 2]  # median
+        if tau <= 0:
+            return 1.0
+        wall_now = now if now is not None else time.time()
+        elapsed = max(0.0, wall_now - float(state["last_completion_ts"]))
+        return min(1.0, elapsed / tau)
 
     def emit_session_completed(self, duration_min: float) -> None:
         """Slice 0f: activity_log → session_duration observation.
@@ -965,6 +1023,10 @@ class РГК:
             # Slice 5b: per-loop calibration stats (B4 adaptive weight calibration).
             "loop_calibrations":      {name: cal.to_dict()
                                           for name, cal in self._loop_calibrations.items()},
+            # Slice 5d: per-category recovery state (last completion + gap buffer).
+            "category_recovery":      {cat: {"last_completion_ts": s.get("last_completion_ts"),
+                                                "gaps": list(s.get("gaps") or [])}
+                                          for cat, s in self._category_recovery_state.items()},
         }
 
     def load_user(self, d: dict) -> None:
@@ -1043,6 +1105,19 @@ class РГК:
             for name, cal_d in cal_dump.items():
                 if name in self._loop_calibrations and isinstance(cal_d, dict):
                     self._loop_calibrations[name] = LoopCalibration.from_dict(cal_d)
+        # Slice 5d: restore per-category recovery state (optional — fresh dict
+        # if missing → identity behavior at start, factor=1.0).
+        recovery_dump = d.get("category_recovery") or {}
+        self._category_recovery_state = {}
+        if isinstance(recovery_dump, dict):
+            for cat, cat_d in recovery_dump.items():
+                if not isinstance(cat_d, dict):
+                    continue
+                gaps = cat_d.get("gaps") or []
+                self._category_recovery_state[cat] = {
+                    "last_completion_ts": cat_d.get("last_completion_ts"),
+                    "gaps": deque(gaps, maxlen=self._CATEGORY_GAP_BUFFER_SIZE),
+                }
 
     # ── Coupling + projections ────────────────────────────────────────────
 

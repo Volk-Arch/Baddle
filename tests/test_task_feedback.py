@@ -195,3 +195,114 @@ def test_per_category_posterior_personal_to_user():
     assert user1_bias is not None and user1_bias > 1.0
     assert user2_bias is not None and user2_bias < 1.0
     assert user1_bias > user2_bias
+
+
+# ── Slice 5d: per-category recovery tracking ─────────────────────────────
+
+
+class TestCategoryRecoveryTracking:
+    def test_emit_task_completion_first_call_no_gap(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        rgk.emit_task_completion("work", ts=1000.0)
+        state = rgk._category_recovery_state["work"]
+        assert state["last_completion_ts"] == 1000.0
+        assert len(state["gaps"]) == 0  # Нет previous → gap не накопилось
+
+    def test_emit_task_completion_accumulates_gaps(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        for ts in [1000.0, 1300.0, 1700.0, 2100.0]:
+            rgk.emit_task_completion("work", ts=ts)
+        gaps = list(rgk._category_recovery_state["work"]["gaps"])
+        assert gaps == [300.0, 400.0, 400.0]
+
+    def test_recovery_factor_no_data_returns_one(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        # Категория не tracked
+        assert rgk.category_recovery_factor("work", now=1000.0) == 1.0
+
+    def test_recovery_factor_below_min_samples_returns_one(self):
+        """До CLT-light minimum (3 gaps) — identity behavior."""
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        rgk.emit_task_completion("work", ts=1000.0)
+        rgk.emit_task_completion("work", ts=1300.0)
+        # Только 1 gap — below minimum (3)
+        assert rgk.category_recovery_factor("work", now=1500.0) == 1.0
+
+    def test_recovery_factor_after_min_samples_uses_median(self):
+        """После 3+ gaps — median tau, factor = elapsed / tau."""
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        # 4 completions с gaps 300, 400, 400 → median = 400
+        for ts in [1000.0, 1300.0, 1700.0, 2100.0]:
+            rgk.emit_task_completion("work", ts=ts)
+        # 200s после last completion → elapsed/tau = 200/400 = 0.5
+        assert rgk.category_recovery_factor("work", now=2300.0) == pytest.approx(0.5)
+        # Полный recovery — elapsed >= tau
+        assert rgk.category_recovery_factor("work", now=2500.0) == 1.0
+
+    def test_recovery_factor_capped_at_one(self):
+        """elapsed >> tau → factor=1.0 (full recovery, не overshoot)."""
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        for ts in [0.0, 100.0, 200.0, 300.0]:
+            rgk.emit_task_completion("work", ts=ts)
+        # Tau = 100; elapsed = 1000s после last = 10×tau
+        assert rgk.category_recovery_factor("work", now=1300.0) == 1.0
+
+    def test_recovery_factor_per_category_independence(self):
+        """Recovery state per category — independent."""
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        # work: 4 completions
+        for ts in [0.0, 300.0, 600.0, 900.0]:
+            rgk.emit_task_completion("work", ts=ts)
+        # health: тоже tracking, но other timestamps
+        for ts in [500.0, 700.0]:
+            rgk.emit_task_completion("health", ts=ts)
+        assert rgk.category_recovery_factor("work", now=1000.0) < 1.0  # tau=300, elapsed=100
+        # health < min_samples → identity
+        assert rgk.category_recovery_factor("health", now=1000.0) == 1.0
+
+    def test_complete_task_hooks_recovery_tracker(self, temp_data_dir):
+        """tasks.complete_task → rgk.emit_task_completion вызывается."""
+        from src.storage import tasks
+        from src.substrate import get_global_rgk, reset_global_rgk
+        reset_global_rgk()
+        rgk = get_global_rgk()
+        tid = tasks.add_task("t1", category="work")
+        tasks.complete_task(tid)
+        # Recovery state populated
+        assert "work" in rgk._category_recovery_state
+        assert rgk._category_recovery_state["work"]["last_completion_ts"] is not None
+
+    def test_select_tasks_for_briefing_biases_against_recently_completed(
+            self, temp_data_dir, monkeypatch):
+        """select_tasks_for_briefing prefers categories с higher recovery factor."""
+        from src.storage import tasks
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        # Pre-populate: work category — recently completed (low recovery)
+        for ts in [0.0, 100.0, 200.0, 290.0]:
+            rgk.emit_task_completion("work", ts=ts)
+        # health category — long ago (full recovery)
+        for ts in [0.0, 100.0, 200.0, 295.0]:
+            rgk.emit_task_completion("health", ts=ts)
+        # Mock category_recovery_factor для controlled outcome
+        def fake_factor(category, now=None):
+            return {"work": 0.2, "health": 1.0}.get(category, 1.0)
+        monkeypatch.setattr(rgk, "category_recovery_factor", fake_factor)
+
+        # Add tasks both categories
+        tasks.add_task("work-task", category="work", estimated_complexity=0.3)
+        tasks.add_task("health-task", category="health", estimated_complexity=0.3)
+        for t in tasks.list_backlog_for_day():
+            tasks.schedule_task(t["id"])
+
+        result = tasks.select_tasks_for_briefing(pressure=0.0, max_count=2, rgk=rgk)
+        # Health must come первой (higher recovery factor)
+        assert len(result) >= 1
+        assert result[0]["category"] == "health"

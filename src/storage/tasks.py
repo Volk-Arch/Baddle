@@ -438,12 +438,22 @@ def start_task(task_id: str) -> Optional[str]:
 def complete_task(task_id: str) -> None:
     """Mark task done. Slice 0e: emits task_completion_event +
     task_estimation_accuracy (если есть actual duration) → personal posteriors,
-    включая per-category."""
+    включая per-category. Slice 5d: hooks per-category recovery tracker."""
     task = get_task(task_id)
     _append({"action": "done", "id": task_id})
     if task is not None:
         obs = _task_completion_observations(task)
-        _emit_personal_observations(obs, category=task.get("category"))
+        category = task.get("category")
+        _emit_personal_observations(obs, category=category)
+        # Slice 5d: per-category recovery tracking — inter-completion gap
+        # → running median tau estimate per category. select_tasks_for_briefing
+        # reads category_recovery_factor для bias.
+        if category:
+            try:
+                from src.substrate import get_global_rgk
+                get_global_rgk().emit_task_completion(category)
+            except Exception as e:
+                log.debug(f"emit_task_completion failed: {e}")
 
 
 def defer_task(task_id: str, new_deadline: Optional[float] = None) -> None:
@@ -898,6 +908,15 @@ def select_tasks_for_briefing(pressure: float = 0.0,
     # любой контур поверх текущего pressure.
     if rgk is not None:
         filtered = [t for t in filtered if can_take_task(t, rgk)[0]]
+
+    # Slice 5d: per-category recovery bias. Sort filtered tasks так чтобы
+    # categories с low recovery factor (recently completed) ушли в конец.
+    # Identity behavior до accumulation (factor=1.0 для всех → preserves
+    # original order через stable sort).
+    if rgk is not None:
+        filtered.sort(
+            key=lambda t: -float(rgk.category_recovery_factor(t.get("category") or "")),
+        )
 
     # Diversify by category — one of each first, then fill by priority.
     seen_categories: set = set()
