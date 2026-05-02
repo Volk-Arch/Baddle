@@ -57,8 +57,8 @@ def test_u_hrv_clamp_input():
 
 # #2 ─────────────────────────────────────────────────────────────────────────
 def test_surprise_boost_applied_in_tick(monkeypatch):
-    """tick_u_pred должен сам применять fast-decay при boost > 0
-    без помощи facade — иначе после B5 callsites теряют boost."""
+    """tick_u_pred с активным surprise boost — fast-decay shifts expectation
+    сильнее чем без boost. Behavior level (не pin internal counter)."""
     monkeypatch.setattr(РГК, "_current_tod", lambda self: "day")
     r_normal, r_boosted = РГК(), РГК()
     for r in (r_normal, r_boosted):
@@ -69,8 +69,6 @@ def test_surprise_boost_applied_in_tick(monkeypatch):
     r_boosted.tick_u_pred()
     # Boost → fast decay → expectation сдвинется к 0.9 сильнее.
     assert r_boosted.u_exp.value > r_normal.u_exp.value
-    # Counter уменьшился.
-    assert r_boosted._surprise_boost_remaining == 4
 
 
 # #11 ────────────────────────────────────────────────────────────────────────

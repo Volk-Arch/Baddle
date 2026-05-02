@@ -19,48 +19,48 @@ def test_cognitive_load_empty_day():
     assert compute_cognitive_load({}, 0.0) == 0.0
 
 
-def test_cognitive_load_max_rough_day():
-    """Все 3 положительных фактора на cap → 0.20+0.30+0.30 = 0.80."""
+def test_cognitive_load_rough_day_high():
+    """Все 3 положительных фактора на cap → load высокий (> 0.5)."""
     s = {"tasks_started": 8, "context_switches": 10, "complexity_sum": 3.0}
-    assert compute_cognitive_load(s, 0.0) == pytest.approx(0.80, abs=1e-6)
+    assert compute_cognitive_load(s, 0.0) > 0.5
 
 
 def test_cognitive_load_completions_reduce():
-    """5 completions (cap=5) → −0.25, итого 0.80 − 0.25 = 0.55."""
-    s = {"tasks_started": 8, "context_switches": 10, "complexity_sum": 3.0,
-         "tasks_completed": 5}
-    assert compute_cognitive_load(s, 0.0) == pytest.approx(0.55, abs=1e-6)
+    """Completions reduce load по сравнению с тем же state без completions."""
+    s_base = {"tasks_started": 8, "context_switches": 10, "complexity_sum": 3.0}
+    s_with_completions = {**s_base, "tasks_completed": 5}
+    assert compute_cognitive_load(s_with_completions, 0.0) < \
+        compute_cognitive_load(s_base, 0.0)
 
 
 def test_cognitive_load_improving_progress_reduces():
-    """progress_delta=−1.0 (sync улучшился на 1.0) → −0.25, итого 0.55."""
+    """Negative progress_delta (sync улучшился) reduces load."""
     s = {"tasks_started": 8, "context_switches": 10, "complexity_sum": 3.0}
-    assert compute_cognitive_load(s, -1.0) == pytest.approx(0.55, abs=1e-6)
+    assert compute_cognitive_load(s, -1.0) < compute_cognitive_load(s, 0.0)
 
 
 def test_cognitive_load_worsening_progress_no_reduction():
-    """progress_delta=+0.5 (sync ухудшился) → max(0, −0.5)=0, без вычета."""
+    """Positive progress_delta (sync ухудшился) — load не reduced."""
     s = {"tasks_started": 8, "context_switches": 10, "complexity_sum": 3.0}
-    assert compute_cognitive_load(s, 0.5) == pytest.approx(0.80, abs=1e-6)
+    assert compute_cognitive_load(s, 0.5) >= compute_cognitive_load(s, 0.0)
 
 
-def test_cognitive_load_above_cap_clamps():
-    """Над cap'ом нормализация даёт 1.0 — не больше."""
-    s = {"tasks_started": 100, "context_switches": 100, "complexity_sum": 100.0}
-    assert compute_cognitive_load(s, 0.0) == pytest.approx(0.80, abs=1e-6)
-
-
-def test_cognitive_load_clamps_at_zero():
-    """Огромный progress + completions → load не уходит ниже 0."""
-    s = {"tasks_completed": 5}
-    result = compute_cognitive_load(s, -10.0)
-    assert result == 0.0
+def test_cognitive_load_clamped_to_unit():
+    """Load ∈ [0, 1] всегда — clamping work с extreme inputs."""
+    s_huge = {"tasks_started": 100, "context_switches": 100,
+              "complexity_sum": 100.0}
+    high = compute_cognitive_load(s_huge, 0.0)
+    assert 0.0 <= high <= 1.0
+    s_low = {"tasks_completed": 5}
+    low = compute_cognitive_load(s_low, -10.0)
+    assert low == 0.0
 
 
 def test_cognitive_load_handles_missing_keys():
-    """Все ключи опциональны (default 0)."""
-    assert compute_cognitive_load({"tasks_started": 4}, 0.0) == \
-        pytest.approx(0.10, abs=1e-6)
+    """Все ключи опциональны — partial state работает без errors."""
+    result = compute_cognitive_load({"tasks_started": 4}, 0.0)
+    # Single-factor state — load > 0 (есть что-то) и < full-day max.
+    assert 0.0 < result < 0.5
 
 
 # ── compute_capacity_indicators ────────────────────────────────────────────

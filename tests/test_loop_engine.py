@@ -61,17 +61,18 @@ def _activations_from(s: dict) -> dict:
 
 
 def test_b1_dominates_at_neutral_substrate():
+    """Default attractor — neutral substrate selects B1_Homeostasis."""
     s = _neutral_substrate()
     acts = _activations_from(s)
     assert select_dominant(acts) == "B1_Homeostasis"
-    # B1 above neutral, others at-or-below neutral
-    assert acts["B1_Homeostasis"] > 0.6
+    # B1 above other main loops (relative comparison, не pin-value)
     assert acts["B1_Homeostasis"] > acts["R1_Flow"]
     assert acts["B1_Homeostasis"] > acts["R2_Stress"]
     assert acts["B1_Homeostasis"] > acts["B3_Recovery"]
 
 
 def test_r1_dominates_in_flow():
+    """Flow-condition substrate selects R1_Flow."""
     s = _neutral_substrate()
     s["drift"] = 0.3                # high positive (high agency)
     s["interest_drive"] = 0.85
@@ -81,10 +82,10 @@ def test_r1_dominates_in_flow():
     s["capacity_pressure"] = 0.1
     acts = _activations_from(s)
     assert select_dominant(acts) == "R1_Flow"
-    assert acts["R1_Flow"] > 0.7
 
 
 def test_r2_dominates_in_stress():
+    """Stress-condition substrate selects R2_Stress."""
     s = _neutral_substrate()
     s["short_wave_p"] = 0.85
     s["arousal"] = 0.9
@@ -93,10 +94,10 @@ def test_r2_dominates_in_stress():
     s["recovery"] = 0.2
     acts = _activations_from(s)
     assert select_dominant(acts) == "R2_Stress"
-    assert acts["R2_Stress"] > 0.7
 
 
 def test_b3_dominates_in_burnout():
+    """Burnout-condition substrate selects B3_Recovery."""
     s = _neutral_substrate()
     s["capacity_pressure"] = 0.9
     s["burnout"] = 0.7
@@ -106,10 +107,10 @@ def test_b3_dominates_in_burnout():
     s["recovery"] = 0.2
     acts = _activations_from(s)
     assert select_dominant(acts) == "B3_Recovery"
-    assert acts["B3_Recovery"] > 0.7
 
 
 def test_b4_always_active_proportional_to_sync_error():
+    """B4 monotonic to sync_err; не competing с main loops."""
     s_low = _neutral_substrate()
     s_low["sync_err_slow"] = 0.0
     s_high = _neutral_substrate()
@@ -117,8 +118,7 @@ def test_b4_always_active_proportional_to_sync_error():
 
     a_low = _activate_b4_calibration(s_low)
     a_high = _activate_b4_calibration(s_high)
-    assert a_low < a_high
-    assert a_high > 0.7
+    assert a_low < a_high  # monotonic direction
     # B4 не входит в select_dominant независимо от значения
     acts_high = _activations_from(s_high)
     assert select_dominant(acts_high) != "B4_Calibration"

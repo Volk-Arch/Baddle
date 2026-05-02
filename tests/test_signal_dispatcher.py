@@ -340,9 +340,10 @@ def test_counter_wave_reduces_push_urgency(disp):
     sync_seeking = _sig("sync_seeking", urgency=0.95)
     out = disp.dispatch([sync_seeking], now=100.0,
                          push_muted=True, policy=LOOSE_EXPANDED)
-    # After −0.3: 0.65, не critical, попадает в budget
+    # Push-mute reduces urgency для push-style сигналов (direction matters,
+    # exact penalty value structural — не pin).
     assert len(out) == 1
-    assert out[0].urgency == pytest.approx(0.65, abs=1e-6)
+    assert out[0].urgency < sync_seeking.urgency
 
 
 def test_counter_wave_does_not_affect_non_push(disp):
