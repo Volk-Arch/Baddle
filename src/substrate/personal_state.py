@@ -31,6 +31,7 @@ obs_var → wider CI, evidence накапливается медленнее.
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -309,6 +310,82 @@ class SensorCorrelationTracker:
             M2_a=decode(d.get("M2_a", {})),
             M2_b=decode(d.get("M2_b", {})),
             M2_ab=decode(d.get("M2_ab", {})),
+        )
+
+
+# ── Estimation ratio stats (Welford log-ratio) ────────────────────────────
+
+# CLT-light minimum для switch с literature-prior bounds на personal-derived
+# bounds. Same pattern как DistributionPosterior / SensorCorrelationTracker.
+_RATIO_MIN_SAMPLES = 5
+
+
+@dataclass
+class RatioStats:
+    """Welford running log-ratio stats (geometric mean / std).
+
+    Use case: per-category task estimation ratios (`actual / estimated`).
+    Geometric framing — multiplicative bias factors symmetric в log space.
+    `derived_bounds(fallback_min, fallback_max)` возвращает personal
+    `[bias_min, bias_max]` clamp range = `exp(±k × σ_log)`.
+
+    Identity behavior до min_samples (returns fallback bounds).
+    """
+    n: int = 0
+    log_mean: float = 0.0
+    log_M2: float = 0.0
+
+    def update(self, ratio: float) -> None:
+        """Add observation. Skip non-positive (log undefined)."""
+        try:
+            r = float(ratio)
+        except (TypeError, ValueError):
+            return
+        if r <= 0:
+            return
+        log_r = math.log(r)
+        self.n += 1
+        delta = log_r - self.log_mean
+        self.log_mean += delta / self.n
+        self.log_M2 += delta * (log_r - self.log_mean)
+
+    @property
+    def log_std(self) -> float:
+        """Sample std в log space (Bessel-corrected). 0 при n<2."""
+        if self.n < 2:
+            return 0.0
+        return math.sqrt(self.log_M2 / (self.n - 1))
+
+    def derived_bounds(self, fallback_min: float = 0.5,
+                         fallback_max: float = 2.0,
+                         min_samples: int = _RATIO_MIN_SAMPLES,
+                         sigma_k: float = 2.0,
+                         hard_max: float = 5.0) -> tuple:
+        """Geometric ±k-σ bounds на bias factor.
+
+        `bias_max = clamp(exp(k × σ_log), 1.5, hard_max)`. Symmetric:
+        `bias_min = 1 / bias_max`. Identity fallback до min_samples.
+
+        `hard_max=5.0` — sanity ceiling даже на personal-derived (даже
+        самый шумный user не должен иметь bias 10×).
+        """
+        if self.n < min_samples:
+            return (fallback_min, fallback_max)
+        bound = math.exp(sigma_k * self.log_std)
+        bias_max = max(1.5, min(hard_max, bound))
+        return (1.0 / bias_max, bias_max)
+
+    def to_dict(self) -> dict:
+        return {"n": self.n, "log_mean": self.log_mean, "log_M2": self.log_M2}
+
+    @classmethod
+    def from_dict(cls, d: Optional[dict]) -> "RatioStats":
+        if not d:
+            return cls()
+        return cls(
+            n=int(d.get("n", 0)),
+            log_mean=float(d.get("log_mean", 0.0)),
+            log_M2=float(d.get("log_M2", 0.0)),
         )
 
 

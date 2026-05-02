@@ -122,8 +122,8 @@ Per-slice: что **сознательно** preserved как physical boundary 
 
 ### Slice 0e (task feedback)
 
-- **`task_estimation_ratio = clamp(ratio/2, 0, 1)`** — `2.0` denominator («2× = max meaningful bias»). Magic; future derive from observed std-dev.
-- **`BIAS_MIN/MAX = 0.5/2.0`** — safety bounds. Rule 9 § Physical boundaries acceptable, граница произвольна.
+- **`task_estimation_ratio = clamp(ratio/2, 0, 1)`** — `2.0` denominator. Stays — это normalization scale для observation feeding posterior, не decision threshold. Personal-aware adaptation работает через accompanying `RatioStats` (Slice 5g).
+- **`BIAS_MIN/MAX = 0.5/2.0`** — Slice 5g closed 2026-05-02: bounds derived from per-category log-ratio Welford stats (`category_bias_bounds`). Identity (hardcoded 0.5/2.0) до min_samples (5); после — geometric ±2σ_log bounds, capped к hard_max=5.0. См. [src/substrate/personal_state.py:RatioStats](../src/substrate/personal_state.py).
 
 ### Slice 0g+ (design decisions, formulation устарела)
 
@@ -165,7 +165,7 @@ User-side substrate axes уже posteriors (Slice 0a-h); 0g+ как «replace De
 - **Slice 5d — Per-task personal_τ_recovery integration** ✅ implemented 2026-05-02. [`РГК.emit_task_completion(category)`](../src/substrate/rgk.py) tracks inter-completion gaps per category; `category_recovery_factor(category, now) ∈ [0, 1]` — readiness gradient. `select_tasks_for_briefing` sorts filtered tasks по recovery factor desc — recently-completed категории идут в конец. Identity (1.0) до min_samples (3 gaps).
 - **Slice 5e — Workspace.select() loop-aware integration** — promote ratio в R1_Flow, suppress в B3_Recovery. v1 не trogает (workspace path bypass'ит dispatcher policy).
 - **Phase D `_project_task_cost` math константы** — `(0.5 + 0.5×U)`, `(2.0 - interest)` multiplicative. Future calibration через B4 (Slice 5b теперь живёт; будет влиять как накопится data).
-- **Phase D `_DEFAULT_CONTOURS_PER_CATEGORY`** — 5 hardcoded distributions. Rule 9 § Median-person prior acceptable.
+- **Phase D `_DEFAULT_CONTOURS_PER_CATEGORY`** — Slice 5f closed 2026-05-02: per-category contour distribution posterior через `DistributionPosterior` (Welford 3D normalized vector). `_default_contours_for_category(category, rgk=...)` reads posterior, identity (hardcoded prior) до min_samples (5). См. [src/substrate/personal_state.py:DistributionPosterior](../src/substrate/personal_state.py).
 
 ### Slice 7 (surprise)
 

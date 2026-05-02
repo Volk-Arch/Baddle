@@ -458,6 +458,13 @@ def complete_task(task_id: str) -> None:
                 contours = task.get("contours")
                 if contours:
                     rgk.emit_task_completion_contours(category, contours)
+                # Slice 5g: per-category estimation ratio stats (log-space
+                # Welford). Только если task имел estimated + actual duration.
+                estimated = task.get("estimated_duration_min")
+                actual = _resolve_actual_duration_min(task)
+                if estimated and actual and float(estimated) > 0 and float(actual) > 0:
+                    rgk.emit_estimation_ratio(category,
+                                                float(actual) / float(estimated))
             except Exception as e:
                 log.debug(f"complete_task hooks failed: {e}")
 

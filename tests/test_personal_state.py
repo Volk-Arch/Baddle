@@ -7,6 +7,7 @@ import pytest
 from src.substrate.personal_state import (
     DistributionPosterior,
     PersonalState,
+    RatioStats,
     SensorCorrelationTracker,
     aggregate_multi_source,
     bayesian_update,
@@ -702,3 +703,143 @@ class TestRGKContourPosterior:
         assert est["affect"] > prior["affect"]
         assert est["cogload"] < prior["cogload"]
         assert sum(est.values()) == pytest.approx(1.0)
+
+
+# ── RatioStats / category bias bounds (Slice 5g) ─────────────────────────
+
+
+class TestRatioStats:
+    def test_empty_returns_fallback(self):
+        stats = RatioStats()
+        assert stats.derived_bounds() == (0.5, 2.0)
+
+    def test_below_min_samples_returns_fallback(self):
+        stats = RatioStats()
+        for r in [1.0, 1.1, 0.9]:
+            stats.update(r)
+        # min_samples=5 → still fallback
+        assert stats.derived_bounds() == (0.5, 2.0)
+
+    def test_low_variance_after_min_samples_tight_bounds(self):
+        """Consistent estimator (low log_std) → tight bounds (close to 1.0)."""
+        stats = RatioStats()
+        # 5+ ratios близко к 1.0 — low std
+        for r in [1.0, 1.05, 0.95, 1.02, 0.98, 1.01]:
+            stats.update(r)
+        bias_min, bias_max = stats.derived_bounds()
+        # Tight CI — bias_max ближе к 1.5 (floor), не 2.0
+        assert bias_max < 2.0
+        # Floor preserved (`max(1.5, ...)`)
+        assert bias_max >= 1.5
+        assert bias_min == pytest.approx(1.0 / bias_max)
+
+    def test_high_variance_widens_bounds(self):
+        """Noisy estimator (high log_std) → wider bounds."""
+        stats = RatioStats()
+        # Wide spread of ratios
+        for r in [0.3, 0.5, 1.5, 3.0, 0.4, 2.5, 0.6, 1.8]:
+            stats.update(r)
+        bias_min, bias_max = stats.derived_bounds()
+        assert bias_max > 2.0  # wider than fallback
+        assert bias_max <= 5.0  # hard cap
+        assert bias_min == pytest.approx(1.0 / bias_max, abs=0.001)
+
+    def test_hard_max_cap(self):
+        """Even extreme std не превышает hard_max (default 5.0)."""
+        stats = RatioStats()
+        for r in [0.01, 100.0, 0.05, 50.0, 0.1, 80.0]:
+            stats.update(r)
+        bias_min, bias_max = stats.derived_bounds()
+        assert bias_max == 5.0  # hard cap
+        assert bias_min == pytest.approx(0.2)
+
+    def test_skip_invalid_ratios(self):
+        stats = RatioStats()
+        stats.update(0)        # zero — log undefined
+        stats.update(-1.0)     # negative
+        stats.update(None)     # None
+        stats.update("bad")    # not float
+        assert stats.n == 0
+
+    def test_serialize_round_trip(self):
+        stats = RatioStats()
+        for r in [1.2, 0.8, 1.5, 0.7, 1.1, 0.9]:
+            stats.update(r)
+        d = stats.to_dict()
+        restored = RatioStats.from_dict(d)
+        assert restored.n == stats.n
+        assert restored.log_mean == pytest.approx(stats.log_mean)
+        assert restored.derived_bounds() == stats.derived_bounds()
+
+    def test_from_dict_empty_returns_fresh(self):
+        stats = RatioStats.from_dict(None)
+        assert stats.n == 0
+        stats2 = RatioStats.from_dict({})
+        assert stats2.n == 0
+
+
+class TestRGKEstimationRatio:
+    def test_emit_skipped_for_empty_category(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        assert rgk.emit_estimation_ratio("", 1.5) is False
+
+    def test_emit_creates_stats_per_category(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        rgk.emit_estimation_ratio("work", 1.5)
+        assert "work" in rgk._estimation_ratio_stats
+        assert rgk._estimation_ratio_stats["work"].n == 1
+
+    def test_emit_skipped_for_invalid_ratio(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        # Update returns None, но emit returns False (n=0 после)
+        result = rgk.emit_estimation_ratio("work", -1.0)
+        assert result is False
+        assert rgk._estimation_ratio_stats["work"].n == 0
+
+    def test_category_bias_bounds_no_data_returns_fallback(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        assert rgk.category_bias_bounds("work") == (0.5, 2.0)
+
+    def test_category_bias_bounds_after_accumulation(self):
+        from src.substrate.rgk import РГК
+        rgk = РГК()
+        # Consistent estimator (tight)
+        for r in [1.0, 1.05, 0.95, 1.02, 0.98, 1.01]:
+            rgk.emit_estimation_ratio("work", r)
+        bias_min, bias_max = rgk.category_bias_bounds("work")
+        assert bias_max < 2.0  # tighter than fallback
+
+
+class TestGetBiasForCategoryWithDerivedBounds:
+    """Integration: get_bias_for_category uses derived bounds."""
+
+    def test_no_personal_categories_returns_none(self, temp_data_dir):
+        from src.storage.calibration import get_bias_for_category
+        from src.substrate import reset_global_rgk
+        reset_global_rgk()
+        # Fresh RGK без personal_categories — None
+        assert get_bias_for_category("work") is None
+
+    def test_uses_derived_bounds_after_accumulation(self, temp_data_dir):
+        """После accumulation bias clamp использует derived bounds."""
+        from src.storage.calibration import get_bias_for_category
+        from src.substrate import get_global_rgk, reset_global_rgk
+        reset_global_rgk()
+        rgk = get_global_rgk()
+        # Pre-populate posterior + ratio stats для accumulated state.
+        # Posterior mean shifted up (under-estimating consistently):
+        rgk.update_personal_category("work", {"task_estimation_ratio": 0.9})
+        for _ in range(10):
+            rgk.update_personal_category("work",
+                                          {"task_estimation_ratio": 0.85})
+        # Tight ratio stats — many consistent observations
+        for r in [1.5, 1.6, 1.55, 1.45, 1.6, 1.5]:
+            rgk.emit_estimation_ratio("work", r)
+        bias = get_bias_for_category("work")
+        assert bias is not None
+        # Bias > 1.0 — under-estimation correction
+        assert bias > 1.0

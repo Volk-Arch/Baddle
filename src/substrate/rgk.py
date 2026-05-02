@@ -358,6 +358,13 @@ class РГК:
         from .personal_state import DistributionPosterior  # noqa: F401
         self._personal_contours: dict[str, "DistributionPosterior"] = {}
 
+        # Slice 5g: per-category estimation ratio Welford stats (log space).
+        # `actual / estimated` ratios от complete_task → derive personal
+        # BIAS_MIN/MAX bounds (geometric ±2σ_log). Identity (hardcoded
+        # 0.5/2.0) до min_samples accumulated.
+        from .personal_state import RatioStats  # noqa: F401
+        self._estimation_ratio_stats: dict[str, "RatioStats"] = {}
+
     # ── Personal posteriors (Rule 9) ──────────────────────────────────────
 
     def update_personal(self, observations: dict) -> int:
@@ -412,6 +419,36 @@ class РГК:
             return False
         cal.attribute_outcome(outcome, attribution_strength)
         return True
+
+    # ── Slice 5g: per-category estimation ratio stats ─────────────────────
+
+    def emit_estimation_ratio(self, category: str, ratio: float) -> bool:
+        """Slice 5g hook: update per-category log-ratio Welford stats.
+
+        Called from complete_task when actual/estimated duration available.
+        Identity behavior до min_samples — `derived_bounds` returns fallback
+        (BIAS_MIN/MAX hardcoded). Returns True если applied.
+        """
+        if not category:
+            return False
+        from .personal_state import RatioStats
+        stats = self._estimation_ratio_stats.get(category)
+        if stats is None:
+            stats = RatioStats()
+            self._estimation_ratio_stats[category] = stats
+        stats.update(ratio)
+        return stats.n > 0
+
+    def category_bias_bounds(self, category: str,
+                              fallback_min: float = 0.5,
+                              fallback_max: float = 2.0) -> tuple:
+        """Personal-derived BIAS_MIN/MAX для category. Identity fallback
+        до min_samples observations."""
+        stats = self._estimation_ratio_stats.get(category)
+        if stats is None:
+            return (fallback_min, fallback_max)
+        return stats.derived_bounds(fallback_min=fallback_min,
+                                      fallback_max=fallback_max)
 
     # ── Slice 5f: per-category contour distribution posterior ────────────
 
@@ -1097,6 +1134,9 @@ class РГК:
             # Slice 5f: per-category contour distribution posteriors.
             "personal_contours":      {cat: posterior.to_dict()
                                           for cat, posterior in self._personal_contours.items()},
+            # Slice 5g: per-category estimation ratio stats (Welford log space).
+            "estimation_ratio_stats": {cat: stats.to_dict()
+                                          for cat, stats in self._estimation_ratio_stats.items()},
         }
 
     def load_user(self, d: dict) -> None:
@@ -1197,6 +1237,14 @@ class РГК:
                 if isinstance(posterior_d, dict):
                     self._personal_contours[cat] = DistributionPosterior.from_dict(
                         posterior_d)
+        # Slice 5g: restore per-category estimation ratio stats.
+        from .personal_state import RatioStats
+        ratio_dump = d.get("estimation_ratio_stats") or {}
+        self._estimation_ratio_stats = {}
+        if isinstance(ratio_dump, dict):
+            for cat, stats_d in ratio_dump.items():
+                if isinstance(stats_d, dict):
+                    self._estimation_ratio_stats[cat] = RatioStats.from_dict(stats_d)
 
     # ── Coupling + projections ────────────────────────────────────────────
 
