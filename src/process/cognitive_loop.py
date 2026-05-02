@@ -1128,7 +1128,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
             log.debug(f"[action-memory] score tones failed: {e}")
 
         # --- LLM prompt --- (templates in src/prompts.py § sync_seeking_*)
-        from ..prompts import _p
+        from ..llm.prompts import _p
         system = _p("ru", "sync_seeking_system").format(
             idle_hours=idle_hours, severity_score=severity_score)
         user_ctx_parts = [_p("ru", "sync_seeking_ctx_time").format(value=time_of_day)]

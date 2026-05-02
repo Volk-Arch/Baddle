@@ -148,7 +148,7 @@ class DMNRunnersMixin:
         stall_window = self.DMN_CONVERGE_STALL_WINDOW
         max_wall_s = self.DMN_CONVERGE_MAX_WALL_S
         try:
-            from ..api_backend import get_depth_defaults
+            from ..llm.api_backend import get_depth_defaults
             _dd = get_depth_defaults()
             max_steps = int(_dd.get("dmn_converge_max_steps", max_steps))
             stall_window = int(_dd.get("dmn_converge_stall_window", stall_window))

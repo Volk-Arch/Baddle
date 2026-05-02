@@ -318,7 +318,7 @@ def _fastpath_chat(router_intent: dict, message: str, lang: str):
     # См. docs/resonance-prompt-preset.md + Slice 2 § continuous-substrate.
     try:
         from ...substrate.rgk import get_global_rgk
-        from ...prompts import _p
+        from ...llm.prompts import _p
         proximities = get_global_rgk().frequency_proximities()
         sw_p = proximities["short_wave"]
         lw_p = proximities["long_wave"]
@@ -915,7 +915,7 @@ def assist_state():
     в соответствии: dual cones для pump, pulse для идей, freeze-overlay и т.д.
     """
     from ...substrate.horizon import get_global_state
-    from ...api_backend import get_api_health
+    from ...llm.api_backend import get_api_health
     from ...process.cognitive_loop import get_cognitive_loop
     data = get_global_state().get_metrics()
     data["api_health"] = get_api_health()
@@ -1134,7 +1134,7 @@ def assist_recall():
         400 если q пустая
         503 если embedding недоступен (camera mode / API down)
     """
-    from ...api_backend import api_get_embedding
+    from ...llm.api_backend import api_get_embedding
     from ...memory.graph_logic import _graph
     from ...memory import workspace
     from ...process.night_cycle import _find_similar_ltm

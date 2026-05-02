@@ -637,7 +637,7 @@ def detect_evening_retro(ctx: DetectorContext) -> Optional[Signal]:
         # Set state BEFORE return — same legacy semantic
         ctx.loop._last_evening_retro_date = today_str
 
-        from ..prompts import _p
+        from ..llm.prompts import _p
         n_un = len(unfinished)
         if n_un == 0:
             text = _p("ru", "retro_all_done")
@@ -859,7 +859,7 @@ def detect_state_walk(ctx: DetectorContext) -> Optional[Signal]:
         except Exception as e:
             log.debug(f"[detect_state_walk] warm embeddings failed: {e}")
 
-        from ..api_backend import api_get_embedding
+        from ..llm.api_backend import api_get_embedding
         sig_text = ctx.loop._build_current_state_signature()
         query_emb = api_get_embedding(sig_text)
         if not query_emb:

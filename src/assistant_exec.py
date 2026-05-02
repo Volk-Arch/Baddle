@@ -19,7 +19,7 @@ from typing import List, Dict, Optional
 
 from .memory.graph_logic import _graph, _add_node, _graph_generate, _clean_thought, _ensure_embeddings
 from .substrate.modes import get_mode
-from .prompts import _p
+from .llm.prompts import _p
 
 log = logging.getLogger(__name__)
 
@@ -214,7 +214,7 @@ def execute_bayes(message: str, lang: str = "ru") -> Dict:
 
 def execute_brainstorm(message: str, lang: str = "ru") -> Dict:
     """Pure idea generation, no verification."""
-    from .prompts import _p
+    from .llm.prompts import _p
 
     system = _p(lang, "think")
     user_prompt = (f"{_p(lang, 'topic')}: {message}\n"
@@ -325,7 +325,7 @@ def _classify_zones(candidates: List[str], tau_in: float = 0.3, tau_out: float =
     """
     import numpy as np
     from .main import distinct
-    from .api_backend import api_get_embedding
+    from .llm.api_backend import api_get_embedding
 
     confirm, explore, conflict = [], [], []
     vectors = []
@@ -665,7 +665,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
     список созданных нод (юзер видит реальную работу системы).
     """
     from .memory.graph_logic import _compute_edges
-    from .api_backend import get_neural_defaults, get_mode_depth
+    from .llm.api_backend import get_neural_defaults, get_mode_depth
 
     # Thinking → cone в UI будет дышать пока идёт deep-research. Один trigger
     # покрывает и user-triggered /assist, и cognitive_loop._check_dmn_deep_research.
@@ -686,7 +686,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
         max_steps = get_mode_depth(mode_id)
     max_steps = max(1, min(200, int(max_steps)))
     try:
-        from .api_backend import is_deep_infinite
+        from .llm.api_backend import is_deep_infinite
         _infinite_mode = is_deep_infinite()
     except Exception:
         _infinite_mode = False
@@ -733,7 +733,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
         # uniform 0.125). Multiple high-proximity anchors → multiple hints
         # blend (system prompt accumulates).
         proximities = ns.get("proximities") or {}
-        from .prompts import _p
+        from .llm.prompts import _p
         for ns_key, p in proximities.items():
             if p < 0.30:
                 continue
@@ -746,7 +746,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
         proximities = rgk.frequency_proximities()
         sw_p = proximities["short_wave"]
         lw_p = proximities["long_wave"]
-        from .prompts import _p
+        from .llm.prompts import _p
         if sw_p > 0.5 and sw_p >= lw_p:
             freq_hint = _p(lang, "freq_hint_short_wave")
             if freq_hint:
@@ -815,7 +815,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
         # `or 0.30` ловит как отсутствие key, так и явный None в config
         # (float(None) бы крашился до выхода в except).
         try:
-            from .api_backend import get_depth_defaults
+            from .llm.api_backend import get_depth_defaults
             div_min = float(get_depth_defaults().get("deep_diversity_min") or 0.30)
         except Exception:
             div_min = 0.30
@@ -1210,7 +1210,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
 
     try:
         from .memory.graph_logic import force_synthesize_top
-        from .api_backend import get_deep_response_format, is_deep_batched
+        from .llm.api_backend import get_deep_response_format, is_deep_batched
         _fmt = get_deep_response_format()
         _batched = is_deep_batched()
         # Для article format требуется больше токенов — поднимем cap
@@ -1414,7 +1414,7 @@ def execute_via_zones(message: str, lang: str = "ru", mode_id: str = "horizon",
 
     Specials (rhythm, bayes) не проходят сюда — они диспатчатся в execute().
     """
-    from .prompts import _p
+    from .llm.prompts import _p
     from .substrate.modes import get_mode
 
     mode = get_mode(mode_id)

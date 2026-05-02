@@ -531,7 +531,7 @@ class NightCycleMixin:
                 # LTM search via embedding
                 q_emb = None
                 try:
-                    from ..api_backend import api_get_embedding
+                    from ..llm.api_backend import api_get_embedding
                     q_emb = api_get_embedding(query_text)
                 except Exception as e:
                     log.debug(f"[w14.8] query embedding failed: {e}")

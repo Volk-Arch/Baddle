@@ -248,7 +248,7 @@ def test_loop_body_one_iteration(tmp_path):
     исключений в наружу.
     """
     with patch("src.sensors.manager.get_manager") as mock_hrv, \
-         patch("src.api_backend.api_get_embedding", return_value=None), \
+         patch("src.llm.api_backend.api_get_embedding", return_value=None), \
          patch("src.process.suggestions.collect_suggestions", return_value=[]), \
          patch("src.storage.user_profile.load_profile",
                 return_value={"context": {"wake_hour": 7}}):

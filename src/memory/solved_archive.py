@@ -146,7 +146,7 @@ def find_similar_solved(query_text: str, top_k: int = 3,
     """
     import numpy as np
     try:
-        from ..api_backend import api_get_embedding
+        from ..llm.api_backend import api_get_embedding
         from ..main import cosine_similarity
     except Exception:
         return []

@@ -49,7 +49,7 @@ def _reset_rate_limit_state(monkeypatch, tmp_path):
     _TARGET_EMB_CACHE.clear()
     log_file = tmp_path / "analogies_log.jsonl"
     monkeypatch.setattr("src.transfer.analogies.ANALOGIES_LOG_FILE", log_file)
-    monkeypatch.setattr("src.api_backend.api_get_embedding", lambda text: [])
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding", lambda text: [])
     yield log_file
 
 
@@ -437,7 +437,7 @@ def test_resonance_embedding_high_similarity(monkeypatch):
             return target_vec
         return user_vec
 
-    monkeypatch.setattr("src.api_backend.api_get_embedding", fake_embed)
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding", fake_embed)
     score = _resonance_score("ясно вижу куда двигаться, всё на месте, фокус есть",
                               target_state_key="flow")
     # cos_sim(user_vec, target_vec) ≈ 0.998, but capped at 0.9
@@ -451,7 +451,7 @@ def test_resonance_embedding_orthogonal(monkeypatch):
             return [1.0, 0.0]
         return [0.0, 1.0]
 
-    monkeypatch.setattr("src.api_backend.api_get_embedding", fake_embed)
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding", fake_embed)
     score = _resonance_score("совсем не то, другая тема", target_state_key="flow")
     assert score == 0.0
 
@@ -463,14 +463,14 @@ def test_resonance_embedding_negative_clamped(monkeypatch):
             return [1.0, 0.0]
         return [-1.0, 0.0]   # cos_sim = -1
 
-    monkeypatch.setattr("src.api_backend.api_get_embedding", fake_embed)
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding", fake_embed)
     score = _resonance_score("какой-то противоположный смысл", target_state_key="flow")
     assert score == 0.0
 
 
 def test_resonance_embedding_fallback_on_api_failure(monkeypatch):
     """API возвращает [] → fallback на length-based."""
-    monkeypatch.setattr("src.api_backend.api_get_embedding", lambda t: [])
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding", lambda t: [])
     # 35 chars → length-based бы дал 0.5
     score = _resonance_score("a" * 35, target_state_key="flow")
     assert score == 0.5
@@ -483,7 +483,7 @@ def test_resonance_engagement_gate_blocks_dismissive(monkeypatch):
         called["count"] += 1
         return [1.0]
 
-    monkeypatch.setattr("src.api_backend.api_get_embedding", fake_embed)
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding", fake_embed)
     score = _resonance_score("не знаю что вообще ответить, кажется без разницы",
                               target_state_key="flow")
     assert score == 0.2
@@ -494,7 +494,7 @@ def test_resonance_engagement_gate_blocks_dismissive(monkeypatch):
 def test_resonance_engagement_gate_blocks_short(monkeypatch):
     """len < 5 → 0.0, embedding не вызывается."""
     called = {"count": 0}
-    monkeypatch.setattr("src.api_backend.api_get_embedding",
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding",
                           lambda t: (called.__setitem__("count", called["count"] + 1) or [1]))
     score = _resonance_score("ok", target_state_key="flow")
     assert score == 0.0
@@ -508,7 +508,7 @@ def test_resonance_target_cache_avoids_repeat_target_calls(monkeypatch):
         call_log.append(text[:10])
         return [1.0, 0.0]
 
-    monkeypatch.setattr("src.api_backend.api_get_embedding", fake_embed)
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding", fake_embed)
     # First call для flow target — должен embed target seed + user answer
     _resonance_score("первое сообщение длинное", target_state_key="flow")
     n1 = len(call_log)

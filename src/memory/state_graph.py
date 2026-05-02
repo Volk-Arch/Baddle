@@ -232,7 +232,7 @@ class StateGraph:
         if h in self._emb_cache:
             return self._emb_cache[h]
         # Compute
-        from ..api_backend import api_get_embedding
+        from ..llm.api_backend import api_get_embedding
         text = self._compute_embedding_text(entry)
         if not text:
             return None

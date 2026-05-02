@@ -9,7 +9,7 @@ import numpy as np
 
 from flask import Blueprint, request, jsonify
 
-from ...prompts import _p
+from ...llm.prompts import _p
 from ...main import cosine_similarity
 from ...memory.graph_logic import (
     _graph, reset_graph,
@@ -185,7 +185,7 @@ def graph_think():
                 texts = _get_texts(nodes)
                 _ensure_embeddings(texts)
                 cache = _graph.get("embeddings", [])
-                from ...api_backend import api_get_embedding
+                from ...llm.api_backend import api_get_embedding
                 new_emb = api_get_embedding(t)
                 if new_emb:
                     too_similar = False
@@ -596,7 +596,7 @@ def graph_expand():
             nodes[new_idx]["evidence_target"] = idx
             nodes[new_idx]["type"] = "evidence"
             # Live Bayesian update if enabled
-            from ...api_backend import _settings
+            from ...llm.api_backend import _settings
             if _settings.get("live_bayes"):
                 old_conf = nodes[idx]["confidence"]
                 d_val = _d_from_relation(rel, strength)
@@ -692,7 +692,7 @@ def graph_elaborate():
             nodes[new_idx]["evidence_target"] = idx
             nodes[new_idx]["type"] = "evidence"
             # Live Bayesian update if enabled
-            from ...api_backend import _settings as _s2
+            from ...llm.api_backend import _settings as _s2
             if _s2.get("live_bayes"):
                 old_conf = nodes[idx]["confidence"]
                 d_val = _d_from_relation(rel, strength)
@@ -885,7 +885,7 @@ def graph_smartdc():
     print(f"[smartdc] synthesis: {synthesis_text[:80]}...")
 
     # Phase 3: Get embeddings for centroid confidence
-    from ...api_backend import api_get_embedding
+    from ...llm.api_backend import api_get_embedding
     pole_embs = []
     syn_emb = None
     try:
@@ -1242,7 +1242,7 @@ def graph_self_similar():
     Body: { "query": "text to embed", "k": 5 } OR { "embedding": [...], "k": 5 }
     """
     from ...memory.state_graph import get_state_graph
-    from ...api_backend import api_get_embedding
+    from ...llm.api_backend import api_get_embedding
     d = request.get_json(force=True) or {}
     k = int(d.get("k", 5))
     query_emb = d.get("embedding")
@@ -1269,7 +1269,7 @@ def graph_brainstorm_seed():
 
     Body: { "topic": "...", "n": 5, "sigma": 0.15, "novelty_threshold": 0.25 }
     """
-    from ...api_backend import api_get_embedding
+    from ...llm.api_backend import api_get_embedding
     d = request.get_json(force=True) or {}
     topic = (d.get("topic") or "").strip()
     n = int(d.get("n", 5))

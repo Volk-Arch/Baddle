@@ -136,7 +136,7 @@ def _relevance_filter(items: list[str], query_emb, threshold: float) -> list[str
     if query_emb is None or not items:
         return list(items)
     try:
-        from ..api_backend import api_get_embedding
+        from ..llm.api_backend import api_get_embedding
         from ..main import distinct
         import numpy as np
     except Exception:
@@ -192,7 +192,7 @@ def profile_summary_for_prompt(
     q_emb = None
     if query:
         try:
-            from ..api_backend import api_get_embedding
+            from ..llm.api_backend import api_get_embedding
             import numpy as np
             q_emb_raw = api_get_embedding(query)
             if q_emb_raw:

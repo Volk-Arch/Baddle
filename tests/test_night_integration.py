@@ -303,7 +303,7 @@ def test_integrate_processes_lazy_queries_with_answers(
         if "weather" in text:
             return [1.0, 0.0, 0.0]
         return [0.0, 1.0, 0.0]
-    monkeypatch.setattr("src.api_backend.api_get_embedding", fake_emb)
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding", fake_emb)
 
     # LTM нода с матч'ащим embedding
     ltm_idx = _add_ltm_node("Об облаках", [0.95, 0.1, 0.0])

@@ -356,7 +356,7 @@ def _target_embedding(state_key: str) -> Optional[list[float]]:
     if not seed:
         return None
     try:
-        from ..api_backend import api_get_embedding
+        from ..llm.api_backend import api_get_embedding
         emb = api_get_embedding(seed)
         if emb:
             _TARGET_EMB_CACHE[state_key] = emb
@@ -416,7 +416,7 @@ def _resonance_score(text: str, target_state_key: Optional[str] = None) -> float
         try:
             target_emb = _target_embedding(target_state_key)
             if target_emb:
-                from ..api_backend import api_get_embedding
+                from ..llm.api_backend import api_get_embedding
                 user_emb = api_get_embedding(s)
                 if user_emb:
                     sim = _cosine_sim(user_emb, target_emb)

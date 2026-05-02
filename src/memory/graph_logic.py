@@ -11,7 +11,7 @@ from typing import Optional
 import numpy as np
 
 from ..main import cosine_similarity
-from ..prompts import _p
+from ..llm.prompts import _p
 
 log = logging.getLogger(__name__)
 
@@ -814,7 +814,7 @@ def _collapse_cluster_to_node(
 
     # Smart context truncation — то же что было в /graph/collapse endpoint
     try:
-        from ..api_backend import _settings
+        from ..llm.api_backend import _settings
         ctx_size = int(_settings.get("local_ctx", 8192))
     except Exception:
         ctx_size = 8192
@@ -1313,7 +1313,7 @@ def _graph_generate(messages: list[dict], max_tokens: int = 60, temp: float = 0.
     # но `.api_backend` (в src/memory/api_backend.py) не существует — нужен
     # `..api_backend` (в src/api_backend.py). Все callers через chat / fastpath
     # / execute_deep страдали тихо: text=='' → empty assistant response.
-    from ..api_backend import api_chat_completion
+    from ..llm.api_backend import api_chat_completion
 
     # Horizon overrides fixed params
     if horizon_params:
@@ -1427,7 +1427,7 @@ def _ensure_embeddings(texts: list[str]):
     would be needed, fall back to None (system keeps thinking on existing
     embeddings only, no new fetches).
     """
-    from ..api_backend import api_get_embedding
+    from ..llm.api_backend import api_get_embedding
     try:
         from ..substrate.horizon import get_global_state
         llm_off = get_global_state().llm_disabled

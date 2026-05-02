@@ -535,7 +535,7 @@ def test_state_walk_emits_with_match(ctx):
          "reason": "old reason", "timestamp": old_ts, "score": 0.7}
     ]
     with patch("src.memory.state_graph.get_state_graph") as mock_get_sg, \
-         patch("src.api_backend.api_get_embedding", return_value=[0.1] * 768):
+         patch("src.llm.api_backend.api_get_embedding", return_value=[0.1] * 768):
         sg = MagicMock()
         sg.count.return_value = 50
         sg.tail.return_value = []
@@ -574,7 +574,7 @@ def test_state_walk_filters_recent_matches(ctx):
          "timestamp": recent_ts, "score": 0.9},
     ]
     with patch("src.memory.state_graph.get_state_graph") as mock_get_sg, \
-         patch("src.api_backend.api_get_embedding", return_value=[0.1] * 768):
+         patch("src.llm.api_backend.api_get_embedding", return_value=[0.1] * 768):
         sg = MagicMock()
         sg.count.return_value = 50
         sg.tail.return_value = []
@@ -737,7 +737,7 @@ def test_all_detectors_handle_exceptions_gracefully(ctx):
          patch("src.storage.user_profile.load_profile", side_effect=RuntimeError("boom")), \
          patch("src.process.suggestions.collect_suggestions", side_effect=RuntimeError("boom")), \
          patch("src.memory.state_graph.get_state_graph", side_effect=RuntimeError("boom")), \
-         patch("src.api_backend.api_get_embedding", side_effect=RuntimeError("boom")):
+         patch("src.llm.api_backend.api_get_embedding", side_effect=RuntimeError("boom")):
         for det in DETECTORS:
             try:
                 result = det(ctx)
