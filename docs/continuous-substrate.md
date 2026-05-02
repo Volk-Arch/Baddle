@@ -2,7 +2,7 @@
 
 > Operationalizes [architecture-rules § Правило 8](architecture-rules.md) (никаких discrete buckets / hardcoded thresholds в decision layer) + [§ Правило 9](architecture-rules.md) (substrate primitives — posteriors с personal scale, не stored constants).
 >
-> **Status:** все 17 slices ✅ closed (substrate-stack 0a-0h ✅; decision-layer 1-9 ✅; единственный deferred — 0g+ invasive `Decays.X → personal_τ` replacement, в roadmap как active candidate). Migration history — git log (commits `8999e8a`..`8a62417`).
+> **Status:** все 17 slices ✅ closed (substrate-stack 0a-0h ✅; decision-layer 1-9 ✅). 0g+ formulation устарела — user-side substrate axes уже posteriors (не EMA), system side preserved by design. Future work — Slice 5d personal_tau consumer (in roadmap). Migration history — git log (commits `8999e8a`..`8a62417`).
 >
 > Этот файл — concept + per-slice rubric + live deferred items (acceptable Rule 8/9 exceptions). План реализации (historical) — drop'нут с `planning/continuous-substrate.md` 2026-05-02.
 
@@ -92,7 +92,7 @@ Implementation: [src/substrate/personal_state.py](../src/substrate/personal_stat
 | 0f activity_log signals | ✅ `1fb89b3` | session_duration / rest_gap → personal posteriors |
 | 0g Personal τ recovery tracker | ✅ `8611284` | Sustained-signal state machine; observable `personal_tau_s` |
 | 0h Sync_error feedback (B4-style) | ✅ via Slice 5 | Absorbed в `B4_Calibration` loop ([src/capacity/loop_engine.py:_activate_b4_calibration](../src/capacity/loop_engine.py)) |
-| 0g+ Replace `Decays.X` для substrate axes EMAs | ⏳ deferred (active candidate) | Invasive: ~50 feed call sites + переход на time_const mode |
+| 0g+ Replace `Decays.X` для substrate axes EMAs | ⚪ moot (formulation устарела) | User-side substrate axes уже **не EMA** — они `_UserAxisProjection` posteriors через PersonalState (Slice 0a-h). `Decays.USER_*` для substrate axes уже removed. Что осталось: (a) `_SYS_DECAYS` system side — design decision keep (graph dynamics, не biological state); (b) aux EMAs (valence/agency/burnout/u_exp/hrv_base_tod) — observables, Rule 9 не требует posterior. Реальный future work — **Slice 5d** (personal_tau consumer, см. Slice 5 deferred ниже) |
 
 ### Decision layer (Rule 8)
 
@@ -125,9 +125,12 @@ Per-slice: что **сознательно** preserved как physical boundary 
 - **`task_estimation_ratio = clamp(ratio/2, 0, 1)`** — `2.0` denominator («2× = max meaningful bias»). Magic; future derive from observed std-dev.
 - **`BIAS_MIN/MAX = 0.5/2.0`** — safety bounds. Rule 9 § Physical boundaries acceptable, граница произвольна.
 
-### Slice 0g+ (deferred replacement)
+### Slice 0g+ (design decisions, formulation устарела)
 
-- **System side `Resonator(_SYS_DECAYS)` остаётся EMA-based.** System axes (gain/hyst/aperture/plasticity/damping) описывают graph dynamics, не biological state юзера. `NEURO_DOPAMINE = 0.9` etc. — structural fixed.
+User-side substrate axes уже posteriors (Slice 0a-h); 0g+ как «replace Decays.X для substrate axes» больше не имеет work. Что осталось — design decisions:
+
+- **System side `Resonator(_SYS_DECAYS)` остаётся EMA-based.** System axes (gain/hyst/aperture/plasticity/damping) описывают graph dynamics, не biological state юзера. `NEURO_DOPAMINE = 0.9` etc. — structural fixed. Если позже захотим personal-aware system side — отдельный refactor.
+- **Aux EMAs (valence / agency / burnout / u_exp / hrv_base_tod)** остаются с `Decays.USER_*`. Это **observables**, не substrate axes; Rule 9 не требует posterior.
 
 ### Slice 1 (capacity)
 
@@ -210,15 +213,15 @@ Per-slice: что **сознательно** preserved как physical boundary 
 
 ## Open questions — resolutions
 
-| # | Вопрос | Resolution |
-|---|---|---|
-| 1 | R/C mode bit как binary | **Bistable kept** — neuronal switch это bistability. `THETA_ACT=0.15` / `THETA_REC=0.08` исторический prior, не калибрация |
-| 2 | `active_if` conditions с discrete check | **Continuous gate** — `gate ∈ [0, 1]` вместо bool, edge weight модулируется gate'ом |
-| 3 | `docs/power.md` судьба | Переписан под personal posterior + loop activation principle (2026-05-01). Концепты V/U/P/interest/contours preserved |
-| 4 | `STUCK_THRESHOLD = 3` в NAND | **Structural** — counter с bistable detection (synaptic depression / habituation analog) |
-| 5 | Median-person prior data source | **Generic median** (HRV: Shaffer & Ginsberg 2017, RT: Woods et al. 2015, activity: NHANES). Evidence сужает posterior быстро для active users |
-| 6 | Proxy weights — сами не подгонки? | Derived from observed correlation между proxy и primary sensor когда оба доступны. Cold-start: literature priors |
-| 7 | Personal `δ` validation | `δ = max(2σ_personal, δ_prior)` где prior широкий до 30 observations (CLT). Wide δ при low evidence = conservative compensation |
+| # | Вопрос | Status | Resolution |
+|---|---|---|---|
+| 1 | R/C mode bit как binary | ✅ implemented | **Bistable kept** — neuronal switch это bistability. `THETA_ACT=0.15` / `THETA_REC=0.08` ([rgk.py:_UserSubstrateProjection](../src/substrate/rgk.py)) |
+| 2 | `active_if` conditions с discrete check | ⚪ moot | Concept никогда не материализован — loop_engine activations используют tanh weighted sum без discrete gating. `active_if` живёт только как planned form в [docs/power.md](power.md). Resolution `gate ∈ [0, 1]` остаётся guidance если когда-либо появятся |
+| 3 | `docs/power.md` судьба | ✅ implemented | Переписан 2026-05-01 под personal posterior + loop activation. Концепты V/U/P/interest/contours preserved |
+| 4 | `STUCK_THRESHOLD = 3` в NAND | ✅ implemented | **Structural** — counter с bistable detection (synaptic depression / habituation analog) |
+| 5 | Median-person prior data source | ✅ implemented 2026-05-02 | Cited norms добавлены в [median_person.json `_meta.citations`](../src/substrate/median_person.json) — Shaffer & Ginsberg 2017 (HRV), Woods et al. 2015 (RT), NHANES 2005-2006 (activity). Per-axis source комментарии mapped к references. `_meta.review_status` removed — placeholder TODO closed |
+| 6 | Proxy weights — сами не подгонки? | ✅ implemented 2026-05-02 | [`SensorCorrelationTracker`](../src/substrate/personal_state.py) — Welford online Pearson correlation между всеми sensor pairs, accumulated в РГК. `effective_sensor_weight(sensor, axis, tracker) = max(literature_prior, |observed_correlation|)` после CLT minimum (30 paired samples). Floor от prior — proxy не disable'ится noisy correlation на маленькой выборке. Persistence через serialize_user / load_user |
+| 7 | Personal `δ` validation | ✅ implemented 2026-05-02 | [`PersonalState.safe_ci_width(k=2.0)`](../src/substrate/personal_state.py) — `max(k×σ_personal, k×σ_prior)` до `evidence_count >= 30` (CLT minimum). После — pure posterior σ. `is_confident(threshold)` использует safe_ci_width — system не считает себя confident на early evidence даже при случайно low variance |
 
 ---
 

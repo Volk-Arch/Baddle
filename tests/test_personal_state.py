@@ -6,9 +6,12 @@ import pytest
 
 from src.substrate.personal_state import (
     PersonalState,
+    SensorCorrelationTracker,
     aggregate_multi_source,
     bayesian_update,
+    effective_sensor_weight,
     get_axis_prior,
+    get_primary_sensor,
     get_sensor_weight,
     reset_prior_cache,
     set_prior_cache,
@@ -210,14 +213,52 @@ def test_personal_state_ci_width(mock_median_person):
 
 
 def test_personal_state_is_confident_threshold(mock_median_person):
-    """is_confident = ci_width < threshold."""
-    state = PersonalState(mean=0.5, variance=0.04, axis_name="hyst")
+    """is_confident = safe_ci_width < threshold (CLT floor применяется)."""
+    state = PersonalState(mean=0.5, variance=0.04, axis_name="hyst",
+                          _prior_var=0.04)
     # ci_width ≈ 0.4
     assert state.is_confident(threshold=0.5) is True
     assert state.is_confident(threshold=0.3) is False
-    # После shrinkage CI узкий
+    # Variance shrinkage без accumulating evidence НЕ даёт confidence —
+    # CLT floor от prior держит safe_ci_width ≈ 0.4 (Open Q #7 guard).
     state.variance = 0.001
+    assert state.is_confident(threshold=0.1) is False
+    # После CLT minimum evidence (30+) — pure posterior σ trustable.
+    state.evidence_count = 30
     assert state.is_confident(threshold=0.1) is True
+
+
+def test_personal_state_safe_ci_width_clt_floor(mock_median_person):
+    """safe_ci_width = max(posterior, prior) до evidence_count >= 30."""
+    state = PersonalState(mean=0.5, variance=0.001, axis_name="hyst",
+                          _prior_var=0.04, evidence_count=0)
+    # posterior σ = √0.001 ≈ 0.032 → 2σ ≈ 0.063
+    # prior σ = √0.04 = 0.2 → 2σ = 0.4
+    # max = 0.4 (prior floor dominates до CLT)
+    assert state.safe_ci_width() == pytest.approx(0.4)
+    # На CLT minimum — switch на pure posterior
+    state.evidence_count = 30
+    assert state.safe_ci_width() == pytest.approx(0.063, abs=0.01)
+
+
+def test_personal_state_safe_ci_width_custom_clt_min(mock_median_person):
+    """clt_min_evidence parameter — настраиваемая граница switch."""
+    state = PersonalState(mean=0.5, variance=0.001, axis_name="hyst",
+                          _prior_var=0.04, evidence_count=10)
+    # clt_min=10 → pure posterior уже active
+    assert state.safe_ci_width(clt_min_evidence=10) == pytest.approx(0.063, abs=0.01)
+    # clt_min=20 → prior floor still applied
+    assert state.safe_ci_width(clt_min_evidence=20) == pytest.approx(0.4)
+
+
+def test_personal_state_safe_ci_width_custom_k(mock_median_person):
+    """k parameter — σ multiplier (default 2.0 = 95% baseline)."""
+    state = PersonalState(mean=0.5, variance=0.04, axis_name="hyst",
+                          _prior_var=0.04, evidence_count=30)
+    # k=1 (1σ ≈ 68%): √0.04 = 0.2
+    assert state.safe_ci_width(k=1.0) == pytest.approx(0.2)
+    # k=3 (3σ ≈ 99.7%): 3 × 0.2 = 0.6
+    assert state.safe_ci_width(k=3.0) == pytest.approx(0.6)
 
 
 def test_personal_state_normalized_deviation(mock_median_person):
@@ -415,3 +456,137 @@ def test_granny_vs_guy_different_recovery_rates(mock_median_person):
     assert granny.personal_tau_s is not None
     assert guy.personal_tau_s is not None
     assert granny.personal_tau_s > guy.personal_tau_s
+
+
+# ── SensorCorrelationTracker (Open Q #6) ─────────────────────────────────
+
+
+class TestSensorCorrelationTracker:
+    def test_empty_tracker_returns_none(self):
+        tracker = SensorCorrelationTracker()
+        assert tracker.correlation("a", "b") is None
+
+    def test_below_clt_minimum_returns_none(self):
+        tracker = SensorCorrelationTracker()
+        # Меньше 30 paired observations
+        for i in range(20):
+            tracker.update({"a": float(i), "b": float(i)})
+        assert tracker.correlation("a", "b") is None
+
+    def test_perfect_correlation_at_clt_minimum(self):
+        tracker = SensorCorrelationTracker()
+        # 30 perfectly correlated observations: a=b
+        for i in range(30):
+            tracker.update({"a": float(i), "b": float(i)})
+        corr = tracker.correlation("a", "b")
+        assert corr is not None
+        assert corr == pytest.approx(1.0, abs=0.01)
+
+    def test_perfect_anti_correlation(self):
+        tracker = SensorCorrelationTracker()
+        # 30 anti-correlated: a + b = const
+        for i in range(30):
+            tracker.update({"a": float(i), "b": float(30 - i)})
+        corr = tracker.correlation("a", "b")
+        assert corr is not None
+        assert corr == pytest.approx(-1.0, abs=0.01)
+
+    def test_zero_correlation_with_constant_signal(self):
+        tracker = SensorCorrelationTracker()
+        # `b` constant — variance=0, return None (not 0.0)
+        for i in range(30):
+            tracker.update({"a": float(i), "b": 0.5})
+        assert tracker.correlation("a", "b") is None
+
+    def test_symmetric_keys(self):
+        """correlation(a, b) == correlation(b, a)."""
+        tracker = SensorCorrelationTracker()
+        for i in range(30):
+            tracker.update({"x": float(i), "y": float(2 * i)})
+        c_xy = tracker.correlation("x", "y")
+        c_yx = tracker.correlation("y", "x")
+        assert c_xy == c_yx
+
+    def test_serialize_round_trip(self):
+        tracker = SensorCorrelationTracker()
+        for i in range(35):
+            tracker.update({"a": float(i), "b": float(i * 2)})
+        d = tracker.to_dict()
+        restored = SensorCorrelationTracker.from_dict(d)
+        assert restored.correlation("a", "b") == pytest.approx(
+            tracker.correlation("a", "b"))
+
+    def test_from_dict_empty_returns_fresh_tracker(self):
+        tracker = SensorCorrelationTracker.from_dict({})
+        assert tracker.correlation("a", "b") is None
+        tracker2 = SensorCorrelationTracker.from_dict(None)
+        assert tracker2.correlation("a", "b") is None
+
+
+class TestPrimarySensor:
+    def test_get_primary_sensor_max_weight(self, mock_median_person):
+        # hyst: hrv_coherence=1.0 (primary), response_latency_var=0.4
+        assert get_primary_sensor("hyst") == "hrv_coherence"
+        # gain: engagement_signal=1.0
+        assert get_primary_sensor("gain") == "engagement_signal"
+
+    def test_get_primary_sensor_unknown_axis(self, mock_median_person):
+        assert get_primary_sensor("nonexistent") is None
+
+
+class TestEffectiveSensorWeight:
+    def test_no_tracker_returns_prior(self, mock_median_person):
+        # response_latency_var → hyst prior weight = 0.4
+        assert effective_sensor_weight("response_latency_var", "hyst") == pytest.approx(0.4)
+
+    def test_primary_sensor_unchanged(self, mock_median_person):
+        # primary sensor — correlation с собой trivially 1.0, не нужно derive
+        tracker = SensorCorrelationTracker()
+        assert effective_sensor_weight("hrv_coherence", "hyst", tracker) == pytest.approx(1.0)
+
+    def test_observed_correlation_overrides_prior(self, mock_median_person):
+        """Observed |corr| > prior → effective_weight = observed."""
+        tracker = SensorCorrelationTracker()
+        # response_latency_var ↔ hrv_coherence (primary для hyst).
+        # Симулируем strong observed correlation (0.85)
+        for i in range(30):
+            # Linear with noise scaled — high but not perfect correlation
+            tracker.update({
+                "response_latency_var": float(i) + (i % 3) * 0.1,
+                "hrv_coherence": float(i) * 0.95 + 0.5,
+            })
+        prior = 0.4  # из mock_median_person
+        eff = effective_sensor_weight("response_latency_var", "hyst", tracker)
+        assert eff > prior  # observed correlation strong → boosted
+
+    def test_below_clt_minimum_falls_back_to_prior(self, mock_median_person):
+        tracker = SensorCorrelationTracker()
+        # Только 10 observations < 30 CLT minimum
+        for i in range(10):
+            tracker.update({
+                "response_latency_var": float(i),
+                "hrv_coherence": float(i),
+            })
+        # Floor от prior 0.4 — observed correlation N/A (insufficient samples)
+        assert effective_sensor_weight("response_latency_var", "hyst", tracker) == pytest.approx(0.4)
+
+    def test_zero_prior_returns_zero(self, mock_median_person):
+        """Если prior weight = 0 (sensor нерелевантен axis) — никаких boost."""
+        tracker = SensorCorrelationTracker()
+        for i in range(30):
+            tracker.update({"random_sensor": float(i), "hrv_coherence": float(i)})
+        # random_sensor не в reliability dict для axis hyst → prior = 0
+        assert effective_sensor_weight("random_sensor", "hyst", tracker) == 0.0
+
+
+class TestAggregateMultiSourceWithTracker:
+    def test_tracker_passed_through(self, mock_median_person):
+        """aggregate_multi_source принимает tracker и использует effective_weight."""
+        tracker = SensorCorrelationTracker()
+        # Простая sanity: с empty tracker (нет observed correlation) — fallback prior
+        agg = aggregate_multi_source(
+            {"hrv_coherence": 0.6}, "hyst", correlation_tracker=tracker)
+        assert agg is not None
+        obs_mean, obs_var = agg
+        assert obs_mean == pytest.approx(0.6)
+        assert obs_var == pytest.approx(1.0)  # weight 1.0 → var 1/1.0

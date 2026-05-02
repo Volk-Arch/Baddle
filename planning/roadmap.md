@@ -47,8 +47,8 @@ W14 fully closed: composite quality(N) (urgency 0.45 + recency 0.25 + evidence 0
 
 Active candidates:
 
-- **Slice 0g+** (replace `Decays.X` для substrate axes EMAs на personal_τ) — отложен, invasive (~50 feed sites + time_const mode). `personal_tau_s` observable; loop_engine потребляет posteriors через mean без τ-aware. Запускается когда нужен time-aware decay.
 - **Slice 5b** (B4 adaptive weight calibration) — sync_error trend → tune coefficients в `_activate_*` activation funcs. Требует 7-30d real data для baseline distribution `dominant_loop`. См. [continuous-substrate.md § Slice 5](../docs/continuous-substrate.md).
+- **Slice 5d** (per-task personal_τ_recovery integration) — task scheduling учитывает personal recovery time per category. `personal_tau_s` observable, ждёт consumer + 1-2 нед stabilization. См. [continuous-substrate.md § Slice 5](../docs/continuous-substrate.md).
 - **Power inputs UI** (~2-3ч) — frontend chips/sliders для V/U/interest/contours при `add_task` + post-factum revision на `/tasks/<id>/estimates`. Backend готов; vector cost projection теперь consumed.
 - **Power inputs auto-inference** (~2-3ч) — auto-fill V/U/interest при `add_task` если user не задал: V/U через LLM-classification по тексту task; interest через valence EMA per category + abandon rate. Explicit user input всегда wins.
 - **Task progress live tracking** (~2-3ч) — `tasks.update_progress` обновляется через taskplayer heartbeat (каждые 5 мин если task active). UI: optional self-report slider; auto: linear estimate от `T_norm_min`. Drift `actual_progress / expected_progress` пишется в task event log; if drift < 0.8 → workspace metadata escalation alert «может перенести?».

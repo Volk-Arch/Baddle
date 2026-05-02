@@ -47,6 +47,11 @@ _DEVIATION_OBS_SIGMA_LOW = 1.0     # obs < 1σ = calm
 _DEVIATION_PERSIST_COUNT = 3       # 3 consecutive deviating → entry
 _RECOVERY_PERSIST_COUNT = 3        # 3 consecutive calm → exit
 
+# CLT minimum для switch с prior floor на pure posterior σ.
+# До 30 observations posterior variance estimate ненадёжный (Central Limit
+# Theorem requires ≥30 для normal approximation). Open Q #7 resolution.
+_CLT_MIN_EVIDENCE = 30
+
 
 # ── Median-person prior loader ────────────────────────────────────────────
 #
@@ -116,15 +121,65 @@ def get_axis_prior(axis_name: str) -> tuple[float, float]:
 
 
 def get_sensor_weight(sensor_name: str, axis_name: str) -> float:
-    """Reliability weight sensor'а для конкретного axis.
+    """Reliability weight sensor'а для конкретного axis (literature prior).
 
     1.0 — primary (HRV coherence для hyst), 0.3-0.6 — proxy (response
     latency для hyst), 0.0 — irrelevant. Default 0.0 если sensor или axis
     не в файле — sensor игнорируется в aggregator.
+
+    Open Q #6 resolution: для observed-correlation-derived weights см.
+    `effective_sensor_weight(sensor, axis, tracker)`.
     """
     data = _load_prior()
     sensor = (data.get("sensor_reliability") or {}).get(sensor_name) or {}
     return float(sensor.get(axis_name, 0.0))
+
+
+def get_primary_sensor(axis_name: str) -> Optional[str]:
+    """Return sensor с наибольшим literature-prior weight для axis (= primary).
+
+    Используется correlation-derived weighting (Open Q #6): proxy sensor
+    weight адаптируется по observed correlation с primary sensor.
+    """
+    data = _load_prior()
+    sensor_rel = data.get("sensor_reliability") or {}
+    best: Optional[str] = None
+    best_w = 0.0
+    for sensor, mapping in sensor_rel.items():
+        # Skip non-dict entries (e.g. `_meta` string explanation в json).
+        if not isinstance(mapping, dict):
+            continue
+        w = float(mapping.get(axis_name, 0.0))
+        if w > best_w:
+            best_w = w
+            best = sensor
+    return best
+
+
+def effective_sensor_weight(sensor_name: str, axis_name: str,
+                              tracker: Optional["SensorCorrelationTracker"] = None,
+                              ) -> float:
+    """Open Q #6 resolution: weight = max(literature_prior, |observed_correlation|).
+
+    Если `tracker` provided и observed correlation между sensor и primary
+    axis sensor sufficient samples (`>= CLT minimum`) — использует
+    `max(prior, |corr|)`. Иначе fallback на literature prior. Floor от
+    prior гарантирует что proxy не disable'ится noisy correlation на
+    маленькой выборке.
+
+    Primary sensor (weight=1.0) → возвращает prior unchanged (он сам себе
+    correlation, тривиально 1.0).
+    """
+    prior = get_sensor_weight(sensor_name, axis_name)
+    if tracker is None or prior <= 0:
+        return prior
+    primary = get_primary_sensor(axis_name)
+    if primary is None or sensor_name == primary:
+        return prior
+    corr = tracker.correlation(sensor_name, primary)
+    if corr is None:
+        return prior
+    return max(prior, abs(corr))
 
 
 # ── Bayesian update primitive ──────────────────────────────────────────────
@@ -152,11 +207,117 @@ def bayesian_update(prior_mean: float, prior_var: float,
     return new_mean, new_var
 
 
+# ── Online correlation tracker (Open Q #6) ────────────────────────────────
+
+# CLT minimum для switch с literature prior на observed correlation.
+# До 30 paired observations Pearson r estimate ненадёжный.
+_CORRELATION_CLT_MIN = 30
+
+
+@dataclass
+class SensorCorrelationTracker:
+    """Welford online Pearson correlation между всеми sensor pairs.
+
+    На каждое multi-sensor observation update'ит running moments для всех
+    `(a, b)` pair. Correlation derived from accumulated moments по запросу.
+
+    Resolution Open Q #6 (docs/continuous-substrate.md): proxy weights
+    derived from observed correlation вместо free literature prior.
+    """
+    n: dict = field(default_factory=dict)            # (a, b) → count
+    mean_a: dict = field(default_factory=dict)       # (a, b) → running mean a
+    mean_b: dict = field(default_factory=dict)       # (a, b) → running mean b
+    M2_a: dict = field(default_factory=dict)         # (a, b) → Σ (xa - μa)²
+    M2_b: dict = field(default_factory=dict)         # (a, b) → Σ (xb - μb)²
+    M2_ab: dict = field(default_factory=dict)        # (a, b) → Σ (xa - μa)(xb - μb)
+
+    @staticmethod
+    def _key(a: str, b: str) -> tuple[str, str]:
+        """Canonical ordering для symmetric pair lookup."""
+        return (a, b) if a < b else (b, a)
+
+    def update(self, observations: dict) -> None:
+        """Update running moments для всех sensor pairs в this observation set.
+
+        Welford's online algorithm — numerically stable для streaming data.
+        """
+        sensors = sorted(observations.keys())
+        for i, a in enumerate(sensors):
+            va = float(observations[a])
+            for b in sensors[i + 1:]:
+                vb = float(observations[b])
+                key = (a, b)  # already sorted
+                n = self.n.get(key, 0) + 1
+                self.n[key] = n
+                # Welford update
+                ma_old = self.mean_a.get(key, 0.0)
+                mb_old = self.mean_b.get(key, 0.0)
+                delta_a = va - ma_old
+                delta_b = vb - mb_old
+                ma_new = ma_old + delta_a / n
+                mb_new = mb_old + delta_b / n
+                self.mean_a[key] = ma_new
+                self.mean_b[key] = mb_new
+                self.M2_a[key] = self.M2_a.get(key, 0.0) + delta_a * (va - ma_new)
+                self.M2_b[key] = self.M2_b.get(key, 0.0) + delta_b * (vb - mb_new)
+                self.M2_ab[key] = self.M2_ab.get(key, 0.0) + delta_a * (vb - mb_new)
+
+    def correlation(self, a: str, b: str) -> Optional[float]:
+        """Pearson r ∈ [-1, 1] для sensor pair, или None если < CLT minimum.
+
+        Returns None также если одна из variance выродилась (constant signal).
+        """
+        key = self._key(a, b)
+        n = self.n.get(key, 0)
+        if n < _CORRELATION_CLT_MIN:
+            return None
+        m2a = self.M2_a.get(key, 0.0)
+        m2b = self.M2_b.get(key, 0.0)
+        if m2a <= 0 or m2b <= 0:
+            return None
+        return self.M2_ab.get(key, 0.0) / ((m2a * m2b) ** 0.5)
+
+    def to_dict(self) -> dict:
+        """Serialize для persistence — keys как «a||b» (JSON-friendly)."""
+        def encode(d):
+            return {f"{k[0]}||{k[1]}": v for k, v in d.items()}
+        return {
+            "n": encode(self.n),
+            "mean_a": encode(self.mean_a),
+            "mean_b": encode(self.mean_b),
+            "M2_a": encode(self.M2_a),
+            "M2_b": encode(self.M2_b),
+            "M2_ab": encode(self.M2_ab),
+        }
+
+    @classmethod
+    def from_dict(cls, d: Optional[dict]) -> "SensorCorrelationTracker":
+        """Restore из serialized dict. None / empty → fresh tracker."""
+        if not d:
+            return cls()
+        def decode(raw: dict) -> dict:
+            out = {}
+            for k, v in (raw or {}).items():
+                parts = k.split("||")
+                if len(parts) == 2:
+                    out[(parts[0], parts[1])] = v
+            return out
+        return cls(
+            n=decode(d.get("n", {})),
+            mean_a=decode(d.get("mean_a", {})),
+            mean_b=decode(d.get("mean_b", {})),
+            M2_a=decode(d.get("M2_a", {})),
+            M2_b=decode(d.get("M2_b", {})),
+            M2_ab=decode(d.get("M2_ab", {})),
+        )
+
+
 # ── Multi-source aggregation ──────────────────────────────────────────────
 
 def aggregate_multi_source(
     observations: dict,
     axis_name: str,
+    correlation_tracker: Optional[SensorCorrelationTracker] = None,
 ) -> Optional[tuple[float, float]]:
     """Weighted aggregate observations → (obs, obs_var) для Bayesian update.
 
@@ -166,6 +327,9 @@ def aggregate_multi_source(
                       degradation без HRV / любого другого источника.
         axis_name: target substrate axis (определяет sensor reliability
                    weights через median_person.json).
+        correlation_tracker: optional Open Q #6 derivation — proxy weight =
+                             `max(literature_prior, |observed_correlation|)`
+                             если tracker накопил CLT minimum samples.
 
     Returns:
         `(obs_mean, obs_var)` если хотя бы один sensor с positive weight
@@ -184,7 +348,7 @@ def aggregate_multi_source(
     weighted_sum = 0.0
     total_weight = 0.0
     for sensor_name, value in observations.items():
-        w = get_sensor_weight(sensor_name, axis_name)
+        w = effective_sensor_weight(sensor_name, axis_name, correlation_tracker)
         if w <= 0:
             continue
         weighted_sum += float(value) * w
@@ -236,18 +400,22 @@ class PersonalState:
         return cls(mean=m, variance=v, evidence_count=0, axis_name=axis_name,
                    _prior_mean=m, _prior_var=v)
 
-    def update(self, observations: dict, ts: Optional[float] = None) -> bool:
+    def update(self, observations: dict, ts: Optional[float] = None,
+                tracker: Optional["SensorCorrelationTracker"] = None) -> bool:
         """Online Bayesian update от multi-source observations.
 
         Args:
             observations: `{sensor_name: value}` available channels.
             ts: optional timestamp для recovery tracking. Default time.time().
+            tracker: optional Open Q #6 — observed-correlation-derived
+                     proxy weights (`max(prior, |corr|)`) когда tracker
+                     накопил CLT minimum samples.
 
         Returns:
             True если хотя бы один sensor применился (positive weight для
             этого axis); False иначе (posterior unchanged).
         """
-        agg = aggregate_multi_source(observations, self.axis_name)
+        agg = aggregate_multi_source(observations, self.axis_name, tracker)
         if agg is None:
             return False
         obs_mean, _obs_var = agg
@@ -316,18 +484,45 @@ class PersonalState:
 
     @property
     def ci_width(self) -> float:
-        """95% CI width ≈ 2 × √variance."""
+        """95% CI width ≈ 2 × √variance (raw posterior). Для consumer-facing
+        decision gates предпочитайте `safe_ci_width()` — учитывает CLT
+        floor от prior до 30 observations."""
         return 2.0 * (self.variance ** 0.5)
+
+    def safe_ci_width(self, k: float = 2.0,
+                       clt_min_evidence: int = _CLT_MIN_EVIDENCE) -> float:
+        """Compensation gate δ = max(k × σ_personal, k × σ_prior) до CLT minimum.
+
+        Open Q #7 resolution (docs/continuous-substrate.md): первые ~30
+        observations posterior variance estimate ненадёжный (CLT requires
+        ≥30 для normal approximation). Без floor early variance может
+        случайно shrink → overconfident decisions на маленькой выборке.
+
+        После `evidence_count >= clt_min_evidence` — pure posterior σ
+        (personal scale trustable). До — `max(posterior, prior)` floor.
+
+        Args:
+            k: σ multiplier — `2.0` (default) ≈ 95% baseline tolerance.
+            clt_min_evidence: CLT minimum для switch на pure posterior.
+        """
+        posterior_ci = k * (self.variance ** 0.5)
+        if self.evidence_count >= clt_min_evidence:
+            return posterior_ci
+        prior_ci = k * (self._prior_var ** 0.5)
+        return max(posterior_ci, prior_ci)
 
     def is_confident(self, threshold: float = 0.1) -> bool:
         """CI узкий enough для personal-aware decisions?
 
         threshold default 0.1 — биологический tolerance ВНС ~10% baseline.
-        При CI < threshold posterior сошёлся достаточно для confident
-        compensation triggers; до этого system держится консервативно
-        на prior.
+        Использует `safe_ci_width()` (CLT floor) — система не считает себя
+        confident пока evidence_count меньше 30, даже если posterior variance
+        случайно мала.
+
+        При safe CI < threshold posterior сошёлся достаточно для confident
+        compensation triggers; до этого system держится консервативно на prior.
         """
-        return self.ci_width < threshold
+        return self.safe_ci_width() < threshold
 
     def deviation(self, current: float) -> float:
         """dev = (current - posterior_mean), signed. Compensation triggers

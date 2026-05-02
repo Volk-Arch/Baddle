@@ -248,7 +248,7 @@ class РГК:
         # описывает graph dynamics, не biological state юзера.
         # IMPORTANT: personal posteriors must initialize BEFORE self.user
         # projection (projection reads personal[axis].mean).
-        from .personal_state import PersonalState
+        from .personal_state import PersonalState, SensorCorrelationTracker
         self.personal: dict = {
             axis: PersonalState.from_prior(axis)
             for axis in (
@@ -256,6 +256,11 @@ class РГК:
                 "valence", "agency", "burnout",
             )
         }
+        # Open Q #6: online Pearson correlation между sensor pairs.
+        # Update'ится на каждом multi-sensor update_personal call;
+        # observed correlation overrides literature prior weights через
+        # `effective_sensor_weight` после CLT minimum (30 paired samples).
+        self._sensor_correlations = SensorCorrelationTracker()
         self.user   = _UserSubstrateProjection(self)
         self.system = Resonator(_SYS_DECAYS)
 
@@ -335,6 +340,10 @@ class РГК:
         sensors. Каждый PersonalState видит обсервации только от своих
         weighted sensors (через aggregate_multi_source).
 
+        Также update'ит `_sensor_correlations` (Open Q #6): после 30 paired
+        samples observed correlation overrides literature prior weights —
+        proxy strength derived from data, не free hardcoded.
+
         Returns: количество axes которые применили update (≥1 sensor с
         positive weight для axis).
 
@@ -344,9 +353,12 @@ class РГК:
         """
         if not observations:
             return 0
+        # Update correlation tracker до aggregator — следующий update_personal
+        # уже увидит refined weights, current update использует pre-update state.
+        self._sensor_correlations.update(observations)
         applied = 0
         for state in self.personal.values():
-            if state.update(observations):
+            if state.update(observations, tracker=self._sensor_correlations):
                 applied += 1
         return applied
 
@@ -937,6 +949,8 @@ class РГК:
             # Slice 0e: per-category posteriors (replaces W16.3 calibration.json).
             "personal_categories":    {cat: state.to_dict()
                                           for cat, state in self.personal_categories.items()},
+            # Open Q #6: online sensor correlation tracker (proxy weight derivation).
+            "sensor_correlations":    self._sensor_correlations.to_dict(),
         }
 
     def load_user(self, d: dict) -> None:
@@ -1001,6 +1015,11 @@ class РГК:
                 for cat, state_d in cat_dump.items()
                 if isinstance(state_d, dict)
             }
+        # Open Q #6: restore correlation tracker (optional — fresh tracker
+        # if dump missing means никаких observed correlations накоплено).
+        from .personal_state import SensorCorrelationTracker
+        self._sensor_correlations = SensorCorrelationTracker.from_dict(
+            d.get("sensor_correlations"))
 
     # ── Coupling + projections ────────────────────────────────────────────
 
