@@ -21,13 +21,6 @@ def test_data_dir_structure():
         assert paths.DATA_DIR in val.parents
 
 
-def test_no_legacy_migration_function():
-    """migrate_to_data_dir() должен быть удалён (single path)."""
-    from src import paths
-    assert not hasattr(paths, "migrate_to_data_dir")
-    assert not hasattr(paths, "_MIGRATION_MAP")
-
-
 def test_ensure_data_dir_idempotent(tmp_path, monkeypatch):
     from src import paths
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "newdata")

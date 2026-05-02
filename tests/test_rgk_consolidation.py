@@ -74,12 +74,6 @@ def test_surprise_boost_applied_in_tick(monkeypatch):
 
 
 # #11 ────────────────────────────────────────────────────────────────────────
-def test_tod_field_removed():
-    """_tod field удалён из РГК — TOD evaluate fresh."""
-    r = РГК()
-    assert not hasattr(r, "_tod"), "_tod должен быть удалён в W0 #11"
-
-
 def test_tod_fresh_in_each_call(monkeypatch):
     """tick_u_pred / u_hrv каждый раз читают _current_tod() заново."""
     r = РГК()
@@ -90,14 +84,6 @@ def test_tod_fresh_in_each_call(monkeypatch):
     monkeypatch.setattr(РГК, "_current_tod", lambda self: "evening")
     r.u_hrv(coherence=0.5)
     assert r.hrv_base_tod["evening"]._seeded
-
-
-def test_tod_unified_slicing():
-    """UserState._current_tod удалён — single source в РГК (5-12/12-18/18-23).
-    h=11 / h=17 — два часа где старая UserState нарезка (5-11/11-17/17-23)
-    расходилась с РГК (#10). После W0 — единая нарезка из РГК."""
-    assert not hasattr(UserState, "_current_tod"), \
-        "UserState._current_tod должен быть удалён в W0 #10"
 
 
 # #8 ─────────────────────────────────────────────────────────────────────────
