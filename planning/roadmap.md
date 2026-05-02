@@ -32,7 +32,6 @@
 
 ## Active candidates
 
-- **Effective duration under fatigue** (~1.5-2ч) — `task.estimated_duration_min` × `fatigue_multiplier(rgk)`. Multiplier weighted sum: `0.5×max(0, cap_pressure − 0.3) + 0.3×|balance − 1| + 0.4×ns_overload + 0.3×ns_burnout + 0.2×ns_apathy`, clamp [1.0, 2.0]. UI: briefing tasks card показывает «30 мин (45 в текущей форме ⚡)». Personal calibration через Slice 5g `RatioStats` (actual/estimated per-category) — multiplier coefficients refine'ятся через B4_Calibration. MVP scalar; per-contour modulation — Tier 2.
 - **Task progress live tracking** (~2-3ч) — `tasks.update_progress` обновляется через taskplayer heartbeat (каждые 5 мин если task active). UI: optional self-report slider; auto: linear estimate от `T_norm_min`. Drift `actual_progress / expected_progress` пишется в task event log; if drift < 0.8 → workspace metadata escalation alert «может перенести?».
 - **Insight viewer (⭐ list)** (~2-3ч) — UI tab для bookmarks. GET `/assist/bookmarks?limit=50` отдаёт graph nodes с `action_kind="insight_bookmark"` desc + context (zone/mode/regime/state). 5-й tab в Outcome panel: timeline list, chip-row context, click → ноду в графе.
 - **Adaptive RMSSD baseline** (~1-2ч) — `hrv_to_baddle_state` сейчас hardcoded thresholds (Shaffer & Ginsberg median). По Rule 9 baseline должен быть personal: `stress = 1 − (rmssd / personal_p95)` где p95 derived from `personal["hyst"]` posterior.

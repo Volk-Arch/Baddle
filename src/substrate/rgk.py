@@ -366,6 +366,14 @@ class РГК:
         # `_category_recovery_state`.
         self._category_outcomes: dict[str, dict] = {}
 
+        # Task × state overrun tracking (todo-20). Per-(category, bucket)
+        # counts — кол-во completed + кол-во overrun. `category_overrun_risk`
+        # читает posterior после CLT-light gate. Used для briefing warnings
+        # «обычно ты overrun'ишь cogload в red zone — отложи?».
+        # Структура: {category: {bucket: {"completed": N, "overrun": M}}}
+        # bucket ∈ {"green", "yellow", "red"} см. process.task_state_match.
+        self._category_overrun_state: dict[str, dict[str, dict]] = {}
+
         # Slice 5g: per-category estimation ratio Welford stats (log space).
         # `actual / estimated` ratios от complete_task → derive personal
         # BIAS_MIN/MAX bounds (geometric ±2σ_log). Identity (hardcoded
@@ -577,6 +585,42 @@ class РГК:
         if total < self._CATEGORY_OUTCOME_MIN_SAMPLES:
             return prior
         return state["complete"] / total
+
+    # ── Per-(category, state-bucket) overrun tracking ────────────────────
+
+    _CATEGORY_OVERRUN_MIN_SAMPLES = 3
+
+    def emit_task_overrun(self, category: str, bucket: str,
+                            was_overrun: bool) -> None:
+        """Record completion + flag overrun per (category, state-bucket).
+
+        Called from `tasks.complete_task` после resolve actual duration.
+        Bucket — coarse substrate state quantization (green/yellow/red),
+        вычисляется в `process.task_state_match.state_bucket(rgk)`.
+        """
+        if not category or not bucket:
+            return
+        slot = self._category_overrun_state.setdefault(category, {})
+        s = slot.setdefault(bucket, {"completed": 0, "overrun": 0})
+        s["completed"] += 1
+        if was_overrun:
+            s["overrun"] += 1
+
+    def category_overrun_risk(self, category: str, bucket: str,
+                                prior: float = 0.3) -> float:
+        """Posterior overrun probability для (category, bucket).
+
+        Identity (returns prior) до `_CATEGORY_OVERRUN_MIN_SAMPLES` completed
+        в том bucket. После — overrun / completed ∈ [0, 1].
+
+        Used briefing warning: high risk в bucket «red» → preемптивно
+        предложить отложить task.
+        """
+        slot = self._category_overrun_state.get(category) or {}
+        s = slot.get(bucket)
+        if not s or s["completed"] < self._CATEGORY_OVERRUN_MIN_SAMPLES:
+            return prior
+        return s["overrun"] / s["completed"]
 
     def emit_session_completed(self, duration_min: float) -> None:
         """Slice 0f: activity_log → session_duration observation.
@@ -1183,6 +1227,10 @@ class РГК:
             # Power inputs auto-inference: per-category complete/abandon counts.
             "category_outcomes":      {cat: dict(s) for cat, s in
                                           self._category_outcomes.items()},
+            # Task × state overrun tracking (per category × bucket).
+            "category_overrun":       {cat: {b: dict(s) for b, s in slot.items()}
+                                          for cat, slot in
+                                          self._category_overrun_state.items()},
         }
 
     def load_user(self, d: dict) -> None:
@@ -1301,6 +1349,21 @@ class РГК:
                         "complete": int(cat_d.get("complete") or 0),
                         "abandon": int(cat_d.get("abandon") or 0),
                     }
+        # Task × state overrun tracking restore.
+        overrun_dump = d.get("category_overrun") or {}
+        self._category_overrun_state = {}
+        if isinstance(overrun_dump, dict):
+            for cat, slot_d in overrun_dump.items():
+                if not isinstance(slot_d, dict):
+                    continue
+                slot: dict[str, dict] = {}
+                for bucket, s_d in slot_d.items():
+                    if isinstance(s_d, dict):
+                        slot[bucket] = {
+                            "completed": int(s_d.get("completed") or 0),
+                            "overrun":   int(s_d.get("overrun") or 0),
+                        }
+                self._category_overrun_state[cat] = slot
 
     # ── Coupling + projections ────────────────────────────────────────────
 

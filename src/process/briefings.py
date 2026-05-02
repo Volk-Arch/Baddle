@@ -322,26 +322,49 @@ def _briefing_tasks(loop=None) -> Optional[dict]:
                     "kind": "warn"}
         return None
 
-    # Format: «N задач сегодня»
+    # Format: «N задач сегодня». Per-task action label теперь показывает
+    # ⚠ если cognitive_strain_warning + effective duration если available.
+    from .task_state_match import (
+        cognitive_strain_warning, effective_duration_minutes,
+    )
     n = len(candidates)
     first_text = (candidates[0].get("text") or "")[:60]
     title = f"{n} {'задача' if n == 1 else 'задач'} на сегодня"
     subtitle = f"начни с «{first_text}»" if n == 1 else \
                f"первая: «{first_text}»"
-    actions = [
-        {
-            "label": (t.get("text") or "")[:40],
+
+    actions = []
+    items: list = []
+    for t in candidates:
+        text = (t.get("text") or "")[:40]
+        warn = cognitive_strain_warning(t, rgk)
+        eff = effective_duration_minutes(t, rgk)
+        base = t.get("estimated_duration_min")
+        prefix = "⚠ " if warn["warn"] else ""
+        suffix = ""
+        if eff and base and eff > base:
+            suffix = f" · {base}→{eff}мин"
+        actions.append({
+            "label": f"{prefix}{text}{suffix}",
             "action": f"task_start:{t['id']}",
-        }
-        for t in candidates
-    ]
-    return {
+        })
+        if warn["warn"]:
+            reason = (warn["reasons"] or ["state×task mismatch"])[0]
+            items.append({
+                "kind": "violation",   # reuse red-amber chip styling
+                "emoji": "⚠",
+                "label": f"{text[:24]}: {reason[:40]}",
+            })
+    section: dict = {
         "emoji": "📋",
         "title": title,
         "subtitle": subtitle,
         "kind": "highlight",
         "actions": actions,
     }
+    if items:
+        section["items"] = items[:5]
+    return section
 
 
 def _briefing_touched_yesterday(loop=None) -> Optional[dict]:

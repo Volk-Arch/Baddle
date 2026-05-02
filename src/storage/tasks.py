@@ -165,6 +165,9 @@ def _fold_task_event(state: dict, e: dict) -> None:
     elif action == "start":
         t["status"] = STATUS_IN_PROGRESS
         t["activity_id"] = e.get("activity_id")
+        ss = e.get("state_snapshot")
+        if isinstance(ss, dict):
+            t["state_snapshot_at_start"] = ss
     elif action == "done":
         t["status"] = STATUS_DONE
         t["completed_at"] = e.get("ts")
@@ -453,7 +456,9 @@ def start_task(task_id: str) -> Optional[str]:
 
     Side effects:
         - activity_log.start_activity(text, category, _task_id=id)
-        - Task event 'start' с активити_id ссылкой.
+        - Task event 'start' с активити_id ссылкой + state_snapshot
+          (substrate state в момент start, для post-completion overrun
+          analysis).
     """
     state = _replay()
     t = state["tasks"].get(task_id)
@@ -469,11 +474,19 @@ def start_task(task_id: str) -> Optional[str]:
         category=t.get("category"),
         _task_id=task_id,
     )
-    _append({
+    entry = {
         "action": "start",
         "id": task_id,
         "activity_id": activity_id,
-    })
+    }
+    # Snapshot substrate state — used при complete для overrun calibration.
+    try:
+        from src.substrate import get_global_rgk
+        from src.process.task_state_match import state_snapshot
+        entry["state_snapshot"] = state_snapshot(get_global_rgk())
+    except Exception as e:
+        log.debug(f"start_task: state_snapshot failed: {e}")
+    _append(entry)
     return activity_id
 
 
@@ -509,6 +522,17 @@ def complete_task(task_id: str) -> None:
                                                 float(actual) / float(estimated))
                 # Power inputs auto-inference: per-category outcome counts.
                 rgk.emit_task_outcome(category, "complete")
+                # Task × state overrun calibration (todo-20). Если task имел
+                # estimated + actual + state_snapshot_at_start с bucket —
+                # пишем completion + overrun flag в per-(category, bucket).
+                if estimated and actual and float(estimated) > 0 and float(actual) > 0:
+                    from src.process.task_state_match import (
+                        is_overrun, state_bucket,
+                    )
+                    snap = task.get("state_snapshot_at_start") or {}
+                    bucket = snap.get("bucket") or state_bucket(rgk)
+                    overrun = is_overrun(float(estimated), float(actual))
+                    rgk.emit_task_overrun(category, bucket, overrun)
             except Exception as e:
                 log.debug(f"complete_task hooks failed: {e}")
 
