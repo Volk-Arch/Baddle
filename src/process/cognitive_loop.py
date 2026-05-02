@@ -55,7 +55,6 @@ DMN_TEMP_BASELINE = 1.1
 # Anchors 0.2 / 0.55 / 0.85 — centers of 3 zones для proximity-weighted
 # fallback template selection (см. _select_silence_fallback). LLM prompt
 # получает continuous score numerically.
-_SILENCE_ANCHORS = {"лёгкий": 0.2, "средний": 0.55, "высокий": 0.85}
 _SILENCE_ANCHOR_SIGMA = 0.15
 
 # Adaptive sleep factor: TICK_INTERVAL × max(MIN, BASE − ne).
@@ -1171,17 +1170,18 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         except Exception as e:
             log.debug(f"[cognitive_loop] sync_seeking LLM failed: {e}")
 
-        # Slice 4: proximity-weighted fallback pool вместо bucket lookup.
-        # Все 3 fallback lists pool'ятся, каждое сообщение получает Gaussian
-        # weight по proximity к anchor. silence=0.3 → mostly «лёгкий»
-        # candidates но иногда «средний» — smooth gradient.
+        # Slice 4 collapse 2026-05-02: unified pool с per-message `severity`
+        # anchor. Каждое сообщение получает Gaussian weight по proximity к
+        # своему severity (single source — anchor живёт в message data, не
+        # в bucket key). silence=0.3 → mostly severity≈0.2 candidates +
+        # иногда 0.55 (smooth gradient).
         import math as _m
         weighted_pool: list[tuple[str, float]] = []
-        for label, anchor in _SILENCE_ANCHORS.items():
+        for entry in _p("ru", "sync_seeking_fallback"):
+            anchor = float(entry["severity"])
             w = _m.exp(-((severity_score - anchor) ** 2)
                         / (2 * _SILENCE_ANCHOR_SIGMA ** 2))
-            for msg in _p("ru", f"sync_seeking_fallback_{label}"):
-                weighted_pool.append((msg, w))
+            weighted_pool.append((entry["text"], w))
         if weighted_pool:
             messages, weights = zip(*weighted_pool)
             return random.choices(messages, weights=weights, k=1)[0], "simple"

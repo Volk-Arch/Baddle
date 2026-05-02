@@ -523,11 +523,9 @@ duplication**. Иначе долг копится тихо.
 
 #### Slice 4 (severity buckets → continuous score) deferred
 
-- **3 anchor centers `_SILENCE_ANCHORS = {лёгкий: 0.2, средний: 0.55, высокий: 0.85}`** в cognitive_loop.py — proximity-anchored Gaussian для weighted fallback selection. Per Rule 8 § labels via proximity acceptable, но конкретные значения 0.2/0.55/0.85 произвольны (исторические bucket centers). Будущее: derive anchors из observed silence distribution или absorb в loop policy (Slice 5).
+- **Unified pool collapse ✅ done 2026-05-02.** `_SILENCE_ANCHORS` dict в cognitive_loop.py removed; 3 separate `sync_seeking_fallback_*` lists в prompts.py replaced на единый `sync_seeking_fallback` list of `{text, severity}` dicts. Anchor живёт per-message в data (severity ∈ {0.2, 0.55, 0.85}), не структурирует storage через bucket keys. Decision compute pool'ит весь list (12 entries) с Gaussian weight per-message по своему severity. Equivalence сохранена: same-severity per old-bucket → identical weighting. Future: severity может варьироваться per-message внутри bucket (more fine-grained), либо derive anchors из observed silence distribution.
 
-- **`_SILENCE_ANCHOR_SIGMA = 0.15` Gaussian width** для weighted pool. Структурный hyperparameter (controls sharpness of blending), но конкретное значение произвольно.
-
-- **3 fallback message lists** в `prompts.py` (`sync_seeking_fallback_лёгкий / средний / высокий`) остаются как «прокси-anchors» для proximity weighted pool. Если переходим на единый pool — удалить bucket suffix в keys (deferred — touches translation files).
+- **`_SILENCE_ANCHOR_SIGMA = 0.15` Gaussian width** для weighted pool. Структурный hyperparameter (controls sharpness of blending), но конкретное значение произвольно. Stays.
 
 - **`severity_score` в LLM prompt — numeric `{:.0%}`** placeholder. LLM сам калибрует тон под numeric «уровень молчания 65%» — relies on LLM understanding. Альтернатива: signed labels-with-intensity или separate intensity argument. Stays simple.
 
