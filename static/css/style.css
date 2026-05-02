@@ -2819,6 +2819,23 @@ select {
   border: 1px solid #27272a; border-radius: 4px;
   font-size: 11px; padding: 2px 4px;
 }
+/* Suggested goal coverage chips (LLM extension /tasks/suggest-power).
+   ♻ cover (info, green) / ⚠ violate (warning, amber-red). */
+.plan-suggest-chips {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  padding: 4px 6px; font-size: 10px;
+}
+.plan-suggest-chip {
+  display: inline-flex; align-items: center;
+  padding: 2px 6px; border-radius: 999px;
+  border: 1px solid transparent;
+}
+.plan-suggest-chip.cover {
+  background: #052e16; color: #86efac; border-color: #14532d;
+}
+.plan-suggest-chip.violate {
+  background: #3f1d1d; color: #fca5a5; border-color: #7f1d1d;
+}
 
 .plan-add-form {
   /* Две строки: (1) широкий input названия, (2) category/time/link/диф/Add.

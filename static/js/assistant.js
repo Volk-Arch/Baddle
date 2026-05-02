@@ -4958,6 +4958,17 @@ async function tasksSuggestPower() {
     }
     const data = await r.json();
     _powerSetGrid('#tasks-power-grid', data);
+    // Pre-select covers (recurring/oneshot) в multi-select goals
+    const goalsSel = document.getElementById('tasks-goals');
+    if (goalsSel && Array.isArray(data.covers)) {
+      const coverSet = new Set(data.covers);
+      Array.from(goalsSel.options).forEach(o => {
+        if (coverSet.has(o.value)) o.selected = true;
+      });
+    }
+    // Render warnings: covers (info) + violates (warning chip)
+    _renderPowerSuggestionChips('#tasks-power-actions-host',
+                                  data.covers, data.violates);
     if (msg) {
       msg.className = 'plan-power-msg ok';
       const tip = data.llm_ok ? (data.reason || 'готово')
@@ -4969,10 +4980,37 @@ async function tasksSuggestPower() {
   }
 }
 
+// Render covers/violates chips под Power inputs actions row.
+// Hostsel — селектор контейнера в котором мы создаём/обновляем .plan-suggest-chips.
+function _renderPowerSuggestionChips(hostSel, covers, violates) {
+  const actions = document.querySelector(hostSel) ||
+                  document.querySelector('.plan-power-details .plan-power-actions');
+  if (!actions) return;
+  const parent = actions.parentElement;
+  if (!parent) return;
+  let row = parent.querySelector('.plan-suggest-chips');
+  if (row) row.remove();
+  const cov = Array.isArray(covers) ? covers : [];
+  const vio = Array.isArray(violates) ? violates : [];
+  if (!cov.length && !vio.length) return;
+  row = document.createElement('div');
+  row.className = 'plan-suggest-chips';
+  const fmt = (gid, kind) => {
+    const text = _tasksGoalsCache[gid] || gid;
+    return `<span class="plan-suggest-chip ${kind}" title="${kind === 'cover' ? 'продвигает цель' : 'нарушает constraint'}: ${_esc(text)}">${kind === 'cover' ? '♻' : '⚠'} ${_esc(text.slice(0,30))}</span>`;
+  };
+  row.innerHTML = cov.map(g => fmt(g, 'cover')).join('') +
+                  vio.map(g => fmt(g, 'violate')).join('');
+  parent.insertBefore(row, actions.nextSibling);
+}
+
 function tasksClearPower() {
   _powerClearGrid('#tasks-power-grid');
   const msg = document.getElementById('tasks-power-msg');
   if (msg) { msg.className = 'plan-power-msg'; msg.textContent = ''; }
+  // Снять suggest chips
+  const chips = document.querySelector('.plan-power-details .plan-suggest-chips');
+  if (chips) chips.remove();
 }
 
 async function tasksAddNew() {
@@ -5189,6 +5227,33 @@ async function tasksSuggestEstimates(id) {
     }
     const data = await r.json();
     _powerSetGrid(`#estimates-grid-${id}`, data);
+    // Pre-select covers в editor goals select
+    const goalsSel = document.getElementById(`estimates-goals-${id}`);
+    if (goalsSel && Array.isArray(data.covers)) {
+      const coverSet = new Set(data.covers);
+      Array.from(goalsSel.options).forEach(o => {
+        if (coverSet.has(o.value)) o.selected = true;
+      });
+    }
+    // Render chips в editor
+    const editor = document.querySelector(`.plan-estimates-editor[data-task-id="${id}"]`);
+    if (editor) {
+      const existing = editor.querySelector('.plan-suggest-chips');
+      if (existing) existing.remove();
+      const cov = Array.isArray(data.covers) ? data.covers : [];
+      const vio = Array.isArray(data.violates) ? data.violates : [];
+      if (cov.length || vio.length) {
+        const row = document.createElement('div');
+        row.className = 'plan-suggest-chips';
+        const fmt = (gid, kind) => {
+          const text = _tasksGoalsCache[gid] || gid;
+          return `<span class="plan-suggest-chip ${kind}">${kind === 'cover' ? '♻' : '⚠'} ${_esc(text.slice(0,30))}</span>`;
+        };
+        row.innerHTML = cov.map(g => fmt(g, 'cover')).join('') +
+                        vio.map(g => fmt(g, 'violate')).join('');
+        editor.appendChild(row);
+      }
+    }
     if (msg) {
       msg.className = 'plan-power-msg ok';
       msg.textContent = (data.llm_ok ? (data.reason || 'готово')

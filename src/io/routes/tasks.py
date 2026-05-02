@@ -174,20 +174,27 @@ def tasks_estimates(tid: str):
 
 @assistant_bp.route("/tasks/suggest-power", methods=["POST"])
 def tasks_suggest_power():
-    """Body: {text, category?}. Returns suggested Power inputs для add_task UI.
+    """Body: {text, category?}. Returns suggested Power inputs + goal coverage
+    для add_task UI.
 
-    - V, U: LLM-classification по тексту (`src/llm/task_power.classify_power_inputs`).
-            None если LLM недоступен.
+    - V, U, reason: LLM-classification по тексту.
+    - covers: list[goal_id] — какие open recurring/oneshot цели задача
+              продвигает. Pre-fills multi-select.
+    - violates: list[goal_id] — какие open constraints задача нарушает.
+                Frontend показывает warning chip.
     - interest: `rgk.category_interest_estimate(category)` — per-category
                 complete/abandon ratio. Identity 0.5 до min_samples.
-    - contours: `_default_contours_for_category(category, rgk=...)` — посterior
-                если ≥5 completed tasks с explicit contours, иначе hardcoded
-                prior per-category.
+    - contours: `_default_contours_for_category(category, rgk=...)`.
 
-    Не пишет в storage. Caller (frontend) fills sliders из response, user
-    может modify перед /tasks/add. Explicit user input всегда wins.
+    Goal coverage — это **suggestion для declared intent** (`task.parent_goal_ids`).
+    Goal progress всё равно идёт через activity_log layer — см.
+    [docs/three-levels.md].
 
-    Returns: {ok, V?, U?, interest, contours, reason?, llm_ok}.
+    Не пишет в storage. Caller fills UI из response, user может modify перед
+    /tasks/add. Explicit user input всегда wins.
+
+    Returns: {ok, V?, U?, interest, contours, covers?, violates?,
+              reason?, llm_ok}.
     """
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
@@ -195,9 +202,24 @@ def tasks_suggest_power():
         return jsonify({"ok": False, "error": "text required"}), 400
     category = data.get("category") or None
 
-    # LLM V/U classification (best-effort).
+    # Pull open goals для LLM goal coverage classification.
+    open_goals: list = []
+    try:
+        from ...storage import goals_store
+        all_goals = goals_store.list_goals(status="open", limit=50)
+        # Slim — только нужные fields LLM'у.
+        open_goals = [
+            {"id": g.get("id"), "text": g.get("text"),
+             "kind": g.get("kind") or "oneshot"}
+            for g in all_goals if g.get("id")
+        ]
+    except Exception as e:
+        log.debug(f"suggest-power: open goals fetch failed: {e}")
+
+    # LLM V/U + covers/violates classification (best-effort).
     from ...llm.task_power import classify_power_inputs
-    vu = classify_power_inputs(text, category=category)
+    vu = classify_power_inputs(text, category=category,
+                                 goals=open_goals or None)
     llm_ok = vu is not None
 
     # interest + contours from РГК substrate (no LLM).
@@ -225,6 +247,10 @@ def tasks_suggest_power():
         out["U"] = vu["U"]
         if vu.get("reason"):
             out["reason"] = vu["reason"]
+        if "covers" in vu:
+            out["covers"] = vu["covers"]
+        if "violates" in vu:
+            out["violates"] = vu["violates"]
     return jsonify(out)
 
 

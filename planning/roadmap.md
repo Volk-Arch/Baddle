@@ -11,6 +11,7 @@
 > - [docs/continuous-substrate.md](../docs/continuous-substrate.md) — concept + per-slice rubric + live deferred items (acceptable Rule 8/9 exceptions). Все 17 slices ✅ closed (substrate 0a-0h + decision-layer 1-9); 0g+ единственный deferred (active candidate).
 > - [docs/power.md](../docs/power.md) — концепты Power (V/U/P/interest/chem_state/contours) + connection с substrate.
 > - [docs/loop-engine.md](../docs/loop-engine.md) — реализация loop engine (5 петель + Dispatcher policy + Power vector cost). Slice 5 closed.
+> - [docs/three-levels.md](../docs/three-levels.md) — mental model goal / task / activity + linkage rules + deferred gaps.
 > - [breathing-mode.md](breathing-mode.md) — Tier 2 design spec.
 > - [card-branching-design.md](card-branching-design.md) — Open arch #5 implementation план: card как primitive ветвления графа (~6-7ч pilot).
 > - [../docs/resonance-prompt-preset.md](../docs/resonance-prompt-preset.md) — chat UI 🔵/🔴 preset (✅ done 2026-04-30).
@@ -31,9 +32,9 @@
 
 ## 📍 Где сейчас
 
-**End of 2026-05-02 (W14 polish + Open углы cleanup; Rule 9 + Slice 0 + decision layer continuous: Slices 1-9 closed; Power inputs UI + auto-inference + Multi-goal task attachment closed todo-20).**
+**End of 2026-05-02 (W14 polish + Open углы cleanup; Rule 9 + Slice 0 + decision layer continuous: Slices 1-9 closed; Power inputs UI + auto-inference + Multi-goal task attachment + LLM goal coverage classification closed todo-20).**
 
-782 passed. Pyflakes 0. Substrate level Rule 9 closed:
+788 passed. Pyflakes 0. Substrate level Rule 9 closed:
 - 8 axes держат `PersonalState(mean, var, evidence)` posterior с median-person prior
 - 25+ sensors (HRV + 6 proxies + checkin/ach/gaba/surprise/conflict/RPE/activity_log/task feedback)
 - Per-category posteriors replaced W16.3 `calibration.json`
