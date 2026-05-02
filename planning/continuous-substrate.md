@@ -443,7 +443,7 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 | **0e** Task feedback loop | ✅ | `1afa1df` | complete/abandon/revise → personal_categories; replaces W16.3 calibration.json |
 | **0f** activity_log signals | ✅ | `1fb89b3` | session_duration / rest_gap → personal posteriors |
 | **0g** Personal τ recovery tracker | ✅ | `8611284` | Sustained-signal state machine; observable `personal_tau_s` |
-| **0h** Sync_error feedback (B4-style) | ⏳ deferred | — | Откладывается в Slice 5 (B4_Calibration loop) — feedback живёт там естественно |
+| **0h** Sync_error feedback (B4-style) | ✅ via Slice 5 | — | Absorbed в `B4_Calibration` loop ([src/capacity/loop_engine.py:_activate_b4_calibration](../src/capacity/loop_engine.py)) — `2.5 × min(1.0, sync_err_slow) − 0.5` activation; `is_calibrating()` observable. Active coefficient tuning отдельно — Slice 5b (требует 7-30d data) |
 | **0g+** Replace `Decays.X` для substrate axes EMAs | ⏳ deferred | — | Invasive: ~50 feed call sites + переход на time_const mode. `personal_tau_s` сейчас observable; loop_engine может потреблять его без замены EMA infrastructure |
 
 ### Decision-layer + downstream slices
@@ -460,7 +460,7 @@ posterior_update = bayesian_update(prior, observation_aggregate, evidence_streng
 | **8. consolidation thresholds** | ✅ audit-only | — | См. ниже § Slice 8 audit |
 | **9. final audit** | ✅ done | — | См. ниже § Slice 9 final audit |
 
-**Total estimate** на оставшиеся (2-5, 7-9): ~14-20ч.
+**Status:** все decision-layer slices ✅ closed. Substrate-stack: 0a-0h ✅; 0g+ ⏳ deferred (active candidate в roadmap).
 
 ### Convention: каждый closed slice фиксирует deferred items
 
