@@ -1876,6 +1876,14 @@ const _SYNDROME_RU_INFO = {
     label: 'Flat-precision — всё одинаково',
     desc: 'Сдвиг: precision collapsed на всех axes. Признаки: ничего не выделяется как важное, апатия. Что помогает: behavioral activation — крошечные действия без оценки результата.',
   },
+  attention_fragmentation: {
+    label: 'Attention-fragmentation — DMN перетягивает',
+    desc: 'СДВГ-like signature: сложно переключиться **в фокус** из default mode (mind-wandering). DMN drift доминирует над TPN (task-positive). Под капотом: высокая ACh-пластичность без anchor + неустойчивая aperture + низкая GABA. Что помогает: внешние якоря (явные context boundaries), single-task blocks с timer, accept DMN drift в коротких блоках вместо борьбы с ним. **Note:** точное detection требует time-in-DMN-vs-TPN observable (deferred — roadmap).',
+  },
+  novelty_alarm: {
+    label: 'Novelty-alarm — реакция на неизвестность',
+    desc: 'ПТСР-like signature: сильная реакция на любую новую/неизвестную ситуацию. Baseline NE elevated, amplified surprise spike + slow recovery после triggers. Что помогает: predictability buffer — явные ритуалы перед unknown events, explicit pre-warm (предварительный обзор), recovery windows после exposure. **Note:** точное detection требует surprise-amplitude-at-novel + recovery time observables (deferred — roadmap).',
+  },
 };
 
 const _PRECISION_GENERAL_HELP = (

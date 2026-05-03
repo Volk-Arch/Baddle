@@ -26,7 +26,33 @@ def test_anchors_count_4f_plus_signatures():
     sig = [a for a in anchors if a["category"] == "signature"]
     assert len(f4) == 4
     assert {a["key"] for a in f4} == {"fight", "flight", "freeze", "fawn"}
-    assert len(sig) >= 3
+    sig_keys = {a["key"] for a in sig}
+    # 4 базовых syndrome anchors + 2 новых (attention_fragmentation, novelty_alarm)
+    assert "attention_fragmentation" in sig_keys
+    assert "novelty_alarm" in sig_keys
+    assert len(sig) >= 6
+
+
+def test_attention_fragmentation_anchor_pulls_commitment_right():
+    """High attention_fragmentation proximity → commitment scale shifts
+    к 'Constant switching' (right)."""
+    from src.substrate.precision_map import precision_scales
+    prox = {"attention_fragmentation": 0.5, "freeze": 0.05, "sensory_lock": 0.05}
+    scales = precision_scales(prox)
+    commitment = next(s for s in scales if s["key"] == "commitment")
+    assert commitment["position"] > 0.3
+    assert commitment["dominant_side"] == "right"
+
+
+def test_novelty_alarm_anchor_pulls_action_yield():
+    """High novelty_alarm → action_under_stress shift к 'yield' (right).
+    Reactive avoidance — а не push through."""
+    from src.substrate.precision_map import precision_scales
+    prox = {"novelty_alarm": 0.5, "fight": 0.05, "hyperarousal": 0.05}
+    scales = precision_scales(prox)
+    action = next(s for s in scales if s["key"] == "action_under_stress")
+    assert action["position"] > 0.3
+    assert action["dominant_side"] == "right"
 
 
 def test_proximities_sum_to_one():
@@ -434,7 +460,7 @@ def test_precision_profile_endpoint_smoke():
     assert "4f_anchor_proximities" in data
     assert "4f_behavior" in data
     assert "anchors" in data
-    assert len(data["anchors"]) == 8  # 4 4F + 4 syndrome
+    assert len(data["anchors"]) == 10  # 4 4F + 6 syndrome (incl. att_frag + novelty_alarm)
 
 
 def test_no_attribution_when_not_r2_stress(monkeypatch):

@@ -189,6 +189,7 @@ Single source of truth для известного tech debt и documented от�
 | 1   | **Resonance EN i18n** — все probe questions / briefing axis labels / refine prompts только RU                                              | `src/transfer/analogies.py` `QUESTIONS` + `src/process/briefings.py` `_AXIS_LABELS_RU` + `static/js/assistant.js` probe modal | Для второго юзера русскоговорящего — не блокер. До B2C — добавить EN versions всех strings (~1-2ч если делать целиком). Можно поэтапно по мере появления EN-юзеров |
 | 2   | **Resonance refine examples narrow source** — `pull_resonance_examples` читает только `analogies_log.jsonl` (accepted answers). Не включает `user_chat` / accepted feedback / morning briefing engagement | `src/transfer/refine.py` | Расширить source до broader user-style sample: workspace nodes `actor='user'` + accepted feedback context. ~30-60 мин. Block: убедиться что quality > noise |
 | 3   | **Resonance embedding sync API call** — `_resonance_score` делает `api_get_embedding` на каждый user submit (~2-3s latency)                                                | `src/transfer/analogies.py` apply_response | Async: показать accepted state immediately, blend chem в background. Или batched через workspace.add. Не блокер пока latency приемлима. ~1-2ч |
+| 4   | **Precision anchors `attention_fragmentation` + `novelty_alarm` — chem-only approximation** — детектируются через current chem profile (NE/ACh/GABA + variance), но точные signatures требуют explicit observables | `src/substrate/precision_map.py` ALL_ANCHORS | Add **`time_in_dmn_vs_tpn` ratio observable** — heartbeat tracks DMN-tick vs TPN-tick fraction (для attention_fragmentation precision). Add **`surprise_amplitude_at_novel`** + **`recovery_time_after_trigger`** observables (для novelty_alarm). Hooks в cognitive_loop._check_dmn + surprise detector. **~3-4ч**. Block: 2-4 нед data чтобы baseline установился. Без них anchor proximity = best-effort через chem |
 
 ---
 
@@ -226,10 +227,6 @@ Single source of truth для известного tech debt и documented от�
 - [ ] Глютамат
 - [ ] 2 папки графа
 - [ ] генерить несколько вариантов до записи через ллм
-- [ ] Аутизм итп https://habr.com/ru/articles/1030398/
-- [ ] 4 стратегии выживания https://habr.com/ru/articles/1030644/
-- [ ] кодирование днк https://habr.com/ru/articles/1028184/
-- [ ] кодирование информации https://habr.com/ru/articles/1030334/
 - [ ] **Desktop notifications** — alerts работают только пока вкладка открыта. MVP: `pystray` + `plyer`. **~2-3ч**.
 - [ ] **#3 Зачем циклы если всё в графе?** (P5/R3) DMN блуждает по нодам, находит паттерны. *Мнение:* **не делать** — замена предсказуемой системы на stochastic.
 - [ ] **#5 Recurring = циклический goal-узел** (P4/R3). Только после доказательства #3.

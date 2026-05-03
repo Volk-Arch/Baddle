@@ -78,6 +78,27 @@ _SIGNATURE_ANCHORS = [
         {"all_precision_low": True},
         "💧", "Flat-precision",
         "Behavioral activation: tiny actions без оценки результата."),
+    # СДВГ-like (attention fragmentation): DMN перетягивает в default mode
+    # с TPN. Difficulty переключаться **в фокус** не из-за low DA, а из-за
+    # high ACh-plasticity без anchor + low aperture stability.
+    # Прокси через chem; точное detection требует time_in_dmn_vs_tpn ratio
+    # observable (deferred — roadmap).
+    ("attention_fragmentation", 0.45, 0.30, 0.55, 0.90, 0.25,
+        {"plasticity_high_precision": True, "aperture_unstable": True,
+         "gaba_low_precision": True},
+        "🧩", "Attention-fragmentation",
+        "Внешние якоря: явные context boundaries, single-task blocks с timer, "
+        "DMN drift accept'ить (не наказывать за wandering — короче блоки)."),
+    # ПТСР-like (novelty alarm): сильная реакция на любую неизвестность.
+    # Baseline NE elevated + amplified surprise + slow recovery после triggers.
+    # Прокси через chem; точное detection требует surprise_amplitude_at_novel
+    # observable + recovery time tracking (deferred — roadmap).
+    ("novelty_alarm", 0.40, 0.25, 0.95, 0.50, 0.20,
+        {"valence_unstable": True, "gaba_low_precision": True,
+         "all_precision_low": True},
+        "🚨", "Novelty-alarm",
+        "Predictability buffer: явные ритуалы перед unknown events, "
+        "explicit pre-warm на новое, recovery windows после exposure."),
 ]
 
 ALL_ANCHORS = _4F_ANCHORS + _SIGNATURE_ANCHORS
@@ -270,7 +291,7 @@ _SCALE_DEFS = [
                     "advice": "Reality-grounding: записывай predictions vs outcomes."},
         "right": {"key": "sensory", "label": "Сенсорные сигналы",
                     "emoji": "🎯",
-                    "anchors_pos": ["sensory_lock", "flight"],
+                    "anchors_pos": ["sensory_lock", "flight", "novelty_alarm"],
                     "advice": "Доверяй своим суждениям consistently. Less external override."},
     },
     {
@@ -282,7 +303,7 @@ _SCALE_DEFS = [
                     "advice": "Yield тоже валидно — не каждый стресс надо пробивать силой."},
         "right": {"key": "yield", "label": "Уступить / switch",
                     "emoji": "🚪",
-                    "anchors_pos": ["freeze", "fawn", "flight"],
+                    "anchors_pos": ["freeze", "fawn", "flight", "novelty_alarm"],
                     "advice": "Иногда push даёт результат — пробуй удержать импульс на критичной задаче."},
     },
     {
@@ -294,8 +315,8 @@ _SCALE_DEFS = [
                     "advice": "Switch разрешён — длинные блоки не обязательно лучше."},
         "right": {"key": "switch", "label": "Constant switching",
                     "emoji": "⚡",
-                    "anchors_pos": ["hyperarousal", "flight"],
-                    "advice": "Notification batching, sustained focus blocks 25-45мин."},
+                    "anchors_pos": ["hyperarousal", "flight", "attention_fragmentation"],
+                    "advice": "Notification batching, sustained focus blocks 25-45мин. Внешние якоря для focus."},
     },
     {
         "key": "agency",
