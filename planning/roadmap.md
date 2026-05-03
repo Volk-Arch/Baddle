@@ -206,6 +206,7 @@ Single source of truth для tactical fixes — отклонения от ди�
 | 24 | **`_briefActionHtml` defined 3 times в assistant.js** — same logic в трёх places (card_chat restore / morning_briefing restore / renderMorningBriefingCard live) | `static/js/assistant.js:685, 734, 3939` | Extract module-level (как `_briefItemsHtml` сделан single). Net diff: −30 LOC. Связан с W17 frontend split (там попадёт в `cards.js`). ~30мин. |
 | 25 | **Hardcoded `stable_threshold=0.8` replicated** 4+ раз | `src/process/nand.py:39, 186, 391, dmn_runners.py:188, assistant_exec.py:1105` | Module constant `STABLE_THRESHOLD = 0.8` в `nand.py` (single source). ~15мин. |
 | 26 | **`threshold=0.91` hardcoded vs `neural_threshold` setting** — `settings.json:neural_threshold=0.91` существует, но `nand.py:391` и `night_cycle.py:788` используют hardcoded value | `src/process/nand.py:391`, `src/process/night_cycle.py:788`, `src/data/settings.json` | Либо использовать `get_neural_defaults()["threshold"]`, либо удалить setting если не consumed. Inconsistent path potentially confusing. ~30мин trace + decision. |
+| 27 | **`USER_VALENCE_FEEDBACK` dead + `USER_DOPAMINE_FEEDBACK` misnamed** — `USER_VALENCE_FEEDBACK = 0.9` declared в `Decays` но **никогда не used**. `USER_DOPAMINE_FEEDBACK = 0.9` used в `rgk.py:811` как decay для **valence.feed()** (не dopamine). Leftover после Slice 0g refactor — name historically referenced dopamine но axis migrated. | `src/substrate/ema.py:85-86`, `src/substrate/rgk.py:811` | Rename usage → `USER_VALENCE_FEEDBACK`; drop `USER_DOPAMINE_FEEDBACK`. ~10мин. |
 
 ---
 
@@ -314,7 +315,11 @@ Single source of truth для tactical fixes — отклонения от ди�
 
 Substrate scan на duplicate/overlap. Findings recorded:
 - **Clean:** sync_error compute (single via `compute_sync_error(rgk)` + 2 EMAs different windows); named_state (single via `nearest_named_state`); capacity_pressure (single via `rgk.project("capacity")`); precision_profile vs named_state (разные axes); singletons CognitiveState/RGK shared; calibration channels (B4 + LoopCal + category_*) — разные scopes; JsonlStore single primitive used 6 stores; HTTP single source (api_backend); `_briefItemsHtml` extracted single; `_esc` single source.
-- **TDs added:** #18 (nand double update_neurochem), #19 (aux axes dual storage EMA+posterior), #20 (5 probe detectors overlap potential), #21 (thread safety RGK), #22 (clamp01 dup × 3 + 95 inline), #23 (`_sig` 2× в одном файле), #24 (`_briefActionHtml` 3×), #25 (`stable_threshold=0.8` 4× hardcoded), #26 (`threshold=0.91` hardcoded vs `neural_threshold` setting inconsistent).
+- **TDs added:** #18 (nand double update_neurochem), #19 (aux axes dual storage EMA+posterior — incomplete Slice 0g migration), #20 (5 probe detectors overlap potential), #21 (thread safety RGK), #22 (clamp01 dup × 3 + 95 inline), #23 (`_sig` 2× в одном файле), #24 (`_briefActionHtml` 3×), #25 (`stable_threshold=0.8` 4× hardcoded), #26 (`threshold=0.91` hardcoded vs `neural_threshold` setting inconsistent), #27 (`USER_VALENCE_FEEDBACK` dead + `USER_DOPAMINE_FEEDBACK` misnamed).
+- **Endpoints:** 117 declared, 101 fetched. Diff включает Lab page-only (graph/horizon-feedback, render-node, etc.), Forgotten-to-wire (patterns viewer, sensor lab, etc.) — intentional, not dead.
+- **Settings:** все 20 keys consumed ≥2× — no dead settings.
+- **CATEGORIES** — single source `user_profile.py:26`, imported в 2 routes. Clean.
+- **`cosine_similarity`** — single source `substrate/distinct.py`, used 6× через imports. Clean.
 - **15 EMAs в RGK**: 5×2 chem + 3 aux + 4 predictive + 1 system self + 4 pressure. All designed для разных purposes.
 - **22 detectors** в detectors.py — trigger-overlap audit deferred (TD #20).
 - **30k LOC scan** показал большинство abstractions clean (single source). Real duplicates — utility helpers (clamp), local `_sig`, frontend handlers (`_briefActionHtml`), constant scattering (`stable_threshold` / `threshold=0.91`). Все cleanable но не блокирующие.
