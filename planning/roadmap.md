@@ -221,7 +221,9 @@ Single source of truth для tactical fixes — отклонения от ди�
 | 39 | **transfer/ + sensors/stream.py bypass JsonlStore primitive** — Crystal pass 2026-05-01 migrated 6 storage modules на `JsonlStore` primitive (goals_store/activity_log/tasks/checkins/prime_directive/plans). 3 jsonl writers остались raw: `transfer/analogies.py:315-322 _append_log` + `transfer/refine.py:166-180 log_refinement` + `sensors/stream.py:138-141 raw f.write`. Каждый держит свой `with open(FILE, "a"): f.write(json.dumps + '\n')` + own replay logic (analogies has `_ensure_state_replayed`). Inconsistent с rest of codebase. | `src/transfer/analogies.py:315-322, 204-232`, `src/transfer/refine.py:166-180`, `src/sensors/stream.py:138-141` | (a) **transfer/** migrate easy — обычный append + `JsonlStore.replay(fold_fn)` matches `_ensure_state_replayed` pattern (~1ч). (b) **sensors/stream** trickier — special `RR_DOWNSAMPLE = 10` (writes only every 10th RR). JsonlStore primitive не имеет downsample concept; либо extend primitive (`append(entry, persist_predicate=...)`), либо keep stream raw (document why). Recommended: migrate transfer/ now, leave stream/ documented как special case. ~1-2ч transfer + ~30мин stream documentation. |
 | 40 | **`_SYS_DECAYS` inconsistent — 2 of 5 axes use raw literals** — `src/substrate/rgk.py:126-132` defines `_SYS_DECAYS` для Resonator. 3 axes используют named consts (`gain: Decays.NEURO_DOPAMINE`, `hyst: Decays.NEURO_SEROTONIN`, `aperture: Decays.NEURO_NOREPINEPHRINE`), 2 (plasticity, damping) используют raw `0.9` / `0.95`. Mismatch — Decays registry was the «central decay registry» convention (ema.py:62-67 «все EMA decay-параметры в одном месте»). Plasticity/damping были added позже в 5-axis expansion 2026-04-25, не получили named consts. | `src/substrate/rgk.py:126-132` _SYS_DECAYS, `src/substrate/ema.py:69-90` Decays class | Add `Decays.NEURO_PLASTICITY = 0.9` + `Decays.NEURO_DAMPING = 0.95` (с inline comment про ACh/GABA system-side behavior) → use в `_SYS_DECAYS`. ~5мин. |
 | 41 | **`tau_in=0.3` / `tau_out=0.7` magic numbers scattered 4 sites** — distinct/NAND zone thresholds. CognitiveState класс инициализирует `self.tau_in/tau_out` в `__init__` (horizon.py:82-83), но defaults `0.3/0.7` repeated в `distinct_decision(d, tau_in=0.3, tau_out=0.7)` (distinct.py:49) + `_classify_zones(candidates, tau_in=0.3, tau_out=0.7)` (assistant_exec.py:320) + fallback `getattr(_live, "tau_in", 0.3)` (assistant_exec.py:1085-1086). Same pattern что TD #25/#26: literals scatter без named const. | `src/substrate/distinct.py:49`, `src/substrate/horizon.py:82-83`, `src/process/assistant_exec.py:320, 1085-1086` | Module const `DEFAULT_TAU_IN = 0.3` + `DEFAULT_TAU_OUT = 0.7` в `src/substrate/distinct.py` (где defined main `distinct_decision` function). Replace literals в 3 dependent sites. ~15мин + tests. |
-| 42 | **Dead defensive `hasattr` checks для always-initialized RGK/CognitiveState attrs** — `src/capacity/loop_engine.py:279, 281` `if hasattr(rgk, "_prev_loop_activations")` + `:281 if hasattr(rgk, "_prev_sync_err_slow") or prev_sync is None` — но RGK `__init__` always инициализирует обе attrs (rgk.py:273-274). Аналогично `src/substrate/horizon.py:357 if not hasattr(self, '_pending_state')` — но `__init__` инициализирует `self._pending_state = None; self._pending_count = 0` (lines 72-73). | `src/capacity/loop_engine.py:279-282`, `src/substrate/horizon.py:357-359` | Drop dead `hasattr` branches — always True. Simplify в direct assignment. Net diff: −6 LOC, removes confusing conditionals. ~10мин. |
+| 42 | **Dead defensive `hasattr` / `getattr` checks для always-initialized attrs** — `loop_engine.py:279, 281` (RGK `_prev_*` initialized at rgk.py:273-274) + `horizon.py:357` (CognitiveState `_pending_state` initialized at horizon.py:72-73) + `bookkeeping.py:403-404` (CognitiveLoop `_latest_dominant_loop`/`_latest_loop_activations` initialized at cognitive_loop.py:345-346) + `detectors.py:778` (RGK `focus_residue` initialized at rgk.py:324). Все attrs always present. | `src/capacity/loop_engine.py:279-282`, `src/substrate/horizon.py:357-359`, `src/process/bookkeeping.py:403-404`, `src/process/detectors.py:778` | Drop dead `hasattr` / `getattr(obj, "X", default)` branches — replace с direct access. Net diff: −10+ LOC, removes confusing conditionals. ~15мин. |
+| 43 | **Physical state detection magic numbers (3 thresholds in `detectors.py`)** — `coh >= 0.25` ([detectors.py:152](src/process/detectors.py:152) coherence_crit gate) + `hrv >= 0.4` ([detectors.py:1229](src/process/detectors.py:1229) physical_strain_probe gate) + `ne < 0.7` ([detectors.py:1226](src/process/detectors.py:1226) physical_strain_probe gate). Three hardcoded thresholds в same conceptual area («физическое перенапряжение») без named consts. Если калибровка покажет что threshold должен сместиться (e.g. 0.4→0.45), три места править. | `src/process/detectors.py:152, 1226, 1229` | Module-level consts в detectors.py: `HRV_COHERENCE_CRITICAL = 0.25`, `HRV_COHERENCE_STRAIN_GATE = 0.4`, `NE_STRAIN_GATE = 0.7`. Replace literals. ~15мин + tests. |
+| 44 | **`strength < 0.1` magic threshold в `_check_user_surprise`** — [bookkeeping.py:312](src/process/bookkeeping.py:312) drops sub-noise user_surprise observations. Comment explains rationale «sub-noise level <0.1 skip — нет смысла записывать silent observations». But threshold itself hardcoded vs other strength checks использующих named consts (`stable_threshold` etc.). Per Slice 7 rubric continuous gate должен быть calibratable. | `src/process/bookkeeping.py:307-313` | Module const `USER_SURPRISE_NOISE_FLOOR = 0.1` в `bookkeeping.py` или `cognitive_loop.py` (где другие user_surprise constants live). Bonus: makes calibratable later если silent-observation data shows different floor. ~10мин. |
 
 ---
 
@@ -323,6 +325,57 @@ Single source of truth для tactical fixes — отклонения от ди�
 - **Астроциты как pattern** — split active/housekeeping.
 - **Профессия + увлечения** в onboarding для personalization.
 - **Ответы в карточках** — pattern из `analogy_probe` → Open Q #5 (card branching).
+
+---
+
+### Subsystem audit: process/ (2026-05-03 +4)
+
+7-step subsystem audit per `audit-playbook.md` § Subsystem audit. **11013 LOC** across 18 files — biggest subsystem. Top files: detectors 1753, assistant_exec 1511, cognitive_loop 1330, suggestions 867, nand 867, night_cycle 861, bookkeeping 744, briefings 499.
+
+**Inventory clean:** pyflakes 0. Legacy/shim/backward-compat mentions ~25 — most historical context comments documenting refactor history (W14.7 split, Slice 5 migration) — not actual legacy code.
+
+**Per-row rubric findings:**
+- **TD #42 deepened** — defensive `hasattr` / `getattr` checks extended scope: `bookkeeping.py:403-404` (`_latest_dominant_loop`/`_latest_loop_activations`) + `detectors.py:778` (`focus_residue`) — both always-initialized. Now spans 3 subsystems (capacity + substrate + process).
+- **TD #43** — 3 physical state detection magic numbers in `detectors.py`: HRV coherence 0.25/0.4 + NE 0.7. Same domain (physical_strain), no named consts.
+- **TD #44** — `strength < 0.1` magic в `bookkeeping.py:312` user_surprise noise floor.
+
+**Verified existing TDs hit process/:**
+- TD #18 (`nand.py:506-507` double `update_neurochem`) ✓
+- TD #20 (5 probe detectors `analogy_probe` overlap) ✓
+- TD #25 (`stable_threshold=0.8` 4× в `nand.py` + `dmn_runners.py` + `assistant_exec.py`) ✓
+- TD #26 (`threshold=0.91` hardcoded в `nand.py:391` + `night_cycle.py:788`) ✓
+- TD #28 (overload cluster 4 detectors) ✓
+- TD #29 (`BRIDGE_KINDS` `dmn_deep_research` mismatch) ✓
+- TD #30 (`PUSH_KINDS` stale entries) ✓
+- TD #32 (`0.66`/`0.33` overload pressure 9+ sites — process/detectors + briefings + task_state_match все включены) ✓
+- TD #41 (`tau_in/tau_out` defaults `assistant_exec.py:320, 1085-1086`) ✓
+- TD #42 (dead `hasattr`/`getattr`) ✓ extended
+
+**Keep with rubric exception:**
+- `cognitive_loop.py:169-275` 30+ class constants (DMN_INTERVAL=600, NIGHT_CYCLE_INTERVAL=24*3600, REM_RPE_THRESHOLD=0.15, NE_BASELINE=0.3, etc.) — domain-specific tuning per spec, each documented с rationale. Not drift.
+- `detectors.py:559, 637, 713` — «legacy semantic preserving» comments document idempotency safeguard (set state BEFORE building text для exception safety). Defensive resilience pattern, acceptable per rubric.
+- `night_cycle.py:268, 284, 301, 304` — «legacy scout/REM» comments refer к phases of unified 24ч cycle (W14.8 → integrated). Historical context, not legacy code.
+- `cognitive_loop.py:379` — «заменяя legacy `_recent_bridges` deque» comment (refactor history).
+- `cognitive_loop.py:660` — «exception ≠ legacy-compat fallback» — explicit Rule 10 § exception clarification.
+- `detectors.py:485` — «legacy `quiet_after_other` gate» comment (removed feature historical pointer).
+
+**Categories clean:**
+- **Direct substrate mutations** (`_rgk.user.X.value =` в process/) — 0 occurrences. Substrate writes идут через RGK methods only.
+- **Bespoke flows obviating Signal/Dispatcher** — 0 occurrences. Все proactive paths goes через `Signal` → `Dispatcher.dispatch` → `workspace`.
+- **IO+business mixing** — `_load_state` → mutate → `_save_state` patterns idempotency-safe (e.g. detectors.py:712-721 morning_briefing persist), не business mixed.
+
+**TDs added:** #43, #44 (2 new). **TD #42 scope extended** на process/.
+
+**LOC reference per file:**
+- `detectors.py 1753` (22 detectors + DetectorContext + analogy_probe builder + hrv/text surprise computation)
+- `assistant_exec.py 1511` (execute_via_zones + execute_deep + zone classification + collapse logic + horizon snapshot)
+- `cognitive_loop.py 1330` (CognitiveLoop class + Dispatcher orchestration + 12 _check_* delegated to Mixin)
+- `suggestions.py 867` (observation suggestion pipeline + 6 trigger types)
+- `nand.py 867` (NAND tick + emergent zone detection + force_collapse logic)
+- `night_cycle.py 861` (Night class + 24ч cycle + scout/REM/consolidation phases)
+- `bookkeeping.py 744` (BookkeepingMixin + 12 _check_* methods)
+- `briefings.py 499` (morning_briefing assembler + 8 sections)
+- остальные 2581 LOC (dmn_runners 406, intent_router 370, pump 374, signals 366, patterns 400, task_state_match 237, dialectic 106, sentiment 100, yesterday_stats 197, __init__ 25)
 
 ---
 
