@@ -177,7 +177,7 @@ Single source of truth для tactical fixes — отклонения от ди�
 | 13 | **Конус — работает ли auto-сужение/расширение через LLM?** — давний вопрос | `src/api_backend.py` aperture, `loop_engine.py` cone | Audit: трассировать что меняет aperture сейчас. ~1-2ч диагностика. |
 | 14 | **Конус не подключён?** — связано с #13 | `src/io/state.py`, `static/js/cone_live.js` | Часть item #13 — может выясниться что часть data flow поломан. |
 | 15 | **2 папки графа** — graph + lab graph дублирование | `src/memory/graph_logic.py` | Связано с Open Q #4 (Lab-scratch). |
-| 16 | **Поехала вёрстка утренних брифингов** — UI bug | `static/js/assistant.js` brief render | Investigate какие cards визуально съезжают. ~1ч. |
+| ~~16~~ | ~~**Поехала вёрстка утренних брифингов**~~ — closed 2026-05-03. Audit показал что overall layout OK; найден один issue — task-warning chip включал full reason text (309px vs ~110px у других = chip-row breaking). Fix: short label `text[:28]` + `tooltip` field для full reason on hover. CSS `.brief-item { max-width: 220px; ellipsis }` defensive net против будущих overflow. | ~~`static/js/assistant.js` brief render~~ | ✅ done |
 | 17 | **Коллапсы хранить без промежуточных** — если synthesize плохой, intermediate frames всё равно участвуют | `src/process/assistant_exec.py` | После collapse — drop intermediate, keep только final. ~1-2ч. |
 
 ---

@@ -350,10 +350,14 @@ def _briefing_tasks(loop=None) -> Optional[dict]:
         })
         if warn["warn"]:
             reason = (warn["reasons"] or ["state×task mismatch"])[0]
+            # Compact chip — short task name только. Reason живёт в action
+            # button label / tooltip; chip держит chip-shape consistent с
+            # yesterday recap (✓ X / ✕ X — 2-3 слова max).
             items.append({
                 "kind": "violation",   # reuse red-amber chip styling
                 "emoji": "⚠",
-                "label": f"{text[:24]}: {reason[:40]}",
+                "label": text[:28],
+                "tooltip": reason,
             })
     section: dict = {
         "emoji": "📋",

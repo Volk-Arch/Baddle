@@ -2996,6 +2996,8 @@ select {
   border: 1px solid transparent;
   font-size: 10px; line-height: 1.4;
   background: #18181b; color: #d4d4d8;
+  max-width: 220px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
 }
 .brief-item-done {
   background: #052e16; color: #86efac; border-color: #14532d;

@@ -3860,7 +3860,8 @@ function _briefItemsHtml(items) {
     const kind = (it.kind || 'neutral').replace(/[^a-z]/g, '');
     const emoji = _esc(it.emoji || '•');
     const label = _esc(it.label || '');
-    return `<span class="brief-item brief-item-${kind}">${emoji} ${label}</span>`;
+    const tip = it.tooltip ? ` title="${_esc(it.tooltip)}"` : '';
+    return `<span class="brief-item brief-item-${kind}"${tip}>${emoji} ${label}</span>`;
   }).join('');
   return `<div class="brief-items" onclick="briefingExpandYesterday(null, event)" title="нажми для подробного пересказа">${html}</div>`;
 }
