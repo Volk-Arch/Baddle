@@ -232,6 +232,114 @@ Single source of truth для tactical fixes — отклонения от ди�
 
 ---
 
+## 🎯 Closure clusters
+
+Tech debt grouped by **fix pattern**, не by ticket — bundle approach из Crystal Pass 2026-05-01 methodology. Один extract closes несколько TDs одновременно. Ordered by recommended phase (ROI + dependency). **Total estimate: ~12-15ч full closure** (vs ~30-50ч standard «один TD за раз»).
+
+### 🔴 Phase 0 — Critical (~30мин)
+
+| TD | Title | Why first |
+| --- | --- | --- |
+| **#45** | graph_store atomic save | **Single point of failure для всей user history.** cognitive_loop пишет каждые 2 мин — process kill mid-write = corrupted graph.json. Apply pattern из io/state.py (.tmp + replace). |
+
+### 🟢 Phase A — Mechanical drops (~2ч, closes 8-9 TDs)
+
+Низкий risk, нет architectural impact. Bundled в один commit «dead code sweep».
+
+| TD | Cluster | Action |
+| --- | --- | --- |
+| **#23** | _sig duplicate | Extract module-level `_sig(x, gain=6.0)` в rgk.py |
+| **#27** | Dead Decays #1 | Drop `USER_DOPAMINE_FEEDBACK`, rename usage → `USER_VALENCE_FEEDBACK` |
+| **#29** | Silent bug #1 | Add `"dmn_deep_research"` в `BRIDGE_KINDS` frozenset |
+| **#30** | Silent bug #2 | Drop `"alert"`, replace `"scout"` → `"scout_bridge"` в `PUSH_KINDS` |
+| **#33** | Dead Decays #2 | Drop `Decays.CHECKIN_STRESS` + `Decays.CHECKIN_FOCUS` |
+| **#38** | Dead singleton | Drop `metrics.py:_simulator` + `get_simulator()` |
+| **#42** | Defensive cleanup | Drop 5 `hasattr`/`getattr` calls (4 subsystems): loop_engine + horizon + bookkeeping + detectors + briefings |
+| **#44** | Magic threshold | Module const `USER_SURPRISE_NOISE_FLOOR = 0.1` в bookkeeping.py |
+| **#48** | Legacy formats | Drop `/graph/sync` + `/graph/think` legacy branches (string list + parallel-array) — −25 LOC |
+
+### 🟡 Phase B — Magic number consolidation (~3-4ч, closes 7 TDs in one extract)
+
+Все семейство «threshold scattered». Один shared module `src/substrate/thresholds.py` (или per-domain const file) → replace 25+ literals → closes whole cluster atomically.
+
+| TD | Sites | Const name |
+| --- | --- | --- |
+| **#25** | nand×3, dmn_runners, assistant_exec | `STABLE_THRESHOLD = 0.8` |
+| **#26** | nand:391, night_cycle:788, graph.py:64 | `NEURAL_THRESHOLD = 0.91` (или → settings consume) |
+| **#32** | detectors×3, briefings, task_state_match×2, chat.py | `OVERLOAD_PRESSURE_HIGH = 0.66` + `OVERLOAD_PRESSURE_LOW = 0.33` |
+| **#40** | _SYS_DECAYS plasticity/damping | `Decays.NEURO_PLASTICITY = 0.9` + `Decays.NEURO_DAMPING = 0.95` |
+| **#41** | distinct.py, horizon.py, assistant_exec×2 | `DEFAULT_TAU_IN = 0.3` + `DEFAULT_TAU_OUT = 0.7` |
+| **#43** | detectors×3 (HRV physical_strain) | `HRV_COHERENCE_CRITICAL = 0.25` + `HRV_COHERENCE_STRAIN_GATE = 0.4` + `NE_STRAIN_GATE = 0.7` |
+| **#46** | solved_archive:80 (rolls into #25) | (closed automatically с #25) |
+
+### 🟠 Phase C — Convention/format cleanup (~2-3ч, closes 5 TDs)
+
+| TD | Title | Effort |
+| --- | --- | --- |
+| **#22** | clamp01 utility — 3 funcs + 87 inline → `src/utils/clamp.py` `clamp01(x)` | ~1-2ч (search/replace + tests) |
+| **#24** | `_briefActionHtml` 3× в assistant.js → single (rolled into W17 frontend split) | ~30мин |
+| **#35** | `/no_think\n` 79× scattered → `NO_THINK = "/no_think\n"` const в llm/prompts.py | ~30мин |
+| **#39** | transfer/analogies + transfer/refine → `JsonlStore` migration (sensors/stream keep с downsample) | ~1-2ч |
+| **#47** | docs `parent_goal_id` → `parent_goal_ids` (4 docs + tasks.py:958 wording) | ~30мин |
+| **#49** | _CATEGORY_KEYWORDS ↔ _CATEGORY_HINTS shared base | ~1ч |
+
+### 🔵 Phase D — Architectural (~6-10ч, отдельные sessions, closes 6 TDs)
+
+Real thinking required. Не bundle-able — каждое имеет concept boundary.
+
+| TD | Title | Effort |
+| --- | --- | --- |
+| **#18** | nand.tick_nand двойной update_neurochem — root cause analysis (bug или local horizon должен быть RGK clone?) | ~1-2ч |
+| **#19** | Aux axes (valence/agency/burnout) incomplete Slice 0g+ — extend `_AuxAxisProjection` pattern | ~2-3ч |
+| **#20** | 5 probe detectors overlap — session probe budget или priority queue | ~1-2ч |
+| **#21** | Substrate thread safety — `_rgk_write_lock = RLock()` на mutators (RGK + CognitiveState + UserState + JsonlStore policy) | ~2-3ч |
+| **#28** | Overload cluster merge → один `overloaded_state` rich Signal (4 detectors → 1) | ~2-3ч |
+| **#36** | `compute_capacity_indicators(user)` shim — migrate 7 tests на `rgk.project("capacity")` directly | ~30-60мин |
+
+### ⚪ Phase E — Decisions (no code, ~1ч, closes 6-7 TDs)
+
+Add rows в **Decisions table** below; remove из active list. Не fixed но out of cognitive load.
+
+| TD | Decision | Rationale |
+| --- | --- | --- |
+| **#1** | Defer EN i18n до B2C use case | Single-user RU production; EN добавляется когда second user materializes |
+| **#4** | Accept precision anchors chem-only approximation до 2-4 нед data | Explicit observables (`time_in_dmn_vs_tpn`) requires sustained baseline |
+| **#5** | Defer adaptive RMSSD baseline (link to #21 + #19) | Personal posterior pattern — приходит с #19 closure |
+| **#6** | Accept collapse дубли — current quality OK для daily use | LLM diversity_min/seed tuning может позже |
+| **#11** | Mocks adequate, defer real-LM integration tests | Slow path; Polar BLE adapter дает реальный feedback |
+| **#12** | Skip dedicated REM cycle doc — inline в night_cycle.py | Documentation там где код |
+| **#15** | Lab vs main graph — ждём Open Q #4 use data | 1-2 мес daily use покажет |
+
+### 🟣 Phase F — Backlog (separate sessions, не закрытие)
+
+TDs которые requires major design pass — не quick:
+
+| TD | Status |
+| --- | --- |
+| **#2** | Resonance refine examples narrow source — extend pull broader |
+| **#3** | Resonance embedding sync API call — async refactor |
+| **#7** | UserState shim deletion (W10) — ~3-4ч test rewrite |
+| **#8** | Один чат — UI cleanup, ~2ч |
+| **#10** | Cards единый стиль — связан с W17 split |
+| **#17** | Drop intermediate frames в collapse |
+| **#34** | `/briefings/yesterday` GET — decision drop OR wire (Phase E если decision) |
+
+---
+
+## 📈 Closure paths
+
+**Recommended sequence:** Phase 0 → Phase A → Phase B → Phase E → Phase C → Phase D.
+
+- Phase 0 + A + B + E = **~6-8ч**, closes ~25 of 32 TDs (78%). After this — feature work back в фокусе.
+- Phase C — opportunistic между features (~2-3ч background work).
+- Phase D — отдельные «architectural sessions» по одной за раз.
+
+**Альтернатива — single «Crystal Pass 2» session ~6-8ч:** Phase 0 + A + B + C + E в одном marathon (повтор methodology W18 closure 2026-05-01). Phase D остаётся отдельно. Это **самый эффективный путь к финалу** если есть длинный uninterrupted slot.
+
+**Меньше всего риска:** Phase A первым (low-risk drops, pytest зелёный invariant). Phase B второй (magic number consolidation — pure refactor, поведение неизменно). Phase D последним (architectural — там где easiest наплодить новых проблем).
+
+---
+
 ## 📌 Decisions (explicit choices, не tech debt)
 
 | Item | Decision | Re-trigger condition |
