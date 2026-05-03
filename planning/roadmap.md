@@ -224,6 +224,8 @@ Single source of truth для tactical fixes — отклонения от ди�
 | 42 | **Dead defensive `hasattr` / `getattr` checks для always-initialized attrs** — `loop_engine.py:279, 281` (RGK `_prev_*` initialized at rgk.py:273-274) + `horizon.py:357` (CognitiveState `_pending_state` initialized at horizon.py:72-73) + `bookkeeping.py:403-404` (CognitiveLoop `_latest_dominant_loop`/`_latest_loop_activations` initialized at cognitive_loop.py:345-346) + `detectors.py:778` (RGK `focus_residue` initialized at rgk.py:324). Все attrs always present. | `src/capacity/loop_engine.py:279-282`, `src/substrate/horizon.py:357-359`, `src/process/bookkeeping.py:403-404`, `src/process/detectors.py:778` | Drop dead `hasattr` / `getattr(obj, "X", default)` branches — replace с direct access. Net diff: −10+ LOC, removes confusing conditionals. ~15мин. |
 | 43 | **Physical state detection magic numbers (3 thresholds in `detectors.py`)** — `coh >= 0.25` ([detectors.py:152](src/process/detectors.py:152) coherence_crit gate) + `hrv >= 0.4` ([detectors.py:1229](src/process/detectors.py:1229) physical_strain_probe gate) + `ne < 0.7` ([detectors.py:1226](src/process/detectors.py:1226) physical_strain_probe gate). Three hardcoded thresholds в same conceptual area («физическое перенапряжение») без named consts. Если калибровка покажет что threshold должен сместиться (e.g. 0.4→0.45), три места править. | `src/process/detectors.py:152, 1226, 1229` | Module-level consts в detectors.py: `HRV_COHERENCE_CRITICAL = 0.25`, `HRV_COHERENCE_STRAIN_GATE = 0.4`, `NE_STRAIN_GATE = 0.7`. Replace literals. ~15мин + tests. |
 | 44 | **`strength < 0.1` magic threshold в `_check_user_surprise`** — [bookkeeping.py:312](src/process/bookkeeping.py:312) drops sub-noise user_surprise observations. Comment explains rationale «sub-noise level <0.1 skip — нет смысла записывать silent observations». But threshold itself hardcoded vs other strength checks использующих named consts (`stable_threshold` etc.). Per Slice 7 rubric continuous gate должен быть calibratable. | `src/process/bookkeeping.py:307-313` | Module const `USER_SURPRISE_NOISE_FLOOR = 0.1` в `bookkeeping.py` или `cognitive_loop.py` (где другие user_surprise constants live). Bonus: makes calibratable later если silent-observation data shows different floor. ~10мин. |
+| 45 | **`graph_store.save_graph` non-atomic write — docstring contradicts implementation** — [graph_store.py:80-83](src/memory/graph_store.py:80) uses `GRAPH_FILE.write_text(json.dumps(data))` direct write. Same в [graph_store.py:119](src/memory/graph_store.py:119) для `META_FILE`. **Module docstring line 4 says «atomic read/write `graph.json`»** — но реализация НЕ atomic (no `.tmp` + replace). io/state.py + storage/user_profile.py + memory/consolidation.py все используют atomic pattern (write to .tmp → `replace()` / `shutil.move`). Risk: cognitive_loop._check_graph_flush пишет каждые 2 мин — process kill mid-write → corrupted single-file graph store, потеря всей graph state. | `src/memory/graph_store.py:62-85` save_graph + `:105-122` _touch_meta | Apply atomic pattern (как io/state.py:115-118): `tmp = GRAPH_FILE.with_suffix(".json.tmp"); tmp.write_text(...); tmp.replace(GRAPH_FILE)`. Same для META_FILE. Update docstring (already claims atomic — теперь будет правда). solved_archive.py:99 lower priority (unique filename per snapshot — no race). ~20мин + tests. |
+| 46 | **`confidence >= 0.8` inline в `solved_archive.py:80`** — extends TD #25 (`stable_threshold=0.8`). Inline literal без named const для «verified node» threshold при выборе final_synthesis из graph snapshot. TD #25 список расширен с 4 sites до 5. | `src/memory/solved_archive.py:80` | Use `STABLE_THRESHOLD = 0.8` const когда TD #25 closed — single source. ~1мин (rolled into TD #25 fix). |
 
 ---
 
@@ -325,6 +327,48 @@ Single source of truth для tactical fixes — отклонения от ди�
 - **Астроциты как pattern** — split active/housekeeping.
 - **Профессия + увлечения** в onboarding для personalization.
 - **Ответы в карточках** — pattern из `analogy_probe` → Open Q #5 (card branching).
+
+---
+
+### Subsystem audit: memory/ (2026-05-03 +5)
+
+7-step subsystem audit per `audit-playbook.md` § Subsystem audit. **3347 LOC** across 7 files (graph_logic 1710, workspace 446, consolidation 442, state_graph 368, solved_archive 233, graph_store 124, __init__ 24).
+
+**Inventory clean:** pyflakes 0. Legacy/shim/backward-compat mentions: only **1** (workspace.py:399 historical comment about removed `_alerts_queue`). Significantly cleaner than process/ (~25 mentions).
+
+**Per-row rubric findings:**
+- **TD #45** `graph_store.save_graph` non-atomic write — docstring claims atomic но `write_text` direct (no .tmp+replace). Process crash mid-write → corrupted graph.json (single store of all nodes/edges/embeddings, written every 2 мин by `_check_graph_flush`).
+- **TD #46** `confidence >= 0.8` inline в `solved_archive.py:80` extends TD #25 (`stable_threshold=0.8`) с 4 → 5 sites.
+
+**Verified existing TDs hit memory/:**
+- TD #29 (`BRIDGE_KINDS` `dmn_deep` mismatch — workspace.py:361-367) ✓
+- TD #30 (`PUSH_KINDS` stale entries — workspace.py:23-33) ✓
+- TD #21 (`graph_lock` thread safety — `graph_logic.py` HAS the lock used 6×, state_graph.py has own `_lock`) ✓ **memory/ correctly locked** unlike substrate/
+
+**Keep with rubric exception:**
+- `graph_store.py:43-50` schema migration on read (Action Memory edge-types `caused_by` / `followed_by` setdefault'ed for older saves; `meta["hub_nodes"]` set/list conversion) — acceptable per Rule 10 § exception.
+- `consolidation.py:35-52` module constants `CONTENT_CONFIDENCE_THRESHOLD=0.3` / `DECAY_PER_RUN=0.005` etc. — well-documented с rationale, биологически калиброваны.
+- `state_graph.py append` direct file write — has hash-chain semantics specific to episodic memory (parent chain via SHA1), JsonlStore primitive не поддерживает. Documented design.
+- `workspace.py:399` «legacy `_alerts_queue`» — historical comment after removal, accurate.
+- `consolidation.py:297-302` atomic write pattern для state_graph rewrite (.tmp + shutil.move) — correct implementation.
+
+**Stale doc:** `docs/workspace.md:88-91` lists `BRIDGE_KINDS` matching code (both contain `dmn_deep` not `dmn_deep_research`) — same drift as TD #29. When TD #29 fixed, doc updates с code.
+
+**Categories clean:**
+- **Direct substrate mutations** в memory/: 0 occurrences. Memory writes idempotent через graph_lock.
+- **Bespoke flows obviating Signal/Dispatcher**: 0. Memory не emits Signals (downstream layer).
+- **IO+business mixing**: minimal — `consolidation.py` uses atomic .tmp pattern correctly; `graph_store.py` mixes но fixable per TD #45.
+- **Magic-number scattering**: minimal — graph_logic.py имеет 1 module const (TOUCH_BOOST_DEFAULT), thresholds inline с rationale comments.
+
+**TDs added:** #45, #46 (2 new). Smallest-finding pass так far.
+
+**LOC reference per file:**
+- `graph_logic.py 1710` — node/edge ops, _auto_type, embeddings, manual_links, retrieval helpers. 1 module const + many bespoke thresholds.
+- `workspace.py 446` — workspace primitive (W14.1), select/commit/archive, BRIDGE_KINDS + PUSH_KINDS taxonomy, cross-processing trigger.
+- `consolidation.py 442` — Hebbian decay + content-graph prune + state_graph archive + Action Memory consolidation. Atomic save correct.
+- `state_graph.py 368` — episodic memory primitive с hash-chain (parent SHA1), append/read_all/tail, lazy embeddings cache.
+- `solved_archive.py 233` — goal-solved snapshots в `graphs/main/solved/{ref}.json`, RAG-lite similarity search.
+- `graph_store.py 124` — graph.json persistence (load/save/bootstrap). Non-atomic save (TD #45).
 
 ---
 
