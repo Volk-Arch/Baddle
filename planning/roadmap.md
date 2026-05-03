@@ -197,6 +197,7 @@ Single source of truth для tactical fixes — отклонения от ди�
 | 15 | **2 папки графа** — graph + lab graph дублирование | `src/memory/graph_logic.py` | Связано с Open Q #4 (Lab-scratch). |
 | ~~16~~ | ~~**Поехала вёрстка утренних брифингов**~~ — closed 2026-05-03. Audit показал что overall layout OK; найден один issue — task-warning chip включал full reason text (309px vs ~110px у других = chip-row breaking). Fix: short label `text[:28]` + `tooltip` field для full reason on hover. CSS `.brief-item { max-width: 220px; ellipsis }` defensive net против будущих overflow. | ~~`static/js/assistant.js` brief render~~ | ✅ done |
 | 17 | **Коллапсы хранить без промежуточных** — если synthesize плохой, intermediate frames всё равно участвуют | `src/process/assistant_exec.py` | После collapse — drop intermediate, keep только final. ~1-2ч. |
+| 18 | **`nand.tick_nand` двойной `update_neurochem`** — possibly subtle bug | `src/process/nand.py:506-507` | `get_global_state().update_neurochem(**signals)` + `horizon.update_neurochem(**signals)` — но local horizon создан через `CognitiveState.from_dict` который получает **тот же singleton RGK** → s_graph + p_conflict fed twice per tick → sigmoids saturate faster, sync_fast/slow accumulate с double rate. Investigate: либо это bug (нужен один call), либо local horizon должен иметь **separate RGK clone** (которого нет). ~1-2ч trace + fix. |
 
 ---
 
