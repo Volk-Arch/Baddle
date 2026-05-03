@@ -667,7 +667,9 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                                 f"using B1_Homeostasis: {e}")
                     activations = None
                     dominant = "B1_Homeostasis"
-                policy = get_policy(dominant)
+                # 4F-aware policy: при R2_Stress dominant — variant tone/suggest
+                # из personal `stress_response_profile` (см. precision_map.py).
+                policy = get_policy(dominant, rgk=state.rgk)
                 self._latest_loop_activations = activations
                 self._latest_dominant_loop = dominant
                 emitted = self._dispatcher.dispatch(candidates, now,

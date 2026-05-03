@@ -533,6 +533,10 @@ def complete_task(task_id: str) -> None:
                     bucket = snap.get("bucket") or state_bucket(rgk)
                     overrun = is_overrun(float(estimated), float(actual))
                     rgk.emit_task_overrun(category, bucket, overrun)
+                # 4F stress response attribution (todo-20 Friston frame).
+                # Complete под R2_Stress dominant = "fight" (push through).
+                from src.process.task_state_match import attribute_stress_response
+                attribute_stress_response(rgk, "complete")
             except Exception as e:
                 log.debug(f"complete_task hooks failed: {e}")
 
@@ -560,19 +564,36 @@ def abandon_task(task_id: str, reason: Optional[str] = None) -> None:
             {"task_abandon_event": 1.0},
             category=category,
         )
-        # Power inputs auto-inference: per-category outcome counts.
+        # Power inputs auto-inference + 4F stress response.
         if category:
             try:
                 from src.substrate import get_global_rgk
-                get_global_rgk().emit_task_outcome(category, "abandon")
+                rgk = get_global_rgk()
+                rgk.emit_task_outcome(category, "abandon")
+                # 4F: abandon под R2_Stress dominant = "flight" (escape).
+                from src.process.task_state_match import attribute_stress_response
+                attribute_stress_response(rgk, "abandon")
             except Exception as e:
-                log.debug(f"abandon_task outcome hook failed: {e}")
+                log.debug(f"abandon_task hooks failed: {e}")
 
 
 def touch_task(task_id: str) -> None:
     """Set touched_today flag. Called by activity_log.stop_activity на
-    reason='switch' или 'day_end' если task ещё не done."""
+    reason='switch' или 'day_end' если task ещё не done.
+
+    4F: если task уже была touched_today AND R2_Stress dominant сейчас →
+    repeated return без progress = «freeze» pattern.
+    """
+    task = get_task(task_id)
+    already_touched = bool(task and task.get("touched_today"))
     _append({"action": "touch", "id": task_id})
+    if already_touched:
+        try:
+            from src.substrate import get_global_rgk
+            from src.process.task_state_match import attribute_stress_response
+            attribute_stress_response(get_global_rgk(), "touch_no_progress")
+        except Exception as e:
+            log.debug(f"touch_task 4f hook failed: {e}")
 
 
 def reset_touched_flags() -> None:

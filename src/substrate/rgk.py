@@ -374,6 +374,13 @@ class РГК:
         # bucket ∈ {"green", "yellow", "red"} см. process.task_state_match.
         self._category_overrun_state: dict[str, dict[str, dict]] = {}
 
+        # Stress response profile (todo-20, Friston-frame 4F detection).
+        # Counts behavior labels observed под R2_Stress dominant. Aggregate
+        # → personal 4F profile sharpens. Used POLICY_TABLE['R2_Stress']
+        # callable для tone/suggest variation per pattern.
+        # Labels {fight, flight, freeze, fawn} ∈ STRESS_RESPONSE_MAP.
+        self._stress_response_state: dict[str, int] = {}
+
         # Slice 5g: per-category estimation ratio Welford stats (log space).
         # `actual / estimated` ratios от complete_task → derive personal
         # BIAS_MIN/MAX bounds (geometric ±2σ_log). Identity (hardcoded
@@ -621,6 +628,41 @@ class РГК:
         if not s or s["completed"] < self._CATEGORY_OVERRUN_MIN_SAMPLES:
             return prior
         return s["overrun"] / s["completed"]
+
+    # ── Stress response profile (4F detection) ───────────────────────────
+
+    _STRESS_RESPONSE_MIN_SAMPLES = 5
+
+    def emit_stress_response(self, label: str) -> None:
+        """Record one observed stress response. Caller responsible для
+        проверки что R2_Stress был dominant в момент action.
+
+        label ∈ {fight, flight, freeze, fawn}. См.
+        `process.task_state_match.STRESS_RESPONSE_MAP` для action→label.
+        """
+        if label not in ("fight", "flight", "freeze", "fawn"):
+            return
+        self._stress_response_state[label] = (
+            self._stress_response_state.get(label, 0) + 1
+        )
+
+    def stress_response_profile(self, prior: dict | None = None) -> dict:
+        """Posterior fraction per 4F label. Identity (returns prior) до
+        `_STRESS_RESPONSE_MIN_SAMPLES` total observations.
+
+        Returns dict {label: float in [0, 1]} — sum = 1.0 (probability dist).
+        Default prior = uniform (each 0.25).
+        """
+        default_prior = {"fight": 0.25, "flight": 0.25,
+                          "freeze": 0.25, "fawn": 0.25}
+        prior = prior or default_prior
+        total = sum(self._stress_response_state.values())
+        if total < self._STRESS_RESPONSE_MIN_SAMPLES:
+            return dict(prior)
+        out = {}
+        for label, default in default_prior.items():
+            out[label] = self._stress_response_state.get(label, 0) / total
+        return out
 
     def emit_session_completed(self, duration_min: float) -> None:
         """Slice 0f: activity_log → session_duration observation.
@@ -1231,6 +1273,8 @@ class РГК:
             "category_overrun":       {cat: {b: dict(s) for b, s in slot.items()}
                                           for cat, slot in
                                           self._category_overrun_state.items()},
+            # Stress response 4F counts.
+            "stress_response":        dict(self._stress_response_state),
         }
 
     def load_user(self, d: dict) -> None:
@@ -1364,6 +1408,14 @@ class РГК:
                             "overrun":   int(s_d.get("overrun") or 0),
                         }
                 self._category_overrun_state[cat] = slot
+        # Stress response 4F counts restore.
+        stress_dump = d.get("stress_response") or {}
+        self._stress_response_state = {}
+        if isinstance(stress_dump, dict):
+            for label in ("fight", "flight", "freeze", "fawn"):
+                v = stress_dump.get(label)
+                if v:
+                    self._stress_response_state[label] = int(v)
 
     # ── Coupling + projections ────────────────────────────────────────────
 
@@ -1674,6 +1726,63 @@ class РГК:
                 da=da, s=s, ne=ne, ach=ach, gaba=gaba,
             )
             return result
+        if domain == "precision_profile":
+            # Friston frame: hierarchical predictor с misalignment precision
+            # weighting → 4F responses + neuropsychiatric signature shifts.
+            # Precision per axis = 1 / (variance + epsilon) из PersonalState
+            # posterior, normalized к [0, 1]. См. precision_map.py.
+            from .precision_map import (
+                nearest_precision_label, precision_proximities,
+            )
+            da   = float(self.user.gain.value)
+            s    = float(self.user.hyst.value)
+            ne   = float(self.user.aperture.value)
+            ach  = float(self.user.plasticity.value)
+            gaba = float(self.user.damping.value)
+
+            # Precision per axis from PersonalState posterior variance.
+            # Normalize 1/var к [0, 1] через tanh squash для stable input.
+            import math as _m
+            precision: dict[str, float] = {}
+            for axis_name, posterior in self.personal.items():
+                var = float(getattr(posterior, "variance", 0.04))
+                # tanh(1/(var + 0.01)) saturates: small var → ~1.0, large → ~0
+                val = _m.tanh(1.0 / (var + 0.01) / 25.0)
+                precision[axis_name] = max(0.0, min(1.0, val))
+
+            nearest = nearest_precision_label(da, s, ne, ach, gaba,
+                                                 precision=precision)
+            proximities = precision_proximities(da, s, ne, ach, gaba,
+                                                  precision=precision)
+            # 4F-only proximities renormalized — для R2_Stress policy variation
+            from .precision_map import _4F_ANCHORS
+            f4_keys = {a[0] for a in _4F_ANCHORS}
+            f4_total = sum(v for k, v in proximities.items() if k in f4_keys)
+            if f4_total > 0:
+                f4 = {k: v / f4_total for k, v in proximities.items()
+                       if k in f4_keys}
+            else:
+                f4 = {k: 0.25 for k in f4_keys}
+
+            # Behavior-derived posterior 4F (overrides anchor projection
+            # после CLT-light min_samples).
+            f4_behavior = self.stress_response_profile()
+
+            # Dominant 4F: behavior-derived если accumulated, иначе anchor proximity
+            f4_total_obs = sum(self._stress_response_state.values())
+            if f4_total_obs >= self._STRESS_RESPONSE_MIN_SAMPLES:
+                f4_dominant = max(f4_behavior, key=f4_behavior.get)
+            else:
+                f4_dominant = max(f4, key=f4.get)
+            return {
+                "nearest": nearest,
+                "proximities": proximities,
+                "precision": precision,
+                "4f_anchor_proximities": f4,
+                "4f_behavior": f4_behavior,
+                "4f_dominant": f4_dominant,
+                "behavior_samples": f4_total_obs,
+            }
         if domain == "capacity":
             # Phase C 3-zone модель: phys/affect/cogload индикаторы + reasons.
             # UserState.capacity_* properties делегируют сюда; module-level

@@ -155,6 +155,43 @@ UI checkbox `+ в backlog` теперь **checked by default**. User может 
 
 ---
 
+## 4F stress responses — Friston-precision frame
+
+Sub-layer над action attribution: при `R2_Stress` dominant в substrate **записывается тип реакции** user'а на стресс, accumulating posterior 4F profile.
+
+**Friston connection:** misalignment precision weighting в hierarchical predictor порождает разные паттерны (шизофрения / аутизм / СДВГ / депрессия — разные axis precision misalignments). 4F responses — те же misalignments на action selection в стрессе:
+
+| Pattern | Precision misalignment | Action signal |
+|---|---|---|
+| **Fight** — push through | internal action-precision dominates | task `complete` под R2_Stress |
+| **Flight** — escape | sensory precision dominates (current pain) | task `abandon` под R2_Stress |
+| **Freeze** — paralysis | precision collapse | repeated `touch` без progress |
+| **Fawn** — comply | external/social precision overrides own | `rapid_accept` без modify |
+
+**Detection automatic** — никакого explicit user input. Hooks в `complete_task` / `abandon_task` / `touch_task` (если уже touched_today) проверяют `R2_Stress` dominant через `task_state_match.attribute_stress_response(rgk, action)`. После `_STRESS_RESPONSE_MIN_SAMPLES=5` accumulated — `stress_response_profile()` posterior fraction per label.
+
+**Substrate layer:** [`src/substrate/precision_map.py`](../src/substrate/precision_map.py) держит 4F + syndrome anchors (hyperarousal/sensory_lock/internal_dominance/flat_precision). `RGK.project("precision_profile")` returns `{nearest, proximities, 4f_anchor_proximities, 4f_behavior, 4f_dominant, behavior_samples}`. Behavior overrides anchor inference после CLT-light gate.
+
+**Policy variation** ([`src/capacity/policy_router.py`](../src/capacity/policy_router.py)): при `R2_Stress` dominant + ≥3 behavior samples — `R2_STRESS_VARIANTS` tweaks `tone/suggest` под personal pattern. Filter/budget остаются protective (не отключаем перегрузку защиту).
+
+| 4F label | tone | suggest | Семантика |
+|---|---|---|---|
+| fight | focused | deep_work | поддержать energy, не decompose |
+| flight | neutral | motor | переключение валидно, motor activity |
+| freeze | gentle | decompose | один шаг ≤2 минуты |
+| fawn | neutral | maintain | hold ground, не offer compliance |
+
+**Syndrome anchors** (hyperarousal, sensory_lock, etc.) — observation tool, не diagnosis. Show «у тебя сдвиг по precision NE+ACh, ближе к hyperarousal cluster» с tailored advice. Block: ethical guardrails требуются для B2C release.
+
+**Closed loop:**
+```
+R2_Stress detected → user reacts (complete/abandon/touch) →
+  attribute_stress_response → emit 4F label →
+    profile sharpens → next R2_Stress policy variant adapts
+```
+
+---
+
 ## Deferred — gaps закрытые на будущее
 
 | Gap | Что | Когда закрывать |

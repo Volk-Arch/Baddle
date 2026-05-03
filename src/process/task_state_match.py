@@ -186,6 +186,41 @@ def state_snapshot(rgk) -> dict:
     return snap
 
 
+# ── 4F stress response detection (Friston frame) ────────────────────────
+
+
+def _is_r2_stress_dominant(rgk) -> bool:
+    """Check if R2_Stress is currently dominant loop.
+
+    Used by attribution hooks — записываем 4F label только если user
+    действовал под R2_Stress dominant (т.е. stress response, не routine).
+    """
+    try:
+        from ..capacity.loop_engine import activate_loops, select_dominant
+        activations = activate_loops(rgk)
+        return select_dominant(activations) == "R2_Stress"
+    except Exception:
+        return False
+
+
+def attribute_stress_response(rgk, action: str) -> str | None:
+    """Map task action → 4F label если R2_Stress active. Returns label or None.
+
+    action ∈ {complete, abandon, touch_no_progress, rapid_accept}.
+    """
+    if not _is_r2_stress_dominant(rgk):
+        return None
+    from ..substrate.precision_map import STRESS_RESPONSE_MAP
+    label = STRESS_RESPONSE_MAP.get(action)
+    if not label:
+        return None
+    try:
+        rgk.emit_stress_response(label)
+    except Exception as e:
+        log.debug(f"attribute_stress_response: emit failed: {e}")
+    return label
+
+
 def is_overrun(estimated_min: float, actual_min: float,
                 threshold: float = OVERRUN_RATIO_THRESHOLD) -> bool:
     """`actual / estimated > threshold` — задача затянулась за допустимый

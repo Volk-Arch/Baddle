@@ -74,9 +74,38 @@ FILTER_URGENCY_FLOOR: dict[str, float] = {
 }
 
 
-def get_policy(loop_name: str) -> Policy:
-    """Loop name → Policy bundle. Fallback `B1_Homeostasis` (default attractor)."""
-    return POLICY_TABLE.get(loop_name, POLICY_TABLE["B1_Homeostasis"])
+# 4F-aware variants для R2_Stress (todo-20, Friston frame).
+# Применяется если rgk передан в get_policy и dominant 4F label сошёлся.
+# Tone/suggest tweaked под персональный stress response pattern, base
+# filter/budget остаются (защита от перегрузки сохраняется).
+R2_STRESS_VARIANTS: dict[str, dict] = {
+    "fight":  {"tone": "focused", "suggest": "deep_work"},
+    "flight": {"tone": "neutral", "suggest": "motor"},
+    "freeze": {"tone": "gentle",  "suggest": "decompose"},
+    "fawn":   {"tone": "neutral", "suggest": "maintain"},
+}
+
+
+def get_policy(loop_name: str, rgk=None) -> Policy:
+    """Loop name → Policy bundle. Fallback `B1_Homeostasis` (default attractor).
+
+    `rgk` (optional) — если passed AND loop=R2_Stress AND user has accumulated
+    4F behavior samples — tone/suggest variant from `R2_STRESS_VARIANTS`.
+    Иначе base policy.
+    """
+    base = POLICY_TABLE.get(loop_name, POLICY_TABLE["B1_Homeostasis"])
+    if loop_name == "R2_Stress" and rgk is not None:
+        try:
+            profile = rgk.project("precision_profile")
+            dominant = profile.get("4f_dominant")
+            samples = profile.get("behavior_samples", 0)
+            # Apply variant only когда поведение accumulated (avoid noisy
+            # anchor-only inference в первые дни)
+            if samples >= 3 and dominant in R2_STRESS_VARIANTS:
+                return {**base, **R2_STRESS_VARIANTS[dominant]}
+        except Exception:
+            pass
+    return base
 
 
 def get_budget(loop_name: str) -> float:
