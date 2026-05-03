@@ -2819,6 +2819,106 @@ select {
   border: 1px solid #27272a; border-radius: 4px;
   font-size: 11px; padding: 2px 4px;
 }
+/* Precision profile popover (4F + syndrome anchors map). Server-fetched. */
+.precision-nearest {
+  padding: 8px 10px;
+  background: #18181b;
+  border-left: 2px solid #a78bfa;
+  border-radius: 4px;
+  margin: 8px 0;
+}
+.precision-nearest-label {
+  font-size: 12px; font-weight: 600; color: #e4e4e7;
+}
+.precision-nearest-advice {
+  font-size: 10px; color: #a1a1aa; margin-top: 2px;
+}
+.chip-info-section-title {
+  font-size: 10px; color: #71717a; text-transform: uppercase;
+  letter-spacing: 0.5px; padding: 6px 8px 2px;
+}
+.precision-4f-row {
+  display: grid;
+  grid-template-columns: 100px 1fr 32px;
+  gap: 6px; align-items: center;
+  padding: 3px 8px; font-size: 10px;
+}
+.precision-4f-row.dominant { background: rgba(167, 139, 250, 0.08); }
+.precision-4f-label { color: #d4d4d8; }
+.precision-4f-bar-wrap {
+  position: relative;
+  background: #18181b;
+  border: 1px solid #27272a;
+  border-radius: 3px;
+  height: 10px;
+  overflow: hidden;
+}
+.precision-4f-bar {
+  position: absolute; top: 0; left: 0; height: 100%;
+}
+.precision-4f-bar.anchor {
+  background: rgba(167, 139, 250, 0.4);
+}
+.precision-4f-bar.behavior {
+  background: rgba(16, 185, 129, 0.7);
+  height: 50%; top: 25%;
+  z-index: 1;
+}
+.precision-4f-pct {
+  font-size: 10px; color: #a78bfa; text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.precision-sig-row {
+  display: flex; justify-content: space-between;
+  padding: 3px 8px; font-size: 10px; color: #d4d4d8;
+}
+.precision-sig-pct {
+  color: #fca5a5; font-variant-numeric: tabular-nums;
+}
+
+/* Onboarding form — initial 4F seed когда behavior_samples=0. */
+.precision-onboarding {
+  background: #1a1a2e;
+  border: 1px solid #1e3a8a;
+  border-radius: 6px;
+  padding: 8px;
+  margin: 8px;
+}
+.precision-onb-title {
+  font-size: 11px; font-weight: 600;
+  color: #93c5fd; margin-bottom: 4px;
+}
+.precision-onb-q {
+  font-size: 10px; color: #d4d4d8; margin-bottom: 6px;
+}
+.precision-onb-options {
+  display: flex; flex-direction: column; gap: 4px;
+}
+.precision-onb-options button {
+  text-align: left;
+  background: #18181b;
+  border: 1px solid #27272a;
+  color: #d4d4d8;
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.precision-onb-options button:hover {
+  background: #27272a;
+  border-color: #6366f1;
+}
+.precision-onb-hint {
+  font-size: 9px; color: #71717a; margin-top: 4px;
+  font-style: italic;
+}
+.precision-bage-ok {
+  color: #86efac; font-size: 9px; font-weight: 600;
+}
+.precision-bage-pending {
+  color: #71717a; font-size: 9px;
+}
+
 /* Briefing items — chip list per section (e.g. yesterday recap items).
    Tap anywhere on row → expand summary (delegated через onclick на
    wrapper). Each chip colored по kind. */

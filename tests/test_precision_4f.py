@@ -273,6 +273,115 @@ def test_touch_task_repeated_emits_freeze_under_r2_stress(monkeypatch):
     assert rgk._stress_response_state.get("freeze", 0) == 1
 
 
+def test_goals_confirm_draft_emits_fawn_under_r2_stress(monkeypatch):
+    """rapid_accept observation suggestion под R2_Stress = fawn."""
+    from flask import Flask
+    from src.io.routes import assistant_bp
+    from src.substrate import get_global_rgk, reset_global_rgk
+    reset_global_rgk()
+    rgk = get_global_rgk()
+    import src.process.task_state_match as tsm
+    monkeypatch.setattr(tsm, "_is_r2_stress_dominant", lambda r: True)
+
+    app = Flask(__name__)
+    app.register_blueprint(assistant_bp)
+    client = app.test_client()
+    resp = client.post("/goals/confirm-draft", json={
+        "draft": {"kind": "new_recurring", "text": "test habit",
+                   "schedule": {"times_per_day": 1}, "mode": "rhythm"},
+        "source": "observation",
+    })
+    assert resp.status_code == 200
+    assert rgk._stress_response_state.get("fawn", 0) == 1
+
+
+def test_goals_confirm_draft_no_fawn_when_user_initiated(monkeypatch):
+    """User-initiated draft (без source=observation) — НЕ fawn."""
+    from flask import Flask
+    from src.io.routes import assistant_bp
+    from src.substrate import get_global_rgk, reset_global_rgk
+    reset_global_rgk()
+    rgk = get_global_rgk()
+    import src.process.task_state_match as tsm
+    monkeypatch.setattr(tsm, "_is_r2_stress_dominant", lambda r: True)
+
+    app = Flask(__name__)
+    app.register_blueprint(assistant_bp)
+    client = app.test_client()
+    resp = client.post("/goals/confirm-draft", json={
+        "draft": {"kind": "new_goal", "text": "user goal"},
+    })
+    assert resp.status_code == 200
+    assert rgk._stress_response_state.get("fawn", 0) == 0
+
+
+def test_precision_onboarding_seeds_label(monkeypatch):
+    """User picks fight в onboarding → 5 samples сразу."""
+    from flask import Flask
+    from src.io.routes import assistant_bp
+    from src.substrate import get_global_rgk, reset_global_rgk
+    reset_global_rgk()
+    rgk = get_global_rgk()
+    app = Flask(__name__)
+    app.register_blueprint(assistant_bp)
+    client = app.test_client()
+    resp = client.post("/precision/onboarding", json={"label": "fight"})
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["seeded"] == 5
+    assert rgk._stress_response_state["fight"] == 5
+    # После seed — posterior сразу выходит из identity (5 ≥ MIN_SAMPLES)
+    profile = rgk.stress_response_profile()
+    assert profile["fight"] == 1.0
+
+
+def test_precision_onboarding_invalid_label(monkeypatch):
+    from flask import Flask
+    from src.io.routes import assistant_bp
+    from src.substrate import reset_global_rgk
+    reset_global_rgk()
+    app = Flask(__name__)
+    app.register_blueprint(assistant_bp)
+    client = app.test_client()
+    resp = client.post("/precision/onboarding", json={"label": "weird"})
+    assert resp.status_code == 400
+
+
+def test_precision_onboarding_count_clamped(monkeypatch):
+    """count clamps в [1, 20]."""
+    from flask import Flask
+    from src.io.routes import assistant_bp
+    from src.substrate import get_global_rgk, reset_global_rgk
+    reset_global_rgk()
+    rgk = get_global_rgk()
+    app = Flask(__name__)
+    app.register_blueprint(assistant_bp)
+    client = app.test_client()
+    client.post("/precision/onboarding", json={"label": "freeze", "count": 100})
+    assert rgk._stress_response_state["freeze"] == 20  # capped
+
+
+def test_precision_profile_endpoint_smoke():
+    """/precision/profile returns full shape для UI consumption."""
+    from flask import Flask
+    from src.io.routes import assistant_bp
+    from src.substrate import reset_global_rgk
+    reset_global_rgk()
+    app = Flask(__name__)
+    app.register_blueprint(assistant_bp)
+    client = app.test_client()
+    resp = client.get("/precision/profile")
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert "nearest" in data
+    assert "4f_anchor_proximities" in data
+    assert "4f_behavior" in data
+    assert "anchors" in data
+    assert len(data["anchors"]) == 8  # 4 4F + 4 syndrome
+
+
 def test_no_attribution_when_not_r2_stress(monkeypatch):
     """Если R2_Stress не dominant — никаких 4F observations."""
     from src.storage import tasks

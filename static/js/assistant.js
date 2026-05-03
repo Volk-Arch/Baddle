@@ -903,9 +903,10 @@ function assistRenderCard(card) {
     // Intro (опционально) — «💡 Я заметил паттерн — предлагаю:» для
     // observation suggestion'ов. Встроен в карту чтобы persist был атомарным.
     const introHtml = card.intro ? `<div class="card-intro">${_esc(card.intro)}</div>` : '';
+    const source = _esc(card.source || '');
     wrapper.innerHTML = `
       ${introHtml}
-      <div class="card-intent-confirm" data-draft="${draftJson}">
+      <div class="card-intent-confirm" data-draft="${draftJson}" data-source="${source}">
         <div class="ic-header">${icon} ${title}</div>
         <div class="ic-desc">${desc}</div>
         <div class="ic-details">${details.join(' · ')}</div>
@@ -1836,6 +1837,166 @@ function chipInfoNamedState(el) {
 function chipInfoActivityZone(el) {
   const curKey = (el.dataset.stateKey || '').trim();
   _showChipInfo(el, 'Activity zone (HRV × движение)', _ACTIVITY_ZONE_INFO, curKey);
+}
+
+// RU descriptions для 4F + syndromes — rich tooltips on hover.
+const _4F_RU_INFO = {
+  fight: {
+    label: 'Fight — пробить силой',
+    desc: 'Реакция: сосредоточиться, давить через сопротивление, закрыть задачу несмотря на сигналы усталости. Под капотом: внутренние predictions переоценены — система игнорирует sensory feedback. Что Baddle сделает: сохранит focused тон, suggest deep_work (не дробит задачу).',
+  },
+  flight: {
+    label: 'Flight — переключиться',
+    desc: 'Реакция: уйти от текущей боли в другой контекст, бросить task, сменить категорию. Под капотом: sensory precision доминирует над внутренней. Что Baddle сделает: легитимизирует переключение, suggest motor activity (отдых через смену контура).',
+  },
+  freeze: {
+    label: 'Freeze — застыть',
+    desc: 'Реакция: возвращаться к task снова и снова без прогресса, идеи теряют чёткость, действие не запускается. Под капотом: precision collapse — нет ясного winner среди predictions. Что Baddle сделает: gentle тон, suggest decompose до микро-шага ≤2 минут.',
+  },
+  fawn: {
+    label: 'Fawn — соглашаться',
+    desc: 'Реакция: брать дополнительные задачи помочь другим, accept все suggestions immediately, переписывать свои планы под чужие. Под капотом: external/social precision overrides own predictions. Что Baddle сделает: neutral тон, suggest maintain (вернуть фокус на свои приоритеты, не offering compliance).',
+  },
+};
+
+const _SYNDROME_RU_INFO = {
+  hyperarousal: {
+    label: 'Hyperarousal — разгон',
+    desc: 'Сдвиг параметров ближе к hyperarousal cluster: высокий NE + растущая ACh-пластичность + неустойчивая precision. Признаки: частые переключения, сложно удержать длинный блок. Что помогает: короткие сессии 25-45мин с явными переключениями, notification batching.',
+  },
+  sensory_lock: {
+    label: 'Sensory-lock — залипание',
+    desc: 'Сдвиг к sensory-lock cluster: узкая aperture + низкая GABA + высокая ACh. Признаки: один контекст подолгу, плохая переносимость переключений. Что помогает: длинные блоки в одном контексте, минимум switching.',
+  },
+  internal_dominance: {
+    label: 'Internal-precision — внутреннее доминирует',
+    desc: 'Сдвиг: внутренние predictions переоценены относительно sensory. Признаки: уверенность в моделях которые расходятся с реальностью. Что помогает: reality-grounding tools — записывай predictions vs outcomes ежедневно.',
+  },
+  flat_precision: {
+    label: 'Flat-precision — всё одинаково',
+    desc: 'Сдвиг: precision collapsed на всех axes. Признаки: ничего не выделяется как важное, апатия. Что помогает: behavioral activation — крошечные действия без оценки результата.',
+  },
+};
+
+const _PRECISION_GENERAL_HELP = (
+  'Stress profile показывает где параметры твоей системы сдвинуты. ' +
+  '4F — типичные реакции на стресс. Syndrome — направления сдвига. ' +
+  'Это **observation tool** — не диагноз. Текст всегда «у тебя сдвиг по X», никогда «у тебя X».'
+);
+
+// Precision profile popover (4F + syndrome anchors). Server-fetched —
+// показывает personal nearest anchor + proximities + behavior counts.
+async function chipInfoPrecisionProfile(el) {
+  _chipPopupClose();
+  _chipPopupCurrentEl = el;
+  const pop = document.createElement('div');
+  pop.id = 'chip-info-popup';
+  pop.className = 'chip-info-popup';
+  pop.innerHTML = '<div class="chip-info-title">🎯 Stress profile</div><div style="padding:10px">загрузка…</div>';
+  document.body.appendChild(pop);
+  const r = el.getBoundingClientRect();
+  pop.style.top = (r.bottom + window.scrollY + 4) + 'px';
+  pop.style.left = Math.max(8, Math.min(r.left + window.scrollX, window.innerWidth - 380)) + 'px';
+  setTimeout(() => {
+    document.addEventListener('click', _chipPopupClickOutside, true);
+    document.addEventListener('keydown', _chipPopupEsc, true);
+  }, 10);
+  await _renderPrecisionPopover(pop);
+}
+
+async function _renderPrecisionPopover(pop) {
+  try {
+    const data = await fetch('/precision/profile').then(r => r.json());
+    if (!data.ok) {
+      pop.innerHTML = '<div class="chip-info-title">🎯 Stress profile</div><div style="padding:10px">нет данных</div>';
+      return;
+    }
+    const nearest = data.nearest || {};
+    const f4 = data['4f_anchor_proximities'] || {};
+    const f4b = data['4f_behavior'] || {};
+    const samples = data.behavior_samples || 0;
+    const dominant = data['4f_dominant'] || '';
+
+    const f4Bar = (key, emoji, label) => {
+      const anchorP = (f4[key] || 0) * 100;
+      const behaviorP = (f4b[key] || 0) * 100;
+      const isDom = key === dominant;
+      const info = _4F_RU_INFO[key] || {};
+      const tip = `${info.label || label}\n\n${info.desc || ''}\n\nИз chem-state: ${anchorP.toFixed(0)}%${samples >= 5 ? `\nИз behavior: ${behaviorP.toFixed(0)}%` : ''}`;
+      return `<div class="precision-4f-row${isDom ? ' dominant' : ''}" title="${_esc(tip)}">
+        <span class="precision-4f-label">${emoji} ${label}</span>
+        <div class="precision-4f-bar-wrap">
+          <div class="precision-4f-bar anchor" style="width:${anchorP.toFixed(0)}%"></div>
+          ${samples >= 5 ? `<div class="precision-4f-bar behavior" style="width:${behaviorP.toFixed(0)}%"></div>` : ''}
+        </div>
+        <span class="precision-4f-pct">${anchorP.toFixed(0)}%</span>
+      </div>`;
+    };
+
+    const allProx = data.proximities || {};
+    const sigAnchors = (data.anchors || []).filter(a => a.category === 'signature');
+    const sigRows = sigAnchors.map(a => {
+      const p = (allProx[a.key] || 0) * 100;
+      const info = _SYNDROME_RU_INFO[a.key] || {};
+      const tip = `${info.label || a.label}\n\n${info.desc || a.advice || ''}\n\nProximity: ${p.toFixed(0)}%`;
+      return `<div class="precision-sig-row" title="${_esc(tip)}">
+        <span>${a.emoji} ${_esc(a.label)}</span>
+        <span class="precision-sig-pct">${p.toFixed(0)}%</span>
+      </div>`;
+    }).join('');
+
+    // Onboarding form when no behavior accumulated yet
+    const onboardingHtml = samples === 0 ? `
+      <div class="precision-onboarding">
+        <div class="precision-onb-title">📝 Расскажи как ты обычно реагируешь</div>
+        <div class="precision-onb-q">Когда подходит deadline и стресс растёт — что обычно делаешь?</div>
+        <div class="precision-onb-options">
+          <button onclick="precisionOnboardingPick('fight')"  title="${_esc(_4F_RU_INFO.fight.desc)}">💪 Сосредотачиваюсь и пробиваю силой</button>
+          <button onclick="precisionOnboardingPick('flight')" title="${_esc(_4F_RU_INFO.flight.desc)}">🚪 Переключаюсь на что-то другое</button>
+          <button onclick="precisionOnboardingPick('freeze')" title="${_esc(_4F_RU_INFO.freeze.desc)}">🌱 Залипаю, не могу запустить</button>
+          <button onclick="precisionOnboardingPick('fawn')"   title="${_esc(_4F_RU_INFO.fawn.desc)}">🛡 Беру доп. задачи помочь</button>
+        </div>
+        <div class="precision-onb-hint">Это seed — потом реальные действия скорректируют.</div>
+      </div>
+    ` : '';
+
+    const samplesText = samples >= 5
+      ? '<span class="precision-bage-ok">behavior posterior активен</span>'
+      : samples > 0
+        ? `<span class="precision-bage-pending">прогресс ${samples}/5</span>`
+        : '<span class="precision-bage-pending">behavior pending</span>';
+
+    pop.innerHTML = `
+      <div class="chip-info-title" title="${_esc(_PRECISION_GENERAL_HELP)}">🎯 Stress profile <span style="font-size:10px;color:#71717a;font-weight:normal">(наведи для пояснений)</span></div>
+      <div class="precision-nearest" title="${_esc((nearest.advice || '') + '\n\nЭто ближайший anchor к твоему текущему chem-state. Не диагноз — observation tool.')}">
+        <div class="precision-nearest-label">${_esc(nearest.emoji || '•')} ${_esc(nearest.label || '')}</div>
+        <div class="precision-nearest-advice">${_esc(nearest.advice || '')}</div>
+      </div>
+      ${onboardingHtml}
+      <div class="chip-info-section-title" title="4 типа реакций на стресс. Hover на строку — детальное описание + что Baddle сделает.">4F responses · ${samplesText}</div>
+      ${f4Bar('fight',  '💪', 'Fight (сила)')}
+      ${f4Bar('flight', '🚪', 'Flight (побег)')}
+      ${f4Bar('freeze', '🌱', 'Freeze (ступор)')}
+      ${f4Bar('fawn',   '🛡', 'Fawn (согласие)')}
+      <div class="chip-info-section-title" title="Граничные состояния параметров (есть у всех — вопрос степени). Hover — описание + что помогает.">Syndrome shifts</div>
+      ${sigRows || '<div style="font-size:10px;color:#71717a;padding:4px 8px">—</div>'}
+      <div class="chip-info-hint">${samples >= 5 ? '🟪 anchor (chem) · 🟢 behavior (overrides)' : '🟪 anchor → 🟢 behavior после 5 наблюдений'} · Esc закрыть</div>
+    `;
+  } catch (e) {
+    pop.innerHTML = '<div class="chip-info-title">🎯 Stress profile</div><div style="padding:10px">ошибка загрузки</div>';
+  }
+}
+
+async function precisionOnboardingPick(label) {
+  try {
+    await fetch('/precision/onboarding', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({label, count: 5}),
+    });
+    // Re-render popover with updated state
+    const pop = document.getElementById('chip-info-popup');
+    if (pop) await _renderPrecisionPopover(pop);
+  } catch (e) { /* silent */ }
 }
 
 async function assistPollNeurochem() {
@@ -2922,9 +3083,12 @@ async function intentConfirmAccept(cardEl) {
   try {
     const draftRaw = cardEl.getAttribute('data-draft') || '{}';
     const draft = JSON.parse(draftRaw.replace(/&quot;/g, '"'));
+    // 4F fawn detection — observation suggestions vs user-initiated.
+    // Card data-source выставлено при render через card.source поле.
+    const source = cardEl.getAttribute('data-source') || '';
     const r = await fetch('/goals/confirm-draft', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({draft}),
+      body: JSON.stringify({draft, source}),
     }).then(r => r.json());
     if (r && r.ok) {
       const label = draft.kind === 'new_recurring' ? 'Привычка создана'

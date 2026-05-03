@@ -123,6 +123,10 @@ EXPECTED_ROUTES = {
     # assistant_bp / briefings (yesterday recap)
     "/briefings/yesterday",
     "/briefings/yesterday-summary",
+
+    # assistant_bp / precision profile (4F + syndrome anchors)
+    "/precision/profile",
+    "/precision/onboarding",
     "/tasks",
     "/tasks/backlog-for-day",
 

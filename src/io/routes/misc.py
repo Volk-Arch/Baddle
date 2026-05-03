@@ -16,6 +16,65 @@ from . import assistant_bp
 log = logging.getLogger(__name__)
 
 
+@assistant_bp.route("/precision/onboarding", methods=["POST"])
+def precision_onboarding():
+    """Onboarding seed для 4F profile — user passing initial answer.
+
+    Body: {label: "fight"|"flight"|"freeze"|"fawn", count?: int (default 5)}
+    Эффект: эмитит `emit_stress_response(label) × count` чтобы посterior
+    сразу прошёл CLT-light gate и начал доминировать в `get_policy`.
+
+    Это явный user input «вот как я обычно реагирую» — потом behavior
+    observation наполняет реальные counts и постепенно перевешивает seed.
+    """
+    from ...substrate import get_global_rgk
+    d = request.get_json(silent=True) or {}
+    label = (d.get("label") or "").strip().lower()
+    if label not in ("fight", "flight", "freeze", "fawn"):
+        return jsonify({"ok": False, "error": "invalid label"}), 400
+    try:
+        count = int(d.get("count") or 5)
+    except (TypeError, ValueError):
+        count = 5
+    count = max(1, min(20, count))
+    rgk = get_global_rgk()
+    for _ in range(count):
+        rgk.emit_stress_response(label)
+    return jsonify({"ok": True, "label": label, "seeded": count,
+                     "total_state": dict(rgk._stress_response_state)})
+
+
+@assistant_bp.route("/precision/profile", methods=["GET"])
+def precision_profile():
+    """4F + syndrome precision profile of current user state.
+
+    Returns:
+        {
+          ok: True,
+          nearest: {key, label, advice, emoji, distance, coord},
+          proximities: {key: float},     # все 8 anchors normalized to 1
+          4f_anchor_proximities: {fight, flight, freeze, fawn},
+          4f_behavior: {fight, flight, freeze, fawn},  # posterior из counts
+          4f_dominant: str,
+          behavior_samples: int,         # how many observed stress responses
+          anchors: list[dict],           # full anchor list for UI map view
+        }
+
+    UI: popover в Status tab — показывает где user в (chem × precision)
+    space + advice ближайшего anchor. См. docs/three-levels.md § 4F stress
+    responses.
+    """
+    from ...substrate import get_global_rgk
+    from ...substrate.precision_map import list_anchors
+    rgk = get_global_rgk()
+    profile = rgk.project("precision_profile")
+    return jsonify({
+        "ok": True,
+        **profile,
+        "anchors": list_anchors(),
+    })
+
+
 @assistant_bp.route("/patterns", methods=["GET"])
 def patterns_list():
     """Recent detected patterns (weekday × category × outcome).
