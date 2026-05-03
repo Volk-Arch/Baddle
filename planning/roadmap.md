@@ -226,6 +226,7 @@ Single source of truth для tactical fixes — отклонения от ди�
 | 44 | **`strength < 0.1` magic threshold в `_check_user_surprise`** — [bookkeeping.py:312](src/process/bookkeeping.py:312) drops sub-noise user_surprise observations. Comment explains rationale «sub-noise level <0.1 skip — нет смысла записывать silent observations». But threshold itself hardcoded vs other strength checks использующих named consts (`stable_threshold` etc.). Per Slice 7 rubric continuous gate должен быть calibratable. | `src/process/bookkeeping.py:307-313` | Module const `USER_SURPRISE_NOISE_FLOOR = 0.1` в `bookkeeping.py` или `cognitive_loop.py` (где другие user_surprise constants live). Bonus: makes calibratable later если silent-observation data shows different floor. ~10мин. |
 | 45 | **`graph_store.save_graph` non-atomic write — docstring contradicts implementation** — [graph_store.py:80-83](src/memory/graph_store.py:80) uses `GRAPH_FILE.write_text(json.dumps(data))` direct write. Same в [graph_store.py:119](src/memory/graph_store.py:119) для `META_FILE`. **Module docstring line 4 says «atomic read/write `graph.json`»** — но реализация НЕ atomic (no `.tmp` + replace). io/state.py + storage/user_profile.py + memory/consolidation.py все используют atomic pattern (write to .tmp → `replace()` / `shutil.move`). Risk: cognitive_loop._check_graph_flush пишет каждые 2 мин — process kill mid-write → corrupted single-file graph store, потеря всей graph state. | `src/memory/graph_store.py:62-85` save_graph + `:105-122` _touch_meta | Apply atomic pattern (как io/state.py:115-118): `tmp = GRAPH_FILE.with_suffix(".json.tmp"); tmp.write_text(...); tmp.replace(GRAPH_FILE)`. Same для META_FILE. Update docstring (already claims atomic — теперь будет правда). solved_archive.py:99 lower priority (unique filename per snapshot — no race). ~20мин + tests. |
 | 46 | **`confidence >= 0.8` inline в `solved_archive.py:80`** — extends TD #25 (`stable_threshold=0.8`). Inline literal без named const для «verified node» threshold при выборе final_synthesis из graph snapshot. TD #25 список расширен с 4 sites до 5. | `src/memory/solved_archive.py:80` | Use `STABLE_THRESHOLD = 0.8` const когда TD #25 closed — single source. ~1мин (rolled into TD #25 fix). |
+| 47 | **Stale doc references `parent_goal_id` (singular) после multi-goal migration** — todo-20 commit `d2b6dbe` мигрировал task field `parent_goal_id: str` → `parent_goal_ids: list[str]` (multi-goal task attachment). Code включая `tasks.py:249-255 _normalize_goal_ids` уже handles обе formats. Но 4 docs ссылаются только на singular: `docs/ontology.md:155, 180`, `docs/storage.md:268`, `docs/task-tracker-design.md:37, 133, 149`. Plus `tasks.py:958` comment «для legacy callers» misleading — actually defensive resilience for substrate-unavailable case (called from io/routes/tasks.py:237 except branch). | `docs/ontology.md:155, 180`, `docs/storage.md:268`, `docs/task-tracker-design.md:37, 133, 149`, `src/storage/tasks.py:958` | Update docs к `parent_goal_ids` plural form (preserve legacy mention в schema-migration section как «backward-compat replay tolerance»). Tasks.py:958 comment cleanup: «legacy callers» → «substrate-unavailable fallback». ~30мин. |
 
 ---
 
@@ -327,6 +328,50 @@ Single source of truth для tactical fixes — отклонения от ди�
 - **Астроциты как pattern** — split active/housekeeping.
 - **Профессия + увлечения** в onboarding для personalization.
 - **Ответы в карточках** — pattern из `analogy_probe` → Open Q #5 (card branching).
+
+---
+
+### Subsystem audit: storage/ (2026-05-03 +6)
+
+7-step subsystem audit per `audit-playbook.md` § Subsystem audit. **3971 LOC** across 13 files (tasks 1119, activity_log 647, recurring 373, goals_store 355, plans 351, user_profile 308, prime_directive 296, checkins 170, jsonl_store 118, paths 73, calibration 72, defaults 66, __init__ 23).
+
+**Inventory clean:** pyflakes 0. Legacy/shim/backward-compat mentions: 4 — most semantically clean (schema migration on read).
+
+**Per-row rubric findings:**
+- **TD #47** stale doc refs к `parent_goal_id` (singular) после todo-20 migration — 4 docs not updated; minor wording cleanup в `tasks.py:958` («legacy callers» misleading).
+
+**Verified existing TDs hit storage/:**
+- TD #21 (substrate thread safety) — `JsonlStore` docstring lines 30-31 explicitly «Не thread-safe сам по себе — поверх expected file-lock per-module» BUT no module enforces lock ✓ (covered by TD #21 deepening)
+- TD #22 (clamp01 dup) — `checkins.py:51` inline `_clamp(v, lo, hi)` ✓
+- TD #25 (`stable_threshold=0.8`) — нет в storage/, но связано через TD #46 chain ✓
+
+**Keep with rubric exception:**
+- `paths.py:36-40` STATE_GRAPH_FILE / STATE_EMBEDDINGS_FILE / STATE_GRAPH_ARCHIVE — declared «Legacy state-graph fallbacks» referenced **only** в `get_resettable_files()` для `/data/reset` cleanup of old install layouts. Format contract preservation per Rule 10 § exception. Could drop если migration period truly past (low priority).
+- `tasks.py:249-255 _normalize_goal_ids` — schema migration on read pattern (`parent_goal_id` → `parent_goal_ids` after todo-20). Rule 10 § exception, acceptable.
+- `goals_store.py:90-115 _rotate_archive` — closed-id events older than 120 days → gzip archive. Atomic save (.tmp + replace) correct.
+- `user_profile.py:62-70 save_profile` — atomic save (.tmp + replace) ✓
+- `consolidation.py:297-302 atomic state_graph rewrite` — covered in memory audit ✓
+- `prime_directive.py:30-51 record_tick` — 17+ optional fields с None defaults для backward-compat — explicit «старые logs совместимы» (line 75). Format contract.
+- `activity_log.py:38-52, 59-62, 551 keyword tables` (CATEGORY_HINTS, BREAK_KEYWORDS, SLEEP_KEYWORDS) — RU+EN bilingual heuristics, similar TD #1 i18n pattern but different scope (detector heuristics vs probe questions). Tabled.
+- `tasks.py:937-944 _DEFAULT_CONTOURS_PER_CATEGORY + _FALLBACK_CONTOURS` — cold-start prior для per-category contour distribution; Slice 5f posterior-aware. Rule 9 acceptable.
+
+**Categories clean:**
+- **Direct substrate mutations** в storage/: 0. Storage feeds substrate через RGK methods (`update_personal`, `emit_*`).
+- **Bespoke flows obviating Signal/Dispatcher**: 0. Storage не emits — downstream layer.
+- **IO+business mixing**: minimal — atomic .tmp+replace pattern correctly applied for snapshots (user_profile, goals rotation).
+- **Magic-number scattering**: minimal — module consts well-named (BIAS_MIN/MAX, _ROTATE_SIZE_BYTES, CATEGORY_ENERGY_COST_PER_MIN, etc.) с rationale comments.
+
+**TDs added:** #47 (1 new — minor doc/wording cleanup). **Самый чистый pass так far** — storage layer mature и хорошо консолидирован после Crystal pass 2026-05-01 (6 stores migrated на JsonlStore primitive).
+
+**LOC reference per file:**
+- `tasks.py 1119` — task layer (W12 part А) с Power inputs (todo-20)
+- `activity_log.py 647` — manual трекер start/stop/touch + cost rates + sleep estimation
+- `recurring.py 373` — read-only filter view над goals_store для recurring/constraints
+- `goals_store.py 355` — append-only goals event log с rotation
+- `plans.py 351` — карта будущего (events + recurring habits)
+- `user_profile.py 308` — preferences + constraints (atomic JSON, не jsonl)
+- `prime_directive.py 296` — sync_error EMA timeseries
+- остальные 522 LOC (checkins 170, jsonl_store 118, paths 73, calibration 72, defaults 66, __init__ 23)
 
 ---
 
