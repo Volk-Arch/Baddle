@@ -219,6 +219,9 @@ Single source of truth для tactical fixes — отклонения от ди�
 | 37 | **`policy_router.get_policy()` 4F variant gate inconsistent с RGK threshold** — `policy_router.py:104` применяет R2_STRESS_VARIANTS если `behavior_samples >= 3`, но `rgk._STRESS_RESPONSE_MIN_SAMPLES = 5` (rgk.py:634) — это threshold beyond which `4f_dominant` switches от anchor-based projection на behavior-based posterior (rgk.py:1773). Между 3-4 samples: `f4_dominant` ещё anchor-based (chem-only signal), но variant applied → policy variant использует **untrusted** dominant label. Logical inconsistency; comment в policy_router говорит «behavior accumulated» что misleading. | `src/capacity/policy_router.py:101-104`, `src/substrate/rgk.py:634, 1773` | Two paths: (a) raise gate в policy_router до `>= 5` (single source of truth); (b) lower `_STRESS_RESPONSE_MIN_SAMPLES` до 3 (если действительно достаточно — но scientifically нет). Recommended (a) — module-level `STRESS_VARIANT_MIN_SAMPLES = 5` const cross-imported из rgk.py, либо `profile.behavior_samples >= rgk.STRESS_RESPONSE_MIN_SAMPLES`. ~15мин fix + tests. |
 | 38 | **Dead `_simulator` singleton + `get_simulator()` factory в metrics.py** — `src/sensors/metrics.py:265-272` defines `_simulator: Optional[HRVSimulator] = None` + `get_simulator() -> HRVSimulator` factory. **0 callers** в src/ tests/ static/ templates/. HRVManager создаёт свой `self._simulator = HRVSimulator(...)` instance (manager.py:104) — singleton дубликат не используется. Leftover после refactor — Rule 10 violation. | `src/sensors/metrics.py:264-272` | Drop both `_simulator` global + `get_simulator()` function. Verify `__all__` если есть в metrics.py (нет). ~5мин (delete + tests run). |
 | 39 | **transfer/ + sensors/stream.py bypass JsonlStore primitive** — Crystal pass 2026-05-01 migrated 6 storage modules на `JsonlStore` primitive (goals_store/activity_log/tasks/checkins/prime_directive/plans). 3 jsonl writers остались raw: `transfer/analogies.py:315-322 _append_log` + `transfer/refine.py:166-180 log_refinement` + `sensors/stream.py:138-141 raw f.write`. Каждый держит свой `with open(FILE, "a"): f.write(json.dumps + '\n')` + own replay logic (analogies has `_ensure_state_replayed`). Inconsistent с rest of codebase. | `src/transfer/analogies.py:315-322, 204-232`, `src/transfer/refine.py:166-180`, `src/sensors/stream.py:138-141` | (a) **transfer/** migrate easy — обычный append + `JsonlStore.replay(fold_fn)` matches `_ensure_state_replayed` pattern (~1ч). (b) **sensors/stream** trickier — special `RR_DOWNSAMPLE = 10` (writes only every 10th RR). JsonlStore primitive не имеет downsample concept; либо extend primitive (`append(entry, persist_predicate=...)`), либо keep stream raw (document why). Recommended: migrate transfer/ now, leave stream/ documented как special case. ~1-2ч transfer + ~30мин stream documentation. |
+| 40 | **`_SYS_DECAYS` inconsistent — 2 of 5 axes use raw literals** — `src/substrate/rgk.py:126-132` defines `_SYS_DECAYS` для Resonator. 3 axes используют named consts (`gain: Decays.NEURO_DOPAMINE`, `hyst: Decays.NEURO_SEROTONIN`, `aperture: Decays.NEURO_NOREPINEPHRINE`), 2 (plasticity, damping) используют raw `0.9` / `0.95`. Mismatch — Decays registry was the «central decay registry» convention (ema.py:62-67 «все EMA decay-параметры в одном месте»). Plasticity/damping были added позже в 5-axis expansion 2026-04-25, не получили named consts. | `src/substrate/rgk.py:126-132` _SYS_DECAYS, `src/substrate/ema.py:69-90` Decays class | Add `Decays.NEURO_PLASTICITY = 0.9` + `Decays.NEURO_DAMPING = 0.95` (с inline comment про ACh/GABA system-side behavior) → use в `_SYS_DECAYS`. ~5мин. |
+| 41 | **`tau_in=0.3` / `tau_out=0.7` magic numbers scattered 4 sites** — distinct/NAND zone thresholds. CognitiveState класс инициализирует `self.tau_in/tau_out` в `__init__` (horizon.py:82-83), но defaults `0.3/0.7` repeated в `distinct_decision(d, tau_in=0.3, tau_out=0.7)` (distinct.py:49) + `_classify_zones(candidates, tau_in=0.3, tau_out=0.7)` (assistant_exec.py:320) + fallback `getattr(_live, "tau_in", 0.3)` (assistant_exec.py:1085-1086). Same pattern что TD #25/#26: literals scatter без named const. | `src/substrate/distinct.py:49`, `src/substrate/horizon.py:82-83`, `src/process/assistant_exec.py:320, 1085-1086` | Module const `DEFAULT_TAU_IN = 0.3` + `DEFAULT_TAU_OUT = 0.7` в `src/substrate/distinct.py` (где defined main `distinct_decision` function). Replace literals в 3 dependent sites. ~15мин + tests. |
+| 42 | **Dead defensive `hasattr` checks для always-initialized RGK/CognitiveState attrs** — `src/capacity/loop_engine.py:279, 281` `if hasattr(rgk, "_prev_loop_activations")` + `:281 if hasattr(rgk, "_prev_sync_err_slow") or prev_sync is None` — но RGK `__init__` always инициализирует обе attrs (rgk.py:273-274). Аналогично `src/substrate/horizon.py:357 if not hasattr(self, '_pending_state')` — но `__init__` инициализирует `self._pending_state = None; self._pending_count = 0` (lines 72-73). | `src/capacity/loop_engine.py:279-282`, `src/substrate/horizon.py:357-359` | Drop dead `hasattr` branches — always True. Simplify в direct assignment. Net diff: −6 LOC, removes confusing conditionals. ~10мин. |
 
 ---
 
@@ -320,6 +323,41 @@ Single source of truth для tactical fixes — отклонения от ди�
 - **Астроциты как pattern** — split active/housekeeping.
 - **Профессия + увлечения** в onboarding для personalization.
 - **Ответы в карточках** — pattern из `analogy_probe` → Open Q #5 (card branching).
+
+---
+
+### Subsystem audit: substrate/ (2026-05-03 +3)
+
+7-step subsystem audit per `audit-playbook.md` § Subsystem audit. **5122 LOC** across 11 files (rgk.py 1919, personal_state 752, horizon 602, user_state 487, precision_map 380, ema 328, modes 288, user_state_map 129, user_dynamics 113, distinct 60, __init__ 64).
+
+**Inventory clean:** pyflakes 0. Legacy/shim/backward-compat mentions 11 — most centered around UserState shim (TD #7).
+
+**Per-row rubric findings:**
+- **TD #40** `rgk.py:126-132 _SYS_DECAYS` — 3 of 5 axes use named `Decays.NEURO_*` consts, 2 (plasticity, damping) raw literals. Convention drift.
+- **TD #41** `tau_in=0.3` / `tau_out=0.7` scattered 4 sites — distinct.py + horizon.py + assistant_exec.py × 2. Same magic-number pattern что TD #25 / #26.
+- **TD #42** Dead `hasattr` defensive checks — `loop_engine.py:279,281` + `horizon.py:357` — все 3 attrs always initialized в `__init__`.
+
+**Stale docs:**
+- `docs/symbiosis-design.md:113` — wrong path `../src/user_state.py` (W18 moved → `../src/substrate/user_state.py`) + non-existent `SYNC_HIGH_THRESHOLD` constant (actual: `STATE_HIGH_THRESHOLD` / `STATE_LOW_THRESHOLD` / `HYPERRESONANCE_THRESHOLD` / `HYPOSTABILITY_THRESHOLD`).
+- `docs/continuous-substrate.md:120, 133, 273` — claims `Decays.USER_DOPAMINE_FEEDBACK` / `USER_VALENCE_FEEDBACK` / `CHECKIN_STRESS` / `CHECKIN_FOCUS` «stay as observable decays». Но TD #27 показал `USER_DOPAMINE_FEEDBACK` misnamed (used для valence) + `USER_VALENCE_FEEDBACK` dead; TD #33 показал `CHECKIN_STRESS` + `CHECKIN_FOCUS` dead. Doc lags reality.
+
+**Keep with rubric exception:**
+- 12+ MIN_SAMPLES constants (3 / 5 / 30) — semantic categories (fast state machine / early estimate / CLT proper), not duplicates.
+- `rgk.py:1914-1919` — historical comment for removed `_run_identity_sequence` + `EXPECTED_*`. Points to debug command. Acceptable per Rule 10 § exception (rationale comment after migration).
+- `horizon.py:527 from_dict` — «Legacy поля sync_error/hrv_* игнорируются» + neuro/freeze restored only if section present — schema migration on read pattern, acceptable.
+- `user_state.py` UserState shim — covered by TD #7.
+- `user_dynamics.py` thin module — comments accurate, no shim residue.
+- `precision_map.py _4F_ANCHORS` + `_SIGNATURE_ANCHORS` chem-only proxies — covered by TD #4 (need explicit observables).
+- `inject_ne` direct `system.aperture.value +=` mutation — system side stays EMA-based, не PersonalState (graph dynamics, не biological state). Acceptable.
+
+**TDs added:** #40-42 (3 new). **Magic-number / direct-mutation / bespoke-Signal-producer** otherwise clean.
+
+**LOC reference per file:**
+- `rgk.py: 1919` (РГК class + Resonator + _UserSubstrateProjection + 8 personal posteriors + 5 system EMAs + 4 aux EMAs + predictive layer + project() 7 domains + 12 MIN_SAMPLES gates + serialization)
+- `personal_state.py: 752` (PersonalState + bayesian_update + SensorCorrelationTracker + RatioStats + DistributionPosterior + aggregate_multi_source + personal_threshold + median_person prior loader)
+- `horizon.py: 602` (CognitiveState + state machine + maturity drift + temperature_nand + delegations к rgk)
+- `user_state.py: 487` (shim — TD #7)
+- остальные 1262 LOC (ema, modes, precision_map, user_state_map, user_dynamics, distinct, __init__)
 
 ---
 
