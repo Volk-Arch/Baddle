@@ -198,6 +198,9 @@ Single source of truth для tactical fixes — отклонения от ди�
 | ~~16~~ | ~~**Поехала вёрстка утренних брифингов**~~ — closed 2026-05-03. Audit показал что overall layout OK; найден один issue — task-warning chip включал full reason text (309px vs ~110px у других = chip-row breaking). Fix: short label `text[:28]` + `tooltip` field для full reason on hover. CSS `.brief-item { max-width: 220px; ellipsis }` defensive net против будущих overflow. | ~~`static/js/assistant.js` brief render~~ | ✅ done |
 | 17 | **Коллапсы хранить без промежуточных** — если synthesize плохой, intermediate frames всё равно участвуют | `src/process/assistant_exec.py` | После collapse — drop intermediate, keep только final. ~1-2ч. |
 | 18 | **`nand.tick_nand` двойной `update_neurochem`** — possibly subtle bug | `src/process/nand.py:506-507` | `get_global_state().update_neurochem(**signals)` + `horizon.update_neurochem(**signals)` — но local horizon создан через `CognitiveState.from_dict` который получает **тот же singleton RGK** → s_graph + p_conflict fed twice per tick → sigmoids saturate faster, sync_fast/slow accumulate с double rate. Investigate: либо это bug (нужен один call), либо local horizon должен иметь **separate RGK clone** (которого нет). ~1-2ч trace + fix. |
+| 19 | **Aux axes dual storage** — `valence`/`agency`/`burnout` хранятся **и как EMA** в RGK (`self.valence/agency/burnout`), **и как PersonalState posterior** в `self.personal[axis]` (Slice 0d sensor reliability map). EMA reads везде (detectors, capacity, named_state input, serialize); posteriors **read только** в одном месте: `personal_threshold(self.personal["burnout"], ...)` для capacity threshold (Slice 5h). | `src/substrate/rgk.py:279-281` (EMA) + `:341` (personal posteriors) | Recommended decision: либо (a) drop aux PersonalState posteriors (lose burnout personal_threshold — fallback на hardcoded), либо (b) consume posteriors broadly как user chem axes (Slice 0g pattern), либо (c) document as intentional dual (EMA для fast dynamics, posterior для personal baseline). ~1-2ч design decision + clean up. |
+| 20 | **5 probe detectors potential overlap** — `detect_axis_mismatch_probe` / `detect_phase_mismatch_probe` / `detect_valence_drift_probe` / `detect_physical_strain_probe` / `detect_empty_state_probe` | `src/process/detectors.py:1084+` | Investigate: trigger conditions disjoint? Если два probe detectors fire одновременно → user видит multiple probes. Должен быть mutual exclusion / priority queue. Также `detect_user_surprise` (text+HRV markers) vs `detect_hrv_surprise` (sensor-only) — discrete два surprise channels. ~1-2ч trace + tests. |
+| 21 | **Thread safety RGK** — `cognitive_loop._loop` (daemon thread) и Flask chat handlers оба пишут в shared `_GLOBAL_RGK` (`update_neurochem`, `update_personal`, etc.) **без lock'a** | `src/substrate/rgk.py` (no lock), readers/writers everywhere | PersonalState `update(observations)` обновляет mean+var+evidence — non-atomic. EMA `.feed(v)` менее критично (atomic float ops но non-monotonic decay). Possible race conditions при concurrent updates → corrupted posteriors. Не observed yet (low contention) но сensible add `_rgk_write_lock = RLock()` или make RGK methods thread-safe. ~1-2ч trace + lock policy + stress test. |
 
 ---
 
@@ -299,3 +302,13 @@ Single source of truth для tactical fixes — отклонения от ди�
 - **Астроциты как pattern** — split active/housekeeping.
 - **Профессия + увлечения** в onboarding для personalization.
 - **Ответы в карточках** — pattern из `analogy_probe` → Open Q #5 (card branching).
+
+---
+
+### Substrate audit log (2026-05-03)
+
+Substrate scan на duplicate/overlap. Findings recorded:
+- **Clean:** sync_error compute (single via `compute_sync_error(rgk)` + 2 EMAs different windows); named_state (single via `nearest_named_state`); capacity_pressure (single via `rgk.project("capacity")`); precision_profile vs named_state (разные axes); singletons CognitiveState/RGK shared; calibration channels (B4 + LoopCal + category_*) — разные scopes.
+- **Recorded as TD:** #18 (nand double update_neurochem), #19 (aux axes dual storage EMA+posterior), #20 (5 probe detectors overlap potential), #21 (thread safety RGK).
+- **15 EMAs в RGK**: 5×2 chem (Resonator system + user projection), 3 aux (valence/agency/burnout), 4 predictive baselines (u_exp/u_exp_tod/u_exp_vec/hrv_base_tod), 1 system self (s_exp_vec), 4 pressure (conflict/imbalance_press/sync_fast/sync_slow). Все designed для разных purposes.
+- **22 detectors** в detectors.py — нужен trigger-overlap audit (probes особенно).
