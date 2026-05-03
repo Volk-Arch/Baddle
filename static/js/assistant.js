@@ -241,38 +241,6 @@ async function debugAlertsCheck() {
 }
 
 
-async function reloadDemo() {
-  const typed = prompt(
-    'Загрузить DEMO-контент?\n\n' +
-    'Будут удалены:\n' +
-    '• Все графы (твой "main" со всеми нодами)\n' +
-    '• Все цели, привычки, активность, check-ins\n' +
-    '• История чата\n' +
-    '• User state, user profile\n\n' +
-    'Settings (API url/модель), roles, templates — сохранятся.\n\n' +
-    'Взамен граф заполнится DEMO-контентом (wellbeing тема, 25 нод, 7 дней истории).\n\n' +
-    'Введи "DEMO" (заглавными) чтобы подтвердить:'
-  );
-  if (typed !== 'DEMO') {
-    if (typed !== null) alert('Отмена — подтверждение не совпало.');
-    return;
-  }
-  try {
-    const r = await fetch('/demo/reload', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({confirm: 'DEMO'}),
-    });
-    const d = await r.json();
-    if (d.error) { alert('Ошибка: ' + d.error); return; }
-    // Полная перезагрузка — runtime подхватит свежий граф, bottom-nav и чат
-    // отрисуются с DEMO-данными.
-    window.location.reload();
-  } catch (e) {
-    alert('Reload failed: ' + e.message);
-  }
-}
-
 async function assistClearChat() {
   if (!confirm('Очистить историю чата?')) return;
   try {
