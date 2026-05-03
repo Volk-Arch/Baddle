@@ -1774,6 +1774,8 @@ class РГК:
                 f4_dominant = max(f4_behavior, key=f4_behavior.get)
             else:
                 f4_dominant = max(f4, key=f4.get)
+            from .precision_map import precision_scales
+            scales = precision_scales(proximities)
             return {
                 "nearest": nearest,
                 "proximities": proximities,
@@ -1782,6 +1784,7 @@ class РГК:
                 "4f_behavior": f4_behavior,
                 "4f_dominant": f4_dominant,
                 "behavior_samples": f4_total_obs,
+                "scales": scales,
             }
         if domain == "capacity":
             # Phase C 3-zone модель: phys/affect/cogload индикаторы + reasons.

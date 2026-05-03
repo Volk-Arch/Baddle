@@ -1966,6 +1966,42 @@ async function _renderPrecisionPopover(pop) {
         ? `<span class="precision-bage-pending">прогресс ${samples}/5</span>`
         : '<span class="precision-bage-pending">behavior pending</span>';
 
+    // Primary view: 4 scales (spectra с двумя полюсами). User position
+    // на каждой [-1, +1]; balanced=|pos|<0.3. Replaces flat anchor list
+    // как primary visualization.
+    const scales = data.scales || [];
+    const scalesHtml = scales.map(s => {
+      const pct = ((s.position + 1) / 2 * 100).toFixed(0);  // [-1,+1] → [0,100]
+      const balanced = s.balanced;
+      const tipBalanced = balanced
+        ? `${s.label}: позиция ${(s.position * 100).toFixed(0)}% — в балансе. ${_esc(s.advice)}`
+        : `${s.label}: сдвиг ${(s.position * 100).toFixed(0)}% к ${s.dominant_side === 'right' ? s.right.label : s.left.label}. ${_esc(s.advice)}`;
+      return `<div class="precision-scale-row${balanced ? ' balanced' : ''}" title="${_esc(tipBalanced)}">
+        <div class="precision-scale-label">${_esc(s.label)}</div>
+        <div class="precision-scale-axis">
+          <span class="precision-scale-pole left" title="${_esc(s.left.label + '\n\n' + s.left.advice)}">${_esc(s.left.emoji)} ${_esc(s.left.label)}</span>
+          <div class="precision-scale-track">
+            <div class="precision-scale-mid"></div>
+            <div class="precision-scale-indicator${balanced ? ' balanced' : ''}" style="left:${pct}%"></div>
+          </div>
+          <span class="precision-scale-pole right" title="${_esc(s.right.label + '\n\n' + s.right.advice)}">${_esc(s.right.label)} ${_esc(s.right.emoji)}</span>
+        </div>
+      </div>`;
+    }).join('');
+
+    // Anchor detail — collapsible debug view (Friston-anchor data behind scales)
+    const anchorDetailHtml = `
+      <details class="precision-detail">
+        <summary>Детали (4F + syndrome anchors)</summary>
+        <div class="chip-info-section-title">4F responses · ${samplesText}</div>
+        ${f4Bar('fight',  '💪', 'Fight (сила)')}
+        ${f4Bar('flight', '🚪', 'Flight (побег)')}
+        ${f4Bar('freeze', '🌱', 'Freeze (ступор)')}
+        ${f4Bar('fawn',   '🛡', 'Fawn (согласие)')}
+        <div class="chip-info-section-title">Syndrome shifts</div>
+        ${sigRows || '<div style="font-size:10px;color:#71717a;padding:4px 8px">—</div>'}
+      </details>`;
+
     pop.innerHTML = `
       <div class="chip-info-title" title="${_esc(_PRECISION_GENERAL_HELP)}">🎯 Stress profile <span style="font-size:10px;color:#71717a;font-weight:normal">(наведи для пояснений)</span></div>
       <div class="precision-nearest" title="${_esc((nearest.advice || '') + '\n\nЭто ближайший anchor к твоему текущему chem-state. Не диагноз — observation tool.')}">
@@ -1973,14 +2009,10 @@ async function _renderPrecisionPopover(pop) {
         <div class="precision-nearest-advice">${_esc(nearest.advice || '')}</div>
       </div>
       ${onboardingHtml}
-      <div class="chip-info-section-title" title="4 типа реакций на стресс. Hover на строку — детальное описание + что Baddle сделает.">4F responses · ${samplesText}</div>
-      ${f4Bar('fight',  '💪', 'Fight (сила)')}
-      ${f4Bar('flight', '🚪', 'Flight (побег)')}
-      ${f4Bar('freeze', '🌱', 'Freeze (ступор)')}
-      ${f4Bar('fawn',   '🛡', 'Fawn (согласие)')}
-      <div class="chip-info-section-title" title="Граничные состояния параметров (есть у всех — вопрос степени). Hover — описание + что помогает.">Syndrome shifts</div>
-      ${sigRows || '<div style="font-size:10px;color:#71717a;padding:4px 8px">—</div>'}
-      <div class="chip-info-hint">${samples >= 5 ? '🟪 anchor (chem) · 🟢 behavior (overrides)' : '🟪 anchor → 🟢 behavior после 5 наблюдений'} · Esc закрыть</div>
+      <div class="chip-info-section-title" title="4 шкалы между крайностями. Indicator показывает баланс — слева/справа/посередине. Hover — что значит каждая крайность + advice.">Шкалы баланса</div>
+      ${scalesHtml}
+      ${anchorDetailHtml}
+      <div class="chip-info-hint">indicator = твоя позиция · по краям полюса · 0 = баланс · Esc закрыть</div>
     `;
   } catch (e) {
     pop.innerHTML = '<div class="chip-info-title">🎯 Stress profile</div><div style="padding:10px">ошибка загрузки</div>';

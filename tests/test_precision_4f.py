@@ -362,6 +362,61 @@ def test_precision_onboarding_count_clamped(monkeypatch):
     assert rgk._stress_response_state["freeze"] == 20  # capped
 
 
+def test_precision_scales_balanced_when_no_proximities():
+    """Empty proximities → all scales balanced (position=0)."""
+    from src.substrate.precision_map import precision_scales
+    scales = precision_scales({})
+    assert len(scales) == 4
+    for s in scales:
+        assert s["position"] == 0.0
+        assert s["balanced"] is True
+        assert s["dominant_side"] == "balanced"
+
+
+def test_precision_scales_truth_source_internal_shift():
+    """High internal_dominance + fight → shift к internal pole (left).
+    Advice — от left side (что делать чтобы balance вернуть)."""
+    from src.substrate.precision_map import precision_scales
+    prox = {"internal_dominance": 0.5, "fight": 0.3,
+            "sensory_lock": 0.05, "flight": 0.05}
+    scales = precision_scales(prox)
+    truth = next(s for s in scales if s["key"] == "truth_source")
+    assert truth["position"] < -0.3  # shifted left (negative)
+    assert truth["dominant_side"] == "left"
+    # Advice = left side advice (Reality-grounding text)
+    assert "Reality-grounding" in truth["advice"]
+
+
+def test_precision_scales_action_yield_shift():
+    """High freeze + fawn → shift к yield pole (right)."""
+    from src.substrate.precision_map import precision_scales
+    prox = {"freeze": 0.4, "fawn": 0.3, "fight": 0.05, "hyperarousal": 0.05}
+    scales = precision_scales(prox)
+    action = next(s for s in scales if s["key"] == "action_under_stress")
+    assert action["position"] > 0.3
+    assert action["dominant_side"] == "right"
+
+
+def test_precision_scales_balanced_within_threshold():
+    """Equal weights both sides → balanced."""
+    from src.substrate.precision_map import precision_scales
+    prox = {"fight": 0.3, "flight": 0.3, "internal_dominance": 0.2,
+            "sensory_lock": 0.2}
+    scales = precision_scales(prox)
+    truth = next(s for s in scales if s["key"] == "truth_source")
+    assert truth["balanced"] is True
+
+
+def test_rgk_project_includes_scales():
+    rgk = РГК()
+    profile = rgk.project("precision_profile")
+    assert "scales" in profile
+    assert len(profile["scales"]) == 4
+    keys = {s["key"] for s in profile["scales"]}
+    assert keys == {"truth_source", "action_under_stress",
+                     "commitment", "agency"}
+
+
 def test_precision_profile_endpoint_smoke():
     """/precision/profile returns full shape для UI consumption."""
     from flask import Flask
