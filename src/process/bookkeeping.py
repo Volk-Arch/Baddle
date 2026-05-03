@@ -213,6 +213,34 @@ class BookkeepingMixin:
             except Exception as e:
                 log.debug(f"[action-memory] close_action failed for {action_idx}: {e}")
 
+    def _check_horizon_precision_feedback(self):
+        """TD #13 fix: feed substrate sync_error → horizon precision в chat
+        path. Без этого cone-viz статичен на initial 0.4 в обычной работе
+        (только Lab autorun feed'ил precision через `/graph/horizon-feedback`).
+
+        Friston-frame logic same что в `nand.tick_nand`:
+          - surprise = current sync_error (proxy для prediction error)
+          - gradient neutral (0) — нет phase outcome в heartbeat
+          - novelty None — heartbeat не measures разнообразие
+
+        Throttle: 5 минут (slower than tick — precision не нужно высокую
+        частоту обновления). Lab path продолжает feed'ить через explicit
+        `/graph/horizon-feedback` если activity повышенная.
+        """
+        if not self._throttled("_last_horizon_feedback_check",
+                                self.HORIZON_FEEDBACK_INTERVAL):
+            return
+        try:
+            from ..substrate.horizon import get_global_state
+            cs = get_global_state()
+            sync_err = float(cs.sync_error)
+            # surprise клампится в [0, 1] — sync_error может быть > 1 в edge
+            # cases но treat как saturated.
+            cs.update(surprise=max(0.0, min(1.0, sync_err)),
+                       gradient=None, novelty=None)
+        except Exception as e:
+            log.debug(f"[cognitive_loop] horizon precision feedback failed: {e}")
+
     def _check_user_surprise(self):
         """OQ #7: detect момента когда юзер встретил неожиданное.
 

@@ -272,6 +272,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
     # Processed message tracking: не повторно анализируем одно сообщение
     # при каждой проверке.
     USER_SURPRISE_CHECK_INTERVAL = 300         # 5 мин
+    HORIZON_FEEDBACK_INTERVAL = 300            # 5 мин — sync_err → precision
 
     def __init__(self):
         self.is_running = False
@@ -691,6 +692,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                 self._check_workspace_cleanup()     # archive expired ws nodes (10 min)
                 self._check_workspace_select()      # W14.5b: emit accumulating (5 min)
                 self._check_touch_reset()           # W12 part А: midnight tasks touched_today reset
+                self._check_horizon_precision_feedback()  # TD #13: feed sync_error → horizon precision
             except Exception as e:
                 log.warning(f"[cognitive_loop] error: {e}")
 
