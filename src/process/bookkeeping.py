@@ -7,7 +7,7 @@
   - _check_action_outcomes      close open Baddle actions с outcome (5 min)
   - _check_user_surprise        HRV spike + text markers detection (15 min)
   - _check_prime_directive_record  prime_directive.jsonl snapshot (1 hour)
-  - _check_hrv_push             HRV → UserState sync (15 sec)
+  - _check_hrv_push             HRV → rgk.user/aux sync (15 sec)
   - _check_heartbeat            state_graph pulse + reasoning trace (5 min)
   - _check_cognitive_load_update  capacity load aggregate (5 min)
   - _check_agency_update        plan completion EMA (1 hour)
@@ -30,8 +30,14 @@ import time
 
 from ..sensors.manager import get_manager as get_hrv_manager
 from ..substrate.horizon import get_global_state
+from ..utils import clamp01
 
 log = logging.getLogger(__name__)
+
+
+# Sub-noise floor для user_surprise observations — слабые сигналы skip'аются
+# (нет смысла записывать silent observations). Slice 7 (Rule 8) continuous gate.
+USER_SURPRISE_NOISE_FLOOR = 0.1
 
 
 class BookkeepingMixin:
@@ -213,6 +219,34 @@ class BookkeepingMixin:
             except Exception as e:
                 log.debug(f"[action-memory] close_action failed for {action_idx}: {e}")
 
+    def _check_horizon_precision_feedback(self):
+        """TD #13 fix: feed substrate sync_error → horizon precision в chat
+        path. Без этого cone-viz статичен на initial 0.4 в обычной работе
+        (только Lab autorun feed'ил precision через `/graph/horizon-feedback`).
+
+        Friston-frame logic same что в `nand.tick_nand`:
+          - surprise = current sync_error (proxy для prediction error)
+          - gradient neutral (0) — нет phase outcome в heartbeat
+          - novelty None — heartbeat не measures разнообразие
+
+        Throttle: 5 минут (slower than tick — precision не нужно высокую
+        частоту обновления). Lab path продолжает feed'ить через explicit
+        `/graph/horizon-feedback` если activity повышенная.
+        """
+        if not self._throttled("_last_horizon_feedback_check",
+                                self.HORIZON_FEEDBACK_INTERVAL):
+            return
+        try:
+            from ..substrate.horizon import get_global_state
+            cs = get_global_state()
+            sync_err = float(cs.sync_error)
+            # surprise клампится в [0, 1] — sync_error может быть > 1 в edge
+            # cases но treat как saturated.
+            cs.update(surprise=clamp01(sync_err),
+                       gradient=None, novelty=None)
+        except Exception as e:
+            log.debug(f"[cognitive_loop] horizon precision feedback failed: {e}")
+
     def _check_user_surprise(self):
         """OQ #7: detect момента когда юзер встретил неожиданное.
 
@@ -276,12 +310,12 @@ class BookkeepingMixin:
         if latest_msg_ts > 0:
             self._last_analyzed_msg_ts = latest_msg_ts
 
-        # Slice 7 (Rule 8): continuous strength gate. Sub-noise level (<0.1)
-        # skip — нет смысла записывать silent observations. Boost intensity
-        # пропорциональна strength: weak surprise (0.2) → mild boost,
+        # Slice 7 (Rule 8): continuous strength gate. Sub-noise level skip
+        # (USER_SURPRISE_NOISE_FLOOR) — нет смысла записывать silent observations.
+        # Boost intensity пропорциональна strength: weak surprise (0.2) → mild,
         # strong (0.9) → full boost.
         strength = float(result.get("strength", 0.0))
-        if strength < 0.1:
+        if strength < USER_SURPRISE_NOISE_FLOOR:
             return
 
         source = result.get("source", "unknown")
@@ -369,11 +403,11 @@ class BookkeepingMixin:
                 "ne_sys":    sys_["norepinephrine_aperture"],
                 "ach_sys":   sys_["acetylcholine_plasticity"], "gaba_sys":  sys_["gaba_damping"],
             },
-            # Slice 5 Phase B: cached loop engine snapshot. None если _loop tick
-            # ещё не отработал (cognitive_loop не инициализирован) — record_tick
-            # пропустит эти поля для backward compat.
-            "dominant_loop":     getattr(self, "_latest_dominant_loop", None),
-            "loop_activations":  getattr(self, "_latest_loop_activations", None),
+            # Slice 5 Phase B: cached loop engine snapshot. Initialized в
+            # CognitiveLoop.__init__:345-346 (None пока _loop tick не отработал).
+            # record_tick пропустит эти поля если None.
+            "dominant_loop":     self._latest_dominant_loop,
+            "loop_activations":  self._latest_loop_activations,
         }
 
     def _check_prime_directive_record(self):
@@ -396,11 +430,11 @@ class BookkeepingMixin:
     # ── Throttle helper ────────────────────────────────────────────────
 
     def _check_hrv_push(self):
-        """Периодически синхронизирует hrv_manager → UserState.
+        """Периодически синхронизирует hrv_manager → rgk.user / aux.
 
-        До этого UserState.hrv_* обновлялся только при **явном вызове**
-        `/hrv/metrics` endpoint'а (pull-модель). Если UI не поллит — UserState
-        устаревает, `activity_zone` / `named_state` / `sync_regime` считаются
+        До этого rgk.hrv_* обновлялся только при **явном вызове**
+        `/hrv/metrics` endpoint'а (pull-модель). Если UI не поллит — данные
+        устаревают, `activity_zone` / `named_state` / `sync_regime` считаются
         на старом coherence. Этот push гарантирует свежесть каждые 15с.
         """
         mgr = get_hrv_manager()
@@ -500,7 +534,7 @@ class BookkeepingMixin:
         except Exception:
             pass
 
-        # 5. Neurochem + UserState scalars
+        # 5. Neurochem + RGK user-side scalars
         try:
             m = get_global_state().get_metrics()
             neuro = m.get("neurochem", {})
@@ -572,7 +606,7 @@ class BookkeepingMixin:
     # ── Agency update (OQ #2, 5-я ось) ─────────────────────────────────
 
     def _check_cognitive_load_update(self):
-        """Phase C: раз в 5 мин пересчитать UserState.cognitive_load_today.
+        """Phase C: раз в 5 мин пересчитать rgk.cognitive_load_today.
 
         Compute throttle (300s) — pull из activity_log + sync_error EMA для
         capacity zone. Не emit'ит alert, это bookkeeping.
@@ -589,8 +623,8 @@ class BookkeepingMixin:
             log.debug(f"[cognitive_load] update failed: {e}")
 
     def _check_agency_update(self):
-        """Раз в час пересчитываем `UserState.agency` из сегодняшних
-        plans + completed activities. EMA-сглаживание внутри UserState.
+        """Раз в час пересчитываем `rgk.agency` из сегодняшних
+        plans + completed activities. EMA-сглаживание внутри РГК.
 
         Источник: `plans.schedule_for_day()` даёт запланированное +
         флаг `done`. Completed = count(done=True), planned = len(schedule).

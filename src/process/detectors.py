@@ -46,8 +46,21 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Iterable, Optional, Union
 
 from .signals import Signal
+from ..llm.prompts import NO_THINK
+from ..utils import clamp01
 
 log = logging.getLogger(__name__)
+
+
+# ── Physical state detection thresholds ───────────────────────────────────
+# Single source for HRV / NE gates used в coherence_crit + physical_strain_probe.
+# Population norms based: coherence <0.25 = critical (Shaffer & Ginsberg 2017
+# inter-quartile bottom), <0.4 = strain gate, NE>0.7 = elevated arousal.
+# Slice 5h: будут switch на personal_threshold posterior после CLT minimum.
+HRV_COHERENCE_CRITICAL = 0.25
+HRV_COHERENCE_STRAIN_GATE = 0.4
+NE_STRAIN_GATE = 0.7
+
 
 # Детектор может вернуть:
 #   - None (нет сигнала)
@@ -149,7 +162,7 @@ def detect_coherence_crit(ctx: DetectorContext) -> Optional[Signal]:
             return None
         state = mgr.get_baddle_state()
         coh = state.get("coherence")
-        if coh is None or coh >= 0.25:
+        if coh is None or coh >= HRV_COHERENCE_CRITICAL:
             return None
 
         urgency = max(0.75, min(1.0, 1.0 - float(coh)))
@@ -170,187 +183,157 @@ def detect_coherence_crit(ctx: DetectorContext) -> Optional[Signal]:
         return None
 
 
-def detect_regime_state(ctx: DetectorContext) -> Optional[Signal]:
-    """sync_regime ∈ {rest, protect, confess} → state-indicator alert (W14.5c).
+_OVERLOADED_REGIME_TEXT_RU = {
+    "rest":    "Оба устали — пауза.",
+    "protect": "Ты устал — беру на себя, отвечаю короче.",
+    "confess": "Мне нужна минута подумать.",
+}
+_OVERLOADED_REGIME_TEXT_EN = {
+    "rest":    "Both low — pause.",
+    "protect": "You're tired — I'll handle it.",
+    "confess": "I need a moment to think.",
+}
 
-    Заменяет computed-on-the-fly блок в /assist/alerts route. Dispatcher
-    dedup_key window (1ч) предотвращает spam — один alert на состояние
-    в час. Counter-wave penalty (mode='C') понижает urgency push-style
-    state alerts на 0.3 — при desync system не давит state hints.
 
-    expires_at 10 мин — после устаревает; следующий tick переэмитит если
-    state продолжается (после dedup window).
+def detect_overloaded_state(ctx: DetectorContext) -> Optional[Signal]:
+    """Unified overload state indicator (TD #28 closed: was 4 detectors).
+
+    Aggregates 4 overload axes в один rich signal вместо параллельных
+    карточек capacity_red / zone_overload / regime_protect / low_energy_heavy:
+
+      • `pressure ≥ OVERLOAD_PRESSURE_HIGH` — chem/cogload load
+      • `activity_zone ∈ {overload, stress_rest}` — HRV × movement pattern
+      • `sync_regime ∈ {rest, protect, confess}` — symbiosis label
+      • heavy-mode goal присутствует — actionable postpone target
+
+    Single Signal type `overloaded_state`. Content rich payload:
+    `pressure`, `reason`, `activity_zone`, `sync_regime`, `axes_overloaded`,
+    optional `goal_id/goal_text/goal_mode/actions`.
+
+    Severity: `warning` если capacity overloaded ИЛИ activity_zone='overload'
+    ИЛИ heavy_goal; иначе `info`.
+
+    Urgency: `0.5 + 0.1 × axes_count + 0.2 × overload_pressure_excess
+              + 0.2 if heavy_goal + 0.05 × extra_heavy_count`,
+    clamped 0.5..0.95.
+
+    Dedup_key: `overloaded_state` (или `overloaded_state:<goal_id>` если
+    heavy goal — different goal = different signal). Expires_at: 30 мин
+    с heavy goal (actionable longer life), 10 мин иначе.
     """
     try:
+        from ..capacity.cognitive_load import OVERLOAD_PRESSURE_HIGH
         from ..substrate.horizon import get_global_state
-        cs = get_global_state()
-        regime = cs.sync_regime
-        sync_err = cs.sync_error
-
-        if regime == "rest":
-            return Signal(
-                type="regime_rest", urgency=0.5,
-                content={"type": "regime_rest", "severity": "info",
-                          "text": "Оба устали. Предлагаю сделать паузу.",
-                          "text_en": "We're both low. Let's take a pause.",
-                          "regime": regime, "sync_error": round(sync_err, 2)},
-                expires_at=ctx.now + 600, dedup_key="regime_rest",
-                source="detect_regime_state",
-            )
-        if regime == "protect":
-            return Signal(
-                type="regime_protect", urgency=0.5,
-                content={"type": "regime_protect", "severity": "info",
-                          "text": "Ты устал — возьму на себя. Отвечаю короче, сложное отложим.",
-                          "text_en": "You're tired — I'll handle it. Short answers, heavy stuff later.",
-                          "regime": regime, "sync_error": round(sync_err, 2)},
-                expires_at=ctx.now + 600, dedup_key="regime_protect",
-                source="detect_regime_state",
-            )
-        if regime == "confess":
-            return Signal(
-                type="regime_confess", urgency=0.5,
-                content={"type": "regime_confess", "severity": "info",
-                          "text": "Мне нужно подумать — дай минуту.",
-                          "text_en": "I need a moment to think.",
-                          "regime": regime, "sync_error": round(sync_err, 2)},
-                expires_at=ctx.now + 600, dedup_key="regime_confess",
-                source="detect_regime_state",
-            )
-    except Exception:
-        pass
-    return None
-
-
-def detect_capacity_red_state(ctx: DetectorContext) -> Optional[Signal]:
-    """High capacity pressure → state alert (Slice 1: continuous gate).
-
-    Triggered when pressure >= 0.66 (≈ 2 of 3 contours overloaded). Urgency
-    smoothly scales с pressure (0.66→0.66, 1.0→0.9). Отличается от
-    detect_low_capacity_heavy: тот gate'нут по heavy-goal presence, этот —
-    общий state indicator. Если оба triggers одновременно — Dispatcher
-    dedup'ит по разным ключам: `capacity_red` vs `low_energy_heavy`.
-    """
-    try:
         cap = ctx.rgk.project("capacity")
         pressure = float(cap.get("pressure", 0.0))
-        if pressure < 0.66:
-            return None
-        reasons = cap.get("reasons") or []
-        from ..io.state import _capacity_reason_text
-        reason_ru = _capacity_reason_text(reasons, "ru")
-        reason_en = _capacity_reason_text(reasons, "en")
-        # Urgency scales smoothly: pressure 0.66 → 0.66, 1.0 → 0.9
-        urgency = min(0.9, 0.5 + 0.4 * pressure)
-        return Signal(
-            type="capacity_red", urgency=urgency,
-            content={"type": "capacity_red", "severity": "warning",
-                      "text": f"Capacity pressure {pressure:.2f} — {reason_ru}. Отложи сложные решения.",
-                      "text_en": f"Capacity pressure {pressure:.2f} — {reason_en}. Postpone heavy decisions.",
-                      "pressure": pressure, "reason": reasons},
-            expires_at=ctx.now + 600, dedup_key="capacity_red",
-            source="detect_capacity_red_state",
-        )
-    except Exception:
-        return None
+        capacity_overloaded = pressure >= OVERLOAD_PRESSURE_HIGH
 
-
-def detect_activity_zone(ctx: DetectorContext) -> Optional[Signal]:
-    """activity_zone ∈ {overload, stress_rest} — HRV × движение классификация.
-
-    overload: high activity + low HRV — переутомление.
-    stress_rest: low HRV без движения — стресс на отдыхе.
-    """
-    try:
         az = ctx.rgk.activity_zone()
-        key = az.get("key")
-        if key == "overload":
-            return Signal(
-                type="zone_overload", urgency=0.75,
-                content={"type": "zone_overload", "severity": "warning",
-                          "text": f"🔴 {az.get('label', '')}. {az.get('advice', '')}",
-                          "text_en": "Overload detected: high activity + low HRV. Ease off.",
-                          "zone": "overload"},
-                expires_at=ctx.now + 600, dedup_key="zone_overload",
-                source="detect_activity_zone",
-            )
-        if key == "stress_rest":
-            return Signal(
-                type="zone_stress_rest", urgency=0.5,
-                content={"type": "zone_stress_rest", "severity": "info",
-                          "text": f"🟡 {az.get('label', '')}. {az.get('advice', '')}",
-                          "text_en": "Stress at rest: low HRV without movement. Breathe.",
-                          "zone": "stress_rest"},
-                expires_at=ctx.now + 600, dedup_key="zone_stress_rest",
-                source="detect_activity_zone",
-            )
-    except Exception:
-        pass
-    return None
+        zone_key = az.get("key")
+        activity_overload = zone_key in ("overload", "stress_rest")
 
+        regime = "flow"
+        try:
+            cs = get_global_state()
+            regime = cs.sync_regime
+        except Exception:
+            pass
+        regime_off = regime in ("rest", "protect", "confess")
 
-def detect_low_capacity_heavy(ctx: DetectorContext) -> Optional[Signal]:
-    """High pressure + heavy-mode goal → предложить перенести.
+        # Heavy goal lookup только если capacity overloaded — heavy-postpone
+        # имеет смысл при load (иначе нечего откладывать на свежую голову).
+        heavy_goal = None
+        if capacity_overloaded:
+            try:
+                from ..storage.goals_store import list_goals
+                open_goals = list_goals(status="open", limit=20)
+                heavy = [g for g in open_goals
+                          if g.get("mode") in ctx.loop.HEAVY_MODES]
+                if heavy:
+                    heavy_goal = {
+                        "id":    heavy[0].get("id"),
+                        "text":  (heavy[0].get("text") or "")[:80],
+                        "mode":  heavy[0].get("mode"),
+                        "extra": max(0, len(heavy) - 1),
+                    }
+            except Exception:
+                pass
 
-    Slice 1 (Rule 8): continuous pressure gate (≥ 0.66) + heavy-mode goal.
-    `alert.type = "low_energy_heavy"` — UI contract (frontend reads
-    `a.type === 'low_energy_heavy'` для goal_id postpone action).
-
-    urgency scales с pressure × heavy_count:
-        pressure ~0.66 + 1 heavy: 0.6
-        pressure ~1.0 + multiple heavy: 0.95
-    Heavy modes (HEAVY_MODES): tournament/bayes/race/etc.
-
-    Defensive: external calls могут упасть → None.
-    """
-    try:
-        cap = ctx.rgk.project("capacity")
-        pressure = float(cap.get("pressure", 0.0))
-        if pressure < 0.66:
+        # No triggers → no signal
+        if not (capacity_overloaded or activity_overload or regime_off):
             return None
 
-        from ..storage.goals_store import list_goals
-        open_goals = list_goals(status="open", limit=20)
-        heavy = [g for g in open_goals if g.get("mode") in ctx.loop.HEAVY_MODES]
-        if not heavy:
-            return None
-        g0 = heavy[0]
-        txt = (g0.get("text") or "")[:80]
-
-        # Urgency scales smoothly с pressure × heavy_count
-        urgency = min(0.95, 0.6 + 0.4 * pressure + 0.05 * min(2, len(heavy) - 1))
-
-        # Reason для UI — переводим первые 2 reason'а в человеческую строку
         reason_tags = cap.get("reasons") or []
         from ..io.state import _capacity_reason_text
         reason_ru = _capacity_reason_text(reason_tags[:2], "ru")
         reason_en = _capacity_reason_text(reason_tags[:2], "en")
 
-        return Signal(
-            type="low_energy_heavy",   # UI contract — frontend reads этот type
-            urgency=urgency,
-            content={
-                "type": "low_energy_heavy",
-                "severity": "warning",
-                "text": f"Capacity pressure {pressure:.2f} — {reason_ru}. "
-                        f"Тяжёлое решение «{txt}» — перенести на утро?",
-                "text_en": f"Capacity pressure {pressure:.2f} — {reason_en}. "
-                           f"Heavy decision '{txt}' — move to tomorrow morning?",
-                "goal_id": g0.get("id"),
-                "goal_text": txt,
-                "goal_mode": g0.get("mode"),
-                "zone": "red",
-                "reason": reason_tags,
+        parts_ru: list[str] = []
+        parts_en: list[str] = []
+        if capacity_overloaded:
+            parts_ru.append(f"Capacity {pressure:.2f} — {reason_ru}.")
+            parts_en.append(f"Capacity {pressure:.2f} — {reason_en}.")
+        if activity_overload:
+            label = (az.get("label") or "").strip()
+            if label:
+                parts_ru.append(f"{label}.")
+            parts_en.append("Activity overload" if zone_key == "overload"
+                            else "Stress at rest")
+        if regime_off:
+            parts_ru.append(_OVERLOADED_REGIME_TEXT_RU.get(regime, ""))
+            parts_en.append(_OVERLOADED_REGIME_TEXT_EN.get(regime, ""))
+        if heavy_goal:
+            parts_ru.append(f"Тяжёлое: «{heavy_goal['text']}» — перенести на утро?")
+            parts_en.append(f"Heavy: '{heavy_goal['text']}' — move to morning?")
+
+        axes_count = sum([capacity_overloaded, activity_overload, regime_off])
+        urgency = 0.5 + 0.1 * axes_count
+        if capacity_overloaded:
+            urgency += 0.2 * (pressure - OVERLOAD_PRESSURE_HIGH)
+        if heavy_goal:
+            urgency += 0.2 + 0.05 * min(2, heavy_goal["extra"])
+        urgency = max(0.5, min(0.95, urgency))
+
+        severity = "warning" if (capacity_overloaded
+                                  or zone_key == "overload"
+                                  or heavy_goal is not None) else "info"
+
+        content: dict = {
+            "type":            "overloaded_state",
+            "severity":        severity,
+            "text":            " ".join(p for p in parts_ru if p),
+            "text_en":         " ".join(p for p in parts_en if p),
+            "pressure":        round(pressure, 3),
+            "reason":          reason_tags,
+            "activity_zone":   zone_key,
+            "sync_regime":     regime,
+            "axes_overloaded": axes_count,
+        }
+        if heavy_goal:
+            content.update({
+                "goal_id":   heavy_goal["id"],
+                "goal_text": heavy_goal["text"],
+                "goal_mode": heavy_goal["mode"],
                 "actions": [
                     {"label": "Перенести", "label_en": "Postpone",
-                     "action": "postpone_goal_tomorrow", "goal_id": g0.get("id")},
+                     "action": "postpone_goal_tomorrow",
+                     "goal_id": heavy_goal["id"]},
                     {"label": "Нет, сейчас", "label_en": "No, now",
                      "action": "dismiss"},
                 ],
-            },
-            expires_at=ctx.now + 1800,
-            dedup_key=f"low_energy_heavy:{g0.get('id')}",
-            source="detect_low_capacity_heavy",
+            })
+
+        dedup_key = (f"overloaded_state:{heavy_goal['id']}"
+                      if heavy_goal else "overloaded_state")
+        expires_at = ctx.now + (1800 if heavy_goal else 600)
+
+        return Signal(
+            type="overloaded_state",
+            urgency=urgency,
+            content=content,
+            expires_at=expires_at,
+            dedup_key=dedup_key,
+            source="detect_overloaded_state",
         )
     except Exception:
         return None
@@ -775,7 +758,8 @@ def detect_observation_suggestions(ctx: DetectorContext) -> Iterable[Signal]:
 
         # Skip при высоком focus_residue — юзер в хаосе переключений, не
         # добавляем новых сигналов (Counter-wave: пауза вместо давления).
-        if getattr(ctx.rgk, "focus_residue", 0.0) > 0.5:
+        # `focus_residue` инициализирован в RGK.__init__:324.
+        if ctx.rgk.focus_residue > 0.5:
             return []
 
         # Compute throttle daily
@@ -1218,18 +1202,19 @@ def detect_physical_strain_probe(ctx: DetectorContext) -> Optional[Signal]:
     рассогласованная + capacity exhausted). Probe — про физическую усталость.
     Target = stable (recovery).
 
-    Slice 1 alignment: pressure ≥ 0.66 mirror'ит `detect_capacity_red_state`
-    decision threshold (continuous decision layer, не label).
+    Slice 1 alignment: pressure ≥ 0.66 mirror'ит `detect_overloaded_state`
+    capacity gate (continuous decision layer, не label).
     """
     try:
         ne = float(ctx.rgk.user.aperture.value)
-        if ne < 0.7:
+        if ne < NE_STRAIN_GATE:
             return None
         hrv = ctx.rgk.hrv_coherence
-        if hrv is None or float(hrv) >= 0.4:
+        if hrv is None or float(hrv) >= HRV_COHERENCE_STRAIN_GATE:
             return None
+        from ..capacity.cognitive_load import OVERLOAD_PRESSURE_HIGH
         cap = ctx.rgk.project("capacity") or {}
-        if float(cap.get("pressure", 0.0)) < 0.66:
+        if float(cap.get("pressure", 0.0)) < OVERLOAD_PRESSURE_HIGH:
             return None
 
         from ..transfer.analogies import pick_analogy, mark_emitted
@@ -1244,17 +1229,47 @@ def detect_physical_strain_probe(ctx: DetectorContext) -> Optional[Signal]:
         return None
 
 
+# Priority order для unified probe dispatcher (TD #20 closed):
+# physical (body blocking) > axis (amplitude clear) > phase (subtler) >
+# valence (mood drift) > empty (lowest, onboarding).
+_PROBE_PRIORITY = (
+    detect_physical_strain_probe,
+    detect_axis_mismatch_probe,
+    detect_phase_mismatch_probe,
+    detect_valence_drift_probe,
+    detect_empty_state_probe,
+)
+
+
+def detect_analogy_probe(ctx: DetectorContext) -> Optional[Signal]:
+    """Unified analogy probe dispatcher — priority queue over 5 deficit kinds.
+
+    Пробует sub-detectors в priority order, возвращает первый non-None
+    Signal. Solves cross-detector dedup overlap (TD #20): раньше 5
+    detectors могли coexist (axis+phase, valence+physical) потому что
+    `dedup_key=f"analogy_probe:{deficit_kind}"` differed per kind.
+
+    Single dedup_key (плюс session rate-limit в `pick_analogy` → `mark_emitted`)
+    гарантирует что юзер видит максимум 1 probe per dispatch tick. Highest-
+    priority deficit выбран — physical strain blocks rest, чтобы не
+    добавлять текстовые probes пока тело сигналит.
+    """
+    for probe in _PROBE_PRIORITY:
+        sig = probe(ctx)
+        if sig is not None:
+            return sig
+    return None
+
+
 # ── DETECTORS registry — все 21 ────────────────────────────────────────────
 
 DETECTORS: list[Callable[[DetectorContext], DetectorReturn]] = [
-    # State indicators (W14.5c) — заменили computed-on-the-fly блок в /assist/alerts.
-    # Dispatcher dedup window предотвращает spam.
-    detect_regime_state,
-    detect_capacity_red_state,
-    detect_activity_zone,
+    # Unified overload state indicator (TD #28 closed: was 4 detectors —
+    # capacity_red/zone_overload/regime_state/low_energy_heavy) — single rich
+    # signal с pressure + activity_zone + sync_regime + heavy_goal axes.
+    detect_overloaded_state,
     # Simple — ~30 строк каждая, pure compute
     detect_coherence_crit,
-    detect_low_capacity_heavy,
     detect_plan_reminder,
     detect_recurring_lag,
     # Medium — compute-throttle для дорогих работ (state_walk embedding,
@@ -1269,12 +1284,10 @@ DETECTORS: list[Callable[[DetectorContext], DetectorReturn]] = [
     detect_dmn_deep_research,
     detect_dmn_converge,
     detect_night_cycle,
-    # W16.2 — Analogy injection probes (5 deficit kinds)
-    detect_empty_state_probe,
-    detect_axis_mismatch_probe,
-    detect_phase_mismatch_probe,
-    detect_valence_drift_probe,
-    detect_physical_strain_probe,
+    # W16.2 — Analogy injection probes — unified dispatcher (TD #20 closed):
+    # priority queue over 5 deficit kinds (physical > axis > phase > valence
+    # > empty). Single dedup_key prevents cross-detector overlap.
+    detect_analogy_probe,
 ]
 
 
@@ -1586,7 +1599,7 @@ def llm_surprise_score(text: str) -> float:
     try:
         from ..memory.graph_logic import _graph_generate
         system = (
-            "/no_think\n"
+            NO_THINK + ""
             "Return ONE number between 0.0 and 1.0 — how strongly the user "
             "expresses surprise / unexpectedness in this message.\n"
             "0.0 = neutral, factual, expected tone\n"
@@ -1613,7 +1626,7 @@ def llm_surprise_score(text: str) -> float:
                         break
                     except ValueError:
                         continue
-            score = max(0.0, min(1.0, score))
+            score = clamp01(score)
             _llm_cache[h] = score
             _trim_llm_cache()
             return score

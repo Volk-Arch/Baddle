@@ -9,13 +9,13 @@ import numpy as np
 
 from flask import Blueprint, request, jsonify
 
-from ...llm.prompts import _p
+from ...llm.prompts import _p, NO_THINK
 from ...substrate.distinct import cosine_similarity
 from ...memory.graph_logic import (
     _graph, reset_graph,
     _auto_type_and_confidence, _auto_evidence_relation,
     _bayesian_update_distinct, _d_from_relation, _bump_evidence,
-    _make_node, _ensure_node_fields, _get_texts, _add_node, _remove_node,
+    _ensure_node_fields, _get_texts, _add_node, _remove_node,
     _graph_generate, _clean_thought, _generate_thought,
     _ensure_embeddings, _compute_edges, _find_clusters,
     _detect_traps, _compute_alpha_beta,
@@ -59,9 +59,12 @@ def _with_thinking(kind: str):
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 def _p_data():
-    """Extract common params from request JSON."""
+    """Extract common params from request JSON. Threshold default — single
+    source через NEURAL_THRESHOLD (settings.json:neural_threshold runtime
+    override через api_backend.get_neural_defaults)."""
+    from ...process.nand import NEURAL_THRESHOLD
     d = request.get_json(force=True)
-    d.setdefault("threshold", 0.91)
+    d.setdefault("threshold", NEURAL_THRESHOLD)
     d.setdefault("sim_mode", "embedding")
     d.setdefault("lang", "en")
     d.setdefault("temp", 0.9)
@@ -125,13 +128,10 @@ def graph_think():
 
     nodes = _graph["nodes"]
 
-    # Restore nodes from existing data (sync from frontend)
+    # Restore nodes from existing data (sync from frontend).
+    # Frontend всегда отправляет node-object format (static/js/graph.js).
     if existing:
-        # Support both node dicts and legacy string lists
-        if existing and isinstance(existing[0], str):
-            _graph["nodes"] = [_make_node(i, t, topic=topic) for i, t in enumerate(existing)]
-        else:
-            _graph["nodes"] = list(existing)
+        _graph["nodes"] = list(existing)
         nodes = _graph["nodes"]
         _ensure_node_fields(nodes)
         goal_check = [n for n in nodes if n.get("type") == "goal"]
@@ -197,7 +197,7 @@ def graph_think():
                             if sim > novelty_threshold:
                                 # Try rephrase before rejecting — idea may be new but wording similar
                                 rephrase_messages = [
-                                    {"role": "system", "content": "/no_think\nRephrase this idea in completely different words. Keep the core meaning. One sentence. Answer directly."},
+                                    {"role": "system", "content": NO_THINK + "Rephrase this idea in completely different words. Keep the core meaning. One sentence. Answer directly."},
                                     {"role": "user", "content": t},
                                 ]
                                 rephrased, _ = _graph_generate(rephrase_messages, max_tokens=60, temp=0.9)
@@ -351,7 +351,7 @@ def graph_confidence():
     data = request.get_json(force=True)
     idx = int(data.get("index", -1))
     value = float(data.get("value", 0.5))
-    value = max(0.0, min(1.0, value))
+    value = clamp01(value)
     nodes = _graph["nodes"]
     if idx < 0 or idx >= len(nodes):
         return jsonify({"error": "invalid index"})
@@ -464,34 +464,12 @@ def graph_collapse():
 
 @graph_bp.route("/graph/sync", methods=["POST"])
 def graph_sync():
-    """Restore graph state (used by undo)."""
+    """Restore graph state (used by undo). Frontend всегда sends node-object
+    format (`nodes: [{dict}, ...]`) — static/js/graph.js."""
     d = _p_data()
 
-    # Support both new node-object format and legacy parallel-array format
     if "nodes" in d:
-        incoming_nodes = d["nodes"]
-        if incoming_nodes and isinstance(incoming_nodes[0], str):
-            # Legacy: list of strings
-            topic = d.get("topic", _graph["meta"].get("topic", ""))
-            incoming_nodes = [_make_node(i, t, topic=topic) for i, t in enumerate(incoming_nodes)]
-        _graph["nodes"] = incoming_nodes
-    elif "thoughts" in d:
-        # Legacy parallel-array format
-        thoughts = d["thoughts"]
-        topic = d.get("topic", _graph["meta"].get("topic", ""))
-        ents = d.get("entropies", [])
-        depths = d.get("depths", [])
-        topics = d.get("topics", [])
-        confs = d.get("confidences", [])
-        _graph["nodes"] = []
-        for i, t in enumerate(thoughts):
-            _graph["nodes"].append(_make_node(
-                i, t,
-                depth=depths[i] if i < len(depths) else 0,
-                topic=topics[i] if i < len(topics) else topic,
-                entropy=ents[i] if i < len(ents) else None,
-                confidence=confs[i] if i < len(confs) else 0.5,
-            ))
+        _graph["nodes"] = d["nodes"]
     _ensure_node_fields(_graph["nodes"])
 
     # Restore edges
@@ -1030,9 +1008,9 @@ def graph_compare():
     # Build comparison prompt
     options_text = "\n".join(f"{i+1}. {o['text']} (confidence: {o['confidence']:.0%})" for i, o in enumerate(options))
     if lang == "ru":
-        system = "/no_think\nТы — судья. Сравни варианты и выбери лучший. Объясни почему в 2-3 предложениях. Ответь в формате:\nЛучший: [номер]\nПочему: [объяснение]"
+        system = NO_THINK + "Ты — судья. Сравни варианты и выбери лучший. Объясни почему в 2-3 предложениях. Ответь в формате:\nЛучший: [номер]\nПочему: [объяснение]"
     else:
-        system = "/no_think\nYou are a judge. Compare options and pick the best. Explain in 2-3 sentences. Format:\nBest: [number]\nWhy: [explanation]"
+        system = NO_THINK + "You are a judge. Compare options and pick the best. Explain in 2-3 sentences. Format:\nBest: [number]\nWhy: [explanation]"
 
     messages = [
         {"role": "system", "content": system},
@@ -1074,9 +1052,9 @@ def graph_bayes_estimate_prior():
         return jsonify({"error": "need hypothesis"})
 
     if lang == "ru":
-        system = "/no_think\nОцени начальную вероятность гипотезы (0.01-0.99) без дополнительных данных, только на основе общих знаний.\nОтветь СТРОГО в формате:\nprior: число\nпочему: одно предложение"
+        system = NO_THINK + "Оцени начальную вероятность гипотезы (0.01-0.99) без дополнительных данных, только на основе общих знаний.\nОтветь СТРОГО в формате:\nprior: число\nпочему: одно предложение"
     else:
-        system = "/no_think\nEstimate initial probability of the hypothesis (0.01-0.99) based on general knowledge only.\nAnswer STRICTLY in format:\nprior: number\nwhy: one sentence"
+        system = NO_THINK + "Estimate initial probability of the hypothesis (0.01-0.99) based on general knowledge only.\nAnswer STRICTLY in format:\nprior: number\nwhy: one sentence"
 
     messages = [
         {"role": "system", "content": system},
@@ -1114,9 +1092,9 @@ def graph_bayes_estimate():
         return jsonify({"error": "need hypothesis and observation"})
 
     if lang == "ru":
-        system = "/no_think\nОцени: наблюдение подтверждает или опровергает гипотезу? Насколько сильно (0.1-0.99)?\nОтветь СТРОГО в формате:\nrelation: supports или contradicts\nstrength: число\nпочему: одно предложение"
+        system = NO_THINK + "Оцени: наблюдение подтверждает или опровергает гипотезу? Насколько сильно (0.1-0.99)?\nОтветь СТРОГО в формате:\nrelation: supports или contradicts\nstrength: число\nпочему: одно предложение"
     else:
-        system = "/no_think\nEstimate: does the observation support or contradict the hypothesis? How strongly (0.1-0.99)?\nAnswer STRICTLY in format:\nrelation: supports or contradicts\nstrength: number\nwhy: one sentence"
+        system = NO_THINK + "Estimate: does the observation support or contradict the hypothesis? How strongly (0.1-0.99)?\nAnswer STRICTLY in format:\nrelation: supports or contradicts\nstrength: number\nwhy: one sentence"
 
     messages = [
         {"role": "system", "content": system},
@@ -1164,9 +1142,9 @@ def graph_bayes_suggest():
         existing_text = "\nУже проверено:\n" + "\n".join(f"- {e}" for e in existing)
 
     if lang == "ru":
-        system = "/no_think\nПредложи 3-5 наблюдений которые помогут проверить гипотезу. Для каждого укажи: что искать и подтвердит оно или опровергнет. Коротко, по одной строке."
+        system = NO_THINK + "Предложи 3-5 наблюдений которые помогут проверить гипотезу. Для каждого укажи: что искать и подтвердит оно или опровергнет. Коротко, по одной строке."
     else:
-        system = "/no_think\nSuggest 3-5 observations to test the hypothesis. For each: what to look for and whether it would support or contradict. One line each."
+        system = NO_THINK + "Suggest 3-5 observations to test the hypothesis. For each: what to look for and whether it would support or contradict. One line each."
 
     messages = [
         {"role": "system", "content": system},
@@ -1345,14 +1323,14 @@ def graph_render_node():
                 neighbor_texts.append(t[:80])
 
     if lang == "ru":
-        system = ("/no_think\nРазверни seed-идею в одно короткое предложение "
+        system = (NO_THINK + "Разверни seed-идею в одно короткое предложение "
                   "по теме. Без вступлений. Одно предложение.")
         user = f"Тема: {topic or '(не задана)'}"
         if neighbor_texts:
             user += "\nСоседние мысли:\n" + "\n".join(f"- {t}" for t in neighbor_texts[:3])
         user += "\n\nСформулируй новую идею одним предложением:"
     else:
-        system = ("/no_think\nExpand the seed into one short sentence on topic. "
+        system = (NO_THINK + "Expand the seed into one short sentence on topic. "
                   "No preamble. One sentence.")
         user = f"Topic: {topic or '(unset)'}"
         if neighbor_texts:
@@ -1564,9 +1542,10 @@ def graph_walk():
     """Random Walk simulation from a start node."""
     data = request.get_json(force=True)
     start = int(data.get("start", 0))
+    from ...process.nand import NEURAL_THRESHOLD
     steps = int(data.get("steps", 5))
     runs = int(data.get("runs", 50))
-    threshold = float(data.get("threshold", 0.91))
+    threshold = float(data.get("threshold", NEURAL_THRESHOLD))
     sim_mode = data.get("sim_mode", "embedding")
 
     nodes = _graph["nodes"]
@@ -1640,6 +1619,7 @@ def graph_walk():
 
 import json as _json
 from pathlib import Path as _Path
+from ...utils import clamp01
 
 def _graphs_dir():
     d = _Path(__file__).parent.parent / "graphs"
@@ -1773,6 +1753,7 @@ def graph_save():
     data = request.get_json(force=True)
     name = data.get("name", "").strip()
 
+    from ...process.nand import NEURAL_THRESHOLD
     # Build save payload from frontend data + backend state
     topic = data.get("topic", _graph["meta"].get("topic", ""))
     if not name:
@@ -1792,7 +1773,7 @@ def graph_save():
         "directed": data.get("directed", _graph["edges"].get("directed", [])),
         "manual_links": data.get("manual_links", _graph["edges"].get("manual_links", [])),
         "manual_unlinks": data.get("manual_unlinks", _graph["edges"].get("manual_unlinks", [])),
-        "threshold": data.get("threshold", 0.91),
+        "threshold": data.get("threshold", NEURAL_THRESHOLD),
         "sim_mode": data.get("sim_mode", "embedding"),
     }
 
@@ -1872,7 +1853,7 @@ def hrv_metrics():
     metrics = mgr.get_metrics()
     state = mgr.get_baddle_state()
 
-    # Push to UserState — HRV — сигнал тела пользователя, не системы.
+    # Push to rgk.user / aux — HRV — сигнал тела пользователя, не системы.
     # Системная нейрохимия эволюционирует по собственным сигналам графа.
     from ...substrate.rgk import get_global_rgk
     get_global_rgk().u_hrv(

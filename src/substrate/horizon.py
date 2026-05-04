@@ -3,26 +3,45 @@
 Композиция из:
   • Horizon-слой: precision, policy, τ_in/τ_out, temperature_nand, state machine
   • self.rgk (РГК): substrate всей нейрохимии + freeze + sync layer
-  • Derived: sync_error, sync_regime, hrv_* — читают глобальный UserState
+  • Derived: sync_error, sync_regime, hrv_* — читают rgk.user / aux
   • Mode flags: llm_disabled (Camera)
 
 Bayesian update делегирован в `self.rgk.bayes_step`. См. rgk.py для формул.
 
 Прайм-директива: sync_error = ‖user − system‖ в 5-мерном chem пространстве
-(DA/5HT/NE/ACh/GABA). UserState питается сигналами юзера (HRV, тайминги,
-feedback), SystemState — динамикой графа. См. docs/symbiosis-design.md.
+(DA/5HT/NE/ACh/GABA). RGK user-side питается сигналами юзера (HRV, тайминги,
+feedback), system-side — динамикой графа. См. docs/symbiosis-design.md.
 
 States (гистерезис + debounce):
   EXPLORATION  (precision 0.3–0.5, широкий фокус)
   EXECUTION    (0.7–0.9, узкий)
   RECOVERY     (post-surprise drop)
   INTEGRATION  (0.5–0.6, синтез)
-  STABILIZE    (HRV coherence < 0.3 — derived из UserState)
+  STABILIZE    (HRV coherence < 0.3 — derived из rgk.hrv_coherence)
   CONFLICT     (sync_error > 1.0 — расхождение user/system, max √5 ≈ 2.24)
   PROTECTIVE_FREEZE (freeze.accumulator > 0.15)
 """
 
 import math
+import threading
+from functools import wraps
+
+from ..utils import clamp01
+
+
+# TD #21 closed: CognitiveState thread safety. Daemon cognitive_loop +
+# Flask handlers concurrently mutate state. RLock allows recursive entry —
+# bookkeeping (cs.update) → cs._update_state safe в same thread.
+_STATE_LOCK = threading.RLock()
+
+
+def _state_locked(method):
+    """Decorator: acquire _STATE_LOCK during method execution."""
+    @wraps(method)
+    def wrapper(*args, **kwargs):
+        with _STATE_LOCK:
+            return method(*args, **kwargs)
+    return wrapper
 
 
 # ── State constants ─────────────────────────────────────────────────────────
@@ -78,9 +97,11 @@ class CognitiveState:
         self._prev_policy_weights = None
         self.kl_divergence = 0.0
 
-        # Thresholds for distinct-zone decisions
-        self.tau_in = 0.3
-        self.tau_out = 0.7
+        # Thresholds for distinct-zone decisions (DEFAULT_TAU_IN/OUT — single
+        # source в distinct.py).
+        from .distinct import DEFAULT_TAU_IN, DEFAULT_TAU_OUT
+        self.tau_in = DEFAULT_TAU_IN
+        self.tau_out = DEFAULT_TAU_OUT
 
         # ── Maturity drift ──────────────────────────────────────────────
         # Растёт монотонно к 1.0 по мере накопления verified-нод и resolved-goals.
@@ -196,10 +217,11 @@ class CognitiveState:
         # Snapshot current as previous for next tick
         self._prev_policy_weights = dict(self.policy_weights)
 
-    # ── Derived: sync_error + hrv passthrough from UserState ──────────────
+    # ── Derived: sync_error + hrv passthrough from rgk.user/aux ───────────
     # Prime-directive: sync_error = ‖user − system‖ (L2 в 5-мерном chem-пространстве
     # DA/5HT/NE/ACh/GABA). Не скаляр, не хранится — вычисляется из глобального
-    # UserState. См. src/user_state.py и docs/symbiosis-design.md.
+    # РГК. См. src/substrate/user_state.py (compute_sync_error) и
+    # docs/symbiosis-design.md.
 
     @property
     def sync_error(self) -> float:
@@ -239,10 +261,12 @@ class CognitiveState:
 
     # ── Chem + freeze: делегируем в self.rgk ───────────────────────────────
 
+    @_state_locked
     def inject_ne(self, amount: float = 0.3):
         """User input → bump norepinephrine (внимание/напряжение)."""
-        self.rgk.system.aperture.value = max(0.0, min(1.0, self.rgk.system.aperture.value + amount))
+        self.rgk.system.aperture.value = clamp01(self.rgk.system.aperture.value + amount)
 
+    @_state_locked
     def update_neurochem(self, d=None, w_change=None, weights=None):
         """Обновить нейрохимию + защитный режим по сигналам тика.
 
@@ -291,6 +315,7 @@ class CognitiveState:
 
     # ── Update (feedback loop) ──────────────────────────────────────────────
 
+    @_state_locked
     def update(self, surprise: float = None, gradient: float = None,
                novelty: float = None, phase: str = None):
         """Update horizon after a tick step.
@@ -325,6 +350,7 @@ class CognitiveState:
         # 3. State transition
         self._update_state(novelty)
 
+    @_state_locked
     def _update_state(self, novelty: float = None):
         """Determine current state based on precision + recent history.
 
@@ -353,11 +379,8 @@ class CognitiveState:
             self._pending_count = 0
             return
 
-        # Different → debounce: need 2 consecutive ticks
-        if not hasattr(self, '_pending_state'):
-            self._pending_state = None
-            self._pending_count = 0
-
+        # Different → debounce: need 2 consecutive ticks.
+        # `_pending_state` / `_pending_count` инициализированы в __init__ (lines 72-73).
         if target == self._pending_state:
             self._pending_count += 1
         else:
@@ -424,7 +447,7 @@ class CognitiveState:
                 entropy -= w * math.log2(w)
 
         neuro_dict = self.rgk.serialize_system()
-        # Pull user-side from РГК (раньше через UserState.to_dict)
+        # Pull user-side from РГК через serialize_user.
         try:
             user_dict = self.rgk.serialize_user()
         except Exception:
@@ -497,7 +520,7 @@ class CognitiveState:
     def to_dict(self) -> dict:
         """Serialize for storage in graph state.
 
-        sync_error и hrv_* — derived properties, не сериализуются (живут в UserState).
+        sync_error и hrv_* — derived properties, не сериализуются (живут в rgk.user / aux).
         """
         return {
             "precision": self.precision,

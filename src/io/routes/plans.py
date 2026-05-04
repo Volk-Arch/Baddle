@@ -68,7 +68,7 @@ def plans_complete():
         actual_difficulty=d.get("actual_difficulty"),
         note=d.get("note", ""),
     )
-    # Feed surprise в UserState (expected vs actual_difficulty).
+    # Feed surprise в rgk.u_apply_surprise (expected vs actual_difficulty).
     # До Фазы A было `user.surprise = user.surprise * 0.6 + s * 0.4` —
     # молча ломалось после того как surprise стал derived @property.
     # Правильный fix: nudge expectation baseline через shared helper.

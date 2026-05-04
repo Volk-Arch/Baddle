@@ -1,6 +1,6 @@
 """Sentiment classification — light LLM-based scoring в [-1, 1].
 
-Используется как высокочастотный feeder в `UserState.valence`:
+Используется как высокочастотный feeder в `rgk.valence`:
 - Каждое user-сообщение → classify → EMA вклад
 - Плюс сохраняется в `action.context.sentiment` для user_chat action-нод
   (Action Memory — см. docs/action-memory-design.md)
@@ -14,6 +14,8 @@ LLM-вызов минимальный (max_tokens=5, temp=0) — не трати
 """
 import hashlib
 import logging
+
+from ..llm.prompts import NO_THINK
 
 log = logging.getLogger(__name__)
 
@@ -55,7 +57,7 @@ def classify_message_sentiment(text: str) -> float:
     try:
         from ..memory.graph_logic import _graph_generate
         system = (
-            "/no_think\n"
+            NO_THINK + ""
             "Return ONE number between -1.0 and 1.0 — sentiment of the user message.\n"
             "-1.0 = frustration / anger / sadness / despair\n"
             " 0.0 = neutral / factual / inquiry / planning\n"

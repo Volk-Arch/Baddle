@@ -9,6 +9,7 @@ import urllib.error
 log = logging.getLogger(__name__)
 
 from ..storage.paths import SETTINGS_FILE as _SETTINGS_FILE, ensure_data_dir
+from ..utils import clamp01
 ensure_data_dir()
 
 _settings = {
@@ -144,7 +145,7 @@ def get_aperture() -> float:
     arousal/low coherence → не запускаем панорамное рассуждение.
     """
     try:
-        raw = max(0.0, min(1.0, float(_settings.get("deep_aperture", 0.5))))
+        raw = clamp01(float(_settings.get("deep_aperture", 0.5)))
     except (TypeError, ValueError):
         raw = 0.5
     try:

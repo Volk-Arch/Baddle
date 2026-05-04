@@ -2768,6 +2768,285 @@ select {
 .plan-item .plan-btn.done { color: #10b981; border-color: #166534; }
 .plan-item .plan-btn.skip { color: #ef4444; border-color: #7f1d1d; }
 
+/* Power inputs (data layer) — V/U/interest + 3 contours sliders в add form.
+   Auto-mode dim'ит slider до user touch / suggest fill; submit берёт только
+   touched. Также reused для inline post-factum estimates editor per task. */
+.plan-power-details { margin-top: 6px; font-size: 11px; color: #a1a1aa; }
+.plan-power-details > summary {
+  cursor: pointer; padding: 4px 6px; user-select: none;
+}
+.plan-power-hint { color: #71717a; font-size: 10px; }
+.plan-power-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 6px;
+}
+.plan-power-cell {
+  display: flex; flex-direction: column; gap: 2px;
+  background: #18181b; border: 1px solid #27272a;
+  border-radius: 4px; padding: 4px 6px;
+}
+.plan-power-cell.auto-mode { opacity: 0.5; }
+.plan-power-cell.auto-mode .plan-power-val { color: #71717a; }
+.plan-power-label {
+  display: flex; justify-content: space-between;
+  font-size: 10px; color: #d4d4d8;
+}
+.plan-power-val { color: #a78bfa; font-variant-numeric: tabular-nums; }
+.plan-power-cell input[type="range"] { width: 100%; margin: 0; }
+.plan-power-actions {
+  display: flex; gap: 6px; align-items: center; padding: 0 6px 6px;
+}
+.plan-power-msg { font-size: 10px; color: #a1a1aa; flex: 1 1 auto; }
+.plan-power-msg.error { color: #ef4444; }
+.plan-power-msg.ok { color: #10b981; }
+.plan-estimates-editor {
+  background: #0f0f12; border: 1px solid #27272a;
+  border-radius: 4px; padding: 6px;
+  margin: 4px 0 6px 24px; font-size: 11px;
+}
+.plan-estimates-goals-row {
+  display: flex; gap: 6px; align-items: center;
+  padding: 6px; border-top: 1px solid #27272a; margin-top: 4px;
+}
+.plan-estimates-goals-label {
+  font-size: 10px; color: #d4d4d8; flex: 0 0 auto;
+}
+.plan-estimates-goals-row select {
+  flex: 1 1 auto; min-width: 120px;
+  background: #18181b; color: #e4e4e7;
+  border: 1px solid #27272a; border-radius: 4px;
+  font-size: 11px; padding: 2px 4px;
+}
+/* Precision profile popover (4F + syndrome anchors map). Server-fetched. */
+.precision-nearest {
+  padding: 8px 10px;
+  background: #18181b;
+  border-left: 2px solid #a78bfa;
+  border-radius: 4px;
+  margin: 8px 0;
+}
+.precision-nearest-label {
+  font-size: 12px; font-weight: 600; color: #e4e4e7;
+}
+.precision-nearest-advice {
+  font-size: 10px; color: #a1a1aa; margin-top: 2px;
+}
+.chip-info-section-title {
+  font-size: 10px; color: #71717a; text-transform: uppercase;
+  letter-spacing: 0.5px; padding: 6px 8px 2px;
+}
+.precision-4f-row {
+  display: grid;
+  grid-template-columns: 100px 1fr 32px;
+  gap: 6px; align-items: center;
+  padding: 3px 8px; font-size: 10px;
+}
+.precision-4f-row.dominant { background: rgba(167, 139, 250, 0.08); }
+.precision-4f-label { color: #d4d4d8; }
+.precision-4f-bar-wrap {
+  position: relative;
+  background: #18181b;
+  border: 1px solid #27272a;
+  border-radius: 3px;
+  height: 10px;
+  overflow: hidden;
+}
+.precision-4f-bar {
+  position: absolute; top: 0; left: 0; height: 100%;
+}
+.precision-4f-bar.anchor {
+  background: rgba(167, 139, 250, 0.4);
+}
+.precision-4f-bar.behavior {
+  background: rgba(16, 185, 129, 0.7);
+  height: 50%; top: 25%;
+  z-index: 1;
+}
+.precision-4f-pct {
+  font-size: 10px; color: #a78bfa; text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.precision-sig-row {
+  display: flex; justify-content: space-between;
+  padding: 3px 8px; font-size: 10px; color: #d4d4d8;
+}
+.precision-sig-pct {
+  color: #fca5a5; font-variant-numeric: tabular-nums;
+}
+
+/* Scales view — 4 spectra с двумя полюсами + indicator (Friston frame).
+   Position [-1, +1] → indicator left:0..100%. Balanced = green dim. */
+.precision-scale-row {
+  padding: 6px 8px;
+  border-bottom: 1px solid #18181b;
+}
+.precision-scale-row:last-of-type { border-bottom: none; }
+.precision-scale-label {
+  font-size: 10px; color: #d4d4d8; margin-bottom: 4px;
+  text-transform: uppercase; letter-spacing: 0.5px;
+  opacity: 0.7;
+}
+.precision-scale-axis {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 6px; align-items: center;
+}
+.precision-scale-pole {
+  font-size: 10px; color: #a1a1aa;
+  cursor: help;
+}
+.precision-scale-pole.left  { text-align: right; }
+.precision-scale-pole.right { text-align: left; }
+.precision-scale-track {
+  position: relative;
+  height: 14px;
+  background: linear-gradient(90deg, #3f1d1d 0%, #1a1a2e 50%, #052e16 100%);
+  border-radius: 7px;
+  border: 1px solid #27272a;
+}
+.precision-scale-mid {
+  position: absolute; left: 50%; top: 0; bottom: 0;
+  width: 1px; background: rgba(255,255,255,0.15);
+  pointer-events: none;
+}
+.precision-scale-indicator {
+  position: absolute; top: 50%;
+  width: 12px; height: 12px;
+  background: #a78bfa;
+  border: 2px solid #18181b;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 6px rgba(167, 139, 250, 0.5);
+  transition: left 0.3s ease;
+}
+.precision-scale-indicator.balanced {
+  background: #86efac;
+  box-shadow: 0 0 6px rgba(134, 239, 172, 0.5);
+}
+.precision-scale-row.balanced { background: rgba(134, 239, 172, 0.04); }
+
+.precision-detail {
+  margin: 8px 0 4px;
+  font-size: 10px;
+}
+.precision-detail summary {
+  padding: 4px 8px;
+  color: #71717a;
+  cursor: pointer;
+  user-select: none;
+}
+.precision-detail summary:hover { color: #a1a1aa; }
+
+/* Onboarding form — initial 4F seed когда behavior_samples=0. */
+.precision-onboarding {
+  background: #1a1a2e;
+  border: 1px solid #1e3a8a;
+  border-radius: 6px;
+  padding: 8px;
+  margin: 8px;
+}
+.precision-onb-title {
+  font-size: 11px; font-weight: 600;
+  color: #93c5fd; margin-bottom: 4px;
+}
+.precision-onb-q {
+  font-size: 10px; color: #d4d4d8; margin-bottom: 6px;
+}
+.precision-onb-options {
+  display: flex; flex-direction: column; gap: 4px;
+}
+.precision-onb-options button {
+  text-align: left;
+  background: #18181b;
+  border: 1px solid #27272a;
+  color: #d4d4d8;
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.precision-onb-options button:hover {
+  background: #27272a;
+  border-color: #6366f1;
+}
+.precision-onb-hint {
+  font-size: 9px; color: #71717a; margin-top: 4px;
+  font-style: italic;
+}
+.precision-bage-ok {
+  color: #86efac; font-size: 9px; font-weight: 600;
+}
+.precision-bage-pending {
+  color: #71717a; font-size: 9px;
+}
+
+/* Briefing items — chip list per section (e.g. yesterday recap items).
+   Tap anywhere on row → expand summary (delegated через onclick на
+   wrapper). Each chip colored по kind. */
+.brief-items {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  margin-top: 6px; cursor: pointer;
+}
+.brief-items:hover { opacity: 0.85; }
+.brief-item {
+  display: inline-flex; align-items: center;
+  padding: 2px 7px; border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 10px; line-height: 1.4;
+  background: #18181b; color: #d4d4d8;
+  max-width: 220px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.brief-item-done {
+  background: #052e16; color: #86efac; border-color: #14532d;
+}
+.brief-item-violation {
+  background: #3f1d1d; color: #fca5a5; border-color: #7f1d1d;
+}
+.brief-item-abandoned {
+  background: #2c1810; color: #fdba74; border-color: #5a2e0a;
+}
+.brief-item-deferred {
+  background: #1a1a2e; color: #93c5fd; border-color: #1e3a8a;
+}
+.brief-item-covered {
+  background: #052e16; color: #86efac; border-color: #14532d;
+  opacity: 0.85;
+}
+
+/* Yesterday card LLM summary expansion target. Hidden пока кнопка не
+   нажата; fade-in при load. */
+.brief-yesterday-summary {
+  margin-top: 6px;
+  padding: 6px 8px;
+  background: #18181b;
+  border-left: 2px solid #6366f1;
+  border-radius: 3px;
+  font-size: 11px;
+  color: #d4d4d8;
+  font-style: italic;
+}
+
+/* Suggested goal coverage chips (LLM extension /tasks/suggest-power).
+   ♻ cover (info, green) / ⚠ violate (warning, amber-red). */
+.plan-suggest-chips {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  padding: 4px 6px; font-size: 10px;
+}
+.plan-suggest-chip {
+  display: inline-flex; align-items: center;
+  padding: 2px 6px; border-radius: 999px;
+  border: 1px solid transparent;
+}
+.plan-suggest-chip.cover {
+  background: #052e16; color: #86efac; border-color: #14532d;
+}
+.plan-suggest-chip.violate {
+  background: #3f1d1d; color: #fca5a5; border-color: #7f1d1d;
+}
+
 .plan-add-form {
   /* Две строки: (1) широкий input названия, (2) category/time/link/диф/Add.
      Раньше был grid с 6 колонок в одну строку — input «Что запланировать?»

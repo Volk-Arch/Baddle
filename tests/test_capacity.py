@@ -1,16 +1,15 @@
-"""Unit tests для capacity helpers и UserState properties (Phase C).
+"""Unit tests для capacity helpers и `rgk.project("capacity")` (Phase C).
 
 Spec: docs/capacity-design.md (3-zone модель). Phase C завершена 2026-04-25.
+W10 closure (todo-20): UserState shim removed; tests читают РГК напрямую.
 """
 import datetime as _dt
 
 import pytest
 
-from src.capacity.cognitive_load import (
-    compute_capacity_indicators,
-    compute_cognitive_load,
-)
-from src.substrate.user_state import UserState
+from src.capacity.cognitive_load import compute_cognitive_load
+from src.substrate.rgk import РГК
+from src.substrate.user_dynamics import rollover_day, update_cognitive_load
 
 
 # ── compute_cognitive_load ─────────────────────────────────────────────────
@@ -63,21 +62,24 @@ def test_cognitive_load_handles_missing_keys():
     assert 0.0 < result < 0.5
 
 
-# ── compute_capacity_indicators ────────────────────────────────────────────
+# ── capacity projection ────────────────────────────────────────────────────
 
-def _fresh_user(coherence=0.7, serotonin=0.5, dopamine=0.5,
-                burnout=0.0, cogload=0.0):
-    """UserState с заданными полями для тестов indicators."""
-    us = UserState(serotonin=serotonin, dopamine=dopamine, burnout=burnout)
-    us.hrv_coherence = coherence
-    us.cognitive_load_today = cogload
-    return us
+def _fresh_rgk(coherence=0.7, serotonin=0.5, dopamine=0.5,
+               burnout=0.0, cogload=0.0):
+    """РГК с заданными полями для тестов capacity projection."""
+    rgk = РГК()
+    rgk.user.gain.value = dopamine
+    rgk.user.hyst.value = serotonin
+    rgk.burnout.value = burnout
+    rgk.hrv_coherence = coherence
+    rgk.cognitive_load_today = cogload
+    return rgk
 
 
 def test_indicators_all_ok_green():
-    us = _fresh_user(coherence=0.7, serotonin=0.5, dopamine=0.5,
-                      burnout=0.0, cogload=0.2)
-    ind = compute_capacity_indicators(us)
+    rgk = _fresh_rgk(coherence=0.7, serotonin=0.5, dopamine=0.5,
+                     burnout=0.0, cogload=0.2)
+    ind = rgk.project("capacity")
     # Discrete labels (UI)
     assert ind["phys_ok"] is True
     assert ind["affect_ok"] is True
@@ -92,66 +94,71 @@ def test_indicators_all_ok_green():
 
 
 def test_indicators_low_coherence_phys_fail():
-    us = _fresh_user(coherence=0.3)
-    ind = compute_capacity_indicators(us)
+    rgk = _fresh_rgk(coherence=0.3)
+    ind = rgk.project("capacity")
     assert ind["phys_ok"] is False
     assert "hrv_coherence_low" in ind["reasons"]
 
 
 def test_indicators_high_burnout_phys_fail():
-    us = _fresh_user(burnout=0.5)
-    ind = compute_capacity_indicators(us)
+    rgk = _fresh_rgk(burnout=0.5)
+    ind = rgk.project("capacity")
     assert ind["phys_ok"] is False
     assert "burnout_high" in ind["reasons"]
 
 
 def test_indicators_no_hrv_uses_burnout_only():
     """coherence None → phys_ok зависит только от burnout."""
-    us = _fresh_user(burnout=0.0)
-    us.hrv_coherence = None
-    ind = compute_capacity_indicators(us)
+    rgk = _fresh_rgk(burnout=0.0)
+    rgk.hrv_coherence = None
+    ind = rgk.project("capacity")
     assert ind["phys_ok"] is True
     assert "hrv_coherence_low" not in ind["reasons"]
 
 
 def test_indicators_low_serotonin_affect_fail():
-    us = _fresh_user(serotonin=0.3)
-    ind = compute_capacity_indicators(us)
+    rgk = _fresh_rgk(serotonin=0.3)
+    ind = rgk.project("capacity")
     assert ind["affect_ok"] is False
     assert "serotonin_low" in ind["reasons"]
 
 
 def test_indicators_low_dopamine_affect_fail():
-    us = _fresh_user(dopamine=0.3)
-    ind = compute_capacity_indicators(us)
+    rgk = _fresh_rgk(dopamine=0.3)
+    ind = rgk.project("capacity")
     assert ind["affect_ok"] is False
     assert "dopamine_low" in ind["reasons"]
 
 
 def test_indicators_high_cogload_fail():
-    us = _fresh_user(cogload=0.7)
-    ind = compute_capacity_indicators(us)
+    rgk = _fresh_rgk(cogload=0.7)
+    ind = rgk.project("capacity")
     assert ind["cogload_ok"] is False
     assert "cogload_high" in ind["reasons"]
 
 
-# ── UserState properties ──────────────────────────────────────────────────
+# ── capacity zone derivation ──────────────────────────────────────────────
 # zone derivation 3-bool→{green,yellow,red} тестируется неявно через
-# UserState.capacity_zone ниже + полный матрикс в test_rgk_properties.
+# rgk.project("capacity") ниже + полный матрикс в test_rgk_properties.
 
-def test_userstate_capacity_zone_green_default():
-    us = UserState()
-    us.hrv_coherence = 0.7
-    # default serotonin=0.5, dopamine=0.5, burnout=0.0, cogload=0.0 → green
-    assert us.capacity_zone == "green"
-    assert us.capacity_reason == []
+def test_capacity_zone_green_default():
+    rgk = РГК()
+    rgk.hrv_coherence = 0.7
+    # default chem axes 0.5, burnout 0.0, cogload 0.0 → green
+    cap = rgk.project("capacity")
+    assert cap["zone"] == "green"
+    assert cap["reasons"] == []
 
 
-def test_userstate_capacity_zone_red_multiple_fails():
-    us = UserState(serotonin=0.3, dopamine=0.3, burnout=0.5)
-    us.cognitive_load_today = 0.8
-    assert us.capacity_zone == "red"
-    reasons = set(us.capacity_reason)
+def test_capacity_zone_red_multiple_fails():
+    rgk = РГК()
+    rgk.user.hyst.value = 0.3
+    rgk.user.gain.value = 0.3
+    rgk.burnout.value = 0.5
+    rgk.cognitive_load_today = 0.8
+    cap = rgk.project("capacity")
+    assert cap["zone"] == "red"
+    reasons = set(cap["reasons"])
     assert "burnout_high" in reasons
     assert "serotonin_low" in reasons
     assert "dopamine_low" in reasons
@@ -161,10 +168,10 @@ def test_userstate_capacity_zone_red_multiple_fails():
 # ── rollover_day ──────────────────────────────────────────────────────────
 
 def test_rollover_resets_cognitive_load():
-    us = UserState()
-    us.cognitive_load_today = 0.5
-    us.rollover_day()
-    assert us.cognitive_load_today == 0.0
+    rgk = РГК()
+    rgk.cognitive_load_today = 0.5
+    rollover_day(rgk)
+    assert rgk.cognitive_load_today == 0.0
 
 
 def test_rollover_persists_yesterday(monkeypatch):
@@ -179,33 +186,33 @@ def test_rollover_persists_yesterday(monkeypatch):
             return today
     monkeypatch.setattr(_dt, "date", _FakeDate)
 
-    us = UserState()
+    rgk = РГК()
     # Pre-existing yesterday entry from earlier in the day_summary
-    us.day_summary[yesterday_str] = {"tasks_started": 5,
-                                       "context_switches": 3}
-    us.cognitive_load_today = 0.42
+    rgk.day_summary[yesterday_str] = {"tasks_started": 5,
+                                      "context_switches": 3}
+    rgk.cognitive_load_today = 0.42
 
-    us.rollover_day()
+    rollover_day(rgk)
 
     # yesterday was updated with cognitive_load
-    assert us.day_summary[yesterday_str]["cognitive_load"] == pytest.approx(
+    assert rgk.day_summary[yesterday_str]["cognitive_load"] == pytest.approx(
         0.42, abs=1e-3)
     # today was created with sync_error_at_dawn snapshot
-    assert today_str in us.day_summary
-    assert "sync_error_at_dawn" in us.day_summary[today_str]
+    assert today_str in rgk.day_summary
+    assert "sync_error_at_dawn" in rgk.day_summary[today_str]
     # cognitive_load_today reset
-    assert us.cognitive_load_today == 0.0
+    assert rgk.cognitive_load_today == 0.0
 
 
 def test_rollover_trims_history():
     """day_summary хранит максимум 30 дней."""
-    us = UserState()
+    rgk = РГК()
     today = _dt.date.today()
     for i in range(40):
         d = (today - _dt.timedelta(days=i)).strftime("%Y-%m-%d")
-        us.day_summary[d] = {"cognitive_load": 0.5}
-    us.rollover_day()
-    assert len(us.day_summary) <= 30
+        rgk.day_summary[d] = {"cognitive_load": 0.5}
+    rollover_day(rgk)
+    assert len(rgk.day_summary) <= 30
 
 
 # ── update_cognitive_load — pull из activity_log + sync_error ─────────────
@@ -224,9 +231,9 @@ def test_update_cognitive_load_empty_activity_log(tmp_path, monkeypatch):
     fake_state.rgk.sync_slow.value = 0.0
     monkeypatch.setattr("src.substrate.horizon.get_global_state", lambda: fake_state)
 
-    us = UserState()
-    us.update_cognitive_load()
-    assert us.cognitive_load_today == 0.0
+    rgk = РГК()
+    update_cognitive_load(rgk)
+    assert rgk.cognitive_load_today == 0.0
 
 
 def test_update_cognitive_load_aggregates_from_activity_log(tmp_path, monkeypatch):
@@ -238,33 +245,33 @@ def test_update_cognitive_load_aggregates_from_activity_log(tmp_path, monkeypatc
     # W12 part Б: JsonlStore instance держит свою копию path
     monkeypatch.setattr(activity_log._store, "path", tmp_path / "act.jsonl")
 
-    # Фиксированные surprise значения через mock UserState.imbalance
+    # Фиксированные surprise значения через mock global rgk.imbalance
     from unittest.mock import MagicMock
     mock_rgk = MagicMock(); mock_rgk.project = lambda dom: {"imbalance": 0.5} if dom == "user_state" else {}
     monkeypatch.setattr("src.substrate.rgk.get_global_rgk",
-                         lambda: mock_rgk)
+                        lambda: mock_rgk)
 
     fake_state = MagicMock()
     fake_state.rgk.sync_slow.value = 0.1
     monkeypatch.setattr("src.substrate.horizon.get_global_state", lambda: fake_state)
 
     # Добавим 3 активности (одна — switch на следующую → context_switch)
-    aid1 = activity_log.start_activity("Task 1", category="work")
-    aid2 = activity_log.start_activity("Task 2", category="meeting")  # auto-switch
+    activity_log.start_activity("Task 1", category="work")
+    activity_log.start_activity("Task 2", category="meeting")  # auto-switch
     activity_log.stop_activity(reason="manual")  # task 2 done
 
     # Теперь update_cognitive_load
-    us = UserState()
-    us.update_cognitive_load()
+    rgk = РГК()
+    update_cognitive_load(rgk)
 
     today_str = _dt.date.today().strftime("%Y-%m-%d")
-    summary = us.day_summary.get(today_str) or {}
+    summary = rgk.day_summary.get(today_str) or {}
     assert summary["tasks_started"] == 2
     assert summary["tasks_completed"] == 2   # обе завершены (switch + manual)
     assert summary["context_switches"] == 1   # только task 1 → switch
     assert summary["complexity_sum"] == pytest.approx(1.0, abs=1e-3)  # 0.5 + 0.5
     # Load > 0 (есть активность)
-    assert us.cognitive_load_today > 0
+    assert rgk.cognitive_load_today > 0
 
 
 def test_update_cognitive_load_progress_delta_from_dawn(tmp_path, monkeypatch):
@@ -282,50 +289,51 @@ def test_update_cognitive_load_progress_delta_from_dawn(tmp_path, monkeypatch):
     fake_state.rgk.sync_slow.value = 0.5    # initial
     monkeypatch.setattr("src.substrate.horizon.get_global_state", lambda: fake_state)
 
-    us = UserState()
-    us.update_cognitive_load()
+    rgk = РГК()
+    update_cognitive_load(rgk)
     today_str = _dt.date.today().strftime("%Y-%m-%d")
     # Первый раз: sync_at_dawn = sync_now = 0.5, delta = 0
-    assert us.day_summary[today_str]["sync_error_at_dawn"] == pytest.approx(0.5)
-    assert us.day_summary[today_str]["progress_delta"] == pytest.approx(0.0)
+    assert rgk.day_summary[today_str]["sync_error_at_dawn"] == pytest.approx(0.5)
+    assert rgk.day_summary[today_str]["progress_delta"] == pytest.approx(0.0)
 
     # Час спустя sync улучшился (упал)
     fake_state.rgk.sync_slow.value = 0.3
-    us.update_cognitive_load()
+    update_cognitive_load(rgk)
     # at_dawn остался 0.5 (зафиксирован), delta = 0.3 - 0.5 = -0.2
-    assert us.day_summary[today_str]["sync_error_at_dawn"] == pytest.approx(0.5)
-    assert us.day_summary[today_str]["progress_delta"] == pytest.approx(-0.2)
+    assert rgk.day_summary[today_str]["sync_error_at_dawn"] == pytest.approx(0.5)
+    assert rgk.day_summary[today_str]["progress_delta"] == pytest.approx(-0.2)
 
 
-# ── Persistence to_dict / from_dict ───────────────────────────────────────
+# ── Persistence serialize_user / load_user ────────────────────────────────
 
-def test_capacity_in_to_dict():
-    us = UserState()
-    us.cognitive_load_today = 0.33
-    us.day_summary = {"2026-04-25": {"tasks_started": 3}}
-    d = us.to_dict()
+def test_capacity_in_serialize_user():
+    rgk = РГК()
+    rgk.cognitive_load_today = 0.33
+    rgk.day_summary = {"2026-04-25": {"tasks_started": 3}}
+    d = rgk.serialize_user()
     assert d["cognitive_load_today"] == pytest.approx(0.33, abs=1e-3)
     assert d["capacity_zone"] in ("green", "yellow", "red")
     assert isinstance(d["capacity_reason"], list)
     assert d["day_summary"] == {"2026-04-25": {"tasks_started": 3}}
 
 
-def test_capacity_roundtrip_from_dict():
-    us = UserState()
-    us.cognitive_load_today = 0.42
-    us.day_summary = {"2026-04-25": {"tasks_started": 5,
-                                       "cognitive_load": 0.4}}
-    d = us.to_dict()
-    us2 = UserState.from_dict(d)
-    assert us2.cognitive_load_today == pytest.approx(0.42, abs=1e-3)
-    assert "2026-04-25" in us2.day_summary
-    assert us2.day_summary["2026-04-25"]["tasks_started"] == 5
+def test_capacity_roundtrip_load_user():
+    rgk = РГК()
+    rgk.cognitive_load_today = 0.42
+    rgk.day_summary = {"2026-04-25": {"tasks_started": 5,
+                                      "cognitive_load": 0.4}}
+    d = rgk.serialize_user()
+    rgk2 = РГК()
+    rgk2.load_user(d)
+    assert rgk2.cognitive_load_today == pytest.approx(0.42, abs=1e-3)
+    assert "2026-04-25" in rgk2.day_summary
+    assert rgk2.day_summary["2026-04-25"]["tasks_started"] == 5
 
 
 # ── activity_log surprise tracking (Phase C Шаг 2) ────────────────────────
 
 def test_activity_log_records_surprise_at_start(tmp_path, monkeypatch):
-    """start_activity снимает UserState.imbalance в surprise_at_start."""
+    """start_activity снимает rgk.project("user_state")["imbalance"] в surprise_at_start."""
     from src.storage import paths
     from src.storage import activity_log
     monkeypatch.setattr(paths, "ACTIVITY_FILE", tmp_path / "act.jsonl")
@@ -336,9 +344,9 @@ def test_activity_log_records_surprise_at_start(tmp_path, monkeypatch):
     from unittest.mock import MagicMock
     mock_rgk = MagicMock(); mock_rgk.project = lambda dom: {"imbalance": 0.42} if dom == "user_state" else {}
     monkeypatch.setattr("src.substrate.rgk.get_global_rgk",
-                         lambda: mock_rgk)
+                        lambda: mock_rgk)
 
-    aid = activity_log.start_activity("Test task", category="work")
+    activity_log.start_activity("Test task", category="work")
     rec = activity_log.get_active()
     assert rec is not None
     assert rec["surprise_at_start"] == pytest.approx(0.42, abs=1e-3)
@@ -356,7 +364,7 @@ def test_activity_log_computes_surprise_delta(tmp_path, monkeypatch):
     from unittest.mock import MagicMock
     mock_rgk = MagicMock(); mock_rgk.project = lambda dom: {"imbalance": 0.3} if dom == "user_state" else {}
     monkeypatch.setattr("src.substrate.rgk.get_global_rgk",
-                         lambda: mock_rgk)
+                        lambda: mock_rgk)
 
     activity_log.start_activity("Test", category="work")
     mock_rgk.project = lambda dom: {"imbalance": 0.8} if dom == "user_state" else {}   # surprise grew
@@ -398,15 +406,15 @@ def test_capacity_reason_unknown_tag_passthrough():
 
 def test_get_context_returns_capacity(tmp_path, monkeypatch):
     """_get_context добавляет capacity dict рядом с energy/hrv/state."""
-    from unittest.mock import patch, MagicMock
+    from unittest.mock import MagicMock
     monkeypatch.setattr("src.io.state._load_state",
-                         lambda: {"last_reset_date": None})
+                        lambda: {"last_reset_date": None})
     monkeypatch.setattr("src.io.state._save_state", lambda *a, **k: None)
 
     fake_hrv = MagicMock()
     fake_hrv.is_running = False
     monkeypatch.setattr("src.io.state.get_hrv_manager",
-                         lambda: fake_hrv)
+                        lambda: fake_hrv)
 
     from src.io.state import _get_context
     ctx = _get_context(reset_daily=False)
@@ -431,7 +439,7 @@ def test_activity_log_auto_switch_records_surprise(tmp_path, monkeypatch):
     from unittest.mock import MagicMock
     mock_rgk = MagicMock(); mock_rgk.project = lambda dom: {"imbalance": 0.2} if dom == "user_state" else {}
     monkeypatch.setattr("src.substrate.rgk.get_global_rgk",
-                         lambda: mock_rgk)
+                        lambda: mock_rgk)
 
     aid1 = activity_log.start_activity("First", category="work")
     mock_rgk.project = lambda dom: {"imbalance": 0.7} if dom == "user_state" else {}

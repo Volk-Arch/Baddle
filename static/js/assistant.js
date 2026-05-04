@@ -241,38 +241,6 @@ async function debugAlertsCheck() {
 }
 
 
-async function reloadDemo() {
-  const typed = prompt(
-    'Загрузить DEMO-контент?\n\n' +
-    'Будут удалены:\n' +
-    '• Все графы (твой "main" со всеми нодами)\n' +
-    '• Все цели, привычки, активность, check-ins\n' +
-    '• История чата\n' +
-    '• User state, user profile\n\n' +
-    'Settings (API url/модель), roles, templates — сохранятся.\n\n' +
-    'Взамен граф заполнится DEMO-контентом (wellbeing тема, 25 нод, 7 дней истории).\n\n' +
-    'Введи "DEMO" (заглавными) чтобы подтвердить:'
-  );
-  if (typed !== 'DEMO') {
-    if (typed !== null) alert('Отмена — подтверждение не совпало.');
-    return;
-  }
-  try {
-    const r = await fetch('/demo/reload', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({confirm: 'DEMO'}),
-    });
-    const d = await r.json();
-    if (d.error) { alert('Ошибка: ' + d.error); return; }
-    // Полная перезагрузка — runtime подхватит свежий граф, bottom-nav и чат
-    // отрисуются с DEMO-данными.
-    window.location.reload();
-  } catch (e) {
-    alert('Reload failed: ' + e.message);
-  }
-}
-
 async function assistClearChat() {
   if (!confirm('Очистить историю чата?')) return;
   try {
@@ -728,6 +696,7 @@ function assistRenderCard(card) {
         <div class="brief-body">
           <div class="brief-title">${_esc(s.title || '')}</div>
           ${s.subtitle ? `<div class="brief-subtitle">${_esc(s.subtitle)}</div>` : ''}
+          ${_briefItemsHtml(s.items)}
           ${_briefActionHtml(s.actions)}
         </div>
       </div>`;
@@ -776,6 +745,7 @@ function assistRenderCard(card) {
         <div class="brief-body">
           <div class="brief-title">${_esc(s.title || '')}</div>
           ${s.subtitle ? `<div class="brief-subtitle">${_esc(s.subtitle)}</div>` : ''}
+          ${_briefItemsHtml(s.items)}
           ${_briefActionHtml(s.actions)}
         </div>
       </div>`;
@@ -901,9 +871,10 @@ function assistRenderCard(card) {
     // Intro (опционально) — «💡 Я заметил паттерн — предлагаю:» для
     // observation suggestion'ов. Встроен в карту чтобы persist был атомарным.
     const introHtml = card.intro ? `<div class="card-intro">${_esc(card.intro)}</div>` : '';
+    const source = _esc(card.source || '');
     wrapper.innerHTML = `
       ${introHtml}
-      <div class="card-intent-confirm" data-draft="${draftJson}">
+      <div class="card-intent-confirm" data-draft="${draftJson}" data-source="${source}">
         <div class="ic-header">${icon} ${title}</div>
         <div class="ic-desc">${desc}</div>
         <div class="ic-details">${details.join(' · ')}</div>
@@ -1834,6 +1805,206 @@ function chipInfoNamedState(el) {
 function chipInfoActivityZone(el) {
   const curKey = (el.dataset.stateKey || '').trim();
   _showChipInfo(el, 'Activity zone (HRV × движение)', _ACTIVITY_ZONE_INFO, curKey);
+}
+
+// RU descriptions для 4F + syndromes — rich tooltips on hover.
+const _4F_RU_INFO = {
+  fight: {
+    label: 'Fight — пробить силой',
+    desc: 'Реакция: сосредоточиться, давить через сопротивление, закрыть задачу несмотря на сигналы усталости. Под капотом: внутренние predictions переоценены — система игнорирует sensory feedback. Что Baddle сделает: сохранит focused тон, suggest deep_work (не дробит задачу).',
+  },
+  flight: {
+    label: 'Flight — переключиться',
+    desc: 'Реакция: уйти от текущей боли в другой контекст, бросить task, сменить категорию. Под капотом: sensory precision доминирует над внутренней. Что Baddle сделает: легитимизирует переключение, suggest motor activity (отдых через смену контура).',
+  },
+  freeze: {
+    label: 'Freeze — застыть',
+    desc: 'Реакция: возвращаться к task снова и снова без прогресса, идеи теряют чёткость, действие не запускается. Под капотом: precision collapse — нет ясного winner среди predictions. Что Baddle сделает: gentle тон, suggest decompose до микро-шага ≤2 минут.',
+  },
+  fawn: {
+    label: 'Fawn — соглашаться',
+    desc: 'Реакция: брать дополнительные задачи помочь другим, accept все suggestions immediately, переписывать свои планы под чужие. Под капотом: external/social precision overrides own predictions. Что Baddle сделает: neutral тон, suggest maintain (вернуть фокус на свои приоритеты, не offering compliance).',
+  },
+};
+
+const _SYNDROME_RU_INFO = {
+  hyperarousal: {
+    label: 'Hyperarousal — разгон',
+    desc: 'Сдвиг параметров ближе к hyperarousal cluster: высокий NE + растущая ACh-пластичность + неустойчивая precision. Признаки: частые переключения, сложно удержать длинный блок. Что помогает: короткие сессии 25-45мин с явными переключениями, notification batching.',
+  },
+  sensory_lock: {
+    label: 'Sensory-lock — залипание',
+    desc: 'Сдвиг к sensory-lock cluster: узкая aperture + низкая GABA + высокая ACh. Признаки: один контекст подолгу, плохая переносимость переключений. Что помогает: длинные блоки в одном контексте, минимум switching.',
+  },
+  internal_dominance: {
+    label: 'Internal-precision — внутреннее доминирует',
+    desc: 'Сдвиг: внутренние predictions переоценены относительно sensory. Признаки: уверенность в моделях которые расходятся с реальностью. Что помогает: reality-grounding tools — записывай predictions vs outcomes ежедневно.',
+  },
+  flat_precision: {
+    label: 'Flat-precision — всё одинаково',
+    desc: 'Сдвиг: precision collapsed на всех axes. Признаки: ничего не выделяется как важное, апатия. Что помогает: behavioral activation — крошечные действия без оценки результата.',
+  },
+  attention_fragmentation: {
+    label: 'Attention-fragmentation — DMN перетягивает',
+    desc: 'СДВГ-like signature: сложно переключиться **в фокус** из default mode (mind-wandering). DMN drift доминирует над TPN (task-positive). Под капотом: высокая ACh-пластичность без anchor + неустойчивая aperture + низкая GABA. Что помогает: внешние якоря (явные context boundaries), single-task blocks с timer, accept DMN drift в коротких блоках вместо борьбы с ним. **Note:** точное detection требует time-in-DMN-vs-TPN observable (deferred — roadmap).',
+  },
+  novelty_alarm: {
+    label: 'Novelty-alarm — реакция на неизвестность',
+    desc: 'ПТСР-like signature: сильная реакция на любую новую/неизвестную ситуацию. Baseline NE elevated, amplified surprise spike + slow recovery после triggers. Что помогает: predictability buffer — явные ритуалы перед unknown events, explicit pre-warm (предварительный обзор), recovery windows после exposure. **Note:** точное detection требует surprise-amplitude-at-novel + recovery time observables (deferred — roadmap).',
+  },
+};
+
+const _PRECISION_GENERAL_HELP = (
+  'Stress profile показывает где параметры твоей системы сдвинуты. ' +
+  '4F — типичные реакции на стресс. Syndrome — направления сдвига. ' +
+  'Это **observation tool** — не диагноз. Текст всегда «у тебя сдвиг по X», никогда «у тебя X».'
+);
+
+// Precision profile popover (4F + syndrome anchors). Server-fetched —
+// показывает personal nearest anchor + proximities + behavior counts.
+async function chipInfoPrecisionProfile(el) {
+  _chipPopupClose();
+  _chipPopupCurrentEl = el;
+  const pop = document.createElement('div');
+  pop.id = 'chip-info-popup';
+  pop.className = 'chip-info-popup';
+  pop.innerHTML = '<div class="chip-info-title">🎯 Stress profile</div><div style="padding:10px">загрузка…</div>';
+  document.body.appendChild(pop);
+  const r = el.getBoundingClientRect();
+  pop.style.top = (r.bottom + window.scrollY + 4) + 'px';
+  pop.style.left = Math.max(8, Math.min(r.left + window.scrollX, window.innerWidth - 380)) + 'px';
+  setTimeout(() => {
+    document.addEventListener('click', _chipPopupClickOutside, true);
+    document.addEventListener('keydown', _chipPopupEsc, true);
+  }, 10);
+  await _renderPrecisionPopover(pop);
+}
+
+async function _renderPrecisionPopover(pop) {
+  try {
+    const data = await fetch('/precision/profile').then(r => r.json());
+    if (!data.ok) {
+      pop.innerHTML = '<div class="chip-info-title">🎯 Stress profile</div><div style="padding:10px">нет данных</div>';
+      return;
+    }
+    const nearest = data.nearest || {};
+    const f4 = data['4f_anchor_proximities'] || {};
+    const f4b = data['4f_behavior'] || {};
+    const samples = data.behavior_samples || 0;
+    const dominant = data['4f_dominant'] || '';
+
+    const f4Bar = (key, emoji, label) => {
+      const anchorP = (f4[key] || 0) * 100;
+      const behaviorP = (f4b[key] || 0) * 100;
+      const isDom = key === dominant;
+      const info = _4F_RU_INFO[key] || {};
+      const tip = `${info.label || label}\n\n${info.desc || ''}\n\nИз chem-state: ${anchorP.toFixed(0)}%${samples >= 5 ? `\nИз behavior: ${behaviorP.toFixed(0)}%` : ''}`;
+      return `<div class="precision-4f-row${isDom ? ' dominant' : ''}" title="${_esc(tip)}">
+        <span class="precision-4f-label">${emoji} ${label}</span>
+        <div class="precision-4f-bar-wrap">
+          <div class="precision-4f-bar anchor" style="width:${anchorP.toFixed(0)}%"></div>
+          ${samples >= 5 ? `<div class="precision-4f-bar behavior" style="width:${behaviorP.toFixed(0)}%"></div>` : ''}
+        </div>
+        <span class="precision-4f-pct">${anchorP.toFixed(0)}%</span>
+      </div>`;
+    };
+
+    const allProx = data.proximities || {};
+    const sigAnchors = (data.anchors || []).filter(a => a.category === 'signature');
+    const sigRows = sigAnchors.map(a => {
+      const p = (allProx[a.key] || 0) * 100;
+      const info = _SYNDROME_RU_INFO[a.key] || {};
+      const tip = `${info.label || a.label}\n\n${info.desc || a.advice || ''}\n\nProximity: ${p.toFixed(0)}%`;
+      return `<div class="precision-sig-row" title="${_esc(tip)}">
+        <span>${a.emoji} ${_esc(a.label)}</span>
+        <span class="precision-sig-pct">${p.toFixed(0)}%</span>
+      </div>`;
+    }).join('');
+
+    // Onboarding form when no behavior accumulated yet
+    const onboardingHtml = samples === 0 ? `
+      <div class="precision-onboarding">
+        <div class="precision-onb-title">📝 Расскажи как ты обычно реагируешь</div>
+        <div class="precision-onb-q">Когда подходит deadline и стресс растёт — что обычно делаешь?</div>
+        <div class="precision-onb-options">
+          <button onclick="precisionOnboardingPick('fight')"  title="${_esc(_4F_RU_INFO.fight.desc)}">💪 Сосредотачиваюсь и пробиваю силой</button>
+          <button onclick="precisionOnboardingPick('flight')" title="${_esc(_4F_RU_INFO.flight.desc)}">🚪 Переключаюсь на что-то другое</button>
+          <button onclick="precisionOnboardingPick('freeze')" title="${_esc(_4F_RU_INFO.freeze.desc)}">🌱 Залипаю, не могу запустить</button>
+          <button onclick="precisionOnboardingPick('fawn')"   title="${_esc(_4F_RU_INFO.fawn.desc)}">🛡 Беру доп. задачи помочь</button>
+        </div>
+        <div class="precision-onb-hint">Это seed — потом реальные действия скорректируют.</div>
+      </div>
+    ` : '';
+
+    const samplesText = samples >= 5
+      ? '<span class="precision-bage-ok">behavior posterior активен</span>'
+      : samples > 0
+        ? `<span class="precision-bage-pending">прогресс ${samples}/5</span>`
+        : '<span class="precision-bage-pending">behavior pending</span>';
+
+    // Primary view: 4 scales (spectra с двумя полюсами). User position
+    // на каждой [-1, +1]; balanced=|pos|<0.3. Replaces flat anchor list
+    // как primary visualization.
+    const scales = data.scales || [];
+    const scalesHtml = scales.map(s => {
+      const pct = ((s.position + 1) / 2 * 100).toFixed(0);  // [-1,+1] → [0,100]
+      const balanced = s.balanced;
+      const tipBalanced = balanced
+        ? `${s.label}: позиция ${(s.position * 100).toFixed(0)}% — в балансе. ${_esc(s.advice)}`
+        : `${s.label}: сдвиг ${(s.position * 100).toFixed(0)}% к ${s.dominant_side === 'right' ? s.right.label : s.left.label}. ${_esc(s.advice)}`;
+      return `<div class="precision-scale-row${balanced ? ' balanced' : ''}" title="${_esc(tipBalanced)}">
+        <div class="precision-scale-label">${_esc(s.label)}</div>
+        <div class="precision-scale-axis">
+          <span class="precision-scale-pole left" title="${_esc(s.left.label + '\n\n' + s.left.advice)}">${_esc(s.left.emoji)} ${_esc(s.left.label)}</span>
+          <div class="precision-scale-track">
+            <div class="precision-scale-mid"></div>
+            <div class="precision-scale-indicator${balanced ? ' balanced' : ''}" style="left:${pct}%"></div>
+          </div>
+          <span class="precision-scale-pole right" title="${_esc(s.right.label + '\n\n' + s.right.advice)}">${_esc(s.right.label)} ${_esc(s.right.emoji)}</span>
+        </div>
+      </div>`;
+    }).join('');
+
+    // Anchor detail — collapsible debug view (Friston-anchor data behind scales)
+    const anchorDetailHtml = `
+      <details class="precision-detail">
+        <summary>Детали (4F + syndrome anchors)</summary>
+        <div class="chip-info-section-title">4F responses · ${samplesText}</div>
+        ${f4Bar('fight',  '💪', 'Fight (сила)')}
+        ${f4Bar('flight', '🚪', 'Flight (побег)')}
+        ${f4Bar('freeze', '🌱', 'Freeze (ступор)')}
+        ${f4Bar('fawn',   '🛡', 'Fawn (согласие)')}
+        <div class="chip-info-section-title">Syndrome shifts</div>
+        ${sigRows || '<div style="font-size:10px;color:#71717a;padding:4px 8px">—</div>'}
+      </details>`;
+
+    pop.innerHTML = `
+      <div class="chip-info-title" title="${_esc(_PRECISION_GENERAL_HELP)}">🎯 Stress profile <span style="font-size:10px;color:#71717a;font-weight:normal">(наведи для пояснений)</span></div>
+      <div class="precision-nearest" title="${_esc((nearest.advice || '') + '\n\nЭто ближайший anchor к твоему текущему chem-state. Не диагноз — observation tool.')}">
+        <div class="precision-nearest-label">${_esc(nearest.emoji || '•')} ${_esc(nearest.label || '')}</div>
+        <div class="precision-nearest-advice">${_esc(nearest.advice || '')}</div>
+      </div>
+      ${onboardingHtml}
+      <div class="chip-info-section-title" title="4 шкалы между крайностями. Indicator показывает баланс — слева/справа/посередине. Hover — что значит каждая крайность + advice.">Шкалы баланса</div>
+      ${scalesHtml}
+      ${anchorDetailHtml}
+      <div class="chip-info-hint">indicator = твоя позиция · по краям полюса · 0 = баланс · Esc закрыть</div>
+    `;
+  } catch (e) {
+    pop.innerHTML = '<div class="chip-info-title">🎯 Stress profile</div><div style="padding:10px">ошибка загрузки</div>';
+  }
+}
+
+async function precisionOnboardingPick(label) {
+  try {
+    await fetch('/precision/onboarding', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({label, count: 5}),
+    });
+    // Re-render popover with updated state
+    const pop = document.getElementById('chip-info-popup');
+    if (pop) await _renderPrecisionPopover(pop);
+  } catch (e) { /* silent */ }
 }
 
 async function assistPollNeurochem() {
@@ -2920,9 +3091,12 @@ async function intentConfirmAccept(cardEl) {
   try {
     const draftRaw = cardEl.getAttribute('data-draft') || '{}';
     const draft = JSON.parse(draftRaw.replace(/&quot;/g, '"'));
+    // 4F fawn detection — observation suggestions vs user-initiated.
+    // Card data-source выставлено при render через card.source поле.
+    const source = cardEl.getAttribute('data-source') || '';
     const r = await fetch('/goals/confirm-draft', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({draft}),
+      body: JSON.stringify({draft, source}),
     }).then(r => r.json());
     if (r && r.ok) {
       const label = draft.kind === 'new_recurring' ? 'Привычка создана'
@@ -3480,9 +3654,10 @@ async function assistPollAlerts() {
           return;
         }
 
-        // Low-energy heavy-decision guard: карточка с кнопкой «Перенести»
-        if (a.type === 'low_energy_heavy' && a.goal_id) {
-          const key = 'low_energy_heavy:' + a.goal_id;
+        // Overloaded-state heavy-decision guard (TD #28: was low_energy_heavy):
+        // карточка с кнопкой «Перенести» если signal carries goal_id.
+        if (a.type === 'overloaded_state' && a.goal_id) {
+          const key = 'overloaded_state:' + a.goal_id;
           if (_assistLastAlertTypes.has(key)) return;
           _assistLastAlertTypes.add(key);
           const text = lang === 'ru' ? a.text : (a.text_en || a.text);
@@ -3490,8 +3665,11 @@ async function assistPollAlerts() {
           const container = document.getElementById('assist-messages');
           const card = document.createElement('div');
           card.style.cssText = 'align-self:stretch;margin-bottom:12px;padding:12px;background:#1c1917;border:1px solid #78350f;border-radius:12px;';
+          const pressureText = (typeof a.pressure === 'number')
+            ? Math.round(a.pressure * 100) + '/100'
+            : '';
           card.innerHTML = `
-            <div style="font-size:10px;color:#f59e0b;font-weight:600;margin-bottom:6px;">LOW ENERGY · ${a.energy}/100</div>
+            <div style="font-size:10px;color:#f59e0b;font-weight:600;margin-bottom:6px;">OVERLOAD · ${pressureText}</div>
             <div style="font-size:13px;color:#e4e4e7;margin-bottom:10px;">${_esc(a.goal_text || '')}</div>
             <div style="display:flex;gap:8px;">
               <button class="activity-btn activity-btn-primary" onclick="lowEnergyPostpone('${a.goal_id}', this)">${lang==='ru'?'Перенести на утро':'Move to morning'}</button>
@@ -3675,7 +3853,65 @@ const _BRIEF_ACTION_MAP = {
   'open_checkin': 'openCheckin',
   'open_plan': 'briefingOpenPlan',
   'task_start': 'tasksStartFromBriefing',
+  'yesterday_summary': 'briefingExpandYesterday',
 };
+
+// Items list рядом с briefing section (e.g. yesterday recap: ✓ task ⚠ goal).
+// Click anywhere в .brief-items → expand summary (через briefingExpandYesterday).
+function _briefItemsHtml(items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const html = items.map(it => {
+    const kind = (it.kind || 'neutral').replace(/[^a-z]/g, '');
+    const emoji = _esc(it.emoji || '•');
+    const label = _esc(it.label || '');
+    const tip = it.tooltip ? ` title="${_esc(it.tooltip)}"` : '';
+    return `<span class="brief-item brief-item-${kind}"${tip}>${emoji} ${label}</span>`;
+  }).join('');
+  return `<div class="brief-items" onclick="briefingExpandYesterday(null, event)" title="нажми для подробного пересказа">${html}</div>`;
+}
+
+// «Подробнее» в yesterday card → fetch LLM summary + render into card.
+async function briefingExpandYesterday(_arg, ev) {
+  // Найти ближайшую section card (все три места рендеринга помечены
+  // .brief-section с data-section атрибутом). Расширяем именно ту card
+  // в которой нажали кнопку.
+  let card = null;
+  if (ev && ev.target) {
+    const t = ev.target.closest('.brief-section, .briefing-section');
+    if (t) card = t;
+  }
+  if (!card) {
+    card = document.querySelector('[data-section="yesterday"]') ||
+           Array.from(document.querySelectorAll('.brief-section, .briefing-section'))
+             .find(c => /Вчера/.test(c.textContent || ''));
+  }
+  // Status placeholder
+  let host = card ? card.querySelector('.brief-yesterday-summary') : null;
+  if (card && !host) {
+    host = document.createElement('div');
+    host.className = 'brief-yesterday-summary';
+    card.appendChild(host);
+  }
+  if (host) host.textContent = '🤖 анализ…';
+  try {
+    const r = await fetch('/briefings/yesterday-summary', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ lang: 'ru' }),
+    });
+    const data = await r.json();
+    if (host) {
+      if (data.summary) {
+        host.textContent = data.summary;
+      } else if (data.has_data === false) {
+        host.textContent = 'Нет данных за вчера';
+      } else {
+        host.textContent = 'LLM offline';
+      }
+    }
+  } catch (e) {
+    if (host) host.textContent = 'ошибка';
+  }
+}
 
 function briefingOpenPlan() {
   // plan-panel живёт в sub-page «Задачи» — из чата он в DOM есть, но не
@@ -3743,6 +3979,7 @@ function renderMorningBriefingCard(sections, hour) {
       <div class="brief-body">
         <div class="brief-title">${_esc(s.title || '')}</div>
         ${s.subtitle ? `<div class="brief-subtitle">${_esc(s.subtitle)}</div>` : ''}
+        ${_briefItemsHtml(s.items)}
         ${_briefActionHtml(s.actions)}
       </div>
     </div>`;
@@ -4283,9 +4520,11 @@ async function activityStartFromTemplate(t) {
 }
 
 async function _activityStartRequest(name, category) {
-  // W12 part А: opt-in auto-create checkbox
+  // todo-20 default flip: checkbox checked → auto_create_task=true. Сним
+  // чекбокс для break/перерыв если auto-detect не сработал. Backend сам
+  // skip'ает auto-create если activity матчит break-heuristic.
   const autoCreateChk = document.getElementById('activity-autocreate-task');
-  const autoCreate = autoCreateChk ? autoCreateChk.checked : false;
+  const autoCreate = autoCreateChk ? autoCreateChk.checked : true;
   try {
     const r = await fetch('/activity/start', {
       method: 'POST',
@@ -4760,6 +4999,8 @@ async function tasksRender() {
   const host = document.getElementById('tasks-list');
   const badge = document.getElementById('tasks-badge');
   if (!host) return;
+  // Bind power sliders в add form (idempotent через dataset.bound).
+  _powerInitAll('#tasks-power-grid');
   try {
     // Backlog (живые) — backlog/scheduled/deferred/in_progress
     const liveStatuses = ['backlog', 'scheduled', 'deferred', 'in_progress'];
@@ -4799,10 +5040,11 @@ async function tasksRender() {
       else if (t.touched_today) badges.push('<span class="plan-badge plan-badge-streak">🔄 touched</span>');
       else if (t.status === 'scheduled') badges.push('<span class="plan-badge">📅 scheduled</span>');
       else if (t.status === 'deferred') badges.push('<span class="plan-badge">⏸ deferred</span>');
-      if (t.parent_goal_id) {
-        const goalText = _tasksGoalsCache[t.parent_goal_id] || t.parent_goal_id;
+      const linkedGoalIds = Array.isArray(t.parent_goal_ids) ? t.parent_goal_ids : [];
+      linkedGoalIds.forEach(gid => {
+        const goalText = _tasksGoalsCache[gid] || gid;
         badges.push(`<span class="plan-badge" style="background:#052e16;color:#86efac" title="связано с целью: ${_esc(goalText)}">♻ ${_esc(goalText.slice(0,30))}</span>`);
-      }
+      });
       if (t.category) badges.push(`<span class="plan-badge">${_esc(t.category)}</span>`);
       if (t.estimated_complexity != null) {
         const cmpx = t.estimated_complexity;
@@ -4818,14 +5060,21 @@ async function tasksRender() {
         }
       }
 
+      // ⚙ — open inline Power inputs editor для post-factum revision
+      // (V/U/interest + contours). На rendere показывает текущие values если
+      // были заданы; ↺ сбрасывает в auto (= field в backend становится None
+      // при clearing? нет — `update_task_estimates` skips None silently, не
+      // ставит None обратно. То есть «↺ + сохранить» = no-op. Это OK).
+      const editBtn = `<button class="plan-btn skip" title="Power inputs (V/U/interest/contours)" onclick="tasksToggleEstimates('${_esc(t.id)}', event)">⚙</button>`;
       const actions = (t.status === 'in_progress')
-        ? '<span style="font-size:11px;color:#52525b">в работе…</span>'
+        ? `<span style="font-size:11px;color:#52525b">в работе…</span> ${editBtn}`
         : `<button class="plan-btn done" title="Запустить" onclick="tasksStartItem('${_esc(t.id)}', event)">▶</button>
            <button class="plan-btn done" title="Готово" onclick="tasksDoneItem('${_esc(t.id)}', event)">✓</button>
            <button class="plan-btn skip" title="Перенести" onclick="tasksDeferItem('${_esc(t.id)}', event)">⏭</button>
-           <button class="plan-btn skip" title="Отменить" onclick="tasksAbandonItem('${_esc(t.id)}', event)">✕</button>`;
+           <button class="plan-btn skip" title="Отменить" onclick="tasksAbandonItem('${_esc(t.id)}', event)">✕</button>
+           ${editBtn}`;
 
-      return `<div class="plan-item ${cls}">
+      return `<div class="plan-item ${cls}" data-task-id="${_esc(t.id)}">
         <span class="plan-name">${_esc(t.text || '—')}</span>
         <span class="plan-badges">${badges.join('')}</span>
         <span class="plan-actions">${actions}</span>
@@ -4837,14 +5086,183 @@ async function tasksRender() {
   }
 }
 
+// ── Power inputs sliders (V/U/interest + 3 contours) ──────────────────
+// Контракт: cell.classList.contains('auto-mode') === slider untouched (skip
+// при submit). Любой touch (input/change) или suggest-fill снимает auto.
+
+function _powerInitSlider(cell) {
+  const slider = cell.querySelector('input[type=range]');
+  const valSpan = cell.querySelector('.plan-power-val');
+  if (!slider || !valSpan) return;
+  if (slider.dataset.bound === '1') return;
+  slider.dataset.bound = '1';
+  const update = (touched) => {
+    if (touched) cell.classList.remove('auto-mode');
+    valSpan.textContent = cell.classList.contains('auto-mode')
+      ? '—' : parseFloat(slider.value).toFixed(2);
+  };
+  slider.addEventListener('input', () => update(true));
+  update(false);
+}
+function _powerInitAll(rootSel) {
+  document.querySelectorAll(rootSel + ' .plan-power-cell').forEach(_powerInitSlider);
+}
+function _powerReadGrid(rootSel) {
+  // Returns {volume?, uncertainty?, interest?, contours?} — только touched
+  // sliders. contours включается только если хотя бы один из 3 touched →
+  // auto-renormalize в backend `_clamp_contours`.
+  const out = {};
+  const cont = {};
+  let contTouched = 0;
+  document.querySelectorAll(rootSel + ' .plan-power-cell').forEach(cell => {
+    const slider = cell.querySelector('input[type=range]');
+    if (!slider) return;
+    const field = cell.dataset.field;
+    const isAuto = cell.classList.contains('auto-mode');
+    if (cell.classList.contains('plan-power-contour')) {
+      if (!isAuto) {
+        cont[field] = parseFloat(slider.value);
+        contTouched++;
+      }
+    } else if (!isAuto) {
+      out[field] = parseFloat(slider.value);
+    }
+  });
+  if (contTouched > 0) {
+    // Заполнить недостающие контуры текущим (auto) значением — backend
+    // нормализует sum=1.
+    const ALL = ['phys','affect','cogload'];
+    ALL.forEach(k => {
+      if (!(k in cont)) {
+        const cell = document.querySelector(rootSel + ' .plan-power-cell[data-field="' + k + '"]');
+        const slider = cell ? cell.querySelector('input[type=range]') : null;
+        cont[k] = slider ? parseFloat(slider.value) : 0;
+      }
+    });
+    out.contours = cont;
+  }
+  return out;
+}
+function _powerSetGrid(rootSel, vals) {
+  // vals: {volume?, uncertainty?, interest?, contours?: {phys, affect, cogload}}.
+  // Sets sliders + removes auto-mode для каждого provided field.
+  const setCell = (field, value) => {
+    if (value == null || isNaN(value)) return;
+    const cell = document.querySelector(rootSel + ' .plan-power-cell[data-field="' + field + '"]');
+    if (!cell) return;
+    const slider = cell.querySelector('input[type=range]');
+    if (!slider) return;
+    slider.value = String(value);
+    cell.classList.remove('auto-mode');
+    const valSpan = cell.querySelector('.plan-power-val');
+    if (valSpan) valSpan.textContent = parseFloat(slider.value).toFixed(2);
+  };
+  if (vals.V != null) setCell('volume', vals.V);
+  if (vals.U != null) setCell('uncertainty', vals.U);
+  if (vals.volume != null) setCell('volume', vals.volume);
+  if (vals.uncertainty != null) setCell('uncertainty', vals.uncertainty);
+  if (vals.interest != null) setCell('interest', vals.interest);
+  if (vals.contours) {
+    setCell('phys',    vals.contours.phys);
+    setCell('affect',  vals.contours.affect);
+    setCell('cogload', vals.contours.cogload);
+  }
+}
+function _powerClearGrid(rootSel) {
+  document.querySelectorAll(rootSel + ' .plan-power-cell').forEach(cell => {
+    cell.classList.add('auto-mode');
+    const valSpan = cell.querySelector('.plan-power-val');
+    if (valSpan) valSpan.textContent = '—';
+  });
+}
+
+async function tasksSuggestPower() {
+  const text = (document.getElementById('tasks-text').value || '').trim();
+  const msg = document.getElementById('tasks-power-msg');
+  if (msg) { msg.className = 'plan-power-msg'; msg.textContent = ''; }
+  if (!text) {
+    if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'нужен текст задачи'; }
+    return;
+  }
+  const category = document.getElementById('tasks-category').value || null;
+  if (msg) msg.textContent = '🤖 анализ…';
+  try {
+    const r = await fetch('/tasks/suggest-power', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ text, category }),
+    });
+    if (!r.ok) {
+      if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'нет данных'; }
+      return;
+    }
+    const data = await r.json();
+    _powerSetGrid('#tasks-power-grid', data);
+    // Pre-select covers (recurring/oneshot) в multi-select goals
+    const goalsSel = document.getElementById('tasks-goals');
+    if (goalsSel && Array.isArray(data.covers)) {
+      const coverSet = new Set(data.covers);
+      Array.from(goalsSel.options).forEach(o => {
+        if (coverSet.has(o.value)) o.selected = true;
+      });
+    }
+    // Render warnings: covers (info) + violates (warning chip)
+    _renderPowerSuggestionChips('#tasks-power-actions-host',
+                                  data.covers, data.violates);
+    if (msg) {
+      msg.className = 'plan-power-msg ok';
+      const tip = data.llm_ok ? (data.reason || 'готово')
+                              : 'LLM offline — interest/contours из substrate';
+      msg.textContent = tip.slice(0, 90);
+    }
+  } catch (e) {
+    if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'ошибка'; }
+  }
+}
+
+// Render covers/violates chips под Power inputs actions row.
+// Hostsel — селектор контейнера в котором мы создаём/обновляем .plan-suggest-chips.
+function _renderPowerSuggestionChips(hostSel, covers, violates) {
+  const actions = document.querySelector(hostSel) ||
+                  document.querySelector('.plan-power-details .plan-power-actions');
+  if (!actions) return;
+  const parent = actions.parentElement;
+  if (!parent) return;
+  let row = parent.querySelector('.plan-suggest-chips');
+  if (row) row.remove();
+  const cov = Array.isArray(covers) ? covers : [];
+  const vio = Array.isArray(violates) ? violates : [];
+  if (!cov.length && !vio.length) return;
+  row = document.createElement('div');
+  row.className = 'plan-suggest-chips';
+  const fmt = (gid, kind) => {
+    const text = _tasksGoalsCache[gid] || gid;
+    return `<span class="plan-suggest-chip ${kind}" title="${kind === 'cover' ? 'продвигает цель' : 'нарушает constraint'}: ${_esc(text)}">${kind === 'cover' ? '♻' : '⚠'} ${_esc(text.slice(0,30))}</span>`;
+  };
+  row.innerHTML = cov.map(g => fmt(g, 'cover')).join('') +
+                  vio.map(g => fmt(g, 'violate')).join('');
+  parent.insertBefore(row, actions.nextSibling);
+}
+
+function tasksClearPower() {
+  _powerClearGrid('#tasks-power-grid');
+  const msg = document.getElementById('tasks-power-msg');
+  if (msg) { msg.className = 'plan-power-msg'; msg.textContent = ''; }
+  // Снять suggest chips
+  const chips = document.querySelector('.plan-power-details .plan-suggest-chips');
+  if (chips) chips.remove();
+}
+
 async function tasksAddNew() {
   const text = (document.getElementById('tasks-text').value || '').trim();
   if (!text) return;
+  _powerInitAll('#tasks-power-grid');  // idempotent — на случай первого add до open details
   const category = document.getElementById('tasks-category').value || null;
   const cmpxStr = document.getElementById('tasks-complexity').value;
   const durationStr = document.getElementById('tasks-duration').value;
-  const goalSel = document.getElementById('tasks-goal');
-  const goalId = goalSel ? goalSel.value : '';
+  const goalSel = document.getElementById('tasks-goals');
+  const goalIds = goalSel
+    ? Array.from(goalSel.selectedOptions).map(o => o.value).filter(Boolean)
+    : [];
   const body = { text };
   if (category) body.category = category;
   if (cmpxStr) body.estimated_complexity = parseFloat(cmpxStr);
@@ -4852,7 +5270,8 @@ async function tasksAddNew() {
     const d = parseInt(durationStr, 10);
     if (!isNaN(d) && d > 0) body.estimated_duration_min = d;
   }
-  if (goalId) body.parent_goal_id = goalId;
+  if (goalIds.length) body.parent_goal_ids = goalIds;
+  Object.assign(body, _powerReadGrid('#tasks-power-grid'));
   try {
     const r = await fetch('/tasks/add', {
       method: 'POST', headers: {'Content-Type':'application/json'},
@@ -4866,16 +5285,17 @@ async function tasksAddNew() {
     document.getElementById('tasks-text').value = '';
     document.getElementById('tasks-duration').value = '';
     document.getElementById('tasks-complexity').value = '';
-    if (goalSel) goalSel.value = '';
+    if (goalSel) Array.from(goalSel.options).forEach(o => o.selected = false);
+    tasksClearPower();
     await tasksRender();
   } catch (e) { /* silent */ }
 }
 
-// Populate «к цели» dropdown активными goals (W12 part А polish 2026-04-30).
+// Populate «к целям» multi-select (multi-goal attachment, todo-20).
 // Cache в _tasksGoalsCache для resolve goal text → badge в tasksRender.
 let _tasksGoalsCache = {};
 async function tasksGoalLinkRefresh() {
-  const sel = document.getElementById('tasks-goal');
+  const sel = document.getElementById('tasks-goals');
   try {
     const r = await fetch('/goals?status=open&limit=50').then(r => r.json());
     const items = r.goals || [];
@@ -4884,18 +5304,231 @@ async function tasksGoalLinkRefresh() {
       _tasksGoalsCache[g.id] = (g.text || '').slice(0, 80);
     });
     if (!sel) return;
-    const cur = sel.value;
-    sel.innerHTML = '<option value="">без цели</option>';
+    const prevSelected = new Set(
+      Array.from(sel.selectedOptions).map(o => o.value)
+    );
+    sel.innerHTML = '';
     items.forEach(g => {
       const opt = document.createElement('option');
       opt.value = g.id;
       const kindEmoji = (g.kind === 'recurring') ? '♻ '
                      : (g.kind === 'constraint') ? '🚫 ' : '🎯 ';
       opt.textContent = kindEmoji + (g.text || '—').slice(0, 50);
+      if (prevSelected.has(g.id)) opt.selected = true;
       sel.appendChild(opt);
     });
-    if (cur) sel.value = cur;
   } catch (e) { /* silent */ }
+}
+
+// Inline post-factum estimates editor. Toggles row под task с 6 sliders
+// + 🤖 Suggest + 💾 Save. Save calls POST /tasks/<id>/estimates.
+async function tasksToggleEstimates(id, ev) {
+  if (ev) ev.stopPropagation();
+  const item = document.querySelector(`.plan-item[data-task-id="${id}"]`);
+  if (!item) return;
+  const existing = item.nextElementSibling;
+  if (existing && existing.classList.contains('plan-estimates-editor')
+      && existing.dataset.taskId === id) {
+    existing.remove();
+    return;
+  }
+  // Закрыть любой другой open editor (одновременно один)
+  document.querySelectorAll('.plan-estimates-editor').forEach(e => e.remove());
+
+  // Получить текущие values из task (для preset sliders).
+  let task = null;
+  try {
+    const r = await fetch(`/tasks?limit=500`).then(r => r.json());
+    task = (r.tasks || []).find(t => t.id === id) || null;
+  } catch (e) { /* silent */ }
+
+  const gridId = `estimates-grid-${id}`;
+  const msgId  = `estimates-msg-${id}`;
+  const cell = (field, label, fallback, isCont) => {
+    const cls = 'plan-power-cell auto-mode' + (isCont ? ' plan-power-contour' : '');
+    const v = (task && task[field] != null) ? task[field]
+              : (task && field === 'phys' && task.contours) ? task.contours.phys
+              : (task && field === 'affect' && task.contours) ? task.contours.affect
+              : (task && field === 'cogload' && task.contours) ? task.contours.cogload
+              : fallback;
+    const has = (task && (
+      (field === 'volume' || field === 'uncertainty' || field === 'interest')
+        ? task[field] != null
+        : (task.contours != null)
+    ));
+    return `<label class="${cls}${has ? '' : ''}" data-field="${field}">
+      <span class="plan-power-label">${label} <span class="plan-power-val">${has ? parseFloat(v).toFixed(2) : '—'}</span></span>
+      <input type="range" min="0" max="1" step="0.05" value="${v}">
+    </label>`;
+  };
+
+  const goalsId = `estimates-goals-${id}`;
+  const linkedSet = new Set(Array.isArray(task?.parent_goal_ids) ? task.parent_goal_ids : []);
+  const goalsOptionsHtml = Object.entries(_tasksGoalsCache).map(([gid, text]) =>
+    `<option value="${_esc(gid)}"${linkedSet.has(gid) ? ' selected' : ''}>♻ ${_esc(text.slice(0,50))}</option>`
+  ).join('');
+
+  const editor = document.createElement('div');
+  editor.className = 'plan-estimates-editor';
+  editor.dataset.taskId = id;
+  editor.innerHTML = `
+    <div class="plan-power-grid" id="${gridId}">
+      ${cell('volume',      'V',           0.5, false)}
+      ${cell('uncertainty', 'U',           0.3, false)}
+      ${cell('interest',    'интерес',     0.5, false)}
+      ${cell('phys',        '🏃 phys',     0.2, true)}
+      ${cell('affect',      '❤ affect',    0.3, true)}
+      ${cell('cogload',     '🧠 cog',      0.5, true)}
+    </div>
+    <div class="plan-estimates-goals-row">
+      <label class="plan-estimates-goals-label">Цели:</label>
+      <select id="${goalsId}" multiple size="2" title="Ctrl-click для нескольких">
+        ${goalsOptionsHtml || '<option value="" disabled>нет открытых целей</option>'}
+      </select>
+      <button class="plan-btn" onclick="tasksSaveGoals('${id}')">💾 Goals</button>
+    </div>
+    <div class="plan-power-actions">
+      <button class="plan-btn" onclick="tasksSuggestEstimates('${id}')">🤖 Оценить</button>
+      <button class="plan-btn done" onclick="tasksSaveEstimates('${id}')">💾 Сохранить</button>
+      <button class="plan-btn skip" onclick="tasksToggleEstimates('${id}', event)">×</button>
+      <span id="${msgId}" class="plan-power-msg"></span>
+    </div>
+  `;
+  // Если task имел values — снять auto-mode на этих cell'ах.
+  item.insertAdjacentElement('afterend', editor);
+  if (task) {
+    const setIfHas = (field, value) => {
+      if (value == null) return;
+      const c = editor.querySelector(`.plan-power-cell[data-field="${field}"]`);
+      if (c) {
+        c.classList.remove('auto-mode');
+        const vs = c.querySelector('.plan-power-val');
+        if (vs) vs.textContent = parseFloat(value).toFixed(2);
+      }
+    };
+    setIfHas('volume',      task.volume);
+    setIfHas('uncertainty', task.uncertainty);
+    setIfHas('interest',    task.interest);
+    if (task.contours) {
+      setIfHas('phys',    task.contours.phys);
+      setIfHas('affect',  task.contours.affect);
+      setIfHas('cogload', task.contours.cogload);
+    }
+  }
+  _powerInitAll('#' + gridId);
+}
+
+async function tasksSaveGoals(id) {
+  const sel = document.getElementById(`estimates-goals-${id}`);
+  const goal_ids = sel
+    ? Array.from(sel.selectedOptions).map(o => o.value).filter(Boolean)
+    : [];
+  const msg = document.getElementById(`estimates-msg-${id}`);
+  try {
+    const r = await fetch(`/tasks/${id}/goals`, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ goal_ids }),
+    });
+    if (!r.ok) {
+      if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'ошибка goals'; }
+      return;
+    }
+    if (msg) {
+      msg.className = 'plan-power-msg ok';
+      msg.textContent = goal_ids.length
+        ? `✓ привязано к ${goal_ids.length} целям`
+        : '✓ цели отвязаны';
+    }
+    setTimeout(() => tasksRender(), 400);
+  } catch (e) {
+    if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'ошибка'; }
+  }
+}
+
+async function tasksSuggestEstimates(id) {
+  const editor = document.querySelector(`.plan-estimates-editor[data-task-id="${id}"]`);
+  if (!editor) return;
+  const item = document.querySelector(`.plan-item[data-task-id="${id}"]`);
+  const text = item ? (item.querySelector('.plan-name')?.textContent || '').trim() : '';
+  const catBadge = item ? Array.from(item.querySelectorAll('.plan-badge'))
+    .map(b => b.textContent.trim())
+    .find(t => ['food','work','health','social','learning'].includes(t)) : null;
+  const msg = document.getElementById(`estimates-msg-${id}`);
+  if (msg) { msg.className = 'plan-power-msg'; msg.textContent = '🤖 анализ…'; }
+  try {
+    const r = await fetch('/tasks/suggest-power', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ text, category: catBadge || null }),
+    });
+    if (!r.ok) {
+      if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'нет данных'; }
+      return;
+    }
+    const data = await r.json();
+    _powerSetGrid(`#estimates-grid-${id}`, data);
+    // Pre-select covers в editor goals select
+    const goalsSel = document.getElementById(`estimates-goals-${id}`);
+    if (goalsSel && Array.isArray(data.covers)) {
+      const coverSet = new Set(data.covers);
+      Array.from(goalsSel.options).forEach(o => {
+        if (coverSet.has(o.value)) o.selected = true;
+      });
+    }
+    // Render chips в editor
+    const editor = document.querySelector(`.plan-estimates-editor[data-task-id="${id}"]`);
+    if (editor) {
+      const existing = editor.querySelector('.plan-suggest-chips');
+      if (existing) existing.remove();
+      const cov = Array.isArray(data.covers) ? data.covers : [];
+      const vio = Array.isArray(data.violates) ? data.violates : [];
+      if (cov.length || vio.length) {
+        const row = document.createElement('div');
+        row.className = 'plan-suggest-chips';
+        const fmt = (gid, kind) => {
+          const text = _tasksGoalsCache[gid] || gid;
+          return `<span class="plan-suggest-chip ${kind}">${kind === 'cover' ? '♻' : '⚠'} ${_esc(text.slice(0,30))}</span>`;
+        };
+        row.innerHTML = cov.map(g => fmt(g, 'cover')).join('') +
+                        vio.map(g => fmt(g, 'violate')).join('');
+        editor.appendChild(row);
+      }
+    }
+    if (msg) {
+      msg.className = 'plan-power-msg ok';
+      msg.textContent = (data.llm_ok ? (data.reason || 'готово')
+                                     : 'LLM offline').slice(0, 90);
+    }
+  } catch (e) {
+    if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'ошибка'; }
+  }
+}
+
+async function tasksSaveEstimates(id) {
+  const body = _powerReadGrid(`#estimates-grid-${id}`);
+  const msg = document.getElementById(`estimates-msg-${id}`);
+  if (Object.keys(body).length === 0) {
+    if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'нечего сохранять'; }
+    return;
+  }
+  try {
+    const r = await fetch(`/tasks/${id}/estimates`, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) {
+      if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'ошибка save'; }
+      return;
+    }
+    if (msg) { msg.className = 'plan-power-msg ok'; msg.textContent = '✓ сохранено'; }
+    // Закрыть editor и обновить render через короткую паузу
+    setTimeout(() => {
+      const editor = document.querySelector(`.plan-estimates-editor[data-task-id="${id}"]`);
+      if (editor) editor.remove();
+      tasksRender();
+    }, 400);
+  } catch (e) {
+    if (msg) { msg.className = 'plan-power-msg error'; msg.textContent = 'ошибка'; }
+  }
 }
 
 async function tasksStartItem(id, ev) {

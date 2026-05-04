@@ -1,23 +1,16 @@
-"""UserState — backward-compat shim над РГК (ужат в B5 W5 final).
+"""User-side substrate helpers — sync error / regime + balance gates.
 
-После B5 (W0-W5) substrate всех state+dynamics — `src.substrate.rgk.РГК`.
-UserState оставлен как тонкий facade для тестов и historical API: все методы —
-1-line delegates на `_rgk.X`, properties читают `_rgk.user/system/etc.` напрямую.
+UserState class shim удалён 2026-05-04 (todo-20 W10): production code
+мигрировал в РГК ещё в B5 W5, тесты переведены на `РГК()` напрямую.
+Module имя сохранено для historical continuity + module-level helpers.
 
-Production code больше не использует UserState — мигрирован в W5. Этот файл
-существует для:
-  • `tests/test_*` которые делают `UserState()` или `us.dopamine` для convenience
-  • module-level helpers (`compute_sync_error`, `compute_capacity_indicators`,
-    `compute_cognitive_load`) — используются user_dynamics + tests
-
-Если class станет отбалластом — удалить вместе с `from .substrate.user_state
-import …` в test fixtures.
+Содержит:
+  • `compute_sync_error(rgk)` / `compute_sync_error_wave(rgk)` — L2 + per-axis
+  • `compute_sync_regime(rgk)` — projection (user.mode, system.mode, levels) → 4-метка
+  • `is_push_muted(rgk)` / `is_apathic(rgk)` — balance() control gates
+  • Balance corridor + sync regime constants
 """
-from typing import Optional
-
 import numpy as np
-
-from .rgk import РГК, get_global_rgk
 
 
 # ── Sync regime constants (compute_sync_regime returns) ───────────────────
@@ -37,35 +30,8 @@ STATE_LOW_THRESHOLD = 0.35
 HYPERRESONANCE_THRESHOLD = 1.5
 HYPOSTABILITY_THRESHOLD = 0.5
 
-# W18 Phase 5a 2026-05-02: CAPACITY_* + compute_cognitive_load extracted в
-# `src/capacity/cognitive_load.py` (capacity domain belongs к capacity/
-# подгруппе ontology mirror). Substrate sync helpers (compute_sync_*,
-# is_push_muted, is_apathic) + UserState facade остаются здесь.
-
-SURPRISE_BOOST_DEFAULT_TICKS = 3   # default в UserState.apply_surprise_boost
-
-_TOD_NAMES = ("morning", "day", "evening", "night")
-
 
 # ── Module-level helpers (sync substrate layer) ───────────────────────────
-
-
-def system_vector(rgk) -> np.ndarray:
-    """5D system vector (DA/5HT/NE/ACh/GABA) из РГК."""
-    sys = rgk.system
-    return np.array([
-        float(sys.gain.value),
-        float(sys.hyst.value),
-        float(sys.aperture.value),
-        float(sys.plasticity.value),
-        float(sys.damping.value),
-    ], dtype=np.float32)
-
-
-def system_state_level(rgk) -> float:
-    """mean(DA, 5HT) из РГК.system."""
-    sys = rgk.system
-    return (float(sys.gain.value) + float(sys.hyst.value)) / 2.0
 
 
 def compute_sync_error(rgk) -> float:
@@ -74,7 +40,7 @@ def compute_sync_error(rgk) -> float:
     5 chem-axes: DA/5HT/NE/ACh/GABA. Расширено с 3D 2026-04-28 (clean break).
     Per-axis breakdown — см. `compute_sync_error_wave`.
     """
-    diff = rgk.user.vector() - system_vector(rgk)
+    diff = rgk.user.vector() - rgk.system.vector()
     return float(np.linalg.norm(diff))
 
 
@@ -88,7 +54,6 @@ def compute_sync_error(rgk) -> float:
 # Phase-aware comparison (W16.1b) — отложен до velocity tracking. Сейчас
 # MVP: amplitude per axis (absolute |user − system| на тике).
 
-_WAVE_AXES = ("dopamine_gain", "serotonin_hysteresis", "norepinephrine_aperture", "acetylcholine_plasticity", "gaba_damping")
 _AXIS_FIELDS = {
     "dopamine_gain":       "gain",
     "serotonin_hysteresis":      "hyst",
@@ -165,7 +130,7 @@ def compute_sync_regime(rgk) -> str:
     u_mode = rgk.user.mode
     s_mode = rgk.system.mode
     u_level = (float(rgk.user.gain.value) + float(rgk.user.hyst.value)) / 2.0
-    s_level = system_state_level(rgk)
+    s_level = (float(rgk.system.gain.value) + float(rgk.system.hyst.value)) / 2.0
     u_low = u_level < STATE_LOW_THRESHOLD
     u_high = u_level > STATE_HIGH_THRESHOLD
     s_low = s_level < STATE_LOW_THRESHOLD
@@ -207,281 +172,3 @@ def is_apathic(rgk) -> bool:
     См. cognitive_loop._sync_seeking tone block.
     """
     return rgk.user.balance() < HYPOSTABILITY_THRESHOLD
-
-
-# ── UserState — thin facade над _rgk ──────────────────────────────────────
-
-class UserState:
-    """Backward-compat facade. Все state в self._rgk, методы — 1-line delegates."""
-
-    def __init__(self, dopamine=0.5, serotonin=0.5, norepinephrine=0.5,
-                 burnout=0.0, agency=0.5, *, rgk: "Optional[РГК]" = None):
-        self._rgk = rgk if rgk is not None else РГК()
-        self._rgk.user.gain.value = dopamine
-        self._rgk.user.hyst.value = serotonin
-        self._rgk.user.aperture.value = norepinephrine
-        self._rgk.burnout.value = burnout
-        self._rgk.agency.value = agency
-
-    # ── Chem (5 axes) read/write ──────────────────────────────────────────
-
-    @property
-    def dopamine(self): return float(self._rgk.user.gain.value)
-    @dopamine.setter
-    def dopamine(self, v): self._rgk.user.gain.value = max(0.0, min(1.0, float(v)))
-
-    @property
-    def serotonin(self): return float(self._rgk.user.hyst.value)
-    @serotonin.setter
-    def serotonin(self, v): self._rgk.user.hyst.value = max(0.0, min(1.0, float(v)))
-
-    @property
-    def norepinephrine(self): return float(self._rgk.user.aperture.value)
-    @norepinephrine.setter
-    def norepinephrine(self, v): self._rgk.user.aperture.value = max(0.0, min(1.0, float(v)))
-
-    @property
-    def acetylcholine(self): return float(self._rgk.user.plasticity.value)
-    @acetylcholine.setter
-    def acetylcholine(self, v): self._rgk.user.plasticity.value = max(0.0, min(1.0, float(v)))
-
-    @property
-    def gaba(self): return float(self._rgk.user.damping.value)
-    @gaba.setter
-    def gaba(self, v): self._rgk.user.damping.value = max(0.0, min(1.0, float(v)))
-
-    @property
-    def valence(self): return float(self._rgk.valence.value)
-    @valence.setter
-    def valence(self, v): self._rgk.valence.value = max(-1.0, min(1.0, float(v)))
-
-    @property
-    def burnout(self): return float(self._rgk.burnout.value)
-    @burnout.setter
-    def burnout(self, v): self._rgk.burnout.value = max(0.0, min(1.0, float(v)))
-
-    @property
-    def agency(self): return float(self._rgk.agency.value)
-    @agency.setter
-    def agency(self, v): self._rgk.agency.value = max(0.0, min(1.0, float(v)))
-
-    @property
-    def mode(self): return self._rgk.user.mode
-
-    def balance(self): return self._rgk.user.balance()
-
-    def update_mode(self, perturbation): return self._rgk.user.update_mode(float(perturbation))
-
-    # ── Predictive layer ──────────────────────────────────────────────────
-
-    @property
-    def expectation(self): return float(self._rgk.u_exp.value)
-    @expectation.setter
-    def expectation(self, v): self._rgk.u_exp.value = max(0.0, min(1.0, float(v)))
-
-    @property
-    def expectation_by_tod(self):
-        return {t: float(self._rgk.u_exp_tod[t].value) for t in _TOD_NAMES}
-
-    @property
-    def expectation_vec(self): return self._rgk.u_exp_vec.value
-    @expectation_vec.setter
-    def expectation_vec(self, v):
-        arr = np.asarray(v, dtype=np.float32)
-        ema = self._rgk.u_exp_vec
-        if arr.shape == ema.value.shape:
-            ema.value = np.clip(arr, 0.0, 1.0).astype(np.float32)
-
-    @property
-    def hrv_baseline_by_tod(self):
-        return {t: (float(self._rgk.hrv_base_tod[t].value)
-                     if self._rgk.hrv_base_tod[t]._seeded else None)
-                for t in _TOD_NAMES}
-
-    # ── Aux state (HRV, activity, focus, day_summary, timestamps) ─────────
-
-    @property
-    def hrv_coherence(self): return self._rgk.hrv_coherence
-    @hrv_coherence.setter
-    def hrv_coherence(self, v): self._rgk.hrv_coherence = v
-
-    @property
-    def hrv_stress(self): return self._rgk.hrv_stress
-    @hrv_stress.setter
-    def hrv_stress(self, v): self._rgk.hrv_stress = v
-
-    @property
-    def hrv_rmssd(self): return self._rgk.hrv_rmssd
-    @hrv_rmssd.setter
-    def hrv_rmssd(self, v): self._rgk.hrv_rmssd = v
-
-    @property
-    def activity_magnitude(self): return self._rgk.activity_magnitude
-    @activity_magnitude.setter
-    def activity_magnitude(self, v): self._rgk.activity_magnitude = float(v)
-
-    @property
-    def last_sleep_duration_h(self): return self._rgk.last_sleep_duration_h
-    @last_sleep_duration_h.setter
-    def last_sleep_duration_h(self, v): self._rgk.last_sleep_duration_h = v
-
-    @property
-    def cognitive_load_today(self): return self._rgk.cognitive_load_today
-    @cognitive_load_today.setter
-    def cognitive_load_today(self, v): self._rgk.cognitive_load_today = float(v)
-
-    @property
-    def day_summary(self): return self._rgk.day_summary
-    @day_summary.setter
-    def day_summary(self, v): self._rgk.day_summary = v
-
-    @property
-    def focus_residue(self): return self._rgk.focus_residue
-    @focus_residue.setter
-    def focus_residue(self, v): self._rgk.focus_residue = float(v)
-
-    @property
-    def _last_focus_input_ts(self): return self._rgk._last_focus_input_ts
-    @_last_focus_input_ts.setter
-    def _last_focus_input_ts(self, v): self._rgk._last_focus_input_ts = v
-
-    @property
-    def _last_focus_mode_id(self): return self._rgk._last_focus_mode_id
-    @_last_focus_mode_id.setter
-    def _last_focus_mode_id(self, v): self._rgk._last_focus_mode_id = v
-
-    @property
-    def _last_input_ts(self): return self._rgk._last_input_ts
-    @_last_input_ts.setter
-    def _last_input_ts(self, v): self._rgk._last_input_ts = v
-
-    @property
-    def _surprise_boost_remaining(self): return self._rgk._surprise_boost_remaining
-    @_surprise_boost_remaining.setter
-    def _surprise_boost_remaining(self, v): self._rgk._surprise_boost_remaining = int(v)
-
-    @property
-    def _last_user_surprise_ts(self): return self._rgk._last_user_surprise_ts
-    @_last_user_surprise_ts.setter
-    def _last_user_surprise_ts(self, v): self._rgk._last_user_surprise_ts = v
-
-    # ── Update methods (1-line delegates на _rgk.u_X) ──────────────────────
-
-    def update_from_hrv(self, coherence=None, stress=None, rmssd=None, activity=None):
-        self._rgk.u_hrv(coherence=coherence, stress=stress, rmssd=rmssd, activity=activity)
-
-    def update_from_engagement(self, signal=0.65): self._rgk.u_engage(signal)
-    def update_from_feedback(self, kind): self._rgk.u_feedback(kind)
-    def update_from_chat_sentiment(self, sentiment): self._rgk.u_chat(sentiment)
-    def update_from_plan_completion(self, completed, planned):
-        self._rgk.u_plan(completed or 0, planned or 0)
-    def update_from_energy(self, decisions_today, max_budget=100.0):
-        self._rgk.u_energy(decisions_today, max_budget=max_budget or 100.0)
-
-    def register_input(self, now=None):
-        self._rgk.u_register_input(now)
-
-    def bump_focus_residue(self, mode_id, now=None):
-        self._rgk.u_focus_bump(mode_id, now)
-
-    def decay_focus_residue(self, dt_seconds):
-        self._rgk.u_focus_decay(dt_seconds)
-
-    def tick_expectation(self): self._rgk.tick_u_pred()
-
-    def apply_subjective_surprise(self, signed_surprise, blend=0.4):
-        self._rgk.u_apply_surprise(signed_surprise, blend)
-
-    def apply_checkin(self, stress=None, focus=None, reality=None):
-        self._rgk.u_apply_checkin(stress, focus, reality)
-
-    def apply_surprise_boost(self, n_ticks=SURPRISE_BOOST_DEFAULT_TICKS):
-        self._rgk.u_apply_boost(n_ticks)
-
-    def feed_acetylcholine(self, novelty, boost=False):
-        self._rgk.u_ach_feed(novelty, boost)
-
-    def feed_gaba(self): self._rgk.u_gaba_feed()
-
-    def update_cognitive_load(self):
-        from .user_dynamics import update_cognitive_load
-        update_cognitive_load(self._rgk)
-
-    def rollover_day(self):
-        from .user_dynamics import rollover_day
-        rollover_day(self._rgk)
-
-    # ── Vector + derived properties (delegate в _rgk.project) ─────────────
-
-    def vector(self): return self._rgk.user.vector()
-    def state_level(self): return float((self.dopamine + self.serotonin) / 2.0)
-
-    @property
-    def reality(self): return self.state_level()
-
-    @property
-    def surprise(self):
-        tod = self._rgk._current_tod()
-        ref = float(self._rgk.u_exp_tod[tod].value)
-        if ref == 0.5:
-            ref = float(self._rgk.u_exp.value)
-        return float(self.reality - ref)
-
-    @property
-    def surprise_vec(self): return self.vector() - self.expectation_vec
-
-    @property
-    def imbalance(self): return float(np.linalg.norm(self.surprise_vec))
-
-    @property
-    def attribution(self): return self._rgk.project("user_state")["attribution"]
-    @property
-    def attribution_magnitude(self): return self._rgk.project("user_state")["attribution_magnitude"]
-    @property
-    def attribution_signed(self): return self._rgk.project("user_state")["attribution_signed"]
-    @property
-    def agency_gap(self): return self._rgk.project("user_state")["agency_gap"]
-    @property
-    def hrv_surprise(self): return self._rgk.hrv_surprise()
-    @property
-    def frequency_regime(self): return self._rgk.frequency_regime()
-    @property
-    def activity_zone(self): return self._rgk.activity_zone()
-    @property
-    def named_state(self): return self._rgk.project("named_state")
-
-    @property
-    def capacity_zone(self): return self._rgk.project("capacity")["zone"]
-    @property
-    def capacity_reason(self): return self._rgk.project("capacity")["reasons"]
-    @property
-    def capacity_indicators(self): return self._rgk.project("capacity")
-
-    # ── Serialization (delegates на _rgk.serialize_user/load_user) ────────
-
-    def to_dict(self): return self._rgk.serialize_user()
-
-    @classmethod
-    def from_dict(cls, d):
-        u = cls()
-        u._rgk.load_user(d)
-        return u
-
-
-# ── Global singleton ──────────────────────────────────────────────────────
-
-_global_user: "Optional[UserState]" = None
-
-
-def get_user_state() -> UserState:
-    """Singleton, привязанный к global РГК (каскад зеркал)."""
-    global _global_user
-    if _global_user is None or _global_user._rgk is not get_global_rgk():
-        _global_user = UserState(rgk=get_global_rgk())
-    return _global_user
-
-
-def set_user_state(state: UserState):
-    """Replace global user state (for tests / restart)."""
-    global _global_user
-    _global_user = state

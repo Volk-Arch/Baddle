@@ -153,3 +153,182 @@ git log --oneline --grep="Pass [1-5]" b710e17..5dd83d7
 3. Тривиальные → один commit. Wave-tier → отдельные подпункты.
 
 ---
+
+## Duplicate-detection scan (cross-cutting, без привязки к subsystem)
+
+> **Когда:** периодически (раз в 1-2 мес use), либо после большого refactor когда подозрение на drift. Output — TDs в `roadmap.md § Tech debt` (не fixes сразу — research mode, fix отдельной сессией).
+
+> **Извлечено из:** scan 2026-05-03 (todo-20) после audit конуса где обнаружился gap между chat path и horizon feedback. 30k LOC scan дал 10 TDs (#18-#27) от architectural drift до dead constants.
+
+### Scan vectors (порядок важен — от architectural к косметике)
+
+#### 1. Computed observables — single source?
+
+```bash
+# Pressures, proximities, scores — есть ли два места которые их computе?
+grep -rn "def project\|@property" src/substrate/rgk.py | head
+grep -rn "if domain == " src/substrate/rgk.py    # все project() domains
+grep -rn "_compute_<thing>\|self\.<thing>\b" src/  # cross-module duplicate compute
+```
+
+**Кейсы:** `sync_error` (compute_sync_error), `named_state` (nearest_named_state), `capacity_pressure` (rgk.project), `precision_profile` (todo-20). Все должны иметь **один** compute path → читаемое через projection или pure function. Multiple inline computes = duplicate.
+
+#### 2. State storage — dual representation?
+
+```bash
+# Что-то хранится одновременно в EMA + posterior + on-disk?
+grep -n "= EMA(" src/substrate/rgk.py    # EMA registry
+# Cross-check каждый axis: есть ли personal[axis] posterior?
+grep -n '"<axis>"' src/substrate/median_person.json
+# Кто читает EMA vs posterior?
+grep -rn "self\.<axis>\.value\|personal\[\"<axis>\"\]" src/
+```
+
+**Кейс todo-20:** aux axes (valence/agency/burnout) имели **двойные writes** (EMA + posterior через update_personal) но posterior почти не read → incomplete Slice 0g migration. Fix path — ввести `_AuxAxisProjection` analog `_UserAxisProjection`.
+
+#### 3. Calibration loops — parallel adaptation на same param?
+
+```bash
+# Кто пишет в decays / weights / thresholds?
+grep -rn "decay_override\|edge_gain\|weight_multiplier\|calibration" src/ | head
+# Множественные места с feedback loops на одинаковую цель?
+```
+
+**Кейсы:** B4_Calibration loop (per-tick), LoopCalibration (per-loop Welford), category posteriors. Если все adapt одинаковую thing — overlap. Должны иметь disjoint scopes.
+
+#### 4. Singletons + shared state
+
+```bash
+grep -rn "def get_global_\|_global_.*=\s*None\|_GLOBAL_" src/substrate/ src/process/ | head
+```
+
+**Pattern check:** lock-free shared mutable state? Daemon thread + Flask handlers writing to same singleton без lock = race potential.
+
+#### 5. Dual feed paths (one signal → multiple writes)
+
+```bash
+# Найти случаи когда одно событие записывается в два места:
+grep -B2 -A2 "self\..*\.feed\|update_personal" src/substrate/rgk.py | head -50
+```
+
+**Кейс:** в одном handler — `self.agency.feed(ratio)` + `update_personal({"plan_completion_rate": ratio})`. Two-channel write на одно событие → maintenance burden.
+
+#### 6. Function name duplicates (cross-module)
+
+```bash
+grep -rh "^def \|^    def " src/ --include="*.py" | grep -v __pycache__ | \
+    sed 's/^[ ]*def \([a-z_][a-z0-9_]*\).*/\1/' | sort | uniq -c | \
+    sort -rn | awk '$1 >= 3' | head -25
+```
+
+Найти names defined ≥3 раз. Кандидаты на consolidation:
+- Utility функции (clamp, sigmoid, normalize) → `src/utils/`
+- Method names (`_read_all`, `_append`, `_replay`) — обычно intentional pattern (per-store), не duplicate.
+
+#### 7. Inline formula proliferation
+
+```bash
+# Inline copies utility-style выражений
+grep -rn "max(0\.0, min(1\.0\|max(0, min(1" src/ --include="*.py" | wc -l
+grep -rn "0\.5 \* (1 + math\.tanh\|1\.0 / (1\.0 + " src/ | wc -l
+```
+
+**Кейс todo-20:** 95 inline `max(0.0, min(1.0, ...))` clamps + 3 functionally identical utilities. Consolidate в `clamp01(x)` utility.
+
+#### 8. Constants scattering
+
+```bash
+# Hardcoded values повторяющиеся в нескольких local definitions
+grep -rn "= 0\.91\b\|= 0\.8\b\|stable_threshold\s*=" src/ --include="*.py" | head
+# Сравнить с settings.json keys — есть ли setting НО hardcoded usage?
+cat src/data/settings.json | python -c "import json,sys; print('\n'.join(json.load(sys.stdin)))"
+```
+
+**Кейсы:** `stable_threshold=0.8` 4× hardcoded; `threshold=0.91` hardcoded vs `neural_threshold` setting.
+
+#### 9. Dead constants / misnamed live
+
+```bash
+# Constants declared в Decays/etc но never read
+grep -rn "USER_.*\s*=\|class Decays" src/substrate/ema.py
+# По каждому: count consumers
+for k in USER_VALENCE_FEEDBACK USER_DOPAMINE_FEEDBACK; do
+    count=$(grep -rn "$k" src/ --include="*.py" | grep -v __pycache__ | grep -v "def \|class " | wc -l)
+    echo "$count $k"
+done
+```
+
+**Кейс todo-20:** `USER_VALENCE_FEEDBACK` declared, never used. `USER_DOPAMINE_FEEDBACK` used, но имя устарело после Slice 0g (axis migrated, name leftover).
+
+#### 10. Settings keys: declared vs consumed
+
+```bash
+keys=$(cat src/data/settings.json | python -c "import json,sys; print(' '.join(json.load(sys.stdin)))")
+for k in $keys; do
+    count=$(grep -rn "\"$k\"\|'$k'" src/ --include="*.py" | grep -v __pycache__ | wc -l)
+    echo "$count $k"
+done | sort -rn | head -25
+```
+
+Keys with `count=1` (только declaration в settings.json) = **dead settings**. Keys with count=2+ — consumed.
+
+#### 11. Endpoint declared vs fetched
+
+```bash
+# Backend endpoints
+grep -roh '@.*\.route("\([^"]*\)"' src/io/ | sed 's/.*route("//;s/"$//' | sort -u > /tmp/endpoints.txt
+# Frontend fetches (string + template)
+{ grep -roh "fetch(['\"][^'\"]*['\"]" static/js/ templates/ | sed 's/.*fetch(.//;s/.$//';
+  grep -roh 'fetch(`[^`]*`' static/js/ | sed 's/fetch(`//;s/`$//' ; } | sort -u > /tmp/fetched.txt
+# Diff (endpoints без fetch caller)
+comm -23 <(sort /tmp/endpoints.txt) <(sort /tmp/fetched.txt | sed 's/[?].*//')
+```
+
+Filter known intentional (Lab page Lab, Forgotten-to-wire). Что осталось — кандидаты dead.
+
+#### 12. Frontend duplicates
+
+```bash
+# Same helper defined в нескольких scopes
+grep -n "function _briefActionHtml\|function _esc\|function _powerInit" static/js/assistant.js
+# Count: defined vs used
+grep -c "_briefActionHtml" static/js/assistant.js
+```
+
+**Кейс:** `_briefActionHtml` defined 3× (extract single, like `_briefItemsHtml` уже single).
+
+#### 13. Detector signal kind overlap (probes)
+
+```bash
+# Все signal kinds emitted detectors:
+grep -rn 'type="\|kind="' src/process/detectors.py | head -30
+# Multiple detectors emit same kind?
+grep -rn 'type="probe"\|type="surprise"\|type="alert"' src/process/detectors.py
+```
+
+**Open в todo-20 audit:** 5 probe detectors — trigger conditions disjoint? Mutual exclusion? Two surprise channels (text vs HRV) — consistent priority?
+
+#### 14. Threading / concurrency
+
+```bash
+grep -rn "threading\.Thread\|RLock\|Lock(\|threading\.Lock" src/ --include="*.py"
+```
+
+Spot daemon threads + shared state writes. Check if writers of same singleton coordinate (lock / queue / actor).
+
+---
+
+## Output format
+
+Findings → `roadmap.md § 🔧 Tech debt` table (numbered TDs). Each row:
+- **Title** (короткая — что не так, в 5-10 слов)
+- **Где** (file:line refs — exact pointers)
+- **Plan** (один из patterns в Section 4 + estimate)
+
+После scan'а — короткий **research log entry** в `roadmap.md § 🔬 Research notes`:
+- Date + scope (subsystem или general)
+- Что clean (single-source confirmed)
+- Что recorded (TD numbers)
+- Numbers: how many EMAs / detectors / endpoints / settings / etc.
+
+---

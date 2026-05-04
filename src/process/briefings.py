@@ -148,16 +148,84 @@ def _last_bridge_for_status() -> Optional[dict]:
 
 
 def _briefing_yesterday(loop) -> Optional[dict]:
-    from ..storage.activity_log import day_summary
-    yday = day_summary(ts=time.time() - 86400)
-    if (yday.get("activity_count") or 0) <= 0:
+    """Richer yesterday card: items list of done/abandoned tasks +
+    recurring instances + constraint violations. Each item — short label
+    (2-3 words) с emoji marker. Tap item / button → LLM summary
+    через `/briefings/yesterday-summary` (on-demand, не call'им здесь).
+    """
+    from .yesterday_stats import collect_yesterday_stats, has_meaningful_data
+    stats = collect_yesterday_stats()
+    if not has_meaningful_data(stats):
         return None
-    cat_h = yday.get("by_category_h") or {}
+
+    act = stats["activity"]
+    tasks_st = stats["tasks"]
+    goals_st = stats["goals"]
+
+    # Compact subtitle: hours by category + switches (одна строка контекста).
+    parts: list = []
+    cat_h = act.get("by_category_h") or {}
     top = sorted(cat_h.items(), key=lambda kv: kv[1], reverse=True)[:2]
     by_cat = ", ".join(f"{c} {h}ч" for c, h in top if h > 0.1)
-    return {"emoji": "📊", "title": f"Вчера: {yday['total_tracked_h']}ч",
-            "subtitle": f"{by_cat or '—'} · {yday.get('switches', 0)} переключений",
-            "kind": "neutral"}
+    if by_cat:
+        parts.append(by_cat)
+    sw = act.get("switches", 0)
+    if sw:
+        parts.append(f"{sw} переключений")
+    subtitle = " · ".join(parts) if parts else "—"
+    total_h = act.get("total_h") or 0
+    title = f"Вчера: {total_h}ч" if total_h else "Вчера"
+
+    # Items list — short labels per task / goal event. Order by priority:
+    # violations (warning) → done (positive) → abandoned → recurring →
+    # deferred. Cap = 10 items total чтобы card не разрастался.
+    def _short(s: str, n: int = 28) -> str:
+        s = (s or "").strip()
+        if len(s) <= n:
+            return s
+        return s[:n - 1].rstrip() + "…"
+
+    items: list = []
+    # Violations first (the most actionable signal)
+    for d in (goals_st.get("details") or []):
+        if d.get("role") != "violated":
+            continue
+        cnt = d.get("count", 1)
+        suffix = f" ×{cnt}" if cnt > 1 else ""
+        items.append({"kind": "violation", "emoji": "⚠",
+                       "label": _short(d.get("goal_text") or "") + suffix})
+    # Done tasks
+    for t in (tasks_st.get("done") or []):
+        items.append({"kind": "done", "emoji": "✓",
+                       "label": _short(t.get("text") or "")})
+    # Abandoned
+    for t in (tasks_st.get("abandoned") or []):
+        items.append({"kind": "abandoned", "emoji": "✕",
+                       "label": _short(t.get("text") or "")})
+    # Recurring instances (covered) — после tasks потому что often noisy
+    for d in (goals_st.get("details") or []):
+        if d.get("role") != "covered":
+            continue
+        cnt = d.get("count", 1)
+        suffix = f" ×{cnt}" if cnt > 1 else ""
+        items.append({"kind": "covered", "emoji": "♻",
+                       "label": _short(d.get("goal_text") or "") + suffix})
+    # Deferred
+    for t in (tasks_st.get("deferred") or []):
+        items.append({"kind": "deferred", "emoji": "⏭",
+                       "label": _short(t.get("text") or "")})
+
+    if len(items) > 10:
+        items = items[:10]
+
+    return {
+        "emoji": "📊",
+        "title": title,
+        "subtitle": subtitle,
+        "items": items,
+        "kind": "neutral",
+        "actions": [{"label": "📝 Подробнее", "action": "yesterday_summary"}],
+    }
 
 
 def _briefing_open_goals(loop) -> Optional[dict]:
@@ -247,33 +315,61 @@ def _briefing_tasks(loop=None) -> Optional[dict]:
     # Slice 5 Phase D: pass rgk → per-contour vector cost filter после complexity.
     candidates = tasks_module.select_tasks_for_briefing(pressure, rgk=rgk)
     if not candidates:
-        # High-pressure rest hint (pressure >= 0.66 ≈ 2 of 3 contours overloaded)
-        if pressure >= 0.66:
+        # High-pressure rest hint (pressure >= OVERLOAD_PRESSURE_HIGH ≈ 2 of 3 contours overloaded)
+        from ..capacity.cognitive_load import OVERLOAD_PRESSURE_HIGH
+        if pressure >= OVERLOAD_PRESSURE_HIGH:
             return {"emoji": "🔴", "title": "Сегодня — отдых",
                     "subtitle": f"capacity pressure {pressure:.2f} — задачи не предлагаю",
                     "kind": "warn"}
         return None
 
-    # Format: «N задач сегодня»
+    # Format: «N задач сегодня». Per-task action label теперь показывает
+    # ⚠ если cognitive_strain_warning + effective duration если available.
+    from .task_state_match import (
+        cognitive_strain_warning, effective_duration_minutes,
+    )
     n = len(candidates)
     first_text = (candidates[0].get("text") or "")[:60]
     title = f"{n} {'задача' if n == 1 else 'задач'} на сегодня"
     subtitle = f"начни с «{first_text}»" if n == 1 else \
                f"первая: «{first_text}»"
-    actions = [
-        {
-            "label": (t.get("text") or "")[:40],
+
+    actions = []
+    items: list = []
+    for t in candidates:
+        text = (t.get("text") or "")[:40]
+        warn = cognitive_strain_warning(t, rgk)
+        eff = effective_duration_minutes(t, rgk)
+        base = t.get("estimated_duration_min")
+        prefix = "⚠ " if warn["warn"] else ""
+        suffix = ""
+        if eff and base and eff > base:
+            suffix = f" · {base}→{eff}мин"
+        actions.append({
+            "label": f"{prefix}{text}{suffix}",
             "action": f"task_start:{t['id']}",
-        }
-        for t in candidates
-    ]
-    return {
+        })
+        if warn["warn"]:
+            reason = (warn["reasons"] or ["state×task mismatch"])[0]
+            # Compact chip — short task name только. Reason живёт в action
+            # button label / tooltip; chip держит chip-shape consistent с
+            # yesterday recap (✓ X / ✕ X — 2-3 слова max).
+            items.append({
+                "kind": "violation",   # reuse red-amber chip styling
+                "emoji": "⚠",
+                "label": text[:28],
+                "tooltip": reason,
+            })
+    section: dict = {
         "emoji": "📋",
         "title": title,
         "subtitle": subtitle,
         "kind": "highlight",
         "actions": actions,
     }
+    if items:
+        section["items"] = items[:5]
+    return section
 
 
 def _briefing_touched_yesterday(loop=None) -> Optional[dict]:

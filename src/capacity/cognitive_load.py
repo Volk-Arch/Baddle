@@ -11,13 +11,13 @@ layer (sync helpers, system vector, regime label) остаётся в
   через `personal_threshold` в production code; эти — fallback floors)
 - `compute_cognitive_load(day_summary, progress_delta) → float ∈ [0, 1]`
   — дневная когнитивная нагрузка из 6 observable
-- `compute_capacity_indicators(user) → dict` — thin shim к
-  `rgk.project("capacity")` для backward-compat в тестах
 - `_normalize(value, cap)` — internal helper
 
 См. docs/capacity-design.md §Формулы для derivation.
 """
 from __future__ import annotations
+
+from ..utils import clamp01
 
 
 # Capacity thresholds (per docs/capacity-design.md §Формулы) — fallback
@@ -28,6 +28,14 @@ CAPACITY_PHYS_BURNOUT_MAX = 0.3
 CAPACITY_AFFECT_SEROTONIN_MIN = 0.4
 CAPACITY_AFFECT_DOPAMINE_MIN = 0.35
 CAPACITY_COGLOAD_MAX = 0.6
+
+
+# Per-contour pressure bucket thresholds. ≥HIGH = «overloaded state» (≈ 2 of 3
+# contours pressed); <LOW = green; в [LOW, HIGH) = yellow. Single source для:
+# detect_overloaded_state (capacity axis + heavy goal gate), detect_physical_strain_probe,
+# briefings rest hint, task_state_match.state_bucket, chat.py push gate.
+OVERLOAD_PRESSURE_HIGH = 0.66
+OVERLOAD_PRESSURE_LOW = 0.33
 
 
 def _normalize(value, cap):
@@ -55,17 +63,11 @@ def compute_cognitive_load(day_summary_today: dict, progress_delta: float) -> fl
     Clamped к [0, 1].
     """
     s = day_summary_today or {}
-    return max(0.0, min(1.0,
+    return clamp01(
         0.20 * _normalize(s.get("tasks_started", 0), cap=8)
         + 0.30 * _normalize(s.get("context_switches", 0), cap=10)
         + 0.30 * _normalize(s.get("complexity_sum", 0.0), cap=3.0)
         - 0.25 * _normalize(s.get("tasks_completed", 0), cap=5)
-        - 0.25 * max(0.0, -float(progress_delta or 0.0))))
+        - 0.25 * max(0.0, -float(progress_delta or 0.0)))
 
 
-def compute_capacity_indicators(user) -> dict:
-    """Thin shim к `rgk.project("capacity")` — backward-compat для tests
-    что принимают UserState facade. Production callers используют
-    `rgk.project("capacity")` напрямую.
-    """
-    return user._rgk.project("capacity")

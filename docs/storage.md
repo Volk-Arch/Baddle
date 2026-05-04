@@ -265,7 +265,7 @@ UI показывает textarea + кнопки Сохранить / Пропу�
 - [src/io/routes/graph.py](../src/io/routes/graph.py) — hook на `/graph/add` goal type
 - [src/process/nand.py](../src/process/nand.py) — STOP CHECK → archive + complete
 
-**Открыто:** inventory для еды (сейчас работает без — LLM знает constraints), LLM-based category detection (keyword покрывает 90%), solved-archive visualization (UI показывает список, но не SVG replay графа), cross-goal patterns («когда решаю X — обычно abandoned»), goal hierarchy (parent_goal_id).
+**Открыто:** inventory для еды (сейчас работает без — LLM знает constraints), LLM-based category detection (keyword покрывает 90%), solved-archive visualization (UI показывает список, но не SVG replay графа), cross-goal patterns («когда решаю X — обычно abandoned»), goal hierarchy (parent_goal_ids — multi-goal task attachment с todo-20).
 
 ---
 

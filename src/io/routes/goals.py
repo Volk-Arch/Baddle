@@ -148,6 +148,16 @@ def goals_confirm_draft():
             schedule=draft.get("schedule"),
             polarity=draft.get("polarity"),
         )
+        # 4F fawn detection: rapid accept suggestion под R2_Stress dominant
+        # = pattern «соглашаюсь чтобы умиротворить». Source flag разделяет
+        # observation suggestions (system-initiated) от user-initiated drafts.
+        if d.get("source") == "observation":
+            try:
+                from ...substrate import get_global_rgk
+                from ...process.task_state_match import attribute_stress_response
+                attribute_stress_response(get_global_rgk(), "rapid_accept")
+            except Exception as e:
+                log.debug(f"goals_confirm_draft 4f fawn hook failed: {e}")
         return jsonify({"ok": True, "id": gid, "kind": kind})
     except Exception as e:
         return jsonify({"error": str(e)[:200]}), 500

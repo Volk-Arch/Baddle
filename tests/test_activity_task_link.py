@@ -37,14 +37,16 @@ def test_activity_start_case_insensitive_match(client):
     assert resp.get_json().get("matched_task_id") == tid
 
 
-def test_activity_start_no_match_no_link(client):
+def test_activity_start_no_match_with_explicit_opt_out(client):
+    """Без match + auto_create_task=false → activity без linkage."""
     tasks.add_task("apple")
-    resp = client.post("/activity/start", json={"name": "different thing"})
+    resp = client.post("/activity/start", json={
+        "name": "different thing", "auto_create_task": False,
+    })
     data = resp.get_json()
     assert data["ok"] is True
     assert data.get("matched_task_id") is None
     assert data.get("auto_created_task_id") is None
-    # Active activity has no task link
     act = activity_log.get_active()
     assert act["task_id"] is None
 
@@ -87,11 +89,44 @@ def test_activity_start_auto_create_skipped_when_match_found(client):
     assert len(backlog) == 1
 
 
-def test_activity_start_auto_create_disabled_by_default(client):
-    """Без auto_create_task=true и без match → no task linking."""
+def test_activity_start_auto_create_default_true(client):
+    """todo-20: default flipped — без явного flag и без match → auto-create."""
     resp = client.post("/activity/start", json={"name": "ad-hoc activity"})
     data = resp.get_json()
     assert data.get("matched_task_id") is None
+    new_tid = data.get("auto_created_task_id")
+    assert new_tid is not None
+    assert tasks.get_task(new_tid)["text"] == "ad-hoc activity"
+
+
+def test_activity_start_explicit_opt_out_no_task(client):
+    """auto_create_task=false explicit → no task created."""
+    resp = client.post("/activity/start", json={
+        "name": "quick log thing",
+        "auto_create_task": False,
+    })
+    data = resp.get_json()
     assert data.get("auto_created_task_id") is None
-    # Tasks store пуст
     assert len(tasks.list_tasks()) == 0
+
+
+def test_activity_start_break_skips_auto_create(client):
+    """Break-keyword activity (пауза, кофе) → no task создаётся by default."""
+    for break_name in ("пауза 5 мин", "кофе пить", "перерыв на отдых"):
+        resp = client.post("/activity/start", json={"name": break_name})
+        data = resp.get_json()
+        assert data.get("auto_created_task_id") is None, (
+            f"break activity «{break_name}» не должна создавать task"
+        )
+    assert len(tasks.list_tasks()) == 0
+
+
+def test_activity_start_fuzzy_links_close_text(client):
+    """Exact miss + fuzzy hit → linked to existing task без auto-create."""
+    tid = tasks.add_task("ужин с семьёй", category="food")
+    resp = client.post("/activity/start",
+                        json={"name": "приготовил ужин с семьёй сегодня"})
+    data = resp.get_json()
+    # Fuzzy match сработал → linked, не auto-created
+    assert data.get("matched_task_id") == tid
+    assert data.get("auto_created_task_id") is None

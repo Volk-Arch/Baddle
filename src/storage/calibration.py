@@ -25,6 +25,7 @@ Slice 5g: BIAS_MIN/MAX bounds derived from per-category log-ratio stats
 from __future__ import annotations
 
 from typing import Optional
+from ..utils import clamp01
 
 # Cold-start bias clamp коридор (literature-prior). Slice 5g: после
 # accumulation per-category derived bounds через `category_bias_bounds`
@@ -68,5 +69,5 @@ def adjusted_complexity(estimated: Optional[float], category: Optional[str]) -> 
     raw = 0.5 if estimated is None else float(estimated)
     bias = get_bias_for_category(category or "") if category else None
     if bias is None:
-        return max(0.0, min(1.0, raw))
-    return max(0.0, min(1.0, raw * bias))
+        return clamp01(raw)
+    return clamp01(raw * bias)

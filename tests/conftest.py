@@ -30,7 +30,6 @@ def temp_data_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "PATTERNS_FILE",       tmp_data / "patterns.jsonl")
     monkeypatch.setattr(paths, "PLANS_FILE",          tmp_data / "plans.jsonl")
     monkeypatch.setattr(paths, "TASKS_FILE",          tmp_data / "tasks.jsonl")
-    monkeypatch.setattr(paths, "STATE_GRAPH_FILE",    tmp_data / "state_graph.jsonl")
 
     # goals_store уже импортирован и держит ссылку на _GOALS_FILE — патчим его
     from src.storage import goals_store

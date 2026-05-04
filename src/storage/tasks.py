@@ -16,7 +16,7 @@ data. См. [docs/power.md § Two-layer split](../docs/power.md).
 
 Events:
     {action:"create",  id, text, category?, estimated_complexity?,
-     estimated_duration_min?, deadline?, parent_goal_id?,
+     estimated_duration_min?, deadline?, parent_goal_ids?,
      volume?, uncertainty?, interest?, contours?, ts}
     {action:"schedule", id, for_date: "YYYY-MM-DD", ts}
     {action:"start",    id, activity_id, ts}        # ссылка в activity_log
@@ -63,6 +63,7 @@ from typing import Optional
 log = logging.getLogger(__name__)
 
 from ..storage.paths import TASKS_FILE as _TASKS_FILE
+from ..utils import clamp01
 from .jsonl_store import JsonlStore
 
 _store = JsonlStore(_TASKS_FILE, log_prefix="tasks")
@@ -127,7 +128,7 @@ def _fold_task_event(state: dict, e: dict) -> None:
             ),
             "estimated_duration_min": e.get("estimated_duration_min"),
             "deadline": e.get("deadline"),
-            "parent_goal_id": e.get("parent_goal_id"),
+            "parent_goal_ids": _normalize_goal_ids(e),
             # Power inputs (data layer; activation = Slice 5)
             "volume": (
                 _clamp_unit(e.get("volume"))
@@ -165,6 +166,9 @@ def _fold_task_event(state: dict, e: dict) -> None:
     elif action == "start":
         t["status"] = STATUS_IN_PROGRESS
         t["activity_id"] = e.get("activity_id")
+        ss = e.get("state_snapshot")
+        if isinstance(ss, dict):
+            t["state_snapshot_at_start"] = ss
     elif action == "done":
         t["status"] = STATUS_DONE
         t["completed_at"] = e.get("ts")
@@ -192,8 +196,15 @@ def _fold_task_event(state: dict, e: dict) -> None:
                 t[k] = _clamp_unit(v)
             elif k == "contours":
                 t[k] = _clamp_contours(v)
+            elif k == "parent_goal_ids":
+                t["parent_goal_ids"] = _clamp_goal_ids(v)
+            elif k == "parent_goal_id":
+                # Old single-field update event (existing jsonl history) —
+                # tolerant read, normalize в list. Новые update events
+                # пишут только parent_goal_ids.
+                t["parent_goal_ids"] = _clamp_goal_ids([v] if v else [])
             elif k in {"text", "category", "estimated_duration_min",
-                       "deadline", "parent_goal_id"}:
+                       "deadline"}:
                 t[k] = v
 
 
@@ -204,14 +215,45 @@ def _replay() -> dict:
 
 
 def _clamp_unit(value) -> Optional[float]:
-    """Clamp scalar ∈ [0.0, 1.0]. Universal physical normalization для всех
-    Power input fields (volume / uncertainty / interest / estimated_complexity).
-    """
+    """Clamp scalar ∈ [0.0, 1.0] с None-tolerant float cast. Universal
+    physical normalization для всех Power input fields (volume / uncertainty
+    / interest / estimated_complexity). Wraps `clamp01` с try/except для
+    invalid inputs (None / non-numeric → None passthrough)."""
     try:
-        v = float(value)
+        return clamp01(float(value))
     except (TypeError, ValueError):
         return None
-    return max(0.0, min(1.0, v))
+
+
+def _clamp_goal_ids(value) -> list:
+    """Validate parent_goal_ids → unique non-empty list[str]. Empty list = no
+    links (replaces None). Invalid input → empty list."""
+    if not value:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        return []
+    out: list = []
+    seen: set = set()
+    for x in value:
+        if not isinstance(x, str):
+            continue
+        s = x.strip()
+        if not s or s in seen:
+            continue
+        seen.add(s)
+        out.append(s)
+    return out
+
+
+def _normalize_goal_ids(e: dict) -> list:
+    """Read parent_goal_ids (new) или parent_goal_id (old single) из event,
+    return clean list. Tolerant к existing jsonl history."""
+    if "parent_goal_ids" in e:
+        return _clamp_goal_ids(e.get("parent_goal_ids"))
+    legacy = e.get("parent_goal_id")
+    return _clamp_goal_ids([legacy] if legacy else [])
 
 
 _CONTOUR_KEYS = ("phys", "affect", "cogload")
@@ -259,7 +301,7 @@ def add_task(text: str,
              estimated_complexity: Optional[float] = None,
              estimated_duration_min: Optional[int] = None,
              deadline: Optional[float] = None,
-             parent_goal_id: Optional[str] = None,
+             parent_goal_ids: Optional[list] = None,
              volume: Optional[float] = None,
              uncertainty: Optional[float] = None,
              interest: Optional[float] = None,
@@ -274,7 +316,10 @@ def add_task(text: str,
                                0.5 ~ обычная работа, 0.8 ~ концентрация.
         estimated_duration_min: int минут (опц).
         deadline: unix ts deadline (опц).
-        parent_goal_id: link на goal из goals_store (опц).
+        parent_goal_ids: list of goal ids из goals_store (опц). Use case —
+                          задача может закрывать одновременно recurring
+                          («кушать 3 раза в день») и constraint («здоровое
+                          питание»).
         volume: Power V — масштаб задачи [0, 1]. Сколько шагов / контента.
         uncertainty: Power U — сколько неизвестных [0, 1].
         interest: Power interest — мотивация [0, 1].
@@ -303,8 +348,9 @@ def add_task(text: str,
             entry["deadline"] = float(deadline)
         except (TypeError, ValueError):
             pass
-    if parent_goal_id:
-        entry["parent_goal_id"] = parent_goal_id
+    cleaned_goals = _clamp_goal_ids(parent_goal_ids)
+    if cleaned_goals:
+        entry["parent_goal_ids"] = cleaned_goals
     # Power inputs (data layer)
     if volume is not None:
         entry["volume"] = _clamp_unit(volume)
@@ -392,7 +438,7 @@ def _task_completion_observations(task: dict) -> dict:
     dev = abs(ratio - 1.0)
     obs["task_estimation_accuracy"] = max(0.0, 1.0 - min(1.0, dev))
     # Directional ratio normalized: 0.5 = perfect, 1.0 = 2× under (or more).
-    obs["task_estimation_ratio"] = max(0.0, min(1.0, ratio / 2.0))
+    obs["task_estimation_ratio"] = clamp01(ratio / 2.0)
     return obs
 
 
@@ -411,7 +457,9 @@ def start_task(task_id: str) -> Optional[str]:
 
     Side effects:
         - activity_log.start_activity(text, category, _task_id=id)
-        - Task event 'start' с активити_id ссылкой.
+        - Task event 'start' с активити_id ссылкой + state_snapshot
+          (substrate state в момент start, для post-completion overrun
+          analysis).
     """
     state = _replay()
     t = state["tasks"].get(task_id)
@@ -427,11 +475,19 @@ def start_task(task_id: str) -> Optional[str]:
         category=t.get("category"),
         _task_id=task_id,
     )
-    _append({
+    entry = {
         "action": "start",
         "id": task_id,
         "activity_id": activity_id,
-    })
+    }
+    # Snapshot substrate state — used при complete для overrun calibration.
+    try:
+        from src.substrate import get_global_rgk
+        from src.process.task_state_match import state_snapshot
+        entry["state_snapshot"] = state_snapshot(get_global_rgk())
+    except Exception as e:
+        log.debug(f"start_task: state_snapshot failed: {e}")
+    _append(entry)
     return activity_id
 
 
@@ -465,6 +521,23 @@ def complete_task(task_id: str) -> None:
                 if estimated and actual and float(estimated) > 0 and float(actual) > 0:
                     rgk.emit_estimation_ratio(category,
                                                 float(actual) / float(estimated))
+                # Power inputs auto-inference: per-category outcome counts.
+                rgk.emit_task_outcome(category, "complete")
+                # Task × state overrun calibration (todo-20). Если task имел
+                # estimated + actual + state_snapshot_at_start с bucket —
+                # пишем completion + overrun flag в per-(category, bucket).
+                if estimated and actual and float(estimated) > 0 and float(actual) > 0:
+                    from src.process.task_state_match import (
+                        is_overrun, state_bucket,
+                    )
+                    snap = task.get("state_snapshot_at_start") or {}
+                    bucket = snap.get("bucket") or state_bucket(rgk)
+                    overrun = is_overrun(float(estimated), float(actual))
+                    rgk.emit_task_overrun(category, bucket, overrun)
+                # 4F stress response attribution (todo-20 Friston frame).
+                # Complete под R2_Stress dominant = "fight" (push through).
+                from src.process.task_state_match import attribute_stress_response
+                attribute_stress_response(rgk, "complete")
             except Exception as e:
                 log.debug(f"complete_task hooks failed: {e}")
 
@@ -487,16 +560,41 @@ def abandon_task(task_id: str, reason: Optional[str] = None) -> None:
         entry["reason"] = reason
     _append(entry)
     if task is not None:
+        category = task.get("category")
         _emit_personal_observations(
             {"task_abandon_event": 1.0},
-            category=task.get("category"),
+            category=category,
         )
+        # Power inputs auto-inference + 4F stress response.
+        if category:
+            try:
+                from src.substrate import get_global_rgk
+                rgk = get_global_rgk()
+                rgk.emit_task_outcome(category, "abandon")
+                # 4F: abandon под R2_Stress dominant = "flight" (escape).
+                from src.process.task_state_match import attribute_stress_response
+                attribute_stress_response(rgk, "abandon")
+            except Exception as e:
+                log.debug(f"abandon_task hooks failed: {e}")
 
 
 def touch_task(task_id: str) -> None:
     """Set touched_today flag. Called by activity_log.stop_activity на
-    reason='switch' или 'day_end' если task ещё не done."""
+    reason='switch' или 'day_end' если task ещё не done.
+
+    4F: если task уже была touched_today AND R2_Stress dominant сейчас →
+    repeated return без progress = «freeze» pattern.
+    """
+    task = get_task(task_id)
+    already_touched = bool(task and task.get("touched_today"))
     _append({"action": "touch", "id": task_id})
+    if already_touched:
+        try:
+            from src.substrate import get_global_rgk
+            from src.process.task_state_match import attribute_stress_response
+            attribute_stress_response(get_global_rgk(), "touch_no_progress")
+        except Exception as e:
+            log.debug(f"touch_task 4f hook failed: {e}")
 
 
 def reset_touched_flags() -> None:
@@ -592,6 +690,49 @@ def get_touched_today() -> list[dict]:
     return [t for t in state["tasks"].values() if t.get("touched_today")]
 
 
+def find_active_task_fuzzy(text: str,
+                              threshold: float = 0.6) -> Optional[str]:
+    """Fuzzy match со substring shortcut + difflib ratio fallback. Returns
+    task_id of best match, либо None.
+
+    Used after exact match miss в `/activity/start` — «приготовил ужин с
+    семьёй сегодня» → match существующую task «ужин с семьёй».
+
+    Algorithm:
+      1. Если task_text — substring activity_text (или наоборот, при условии
+         min length) → score = 1.0 (instant match).
+      2. Иначе `SequenceMatcher.ratio()` на normalized strings.
+      3. Best score >= threshold → match. Threshold 0.6 балансирует между
+         «приготовил ужин» / «ужин» (high) и «позвонить маме» / «позвонить
+         врачу» (~0.55, ниже threshold → no match).
+    """
+    if not text:
+        return None
+    needle = text.strip().lower()
+    if not needle:
+        return None
+    from difflib import SequenceMatcher
+    live = {STATUS_BACKLOG, STATUS_SCHEDULED, STATUS_DEFERRED, STATUS_IN_PROGRESS}
+    best_id, best_score = None, threshold
+    for t in _replay()["tasks"].values():
+        if t.get("status") not in live:
+            continue
+        candidate = (t.get("text") or "").strip().lower()
+        if not candidate:
+            continue
+        # Substring shortcut: task text целиком содержится в activity name
+        # (или наоборот при достаточной length).
+        if len(candidate) >= 4 and candidate in needle:
+            return t["id"]
+        if len(needle) >= 4 and needle in candidate:
+            return t["id"]
+        score = SequenceMatcher(None, needle, candidate).ratio()
+        if score >= best_score:
+            best_score = score
+            best_id = t["id"]
+    return best_id
+
+
 def find_active_task_by_text(text: str) -> Optional[str]:
     """Exact match (case-insensitive, trimmed) на text среди live tasks
     {backlog, scheduled, deferred, in_progress}. Returns task_id или None.
@@ -643,6 +784,24 @@ def update_task_complexity(task_id: str,
             _emit_personal_observations(obs, category=task.get("category"))
         except (TypeError, ValueError):
             pass
+    return True
+
+
+def set_task_goals(task_id: str, goal_ids: list) -> bool:
+    """Replace parent_goal_ids на task. Empty list = unlink all goals.
+
+    Используется UI re-link (per-task editor). Возвращает True если task
+    found, False иначе. Не валидирует существование goal_ids в goals_store
+    (caller-responsible если нужно).
+    """
+    if get_task(task_id) is None:
+        return False
+    cleaned = _clamp_goal_ids(goal_ids)
+    _append({
+        "action": "update",
+        "id": task_id,
+        "fields": {"parent_goal_ids": cleaned},
+    })
     return True
 
 
@@ -797,8 +956,10 @@ def _default_contours_for_category(category: Optional[str], rgk=None) -> dict:
     Args:
         category: task category или None → fallback distribution.
         rgk: optional РГК — если задан, читает per-category posterior через
-             `category_contour_estimate`. None (для legacy callers) →
-             только hardcoded prior, identity behavior.
+             `category_contour_estimate`. None → defensive resilience для
+             substrate-unavailable case (e.g. io/routes/tasks.py:237 except
+             branch когда `get_global_rgk()` fails) → только hardcoded prior,
+             identity behavior.
 
     Returns: normalized {phys, affect, cogload}.
     """
@@ -842,12 +1003,12 @@ def _project_task_cost(task: dict, rgk=None) -> tuple[float, float, float]:
     interest = task.get("interest")
     if interest is None:
         interest = 0.5
-    V = max(0.0, min(1.0, float(V)))
-    U = max(0.0, min(1.0, float(U)))
-    interest = max(0.0, min(1.0, float(interest)))
+    V = clamp01(float(V))
+    U = clamp01(float(U))
+    interest = clamp01(float(interest))
 
     base = V * (0.5 + 0.5 * U) * (2.0 - interest)
-    base = max(0.0, min(1.0, base))
+    base = clamp01(base)
 
     contours = task.get("contours") or _default_contours_for_category(
         task.get("category"), rgk=rgk)
@@ -914,7 +1075,7 @@ def select_tasks_for_briefing(pressure: float = 0.0,
          tasks где `can_take_task` = False (cost > headroom на любом контуре).
       4. Diversify by category — не более 1 на category если есть выбор.
     """
-    pressure = max(0.0, min(1.0, float(pressure)))
+    pressure = clamp01(float(pressure))
     derived_max_complexity = max(0.0, 1.0 - 0.7 * pressure)
     derived_max_count = max(0, int(round(4.0 * (1.0 - pressure))))
     cap = max_count if max_count is not None else derived_max_count

@@ -61,8 +61,8 @@ def assist_morning():
     try:
         from ...process.cognitive_loop import get_cognitive_loop
         cl = get_cognitive_loop()
-        if hasattr(cl, "_build_morning_briefing_sections"):
-            sections = cl._build_morning_briefing_sections() or []
+        # `_build_morning_briefing_sections` всегда определён (cognitive_loop.py:814).
+        sections = cl._build_morning_briefing_sections() or []
     except Exception as e:
         log.debug(f"[/assist/morning] sections builder failed: {e}")
 
@@ -85,6 +85,39 @@ def assist_morning():
         "hrv": hrv_state,
         "recovery_pct": recovery_pct,
         "hour": _dt.datetime.now().hour,
+    })
+
+
+# ── Yesterday recap ────────────────────────────────────────────────────
+# GET /briefings/yesterday endpoint dropped 2026-05-04 (TD #34) — frontend
+# никогда не fetched его, stats data computed inline в morning briefing
+# через `process.briefings.collect_yesterday_stats`. POST endpoint ниже
+# alive (yesterday-summary card LLM call on-demand).
+
+
+@assistant_bp.route("/briefings/yesterday-summary", methods=["POST"])
+def briefings_yesterday_summary():
+    """LLM-summary за вчера (1-2 sentence personal recap). On-demand only.
+
+    Body: {lang?: 'ru'|'en'}.
+    Returns: {ok, summary?: str, llm_ok: bool, has_data}.
+    """
+    data = request.get_json(silent=True) or {}
+    lang = data.get("lang") or "ru"
+    from ...process.yesterday_stats import (
+        collect_yesterday_stats, has_meaningful_data,
+    )
+    stats = collect_yesterday_stats()
+    has_data = has_meaningful_data(stats)
+    if not has_data:
+        return jsonify({"ok": True, "has_data": False, "llm_ok": False})
+    from ...llm.yesterday_summary import generate_yesterday_summary
+    summary = generate_yesterday_summary(stats, lang=lang)
+    return jsonify({
+        "ok": True,
+        "has_data": True,
+        "llm_ok": summary is not None,
+        "summary": summary,
     })
 
 
@@ -373,8 +406,8 @@ def assist_alerts():
     suggestions) идут через единый path: detector → Signal → Dispatcher →
     workspace.record_committed → graph. UI читает через workspace.list_recent_alerts
     с since_ts cursor. Computed-on-the-fly блок (~70 LOC) удалён —
-    state-indicator detectors (regime_state/capacity_red_state/activity_zone)
-    в src/process/detectors.py вместо.
+    unified `detect_overloaded_state` detector (TD #28) в
+    src/process/detectors.py вместо.
 
     Response также содержит current state fields (capacity / hrv / sync_regime)
     как live indicators для UI header — они НЕ alerts, а snapshot текущего

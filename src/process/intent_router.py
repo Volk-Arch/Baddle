@@ -29,6 +29,7 @@ import re
 from typing import Optional
 
 from ..memory.graph_logic import _graph_generate
+from ..llm.prompts import NO_THINK
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ def _classify_top(message: str, lang: str = "ru") -> tuple[str, float]:
     нераспознанным словом.
     """
     if lang == "ru":
-        system = ("/no_think\nКлассифицируй сообщение юзера одним словом:\n"
+        system = (NO_THINK + "Классифицируй сообщение юзера одним словом:\n"
                   "- task — ЗАПРОС/намерение: «хочу X», «как сделать», «помоги»\n"
                   "- fact — СВЕРШИВШЕЕСЯ действие: «поел», «купил», "
                   "«начал тренировку», «пошёл гулять», «сейчас работаю»\n"
@@ -89,7 +90,7 @@ def _classify_top(message: str, lang: str = "ru") -> tuple[str, float]:
                   "Ответ ТОЛЬКО одним словом из списка по-английски.")
         user = f"Сообщение: «{message[:300]}»\nКатегория:"
     else:
-        system = ("/no_think\nClassify user message with one word:\n"
+        system = (NO_THINK + "Classify user message with one word:\n"
                   "- task — request/goal/question\n"
                   "- fact — completed event, no request (ate, bought)\n"
                   "- constraint_event — constraint violation\n"
@@ -117,7 +118,7 @@ def _classify_top(message: str, lang: str = "ru") -> tuple[str, float]:
 
 def _classify_subtype_task(message: str, lang: str) -> tuple[str, float]:
     if lang == "ru":
-        system = ("/no_think\nЮзер сформулировал задачу/цель. Что это?\n"
+        system = (NO_THINK + "Юзер сформулировал задачу/цель. Что это?\n"
                   "- new_goal — одноразовая цель (выучить X, закончить Y)\n"
                   "- new_recurring — хочет ввести регулярную привычку "
                   "(каждый день, каждое утро)\n"
@@ -127,7 +128,7 @@ def _classify_subtype_task(message: str, lang: str) -> tuple[str, float]:
                   "Ответ одним словом из списка.")
         user = f"Сообщение: «{message[:300]}»\nПодтип:"
     else:
-        system = ("/no_think\nUser stated a task. What is it?\n"
+        system = (NO_THINK + "User stated a task. What is it?\n"
                   "- new_goal | new_recurring | new_constraint | question\n"
                   "Answer ONE word.")
         user = f"Message: «{message[:300]}»\nSubtype:"
@@ -160,7 +161,7 @@ def extract_activity_name(message: str, lang: str = "ru") -> Optional[str]:
     if not msg:
         return None
     if lang == "ru":
-        system = ("/no_think\nВыдели из сообщения юзера короткое название "
+        system = (NO_THINK + "Выдели из сообщения юзера короткое название "
                   "активности (1-2 слова, существительное, с большой буквы). "
                   "Без пояснений, только название.\n"
                   "Примеры:\n"
@@ -170,7 +171,7 @@ def extract_activity_name(message: str, lang: str = "ru") -> Optional[str]:
                   "  «на совещании» → Совещание")
         user = f"Сообщение: «{msg[:200]}»\nНазвание:"
     else:
-        system = ("/no_think\nExtract a short activity name (1-2 words) "
+        system = (NO_THINK + "Extract a short activity name (1-2 words) "
                   "from the user message. No explanation, name only.\n"
                   "Example: «started training» → Training")
         user = f"Message: «{msg[:200]}»\nName:"
@@ -214,7 +215,7 @@ def _classify_subtype_fact(message: str, lang: str,
                        if numbered else "No habits configured.\n\n")
 
     if lang == "ru":
-        system = ("/no_think\nЮзер сообщил о свершившемся действии или факте. "
+        system = (NO_THINK + "Юзер сообщил о свершившемся действии или факте. "
                   "Классифицируй:\n"
                   "  1. Если это совпадает с одной из привычек юзера — "
                   "ответь НОМЕРОМ (1, 2, …) той привычки.\n"
@@ -233,7 +234,7 @@ def _classify_subtype_fact(message: str, lang: str,
         user = (f"{habits_block}"
                 f"Сообщение юзера: «{message[:300]}»\nОтвет:")
     else:
-        system = ("/no_think\nUser reported an action or fact. Classify:\n"
+        system = (NO_THINK + "User reported an action or fact. Classify:\n"
                   "  1. Match to habit → habit NUMBER\n"
                   "  2. Physical activity in progress → 'activity'\n"
                   "  3. Just a thought/observation → 'thought'\n"

@@ -2,7 +2,7 @@
 
 Public API (used by src/process/* + src/assistant_exec.py + tests):
 - `_load_state` / `_save_state` — atomic JSON persistence для daily counters/
-   history + UserState dump через РГК serialize/load.
+   history + RGK user-side dump через `serialize_user` / `load_user`.
 - `_get_context` — single source for {state, hrv, capacity} в decision-gate.
 - `_capacity_reason_text` — i18n перевод reason tags.
 
@@ -103,7 +103,7 @@ def _load_state() -> dict:
 
 def _save_state(state: dict):
     with _state_lock:
-        # Сериализуем текущий UserState вместе с остальным для continuity
+        # Сериализуем текущий RGK user-side вместе с остальным для continuity
         try:
             from ..substrate.rgk import get_global_rgk
             state["user_state_dump"] = get_global_rgk().serialize_user()
@@ -151,7 +151,7 @@ def _capacity_reason_text(reasons: list, lang: str = "ru") -> str:
 
 
 def _ensure_daily_reset(state: dict) -> dict:
-    """Reset daily counters if date changed. Вызывает `UserState.rollover_day()`:
+    """Reset daily counters if date changed. Вызывает `user_dynamics.rollover_day(rgk)`:
       • Persist'ит yesterday's cognitive_load в day_summary
       • Snapshot'ит sync_error_at_dawn для today (для progress_delta)
       • Reset'ит cognitive_load_today

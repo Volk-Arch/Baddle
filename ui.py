@@ -40,16 +40,6 @@ app.register_blueprint(graph_bp)
 app.register_blueprint(chat_bp)
 app.register_blueprint(assistant_bp)
 
-# Seed-on-empty: первый запуск (нет `graphs/main/`) — заливаем демо-контент,
-# чтобы UI не выглядел мёртвым.
-try:
-    from src.storage.seed import should_auto_seed, seed_demo
-    if should_auto_seed():
-        seed_demo()
-        print("  [demo] auto-seed: main (first run)")
-except Exception as _e:
-    print(f"  [demo] auto-seed skipped: {_e}")
-
 # Bootstrap: загрузить граф (nodes + embeddings) в runtime-state. Без этого
 # embeddings/ноды терялись бы на рестарт.
 try:
@@ -77,11 +67,12 @@ except Exception as _e:
 
 # ── Roles / Templates ────────────────────────────────────────────────────────
 # Живут в data/ (как user-editable JSON). Первый запуск — пишем ship-defaults
-# из src/defaults.py, дальше юзер может править. /data/reset удалит файлы,
-# следующий старт снова создаст дефолты — это фича (сброс = чистое состояние).
+# из src/storage/defaults.py, дальше юзер может править. /data/reset удалит
+# файлы, следующий старт снова создаст дефолты — это фича (сброс = чистое
+# состояние).
 
 from src.storage.paths import ROLES_FILE as _ROLES_FILE, TEMPLATES_FILE as _TEMPLATES_FILE
-from src.storage.seed import DEFAULT_ROLES, DEFAULT_TEMPLATES
+from src.storage.defaults import DEFAULT_ROLES, DEFAULT_TEMPLATES
 
 
 def _ensure_defaults_seed(path: Path, defaults: list):
@@ -175,32 +166,6 @@ def settings_models():
 
 
 # ── Reset user data ─────────────────────────────────────────────────────────
-
-# ── Demo seed ───────────────────────────────────────────────────────────────
-
-@app.route("/demo/reload", methods=["POST"])
-def demo_reload():
-    """Сносит все user-данные и заливает DEMO. Атомарная операция.
-
-    Требует {"confirm": "DEMO"} в body для защиты от случайного вызова.
-    """
-    data = request.get_json(silent=True) or {}
-    if data.get("confirm") != "DEMO":
-        return jsonify({"error": "need {\"confirm\": \"DEMO\"}"}), 400
-    try:
-        from src.storage.seed import reset_and_seed
-        result = reset_and_seed()
-        # После wipe+seed — перезагружаем граф в runtime
-        try:
-            from src.memory.graph_store import bootstrap as _bootstrap_graph
-            _bootstrap_graph()
-        except Exception as e:
-            return jsonify({"ok": True, "result": result,
-                            "warning": f"reload failed: {e}"})
-        return jsonify({"ok": True, "result": result})
-    except Exception as e:
-        return jsonify({"error": str(e)[:200]}), 500
-
 
 @app.route("/data/reset", methods=["POST"])
 def data_reset():

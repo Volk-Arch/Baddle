@@ -32,11 +32,25 @@ from typing import Optional
 log = logging.getLogger(__name__)
 
 
+# Confidence threshold beyond which node считается «verified / stable» —
+# больше не нуждается в elaboration / pump / smartdc. Single source of truth
+# для tick force-collapse + emergent classification + verified gate в
+# downstream consumers (assistant_exec, dmn_runners, solved_archive).
+STABLE_THRESHOLD = 0.8
+
+
+# Distinct/embedding edge threshold for NAND-zone classification — отделение
+# CONFIRM/EXPLORE/CONFLICT zones в _compute_edges. settings.json:neural_threshold
+# может override runtime через api_backend.get_neural_defaults() — но default
+# fallback везде должен использовать этот const (избегаем drift между литералами).
+NEURAL_THRESHOLD = 0.91
+
+
 # ════════════════════════════════════════════════════════════════════════════
 #  1. CLASSIFICATION HELPERS
 # ════════════════════════════════════════════════════════════════════════════
 
-def classify_nodes(nodes, edges, graph, stable_threshold=0.8):
+def classify_nodes(nodes, edges, graph, stable_threshold=STABLE_THRESHOLD):
     """Classify active nodes into categories for tick decision-making."""
     active_nodes = [(i, n) for i, n in enumerate(nodes) if n.get("depth", 0) >= 0]
 
@@ -183,7 +197,7 @@ def _pick_target(candidates, goal_idx, edges):
 #  2. FORCE COLLAPSE
 # ════════════════════════════════════════════════════════════════════════════
 
-def _tick_force_collapse(active_nodes, stable_threshold=0.8):
+def _tick_force_collapse(active_nodes, stable_threshold=STABLE_THRESHOLD):
     """Force-collapse: batch verified into groups of 5."""
     node_map = {i: n for i, n in active_nodes}
     collapsable = [i for i, n in active_nodes
@@ -388,7 +402,8 @@ def apply_policy_nudge(horizon, nudge: dict):
 #  4. MAIN NAND TICK
 # ════════════════════════════════════════════════════════════════════════════
 
-def tick_emergent(nodes, edges, graph, threshold=0.91, stable_threshold=0.8,
+def tick_emergent(nodes, edges, graph, threshold=NEURAL_THRESHOLD,
+                  stable_threshold=STABLE_THRESHOLD,
                   force_collapse=False, max_meta=2, min_hyp=5, **kwargs):
     """Emergent tick — action determined by distinct() zones, not primitives.
 
@@ -495,16 +510,18 @@ def tick_emergent(nodes, edges, graph, threshold=0.91, stable_threshold=0.8,
     # ── Feed neurochem from tick signals (архитектурный контур замкнут) ──
     # d     → dopamine EMA  (новизна: средняя дистанция между идеями)
     # weights → norepinephrine EMA (энтропия распределения confidences)
-    # Обновляем и глобальную нейрохимию (singleton per-person), и локальный
-    # horizon который потом сохранится в graph["_horizon"] — чтобы get_metrics()
-    # в emit отразил свежие значения для state_graph.
+    # Один feed на singleton РГК — local `horizon` shares same `self.rgk`
+    # с global state (см. CognitiveState.__init__: rgk = get_global_rgk()),
+    # двойной call раньше fed s_graph/p_conflict EMA в 2× скорости (TD #18 closed).
+    # local `horizon.state` machine не toggle PROTECTIVE_FREEZE на этом тике,
+    # но freeze_active gating читается через `self.rgk.freeze_active`
+    # (singleton flag) в apply_to_bayes/select везде где нужно.
     try:
         from ..substrate.horizon import get_global_state
         mean_d = sum(all_ds) / len(all_ds) if all_ds else None
         confidences = [n.get("confidence", 0.5) for _, n in hypotheses]
         signals = dict(d=mean_d, weights=confidences if confidences else None)
         get_global_state().update_neurochem(**signals)
-        horizon.update_neurochem(**signals)
     except Exception as e:
         log.debug(f"[tick-nand] neurochem feed failed: {e}")
 
@@ -646,11 +663,13 @@ def tick_emergent(nodes, edges, graph, threshold=0.91, stable_threshold=0.8,
     # ── ASK CHECK: high uncertainty + low norepinephrine → pause for user clarification ──
     # Conditions: enough nodes exist, sync_error growing, not a FREEZE state
     try:
-        from ..substrate.horizon import PROTECTIVE_FREEZE
         ne_low = float(horizon.rgk.system.aperture.value) < 0.35
         high_sync_err = getattr(horizon, "sync_error", 0.0) > 0.6
         many_uncertain = len(unverified) >= 3 and len(verified) == 0
-        not_frozen = horizon.state != PROTECTIVE_FREEZE
+        # Read freeze_active singleton flag (always fresh) instead of local
+        # horizon.state cache — local state не toggle'ит PROTECTIVE_FREEZE
+        # после TD #18 single-feed fix.
+        not_frozen = not horizon.rgk.freeze_active
         ask_counter = graph.get("_ask_count", 0)
         if not_frozen and ask_counter < 1 and (high_sync_err or (ne_low and many_uncertain)):
             graph["_ask_count"] = ask_counter + 1
@@ -670,7 +689,7 @@ def tick_emergent(nodes, edges, graph, threshold=0.91, stable_threshold=0.8,
     # мгновенного решения выше.
     try:
         from ..memory.state_graph import get_state_graph
-        from ..substrate.horizon import INTEGRATION, PROTECTIVE_FREEZE
+        from ..substrate.horizon import INTEGRATION
         sg = get_state_graph()
         tail = sg.tail(20)
         # Markov transitions over larger window — для markov_anomaly детекции
@@ -680,7 +699,8 @@ def tick_emergent(nodes, edges, graph, threshold=0.91, stable_threshold=0.8,
             transitions = None
         meta = analyze_tail(tail, transitions=transitions)
         recommend = meta.get("recommend")
-        not_frozen = horizon.state != PROTECTIVE_FREEZE
+        # freeze_active singleton flag — always fresh, см. ASK CHECK выше.
+        not_frozen = not horizon.rgk.freeze_active
 
         if recommend == "ask" and not_frozen and graph.get("_ask_count", 0) < 1:
             graph["_ask_count"] = graph.get("_ask_count", 0) + 1

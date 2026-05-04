@@ -20,16 +20,20 @@ from ..memory.graph_logic import _graph, graph_lock, record_action
 # при r.user.mode == 'C' (counter-режим, юзер копит, не реактивен).
 # user-action kinds (user_chat) и pull-инициируемые (assist_reply на user-msg) —
 # не penalize.
+# Все entries должны matched emit'емые `sig.type` из detectors.py /
+# dmn_runners.py / night_cycle.py (action_kind=sig.type convention).
 PUSH_KINDS = {
-    "alert",
     "observation_suggestion",
     "sync_seeking",
     "dmn_bridge",
-    "scout",
+    "scout_bridge",         # was "scout" — mode name, не action_kind. Real
+                              # emit = "scout_bridge" (night_cycle.py:294).
     "brief_morning",
     "brief_weekly",
     "overnight_insight",
     "analogy_probe",        # W16.2 — system asks user a probe question
+    # "alert" dropped — generic literal, not actual signal type. Counter-wave
+    # penalty работает теперь на real action_kinds выше.
 }
 
 COUNTER_WAVE_PENALTY = 0.3
@@ -361,7 +365,11 @@ def _maybe_cross_process(action_kind: str) -> Optional[int]:
 BRIDGE_KINDS = frozenset({
     "dmn_bridge",
     "scout_bridge",
-    "dmn_deep",
+    "dmn_deep_research",      # was "dmn_deep" — silent bug, mismatch с
+                                # signal type из dmn_runners.py:107
+                                # (action_kind=sig.type convention).
+                                # Bridges никогда не попадали в weekly review /
+                                # briefing bridges section.
     "dmn_converge_pump",
     "dmn_converge_synthesis",
 })

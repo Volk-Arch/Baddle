@@ -14,6 +14,7 @@ header) в substrate/ package. Dead `StreamCfg` dataclass dropped.
 """
 
 import numpy as np
+from ..utils import clamp01
 
 
 # ── math helpers ──────────────────────────────────────────────────────────────
@@ -43,10 +44,19 @@ def distinct(a: np.ndarray, b: np.ndarray) -> float:
         return 0.5  # unknown → middle
     sim = cosine_similarity(a, b)
     # cosine may return [-1, 1] for non-normalized. Clamp and transform.
-    return max(0.0, min(1.0, (1.0 - sim) / 2.0 if sim < 0 else 1.0 - sim))
+    return clamp01((1.0 - sim) / 2.0 if sim < 0 else 1.0 - sim)
 
 
-def distinct_decision(d: float, tau_in: float = 0.3, tau_out: float = 0.7) -> str:
+# Default distinct-zone thresholds. Single source — все consumers (CognitiveState
+# init, _classify_zones, _make_horizon_snapshot fallback) используют этот const.
+# Production uses per-instance `horizon.tau_in` / `horizon.tau_out` (live tunable
+# через CognitiveState); defaults применяются если horizon недоступен.
+DEFAULT_TAU_IN = 0.3
+DEFAULT_TAU_OUT = 0.7
+
+
+def distinct_decision(d: float, tau_in: float = DEFAULT_TAU_IN,
+                       tau_out: float = DEFAULT_TAU_OUT) -> str:
     """Decision output from distinct().
 
     d < tau_in  → CONFIRM  (согласие, усиление связи)

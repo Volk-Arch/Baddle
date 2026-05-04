@@ -12,8 +12,68 @@ import time
 from flask import request, jsonify
 
 from . import assistant_bp
+from ...llm.prompts import NO_THINK
 
 log = logging.getLogger(__name__)
+
+
+@assistant_bp.route("/precision/onboarding", methods=["POST"])
+def precision_onboarding():
+    """Onboarding seed для 4F profile — user passing initial answer.
+
+    Body: {label: "fight"|"flight"|"freeze"|"fawn", count?: int (default 5)}
+    Эффект: эмитит `emit_stress_response(label) × count` чтобы посterior
+    сразу прошёл CLT-light gate и начал доминировать в `get_policy`.
+
+    Это явный user input «вот как я обычно реагирую» — потом behavior
+    observation наполняет реальные counts и постепенно перевешивает seed.
+    """
+    from ...substrate import get_global_rgk
+    d = request.get_json(silent=True) or {}
+    label = (d.get("label") or "").strip().lower()
+    if label not in ("fight", "flight", "freeze", "fawn"):
+        return jsonify({"ok": False, "error": "invalid label"}), 400
+    try:
+        count = int(d.get("count") or 5)
+    except (TypeError, ValueError):
+        count = 5
+    count = max(1, min(20, count))
+    rgk = get_global_rgk()
+    for _ in range(count):
+        rgk.emit_stress_response(label)
+    return jsonify({"ok": True, "label": label, "seeded": count,
+                     "total_state": dict(rgk._stress_response_state)})
+
+
+@assistant_bp.route("/precision/profile", methods=["GET"])
+def precision_profile():
+    """4F + syndrome precision profile of current user state.
+
+    Returns:
+        {
+          ok: True,
+          nearest: {key, label, advice, emoji, distance, coord},
+          proximities: {key: float},     # все 8 anchors normalized to 1
+          4f_anchor_proximities: {fight, flight, freeze, fawn},
+          4f_behavior: {fight, flight, freeze, fawn},  # posterior из counts
+          4f_dominant: str,
+          behavior_samples: int,         # how many observed stress responses
+          anchors: list[dict],           # full anchor list for UI map view
+        }
+
+    UI: popover в Status tab — показывает где user в (chem × precision)
+    space + advice ближайшего anchor. См. docs/three-levels.md § 4F stress
+    responses.
+    """
+    from ...substrate import get_global_rgk
+    from ...substrate.precision_map import list_anchors
+    rgk = get_global_rgk()
+    profile = rgk.project("precision_profile")
+    return jsonify({
+        "ok": True,
+        **profile,
+        "anchors": list_anchors(),
+    })
 
 
 @assistant_bp.route("/patterns", methods=["GET"])
@@ -154,12 +214,12 @@ def graph_assist():
             context_lines.append(f"- {h['text'][:80]} (conf={h.get('confidence', 0.5):.0%})")
 
     if lang == "ru":
-        system = ("/no_think\nТы задаёшь ОДИН короткий уточняющий вопрос, "
+        system = (NO_THINK + "Ты задаёшь ОДИН короткий уточняющий вопрос, "
                   "ответ на который сильнее всего уменьшит неопределённость в графе. "
                   "Без вступления. Максимум 20 слов. Один вопрос.")
         fallback_q = "Что важнее всего уточнить прямо сейчас?"
     else:
-        system = ("/no_think\nAsk ONE short clarifying question whose answer "
+        system = (NO_THINK + "Ask ONE short clarifying question whose answer "
                   "would most reduce graph uncertainty. No preamble. Max 20 words.")
         fallback_q = "What's most important to clarify right now?"
 
@@ -273,7 +333,7 @@ def assist_decompose():
 
     if lang == "ru":
         system = (
-            "/no_think\nРазбей задачу на подзадачи, класифицируя каждую в одну "
+            NO_THINK + "Разбей задачу на подзадачи, класифицируя каждую в одну "
             "из трёх категорий:\n"
             "  AND      — все обязательны (части сборки, шаги плана, баланс)\n"
             "  XOR      — выбор одного варианта (сравнение альтернатив)\n"
@@ -289,7 +349,7 @@ def assist_decompose():
         )
     else:
         system = (
-            "/no_think\nSplit task into subtasks, classifying each into one of "
+            NO_THINK + "Split task into subtasks, classifying each into one of "
             "three categories:\n"
             "  AND      — all required (assembly parts, pipeline steps, balance)\n"
             "  XOR      — pick one option (compare alternatives)\n"
@@ -334,7 +394,7 @@ def assist_decompose():
 
 # ── Sensor stream (polymorphic body sensors) ──────────────────────────
 # Unified поток от любого источника: simulator, Polar, Apple Watch,
-# manual check-in. UserState читает агрегат отсюда (не из конкретного
+# manual check-in. RGK user-side читает агрегат отсюда (не из конкретного
 # HRVManager). См. docs/alerts-and-cycles.md + src/sensors/stream.py
 
 @assistant_bp.route("/sensor/readings", methods=["GET"])

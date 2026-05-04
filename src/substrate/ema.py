@@ -77,18 +77,17 @@ class Decays:
     NEURO_DOPAMINE = 0.9           # reaction to `d = distinct(a, b)` novelty
     NEURO_SEROTONIN = 0.95         # weights stability
     NEURO_NOREPINEPHRINE = 0.9     # entropy of active weights
+    NEURO_PLASTICITY = 0.9         # ACh-aligned learning rate (system side)
+    NEURO_DAMPING = 0.95           # GABA-aligned recovery (system side)
     NEURO_CONFLICT_ACCUMULATOR = 0.95   # ProtectiveFreeze feeder (conflict path)
 
-    # ── User-side aux observables (NOT substrate axes — Slice 0g+ Rule 9
-    # удалил USER_DOPAMINE_ENGAGEMENT / USER_SEROTONIN_HRV / USER_NOREPINEPHRINE_HRV
-    # вместе с переходом substrate axes на PersonalState projection).
-    USER_DOPAMINE_FEEDBACK = 0.9   # accept/reject → valence (signed aux EMA)
-    USER_VALENCE_FEEDBACK = 0.9    # accept/reject → valence
-    USER_VALENCE_SENTIMENT = 0.92  # LLM classify chat sentiment → valence
-    USER_AGENCY = 0.95             # completed/planned plan ratio
-    USER_BURNOUT_ENERGY = 0.9      # decisions_today → burnout
+    # ── User-side aux observables — Slice 0g++ TD #19 (2026-05-04):
+    # USER_VALENCE_FEEDBACK / USER_VALENCE_SENTIMENT / USER_AGENCY /
+    # USER_BURNOUT_ENERGY dropped — aux axes мигрированы на PersonalState
+    # projection (см. _AuxAxisProjection в rgk.py). Same Rule 9 pattern что
+    # chem axes в Slice 0g+. Decays.USER_* fully retired для user side.
 
-    # ── UserState predictive layer (Friston) ────────────────────────────────
+    # ── RGK predictive layer (Friston) ──────────────────────────────────────
     EXPECTATION = 0.98             # global + TOD scalar baselines (MindBalance)
     EXPECTATION_VEC = 0.97         # 3D vector baseline (slightly faster per-axis)
     HRV_BASELINE = 0.99            # HRV physical baselines per TOD (slowest)
@@ -98,12 +97,9 @@ class Decays:
     EXPECTATION_FAST = 0.85        # ~7× faster baseline adaptation when
     EXPECTATION_VEC_FAST = 0.80    # user is detected as surprised
 
-    # ── Checkins (user-provided manual input, agressive corrections) ────────
-    CHECKIN_STRESS = 0.7           # stress 0-100 → norepinephrine
-    CHECKIN_FOCUS = 0.7            # focus 0-100 → serotonin
-    CHECKIN_VALENCE = 0.6          # reality rating → valence
-    # checkins.py:193 was assigning to user.surprise (now @property);
-    # historical side-discovery during EMA migration. Removed.
+    # ── Checkins — CHECKIN_VALENCE dropped (Slice 0g++ TD #19) — checkin
+    # valence routed через checkin_valence sensor → posterior, same pattern
+    # as CHECKIN_STRESS / CHECKIN_FOCUS dropped earlier.
 
 
 class TimeConsts:
@@ -201,26 +197,8 @@ class EMA:
             x = hi
         return x
 
-    def reset(self, value: Optional[_Number] = None, re_seed: bool = False) -> None:
-        """Reset к новому значению и/или re-enable seed_on_first."""
-        if value is not None:
-            self.value = self._clamp(float(value))
-        if re_seed and self.seed_on_first:
-            self._seeded = False
-
     def to_dict(self) -> dict:
         return {"value": round(self.value, 6), "seeded": self._seeded}
-
-    def load(self, d: dict) -> "EMA":
-        """In-place update из dict. Возвращает self для chaining."""
-        if "value" in d and d["value"] is not None:
-            self.value = self._clamp(float(d["value"]))
-        if "seeded" in d:
-            self._seeded = bool(d["seeded"])
-        return self
-
-    def __float__(self) -> float:
-        return float(self.value)
 
     def __repr__(self) -> str:
         mode = (f"decay={self.decay}" if self.decay is not None
@@ -296,31 +274,11 @@ class VectorEMA:
             arr = np.minimum(arr, hi)
         return arr.astype(np.float32)
 
-    def reset(self, value: Optional[Sequence[float]] = None,
-              re_seed: bool = False) -> None:
-        if value is not None:
-            arr = np.asarray(value, dtype=np.float32)
-            if arr.shape != self.value.shape:
-                raise ValueError(f"shape mismatch on reset: expected {self.value.shape}")
-            self.value = self._clamp(arr, self.bounds)
-        if re_seed and self.seed_on_first:
-            self._seeded = False
-
     def to_dict(self) -> dict:
         return {
             "value": [round(float(x), 6) for x in self.value.tolist()],
             "seeded": self._seeded,
         }
-
-    def load(self, d: dict) -> "VectorEMA":
-        v = d.get("value")
-        if v is not None:
-            arr = np.asarray(v, dtype=np.float32)
-            if arr.shape == self.value.shape:
-                self.value = self._clamp(arr, self.bounds)
-        if "seeded" in d:
-            self._seeded = bool(d["seeded"])
-        return self
 
     def __repr__(self) -> str:
         mode = (f"decay={self.decay}" if self.decay is not None

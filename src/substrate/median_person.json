@@ -107,6 +107,9 @@
       "gain": 0.4,
       "valence": 0.7
     },
+    "feedback_valence_event": {
+      "valence": 0.6
+    },
 
     "surprise_frequency": {
       "plasticity": 0.4
@@ -125,6 +128,9 @@
     },
     "silence_pressure": {
       "burnout": 0.5
+    },
+    "usage_intensity": {
+      "burnout": 0.8
     },
 
     "checkin_stress": {

@@ -58,7 +58,6 @@ resonance — broken). Здесь скорректировано.
 """
 from __future__ import annotations
 
-import json
 import logging
 import math
 import re
@@ -67,7 +66,9 @@ from dataclasses import dataclass
 from typing import Optional, TYPE_CHECKING
 
 from ..storage.paths import DATA_DIR
+from ..storage.jsonl_store import JsonlStore
 from ..substrate.user_state_map import _STATES
+from ..utils import clamp01
 
 if TYPE_CHECKING:
     from ..substrate.rgk import РГК
@@ -75,6 +76,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 ANALOGIES_LOG_FILE = DATA_DIR / "analogies_log.jsonl"
+_store = JsonlStore(ANALOGIES_LOG_FILE, log_prefix="analogies")
 
 # Daily cap — не больше 2 probe/day всего. Dedup by deficit_kind — 1 probe
 # для каждого вида дефицита в день.
@@ -201,35 +203,36 @@ def _today_key(now: Optional[float] = None) -> str:
     return time.strftime("%Y-%m-%d", time.gmtime(now))
 
 
+def _fold_emit_event(state: dict, e: dict) -> None:
+    """Replay-fold per-event для `_ensure_state_replayed` через JsonlStore."""
+    if e.get("event") != "emit":
+        return
+    deficit = e.get("deficit_kind")
+    qkey = e.get("question_key")
+    ts = float(e.get("ts") or 0)
+    if not (deficit and ts):
+        return
+    state["last_emitted"][deficit] = ts
+    if qkey:
+        state["last_emitted_key"][deficit] = qkey
+    day = _today_key(ts)
+    state["daily_count"][day] = state["daily_count"].get(day, 0) + 1
+
+
 def _ensure_state_replayed():
     """Lazy replay из analogies_log.jsonl при первом call. Восстанавливает
     `_LAST_EMITTED` + `_LAST_EMITTED_KEY` + `_DAILY_COUNT` — переживает restart."""
     if _LAST_EMITTED or _LAST_EMITTED_KEY or _DAILY_COUNT:
         return  # уже replayed
-    if not ANALOGIES_LOG_FILE.exists():
-        return
-    try:
-        with open(ANALOGIES_LOG_FILE, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    e = json.loads(line)
-                except Exception:
-                    continue
-                if e.get("event") == "emit":
-                    deficit = e.get("deficit_kind")
-                    qkey = e.get("question_key")
-                    ts = float(e.get("ts") or 0)
-                    if deficit and ts:
-                        _LAST_EMITTED[deficit] = ts
-                        if qkey:
-                            _LAST_EMITTED_KEY[deficit] = qkey
-                        day = _today_key(ts)
-                        _DAILY_COUNT[day] = _DAILY_COUNT.get(day, 0) + 1
-    except Exception as ex:
-        log.warning(f"[analogies] replay failed: {ex}")
+    state = _store.replay(_fold_emit_event,
+                            state_factory=lambda: {
+                                "last_emitted": {},
+                                "last_emitted_key": {},
+                                "daily_count": {},
+                            })
+    _LAST_EMITTED.update(state["last_emitted"])
+    _LAST_EMITTED_KEY.update(state["last_emitted_key"])
+    _DAILY_COUNT.update(state["daily_count"])
 
 
 def can_emit(deficit_kind: str, now: Optional[float] = None) -> bool:
@@ -313,13 +316,8 @@ def _record_emit(question: Question, now: Optional[float] = None):
 
 
 def _append_log(entry: dict):
-    """Append-only JSONL writer."""
-    try:
-        ANALOGIES_LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(ANALOGIES_LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except Exception as e:
-        log.warning(f"[analogies] log append failed: {e}")
+    """Append-only JSONL writer через JsonlStore primitive."""
+    _store.append(entry)
 
 
 # ── Resonance scoring ───────────────────────────────────────────────────────
@@ -477,7 +475,7 @@ def apply_response(question: Question, text: str, rgk: "РГК",
     if accepted:
         for axis_short in _AXIS_ORDER:
             new_val = alpha * before[axis_short] + (1 - alpha) * target[axis_short]
-            new_val = max(0.0, min(1.0, new_val))
+            new_val = clamp01(new_val)
             after[axis_short] = new_val
             if abs(new_val - before[axis_short]) >= 0.005:
                 axes_updated.append(axis_short)

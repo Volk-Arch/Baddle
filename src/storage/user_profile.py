@@ -22,6 +22,7 @@ from typing import Optional
 log = logging.getLogger(__name__)
 
 from ..storage.paths import USER_PROFILE_FILE as _PROFILE_FILE
+from ..llm.prompts import NO_THINK
 
 CATEGORIES = ("food", "work", "health", "social", "learning")
 CATEGORY_LABELS_RU = {
@@ -257,13 +258,13 @@ def parse_category_answer(text: str, cat: str, lang: str = "ru") -> dict:
         return {"preferences": [], "constraints": []}
 
     if lang == "ru":
-        system = ("/no_think\nРазбери ответ юзера про категорию "
+        system = (NO_THINK + "Разбери ответ юзера про категорию "
                   f"«{cat}». Формат вывода (по строке на пункт, только prefix):\n"
                   "PREF: люблю X\n"
                   "AVOID: не переношу Y\n"
                   "Без вступления, без объяснений, только строки.")
     else:
-        system = ("/no_think\nParse user answer about category "
+        system = (NO_THINK + "Parse user answer about category "
                   f"'{cat}'. Output format (one per line, prefix only):\n"
                   "PREF: likes X\n"
                   "AVOID: avoids Y\n"

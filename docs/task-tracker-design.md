@@ -34,7 +34,7 @@
 - **Оценённая сложность** (estimated_complexity ∈ [0, 1]) — субъективная оценка «тяжести» при создании. 0.2 ~ рутинное, 0.5 ~ обычная работа, 0.8 ~ требует концентрации. Legacy scalar; параллельно начали дробить на V/U/interest (см. ниже).
 - **Оценённая длительность** (estimated_duration_min) — опционально, сколько минут займёт.
 - **Дедлайн** — опционально, timestamp.
-- **Родительская цель** (parent_goal_id) — опционально, связь с goal из [storage](storage.md).
+- **Родительские цели** (parent_goal_ids) — опционально, list связей с goals из [storage](storage.md). Multi-goal task attachment (todo-20). Replay tolerant к legacy `parent_goal_id` single-field events.
 - **Статус** — `backlog` (в очереди), `scheduled` (поставлена на сегодня), `in_progress` (запущена через trackер), `done` (закрыта), `deferred` (перенесена), `abandoned` (отменена).
 - **Флаг touched_today** — нажата хотя бы раз сегодня, но не завершена.
 
@@ -130,7 +130,7 @@ P (time pressure) — derived от `deadline + estimated_duration_min` в мом
 Отдельный файл `data/tasks.jsonl` — append-only, как `activity.jsonl`. Replay даёт текущее состояние backlog.
 
 Типы событий (action):
-- `create` — новая задача. `{ts, action: "create", id, text, category, estimated_complexity?, estimated_duration_min?, deadline?, parent_goal_id?}`.
+- `create` — новая задача. `{ts, action: "create", id, text, category, estimated_complexity?, estimated_duration_min?, deadline?, parent_goal_ids?}`. Legacy `parent_goal_id` (singular) tolerated при replay через `_normalize_goal_ids`.
 - `schedule` — переведена в `scheduled` на конкретный день. `{ts, action: "schedule", id, for_date: "YYYY-MM-DD"}`.
 - `start` — запущена в трекер. `{ts, action: "start", id, activity_id}` (activity_id — ссылка в activity_log).
 - `done` — завершена. `{ts, action: "done", id}`.
@@ -146,7 +146,7 @@ Replay в памяти восстанавливает `dict[task_id, task_state]
 
 `src/storage/tasks.py` по аналогии с `activity_log.py`:
 
-- `add_task(text, category?, estimated_complexity?, estimated_duration_min?, deadline?, parent_goal_id?) -> id` — создаёт.
+- `add_task(text, category?, estimated_complexity?, estimated_duration_min?, deadline?, parent_goal_ids?) -> id` — создаёт.
 - `schedule_task(id, for_date)` — помещает в план дня.
 - `start_task(id) -> activity_id` — запускает через `activity_log.start_activity` с перекрёстной ссылкой.
 - `complete_task(id)` / `defer_task(id, new_deadline?)` / `abandon_task(id, reason?)`.

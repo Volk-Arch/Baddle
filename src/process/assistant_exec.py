@@ -19,6 +19,7 @@ from typing import List, Dict, Optional
 
 from ..memory.graph_logic import _graph, _add_node, _graph_generate, _clean_thought, _ensure_embeddings
 from ..substrate.modes import get_mode
+from ..substrate.distinct import DEFAULT_TAU_IN, DEFAULT_TAU_OUT
 from ..llm.prompts import _p
 
 log = logging.getLogger(__name__)
@@ -317,7 +318,9 @@ def execute_rhythm(message: str, lang: str = "ru") -> Dict:
 
 # ═══ Via-zones (generic: generate → distinct matrix → zone → render) ═════════
 
-def _classify_zones(candidates: List[str], tau_in: float = 0.3, tau_out: float = 0.7) -> Dict:
+def _classify_zones(candidates: List[str],
+                     tau_in: float = DEFAULT_TAU_IN,
+                     tau_out: float = DEFAULT_TAU_OUT) -> Dict:
     """Compute pairwise distinct() on candidates, classify into CONFIRM/EXPLORE/CONFLICT.
 
     Returns dict with pair lists per zone and dominance metrics.
@@ -1082,9 +1085,11 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
         class _HorizonSnap:
             __slots__ = ("tau_in", "tau_out", "precision")
         _horizon = _HorizonSnap()
-        _horizon.tau_in = float(getattr(_live, "tau_in", 0.3))
-        _horizon.tau_out = float(getattr(_live, "tau_out", 0.7))
-        _horizon.precision = float(getattr(_live, "precision", 0.5))
+        # CognitiveState always has tau_in/tau_out/precision (horizon.py:62, 81-83
+        # — initialized в __init__). Direct read.
+        _horizon.tau_in = float(_live.tau_in)
+        _horizon.tau_out = float(_live.tau_out)
+        _horizon.precision = float(_live.precision)
         _goal_node = _graph["nodes"][goal_idx] if 0 <= goal_idx < len(_graph["nodes"]) else None
     except Exception as e:
         log.debug(f"[execute_deep] stop-check setup failed: {e}")
@@ -1101,8 +1106,7 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
         if _horizon is not None and _goal_node is not None:
             try:
                 _edges = _compute_edges(_graph["nodes"], 0.91, "embedding")
-                cl = classify_nodes(_graph["nodes"], _edges, _graph,
-                                     stable_threshold=0.8)
+                cl = classify_nodes(_graph["nodes"], _edges, _graph)
                 stop_res = should_stop(cl, _graph, _horizon, goal_node=_goal_node)
                 if stop_res.get("resolved"):
                     exit_reason = "natural_convergence"

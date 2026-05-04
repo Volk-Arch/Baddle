@@ -77,6 +77,7 @@
           <div class="neuro-side-chips">
             <span id="neuro-user-named" class="neuro-named-badge clickable-chip" onclick="chipInfoNamedState(this)" title="Named state (Voronoi) — клик для списка всех регионов">😐 нейтральное</span>
             <span id="neuro-activity-zone" class="neuro-zone-badge clickable-chip" style="display:none" onclick="chipInfoActivityZone(this)" title="Activity zone — клик для 4 зон"></span>
+            <span id="neuro-precision-profile" class="neuro-named-badge clickable-chip" onclick="chipInfoPrecisionProfile(this)" title="Stress profile (4F + syndrome shifts) — клик для подробного разбора">🎯 Stress profile</span>
           </div>
         </div>
         <!-- Capacity 3-grid (Phase C) — переехал из top-header. -->
@@ -533,11 +534,13 @@ Daily история — Outcome 🪞 Spread.">
           <button id="activity-stop-btn" class="activity-btn activity-btn-danger"
                   onclick="activityStopClick()" title="Остановить"
                   style="display:none">⏹</button>
-          <!-- W12 part А: opt-in auto-create task — добавить в backlog при старте -->
+          <!-- todo-20: default checked. Если name матчит existing task (exact
+               or fuzzy) → линкуем. Иначе по умолчанию создаём task. Сним
+               чекбокс если activity = пауза / перерыв и не нужно task. -->
           <label id="activity-autocreate-label"
                  style="display:none;font-size:11px;color:#a1a1aa;align-items:center;gap:4px;cursor:pointer"
-                 title="Если activity не матчит существующую задачу — создать новую в backlog">
-            <input type="checkbox" id="activity-autocreate-task" style="margin:0">
+                 title="Создать task в backlog (сними если это break/перерыв)">
+            <input type="checkbox" id="activity-autocreate-task" checked style="margin:0">
             <span>+ в backlog</span>
           </label>
         </div>
@@ -611,11 +614,47 @@ Daily история — Outcome 🪞 Spread.">
             <option value="0.8">🔴 концентрация</option>
           </select>
           <input type="number" id="tasks-duration" placeholder="мин" min="5" max="480" style="width:60px">
-          <select id="tasks-goal" title="Привязать к цели (опционально)">
-            <option value="">без цели</option>
+          <select id="tasks-goals" multiple size="2" title="Привязать к целям (Ctrl-click для нескольких — задача может покрывать recurring + constraint одновременно)" style="min-width:130px">
           </select>
           <button class="plan-btn done" onclick="tasksAddNew()">＋ Добавить</button>
         </div>
+        <!-- Power inputs (V/U/interest + contours) — opt-in.
+             Default sliders в auto-mode (visual dim, value не передаётся).
+             🤖 Оценить → /tasks/suggest-power = LLM V/U + per-category interest. -->
+        <details class="plan-power-details">
+          <summary>🔋 Power inputs <span class="plan-power-hint">(объём / неизв. / интерес / контуры)</span></summary>
+          <div class="plan-power-grid" id="tasks-power-grid">
+            <label class="plan-power-cell auto-mode" data-field="volume">
+              <span class="plan-power-label">V <span class="plan-power-val">—</span></span>
+              <input type="range" min="0" max="1" step="0.05" value="0.5">
+            </label>
+            <label class="plan-power-cell auto-mode" data-field="uncertainty">
+              <span class="plan-power-label">U <span class="plan-power-val">—</span></span>
+              <input type="range" min="0" max="1" step="0.05" value="0.3">
+            </label>
+            <label class="plan-power-cell auto-mode" data-field="interest">
+              <span class="plan-power-label">интерес <span class="plan-power-val">—</span></span>
+              <input type="range" min="0" max="1" step="0.05" value="0.5">
+            </label>
+            <label class="plan-power-cell auto-mode plan-power-contour" data-field="phys">
+              <span class="plan-power-label">🏃 phys <span class="plan-power-val">—</span></span>
+              <input type="range" min="0" max="1" step="0.05" value="0.2">
+            </label>
+            <label class="plan-power-cell auto-mode plan-power-contour" data-field="affect">
+              <span class="plan-power-label">❤ affect <span class="plan-power-val">—</span></span>
+              <input type="range" min="0" max="1" step="0.05" value="0.3">
+            </label>
+            <label class="plan-power-cell auto-mode plan-power-contour" data-field="cogload">
+              <span class="plan-power-label">🧠 cog <span class="plan-power-val">—</span></span>
+              <input type="range" min="0" max="1" step="0.05" value="0.5">
+            </label>
+          </div>
+          <div class="plan-power-actions">
+            <button class="plan-btn" onclick="tasksSuggestPower()" title="LLM V/U + per-category interest/contours">🤖 Оценить</button>
+            <button class="plan-btn skip" onclick="tasksClearPower()" title="Сбросить (auto)">↺ Сброс</button>
+            <span id="tasks-power-msg" class="plan-power-msg"></span>
+          </div>
+        </details>
       </details>
 
       <!-- История: прошлые задачи (не только сегодня) с редактированием + фильтр -->
@@ -670,8 +709,6 @@ Daily история — Outcome 🪞 Spread.">
               title="Прогнать все 17 фоновых check'ов и показать отчёт в чате: какие выдали alert, какие молчат.">🧪 Проверить алерты</button>
       <button class="activity-btn" onclick="assistClearChat()"
               title="Удалить всю историю чата с сервера. Граф и цели остаются.">🧹 Очистить чат</button>
-      <button class="activity-btn" onclick="reloadDemo()"
-              title="Снести все данные и загрузить DEMO-контент: work-demo + personal-demo с живыми целями/графом/активностями.">🎯 Загрузить DEMO</button>
       <a href="/lab" class="activity-btn" style="text-decoration:none"
          title="Open Graph Lab (dev/research UI): граф мышления, tick-контроли, chat-режим.">🧪 Graph Lab</a>
     </div>

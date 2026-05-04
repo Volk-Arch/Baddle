@@ -20,7 +20,7 @@ from src.substrate.rgk import (
     FREEZE_TAU_STABLE, FREEZE_THETA_ACTIVE, FREEZE_THETA_RECOVERY,
 )
 # Neurochem class удалён в W4 — все state и dynamics в РГК.
-from src.substrate.user_state import UserState
+# UserState shim удалён в W10 (todo-20) — tests читают РГК напрямую.
 
 
 # #4 ─────────────────────────────────────────────────────────────────────────
@@ -86,15 +86,16 @@ def test_tod_fresh_in_each_call(monkeypatch):
 
 # #8 ─────────────────────────────────────────────────────────────────────────
 def test_fb_counter_persist_roundtrip():
-    """_fb (accepted/rejected/ignored) переживает to_dict/from_dict."""
-    us = UserState()
-    us.update_from_feedback("accepted")
-    us.update_from_feedback("accepted")
-    us.update_from_feedback("rejected")
-    dump = us.to_dict()
+    """_fb (accepted/rejected/ignored) переживает serialize_user/load_user."""
+    r = РГК()
+    r.u_feedback("accepted")
+    r.u_feedback("accepted")
+    r.u_feedback("rejected")
+    dump = r.serialize_user()
     assert dump["_fb"] == {"accepted": 2, "rejected": 1, "ignored": 0}
-    us2 = UserState.from_dict(dump)
-    assert us2._rgk._fb == {"accepted": 2, "rejected": 1, "ignored": 0}
+    r2 = РГК()
+    r2.load_user(dump)
+    assert r2._fb == {"accepted": 2, "rejected": 1, "ignored": 0}
 
 
 # #1 ─────────────────────────────────────────────────────────────────────────

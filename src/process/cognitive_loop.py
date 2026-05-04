@@ -31,6 +31,7 @@ from ..memory.graph_logic import _graph
 from ..substrate.horizon import get_global_state, PROTECTIVE_FREEZE
 # NOTE: get_user_state удалён в W5; используем get_global_state().rgk напрямую
 from .signals import Signal, Dispatcher
+from .nand import NEURAL_THRESHOLD, STABLE_THRESHOLD
 from .bookkeeping import BookkeepingMixin
 from .dmn_runners import DMNRunnersMixin
 from .night_cycle import NightCycleMixin
@@ -39,6 +40,7 @@ from .briefings import (
     _bridges_for_status,
     _last_bridge_for_status,
 )
+from ..utils import clamp01
 
 log = logging.getLogger(__name__)
 
@@ -170,7 +172,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
     STATE_WALK_INTERVAL = 20 * 60     # 20 минут между эпизодическими запросами к state_graph
     NIGHT_CYCLE_INTERVAL = 24 * 3600  # раз в сутки: Scout + REM + Consolidation единым блоком
     BRIEFING_INTERVAL = 20 * 3600     # раз в ~сутки: утренний briefing (< чем night чтобы не совпадать)
-    HRV_PUSH_INTERVAL = 15            # каждые 15с синхронизируем HRV → UserState
+    HRV_PUSH_INTERVAL = 15            # каждые 15с синхронизируем HRV → rgk.user/aux
     TICK_INTERVAL = 60                # частота бэкграунд-проверок
     FOREGROUND_COOLDOWN = 30          # после юзер-тика DMN ждёт столько секунд
     DEFAULT_WAKE_HOUR = 7             # если profile.context.wake_hour не задан
@@ -252,7 +254,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
     # max(display_burnout, user.burnout) из ProtectiveFreeze (см. neurochem.py):
     #   • conflict_accumulator — графовые конфликты (single feeder активирует Bayes-freeze)
     #   • silence_pressure — хроническое молчание юзера (таймер)
-    #   • imbalance_pressure — EMA |UserState.surprise| (predictive error)
+    #   • imbalance_pressure — EMA |rgk.project("user_state")["surprise"]| (predictive error)
     #   • user.burnout — usage fatigue (decisions_today + rejects)
     # Семантика UI: «Усталость Baddle» = display_burnout (без user).
     #
@@ -272,6 +274,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
     # Processed message tracking: не повторно анализируем одно сообщение
     # при каждой проверке.
     USER_SURPRISE_CHECK_INTERVAL = 300         # 5 мин
+    HORIZON_FEEDBACK_INTERVAL = 300            # 5 мин — sync_err → precision
 
     def __init__(self):
         self.is_running = False
@@ -558,9 +561,9 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
     # ── Foreground entry (юзер-инициированный тик) ─────────────────────
 
     def tick_foreground(self,
-                        threshold: float = 0.91,
+                        threshold: float = NEURAL_THRESHOLD,
                         sim_mode: str = "embedding",
-                        stable_threshold: float = 0.8,
+                        stable_threshold: float = STABLE_THRESHOLD,
                         force_collapse: bool = False,
                         max_meta: int = 2,
                         min_hyp: int = 5) -> dict:
@@ -667,7 +670,9 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                                 f"using B1_Homeostasis: {e}")
                     activations = None
                     dominant = "B1_Homeostasis"
-                policy = get_policy(dominant)
+                # 4F-aware policy: при R2_Stress dominant — variant tone/suggest
+                # из personal `stress_response_profile` (см. precision_map.py).
+                policy = get_policy(dominant, rgk=state.rgk)
                 self._latest_loop_activations = activations
                 self._latest_dominant_loop = dominant
                 emitted = self._dispatcher.dispatch(candidates, now,
@@ -677,7 +682,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                     self._emit_alert(sig, now)
 
                 # 4. Bookkeeping (НЕ alert-emitting — не идут через dispatcher)
-                self._check_hrv_push()             # HRV → UserState sync (15s)
+                self._check_hrv_push()             # HRV → rgk.user/aux sync (15s)
                 self._check_graph_flush()           # auto-save (2 min)
                 self._check_activity_cost()         # energy debit per category
                 self._check_heartbeat()             # state_graph pulse (5 min)
@@ -689,6 +694,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                 self._check_workspace_cleanup()     # archive expired ws nodes (10 min)
                 self._check_workspace_select()      # W14.5b: emit accumulating (5 min)
                 self._check_touch_reset()           # W12 part А: midnight tasks touched_today reset
+                self._check_horizon_precision_feedback()  # TD #13: feed sync_error → horizon precision
             except Exception as e:
                 log.warning(f"[cognitive_loop] error: {e}")
 
@@ -846,11 +852,6 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                 hrs = sleep["hours"]
                 suffix = " (из трекера)" if sleep.get("source") == "explicit" else ""
                 bits.append(f"Сон {hrs}ч{suffix}.")
-                # Зеркалим в UserState чтобы simulate-day и другие могли читать
-                try:
-                    get_global_state().rgk.last_sleep_duration_h = float(hrs)
-                except Exception:
-                    pass
         except Exception:
             pass
 
@@ -957,7 +958,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
 
         return " ".join(bits)
 
-    # ── HRV → UserState periodic push (15s) ─────────────────────────────
+    # ── HRV → rgk.user/aux periodic push (15s) ──────────────────────────
 
 
 
@@ -987,7 +988,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # Slice 4 (Rule 8): silence как continuous score [0, 1].
         # Discrete severity label не вычисляется — fallback selection
         # делает proximity-weighted pool ниже.
-        severity_score = max(0.0, min(1.0, float(silence)))
+        severity_score = clamp01(float(silence))
 
         # Last activity category
         last_activity = ""
@@ -1202,7 +1203,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
            _check_workspace_select делает emission через convergence rule.
 
         2. **Immediate** (default): record_committed(accumulate=False) —
-           для critical alerts (capacity_red, regime_protect, plan_reminder).
+           для critical alerts (overloaded_state, plan_reminder, coherence_crit).
            UI читает через `/assist/alerts` graph query (workspace.list_recent_alerts).
 
         Dispatcher уже применил pre-emit convergence (expired/dedup +

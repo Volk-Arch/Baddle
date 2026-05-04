@@ -1,7 +1,7 @@
 """Check-ins routes — /checkin/* endpoints (W14.6b3 extract).
 
 Ручной subjective-сигнал (когда HRV off) — focus/stress/expected/reality.
-Корректирует UserState: stress→NE, focus→serotonin, reality→valence,
+Корректирует rgk.user / aux: stress→NE, focus→serotonin, reality→valence,
 (reality−expected)→surprise. Replaces HRV-контур когда трекера нет.
 """
 import logging
@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
 def checkin_add():
     """Body: {focus?, stress?, expected?, reality?, note?}.
 
-    Все поля опциональны. Записывает событие + корректирует UserState:
+    Все поля опциональны. Записывает событие + корректирует rgk.user / aux:
     stress→NE, focus→serotonin, reality→valence,
     (reality−expected)→surprise. Replaces HRV-контур когда трекера нет.
     """

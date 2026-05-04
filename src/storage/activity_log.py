@@ -52,6 +52,28 @@ _CATEGORY_HINTS = {
 }
 
 
+# Активности-перерывы — не задачи (не получают auto-create task в /activity/start).
+# Список совпадает с health-категорией но узкий: только action-наименования
+# breaks. Длинная пауза или прогулка может быть planned task, поэтому
+# короткий explicit list а не keyword sweep.
+_BREAK_KEYWORDS = (
+    "пауз", "перерыв", "отдых", "кофе", "чай", "перекур",
+    "break", "pause", "rest", "coffee", "tea",
+)
+
+
+def is_break_activity(name: str, category: Optional[str] = None) -> bool:
+    """True если activity — короткий break, не заслуживающий task в backlog.
+
+    Used by `/activity/start` чтобы не auto-create task для пауз. User может
+    override через explicit `auto_create_task=true`.
+    """
+    if not name:
+        return False
+    low = name.lower()
+    return any(kw in low for kw in _BREAK_KEYWORDS)
+
+
 def detect_category(name: str) -> Optional[str]:
     """Keyword-first autodetect. Возвращает None если ничего не подошло."""
     if not name:
@@ -164,9 +186,10 @@ def start_activity(name: str,
     """Начать новую задачу. Если уже есть активная — автоматически стопает её
     со `stop_reason='switch'` (поведение кнопки «Следующая»).
 
-    Side effect (Phase C): фиксирует `surprise_at_start` — модуль вектора
-    UserState.surprise на момент запуска. Используется для `complexity_sum`
-    в cognitive_load формуле (см. docs/capacity-design.md §Дневная метрика).
+    Side effect (Phase C): фиксирует `surprise_at_start` — модуль
+    `rgk.project("user_state")["imbalance"]` на момент запуска. Используется
+    для `complexity_sum` в cognitive_load формуле (см.
+    docs/capacity-design.md §Дневная метрика).
 
     Stop'ает auto-switch предыдущей задачи также с `surprise_at_stop` —
     чтобы посчитать `surprise_delta` (как изменилась модель за время

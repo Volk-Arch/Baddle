@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from typing import Optional
+from ..utils import clamp01
 
 
 # ── Substrate reader ────────────────────────────────────────────────────────
@@ -276,17 +277,16 @@ def activate_loops(rgk) -> dict[str, float]:
     }
 
     # Store raw activations + sync_err для next tick observe.
-    if hasattr(rgk, "_prev_loop_activations"):
-        rgk._prev_loop_activations = dict(raw)
-    if hasattr(rgk, "_prev_sync_err_slow") or prev_sync is None:
-        rgk._prev_sync_err_slow = current_sync
+    # RGK.__init__ инициализирует обе attrs (rgk.py:273-274) — direct assign.
+    rgk._prev_loop_activations = dict(raw)
+    rgk._prev_sync_err_slow = current_sync
 
     out = {}
     for name, value in raw.items():
         if name in _MAIN_LOOPS and name in cals:
             multiplier = cals[name].weight_multiplier()
             # Bound to [0, 1] после multiplier — может выйти за range.
-            out[name] = max(0.0, min(1.0, multiplier * value))
+            out[name] = clamp01(multiplier * value)
         else:
             out[name] = value
     return out

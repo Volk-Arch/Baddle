@@ -110,6 +110,7 @@ EXPECTED_ROUTES = {
 
     # assistant_bp / tasks
     "/tasks/add",
+    "/tasks/suggest-power",
     "/tasks/<tid>/schedule",
     "/tasks/<tid>/start",
     "/tasks/<tid>/done",
@@ -117,6 +118,15 @@ EXPECTED_ROUTES = {
     "/tasks/<tid>/abandon",
     "/tasks/<tid>/complexity",
     "/tasks/<tid>/estimates",
+    "/tasks/<tid>/goals",
+
+    # assistant_bp / briefings (yesterday recap, LLM-on-demand only — GET
+    # endpoint dropped 2026-05-04 TD #34, не fetched frontend'ом)
+    "/briefings/yesterday-summary",
+
+    # assistant_bp / precision profile (4F + syndrome anchors)
+    "/precision/profile",
+    "/precision/onboarding",
     "/tasks",
     "/tasks/backlog-for-day",
 

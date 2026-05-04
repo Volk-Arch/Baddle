@@ -11,7 +11,7 @@ expected_difficulty (1-5, опционально). Выполнение трек
 Связка с прайм-директивой:
   план (plan.ts_start, plan.expected_difficulty)
   vs факт (activity.started_at при matching name или completion event)
-  = surprise → UserState.
+  = surprise → rgk.u_apply_surprise.
 
 Файл: `plans.jsonl` append-only. Events:
 

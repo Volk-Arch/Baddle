@@ -6,7 +6,7 @@ manual check-in) не было куда подключить, данные не 
 
 Стало: любой источник пушит `SensorReading` в единый `SensorStream`.
 Stream персистит append-only в `data/sensor_readings.jsonl` и отдаёт
-rolling window + weighted aggregate. UserState читает отсюда,
+rolling window + weighted aggregate. RGK feeders читают отсюда,
 не из конкретного manager'а.
 
 Типы источников (`source` поле):
@@ -21,7 +21,7 @@ rolling window + weighted aggregate. UserState читает отсюда,
   activity      — акселерометр magnitude
   subjective    — manual check-in {energy, focus, stress, surprise, valence}
 
-UserState читает `latest_aggregate(kinds={hrv_snapshot, subjective}, window=300s)`
+RGK feeders читают `latest_aggregate(kinds={hrv_snapshot, subjective}, window=300s)`
 → weighted avg с decay по давности.
 """
 from __future__ import annotations

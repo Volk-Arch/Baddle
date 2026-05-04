@@ -39,7 +39,7 @@ def test_add_task_full_fields():
         estimated_complexity=0.7,
         estimated_duration_min=45,
         deadline=deadline,
-        parent_goal_id="goal-abc",
+        parent_goal_ids=["goal-abc"],
     )
     t = tasks.get_task(tid)
     assert t["text"] == "write report"
@@ -47,7 +47,7 @@ def test_add_task_full_fields():
     assert t["estimated_complexity"] == 0.7
     assert t["estimated_duration_min"] == 45
     assert t["deadline"] == deadline
-    assert t["parent_goal_id"] == "goal-abc"
+    assert t["parent_goal_ids"] == ["goal-abc"]
 
 
 def test_add_task_complexity_clamped_to_unit_range():
@@ -55,6 +55,99 @@ def test_add_task_complexity_clamped_to_unit_range():
     t2 = tasks.get_task(tasks.add_task("b", estimated_complexity=-0.5))
     assert t1["estimated_complexity"] == 1.0
     assert t2["estimated_complexity"] == 0.0
+
+
+def test_add_task_multi_goal_links():
+    """parent_goal_ids accept list, deduplicates, drops empty."""
+    tid = tasks.add_task(
+        "приготовить ужин",
+        category="food",
+        parent_goal_ids=["goal-eat-3x", "goal-healthy-food"],
+    )
+    t = tasks.get_task(tid)
+    assert t["parent_goal_ids"] == ["goal-eat-3x", "goal-healthy-food"]
+
+
+def test_add_task_no_goals_empty_list():
+    tid = tasks.add_task("solo", parent_goal_ids=None)
+    assert tasks.get_task(tid)["parent_goal_ids"] == []
+    tid2 = tasks.add_task("solo2", parent_goal_ids=[])
+    assert tasks.get_task(tid2)["parent_goal_ids"] == []
+
+
+def test_add_task_dedups_and_strips_goals():
+    tid = tasks.add_task(
+        "x",
+        parent_goal_ids=["g1", "g1", "  g2  ", "", None, 42, "g2"],
+    )
+    assert tasks.get_task(tid)["parent_goal_ids"] == ["g1", "g2"]
+
+
+def test_set_task_goals_replaces_links():
+    tid = tasks.add_task("x", parent_goal_ids=["g1", "g2"])
+    assert tasks.set_task_goals(tid, ["g3"]) is True
+    assert tasks.get_task(tid)["parent_goal_ids"] == ["g3"]
+    # empty list = unlink all
+    tasks.set_task_goals(tid, [])
+    assert tasks.get_task(tid)["parent_goal_ids"] == []
+
+
+def test_set_task_goals_unknown_id():
+    assert tasks.set_task_goals("nope", ["g1"]) is False
+
+
+def test_find_active_task_fuzzy_matches_close_text():
+    tid = tasks.add_task("ужин с семьёй", category="food")
+    # Exact miss → fuzzy hit
+    assert tasks.find_active_task_by_text("приготовил ужин") is None
+    assert tasks.find_active_task_fuzzy("приготовил ужин с семьёй") == tid
+
+
+def test_find_active_task_fuzzy_below_threshold_returns_none():
+    tasks.add_task("сделать вёрстку", category="work")
+    # Очень разные тексты — no match
+    assert tasks.find_active_task_fuzzy("позвонить маме") is None
+
+
+def test_find_active_task_fuzzy_skips_done_tasks():
+    tid = tasks.add_task("вёрстка проекта", category="work")
+    tasks.complete_task(tid)
+    # Done task не выдаётся даже на 100% match
+    assert tasks.find_active_task_fuzzy("вёрстка проекта") is None
+
+
+def test_find_active_task_fuzzy_picks_best():
+    """Из нескольких живых task выбирает best score."""
+    tid1 = tasks.add_task("позвонить маме", category="social")
+    tid2 = tasks.add_task("позвонить врачу", category="health")
+    # Запрос ближе к врачу
+    assert tasks.find_active_task_fuzzy("позвонить врачу сегодня") == tid2
+    # Запрос ближе к маме
+    assert tasks.find_active_task_fuzzy("позвонить маме сейчас") == tid1
+
+
+def test_replay_tolerant_to_legacy_single_field(monkeypatch):
+    """Existing jsonl events с `parent_goal_id` (single string) — должны
+    нормализоваться в `parent_goal_ids` list при replay. Backward read-only,
+    write всегда новый формат."""
+    # Manually инжектируем legacy event через _store API
+    tid = "legacy12hex01"
+    tasks._store.append({
+        "action": "create",
+        "id": tid,
+        "text": "old task",
+        "parent_goal_id": "legacy-goal",
+    })
+    t = tasks.get_task(tid)
+    assert t is not None
+    assert t["parent_goal_ids"] == ["legacy-goal"]
+    # Legacy update event with parent_goal_id field
+    tasks._store.append({
+        "action": "update",
+        "id": tid,
+        "fields": {"parent_goal_id": "another-legacy"},
+    })
+    assert tasks.get_task(tid)["parent_goal_ids"] == ["another-legacy"]
 
 
 def test_add_task_strips_whitespace():
