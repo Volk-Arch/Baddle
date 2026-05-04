@@ -110,16 +110,51 @@ median_person.json:
 ```
 Adapter (Muse / OpenBCI BLE) ~5-8ч + железо $200-500.
 
-**B2. Video — facial / gaze / pupil.** Webcam через MediaPipe → micro-
-expressions (valence proxy), eye gaze (focus direction), pupil dilation
-(arousal/NE), blink rate (cognitive load). Sensor mappings:
+**B2. Video — TWO distinct streams.** Critical: webcam (selfie) и glasses
+gaze cam играют **очень разные роли**.
+
+*B2a. Selfie cam (self-monitoring):* MediaPipe → micro-expressions
+(valence proxy), pupil dilation (arousal/NE), blink rate (cognitive
+load), head pose (engagement). Mappings:
 ```json
 "facial_valence":         {"valence": 0.7},
-"gaze_focus_score":       {"aperture": 0.5},
 "pupil_dilation":         {"aperture": 0.6},
 "blink_rate_volatility":  {"plasticity": 0.4, "aperture": 0.3},
+"head_engagement":        {"gain": 0.4},
 ```
 ~5-10ч pipeline. Privacy: local-only, не leaves device.
+
+*B2b. Glasses / world cam (incoming worldview).* Это **revolutionizes
+signal direction**. Selfie measures **юзера**. Worldview measures **то
+с чем юзер резонирует прямо сейчас** — embodied wave буквально:
+
+- **Saccade patterns + gaze targets** → cone direction literally. Не
+  derived через прокси «aperture × frequency_regime». Сами координаты
+  gaze + dwell time = cone vector.
+- **Object recognition в gaze focus** через CLIP/SigLIP (frozen, local)
+  → semantic context. Baddle знает что юзер смотрит на ноутбук с code
+  → mode infers automatically. Не угадывает по чату.
+- **Scene transitions** = state transitions. Office → kitchen →
+  outdoors — каждое carries different state baseline. Posterior per
+  environment.
+- **Privacy preserved**: local CLIP inference, только object embeddings
+  + dwell stats leave inference, raw frames никогда не покидают
+  устройство.
+
+Mappings (semantic context + gaze):
+```json
+"gaze_dwell_concentration": {"aperture": 0.7},
+"gaze_target_complexity":   {"plasticity": 0.5},
+"scene_familiarity_score":  {"damping": 0.4, "hyst": 0.3},
+"scene_change_rate":        {"aperture": 0.5},
+```
++ semantic context vector (CLIP embedding) feeds высокоуровневые
+patterns (work env vs leisure vs social). ~10-15ч adapter (Apple
+Vision Pro / Meta Ray-Ban / Project Aria / web Tobii).
+
+Это **closer к настоящему резонатору** в metaphor: «волны окружающего
+мира перекатываются через структуру». Sensors не measure user-in-
+isolation — measure **user-in-environment**.
 
 **B3. Audio — voice prosody.** Microphone → librosa real-time → speech
 rate, pitch variance, voice energy, pause density:
@@ -272,6 +307,363 @@ Night cycle уже implemented. Reframe explicitly как resonance replay:
 **existing functionality более sharp framing** — не new code, обновить
 docstrings + understanding.
 
+### Группа G — Generator (active wave production)
+
+**Это самая концептуально радикальная часть.** Текущий Baddle —
+**reactive система**: ждёт input, отвечает. Резонатор + генератор =
+**closed-loop active system** что **имеет внутреннюю жизнь**. Биологи
+называют это default mode network — мозг spontaneously oscillates
+когда сенсоры тихие. Эндогенные ритмы.
+
+Уже частично есть в Baddle (DMN tick, night_cycle, scout pump) — но
+это **scheduled detection cycles**, triggered timer'ом, не emerge
+spontaneously от resonator dynamics. True generator имеет **own
+attractor dynamics**.
+
+**G1. Stochastic state evolution (Langevin-style background process).**
+Между inputs state vector evolves via stochastic differential equation:
+
+```
+dx/dt = -∇U(x) + σ·dW
+        ↑              ↑
+    drift к           noise
+    attractors        (stochastic)
+```
+
+`U(x)` — energy landscape carved by personal posteriors. Hebbian-deep
+басейны = often-visited states (твои canonical modes). Между ними
+attractor transitions via thermal fluctuations.
+
+Эффект: даже без input state не статичен — **wanders по landscape**.
+Trajectory crosses interesting regions → can surface как spontaneous
+suggestion. Currently DMN ticks discrete intervals; SDE — always-on
+background process. ~5-8ч (numerical SDE solver, energy estimation).
+
+**G2. Predictive rollouts — generative arm of active inference.**
+Active inference framework: **agent acts to make predictions come
+true**. Generated state = predicted future. Каждый tick:
+
+1. Current state → roll out N possible futures via SSM transition
+   model (~30-second to 1-hour horizons)
+2. Score each rollout по predicted free energy (= future PE)
+3. If best rollout much better than current → surface action proposal
+4. If current trajectory headed к bad region → preemptive warning
+
+Это **не requires input**. Background generator continuously simulates
+«what if?». Surface only когда signal-to-noise high. ~6-10ч (SSM
+transition + scoring + surfacing logic).
+
+**Replaces** observation_suggestions + plan_reminder pattern: вместо
+hand-coded triggers, эти emerge из rollout scoring naturally.
+
+**G3. Coupled oscillators между scales (slow / mid / fast).**
+Multi-scale state vector (см. Refined architectural framing) уже
+hints at this. Make explicit: cross-scale coupling формирует
+**harmonics**:
+
+- Slow drift modulates mid-scale oscillation frequency
+- Mid-scale envelope modulates fast amplitude
+- Fast PE spikes can perturb mid baseline (bottom-up)
+- Slow can damp mid oscillations (top-down stability)
+
+Implementation: 3 nested Kuramoto-like coupled oscillators. Each scale
+has own frequency но couplings mean они lock-step. Phase coherence
+across scales = «состояние whole». Loss coherence = drift, fragmentation.
+
+~8-12ч если делать as proper SDE system. ~3-5ч if simple coupled EMAs.
+Mostly framing reorganization existing components.
+
+**G4. Spontaneous question generation.** Generator может **проактивно
+формировать questions для юзера** based on internal landscape gaps:
+
+- Если posterior variance в axis X высокая (low confidence) →
+  generator probes для clarifying observation
+- Если recent state trajectory novel (out-of-distribution от history)
+  → ask «что-то изменилось?»
+- Если detected pattern but не has labeled context → ask for naming
+
+Это extension W16.2 analogy_probe but **driven by internal information
+gain**, не predefined deficit_kind. Currently 5 probe types hand-coded;
+generator surfaces probes когда **уменьшит uncertainty maximally**.
+
+~5-8ч. Trades hand-tuned probe types на information-theoretic
+selection.
+
+**G5. Counter-wave generation (intentional perturbation).**
+Уже намечено в C4 (drown-out reset), но more general. Generator может
+**intentionally inject specific patterns** в state:
+
+- Stuck pattern detected (high autocorrelation в state, no transitions)
+  → inject orthogonal counter-wave to break out
+- Anxiety spiral (PE growing exponentially) → inject calming pattern
+  (slow oscillation, low frequency) — like meditation prompt
+- Boredom (low information rate) → inject novel attractor probe
+- Pre-sleep transition assistance — generator guides slow oscillation
+  ramp-up to facilitate sleep onset
+
+Programmatic intervention layer. Counter-wave = inverse of current
+problematic pattern. ~4-6ч (pattern matching + inverse generation).
+
+**G6. Imagination — combinatorial replay для novelty.**
+Memory holds past (state, action, outcome) triples. Imagination =
+**combine memory fragments** через resonance pattern matching, generate
+**novel combinations** что never actually happened но physically
+plausible (don't violate energy landscape constraints).
+
+Use case: brainstorm mode generates hypothetical scenarios. Insight
+generation. Creative recombination. Это и есть Qwen's «свободное
+вспоминание из шума» — generator wandering memory space.
+
+~5-8ч. Builds on existing pump.scout but explicit как imagination
+function.
+
+**Generator architecture summary:**
+
+```
+       ┌─────────────────────────────────────────┐
+       │     Background Generator (always-on)    │
+       │                                         │
+       │  ┌──────────┐    ┌────────┐    ┌─────┐ │
+       │  │ SDE walk │───▶│Rollout │───▶│Score│ │
+       │  │ (G1)     │    │  (G2)  │    │     │ │
+       │  └──────────┘    └────────┘    └──┬──┘ │
+       │                                    │    │
+       │  Coupled oscillators (G3) ◀────────┘    │
+       │                                          │
+       │  ▲ Question / Counter-wave / Imagination │
+       │  │ (G4 / G5 / G6) — surfaced когда       │
+       │  │ signal-to-noise high                  │
+       │  ▼                                       │
+       └──┼──────────────────────────────────────┘
+          │
+          ▼
+     Output: spontaneous suggestions / probes / interventions
+```
+
+**Connection к active inference:** generative model **literally
+generates** predictions. Agent's behavior = **acting to make predictions
+match world**. Generator arm = explicitly named generative model.
+Posterior arm (existing PersonalState) = inference. Together — full
+active inference loop.
+
+**Эффект для юзера:** Baddle перестаёт быть passive responder.
+Появляются:
+- Spontaneous observations («заметил что вечером ты обычно делаешь
+  X — может попробуем Y?»)
+- Proactive interventions (counter-wave при stuck patterns)
+- Imagination prompts («что если бы X?»)
+- Predictive warnings («trajectory headed к burnout, давай разгрузим»)
+
+Это **closer к companion** чем к assistant. Имеет внутреннюю жизнь
+независимо от твоего input.
+
+---
+
+## Refined architectural framing
+
+Synthesized после initial draft. **Это переоформление, не new ideas** —
+clarifies framework что underpins всё выше.
+
+### 7-stream organization (вместо flat «multi-modal»)
+
+Currently «multi-modal» framing flat — все signals равноправны. Better:
+**3 distinct streams с разной ролью** (matches active inference
+literature: exteroception / interoception / proprioception):
+
+```
+World stream:   gaze video (B2b) + ambient audio + incoming text
+                → «что в окружении сейчас»
+                → объекты, scene, conversation context
+
+Body stream:    HRV + EEG + facial expression + voice prosody + pupil
+                → «состояние тела»
+                → внутренние ритмы, arousal, fatigue
+
+Self stream:    user typed messages + clicks + actions (modes, completions)
+                → «explicit намерения»
+                → conscious behavior, declared goals
+```
+
+Каждый поток feeds dedicated PE channel. Дissonance возникает когда
+streams **не coherent**: body relaxed + world chaotic + self frustrated
+→ dissonance pattern «environment doesn't match body state». Currently
+Baddle has 4 PE channels (hrv/chat/plan/capacity), но они не organized
+по этим streams. Reorganize → cleaner.
+
+### Multi-scale state — slow / mid / fast (explicit)
+
+Real biology has **separate frequency bands** для разных processes.
+Baddle currently conflates them. Wave layer должен treat explicitly:
+
+| Scale | Period | Что captures | В Baddle сейчас |
+|---|---|---|---|
+| **Slow** | days-weeks | personal traits, baseline calibration | personal posterior |
+| **Mid** | minutes-hours | mood, capacity, fatigue cycles | EMAs (но conflated) |
+| **Fast** | seconds-subsec | gaze, micro-arousal, instantaneous PE | sync_fast (частично) |
+
+Each scale has own update rate, own resonance dynamics:
+- Slow: Bayesian posterior update on aggregated daily summaries
+- Mid: EMA с decay 0.9-0.95 (текущее)
+- Fast: instantaneous attention pointer, no smoothing
+
+Cross-scale coupling (см. G3) captures harmonics — fast PE spike
+sustained → mid arousal increases → если pattern repeats → slow
+posterior shifts baseline.
+
+### Inverse problem (C3) = conditioned retrieval, не gradient search
+
+Original C3 framing predполагал gradient search в state space —
+computationally heavy и unstable. **Cleaner:** Action Memory уже
+хранит `(state_before, action, state_after)` triples. Inverse query:
+
+```
+User: "как войти в flow?"
+↓
+Encode "flow" → target_state vector
+↓
+Retrieve from Action Memory: actions where state_after ≈ target,
+sorted by similarity (cosine over state vectors)
+↓
+Filter: only actions feasible from current state
+(state_before ≈ current_state)
+↓
+Suggest top-k actions
+```
+
+**Просто retrieval с двумя cosines.** No gradient, no inverse model
+needed. Использует data Baddle уже собирает. Effort drop с ~5-7ч до
+~2-3ч. Predictively честно — рекомендуем что **actually работало
+для тебя**, не theoretical optima.
+
+### Personal layer = LoRA adapter, не custom Hebbian
+
+Conversation Qwen showed manual numpy weight updates. Modern ML:
+
+- **Frozen world models:** CLIP / SigLIP (vision), Whisper (audio),
+  small LLM (text). Encode world knowledge.
+- **Personal adapter = LoRA** (~10-50MB) поверх. Trains на твоих
+  interactions through gradient descent.
+- **Soul file = adapter weights**. Portable, encryptable, single-file.
+
+```python
+# Pseudocode
+base_clip = load_frozen("clip_vit_b32")        # World vision knowledge
+personal_adapter = LoRA(base_clip, rank=8)     # Tiny personal layer
+personal_adapter.fit(my_gaze_data)              # Hebbian-like через gradient
+torch.save(personal_adapter, "soul.pt")         # 30MB portable file
+```
+
+Multiple LoRAs **компонируются**. Mode adapters (work/rest/creative) —
+отдельные LoRA, blendable runtime.
+
+**Hybrid с existing PersonalState:**
+- PersonalState posterior — explicit substrate axes (current,
+  transparent, debuggable)
+- LoRA adapters — high-dim semantic patterns (gaze content, voice
+  timbre, text style)
+
+Both contribute к state vector. Posterior — interpretable scalars.
+LoRA — black-box semantic embeddings. **Complementary, не replace.**
+
+### Active Inference framework — explicit naming
+
+**Friston's Active Inference** уже underlies Baddle implicitly:
+- РГК = generative model of self
+- PE channels = prediction errors
+- Capacity zones = available free energy
+- Action selection = minimize expected free energy
+- Posterior update = Bayesian inference
+
+Just **never named explicitly** в коде/docs. Naming clarifies single
+optimization objective: every component contributes к minimizing free
+energy. Это **one principle что unifies всё** — sensors, posteriors,
+actions, generation, memory query, response filtering.
+
+Practical implication: design new components asking «как это снижает
+expected free energy?». Если не даёт ответ — component не нужен.
+
+### State-space model framing — wave layer compute
+
+Conversation Qwen'а assumed LLM as primary tool. Modern alternative
+(2023+): tiny **state-space models** (Mamba, S5, RWKV) handle long
+sequences efficiently без attention quadratic cost.
+
+Implication для Baddle:
+- Wave layer как small SSM (~50MB) processing streaming inputs
+- LLM (16GB) called **only когда нужен fact retrieval** или generative
+  response
+- 95% interaction handled state-space-only — instantaneous latency,
+  no API calls
+
+Это меняет economics. LLM becomes expensive **specialized tool**
+invoked sparingly. Wave layer always-on, lightweight. На современном
+hardware (M3 / RTX) wave layer real-time локально.
+
+### Идеальная архитектура — synthesized
+
+```
+                          ┌─ World stream (gaze + audio + text in)
+                          │     ↓ frozen encoders (CLIP/SigLIP/Whisper)
+                          ├─ Body stream (HRV / EEG / face / voice)
+INPUTS  ───────────►──────┤     ↓ sensor adapters
+                          ├─ Self stream (user msg / actions / mode)
+                          │     ↓
+                          ▼
+                  ┌────────────────────┐
+                  │  Multi-scale state │
+                  │  - slow (posteriors)
+                  │  - mid (EMAs)
+                  │  - fast (PE pointers)
+                  └────────┬───────────┘
+                           │
+                           ▼
+                  ┌────────────────────┐  ◄────┐
+                  │ Personal adapter   │       │
+                  │ (transition model) │       │ Generator (G1-G6)
+                  │ + LoRA, ~30MB      │       │ injects spontaneous
+                  └────────┬───────────┘       │ patterns
+                           │                   │
+                           ▼                   │
+                  ┌────────────────────┐       │
+                  │  Updated state +   │───────┘
+                  │  predicted next    │  ← active inference loop
+                  └─┬───────┬────────┬─┘
+                    │       │        │
+            ┌───────┘       │        └────────┐
+            ▼               ▼                 ▼
+      ACTION POLICY    LLM CONDITIONING    MEMORY QUERY
+      (C3 inverse =    (state → prompt    (C1 resonance
+      retrieval over   prefix + filter)   recall via
+      action memory)                       cosine)
+            │               │                 │
+            └───────────────┼─────────────────┘
+                            │
+                            ▼
+                     OUTPUT to user (or spontaneous emission)
+```
+
+**Размеры:**
+- Frozen encoders: ~500MB-1GB total (CLIP/SigLIP/Whisper)
+- Personal adapter: ~30MB (portable soul.pt)
+- LLM: 16GB+ (called on-demand only)
+- State vector: 256 bytes-1KB per snapshot
+
+**Single objective:** minimize free energy (= maximize future
+predictability of all 3 streams).
+
+**Все existing Baddle components map в это:**
+- РГК + PersonalState → multi-scale state node (slow scale)
+- 4 PE channels → 3 streams reorganized (consolidate hrv+capacity →
+  body, plan→self+world)
+- Detectors → action policy module + dissonance generic (D1)
+- Sensor stream → encoders
+- LLM call → conditioned via state vector
+- DMN cycles → generator loop (G1-G6)
+
+**Migration:** не rewrite — **rename + add LoRA adapter slot + add
+gaze stream + add generator loop**. ~70% уже есть, framework just
+makes it coherent.
+
 ---
 
 ## Что упрощается
@@ -355,13 +747,25 @@ docstrings + understanding.
 - A3 response filter
 - ~10-15ч. **A/B compare** против current path. Proceed only if wins.
 
-**Phase 5: simplification (если Phase 4 validates).**
+**Phase 5: generator (active wave production).**
+- G1 stochastic state evolution (Langevin SDE between inputs)
+- G2 predictive rollouts (always-on candidate futures)
+- G4 spontaneous question generation (information-gain driven probes)
+- G5 counter-wave intervention (stuck pattern breaker)
+- ~15-25ч. **Это reframes DMN as continuous generator** — closed-loop
+  active system. Most concept-radical phase: Baddle перестаёт быть
+  reactive, обретает internal life.
+
+**Phase 6: simplification (если Phase 4-5 validate).**
 - D1 generic dissonance detector (replaces ~half specific detectors)
 - D2 old nodes embedding-only
 - D3 modes UI as override-only
+- D4 unified PE-derived urgency
+- G3 explicit coupled oscillators между scales (refactor existing EMAs)
+- G6 imagination via memory recombination
 - ~15-20ч. **Replace existing** — first irreversible step.
 
-**Phase 6: federation (long-term, после 2-го user).**
+**Phase 7: federation (long-term, после 2-го user).**
 - E3 multi-user resonance
 - Marketplace concepts
 
@@ -386,6 +790,134 @@ docstrings + understanding.
 
 5. **Performance — query latency.** Wave-mediated pathway adds steps.
    Budget: 200-500ms acceptable для chat responses. Profile early.
+
+---
+
+## Existing Baddle через wave lens
+
+Systematic walkthrough всех subsystems после wave-overlay reframe.
+Surprise: **большая часть Baddle уже implicitly wave-native**. Wave
+overlay не requires rewrite — это **explicit naming + small additions**
+поверх existing investment.
+
+### Уже wave-native (no changes needed, reframe docstrings)
+
+| Subsystem | Wave interpretation |
+|---|---|
+| `substrate/rgk.py` `Resonator` | Прямо резонатор: 5 chem axes + R/C bit + balance(). Vector(), update_mode() — wave dynamics |
+| `substrate/rgk.py` `_UserSubstrateProjection` | Posterior-projected resonator — `posterior.mean` IS wave amplitude per axis |
+| `substrate/personal_state.py` PersonalState | Hebbian-канавка через Bayesian update. `update()` = «волны интерферирующие конструктивно усиливают друг друга» |
+| `substrate/ema.py` EMA | Low-pass filter — wave smoothing. Trivially wave |
+| `substrate/distinct.py` | Pairwise resonance similarity. `distinct(a, b) < tau_in` = phase-locked, `> tau_out` = anti-phase. Already wave language |
+| `substrate/precision_map.py` | 4F + syndrome anchors = **resonance basins** в state space. Proximity vector = phase distance к каждому |
+| `capacity/loop_engine.py` | **5 coupled oscillators!** R1_Flow, R2_Stress, B1_Homeostasis, B3_Recovery, B4_Calibration — каждый own dynamics. `select_dominant` lateral inhibition = phase competition. **Это Kuramoto-like architecture в чистом виде** |
+| `capacity/policy_router.py` | Dominant oscillation → policy. Phase-locked behavior selection |
+| `sensors/stream.py` | Unified wave input aggregator. Multi-source → weighted aggregate |
+| `sensors/manager.py` | HRV manager — incoming body wave |
+| `process/nand.py` | **Distinct-zone classification**: CONFIRM = phase-locked thoughts, EXPLORE = harmonics, CONFLICT = anti-phase. Already wave language |
+| `process/dmn_runners.py` | DMN walks по графу — **default mode network wandering**. Existing generator-like behavior |
+| `process/night_cycle.py` | REM consolidation = wave replay при sleep |
+| `process/sentiment.py` | LLM-based valence inference = phase relative to neutral |
+| `process/signals.py` | Signal envelope — wave emission pulse |
+| `memory/state_graph.py` | Trajectory через state space — wave history |
+| `memory/workspace.py` | STM scope — short-term resonance buffer перед crystallization в graph |
+| `transfer/analogies.py` | Probe injection = resonance question что requires phase response. `deficit_kind` = identified weak harmonic |
+
+**Главный обнаруженный insight:** `capacity/loop_engine.py` это **literally Kuramoto-style coupled oscillators** с lateral inhibition. 5 loops c distinct dynamics, dominant via competition. Уже implemented full active inference loop substrate.
+
+### Natural extensions (small refactor / explicit naming)
+
+| Subsystem | Что добавить |
+|---|---|
+| `substrate/modes.py` (14 modes discrete) | Continuous blend через named_state proximity (D3) |
+| `substrate/horizon.py` CognitiveState | Multi-scale state explicit (slow/mid/fast в separate fields), коupled с loop_engine |
+| `process/detectors.py` (14 detectors) | Generic dissonance dispatcher (D1) replaces ~half. Specific что remain — coherence_crit, plan_reminder, recurring_lag |
+| `process/dmn_runners.py` | Reframe как continuous SDE generator (G1+G2). Currently 10-min discrete tick — make always-on background process |
+| `process/nand.py` | Per-axis tau_in/tau_out (5D phase locking) instead of scalar. Already in spec design rationale |
+| `process/cognitive_loop.py` heartbeat | Frequency-aware tick rate (slow when calm, fast when high PE) instead of fixed 60s |
+| `memory/graph_logic.py` | Embedding-only old nodes (D2) — text reconstructable от resonance pattern |
+| `transfer/analogies.py` | Information-gain driven probe selection (G4) instead of hand-coded deficit_kinds |
+| `process/intent_router.py` | Phase recognition framing — which waveform user produces |
+| `process/task_state_match.py` | Continuous fit score replaces state_bucket discrete |
+| `storage/recurring.py` | Explicit period encoded as oscillator frequency. Recurring goal = persistent low-frequency oscillation |
+
+### Mismatches / friction points
+
+| Component | Mismatch | Wave fix |
+|---|---|---|
+| Mode picker UI (frontend) | User picks discrete mode, overrides state-derived inference | Mode dropdown becomes optional override; primary path = state-derived blend |
+| Time-based scheduling (DMN 10мин, briefing 20ч) | Clock-driven, не state-driven | State-condition triggers — fire когда state ready (e.g. briefing когда morning posterior settled), not просто часов |
+| `wake_hour` profile field | User-declared fixed hour | Derive от actual wake patterns (когда юзер actually starts producing input после long quiet) |
+| User cone visualization | Только Baddle cone rendered, нет user cone | Cascade зеркал full — render obe cones + resonance overlap (already в Active candidates) |
+| `_data/reset` legacy thinking | Discrete reset event | Wave: «reset» = directed counter-wave injection (G5), не wipe |
+| Frontend mode switcher | Modal switch ceremony | Continuous blend — mode emerges from state, dropdown only override |
+
+### Already-generator components (Group G partial implementation)
+
+Surprise: Baddle уже имеет нескольких generator-like behaviors. **Не
+emerge from current state** (G1 Langevin), но scheduled triggers что
+produce output без user input:
+
+| Component | Generator role | Что нужно для G1-G6 alignment |
+|---|---|---|
+| `dmn_runners._run_dmn_continuous` | Discrete DMN tick walks graph, emits bridge signals | Continuous SDE between input events (G1) |
+| `dmn_runners._run_dmn_deep_research` | Deep research generation cycle | Rollout-based scoring (G2) instead of trigger conditions |
+| `dmn_runners._run_dmn_converge` | Convergence emission | Same — rollout-based |
+| `night_cycle.run_night_cycle` | REM consolidation, scout pumps, archive rotation | Already aligned. Reframe as resonance pattern crystallization |
+| `pump.scout` | Scout exploration mode | Generator imagination function (G6) |
+| `transfer/analogies.pick_analogy` | Probe selection с rate limiting | Information-gain selection (G4) |
+| `process/suggestions.collect_suggestions` | LLM-based observation suggestions | Could route through generator scoring |
+
+**Это значит generator существует partially**. Just discrete-ticked
+instead of continuous, scheduled instead of state-driven, hand-coded
+instead of free energy-derived. Phase 5 (generator) = **reorganization
++ continuous-ification** существующего, не green-field implementation.
+
+### Surprise findings
+
+1. **Loop engine = full Kuramoto dynamics implementation already.**
+   `capacity/loop_engine.py` имеет 5 coupled oscillators с lateral
+   inhibition. `select_dominant` = phase-competition winner. `B4_Calibration`
+   loop adapts weights via Welford running stats — это и есть Hebbian
+   learning rate over oscillation observations. **Этот код буквально
+   wave architecture в чистом виде** — просто никогда так не назван.
+
+2. **NAND already in wave language.** `distinct()` zones map directly
+   к phase relationships. CONFIRM = phase-locked (merge). EXPLORE =
+   harmonics (elaborate). CONFLICT = anti-phase (branch). Single
+   algorithm для всех 14 modes — modes только switch thresholds. Это
+   **physically correct** wave thinking model.
+
+3. **State graph = wave trajectory log.** Каждый записанный state —
+   point на trajectory через state space. State graph traversal =
+   walking past wave shapes. Resonance recall (C1) — просто state
+   graph similarity search.
+
+4. **PersonalState evidence accumulation = literally Hebbian deepening.**
+   Posterior precision growth = wave attractor basin становится
+   глубже. Conversation Qwen'а manual numpy weight updates — Baddle
+   уже имеет proper Bayesian version с CLT-light gates.
+
+5. **Sensor stream = wave input pipeline ready.** Уже unified, multi-
+   source weighted aggregator. Adding modality (EEG/video/audio) =
+   adapter only.
+
+### Что это значит для plan
+
+Migration не «build wave overlay over reactive system». Migration =
+**explicit naming what's already there + filling small gaps**:
+
+- **Phase 1-3** (read-only, queryable, multi-modal) — pure additive,
+  ~30-50ч total, использует существующую architecture
+- **Phase 4** (wave-mediated interaction) — refactor LLM prompt path
+  использовать state vector, ~10-15ч
+- **Phase 5** (generator) — continuous-ification existing DMN /
+  night_cycle / scout, ~15-25ч
+- **Phase 6** (simplification) — collapse редundancies, ~15-20ч
+
+Total **~70-110ч across phases**. Spread за месяцы, validation между
+phases. **Каждая phase ships independently** — partial value at every
+step.
 
 ---
 
