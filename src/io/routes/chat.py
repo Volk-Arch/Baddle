@@ -581,7 +581,7 @@ def assist():
     response = _response_for_mode(mode_id, message, lang)
 
     # Slice 9 audit fix: continuous pressure gate (≥ OVERLOAD_PRESSURE_HIGH) —
-    # same threshold as detect_capacity_red_state. Slice 1 missed это место (UI route).
+    # same threshold as detect_overloaded_state. Slice 1 missed это место (UI route).
     from ...capacity.cognitive_load import OVERLOAD_PRESSURE_HIGH
     warnings = []
     capacity = ctx.get("capacity") or {}

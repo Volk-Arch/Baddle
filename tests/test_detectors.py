@@ -8,7 +8,6 @@
 Stub'ы вместо real cognitive_loop / hrv_manager / plans — детекторы pure
 functions, их легко тестировать с минимальным окружением.
 """
-from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 

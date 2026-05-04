@@ -240,8 +240,8 @@ def detect_overloaded_state(ctx: DetectorContext) -> Optional[Signal]:
             pass
         regime_off = regime in ("rest", "protect", "confess")
 
-        # Heavy goal lookup только если capacity overloaded (gate from old
-        # detect_low_capacity_heavy — heavy-postpone имеет смысл при load).
+        # Heavy goal lookup только если capacity overloaded — heavy-postpone
+        # имеет смысл при load (иначе нечего откладывать на свежую голову).
         heavy_goal = None
         if capacity_overloaded:
             try:

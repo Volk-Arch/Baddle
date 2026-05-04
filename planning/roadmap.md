@@ -184,7 +184,7 @@ Single source of truth для tactical fixes — отклонения от ди�
 
 ## 🎯 Remaining closure groups
 
-**Closed history (todo-20):** Phase 0 (TD #45), Phase A (9 mechanical drops), Phase B (7 magic-number consolidation), Phase E (7 deferred decisions), Phase C (#22, #34, #35, #36, #39, #47), **W10 wave** (UserState class shim removed), **Phase D полностью** (#37 4F gate, #31 Resonator dup, #20 probe priority queue, #18 nand single feed, #19 aux axes Slice 0g++ migration, #21 substrate thread safety, #28 overload cluster merge). Total **32 TDs + 1 wave out of active**. См. `git log` для per-row rationale.
+**Closed history (todo-20):** Phase 0 (TD #45), Phase A (9 mechanical drops), Phase B (7 magic-number consolidation), Phase E (7 deferred decisions in Decisions table), Phase C (#22, #34, #35, #36, #39, #47), **W10 wave** (UserState class shim removed), **Phase D полностью** (#37 4F gate, #31 Resonator dup, #20 probe priority queue, #18 nand single feed, #19 aux axes Slice 0g++ migration, #21 substrate thread safety, #28 overload cluster merge). **37 TDs phase-closed + 1 wave**, **32 of which were earlier listed в active table** (rest были mechanical drops без TD#). См. `git log` для per-row rationale.
 
 Phase D fully drained — todo-20 architectural work закрыт.
 

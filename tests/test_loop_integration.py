@@ -225,8 +225,6 @@ def test_dmn_eligible_gates_heavy_detectors(tmp_path):
     )
     from types import SimpleNamespace
 
-    user = SimpleNamespace(_last_input_ts=None, hrv_surprise=0.0)
-    # neuro field удалён в W4
     rgk = SimpleNamespace(silence_press=0.0)
     loop = SimpleNamespace()
     ctx = DetectorContext(now=1_000_000.0,
