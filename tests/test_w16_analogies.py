@@ -49,6 +49,10 @@ def _reset_rate_limit_state(monkeypatch, tmp_path):
     _TARGET_EMB_CACHE.clear()
     log_file = tmp_path / "analogies_log.jsonl"
     monkeypatch.setattr("src.transfer.analogies.ANALOGIES_LOG_FILE", log_file)
+    # JsonlStore primitive держит свою копию path — патчим тоже (Crystal
+    # Pass 2026-05-01 pattern, см. conftest.py).
+    from src.transfer import analogies as _analogies
+    monkeypatch.setattr(_analogies._store, "path", log_file)
     monkeypatch.setattr("src.llm.api_backend.api_get_embedding", lambda text: [])
     yield log_file
 
@@ -142,6 +146,8 @@ def test_apply_response_writes_log(tmp_path, monkeypatch):
     """answer event пишется в jsonl с before/after axes."""
     log_file = tmp_path / "log.jsonl"
     monkeypatch.setattr("src.transfer.analogies.ANALOGIES_LOG_FILE", log_file)
+    from src.transfer import analogies as _analogies
+    monkeypatch.setattr(_analogies._store, "path", log_file)
 
     r = РГК()
     q = get_question("empty_ideal_day")

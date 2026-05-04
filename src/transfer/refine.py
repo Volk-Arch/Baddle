@@ -15,18 +15,18 @@ Pipeline:
 """
 from __future__ import annotations
 
-import json
 import logging
-import time
 from typing import Optional
 
 from ..storage.paths import DATA_DIR
+from ..storage.jsonl_store import JsonlStore
 from ..llm.prompts import NO_THINK
-from .analogies import ANALOGIES_LOG_FILE
+from . import analogies as _analogies
 
 log = logging.getLogger(__name__)
 
 REFINEMENTS_LOG_FILE = DATA_DIR / "feedback_refinements.jsonl"
+_refinements_store = JsonlStore(REFINEMENTS_LOG_FILE, log_prefix="refine")
 
 # Min examples needed для meaningful refinement. Меньше — fallback to generic.
 MIN_EXAMPLES_FOR_REFINE = 1
@@ -40,29 +40,13 @@ MAX_EXAMPLES = 5
 def pull_resonance_examples(limit: int = MAX_EXAMPLES) -> list[dict]:
     """Top-N accepted analogy answers — стиль юзера.
 
-    Читает analogies_log.jsonl (newest first), фильтрует event="answer" +
-    accepted=True. Возвращает list of {text, target_state, resonance, ts}.
-    Если файл отсутствует / нет accepted entries → пустой list.
+    Читает analogies_log.jsonl (newest first) через analogies JsonlStore,
+    фильтрует event="answer" + accepted=True. Возвращает list of
+    {text, target_state, resonance, ts}. Если нет accepted entries → [].
     """
-    if not ANALOGIES_LOG_FILE.exists():
-        return []
-    try:
-        with open(ANALOGIES_LOG_FILE, "r", encoding="utf-8") as f:
-            lines = f.readlines()
-    except Exception as e:
-        log.warning(f"[refine] read analogies_log failed: {e}")
-        return []
-
     out: list[dict] = []
     # Reverse: newest first
-    for line in reversed(lines):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            e = json.loads(line)
-        except Exception:
-            continue
+    for e in reversed(_analogies._store.read_all()):
         if e.get("event") != "answer":
             continue
         if not e.get("accepted"):
@@ -162,20 +146,15 @@ def refine_via_llm(original: str,
 def log_refinement(original: str, refined: Optional[str],
                     examples: list[dict], lang: str,
                     reason: str = "rephrase_requested") -> None:
-    """Append-only log в feedback_refinements.jsonl. Caller вызывает после
-    LLM call. refined может быть None — фиксируем неудачу тоже."""
-    try:
-        REFINEMENTS_LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(REFINEMENTS_LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(json.dumps({
-                "ts": time.time(),
-                "reason": reason,
-                "lang": lang,
-                "original": original[:1000],
-                "refined": (refined or "")[:1000],
-                "ok": bool(refined),
-                "examples_used": len(examples),
-                "examples_preview": [e.get("text", "")[:80] for e in examples[:3]],
-            }, ensure_ascii=False) + "\n")
-    except Exception as e:
-        log.warning(f"[refine] log append failed: {e}")
+    """Append-only log в feedback_refinements.jsonl через JsonlStore primitive.
+    Caller вызывает после LLM call. refined может быть None — фиксируем
+    неудачу тоже."""
+    _refinements_store.append({
+        "reason": reason,
+        "lang": lang,
+        "original": original[:1000],
+        "refined": (refined or "")[:1000],
+        "ok": bool(refined),
+        "examples_used": len(examples),
+        "examples_preview": [e.get("text", "")[:80] for e in examples[:3]],
+    })

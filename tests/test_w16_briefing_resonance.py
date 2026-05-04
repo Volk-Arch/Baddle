@@ -25,6 +25,9 @@ def _reset_analogies_state(monkeypatch, tmp_path):
     _TARGET_EMB_CACHE.clear()
     log_file = tmp_path / "analogies_log.jsonl"
     monkeypatch.setattr("src.transfer.analogies.ANALOGIES_LOG_FILE", log_file)
+    # JsonlStore primitive держит свою копию path — патчим тоже.
+    from src.transfer import analogies as _analogies
+    monkeypatch.setattr(_analogies._store, "path", log_file)
     yield log_file
 
 

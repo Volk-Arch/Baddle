@@ -20,8 +20,12 @@ def _setup_paths(monkeypatch, tmp_path):
     log_file = tmp_path / "analogies_log.jsonl"
     refine_file = tmp_path / "feedback_refinements.jsonl"
     monkeypatch.setattr("src.transfer.analogies.ANALOGIES_LOG_FILE", log_file)
-    monkeypatch.setattr("src.transfer.refine.ANALOGIES_LOG_FILE", log_file)
     monkeypatch.setattr("src.transfer.refine.REFINEMENTS_LOG_FILE", refine_file)
+    # JsonlStore primitive держит свою копию path — патчим оба stores.
+    from src.transfer import analogies as _analogies
+    from src.transfer import refine as _refine
+    monkeypatch.setattr(_analogies._store, "path", log_file)
+    monkeypatch.setattr(_refine._refinements_store, "path", refine_file)
     yield {"analogies": log_file, "refinements": refine_file}
 
 
