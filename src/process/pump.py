@@ -17,7 +17,7 @@ from ..memory.graph_logic import (
     _graph, _graph_generate, _clean_thought,
     cosine_similarity, touch_node,
 )
-from ..llm.prompts import _p
+from ..llm.prompts import _p, NO_THINK
 
 log = logging.getLogger(__name__)
 
@@ -181,8 +181,7 @@ def _expand_cloud(source_text: str, existing: list[str], lang: str,
     return new_texts
 
 
-_BRIDGE_PROMPT_RU = """/no_think
-У меня две группы понятий, связанные с двумя разными идеями.
+_BRIDGE_PROMPT_RU = NO_THINK + """У меня две группы понятий, связанные с двумя разными идеями.
 
 Идея A: {text_a}
 Контекст A:
@@ -196,8 +195,7 @@ _BRIDGE_PROMPT_RU = """/no_think
 Не пересказывай контексты. Каждая ось — на которой обе идеи оказываются точками.
 Ответь списком из 3 коротких формулировок, каждая на новой строке. Без нумерации."""
 
-_BRIDGE_PROMPT_EN = """/no_think
-I have two groups of concepts related to two different ideas.
+_BRIDGE_PROMPT_EN = NO_THINK + """I have two groups of concepts related to two different ideas.
 
 Idea A: {text_a}
 Context A:

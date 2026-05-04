@@ -21,6 +21,7 @@ import time
 from typing import Optional
 
 from ..memory.graph_logic import _graph
+from ..llm.prompts import NO_THINK
 from .signals import Signal
 
 log = logging.getLogger(__name__)
@@ -205,7 +206,7 @@ class DMNRunnersMixin:
                         break
                     goal_text = nodes[goal_idx].get("text", "")
                     res, _ = _graph_generate(
-                        [{"role": "system", "content": "/no_think"},
+                        [{"role": "system", "content": NO_THINK.rstrip()},
                          {"role": "user",
                           "content": f"Тема: {goal_text}\nСгенерируй 3 гипотезы, по одной на строке."}],
                         max_tokens=2000, temp=0.7, top_k=40,
@@ -219,7 +220,7 @@ class DMNRunnersMixin:
                     if 0 <= target < len(nodes):
                         t_text = nodes[target].get("text", "")
                         res, _ = _graph_generate(
-                            [{"role": "system", "content": "/no_think"},
+                            [{"role": "system", "content": NO_THINK.rstrip()},
                              {"role": "user",
                               "content": f"Углуби: «{t_text}». Дай 2 evidence."}],
                             max_tokens=2000, temp=0.5, top_k=30,
@@ -242,7 +243,7 @@ class DMNRunnersMixin:
                     if 0 <= target < len(nodes):
                         t_text = nodes[target].get("text", "")
                         res, _ = _graph_generate(
-                            [{"role": "system", "content": "/no_think"},
+                            [{"role": "system", "content": NO_THINK.rstrip()},
                              {"role": "user",
                               "content": f"Гипотеза: {t_text}\nFOR/AGAINST/SYNTHESIS. 3 строки."}],
                             max_tokens=2000, temp=0.4, top_k=20,

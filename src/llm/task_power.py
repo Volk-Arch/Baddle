@@ -22,11 +22,13 @@ import logging
 import re
 from typing import Optional
 
+from .prompts import NO_THINK
+
 log = logging.getLogger(__name__)
 
 
 _PROMPT_RU_BASE = (
-    "/no_think\n"
+    NO_THINK +
     "Оцени задачу по двум скалярам ∈ [0.0, 1.0]:\n"
     "- V (volume / объём): 0.0=одно действие 1мин, 0.5=обычная задача "
     "30-60мин, 1.0=marathon много шагов / много контента.\n"
@@ -35,7 +37,7 @@ _PROMPT_RU_BASE = (
 )
 
 _PROMPT_EN_BASE = (
-    "/no_think\n"
+    NO_THINK +
     "Estimate task by two scalars ∈ [0.0, 1.0]:\n"
     "- V (volume): 0.0=single 1min action, 0.5=normal 30-60min, "
     "1.0=marathon many steps / much content.\n"

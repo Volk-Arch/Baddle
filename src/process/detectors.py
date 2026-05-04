@@ -46,6 +46,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Iterable, Optional, Union
 
 from .signals import Signal
+from ..llm.prompts import NO_THINK
 
 log = logging.getLogger(__name__)
 
@@ -1601,7 +1602,7 @@ def llm_surprise_score(text: str) -> float:
     try:
         from ..memory.graph_logic import _graph_generate
         system = (
-            "/no_think\n"
+            NO_THINK + ""
             "Return ONE number between 0.0 and 1.0 — how strongly the user "
             "expresses surprise / unexpectedness in this message.\n"
             "0.0 = neutral, factual, expected tone\n"

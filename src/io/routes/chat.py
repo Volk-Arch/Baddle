@@ -33,6 +33,7 @@ D_SURPRISE = 0.8
 # from ...process.assistant_exec import execute as execute_mode
 from ...process.cognitive_loop import get_cognitive_loop
 from ...process.assistant_exec import execute as execute_mode
+from ...llm.prompts import NO_THINK
 
 
 # ── Classify cache (TTL + LRU) ───────────────────────────────────────
@@ -131,7 +132,7 @@ def classify_intent_llm(message: str, context: str = "", state_hint: str = "",
 
     # Build LLM prompt
     if lang == "ru":
-        system = ("/no_think\nТы классификатор намерений. Получаешь сообщение пользователя "
+        system = (NO_THINK + "Ты классификатор намерений. Получаешь сообщение пользователя "
                   "и возвращаешь СТРОГО одну строку в формате:\n"
                   "mode=<id> intent=<id> confidence=<0.0-1.0>\n\n"
                   "mode — один из:" + _MODE_DESCRIPTIONS_RU + "\n"
@@ -142,7 +143,7 @@ def classify_intent_llm(message: str, context: str = "", state_hint: str = "",
                   "  simple_note: короткая заметка, просто записать\n\n"
                   "Без объяснений. Только одна строка.")
     else:
-        system = ("/no_think\nClassify user message. Return STRICTLY one line:\n"
+        system = (NO_THINK + "Classify user message. Return STRICTLY one line:\n"
                   "mode=<id> intent=<id> confidence=<0.0-1.0>\n\n"
                   "mode: dispute|tournament|bayes|fan|rhythm|horizon|vector|scout|builder|pipeline|cascade|scales|race|free\n"
                   "intent: direct|complex_goal|ambiguous|simple_note\n"
@@ -310,10 +311,10 @@ def _fastpath_instance(router_intent: dict, message: str, lang: str):
 def _fastpath_chat(router_intent: dict, message: str, lang: str):
     """chat — свободный разговор, быстрый LLM-ответ без графа."""
     from ...memory.graph_logic import _graph_generate
-    sys_p = ("/no_think\nТы дружелюбный ассистент. Отвечай кратко "
+    sys_p = (NO_THINK + "Ты дружелюбный ассистент. Отвечай кратко "
              "и по делу, 1-2 предложения."
              if lang == "ru" else
-             "/no_think\nYou're a friendly assistant. Reply briefly, 1-2 sentences.")
+             NO_THINK + "You're a friendly assistant. Reply briefly, 1-2 sentences.")
     # Resonance preset (Variant C): continuous frequency proximity → blend hint.
     # См. docs/resonance-prompt-preset.md + Slice 2 § continuous-substrate.
     try:
@@ -649,12 +650,12 @@ def assist():
     if intent == "ambiguous" or confidence < 0.4:
         from ...memory.graph_logic import _graph_generate
         if lang == "ru":
-            sys_prompt = ("/no_think\nПользователь написал короткое/неясное сообщение. "
+            sys_prompt = (NO_THINK + "Пользователь написал короткое/неясное сообщение. "
                           "Задай ОДИН уточняющий вопрос (максимум 20 слов) чтобы понять что он хочет. "
                           "Без вступления. Один вопрос.")
             fallback_q = "Что именно ты хочешь — подумать, сравнить, решить?"
         else:
-            sys_prompt = ("/no_think\nUser sent short/ambiguous message. "
+            sys_prompt = (NO_THINK + "User sent short/ambiguous message. "
                           "Ask ONE clarifying question (max 20 words). No preamble.")
             fallback_q = "What do you want — think, compare, decide?"
         try:

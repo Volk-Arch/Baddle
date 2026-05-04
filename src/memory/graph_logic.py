@@ -12,7 +12,7 @@ import numpy as np
 
 from ..substrate.distinct import cosine_similarity
 from ..process.nand import NEURAL_THRESHOLD
-from ..llm.prompts import _p
+from ..llm.prompts import _p, NO_THINK
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +27,7 @@ def _auto_type_and_confidence(text: str) -> tuple[str, float]:
     # Try LLM classification (fast, max_tokens=10)
     try:
         messages = [
-            {"role": "system", "content": "/no_think\nClassify this text and rate confidence 0-100.\n"
+            {"role": "system", "content": NO_THINK + "Classify this text and rate confidence 0-100.\n"
              "Types: hypothesis (unverified claim, 30-60), fact (well-known truth, 80-99), "
              "question (always 50), evidence (how strong, 40-90), goal (desired state, 50-70), action (completed action, 80-95).\n"
              "Reply ONLY: type confidence\nExample: hypothesis 40"},
@@ -73,7 +73,7 @@ def _auto_evidence_relation(parent_text: str, child_text: str) -> tuple[str, flo
     Returns (relation, strength 0.0-1.0)."""
     try:
         messages = [
-            {"role": "system", "content": "/no_think\nDoes the evidence support or contradict the hypothesis?\n"
+            {"role": "system", "content": NO_THINK + "Does the evidence support or contradict the hypothesis?\n"
              "Reply ONLY: supports strength OR contradicts strength\n"
              "strength is 0-100 (how strong the evidence is)\n"
              "Example: supports 75"},
@@ -852,9 +852,9 @@ def _collapse_cluster_to_node(
                     + "\n".join(f"- {t}" for t in selected_texts)
                     + f"\n\n{default_instruction}")
     system = custom_system or (
-        "/no_think\nТы сворачиваешь группу мыслей в один связный текст."
+        NO_THINK + "Ты сворачиваешь группу мыслей в один связный текст."
         if lang == "ru" else
-        "/no_think\nYou collapse a group of ideas into one coherent text.")
+        NO_THINK + "You collapse a group of ideas into one coherent text.")
 
     try:
         text, ent = _graph_generate(
@@ -1114,9 +1114,9 @@ def force_synthesize_top(n: int = 5, lang: str = "ru",
         )
         sections = []
         section_node_indices: list[int] = []
-        sec_system = ("/no_think\nТы пишешь раздел для финального эссе."
+        sec_system = (NO_THINK + "Ты пишешь раздел для финального эссе."
                       if lang == "ru" else
-                      "/no_think\nYou are writing a section for a final essay.")
+                      NO_THINK + "You are writing a section for a final essay.")
         for i, group in enumerate(groups):
             sec_prompt = (
                 (f"Цель: {goal_text}\n\nГруппа мыслей №{i+1}:\n"
@@ -1156,9 +1156,9 @@ def force_synthesize_top(n: int = 5, lang: str = "ru",
                  f"{format_instruction} Combine into a coherent text with "
                  f"intro and conclusion. Preserve all arguments.")
             )
-            final_system = ("/no_think\nТы финализируешь эссе из готовых разделов."
+            final_system = (NO_THINK + "Ты финализируешь эссе из готовых разделов."
                             if lang == "ru" else
-                            "/no_think\nYou finalize an essay from sections.")
+                            NO_THINK + "You finalize an essay from sections.")
             try:
                 final_res, _ = _graph_generate(
                     [{"role": "system", "content": final_system},
@@ -1177,11 +1177,11 @@ def force_synthesize_top(n: int = 5, lang: str = "ru",
             prompt = (f"Цель: {goal_text}\n"
                       f"Найденные мысли (от сильной к слабой):\n{texts}\n\n"
                       f"{format_instruction}")
-            system = "/no_think\nТы ассистент-синтезатор."
+            system = NO_THINK + "Ты ассистент-синтезатор."
         else:
             prompt = (f"Goal: {goal_text}\nThoughts (strong to weak):\n{texts}\n\n"
                       f"{format_instruction}")
-            system = "/no_think\nYou are a synthesizer."
+            system = NO_THINK + "You are a synthesizer."
         try:
             res, _ = _graph_generate(
                 [{"role": "system", "content": system},

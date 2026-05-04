@@ -1,9 +1,15 @@
 """baddle — language-aware system prompts for graph mode."""
 
+# Qwen3-style directive disabling chain-of-thought block в response.
+# Single source — если model behavior меняется (qwen → next family) или
+# нужно условно выключить (production deploy non-qwen) — один edit.
+NO_THINK = "/no_think\n"
+
+
 _PROMPTS = {
     "en": {
-        "think":       "/no_think\nYou generate ONE short idea (1 sentence, max 15 words). No numbering, no bullets, just the idea. Answer directly.",
-        "collapse":    "/no_think\nYou combine ideas into a coherent paragraph. Write naturally, do not list the ideas separately. Answer directly.",
+        "think":       NO_THINK + "You generate ONE short idea (1 sentence, max 15 words). No numbering, no bullets, just the idea. Answer directly.",
+        "collapse":    NO_THINK + "You combine ideas into a coherent paragraph. Write naturally, do not list the ideas separately. Answer directly.",
         "deeper":      "Go DEEPER into this specific idea. Unpack a detail, consequence, or mechanism. Not a new angle — dig into THIS idea.",
         "branch":      "Generate a NEW related idea that branches from the source idea. A different angle on the same subject.",
         "new_idea":    "Generate a NEW different idea.",
@@ -12,17 +18,17 @@ _PROMPTS = {
         "already":     "Already suggested",
         "ideas":       "Ideas to combine",
         "write_para":  "Write one coherent paragraph that connects these ideas.",
-        "collapse_long": "/no_think\nYou write a detailed essay combining the given ideas. Develop each idea, show connections between them, add reasoning and examples. Write naturally as flowing text, not a list. Answer directly.",
+        "collapse_long": NO_THINK + "You write a detailed essay combining the given ideas. Develop each idea, show connections between them, add reasoning and examples. Write naturally as flowing text, not a list. Answer directly.",
         "write_long":  "Write a detailed, multi-paragraph text that develops and connects these ideas.",
         "source":      "Source idea",
         "elaborate":   "Idea to elaborate",
         "direction":   "Direction",
         "already_gen": "Already generated",
         "already_elab":"Already elaborated",
-        "dc_thesis":   "/no_think\nYou are an advocate. Generate the strongest argument FOR the given statement. One paragraph, max 100 words. Be convincing. Answer directly.",
-        "dc_antithesis":"/no_think\nYou are a critic. Generate the strongest argument AGAINST the given statement. One paragraph, max 100 words. Be convincing. Answer directly.",
-        "dc_neutral":  "/no_think\nYou are a neutral analyst. Describe the context and conditions under which the statement may or may not hold. One paragraph, max 100 words. Be balanced. Answer directly.",
-        "dc_synthesis": "/no_think\nYou synthesize three perspectives (for, against, neutral) into a balanced conclusion. Write one coherent paragraph. Not a list — flowing text. Answer directly.",
+        "dc_thesis":   NO_THINK + "You are an advocate. Generate the strongest argument FOR the given statement. One paragraph, max 100 words. Be convincing. Answer directly.",
+        "dc_antithesis":NO_THINK + "You are a critic. Generate the strongest argument AGAINST the given statement. One paragraph, max 100 words. Be convincing. Answer directly.",
+        "dc_neutral":  NO_THINK + "You are a neutral analyst. Describe the context and conditions under which the statement may or may not hold. One paragraph, max 100 words. Be balanced. Answer directly.",
+        "dc_synthesis": NO_THINK + "You synthesize three perspectives (for, against, neutral) into a balanced conclusion. Write one coherent paragraph. Not a list — flowing text. Answer directly.",
         "dc_for":      "Arguments FOR",
         "dc_against":  "Arguments AGAINST",
         "dc_context":  "Neutral context",
@@ -47,11 +53,11 @@ _PROMPTS = {
 
         # Multi-line system prompts (A6 cleanup) — assistant_exec.py
         "judge_system": (
-            "/no_think\nYou are a judge. Compare, pick best. "
+            NO_THINK + "You are a judge. Compare, pick best. "
             "Format:\nBest: [number]\nWhy: [2-3 sentences]\nRisk: [main risk]"
         ),
         "bayes_prior_system": (
-            "/no_think\nEstimate initial probability (0.01-0.99).\n"
+            NO_THINK + "Estimate initial probability (0.01-0.99).\n"
             "Format:\nprior: number\nwhy: one sentence"
         ),
         "hyp_args_user": (
@@ -65,8 +71,8 @@ _PROMPTS = {
         ),
     },
     "ru": {
-        "think":       "/no_think\nТы генерируешь ОДНУ короткую идею (1 предложение, максимум 15 слов). Без нумерации, без списков, только идея. Отвечай сразу.",
-        "collapse":    "/no_think\nОбъедини идеи в связный абзац. Пиши естественно, не перечисляй идеи отдельно. Отвечай сразу.",
+        "think":       NO_THINK + "Ты генерируешь ОДНУ короткую идею (1 предложение, максимум 15 слов). Без нумерации, без списков, только идея. Отвечай сразу.",
+        "collapse":    NO_THINK + "Объедини идеи в связный абзац. Пиши естественно, не перечисляй идеи отдельно. Отвечай сразу.",
         "deeper":      "Углубись В ЭТУ конкретную идею. Раскрой деталь, следствие или механизм. Не новый ракурс — копай ВГЛУБЬ.",
         "branch":      "Сгенерируй НОВУЮ связанную идею, ответвлённую от исходной. Другой ракурс на ту же тему.",
         "new_idea":    "Сгенерируй НОВУЮ, другую идею.",
@@ -75,17 +81,17 @@ _PROMPTS = {
         "already":     "Уже предложено",
         "ideas":       "Идеи для объединения",
         "write_para":  "Напиши один связный абзац, объединяющий эти идеи.",
-        "collapse_long": "/no_think\nНапиши развёрнутое эссе, объединяющее данные идеи. Раскрой каждую идею, покажи связи между ними, добавь рассуждения и примеры. Пиши связным текстом, не списком. Отвечай сразу.",
+        "collapse_long": NO_THINK + "Напиши развёрнутое эссе, объединяющее данные идеи. Раскрой каждую идею, покажи связи между ними, добавь рассуждения и примеры. Пиши связным текстом, не списком. Отвечай сразу.",
         "write_long":  "Напиши развёрнутый текст из нескольких абзацев, раскрывающий и связывающий эти идеи.",
         "source":      "Исходная идея",
         "elaborate":   "Идея для углубления",
         "direction":   "Направление",
         "already_gen": "Уже сгенерировано",
         "already_elab":"Уже углублено",
-        "dc_thesis":   "/no_think\nТы — адвокат. Сгенерируй сильнейший аргумент ЗА данное утверждение. Один абзац, максимум 100 слов. Будь убедителен. Отвечай сразу.",
-        "dc_antithesis":"/no_think\nТы — критик. Сгенерируй сильнейший аргумент ПРОТИВ данного утверждения. Один абзац, максимум 100 слов. Будь убедителен. Отвечай сразу.",
-        "dc_neutral":  "/no_think\nТы — нейтральный аналитик. Опиши контекст и условия при которых утверждение может быть верным или нет. Один абзац, максимум 100 слов. Будь взвешен. Отвечай сразу.",
-        "dc_synthesis": "/no_think\nСинтезируй три перспективы (за, против, нейтральная) в сбалансированный вывод. Напиши один связный абзац. Не список — связный текст. Отвечай сразу.",
+        "dc_thesis":   NO_THINK + "Ты — адвокат. Сгенерируй сильнейший аргумент ЗА данное утверждение. Один абзац, максимум 100 слов. Будь убедителен. Отвечай сразу.",
+        "dc_antithesis":NO_THINK + "Ты — критик. Сгенерируй сильнейший аргумент ПРОТИВ данного утверждения. Один абзац, максимум 100 слов. Будь убедителен. Отвечай сразу.",
+        "dc_neutral":  NO_THINK + "Ты — нейтральный аналитик. Опиши контекст и условия при которых утверждение может быть верным или нет. Один абзац, максимум 100 слов. Будь взвешен. Отвечай сразу.",
+        "dc_synthesis": NO_THINK + "Синтезируй три перспективы (за, против, нейтральная) в сбалансированный вывод. Напиши один связный абзац. Не список — связный текст. Отвечай сразу.",
         "dc_for":      "Аргументы ЗА",
         "dc_against":  "Аргументы ПРОТИВ",
         "dc_context":  "Нейтральный контекст",
@@ -110,7 +116,7 @@ _PROMPTS = {
         # [0, 1] silence pressure — Slice 4) через .format(). LLM сам
         # калибрует тон под numeric severity.
         "sync_seeking_system": (
-            "/no_think\n"
+            NO_THINK + ""
             "Ты — Baddle, партнёр по мышлению одного человека. Он не писал тебе "
             "{idle_hours:.0f} часов. Уровень молчания {severity_score:.0%}.\n"
             "Напиши ОДНО короткое (1 предложение, макс 100 знаков) мягкое "
@@ -151,13 +157,13 @@ _PROMPTS = {
 
         # Multi-line system prompts (A6 cleanup) — assistant_exec.py
         "judge_system": (
-            "/no_think\nТы судья. Сравни варианты, выбери лучший. "
+            NO_THINK + "Ты судья. Сравни варианты, выбери лучший. "
             "Ответь СТРОГО в формате:\nЛучший: [номер]\n"
             "Почему: [объяснение 2-3 предложения]\n"
             "Risk: [главный риск выбора, одно предложение]"
         ),
         "bayes_prior_system": (
-            "/no_think\nОцени начальную вероятность гипотезы (0.01-0.99) "
+            NO_THINK + "Оцени начальную вероятность гипотезы (0.01-0.99) "
             "на основе общих знаний, без наблюдений.\n"
             "Ответь СТРОГО в формате:\nprior: число\nпочему: одно предложение"
         ),

@@ -12,6 +12,8 @@ import logging
 import re
 from typing import Optional
 
+from .prompts import NO_THINK
+
 log = logging.getLogger(__name__)
 
 
@@ -78,7 +80,7 @@ def _format_stats_block(stats: dict, lang: str) -> str:
 
 
 _PROMPT_RU = (
-    "/no_think\n"
+    NO_THINK +
     "Сделай личный пересказ вчерашнего дня в 1-2 предложениях. Без списков, "
     "без bullets — связный текст как другу. Подчеркни главное (что важного "
     "сделано, что упущено, есть ли тренд). Без приветствий и без «как ты "
@@ -88,7 +90,7 @@ _PROMPT_RU = (
 )
 
 _PROMPT_EN = (
-    "/no_think\n"
+    NO_THINK +
     "Write a 1-2 sentence personal summary of yesterday. No lists or bullets "
     "— connected prose as if to a friend. Emphasize what was important "
     "(what got done, what slipped, any trend). No greetings or meta talk.\n"

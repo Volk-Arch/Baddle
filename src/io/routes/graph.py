@@ -9,7 +9,7 @@ import numpy as np
 
 from flask import Blueprint, request, jsonify
 
-from ...llm.prompts import _p
+from ...llm.prompts import _p, NO_THINK
 from ...substrate.distinct import cosine_similarity
 from ...memory.graph_logic import (
     _graph, reset_graph,
@@ -197,7 +197,7 @@ def graph_think():
                             if sim > novelty_threshold:
                                 # Try rephrase before rejecting — idea may be new but wording similar
                                 rephrase_messages = [
-                                    {"role": "system", "content": "/no_think\nRephrase this idea in completely different words. Keep the core meaning. One sentence. Answer directly."},
+                                    {"role": "system", "content": NO_THINK + "Rephrase this idea in completely different words. Keep the core meaning. One sentence. Answer directly."},
                                     {"role": "user", "content": t},
                                 ]
                                 rephrased, _ = _graph_generate(rephrase_messages, max_tokens=60, temp=0.9)
@@ -1008,9 +1008,9 @@ def graph_compare():
     # Build comparison prompt
     options_text = "\n".join(f"{i+1}. {o['text']} (confidence: {o['confidence']:.0%})" for i, o in enumerate(options))
     if lang == "ru":
-        system = "/no_think\nТы — судья. Сравни варианты и выбери лучший. Объясни почему в 2-3 предложениях. Ответь в формате:\nЛучший: [номер]\nПочему: [объяснение]"
+        system = NO_THINK + "Ты — судья. Сравни варианты и выбери лучший. Объясни почему в 2-3 предложениях. Ответь в формате:\nЛучший: [номер]\nПочему: [объяснение]"
     else:
-        system = "/no_think\nYou are a judge. Compare options and pick the best. Explain in 2-3 sentences. Format:\nBest: [number]\nWhy: [explanation]"
+        system = NO_THINK + "You are a judge. Compare options and pick the best. Explain in 2-3 sentences. Format:\nBest: [number]\nWhy: [explanation]"
 
     messages = [
         {"role": "system", "content": system},
@@ -1052,9 +1052,9 @@ def graph_bayes_estimate_prior():
         return jsonify({"error": "need hypothesis"})
 
     if lang == "ru":
-        system = "/no_think\nОцени начальную вероятность гипотезы (0.01-0.99) без дополнительных данных, только на основе общих знаний.\nОтветь СТРОГО в формате:\nprior: число\nпочему: одно предложение"
+        system = NO_THINK + "Оцени начальную вероятность гипотезы (0.01-0.99) без дополнительных данных, только на основе общих знаний.\nОтветь СТРОГО в формате:\nprior: число\nпочему: одно предложение"
     else:
-        system = "/no_think\nEstimate initial probability of the hypothesis (0.01-0.99) based on general knowledge only.\nAnswer STRICTLY in format:\nprior: number\nwhy: one sentence"
+        system = NO_THINK + "Estimate initial probability of the hypothesis (0.01-0.99) based on general knowledge only.\nAnswer STRICTLY in format:\nprior: number\nwhy: one sentence"
 
     messages = [
         {"role": "system", "content": system},
@@ -1092,9 +1092,9 @@ def graph_bayes_estimate():
         return jsonify({"error": "need hypothesis and observation"})
 
     if lang == "ru":
-        system = "/no_think\nОцени: наблюдение подтверждает или опровергает гипотезу? Насколько сильно (0.1-0.99)?\nОтветь СТРОГО в формате:\nrelation: supports или contradicts\nstrength: число\nпочему: одно предложение"
+        system = NO_THINK + "Оцени: наблюдение подтверждает или опровергает гипотезу? Насколько сильно (0.1-0.99)?\nОтветь СТРОГО в формате:\nrelation: supports или contradicts\nstrength: число\nпочему: одно предложение"
     else:
-        system = "/no_think\nEstimate: does the observation support or contradict the hypothesis? How strongly (0.1-0.99)?\nAnswer STRICTLY in format:\nrelation: supports or contradicts\nstrength: number\nwhy: one sentence"
+        system = NO_THINK + "Estimate: does the observation support or contradict the hypothesis? How strongly (0.1-0.99)?\nAnswer STRICTLY in format:\nrelation: supports or contradicts\nstrength: number\nwhy: one sentence"
 
     messages = [
         {"role": "system", "content": system},
@@ -1142,9 +1142,9 @@ def graph_bayes_suggest():
         existing_text = "\nУже проверено:\n" + "\n".join(f"- {e}" for e in existing)
 
     if lang == "ru":
-        system = "/no_think\nПредложи 3-5 наблюдений которые помогут проверить гипотезу. Для каждого укажи: что искать и подтвердит оно или опровергнет. Коротко, по одной строке."
+        system = NO_THINK + "Предложи 3-5 наблюдений которые помогут проверить гипотезу. Для каждого укажи: что искать и подтвердит оно или опровергнет. Коротко, по одной строке."
     else:
-        system = "/no_think\nSuggest 3-5 observations to test the hypothesis. For each: what to look for and whether it would support or contradict. One line each."
+        system = NO_THINK + "Suggest 3-5 observations to test the hypothesis. For each: what to look for and whether it would support or contradict. One line each."
 
     messages = [
         {"role": "system", "content": system},
@@ -1323,14 +1323,14 @@ def graph_render_node():
                 neighbor_texts.append(t[:80])
 
     if lang == "ru":
-        system = ("/no_think\nРазверни seed-идею в одно короткое предложение "
+        system = (NO_THINK + "Разверни seed-идею в одно короткое предложение "
                   "по теме. Без вступлений. Одно предложение.")
         user = f"Тема: {topic or '(не задана)'}"
         if neighbor_texts:
             user += "\nСоседние мысли:\n" + "\n".join(f"- {t}" for t in neighbor_texts[:3])
         user += "\n\nСформулируй новую идею одним предложением:"
     else:
-        system = ("/no_think\nExpand the seed into one short sentence on topic. "
+        system = (NO_THINK + "Expand the seed into one short sentence on topic. "
                   "No preamble. One sentence.")
         user = f"Topic: {topic or '(unset)'}"
         if neighbor_texts:

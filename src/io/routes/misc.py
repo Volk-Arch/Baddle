@@ -12,6 +12,7 @@ import time
 from flask import request, jsonify
 
 from . import assistant_bp
+from ...llm.prompts import NO_THINK
 
 log = logging.getLogger(__name__)
 
@@ -213,12 +214,12 @@ def graph_assist():
             context_lines.append(f"- {h['text'][:80]} (conf={h.get('confidence', 0.5):.0%})")
 
     if lang == "ru":
-        system = ("/no_think\nТы задаёшь ОДИН короткий уточняющий вопрос, "
+        system = (NO_THINK + "Ты задаёшь ОДИН короткий уточняющий вопрос, "
                   "ответ на который сильнее всего уменьшит неопределённость в графе. "
                   "Без вступления. Максимум 20 слов. Один вопрос.")
         fallback_q = "Что важнее всего уточнить прямо сейчас?"
     else:
-        system = ("/no_think\nAsk ONE short clarifying question whose answer "
+        system = (NO_THINK + "Ask ONE short clarifying question whose answer "
                   "would most reduce graph uncertainty. No preamble. Max 20 words.")
         fallback_q = "What's most important to clarify right now?"
 
@@ -332,7 +333,7 @@ def assist_decompose():
 
     if lang == "ru":
         system = (
-            "/no_think\nРазбей задачу на подзадачи, класифицируя каждую в одну "
+            NO_THINK + "Разбей задачу на подзадачи, класифицируя каждую в одну "
             "из трёх категорий:\n"
             "  AND      — все обязательны (части сборки, шаги плана, баланс)\n"
             "  XOR      — выбор одного варианта (сравнение альтернатив)\n"
@@ -348,7 +349,7 @@ def assist_decompose():
         )
     else:
         system = (
-            "/no_think\nSplit task into subtasks, classifying each into one of "
+            NO_THINK + "Split task into subtasks, classifying each into one of "
             "three categories:\n"
             "  AND      — all required (assembly parts, pipeline steps, balance)\n"
             "  XOR      — pick one option (compare alternatives)\n"

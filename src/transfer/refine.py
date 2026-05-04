@@ -21,6 +21,7 @@ import time
 from typing import Optional
 
 from ..storage.paths import DATA_DIR
+from ..llm.prompts import NO_THINK
 from .analogies import ANALOGIES_LOG_FILE
 
 log = logging.getLogger(__name__)
@@ -92,7 +93,7 @@ def _build_refine_prompt(original: str, examples: list[dict],
     )
     if lang == "ru":
         sys_p = (
-            "/no_think\n"
+            NO_THINK +
             "Ты переформулируешь ответ ассистента так чтобы он попадал в "
             "стиль и резонанс конкретного юзера. Стиль виден из примеров — "
             "это то что юзер писал сам в моменты когда что-то ему резонировало. "
@@ -107,7 +108,7 @@ def _build_refine_prompt(original: str, examples: list[dict],
         )
     else:
         sys_p = (
-            "/no_think\n"
+            NO_THINK +
             "Rewrite the assistant's response to match the user's resonance "
             "style. Style is visible in the examples — these are texts the "
             "user wrote when something resonated for them. Keep the meaning, "

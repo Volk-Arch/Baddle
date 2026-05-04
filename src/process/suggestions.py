@@ -18,6 +18,8 @@
 import logging
 from typing import Optional
 
+from ..llm.prompts import NO_THINK
+
 log = logging.getLogger(__name__)
 
 
@@ -112,7 +114,7 @@ def _llm_draft_from_trigger(trigger_description: str,
 
     if lang == "ru":
         system = (
-            "/no_think\nТы ассистент который заметил паттерн в поведении юзера "
+            NO_THINK + "Ты ассистент который заметил паттерн в поведении юзера "
             "и предлагает ОДНУ конкретную цель. Правила:\n"
             "- Зацепись за РЕАЛЬНЫЕ данные из контекста, не давай generic советы.\n"
             "- Избегай шаблонных формулировок вроде «прогулка 3 раза в день», "
@@ -135,7 +137,7 @@ def _llm_draft_from_trigger(trigger_description: str,
         user = "\n\n".join(parts)
     else:
         system = (
-            "/no_think\nYou noticed a pattern in user behavior and suggest ONE "
+            NO_THINK + "You noticed a pattern in user behavior and suggest ONE "
             "specific goal. Rules:\n"
             "- Ground in REAL data from context, no generic advice.\n"
             "- Avoid cliches like 'walk 3x/day' or 'avoid multitasking'.\n"

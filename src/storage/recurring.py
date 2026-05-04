@@ -16,6 +16,7 @@ from datetime import datetime, date as date_type
 from typing import Optional
 
 from .goals_store import _replay
+from ..llm.prompts import NO_THINK
 
 log = logging.getLogger(__name__)
 
@@ -271,14 +272,14 @@ def scan_message_for_violations(message: str, lang: str = "ru") -> list[dict]:
     # Нумерованный список для LLM
     numbered = "\n".join(f"{i+1}. {c['text']}" for i, c in enumerate(constraints))
     if lang == "ru":
-        system = ("/no_think\nТы ассистент который проверяет нарушил ли юзер "
+        system = (NO_THINK + "Ты ассистент который проверяет нарушил ли юзер "
                   "свои ограничения. Отвечай ТОЛЬКО цифрами через запятую "
                   "(номера нарушенных) или словом «нет».")
         user = (f"Ограничения юзера:\n{numbered}\n\n"
                 f"Сообщение юзера: «{message[:400]}»\n\n"
                 f"Какие ограничения нарушены? Ответ:")
     else:
-        system = ("/no_think\nYou check if the user violated any of their "
+        system = (NO_THINK + "You check if the user violated any of their "
                   "constraints. Reply ONLY with numbers separated by commas "
                   "(violated ones) or the word 'no'.")
         user = (f"User constraints:\n{numbered}\n\n"
