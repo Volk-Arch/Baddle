@@ -203,23 +203,8 @@ class EMA:
             x = hi
         return x
 
-    def reset(self, value: Optional[_Number] = None, re_seed: bool = False) -> None:
-        """Reset к новому значению и/или re-enable seed_on_first."""
-        if value is not None:
-            self.value = self._clamp(float(value))
-        if re_seed and self.seed_on_first:
-            self._seeded = False
-
     def to_dict(self) -> dict:
         return {"value": round(self.value, 6), "seeded": self._seeded}
-
-    def load(self, d: dict) -> "EMA":
-        """In-place update из dict. Возвращает self для chaining."""
-        if "value" in d and d["value"] is not None:
-            self.value = self._clamp(float(d["value"]))
-        if "seeded" in d:
-            self._seeded = bool(d["seeded"])
-        return self
 
     def __float__(self) -> float:
         return float(self.value)
@@ -298,31 +283,11 @@ class VectorEMA:
             arr = np.minimum(arr, hi)
         return arr.astype(np.float32)
 
-    def reset(self, value: Optional[Sequence[float]] = None,
-              re_seed: bool = False) -> None:
-        if value is not None:
-            arr = np.asarray(value, dtype=np.float32)
-            if arr.shape != self.value.shape:
-                raise ValueError(f"shape mismatch on reset: expected {self.value.shape}")
-            self.value = self._clamp(arr, self.bounds)
-        if re_seed and self.seed_on_first:
-            self._seeded = False
-
     def to_dict(self) -> dict:
         return {
             "value": [round(float(x), 6) for x in self.value.tolist()],
             "seeded": self._seeded,
         }
-
-    def load(self, d: dict) -> "VectorEMA":
-        v = d.get("value")
-        if v is not None:
-            arr = np.asarray(v, dtype=np.float32)
-            if arr.shape == self.value.shape:
-                self.value = self._clamp(arr, self.bounds)
-        if "seeded" in d:
-            self._seeded = bool(d["seeded"])
-        return self
 
     def __repr__(self) -> str:
         mode = (f"decay={self.decay}" if self.decay is not None

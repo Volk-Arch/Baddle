@@ -19,6 +19,7 @@ from typing import List, Dict, Optional
 
 from ..memory.graph_logic import _graph, _add_node, _graph_generate, _clean_thought, _ensure_embeddings
 from ..substrate.modes import get_mode
+from ..substrate.distinct import DEFAULT_TAU_IN, DEFAULT_TAU_OUT
 from ..llm.prompts import _p
 
 log = logging.getLogger(__name__)
@@ -318,21 +319,16 @@ def execute_rhythm(message: str, lang: str = "ru") -> Dict:
 # ═══ Via-zones (generic: generate → distinct matrix → zone → render) ═════════
 
 def _classify_zones(candidates: List[str],
-                     tau_in: Optional[float] = None,
-                     tau_out: Optional[float] = None) -> Dict:
+                     tau_in: float = DEFAULT_TAU_IN,
+                     tau_out: float = DEFAULT_TAU_OUT) -> Dict:
     """Compute pairwise distinct() on candidates, classify into CONFIRM/EXPLORE/CONFLICT.
 
     Returns dict with pair lists per zone and dominance metrics.
     If embeddings unavailable, returns all-EXPLORE by default (neutral).
     """
     import numpy as np
-    from ..substrate.distinct import distinct, DEFAULT_TAU_IN, DEFAULT_TAU_OUT
+    from ..substrate.distinct import distinct
     from ..llm.api_backend import api_get_embedding
-
-    if tau_in is None:
-        tau_in = DEFAULT_TAU_IN
-    if tau_out is None:
-        tau_out = DEFAULT_TAU_OUT
 
     confirm, explore, conflict = [], [], []
     vectors = []
@@ -1089,10 +1085,11 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
         class _HorizonSnap:
             __slots__ = ("tau_in", "tau_out", "precision")
         _horizon = _HorizonSnap()
-        from ..substrate.distinct import DEFAULT_TAU_IN, DEFAULT_TAU_OUT
-        _horizon.tau_in = float(getattr(_live, "tau_in", DEFAULT_TAU_IN))
-        _horizon.tau_out = float(getattr(_live, "tau_out", DEFAULT_TAU_OUT))
-        _horizon.precision = float(getattr(_live, "precision", 0.5))
+        # CognitiveState always has tau_in/tau_out/precision (horizon.py:62, 81-83
+        # — initialized в __init__). Direct read.
+        _horizon.tau_in = float(_live.tau_in)
+        _horizon.tau_out = float(_live.tau_out)
+        _horizon.precision = float(_live.precision)
         _goal_node = _graph["nodes"][goal_idx] if 0 <= goal_idx < len(_graph["nodes"]) else None
     except Exception as e:
         log.debug(f"[execute_deep] stop-check setup failed: {e}")

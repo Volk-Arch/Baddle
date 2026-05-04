@@ -11,6 +11,7 @@ from typing import Optional
 import numpy as np
 
 from ..substrate.distinct import cosine_similarity
+from ..process.nand import NEURAL_THRESHOLD
 from ..llm.prompts import _p
 
 log = logging.getLogger(__name__)
@@ -932,7 +933,7 @@ def _collapse_cluster_to_node(
 
 def _group_for_collapse(
     source_indices: list[int],
-    threshold: Optional[float] = None,
+    threshold: float = NEURAL_THRESHOLD,
     min_group_size: int = 2,
     max_group_size: int = 5,
 ) -> list[list[int]]:
@@ -951,10 +952,6 @@ def _group_for_collapse(
     Returns: list of group-indices lists. Может быть пустым если source
     меньше min_group_size.
     """
-    from collections import defaultdict
-    if threshold is None:
-        from ..process.nand import NEURAL_THRESHOLD
-        threshold = NEURAL_THRESHOLD
     nodes = _graph.get("nodes", [])
     if len(source_indices) < min_group_size:
         return []

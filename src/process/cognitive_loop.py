@@ -31,6 +31,7 @@ from ..memory.graph_logic import _graph
 from ..substrate.horizon import get_global_state, PROTECTIVE_FREEZE
 # NOTE: get_user_state удалён в W5; используем get_global_state().rgk напрямую
 from .signals import Signal, Dispatcher
+from .nand import NEURAL_THRESHOLD, STABLE_THRESHOLD
 from .bookkeeping import BookkeepingMixin
 from .dmn_runners import DMNRunnersMixin
 from .night_cycle import NightCycleMixin
@@ -559,9 +560,9 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
     # ── Foreground entry (юзер-инициированный тик) ─────────────────────
 
     def tick_foreground(self,
-                        threshold: Optional[float] = None,
+                        threshold: float = NEURAL_THRESHOLD,
                         sim_mode: str = "embedding",
-                        stable_threshold: Optional[float] = None,
+                        stable_threshold: float = STABLE_THRESHOLD,
                         force_collapse: bool = False,
                         max_meta: int = 2,
                         min_hyp: int = 5) -> dict:
@@ -570,13 +571,8 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         Записываем timestamp в shared state чтобы background DMN не полез
         следующие FOREGROUND_COOLDOWN секунд.
         """
-        from .nand import tick_emergent, NEURAL_THRESHOLD, STABLE_THRESHOLD
+        from .nand import tick_emergent
         from ..memory.graph_logic import _compute_edges
-
-        if threshold is None:
-            threshold = NEURAL_THRESHOLD
-        if stable_threshold is None:
-            stable_threshold = STABLE_THRESHOLD
 
         self._last_foreground_tick = time.time()
         # Юзер тикнул руками → снижаем silence_pressure (user-event)
