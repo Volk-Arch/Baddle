@@ -11,7 +11,8 @@ parameterize emission strictness per loop.
 
 Cognitive load (`cognitive_load.py`, W18 Phase 5a 2026-05-02) — capacity
 formulas extracted из substrate/user_state.py: CAPACITY_* fallback
-thresholds + compute_cognitive_load() + compute_capacity_indicators().
+thresholds + compute_cognitive_load(). Capacity projection идёт
+через `rgk.project("capacity")` напрямую.
 
 См. `docs/loop-engine.md` для arch reference.
 """
@@ -22,7 +23,6 @@ from .cognitive_load import (
     CAPACITY_COGLOAD_MAX,
     CAPACITY_PHYS_BURNOUT_MAX,
     CAPACITY_PHYS_COHERENCE_MIN,
-    compute_capacity_indicators,
     compute_cognitive_load,
 )
 from .loop_engine import (
@@ -51,7 +51,6 @@ __all__ = [
     "POLICY_TABLE",
     "Policy",
     "activate_loops",
-    "compute_capacity_indicators",
     "compute_cognitive_load",
     "get_budget",
     "get_policy",

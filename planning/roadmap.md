@@ -62,17 +62,6 @@ Items приоритетные на ближайшие сессии. ~2-4ч ка
 
 Большие waves (>4ч), structural changes.
 
-### W10 — UserState shim deletion (2-4ч, low priority)
-
-UserState shim 451 LOC — backward-compat для 132 test refs. Production не использует.
-
-- Все `tests/test_capacity.py`, `test_metric_identity.py`, `test_rgk_properties.py`, `test_rgk_consolidation.py` переписать на `РГК()` + helper-фабрику для `set_capacity(rgk, zone, reasons)` etc.
-- Удалить class UserState + module-level `get_user_state/set_user_state`
-- `compute_sync_error/regime` остаются module-level (принимают rgk)
-- Final user_state.py: ~150 LOC (только helpers + sync constants)
-
-**Не приоритет:** identity preserved через test (как mocking surface). Делать только если shim начнёт мешать.
-
 ### W17 — Frontend file structure split (3-4ч, medium risk)
 
 **Аналог W18 для frontend.** Сейчас `static/js/assistant.js` — 5445 LOC. Один файл нечитаемый, onboarding нового разработчика заблокирован.
@@ -178,24 +167,23 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 Single source of truth для tactical fixes — отклонения от дизайна, hardcoded approximations, legacy entry points. Каждый: «закрыть в wave X» / «осознанно отложен» / «обновить design под реальность».
 
-**Closed history:** 33 TDs закрыто/deferred за todo-20 (см. `git log --grep="TD #"` для per-TD rationale). Below — только active items.
+**Closed history:** 34 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
 
 | #   | Угол | Где | Plan |
 | --- | --- | --- | --- |
 | 2 | **Resonance refine examples narrow source** — `pull_resonance_examples` читает только `analogies_log.jsonl` (accepted answers) | `src/transfer/refine.py` | Расширить до broader user-style sample: workspace nodes `actor='user'` + accepted feedback context. ~30-60 мин. |
 | 3 | **Resonance embedding sync API call** — `_resonance_score` делает `api_get_embedding` на каждый user submit (~2-3s latency) | `src/transfer/analogies.py` apply_response | Async: показать accepted state immediately, blend chem в background. ~1-2ч. |
-| 7 | **`UserState → sensor stream` migration** — `update_from_hrv` использует legacy путь | `src/substrate/user_state.py`, ~15 call-sites | Мигрировать на `stream.latest_hrv_aggregate()` + `stream.recent_activity()`. Блокирует реальные адаптеры. ~3-4ч. |
+| 7 | **`rgk.u_hrv` direct call — bypass sensor stream** — `bookkeeping._check_hrv_push` дёргает `u_hrv()` напрямую с pulled HRV manager values, не через unified `stream.latest_hrv_aggregate()` flow | `src/substrate/rgk.py:774` u_hrv, `src/process/bookkeeping.py:447`, `src/io/routes/graph.py:1859` | Мигрировать на `stream.latest_hrv_aggregate()` + `stream.recent_activity()`. Блокирует реальные адаптеры. ~3-4ч. |
 | 8 | **Один чат** — убрать legacy entry, оставить единый chat UI | `static/js/assistant.js` + `templates/index.html` | Дублирующая навигация. ~2ч. |
 | 10 | **Карточки в едином стиле** — прямые `appendChild` без единого роута/контракта | `static/js/assistant.js` cards | Единый renderer + endpoint contract. Связано с W17. ~2-3ч. |
 | 17 | **Коллапсы хранить без промежуточных** — если synthesize плохой, intermediate frames всё равно участвуют | `src/process/assistant_exec.py` | После collapse — drop intermediate, keep только final. ~1-2ч. |
 | 18 | **`nand.tick_nand` двойной `update_neurochem`** — possibly subtle bug | `src/process/nand.py:506-507` | `get_global_state().update_neurochem(**signals)` + `horizon.update_neurochem(**signals)` — но local horizon создан через `CognitiveState.from_dict` который получает **тот же singleton RGK** → s_graph + p_conflict fed twice per tick. Investigate: либо bug (нужен один call), либо local horizon должен иметь **separate RGK clone**. ~1-2ч. |
 | 19 | **Aux axes dual storage / incomplete Slice 0g migration** — `valence`/`agency`/`burnout` имеют **двойной канал записи** (EMA + posterior). Slice 0g мигрировал chem axes на `_UserAxisProjection`, но aux axes **остались half-migrated**: posteriors fed но почти не read (только burnout в `personal_threshold`). | `src/substrate/rgk.py:279-281, :813-916, :1825-1828` | Three options: (a) drop aux posteriors, (b) **consume через `_AuxAxisProjection`** (Slice 0g pattern), (c) document as intentional dual. Recommended (b). ~2-3ч. |
 | 20 | **5 probe detectors confirmed overlap** — все emit `type="analogy_probe"`. dedup_key per `deficit_kind` → cross-detector dedup НЕ работает. Conflicts: axis+phase, valence+physical. | `src/process/detectors.py:1058-1244` | Session-level probe budget (max 1 probe per N-hour) либо priority queue (physical_strain > axis > phase > valence > empty). ~1-2ч. |
-| 21 | **Thread safety substrate singletons** — `_GLOBAL_RGK` + `_global_state` (CognitiveState) + `_global_user` (UserState) lock-free; daemon thread + Flask handlers concurrent writes. JsonlStore docstring «не thread-safe» без enforcement. PersonalState `update()` non-atomic → corrupted posteriors potential. | `src/substrate/{rgk,horizon,user_state}.py` (no locks), `src/storage/jsonl_store.py:30-31` | Module-level `_rgk_write_lock = RLock()` + `_state_lock` для CognitiveState. ~2-3ч. |
+| 21 | **Thread safety substrate singletons** — `_GLOBAL_RGK` + `_global_state` (CognitiveState) lock-free; daemon thread + Flask handlers concurrent writes. JsonlStore docstring «не thread-safe» без enforcement. PersonalState `update()` non-atomic → corrupted posteriors potential. | `src/substrate/{rgk,horizon}.py` (no locks), `src/storage/jsonl_store.py:30-31` | Module-level `_rgk_write_lock = RLock()` + `_state_lock` для CognitiveState. ~2-3ч. |
 | 24 | **`_briefActionHtml` defined 3 times в assistant.js** — same logic в трёх places (card_chat restore / morning_briefing restore / live render) | `static/js/assistant.js:685, 734, 3939` | Extract module-level (как `_briefItemsHtml`). −30 LOC. Связан с W17 frontend split. ~30мин. |
 | 28 | **Overload cluster overlap (4 detectors)** — `regime_state` + `capacity_red` + `activity_zone` + `low_capacity_heavy` — все ловят «overloaded state» с overlapping triggers. 3-4 similar warnings одновременно при peak. | `src/process/detectors.py:173-356` | (a) **state_indicator merge** — один `overloaded_state` rich signal вместо 4. (b) Priority queue в workspace.select. Recommended (a). ~2-3ч. |
 | 31 | **Resonator vs `_UserSubstrateProjection` method duplication — silent drift risk** — `vector()` / `balance()` / `update_mode()` defined identically в обоих classes. Same THETA constants. Если formula меняется — нужно sync. | `src/substrate/rgk.py:91-123` Resonator + `:188-217` _UserSubstrateProjection | Extract module-level pure functions `_balance_formula` + `_update_mode_machine`; обе class delegate. ~1ч. |
-| 36 | **`compute_capacity_indicators(user)` — tests-only shim** — production callers 0, test callers 7. Существует только для тестов. Тот же pattern что W10 UserState shim. | `src/capacity/cognitive_load.py:66-71`, `tests/test_capacity.py` | Migrate tests на `rgk.project("capacity")` directly + drop shim. Связан с W10. ~30-60мин. |
 | 37 | **`policy_router.get_policy()` 4F variant gate inconsistent с RGK threshold** — `policy_router.py:104` applies variant если `behavior_samples >= 3`, но `_STRESS_RESPONSE_MIN_SAMPLES = 5` — между 3-4 variant uses **untrusted** anchor-based dominant. | `src/capacity/policy_router.py:101-104`, `src/substrate/rgk.py:634, 1773` | Raise gate до `>= 5` (single source). Module-level `STRESS_VARIANT_MIN_SAMPLES = 5` cross-imported. ~15мин. |
 | 49 | **`_CATEGORY_KEYWORDS` (io/state.py) vs `_CATEGORY_HINTS` (storage/activity_log.py) duplicate keyword tables** — ~50% overlap, different use cases (chat intent vs activity event). Maintenance burden: add food keyword → дублировать. | `src/io/state.py:35-46`, `src/storage/activity_log.py:38-52` | (a) **shared base + per-context add-ons** — `BASE_CATEGORY_KEYWORDS` + `CHAT_*` + `ACTIVITY_*`. (b) keep separate. Recommended (a). ~1ч. |
 
@@ -203,7 +191,7 @@ Single source of truth для tactical fixes — отклонения от ди�
 
 ## 🎯 Remaining closure groups
 
-**Closed history (todo-20):** Phase 0 (TD #45 atomic save), Phase A (9 mechanical drops), Phase B (7 magic-number consolidation), Phase E (7 deferred decisions), Phase C partial (#22 clamp01, #34 yesterday endpoint, #35 no_think const, #39 transfer JsonlStore, #47 docs). Total **24 TDs out of active**. См. `git log --grep="TD #"` для per-TD rationale.
+**Closed history (todo-20):** Phase 0 (TD #45 atomic save), Phase A (9 mechanical drops), Phase B (7 magic-number consolidation), Phase E (7 deferred decisions), Phase C (#22 clamp01, #34 yesterday endpoint, #35 no_think const, #39 transfer JsonlStore, #47 docs, **#36 capacity_indicators shim**) + **W10 wave closed** (UserState class shim removed, 5 test files migrated). Total **25 TDs + 1 wave out of active**. См. `git log` для per-row rationale.
 
 ### 🔵 Phase D — Architectural (~6-10ч, отдельные sessions)
 
@@ -217,7 +205,6 @@ Single source of truth для tactical fixes — отклонения от ди�
 | **#21** | Substrate thread safety — `_rgk_write_lock = RLock()` на mutators | ~2-3ч |
 | **#28** | Overload cluster merge → один rich Signal (4 detectors → 1) | ~2-3ч |
 | **#31** | Resonator vs `_UserSubstrateProjection` method dup — extract pure functions | ~1ч |
-| **#36** | `compute_capacity_indicators` shim — migrate tests + drop | ~30-60мин |
 | **#37** | policy_router 4F variant gate threshold inconsistency | ~15мин |
 
 ### 🟣 Phase F — Backlog (separate sessions)
@@ -226,7 +213,7 @@ Single source of truth для tactical fixes — отклонения от ди�
 | --- | --- |
 | **#2** | Resonance refine examples narrow source — extend pull broader |
 | **#3** | Resonance embedding sync API call — async refactor |
-| **#7** | UserState shim deletion (W10) — ~3-4ч test rewrite |
+| **#7** | rgk.u_hrv direct call → sensor stream migration — блокирует реальные адаптеры |
 | **#8** | Один чат — UI cleanup, ~2ч |
 | **#10** | Cards единый стиль — связан с W17 split |
 | **#17** | Drop intermediate frames в collapse |
@@ -310,7 +297,7 @@ Single source of truth для tactical fixes — отклонения от ди�
 - **Слой действий** (calendar / weather / web.search / file / rag / permission model) — отдельная сессия когда появится необходимость.
 - **Desktop notifications** — alerts работают только пока вкладка открыта. MVP: `pystray` + `plyer`. ~2-3ч.
 
-### Long-term / маловероятно
+### Long-term
 
 - **Attention-weighted PE** — 4 PE-канала normalized + max. Можно ввести precision-weights: шумные каналы получают меньший вес. Классический Фристон. Не блокер; если `mean_pe_hrv` через 2 мес окажется заметно шумнее `mean_pe_user` — precision-gating.
 - **Glutamate** — 6-я ось substrate (rgk-spec §4). После Polar BLE.
@@ -324,15 +311,11 @@ Single source of truth для tactical fixes — отклонения от ди�
 - **#8 Визуализация кластеров по типу в Lab** (P2/R4). *Мнение:* **по возможности** — d3/force-layout уже есть.
 - **#15 История чата → reasoning** (P4/R3). *Мнение:* **делать** — это RAG в execute_deep (уже в Memory/RAG).
 
-### Закрытые
-
-- ✅ **#1 Определение СДВГ и прочих паттернов** — closed 2026-05-03 (todo-20). Substrate part: [`src/substrate/precision_map.py`](../src/substrate/precision_map.py) — anchors 4F + 6 syndrome shifts (hyperarousal/sensory_lock/internal_dominance/flat_precision/attention_fragmentation/novelty_alarm) + 4 шкалы баланса. `RGK.project("precision_profile")`. См. [docs/three-levels.md § 4F](../docs/three-levels.md). UI map view + ethical guardrails — Forgotten-to-wire #10.
-
 ---
 
 ## 🔬 Research notes
 
-Не задачи — направления для investigation, не immediate impl.
+Не задачи — направления для investigation.
 
 - **openmythos-style** layered refinement passes — applicable как фоновый DMN pass?
 - **Звуковой интерфейс** — alternative I/O bandwidth.
@@ -342,24 +325,3 @@ Single source of truth для tactical fixes — отклонения от ди�
 - **Ответы в карточках** — pattern из `analogy_probe` → Open Q #5 (card branching).
 
 ---
-
-## 🗂 Audit history (condensed)
-
-Историческая запись audit pass'ов 2026-05-03 — full project sweep перед closure phase. Specific findings перенесены в TD rows (#18-#49); inventory tables здесь не дублируются.
-
-| Pass | Дата | Methodology | TDs added |
-|---|---|---|---|
-| Substrate + utility (30k LOC) | 2026-05-03 (todo-20) | Cross-cutting duplicate-detection scan | #18-30 (13 TDs) |
-| 14-vector second pass | 2026-05-03 +1 | Re-run + cross-check dimensions | #31-35 + TD #21 deepened |
-| transfer/ + capacity/ + sensors/ | 2026-05-03 +2 | 7-step subsystem audit | #36-39 |
-| substrate/ | 2026-05-03 +3 | Subsystem audit | #40-42 |
-| process/ | 2026-05-03 +4 | Subsystem audit (largest 11013 LOC) | #43-44 + TD #42 ext |
-| memory/ | 2026-05-03 +5 | Subsystem audit | #45-46 |
-| storage/ | 2026-05-03 +6 | Subsystem audit (cleanest) | #47 |
-| io/ + chat/ | 2026-05-03 +7 | Subsystem audit | #48-49 + TD #42/#26 ext |
-
-**Pyramid drops:** 1st pass 13 → 2nd 5 → subsystems 4-3-2-2-1-2. Project mature — большинство findings = mechanical cleanup, не architectural drift.
-
-**Total project scan:** 32371 LOC across 8 subsystems, 32 active TDs at peak. Pyflakes 0 baseline везде.
-
-**Per-pass detail** доступен через `git log --oneline --grep="subsystem audit"` (each commit содержит per-row rationale).

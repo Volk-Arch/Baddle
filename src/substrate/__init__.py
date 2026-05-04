@@ -15,9 +15,6 @@ from .horizon import (
     INTEGRATION,
 )
 from .user_state import (
-    UserState,
-    get_user_state,
-    set_user_state,
     compute_sync_error,
     compute_sync_error_wave,
     compute_sync_regime,
@@ -45,9 +42,6 @@ __all__ = [
     "set_global_state",
     "PROTECTIVE_FREEZE",
     "INTEGRATION",
-    "UserState",
-    "get_user_state",
-    "set_user_state",
     "compute_sync_error",
     "compute_sync_error_wave",
     "compute_sync_regime",

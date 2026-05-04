@@ -11,8 +11,6 @@ layer (sync helpers, system vector, regime label) остаётся в
   через `personal_threshold` в production code; эти — fallback floors)
 - `compute_cognitive_load(day_summary, progress_delta) → float ∈ [0, 1]`
   — дневная когнитивная нагрузка из 6 observable
-- `compute_capacity_indicators(user) → dict` — thin shim к
-  `rgk.project("capacity")` для backward-compat в тестах
 - `_normalize(value, cap)` — internal helper
 
 См. docs/capacity-design.md §Формулы для derivation.
@@ -73,9 +71,3 @@ def compute_cognitive_load(day_summary_today: dict, progress_delta: float) -> fl
         - 0.25 * max(0.0, -float(progress_delta or 0.0)))
 
 
-def compute_capacity_indicators(user) -> dict:
-    """Thin shim к `rgk.project("capacity")` — backward-compat для tests
-    что принимают UserState facade. Production callers используют
-    `rgk.project("capacity")` напрямую.
-    """
-    return user._rgk.project("capacity")
