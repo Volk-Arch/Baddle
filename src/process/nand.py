@@ -510,16 +510,18 @@ def tick_emergent(nodes, edges, graph, threshold=NEURAL_THRESHOLD,
     # ── Feed neurochem from tick signals (архитектурный контур замкнут) ──
     # d     → dopamine EMA  (новизна: средняя дистанция между идеями)
     # weights → norepinephrine EMA (энтропия распределения confidences)
-    # Обновляем и глобальную нейрохимию (singleton per-person), и локальный
-    # horizon который потом сохранится в graph["_horizon"] — чтобы get_metrics()
-    # в emit отразил свежие значения для state_graph.
+    # Один feed на singleton РГК — local `horizon` shares same `self.rgk`
+    # с global state (см. CognitiveState.__init__: rgk = get_global_rgk()),
+    # двойной call раньше fed s_graph/p_conflict EMA в 2× скорости (TD #18 closed).
+    # local `horizon.state` machine не toggle PROTECTIVE_FREEZE на этом тике,
+    # но freeze_active gating читается через `self.rgk.freeze_active`
+    # (singleton flag) в apply_to_bayes/select везде где нужно.
     try:
         from ..substrate.horizon import get_global_state
         mean_d = sum(all_ds) / len(all_ds) if all_ds else None
         confidences = [n.get("confidence", 0.5) for _, n in hypotheses]
         signals = dict(d=mean_d, weights=confidences if confidences else None)
         get_global_state().update_neurochem(**signals)
-        horizon.update_neurochem(**signals)
     except Exception as e:
         log.debug(f"[tick-nand] neurochem feed failed: {e}")
 
