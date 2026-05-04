@@ -120,8 +120,8 @@ EXPECTED_ROUTES = {
     "/tasks/<tid>/estimates",
     "/tasks/<tid>/goals",
 
-    # assistant_bp / briefings (yesterday recap)
-    "/briefings/yesterday",
+    # assistant_bp / briefings (yesterday recap, LLM-on-demand only — GET
+    # endpoint dropped 2026-05-04 TD #34, не fetched frontend'ом)
     "/briefings/yesterday-summary",
 
     # assistant_bp / precision profile (4F + syndrome anchors)

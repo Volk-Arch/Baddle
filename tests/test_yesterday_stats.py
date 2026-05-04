@@ -101,22 +101,10 @@ def test_goal_violations_counted():
     assert stats["goals"]["violations"][gid] == 1
 
 
-def test_endpoint_returns_stats(client):
-    tid = tasks.add_task("x")
-    yday_ts = _yesterday_mid_ts()
-    tasks._store.append({"action": "done", "id": tid, "ts": yday_ts})
-    resp = client.get("/briefings/yesterday")
-    assert resp.status_code == 200
-    data = resp.get_json()
-    assert data["ok"] is True
-    assert data["has_data"] is True
-    assert any(t["id"] == tid for t in data["stats"]["tasks"]["done"])
-
-
-def test_endpoint_no_data(client):
-    resp = client.get("/briefings/yesterday")
-    data = resp.get_json()
-    assert data["has_data"] is False
+# GET /briefings/yesterday endpoint dropped 2026-05-04 (TD #34) — frontend
+# никогда не fetched его. test_endpoint_returns_stats / test_endpoint_no_data
+# тоже dropped — функцию `collect_yesterday_stats` покрывают тесты выше
+# (test_yesterday_stats.py::test_collect_*).
 
 
 def test_summary_endpoint_no_data_no_llm_call(client, monkeypatch):

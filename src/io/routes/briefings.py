@@ -89,24 +89,10 @@ def assist_morning():
 
 
 # ── Yesterday recap ────────────────────────────────────────────────────
-
-
-@assistant_bp.route("/briefings/yesterday", methods=["GET"])
-def briefings_yesterday():
-    """Structural stats за вчера (no LLM call). Used UI для richer card.
-
-    Returns: stats dict из `process.yesterday_stats.collect_yesterday_stats`
-    + `has_data: bool` flag.
-    """
-    from ...process.yesterday_stats import (
-        collect_yesterday_stats, has_meaningful_data,
-    )
-    stats = collect_yesterday_stats()
-    return jsonify({
-        "ok": True,
-        "stats": stats,
-        "has_data": has_meaningful_data(stats),
-    })
+# GET /briefings/yesterday endpoint dropped 2026-05-04 (TD #34) — frontend
+# никогда не fetched его, stats data computed inline в morning briefing
+# через `process.briefings.collect_yesterday_stats`. POST endpoint ниже
+# alive (yesterday-summary card LLM call on-demand).
 
 
 @assistant_bp.route("/briefings/yesterday-summary", methods=["POST"])
