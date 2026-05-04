@@ -152,7 +152,7 @@ Replay выдаёт `{id → {..., completions:[...], skips:[...], status}}`.
 {"action":"create", "id":"t01", "ts":..., "text":"Написать тест",
  "category":"work", "estimated_complexity":0.6,
  "estimated_duration_min":45, "deadline":1717603200.0,
- "parent_goal_id":"goal-abc"}                // optional link к goals.jsonl
+ "parent_goal_ids":["goal-abc"]}             // optional list links к goals.jsonl (multi-goal todo-20)
 {"action":"schedule", "id":"t01", "for_date":"2026-04-30", "ts":...}
 {"action":"start", "id":"t01", "activity_id":"act-12abc", "ts":...}
                                               // ↑ ссылка в activity_log
@@ -177,7 +177,7 @@ Replay строит `{tasks: {id → task_state}, last_touch_reset_ts}`. Task st
   "estimated_complexity":0.8,                  // user'ская оценка [0..1]
   "estimated_duration_min":45,
   "deadline":1717603200.0,
-  "parent_goal_id":"goal-abc",                 // optional — link к goals.jsonl
+  "parent_goal_ids":["goal-abc"],              // optional — list links к goals.jsonl (multi-goal todo-20; legacy `parent_goal_id` single → list тolerated при replay)
   "status":"backlog"|"scheduled"|"in_progress"|"done"|"deferred"|"abandoned",
   "scheduled_for":"2026-04-30",                // null если статус ≠ scheduled
   "activity_id":"act-12abc",                   // null если ещё не запускалась

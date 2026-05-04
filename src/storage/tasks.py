@@ -955,8 +955,10 @@ def _default_contours_for_category(category: Optional[str], rgk=None) -> dict:
     Args:
         category: task category или None → fallback distribution.
         rgk: optional РГК — если задан, читает per-category posterior через
-             `category_contour_estimate`. None (для legacy callers) →
-             только hardcoded prior, identity behavior.
+             `category_contour_estimate`. None → defensive resilience для
+             substrate-unavailable case (e.g. io/routes/tasks.py:237 except
+             branch когда `get_global_rgk()` fails) → только hardcoded prior,
+             identity behavior.
 
     Returns: normalized {phys, affect, cogload}.
     """
