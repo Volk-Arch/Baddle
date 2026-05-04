@@ -663,11 +663,13 @@ def tick_emergent(nodes, edges, graph, threshold=NEURAL_THRESHOLD,
     # ── ASK CHECK: high uncertainty + low norepinephrine → pause for user clarification ──
     # Conditions: enough nodes exist, sync_error growing, not a FREEZE state
     try:
-        from ..substrate.horizon import PROTECTIVE_FREEZE
         ne_low = float(horizon.rgk.system.aperture.value) < 0.35
         high_sync_err = getattr(horizon, "sync_error", 0.0) > 0.6
         many_uncertain = len(unverified) >= 3 and len(verified) == 0
-        not_frozen = horizon.state != PROTECTIVE_FREEZE
+        # Read freeze_active singleton flag (always fresh) instead of local
+        # horizon.state cache — local state не toggle'ит PROTECTIVE_FREEZE
+        # после TD #18 single-feed fix.
+        not_frozen = not horizon.rgk.freeze_active
         ask_counter = graph.get("_ask_count", 0)
         if not_frozen and ask_counter < 1 and (high_sync_err or (ne_low and many_uncertain)):
             graph["_ask_count"] = ask_counter + 1
@@ -687,7 +689,7 @@ def tick_emergent(nodes, edges, graph, threshold=NEURAL_THRESHOLD,
     # мгновенного решения выше.
     try:
         from ..memory.state_graph import get_state_graph
-        from ..substrate.horizon import INTEGRATION, PROTECTIVE_FREEZE
+        from ..substrate.horizon import INTEGRATION
         sg = get_state_graph()
         tail = sg.tail(20)
         # Markov transitions over larger window — для markov_anomaly детекции
@@ -697,7 +699,8 @@ def tick_emergent(nodes, edges, graph, threshold=NEURAL_THRESHOLD,
             transitions = None
         meta = analyze_tail(tail, transitions=transitions)
         recommend = meta.get("recommend")
-        not_frozen = horizon.state != PROTECTIVE_FREEZE
+        # freeze_active singleton flag — always fresh, см. ASK CHECK выше.
+        not_frozen = not horizon.rgk.freeze_active
 
         if recommend == "ask" and not_frozen and graph.get("_ask_count", 0) < 1:
             graph["_ask_count"] = graph.get("_ask_count", 0) + 1
