@@ -167,7 +167,7 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 Single source of truth для tactical fixes — отклонения от дизайна, hardcoded approximations, legacy entry points. Каждый: «закрыть в wave X» / «осознанно отложен» / «обновить design под реальность».
 
-**Closed history:** 38 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
+**Closed history:** 39 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
 
 | #   | Угол | Где | Plan |
 | --- | --- | --- | --- |
@@ -177,7 +177,6 @@ Single source of truth для tactical fixes — отклонения от ди�
 | 8 | **Один чат** — убрать legacy entry, оставить единый chat UI | `static/js/assistant.js` + `templates/index.html` | Дублирующая навигация. ~2ч. |
 | 10 | **Карточки в едином стиле** — прямые `appendChild` без единого роута/контракта | `static/js/assistant.js` cards | Единый renderer + endpoint contract. Связано с W17. ~2-3ч. |
 | 17 | **Коллапсы хранить без промежуточных** — если synthesize плохой, intermediate frames всё равно участвуют | `src/process/assistant_exec.py` | После collapse — drop intermediate, keep только final. ~1-2ч. |
-| 19 | **Aux axes dual storage / incomplete Slice 0g migration** — `valence`/`agency`/`burnout` имеют **двойной канал записи** (EMA + posterior). Slice 0g мигрировал chem axes на `_UserAxisProjection`, но aux axes **остались half-migrated**: posteriors fed но почти не read (только burnout в `personal_threshold`). | `src/substrate/rgk.py:279-281, :813-916, :1825-1828` | Three options: (a) drop aux posteriors, (b) **consume через `_AuxAxisProjection`** (Slice 0g pattern), (c) document as intentional dual. Recommended (b). ~2-3ч. |
 | 21 | **Thread safety substrate singletons** — `_GLOBAL_RGK` + `_global_state` (CognitiveState) lock-free; daemon thread + Flask handlers concurrent writes. JsonlStore docstring «не thread-safe» без enforcement. PersonalState `update()` non-atomic → corrupted posteriors potential. | `src/substrate/{rgk,horizon}.py` (no locks), `src/storage/jsonl_store.py:30-31` | Module-level `_rgk_write_lock = RLock()` + `_state_lock` для CognitiveState. ~2-3ч. |
 | 24 | **`_briefActionHtml` defined 3 times в assistant.js** — same logic в трёх places (card_chat restore / morning_briefing restore / live render) | `static/js/assistant.js:685, 734, 3939` | Extract module-level (как `_briefItemsHtml`). −30 LOC. Связан с W17 frontend split. ~30мин. |
 | 28 | **Overload cluster overlap (4 detectors)** — `regime_state` + `capacity_red` + `activity_zone` + `low_capacity_heavy` — все ловят «overloaded state» с overlapping triggers. 3-4 similar warnings одновременно при peak. | `src/process/detectors.py:173-356` | (a) **state_indicator merge** — один `overloaded_state` rich signal вместо 4. (b) Priority queue в workspace.select. Recommended (a). ~2-3ч. |
@@ -187,7 +186,7 @@ Single source of truth для tactical fixes — отклонения от ди�
 
 ## 🎯 Remaining closure groups
 
-**Closed history (todo-20):** Phase 0 (TD #45), Phase A (9 mechanical drops), Phase B (7 magic-number consolidation), Phase E (7 deferred decisions), Phase C (#22, #34, #35, #36, #39, #47), **W10 wave** (UserState class shim removed), Phase D batch 1 (**#37 4F gate, #31 Resonator dup, #20 probe priority queue, #18 nand single feed**). Total **29 TDs + 1 wave out of active**. См. `git log` для per-row rationale.
+**Closed history (todo-20):** Phase 0 (TD #45), Phase A (9 mechanical drops), Phase B (7 magic-number consolidation), Phase E (7 deferred decisions), Phase C (#22, #34, #35, #36, #39, #47), **W10 wave** (UserState class shim removed), Phase D batch 1 (**#37 4F gate, #31 Resonator dup, #20 probe priority queue, #18 nand single feed, #19 aux axes Slice 0g++ migration**). Total **30 TDs + 1 wave out of active**. См. `git log` для per-row rationale.
 
 ### 🔵 Phase D — Architectural (remaining, отдельные sessions)
 
@@ -195,7 +194,6 @@ Single source of truth для tactical fixes — отклонения от ди�
 
 | TD | Title | Effort |
 | --- | --- | --- |
-| **#19** | Aux axes (valence/agency/burnout) incomplete Slice 0g+ — extend `_AuxAxisProjection` | ~2-3ч |
 | **#21** | Substrate thread safety — `_rgk_write_lock = RLock()` на mutators | ~2-3ч |
 | **#28** | Overload cluster merge → один rich Signal (4 detectors → 1) | ~2-3ч |
 
@@ -223,7 +221,7 @@ Single source of truth для tactical fixes — отклонения от ди�
 | Scout/bridges commit path | **Immediate `record_committed`** для scout / dmn_bridge / dmn_deep_research. Accumulate=True path — speculative. | Bridges станут потоком (background scout каждые 5 мин с регулярными hits) → переключить на accumulating. |
 | EN i18n strategy (TD #1) | **Defer до B2C** — single-user RU production. Probe questions / briefing axis labels / refine prompts остаются RU-only. | Second EN user materializes → добавить per-feature (analogies QUESTIONS, _AXIS_LABELS_EN, refine_prompts). Не делаем целиком наперёд. |
 | Precision anchors approximation (TD #4) | **Accept chem-only до 2-4 нед observables data** — explicit signatures (`time_in_dmn_vs_tpn`, `surprise_amplitude_at_novel`, `recovery_time_after_trigger`) добавляются после sustained baseline иначе noise dominates. | 2-4 нед daily-use accumulated + chem proximity profile показывает stable patterns → add observables hooks (`cognitive_loop._check_dmn` + surprise detector). |
-| Adaptive RMSSD baseline (TD #5) | **Defer — chained to TD #19 + #21** (aux axes Slice 0g+ migration + substrate thread safety). Pattern arrives с `_AuxAxisProjection`: hrv_to_baddle_state читает через `personal["hyst"]` posterior. | TD #19 closed (aux axes migrated) → migrate hrv_to_baddle_state на posterior reads. |
+| Adaptive RMSSD baseline (TD #5) | **Defer — partially unblocked**: TD #19 closed (aux axes migrated, `_AuxAxisProjection` pattern available); TD #21 (substrate thread safety) ещё блокирует. Migrate `hrv_to_baddle_state` (sensors/manager.py) на `personal["hyst"]` posterior reads. | TD #21 closed → реализовать posterior-read для hrv_to_baddle_state. |
 | Final collapse дубли (TD #6) | **Accept current quality** для daily use — LLM diversity tuning (temperature/diversity_min/seed) defer until sustained low-quality observation OR user complaint. | User flags «карточки повторяются» в feedback OR embedding-similarity logs показывают consistent >0.85 в финальных synthesize frames. |
 | LLM integration tests (TD #11) | **Mocks adequate** для current development pace. Real-LM tests slow (~30-60s each), opportunistic only когда mock-coverage gap revealed. | Mock-only test miss настоящий LLM regression (e.g. prompt format change, model behavior shift) → add integration fixture для тех specific paths. Polar BLE adapter уже даёт real sensor feedback. |
 | REM cycle docs (TD #12) | **Inline в `night_cycle.py` docstrings**, separate `docs/rem-cycle.md` не нужен — phases described в module docstring + per-phase comments. | Если REM cycle станет независимой фичей с external integration (e.g. dream content export) — выделить spec doc. |

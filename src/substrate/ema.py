@@ -81,15 +81,11 @@ class Decays:
     NEURO_DAMPING = 0.95           # GABA-aligned recovery (system side)
     NEURO_CONFLICT_ACCUMULATOR = 0.95   # ProtectiveFreeze feeder (conflict path)
 
-    # ── User-side aux observables (NOT substrate axes — Slice 0g+ Rule 9
-    # удалил USER_DOPAMINE_ENGAGEMENT / USER_SEROTONIN_HRV / USER_NOREPINEPHRINE_HRV
-    # вместе с переходом substrate axes на PersonalState projection).
-    USER_VALENCE_FEEDBACK = 0.9    # accept/reject → valence (decay_override
-                                    # в u_feedback). Раньше misnamed как
-                                    # USER_DOPAMINE_FEEDBACK (Slice 0g leftover).
-    USER_VALENCE_SENTIMENT = 0.92  # LLM classify chat sentiment → valence
-    USER_AGENCY = 0.95             # completed/planned plan ratio
-    USER_BURNOUT_ENERGY = 0.9      # decisions_today → burnout
+    # ── User-side aux observables — Slice 0g++ TD #19 (2026-05-04):
+    # USER_VALENCE_FEEDBACK / USER_VALENCE_SENTIMENT / USER_AGENCY /
+    # USER_BURNOUT_ENERGY dropped — aux axes мигрированы на PersonalState
+    # projection (см. _AuxAxisProjection в rgk.py). Same Rule 9 pattern что
+    # chem axes в Slice 0g+. Decays.USER_* fully retired для user side.
 
     # ── RGK predictive layer (Friston) ──────────────────────────────────────
     EXPECTATION = 0.98             # global + TOD scalar baselines (MindBalance)
@@ -101,11 +97,9 @@ class Decays:
     EXPECTATION_FAST = 0.85        # ~7× faster baseline adaptation when
     EXPECTATION_VEC_FAST = 0.80    # user is detected as surprised
 
-    # ── Checkins (user-provided manual input, agressive corrections) ────────
-    # CHECKIN_STRESS / CHECKIN_FOCUS dropped 2026-05-04 — Slice 0g+ checkin
-    # migration replaced EMA path с update_personal posterior writes; constants
-    # stranded.
-    CHECKIN_VALENCE = 0.6          # reality rating → valence (decay_override)
+    # ── Checkins — CHECKIN_VALENCE dropped (Slice 0g++ TD #19) — checkin
+    # valence routed через checkin_valence sensor → posterior, same pattern
+    # as CHECKIN_STRESS / CHECKIN_FOCUS dropped earlier.
 
 
 class TimeConsts:

@@ -187,6 +187,71 @@ _USER_AXIS_PRIMARY_SENSOR = {
 }
 
 
+# TD #19 closed — Slice 0g++ extension: aux axes (valence/agency/burnout)
+# тоже projected от posteriors (single source). Aux axis primary sensor —
+# наиболее reliable feed для observation-style updates (`.feed(value)`).
+# Direct event mutations используют setter (`.value = X`) — bypasses Bayesian.
+_AUX_AXIS_PRIMARY_SENSOR = {
+    # `valence.feed(v)` event-style push (feedback accept/reject) — separate
+    # sensor от `valence_trend` (chat sentiment, weight'ит also gain) чтобы
+    # не двойной count gain через единичный valence event.
+    "valence": "feedback_valence_event",  # weight 0.6, valence only
+    "agency":  "plan_completion_rate",    # weight 1.0
+    "burnout": "usage_intensity",         # weight 0.8
+}
+
+# Aux axes raw range — valence stored как [-1, 1] для UI/sentiment,
+# agency/burnout как [0, 1]. Posterior всегда normalized [0, 1]; projection
+# getter denormalizes, setter normalizes.
+_AUX_AXIS_RANGE = {
+    "valence": (-1.0, 1.0),
+    "agency":  (0.0, 1.0),
+    "burnout": (0.0, 1.0),
+}
+
+
+class _AuxAxisProjection:
+    """Aux axis (valence/agency/burnout) projection from posterior.
+
+    Same pattern as `_UserAxisProjection` но supports raw range mapping —
+    valence stored как [-1, 1] для backward-compat UI / sentiment semantics.
+    Posterior всегда [0, 1] (Rule 9 § Physical boundaries); getter
+    denormalizes, setter normalizes.
+
+    `feed(value)` → single observation через primary sensor.
+    `value` setter → direct posterior mean override (events / load_user).
+    """
+    __slots__ = ("_rgk", "_axis", "_sensor", "_raw_min", "_raw_max")
+
+    def __init__(self, rgk, axis: str):
+        self._rgk = rgk
+        self._axis = axis
+        self._sensor = _AUX_AXIS_PRIMARY_SENSOR[axis]
+        self._raw_min, self._raw_max = _AUX_AXIS_RANGE[axis]
+
+    @property
+    def value(self) -> float:
+        norm = self._rgk.personal[self._axis].mean
+        return self._raw_min + norm * (self._raw_max - self._raw_min)
+
+    @value.setter
+    def value(self, v) -> None:
+        # Event-style direct posterior write (bypasses Bayesian).
+        v_clamped = max(self._raw_min, min(self._raw_max, float(v)))
+        norm = (v_clamped - self._raw_min) / (self._raw_max - self._raw_min)
+        self._rgk.personal[self._axis].mean = clamp01(norm)
+
+    def feed(self, value, decay_override=None) -> None:
+        """Single observation → posterior update via primary sensor.
+
+        decay_override accepted for backward-compat call sites; ignored —
+        Bayesian update determines step from sensor reliability + variance.
+        """
+        v_clamped = max(self._raw_min, min(self._raw_max, float(value)))
+        norm = (v_clamped - self._raw_min) / (self._raw_max - self._raw_min)
+        self._rgk.update_personal({self._sensor: norm})
+
+
 class _UserAxisProjection:
     """Read-only посterior projection + write-back через update_personal.
 
@@ -312,10 +377,12 @@ class РГК:
         self.user   = _UserSubstrateProjection(self)
         self.system = Resonator(_SYS_DECAYS)
 
-        # Aux axes (отдельные observables — НЕ chem-параметры)
-        self.valence = EMA(0.0, decay=Decays.USER_VALENCE_SENTIMENT, bounds=(-1.0, 1.0))
-        self.agency  = EMA(0.5, decay=Decays.USER_AGENCY)
-        self.burnout = EMA(0.0, decay=Decays.USER_BURNOUT_ENERGY)
+        # Aux axes (Slice 0g++ TD #19 — projection from PersonalState posterior).
+        # valence stored как [-1, 1] для UI/sentiment compat; agency/burnout [0, 1].
+        # Posterior всегда normalized [0, 1] — projection denormalizes per axis.
+        self.valence = _AuxAxisProjection(self, "valence")
+        self.agency  = _AuxAxisProjection(self, "agency")
+        self.burnout = _AuxAxisProjection(self, "burnout")
 
         # Predictive baselines (Friston) — user side
         self.u_exp        = EMA(0.5, decay=Decays.EXPECTATION)
@@ -835,24 +902,28 @@ class РГК:
     _FB_KINDS = ("accepted", "rejected", "ignored")
 
     def u_feedback(self, kind: str):
-        """Slice 0g+ Rule 9: substrate axes via update_personal только.
-        valence/burnout остаются как EMA aux observables.
+        """Slice 0g++ TD #19: aux axes via posterior projection (single source).
+
+        Event-style perturbations (accept/reject пуш + reject burnout/streak
+        penalty) — direct setter writes на posterior mean (bypasses Bayesian,
+        OK как escape hatch для transient effects). Statistical accumulation —
+        `feedback_accept_rate` running ratio через update_personal.
         """
         if kind not in self._FB_KINDS:
             return
         self._fb[kind] = self._fb.get(kind, 0) + 1
-        ov = Decays.USER_VALENCE_FEEDBACK
         if kind == "accepted":
-            self.valence.feed(0.7, decay_override=ov)
+            # Event push: positive valence
+            self.valence.feed(0.7)
         elif kind == "rejected":
-            self.valence.feed(-0.7, decay_override=ov)
-            # Bespoke: burnout bump + streak bias
+            # Event push: negative valence + burnout bump
+            self.valence.feed(-0.7)
             self.burnout.value = clamp01(self.burnout.value + 0.05)
             diff = self._fb["rejected"] - self._fb["accepted"]
             if diff >= 3:
                 self.valence.value = max(-1.0, min(1.0,
                     self.valence.value - 0.05 * min(5, diff - 2)))
-        # Rule 9: feedback accept rate = running ratio для gain posterior
+        # Rule 9: feedback accept rate = running ratio для gain/agency posteriors
         total = self._fb["accepted"] + self._fb["rejected"] + self._fb["ignored"]
         if total > 0:
             ratio = self._fb["accepted"] / total
@@ -861,11 +932,12 @@ class РГК:
 
     def u_chat(self, sentiment: float):
         s = max(-1.0, min(1.0, float(sentiment)))
-        self.valence.feed(s)
         # Slice 0c: track raw valence для volatility / calm-streak proxies
         self._valence_recent.append(s)
         # Rule 9: PersonalState convention — все axes в [0, 1] (см. Rule 9
         # § Physical boundaries). raw sentiment [-1,1] → (raw+1)/2.
+        # Slice 0g++ TD #19: valence posterior single source — direct EMA
+        # feed dropped, posterior absorbs via valence_trend sensor.
         v_norm = (s + 1.0) / 2.0
         obs = {"valence_trend": v_norm}
         proxy_obs = self._compute_proxy_observations()
@@ -875,13 +947,14 @@ class РГК:
     def u_plan(self, completed: int, planned: int):
         if planned > 0:
             ratio = clamp01(completed / float(planned))
-            self.agency.feed(ratio)
-            # Rule 9: plan_completion_rate primary для agency, proxy для gain
+            # Slice 0g++ TD #19: agency posterior single source — direct EMA
+            # feed dropped, posterior absorbs via plan_completion_rate sensor.
             self.update_personal({"plan_completion_rate": ratio})
 
     def u_energy(self, decisions: int, max_budget: float = 100.0):
-        self.burnout.feed(min(1.0, max(0.0,
-            float(decisions) * 6.0 / float(max_budget))))
+        intensity = clamp01(float(decisions) * 6.0 / float(max_budget))
+        # Slice 0g++ TD #19: burnout posterior single source via usage_intensity.
+        self.update_personal({"usage_intensity": intensity})
         self.tick_u_pred()
 
     # ── User bespoke (focus residue, checkin, ACh/GABA feeders, boost) ─────
@@ -964,7 +1037,8 @@ class РГК:
             obs["checkin_focus"] = focus_norm
         if reality is not None:
             r = max(-2.0, min(2.0, float(reality)))
-            self.valence.feed(r / 2.0, decay_override=Decays.CHECKIN_VALENCE)
+            # Slice 0g++ TD #19: valence posterior single source —
+            # checkin_valence sensor (weight 1.0) is the authoritative feed.
             # PersonalState convention [0, 1]: raw [-2, 2] → (raw + 2) / 4
             obs["checkin_valence"] = (r + 2.0) / 4.0
         if obs:
