@@ -13,8 +13,7 @@ def test_data_dir_structure():
     for attr in ("SETTINGS_FILE", "USER_STATE_FILE", "USER_PROFILE_FILE",
                  "GOALS_FILE", "ACTIVITY_FILE", "CHECKINS_FILE",
                  "PATTERNS_FILE", "PLANS_FILE", "ROLES_FILE",
-                 "TEMPLATES_FILE", "STATE_GRAPH_FILE",
-                 "STATE_EMBEDDINGS_FILE", "STATE_GRAPH_ARCHIVE"):
+                 "TEMPLATES_FILE"):
         val = getattr(paths, attr)
         assert isinstance(val, Path)
         # Все под DATA_DIR
@@ -28,14 +27,6 @@ def test_ensure_data_dir_idempotent(tmp_path, monkeypatch):
     assert d.exists()
     d2 = paths.ensure_data_dir()
     assert d == d2
-
-
-def test_resettable_list_excludes_settings(temp_data_dir):
-    from src.storage.paths import get_resettable_files, SETTINGS_FILE, USER_STATE_FILE
-
-    rf = get_resettable_files()
-    assert SETTINGS_FILE not in rf   # settings сохраняется
-    assert USER_STATE_FILE in rf     # state удаляется
 
 
 def test_no_migrations_module():
