@@ -167,7 +167,7 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 Single source of truth для tactical fixes — отклонения от дизайна, hardcoded approximations, legacy entry points. Каждый: «закрыть в wave X» / «осознанно отложен» / «обновить design под реальность».
 
-**Closed history:** 34 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
+**Closed history:** 37 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
 
 | #   | Угол | Где | Plan |
 | --- | --- | --- | --- |
@@ -179,21 +179,18 @@ Single source of truth для tactical fixes — отклонения от ди�
 | 17 | **Коллапсы хранить без промежуточных** — если synthesize плохой, intermediate frames всё равно участвуют | `src/process/assistant_exec.py` | После collapse — drop intermediate, keep только final. ~1-2ч. |
 | 18 | **`nand.tick_nand` двойной `update_neurochem`** — possibly subtle bug | `src/process/nand.py:506-507` | `get_global_state().update_neurochem(**signals)` + `horizon.update_neurochem(**signals)` — но local horizon создан через `CognitiveState.from_dict` который получает **тот же singleton RGK** → s_graph + p_conflict fed twice per tick. Investigate: либо bug (нужен один call), либо local horizon должен иметь **separate RGK clone**. ~1-2ч. |
 | 19 | **Aux axes dual storage / incomplete Slice 0g migration** — `valence`/`agency`/`burnout` имеют **двойной канал записи** (EMA + posterior). Slice 0g мигрировал chem axes на `_UserAxisProjection`, но aux axes **остались half-migrated**: posteriors fed но почти не read (только burnout в `personal_threshold`). | `src/substrate/rgk.py:279-281, :813-916, :1825-1828` | Three options: (a) drop aux posteriors, (b) **consume через `_AuxAxisProjection`** (Slice 0g pattern), (c) document as intentional dual. Recommended (b). ~2-3ч. |
-| 20 | **5 probe detectors confirmed overlap** — все emit `type="analogy_probe"`. dedup_key per `deficit_kind` → cross-detector dedup НЕ работает. Conflicts: axis+phase, valence+physical. | `src/process/detectors.py:1058-1244` | Session-level probe budget (max 1 probe per N-hour) либо priority queue (physical_strain > axis > phase > valence > empty). ~1-2ч. |
 | 21 | **Thread safety substrate singletons** — `_GLOBAL_RGK` + `_global_state` (CognitiveState) lock-free; daemon thread + Flask handlers concurrent writes. JsonlStore docstring «не thread-safe» без enforcement. PersonalState `update()` non-atomic → corrupted posteriors potential. | `src/substrate/{rgk,horizon}.py` (no locks), `src/storage/jsonl_store.py:30-31` | Module-level `_rgk_write_lock = RLock()` + `_state_lock` для CognitiveState. ~2-3ч. |
 | 24 | **`_briefActionHtml` defined 3 times в assistant.js** — same logic в трёх places (card_chat restore / morning_briefing restore / live render) | `static/js/assistant.js:685, 734, 3939` | Extract module-level (как `_briefItemsHtml`). −30 LOC. Связан с W17 frontend split. ~30мин. |
 | 28 | **Overload cluster overlap (4 detectors)** — `regime_state` + `capacity_red` + `activity_zone` + `low_capacity_heavy` — все ловят «overloaded state» с overlapping triggers. 3-4 similar warnings одновременно при peak. | `src/process/detectors.py:173-356` | (a) **state_indicator merge** — один `overloaded_state` rich signal вместо 4. (b) Priority queue в workspace.select. Recommended (a). ~2-3ч. |
-| 31 | **Resonator vs `_UserSubstrateProjection` method duplication — silent drift risk** — `vector()` / `balance()` / `update_mode()` defined identically в обоих classes. Same THETA constants. Если formula меняется — нужно sync. | `src/substrate/rgk.py:91-123` Resonator + `:188-217` _UserSubstrateProjection | Extract module-level pure functions `_balance_formula` + `_update_mode_machine`; обе class delegate. ~1ч. |
-| 37 | **`policy_router.get_policy()` 4F variant gate inconsistent с RGK threshold** — `policy_router.py:104` applies variant если `behavior_samples >= 3`, но `_STRESS_RESPONSE_MIN_SAMPLES = 5` — между 3-4 variant uses **untrusted** anchor-based dominant. | `src/capacity/policy_router.py:101-104`, `src/substrate/rgk.py:634, 1773` | Raise gate до `>= 5` (single source). Module-level `STRESS_VARIANT_MIN_SAMPLES = 5` cross-imported. ~15мин. |
 | 49 | **`_CATEGORY_KEYWORDS` (io/state.py) vs `_CATEGORY_HINTS` (storage/activity_log.py) duplicate keyword tables** — ~50% overlap, different use cases (chat intent vs activity event). Maintenance burden: add food keyword → дублировать. | `src/io/state.py:35-46`, `src/storage/activity_log.py:38-52` | (a) **shared base + per-context add-ons** — `BASE_CATEGORY_KEYWORDS` + `CHAT_*` + `ACTIVITY_*`. (b) keep separate. Recommended (a). ~1ч. |
 
 ---
 
 ## 🎯 Remaining closure groups
 
-**Closed history (todo-20):** Phase 0 (TD #45 atomic save), Phase A (9 mechanical drops), Phase B (7 magic-number consolidation), Phase E (7 deferred decisions), Phase C (#22 clamp01, #34 yesterday endpoint, #35 no_think const, #39 transfer JsonlStore, #47 docs, **#36 capacity_indicators shim**) + **W10 wave closed** (UserState class shim removed, 5 test files migrated). Total **25 TDs + 1 wave out of active**. См. `git log` для per-row rationale.
+**Closed history (todo-20):** Phase 0 (TD #45), Phase A (9 mechanical drops), Phase B (7 magic-number consolidation), Phase E (7 deferred decisions), Phase C (#22, #34, #35, #36, #39, #47), **W10 wave** (UserState class shim removed), Phase D batch 1 (**#37 4F gate, #31 Resonator dup, #20 probe priority queue**). Total **28 TDs + 1 wave out of active**. См. `git log` для per-row rationale.
 
-### 🔵 Phase D — Architectural (~6-10ч, отдельные sessions)
+### 🔵 Phase D — Architectural (remaining, отдельные sessions)
 
 Не bundle-able — каждое имеет concept boundary, requires real thinking.
 
@@ -201,11 +198,8 @@ Single source of truth для tactical fixes — отклонения от ди�
 | --- | --- | --- |
 | **#18** | nand.tick_nand двойной update_neurochem — root cause analysis | ~1-2ч |
 | **#19** | Aux axes (valence/agency/burnout) incomplete Slice 0g+ — extend `_AuxAxisProjection` | ~2-3ч |
-| **#20** | 5 probe detectors overlap — session budget или priority queue | ~1-2ч |
 | **#21** | Substrate thread safety — `_rgk_write_lock = RLock()` на mutators | ~2-3ч |
 | **#28** | Overload cluster merge → один rich Signal (4 detectors → 1) | ~2-3ч |
-| **#31** | Resonator vs `_UserSubstrateProjection` method dup — extract pure functions | ~1ч |
-| **#37** | policy_router 4F variant gate threshold inconsistency | ~15мин |
 
 ### 🟣 Phase F — Backlog (separate sessions)
 

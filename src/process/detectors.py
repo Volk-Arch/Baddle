@@ -1261,6 +1261,38 @@ def detect_physical_strain_probe(ctx: DetectorContext) -> Optional[Signal]:
         return None
 
 
+# Priority order для unified probe dispatcher (TD #20 closed):
+# physical (body blocking) > axis (amplitude clear) > phase (subtler) >
+# valence (mood drift) > empty (lowest, onboarding).
+_PROBE_PRIORITY = (
+    detect_physical_strain_probe,
+    detect_axis_mismatch_probe,
+    detect_phase_mismatch_probe,
+    detect_valence_drift_probe,
+    detect_empty_state_probe,
+)
+
+
+def detect_analogy_probe(ctx: DetectorContext) -> Optional[Signal]:
+    """Unified analogy probe dispatcher — priority queue over 5 deficit kinds.
+
+    Пробует sub-detectors в priority order, возвращает первый non-None
+    Signal. Solves cross-detector dedup overlap (TD #20): раньше 5
+    detectors могли coexist (axis+phase, valence+physical) потому что
+    `dedup_key=f"analogy_probe:{deficit_kind}"` differed per kind.
+
+    Single dedup_key (плюс session rate-limit в `pick_analogy` → `mark_emitted`)
+    гарантирует что юзер видит максимум 1 probe per dispatch tick. Highest-
+    priority deficit выбран — physical strain blocks rest, чтобы не
+    добавлять текстовые probes пока тело сигналит.
+    """
+    for probe in _PROBE_PRIORITY:
+        sig = probe(ctx)
+        if sig is not None:
+            return sig
+    return None
+
+
 # ── DETECTORS registry — все 21 ────────────────────────────────────────────
 
 DETECTORS: list[Callable[[DetectorContext], DetectorReturn]] = [
@@ -1286,12 +1318,10 @@ DETECTORS: list[Callable[[DetectorContext], DetectorReturn]] = [
     detect_dmn_deep_research,
     detect_dmn_converge,
     detect_night_cycle,
-    # W16.2 — Analogy injection probes (5 deficit kinds)
-    detect_empty_state_probe,
-    detect_axis_mismatch_probe,
-    detect_phase_mismatch_probe,
-    detect_valence_drift_probe,
-    detect_physical_strain_probe,
+    # W16.2 — Analogy injection probes — unified dispatcher (TD #20 closed):
+    # priority queue over 5 deficit kinds (physical > axis > phase > valence
+    # > empty). Single dedup_key prevents cross-detector overlap.
+    detect_analogy_probe,
 ]
 
 

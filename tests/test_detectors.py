@@ -712,12 +712,13 @@ def test_activity_zone_none_for_normal(ctx):
 
 def test_all_detectors_registered():
     """Sanity check: DETECTORS has all (3 state + 4 simple + 5 medium + 4 heavy
-    + 5 W16.2 analogy probes = 21).
+    + 1 unified analogy probe dispatcher = 17).
     State indicators (regime/capacity_red/activity_zone) добавлены в W14.5c.
-    Analogy probes (empty/axis/phase/valence/physical) добавлены в W16.2.
+    Analogy probe dispatcher (TD #20 closed): priority queue over 5 deficit
+    kinds (empty/axis/phase/valence/physical) collapsed в один detector.
     """
     from src.process.detectors import DETECTORS
-    assert len(DETECTORS) == 21
+    assert len(DETECTORS) == 17
 
 
 # ── Common contract ───────────────────────────────────────────────────────
