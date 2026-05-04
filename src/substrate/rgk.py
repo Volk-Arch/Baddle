@@ -50,6 +50,39 @@ STRESS_VARIANT_MIN_SAMPLES = 5
 
 _TOD = ("morning", "day", "evening", "night")
 
+
+# ── R/C mode hysteresis thresholds (rgk-spec.md §3) ───────────────────────
+# Mirror ProtectiveFreeze. Used by Resonator + _UserSubstrateProjection
+# через _update_mode_machine — single source (TD #31 closed).
+THETA_ACT = 0.15
+THETA_REC = 0.08
+
+
+def _balance_formula(gain: float, aperture: float, plasticity: float,
+                     hyst: float, damping: float) -> float:
+    """`balance = (G × A × P) / (H × D)` — rgk-spec.md §3.5.
+
+    ≈ 1.0 → resonance. > 1.5 → hyperresonance. < 0.5 → hypostability.
+    Pure formula — used by Resonator + _UserSubstrateProjection (TD #31 single source).
+    """
+    num = float(gain) * float(aperture) * float(plasticity)
+    den = float(hyst) * float(damping)
+    return num / max(den, 1e-6)
+
+
+def _update_mode_machine(current_mode: str, perturbation: float) -> str:
+    """R/C mode hysteresis state machine — mirror ProtectiveFreeze.
+
+    R + |perturb| > THETA_ACT → C (counter-wave activation).
+    C + |perturb| < THETA_REC → R (recovery).
+    Pure FSM — used by Resonator + _UserSubstrateProjection (TD #31 single source).
+    """
+    if current_mode == "R" and perturbation > THETA_ACT:
+        return "C"
+    if current_mode == "C" and perturbation < THETA_REC:
+        return "R"
+    return current_mode
+
 # RPE (reward prediction error) — параметры s_outcome.
 # Раньше дублировались в Neurochem.RPE_GAIN/RPE_WINDOW. Single source — здесь.
 RPE_GAIN = 0.15      # как сильно dopamine сдвигается на единицу RPE
@@ -59,7 +92,7 @@ RPE_WINDOW = 20      # скользящее окно для baseline Δconfidenc
 # → активация защитного freeze flag). Раньше определены в ProtectiveFreeze
 # class (TAU_STABLE/THETA_ACTIVE/THETA_RECOVERY), но never read — p_conflict
 # хардкодил те же числа. Single source — здесь.
-# Семантически отдельно от Resonator.THETA_ACT/REC (R/C mode bit).
+# Семантически отдельно от THETA_ACT/REC (R/C mode bit, line 57-58).
 FREEZE_TAU_STABLE = 0.6        # порог за которым d считается конфликтом
 FREEZE_THETA_ACTIVE = 0.15     # вход во freeze (на conflict EMA steady-state)
 FREEZE_THETA_RECOVERY = 0.08   # выход из freeze (гистерезис)
@@ -102,9 +135,6 @@ class Resonator:
     Для identity-теста не активируется; оставлено для иллюстрации концепта.
     """
 
-    THETA_ACT = 0.15   # mirror ProtectiveFreeze
-    THETA_REC = 0.08
-
     def __init__(self, decays: dict):
         self.gain       = EMA(0.5, decay=decays["gain"])
         self.hyst       = EMA(0.5, decay=decays["hyst"])
@@ -125,15 +155,12 @@ class Resonator:
                         dtype=np.float32)
 
     def balance(self) -> float:
-        num = float(self.gain.value) * float(self.aperture.value) * float(self.plasticity.value)
-        den = float(self.hyst.value) * float(self.damping.value)
-        return num / max(den, 1e-6)
+        return _balance_formula(self.gain.value, self.aperture.value,
+                                self.plasticity.value, self.hyst.value,
+                                self.damping.value)
 
     def update_mode(self, perturbation: float) -> str:
-        if self.mode == "R" and perturbation > self.THETA_ACT:
-            self.mode = "C"
-        elif self.mode == "C" and perturbation < self.THETA_REC:
-            self.mode = "R"
+        self.mode = _update_mode_machine(self.mode, perturbation)
         return self.mode
 
 
@@ -197,10 +224,9 @@ class _UserSubstrateProjection:
     class — interface adapter (`gain`/`hyst`/etc. с `.value` и `.feed`)
     поверх posteriors, чтобы consumers читали substrate как обычный
     Resonator. `vector()` / `balance()` / `update_mode(perturbation)` —
-    те же что в Resonator, но read posterior means.
+    те же что в Resonator, но read posterior means (single source через
+    `_balance_formula` + `_update_mode_machine`, TD #31 closed).
     """
-    THETA_ACT = 0.15
-    THETA_REC = 0.08
 
     def __init__(self, rgk):
         self._rgk = rgk
@@ -219,15 +245,12 @@ class _UserSubstrateProjection:
 
     def balance(self) -> float:
         p = self._rgk.personal
-        num = float(p["gain"].mean) * float(p["aperture"].mean) * float(p["plasticity"].mean)
-        den = float(p["hyst"].mean) * float(p["damping"].mean)
-        return num / max(den, 1e-6)
+        return _balance_formula(p["gain"].mean, p["aperture"].mean,
+                                p["plasticity"].mean, p["hyst"].mean,
+                                p["damping"].mean)
 
     def update_mode(self, perturbation: float) -> str:
-        if self.mode == "R" and perturbation > self.THETA_ACT:
-            self.mode = "C"
-        elif self.mode == "C" and perturbation < self.THETA_REC:
-            self.mode = "R"
+        self.mode = _update_mode_machine(self.mode, perturbation)
         return self.mode
 
 
