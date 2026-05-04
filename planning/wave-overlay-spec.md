@@ -1,14 +1,54 @@
-# Wave overlay — additive resonator vision
+# Wave overlay — architectural completion roadmap
 
-> Spec document. **Не implementation сейчас.** Forward-looking план как Baddle
-> может развиваться в сторону true wave-based personal resonator. Origin:
-> Igor's conversation 2025-09-XX (`Downloads/resonance.txt`) — original
-> conceptual seed что зашит в РГК + PersonalState + sensor stream architecture.
+> **Это не forward-looking vision, это completion roadmap.** Igor partially
+> implemented original wave concept в Baddle через Slices 0a-0g + W14.5c +
+> loop_engine, но не довёл до конца — substrate уровень landed, upper layers
+> (interaction / generation / multi-modal / queryable / portability)
+> остались reactive вместо wave-native. Этот документ inventarizes что
+> **было намечено и недоделано**, и предоставляет discrete completion steps.
 >
-> **Ключевой принцип migration:** additive overlay поверх current Baddle, **не**
-> rewrite. Phase 1-2 — read-only / non-breaking. Phase 3+ может gradually
-> replace дискретные mode-based path'ы wave-derived equivalents после
-> validation.
+> **Origin:** Igor's conversation 2025-09-XX (`Downloads/resonance.txt`) —
+> original conceptual seed (резонатор как память, Hebbian-канавки, soul
+> file portability, wave-mediated interaction). РГК + PersonalState + loop
+> engine + NAND distinct-zones + sensor stream — all **direct
+> implementation pieces** этого conversation, partially landed.
+>
+> **Framing shift:** не «explore новую architecture», а **«verify and
+> complete original architectural intent»**. Меньше unknowns, четче
+> direction. Каждый step **ratifies existing investment** в нужную
+> сторону вместо «proves new concept works».
+>
+> **Что осталось дозавершить:**
+>
+> | Group | Substrate готов | Layer не построен |
+> |---|---|---|
+> | A wave-mediated | RGK + posterior + cone | LLM primary path вместо state-conditioned |
+> | B multi-modal | sensor stream universal | beyond HRV не extended (no EEG/video/audio) |
+> | C queryable | state graph + action memory | recall/predict/invert API не построен |
+> | D simplification | continuous substrate ready | 14 modes/detectors hand-tuned, не collapsed |
+> | E portability | `serialize_user()` exists | endpoint + soul file framing нет |
+> | F time-domain | TOD baselines partial | multi-scale explicit нет |
+> | G generator | DMN ticked, scout pump есть | continuous SDE не пришёл, hand-coded triggers |
+>
+> **Validation criterion:** не «does wave outperform reactive?», но **«does
+> completion make existing patterns coherent?»**. Качественный shift в
+> evaluation — мы finish что начали.
+>
+> **Принцип migration:** additive overlay поверх current Baddle, **не**
+> rewrite. Phase 1-3 — read-only / non-breaking. Phase 4+ validates через
+> A/B compare, replaces только если validation passes.
+
+## Почему это остановилось (предположение)
+
+Концепт сложен, technological stack менялся (Slice 0g+ переделал substrate),
+focus shifted к immediate features (4F stress, capacity zones, briefings,
+tasks). Plus solo dev — full original vision impossible solo. Pragmatic
+stops. Substrate landed (most concept-heavy part); interaction / generation
+/ multi-modal layers — natural «следующий чанк» что просто не пришёл.
+
+Now после Phase D drained (todo-20) — есть room возвращаться к concept
+completion. Тех долг был prerequisite — он расчищает codebase для
+explicit naming и filling gaps без noise от accumulated drift.
 
 ---
 
@@ -25,19 +65,30 @@ zashum'ленного / partial signal entered в knowledge state без пои�
 - Resonator ≠ хранит данные — его структура и есть данные
 - Portable через single soul file
 
-Уже implemented в Baddle:
-- РГК = пара резонаторов (user + system mirror)
+Уже implemented в Baddle (substrate-level — landed):
+- РГК = пара резонаторов (user + system mirror) — **direct implementation
+  Resonator class из original conversation**
 - PersonalState = posterior как Hebbian-канавки (Bayesian update ≡
-  «волны интерферирующие конструктивно усиливают друг друга»)
-- Sensor stream = unified wave input (HRV / manual / future EEG)
+  «волны интерферирующие конструктивно усиливают друг друга») —
+  **proper Bayesian version того что Qwen showed как numpy weights**
+- loop_engine.py = **5 coupled oscillators c lateral inhibition** —
+  literally Kuramoto-like architecture, никогда не названная так
+- NAND distinct-zones = **phase relationships** (CONFIRM/EXPLORE/CONFLICT)
+- Sensor stream = unified wave input pipeline (HRV / manual / future EEG)
 - median_person.json = world prior, personal[] = unique signature
 - serialize_user() = почти готовый soul file
+- DMN runners + night_cycle + scout pump = generator partially (just
+  discrete-ticked instead of continuous SDE)
 
-**Что не implemented:**
+**Что не implemented (upper layer gaps):**
 - Wave layer между LLM и user (LLM сейчас primary, resonator side-channel)
-- Multi-modal sensors кроме HRV (no EEG/video/audio prosody)
+- Multi-modal sensors кроме HRV (no EEG/video/audio prosody / glasses gaze)
 - Queryable resonator state (нет «задать вопрос по юзеру через wave probe»)
 - Generic dissonance pattern (14 detectors hand-tuned, не auto-derived от PE)
+- Continuous generator (G1-G6) — DMN scheduled вместо own dynamics
+- Multi-scale state explicit (slow/mid/fast bands)
+- LoRA semantic adapter (PersonalState handles explicit axes, no
+  high-dim semantic memory)
 
 ---
 
@@ -946,12 +997,13 @@ risk, foundation для будущих phases.
 - **Validation feature work** (User cone visualization etc.) до того как
   wave overlay стартует.
 
-Этот документ — **vision artifact**. Implementation only after тех долг
-+ explicit decision что Phase 1 starts.
+Этот документ — **completion roadmap**. Implementation only after тех
+долг + explicit decision что Phase 1 starts. Каждая phase ships
+independently — partial completion даёт partial value, не all-or-nothing.
 
 ---
 
-## Происхождение
+## Происхождение и framing
 
 Conversation `Downloads/resonance.txt` (Igor + Qwen, 4500 lines) от
 2025-09-XX заложил concepts:
@@ -962,8 +1014,27 @@ Conversation `Downloads/resonance.txt` (Igor + Qwen, 4500 lines) от
 - Wave-mediated interaction между AI и user
 - Dissonance detection через prediction error
 
-Baddle imploemented значительную часть этих ideas implicitly через
-Slice 0a-0g (PersonalState + posteriors), Slice 5 (loop engine),
-W14.5c (Signal dispatcher), W16.2 (analogy probes). Этот документ
-делает explicit gap между current state и full conceptual vision —
-roadmap для closing gap по plan additive overlay.
+**Igor затем partially реализовал это в Baddle** через Slices 0a-0g
+(PersonalState + posteriors), Slice 5 (loop engine = coupled
+oscillators), W14.5c (Signal dispatcher), W16.2 (analogy probes как
+resonance probes). Substrate-level architecture **direct implementation**
+этих ideas — РГК Resonator class, NAND distinct-zones, loop engine
+Kuramoto-like dynamics, sensor stream wave input pipeline, PersonalState
+Hebbian-канавки proper Bayesian version.
+
+**Не довёл до конца:** upper layers — wave-mediated interaction,
+multi-modal extension, queryable wave хранилище, continuous generator,
+portability endpoints, simplification collapses. Этот документ
+**inventarizes недозавершённое** и предоставляет discrete completion
+roadmap.
+
+Не «explore новую architecture» — **«verify and complete original
+architectural intent»**. Substrate ratifies concept (3+ года
+implementation подтверждает что подход работает); upper layers — natural
+continuation что просто не пришёл из-за pragmatic stops (stack
+менялся, focus shifted к immediate features, solo dev capacity limits).
+
+Phase D drained (todo-20) расчистил codebase для concept completion —
+это и был необходимый prerequisite. Тех долг был noise что mascировал
+underlying coherence existing wave-native parts. Теперь они visible —
+wave overlay можно строить explicitly.
