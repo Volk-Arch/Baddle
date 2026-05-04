@@ -172,7 +172,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
     STATE_WALK_INTERVAL = 20 * 60     # 20 минут между эпизодическими запросами к state_graph
     NIGHT_CYCLE_INTERVAL = 24 * 3600  # раз в сутки: Scout + REM + Consolidation единым блоком
     BRIEFING_INTERVAL = 20 * 3600     # раз в ~сутки: утренний briefing (< чем night чтобы не совпадать)
-    HRV_PUSH_INTERVAL = 15            # каждые 15с синхронизируем HRV → UserState
+    HRV_PUSH_INTERVAL = 15            # каждые 15с синхронизируем HRV → rgk.user/aux
     TICK_INTERVAL = 60                # частота бэкграунд-проверок
     FOREGROUND_COOLDOWN = 30          # после юзер-тика DMN ждёт столько секунд
     DEFAULT_WAKE_HOUR = 7             # если profile.context.wake_hour не задан
@@ -254,7 +254,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
     # max(display_burnout, user.burnout) из ProtectiveFreeze (см. neurochem.py):
     #   • conflict_accumulator — графовые конфликты (single feeder активирует Bayes-freeze)
     #   • silence_pressure — хроническое молчание юзера (таймер)
-    #   • imbalance_pressure — EMA |UserState.surprise| (predictive error)
+    #   • imbalance_pressure — EMA |rgk.project("user_state")["surprise"]| (predictive error)
     #   • user.burnout — usage fatigue (decisions_today + rejects)
     # Семантика UI: «Усталость Baddle» = display_burnout (без user).
     #
@@ -682,7 +682,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                     self._emit_alert(sig, now)
 
                 # 4. Bookkeeping (НЕ alert-emitting — не идут через dispatcher)
-                self._check_hrv_push()             # HRV → UserState sync (15s)
+                self._check_hrv_push()             # HRV → rgk.user/aux sync (15s)
                 self._check_graph_flush()           # auto-save (2 min)
                 self._check_activity_cost()         # energy debit per category
                 self._check_heartbeat()             # state_graph pulse (5 min)
@@ -958,7 +958,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
 
         return " ".join(bits)
 
-    # ── HRV → UserState periodic push (15s) ─────────────────────────────
+    # ── HRV → rgk.user/aux periodic push (15s) ──────────────────────────
 
 
 

@@ -909,7 +909,7 @@ def assist_camera():
 def assist_state():
     """Return full CognitiveState metrics (for UI panel, diagnostics).
 
-    UserState через `user_state` ключ уже включает: dopamine/serotonin/
+    RGK user-side через `user_state` ключ уже включает: dopamine/serotonin/
     norepinephrine/acetylcholine/gaba/balance, burnout, expectation/reality/
     surprise/imbalance (signed prediction error), named_state (Voronoi region).
 
@@ -1248,9 +1248,9 @@ def assist_chat_append():
                     sentiment = classify_message_sentiment(msg_text)
                 except Exception as e:
                     log.debug(f"[sentiment] classify failed: {e}")
-                # 2. EMA feeders в UserState: valence от sentiment, dopamine
-                # от самого факта вовлечённости. Вместе дают движение метрик
-                # при каждом сообщении, чтобы sync_error был живой.
+                # 2. EMA feeders в rgk.user / aux: valence от sentiment,
+                # dopamine от самого факта вовлечённости. Вместе дают движение
+                # метрик при каждом сообщении, чтобы sync_error был живой.
                 try:
                     from ...substrate.rgk import get_global_rgk
                     r = get_global_rgk()

@@ -186,9 +186,10 @@ def start_activity(name: str,
     """Начать новую задачу. Если уже есть активная — автоматически стопает её
     со `stop_reason='switch'` (поведение кнопки «Следующая»).
 
-    Side effect (Phase C): фиксирует `surprise_at_start` — модуль вектора
-    UserState.surprise на момент запуска. Используется для `complexity_sum`
-    в cognitive_load формуле (см. docs/capacity-design.md §Дневная метрика).
+    Side effect (Phase C): фиксирует `surprise_at_start` — модуль
+    `rgk.project("user_state")["imbalance"]` на момент запуска. Используется
+    для `complexity_sum` в cognitive_load формуле (см.
+    docs/capacity-design.md §Дневная метрика).
 
     Stop'ает auto-switch предыдущей задачи также с `surprise_at_stop` —
     чтобы посчитать `surprise_delta` (как изменилась модель за время

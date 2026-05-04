@@ -1,6 +1,6 @@
 """Sentiment classification — light LLM-based scoring в [-1, 1].
 
-Используется как высокочастотный feeder в `UserState.valence`:
+Используется как высокочастотный feeder в `rgk.valence`:
 - Каждое user-сообщение → classify → EMA вклад
 - Плюс сохраняется в `action.context.sentiment` для user_chat action-нод
   (Action Memory — см. docs/action-memory-design.md)

@@ -111,8 +111,8 @@ class HRVManager:
                 with self._lock:
                     self.rr_buffer.append(rr)
                 # Каждый RR идёт в SensorStream (stream сам downsample'ит на диск).
-                # Благодаря этому любой consumer (UserState, UI) читает единый поток,
-                # не зная про simulator vs Polar vs etc.
+                # Благодаря этому любой consumer (rgk feeders, UI) читает единый
+                # поток, не зная про simulator vs Polar vs etc.
                 push_rr(SOURCE_SIMULATOR, rr)
                 counter += 1
                 if counter >= snapshot_every and len(self.rr_buffer) >= 2:
@@ -243,8 +243,8 @@ class HRVManager:
         return metrics
 
     def get_baddle_state(self) -> Dict:
-        """HRV + activity → UserState signals. activity_magnitude проходит как
-        отдельный канал; activity_zone deriveится в UserState."""
+        """HRV + activity → rgk feed signals. activity_magnitude проходит как
+        отдельный канал; activity_zone deriveится в rgk.activity_zone()."""
         state = hrv_to_baddle_state(self.get_metrics())
         state["activity_magnitude"] = round(float(self._activity_magnitude), 3)
         return state

@@ -3,21 +3,21 @@
 Композиция из:
   • Horizon-слой: precision, policy, τ_in/τ_out, temperature_nand, state machine
   • self.rgk (РГК): substrate всей нейрохимии + freeze + sync layer
-  • Derived: sync_error, sync_regime, hrv_* — читают глобальный UserState
+  • Derived: sync_error, sync_regime, hrv_* — читают rgk.user / aux
   • Mode flags: llm_disabled (Camera)
 
 Bayesian update делегирован в `self.rgk.bayes_step`. См. rgk.py для формул.
 
 Прайм-директива: sync_error = ‖user − system‖ в 5-мерном chem пространстве
-(DA/5HT/NE/ACh/GABA). UserState питается сигналами юзера (HRV, тайминги,
-feedback), SystemState — динамикой графа. См. docs/symbiosis-design.md.
+(DA/5HT/NE/ACh/GABA). RGK user-side питается сигналами юзера (HRV, тайминги,
+feedback), system-side — динамикой графа. См. docs/symbiosis-design.md.
 
 States (гистерезис + debounce):
   EXPLORATION  (precision 0.3–0.5, широкий фокус)
   EXECUTION    (0.7–0.9, узкий)
   RECOVERY     (post-surprise drop)
   INTEGRATION  (0.5–0.6, синтез)
-  STABILIZE    (HRV coherence < 0.3 — derived из UserState)
+  STABILIZE    (HRV coherence < 0.3 — derived из rgk.hrv_coherence)
   CONFLICT     (sync_error > 1.0 — расхождение user/system, max √5 ≈ 2.24)
   PROTECTIVE_FREEZE (freeze.accumulator > 0.15)
 """
@@ -199,10 +199,11 @@ class CognitiveState:
         # Snapshot current as previous for next tick
         self._prev_policy_weights = dict(self.policy_weights)
 
-    # ── Derived: sync_error + hrv passthrough from UserState ──────────────
+    # ── Derived: sync_error + hrv passthrough from rgk.user/aux ───────────
     # Prime-directive: sync_error = ‖user − system‖ (L2 в 5-мерном chem-пространстве
     # DA/5HT/NE/ACh/GABA). Не скаляр, не хранится — вычисляется из глобального
-    # UserState. См. src/user_state.py и docs/symbiosis-design.md.
+    # РГК. См. src/substrate/user_state.py (compute_sync_error) и
+    # docs/symbiosis-design.md.
 
     @property
     def sync_error(self) -> float:
@@ -424,7 +425,7 @@ class CognitiveState:
                 entropy -= w * math.log2(w)
 
         neuro_dict = self.rgk.serialize_system()
-        # Pull user-side from РГК (раньше через UserState.to_dict)
+        # Pull user-side from РГК через serialize_user.
         try:
             user_dict = self.rgk.serialize_user()
         except Exception:
@@ -497,7 +498,7 @@ class CognitiveState:
     def to_dict(self) -> dict:
         """Serialize for storage in graph state.
 
-        sync_error и hrv_* — derived properties, не сериализуются (живут в UserState).
+        sync_error и hrv_* — derived properties, не сериализуются (живут в rgk.user / aux).
         """
         return {
             "precision": self.precision,

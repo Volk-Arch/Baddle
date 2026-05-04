@@ -91,7 +91,7 @@ class Decays:
     USER_AGENCY = 0.95             # completed/planned plan ratio
     USER_BURNOUT_ENERGY = 0.9      # decisions_today → burnout
 
-    # ── UserState predictive layer (Friston) ────────────────────────────────
+    # ── RGK predictive layer (Friston) ──────────────────────────────────────
     EXPECTATION = 0.98             # global + TOD scalar baselines (MindBalance)
     EXPECTATION_VEC = 0.97         # 3D vector baseline (slightly faster per-axis)
     HRV_BASELINE = 0.99            # HRV physical baselines per TOD (slowest)

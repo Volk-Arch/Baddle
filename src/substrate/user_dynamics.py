@@ -6,7 +6,7 @@
 
 Раньше жили как методы на UserState — после B5 W2 пакет 4 вытащены сюда
 как module-level functions, принимающие `rgk` объект напрямую. UserState
-оставляет thin wrappers для backward-compat (см. user_state.py).
+class shim удалён в W10 (todo-20).
 """
 import datetime as _dt
 
@@ -86,7 +86,7 @@ def rollover_day(rgk) -> None:
     Resets:
         - cognitive_load_today = 0.0
 
-    Spec: docs/capacity-design.md §Поля UserState.
+    Spec: docs/capacity-design.md §Дневная метрика.
     """
     today = _dt.date.today()
     yesterday_str = (today - _dt.timedelta(days=1)).strftime("%Y-%m-%d")

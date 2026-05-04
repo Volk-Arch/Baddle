@@ -1853,7 +1853,7 @@ def hrv_metrics():
     metrics = mgr.get_metrics()
     state = mgr.get_baddle_state()
 
-    # Push to UserState — HRV — сигнал тела пользователя, не системы.
+    # Push to rgk.user / aux — HRV — сигнал тела пользователя, не системы.
     # Системная нейрохимия эволюционирует по собственным сигналам графа.
     from ...substrate.rgk import get_global_rgk
     get_global_rgk().u_hrv(

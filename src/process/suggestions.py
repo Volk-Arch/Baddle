@@ -506,7 +506,7 @@ def suggest_from_stress_activity(tail_n: int = 50,
     if len(long_work) < 3:
         return None
 
-    # Получаем средний stress после (через UserState snapshot — упрощённо)
+    # Получаем средний stress после (через rgk snapshot — упрощённо)
     desc = (f"Юзер {len(long_work)} раз за последнее время работал блоками "
             f"больше 2 часов без перерыва. Это типично вызывает перегрузку.")
     draft = _llm_draft_from_trigger(

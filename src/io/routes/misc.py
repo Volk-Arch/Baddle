@@ -394,7 +394,7 @@ def assist_decompose():
 
 # ── Sensor stream (polymorphic body sensors) ──────────────────────────
 # Unified поток от любого источника: simulator, Polar, Apple Watch,
-# manual check-in. UserState читает агрегат отсюда (не из конкретного
+# manual check-in. RGK user-side читает агрегат отсюда (не из конкретного
 # HRVManager). См. docs/alerts-and-cycles.md + src/sensors/stream.py
 
 @assistant_bp.route("/sensor/readings", methods=["GET"])

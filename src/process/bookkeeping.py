@@ -7,7 +7,7 @@
   - _check_action_outcomes      close open Baddle actions с outcome (5 min)
   - _check_user_surprise        HRV spike + text markers detection (15 min)
   - _check_prime_directive_record  prime_directive.jsonl snapshot (1 hour)
-  - _check_hrv_push             HRV → UserState sync (15 sec)
+  - _check_hrv_push             HRV → rgk.user/aux sync (15 sec)
   - _check_heartbeat            state_graph pulse + reasoning trace (5 min)
   - _check_cognitive_load_update  capacity load aggregate (5 min)
   - _check_agency_update        plan completion EMA (1 hour)
@@ -430,11 +430,11 @@ class BookkeepingMixin:
     # ── Throttle helper ────────────────────────────────────────────────
 
     def _check_hrv_push(self):
-        """Периодически синхронизирует hrv_manager → UserState.
+        """Периодически синхронизирует hrv_manager → rgk.user / aux.
 
-        До этого UserState.hrv_* обновлялся только при **явном вызове**
-        `/hrv/metrics` endpoint'а (pull-модель). Если UI не поллит — UserState
-        устаревает, `activity_zone` / `named_state` / `sync_regime` считаются
+        До этого rgk.hrv_* обновлялся только при **явном вызове**
+        `/hrv/metrics` endpoint'а (pull-модель). Если UI не поллит — данные
+        устаревают, `activity_zone` / `named_state` / `sync_regime` считаются
         на старом coherence. Этот push гарантирует свежесть каждые 15с.
         """
         mgr = get_hrv_manager()
@@ -534,7 +534,7 @@ class BookkeepingMixin:
         except Exception:
             pass
 
-        # 5. Neurochem + UserState scalars
+        # 5. Neurochem + RGK user-side scalars
         try:
             m = get_global_state().get_metrics()
             neuro = m.get("neurochem", {})
@@ -606,7 +606,7 @@ class BookkeepingMixin:
     # ── Agency update (OQ #2, 5-я ось) ─────────────────────────────────
 
     def _check_cognitive_load_update(self):
-        """Phase C: раз в 5 мин пересчитать UserState.cognitive_load_today.
+        """Phase C: раз в 5 мин пересчитать rgk.cognitive_load_today.
 
         Compute throttle (300s) — pull из activity_log + sync_error EMA для
         capacity zone. Не emit'ит alert, это bookkeeping.
@@ -623,8 +623,8 @@ class BookkeepingMixin:
             log.debug(f"[cognitive_load] update failed: {e}")
 
     def _check_agency_update(self):
-        """Раз в час пересчитываем `UserState.agency` из сегодняшних
-        plans + completed activities. EMA-сглаживание внутри UserState.
+        """Раз в час пересчитываем `rgk.agency` из сегодняшних
+        plans + completed activities. EMA-сглаживание внутри РГК.
 
         Источник: `plans.schedule_for_day()` даёт запланированное +
         флаг `done`. Completed = count(done=True), planned = len(schedule).

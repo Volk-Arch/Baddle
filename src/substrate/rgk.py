@@ -320,9 +320,8 @@ class РГК:
         self._phase_snapshot: dict | None = None
 
         # B4 Wave 2: user-side bespoke state (sensor passthrough + aggregates).
-        # Перемещено из UserState чтобы projectors имели полный access к
-        # источникам — frequency_regime/hrv_surprise/activity_zone требуют
-        # эти поля. UserState facade переиспользует через @property proxies.
+        # Здесь чтобы projectors имели полный access к источникам —
+        # frequency_regime/hrv_surprise/activity_zone требуют эти поля.
         self.hrv_coherence = None        # type: float | None
         self.hrv_stress = None           # type: float | None
         self.hrv_rmssd = None            # type: float | None
@@ -1604,7 +1603,7 @@ class РГК:
         recovery / stress_rest / healthy_load / overload (или None если HRV пуст)."""
         if self.hrv_coherence is None:
             return {"key": None, "label": None, "advice": None}
-        # Constants mirror UserState — single source of truth in projector.
+        # Single source of truth in projector.
         ACTIVITY_THRESHOLD = 0.5
         COHERENCE_HEALTHY = 0.5
         active = self.activity_magnitude >= ACTIVITY_THRESHOLD
@@ -1716,8 +1715,7 @@ class РГК:
                 "system_mode": self.system.mode,
             }
         if domain == "named_state":
-            # 8-region РГК-карта по 5D chem профилю. UserState.named_state
-            # property делегирует сюда. См. user_state_map.py.
+            # 8-region РГК-карта по 5D chem профилю. См. user_state_map.py.
             # Slice 3 (Rule 8): добавлено `proximities` continuous vector
             # для decision layer — softmax(−d / scale) over 8 anchors.
             from .user_state_map import nearest_named_state, named_state_proximities
@@ -1793,9 +1791,6 @@ class РГК:
             }
         if domain == "capacity":
             # Phase C 3-zone модель: phys/affect/cogload индикаторы + reasons.
-            # UserState.capacity_* properties делегируют сюда; module-level
-            # compute_capacity_indicators(user) — thin shim к project("capacity").
-            #
             # Single-source compute (Slice 1 collapse 2026-05-02): per-contour
             # sigmoid pressure ∈ [0, 1] первичен, UI labels (`*_ok` / `zone` /
             # `reasons`) derived от sub-pressures > 0.5 — устраняет dual
@@ -1881,10 +1876,9 @@ class РГК:
 
 # ────────────────────────────────────────────────────────────────────────────
 # 3. Singleton — каскад зеркал = ОДНА пара резонаторов.
-# Production bootstrap (`get_user_state()` + `CognitiveState.__init__`)
-# использует `get_global_rgk()`, чтобы UserState/Neurochem/ProtectiveFreeze
-# делили один объект. Tests НЕ используют global — создают independent
-# РГК через UserState() / Neurochem() / ProtectiveFreeze() без `rgk=` arg.
+# Production bootstrap (CognitiveState.__init__ + sensor feeders) использует
+# `get_global_rgk()` — все consumers делят один объект. Tests создают
+# independent РГК() для изоляции (см. conftest.reset_global_rgk fixture).
 # ────────────────────────────────────────────────────────────────────────────
 
 _GLOBAL_RGK: "РГК | None" = None
@@ -1892,9 +1886,8 @@ _GLOBAL_RGK: "РГК | None" = None
 
 def get_global_rgk() -> "РГК":
     """Singleton РГК. Lazy init на первом вызове. Production bootstrap
-    (`get_user_state()` + `CognitiveState.__init__`) передаёт этот объект как
-    `rgk=` параметр всем трём facades — UserState/Neurochem/ProtectiveFreeze
-    делят один резонатор."""
+    делит этот объект между всеми consumers (sensor feeders, cognitive_loop,
+    Flask handlers)."""
     global _GLOBAL_RGK
     if _GLOBAL_RGK is None:
         _GLOBAL_RGK = РГК()

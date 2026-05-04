@@ -12,8 +12,8 @@
   • note (optional)       — короткий комментарий
 
 Вычисляемое:
-  • surprise = reality - expected    → feed в UserState.surprise
-  • valence_hint = reality / 2       → feed в valence
+  • surprise = reality - expected    → feed в rgk.u_apply_surprise
+  • valence_hint = reality / 2       → feed в rgk.valence
 
 Файл: `checkins.jsonl` append-only через `JsonlStore` primitive.
 """
@@ -71,8 +71,8 @@ def add_checkin(energy: Optional[int] = None,
     if entry["expected"] is not None and entry["reality"] is not None:
         entry["surprise"] = entry["reality"] - entry["expected"]
 
-    # Дублируем в sensor_stream — UserState читает и HRV и manual как единый
-    # полиморфный поток. Источник = 'manual', confidence = 0.7 (субъективно).
+    # Дублируем в sensor_stream — rgk user side читает и HRV и manual как
+    # единый полиморфный поток. Источник = 'manual', confidence = 0.7.
     try:
         from ..sensors.stream import push_subjective
         # Приводим к [0,1] нормализованные копии для HRV-совместимости
@@ -135,10 +135,10 @@ def rolling_averages(days: int = 7) -> dict:
     return out
 
 
-# ── Feed into UserState ────────────────────────────────────────────────────
+# ── Feed into RGK user side ────────────────────────────────────────────────
 
 def apply_to_user_state(entry: dict):
-    """Спроецировать check-in в UserState — заменяет роль HRV когда HRV off.
+    """Спроецировать check-in в rgk.user / aux — заменяет роль HRV когда HRV off.
 
     - stress (0-100) → NE EMA bump
     - focus  (0-100) → serotonin EMA bump
