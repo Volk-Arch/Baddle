@@ -9,6 +9,7 @@ Provides:
 import math
 import numpy as np
 from typing import List, Optional, Dict
+from ..utils import clamp01
 
 
 def calculate_rmssd(rr_intervals: List[float]) -> Optional[float]:
@@ -181,17 +182,17 @@ def hrv_to_baddle_state(metrics: Dict) -> Dict:
 
     # Stress from RMSSD: ~20ms = high stress, ~80ms = low stress
     if rmssd is not None:
-        stress = max(0.0, min(1.0, 1.0 - (rmssd / 80.0)))
+        stress = clamp01(1.0 - (rmssd / 80.0))
     else:
         stress = None
 
     # Energy recovery estimate from RMSSD + coherence
     if rmssd is not None and coherence is not None:
         # Typical healthy: RMSSD 30-80ms
-        rmssd_score = max(0.0, min(1.0, (rmssd - 15.0) / 65.0))
+        rmssd_score = clamp01((rmssd - 15.0) / 65.0)
         energy_recovery = 0.5 * rmssd_score + 0.5 * coherence
     elif rmssd is not None:
-        energy_recovery = max(0.0, min(1.0, (rmssd - 15.0) / 65.0))
+        energy_recovery = clamp01((rmssd - 15.0) / 65.0)
     else:
         energy_recovery = 0.5  # unknown
 
@@ -227,7 +228,7 @@ class HRVSimulator:
         if target_hr is not None:
             self.base_hr = max(50.0, min(120.0, target_hr))
         if target_coherence is not None:
-            self.target_coherence = max(0.0, min(1.0, target_coherence))
+            self.target_coherence = clamp01(target_coherence)
 
     def tick(self) -> float:
         """Generate one new RR interval (milliseconds).

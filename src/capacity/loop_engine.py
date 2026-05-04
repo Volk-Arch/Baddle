@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from typing import Optional
+from ..utils import clamp01
 
 
 # ── Substrate reader ────────────────────────────────────────────────────────
@@ -285,7 +286,7 @@ def activate_loops(rgk) -> dict[str, float]:
         if name in _MAIN_LOOPS and name in cals:
             multiplier = cals[name].weight_multiplier()
             # Bound to [0, 1] после multiplier — может выйти за range.
-            out[name] = max(0.0, min(1.0, multiplier * value))
+            out[name] = clamp01(multiplier * value)
         else:
             out[name] = value
     return out

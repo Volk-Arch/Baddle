@@ -23,6 +23,7 @@ States (гистерезис + debounce):
 """
 
 import math
+from ..utils import clamp01
 
 
 # ── State constants ─────────────────────────────────────────────────────────
@@ -243,7 +244,7 @@ class CognitiveState:
 
     def inject_ne(self, amount: float = 0.3):
         """User input → bump norepinephrine (внимание/напряжение)."""
-        self.rgk.system.aperture.value = max(0.0, min(1.0, self.rgk.system.aperture.value + amount))
+        self.rgk.system.aperture.value = clamp01(self.rgk.system.aperture.value + amount)
 
     def update_neurochem(self, d=None, w_change=None, weights=None):
         """Обновить нейрохимию + защитный режим по сигналам тика.

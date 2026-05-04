@@ -351,7 +351,7 @@ def graph_confidence():
     data = request.get_json(force=True)
     idx = int(data.get("index", -1))
     value = float(data.get("value", 0.5))
-    value = max(0.0, min(1.0, value))
+    value = clamp01(value)
     nodes = _graph["nodes"]
     if idx < 0 or idx >= len(nodes):
         return jsonify({"error": "invalid index"})
@@ -1619,6 +1619,7 @@ def graph_walk():
 
 import json as _json
 from pathlib import Path as _Path
+from ...utils import clamp01
 
 def _graphs_dir():
     d = _Path(__file__).parent.parent / "graphs"

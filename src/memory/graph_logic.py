@@ -13,6 +13,7 @@ import numpy as np
 from ..substrate.distinct import cosine_similarity
 from ..process.nand import NEURAL_THRESHOLD
 from ..llm.prompts import _p, NO_THINK
+from ..utils import clamp01
 
 log = logging.getLogger(__name__)
 
@@ -188,7 +189,7 @@ def _d_from_relation(relation: str, strength: float) -> float:
     contradicts,strength s → d = s      (high s = high d = far from H)
     neutral,    any        → d = 0.5    (no update)
     """
-    s = max(0.0, min(1.0, float(strength)))
+    s = clamp01(float(strength))
     if relation == "supports":
         return 1.0 - s
     if relation == "contradicts":
@@ -258,7 +259,7 @@ def _confidence_to_alpha_beta(confidence: float, total: float = 4.0) -> tuple:
     upgrade**, не Rule 10 violation: graph.json содержит мысли юзера,
     schema эволюционирует, старые nodes upgrad'ятся при load.
     """
-    confidence = max(0.0, min(1.0, float(confidence)))
+    confidence = clamp01(float(confidence))
     total = max(1.0, float(total))
     alpha = round(confidence * total + 0.5, 2)  # +0.5 = uninformed prior baseline
     beta = round((1.0 - confidence) * total + 0.5, 2)

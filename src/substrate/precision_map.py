@@ -104,8 +104,7 @@ _SIGNATURE_ANCHORS = [
 ALL_ANCHORS = _4F_ANCHORS + _SIGNATURE_ANCHORS
 
 
-def _clamp(v: float) -> float:
-    return max(0.0, min(1.0, float(v)))
+from ..utils import clamp01
 
 
 def _chem_distance(target_chem: tuple, anchor_chem: tuple) -> float:
@@ -197,7 +196,7 @@ def _format_entry(anchor, distance: float) -> dict:
 
 def _target_tuple(da: float, s: float, ne: float,
                     ach: float, gaba: float) -> tuple:
-    return (_clamp(da), _clamp(s), _clamp(ne), _clamp(ach), _clamp(gaba))
+    return (clamp01(da), clamp01(s), clamp01(ne), clamp01(ach), clamp01(gaba))
 
 
 # ── Public API ──────────────────────────────────────────────────────────

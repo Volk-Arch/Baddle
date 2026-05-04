@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Callable, Iterable, Optional, Union
 
 from .signals import Signal
 from ..llm.prompts import NO_THINK
+from ..utils import clamp01
 
 log = logging.getLogger(__name__)
 
@@ -1629,7 +1630,7 @@ def llm_surprise_score(text: str) -> float:
                         break
                     except ValueError:
                         continue
-            score = max(0.0, min(1.0, score))
+            score = clamp01(score)
             _llm_cache[h] = score
             _trim_llm_cache()
             return score

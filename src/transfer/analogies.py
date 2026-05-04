@@ -68,6 +68,7 @@ from typing import Optional, TYPE_CHECKING
 from ..storage.paths import DATA_DIR
 from ..storage.jsonl_store import JsonlStore
 from ..substrate.user_state_map import _STATES
+from ..utils import clamp01
 
 if TYPE_CHECKING:
     from ..substrate.rgk import РГК
@@ -474,7 +475,7 @@ def apply_response(question: Question, text: str, rgk: "РГК",
     if accepted:
         for axis_short in _AXIS_ORDER:
             new_val = alpha * before[axis_short] + (1 - alpha) * target[axis_short]
-            new_val = max(0.0, min(1.0, new_val))
+            new_val = clamp01(new_val)
             after[axis_short] = new_val
             if abs(new_val - before[axis_short]) >= 0.005:
                 axes_updated.append(axis_short)

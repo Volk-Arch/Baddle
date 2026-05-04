@@ -14,6 +14,7 @@ header) в substrate/ package. Dead `StreamCfg` dataclass dropped.
 """
 
 import numpy as np
+from ..utils import clamp01
 
 
 # ── math helpers ──────────────────────────────────────────────────────────────
@@ -43,7 +44,7 @@ def distinct(a: np.ndarray, b: np.ndarray) -> float:
         return 0.5  # unknown → middle
     sim = cosine_similarity(a, b)
     # cosine may return [-1, 1] for non-normalized. Clamp and transform.
-    return max(0.0, min(1.0, (1.0 - sim) / 2.0 if sim < 0 else 1.0 - sim))
+    return clamp01((1.0 - sim) / 2.0 if sim < 0 else 1.0 - sim)
 
 
 # Default distinct-zone thresholds. Single source — все consumers (CognitiveState

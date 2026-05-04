@@ -23,6 +23,7 @@ import re
 from typing import Optional
 
 from .prompts import NO_THINK
+from ..utils import clamp01
 
 log = logging.getLogger(__name__)
 
@@ -213,8 +214,8 @@ def classify_power_inputs(text: str,
         u = float(parsed.get("U"))
     except (TypeError, ValueError):
         return None
-    v = max(0.0, min(1.0, v))
-    u = max(0.0, min(1.0, u))
+    v = clamp01(v)
+    u = clamp01(u)
     reason = str(parsed.get("reason") or "").strip()[:200]
     out = {"V": v, "U": u, "reason": reason}
     if has_goals:

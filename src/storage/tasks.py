@@ -63,6 +63,7 @@ from typing import Optional
 log = logging.getLogger(__name__)
 
 from ..storage.paths import TASKS_FILE as _TASKS_FILE
+from ..utils import clamp01
 from .jsonl_store import JsonlStore
 
 _store = JsonlStore(_TASKS_FILE, log_prefix="tasks")
@@ -214,14 +215,14 @@ def _replay() -> dict:
 
 
 def _clamp_unit(value) -> Optional[float]:
-    """Clamp scalar ∈ [0.0, 1.0]. Universal physical normalization для всех
-    Power input fields (volume / uncertainty / interest / estimated_complexity).
-    """
+    """Clamp scalar ∈ [0.0, 1.0] с None-tolerant float cast. Universal
+    physical normalization для всех Power input fields (volume / uncertainty
+    / interest / estimated_complexity). Wraps `clamp01` с try/except для
+    invalid inputs (None / non-numeric → None passthrough)."""
     try:
-        v = float(value)
+        return clamp01(float(value))
     except (TypeError, ValueError):
         return None
-    return max(0.0, min(1.0, v))
 
 
 def _clamp_goal_ids(value) -> list:
@@ -437,7 +438,7 @@ def _task_completion_observations(task: dict) -> dict:
     dev = abs(ratio - 1.0)
     obs["task_estimation_accuracy"] = max(0.0, 1.0 - min(1.0, dev))
     # Directional ratio normalized: 0.5 = perfect, 1.0 = 2× under (or more).
-    obs["task_estimation_ratio"] = max(0.0, min(1.0, ratio / 2.0))
+    obs["task_estimation_ratio"] = clamp01(ratio / 2.0)
     return obs
 
 
@@ -1002,12 +1003,12 @@ def _project_task_cost(task: dict, rgk=None) -> tuple[float, float, float]:
     interest = task.get("interest")
     if interest is None:
         interest = 0.5
-    V = max(0.0, min(1.0, float(V)))
-    U = max(0.0, min(1.0, float(U)))
-    interest = max(0.0, min(1.0, float(interest)))
+    V = clamp01(float(V))
+    U = clamp01(float(U))
+    interest = clamp01(float(interest))
 
     base = V * (0.5 + 0.5 * U) * (2.0 - interest)
-    base = max(0.0, min(1.0, base))
+    base = clamp01(base)
 
     contours = task.get("contours") or _default_contours_for_category(
         task.get("category"), rgk=rgk)
@@ -1074,7 +1075,7 @@ def select_tasks_for_briefing(pressure: float = 0.0,
          tasks где `can_take_task` = False (cost > headroom на любом контуре).
       4. Diversify by category — не более 1 на category если есть выбор.
     """
-    pressure = max(0.0, min(1.0, float(pressure)))
+    pressure = clamp01(float(pressure))
     derived_max_complexity = max(0.0, 1.0 - 0.7 * pressure)
     derived_max_count = max(0, int(round(4.0 * (1.0 - pressure))))
     cap = max_count if max_count is not None else derived_max_count

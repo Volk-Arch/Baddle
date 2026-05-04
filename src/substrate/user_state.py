@@ -18,6 +18,7 @@ from typing import Optional
 import numpy as np
 
 from .rgk import РГК, get_global_rgk
+from ..utils import clamp01
 
 
 # ── Sync regime constants (compute_sync_regime returns) ───────────────────
@@ -210,27 +211,27 @@ class UserState:
     @property
     def dopamine(self): return float(self._rgk.user.gain.value)
     @dopamine.setter
-    def dopamine(self, v): self._rgk.user.gain.value = max(0.0, min(1.0, float(v)))
+    def dopamine(self, v): self._rgk.user.gain.value = clamp01(float(v))
 
     @property
     def serotonin(self): return float(self._rgk.user.hyst.value)
     @serotonin.setter
-    def serotonin(self, v): self._rgk.user.hyst.value = max(0.0, min(1.0, float(v)))
+    def serotonin(self, v): self._rgk.user.hyst.value = clamp01(float(v))
 
     @property
     def norepinephrine(self): return float(self._rgk.user.aperture.value)
     @norepinephrine.setter
-    def norepinephrine(self, v): self._rgk.user.aperture.value = max(0.0, min(1.0, float(v)))
+    def norepinephrine(self, v): self._rgk.user.aperture.value = clamp01(float(v))
 
     @property
     def acetylcholine(self): return float(self._rgk.user.plasticity.value)
     @acetylcholine.setter
-    def acetylcholine(self, v): self._rgk.user.plasticity.value = max(0.0, min(1.0, float(v)))
+    def acetylcholine(self, v): self._rgk.user.plasticity.value = clamp01(float(v))
 
     @property
     def gaba(self): return float(self._rgk.user.damping.value)
     @gaba.setter
-    def gaba(self, v): self._rgk.user.damping.value = max(0.0, min(1.0, float(v)))
+    def gaba(self, v): self._rgk.user.damping.value = clamp01(float(v))
 
     @property
     def valence(self): return float(self._rgk.valence.value)
@@ -240,12 +241,12 @@ class UserState:
     @property
     def burnout(self): return float(self._rgk.burnout.value)
     @burnout.setter
-    def burnout(self, v): self._rgk.burnout.value = max(0.0, min(1.0, float(v)))
+    def burnout(self, v): self._rgk.burnout.value = clamp01(float(v))
 
     @property
     def agency(self): return float(self._rgk.agency.value)
     @agency.setter
-    def agency(self, v): self._rgk.agency.value = max(0.0, min(1.0, float(v)))
+    def agency(self, v): self._rgk.agency.value = clamp01(float(v))
 
     @property
     def mode(self): return self._rgk.user.mode
@@ -259,7 +260,7 @@ class UserState:
     @property
     def expectation(self): return float(self._rgk.u_exp.value)
     @expectation.setter
-    def expectation(self, v): self._rgk.u_exp.value = max(0.0, min(1.0, float(v)))
+    def expectation(self, v): self._rgk.u_exp.value = clamp01(float(v))
 
     @property
     def expectation_by_tod(self):

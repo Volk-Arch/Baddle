@@ -77,6 +77,7 @@ _CLT_MIN_EVIDENCE = 30
 # Tests могут override через monkey-patching `_PRIOR_CACHE` напрямую.
 
 from pathlib import Path
+from ..utils import clamp01
 
 _PRIOR_FILE = Path(__file__).parent / "median_person.json"
 _PRIOR_CACHE: Optional[dict] = None
@@ -352,7 +353,7 @@ def personal_threshold(posterior: "PersonalState",
         threshold = posterior.mean + spread
     else:  # 'below' (default)
         threshold = posterior.mean - spread
-    return max(0.0, min(1.0, threshold))
+    return clamp01(threshold)
 
 
 # ── Estimation ratio stats (Welford log-ratio) ────────────────────────────

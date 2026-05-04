@@ -39,15 +39,15 @@ _STATES = [
 ]
 
 
+from ..utils import clamp01
+
+
 def _clamp_target(da: float, s: float, ne: float,
                    ach: float, gaba: float) -> tuple:
     """Clamp neurochem axes в [0, 1]^5 — общий вход для _compute_distances."""
     return (
-        max(0.0, min(1.0, float(da))),
-        max(0.0, min(1.0, float(s))),
-        max(0.0, min(1.0, float(ne))),
-        max(0.0, min(1.0, float(ach))),
-        max(0.0, min(1.0, float(gaba))),
+        clamp01(float(da)), clamp01(float(s)), clamp01(float(ne)),
+        clamp01(float(ach)), clamp01(float(gaba)),
     )
 
 

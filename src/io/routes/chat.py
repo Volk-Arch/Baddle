@@ -34,6 +34,7 @@ D_SURPRISE = 0.8
 from ...process.cognitive_loop import get_cognitive_loop
 from ...process.assistant_exec import execute as execute_mode
 from ...llm.prompts import NO_THINK
+from ...utils import clamp01
 
 
 # ── Classify cache (TTL + LRU) ───────────────────────────────────────
@@ -196,7 +197,7 @@ def _parse_classify_output(text: str) -> Optional[dict]:
             intent = v
         elif k == "confidence":
             try:
-                confidence = max(0.0, min(1.0, float(v)))
+                confidence = clamp01(float(v))
             except ValueError:
                 pass
     if mode and intent:

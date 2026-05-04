@@ -29,6 +29,7 @@ from typing import Optional
 import numpy as np
 
 from .ema import EMA, VectorEMA, Decays, TimeConsts
+from ..utils import clamp01
 
 
 # ── Proxy extractor windows (Rule 9 Slice 0c) ─────────────────────────────
@@ -177,7 +178,7 @@ class _UserAxisProjection:
     def value(self, v) -> None:
         # Direct posterior write (used by load_user, transient injection).
         # Bypasses Bayesian update; variance unchanged.
-        self._rgk.personal[self._axis].mean = max(0.0, min(1.0, float(v)))
+        self._rgk.personal[self._axis].mean = clamp01(float(v))
 
     def feed(self, value) -> None:
         """Single observation → posterior update via Bayesian aggregator."""
@@ -681,7 +682,7 @@ class РГК:
             return
         import math as _m
         sig = _m.tanh(float(duration_min) / 60.0)
-        self.update_personal({"session_duration": max(0.0, min(1.0, sig))})
+        self.update_personal({"session_duration": clamp01(sig)})
 
     def emit_rest_gap(self, gap_min: float) -> None:
         """Slice 0f: gap между sessions → rest_gap observation для damping."""
@@ -689,7 +690,7 @@ class РГК:
             return
         import math as _m
         sig = _m.tanh(float(gap_min) / 30.0)  # 30min → ~0.76
-        self.update_personal({"rest_gap": max(0.0, min(1.0, sig))})
+        self.update_personal({"rest_gap": clamp01(sig)})
 
     def update_personal_category(self, category: str, observations: dict) -> bool:
         """Per-category posterior update (Slice 0e).
@@ -781,12 +782,12 @@ class РГК:
         if rmssd is not None:
             self.hrv_rmssd = float(rmssd)
             if stress is None:
-                stress = max(0.0, min(1.0, 1.0 - float(rmssd) / 80.0))
+                stress = clamp01(1.0 - float(rmssd) / 80.0)
         if coherence is not None:
-            self.hrv_coherence = max(0.0, min(1.0, float(coherence)))
+            self.hrv_coherence = clamp01(float(coherence))
             self.hrv_base_tod[self._current_tod()].feed(self.hrv_coherence)
         if stress is not None:
-            self.hrv_stress = max(0.0, min(1.0, float(stress)))
+            self.hrv_stress = clamp01(float(stress))
         if activity is not None:
             self.activity_magnitude = float(activity)  # clamp в setter
         # Rule 9 personal posterior update — единственный path для substrate axes
@@ -796,14 +797,14 @@ class РГК:
         if stress is not None:
             obs["hrv_stress"] = self.hrv_stress
         if rmssd is not None:
-            obs["hrv_rmssd"] = max(0.0, min(1.0, float(rmssd) / 80.0))
+            obs["hrv_rmssd"] = clamp01(float(rmssd) / 80.0)
         if obs:
             self.update_personal(obs)
         self.tick_u_pred()
 
     def u_engage(self, signal: float = 0.65):
         """Slice 0g+ Rule 9: engagement → update_personal (gain primary)."""
-        sig = max(0.0, min(1.0, float(signal)))
+        sig = clamp01(float(signal))
         self.update_personal({"engagement_signal": sig})
 
     _FB_KINDS = ("accepted", "rejected", "ignored")
@@ -821,7 +822,7 @@ class РГК:
         elif kind == "rejected":
             self.valence.feed(-0.7, decay_override=ov)
             # Bespoke: burnout bump + streak bias
-            self.burnout.value = max(0.0, min(1.0, self.burnout.value + 0.05))
+            self.burnout.value = clamp01(self.burnout.value + 0.05)
             diff = self._fb["rejected"] - self._fb["accepted"]
             if diff >= 3:
                 self.valence.value = max(-1.0, min(1.0,
@@ -848,7 +849,7 @@ class РГК:
 
     def u_plan(self, completed: int, planned: int):
         if planned > 0:
-            ratio = max(0.0, min(1.0, completed / float(planned)))
+            ratio = clamp01(completed / float(planned))
             self.agency.feed(ratio)
             # Rule 9: plan_completion_rate primary для agency, proxy для gain
             self.update_personal({"plan_completion_rate": ratio})
@@ -915,7 +916,7 @@ class РГК:
         plasticity / aperture posteriors (high surprise = ACh/NE response).
         """
         sl = (float(self.user.gain.value) + float(self.user.hyst.value)) / 2.0
-        target = max(0.0, min(1.0, sl - float(signed_surprise)))
+        target = clamp01(sl - float(signed_surprise))
         override = max(0.001, min(0.999, 1.0 - float(blend)))
         self.u_exp.feed(target, decay_override=override)
         self.u_exp_tod[self._current_tod()].feed(target, decay_override=override)
@@ -931,10 +932,10 @@ class РГК:
         """
         obs: dict = {}
         if stress is not None:
-            stress_norm = max(0.0, min(1.0, float(stress) / 100.0))
+            stress_norm = clamp01(float(stress) / 100.0)
             obs["checkin_stress"] = stress_norm
         if focus is not None:
-            focus_norm = max(0.0, min(1.0, float(focus) / 100.0))
+            focus_norm = clamp01(float(focus) / 100.0)
             obs["checkin_focus"] = focus_norm
         if reality is not None:
             r = max(-2.0, min(2.0, float(reality)))
@@ -955,7 +956,7 @@ class РГК:
 
     def u_ach_feed(self, novelty: float, boost: bool = False):
         """Slice 0g+ Rule 9: ach_novelty (primary) → plasticity posterior."""
-        sig = max(0.0, min(1.0, float(novelty)))
+        sig = clamp01(float(novelty))
         sig_eff = max(sig, 0.85) if boost else sig
         self.update_personal({"ach_novelty": sig_eff,
                                "novelty_event": sig_eff})
@@ -963,7 +964,7 @@ class РГК:
     def u_gaba_feed(self):
         """Slice 0g+ Rule 9: gaba_focus_residue (primary) → damping posterior.
         sig = 1 - focus_residue (low residue = recovered)."""
-        sig = max(0.0, min(1.0, 1.0 - float(self.focus_residue)))
+        sig = clamp01(1.0 - float(self.focus_residue))
         self.update_personal({"gaba_focus_residue": sig})
 
     def tick_u_pred(self):
@@ -995,7 +996,7 @@ class РГК:
 
     def s_graph(self, d=None, w_change=None, weights=None):
         if d is not None:
-            self.system.gain.feed(max(0.0, min(1.0, float(d))))
+            self.system.gain.feed(clamp01(float(d)))
         if w_change is not None:
             arr = np.asarray(list(w_change), dtype=np.float32)
             if arr.size:
@@ -1023,8 +1024,8 @@ class РГК:
                      if self._rpe_hist else actual)
         rpe = actual - predicted
         # Bespoke additive (не EMA — discrete bump)
-        self.system.gain.value = max(0.0, min(1.0,
-            self.system.gain.value + RPE_GAIN * rpe))
+        self.system.gain.value = clamp01(
+            self.system.gain.value + RPE_GAIN * rpe)
         self.recent_rpe = rpe
         self._rpe_hist.append(actual)
         if len(self._rpe_hist) > RPE_WINDOW:
@@ -1042,10 +1043,10 @@ class РГК:
                     bridge_quality: float = None):
         """Plasticity feeder для system. node_creation_rate ∈ [0,1] cap=10/h.
         bridge_quality ∈ [0,1] — если найден (override 0.9)."""
-        rate_norm = max(0.0, min(1.0, float(node_creation_rate)))
+        rate_norm = clamp01(float(node_creation_rate))
         self.system.plasticity.feed(rate_norm)
         if bridge_quality is not None:
-            bq = max(0.0, min(1.0, float(bridge_quality)))
+            bq = clamp01(float(bridge_quality))
             self.system.plasticity.feed(bq, decay_override=0.9)
 
     def s_gaba_feed(self, freeze_active: bool, embedding_scattering: float = None):
@@ -1054,7 +1055,7 @@ class РГК:
         sig = 1.0 if freeze_active else 0.0
         self.system.damping.feed(sig)
         if embedding_scattering is not None:
-            inv = max(0.0, min(1.0, 1.0 - float(embedding_scattering)))
+            inv = clamp01(1.0 - float(embedding_scattering))
             self.system.damping.feed(inv, decay_override=0.95)
 
     def s_ne_decay(self, rate: float, baseline: float):
@@ -1067,7 +1068,7 @@ class РГК:
         Formula: aperture := aperture * (1 - rate) + baseline * rate.
         rate ∈ [0, 1] — fraction toward baseline per tick.
         """
-        rate = max(0.0, min(1.0, float(rate)))
+        rate = clamp01(float(rate))
         cur = self.system.aperture.value
         self.system.aperture.value = cur * (1 - rate) + float(baseline) * rate
 
@@ -1101,10 +1102,10 @@ class РГК:
         burnout posterior; sync_error → posterior через B4-style (Slice 0h)."""
         if dt <= 0:
             return
-        self.silence_press = max(0.0, min(1.0,
-            self.silence_press + dt / float(TimeConsts.SILENCE_RAMP)))
+        self.silence_press = clamp01(
+            self.silence_press + dt / float(TimeConsts.SILENCE_RAMP))
         self.imbalance_press.feed(abs(float(imbalance)), dt=dt)
-        snorm = max(0.0, min(1.0, float(sync_err) / 1.732))
+        snorm = clamp01(float(sync_err) / 1.732)
         self.sync_fast.feed(snorm, dt=dt)
         self.sync_slow.feed(snorm, dt=dt)
         # Burnout proxy via silence pressure (slow accumulator).
@@ -1112,13 +1113,13 @@ class РГК:
 
     def add_silence(self, delta: float):
         """User-event input: snижение (−) при активности, рост (+) — редко."""
-        self.silence_press = max(0.0, min(1.0,
-            self.silence_press + float(delta)))
+        self.silence_press = clamp01(
+            self.silence_press + float(delta))
 
     def combined_burnout(self, user_burnout: float = 0.0) -> float:
         """max(display_burnout, user_burnout) для _idle_multiplier:
         эмпатия к юзеру встроена. Если юзер устал, Baddle тоже тише."""
-        ub = max(0.0, min(1.0, float(user_burnout or 0.0)))
+        ub = clamp01(float(user_burnout or 0.0))
         display = max(self.conflict.value, self.silence_press,
                        self.imbalance_press.value)
         return max(display, ub)
@@ -1164,7 +1165,7 @@ class РГК:
         передавать полный serialize_freeze() output, либо вообще не
         вызывать load_freeze (свежий state останется initial)."""
         self.conflict.value      = float(d["conflict_accumulator"])
-        self.silence_press       = max(0.0, min(1.0, float(d["silence_pressure"])))
+        self.silence_press       = clamp01(float(d["silence_pressure"]))
         self.imbalance_press.value = float(d["imbalance_pressure"])
         self.sync_fast.value     = float(d["sync_error_ema_fast"])
         self.sync_slow.value     = float(d["sync_error_ema_slow"])
@@ -1192,11 +1193,11 @@ class РГК:
         axes + recent_rpe + expectation_vec требуются. Raise KeyError на
         partial dump (Rule 10: caller передаёт полный serialize_system()
         output либо вообще не вызывает load_system)."""
-        self.system.gain.value     = max(0.0, min(1.0, float(d["dopamine_gain"])))
-        self.system.hyst.value     = max(0.0, min(1.0, float(d["serotonin_hysteresis"])))
-        self.system.aperture.value = max(0.0, min(1.0, float(d["norepinephrine_aperture"])))
-        self.system.plasticity.value = max(0.0, min(1.0, float(d["acetylcholine_plasticity"])))
-        self.system.damping.value  = max(0.0, min(1.0, float(d["gaba_damping"])))
+        self.system.gain.value     = clamp01(float(d["dopamine_gain"]))
+        self.system.hyst.value     = clamp01(float(d["serotonin_hysteresis"]))
+        self.system.aperture.value = clamp01(float(d["norepinephrine_aperture"]))
+        self.system.plasticity.value = clamp01(float(d["acetylcholine_plasticity"]))
+        self.system.damping.value  = clamp01(float(d["gaba_damping"]))
         self.recent_rpe = float(d["recent_rpe"])
         self._rpe_hist = list(d["_delta_history"])
         arr = np.array([float(x) for x in d["expectation_vec"]], dtype=np.float32)
@@ -1293,24 +1294,24 @@ class РГК:
         Personal posteriors (`personal`, `personal_categories`) — opt-in
         через Rule 9 § Cold start prior: dump без них = свежий prior
         (новый user, no evidence yet)."""
-        self.user.gain.value     = max(0.0, min(1.0, float(d["dopamine_gain"])))
-        self.user.hyst.value     = max(0.0, min(1.0, float(d["serotonin_hysteresis"])))
-        self.user.aperture.value = max(0.0, min(1.0, float(d["norepinephrine_aperture"])))
-        self.user.plasticity.value = max(0.0, min(1.0, float(d["acetylcholine_plasticity"])))
-        self.user.damping.value  = max(0.0, min(1.0, float(d["gaba_damping"])))
-        self.burnout.value       = max(0.0, min(1.0, float(d["burnout"])))
-        self.agency.value        = max(0.0, min(1.0, float(d["agency"])))
+        self.user.gain.value     = clamp01(float(d["dopamine_gain"]))
+        self.user.hyst.value     = clamp01(float(d["serotonin_hysteresis"]))
+        self.user.aperture.value = clamp01(float(d["norepinephrine_aperture"]))
+        self.user.plasticity.value = clamp01(float(d["acetylcholine_plasticity"]))
+        self.user.damping.value  = clamp01(float(d["gaba_damping"]))
+        self.burnout.value       = clamp01(float(d["burnout"]))
+        self.agency.value        = clamp01(float(d["agency"]))
         self.valence.value       = max(-1.0, min(1.0, float(d["valence"])))
-        self.u_exp.value         = max(0.0, min(1.0, float(d["expectation"])))
+        self.u_exp.value         = clamp01(float(d["expectation"]))
         self.activity_magnitude  = float(d["activity_magnitude"])  # clamp в setter
-        self.focus_residue       = max(0.0, min(1.0, float(d["focus_residue"])))
-        self.cognitive_load_today = max(0.0, min(1.0, float(d["cognitive_load_today"])))
+        self.focus_residue       = clamp01(float(d["focus_residue"]))
+        self.cognitive_load_today = clamp01(float(d["cognitive_load_today"]))
         self.day_summary = {str(k): dict(v) for k, v in d["day_summary"].items()
                               if isinstance(v, dict)}
         # TOD-scoped baselines — required dicts (могут быть пустые если HRV
         # никогда не запускался; ключи _TOD должны присутствовать).
         for t in _TOD:
-            self.u_exp_tod[t].value = max(0.0, min(1.0, float(d["expectation_by_tod"][t])))
+            self.u_exp_tod[t].value = clamp01(float(d["expectation_by_tod"][t]))
         arr = np.array([float(x) for x in d["expectation_vec"]], dtype=np.float32)
         self.u_exp_vec.value = np.clip(arr, 0.0, 1.0).astype(np.float32)
         for t in _TOD:
@@ -1320,7 +1321,7 @@ class РГК:
                 ema.value = 0.0
                 ema._seeded = False
             else:
-                ema.value = max(0.0, min(1.0, float(v)))
+                ema.value = clamp01(float(v))
                 ema._seeded = True
         # `hrv` — None когда HRV не запущен (легитимная runtime variability,
         # не legacy compat).
@@ -1752,7 +1753,7 @@ class РГК:
                 var = float(getattr(posterior, "variance", 0.04))
                 # tanh(1/(var + 0.01)) saturates: small var → ~1.0, large → ~0
                 val = _m.tanh(1.0 / (var + 0.01) / 25.0)
-                precision[axis_name] = max(0.0, min(1.0, val))
+                precision[axis_name] = clamp01(val)
 
             nearest = nearest_precision_label(da, s, ne, ach, gaba,
                                                  precision=precision)

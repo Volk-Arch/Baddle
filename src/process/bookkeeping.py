@@ -30,6 +30,7 @@ import time
 
 from ..sensors.manager import get_manager as get_hrv_manager
 from ..substrate.horizon import get_global_state
+from ..utils import clamp01
 
 log = logging.getLogger(__name__)
 
@@ -241,7 +242,7 @@ class BookkeepingMixin:
             sync_err = float(cs.sync_error)
             # surprise клампится в [0, 1] — sync_error может быть > 1 в edge
             # cases но treat как saturated.
-            cs.update(surprise=max(0.0, min(1.0, sync_err)),
+            cs.update(surprise=clamp01(sync_err),
                        gradient=None, novelty=None)
         except Exception as e:
             log.debug(f"[cognitive_loop] horizon precision feedback failed: {e}")

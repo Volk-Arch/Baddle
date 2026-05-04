@@ -40,6 +40,7 @@ from .briefings import (
     _bridges_for_status,
     _last_bridge_for_status,
 )
+from ..utils import clamp01
 
 log = logging.getLogger(__name__)
 
@@ -987,7 +988,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # Slice 4 (Rule 8): silence как continuous score [0, 1].
         # Discrete severity label не вычисляется — fallback selection
         # делает proximity-weighted pool ниже.
-        severity_score = max(0.0, min(1.0, float(silence)))
+        severity_score = clamp01(float(silence))
 
         # Last activity category
         last_activity = ""

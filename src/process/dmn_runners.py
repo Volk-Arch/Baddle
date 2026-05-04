@@ -22,6 +22,7 @@ from typing import Optional
 
 from ..memory.graph_logic import _graph
 from ..llm.prompts import NO_THINK
+from ..utils import clamp01
 from .signals import Signal
 
 log = logging.getLogger(__name__)
@@ -32,11 +33,13 @@ EVIDENCE_DEFAULT_CONFIDENCE = 0.65    # elaborate-step нода
 COLLAPSE_MAX_CONFIDENCE = 0.95        # cap при collapse hub boost (+0.1)
 
 
-def _clamp_01(x: float, cap: float = 1.0) -> float:
-    """Normalize x ∈ [0, cap] → [0.0, 1.0]. Используется везде где raw count → [0,1] feeder."""
+def _normalize_01(x: float, cap: float = 1.0) -> float:
+    """Normalize x ∈ [0, cap] → [0.0, 1.0]. Different operation от `clamp01`
+    (это `x/cap` mapping, не bounds clamp). Используется везде где raw count
+    → [0, 1] feeder для chem-axes (novelty / quality)."""
     if cap <= 0:
         return 0.0
-    return min(1.0, max(0.0, x / cap))
+    return clamp01(x / cap)
 
 
 class DMNRunnersMixin:
@@ -94,7 +97,7 @@ class DMNRunnersMixin:
             # Quality proxy = min(1.0, nodes_created/10) — research breadth.
             try:
                 from ..substrate.horizon import get_global_state
-                deep_quality = _clamp_01(nodes_created, cap=10.0)
+                deep_quality = _normalize_01(nodes_created, cap=10.0)
                 get_global_state().rgk.s_ach_feed(
                     node_creation_rate=0.0, bridge_quality=deep_quality)
             except Exception as e:
@@ -103,7 +106,7 @@ class DMNRunnersMixin:
         self.clear_thinking()
 
         # urgency: novelty proxy = nodes_created (clamped 0..1 на 10 нод max)
-        novelty = _clamp_01(nodes_created, cap=10.0)
+        novelty = _normalize_01(nodes_created, cap=10.0)
         return Signal(
             type="dmn_deep_research",
             urgency=0.4 + 0.3 * novelty,

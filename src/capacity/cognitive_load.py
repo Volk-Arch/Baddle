@@ -19,6 +19,8 @@ layer (sync helpers, system vector, regime label) остаётся в
 """
 from __future__ import annotations
 
+from ..utils import clamp01
+
 
 # Capacity thresholds (per docs/capacity-design.md §Формулы) — fallback
 # для personal_threshold derivation (Slice 5h closed). Production reads
@@ -63,12 +65,12 @@ def compute_cognitive_load(day_summary_today: dict, progress_delta: float) -> fl
     Clamped к [0, 1].
     """
     s = day_summary_today or {}
-    return max(0.0, min(1.0,
+    return clamp01(
         0.20 * _normalize(s.get("tasks_started", 0), cap=8)
         + 0.30 * _normalize(s.get("context_switches", 0), cap=10)
         + 0.30 * _normalize(s.get("complexity_sum", 0.0), cap=3.0)
         - 0.25 * _normalize(s.get("tasks_completed", 0), cap=5)
-        - 0.25 * max(0.0, -float(progress_delta or 0.0))))
+        - 0.25 * max(0.0, -float(progress_delta or 0.0)))
 
 
 def compute_capacity_indicators(user) -> dict:
