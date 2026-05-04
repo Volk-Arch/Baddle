@@ -270,7 +270,7 @@ Cold-start значения для PersonalState posteriors. **By design** — d
 | Constant | Где | Что |
 |---|---|---|
 | `_SYS_DECAYS` для system Resonator | rgk.py | System axes describe graph dynamics, не biological state — design decision keep EMA-based |
-| Aux EMAs (`Decays.USER_VALENCE` / `AGENCY` / `BURNOUT_ENERGY` / `CHECKIN_*`) | rgk.py / ema.py | Observables, not substrate axes — Rule 9 не требует posterior |
+| Aux EMAs (`Decays.USER_VALENCE` / `AGENCY` / `BURNOUT_ENERGY` / `CHECKIN_VALENCE`) | ~~rgk.py~~ | **Retired Slice 0g++ TD #19 (2026-05-04)** — aux axes мигрированы на posterior projection (`_AuxAxisProjection`). Same Rule 9 pattern что chem axes |
 | `_NAMED_TO_TONE` mapping (6 of 8 anchors) | cognitive_loop.py | Label-to-label translation, не decision threshold |
 | Magic coefficients в `select_tasks_for_briefing` (`1 - 0.7×p`, `4×(1-p)`) | tasks.py | Structural mapping — pressure → max_complexity / max_count gradient |
 | `_project_task_cost` shape `(0.5+0.5×U)`, `(2.0-interest)` | tasks.py | Multiplicative shape function — auto-calibration требует gradient descent, low priority |

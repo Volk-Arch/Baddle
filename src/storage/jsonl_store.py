@@ -27,8 +27,20 @@ Pattern (per module):
 predicate'ы решают что архивировать (goals_store rotates только closed-id;
 activity_log не ротирует). Rotation остаётся per-module.
 
-Не thread-safe сам по себе — поверх expected file-lock per-module
-(filesystem-level atomicity append через '\\n'-terminated lines).
+## Thread safety contract (TD #21)
+
+`append()` использует filesystem-level atomicity '\\n'-terminated lines —
+один `write()` syscall с atomic posix semantics для файлов открытых в
+'a' mode. Множественные writers на same file (concurrent Flask handlers
++ daemon cognitive_loop) НЕ corrupt entries (POSIX gaurantee), но порядок
+events between threads non-deterministic — caller responsible если order
+matters.
+
+`replay()` reads full file — eventually consistent с recent appends.
+
+In-memory caching (e.g. recent events buffer) НЕ defended — assumed
+single-process design. Если callers нуждаются в strong consistency между
+append + replay в same thread — wrap critical section в lock.
 """
 from __future__ import annotations
 import json

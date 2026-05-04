@@ -22,11 +22,29 @@ identity check для регрессий формул. OK = совпало с TO
 """
 from __future__ import annotations
 
+import threading
 import time
 from collections import deque
+from functools import wraps
 from typing import Optional
 
 import numpy as np
+
+
+# TD #21 closed: substrate thread safety. Module-level RLock — singleton РГК
+# мутируется из daemon cognitive_loop + sensor threads + Flask handlers.
+# RLock allows recursive entry — orchestrator (u_X) безопасно вызывает
+# wrapped submethods (update_personal) без deadlock на same thread.
+_RGK_WRITE_LOCK = threading.RLock()
+
+
+def _locked(method):
+    """Decorator: acquire _RGK_WRITE_LOCK during method execution."""
+    @wraps(method)
+    def wrapper(*args, **kwargs):
+        with _RGK_WRITE_LOCK:
+            return method(*args, **kwargs)
+    return wrapper
 
 from .ema import EMA, VectorEMA, Decays, TimeConsts
 from ..utils import clamp01
@@ -492,6 +510,7 @@ class РГК:
 
     # ── Personal posteriors (Rule 9) ──────────────────────────────────────
 
+    @_locked
     def update_personal(self, observations: dict) -> int:
         """Multi-axis Bayesian posterior update от any subset available
         sensors. Каждый PersonalState видит обсервации только от своих
@@ -521,6 +540,7 @@ class РГК:
 
     # ── Slice 5c: explicit action outcome attribution ────────────────────
 
+    @_locked
     def attribute_action_outcome(self, loop_name: str, outcome: float,
                                    attribution_strength: float = 1.0) -> bool:
         """Slice 5c: explicit feedback event → bump LoopCalibration.
@@ -733,6 +753,7 @@ class РГК:
 
     # ── Stress response profile (4F detection) ───────────────────────────
 
+    @_locked
     def emit_stress_response(self, label: str) -> None:
         """Record one observed stress response. Caller responsible для
         проверки что R2_Stress был dominant в момент action.
@@ -784,6 +805,7 @@ class РГК:
         sig = _m.tanh(float(gap_min) / 30.0)  # 30min → ~0.76
         self.update_personal({"rest_gap": clamp01(sig)})
 
+    @_locked
     def update_personal_category(self, category: str, observations: dict) -> bool:
         """Per-category posterior update (Slice 0e).
 
@@ -863,6 +885,7 @@ class РГК:
 
     # ── User feeds ────────────────────────────────────────────────────────
 
+    @_locked
     def u_hrv(self, coherence=None, stress=None, rmssd=None, activity=None):
         """Slice 0g+ Rule 9: HRV observations → update_personal directly.
 
@@ -894,6 +917,7 @@ class РГК:
             self.update_personal(obs)
         self.tick_u_pred()
 
+    @_locked
     def u_engage(self, signal: float = 0.65):
         """Slice 0g+ Rule 9: engagement → update_personal (gain primary)."""
         sig = clamp01(float(signal))
@@ -901,6 +925,7 @@ class РГК:
 
     _FB_KINDS = ("accepted", "rejected", "ignored")
 
+    @_locked
     def u_feedback(self, kind: str):
         """Slice 0g++ TD #19: aux axes via posterior projection (single source).
 
@@ -930,6 +955,7 @@ class РГК:
             self.update_personal({"feedback_accept_rate": ratio})
         self.tick_u_pred()
 
+    @_locked
     def u_chat(self, sentiment: float):
         s = max(-1.0, min(1.0, float(sentiment)))
         # Slice 0c: track raw valence для volatility / calm-streak proxies
@@ -944,6 +970,7 @@ class РГК:
         obs.update(proxy_obs)
         self.update_personal(obs)
 
+    @_locked
     def u_plan(self, completed: int, planned: int):
         if planned > 0:
             ratio = clamp01(completed / float(planned))
@@ -951,6 +978,7 @@ class РГК:
             # feed dropped, posterior absorbs via plan_completion_rate sensor.
             self.update_personal({"plan_completion_rate": ratio})
 
+    @_locked
     def u_energy(self, decisions: int, max_budget: float = 100.0):
         intensity = clamp01(float(decisions) * 6.0 / float(max_budget))
         # Slice 0g++ TD #19: burnout posterior single source via usage_intensity.
@@ -959,6 +987,7 @@ class РГК:
 
     # ── User bespoke (focus residue, checkin, ACh/GABA feeders, boost) ─────
 
+    @_locked
     def u_register_input(self, now=None):
         """User-event timestamp save. Используется для idle-timer / sync-seeking
         + Slice 0c proxy extraction (latency variance / rapid burst)."""
@@ -974,6 +1003,7 @@ class РГК:
         if proxy_obs:
             self.update_personal(proxy_obs)
 
+    @_locked
     def u_focus_bump(self, mode_id, now=None):
         """+0.05 если rapid input (<30 сек) + 0.15 если mode switch.
         Tracking timer в _last_focus_input_ts, _last_focus_mode_id.
@@ -999,6 +1029,7 @@ class РГК:
         self._last_focus_mode_id = mode_id or self._last_focus_mode_id
         self._last_focus_input_ts = now
 
+    @_locked
     def u_focus_decay(self, dt_seconds: float):
         """−0.05/мин естественное затухание. dt<=0 → no-op."""
         if dt_seconds <= 0:
@@ -1006,6 +1037,7 @@ class РГК:
         self.focus_residue = max(0.0,
             self.focus_residue - 0.05 * (dt_seconds / 60.0))
 
+    @_locked
     def u_apply_surprise(self, signed_surprise: float, blend: float = 0.4):
         """Nudge expectation baseline из субъективного surprise observation.
         Алгебра: new_expectation = reality - signed_surprise (decay = 1-blend).
@@ -1023,6 +1055,7 @@ class РГК:
             "surprise_event": min(1.0, abs(float(signed_surprise))),
         })
 
+    @_locked
     def u_apply_checkin(self, stress=None, focus=None, reality=None):
         """Slice 0g+ Rule 9: manual checkin — explicit user reports
         (primary 1.0 weight) → personal posteriors directly.
@@ -1044,6 +1077,7 @@ class РГК:
         if obs:
             self.update_personal(obs)
 
+    @_locked
     def u_apply_boost(self, n_ticks: int = 3):
         """Trigger fast-decay режим на N tick'ов (модель мира юзера изменилась).
         Идемпотентно: продлевает счётчик если новое значение больше."""
@@ -1053,6 +1087,7 @@ class РГК:
             self._surprise_boost_remaining = n
         self._last_user_surprise_ts = _t.time()
 
+    @_locked
     def u_ach_feed(self, novelty: float, boost: bool = False):
         """Slice 0g+ Rule 9: ach_novelty (primary) → plasticity posterior."""
         sig = clamp01(float(novelty))
@@ -1060,12 +1095,14 @@ class РГК:
         self.update_personal({"ach_novelty": sig_eff,
                                "novelty_event": sig_eff})
 
+    @_locked
     def u_gaba_feed(self):
         """Slice 0g+ Rule 9: gaba_focus_residue (primary) → damping posterior.
         sig = 1 - focus_residue (low residue = recovered)."""
         sig = clamp01(1.0 - float(self.focus_residue))
         self.update_personal({"gaba_focus_residue": sig})
 
+    @_locked
     def tick_u_pred(self):
         # Surprise boost: если _surprise_boost_remaining > 0, fast-decay
         # override на N tick'ов (модель мира юзера изменилась). Раньше
@@ -1093,6 +1130,7 @@ class РГК:
 
     # ── System feeds ──────────────────────────────────────────────────────
 
+    @_locked
     def s_graph(self, d=None, w_change=None, weights=None):
         if d is not None:
             self.system.gain.feed(clamp01(float(d)))
@@ -1115,6 +1153,7 @@ class РГК:
     def tick_s_pred(self):
         self.s_exp_vec.feed(self.system.vector())
 
+    @_locked
     def s_outcome(self, prior: float, posterior: float) -> float:
         """Slice 0d: RPE magnitude feeds plasticity / gain posteriors.
         High |rpe| = unexpected outcome → ACh response + DA shift signal."""
@@ -1171,6 +1210,7 @@ class РГК:
         cur = self.system.aperture.value
         self.system.aperture.value = cur * (1 - rate) + float(baseline) * rate
 
+    @_locked
     def bayes_step(self, prior: float, d: float) -> float:
         """Signed NAND-Bayes: logit(post) = logit(prior) + γ · (1 − 2d)."""
         import math as _math
@@ -1182,6 +1222,7 @@ class РГК:
 
     # ── Pressure ──────────────────────────────────────────────────────────
 
+    @_locked
     def p_conflict(self, d: float, serotonin=None):
         """Slice 0d: conflict events feed burnout posterior."""
         if d is None:
@@ -1258,6 +1299,7 @@ class РГК:
             "active":               bool(self.freeze_active),
         }
 
+    @_locked
     def load_freeze(self, d: dict) -> None:
         """Restore freeze layer из state.json dump. Strict — все fields
         требуются в dump (raise KeyError на partial). Caller должен либо
@@ -1287,6 +1329,7 @@ class РГК:
             "_delta_history": [round(x, 3) for x in self._rpe_hist],
         }
 
+    @_locked
     def load_system(self, d: dict) -> None:
         """Restore system layer из state.json dump. Strict — все 5 chem
         axes + recent_rpe + expectation_vec требуются. Raise KeyError на
@@ -1384,6 +1427,7 @@ class РГК:
             "stress_response":        dict(self._stress_response_state),
         }
 
+    @_locked
     def load_user(self, d: dict) -> None:
         """Restore user layer из state.json dump. Strict — все required
         scalar/vector fields присутствуют в полном `serialize_user()`

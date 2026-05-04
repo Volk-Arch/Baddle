@@ -23,7 +23,25 @@ States (гистерезис + debounce):
 """
 
 import math
+import threading
+from functools import wraps
+
 from ..utils import clamp01
+
+
+# TD #21 closed: CognitiveState thread safety. Daemon cognitive_loop +
+# Flask handlers concurrently mutate state. RLock allows recursive entry —
+# bookkeeping (cs.update) → cs._update_state safe в same thread.
+_STATE_LOCK = threading.RLock()
+
+
+def _state_locked(method):
+    """Decorator: acquire _STATE_LOCK during method execution."""
+    @wraps(method)
+    def wrapper(*args, **kwargs):
+        with _STATE_LOCK:
+            return method(*args, **kwargs)
+    return wrapper
 
 
 # ── State constants ─────────────────────────────────────────────────────────
@@ -243,10 +261,12 @@ class CognitiveState:
 
     # ── Chem + freeze: делегируем в self.rgk ───────────────────────────────
 
+    @_state_locked
     def inject_ne(self, amount: float = 0.3):
         """User input → bump norepinephrine (внимание/напряжение)."""
         self.rgk.system.aperture.value = clamp01(self.rgk.system.aperture.value + amount)
 
+    @_state_locked
     def update_neurochem(self, d=None, w_change=None, weights=None):
         """Обновить нейрохимию + защитный режим по сигналам тика.
 
@@ -295,6 +315,7 @@ class CognitiveState:
 
     # ── Update (feedback loop) ──────────────────────────────────────────────
 
+    @_state_locked
     def update(self, surprise: float = None, gradient: float = None,
                novelty: float = None, phase: str = None):
         """Update horizon after a tick step.
@@ -329,6 +350,7 @@ class CognitiveState:
         # 3. State transition
         self._update_state(novelty)
 
+    @_state_locked
     def _update_state(self, novelty: float = None):
         """Determine current state based on precision + recent history.
 
