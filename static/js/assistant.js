@@ -3654,9 +3654,10 @@ async function assistPollAlerts() {
           return;
         }
 
-        // Low-energy heavy-decision guard: карточка с кнопкой «Перенести»
-        if (a.type === 'low_energy_heavy' && a.goal_id) {
-          const key = 'low_energy_heavy:' + a.goal_id;
+        // Overloaded-state heavy-decision guard (TD #28: was low_energy_heavy):
+        // карточка с кнопкой «Перенести» если signal carries goal_id.
+        if (a.type === 'overloaded_state' && a.goal_id) {
+          const key = 'overloaded_state:' + a.goal_id;
           if (_assistLastAlertTypes.has(key)) return;
           _assistLastAlertTypes.add(key);
           const text = lang === 'ru' ? a.text : (a.text_en || a.text);
@@ -3664,8 +3665,11 @@ async function assistPollAlerts() {
           const container = document.getElementById('assist-messages');
           const card = document.createElement('div');
           card.style.cssText = 'align-self:stretch;margin-bottom:12px;padding:12px;background:#1c1917;border:1px solid #78350f;border-radius:12px;';
+          const pressureText = (typeof a.pressure === 'number')
+            ? Math.round(a.pressure * 100) + '/100'
+            : '';
           card.innerHTML = `
-            <div style="font-size:10px;color:#f59e0b;font-weight:600;margin-bottom:6px;">LOW ENERGY · ${a.energy}/100</div>
+            <div style="font-size:10px;color:#f59e0b;font-weight:600;margin-bottom:6px;">OVERLOAD · ${pressureText}</div>
             <div style="font-size:13px;color:#e4e4e7;margin-bottom:10px;">${_esc(a.goal_text || '')}</div>
             <div style="display:flex;gap:8px;">
               <button class="activity-btn activity-btn-primary" onclick="lowEnergyPostpone('${a.goal_id}', this)">${lang==='ru'?'Перенести на утро':'Move to morning'}</button>

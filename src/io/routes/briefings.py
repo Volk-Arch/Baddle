@@ -406,8 +406,8 @@ def assist_alerts():
     suggestions) идут через единый path: detector → Signal → Dispatcher →
     workspace.record_committed → graph. UI читает через workspace.list_recent_alerts
     с since_ts cursor. Computed-on-the-fly блок (~70 LOC) удалён —
-    state-indicator detectors (regime_state/capacity_red_state/activity_zone)
-    в src/process/detectors.py вместо.
+    unified `detect_overloaded_state` detector (TD #28) в
+    src/process/detectors.py вместо.
 
     Response также содержит current state fields (capacity / hrv / sync_regime)
     как live indicators для UI header — они НЕ alerts, а snapshot текущего

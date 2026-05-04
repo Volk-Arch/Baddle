@@ -17,7 +17,7 @@ import pytest
 from src.process.detectors import (
     DetectorContext,
     detect_coherence_crit,
-    detect_low_capacity_heavy,
+    detect_overloaded_state,
     detect_plan_reminder,
     detect_recurring_lag,
     detect_sync_seeking,
@@ -29,9 +29,6 @@ from src.process.detectors import (
     detect_dmn_deep_research,
     detect_dmn_converge,
     detect_night_cycle,
-    detect_regime_state,
-    detect_capacity_red_state,
-    detect_activity_zone,
 )
 from src.process.signals import Signal
 
@@ -84,6 +81,7 @@ def ctx(stub_loop):
         focus_residue=0.0,         # match RGK.__init__:324
         _capacity={"zone": "green", "reasons": [], "pressure": 0.2},
         hrv_surprise=lambda: 0.0,
+        activity_zone=lambda: {"key": None, "label": "", "advice": ""},
     )
     rgk.project = lambda dom: rgk._capacity if dom == "capacity" else {}
     return DetectorContext(
@@ -145,66 +143,126 @@ def test_coherence_crit_none_when_no_data(ctx):
         assert detect_coherence_crit(ctx) is None
 
 
-# ── detect_low_capacity_heavy (Phase C: capacity_zone gate) ───────────────
+# ── detect_overloaded_state (TD #28: unified 4 detectors → 1) ─────────────
 
 def _ctx_with_capacity(ctx, zone, reasons, pressure=None):
     """Helper: устанавливает capacity на rgk mock.
 
     Slice 1: detector code теперь reads `pressure` (continuous). Mock дает
     pressure derived от zone label если не указан: green=0.2, yellow=0.5,
-    red=0.8 (выше threshold 0.66 для red detection).
+    red=0.8 (выше threshold 0.66).
     """
     if pressure is None:
         pressure = {"green": 0.2, "yellow": 0.5, "red": 0.8}.get(zone, 0.0)
     ctx.rgk._capacity = {"zone": zone, "reasons": reasons, "pressure": pressure}
 
 
-def test_low_capacity_emits_with_heavy_goal(ctx):
+def _patch_regime(monkeypatch, regime: str, sync_err: float = 0.5):
+    fake_cs = SimpleNamespace(sync_regime=regime, sync_error=sync_err)
+    monkeypatch.setattr("src.substrate.horizon.get_global_state",
+                         lambda: fake_cs)
+
+
+def test_overloaded_state_emits_with_heavy_goal(ctx, monkeypatch):
+    """capacity overloaded + heavy-mode goal → signal с goal_id + actions."""
     _ctx_with_capacity(ctx, "red", ["serotonin_low", "cogload_high"])
+    _patch_regime(monkeypatch, "flow")
     with patch("src.storage.goals_store.list_goals") as mock_goals:
         mock_goals.return_value = [
             {"id": 42, "text": "Switch tech stack", "mode": "decision"}
         ]
-        sig = detect_low_capacity_heavy(ctx)
+        sig = detect_overloaded_state(ctx)
     assert sig is not None
-    assert sig.type == "low_energy_heavy"   # UI contract — frontend reads этот type
-    assert sig.dedup_key == "low_energy_heavy:42"
+    assert sig.type == "overloaded_state"
+    assert sig.dedup_key == "overloaded_state:42"
     assert sig.content["goal_id"] == 42
+    assert sig.content["severity"] == "warning"
     assert "serotonin_low" in sig.content["reason"]
+    assert sig.content["actions"][0]["action"] == "postpone_goal_tomorrow"
     assert sig.urgency >= 0.6
 
 
-def test_low_capacity_critical_when_all_fail(ctx):
-    """4 fail'а (max possible — все 4 reason тегов) → critical 0.95."""
+def test_overloaded_state_high_urgency_when_all_axes(ctx, monkeypatch):
+    """All 3 axes triggered + heavy goal → urgency clamped near 0.95."""
     _ctx_with_capacity(ctx, "red",
-        ["hrv_coherence_low", "burnout_high", "serotonin_low", "cogload_high"])
+        ["hrv_coherence_low", "burnout_high", "serotonin_low", "cogload_high"],
+        pressure=1.0)
+    _patch_regime(monkeypatch, "protect")
+    ctx.rgk.activity_zone = lambda: {
+        "key": "overload", "label": "Overload", "advice": "Снизь"}
     with patch("src.storage.goals_store.list_goals") as mock_goals:
         mock_goals.return_value = [
             {"id": 1, "text": "decision", "mode": "decision"}
         ]
-        sig = detect_low_capacity_heavy(ctx)
+        sig = detect_overloaded_state(ctx)
     assert sig is not None
     assert sig.urgency >= 0.9
+    assert sig.content["axes_overloaded"] == 3
 
 
-def test_low_capacity_none_when_zone_not_red(ctx):
-    """zone=yellow или green — не fire, юзер не в красной зоне."""
-    _ctx_with_capacity(ctx, "yellow", ["serotonin_low"])
-    with patch("src.storage.goals_store.list_goals") as mock_goals:
-        mock_goals.return_value = [
-            {"id": 1, "text": "decision", "mode": "decision"}
-        ]
-        assert detect_low_capacity_heavy(ctx) is None
+def test_overloaded_state_none_when_no_axes(ctx, monkeypatch):
+    """Все 3 axes ниже triggers → None."""
+    _ctx_with_capacity(ctx, "green", [])
+    _patch_regime(monkeypatch, "flow")
+    assert detect_overloaded_state(ctx) is None
 
 
-def test_low_capacity_none_without_heavy_goal(ctx):
-    """red zone + только light-mode goal → не fire."""
+def test_overloaded_state_emits_without_heavy_goal(ctx, monkeypatch):
+    """Capacity red без heavy-mode goal → fires, но без goal_id/actions."""
     _ctx_with_capacity(ctx, "red", ["serotonin_low", "cogload_high"])
+    _patch_regime(monkeypatch, "flow")
     with patch("src.storage.goals_store.list_goals") as mock_goals:
         mock_goals.return_value = [
             {"id": 1, "text": "lightweight", "mode": "fan"}
         ]
-        assert detect_low_capacity_heavy(ctx) is None
+        sig = detect_overloaded_state(ctx)
+    assert sig is not None
+    assert sig.type == "overloaded_state"
+    assert sig.dedup_key == "overloaded_state"
+    assert "goal_id" not in sig.content
+    assert "actions" not in sig.content
+    assert sig.content["severity"] == "warning"
+
+
+def test_overloaded_state_emits_for_regime_only(ctx, monkeypatch):
+    """sync_regime ∈ {rest/protect/confess} alone → info-level signal."""
+    _ctx_with_capacity(ctx, "green", [])
+    _patch_regime(monkeypatch, "protect")
+    sig = detect_overloaded_state(ctx)
+    assert sig is not None
+    assert sig.type == "overloaded_state"
+    assert sig.content["sync_regime"] == "protect"
+    assert sig.content["severity"] == "info"
+    assert sig.content["axes_overloaded"] == 1
+
+
+def test_overloaded_state_emits_for_activity_zone_only(ctx, monkeypatch):
+    """activity_zone='stress_rest' alone → info, 'overload' → warning."""
+    _ctx_with_capacity(ctx, "green", [])
+    _patch_regime(monkeypatch, "flow")
+    ctx.rgk.activity_zone = lambda: {
+        "key": "stress_rest", "label": "Stress at rest", "advice": "Дыхание"}
+    sig = detect_overloaded_state(ctx)
+    assert sig is not None
+    assert sig.content["activity_zone"] == "stress_rest"
+    assert sig.content["severity"] == "info"
+
+    ctx.rgk.activity_zone = lambda: {
+        "key": "overload", "label": "Overload", "advice": "Снизь"}
+    sig2 = detect_overloaded_state(ctx)
+    assert sig2.content["activity_zone"] == "overload"
+    assert sig2.content["severity"] == "warning"
+
+
+def test_overloaded_state_pressure_only(ctx, monkeypatch):
+    """High pressure alone (no regime/activity) → warning, urgency scales."""
+    _ctx_with_capacity(ctx, "red", ["serotonin_low"])
+    _patch_regime(monkeypatch, "flow")
+    sig = detect_overloaded_state(ctx)
+    assert sig is not None
+    assert sig.content["pressure"] >= 0.66
+    assert sig.content["severity"] == "warning"
+    assert sig.urgency >= 0.5
 
 
 # ── detect_plan_reminder ───────────────────────────────────────────────────
@@ -627,98 +685,19 @@ def test_heavy_detector_swallows_exception(ctx, detector, method_name):
     assert detector(ctx) is None
 
 
-# ── detect_regime_state / detect_capacity_red_state / detect_activity_zone (W14.5c) ─
-
-
-def _patch_regime(monkeypatch, regime: str, sync_err: float = 0.5):
-    fake_cs = SimpleNamespace(sync_regime=regime, sync_error=sync_err)
-    monkeypatch.setattr("src.substrate.horizon.get_global_state",
-                         lambda: fake_cs)
-
-
-def test_regime_state_emits_for_rest(ctx, monkeypatch):
-    _patch_regime(monkeypatch, "rest", sync_err=0.7)
-    sig = detect_regime_state(ctx)
-    assert sig is not None
-    assert sig.type == "regime_rest"
-    assert sig.content["severity"] == "info"
-    assert sig.dedup_key == "regime_rest"
-    assert sig.content["sync_error"] == 0.7
-
-
-def test_regime_state_emits_for_protect(ctx, monkeypatch):
-    _patch_regime(monkeypatch, "protect")
-    sig = detect_regime_state(ctx)
-    assert sig is not None
-    assert sig.type == "regime_protect"
-
-
-def test_regime_state_emits_for_confess(ctx, monkeypatch):
-    _patch_regime(monkeypatch, "confess")
-    sig = detect_regime_state(ctx)
-    assert sig is not None
-    assert sig.type == "regime_confess"
-
-
-def test_regime_state_none_for_flow(ctx, monkeypatch):
-    """flow regime — no alert (positive state, не нужно push'ить)."""
-    _patch_regime(monkeypatch, "flow")
-    assert detect_regime_state(ctx) is None
-
-
-def test_capacity_red_state_emits_when_red(ctx, monkeypatch):
-    _ctx_with_capacity(ctx, "red", ["serotonin_low"])
-    monkeypatch.setattr("src.io.state._capacity_reason_text",
-                         lambda r, lang: "RU reason" if lang == "ru" else "EN reason")
-    sig = detect_capacity_red_state(ctx)
-    assert sig is not None
-    assert sig.type == "capacity_red"
-    assert sig.content["severity"] == "warning"
-    assert sig.content["pressure"] >= 0.66
-    assert "RU reason" in sig.content["text"]
-
-
-def test_capacity_red_state_none_when_yellow(ctx):
-    _ctx_with_capacity(ctx, "yellow", ["serotonin_low"])
-    assert detect_capacity_red_state(ctx) is None
-
-
-def test_activity_zone_emits_overload(ctx):
-    ctx.rgk.activity_zone = lambda: {
-        "key": "overload", "label": "Overload",
-        "advice": "Снизь нагрузку",
-    }
-    sig = detect_activity_zone(ctx)
-    assert sig is not None
-    assert sig.type == "zone_overload"
-    assert sig.content["severity"] == "warning"
-
-
-def test_activity_zone_emits_stress_rest(ctx):
-    ctx.rgk.activity_zone = lambda: {
-        "key": "stress_rest", "label": "Stress at rest",
-        "advice": "Дыхание",
-    }
-    sig = detect_activity_zone(ctx)
-    assert sig is not None
-    assert sig.type == "zone_stress_rest"
-    assert sig.content["severity"] == "info"
-
-
-def test_activity_zone_none_for_normal(ctx):
-    ctx.rgk.activity_zone = lambda: {"key": "normal", "label": "OK"}
-    assert detect_activity_zone(ctx) is None
+# ── DETECTORS registry sanity ─────────────────────────────────────────────
 
 
 def test_all_detectors_registered():
-    """Sanity check: DETECTORS has all (3 state + 4 simple + 5 medium + 4 heavy
-    + 1 unified analogy probe dispatcher = 17).
-    State indicators (regime/capacity_red/activity_zone) добавлены в W14.5c.
-    Analogy probe dispatcher (TD #20 closed): priority queue over 5 deficit
-    kinds (empty/axis/phase/valence/physical) collapsed в один detector.
+    """Sanity check: DETECTORS has all (1 overload + 3 simple + 5 medium +
+    4 heavy + 1 unified analogy probe dispatcher = 14).
+    Overloaded-state dispatcher (TD #28 closed): unified 4 detectors
+    (regime/capacity_red/activity_zone/low_energy_heavy) → 1 rich signal.
+    Analogy probe dispatcher (TD #20 closed): priority queue over 5
+    deficit kinds collapsed в один detector.
     """
     from src.process.detectors import DETECTORS
-    assert len(DETECTORS) == 17
+    assert len(DETECTORS) == 14
 
 
 # ── Common contract ───────────────────────────────────────────────────────

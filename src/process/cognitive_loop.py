@@ -1203,7 +1203,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
            _check_workspace_select делает emission через convergence rule.
 
         2. **Immediate** (default): record_committed(accumulate=False) —
-           для critical alerts (capacity_red, regime_protect, plan_reminder).
+           для critical alerts (overloaded_state, plan_reminder, coherence_crit).
            UI читает через `/assist/alerts` graph query (workspace.list_recent_alerts).
 
         Dispatcher уже применил pre-emit convergence (expired/dedup +

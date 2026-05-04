@@ -167,7 +167,7 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 Single source of truth для tactical fixes — отклонения от дизайна, hardcoded approximations, legacy entry points. Каждый: «закрыть в wave X» / «осознанно отложен» / «обновить design под реальность».
 
-**Closed history:** 40 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
+**Closed history:** 41 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Phase D полностью closed. Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
 
 | #   | Угол | Где | Plan |
 | --- | --- | --- | --- |
@@ -178,22 +178,15 @@ Single source of truth для tactical fixes — отклонения от ди�
 | 10 | **Карточки в едином стиле** — прямые `appendChild` без единого роута/контракта | `static/js/assistant.js` cards | Единый renderer + endpoint contract. Связано с W17. ~2-3ч. |
 | 17 | **Коллапсы хранить без промежуточных** — если synthesize плохой, intermediate frames всё равно участвуют | `src/process/assistant_exec.py` | После collapse — drop intermediate, keep только final. ~1-2ч. |
 | 24 | **`_briefActionHtml` defined 3 times в assistant.js** — same logic в трёх places (card_chat restore / morning_briefing restore / live render) | `static/js/assistant.js:685, 734, 3939` | Extract module-level (как `_briefItemsHtml`). −30 LOC. Связан с W17 frontend split. ~30мин. |
-| 28 | **Overload cluster overlap (4 detectors)** — `regime_state` + `capacity_red` + `activity_zone` + `low_capacity_heavy` — все ловят «overloaded state» с overlapping triggers. 3-4 similar warnings одновременно при peak. | `src/process/detectors.py:173-356` | (a) **state_indicator merge** — один `overloaded_state` rich signal вместо 4. (b) Priority queue в workspace.select. Recommended (a). ~2-3ч. |
 | 49 | **`_CATEGORY_KEYWORDS` (io/state.py) vs `_CATEGORY_HINTS` (storage/activity_log.py) duplicate keyword tables** — ~50% overlap, different use cases (chat intent vs activity event). Maintenance burden: add food keyword → дублировать. | `src/io/state.py:35-46`, `src/storage/activity_log.py:38-52` | (a) **shared base + per-context add-ons** — `BASE_CATEGORY_KEYWORDS` + `CHAT_*` + `ACTIVITY_*`. (b) keep separate. Recommended (a). ~1ч. |
 
 ---
 
 ## 🎯 Remaining closure groups
 
-**Closed history (todo-20):** Phase 0 (TD #45), Phase A (9 mechanical drops), Phase B (7 magic-number consolidation), Phase E (7 deferred decisions), Phase C (#22, #34, #35, #36, #39, #47), **W10 wave** (UserState class shim removed), Phase D batch 1 (**#37 4F gate, #31 Resonator dup, #20 probe priority queue, #18 nand single feed, #19 aux axes Slice 0g++ migration, #21 substrate thread safety**). Total **31 TDs + 1 wave out of active**. См. `git log` для per-row rationale.
+**Closed history (todo-20):** Phase 0 (TD #45), Phase A (9 mechanical drops), Phase B (7 magic-number consolidation), Phase E (7 deferred decisions), Phase C (#22, #34, #35, #36, #39, #47), **W10 wave** (UserState class shim removed), **Phase D полностью** (#37 4F gate, #31 Resonator dup, #20 probe priority queue, #18 nand single feed, #19 aux axes Slice 0g++ migration, #21 substrate thread safety, #28 overload cluster merge). Total **32 TDs + 1 wave out of active**. См. `git log` для per-row rationale.
 
-### 🔵 Phase D — Architectural (remaining, отдельные sessions)
-
-Не bundle-able — каждое имеет concept boundary, requires real thinking.
-
-| TD | Title | Effort |
-| --- | --- | --- |
-| **#28** | Overload cluster merge → один rich Signal (4 detectors → 1) | ~2-3ч |
+Phase D fully drained — todo-20 architectural work закрыт.
 
 ### 🟣 Phase F — Backlog (separate sessions)
 

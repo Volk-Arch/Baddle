@@ -32,7 +32,7 @@ CAPACITY_COGLOAD_MAX = 0.6
 
 # Per-contour pressure bucket thresholds. ≥HIGH = «overloaded state» (≈ 2 of 3
 # contours pressed); <LOW = green; в [LOW, HIGH) = yellow. Single source для:
-# detect_capacity_red_state, detect_low_capacity_heavy, detect_physical_strain_probe,
+# detect_overloaded_state (capacity axis + heavy goal gate), detect_physical_strain_probe,
 # briefings rest hint, task_state_match.state_bucket, chat.py push gate.
 OVERLOAD_PRESSURE_HIGH = 0.66
 OVERLOAD_PRESSURE_LOW = 0.33
