@@ -140,17 +140,20 @@ def cognitive_strain_warning(task: dict, rgk) -> dict:
 def state_bucket(rgk) -> str:
     """Coarse 3-bucket classification текущего substrate state.
 
-    `green` (cap_pressure < 0.33) / `yellow` (0.33-0.66) / `red` (>= 0.66).
+    `green` (cap_pressure < OVERLOAD_PRESSURE_LOW) /
+    `yellow` (LOW..HIGH) /
+    `red` (>= OVERLOAD_PRESSURE_HIGH).
     Used as key для personal overrun posterior.
     """
+    from ..capacity.cognitive_load import OVERLOAD_PRESSURE_HIGH, OVERLOAD_PRESSURE_LOW
     try:
         cap = rgk.project("capacity")
         pressure = float(cap.get("pressure") or 0)
     except Exception:
         return "green"
-    if pressure < 0.33:
+    if pressure < OVERLOAD_PRESSURE_LOW:
         return "green"
-    if pressure < 0.66:
+    if pressure < OVERLOAD_PRESSURE_HIGH:
         return "yellow"
     return "red"
 

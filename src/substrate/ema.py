@@ -77,6 +77,8 @@ class Decays:
     NEURO_DOPAMINE = 0.9           # reaction to `d = distinct(a, b)` novelty
     NEURO_SEROTONIN = 0.95         # weights stability
     NEURO_NOREPINEPHRINE = 0.9     # entropy of active weights
+    NEURO_PLASTICITY = 0.9         # ACh-aligned learning rate (system side)
+    NEURO_DAMPING = 0.95           # GABA-aligned recovery (system side)
     NEURO_CONFLICT_ACCUMULATOR = 0.95   # ProtectiveFreeze feeder (conflict path)
 
     # ── User-side aux observables (NOT substrate axes — Slice 0g+ Rule 9

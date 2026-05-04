@@ -784,8 +784,9 @@ class NightCycleMixin:
         # Adjacency из similarity-edges + directed
         adj = defaultdict(set)
         from ..memory.graph_logic import _compute_edges
+        from .nand import NEURAL_THRESHOLD
         try:
-            sim_edges = _compute_edges(nodes, threshold=0.91, sim_mode="embedding")
+            sim_edges = _compute_edges(nodes, threshold=NEURAL_THRESHOLD, sim_mode="embedding")
         except Exception as e:
             return {"merged": 0, "error": f"edges_failed: {e}"}
         for e in sim_edges:

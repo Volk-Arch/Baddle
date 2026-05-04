@@ -559,9 +559,9 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
     # ── Foreground entry (юзер-инициированный тик) ─────────────────────
 
     def tick_foreground(self,
-                        threshold: float = 0.91,
+                        threshold: Optional[float] = None,
                         sim_mode: str = "embedding",
-                        stable_threshold: float = 0.8,
+                        stable_threshold: Optional[float] = None,
                         force_collapse: bool = False,
                         max_meta: int = 2,
                         min_hyp: int = 5) -> dict:
@@ -570,8 +570,13 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         Записываем timestamp в shared state чтобы background DMN не полез
         следующие FOREGROUND_COOLDOWN секунд.
         """
-        from .nand import tick_emergent
+        from .nand import tick_emergent, NEURAL_THRESHOLD, STABLE_THRESHOLD
         from ..memory.graph_logic import _compute_edges
+
+        if threshold is None:
+            threshold = NEURAL_THRESHOLD
+        if stable_threshold is None:
+            stable_threshold = STABLE_THRESHOLD
 
         self._last_foreground_tick = time.time()
         # Юзер тикнул руками → снижаем silence_pressure (user-event)

@@ -78,9 +78,11 @@ class CognitiveState:
         self._prev_policy_weights = None
         self.kl_divergence = 0.0
 
-        # Thresholds for distinct-zone decisions
-        self.tau_in = 0.3
-        self.tau_out = 0.7
+        # Thresholds for distinct-zone decisions (DEFAULT_TAU_IN/OUT — single
+        # source в distinct.py).
+        from .distinct import DEFAULT_TAU_IN, DEFAULT_TAU_OUT
+        self.tau_in = DEFAULT_TAU_IN
+        self.tau_out = DEFAULT_TAU_OUT
 
         # ── Maturity drift ──────────────────────────────────────────────
         # Растёт монотонно к 1.0 по мере накопления verified-нод и resolved-goals.

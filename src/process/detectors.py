@@ -49,6 +49,17 @@ from .signals import Signal
 
 log = logging.getLogger(__name__)
 
+
+# ── Physical state detection thresholds ───────────────────────────────────
+# Single source for HRV / NE gates used в coherence_crit + physical_strain_probe.
+# Population norms based: coherence <0.25 = critical (Shaffer & Ginsberg 2017
+# inter-quartile bottom), <0.4 = strain gate, NE>0.7 = elevated arousal.
+# Slice 5h: будут switch на personal_threshold posterior после CLT minimum.
+HRV_COHERENCE_CRITICAL = 0.25
+HRV_COHERENCE_STRAIN_GATE = 0.4
+NE_STRAIN_GATE = 0.7
+
+
 # Детектор может вернуть:
 #   - None (нет сигнала)
 #   - Signal (один сигнал)
@@ -149,7 +160,7 @@ def detect_coherence_crit(ctx: DetectorContext) -> Optional[Signal]:
             return None
         state = mgr.get_baddle_state()
         coh = state.get("coherence")
-        if coh is None or coh >= 0.25:
+        if coh is None or coh >= HRV_COHERENCE_CRITICAL:
             return None
 
         urgency = max(0.75, min(1.0, 1.0 - float(coh)))
@@ -232,15 +243,16 @@ def detect_capacity_red_state(ctx: DetectorContext) -> Optional[Signal]:
     dedup'ит по разным ключам: `capacity_red` vs `low_energy_heavy`.
     """
     try:
+        from ..capacity.cognitive_load import OVERLOAD_PRESSURE_HIGH
         cap = ctx.rgk.project("capacity")
         pressure = float(cap.get("pressure", 0.0))
-        if pressure < 0.66:
+        if pressure < OVERLOAD_PRESSURE_HIGH:
             return None
         reasons = cap.get("reasons") or []
         from ..io.state import _capacity_reason_text
         reason_ru = _capacity_reason_text(reasons, "ru")
         reason_en = _capacity_reason_text(reasons, "en")
-        # Urgency scales smoothly: pressure 0.66 → 0.66, 1.0 → 0.9
+        # Urgency scales smoothly: pressure HIGH → 0.66, 1.0 → 0.9
         urgency = min(0.9, 0.5 + 0.4 * pressure)
         return Signal(
             type="capacity_red", urgency=urgency,
@@ -304,9 +316,10 @@ def detect_low_capacity_heavy(ctx: DetectorContext) -> Optional[Signal]:
     Defensive: external calls могут упасть → None.
     """
     try:
+        from ..capacity.cognitive_load import OVERLOAD_PRESSURE_HIGH
         cap = ctx.rgk.project("capacity")
         pressure = float(cap.get("pressure", 0.0))
-        if pressure < 0.66:
+        if pressure < OVERLOAD_PRESSURE_HIGH:
             return None
 
         from ..storage.goals_store import list_goals
@@ -1224,13 +1237,14 @@ def detect_physical_strain_probe(ctx: DetectorContext) -> Optional[Signal]:
     """
     try:
         ne = float(ctx.rgk.user.aperture.value)
-        if ne < 0.7:
+        if ne < NE_STRAIN_GATE:
             return None
         hrv = ctx.rgk.hrv_coherence
-        if hrv is None or float(hrv) >= 0.4:
+        if hrv is None or float(hrv) >= HRV_COHERENCE_STRAIN_GATE:
             return None
+        from ..capacity.cognitive_load import OVERLOAD_PRESSURE_HIGH
         cap = ctx.rgk.project("capacity") or {}
-        if float(cap.get("pressure", 0.0)) < 0.66:
+        if float(cap.get("pressure", 0.0)) < OVERLOAD_PRESSURE_HIGH:
             return None
 
         from ..transfer.analogies import pick_analogy, mark_emitted

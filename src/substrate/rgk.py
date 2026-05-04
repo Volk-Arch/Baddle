@@ -135,8 +135,8 @@ _SYS_DECAYS = {
     "gain":       Decays.NEURO_DOPAMINE,              # 0.9
     "hyst":       Decays.NEURO_SEROTONIN,             # 0.95
     "aperture":   Decays.NEURO_NOREPINEPHRINE,        # 0.9
-    "plasticity": 0.9,
-    "damping":    0.95,
+    "plasticity": Decays.NEURO_PLASTICITY,            # 0.9
+    "damping":    Decays.NEURO_DAMPING,               # 0.95
 }
 
 

@@ -315,8 +315,9 @@ def _briefing_tasks(loop=None) -> Optional[dict]:
     # Slice 5 Phase D: pass rgk → per-contour vector cost filter после complexity.
     candidates = tasks_module.select_tasks_for_briefing(pressure, rgk=rgk)
     if not candidates:
-        # High-pressure rest hint (pressure >= 0.66 ≈ 2 of 3 contours overloaded)
-        if pressure >= 0.66:
+        # High-pressure rest hint (pressure >= OVERLOAD_PRESSURE_HIGH ≈ 2 of 3 contours overloaded)
+        from ..capacity.cognitive_load import OVERLOAD_PRESSURE_HIGH
+        if pressure >= OVERLOAD_PRESSURE_HIGH:
             return {"emoji": "🔴", "title": "Сегодня — отдых",
                     "subtitle": f"capacity pressure {pressure:.2f} — задачи не предлагаю",
                     "kind": "warn"}

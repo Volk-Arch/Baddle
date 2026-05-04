@@ -30,6 +30,14 @@ CAPACITY_AFFECT_DOPAMINE_MIN = 0.35
 CAPACITY_COGLOAD_MAX = 0.6
 
 
+# Per-contour pressure bucket thresholds. ≥HIGH = «overloaded state» (≈ 2 of 3
+# contours pressed); <LOW = green; в [LOW, HIGH) = yellow. Single source для:
+# detect_capacity_red_state, detect_low_capacity_heavy, detect_physical_strain_probe,
+# briefings rest hint, task_state_match.state_bucket, chat.py push gate.
+OVERLOAD_PRESSURE_HIGH = 0.66
+OVERLOAD_PRESSURE_LOW = 0.33
+
+
 def _normalize(value, cap):
     """Clamp value/cap к [0, 1]. Universal physical normalization."""
     if cap is None or cap <= 0:

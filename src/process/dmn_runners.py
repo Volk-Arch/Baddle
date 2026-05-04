@@ -182,10 +182,11 @@ class DMNRunnersMixin:
                 exit_reason = "stalled_no_growth"
                 break
 
+            from .nand import NEURAL_THRESHOLD
             nodes = _graph.get("nodes", [])
-            edges = _compute_edges(nodes, 0.91, "embedding")
+            edges = _compute_edges(nodes, NEURAL_THRESHOLD, "embedding")
             tick_result = tick_emergent(nodes, edges, _graph,
-                                         threshold=0.91, stable_threshold=0.8,
+                                         threshold=NEURAL_THRESHOLD,
                                          min_hyp=5, user_initiated=False)
             action = tick_result.get("action", "?")
             actions_log.append(action)

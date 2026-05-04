@@ -73,11 +73,12 @@ def archive_solved(goal_id: str,
         except Exception:
             entries = []
 
-        # Попытаемся выделить финальный synthesis: последняя verified нода
+        # Попытаемся выделить финальный synthesis: последняя verified нода.
+        from ..process.nand import STABLE_THRESHOLD
         final_synthesis = None
         for n in reversed(graph_snap["nodes"]):
             conf = n.get("confidence", 0)
-            if isinstance(conf, (int, float)) and conf >= 0.8:
+            if isinstance(conf, (int, float)) and conf >= STABLE_THRESHOLD:
                 final_synthesis = {"text": n.get("text", ""), "confidence": conf,
                                    "idx": n.get("id")}
                 break

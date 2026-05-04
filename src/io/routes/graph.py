@@ -59,9 +59,12 @@ def _with_thinking(kind: str):
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 def _p_data():
-    """Extract common params from request JSON."""
+    """Extract common params from request JSON. Threshold default — single
+    source через NEURAL_THRESHOLD (settings.json:neural_threshold runtime
+    override через api_backend.get_neural_defaults)."""
+    from ...process.nand import NEURAL_THRESHOLD
     d = request.get_json(force=True)
-    d.setdefault("threshold", 0.91)
+    d.setdefault("threshold", NEURAL_THRESHOLD)
     d.setdefault("sim_mode", "embedding")
     d.setdefault("lang", "en")
     d.setdefault("temp", 0.9)
@@ -1539,9 +1542,10 @@ def graph_walk():
     """Random Walk simulation from a start node."""
     data = request.get_json(force=True)
     start = int(data.get("start", 0))
+    from ...process.nand import NEURAL_THRESHOLD
     steps = int(data.get("steps", 5))
     runs = int(data.get("runs", 50))
-    threshold = float(data.get("threshold", 0.91))
+    threshold = float(data.get("threshold", NEURAL_THRESHOLD))
     sim_mode = data.get("sim_mode", "embedding")
 
     nodes = _graph["nodes"]
@@ -1748,6 +1752,7 @@ def graph_save():
     data = request.get_json(force=True)
     name = data.get("name", "").strip()
 
+    from ...process.nand import NEURAL_THRESHOLD
     # Build save payload from frontend data + backend state
     topic = data.get("topic", _graph["meta"].get("topic", ""))
     if not name:
@@ -1767,7 +1772,7 @@ def graph_save():
         "directed": data.get("directed", _graph["edges"].get("directed", [])),
         "manual_links": data.get("manual_links", _graph["edges"].get("manual_links", [])),
         "manual_unlinks": data.get("manual_unlinks", _graph["edges"].get("manual_unlinks", [])),
-        "threshold": data.get("threshold", 0.91),
+        "threshold": data.get("threshold", NEURAL_THRESHOLD),
         "sim_mode": data.get("sim_mode", "embedding"),
     }
 

@@ -32,11 +32,25 @@ from typing import Optional
 log = logging.getLogger(__name__)
 
 
+# Confidence threshold beyond which node считается «verified / stable» —
+# больше не нуждается в elaboration / pump / smartdc. Single source of truth
+# для tick force-collapse + emergent classification + verified gate в
+# downstream consumers (assistant_exec, dmn_runners, solved_archive).
+STABLE_THRESHOLD = 0.8
+
+
+# Distinct/embedding edge threshold for NAND-zone classification — отделение
+# CONFIRM/EXPLORE/CONFLICT zones в _compute_edges. settings.json:neural_threshold
+# может override runtime через api_backend.get_neural_defaults() — но default
+# fallback везде должен использовать этот const (избегаем drift между литералами).
+NEURAL_THRESHOLD = 0.91
+
+
 # ════════════════════════════════════════════════════════════════════════════
 #  1. CLASSIFICATION HELPERS
 # ════════════════════════════════════════════════════════════════════════════
 
-def classify_nodes(nodes, edges, graph, stable_threshold=0.8):
+def classify_nodes(nodes, edges, graph, stable_threshold=STABLE_THRESHOLD):
     """Classify active nodes into categories for tick decision-making."""
     active_nodes = [(i, n) for i, n in enumerate(nodes) if n.get("depth", 0) >= 0]
 
@@ -183,7 +197,7 @@ def _pick_target(candidates, goal_idx, edges):
 #  2. FORCE COLLAPSE
 # ════════════════════════════════════════════════════════════════════════════
 
-def _tick_force_collapse(active_nodes, stable_threshold=0.8):
+def _tick_force_collapse(active_nodes, stable_threshold=STABLE_THRESHOLD):
     """Force-collapse: batch verified into groups of 5."""
     node_map = {i: n for i, n in active_nodes}
     collapsable = [i for i, n in active_nodes
@@ -388,7 +402,8 @@ def apply_policy_nudge(horizon, nudge: dict):
 #  4. MAIN NAND TICK
 # ════════════════════════════════════════════════════════════════════════════
 
-def tick_emergent(nodes, edges, graph, threshold=0.91, stable_threshold=0.8,
+def tick_emergent(nodes, edges, graph, threshold=NEURAL_THRESHOLD,
+                  stable_threshold=STABLE_THRESHOLD,
                   force_collapse=False, max_meta=2, min_hyp=5, **kwargs):
     """Emergent tick — action determined by distinct() zones, not primitives.
 

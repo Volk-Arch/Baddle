@@ -932,7 +932,7 @@ def _collapse_cluster_to_node(
 
 def _group_for_collapse(
     source_indices: list[int],
-    threshold: float = 0.91,
+    threshold: Optional[float] = None,
     min_group_size: int = 2,
     max_group_size: int = 5,
 ) -> list[list[int]]:
@@ -952,6 +952,9 @@ def _group_for_collapse(
     меньше min_group_size.
     """
     from collections import defaultdict
+    if threshold is None:
+        from ..process.nand import NEURAL_THRESHOLD
+        threshold = NEURAL_THRESHOLD
     nodes = _graph.get("nodes", [])
     if len(source_indices) < min_group_size:
         return []

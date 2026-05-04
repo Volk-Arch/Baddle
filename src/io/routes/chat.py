@@ -578,12 +578,13 @@ def assist():
     confidence = classification.get("confidence", 0.5)
     response = _response_for_mode(mode_id, message, lang)
 
-    # Slice 9 audit fix: continuous pressure gate (≥ 0.66) — same threshold
-    # as detect_capacity_red_state. Slice 1 missed это место (UI route).
+    # Slice 9 audit fix: continuous pressure gate (≥ OVERLOAD_PRESSURE_HIGH) —
+    # same threshold as detect_capacity_red_state. Slice 1 missed это место (UI route).
+    from ...capacity.cognitive_load import OVERLOAD_PRESSURE_HIGH
     warnings = []
     capacity = ctx.get("capacity") or {}
     pressure = float(capacity.get("pressure", 0.0))
-    if pressure >= 0.66:
+    if pressure >= OVERLOAD_PRESSURE_HIGH:
         reason_ru = _capacity_reason_text(capacity.get("reason"), "ru")
         reason_en = _capacity_reason_text(capacity.get("reason"), "en")
         warnings.append({
