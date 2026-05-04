@@ -63,6 +63,14 @@ FREEZE_THETA_RECOVERY = 0.08   # выход из freeze (гистерезис)
 _PE_NORM_SCALE = float(np.sqrt(3.0))
 
 
+def _sig(x: float, gain: float = 6.0) -> float:
+    """Sigmoid с steepness gain. Used для smooth gates: pressure aggregators
+    (capacity zone) + frequency/named-state proximities. Default gain=6
+    (steep — переход 0.4↔0.6 на ~0.05 input change)."""
+    import math as _m
+    return 1.0 / (1.0 + _m.exp(-x * gain))
+
+
 # ────────────────────────────────────────────────────────────────────────────
 # 1. Resonator — один зеркальный контур
 # ────────────────────────────────────────────────────────────────────────────
@@ -808,7 +816,7 @@ class РГК:
         if kind not in self._FB_KINDS:
             return
         self._fb[kind] = self._fb.get(kind, 0) + 1
-        ov = Decays.USER_DOPAMINE_FEEDBACK
+        ov = Decays.USER_VALENCE_FEEDBACK
         if kind == "accepted":
             self.valence.feed(0.7, decay_override=ov)
         elif kind == "rejected":
@@ -1579,9 +1587,6 @@ class РГК:
         """
         if self.hrv_coherence is None:
             return {"short_wave": 0.0, "long_wave": 0.0}
-        import math as _m
-        def _sig(x: float, gain: float = 6.0) -> float:
-            return 1.0 / (1.0 + _m.exp(-x * gain))
         hrv = float(self.hrv_coherence)
         rmssd_norm = float(self.hrv_rmssd or 0.0) / 80.0  # 80ms = excellent
         ne = float(self.user.aperture.value)
@@ -1801,10 +1806,6 @@ class РГК:
                 CAPACITY_COGLOAD_MAX,
             )
             from .personal_state import personal_threshold
-            import math as _m
-            def _sig(x: float, gain: float = 6.0) -> float:
-                return 1.0 / (1.0 + _m.exp(-x * gain))
-
             serotonin = float(self.user.hyst.value)
             burnout   = float(self.burnout.value)
             dopamine  = float(self.user.gain.value)

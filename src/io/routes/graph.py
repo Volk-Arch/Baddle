@@ -15,7 +15,7 @@ from ...memory.graph_logic import (
     _graph, reset_graph,
     _auto_type_and_confidence, _auto_evidence_relation,
     _bayesian_update_distinct, _d_from_relation, _bump_evidence,
-    _make_node, _ensure_node_fields, _get_texts, _add_node, _remove_node,
+    _ensure_node_fields, _get_texts, _add_node, _remove_node,
     _graph_generate, _clean_thought, _generate_thought,
     _ensure_embeddings, _compute_edges, _find_clusters,
     _detect_traps, _compute_alpha_beta,
@@ -125,13 +125,10 @@ def graph_think():
 
     nodes = _graph["nodes"]
 
-    # Restore nodes from existing data (sync from frontend)
+    # Restore nodes from existing data (sync from frontend).
+    # Frontend всегда отправляет node-object format (static/js/graph.js).
     if existing:
-        # Support both node dicts and legacy string lists
-        if existing and isinstance(existing[0], str):
-            _graph["nodes"] = [_make_node(i, t, topic=topic) for i, t in enumerate(existing)]
-        else:
-            _graph["nodes"] = list(existing)
+        _graph["nodes"] = list(existing)
         nodes = _graph["nodes"]
         _ensure_node_fields(nodes)
         goal_check = [n for n in nodes if n.get("type") == "goal"]
@@ -464,34 +461,12 @@ def graph_collapse():
 
 @graph_bp.route("/graph/sync", methods=["POST"])
 def graph_sync():
-    """Restore graph state (used by undo)."""
+    """Restore graph state (used by undo). Frontend всегда sends node-object
+    format (`nodes: [{dict}, ...]`) — static/js/graph.js."""
     d = _p_data()
 
-    # Support both new node-object format and legacy parallel-array format
     if "nodes" in d:
-        incoming_nodes = d["nodes"]
-        if incoming_nodes and isinstance(incoming_nodes[0], str):
-            # Legacy: list of strings
-            topic = d.get("topic", _graph["meta"].get("topic", ""))
-            incoming_nodes = [_make_node(i, t, topic=topic) for i, t in enumerate(incoming_nodes)]
-        _graph["nodes"] = incoming_nodes
-    elif "thoughts" in d:
-        # Legacy parallel-array format
-        thoughts = d["thoughts"]
-        topic = d.get("topic", _graph["meta"].get("topic", ""))
-        ents = d.get("entropies", [])
-        depths = d.get("depths", [])
-        topics = d.get("topics", [])
-        confs = d.get("confidences", [])
-        _graph["nodes"] = []
-        for i, t in enumerate(thoughts):
-            _graph["nodes"].append(_make_node(
-                i, t,
-                depth=depths[i] if i < len(depths) else 0,
-                topic=topics[i] if i < len(topics) else topic,
-                entropy=ents[i] if i < len(ents) else None,
-                confidence=confs[i] if i < len(confs) else 0.5,
-            ))
+        _graph["nodes"] = d["nodes"]
     _ensure_node_fields(_graph["nodes"])
 
     # Restore edges

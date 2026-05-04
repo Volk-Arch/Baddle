@@ -34,6 +34,11 @@ from ..substrate.horizon import get_global_state
 log = logging.getLogger(__name__)
 
 
+# Sub-noise floor для user_surprise observations — слабые сигналы skip'аются
+# (нет смысла записывать silent observations). Slice 7 (Rule 8) continuous gate.
+USER_SURPRISE_NOISE_FLOOR = 0.1
+
+
 class BookkeepingMixin:
     """Periodic bookkeeping checks для CognitiveLoop. См. module docstring."""
 
@@ -304,12 +309,12 @@ class BookkeepingMixin:
         if latest_msg_ts > 0:
             self._last_analyzed_msg_ts = latest_msg_ts
 
-        # Slice 7 (Rule 8): continuous strength gate. Sub-noise level (<0.1)
-        # skip — нет смысла записывать silent observations. Boost intensity
-        # пропорциональна strength: weak surprise (0.2) → mild boost,
+        # Slice 7 (Rule 8): continuous strength gate. Sub-noise level skip
+        # (USER_SURPRISE_NOISE_FLOOR) — нет смысла записывать silent observations.
+        # Boost intensity пропорциональна strength: weak surprise (0.2) → mild,
         # strong (0.9) → full boost.
         strength = float(result.get("strength", 0.0))
-        if strength < 0.1:
+        if strength < USER_SURPRISE_NOISE_FLOOR:
             return
 
         source = result.get("source", "unknown")
@@ -397,11 +402,11 @@ class BookkeepingMixin:
                 "ne_sys":    sys_["norepinephrine_aperture"],
                 "ach_sys":   sys_["acetylcholine_plasticity"], "gaba_sys":  sys_["gaba_damping"],
             },
-            # Slice 5 Phase B: cached loop engine snapshot. None если _loop tick
-            # ещё не отработал (cognitive_loop не инициализирован) — record_tick
-            # пропустит эти поля для backward compat.
-            "dominant_loop":     getattr(self, "_latest_dominant_loop", None),
-            "loop_activations":  getattr(self, "_latest_loop_activations", None),
+            # Slice 5 Phase B: cached loop engine snapshot. Initialized в
+            # CognitiveLoop.__init__:345-346 (None пока _loop tick не отработал).
+            # record_tick пропустит эти поля если None.
+            "dominant_loop":     self._latest_dominant_loop,
+            "loop_activations":  self._latest_loop_activations,
         }
 
     def _check_prime_directive_record(self):

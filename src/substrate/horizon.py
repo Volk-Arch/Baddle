@@ -353,11 +353,8 @@ class CognitiveState:
             self._pending_count = 0
             return
 
-        # Different → debounce: need 2 consecutive ticks
-        if not hasattr(self, '_pending_state'):
-            self._pending_state = None
-            self._pending_count = 0
-
+        # Different → debounce: need 2 consecutive ticks.
+        # `_pending_state` / `_pending_count` инициализированы в __init__ (lines 72-73).
         if target == self._pending_state:
             self._pending_count += 1
         else:

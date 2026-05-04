@@ -276,10 +276,9 @@ def activate_loops(rgk) -> dict[str, float]:
     }
 
     # Store raw activations + sync_err для next tick observe.
-    if hasattr(rgk, "_prev_loop_activations"):
-        rgk._prev_loop_activations = dict(raw)
-    if hasattr(rgk, "_prev_sync_err_slow") or prev_sync is None:
-        rgk._prev_sync_err_slow = current_sync
+    # RGK.__init__ инициализирует обе attrs (rgk.py:273-274) — direct assign.
+    rgk._prev_loop_activations = dict(raw)
+    rgk._prev_sync_err_slow = current_sync
 
     out = {}
     for name, value in raw.items():

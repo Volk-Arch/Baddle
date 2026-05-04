@@ -81,6 +81,7 @@ def ctx(stub_loop):
     rgk = SimpleNamespace(
         silence_press=0.0,
         _last_input_ts=None,
+        focus_residue=0.0,         # match RGK.__init__:324
         _capacity={"zone": "green", "reasons": [], "pressure": 0.2},
         hrv_surprise=lambda: 0.0,
     )

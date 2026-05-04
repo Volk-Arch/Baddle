@@ -775,7 +775,8 @@ def detect_observation_suggestions(ctx: DetectorContext) -> Iterable[Signal]:
 
         # Skip при высоком focus_residue — юзер в хаосе переключений, не
         # добавляем новых сигналов (Counter-wave: пауза вместо давления).
-        if getattr(ctx.rgk, "focus_residue", 0.0) > 0.5:
+        # `focus_residue` инициализирован в RGK.__init__:324.
+        if ctx.rgk.focus_residue > 0.5:
             return []
 
         # Compute throttle daily

@@ -259,14 +259,3 @@ class HRVSimulator:
 
     def get_baddle_state(self) -> Dict:
         return hrv_to_baddle_state(self.get_metrics())
-
-
-# Global singleton simulator (for demo mode)
-_simulator = None
-
-
-def get_simulator() -> HRVSimulator:
-    global _simulator
-    if _simulator is None:
-        _simulator = HRVSimulator()
-    return _simulator

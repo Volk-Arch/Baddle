@@ -146,7 +146,9 @@ def test_select_drops_expired(clean_graph, force_user_mode_R):
 
 def test_select_counter_wave_penalty(clean_graph, force_user_mode_C):
     """В mode='C' push-style action_kind получает -0.3 urgency."""
-    push = workspace.add(actor="baddle", action_kind="alert", text="push",
+    # `sync_seeking` — реальный push action_kind (was "alert" — generic literal,
+    # никогда не emitted, dropped из PUSH_KINDS в TD #30 fix).
+    push = workspace.add(actor="baddle", action_kind="sync_seeking", text="push",
                          urgency=0.6, accumulate=True)  # 0.6 - 0.3 = 0.3
     pull = workspace.add(actor="user", action_kind="user_chat", text="pull",
                          urgency=0.4, accumulate=True)  # без penalty (не push)
@@ -156,7 +158,7 @@ def test_select_counter_wave_penalty(clean_graph, force_user_mode_C):
 
 def test_select_counter_wave_inactive_in_mode_R(clean_graph, force_user_mode_R):
     """В mode='R' penalty не применяется — push выигрывает по urgency."""
-    push = workspace.add(actor="baddle", action_kind="alert", text="push",
+    push = workspace.add(actor="baddle", action_kind="sync_seeking", text="push",
                          urgency=0.6, accumulate=True)
     pull = workspace.add(actor="user", action_kind="user_chat", text="pull",
                          urgency=0.4, accumulate=True)
@@ -211,7 +213,7 @@ def test_list_recent_bridges(clean_graph):
         text="bridge B", urgency=0.5, accumulate=False,
     )
     workspace.record_committed(
-        actor="baddle", action_kind="dmn_deep",
+        actor="baddle", action_kind="dmn_deep_research",
         text="bridge C", urgency=0.5, accumulate=False,
     )
     # Не bridge — exclude
@@ -225,7 +227,7 @@ def test_list_recent_bridges(clean_graph):
     kinds = [b.get("action_kind") for b in bridges]
     assert "dmn_bridge" in kinds
     assert "scout_bridge" in kinds
-    assert "dmn_deep" in kinds
+    assert "dmn_deep_research" in kinds   # was "dmn_deep" — TD #29 silent bug fix
     assert "capacity_red" not in kinds
     # Limit
     assert len(workspace.list_recent_bridges(since_ts=0.0, limit=2)) == 2

@@ -61,8 +61,8 @@ def assist_morning():
     try:
         from ...process.cognitive_loop import get_cognitive_loop
         cl = get_cognitive_loop()
-        if hasattr(cl, "_build_morning_briefing_sections"):
-            sections = cl._build_morning_briefing_sections() or []
+        # `_build_morning_briefing_sections` всегда определён (cognitive_loop.py:814).
+        sections = cl._build_morning_briefing_sections() or []
     except Exception as e:
         log.debug(f"[/assist/morning] sections builder failed: {e}")
 
