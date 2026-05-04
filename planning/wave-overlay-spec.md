@@ -20,15 +20,15 @@
 >
 > **Что осталось дозавершить:**
 >
-> | Group | Substrate готов | Layer не построен |
-> |---|---|---|
-> | A wave-mediated | RGK + posterior + cone | LLM primary path вместо state-conditioned |
-> | B multi-modal | sensor stream universal | beyond HRV не extended (no EEG/video/audio) |
-> | C queryable | state graph + action memory | recall/predict/invert API не построен |
-> | D simplification | continuous substrate ready | 14 modes/detectors hand-tuned, не collapsed |
-> | E portability | `serialize_user()` exists | endpoint + soul file framing нет |
-> | F time-domain | TOD baselines partial | multi-scale explicit нет |
-> | G generator | DMN ticked, scout pump есть | continuous SDE не пришёл, hand-coded triggers |
+> | Group | Концептуальная цель (что намечено) | Substrate landed | Upper layer gap (не довели) |
+> |---|---|---|---|
+> | **A wave-mediated** | State vector primary, LLM как tool через wave gating | РГК + PersonalState + cone state + named_state proximities | LLM на primary path, state не condition'ит prompt напрямую — wave layer между LLM и user не построен |
+> | **B multi-modal** | World/Body/Self streams unified в state vector через encoders | Sensor stream universal pipeline + HRV adapter + manual checkins + simulator | Beyond HRV не extended — no EEG / no video (selfie + glasses gaze) / no audio prosody. Glasses cam особенно — incoming worldview не считывается |
+> | **C queryable** | Wave хранилище: подать probe → получить resonance pattern (recall / predict / invert) | State graph trajectory + Action Memory (state, action, state) tuples + embeddings on nodes | `/resonator/recall`, `/resonator/predict`, `/resonator/path-to`, `/resonator/ask` API не построен. Wave не задаваем вопросы по юзеру |
+> | **D simplification** | Continuous everything — modes blend, detectors auto-derive от PE, magic numbers retire | continuous-substrate.md framework + posteriors всех axes ready + `_sig` smooth gates everywhere | 14 modes discrete + 14 detectors hand-tuned + magic numbers scattered. Generic dissonance dispatcher не написан, modes UI override-only не сделан |
+> | **E portability** | Soul file: ~30-50MB personal layer transferable между devices/services | `serialize_user()` dumps personal posteriors + cone params + named_state distribution | `/personality/export` endpoint + spec format нет. ISO-Wave-State 256-byte vector standardization нет |
+> | **F time-domain** | Multi-scale state explicit (slow/mid/fast bands) с cross-scale coupling | `expectation_by_tod` + `hrv_baseline_by_tod` + EMAs мid + sync_fast/slow + posteriors slow | TOD-specific posteriors per axis нет, slow/mid/fast bands не названы explicitly, coupled oscillators между scales не оформлены |
+> | **G generator** | Continuous internal life — резонатор + генератор closed loop, spontaneous patterns + proactive interventions | DMN runners (3 cycles) + night_cycle + scout pump + analogy probes | Discrete tick scheduling вместо continuous SDE, hand-coded trigger conditions вместо free-energy-derived rollouts, no counter-wave intervention layer, no imagination/recombination function |
 >
 > **Validation criterion:** не «does wave outperform reactive?», но **«does
 > completion make existing patterns coherent?»**. Качественный shift в
