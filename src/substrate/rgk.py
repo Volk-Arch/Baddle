@@ -42,6 +42,11 @@ _PROXY_MODE_WINDOW = 20       # last N mode switches для frequency
 _PROXY_MIN_SAMPLES = 5        # minimum samples перед emitting proxy
 _RAPID_INPUT_THRESHOLD_S = 60.0  # input <60s = "rapid" (heuristic, normaliz.)
 
+# 4F stress response detection — minimum observations перед trusting
+# behavior-derived posterior (CLT-light). Cross-imported в policy_router
+# для variant gate (single source — TD #37 closed).
+STRESS_VARIANT_MIN_SAMPLES = 5
+
 
 _TOD = ("morning", "day", "evening", "night")
 
@@ -638,8 +643,6 @@ class РГК:
 
     # ── Stress response profile (4F detection) ───────────────────────────
 
-    _STRESS_RESPONSE_MIN_SAMPLES = 5
-
     def emit_stress_response(self, label: str) -> None:
         """Record one observed stress response. Caller responsible для
         проверки что R2_Stress был dominant в момент action.
@@ -655,7 +658,7 @@ class РГК:
 
     def stress_response_profile(self, prior: dict | None = None) -> dict:
         """Posterior fraction per 4F label. Identity (returns prior) до
-        `_STRESS_RESPONSE_MIN_SAMPLES` total observations.
+        `STRESS_VARIANT_MIN_SAMPLES` total observations.
 
         Returns dict {label: float in [0, 1]} — sum = 1.0 (probability dist).
         Default prior = uniform (each 0.25).
@@ -664,7 +667,7 @@ class РГК:
                           "freeze": 0.25, "fawn": 0.25}
         prior = prior or default_prior
         total = sum(self._stress_response_state.values())
-        if total < self._STRESS_RESPONSE_MIN_SAMPLES:
+        if total < STRESS_VARIANT_MIN_SAMPLES:
             return dict(prior)
         out = {}
         for label, default in default_prior.items():
@@ -1773,7 +1776,7 @@ class РГК:
 
             # Dominant 4F: behavior-derived если accumulated, иначе anchor proximity
             f4_total_obs = sum(self._stress_response_state.values())
-            if f4_total_obs >= self._STRESS_RESPONSE_MIN_SAMPLES:
+            if f4_total_obs >= STRESS_VARIANT_MIN_SAMPLES:
                 f4_dominant = max(f4_behavior, key=f4_behavior.get)
             else:
                 f4_dominant = max(f4, key=f4.get)

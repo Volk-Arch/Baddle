@@ -96,12 +96,14 @@ def get_policy(loop_name: str, rgk=None) -> Policy:
     base = POLICY_TABLE.get(loop_name, POLICY_TABLE["B1_Homeostasis"])
     if loop_name == "R2_Stress" and rgk is not None:
         try:
+            from ..substrate.rgk import STRESS_VARIANT_MIN_SAMPLES
             profile = rgk.project("precision_profile")
             dominant = profile.get("4f_dominant")
             samples = profile.get("behavior_samples", 0)
-            # Apply variant only когда поведение accumulated (avoid noisy
-            # anchor-only inference в первые дни)
-            if samples >= 3 and dominant in R2_STRESS_VARIANTS:
+            # Apply variant only когда поведение accumulated past CLT-light
+            # threshold (single source `STRESS_VARIANT_MIN_SAMPLES` from rgk.py
+            # — same gate `stress_response_profile` use to trust posterior).
+            if samples >= STRESS_VARIANT_MIN_SAMPLES and dominant in R2_STRESS_VARIANTS:
                 return {**base, **R2_STRESS_VARIANTS[dominant]}
         except Exception:
             pass

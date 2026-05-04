@@ -168,7 +168,7 @@ Sub-layer над action attribution: при `R2_Stress` dominant в substrate **
 | **Freeze** — paralysis | precision collapse | repeated `touch` без progress |
 | **Fawn** — comply | external/social precision overrides own | `rapid_accept` без modify |
 
-**Detection automatic** — никакого explicit user input. Hooks в `complete_task` / `abandon_task` / `touch_task` (если уже touched_today) проверяют `R2_Stress` dominant через `task_state_match.attribute_stress_response(rgk, action)`. После `_STRESS_RESPONSE_MIN_SAMPLES=5` accumulated — `stress_response_profile()` posterior fraction per label.
+**Detection automatic** — никакого explicit user input. Hooks в `complete_task` / `abandon_task` / `touch_task` (если уже touched_today) проверяют `R2_Stress` dominant через `task_state_match.attribute_stress_response(rgk, action)`. После `STRESS_VARIANT_MIN_SAMPLES=5` accumulated — `stress_response_profile()` posterior fraction per label.
 
 **Substrate layer:** [`src/substrate/precision_map.py`](../src/substrate/precision_map.py) держит 4F + syndrome anchors (hyperarousal/sensory_lock/internal_dominance/flat_precision). `RGK.project("precision_profile")` returns `{nearest, proximities, 4f_anchor_proximities, 4f_behavior, 4f_dominant, behavior_samples}`. Behavior overrides anchor inference после CLT-light gate.
 
