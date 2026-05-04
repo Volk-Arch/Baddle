@@ -454,21 +454,19 @@ TDs которые requires major design pass — не quick:
 
 Историческая запись audit pass'ов 2026-05-03 — full project sweep перед closure phase. Specific findings перенесены в TD rows (#18-#49); inventory tables здесь не дублируются.
 
-| Pass | Дата | Methodology | TDs added | Closure rate |
-|---|---|---|---|---|
-| Substrate + utility (30k LOC) | 2026-05-03 (todo-20) | Cross-cutting duplicate-detection scan | #18-30 (13 TDs) | 1st pass — full new inventory |
-| 14-vector second pass | 2026-05-03 +1 | Re-run methodology + cross-check 1st pass dimensions | #31-35 + TD #21 deepened (5 TDs) | Pyramid drop confirmed (drift минимальный после Crystal Pass 2026-05-01) |
-| transfer/ + capacity/ + sensors/ | 2026-05-03 +2 | 7-step subsystem audit per audit-playbook | #36-39 (4 TDs) | 2461 LOC, pyflakes 0 |
-| substrate/ | 2026-05-03 +3 | Subsystem audit | #40-42 (3 TDs) | 5122 LOC, pyflakes 0 |
-| process/ | 2026-05-03 +4 | Subsystem audit | #43-44 + TD #42 ext (2 TDs) | 11013 LOC (largest), pyflakes 0 |
-| memory/ | 2026-05-03 +5 | Subsystem audit | #45-46 (2 TDs) | 3347 LOC, pyflakes 0 |
-| storage/ | 2026-05-03 +6 | Subsystem audit | #47 (1 TD) | 3971 LOC, pyflakes 0 — самый чистый |
-| io/ + chat/ | 2026-05-03 +7 | Subsystem audit | #48-49 + TD #42 ext + TD #26 ext (2 TDs) | 6457 LOC, pyflakes 0 |
+| Pass | Дата | Methodology | TDs added |
+|---|---|---|---|
+| Substrate + utility (30k LOC) | 2026-05-03 (todo-20) | Cross-cutting duplicate-detection scan | #18-30 (13 TDs) |
+| 14-vector second pass | 2026-05-03 +1 | Re-run + cross-check dimensions | #31-35 + TD #21 deepened |
+| transfer/ + capacity/ + sensors/ | 2026-05-03 +2 | 7-step subsystem audit | #36-39 |
+| substrate/ | 2026-05-03 +3 | Subsystem audit | #40-42 |
+| process/ | 2026-05-03 +4 | Subsystem audit (largest 11013 LOC) | #43-44 + TD #42 ext |
+| memory/ | 2026-05-03 +5 | Subsystem audit | #45-46 |
+| storage/ | 2026-05-03 +6 | Subsystem audit (cleanest) | #47 |
+| io/ + chat/ | 2026-05-03 +7 | Subsystem audit | #48-49 + TD #42/#26 ext |
 
-**Pyramid drops:** 1st pass 13 → 2nd 5 → subsystems 4-3-2-2-1-2. Project mature — большинство findings = mechanical cleanup (constants, dead code, defensive checks) не architectural drift.
+**Pyramid drops:** 1st pass 13 → 2nd 5 → subsystems 4-3-2-2-1-2. Project mature — большинство findings = mechanical cleanup, не architectural drift.
 
 **Total project scan:** 32371 LOC across 8 subsystems, 32 active TDs at peak. Pyflakes 0 baseline везде.
 
-**Per-pass detail** доступен через `git log --oneline --grep="subsystem audit"` (each commit содержит per-row rationale + per-rubric exceptions per category).
-
----
+**Per-pass detail** доступен через `git log --oneline --grep="subsystem audit"` (each commit содержит per-row rationale).

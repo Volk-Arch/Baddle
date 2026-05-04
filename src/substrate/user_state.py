@@ -50,31 +50,13 @@ _TOD_NAMES = ("morning", "day", "evening", "night")
 # ── Module-level helpers (sync substrate layer) ───────────────────────────
 
 
-def system_vector(rgk) -> np.ndarray:
-    """5D system vector (DA/5HT/NE/ACh/GABA) из РГК."""
-    sys = rgk.system
-    return np.array([
-        float(sys.gain.value),
-        float(sys.hyst.value),
-        float(sys.aperture.value),
-        float(sys.plasticity.value),
-        float(sys.damping.value),
-    ], dtype=np.float32)
-
-
-def system_state_level(rgk) -> float:
-    """mean(DA, 5HT) из РГК.system."""
-    sys = rgk.system
-    return (float(sys.gain.value) + float(sys.hyst.value)) / 2.0
-
-
 def compute_sync_error(rgk) -> float:
     """‖user_vec − system_vec‖ (L2, 5D). Max = √5 ≈ 2.236.
 
     5 chem-axes: DA/5HT/NE/ACh/GABA. Расширено с 3D 2026-04-28 (clean break).
     Per-axis breakdown — см. `compute_sync_error_wave`.
     """
-    diff = rgk.user.vector() - system_vector(rgk)
+    diff = rgk.user.vector() - rgk.system.vector()
     return float(np.linalg.norm(diff))
 
 
@@ -165,7 +147,7 @@ def compute_sync_regime(rgk) -> str:
     u_mode = rgk.user.mode
     s_mode = rgk.system.mode
     u_level = (float(rgk.user.gain.value) + float(rgk.user.hyst.value)) / 2.0
-    s_level = system_state_level(rgk)
+    s_level = (float(rgk.system.gain.value) + float(rgk.system.hyst.value)) / 2.0
     u_low = u_level < STATE_LOW_THRESHOLD
     u_high = u_level > STATE_HIGH_THRESHOLD
     s_low = s_level < STATE_LOW_THRESHOLD
@@ -319,11 +301,6 @@ class UserState:
     def activity_magnitude(self): return self._rgk.activity_magnitude
     @activity_magnitude.setter
     def activity_magnitude(self, v): self._rgk.activity_magnitude = float(v)
-
-    @property
-    def last_sleep_duration_h(self): return self._rgk.last_sleep_duration_h
-    @last_sleep_duration_h.setter
-    def last_sleep_duration_h(self, v): self._rgk.last_sleep_duration_h = v
 
     @property
     def cognitive_load_today(self): return self._rgk.cognitive_load_today

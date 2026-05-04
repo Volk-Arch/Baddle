@@ -326,7 +326,6 @@ class РГК:
         self.hrv_stress = None           # type: float | None
         self.hrv_rmssd = None            # type: float | None
         self._activity_magnitude: float = 0.0
-        self.last_sleep_duration_h = None  # type: float | None
         self.cognitive_load_today: float = 0.0
         self.day_summary: dict = {}
         self.focus_residue: float = 0.0

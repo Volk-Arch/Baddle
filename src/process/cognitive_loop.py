@@ -851,11 +851,6 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                 hrs = sleep["hours"]
                 suffix = " (из трекера)" if sleep.get("source") == "explicit" else ""
                 bits.append(f"Сон {hrs}ч{suffix}.")
-                # Зеркалим в UserState чтобы simulate-day и другие могли читать
-                try:
-                    get_global_state().rgk.last_sleep_duration_h = float(hrs)
-                except Exception:
-                    pass
         except Exception:
             pass
 

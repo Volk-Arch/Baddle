@@ -206,9 +206,6 @@ class EMA:
     def to_dict(self) -> dict:
         return {"value": round(self.value, 6), "seeded": self._seeded}
 
-    def __float__(self) -> float:
-        return float(self.value)
-
     def __repr__(self) -> str:
         mode = (f"decay={self.decay}" if self.decay is not None
                 else f"T={self.time_const:.0f}s")
