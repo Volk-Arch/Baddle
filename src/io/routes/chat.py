@@ -451,9 +451,7 @@ def assist():
             state = ctx["state"]
             _log_decision(state, kind="chat_command",
                           meta={"command": cmd_res.get("chat_command"),
-                                "message": message[:200]},
-                          mode_id="free",
-                          hrv_recovery=(ctx.get("hrv") or {}).get("energy_recovery"))
+                                "message": message[:200]})
             _save_state(state)
             return jsonify(cmd_res)
     except Exception as e:
@@ -623,9 +621,7 @@ def assist():
                  f"what do you avoid?")
         _log_decision(state, kind="profile_ask",
                       meta={"category": detected_category, "mode": mode_id,
-                            "message": message[:200]},
-                      mode_id="free",
-                      hrv_recovery=(hrv_state or {}).get("energy_recovery"))
+                            "message": message[:200]})
         _save_state(state)
         return jsonify({
             "text": q, "intro": q, "mode": mode_id,
@@ -669,9 +665,7 @@ def assist():
         except Exception:
             clarify_q = fallback_q
         _log_decision(state, kind="assist_clarify",
-                      meta={"mode": mode_id, "message": message[:200]},
-                      mode_id=mode_id,
-                      hrv_recovery=(hrv_state or {}).get("energy_recovery"))
+                      meta={"mode": mode_id, "message": message[:200]})
         _save_state(state)
         return jsonify({
             "text": clarify_q,
@@ -763,9 +757,7 @@ def assist():
     # Log this interaction
     _log_decision(state, kind="assist",
                   meta={"mode": mode_id, "message": message[:200],
-                        "intent": intent, "confidence": confidence},
-                  mode_id=mode_id,
-                  hrv_recovery=(hrv_state or {}).get("energy_recovery"))
+                        "intent": intent, "confidence": confidence})
     _save_state(state)
 
     # Action Memory: baddle's reply to user — action-нода actor=baddle.
