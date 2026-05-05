@@ -2,12 +2,14 @@
 
 При feedback=rejected с reason=`rephrase_requested` (segmented dislike из
 W16.2 👎 modal) — LLM генерит reformulation через user's known patterns:
-past accepted analogy responses + recent positive feedbacks. Substrate:
-`data/analogies_log.jsonl` (W16.2 ✅) + workspace nodes с outcome.
+past accepted analogy responses + free-form user_chat / bookmark / checkin
+тексты. Substrate: `data/analogies_log.jsonl` (W16.2 ✅) + graph nodes с
+`actor='user'`.
 
 Pipeline:
-  1. pull_resonance_examples(limit=5) — accepted answers из analogies_log
-     (event=answer, accepted=True). История что юзер реально написал.
+  1. pull_resonance_examples(limit=5) — accepted analogy answers (high
+     signal) + graph user-text nodes (broader pool). История что юзер
+     реально написал.
   2. refine_via_llm(original, examples, lang) — LLM rewrite в этом стиле.
   3. log_refinement(...) → data/feedback_refinements.jsonl для replay/audit.
 
@@ -34,34 +36,101 @@ MIN_EXAMPLES_FOR_REFINE = 1
 # Max examples для LLM context — больше = шумнее, длиннее prompt.
 MAX_EXAMPLES = 5
 
+# Action kinds где actor='user' carries free-form text worth pulling
+# в style sample. user_activity_start/stop + user_goal_create_* — terse
+# или structured; user_chat / bookmark / checkin — свободный текст.
+_USER_TEXT_KINDS = ("user_chat", "insight_bookmark", "user_checkin")
+
+# Cap длины snippet чтобы avoid одно длинное chat-сообщение dominate'ило
+# context.
+_MAX_SNIPPET_LEN = 500
+
+# Min length чтобы исключить односложные ack ("ок", "да", "+").
+_MIN_SNIPPET_LEN = 10
+
 
 # ── Pull examples из истории ────────────────────────────────────────────────
 
 def pull_resonance_examples(limit: int = MAX_EXAMPLES) -> list[dict]:
-    """Top-N accepted analogy answers — стиль юзера.
+    """Top-N user-style snippets для refine LLM context (newest-first).
 
-    Читает analogies_log.jsonl (newest first) через analogies JsonlStore,
-    фильтрует event="answer" + accepted=True. Возвращает list of
-    {text, target_state, resonance, ts}. Если нет accepted entries → [].
+    Sources в порядке приоритета (high signal first, broader pool второй):
+      1. analogies_log accepted answers — explicit resonance, user написал
+         осмысленный текст в ответ на probe.
+      2. Graph nodes actor='user' с textual action_kind (user_chat /
+         insight_bookmark / user_checkin) — broader pool всего что юзер
+         сам написал. Dedup по тексту с source 1.
+
+    Возвращает list of `{text, source, ts, ...}` (target_state/resonance
+    приcутствуют только для analogy_answer source). Если nothing → [].
     """
     out: list[dict] = []
-    # Reverse: newest first
+    seen_keys: set[str] = set()
+
+    def _add(text: str, src: str, ts, **extras) -> None:
+        key = text.lower()[:200]
+        if key in seen_keys:
+            return
+        seen_keys.add(key)
+        entry = {"text": text, "source": src, "ts": ts}
+        entry.update(extras)
+        out.append(entry)
+
+    # Source 1: accepted analogy answers (high signal)
     for e in reversed(_analogies._store.read_all()):
-        if e.get("event") != "answer":
-            continue
-        if not e.get("accepted"):
+        if len(out) >= limit:
+            return out
+        if e.get("event") != "answer" or not e.get("accepted"):
             continue
         text = (e.get("text") or "").strip()
-        if not text or len(text) < 10:
+        if len(text) < _MIN_SNIPPET_LEN:
             continue
-        out.append({
-            "text": text,
-            "target_state": e.get("target_state_key"),
-            "resonance": e.get("resonance"),
-            "ts": e.get("ts"),
-        })
-        if len(out) >= limit:
-            break
+        _add(text, "analogy_answer", e.get("ts"),
+             target_state=e.get("target_state_key"),
+             resonance=e.get("resonance"))
+
+    # Source 2: graph user nodes (broader pool)
+    if len(out) < limit:
+        out.extend(_pull_graph_user_examples(limit - len(out), seen_keys))
+
+    return out[:limit]
+
+
+def _pull_graph_user_examples(limit: int, seen_keys: set[str]) -> list[dict]:
+    """User-written content из графа (newest first), dedup vs `seen_keys`."""
+    if limit <= 0:
+        return []
+    # process-first import order: memory.workspace ↔ process.pump имеют
+    # circular top-level imports которые resolve'ятся только когда process
+    # инициализируется первым (graph_logic line 14 imports process.nand,
+    # которая должна быть loaded к моменту memory init). Без этого cold-start
+    # из transfer/refine triggers ImportError.
+    import importlib
+    importlib.import_module("src.process")
+    from ..memory.graph_logic import _graph, graph_lock
+    out: list[dict] = []
+    with graph_lock:
+        for node in reversed(_graph["nodes"]):
+            if len(out) >= limit:
+                break
+            if node.get("actor") != "user":
+                continue
+            kind = node.get("action_kind")
+            if kind not in _USER_TEXT_KINDS:
+                continue
+            text = (node.get("text") or "").strip()
+            if len(text) < _MIN_SNIPPET_LEN:
+                continue
+            text = text[:_MAX_SNIPPET_LEN]
+            key = text.lower()[:200]
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            out.append({
+                "text": text,
+                "source": kind,
+                "ts": node.get("ts"),
+            })
     return out
 
 

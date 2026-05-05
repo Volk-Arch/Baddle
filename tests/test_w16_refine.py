@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import patch
 
 import pytest
 
@@ -99,6 +98,102 @@ def test_pull_examples_respects_limit(_setup_paths):
     _seed_analogies(_setup_paths["analogies"], entries)
     out = pull_resonance_examples(limit=3)
     assert len(out) == 3
+
+
+# ── pull_resonance_examples — graph user nodes (TD #2 broader source) ──────
+
+
+@pytest.fixture
+def _clean_graph():
+    """Empty graph для isolation graph-based tests."""
+    from src.memory.graph_logic import _graph
+    saved = list(_graph["nodes"])
+    _graph["nodes"] = []
+    yield _graph
+    _graph["nodes"] = saved
+
+
+def _seed_user_node(graph, action_kind: str, text: str, ts: float = 1000.0):
+    """Append minimal user-action node в _graph["nodes"]."""
+    graph["nodes"].append({
+        "id": len(graph["nodes"]),
+        "type": "action",
+        "actor": "user",
+        "action_kind": action_kind,
+        "text": text,
+        "ts": ts,
+        "scope": "graph",
+    })
+
+
+def test_pull_examples_includes_user_chat(_setup_paths, _clean_graph):
+    """Без analogies — user_chat nodes становятся source."""
+    from src.transfer.refine import pull_resonance_examples
+    _seed_user_node(_clean_graph, "user_chat",
+                     "это что я написал в чате — мой стиль", ts=1000)
+    out = pull_resonance_examples()
+    assert len(out) == 1
+    assert out[0]["source"] == "user_chat"
+    assert "стиль" in out[0]["text"]
+
+
+def test_pull_examples_analogies_have_priority(_setup_paths, _clean_graph):
+    """Accepted analogy answer first, graph nodes — после."""
+    from src.transfer.refine import pull_resonance_examples
+    _seed_analogies(_setup_paths["analogies"], [
+        {"event": "answer", "ts": 1500, "text": "analogy resonant answer text",
+         "accepted": True, "target_state_key": "flow"},
+    ])
+    _seed_user_node(_clean_graph, "user_chat",
+                     "более новое chat сообщение от юзера", ts=2000)
+    out = pull_resonance_examples()
+    assert len(out) == 2
+    assert out[0]["source"] == "analogy_answer"
+    assert out[1]["source"] == "user_chat"
+
+
+def test_pull_examples_dedup_across_sources(_setup_paths, _clean_graph):
+    """Same text в analogies + graph → один entry."""
+    from src.transfer.refine import pull_resonance_examples
+    same_text = "общий текст что был и в analogy и в чате"
+    _seed_analogies(_setup_paths["analogies"], [
+        {"event": "answer", "ts": 1500, "text": same_text, "accepted": True},
+    ])
+    _seed_user_node(_clean_graph, "user_chat", same_text, ts=2000)
+    out = pull_resonance_examples()
+    assert len(out) == 1
+    assert out[0]["source"] == "analogy_answer"  # source 1 wins
+
+
+def test_pull_examples_skips_baddle_actor(_setup_paths, _clean_graph):
+    """actor='baddle' nodes не попадают в pool (style sample = user only)."""
+    from src.transfer.refine import pull_resonance_examples
+    _clean_graph["nodes"].append({
+        "id": 0, "type": "action", "actor": "baddle",
+        "action_kind": "user_chat",  # umбрelла kind; actor filter still applies
+        "text": "это говорит baddle, не юзер", "ts": 1000, "scope": "graph",
+    })
+    out = pull_resonance_examples()
+    assert out == []
+
+
+def test_pull_examples_skips_non_text_kinds(_setup_paths, _clean_graph):
+    """user_activity_start / user_goal_create_* — не в _USER_TEXT_KINDS."""
+    from src.transfer.refine import pull_resonance_examples
+    _seed_user_node(_clean_graph, "user_activity_start", "длинное name активности")
+    _seed_user_node(_clean_graph, "user_goal_create_keep",
+                     "создал goal с длинным описанием")
+    out = pull_resonance_examples()
+    assert out == []
+
+
+def test_pull_examples_graph_skips_too_short(_setup_paths, _clean_graph):
+    from src.transfer.refine import pull_resonance_examples
+    _seed_user_node(_clean_graph, "user_chat", "ok")  # < MIN
+    _seed_user_node(_clean_graph, "user_chat", "достаточно длинное сообщение")
+    out = pull_resonance_examples()
+    assert len(out) == 1
+    assert "длинное" in out[0]["text"]
 
 
 # ── refine_via_llm (mock) ────────────────────────────────────────────────
