@@ -32,6 +32,7 @@
 > | **H visualization** | Wave dynamics tangible: видишь как накатывают/затихают оси, loops оscillируют, фазы расходятся, posteriors deepen | cone_live.js + radar + chips + capacity zone label (numbers only) | 5-axis sync_error mini-charts, loop oscillator strip, two-cone overlap, phase coherence pairs, multi-scale stacked plot, posterior variance animation, spectrogram, dissonance waveform, generator feed |
 > | **I health metrics** | Observable signals что wave dynamics healthy + composite scores для daily review + Phase 4 A/B validation | sync_error_ema_slow + posteriors variance/evidence + loop calibrations + activity zones (data ready) | Phase locking value (PLV) per axis, cross-scale coherence, spectral flatness, composite scores (wave health / settledness / resonance), alarm conditions (variance growth, stalled evidence, cross-scale decoherence) |
 > | **J storage architecture** | Substrate IS память. Two complementary layers: **wave** (~30-50MB weights, biological-style approximate, soul file) + **graph** (existing Baddle precise declarative, growth+decay → steady state ~200-300MB). Closed cycle — substrate evolves through inputs + own generation. Decay stabilizes размер. | PersonalState posteriors (wave) + memory graph nodes/edges (declarative) + sensor stream (closed loop) | Soul file format spec, per-modality encoders, generative reconstruction (Path 2), explicit closed-cycle wiring через G group, schema migration |
+> | **K shared / guest mode** | Baddle calibrated под одного — но иногда interacts с другими (демо, friend, family). Guest mode: substrate read-only, ephemeral guest state, owner's calibration защищена. Demo preset showcases personalization. User identification (voice/face/typing) для seamless switch. | none currently — single-user assumption | Guest mode flag + read-only substrate gate, user identification (voice/face fingerprint), multi-user host (advanced), cross-user resonance probing (interpretive demo), demo preset bundle |
 >
 > **Validation criterion:** не «does wave outperform reactive?», но **«does
 > completion make existing patterns coherent?»**. Качественный shift в
@@ -1211,6 +1212,122 @@ emerge from Bayesian + Hebbian properties of existing PersonalState.
 channel storage. Wave layer — **structure что shaped через experience**,
 not log of experience. Graph layer — separate explicit precision tool.
 Two systems вместе mirror brain's procedural+declarative split.
+
+### Группа K — Shared interactions / Guest mode
+
+**Edge case что заслуживает explicit rationale.** Baddle calibrated
+**под одного владельца**, но иногда interacts с другими — friend
+показывает Baddle коллеге, family member spрашивает что-то, demo
+audience хочет попробовать. Без guest mode эти interactions **drift
+calibration** owner's substrate.
+
+Это complement к Group E federation (которая про **multi-user с
+own substrates exchanging state**). Group K — про **temporary
+non-owner interaction** на single Baddle instance.
+
+#### K1. Guest mode (демо-friendly, MVP)
+
+UI toggle «Guest mode» что:
+- **Substrate read-only** — posterior updates disabled. Owner's
+  calibration не drift'ит от guest interactions.
+- **Ephemeral guest state** — temporary state vector создаётся для
+  guest, discarded после session.
+- **Explicit attribution** — Baddle acknowledges: «Я calibrated под
+  [owner], сейчас разговариваю с гостем. Не буду learning из этого
+  разговора, но покажу как обычно реагирую.»
+- **Interpretive demo** — generates responses per owner's resonance
+  pattern. Guest sees **how Baddle thinks about questions** через
+  owner's lens.
+- **Wave dashboards visible** — visualization (Group H) shows
+  owner's substrate patterns в real-time. Guest видит **literal
+  wave architecture** в action.
+
+Implementation: `--guest-mode` flag plus `update_personal()` no-op
+gate. State vector используется но не persisted. ~2-3ч.
+
+**Это demo-friendly:** showcases personalization без compromising
+owner's data. Guest получает **glimpse как Baddle works** через
+**owner's perspective**.
+
+#### K2. User identification (auto-detect)
+
+Auto-detect owner vs guest для seamless mode switching:
+
+| Signal | Approach | Confidence |
+|---|---|---|
+| **Voice fingerprint** | Speaker embedding (frozen model) — compare к saved owner profile | High |
+| **Face recognition** | Face embedding если camera active — match к owner profile | High |
+| **Typing rhythm** | Timing pattern signature (inter-key intervals, error rates) | Medium |
+| **Login state** | Device authentication / passphrase | Highest |
+
+Default trust: **login = highest authority**. Voice/face/typing —
+secondary signals что surface mismatch warnings («typing rhythm
+не похож на твой обычный — это ты или кто-то другой?»).
+
+Privacy: voice/face embeddings local-only, not raw audio/video. Owner
+opts-in для identification features.
+
+~5-8ч (voice fingerprint via frozen speaker encoder, face через
+existing CLIP-style face embeddings, typing rhythm Welford stats).
+
+#### K3. Multi-user host (advanced — household scenario)
+
+Multiple PersonalState instances per device:
+- Family / household members each имеют отдельный profile
+- Auto-switch на K2 identification
+- Each user's posteriors persisted separately
+- Soul files separate per user
+- Privacy: один user не sees другого's posteriors
+
+Not MVP. Useful когда family wants share Baddle device. **Defer until
+demand** — single user mode достаточен для current goals.
+
+~10-15ч (refactor singleton РГК на multi-instance, profile switching
+infrastructure, isolation enforcement).
+
+#### K4. Cross-user resonance probing
+
+**Interpretive demo + therapy / communication coaching use cases:**
+
+«Show how owner would react» — generative simulation от owner's
+posteriors. **Owner's substrate NOT modified** during this — read-only
+inference.
+
+Examples:
+- Therapy: «как мой партнёр обычно реагирует на conflict?» (если
+  partner's Baddle shared state vector / soul file)
+- Communication: «как frame this message чтобы owner лучше воспринял?»
+- Demo: «show me how Baddle's response to this question reflects
+  Igor's typical thinking pattern»
+
+**Activation pattern visible** — guest sees что owner's wave structure
+would emit для given probe. Это **literally показ owner's mind** через
+his Baddle's resonance.
+
+~5-10ч. Builds on read-only substrate access (K1) + visualization
+(Group H).
+
+**Privacy implication:** owner control. K4 features **opt-in** —
+owner explicitly enables interpretive demo mode. Otherwise К1 guest
+mode has no cross-introspection.
+
+#### K5. Demo presets (showcase package)
+
+Bundle K1 + K2 (login-based) + Group H visualizations + Group I
+real-time metrics → **«Demo Mode»** preset что:
+- Toggles K1 on guest detection
+- Surfaces wave dashboards (resonance score, sync_error wave, loop
+  oscillator strip)
+- Shows live calibration progress («I've known [owner] for 7 months
+  — calibration 0.83, что значит...»)
+- Pre-canned narrative explanations
+- Audience-friendly explanations что happens
+
+~3-5ч (UI overlay, narrative templates, mode switching). Useful для
+public demos / interviews / showing Baddle к friends.
+
+**Group K total effort:** ~25-40ч если все. K1 alone ~2-3ч (highest
+ROI для demo). K5 demo preset ~3-5ч если K1 done. K2 + K3 advanced.
 
 ---
 

@@ -428,6 +428,49 @@ Wave-Baddle works так же:
 use.** Достижимо на любом personal device. Не cloud-scale, не растёт
 бесконечно.
 
+### Когда Baddle разговаривает не с тобой
+
+Edge case что заслуживает explicit framing — **Baddle calibrated под
+одного владельца**, но иногда interacts с другими: showed Baddle к
+другу, family member спрашивает что-то, demo audience хочет
+попробовать.
+
+Без specifically guest mode эти interactions **drift owner's
+calibration** — substrate accumulates evidence от non-owner входов и
+постепенно усредняется. **Это deteriorates personal layer** что
+строилось месяцами.
+
+**Решение — guest mode:**
+
+Когда не-owner взаимодействует с Baddle:
+- **Substrate becomes read-only** — posterior updates pause. Owner's
+  calibration **frozen**, не drift'ит.
+- **Ephemeral guest state** — temporary state vector создаётся для
+  guest's interactions, **discarded** после session.
+- **Explicit attribution** — Baddle acknowledges: «Я calibrated под
+  Igor, ты сейчас взаимодействуешь со мной. Не буду учиться от этого
+  разговора, но покажу как обычно реагирую.»
+- **Interpretive demo** — generates responses через owner's resonance
+  pattern. Guest видит **how Baddle thinks** через owner's lens.
+
+Это **demo-friendly** в принципе. Showcases что значит «calibrated
+personal AI» **не compromising** owner's accumulated personal layer.
+Guest получает glimpse как Baddle works через owner's perspective.
+
+**Auto-detect** owner vs guest через voice fingerprint, face
+recognition, typing rhythm — соответствующий signal triggers mode
+switch. Privacy: только embeddings, не raw audio/video.
+
+**Cross-user resonance probing** (advanced): «Покажи как Igor
+обычно реагирует на это» — generative simulation от owner's
+posteriors. Owner's substrate **read-only** — pure inference. Useful
+для therapy, communication coaching, demos что показывают **literal
+thinking pattern** через wave dynamics.
+
+**Многопользовательский host** (опционально, household scenario):
+multiple posteriors per device, auto-switch on identification. Not
+default — defer until demand.
+
 ### Privacy через design
 
 **Wave layer** privacy via **lossy by design**: substrate captures
