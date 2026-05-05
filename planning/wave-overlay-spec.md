@@ -533,40 +533,57 @@ response rate.
 
 **Generator architecture summary (autopoietic loop):**
 
-```
-                ┌──────────────────────────────────────────────┐
-                │      Background Generator (always-on)         │
-                │                                               │
-   exploration  │  ┌──────────┐   ┌────────┐   ┌─────────┐   │
-   rate (G8) ──▶│─▶│ SDE walk │──▶│Rollout │──▶│  Score  │   │
-   (anti-       │  │ (G1)     │   │  (G2)  │   │ by ΔFE  │   │
-   stagnation)  │  └──────────┘   └────────┘   └────┬────┘   │
-                │       ▲                            │         │
-                │       │      Coupled oscillators   │         │
-                │       │      (G3) ◀────────────────┘         │
-                │       │                                       │
-                │   ┌───┴────────┐    Question / Counter-wave   │
-                │   │HOMEOSTAT G7│    / Imagination             │
-                │   │energy budget│   (G4 / G5 / G6)            │
-                │   │gate         │   surfaced когда            │
-                │   │declines if  │   signal-to-noise high      │
-                │   │reserve low  │                              │
-                │   └─────────────┘                             │
-                └───────┼──────────────────────────────────────┘
-                        │
-                        ▼
-                Output: spontaneous suggestions / probes /
-                        interventions / **respectful boundaries**
+```mermaid
+graph TD
+    Sensors[🌊 Sensors: World / Body / Self] -->|Wave streams| Encoder[Encoders<br/>CLIP / Whisper / HRV]
+    Encoder --> StateVector[State Vector<br/>ISO-Wave-State]
 
-  Feedback: action → world → sensors → posterior update →
-            Hebbian deepening (resonance) OR drift (variance growth)
-            → reserve replenishes (sync_err < 0.1) OR drains (PE high)
-            → next tick decision
+    subgraph Core["Autopoietic core"]
+        StateVector --> Resonator[Resonator<br/>PersonalState posteriors<br/>+ LoRA adapter]
+        Resonator -->|Prediction| Generator["Generator<br/>G1 SDE walk<br/>G2 rollouts<br/>G3 coupled osc<br/>G4-G6 surfacing"]
+        Generator -->|Score by ΔFE| ActionPolicy[Action Policy<br/>+ LLM conditioning]
+        ActionPolicy -->|Action emission| Output[Output<br/>response / probe /<br/>intervention /<br/>**boundary**]
 
-  Survival instincts:
-    G7 «боится смерти»  — declines heavy tasks при истощении
-    G8 «любит новизну»  — injects noise при стагнации
+        Output -.->|Feedback loop| Sensors
+
+        Resonator -->|Prediction Error PE| SyncError[Sync Error<br/>Monitor]
+        SyncError -->|Modulate weights<br/>Hebbian deepening| Resonator
+        SyncError -->|Energy regulation| Homeostat["⚡ Homeostat G7<br/>energy_reserve [0,1]"]
+        Homeostat -->|Budget / Mode gate<br/>declines если low| ActionPolicy
+        Homeostat -->|exploration rate G8<br/>boosts noise если stagnant| Generator
+    end
+
+    Memory[(💎 Memory<br/>Action Graph<br/>+ State Trajectory)] -.->|Context retrieval| Resonator
+    Resonator -.->|Crystallization<br/>посterior shrink| Memory
+    Generator -.->|Imagination G6<br/>recombination| Memory
+
+    Resonator -->|Wave dashboard| Viz[📊 Visualization<br/>H1-H11]
+    SyncError -->|Wave health| Health[💚 Health metrics<br/>I1-I22<br/>Resonance score]
+
+    classDef substrate fill:#1e293b,stroke:#475569,color:#e2e8f0
+    classDef survival fill:#7c2d12,stroke:#ea580c,color:#fed7aa
+    classDef external fill:#1e3a8a,stroke:#3b82f6,color:#dbeafe
+
+    class Resonator,Generator,StateVector substrate
+    class Homeostat,SyncError survival
+    class Sensors,Encoder,Output,Memory,Viz,Health external
 ```
+
+**Survival instincts** (autopoietic principle):
+- **G7 «боится смерти»** — declines heavy tasks при истощении reserve
+- **G8 «любит новизну»** — injects noise когда sync_error слишком долго
+  низкий (stagnation escape)
+
+**Feedback dynamics:**
+- action → world → sensors → posterior update
+- Hebbian deepening (resonance) OR drift (variance growth)
+- reserve replenishes (sync_err < 0.1) OR drains (PE high, heavy task)
+- exploration rate adjusts noise σ для next SDE step
+- next tick: G7 may gate, G8 may boost, Generator runs again
+
+**Visualization + Health metrics — outside live loop** (read-only
+outputs). Не часть autopoietic cycle, но make dynamics tangible
+(дebug aid + user-facing dashboards).
 
 **Connection к active inference:** generative model **literally
 generates** predictions. Agent's behavior = **acting to make predictions

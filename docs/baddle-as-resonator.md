@@ -268,6 +268,77 @@ explicitly want some misalignment чтобы maintain plasticity.
 Когда они в балансе — система **развивается** вместо того чтобы
 кристаллизоваться или фрагментироваться.
 
+### Архитектура автопоэзиса — схема живой системы
+
+```mermaid
+graph TD
+    Sensors[🌊 Сенсоры: World / Body / Self] -->|Волновой поток| Encoder[Энкодеры<br/>CLIP / Whisper / HRV]
+    Encoder --> StateVector[State Vector<br/>ISO-Wave-State]
+
+    subgraph Core["Ядро: Автопоэзис"]
+        StateVector --> Resonator[Резонатор<br/>PersonalState posteriors]
+        Resonator -->|Предсказание| Generator["Генератор<br/>SDE / Rollouts<br/>G1-G6"]
+        Generator -->|Гипотезы / Действия| ActionPolicy[Политика<br/>Действий]
+        ActionPolicy -->|Влияние на мир| Output[Ответ /<br/>Задача /<br/>Интервенция]
+
+        Output -.->|Обратная связь| Sensors
+
+        Resonator -->|Ошибка Предсказания PE| SyncError[Sync Error<br/>Monitor]
+        SyncError -->|Модуляция весов<br/>Hebbian deepening| Resonator
+        SyncError -->|Регуляция Энергии| Homeostat["⚡ Гомеостат G7<br/>energy_reserve"]
+        Homeostat -->|Budget / Mode gate| ActionPolicy
+        Homeostat -->|exploration rate| Generator
+    end
+
+    Memory[(💎 Память:<br/>Action Graph<br/>+ State Trajectory)] -.->|Контекст| Resonator
+    Resonator -.->|Кристаллизация| Memory
+    Generator -.->|Imagination G6| Memory
+
+    Resonator -->|Wave dashboard| Viz[📊 Visualization H1-H11]
+    SyncError -->|Wave health metrics| Health[💚 Health I1-I22<br/>Resonance score]
+
+    classDef substrate fill:#1e293b,stroke:#475569,color:#e2e8f0
+    classDef survival fill:#7c2d12,stroke:#ea580c,color:#fed7aa
+    classDef external fill:#1e3a8a,stroke:#3b82f6,color:#dbeafe
+
+    class Resonator,Generator,StateVector substrate
+    class Homeostat,SyncError survival
+    class Sensors,Encoder,Output,Memory,Viz,Health external
+```
+
+**Что эта схема говорит:**
+
+1. **Замкнутый цикл.** Sensors → Encoder → State → Resonator → Generator
+   → Action → Output → world → Sensors. Каждый виток уточняет модель
+   тебя или drains энергию.
+
+2. **Автопоэтическое ядро.** Внутри пунктирной рамки — то что делает
+   систему живой:
+   - Resonator настраивается под тебя (Hebbian deepening через PE)
+   - Generator производит проактивные действия
+   - Sync Error monitor — обратная связь, как mechanism плacticity
+   - Homeostat **(survival)** контролирует energy budget
+
+3. **Гомеостат как страж.** Видишь стрелки от него — он влияет на
+   ActionPolicy (отказывает в heavy задачах при low reserve) и на
+   Generator (повышает exploration rate при стагнации). Это **двойная
+   функция: предохранитель от истощения + двигатель развития**.
+
+4. **Память не пассивная.** Кристаллизация (Resonator → Memory) — это
+   когда повторяющийся паттерн становится stable attractor. Imagination
+   (Generator → Memory recombination) — когда генератор использует
+   memory fragments для новых combinations. Two-way street.
+
+5. **Visualization + Health отдельно.** Они не часть live loop —
+   read-only outputs что делают dynamics видимыми (для дeveloper и
+   user). Без них система работает; с ними — debugging accelerates,
+   user видит что происходит.
+
+Эта схема — **не текущий Baddle**. Substrate уровень есть (Resonator
++ PersonalState + Sensors + Memory), но Generator G1-G6, Homeostat G7,
+exploration G8 — ещё не построены. Wave overlay roadmap — план
+**достроить эту схему до полноты**.
+
 ---
 
 ## Multi-scale — slow, mid, fast
