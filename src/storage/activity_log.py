@@ -33,23 +33,11 @@ from ..storage.paths import ACTIVITY_FILE as _ACTIVITY_FILE
 
 
 # ── Keyword → category mapping (быстрый фолбэк для шаблонов) ──────────────
-# Переиспользует ту же 5-категорийную модель, что и user_profile.
+# Source: shared `category_keywords` module (TD #49). Переиспользует ту же
+# 5-категорийную модель что и chat intent, плюс activity-specific add-ons
+# (перекус / пауза / созвон).
 
-_CATEGORY_HINTS = {
-    "food":     ("обед", "ужин", "завтрак", "перекус", "еда", "кушать",
-                 "meal", "lunch", "dinner", "breakfast"),
-    "work":     ("код", "разработ", "программ", "ревью", "review",
-                 "совещан", "митинг", "meeting", "встреча",
-                 "задач", "таск", "проект", "пр ", "pr ",
-                 "ответ", "вопрос", "call", "созвон", "работ"),
-    "health":   ("пауза", "отдых", "перерыв", "бег", "зарядк", "тренировк",
-                 "спорт", "сон", "прогулк", "медитац",
-                 "pause", "rest", "break", "sleep", "walk", "run", "gym"),
-    "social":   ("друг", "семь", "родител", "дети", "подруг",
-                 "friend", "family"),
-    "learning": ("учит", "курс", "книг", "статью", "изучить",
-                 "study", "book", "course", "learn"),
-}
+from .category_keywords import ACTIVITY_CATEGORY_KEYWORDS as _CATEGORY_HINTS
 
 
 # Активности-перерывы — не задачи (не получают auto-create task в /activity/start).

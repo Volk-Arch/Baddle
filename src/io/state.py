@@ -31,19 +31,9 @@ HISTORY_MAX_ENTRIES = 200
 # ── Category detection (lightweight keyword-first) ─────────────────────
 # Категория используется для инжекции profile.preferences/constraints
 # в LLM-промпты. Keyword match — быстрый фолбэк, можно расширить LLM-classify.
+# Source: shared `category_keywords` module (TD #49).
 
-_CATEGORY_KEYWORDS = {
-    "food": ("еда", "кушать", "поесть", "завтрак", "обед", "ужин", "блюдо",
-             "готовить", "food", "meal", "eat", "breakfast", "lunch", "dinner"),
-    "work": ("работа", "работе", "проект", "дедлайн", "задач", "встреч", "код",
-             "митинг", "work", "project", "meeting", "deadline", "code"),
-    "health": ("здоровье", "здоров", "сон", "тренировк", "зарядк", "спорт",
-               "устал", "бег", "health", "sleep", "exercise", "gym", "tired"),
-    "social": ("друг", "семь", "подруг", "партнёр", "родител", "дети",
-               "friend", "family", "partner", "parent"),
-    "learning": ("учит", "курс", "книг", "статью", "изучит", "выучить",
-                 "study", "book", "learn", "course", "article"),
-}
+from ..storage.category_keywords import CHAT_CATEGORY_KEYWORDS
 
 
 def _detect_category(message: str) -> Optional[str]:
@@ -51,7 +41,7 @@ def _detect_category(message: str) -> Optional[str]:
     if not message:
         return None
     lower = message.lower()
-    for cat, kws in _CATEGORY_KEYWORDS.items():
+    for cat, kws in CHAT_CATEGORY_KEYWORDS.items():
         for kw in kws:
             if kw in lower:
                 return cat
