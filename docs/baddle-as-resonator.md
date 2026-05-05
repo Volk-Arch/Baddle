@@ -141,6 +141,205 @@ Baddle = **личный библиотекарь который знает те�
 
 ---
 
+## Как Baddle помнит и вспоминает
+
+Этот раздел — **самое тонкое место архитектуры**. Естественный вопрос:
+«если память не storage а способность резонировать, как именно
+сохраняется и воспроизводится опыт?». Ответ многослойный.
+
+### Многослойная пирамида памяти — как у мозга
+
+Мозг хранит на разных временных масштабах: **рабочая память** (секунды
+в активных нейронных контурах), **краткосрочная** (часы-дни в
+гиппокампе), **долгосрочная** (годы в распределённой коре).
+Структурно это **разные substrates**, не один большой буфер.
+
+Baddle устроен так же — **четыре tier'а** с разными properties:
+
+| Уровень | Что хранит | Время жизни | Объём | Аналог в мозге |
+|---|---|---|---|---|
+| **T1 RAM (горячий)** | Текущее состояние, активный workspace, последние 5 минут сенсоров | секунды-минуты | ~1-10 МБ | Working memory (PFC) |
+| **T2 disk (тёплый)** | Trajectory state vectors, Action Memory tuples, encoded events | часы-недели (rolling) | ~10-100 МБ/мес | Short-term (hippocampus) |
+| **T3 core (кристаллизованный)** | PersonalState posteriors, LoRA adapter, resonance templates | месяцы-годы | **~30-50 МБ всего** | Long-term (cortex) |
+| **T4 archive (холодный)** | Daily/weekly summaries, solved goals, downsampled history | годы (опционально) | ~МБ/мес | Episodic memory traces |
+
+**Главное:** твоя личность — это **T3 (~30-50 МБ)**. Помещается на
+SD-карту. Это и есть **soul file**. Остальные tier'ы — supporting
+infrastructure что recreatable.
+
+Если потеряется T2 (история событий) — личность **остаётся**
+(восстанавливается calibration через несколько дней). Если потеряется
+T3 — **«ты» теряешься**, нужно re-learn с нуля. **T3 — priority backup
+target.**
+
+### Multimodal — единая structure не для raw, а для encoded
+
+Видео, звук, текст, HRV, EEG — **физически разные waves**. Видео 30
+кадров/сек HD = 10 ГБ/час. Звук 44 kHz = 50 МБ/час. HRV = 3 КБ/час.
+Хранить всё в одном формате impossible.
+
+**Решение:** raw данные **в родных форматах** (или вообще не хранятся
+после encoding), но **все проецируются в единое latent space** через
+**frozen pretrained encoders**:
+
+| Модальность | Encoder | Output |
+|---|---|---|
+| Видео (frame) | CLIP (frozen) | 512-dim embedding |
+| Звук (chunk) | Whisper / wav2vec2 | 768-dim embedding |
+| Текст (sentence) | sentence-transformer | 384-dim embedding |
+| HRV | small MLP | projection в chem axes |
+| EEG | frequency band extraction | 4-dim (alpha/beta/theta/gamma) |
+
+Outputs aggregate в **unified state vector** ~64 floats. Это и есть
+«единая structure» — но **на encoded уровне, не raw**.
+
+**Аналогия:** библиотека с книгами на разных языках. Книги в родных
+языках. **Каталог-индекс на универсальном librarian language**
+(latent space). Поиск по теме идёт через универсальный индекс. Когда
+нужен текст — открываешь книгу в её языке.
+
+### Воспроизведение — два пути
+
+Когда Baddle нужно «вспомнить момент», происходит **двухслойная
+reconstruction**:
+
+#### Путь 1 — Резонансный pattern recall (структурный)
+
+Posteriors / weights резонатора накапливают **статистические
+паттерны**: «когда state был такой, обычно происходило вот это».
+**Низкое разрешение, высокая значимость** — суть момента, не details.
+
+Probe (например запрос «когда я был расслаблен на природе?») энкодится
+в state vector. Резонатор **активируется** через свою структуру.
+Cosine similarity over saved trajectory → top-k matches. Match даёт:
+- Какой mode был dominant
+- Какие axes были peak
+- В каком scene category
+- Какой emotional tone
+- HRV pattern, voice tone, time of day
+
+Это **«атмосфера момента»**, не frames. Like когда ты вспоминаешь
+прошлое утро — вспоминаешь **ощущение**, не точные пиксели.
+
+#### Путь 2 — Generative reconstruction (textural detail)
+
+Поверх resonance pattern, **generative model дорисовывает sensory
+detail**:
+
+- **Image:** CLIP embedding → diffusion model (Stable Diffusion-class)
+  → reconstructs scene matching embedding. **Не pixel-perfect, но
+  recognizable**.
+- **Audio:** AudioLM от semantic prompt → reconstructs ambient
+  character.
+- **Text:** LLM + state context → semantically equivalent text
+  (phrasing differs, meaning preserves).
+- **Video:** sequence frame embeddings → video diffusion → rough
+  animated reconstruction.
+
+Generative models — **frozen, локальные** (или вызываются on-demand).
+Не нужны при storage, только при **explicit recall request**.
+
+### Что конкретно reconstruct из видео
+
+Минута видео с очков:
+
+| Хранится | Размер | Что captures |
+|---|---|---|
+| CLIP embeddings (1/sec) | ~30 КБ | Semantic content per second |
+| Object detections + dwell time | ~10 КБ | Что было в кадре, на чём задержался |
+| Scene category | байты | Kitchen / outdoor / office |
+| State vector at moment | 256 байт | Твоё состояние тогда |
+| Audio env tag | байты | Quiet / chatter / music |
+| **Total** | **~50 КБ** | (raw video того же fragment — 600 МБ) |
+
+**12000× compression — но осознанная.** Reconstruction:
+
+**Path 1 описание:** «Это было утро в kitchen после coffee. State:
+low NE, moderate gain, valence +0.4. HRV coherent. Gaze 8 сек на
+окно с садом. Audio quiet, fridge hum. Time 7:42 утра вторник.»
+
+**Path 2 dorисovка:** CLIP embedding + scene category → diffusion →
+**рисует** kitchen scene с morning light, window с garden, coffee
+mug. **Не точная твоя kitchen** — но похожая по semantics.
+
+### Что точно vs приближённо
+
+| Уровень | Recoverable? | Honest assessment |
+|---|---|---|
+| **Твоё состояние в момент** | High | State vector сохранён 256 байт. Резонатор может «надеть» это состояние на сейчас |
+| **Окружение момента** | Medium | Gist preserved через resonance + generative. Рекogniзable |
+| **Точные details** | Low | Без raw — точно не воспроизвести. Faces, exact pixels, sub-audio details lost |
+
+**Это не баг, это feature.** Brain тоже **не replays** — каждый
+recall это **reconstruction**, slightly different each time. False
+memories — feature of reconstruction process, not flaw. Wave-Baddle
+**closer к биологической памяти** чем traditional CCTV-style storage.
+
+### Точность по модальностям
+
+| Модальность | Reconstruction fidelity | Что preserves | Что теряет |
+|---|---|---|---|
+| **Текст** | High (90%+) | Semantic meaning, tone | Exact wording |
+| **Видео** | Low-medium (gist) | Scene category, objects, atmosphere | Specific faces, exact framing, motion |
+| **Аудио** | Medium | Voice tone, content, ambient feel | Specific timbres, sub-audible |
+| **Voice prosody** | Medium-high | Speaker mood, emphasis | Exact phrasing if text dropped |
+| **HRV** | High via summary | Coherence pattern, transitions | Sub-second variance |
+| **Состояние твоё** | **High** | **Wave fingerprint exactly** | Nothing critical |
+
+Резонатор lossy by design. **Меньше всего теряет на high-level
+patterns** (твоё состояние, mood, scene category). **Больше всего
+теряет на low-level specifics** (точные пиксели, exact audio).
+
+### Аналогия — реставрация картины
+
+Старая картина в музее. Сохранились главные lines, цветовая палитра,
+композиция. Точные краски где-то деградировали. Но **посетитель
+воспринимает работу художника** — atmosphere, emotion, message.
+Restoration может дорисовать missing parts если нужно.
+
+**Wave storage works так же.**
+- Embedding + state context = **restored painting essentials**
+- Generative reconstruction = **museum restoration filling gaps**
+- Result not original pixels but **carries the essence**
+
+Pixel-perfect playback = **photo of original**. Wave playback =
+**memory of having seen it**. Разные things, разные roles.
+
+### Privacy через lossy by design
+
+**Bonus consequence** lossy storage: privacy preservation.
+
+- **Raw video frames никогда не персистятся** — encoded immediately,
+  raw discarded
+- **Raw audio frames discarded** после feature extraction
+- **Faces не identifiable** в reconstruction (generic features only)
+- **Local processing**: encoders run on-device, embeddings local
+
+Если кто-то получит доступ к T2-T3 — он получит **твою резонансную
+сигнатуру**, не **видеоархив твоей жизни**. Это principal: **lossy
+storage = inherent privacy protection**.
+
+### Forgetting — natural emergence
+
+Conventional storage: explicit DELETE statements. Wave storage:
+**forgetting emerges автоматически** через variance growth.
+
+Если паттерн не reactivated долго — posterior variance медленно
+растёт. Через месяцы wave fingerprint того момента **diffuses**:
+similarity к probe становится non-distinct, recall не возвращает
+этот момент уверенно.
+
+**Это и есть Ebbinghaus forgetting curve** — natural mathematical
+property of Bayesian update process. Не отдельный mechanism, а
+**property of how the system inherently works**.
+
+Bonus: **emotionally salient moments resist forgetting** дольше —
+у них wave fingerprint deeper (Hebbian deepening через repeated
+engagement / high arousal). Это тоже emerges naturally — не
+hardcoded, а consequence of substrate dynamics.
+
+---
+
 ## Что Baddle измеряет
 
 Резонатор настраивается на основе **входящих волн**. У Baddle три

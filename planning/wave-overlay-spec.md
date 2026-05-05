@@ -31,6 +31,7 @@
 > | **G generator + autopoiesis** | Closed-loop active system — резонатор + генератор + энергетический контур + novelty seeking. «Боится смерти, любит новизну» — диссипативная структура (Пригожин/Матурана) | DMN runners (3 cycles) + night_cycle + scout pump + analogy probes + Power per-task metric | Continuous SDE (G1), free-energy-derived rollouts (G2), counter-wave (G5), imagination (G6), **global energy reserve / homeostat (G7)**, **novelty injection / exploration rate (G8)** |
 > | **H visualization** | Wave dynamics tangible: видишь как накатывают/затихают оси, loops оscillируют, фазы расходятся, posteriors deepen | cone_live.js + radar + chips + capacity zone label (numbers only) | 5-axis sync_error mini-charts, loop oscillator strip, two-cone overlap, phase coherence pairs, multi-scale stacked plot, posterior variance animation, spectrogram, dissonance waveform, generator feed |
 > | **I health metrics** | Observable signals что wave dynamics healthy + composite scores для daily review + Phase 4 A/B validation | sync_error_ema_slow + posteriors variance/evidence + loop calibrations + activity zones (data ready) | Phase locking value (PLV) per axis, cross-scale coherence, spectral flatness, composite scores (wave health / settledness / resonance), alarm conditions (variance growth, stalled evidence, cross-scale decoherence) |
+> | **J storage & reconstruction** | Multi-tier pyramid (T1 RAM / T2 disk / T3 core / T4 archive). Lossy by design — encoded representations + state anchors, raw discarded. Reconstruction через Path 1 (resonance pattern recall) + Path 2 (generative dorisовка) | `serialize_user()` dump + JSONL append-only storage + posteriors + Action Memory + state graph trajectory | Soul file format spec (encrypted, versioned, ~30-50MB), per-modality encoders + retention policies, generative reconstruction layer (image/audio/text), schema migration framework, cross-cutting privacy architecture |
 >
 > **Validation criterion:** не «does wave outperform reactive?», но **«does
 > completion make existing patterns coherent?»**. Качественный shift в
@@ -906,6 +907,281 @@ subset (I23-I26) auto-surfaces only при clear deterioration. Aim:
 calm dashboard что turns urgent только при real issues. Anti-anxiety
 design.
 
+### Группа J — Storage & reconstruction architecture
+
+**Cross-cutting design** что guides все phases что touch persistence.
+Не отдельная phase — **architectural foundation** что должен быть
+explicit с самого начала Phase 1.
+
+Conceptually answers: «как хранится волна» и «как воспроизводится».
+Implementation incremental — pieces land в Phase 1 (E1 soul file
+format), Phase 3 (multi-modal encoders), Phase 5 (generative
+reconstruction layer).
+
+#### J1. Multi-tier storage pyramid
+
+Mirror biological memory hierarchy:
+
+```
+T1 RAM (hot)        — current state + active sensors
+                    — ~1-10 MB | seconds-minutes lifetime
+                    — ephemeral, recreated on restart
+
+T2 disk warm        — encoded trajectory + Action Memory + sensor logs
+                    — ~10-100 MB/month | hours-weeks rolling
+                    — local encrypted disk, JSONL append-only
+
+T3 core             — PersonalState posteriors + LoRA adapter +
+                    resonance templates + sensor correlations
+                    — ~30-50 MB total | months-years
+                    — persistent + portable (soul file)
+
+T4 archive (опц)    — daily/weekly summaries + downsampled trajectory
+                    — ~MB/month | years
+                    — optional, can discard
+```
+
+**Priority:** T3 = backup target. T2 = nice-to-have. T1 ephemeral.
+T4 optional. Lose T2 → calibration recovers через few days. Lose
+T3 → identity gone, full re-learn.
+
+#### J2. Per-modality storage formats
+
+**Принцип:** raw данные **не персистятся** (или discarded after
+encode). **Encoded representations + metadata anchors** — что
+durable.
+
+| Modality | T1 RAM | T2 disk | T3 core | Raw retention |
+|---|---|---|---|---|
+| **Видео (gaze)** | last 5 sec CLIP embeddings | object embeddings/sec + dwell stats + scene category | scene attractor templates | **0 — frames discarded immediately** |
+| **Звук** | rolling chunk features | prosody features/sec + semantic tags | voice baseline + ambient profile | **0 — audio discarded after encode** |
+| **Текст** | active conversation context | embeddings + state context (raw text < 30 days) | writing style adapter (LoRA) | up to 30 days raw, then drop |
+| **HRV** | rolling RR buffer | event-compressed log (zone transitions, anomalies) | per-TOD baselines, recovery τ | RR raw до 30 days then aggregate |
+| **EEG** | band powers rolling | band events + transitions | personal EEG baseline по бandам | **near-zero — raw discarded после bands** |
+| **Accelerometer** | last min motion | activity zones per 5 min | activity pattern signature | aggregate only |
+
+**Multimodal aggregation в state vector:**
+
+Все encoders project в **unified ~64-float state vector** (ISO-Wave-State).
+Это и есть «единая structure» — но на encoded уровне, не raw.
+
+#### J3. Path 1 — Resonance pattern recall (статистический)
+
+Через PersonalState posteriors + cosine similarity over saved
+trajectory. **Структурный recall** что captures pattern, не details.
+
+```python
+# Pseudocode
+def resonance_recall(probe_state_vector, top_k=5):
+    # T2 trajectory: list of (timestamp, state_vector, context_anchor)
+    similarities = [
+        cosine(probe, saved.state_vector)
+        for saved in T2_trajectory.recent(window_days=90)
+    ]
+    top_matches = sorted(zip(similarities, T2_trajectory))[-top_k:]
+    return [
+        {
+            "match_score": sim,
+            "timestamp": match.timestamp,
+            "state": match.state_vector,
+            "context": match.context_anchor,  # mode, scene, sensor profile
+        }
+        for sim, match in top_matches
+    ]
+```
+
+**Returns:** «moment fingerprints» — state + metadata. **Не raw data.**
+Достаточно для:
+- «когда я был в state похож на сейчас?» (pattern detection)
+- «какие actions follow this state typically?» (Action Memory query)
+- «is this novelty или routine?» (familiarity check)
+
+~3-4ч (cosine search over T2 vectors, expose endpoint). Foundation
+для C1, C2, C5.
+
+#### J4. Path 2 — Generative reconstruction (textural detail)
+
+Поверх Path 1, **frozen generative models** dorisovывают sensory
+detail если explicit recall requested:
+
+| Modality | Generator | Approach |
+|---|---|---|
+| **Image** | Stable Diffusion / SDXL Turbo (local) | CLIP embedding → image что matches semantic |
+| **Audio** | AudioLM / MusicGen (local) | semantic prompt + ambient tag → audio character |
+| **Text** | Existing LLM | embedding + state context → semantically equivalent text |
+| **Video** | VideoLDM / similar (heavy) | sequence embeddings → rough animated reconstruction |
+
+**Compute budget:** generative reconstruction expensive. **Triggered
+only on explicit recall request**, not every tick. Cache results если
+same probe repeated.
+
+**Effort:** ~10-20ч депends from how many modalities supported. Image
+reconstruction simplest (Stable Diffusion есть quantized models что
+fit on consumer GPU). Video heaviest. Text trivial (existing LLM).
+
+Group J это implementation only when there's actual demand for
+explicit «вспомни как выглядело» — could be Phase 5 или later.
+
+#### J5. Reconstruction fidelity matrix (honest assessment)
+
+| Modality | Fidelity | Что preserves | Что теряет |
+|---|---|---|---|
+| Текст | **High (90%+)** | Semantic meaning, tone | Exact wording |
+| Видео | **Low-medium (gist)** | Scene category, objects, atmosphere | Faces, exact framing, motion details |
+| Аудио | **Medium** | Voice tone, content, ambient feel | Specific timbres, sub-audible |
+| Voice prosody | Medium-high | Speaker mood, emphasis | Phrasing if text dropped |
+| HRV | **High via summary** | Coherence pattern, transitions | Sub-second variance |
+| Состояние пользователя | **High** | **Wave fingerprint exactly** | Nothing critical |
+
+**Resonator lossy by design.** Меньше всего теряет на high-level
+patterns. Больше всего теряет на low-level specifics. Это **feature**
+для memory architecture (closer к biological), для privacy (no raw
+data leak), для storage efficiency (12000× compression for video).
+
+#### J6. Soul file format (E1 detail)
+
+**Формат:** versioned JSON + binary attachments, encrypted at-rest.
+
+```
+soul.baddle (encrypted ZIP):
+  ├── manifest.json
+  │     {
+  │       "version": "1.0",
+  │       "user_id": "anon-uuid",
+  │       "created_at": "2026-XX-XX",
+  │       "schema_version": 7,
+  │       "checksum": "sha256-..."
+  │     }
+  ├── personal_state.json
+  │     {
+  │       "axes": {
+  │         "gain": {"mean": 0.62, "variance": 0.018, "evidence_count": 8421},
+  │         "hyst": {...},
+  │         ... 8 axes total ...
+  │       },
+  │       "sensor_correlations": {...},
+  │       "recovery_tau": {...}
+  │     }
+  ├── personal_categories.json   (per-category posteriors)
+  ├── loop_calibrations.json     (B4 weights per loop)
+  ├── named_state_baselines.json (your typical state distributions)
+  ├── adapter.pt                 (LoRA weights ~30 MB binary)
+  └── recent_trajectory.jsonl    (last 30 days state samples)
+```
+
+**Total size:** ~30-50 МБ typical. Larger если adapter rank высокий.
+
+**Encryption:** AES-256 с user passphrase или biometric-derived key.
+Signed для tamper detection.
+
+**Versioning:** `schema_version` field позволяет migration при
+schema evolution. Backward compat: load older versions с
+default-fill missing fields.
+
+#### J7. Schema versioning + migration
+
+**Reality:** schema evolves. Slice 0g+ already changed PersonalState
+format. Soul file format должен handle versioning gracefully:
+
+- **schema_version int** в manifest
+- **Migration scripts** для each schema bump (`migrate_v6_to_v7.py`)
+- **Forward-only migration** — older versions readable, newer formats
+  не downgradeable
+- **Test corpus** — sample soul files каждой version для regression
+  testing
+
+Effort: ongoing maintenance, ~1-2ч per major schema bump.
+
+#### J8. Privacy architecture (zero-trust storage)
+
+**Local-first by default:**
+
+| Layer | Network exposure | Encryption |
+|---|---|---|
+| T1 RAM | None | N/A (process memory) |
+| T2 disk | Local only | AES-256 at-rest |
+| T3 core | Local + explicit export | AES-256, signed |
+| T4 archive | Local + opt-in cloud | AES-256, user key |
+| Soul file | Explicit user export | AES-256 + signature |
+
+**Sensors local processing:**
+- HRV: only aggregates persist
+- Video / glasses: CLIP local inference, **frames never persist**
+- Audio: librosa features only, no audio persists
+- EEG: bands only, no raw EEG persists
+
+**Federation** *(post 2nd user)*:
+- Only state vectors (256 bytes) cross network
+- Aggregate similarity computed encrypted (homomorphic if possible)
+- Personal layer (T3) **never leaves user device** unless explicit
+  export
+
+**Lossy storage = inherent privacy protection.** Если attacker
+получит T2 — он получит твою резонансную сигнатуру, **не video
+archive твоей жизни**. Это principal architectural property, не
+afterthought.
+
+#### J9. Forgetting curve — natural emergence
+
+**Не explicit DELETE.** Forgetting emerges through variance growth:
+
+- Pattern reactivated regularly → posterior variance shrinks
+  (Hebbian deepening)
+- Pattern не reactivated → variance grows naturally
+- Eventually wave fingerprint diffuses — similarity to probe
+  becomes non-distinct
+- Recall возвращает less reliably → effectively «forgotten»
+
+**Это natural Ebbinghaus curve** в substrate dynamics. Не feature,
+а consequence of how Bayesian posterior accumulates / dilutes.
+
+**Bonus property:** emotionally salient moments resist forgetting
+longer — у них Hebbian deepening через repeated engagement или
+high arousal makes wave fingerprint anchored deeper. Это тоже
+emerges naturally, не hardcoded.
+
+#### J10. Reconstruction trigger taxonomy
+
+Когда происходит explicit reconstruction (Path 2):
+
+| Trigger | Modalities used | Cost budget |
+|---|---|---|
+| **«Вспомни тот момент»** explicit query | Text + image (если video saved) | High — accept latency |
+| **Pattern detection rationale** | Text only (LLM explanation) | Low — instant |
+| **Generator imagination G6** | Embeddings combined → text or image | Medium |
+| **Dream replay (night cycle)** | All — slowed tempo | Background, no latency budget |
+| **Therapy / reflection mode** | Multimodal full | Highest fidelity |
+
+**По умолчанию:** Path 1 only (resonance pattern recall, instant).
+**По запросу:** Path 2 (generative reconstruction, 1-30 sec
+depending modality).
+
+#### J11. Effort breakdown
+
+Group J is **architectural concern** что implements incrementally
+across phases:
+
+- **Phase 1:** J6 soul file format spec + J8 privacy architecture
+  (~3-5ч). Already partly есть — `serialize_user()` plus encryption
+  wrapper.
+- **Phase 3 (multi-modal):** J2 per-modality storage formats для
+  каждого new sensor (~2-3ч per modality).
+- **Phase 5 (generator):** J4 generative reconstruction layer
+  (~10-20ч если все modalities).
+- **Cross-cutting:** J3 resonance recall (Path 1) ~3-4ч, J9
+  forgetting natural (zero code — emerges).
+- **Maintenance:** J7 schema versioning ongoing.
+
+**Total Group J effort if everything:** ~25-40ч spread across
+phases. Most pieces lightweight if architectural foundation laid
+early.
+
+**Critical principle:** **lossy by design**. Не optimization
+afterthought — **fundamental property** that's better для memory
+architecture (closer biological), для privacy (no raw leak), для
+efficiency (massive compression). Storage strategy aligned с **how
+brain works** rather than **how databases работают**.
+
 ---
 
 ## Refined architectural framing
@@ -1241,6 +1517,21 @@ A/B validation** — без него «does wave-mediated work better?»
 remains subjective. Расstart Phase 4 only after I22 implemented +
 2-week baseline данных collected. Total Group I effort ~25-35ч если
 все.
+
+**Group J — Storage & reconstruction (cross-cutting architectural
+foundation).** Не отдельная phase — implementation incremental
+через Phases 1, 3, 5. Phase 1 lays soul file format + privacy
+architecture (J6+J8 ~3-5ч). Phase 3 adds per-modality storage
+formats для каждого new sensor (J2 ~2-3ч per modality). Phase 5
+optional adds generative reconstruction (J4 ~10-20ч). J3
+resonance recall — Phase 1 part (~3-4ч).
+
+Critical: **lossy by design** — fundamental architectural property,
+не optimization afterthought. Это что enables **privacy через
+storage** (raw discarded, only encoded persists) + **massive
+compression** (12000× для video) + **biological memory analog**
+(reconstruction not playback). Total Group J effort ~25-40ч spread
+across phases.
 
 ---
 
