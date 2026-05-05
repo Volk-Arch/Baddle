@@ -907,12 +907,11 @@ function assistRenderCard(card) {
       details.push(`полярность: ${draft.polarity === 'prefer' ? 'предпочитать' : 'избегать'}`);
     if (draft.mode && draft.mode !== 'horizon')
       details.push(`режим: ${draft.mode}`);
-    // Intro (опционально) — «💡 Я заметил паттерн — предлагаю:» для
-    // observation suggestion'ов. Встроен в карту чтобы persist был атомарным.
-    const introHtml = card.intro ? `<div class="card-intro">${_esc(card.intro)}</div>` : '';
+    // Card.intro field dropped — title «Создать привычку?» / «Создать
+    // ограничение?» сам info'мативный, второй заголовок «Я заметил паттерн»
+    // был лишним. Legacy persisted cards с intro field — ignore.
     const source = _esc(card.source || '');
     wrapper.innerHTML = `
-      ${introHtml}
       <div class="card-intent-confirm" data-draft="${draftJson}" data-source="${source}">
         <div class="ic-header">${icon} ${title}</div>
         <div class="ic-desc">${desc}</div>
@@ -947,9 +946,8 @@ function assistRenderCard(card) {
     }));
   }
   else if (card.type === 'bridge') {
-    // Scout/DMN bridge card. Используется и при live alert, и при restore
-    // chat history. bridge_type: 'scout_bridge'|'dmn_bridge'. Intro встроен
-    // в card.intro — атомарный persist.
+    // Scout/DMN bridge card. Source-info («Scout» / «DMN») вписана в title,
+    // не отдельным intro div'ом — single visual layer.
     const b = card.bridge || {};
     const lang = card.lang || 'ru';
     const quality = Math.round((b.quality || 0) * 100);
@@ -966,14 +964,14 @@ function assistRenderCard(card) {
     const synth = b.synthesis
       ? `<div style="font-size:12px;color:#cbd5e1;margin-top:8px;font-style:italic;line-height:1.5">${_esc(b.synthesis)}</div>`
       : '';
-    const introHtml = card.intro
-      ? `<div class="card-intro" style="margin-bottom:8px;font-size:12px;color:#a1a1aa">${_esc(card.intro)}</div>`
-      : '';
+    const sourceLabel = card.bridge_type === 'scout_bridge'
+      ? (lang === 'ru' ? 'Scout-мост' : 'Scout bridge')
+      : (lang === 'ru' ? 'DMN-инсайт' : 'DMN insight');
     wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = introHtml + _wrapBriefCard(_renderBriefSection({
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
       emoji: '🔗',
       kind: 'highlight',
-      title: `${lang==='ru'?'Мост найден':'Bridge found'} · quality ${quality}%`,
+      title: `${sourceLabel} · quality ${quality}%`,
       subtitle: `${axisLabel}: «${_esc(b.text || '')}»`,
       body: ab_html + synth,
     }));
@@ -3552,23 +3550,18 @@ async function assistPollAlerts() {
         // Observation suggestion: система заметила паттерн → предлагает
         // создать recurring/constraint. Используем тот же card type
         // intent_confirm что у router'а — юзер жмёт Да/Изменить/Нет.
-        // Валидность (непустой draft/title) проверяется на Python-стороне
-        // в _check_observation_suggestions — сюда битые alert'ы не доходят.
-        //
-        // Intro встроен в card.intro — один persist вместо двух, чтобы
-        // не было orphan intro'ев если render/push отвалится между ними.
+        // Card.title («Создать привычку?») + draft.text сами по себе
+        // самодостаточны; «💡 Я заметил паттерн» intro был лишним вторым
+        // заголовком (drop'нут).
         if (a.type === 'observation_suggestion' && a.card) {
           const draftText = ((a.card.draft || {}).text || '').slice(0, 40);
           const key = 'suggestion:' + draftText;
           if (_assistLastAlertTypes.has(key)) return;
           _assistLastAlertTypes.add(key);
-          const cardWithIntro = Object.assign({}, a.card, {
-            intro: '💡 Я заметил паттерн — предлагаю:'
-          });
           const container = document.getElementById('assist-messages');
           if (container && typeof assistRenderCard === 'function') {
-            container.appendChild(assistRenderCard(cardWithIntro));
-            _chatStorePush({ kind: 'card', card: cardWithIntro });
+            container.appendChild(assistRenderCard(a.card));
+            _chatStorePush({ kind: 'card', card: a.card });
             container.scrollTop = container.scrollHeight;
           }
           if (typeof _incrChatUnread === 'function') _incrChatUnread();
@@ -3639,16 +3632,11 @@ async function assistPollAlerts() {
           if (_assistLastAlertTypes.has(key)) return;
           _assistLastAlertTypes.add(key);
 
-          const intro = a.type === 'scout_bridge'
-            ? (lang === 'ru' ? '💡 Пока ты не смотрел, я нашёл связь:' : '💡 While you were away, I found a connection:')
-            : (lang === 'ru' ? '🔗 DMN-инсайт:' : '🔗 DMN insight:');
-
-          // Intro встроен в card.intro — атомарный persist, чтобы intro
-          // не висел orphan'ом если что-то упадёт между двумя push'ами.
+          // Source-info («Scout пока ты не смотрел» / «DMN-инсайт») теперь
+          // в title карточки, не отдельным intro div'ом — single visual layer.
           const container = document.getElementById('assist-messages');
           const cardData = {
             type: 'bridge', bridge_type: a.type, bridge: b, lang: lang,
-            intro: intro,
           };
           const el = assistRenderCard(cardData);
           container.appendChild(el);
