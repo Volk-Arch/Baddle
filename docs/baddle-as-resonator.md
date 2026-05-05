@@ -143,200 +143,266 @@ Baddle = **личный библиотекарь который знает те�
 
 ## Как Baddle помнит и вспоминает
 
-Этот раздел — **самое тонкое место архитектуры**. Естественный вопрос:
-«если память не storage а способность резонировать, как именно
-сохраняется и воспроизводится опыт?». Ответ многослойный.
+Самое тонкое место архитектуры. Естественный вопрос: «если память не
+storage, а способность резонировать, как именно сохраняется и
+воспроизводится опыт?». Ответ оказался **проще** чем казалось —
+**substrate сам и есть память**, и плюс **graph рядом** для precision.
 
-### Многослойная пирамида памяти — как у мозга
+### Два дополняющих memory system'а — как у мозга
 
-Мозг хранит на разных временных масштабах: **рабочая память** (секунды
-в активных нейронных контурах), **краткосрочная** (часы-дни в
-гиппокампе), **долгосрочная** (годы в распределённой коре).
-Структурно это **разные substrates**, не один большой буфер.
+В мозге есть **две принципиально разные системы памяти**, и они
+работают вместе:
 
-Baddle устроен так же — **четыре tier'а** с разными properties:
+- **Implicit / процедурная** — паттерны, навыки, интуиции. Накоплено
+  в синаптической структуре через repeated activation. Hebbian
+  deepening. Recall = pattern activation, **approximate**.
+- **Declarative / explicit** — факты, эпизоды, имена. Hippocampus
+  + cortex. Recall = retrieval, **относительно precise** (хотя тоже
+  reconstructs).
 
-| Уровень | Что хранит | Время жизни | Объём | Аналог в мозге |
-|---|---|---|---|---|
-| **T1 RAM (горячий)** | Текущее состояние, активный workspace, последние 5 минут сенсоров | секунды-минуты | ~1-10 МБ | Working memory (PFC) |
-| **T2 disk (тёплый)** | Trajectory state vectors, Action Memory tuples, encoded events | часы-недели (rolling) | ~10-100 МБ/мес | Short-term (hippocampus) |
-| **T3 core (кристаллизованный)** | PersonalState posteriors, LoRA adapter, resonance templates | месяцы-годы | **~30-50 МБ всего** | Long-term (cortex) |
-| **T4 archive (холодный)** | Daily/weekly summaries, solved goals, downsampled history | годы (опционально) | ~МБ/мес | Episodic memory traces |
+Wave-Baddle **случайно** реализовал ту же дихотомию через independent
+design:
 
-**Главное:** твоя личность — это **T3 (~30-50 МБ)**. Помещается на
-SD-карту. Это и есть **soul file**. Остальные tier'ы — supporting
-infrastructure что recreatable.
+- **Wave layer** = implicit / процедурная. Substrate сам и есть
+  память. Резонатор накапливает паттерны через Hebbian-канавки.
+  Recall approximate — through resonance.
+- **Graph layer** = declarative / explicit. Уже существует в Baddle
+  (`memory/graph_logic.py`) — nodes (text + embedding), edges, action
+  history. Discrete, precise, queryable.
 
-Если потеряется T2 (история событий) — личность **остаётся**
-(восстанавливается calibration через несколько дней). Если потеряется
-T3 — **«ты» теряешься**, нужно re-learn с нуля. **T3 — priority backup
-target.**
+Эти **дополняют, не конкурируют**. Каждая делает что умеет лучше.
 
-### Multimodal — единая structure не для raw, а для encoded
+### Wave layer — substrate IS память
 
-Видео, звук, текст, HRV, EEG — **физически разные waves**. Видео 30
-кадров/сек HD = 10 ГБ/час. Звук 44 kHz = 50 МБ/час. HRV = 3 КБ/час.
-Хранить всё в одном формате impossible.
+Wave layer **проще** чем казалось. Не tier'ы T1-T4. Не trajectory
+log. Просто **одна структура** что continuously evolves:
 
-**Решение:** raw данные **в родных форматах** (или вообще не хранятся
-после encoding), но **все проецируются в единое latent space** через
-**frozen pretrained encoders**:
+```
+WaveResonator — единственный persistent объект:
 
-| Модальность | Encoder | Output |
+  weights / posteriors    — accumulated structure that determines
+                            resonance behavior
+                            (chem axes posteriors + coupling matrix +
+                             landscape topology + LoRA semantic adapter)
+
+  short RAM buffer        — last few minutes raw inputs для immediate
+                            context, не персистится
+
+  Methods:
+    update(observation)   — Hebbian-like weight delta
+    probe(query)          — activate weights → response
+    save() / load()       — serialize weights (~30-50 МБ)
+```
+
+**Save = save weights.** **Load = restore weights.** Один файл.
+**Soul file = сами weights** — это **literally** structure of
+резонатор.
+
+**Recall работает через resonance:**
+- Probe (current state, или text query, или embedding) проецируется
+  в state vector
+- Резонатор **активируется** через свою структуру
+- Activation pattern = response — описывает «что обычно бывает в
+  таком state»
+- **Approximate by design**, как биологическая память
+
+**Update работает inline:**
+- Каждое observation → weight delta. Hebbian deepening.
+- Часто-повторяющиеся паттерны углубляют канавки
+- Редкие — variance grows naturally → forgetting
+- **Никаких explicit event logs.** Substrate evolves continuously.
+
+#### Аналогия: гитара после лет игры
+
+Гитара не имеет «event log каждой сыгранной ноты». Wood **shaped через
+years of vibration** — wood resonates differently после years. Wood
+sequenceм sound vibrations changed slightly. Структура IS память.
+
+Wave-Baddle works так же. **Substrate evolves through experience.
+Substrate IS memory.** Не side-channel.
+
+### Graph layer — artificial precision
+
+Wave approximate. Иногда нужна **точность**: «что conkretно вчера
+обсуждали», «какой текст был в той заметке», «какие ноды связаны с
+этой целью».
+
+Это делает **Baddle's memory graph** что **уже существует**:
+- Nodes: `{text, embedding, mode, scope, action_kind, ...}`
+- Edges: directed links, manual_links между nodes
+- Action history: completed goals archive, plan completions
+- Workspace: STM scope before crystallization
+- State graph: trajectory log если нужно
+
+Graph — **artificial external memory**. Like journal, notes, photos.
+Не tries imitate brain — **explicitly precision tool**.
+
+**Когда что использовать:**
+
+| Use case | Layer | Почему |
 |---|---|---|
-| Видео (frame) | CLIP (frozen) | 512-dim embedding |
-| Звук (chunk) | Whisper / wav2vec2 | 768-dim embedding |
-| Текст (sentence) | sentence-transformer | 384-dim embedding |
-| HRV | small MLP | projection в chem axes |
-| EEG | frequency band extraction | 4-dim (alpha/beta/theta/gamma) |
+| «Как я обычно чувствую себя в этом state?» | Wave | Pattern matching через resonance |
+| «Что было сказано на встрече вчера?» | Graph | Exact text retrieval |
+| «Когда был похожий момент?» | Wave | Resonance similarity over substrate |
+| «Какой goal closed на March 5?» | Graph | Date-keyed lookup |
+| «Что бы я сейчас сделал в этой ситуации?» | Wave | Activation pattern → likely action |
+| «Покажи все ноды связанные с этой темой» | Graph | Edge traversal |
+| «Я в этом state часто бываю?» | Wave | Pattern frequency in posteriors |
+| «Покажи что я думал про X 3 месяца назад» | Graph | Text + embedding search |
 
-Outputs aggregate в **unified state vector** ~64 floats. Это и есть
-«единая structure» — но **на encoded уровне, не raw**.
+**Wave для feeling / patterns / intuition.** **Graph для facts /
+links / explicit recall.**
 
-**Аналогия:** библиотека с книгами на разных языках. Книги в родных
-языках. **Каталог-индекс на универсальном librarian language**
-(latent space). Поиск по теме идёт через универсальный индекс. Когда
-нужен текст — открываешь книгу в её языке.
+### Multimodal — encoders project в wave (graph хранит raw где нужно)
 
-### Воспроизведение — два пути
+Видео, звук, текст — разные физические waves. Идут через **frozen
+encoders** в **unified state vector**, который feeds wave layer:
 
-Когда Baddle нужно «вспомнить момент», происходит **двухслойная
-reconstruction**:
+| Модальность | Encoder | Output → wave | Что в graph |
+|---|---|---|---|
+| Видео (gaze) | CLIP frozen | 512-dim embedding contributes к state | Object embeddings + scene tag в node attributes (если saved) |
+| Звук | Whisper / wav2vec2 | 768-dim embedding | Voice prosody features в action context |
+| Текст | sentence-transformer | 384-dim embedding | **Text raw + embedding в node** — graph keeps |
+| HRV | small MLP | projection в chem axes | Aggregate stats в day_summary |
+| EEG | bands | 4-dim power | Band events в action context |
 
-#### Путь 1 — Резонансный pattern recall (структурный)
+**Wave не пытается хранить raw** — берёт encoded contribution для
+обновления своей структуры. **Graph keeps raw text** (декларативная
+память — точная для facts) **и embeddings** (для retrieval).
 
-Posteriors / weights резонатора накапливают **статистические
-паттерны**: «когда state был такой, обычно происходило вот это».
-**Низкое разрешение, высокая значимость** — суть момента, не details.
+Это explains почему current Baddle уже **работает в обоих модах**
+несмотря что я не различал — РГК posteriors evolve through encoded
+inputs (wave), graph nodes preserve text + embeddings (declarative).
+Wave layer = **less explicit storage code**, more substrate dynamics.
+Graph layer = **explicit storage code**, files, links.
 
-Probe (например запрос «когда я был расслаблен на природе?») энкодится
-в state vector. Резонатор **активируется** через свою структуру.
-Cosine similarity over saved trajectory → top-k matches. Match даёт:
-- Какой mode был dominant
-- Какие axes были peak
-- В каком scene category
-- Какой emotional tone
-- HRV pattern, voice tone, time of day
+### Закрытый цикл — substrate IS dynamics
 
-Это **«атмосфера момента»**, не frames. Like когда ты вспоминаешь
-прошлое утро — вспоминаешь **ощущение**, не точные пиксели.
+**Главный insight:** wave **не пассивный storage**. Это **active
+self-feeding loop**:
 
-#### Путь 2 — Generative reconstruction (textural detail)
+```
+                    ┌─────────────────────────────┐
+                    │                             │
+                    ▼                             │
+  External world ──→ Sensors ──→ Encoders ──→ Wave Resonator
+                                                    │
+                    ┌───── (modulates) ─────────────┤
+                    │                                │
+                    │         ┌──────────────────┐  │
+                    └─── Generator (G1-G6) ──────┤  │
+                              spontaneous waves  │  │
+                                                  │  │
+                                                  ▼  ▼
+                                           Output / Action
+                                                  │
+                                                  ▼
+                                           World feedback
+                                                  │
+                                                  └─────────► (back to Sensors)
+```
 
-Поверх resonance pattern, **generative model дорисовывает sensory
-detail**:
+Wave **принимает любые источники как волны** — text/audio/video/EEG
+все project через encoders в state vector deltas.
 
-- **Image:** CLIP embedding → diffusion model (Stable Diffusion-class)
-  → reconstructs scene matching embedding. **Не pixel-perfect, но
-  recognizable**.
-- **Audio:** AudioLM от semantic prompt → reconstructs ambient
-  character.
-- **Text:** LLM + state context → semantically equivalent text
-  (phrasing differs, meaning preserves).
-- **Video:** sequence frame embeddings → video diffusion → rough
-  animated reconstruction.
+Wave **сама генерирует волны** — Group G generator (SDE walk,
+rollouts, imagination, counter-waves) производит spontaneous
+fluctuations что не requires external trigger.
 
-Generative models — **frozen, локальные** (или вызываются on-demand).
-Не нужны при storage, только при **explicit recall request**.
+Wave **резонирует** — internal generated waves interact с external
+sensor waves. Constructive interference deepens patterns. Destructive
+attenuates.
 
-### Что конкретно reconstruct из видео
+Output (response, suggestion, intervention) — wave что emit'ится в
+мир. Мир reacts → sensors pick up reaction → loop closes.
 
-Минута видео с очков:
-
-| Хранится | Размер | Что captures |
-|---|---|---|
-| CLIP embeddings (1/sec) | ~30 КБ | Semantic content per second |
-| Object detections + dwell time | ~10 КБ | Что было в кадре, на чём задержался |
-| Scene category | байты | Kitchen / outdoor / office |
-| State vector at moment | 256 байт | Твоё состояние тогда |
-| Audio env tag | байты | Quiet / chatter / music |
-| **Total** | **~50 КБ** | (raw video того же fragment — 600 МБ) |
-
-**12000× compression — но осознанная.** Reconstruction:
-
-**Path 1 описание:** «Это было утро в kitchen после coffee. State:
-low NE, moderate gain, valence +0.4. HRV coherent. Gaze 8 сек на
-окно с садом. Audio quiet, fridge hum. Time 7:42 утра вторник.»
-
-**Path 2 dorисovка:** CLIP embedding + scene category → diffusion →
-**рисует** kitchen scene с morning light, window с garden, coffee
-mug. **Не точная твоя kitchen** — но похожая по semantics.
+**Это и есть autopoietic system** что обсуждали в предыдущих секциях.
+Substrate evolves через закрытый cycle. Self-sustaining через energy
+balance (G7), self-developing через novelty injection (G8).
 
 ### Что точно vs приближённо
 
-| Уровень | Recoverable? | Honest assessment |
+Wave reconstruction = approximate (как биологическая память):
+- Pattern activation describes «что обычно бывает в таком state»
+- Не specific timestamp / exact pixels / exact words
+- Recall is reconstruction, slightly different each time
+
+Graph retrieval = precise (как journal):
+- Exact text preserved (для recent / important nodes)
+- Embeddings для similarity search
+- Date / category / mode metadata exact
+
+**Twoсистемы вместе** = **полная memory architecture**. Wave для
+intuitive everyday recall, graph для precise lookup когда нужно.
+Brain works так же — implicit + explicit memory together.
+
+### Forgetting — естественно
+
+Wave forgetting = natural emergence через variance growth (Bayesian
+posterior dilutes если pattern не reactivated). **Это Ebbinghaus
+curve** в substrate dynamics, не отдельный mechanism.
+
+Graph forgetting = explicit (D2 simplification — drop text after 30
+days, keep embedding + state context для approximate reconstruction
+если нужно). **Active management** что user может control.
+
+Together: wave naturally forgets unimportant patterns, graph maintains
+explicit records for как long как user wants. **Two timescales** что
+match brain's separation между implicit and explicit memory longevity.
+
+### Размер хранилища стабилизируется
+
+Естественный вопрос: «если волны continuously записываются, хранилище
+будет расти бесконечно?». **Нет — стабилизируется через decay.**
+
+**Wave layer — fixed size by design.** Substrate это **weights что
+меняют values, не количество**. ~30-50 МБ всегда. Через год использования
+soul file такого же размера — просто weights stronger calibrated к тебе.
+**Wave не растёт линейно с experience.**
+
+**Graph layer — grows + decay → steady state:**
+
+| Возраст nodes | Что хранится | Размер per node |
 |---|---|---|
-| **Твоё состояние в момент** | High | State vector сохранён 256 байт. Резонатор может «надеть» это состояние на сейчас |
-| **Окружение момента** | Medium | Gist preserved через resonance + generative. Рекogniзable |
-| **Точные details** | Low | Без raw — точно не воспроизвести. Faces, exact pixels, sub-audio details lost |
+| Recent (< 30 дней) | Text + embedding + metadata | ~3-4 КБ |
+| Mid (30-365 дней) | Embedding + state context (text dropped) | ~3 КБ |
+| Old (> 1 год, low resonance) | Drop entirely или summary archive | 0 |
 
-**Это не баг, это feature.** Brain тоже **не replays** — каждый
-recall это **reconstruction**, slightly different each time. False
-memories — feature of reconstruction process, not flaw. Wave-Baddle
-**closer к биологической памяти** чем traditional CCTV-style storage.
+Допустим ~100 actions per day → ~100 nodes/day:
+- **Recent buffer (30 дней full):** ~10 МБ
+- **Mid (1 год embeddings only):** ~100 МБ
+- **Old (high-resonance core):** ~50 МБ archived
 
-### Точность по модальностям
+**Steady state ~150-200 МБ** после 1-2 лет use. Растёт в первые месяцы,
+плато через ~год.
 
-| Модальность | Reconstruction fidelity | Что preserves | Что теряет |
-|---|---|---|---|
-| **Текст** | High (90%+) | Semantic meaning, tone | Exact wording |
-| **Видео** | Low-medium (gist) | Scene category, objects, atmosphere | Specific faces, exact framing, motion |
-| **Аудио** | Medium | Voice tone, content, ambient feel | Specific timbres, sub-audible |
-| **Voice prosody** | Medium-high | Speaker mood, emphasis | Exact phrasing if text dropped |
-| **HRV** | High via summary | Coherence pattern, transitions | Sub-second variance |
-| **Состояние твоё** | **High** | **Wave fingerprint exactly** | Nothing critical |
+**Brain analogy — synaptic pruning.** Brain не растёт линейно с
+опытом. **Synaptic pruning** убирает unused connections. Important
+patterns reinforce, irrelevant fade. Net result — **fixed-capacity
+substrate** что **более precisely calibrated** через years, не
+**bigger and bigger archive**.
 
-Резонатор lossy by design. **Меньше всего теряет на high-level
-patterns** (твоё состояние, mood, scene category). **Больше всего
-теряет на low-level specifics** (точные пиксели, exact audio).
+Wave-Baddle works так же:
+- Wave layer (substrate weights) — **fixed by architecture**
+- Graph layer — grows initially → stabilizes через D2 decay (embedding-
+  only old) + low-resonance drop
 
-### Аналогия — реставрация картины
+**Total Baddle storage steady state: ~200-300 МБ после нескольких лет
+use.** Достижимо на любом personal device. Не cloud-scale, не растёт
+бесконечно.
 
-Старая картина в музее. Сохранились главные lines, цветовая палитра,
-композиция. Точные краски где-то деградировали. Но **посетитель
-воспринимает работу художника** — atmosphere, emotion, message.
-Restoration может дорисовать missing parts если нужно.
+### Privacy через design
 
-**Wave storage works так же.**
-- Embedding + state context = **restored painting essentials**
-- Generative reconstruction = **museum restoration filling gaps**
-- Result not original pixels but **carries the essence**
+**Wave layer** privacy via **lossy by design**: substrate captures
+patterns не raw. No event log = no log to leak. Soul file (~30-50 МБ
+weights) — твоя резонансная сигнатура, не видеоархив.
 
-Pixel-perfect playback = **photo of original**. Wave playback =
-**memory of having seen it**. Разные things, разные roles.
+**Graph layer** privacy via **local-first + explicit consent** для
+sharing. Graph nodes encrypted at rest. User controls retention.
 
-### Privacy через lossy by design
-
-**Bonus consequence** lossy storage: privacy preservation.
-
-- **Raw video frames никогда не персистятся** — encoded immediately,
-  raw discarded
-- **Raw audio frames discarded** после feature extraction
-- **Faces не identifiable** в reconstruction (generic features only)
-- **Local processing**: encoders run on-device, embeddings local
-
-Если кто-то получит доступ к T2-T3 — он получит **твою резонансную
-сигнатуру**, не **видеоархив твоей жизни**. Это principal: **lossy
-storage = inherent privacy protection**.
-
-### Forgetting — natural emergence
-
-Conventional storage: explicit DELETE statements. Wave storage:
-**forgetting emerges автоматически** через variance growth.
-
-Если паттерн не reactivated долго — posterior variance медленно
-растёт. Через месяцы wave fingerprint того момента **diffuses**:
-similarity к probe становится non-distinct, recall не возвращает
-этот момент уверенно.
-
-**Это и есть Ebbinghaus forgetting curve** — natural mathematical
-property of Bayesian update process. Не отдельный mechanism, а
-**property of how the system inherently works**.
-
-Bonus: **emotionally salient moments resist forgetting** дольше —
-у них wave fingerprint deeper (Hebbian deepening через repeated
-engagement / high arousal). Это тоже emerges naturally — не
-hardcoded, а consequence of substrate dynamics.
+**Sensors local processing**: encoders run on-device, raw frames /
+audio never persist. **Только encoded contributions** feed wave +
+selective metadata feed graph.
 
 ---
 
