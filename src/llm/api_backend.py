@@ -228,7 +228,8 @@ def update_settings(new: dict):
               "deep_chat_steps", "deep_mode_steps", "deep_diversity_min",
               "deep_chat_infinite", "deep_aperture",
               "dmn_converge_max_steps",
-              "dmn_converge_stall_window", "dmn_converge_max_wall_s"):
+              "dmn_converge_stall_window", "dmn_converge_max_wall_s",
+              "hide_event_kinds"):
         if k in new:
             _settings[k] = new[k]
     _save_settings()

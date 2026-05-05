@@ -411,49 +411,56 @@ function _wrapBriefCard(sectionsHtml) {
 }
 
 // Hide-by-type: события (activity_started, checkin_submitted, goal_created)
-// дублируют data в графе/UI tabs. Юзер может скрыть конкретные kinds через
-// settings — chat останется чистым, граф/storage не trogается.
+// дублируют data в графе/UI tabs. Юзер скрывает kinds через settings —
+// persistится server-side в settings.json (синхронно между устройствами,
+// в отличие от localStorage).
 const _HIDEABLE_EVENT_TYPES = new Set([
   'activity_started', 'checkin_submitted', 'goal_created',
 ]);
 
+// In-memory cache hide_event_kinds — fetched once на init, updated on toggle.
+let _hideEventKindsCache = null;
+
 function _isCardHidden(card) {
   if (!card || !_HIDEABLE_EVENT_TYPES.has(card.type)) return false;
-  try {
-    const raw = localStorage.getItem('baddle_hide_event_kinds') || '[]';
-    const hidden = JSON.parse(raw);
-    return Array.isArray(hidden) && hidden.includes(card.type);
-  } catch (e) {
-    return false;
-  }
+  if (!Array.isArray(_hideEventKindsCache)) return false;
+  return _hideEventKindsCache.includes(card.type);
 }
 
-function _getHiddenEventKinds() {
+async function _fetchHideEventKinds() {
   try {
-    const raw = localStorage.getItem('baddle_hide_event_kinds') || '[]';
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr : [];
+    const r = await fetch('/settings');
+    const d = await r.json();
+    const arr = d.hide_event_kinds;
+    _hideEventKindsCache = Array.isArray(arr) ? arr : [];
   } catch (e) {
-    return [];
+    _hideEventKindsCache = [];
   }
+  return _hideEventKindsCache;
 }
 
-function _toggleHideEventKind(checkbox) {
+async function _toggleHideEventKind(checkbox) {
   const kind = checkbox?.dataset?.hideEventKind;
   if (!kind) return;
-  const current = new Set(_getHiddenEventKinds());
+  const current = new Set(_hideEventKindsCache || []);
   if (checkbox.checked) {
     current.add(kind);
   } else {
     current.delete(kind);
   }
+  const next = [...current];
+  _hideEventKindsCache = next;  // optimistic local update
   try {
-    localStorage.setItem('baddle_hide_event_kinds', JSON.stringify([...current]));
-  } catch (e) { /* silent */ }
+    await fetch('/settings', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({hide_event_kinds: next}),
+    });
+  } catch (e) { console.warn('[settings] hide_event_kinds save failed:', e); }
 }
 
-function _initHideEventCheckboxes() {
-  const hidden = new Set(_getHiddenEventKinds());
+async function _initHideEventCheckboxes() {
+  const hidden = new Set(await _fetchHideEventKinds());
   document.querySelectorAll('[data-hide-event-kind]').forEach(cb => {
     cb.checked = hidden.has(cb.dataset.hideEventKind);
   });
@@ -1030,20 +1037,20 @@ function assistRenderCard(card) {
     }));
   }
   else if (card.type === 'activity_started') {
-    // Chat → taskplayer: auto-started трекер. Кнопка «отменить» если не хотели.
-    const aid = _esc(card.activity_id || '');
+    // Chat-event: трекер запущен. Cancel button ДРОПНУТ — task remains
+    // active в taskplayer (top of chat) с полноценным stop/switch UI.
+    // На restored card cancel был бы misleading (activity уже могла
+    // stopped'ить).
     const name = _esc(card.activity_name || '');
     const cat = card.category ? ` · ${_esc(card.category)}` : '';
     const mr = card.matched_recurring;
     const mrLine = mr ? `<div class="brief-subtitle" style="margin-top:4px;color:#86efac">♻✓ ${_esc(mr.goal_text)} — ${(mr.progress || {}).done_today || 0}/${(mr.progress || {}).times_per_day || 0}</div>` : '';
-    const cancelBtn = aid ? `<button class="activity-btn" onclick="activityCancelAutoStart('${aid}', this)">отменить</button>` : '';
     wrapper.className = 'assist-msg assist-assistant brief-card';
     wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
       emoji: '▶',
       kind: 'highlight',
       title: `Трекер запущен: ${name}${cat}`,
       body: mrLine,
-      actionsHtml: cancelBtn,
     }));
   }
   else if (card.type === 'checkin_submitted') {
@@ -4361,8 +4368,10 @@ async function assistInit() {
   // Continue button visibility — зависит от localStorage
   _updateContinueBtn();
 
-  // Init hide-event-kind checkboxes из localStorage state
-  try { _initHideEventCheckboxes(); } catch (e) { /* silent */ }
+  // Init hide-event-kind checkboxes + cache из server settings — должно
+  // завершиться ДО _restoreChatHistory чтобы скрытые cards не появлялись
+  // на первом рендере.
+  try { await _initHideEventCheckboxes(); } catch (e) { /* silent */ }
 
   // Restore chat history from server (async fetch)
   await _restoreChatHistory();
