@@ -144,7 +144,10 @@ class DMNRunnersMixin:
         """
         if not self._throttled_idle("_last_dmn_converge", self.DMN_CONVERGE_INTERVAL):
             return None
-        nodes_n = len(_graph.get("nodes", []))
+        # TD #17: count non-closed only — closed session participants не
+        # должны trigger'ить новый converge round фоном. Если все non-closed
+        # < 5, считаем что свежей рефлексии нет, skip пока юзер не подкинет.
+        nodes_n = sum(1 for n in _graph.get("nodes", []) if not n.get("closed"))
         if nodes_n < 5 or nodes_n > 40:
             return None
         # Depth config из settings — юзер может override class-level дефолты

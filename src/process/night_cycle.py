@@ -579,6 +579,16 @@ class NightCycleMixin:
         import random as _r
         from .pump import pump
 
+        # TD #17: skip closed nodes — закрытая мысль не повод для night
+        # cross-batch scout pump pairs.
+        nodes = _graph.get("nodes") or []
+        today_batch_idxs = [
+            i for i in today_batch_idxs
+            if 0 <= i < len(nodes) and not nodes[i].get("closed")
+        ]
+        if not today_batch_idxs:
+            return summary
+
         # Phase 2a — internal pairs (≥ 2 today_batch nodes)
         pairs = list(combinations(today_batch_idxs, 2))
         _r.shuffle(pairs)
@@ -604,13 +614,15 @@ class NightCycleMixin:
             except Exception as e:
                 log.debug(f"[w14.10] internal pump failed {i}-{j}: {e}")
 
-        # Phase 2b — remote associations (today × random old LTM)
-        nodes = _graph.get("nodes") or []
+        # Phase 2b — remote associations (today × random old LTM).
+        # TD #17: skip closed — past collapse participants не повод для
+        # remote bridges (final synthesis этой сессии остаётся открытой).
         today_set = set(int(i) for i in today_batch_idxs)
         old_candidates = [
             i for i, n in enumerate(nodes)
             if i not in today_set
             and n.get("scope") == "graph"
+            and not n.get("closed")
             and n.get("embedding")
         ]
         if old_candidates:

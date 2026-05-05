@@ -399,6 +399,46 @@ def test_cross_batch_remote_uses_old_ltm(clean_graph, force_user_mode_R, monkeyp
     assert len(remote) == 1
 
 
+def test_cross_batch_skips_closed_today_batch(
+        clean_graph, force_user_mode_R, monkeypatch):
+    """TD #17: closed today_batch nodes не trogаются для internal pump pairs."""
+    a = _add_ltm_node("idea-a", [1.0, 0.0])
+    b = _add_ltm_node("idea-b", [0.0, 1.0])
+    # Mark обе closed — past collapse participants
+    _graph["nodes"][a]["closed"] = True
+    _graph["nodes"][b]["closed"] = True
+
+    def fake_pump(i, j, max_iterations=1, **_kw):
+        return {"all_bridges": [{"text": f"bridge {i}-{j}", "quality": 0.9}]}
+    _patch_pump(monkeypatch, fake_pump)
+
+    loop = CognitiveLoop()
+    s = loop._cross_batch_scout([a, b])
+    # Pump не вызывался — обе closed, today_batch отфильтрован в []
+    assert s["internal_pairs_tried"] == 0
+    assert s["remote_pairs_tried"] == 0
+    assert [n for n in _graph["nodes"]
+            if n.get("action_kind") == "cross_batch_insight"] == []
+
+
+def test_cross_batch_remote_skips_closed_old_ltm(
+        clean_graph, force_user_mode_R, monkeypatch):
+    """TD #17: closed old LTM nodes исключены из remote candidates."""
+    new_idx = _add_ltm_node("today", [1.0, 0.0])
+    closed_old = _add_ltm_node("old-closed", [0.0, 1.0])
+    _graph["nodes"][closed_old]["closed"] = True
+
+    def fake_pump(i, j, max_iterations=1, **_kw):
+        return {"all_bridges": [{"text": f"remote {i}-{j}", "quality": 0.9}]}
+    _patch_pump(monkeypatch, fake_pump)
+
+    loop = CognitiveLoop()
+    s = loop._cross_batch_scout([new_idx])
+    # No old candidates — closed_old отфильтрован, remote pairs = 0
+    assert s["remote_pairs_tried"] == 0
+    assert s["remote_bridges_found"] == 0
+
+
 # ── W14.11 synaptic homeostasis ─────────────────────────────────────────
 
 

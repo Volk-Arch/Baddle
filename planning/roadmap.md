@@ -168,13 +168,12 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 Single source of truth для tactical fixes — отклонения от дизайна, hardcoded approximations, legacy entry points. Каждый: «закрыть в wave X» / «осознанно отложен» / «обновить design под реальность».
 
-**Closed history:** 41 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Phase D полностью closed. todo-21 +5 (TD #7 sensor stream migration, TD #2 refine source extended, TD #24 _briefActionHtml extracted, TD #3 analogy answer async, TD #49 category keywords shared base). Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
+**Closed history:** 41 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Phase D полностью closed. todo-21 +6 (TD #7 sensor stream migration, TD #2 refine source extended, TD #24 _briefActionHtml extracted, TD #3 analogy answer async, TD #49 category keywords shared base, TD #17 closed-session loop guard). Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
 
 | #   | Угол | Где | Plan |
 | --- | --- | --- | --- |
 | 8 | **Один чат** — убрать legacy entry, оставить единый chat UI | `static/js/assistant.js` + `templates/index.html` | Дублирующая навигация. ~2ч. |
 | 10 | **Карточки в едином стиле** — прямые `appendChild` без единого роута/контракта | `static/js/assistant.js` cards | Единый renderer + endpoint contract. Связано с W17. ~2-3ч. |
-| 17 | **Коллапсы хранить без промежуточных** — если synthesize плохой, intermediate frames всё равно участвуют | `src/process/assistant_exec.py` | После collapse — drop intermediate, keep только final. ~1-2ч. |
 
 ---
 
@@ -190,7 +189,6 @@ Phase D fully drained — todo-20 architectural work закрыт.
 | --- | --- |
 | **#8** | Один чат — UI cleanup, ~2ч |
 | **#10** | Cards единый стиль — связан с W17 split |
-| **#17** | Drop intermediate frames в collapse |
 
 ---
 

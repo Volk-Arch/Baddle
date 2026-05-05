@@ -92,7 +92,8 @@ def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
     import math
     import numpy as np
 
-    # Filter candidates: active hypothesis/thought nodes with embeddings
+    # Filter candidates: active hypothesis/thought nodes with embeddings.
+    # TD #17: skip `closed` — закрытая мысль не повод гонять фоновые мостки.
     candidates = []
     for i, n in enumerate(nodes):
         if n.get("depth", 0) < 0:
@@ -100,6 +101,8 @@ def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
         if n.get("type") not in ("hypothesis", "thought"):
             continue
         if not n.get("embedding"):
+            continue
+        if n.get("closed"):
             continue
         candidates.append(i)
 

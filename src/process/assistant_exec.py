@@ -1255,6 +1255,23 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
                 "nodes_touched": [final_syn.get("node_idx")] if final_syn.get("node_idx") is not None else [],
                 "synthesis": synthesis_text,
             })
+
+            # TD #17: после collapse — session participants `closed=True`.
+            # DMN runners (pump.scout, converge, night cross-batch) пропускают
+            # closed nodes — это закрытая мысль, не повод гонять её фоном по
+            # кругу. Final synthesis остаётся открытой как committed answer
+            # (можно её trogать в будущих recall'ах). Recovery — natural:
+            # юзер пишет новое сообщение → fresh non-closed nodes → loops снова
+            # работают. Convention: field `closed` уже на action nodes для
+            # outcome lifecycle, сейчас расширяется на synthesis participants.
+            final_idx = final_syn.get("node_idx")
+            for idx in session_indices:
+                if idx == final_idx:
+                    continue
+                try:
+                    _graph["nodes"][idx]["closed"] = True
+                except (IndexError, KeyError):
+                    pass
     except Exception as e:
         log.debug(f"[execute_deep] final_collapse failed: {e}")
 
