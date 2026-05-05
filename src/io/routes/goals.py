@@ -34,7 +34,7 @@ def goals_stats():
     return jsonify(goal_stats())
 
 
-from ..state import _push_event_to_chat  # used by goals_add (mode 'Новая цель')
+from ..state import _push_event_card  # used by goals_add (event card)
 
 
 @assistant_bp.route("/goals/add", methods=["POST"])
@@ -62,11 +62,18 @@ def goals_add():
         schedule=d.get("schedule"),
         polarity=d.get("polarity"),
     )
-    # В чат — «я создал цель / привычку / ограничение»
+    # В чат — goal_created card.
     icon = {"oneshot": "🎯", "recurring": "♻", "constraint": "⛔"}.get(kind, "🎯")
     label = {"oneshot": "Новая цель", "recurring": "Новая привычка",
              "constraint": "Новое ограничение"}.get(kind, "Новая цель")
-    _push_event_to_chat(f"{icon} {label}: «{text[:120]}»", mode_name=label)
+    _push_event_card({
+        "type": "goal_created",
+        "icon": icon,
+        "label": label,
+        "text": text[:120],
+        "goal_id": gid,
+        "goal_kind": kind,
+    }, mode_name=label)
     # Action Memory: user создал цель/привычку/ограничение
     try:
         from ...memory.graph_logic import record_action

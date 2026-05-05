@@ -1190,9 +1190,9 @@ def assist_recall():
 
 
 # Goals routes extracted в src/io/routes/goals.py (W14.6b1).
-# /goals/* + /goals/solved/* + _push_event_to_chat helper (используется
+# /goals/* + /goals/solved/* + _push_event_card helper (используется
 # activity/checkin/plans для chat events — W14.6b2 продолжит мигрировать
-# через `from ...goals import _push_event_to_chat`).
+# через `from ...io.state import _push_event_card`).
 
 
 # ── Activity log endpoints (ручной ground-truth трекер) ──────────────

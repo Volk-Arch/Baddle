@@ -410,7 +410,60 @@ function _wrapBriefCard(sectionsHtml) {
   return `<div class="brief-sections">${sectionsHtml}</div>`;
 }
 
+// Hide-by-type: события (activity_started, checkin_submitted, goal_created)
+// дублируют data в графе/UI tabs. Юзер может скрыть конкретные kinds через
+// settings — chat останется чистым, граф/storage не trogается.
+const _HIDEABLE_EVENT_TYPES = new Set([
+  'activity_started', 'checkin_submitted', 'goal_created',
+]);
+
+function _isCardHidden(card) {
+  if (!card || !_HIDEABLE_EVENT_TYPES.has(card.type)) return false;
+  try {
+    const raw = localStorage.getItem('baddle_hide_event_kinds') || '[]';
+    const hidden = JSON.parse(raw);
+    return Array.isArray(hidden) && hidden.includes(card.type);
+  } catch (e) {
+    return false;
+  }
+}
+
+function _getHiddenEventKinds() {
+  try {
+    const raw = localStorage.getItem('baddle_hide_event_kinds') || '[]';
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function _toggleHideEventKind(checkbox) {
+  const kind = checkbox?.dataset?.hideEventKind;
+  if (!kind) return;
+  const current = new Set(_getHiddenEventKinds());
+  if (checkbox.checked) {
+    current.add(kind);
+  } else {
+    current.delete(kind);
+  }
+  try {
+    localStorage.setItem('baddle_hide_event_kinds', JSON.stringify([...current]));
+  } catch (e) { /* silent */ }
+}
+
+function _initHideEventCheckboxes() {
+  const hidden = new Set(_getHiddenEventKinds());
+  document.querySelectorAll('[data-hide-event-kind]').forEach(cb => {
+    cb.checked = hidden.has(cb.dataset.hideEventKind);
+  });
+}
+
 function assistRenderCard(card) {
+  // TD: hide-by-type — return empty fragment если юзер скрыл этот kind.
+  if (_isCardHidden(card)) {
+    return document.createDocumentFragment();
+  }
   const wrapper = document.createElement('div');
   wrapper.className = 'assist-card';
   wrapper.style.cssText = 'align-self:stretch;max-width:100%;margin-bottom:12px;';
@@ -983,13 +1036,37 @@ function assistRenderCard(card) {
     const cat = card.category ? ` · ${_esc(card.category)}` : '';
     const mr = card.matched_recurring;
     const mrLine = mr ? `<div class="brief-subtitle" style="margin-top:4px;color:#86efac">♻✓ ${_esc(mr.goal_text)} — ${(mr.progress || {}).done_today || 0}/${(mr.progress || {}).times_per_day || 0}</div>` : '';
+    const cancelBtn = aid ? `<button class="activity-btn" onclick="activityCancelAutoStart('${aid}', this)">отменить</button>` : '';
     wrapper.className = 'assist-msg assist-assistant brief-card';
     wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
-      emoji: '🎬',
+      emoji: '▶',
       kind: 'highlight',
       title: `Трекер запущен: ${name}${cat}`,
       body: mrLine,
-      actionsHtml: `<button class="activity-btn" onclick="activityCancelAutoStart('${aid}', this)">отменить</button>`,
+      actionsHtml: cancelBtn,
+    }));
+  }
+  else if (card.type === 'checkin_submitted') {
+    // Confirmation card после save check-in. Detail в графе (Action Memory),
+    // в чате — компактная запись о факте.
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: '📝',
+      kind: 'info',
+      title: 'Check-in сохранён',
+      subtitle: _esc(card.summary || ''),
+    }));
+  }
+  else if (card.type === 'goal_created') {
+    // Confirmation card после создания цели/привычки/ограничения.
+    const icon = card.icon || '🎯';
+    const label = _esc(card.label || 'Создано');
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: icon,
+      kind: 'info',
+      title: label,
+      subtitle: `«${_esc(card.text || '')}»`,
     }));
   }
   else if (card.type === 'instance_ack') {
@@ -4283,6 +4360,9 @@ async function assistInit() {
 
   // Continue button visibility — зависит от localStorage
   _updateContinueBtn();
+
+  // Init hide-event-kind checkboxes из localStorage state
+  try { _initHideEventCheckboxes(); } catch (e) { /* silent */ }
 
   // Restore chat history from server (async fetch)
   await _restoreChatHistory();

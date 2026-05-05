@@ -712,6 +712,28 @@ Daily история — Outcome 🪞 Spread.">
       <a href="/lab" class="activity-btn" style="text-decoration:none"
          title="Open Graph Lab (dev/research UI): граф мышления, tick-контроли, chat-режим.">🧪 Graph Lab</a>
     </div>
+
+    <div class="assist-settings-block">
+      <div class="assist-settings-label" style="margin-top:14px">Скрыть события в чате</div>
+      <div style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--text-secondary)">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" data-hide-event-kind="activity_started"
+            onchange="_toggleHideEventKind(this)"> Activity events «▶ Трекер запущен»
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" data-hide-event-kind="checkin_submitted"
+            onchange="_toggleHideEventKind(this)"> Check-in events
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" data-hide-event-kind="goal_created"
+            onchange="_toggleHideEventKind(this)"> Создание целей / привычек / ограничений
+        </label>
+      </div>
+      <div style="font-size:11px;color:var(--text-tertiary);margin-top:6px">
+        Скрытые события всё равно сохраняются в графе и в storage — это только UI-фильтр.
+      </div>
+    </div>
+
     </div>
     <!-- ═══ /Sub-page: Settings ═══ -->
 
