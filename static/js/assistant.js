@@ -380,6 +380,36 @@ function assistAddMsg(role, content, meta, persist) {
 
 // ── Render structured cards ─────────────────────────────────────────────
 
+// Brief-section pattern helper — single source для visual consistency.
+// kind ∈ {info, warn, alert, highlight, neutral} (см. style.css:.brief-section.brief-*)
+//   info=зелёный (positive), warn=оранжевый (caution), alert=красный (danger),
+//   highlight=фиолетовый (insight), neutral=серый (informational).
+// body = optional middle inner HTML (item lists, custom widgets typа textarea).
+// actionsHtml = optional <button> chain; рендерится в .brief-actions.
+// Caller обычно делает:
+//   wrapper.className = 'assist-msg assist-assistant brief-card';
+//   wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({...}));
+function _renderBriefSection({emoji, kind, title, subtitle, body, actionsHtml,
+                                extraAttrs} = {}) {
+  const subtitleHtml = subtitle ? `<div class="brief-subtitle">${subtitle}</div>` : '';
+  const bodyHtml = body || '';
+  const actsHtml = actionsHtml ? `<div class="brief-actions">${actionsHtml}</div>` : '';
+  const attrs = extraAttrs ? ' ' + extraAttrs : '';
+  return `<div class="brief-section brief-${kind || 'neutral'}"${attrs}>
+    <span class="brief-emoji">${emoji || '•'}</span>
+    <div class="brief-body">
+      <div class="brief-title">${title || ''}</div>
+      ${subtitleHtml}
+      ${bodyHtml}
+      ${actsHtml}
+    </div>
+  </div>`;
+}
+
+function _wrapBriefCard(sectionsHtml) {
+  return `<div class="brief-sections">${sectionsHtml}</div>`;
+}
+
 function assistRenderCard(card) {
   const wrapper = document.createElement('div');
   wrapper.className = 'assist-card';
@@ -387,17 +417,17 @@ function assistRenderCard(card) {
 
   if (card.type === 'mode_clarify') {
     // Ask-gate: mode требует ≥N inputs, юзер дал меньше
-    wrapper.innerHTML = `
-      <div style="padding:12px 14px;background:#1c1917;border:1px solid #78350f;border-radius:12px;color:#e4e4e7">
-        <div style="font-size:10px;color:#f59e0b;font-weight:600;margin-bottom:6px">
-          🎯 MODE «${_esc(card.mode_id || '?')}» · нужно больше вводных
-        </div>
-        <div style="font-size:13px;margin-bottom:8px">${_esc(card.question)}</div>
-        <div style="font-size:11px;color:#71717a">
-          Поле <b>${_esc(card.field || '?')}</b> · дано ${card.have || 0} из ${card.need || 2}.
-          Допиши в следующем сообщении — сразу запустим полный режим.
-        </div>
-      </div>`;
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: '🎯',
+      kind: 'warn',
+      title: `Mode «${_esc(card.mode_id || '?')}» · нужно больше вводных`,
+      subtitle: _esc(card.question || ''),
+      body: `<div class="brief-subtitle" style="margin-top:6px">
+        Поле <b>${_esc(card.field || '?')}</b> · дано ${card.have || 0} из ${card.need || 2}.
+        Допиши в следующем сообщении — сразу запустим полный режим.
+      </div>`,
+    }));
     return wrapper;
   }
 
@@ -409,20 +439,20 @@ function assistRenderCard(card) {
       empty: 'первичный контакт',
       phase: 'фазовый сдвиг',
     }[card.deficit_kind] || (card.deficit_kind || '').replace(/^axis_/, 'ось ').replace(/_/g, ' '));
-    wrapper.innerHTML = `
-      <div id="${cardId}" style="padding:12px 14px;background:#0c1220;border:1px solid #1e3a5f;border-radius:12px;color:#e4e4e7">
-        <div style="font-size:10px;color:#60a5fa;font-weight:600;margin-bottom:6px">
-          📡 RESONANCE PROBE · ${_esc(deficitLabel)}
-        </div>
-        <div style="font-size:13px;margin-bottom:10px;line-height:1.4">${_esc(card.title)}</div>
-        <textarea data-probe-text rows="2" placeholder="Ответь свободно, любыми словами"
-                  style="width:100%;background:#18181b;color:#e4e4e7;border:1px solid #27272a;border-radius:6px;padding:8px;font-size:12px;font-family:inherit;resize:vertical;box-sizing:border-box"></textarea>
-        <div style="margin-top:8px;display:flex;gap:6px;justify-content:flex-end">
-          <button data-probe-dismiss style="background:transparent;color:#71717a;border:1px solid #3f3f46;border-radius:6px;padding:5px 12px;font-size:11px;cursor:pointer">Пропустить</button>
-          <button data-probe-submit style="background:#1e40af;color:white;border:none;border-radius:6px;padding:5px 14px;font-size:11px;font-weight:600;cursor:pointer">Ответить</button>
-        </div>
-        <div data-probe-result style="margin-top:8px;font-size:10px;color:#52525b;display:none"></div>
-      </div>`;
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: '📡',
+      kind: 'highlight',
+      title: `Resonance probe · ${_esc(deficitLabel)}`,
+      subtitle: _esc(card.title || ''),
+      body: `<textarea data-probe-text rows="2" placeholder="Ответь свободно, любыми словами"
+                style="width:100%;margin-top:8px;background:rgba(0,0,0,0.3);color:#e4e4e7;border:1px solid #3f3f46;border-radius:6px;padding:8px;font-size:12px;font-family:inherit;resize:vertical;box-sizing:border-box"></textarea>
+              <div data-probe-result style="margin-top:6px;font-size:10px;color:#52525b;display:none"></div>`,
+      actionsHtml: `
+        <button class="activity-btn" data-probe-dismiss>Пропустить</button>
+        <button class="activity-btn activity-btn-primary" data-probe-submit>Ответить</button>`,
+      extraAttrs: `id="${cardId}"`,
+    }));
     const submitBtn = wrapper.querySelector('[data-probe-submit]');
     const dismissBtn = wrapper.querySelector('[data-probe-dismiss]');
     const ta = wrapper.querySelector('[data-probe-text]');
@@ -748,93 +778,105 @@ function assistRenderCard(card) {
   }
 
   if (card.type === 'dialectic') {
-    wrapper.innerHTML = `
-      <div style="padding:14px;background:#1f1f23;border-radius:14px;">
-        <div style="display:flex;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
-          <div style="flex:1;min-width:200px;padding:10px;background:#052e16;border:1px solid #166534;border-radius:10px;">
-            <div style="font-size:10px;color:#10b981;font-weight:600;margin-bottom:4px;">FOR</div>
-            <div style="font-size:13px;color:#e4e4e7;">${_esc(card.thesis)}</div>
-          </div>
-          <div style="flex:1;min-width:200px;padding:10px;background:#1c1917;border:1px solid #78350f;border-radius:10px;">
-            <div style="font-size:10px;color:#f59e0b;font-weight:600;margin-bottom:4px;">AGAINST</div>
-            <div style="font-size:13px;color:#e4e4e7;">${_esc(card.antithesis)}</div>
-          </div>
-        </div>
-        ${card.neutral ? `<div style="padding:10px;background:#1e293b;border:1px solid #334155;border-radius:10px;margin-bottom:10px;">
-          <div style="font-size:10px;color:#94a3b8;font-weight:600;margin-bottom:4px;">NEUTRAL</div>
-          <div style="font-size:12px;color:#cbd5e1;">${_esc(card.neutral)}</div>
-        </div>` : ''}
-        <div style="padding:10px;background:#1e1b4b;border:1px solid #4338ca;border-radius:10px;">
-          <div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:4px;">SYNTHESIS${card.confidence ? ` · confidence ${Math.round(card.confidence*100)}%` : ''}</div>
-          <div style="font-size:13px;color:#e4e4e7;">${_esc(card.synthesis)}</div>
-        </div>
-        ${_feedbackButtons(card.synthesis)}
-      </div>`;
+    const forSection = _renderBriefSection({
+      emoji: '➕', kind: 'info', title: 'For', subtitle: _esc(card.thesis || ''),
+    });
+    const againstSection = _renderBriefSection({
+      emoji: '➖', kind: 'warn', title: 'Against', subtitle: _esc(card.antithesis || ''),
+    });
+    const neutralSection = card.neutral ? _renderBriefSection({
+      emoji: '⚖', kind: 'neutral', title: 'Neutral', subtitle: _esc(card.neutral),
+    }) : '';
+    const synthLabel = `Synthesis${card.confidence ? ` · confidence ${Math.round(card.confidence*100)}%` : ''}`;
+    const synthSection = _renderBriefSection({
+      emoji: '🔮', kind: 'highlight', title: synthLabel,
+      subtitle: _esc(card.synthesis || ''),
+      body: _feedbackButtons(card.synthesis),
+    });
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(
+      forSection + againstSection + neutralSection + synthSection
+    );
   }
   else if (card.type === 'comparison') {
-    const optionsHtml = card.options.map((opt, i) => {
+    const optionsHtml = (card.options || []).map((opt, i) => {
       const isWinner = i === card.winner_idx;
-      const bg = isWinner ? '#1e1b4b' : '#27272a';
-      const border = isWinner ? '#4338ca' : '#3f3f46';
-      const color = isWinner ? '#818cf8' : '#a1a1aa';
       const star = isWinner ? ' ⭐' : '';
-      return `<div style="padding:10px;background:${bg};border:1px solid ${border};border-radius:10px;margin-bottom:6px;">
-        <div style="font-size:13px;color:${color};font-weight:${isWinner ? '600' : '400'};">${_esc(opt)}${star}</div>
-      </div>`;
+      const bg = isWinner ? 'rgba(67,56,202,0.3)' : 'rgba(0,0,0,0.2)';
+      const weight = isWinner ? '600' : '400';
+      const color = isWinner ? '#a5b4fc' : '#a1a1aa';
+      return `<div style="padding:8px 10px;background:${bg};border-radius:6px;margin-top:4px;font-size:13px;color:${color};font-weight:${weight}">${_esc(opt)}${star}</div>`;
     }).join('');
-    wrapper.innerHTML = `
-      <div style="padding:14px;background:#1f1f23;border-radius:14px;">
-        ${optionsHtml}
-        ${card.reason ? `<div style="margin-top:10px;font-size:12px;color:#a1a1aa;"><b style="color:#818cf8;">Почему:</b> ${_esc(card.reason)}</div>` : ''}
-        ${card.risk ? `<div style="margin-top:6px;font-size:12px;color:#f59e0b;"><b>⚠ Риск:</b> ${_esc(card.risk)}</div>` : ''}
-        ${_feedbackButtons([card.reason, card.risk].filter(Boolean).join(' / '))}
-      </div>`;
+    const reasonBlock = card.reason
+      ? `<div class="brief-subtitle" style="margin-top:8px"><b>Почему:</b> ${_esc(card.reason)}</div>`
+      : '';
+    const riskBlock = card.risk
+      ? `<div class="brief-subtitle" style="margin-top:4px;color:#fbbf24"><b>⚠ Риск:</b> ${_esc(card.risk)}</div>`
+      : '';
+    const fbHtml = _feedbackButtons([card.reason, card.risk].filter(Boolean).join(' / '));
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: '⚖',
+      kind: 'highlight',
+      title: 'Сравнение',
+      body: optionsHtml + reasonBlock + riskBlock + (fbHtml ? `<div style="margin-top:8px">${fbHtml}</div>` : ''),
+    }));
   }
   else if (card.type === 'bayesian') {
     const pct = Math.round((card.posterior || card.prior) * 100);
-    const color = pct > 70 ? '#10b981' : pct < 30 ? '#ef4444' : '#f59e0b';
-    wrapper.innerHTML = `
-      <div style="padding:14px;background:#1f1f23;border-radius:14px;">
-        <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:10px;">
-          <span style="font-size:10px;color:#52525b;text-transform:uppercase;letter-spacing:1px;">Prior → Posterior</span>
-          <span style="font-size:32px;font-weight:700;color:${color};">${pct}%</span>
-        </div>
-        <div style="font-size:13px;color:#cbd5e1;margin-bottom:8px;">${_esc(card.hypothesis)}</div>
-        ${card.prior_reason ? `<div style="font-size:11px;color:#71717a;font-style:italic;">${_esc(card.prior_reason)}</div>` : ''}
-        ${card.observations && card.observations.length ? `<div style="margin-top:10px;">
-          ${card.observations.map(o => `<div style="font-size:12px;color:#a1a1aa;padding:3px 0;">• ${_esc(o)}</div>`).join('')}
-        </div>` : `<div style="margin-top:10px;font-size:11px;color:#52525b;">Добавь наблюдение чтобы обновить вероятность.</div>`}
-      </div>`;
+    // Color hint via kind: high posterior=info, low=alert, mid=warn.
+    const kind = pct > 70 ? 'info' : pct < 30 ? 'alert' : 'warn';
+    const obsHtml = (card.observations && card.observations.length)
+      ? card.observations.map(o => `<div style="font-size:12px;color:#a1a1aa;padding:3px 0;">• ${_esc(o)}</div>`).join('')
+      : `<div style="font-size:11px;color:#52525b;font-style:italic">Добавь наблюдение чтобы обновить вероятность.</div>`;
+    const priorReason = card.prior_reason
+      ? `<div style="font-size:11px;color:#71717a;font-style:italic;margin-top:4px">${_esc(card.prior_reason)}</div>`
+      : '';
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: `${pct}%`,
+      kind: kind,
+      title: 'Prior → Posterior',
+      subtitle: _esc(card.hypothesis || ''),
+      body: priorReason + `<div style="margin-top:8px">${obsHtml}</div>`,
+    }));
   }
   else if (card.type === 'ideas_list') {
-    const ideasHtml = card.ideas.map(i => `<div style="padding:8px 10px;background:#27272a;border-radius:8px;margin-bottom:4px;font-size:13px;color:#e4e4e7;">${_esc(i)}</div>`).join('');
+    const ideasHtml = (card.ideas || []).map(i =>
+      `<div style="padding:6px 8px;background:rgba(0,0,0,0.2);border-radius:6px;margin-top:4px;font-size:12px;color:#e4e4e7;">${_esc(i)}</div>`
+    ).join('');
     let verifiedHtml = '';
     if (card.verified_first && card.verified_first.synthesis) {
-      verifiedHtml = `<div style="margin-top:10px;padding:10px;background:#1e1b4b;border:1px solid #4338ca;border-radius:10px;">
-        <div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:4px;">SMART DC: «${_esc(card.verified_first.text)}»</div>
-        <div style="font-size:12px;color:#cbd5e1;">${_esc(card.verified_first.synthesis)}</div>
-      </div>`;
+      verifiedHtml = _renderBriefSection({
+        emoji: '🔮',
+        kind: 'highlight',
+        title: `Smart DC: «${_esc(card.verified_first.text)}»`,
+        subtitle: _esc(card.verified_first.synthesis),
+      });
     }
-    wrapper.innerHTML = `
-      <div style="padding:14px;background:#1f1f23;border-radius:14px;">
-        ${ideasHtml}
-        ${verifiedHtml}
-        ${_feedbackButtons((card.verified_first && card.verified_first.synthesis) || (card.ideas || []).join(' / '))}
-      </div>`;
+    const fbHtml = _feedbackButtons((card.verified_first && card.verified_first.synthesis)
+                                     || (card.ideas || []).join(' / '));
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(
+      _renderBriefSection({
+        emoji: '💭',
+        kind: 'neutral',
+        title: 'Идеи',
+        body: ideasHtml + (fbHtml ? `<div style="margin-top:8px">${fbHtml}</div>` : ''),
+      }) + verifiedHtml
+    );
   }
   else if (card.type === 'decompose_suggestion') {
     const cta = _esc(card.cta || 'Разбить');
     const hint = _esc(card.hint || 'Разбить на подзадачи?');
-    const msgEsc = _esc(card.message || '');
-    wrapper.innerHTML = `
-      <div style="padding:10px 14px;background:#1e1b4b;border:1px solid #4338ca;border-radius:12px;display:flex;align-items:center;gap:12px;">
-        <span style="font-size:18px;">↯</span>
-        <div style="flex:1;font-size:13px;color:#c7d2fe;">${hint}</div>
-        <button onclick="_assistInlineDecompose(this, ${JSON.stringify(card.message || '').replace(/"/g, '&quot;')})"
-          style="background:#4f46e5;color:white;border:0;padding:6px 14px;border-radius:8px;font-size:13px;cursor:pointer;font-weight:500;">
-          ${cta}
-        </button>
-      </div>`;
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: '↯',
+      kind: 'highlight',
+      title: hint,
+      actionsHtml: `<button class="activity-btn activity-btn-primary"
+        onclick="_assistInlineDecompose(this, ${JSON.stringify(card.message || '').replace(/"/g, '&quot;')})">${cta}</button>`,
+    }));
   }
   else if (card.type === 'intent_confirm') {
     // Draft-confirm карточка: router распознал new_recurring/new_constraint/new_goal,
@@ -872,28 +914,26 @@ function assistRenderCard(card) {
       </div>`;
   }
   else if (card.type === 'sync_seeking_msg') {
-    // Active sync-seeking: Baddle пишет первым. Мягкая карточка без кнопок,
-    // без push-ощущения. Разные tone дают разные оттенки фона/иконки.
+    // Active sync-seeking: Baddle пишет первым. Tone differentiates:
+    //   caring=info(green) / ambient=highlight(violet) / curious=highlight /
+    //   reference=warn(amber) / simple=neutral. Все теперь через brief-section
+    //   variants — единый visual язык.
     const tone = card.tone || 'simple';
-    const toneStyles = {
-      caring:    { bg: '#052e2b', border: '#065f46', accent: '#34d399' },  // зелёный — забота
-      ambient:   { bg: '#1e1b4b', border: '#312e81', accent: '#a5b4fc' },  // фиолетовый — тихо рядом
-      curious:   { bg: '#1e3a5f', border: '#1d4ed8', accent: '#60a5fa' },  // синий — любопытство
-      reference: { bg: '#422006', border: '#78350f', accent: '#fbbf24' },  // янтарный — отсылка
-      simple:    { bg: '#1f2937', border: '#374151', accent: '#9ca3af' },  // серый — нейтрал
-    };
-    const s = toneStyles[tone] || toneStyles.simple;
+    const toneKind = {
+      caring:    'info',
+      ambient:   'highlight',
+      curious:   'highlight',
+      reference: 'warn',
+      simple:    'neutral',
+    }[tone] || 'neutral';
     const icon = card.icon || '🤲';
-    const hint = card.hint ? `<div style="font-size:10px;color:${s.accent};opacity:0.65;margin-top:8px;letter-spacing:0.3px">${_esc(card.hint)}</div>` : '';
-    wrapper.innerHTML = `
-      <div style="padding:14px 16px;background:${s.bg};border:1px solid ${s.border};border-radius:12px;display:flex;gap:12px;align-items:flex-start">
-        <div style="font-size:22px;line-height:1;flex:0 0 auto;margin-top:2px">${icon}</div>
-        <div style="flex:1;min-width:0">
-          <div style="font-size:14px;color:#e4e4e7;line-height:1.5">${_esc(card.text || '')}</div>
-          ${hint}
-        </div>
-      </div>
-    `;
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: icon,
+      kind: toneKind,
+      title: _esc(card.text || ''),
+      subtitle: card.hint ? _esc(card.hint) : '',
+    }));
   }
   else if (card.type === 'bridge') {
     // Scout/DMN bridge card. Используется и при live alert, и при restore
@@ -902,31 +942,30 @@ function assistRenderCard(card) {
     const b = card.bridge || {};
     const lang = card.lang || 'ru';
     const quality = Math.round((b.quality || 0) * 100);
-    const label = lang === 'ru' ? 'МОСТ НАЙДЕН' : 'BRIDGE FOUND';
     let ab_html = '';
     if (b.text_a && b.text_b) {
       ab_html = `
-        <div style="display:flex;gap:8px;align-items:flex-start;margin-bottom:10px;flex-wrap:wrap">
-          <div style="padding:6px 10px;background:#27272a;border-radius:6px;font-size:12px;flex:1 1 40%;min-width:120px">${_esc(b.text_a)}</div>
+        <div style="display:flex;gap:8px;align-items:flex-start;margin-top:6px;flex-wrap:wrap">
+          <div style="padding:6px 10px;background:rgba(0,0,0,0.3);border-radius:6px;font-size:12px;flex:1 1 40%;min-width:120px">${_esc(b.text_a)}</div>
           <span style="color:#4338ca;font-size:14px;padding-top:6px">⟶</span>
-          <div style="padding:6px 10px;background:#27272a;border-radius:6px;font-size:12px;flex:1 1 40%;min-width:120px">${_esc(b.text_b)}</div>
+          <div style="padding:6px 10px;background:rgba(0,0,0,0.3);border-radius:6px;font-size:12px;flex:1 1 40%;min-width:120px">${_esc(b.text_b)}</div>
         </div>`;
     }
     const axisLabel = lang === 'ru' ? 'Скрытая ось' : 'Hidden axis';
-    const introHtml = card.intro ? `<div class="card-intro">${_esc(card.intro)}</div>` : '';
-    wrapper.innerHTML = `
-      ${introHtml}
-      <div style="padding:14px;background:#1e1b4b;border:1px solid #312e81;border-radius:12px;">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
-          <span style="font-size:16px">🔗</span>
-          <span style="font-size:11px;color:#818cf8;font-weight:600;letter-spacing:0.5px">${label}</span>
-          <span style="font-size:10px;color:#52525b;margin-left:auto">quality: ${quality}%</span>
-        </div>
-        ${ab_html}
-        <div style="font-size:13px;color:#e4e4e7;line-height:1.5">${axisLabel}: <span style="color:#818cf8;font-weight:500">«${_esc(b.text || '')}»</span></div>
-        ${b.synthesis ? `<div style="font-size:12px;color:#cbd5e1;margin-top:8px;font-style:italic;line-height:1.5">${_esc(b.synthesis)}</div>` : ''}
-      </div>
-    `;
+    const synth = b.synthesis
+      ? `<div style="font-size:12px;color:#cbd5e1;margin-top:8px;font-style:italic;line-height:1.5">${_esc(b.synthesis)}</div>`
+      : '';
+    const introHtml = card.intro
+      ? `<div class="card-intro" style="margin-bottom:8px;font-size:12px;color:#a1a1aa">${_esc(card.intro)}</div>`
+      : '';
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = introHtml + _wrapBriefCard(_renderBriefSection({
+      emoji: '🔗',
+      kind: 'highlight',
+      title: `${lang==='ru'?'Мост найден':'Bridge found'} · quality ${quality}%`,
+      subtitle: `${axisLabel}: «${_esc(b.text || '')}»`,
+      body: ab_html + synth,
+    }));
   }
   else if (card.type === 'activity_started') {
     // Chat → taskplayer: auto-started трекер. Кнопка «отменить» если не хотели.
@@ -934,21 +973,15 @@ function assistRenderCard(card) {
     const name = _esc(card.activity_name || '');
     const cat = card.category ? ` · ${_esc(card.category)}` : '';
     const mr = card.matched_recurring;
-    const mrLine = mr ? `<div style="font-size:11px;color:#86efac;margin-top:4px">♻✓ ${_esc(mr.goal_text)} — ${(mr.progress || {}).done_today || 0}/${(mr.progress || {}).times_per_day || 0}</div>` : '';
-    wrapper.innerHTML = `
-      <div style="padding:10px 14px;background:#0c2a3e;border:1px solid #1e40af;border-radius:10px">
-        <div style="display:flex;align-items:center;gap:10px">
-          <span style="font-size:16px">🎬</span>
-          <div style="flex:1;font-size:13px;color:#93c5fd">
-            Трекер запущен: <b>${name}</b>${cat}
-          </div>
-          <button onclick="activityCancelAutoStart('${aid}', this)"
-            style="background:none;border:1px solid #334155;color:#94a3b8;font-size:10px;padding:3px 8px;border-radius:4px;cursor:pointer">
-            отменить
-          </button>
-        </div>
-        ${mrLine}
-      </div>`;
+    const mrLine = mr ? `<div class="brief-subtitle" style="margin-top:4px;color:#86efac">♻✓ ${_esc(mr.goal_text)} — ${(mr.progress || {}).done_today || 0}/${(mr.progress || {}).times_per_day || 0}</div>` : '';
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: '🎬',
+      kind: 'highlight',
+      title: `Трекер запущен: ${name}${cat}`,
+      body: mrLine,
+      actionsHtml: `<button class="activity-btn" onclick="activityCancelAutoStart('${aid}', this)">отменить</button>`,
+    }));
   }
   else if (card.type === 'instance_ack') {
     // Fast-path подтверждение: «✓ засчитал X, прогресс N/M»
@@ -957,29 +990,31 @@ function assistRenderCard(card) {
     const tpd = p.times_per_day || 0;
     const lag = p.lag || 0;
     const lagMark = lag > 0 ? ` · отстаёт ${lag}` : '';
-    wrapper.innerHTML = `
-      <div style="padding:10px 14px;background:#052e16;border:1px solid #14532d;border-radius:10px;display:flex;align-items:center;gap:10px;">
-        <span style="font-size:16px">♻✓</span>
-        <div style="flex:1;font-size:13px;color:#86efac">
-          «${_esc(card.goal_text || '')}» — <b>${done}/${tpd}</b>${lagMark}
-        </div>
-      </div>`;
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: '♻✓',
+      kind: 'info',
+      title: `«${_esc(card.goal_text || '')}»`,
+      subtitle: `<b>${done}/${tpd}</b>${lagMark}`,
+    }));
   }
   else if (card.type === 'constraint_violation') {
-    const v = (card.violations || []).map(x => _esc(x.text)).join(', ');
-    wrapper.innerHTML = `
-      <div style="padding:10px 14px;background:#450a0a;border:1px solid #7f1d1d;border-radius:10px;display:flex;align-items:center;gap:10px;">
-        <span style="font-size:16px">⚠</span>
-        <div style="flex:1;font-size:12px;color:#fca5a5">${_esc(card.text || '')}</div>
-      </div>`;
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: '⚠',
+      kind: 'alert',
+      title: _esc(card.text || ''),
+    }));
   }
   else if (card.type === 'clarify') {
-    wrapper.innerHTML = `
-      <div style="padding:14px;background:#1c1917;border:1px solid #78350f;border-radius:12px;">
-        <div style="font-size:10px;color:#f59e0b;font-weight:600;margin-bottom:6px;letter-spacing:0.5px;">УТОЧНЯЮ</div>
-        <div style="font-size:14px;color:#fbbf24;">${_esc(card.question)}</div>
-        <div style="font-size:11px;color:#a1a1aa;margin-top:8px;">Ответь — я пойму что ты имел в виду.</div>
-      </div>`;
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: '❓',
+      kind: 'warn',
+      title: 'Уточняю',
+      subtitle: _esc(card.question || ''),
+      body: `<div class="brief-subtitle" style="margin-top:6px">Ответь — я пойму что ты имел в виду.</div>`,
+    }));
   }
   else if (card.type === 'profile_clarify') {
     const origAttr = (card.original_message || '').replace(/"/g, '&quot;');
@@ -994,48 +1029,44 @@ function assistRenderCard(card) {
       </div>`;
   }
   else if (card.type === 'habit') {
-    wrapper.innerHTML = `
-      <div style="padding:14px;background:#1f1f23;border-radius:14px;display:flex;align-items:center;gap:16px;">
-        <div style="text-align:center;">
-          <div style="font-size:32px;font-weight:700;color:#10b981;">${card.streak}</div>
-          <div style="font-size:10px;color:#52525b;">streak</div>
-        </div>
-        <div style="flex:1;">
-          <div style="font-size:14px;color:#e4e4e7;margin-bottom:4px;">${_esc(card.habit)}</div>
-          <div style="font-size:11px;color:#71717a;">${_esc(card.message || '')}</div>
-        </div>
-      </div>`;
+    // streak number — large emoji equivalent через брифинг pattern.
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: `🔥${card.streak}`,
+      kind: 'info',
+      title: _esc(card.habit),
+      subtitle: _esc(card.message || ''),
+    }));
   }
   // ── TD #10: alert handlers больше не делают inline createElement —
   // карточки идут через assistRenderCard. Backend alerts передаются как card
   // напрямую (поле type matches), либо обернутый в card-shaped object на JS-стороне.
   else if (card.type === 'plan_reminder') {
-    wrapper.className = 'assist-msg assist-assistant';
-    wrapper.style.cssText = 'max-width:90%;padding:12px 14px;background:#1c1917;border:1px solid #78350f;border-radius:12px;margin-bottom:12px;';
     const cat = card.plan_category
-      ? `<span style="font-size:10px;color:#a1a1aa;background:#27272a;padding:2px 6px;border-radius:4px;margin-left:6px">${_esc(card.plan_category)}</span>`
+      ? ` · <span style="opacity:0.7">${_esc(card.plan_category)}</span>`
       : '';
-    wrapper.innerHTML = `
-      <div style="font-size:10px;color:#f59e0b;font-weight:600;margin-bottom:6px">⏰ НАПОМИНАНИЕ · через ${card.minutes_before} мин</div>
-      <div style="font-size:14px;color:#e4e4e7;margin-bottom:10px">${_esc(card.plan_name)}${cat}</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: '⏰',
+      kind: 'warn',
+      title: `Напоминание · через ${card.minutes_before} мин`,
+      subtitle: `${_esc(card.plan_name)}${cat}`,
+      actionsHtml: `
         <button class="activity-btn activity-btn-primary" onclick="planReminderStart('${_esc(card.plan_id)}','${_esc(card.plan_name)}','${_esc(card.plan_category || '')}','${_esc(card.for_date || '')}',this)">Начать сейчас</button>
         <button class="activity-btn" onclick="planSkipClick('${_esc(card.plan_id)}','${_esc(card.for_date || '')}'); this.closest('.assist-msg').remove()">Пропустить</button>
-        <button class="activity-btn" onclick="this.closest('.assist-msg').remove()">Позже</button>
-      </div>`;
+        <button class="activity-btn" onclick="this.closest('.assist-msg').remove()">Позже</button>`,
+    }));
   }
   else if (card.type === 'evening_retro') {
-    wrapper.className = 'assist-msg assist-assistant';
-    wrapper.style.cssText = 'max-width:95%;padding:14px 16px;background:#1e1b4b;border:1px solid #4338ca;border-radius:12px;margin-bottom:12px;';
     const un = card.unfinished || [];
     const unList = un.length ? un.map(u => {
       const t = u.planned_ts ? new Date(u.planned_ts*1000).toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'}) : '';
-      return `<div style="padding:6px 10px;background:#27272a;border-radius:6px;margin-bottom:4px;display:flex;gap:8px;font-size:12px">
+      return `<div style="padding:6px 8px;background:rgba(0,0,0,0.2);border-radius:6px;margin-top:4px;display:flex;gap:8px;font-size:12px">
         <span style="color:#71717a;min-width:42px">${t}</span>
         <span style="flex:1;color:#e4e4e7">${_esc(u.name)}</span>
         <button class="activity-btn" style="padding:2px 8px" onclick="planSkipClick('${_esc(u.id)}','', event).then(() => this.closest('.assist-msg').querySelector('.retro-refresh')?.click())">пропустить</button>
       </div>`;
-    }).join('') : '<div style="color:#10b981;font-size:12px">Всё выполнено!</div>';
+    }).join('') : '<div style="color:#86efac;font-size:12px;margin-top:4px">Всё выполнено!</div>';
 
     const ts = card.task_summary;
     let taskSummaryHtml = '';
@@ -1043,24 +1074,26 @@ function assistRenderCard(card) {
       const renderRow = (label, items, color) => {
         if (!items?.length) return '';
         const list = items.slice(0, 5).map(t =>
-          `<span style="display:inline-block;padding:2px 8px;background:#27272a;border-radius:10px;margin:2px;font-size:11px;color:#e4e4e7">${_esc((t.text||'').slice(0,40))}</span>`
+          `<span style="display:inline-block;padding:2px 8px;background:rgba(0,0,0,0.3);border-radius:10px;margin:2px;font-size:11px;color:#e4e4e7">${_esc((t.text||'').slice(0,40))}</span>`
         ).join('');
         const more = items.length > 5 ? ` <span style="color:#71717a;font-size:11px">+${items.length-5}</span>` : '';
         return `<div style="margin-bottom:6px"><span style="color:${color};font-size:11px;font-weight:600">${label} (${items.length}):</span> ${list}${more}</div>`;
       };
-      taskSummaryHtml = `<div style="margin-bottom:10px;padding:8px;background:#0c0a18;border-radius:6px">
-        <div style="color:#a78bfa;font-size:10px;font-weight:600;margin-bottom:6px">📋 ЗАДАЧИ</div>
-        ${renderRow('Сделано', ts.done, '#10b981')}
-        ${renderRow('Незакончено', ts.touched, '#f59e0b')}
-        ${renderRow('Отложено', ts.deferred, '#71717a')}
-      </div>`;
+      taskSummaryHtml = _renderBriefSection({
+        emoji: '📋',
+        kind: 'highlight',
+        title: 'Задачи',
+        body: renderRow('Сделано', ts.done, '#10b981')
+            + renderRow('Незакончено', ts.touched, '#f59e0b')
+            + renderRow('Отложено', ts.deferred, '#71717a'),
+      });
     }
 
     const needing = card.tasks_needing_estimate;
-    let estimatePromptHtml = '';
+    let estimateSection = '';
     if (needing && needing.length) {
       const items = needing.map(t => `
-        <div style="margin-bottom:8px;padding:6px 8px;background:#27272a;border-radius:6px">
+        <div style="margin-top:6px;padding:6px 8px;background:rgba(0,0,0,0.3);border-radius:6px">
           <div style="color:#e4e4e7;font-size:12px;margin-bottom:4px">${_esc((t.text||'').slice(0,80))}</div>
           <div style="display:flex;gap:4px">
             <button class="activity-btn" style="padding:2px 8px;font-size:11px"
@@ -1071,83 +1104,87 @@ function assistRenderCard(card) {
                     onclick="retroSetComplexity('${_esc(t.id)}', 0.8, this)">🔴 сложно</button>
           </div>
         </div>`).join('');
-      estimatePromptHtml = `<div style="margin-bottom:10px;padding:8px;background:#1a1410;border-radius:6px;border:1px solid #92400e">
-        <div style="color:#fbbf24;font-size:10px;font-weight:600;margin-bottom:6px">⏱ ОЦЕНИ СЛОЖНОСТЬ</div>
-        <div style="color:#a1a1aa;font-size:11px;margin-bottom:8px">Без оценки калибровка не работает. ${needing.length} ${needing.length === 1 ? 'задача' : 'задач'} ждут.</div>
-        ${items}
-      </div>`;
+      estimateSection = _renderBriefSection({
+        emoji: '⏱',
+        kind: 'warn',
+        title: 'Оцени сложность',
+        subtitle: `Без оценки калибровка не работает. ${needing.length} ${needing.length === 1 ? 'задача' : 'задач'} ждут.`,
+        body: items,
+      });
     }
 
-    wrapper.innerHTML = `
-      <div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:8px">🌙 РЕТРО ДНЯ</div>
-      <div style="font-size:13px;color:#e4e4e7;margin-bottom:10px">${_esc(card.text || '')}</div>
-      <div style="margin-bottom:10px">${unList}</div>
-      ${taskSummaryHtml}
-      ${estimatePromptHtml}
-      <div style="display:flex;gap:8px">
+    const mainSection = _renderBriefSection({
+      emoji: '🌙',
+      kind: 'highlight',
+      title: 'Ретро дня',
+      subtitle: _esc(card.text || ''),
+      body: unList,
+      actionsHtml: `
         <button class="activity-btn activity-btn-primary" onclick="openCheckin()">Открыть check-in</button>
         <button class="activity-btn retro-refresh" style="display:none" onclick="planRender()">refresh</button>
-        <button class="activity-btn" onclick="this.closest('.assist-msg').remove()">Позже</button>
-      </div>`;
+        <button class="activity-btn" onclick="this.closest('.assist-msg').remove()">Позже</button>`,
+    });
+
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(mainSection + taskSummaryHtml + estimateSection);
   }
   else if (card.type === 'dmn_research_intro') {
-    // Wrapper: intro div + nested deep_research card. Recursive render через
-    // assistRenderCard для inner card.
-    wrapper.className = 'assist-msg assist-assistant';
-    wrapper.style.cssText = 'max-width:95%;margin-bottom:12px;';
-    const intro = document.createElement('div');
-    intro.style.cssText = 'padding:10px 14px;background:#1e1b4b;border-left:3px solid #818cf8;border-radius:10px;margin-bottom:8px;font-size:13px;color:#e4e4e7';
-    intro.innerHTML = `<div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:4px">🧠 DMN AUTONOMOUS RESEARCH</div>
-      Пока ты не смотрел, я разобрала цель <b>«${_esc(card.goal_text || '')}»</b> —
-      ${card.nodes_created || 0} новых нод за ${card.trace_len || 0} шагов.`;
-    wrapper.appendChild(intro);
+    // Wrapper: intro brief-section + nested deep_research card (recursive
+    // render). Inner card получает свой wrapper, intro — отдельная section
+    // в этом же brief-card.
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    const introHtml = _renderBriefSection({
+      emoji: '🧠',
+      kind: 'highlight',
+      title: 'DMN autonomous research',
+      subtitle: `Пока ты не смотрел, я разобрала цель «${_esc(card.goal_text || '')}» — ${card.nodes_created || 0} новых нод за ${card.trace_len || 0} шагов.`,
+    });
+    wrapper.innerHTML = _wrapBriefCard(introHtml);
     if (card.inner_card) {
       const innerEl = assistRenderCard(card.inner_card);
       if (innerEl) wrapper.appendChild(innerEl);
     }
   }
   else if (card.type === 'overloaded_state') {
-    wrapper.style.cssText = 'align-self:stretch;margin-bottom:12px;padding:12px;background:#1c1917;border:1px solid #78350f;border-radius:12px;';
     const pressureText = (typeof card.pressure === 'number')
       ? Math.round(card.pressure * 100) + '/100'
       : '';
     const lang = card.lang || 'ru';
-    wrapper.innerHTML = `
-      <div style="font-size:10px;color:#f59e0b;font-weight:600;margin-bottom:6px;">OVERLOAD · ${pressureText}</div>
-      <div style="font-size:13px;color:#e4e4e7;margin-bottom:10px;">${_esc(card.goal_text || '')}</div>
-      <div style="display:flex;gap:8px;">
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: '🔴',
+      kind: 'alert',
+      title: `Overload · ${pressureText}`,
+      subtitle: _esc(card.goal_text || ''),
+      actionsHtml: `
         <button class="activity-btn activity-btn-primary" onclick="lowEnergyPostpone('${_esc(card.goal_id)}', this)">${lang==='ru'?'Перенести на утро':'Move to morning'}</button>
-        <button class="activity-btn" onclick="this.closest('div[style*=\\'border\\']').remove()">${lang==='ru'?'Нет, сейчас':'No, now'}</button>
-      </div>`;
+        <button class="activity-btn" onclick="this.closest('.assist-msg').remove()">${lang==='ru'?'Нет, сейчас':'No, now'}</button>`,
+    }));
   }
   else if (card.type === 'decompose_preview') {
-    wrapper.className = 'assist-card';
-    wrapper.style.cssText = 'align-self:stretch;margin-bottom:12px;';
     const id = card.id || ('decomp-' + Date.now());
     wrapper.id = id;
     const subgoals = card.subgoals || [];
     const origAttr = JSON.stringify(card.original || '').replace(/"/g, '&quot;');
-    wrapper.innerHTML = `
-      <div style="padding:14px;background:#1f1f23;border-radius:14px;">
-        <div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:8px;">DECOMPOSITION</div>
-        ${subgoals.map((s, i) => `
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
-            <span style="color:#52525b;font-size:11px;">${i+1}.</span>
-            <input type="text" value="${_esc(s)}" class="decomp-sg"
-              style="flex:1;background:#27272a;border:1px solid #3f3f46;border-radius:6px;
-              padding:6px 8px;color:#e4e4e7;font-size:13px;"/>
-          </div>`).join('')}
-        <div style="margin-top:10px;display:flex;gap:8px;">
-          <button onclick="_assistConfirmDecompose('${id}', ${origAttr})"
-            style="background:#4f46e5;color:white;border:0;padding:6px 12px;border-radius:6px;font-size:13px;cursor:pointer;">
-            Создать цель + подзадачи
-          </button>
-          <button onclick="this.parentElement.parentElement.parentElement.remove()"
-            style="background:#27272a;color:#a1a1aa;border:1px solid #3f3f46;padding:6px 12px;border-radius:6px;font-size:13px;cursor:pointer;">
-            Отмена
-          </button>
-        </div>
-      </div>`;
+    const inputsHtml = subgoals.map((s, i) => `
+      <div style="display:flex;align-items:center;gap:8px;margin-top:4px;">
+        <span style="color:#52525b;font-size:11px;">${i+1}.</span>
+        <input type="text" value="${_esc(s)}" class="decomp-sg"
+          style="flex:1;background:rgba(0,0,0,0.3);border:1px solid #3f3f46;border-radius:6px;
+          padding:6px 8px;color:#e4e4e7;font-size:13px;"/>
+      </div>`).join('');
+    wrapper.className = 'assist-msg assist-assistant brief-card';
+    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+      emoji: '↯',
+      kind: 'highlight',
+      title: 'Декомпозиция',
+      body: inputsHtml,
+      actionsHtml: `
+        <button class="activity-btn activity-btn-primary"
+          onclick="_assistConfirmDecompose('${id}', ${origAttr})">Создать цель + подзадачи</button>
+        <button class="activity-btn"
+          onclick="this.closest('.assist-msg').remove()">Отмена</button>`,
+    }));
   }
   else {
     wrapper.innerHTML = `<div style="padding:10px;background:#27272a;border-radius:10px;font-size:12px;color:#71717a;">${_esc(JSON.stringify(card))}</div>`;
