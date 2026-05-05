@@ -682,13 +682,6 @@ function assistRenderCard(card) {
     // food-history, help и т.д. Разницы с morning briefing по стилю нет,
     // просто без header «Доброе утро».
     const sections = card.sections || [];
-    const _briefActionHtml = (actions) => {
-      if (!Array.isArray(actions) || !actions.length) return '';
-      return '<div class="brief-actions">' + actions.map(a => {
-        const fn = _BRIEF_ACTION_MAP[a.action] || 'console.warn';
-        return `<button class="activity-btn activity-btn-primary" onclick="${fn}()">${_esc(a.label || 'OK')}</button>`;
-      }).join('') + '</div>';
-    };
     const sectionsHtml = sections.map(s => {
       const kind = s.kind || 'neutral';
       return `<div class="brief-section brief-${_esc(kind)}">
@@ -731,13 +724,6 @@ function assistRenderCard(card) {
     const sections = card.sections || [];
     const dateStr = new Date().toLocaleDateString('ru-RU',
       { weekday: 'long', day: 'numeric', month: 'long' });
-    const _briefActionHtml = (actions) => {
-      if (!Array.isArray(actions) || !actions.length) return '';
-      return '<div class="brief-actions">' + actions.map(a => {
-        const fn = _BRIEF_ACTION_MAP[a.action] || 'console.warn';
-        return `<button class="activity-btn activity-btn-primary" onclick="${fn}()">${_esc(a.label || 'OK')}</button>`;
-      }).join('') + '</div>';
-    };
     const sectionsHtml = sections.map(s => {
       const kind = s.kind || 'neutral';
       return `<div class="brief-section brief-${_esc(kind)}">
@@ -3870,6 +3856,22 @@ function _briefItemsHtml(items) {
   return `<div class="brief-items" onclick="briefingExpandYesterday(null, event)" title="нажми для подробного пересказа">${html}</div>`;
 }
 
+// Action buttons row для briefing section. Action format — `name:arg1:arg2`,
+// `name` lookups в _BRIEF_ACTION_MAP, args передаются handler'у позиционно.
+// Click adds .acted на parent .brief-section для visual feedback.
+function _briefActionHtml(actions) {
+  if (!Array.isArray(actions) || !actions.length) return '';
+  return '<div class="brief-actions">' + actions.map(a => {
+    const action = a.action || '';
+    const [name, ...args] = action.split(':');
+    const fn = _BRIEF_ACTION_MAP[name] || 'console.warn';
+    const argList = args.length
+      ? args.map(s => `'${s.replace(/'/g, "\\'")}'`).join(',')
+      : '';
+    return `<button class="activity-btn activity-btn-primary" onclick="${fn}(${argList}); this.closest('.brief-section').classList.add('acted')">${_esc(a.label || 'OK')}</button>`;
+  }).join('') + '</div>';
+}
+
 // «Подробнее» в yesterday card → fetch LLM summary + render into card.
 async function briefingExpandYesterday(_arg, ev) {
   // Найти ближайшую section card (все три места рендеринга помечены
@@ -3940,19 +3942,6 @@ function renderMorningBriefingCard(sections, hour) {
   const now = new Date();
   const dateStr = now.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
 
-  const _briefActionHtml = (actions) => {
-    if (!Array.isArray(actions) || !actions.length) return '';
-    return '<div class="brief-actions">' + actions.map(a => {
-      const action = a.action || '';
-      // Format «name:arg1:arg2» — args передаются handler'у. См. _BRIEF_ACTION_MAP.
-      const [name, ...args] = action.split(':');
-      const fn = _BRIEF_ACTION_MAP[name] || 'console.warn';
-      const argList = args.length
-        ? args.map(s => `'${s.replace(/'/g, "\\'")}'`).join(',')
-        : '';
-      return `<button class="activity-btn activity-btn-primary" onclick="${fn}(${argList}); this.closest('.brief-section').classList.add('acted')">${_esc(a.label || 'OK')}</button>`;
-    }).join('') + '</div>';
-  };
   const sectionsHtml = sections.map((s, idx) => {
     const kind = s.kind || 'neutral';
     // W16.4 — probe section: inline textarea + submit к /analogy/answer
