@@ -5,7 +5,8 @@ standalone Polar reader (proven working reference от Игоря).
 
 Pipeline:
     Polar H10 (BLE) → bleakheart HR/ACC notifications → callbacks →
-    HRVManager.rr_buffer + _activity_magnitude + SensorStream pushes
+    HRVManager.rr_buffer (full-fidelity metrics) + SensorStream pushes
+    (substrate + display read через stream)
 
 Зависимости (lazy imports — модуль импортится без bleak установленного):
     pip install bleak bleakheart
@@ -38,8 +39,9 @@ ACC_THROTTLE_S = 1.0           # accelerometer push в stream max 1Hz
 
 class PolarH10Adapter:
     """BLE reader для Polar H10. Pushes RR + ACC + HRV-aggregate в
-    HRVManager (rr_buffer / _activity_magnitude) + SensorStream
-    (push_rr / push_activity / push_hrv_snapshot) с source='polar_h10'.
+    HRVManager.rr_buffer (для full HRV метрик /hrv/metrics endpoint)
+    + SensorStream (push_rr / push_activity / push_hrv_snapshot) с
+    source='polar_h10'.
 
     Lifecycle:
         adapter = PolarH10Adapter(manager)
@@ -64,8 +66,8 @@ class PolarH10Adapter:
         # Asyncio primitives (created в connect() — нужен running loop)
         self._stop_evt: Optional[asyncio.Event] = None
         self._snapshot_task: Optional[asyncio.Task] = None
-        # Throttle для ACC push в stream (manager._activity_magnitude
-        # обновляется на полной частоте).
+        # Throttle для ACC push в stream (raw accelerometer ~50Hz, slowdown
+        # до 1Hz чтобы не перегружать stream + jsonl).
         self._last_acc_push: float = 0.0
 
     # ── Connection lifecycle ──────────────────────────────────────────
@@ -190,8 +192,7 @@ class PolarH10Adapter:
     def _pmd_callback(self, data):
         """data = ('ACC', tstamp, [(x_mg, y_mg, z_mg), ...]).
 
-        Magnitude L2 - 1g (gravity baseline) → manager._activity_magnitude
-        обновляется на полной частоте; SensorStream push throttle 1Hz.
+        Magnitude L2 − 1g (gravity baseline) → SensorStream push throttle 1Hz.
 
         Note: raw axes (x/y/z) **не сохраняются** — Baddle интересует
         scalar activity intensity, не направление движения. Если позже
@@ -209,7 +210,6 @@ class PolarH10Adapter:
             x, y, z = x_mg / 1000.0, y_mg / 1000.0, z_mg / 1000.0
             # L2 norm − gravity baseline; clamp ≥0
             mag = max(0.0, math.sqrt(x * x + y * y + z * z) - 1.0)
-            self._manager.update_activity(mag)
             now = time.time()
             if now - self._last_acc_push >= ACC_THROTTLE_S:
                 self._last_acc_push = now

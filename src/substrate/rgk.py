@@ -929,36 +929,17 @@ class РГК:
         Apple/manual) feed единый stream — substrate видит unified surface.
 
         HRV-snapshot kind only. Subjective check-ins имеют разные шкалы
-        (energy/focus/stress в [0, 100], не [0, 1]) и идут отдельным path.
+        ([0, 100] не [0, 1]) и идут отдельным path.
 
         Returns True если applied какие-то observations.
         """
         from ..sensors.stream import get_stream, KIND_HRV_SNAPSHOT
-        import math as _m
         stream = get_stream()
-        readings = stream.recent(kinds=[KIND_HRV_SNAPSHOT], since_seconds=180)
+        agg = stream.latest_hrv_aggregate(window_s=180, kinds=[KIND_HRV_SNAPSHOT]) or {}
         activity = stream.recent_activity(window_s=60)
-
-        coherence = rmssd = stress = None
-        if readings:
-            now = time.time()
-            tau = 90.0
-            sums: dict = {"coherence": 0.0, "rmssd": 0.0, "stress": 0.0}
-            wsum: dict = {"coherence": 0.0, "rmssd": 0.0, "stress": 0.0}
-            for r in readings:
-                w = max(0.0, r.confidence) * _m.exp(-(now - r.ts) / tau)
-                if w <= 0:
-                    continue
-                for k in sums:
-                    v = (r.metrics or {}).get(k)
-                    if v is None:
-                        continue
-                    sums[k] += w * float(v)
-                    wsum[k] += w
-            coherence = sums["coherence"] / wsum["coherence"] if wsum["coherence"] > 0 else None
-            rmssd = sums["rmssd"] / wsum["rmssd"] if wsum["rmssd"] > 0 else None
-            stress = sums["stress"] / wsum["stress"] if wsum["stress"] > 0 else None
-
+        coherence = agg.get("coherence")
+        rmssd = agg.get("rmssd")
+        stress = agg.get("stress")
         if coherence is None and rmssd is None and stress is None and activity is None:
             return False
         self.u_hrv(coherence=coherence, rmssd=rmssd, stress=stress, activity=activity)

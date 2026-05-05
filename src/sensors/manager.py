@@ -223,10 +223,6 @@ class HRVManager:
         if activity is not None:
             self._activity_magnitude = max(0.0, min(5.0, float(activity)))
 
-    def update_activity(self, magnitude: float):
-        """Called by Polar reader (real accelerometer): передаёт mag ≈ |accel|−g."""
-        self._activity_magnitude = max(0.0, min(5.0, float(magnitude)))
-
     # ── Data access ────────────────────────────────────────────────────
 
     def get_rr_intervals(self) -> list:
@@ -243,10 +239,25 @@ class HRVManager:
         return metrics
 
     def get_baddle_state(self) -> Dict:
-        """HRV + activity → rgk feed signals. activity_magnitude проходит как
-        отдельный канал; activity_zone deriveится в rgk.activity_zone()."""
-        state = hrv_to_baddle_state(self.get_metrics())
-        state["activity_magnitude"] = round(float(self._activity_magnitude), 3)
+        """HRV + activity from SensorStream — read facade (TD #7 follow-up).
+
+        Все adapters (Polar/Apple/sim) пушат в stream через push_*. Manager
+        служит read proxy чтобы legacy callers (state.py / briefings /
+        cognitive_loop / detectors) не знали про stream API. Filters
+        HRV-snapshot kind only — subjective шкалы [0, 100] идут отдельно.
+        """
+        from .stream import get_stream, KIND_HRV_SNAPSHOT
+        stream = get_stream()
+        agg = stream.latest_hrv_aggregate(window_s=180,
+                                          kinds=[KIND_HRV_SNAPSHOT]) or {}
+        activity = stream.recent_activity(window_s=60) or 0.0
+        state = hrv_to_baddle_state({
+            "rmssd": agg.get("rmssd"),
+            "coherence": agg.get("coherence"),
+            "heart_rate": agg.get("heart_rate"),
+            "lf_hf_ratio": agg.get("lf_hf_ratio"),
+        })
+        state["activity_magnitude"] = round(float(activity), 3)
         return state
 
     def get_status(self) -> Dict:

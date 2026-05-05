@@ -172,6 +172,44 @@ def test_refresh_hrv_from_stream_skips_subjective(mock_prior):
     stream.clear_memory()
 
 
+def test_manager_get_baddle_state_reads_stream():
+    """TD #7 follow-up: manager.get_baddle_state — facade поверх stream.
+
+    Не зависит от mgr.rr_buffer / mgr._activity_magnitude. Любой adapter
+    что пушит в stream → reflected в display state.
+    """
+    import time
+    from src.sensors.manager import HRVManager
+    from src.sensors.stream import (
+        get_stream, SensorReading, KIND_HRV_SNAPSHOT, KIND_ACTIVITY,
+        SOURCE_POLAR,
+    )
+
+    stream = get_stream()
+    stream.clear_memory()
+    now = time.time()
+    stream.push(SensorReading(
+        ts=now, source=SOURCE_POLAR, kind=KIND_HRV_SNAPSHOT,
+        metrics={"coherence": 0.65, "rmssd": 45.0, "heart_rate": 72.0},
+        confidence=1.0,
+    ), persist=False)
+    stream.push(SensorReading(
+        ts=now, source=SOURCE_POLAR, kind=KIND_ACTIVITY,
+        metrics={"magnitude": 0.8}, confidence=1.0,
+    ), persist=False)
+
+    mgr = HRVManager()  # fresh instance, rr_buffer empty, no simulator
+    state = mgr.get_baddle_state()
+    # Derived через hrv_to_baddle_state — stress/coherence/energy_recovery
+    assert state["coherence"] == 0.65
+    assert state["rmssd"] == 45.0
+    assert state["heart_rate"] == 72.0
+    assert state["activity_magnitude"] == 0.8
+    # energy_recovery = derived from rmssd + coherence
+    assert state["energy_recovery"] is not None
+    stream.clear_memory()
+
+
 # ── Engagement / feedback / plan / chat ──────────────────────────────────
 
 

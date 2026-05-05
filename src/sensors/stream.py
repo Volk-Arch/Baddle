@@ -160,18 +160,22 @@ class SensorStream:
                 out.append(r)
             return out
 
-    def latest_hrv_aggregate(self, window_s: float = 180) -> Optional[dict]:
+    def latest_hrv_aggregate(self, window_s: float = 180,
+                              kinds: Optional[Iterable[str]] = None) -> Optional[dict]:
         """Weighted average HRV-метрик за окно.
 
         Вес = confidence × exp(-age/τ), τ = window_s/2.
-        Если источников нет — None. Если есть только subjective (manual
-        checkin) — возвращаем его как fallback (stress/energy как proxy).
+        Если источников нет — None.
+
+        kinds: какие kinds включать. Default = [HRV_SNAPSHOT, SUBJECTIVE]
+        (mix с manual fallback). Pass [HRV_SNAPSHOT] чтобы избежать
+        scale-mismatch (subjective stress ∈ [0, 100], hrv_snapshot ∈ [0, 1])
+        — substrate / display feeds должны фильтровать.
         """
         import math
-        readings = self.recent(
-            kinds=[KIND_HRV_SNAPSHOT, KIND_SUBJECTIVE],
-            since_seconds=window_s,
-        )
+        if kinds is None:
+            kinds = [KIND_HRV_SNAPSHOT, KIND_SUBJECTIVE]
+        readings = self.recent(kinds=kinds, since_seconds=window_s)
         if not readings:
             return None
         tau = max(30.0, window_s / 2.0)
