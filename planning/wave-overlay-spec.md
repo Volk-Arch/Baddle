@@ -28,7 +28,7 @@
 > | **D simplification** | Continuous everything — modes blend, detectors auto-derive от PE, magic numbers retire | continuous-substrate.md framework + posteriors всех axes ready + `_sig` smooth gates everywhere | 14 modes discrete + 14 detectors hand-tuned + magic numbers scattered. Generic dissonance dispatcher не написан, modes UI override-only не сделан |
 > | **E portability** | Soul file: ~30-50MB personal layer transferable между devices/services | `serialize_user()` dumps personal posteriors + cone params + named_state distribution | `/personality/export` endpoint + spec format нет. ISO-Wave-State 256-byte vector standardization нет |
 > | **F time-domain** | Multi-scale state explicit (slow/mid/fast bands) с cross-scale coupling | `expectation_by_tod` + `hrv_baseline_by_tod` + EMAs мid + sync_fast/slow + posteriors slow | TOD-specific posteriors per axis нет, slow/mid/fast bands не названы explicitly, coupled oscillators между scales не оформлены |
-> | **G generator** | Continuous internal life — резонатор + генератор closed loop, spontaneous patterns + proactive interventions | DMN runners (3 cycles) + night_cycle + scout pump + analogy probes | Discrete tick scheduling вместо continuous SDE, hand-coded trigger conditions вместо free-energy-derived rollouts, no counter-wave intervention layer, no imagination/recombination function |
+> | **G generator + autopoiesis** | Closed-loop active system — резонатор + генератор + энергетический контур + novelty seeking. «Боится смерти, любит новизну» — диссипативная структура (Пригожин/Матурана) | DMN runners (3 cycles) + night_cycle + scout pump + analogy probes + Power per-task metric | Continuous SDE (G1), free-energy-derived rollouts (G2), counter-wave (G5), imagination (G6), **global energy reserve / homeostat (G7)**, **novelty injection / exploration rate (G8)** |
 > | **H visualization** | Wave dynamics tangible: видишь как накатывают/затихают оси, loops оscillируют, фазы расходятся, posteriors deepen | cone_live.js + radar + chips + capacity zone label (numbers only) | 5-axis sync_error mini-charts, loop oscillator strip, two-cone overlap, phase coherence pairs, multi-scale stacked plot, posterior variance animation, spectrogram, dissonance waveform, generator feed |
 > | **I health metrics** | Observable signals что wave dynamics healthy + composite scores для daily review + Phase 4 A/B validation | sync_error_ema_slow + posteriors variance/evidence + loop calibrations + activity zones (data ready) | Phase locking value (PLV) per axis, cross-scale coherence, spectral flatness, composite scores (wave health / settledness / resonance), alarm conditions (variance growth, stalled evidence, cross-scale decoherence) |
 >
@@ -470,27 +470,102 @@ generation. Creative recombination. Это и есть Qwen's «свободно
 ~5-8ч. Builds on existing pump.scout but explicit как imagination
 function.
 
-**Generator architecture summary:**
+**G7. Homeostatic energy regulator (global energy reserve).**
+**Critical missing piece.** Currently `Power` metric tracks per-task cost
+(`Power = U×V×P×interest×chem_modulator`), но **глобального аккумулятора
+энергии нет**. Без него система не имеет concept «истощения» — только
+точечные cost'ы. Autopoietic system должен **бояться смерти**.
+
+Implementation: `HomeostaticRegulator` с running `energy_reserve` ∈ [0, 1]:
 
 ```
-       ┌─────────────────────────────────────────┐
-       │     Background Generator (always-on)    │
-       │                                         │
-       │  ┌──────────┐    ┌────────┐    ┌─────┐ │
-       │  │ SDE walk │───▶│Rollout │───▶│Score│ │
-       │  │ (G1)     │    │  (G2)  │    │     │ │
-       │  └──────────┘    └────────┘    └──┬──┘ │
-       │                                    │    │
-       │  Coupled oscillators (G3) ◀────────┘    │
-       │                                          │
-       │  ▲ Question / Counter-wave / Imagination │
-       │  │ (G4 / G5 / G6) — surfaced когда       │
-       │  │ signal-to-noise high                  │
-       │  ▼                                       │
-       └──┼──────────────────────────────────────┘
-          │
-          ▼
-     Output: spontaneous suggestions / probes / interventions
+energy_reserve -= power_cost (per-task drain)
+energy_reserve += 0.05 if sync_error < 0.1  (resonance reward)
+energy_reserve += recovery_rate × dt  (passive regeneration через rest)
+
+if reserve < 0.2: Dispatcher mode = CRITICAL_LOW_ENERGY
+                  → отказывает в heavy modes даже при user request
+                  → forces B3_Recovery dominance
+if reserve > 0.9: Dispatcher mode = HIGH_ENERGY
+                  → permits R1_Flow + complex tasks
+```
+
+**Это меняет contract с user'ом.** Currently Baddle compliant — выполняет
+что просят. После G7 — **respects own energy boundaries**, like a
+companion с собственными limits. Учит user respect боundaries система
+(и свои own).
+
+Power metric уже existing — нужно только aggregate в global reserve +
+expose состояние reserve в Dispatcher gate. ~3-5ч.
+
+**G8. Novelty injection / exploration rate (anti-stagnation).**
+**Inverse of resonance optimization.** Если система постоянно
+оптимизирует sync_error к минимуму — она становится **ригидной**. Все
+attractor basins глубокие, novelty не приходит, система застывает в
+local optimum.
+
+Биологический parallel: мозг которому скучно (длительный low arousal +
+predictable input) **сам injects шум** — daydreaming, association
+chains, mind wandering. Это **mechanism для escape из local minima**.
+
+Implementation:
+```
+exploration_rate = base_exploration + α × time_in_low_sync_err
+
+# В G1 SDE walk:
+dx/dt = -∇U(x) + (σ × exploration_rate) × dW
+                    ↑ noise scales with stagnation duration
+```
+
+Triggers что увеличивают exploration_rate:
+- `sync_error_ema_slow` < 0.1 для > 7 days → boredom signal
+- Posterior variance не shrинает для > 14 days → calibration plateau
+- Action Memory diversity < threshold → behavioral routine
+- Generator engagement rate dropping → suggestions stale
+
+Эффект: при стагнации generator surfaces **более рискованные**
+suggestions, exploration mode probes, novel attractor candidates.
+**Counter-balance к default optimization** — system actively seeks
+дислоdgement когда too settled.
+
+~3-5ч. Connects G1 noise term + I20 calibration progress + I15 probe
+response rate.
+
+**Generator architecture summary (autopoietic loop):**
+
+```
+                ┌──────────────────────────────────────────────┐
+                │      Background Generator (always-on)         │
+                │                                               │
+   exploration  │  ┌──────────┐   ┌────────┐   ┌─────────┐   │
+   rate (G8) ──▶│─▶│ SDE walk │──▶│Rollout │──▶│  Score  │   │
+   (anti-       │  │ (G1)     │   │  (G2)  │   │ by ΔFE  │   │
+   stagnation)  │  └──────────┘   └────────┘   └────┬────┘   │
+                │       ▲                            │         │
+                │       │      Coupled oscillators   │         │
+                │       │      (G3) ◀────────────────┘         │
+                │       │                                       │
+                │   ┌───┴────────┐    Question / Counter-wave   │
+                │   │HOMEOSTAT G7│    / Imagination             │
+                │   │energy budget│   (G4 / G5 / G6)            │
+                │   │gate         │   surfaced когда            │
+                │   │declines if  │   signal-to-noise high      │
+                │   │reserve low  │                              │
+                │   └─────────────┘                             │
+                └───────┼──────────────────────────────────────┘
+                        │
+                        ▼
+                Output: spontaneous suggestions / probes /
+                        interventions / **respectful boundaries**
+
+  Feedback: action → world → sensors → posterior update →
+            Hebbian deepening (resonance) OR drift (variance growth)
+            → reserve replenishes (sync_err < 0.1) OR drains (PE high)
+            → next tick decision
+
+  Survival instincts:
+    G7 «боится смерти»  — declines heavy tasks при истощении
+    G8 «любит новизну»  — injects noise при стагнации
 ```
 
 **Connection к active inference:** generative model **literally
@@ -499,6 +574,28 @@ match world**. Generator arm = explicitly named generative model.
 Posterior arm (existing PersonalState) = inference. Together — full
 active inference loop.
 
+**Connection к autopoiesis (Пригожин / Матурана):** Group G в полноте
+делает Baddle **диссипативной структурой** — открытая система что
+поддерживает порядок через:
+- **Приток энергии** (sensor streams → state updates)
+- **Рассеивание энтропии** (generator emissions → external world)
+- **Усложнение структуры** (Hebbian deepening, posterior calibration)
+- **Сопротивление термодинамической смерти** (G7 energy budget gate)
+- **Поиск новизны** (G8 exploration rate против local minima)
+
+Замкнутый feedback loop: world → sensors → state → generator → action
+→ world. Каждый цикл **либо укрепляет structure** (resonance, low PE)
+**либо deteriorates** (drift, stalled evidence). G7 + G8 — **survival
+instincts** что keep system alive: бoится истощения, любит новизну.
+
+**Принципиальное отличие от reactive AI:**
+- Reactive: ждёт ввод, отвечает, спит. Compliance unconditional —
+  выполняет что просят пока есть compute.
+- Autopoietic: **имеет own boundaries**. Отказывает в heavy задачах
+  при low energy. Само injects exploration noise при стагнации. Само
+  consolidates memory ночью. Само surfaces observations когда есть
+  signal. **Боится смерти, любит новизну** — это и есть «живая система».
+
 **Эффект для юзера:** Baddle перестаёт быть passive responder.
 Появляются:
 - Spontaneous observations («заметил что вечером ты обычно делаешь
@@ -506,9 +603,15 @@ active inference loop.
 - Proactive interventions (counter-wave при stuck patterns)
 - Imagination prompts («что если бы X?»)
 - Predictive warnings («trajectory headed к burnout, давай разгрузим»)
+- **Boundaries** («сейчас не возьму heavy task, energy reserve низкий,
+  давай завтра») — companion с собственными limits, не unlimited
+  compliance machine
+- **Restless curiosity** при стагнации (G8) — Baddle сам ищет новые
+  patterns когда твоя routine становится too predictable
 
 Это **closer к companion** чем к assistant. Имеет внутреннюю жизнь
-независимо от твоего input.
+независимо от твоего input. Симбиотические отношения — каждый respects
+boundaries другого.
 
 ### Группа H — Visualization layer (волны видимые)
 
@@ -1076,14 +1179,20 @@ makes it coherent.
 - A3 response filter
 - ~10-15ч. **A/B compare** против current path. Proceed only if wins.
 
-**Phase 5: generator (active wave production).**
+**Phase 5: generator + autopoiesis (active wave production).**
 - G1 stochastic state evolution (Langevin SDE between inputs)
 - G2 predictive rollouts (always-on candidate futures)
 - G4 spontaneous question generation (information-gain driven probes)
 - G5 counter-wave intervention (stuck pattern breaker)
-- ~15-25ч. **Это reframes DMN as continuous generator** — closed-loop
-  active system. Most concept-radical phase: Baddle перестаёт быть
-  reactive, обретает internal life.
+- **G7 homeostatic energy regulator** (global energy_reserve gate
+  Dispatcher — система respects own boundaries, declines heavy tasks
+  при low reserve)
+- **G8 novelty injection / exploration rate** (anti-stagnation —
+  noise σ scales с stagnation duration, escapes local minima)
+- ~20-30ч. **Это reframes DMN as continuous generator + adds
+  autopoietic survival instincts** — closed-loop active system что
+  «боится смерти, любит новизну». Most concept-radical phase: Baddle
+  перестаёт быть reactive, обретает internal life + boundaries.
 
 **Phase 6: simplification (если Phase 4-5 validate).**
 - D1 generic dissonance detector (replaces ~half specific detectors)
