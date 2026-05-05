@@ -30,6 +30,7 @@
 > | **F time-domain** | Multi-scale state explicit (slow/mid/fast bands) с cross-scale coupling | `expectation_by_tod` + `hrv_baseline_by_tod` + EMAs мid + sync_fast/slow + posteriors slow | TOD-specific posteriors per axis нет, slow/mid/fast bands не названы explicitly, coupled oscillators между scales не оформлены |
 > | **G generator** | Continuous internal life — резонатор + генератор closed loop, spontaneous patterns + proactive interventions | DMN runners (3 cycles) + night_cycle + scout pump + analogy probes | Discrete tick scheduling вместо continuous SDE, hand-coded trigger conditions вместо free-energy-derived rollouts, no counter-wave intervention layer, no imagination/recombination function |
 > | **H visualization** | Wave dynamics tangible: видишь как накатывают/затихают оси, loops оscillируют, фазы расходятся, posteriors deepen | cone_live.js + radar + chips + capacity zone label (numbers only) | 5-axis sync_error mini-charts, loop oscillator strip, two-cone overlap, phase coherence pairs, multi-scale stacked plot, posterior variance animation, spectrogram, dissonance waveform, generator feed |
+> | **I health metrics** | Observable signals что wave dynamics healthy + composite scores для daily review + Phase 4 A/B validation | sync_error_ema_slow + posteriors variance/evidence + loop calibrations + activity zones (data ready) | Phase locking value (PLV) per axis, cross-scale coherence, spectral flatness, composite scores (wave health / settledness / resonance), alarm conditions (variance growth, stalled evidence, cross-scale decoherence) |
 >
 > **Validation criterion:** не «does wave outperform reactive?», но **«does
 > completion make existing patterns coherent?»**. Качественный shift в
@@ -603,6 +604,188 @@ add как concept progresses.
 ~3-4ч. Можно делать параллельно с любой другой phase — pure UI
 addition, no backend coupling.
 
+### Группа I — Health metrics (мониторинг «всё ли хорошо»)
+
+**Без метрик нет validation.** Wave overlay — большой architectural shift,
+нужны observable signals что system действительно лучше работает после
+каждой phase. Plus health metrics в running production — early warnings
+когда что-то deteriorates (sensor drift, posterior corruption, generator
+malfunction).
+
+Большинство metric'ов **computable от existing data** — `mean_pe_*`
+EMAs, posterior `(mean, variance, evidence_count)`, loop calibrations,
+sync_error history. Просто expose через endpoint + aggregate trends.
+
+#### Substrate-derived (existing data, ready to expose)
+
+**I1. Sync_error_ema_slow trend.** Already prime directive. Daily/weekly
+trend visible. Decreasing = system better at predicting user. **Это
+already в production**, просто wave overlay даёт extra context.
+
+**I2. Free energy aggregate.** Sum of PE channels weighted. Friston
+primary metric. Daily trend = total prediction error. Decrease = active
+inference loop working. ~30мин (just expose endpoint).
+
+**I3. Posterior variance per axis.** `personal[axis].variance` уже
+tracked. Trend over weeks = calibration progress. Healthy = steady
+shrinkage до stable (CLT minimum reached, then asymptotic). ~30мин.
+
+**I4. Posterior evidence accumulation rate.** `evidence_count` growth
+per axis per day. Steady = data flowing. Stalled = sensor offline или
+bad mappings. **Sentinel metric** — поймает silent degradation. ~30мин.
+
+**I5. Loop calibration multipliers.** B4_Calibration уже tracks
+`weight_multiplier` per loop. >1.0 = loop effectively reduces sync_err.
+Below 1.0 = loop not helping (или specific conditions). Per-loop trend.
+~30мин (already в `_loop_calibrations`, expose).
+
+**I6. Activity zone distribution.** % time в green/yellow/red zones
+(daily/weekly). Healthy = mostly green с brief stress events что
+resolve. Sustained yellow/red = chronic load. ~30мин.
+
+**I7. Mode oscillation frequency.** How often `user.mode` flips R↔C
+per day. Healthy range (1-10/day). Too rare (= stuck) или too often
+(= chaotic). Trivial to track. ~30мин.
+
+**I8. Recovery time from R2_Stress dominance.** Median time from R2
+peak к B-loop dominance return. PersonalState `personal_tau_s` уже
+tracks recovery. Expose as resilience metric. ~1ч.
+
+#### Wave-specific (новые с overlay, light compute)
+
+**I9. Phase locking value (PLV) — user vs system per axis.** Direct
+resonance measurement. Sliding window 5-min: `PLV = |mean(e^(i·Δφ))|`
+where Δφ = phase difference. Range [0, 1]: 1 = phase-locked
+(resonance), 0 = independent. Per-axis + aggregate. **Это самый
+концептуально-чистый wave metric.** ~2-3ч (need phase tracking, partly
+есть в `phase_per_axis()`).
+
+**I10. Cross-scale coherence.** Phase coherence между slow / mid / fast
+bands за same axis. Healthy = locked (slow drives mid drives fast,
+harmonic structure). Decoherence = fragmented state. ~2-3ч (после
+multi-scale explicit).
+
+**I11. Spectral flatness of state evolution.** FFT of state vector
+trajectory over rolling 30-min. Lower = more periodic/stable. Higher
+= noise-dominated. Personal baseline. Drop = depression-like flatlining.
+Spike = anxiety/surprise event. ~3-5ч (FFT compute).
+
+**I12. Cross-axis correlation.** Posteriors should show meaningful
+correlations (e.g. valence ↔ gain co-vary в healthy state). Loss of
+correlation = decoupling/fragmentation. Pearson over rolling window.
+~1-2ч.
+
+**I13. Information rate (entropy/min).** Shannon entropy rate of state
+changes. Personal baseline. Drop = flatlining (depression-like). Spike
+= chaotic (anxiety/surprise overload). ~2-3ч.
+
+#### Behavioral health
+
+**I14. Action Memory hit rate.** Fraction предлагаемых actions actually
+accepted by user. Increasing = system learning preferences. Stagnant =
+suggestions misfiring. Plot per category. ~1ч.
+
+**I15. Probe response rate.** `analogy_probe` accepted vs ignored
+ratio. High = probes resonating. Low = misfiring (rate-limit too
+aggressive или wrong content). Already partially tracked в
+`feedback_accept_rate`, нужен probe-specific subset. ~1ч.
+
+**I16. Burnout posterior trend.** Chronic load metric. Healthy =
+baseline низкий с occasional spikes that resolve. Sustained high =
+система signals juggling too much. Already есть, нужен trend display.
+~30мин.
+
+**I17. Goal completion rate trend (agency).** Posterior on `agency`
+axis. Healthy = stable plateau или slight growth. Decline = чувство
+agency erodes (depression / overwhelm precursor). ~30мин.
+
+**I18. Generator engagement rate** *(post-Group G)*. When generator
+spontaneously surfaces suggestion / probe / counter-wave — fraction
+that user engages с. Increasing = generator learning what's relevant.
+Decreasing = generator misfiring. ~1ч (after G implemented).
+
+#### Composite indices (single-number daily summaries)
+
+**I19. «Wave health» score (0-1 daily).** Composite: `sync_error trend
+weight 0.3 + phase coherence (PLV avg) 0.3 + free energy trend 0.2 +
+recovery time inverse 0.1 + variance shrinkage 0.1`. Daily score что
+catches overall direction. ~2-3ч (define formula + expose).
+
+**I20. «Calibration progress» (0-1 lifetime).** Average posterior
+variance shrinkage from prior to current state, normalized. 0 = cold
+start, 1 = full convergence. **Tells how much Baddle knows you.** ~1ч.
+
+**I21. «Settledness» (0-1 instantaneous).** Multi-scale coherence +
+low dissonance variance + steady posteriors. Real-time aesthetic
+metric — «насколько ты сейчас в потоке / в фрагментации». Single
+0-1 number on dashboard. ~2-3ч.
+
+**I22. «Resonance score» (0-1 instantaneous).** PLV averaged across
+axes — instantaneous user-system phase alignment. Real-time. **Это
+core metric для Phase 4 wave-mediated validation**: A/B compare runs
+should show higher Resonance score под wave-mediated path. ~1-2ч.
+
+#### Alarm conditions (auto-surface когда unhealthy)
+
+**I23. Posterior variance growth.** Variance should shrink monotonically
+once CLT minimum reached. Growth = noise increased / drift detected.
+Auto-alert. ~1ч.
+
+**I24. Stalled evidence count.** Per axis: `evidence_count` not growing
+для >24ч → sensor offline или mapping broken. Auto-alert. ~30мин.
+
+**I25. Cross-scale decoherence.** Slow / mid / fast bands desync'd
+> threshold для extended period → fragmented state alarm. **Wave-
+specific anxiety/dissociation indicator.** ~2-3ч.
+
+**I26. Generator runaway** *(post-Group G)*. Generator firing too
+frequently или patterns repetitive (low entropy). Auto-throttle. ~1ч.
+
+#### Recommended metric stack
+
+**Daily review dashboard (5 metrics):**
+- I1 sync_error_slow trend
+- I2 free energy trend
+- I19 wave health score
+- I20 calibration progress
+- I6 activity zone distribution
+
+**Real-time status indicator (3 metrics):**
+- I22 resonance score (instantaneous)
+- I21 settledness (instantaneous)
+- Top axis dissonance (max от sync_error_wave)
+
+**Weekly retrospective (5 metrics):**
+- I3 posterior variance trends per axis
+- I8 recovery time trend
+- I14 hit rate (Action Memory)
+- I17 agency trend
+- I20 calibration progress delta
+
+**Validation suite для Phase 4 A/B (3 metrics):**
+- I22 resonance score (must improve under wave-mediated)
+- I1 sync_error trend (must decrease faster)
+- I14 hit rate (must rise — better suggestions)
+
+**Easy starter pack (~3-4ч):** I1 + I2 + I3 + I4 + I20. Already-data-
+based, simple expose + daily aggregate. Daily/weekly trends visible
+immediately. Foundation для validation everything else.
+
+**Total Group I effort:** ~25-35ч если все. Most one-line endpoints
+over existing data. PLV (I9) и spectral (I11) heaviest. Composite
+indices (I19-I22) need formula iteration с usage.
+
+**Connection к Phase 4 validation:** I22 Resonance score = key A/B
+metric. Without it «does wave-mediated work better?» subjective. С ней
+— 2-week parallel run с / без wave layer, compare resonance score
+distributions. Ship Phase 4 only if statistically significant
+improvement.
+
+**Health metrics ≠ alarms.** Most metrics — observable trends. Alarm
+subset (I23-I26) auto-surfaces only при clear deterioration. Aim:
+calm dashboard что turns urgent только при real issues. Anti-anxiety
+design.
+
 ---
 
 ## Refined architectural framing
@@ -923,6 +1106,15 @@ shippable. Visualization **accelerates validation** других phases —
 sync_error shifts visible directly вместо inferring от numbers. Total
 group effort ~25-40ч если все, но делается incrementally параллельно
 основным phases.
+
+**Group I — Health metrics (parallel + prerequisite Phase 4 validation).**
+Большинство metric'ов derived от existing data, easy expose. Easy
+starter pack (I1+I2+I3+I4+I20) ~3-4ч даёт daily review dashboard
+foundation. **I22 Resonance score is hard prerequisite для Phase 4
+A/B validation** — без него «does wave-mediated work better?»
+remains subjective. Расstart Phase 4 only after I22 implemented +
+2-week baseline данных collected. Total Group I effort ~25-35ч если
+все.
 
 ---
 
