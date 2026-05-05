@@ -887,9 +887,9 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                 bits.append(f"Состояние: {named['label'].lower()}.")
             cap_zone = user.get("capacity_zone")
             if cap_zone and cap_zone != "green":
-                reasons = user.get("capacity_reason") or []
-                detail = ("(" + ", ".join(reasons) + ")") if reasons else ""
-                bits.append(f"Capacity: {cap_zone} {detail}".strip() + ".")
+                from .briefings import _capacity_causal_explanation
+                detail = _capacity_causal_explanation(user.get("capacity_reason") or [])
+                bits.append(f"Capacity: {cap_zone} ({detail}).")
         except Exception:
             pass
 

@@ -96,9 +96,14 @@ cfg-chat div в lab.html. Lab остался только в graph mode.)
 
 ### Capacity полишинг
 
+- [x] ~~**`detect_morning_briefing`** добавить causal explanation зоны~~ — done
+  todo-21: `_briefing_capacity` рендерит per-contour explanation (тело /
+  эмоции / когнитивная нагрузка) с конкретными reasons вместо raw кодов.
 - [ ] **`detect_evening_retro` расширить** по 6 observable + progress дня.
-- [ ] **`detect_morning_briefing`** добавить causal explanation зоны (какой контур провисает + почему).
-- [ ] **`/assist/simulate-day`** переписать на прогноз capacity-зон.
+  *Deferred — нужен список конкретных observables (substrate уже даёт
+  capacity_pressure / sleep / activity_zone / mode switches / surprises /
+  feedback rate; найти canonical 6 в каком-то spec doc).*
+- See Decisions table → `/assist/simulate-day` (deferred to Tier 2).
 
 ---
 
@@ -206,6 +211,7 @@ Phase D fully drained — todo-20 architectural work закрыт.
 | LLM integration tests (TD #11) | **Mocks adequate** для current development pace. Real-LM tests slow (~30-60s each), opportunistic only когда mock-coverage gap revealed. | Mock-only test miss настоящий LLM regression (e.g. prompt format change, model behavior shift) → add integration fixture для тех specific paths. Polar BLE adapter уже даёт real sensor feedback. |
 | REM cycle docs (TD #12) | **Inline в `night_cycle.py` docstrings**, separate `docs/rem-cycle.md` не нужен — phases described в module docstring + per-phase comments. | Если REM cycle станет независимой фичей с external integration (e.g. dream content export) — выделить spec doc. |
 | Lab vs main graph (TD #15) | **Defer — chained to Open Q #4 (Lab-scratch).** Ждём 1-2 мес daily-use данные чтобы понять реальную потребность separate scratch graph (vs current single graph + scope flag). | 1-2 мес daily-use показывают что Lab experiments mess'ат main graph (orphan thoughts, unwanted clusters) → implement Lab-scratch (variant A/B/C из Open Q #4). |
+| `/assist/simulate-day` capacity forecast | **Defer — Tier 2 feature.** Substrate готов (`expectation_by_tod` + posteriors per axis + capacity projection), но прогноз сегодняшних zones требует timeline modeling (планируемые задачи × current chem × TOD baselines). ~3-5ч когда созреет use case. | Юзер просит «как пройдёт день?» в чате чаще 2-3 раз/нед → строим endpoint с forecast timeline (hourly zone prediction) + recommend heavy/light slots. |
 
 ---
 
