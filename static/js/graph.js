@@ -932,7 +932,6 @@ function graphShowContextMenu(e, idx) {
     { label: 'Navigation', icon: '🔍', items: [
       { label: 'Walk', action: 'graphWalk()' },
       { label: 'Pump to...', action: 'graphPumpStart(' + idx + ')' },
-      { label: '→ Chat', action: 'graphDetailToChat()' },
     ]},
   ];
 
@@ -1161,8 +1160,6 @@ function graphToggleCollapsePanel() {
       + '<div style="color:#facc15;font-size:10px;font-weight:bold;margin-bottom:4px">Selected (' + selCount + ')</div>'
       + '<button onclick="graphDoManualCollapseFrom(' + capturedIndices + ');document.getElementById(\'graph-collapse-panel\').style.display=\'none\'" '
       + 'class="px-3 py-1 bg-emerald-700 hover:bg-emerald-600 text-white text-xs rounded w-full">Collapse ' + selCount + ' selected \u2192 Studio</button>'
-      + '<button onclick="graphSendToChat();document.getElementById(\'graph-collapse-panel\').style.display=\'none\'" '
-      + 'class="px-3 py-1 bg-blue-700 hover:bg-blue-600 text-white text-xs rounded w-full mt-1">\u2192 Chat</button>'
       + '</div>';
   }
 
@@ -1229,32 +1226,8 @@ function graphSelectAll() {
   graphRenderSvg();
 }
 
-function graphSendToChat() {
-  if (graphManualCollapseSet.size === 0) { alert('Select at least 1 node'); return; }
-  const nodes = graphData.nodes || [];
-  const edges = graphData.edges || [];
-  const clusters = graphData.clusters || [];
-  const selected = [...graphManualCollapseSet].sort((a, b) => a - b);
-  const texts = selected.map(i => nodes[i] && nodes[i].text).filter(Boolean);
-
-  // Store structure for structured context mode
-  window._graphChatContext = texts;
-  window._graphChatIndices = selected;
-  window._graphChatStructure = { nodes, edges, clusters, directed: graphDirectedEdges };
-
-  // Add each node to context sidebar
-  texts.forEach(t => chatContextAdd(t, 'graph'));
-
-  // Switch to chat mode
-  setMode('chat');
-
-  // Exit selection mode
-  graphManualCollapseMode = false;
-  graphManualCollapseSet.clear();
-  document.getElementById('graph-btn-manual-select').style.background = '';
-  document.getElementById('graph-btn-manual-select').textContent = '\u2702 Select';
-  document.getElementById('graph-selection-actions').style.display = 'none';
-}
+// TD #8: graphSendToChat dropped вместе с Lab chat. Если понадобится снова —
+// redirect к main chat (templates/index.html sub-tab) с pre-filled context.
 
 async function graphDoManualCollapse() {
   if (graphManualCollapseSet.size < 2) { alert('Select at least 2 nodes'); return; }
@@ -1557,20 +1530,7 @@ function graphShowDetail(idx) {
   }
 })();
 
-function graphDetailToChat() {
-  const idx = graphSelectedNode;
-  if (idx < 0 || idx >= graphData.nodes.length) return;
-  const text = graphData.nodes[idx].text;
-  // Store structure for structured mode
-  window._graphChatStructure = window._graphChatStructure || {
-    nodes: graphData.nodes, edges: graphData.edges,
-    clusters: graphData.clusters, directed: graphDirectedEdges
-  };
-  window._graphChatIndices = [idx];
-  window._graphChatContext = [text];
-  chatContextAdd(text, 'graph');
-  setMode('chat');
-}
+// TD #8: graphDetailToChat dropped — Lab chat removed.
 
 function graphConfidencePreview(val) {
   document.getElementById('graph-detail-conf-value').textContent = val + '%';

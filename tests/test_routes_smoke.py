@@ -21,7 +21,6 @@
 import pytest
 from flask import Flask
 
-from src.chat.routes import chat_bp
 from src.io.routes import assistant_bp
 from src.io.routes.graph import graph_bp
 
@@ -30,7 +29,6 @@ from src.io.routes.graph import graph_bp
 def app():
     a = Flask(__name__)
     a.register_blueprint(assistant_bp)
-    a.register_blueprint(chat_bp)
     a.register_blueprint(graph_bp)
     return a
 
@@ -46,10 +44,8 @@ def registered_rules(app):
 # rule format. При changes — обновить эту константу.
 
 EXPECTED_ROUTES = {
-    # chat_bp
-    "/chat/send",
-    "/chat/reset",
-    "/chat/history",
+    # TD #8 (todo-21): /chat/send, /chat/reset, /chat/history dropped с
+    # Lab chat. Single chat — main UI sub-tab через /assist/*.
 
     # assistant_bp / chat (assist/* + loop/*)
     "/assist",
@@ -205,10 +201,10 @@ EXPECTED_ROUTES = {
 
 
 def test_blueprints_registered(app):
-    """3 blueprint'а — assistant_bp, chat_bp, graph_bp — registered без ошибок."""
+    """2 blueprint'а — assistant_bp, graph_bp — registered без ошибок.
+    TD #8: chat_bp dropped с Lab chat removal."""
     bp_names = set(app.blueprints.keys())
     assert "assistant" in bp_names
-    assert "chat" in bp_names
     assert "graph" in bp_names
 
 

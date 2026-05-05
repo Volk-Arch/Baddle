@@ -135,14 +135,15 @@ function renderHeatmap(elOrId, toks, ents, promptText) {
 function heatmapRescale() {}
 
 // ── Tab switching ──────────────────────────────────────────────────────────
-// В Baddle UI (index.html) cfg-graph/cfg-chat отсутствуют — setMode('graph')
-// не должен прятать видимый cfg-assist. Guard: если target-секции нет на
-// странице, считаем что эта страница не управляется этим setMode.
+// В Baddle UI (index.html) cfg-graph отсутствует — setMode('graph') не должен
+// прятать видимый cfg-assist. Guard: если target-секции нет на странице, эта
+// страница не управляется этим setMode.
+// TD #8: 'chat' дропнут вместе с Lab chat — Lab остался только в graph mode.
 function setMode(m) {
   const target = document.getElementById('cfg-' + m);
   if (!target) return;
   mode = m;
-  ['assist', 'chat', 'graph'].forEach(t => {
+  ['assist', 'graph'].forEach(t => {
     const el = document.getElementById('cfg-' + t);
     if (el) {
       if (t === m) {

@@ -4184,9 +4184,10 @@ async function assistHRVSimSliders() {
 // ── Show/hide advanced graph view ──────────────────────────────────────
 
 function assistToggleAdvanced() {
+  // TD #8: cfg-chat ref dropped (Lab chat removed). Toggle между assist
+  // и graph view — единственные два режима.
   const assistView = document.getElementById('assist-view');
   const graphView = document.getElementById('cfg-graph');
-  const chatView = document.getElementById('cfg-chat');
   const btn = document.getElementById('assist-advanced-btn');
 
   if (!assistView || !graphView) return;
@@ -4194,14 +4195,11 @@ function assistToggleAdvanced() {
   const showingAdvanced = graphView.style.display !== 'none' && !graphView.classList.contains('hidden');
 
   if (showingAdvanced) {
-    // Switch to assistant
     assistView.style.display = '';
     graphView.style.display = 'none';
     graphView.classList.add('hidden');
-    if (chatView) { chatView.style.display = 'none'; chatView.classList.add('hidden'); }
     if (btn) btn.textContent = '⚙ Advanced';
   } else {
-    // Switch to graph (advanced)
     assistView.style.display = 'none';
     graphView.style.display = '';
     graphView.classList.remove('hidden');

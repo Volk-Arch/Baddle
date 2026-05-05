@@ -28,12 +28,10 @@
 
   {% include "partials/settings_modal.html" %}
 
-  <!-- Mode tabs (graph / chat only) + Load + Lang -->
+  <!-- Mode tabs (graph only — TD #8 dropped legacy chat tab) + Load + Lang -->
   <div class="tab-bar flex items-center" style="margin:0 -12px;padding:0 12px;">
     <button id="tab-graph" onclick="setMode('graph')"
       class="tab-active px-4 py-2 text-sm">graph</button>
-    <button id="tab-chat" onclick="setMode('chat')"
-      class="tab-inactive px-4 py-2 text-sm">chat</button>
     <span style="flex:1"></span>
     <div style="position:relative;display:inline-block">
       <button onclick="graphLoadList()" class="btn-secondary" style="padding:3px 10px;font-size:11px" title="Load saved graph">Load</button>
@@ -82,10 +80,7 @@
                 class="btn-action text-xs" style="background:#059669;color:#fff;border-color:#059669">
                 Collapse (<span id="graph-collapse-count">0</span>)
               </button>
-              <button onclick="graphSendToChat()" id="graph-btn-to-chat"
-                class="btn-action text-xs" style="background:var(--accent);color:#fff;border-color:var(--accent)">
-                &rarr; Chat
-              </button>
+              <!-- TD #8: «→ Chat» button dropped (Lab chat removed) -->
             </div>
           </div>
         </div>
@@ -246,7 +241,6 @@
               <div style="display:none;position:absolute;bottom:100%;left:0;background:#f7f6f3;border:1px solid #e0ddd8;border-radius:4px;min-width:140px;z-index:50;box-shadow:0 2px 8px rgba(0,0,0,0.12);padding:2px 0">
                 <div onclick="graphWalk();this.parentElement.style.display='none'" style="padding:4px 12px;cursor:pointer;font-size:12px;color:#37352f" onmouseover="this.style.background='#e8f4fd'" onmouseout="this.style.background=''">Walk</div>
                 <div onclick="graphPumpStart(graphSelectedNode);this.parentElement.style.display='none'" style="padding:4px 12px;cursor:pointer;font-size:12px;color:#37352f" onmouseover="this.style.background='#e8f4fd'" onmouseout="this.style.background=''">Pump to...</div>
-                <div onclick="graphDetailToChat();this.parentElement.style.display='none'" style="padding:4px 12px;cursor:pointer;font-size:12px;color:#37352f" onmouseover="this.style.background='#e8f4fd'" onmouseout="this.style.background=''">&rarr; Chat</div>
               </div>
             </div>
 
@@ -301,58 +295,9 @@
     </select>
   </div>
 
-  <!-- ══ CHAT mode ══ -->
-  <div id="cfg-chat" class="hidden" style="display:none">
-    <div class="card p-2 mb-1" style="font-size:12px">
-      <div class="flex flex-wrap gap-3 items-center mb-2">
-        <select id="role-select" onchange="onRoleSelect()" class="modal-select" style="flex:1;min-width:120px;padding:4px 8px;font-size:12px;"></select>
-        <select id="tpl-select" onchange="onTplSelect()" class="modal-select" style="display:none;flex:1;min-width:120px;padding:4px 8px;font-size:12px"></select>
-        <label style="color:var(--text-tertiary);display:flex;align-items:center;gap:4px">temp <input id="chat-temp" type="number" value="0.7" step="0.1" min="0" max="2" style="width:65px;padding:4px 6px" class="modal-input"></label>
-        <label style="color:var(--text-tertiary);display:flex;align-items:center;gap:4px">top_k <input id="chat-topk" type="number" value="40" min="1" max="100" style="width:65px;padding:4px 6px" class="modal-input"></label>
-      </div>
-      <textarea id="role-text" class="auto-grow" placeholder="System prompt..."
-        style="width:100%;font-size:12px;padding:4px 6px;color:var(--text-primary)" rows="1"></textarea>
-      <div id="tpl-vars" class="flex flex-wrap gap-2 items-center mt-2" style="display:none;font-size:12px"></div>
-    </div>
-    <div style="display:flex;gap:8px;">
-      <div style="flex:1;min-width:0;">
-        <div id="chat-messages" class="card p-4 mb-2"
-             style="min-height:300px;max-height:500px;overflow-y:auto;display:flex;flex-direction:column;"></div>
-        <div class="flex gap-2">
-          <textarea id="chat-input" class="auto-grow" placeholder="Type a message..."
-            style="flex:1" rows="1" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); chatSend();}"></textarea>
-          <button id="chat-btn-send" onclick="chatSend()" class="btn-primary" style="padding:8px 20px;font-size:13px">Send</button>
-          <button onclick="chatReset()" class="btn-action" style="background:#dc2626;color:#fff;border-color:#dc2626;padding:8px 14px;font-size:12px">Reset</button>
-        </div>
-      </div>
-      <div id="chat-context-sidebar" style="width:300px;flex-shrink:0;">
-        <div class="panel-header" style="display:flex;justify-content:space-between;align-items:center;">
-          <span>Context</span>
-          <span class="flex gap-2 items-center">
-            <label style="color:var(--accent);font-size:10px;display:flex;align-items:center;gap:3px" title="Include graph structure">
-              <input type="checkbox" id="chat-graph-structure"> structure
-            </label>
-            <button onclick="chatContextClear()" style="color:var(--text-tertiary);font-size:10px;background:none;border:none;cursor:pointer" title="Clear all context">&#10005; clear</button>
-          </span>
-        </div>
-        <div id="chat-context-items" style="max-height:400px;overflow-y:auto;background:var(--bg-secondary);border:1px solid var(--border);border-top:none;padding:6px;font-size:12px;">
-          <span style="color:var(--text-tertiary);font-size:11px;">Add context: graph nodes, text, or chat responses</span>
-        </div>
-        <div style="margin-top:4px;display:flex;gap:4px;align-items:end;">
-          <textarea id="chat-context-input" placeholder="Add text to context..." rows="1"
-            style="flex:1;font-size:11px;padding:4px 6px;resize:vertical;min-height:26px;max-height:120px;" class="auto-grow"
-            onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();chatContextAddManual();}"></textarea>
-          <button onclick="chatContextAddManual()" class="btn-action" style="flex-shrink:0;font-size:11px">+ ctx</button>
-        </div>
-        <div style="margin-top:4px;display:flex;gap:4px;align-items:end;">
-          <textarea id="chat-to-graph-input" placeholder="Send text to graph..." rows="1"
-            style="flex:1;font-size:11px;padding:4px 6px;resize:vertical;min-height:26px;max-height:120px;" class="auto-grow"
-            onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();chatToGraphFromInput();}"></textarea>
-          <button onclick="chatToGraphFromInput()" class="btn-action" style="flex-shrink:0;font-size:11px;color:#059669;border-color:#059669">&rarr; graph</button>
-        </div>
-      </div>
-    </div>
-  </div>
+  <!-- TD #8: cfg-chat block dropped — Lab был simple LLM dialog с graph
+       context, дублировал основной чат. Единый chat UI теперь — main page
+       sub-tab (templates/index.html). Lab = research + graph only. -->
 
 </div>
 
