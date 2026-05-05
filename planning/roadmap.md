@@ -171,28 +171,6 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 ---
 
-## 🔧 Tech debt
-
-Single source of truth для tactical fixes — отклонения от дизайна, hardcoded approximations, legacy entry points. Каждый: «закрыть в wave X» / «осознанно отложен» / «обновить design под реальность».
-
-**Closed history:** 41 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Phase D полностью closed. todo-21 +8 (TD #7 sensor stream migration, TD #2 refine source extended, TD #24 _briefActionHtml extracted, TD #3 analogy answer async, TD #49 category keywords shared base, TD #17 closed-session loop guard, TD #8 Lab chat dropped, TD #10 cards unified renderer). Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
-
-_Active table empty — все TDs из todo-21 backlog закрыты или deferred._
-
----
-
-## 🎯 Remaining closure groups
-
-**Closed history (todo-20):** Phase 0 (TD #45), Phase A (9 mechanical drops), Phase B (7 magic-number consolidation), Phase E (7 deferred decisions in Decisions table), Phase C (#22, #34, #35, #36, #39, #47), **W10 wave** (UserState class shim removed), **Phase D полностью** (#37 4F gate, #31 Resonator dup, #20 probe priority queue, #18 nand single feed, #19 aux axes Slice 0g++ migration, #21 substrate thread safety, #28 overload cluster merge). **37 TDs phase-closed + 1 wave**, **32 of which were earlier listed в active table** (rest были mechanical drops без TD#). См. `git log` для per-row rationale.
-
-Phase D fully drained — todo-20 architectural work закрыт.
-
-### 🟣 Phase F — Backlog (separate sessions)
-
-_Все Phase F TDs закрыты в todo-21. Новый backlog появится по мере drift._
-
----
-
 ## 📌 Decisions (explicit choices, не tech debt)
 
 | Item | Decision | Re-trigger condition |
@@ -241,6 +219,7 @@ _Все Phase F TDs закрыты в todo-21. Новый backlog появитс
 
 ### UX / Workflow
 
+- **Редизайн карточек** — единый стиль, корректные размеры
 - **Constraint expansion через LLM** — юзер добавил `"лактоза"` → LLM генерит синонимы → сохранить в `profile.categories[cat].constraints_expanded`. ~1-2ч.
 - **Auto-parse constraints из message** — «не ем / аллергия / без X» в чате → LLM-parse → draft-card. ~2ч.
 - **`plan.create_from_text`** — «встречу в среду 11:00» → plan-object через LLM. ~2ч.
