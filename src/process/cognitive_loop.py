@@ -318,7 +318,10 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         self._last_user_surprise_check = 0.0  # таймер OQ #7 detector
         self._last_workspace_cleanup = 0.0    # таймер archive_expired (10 мин)
         self._last_workspace_select = 0.0     # таймер select+commit (5 мин)
-        self._last_alerts_poll_ts = 0.0       # W14.5c: cursor для /assist/alerts
+        self._last_alerts_poll_ts = 0.0       # W14.5c cursor для /assist/alerts.
+        # Реальная инициализация cursor'а — в `start()` через time.time(),
+        # чтобы init unit-tests (без mocking time) не consume'или time.time
+        # call. Cursor=0 acceptable пока сервер не started.
         self._last_analyzed_msg_ts: float = 0.0  # timestamp последнего проанализированного user-msg
         # Action Memory — per-kind storage для open actions:
         # {action_idx: recorded_ts}. Используется `_check_action_outcomes`.
@@ -560,6 +563,11 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
             return
         self.is_running = True
         self._stop_event.clear()
+        # Cursor для /assist/alerts — baseline = server start. Без этого
+        # первый poll после рестарта returns historical workspace alerts
+        # (старый morning_briefing / scout_bridges committed до restart).
+        # Reset также в /assist/chat/clear endpoint.
+        self._last_alerts_poll_ts = time.time()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="cognitive_loop")
         self._thread.start()
         log.info("[cognitive_loop] started")

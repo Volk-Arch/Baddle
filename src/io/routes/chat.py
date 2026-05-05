@@ -1281,6 +1281,15 @@ def assist_chat_append():
 def assist_chat_clear():
     from ...chat.history import clear_history
     removed = clear_history()
+    # Также reset alerts polling cursor — иначе следующий /assist/alerts
+    # poll возвращает historical workspace alerts (morning_briefing /
+    # scout_bridges committed до clear) и frontend re-rendеrит их как
+    # cards в очищенный chat.
+    try:
+        from ...process.cognitive_loop import get_cognitive_loop
+        get_cognitive_loop()._last_alerts_poll_ts = time.time()
+    except Exception as e:
+        log.debug(f"[/assist/chat/clear] reset alerts cursor failed: {e}")
     return jsonify({"ok": True, "removed": removed})
 
 
