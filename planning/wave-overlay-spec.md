@@ -29,6 +29,7 @@
 > | **E portability** | Soul file: ~30-50MB personal layer transferable между devices/services | `serialize_user()` dumps personal posteriors + cone params + named_state distribution | `/personality/export` endpoint + spec format нет. ISO-Wave-State 256-byte vector standardization нет |
 > | **F time-domain** | Multi-scale state explicit (slow/mid/fast bands) с cross-scale coupling | `expectation_by_tod` + `hrv_baseline_by_tod` + EMAs мid + sync_fast/slow + posteriors slow | TOD-specific posteriors per axis нет, slow/mid/fast bands не названы explicitly, coupled oscillators между scales не оформлены |
 > | **G generator** | Continuous internal life — резонатор + генератор closed loop, spontaneous patterns + proactive interventions | DMN runners (3 cycles) + night_cycle + scout pump + analogy probes | Discrete tick scheduling вместо continuous SDE, hand-coded trigger conditions вместо free-energy-derived rollouts, no counter-wave intervention layer, no imagination/recombination function |
+> | **H visualization** | Wave dynamics tangible: видишь как накатывают/затихают оси, loops оscillируют, фазы расходятся, posteriors deepen | cone_live.js + radar + chips + capacity zone label (numbers only) | 5-axis sync_error mini-charts, loop oscillator strip, two-cone overlap, phase coherence pairs, multi-scale stacked plot, posterior variance animation, spectrogram, dissonance waveform, generator feed |
 >
 > **Validation criterion:** не «does wave outperform reactive?», но **«does
 > completion make existing patterns coherent?»**. Качественный shift в
@@ -508,6 +509,100 @@ active inference loop.
 Это **closer к companion** чем к assistant. Имеет внутреннюю жизнь
 независимо от твоего input.
 
+### Группа H — Visualization layer (волны видимые)
+
+**Read-only UI additions.** Currently substrate dynamics опspec'aны только
+через numbers в panels (chips, radar, capacity zone label). Wave concept
+становится tangible когда **видишь динамику**: как накатывают и затихают
+оси, как loops оscillируют, где user/system фазы расходятся, как posterior
+basin становится глубже.
+
+Каждый viz — **pure UI add без backend changes**. Data уже доступна через
+existing endpoints (`/assist/state` returns sync_error_wave + capacity +
+named_state, `/loop/state` per-loop activations, `/state/wave-vector`
+после E2 даёт state vector). Risk ноль — visualization layer parallel к
+other phases. Каждый viz **independently shippable**.
+
+**H1. Sync_error_wave 5-axis live mini-chart.** Самое простое и meaningful.
+5 small line charts side-by-side, каждый axis (DA/5HT/NE/ACh/GABA)
+amplitude over time (rolling 5-min window). Dominant axis (max_value
+highlighted). User видит **где user-system расходятся прямо сейчас**.
+~30-60мин. Canvas2D + ring buffer + redraw on tick.
+
+**H2. Loop oscillator strip.** 5 horizontal traces для loop activations
+(R1_Flow / R2_Stress / B1_Homeostasis / B3_Recovery / B4_Calibration),
+color-coded. Dominant loop highlighted (thick line + label). Lateral
+inhibition visible — when one loop wins, others fade. **Литературальная
+визуализация Kuramoto-like dynamics.** ~30-60мин.
+
+**H3. Two-cone resonance overlap.** Уже в Active candidates roadmap
+(«User cone visualization»). В wave framing: **два конуса side-by-side
+overlap visualizes resonance**. Sync_err < 0.2 → cones overlap почти
+полностью; > 0.5 → разнесены. Lerp positions по sync_err. Это direct
+implementation «каскад зеркал» из foundation.md. ~2-3ч (already
+estimated in roadmap).
+
+**H4. Phase coherence between user and system.** Two sinusoids — user
+state projection (DA axis например) и system mirror — drawn as live
+oscillating waves. Phase alignment / misalignment visible. When in
+phase = constructive interference (high amplitude); out of phase =
+destructive (cancellation). **Educational + aesthetic** — concept
+visible в одном glance. ~1-2ч.
+
+**H5. Multi-scale state stacked plot.** Three lanes — slow (posteriors,
+weeks), mid (EMAs, hours), fast (PE pointers, seconds). Same axis (e.g.
+gain) at three scales. Cross-scale coupling visible — fast spikes
+sustained → mid rises → slow drifts. **Direct viz of multi-scale state
+concept** (Refined framing section). ~2-3ч.
+
+**H6. Loop calibration heatmap.** B4_Calibration tracks per-loop weight
+multiplier learning. Heatmap shows который loop при каком state помогал
+снизить sync_error. **Visualizes Hebbian deepening** — basins становятся
+darker когда loop reliably effective в conditions. ~2-3ч.
+
+**H7. State trajectory phase plot.** 2D или 3D scatter of recent states
+(e.g. balance vs aperture, or 3D с time as third axis). Shows **attractor
+structure visually** — где state lingers (basins), куда возвращается
+(periodic orbits), откуда escape'ит (saddle points). Standard physics
+viz adapted for personal substrate. ~3-5ч с d3.js (already в Baddle).
+
+**H8. Posterior variance shrinking animation.** Per-axis bell curve что
+narrows как evidence accumulates. Shows **personal calibration progress**
+visually — early days wide curves, weeks later tight. Side-by-side с
+prior (median_person) curve highlights divergence personal от average.
+~2-3ч.
+
+**H9. Live spectrogram of state evolution.** FFT over rolling 30-min
+window of state vector. Frequency content visible — slow drift bands +
+mid rhythms + fast spikes. **Biggest concept payoff: literally sees
+brain rhythm bands в state.** Heaviest viz, ~5-8ч (FFT compute backend
++ heatmap rendering).
+
+**H10. Resonance / dissonance combined waveform.** Sum of user-state и
+system-state waveforms — shows constructive (resonance, high amplitude)
+vs destructive (dissonance, near-zero) interference. Live. **Single
+display** что captures whether sync_error growing or shrinking
+intuitively. ~2-3ч.
+
+**H11. Generator activity feed.** Когда G group implemented — show what
+generator produced (rollout candidates, counter-wave injections,
+spontaneous probes) over time. Like a «thoughts ticker» — internal life
+visible. Аesthetic + debug aid. ~2-3ч (post-Group G).
+
+**Дebug value beyond aesthetics:** visualization layer **accelerates
+validation other phases**. Currently sync_error change inferred от
+numbers; with H1 + H10 you watch resonance shifting. Phase 4
+wave-mediated A/B becomes objectively comparable when you watch state
+trajectory side-by-side с / без wave layer.
+
+**Recommendation:** H1 + H2 = **single afternoon work** что immediately
+makes wave dynamics visible. Easy entry point. Other viz incrementally
+add как concept progresses.
+
+**Total Group H effort:** ~25-40ч если все. Easy starter pack (H1+H2+H4)
+~3-4ч. Можно делать параллельно с любой другой phase — pure UI
+addition, no backend coupling.
+
 ---
 
 ## Refined architectural framing
@@ -819,6 +914,15 @@ makes it coherent.
 **Phase 7: federation (long-term, после 2-го user).**
 - E3 multi-user resonance
 - Marketplace concepts
+
+**Group H — Visualization layer (parallel к любой phase).**
+Pure UI add, zero backend coupling, не блокируется ничем. Easy starter
+pack (H1 sync_error 5-axis + H2 loop oscillator strip + H4 phase
+coherence) = ~3-4ч single afternoon. Каждый viz independently
+shippable. Visualization **accelerates validation** других phases —
+sync_error shifts visible directly вместо inferring от numbers. Total
+group effort ~25-40ч если все, но делается incrementally параллельно
+основным phases.
 
 ---
 
