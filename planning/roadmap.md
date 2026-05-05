@@ -168,13 +168,12 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 Single source of truth для tactical fixes — отклонения от дизайна, hardcoded approximations, legacy entry points. Каждый: «закрыть в wave X» / «осознанно отложен» / «обновить design под реальность».
 
-**Closed history:** 41 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Phase D полностью closed. Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
+**Closed history:** 41 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Phase D полностью closed. todo-21 +1 (TD #7 sensor stream migration). Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
 
 | #   | Угол | Где | Plan |
 | --- | --- | --- | --- |
 | 2 | **Resonance refine examples narrow source** — `pull_resonance_examples` читает только `analogies_log.jsonl` (accepted answers) | `src/transfer/refine.py` | Расширить до broader user-style sample: workspace nodes `actor='user'` + accepted feedback context. ~30-60 мин. |
 | 3 | **Resonance embedding sync API call** — `_resonance_score` делает `api_get_embedding` на каждый user submit (~2-3s latency) | `src/transfer/analogies.py` apply_response | Async: показать accepted state immediately, blend chem в background. ~1-2ч. |
-| 7 | **`rgk.u_hrv` direct call — bypass sensor stream** — `bookkeeping._check_hrv_push` дёргает `u_hrv()` напрямую с pulled HRV manager values, не через unified `stream.latest_hrv_aggregate()` flow | `src/substrate/rgk.py:774` u_hrv, `src/process/bookkeeping.py:447`, `src/io/routes/graph.py:1859` | Мигрировать на `stream.latest_hrv_aggregate()` + `stream.recent_activity()`. Блокирует реальные адаптеры. ~3-4ч. |
 | 8 | **Один чат** — убрать legacy entry, оставить единый chat UI | `static/js/assistant.js` + `templates/index.html` | Дублирующая навигация. ~2ч. |
 | 10 | **Карточки в едином стиле** — прямые `appendChild` без единого роута/контракта | `static/js/assistant.js` cards | Единый renderer + endpoint contract. Связано с W17. ~2-3ч. |
 | 17 | **Коллапсы хранить без промежуточных** — если synthesize плохой, intermediate frames всё равно участвуют | `src/process/assistant_exec.py` | После collapse — drop intermediate, keep только final. ~1-2ч. |
@@ -195,7 +194,6 @@ Phase D fully drained — todo-20 architectural work закрыт.
 | --- | --- |
 | **#2** | Resonance refine examples narrow source — extend pull broader |
 | **#3** | Resonance embedding sync API call — async refactor |
-| **#7** | rgk.u_hrv direct call → sensor stream migration — блокирует реальные адаптеры |
 | **#8** | Один чат — UI cleanup, ~2ч |
 | **#10** | Cards единый стиль — связан с W17 split |
 | **#17** | Drop intermediate frames в collapse |

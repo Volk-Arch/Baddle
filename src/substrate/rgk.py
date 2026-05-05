@@ -893,6 +893,9 @@ class РГК:
         old `self.user.X.feed(...)` path удалён (был duplicate с posterior
         update). `hrv_base_tod` остаётся EMA — это per-time-of-day baseline,
         не substrate axis.
+
+        Production callers идут через `refresh_hrv_from_stream()`. Прямые
+        вызовы — для tests и manual injection (CLI debug, fixture seed).
         """
         if rmssd is not None:
             self.hrv_rmssd = float(rmssd)
@@ -916,6 +919,50 @@ class РГК:
         if obs:
             self.update_personal(obs)
         self.tick_u_pred()
+
+    @_locked
+    def refresh_hrv_from_stream(self) -> bool:
+        """TD #7: pull HRV aggregate + activity из SensorStream → u_hrv pipeline.
+
+        Заменяет direct `mgr.get_baddle_state()` reads в production write
+        paths (bookkeeping `_check_hrv_push`). Все sources (Polar/simulator/
+        Apple/manual) feed единый stream — substrate видит unified surface.
+
+        HRV-snapshot kind only. Subjective check-ins имеют разные шкалы
+        (energy/focus/stress в [0, 100], не [0, 1]) и идут отдельным path.
+
+        Returns True если applied какие-то observations.
+        """
+        from ..sensors.stream import get_stream, KIND_HRV_SNAPSHOT
+        import math as _m
+        stream = get_stream()
+        readings = stream.recent(kinds=[KIND_HRV_SNAPSHOT], since_seconds=180)
+        activity = stream.recent_activity(window_s=60)
+
+        coherence = rmssd = stress = None
+        if readings:
+            now = time.time()
+            tau = 90.0
+            sums: dict = {"coherence": 0.0, "rmssd": 0.0, "stress": 0.0}
+            wsum: dict = {"coherence": 0.0, "rmssd": 0.0, "stress": 0.0}
+            for r in readings:
+                w = max(0.0, r.confidence) * _m.exp(-(now - r.ts) / tau)
+                if w <= 0:
+                    continue
+                for k in sums:
+                    v = (r.metrics or {}).get(k)
+                    if v is None:
+                        continue
+                    sums[k] += w * float(v)
+                    wsum[k] += w
+            coherence = sums["coherence"] / wsum["coherence"] if wsum["coherence"] > 0 else None
+            rmssd = sums["rmssd"] / wsum["rmssd"] if wsum["rmssd"] > 0 else None
+            stress = sums["stress"] / wsum["stress"] if wsum["stress"] > 0 else None
+
+        if coherence is None and rmssd is None and stress is None and activity is None:
+            return False
+        self.u_hrv(coherence=coherence, rmssd=rmssd, stress=stress, activity=activity)
+        return True
 
     @_locked
     def u_engage(self, signal: float = 0.65):

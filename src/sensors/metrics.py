@@ -175,7 +175,8 @@ def hrv_to_baddle_state(metrics: Dict) -> Dict:
       coherence ∈ [0,1] — already normalized
       energy_recovery ∈ [0,1] — suggests daily energy level
 
-    Used by sensor manager → rgk.u_hrv() feed pipeline.
+    Used by `/hrv/metrics` UI endpoint. Substrate feed идёт через
+    SensorStream → rgk.refresh_hrv_from_stream() (см. TD #7).
     """
     rmssd = metrics.get('rmssd')
     coherence = metrics.get('coherence')

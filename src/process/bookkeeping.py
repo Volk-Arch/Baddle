@@ -28,7 +28,6 @@ unified throttle gate из cognitive_loop._throttled helper.
 import logging
 import time
 
-from ..sensors.manager import get_manager as get_hrv_manager
 from ..substrate.horizon import get_global_state
 from ..utils import clamp01
 
@@ -430,26 +429,21 @@ class BookkeepingMixin:
     # ── Throttle helper ────────────────────────────────────────────────
 
     def _check_hrv_push(self):
-        """Периодически синхронизирует hrv_manager → rgk.user / aux.
+        """Периодически синхронизирует SensorStream → rgk.user / aux.
 
         До этого rgk.hrv_* обновлялся только при **явном вызове**
         `/hrv/metrics` endpoint'а (pull-модель). Если UI не поллит — данные
         устаревают, `activity_zone` / `named_state` / `sync_regime` считаются
         на старом coherence. Этот push гарантирует свежесть каждые 15с.
+
+        TD #7: source-agnostic — `refresh_hrv_from_stream()` читает все
+        активные источники (Polar, simulator, future Apple Watch) через
+        unified stream, не зная про конкретного manager'а.
         """
-        mgr = get_hrv_manager()
-        if not mgr.is_running:
-            return
         if not self._throttled("_last_hrv_push", self.HRV_PUSH_INTERVAL):
             return
         try:
-            state = mgr.get_baddle_state() or {}
-            get_global_state().rgk.u_hrv(
-                coherence=state.get("coherence"),
-                rmssd=state.get("rmssd"),
-                stress=state.get("stress"),
-                activity=state.get("activity_magnitude"),
-            )
+            get_global_state().rgk.refresh_hrv_from_stream()
         except Exception as e:
             log.debug(f"[cognitive_loop] hrv push failed: {e}")
 
