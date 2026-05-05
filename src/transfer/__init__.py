@@ -16,6 +16,7 @@ strain / dislike) — повод для probe. Юзер отвечает тек�
 from .analogies import (
     pick_analogy,
     apply_response,
+    apply_response_async,
     questions_for_deficit,
     QUESTIONS,
     Question,
@@ -29,6 +30,7 @@ from .refine import (
 __all__ = [
     "pick_analogy",
     "apply_response",
+    "apply_response_async",
     "questions_for_deficit",
     "QUESTIONS",
     "Question",
