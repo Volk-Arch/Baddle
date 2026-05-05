@@ -833,6 +833,10 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         builder возвращает dict | None (skip). Try/except + fallback централизован.
 
         kind ∈ {info, warn, highlight, neutral, alert} → CSS-класс акцента.
+
+        Если все builders skip'ают (свежий старт, нет sleep/checkins/etc) —
+        fallback на single section с aggregate text builder'а, чтобы UI всё
+        равно рендерил unified brief-card (не plain assistant msg).
         """
         sections: list = []
         for name, builder in _BRIEFING_SECTIONS:
@@ -843,6 +847,18 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                 continue
             if section:
                 sections.append(section)
+
+        if not sections:
+            try:
+                text = self._build_morning_briefing_text()
+            except Exception:
+                text = ""
+            sections.append({
+                "emoji": "☀️",
+                "title": "Доброе утро",
+                "subtitle": text or "Привет.",
+                "kind": "neutral",
+            })
         return sections
 
     def _build_morning_briefing_text(self) -> str:

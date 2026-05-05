@@ -750,8 +750,19 @@ function assistRenderCard(card) {
   }
 
   if (card.type === 'morning_briefing') {
-    // Structured briefing restore from history — делегируем render-функции
-    const sections = card.sections || [];
+    // Structured briefing restore from history — делегируем render-функции.
+    // Defensive fallback: если sections отсутствуют (старый persisted alert
+    // или едж-кейс), но есть card.text — синтезируем single section, чтобы
+    // не рендерить пустой brief-card с одним header.
+    let sections = card.sections || [];
+    if (!sections.length && card.text) {
+      sections = [{
+        emoji: '☀️',
+        title: 'Доброе утро',
+        subtitle: card.text,
+        kind: 'neutral',
+      }];
+    }
     const dateStr = new Date().toLocaleDateString('ru-RU',
       { weekday: 'long', day: 'numeric', month: 'long' });
     const sectionsHtml = sections.map(s => {
@@ -3521,14 +3532,20 @@ async function assistPollAlerts() {
           const key = 'morning_briefing:' + (a.hour || 0) + ':' + new Date().toDateString();
           if (_assistLastAlertTypes.has(key)) return;
           _assistLastAlertTypes.add(key);
-          // Rich sections → карточки; fallback на plain text если секций нет
-          const sections = Array.isArray(a.sections) ? a.sections : [];
-          if (sections.length) {
-            renderMorningBriefingCard(sections, a.hour);
-          } else {
+          // Always unified card. Backend builds fallback section если builders
+          // skip; здесь дополнительно — defensive fallback на a.text если
+          // sections неожиданно empty.
+          let sections = Array.isArray(a.sections) ? a.sections : [];
+          if (!sections.length) {
             const text = lang === 'ru' ? (a.text || 'Доброе утро.') : (a.text_en || a.text || 'Good morning.');
-            assistAddMsg('assistant', text, { mode_name: lang === 'ru' ? 'Утро' : 'Morning' });
+            sections = [{
+              emoji: '☀️',
+              title: lang === 'ru' ? 'Доброе утро' : 'Good morning',
+              subtitle: text,
+              kind: 'neutral',
+            }];
           }
+          renderMorningBriefingCard(sections, a.hour);
           if (typeof _incrChatUnread === 'function') _incrChatUnread();
           return;
         }
