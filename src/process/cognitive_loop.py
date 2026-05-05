@@ -93,7 +93,10 @@ def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
     import numpy as np
 
     # Filter candidates: active hypothesis/thought nodes with embeddings.
-    # TD #17: skip `closed` — закрытая мысль не повод гонять фоновые мостки.
+    # TD #17 asymmetric: closed nodes остаются в pool как passive target
+    # (свежая нода может «вспомнить» прошлую closed сессию через bridge),
+    # но pair (closed, closed) исключается ниже — закрытая мысль не должна
+    # сама с собой запускать фоновое раздумье без свежего seed.
     candidates = []
     for i, n in enumerate(nodes):
         if n.get("depth", 0) < 0:
@@ -102,9 +105,11 @@ def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
             continue
         if not n.get("embedding"):
             continue
-        if n.get("closed"):
-            continue
         candidates.append(i)
+
+    # Need at least one non-closed для valid pair (active seed required).
+    if not any(not nodes[i].get("closed") for i in candidates):
+        return None
 
     if len(candidates) < 2:
         return None
@@ -136,6 +141,10 @@ def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
     for ii in range(len(top_k)):
         for jj in range(ii + 1, len(top_k)):
             i, j = top_k[ii], top_k[jj]
+            # TD #17 asymmetric: pair (closed, closed) исключается. At least
+            # one из двух — fresh seed (one closed как passive recall ok).
+            if nodes[i].get("closed") and nodes[j].get("closed"):
+                continue
             emb_a = np.array(nodes[i]["embedding"], dtype=np.float32)
             emb_b = np.array(nodes[j]["embedding"], dtype=np.float32)
             if emb_a.size == 0 or emb_b.size == 0:

@@ -421,9 +421,10 @@ def test_cross_batch_skips_closed_today_batch(
             if n.get("action_kind") == "cross_batch_insight"] == []
 
 
-def test_cross_batch_remote_skips_closed_old_ltm(
+def test_cross_batch_remote_allows_closed_old_ltm(
         clean_graph, force_user_mode_R, monkeypatch):
-    """TD #17: closed old LTM nodes исключены из remote candidates."""
+    """TD #17 asymmetric: closed old LTM остаётся target для remote scout —
+    «вспомнить прошлую закрытую сессию через свежую ноду» (REM recall)."""
     new_idx = _add_ltm_node("today", [1.0, 0.0])
     closed_old = _add_ltm_node("old-closed", [0.0, 1.0])
     _graph["nodes"][closed_old]["closed"] = True
@@ -434,9 +435,9 @@ def test_cross_batch_remote_skips_closed_old_ltm(
 
     loop = CognitiveLoop()
     s = loop._cross_batch_scout([new_idx])
-    # No old candidates — closed_old отфильтрован, remote pairs = 0
-    assert s["remote_pairs_tried"] == 0
-    assert s["remote_bridges_found"] == 0
+    # Today (fresh) × closed_old (passive target) — pair допустим
+    assert s["remote_pairs_tried"] == 1
+    assert s["remote_bridges_found"] == 1
 
 
 # ── W14.11 synaptic homeostasis ─────────────────────────────────────────

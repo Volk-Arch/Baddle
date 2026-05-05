@@ -287,22 +287,26 @@ def test_loop_body_one_iteration(tmp_path):
 # ── TD #17: closed sessions не triggers DMN runners фоном ──────────────────
 
 
-def test_find_distant_pair_skips_closed_nodes():
-    """`_find_distant_pair` не выбирает closed nodes как кандидатов для pump."""
+def test_find_distant_pair_excludes_closed_closed_pairs():
+    """`_find_distant_pair` асимметрично: pair (closed, closed) исключена,
+    но (closed, fresh) допустима — closed может быть passive recall target."""
     from src.process.cognitive_loop import _find_distant_pair
     nodes = [
         {"type": "hypothesis", "depth": 1, "embedding": [1.0, 0.0, 0.0],
          "closed": True},
-        {"type": "hypothesis", "depth": 1, "embedding": [0.0, 1.0, 0.0]},
+        {"type": "hypothesis", "depth": 1, "embedding": [0.0, 1.0, 0.0],
+         "closed": True},
         {"type": "hypothesis", "depth": 1, "embedding": [0.0, 0.0, 1.0]},
     ]
     pair = _find_distant_pair(nodes)
+    # Должен быть pair с idx=2 (единственный non-closed) — closed-closed
+    # исключены, но closed как target ok.
     assert pair is not None
-    assert 0 not in pair
+    assert 2 in pair
 
 
 def test_find_distant_pair_returns_none_when_all_closed():
-    """Если все candidates closed — non-eligible, return None."""
+    """Если все candidates closed — нет fresh seed, return None."""
     from src.process.cognitive_loop import _find_distant_pair
     nodes = [
         {"type": "hypothesis", "depth": 1, "embedding": [1.0, 0.0],
@@ -311,6 +315,20 @@ def test_find_distant_pair_returns_none_when_all_closed():
          "closed": True},
     ]
     assert _find_distant_pair(nodes) is None
+
+
+def test_find_distant_pair_allows_closed_as_target():
+    """Closed nodes остаются в pool как passive recall target."""
+    from src.process.cognitive_loop import _find_distant_pair
+    nodes = [
+        {"type": "hypothesis", "depth": 1, "embedding": [1.0, 0.0],
+         "closed": True},
+        {"type": "hypothesis", "depth": 1, "embedding": [0.0, 1.0]},
+    ]
+    pair = _find_distant_pair(nodes)
+    # Single fresh + single closed → pair (closed, fresh) допустима
+    assert pair is not None
+    assert 0 in pair and 1 in pair
 
 
 def test_dmn_converge_skips_when_only_closed_nodes(tmp_path):
