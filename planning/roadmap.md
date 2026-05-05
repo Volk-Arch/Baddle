@@ -175,11 +175,9 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 Single source of truth для tactical fixes — отклонения от дизайна, hardcoded approximations, legacy entry points. Каждый: «закрыть в wave X» / «осознанно отложен» / «обновить design под реальность».
 
-**Closed history:** 41 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Phase D полностью closed. todo-21 +7 (TD #7 sensor stream migration, TD #2 refine source extended, TD #24 _briefActionHtml extracted, TD #3 analogy answer async, TD #49 category keywords shared base, TD #17 closed-session loop guard, TD #8 Lab chat dropped). Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
+**Closed history:** 41 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Phase D полностью closed. todo-21 +8 (TD #7 sensor stream migration, TD #2 refine source extended, TD #24 _briefActionHtml extracted, TD #3 analogy answer async, TD #49 category keywords shared base, TD #17 closed-session loop guard, TD #8 Lab chat dropped, TD #10 cards unified renderer). Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
 
-| #   | Угол | Где | Plan |
-| --- | --- | --- | --- |
-| 10 | **Карточки в едином стиле** — прямые `appendChild` без единого роута/контракта | `static/js/assistant.js` cards | Единый renderer + endpoint contract. Связано с W17. ~2-3ч. |
+_Active table empty — все TDs из todo-21 backlog закрыты или deferred._
 
 ---
 
@@ -191,9 +189,7 @@ Phase D fully drained — todo-20 architectural work закрыт.
 
 ### 🟣 Phase F — Backlog (separate sessions)
 
-| TD | Status |
-| --- | --- |
-| **#10** | Cards единый стиль — связан с W17 split |
+_Все Phase F TDs закрыты в todo-21. Новый backlog появится по мере drift._
 
 ---
 

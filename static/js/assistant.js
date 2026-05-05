@@ -1006,6 +1006,149 @@ function assistRenderCard(card) {
         </div>
       </div>`;
   }
+  // ── TD #10: alert handlers больше не делают inline createElement —
+  // карточки идут через assistRenderCard. Backend alerts передаются как card
+  // напрямую (поле type matches), либо обернутый в card-shaped object на JS-стороне.
+  else if (card.type === 'plan_reminder') {
+    wrapper.className = 'assist-msg assist-assistant';
+    wrapper.style.cssText = 'max-width:90%;padding:12px 14px;background:#1c1917;border:1px solid #78350f;border-radius:12px;margin-bottom:12px;';
+    const cat = card.plan_category
+      ? `<span style="font-size:10px;color:#a1a1aa;background:#27272a;padding:2px 6px;border-radius:4px;margin-left:6px">${_esc(card.plan_category)}</span>`
+      : '';
+    wrapper.innerHTML = `
+      <div style="font-size:10px;color:#f59e0b;font-weight:600;margin-bottom:6px">⏰ НАПОМИНАНИЕ · через ${card.minutes_before} мин</div>
+      <div style="font-size:14px;color:#e4e4e7;margin-bottom:10px">${_esc(card.plan_name)}${cat}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="activity-btn activity-btn-primary" onclick="planReminderStart('${_esc(card.plan_id)}','${_esc(card.plan_name)}','${_esc(card.plan_category || '')}','${_esc(card.for_date || '')}',this)">Начать сейчас</button>
+        <button class="activity-btn" onclick="planSkipClick('${_esc(card.plan_id)}','${_esc(card.for_date || '')}'); this.closest('.assist-msg').remove()">Пропустить</button>
+        <button class="activity-btn" onclick="this.closest('.assist-msg').remove()">Позже</button>
+      </div>`;
+  }
+  else if (card.type === 'evening_retro') {
+    wrapper.className = 'assist-msg assist-assistant';
+    wrapper.style.cssText = 'max-width:95%;padding:14px 16px;background:#1e1b4b;border:1px solid #4338ca;border-radius:12px;margin-bottom:12px;';
+    const un = card.unfinished || [];
+    const unList = un.length ? un.map(u => {
+      const t = u.planned_ts ? new Date(u.planned_ts*1000).toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'}) : '';
+      return `<div style="padding:6px 10px;background:#27272a;border-radius:6px;margin-bottom:4px;display:flex;gap:8px;font-size:12px">
+        <span style="color:#71717a;min-width:42px">${t}</span>
+        <span style="flex:1;color:#e4e4e7">${_esc(u.name)}</span>
+        <button class="activity-btn" style="padding:2px 8px" onclick="planSkipClick('${_esc(u.id)}','', event).then(() => this.closest('.assist-msg').querySelector('.retro-refresh')?.click())">пропустить</button>
+      </div>`;
+    }).join('') : '<div style="color:#10b981;font-size:12px">Всё выполнено!</div>';
+
+    const ts = card.task_summary;
+    let taskSummaryHtml = '';
+    if (ts && (ts.done?.length || ts.touched?.length || ts.deferred?.length)) {
+      const renderRow = (label, items, color) => {
+        if (!items?.length) return '';
+        const list = items.slice(0, 5).map(t =>
+          `<span style="display:inline-block;padding:2px 8px;background:#27272a;border-radius:10px;margin:2px;font-size:11px;color:#e4e4e7">${_esc((t.text||'').slice(0,40))}</span>`
+        ).join('');
+        const more = items.length > 5 ? ` <span style="color:#71717a;font-size:11px">+${items.length-5}</span>` : '';
+        return `<div style="margin-bottom:6px"><span style="color:${color};font-size:11px;font-weight:600">${label} (${items.length}):</span> ${list}${more}</div>`;
+      };
+      taskSummaryHtml = `<div style="margin-bottom:10px;padding:8px;background:#0c0a18;border-radius:6px">
+        <div style="color:#a78bfa;font-size:10px;font-weight:600;margin-bottom:6px">📋 ЗАДАЧИ</div>
+        ${renderRow('Сделано', ts.done, '#10b981')}
+        ${renderRow('Незакончено', ts.touched, '#f59e0b')}
+        ${renderRow('Отложено', ts.deferred, '#71717a')}
+      </div>`;
+    }
+
+    const needing = card.tasks_needing_estimate;
+    let estimatePromptHtml = '';
+    if (needing && needing.length) {
+      const items = needing.map(t => `
+        <div style="margin-bottom:8px;padding:6px 8px;background:#27272a;border-radius:6px">
+          <div style="color:#e4e4e7;font-size:12px;margin-bottom:4px">${_esc((t.text||'').slice(0,80))}</div>
+          <div style="display:flex;gap:4px">
+            <button class="activity-btn" style="padding:2px 8px;font-size:11px"
+                    onclick="retroSetComplexity('${_esc(t.id)}', 0.2, this)">🟢 легко</button>
+            <button class="activity-btn" style="padding:2px 8px;font-size:11px"
+                    onclick="retroSetComplexity('${_esc(t.id)}', 0.5, this)">🟡 обычно</button>
+            <button class="activity-btn" style="padding:2px 8px;font-size:11px"
+                    onclick="retroSetComplexity('${_esc(t.id)}', 0.8, this)">🔴 сложно</button>
+          </div>
+        </div>`).join('');
+      estimatePromptHtml = `<div style="margin-bottom:10px;padding:8px;background:#1a1410;border-radius:6px;border:1px solid #92400e">
+        <div style="color:#fbbf24;font-size:10px;font-weight:600;margin-bottom:6px">⏱ ОЦЕНИ СЛОЖНОСТЬ</div>
+        <div style="color:#a1a1aa;font-size:11px;margin-bottom:8px">Без оценки калибровка не работает. ${needing.length} ${needing.length === 1 ? 'задача' : 'задач'} ждут.</div>
+        ${items}
+      </div>`;
+    }
+
+    wrapper.innerHTML = `
+      <div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:8px">🌙 РЕТРО ДНЯ</div>
+      <div style="font-size:13px;color:#e4e4e7;margin-bottom:10px">${_esc(card.text || '')}</div>
+      <div style="margin-bottom:10px">${unList}</div>
+      ${taskSummaryHtml}
+      ${estimatePromptHtml}
+      <div style="display:flex;gap:8px">
+        <button class="activity-btn activity-btn-primary" onclick="openCheckin()">Открыть check-in</button>
+        <button class="activity-btn retro-refresh" style="display:none" onclick="planRender()">refresh</button>
+        <button class="activity-btn" onclick="this.closest('.assist-msg').remove()">Позже</button>
+      </div>`;
+  }
+  else if (card.type === 'dmn_research_intro') {
+    // Wrapper: intro div + nested deep_research card. Recursive render через
+    // assistRenderCard для inner card.
+    wrapper.className = 'assist-msg assist-assistant';
+    wrapper.style.cssText = 'max-width:95%;margin-bottom:12px;';
+    const intro = document.createElement('div');
+    intro.style.cssText = 'padding:10px 14px;background:#1e1b4b;border-left:3px solid #818cf8;border-radius:10px;margin-bottom:8px;font-size:13px;color:#e4e4e7';
+    intro.innerHTML = `<div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:4px">🧠 DMN AUTONOMOUS RESEARCH</div>
+      Пока ты не смотрел, я разобрала цель <b>«${_esc(card.goal_text || '')}»</b> —
+      ${card.nodes_created || 0} новых нод за ${card.trace_len || 0} шагов.`;
+    wrapper.appendChild(intro);
+    if (card.inner_card) {
+      const innerEl = assistRenderCard(card.inner_card);
+      if (innerEl) wrapper.appendChild(innerEl);
+    }
+  }
+  else if (card.type === 'overloaded_state') {
+    wrapper.style.cssText = 'align-self:stretch;margin-bottom:12px;padding:12px;background:#1c1917;border:1px solid #78350f;border-radius:12px;';
+    const pressureText = (typeof card.pressure === 'number')
+      ? Math.round(card.pressure * 100) + '/100'
+      : '';
+    const lang = card.lang || 'ru';
+    wrapper.innerHTML = `
+      <div style="font-size:10px;color:#f59e0b;font-weight:600;margin-bottom:6px;">OVERLOAD · ${pressureText}</div>
+      <div style="font-size:13px;color:#e4e4e7;margin-bottom:10px;">${_esc(card.goal_text || '')}</div>
+      <div style="display:flex;gap:8px;">
+        <button class="activity-btn activity-btn-primary" onclick="lowEnergyPostpone('${_esc(card.goal_id)}', this)">${lang==='ru'?'Перенести на утро':'Move to morning'}</button>
+        <button class="activity-btn" onclick="this.closest('div[style*=\\'border\\']').remove()">${lang==='ru'?'Нет, сейчас':'No, now'}</button>
+      </div>`;
+  }
+  else if (card.type === 'decompose_preview') {
+    wrapper.className = 'assist-card';
+    wrapper.style.cssText = 'align-self:stretch;margin-bottom:12px;';
+    const id = card.id || ('decomp-' + Date.now());
+    wrapper.id = id;
+    const subgoals = card.subgoals || [];
+    const origAttr = JSON.stringify(card.original || '').replace(/"/g, '&quot;');
+    wrapper.innerHTML = `
+      <div style="padding:14px;background:#1f1f23;border-radius:14px;">
+        <div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:8px;">DECOMPOSITION</div>
+        ${subgoals.map((s, i) => `
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+            <span style="color:#52525b;font-size:11px;">${i+1}.</span>
+            <input type="text" value="${_esc(s)}" class="decomp-sg"
+              style="flex:1;background:#27272a;border:1px solid #3f3f46;border-radius:6px;
+              padding:6px 8px;color:#e4e4e7;font-size:13px;"/>
+          </div>`).join('')}
+        <div style="margin-top:10px;display:flex;gap:8px;">
+          <button onclick="_assistConfirmDecompose('${id}', ${origAttr})"
+            style="background:#4f46e5;color:white;border:0;padding:6px 12px;border-radius:6px;font-size:13px;cursor:pointer;">
+            Создать цель + подзадачи
+          </button>
+          <button onclick="this.parentElement.parentElement.parentElement.remove()"
+            style="background:#27272a;color:#a1a1aa;border:1px solid #3f3f46;padding:6px 12px;border-radius:6px;font-size:13px;cursor:pointer;">
+            Отмена
+          </button>
+        </div>
+      </div>`;
+  }
   else {
     wrapper.innerHTML = `<div style="padding:10px;background:#27272a;border-radius:10px;font-size:12px;color:#71717a;">${_esc(JSON.stringify(card))}</div>`;
   }
@@ -1452,35 +1595,15 @@ async function assistDecomposeUI() {
       'Разбил на ' + (d.subgoals || []).length + ' подзадач. Подтвердишь — создам цель.',
       { mode_name: 'декомпозиция' }
     );
-    // Render subgoals card with confirm button
+    // TD #10: unified через assistRenderCard type='decompose_preview'
     const container = document.getElementById('assist-messages');
-    const card = document.createElement('div');
-    card.className = 'assist-card';
-    card.style.cssText = 'align-self:stretch;margin-bottom:12px;';
-    const id = 'decomp-' + Date.now();
-    card.innerHTML = `
-      <div style="padding:14px;background:#1f1f23;border-radius:14px;">
-        <div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:8px;">DECOMPOSITION</div>
-        ${(d.subgoals || []).map((s, i) => `
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
-            <span style="color:#52525b;font-size:11px;">${i+1}.</span>
-            <input type="text" value="${_esc(s)}" class="decomp-sg"
-              style="flex:1;background:#27272a;border:1px solid #3f3f46;border-radius:6px;
-              padding:6px 8px;color:#e4e4e7;font-size:13px;"/>
-          </div>`).join('')}
-        <div style="margin-top:10px;display:flex;gap:8px;">
-          <button onclick="_assistConfirmDecompose('${id}', ${JSON.stringify(text).replace(/"/g, '&quot;')})"
-            style="background:#4f46e5;color:white;border:0;padding:6px 12px;border-radius:6px;font-size:13px;cursor:pointer;">
-            Создать цель + подзадачи
-          </button>
-          <button onclick="this.parentElement.parentElement.parentElement.remove()"
-            style="background:#27272a;color:#a1a1aa;border:1px solid #3f3f46;padding:6px 12px;border-radius:6px;font-size:13px;cursor:pointer;">
-            Отмена
-          </button>
-        </div>
-      </div>`;
-    card.id = id;
-    container.appendChild(card);
+    const cardData = {
+      type: 'decompose_preview',
+      id: 'decomp-' + Date.now(),
+      subgoals: d.subgoals || [],
+      original: text,
+    };
+    container.appendChild(assistRenderCard(cardData));
     container.scrollTop = container.scrollHeight;
   } catch(e) {
     assistAddMsg('assistant', 'Ошибка декомпозиции: ' + e.message);
@@ -1503,35 +1626,15 @@ async function _assistInlineDecompose(btnEl, message) {
     });
     const d = await r.json();
     if (d.error) { alert('Ошибка: ' + d.error); return; }
-    // Render editable subgoals card — reuses existing flow visually
+    // TD #10: unified через assistRenderCard type='decompose_preview'
     const container = document.getElementById('assist-messages');
-    const card = document.createElement('div');
-    card.className = 'assist-card';
-    card.style.cssText = 'align-self:stretch;margin-bottom:12px;';
-    const id = 'decomp-' + Date.now();
-    card.id = id;
-    card.innerHTML = `
-      <div style="padding:14px;background:#1f1f23;border-radius:14px;">
-        <div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:8px;">DECOMPOSITION</div>
-        ${(d.subgoals || []).map((s, i) => `
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
-            <span style="color:#52525b;font-size:11px;">${i+1}.</span>
-            <input type="text" value="${_esc(s)}" class="decomp-sg"
-              style="flex:1;background:#27272a;border:1px solid #3f3f46;border-radius:6px;
-              padding:6px 8px;color:#e4e4e7;font-size:13px;"/>
-          </div>`).join('')}
-        <div style="margin-top:10px;display:flex;gap:8px;">
-          <button onclick="_assistConfirmDecompose('${id}', ${JSON.stringify(message).replace(/"/g, '&quot;')})"
-            style="background:#4f46e5;color:white;border:0;padding:6px 12px;border-radius:6px;font-size:13px;cursor:pointer;">
-            Создать цель + подзадачи
-          </button>
-          <button onclick="this.parentElement.parentElement.parentElement.remove()"
-            style="background:#27272a;color:#a1a1aa;border:1px solid #3f3f46;padding:6px 12px;border-radius:6px;font-size:13px;cursor:pointer;">
-            Отмена
-          </button>
-        </div>
-      </div>`;
-    container.appendChild(card);
+    const cardData = {
+      type: 'decompose_preview',
+      id: 'decomp-' + Date.now(),
+      subgoals: d.subgoals || [],
+      original: message,
+    };
+    container.appendChild(assistRenderCard(cardData));
     container.scrollTop = container.scrollHeight;
     // Remove the suggestion card itself
     btnEl.closest('.assist-card').remove();
@@ -3501,6 +3604,7 @@ async function assistPollAlerts() {
         }
 
         // Plan reminder: за N минут до события — карточка с «Начать сейчас»
+        // (TD #10: unified через assistRenderCard type='plan_reminder')
         if (a.type === 'plan_reminder' && a.plan_id) {
           const key = 'plan_reminder:' + a.plan_id + ':' + (a.for_date || '');
           if (_assistLastAlertTypes.has(key)) return;
@@ -3509,25 +3613,15 @@ async function assistPollAlerts() {
           if (!container) return;
           const empty = container.querySelector('.assist-empty');
           if (empty) empty.remove();
-          const card = document.createElement('div');
-          card.className = 'assist-msg assist-assistant';
-          card.style.cssText = 'max-width:90%;padding:12px 14px;background:#1c1917;border:1px solid #78350f;border-radius:12px;margin-bottom:12px;';
-          const cat = a.plan_category ? `<span style="font-size:10px;color:#a1a1aa;background:#27272a;padding:2px 6px;border-radius:4px;margin-left:6px">${_esc(a.plan_category)}</span>` : '';
-          card.innerHTML = `
-            <div style="font-size:10px;color:#f59e0b;font-weight:600;margin-bottom:6px">⏰ НАПОМИНАНИЕ · через ${a.minutes_before} мин</div>
-            <div style="font-size:14px;color:#e4e4e7;margin-bottom:10px">${_esc(a.plan_name)}${cat}</div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="activity-btn activity-btn-primary" onclick="planReminderStart('${_esc(a.plan_id)}','${_esc(a.plan_name)}','${_esc(a.plan_category || '')}','${_esc(a.for_date || '')}',this)">Начать сейчас</button>
-              <button class="activity-btn" onclick="planSkipClick('${_esc(a.plan_id)}','${_esc(a.for_date || '')}'); this.closest('.assist-msg').remove()">Пропустить</button>
-              <button class="activity-btn" onclick="this.closest('.assist-msg').remove()">Позже</button>
-            </div>`;
-          container.appendChild(card);
+          container.appendChild(assistRenderCard(a));
+          _chatStorePush({ kind: 'card', card: a });
           container.scrollTop = container.scrollHeight;
           if (typeof _incrChatUnread === 'function') _incrChatUnread();
           return;
         }
 
         // Evening retrospective: «Ретро дня» → open check-in + показ unfinished
+        // (TD #10: unified через assistRenderCard type='evening_retro')
         if (a.type === 'evening_retro') {
           const key = 'evening_retro:' + new Date().toDateString();
           if (_assistLastAlertTypes.has(key)) return;
@@ -3536,80 +3630,15 @@ async function assistPollAlerts() {
           if (!container) return;
           const empty = container.querySelector('.assist-empty');
           if (empty) empty.remove();
-          const un = a.unfinished || [];
-          const unList = un.length ? un.map(u => {
-            const t = u.planned_ts ? new Date(u.planned_ts*1000).toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'}) : '';
-            return `<div style="padding:6px 10px;background:#27272a;border-radius:6px;margin-bottom:4px;display:flex;gap:8px;font-size:12px">
-              <span style="color:#71717a;min-width:42px">${t}</span>
-              <span style="flex:1;color:#e4e4e7">${_esc(u.name)}</span>
-              <button class="activity-btn" style="padding:2px 8px" onclick="planSkipClick('${_esc(u.id)}','', event).then(() => this.closest('.assist-msg').querySelector('.retro-refresh')?.click())">пропустить</button>
-            </div>`;
-          }).join('') : '<div style="color:#10b981;font-size:12px">Всё выполнено!</div>';
-
-          // W12 part А: task summary section (если есть в content).
-          const ts = a.task_summary;
-          let taskSummaryHtml = '';
-          if (ts && (ts.done?.length || ts.touched?.length || ts.deferred?.length)) {
-            const renderRow = (label, items, color, action) => {
-              if (!items?.length) return '';
-              const list = items.slice(0, 5).map(t =>
-                `<span style="display:inline-block;padding:2px 8px;background:#27272a;border-radius:10px;margin:2px;font-size:11px;color:#e4e4e7">${_esc((t.text||'').slice(0,40))}</span>`
-              ).join('');
-              const more = items.length > 5 ? ` <span style="color:#71717a;font-size:11px">+${items.length-5}</span>` : '';
-              return `<div style="margin-bottom:6px"><span style="color:${color};font-size:11px;font-weight:600">${label} (${items.length}):</span> ${list}${more}</div>`;
-            };
-            taskSummaryHtml = `<div style="margin-bottom:10px;padding:8px;background:#0c0a18;border-radius:6px">
-              <div style="color:#a78bfa;font-size:10px;font-weight:600;margin-bottom:6px">📋 ЗАДАЧИ</div>
-              ${renderRow('Сделано', ts.done, '#10b981')}
-              ${renderRow('Незакончено', ts.touched, '#f59e0b')}
-              ${renderRow('Отложено', ts.deferred, '#71717a')}
-            </div>`;
-          }
-
-          // W12 part А: estimate prompt — задачи без оценки сложности
-          // (для phase 3 calibration data accumulation).
-          const needing = a.tasks_needing_estimate;
-          let estimatePromptHtml = '';
-          if (needing && needing.length) {
-            const items = needing.map(t => `
-              <div style="margin-bottom:8px;padding:6px 8px;background:#27272a;border-radius:6px">
-                <div style="color:#e4e4e7;font-size:12px;margin-bottom:4px">${_esc((t.text||'').slice(0,80))}</div>
-                <div style="display:flex;gap:4px">
-                  <button class="activity-btn" style="padding:2px 8px;font-size:11px"
-                          onclick="retroSetComplexity('${_esc(t.id)}', 0.2, this)">🟢 легко</button>
-                  <button class="activity-btn" style="padding:2px 8px;font-size:11px"
-                          onclick="retroSetComplexity('${_esc(t.id)}', 0.5, this)">🟡 обычно</button>
-                  <button class="activity-btn" style="padding:2px 8px;font-size:11px"
-                          onclick="retroSetComplexity('${_esc(t.id)}', 0.8, this)">🔴 сложно</button>
-                </div>
-              </div>`).join('');
-            estimatePromptHtml = `<div style="margin-bottom:10px;padding:8px;background:#1a1410;border-radius:6px;border:1px solid #92400e">
-              <div style="color:#fbbf24;font-size:10px;font-weight:600;margin-bottom:6px">⏱ ОЦЕНИ СЛОЖНОСТЬ</div>
-              <div style="color:#a1a1aa;font-size:11px;margin-bottom:8px">Без оценки калибровка не работает. ${needing.length} ${needing.length === 1 ? 'задача' : 'задач'} ждут.</div>
-              ${items}
-            </div>`;
-          }
-
-          const card = document.createElement('div');
-          card.className = 'assist-msg assist-assistant';
-          card.style.cssText = 'max-width:95%;padding:14px 16px;background:#1e1b4b;border:1px solid #4338ca;border-radius:12px;margin-bottom:12px;';
-          card.innerHTML = `
-            <div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:8px">🌙 РЕТРО ДНЯ</div>
-            <div style="font-size:13px;color:#e4e4e7;margin-bottom:10px">${_esc(a.text)}</div>
-            <div style="margin-bottom:10px">${unList}</div>
-            ${taskSummaryHtml}
-            ${estimatePromptHtml}
-            <div style="display:flex;gap:8px">
-              <button class="activity-btn activity-btn-primary" onclick="openCheckin()">Открыть check-in</button>
-              <button class="activity-btn retro-refresh" style="display:none" onclick="planRender()">refresh</button>
-              <button class="activity-btn" onclick="this.closest('.assist-msg').remove()">Позже</button>
-            </div>`;
-          container.appendChild(card);
+          container.appendChild(assistRenderCard(a));
+          _chatStorePush({ kind: 'card', card: a });
           container.scrollTop = container.scrollHeight;
           return;
         }
 
         // DMN autonomous deep-research: система исследовала open-goal сама
+        // (TD #10: unified через assistRenderCard type='dmn_research_intro' —
+        // wraps inner deep_research card)
         if (a.type === 'dmn_deep_research') {
           const key = 'dmn_deep:' + (a.goal_id || '') + ':' + new Date().toDateString();
           if (_assistLastAlertTypes.has(key)) return;
@@ -3618,23 +3647,15 @@ async function assistPollAlerts() {
           if (!container) return;
           const empty = container.querySelector('.assist-empty');
           if (empty) empty.remove();
-          // Render как deep_research card
-          const card = a.card || null;
-          const wrap = document.createElement('div');
-          wrap.className = 'assist-msg assist-assistant';
-          wrap.style.cssText = 'max-width:95%;margin-bottom:12px;';
-          // Intro message
-          const intro = document.createElement('div');
-          intro.style.cssText = 'padding:10px 14px;background:#1e1b4b;border-left:3px solid #818cf8;border-radius:10px;margin-bottom:8px;font-size:13px;color:#e4e4e7';
-          intro.innerHTML = `<div style="font-size:10px;color:#818cf8;font-weight:600;margin-bottom:4px">🧠 DMN AUTONOMOUS RESEARCH</div>
-            Пока ты не смотрел, я разобрала цель <b>«${_esc(a.goal_text)}»</b> —
-            ${a.nodes_created || 0} новых нод за ${a.trace_len || 0} шагов.`;
-          wrap.appendChild(intro);
-          if (card) {
-            const deepEl = assistRenderCard(card);
-            if (deepEl) wrap.appendChild(deepEl);
-          }
-          container.appendChild(wrap);
+          const cardData = {
+            type: 'dmn_research_intro',
+            goal_text: a.goal_text,
+            nodes_created: a.nodes_created,
+            trace_len: a.trace_len,
+            inner_card: a.card || null,
+          };
+          container.appendChild(assistRenderCard(cardData));
+          _chatStorePush({ kind: 'card', card: cardData });
           container.scrollTop = container.scrollHeight;
           if (typeof _incrChatUnread === 'function') _incrChatUnread();
           return;
@@ -3642,6 +3663,7 @@ async function assistPollAlerts() {
 
         // Overloaded-state heavy-decision guard (TD #28: was low_energy_heavy):
         // карточка с кнопкой «Перенести» если signal carries goal_id.
+        // (TD #10: unified через assistRenderCard type='overloaded_state')
         if (a.type === 'overloaded_state' && a.goal_id) {
           const key = 'overloaded_state:' + a.goal_id;
           if (_assistLastAlertTypes.has(key)) return;
@@ -3649,19 +3671,15 @@ async function assistPollAlerts() {
           const text = lang === 'ru' ? a.text : (a.text_en || a.text);
           assistAddMsg('assistant', text, { mode_name: lang === 'ru' ? 'Защита' : 'Guard' });
           const container = document.getElementById('assist-messages');
-          const card = document.createElement('div');
-          card.style.cssText = 'align-self:stretch;margin-bottom:12px;padding:12px;background:#1c1917;border:1px solid #78350f;border-radius:12px;';
-          const pressureText = (typeof a.pressure === 'number')
-            ? Math.round(a.pressure * 100) + '/100'
-            : '';
-          card.innerHTML = `
-            <div style="font-size:10px;color:#f59e0b;font-weight:600;margin-bottom:6px;">OVERLOAD · ${pressureText}</div>
-            <div style="font-size:13px;color:#e4e4e7;margin-bottom:10px;">${_esc(a.goal_text || '')}</div>
-            <div style="display:flex;gap:8px;">
-              <button class="activity-btn activity-btn-primary" onclick="lowEnergyPostpone('${a.goal_id}', this)">${lang==='ru'?'Перенести на утро':'Move to morning'}</button>
-              <button class="activity-btn" onclick="this.closest('div[style*=\\'border\\']').remove()">${lang==='ru'?'Нет, сейчас':'No, now'}</button>
-            </div>`;
-          container.appendChild(card);
+          const cardData = {
+            type: 'overloaded_state',
+            goal_id: a.goal_id,
+            goal_text: a.goal_text,
+            pressure: a.pressure,
+            lang: lang,
+          };
+          container.appendChild(assistRenderCard(cardData));
+          _chatStorePush({ kind: 'card', card: cardData });
           container.scrollTop = container.scrollHeight;
           return;
         }
