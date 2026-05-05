@@ -376,6 +376,43 @@ soul file такого же размера — просто weights stronger cal
 **Steady state ~150-200 МБ** после 1-2 лет use. Растёт в первые месяцы,
 плато через ~год.
 
+#### Что нужно сохранить чтобы reconstruct (Path 2)
+
+Для **generative reconstruction через Stable Diffusion / AudioLM /
+LLM** — нужны **anchor embeddings**, не raw данные:
+
+| Modality | Anchor для reconstruction | Размер | Что reconstruct |
+|---|---|---|---|
+| **Image / video frame** | CLIP embedding | ~2 KB per frame | Stable Diffusion → similar scene |
+| **Audio segment** | Semantic prompt + ambient tag | ~1 KB | AudioLM → similar character |
+| **Text** | Sentence embedding + state context | ~3 KB | LLM → semantically equivalent |
+| **Voice line** | Prosody features + content embedding | ~2 KB | Voice clone model → similar tone |
+
+**Anchor data survives D2 decay** — text dropped после 30 days, **но
+embedding остаётся** в graph node attributes. Это и enables generative
+reconstruction old moments **через года** после события.
+
+**Reconstruction window:**
+
+| Возраст моменta | Reconstruction возможна? | Через что |
+|---|---|---|
+| < 30 дней | Full — text + image + audio | Direct retrieval из graph (raw текст preserved) |
+| 30 дней - 1 год | Approximate через generative | CLIP embedding + diffusion → similar scene |
+| 1-3 года, high resonance | Approximate через generative | Embedding survives если high resonance / often-recalled |
+| > 3 лет, low resonance | **Только wave pattern** | Specific sensory detail lost; gist через wave activation |
+
+**Биологический parallel:** ты можешь reconstruct «как выглядела
+комната дeтства» примерно через generative imagination даже через 30
+лет — но **не точные пиксели**. Ты помнишь **gist через wave pattern**
+(emotional tone, sense of space, key objects) и **dorisовываешь
+detail** через imagination — это **brain's own Stable Diffusion-style**
+process. Wave-Baddle делает то же самое: anchor (embedding) +
+generative model = approximate reconstruction.
+
+**Decay режет ability** reconstruct old **specific moments**, но **не
+patterns** — wave layer continues hold patterns in posteriors даже
+когда specific anchors faded.
+
 **Brain analogy — synaptic pruning.** Brain не растёт линейно с
 опытом. **Synaptic pruning** убирает unused connections. Important
 patterns reinforce, irrelevant fade. Net result — **fixed-capacity

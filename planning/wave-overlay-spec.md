@@ -1067,19 +1067,56 @@ Wave-Baddle works так же:
 **Default:** Path 1 (resonance pattern recall, instant). Probe →
 weights activation → response describing pattern.
 
-**On explicit demand:** Path 2 (generative reconstruction):
+**On explicit demand:** Path 2 (generative reconstruction через
+frozen pretrained models):
 
-| Modality | Generator | Подход |
+| Modality | Generator | Подход | Anchor data needed |
+|---|---|---|---|
+| Text | LLM + state context | embedding → semantically equivalent | Sentence embedding ~3 KB |
+| Image | Stable Diffusion (local) | CLIP embedding → matching scene | CLIP embedding ~2 KB |
+| Audio | AudioLM / MusicGen | semantic prompt → ambient character | Semantic prompt + tag ~1 KB |
+| Video | VideoLDM | sequence embeddings → rough animation | CLIP embeddings ~30 KB/min |
+| Voice | Voice clone model | prosody + content → similar tone | Prosody features ~2 KB |
+
+**Anchor data survives D2 decay** (text dropped после 30 days, **но
+embedding preserved** в graph node attributes). Это enables generative
+reconstruction **через года** после event — embedding достаточен.
+
+**Reconstruction window (decay-aware):**
+
+| Возраст | Reconstruction возможна? | Метод |
 |---|---|---|
-| Text | LLM + state context | embedding → semantically equivalent text |
-| Image | Stable Diffusion (local) | CLIP embedding → image matching semantics |
-| Audio | AudioLM / MusicGen | semantic prompt → ambient character |
-| Video | VideoLDM | sequence embeddings → rough animation |
+| **< 30 дней** | Full — direct text + embedding + raw где saved | Direct graph retrieval |
+| **30 дней — 1 год** | Approximate via generative | Path 2 — embedding + diffusion/LLM/AudioLM |
+| **1-3 года, high resonance** | Approximate via generative | Embedding survives если pattern reinforced |
+| **> 3 лет, low resonance** | **Только wave pattern** (gist) | Path 1 — wave activation describes typical pattern |
 
-**Heavy compute** — triggered only on explicit «вспомни как
-выглядело». Cache results.
+**Decay obrezает ability** reconstruct old **specific moments**, но
+**не patterns** — wave layer continues hold patterns в posteriors
+даже когда specific anchors faded.
 
-**Fidelity honest:**
+**Trigger taxonomy:**
+
+| Trigger | Path | Cost | Latency |
+|---|---|---|---|
+| Pattern detection rationale | Path 1 + LLM | Low | Instant |
+| «Когда был похожий момент?» | Path 1 only (state similarity) | Low | Instant |
+| «Что я думал про X в марте?» | Graph retrieval | Low | <100ms |
+| «Вспомни как выглядело» (recent) | Direct image retrieval (если raw saved) | None | Instant |
+| «Вспомни как выглядело» (mid) | Path 2 — Stable Diffusion от CLIP embedding | High | 5-30s |
+| «Восстанови ambient звук» | Path 2 — AudioLM | High | 10-30s |
+| Generator imagination G6 | Embeddings combined → text/image | Medium | 1-5s |
+| Dream replay (night) | All modalities, no latency budget | Background | Async |
+
+**Compute budget:** generative reconstruction expensive (Stable
+Diffusion ~5-10s on consumer GPU per image). Triggered только on
+explicit demand. Cache repeated probes.
+
+**Heavy compute** — could be Phase 5 implementation или later. **Path
+1 alone достаточен для daily use** — describing patterns без visual
+reconstruction. Path 2 = optional richer recall layer.
+
+**Fidelity honest (что preserve / lose per modality):**
 
 | Modality | Fidelity | Preserves | Loses |
 |---|---|---|---|
@@ -1092,6 +1129,13 @@ weights activation → response describing pattern.
 **Lossy by design** — closer к biological memory чем CCTV. **Brain
 тоже reconstructs** не replays. False memories — feature of
 reconstruction, не bug.
+
+**Биологический parallel:** ты можешь imagine «как выглядела детская
+комната» через 30 лет — но не точные пиксели. **Brain's own Stable
+Diffusion-style imagination process** — gist через wave pattern +
+detail dorisовка через generative imagination. Wave-Baddle делает то
+же самое: anchor (embedding) + generative model = approximate
+reconstruction.
 
 #### J7. Soul file format
 
