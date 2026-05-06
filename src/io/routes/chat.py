@@ -566,7 +566,8 @@ def assist():
     _valid_modes = {"dispute","tournament","bayes","fan","rhythm","horizon",
                     "vector","scout","builder","pipeline","cascade","scales",
                     "race","free"}
-    if forced and forced in _valid_modes:
+    forced_active = bool(forced and forced in _valid_modes)
+    if forced_active:
         classification = {"mode": forced, "intent": "direct",
                           "confidence": 1.0, "source": "forced"}
     else:
@@ -607,7 +608,12 @@ def assist():
     # не переспрашивать. Это замыкает цикл: state + profile + goals + info.
     # (Работает и при intent=ambiguous — category keyword match сам по себе
     # уже даёт достаточный сигнал что юзер хочет вопрос именно в этой теме.)
-    if (detected_category and is_category_empty(detected_category, _user_profile)):
+    #
+    # Skip gate если юзер явно выбрал mode (forced_active) — он хочет
+    # конкретный режим, не profile clarify (видно когда выбирает «исследование»
+    # и получает короткий вопрос вместо deep research).
+    if (not forced_active and detected_category
+            and is_category_empty(detected_category, _user_profile)):
         from ...storage.user_profile import CATEGORY_LABELS_RU
         label = (CATEGORY_LABELS_RU.get(detected_category, detected_category)
                  if lang == "ru" else detected_category)

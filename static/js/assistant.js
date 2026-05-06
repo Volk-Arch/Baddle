@@ -1561,8 +1561,13 @@ async function assistSend(continueSession) {
 }
 
 function _assistShowResponse(d, originalText, lang) {
-  // Main text
-  assistAddMsg('assistant', d.text, { mode: d.mode, mode_name: d.mode_name });
+  // Skip duplicate text msg для chat command responses — card самодостаточен
+  // (status_briefing с sections внутри уже несёт title+subtitle, plain text
+  // дублировал бы первую section). Detect через d.chat_command field
+  // (set'ит commands.py при try_handle match).
+  if (!d.chat_command) {
+    assistAddMsg('assistant', d.text, { mode: d.mode, mode_name: d.mode_name });
+  }
 
   // Update action indicator with last system action (if any)
   if (d.mode_name) _updateNeurochemAction(d.mode, d.mode_name);
