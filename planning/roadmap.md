@@ -116,9 +116,11 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 > Multi-user replication через resonance transfer — substrate готов, validation pending 2-го юзера. См. [docs/synchronization.md](../docs/synchronization.md).
 
-### #1 Personal capacity — prior, не constant
+### ~~#1 Personal capacity — prior, не constant~~ ✅ Closed
 
-**Status:** **частично resolved через Slice 0** — все 8 substrate axes теперь PersonalState posteriors с median-person prior + multi-source proxy aggregator (Rule 9). **Не закрыто:** `personal_capacity` per контур (peak observed daily throughput) — пока не tracked отдельно от axis posteriors. Future Slice 0g++ если нужен explicit per-contour throughput limit. Блок: 1 мес data.
+Все 8 substrate axes — PersonalState posteriors `(mean, variance, evidence)` с median-person prior + multi-source proxy aggregator (Rule 9). Aux axes (valence/agency/burnout) тоже posterior projection (Slice 0g++ TD #19). Constant→prior замена — **fundamental вопрос — done**. 3-зонная capacity (phys/affect/cogload) поверх axis posteriors — Phase C.
+
+`personal_capacity` per контур (peak observed daily throughput) — это уже не «prior vs constant» вопрос, а Power formula refinement (см. [docs/power.md](../docs/power.md)). Tier 2 backlog когда созреет — substrate уже готов trackнуть peak за месяц данных.
 
 ### #2 6-я ось — VAD-Dominance уже есть, что после
 
