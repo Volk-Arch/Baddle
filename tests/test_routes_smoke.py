@@ -64,6 +64,9 @@ EXPECTED_ROUTES = {
     "/assist/chat/append",
     "/assist/chat/clear",
 
+    # assistant_bp / tool_picker (W19, todo-22)
+    "/tools/list",
+
     # assistant_bp / briefings
     "/assist/morning",
     "/assist/weekly",

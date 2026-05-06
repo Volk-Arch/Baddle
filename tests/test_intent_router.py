@@ -1,20 +1,21 @@
-"""Тесты intent_router — моки LLM, детерминированно.
+"""Tests for intent_router helpers — что осталось после W19 cleanup.
 
-Не требуют LM-сервера. Мокаем `_graph_generate`.
+History (todo-22): двухуровневый `route()` chain dropped — заменён
+tool_picker. Сохранились только helper функции, нужные для tool_picker
+dispatch:
+  • make_draft_card — построить intent_confirm card
+  • extract_activity_name — short activity name из «начал X»
+
+`_classify_subtype_fact` тоже жив (используется storage/activity_log.py
+для recurring goal matching), но не тестируется здесь — covered индиректно
+через test_activity_bridge.py.
 """
 import pytest
 
 
 @pytest.fixture
 def mock_llm(monkeypatch):
-    """Mock `_graph_generate` с программируемым responder'ом.
-
-    usage:
-        responder = mock_llm([
-            "task",         # ответ на top-classify
-            "new_recurring" # ответ на subtype-classify
-        ])
-    """
+    """Mock `_graph_generate` с программируемым responder'ом."""
     def _setup(responses: list):
         from src.process import intent_router
         iter_resp = iter(responses)
@@ -28,137 +29,6 @@ def mock_llm(monkeypatch):
         monkeypatch.setattr(intent_router, "_graph_generate", fake_generate)
         return fake_generate
     return _setup
-
-
-def test_chat_single_llm_call(mock_llm, clean_router_cache, monkeypatch):
-    """chat → только один LLM call, subtype не спрашиваем."""
-    from src.process.intent_router import route
-
-    calls = []
-    from src.process import intent_router
-
-    def wrapped_top(*args, **kwargs):
-        calls.append("top")
-        return ("chat", 0.9)
-
-    monkeypatch.setattr(intent_router, "_classify_top", wrapped_top)
-    r = route("привет", lang="ru", use_cache=False)
-    assert r["kind"] == "chat"
-    assert r["subtype"] is None
-    assert calls == ["top"]   # только один вызов top
-
-
-def test_task_two_llm_calls(mock_llm, clean_router_cache):
-    mock_llm(["task", "new_recurring"])
-    from src.process.intent_router import route
-
-    r = route("хочу начать бегать каждое утро", lang="ru", use_cache=False)
-    assert r["kind"] == "task"
-    assert r["subtype"] == "new_recurring"
-    assert r["confidence_top"] >= 0.7
-
-
-def test_task_new_constraint(mock_llm, clean_router_cache):
-    mock_llm(["task", "new_constraint"])
-    from src.process.intent_router import route
-    r = route("хочу бросить кофе", lang="ru", use_cache=False)
-    assert r["kind"] == "task"
-    assert r["subtype"] == "new_constraint"
-
-
-def test_task_new_goal(mock_llm, clean_router_cache):
-    mock_llm(["task", "new_goal"])
-    from src.process.intent_router import route
-    r = route("хочу выучить испанский", lang="ru", use_cache=False)
-    assert r["subtype"] == "new_goal"
-
-
-def test_task_question(mock_llm, clean_router_cache):
-    mock_llm(["task", "question"])
-    from src.process.intent_router import route
-    r = route("что мне сделать сегодня?", lang="ru", use_cache=False)
-    assert r["subtype"] == "question"
-
-
-def test_fact_no_recurring_thought(mock_llm, clean_router_cache, temp_data_dir):
-    """fact без recurring + LLM сказал 'thought' → thought."""
-    mock_llm(["fact", "thought"])
-    from src.process.intent_router import route
-    r = route("купил молоко", lang="ru", use_cache=False)
-    assert r["kind"] == "fact"
-    assert r["subtype"] == "thought"
-    assert r["target_goal_id"] is None
-
-
-def test_fact_no_recurring_but_activity(mock_llm, clean_router_cache,
-                                          temp_data_dir):
-    """fact без recurring + LLM сказал 'activity' → activity.
-    Триггерит chat→taskplayer auto-start."""
-    mock_llm(["fact", "activity"])
-    from src.process.intent_router import route
-    r = route("начал тренировку", lang="ru", use_cache=False)
-    assert r["kind"] == "fact"
-    assert r["subtype"] == "activity"
-    assert r["target_goal_id"] is None
-    assert r["confidence_sub"] >= 0.7
-
-
-def test_fact_with_matched_recurring(mock_llm, clean_router_cache,
-                                      temp_data_dir):
-    """fact + активный recurring → matcher возвращает goal_id."""
-    from src.storage.goals_store import add_goal
-    gid = add_goal(text="пить воду", kind="recurring",
-                   schedule={"times_per_day": 4})
-
-    # Mock: top=fact → subtype-matcher выдаёт "1" (первый в списке)
-    mock_llm(["fact", "1"])
-    from src.process.intent_router import route
-    r = route("выпил стакан воды", lang="ru", use_cache=False)
-    assert r["kind"] == "fact"
-    assert r["subtype"] == "instance"
-    assert r["target_goal_id"] == gid
-
-
-def test_fact_activity_when_no_match(mock_llm, clean_router_cache,
-                                      temp_data_dir):
-    from src.storage.goals_store import add_goal
-    add_goal(text="пить воду", kind="recurring",
-             schedule={"times_per_day": 4})
-
-    mock_llm(["fact", "activity"])
-    from src.process.intent_router import route
-    r = route("провёл митинг", lang="ru", use_cache=False)
-    assert r["kind"] == "fact"
-    assert r["subtype"] == "activity"
-    assert r["target_goal_id"] is None
-
-
-def test_constraint_event(mock_llm, clean_router_cache):
-    mock_llm(["constraint_event"])   # subtype для constraint не зовётся
-    from src.process.intent_router import route
-    r = route("съел торт хотя обещал не есть", lang="ru", use_cache=False)
-    assert r["kind"] == "constraint_event"
-    assert r["subtype"] == "violation"
-
-
-def test_unknown_top_fallback(mock_llm, clean_router_cache):
-    """LLM ответил мусором → fallback на task/low-confidence."""
-    mock_llm(["абракадабра", "question"])
-    from src.process.intent_router import route
-    r = route("hello", lang="ru", use_cache=False)
-    # Fallback = task с low conf (не 'chat' т.к. LLM не распознал)
-    assert r["kind"] == "task"
-    assert r["confidence_top"] < 0.7
-
-
-def test_cache_hit(mock_llm, clean_router_cache):
-    """Второй идентичный route → cache hit, LLM не зовётся."""
-    mock_llm(["chat"])
-    from src.process.intent_router import route
-    r1 = route("привет", lang="ru", use_cache=True)
-    r2 = route("привет", lang="ru", use_cache=True)
-    assert r1["kind"] == r2["kind"] == "chat"
-    assert r2["source"] == "cache"
 
 
 def test_make_draft_card_recurring():

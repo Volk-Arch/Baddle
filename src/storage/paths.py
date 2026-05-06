@@ -34,6 +34,7 @@ THROTTLE_DROPS_FILE   = DATA_DIR / "throttle_drops.jsonl"  # когда proactiv
                                                            # детектил сигнал но
                                                            # throttle заблокировал
 PRIME_DIRECTIVE_FILE  = DATA_DIR / "prime_directive.jsonl"  # sync_error EMA лог
+TOOL_PICKER_AUDIT_FILE = DATA_DIR / "tool_picker_audit.jsonl"  # picker decisions for drift detection
 
 # ── UI defaults (персистентные, но перезаписываемые; см. ui.py fallback) ──
 ROLES_FILE            = DATA_DIR / "roles.json"

@@ -3345,6 +3345,89 @@ select {
   margin-bottom: 12px;
   padding: 12px 14px;
 }
+
+/* Tool picker chip — отображается над response. Минималистичный pill вид. */
+.tool-choice-chip {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  margin-bottom: 6px;
+  background: rgba(67, 56, 202, 0.18);
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  border-radius: 12px;
+  font-size: 11px;
+  color: #c7d2fe;
+  position: relative;
+  transition: opacity 0.3s ease;
+}
+.tool-choice-chip.tcc-superseded { opacity: 0.4; }
+.tool-choice-chip .tcc-icon { font-size: 12px; }
+.tool-choice-chip .tcc-label b { color: #e0e7ff; font-weight: 600; }
+.tool-choice-chip .tcc-conf {
+  font-size: 10px;
+  color: #818cf8;
+  background: rgba(0, 0, 0, 0.25);
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+.tool-choice-chip .tcc-change {
+  background: transparent;
+  border: 0;
+  color: #a5b4fc;
+  font-size: 10px;
+  cursor: pointer;
+  padding: 2px 4px;
+  margin-left: auto;
+}
+.tool-choice-chip .tcc-change:hover { color: #e0e7ff; text-decoration: underline; }
+
+.tcc-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 4px;
+  background: #18181b;
+  border: 1px solid #3f3f46;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  padding: 6px;
+  min-width: 220px;
+  max-height: 320px;
+  overflow-y: auto;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tcc-group-label {
+  font-size: 10px;
+  color: #71717a;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  font-weight: 600;
+  padding: 6px 8px 2px;
+  margin-top: 4px;
+}
+.tcc-group-label:first-child { margin-top: 0; }
+.tcc-option {
+  background: transparent;
+  border: 0;
+  color: #d4d4d8;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+.tcc-option:hover { background: #27272a; color: #e4e4e7; }
+.tcc-option.tcc-active {
+  background: rgba(67, 56, 202, 0.3);
+  color: #c7d2fe;
+  font-weight: 600;
+}
 .brief-emoji {
   font-size: 20px;
   flex-shrink: 0;

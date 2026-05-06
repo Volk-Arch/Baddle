@@ -1580,7 +1580,130 @@ async function assistSend(continueSession) {
   }
 }
 
+// Tool picker chip + override dropdown.
+// Cache /tools/list response (tool catalog) — fetched lazily on first chip
+// click. Tools fixed at startup, no need for refresh.
+let _toolCatalogCache = null;
+async function _fetchToolCatalog() {
+  if (_toolCatalogCache) return _toolCatalogCache;
+  try {
+    const r = await fetch('/tools/list');
+    _toolCatalogCache = await r.json();
+  } catch (e) {
+    _toolCatalogCache = { tools: [], categories: [] };
+  }
+  return _toolCatalogCache;
+}
+
+const _CATEGORY_LABELS = {
+  command:  '⚡ Команды',
+  activity: '🏃 Активности',
+  draft:    '📝 Черновики',
+  thinking: '🧠 Мышление',
+  misc:     '💬 Прочее',
+};
+
+function _renderToolChoiceChip(toolChoice, originalText, lang) {
+  const container = document.getElementById('assist-messages');
+  if (!container) return;
+  const wrapper = document.createElement('div');
+  wrapper.className = 'tool-choice-chip';
+  const conf = toolChoice.confidence != null
+    ? ` <span class="tcc-conf">${Math.round(toolChoice.confidence * 100)}%</span>`
+    : '';
+  wrapper.innerHTML = `
+    <span class="tcc-icon">🎯</span>
+    <span class="tcc-label">Распознано: <b>${_esc(toolChoice.label || toolChoice.tool)}</b></span>
+    ${conf}
+    <button class="tcc-change" type="button">сменить ▾</button>
+  `;
+  const changeBtn = wrapper.querySelector('.tcc-change');
+  changeBtn.addEventListener('click', async () => {
+    const catalog = await _fetchToolCatalog();
+    _openToolPickerDropdown(wrapper, toolChoice, originalText, lang, catalog);
+  });
+  container.appendChild(wrapper);
+  container.scrollTop = container.scrollHeight;
+}
+
+function _openToolPickerDropdown(anchor, currentChoice, originalText, lang, catalog) {
+  // Remove existing dropdown if any
+  const existing = document.querySelector('.tcc-dropdown');
+  if (existing) existing.remove();
+
+  const dropdown = document.createElement('div');
+  dropdown.className = 'tcc-dropdown';
+
+  // Group tools by category
+  const byCategory = {};
+  catalog.tools.forEach(t => {
+    if (!byCategory[t.category]) byCategory[t.category] = [];
+    byCategory[t.category].push(t);
+  });
+
+  const order = ['thinking', 'activity', 'draft', 'command', 'misc'];
+  let html = '';
+  order.forEach(cat => {
+    const tools = byCategory[cat];
+    if (!tools || !tools.length) return;
+    html += `<div class="tcc-group-label">${_CATEGORY_LABELS[cat] || cat}</div>`;
+    tools.forEach(t => {
+      const active = t.name === currentChoice.tool ? ' tcc-active' : '';
+      html += `<button class="tcc-option${active}" data-tool="${_esc(t.name)}" type="button" title="${_esc(t.description)}">${_esc(t.label)}</button>`;
+    });
+  });
+  dropdown.innerHTML = html;
+
+  // Position relative к chip
+  anchor.appendChild(dropdown);
+  // Click outside → close
+  setTimeout(() => {
+    const onDocClick = (e) => {
+      if (!dropdown.contains(e.target) && !anchor.querySelector('.tcc-change').contains(e.target)) {
+        dropdown.remove();
+        document.removeEventListener('click', onDocClick);
+      }
+    };
+    document.addEventListener('click', onDocClick);
+  }, 0);
+
+  dropdown.querySelectorAll('.tcc-option').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const newTool = btn.dataset.tool;
+      dropdown.remove();
+      await _rerunWithForcedTool(originalText, newTool, lang, anchor);
+    });
+  });
+}
+
+async function _rerunWithForcedTool(originalText, tool, lang, oldChipEl) {
+  // Mark old chip as superseded (visual fade)
+  if (oldChipEl) oldChipEl.classList.add('tcc-superseded');
+  const sendBtn = document.getElementById('assist-send');
+  if (sendBtn) sendBtn.disabled = true;
+  try {
+    const r = await fetch('/assist', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({message: originalText, tool: tool, lang: lang}),
+    });
+    const d = await r.json();
+    _assistShowResponse(d, originalText, lang);
+  } catch (e) {
+    assistAddMsg('assistant', 'Ошибка повторного запуска: ' + e.message);
+  } finally {
+    if (sendBtn) sendBtn.disabled = false;
+  }
+}
+
 function _assistShowResponse(d, originalText, lang) {
+  // Tool picker chip — отображает «🎯 Распознано: Исследование» над ответом.
+  // Click → dropdown override (POST /assist с forced tool). Skipped для
+  // forced случаев (юзер уже сам выбрал mode) и для chat_command (deterministic
+  // slash-commands не требуют override).
+  if (d.tool_choice && d.tool_choice.matched !== "forced" && !d.chat_command) {
+    _renderToolChoiceChip(d.tool_choice, originalText, lang);
+  }
   // Skip duplicate text msg когда card самодостаточен:
   //   • d.chat_command — slash-команды (status_briefing с sections внутри)
   //   • d.text пустой — fastpath_activity / fastpath_instance / fastpath_draft

@@ -22,8 +22,7 @@ def mock_llm_ir(monkeypatch):
     return responses
 
 
-def test_try_match_recurring_matches(temp_data_dir, mock_llm_ir,
-                                       clean_router_cache):
+def test_try_match_recurring_matches(temp_data_dir, mock_llm_ir):
     """«Обед» → находит recurring «покушать 3 раза» по LLM-выбору (#1)."""
     from src.storage.goals_store import add_goal
     from src.storage.activity_log import try_match_recurring_instance
@@ -41,8 +40,7 @@ def test_try_match_recurring_matches(temp_data_dir, mock_llm_ir,
     assert r["progress"]["done_today"] == 1
 
 
-def test_try_match_recurring_no_match(temp_data_dir, mock_llm_ir,
-                                        clean_router_cache):
+def test_try_match_recurring_no_match(temp_data_dir, mock_llm_ir):
     """«Код» → LLM говорит 'activity', не matched."""
     from src.storage.goals_store import add_goal
     from src.storage.activity_log import try_match_recurring_instance
@@ -64,8 +62,7 @@ def test_try_match_recurring_empty_recurring(temp_data_dir, mock_llm_ir):
     assert len(mock_llm_ir) == 0
 
 
-def test_try_match_category_narrows(temp_data_dir, mock_llm_ir,
-                                     clean_router_cache):
+def test_try_match_category_narrows(temp_data_dir, mock_llm_ir):
     """Если category matches — сужаем до неё (уменьшает false positives)."""
     from src.storage.goals_store import add_goal
     from src.storage.activity_log import try_match_recurring_instance
