@@ -6595,60 +6595,13 @@ function _cmdMenuOutsideClick(ev) {
 }
 function _cmdMenuEscHandler(ev) { if (ev.key === 'Escape') closeCmdMenu(); }
 
-// ── Sub-tabs навигация внутри baddle ─────────────────────────────────
-let _baddleSub = 'chat';
-let _chatUnread = 0;
-
-function setBaddleSub(sub) {
-  _baddleSub = sub || 'chat';
-  document.querySelectorAll('.baddle-subtab').forEach(b => {
-    b.classList.toggle('active', b.dataset.sub === _baddleSub);
-  });
-  document.querySelectorAll('.baddle-sub-page').forEach(p => {
-    p.style.display = p.dataset.subPage === _baddleSub ? '' : 'none';
-  });
-  // Clear unread badge когда открыли чат
-  if (_baddleSub === 'chat') {
-    _chatUnread = 0;
-    const b = document.getElementById('sub-badge-chat');
-    if (b) { b.style.display = 'none'; b.textContent = ''; }
-    // Scroll to bottom of messages after tab switch
-    setTimeout(() => {
-      const m = document.getElementById('assist-messages');
-      if (m) m.scrollTop = m.scrollHeight;
-    }, 50);
-  }
-  // Autorefresh контента при переключении
-  if (sub === 'tasks') {
-    try { activityRefresh(); } catch(e) {}
-    try { planRender(); } catch(e) {}
-  }
-  try { localStorage.setItem('baddle-subtab', _baddleSub); } catch(e) {}
-}
-
-function _incrChatUnread() {
-  if (_baddleSub === 'chat') return;
-  _chatUnread++;
-  const b = document.getElementById('sub-badge-chat');
-  if (b) { b.style.display = ''; b.textContent = String(_chatUnread); }
-}
+// ── Sub-tabs навигация: см. static/js/sub-tabs.js
+//   _baddleSub / _chatUnread / setBaddleSub / _incrChatUnread / _initSubtabs
 
 function _initModes() {
   // Preload modes для mode-chip-menu (всё равно один /modes на init'е)
   _loadModes();
   _setForcedMode('auto', /*silent=*/true);
-}
-
-function _initSubtabs() {
-  let saved = 'chat';
-  try { saved = localStorage.getItem('baddle-subtab') || 'chat'; } catch(e) {}
-  setBaddleSub(saved);
-  try {
-    if (localStorage.getItem('open-graph-after-load') === '1') {
-      localStorage.removeItem('open-graph-after-load');
-      window.location.href = '/lab';
-    }
-  } catch(e) {}
 }
 
 // Auto-init when DOM ready
