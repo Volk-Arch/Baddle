@@ -9,12 +9,11 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
+
+from ..storage.paths import GRAPHS_DIR as _GRAPHS_DIR
 
 log = logging.getLogger(__name__)
 
-_ROOT = Path(__file__).parent.parent
-_GRAPHS_DIR = _ROOT / "graphs"
 GRAPH_DIR = _GRAPHS_DIR / "main"
 GRAPH_FILE = GRAPH_DIR / "graph.json"
 META_FILE = GRAPH_DIR / "meta.json"

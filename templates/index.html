@@ -52,12 +52,24 @@
          3. Toolbar внизу (Check-in / Sparkline / Sync-график / Timeline / Weekly / Камера) -->
     <div class="baddle-sub-page" data-sub-page="dashboard" style="display:none">
 
-    <!-- 1. Cognitive cone block: state Baddle + DMN/heartbeat (раньше «Фон» card) -->
-    <div id="dash-cone-block" class="dash-cone-block" title="Когнитивный конус Baddle в реальном времени. Precision → раствор конуса. State → цвет. Pulse когда думает. Dual cones когда ищет мост (pump).">
-      <svg id="dash-cone-svg" viewBox="0 0 200 200" width="140" height="140"></svg>
+    <!-- 1. Cognitive cone block — каскад зеркал: ТЫ (как мыслишь) ↔ BADDLE (что думает в ответ).
+         User: aperture (NE) → ширина, named_state → цвет, frequency_regime → длина horizon.
+         Baddle: precision → раствор + длина, state → цвет, pulse когда думает, dual cones при pump. -->
+    <div id="dash-cone-block" class="dash-cone-block" title="Каскад зеркал. Слева — твой когнитивный конус (как ты мыслишь сейчас). Справа — Baddle (что думает в ответ). Резонанс = совпадение формы и ритма.">
+      <div class="cone-pair">
+        <div class="cone-side cone-side-user">
+          <svg id="dash-user-cone-svg" viewBox="0 0 200 200" width="120" height="120"></svg>
+          <div class="cone-side-label">🧍 ТЫ</div>
+          <div class="cone-side-state" id="dash-user-cone-state">—</div>
+        </div>
+        <div class="cone-side cone-side-baddle">
+          <svg id="dash-cone-svg" viewBox="0 0 200 200" width="120" height="120"></svg>
+          <div class="cone-side-label">🎭 BADDLE</div>
+          <div class="cone-side-state" id="dash-cone-state">—</div>
+        </div>
+      </div>
       <div class="dash-cone-meta">
         <div class="dash-cone-title">Когнитивный конус</div>
-        <div class="dash-cone-state" id="dash-cone-state">—</div>
         <div class="dash-cone-sub" id="dash-cone-sub">precision · γ · δt</div>
         <!-- Фон: heartbeat + DMN. Перенесён сюда из status-strip — место конуса. -->
         <div class="dash-cone-bg" title="Фоновый heartbeat + DMN: автономная работа когда юзер idle">

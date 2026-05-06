@@ -1618,13 +1618,12 @@ def graph_walk():
 # --------------- Save / Load / AutoSave ---------------
 
 import json as _json
-from pathlib import Path as _Path
 from ...utils import clamp01
+from ...storage.paths import GRAPHS_DIR as _GRAPHS_DIR
 
 def _graphs_dir():
-    d = _Path(__file__).parent.parent / "graphs"
-    d.mkdir(exist_ok=True)
-    return d
+    _GRAPHS_DIR.mkdir(exist_ok=True)
+    return _GRAPHS_DIR
 
 
 def _slugify(text: str) -> str:

@@ -2268,7 +2268,7 @@ select {
   max-width: 66px;
 }
 
-/* Large live cone в dashboard sub-page (та же логика, больше размер). */
+/* Large live cone в dashboard sub-page — pair: ТЫ ↔ BADDLE side-by-side. */
 .dash-cone-block {
   background: #18181b;
   border: 1px solid #27272a;
@@ -2276,29 +2276,63 @@ select {
   padding: 14px;
   margin-bottom: 12px;
   display: flex;
-  align-items: center;
-  gap: 18px;
+  flex-direction: column;
+  gap: 10px;
 }
-.dash-cone-block svg {
-  display: block;
-  flex-shrink: 0;
-  filter: drop-shadow(0 0 16px rgba(129, 140, 248, 0.25));
-  transition: filter 0.6s ease;
+.cone-pair {
+  display: flex;
+  align-items: stretch;
+  gap: 16px;
 }
-.dash-cone-block.thinking svg {
-  animation: baddle-cone-pulse 1.6s ease-in-out infinite;
-  filter: drop-shadow(0 0 22px rgba(129, 140, 248, 0.65));
-}
-.dash-cone-block.pump svg {
-  filter: drop-shadow(0 0 26px rgba(16, 185, 129, 0.65));
-}
-.dash-cone-block.freeze svg {
-  filter: drop-shadow(0 0 22px rgba(239, 68, 68, 0.6));
-}
-.dash-cone-meta {
+.cone-side {
   flex: 1;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.cone-side svg {
+  display: block;
+  flex-shrink: 0;
+  transition: filter 0.6s ease;
+}
+.cone-side-user svg {
+  /* Тёплая обводка — отражает «человеческую сторону» каскада. */
+  filter: drop-shadow(0 0 14px rgba(251, 191, 36, 0.22));
+}
+.cone-side-baddle svg {
+  /* Холодная обводка — машинная сторона. */
+  filter: drop-shadow(0 0 14px rgba(129, 140, 248, 0.25));
+}
+.cone-side-baddle.thinking svg {
+  animation: baddle-cone-pulse 1.6s ease-in-out infinite;
+  filter: drop-shadow(0 0 22px rgba(129, 140, 248, 0.65));
+}
+.cone-side-baddle.pump svg {
+  filter: drop-shadow(0 0 26px rgba(16, 185, 129, 0.65));
+}
+.cone-side-baddle.freeze svg {
+  filter: drop-shadow(0 0 22px rgba(239, 68, 68, 0.6));
+}
+.cone-side-label {
+  font-size: 11px;
+  color: #71717a;
+  letter-spacing: 0.4px;
+  margin-top: 2px;
+}
+.cone-side-state {
+  font-size: 14px;
+  color: #e4e4e7;
+  font-weight: 600;
+  text-align: center;
+  line-height: 1.2;
+  min-height: 17px;
+}
+.dash-cone-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 4px;
 }
 .dash-cone-title {
@@ -3303,6 +3337,14 @@ select {
 .brief-section.brief-alert     { border-left-color: #dc2626; background: #450a0a; }
 .brief-section.brief-highlight { border-left-color: #818cf8; background: #1e1b4b; }
 .brief-section.brief-neutral   { border-left-color: #3f3f46; }
+/* Standalone: brief-section IS the chat bubble — section = wrapper, no
+   outer .brief-card frame around it (drops «подложка > внутри» double layer). */
+.brief-section.assist-msg {
+  align-self: stretch !important;
+  max-width: 100% !important;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+}
 .brief-emoji {
   font-size: 20px;
   flex-shrink: 0;

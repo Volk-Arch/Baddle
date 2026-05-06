@@ -259,16 +259,10 @@ def _fastpath_activity(router_intent: dict, message: str, lang: str):
         )
     except Exception:
         pass
-    reply_parts = [f"🎬 Запустил трекер: «{act_name}»"
-                   + (f" ({category})" if category else "")]
-    if matched_rec:
-        p = matched_rec.get("progress") or {}
-        reply_parts.append(
-            f"♻✓ Засчитано в «{matched_rec['goal_text']}» — "
-            f"{p.get('done_today', 0)}/{p.get('times_per_day', 0)}"
-        )
+    # text="" — card самодостаточен (title + matched_recurring body),
+    # дубль text msg удалён 2026-05-06 (todo-22 cards unification).
     return _fastpath_envelope(
-        text="\n".join(reply_parts),
+        text="",
         mode="activity_started", mode_name="Запустил",
         cards=[{
             "type": "activity_started",
@@ -292,13 +286,9 @@ def _fastpath_instance(router_intent: dict, message: str, lang: str):
     record_instance(gid, note=message[:200])
     progress = get_progress(gid)
     txt = goal.get("text", "")
-    done = progress.get("done_today", 0) if progress else 0
-    tpd = progress.get("times_per_day", 0) if progress else 0
-    reply = (f"✓ Засчитал «{txt}» — прогресс {done}/{tpd} сегодня"
-             if lang == "ru" else
-             f"✓ Recorded «{txt}» — progress {done}/{tpd} today")
+    # text="" — card instance_ack рендерит title + progress в subtitle.
     return _fastpath_envelope(
-        text=reply, mode="instance_ack", mode_name="Отметил",
+        text="", mode="instance_ack", mode_name="Отметил",
         cards=[{
             "type": "instance_ack",
             "goal_id": gid,
@@ -357,8 +347,10 @@ def _fastpath_draft(router_intent: dict, message: str, lang: str):
         router_intent["kind"], router_intent["subtype"],
         message, lang=lang,
     )
+    # text="" — card draft (intent_confirm) рендерит title + draft details
+    # самостоятельно, plain text был дублем заголовка карточки.
     return _fastpath_envelope(
-        text=card.get("title", ""),
+        text="",
         mode=router_intent["subtype"], mode_name="Подтверди",
         cards=[card],
         message=message, router_intent=router_intent, lang=lang,

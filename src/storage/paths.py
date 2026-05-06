@@ -9,8 +9,14 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 
-PROJECT_ROOT = Path(__file__).parent.parent
+# `__file__` = src/storage/paths.py → .parent = src/storage → .parent.parent
+# = src → .parent.parent.parent = repo root. Fix 2026-05-06: до ebe8d60
+# (W18 cleanup) paths.py жил в `src/paths.py` и .parent.parent был корректен;
+# при move в storage/ глубина не пересчитана → DATA_DIR ушёл в src/data/,
+# рождая 2-storage split (root data/ + src/data/). Аналогично graphs/.
+PROJECT_ROOT = Path(__file__).parent.parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
+GRAPHS_DIR = PROJECT_ROOT / "graphs"
 
 # ── Runtime data (per-person, не shared между юзерами) ─────────────────
 SETTINGS_FILE         = DATA_DIR / "settings.json"

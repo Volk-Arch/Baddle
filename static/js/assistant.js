@@ -410,6 +410,36 @@ function _wrapBriefCard(sectionsHtml) {
   return `<div class="brief-sections">${sectionsHtml}</div>`;
 }
 
+// Flat single-section card: section IS the chat bubble (no double wrap).
+// Use для большинства типов — это один notification-shaped блок без обёртки.
+// Multi-section briefings (morning_briefing, dialectic, evening_retro,
+// dmn_research_intro, ideas_list/bayesian с verified) keep _wrapBriefCard +
+// _renderBriefSection composition.
+//
+// Caller:
+//   _applyBriefSingle(wrapper, {emoji, kind, title, subtitle, body, actionsHtml});
+// Replaces:
+//   wrapper.className = 'assist-msg assist-assistant brief-card';
+//   wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({...}));
+function _applyBriefSingle(wrapper, opts) {
+  const kind = opts.kind || 'neutral';
+  wrapper.className = `assist-msg assist-assistant brief-section brief-${kind}`;
+  wrapper.style.cssText = '';
+  if (opts.id) wrapper.id = opts.id;
+  const subtitleHtml = opts.subtitle
+    ? `<div class="brief-subtitle">${opts.subtitle}</div>` : '';
+  const bodyHtml = opts.body || '';
+  const actsHtml = opts.actionsHtml
+    ? `<div class="brief-actions">${opts.actionsHtml}</div>` : '';
+  wrapper.innerHTML = `<span class="brief-emoji">${opts.emoji || '•'}</span>
+    <div class="brief-body">
+      <div class="brief-title">${opts.title || ''}</div>
+      ${subtitleHtml}
+      ${bodyHtml}
+      ${actsHtml}
+    </div>`;
+}
+
 // Hide-by-type: события (activity_started, checkin_submitted, goal_created)
 // дублируют data в графе/UI tabs. Юзер скрывает kinds через settings —
 // persistится server-side в settings.json (синхронно между устройствами,
@@ -477,8 +507,7 @@ function assistRenderCard(card) {
 
   if (card.type === 'mode_clarify') {
     // Ask-gate: mode требует ≥N inputs, юзер дал меньше
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: '🎯',
       kind: 'warn',
       title: `Mode «${_esc(card.mode_id || '?')}» · нужно больше вводных`,
@@ -487,7 +516,7 @@ function assistRenderCard(card) {
         Поле <b>${_esc(card.field || '?')}</b> · дано ${card.have || 0} из ${card.need || 2}.
         Допиши в следующем сообщении — сразу запустим полный режим.
       </div>`,
-    }));
+    });
     return wrapper;
   }
 
@@ -499,8 +528,8 @@ function assistRenderCard(card) {
       empty: 'первичный контакт',
       phase: 'фазовый сдвиг',
     }[card.deficit_kind] || (card.deficit_kind || '').replace(/^axis_/, 'ось ').replace(/_/g, ' '));
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
+      id: cardId,
       emoji: '📡',
       kind: 'highlight',
       title: `Resonance probe · ${_esc(deficitLabel)}`,
@@ -511,8 +540,7 @@ function assistRenderCard(card) {
       actionsHtml: `
         <button class="activity-btn" data-probe-dismiss>Пропустить</button>
         <button class="activity-btn activity-btn-primary" data-probe-submit>Ответить</button>`,
-      extraAttrs: `id="${cardId}"`,
-    }));
+    });
     const submitBtn = wrapper.querySelector('[data-probe-submit]');
     const dismissBtn = wrapper.querySelector('[data-probe-dismiss]');
     const ta = wrapper.querySelector('[data-probe-text]');
@@ -798,12 +826,14 @@ function assistRenderCard(card) {
   }
 
   if (card.type === 'activity_action') {
-    // Start/stop подтверждение — простая inline plaque
+    // /start /stop chat-command подтверждение — unified brief-section.
     const dur = card.duration_min ? ` · ${card.duration_min} мин` : '';
     const cat = card.category ? ` · ${_esc(card.category)}` : '';
-    wrapper.innerHTML = `<div style="padding:10px 14px;background:#052e16;border:1px solid #166534;border-radius:10px;font-size:12px;color:#10b981">
-      ${card.action === 'started' ? '▶' : '⏹'} ${_esc(card.name || '')}${cat}${dur}
-    </div>`;
+    _applyBriefSingle(wrapper, {
+      emoji: card.action === 'started' ? '▶' : '⏹',
+      kind: 'info',
+      title: `${_esc(card.name || '')}${cat}${dur}`,
+    });
     // Trigger UI refresh
     setTimeout(() => { try { activityRefresh(); } catch(e){} }, 100);
     return wrapper;
@@ -885,13 +915,12 @@ function assistRenderCard(card) {
       ? `<div class="brief-subtitle" style="margin-top:4px;color:#fbbf24"><b>⚠ Риск:</b> ${_esc(card.risk)}</div>`
       : '';
     const fbHtml = _feedbackButtons([card.reason, card.risk].filter(Boolean).join(' / '));
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: '⚖',
       kind: 'highlight',
       title: 'Сравнение',
       body: optionsHtml + reasonBlock + riskBlock + (fbHtml ? `<div style="margin-top:8px">${fbHtml}</div>` : ''),
-    }));
+    });
   }
   else if (card.type === 'bayesian') {
     const pct = Math.round((card.posterior || card.prior) * 100);
@@ -903,14 +932,13 @@ function assistRenderCard(card) {
     const priorReason = card.prior_reason
       ? `<div style="font-size:11px;color:#71717a;font-style:italic;margin-top:4px">${_esc(card.prior_reason)}</div>`
       : '';
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: `${pct}%`,
       kind: kind,
       title: 'Prior → Posterior',
       subtitle: _esc(card.hypothesis || ''),
       body: priorReason + `<div style="margin-top:8px">${obsHtml}</div>`,
-    }));
+    });
   }
   else if (card.type === 'ideas_list') {
     const ideasHtml = (card.ideas || []).map(i =>
@@ -940,14 +968,13 @@ function assistRenderCard(card) {
   else if (card.type === 'decompose_suggestion') {
     const cta = _esc(card.cta || 'Разбить');
     const hint = _esc(card.hint || 'Разбить на подзадачи?');
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: '↯',
       kind: 'highlight',
       title: hint,
       actionsHtml: `<button class="activity-btn activity-btn-primary"
         onclick="_assistInlineDecompose(this, ${JSON.stringify(card.message || '').replace(/"/g, '&quot;')})">${cta}</button>`,
-    }));
+    });
   }
   else if (card.type === 'intent_confirm') {
     // Draft-confirm карточка: router распознал new_recurring/new_constraint/new_goal,
@@ -997,13 +1024,12 @@ function assistRenderCard(card) {
       simple:    'neutral',
     }[tone] || 'neutral';
     const icon = card.icon || '🤲';
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: icon,
       kind: toneKind,
       title: _esc(card.text || ''),
       subtitle: card.hint ? _esc(card.hint) : '',
-    }));
+    });
   }
   else if (card.type === 'bridge') {
     // Scout/DMN bridge card. Source-info («Scout» / «DMN») вписана в title,
@@ -1027,14 +1053,13 @@ function assistRenderCard(card) {
     const sourceLabel = card.bridge_type === 'scout_bridge'
       ? (lang === 'ru' ? 'Scout-мост' : 'Scout bridge')
       : (lang === 'ru' ? 'DMN-инсайт' : 'DMN insight');
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: '🔗',
       kind: 'highlight',
       title: `${sourceLabel} · quality ${quality}%`,
       subtitle: `${axisLabel}: «${_esc(b.text || '')}»`,
       body: ab_html + synth,
-    }));
+    });
   }
   else if (card.type === 'activity_started') {
     // Chat-event: трекер запущен. Cancel button ДРОПНУТ — task remains
@@ -1045,36 +1070,33 @@ function assistRenderCard(card) {
     const cat = card.category ? ` · ${_esc(card.category)}` : '';
     const mr = card.matched_recurring;
     const mrLine = mr ? `<div class="brief-subtitle" style="margin-top:4px;color:#86efac">♻✓ ${_esc(mr.goal_text)} — ${(mr.progress || {}).done_today || 0}/${(mr.progress || {}).times_per_day || 0}</div>` : '';
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: '▶',
       kind: 'highlight',
       title: `Трекер запущен: ${name}${cat}`,
       body: mrLine,
-    }));
+    });
   }
   else if (card.type === 'checkin_submitted') {
     // Confirmation card после save check-in. Detail в графе (Action Memory),
     // в чате — компактная запись о факте.
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: '📝',
       kind: 'info',
       title: 'Check-in сохранён',
       subtitle: _esc(card.summary || ''),
-    }));
+    });
   }
   else if (card.type === 'goal_created') {
     // Confirmation card после создания цели/привычки/ограничения.
     const icon = card.icon || '🎯';
     const label = _esc(card.label || 'Создано');
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: icon,
       kind: 'info',
       title: label,
       subtitle: `«${_esc(card.text || '')}»`,
-    }));
+    });
   }
   else if (card.type === 'instance_ack') {
     // Fast-path подтверждение: «✓ засчитал X, прогресс N/M»
@@ -1083,31 +1105,28 @@ function assistRenderCard(card) {
     const tpd = p.times_per_day || 0;
     const lag = p.lag || 0;
     const lagMark = lag > 0 ? ` · отстаёт ${lag}` : '';
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: '♻✓',
       kind: 'info',
       title: `«${_esc(card.goal_text || '')}»`,
       subtitle: `<b>${done}/${tpd}</b>${lagMark}`,
-    }));
+    });
   }
   else if (card.type === 'constraint_violation') {
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: '⚠',
       kind: 'alert',
       title: _esc(card.text || ''),
-    }));
+    });
   }
   else if (card.type === 'clarify') {
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: '❓',
       kind: 'warn',
       title: 'Уточняю',
       subtitle: _esc(card.question || ''),
       body: `<div class="brief-subtitle" style="margin-top:6px">Ответь — я пойму что ты имел в виду.</div>`,
-    }));
+    });
   }
   else if (card.type === 'profile_clarify') {
     const origAttr = (card.original_message || '').replace(/"/g, '&quot;');
@@ -1123,13 +1142,12 @@ function assistRenderCard(card) {
   }
   else if (card.type === 'habit') {
     // streak number — large emoji equivalent через брифинг pattern.
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: `🔥${card.streak}`,
       kind: 'info',
       title: _esc(card.habit),
       subtitle: _esc(card.message || ''),
-    }));
+    });
   }
   // ── TD #10: alert handlers больше не делают inline createElement —
   // карточки идут через assistRenderCard. Backend alerts передаются как card
@@ -1138,8 +1156,7 @@ function assistRenderCard(card) {
     const cat = card.plan_category
       ? ` · <span style="opacity:0.7">${_esc(card.plan_category)}</span>`
       : '';
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: '⏰',
       kind: 'warn',
       title: `Напоминание · через ${card.minutes_before} мин`,
@@ -1148,7 +1165,7 @@ function assistRenderCard(card) {
         <button class="activity-btn activity-btn-primary" onclick="planReminderStart('${_esc(card.plan_id)}','${_esc(card.plan_name)}','${_esc(card.plan_category || '')}','${_esc(card.for_date || '')}',this)">Начать сейчас</button>
         <button class="activity-btn" onclick="planSkipClick('${_esc(card.plan_id)}','${_esc(card.for_date || '')}'); this.closest('.assist-msg').remove()">Пропустить</button>
         <button class="activity-btn" onclick="this.closest('.assist-msg').remove()">Позже</button>`,
-    }));
+    });
   }
   else if (card.type === 'evening_retro') {
     const un = card.unfinished || [];
@@ -1224,13 +1241,18 @@ function assistRenderCard(card) {
   else if (card.type === 'dmn_research_intro') {
     // Wrapper: intro brief-section + nested deep_research card (recursive
     // render). Inner card получает свой wrapper, intro — отдельная section
-    // в этом же brief-card.
+    // в этом же brief-card. Synthesis показываем в intro даже если inner
+    // card пустой/потерян — backend signal всегда включает synthesis text.
     wrapper.className = 'assist-msg assist-assistant brief-card';
+    const synthBlock = card.synthesis
+      ? `<div style="margin-top:8px;padding:8px 10px;background:rgba(0,0,0,0.25);border-radius:6px;font-size:13px;color:#e4e4e7;line-height:1.5;white-space:pre-wrap"><span style="font-size:10px;color:#a5b4fc;font-weight:600;text-transform:uppercase;letter-spacing:0.4px">Синтез</span><br>${_esc(card.synthesis)}</div>`
+      : '';
     const introHtml = _renderBriefSection({
       emoji: '🧠',
       kind: 'highlight',
       title: 'DMN autonomous research',
       subtitle: `Пока ты не смотрел, я разобрала цель «${_esc(card.goal_text || '')}» — ${card.nodes_created || 0} новых нод за ${card.trace_len || 0} шагов.`,
+      body: synthBlock,
     });
     wrapper.innerHTML = _wrapBriefCard(introHtml);
     if (card.inner_card) {
@@ -1243,8 +1265,7 @@ function assistRenderCard(card) {
       ? Math.round(card.pressure * 100) + '/100'
       : '';
     const lang = card.lang || 'ru';
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: '🔴',
       kind: 'alert',
       title: `Overload · ${pressureText}`,
@@ -1252,7 +1273,7 @@ function assistRenderCard(card) {
       actionsHtml: `
         <button class="activity-btn activity-btn-primary" onclick="lowEnergyPostpone('${_esc(card.goal_id)}', this)">${lang==='ru'?'Перенести на утро':'Move to morning'}</button>
         <button class="activity-btn" onclick="this.closest('.assist-msg').remove()">${lang==='ru'?'Нет, сейчас':'No, now'}</button>`,
-    }));
+    });
   }
   else if (card.type === 'decompose_preview') {
     const id = card.id || ('decomp-' + Date.now());
@@ -1266,8 +1287,7 @@ function assistRenderCard(card) {
           style="flex:1;background:rgba(0,0,0,0.3);border:1px solid #3f3f46;border-radius:6px;
           padding:6px 8px;color:#e4e4e7;font-size:13px;"/>
       </div>`).join('');
-    wrapper.className = 'assist-msg assist-assistant brief-card';
-    wrapper.innerHTML = _wrapBriefCard(_renderBriefSection({
+    _applyBriefSingle(wrapper, {
       emoji: '↯',
       kind: 'highlight',
       title: 'Декомпозиция',
@@ -1277,7 +1297,7 @@ function assistRenderCard(card) {
           onclick="_assistConfirmDecompose('${id}', ${origAttr})">Создать цель + подзадачи</button>
         <button class="activity-btn"
           onclick="this.closest('.assist-msg').remove()">Отмена</button>`,
-    }));
+    });
   }
   else {
     wrapper.innerHTML = `<div style="padding:10px;background:#27272a;border-radius:10px;font-size:12px;color:#71717a;">${_esc(JSON.stringify(card))}</div>`;
@@ -1561,11 +1581,11 @@ async function assistSend(continueSession) {
 }
 
 function _assistShowResponse(d, originalText, lang) {
-  // Skip duplicate text msg для chat command responses — card самодостаточен
-  // (status_briefing с sections внутри уже несёт title+subtitle, plain text
-  // дублировал бы первую section). Detect через d.chat_command field
-  // (set'ит commands.py при try_handle match).
-  if (!d.chat_command) {
+  // Skip duplicate text msg когда card самодостаточен:
+  //   • d.chat_command — slash-команды (status_briefing с sections внутри)
+  //   • d.text пустой — fastpath_activity / fastpath_instance / fastpath_draft
+  //     возвращают text="", потому что cards уже несут title+subtitle.
+  if (!d.chat_command && d.text) {
     assistAddMsg('assistant', d.text, { mode: d.mode, mode_name: d.mode_name });
   }
 
@@ -3783,6 +3803,7 @@ async function assistPollAlerts() {
             goal_text: a.goal_text,
             nodes_created: a.nodes_created,
             trace_len: a.trace_len,
+            synthesis: a.synthesis || '',
             inner_card: a.card || null,
           };
           container.appendChild(assistRenderCard(cardData));
