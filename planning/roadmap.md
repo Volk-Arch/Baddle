@@ -34,30 +34,10 @@
 
 Items приоритетные на ближайшие сессии. ~2-4ч каждый, чёткий scope.
 
-- **User cone visualization (каскад зеркал)** (~2-3ч) — закрывает главный визуальный gap концепции. Сейчас `cone_live.js` рендерит **только** Baddle cone (`horizon.precision/state/thinking` из `rgk.system.*`). User cone отсутствует — хотя substrate для него уже есть (`rgk.user.aperture/balance/named_state`).
-
-   **По концепции** ([docs/foundation.md](../docs/foundation.md), каскад зеркал) должны быть два cone side-by-side:
-   - **User cone** — как юзер мыслит: aperture (NE) → ширина, balance/named_state → состояние, frequency_regime → длина horizon (long_wave → длинный), valence trend → orientation.
-   - **Baddle cone** — что система думает в ответ (existing).
-   - **Resonance overlap** — sync_error magnitude визуально как перекрытие/разнесение конусов.
-
-   **Implementation:**
-   - Backend: расширить `/assist/state` user-side cone fields:
-     - `user_precision` derived (proxy: `1 - clamp(rgk.user.surprise, 0, 1)` или через `rgk.user.hyst.value` 5HT-стабильность)
-     - `user_aperture = rgk.user.aperture.value`
-     - `user_named_state = rgk.project("named_state")` (уже есть, но не подаётся UI как cone source)
-     - `user_horizon` derived из `frequency_regime` (long_wave→1.0, short_wave→0.3) ИЛИ `planned_tasks_count` normalized.
-   - Frontend `cone_live.js`: factor render core в `_renderCone(svg, params)`. Add second target `#dash-user-cone-svg` параллельно existing `#dash-cone-svg`. Status tab — два cone block side-by-side с подписями «🧍 ТЫ» / «🎭 BADDLE».
-   - Optional resonance overlap: если sync_err < 0.2 → cone'ы overlap (resonance); >0.5 → разнесены (рассинхрон). Lerp positions по sync_err.
-
-   *Мнение:* самый высокий priority из всех visualization items — это закрывает **визуальный half** ключевой концепции проекта. Substrate уже full, нужен только UI mirror. **Implication для onboarding** — без user cone новый user не видит «себя» в системе, только Baddle reaction.
-
 - **Task progress live tracking** (~2-3ч) — `tasks.update_progress` через taskplayer heartbeat (каждые 5 мин если task active). UI: optional self-report slider; auto: linear estimate от `T_norm_min`. Drift `actual_progress / expected_progress` пишется в task event log; if drift < 0.8 → workspace metadata escalation alert «может перенести?».
 - **Future-scheduled tasks** (~3-6ч) — расширение `scheduled_for: "YYYY-MM-DD"`: `start_after: ts` (lazy не-pickup до даты) + **conditional triggers** `trigger: {kind: "weekend" | "guests_arrive" | "category_done:cat" | ...}`. *Phased:* сначала date-based, потом conditional после реального use.
 - **Insight viewer (⭐ list)** (~2-3ч) — UI tab для bookmarks. GET `/assist/bookmarks?limit=50` отдаёт graph nodes с `action_kind="insight_bookmark"` desc + context (zone/mode/regime/state). 5-й tab в Outcome panel: timeline list, chip-row context, click → ноду в графе.
 - **Postponed-heavy resurfacing на свежую голову** (~1-2ч) — gap detected при TD #28: `goals/postpone` сейчас просто переставляет `deadline=tomorrow_at_wake_hour`, **пассивный delay** без re-trigger logic. Юзер увидел «перенести на утро?» — отложил — но goal не surface'ит активно когда reality становится свежее. Implementation: detector `detect_heavy_ready_at_fresh_state` fires при (`deadline <= now` AND `mode in HEAVY_MODES` AND `pressure < OVERLOAD_PRESSURE_LOW` AND now > wake_hour). Signal type `heavy_goal_ready`, severity `info`, suggestion «отложил вчера, сейчас свежо — взяться?». Анти-spam: dedup_key `heavy_goal_ready:<id>` 24h window. Закрывает loop «перенести на свежую голову» что concept implied но system не enforced.
-
-- **Tool picker (prompt-based)** (~3-4ч, phased) — collapse 5 ad-hoc classifier'ов (intent_router top + subtype + fastpath chain + classify_intent_llm + chat commands regex) в один LLM call с tool catalog в system prompt. Transparent UI chip («Распознано: Исследование ▾» с возможностью смены mode без re-typing). Single source of truth — tool catalog (~26 tools). Замена heuristic patch (e35f94c) который сейчас удерживает critical bug «Влияние дофамина → fastpath_chat». Prompt-based works на любом chat model — no LLM API dependency. Native function-calling — optional Phase 6 upgrade. См. [tool-picker-design.md](tool-picker-design.md). Нет блокеров.
 
 ---
 
@@ -221,7 +201,6 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 ### UX / Workflow
 
-- **Редизайн карточек** — единый стиль, корректные размеры
 - **Constraint expansion через LLM** — юзер добавил `"лактоза"` → LLM генерит синонимы → сохранить в `profile.categories[cat].constraints_expanded`. ~1-2ч.
 - **Auto-parse constraints из message** — «не ем / аллергия / без X» в чате → LLM-parse → draft-card. ~2ч.
 - **`plan.create_from_text`** — «встречу в среду 11:00» → plan-object через LLM. ~2ч.

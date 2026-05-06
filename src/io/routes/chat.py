@@ -154,7 +154,7 @@ def assist():
     # ── Tool picker — single LLM call с tool catalog в prompt ───────────
     # Replaces 5-step ad-hoc chain (intent_router._classify_top +
     # _classify_subtype_* + _try_fastpath + classify_intent_llm). См.
-    # src/process/tool_picker/ + planning/tool-picker-design.md.
+    # src/process/tool_picker/.
     #
     # Picker возвращает ToolChoice(tool=name). Branching:
     #   • category != 'thinking' → dispatch.dispatch() short-circuit + return.

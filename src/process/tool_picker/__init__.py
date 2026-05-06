@@ -13,8 +13,6 @@
 → fastpath chain → classify_intent_llm) на единый pipeline. Phase 1 — pure
 heuristic; Phase 2 (когда appetite) — добавить delegation в intent_router LLM
 для substantive cases. Phase 6 (optional) — native function-calling API.
-
-См. [planning/tool-picker-design.md](../../../planning/tool-picker-design.md).
 """
 from .schemas import ToolSchema, ToolChoice, FieldSpec, TOOLS, get_tool
 from .picker import pick_tool

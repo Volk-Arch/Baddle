@@ -4,8 +4,6 @@ Approach: prompt-based selection (LLM возвращает JSON `{"tool": "name"
 Works на любом chat model — не требует native function-calling API support.
 Native function-calling — Phase 6 optional upgrade когда LLM stack поддержит.
 
-См. [planning/tool-picker-design.md](../../../planning/tool-picker-design.md).
-
 Pipeline:
   1. Build TOOL_LIST из TOOLS registry (auto, single source).
   2. Single `_graph_generate` call с low temp (0.0) + max_tokens=50.
