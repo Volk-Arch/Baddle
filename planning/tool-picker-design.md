@@ -1,13 +1,20 @@
 # Tool picker — implementation план
 
-> Концепция: function-calling вместо ad-hoc classify chain. Single LLM
-> call с tool schemas → structured tool selection + transparent UI.
+> Концепция: prompt-based tool selection вместо ad-hoc classify chain.
+> Single LLM call с tool catalog в prompt → structured tool name → dispatch.
+> Transparent UI chip с возможностью смены mode.
 >
 > Триггер: bug «Влияние дофамина на серотонин → fastpath_chat (короткий
 > ответ)». Heuristic patch стал stop-gap; fundamental fix — collapse 5
-> classifier'ов в один schema-driven picker.
+> classifier'ов в один picker.
 >
-> Status: **черновик**. Wave ~4-6ч когда appetite. Не блокирует другие
+> **Approach decision:** prompt-based (LLM возвращает JSON `{"tool": "name"}`)
+> вместо native function-calling API. Plus: works on любой chat model
+> включая Qwen3-8B без tools support. Minus: parser нужен с recovery,
+> args extraction менее clean (handler-side fallback). Native function-
+> calling — Phase 6 optional upgrade когда LLM stack поддерживает.
+>
+> Status: **черновик**. Wave ~3-4ч когда appetite. Не блокирует другие
 > changes — текущий heuristic покрывает critical path.
 
 ---
@@ -54,13 +61,13 @@ Single LLM call с function-calling API. LLM получает full tool catalog,
 
 | Gap | Решение |
 |---|---|
-| Tool schema registry | New `src/process/tool_picker/schemas.py` — JSON list of tool descriptors (~25 tools). Single source. |
-| Single-call picker function | New `src/process/tool_picker/picker.py:pick_tool(message, ctx) → ToolChoice`. ~100 LOC. |
-| Dispatcher mapping tool → handler | New `src/process/tool_picker/dispatch.py:dispatch(tool, args)`. Map tool name → existing function. ~50 LOC. |
+| Tool schema registry | New `src/process/tool_picker/schemas.py` — list of tool descriptors (~26 tools). Single source. |
+| Single-call picker function | New `src/process/tool_picker/picker.py:pick_tool(message, ctx) → ToolChoice`. ~50 LOC (LLM call + JSON parser с fallback). |
+| Tolerant parser | `parse_tool_choice(raw_text) → ToolChoice` — try JSON first, fallback regex extraction, invalid tool → `clarify`. ~20 LOC. |
+| Dispatcher mapping tool → handler | New `src/process/tool_picker/dispatch.py:dispatch(tool, message, ctx)`. Map tool name → existing function. Args extracted handler-side (regex `_parse_options`, etc). ~50 LOC. |
 | Confirmation chip UI | New card type `tool_choice_chip` в `assistRenderCard` + dropdown picker. ~80 LOC JS. |
 | Re-run with forced tool | `/assist` body уже принимает `mode` field — расширить на `tool` field. Migration done. |
-| LLM function-calling wrapper | New `src/llm/tools.py:call_with_tools(messages, tools) → ToolCall` через OpenAI tools API. ~50 LOC. |
-| Tests for tool picker accuracy | New `tests/test_tool_picker.py` — 30+ messages с expected tool. Acc > 90% target. |
+| Tests for tool picker accuracy | New `tests/test_tool_picker.py` — 30+ messages с expected tool (mocked LLM responses). Acc > 90% target. |
 
 ---
 
@@ -114,26 +121,59 @@ class ToolSchema:
 
 ### LLM call
 
-OpenAI tools API:
+Prompt-based (default) — works on любом chat model:
+
 ```python
-response = api_call(
-    messages=[
-        {"role": "system", "content": (
-            "Выбери tool для обработки сообщения юзера. Если ни один не "
-            "подходит идеально — выбирай самый близкий. Args extract из текста."
-        )},
-        {"role": "user", "content": message},
-    ],
-    tools=[s.to_openai_tool() for s in TOOL_SCHEMAS],
-    tool_choice="required",
-    temperature=0.0,
+TOOL_LIST = "\n".join(
+    f"- {s.name}: {s.description}\n  Examples: {', '.join(s.examples[:2])}"
+    for s in TOOL_SCHEMAS
 )
 
-choice = parse_tool_call(response)
-# ToolChoice(tool="deep_research", args={"topic": "..."}, confidence=0.85)
+SYSTEM = f"""\
+Выбери ОДИН tool для обработки сообщения юзера. Если ни один не подходит
+идеально — выбирай самый близкий по смыслу. Ответ ТОЛЬКО валидный JSON:
+{{"tool": "name"}}
+
+Available tools:
+{TOOL_LIST}
+"""
+
+response, _ = _graph_generate(
+    [{"role": "system", "content": SYSTEM},
+     {"role": "user", "content": message}],
+    max_tokens=50, temp=0.0, top_k=10,
+)
+
+choice = parse_tool_choice(response)
+# ToolChoice(tool="deep_research", confidence=0.8, raw=response)
 ```
 
-LLM does single decision с structured output. Args extracted natively.
+Args extracted **handler-side** через existing parsers (`_parse_options`,
+regex для name extraction, etc) — упрощает picker, переиспользует
+existing tools.
+
+**Tolerant parser:**
+
+```python
+def parse_tool_choice(text: str) -> ToolChoice:
+    text = text.strip()
+    # 1. Try JSON
+    try:
+        d = json.loads(text)
+        tool = (d.get("tool") or "").strip()
+    except json.JSONDecodeError:
+        # 2. Fallback: extract first quoted word или snake_case identifier
+        m = re.search(r'"([a-z_][a-z_0-9]*)"', text) \
+            or re.search(r'\b([a-z_][a-z_0-9]+)\b', text)
+        tool = m.group(1) if m else None
+    # 3. Validate against catalog
+    if tool not in {s.name for s in TOOL_SCHEMAS}:
+        return ToolChoice(tool="clarify", confidence=0.0, raw=text)
+    return ToolChoice(tool=tool, confidence=0.8, raw=text)
+```
+
+Если LLM ответил невалидно → `clarify` tool dispatch'ит fallback question.
+Сафе degrade.
 
 ### Confidence
 
@@ -240,10 +280,13 @@ Layout:
 
 - New module `src/process/tool_picker/`:
   - `schemas.py` — list[ToolSchema], ~26 entries.
-  - `picker.py:pick_tool(message, ctx) → ToolChoice` (LLM call wrapper).
-  - `dispatch.py:dispatch(choice, message, ctx) → response_dict` — map tool to existing handler functions.
-- New `src/llm/tools.py:call_with_tools(messages, tools, **kw)` — OpenAI tools API wrapper.
-- Tests: `tests/test_tool_picker.py` skeleton (no real LLM calls, mocked).
+  - `picker.py:pick_tool(message, ctx) → ToolChoice` — single LLM call
+    через existing `_graph_generate`, prompt с tool list, `parse_tool_choice`
+    с JSON + fallback recovery.
+  - `dispatch.py:dispatch(choice, message, ctx) → response_dict` — map
+    tool to existing handler. Args extracted handler-side (regex / context).
+- Tests: `tests/test_tool_picker.py` skeleton — mocked `_graph_generate`
+  responses, verify parser handles JSON / plain word / invalid.
 
 ### Phase 2 — Backend integration (~1.5ч)
 
@@ -269,7 +312,20 @@ Layout:
 - Update `chat/commands.py:try_handle` — keep regex prefilter as fast deterministic shortcut (faster than LLM round-trip), но routes теперь через ToolPicker dispatch.
 - Drop `intent_router.py` целиком (collapsed в picker).
 
-**Total:** ~4-5ч full migration, phased — каждый phase shippable в isolation.
+### Phase 6 — Native function-calling upgrade (optional, ~1.5ч)
+
+Когда LLM stack поддержит tools API (Qwen update / model change):
+
+- New `src/llm/tools.py:call_with_tools(messages, tools)` — OpenAI tools
+  API wrapper.
+- Picker использует tools API вместо prompt-based JSON.
+- Args возвращаются typed → handler-side regex parsers упрощаются.
+- Robustness boost: API enforces structure, no parser fallback need.
+
+Не блокирует Phase 1-5. Чисто quality upgrade.
+
+**Total Phase 1-5:** ~3-4ч full migration, phased — каждый phase
+shippable в isolation. Phase 6 — opportunistic.
 
 ---
 
@@ -311,11 +367,12 @@ Sub-300ms per pick (single LLM call с tools). Старая chain была ~450m
 
 ## Open questions
 
-### #1 LLM model support
+### #1 LLM model support — RESOLVED
 
-Function-calling supported в OpenAI API + Anthropic + most local llama.cpp builds (через `tools` param). Need verify Игорь's local model (Qwen3-8B) supports — если нет, fallback на «structured output» через JSON schema in prompt.
-
-**Block:** test Qwen3 + LM Studio config.
+Prompt-based approach не зависит от function-calling API support. Works
+на любом chat model включая Qwen3-8B. Native function-calling — Phase 6
+optional upgrade когда LLM stack поддерживает (улучшит args extraction +
+remove parser fallback need).
 
 ### #2 Confidence без native support
 
@@ -328,7 +385,19 @@ Default A. Если accuracy < 80% — try B.
 
 ### #3 Args extraction для multi-arg tools
 
-`tournament` нужен `options: [str, str, ...]`. LLM должен extract список. OpenAI function-calling может — JSON array argument. Если ломает — fallback regex `_parse_options` в dispatcher.
+Prompt-based picker возвращает только tool name. Args extracted
+**handler-side**:
+
+- `tournament` / `dispute` / `builder` etc — `_parse_options(message)` в
+  существующем `_card_*` / `execute_*` handler. Regex parser уже работает.
+- `activity_start` — `extract_activity_name(message)` уже есть в
+  `intent_router.py`. Reuse.
+- `deep_research` — message самого по себе достаточно (topic = message).
+- `goal_draft` / `recurring_draft` / `constraint_draft` — schedule/
+  polarity extracted в существующем `_fastpath_draft`. Reuse.
+
+Phase 6 (native function-calling): LLM extract'ит typed args в JSON
+array → парсер handler упрощается. Optional cleanup.
 
 ### #4 Profile_clarify integration
 
@@ -376,4 +445,5 @@ Default A. Если accuracy < 80% — try B.
 - Естественный момент — после landing другой active wave (W17 frontend split, wave-overlay groups).
 - Pilot можно сделать в ~отрезок 2-3ч (Phase 1+2 без UI), если хочется immediate проверки concept.
 
-**Блок:** verify Qwen3-8B function-calling (Open Q #1).
+**Нет блокеров** — prompt-based approach работает на текущем LLM stack
+(Qwen3-8B). Можно начинать в любой момент.
