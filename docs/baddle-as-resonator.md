@@ -785,6 +785,77 @@ coherence — абстракт, пока не покажешь график. Pha
 
 ---
 
+## Не только personal AI — universal sync engine
+
+Major insight что emerged постепенно: **Wave Overlay архитектура не
+personal-AI specific**. Это **универсальный движок синхронизации**
+через Active Inference. Personal Baddle для пользователя — один
+**instance** этой архитектуры. Тот же engine можно applied к **любой
+dynamic system**.
+
+### Тот же engine — разные targets
+
+| Target System | Sync Goal | Что означает «резонанс» |
+|---|---|---|
+| **Пользователь** | Empathic companion | Низкий sync_error, понимает твоё состояние |
+| **Бинарник** (reverse engineering) | Functional equivalence | Сгенерированный код produces same execution behavior |
+| **Рынок** (algotrading) | Predict price movements | Stratagem makes profit при low risk |
+| **Кластер серверов** (DevOps) | Maintain homeostasis | Latency / errors stay в healthy range |
+| **Робот** | Stable trajectory | Compensates wind / obstacles smoothly |
+| **Другой агент** (multi-agent) | Consensus / collaboration | Mutual understanding, shared goals |
+
+**Same equations.** Меняется только:
+1. **Encoders** — как превратить raw data в state vector
+2. **Error metric** — как измерить distance между prediction и reality
+
+Ядро (`loop_engine`, posteriors, Active Inference loop) — **identical**.
+
+### Почему это важно
+
+Большие LLM (GPT-5, Claude Opus) выбивают **0%** на ProgramBench —
+benchmark где нужно reconstruct исходник из бинарника. Они **угадывают**
+по статистическим correlation в training data. **Нет механизма
+проверять гипотезы и корректировать модель** через feedback от среды.
+
+Wave Overlay архитектура **именно об этом**:
+- Generate hypothesis (Group G)
+- Test (запустить бинарник, posчитать traces)
+- Compare actual vs predicted behavior (PE)
+- Update internal model (Bayesian / Hebbian)
+- Iterate
+
+**Это научный метод automated через Active Inference.** То же что
+mozg делает миллион раз в секунду — predict, compare, correct.
+
+### ProgramBench potential
+
+Если Wave Overlay applied к ProgramBench с specialized encoders
+(AST / CFG / binary traces) — есть **shanc первым выбить >0%** на
+benchmark где сейчас все giants на нуле. Это бы продемонстрировало
+что **autonomous agents с internal world models** превосходят чистые
+LLM в задачах требующих causal reasoning.
+
+Подробности — в `planning/wave-overlay-spec.md` Group L.
+
+### Стратегический implication
+
+Если universal abstractions implemented:
+
+- Baddle становится не chat-bot, а **fundamental platform для
+  autonomous agents**
+- Один технологический стек → multiple products в разных доменах
+- Investor-grade «единорог» что solves problems гигантам недоступные
+
+**Но**: это **не near-term focus**. Личный AI для одного юзера —
+primary use case Baddle сейчас. Universal application — **long-term
+vision** что architecturally enabled но separately investigated.
+
+**Архитектурный принцип:** keep core domain-agnostic как possible
+**уже сейчас**. Phase 4-6 implementation should preserve abstraction
+boundaries — чтобы L группа не require rewrite. Naming conventions,
+interface extraction, configurable objectives — guide regular phase
+work с universal capability в mind.
+
 ## Что впереди
 
 Baddle сейчас имеет **substrate-уровень** этой архитектуры (резонаторы,

@@ -33,6 +33,7 @@
 > | **I health metrics** | Observable signals что wave dynamics healthy + composite scores для daily review + Phase 4 A/B validation | sync_error_ema_slow + posteriors variance/evidence + loop calibrations + activity zones (data ready) | Phase locking value (PLV) per axis, cross-scale coherence, spectral flatness, composite scores (wave health / settledness / resonance), alarm conditions (variance growth, stalled evidence, cross-scale decoherence) |
 > | **J storage architecture** | Substrate IS память. Two complementary layers: **wave** (~30-50MB weights, biological-style approximate, soul file) + **graph** (existing Baddle precise declarative, growth+decay → steady state ~200-300MB). Closed cycle — substrate evolves through inputs + own generation. Decay stabilizes размер. | PersonalState posteriors (wave) + memory graph nodes/edges (declarative) + sensor stream (closed loop) | Soul file format spec, per-modality encoders, generative reconstruction (Path 2), explicit closed-cycle wiring через G group, schema migration |
 > | **K shared / guest mode** | Baddle calibrated под одного — но иногда interacts с другими (демо, friend, family). Guest mode: substrate read-only, ephemeral guest state, owner's calibration защищена. Demo preset showcases personalization. User identification (voice/face/typing) для seamless switch. | none currently — single-user assumption | Guest mode flag + read-only substrate gate, user identification (voice/face fingerprint), multi-user host (advanced), cross-user resonance probing (interpretive demo), demo preset bundle |
+> | **L universal sync engine** | Wave Overlay не personal-AI specific — universal Active Inference engine. Same equations для user / binary / market / server / robot / multi-agent. Personal Baddle = один instance. Domain-specific через encoders + error metrics. ProgramBench potential >0% break first. | Substrate (РГК + posteriors + loop_engine) уже domain-agnostic в принципе, но naming tied к user | Abstract interfaces (ISensorStream, IStateModel), configurable energy landscape per domain, renaming conventions (User → TargetEntity, PersonalState → ModelState), ProgramBench application sketch (Code Resonator), other domain adapters (trading, DevOps, robotics, multi-agent) |
 >
 > **Validation criterion:** не «does wave outperform reactive?», но **«does
 > completion make existing patterns coherent?»**. Качественный shift в
@@ -1328,6 +1329,214 @@ public demos / interviews / showing Baddle к friends.
 
 **Group K total effort:** ~25-40ч если все. K1 alone ~2-3ч (highest
 ROI для demo). K5 demo preset ~3-5ч если K1 done. K2 + K3 advanced.
+
+### Группа L — Universal sync engine (domain abstractions)
+
+**Major framing insight.** Wave Overlay не personal-AI specific — это
+**универсальный движок синхронизации** через Active Inference. Baddle
+для пользователя — один instance application. Тот же engine применим к
+любой dynamic system:
+
+| Target System | Sync Goal | Sensor Stream |
+|---|---|---|
+| **Пользователь** | Empathic resonance, low sync_error | HRV, gaze, voice, text |
+| **Бинарник (ProgramBench)** | Functional equivalence — same syscalls/memory patterns | Execution traces, output hashes |
+| **Рынок** | Predict price movement minimizing risk | Tick data, order book, news |
+| **Кластер серверов** | Maintain homeostasis (latency, error rate) | Metrics, logs, traces |
+| **Робот / дрон** | Stable trajectory in physical space | Gyro, camera, lidar |
+| **Другой агент** | Consensus / коллaboration | Messages, behavior patterns |
+
+**Same equations.** State vector $x$, sensor input $s$, generative
+model $g(x)$, prediction error $\epsilon$, update rule (Bayesian /
+Hebbian). Что меняется — **encoders** (как превратить raw в vector)
+и **error metric** (как измерить distance). Ядро `loop_engine` +
+PersonalState dynamics + Active Inference loop остаётся неизменным.
+
+#### L1. Abstract interfaces — отвязка от User
+
+Renaming conventions для domain-agnostic core:
+
+| Current | Universal | Notes |
+|---|---|---|
+| `User` | `TargetEntity` | What we sync с |
+| `PersonalState` | `ModelState` или `ResonatorState` | Internal model |
+| `HRV / EEG` | `BiometricStream` (instance of `SensorStream`) | One sensor type |
+| `User Message` | `InteractionInput` | Generic input |
+| `Personal posteriors` | `Domain posteriors` | Per-domain calibration |
+
+```python
+class ISensorStream:
+    def get_observation(self) -> StateVector: ...
+    def prediction_error(self, predicted: StateVector) -> float: ...
+
+class IStateModel:
+    def update(self, observation, pe): ...   # Bayesian / Hebbian
+    def predict(self, context) -> StateVector: ...
+    def generate_action(self) -> Action: ...
+```
+
+Implementations:
+- `UserSensor` — HRV + voice + text → state vector contributions
+- `BinarySensor` — execution traces → behavior vector
+- `MarketSensor` — tick data → market state vector
+- `ServerSensor` — metrics → cluster health vector
+
+**Single core engine, multiple sensor / model adapters.**
+
+#### L2. Configurable energy landscape
+
+В Group G1 SDE walk, energy landscape `U(x)` сейчас implicitly
+shaped через PersonalState posteriors (user's habits). Для universal
+engine — `U(x)` должен быть **configurable per domain**:
+
+| Domain | `U(x)` (что minimize) |
+|---|---|
+| User Baddle | Sync_error к user's wave + free energy |
+| ProgramBench | `distance(generated_code_behavior, target_binary_behavior)` |
+| Trading | `-Profit + RiskPenalty` |
+| Robot | `DistanceToTarget + StabilityCost` |
+| DevOps | `latency_deviation + error_rate_deviation` |
+
+Same SDE machinery (drift to attractors + noise), different objective
+function. **Configuration через task spec**, не hardcoded. ~3-5ч
+refactor (energy landscape становится strategy parameter).
+
+#### L3. ProgramBench application (concrete)
+
+**Самый высокоinвестиционный demonstrate** universal capability —
+ProgramBench где все current LLMs выбивают 0%. Wave Overlay
+архитектурно подходит лучше.
+
+**Why LLMs fail на ProgramBench:**
+- LLM = static text generation. Угадывают код по correlation в
+  training data.
+- ProgramBench требует **гипотезы → эксперимент → анализ ошибки →
+  коррекция модели**. Active inference loop, не generation.
+
+**Wave Overlay подход:**
+
+```
+1. Target wave digitization:
+   Run binary with test inputs → record execution traces
+   (syscalls, memory access patterns, output hashes, timing)
+   → Target State Vector (behavioral fingerprint)
+
+2. Hypothesis generation (Group G):
+   - G1 SDE walk через space of architectural hypotheses
+     (design patterns, data structures)
+   - G2 predictive rollouts: «if I implement class X with method Y,
+     binary behavior would be Z»
+   - Best hypothesis → generate code → compile
+
+3. Resonance check:
+   Run candidate binary with same test inputs
+   Compare Candidate Waveform с Target Waveform
+   Metric: PLV (Phase Locking Value) over execution traces, не text match
+
+4. Active Inference loop:
+   - PE = distance(candidate_traces, target_traces)
+   - High PE → hypothesis wrong → update internal model
+   - Bayesian: reinforce architectural choices что снизили PE
+   - Iterate: новая гипотеза, recompile, test, measure
+
+5. Counter-wave (G5) для escape local minima:
+   Если код компилируется но behavior off — inject pattern variation,
+   try different architecture
+```
+
+**Specialized encoders для code domain (Code Resonator):**
+- **AST encoder** — Abstract Syntax Tree → embedding
+- **CFG encoder** — Control Flow Graph → embedding
+- **Binary trace encoder** — execution patterns → behavioral vector
+- **Dependency graph** — module relationships → coupling matrix
+
+**Memory как execution graph:**
+- Action Memory tuples: `(code_structure, test_input, binary_output)`
+- Не `(state, action, state)` user-style — но same semantics:
+  cause → effect → result
+- C1 resonance recall: «similar architectural patterns в open-source
+  projects» (если RAG over training corpus)
+
+**Effort estimate** *(speculative — отдельный project, не часть
+Baddle main)*:
+- BinaryTraceAdapter: ~10-20ч
+- AST/CFG encoders: ~15-25ч (frozen pretrained available — CodeBERT)
+- Hypothesis generator pipeline: ~30-50ч
+- Active inference loop: ~10-15ч (uses existing Wave engine)
+- **Total: ~70-110ч** для MVP что можно tested на ProgramBench
+  examples.
+
+**Why this might break 0%:**
+1. **Active inference > pure generation.** LLM gambles, Wave Agent
+   experiments + corrects.
+2. **Multi-scale state (Group F).** Slow = architecture, mid =
+   functions, fast = instructions. Dynamic focus switching.
+3. **Resonance as objective.** PLV over execution traces — physical
+   property, не subjective text similarity.
+4. **Counter-wave для разрушения** wrong hypotheses. Не stuck в
+   первой gence.
+
+**Risk:** этот demo требует **non-trivial side project** что parallel
+к Baddle main work. Но потенциально показывает universal applicability
+архитектуры — что **boosts Baddle credibility**.
+
+#### L4. Other domains (sketch)
+
+**Trading:** market state vector → predict next move → minimize Free
+Energy = maximize profit - risk. Multi-scale critical (fast
+microtrends + slow macro cycles).
+
+**DevOps self-healing:** cluster metrics → detect dissonance →
+counter-wave (G5) inject corrective action (scale, restart, reconfigure)
+→ return к homeostasis.
+
+**Robot control:** sensor data → model dynamics → predict → action →
+correct error. Active Inference в чистом виде — это и есть foundation
+modern robotics.
+
+**Multi-agent social:** other agent state → resonance similarity →
+если PLV падает «we're not on same wave» → adjust comm style (A2 mode
+blending) → restore sync.
+
+Each domain = ~30-100ч adapter work. **Core engine unchanged.**
+
+#### L5. Portable models (any trained sync agent)
+
+Soul file framing extends:
+- Personal Baddle soul = «Igor's resonator»
+- Trader soul = «trained sync model для BTC/USD»
+- Reverse engineer soul = «trained на certain binary architectures»
+- Robot soul = «trained на specific environment dynamics»
+
+**Marketplace concept:** скачать pre-trained adapter для your task,
+fine-tune on your data, deploy.
+
+#### L6. Strategic implication
+
+Если universal abstractions implemented + один non-personal domain
+demonstrated (например ProgramBench с >0% результатом), Baddle
+становится:
+
+- **Не chat-bot,** а **fundamental platform для autonomous agents**
+- **Один технологический стек** = multiple products в разных доменах
+- **Investor-grade «единорог»** что solves problems гигантам
+  недоступные потому что они застряли в text-to-text парадигме
+
+**Это не для близжайших phases.** Group L — **vision artifact**
+showing potential направление. Implementation требует coordination с
+domain experts (compiler / trading / robotics) что beyond solo dev.
+
+**Но архитектурно — abstractions уже сейчас supported** через careful
+naming + interface design. Phase 1-7 implementation should keep
+domain-agnostic core принцип в mind, чтобы Group L не require rewrite.
+
+**Effort:** Group L core abstractions (L1, L2, L5 renaming + interface
+extraction) ~10-20ч **as part of regular Phase 4-6 work**. Domain
+applications (L3, L4) — separate projects each.
+
+**ROI:** highest possible if successfully demonstrated. ProgramBench
+>0% would be **historically notable** (first to break, через
+non-conventional architecture).
 
 ---
 
