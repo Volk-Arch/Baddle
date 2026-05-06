@@ -850,11 +850,61 @@ LLM в задачах требующих causal reasoning.
 primary use case Baddle сейчас. Universal application — **long-term
 vision** что architecturally enabled но separately investigated.
 
-**Архитектурный принцип:** keep core domain-agnostic как possible
-**уже сейчас**. Phase 4-6 implementation should preserve abstraction
-boundaries — чтобы L группа не require rewrite. Naming conventions,
-interface extraction, configurable objectives — guide regular phase
-work с universal capability в mind.
+### Закладываем universal principle сразу — не retrofit потом
+
+**Critical architectural commitment.** Universal capability должна быть
+architecturally enabled **с самого начала Phase 1**, не отложена к
+hypothetical implementation Group L. Reason: **retrofit later требует
+rewrite** что cost экспоненциально растёт.
+
+**Это не значит wholesale rename** к domain-agnostic terms сейчас.
+Personal AI naming (`PersonalState`, `User`, `HRV`) **остаётся** для
+clarity в primary use case. **Universal principle закладывается
+через discipline architectural boundaries**, не premature
+generalization.
+
+**5 принципов что enforce starting Phase 1:**
+
+1. **Sensor input через unified adapter pattern.** Adding modality =
+   new adapter implementation, **core sensor stream код не меняется**.
+   HRV/EEG/gaze/voice/binary trace — все adapters one interface.
+
+2. **State updates polymorphic.** PersonalState остаётся для personal
+   AI domain. **Code domain добавит** CodeArchitectureState. Same
+   Bayesian update math. **API generic, values domain-specific.**
+
+3. **Energy landscape configurable.** Group G generator (SDE walk)
+   takes objective как parameter. Personal: minimize sync_error.
+   ProgramBench: minimize trace distance. Same SDE machinery.
+
+4. **Generative model interface abstract.** LLM = одна implementation.
+   Code generator = другая. Robot controller = третья. **State vector →
+   action** mechanism domain-agnostic.
+
+5. **Memory layers domain-agnostic.** Wave layer (substrate posteriors)
+   stores structure, не content. Graph layer (declarative) — universal
+   tool. Personal stores conversations; code domain stores architectural
+   decisions; trading stores regime events. **Same primitives, different
+   node attributes.**
+
+**Per-phase enforcement:** каждая Phase 1-7 verify **не нарушает**
+abstractions. Pattern violation flagged в commit + estimated retrofit
+cost. **Architectural standard, не optional.**
+
+**Naming strategy — pragmatic dual:** keep concrete names в Baddle code
+(User, PersonalState, HRV) для clarity. **Document abstract interfaces**
+что они implement (TargetEntity, ResonatorState, SensorStream).
+Group L1 wholesale rename later — **clarification work, не
+architectural change** потому что abstractions already в place.
+
+**Cost upfront:** ~20-30% extra design time per phase для interface
+extraction. **Cost retrofit:** ~30-50% всего Phase work если defer.
+**Saves ~50-100ч когда second domain lands.**
+
+**Bottom line:** Universal capability **не separate phase**, а
+**architectural property что preserved through every phase**. Group L
+formalize naming + adapter packaging happens later **naturally**
+потому что foundations laid correctly с начала.
 
 ## Что впереди
 

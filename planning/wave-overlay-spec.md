@@ -1538,6 +1538,169 @@ applications (L3, L4) — separate projects each.
 >0% would be **historically notable** (first to break, через
 non-conventional architecture).
 
+#### L7. Architectural commitment — закладываем universal principle сразу
+
+**Critical decision point.** Universal capability должна быть **architecturally
+enabled с самого начала Phase 1**, не deferred к hypothetical Group L
+implementation. Reason: **retrofit later требует rewrite**, и cost
+экспоненциально растёт по мере implementation domain-specific code.
+
+**Это не означает wholesale rename** к domain-agnostic terms сейчас.
+Personal AI focused naming (`PersonalState`, `User`, `HRV`) **остаётся**
+для clarity в primary use case. **Universal principle закладывается
+через discipline architectural boundaries**, не через premature
+generalization.
+
+**5 принципов что enforce starting Phase 1:**
+
+**1. Sensor input через unified adapter pattern.**
+
+```python
+# Already есть в sensor_stream — extend pattern formally
+class SensorAdapter(Protocol):
+    def encode(self, raw: Any) -> StateVectorContribution: ...
+    def metric(self) -> str: ...  # axis it primarily contributes to
+```
+
+Adding modality = new adapter implementation. **Core sensor stream код
+не меняется.** HRV, EEG, gaze, voice — все adapters. Если завтра
+binary trace adapter — same interface.
+
+**Phase 3 enforcement:** B1/B2/B3 (multi-modal sensors) added through
+adapter pattern, не через core sensor_stream changes.
+
+**2. State updates polymorphic.**
+
+```python
+class IStateModel(Protocol):
+    def update(self, observation: StateVectorContribution, pe: float):
+        """Bayesian / Hebbian update — посterior shifts toward observation
+        weighted by precision."""
+    
+    def predict(self, context: dict) -> StateVector:
+        """Generate prediction для current context."""
+```
+
+`PersonalState` остаётся implementation для personal AI domain.
+**Code domain (ProgramBench) добавит** `CodeArchitectureState`. **Core
+update mathematics same** — Bayesian conjugate update.
+
+**Phase 1-2 enforcement:** PersonalState API в spec описывается через
+generic update/predict semantics. Domain-specific axes (gain, hyst,
+etc.) — это **values** posterior keeps, не fundamental shape API.
+
+**3. Energy landscape configurable.**
+
+```python
+class EnergyLandscape(Protocol):
+    def U(self, state: StateVector) -> float:
+        """Domain-specific objective. SDE walks toward minima."""
+```
+
+Currently energy implicitly shaped через PersonalState posteriors.
+**Make explicit:** energy landscape = parameter to `WaveResonator`,
+не hardcoded.
+
+- Personal Baddle: `U(x) = sync_error(x, target_user_state) + free_energy(x)`
+- ProgramBench: `U(x) = trace_distance(g(x), target_binary_traces)`
+- Trading: `U(x) = -profit(x) + risk_penalty(x)`
+
+**Phase 5 enforcement:** Group G generator (G1 SDE walk) takes energy
+landscape as parameter. Domain-agnostic SDE machinery, domain-specific
+objective.
+
+**4. Generative model interface.**
+
+```python
+class GenerativeModel(Protocol):
+    def generate(self, state: StateVector, context: dict) -> Action:
+        """От state vector к action / output / hypothesis."""
+```
+
+Personal Baddle: `state → response text` через LLM с state-conditioned
+prompt. Code domain: `state → architectural hypothesis → code →
+compile`. Same interface, different content.
+
+**Phase 4 enforcement:** Wave-mediated interaction (A1) builds
+generative model **abstract**, не tied к LLM specifically. LLM = одна
+implementation. Code generator = другая. Robot motor controller =
+третья.
+
+**5. Memory layers domain-agnostic.**
+
+Wave layer (substrate posteriors + LoRA adapter) — already
+domain-agnostic. Stores **structure**, не content-specific.
+
+Graph layer (existing memory) — declarative tool, applies к any
+domain. Personal Baddle stores conversation nodes; code domain stores
+architectural decision nodes; trading domain stores market regime
+events. **Same graph primitive**, domain-specific node attributes.
+
+**Phase J enforcement:** memory layer interface не assumes user-specific
+schema. Node attributes pluggable per domain.
+
+#### L8. Per-Phase universal preservation checklist
+
+Each Phase должна explicitly preserve abstractions:
+
+| Phase | Universal preservation requirement |
+|---|---|
+| **Phase 1** read-only foundation | `serialize_user()` becomes `serialize_state(domain)`. Soul file format domain-tagged. State vector format published as ISO-Wave-State spec (E2). |
+| **Phase 2** queryable | C1-C5 endpoints take state vector / probe abstraction, не assume user query semantics. Recall returns generic «moment fingerprints», domain interpretation в caller. |
+| **Phase 3** multi-modal | Each sensor implements `SensorAdapter` interface. Adding modality = new adapter, **zero core code changes**. |
+| **Phase 4** wave-mediated | Generative model interface abstract. LLM = одна implementation. Prompt conditioning через state vector projection — domain-agnostic mechanism. |
+| **Phase 5** generator | SDE walk takes energy landscape as parameter (L2). Rollout scoring через generic Free Energy formula. |
+| **Phase 6** simplification | Generic dissonance detector (D1) — works on any PE channel, не user-specific. Modes blend через named_state proximity — naming generic. |
+| **Phase 7** federation | State vector exchange protocol (E2) format domain-aware. Multi-domain federation possible (один user's Baddle + другой domain's agent в communication). |
+
+**Если phase work нарушает abstractions** — flag в commit, justify
+domain-specific shortcut, **estimate retrofit cost** when other domains
+land.
+
+#### L9. Naming strategy — pragmatic dual
+
+**Не renaming wholesale.** Personal AI Baddle = primary use case,
+naming reflects это. **Internal abstractions documented** что enable
+universal capability:
+
+| User-facing (Baddle context) | Internal abstraction | Domain example |
+|---|---|---|
+| `User` | `TargetEntity` | Binary, market, server, robot |
+| `PersonalState` | `ResonatorState` | CodeArchitectureState, MarketState |
+| `HRV stream` | `BodySensorStream` (instance of `SensorStream`) | BinaryTraceStream |
+| `Personal posteriors` | `Domain posteriors` | Code architecture posteriors |
+| `User Baddle` | `Wave agent` (instance) | ProgramBench agent, Trading agent |
+
+**Implementation:** keep concrete names в Baddle code. **Document
+abstract interfaces** что они implement. **Group L1** later replaces
+concrete names с abstract где appropriate, но это **clarification work,
+not architectural change** because abstractions already в place.
+
+#### L10. ROI of upfront commitment
+
+**Cost upfront** (Phase 1-7 with discipline):
+- ~20-30% extra design time per phase (interface extraction, parameter
+  abstraction)
+- Documentation overhead для abstract layers
+
+**Cost retrofit** (если defer):
+- Wholesale rewrite when first non-personal domain lands (~30-50% всего
+  Phase 1-7 work)
+- Tightly coupled patterns harder unwind
+- Risk that retrofit blocked by accumulated tech debt
+
+**Conservative estimate:** upfront discipline saves ~50-100ч когда
+second domain (ProgramBench / trading / etc.) implementing.
+
+**Practical commitment:** **review every phase implementation against
+L7 5 principles + L8 checklist**. If pattern violates — refactor before
+landing. **Не optional**, **architectural standard**.
+
+**Bottom line:** Universal capability — **not separate phase Group L
+implementation, а architectural property что preserved through every
+phase**. Group L formalize naming + adapter packaging happens later
+**naturally** because foundations laid correctly.
+
 ---
 
 ## Refined architectural framing
