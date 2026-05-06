@@ -6498,7 +6498,9 @@ async function stepAction(action, btn) {
 // Команды в / меню. `requiresActiveTask: true` — показываем только когда
 // есть активная activity (стоп / следующая без задачи бессмысленны).
 // `action: 'bookmark'` → открыть bookmark modal (не template-flow).
-// 📡 Резонансные пресеты — pre-fill шаблон запроса под несущую волну.
+// Резонансная адаптация ответа = silent через freq_hint_* в system prompt
+// (substrate-derived от rgk.frequency_regime), explicit preset items
+// удалены 2026-05-07 — дублировали auto-inject + template-fill friction.
 // См. docs/resonance-prompt-preset.md.
 const _CHAT_COMMANDS = [
   {icon: '💬', name: 'как я?',         template: 'как я?',     desc: 'Текущее состояние: резерв, нейрохим, задача, план', autoSubmit: true},
@@ -6508,18 +6510,6 @@ const _CHAT_COMMANDS = [
   {icon: '↻', name: 'следующая ...',   template: 'следующая ', desc: 'Переключить на другую задачу', autoSubmit: false, requiresActiveTask: true},
   {icon: '📝', name: 'check-in',       template: 'check-in',   desc: 'Subjective energy/focus/stress', autoSubmit: true},
   {icon: '⭐', name: 'bookmark insight', desc: 'Сохранить мысль + снимок состояния (capacity, mode, balance, regime)', action: 'bookmark'},
-  {icon: '🔵', name: '📡 длинная волна',
-   template: '[Контекст волны] 🔵 длинная\n[Состояние] [опиши как чувствуется]\n[Запрос] [что нужно]\n[Параметры] медленно, метафоры и аналогии, диалог',
-   desc: 'Резонанс: исследовательская — медленный темп, образы', autoSubmit: false},
-  {icon: '🔴', name: '📡 короткая волна',
-   template: '[Контекст волны] 🔴 короткая\n[Состояние] [опиши как чувствуется]\n[Запрос] [что нужно]\n[Параметры] быстро, факты и шаги, нумерованный список',
-   desc: 'Резонанс: действие — быстрый темп, конкретные шаги', autoSubmit: false},
-  {icon: '⚪', name: '📡 сброс',
-   template: '[Контекст волны] ⚪ сброс\n[Состояние] [опиши как чувствуется]\n[Запрос] [что нужно]\n[Параметры] средний темп, 3-5 bullet\'ов, заземлённый тон',
-   desc: 'Резонанс: из стресса/перегруза — выбрать одно главное', autoSubmit: false},
-  {icon: '✏️', name: '📡 настроить',
-   template: '[Контекст волны] 🔵 / 🔴 / ⚪\n[Состояние] [опиши как чувствуется]\n[Запрос] [что нужно]\n[Параметры]\n  • Темп: медленно / быстро\n  • Глубина: образы / факты\n  • Формат: список / эссе / диалог\n  • Тон: поддерживающий / нейтральный / прямой\n[Якорь] [опционально: ключевая фраза/метафора]',
-   desc: 'Резонанс: полный шаблон — темп, глубина, формат, тон', autoSubmit: false},
   {icon: '?',  name: 'help',            template: 'help',       desc: 'Список всех команд', autoSubmit: true},
 ];
 
