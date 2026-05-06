@@ -1444,14 +1444,45 @@ function assistAddSteps(steps, onComplete) {
 }
 
 function assistAddWarning(text, persist) {
-  // Warnings are ephemeral alerts (energy/coherence state) — re-emitted by /assist/alerts polling.
-  // Don't persist them; otherwise they accumulate across sessions and spam on reload.
+  // Warnings are ephemeral alerts (energy/coherence state, DMN-инсайт без
+  // bridge data, similar_moment, night_cycle digest и пр.) — re-emitted by
+  // /assist/alerts polling. Don't persist them; otherwise они accumulate
+  // через sessions и спамят на reload.
+  //
+  // Unified visual: brief-section pattern (todo-22) — consistent с другими
+  // card-style alerts. Если text начинается с recognizable emoji — выделяем
+  // как title; rest как subtitle. Otherwise — single subtitle line.
   const container = document.getElementById('assist-messages');
   if (!container) return;
-  const div = document.createElement('div');
-  div.style.cssText = 'align-self:center;max-width:80%;background:#1c1917;border:1px solid #f59e0b;padding:10px 14px;border-radius:12px;font-size:12px;color:#f59e0b;margin-bottom:12px;';
-  div.textContent = '⚠ ' + text;
-  container.appendChild(div);
+  const wrapper = document.createElement('div');
+  // Heuristic: первое emoji + слова до ":" как title; остальное как subtitle.
+  // Falls back к full text если паттерн «X: Y» не обнаружен.
+  const t = (text || '').trim();
+  let emoji = '⚠';
+  let title = '';
+  let subtitle = t;
+  // Strip leading emoji если есть
+  const emojiMatch = t.match(/^([\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2700}-\u{27BF}🔗🧠🕰⚡⏰▶◾💡⚠]+)\s*(.*)$/u);
+  let body = t;
+  if (emojiMatch) {
+    emoji = emojiMatch[1];
+    body = emojiMatch[2];
+  }
+  // Try split «Title: Subtitle»
+  const colonIdx = body.indexOf(':');
+  if (colonIdx > 0 && colonIdx < 60) {
+    title = body.substring(0, colonIdx).trim();
+    subtitle = body.substring(colonIdx + 1).trim();
+  } else {
+    title = body;
+    subtitle = '';
+  }
+  _applyBriefSingle(wrapper, {
+    emoji: emoji, kind: 'warn',
+    title: _esc(title) || '⚠',
+    subtitle: subtitle ? _esc(subtitle) : '',
+  });
+  container.appendChild(wrapper);
   container.scrollTop = container.scrollHeight;
 }
 

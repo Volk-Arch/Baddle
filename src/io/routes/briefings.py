@@ -434,8 +434,15 @@ def assist_alerts():
                 "type": node.get("action_kind", ""),
                 "text": node.get("text", ""),
             }
+            # Rich-content fields для UI cards: bridge (DMN/scout insight),
+            # match (similar_moment recall), bridge_type, goal_id/text/pressure
+            # (overloaded_state), pattern_type/n/since (DMN suggestions). Без
+            # whitelist эти fields отброшены и frontend fall'ит к text-only.
             for k in ("severity", "text_en", "card", "source", "ts",
-                       "zone", "reason", "regime", "sync_error"):
+                       "zone", "reason", "regime", "sync_error",
+                       "bridge", "bridge_type", "match",
+                       "goal_id", "goal_text", "pressure",
+                       "nodes_created", "trace_len", "synthesis"):
                 if k in node:
                     alert[k] = node[k]
             alert.setdefault("ts", node.get("committed_at"))
