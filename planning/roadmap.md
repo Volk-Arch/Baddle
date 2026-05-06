@@ -57,6 +57,8 @@ Items приоритетные на ближайшие сессии. ~2-4ч ка
 - **Insight viewer (⭐ list)** (~2-3ч) — UI tab для bookmarks. GET `/assist/bookmarks?limit=50` отдаёт graph nodes с `action_kind="insight_bookmark"` desc + context (zone/mode/regime/state). 5-й tab в Outcome panel: timeline list, chip-row context, click → ноду в графе.
 - **Postponed-heavy resurfacing на свежую голову** (~1-2ч) — gap detected при TD #28: `goals/postpone` сейчас просто переставляет `deadline=tomorrow_at_wake_hour`, **пассивный delay** без re-trigger logic. Юзер увидел «перенести на утро?» — отложил — но goal не surface'ит активно когда reality становится свежее. Implementation: detector `detect_heavy_ready_at_fresh_state` fires при (`deadline <= now` AND `mode in HEAVY_MODES` AND `pressure < OVERLOAD_PRESSURE_LOW` AND now > wake_hour). Signal type `heavy_goal_ready`, severity `info`, suggestion «отложил вчера, сейчас свежо — взяться?». Анти-spam: dedup_key `heavy_goal_ready:<id>` 24h window. Закрывает loop «перенести на свежую голову» что concept implied но system не enforced.
 
+- **Tool picker (function-calling)** (~4-5ч, phased) — collapse 5 ad-hoc classifier'ов (intent_router top + subtype + fastpath chain + classify_intent_llm + chat commands regex) в один schema-driven LLM call с function-calling API. Transparent UI chip («Распознано: Исследование ▾» с возможностью смены mode без re-typing). Single source of truth — tool catalog (~26 tools). Замена heuristic patch (e35f94c) который сейчас удерживает critical bug «Влияние дофамина → fastpath_chat». См. [tool-picker-design.md](tool-picker-design.md). Блок Q: Qwen3-8B function-calling support — verify в LM Studio config.
+
 ---
 
 ## 🌊 Активные волны
