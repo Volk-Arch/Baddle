@@ -13,7 +13,8 @@
 > - [docs/loop-engine.md](../docs/loop-engine.md) — реализация loop engine (5 петель + Dispatcher policy + Power vector cost). Slice 5 closed.
 > - [docs/three-levels.md](../docs/three-levels.md) — mental model goal / task / activity + linkage rules + deferred gaps + 4F stress responses.
 > - [breathing-mode.md](breathing-mode.md) — Tier 2 design spec.
-> - [card-branching-design.md](card-branching-design.md) — Open arch #5 implementation план: card как primitive ветвления графа (~6-7ч pilot).
+> - [card-branching-design.md](card-branching-design.md) — card как primitive ветвления графа (~6-7ч pilot, см. § Specs ready).
+> - [wave-overlay-spec.md](wave-overlay-spec.md) — completion roadmap для substrate-landed Resonator concept (~70-110ч across 7 phases, MVP ~15-25ч).
 > - [../docs/resonance-prompt-preset.md](../docs/resonance-prompt-preset.md) — chat UI 🔵/🔴 preset (✅ done 2026-04-30).
 
 ---
@@ -30,20 +31,7 @@
 
 ---
 
-## 🔥 Active candidates
-
-Items приоритетные на ближайшие сессии. ~2-4ч каждый, чёткий scope.
-
-- **Task progress live tracking** (~2-3ч) — `tasks.update_progress` через taskplayer heartbeat (каждые 5 мин если task active). UI: optional self-report slider; auto: linear estimate от `T_norm_min`. Drift `actual_progress / expected_progress` пишется в task event log; if drift < 0.8 → workspace metadata escalation alert «может перенести?».
-- **Future-scheduled tasks** (~3-6ч) — расширение `scheduled_for: "YYYY-MM-DD"`: `start_after: ts` (lazy не-pickup до даты) + **conditional triggers** `trigger: {kind: "weekend" | "guests_arrive" | "category_done:cat" | ...}`. *Phased:* сначала date-based, потом conditional после реального use.
-- **Insight viewer (⭐ list)** (~2-3ч) — UI tab для bookmarks. GET `/assist/bookmarks?limit=50` отдаёт graph nodes с `action_kind="insight_bookmark"` desc + context (zone/mode/regime/state). 5-й tab в Outcome panel: timeline list, chip-row context, click → ноду в графе.
-- **Postponed-heavy resurfacing на свежую голову** (~1-2ч) — gap detected при TD #28: `goals/postpone` сейчас просто переставляет `deadline=tomorrow_at_wake_hour`, **пассивный delay** без re-trigger logic. Юзер увидел «перенести на утро?» — отложил — но goal не surface'ит активно когда reality становится свежее. Implementation: detector `detect_heavy_ready_at_fresh_state` fires при (`deadline <= now` AND `mode in HEAVY_MODES` AND `pressure < OVERLOAD_PRESSURE_LOW` AND now > wake_hour). Signal type `heavy_goal_ready`, severity `info`, suggestion «отложил вчера, сейчас свежо — взяться?». Анти-spam: dedup_key `heavy_goal_ready:<id>` 24h window. Закрывает loop «перенести на свежую голову» что concept implied но system не enforced.
-
----
-
 ## 🌊 Активные волны
-
-Большие waves (>4ч), structural changes.
 
 ### W17 — Frontend file structure split (3-4ч, medium risk)
 
@@ -85,7 +73,6 @@ cfg-chat div в lab.html. Lab остался только в graph mode.)
   *Deferred — нужен список конкретных observables (substrate уже даёт
   capacity_pressure / sleep / activity_zone / mode switches / surprises /
   feedback rate; найти canonical 6 в каком-то spec doc).*
-- See Decisions table → `/assist/simulate-day` (deferred to Tier 2).
 
 ---
 
@@ -99,59 +86,14 @@ Routes у которых готовый backend, но UI / consumer не под�
 | **Valence chart** | `/assist/history` GET | Outcome dashboard chart — feedback valence timeline (sentiment over week / month) | ~1-2ч |
 | **Goal detail page** | `/goals/solved/<ref>` GET | Modal или separate page при click на завершённую goal в `/goals?status=done` | ~1-2ч |
 | **Sensor lab page** | `/sensor/readings` + `/sensor/aggregate` GET | `/lab` tab — recent readings + aggregate widget | ~1-2ч |
-| **4-zone activity chart** | `rgk.activity_zone()` + `/sensor/readings` history | Outcome dashboard timeline: 4 зоны × время дня | ~1-2ч |
-| **Episodic recall button** | `/graph/self/similar` POST | UI «find similar past states» button на state_node viewer; k=5 default | ~1-2ч |
-| **Brainstorm flow** | `/graph/brainstorm-seed` + `/graph/render-node` POST | Pair UI: seed N perturbed nodes + lazy render node text через LLM | ~2-3ч |
-| **Action timeline** | `/graph/actions-timeline` GET | Timeline panel в `/lab` или workspace tab | ~1-2ч |
 | **HRV setup wizard** | `/hrv/calibrate` POST | Onboarding flow для Polar adapter | ~1-2ч |
 | **4F + syndrome map view** | `/precision/profile` GET | Расширить existing popover до full-page визуализации; ethical guardrails + opt-in для B2C | ~2-3ч |
 
-**Total potential:** ~12-17ч если все 10 wire. Каждый — independent.
+**Total potential:** ~7-12ч если все 6 wire. Каждый — independent.
+
+> **Снято** (покрыто [wave-overlay-spec.md](wave-overlay-spec.md)): Episodic recall → C1 `/resonator/recall`; Brainstorm flow → G6 imagination; Action timeline → H7 state trajectory; 4-zone activity chart → I6 activity zone metric.
 
 **Debug helpers без UI** (manual triggers для dev): `/patterns/run`, `/graph/consolidate`, `/graph/synthesize`.
-
----
-
-## 🤔 Открытые архитектурные вопросы
-
-> Multi-user replication через resonance transfer — substrate готов, validation pending 2-го юзера. См. [docs/synchronization.md](../docs/synchronization.md).
-
-### ~~#1 Personal capacity — prior, не constant~~ ✅ Closed
-
-Все 8 substrate axes — PersonalState posteriors `(mean, variance, evidence)` с median-person prior + multi-source proxy aggregator (Rule 9). Aux axes (valence/agency/burnout) тоже posterior projection (Slice 0g++ TD #19). Constant→prior замена — **fundamental вопрос — done**. 3-зонная capacity (phys/affect/cogload) поверх axis posteriors — Phase C.
-
-`personal_capacity` per контур (peak observed daily throughput) — это уже не «prior vs constant» вопрос, а Power formula refinement (см. [docs/power.md](../docs/power.md)). Tier 2 backlog когда созреет — substrate уже готов trackнуть peak за месяц данных.
-
-### #2 6-я ось — VAD-Dominance уже есть, что после
-
-**Контекст:** 5-axis (DA/5HT/NE/ACh/GABA) реализована. `UserState.agency` (VAD-Dominance) собирается как aux observable.
-**Дилемма:** если данные через 2-3 мес покажут что нужна 6-я ось — тянуть `meaning` / `relatedness` из SDT или продолжать на 5-axis. Trade-off: SDT добавляет психометрику без чистого нейрохимического mapping. Альтернатива — glutamate (rgk-spec §4) после Polar BLE.
-**Блок:** статистика `mean_pe_agency` за 2-3 мес use.
-
-### #3 Память как ключ настройки vs text + embedding
-
-**Проблема:** Нода хранит `{text, embedding, ...}`. По резонансной оптике память должна быть **протоколом воспроизведения волны**, не копией. Embedding близок к «ключу настройки», text — к копии объекта. Возможно дублирование избыточно.
-**Направление:** хранить только embedding + контекст для restoration; text восстанавливается LLM при retrieval. Фазовый сдвиг при reconstruction — отдельное явление: измерять и предсказывать когда recall будет искажён.
-**Блок:** 1-2 мес use, статистика по чтению text + работоспособность LLM-reconstruction.
-
-### #4 Lab-scratch — изолированный граф для экспериментов
-
-**Три варианта:** A. Active pointer; B. Cognitive pause; C. Dual runtime (`_graph` для main, `_lab_graph` для scratch).
-**Блок:** понять после 1-2 мес daily-use есть ли реальная потребность.
-
-### #5 Card как primitive ветвления графа
-
-**Implementation план:** [card-branching-design.md](card-branching-design.md) (~6-7ч pilot для deep_research family).
-
-**Триггер:** `analogy_probe` card имеет inline textarea + submit — ответ юзера живёт в карточке. Если каждая карточка может принять ответ, **от неё естественно идёт ветвь графа**.
-
-**Унификация:** создание мысли + выбор темы для углубления + ветвление графа — три gesture сейчас. С card-as-branch-point: один.
-
-**Substrate уже готов**: `workspace.add(extras=card)` + `record_action(parent_id=card_node_id)` + `execute_deep(prev_session_indices=[card_id])` + per-card endpoint pattern.
-
-**Investigate:** какие card types branchable / terminal; semantics «answer in card» vs «free thought»; connection с W17 (cards.js contract); per-card-type engagement scoring.
-
-**Блок:** 1-2 мес daily-use чтобы понять какие cards юзер реально хочет branch'ить. Может оказаться что 90% case'ов — продолжить через chat input, и branch-from-card нужен только для probe-style карточек.
 
 ---
 
@@ -175,27 +117,28 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 ## 💡 Backlog (идеи, направления, Tier 2 фичи)
 
-> Не задачи — направления. Оценка `P×R` = полезность × реалистичность (из 5).
->
-> **Метанаблюдение.** Половина «всё через граф» идей — попытка переписать на одну абстракцию. Это то же искушение что NAND-эксперимент 2026-04-24 (null-result). Unified abstractions приятны архитектору, часто проигрывают гибриду.
+### Active candidates
+- **Task progress live tracking** (~2-3ч) — `tasks.update_progress` через taskplayer heartbeat (каждые 5 мин если task active). UI: optional self-report slider; auto: linear estimate от `T_norm_min`. Drift `actual_progress / expected_progress` пишется в task event log; if drift < 0.8 → workspace metadata escalation alert «может перенести?».
+- **Future-scheduled tasks** (~3-6ч) — расширение `scheduled_for: "YYYY-MM-DD"`: `start_after: ts` (lazy не-pickup до даты) + **conditional triggers** `trigger: {kind: "weekend" | "guests_arrive" | "category_done:cat" | ...}`. *Phased:* сначала date-based, потом conditional после реального use.
+- **Insight viewer (⭐ list)** (~2-3ч) — UI tab для bookmarks. GET `/assist/bookmarks?limit=50` отдаёт graph nodes с `action_kind="insight_bookmark"` desc + context (zone/mode/regime/state). 5-й tab в Outcome panel: timeline list, chip-row context, click → ноду в графе.
+- **Postponed-heavy resurfacing на свежую голову** (~1-2ч) — gap detected при TD #28: `goals/postpone` сейчас просто переставляет `deadline=tomorrow_at_wake_hour`, **пассивный delay** без re-trigger logic. Юзер увидел «перенести на утро?» — отложил — но goal не surface'ит активно когда reality становится свежее. Implementation: detector `detect_heavy_ready_at_fresh_state` fires при (`deadline <= now` AND `mode in HEAVY_MODES` AND `pressure < OVERLOAD_PRESSURE_LOW` AND now > wake_hour). Signal type `heavy_goal_ready`, severity `info`, suggestion «отложил вчера, сейчас свежо — взяться?». Анти-spam: dedup_key `heavy_goal_ready:<id>` 24h window. Закрывает loop «перенести на свежую голову» что concept implied но system не enforced.
 
 ### Sensors
 
-- **`AppleWatchAdapter`** — через HealthKit export или Shortcuts API. Sparse HR. Confidence 0.8.
 - **HRV-аналитика** — VO2max тест (Cooper / Åstrand / step), HRR (Heart Rate Recovery), «Аварийный режим коробки» детектор (хронический симпатический перегруз).
 - **Event-based HRV compression** — `hrv_events.jsonl` вместо raw RR. В RAM держим full RR (rolling buffers), на диск пишем только события (zone_window / transition / anomaly_spike / rest_baseline_update / autonomic_strain). `src/sensors/event_compressor.py` ~150 LOC. Зависит от Adaptive RMSSD baseline (tech debt #5). ~2-3ч.
-- **EEG** — альтернативный sensor; прямо измеряет brain oscillations corollary к sync_error_wave. После Polar BLE valid'ed.
+
+> Multi-modal sensor extensions (AppleWatch / EEG / video gaze / voice prosody) → wave-overlay-spec.md Group B (SensorAdapter pattern).
 
 ### Memory / RAG / Reasoning
 
 - **RAG в `execute_deep` и `_fastpath_chat`** — similar past nodes/outcomes через `distinct()` к query, инжект в prompt. Pump/DMN частично делают это, нужно довести до всех путей. ~3-5ч.
-- **META-вопросы — ночная генерация** — два scout-моста обнаруживают общий абстрактный паттерн → вопрос. ~2-3ч.
 - **Beta-prior consumers (CI к решениям)** — `confidence_ci` сейчас observable. Behavioral change только когда подключим:
   - **Action Memory tone-scoring через CI overlap** — два кандидата с overlap → пробуем оба пополам, не winner-take-all. ~1-2ч.
   - **Conservative confidence gate** — `confidence_ci_lower > 0.6` вместо `confidence > 0.6`. ~2ч.
   - **CI на UI ноды** — `confidence: 0.7 (±0.05)`. ~1ч.
   - **Блок:** 1-2 мес use чтобы CI band стал содержательным.
-- **Прогностическая модель expectation vs reality** — дельта morning prediction vs evening actual. Two layers: personal axis daily PE + baddle-axis system prediction quality. Закрывает Friston-loop на дневном уровне. Substrate есть (`mean_pe_*`, `B4_Calibration`); не реализовано — explicit daily commitment + closure diff + posterior wiring. **~2-3ч observation-only**, ~5-7ч full loop. Блок: 2-3 нед data.
+- **Прогностическая модель expectation vs reality** — дельта morning prediction vs evening actual. Two layers: personal axis daily PE + baddle-axis system prediction quality. Закрывает Friston-loop на дневном уровне. Substrate есть (`mean_pe_*`, `B4_Calibration`); не реализовано — explicit daily commitment + closure diff + posterior wiring. **~2-3ч observation-only**, ~5-7ч full loop. Блок: 2-3 нед data. *Pre-stage для wave-overlay G2 predictive rollouts + I1 free energy aggregate.*
 - **Расширение `score_action_candidates`** на детекторы помимо `detect_sync_seeking` — suggestion-tone, morning-briefing section prioritization, recurring-lag reminder timing.
 - **Dialog pivot detection** — embedding distance между последовательными user-сообщениями. Третий канал OR рядом с HRV+text markers. ~2ч.
 - **openmythos-style** — iterative layered refinement passes; resonance с W14.5 cross-processing. Применимо как фоновый DMN pass?
@@ -208,7 +151,6 @@ Routes у которых готовый backend, но UI / consumer не под�
 - **`plan.create_from_text`** — «встречу в среду 11:00» → plan-object через LLM. ~2ч.
 - **Предложение еды без tool-use** — реактивное и проактивное. ~3ч.
 - **Specialized card-рендеры для `fan` / `rhythm`** — сейчас оба падают в `deep_research` card. ~3ч.
-- **Cone-viz controls (рычаги конуса как инструмент)** — текущий `baddle-cone-svg` показывает форму как индикатор. Сделать его управляемым: ширина (aperture slider), длина (horizon slider), направление (mode dropdown). ~2ч UI.
 - **Профессия влияет на предложения** — onboarding profession field → factor в suggestion / briefing tone.
 - **Увлечения в онбординге** — дополнительный context для personalization.
 - **Переводить DA на обычный язык для LLM** — отдавать в нейросеть интерпретацию энергии и медиаторов («у тебя сейчас низкая мотивация» вместо «DA=0.3»).
@@ -235,15 +177,47 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 - **Attention-weighted PE** — 4 PE-канала normalized + max. Можно ввести precision-weights: шумные каналы получают меньший вес. Классический Фристон. Не блокер; если `mean_pe_hrv` через 2 мес окажется заметно шумнее `mean_pe_user` — precision-gating.
 - **Glutamate** — 6-я ось substrate (rgk-spec §4). После Polar BLE.
-- **#3 Зачем циклы если всё в графе?** (P5/R3) DMN блуждает по нодам, находит паттерны. *Мнение:* **не делать** — замена предсказуемой системы на stochastic.
-- **#5 Recurring = циклический goal-узел** (P4/R3). Только после доказательства #3.
+- **#5 Recurring = циклический goal-узел** (P4/R3). После validation continuous-generator подхода (wave-overlay G1).
 - **#6 Цели дня = 3 узла графа** (P4/R2). *Мнение:* **не делать полную замену** — goals имеют transactional семантику.
 - **#7 Узел выполнения** (P3/R4). *Мнение:* **да, быстрый win.** Action Memory делает 80%, остаётся форма + endpoint.
 - **#13 Constraints/preferences как узлы графа** (P4/R2). *Мнение:* **не делать** — `profile.json` editable руками, git-backup, viewable.
 - **#14 Emergent emotions из 2D** (P3/R2). *Мнение:* **не делать.** Дискретизация навязчива, риск psychological harm.
-- **#4 Пересмотр 14 режимов** (P3/R4). *Мнение:* **да, но через месяц use-counts.** Удалить неиспользуемые = −300 LOC в `modes.py`.
 - **#8 Визуализация кластеров по типу в Lab** (P2/R4). *Мнение:* **по возможности** — d3/force-layout уже есть.
 - **#15 История чата → reasoning** (P4/R3). *Мнение:* **делать** — это RAG в execute_deep (уже в Memory/RAG).
+
+> **Снято** (покрыто wave-overlay-spec.md): #3 Зачем циклы → embraced as G1 stochastic state evolution; #4 Пересмотр 14 режимов → D3 modes blend через named_state proximity (continuous derived вместо discrete picker).
+
+---
+
+## 🔮 Specs ready (готовые планы, ждут trigger)
+
+Большие фичи у которых implementation план готов отдельным spec'ом. Pull when appetite + prereqs done.
+
+### Card branching pilot — [card-branching-design.md](card-branching-design.md)
+
+~6-7ч pilot для `deep_research` family. Card emit'ит `node_id` → ↳ кнопка → backend `/card/branch` → новая нода с edge `branched_from`.
+
+**Co-requisite:** W17 frontend split. Branch contract land'ится в `cards.js`, не в монолитный assistant.js.
+
+**Prep (~30 мин):** audit что каждая карточка patches `card.node_id = workspace_idx` (Шаг 4 spec'а).
+
+**Validation:** 1-2 нед observation engagement rate (`branches_created / cards_emitted`); расширение beyond deep_research conditional на ≥30%.
+
+### Wave overlay completion — [wave-overlay-spec.md](wave-overlay-spec.md)
+
+Substrate landed (РГК + PersonalState + loop_engine + sensor stream — direct implementation Resonator concept). Upper layers — completion work ~70-110ч across 7 phases (interaction / generation / multi-modal / queryable / portability).
+
+#### MVP (~15-25ч, single weekend → demo-ready)
+
+- **B3 voice prosody adapter** (~5-10ч) — proves multi-modal через SensorAdapter pattern beyond HRV
+- **I22 Resonance score + I1/I2/I3/I20** (~3-5ч) — `I22` **hard prerequisite** для Phase 4 A/B validation, без него «does wave-mediated work better?» субъективно
+- **H1 sync_error 5-axis live chart + H4 phase coherence pair** (~3-5ч) — wave dynamics tangible
+- **E1 personality export endpoint** (~3-5ч) — soul file concrete
+
+#### Prerequisites (сделать first)
+
+- **TD #5 Adaptive RMSSD baseline** (~1-2ч) — Decisions table «Unblocked». Pre-req для Group F (TOD-specific posteriors per axis).
+- TD #7 sensor stream write+read — ✅ closed в todo-21.
 
 ---
 
@@ -251,11 +225,39 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 Не задачи — направления для investigation.
 
-- **openmythos-style** layered refinement passes — applicable как фоновый DMN pass?
-- **Звуковой интерфейс** — alternative I/O bandwidth.
-- **EEG** — corollary к sync_error_wave.
-- **Астроциты как pattern** — split active/housekeeping.
-- **Профессия + увлечения** в onboarding для personalization.
-- **Ответы в карточках** — pattern из `analogy_probe` → Open Q #5 (card branching).
+- **Астроциты как pattern** — как связаны между собой все графы?
 
 ---
+
+## 🤔 Открытые архитектурные вопросы
+
+### #2 6-я ось — VAD-Dominance уже есть, что после
+
+**Контекст:** 5-axis (DA/5HT/NE/ACh/GABA) реализована. `UserState.agency` (VAD-Dominance) собирается как aux observable.
+**Дилемма:** если данные через 2-3 мес покажут что нужна 6-я ось — тянуть `meaning` / `relatedness` из SDT или продолжать на 5-axis. Trade-off: SDT добавляет психометрику без чистого нейрохимического mapping. Альтернатива — glutamate (rgk-spec §4) после Polar BLE.
+**Блок:** статистика `mean_pe_agency` за 2-3 мес use.
+
+### #3 Text vs embedding — что хранить, что derive (open, думать)
+
+**Контекст:** Нода сейчас хранит `{text, embedding, ...}` + parallel `_graph["embeddings"]` cache, всё persistится в `graph.json`. Embedding ~6KB на ноду (1536 float), text ~200-500 байт. Disk dominated by embeddings.
+
+**Две противоположные позиции, обе живые:**
+
+- **Wave-overlay D2:** drop text >30 days, keep embedding. Embedding = «ключ настройки» резонатора, text — копия объекта. Reconstruction via LLM при retrieval. Storage compression старых nodes.
+- **Инвертированная:** keep text всегда (источник истины, читаемо, model-version stable), drop embedding persistence — derived runtime cache, recomputable. Transparency + smaller graph.json.
+
+**Что уже сделано (2026-05-07, Step 1):** drop Jaccard fallback. Similarity = embedding-only. LLM offline / cold start = empty edges (explicit, не silent quality drop). Это **независимо** от direction выбора по persistence.
+
+**Что не делаем пока:**
+- Не дропаем embeddings persistence (Step 2 — defer)
+- Не дропаем text per D2 (defer)
+- Не commit'имся к direction. Думать на фоне реального use.
+
+**Блок:** ~1-2 мес daily-use наблюдать — насколько часто читаем text директно (debug, transparency), насколько часто embedding cache invalidated (model change, prefetch behavior). Direction всплывёт сам.
+
+### #4 Lab-scratch — изолированный граф для экспериментов
+
+**Три варианта:** A. Active pointer; B. Cognitive pause; C. Dual runtime (`_graph` для main, `_lab_graph` для scratch).
+**Блок:** понять после 1-2 мес daily-use есть ли реальная потребность.
+
+> **Снято:** #5 Card как primitive ветвления → card-branching-design.md spec finalized, см. § Specs ready.
