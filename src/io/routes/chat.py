@@ -9,7 +9,6 @@ canonical chat-frontend control surface.
 """
 import logging
 import time
-from typing import Optional, Dict
 
 from flask import request, jsonify
 
@@ -34,375 +33,70 @@ D_SURPRISE = 0.8
 from ...process.cognitive_loop import get_cognitive_loop
 from ...process.assistant_exec import execute as execute_mode
 from ...llm.prompts import NO_THINK
-from ...utils import clamp01
 
 
-# ── Classify cache (TTL + LRU) ───────────────────────────────────────
-# Один и тот же message после reload/retry не должен дёргать LLM повторно.
-# Ключ — нормализованный (message, lang). TTL короткий (5 мин) чтобы:
-#   • ретраи/refresh в течение сессии не жрут токены
-#   • после дня настроение юзера меняется → перекласифицирует на свежую
-# Кешируем ТОЛЬКО реальные LLM-результаты (source="llm"). Failures и
-# defaults не кешируются — чтобы LLM восстановившись из даун'а сразу
-# начал работать.
+@assistant_bp.route("/tools/list", methods=["GET"])
+def list_tools():
+    """Tool catalog для UI override dropdown + per-tool form rendering.
 
-_CLASSIFY_CACHE: dict = {}
-_CLASSIFY_CACHE_MAX = 100
-_CLASSIFY_CACHE_TTL = 300  # seconds
-
-
-def _classify_cache_key(message: str, lang: str) -> tuple:
-    return (message.strip().lower()[:300], lang)
-
-
-def _classify_cache_get(key: tuple):
-    entry = _CLASSIFY_CACHE.get(key)
-    if not entry:
-        return None
-    expires, result = entry
-    if time.time() > expires:
-        _CLASSIFY_CACHE.pop(key, None)
-        return None
-    return dict(result)   # copy чтобы caller не мутировал
-
-
-def _classify_cache_put(key: tuple, result: dict):
-    if len(_CLASSIFY_CACHE) >= _CLASSIFY_CACHE_MAX:
-        # Dict preserves insertion order — oldest first
-        oldest = next(iter(_CLASSIFY_CACHE))
-        _CLASSIFY_CACHE.pop(oldest, None)
-    _CLASSIFY_CACHE[key] = (time.time() + _CLASSIFY_CACHE_TTL, dict(result))
-
-
-# ── Intent & mode classification (single LLM call, keyword fallback) ─
-
-_MODE_DESCRIPTIONS_RU = """
-- dispute: дебаты, за/против, диалектика противоречий
-- tournament: сравнение вариантов, выбор одного лучшего
-- bayes: вероятностная гипотеза, проверка наблюдениями
-- fan: мозговой штурм, много идей без фильтра
-- rhythm: ежедневная привычка, регулярное действие
-- horizon: глубокое исследование темы
-- vector: одна конкретная задача с финалом
-- scout: блуждание без цели, серендипити
-- builder: многокомпонентная сборка, все части нужны
-- pipeline: последовательные шаги в строгом порядке
-- cascade: приоритеты, срочное первым
-- scales: баланс между несколькими областями
-- race: любой подходящий вариант из нескольких
-- free: ручной режим, не ясно что делать
-"""
-
-def classify_intent_llm(message: str, context: str = "", state_hint: str = "",
-                        profile_hint: str = "", lang: str = "ru") -> dict:
-    """Один LLM-вызов: mode + intent + confidence. Заменяет detect_mode+detect_intent.
-
-    LLM получает:
-      - текущее сообщение
-      - краткий контекст (последние turns, опционально)
-      - state_hint (текущее состояние CognitiveState — если система устала,
-        юзер давно молчит, sync_error растёт — это влияет на интерпретацию)
-      - profile_hint (preferences/constraints из user_profile в релевантной
-        категории — влияет на mode-selection, напр. «не ем орехи» может
-        склонить к tournament вместо fan)
-
-    Возвращает:
+    Returns:
       {
-        "mode": "tournament" | ... | "free",
-        "intent": "direct" | "complex_goal" | "ambiguous" | "simple_note",
-        "confidence": 0.0-1.0,
-        "source": "llm" | "fallback"
+        "tools": [
+          {"name": "deep_research", "label": "Исследование",
+           "description": "...", "category": "thinking",
+           "examples": ["...", "..."],
+           "args_schema": [
+             {"name": "topic", "label": "Тема", "type": "textarea",
+              "required": true, "placeholder": "..."}, ...
+           ]},
+          ...
+        ],
+        "categories": ["command", "activity", "draft", "thinking", "misc"],
       }
     """
-    from ...memory.graph_logic import _graph_generate
-
-    if not message.strip():
-        return {"mode": "free", "intent": "direct", "confidence": 1.0, "source": "empty"}
-
-    # Short path for crystal-clear ambiguous markers (saves LLM call)
-    lower = message.lower().strip()
-    if len(lower) < 4 or lower in ("?", "что?", "как?", "почему?", "помоги"):
-        return {"mode": "free", "intent": "ambiguous", "confidence": 0.95, "source": "fast"}
-
-    # Cache: проверяем идентичный message+lang до похода в LLM
-    cache_key = _classify_cache_key(message, lang)
-    cached = _classify_cache_get(cache_key)
-    if cached is not None:
-        cached["source"] = "cache"
-        return cached
-
-    # Build LLM prompt
-    if lang == "ru":
-        system = (NO_THINK + "Ты классификатор намерений. Получаешь сообщение пользователя "
-                  "и возвращаешь СТРОГО одну строку в формате:\n"
-                  "mode=<id> intent=<id> confidence=<0.0-1.0>\n\n"
-                  "mode — один из:" + _MODE_DESCRIPTIONS_RU + "\n"
-                  "intent — один из:\n"
-                  "  direct: обычный прямой запрос\n"
-                  "  complex_goal: сложная цель, нужна декомпозиция на подзадачи\n"
-                  "  ambiguous: неясно что хочет юзер, нужно уточнить\n"
-                  "  simple_note: короткая заметка, просто записать\n\n"
-                  "Без объяснений. Только одна строка.")
-    else:
-        system = (NO_THINK + "Classify user message. Return STRICTLY one line:\n"
-                  "mode=<id> intent=<id> confidence=<0.0-1.0>\n\n"
-                  "mode: dispute|tournament|bayes|fan|rhythm|horizon|vector|scout|builder|pipeline|cascade|scales|race|free\n"
-                  "intent: direct|complex_goal|ambiguous|simple_note\n"
-                  "No explanation. One line.")
-
-    user = f"Сообщение: {message[:300]}"
-    if context:
-        user += f"\nКонтекст: {context[:200]}"
-    if state_hint:
-        user += f"\nСостояние системы: {state_hint}"
-    if profile_hint:
-        user += f"\n{profile_hint[:300]}"
-
-    try:
-        result, _ = _graph_generate(
-            [{"role": "system", "content": system},
-             {"role": "user", "content": user}],
-            max_tokens=80, temp=0.2, top_k=10,
-        )
-        parsed = _parse_classify_output(result)
-        if parsed:
-            parsed["source"] = "llm"
-            _classify_cache_put(cache_key, parsed)
-            return parsed
-    except Exception as e:
-        log.warning(f"[classify] LLM failed: {e}")
-
-    # LLM недоступна или вернула мусор — safe default
-    return {"mode": "free", "intent": "direct", "confidence": 0.3, "source": "default"}
+    from ...process.tool_picker import TOOLS
+    def _field_dict(f):
+        d = {"name": f.name, "label": f.label, "type": f.type,
+             "required": f.required, "placeholder": f.placeholder}
+        if f.min_items: d["min_items"] = f.min_items
+        if f.default is not None: d["default"] = f.default
+        if f.options: d["options"] = list(f.options)
+        if f.min_value is not None: d["min_value"] = f.min_value
+        if f.max_value is not None: d["max_value"] = f.max_value
+        if f.step is not None: d["step"] = f.step
+        return d
+    return jsonify({
+        "tools": [{
+            "name": t.name, "label": t.label,
+            "description": t.description, "category": t.category,
+            "examples": list(t.examples[:3]),
+            "args_schema": [_field_dict(f) for f in t.args_schema],
+        } for t in TOOLS],
+        "categories": sorted({t.category for t in TOOLS}),
+    })
 
 
-def _parse_classify_output(text: str) -> Optional[dict]:
-    """Parse 'mode=X intent=Y confidence=Z' line from LLM output."""
-    valid_modes = {"dispute", "tournament", "bayes", "fan", "rhythm", "horizon",
-                   "vector", "scout", "builder", "pipeline", "cascade", "scales",
-                   "race", "free"}
-    valid_intents = {"direct", "complex_goal", "ambiguous", "simple_note"}
-    mode = None
-    intent = None
-    confidence = 0.5
-    for part in text.replace("\n", " ").split():
-        if "=" not in part:
-            continue
-        k, _, v = part.partition("=")
-        k = k.strip().lower()
-        v = v.strip().strip(",").lower()
-        if k == "mode" and v in valid_modes:
-            mode = v
-        elif k == "intent" and v in valid_intents:
-            intent = v
-        elif k == "confidence":
-            try:
-                confidence = clamp01(float(v))
-            except ValueError:
-                pass
-    if mode and intent:
-        return {"mode": mode, "intent": intent, "confidence": confidence}
-    return None
+def _tool_choice_envelope(choice) -> dict:
+    """Serialize ToolChoice → JSON-friendly dict для frontend tool-choice chip.
 
-
-# ── Router fast-paths ──────────────────────────────────────────────────
-# Четыре короткие ветки `router_intent`, которые отвечают сразу, не ходя
-# в execute_mode. Каждая возвращает полный response-dict или None (нет
-# применимости — идём к execute_mode). Общий envelope + list-based dispatch
-# убирают 4 параллельных `if ... try ... jsonify({...}) except ...` блока
-# из assist(): было ~200 строк, стало ~115 + один вызов `_try_fastpath`.
-
-def _fastpath_envelope(*, text, mode, mode_name, cards, message,
-                       router_intent, lang, **extra) -> Dict:
-    """Response-dict одинаковой формы для всех fastpath-ов.
-
-    Экстра-поля (например `awaiting_input`) — через kwargs.
+    Frontend читает это поле для рендеринга «Распознано: X · сменить ▾» chip
+    над response. Click → dropdown override → POST /assist с `tool=name`.
     """
-    ctx_e = _get_context()
-    resp = {
-        "text": text,
-        "mode": mode,
-        "mode_name": mode_name,
-        "message_echo": message,
-        "cards": cards,
-        "steps": [],
-        "capacity": ctx_e.get("capacity"),
-        "hrv": ctx_e.get("hrv"),
-        "intent_router": router_intent,
-        "lang": lang,
-        "graph_updated": False,
-        "api_offline": False,
-        "warnings": [],
+    schema = choice.schema
+    return {
+        "tool": choice.tool,
+        "label": schema.label,
+        "category": schema.category,
+        "confidence": round(float(choice.confidence), 2),
+        "matched": choice.matched,
     }
-    resp.update(extra)
-    return resp
-
-
-def _fastpath_activity(router_intent: dict, message: str, lang: str):
-    """fact/activity — «начал тренировку» / «пошёл гулять».
-
-    Запускаем taskplayer-трекер + матчинг recurring-цели (симметрично
-    с /activity/start).
-    """
-    from ...process.intent_router import extract_activity_name
-    from ...storage.activity_log import (start_activity, try_match_recurring_instance,
-                               detect_category)
-    act_name = extract_activity_name(message, lang=lang)
-    if not act_name:
-        return None
-    category = detect_category(act_name)
-    aid = start_activity(name=act_name, category=category)
-    matched_rec = None
-    try:
-        matched_rec = try_match_recurring_instance(
-            activity_name=act_name, activity_category=category, lang=lang,
-        )
-    except Exception:
-        pass
-    reply_parts = [f"🎬 Запустил трекер: «{act_name}»"
-                   + (f" ({category})" if category else "")]
-    if matched_rec:
-        p = matched_rec.get("progress") or {}
-        reply_parts.append(
-            f"♻✓ Засчитано в «{matched_rec['goal_text']}» — "
-            f"{p.get('done_today', 0)}/{p.get('times_per_day', 0)}"
-        )
-    return _fastpath_envelope(
-        text="\n".join(reply_parts),
-        mode="activity_started", mode_name="Запустил",
-        cards=[{
-            "type": "activity_started",
-            "activity_id": aid,
-            "activity_name": act_name,
-            "category": category,
-            "matched_recurring": matched_rec,
-        }],
-        message=message, router_intent=router_intent, lang=lang,
-    )
-
-
-def _fastpath_instance(router_intent: dict, message: str, lang: str):
-    """fact/instance — «только что выпил воды» → засчитать recurring."""
-    from ...storage.goals_store import record_instance, get_goal
-    from ...storage.recurring import get_progress
-    gid = router_intent["target_goal_id"]
-    goal = get_goal(gid)
-    if not goal:
-        return None
-    record_instance(gid, note=message[:200])
-    progress = get_progress(gid)
-    txt = goal.get("text", "")
-    done = progress.get("done_today", 0) if progress else 0
-    tpd = progress.get("times_per_day", 0) if progress else 0
-    reply = (f"✓ Засчитал «{txt}» — прогресс {done}/{tpd} сегодня"
-             if lang == "ru" else
-             f"✓ Recorded «{txt}» — progress {done}/{tpd} today")
-    return _fastpath_envelope(
-        text=reply, mode="instance_ack", mode_name="Отметил",
-        cards=[{
-            "type": "instance_ack",
-            "goal_id": gid,
-            "goal_text": txt,
-            "progress": progress,
-        }],
-        message=message, router_intent=router_intent, lang=lang,
-    )
-
-
-def _fastpath_chat(router_intent: dict, message: str, lang: str):
-    """chat — свободный разговор, быстрый LLM-ответ без графа."""
-    from ...memory.graph_logic import _graph_generate
-    sys_p = (NO_THINK + "Ты дружелюбный ассистент. Отвечай кратко "
-             "и по делу, 1-2 предложения."
-             if lang == "ru" else
-             NO_THINK + "You're a friendly assistant. Reply briefly, 1-2 sentences.")
-    # Resonance preset (Variant C): continuous frequency proximity → blend hint.
-    # См. docs/resonance-prompt-preset.md + Slice 2 § continuous-substrate.
-    try:
-        from ...substrate.rgk import get_global_rgk
-        from ...llm.prompts import _p
-        proximities = get_global_rgk().frequency_proximities()
-        sw_p = proximities["short_wave"]
-        lw_p = proximities["long_wave"]
-        if sw_p > 0.5 and sw_p >= lw_p:
-            freq_hint = _p(lang, "freq_hint_short_wave")
-            if freq_hint:
-                sys_p += freq_hint
-        elif lw_p > 0.5:
-            freq_hint = _p(lang, "freq_hint_long_wave")
-            if freq_hint:
-                sys_p += freq_hint
-    except Exception as e:
-        log.debug(f"[_fastpath_chat] freq hint failed: {e}")
-    reply, _ = _graph_generate(
-        [{"role": "system", "content": sys_p},
-         {"role": "user", "content": message[:400]}],
-        max_tokens=200, temp=0.7, top_k=40,
-    )
-    return _fastpath_envelope(
-        text=(reply or "").strip() or "...",
-        mode="chat", mode_name="Разговор",
-        cards=[],
-        message=message, router_intent=router_intent, lang=lang,
-    )
-
-
-def _fastpath_draft(router_intent: dict, message: str, lang: str):
-    """task/new_{recurring,constraint,goal} — draft-карточка для подтверждения.
-
-    Не тратим токены на execute_mode пока юзер не решил что создавать.
-    """
-    from ...process.intent_router import make_draft_card
-    card = make_draft_card(
-        router_intent["kind"], router_intent["subtype"],
-        message, lang=lang,
-    )
-    return _fastpath_envelope(
-        text=card.get("title", ""),
-        mode=router_intent["subtype"], mode_name="Подтверди",
-        cards=[card],
-        message=message, router_intent=router_intent, lang=lang,
-        awaiting_input=True,
-    )
-
-
-def _try_fastpath(router_intent, message: str, lang: str):
-    """Проверить router-intent fastpath'ы. Возвращает response-dict если
-    сработал, или None (пропускаем к execute_mode).
-
-    Ошибки handler'а логируются и не блокируют остальные (прежнее поведение
-    чётырёх if-блоков — молча идти к следующему после warning).
-    """
-    if not router_intent:
-        return None
-    ri = router_intent
-    kind = ri.get("kind")
-    sub = ri.get("subtype")
-    c_sub = ri.get("confidence_sub", 0)
-    c_top = ri.get("confidence_top", 0)
-    DRAFTS = ("new_recurring", "new_constraint", "new_goal")
-
-    route = None
-    if kind == "fact" and sub == "activity" and c_sub >= 0.7:
-        route = (_fastpath_activity, "activity")
-    elif kind == "fact" and sub == "instance" and ri.get("target_goal_id") and c_sub >= 0.7:
-        route = (_fastpath_instance, "instance")
-    elif kind == "chat" and c_top >= 0.7:
-        route = (_fastpath_chat, "chat")
-    elif kind == "task" and sub in DRAFTS and c_sub >= 0.7:
-        route = (_fastpath_draft, "draft")
-
-    if route is None:
-        return None
-    handler, tag = route
-    try:
-        return handler(ri, message, lang)
-    except Exception as e:
-        log.warning(f"[/assist] fastpath {tag} failed: {e}")
-        return None
 
 
 # ── Main /assist endpoint ──────────────────────────────────────────────
+# History (W19, todo-22): classify_intent_llm + _classify_cache_* + 4
+# fastpath_* handlers + _try_fastpath dispatcher dropped — заменены единым
+# tool_picker (см. src/process/tool_picker/). Picker делает one LLM call с
+# tool catalog в prompt, dispatcher вызывает existing handlers напрямую.
 
 @assistant_bp.route("/assist", methods=["POST"])
 def assist():
@@ -451,32 +145,133 @@ def assist():
             state = ctx["state"]
             _log_decision(state, kind="chat_command",
                           meta={"command": cmd_res.get("chat_command"),
-                                "message": message[:200]},
-                          mode_id="free",
-                          hrv_recovery=(ctx.get("hrv") or {}).get("energy_recovery"))
+                                "message": message[:200]})
             _save_state(state)
             return jsonify(cmd_res)
     except Exception as e:
         log.warning(f"[/assist] chat-command prefilter failed: {e}")
 
-    # ── Intent router prefilter ────────────────────────────────────────
-    # Двухуровневый LLM-классификатор: сначала определяем что вообще юзер
-    # хочет (task/fact/constraint_event/chat), потом подтип. Для некоторых
-    # kind'ов обрабатываем прямо тут без execute_mode/classify_intent_llm —
-    # это сильно экономит tokens на простых сообщениях.
-    router_intent = None
-    try:
-        from ...process.intent_router import route as _route_intent
-        router_intent = _route_intent(message, lang=lang)
-    except Exception as _e:
-        log.debug(f"[/assist] intent_router failed: {_e}")
+    # ── Tool picker — single LLM call с tool catalog в prompt ───────────
+    # Replaces 5-step ad-hoc chain (intent_router._classify_top +
+    # _classify_subtype_* + _try_fastpath + classify_intent_llm). См.
+    # src/process/tool_picker/.
+    #
+    # Picker возвращает ToolChoice(tool=name). Branching:
+    #   • category != 'thinking' → dispatch.dispatch() short-circuit + return.
+    #   • category == 'thinking' → derive mode_id, fall к execute_mode flow
+    #     (preserves profile_clarify gate, ambiguous handling, RAG).
+    from ...process.tool_picker import pick_tool, dispatch as _picker_dispatch
+    from ...process.tool_picker.schemas import ToolChoice, get_tool
 
-    # 4 fast-path ветки (activity / instance / chat / draft) — сразу
-    # возвращаем ответ без execute_mode. Определения и dispatcher — выше.
-    _fastpath_resp = _try_fastpath(router_intent, message, lang)
-    if _fastpath_resp is not None:
-        return jsonify(_fastpath_resp)
-    # ── конец router prefilter ─────────────────────────────────────────
+    _FORCED_MODE_TO_TOOL = {
+        "horizon": "deep_research", "dialectic": "dispute",
+        "tournament": "tournament", "race": "race", "bayes": "bayes",
+        "vector": "vector", "scout": "scout", "fan": "fan",
+        "cascade": "cascade", "scales": "scales",
+        "pipeline": "pipeline", "builder": "builder",
+    }
+    forced = (d.get("mode") or d.get("tool") or "").strip()
+    choice: ToolChoice | None = None
+    if forced:
+        forced_tool = _FORCED_MODE_TO_TOOL.get(forced, forced)
+        try:
+            get_tool(forced_tool)  # validates
+            choice = ToolChoice(tool=forced_tool, confidence=1.0,
+                                 matched="forced", raw_message=message)
+        except KeyError:
+            log.debug(f"[/assist] forced tool/mode '{forced}' unknown — fall to picker")
+    if choice is None:
+        try:
+            choice = pick_tool(message, lang=lang)
+        except Exception as e:
+            log.warning(f"[/assist] tool_picker failed: {e}")
+            choice = ToolChoice(tool="chat", confidence=0.0,
+                                 matched="picker_error", raw_message=message)
+
+    # ── Preview branch: thinking tool без forced и без args → form first ──
+    # Q1+Q2 (todo-22): тяжёлые thinking modes (deep_research / dispute /
+    # tournament / etc) не auto-execute сразу — picker возвращает chip +
+    # form. Юзер заполняет (или принимает prefilled) → submit с tool=X +
+    # message=assembled → /assist forced execute. Решает «авто-распознал и
+    # запустил тяжёлый mode который оказался не тот» trade-off.
+    args_provided = bool(d.get("args"))   # form submitted
+    is_preview = (
+        choice.schema.category == "thinking"
+        and choice.matched != "forced"
+        and not args_provided
+        and choice.schema.args_schema   # tool имеет form
+    )
+    if is_preview:
+        from ...process.tool_picker import prefill_args
+        ctx_full = _get_context()
+        prefill = prefill_args(choice.tool, message)
+        # Engagement ping
+        from ...substrate.rgk import get_global_rgk
+        get_global_rgk().u_register_input()
+        state = ctx_full["state"]
+        _log_decision(state, kind="picker_preview",
+                       meta={"tool": choice.tool, "matched": choice.matched,
+                              "message": message[:200]})
+        _save_state(state)
+        return jsonify({
+            "text": "",
+            "mode": "preview",
+            "mode_name": "Распознано",
+            "message_echo": message,
+            "cards": [],
+            "steps": [],
+            "capacity": ctx_full.get("capacity"),
+            "hrv": ctx_full.get("hrv"),
+            "warnings": [],
+            "lang": lang,
+            "graph_updated": False,
+            "api_offline": False,
+            "tool_choice": _tool_choice_envelope(choice),
+            "awaiting_args": True,
+            "args_prefilled": prefill,
+        })
+
+    # Forced thinking tool с args — assemble structured message, execute_mode
+    # парсит как обычно (existing per-mode parsers reused).
+    if args_provided and choice.schema.category == "thinking":
+        from ...process.tool_picker import assemble_message
+        assembled = assemble_message(choice.tool, d.get("args") or {},
+                                       fallback=message)
+        if assembled:
+            message = assembled
+
+    # Short-circuit: non-thinking tools полностью обрабатываются picker
+    # dispatcher'ом (commands / activity events / drafts / chat / clarify /
+    # small_talk). Не нужны profile_clarify gate, RAG, execute_mode flow.
+    if choice.schema.category != "thinking":
+        try:
+            ctx_full = _get_context()
+            picker_ctx = {"lang": lang}
+            resp = _picker_dispatch(choice, picker_ctx)
+            resp.setdefault("capacity", ctx_full.get("capacity"))
+            resp.setdefault("hrv", ctx_full.get("hrv"))
+            resp.setdefault("warnings", [])
+            resp.setdefault("lang", lang)
+            resp.setdefault("message_echo", message)
+            resp.setdefault("api_offline", False)
+            resp.setdefault("graph_updated", False)
+            resp["tool_choice"] = _tool_choice_envelope(choice)
+            # Engagement ping (без него RGK не видит что юзер активен).
+            from ...substrate.rgk import get_global_rgk
+            get_global_rgk().u_register_input()
+            # State logging
+            state = ctx_full["state"]
+            _log_decision(state, kind=f"picker_{choice.schema.category}",
+                           meta={"tool": choice.tool,
+                                  "matched": choice.matched,
+                                  "message": message[:200]})
+            _save_state(state)
+            return jsonify(resp)
+        except Exception as e:
+            log.warning(f"[/assist] picker short-circuit failed for "
+                        f"tool={choice.tool}: {e}")
+            # Falls through к thinking flow (graceful degrade).
+    # ── конец picker prefilter ─────────────────────────────────────────
 
     # Inject NE spike — user engagement = Horizon takes budget from DMN.
     # 0.4 здесь vs 0.3 в /graph/assist — user-initiated chat ярче активирует
@@ -561,23 +356,26 @@ def assist():
         log.debug(f"[recent_briefing] state_graph parse failed: {e}")
     context = " | ".join(context_parts)
 
-    # ── Forced mode (юзер явно выбрал режим в UI) → skip classify ──
-    # Экономит LLM-вызов + даёт детерминированное поведение когда юзер
-    # хочет конкретно dispute / tournament / bayes / и т.д.
-    forced = (d.get("mode") or "").strip()
-    _valid_modes = {"dispute","tournament","bayes","fan","rhythm","horizon",
-                    "vector","scout","builder","pipeline","cascade","scales",
-                    "race","free"}
-    if forced and forced in _valid_modes:
-        classification = {"mode": forced, "intent": "direct",
-                          "confidence": 1.0, "source": "forced"}
-    else:
-        # ── ONE LLM call: mode + intent + confidence ──
-        classification = classify_intent_llm(message, context=context, state_hint=state_hint,
-                                             profile_hint=profile_hint, lang=lang)
-    mode_id = classification.get("mode", "free")
-    intent = classification.get("intent", "direct")
-    confidence = classification.get("confidence", 0.5)
+    # ── Resolve mode_id из tool picker output (не делаем второй LLM call) ──
+    # picker выбрал thinking-tool ранее (см. блок выше). Mapping `tool → mode_id`
+    # совпадает с execute_mode'ами (некоторые имена 1:1, некоторые отличаются:
+    # deep_research↔horizon, dispute↔dialectic).
+    _THINKING_TOOL_TO_MODE = {
+        "deep_research": "horizon", "dispute": "dialectic",
+        "tournament": "tournament", "race": "race", "bayes": "bayes",
+        "vector": "vector", "scout": "scout", "fan": "fan",
+        "cascade": "cascade", "scales": "scales",
+        "pipeline": "pipeline", "builder": "builder",
+    }
+    forced_active = (choice.matched == "forced")
+    mode_id = _THINKING_TOOL_TO_MODE.get(choice.tool, "free")
+    intent = "direct"      # picker не делает intent disambiguation —
+    confidence = choice.confidence  # confidence из picker (либо 1.0 forced, либо ~0.85 LLM, либо 0.0 fallback)
+    classification = {"mode": mode_id, "intent": intent,
+                      "confidence": confidence,
+                      "source": "tool_picker" if not forced_active else "forced",
+                      "tool": choice.tool}
+    response = _response_for_mode(mode_id, message, lang)
     response = _response_for_mode(mode_id, message, lang)
 
     # Slice 9 audit fix: continuous pressure gate (≥ OVERLOAD_PRESSURE_HIGH) —
@@ -609,7 +407,12 @@ def assist():
     # не переспрашивать. Это замыкает цикл: state + profile + goals + info.
     # (Работает и при intent=ambiguous — category keyword match сам по себе
     # уже даёт достаточный сигнал что юзер хочет вопрос именно в этой теме.)
-    if (detected_category and is_category_empty(detected_category, _user_profile)):
+    #
+    # Skip gate если юзер явно выбрал mode (forced_active) — он хочет
+    # конкретный режим, не profile clarify (видно когда выбирает «исследование»
+    # и получает короткий вопрос вместо deep research).
+    if (not forced_active and detected_category
+            and is_category_empty(detected_category, _user_profile)):
         from ...storage.user_profile import CATEGORY_LABELS_RU
         label = (CATEGORY_LABELS_RU.get(detected_category, detected_category)
                  if lang == "ru" else detected_category)
@@ -623,9 +426,7 @@ def assist():
                  f"what do you avoid?")
         _log_decision(state, kind="profile_ask",
                       meta={"category": detected_category, "mode": mode_id,
-                            "message": message[:200]},
-                      mode_id="free",
-                      hrv_recovery=(hrv_state or {}).get("energy_recovery"))
+                            "message": message[:200]})
         _save_state(state)
         return jsonify({
             "text": q, "intro": q, "mode": mode_id,
@@ -645,6 +446,7 @@ def assist():
             "lang": lang, "intent": intent, "confidence": confidence,
             "profile_category": detected_category,
             "classify_source": classification.get("source"),
+            "tool_choice": _tool_choice_envelope(choice),
         })
 
     # Ambiguous → задать clarifying question вместо полноценного execute
@@ -669,9 +471,7 @@ def assist():
         except Exception:
             clarify_q = fallback_q
         _log_decision(state, kind="assist_clarify",
-                      meta={"mode": mode_id, "message": message[:200]},
-                      mode_id=mode_id,
-                      hrv_recovery=(hrv_state or {}).get("energy_recovery"))
+                      meta={"mode": mode_id, "message": message[:200]})
         _save_state(state)
         return jsonify({
             "text": clarify_q,
@@ -686,6 +486,7 @@ def assist():
             "awaiting_input": True, "graph_updated": False,
             "lang": lang, "intent": intent, "confidence": confidence,
             "classify_source": classification.get("source"),
+            "tool_choice": _tool_choice_envelope(choice),
         })
 
     # ── Actually execute the mode (profile_hint injects constraints) ──
@@ -763,9 +564,7 @@ def assist():
     # Log this interaction
     _log_decision(state, kind="assist",
                   meta={"mode": mode_id, "message": message[:200],
-                        "intent": intent, "confidence": confidence},
-                  mode_id=mode_id,
-                  hrv_recovery=(hrv_state or {}).get("energy_recovery"))
+                        "intent": intent, "confidence": confidence})
     _save_state(state)
 
     # Action Memory: baddle's reply to user — action-нода actor=baddle.
@@ -811,6 +610,7 @@ def assist():
         "intent": intent,
         "confidence": confidence,
         "classify_source": classification.get("source"),
+        "tool_choice": _tool_choice_envelope(choice),
         "error": exec_result.get("error"),
         "api_offline": api_offline,
         # Manual continuity: UI сохраняет эти indices и при нажатии
@@ -1198,9 +998,9 @@ def assist_recall():
 
 
 # Goals routes extracted в src/io/routes/goals.py (W14.6b1).
-# /goals/* + /goals/solved/* + _push_event_to_chat helper (используется
+# /goals/* + /goals/solved/* + _push_event_card helper (используется
 # activity/checkin/plans для chat events — W14.6b2 продолжит мигрировать
-# через `from ...goals import _push_event_to_chat`).
+# через `from ...io.state import _push_event_card`).
 
 
 # ── Activity log endpoints (ручной ground-truth трекер) ──────────────
@@ -1281,6 +1081,15 @@ def assist_chat_append():
 def assist_chat_clear():
     from ...chat.history import clear_history
     removed = clear_history()
+    # Также reset alerts polling cursor — иначе следующий /assist/alerts
+    # poll возвращает historical workspace alerts (morning_briefing /
+    # scout_bridges committed до clear) и frontend re-rendеrит их как
+    # cards в очищенный chat.
+    try:
+        from ...process.cognitive_loop import get_cognitive_loop
+        get_cognitive_loop()._last_alerts_poll_ts = time.time()
+    except Exception as e:
+        log.debug(f"[/assist/chat/clear] reset alerts cursor failed: {e}")
     return jsonify({"ok": True, "removed": removed})
 
 

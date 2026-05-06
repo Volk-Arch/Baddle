@@ -89,10 +89,5 @@ def temp_data_dir(monkeypatch, tmp_path):
     yield tmp_data
 
 
-@pytest.fixture
-def clean_router_cache():
-    """Сбросить LRU-кэш intent_router."""
-    from src.process import intent_router
-    intent_router._cache.clear()
-    yield
-    intent_router._cache.clear()
+# clean_router_cache fixture dropped (todo-22 W19): intent_router._cache
+# вместе с route()/_classify_top убраны при переходе на tool_picker.

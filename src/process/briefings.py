@@ -96,6 +96,51 @@ def _briefing_recovery(loop) -> Optional[dict]:
     return {"emoji": "⚡", "title": title, "subtitle": subtitle or "—", "kind": kind}
 
 
+_CAPACITY_REASON_TO_CONTOUR: dict[str, tuple[str, str]] = {
+    # raw_reason → (contour_key, human_phrase_ru)
+    "hrv_coherence_low": ("phys",    "HRV coherence низкое"),
+    "burnout_high":      ("phys",    "burnout высокий"),
+    "serotonin_low":     ("affect",  "серотонин просел"),
+    "dopamine_low":      ("affect",  "дофамин низкий"),
+    "cogload_high":      ("cogload", "перегруз задач"),
+}
+
+_CAPACITY_CONTOUR_LABEL_RU: dict[str, str] = {
+    "phys":    "тело",
+    "affect":  "эмоции",
+    "cogload": "когнитивная нагрузка",
+}
+
+
+def _capacity_causal_explanation(reasons: list[str]) -> str:
+    """Group raw `capacity_reason` strings by contour + render human phrase.
+
+    «hrv_coherence_low + burnout_high + cogload_high» →
+    «тело: HRV coherence низкое, burnout высокий · когнитивная нагрузка:
+    перегруз задач».
+
+    Если reasons empty — вернуть «все три контура ok». Unknown reason
+    кодов проходят как-есть в свой grouping bucket "other".
+    """
+    if not reasons:
+        return "все три контура ok"
+
+    by_contour: dict[str, list[str]] = {}
+    for r in reasons:
+        contour, phrase = _CAPACITY_REASON_TO_CONTOUR.get(r, ("other", r))
+        by_contour.setdefault(contour, []).append(phrase)
+
+    parts: list[str] = []
+    for contour in ("phys", "affect", "cogload", "other"):
+        labels = by_contour.get(contour) or []
+        if not labels:
+            continue
+        contour_label = _CAPACITY_CONTOUR_LABEL_RU.get(contour, contour)
+        parts.append(f"{contour_label}: {', '.join(labels)}")
+
+    return " · ".join(parts) if parts else "все три контура ok"
+
+
 def _briefing_capacity(loop) -> Optional[dict]:
     user = get_global_state().get_metrics().get("user_state") or {}
     cap_zone = user.get("capacity_zone")
@@ -104,7 +149,9 @@ def _briefing_capacity(loop) -> Optional[dict]:
     emoji = {"green": "🟢", "yellow": "🟡", "red": "🔴"}.get(cap_zone, "⚪")
     reasons = user.get("capacity_reason") or []
     kind = "info" if cap_zone == "green" else "warn" if cap_zone == "yellow" else "alert"
-    sub = ", ".join(reasons) if reasons else "все три контура ok"
+    # Capacity полишинг: causal explanation — какой контур провисает + почему,
+    # а не просто список raw reason кодов.
+    sub = _capacity_causal_explanation(reasons)
     return {"emoji": emoji, "title": f"Capacity {cap_zone}", "subtitle": sub, "kind": kind}
 
 

@@ -1618,13 +1618,12 @@ def graph_walk():
 # --------------- Save / Load / AutoSave ---------------
 
 import json as _json
-from pathlib import Path as _Path
 from ...utils import clamp01
+from ...storage.paths import GRAPHS_DIR as _GRAPHS_DIR
 
 def _graphs_dir():
-    d = _Path(__file__).parent.parent / "graphs"
-    d.mkdir(exist_ok=True)
-    return d
+    _GRAPHS_DIR.mkdir(exist_ok=True)
+    return _GRAPHS_DIR
 
 
 def _slugify(text: str) -> str:
@@ -1849,23 +1848,16 @@ def hrv_status():
 
 @graph_bp.route("/hrv/metrics", methods=["GET"])
 def hrv_metrics():
+    """Read-only display endpoint для UI.
+
+    Substrate (rgk.user) обновляется отдельно — `_check_hrv_push` в
+    cognitive_loop читает SensorStream раз в 15с (TD #7). Endpoint только
+    отдаёт текущий snapshot, без write side-effect.
+    """
     mgr = get_hrv_manager()
-    metrics = mgr.get_metrics()
-    state = mgr.get_baddle_state()
-
-    # Push to rgk.user / aux — HRV — сигнал тела пользователя, не системы.
-    # Системная нейрохимия эволюционирует по собственным сигналам графа.
-    from ...substrate.rgk import get_global_rgk
-    get_global_rgk().u_hrv(
-        coherence=state.get("coherence"),
-        rmssd=state.get("rmssd"),
-        stress=state.get("stress"),
-        activity=state.get("activity_magnitude"),
-    )
-
     return jsonify({
-        "metrics": metrics,
-        "baddle_state": state,
+        "metrics": mgr.get_metrics(),
+        "baddle_state": mgr.get_baddle_state(),
     })
 
 

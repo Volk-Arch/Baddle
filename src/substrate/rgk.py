@@ -893,6 +893,9 @@ class РГК:
         old `self.user.X.feed(...)` path удалён (был duplicate с posterior
         update). `hrv_base_tod` остаётся EMA — это per-time-of-day baseline,
         не substrate axis.
+
+        Production callers идут через `refresh_hrv_from_stream()`. Прямые
+        вызовы — для tests и manual injection (CLI debug, fixture seed).
         """
         if rmssd is not None:
             self.hrv_rmssd = float(rmssd)
@@ -916,6 +919,31 @@ class РГК:
         if obs:
             self.update_personal(obs)
         self.tick_u_pred()
+
+    @_locked
+    def refresh_hrv_from_stream(self) -> bool:
+        """TD #7: pull HRV aggregate + activity из SensorStream → u_hrv pipeline.
+
+        Заменяет direct `mgr.get_baddle_state()` reads в production write
+        paths (bookkeeping `_check_hrv_push`). Все sources (Polar/simulator/
+        Apple/manual) feed единый stream — substrate видит unified surface.
+
+        HRV-snapshot kind only. Subjective check-ins имеют разные шкалы
+        ([0, 100] не [0, 1]) и идут отдельным path.
+
+        Returns True если applied какие-то observations.
+        """
+        from ..sensors.stream import get_stream, KIND_HRV_SNAPSHOT
+        stream = get_stream()
+        agg = stream.latest_hrv_aggregate(window_s=180, kinds=[KIND_HRV_SNAPSHOT]) or {}
+        activity = stream.recent_activity(window_s=60)
+        coherence = agg.get("coherence")
+        rmssd = agg.get("rmssd")
+        stress = agg.get("stress")
+        if coherence is None and rmssd is None and stress is None and activity is None:
+            return False
+        self.u_hrv(coherence=coherence, rmssd=rmssd, stress=stress, activity=activity)
+        return True
 
     @_locked
     def u_engage(self, signal: float = 0.65):

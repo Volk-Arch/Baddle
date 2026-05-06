@@ -386,6 +386,22 @@ def _length_based_score(text: str) -> float:
     return 0.8
 
 
+def _resonance_score_fast(text: str) -> float:
+    """TD #3 fast path — engagement gate + length-based score, no API call.
+
+    Используется в `apply_response_async` для immediate response юзеру.
+    Embedding-based upgrade происходит в background thread через
+    `_resonance_score` (sync, ~2-3s latency на api_get_embedding).
+    """
+    s = (text or "").strip()
+    L = len(s)
+    if L < 5:
+        return 0.0
+    if _DISMISSIVE_RE.search(s):
+        return 0.2 if L >= 30 else 0.0
+    return _length_based_score(s)
+
+
 def _resonance_score(text: str, target_state_key: Optional[str] = None) -> float:
     """Двухслойный resonance score: engagement gate + semantic similarity.
 
@@ -511,6 +527,62 @@ def apply_response(question: Question, text: str, rgk: "РГК",
         "axes_before": {k: round(v, 4) for k, v in before.items()},
         "axes_after":  {k: round(v, 4) for k, v in after.items()},
     }
+
+
+def apply_response_async(question: Question, text: str, rgk: "РГК",
+                           now: Optional[float] = None) -> dict:
+    """TD #3: immediate optimistic return + background embedding-based blend.
+
+    UI получает estimated resonance (length+gate) синхронно, может закрыть
+    card без ожидания ~2-3s embedding API. Реальный chem blend + log
+    happen в daemon thread через `apply_response`.
+
+    Returns shape совместима с `apply_response`, но `axes_updated`/
+    `axes_after` пустые — final blend не известно в момент return. Поле
+    `background=True` — marker для UI / тестов что это estimate.
+    """
+    import threading
+    if now is None:
+        now = time.time()
+
+    est = _resonance_score_fast(text)
+    accepted = est >= 0.3
+    alpha = 1.0 - MAX_BLEND_ALPHA * est
+    user = rgk.user
+    before = {
+        "da":        float(user.gain.value),
+        "serotonin": float(user.hyst.value),
+        "ne":        float(user.aperture.value),
+        "ach":       float(user.plasticity.value),
+        "gaba":      float(user.damping.value),
+    }
+
+    threading.Thread(
+        target=_apply_response_bg,
+        args=(question, text, rgk, now),
+        daemon=True,
+        name="analogy-blend",
+    ).start()
+
+    return {
+        "accepted": accepted,
+        "resonance": round(est, 3),
+        "target_state": question.target_state_key,
+        "alpha": round(alpha, 3),
+        "axes_updated": [],
+        "axes_before": {k: round(v, 4) for k, v in before.items()},
+        "axes_after": {},
+        "background": True,
+    }
+
+
+def _apply_response_bg(question: Question, text: str, rgk: "РГК",
+                         now: Optional[float]) -> None:
+    """Daemon thread body — embedding scoring + chem blend + log."""
+    try:
+        apply_response(question, text, rgk, now=now)
+    except Exception as e:
+        log.warning(f"[apply_response_bg] failed: {e}")
 
 
 # Public API: помечаем probe как emitted (caller вызывает после Dispatch.dispatch)

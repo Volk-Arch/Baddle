@@ -30,14 +30,12 @@ from src.storage.paths import ensure_data_dir
 ensure_data_dir()
 
 from src.io.routes.graph import graph_bp
-from src.chat import chat_bp
 from src.io.routes import assistant_bp
 from src.llm.api_backend import get_settings, update_settings, fetch_models
 from src.process.cognitive_loop import get_cognitive_loop
 
 app = Flask(__name__)
 app.register_blueprint(graph_bp)
-app.register_blueprint(chat_bp)
 app.register_blueprint(assistant_bp)
 
 # Bootstrap: загрузить граф (nodes + embeddings) в runtime-state. Без этого

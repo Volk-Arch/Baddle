@@ -11,7 +11,7 @@ import time
 from flask import request, jsonify
 
 from . import assistant_bp
-from ..state import _push_event_to_chat
+from ..state import _push_event_card
 
 log = logging.getLogger(__name__)
 
@@ -184,9 +184,14 @@ def activity_start():
         resp["matched_recurring"] = matched_recurring
     if violations:
         resp["violations"] = violations
-    # В чат — «я засёк задачу X» чтобы история показывала activity-поток
-    cat_s = f" · {category}" if category else ""
-    _push_event_to_chat(f"▶ Задача: «{name[:120]}»{cat_s}", mode_name="Activity")
+    # В чат — activity_started card. Frontend может скрыть через settings.
+    _push_event_card({
+        "type": "activity_started",
+        "activity_id": aid,
+        "activity_name": name[:120],
+        "category": category,
+        "matched_recurring": matched_recurring,
+    }, mode_name="Activity")
     # Action Memory: user_activity_start
     try:
         from ...memory.graph_logic import record_action

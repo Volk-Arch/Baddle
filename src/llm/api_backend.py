@@ -228,7 +228,8 @@ def update_settings(new: dict):
               "deep_chat_steps", "deep_mode_steps", "deep_diversity_min",
               "deep_chat_infinite", "deep_aperture",
               "dmn_converge_max_steps",
-              "dmn_converge_stall_window", "dmn_converge_max_wall_s"):
+              "dmn_converge_stall_window", "dmn_converge_max_wall_s",
+              "hide_event_kinds"):
         if k in new:
             _settings[k] = new[k]
     _save_settings()
@@ -407,6 +408,70 @@ def api_chat_completion(messages: list, max_tokens: int = 200, temperature: floa
     if return_full:
         return text, avg_ent, unc_pct, token_ents, token_texts, top_candidates
     return text, avg_ent, unc_pct, token_ents, token_texts
+
+
+def api_chat_completion_with_tools(messages: list, tools: list,
+                                     tool_choice: str = "required",
+                                     max_tokens: int = 100,
+                                     temperature: float = 0.0) -> dict:
+    """Call OpenAI-compatible chat completion API с tools (function-calling).
+
+    Args:
+      messages: chat messages list (как обычно)
+      tools: OpenAI-format tools array — каждый элемент:
+        {"type": "function", "function": {"name", "description", "parameters"}}
+      tool_choice: "required" (force tool select) | "auto" | {"type":"function","function":{"name":...}}
+      max_tokens: cap для tool args extraction
+      temperature: 0.0 для деттерминированного выбора
+
+    Returns:
+      {"tool_name": str, "args": dict, "raw": str}
+      raw содержит full response для debug. tool_name пустой если model
+      не поддержал tools (text content вместо tool_calls).
+
+    Raises:
+      RuntimeError: после _MAX_RETRIES неудачных попыток (как api_chat_completion).
+    """
+    base = _settings["api_url"].rstrip("/")
+    if not base.endswith("/v1"):
+        base = base + "/v1"
+    url = base + "/chat/completions"
+
+    body = {
+        "model": _settings["api_model"],
+        "messages": messages,
+        "tools": tools,
+        "tool_choice": tool_choice,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+    }
+    data = json.dumps(body).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if _settings["api_key"]:
+        headers["Authorization"] = f"Bearer {_settings['api_key']}"
+
+    result = _api_request(url, data=data, headers=headers, timeout=60)
+    choice = result.get("choices", [{}])[0]
+    message = choice.get("message", {})
+
+    # Tool calls (preferred path — model supports tools)
+    tool_calls = message.get("tool_calls") or []
+    if tool_calls:
+        first = tool_calls[0]
+        fn = first.get("function", {})
+        name = (fn.get("name") or "").strip()
+        args_raw = fn.get("arguments", "")
+        args: dict = {}
+        if args_raw:
+            try:
+                args = json.loads(args_raw) if isinstance(args_raw, str) else args_raw
+            except (json.JSONDecodeError, ValueError):
+                args = {}
+        return {"tool_name": name, "args": args, "raw": json.dumps(message)}
+
+    # Fallback: model returned plain text — caller might parse it as JSON.
+    text = message.get("content") or ""
+    return {"tool_name": "", "args": {}, "raw": text}
 
 
 def api_get_embedding(text: str) -> list:

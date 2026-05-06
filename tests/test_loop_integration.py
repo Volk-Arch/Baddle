@@ -284,6 +284,80 @@ def test_loop_body_one_iteration(tmp_path):
             assert isinstance(sig, Signal)
 
 
+# ── TD #17: closed sessions не triggers DMN runners фоном ──────────────────
+
+
+def test_find_distant_pair_excludes_closed_closed_pairs():
+    """`_find_distant_pair` асимметрично: pair (closed, closed) исключена,
+    но (closed, fresh) допустима — closed может быть passive recall target."""
+    from src.process.cognitive_loop import _find_distant_pair
+    nodes = [
+        {"type": "hypothesis", "depth": 1, "embedding": [1.0, 0.0, 0.0],
+         "closed": True},
+        {"type": "hypothesis", "depth": 1, "embedding": [0.0, 1.0, 0.0],
+         "closed": True},
+        {"type": "hypothesis", "depth": 1, "embedding": [0.0, 0.0, 1.0]},
+    ]
+    pair = _find_distant_pair(nodes)
+    # Должен быть pair с idx=2 (единственный non-closed) — closed-closed
+    # исключены, но closed как target ok.
+    assert pair is not None
+    assert 2 in pair
+
+
+def test_find_distant_pair_returns_none_when_all_closed():
+    """Если все candidates closed — нет fresh seed, return None."""
+    from src.process.cognitive_loop import _find_distant_pair
+    nodes = [
+        {"type": "hypothesis", "depth": 1, "embedding": [1.0, 0.0],
+         "closed": True},
+        {"type": "hypothesis", "depth": 1, "embedding": [0.0, 1.0],
+         "closed": True},
+    ]
+    assert _find_distant_pair(nodes) is None
+
+
+def test_find_distant_pair_allows_closed_as_target():
+    """Closed nodes остаются в pool как passive recall target."""
+    from src.process.cognitive_loop import _find_distant_pair
+    nodes = [
+        {"type": "hypothesis", "depth": 1, "embedding": [1.0, 0.0],
+         "closed": True},
+        {"type": "hypothesis", "depth": 1, "embedding": [0.0, 1.0]},
+    ]
+    pair = _find_distant_pair(nodes)
+    # Single fresh + single closed → pair (closed, fresh) допустима
+    assert pair is not None
+    assert 0 in pair and 1 in pair
+
+
+def test_dmn_converge_skips_when_only_closed_nodes(tmp_path):
+    """`_run_dmn_converge` guard: count non-closed only — closed session
+    participants не triggers новый round."""
+    from src.memory.graph_logic import _graph
+    from src.process.cognitive_loop import CognitiveLoop
+    saved = list(_graph["nodes"])
+    _graph["nodes"] = []
+    try:
+        # Seed только closed nodes — выглядит как «6 нод» но все closed.
+        for i in range(6):
+            _graph["nodes"].append({
+                "id": i, "type": "hypothesis", "text": f"h{i}",
+                "embedding": [float(i), 0.0], "closed": True,
+                "scope": "graph",
+            })
+        loop = CognitiveLoop()
+        # Reset throttle чтобы guard был единственным барьером
+        loop._last_dmn_converge = 0.0
+
+        class FakeCtx:
+            now = 1.0
+        result = loop._run_dmn_converge(FakeCtx())
+        assert result is None
+    finally:
+        _graph["nodes"] = saved
+
+
 # ── Counter-wave (Правило 7): mode trajectory через _advance_tick ──────────
 
 class TestModeTrajectoryAdvanceTick:

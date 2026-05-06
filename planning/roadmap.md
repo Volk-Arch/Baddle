@@ -34,24 +34,6 @@
 
 Items приоритетные на ближайшие сессии. ~2-4ч каждый, чёткий scope.
 
-- **User cone visualization (каскад зеркал)** (~2-3ч) — закрывает главный визуальный gap концепции. Сейчас `cone_live.js` рендерит **только** Baddle cone (`horizon.precision/state/thinking` из `rgk.system.*`). User cone отсутствует — хотя substrate для него уже есть (`rgk.user.aperture/balance/named_state`).
-
-   **По концепции** ([docs/foundation.md](../docs/foundation.md), каскад зеркал) должны быть два cone side-by-side:
-   - **User cone** — как юзер мыслит: aperture (NE) → ширина, balance/named_state → состояние, frequency_regime → длина horizon (long_wave → длинный), valence trend → orientation.
-   - **Baddle cone** — что система думает в ответ (existing).
-   - **Resonance overlap** — sync_error magnitude визуально как перекрытие/разнесение конусов.
-
-   **Implementation:**
-   - Backend: расширить `/assist/state` user-side cone fields:
-     - `user_precision` derived (proxy: `1 - clamp(rgk.user.surprise, 0, 1)` или через `rgk.user.hyst.value` 5HT-стабильность)
-     - `user_aperture = rgk.user.aperture.value`
-     - `user_named_state = rgk.project("named_state")` (уже есть, но не подаётся UI как cone source)
-     - `user_horizon` derived из `frequency_regime` (long_wave→1.0, short_wave→0.3) ИЛИ `planned_tasks_count` normalized.
-   - Frontend `cone_live.js`: factor render core в `_renderCone(svg, params)`. Add second target `#dash-user-cone-svg` параллельно existing `#dash-cone-svg`. Status tab — два cone block side-by-side с подписями «🧍 ТЫ» / «🎭 BADDLE».
-   - Optional resonance overlap: если sync_err < 0.2 → cone'ы overlap (resonance); >0.5 → разнесены (рассинхрон). Lerp positions по sync_err.
-
-   *Мнение:* самый высокий priority из всех visualization items — это закрывает **визуальный half** ключевой концепции проекта. Substrate уже full, нужен только UI mirror. **Implication для onboarding** — без user cone новый user не видит «себя» в системе, только Baddle reaction.
-
 - **Task progress live tracking** (~2-3ч) — `tasks.update_progress` через taskplayer heartbeat (каждые 5 мин если task active). UI: optional self-report slider; auto: linear estimate от `T_norm_min`. Drift `actual_progress / expected_progress` пишется в task event log; if drift < 0.8 → workspace metadata escalation alert «может перенести?».
 - **Future-scheduled tasks** (~3-6ч) — расширение `scheduled_for: "YYYY-MM-DD"`: `start_after: ts` (lazy не-pickup до даты) + **conditional triggers** `trigger: {kind: "weekend" | "guests_arrive" | "category_done:cat" | ...}`. *Phased:* сначала date-based, потом conditional после реального use.
 - **Insight viewer (⭐ list)** (~2-3ч) — UI tab для bookmarks. GET `/assist/bookmarks?limit=50` отдаёт graph nodes с `action_kind="insight_bookmark"` desc + context (zone/mode/regime/state). 5-й tab в Outcome panel: timeline list, chip-row context, click → ноду в графе.
@@ -84,9 +66,11 @@ static/js/
 ├── hrv.js                — controls + sim + chart (~250)
 ├── header.js             — refresh + status + LM badge + mode menu + aperture (~400)
 ├── chat-commands.js      — / cmd menu + ⭐ bookmark + 📡 presets (~190)
-├── sub-tabs.js           — bottom nav (~70)
-└── chat.js               — Lab page chat (existing, отдельный — не трогаем)
+└── sub-tabs.js           — bottom nav (~70)
 ```
+
+(TD #8: Lab page chat dropped — `static/js/chat.js` удалён вместе с
+cfg-chat div в lab.html. Lab остался только в graph mode.)
 
 **Risk: medium** — global window functions через inline `onclick=""` handlers. Phase 1 (extract без breaking) рекомендуется. Phase 2 (gradual migration to addEventListener) — отдельная сессия, не блокер.
 
@@ -94,9 +78,14 @@ static/js/
 
 ### Capacity полишинг
 
+- [x] ~~**`detect_morning_briefing`** добавить causal explanation зоны~~ — done
+  todo-21: `_briefing_capacity` рендерит per-contour explanation (тело /
+  эмоции / когнитивная нагрузка) с конкретными reasons вместо raw кодов.
 - [ ] **`detect_evening_retro` расширить** по 6 observable + progress дня.
-- [ ] **`detect_morning_briefing`** добавить causal explanation зоны (какой контур провисает + почему).
-- [ ] **`/assist/simulate-day`** переписать на прогноз capacity-зон.
+  *Deferred — нужен список конкретных observables (substrate уже даёт
+  capacity_pressure / sleep / activity_zone / mode switches / surprises /
+  feedback rate; найти canonical 6 в каком-то spec doc).*
+- See Decisions table → `/assist/simulate-day` (deferred to Tier 2).
 
 ---
 
@@ -127,9 +116,11 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 > Multi-user replication через resonance transfer — substrate готов, validation pending 2-го юзера. См. [docs/synchronization.md](../docs/synchronization.md).
 
-### #1 Personal capacity — prior, не constant
+### ~~#1 Personal capacity — prior, не constant~~ ✅ Closed
 
-**Status:** **частично resolved через Slice 0** — все 8 substrate axes теперь PersonalState posteriors с median-person prior + multi-source proxy aggregator (Rule 9). **Не закрыто:** `personal_capacity` per контур (peak observed daily throughput) — пока не tracked отдельно от axis posteriors. Future Slice 0g++ если нужен explicit per-contour throughput limit. Блок: 1 мес data.
+Все 8 substrate axes — PersonalState posteriors `(mean, variance, evidence)` с median-person prior + multi-source proxy aggregator (Rule 9). Aux axes (valence/agency/burnout) тоже posterior projection (Slice 0g++ TD #19). Constant→prior замена — **fundamental вопрос — done**. 3-зонная capacity (phys/affect/cogload) поверх axis posteriors — Phase C.
+
+`personal_capacity` per контур (peak observed daily throughput) — это уже не «prior vs constant» вопрос, а Power formula refinement (см. [docs/power.md](../docs/power.md)). Tier 2 backlog когда созреет — substrate уже готов trackнуть peak за месяц данных.
 
 ### #2 6-я ось — VAD-Dominance уже есть, что после
 
@@ -164,46 +155,6 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 ---
 
-## 🔧 Tech debt
-
-Single source of truth для tactical fixes — отклонения от дизайна, hardcoded approximations, legacy entry points. Каждый: «закрыть в wave X» / «осознанно отложен» / «обновить design под реальность».
-
-**Closed history:** 41 TDs закрыто/deferred за todo-20 + W10 wave closed (UserState shim 465→193 LOC). Phase D полностью closed. Cм. `git log --grep="TD #"` + `git log --grep="W10"` для per-row rationale. Below — только active items.
-
-| #   | Угол | Где | Plan |
-| --- | --- | --- | --- |
-| 2 | **Resonance refine examples narrow source** — `pull_resonance_examples` читает только `analogies_log.jsonl` (accepted answers) | `src/transfer/refine.py` | Расширить до broader user-style sample: workspace nodes `actor='user'` + accepted feedback context. ~30-60 мин. |
-| 3 | **Resonance embedding sync API call** — `_resonance_score` делает `api_get_embedding` на каждый user submit (~2-3s latency) | `src/transfer/analogies.py` apply_response | Async: показать accepted state immediately, blend chem в background. ~1-2ч. |
-| 7 | **`rgk.u_hrv` direct call — bypass sensor stream** — `bookkeeping._check_hrv_push` дёргает `u_hrv()` напрямую с pulled HRV manager values, не через unified `stream.latest_hrv_aggregate()` flow | `src/substrate/rgk.py:774` u_hrv, `src/process/bookkeeping.py:447`, `src/io/routes/graph.py:1859` | Мигрировать на `stream.latest_hrv_aggregate()` + `stream.recent_activity()`. Блокирует реальные адаптеры. ~3-4ч. |
-| 8 | **Один чат** — убрать legacy entry, оставить единый chat UI | `static/js/assistant.js` + `templates/index.html` | Дублирующая навигация. ~2ч. |
-| 10 | **Карточки в едином стиле** — прямые `appendChild` без единого роута/контракта | `static/js/assistant.js` cards | Единый renderer + endpoint contract. Связано с W17. ~2-3ч. |
-| 17 | **Коллапсы хранить без промежуточных** — если synthesize плохой, intermediate frames всё равно участвуют | `src/process/assistant_exec.py` | После collapse — drop intermediate, keep только final. ~1-2ч. |
-| 24 | **`_briefActionHtml` defined 3 times в assistant.js** — same logic в трёх places (card_chat restore / morning_briefing restore / live render) | `static/js/assistant.js:685, 734, 3939` | Extract module-level (как `_briefItemsHtml`). −30 LOC. Связан с W17 frontend split. ~30мин. |
-| 49 | **`_CATEGORY_KEYWORDS` (io/state.py) vs `_CATEGORY_HINTS` (storage/activity_log.py) duplicate keyword tables** — ~50% overlap, different use cases (chat intent vs activity event). Maintenance burden: add food keyword → дублировать. | `src/io/state.py:35-46`, `src/storage/activity_log.py:38-52` | (a) **shared base + per-context add-ons** — `BASE_CATEGORY_KEYWORDS` + `CHAT_*` + `ACTIVITY_*`. (b) keep separate. Recommended (a). ~1ч. |
-
----
-
-## 🎯 Remaining closure groups
-
-**Closed history (todo-20):** Phase 0 (TD #45), Phase A (9 mechanical drops), Phase B (7 magic-number consolidation), Phase E (7 deferred decisions in Decisions table), Phase C (#22, #34, #35, #36, #39, #47), **W10 wave** (UserState class shim removed), **Phase D полностью** (#37 4F gate, #31 Resonator dup, #20 probe priority queue, #18 nand single feed, #19 aux axes Slice 0g++ migration, #21 substrate thread safety, #28 overload cluster merge). **37 TDs phase-closed + 1 wave**, **32 of which were earlier listed в active table** (rest были mechanical drops без TD#). См. `git log` для per-row rationale.
-
-Phase D fully drained — todo-20 architectural work закрыт.
-
-### 🟣 Phase F — Backlog (separate sessions)
-
-| TD | Status |
-| --- | --- |
-| **#2** | Resonance refine examples narrow source — extend pull broader |
-| **#3** | Resonance embedding sync API call — async refactor |
-| **#7** | rgk.u_hrv direct call → sensor stream migration — блокирует реальные адаптеры |
-| **#8** | Один чат — UI cleanup, ~2ч |
-| **#10** | Cards единый стиль — связан с W17 split |
-| **#17** | Drop intermediate frames в collapse |
-| **#24** | `_briefActionHtml` 3× → single (W17 split) ~30мин |
-| **#49** | _CATEGORY_KEYWORDS ↔ _CATEGORY_HINTS shared base ~1ч |
-
----
-
 ## 📌 Decisions (explicit choices, не tech debt)
 
 | Item | Decision | Re-trigger condition |
@@ -218,6 +169,7 @@ Phase D fully drained — todo-20 architectural work закрыт.
 | LLM integration tests (TD #11) | **Mocks adequate** для current development pace. Real-LM tests slow (~30-60s each), opportunistic only когда mock-coverage gap revealed. | Mock-only test miss настоящий LLM regression (e.g. prompt format change, model behavior shift) → add integration fixture для тех specific paths. Polar BLE adapter уже даёт real sensor feedback. |
 | REM cycle docs (TD #12) | **Inline в `night_cycle.py` docstrings**, separate `docs/rem-cycle.md` не нужен — phases described в module docstring + per-phase comments. | Если REM cycle станет независимой фичей с external integration (e.g. dream content export) — выделить spec doc. |
 | Lab vs main graph (TD #15) | **Defer — chained to Open Q #4 (Lab-scratch).** Ждём 1-2 мес daily-use данные чтобы понять реальную потребность separate scratch graph (vs current single graph + scope flag). | 1-2 мес daily-use показывают что Lab experiments mess'ат main graph (orphan thoughts, unwanted clusters) → implement Lab-scratch (variant A/B/C из Open Q #4). |
+| `/assist/simulate-day` capacity forecast | **Defer — Tier 2 feature.** Substrate готов (`expectation_by_tod` + posteriors per axis + capacity projection), но прогноз сегодняшних zones требует timeline modeling (планируемые задачи × current chem × TOD baselines). ~3-5ч когда созреет use case. | Юзер просит «как пройдёт день?» в чате чаще 2-3 раз/нед → строим endpoint с forecast timeline (hourly zone prediction) + recommend heavy/light slots. |
 
 ---
 

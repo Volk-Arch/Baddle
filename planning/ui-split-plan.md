@@ -102,7 +102,7 @@ shared: src/   → оба читают тот же data/
 | `static/js/graph.js` | `static/js/lab/graph.js` |
 | `static/js/modes.js` | остаётся; используется обоими |
 | `static/js/settings.js` | остаётся |
-| `static/js/chat.js` | становится частью `static/js/lab/` (чат-режим графа — dev feature) |
+| ~~`static/js/chat.js`~~ | TD #8: dropped (Lab chat removed, single chat = main UI sub-tab) |
 
 ### Роутинг (ui.py)
 

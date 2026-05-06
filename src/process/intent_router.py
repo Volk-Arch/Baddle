@@ -1,30 +1,21 @@
-"""Intent router — двухуровневый LLM-классификатор сообщений юзера.
+"""Intent router helpers — оставшиеся functions для tool_picker dispatch.
 
-Заменяет собой первичный diagnostic «что вообще хочет юзер». Вторичная
-классификация (mode мышления) остаётся за `classify_intent_llm`.
+История (W19, 2026-05-06): двухуровневый LLM-классификатор `route()` +
+`_classify_top` + `_classify_subtype_task` + LRU cache **dropped** при
+переходе на единый tool_picker (см. `src/process/tool_picker/`). picker
+делает классификацию одним LLM call с tool catalog в prompt'е, затем
+dispatcher вызывает existing handler — `extract_activity_name` для NL
+activity «начал X», `make_draft_card` для goal/recurring/constraint
+drafts, `_classify_subtype_fact` для recurring goal matching при
+`/activity/start` (который не идёт через chat-flow).
 
-**Уровень 1 — top-level kind:**
-  task             — запрос/цель/задача («хочу научиться», «как сделать X»)
-  fact             — свершившийся факт («поел», «купил молоко»)
-  constraint_event — нарушение или установка ограничения («съел торт»)
-  chat             — свободное общение («привет», «как дела»)
-  command          — slash-команда (обрабатывается chat_commands, сюда не доходит)
-
-**Уровень 2 — subtype:**
-  Для task:             new_goal | new_recurring | new_constraint | question
-  Для fact:             instance | activity | thought
-  Для constraint_event: violation | new_constraint
-  Для chat:             (нет подтипов)
-
-**Target matching** (для instance/violation): embedding similarity между
-сообщением юзера и активными recurring/constraint целями. Если есть
-match > порога — возвращаем goal_id, иначе просим юзера выбрать.
-
-Экономика: 1-2 LLM call'а на сообщение, max_tokens=15, temp=0.1.
-Результаты кэшируются (LRU, 5 мин TTL) как у classify_intent_llm.
+Что осталось:
+  • extract_activity_name — short activity name из «начал X» сообщения
+  • make_draft_card — построить intent_confirm card для подтверждения
+  • _classify_subtype_fact — recurring goal matcher (используется
+    storage/activity_log.py:262, не chat flow)
 """
 import logging
-import time
 import re
 from typing import Optional
 
@@ -32,120 +23,6 @@ from ..memory.graph_logic import _graph_generate
 from ..llm.prompts import NO_THINK
 
 log = logging.getLogger(__name__)
-
-
-# ── Кэш (LRU с TTL) ───────────────────────────────────────────────────────
-
-_CACHE_MAX = 100
-_CACHE_TTL = 300.0    # 5 минут
-_cache: dict[str, tuple[float, dict]] = {}
-
-
-def _cache_key(message: str) -> str:
-    # Нормализуем: lower + strip + collapse whitespace
-    return re.sub(r"\s+", " ", (message or "").lower().strip())[:200]
-
-
-def _cache_get(key: str) -> Optional[dict]:
-    entry = _cache.get(key)
-    if not entry:
-        return None
-    ts, data = entry
-    if time.time() - ts > _CACHE_TTL:
-        _cache.pop(key, None)
-        return None
-    return dict(data)
-
-
-def _cache_put(key: str, data: dict):
-    if len(_cache) >= _CACHE_MAX:
-        # drop oldest
-        oldest = min(_cache.keys(), key=lambda k: _cache[k][0])
-        _cache.pop(oldest, None)
-    _cache[key] = (time.time(), dict(data))
-
-
-# ── Top-level classifier ──────────────────────────────────────────────────
-
-_TOP_KINDS = ("task", "fact", "constraint_event", "chat", "command")
-
-
-def _classify_top(message: str, lang: str = "ru") -> tuple[str, float]:
-    """LLM call #1: определяет kind верхнего уровня.
-
-    Возвращает (kind, confidence). Confidence 0.5 если LLM ответил
-    нераспознанным словом.
-    """
-    if lang == "ru":
-        system = (NO_THINK + "Классифицируй сообщение юзера одним словом:\n"
-                  "- task — ЗАПРОС/намерение: «хочу X», «как сделать», «помоги»\n"
-                  "- fact — СВЕРШИВШЕЕСЯ действие: «поел», «купил», "
-                  "«начал тренировку», «пошёл гулять», «сейчас работаю»\n"
-                  "- constraint_event — нарушение ограничения: «съел сладкое "
-                  "когда обещал не есть»\n"
-                  "- chat — короткое общение без конкретики: «привет», "
-                  "«как дела», «спасибо»\n"
-                  "Ключевое различие task vs fact: task говорит о БУДУЩЕМ/"
-                  "желаемом, fact — о ТЕКУЩЕМ/прошедшем.\n"
-                  "Ответ ТОЛЬКО одним словом из списка по-английски.")
-        user = f"Сообщение: «{message[:300]}»\nКатегория:"
-    else:
-        system = (NO_THINK + "Classify user message with one word:\n"
-                  "- task — request/goal/question\n"
-                  "- fact — completed event, no request (ate, bought)\n"
-                  "- constraint_event — constraint violation\n"
-                  "- chat — free talk, no specific ask (hi, thanks)\n"
-                  "Answer ONE word from the list.")
-        user = f"Message: «{message[:300]}»\nCategory:"
-    try:
-        result, _ = _graph_generate(
-            [{"role": "system", "content": system},
-             {"role": "user", "content": user}],
-            max_tokens=15, temp=0.1, top_k=10,
-        )
-    except Exception as e:
-        log.warning(f"[intent_router] top classify failed: {e}")
-        return ("task", 0.3)   # safe fallback
-    text = (result or "").strip().lower()
-    for k in _TOP_KINDS:
-        if k in text:
-            return (k, 0.8)
-    # Fallback — LLM ответил что-то странное
-    return ("task", 0.3)
-
-
-# ── Subtype classifier ────────────────────────────────────────────────────
-
-def _classify_subtype_task(message: str, lang: str) -> tuple[str, float]:
-    if lang == "ru":
-        system = (NO_THINK + "Юзер сформулировал задачу/цель. Что это?\n"
-                  "- new_goal — одноразовая цель (выучить X, закончить Y)\n"
-                  "- new_recurring — хочет ввести регулярную привычку "
-                  "(каждый день, каждое утро)\n"
-                  "- new_constraint — хочет ввести ограничение "
-                  "(перестать, избегать, не)\n"
-                  "- question — хочет подумать/исследовать/получить совет\n"
-                  "Ответ одним словом из списка.")
-        user = f"Сообщение: «{message[:300]}»\nПодтип:"
-    else:
-        system = (NO_THINK + "User stated a task. What is it?\n"
-                  "- new_goal | new_recurring | new_constraint | question\n"
-                  "Answer ONE word.")
-        user = f"Message: «{message[:300]}»\nSubtype:"
-    try:
-        result, _ = _graph_generate(
-            [{"role": "system", "content": system},
-             {"role": "user", "content": user}],
-            max_tokens=15, temp=0.1, top_k=10,
-        )
-    except Exception as e:
-        log.warning(f"[intent_router] task subtype failed: {e}")
-        return ("question", 0.3)
-    text = (result or "").strip().lower()
-    for k in ("new_recurring", "new_constraint", "new_goal", "question"):
-        if k in text:
-            return (k, 0.7)
-    return ("question", 0.3)
 
 
 def extract_activity_name(message: str, lang: str = "ru") -> Optional[str]:
@@ -262,78 +139,7 @@ def _classify_subtype_fact(message: str, lang: str,
     return ("thought", 0.6, None)
 
 
-# ── Главная функция маршрутизации ─────────────────────────────────────────
-
-def route(message: str, lang: str = "ru",
-          use_cache: bool = True) -> dict:
-    """Маршрутизация сообщения юзера в структурированный intent.
-
-    Возвращает dict:
-      {
-        "kind": "task"|"fact"|"constraint_event"|"chat",
-        "subtype": str|None,
-        "target_goal_id": str|None,
-        "confidence_top": float,
-        "confidence_sub": float,
-        "source": "cache"|"llm"|"fallback",
-      }
-    """
-    key = _cache_key(message)
-    if use_cache:
-        cached = _cache_get(key)
-        if cached:
-            cached["source"] = "cache"
-            return cached
-
-    top_kind, top_conf = _classify_top(message, lang=lang)
-    result = {
-        "kind": top_kind,
-        "subtype": None,
-        "target_goal_id": None,
-        "confidence_top": top_conf,
-        "confidence_sub": 0.0,
-        "source": "llm",
-    }
-
-    if top_kind == "chat":
-        _cache_put(key, result)
-        return result
-
-    if top_kind == "task":
-        sub, sub_conf = _classify_subtype_task(message, lang=lang)
-        result["subtype"] = sub
-        result["confidence_sub"] = sub_conf
-        _cache_put(key, result)
-        return result
-
-    if top_kind == "fact":
-        try:
-            from ..storage.recurring import list_recurring
-            recs = list_recurring(active_only=True)
-        except Exception:
-            recs = []
-        sub, sub_conf, gid = _classify_subtype_fact(message, lang=lang,
-                                                     recurring_list=recs)
-        result["subtype"] = sub
-        result["confidence_sub"] = sub_conf
-        result["target_goal_id"] = gid
-        _cache_put(key, result)
-        return result
-
-    if top_kind == "constraint_event":
-        # Для нарушений используем существующий scanner (он matched constraints)
-        # scanner вызовется в /assist ниже отдельно; здесь только помечаем
-        result["subtype"] = "violation"
-        result["confidence_sub"] = top_conf
-        _cache_put(key, result)
-        return result
-
-    # Default (command и пр.)
-    _cache_put(key, result)
-    return result
-
-
-# ── Helpers для /assist ───────────────────────────────────────────────────
+# ── Helpers для /assist + tool_picker dispatch ────────────────────────────
 
 def make_draft_card(kind: str, subtype: str, message: str,
                      lang: str = "ru") -> dict:

@@ -92,7 +92,11 @@ def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
     import math
     import numpy as np
 
-    # Filter candidates: active hypothesis/thought nodes with embeddings
+    # Filter candidates: active hypothesis/thought nodes with embeddings.
+    # TD #17 asymmetric: closed nodes остаются в pool как passive target
+    # (свежая нода может «вспомнить» прошлую closed сессию через bridge),
+    # но pair (closed, closed) исключается ниже — закрытая мысль не должна
+    # сама с собой запускать фоновое раздумье без свежего seed.
     candidates = []
     for i, n in enumerate(nodes):
         if n.get("depth", 0) < 0:
@@ -102,6 +106,10 @@ def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
         if not n.get("embedding"):
             continue
         candidates.append(i)
+
+    # Need at least one non-closed для valid pair (active seed required).
+    if not any(not nodes[i].get("closed") for i in candidates):
+        return None
 
     if len(candidates) < 2:
         return None
@@ -133,6 +141,10 @@ def _find_distant_pair(nodes: list) -> Optional[Tuple[int, int]]:
     for ii in range(len(top_k)):
         for jj in range(ii + 1, len(top_k)):
             i, j = top_k[ii], top_k[jj]
+            # TD #17 asymmetric: pair (closed, closed) исключается. At least
+            # one из двух — fresh seed (one closed как passive recall ok).
+            if nodes[i].get("closed") and nodes[j].get("closed"):
+                continue
             emb_a = np.array(nodes[i]["embedding"], dtype=np.float32)
             emb_b = np.array(nodes[j]["embedding"], dtype=np.float32)
             if emb_a.size == 0 or emb_b.size == 0:
@@ -306,7 +318,10 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         self._last_user_surprise_check = 0.0  # таймер OQ #7 detector
         self._last_workspace_cleanup = 0.0    # таймер archive_expired (10 мин)
         self._last_workspace_select = 0.0     # таймер select+commit (5 мин)
-        self._last_alerts_poll_ts = 0.0       # W14.5c: cursor для /assist/alerts
+        self._last_alerts_poll_ts = 0.0       # W14.5c cursor для /assist/alerts.
+        # Реальная инициализация cursor'а — в `start()` через time.time(),
+        # чтобы init unit-tests (без mocking time) не consume'или time.time
+        # call. Cursor=0 acceptable пока сервер не started.
         self._last_analyzed_msg_ts: float = 0.0  # timestamp последнего проанализированного user-msg
         # Action Memory — per-kind storage для open actions:
         # {action_idx: recorded_ts}. Используется `_check_action_outcomes`.
@@ -548,6 +563,11 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
             return
         self.is_running = True
         self._stop_event.clear()
+        # Cursor для /assist/alerts — baseline = server start. Без этого
+        # первый poll после рестарта returns historical workspace alerts
+        # (старый morning_briefing / scout_bridges committed до restart).
+        # Reset также в /assist/chat/clear endpoint.
+        self._last_alerts_poll_ts = time.time()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="cognitive_loop")
         self._thread.start()
         log.info("[cognitive_loop] started")
@@ -821,6 +841,10 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         builder возвращает dict | None (skip). Try/except + fallback централизован.
 
         kind ∈ {info, warn, highlight, neutral, alert} → CSS-класс акцента.
+
+        Если все builders skip'ают (свежий старт, нет sleep/checkins/etc) —
+        fallback на single section с aggregate text builder'а, чтобы UI всё
+        равно рендерил unified brief-card (не plain assistant msg).
         """
         sections: list = []
         for name, builder in _BRIEFING_SECTIONS:
@@ -831,6 +855,18 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                 continue
             if section:
                 sections.append(section)
+
+        if not sections:
+            try:
+                text = self._build_morning_briefing_text()
+            except Exception:
+                text = ""
+            sections.append({
+                "emoji": "☀️",
+                "title": "Доброе утро",
+                "subtitle": text or "Привет.",
+                "kind": "neutral",
+            })
         return sections
 
     def _build_morning_briefing_text(self) -> str:
@@ -875,9 +911,9 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                 bits.append(f"Состояние: {named['label'].lower()}.")
             cap_zone = user.get("capacity_zone")
             if cap_zone and cap_zone != "green":
-                reasons = user.get("capacity_reason") or []
-                detail = ("(" + ", ".join(reasons) + ")") if reasons else ""
-                bits.append(f"Capacity: {cap_zone} {detail}".strip() + ".")
+                from .briefings import _capacity_causal_explanation
+                detail = _capacity_causal_explanation(user.get("capacity_reason") or [])
+                bits.append(f"Capacity: {cap_zone} ({detail}).")
         except Exception:
             pass
 

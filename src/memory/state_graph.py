@@ -42,8 +42,8 @@ log = logging.getLogger(__name__)
 
 # По умолчанию state_graph живёт в `graphs/main/` рядом с content-графом.
 # base_dir можно переопределить для тестов.
-_ROOT = Path(__file__).parent.parent
-_DEFAULT_DIR = _ROOT / "graphs" / "main"
+from ..storage.paths import GRAPHS_DIR as _GRAPHS_DIR
+_DEFAULT_DIR = _GRAPHS_DIR / "main"
 _STATE_GRAPH_FILE = "state_graph.jsonl"
 _STATE_EMBEDDINGS_FILE = "state_embeddings.jsonl"
 

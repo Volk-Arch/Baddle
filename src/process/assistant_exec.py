@@ -735,8 +735,10 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
         # для anchors с dominant proximity (>0.30 = significantly above
         # uniform 0.125). Multiple high-proximity anchors → multiple hints
         # blend (system prompt accumulates).
+        # `_p` уже импортирован module-level (line 23) — re-import shadowed
+        # бы его как local var и ломал _p() на line 716 до этого try-block
+        # (UnboundLocalError, fallback execute_via_zones → короткий ответ).
         proximities = ns.get("proximities") or {}
-        from ..llm.prompts import _p
         for ns_key, p in proximities.items():
             if p < 0.30:
                 continue
@@ -749,7 +751,6 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
         proximities = rgk.frequency_proximities()
         sw_p = proximities["short_wave"]
         lw_p = proximities["long_wave"]
-        from ..llm.prompts import _p
         if sw_p > 0.5 and sw_p >= lw_p:
             freq_hint = _p(lang, "freq_hint_short_wave")
             if freq_hint:
@@ -1255,6 +1256,23 @@ def execute_deep(message: str, lang: str = "ru", mode_id: str = "horizon",
                 "nodes_touched": [final_syn.get("node_idx")] if final_syn.get("node_idx") is not None else [],
                 "synthesis": synthesis_text,
             })
+
+            # TD #17: после collapse — session participants `closed=True`.
+            # DMN runners (pump.scout, converge, night cross-batch) пропускают
+            # closed nodes — это закрытая мысль, не повод гонять её фоном по
+            # кругу. Final synthesis остаётся открытой как committed answer
+            # (можно её trogать в будущих recall'ах). Recovery — natural:
+            # юзер пишет новое сообщение → fresh non-closed nodes → loops снова
+            # работают. Convention: field `closed` уже на action nodes для
+            # outcome lifecycle, сейчас расширяется на synthesis participants.
+            final_idx = final_syn.get("node_idx")
+            for idx in session_indices:
+                if idx == final_idx:
+                    continue
+                try:
+                    _graph["nodes"][idx]["closed"] = True
+                except (IndexError, KeyError):
+                    pass
     except Exception as e:
         log.debug(f"[execute_deep] final_collapse failed: {e}")
 

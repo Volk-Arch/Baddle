@@ -22,6 +22,7 @@ from src.transfer.analogies import (
     Question,
     pick_analogy,
     apply_response,
+    apply_response_async,
     get_question,
     _resonance_score,
     _cosine_sim,
@@ -161,6 +162,91 @@ def test_apply_response_writes_log(tmp_path, monkeypatch):
     assert e["question_key"] == "empty_ideal_day"
     assert "axes_before" in e and "axes_after" in e
     assert "resonance" in e
+
+
+# ── apply_response_async (TD #3 — optimistic + background blend) ────────
+
+
+def test_apply_response_async_returns_immediately(_reset_rate_limit_state):
+    """Sync path возвращает estimated state с background=True flag."""
+    r = РГК()
+    q = get_question("empty_important")
+    result = apply_response_async(q, "достаточно длинное сообщение про важное", r)
+
+    assert result["background"] is True
+    assert result["axes_updated"] == []
+    assert result["axes_after"] == {}
+    # Length-based fast estimate accepts (>= 0.3 для длины 30+)
+    assert result["accepted"] is True
+    assert result["target_state"] == "flow"
+    assert "da" in result["axes_before"]
+
+
+def test_apply_response_async_doesnt_block_on_embedding_api(monkeypatch):
+    """Main thread не ждёт ~2-3s embedding API. Fast estimate возвращается
+    < 0.5s даже когда api_get_embedding emulates 2s latency."""
+    import time
+    embedding_calls = []
+
+    def slow_embedding(text):
+        embedding_calls.append(text)
+        time.sleep(2.0)
+        return [0.1] * 8
+
+    monkeypatch.setattr("src.llm.api_backend.api_get_embedding", slow_embedding)
+
+    r = РГК()
+    q = get_question("empty_important")
+    t0 = time.time()
+    result = apply_response_async(q, "длинное достаточное сообщение", r)
+    elapsed = time.time() - t0
+
+    assert elapsed < 0.5, f"main thread blocked: {elapsed:.2f}s"
+    assert result["background"] is True
+
+
+def test_apply_response_async_background_writes_log(_reset_rate_limit_state):
+    """Daemon thread eventually calls apply_response → log entry."""
+    import time
+    log_file = _reset_rate_limit_state
+    r = РГК()
+    q = get_question("empty_important")
+    apply_response_async(q, "длинное сообщение про мотивацию и желания", r)
+
+    # Wait для daemon thread (mocked api_get_embedding → fast)
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        if log_file.exists() and log_file.read_text(encoding="utf-8").strip():
+            break
+        time.sleep(0.05)
+
+    assert log_file.exists()
+    lines = [
+        json.loads(l) for l in log_file.read_text(encoding="utf-8").strip().split("\n")
+    ]
+    answer_events = [e for e in lines if e.get("event") == "answer"]
+    assert len(answer_events) == 1
+    assert answer_events[0]["question_key"] == "empty_important"
+
+
+def test_apply_response_async_background_blends_chem(_reset_rate_limit_state):
+    """Background applies real blend в rgk.user после async return."""
+    import time
+    r = РГК()
+    r.user.gain.value = 0.2
+    r.user.plasticity.value = 0.3
+    q = get_question("empty_important")  # target = flow (high DA, high ACh)
+    apply_response_async(q, "хочу разобраться что для меня важно сейчас", r)
+
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        if r.user.gain.value > 0.21:  # blend visible
+            break
+        time.sleep(0.05)
+
+    # Background нагнал — chem moved toward flow
+    assert r.user.gain.value > 0.2
+    assert r.user.plasticity.value > 0.3
 
 
 # ── Rate limiting ───────────────────────────────────────────────────────────

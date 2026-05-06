@@ -1933,38 +1933,8 @@ select {
   padding-left: 2px;
 }
 
-/* Intent confirm card — draft от router'а. Нейтральная dark-палитра,
-   как у остальных ассистент-сообщений; акцент только в primary-кнопке. */
-.card-intent-confirm {
-  padding: 12px 14px;
-  background: #18181b;
-  border: 1px solid #27272a;
-  border-radius: 12px;
-}
-.card-intent-confirm .ic-header {
-  font-size: 13px; font-weight: 600; color: #e4e4e7; margin-bottom: 6px;
-}
-.card-intent-confirm .ic-desc {
-  font-size: 11px; color: #a1a1aa; margin-bottom: 8px;
-}
-.card-intent-confirm .ic-details {
-  font-size: 12px; color: #d4d4d8; margin-bottom: 12px;
-}
-.card-intent-confirm .ic-actions {
-  display: flex; gap: 8px; justify-content: flex-end;
-}
-.card-intent-confirm .ic-actions button {
-  padding: 5px 12px; font-size: 12px; border-radius: 6px; cursor: pointer;
-  border: 0;
-}
-.card-intent-confirm .ic-actions .primary {
-  background: #4f46e5; color: white; font-weight: 500;
-}
-.card-intent-confirm .ic-actions .primary:hover { background: #6366f1; }
-.card-intent-confirm .ic-actions .secondary {
-  background: #27272a; color: #a1a1aa;
-}
-.card-intent-confirm .ic-actions .secondary:hover { background: #3f3f46; color: #e4e4e7; }
+/* intent_confirm + profile_clarify legacy CSS dropped (todo-22): cards
+   мигрированы на unified brief-section pattern — стили там в .brief-*. */
 
 /* Profile modal — per-category sections */
 .profile-category {
@@ -2039,49 +2009,7 @@ select {
 }
 .profile-add button:hover { background: #312e81; }
 
-/* profile_clarify card in chat */
-.card-profile-clarify {
-  background: #1e1b4b;
-  border: 1px solid #3730a3;
-  border-radius: 8px;
-  padding: 10px 12px;
-}
-.card-profile-clarify .pc-q {
-  font-size: 13px;
-  color: #c7d2fe;
-  margin-bottom: 8px;
-}
-.card-profile-clarify textarea {
-  width: 100%;
-  min-height: 60px;
-  background: #0f0f14;
-  border: 1px solid #3f3f46;
-  color: #e4e4e7;
-  padding: 6px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  font-family: inherit;
-  resize: vertical;
-}
-.card-profile-clarify .pc-actions {
-  margin-top: 6px;
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
-}
-.card-profile-clarify button {
-  background: #4f46e5;
-  color: white;
-  border: none;
-  padding: 5px 12px;
-  border-radius: 4px;
-  font-size: 11px;
-  cursor: pointer;
-}
-.card-profile-clarify button.secondary {
-  background: #27272a;
-  color: #a1a1aa;
-}
+/* profile_clarify legacy CSS dropped (todo-22) — теперь brief-section. */
 
 /* Timeline polish — vertical band with state_origin color */
 .neuro-timeline-item {
@@ -2268,7 +2196,7 @@ select {
   max-width: 66px;
 }
 
-/* Large live cone в dashboard sub-page (та же логика, больше размер). */
+/* Large live cone в dashboard sub-page — pair: ТЫ ↔ BADDLE side-by-side. */
 .dash-cone-block {
   background: #18181b;
   border: 1px solid #27272a;
@@ -2276,29 +2204,63 @@ select {
   padding: 14px;
   margin-bottom: 12px;
   display: flex;
-  align-items: center;
-  gap: 18px;
+  flex-direction: column;
+  gap: 10px;
 }
-.dash-cone-block svg {
-  display: block;
-  flex-shrink: 0;
-  filter: drop-shadow(0 0 16px rgba(129, 140, 248, 0.25));
-  transition: filter 0.6s ease;
+.cone-pair {
+  display: flex;
+  align-items: stretch;
+  gap: 16px;
 }
-.dash-cone-block.thinking svg {
-  animation: baddle-cone-pulse 1.6s ease-in-out infinite;
-  filter: drop-shadow(0 0 22px rgba(129, 140, 248, 0.65));
-}
-.dash-cone-block.pump svg {
-  filter: drop-shadow(0 0 26px rgba(16, 185, 129, 0.65));
-}
-.dash-cone-block.freeze svg {
-  filter: drop-shadow(0 0 22px rgba(239, 68, 68, 0.6));
-}
-.dash-cone-meta {
+.cone-side {
   flex: 1;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.cone-side svg {
+  display: block;
+  flex-shrink: 0;
+  transition: filter 0.6s ease;
+}
+.cone-side-user svg {
+  /* Тёплая обводка — отражает «человеческую сторону» каскада. */
+  filter: drop-shadow(0 0 14px rgba(251, 191, 36, 0.22));
+}
+.cone-side-baddle svg {
+  /* Холодная обводка — машинная сторона. */
+  filter: drop-shadow(0 0 14px rgba(129, 140, 248, 0.25));
+}
+.cone-side-baddle.thinking svg {
+  animation: baddle-cone-pulse 1.6s ease-in-out infinite;
+  filter: drop-shadow(0 0 22px rgba(129, 140, 248, 0.65));
+}
+.cone-side-baddle.pump svg {
+  filter: drop-shadow(0 0 26px rgba(16, 185, 129, 0.65));
+}
+.cone-side-baddle.freeze svg {
+  filter: drop-shadow(0 0 22px rgba(239, 68, 68, 0.6));
+}
+.cone-side-label {
+  font-size: 11px;
+  color: #71717a;
+  letter-spacing: 0.4px;
+  margin-top: 2px;
+}
+.cone-side-state {
+  font-size: 14px;
+  color: #e4e4e7;
+  font-weight: 600;
+  text-align: center;
+  line-height: 1.2;
+  min-height: 17px;
+}
+.dash-cone-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 4px;
 }
 .dash-cone-title {
@@ -3300,8 +3262,184 @@ select {
 }
 .brief-section.brief-info      { border-left-color: #10b981; background: #052e16; }
 .brief-section.brief-warn      { border-left-color: #f59e0b; background: #1c1917; }
+.brief-section.brief-alert     { border-left-color: #dc2626; background: #450a0a; }
 .brief-section.brief-highlight { border-left-color: #818cf8; background: #1e1b4b; }
 .brief-section.brief-neutral   { border-left-color: #3f3f46; }
+/* Standalone: brief-section IS the chat bubble — section = wrapper, no
+   outer .brief-card frame around it (drops «подложка > внутри» double layer). */
+.brief-section.assist-msg {
+  align-self: stretch !important;
+  max-width: 100% !important;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+}
+
+/* Tool picker chip — отображается над response. Минималистичный pill вид. */
+.tool-choice-chip {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  margin-bottom: 6px;
+  background: rgba(67, 56, 202, 0.18);
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  border-radius: 12px;
+  font-size: 11px;
+  color: #c7d2fe;
+  position: relative;
+  transition: opacity 0.3s ease;
+}
+.tool-choice-chip.tcc-superseded { opacity: 0.4; }
+.tool-choice-chip .tcc-icon { font-size: 12px; }
+.tool-choice-chip .tcc-label b { color: #e0e7ff; font-weight: 600; }
+.tool-choice-chip .tcc-conf {
+  font-size: 10px;
+  color: #818cf8;
+  background: rgba(0, 0, 0, 0.25);
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+.tool-choice-chip .tcc-change {
+  background: transparent;
+  border: 0;
+  color: #a5b4fc;
+  font-size: 10px;
+  cursor: pointer;
+  padding: 2px 4px;
+  margin-left: auto;
+}
+.tool-choice-chip .tcc-change:hover { color: #e0e7ff; text-decoration: underline; }
+
+.tcc-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 4px;
+  background: #18181b;
+  border: 1px solid #3f3f46;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  padding: 6px;
+  min-width: 220px;
+  max-height: 320px;
+  overflow-y: auto;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tcc-group-label {
+  font-size: 10px;
+  color: #71717a;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  font-weight: 600;
+  padding: 6px 8px 2px;
+  margin-top: 4px;
+}
+.tcc-group-label:first-child { margin-top: 0; }
+.tcc-option {
+  background: transparent;
+  border: 0;
+  color: #d4d4d8;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+.tcc-option:hover { background: #27272a; color: #e4e4e7; }
+.tcc-option.tcc-active {
+  background: rgba(67, 56, 202, 0.3);
+  color: #c7d2fe;
+  font-weight: 600;
+}
+
+/* Tool form panel — confirmation step + structured input для thinking modes.
+   Заменяет auto-execute: юзер видит prefilled fields, правит, запускает. */
+.tool-form-panel {
+  align-self: stretch;
+  max-width: 100%;
+  margin-bottom: 12px;
+  padding: 14px 16px;
+  background: linear-gradient(180deg, #1f1f23 0%, #18181b 100%);
+  border: 1px solid #3f3f46;
+  border-left: 3px solid #818cf8;
+  border-radius: 10px;
+  transition: opacity 0.3s ease;
+}
+.tool-form-panel.tcf-superseded { opacity: 0.4; pointer-events: none; }
+.tcf-header {
+  font-size: 12px;
+  color: #a1a1aa;
+  margin-bottom: 10px;
+}
+.tcf-title b { color: #c7d2fe; }
+.tcf-fields { display: flex; flex-direction: column; gap: 10px; }
+.tcf-field { display: flex; flex-direction: column; gap: 4px; }
+.tcf-label {
+  font-size: 11px;
+  color: #71717a;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  font-weight: 600;
+}
+.tcf-req { color: #f87171; }
+.tcf-input, .tcf-textarea, .tcf-number {
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid #3f3f46;
+  border-radius: 6px;
+  padding: 6px 8px;
+  color: #e4e4e7;
+  font-size: 13px;
+  font-family: inherit;
+  box-sizing: border-box;
+  width: 100%;
+}
+.tcf-textarea { resize: vertical; min-height: 38px; }
+.tcf-number { width: 100px; }
+.tcf-input:focus, .tcf-textarea:focus, .tcf-number:focus {
+  outline: none;
+  border-color: #818cf8;
+}
+.tcf-list { display: flex; flex-direction: column; gap: 4px; }
+.tcf-list-item {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.tcf-list-item .tcf-input { flex: 1; }
+.tcf-list-remove {
+  background: transparent;
+  border: 0;
+  color: #71717a;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 0 6px;
+  line-height: 1;
+}
+.tcf-list-remove:hover { color: #f87171; }
+.tcf-add-item {
+  background: transparent;
+  border: 1px dashed #3f3f46;
+  color: #a1a1aa;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  align-self: flex-start;
+  margin-top: 4px;
+}
+.tcf-add-item:hover { border-color: #818cf8; color: #c7d2fe; }
+.tcf-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
 .brief-emoji {
   font-size: 20px;
   flex-shrink: 0;

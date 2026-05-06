@@ -9,7 +9,7 @@ import logging
 from flask import request, jsonify
 
 from . import assistant_bp
-from ..state import _push_event_to_chat
+from ..state import _push_event_card
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +49,13 @@ def checkin_add():
     note = (entry.get("note") or "").strip()
     if note:
         summary += f" · «{note[:60]}»"
-    _push_event_to_chat(f"📝 Check-in: {summary}", mode_name="Check-in")
+    _push_event_card({
+        "type": "checkin_submitted",
+        "summary": summary,
+        "energy": entry.get("energy"),
+        "focus": entry.get("focus"),
+        "stress": entry.get("stress"),
+    }, mode_name="Check-in")
     # Action Memory: user_checkin — значимый event, часто после alert
     try:
         from ...memory.graph_logic import record_action

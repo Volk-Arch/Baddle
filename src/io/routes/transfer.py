@@ -42,7 +42,7 @@ def analogy_answer():
         return jsonify({"ok": False, "error": "missing text"}), 400
 
     try:
-        from ...transfer.analogies import get_question, apply_response
+        from ...transfer.analogies import get_question, apply_response_async
         from ...substrate.rgk import get_global_rgk
 
         question = get_question(key)
@@ -50,7 +50,11 @@ def analogy_answer():
             return jsonify({"ok": False, "error": f"unknown question key: {key}"}), 404
 
         rgk = get_global_rgk()
-        result = apply_response(question, text, rgk)
+        # TD #3: optimistic return + embedding scoring/blend в background.
+        # UI получает estimated resonance (length-based) immediately, не
+        # ждёт ~2-3s api_get_embedding. Final chem blend + log entry
+        # пишутся daemon thread'ом.
+        result = apply_response_async(question, text, rgk)
 
         # Mark the workspace probe-card как отвеченный — чтобы UI убрал её.
         # Workspace dedup_key = "analogy_probe:<deficit_kind>" (см. detector).

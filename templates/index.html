@@ -52,12 +52,24 @@
          3. Toolbar внизу (Check-in / Sparkline / Sync-график / Timeline / Weekly / Камера) -->
     <div class="baddle-sub-page" data-sub-page="dashboard" style="display:none">
 
-    <!-- 1. Cognitive cone block: state Baddle + DMN/heartbeat (раньше «Фон» card) -->
-    <div id="dash-cone-block" class="dash-cone-block" title="Когнитивный конус Baddle в реальном времени. Precision → раствор конуса. State → цвет. Pulse когда думает. Dual cones когда ищет мост (pump).">
-      <svg id="dash-cone-svg" viewBox="0 0 200 200" width="140" height="140"></svg>
+    <!-- 1. Cognitive cone block — каскад зеркал: ТЫ (как мыслишь) ↔ BADDLE (что думает в ответ).
+         User: aperture (NE) → ширина, named_state → цвет, frequency_regime → длина horizon.
+         Baddle: precision → раствор + длина, state → цвет, pulse когда думает, dual cones при pump. -->
+    <div id="dash-cone-block" class="dash-cone-block" title="Каскад зеркал. Слева — твой когнитивный конус (как ты мыслишь сейчас). Справа — Baddle (что думает в ответ). Резонанс = совпадение формы и ритма.">
+      <div class="cone-pair">
+        <div class="cone-side cone-side-user">
+          <svg id="dash-user-cone-svg" viewBox="0 0 200 200" width="120" height="120"></svg>
+          <div class="cone-side-label">🧍 ТЫ</div>
+          <div class="cone-side-state" id="dash-user-cone-state">—</div>
+        </div>
+        <div class="cone-side cone-side-baddle">
+          <svg id="dash-cone-svg" viewBox="0 0 200 200" width="120" height="120"></svg>
+          <div class="cone-side-label">🎭 BADDLE</div>
+          <div class="cone-side-state" id="dash-cone-state">—</div>
+        </div>
+      </div>
       <div class="dash-cone-meta">
         <div class="dash-cone-title">Когнитивный конус</div>
-        <div class="dash-cone-state" id="dash-cone-state">—</div>
         <div class="dash-cone-sub" id="dash-cone-sub">precision · γ · δt</div>
         <!-- Фон: heartbeat + DMN. Перенесён сюда из status-strip — место конуса. -->
         <div class="dash-cone-bg" title="Фоновый heartbeat + DMN: автономная работа когда юзер idle">
@@ -712,6 +724,28 @@ Daily история — Outcome 🪞 Spread.">
       <a href="/lab" class="activity-btn" style="text-decoration:none"
          title="Open Graph Lab (dev/research UI): граф мышления, tick-контроли, chat-режим.">🧪 Graph Lab</a>
     </div>
+
+    <div class="assist-settings-block">
+      <div class="assist-settings-label" style="margin-top:14px">Скрыть события в чате</div>
+      <div style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--text-secondary)">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" data-hide-event-kind="activity_started"
+            onchange="_toggleHideEventKind(this)"> Activity events «▶ Трекер запущен»
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" data-hide-event-kind="checkin_submitted"
+            onchange="_toggleHideEventKind(this)"> Check-in events
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" data-hide-event-kind="goal_created"
+            onchange="_toggleHideEventKind(this)"> Создание целей / привычек / ограничений
+        </label>
+      </div>
+      <div style="font-size:11px;color:var(--text-tertiary);margin-top:6px">
+        Скрытые события всё равно сохраняются в графе и в storage — это только UI-фильтр.
+      </div>
+    </div>
+
     </div>
     <!-- ═══ /Sub-page: Settings ═══ -->
 
