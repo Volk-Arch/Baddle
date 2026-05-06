@@ -1676,16 +1676,165 @@ function _openToolPickerDropdown(anchor, currentChoice, originalText, lang, cata
   });
 }
 
-async function _rerunWithForcedTool(originalText, tool, lang, oldChipEl) {
+// Tool form panel — Q1+Q2 (todo-22): для thinking tools показываем form
+// instead of auto-execute. Form pre-filled из args_prefilled, юзер правит
+// и нажимает «Запустить» — /assist forced с structured args.
+async function _renderToolForm(toolChoice, prefilled, originalText, lang) {
+  const catalog = await _fetchToolCatalog();
+  const meta = (catalog.tools || []).find(t => t.name === toolChoice.tool);
+  if (!meta || !meta.args_schema || meta.args_schema.length === 0) {
+    // Нет form schema — fallback к instant execute (forced).
+    _rerunWithForcedTool(originalText, toolChoice.tool, lang, null);
+    return;
+  }
+  const container = document.getElementById('assist-messages');
+  if (!container) return;
+
+  // Tie form к предыдущему chip — на dismiss/submit оба fade синхронно.
+  // (`:last-of-type` matches by tag, не by class — нужен manual array pop.)
+  const allChips = container.querySelectorAll('.tool-choice-chip:not(.tcc-superseded)');
+  const associatedChip = allChips.length ? allChips[allChips.length - 1] : null;
+
+  const wrapper = document.createElement('div');
+  wrapper.className = 'assist-msg assist-assistant tool-form-panel';
+  wrapper.dataset.tool = toolChoice.tool;
+
+  let fieldsHtml = '';
+  meta.args_schema.forEach((f, idx) => {
+    const val = prefilled[f.name];
+    const labelHtml = `<label class="tcf-label">${_esc(f.label)}${f.required ? ' <span class="tcf-req">*</span>' : ''}</label>`;
+    if (f.type === 'list') {
+      const items = Array.isArray(val) ? val : [];
+      const itemsHtml = items.map(v => _renderListItem(_esc(v))).join('');
+      const minItems = f.min_items || 0;
+      const placeholderItems = items.length < Math.max(minItems, 2)
+        ? Array(Math.max(minItems, 2) - items.length).fill('').map(() => _renderListItem('')).join('')
+        : '';
+      fieldsHtml += `
+        <div class="tcf-field" data-field="${_esc(f.name)}" data-type="list" data-min="${minItems}">
+          ${labelHtml}
+          <div class="tcf-list">${itemsHtml}${placeholderItems}</div>
+          <button type="button" class="tcf-add-item">+ ещё</button>
+        </div>`;
+    } else if (f.type === 'textarea') {
+      fieldsHtml += `
+        <div class="tcf-field" data-field="${_esc(f.name)}" data-type="textarea">
+          ${labelHtml}
+          <textarea class="tcf-textarea" placeholder="${_esc(f.placeholder || '')}" rows="2">${_esc(val || '')}</textarea>
+        </div>`;
+    } else if (f.type === 'number') {
+      const numVal = (val !== undefined && val !== null) ? val : (f.default !== undefined ? f.default : '');
+      const minAttr = f.min_value != null ? `min="${f.min_value}"` : '';
+      const maxAttr = f.max_value != null ? `max="${f.max_value}"` : '';
+      const stepAttr = f.step != null ? `step="${f.step}"` : '';
+      fieldsHtml += `
+        <div class="tcf-field" data-field="${_esc(f.name)}" data-type="number">
+          ${labelHtml}
+          <input type="number" class="tcf-number" value="${_esc(numVal)}" ${minAttr} ${maxAttr} ${stepAttr}>
+        </div>`;
+    } else {
+      // text default
+      fieldsHtml += `
+        <div class="tcf-field" data-field="${_esc(f.name)}" data-type="text">
+          ${labelHtml}
+          <input type="text" class="tcf-input" value="${_esc(val || '')}" placeholder="${_esc(f.placeholder || '')}">
+        </div>`;
+    }
+  });
+
+  wrapper.innerHTML = `
+    <div class="tcf-header">
+      <span class="tcf-title"><b>${_esc(toolChoice.label)}</b> · заполни и запусти</span>
+    </div>
+    <div class="tcf-fields">${fieldsHtml}</div>
+    <div class="tcf-actions">
+      <button type="button" class="activity-btn tcf-cancel">Отмена</button>
+      <button type="button" class="activity-btn tcf-skip">Пропустить · запустить как есть</button>
+      <button type="button" class="activity-btn activity-btn-primary tcf-run">Запустить</button>
+    </div>`;
+  container.appendChild(wrapper);
+  container.scrollTop = container.scrollHeight;
+
+  // List item add button
+  wrapper.querySelectorAll('.tcf-add-item').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const list = btn.previousElementSibling;
+      const node = document.createElement('div');
+      node.innerHTML = _renderListItem('');
+      list.appendChild(node.firstElementChild);
+      const inp = list.lastElementChild.querySelector('input');
+      if (inp) inp.focus();
+    });
+  });
+  // List remove buttons
+  wrapper.addEventListener('click', (ev) => {
+    const rm = ev.target.closest('.tcf-list-remove');
+    if (rm) rm.parentElement.remove();
+  });
+
+  const _dismiss = () => {
+    wrapper.classList.add('tcf-superseded');
+    if (associatedChip) {
+      associatedChip.classList.add('tcc-superseded');
+      setTimeout(() => associatedChip.remove(), 300);
+    }
+    setTimeout(() => wrapper.remove(), 300);
+  };
+  wrapper.querySelector('.tcf-cancel').addEventListener('click', _dismiss);
+  wrapper.querySelector('.tcf-skip').addEventListener('click', async () => {
+    _dismiss();
+    await _rerunWithForcedTool(originalText, toolChoice.tool, lang, null);
+  });
+  wrapper.querySelector('.tcf-run').addEventListener('click', async () => {
+    const args = _collectFormArgs(wrapper);
+    _dismiss();
+    await _rerunWithForcedTool(originalText, toolChoice.tool, lang, null, args);
+  });
+}
+
+function _renderListItem(escapedValue) {
+  return `<div class="tcf-list-item">
+    <input type="text" class="tcf-input" value="${escapedValue}">
+    <button type="button" class="tcf-list-remove" title="Удалить">×</button>
+  </div>`;
+}
+
+function _collectFormArgs(formEl) {
+  const args = {};
+  formEl.querySelectorAll('.tcf-field').forEach(field => {
+    const name = field.dataset.field;
+    const type = field.dataset.type;
+    if (type === 'list') {
+      const items = [];
+      field.querySelectorAll('.tcf-list-item input').forEach(inp => {
+        const v = (inp.value || '').trim();
+        if (v) items.push(v);
+      });
+      args[name] = items;
+    } else if (type === 'textarea') {
+      args[name] = (field.querySelector('textarea').value || '').trim();
+    } else if (type === 'number') {
+      const v = field.querySelector('input').value;
+      args[name] = v === '' ? null : parseFloat(v);
+    } else {
+      args[name] = (field.querySelector('input').value || '').trim();
+    }
+  });
+  return args;
+}
+
+async function _rerunWithForcedTool(originalText, tool, lang, oldChipEl, args) {
   // Mark old chip as superseded (visual fade)
   if (oldChipEl) oldChipEl.classList.add('tcc-superseded');
   const sendBtn = document.getElementById('assist-send');
   if (sendBtn) sendBtn.disabled = true;
   try {
+    const body = {message: originalText, tool: tool, lang: lang};
+    if (args && Object.keys(args).length > 0) body.args = args;
     const r = await fetch('/assist', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({message: originalText, tool: tool, lang: lang}),
+      body: JSON.stringify(body),
     });
     const d = await r.json();
     _assistShowResponse(d, originalText, lang);
@@ -1703,6 +1852,15 @@ function _assistShowResponse(d, originalText, lang) {
   // slash-commands не требуют override).
   if (d.tool_choice && d.tool_choice.matched !== "forced" && !d.chat_command) {
     _renderToolChoiceChip(d.tool_choice, originalText, lang);
+  }
+
+  // Awaiting-args preview (Q1+Q2): thinking tool распознан, но ещё не
+  // выполнен. Render form под chip, юзер заполняет/правит → submit
+  // запускает /assist forced с structured args. Решает «auto-execute
+  // wrong heavy mode» trade-off.
+  if (d.awaiting_args && d.tool_choice) {
+    _renderToolForm(d.tool_choice, d.args_prefilled || {}, originalText, lang);
+    return;   // Skip normal rendering — preview only.
   }
   // Skip duplicate text msg когда card самодостаточен:
   //   • d.chat_command — slash-команды (status_briefing с sections внутри)

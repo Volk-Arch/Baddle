@@ -16,9 +16,10 @@ heuristic; Phase 2 (когда appetite) — добавить delegation в inte
 
 См. [planning/tool-picker-design.md](../../../planning/tool-picker-design.md).
 """
-from .schemas import ToolSchema, ToolChoice, TOOLS, get_tool
+from .schemas import ToolSchema, ToolChoice, FieldSpec, TOOLS, get_tool
 from .picker import pick_tool
 from .dispatch import dispatch
+from .prefill import prefill_args, assemble_message
 
-__all__ = ["ToolSchema", "ToolChoice", "TOOLS", "get_tool",
-           "pick_tool", "dispatch"]
+__all__ = ["ToolSchema", "ToolChoice", "FieldSpec", "TOOLS", "get_tool",
+           "pick_tool", "dispatch", "prefill_args", "assemble_message"]

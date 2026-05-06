@@ -37,25 +37,40 @@ from ...llm.prompts import NO_THINK
 
 @assistant_bp.route("/tools/list", methods=["GET"])
 def list_tools():
-    """Tool catalog для UI override dropdown.
+    """Tool catalog для UI override dropdown + per-tool form rendering.
 
     Returns:
       {
         "tools": [
           {"name": "deep_research", "label": "Исследование",
            "description": "...", "category": "thinking",
-           "examples": ["...", "..."]},
+           "examples": ["...", "..."],
+           "args_schema": [
+             {"name": "topic", "label": "Тема", "type": "textarea",
+              "required": true, "placeholder": "..."}, ...
+           ]},
           ...
         ],
         "categories": ["command", "activity", "draft", "thinking", "misc"],
       }
     """
     from ...process.tool_picker import TOOLS
+    def _field_dict(f):
+        d = {"name": f.name, "label": f.label, "type": f.type,
+             "required": f.required, "placeholder": f.placeholder}
+        if f.min_items: d["min_items"] = f.min_items
+        if f.default is not None: d["default"] = f.default
+        if f.options: d["options"] = list(f.options)
+        if f.min_value is not None: d["min_value"] = f.min_value
+        if f.max_value is not None: d["max_value"] = f.max_value
+        if f.step is not None: d["step"] = f.step
+        return d
     return jsonify({
         "tools": [{
             "name": t.name, "label": t.label,
             "description": t.description, "category": t.category,
             "examples": list(t.examples[:3]),
+            "args_schema": [_field_dict(f) for f in t.args_schema],
         } for t in TOOLS],
         "categories": sorted({t.category for t in TOOLS}),
     })
@@ -172,6 +187,58 @@ def assist():
             log.warning(f"[/assist] tool_picker failed: {e}")
             choice = ToolChoice(tool="chat", confidence=0.0,
                                  matched="picker_error", raw_message=message)
+
+    # ── Preview branch: thinking tool без forced и без args → form first ──
+    # Q1+Q2 (todo-22): тяжёлые thinking modes (deep_research / dispute /
+    # tournament / etc) не auto-execute сразу — picker возвращает chip +
+    # form. Юзер заполняет (или принимает prefilled) → submit с tool=X +
+    # message=assembled → /assist forced execute. Решает «авто-распознал и
+    # запустил тяжёлый mode который оказался не тот» trade-off.
+    args_provided = bool(d.get("args"))   # form submitted
+    is_preview = (
+        choice.schema.category == "thinking"
+        and choice.matched != "forced"
+        and not args_provided
+        and choice.schema.args_schema   # tool имеет form
+    )
+    if is_preview:
+        from ...process.tool_picker import prefill_args
+        ctx_full = _get_context()
+        prefill = prefill_args(choice.tool, message)
+        # Engagement ping
+        from ...substrate.rgk import get_global_rgk
+        get_global_rgk().u_register_input()
+        state = ctx_full["state"]
+        _log_decision(state, kind="picker_preview",
+                       meta={"tool": choice.tool, "matched": choice.matched,
+                              "message": message[:200]})
+        _save_state(state)
+        return jsonify({
+            "text": "",
+            "mode": "preview",
+            "mode_name": "Распознано",
+            "message_echo": message,
+            "cards": [],
+            "steps": [],
+            "capacity": ctx_full.get("capacity"),
+            "hrv": ctx_full.get("hrv"),
+            "warnings": [],
+            "lang": lang,
+            "graph_updated": False,
+            "api_offline": False,
+            "tool_choice": _tool_choice_envelope(choice),
+            "awaiting_args": True,
+            "args_prefilled": prefill,
+        })
+
+    # Forced thinking tool с args — assemble structured message, execute_mode
+    # парсит как обычно (existing per-mode parsers reused).
+    if args_provided and choice.schema.category == "thinking":
+        from ...process.tool_picker import assemble_message
+        assembled = assemble_message(choice.tool, d.get("args") or {},
+                                       fallback=message)
+        if assembled:
+            message = assembled
 
     # Short-circuit: non-thinking tools полностью обрабатываются picker
     # dispatcher'ом (commands / activity events / drafts / chat / clarify /

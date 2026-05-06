@@ -8,12 +8,39 @@
   • `examples` — 3-5 sample messages.
   • `handler` — key для dispatcher (resolves to existing function).
   • `category` — группа для UI ('thinking' / 'activity' / 'command' / 'draft' / 'misc').
+  • `args_schema` — declarative list of FieldSpec для UI form per tool.
+    Empty () для cheap tools (no form, instant execute). Заполненная
+    для thinking tools (form = confirmation step + structured input).
 
 Heuristic matchers (regex / predicates) живут в `picker.py`, не в schema —
 schema = декларативное описание, picker = decision logic.
 """
 from __future__ import annotations
 from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class FieldSpec:
+    """Form field descriptor для UI rendering.
+
+    `type`:
+      • 'text'      — single-line input
+      • 'textarea'  — multi-line input
+      • 'list'      — variable-length list of items (each is single-line)
+      • 'number'    — numeric input (с optional min/max/step)
+      • 'select'    — dropdown с options
+    """
+    name: str           # field key (e.g. 'options', 'hypothesis')
+    label: str          # RU label для UI
+    type: str = "text"
+    required: bool = False
+    placeholder: str = ""
+    min_items: int = 0      # для type='list' — минимум элементов
+    default: object = None  # initial/fallback value
+    options: tuple[str, ...] = ()  # для type='select'
+    min_value: float | None = None  # для type='number'
+    max_value: float | None = None  # для type='number'
+    step: float | None = None       # для type='number'
 
 
 @dataclass(frozen=True)
@@ -24,6 +51,7 @@ class ToolSchema:
     examples: tuple[str, ...]
     handler: str
     category: str = "misc"
+    args_schema: tuple[FieldSpec, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -153,6 +181,10 @@ TOOLS: tuple[ToolSchema, ...] = (
     ),
 
     # ── Thinking modes (substantive analysis) ──────────────────────────
+    # Args derived из src/substrate/modes.py registry (`fields` per mode).
+    # UI form rendering — Phase 2 chip integration: thinking tools показывают
+    # form под chip вместо auto-execute (Q1 confirmation step + Q2 structured
+    # input в одном UX).
     ToolSchema(
         name="deep_research",
         label="Исследование",
@@ -160,6 +192,10 @@ TOOLS: tuple[ToolSchema, ...] = (
         examples=("Влияние дофамина на серотонин", "Как работает квантовая запутанность"),
         handler="execute_mode_horizon",
         category="thinking",
+        args_schema=(
+            FieldSpec(name="topic", label="Тема", type="textarea",
+                       required=True, placeholder="Что исследуем?"),
+        ),
     ),
     ToolSchema(
         name="dispute",
@@ -168,6 +204,13 @@ TOOLS: tuple[ToolSchema, ...] = (
         examples=("Аргументы за и против удалёнки", "Pro/contra ИИ-регуляции"),
         handler="execute_mode_dialectic",
         category="thinking",
+        args_schema=(
+            FieldSpec(name="topic", label="Тема", type="text",
+                       placeholder="О чём спор?"),
+            FieldSpec(name="positions", label="Позиции", type="list",
+                       required=True, min_items=2,
+                       placeholder="Тезис / антитезис..."),
+        ),
     ),
     ToolSchema(
         name="tournament",
@@ -176,6 +219,15 @@ TOOLS: tuple[ToolSchema, ...] = (
         examples=("React vs Vue для нового проекта", "Python vs Go vs Rust"),
         handler="execute_mode_tournament",
         category="thinking",
+        args_schema=(
+            FieldSpec(name="topic", label="Контекст", type="text",
+                       placeholder="Для чего сравниваем?"),
+            FieldSpec(name="options", label="Варианты", type="list",
+                       required=True, min_items=2,
+                       placeholder="Вариант для сравнения..."),
+            FieldSpec(name="criteria", label="Критерии", type="textarea",
+                       placeholder="По каким критериям выбирать (опционально)"),
+        ),
     ),
     ToolSchema(
         name="race",
@@ -184,6 +236,13 @@ TOOLS: tuple[ToolSchema, ...] = (
         examples=("Что выбрать на ужин: пицца или суп",),
         handler="execute_mode_race",
         category="thinking",
+        args_schema=(
+            FieldSpec(name="topic", label="Контекст", type="text",
+                       placeholder="Из чего выбираем?"),
+            FieldSpec(name="options", label="Варианты", type="list",
+                       required=True, min_items=2,
+                       placeholder="Вариант..."),
+        ),
     ),
     ToolSchema(
         name="bayes",
@@ -192,6 +251,14 @@ TOOLS: tuple[ToolSchema, ...] = (
         examples=("Какова вероятность что встреча отменится",),
         handler="execute_mode_bayes",
         category="thinking",
+        args_schema=(
+            FieldSpec(name="hypothesis", label="Гипотеза", type="textarea",
+                       required=True, placeholder="Что проверяем?"),
+            FieldSpec(name="prior", label="Prior", type="number",
+                       default=0.5, min_value=0.01, max_value=0.99, step=0.05),
+            FieldSpec(name="observations", label="Наблюдения", type="list",
+                       placeholder="Свидетельство (опционально)"),
+        ),
     ),
     ToolSchema(
         name="vector",
@@ -200,6 +267,10 @@ TOOLS: tuple[ToolSchema, ...] = (
         examples=("Куда движется AI в 2026",),
         handler="execute_mode_vector",
         category="thinking",
+        args_schema=(
+            FieldSpec(name="goal", label="Цель", type="textarea",
+                       required=True, placeholder="Что нужно достичь?"),
+        ),
     ),
     ToolSchema(
         name="scout",
@@ -208,6 +279,10 @@ TOOLS: tuple[ToolSchema, ...] = (
         examples=("Просто подумай о чём-нибудь интересном",),
         handler="execute_mode_scout",
         category="thinking",
+        args_schema=(
+            FieldSpec(name="topic", label="Затравка", type="text",
+                       placeholder="Стартовая тема (опционально)"),
+        ),
     ),
     ToolSchema(
         name="fan",
@@ -216,6 +291,10 @@ TOOLS: tuple[ToolSchema, ...] = (
         examples=("Идеи для подарка",),
         handler="execute_mode_fan",
         category="thinking",
+        args_schema=(
+            FieldSpec(name="goal", label="Тема", type="textarea",
+                       required=True, placeholder="Для чего идеи?"),
+        ),
     ),
     ToolSchema(
         name="cascade",
@@ -224,6 +303,11 @@ TOOLS: tuple[ToolSchema, ...] = (
         examples=("Расставь приоритеты по этим задачам",),
         handler="execute_mode_cascade",
         category="thinking",
+        args_schema=(
+            FieldSpec(name="goals", label="Задачи", type="list",
+                       required=True, min_items=2,
+                       placeholder="Задача для приоритизации..."),
+        ),
     ),
     ToolSchema(
         name="scales",
@@ -232,6 +316,13 @@ TOOLS: tuple[ToolSchema, ...] = (
         examples=("Взвесить плюсы и минусы переезда",),
         handler="execute_mode_scales",
         category="thinking",
+        args_schema=(
+            FieldSpec(name="topic", label="Решение", type="text",
+                       placeholder="Что взвешиваем?"),
+            FieldSpec(name="goals", label="Измерения", type="list",
+                       required=True, min_items=2,
+                       placeholder="Измерение / критерий..."),
+        ),
     ),
     ToolSchema(
         name="pipeline",
@@ -240,6 +331,13 @@ TOOLS: tuple[ToolSchema, ...] = (
         examples=("Как разбить задачу X на шаги",),
         handler="execute_mode_pipeline",
         category="thinking",
+        args_schema=(
+            FieldSpec(name="topic", label="Задача", type="text",
+                       placeholder="Что нужно сделать?"),
+            FieldSpec(name="goals", label="Шаги", type="list",
+                       required=True, min_items=2,
+                       placeholder="Шаг по порядку..."),
+        ),
     ),
     ToolSchema(
         name="builder",
@@ -248,6 +346,13 @@ TOOLS: tuple[ToolSchema, ...] = (
         examples=("Собери план тренировки из блоков",),
         handler="execute_mode_builder",
         category="thinking",
+        args_schema=(
+            FieldSpec(name="topic", label="Цель сборки", type="text",
+                       placeholder="Что собираем?"),
+            FieldSpec(name="goals", label="Компоненты", type="list",
+                       required=True, min_items=2,
+                       placeholder="Компонент / часть..."),
+        ),
     ),
 
     # ── Misc / fallback ─────────────────────────────────────────────────

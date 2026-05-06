@@ -3428,6 +3428,90 @@ select {
   color: #c7d2fe;
   font-weight: 600;
 }
+
+/* Tool form panel — confirmation step + structured input для thinking modes.
+   Заменяет auto-execute: юзер видит prefilled fields, правит, запускает. */
+.tool-form-panel {
+  align-self: stretch;
+  max-width: 100%;
+  margin-bottom: 12px;
+  padding: 14px 16px;
+  background: linear-gradient(180deg, #1f1f23 0%, #18181b 100%);
+  border: 1px solid #3f3f46;
+  border-left: 3px solid #818cf8;
+  border-radius: 10px;
+  transition: opacity 0.3s ease;
+}
+.tool-form-panel.tcf-superseded { opacity: 0.4; pointer-events: none; }
+.tcf-header {
+  font-size: 12px;
+  color: #a1a1aa;
+  margin-bottom: 10px;
+}
+.tcf-title b { color: #c7d2fe; }
+.tcf-fields { display: flex; flex-direction: column; gap: 10px; }
+.tcf-field { display: flex; flex-direction: column; gap: 4px; }
+.tcf-label {
+  font-size: 11px;
+  color: #71717a;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  font-weight: 600;
+}
+.tcf-req { color: #f87171; }
+.tcf-input, .tcf-textarea, .tcf-number {
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid #3f3f46;
+  border-radius: 6px;
+  padding: 6px 8px;
+  color: #e4e4e7;
+  font-size: 13px;
+  font-family: inherit;
+  box-sizing: border-box;
+  width: 100%;
+}
+.tcf-textarea { resize: vertical; min-height: 38px; }
+.tcf-number { width: 100px; }
+.tcf-input:focus, .tcf-textarea:focus, .tcf-number:focus {
+  outline: none;
+  border-color: #818cf8;
+}
+.tcf-list { display: flex; flex-direction: column; gap: 4px; }
+.tcf-list-item {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.tcf-list-item .tcf-input { flex: 1; }
+.tcf-list-remove {
+  background: transparent;
+  border: 0;
+  color: #71717a;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 0 6px;
+  line-height: 1;
+}
+.tcf-list-remove:hover { color: #f87171; }
+.tcf-add-item {
+  background: transparent;
+  border: 1px dashed #3f3f46;
+  color: #a1a1aa;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  align-self: flex-start;
+  margin-top: 4px;
+}
+.tcf-add-item:hover { border-color: #818cf8; color: #c7d2fe; }
+.tcf-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
 .brief-emoji {
   font-size: 20px;
   flex-shrink: 0;
