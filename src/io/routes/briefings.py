@@ -429,22 +429,17 @@ def assist_alerts():
         from ...memory import workspace
         since = float(loop._last_alerts_poll_ts or 0.0)
         recent = workspace.list_recent_alerts(since)
+        # Passthrough всех node fields кроме internal workspace housekeeping
+        # (W19 todo-22 fix вместо whitelist): иначе каждый новый Signal type
+        # с rich content (bridge / match / nodes_created) тихо терял данные
+        # пока кто-то не добавлял field в whitelist. Workspace = transparent
+        # write-read store, не должен drop'ать payload.
+        _INTERNAL_KEYS = {"scope", "expires_at", "created_at", "actor",
+                           "type", "context", "accumulate", "outcome"}
         for node in recent:
-            alert = {
-                "type": node.get("action_kind", ""),
-                "text": node.get("text", ""),
-            }
-            # Rich-content fields для UI cards: bridge (DMN/scout insight),
-            # match (similar_moment recall), bridge_type, goal_id/text/pressure
-            # (overloaded_state), pattern_type/n/since (DMN suggestions). Без
-            # whitelist эти fields отброшены и frontend fall'ит к text-only.
-            for k in ("severity", "text_en", "card", "source", "ts",
-                       "zone", "reason", "regime", "sync_error",
-                       "bridge", "bridge_type", "match",
-                       "goal_id", "goal_text", "pressure",
-                       "nodes_created", "trace_len", "synthesis"):
-                if k in node:
-                    alert[k] = node[k]
+            alert = {k: v for k, v in node.items() if k not in _INTERNAL_KEYS}
+            alert["type"] = node.get("action_kind", "")
+            alert["text"] = node.get("text", "")
             alert.setdefault("ts", node.get("committed_at"))
             alerts.append(alert)
         loop._last_alerts_poll_ts = time.time()
