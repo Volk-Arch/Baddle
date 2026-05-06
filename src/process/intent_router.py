@@ -78,23 +78,28 @@ def _classify_top(message: str, lang: str = "ru") -> tuple[str, float]:
     """
     if lang == "ru":
         system = (NO_THINK + "Классифицируй сообщение юзера одним словом:\n"
-                  "- task — ЗАПРОС/намерение: «хочу X», «как сделать», «помоги»\n"
+                  "- task — ЗАПРОС/намерение/вопрос: «хочу X», «как сделать», "
+                  "«помоги», «что такое X», «влияние X на Y», «расскажи о Z», "
+                  "«объясни», «сравни X и Y», тема для разбора/исследования.\n"
                   "- fact — СВЕРШИВШЕЕСЯ действие: «поел», «купил», "
                   "«начал тренировку», «пошёл гулять», «сейчас работаю»\n"
                   "- constraint_event — нарушение ограничения: «съел сладкое "
                   "когда обещал не есть»\n"
-                  "- chat — короткое общение без конкретики: «привет», "
-                  "«как дела», «спасибо»\n"
+                  "- chat — ТОЛЬКО короткое small-talk без темы: «привет», "
+                  "«как дела», «спасибо», «пока», смайл. Любой содержательный "
+                  "вопрос или тема — это task, не chat.\n"
                   "Ключевое различие task vs fact: task говорит о БУДУЩЕМ/"
-                  "желаемом, fact — о ТЕКУЩЕМ/прошедшем.\n"
+                  "желаемом или просит ИНФОРМАЦИЮ; fact — о ТЕКУЩЕМ/прошедшем.\n"
                   "Ответ ТОЛЬКО одним словом из списка по-английски.")
         user = f"Сообщение: «{message[:300]}»\nКатегория:"
     else:
         system = (NO_THINK + "Classify user message with one word:\n"
-                  "- task — request/goal/question\n"
+                  "- task — request/goal/question/topic to explore: "
+                  "'how does X work', 'what is Y', 'X vs Y', 'tell me about Z'\n"
                   "- fact — completed event, no request (ate, bought)\n"
                   "- constraint_event — constraint violation\n"
-                  "- chat — free talk, no specific ask (hi, thanks)\n"
+                  "- chat — ONLY short small-talk: hi, thanks, bye, emoji. "
+                  "Any substantive question/topic is task, not chat.\n"
                   "Answer ONE word from the list.")
         user = f"Message: «{message[:300]}»\nCategory:"
     try:
@@ -107,9 +112,34 @@ def _classify_top(message: str, lang: str = "ru") -> tuple[str, float]:
         log.warning(f"[intent_router] top classify failed: {e}")
         return ("task", 0.3)   # safe fallback
     text = (result or "").strip().lower()
+    detected = None
     for k in _TOP_KINDS:
         if k in text:
-            return (k, 0.8)
+            detected = k
+            break
+
+    # Heuristic post-validation: LLM иногда mis-classifies substantive
+    # questions/topics («Влияние X на Y», «Расскажи про Z») as 'chat'.
+    # Override на 'task' если message содержит явные task-markers либо
+    # > 3 слов без small-talk markers.
+    if detected == "chat":
+        msg = (message or "").strip().lower()
+        small_talk_markers = (
+            "привет", "хай", "здравств", "как дела", "как ты", "пока",
+            "спасибо", "благодар", "доброе утро", "добрый день",
+            "добрый вечер", "доброй ночи",
+            "hi ", "hi,", "hello", "hey", "thanks", "thank you", "bye",
+            "good morning", "good evening",
+        )
+        # Strip start punctuation/whitespace для check
+        starts_small = any(msg.startswith(m) for m in small_talk_markers)
+        word_count = len([w for w in re.split(r"\s+", msg) if w])
+        # Substantive если 4+ слов И не small-talk start.
+        if word_count >= 4 and not starts_small:
+            return ("task", 0.7)
+
+    if detected:
+        return (detected, 0.8)
     # Fallback — LLM ответил что-то странное
     return ("task", 0.3)
 
