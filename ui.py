@@ -128,12 +128,6 @@ def get_templates():
     return jsonify(_load_templates())
 
 
-@app.route("/model/info")
-def model_info():
-    s = get_settings()
-    return jsonify({"n_ctx": s.get("local_ctx", 32768), "model": s.get("api_model", "")})
-
-
 @app.route("/modes")
 def get_modes():
     from src.substrate.modes import list_modes

@@ -245,13 +245,6 @@ select {
   color: var(--text-secondary);
 }
 
-/* Title bar */
-.title-bar {
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border);
-  padding: 6px 12px;
-}
-
 /* Settings modal */
 .modal-overlay {
   position: fixed;

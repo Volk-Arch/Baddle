@@ -1,7 +1,6 @@
 // ── Global variables ─────────────────────────────────────────────────────
 let mode = 'graph';
 let roles = [];
-let modelCtx = 0;
 
 // ── Roles ───────────────────────────────────────────────────────────────────
 let allRoles = [];
@@ -159,14 +158,4 @@ function setMode(m) {
   });
   const sbMode = document.getElementById('sb-mode');
   if (sbMode) sbMode.textContent = m;
-  if (typeof updateTokenCounter === 'function') updateTokenCounter(0);
-}
-
-function updateTokenCounter(used) {
-  const el = document.getElementById('token-counter');
-  if (!el) return;
-  if (!modelCtx || !used) { el.textContent = ''; return; }
-  const pct = Math.round(used / modelCtx * 100);
-  el.textContent = `${used} / ${modelCtx} tokens (${pct}%)`;
-  el.style.color = pct > 90 ? '#ef4444' : pct > 70 ? '#f59e0b' : '';
 }

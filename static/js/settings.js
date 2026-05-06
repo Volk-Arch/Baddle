@@ -199,9 +199,6 @@ document.querySelectorAll('textarea.auto-grow').forEach(el => {
 });
 
 // ── Initial status bar / auto-open settings ────────────────────────────────
-// modelCtx and updateTokenCounter are declared in modes.js
-fetch('/model/info').then(r => r.json()).then(d => { modelCtx = d.n_ctx || 32768; }).catch(() => {});
-
 fetch('/settings').then(r => r.json()).then(s => {
   const apiEl = document.getElementById('sb-api-mode');
   if (apiEl) apiEl.textContent = s.api_model ? `API: ${s.api_model}` : '(not configured)';
