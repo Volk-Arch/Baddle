@@ -28,6 +28,7 @@
     freeze: false,
     gamma: 1.0,
     syncRegime: null,
+    syncErr: 0.5,      // sync_error для resonance overlap visualization
   };
   const cur = { ...target };
 
@@ -39,6 +40,7 @@
     label: '—',       // named_state.label с emoji
     gamma: 1.0,       // user balance() — модулирует apex glow
     freeze: false,    // burnout > 0.7 → визуальный freeze
+    valence: 0.0,     // -1..1 — orientation: + смотрит вверх, − ниже
   };
   const curUser = { ...targetUser };
 
@@ -177,7 +179,13 @@
       : shapeFromPrecision(src.precision, maxLength, maxSpread);
 
     const apexDist = innerW * 0.42 * pumpT;
-    const apexY = cy + (1 - pumpT) * (-size * 0.22);
+    // Valence orientation (user cone only): positive valence → apex выше
+    // (открытая поза, вверх-смотрящий cone); negative → apex ниже
+    // (droopy/closed). Subtle ±0.06×size shift, lerped плавно.
+    const valShift = useAperture
+      ? -(src.valence || 0) * size * 0.06
+      : 0;
+    const apexY = cy + (1 - pumpT) * (-size * 0.22) + valShift;
 
     const apex1 = [cx - apexDist, apexY];
     const apex2 = [cx + apexDist, apexY];
@@ -264,6 +272,20 @@
     if (userState) {
       userState.textContent = curUser.label || curUser.state || '—';
     }
+
+    // Resonance overlap: translate cone-sides по sync_error. Negative gap
+    // CSS не поддерживается, поэтому используем translateX:
+    //   se=0.0 (perfect resonance) → user→+30, baddle→-30 → cones overlap
+    //   se=0.5 → no shift (default gap)
+    //   se=1.0 (max dissonance) → user→-30, baddle→+30 → wider apart
+    const userSideEl = document.querySelector('.cone-side-user');
+    const baddleSideEl = document.querySelector('.cone-side-baddle');
+    if (userSideEl && baddleSideEl) {
+      const se = Math.max(0, Math.min(1, cur.syncErr || 0.5));
+      const offset = (0.5 - se) * 60;  // positive: resonance; negative: dissonance
+      userSideEl.style.transform = `translateX(${offset}px)`;
+      baddleSideEl.style.transform = `translateX(${-offset}px)`;
+    }
   }
 
   function tickFrame() {
@@ -273,6 +295,7 @@
     cur.precision += (target.precision - cur.precision) * aSlow;
     cur.gamma += (target.gamma - cur.gamma) * aSlow;
     cur.pumpT += (target.pumpT - cur.pumpT) * aFast;
+    cur.syncErr += (target.syncErr - cur.syncErr) * aSlow;
     cur.state = target.state;
     cur.thinking = target.thinking;
     cur.freeze = target.freeze;
@@ -282,6 +305,7 @@
     curUser.aperture += (targetUser.aperture - curUser.aperture) * aSlow;
     curUser.frequency += (targetUser.frequency - curUser.frequency) * aSlow;
     curUser.gamma += (targetUser.gamma - curUser.gamma) * aSlow;
+    curUser.valence += (targetUser.valence - curUser.valence) * aSlow;
     curUser.state = targetUser.state;
     curUser.label = targetUser.label;
     curUser.freeze = targetUser.freeze;
@@ -321,6 +345,7 @@
       target.state = d.state || 'exploration';
       target.gamma = (d.neurochem && d.neurochem.gamma) || d.gamma || 1.0;
       target.syncRegime = d.sync_regime || null;
+      target.syncErr = typeof d.sync_error === 'number' ? d.sync_error : 0.5;
       target.freeze = !!(d.neurochem && d.neurochem.freeze_active);
       const t = d.thinking || {};
       target.thinking = t.kind || 'idle';
@@ -339,6 +364,8 @@
         : '—';
       targetUser.gamma = typeof us.balance === 'number'
         ? Math.max(0.4, Math.min(2.0, us.balance)) : 1.0;
+      targetUser.valence = typeof us.valence === 'number'
+        ? Math.max(-1, Math.min(1, us.valence)) : 0;
       // Burnout high → визуальный freeze для user-сайда.
       targetUser.freeze = typeof us.burnout === 'number' && us.burnout > 0.7;
 
