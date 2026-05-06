@@ -582,7 +582,6 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
 
     def tick_foreground(self,
                         threshold: float = NEURAL_THRESHOLD,
-                        sim_mode: str = "embedding",
                         stable_threshold: float = STABLE_THRESHOLD,
                         force_collapse: bool = False,
                         max_meta: int = 2,
@@ -599,7 +598,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # Юзер тикнул руками → снижаем silence_pressure (user-event)
         self._register_user_event(reason="foreground_tick")
         nodes = _graph["nodes"]
-        edges = _compute_edges(nodes, threshold, sim_mode)
+        edges = _compute_edges(nodes, threshold)
         return tick_emergent(
             nodes, edges, _graph,
             threshold=threshold,

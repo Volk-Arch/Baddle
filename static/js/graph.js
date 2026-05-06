@@ -1129,7 +1129,6 @@ function graphHighlightListItem(el, idx) {
 }
 
 function graphGetParams() {
-  const sim_mode = document.getElementById('graph-sim-mode').value;
   const threshold = parseFloat(document.getElementById('graph-threshold').value) || 0.91;
   const lang = document.getElementById('lang-select').value;
   const temp = parseFloat(document.getElementById('graph-temp').value);
@@ -1139,7 +1138,7 @@ function graphGetParams() {
   const maxtok_expand = parseInt(document.getElementById('graph-maxtok-expand').value) || 120;
   const maxtok_elaborate = parseInt(document.getElementById('graph-maxtok-elaborate').value) || 120;
   const novelty_threshold = parseFloat(document.getElementById('graph-novelty-threshold').value) || 0.92;
-  return { sim_mode, threshold, lang, temp, top_k, seed, maxtok_think, maxtok_expand, maxtok_elaborate, novelty_threshold };
+  return { threshold, lang, temp, top_k, seed, maxtok_think, maxtok_expand, maxtok_elaborate, novelty_threshold };
 }
 
 function graphToggleCollapsePanel() {
@@ -1280,18 +1279,6 @@ function graphToggleLinkMode() {
   }
 }
 
-function graphSimModeChanged() {
-  const mode = document.getElementById('graph-sim-mode').value;
-  const thEl = document.getElementById('graph-threshold');
-  if (mode === 'jaccard') {
-    thEl.value = '0.15';
-    thEl.step = '0.05';
-  } else {
-    thEl.value = '0.91';
-    thEl.step = '0.01';
-  }
-  graphRecalcEdges();
-}
 
 let _recalcTimer = null;
 async function graphRecalcEdges() {
@@ -1650,8 +1637,7 @@ async function graphSmartDC() {
         temp: hp.temperature || parseFloat(document.getElementById('graph-temp').value) || 0.9,
         top_k: hp.top_k || parseInt(document.getElementById('graph-topk').value) || 40,
         seed: parseInt(document.getElementById('graph-seed').value) || -1,
-        threshold: parseFloat(document.getElementById('graph-threshold').value) || 0.91,
-        sim_mode: document.getElementById('graph-sim-mode').value
+        threshold: parseFloat(document.getElementById('graph-threshold').value) || 0.91
       })
     });
     const d = await res.json();
@@ -1775,8 +1761,7 @@ async function graphAutoRun() {
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
           threshold: parseFloat(document.getElementById('graph-threshold').value) || 0.91,
-          sim_mode: document.getElementById('graph-sim-mode').value,
-          stable_threshold: parseFloat(document.getElementById('graph-stable-threshold').value) || 0.8,
+              stable_threshold: parseFloat(document.getElementById('graph-stable-threshold').value) || 0.8,
           min_hyp: parseInt(document.getElementById('graph-min-hyp').value) || 5,
           max_meta: parseInt(document.getElementById('graph-meta-rounds').value) || 2,
           force_collapse: forceCollapse,
@@ -2300,7 +2285,6 @@ async function _autoRunSmartDC(idx, hp) {
       top_k: hp.top_k || parseInt(document.getElementById('graph-topk').value) || 40,
       seed: parseInt(document.getElementById('graph-seed').value) || -1,
       threshold: parseFloat(document.getElementById('graph-threshold').value) || 0.91,
-      sim_mode: document.getElementById('graph-sim-mode').value,
       evidence_context: evidenceContext.length > 0 ? evidenceContext : undefined,
     })
   });
@@ -2636,8 +2620,7 @@ function graphSubmitEvidence(hypIdx) {
       text: text,
       relation: relation,
       strength: strength,
-      threshold: parseFloat(document.getElementById('graph-threshold').value) || 0.91,
-      sim_mode: document.getElementById('graph-sim-mode').value
+      threshold: parseFloat(document.getElementById('graph-threshold').value) || 0.91
     })
   }).then(r => r.json()).then(d => {
     if (d.error) { alert(d.error); return; }
@@ -2699,8 +2682,7 @@ function graphSmartDCAdd(synthesis, confidence, parentIdx) {
       index: parentIdx,
       text: synthesis,
       type: 'elaborate',
-      threshold: parseFloat(document.getElementById('graph-threshold').value) || 0.91,
-      sim_mode: document.getElementById('graph-sim-mode').value
+      threshold: parseFloat(document.getElementById('graph-threshold').value) || 0.91
     })
   }).then(r => r.json()).then(d => {
     graphUpdateView(d);
@@ -2731,8 +2713,7 @@ async function graphWalk() {
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
         start: idx, steps: 5, runs: 50,
-        threshold: parseFloat(document.getElementById('graph-threshold').value) || 0.91,
-        sim_mode: document.getElementById('graph-sim-mode').value
+        threshold: parseFloat(document.getElementById('graph-threshold').value) || 0.91
       })
     });
     const d = await res.json();
@@ -2966,7 +2947,6 @@ function graphExport() {
     manual_links: graphData.manual_links || [],
     manual_unlinks: graphData.manual_unlinks || [],
     threshold: parseFloat(document.getElementById('graph-threshold').value),
-    sim_mode: document.getElementById('graph-sim-mode').value,
   };
   const blob = new Blob([JSON.stringify(state, null, 2)], {type: 'application/json'});
   const a = document.createElement('a');
@@ -2991,7 +2971,6 @@ function graphImport(event) {
       document.getElementById('graph-topic').value = state.topic || '';
       document.getElementById('graph-topic-top').value = state.topic || '';
       if (state.threshold) document.getElementById('graph-threshold').value = state.threshold;
-      if (state.sim_mode) document.getElementById('graph-sim-mode').value = state.sim_mode;
 
       // Sync state to backend
       const r = await fetch('/graph/sync', {
@@ -3002,7 +2981,6 @@ function graphImport(event) {
           clusters: state.clusters || [],
           topic: state.topic || '',
           threshold: state.threshold || 0.91,
-          sim_mode: state.sim_mode || 'embedding',
           manual_links: state.manual_links || [],
           manual_unlinks: state.manual_unlinks || [],
           directed_edges: state.directed || [],
@@ -3237,7 +3215,6 @@ async function graphPumpVerify(bridgeText, sourceIdx, targetIdx) {
       top_k: hp.top_k || 40,
       seed: -1,
       threshold: parseFloat(document.getElementById('graph-threshold').value) || 0.91,
-      sim_mode: document.getElementById('graph-sim-mode').value,
       // Override statement with bridge context
       pump_context: {
         bridge: bridgeText,
@@ -3449,7 +3426,6 @@ function _graphBuildSaveState() {
     manual_links: graphData.manual_links || [],
     manual_unlinks: graphData.manual_unlinks || [],
     threshold: parseFloat(document.getElementById('graph-threshold').value),
-    sim_mode: document.getElementById('graph-sim-mode').value,
   };
 }
 
@@ -3554,7 +3530,6 @@ async function _graphRestoreState(state) {
   document.getElementById('graph-topic').value = state.topic || '';
   document.getElementById('graph-topic-top').value = state.topic || '';
   if (state.threshold) document.getElementById('graph-threshold').value = state.threshold;
-  if (state.sim_mode) document.getElementById('graph-sim-mode').value = state.sim_mode;
 
   const r = await fetch('/graph/sync', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -3564,7 +3539,6 @@ async function _graphRestoreState(state) {
       clusters: state.clusters || [],
       topic: state.topic || '',
       threshold: state.threshold || 0.91,
-      sim_mode: state.sim_mode || 'embedding',
       manual_links: state.manual_links || [],
       manual_unlinks: state.manual_unlinks || [],
       directed_edges: state.directed || [],

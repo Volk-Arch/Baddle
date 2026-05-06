@@ -2133,7 +2133,6 @@ async function _assistConfirmDecompose(cardId, goalText) {
         mode: 'builder',
         lang: lang,
         threshold: 0.91,
-        sim_mode: 'embedding',
       })
     });
     card.remove();
