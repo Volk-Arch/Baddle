@@ -1933,38 +1933,8 @@ select {
   padding-left: 2px;
 }
 
-/* Intent confirm card — draft от router'а. Нейтральная dark-палитра,
-   как у остальных ассистент-сообщений; акцент только в primary-кнопке. */
-.card-intent-confirm {
-  padding: 12px 14px;
-  background: #18181b;
-  border: 1px solid #27272a;
-  border-radius: 12px;
-}
-.card-intent-confirm .ic-header {
-  font-size: 13px; font-weight: 600; color: #e4e4e7; margin-bottom: 6px;
-}
-.card-intent-confirm .ic-desc {
-  font-size: 11px; color: #a1a1aa; margin-bottom: 8px;
-}
-.card-intent-confirm .ic-details {
-  font-size: 12px; color: #d4d4d8; margin-bottom: 12px;
-}
-.card-intent-confirm .ic-actions {
-  display: flex; gap: 8px; justify-content: flex-end;
-}
-.card-intent-confirm .ic-actions button {
-  padding: 5px 12px; font-size: 12px; border-radius: 6px; cursor: pointer;
-  border: 0;
-}
-.card-intent-confirm .ic-actions .primary {
-  background: #4f46e5; color: white; font-weight: 500;
-}
-.card-intent-confirm .ic-actions .primary:hover { background: #6366f1; }
-.card-intent-confirm .ic-actions .secondary {
-  background: #27272a; color: #a1a1aa;
-}
-.card-intent-confirm .ic-actions .secondary:hover { background: #3f3f46; color: #e4e4e7; }
+/* intent_confirm + profile_clarify legacy CSS dropped (todo-22): cards
+   мигрированы на unified brief-section pattern — стили там в .brief-*. */
 
 /* Profile modal — per-category sections */
 .profile-category {
@@ -2039,49 +2009,7 @@ select {
 }
 .profile-add button:hover { background: #312e81; }
 
-/* profile_clarify card in chat */
-.card-profile-clarify {
-  background: #1e1b4b;
-  border: 1px solid #3730a3;
-  border-radius: 8px;
-  padding: 10px 12px;
-}
-.card-profile-clarify .pc-q {
-  font-size: 13px;
-  color: #c7d2fe;
-  margin-bottom: 8px;
-}
-.card-profile-clarify textarea {
-  width: 100%;
-  min-height: 60px;
-  background: #0f0f14;
-  border: 1px solid #3f3f46;
-  color: #e4e4e7;
-  padding: 6px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  font-family: inherit;
-  resize: vertical;
-}
-.card-profile-clarify .pc-actions {
-  margin-top: 6px;
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
-}
-.card-profile-clarify button {
-  background: #4f46e5;
-  color: white;
-  border: none;
-  padding: 5px 12px;
-  border-radius: 4px;
-  font-size: 11px;
-  cursor: pointer;
-}
-.card-profile-clarify button.secondary {
-  background: #27272a;
-  color: #a1a1aa;
-}
+/* profile_clarify legacy CSS dropped (todo-22) — теперь brief-section. */
 
 /* Timeline polish — vertical band with state_origin color */
 .neuro-timeline-item {

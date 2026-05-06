@@ -979,13 +979,14 @@ function assistRenderCard(card) {
   else if (card.type === 'intent_confirm') {
     // Draft-confirm карточка: router распознал new_recurring/new_constraint/new_goal,
     // юзер подтверждает (Да), редактирует (Изменить) или отменяет (Нет).
+    // Unified brief-section pattern (todo-22): handlers ищут draft через
+    // `data-draft` на wrapper (.assist-msg) → они closest('.assist-msg').
     const draft = card.draft || {};
     const draftJson = JSON.stringify(draft).replace(/"/g, '&quot;');
     const title = _esc(card.title || 'Подтверди');
     const desc = _esc(card.description_ru || card.description_en || '');
     const kind = card.kind || 'new_goal';
     const icon = kind === 'new_recurring' ? '♻' : kind === 'new_constraint' ? '⛔' : '🎯';
-    // Детали текста и полей
     const details = [];
     details.push(`<b>${_esc(draft.text || '')}</b>`);
     if (draft.schedule && draft.schedule.times_per_day)
@@ -994,21 +995,18 @@ function assistRenderCard(card) {
       details.push(`полярность: ${draft.polarity === 'prefer' ? 'предпочитать' : 'избегать'}`);
     if (draft.mode && draft.mode !== 'horizon')
       details.push(`режим: ${draft.mode}`);
-    // Card.intro field dropped — title «Создать привычку?» / «Создать
-    // ограничение?» сам info'мативный, второй заголовок «Я заметил паттерн»
-    // был лишним. Legacy persisted cards с intro field — ignore.
     const source = _esc(card.source || '');
-    wrapper.innerHTML = `
-      <div class="card-intent-confirm" data-draft="${draftJson}" data-source="${source}">
-        <div class="ic-header">${icon} ${title}</div>
-        <div class="ic-desc">${desc}</div>
-        <div class="ic-details">${details.join(' · ')}</div>
-        <div class="ic-actions">
-          <button class="secondary" onclick="intentConfirmReject(this.closest('.card-intent-confirm'))">Нет</button>
-          <button class="secondary" onclick="intentConfirmEdit(this.closest('.card-intent-confirm'))">Изменить</button>
-          <button class="primary" onclick="intentConfirmAccept(this.closest('.card-intent-confirm'))">Да, создать</button>
-        </div>
-      </div>`;
+    _applyBriefSingle(wrapper, {
+      emoji: icon, kind: 'highlight', title: title,
+      subtitle: desc,
+      body: `<div class="ic-details" style="margin-top:6px;font-size:12px;color:#cbd5e1">${details.join(' · ')}</div>`,
+      actionsHtml: `
+        <button class="activity-btn" onclick="intentConfirmReject(this.closest('.assist-msg'))">Нет</button>
+        <button class="activity-btn" onclick="intentConfirmEdit(this.closest('.assist-msg'))">Изменить</button>
+        <button class="activity-btn activity-btn-primary" onclick="intentConfirmAccept(this.closest('.assist-msg'))">Да, создать</button>`,
+    });
+    wrapper.dataset.draft = draftJson;
+    wrapper.dataset.source = source;
   }
   else if (card.type === 'sync_seeking_msg') {
     // Active sync-seeking: Baddle пишет первым. Tone differentiates:
@@ -1130,15 +1128,20 @@ function assistRenderCard(card) {
   }
   else if (card.type === 'profile_clarify') {
     const origAttr = (card.original_message || '').replace(/"/g, '&quot;');
-    wrapper.innerHTML = `
-      <div class="card-profile-clarify" data-category="${_esc(card.category || '')}" data-original="${origAttr}">
-        <div class="pc-q">👤 ${_esc(card.question)}</div>
-        <textarea placeholder="например: не ем орехи, люблю курицу"></textarea>
-        <div class="pc-actions">
-          <button class="secondary" onclick="profileClarifyDismiss(this.closest('.card-profile-clarify'))">Пропустить</button>
-          <button class="primary" onclick="profileClarifySubmit(this.closest('.card-profile-clarify'))">Сохранить</button>
-        </div>
-      </div>`;
+    // Unified brief-section pattern (todo-22): handlers query через
+    // closest('.assist-msg') — wrapper.dataset.{category,original} preserved.
+    _applyBriefSingle(wrapper, {
+      emoji: '👤', kind: 'highlight',
+      title: 'Уточнение профиля',
+      subtitle: _esc(card.question),
+      body: `<textarea class="pc-textarea" placeholder="например: не ем орехи, люблю курицу"
+              style="width:100%;margin-top:8px;background:rgba(0,0,0,0.3);color:#e4e4e7;border:1px solid #3f3f46;border-radius:6px;padding:8px;font-size:12px;font-family:inherit;resize:vertical;box-sizing:border-box" rows="2"></textarea>`,
+      actionsHtml: `
+        <button class="activity-btn" onclick="profileClarifyDismiss(this.closest('.assist-msg'))">Пропустить</button>
+        <button class="activity-btn activity-btn-primary" onclick="profileClarifySubmit(this.closest('.assist-msg'))">Сохранить</button>`,
+    });
+    wrapper.dataset.category = card.category || '';
+    wrapper.dataset.original = origAttr;
   }
   else if (card.type === 'habit') {
     // streak number — large emoji equivalent через брифинг pattern.
@@ -3658,15 +3661,18 @@ async function intentConfirmAccept(cardEl) {
       const label = draft.kind === 'new_recurring' ? 'Привычка создана'
                   : draft.kind === 'new_constraint' ? 'Ограничение создано'
                   : 'Цель создана';
-      cardEl.outerHTML = `<div style="padding:10px 14px;background:#052e16;border:1px solid #14532d;border-radius:10px;color:#86efac;font-size:12px">✓ ${label}</div>`;
+      cardEl.outerHTML = `<div style="padding:10px 14px;background:#052e16;border:1px solid #14532d;border-radius:10px;color:#86efac;font-size:12px;margin-bottom:12px">✓ ${label}</div>`;
       // Если модал целей открыт — обновим
       if (typeof _refreshGoals === 'function' &&
           document.getElementById('goals-modal').style.display !== 'none') {
         await _refreshGoals();
       }
     } else {
-      cardEl.querySelector('.ic-actions').insertAdjacentHTML('beforebegin',
-        `<div style="color:#fca5a5;font-size:11px">Ошибка: ${r.error || '?'}</div>`);
+      const actions = cardEl.querySelector('.brief-actions, .ic-actions');
+      if (actions) {
+        actions.insertAdjacentHTML('beforebegin',
+          `<div style="color:#fca5a5;font-size:11px">Ошибка: ${r.error || '?'}</div>`);
+      }
     }
   } catch(e) { console.warn('[intent] confirm failed:', e); }
 }
@@ -3793,7 +3799,7 @@ async function profileClarifySubmit(cardEl) {
   if (!answer) return;
   const category = cardEl.dataset.category;
   const originalMsg = cardEl.dataset.original || '';
-  const btn = cardEl.querySelector('button.primary');
+  const btn = cardEl.querySelector('button.activity-btn-primary, button.primary');
   if (btn) { btn.disabled = true; btn.textContent = '...'; }
   try {
     const r = await fetch('/profile/learn', {
@@ -3803,7 +3809,8 @@ async function profileClarifySubmit(cardEl) {
     const d = await r.json();
     if (d.error) throw new Error(d.error);
     // Показываем what was saved + авто-ретраим original message
-    cardEl.innerHTML = `<div class="pc-q">✓ Запомнил: ${(d.added.preferences || []).length} предпочтений, ${(d.added.constraints || []).length} ограничений. Повторяю запрос...</div>`;
+    const body = cardEl.querySelector('.brief-body') || cardEl;
+    body.innerHTML = `<div class="brief-title">✓ Запомнил: ${(d.added.preferences || []).length} предпочтений, ${(d.added.constraints || []).length} ограничений. Повторяю запрос...</div>`;
     // Повторный assist с тем же message (теперь profile не пустой)
     if (originalMsg) {
       setTimeout(() => {
@@ -3818,7 +3825,8 @@ async function profileClarifySubmit(cardEl) {
 }
 
 function profileClarifyDismiss(cardEl) {
-  cardEl.innerHTML = '<div class="pc-q" style="color:#71717a">Пропущено. Можешь заполнить профиль вручную 👤</div>';
+  const body = cardEl.querySelector('.brief-body') || cardEl;
+  body.innerHTML = '<div class="brief-title" style="color:#71717a">Пропущено. Можешь заполнить профиль вручную 👤</div>';
 }
 
 function _updateNeurochemAction(action, reason) {
