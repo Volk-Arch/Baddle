@@ -57,6 +57,103 @@ explicit naming и filling gaps без noise от accumulated drift.
 
 ---
 
+## ⚡ Минимальный путь — ~15-25ч до working wave overlay
+
+**Spec длинный. Это не значит что implementation сложный.** Большая
+часть groups — **optional expansions** что добавляются по demand.
+
+**Если делать только critical path что делает Wave Overlay
+actually working и demonstrable** — нужно **4 things, ~15-25ч**:
+
+### 1. Один новый sensor modality (~5-10ч)
+
+Voice prosody (B3) — least invasive (microphone уже used для checkins),
+no hardware costs, дает immediate visible signal что **multi-modal
+работает**. Adds proper `SensorAdapter` pattern что enables future
+modalities through same interface.
+
+**Why это:** demonstrates wave concept beyond HRV. Substrate уже
+universal — добавление adapter + 4 sensor mappings в JSON.
+
+### 2. Health metrics minimal (~3-5ч)
+
+Three numbers что answer «работает ли wave concept»:
+- **I22 Resonance score** (real-time PLV) — для Phase 4 validation
+- **I20 Calibration progress** (lifetime 0-1) — насколько Baddle тебя знает
+- **I1 sync_error_ema_slow trend** — already есть, just expose
+
+**Why это:** дashboard показывает что substrate **actually
+calibrating**. Без этого wave concept abstract.
+
+### 3. Visualization basic (~3-5ч)
+
+Two viz что делают волны видимыми:
+- **H1 5-axis sync_error live chart** — где user-system расходятся
+- **H4 phase coherence pair** — два sinusoids overlap = resonance
+
+**Why это:** wave dynamics tangible. Один afternoon work что превращает
+abstract concept в visible reality.
+
+### 4. Soul file export endpoint (~3-5ч)
+
+**E1 minimal** — `GET /personality/export` returns serialized
+posteriors + adapter weights ~30-50 МБ. Encrypted. Demonstrate
+portability concept concretely.
+
+**Why это:** «soul file» не abstract concept — concrete file you
+can download, see size, transfer.
+
+---
+
+**Total core MVP: ~15-25ч** = **single weekend work** для working
+demonstrable Wave Overlay.
+
+**Что это даёт:**
+- Multi-modal sensor (proves concept extensibility)
+- Live metrics (proves substrate actually working)
+- Live visualization (proves wave dynamics tangible)
+- Portable soul file (proves personal layer concrete)
+
+**Demo-ready** для показа другому. **Validates direction** before
+investing в larger features.
+
+### Что **не нужно** для MVP
+
+| Group / Feature | Status | Когда делать |
+|---|---|---|
+| Group A wave-mediated LLM layer | Heavy refactor с А/B validation | После demonstrated value MVP |
+| Group C queryable хранилище | 5 separate API endpoints | Когда memory queries нужны |
+| Group F multi-scale explicit | Conceptually nice, not blocking | Когда multi-scale visualization adds clear value |
+| Group G generator continuous SDE | Major architectural shift | После validation что generator approach works |
+| Group I full 26 metrics | Most useful только когда specific issue | Add metrics by demand |
+| Group H heavy viz (spectrogram, FFT) | Aesthetic + heavy compute | When MVP demo grown audience |
+| Group K guest mode | Demo polish | Когда demo audience > 1 person |
+| Group L universal | ProgramBench separate project | Если другой domain действительно tackled |
+
+**Принцип:** **MVP сначала, expansion по demand**. Каждая group в spec
+existed как **option** не **roadmap commitment**.
+
+### Re-categorization existing groups
+
+| Tier | Groups | Total effort |
+|---|---|---|
+| **MVP (этот раздел)** | B3 audio + I (3 metrics) + H (2 viz) + E1 | ~15-25ч |
+| **Useful expansions** | E full (soul file polish), G1-G2 generator basic, B1/B2 sensors, D1 generic dissonance | ~30-50ч |
+| **Optional refinements** | C queryable, F multi-scale, H heavier viz, I full metric stack, J advanced | ~50-80ч |
+| **Speculative** | A wave-mediated LLM (needs validation), G full generator, K multi-user, L universal applications | ~100-200ч each domain |
+
+**Realistic ladder:**
+- **Step 1 (MVP):** 15-25ч → demonstrable working wave overlay
+- **Step 2 (если value clear):** +30-50ч → useful expansions, polished demo
+- **Step 3 (если sustained interest):** +50-80ч → richer concept implementation
+- **Step 4 (если other domains):** separate projects per domain
+
+**Не all at once.** Каждый step **validated** перед next. Spec есть
+**reference for what's possible**, не **commitment к 250-400ч full
+build**.
+
+---
+
 ## Концепция (recap из beседы)
 
 Память = не storage, а способность резонировать. Резонатор настраивает
