@@ -850,6 +850,52 @@ LLM в задачах требующих causal reasoning.
 primary use case Baddle сейчас. Universal application — **long-term
 vision** что architecturally enabled но separately investigated.
 
+### Multi-channel input — не суммировать, сохранять диссонанс
+
+**Тонкое место архитектуры что заслуживает явное упоминание.** Когда
+несколько модальностей (text, audio, video, HRV) одновременно идут в
+систему, **наивный подход — сложить их в один вектор и обновлять
+посterior**. Это **теряет информацию** о dissonance между ними.
+
+Example: text говорит «я спокоен», но voice prosody показывает stress.
+В summation эти signals могут взаимоуничтожиться → resonator получает
+«нейтральный шум». Информация о **противоречии теряется**.
+
+**Better:** подавать модальности как **независимые каналы** (e.g.
+32 channels: 8 для text axes, 8 для audio, 8 для video, 8 для HRV) в
+**network of coupled oscillators**. Внутренние осцилляторы пытаются
+синхронизироваться. Если каналы конфликтуют — phases не lock'ают,
+**phase variance высокая** → automatic dissonance detection.
+
+Это позволяет Baddle сказать: «Я чувствую противоречие между твоими
+словами и интонацией» — буквально через wave physics, не через
+hand-coded rules.
+
+**Это и есть selective attention via resonance**: noisy channels
+получают веса связей slably через Hebbian, reliable channels —
+сильнее. Attention mechanism через wave dynamics, не через softmax.
+
+### Скорость и hardware — wave core лёгкий
+
+**Важная практическая вещь:** wave core **fundamentally fast**.
+Matrix multiplication over 64-128 dimensions = миллисекунды на любом
+CPU. **CUDA не нужна для core dynamics.**
+
+Главные bottlenecks **не в волновой логике**, а в encoders:
+- Text encoder (sentence-transformer): ~10-50 ms
+- Audio encoder (librosa): ~5-20 ms
+- Video CLIP: ~100-300 ms (если real-time нужен — GPU help)
+- LLM response: ~500ms-5s (главный GPU consumer)
+
+**Wave core добавляет negligible latency** к existing flow. Плюс:
+вся wave architecture может работать **локально на ноутбуке**, даже
+Raspberry Pi для simple sensor combinations. Это **reinforces
+privacy/locality principle** — никаких mandatory cloud dependencies.
+
+Network size sweet spot — **64-128 internal oscillators** для personal
+AI. Соответствующий soul file ~30-50 МБ. До 256-512 OK на CPU без
+проблем (для ProgramBench-class задач если когда-то).
+
 ### Закладываем universal principle сразу — не retrofit потом
 
 **Critical architectural commitment.** Universal capability должна быть

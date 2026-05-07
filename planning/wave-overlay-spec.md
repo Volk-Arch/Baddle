@@ -152,6 +152,77 @@ existed как **option** не **roadmap commitment**.
 **reference for what's possible**, не **commitment к 250-400ч full
 build**.
 
+### ⚡ Performance characteristics — wave core lightweight
+
+**Critical для credibility и planning:** core wave dynamics
+**fundamentally fast**. Не requires GPU.
+
+| Component | Compute on CPU | GPU helps? |
+|---|---|---|
+| **Wave Core** (matrix algebra over 32-128 dim) | <1 ms per step | No — overhead больше benefit |
+| **Text encoder** (sentence-transformer MiniLM) | 10-50 ms | Yes, 3-5× faster |
+| **Audio encoder** (librosa features) | 5-20 ms | No — CPU sufficient |
+| **Video encoder MediaPipe** (face/gaze) | 30-100 ms | Yes, ~3× для real-time FPS |
+| **Video encoder CLIP** (scene) | 100-300 ms | Yes, critical для real-time |
+| **LLM response** | 500ms-5s | Yes, главный consumer GPU |
+
+**Key insights:**
+
+1. **Wave core itself**: matrix multiplication over N=64-128 dimensions
+   = ~4000-16000 ops per step. Modern CPU делает миллиарды ops/sec.
+   **Faster than blink. Always real-time.**
+
+2. **CUDA не нужна для core.** Передача данных в GPU memory имеет
+   overhead больше чем сам compute для tensors этого размера. **Это
+   как использовать грузовой поезд для перевозки чемодана через
+   улицу.**
+
+3. **Bottleneck — encoders + LLM.** Text encoder fast (CPU OK). Audio
+   librosa fast. Video CLIP — heaviest, может benefit от GPU. LLM —
+   primary GPU consumer.
+
+4. **Memory size scaling:**
+   - N=64: 64×64 = 4 KB matrix
+   - N=128: 16 KB
+   - N=256: 64 KB
+   - N=512: 256 KB
+   - **Soul file practically unaffected** by network size.
+
+5. **Latency budget total** для real-time interaction:
+   - Sensor → encoder → wave core → state vector: **~50-100 ms total**
+   - LLM call (если invoked): +500ms-5s
+   - **Wave core добавляет negligible latency** к existing LLM flow.
+
+**Implementation language: pure NumPy + optionally Numba JIT для hot
+loops.** Не нужен PyTorch/TensorFlow для core (overkill). Minimal
+dependencies, maximum portability — runs на любом ноутбуке, планшете,
+даже Raspberry Pi для simple sensors.
+
+**Это reinforces privacy / locality principle:** entire wave system
+runs локально без cloud. Только heavy LLM calls могут go remote API
+если quality demanded — но fundamental wave dynamics local-first.
+
+### Memory size sweet spot — N=64 to N=128
+
+Core internal oscillator network size choice:
+
+| N (oscillators) | Compute per step | Use case |
+|---|---|---|
+| 32 | <0.1 ms | Minimum viable. Basic axes only |
+| **64 (recommended)** | <0.5 ms | Sweet spot — adequate granularity, fast |
+| **128 (rich)** | ~1-2 ms | More semantic distinctions, hierarchical structure |
+| 256 | ~5-8 ms | Approach embedding dim, direct semantic mapping |
+| 512+ | ~20+ ms | Unnecessary для personal AI; only for ProgramBench-class problems |
+
+**Recommendation:** start с **N=64**. Upgrade к 128 когда (a) hierarchical
+multi-scale structure needed (G3), (b) LoRA adapter integration brings
+direct semantic embedding mapping, (c) measured PE noise indicates
+insufficient resolution.
+
+**Architectural property:** N can be increased **без soul file
+incompatibility**. Migration script просто extends weight matrix с
+zeros padding для new oscillators. They calibrate over time.
+
 ---
 
 ## Концепция (recap из beседы)
@@ -324,6 +395,68 @@ stream + median_person.json + update_personal pipeline уже universal.
 Adding modality = adapter + JSON entries. Slice 0g pattern designed for
 this; extending matches existing investment.
 
+#### B-architectural refinement: 32+ independent channels, не summation
+
+**Critical implementation detail.** Current spec implicit предполагает
+encoders aggregate contributions в unified state vector. Это **может
+терять dissonance information** между modalities — если text говорит
+«я спокоен» а voice prosody показывает stress, в summation они могут
+взаимоуничтожиться.
+
+**Better architecture: 32+ independent input channels feed network of
+coupled oscillators (Kuramoto-style):**
+
+```
+Sensors → Encoders → 32+ wave channels (independent)
+                              │
+                              ▼
+                   Network of coupled oscillators
+                   (W_in: input → 64 internal oscillators)
+                   (W_internal: oscillators interact)
+                              │
+                              ▼
+                   Internal state pattern (phases)
+                              │
+                              ▼
+                   Projection to state vector (cos of phases)
+```
+
+**Distribution example для 32 channels:**
+- 0-7: Text channels (semantic axes, emotion, rhythm, etc.)
+- 8-15: Audio channels (prosody, energy, tone)
+- 16-23: Video channels (gaze, micro-expression, scene)
+- 24-31: Body channels (HRV, EEG если есть)
+
+**What this enables:**
+
+1. **Dissonance detection** — если channel 5 (voice) колеблется в
+   противофазе с channel 1 (text), внутренние осцилляторы не могут
+   синхронизироваться → **высокая phase variance** → automatic
+   detection «I feel a contradiction между words and tone». Не
+   averaged out.
+
+2. **Selective attention via Hebbian** — постоянно noisy channels
+   (e.g. background audio) get connection weights weakened naturally.
+   Reliable channels (HRV) get strengthened. **Attention mechanism
+   через wave physics**, не softmax.
+
+3. **Scalability** — adding new sensor (EEG = 4 new channels, gaze =
+   2 new channels) = просто increase n_inputs + extend W_in matrix.
+   **Zero core code change.**
+
+**Implementation для existing PersonalState:**
+- Sensor stream продолжает unified pipeline (one entry point)
+- Внутри multi_modal aggregator **не collapse'ит к single observation**
+  before Bayesian update
+- Each channel update'ит **свою группу posterior axes** через own
+  sensor weights
+- **Cross-channel coherence detected** через посterior co-activation
+  patterns
+
+**Effort:** ~3-5ч refactor `update_personal` принимать independent
+channel list + phase-aware aggregation. **Не breaking change** —
+existing single-aggregate path continues works as fallback.
+
 ### Группа C — Queryable wave хранилище (новая для Baddle)
 
 **Это самая концептуально сильная часть.** Сейчас Baddle хранит graph
@@ -459,6 +592,76 @@ Night cycle уже implemented. Reframe explicitly как resonance replay:
 ночью «играть» daily pattern на slowed tempo, deepen канавки. Это
 **existing functionality более sharp framing** — не new code, обновить
 docstrings + understanding.
+
+**F3. TimeOscillator — время как явная волна (концептуальный shift).**
+
+Currently время implicit через `expectation_by_tod` EMAs (статическая
+table). **Better: явный TimeOscillator class** что tics независимо от
+external sensors. Phase modulates другие oscillator natural frequencies.
+
+```python
+class TimeOscillator:
+    """
+    Явный осциллятор времени.
+    Тикает независимо от sensors с фиксированной частотой.
+    Phase modulates internal oscillators в loop_engine.
+    """
+    def __init__(self, period_hours=24.0):
+        self.period = period_hours * 3600  # секунд
+        self.phase = 0.0
+
+    def step(self, dt_seconds):
+        angular_velocity = 2 * np.pi / self.period
+        self.phase += angular_velocity * dt_seconds
+        self.phase %= 2 * np.pi
+
+    def get_modulation_vector(self) -> np.ndarray:
+        """Cyclical encoding фазы времени для feeding в state."""
+        return np.array([
+            np.sin(self.phase),       # Циркадный (день/ночь)
+            np.cos(self.phase),       # Сдвиг фазы
+            np.sin(self.phase * 2),   # Ультрадианный (peak activity)
+            np.cos(self.phase * 2),
+        ])
+```
+
+**Multi-period nested oscillators:**
+- **Circadian** (period = 24ч) — sleep/wake cycle, cortisol curve
+- **Ultradian** (period = 90 min) — focus/rest cycles
+- **Infradian** (period = 7 days) — work week / weekend rhythm
+- **Seasonal** (period = months) — long-term mood patterns
+
+Каждый period — own phase. Total time vector = concatenation.
+
+**Что это даёт сверх current EMAs:**
+
+1. **Predictive prior** — система **ожидает** что arousal должен
+   расти утром, падать вечером. Если реальные данные совпадают →
+   resonance (low PE). Если отличаются (high arousal в 3 ночи) →
+   dissonance signaled automatically.
+
+2. **Modulation other oscillators** — TimeOscillator's phase влияет
+   на natural frequencies loop_engine oscillators:
+   - Утром R1_Flow easier to enter (higher base frequency)
+   - Вечером B3_Recovery dominant (lower threshold)
+   - Это implements hardcoded biorhythm tuning **dynamically**
+
+3. **Phase-aware memory recall** — при resonance_recall (C1) учитывается
+   phase distance во времени, не только timestamp. «Что я делал в эту
+   фазу 24-часового цикла?» — different from «что я делал вчера в это
+   время».
+
+4. **Cross-scale coupling visible** — fast oscillator stress sustained
+   may «pull» mid-scale daily mood phase (cumulative fatigue effect).
+   Это и есть G3 coupled oscillators between scales но **с time как
+   primary slow driver**.
+
+**Effort:** ~3-5ч (TimeOscillator class + integration в loop_engine
+modulation + minor sensor stream link). Builds on Group F1 foundation.
+
+**Это уже covered концептуально в Group G3** (multi-scale coupled
+oscillators) но **TimeOscillator explicit** делает реализацию
+concrete.
 
 ### Группа G — Generator (active wave production)
 
