@@ -1,0 +1,287 @@
+"""Visualization для wave_overlay_mvp.
+
+Запускает сессию (с custom inputs или random) и сохраняет 2x2 figure:
+  - top-left:  phase_variance over time — dissonance dynamics
+  - top-right: state_norm over time — overall activation
+  - bottom-left: oscillator phase distribution (polar) — final snapshot
+  - bottom-right: W_in heatmap — input → oscillator coupling
+                  (стрелки selective attention после Hebbian update)
+
+Plus optional comparison mode — двух session'ов parallel: noise vs structured.
+
+Usage:
+    python visualize.py                  # noise demo, save to wave_dynamics.png
+    python visualize.py --compare        # noise vs structured side-by-side
+    python visualize.py --live           # live updating plot (matplotlib animation)
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import Callable, Optional
+
+import numpy as np
+
+import matplotlib
+import matplotlib.pyplot as plt
+
+from wave_overlay_mvp import (
+    DIM_INTERNAL,
+    AudioAdapter,
+    HRVAdapter,
+    MultiChannelResonator,
+    ResonatorMemory,
+    TextAdapter,
+    UniversalEncoder,
+    VideoAdapter,
+    WaveGenerator,
+)
+
+
+# ── Session runners ──────────────────────────────────────────────────────
+
+def run_session(
+    n_ticks: int,
+    input_fn: Callable[[int], dict],
+    seed: Optional[int] = 42,
+    label: str = "session",
+) -> dict:
+    """Run wave session, collect trajectory.
+
+    input_fn(tick) → {text, audio, hrv, video} dict для encoder.
+    Returns: {phase_variance, state_norm, final_phases, W_in, questions, label}
+    """
+    encoder = UniversalEncoder([
+        TextAdapter(),
+        AudioAdapter(),
+        HRVAdapter(),
+        VideoAdapter(),
+    ])
+    resonator = MultiChannelResonator(
+        n_input_channels=encoder.total_channels,
+        seed=seed,
+    )
+    memory = ResonatorMemory()
+    generator = WaveGenerator(resonator, memory, cooldown_seconds=0.5)
+
+    phase_vars = []
+    state_norms = []
+    questions = []
+
+    for tick in range(n_ticks):
+        modality = input_fn(tick)
+        channels = encoder.encode(**modality)
+
+        s_before = resonator.state().copy()
+        resonator.step(channels, dt=0.1)
+        s_after = resonator.state()
+
+        action = modality.get('text') or "silent"
+        memory.add(s_before, action, s_after, resonator.time_osc.vector())
+
+        if tick % 5 == 0:
+            resonator.hebbian_update(channels)
+
+        phase_vars.append(resonator.phase_variance())
+        state_norms.append(float(np.linalg.norm(s_after)))
+
+        q = generator.maybe_emit_question()
+        if q:
+            questions.append((tick, q))
+
+    final_phases = np.array([osc.phase for osc in resonator.oscillators])
+
+    return {
+        'label': label,
+        'phase_variance': np.array(phase_vars),
+        'state_norm': np.array(state_norms),
+        'final_phases': final_phases,
+        'W_in': resonator.W_in.copy(),
+        'questions': questions,
+    }
+
+
+def noise_input(tick: int) -> dict:
+    """Conflicting modalities — text says calm, voice loud, HRV stressed.
+
+    Это ТОТ САМЫЙ scenario из spec'а:
+      «text calm + voice stressed = average noise, информация теряется»
+    при premature aggregation. С multi-channel, разные модальности
+    contribute conflicting signals → oscillators не lock → high phase variance.
+    """
+    return {
+        # Text говорит «calm» — low-energy semantic
+        'text': "calm relaxed peaceful" if tick % 3 == 0 else None,
+        # Voice loud + variable — high energy, high variance
+        'audio': np.random.randn(50) * 0.8 + 1.5,  # high mean + high noise
+        # HRV stressed (low — высокий sympathetic tone)
+        'hrv': float(0.15 + 0.05 * np.random.randn()),
+        'video': None,
+    }
+
+
+def structured_input(tick: int) -> dict:
+    """Coherent excitement — все модальности соглашаются.
+
+    Audio loud + energetic, text excited, HRV elevated coherent.
+    Все три channels дают consistent «active engaged state» — oscillators
+    sync через coherent external drive → low phase variance.
+    """
+    return {
+        'text': "excited engaged active" if tick % 3 == 0 else None,
+        # Voice loud + энергичный — но coherent (low noise)
+        'audio': np.random.randn(50) * 0.1 + 1.5,  # high energy, low variance
+        # HRV elevated coherent (high — vagal tone normal under engagement)
+        'hrv': float(0.75 + 0.02 * np.random.randn()),
+        'video': None,
+    }
+
+
+# ── Plotting ─────────────────────────────────────────────────────────────
+
+def plot_session(result: dict, ax_grid: list, color: str = '#4f46e5') -> None:
+    """Render one session into 4 axes.
+
+    ax_grid: [phase_var_ax, state_norm_ax, polar_ax, heatmap_ax]
+    """
+    label = result['label']
+
+    # 1. Phase variance over time
+    ax = ax_grid[0]
+    ax.plot(result['phase_variance'], color=color, lw=1.5, label=label)
+    ax.axhline(0.7, color='#ef4444', ls='--', lw=0.8, alpha=0.5, label='dissonance threshold')
+    ax.set_ylim(0, 1)
+    ax.set_xlabel('tick')
+    ax.set_ylabel('phase variance')
+    ax.set_title(f'Dissonance dynamics — {label}')
+    ax.legend(loc='lower right', fontsize=8)
+    ax.grid(True, alpha=0.3)
+
+    # 2. State norm over time
+    ax = ax_grid[1]
+    ax.plot(result['state_norm'], color=color, lw=1.5, label=label)
+    ax.set_xlabel('tick')
+    ax.set_ylabel('||state||')
+    ax.set_title(f'Activation level — {label}')
+    ax.grid(True, alpha=0.3)
+
+    # 3. Final oscillator phases (polar)
+    ax = ax_grid[2]
+    phases = result['final_phases']
+    radii = np.ones_like(phases)
+    ax.scatter(phases, radii, c=color, s=20, alpha=0.6)
+    # Mean direction (resultant vector)
+    complex_sum = np.exp(1j * phases).mean()
+    mean_phase = np.angle(complex_sum)
+    coherence = np.abs(complex_sum)
+    ax.plot([0, mean_phase], [0, coherence], color='#ef4444', lw=2,
+            label=f'R={coherence:.2f}')
+    ax.set_ylim(0, 1.1)
+    ax.set_yticks([])  # hide radial ticks
+    ax.set_title(f'Phase distribution — {label}')
+    ax.legend(loc='lower right', fontsize=8)
+
+    # 4. W_in heatmap (input channels × oscillators)
+    ax = ax_grid[3]
+    im = ax.imshow(result['W_in'], aspect='auto', cmap='RdBu_r',
+                   vmin=-0.3, vmax=0.3, interpolation='nearest')
+    ax.set_xlabel('input channel')
+    ax.set_ylabel('oscillator')
+    ax.set_title(f'W_in (after Hebbian) — {label}')
+    # Channel group separators (text 0-7 / audio 8-15 / hrv 16-23 / video 24-31)
+    for x in [8, 16, 24]:
+        ax.axvline(x - 0.5, color='black', lw=0.5, alpha=0.3)
+
+
+def figure_single(result: dict, save_path: Optional[str] = None) -> None:
+    """2×2 grid — one session."""
+    fig = plt.figure(figsize=(12, 9))
+    gs = fig.add_gridspec(2, 2, hspace=0.35, wspace=0.25)
+
+    ax_phase = fig.add_subplot(gs[0, 0])
+    ax_norm = fig.add_subplot(gs[0, 1])
+    ax_polar = fig.add_subplot(gs[1, 0], projection='polar')
+    ax_heat = fig.add_subplot(gs[1, 1])
+
+    plot_session(result, [ax_phase, ax_norm, ax_polar, ax_heat])
+
+    fig.suptitle(f'Wave Overlay MVP — {result["label"]}', fontsize=13, weight='bold')
+
+    if save_path:
+        fig.savefig(save_path, dpi=120, bbox_inches='tight')
+        print(f"Saved: {save_path}")
+    return fig
+
+
+def figure_compare(results: list[dict], save_path: Optional[str] = None) -> None:
+    """4×2 grid — два sessions side-by-side для сравнения dynamics."""
+    n = len(results)
+    fig = plt.figure(figsize=(7 * n, 9))
+    gs = fig.add_gridspec(2, 2 * n, hspace=0.35, wspace=0.3)
+
+    colors = ['#4f46e5', '#10b981', '#f59e0b', '#ec4899']
+
+    for i, result in enumerate(results):
+        col_left = 2 * i
+        col_right = 2 * i + 1
+        ax_phase = fig.add_subplot(gs[0, col_left])
+        ax_norm = fig.add_subplot(gs[0, col_right])
+        ax_polar = fig.add_subplot(gs[1, col_left], projection='polar')
+        ax_heat = fig.add_subplot(gs[1, col_right])
+        plot_session(result, [ax_phase, ax_norm, ax_polar, ax_heat],
+                     color=colors[i % len(colors)])
+
+    fig.suptitle('Wave Overlay MVP — Noise vs Structured input', fontsize=14, weight='bold')
+
+    if save_path:
+        fig.savefig(save_path, dpi=120, bbox_inches='tight')
+        print(f"Saved: {save_path}")
+    return fig
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--compare', action='store_true',
+                        help='Side-by-side noise vs structured')
+    parser.add_argument('--ticks', type=int, default=200,
+                        help='Number of ticks (default 200)')
+    parser.add_argument('--show', action='store_true',
+                        help='Show interactive window (default just save)')
+    parser.add_argument('--out', type=str, default=None,
+                        help='Output PNG path (default wave_dynamics[_compare].png)')
+    args = parser.parse_args()
+
+    if args.compare:
+        print(f"Running noise session ({args.ticks} ticks)...")
+        noise_result = run_session(args.ticks, noise_input, seed=42, label='noise')
+        print(f"Running structured session ({args.ticks} ticks)...")
+        structured_result = run_session(args.ticks, structured_input, seed=42, label='structured')
+
+        out = args.out or 'wave_dynamics_compare.png'
+        figure_compare([noise_result, structured_result], save_path=out)
+
+        print("\n=== Comparison ===")
+        for r in [noise_result, structured_result]:
+            v = r['phase_variance']
+            print(f"  {r['label']:12} phase_var: mean={v.mean():.3f} "
+                  f"final={v[-1]:.3f}  questions: {len(r['questions'])}")
+    else:
+        print(f"Running noise session ({args.ticks} ticks)...")
+        result = run_session(args.ticks, noise_input, seed=42, label='noise')
+
+        out = args.out or 'wave_dynamics.png'
+        figure_single(result, save_path=out)
+
+    if args.show:
+        plt.show()
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, 'reconfigure'):
+        try:
+            sys.stdout.reconfigure(encoding='utf-8')
+        except Exception:
+            pass
+    main()

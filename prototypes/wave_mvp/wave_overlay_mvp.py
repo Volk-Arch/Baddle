@@ -37,7 +37,14 @@ DIM_INTERNAL = 64           # Internal oscillator network size
 N_INPUT_CHANNELS = 32       # Independent input channels (no premature aggregation)
 DT = 0.05                   # Default time step (seconds)
 NOISE_BASELINE = 0.01       # Stochastic exploration (G1 SDE noise term)
-COUPLING_K = 0.1            # Kuramoto coupling strength
+
+# Kuramoto coupling strength. Critical value Kc = 2/π × σ_frequencies.
+# С natural frequency uniform[0.5, 2.0] (σ ≈ 0.43), Kc ≈ 0.27. К=0.3 чуть
+# above critical — oscillators могут синхронизироваться при coherent
+# input, scattered при conflicting. K=0.1 (initial value) был ниже Kc —
+# sync impossible regardless of input. Tune up если хочется sharper
+# difference между coherent vs noise.
+COUPLING_K = 0.3
 HEBBIAN_LR = 0.005          # Learning rate для weight updates
 MEMORY_CAPACITY = 1000      # Max stored memory entries
 
@@ -247,15 +254,46 @@ class MultiChannelResonator:
         self.dim = dim_internal
         self.n_inputs = n_input_channels
 
-        # Internal oscillators с random natural frequencies
+        # Internal oscillators с natural frequencies в narrow band вокруг 1.0.
+        # Wide band (0.5-2.0 σ≈0.43) делает sync impossible с разумным K —
+        # oscillators desync from frequency spread alone. Narrow band (0.95-1.05
+        # σ≈0.03) даёт Kc ≈ 0.02, K=0.3 well above. Sync emerges от coherent
+        # input, scatter — от conflicting. Если хочется sharper diversity для
+        # representation richness — расширь band обратно с adjusted K.
         self.oscillators = [
-            Oscillator(freq=float(np.random.uniform(0.5, 2.0)))
+            Oscillator(freq=float(np.random.uniform(0.95, 1.05)))
             for _ in range(dim_internal)
         ]
 
-        # Coupling matrices
-        self.W_in = np.random.randn(dim_internal, n_input_channels) * 0.05
-        self.W_internal = np.random.randn(dim_internal, dim_internal) * 0.01
+        # Input projection (32-channel input → 64 oscillator drive). Hebbian-learnable.
+        #
+        # Block-structured init: oscillators 0..15 listen mainly к channels 0-7
+        # (text), 16..31 к 8-15 (audio), 32..47 к 16-23 (hrv), 48..63 к 24-31
+        # (video). Cross-modality weights × 0.1 weaker. Это создаёт modality-
+        # specialized oscillator groups (как visual cortex / auditory cortex
+        # в биологии). При conflicting modalities — text-osc'ы syncate с text
+        # signal, audio-osc'ы с audio, и они расходятся между группами →
+        # high phase variance. При coherent — все oscillators получают
+        # similar effective drive → sync.
+        #
+        # Без block structure (fully random W_in) modalities эффективно
+        # averaged через каждого oscillator — conflict detection теряется.
+        n_per_modality = dim_internal // 4
+        self.W_in = np.random.randn(dim_internal, n_input_channels) * 0.005  # weak baseline
+        for mod_idx in range(4):  # 4 modalities × 8 channels = 32
+            osc_start = mod_idx * n_per_modality
+            osc_end = osc_start + n_per_modality
+            ch_start = mod_idx * 8
+            ch_end = ch_start + 8
+            # Strong within-modality coupling
+            self.W_in[osc_start:osc_end, ch_start:ch_end] = (
+                np.random.randn(n_per_modality, 8) * 0.1
+            )
+        # Internal coupling — classical Kuramoto mean field (uniform all-to-all).
+        # W_internal kept для future structured network topology, но текущая
+        # implementation использует mean field для clean sync threshold behavior.
+        # All-to-all c равными весами — самый понятный baseline.
+        self.W_internal = np.ones((dim_internal, dim_internal)) / dim_internal
         np.fill_diagonal(self.W_internal, 0)
 
         # Time oscillator (multi-period)
