@@ -20,15 +20,31 @@ Minimal runnable код что демонстрирует core architecture из
 ## Запуск
 
 ```bash
-# Install dependencies
+# Core dependencies (always)
 pip install numpy pytest
 
-# Run demo (simulated session)
+# Visualization
+pip install matplotlib
+
+# Real text adapter (sentence-transformer model ~80MB)
+pip install sentence-transformers
+
+# Run demo (simulated session с stub adapters)
 python wave_overlay_mvp.py
 
-# Run tests
+# Run tests (51 tests, ~0.3s)
 python -m pytest test_wave_overlay_mvp.py -v
+
+# Side-by-side comparison: coherent vs conflict (stub text)
+python visualize.py --compare --ticks 200
+
+# С real sentence-transformer text adapter (3-way: coherent / conflict / chaos)
+python visualize.py --compare --real-text --ticks 200
 ```
+
+Output: `wave_dynamics_compare.png` (или `_real.png`). 4×n grid с phase
+variance / activation level / polar phase distribution / W_in heatmap
+для каждого scenario.
 
 ## Что демонстрирует
 

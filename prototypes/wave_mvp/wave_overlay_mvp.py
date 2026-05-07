@@ -351,15 +351,41 @@ class MultiChannelResonator:
         return np.array([osc.projection for osc in self.oscillators])
 
     def phase_variance(self) -> float:
-        """Circular variance: 0 = all in sync, 1 = max scattered.
+        """Global circular variance: 0 = all in sync, 1 = max scattered.
 
-        High variance = oscillators NOT synchronized = dissonance в input.
-        Auto-detection без hand-coded rules.
+        High variance = oscillators NOT synchronized = inter-modality dissonance.
+        Detects modality-level conflict (text says calm + audio loud + HRV
+        stress) поскольку modality-specialized osc groups (0-15 text, 16-31
+        audio, 32-47 hrv, 48-63 video) расходятся между собой.
+
+        Не detects within-modality semantic chaos (text rotates topics) —
+        для этого см. per_modality_variance().
         """
         phases = np.array([osc.phase for osc in self.oscillators])
-        # |mean(e^(i·phase))| close to 1 = synced; close to 0 = scattered
         complex_sum = np.exp(1j * phases).mean()
         return float(1.0 - np.abs(complex_sum))
+
+    def per_modality_variance(self, n_per_modality: Optional[int] = None) -> dict:
+        """Phase variance внутри каждой modality-specialized oscillator group.
+
+        Default 4 groups × 16 oscillators (modality block from W_in init).
+        High variance в одной group = within-modality disorder (e.g.
+        rotating semantic topics в text). Useful complement to global
+        phase_variance для distinguishing inter- vs intra-modality dissonance.
+
+        Returns: {'text': v0, 'audio': v1, 'hrv': v2, 'video': v3}
+        """
+        if n_per_modality is None:
+            n_per_modality = self.dim // 4
+        modality_names = ['text', 'audio', 'hrv', 'video']
+        result = {}
+        for mod_idx, name in enumerate(modality_names):
+            start = mod_idx * n_per_modality
+            end = start + n_per_modality
+            phases = np.array([osc.phase for osc in self.oscillators[start:end]])
+            complex_sum = np.exp(1j * phases).mean()
+            result[name] = float(1.0 - np.abs(complex_sum))
+        return result
 
     def hebbian_update(self, input_channels: np.ndarray, lr: float = HEBBIAN_LR) -> None:
         """Strengthen W_in где input channel и oscillator projection co-vary.

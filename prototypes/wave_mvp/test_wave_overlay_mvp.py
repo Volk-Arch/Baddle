@@ -248,6 +248,28 @@ def test_resonator_phase_variance_bounded():
     assert 0.0 <= v <= 1.0
 
 
+def test_resonator_per_modality_variance_keys_and_bounds():
+    """per_modality_variance returns 4 modality keys, each ∈ [0, 1]."""
+    r = MultiChannelResonator(seed=42)
+    pm = r.per_modality_variance()
+    assert set(pm.keys()) == {'text', 'audio', 'hrv', 'video'}
+    for name, v in pm.items():
+        assert 0.0 <= v <= 1.0, f"{name} out of bounds: {v}"
+
+
+def test_resonator_per_modality_synced_groups_low_variance():
+    """Если каждая modality group sync'ed (all phases same), per-mod variance ≈ 0."""
+    r = MultiChannelResonator(seed=42)
+    n_per = r.dim // 4
+    for mod_idx in range(4):
+        phase_for_group = mod_idx * 0.5  # different phase per group
+        for i in range(mod_idx * n_per, (mod_idx + 1) * n_per):
+            r.oscillators[i].phase = phase_for_group
+    pm = r.per_modality_variance()
+    for name, v in pm.items():
+        assert v < 0.05, f"{name} variance too high for synced group: {v}"
+
+
 def test_resonator_phase_variance_meaningful():
     """Synchronized oscillators → low variance. Random → higher."""
     # Force all phases to нуль — should give variance ≈ 0

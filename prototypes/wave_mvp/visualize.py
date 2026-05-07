@@ -45,14 +45,22 @@ def run_session(
     input_fn: Callable[[int], dict],
     seed: Optional[int] = 42,
     label: str = "session",
+    use_real_text: bool = False,
 ) -> dict:
     """Run wave session, collect trajectory.
 
     input_fn(tick) → {text, audio, hrv, video} dict для encoder.
+    use_real_text: если True — RealTextAdapter (sentence-transformer ~80MB
+    model). Otherwise stub TextAdapter (hash → sin pattern).
     Returns: {phase_variance, state_norm, final_phases, W_in, questions, label}
     """
+    if use_real_text:
+        from text_adapter_real import RealTextAdapter
+        text_adapter = RealTextAdapter()
+    else:
+        text_adapter = TextAdapter()
     encoder = UniversalEncoder([
-        TextAdapter(),
+        text_adapter,
         AudioAdapter(),
         HRVAdapter(),
         VideoAdapter(),
@@ -66,6 +74,7 @@ def run_session(
 
     phase_vars = []
     state_norms = []
+    per_mod_history = []
     questions = []
 
     for tick in range(n_ticks):
@@ -84,6 +93,7 @@ def run_session(
 
         phase_vars.append(resonator.phase_variance())
         state_norms.append(float(np.linalg.norm(s_after)))
+        per_mod_history.append(resonator.per_modality_variance())
 
         q = generator.maybe_emit_question()
         if q:
@@ -91,30 +101,60 @@ def run_session(
 
     final_phases = np.array([osc.phase for osc in resonator.oscillators])
 
+    per_mod_arrays = {
+        k: np.array([h[k] for h in per_mod_history])
+        for k in (per_mod_history[0].keys() if per_mod_history else [])
+    }
     return {
         'label': label,
         'phase_variance': np.array(phase_vars),
         'state_norm': np.array(state_norms),
+        'per_modality': per_mod_arrays,
         'final_phases': final_phases,
         'W_in': resonator.W_in.copy(),
         'questions': questions,
     }
 
 
+# Variety текстов для real adapter (вместо одного повторяющегося).
+# Каждая категория описывает одно состояние через разные слова — semantic
+# embeddings будут close внутри категории, distant между.
+CALM_TEXTS = [
+    "calm relaxed peaceful breathing slowly",
+    "feeling settled and grounded",
+    "soft mindful awareness of the present",
+    "gentle quiet content state of mind",
+    "tranquil restful unhurried moment",
+]
+EXCITED_TEXTS = [
+    "excited engaged actively involved",
+    "vibrant energetic enthusiastic attention",
+    "alive sharp focused on the task",
+    "buzzing alert ready for action",
+    "intense involved energized purposeful",
+]
+ANXIOUS_TEXTS = [
+    "I feel anxious about the deadline",
+    "worried tense stressed about everything",
+    "racing thoughts cant slow down",
+    "overwhelmed pressure heart pounding",
+    "edgy restless cant settle down",
+]
+
+
 def noise_input(tick: int) -> dict:
     """Conflicting modalities — text says calm, voice loud, HRV stressed.
 
-    Это ТОТ САМЫЙ scenario из spec'а:
-      «text calm + voice stressed = average noise, информация теряется»
-    при premature aggregation. С multi-channel, разные модальности
-    contribute conflicting signals → oscillators не lock → high phase variance.
+    Это сценарий из spec: «text calm + voice stressed = average noise»
+    при premature aggregation. С multi-channel modalities contribute
+    conflicting signals → oscillators не lock → high phase variance.
     """
+    text = None
+    if tick % 3 == 0:
+        text = CALM_TEXTS[(tick // 3) % len(CALM_TEXTS)]
     return {
-        # Text говорит «calm» — low-energy semantic
-        'text': "calm relaxed peaceful" if tick % 3 == 0 else None,
-        # Voice loud + variable — high energy, high variance
-        'audio': np.random.randn(50) * 0.8 + 1.5,  # high mean + high noise
-        # HRV stressed (low — высокий sympathetic tone)
+        'text': text,
+        'audio': np.random.randn(50) * 0.8 + 1.5,
         'hrv': float(0.15 + 0.05 * np.random.randn()),
         'video': None,
     }
@@ -123,16 +163,37 @@ def noise_input(tick: int) -> dict:
 def structured_input(tick: int) -> dict:
     """Coherent excitement — все модальности соглашаются.
 
-    Audio loud + energetic, text excited, HRV elevated coherent.
-    Все три channels дают consistent «active engaged state» — oscillators
+    Audio loud + энергичный, text excited, HRV elevated coherent.
+    Все три channels дают consistent active engaged state — oscillators
     sync через coherent external drive → low phase variance.
     """
+    text = None
+    if tick % 3 == 0:
+        text = EXCITED_TEXTS[(tick // 3) % len(EXCITED_TEXTS)]
     return {
-        'text': "excited engaged active" if tick % 3 == 0 else None,
-        # Voice loud + энергичный — но coherent (low noise)
-        'audio': np.random.randn(50) * 0.1 + 1.5,  # high energy, low variance
-        # HRV elevated coherent (high — vagal tone normal under engagement)
+        'text': text,
+        'audio': np.random.randn(50) * 0.1 + 1.5,
         'hrv': float(0.75 + 0.02 * np.random.randn()),
+        'video': None,
+    }
+
+
+def chaos_input(tick: int) -> dict:
+    """Semantic chaos — text rotates через unrelated topics.
+
+    Real text adapter покажет high cosine distance между consecutive
+    texts. Tests dissonance detection beyond modality conflict —
+    within-modality semantic disorder.
+    """
+    pool = CALM_TEXTS + EXCITED_TEXTS + ANXIOUS_TEXTS
+    text = None
+    if tick % 3 == 0:
+        idx = (tick * 7 + 13) % len(pool)
+        text = pool[idx]
+    return {
+        'text': text,
+        'audio': np.random.randn(50) * 0.5 + (1.0 + np.sin(tick * 0.3)),
+        'hrv': float(0.5 + 0.4 * np.sin(tick * 0.4 + np.random.randn() * 0.3)),
         'video': None,
     }
 
@@ -244,34 +305,51 @@ def figure_compare(results: list[dict], save_path: Optional[str] = None) -> None
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--compare', action='store_true',
-                        help='Side-by-side noise vs structured')
+                        help='Side-by-side noise vs structured (vs chaos если real-text)')
+    parser.add_argument('--real-text', action='store_true',
+                        help='Use sentence-transformer TextAdapter (~80MB model)')
     parser.add_argument('--ticks', type=int, default=200,
                         help='Number of ticks (default 200)')
     parser.add_argument('--show', action='store_true',
                         help='Show interactive window (default just save)')
     parser.add_argument('--out', type=str, default=None,
-                        help='Output PNG path (default wave_dynamics[_compare].png)')
+                        help='Output PNG path')
     args = parser.parse_args()
 
     if args.compare:
-        print(f"Running noise session ({args.ticks} ticks)...")
-        noise_result = run_session(args.ticks, noise_input, seed=42, label='noise')
-        print(f"Running structured session ({args.ticks} ticks)...")
-        structured_result = run_session(args.ticks, structured_input, seed=42, label='structured')
+        scenarios = [
+            ('coherent (excited+loud+HRV-up)', structured_input),
+            ('conflict (calm+loud+HRV-stress)', noise_input),
+        ]
+        if args.real_text:
+            scenarios.append(('chaos (rotating topics)', chaos_input))
 
-        out = args.out or 'wave_dynamics_compare.png'
-        figure_compare([noise_result, structured_result], save_path=out)
+        results = []
+        for label, fn in scenarios:
+            print(f"Running {label} session ({args.ticks} ticks)...")
+            r = run_session(args.ticks, fn, seed=42, label=label,
+                            use_real_text=args.real_text)
+            results.append(r)
+
+        suffix = '_real' if args.real_text else ''
+        out = args.out or f'wave_dynamics_compare{suffix}.png'
+        figure_compare(results, save_path=out)
 
         print("\n=== Comparison ===")
-        for r in [noise_result, structured_result]:
+        for r in results:
             v = r['phase_variance']
-            print(f"  {r['label']:12} phase_var: mean={v.mean():.3f} "
+            pm = r['per_modality']
+            pm_final = {k: arr[-1] for k, arr in pm.items()}
+            print(f"  {r['label']:40} phase_var: mean={v.mean():.3f} "
                   f"final={v[-1]:.3f}  questions: {len(r['questions'])}")
+            print(f"    {' '*40} per-mod final: text={pm_final.get('text',0):.2f} "
+                  f"audio={pm_final.get('audio',0):.2f} hrv={pm_final.get('hrv',0):.2f} video={pm_final.get('video',0):.2f}")
     else:
-        print(f"Running noise session ({args.ticks} ticks)...")
-        result = run_session(args.ticks, noise_input, seed=42, label='noise')
-
-        out = args.out or 'wave_dynamics.png'
+        print(f"Running default session ({args.ticks} ticks)...")
+        result = run_session(args.ticks, noise_input, seed=42, label='conflict',
+                             use_real_text=args.real_text)
+        suffix = '_real' if args.real_text else ''
+        out = args.out or f'wave_dynamics{suffix}.png'
         figure_single(result, save_path=out)
 
     if args.show:
