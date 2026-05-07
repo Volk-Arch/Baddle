@@ -622,3 +622,40 @@ async function graphDetailElaborateSend() {
   graphSaveUndo();
   graphUpdateView(d);
 }
+async function graphAsk(idx) {
+  const node = graphData.nodes[idx];
+  if (!node) return;
+  const params = graphGetParams();
+  const res = await fetch('/graph/studio/generate', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      mode: 'freeform', index: idx, text: node.text,
+      instruction: 'Idea: ' + node.text + '\n\nGenerate ONE probing question that challenges this idea or reveals a hidden assumption. Just the question, nothing else.',
+      temp: 0.9, top_k: 40, max_tokens: 1000,
+      lang: document.getElementById('lang-select').value,
+    })
+  });
+  const d = await res.json();
+  if (d.variants && d.variants.length > 0) {
+    graphSaveUndo();
+    const r2 = await fetch('/graph/studio/apply-child', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ index: idx, text: d.variants[0].text, type: 'elaborate', ...params })
+    });
+    const d2 = await r2.json();
+    if (!d2.error) {
+      graphUpdateView(d2);
+      const qIdx = graphData.nodes.length - 1;
+      fetch('/graph/set-type', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({index: qIdx, type: 'question'})
+      }).catch(() => {});
+      if (graphData.nodes[qIdx]) graphData.nodes[qIdx].type = 'question';
+      graphDrawSvg();
+      graphShowDetail(qIdx);
+    }
+  }
+}
