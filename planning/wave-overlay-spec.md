@@ -65,35 +65,37 @@ explicit naming и filling gaps без noise от accumulated drift.
 ### Step 0 — Reference implementation (~30 мин setup)
 
 **Перед любой Baddle integration работой:** запустить
-`prototypes/wave_mvp/` — standalone reference что демонстрирует **всё
-core architecture в ~500 LOC pure NumPy**:
+`prototypes/wave_mvp_free/` — relation-primitive reference, parameter-free:
 
 ```bash
-cd prototypes/wave_mvp
-pip install numpy pytest
-python wave_overlay_mvp.py        # demo simulated session
-python -m pytest -v                # 41 tests, ~1 second
+cd prototypes/wave_mvp_free
+pip install numpy sentence-transformers matplotlib
+python demo.py            # interactive REPL
+python demo_test.py       # smoke test, 100% reverse recall
+python behavioral_test.py # ontology criteria validation
 ```
 
 **Что демонстрирует:**
-- `MultiChannelResonator` — 32-channel input, 64 coupled oscillators (Kuramoto)
-- `TimeOscillator` — circadian / ultradian / infradian periods explicit
-- `SensorAdapter` Protocol — universal interface (TextAdapter, AudioAdapter, HRVAdapter, VideoAdapter stubs)
-- `UniversalEncoder` — channel concatenation (no premature aggregation)
-- `ResonatorMemory` — Action Memory с cosine similarity recall
-- `WaveGenerator` — G1 SDE noise + G2 rollouts (snapshot/restore) + G4 spontaneous questions
-- Phase variance metric для automatic dissonance detection
-- Hebbian outer-product weight updates
+- `RelationalResonator` — 64 coupled oscillators, phase coupling Kuramoto
+  canonical через relations (без magic strengths: только n_units, n_channels,
+  Xavier 1/√fan-in, plasticity rate 1/√N)
+- `TimeWaves` — circadian / ultradian / infradian (`[8]` ontology)
+- `PhaseTextAdapter` + `StreamingPhaseAdapter` — sentence-transformer →
+  channel phases с slerp interpolation
+- `PhaseMemory` — phase snapshots с circular similarity recall
+- 4/5 ontology criteria passed (A≠A, A≠B, distinguishability, holography;
+  collapse weak — нужен STDP)
+- 100% reverse recall на 7-word phrase (similarity values low 0.07-0.19,
+  но functional reconstruction)
 
-**Проверяет:** что architecture работает в чистом виде. Этот код можно
-**copy-paste** и расширять. Subsequent Baddle integration работа будет
-**replacement piece-by-piece** stub adapters на real implementations
-(sentence-transformer, librosa, MediaPipe, etc.) с production sensors.
+**Прежняя parametric версия `wave_mvp/` (с tuned constants K=20, lr=0.05,
+freq_band, kernel_sigma) dropped в commit что follow-ed parameter-free
+path.** Architectural insights (phase coupling vs amplitude, freq-aligned
+routing) сохранены в `wave_mvp_free`. См. git history для reference
+к tuned variant если когда-либо понадобится.
 
-**Это и есть Igor's «оцифровать волны и запустить тесты»** в форме
-runnable code.
-
-См. `prototypes/wave_mvp/README.md` для full breakdown.
+См. `prototypes/wave_mvp_free/README.md` для full breakdown + ontology
+mapping.
 
 ### Шаг 1+ — Integration в Baddle
 
@@ -2572,10 +2574,12 @@ independently — partial completion даёт partial value, не all-or-nothing
 
 ## Prototype findings (2026-05-08 session)
 
-Reference implementation в `prototypes/wave_mvp/` (~1500 LOC pure NumPy +
-sentence-transformers, 62 tests pass за 0.3s) подтвердил core architecture
-и выявил specific tuning + architectural refinements что spec не упомянул.
-Этот раздел — empirical update spec'a после run'a и observation.
+Двa prototypes в session: `wave_mvp/` (parametric reference) и
+`wave_mvp_free/` (parameter-free relation-primitive). Parametric version
+dropped после validation и переезда insights — wave_mvp_free is the
+direction. Findings ниже captured из обоих prototypes — большинство
+empirical observations apply к parametric run, parameter-free findings
+в финальной секции.
 
 ### Default parameters spec'a NOT работали
 
@@ -2778,6 +2782,59 @@ Sections что нуждаются в clarification после prototype finding
   detector, не within-modality semantic detector.
 - **MVP path Step 0:** prototype implements core MVP — reference for
   any future Baddle integration.
+
+### Parameter-free findings (wave_mvp_free, finalized)
+
+После parametric refactor session обнаружили critical architectural fix
+и затем pivoted к ontology-honest design.
+
+**Architectural fix (parametric):** original step() использовал amplitude
+coupling `external = W_in @ channels`. Это просто modulates angular velocity,
+не phase-lock. Phase coupling Kuramoto canonical: `external[i] =
+sum_j W_in[i,j] · sin(channel_phase_j − osc_phase_i)` pulls oscillator
+phase toward channel phase. Это и есть biology — neuron entrains к
+presynaptic firing phase, не amplitude.
+
+**Multi-task generality demonstrated (parametric):**
+- 4 conflict types (phase scramble / freq mismatch / partial decoh /
+  temporal chaos) × 6 detectors
+- Wave detector с phase coupling + freq-aligned routing держит AUC≥0.998
+  consistently
+- `anti_corr` baseline ломается на partial_decoh (AUC 0.005 — anti-correlated)
+- Это validates wave-as-generalist vs naive-stats-as-specialists
+
+**Parameter-free pivot:** через ontology v3 узлы [1] различие первично,
+[4] A≠A внутренняя асимметрия, [8] время = счётчик стабилизаций — wave
+architecture должна работать без magic strengths. Только topology и
+relations.
+
+**`RelationalResonator`** (wave_mvp_free/core.py) achieves 4/5 ontology
+behavioral criteria без `K`, `lr`, `freq_band`, `noise`, `kernel_sigma`:
+- ✅ A≠A (phase drift через recurrent W_internal)
+- ✅ A≠B (pairwise differentiation preserved)
+- ❌ Collapse (R ~0.11, weak — нужен STDP для symmetry breaking)
+- ✅ Distinguishability (different inputs → different attractor signatures)
+- ✅ Holography (W matrices retain pattern shadow)
+
+**Demo functional:** wave_mvp_free/demo.py с PhaseTextAdapter +
+PhaseMemory достигает **100% reverse recall на 7-word phrase** даже без
+strong collapse — chronological sort of top-N circular-similarity matches
+preserves order. Similarity values low (0.07-0.19 vs parametric 0.98+) но
+functional.
+
+**TimeWaves added:** circadian/ultradian/infradian phase channels coupled
+к resonator через regular W_in mechanism. Periods — physical reality,
+не tuning. `[8]` ontology realized.
+
+**Что нужно для full collapse:** architectural ingredients (не magic
+strengths) — STDP, heterogeneous excitatory/inhibitory types, homeostatic
+synaptic scaling, multi-stream parallel input. Это biology adds, не
+constants.
+
+**Conclusion:** parametric prototype validated direction (architecture
+correct, generality real). Parameter-free prototype validated ontological
+honesty (4/5 criteria без magic, demo functional). Direction forward —
+wave_mvp_free + biological architectural ingredients.
 
 ---
 
