@@ -139,17 +139,56 @@ class SensorAdapter(Protocol):
 
 
 class TextAdapter:
-    """Text → 8 channels (semantic axes proxy).
-    Production: replace stub с sentence-transformer projection.
+    """Text → 8 channels via sentence-transformer (`all-MiniLM-L6-v2` ~80MB).
+
+    First instantiation loads model (lazy class-level cache, one model для всех
+    instances). Subsequent encode() calls ~5-20ms на CPU per text.
+
+    Pipeline:
+    1. `model.encode(text)` → 384-dim unit-norm embedding
+    2. Orthonormal projection (8 × 384) random + QR decomposition (seed=42
+       reproducible) → 8-dim
+    3. Scale × √(384/8) ≈ 6.93 (compensates magnitude loss от projection)
+    4. tanh squash для bounded [-1, 1]
+
+    Result: semantically similar texts получают close 8-dim vectors,
+    distant texts — distant vectors. Real semantic structure feeds resonator.
     """
     n_channels = 8
+
+    _model = None  # Lazy class-level cache
+    _projection = None
+    _PROJECTION_SCALE = float(np.sqrt(384 / 8))  # ≈ 6.93
+
+    def __init__(self, model_name: str = "all-MiniLM-L6-v2", seed: int = 42):
+        self.model_name = model_name
+        self._ensure_model()
+        if type(self)._projection is None:
+            rng = np.random.default_rng(seed)
+            random_matrix = rng.standard_normal((384, 384))
+            q, _ = np.linalg.qr(random_matrix)
+            type(self)._projection = q[:, :self.n_channels].T
+
+    @classmethod
+    def _ensure_model(cls):
+        if cls._model is None:
+            from sentence_transformers import SentenceTransformer
+            cls._model = SentenceTransformer("all-MiniLM-L6-v2")
 
     def encode(self, text: Optional[str]) -> np.ndarray:
         if not text:
             return np.zeros(self.n_channels)
-        h = (hash(text) % 1024) / 1024.0
-        t = np.linspace(0, 4 * np.pi, self.n_channels)
-        return np.tanh(np.sin(t * (h * 5 + 0.5)))
+        full = self._model.encode(text, convert_to_numpy=True, show_progress_bar=False)
+        projected = (self._projection @ full) * self._PROJECTION_SCALE
+        return np.tanh(projected)
+
+    def encode_batch(self, texts: list[str]) -> np.ndarray:
+        """Encode list efficiently. Returns (n_texts, n_channels)."""
+        if not texts:
+            return np.zeros((0, self.n_channels))
+        full = self._model.encode(texts, convert_to_numpy=True, show_progress_bar=False)
+        projected = (full @ self._projection.T) * self._PROJECTION_SCALE
+        return np.tanh(projected)
 
 
 class AudioAdapter:
@@ -733,78 +772,5 @@ class WaveGenerator:
             self.resonator.last_step_time = saved_last_step
 
 
-# ── Demo: simulated session ───────────────────────────────────────────────
-
-def demo_simulated_session(n_ticks: int = 20, verbose: bool = True) -> dict:
-    """Run small simulation showing все pieces работают вместе.
-
-    Returns summary dict с stats.
-    """
-    encoder = UniversalEncoder([
-        TextAdapter(),
-        AudioAdapter(),
-        HRVAdapter(),
-        VideoAdapter(),
-    ])
-    resonator = MultiChannelResonator(n_input_channels=encoder.total_channels)
-    memory = ResonatorMemory()
-    generator = WaveGenerator(resonator, memory, cooldown_seconds=0.1)
-
-    questions_emitted = []
-
-    for tick in range(n_ticks):
-        text = f"message_{tick}" if tick % 3 == 0 else None
-        audio = np.random.randn(50) * (0.5 + 0.3 * np.sin(tick * 0.5))
-        hrv = 0.5 + 0.3 * np.sin(tick * 0.2)
-
-        channels = encoder.encode(text=text, audio=audio, hrv=hrv)
-
-        s_before = resonator.state().copy()
-        resonator.step(channels, dt=0.1)
-        s_after = resonator.state()
-
-        action = text if text else "silent"
-        memory.add(s_before, action, s_after, resonator.time_osc.vector())
-
-        # Hebbian каждый tick — combined с decay даёт «канавки» dynamics
-        resonator.hebbian_update(channels)
-
-        question = generator.maybe_emit_question()
-        if question:
-            questions_emitted.append((tick, question))
-
-        if verbose and tick % 5 == 0:
-            print(f"Tick {tick}: phase_var={resonator.phase_variance():.3f}, "
-                  f"memory={len(memory.entries)}, "
-                  f"state_norm={np.linalg.norm(s_after):.2f}")
-
-    summary = {
-        'n_ticks': n_ticks,
-        'memory_entries': len(memory.entries),
-        'questions_emitted': len(questions_emitted),
-        'final_phase_variance': resonator.phase_variance(),
-        'final_state_norm': float(np.linalg.norm(resonator.state())),
-    }
-
-    if verbose:
-        print("\n=== Summary ===")
-        for k, v in summary.items():
-            print(f"  {k}: {v}")
-        if questions_emitted:
-            print("\n=== Spontaneous questions ===")
-            for tick, q in questions_emitted:
-                print(f"  [tick {tick}] {q}")
-
-    return summary
-
-
-if __name__ == "__main__":
-    # Windows console default cp1251 — Russian text rendered как ?????.
-    # Force UTF-8 stdout если supported (Python 3.7+).
-    import sys
-    if hasattr(sys.stdout, 'reconfigure'):
-        try:
-            sys.stdout.reconfigure(encoding='utf-8')
-        except Exception:
-            pass
-    demo_simulated_session(n_ticks=30, verbose=True)
+# Файл — pure module. Demos живут в run.py / visualize.py / inverse_demo.py /
+# learning_demo.py / engraving_test.py. См. README.md.

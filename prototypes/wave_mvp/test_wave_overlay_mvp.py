@@ -27,7 +27,6 @@ from wave_overlay_mvp import (
     UniversalEncoder,
     VideoAdapter,
     WaveGenerator,
-    demo_simulated_session,
 )
 
 
@@ -658,23 +657,51 @@ def test_generator_question_dissonance_trigger():
 
 # ── Integration test ────────────────────────────────────────────────────
 
-def test_demo_simulated_session_runs():
-    """End-to-end smoke test через 30 ticks."""
-    summary = demo_simulated_session(n_ticks=30, verbose=False)
+def _run_integration_session(n_ticks: int) -> dict:
+    """Inline integration test helper — runs текст-only session
+    (avoids loading sentence-transformer model в каждом test)."""
+    np.random.seed(42)
+    encoder = UniversalEncoder([AudioAdapter(), HRVAdapter()])
+    resonator = MultiChannelResonator(n_input_channels=encoder.total_channels, seed=42)
+    memory = ResonatorMemory()
+    generator = WaveGenerator(resonator, memory, cooldown_seconds=0.1)
+    questions = []
+    for tick in range(n_ticks):
+        audio = np.random.randn(50) * (0.5 + 0.3 * np.sin(tick * 0.5))
+        hrv = 0.5 + 0.3 * np.sin(tick * 0.2)
+        channels = encoder.encode(audio=audio, hrv=hrv)
+        s_before = resonator.state().copy()
+        resonator.step(channels, dt=0.1)
+        memory.add(s_before, "tick", resonator.state(), resonator.time_osc.vector())
+        resonator.hebbian_update(channels)
+        q = generator.maybe_emit_question()
+        if q:
+            questions.append(q)
+    return {
+        'n_ticks': n_ticks,
+        'memory_entries': len(memory.entries),
+        'questions_emitted': len(questions),
+        'final_phase_variance': resonator.phase_variance(),
+        'final_state_norm': float(np.linalg.norm(resonator.state())),
+    }
+
+
+def test_integration_session_30_ticks():
+    """End-to-end smoke test через 30 ticks (no text adapter — fast)."""
+    summary = _run_integration_session(30)
     assert summary['n_ticks'] == 30
     assert summary['memory_entries'] == 30
     assert 0 <= summary['final_phase_variance'] <= 1.0
 
 
-def test_demo_session_state_bounded():
-    summary = demo_simulated_session(n_ticks=50, verbose=False)
-    # Final state vector bounded
+def test_integration_session_state_bounded():
+    summary = _run_integration_session(50)
     assert summary['final_state_norm'] >= 0
 
 
-def test_full_session_no_exceptions():
+def test_integration_session_100_ticks_stable():
     """Run longer session — verify stability."""
-    summary = demo_simulated_session(n_ticks=100, verbose=False)
+    summary = _run_integration_session(100)
     assert summary['memory_entries'] == 100
 
 

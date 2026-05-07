@@ -1,14 +1,12 @@
 """StreamingTextAdapter — words delivered sequentially as wave events.
 
 Replaces snapshot encoding (whole phrase → single 8-dim vector applied 1 tick)
-с per-word streaming:
+с per-word streaming + cosine-eased smooth interpolation:
 - push_text("calm relaxed peaceful") → words queued
-- encode() each tick: возвращает текущее word embedding для ticks_per_word
-  ticks, then advances к next, then zeros когда queue empty
-- Words ARE the wave — temporal sequence через time, no audio conversion
+- encode() each tick: smooth blend prev_word_embed → current_word_embed
+- Words ARE the wave — temporal sequence + smooth onset/decay
 
-Зависит от RealTextAdapter (text_adapter_real.py) — sentence-transformer
-embedding per word + projection 384→8.
+Wraps `TextAdapter` (sentence-transformer 384→8) for per-word encoding.
 """
 from __future__ import annotations
 
@@ -17,7 +15,7 @@ from typing import Optional
 
 import numpy as np
 
-from text_adapter_real import RealTextAdapter
+from wave_overlay_mvp import TextAdapter
 
 
 class StreamingTextAdapter:
@@ -40,7 +38,7 @@ class StreamingTextAdapter:
 
     def __init__(self, words_per_second: float = 3.0, dt: float = 0.1,
                  model_name: str = "all-MiniLM-L6-v2", seed: int = 42):
-        self._inner = RealTextAdapter(model_name=model_name, seed=seed)
+        self._inner = TextAdapter(model_name=model_name, seed=seed)
         self._queue: deque[str] = deque()
         # Two-buffer system: prev (что fade out) и current (что fade in).
         self._prev_embed = np.zeros(self.n_channels)

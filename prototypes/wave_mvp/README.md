@@ -78,15 +78,18 @@ Saves `wave_full_system.png`.
 | `TimeOscillator` | Multi-period (circadian + ultradian + infradian) с wall-clock sync | Group F3 |
 | `MultiChannelResonator` | 32-channel input → 64 coupled oscillators (Kuramoto mean field). Phase variance + per-subgroup variance + Hebbian с decay | Group B refinement, Group G3 |
 | `SensorAdapter` Protocol | Universal interface для new modalities | Group L1 |
-| `TextAdapter / AudioAdapter / HRVAdapter / VideoAdapter` | Stub adapters | Group B |
+| `TextAdapter` | sentence-transformer `all-MiniLM-L6-v2` → 8 dims (real) | Group B |
+| `AudioAdapter / HRVAdapter` | Basic statistics (works на real data, simple feature extraction) | Group B |
+| `VideoAdapter` | Stub — kept для interface completeness, не используется в demos | Group B |
 | `UniversalEncoder` | Concatenates adapters + persistent channels с decay (input as wave) | Group B refinement |
 | `ResonatorMemory` | recall (state) / recall_for_target (C3) / recall_by_time (multi-period) / predict_state_at_time / text_for_state / reverse_recall | Group C1-3, J3 |
 | `WaveGenerator` | G1 SDE noise + G2 rollouts (snapshot/restore) + G4 spontaneous questions | Group G |
 
-### Adapters & Text
+### Streaming text
 
-- `text_adapter_real.py` — `RealTextAdapter`: sentence-transformer (`all-MiniLM-L6-v2`) → 384-dim embedding → orthonormal projection к 8 dims
-- `streaming_text.py` — `StreamingTextAdapter`: per-word delivery (text как wave events во времени)
+- `streaming_text.py` — `StreamingTextAdapter`: wraps core `TextAdapter` для
+  per-word delivery с cosine-eased smooth interpolation (text как wave
+  events во времени, не impulses)
 
 ### Demos (по degree of coverage)
 
@@ -115,25 +118,21 @@ python engraving_test.py                                    # «канавки»
 python inverse_demo.py --all-phrases                        # closed-loop test phrases
 ```
 
-## Что НЕ работает / stubs
+## Production gaps
 
-Pre-production caveats:
+What works в MVP vs what production system would need:
 
-- **VideoAdapter** — pure stub (random output regardless of input). Replace
-  с `mediapipe` (gaze, facial features) + frozen `CLIP` (scene embedding)
-  для production.
-- **AudioAdapter** — works на real numpy audio array, но only basic statistics
-  (mean energy, std, simple derivatives). Production: `librosa.feature.mfcc`
-  + spectral_centroid + prosody features.
-- **HRVAdapter** — works на scalar HRV в [0,1]. Production: real RMSSD /
-  LF-HF ratio / coherence band power от Polar BLE adapter.
-- **TextAdapter** (stub) — hash-based sin pattern. Use `RealTextAdapter`
-  (`text_adapter_real.py`) для real semantic embeddings via sentence-transformer.
-- **Generator G7 (homeostatic energy reserve)** — не implemented в prototype.
-  See spec для full design.
-- **Generator G8 (exploration_rate update)** — logic implemented, но ни один
-  demo не вызывает `update_exploration_rate()`. Нужен sync_error feedback
-  wiring в downstream system.
+| Adapter | MVP status | Production replacement |
+|---|---|---|
+| **TextAdapter** | ✅ real (sentence-transformer all-MiniLM-L6-v2 → orthonormal projection 8-dim) | Same model или larger; per-domain fine-tuning |
+| **AudioAdapter** | works на raw numpy array, simple statistics (mean/std/derivatives) | `librosa.feature.mfcc` + spectral_centroid + prosody features |
+| **HRVAdapter** | works на scalar HRV в [0,1] | Real RMSSD / LF-HF ratio / coherence band power от Polar BLE |
+| **VideoAdapter** | pure stub kept для interface completeness, не загружается demos | `mediapipe` (gaze/facial features) + frozen `CLIP` (scene embedding) |
+
+**Generator gaps:**
+- G7 (homeostatic energy reserve) — не implemented в prototype, see spec для full design
+- G8 (exploration_rate update logic) — implemented но ни один demo не вызывает
+  `update_exploration_rate()`. Нужен sync_error feedback wiring в downstream system.
 
 ## Что демонстрирует
 

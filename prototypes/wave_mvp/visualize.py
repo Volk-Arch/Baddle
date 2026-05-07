@@ -6,13 +6,12 @@
   - bottom-left: oscillator phase distribution (polar) — final snapshot
   - bottom-right: W_in heatmap — input → oscillator coupling
 
-В comparison mode — N sessions side-by-side. С --real-text адаптер
-sentence-transformer + добавляется chaos scenario (rotating semantic).
+В comparison mode — N sessions side-by-side. Все используют TextAdapter
+(real sentence-transformer). chaos scenario тестирует rotating semantic.
 
 Usage:
     python visualize.py                            # default conflict scenario
-    python visualize.py --compare                  # 2 sessions stub text
-    python visualize.py --compare --real-text      # 3 sessions с real text adapter
+    python visualize.py --compare                  # 3 sessions: coherent/conflict/chaos
     python visualize.py --ticks 500 --show         # interactive window
 """
 from __future__ import annotations
@@ -32,7 +31,6 @@ from wave_overlay_mvp import (
     ResonatorMemory,
     TextAdapter,
     UniversalEncoder,
-    VideoAdapter,
     WaveGenerator,
 )
 
@@ -44,25 +42,17 @@ def run_session(
     input_fn: Callable[[int], dict],
     seed: Optional[int] = 42,
     label: str = "session",
-    use_real_text: bool = False,
 ) -> dict:
     """Run wave session, collect trajectory.
 
-    input_fn(tick) → {text, audio, hrv, video} dict для encoder.
-    use_real_text: если True — RealTextAdapter (sentence-transformer ~80MB
-    model). Otherwise stub TextAdapter (hash → sin pattern).
+    input_fn(tick) → {text, audio, hrv} dict для encoder. Video adapter
+    не included в default lineup (pure stub). 24 channels (8×3 modalities).
     Returns: {phase_variance, state_norm, final_phases, W_in, questions, label}
     """
-    if use_real_text:
-        from text_adapter_real import RealTextAdapter
-        text_adapter = RealTextAdapter()
-    else:
-        text_adapter = TextAdapter()
     encoder = UniversalEncoder([
-        text_adapter,
+        TextAdapter(),
         AudioAdapter(),
         HRVAdapter(),
-        VideoAdapter(),
     ])
     resonator = MultiChannelResonator(
         n_input_channels=encoder.total_channels,
@@ -155,7 +145,6 @@ def noise_input(tick: int) -> dict:
         'text': text,
         'audio': np.random.randn(50) * 0.8 + 1.5,
         'hrv': float(0.15 + 0.05 * np.random.randn()),
-        'video': None,
     }
 
 
@@ -173,7 +162,6 @@ def structured_input(tick: int) -> dict:
         'text': text,
         'audio': np.random.randn(50) * 0.1 + 1.5,
         'hrv': float(0.75 + 0.02 * np.random.randn()),
-        'video': None,
     }
 
 
@@ -193,7 +181,6 @@ def chaos_input(tick: int) -> dict:
         'text': text,
         'audio': np.random.randn(50) * 0.5 + (1.0 + np.sin(tick * 0.3)),
         'hrv': float(0.5 + 0.4 * np.sin(tick * 0.4 + np.random.randn() * 0.3)),
-        'video': None,
     }
 
 
@@ -208,7 +195,6 @@ def weak_persistent_input(tick: int) -> dict:
         'text': "stable focus" if tick % 30 == 0 else None,
         'audio': np.ones(50) * 0.05 + np.random.randn(50) * 0.01,
         'hrv': 0.5 + 0.02 * np.random.randn(),
-        'video': None,
     }
 
 
@@ -222,7 +208,6 @@ def strong_rare_input(tick: int) -> dict:
         'text': "URGENT IMPORTANT INTENSE EMERGENCY" if spike else None,
         'audio': (np.random.randn(50) * 2.0 + 3.0) if spike else np.random.randn(50) * 0.02,
         'hrv': 0.05 if spike else 0.5 + 0.01 * np.random.randn(),
-        'video': None,
     }
 
 # ── Plotting ─────────────────────────────────────────────────────────────
@@ -276,7 +261,7 @@ def plot_session(result: dict, ax_grid: list, color: str = '#4f46e5') -> None:
     ax.set_xlabel('input channel')
     ax.set_ylabel('oscillator')
     ax.set_title(f'W_in (after Hebbian) — {label}')
-    # Channel group separators (text 0-7 / audio 8-15 / hrv 16-23 / video 24-31)
+    # Channel group separators (text 0-7 / audio 8-15 / hrv 16-23)
     for x in [8, 16, 24]:
         ax.axvline(x - 0.5, color='black', lw=0.5, alpha=0.3)
 
@@ -332,9 +317,7 @@ def figure_compare(results: list[dict], save_path: Optional[str] = None) -> None
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--compare', action='store_true',
-                        help='Side-by-side coherent vs conflict (+ chaos если --real-text)')
-    parser.add_argument('--real-text', action='store_true',
-                        help='Use sentence-transformer TextAdapter (~80MB model)')
+                        help='Side-by-side: coherent / conflict / chaos scenarios')
     parser.add_argument('--ticks', type=int, default=200,
                         help='Number of ticks (default 200)')
     parser.add_argument('--show', action='store_true',
@@ -347,19 +330,15 @@ def main():
         scenarios = [
             ('coherent (excited+loud+HRV-up)', structured_input),
             ('conflict (calm+loud+HRV-stress)', noise_input),
+            ('chaos (rotating topics)', chaos_input),
         ]
-        if args.real_text:
-            scenarios.append(('chaos (rotating topics)', chaos_input))
-
         results = []
         for label, fn in scenarios:
             print(f"Running {label} session ({args.ticks} ticks)...")
-            r = run_session(args.ticks, fn, seed=42, label=label,
-                            use_real_text=args.real_text)
+            r = run_session(args.ticks, fn, seed=42, label=label)
             results.append(r)
 
-        suffix = '_real' if args.real_text else ''
-        out = args.out or f'wave_dynamics_compare{suffix}.png'
+        out = args.out or 'wave_dynamics_compare.png'
         figure_compare(results, save_path=out)
 
         print("\n=== Comparison ===")
@@ -370,13 +349,11 @@ def main():
             print(f"  {r['label']:40} phase_var: mean={v.mean():.3f} "
                   f"final={v[-1]:.3f}  questions: {len(r['questions'])}")
             print(f"    {' '*40} per-mod final: text={pm_final.get('text',0):.2f} "
-                  f"audio={pm_final.get('audio',0):.2f} hrv={pm_final.get('hrv',0):.2f} video={pm_final.get('video',0):.2f}")
+                  f"audio={pm_final.get('audio',0):.2f} hrv={pm_final.get('hrv',0):.2f}")
     else:
         print(f"Running default session ({args.ticks} ticks)...")
-        result = run_session(args.ticks, noise_input, seed=42, label='conflict',
-                             use_real_text=args.real_text)
-        suffix = '_real' if args.real_text else ''
-        out = args.out or f'wave_dynamics{suffix}.png'
+        result = run_session(args.ticks, noise_input, seed=42, label='conflict')
+        out = args.out or 'wave_dynamics.png'
         figure_single(result, save_path=out)
 
     if args.show:
