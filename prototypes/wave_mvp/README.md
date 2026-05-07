@@ -95,7 +95,10 @@ Saves `wave_full_system.png`.
 
 - **`run.py`** — ⭐ **start here**. Integrated full pipeline (text + audio +
   HRV → wave → reconstruction) за 20-60 секунд session
-- `visualize.py` — phase variance / activation / polar / W_in heatmap. Coherent vs conflict scenarios (+ chaos с --real-text)
+- **`live_demo.py`** — **realtime monitoring**: console live trace или
+  matplotlib animation showing memory recall heatmap as session runs.
+  Прямой ответ «как посмотреть что текст запомнился».
+- `visualize.py` — phase variance / activation / polar / W_in heatmap. Coherent vs conflict scenarios
 - `learning_demo.py` — weak persistent vs strong rare (1500 ticks, W_in column trajectories)
 - `engraving_test.py` — 4 patterns same total integral, demonstrates «канавки» dynamics
 - `inverse_demo.py` — closed-loop: text → wave → text reconstruction (100% match на test phrases). Pure text channel (no audio/HRV)
@@ -110,9 +113,13 @@ python -m pytest test_wave_overlay_mvp.py -v
 python run.py
 python run.py --phrase "your custom phrase" --duration 60
 
+# Live monitoring — посмотреть что запомнилось в реальном времени
+python live_demo.py                          # matplotlib animation
+python live_demo.py --no-anim                # console-only live trace
+python live_demo.py --phrase "your phrase"   # custom
+
 # Per-aspect demos:
-python wave_overlay_mvp.py                                  # default 30-tick session
-python visualize.py --compare --real-text --ticks 200       # scenario comparison
+python visualize.py --compare --ticks 200                   # scenario comparison
 python learning_demo.py                                     # weak vs strong (1500 ticks)
 python engraving_test.py                                    # «канавки» dynamics
 python inverse_demo.py --all-phrases                        # closed-loop test phrases
