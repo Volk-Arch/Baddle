@@ -105,8 +105,8 @@ def run_session(phrase: str, duration_seconds: float = 60.0,
         s_after = resonator.state()
         resonator.hebbian_update(channels)
 
-        # Memory entry — only при new word arrival (meaningful event)
-        if text_adapter.just_advanced() and text_adapter.current_word:
+        # Memory entry at peak activation — current word dominates channels
+        if text_adapter.at_peak() and text_adapter.current_word:
             memory.add(s_before, text_adapter.current_word, s_after,
                        resonator.time_osc.vector())
             word_events.append((tick, text_adapter.current_word))

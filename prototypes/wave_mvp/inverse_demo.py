@@ -70,8 +70,9 @@ def run_forward(phrase: str, words_per_second: float = 3.0, dt: float = 0.1,
         resonator.hebbian_update(channels)
 
         word = text_adapter.current_word
-        # Record memory только при new-word transition — captures meaningful events
-        if text_adapter.just_advanced() and word is not None:
+        # Record memory at peak activation — middle of word slot, where current
+        # word dominates channels (smooth interpolation: ~100% current at midpoint)
+        if text_adapter.at_peak() and word is not None:
             memory.add(s_before, word, s_after, resonator.time_osc.vector())
             word_events.append(tick)
 

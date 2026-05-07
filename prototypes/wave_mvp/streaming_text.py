@@ -21,12 +21,20 @@ from text_adapter_real import RealTextAdapter
 
 
 class StreamingTextAdapter:
-    """Per-word streaming. Each word activates 8 text channels для
-    `ticks_per_word` ticks, then transitions к next word или zeros.
+    """Per-word streaming с smooth interpolation между word embeddings.
 
-    Делает text first-class wave: phrase «calm relaxed peaceful» приходит
-    как 3 word-events во времени, не один snapshot. Cohesion emerges
-    когда consecutive words have related embeddings (semantic continuity).
+    Делает text **true wave** — channels плавно lerp от prev word's embedding
+    к current's через ticks_per_word ticks. Cosine ease (`0.5×(1-cos(πt))`)
+    smooths transition: minimum velocity at boundaries (no step jump),
+    max velocity middle.
+
+    Result: каждое слово ramps in (~half ticks_per_word) и ramps out
+    (next half) — natural acoustic-like envelope. Между phrases (queue
+    empty) channels smoothly fade к zero.
+
+    Cohesion emerges когда consecutive words have related embeddings
+    (semantic continuity = small embedding deltas = smooth flow).
+    Semantic discontinuity → larger lerp jumps but still smooth.
     """
     n_channels = 8
 
@@ -34,6 +42,8 @@ class StreamingTextAdapter:
                  model_name: str = "all-MiniLM-L6-v2", seed: int = 42):
         self._inner = RealTextAdapter(model_name=model_name, seed=seed)
         self._queue: deque[str] = deque()
+        # Two-buffer system: prev (что fade out) и current (что fade in).
+        self._prev_embed = np.zeros(self.n_channels)
         self._current_embed = np.zeros(self.n_channels)
         self._current_word: Optional[str] = None
         self._ticks_per_word = max(1, int(1.0 / max(words_per_second * dt, 1e-6)))
@@ -47,34 +57,62 @@ class StreamingTextAdapter:
             self._queue.append(word)
 
     def has_pending(self) -> bool:
-        """True если still words to deliver или current word not finished."""
+        """True если still words to deliver или current word not finished
+        ramping в/out."""
         return bool(self._queue) or self._ticks_since_advance < self._ticks_per_word
 
     @property
     def current_word(self) -> Optional[str]:
-        """Word currently being delivered (None если silent)."""
+        """Word currently in slot (peak activation в middle of slot)."""
         return self._current_word
 
     def just_advanced(self) -> bool:
-        """True если new word started this tick — useful для memory recording."""
+        """True если new word slot just started — first tick of transition."""
         return self._ticks_since_advance == 1 and self._current_word is not None
 
+    def at_peak(self) -> bool:
+        """True if current word at peak activation (middle of slot).
+
+        Recommended trigger для memory.add — at this tick channels mostly
+        reflect current word (90%+), prev word fully faded. Cleanest
+        snapshot of «this word's wave at peak».
+        """
+        return (self._current_word is not None
+                and self._ticks_since_advance == self._ticks_per_word // 2)
+
     def encode(self, _ignored=None) -> np.ndarray:
-        """Per-tick encoding. Advances word при ticks_per_word elapsed."""
+        """Per-tick smooth interpolation between prev and current word.
+
+        Advance (slot transition) happens когда ticks_since_advance >= ticks_per_word:
+        - current_embed becomes prev_embed
+        - new word popped, encoded into current_embed
+        - ticks_since_advance reset to 0
+
+        Per tick: blend = cosine_ease(t), result = (1-blend)*prev + blend*current.
+        """
+        # Advance check
         if self._ticks_since_advance >= self._ticks_per_word:
+            self._prev_embed = self._current_embed.copy()
             if self._queue:
                 next_word = self._queue.popleft()
                 self._current_word = next_word
                 self._current_embed = self._inner.encode(next_word)
-                self._ticks_since_advance = 0
             else:
                 self._current_word = None
                 self._current_embed = np.zeros(self.n_channels)
+            self._ticks_since_advance = 0
+
+        # Cosine ease: smooth S-curve, [0, 1]
+        t = self._ticks_since_advance / self._ticks_per_word
+        blend = 0.5 * (1 - np.cos(np.pi * t))
+        result = (1 - blend) * self._prev_embed + blend * self._current_embed
+
         self._ticks_since_advance += 1
-        return self._current_embed
+        return result
 
     def reset(self) -> None:
         self._queue.clear()
+        self._prev_embed = np.zeros(self.n_channels)
         self._current_embed = np.zeros(self.n_channels)
         self._current_word = None
         self._ticks_since_advance = self._ticks_per_word
