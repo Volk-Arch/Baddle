@@ -425,7 +425,7 @@ async function graphRemoveThought(i) {
 }
 
 
-
+async function graphBrainstorm(idx) {
   const node = graphData.nodes[idx];
   if (!node) return;
   const params = graphGetParams();

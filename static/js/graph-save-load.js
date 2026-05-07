@@ -94,7 +94,6 @@ function graphImport(event) {
   event.target.value = '';  // reset file input
 }
 
-async function graphBrainstorm(idx) {
 // --------------- Server Save / Load / AutoSave ---------------
 
 function _graphBuildSaveState() {
