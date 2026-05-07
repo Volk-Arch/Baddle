@@ -29,7 +29,7 @@ resonator, memory accumulates. All inspection tools available as commands:
 
 ## Структура
 
-5 файлов:
+6 файлов:
 
 ```
 wave_overlay_mvp.py    Core: Oscillator / TimeOscillator / MultiChannelResonator /
@@ -38,10 +38,21 @@ wave_overlay_mvp.py    Core: Oscillator / TimeOscillator / MultiChannelResonator
                        HRVAdapter / VideoAdapter (stub) / UniversalEncoder
 streaming_text.py      StreamingTextAdapter — per-word delivery с smooth
                        cosine-eased interpolation between word embeddings
-demo.py                Interactive REPL — единый entry point
+demo.py                Interactive REPL — daily play / exploration
+experiments.py         Controlled experiments — verify spec findings reproducibly
 test_wave_overlay_mvp.py   62 pytest tests
 README.md              Этот файл
 ```
+
+### Когда что использовать
+
+- **`demo.py`** — type text live, see what's stored, replay anytime, get vibe
+- **`experiments.py`** — controlled scientific runs verifying spec claims:
+  ```bash
+  python experiments.py engraving       # 4-pattern same-integral test (engraving.png)
+  python experiments.py learning        # 1500-tick Hebbian dynamics (learning.png)
+  python experiments.py scenarios       # coherent/conflict/chaos plot (scenarios.png)
+  ```
 
 ## Pipeline diagram
 
@@ -115,14 +126,22 @@ integration sessions.
 ## Findings (из реальных runs)
 
 См. [`planning/wave-overlay-spec.md`](../../planning/wave-overlay-spec.md)
-section «Prototype findings» — empirical detail после run'а:
+section «Prototype findings» — empirical detail после run'а. Каждое
+finding reproducible через `experiments.py`:
 
+| Finding | Reproduce via |
+|---|---|
+| Equal integral ≠ equal engraving (distribution matters) | `python experiments.py engraving` |
+| Strong fast / weak durable trade-off | `python experiments.py learning` |
+| Modality conflict detection | `python experiments.py scenarios` |
+| Closed-loop text → wave → text 100% match | `python demo.py` → `:test` |
+
+Architectural details:
 - Default параметры spec'a NOT работали (Kuramoto coupling K below
   critical threshold, wide frequency band). Tuned values выводят sync.
 - Block W_in structure (initial idea) replaced random + Hebbian emergence.
 - Persistent encoder channels с decay — input как wave не impulse.
 - Hebbian каждый tick + weight decay = «канавки» dynamics.
-- Closed-loop reconstruction text → wave → text validated 100% match.
 - Smooth cosine-eased interpolation в StreamingTextAdapter — true wave
   flow вместо step pulses.
 
