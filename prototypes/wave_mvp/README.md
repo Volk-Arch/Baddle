@@ -4,16 +4,31 @@ Runnable код что демонстрирует core architecture из
 [`planning/wave-overlay-spec.md`](../../planning/wave-overlay-spec.md).
 ~1700 LOC pure NumPy + sentence-transformers, no GPU required.
 
-## Quickstart — run полный system
+## Quickstart — единое интерактивное демо
 
 ```bash
 pip install numpy pytest matplotlib sentence-transformers
-python run.py
+python demo.py
 ```
 
-Это **integrated demo** — full pipeline за 20 секунд: text streaming +
-HRV simulation + audio prosody → wave dynamics → reverse reconstruction.
-Saves `wave_full_system.png`.
+⭐ **`demo.py`** — unified entry point. REPL: type text live, words stream
+через resonator, memory accumulates. Commands available anytime:
+
+| Command | Что делает |
+|---|---|
+| `:replay` | reverse_recall — reconstruct full sequence chronologically |
+| `:recall N` | top-N memory matches к current state |
+| `:predict` | predict_state_at_time на текущий time-phase intersection |
+| `:state` | phase_var, memory size, per-subgroup variance с bars |
+| `:memory` | list all stored words в order they arrived |
+| `:plot` | save current-state visualization PNG |
+| `:test` | auto-run canonical phrase + show roundtrip (100% match) |
+| `:scenarios` | quick coherent/conflict/chaos comparison |
+| `:forget` | reset memory + resonator |
+| `:help` / `:quit` | self-explanatory |
+
+Это THE primary way to play with prototype. Other scripts —
+specialized batch tools.
 
 ## Pipeline diagram
 
@@ -91,48 +106,39 @@ Saves `wave_full_system.png`.
   per-word delivery с cosine-eased smooth interpolation (text как wave
   events во времени, не impulses)
 
-### Demos (по degree of coverage)
+### Demos
 
-- **`run.py`** — ⭐ **start here**. Integrated full pipeline (text + audio +
-  HRV → wave → reconstruction) за 20-60 секунд session
-- **`live_demo.py`** — **realtime monitoring**: console live trace или
-  matplotlib animation showing memory recall heatmap as session runs.
-  Прямой ответ «как посмотреть что текст запомнился».
-- **`interactive_demo.py`** — **interactive REPL**: type text live, watch
-  memory accumulate, replay arbitrary sequences. Commands: `:replay`,
-  `:recall N`, `:predict`, `:state`, `:memory`, `:forget`, `:help`.
-- `visualize.py` — phase variance / activation / polar / W_in heatmap. Coherent vs conflict scenarios
-- `learning_demo.py` — weak persistent vs strong rare (1500 ticks, W_in column trajectories)
-- `engraving_test.py` — 4 patterns same total integral, demonstrates «канавки» dynamics
-- `inverse_demo.py` — closed-loop: text → wave → text reconstruction (100% match на test phrases). Pure text channel (no audio/HRV)
+- **`demo.py`** ⭐ — unified interactive REPL (см. quickstart выше)
+- `run.py` — non-interactive batch: predefined phrase → full pipeline →
+  PNG output. Useful для headless/scripted runs.
+- `visualize.py` — scenario comparison (coherent vs conflict vs chaos).
+  Same as `demo.py :scenarios` but full multi-panel plot.
+- `learning_demo.py` — weak persistent vs strong rare (1500 ticks, Hebbian
+  W_in trajectories). Specialized analysis.
+- `engraving_test.py` — 4 patterns same total integral («канавки» dynamics).
+  Specialized analysis.
+- `inverse_demo.py` — closed-loop test phrases (100% match validation).
+  Same as `demo.py :test` but multi-phrase batch.
 
-## Все демонстрации
+## Все команды
 
 ```bash
-# Tests (62, ~0.3s)
+# Tests (62, ~17s — sentence-transformer model loading once)
 python -m pytest test_wave_overlay_mvp.py -v
 
-# ⭐ Full integrated system (start here)
-python run.py
-python run.py --phrase "your custom phrase" --duration 60
+# ⭐ PRIMARY: interactive unified demo
+python demo.py
+#   you> type text here
+#   you> :replay
+#   you> :recall 5
+#   you> :plot
 
-# Live monitoring — посмотреть что запомнилось в реальном времени
-python live_demo.py                          # matplotlib animation
-python live_demo.py --no-anim                # console-only live trace
-python live_demo.py --phrase "your phrase"   # custom
-
-# Interactive REPL — type live, replay/recall any time
-python interactive_demo.py
-# you> calm relaxed peaceful breathing
-# you> :replay   ← reconstruct full session
-# you> :recall 5 ← top 5 active memories
-# you> :state    ← phase_var, memory size, etc
-
-# Per-aspect demos:
-python visualize.py --compare --ticks 200                   # scenario comparison
-python learning_demo.py                                     # weak vs strong (1500 ticks)
-python engraving_test.py                                    # «канавки» dynamics
-python inverse_demo.py --all-phrases                        # closed-loop test phrases
+# Specialized batch tools
+python run.py                                  # one-shot full pipeline → PNG
+python visualize.py --compare --ticks 200      # scenarios comparison plot
+python learning_demo.py                        # 1500-tick Hebbian dynamics
+python engraving_test.py                       # «канавки» distribution test
+python inverse_demo.py --all-phrases           # multi-phrase roundtrip test
 ```
 
 ## Production gaps
