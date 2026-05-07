@@ -2570,6 +2570,217 @@ independently — partial completion даёт partial value, не all-or-nothing
 
 ---
 
+## Prototype findings (2026-05-08 session)
+
+Reference implementation в `prototypes/wave_mvp/` (~1500 LOC pure NumPy +
+sentence-transformers, 62 tests pass за 0.3s) подтвердил core architecture
+и выявил specific tuning + architectural refinements что spec не упомянул.
+Этот раздел — empirical update spec'a после run'a и observation.
+
+### Default parameters spec'a NOT работали
+
+Initial parameters давали generic «every session looks similar»:
+
+| Parameter | Spec implied | Empirical finding | Tuned to |
+|---|---|---|---|
+| Frequency band | wide [0.5, 2.0] | Kc≈0.27, oscillators desync from frequency spread alone — sync impossible regardless of input | [0.95, 1.05] (Kc≈0.02) |
+| W_internal coupling | random×0.01 | Effective coupling ~0.008 — negligible, sync never triggered | mean field 1/N (uniform all-to-all) |
+| COUPLING_K | 0.1 | Below critical для wide freq, no sync ever | 0.3 (above critical) |
+| W_in init | random fully | Modality info averaged через каждого oscillator — conflict detection теряется | (initially blocks; later random + Hebbian — see «Block W_in finding») |
+
+**Lesson:** Kuramoto sync requires K > Kc = 2/π × σ_freq. С wide
+frequency band σ ≈ 0.43, Kc ≈ 0.27 — defaults в spec были below threshold.
+Tight band σ ≈ 0.03 → Kc ≈ 0.02, K=0.3 well clear. Sync emerges from
+input coherence, не from noise floor.
+
+Tuned values для reference:
+- `COUPLING_K = 0.3` — above critical
+- `Frequency uniform[0.95, 1.05]` — narrow band, predictable sync threshold
+- `HEBBIAN_LR = 0.005`, `HEBBIAN_DECAY = 0.0005`
+- `W_internal = 1/N all-to-all mean field`
+- `persist_decay = 0.92` в encoder (~12-tick half-life)
+
+### Block W_in finding — hand-coded specialization недостаточно biological
+
+**First implementation:** W_in инициализирован с modality-specialized blocks
+(oscillators 0-15 listen mainly text channels 0-7, 16-31 audio, etc.). Это
+делало phase variance чёткий conflict detector между modalities.
+
+**User pushback (correct):** «Inputs не надо делить отдельно — все волны.
+Через каждый может поступать что угодно.» Hand-coded blocks не biological:
+neurons не знают что они visual / auditory. Specialization должна emerge
+через Hebbian учение от input statistics.
+
+**Updated implementation:** W_in random uniform init. Hebbian с decay
+(below) shapes structure через usage. Stable patterns reinforce; quiet
+fade. Modality-like grouping (если useful для tasks) emerges naturally.
+
+**Trade-off:** Phase variance больше не чёткий modality-conflict detector
+(modality info averaged через каждого oscillator). Но architecturally
+honest. Within-modality semantic disorder (chaos scenario) тоже weak signal
+через global metric. **Phase variance остаётся modality-LEVEL dissonance
+detector — не within-modality semantic detector.**
+
+### Persistent channels: input — wave, не impulse
+
+**Implemented:** `UniversalEncoder` с `persist_decay=0.92`. Когда modality
+data missing, channels → last × decay вместо zero. Текст «calm» в tick 0
+sustains через next ~12 ticks с slow fade.
+
+**Effect:** Combined с Hebbian dynamics permits «слабому persistent» врезаться
+через time accumulation. Input — wave с temporal extent, не delta function.
+
+### Hebbian с decay = «канавки» dynamics
+
+**Update rule:** `dw[i,j] = lr × state[i] × input[j] − decay × w[i,j]`
+
+**Empirical engraving experiments** (engraving_test.py, equal total integral 100):
+
+| Pattern | Peak | Final (after signal off) | Time to 50% peak |
+|---|---|---|---|
+| Strong burst (A=2.0 × 50 ticks) | 3.94 | 1.49 (decayed) | 24 ticks |
+| Medium pulse (A=1.0 × 100 ticks) | 3.89 | 1.51 (decayed) | 49 ticks |
+| Weak continuous (A=0.1 × 1000 ticks) | 3.14 | 1.90 (decayed после off) | 435 |
+| Very weak persistent (A=0.05 × 2000 ticks, signal still on) | 2.52 | **2.52** climbing | 753 |
+
+**Findings:**
+- **Strong fast engraves** (24 ticks к 50% peak) но **fast decay after signal off**
+- **Weak persistent slow rise** (753 ticks) но **never decays while signal continues** reinforcing
+- **Long-term winner: persistence**, не amplitude
+- Equal total integral does NOT guarantee equal final engraving — distribution matters
+- Weak persistent с amplitude 0.05 (still on) overtook strong burst final value 1.49
+  через sustained reinforcement
+
+**Это и есть «канавки»** что concept предсказал: постоянная вода углубляет
+даже маленьким потоком; редкий ливень делает дыру что зарастает.
+
+### Closed-loop validated: text → wave → text reconstruction
+
+`inverse_demo.py` demonstrates round-trip:
+
+1. **Forward:** TimeOscillator running + StreamingTextAdapter (words sequentially
+   delivered ~3 wps) → resonator integrates → memory stores tuples
+2. **Reverse:** `memory.reverse_recall(final_state)` walks backward через
+   chain — finds entry whose state_after ≈ probe (cosine top-1), takes
+   entry.state_before as next probe, reverses for chronological order
+
+**Results: 100% exact match across 6 test phrases (8-17 words):**
+- 8-word semantic phrase
+- 7-word excited phrase
+- 7-word anxious phrase
+- 6-word repeated («calm peaceful» × 3)
+- 9-word random unrelated topics
+- 17-word long sentence с «the» repeating
+
+Каждое: exact_match=1.0, bag_overlap=1.0, order_preserved=1.0,
+similarities 0.98-0.99.
+
+**Why it works:** State trajectory naturally diverges (different phase
+combinations per tick). Repeated words get different states due к time
+evolution. `used_indices` set в reverse_recall prevents collision при
+ambigous matches.
+
+**Architectural proof:** wave overlay's claim что «memory может recover
+input через resonance dynamics» — empirically verified в чистой форме.
+
+### Streaming text adapter: words как wave events
+
+**Insight (user's):** Текст не нужно превращать в звук чтобы быть
+волной — words ARE waves через temporal sequential delivery.
+
+**Implemented:** `StreamingTextAdapter` queues words, encode() per tick
+returns current word's embedding для `ticks_per_word`, then transitions
+к next или zeros. Phrase «calm relaxed peaceful» приходит как 3 word-events
+во времени, не один static vector.
+
+**Effect:** Phrase emerges from temporal pattern. Resonator integrates over
+phrase delivery time. Cross-modal coherence trivial (audio prosody arrives
+same tick as words). Memory richer — stores trajectory shape, не endpoint
+snapshot.
+
+### Time-conditional memory recall (Group F refinement)
+
+**Implemented:**
+- `recall_by_time(target_phase, top_k)` — cosine over 6-dim time_phase
+  finds entries from similar (circadian, ultradian, infradian) intersection
+- `predict_state_at_time(target_phase)` — average state_after of similar-
+  time entries — TOD-conditional posterior через multi-period
+
+**Use case:** «what usually happens по средам в это время» — function
+от specific multi-period phase intersection. Useful для proactive
+scheduling, anticipated state matching.
+
+### Что НЕ доказано (caveats)
+
+Honest caveats после implementation:
+
+1. **No proven advantage над simple statistics для modality conflict
+   detection.** `np.var(modality_means)` на rolling window detects audio-loud-
+   text-calm conflict похоже без Kuramoto.
+
+2. **Memory recall via 64-dim cosine — naive at scale.** Vector DB (FAISS,
+   Pinecone) more efficient + accurate для thousands of patterns.
+
+3. **Wave architecture's unique value (predictive rollouts, Hebbian online
+   learning, time-conditional recall) не tested vs simpler alternatives.**
+   Test scenarios verifying conflict detection — simple stats also handles.
+
+4. **TextAdapter VideoAdapter — stubs.** Real production needs sentence-
+   transformers (validated работает) + librosa + MediaPipe + CLIP. Heavy
+   infrastructure; sign of life не guaranteed advantage.
+
+5. **G8 exploration_rate logic implemented но никто не calls update**
+   — нужен sync_error feedback из downstream layer. Stub ready, integration
+   pending.
+
+### Reusable atoms для Baddle (concrete integration)
+
+Three drop-in components от prototype без architectural commitment:
+
+1. **TimeOscillator class** → `src/substrate/time_oscillator.py` (~30 LOC).
+   Substrate сейчас implicit time через `expectation_by_tod` EMAs. Explicit
+   class даёт TOD predictive prior как separate concept.
+
+2. **per_modality_variance / subgroup_phase_variance pattern** → расширение
+   `personal_state.py` для tracking variance групп axes (chem / capacity /
+   valence). Polite **debugging tool** для понимания calibration progress.
+
+3. **SensorAdapter Protocol** → formalize existing `sensors/stream.py`. Не
+   functional change, чистая documentation.
+
+**Что НЕ reusable directly:**
+- `MultiChannelResonator` core — fundamentally другой semantics чем `rgk.py`
+  (Bayesian posteriors over chem axes ≠ Kuramoto oscillator network)
+- `WaveGenerator` — Baddle's DMN runners + scout pump делают analogous
+  через scheduled triggers, divergent architecture
+
+**Recommended Baddle integration path:** не landing wave overlay в Baddle.
+Existing detectors hand-coded под specific behaviors что юзер uses; emergent
+wave dynamics — risky bet что может lose precision. **Keep prototype as
+reference**, atomic integrations (TimeOscillator + per_modality variance +
+Protocol). Defer Phase 4-7 wave overlay пока не появится конкретная боль
+existing detectors не closes.
+
+### Spec body updates implied
+
+Sections что нуждаются в clarification после prototype findings:
+
+- **Group B (multi-channel):** clarify что hand-coded modality blocks
+  tested but found non-biological. Recommendation: random + Hebbian
+  emergence, не block init.
+- **Group F3 (TimeOscillator):** confirm wall-clock sync matters.
+- **Group G (generator) G8 exploration_rate:** stub implemented, нужен
+  sync_error feedback wiring.
+- **Group C3 (inverse problem):** implemented как `recall_for_target` —
+  cosine over state_after, не gradient search. Match concept «conditioned
+  retrieval» из «Refined architectural framing» секции.
+- **Phase variance metric:** clarify это **modality-level** dissonance
+  detector, не within-modality semantic detector.
+- **MVP path Step 0:** prototype implements core MVP — reference for
+  any future Baddle integration.
+
+---
+
 ## Происхождение и framing
 
 Conversation `Downloads/resonance.txt` (Igor + Qwen, 4500 lines) от
