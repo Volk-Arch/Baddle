@@ -241,21 +241,67 @@ def cmd_test(s: Session):
     print(f"  Match: {n_correct}/{len(original)} ({100*n_correct//len(original)}%)")
 
 
+CALM_TEXTS = ["calm relaxed peaceful", "feeling settled grounded",
+              "soft mindful awareness present", "tranquil restful"]
+EXCITED_TEXTS = ["excited engaged active", "vibrant energetic alert",
+                 "alive sharp focused", "intense purposeful"]
+ANXIOUS_TEXTS = ["anxious worried tense", "stressed pressure pounding",
+                 "racing thoughts overwhelmed"]
+
+
+def _coherent_input(tick: int) -> dict:
+    text = EXCITED_TEXTS[(tick // 3) % len(EXCITED_TEXTS)] if tick % 3 == 0 else None
+    return {'text': text,
+            'audio': np.random.randn(50) * 0.1 + 1.5,
+            'hrv': float(0.75 + 0.02 * np.random.randn())}
+
+
+def _conflict_input(tick: int) -> dict:
+    text = CALM_TEXTS[(tick // 3) % len(CALM_TEXTS)] if tick % 3 == 0 else None
+    return {'text': text,
+            'audio': np.random.randn(50) * 0.8 + 1.5,
+            'hrv': float(0.15 + 0.05 * np.random.randn())}
+
+
+def _chaos_input(tick: int) -> dict:
+    pool = CALM_TEXTS + EXCITED_TEXTS + ANXIOUS_TEXTS
+    text = pool[(tick * 7 + 13) % len(pool)] if tick % 3 == 0 else None
+    return {'text': text,
+            'audio': np.random.randn(50) * 0.5 + (1.0 + np.sin(tick * 0.3)),
+            'hrv': float(0.5 + 0.4 * np.sin(tick * 0.4))}
+
+
+def _run_scenario(input_fn, n_ticks: int, seed: int = 42) -> dict:
+    """Run scenario session, return final phase_var trajectory."""
+    from wave_overlay_mvp import UniversalEncoder, TextAdapter
+    encoder = UniversalEncoder([TextAdapter(), AudioAdapter(), HRVAdapter()])
+    res = MultiChannelResonator(n_input_channels=encoder.total_channels, seed=seed)
+    mem = ResonatorMemory()
+    history = []
+    for tick in range(n_ticks):
+        modality = input_fn(tick)
+        channels = encoder.encode(**modality)
+        s_before = res.state().copy()
+        res.step(channels, dt=0.1)
+        mem.add(s_before, modality.get('text') or "silent",
+                res.state(), res.time_osc.vector())
+        if tick % 5 == 0:
+            res.hebbian_update(channels)
+        history.append(res.phase_variance())
+    return {'phase_variance': np.array(history)}
+
+
 def cmd_scenarios(s: Session):
-    """Quick comparison: coherent / conflict / chaos scenarios."""
-    print("  Running 3 scenarios × 100 ticks each (no text input)...")
+    """Quick comparison: coherent / conflict / chaos × 100 ticks each."""
+    print("  Running 3 scenarios × 100 ticks (synthetic input, no typing)...")
     print(f"  {'scenario':<12} {'final phase_var':>16} {'mean':>10}")
     print("  " + "-" * 45)
-    from visualize import (
-        run_session, structured_input, noise_input, chaos_input
-    )
-    for label, fn in [('coherent', structured_input),
-                      ('conflict', noise_input),
-                      ('chaos', chaos_input)]:
-        r = run_session(100, fn, seed=42, label=label)
+    for label, fn in [('coherent', _coherent_input),
+                      ('conflict', _conflict_input),
+                      ('chaos', _chaos_input)]:
+        r = _run_scenario(fn, 100)
         v = r['phase_variance']
         print(f"  {label:<12} {v[-1]:>16.3f} {v.mean():>10.3f}")
-    print("  Run `python visualize.py --compare` для full plot.")
 
 
 def print_help():

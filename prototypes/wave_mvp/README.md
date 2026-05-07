@@ -2,17 +2,17 @@
 
 Runnable код что демонстрирует core architecture из
 [`planning/wave-overlay-spec.md`](../../planning/wave-overlay-spec.md).
-~1700 LOC pure NumPy + sentence-transformers, no GPU required.
+Pure NumPy + sentence-transformers, no GPU required.
 
-## Quickstart — единое интерактивное демо
+## Quickstart
 
 ```bash
 pip install numpy pytest matplotlib sentence-transformers
 python demo.py
 ```
 
-⭐ **`demo.py`** — unified entry point. REPL: type text live, words stream
-через resonator, memory accumulates. Commands available anytime:
+`demo.py` — единое интерактивное демо. Type text live, words stream через
+resonator, memory accumulates. All inspection tools available as commands:
 
 | Command | Что делает |
 |---|---|
@@ -21,14 +21,27 @@ python demo.py
 | `:predict` | predict_state_at_time на текущий time-phase intersection |
 | `:state` | phase_var, memory size, per-subgroup variance с bars |
 | `:memory` | list all stored words в order they arrived |
-| `:plot` | save current-state visualization PNG |
-| `:test` | auto-run canonical phrase + show roundtrip (100% match) |
-| `:scenarios` | quick coherent/conflict/chaos comparison |
-| `:forget` | reset memory + resonator |
+| `:plot [file]` | save current-state PNG (3-panel: phase var trace + similarity bars + state heatmap) |
+| `:test` | auto-run canonical phrase, validate 100% roundtrip |
+| `:scenarios` | quick coherent/conflict/chaos comparison stats |
+| `:forget` | reset session |
 | `:help` / `:quit` | self-explanatory |
 
-Это THE primary way to play with prototype. Other scripts —
-specialized batch tools.
+## Структура
+
+5 файлов:
+
+```
+wave_overlay_mvp.py    Core: Oscillator / TimeOscillator / MultiChannelResonator /
+                       ResonatorMemory / WaveGenerator / SensorAdapter Protocol +
+                       TextAdapter (real sentence-transformer) / AudioAdapter /
+                       HRVAdapter / VideoAdapter (stub) / UniversalEncoder
+streaming_text.py      StreamingTextAdapter — per-word delivery с smooth
+                       cosine-eased interpolation between word embeddings
+demo.py                Interactive REPL — единый entry point
+test_wave_overlay_mvp.py   62 pytest tests
+README.md              Этот файл
+```
 
 ## Pipeline diagram
 
@@ -37,7 +50,7 @@ specialized batch tools.
    │                  INPUT MODALITIES                        │
    │                                                          │
    │  StreamingTextAdapter  AudioAdapter      HRVAdapter     │
-   │  «word at tick T»     mfcc-like stats  scalar coherence │
+   │  word-by-word smooth   raw stats         scalar         │
    │       (8 ch)            (8 ch)            (8 ch)        │
    └────────┬─────────────────┬──────────────────┬───────────┘
             │                 │                  │
@@ -46,11 +59,10 @@ specialized batch tools.
    │             UniversalEncoder (concat, no sum)           │
    │  persist_decay=0.92 — каналы waves, не impulses         │
    └─────────────────────┬───────────────────────────────────┘
-                         │ 24 channels (32 если video)
+                         │ 24 channels
                          ▼
    ┌──────────────────────────────────────────────┐
    │  MultiChannelResonator                        │
-   │  ─────────────────────                        │
    │  • 64 coupled oscillators (Kuramoto mean field)│
    │  • W_in random + Hebbian с decay («канавки»)  │
    │  • TimeOscillator running (3-period sync)     │
@@ -60,200 +72,65 @@ specialized batch tools.
                           ▼
    ┌──────────────────────────────────────────────┐
    │  ResonatorMemory                              │
-   │  ────────────────                             │
-   │  Stores (s_before, action, s_after, time)    │
-   │  • recall(probe)             — C1            │
-   │  • recall_for_target(target) — C3            │
-   │  • recall_by_time(phase)     — F             │
-   │  • predict_state_at_time     — F             │
-   │  • text_for_state            — D2/J6 stub    │
-   │  • reverse_recall            — closed loop   │
-   └──────────────────────┬───────────────────────┘
-                          │
-                          ▼
-   ┌──────────────────────────────────────────────┐
-   │  WaveGenerator                                │
-   │  ──────────────                               │
-   │  • G1 SDE noise (always-on background)        │
-   │  • G2 rollouts (snapshot/restore)             │
-   │  • G4 spontaneous question (high dissonance)  │
+   │  • recall (state)             — C1            │
+   │  • recall_for_target          — C3            │
+   │  • recall_by_time             — F             │
+   │  • predict_state_at_time      — F             │
+   │  • text_for_state             — D2/J6 stub    │
+   │  • reverse_recall             — closed loop   │
    └──────────────────────┬───────────────────────┘
                           │
                           ▼
                      emissions / actions
 ```
 
-## Структура
-
-### Core (`wave_overlay_mvp.py`)
-
-| Class | Что делает | Spec ref |
-|---|---|---|
-| `Oscillator` | Single phase oscillator — Kuramoto building block | `loop_engine.py` style |
-| `TimeOscillator` | Multi-period (circadian + ultradian + infradian) с wall-clock sync | Group F3 |
-| `MultiChannelResonator` | 32-channel input → 64 coupled oscillators (Kuramoto mean field). Phase variance + per-subgroup variance + Hebbian с decay | Group B refinement, Group G3 |
-| `SensorAdapter` Protocol | Universal interface для new modalities | Group L1 |
-| `TextAdapter` | sentence-transformer `all-MiniLM-L6-v2` → 8 dims (real) | Group B |
-| `AudioAdapter / HRVAdapter` | Basic statistics (works на real data, simple feature extraction) | Group B |
-| `VideoAdapter` | Stub — kept для interface completeness, не используется в demos | Group B |
-| `UniversalEncoder` | Concatenates adapters + persistent channels с decay (input as wave) | Group B refinement |
-| `ResonatorMemory` | recall (state) / recall_for_target (C3) / recall_by_time (multi-period) / predict_state_at_time / text_for_state / reverse_recall | Group C1-3, J3 |
-| `WaveGenerator` | G1 SDE noise + G2 rollouts (snapshot/restore) + G4 spontaneous questions | Group G |
-
-### Streaming text
-
-- `streaming_text.py` — `StreamingTextAdapter`: wraps core `TextAdapter` для
-  per-word delivery с cosine-eased smooth interpolation (text как wave
-  events во времени, не impulses)
-
-### Demos
-
-- **`demo.py`** ⭐ — unified interactive REPL (см. quickstart выше)
-- `run.py` — non-interactive batch: predefined phrase → full pipeline →
-  PNG output. Useful для headless/scripted runs.
-- `visualize.py` — scenario comparison (coherent vs conflict vs chaos).
-  Same as `demo.py :scenarios` but full multi-panel plot.
-- `learning_demo.py` — weak persistent vs strong rare (1500 ticks, Hebbian
-  W_in trajectories). Specialized analysis.
-- `engraving_test.py` — 4 patterns same total integral («канавки» dynamics).
-  Specialized analysis.
-- `inverse_demo.py` — closed-loop test phrases (100% match validation).
-  Same as `demo.py :test` but multi-phrase batch.
-
-## Все команды
-
-```bash
-# Tests (62, ~17s — sentence-transformer model loading once)
-python -m pytest test_wave_overlay_mvp.py -v
-
-# ⭐ PRIMARY: interactive unified demo
-python demo.py
-#   you> type text here
-#   you> :replay
-#   you> :recall 5
-#   you> :plot
-
-# Specialized batch tools
-python run.py                                  # one-shot full pipeline → PNG
-python visualize.py --compare --ticks 200      # scenarios comparison plot
-python learning_demo.py                        # 1500-tick Hebbian dynamics
-python engraving_test.py                       # «канавки» distribution test
-python inverse_demo.py --all-phrases           # multi-phrase roundtrip test
-```
-
 ## Production gaps
 
-What works в MVP vs what production system would need:
+Что works в MVP vs production system:
 
 | Adapter | MVP status | Production replacement |
 |---|---|---|
-| **TextAdapter** | ✅ real (sentence-transformer all-MiniLM-L6-v2 → orthonormal projection 8-dim) | Same model или larger; per-domain fine-tuning |
-| **AudioAdapter** | works на raw numpy array, simple statistics (mean/std/derivatives) | `librosa.feature.mfcc` + spectral_centroid + prosody features |
-| **HRVAdapter** | works на scalar HRV в [0,1] | Real RMSSD / LF-HF ratio / coherence band power от Polar BLE |
-| **VideoAdapter** | pure stub kept для interface completeness, не загружается demos | `mediapipe` (gaze/facial features) + frozen `CLIP` (scene embedding) |
+| **TextAdapter** | ✅ real (sentence-transformer all-MiniLM-L6-v2 → orthonormal projection) | Same или larger; fine-tuning по domain |
+| **AudioAdapter** | works на raw numpy array, simple statistics | librosa MFCC + spectral_centroid + prosody |
+| **HRVAdapter** | works на scalar HRV в [0,1] | Real RMSSD / LF-HF от Polar BLE |
+| **VideoAdapter** | pure stub kept для interface, не загружается demo | mediapipe (gaze) + frozen CLIP (scene) |
+| **G7 homeostat** | not implemented | see spec Group G |
+| **G8 exploration** | logic implemented но без consumers | sync_error feedback wiring needed |
 
-**Generator gaps:**
-- G7 (homeostatic energy reserve) — не implemented в prototype, see spec для full design
-- G8 (exploration_rate update logic) — implemented но ни один demo не вызывает
-  `update_exploration_rate()`. Нужен sync_error feedback wiring в downstream system.
+## Тесты
 
-## Что демонстрирует
-
-**Phase variance как dissonance detector:**
-Когда input channels conflict, internal oscillators не lock'аются →
-phase variance растёт → automatic «I feel a contradiction» signal.
-
-**32-channel input vs summation:**
-Каждая модальность contributes own channels independently. Text 0-7,
-audio 8-15, video 16-23, HRV 24-31. **Зеро premature aggregation** —
-channel независимость preserves dissonance information.
-
-**Multi-period time:**
-TimeOscillator tracks 3 phases simultaneously — circadian (24h),
-ultradian (90min), infradian (7 days). Phases modulate first 6
-dimensions internal oscillator state — predictive prior emerges
-naturally.
-
-**Hebbian deepening:**
-Outer product update `dw[i,j] = lr × state[i] × input[j]`. Часто
-co-activating channels strengthen connections. Noisy channels
-gradually weaken — selective attention via wave physics.
-
-**Resonance recall:**
-Memory.recall(probe) → cosine similarity over saved states → top-k.
-**Approximate by design** — captures «similar pattern», не exact moment.
-
-**Generator rollouts (snapshot/restore):**
-G2 simulates n_steps forward от candidate input, returns predicted
-final state. **Actual dynamics unaffected** через snapshot/restore —
-clean separation между «думать» и «жить».
-
-**G4 spontaneous questions:**
-Fires когда (a) phase variance > threshold (dissonance), (b) current
-state strongly resonates с past memory entry. Cooldown prevents spam.
-
-## Производительность
-
-На обычном CPU (no GPU):
-- Single resonator step (N=64): <1 ms
-- 100-tick session: ~100 ms
-- Memory с 1000 entries, recall top-k=3: <5 ms
-
-CUDA не нужна для core. Замените SensorAdapter stubs на real models
-(sentence-transformer / librosa / MediaPipe / CLIP) — production
-performance остаётся real-time на CPU plus optional GPU для encoders
-если video CLIP needs.
-
-## Что заменить для production
-
-1. **`TextAdapter.encode`** → `sentence_transformers.SentenceTransformer('all-MiniLM-L6-v2').encode(text)` projected к 8 dims через linear layer
-2. **`AudioAdapter.encode`** → `librosa.feature.mfcc/spectral_centroid` aggregated к 8 dims
-3. **`VideoAdapter.encode`** → `mediapipe` face landmarks + `clip` scene embedding projected
-4. **`HRVAdapter.encode`** → real HRV metrics (RMSSD, LF/HF, frequency bands)
-5. **`ResonatorMemory`** — extend с D2 decay (drop old text, keep embeddings), J6 generative reconstruction для recall
-
-Core (`MultiChannelResonator`, `WaveGenerator`, `TimeOscillator`)
-stays same.
-
-## Связь с existing Baddle
-
-Этот prototype — **standalone reference**. Не integrates с current
-Baddle (`src/substrate/rgk.py`, etc.) directly — это demonstration
-что architecture работает в чистом виде.
-
-Для integration в Baddle:
-- `MultiChannelResonator` концептуально соответствует `РГК` + `loop_engine`
-- `ResonatorMemory` — соответствует existing memory graph (более precise) + posteriors recall (approximate)
-- `WaveGenerator` — replaces / extends DMN runners
-- `SensorAdapter` Protocol — formalize existing `sensor_stream.py` adapters
-
-См. spec для migration path и phase ordering.
-
-## Troubleshooting
-
-**`pytest` не findит tests:**
 ```bash
-cd prototypes/wave_mvp
-python -m pytest -v
+python -m pytest test_wave_overlay_mvp.py -v
 ```
 
-**Import error:**
-Files должны быть в same directory. `wave_overlay_mvp.py` рядом с
-`test_wave_overlay_mvp.py`.
+62 tests, ~15 seconds (sentence-transformer model load once at start).
 
-**Slow tests:**
-Tests use random inputs — каждый run slightly different. Если test
-flaky (не reproducible), check seed parameter в `MultiChannelResonator(seed=42)`.
+Покрывают: Oscillator dynamics, TimeOscillator multi-period, all
+SensorAdapter shapes/edges, UniversalEncoder persistence + reset,
+MultiChannelResonator phases/coupling/Hebbian/exploration, ResonatorMemory
+recall variants (cosine / time-based / target / inverse / chain walk),
+WaveGenerator rollout snapshot/restore + spontaneous question + cooldown,
+integration sessions.
 
-## Дальше
-
-После запуска demo + tests — следующие steps:
-
-1. **Replace stub encoders на real ones** (sentence-transformer, librosa) — see «Что заменить» выше
-2. **Wire to real sensor inputs** (HRV from existing Baddle stream, microphone capture, etc.)
-3. **Connect WaveGenerator output** к Baddle action emission (alerts / messages)
-4. **Add visualization** (Group H) — matplotlib live plot phase_variance over time, oscillator phases
-5. **Integrate с graph layer** — store WaveGenerator выводы as graph nodes для declarative recall
+## Findings (из реальных runs)
 
 См. [`planning/wave-overlay-spec.md`](../../planning/wave-overlay-spec.md)
-section «MVP path» для full progression.
+section «Prototype findings» — empirical detail после run'а:
+
+- Default параметры spec'a NOT работали (Kuramoto coupling K below
+  critical threshold, wide frequency band). Tuned values выводят sync.
+- Block W_in structure (initial idea) replaced random + Hebbian emergence.
+- Persistent encoder channels с decay — input как wave не impulse.
+- Hebbian каждый tick + weight decay = «канавки» dynamics.
+- Closed-loop reconstruction text → wave → text validated 100% match.
+- Smooth cosine-eased interpolation в StreamingTextAdapter — true wave
+  flow вместо step pulses.
+
+## Не решает
+
+- No proven advantage над simple statistics для modality conflict
+  detection. Vector DB + LLM может outperform для retrieval.
+- Architecture sound, но **practical Baddle integration не recommended**
+  без specific failure mode existing detectors не closes.
+- Phase variance — modality-level dissonance detector, не within-modality
+  semantic detector.
