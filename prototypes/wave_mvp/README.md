@@ -98,6 +98,9 @@ Saves `wave_full_system.png`.
 - **`live_demo.py`** — **realtime monitoring**: console live trace или
   matplotlib animation showing memory recall heatmap as session runs.
   Прямой ответ «как посмотреть что текст запомнился».
+- **`interactive_demo.py`** — **interactive REPL**: type text live, watch
+  memory accumulate, replay arbitrary sequences. Commands: `:replay`,
+  `:recall N`, `:predict`, `:state`, `:memory`, `:forget`, `:help`.
 - `visualize.py` — phase variance / activation / polar / W_in heatmap. Coherent vs conflict scenarios
 - `learning_demo.py` — weak persistent vs strong rare (1500 ticks, W_in column trajectories)
 - `engraving_test.py` — 4 patterns same total integral, demonstrates «канавки» dynamics
@@ -117,6 +120,13 @@ python run.py --phrase "your custom phrase" --duration 60
 python live_demo.py                          # matplotlib animation
 python live_demo.py --no-anim                # console-only live trace
 python live_demo.py --phrase "your phrase"   # custom
+
+# Interactive REPL — type live, replay/recall any time
+python interactive_demo.py
+# you> calm relaxed peaceful breathing
+# you> :replay   ← reconstruct full session
+# you> :recall 5 ← top 5 active memories
+# you> :state    ← phase_var, memory size, etc
 
 # Per-aspect demos:
 python visualize.py --compare --ticks 200                   # scenario comparison
