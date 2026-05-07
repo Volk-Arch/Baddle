@@ -2,7 +2,71 @@
 
 Runnable код что демонстрирует core architecture из
 [`planning/wave-overlay-spec.md`](../../planning/wave-overlay-spec.md).
-~1500 LOC pure NumPy + sentence-transformers, no GPU required.
+~1700 LOC pure NumPy + sentence-transformers, no GPU required.
+
+## Quickstart — run полный system
+
+```bash
+pip install numpy pytest matplotlib sentence-transformers
+python run.py
+```
+
+Это **integrated demo** — full pipeline за 20 секунд: text streaming +
+HRV simulation + audio prosody → wave dynamics → reverse reconstruction.
+Saves `wave_full_system.png`.
+
+## Pipeline diagram
+
+```
+   ┌─────────────────────────────────────────────────────────┐
+   │                  INPUT MODALITIES                        │
+   │                                                          │
+   │  StreamingTextAdapter  AudioAdapter      HRVAdapter     │
+   │  «word at tick T»     mfcc-like stats  scalar coherence │
+   │       (8 ch)            (8 ch)            (8 ch)        │
+   └────────┬─────────────────┬──────────────────┬───────────┘
+            │                 │                  │
+            ▼                 ▼                  ▼
+   ┌─────────────────────────────────────────────────────────┐
+   │             UniversalEncoder (concat, no sum)           │
+   │  persist_decay=0.92 — каналы waves, не impulses         │
+   └─────────────────────┬───────────────────────────────────┘
+                         │ 24 channels (32 если video)
+                         ▼
+   ┌──────────────────────────────────────────────┐
+   │  MultiChannelResonator                        │
+   │  ─────────────────────                        │
+   │  • 64 coupled oscillators (Kuramoto mean field)│
+   │  • W_in random + Hebbian с decay («канавки»)  │
+   │  • TimeOscillator running (3-period sync)     │
+   │  • phase_variance() — modality dissonance     │
+   └──────────────────────┬───────────────────────┘
+                          │ state vector (64-dim)
+                          ▼
+   ┌──────────────────────────────────────────────┐
+   │  ResonatorMemory                              │
+   │  ────────────────                             │
+   │  Stores (s_before, action, s_after, time)    │
+   │  • recall(probe)             — C1            │
+   │  • recall_for_target(target) — C3            │
+   │  • recall_by_time(phase)     — F             │
+   │  • predict_state_at_time     — F             │
+   │  • text_for_state            — D2/J6 stub    │
+   │  • reverse_recall            — closed loop   │
+   └──────────────────────┬───────────────────────┘
+                          │
+                          ▼
+   ┌──────────────────────────────────────────────┐
+   │  WaveGenerator                                │
+   │  ──────────────                               │
+   │  • G1 SDE noise (always-on background)        │
+   │  • G2 rollouts (snapshot/restore)             │
+   │  • G4 spontaneous question (high dissonance)  │
+   └──────────────────────┬───────────────────────┘
+                          │
+                          ▼
+                     emissions / actions
+```
 
 ## Структура
 
@@ -24,38 +88,52 @@ Runnable код что демонстрирует core architecture из
 - `text_adapter_real.py` — `RealTextAdapter`: sentence-transformer (`all-MiniLM-L6-v2`) → 384-dim embedding → orthonormal projection к 8 dims
 - `streaming_text.py` — `StreamingTextAdapter`: per-word delivery (text как wave events во времени)
 
-### Demos
+### Demos (по degree of coverage)
 
+- **`run.py`** — ⭐ **start here**. Integrated full pipeline (text + audio +
+  HRV → wave → reconstruction) за 20-60 секунд session
 - `visualize.py` — phase variance / activation / polar / W_in heatmap. Coherent vs conflict scenarios (+ chaos с --real-text)
 - `learning_demo.py` — weak persistent vs strong rare (1500 ticks, W_in column trajectories)
 - `engraving_test.py` — 4 patterns same total integral, demonstrates «канавки» dynamics
-- `inverse_demo.py` — closed-loop: text → wave → text reconstruction (100% match на test phrases)
+- `inverse_demo.py` — closed-loop: text → wave → text reconstruction (100% match на test phrases). Pure text channel (no audio/HRV)
 
-## Запуск
+## Все демонстрации
 
 ```bash
-pip install numpy pytest matplotlib sentence-transformers
-
-# Run tests (62 tests, ~0.3s)
+# Tests (62, ~0.3s)
 python -m pytest test_wave_overlay_mvp.py -v
 
-# Default demo (stub adapters)
-python wave_overlay_mvp.py
+# ⭐ Full integrated system (start here)
+python run.py
+python run.py --phrase "your custom phrase" --duration 60
 
-# Visualization comparisons
-python visualize.py --compare --real-text --ticks 200
-
-# Hebbian dynamics over 1500 ticks
-python learning_demo.py
-
-# «Канавки» — same integral different distributions
-python engraving_test.py
-
-# Closed-loop reconstruction
-python inverse_demo.py
-python inverse_demo.py --phrase "your test phrase here"
-python inverse_demo.py --all-phrases
+# Per-aspect demos:
+python wave_overlay_mvp.py                                  # default 30-tick session
+python visualize.py --compare --real-text --ticks 200       # scenario comparison
+python learning_demo.py                                     # weak vs strong (1500 ticks)
+python engraving_test.py                                    # «канавки» dynamics
+python inverse_demo.py --all-phrases                        # closed-loop test phrases
 ```
+
+## Что НЕ работает / stubs
+
+Pre-production caveats:
+
+- **VideoAdapter** — pure stub (random output regardless of input). Replace
+  с `mediapipe` (gaze, facial features) + frozen `CLIP` (scene embedding)
+  для production.
+- **AudioAdapter** — works на real numpy audio array, но only basic statistics
+  (mean energy, std, simple derivatives). Production: `librosa.feature.mfcc`
+  + spectral_centroid + prosody features.
+- **HRVAdapter** — works на scalar HRV в [0,1]. Production: real RMSSD /
+  LF-HF ratio / coherence band power от Polar BLE adapter.
+- **TextAdapter** (stub) — hash-based sin pattern. Use `RealTextAdapter`
+  (`text_adapter_real.py`) для real semantic embeddings via sentence-transformer.
+- **Generator G7 (homeostatic energy reserve)** — не implemented в prototype.
+  See spec для full design.
+- **Generator G8 (exploration_rate update)** — logic implemented, но ни один
+  demo не вызывает `update_exploration_rate()`. Нужен sync_error feedback
+  wiring в downstream system.
 
 ## Что демонстрирует
 
