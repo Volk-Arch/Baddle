@@ -208,6 +208,9 @@ def test_universal_encoder_keeps_channels_independent():
     """No premature aggregation — channels concatenated, не summed."""
     enc = UniversalEncoder([TextAdapter(), AudioAdapter()])
     text_only = enc.encode(text="hi")
+    # Reset to avoid persistence carryover (по умолчанию channels persist
+    # с decay между calls)
+    enc.reset()
     audio_only = enc.encode(audio=np.random.randn(50))
 
     # Text contributes к first 8, audio к 8-15. Independent slots.
@@ -215,6 +218,31 @@ def test_universal_encoder_keeps_channels_independent():
     assert np.allclose(text_only[8:], 0)
     assert np.allclose(audio_only[:8], 0)
     assert not np.allclose(audio_only[8:], 0)
+
+
+def test_universal_encoder_persistent_channels_decay():
+    """Channels persist через ticks с decay когда modality missing."""
+    enc = UniversalEncoder([TextAdapter(), AudioAdapter()], persist_decay=0.9)
+    # Tick 0: text + audio
+    out0 = enc.encode(text="hello", audio=np.random.randn(50))
+    # Tick 1: text only — audio channels должны persist × 0.9
+    out1 = enc.encode(text="hello")
+    audio_at_1 = out1[8:16]
+    audio_at_0 = out0[8:16]
+    # Each audio channel close to its previous value × 0.9
+    np.testing.assert_allclose(audio_at_1, audio_at_0 * 0.9, atol=1e-5)
+    # Tick 2: still no audio — × 0.9² от original
+    out2 = enc.encode(text="hello")
+    np.testing.assert_allclose(out2[8:16], audio_at_0 * 0.9 * 0.9, atol=1e-5)
+
+
+def test_universal_encoder_reset_clears_persistence():
+    enc = UniversalEncoder([TextAdapter(), AudioAdapter()])
+    enc.encode(text="hi", audio=np.random.randn(50))
+    enc.reset()
+    fresh = enc.encode(text="hi")
+    # After reset, missing audio → zero (last × decay = 0 × 0.92 = 0)
+    assert np.allclose(fresh[8:], 0)
 
 
 # ── MultiChannelResonator tests ─────────────────────────────────────────
@@ -431,6 +459,106 @@ def test_memory_recall_for_target_zero_probe_graceful():
     mem.add(s, "test", s, np.zeros(6))
     matches = mem.recall_for_target(np.zeros(DIM_INTERNAL))
     assert matches == []
+
+
+# ── Time-based recall (multi-period prediction) ──────────────────────────
+
+def test_memory_recall_by_time_finds_temporal_match():
+    """recall_by_time возвращает entries из similar time-phase intersection."""
+    mem = ResonatorMemory()
+    # Two states at different time-phases
+    early_morning = np.array([1.0, 0.0, 1.0, 0.0, 1.0, 0.0])  # all sin=1, cos=0
+    late_evening = np.array([-1.0, 0.0, -1.0, 0.0, -1.0, 0.0])
+    s = np.random.randn(DIM_INTERNAL)
+    mem.add(s, "morning_action", s, early_morning)
+    mem.add(s, "evening_action", s, late_evening)
+
+    # Probe close к morning
+    probe = np.array([0.9, 0.1, 0.9, 0.1, 0.9, 0.1])
+    matches = mem.recall_by_time(probe, top_k=1)
+    assert len(matches) == 1
+    assert matches[0].action == "morning_action"
+
+
+def test_memory_predict_state_at_time_averages_similar_moments():
+    """predict_state_at_time усредняет state_after от entries с similar time."""
+    mem = ResonatorMemory()
+    morning_phase = np.array([1.0, 0.0, 1.0, 0.0, 1.0, 0.0])
+    evening_phase = np.array([-1.0, 0.0, -1.0, 0.0, -1.0, 0.0])
+
+    # Three morning states, all с одинаковым state_after pattern
+    target_pattern = np.ones(DIM_INTERNAL) * 0.5
+    for _ in range(3):
+        mem.add(np.random.randn(DIM_INTERNAL), "morning_run", target_pattern,
+                morning_phase + np.random.randn(6) * 0.05)
+
+    # One evening (different state_after)
+    mem.add(np.random.randn(DIM_INTERNAL), "evening_rest",
+            np.zeros(DIM_INTERNAL), evening_phase)
+
+    # Predict для morning probe — должно ≈ target_pattern
+    prediction = mem.predict_state_at_time(morning_phase, top_k=3)
+    assert prediction is not None
+    np.testing.assert_allclose(prediction, target_pattern, atol=0.01)
+
+
+def test_memory_predict_state_at_time_empty_returns_none():
+    mem = ResonatorMemory()
+    assert mem.predict_state_at_time(np.array([1.0, 0, 0, 0, 0, 0])) is None
+
+
+# ── Text-from-state inverse recall ────────────────────────────────────────
+
+def test_memory_text_for_state_returns_closest_past_action():
+    mem = ResonatorMemory()
+    state_a = np.array([1.0] + [0.0] * (DIM_INTERNAL - 1))
+    state_b = np.array([-1.0] + [0.0] * (DIM_INTERNAL - 1))
+    mem.add(state_a, "calm phrase", state_a, np.zeros(6))
+    mem.add(state_b, "excited phrase", state_b, np.zeros(6))
+
+    # Probe close к state_a
+    text = mem.text_for_state(np.array([0.9, 0.1] + [0.0] * (DIM_INTERNAL - 2)))
+    assert text == "calm phrase"
+
+
+def test_memory_text_for_state_empty_returns_none():
+    mem = ResonatorMemory()
+    assert mem.text_for_state(np.random.randn(DIM_INTERNAL)) is None
+
+
+# ── Hebbian decay (канавки dynamics) ─────────────────────────────────────
+
+def test_hebbian_decay_weakens_unused_weights():
+    """Без input drive Hebbian decay уменьшает W_in toward zero."""
+    r = MultiChannelResonator(seed=42)
+    initial_norm = np.linalg.norm(r.W_in)
+    # Many ticks с zero input — only decay, no reinforcement
+    zero_input = np.zeros(N_INPUT_CHANNELS)
+    for _ in range(500):
+        r.hebbian_update(zero_input, lr=0.005, decay=0.005)
+    # Weights should shrink
+    assert np.linalg.norm(r.W_in) < initial_norm * 0.5
+
+
+def test_hebbian_persistent_weak_signal_engraves_over_time():
+    """Слабый persistent сигнал accumulates Hebbian gain через time."""
+    r = MultiChannelResonator(seed=42)
+    # Force a stable oscillator state — set все phases к 0 → state ≈ 1
+    for osc in r.oscillators:
+        osc.phase = 0.0
+    # Single channel weak signal sustained для 1000 ticks
+    weak_input = np.zeros(N_INPUT_CHANNELS)
+    weak_input[0] = 0.1  # weak signal в channel 0 only
+    initial_col0 = r.W_in[:, 0].copy()
+    for _ in range(1000):
+        # Reset phases каждый tick для consistent state — иначе они эволюционируют
+        for osc in r.oscillators:
+            osc.phase = 0.0
+        r.hebbian_update(weak_input, lr=0.005, decay=0.0005)
+    # Channel 0 column должен иметь higher norm чем initial — Hebbian engraved
+    final_col0_norm = np.linalg.norm(r.W_in[:, 0])
+    initial_col0_norm = np.linalg.norm(initial_col0)
+    assert final_col0_norm > initial_col0_norm * 1.5, "weak persistent signal не engraved"
 
 
 # ── WaveGenerator tests ──────────────────────────────────────────────────

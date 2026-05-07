@@ -198,6 +198,34 @@ def chaos_input(tick: int) -> dict:
     }
 
 
+
+
+def weak_persistent_input(tick: int) -> dict:
+    """Слабый persistent сигнал — small HRV constantly + occasional text.
+
+    Через много ticks weak signal должен engrave Hebbian связи.
+    """
+    return {
+        'text': "stable focus" if tick % 30 == 0 else None,
+        'audio': np.ones(50) * 0.05 + np.random.randn(50) * 0.01,
+        'hrv': 0.5 + 0.02 * np.random.randn(),
+        'video': None,
+    }
+
+
+def strong_rare_input(tick: int) -> dict:
+    """Strong rare сигнал — burst раз в 50 ticks. Между noise.
+
+    Hypothesis: strong rare без repetition decay'ает прежде чем engrave.
+    """
+    spike = (tick % 50 == 0)
+    return {
+        'text': "URGENT IMPORTANT INTENSE EMERGENCY" if spike else None,
+        'audio': (np.random.randn(50) * 2.0 + 3.0) if spike else np.random.randn(50) * 0.02,
+        'hrv': 0.05 if spike else 0.5 + 0.01 * np.random.randn(),
+        'video': None,
+    }
+
 # ── Plotting ─────────────────────────────────────────────────────────────
 
 def plot_session(result: dict, ax_grid: list, color: str = '#4f46e5') -> None:

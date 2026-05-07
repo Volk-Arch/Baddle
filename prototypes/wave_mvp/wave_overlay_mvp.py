@@ -39,13 +39,20 @@ DT = 0.05                   # Default time step (seconds)
 NOISE_BASELINE = 0.01       # Stochastic exploration (G1 SDE noise term)
 
 # Kuramoto coupling strength. Critical value Kc = 2/π × σ_frequencies.
-# С natural frequency uniform[0.5, 2.0] (σ ≈ 0.43), Kc ≈ 0.27. К=0.3 чуть
-# above critical — oscillators могут синхронизироваться при coherent
-# input, scattered при conflicting. K=0.1 (initial value) был ниже Kc —
-# sync impossible regardless of input. Tune up если хочется sharper
-# difference между coherent vs noise.
+# С natural frequency uniform[0.95, 1.05] (σ ≈ 0.03), Kc ≈ 0.02. К=0.3
+# well above critical — oscillators могут синхронизироваться при coherent
+# input, scattered при conflicting.
 COUPLING_K = 0.3
-HEBBIAN_LR = 0.005          # Learning rate для weight updates
+
+# Hebbian dynamics — strengthen co-activating pairs + decay everywhere.
+# Combined действует как «канавки»: репеатед co-activation strengthens net
+# (gain > decay), unused decay → forgotten. Weak persistent signal врежется
+# через time accumulation; strong rare сигнал нуждается в repeats чтобы
+# оверыграть decay.
+HEBBIAN_LR = 0.005          # Reinforcement strength per tick
+HEBBIAN_DECAY = 0.0005      # Decay rate per tick (~10% of LR — слабее чем reinforcement,
+                            # чтобы reliable signals net positive over time)
+
 MEMORY_CAPACITY = 1000      # Max stored memory entries
 
 
@@ -207,27 +214,57 @@ class UniversalEncoder:
     """Aggregate sensor adapters → single channel array.
     Each adapter contributes own n_channels values, concatenated (NOT summed).
     Maintains channel independence для dissonance detection.
+
+    Persistent channels с decay: input — это **wave**, не impulse. Когда
+    modality data missing, last value × decay (slow forget) instead of zero.
+    Текст «calm» в tick 0 продолжает воздействовать в tick 1, 2, ... со slow
+    fadeout. Это позволяет:
+    - Слабому persistent сигналу (HRV always present) врезаться в Hebbian
+      weights накоплением через много ticks.
+    - Сильному rare сигналу (single text utterance) sustained influence
+      нескольких ticks vs single-tick delta.
+    Combined с Hebbian decay (см. MultiChannelResonator.hebbian_update) даёт
+    «канавки» dynamics — strong-rare AND weak-persistent both engrave.
     """
 
-    def __init__(self, adapters: list[SensorAdapter]):
+    def __init__(self, adapters: list[SensorAdapter], persist_decay: float = 0.92):
+        """persist_decay ∈ [0, 1]: 1.0 = no fade (channels stay forever),
+        0.0 = no persistence (each tick fresh). Default 0.92 — ~12 ticks half-life
+        (0.92^12 ≈ 0.37). Для dt=0.1 это ~1.2s, разумная wave-like persistence.
+        """
         self.adapters = adapters
         self.total_channels = sum(a.n_channels for a in adapters)
-        # Map adapter class name → adapter for keyword lookup
-        self._by_key = {
-            type(a).__name__.replace('Adapter', '').lower(): a
-            for a in adapters
-        }
+        self.persist_decay = persist_decay
+        self._last = np.zeros(self.total_channels)
 
     def encode(self, **modality_data) -> np.ndarray:
         """encode(text=..., audio=..., hrv=..., video=...).
-        Missing modalities → zero channels.
+        Missing modalities → previous values × decay (persistent wave).
         """
         chunks = []
+        offset = 0
         for adapter in self.adapters:
             key = type(adapter).__name__.replace('Adapter', '').lower()
             data = modality_data.get(key)
-            chunks.append(adapter.encode(data))
-        return np.concatenate(chunks)
+            n = adapter.n_channels
+            if data is not None and not (
+                # Specifically: empty array / zero-length sequence treated as missing
+                hasattr(data, '__len__') and len(data) == 0
+            ):
+                fresh = adapter.encode(data)
+                chunks.append(fresh)
+            else:
+                # Persist last values × decay
+                decayed = self._last[offset:offset + n] * self.persist_decay
+                chunks.append(decayed)
+            offset += n
+        result = np.concatenate(chunks)
+        self._last = result.copy()
+        return result
+
+    def reset(self) -> None:
+        """Wipe persistent state — useful между sessions."""
+        self._last = np.zeros(self.total_channels)
 
 
 # ── Multi-channel resonator (core) ────────────────────────────────────────
@@ -265,30 +302,13 @@ class MultiChannelResonator:
             for _ in range(dim_internal)
         ]
 
-        # Input projection (32-channel input → 64 oscillator drive). Hebbian-learnable.
-        #
-        # Block-structured init: oscillators 0..15 listen mainly к channels 0-7
-        # (text), 16..31 к 8-15 (audio), 32..47 к 16-23 (hrv), 48..63 к 24-31
-        # (video). Cross-modality weights × 0.1 weaker. Это создаёт modality-
-        # specialized oscillator groups (как visual cortex / auditory cortex
-        # в биологии). При conflicting modalities — text-osc'ы syncate с text
-        # signal, audio-osc'ы с audio, и они расходятся между группами →
-        # high phase variance. При coherent — все oscillators получают
-        # similar effective drive → sync.
-        #
-        # Без block structure (fully random W_in) modalities эффективно
-        # averaged через каждого oscillator — conflict detection теряется.
-        n_per_modality = dim_internal // 4
-        self.W_in = np.random.randn(dim_internal, n_input_channels) * 0.005  # weak baseline
-        for mod_idx in range(4):  # 4 modalities × 8 channels = 32
-            osc_start = mod_idx * n_per_modality
-            osc_end = osc_start + n_per_modality
-            ch_start = mod_idx * 8
-            ch_end = ch_start + 8
-            # Strong within-modality coupling
-            self.W_in[osc_start:osc_end, ch_start:ch_end] = (
-                np.random.randn(n_per_modality, 8) * 0.1
-            )
+        # Input projection (32-channel input → 64 oscillator drive). Hebbian-
+        # learnable + decayable. Random init — никакой hand-coded specialization.
+        # Modality-like grouping (если usefule для tasks) emerges from experience
+        # через Hebbian: часто co-activating channel pairs deepen, quiet — decay
+        # away. Биологически правильнее чем блоки — нейроны не «знают» что они
+        # visual / auditory, узнают через статистику входа.
+        self.W_in = np.random.randn(dim_internal, n_input_channels) * 0.05
         # Internal coupling — classical Kuramoto mean field (uniform all-to-all).
         # W_internal kept для future structured network topology, но текущая
         # implementation использует mean field для clean sync threshold behavior.
@@ -365,39 +385,61 @@ class MultiChannelResonator:
         complex_sum = np.exp(1j * phases).mean()
         return float(1.0 - np.abs(complex_sum))
 
-    def per_modality_variance(self, n_per_modality: Optional[int] = None) -> dict:
-        """Phase variance внутри каждой modality-specialized oscillator group.
+    def subgroup_phase_variance(self, n_groups: int = 4) -> dict:
+        """Phase variance внутри equal-sized index slices oscillators.
 
-        Default 4 groups × 16 oscillators (modality block from W_in init).
-        High variance в одной group = within-modality disorder (e.g.
-        rotating semantic topics в text). Useful complement to global
-        phase_variance для distinguishing inter- vs intra-modality dissonance.
+        Pure index-based partitioning (osc 0..N/k, N/k..2N/k, etc) — НИКАКОЙ
+        hand-coded modality semantics. После Hebbian learning slices могут
+        развить specialization (одна группа listens к channels 0-7, другая
+        к 8-15) или нет — зависит от input statistics.
 
-        Returns: {'text': v0, 'audio': v1, 'hrv': v2, 'video': v3}
+        Returns dict {f'g{i}': variance, ...} для inspection. Caller может
+        interpret через correlate с input channel patterns.
         """
-        if n_per_modality is None:
-            n_per_modality = self.dim // 4
-        modality_names = ['text', 'audio', 'hrv', 'video']
+        n_per = self.dim // n_groups
         result = {}
-        for mod_idx, name in enumerate(modality_names):
-            start = mod_idx * n_per_modality
-            end = start + n_per_modality
+        for i in range(n_groups):
+            start = i * n_per
+            end = start + n_per
             phases = np.array([osc.phase for osc in self.oscillators[start:end]])
             complex_sum = np.exp(1j * phases).mean()
-            result[name] = float(1.0 - np.abs(complex_sum))
+            result[f'g{i}'] = float(1.0 - np.abs(complex_sum))
         return result
 
-    def hebbian_update(self, input_channels: np.ndarray, lr: float = HEBBIAN_LR) -> None:
-        """Strengthen W_in где input channel и oscillator projection co-vary.
+    # Backward-compat alias — ранее `per_modality_variance` returned text/audio/
+    # hrv/video keys assuming block W_in structure. После refactor structure
+    # learnable, не hardcoded — но keep alias чтобы old tests/callers продолжали
+    # работать (они receive same numerical values, just different keys).
+    def per_modality_variance(self, n_per_modality: Optional[int] = None) -> dict:
+        groups = self.subgroup_phase_variance(n_groups=4)
+        return {
+            'text': groups['g0'],
+            'audio': groups['g1'],
+            'hrv': groups['g2'],
+            'video': groups['g3'],
+        }
 
-        Outer product rule: dw[i,j] = lr × state[i] × input[j]
+    def hebbian_update(self, input_channels: np.ndarray,
+                       lr: float = HEBBIAN_LR,
+                       decay: float = HEBBIAN_DECAY) -> None:
+        """Strengthen W_in где input channel и oscillator projection co-vary,
+        decay weakly everywhere.
 
-        Часто co-activating pairs deepen connections (Hebbian-канавка).
-        Selective attention emerges — noisy channels lose weight, reliable
-        ones gain.
+        Update rule: dw[i,j] = lr × state[i] × input[j]  −  decay × w[i,j]
+
+        - Reinforcement (`lr × outer(s, input)`) strengthens co-activating pairs
+        - Decay (`-decay × W_in`) gradually weakens unused weights
+        - Net behavior:
+          * Reliable signals (often co-firing) → gain > decay → engraved
+          * Noise (random co-firing) → cancels averaging out → weak
+          * Unused → decay slowly → forgotten («канавки» without rain wash out)
+          * Weak persistent → small but cumulative gain over many ticks → eventually engraved
+          * Strong rare → big single-tick gain, decay erodes if not repeated → forgotten
+
+        Called каждый tick (не каждые 5 как раньше) для smooth dynamics.
         """
         s = self.state()
-        delta = lr * np.outer(s, input_channels)
+        delta = lr * np.outer(s, input_channels) - decay * self.W_in
         self.W_in += delta
         self.W_in = np.clip(self.W_in, -1.0, 1.0)
 
@@ -478,7 +520,7 @@ class ResonatorMemory:
         return self._cosine_recall(target, top_k, key='after')
 
     def _cosine_recall(self, probe: np.ndarray, top_k: int, key: str) -> list[MemoryEntry]:
-        """Common cosine-similarity recall over either state_before или state_after."""
+        """Common cosine-similarity recall over state_before / state_after / time_phase."""
         if not self.entries:
             return []
         probe_norm = np.linalg.norm(probe)
@@ -487,15 +529,65 @@ class ResonatorMemory:
 
         scores: list[tuple[float, MemoryEntry]] = []
         for entry in self.entries:
-            target_state = entry.state_before if key == 'before' else entry.state_after
-            entry_norm = np.linalg.norm(target_state)
+            if key == 'before':
+                target = entry.state_before
+            elif key == 'after':
+                target = entry.state_after
+            elif key == 'time_phase':
+                target = entry.time_phase
+            else:
+                raise ValueError(f"Unknown key: {key}")
+            entry_norm = np.linalg.norm(target)
             if entry_norm < 1e-8:
                 continue
-            sim = float(np.dot(probe, target_state) / (probe_norm * entry_norm))
+            sim = float(np.dot(probe, target) / (probe_norm * entry_norm))
             scores.append((sim, entry))
 
         scores.sort(key=lambda x: x[0], reverse=True)
         return [e for _, e in scores[:top_k]]
+
+    def recall_by_time(self, target_phase: np.ndarray, top_k: int = 3) -> list[MemoryEntry]:
+        """Find entries что happened в similar time intersection.
+
+        target_phase: 6-dim sin/cos encoding (circadian + ultradian + infradian)
+        — обычно `resonator.time_osc.vector()`. Cosine similarity over это
+        finds memory из past moments с похожей multi-period phase intersection.
+
+        «Прошлая среда в это время» = (similar circadian, similar infradian,
+        ultradian любая). Returns top_k нaming sorted descending.
+        """
+        return self._cosine_recall(target_phase, top_k, key='time_phase')
+
+    def predict_state_at_time(self, target_phase: np.ndarray,
+                              top_k: int = 10) -> Optional[np.ndarray]:
+        """Average state_after of memory entries из similar time intersection.
+
+        Это «what usually happens в this time period» — TOD-conditional
+        posterior через multi-period phase. Returns None если memory пуста
+        или target degenerate (zero phase).
+
+        Use case: predict «куда состояние обычно идёт по средам утром» —
+        useful для proactive scheduling, anticipated state matching.
+        """
+        matches = self.recall_by_time(target_phase, top_k=top_k)
+        if not matches:
+            return None
+        return np.mean([m.state_after for m in matches], axis=0)
+
+    def text_for_state(self, state_probe: np.ndarray, top_k: int = 1) -> Optional[str]:
+        """Inverse text recall — find past action.text whose state_before
+        was similar к probe.
+
+        «Что я обычно говорил в этом состоянии?» — ограничено vocabulary
+        что юзер actually used. Не generative — для production используется
+        D2 / J6 generative reconstruction.
+
+        Returns top match's action или None если empty / degenerate.
+        """
+        matches = self.recall(state_probe, top_k=top_k)
+        if not matches:
+            return None
+        return matches[0].action
 
 
 # ── Generator (G1 SDE + G2 rollouts + G4 spontaneous question) ────────────
@@ -619,8 +711,8 @@ def demo_simulated_session(n_ticks: int = 20, verbose: bool = True) -> dict:
         action = text if text else "silent"
         memory.add(s_before, action, s_after, resonator.time_osc.vector())
 
-        if tick % 5 == 0:
-            resonator.hebbian_update(channels)
+        # Hebbian каждый tick — combined с decay даёт «канавки» dynamics
+        resonator.hebbian_update(channels)
 
         question = generator.maybe_emit_question()
         if question:
