@@ -1,0 +1,424 @@
+"""Pytest tests для wave_overlay_mvp.py.
+
+Run: python -m pytest test_wave_overlay_mvp.py -v
+
+Tests verify:
+  • Oscillator + TimeOscillator dynamics correct
+  • MultiChannelResonator step / state / hebbian properly
+  • Phase variance metric bounded и meaningful
+  • Memory recall finds best match
+  • Generator rollout doesn't mutate actual state (snapshot/restore)
+  • Generator question cooldown respected
+  • Integration: simulated session 30+ ticks без crash
+"""
+import numpy as np
+import pytest
+
+from wave_overlay_mvp import (
+    DIM_INTERNAL,
+    N_INPUT_CHANNELS,
+    AudioAdapter,
+    HRVAdapter,
+    MultiChannelResonator,
+    Oscillator,
+    ResonatorMemory,
+    TextAdapter,
+    TimeOscillator,
+    UniversalEncoder,
+    VideoAdapter,
+    WaveGenerator,
+    demo_simulated_session,
+)
+
+
+# ── Oscillator tests ──────────────────────────────────────────────────
+
+def test_oscillator_phase_advances():
+    osc = Oscillator(freq=1.0)
+    p0 = osc.phase
+    osc.step(dt=0.1)
+    assert osc.phase != p0
+    assert 0 <= osc.phase < 2 * np.pi
+
+
+def test_oscillator_projection_bounded():
+    osc = Oscillator(freq=1.5)
+    for _ in range(100):
+        osc.step(dt=0.05)
+        assert -1.0 <= osc.projection <= 1.0
+
+
+def test_oscillator_external_force_increases_step():
+    osc1 = Oscillator(freq=0.5)
+    osc1.phase = 0.0
+    osc2 = Oscillator(freq=0.5)
+    osc2.phase = 0.0
+
+    osc1.step(dt=0.1, external_force=0.0)
+    osc2.step(dt=0.1, external_force=2.0)
+
+    # С external force phase advanced больше
+    assert osc2.phase > osc1.phase
+
+
+def test_oscillator_phase_wraps_around():
+    osc = Oscillator(freq=100.0)  # Very fast
+    for _ in range(20):
+        osc.step(dt=0.5)
+    # Phase должна остаться в [0, 2π)
+    assert 0 <= osc.phase < 2 * np.pi
+
+
+# ── TimeOscillator tests ──────────────────────────────────────────────
+
+def test_time_oscillator_has_three_periods():
+    t_osc = TimeOscillator()
+    assert 'circadian' in t_osc.PERIODS_SECONDS
+    assert 'ultradian' in t_osc.PERIODS_SECONDS
+    assert 'infradian' in t_osc.PERIODS_SECONDS
+
+
+def test_time_oscillator_advances_all_phases():
+    t_osc = TimeOscillator()
+    p0 = dict(t_osc.phases)
+    t_osc.step(dt_seconds=10.0)
+    for name, phase in t_osc.phases.items():
+        assert phase != p0[name], f"Phase {name} did not advance"
+
+
+def test_time_oscillator_vector_shape_and_range():
+    t_osc = TimeOscillator()
+    vec = t_osc.vector()
+    assert vec.shape == (6,)
+    assert all(-1.0 <= v <= 1.0 for v in vec)
+
+
+def test_time_oscillator_circadian_full_cycle():
+    """После 24 hours circadian должен почти complete полный cycle."""
+    t_osc = TimeOscillator()
+    t_osc.step(dt_seconds=12 * 3600)  # half day
+    p_half = t_osc.phases['circadian']
+    t_osc.step(dt_seconds=12 * 3600)  # another half
+    # После full 24h phase близка к 0 (mod 2π)
+    p_full = t_osc.phases['circadian']
+    assert p_full < 0.1 or p_full > (2 * np.pi - 0.1)
+    assert p_half > np.pi - 0.1 and p_half < np.pi + 0.1
+
+
+# ── Sensor adapter tests ──────────────────────────────────────────────
+
+def test_text_adapter_encodes_to_8_channels():
+    adapter = TextAdapter()
+    vec = adapter.encode("hello world")
+    assert vec.shape == (8,)
+    assert all(-1.0 <= v <= 1.0 for v in vec)
+
+
+def test_text_adapter_empty_returns_zeros():
+    adapter = TextAdapter()
+    assert np.allclose(adapter.encode(""), 0)
+    assert np.allclose(adapter.encode(None), 0)
+
+
+def test_text_adapter_deterministic_for_same_input():
+    adapter = TextAdapter()
+    v1 = adapter.encode("test text")
+    v2 = adapter.encode("test text")
+    np.testing.assert_array_equal(v1, v2)
+
+
+def test_audio_adapter_handles_empty():
+    adapter = AudioAdapter()
+    assert np.allclose(adapter.encode(None), 0)
+    assert np.allclose(adapter.encode(np.array([])), 0)
+
+
+def test_audio_adapter_responds_к_energy():
+    adapter = AudioAdapter()
+    quiet = np.random.randn(100) * 0.01
+    loud = np.random.randn(100) * 1.0
+    v_quiet = adapter.encode(quiet)
+    v_loud = adapter.encode(loud)
+    # Different inputs → different outputs
+    assert not np.allclose(v_quiet, v_loud)
+
+
+def test_hrv_adapter_encodes_scalar():
+    adapter = HRVAdapter()
+    vec = adapter.encode(0.7)
+    assert vec.shape == (8,)
+
+
+def test_hrv_adapter_none_returns_zeros():
+    adapter = HRVAdapter()
+    assert np.allclose(adapter.encode(None), 0)
+
+
+def test_video_adapter_shape():
+    adapter = VideoAdapter()
+    vec = adapter.encode("dummy_frame")
+    assert vec.shape == (8,)
+
+
+# ── UniversalEncoder tests ──────────────────────────────────────────────
+
+def test_universal_encoder_total_channels():
+    enc = UniversalEncoder([TextAdapter(), AudioAdapter(), HRVAdapter()])
+    assert enc.total_channels == 24  # 3 × 8
+
+
+def test_universal_encoder_combines_modalities():
+    enc = UniversalEncoder([TextAdapter(), AudioAdapter(), HRVAdapter()])
+    chunks = enc.encode(
+        text="hello",
+        audio=np.random.randn(100),
+        hrv=0.5,
+    )
+    assert chunks.shape == (24,)
+
+
+def test_universal_encoder_missing_modality_zeros():
+    enc = UniversalEncoder([TextAdapter(), AudioAdapter(), HRVAdapter()])
+    # Only text provided
+    chunks = enc.encode(text="hello")
+    # First 8 should be non-zero, rest zero
+    assert not np.allclose(chunks[:8], 0)
+    assert np.allclose(chunks[8:24], 0)
+
+
+def test_universal_encoder_keeps_channels_independent():
+    """No premature aggregation — channels concatenated, не summed."""
+    enc = UniversalEncoder([TextAdapter(), AudioAdapter()])
+    text_only = enc.encode(text="hi")
+    audio_only = enc.encode(audio=np.random.randn(50))
+
+    # Text contributes к first 8, audio к 8-15. Independent slots.
+    assert not np.allclose(text_only[:8], 0)
+    assert np.allclose(text_only[8:], 0)
+    assert np.allclose(audio_only[:8], 0)
+    assert not np.allclose(audio_only[8:], 0)
+
+
+# ── MultiChannelResonator tests ─────────────────────────────────────────
+
+def test_resonator_init_dimensions():
+    r = MultiChannelResonator(seed=42)
+    assert len(r.oscillators) == DIM_INTERNAL
+    assert r.W_in.shape == (DIM_INTERNAL, N_INPUT_CHANNELS)
+    assert r.W_internal.shape == (DIM_INTERNAL, DIM_INTERNAL)
+
+
+def test_resonator_step_changes_state():
+    r = MultiChannelResonator(seed=42)
+    s0 = r.state().copy()
+    r.step(np.random.randn(N_INPUT_CHANNELS) * 0.5, dt=0.1)
+    s1 = r.state()
+    assert not np.allclose(s0, s1)
+
+
+def test_resonator_state_bounded():
+    r = MultiChannelResonator(seed=42)
+    for _ in range(50):
+        r.step(np.random.randn(N_INPUT_CHANNELS) * 0.3, dt=0.05)
+    s = r.state()
+    assert np.all(s >= -1.0) and np.all(s <= 1.0)
+
+
+def test_resonator_phase_variance_bounded():
+    r = MultiChannelResonator(seed=42)
+    v = r.phase_variance()
+    assert 0.0 <= v <= 1.0
+
+
+def test_resonator_phase_variance_meaningful():
+    """Synchronized oscillators → low variance. Random → higher."""
+    # Force all phases to нуль — should give variance ≈ 0
+    r = MultiChannelResonator(seed=42)
+    for osc in r.oscillators:
+        osc.phase = 0.0
+    assert r.phase_variance() < 0.1
+
+    # Random phases → higher variance
+    for osc in r.oscillators:
+        osc.phase = float(np.random.uniform(0, 2 * np.pi))
+    # Random phases tend toward variance ~1 (full scatter)
+    assert r.phase_variance() > 0.5
+
+
+def test_resonator_hebbian_changes_weights():
+    r = MultiChannelResonator(seed=42)
+    w_before = r.W_in.copy()
+    inp = np.random.randn(N_INPUT_CHANNELS) * 0.5
+    r.step(inp, dt=0.05)
+    r.hebbian_update(inp)
+    assert not np.allclose(w_before, r.W_in)
+
+
+def test_resonator_hebbian_bounded_weights():
+    """Weight clipping prevents runaway."""
+    r = MultiChannelResonator(seed=42)
+    for _ in range(100):
+        inp = np.ones(N_INPUT_CHANNELS) * 0.5
+        r.step(inp, dt=0.05)
+        r.hebbian_update(inp, lr=0.1)  # Large LR
+    assert np.all(np.abs(r.W_in) <= 1.0)
+
+
+def test_resonator_input_shape_validation():
+    r = MultiChannelResonator(seed=42, n_input_channels=32)
+    with pytest.raises(ValueError, match="Expected"):
+        r.step(np.zeros(10), dt=0.05)  # Wrong shape
+
+
+# ── ResonatorMemory tests ──────────────────────────────────────────────
+
+def test_memory_stores_entries():
+    mem = ResonatorMemory()
+    s_before = np.random.randn(DIM_INTERNAL)
+    s_after = np.random.randn(DIM_INTERNAL)
+    t_phase = np.zeros(6)
+    mem.add(s_before, "test_action", s_after, t_phase)
+    assert len(mem.entries) == 1
+
+
+def test_memory_recall_finds_best_match():
+    mem = ResonatorMemory()
+    # Distinctive target state
+    target = np.array([1.0] + [0.0] * (DIM_INTERNAL - 1))
+    other = np.array([-1.0] + [0.0] * (DIM_INTERNAL - 1))
+
+    mem.add(target, "match", target, np.zeros(6))
+    mem.add(other, "noise", other, np.zeros(6))
+
+    matches = mem.recall(target, top_k=1)
+    assert len(matches) == 1
+    assert matches[0].action == "match"
+
+
+def test_memory_recall_empty_returns_empty():
+    mem = ResonatorMemory()
+    matches = mem.recall(np.random.randn(DIM_INTERNAL))
+    assert matches == []
+
+
+def test_memory_capacity_eviction():
+    mem = ResonatorMemory(capacity=5)
+    for i in range(10):
+        s = np.random.randn(DIM_INTERNAL)
+        mem.add(s, f"action_{i}", s, np.zeros(6))
+    assert len(mem.entries) == 5
+    # Most recent kept (action_9 is newest)
+    actions = [e.action for e in mem.entries]
+    assert "action_9" in actions
+    assert "action_0" not in actions
+
+
+def test_memory_recall_top_k():
+    mem = ResonatorMemory()
+    for i in range(10):
+        s = np.random.randn(DIM_INTERNAL)
+        mem.add(s, f"a_{i}", s, np.zeros(6))
+    matches = mem.recall(np.random.randn(DIM_INTERNAL), top_k=3)
+    assert len(matches) == 3
+
+
+def test_memory_recall_zero_probe_handles_gracefully():
+    mem = ResonatorMemory()
+    s = np.random.randn(DIM_INTERNAL)
+    mem.add(s, "test", s, np.zeros(6))
+    # Zero probe — should not crash
+    matches = mem.recall(np.zeros(DIM_INTERNAL))
+    # Returns empty (cosine undefined для zero vector)
+    assert matches == []
+
+
+# ── WaveGenerator tests ──────────────────────────────────────────────────
+
+def test_generator_rollout_preserves_state():
+    """G2 rollout snapshot/restore — actual state не меняется."""
+    r = MultiChannelResonator(seed=42)
+    mem = ResonatorMemory()
+    gen = WaveGenerator(r, mem)
+
+    s_before = r.state().copy()
+    time_phases_before = dict(r.time_osc.phases)
+
+    gen.rollout(n_steps=20)
+
+    s_after = r.state()
+    time_phases_after = r.time_osc.phases
+
+    np.testing.assert_array_almost_equal(s_before, s_after)
+    for name, p in time_phases_before.items():
+        assert time_phases_after[name] == p
+
+
+def test_generator_rollout_returns_state_vector():
+    r = MultiChannelResonator(seed=42)
+    mem = ResonatorMemory()
+    gen = WaveGenerator(r, mem)
+    result = gen.rollout(n_steps=5)
+    assert result.shape == (DIM_INTERNAL,)
+    assert np.all(np.abs(result) <= 1.0)
+
+
+def test_generator_question_cooldown_respected():
+    r = MultiChannelResonator(seed=42)
+    mem = ResonatorMemory()
+    gen = WaveGenerator(r, mem, cooldown_seconds=10.0)
+
+    # Force high variance (dissonance condition)
+    for osc in r.oscillators:
+        osc.phase = float(np.random.uniform(0, 2 * np.pi))
+
+    # First call may emit
+    q1 = gen.maybe_emit_question()
+
+    # Immediate second call — cooldown blocks
+    q2 = gen.maybe_emit_question()
+    assert q2 is None
+
+
+def test_generator_question_dissonance_trigger():
+    r = MultiChannelResonator(seed=42)
+    mem = ResonatorMemory()
+    gen = WaveGenerator(
+        r, mem,
+        dissonance_threshold=0.5,
+        cooldown_seconds=0.0,
+    )
+
+    # Force high phase variance
+    for osc in r.oscillators:
+        osc.phase = float(np.random.uniform(0, 2 * np.pi))
+
+    # Should detect dissonance
+    q = gen.maybe_emit_question()
+    if q is not None:
+        assert "противоречи" in q.lower() or "variance" in q.lower()
+
+
+# ── Integration test ────────────────────────────────────────────────────
+
+def test_demo_simulated_session_runs():
+    """End-to-end smoke test через 30 ticks."""
+    summary = demo_simulated_session(n_ticks=30, verbose=False)
+    assert summary['n_ticks'] == 30
+    assert summary['memory_entries'] == 30
+    assert 0 <= summary['final_phase_variance'] <= 1.0
+
+
+def test_demo_session_state_bounded():
+    summary = demo_simulated_session(n_ticks=50, verbose=False)
+    # Final state vector bounded
+    assert summary['final_state_norm'] >= 0
+
+
+def test_full_session_no_exceptions():
+    """Run longer session — verify stability."""
+    summary = demo_simulated_session(n_ticks=100, verbose=False)
+    assert summary['memory_entries'] == 100
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

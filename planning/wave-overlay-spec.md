@@ -62,6 +62,41 @@ explicit naming и filling gaps без noise от accumulated drift.
 **Spec длинный. Это не значит что implementation сложный.** Большая
 часть groups — **optional expansions** что добавляются по demand.
 
+### Step 0 — Reference implementation (~30 мин setup)
+
+**Перед любой Baddle integration работой:** запустить
+`prototypes/wave_mvp/` — standalone reference что демонстрирует **всё
+core architecture в ~500 LOC pure NumPy**:
+
+```bash
+cd prototypes/wave_mvp
+pip install numpy pytest
+python wave_overlay_mvp.py        # demo simulated session
+python -m pytest -v                # 41 tests, ~1 second
+```
+
+**Что демонстрирует:**
+- `MultiChannelResonator` — 32-channel input, 64 coupled oscillators (Kuramoto)
+- `TimeOscillator` — circadian / ultradian / infradian periods explicit
+- `SensorAdapter` Protocol — universal interface (TextAdapter, AudioAdapter, HRVAdapter, VideoAdapter stubs)
+- `UniversalEncoder` — channel concatenation (no premature aggregation)
+- `ResonatorMemory` — Action Memory с cosine similarity recall
+- `WaveGenerator` — G1 SDE noise + G2 rollouts (snapshot/restore) + G4 spontaneous questions
+- Phase variance metric для automatic dissonance detection
+- Hebbian outer-product weight updates
+
+**Проверяет:** что architecture работает в чистом виде. Этот код можно
+**copy-paste** и расширять. Subsequent Baddle integration работа будет
+**replacement piece-by-piece** stub adapters на real implementations
+(sentence-transformer, librosa, MediaPipe, etc.) с production sensors.
+
+**Это и есть Igor's «оцифровать волны и запустить тесты»** в форме
+runnable code.
+
+См. `prototypes/wave_mvp/README.md` для full breakdown.
+
+### Шаг 1+ — Integration в Baddle
+
 **Если делать только critical path что делает Wave Overlay
 actually working и demonstrable** — нужно **4 things, ~15-25ч**:
 
