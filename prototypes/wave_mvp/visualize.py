@@ -1,18 +1,19 @@
 """Visualization для wave_overlay_mvp.
 
-Запускает сессию (с custom inputs или random) и сохраняет 2x2 figure:
+Запускает сессию (default — single conflict scenario) и сохраняет 2×2 figure:
   - top-left:  phase_variance over time — dissonance dynamics
   - top-right: state_norm over time — overall activation
   - bottom-left: oscillator phase distribution (polar) — final snapshot
   - bottom-right: W_in heatmap — input → oscillator coupling
-                  (стрелки selective attention после Hebbian update)
 
-Plus optional comparison mode — двух session'ов parallel: noise vs structured.
+В comparison mode — N sessions side-by-side. С --real-text адаптер
+sentence-transformer + добавляется chaos scenario (rotating semantic).
 
 Usage:
-    python visualize.py                  # noise demo, save to wave_dynamics.png
-    python visualize.py --compare        # noise vs structured side-by-side
-    python visualize.py --live           # live updating plot (matplotlib animation)
+    python visualize.py                            # default conflict scenario
+    python visualize.py --compare                  # 2 sessions stub text
+    python visualize.py --compare --real-text      # 3 sessions с real text adapter
+    python visualize.py --ticks 500 --show         # interactive window
 """
 from __future__ import annotations
 
@@ -21,8 +22,6 @@ import sys
 from typing import Callable, Optional
 
 import numpy as np
-
-import matplotlib
 import matplotlib.pyplot as plt
 
 from wave_overlay_mvp import (
@@ -333,7 +332,7 @@ def figure_compare(results: list[dict], save_path: Optional[str] = None) -> None
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--compare', action='store_true',
-                        help='Side-by-side noise vs structured (vs chaos если real-text)')
+                        help='Side-by-side coherent vs conflict (+ chaos если --real-text)')
     parser.add_argument('--real-text', action='store_true',
                         help='Use sentence-transformer TextAdapter (~80MB model)')
     parser.add_argument('--ticks', type=int, default=200,

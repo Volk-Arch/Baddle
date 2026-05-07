@@ -1,50 +1,61 @@
 # Wave Overlay MVP — reference implementation
 
-Minimal runnable код что демонстрирует core architecture из
+Runnable код что демонстрирует core architecture из
 [`planning/wave-overlay-spec.md`](../../planning/wave-overlay-spec.md).
-~500 LOC pure NumPy, no GPU required.
+~1500 LOC pure NumPy + sentence-transformers, no GPU required.
 
-## Что внутри
+## Структура
+
+### Core (`wave_overlay_mvp.py`)
 
 | Class | Что делает | Spec ref |
 |---|---|---|
 | `Oscillator` | Single phase oscillator — Kuramoto building block | `loop_engine.py` style |
-| `TimeOscillator` | Multi-period (circadian + ultradian + infradian) — explicit time-as-wave | Group F3 |
-| `MultiChannelResonator` | 32-channel input → 64 coupled oscillators network. Phase variance metric для dissonance detection | Group B refinement, Group G3 |
+| `TimeOscillator` | Multi-period (circadian + ultradian + infradian) с wall-clock sync | Group F3 |
+| `MultiChannelResonator` | 32-channel input → 64 coupled oscillators (Kuramoto mean field). Phase variance + per-subgroup variance + Hebbian с decay | Group B refinement, Group G3 |
 | `SensorAdapter` Protocol | Universal interface для new modalities | Group L1 |
-| `TextAdapter / AudioAdapter / HRVAdapter / VideoAdapter` | Stubs — replace с real encoders для production | Group B |
-| `UniversalEncoder` | Aggregates adapters → channel array (no premature summation) | Group B refinement |
-| `ResonatorMemory` | Action Memory с cosine similarity recall | Group C1, J3 |
+| `TextAdapter / AudioAdapter / HRVAdapter / VideoAdapter` | Stub adapters | Group B |
+| `UniversalEncoder` | Concatenates adapters + persistent channels с decay (input as wave) | Group B refinement |
+| `ResonatorMemory` | recall (state) / recall_for_target (C3) / recall_by_time (multi-period) / predict_state_at_time / text_for_state / reverse_recall | Group C1-3, J3 |
 | `WaveGenerator` | G1 SDE noise + G2 rollouts (snapshot/restore) + G4 spontaneous questions | Group G |
+
+### Adapters & Text
+
+- `text_adapter_real.py` — `RealTextAdapter`: sentence-transformer (`all-MiniLM-L6-v2`) → 384-dim embedding → orthonormal projection к 8 dims
+- `streaming_text.py` — `StreamingTextAdapter`: per-word delivery (text как wave events во времени)
+
+### Demos
+
+- `visualize.py` — phase variance / activation / polar / W_in heatmap. Coherent vs conflict scenarios (+ chaos с --real-text)
+- `learning_demo.py` — weak persistent vs strong rare (1500 ticks, W_in column trajectories)
+- `engraving_test.py` — 4 patterns same total integral, demonstrates «канавки» dynamics
+- `inverse_demo.py` — closed-loop: text → wave → text reconstruction (100% match на test phrases)
 
 ## Запуск
 
 ```bash
-# Core dependencies (always)
-pip install numpy pytest
+pip install numpy pytest matplotlib sentence-transformers
 
-# Visualization
-pip install matplotlib
-
-# Real text adapter (sentence-transformer model ~80MB)
-pip install sentence-transformers
-
-# Run demo (simulated session с stub adapters)
-python wave_overlay_mvp.py
-
-# Run tests (51 tests, ~0.3s)
+# Run tests (62 tests, ~0.3s)
 python -m pytest test_wave_overlay_mvp.py -v
 
-# Side-by-side comparison: coherent vs conflict (stub text)
-python visualize.py --compare --ticks 200
+# Default demo (stub adapters)
+python wave_overlay_mvp.py
 
-# С real sentence-transformer text adapter (3-way: coherent / conflict / chaos)
+# Visualization comparisons
 python visualize.py --compare --real-text --ticks 200
-```
 
-Output: `wave_dynamics_compare.png` (или `_real.png`). 4×n grid с phase
-variance / activation level / polar phase distribution / W_in heatmap
-для каждого scenario.
+# Hebbian dynamics over 1500 ticks
+python learning_demo.py
+
+# «Канавки» — same integral different distributions
+python engraving_test.py
+
+# Closed-loop reconstruction
+python inverse_demo.py
+python inverse_demo.py --phrase "your test phrase here"
+python inverse_demo.py --all-phrases
+```
 
 ## Что демонстрирует
 
