@@ -7,9 +7,12 @@ Pure NumPy + sentence-transformers, no GPU required.
 ## Quickstart
 
 ```bash
-pip install numpy pytest matplotlib sentence-transformers
+pip install -r requirements.txt
 python demo.py
 ```
+
+См. `requirements.txt` — детальное обоснование каждой dependency
+(почему sentence-transformer, какие alternatives возможны).
 
 `demo.py` — единое интерактивное демо. Type text live, words stream через
 resonator, memory accumulates. All inspection tools available as commands:
