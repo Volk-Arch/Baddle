@@ -195,21 +195,5 @@ async function stepAction(action, btn) {
   }
 }
 
-// ── Chat commands dropdown: см. static/js/chat-commands.js
-//   _CHAT_COMMANDS / _renderCmdMenu / _applyChatCommand / toggleCmdMenu /
-//   closeCmdMenu / _cmdMenuOutsideClick / _cmdMenuEscHandler
-
-// ── Sub-tabs навигация: см. static/js/sub-tabs.js
-//   _baddleSub / _chatUnread / setBaddleSub / _incrChatUnread / _initSubtabs
-
-// Auto-init when DOM ready
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', function () {
-    assistInit(); activityInit(); _initSubtabs(); _initModes(); _apertureInlineInit();
-  });
-} else {
-  assistInit(); activityInit(); _initSubtabs(); _initModes(); _apertureInlineInit();
-}
-
 
 

@@ -82,13 +82,7 @@ async function debugAlertsCheck() {
 //   _HIDEABLE_EVENT_TYPES / _isCardHidden / _fetchHideEventKinds /
 //   _toggleHideEventKind / _initHideEventCheckboxes / assistRenderCard
 
-function _esc(s) {
-  if (s === null || s === undefined) return '';
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-
-
+// _esc — см. static/js/shared.js (используется и Baddle, и Lab)
 
 // ── Neurochem panel polling (v5d) ──────────────────────────────────────
 
@@ -206,4 +200,16 @@ async function assistInit() {
 //   toggleModeMenu / closeModeMenu / _modeMenuOutsideClick / _modeMenuEsc /
 //   _initModes / _apertureLabel / apertureInlineSlide / apertureInlineSave /
 //   _apertureInlineInit
+
+// ── Step-deeper actions: см. static/js/step-actions.js
+//   _STEP_ACTIONS / assistAttachStepActions / stepAction
+
+// Auto-init when DOM ready
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', function () {
+    assistInit(); activityInit(); _initSubtabs(); _initModes(); _apertureInlineInit();
+  });
+} else {
+  assistInit(); activityInit(); _initSubtabs(); _initModes(); _apertureInlineInit();
+}
 
