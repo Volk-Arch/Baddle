@@ -1,0 +1,313 @@
+"""demo.py — interactive REPL для parameter-free wave architecture.
+
+Type text → words stream через resonator (phase-coupled drive). Memory
+accumulates per-word phase snapshots. Recall via circular similarity.
+
+Commands:
+    :recall [N]   — top-N memory matches к current resonator state
+    :replay       — chronological list stored words
+    :state        — coherence / distinctness / W norms
+    :memory       — list all memory entries
+    :plot [file]  — save polar phase plot + R(tick)
+    :test         — auto-run sample phrase, show recall accuracy
+    :forget       — reset everything
+    :help / :quit
+
+Пример flow:
+    you> calm relaxed peaceful
+        → 3 word events, phase snapshots stored, R reported
+    you> :recall
+        → top similar memories к current state
+    you> :plot
+        → save state visualization
+
+Run: python demo.py
+"""
+from __future__ import annotations
+
+import sys
+import numpy as np
+
+from core import RelationalResonator
+from adapter import StreamingPhaseAdapter
+from memory import PhaseMemory
+
+
+N_UNITS = 64
+N_CHANNELS = 24
+
+
+class Session:
+    def __init__(self, seed: int = 42, words_per_tick: float = 0.04):
+        self.seed = seed
+        self.words_per_tick = words_per_tick
+        self.adapter = StreamingPhaseAdapter(
+            words_per_tick=words_per_tick, n_channels=N_CHANNELS, seed=seed,
+        )
+        self.resonator = RelationalResonator(
+            n_units=N_UNITS, n_channels=N_CHANNELS, seed=seed,
+        )
+        self.memory = PhaseMemory()
+        self.coherence_history: list[float] = []
+        self.distinctness_history: list[float] = []
+        self.tick = 0
+
+    def reset(self):
+        self.__init__(self.seed, self.words_per_tick)
+
+    def process_text(self, text: str, verbose: bool = True) -> int:
+        """Push text + run ticks until adapter drained."""
+        self.adapter.push_text(text)
+        word_count = 0
+        while self.adapter.has_pending():
+            ch_phases = self.adapter.encode()
+            self.resonator.step(ch_phases)
+            self.tick += 1
+            coh = self.resonator.coherence()
+            dist = self.resonator.distinctness()
+            self.coherence_history.append(coh)
+            self.distinctness_history.append(dist)
+
+            if self.adapter.at_peak() and self.adapter.current_word:
+                self.memory.add(
+                    word=self.adapter.current_word,
+                    phases=self.resonator.phases,
+                    coherence=coh,
+                    distinctness=dist,
+                    tick=self.tick,
+                )
+                word_count += 1
+                if verbose:
+                    matches = self.memory.recall(self.resonator.phases, top_k=1)
+                    if matches:
+                        sim, top = matches[0]
+                        recall_word = top.word if top.word != self.adapter.current_word else \
+                                      (matches[1][1].word if len(matches) > 1 else "—")
+                        print(f"  ▶ «{self.adapter.current_word:>15}»  "
+                              f"R={coh:.2f}  D={dist:.2f}  "
+                              f"recall=«{recall_word}» ({sim:.2f})")
+                    else:
+                        print(f"  ▶ «{self.adapter.current_word:>15}»  "
+                              f"R={coh:.2f}  D={dist:.2f}")
+        return word_count
+
+
+# ── Commands ──────────────────────────────────────────────────────────────
+
+def cmd_recall(s: Session, args):
+    n = int(args[0]) if args else 3
+    matches = s.memory.recall(s.resonator.phases, top_k=n)
+    if not matches:
+        print("  Memory empty.")
+        return
+    print(f"  Top {len(matches)} matches к current resonator state:")
+    for i, (sim, e) in enumerate(matches, 1):
+        print(f"    {i}. «{e.word}»  similarity={sim:+.3f}  R={e.coherence:.2f}  tick={e.tick}")
+
+
+def cmd_replay(s: Session):
+    if not s.memory.entries:
+        print("  Memory empty.")
+        return
+    seq = s.memory.replay()
+    print(f"  Stored sequence ({len(seq)} entries):")
+    print(f"    {' '.join(seq)}")
+    # Reverse recall — что возвращается к current state
+    rr = s.memory.reverse_recall(s.resonator.phases, n_steps=len(seq))
+    rr_words = [w for w, _, _ in rr]
+    if rr_words == seq:
+        print(f"  ✓ Reverse recall matches stored order")
+    else:
+        n_match = sum(1 for a, b in zip(rr_words, seq) if a == b)
+        print(f"  Reverse recall ({n_match}/{len(seq)} positions):")
+        print(f"    {' '.join(rr_words)}")
+
+
+def cmd_state(s: Session):
+    rs = s.resonator.relation_strength()
+    print(f"  coherence (R):       {s.resonator.coherence():.3f}")
+    print(f"  distinctness:        {s.resonator.distinctness():.3f}")
+    print(f"  ||W_in||:            {rs['W_in_norm']:.2f}  max |w|: {rs['W_in_max']:.2f}")
+    print(f"  ||W_internal||:      {rs['W_internal_norm']:.2f}  max |w|: {rs['W_internal_max']:.2f}")
+    print(f"  memory entries:      {len(s.memory)}")
+    print(f"  ticks total:         {s.tick}")
+
+
+def cmd_memory(s: Session):
+    if not s.memory.entries:
+        print("  Memory empty.")
+        return
+    print(f"  Memory ({len(s.memory)} entries):")
+    for i, e in enumerate(s.memory.entries):
+        print(f"    [{i:>3}] tick={e.tick:>5}  R={e.coherence:.2f} D={e.distinctness:.2f}  «{e.word}»")
+
+
+def cmd_plot(s: Session, filename: str = 'demo_state.png'):
+    import matplotlib.pyplot as plt
+    if not s.memory.entries:
+        print("  Cannot plot — empty session.")
+        return
+    fig = plt.figure(figsize=(13, 8))
+    gs = fig.add_gridspec(2, 2, hspace=0.4, wspace=0.3)
+
+    # R + D over time
+    ax = fig.add_subplot(gs[0, 0])
+    ax.plot(s.coherence_history, label='R (coherence)', color='#10b981', lw=1.0)
+    ax.plot(s.distinctness_history, label='D (distinctness)', color='#7c3aed', lw=1.0)
+    for e in s.memory.entries:
+        ax.axvline(e.tick, color='gray', lw=0.3, alpha=0.4)
+    ax.set_xlabel('tick')
+    ax.set_ylabel('value')
+    ax.set_ylim(0, 1.05)
+    ax.set_title('Coherence + distinctness trajectory')
+    ax.legend(fontsize=8)
+    ax.grid(alpha=0.3)
+
+    # Memory similarity к current state — bar
+    ax = fig.add_subplot(gs[0, 1])
+    sims = [
+        s.memory.circular_similarity(s.resonator.phases, e.phases_snapshot)
+        for e in s.memory.entries
+    ]
+    words = [e.word for e in s.memory.entries]
+    colors = ['#10b981' if x > 0.5 else '#fbbf24' if x > 0.3 else '#ef4444' for x in sims]
+    ax.barh(range(len(words)), sims, color=colors)
+    ax.set_yticks(range(len(words)))
+    ax.set_yticklabels(words, fontsize=8)
+    ax.set_xlabel('circular similarity к current')
+    ax.set_xlim(0, 1)
+    ax.invert_yaxis()
+    ax.set_title('Memory similarity (bright = active)')
+    ax.grid(axis='x', alpha=0.3)
+
+    # Final phases polar
+    ax = fig.add_subplot(gs[1, 0], projection='polar')
+    ax.scatter(s.resonator.phases, np.ones(N_UNITS),
+               c='#7c3aed', s=20, alpha=0.6)
+    ax.set_yticks([])
+    ax.set_title('Resonator phases (current)')
+
+    # W_in heatmap
+    ax = fig.add_subplot(gs[1, 1])
+    im = ax.imshow(s.resonator.W_in, aspect='auto', cmap='RdBu_r', vmin=-1, vmax=1)
+    ax.set_xlabel('channel')
+    ax.set_ylabel('oscillator')
+    ax.set_title('W_in (channel → osc relations)')
+    import matplotlib.pyplot as plt
+    plt.colorbar(im, ax=ax, fraction=0.04)
+
+    fig.suptitle(f'wave_mvp_free state — {len(s.memory)} memories, '
+                 f'R={s.resonator.coherence():.2f}',
+                 fontsize=12, weight='bold')
+    fig.savefig(filename, dpi=110, bbox_inches='tight')
+    plt.close(fig)
+    print(f"  Saved: {filename}")
+
+
+def cmd_test(s: Session):
+    test_phrase = "calm relaxed peaceful breathing slowly mindfully present settled"
+    print(f"  Running test roundtrip: «{test_phrase}»")
+    print(f"  (resetting session first)")
+    s.reset()
+    s.process_text(test_phrase, verbose=False)
+    rr = s.memory.reverse_recall(s.resonator.phases, n_steps=8)
+    rr_words = [w for w, _, _ in rr]
+    original = test_phrase.split()
+    n_match = sum(1 for o, r in zip(original, rr_words) if o == r)
+    print(f"\n  Original:      {' '.join(original)}")
+    print(f"  Reconstructed: {' '.join(rr_words)}")
+    print(f"  Match: {n_match}/{len(original)} ({100*n_match//len(original)}%)")
+
+
+def print_help():
+    print("""
+  ─── Type text to add к memory ───
+
+  ─── Commands ───
+  :recall [N]   — top-N memory matches к current state (default 3)
+  :replay       — stored sequence + reverse-recall reconstruction
+  :state        — resonator metrics + relation strengths
+  :memory       — list all memory entries chronologically
+  :plot [file]  — save state visualization (default demo_state.png)
+  :test         — auto-run test phrase + reconstruction
+  :forget       — clear memory + reset resonator
+  :help         — this help
+  :quit / :q    — exit
+""")
+
+
+INTRO = """
+═══════════════════════════════════════════════════════════════════════
+  wave_mvp_free — parameter-free wave architecture demo
+═══════════════════════════════════════════════════════════════════════
+
+  Type text → channel phases → relational resonator. Memory accumulates
+  per-word snapshots. Никаких magic strengths — только topology + relations.
+
+  Quick try:
+    you> calm relaxed peaceful
+    you> :recall 5
+    you> :state
+    you> :plot
+"""
+
+
+def main():
+    print(INTRO)
+    print("  Loading sentence-transformer model...\n")
+    session = Session()
+    print("  Ready.\n")
+
+    while True:
+        try:
+            line = input("you> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nbye.")
+            return
+
+        if not line:
+            continue
+
+        if line.startswith(":"):
+            parts = line[1:].split()
+            if not parts:
+                continue
+            cmd, args = parts[0].lower(), parts[1:]
+            if cmd in ("quit", "q", "exit"):
+                print("bye.")
+                return
+            elif cmd == "help":
+                print_help()
+            elif cmd == "recall":
+                cmd_recall(session, args)
+            elif cmd == "replay":
+                cmd_replay(session)
+            elif cmd == "state":
+                cmd_state(session)
+            elif cmd == "memory":
+                cmd_memory(session)
+            elif cmd == "plot":
+                cmd_plot(session, args[0] if args else 'demo_state.png')
+            elif cmd == "test":
+                cmd_test(session)
+            elif cmd == "forget":
+                session.reset()
+                print("  Reset.")
+            else:
+                print(f"  Unknown: :{cmd}. Type :help.")
+            continue
+
+        session.process_text(line)
+        print(f"  → memory: {len(session.memory)} entries, "
+              f"R={session.resonator.coherence():.3f}, "
+              f"D={session.resonator.distinctness():.3f}, "
+              f"ticks: {session.tick}")
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, 'reconfigure'):
+        try:
+            sys.stdout.reconfigure(encoding='utf-8')
+        except Exception:
+            pass
+    main()

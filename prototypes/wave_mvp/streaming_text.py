@@ -36,7 +36,7 @@ class StreamingTextAdapter:
     """
     n_channels = 8
 
-    def __init__(self, words_per_second: float = 3.0, dt: float = 0.1,
+    def __init__(self, words_per_second: float = 3.0, dt: float = 0.005,
                  model_name: str = "all-MiniLM-L6-v2", seed: int = 42):
         self._inner = TextAdapter(model_name=model_name, seed=seed)
         self._queue: deque[str] = deque()

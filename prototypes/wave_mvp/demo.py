@@ -21,7 +21,7 @@ import sys
 import numpy as np
 
 from wave_overlay_mvp import (
-    AudioAdapter, HRVAdapter, MultiChannelResonator, ResonatorMemory,
+    DT, AudioAdapter, HRVAdapter, MultiChannelResonator, ResonatorMemory,
 )
 from streaming_text import StreamingTextAdapter
 
@@ -31,7 +31,7 @@ from streaming_text import StreamingTextAdapter
 class Session:
     """Holds all live state — resonator, memory, adapters."""
 
-    def __init__(self, seed: int = 42, dt: float = 0.1, wps: float = 2.5):
+    def __init__(self, seed: int = 42, dt: float = 0.005, wps: float = 2.5):
         self.seed = seed
         self.dt = dt
         self.wps = wps
@@ -282,7 +282,7 @@ def _run_scenario(input_fn, n_ticks: int, seed: int = 42) -> dict:
         modality = input_fn(tick)
         channels = encoder.encode(**modality)
         s_before = res.state().copy()
-        res.step(channels, dt=0.1)
+        res.step(channels, dt=DT)
         mem.add(s_before, modality.get('text') or "silent",
                 res.state(), res.time_osc.vector())
         if tick % 5 == 0:

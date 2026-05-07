@@ -32,26 +32,47 @@ import numpy as np
 
 
 # ── Configuration ────────────────────────────────────────────────────────
+#
+# Frequencies в rad/sec (2π × Hz). Hebbian/persist rates per-second —
+# независимы от tick rate (decoupling time scale от sampling resolution).
 
 DIM_INTERNAL = 64           # Internal oscillator network size
 N_INPUT_CHANNELS = 32       # Independent input channels (no premature aggregation)
-DT = 0.05                   # Default time step (seconds)
-NOISE_BASELINE = 0.01       # Stochastic exploration (G1 SDE noise term)
+DT = 0.005                  # 5ms tick = 200 Hz sampling (Nyquist для 50 Hz top)
 
-# Kuramoto coupling strength. Critical value Kc = 2/π × σ_frequencies.
-# С natural frequency uniform[0.95, 1.05] (σ ≈ 0.03), Kc ≈ 0.02. К=0.3
-# well above critical — oscillators могут синхронизироваться при coherent
-# input, scattered при conflicting.
-COUPLING_K = 0.3
+# Frequency band — log-uniform spread от delta до gamma.
+# Архитектурная идея: разные «слои волн» — это разные частотные полосы на
+# одном substrate. Delta osc подхватывает медленные изменения, gamma — быстрые
+# события. Кurамото-coupling not enforces global sync (Kc высокий для wide
+# band) — partial sync within freq neighborhoods, разные bands не интерферят
+# («сильно разные не пересекаются»).
+FREQ_BAND_HZ = (1.0, 50.0)  # delta ↔ high-gamma
 
-# Hebbian dynamics — strengthen co-activating pairs + decay everywhere.
-# Combined действует как «канавки»: репеатед co-activation strengthens net
-# (gain > decay), unused decay → forgotten. Weak persistent signal врежется
-# через time accumulation; strong rare сигнал нуждается в repeats чтобы
-# оверыграть decay.
-HEBBIAN_LR = 0.005          # Reinforcement strength per tick
-HEBBIAN_DECAY = 0.0005      # Decay rate per tick (~10% of LR — слабее чем reinforcement,
-                            # чтобы reliable signals net positive over time)
+# Kuramoto coupling в rad/sec. Должен быть достаточно мал чтобы input drive
+# мог dominate phase dynamics — иначе coupling syncs oscillators globally
+# независимо от input. K=3 << global Kc — drive-driven dynamics dominate.
+COUPLING_K_RAD_PER_SEC = 3.0
+
+# Noise σ в rad/sec — angular velocity drift baseline для G1 SDE.
+# Малый — чтобы noise не overshadow drive-driven phase modulation.
+# Прежний 2.5 давал ~4 rad phase drift за 3 sec warmup, полностью убивая
+# coherence detection. С 0.1 — drift ≈ 0.17 rad за 3 sec, signal visible.
+NOISE_BASELINE = 0.1
+
+# Time oscillator modulation strength — small relative to natural freq scale
+# (~2% of freq center), чтобы circadian/ultradian не overpower input dynamics.
+TIME_MOD_STRENGTH = 5.0
+
+# Hebbian dynamics — per-second rates, dt-independent. Combined act as
+# «канавки»: репеатед co-activation strengthens net (gain > decay), unused
+# decay → forgotten. Decay timescale = 1/decay_per_sec = 200 sec ≈ 3.3 min,
+# biological STDP / short-term plasticity range.
+HEBBIAN_LR_PER_SEC = 0.05
+HEBBIAN_DECAY_PER_SEC = 0.005
+
+# Encoder persistence — half-life в реальных секундах. Wave-like input
+# decay: текст «calm» в tick 0 продолжает воздействовать ~1 sec со slow fade.
+PERSIST_HALF_LIFE_SEC = 1.0
 
 MEMORY_CAPACITY = 1000      # Max stored memory entries
 
@@ -266,14 +287,19 @@ class UniversalEncoder:
     «канавки» dynamics — strong-rare AND weak-persistent both engrave.
     """
 
-    def __init__(self, adapters: list[SensorAdapter], persist_decay: float = 0.92):
-        """persist_decay ∈ [0, 1]: 1.0 = no fade (channels stay forever),
-        0.0 = no persistence (each tick fresh). Default 0.92 — ~12 ticks half-life
-        (0.92^12 ≈ 0.37). Для dt=0.1 это ~1.2s, разумная wave-like persistence.
+    def __init__(self, adapters: list[SensorAdapter],
+                 persist_half_life_sec: float = PERSIST_HALF_LIFE_SEC,
+                 dt: float = DT):
+        """persist_half_life_sec — wave-like decay в реальных секундах,
+        независимо от tick rate. Default 1.0 sec — текст «calm» в tick 0
+        продолжает воздействовать ~1 sec со slow exponential fade.
+
+        Per-tick decay computed как 0.5^(dt / half_life): при dt=0.01 и
+        half_life=1.0 → 0.993 per tick.
         """
         self.adapters = adapters
         self.total_channels = sum(a.n_channels for a in adapters)
-        self.persist_decay = persist_decay
+        self.persist_decay = float(0.5 ** (dt / persist_half_life_sec))
         self._last = np.zeros(self.total_channels)
 
     def encode(self, **modality_data) -> np.ndarray:
@@ -324,30 +350,82 @@ class MultiChannelResonator:
         dim_internal: int = DIM_INTERNAL,
         n_input_channels: int = N_INPUT_CHANNELS,
         seed: Optional[int] = None,
+        block_w_in: bool = False,
+        freq_aligned: bool = False,
+        channel_freqs_hz: Optional[np.ndarray] = None,
+        freq_kernel_log_sigma: float = 0.3,
     ):
+        """
+        block_w_in: equal-size modality blocks (3 modalities × N/3). Used
+            as sanity check для phase_variance detection.
+
+        freq_aligned: каждый осциллятор pre-wired к channels carrying signals
+            at matching frequency (Gaussian kernel в log-Hz space). Соответствует
+            biological selective routing (V1↔retina hardwired, не learned).
+            Requires `channel_freqs_hz` — Hz frequency carried by each channel.
+            `freq_kernel_log_sigma` controls bandwidth (0.3 ≈ 30% relative).
+
+        Default — random + Hebbian emergence. Biologically honest, но
+        требует длинной exposure для usable structure.
+        """
         if seed is not None:
             np.random.seed(seed)
         self.dim = dim_internal
         self.n_inputs = n_input_channels
 
-        # Internal oscillators с natural frequencies в narrow band вокруг 1.0.
-        # Wide band (0.5-2.0 σ≈0.43) делает sync impossible с разумным K —
-        # oscillators desync from frequency spread alone. Narrow band (0.95-1.05
-        # σ≈0.03) даёт Kc ≈ 0.02, K=0.3 well above. Sync emerges от coherent
-        # input, scatter — от conflicting. Если хочется sharper diversity для
-        # representation richness — расширь band обратно с adjusted K.
+        # Log-uniform frequency spread от delta до gamma. Каждый осциллятор
+        # оседает в свою частотную «нишу»: delta osc реагирует на медленные
+        # компоненты сигнала, gamma — на быстрые события. Они coexist на одном
+        # substrate но не борются за общий attractor (frequency mismatch
+        # выводит из coupling regime).
+        log_lo = np.log(FREQ_BAND_HZ[0])
+        log_hi = np.log(FREQ_BAND_HZ[1])
         self.oscillators = [
-            Oscillator(freq=float(np.random.uniform(0.95, 1.05)))
+            Oscillator(freq=float(2 * np.pi * np.exp(np.random.uniform(log_lo, log_hi))))
             for _ in range(dim_internal)
         ]
 
-        # Input projection (32-channel input → 64 oscillator drive). Hebbian-
-        # learnable + decayable. Random init — никакой hand-coded specialization.
-        # Modality-like grouping (если usefule для tasks) emerges from experience
-        # через Hebbian: часто co-activating channel pairs deepen, quiet — decay
-        # away. Биологически правильнее чем блоки — нейроны не «знают» что они
-        # visual / auditory, узнают через статистику входа.
-        self.W_in = np.random.randn(dim_internal, n_input_channels) * 0.05
+        # Input projection — random + Hebbian (default), modality blocks
+        # (block_w_in=True), или freq-aligned (selective routing по частоте).
+        if freq_aligned:
+            if channel_freqs_hz is None:
+                raise ValueError("channel_freqs_hz required when freq_aligned=True")
+            channel_freqs_hz = np.asarray(channel_freqs_hz, dtype=float)
+            if channel_freqs_hz.shape != (n_input_channels,):
+                raise ValueError(
+                    f"channel_freqs_hz shape {channel_freqs_hz.shape} != "
+                    f"({n_input_channels},)"
+                )
+            osc_freqs_hz = np.array([osc.freq / (2 * np.pi)
+                                     for osc in self.oscillators])
+            # Gaussian kernel в log-Hz space — selectivity по частоте.
+            # All-positive (excitatory) — preserve phase relationship от input
+            # к oscillator entrainment. Random signs would scramble phases во
+            # время projection и убить downstream coherence detection.
+            log_diff = (np.log(osc_freqs_hz)[:, None]
+                        - np.log(channel_freqs_hz)[None, :])
+            kernel = np.exp(-0.5 * (log_diff / freq_kernel_log_sigma) ** 2)
+            # Scale 10 — coupling strength для phase-locking. Adler condition:
+            # |Δω| < K_drive. С 10 → osc within ±10 rad/sec (≈ ±1.6 Hz) от
+            # channel freq могут entrain. Покрывает kernel mass.
+            self.W_in = kernel * 10.0
+        elif block_w_in:
+            # Equal-sized blocks: дeлим channels на N_BLOCKS modalities,
+            # oscillators соответственно. Каждый block listens own modality.
+            n_blocks = 3  # text / audio / hrv по convention
+            self.W_in = np.zeros((dim_internal, n_input_channels))
+            ch_per_block = n_input_channels // n_blocks
+            osc_per_block = dim_internal // n_blocks
+            for i in range(n_blocks):
+                osc_start = i * osc_per_block
+                osc_end = (i + 1) * osc_per_block if i < n_blocks - 1 else dim_internal
+                ch_start = i * ch_per_block
+                ch_end = (i + 1) * ch_per_block if i < n_blocks - 1 else n_input_channels
+                self.W_in[osc_start:osc_end, ch_start:ch_end] = (
+                    np.random.randn(osc_end - osc_start, ch_end - ch_start) * 0.3
+                )
+        else:
+            self.W_in = np.random.randn(dim_internal, n_input_channels) * 0.05
         # Internal coupling — classical Kuramoto mean field (uniform all-to-all).
         # W_internal kept для future structured network topology, но текущая
         # implementation использует mean field для clean sync threshold behavior.
@@ -387,18 +465,72 @@ class MultiChannelResonator:
 
         # Time modulation on first 6 dimensions (если есть)
         if self.dim >= 6:
-            external[:6] += time_vec * 0.3
+            external[:6] += time_vec * TIME_MOD_STRENGTH
 
         # Kuramoto coupling — vectorized
         phases = np.array([osc.phase for osc in self.oscillators])
         # Phase diffs broadcast: phase_diffs[i, j] = phase[j] - phase[i]
         phase_diffs = phases[None, :] - phases[:, None]
-        coupling = COUPLING_K * (self.W_internal * np.sin(phase_diffs)).sum(axis=1)
+        coupling = COUPLING_K_RAD_PER_SEC * (self.W_internal * np.sin(phase_diffs)).sum(axis=1)
 
         # G1 SDE stochastic noise (scaled by G8 exploration_rate)
         noise = np.random.randn(self.dim) * NOISE_BASELINE * self.exploration_rate
 
         # Update phases
+        natural_freqs = np.array([osc.freq for osc in self.oscillators])
+        d_phases = (natural_freqs + coupling + external + noise) * dt
+
+        for i, osc in enumerate(self.oscillators):
+            osc.phase = (osc.phase + d_phases[i]) % (2 * np.pi)
+
+    def step_phase_coupled(
+        self,
+        channel_phases: np.ndarray,
+        dt: Optional[float] = None,
+    ) -> None:
+        """Kuramoto-style phase coupling от channels (a.k.a. external oscillators).
+
+        Каждый channel — virtual oscillator с известной instantaneous phase
+        (channel_phases[j]). Resonator's oscillators couple к ним через
+        sin(channel_phase - osc_phase) — pulls osc phase toward channel phase.
+        Это canonical Kuramoto coupling, не amplitude modulation.
+
+        В отличии от step() который uses W_in@channels (amplitude → angular
+        velocity bias), здесь W_in[i,j] = strength phase coupling между
+        oscillator i и virtual channel-oscillator j.
+
+        Используется для phase-binding tests где input известен как
+        instantaneous phase (synthetic scenarios или Hilbert-extracted).
+        """
+        if channel_phases.shape != (self.n_inputs,):
+            raise ValueError(
+                f"Expected shape ({self.n_inputs},), got {channel_phases.shape}"
+            )
+
+        if dt is None:
+            now = time.time()
+            dt = min(now - self.last_step_time, 0.5)
+            self.last_step_time = now
+
+        # Time oscillator advance + modulation
+        self.time_osc.step(dt)
+        time_vec = self.time_osc.vector()
+
+        osc_phases = np.array([osc.phase for osc in self.oscillators])
+
+        # Kuramoto phase coupling от channels: sin(ch_phase - osc_phase)
+        sin_diffs = np.sin(channel_phases[None, :] - osc_phases[:, None])
+        external = (self.W_in * sin_diffs).sum(axis=1)
+
+        # Time mod на first 6 dim
+        if self.dim >= 6:
+            external[:6] += time_vec * TIME_MOD_STRENGTH
+
+        # Inter-oscillator Kuramoto coupling
+        phase_diffs = osc_phases[None, :] - osc_phases[:, None]
+        coupling = COUPLING_K_RAD_PER_SEC * (self.W_internal * np.sin(phase_diffs)).sum(axis=1)
+
+        noise = np.random.randn(self.dim) * NOISE_BASELINE * self.exploration_rate
         natural_freqs = np.array([osc.freq for osc in self.oscillators])
         d_phases = (natural_freqs + coupling + external + noise) * dt
 
@@ -458,25 +590,65 @@ class MultiChannelResonator:
             'video': groups['g3'],
         }
 
+    def phase_coherence_per_band(
+        self,
+        bands_hz: Optional[list[tuple[float, float]]] = None,
+    ) -> dict:
+        """Order parameter R = |⟨exp(iφ)⟩| среди oscillators в каждой частотной
+        полосе. R=1 — perfect sync, R=0 — uniform scatter.
+
+        Группировка по natural freq oscillators (intrinsic property), не по
+        index. Возвращает dict {f"lo-hi_hz": R, ...}, ключ только для bands
+        с ≥ 2 oscillators.
+
+        Default bands — стандартные нейрофизиологические:
+            delta 0.5-4 Hz, theta 4-8, alpha 8-12, beta 12-30, gamma 30-100.
+
+        Использование: detection conflict через **disagreement between
+        bands** — coherent input → bands consistent (similar R); conflict →
+        bands diverge (some sync, some scatter). variance(R-values) служит
+        scalar conflict score.
+        """
+        if bands_hz is None:
+            bands_hz = [(0.5, 4), (4, 8), (8, 12), (12, 30), (30, 100)]
+        osc_freqs_hz = np.array([osc.freq / (2 * np.pi) for osc in self.oscillators])
+        result = {}
+        for lo, hi in bands_hz:
+            mask = (osc_freqs_hz >= lo) & (osc_freqs_hz < hi)
+            if mask.sum() < 2:
+                continue
+            phases = np.array([
+                osc.phase for osc, m in zip(self.oscillators, mask) if m
+            ])
+            r = float(np.abs(np.exp(1j * phases).mean()))
+            result[f"{lo}-{hi}hz"] = r
+        return result
+
     def hebbian_update(self, input_channels: np.ndarray,
-                       lr: float = HEBBIAN_LR,
-                       decay: float = HEBBIAN_DECAY) -> None:
+                       dt: float = DT,
+                       lr_per_sec: float = HEBBIAN_LR_PER_SEC,
+                       decay_per_sec: float = HEBBIAN_DECAY_PER_SEC) -> None:
         """Strengthen W_in где input channel и oscillator projection co-vary,
         decay weakly everywhere.
 
-        Update rule: dw[i,j] = lr × state[i] × input[j]  −  decay × w[i,j]
+        Update rule: dw[i,j] = lr·dt × state[i] × input[j]  −  decay·dt × w[i,j]
 
-        - Reinforcement (`lr × outer(s, input)`) strengthens co-activating pairs
-        - Decay (`-decay × W_in`) gradually weakens unused weights
+        Rates expressed per-second (biology-anchored), scaled by dt чтобы
+        decoupling timescale от sampling resolution. Decay timescale =
+        1/decay_per_sec = 200 sec — ~3.3 min, range биологической STDP /
+        short-term plasticity.
+
+        - Reinforcement strengthens co-activating pairs
+        - Decay gradually weakens unused weights
         - Net behavior:
-          * Reliable signals (often co-firing) → gain > decay → engraved
-          * Noise (random co-firing) → cancels averaging out → weak
-          * Unused → decay slowly → forgotten («канавки» without rain wash out)
-          * Weak persistent → small but cumulative gain over many ticks → eventually engraved
-          * Strong rare → big single-tick gain, decay erodes if not repeated → forgotten
-
-        Called каждый tick (не каждые 5 как раньше) для smooth dynamics.
+          * Reliable signals → gain > decay → engraved
+          * Noise (random co-firing) → cancels → weak
+          * Unused → decay slowly → forgotten («канавки»)
+          * Weak persistent → cumulative gain → eventually engraved
+          * Strong rare → big single-tick gain, decay erodes если не repeated
         """
+        lr = lr_per_sec * dt
+        decay = decay_per_sec * dt
         s = self.state()
         delta = lr * np.outer(s, input_channels) - decay * self.W_in
         self.W_in += delta

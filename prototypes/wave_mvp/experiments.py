@@ -23,7 +23,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from wave_overlay_mvp import (
-    DIM_INTERNAL, N_INPUT_CHANNELS, HEBBIAN_LR, HEBBIAN_DECAY,
+    DIM_INTERNAL, DT, N_INPUT_CHANNELS,
+    HEBBIAN_LR_PER_SEC, HEBBIAN_DECAY_PER_SEC,
     AudioAdapter, HRVAdapter, MultiChannelResonator, ResonatorMemory,
     TextAdapter, UniversalEncoder, WaveGenerator,
 )
@@ -54,7 +55,8 @@ def _engrave_run(amplitude, n_ticks, active_until, seed=42):
 
 def cmd_engraving(args):
     """4 patterns same total integral 100 — different distributions."""
-    print(f"Engraving experiment (HEBBIAN_LR={HEBBIAN_LR}, HEBBIAN_DECAY={HEBBIAN_DECAY})")
+    print(f"Engraving experiment (HEBBIAN_LR_PER_SEC={HEBBIAN_LR_PER_SEC}, "
+          f"HEBBIAN_DECAY_PER_SEC={HEBBIAN_DECAY_PER_SEC})")
     patterns = [
         ('strong burst (A=2.0 × 50)', 2.0, 2000, 50),
         ('medium pulse (A=1.0 × 100)', 1.0, 2000, 100),
@@ -126,7 +128,7 @@ def _learning_run(input_fn, n_ticks, label, snapshot_every=50, seed=42):
     for tick in range(n_ticks):
         modality = input_fn(tick)
         channels = encoder.encode(**modality)
-        resonator.step(channels, dt=0.1)
+        resonator.step(channels, dt=DT)
         resonator.hebbian_update(channels)
         phase_var.append(resonator.phase_variance())
         if tick % snapshot_every == 0:
@@ -233,7 +235,7 @@ def _scenario_run(input_fn, n_ticks, label, seed=42):
     phase_var, state_norms = [], []
     for tick in range(n_ticks):
         channels = encoder.encode(**input_fn(tick))
-        resonator.step(channels, dt=0.1)
+        resonator.step(channels, dt=DT)
         if tick % 5 == 0:
             resonator.hebbian_update(channels)
         phase_var.append(resonator.phase_variance())

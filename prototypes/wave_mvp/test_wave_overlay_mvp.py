@@ -16,6 +16,7 @@ import pytest
 
 from wave_overlay_mvp import (
     DIM_INTERNAL,
+    DT,
     N_INPUT_CHANNELS,
     AudioAdapter,
     HRVAdapter,
@@ -221,18 +222,21 @@ def test_universal_encoder_keeps_channels_independent():
 
 def test_universal_encoder_persistent_channels_decay():
     """Channels persist через ticks с decay когда modality missing."""
-    enc = UniversalEncoder([TextAdapter(), AudioAdapter()], persist_decay=0.9)
+    half_life = 0.5
+    dt = 0.005
+    expected_decay = 0.5 ** (dt / half_life)
+    enc = UniversalEncoder([TextAdapter(), AudioAdapter()],
+                           persist_half_life_sec=half_life, dt=dt)
     # Tick 0: text + audio
     out0 = enc.encode(text="hello", audio=np.random.randn(50))
-    # Tick 1: text only — audio channels должны persist × 0.9
+    # Tick 1: text only — audio channels должны persist × decay
     out1 = enc.encode(text="hello")
     audio_at_1 = out1[8:16]
     audio_at_0 = out0[8:16]
-    # Each audio channel close to its previous value × 0.9
-    np.testing.assert_allclose(audio_at_1, audio_at_0 * 0.9, atol=1e-5)
-    # Tick 2: still no audio — × 0.9² от original
+    np.testing.assert_allclose(audio_at_1, audio_at_0 * expected_decay, atol=1e-5)
+    # Tick 2: still no audio — × decay² от original
     out2 = enc.encode(text="hello")
-    np.testing.assert_allclose(out2[8:16], audio_at_0 * 0.9 * 0.9, atol=1e-5)
+    np.testing.assert_allclose(out2[8:16], audio_at_0 * expected_decay**2, atol=1e-5)
 
 
 def test_universal_encoder_reset_clears_persistence():
@@ -256,7 +260,7 @@ def test_resonator_init_dimensions():
 def test_resonator_step_changes_state():
     r = MultiChannelResonator(seed=42)
     s0 = r.state().copy()
-    r.step(np.random.randn(N_INPUT_CHANNELS) * 0.5, dt=0.1)
+    r.step(np.random.randn(N_INPUT_CHANNELS) * 0.5, dt=DT)
     s1 = r.state()
     assert not np.allclose(s0, s1)
 
@@ -264,7 +268,7 @@ def test_resonator_step_changes_state():
 def test_resonator_state_bounded():
     r = MultiChannelResonator(seed=42)
     for _ in range(50):
-        r.step(np.random.randn(N_INPUT_CHANNELS) * 0.3, dt=0.05)
+        r.step(np.random.randn(N_INPUT_CHANNELS) * 0.3, dt=DT)
     s = r.state()
     assert np.all(s >= -1.0) and np.all(s <= 1.0)
 
@@ -326,8 +330,8 @@ def test_resonator_hebbian_bounded_weights():
     r = MultiChannelResonator(seed=42)
     for _ in range(100):
         inp = np.ones(N_INPUT_CHANNELS) * 0.5
-        r.step(inp, dt=0.05)
-        r.hebbian_update(inp, lr=0.1)  # Large LR
+        r.step(inp, dt=DT)
+        r.hebbian_update(inp, lr_per_sec=10.0)  # Very large LR → clip активно
     assert np.all(np.abs(r.W_in) <= 1.0)
 
 
@@ -531,10 +535,11 @@ def test_hebbian_decay_weakens_unused_weights():
     """Без input drive Hebbian decay уменьшает W_in toward zero."""
     r = MultiChannelResonator(seed=42)
     initial_norm = np.linalg.norm(r.W_in)
-    # Many ticks с zero input — only decay, no reinforcement
+    # Many ticks с zero input — only decay, no reinforcement.
+    # Force fast decay (per_sec=0.5) → per-tick decay 0.005 при dt=0.01
     zero_input = np.zeros(N_INPUT_CHANNELS)
     for _ in range(500):
-        r.hebbian_update(zero_input, lr=0.005, decay=0.005)
+        r.hebbian_update(zero_input, decay_per_sec=0.5)
     # Weights should shrink
     assert np.linalg.norm(r.W_in) < initial_norm * 0.5
 
@@ -582,7 +587,8 @@ def test_hebbian_persistent_weak_signal_engraves_over_time():
         # Reset phases каждый tick для consistent state — иначе они эволюционируют
         for osc in r.oscillators:
             osc.phase = 0.0
-        r.hebbian_update(weak_input, lr=0.005, decay=0.0005)
+        # Per-tick rates 0.005 / 0.0005 при dt=0.01 → per-sec 0.5 / 0.05
+        r.hebbian_update(weak_input, lr_per_sec=0.5, decay_per_sec=0.05)
     # Channel 0 column должен иметь higher norm чем initial — Hebbian engraved
     final_col0_norm = np.linalg.norm(r.W_in[:, 0])
     initial_col0_norm = np.linalg.norm(initial_col0)
@@ -671,7 +677,7 @@ def _run_integration_session(n_ticks: int) -> dict:
         hrv = 0.5 + 0.3 * np.sin(tick * 0.2)
         channels = encoder.encode(audio=audio, hrv=hrv)
         s_before = resonator.state().copy()
-        resonator.step(channels, dt=0.1)
+        resonator.step(channels, dt=DT)
         memory.add(s_before, "tick", resonator.state(), resonator.time_osc.vector())
         resonator.hebbian_update(channels)
         q = generator.maybe_emit_question()
