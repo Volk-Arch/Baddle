@@ -28,39 +28,52 @@ from __future__ import annotations
 import sys
 import numpy as np
 
-from core import RelationalResonator
+from core import RelationalResonator, TimeWaves
 from adapter import StreamingPhaseAdapter
 from memory import PhaseMemory
 
 
 N_UNITS = 64
-N_CHANNELS = 24
+N_INPUT_CHANNELS = 24
+N_TIME_CHANNELS = TimeWaves.N_CHANNELS  # 3 (circadian / ultradian / infradian)
+N_CHANNELS = N_INPUT_CHANNELS + N_TIME_CHANNELS  # 27 total
+
+# Per-tick simulated time advancement (sec). Real wall-clock дает 5ms но
+# для observable rhythm dynamics в demo используем faster simulated time.
+# Не magic — пользователь может пройти full circadian cycle в ~24k ticks.
+TICK_SECONDS = 1.0
 
 
 class Session:
-    def __init__(self, seed: int = 42, words_per_tick: float = 0.04):
+    def __init__(self, seed: int = 42, words_per_tick: float = 0.04,
+                 tick_seconds: float = TICK_SECONDS, sync_time_to_now: bool = True):
         self.seed = seed
         self.words_per_tick = words_per_tick
+        self.tick_seconds = tick_seconds
         self.adapter = StreamingPhaseAdapter(
-            words_per_tick=words_per_tick, n_channels=N_CHANNELS, seed=seed,
+            words_per_tick=words_per_tick, n_channels=N_INPUT_CHANNELS, seed=seed,
         )
         self.resonator = RelationalResonator(
             n_units=N_UNITS, n_channels=N_CHANNELS, seed=seed,
         )
+        self.time_waves = TimeWaves(sync_to_now=sync_time_to_now)
         self.memory = PhaseMemory()
         self.coherence_history: list[float] = []
         self.distinctness_history: list[float] = []
         self.tick = 0
 
     def reset(self):
-        self.__init__(self.seed, self.words_per_tick)
+        self.__init__(self.seed, self.words_per_tick, self.tick_seconds)
 
     def process_text(self, text: str, verbose: bool = True) -> int:
         """Push text + run ticks until adapter drained."""
         self.adapter.push_text(text)
         word_count = 0
         while self.adapter.has_pending():
-            ch_phases = self.adapter.encode()
+            input_phases = self.adapter.encode()
+            self.time_waves.step(self.tick_seconds)
+            time_phases = self.time_waves.phases()
+            ch_phases = np.concatenate([input_phases, time_phases])
             self.resonator.step(ch_phases)
             self.tick += 1
             coh = self.resonator.coherence()
@@ -125,10 +138,13 @@ def cmd_replay(s: Session):
 
 def cmd_state(s: Session):
     rs = s.resonator.relation_strength()
+    tw = s.time_waves.phases()
     print(f"  coherence (R):       {s.resonator.coherence():.3f}")
     print(f"  distinctness:        {s.resonator.distinctness():.3f}")
     print(f"  ||W_in||:            {rs['W_in_norm']:.2f}  max |w|: {rs['W_in_max']:.2f}")
     print(f"  ||W_internal||:      {rs['W_internal_norm']:.2f}  max |w|: {rs['W_internal_max']:.2f}")
+    print(f"  time waves (rad):    circadian={tw[0]:.2f}  ultradian={tw[1]:.2f}  infradian={tw[2]:.2f}")
+    print(f"  simulated time:      {s.time_waves.t_seconds:.0f}s ({s.time_waves.t_seconds/3600:.1f}h)")
     print(f"  memory entries:      {len(s.memory)}")
     print(f"  ticks total:         {s.tick}")
 

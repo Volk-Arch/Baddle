@@ -21,10 +21,55 @@ Triadic primitive (через `[3]` главная операция distinct →
     - Plasticity rate `1/√N` — natural separation of timescales от topology
     - Веса bounded [-1, 1] через saturation `(1 - W²)`
     - Никаких `K`, `lr`, `freq_band`, `noise`, `kernel_sigma`
+
+Биологические time periods (24h / 90min / week) — physical reality, не
+tuning constants. `TimeWaves` provides rhythmic time channels что resonator
+может couple к через тот же phase coupling mechanism.
 """
 from __future__ import annotations
 
 import numpy as np
+
+
+class TimeWaves:
+    """Биологические time waves — circadian / ultradian / infradian.
+
+    Periods (24h day cycle, 90min focus/rest, weekly rhythm) — physical
+    constants биологии, не tuning. Деliver phases as channels к resonator,
+    coupling через regular W_in mechanism. Это и есть `[8]` «время = счётчик
+    стабилизаций» — tick advances time, time waves provide rhythmic drive.
+
+    `sync_to_now=True` initializes phases from wall-clock — circadian phase
+    отвечает реальному часу дня. Без этого «9 утра» имеет phase 0 и
+    rhythmic priors emerge не туда.
+    """
+
+    PERIODS_SEC = {
+        'circadian': 24 * 3600,
+        'ultradian': 90 * 60,
+        'infradian': 7 * 24 * 3600,
+    }
+    N_CHANNELS = len(PERIODS_SEC)
+
+    def __init__(self, sync_to_now: bool = True):
+        if sync_to_now:
+            import datetime as _dt
+            now = _dt.datetime.now()
+            secs_today = now.hour * 3600 + now.minute * 60 + now.second
+            secs_week = now.weekday() * 86400 + secs_today
+            self.t_seconds = float(secs_week)
+        else:
+            self.t_seconds = 0.0
+
+    def step(self, dt_seconds: float) -> None:
+        self.t_seconds += dt_seconds
+
+    def phases(self) -> np.ndarray:
+        """Returns 3 channel phases [circadian, ultradian, infradian]."""
+        return np.array([
+            (2 * np.pi * self.t_seconds / period) % (2 * np.pi)
+            for period in self.PERIODS_SEC.values()
+        ])
 
 
 class RelationalResonator:

@@ -29,6 +29,12 @@ Triadic primitive per tick:
 2. **tension()** — drive accumulation `(W * distinct).sum(axis=1)`
 3. **collapse()** — phase advance + Hebbian `(cos(diff) − W) × 1/√N`
 
+`TimeWaves` — биологические rhythm channels (`[8]` время = счётчик стабилизаций):
+- Periods: circadian (24h), ultradian (90 min), infradian (week)
+- Это **physical reality** биологии, не tuning constants
+- 3 phase channels coupled к resonator через regular W_in mechanism
+- В demo: simulated time advance (1 sec/tick → full circadian в ~24k ticks)
+
 ## Behavioral validation (`behavioral_test.py`)
 
 Тесты против ontology criteria, **не AUC classifier**.
