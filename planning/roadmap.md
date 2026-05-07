@@ -33,37 +33,6 @@
 
 ## 🌊 Активные волны
 
-### W17 — Frontend file structure split (3-4ч, medium risk)
-
-**Аналог W18 для frontend.** Сейчас `static/js/assistant.js` — 5445 LOC. Один файл нечитаемый, onboarding нового разработчика заблокирован.
-
-**Целевая структура** (~12 файлов вместо 1):
-
-```
-static/js/
-├── assistant.js          — bootstrap + assistInit (~150 LOC)
-├── chat-display.js       — persistence + restore + render msg/card (~280)
-├── cards.js              — assistRenderCard (10+ типов) + step actions (~750)
-├── neurochem-panel.js    — radar + balance + chips popovers + polling (~500)
-├── outcome-dashboard.js  — 5 tabs analytics (~400)
-├── alerts.js             — polling + push handling (~300)
-├── activity.js           — tracker + timeline + history + edit popup (~700)
-├── plan.js               — events + recurring view (~250)
-├── tasks.js              — backlog UI (W12 part А) (~250)
-├── modals.js             — profile + goals + weekly review (~450)
-├── hrv.js                — controls + sim + chart (~250)
-├── header.js             — refresh + status + LM badge + mode menu + aperture (~400)
-├── chat-commands.js      — / cmd menu + ⭐ bookmark + 📡 presets (~190)
-└── sub-tabs.js           — bottom nav (~70)
-```
-
-(TD #8: Lab page chat dropped — `static/js/chat.js` удалён вместе с
-cfg-chat div в lab.html. Lab остался только в graph mode.)
-
-**Risk: medium** — global window functions через inline `onclick=""` handlers. Phase 1 (extract без breaking) рекомендуется. Phase 2 (gradual migration to addEventListener) — отдельная сессия, не блокер.
-
-**Validation:** браузер preview smoke + pytest (бэкенд не трогается).
-
 ### Capacity полишинг
 
 - [x] ~~**`detect_morning_briefing`** добавить causal explanation зоны~~ — done
@@ -197,7 +166,7 @@ Routes у которых готовый backend, но UI / consumer не под�
 
 ~6-7ч pilot для `deep_research` family. Card emit'ит `node_id` → ↳ кнопка → backend `/card/branch` → новая нода с edge `branched_from`.
 
-**Co-requisite:** W17 frontend split. Branch contract land'ится в `cards.js`, не в монолитный assistant.js.
+**Готов к landing'у:** `static/js/cards.js` extracted в W17 (assistant.js 6801 → 209 LOC, 17 модулей). Branch contract идёт прямо туда, не в монолит.
 
 **Prep (~30 мин):** audit что каждая карточка patches `card.node_id = workspace_idx` (Шаг 4 spec'а).
 
