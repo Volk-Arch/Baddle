@@ -540,6 +540,35 @@ def test_hebbian_decay_weakens_unused_weights():
     assert np.linalg.norm(r.W_in) < initial_norm * 0.5
 
 
+def test_memory_reverse_recall_walks_chain():
+    """reverse_recall walks backward через memory matching state_after."""
+    mem = ResonatorMemory()
+    # Chain: s0 → "first" → s1 → "second" → s2 → "third" → s3
+    s0 = np.array([1.0, 0, 0] + [0.0] * (DIM_INTERNAL - 3))
+    s1 = np.array([0.0, 1.0, 0] + [0.0] * (DIM_INTERNAL - 3))
+    s2 = np.array([0.0, 0, 1.0] + [0.0] * (DIM_INTERNAL - 3))
+    s3 = np.array([0.5, 0.5, 0.5] + [0.0] * (DIM_INTERNAL - 3))
+    mem.add(s0, "first", s1, np.zeros(6))
+    mem.add(s1, "second", s2, np.zeros(6))
+    mem.add(s2, "third", s3, np.zeros(6))
+
+    sequence = mem.reverse_recall(s3, n_steps=3)
+    actions = [item[0] for item in sequence]
+    # Returns chronological order — first then second then third
+    assert actions == ["first", "second", "third"]
+
+
+def test_memory_reverse_recall_skip_silent():
+    mem = ResonatorMemory()
+    s = np.random.randn(DIM_INTERNAL)
+    mem.add(s, "silent", s, np.zeros(6))
+    mem.add(s, "real", s, np.zeros(6))
+    sequence = mem.reverse_recall(s, n_steps=2, skip_silent=True)
+    actions = [item[0] for item in sequence]
+    assert "silent" not in actions
+    assert "real" in actions
+
+
 def test_hebbian_persistent_weak_signal_engraves_over_time():
     """Слабый persistent сигнал accumulates Hebbian gain через time."""
     r = MultiChannelResonator(seed=42)

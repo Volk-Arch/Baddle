@@ -589,6 +589,61 @@ class ResonatorMemory:
             return None
         return matches[0].action
 
+    def reverse_recall(self, final_state: np.ndarray, n_steps: int = 10,
+                       skip_silent: bool = True) -> list:
+        """Walk backwards через memory chain — recover sequence что led к
+        final_state.
+
+        Algorithm:
+        1. Find entry whose state_after ≈ final_state — это и был последний
+           step
+        2. Move к entry.state_before, repeat — find entry whose state_after ≈
+           that earlier state
+        3. Continue n_steps или пока chain не разорвется (no good match)
+        4. Reverse for chronological order
+
+        skip_silent: skip 'silent' entries (где не было input) — обычно
+        хочешь только meaningful actions.
+
+        Returns: list[(action, time_phase, similarity_score)] in chronological
+        order (oldest first).
+
+        Это **closed-loop demonstration** wave architecture:
+            text → wave dynamics → reverse memory recall → reconstructed text
+        Работает если memory достаточно populated и states разнятся между
+        events. Шум / phase drift могут scramble order.
+        """
+        sequence: list = []
+        used_indices = set()  # avoid re-recalling same entry
+        current = final_state.copy()
+        for _ in range(n_steps):
+            current_norm = np.linalg.norm(current)
+            if current_norm < 1e-8:
+                break
+            best_idx = -1
+            best_sim = -2.0
+            best_entry = None
+            for i, entry in enumerate(self.entries):
+                if i in used_indices:
+                    continue
+                if skip_silent and entry.action == "silent":
+                    continue
+                target = entry.state_after
+                tn = np.linalg.norm(target)
+                if tn < 1e-8:
+                    continue
+                sim = float(np.dot(current, target) / (current_norm * tn))
+                if sim > best_sim:
+                    best_sim = sim
+                    best_idx = i
+                    best_entry = entry
+            if best_entry is None:
+                break
+            used_indices.add(best_idx)
+            sequence.append((best_entry.action, best_entry.time_phase, best_sim))
+            current = best_entry.state_before.copy()
+        return list(reversed(sequence))
+
 
 # ── Generator (G1 SDE + G2 rollouts + G4 spontaneous question) ────────────
 
