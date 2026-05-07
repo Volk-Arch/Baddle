@@ -95,7 +95,7 @@ def test_time_oscillator_vector_shape_and_range():
 
 def test_time_oscillator_circadian_full_cycle():
     """После 24 hours circadian должен почти complete полный cycle."""
-    t_osc = TimeOscillator()
+    t_osc = TimeOscillator(sync_to_now=False)  # zero-init для clean cycle test
     t_osc.step(dt_seconds=12 * 3600)  # half day
     p_half = t_osc.phases['circadian']
     t_osc.step(dt_seconds=12 * 3600)  # another half
@@ -103,6 +103,24 @@ def test_time_oscillator_circadian_full_cycle():
     p_full = t_osc.phases['circadian']
     assert p_full < 0.1 or p_full > (2 * np.pi - 0.1)
     assert p_half > np.pi - 0.1 and p_half < np.pi + 0.1
+
+
+def test_time_oscillator_sync_to_now_reflects_wall_clock():
+    """sync_to_now=True даёт circadian phase соответствующую часу дня."""
+    import datetime as _dt
+    now = _dt.datetime.now()
+    t_osc = TimeOscillator(sync_to_now=True)
+    secs_today = now.hour * 3600 + now.minute * 60 + now.second
+    expected_circadian = 2 * np.pi * secs_today / (24 * 3600)
+    # Tolerance 1 секунда
+    assert abs(t_osc.phases['circadian'] - expected_circadian) < 2 * np.pi / (24 * 3600) * 2
+
+
+def test_time_oscillator_sync_to_now_false_starts_at_zero():
+    """sync_to_now=False — все phases инициализированы в 0."""
+    t_osc = TimeOscillator(sync_to_now=False)
+    for name, phase in t_osc.phases.items():
+        assert phase == 0.0, f"Phase {name} not zero: {phase}"
 
 
 # ── Sensor adapter tests ──────────────────────────────────────────────
@@ -270,6 +288,35 @@ def test_resonator_input_shape_validation():
         r.step(np.zeros(10), dt=0.05)  # Wrong shape
 
 
+def test_resonator_exploration_rate_boosts_when_stuck():
+    """G8 anti-stagnation — sync_error < 0.1 → exploration_rate растёт."""
+    r = MultiChannelResonator(seed=42)
+    initial = r.exploration_rate
+    for _ in range(20):
+        r.update_exploration_rate(sync_error=0.05)  # very low → stuck
+    assert r.exploration_rate > initial
+    assert r.exploration_rate <= 2.0  # capped
+
+
+def test_resonator_exploration_rate_calms_when_active():
+    """G8 — sync_error > 0.5 → noise calm down."""
+    r = MultiChannelResonator(seed=42)
+    r.exploration_rate = 1.5  # start high
+    for _ in range(50):
+        r.update_exploration_rate(sync_error=0.7)  # active learning
+    assert r.exploration_rate < 1.5
+    assert r.exploration_rate >= 0.5  # floored
+
+
+def test_resonator_exploration_rate_sweet_spot_unchanged():
+    """G8 — middle range (0.1-0.5) не трогаем."""
+    r = MultiChannelResonator(seed=42)
+    initial = r.exploration_rate
+    for _ in range(20):
+        r.update_exploration_rate(sync_error=0.3)
+    assert r.exploration_rate == initial
+
+
 # ── ResonatorMemory tests ──────────────────────────────────────────────
 
 def test_memory_stores_entries():
@@ -329,6 +376,38 @@ def test_memory_recall_zero_probe_handles_gracefully():
     # Zero probe — should not crash
     matches = mem.recall(np.zeros(DIM_INTERNAL))
     # Returns empty (cosine undefined для zero vector)
+    assert matches == []
+
+
+def test_memory_recall_for_target_finds_outcome_match():
+    """C3 inverse — recall_for_target ищет по state_after."""
+    mem = ResonatorMemory()
+    desired_outcome = np.array([1.0] + [0.0] * (DIM_INTERNAL - 1))
+    other_outcome = np.array([-1.0] + [0.0] * (DIM_INTERNAL - 1))
+
+    # state_before одинаковые (random), различны state_after
+    s_init = np.random.randn(DIM_INTERNAL)
+    mem.add(s_init, "leads_to_target", s_init, np.zeros(6))
+    mem.entries[-1].state_after = desired_outcome  # patch
+    mem.add(s_init, "leads_elsewhere", s_init, np.zeros(6))
+    mem.entries[-1].state_after = other_outcome
+
+    matches = mem.recall_for_target(desired_outcome, top_k=1)
+    assert len(matches) == 1
+    assert matches[0].action == "leads_to_target"
+
+
+def test_memory_recall_for_target_empty_returns_empty():
+    mem = ResonatorMemory()
+    matches = mem.recall_for_target(np.random.randn(DIM_INTERNAL))
+    assert matches == []
+
+
+def test_memory_recall_for_target_zero_probe_graceful():
+    mem = ResonatorMemory()
+    s = np.random.randn(DIM_INTERNAL)
+    mem.add(s, "test", s, np.zeros(6))
+    matches = mem.recall_for_target(np.zeros(DIM_INTERNAL))
     assert matches == []
 
 

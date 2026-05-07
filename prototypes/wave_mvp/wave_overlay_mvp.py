@@ -67,6 +67,10 @@ class TimeOscillator:
 
     Cyclical encoding via sin/cos pairs preserves phase distance над wrap-
     around (sin/cos vector close iff phases close в circular sense).
+
+    `sync_to_now=True` (default) initializes phases from wall-clock — circadian
+    phase соответствует реальному часу дня. Без этого «9 утра» имеет phase 0
+    и predictive prior emerges не туда.
     """
 
     PERIODS_SECONDS = {
@@ -75,8 +79,19 @@ class TimeOscillator:
         'infradian': 7 * 24 * 3600,     # weekly rhythm
     }
 
-    def __init__(self):
-        self.phases: dict[str, float] = {name: 0.0 for name in self.PERIODS_SECONDS}
+    def __init__(self, sync_to_now: bool = True):
+        if sync_to_now:
+            import datetime as _dt
+            now = _dt.datetime.now()
+            secs_today = now.hour * 3600 + now.minute * 60 + now.second
+            secs_week = now.weekday() * 86400 + secs_today
+            self.phases: dict[str, float] = {
+                'circadian': 2 * np.pi * secs_today / self.PERIODS_SECONDS['circadian'],
+                'ultradian': 2 * np.pi * (secs_today % self.PERIODS_SECONDS['ultradian']) / self.PERIODS_SECONDS['ultradian'],
+                'infradian': 2 * np.pi * secs_week / self.PERIODS_SECONDS['infradian'],
+            }
+        else:
+            self.phases = {name: 0.0 for name in self.PERIODS_SECONDS}
 
     def step(self, dt_seconds: float) -> None:
         for name, period in self.PERIODS_SECONDS.items():
@@ -322,6 +337,24 @@ class MultiChannelResonator:
         self.W_in += delta
         self.W_in = np.clip(self.W_in, -1.0, 1.0)
 
+    def update_exploration_rate(self, sync_error: float) -> None:
+        """G8 anti-stagnation — boost exploration noise когда система застряла.
+
+        sync_error ∈ [0, 1] — ожидается что низкий = система "слишком" calibrated
+        (predictability максимальна → нет novelty). Высокий = active learning,
+        снижаем noise чтобы не мешать convergence.
+
+        Bounds: [0.5, 2.0]. Multiplicative update — exponential approach к новому
+        equilibrium, не jump'ы.
+        """
+        if sync_error < 0.1:
+            # Stuck → inject more exploration
+            self.exploration_rate = min(2.0, self.exploration_rate * 1.05)
+        elif sync_error > 0.5:
+            # Active learning → calm down noise
+            self.exploration_rate = max(0.5, self.exploration_rate * 0.99)
+        # Иначе (0.1-0.5) — sweet spot, не трогаем
+
 
 # ── Resonator memory ──────────────────────────────────────────────────────
 
@@ -362,24 +395,39 @@ class ResonatorMemory:
         ))
 
     def recall(self, probe: np.ndarray, top_k: int = 3) -> list[MemoryEntry]:
-        """Find top-k entries что resonate с probe state.
+        """Find top-k entries что resonate с probe state (C1).
 
         Score = cosine similarity to entry.state_before. Returns sorted
         descending. Empty list если memory empty.
         """
+        return self._cosine_recall(probe, top_k, key='before')
+
+    def recall_for_target(self, target: np.ndarray, top_k: int = 3) -> list[MemoryEntry]:
+        """C3 inverse — find actions что led к state_after similar к target.
+
+        «Как достичь target state?» — retrieve memory tuples where outcome
+        (state_after) was close к target. Возвращает entries — caller смотрит
+        .action и .state_before чтобы понять "что делать" и "из какого состояния".
+
+        Score = cosine similarity to entry.state_after. Returns sorted descending.
+        """
+        return self._cosine_recall(target, top_k, key='after')
+
+    def _cosine_recall(self, probe: np.ndarray, top_k: int, key: str) -> list[MemoryEntry]:
+        """Common cosine-similarity recall over either state_before или state_after."""
         if not self.entries:
             return []
-
-        scores: list[tuple[float, MemoryEntry]] = []
         probe_norm = np.linalg.norm(probe)
         if probe_norm < 1e-8:
             return []
 
+        scores: list[tuple[float, MemoryEntry]] = []
         for entry in self.entries:
-            entry_norm = np.linalg.norm(entry.state_before)
+            target_state = entry.state_before if key == 'before' else entry.state_after
+            entry_norm = np.linalg.norm(target_state)
             if entry_norm < 1e-8:
                 continue
-            sim = float(np.dot(probe, entry.state_before) / (probe_norm * entry_norm))
+            sim = float(np.dot(probe, target_state) / (probe_norm * entry_norm))
             scores.append((sim, entry))
 
         scores.sort(key=lambda x: x[0], reverse=True)
@@ -540,4 +588,12 @@ def demo_simulated_session(n_ticks: int = 20, verbose: bool = True) -> dict:
 
 
 if __name__ == "__main__":
+    # Windows console default cp1251 — Russian text rendered как ?????.
+    # Force UTF-8 stdout если supported (Python 3.7+).
+    import sys
+    if hasattr(sys.stdout, 'reconfigure'):
+        try:
+            sys.stdout.reconfigure(encoding='utf-8')
+        except Exception:
+            pass
     demo_simulated_session(n_ticks=30, verbose=True)
