@@ -146,60 +146,333 @@ existing hand-coded detectors** — wave coexist, не replace yet.
 ### A. Live use & accumulate ⭐ recommended
 
 Используй Baddle нормально. Wave учится в фоне.
-- Periodically `GET /wave/state` — monitor patterns/memory growing
-- Через 2-4 недели — analyze что wave learned
-- Compare с existing detectors
+
+**Daily monitoring:**
+```bash
+curl localhost:5000/wave/state | jq
+```
+
+**Что проверять:**
+- `tick` растёт с traffic (≥ 100/день при regular use)
+- `memory_entries` растёт (~ 5-15/диалог, plus heartbeat chem snapshots)
+- `events_total` — emission feed health:
+  - `recent_events[]` per kind: focus / dissonance / recall ratio
+  - Healthy: смесь всех трёх kinds
+  - Warning: только dissonance = система не находит patterns
+  - Warning: 0 emissions через day = generator thresholds too strict
+- `coherence` ~ 0.15-0.45 (not 0, not 1) — healthy partial sync
+- `distinctness` stable ~ 0.5
+
+**Auto-save trigger:** каждые 10 emissions → `data/wave_state/default/`.
+Через day-week появятся `arrays.npz` size ~ 200KB-1MB, `metadata.json`
+с history. Backup folder перед Phase 3 experiments.
+
+**Когда переходить к B/C/D:** после 2+ недель regular use, или 100+
+events accumulated (whichever first).
 
 ### B. Visualization dashboard ⭐ recommended параллельно с A
 
-UI page showing wave state:
-- Cone with current phases (polar plot)
-- Memory timeline (chronological events с tags)
-- Recent emissions feed
-- Coherence/distinctness trajectory
-- W matrix heatmap
+**Implementation plan (~5-8h):**
 
-~5-8h work. Together с A — daily feedback loop, intuition о что система learning.
+**Backend endpoints добавить в `src/io/routes/chat.py`:**
+```python
+@assistant_bp.route("/wave/memory", methods=["GET"])
+def _wave_memory():
+    """Paginated memory entries для timeline view.
+    Query: ?kind=word&since_tick=100&limit=50
+    """
+    from ...wave_engine.bridge import WaveBridge
+    sess = WaveBridge.get().session
+    entries = sess.memory.entries
+    # filter by query params, return [{tick, word, kind, metadata, R, D}]
+    ...
+
+@assistant_bp.route("/wave/events", methods=["GET"])
+def _wave_events():
+    """Recent emission events feed."""
+    sess = WaveBridge.get().session
+    return jsonify({
+        'events': [{'tick': e.tick, 'kind': e.kind, 'note': e.note,
+                   'coherence': e.coherence, 'distinctness': e.distinctness}
+                  for e in sess.events[-50:]]
+    })
+
+@assistant_bp.route("/wave/phases", methods=["GET"])
+def _wave_phases():
+    """Current phase distribution для polar plot."""
+    sess = WaveBridge.get().session
+    return jsonify({
+        'phases': sess.resonator.phases.tolist(),
+        'is_excitatory': sess.resonator.is_excitatory.tolist(),
+        'intrinsic_velocity': sess.resonator.intrinsic_velocity.tolist(),
+    })
+
+@assistant_bp.route("/wave/w_thumbnail", methods=["GET"])
+def _wave_w_thumbnail():
+    """Downsampled W matrices для heatmap (~16x16 thumbnail)."""
+    sess = WaveBridge.get().session
+    # Average pool 64×64 → 16×16
+    import numpy as np
+    W_int = sess.resonator.W_internal
+    pooled = W_int.reshape(16, 4, 16, 4).mean(axis=(1, 3))
+    return jsonify({'W_internal_thumbnail': pooled.tolist()})
+```
+
+Add к `EXPECTED_ROUTES` в `tests/test_routes_smoke.py`.
+
+**Frontend — новый файл `templates/wave_dashboard.html`** (или page в existing app):
+
+Layout (suggested):
+```
+┌──────────────────────────────────────────────────────────┐
+│  ← Wave Engine Dashboard          [auto-refresh 5s]     │
+├────────────────────┬─────────────────────────────────────┤
+│ Coherence (R)      │ Recent Emissions                   │
+│ ════════════       │ ◉ tick 1247: R=0.42 stable        │
+│ 0.34 ↑             │ ✗ tick 1198: dissonance R drop    │
+│ [sparkline 60min]  │ ↺ tick 1102: «morning» z=3.4      │
+├────────────────────┤                                     │
+│ Distinctness (D)   │ Memory Timeline                     │
+│ 0.49 →             │ tick 1247  word    "ready"  user   │
+│ [sparkline]        │ tick 1232  word    "ok"     assist │
+├────────────────────┤ tick 1180  feedback "accepted"     │
+│  Phases (cone)     │ tick 1105  chem    DA=0.5 R=mode   │
+│  [polar plot 64]   │ ...                                 │
+│  E=blue I=red      │                                     │
+├────────────────────┴─────────────────────────────────────┤
+│  W Internal Heatmap 16×16            Stats               │
+│  [gradient image]                     tick: 1247        │
+│                                       memory: 156 (62 user, │
+│                                              78 assistant,  │
+│                                              12 events,     │
+│                                              4 thinking)    │
+│                                       events: 23 (12 focus, │
+│                                               6 diss, 5 rec)│
+└──────────────────────────────────────────────────────────┘
+```
+
+**Tech choices:**
+- Plotly.js for polar plot (existing Baddle pattern — see static/js)
+- Простые sparkline через canvas или Chart.js
+- Heatmap через d3 или canvas
+- Auto-refresh через setInterval(5000)
+
+**Render route:**
+```python
+@assistant_bp.route("/wave/dashboard")
+def _wave_dashboard():
+    return render_template("wave_dashboard.html")
+```
+
+**Test additions:**
+- Add new endpoints к EXPECTED_ROUTES
+- test_wave_dashboard_renders — basic 200 OK check
 
 ### C. Validation reports
 
-Per existing detector: check overlaps с wave emissions.
-- «detect_coherence_crit fired 23 раза, wave dissonance fired 18 раз, 14 совпадений»
-- Когда wave coverage > 80% per detector → кандидат на deprecation
+**Goal:** measure overlap между existing detector firings и wave emissions.
+Когда wave coverage > 80% per detector → кандидат на deprecation.
 
-### D. Phase 3 — actual component replacement
+**Implementation (~3-4h) — `tools/wave_validation_report.py`:**
 
-Pick simplest detector (например `detect_plan_reminder`):
-1. Replace с wave emission rule
-2. A/B compare неделю
-3. Если wave OK → drop hand-coded version
-4. Repeat для каждого detector
+```python
+"""wave_validation_report.py — detector × wave emission overlap analysis.
 
-Gradual deprecation pace. Total path: ~3-6 months для всей detectors.py.
+Reads:
+  - data/state_graph/state_graph.jsonl (existing detector signals via dispatcher)
+  - data/wave_state/default/metadata.json (wave emissions)
+
+Computes per-detector overlap:
+  - count_detector_fired(detector_name, days=N)
+  - count_wave_overlap(detector_name, wave_kind, time_window_s=60)
+  - overlap_ratio = wave_overlap / detector_fired
+
+Output: markdown table + suggested deprecation candidates.
+"""
+
+# Pseudo-implementation:
+def main(days=14):
+    detector_events = load_state_graph_signals(days)  # [(ts, type, content)]
+    wave_events = load_wave_metadata_events(days)     # [(tick, kind, note)]
+
+    # Convert wave ticks to timestamps via session metadata
+    # (need session start_time for accurate mapping)
+
+    overlaps = {}
+    for det_type, det_events_list in group_by_type(detector_events).items():
+        wave_matches = []
+        for det_ev in det_events_list:
+            # Find wave events within ±60s of detector event
+            nearby = [w for w in wave_events
+                      if abs(w.timestamp - det_ev.timestamp) < 60]
+            wave_matches.append(nearby)
+        overlap_count = sum(1 for m in wave_matches if m)
+        overlaps[det_type] = {
+            'detector_fired': len(det_events_list),
+            'wave_overlap': overlap_count,
+            'ratio': overlap_count / len(det_events_list)
+                      if det_events_list else 0,
+            'wave_kinds': Counter(w.kind for matches in wave_matches
+                                  for w in matches),
+        }
+
+    print_report(overlaps)
+    suggest_deprecation_candidates(overlaps, threshold=0.8)
+```
+
+**Sample output:**
+```
+Wave validation report — 14 days, 1247 ticks, 156 memory entries
+
+Detector            | Fired | Wave overlap | Ratio | Wave kinds
+detect_coherence_crit |   23  |      18      | 78%   | dissonance:14 focus:4
+detect_morning_brief  |   14  |      14      | 100%  | focus:14
+detect_sync_seeking   |    8  |       3      | 38%   | recall:3
+...
+
+Suggested for Phase 3 deprecation (>80% coverage):
+  - detect_morning_briefing (100%) — replace с wave_focus при morning chem
+  - detect_evening_retro (95%) — same pattern другой time
+```
+
+### D. Phase 3 — actual component replacement (gradual)
+
+**Pick first detector based on C report.** Easiest candidates обычно:
+- Ritual-based (morning_briefing / evening_retro) — predictable timing
+- Coherence-based (coherence_crit / overloaded_state) — direct map к dissonance
+
+**Replacement procedure для одного detector (~2-3h):**
+
+1. **Mark as deprecated** в `src/process/detectors.py`:
+```python
+@deprecated('replaced by wave_dissonance + chem_state metadata filter')
+def detect_coherence_crit(ctx):
+    ...
+```
+
+2. **Add wave-side replacement** через emission filter в `detector_facade.py`:
+```python
+def wave_coherence_crit_emissions(events, threshold=0.25):
+    """Emit wave_dissonance events когда chem_state.axis_HRV < threshold.
+    Replaces detect_coherence_crit semantics через wave learning."""
+    return [e for e in events
+            if e.kind == 'dissonance'
+            and e.metadata.get('chem_state', {}).get('axis_HRV', 1) < threshold]
+```
+
+3. **Add toggle config** в `src/wave_engine/config.py`:
+```python
+DEPRECATED_DETECTORS = {'detect_coherence_crit'}  # skip these
+```
+
+4. **Cognitive_loop respects toggle:**
+```python
+for detector in DETECTORS:
+    if detector.__name__ in DEPRECATED_DETECTORS:
+        continue
+    candidates.append(detector(ctx))
+```
+
+5. **A/B compare неделю:**
+- Half users (или dev/prod split): old detector active
+- Half: wave replacement only
+- Compare emission rates, false positive/negative
+
+6. **If wave OK** — drop old code:
+```bash
+git rm test_coherence_crit
+# delete detect_coherence_crit function
+```
+
+7. **Repeat** для следующего detector.
+
+**Pace:** ~1 detector/week sustainable. Total ~21 detectors → 6 months
+с testing + observation.
 
 ### E. Other Baddle features (return к main backlog)
 
-- Intent picker improvements
-- Tool dispatch enhancements
-- Other deferred features
-- Wave continues learning в фоне (zero overhead если просто accumulate)
+См. `planning/roadmap.md` § Active candidates:
+- Task progress live tracking (~2-3ч)
+- Future-scheduled tasks (~3-6ч)
+- Insight viewer ⭐ list (~2-3ч)
+- Postponed-heavy resurfacing (~1-2ч)
+- Adaptive RMSSD baseline (~1-2ч)
+
+Wave continues learning в фоне zero overhead. Если decided что Phase 3
+не приоритет — main roadmap continues normally.
 
 ### F. Phase 0 nice-to-haves (architectural extensions)
 
-Не блокеры production:
-- **Sleep cycle** — periodic offline replay top-K memory entries для Hebbian
-  consolidation. ~5-8h.
-- **Attention gain** — per-channel multiplier для focus narrow vs broad.
-  ~3-5h.
-- **Working memory buffer** — explicit short-term store ~7±2 items. ~3-5h.
+**Sleep cycle / consolidation (~5-8h):**
+```python
+# В src/wave_engine/session.py
+def consolidate(self, n_replays=5):
+    """Offline replay top-K recent memory entries для Hebbian
+    strengthening. Биологически — REM sleep replay.
 
-### Recommendation
+    Pick top-N by similarity к current state, re-run resonator с
+    stored phases as input → Hebbian update strengthens patterns.
+    Без external input — system autonomously consolidates."""
+    if len(self.memory) < n_replays:
+        return
+    current = self.resonator.phases
+    top = self.memory.recall(current, top_k=n_replays)
+    for sim, entry in top:
+        # Re-run brief sequence с stored phases as drive
+        for _ in range(20):  # short replay
+            self.resonator.step(entry.phases_snapshot)
+```
 
-**A + B parallel.** Use Baddle live, build minimal visualization. После 2-4
-weeks data — Phase 3 starts с confidence + visual intuition.
+Wire от `_check_heartbeat` ночью (e.g. 3 AM trigger) или idle period.
 
-Если хочешь немедленно делать что-то конкретное — **B (visualization)**
-приносит immediate insight + foundation для future Phase 3 decisions.
+**Attention gain modulation (~3-5h):**
+```python
+# В RelationalResonator.step()
+self.attention_gain: np.ndarray  # per-channel multiplier, default 1.0
+# В drive computation:
+ext_drive = (self.W_in * sin_diff * self.attention_gain[None, :]).sum(axis=1)
+```
+
+API:
+```python
+session.set_attention_gain(channel_indices, multiplier=2.0)
+session.reset_attention_gain()
+```
+
+Use case: focus narrow на specific channels (e.g. only HRV channels во
+время biofeedback).
+
+**Working memory buffer (~3-5h):**
+```python
+# В session.py
+self.working_memory = deque(maxlen=7)  # 7±2 Miller's law
+# При process_text — push к buffer + decay older
+# При recall — bias toward buffer entries (multiplier × similarity)
+```
+
+### Recommendation для следующей сессии
+
+**Order:**
+
+1. **Push commits** (`git push origin todo-22`) — wave engine landed
+   live. 26 commits ready, 921/921 tests pass. ~5 min.
+
+2. **B (Visualization dashboard)** — concrete plan above. ~5-8h work.
+   Foundation для всех future decisions.
+
+3. **A (Live use)** parallel — use Baddle с dashboard open. Daily
+   monitor.
+
+4. **После 2-4 weeks data:**
+   - Run **C (Validation report)** — concrete overlap data
+   - Decide **D (Phase 3 replacement)** start с highest-overlap detector
+   - Or pivot к **E (main roadmap features)** if wave coverage слабый
+
+**Quick win если хочется немедленно делать что-то — start B (dashboard).**
+Это standalone work, не блокирует ничего, immediate intuition gain.
+
+**Если контекст заканчивается** — push commits + finalize INTEGRATION.md
+для следующей сессии (this section). Pickup directly to B implementation.
 
 ---
 
