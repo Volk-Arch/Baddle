@@ -199,6 +199,7 @@ EXPECTED_ROUTES = {
     "/hrv/simulate",
 
     # wave_engine diagnostics (Phase 1 observability) + dashboard (Phase 3)
+    # + sleep cycle consolidation (REM-style replay, F1 architectural extension)
     "/wave/state",
     "/wave/save",
     "/wave/memory",
@@ -206,6 +207,7 @@ EXPECTED_ROUTES = {
     "/wave/phases",
     "/wave/w_thumbnail",
     "/wave/dashboard",
+    "/wave/consolidate",
 }
 
 

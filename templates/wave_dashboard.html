@@ -57,6 +57,7 @@
     <span class="wd-status" id="wd-status">—</span>
     <button class="wd-btn" id="wd-pause">Pause</button>
     <button class="wd-btn" onclick="wdSaveState()">Save state</button>
+    <button class="wd-btn" onclick="wdConsolidate()" title="REM-style replay top-5 memory entries × 20 ticks. Hebbian strengthens stored patterns без external input. Также авто-запускается ночью в night cycle.">💤 Consolidate</button>
     <a href="/">← Baddle</a>
   </div>
 </div>
@@ -108,6 +109,11 @@
         <span class="wd-stat-label">Time (sec)</span>
         <span class="wd-stat-value-sm" id="wd-time">—</span>
       </div>
+    </div>
+    <div class="wd-stat" style="margin-top: 10px; border-top: 1px solid #2a2f3a; padding-top: 8px;">
+      <span class="wd-stat-label">Last consolidation</span>
+      <span class="wd-stat-value-sm" id="wd-last-consol">—</span>
+      <span class="wd-meter" id="wd-last-consol-meta"></span>
     </div>
   </div>
 
@@ -271,6 +277,24 @@ function wdRender(state, phases, events, memory, w) {
     document.getElementById('wd-coh').textContent = (state.coherence || 0).toFixed(3);
     document.getElementById('wd-dist').textContent = (state.distinctness || 0).toFixed(3);
     wdLastTick = state.tick;
+    // Last consolidation timestamp + summary
+    const lc = document.getElementById('wd-last-consol');
+    const lcMeta = document.getElementById('wd-last-consol-meta');
+    if (state.last_consolidation_ts) {
+      const ageS = Math.max(0, Math.round(Date.now() / 1000 - state.last_consolidation_ts));
+      const ageStr = ageS < 60 ? `${ageS}s ago` :
+                      ageS < 3600 ? `${Math.round(ageS / 60)}m ago` :
+                      ageS < 86400 ? `${Math.round(ageS / 3600)}h ago` :
+                      `${Math.round(ageS / 86400)}d ago`;
+      lc.textContent = ageStr;
+      const s = state.last_consolidation_summary || {};
+      lcMeta.textContent = s.replays
+        ? `${s.replays}×replay × ${s.replay_ticks || '?'}ticks → R=${(s.final_coherence||0).toFixed(2)} D=${(s.final_distinctness||0).toFixed(2)}`
+        : (s.reason ? `(${s.reason})` : '');
+    } else {
+      lc.textContent = 'never';
+      lcMeta.textContent = '— ночью authorun (3 AM) или 💤 кнопкой';
+    }
   } else {
     ['wd-tick','wd-mem-count','wd-evt-count','wd-time','wd-coh','wd-dist'].forEach(id => {
       document.getElementById(id).textContent = '—';
@@ -349,6 +373,34 @@ function wdRender(state, phases, events, memory, w) {
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function wdConsolidate() {
+  const btn = document.querySelector('button[onclick="wdConsolidate()"]');
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '💤 …';
+  try {
+    const r = await fetch('/wave/consolidate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ n_replays: 5, replay_ticks: 20 })
+    }).then(x => x.json());
+    if (r.ok && r.summary) {
+      const s = r.summary;
+      const el = document.getElementById('wd-status');
+      const prev = el.innerHTML;
+      el.innerHTML = `<span class="live">✓ ${s.replays}×replay (+${(s.tick_end - s.tick_start)} ticks)</span>`;
+      setTimeout(() => { el.innerHTML = prev; wdFetchAll(); }, 2500);
+    } else {
+      alert('Consolidate failed: ' + (r.error || JSON.stringify(r.summary || {})));
+    }
+  } catch (e) {
+    alert('Consolidate failed: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
 }
 
 async function wdSaveState() {

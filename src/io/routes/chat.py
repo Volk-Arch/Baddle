@@ -1323,6 +1323,29 @@ def _wave_dashboard():
     return render_template("wave_dashboard.html", page_title="wave engine")
 
 
+def _wave_consolidate():
+    """Trigger sleep-cycle consolidation manually.
+
+    POST body (optional): {n_replays: int, replay_ticks: int}.
+    REM-style offline replay top-K memory entries — Hebbian
+    strengthening без external input. Auto-saves state после.
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        d = request.get_json(silent=True) or {}
+        n_replays = int(d.get("n_replays", 5))
+        replay_ticks = int(d.get("replay_ticks", 20))
+        # Bounds — prevent runaway consolidation from accidental call
+        n_replays = max(1, min(n_replays, 20))
+        replay_ticks = max(1, min(replay_ticks, 100))
+        summary = WaveBridge.get().consolidate(
+            n_replays=n_replays, replay_ticks=replay_ticks,
+        )
+        return jsonify({"ok": True, "summary": summary})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 assistant_bp.add_url_rule("/wave/state", "wave_state", _wave_state, methods=["GET"])
 assistant_bp.add_url_rule("/wave/save",  "wave_save",  _wave_save,  methods=["POST"])
 assistant_bp.add_url_rule("/wave/memory",       "wave_memory",       _wave_memory,       methods=["GET"])
@@ -1330,3 +1353,4 @@ assistant_bp.add_url_rule("/wave/events",       "wave_events",       _wave_event
 assistant_bp.add_url_rule("/wave/phases",       "wave_phases",       _wave_phases,       methods=["GET"])
 assistant_bp.add_url_rule("/wave/w_thumbnail",  "wave_w_thumbnail",  _wave_w_thumbnail,  methods=["GET"])
 assistant_bp.add_url_rule("/wave/dashboard",    "wave_dashboard",    _wave_dashboard,    methods=["GET"])
+assistant_bp.add_url_rule("/wave/consolidate",  "wave_consolidate",  _wave_consolidate,  methods=["POST"])

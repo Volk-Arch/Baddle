@@ -67,6 +67,9 @@ class WaveBridge:
         self._session: Optional[Session] = None
         self._auto_save_every = auto_save_every
         self._emissions_since_save = 0
+        # Last consolidation tracking — для diagnostics + 24h gate
+        self._last_consolidation_ts: Optional[float] = None
+        self._last_consolidation_summary: Optional[dict] = None
         logger.debug("WaveBridge created — state_path=%s", self.state_path)
 
     @property
@@ -296,6 +299,41 @@ class WaveBridge:
             metadata=meta,
         )
 
+    def consolidate(self, n_replays: int = 5,
+                     replay_ticks: int = 20) -> dict:
+        """Trigger sleep-cycle consolidation на existing session.
+
+        Wrapper над Session.consolidate с logging + auto-save + tracking.
+        Биологически — REM replay / hippocampal pattern reactivation.
+
+        Args:
+            n_replays: top-K memory entries replayed (default 5)
+            replay_ticks: ticks per replay sequence (default 20)
+
+        Returns: summary dict (Session.consolidate output) или
+                 {'replays': 0, 'reason': '...'} если session не initialized.
+        """
+        import time as _time
+        if self._session is None:
+            return {'replays': 0, 'reason': 'session_not_initialized'}
+        try:
+            summary = self._session.consolidate(
+                n_replays=n_replays, replay_ticks=replay_ticks,
+            )
+            self._last_consolidation_ts = _time.time()
+            self._last_consolidation_summary = summary
+            # Persist after consolidation — patterns strengthened, save W
+            self.save_state()
+            logger.info(
+                "WaveBridge consolidate: %d replays, tick %d→%d",
+                summary.get('replays', 0),
+                summary.get('tick_start', 0), summary.get('tick_end', 0),
+            )
+            return summary
+        except Exception as e:
+            logger.exception("WaveBridge consolidate failed: %s", e)
+            return {'replays': 0, 'reason': f'error: {e}'}
+
     def save_state(self) -> None:
         """Persist current session state. Called auto + on demand."""
         if self._session is None:
@@ -356,4 +394,6 @@ class WaveBridge:
                 for e in s.events[-5:]
             ],
             'time_seconds': float(s.time_waves.t_seconds),
+            'last_consolidation_ts': self._last_consolidation_ts,
+            'last_consolidation_summary': self._last_consolidation_summary,
         }

@@ -339,11 +339,32 @@ class NightCycleMixin:
         except Exception as e:
             summary["rotation"] = {"error": str(e)}
 
+        # Phase 10: Wave engine sleep cycle — REM-style replay top-K memory
+        # entries. Hebbian strengthening без external input. Биологически —
+        # hippocampal pattern reactivation, cortical replay во сне.
+        try:
+            from ..wave_engine.bridge import WaveBridge
+            wave_summary = WaveBridge.get().consolidate(
+                n_replays=5, replay_ticks=20,
+            )
+            summary["wave_consolidation"] = {
+                "replays": wave_summary.get("replays", 0),
+                "tick_advance": (
+                    wave_summary.get("tick_end", 0)
+                    - wave_summary.get("tick_start", 0)
+                ),
+                "final_R": wave_summary.get("final_coherence"),
+                "final_D": wave_summary.get("final_distinctness"),
+            }
+        except Exception as e:
+            summary["wave_consolidation"] = {"error": str(e)}
+
         s = summary
         cs = s.get("consolidation", {}) or {}
         ig = s.get("integration", {}) or {}
         cb = s.get("cross_batch", {}) or {}
         ho = s.get("homeostasis", {}) or {}
+        wc = s.get("wave_consolidation", {}) or {}
         text = (
             f"Ночной цикл: "
             f"Integ {ig.get('promoted', 0)}↑/{ig.get('merged', 0)}~/{ig.get('insights', 0)}💡"
@@ -361,6 +382,10 @@ class NightCycleMixin:
             f"decay {cs.get('decayed', 0)} / "
             f"прунинг {cs.get('pruned', 0)} / "
             f"архив {cs.get('archived', 0)}"
+            + (
+                f" · 🌊 wave {wc.get('replays', 0)}×replay (+{wc.get('tick_advance', 0)} ticks)"
+                if wc.get('replays', 0) else ""
+            )
         )
         # Side effects (preserved): persist summary outside alerts queue —
         # briefing reads _last_night_summary directly. Bridge from scout

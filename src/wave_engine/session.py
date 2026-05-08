@@ -79,6 +79,100 @@ class Session:
         """Re-initialize всех компонентов (preserve config)."""
         self.__init__(self.config)
 
+    # ── Sleep cycle / consolidation ──────────────────────────────────────
+
+    def consolidate(self, n_replays: int = 5,
+                     replay_ticks: int = 20) -> dict:
+        """Offline replay top-K memory entries для Hebbian strengthening.
+
+        Биологически — REM sleep replay / hippocampal pattern reactivation.
+        Без external input — система autonomously усиливает stored patterns
+        через свою же plasticity machinery (STDP cross-time + homeostatic
+        scaling per row).
+
+        Mechanism:
+            1. Pick top-K memory entries by similarity к current resonator state
+               (entries that resonated с recent activity get prioritized)
+            2. For each: directly set resonator phases к stored snapshot,
+               then run K ticks с silent channel input (zero phases)
+            3. Internal dynamics + STDP strengthen connections that supported
+               the stored pattern + temporal transitions from it
+            4. Homeostatic scaling после каждого step bounds growth — patterns
+               sharpen без runaway
+
+        Args:
+            n_replays: number of memory entries to replay (top-K by current similarity)
+            replay_ticks: ticks per replay sequence (биологически — short bursts,
+                          longer = more aggressive consolidation)
+
+        Returns: summary dict с replays count + tick advance + final stats
+        """
+        if len(self.memory) < n_replays:
+            return {
+                'replays': 0,
+                'reason': f'memory_too_small ({len(self.memory)} < {n_replays})',
+                'tick': self.tick,
+            }
+
+        start_tick = self.tick
+        # Pick entries by similarity к current state — recent attractors
+        current = self.resonator.phases.copy()
+        top = self.memory.recall(current, top_k=n_replays)
+
+        # Silent channels — let internal dynamics + Hebbian dominate
+        silent = np.zeros(self.config.n_channels)
+
+        replayed = []
+        for sim, entry in top:
+            # Reactivate stored pattern: set both current и prev phases
+            # (clean slate для STDP cross-time correlation)
+            self.resonator.phases = entry.phases_snapshot.copy()
+            self.resonator.prev_phases = entry.phases_snapshot.copy()
+            self.resonator.prev_channel_phases = silent.copy()
+            # Brief evolution с silent channels — internal W_internal dynamics
+            # учат correlations между co-active oscillators в этом pattern
+            for _ in range(replay_ticks):
+                self.resonator.step(silent)
+                self.tick += 1
+            replayed.append({
+                'word': entry.word,
+                'kind': entry.kind,
+                'similarity': float(sim),
+                'source_tick': int(entry.tick),
+            })
+
+        # Tag consolidation event в memory чтобы оно было visible в timeline
+        self.memory.add(
+            word=f'consolidate_{n_replays}x{replay_ticks}',
+            phases=self.resonator.phases,
+            coherence=self.resonator.coherence(),
+            distinctness=self.resonator.distinctness(),
+            tick=self.tick,
+            kind='consolidation',
+            metadata={
+                'n_replays': n_replays,
+                'replay_ticks': replay_ticks,
+                'replayed': replayed,
+            },
+        )
+
+        logger.info(
+            "consolidate: %d replays × %d ticks (tick %d → %d), "
+            "final R=%.3f D=%.3f",
+            n_replays, replay_ticks, start_tick, self.tick,
+            self.resonator.coherence(), self.resonator.distinctness(),
+        )
+
+        return {
+            'replays': len(replayed),
+            'replay_ticks': replay_ticks,
+            'tick_start': start_tick,
+            'tick_end': self.tick,
+            'replayed': replayed,
+            'final_coherence': float(self.resonator.coherence()),
+            'final_distinctness': float(self.resonator.distinctness()),
+        }
+
     def _feedback_phases(self) -> np.ndarray:
         """Echo phases от last emission — loop closure feedback channel."""
         if self.last_emission is None:
