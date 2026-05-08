@@ -86,7 +86,14 @@ class RelationalResonator:
     input — frozen state ("rest"). С input — resonance.
     """
 
-    def __init__(self, n_units: int, n_channels: int, seed: int | None = None):
+    def __init__(self, n_units: int, n_channels: int, seed: int | None = None,
+                 excitatory_ratio: float = 0.8):
+        """
+        excitatory_ratio: fraction of oscillators E-type (Dale's law: E gives
+            positive coupling everywhere, I gives negative). Default 0.8
+            mirrors cortical biology (~80% pyramidal / ~20% interneurons).
+            Topology choice, не tuning strength.
+        """
         if seed is not None:
             np.random.seed(seed)
         self.n_units = n_units
@@ -96,19 +103,28 @@ class RelationalResonator:
         self.phases = np.random.uniform(0, 2 * np.pi, n_units)
 
         # Previous-tick phases — для cross-time STDP-like plasticity.
-        # Asymmetric Hebbian: «j leads i» когда j's prev_phase ≈ i's current_phase.
-        # Initial = current (no spurious correlation на первом tick).
         self.prev_phases = self.phases.copy()
         self.prev_channel_phases = np.zeros(n_channels)
         self._first_step = True
 
-        # Relation matrices — Xavier 1/√fan-in, topology-derived initial spread.
-        self.W_in = np.random.randn(n_units, n_channels) / np.sqrt(n_channels)
-        self.W_internal = np.random.randn(n_units, n_units) / np.sqrt(n_units)
+        # Heterogeneous types — Dale's law: каждый neuron имеет consistent
+        # sign на исходящих связях (release один transmitter type — glutamate
+        # или GABA). E осциллятор → column W[:, j] all positive (j excites
+        # everyone). I осциллятор → column negative (j inhibits everyone).
+        # Channels — sensory thalamic relay, все excitatory (W_in all positive).
+        self.is_excitatory = np.random.uniform(0, 1, n_units) < excitatory_ratio
+        # +1 для E source, -1 для I source — sign multiplier per column в W_internal
+        self._sign = np.where(self.is_excitatory, 1.0, -1.0)
+
+        # W_in — channel sensory drive, все excitatory positive
+        self.W_in = np.abs(np.random.randn(n_units, n_channels)) / np.sqrt(n_channels)
+
+        # W_internal — Dale's law per source column
+        self.W_internal = np.abs(np.random.randn(n_units, n_units)) / np.sqrt(n_units)
+        self.W_internal = self.W_internal * self._sign[None, :]  # column j signed by source j
         np.fill_diagonal(self.W_internal, 0)
 
-        # Plasticity timescale ratio: 1/√N — separation of timescales
-        # от topology size. Не magic rate, но architectural ratio.
+        # Plasticity timescale ratio: 1/√N
         self._plasticity_scale = 1.0 / np.sqrt(n_units)
 
     def step(self, channel_phases: np.ndarray) -> None:
@@ -141,19 +157,23 @@ class RelationalResonator:
 
         # STDP-like asymmetric plasticity (cross-time correlation).
         # Pre = j's previous tick state, post = i's current state.
-        # W_ij strengthens когда j's prev ≈ i's current → j caused i's pattern
-        # (j leads causally). Естественно asymmetric — W_ij ≠ W_ji.
-        # Это разрешает symmetric bifurcation в Hebbian — без асимметрии система
-        # стопорится в anti-phase pairs канселя global collapse (`[4]` A≠A).
+        # W_ij strengthens когда j's prev ≈ i's current → j caused i's pattern.
+        # Естественно asymmetric — W_ij ≠ W_ji.
+        # Plus Dale's law constraint: signs preserved per row (E gives +, I gives -).
         if self._first_step:
-            # No previous tick yet — skip plasticity update (avoid spurious init bias)
             self._first_step = False
         else:
+            # W_in — channel drives all positive (sensory excitatory).
+            # Plasticity targets |corr| (all positive) — keeps W_in non-negative.
             ch_corr = np.cos(self.prev_channel_phases[None, :] - self.phases[:, None])
-            self.W_in += (ch_corr - self.W_in) * self._plasticity_scale
+            target_w_in = np.abs(ch_corr)
+            self.W_in += (target_w_in - self.W_in) * self._plasticity_scale
 
+            # W_internal — Dale's law per source column. Column j gets sign
+            # от unit j's type (E source → positive column, I source → negative).
             int_corr = np.cos(self.prev_phases[None, :] - self.phases[:, None])
-            dW_int = (int_corr - self.W_internal) * self._plasticity_scale
+            target_w_int = np.abs(int_corr) * self._sign[None, :]
+            dW_int = (target_w_int - self.W_internal) * self._plasticity_scale
             np.fill_diagonal(dW_int, 0)
             self.W_internal += dW_int
 
