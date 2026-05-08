@@ -553,17 +553,39 @@ you> :replay
 - **↺ recall** — резонанс с памятью. Top match z > 2σ outlier — past
   pattern surfaces spontaneously.
 
-**Commands:**
-- `:recall [N]` — top-N memory matches к current resonator state
-- `:replay` — stored sequence + reverse-recall reconstruction check
-- `:rollout TEXT` — predictive what-if (snapshot/restore branches)
-- `:spontaneous` — manual check для strong past pattern resonance
-- `:events` — emission events log
-- `:state` — все resonator metrics + relation strengths + time waves
-- `:memory` — list all stored entries chronologically
-- `:plot [file]` — save 4-panel state visualization
-- `:test` — auto-run reconstruction test (sample phrase)
-- `:forget` — reset everything
+**Demo commands** (REPL only — production mappings в `tools/wave_demo.py`):
+
+| REPL | Production |
+|---|---|
+| `:recall [N]` | ✅ Role 1 proxy + `/wave/memory` + dashboard timeline |
+| `:replay` (reverse_recall verify) | ❌ internal-only, не exposed |
+| `:rollout TEXT` | ✅ thoughts panel «🔮 Rollout playground» |
+| `:spontaneous` | ✅ auto per-tick + manual `POST /wave/spontaneous-now` button «↺ Recall now» |
+| `:events` | ✅ `/wave/events` + dashboard emissions feed |
+| `:state` | ✅ `/wave/state` + `/wave/thoughts` |
+| `:memory` | ✅ `/wave/memory` + dashboard memory timeline |
+| `:plot` (matplotlib viz) | ✅ replaced dashboard (Plotly + canvas heatmap) |
+| `:test` (auto roundtrip) | ❌ REPL-only |
+| `:forget` (reset session) | ✅ `POST /wave/reset` + button «🗑 Reset» |
+
+## Configuration tuning
+
+Production substrate runs Configuration defaults (see `config.py`).
+Tunable surface для advanced users:
+
+| Param | Default | Effect of increase |
+|---|---|---|
+| `n_units` | 64 | richer holographic capacity (128 = «rich», 256+ unnecessary). **Breaks saved state** — Configuration mismatch на load. Migration: drop `data/wave_state/` перед switch. |
+| `n_input_channels` | 24 | more semantic distinctions в text adapter. Same break-saved-state. |
+| `max_memory_entries` | 50_000 | longer history retained. Storage cost ~600-800 bytes per entry. None = unbounded (careful — grows forever). |
+| `history_window` | 200 | wider stats window для generator (longer warm-up, smoother thresholds). |
+| `cooldown_ticks` | 10 | longer minimum gap между emissions (denser/sparser feed). |
+| `auto_spontaneous` | True | wave volunteers per-tick recall events. False = silent unless manually triggered. |
+
+Increasing `n_units` 64 → 128: ~4× compute per step (matrix mult О(N²)),
+still <1ms даже на CPU. Plasticity rate `1/√N` slows learning slightly —
+needs ~30% more ticks для same Hebbian convergence. Worth trying если
+memory feels «one-dimensional» в long use.
 
 ### Что новый зритель должен видеть как «works»
 

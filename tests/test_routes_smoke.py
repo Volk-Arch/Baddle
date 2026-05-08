@@ -215,6 +215,8 @@ EXPECTED_ROUTES = {
     "/wave/idle/stop",
     "/wave/idle/status",
     "/wave/voluntary",
+    "/wave/reset",
+    "/wave/spontaneous-now",
 }
 
 

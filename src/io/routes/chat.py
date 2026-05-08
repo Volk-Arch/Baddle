@@ -1479,6 +1479,41 @@ def _wave_rollout():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+def _wave_reset():
+    """Reset wave session — drop в-memory state, fresh start.
+
+    POST. Equivalent of demo `:forget`. Stops idle loop, drops session,
+    next observe_user_message lazy-инитит anew. Saved state на disk
+    preserved (`data/wave_state/` not deleted) — restoration via load if
+    desired.
+
+    Returns: stats just before reset (memory_entries / events_total / tick).
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        stats = WaveBridge.get().reset_session()
+        return jsonify({"ok": True, "pre_reset": stats})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+def _wave_spontaneous_trigger():
+    """Manually invoke generator.spontaneous() — debug/testing tool.
+
+    POST. Auto-spontaneous fires automatically через process_text/idle_tick;
+    this endpoint forces «check now» без waiting for next tick. Useful
+    для UI «🌊 ↺ Recall now» button.
+
+    Returns: emission dict если fired, или None если sub-threshold.
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        event = WaveBridge.get().trigger_spontaneous()
+        return jsonify({"ok": True, "event": event})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 def _wave_idle_start():
     """Start wave idle loop — continuous activation между messages.
 
@@ -1619,6 +1654,8 @@ assistant_bp.add_url_rule("/wave/dashboard",    "wave_dashboard",    _wave_dashb
 assistant_bp.add_url_rule("/wave/consolidate",  "wave_consolidate",  _wave_consolidate,  methods=["POST"])
 assistant_bp.add_url_rule("/wave/thoughts",     "wave_thoughts",     _wave_thoughts,     methods=["GET"])
 assistant_bp.add_url_rule("/wave/rollout",      "wave_rollout",      _wave_rollout,      methods=["POST"])
+assistant_bp.add_url_rule("/wave/reset",        "wave_reset",        _wave_reset,        methods=["POST"])
+assistant_bp.add_url_rule("/wave/spontaneous-now", "wave_spontaneous_trigger", _wave_spontaneous_trigger, methods=["POST"])
 assistant_bp.add_url_rule("/wave/idle/start",   "wave_idle_start",   _wave_idle_start,   methods=["POST"])
 assistant_bp.add_url_rule("/wave/idle/stop",    "wave_idle_stop",    _wave_idle_stop,    methods=["POST"])
 assistant_bp.add_url_rule("/wave/idle/status",  "wave_idle_status",  _wave_idle_status,  methods=["GET"])

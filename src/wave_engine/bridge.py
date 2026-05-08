@@ -361,6 +361,61 @@ class WaveBridge:
         status["ever_started"] = True
         return status
 
+    def reset_session(self) -> dict:
+        """Drop в-memory session + delete saved state files. Wave starts fresh.
+
+        Equivalent of demo `:forget` — useful для dev/testing or fresh start.
+        Stops idle loop если running. Does NOT delete `data/wave_state/`
+        backup — preserve history если требуется restore.
+
+        Returns: dict с stats up к moment reset (memory_entries, events_total,
+        ticks). Useful для logging «what was lost».
+        """
+        stats = {"memory_entries": 0, "events_total": 0, "tick": 0}
+        if self._session is not None:
+            stats = {
+                "memory_entries": len(self._session.memory),
+                "events_total":   len(self._session.events),
+                "tick":           int(self._session.tick),
+            }
+        if self._idle_loop is not None and self._idle_loop.is_running:
+            self._idle_loop.stop(timeout=2.0)
+            self._idle_loop = None
+        self._session = None
+        self._emissions_since_save = 0
+        self._last_consolidation_ts = None
+        self._last_consolidation_summary = None
+        logger.info("WaveBridge reset — pre-state: %s", stats)
+        return stats
+
+    def trigger_spontaneous(self) -> Optional[dict]:
+        """Manually invoke `generator.spontaneous(memory)` для debug/test.
+
+        Auto-spontaneous fires per-tick automatically через process_text /
+        idle_tick — manual trigger useful для testing «check now» без
+        waiting for next tick.
+
+        Returns: emission dict если fired (kind/note/coherence) или None.
+        """
+        if self._session is None:
+            return None
+        try:
+            event = self._session.generator.spontaneous(self._session.memory)
+            if event is not None:
+                self._session.events.append(event)
+                self._session.last_emission = event
+                logger.info("manual spontaneous: %s", event.note)
+                return {
+                    "tick":         int(event.tick),
+                    "kind":         event.kind,
+                    "note":         event.note,
+                    "coherence":    float(event.coherence),
+                }
+            return None
+        except Exception as e:
+            logger.warning("manual spontaneous failed: %s", e)
+            return None
+
     def simulate(self, text: str, ticks_after: int = 0) -> dict:
         """Wrap Session.simulate_text — predictive rollout exposed via bridge.
 

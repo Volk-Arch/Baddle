@@ -686,13 +686,19 @@ Daily история — Outcome 🪞 Spread.">
          (sub-threshold what wave «слышит»), recall history, W matrix activity.
          Auto-refresh каждые 4 sec. Не invasive в чат. -->
     <div class="baddle-sub-page" data-sub-page="wave" style="display:none">
-      <div class="assist-settings-block" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <div>
+      <div class="assist-settings-block" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div style="flex:1;min-width:120px">
           <div class="assist-settings-label">🌊 Что думает wave</div>
           <div id="wave-thoughts-status" style="font-size:11px;color:var(--text-secondary)">—</div>
         </div>
-        <a href="/wave/dashboard" class="activity-btn" style="text-decoration:none;font-size:11px"
-           title="Полный dashboard: phases polar plot, sparklines, W heatmap, memory timeline">📊 Dashboard</a>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="activity-btn" onclick="waveTriggerSpontaneous()" style="font-size:11px;padding:4px 8px"
+                  title="Manual spontaneous check — force generator проверить strong recall сейчас (auto-fires per tick anyway)">↺ Recall now</button>
+          <button class="activity-btn" onclick="waveResetSession()" style="font-size:11px;padding:4px 8px;color:#eb5757"
+                  title="Drop in-memory wave session — fresh start. Saved state на disk preserved.">🗑 Reset</button>
+          <a href="/wave/dashboard" class="activity-btn" style="text-decoration:none;font-size:11px"
+             title="Полный dashboard: phases polar plot, sparklines, W heatmap">📊 Dashboard</a>
+        </div>
       </div>
 
       <!-- State summary -->

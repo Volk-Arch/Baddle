@@ -43,6 +43,12 @@ class Configuration:
         'infradian': 7 * 24 * 3600,
     })
 
+    # PhaseMemory cap — FIFO eviction beyond this size (kind-aware:
+    # drops oldest 'word' entries first, preserves consolidation/feedback).
+    # Default 50000 ≈ 30-40MB cap (~3-6 months typical use). Set None
+    # для unbounded (memory grows with all entries forever — careful).
+    max_memory_entries: Optional[int] = 50_000
+
     # Generator behavior
     history_window: int = 200
     cooldown_ticks: int = 10

@@ -145,6 +145,44 @@ function _waveThoughtsTimerEnsure() {
 
 // ── Rollout playground — «что если я скажу X?» ──────────────────────
 
+// ── Reset + Manual spontaneous (demo command parity) ────────────────
+
+async function waveResetSession() {
+  if (!confirm('Сбросить wave session? Memory + events будут очищены (saved state на disk preserved).')) return;
+  try {
+    const r = await fetch('/wave/reset', { method: 'POST' }).then(x => x.json());
+    if (r.ok) {
+      const status = document.getElementById('wave-thoughts-status');
+      if (status) {
+        const pre = r.pre_reset || {};
+        status.innerHTML = `<span style="color:#eb5757">✓ reset (lost ${pre.memory_entries||0} entries, ${pre.events_total||0} events, ${pre.tick||0} ticks)</span>`;
+      }
+      setTimeout(waveThoughtsRefresh, 1500);
+    } else {
+      alert('Reset failed: ' + (r.error || 'unknown'));
+    }
+  } catch (e) {
+    alert('Reset failed: ' + e.message);
+  }
+}
+
+async function waveTriggerSpontaneous() {
+  try {
+    const r = await fetch('/wave/spontaneous-now', { method: 'POST' }).then(x => x.json());
+    const status = document.getElementById('wave-thoughts-status');
+    if (r.ok && r.event) {
+      if (status) status.innerHTML = `<span style="color:#9b88e8">↺ ${escapeHtmlWaveTh(r.event.note)}</span>`;
+    } else if (r.ok) {
+      if (status) status.innerHTML = '<span style="color:#7b828e">— no strong resonance (z≤2σ)</span>';
+    } else {
+      if (status) status.innerHTML = '<span style="color:#eb5757">⚠ ' + (r.error || 'failed') + '</span>';
+    }
+    setTimeout(waveThoughtsRefresh, 1500);
+  } catch (e) {
+    console.warn('spontaneous trigger failed', e);
+  }
+}
+
 async function waveRollout() {
   const textEl = document.getElementById('wave-rollout-text');
   const afterEl = document.getElementById('wave-rollout-after');

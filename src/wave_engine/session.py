@@ -59,7 +59,7 @@ class Session:
             excitatory_ratio=c.excitatory_ratio,
         )
         self.time_waves = TimeWaves(sync_to_now=c.sync_time_to_now)
-        self.memory = PhaseMemory()
+        self.memory = PhaseMemory(max_entries=c.max_memory_entries)
         self.generator = WaveGenerator(
             self.resonator,
             history_window=c.history_window,

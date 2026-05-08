@@ -41,10 +41,28 @@ class MemoryEntry:
 
 
 class PhaseMemory:
-    """Append-only phase snapshots с circular-similarity recall."""
+    """Append-only phase snapshots с circular-similarity recall.
 
-    def __init__(self):
+    Optional FIFO eviction через `max_entries` — каждая entry stored
+    с ~600-800 bytes (phases array + word + metadata). Default 50000
+    держит ~30-40MB cap (~3-6 months of typical use). High-value kinds
+    (`consolidation`, `feedback`, `event`) preserved дольше через
+    kind-aware eviction policy: drops oldest 'word' entries first.
+    """
+
+    DEFAULT_MAX_ENTRIES = 50_000  # ~30-40MB cap, ~3-6mo typical use
+    KIND_PRIORITY = {  # higher = preserved longer (last to be evicted)
+        'consolidation':   3,
+        'feedback':        2,
+        'thinking_action': 2,
+        'event':           1,
+        'word':            0,
+    }
+
+    def __init__(self, max_entries: Optional[int] = None):
         self.entries: list[MemoryEntry] = []
+        self.max_entries = (max_entries if max_entries is not None
+                              else self.DEFAULT_MAX_ENTRIES)
 
     def add(self, word: str, phases: np.ndarray, coherence: float,
             distinctness: float, tick: int,
@@ -59,6 +77,24 @@ class PhaseMemory:
             kind=kind,
             metadata=dict(metadata) if metadata else {},
         ))
+        # FIFO eviction если capped — kind-aware (drop low-priority first)
+        if self.max_entries and len(self.entries) > self.max_entries:
+            self._evict_oldest_low_priority()
+
+    def _evict_oldest_low_priority(self) -> None:
+        """Drop oldest entry с lowest kind priority. Preserves high-value
+        kinds (consolidation, feedback) дольше при cap pressure.
+        """
+        if not self.entries:
+            return
+        # Find lowest-priority candidates (oldest first)
+        min_priority = min(self.KIND_PRIORITY.get(e.kind, 0) for e in self.entries)
+        for i, e in enumerate(self.entries):
+            if self.KIND_PRIORITY.get(e.kind, 0) == min_priority:
+                del self.entries[i]
+                return
+        # Fallback (no priority match somehow) — drop oldest unconditional
+        del self.entries[0]
 
     def __len__(self) -> int:
         return len(self.entries)
