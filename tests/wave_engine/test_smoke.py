@@ -280,6 +280,61 @@ def test_wave_bridge_proxy_pattern(tmp_path: Path):
     assert len(briefing_entries) > 0
 
 
+def test_emission_to_signal_conversion():
+    """Wave emissions конвертируются в Baddle Signal objects."""
+    from src.wave_engine.detector_facade import emission_to_signal, emissions_to_signals
+    from src.wave_engine.generator import EmissionEvent
+    import numpy as np
+
+    ev = EmissionEvent(
+        tick=42, kind='focus',
+        phases=np.zeros(64),
+        coherence=0.8, distinctness=0.5,
+        note='R=0.80 > q75=0.65, stable',
+    )
+    sig = emission_to_signal(ev)
+    assert sig.type == 'wave_focus'
+    assert 0 <= sig.urgency <= 1
+    assert sig.expires_at > 0
+    assert sig.dedup_key is not None
+    assert sig.source == 'wave_engine'
+    assert sig.content['wave_kind'] == 'focus'
+    assert sig.content['coherence'] == 0.8
+
+    # Dissonance — higher urgency than focus
+    ev2 = EmissionEvent(
+        tick=43, kind='dissonance',
+        phases=np.zeros(64),
+        coherence=0.1, distinctness=0.5,
+        note='R=0.10 below 0.85-2σ',
+    )
+    sig2 = emission_to_signal(ev2)
+    assert sig2.urgency > sig.urgency
+
+    # Batch
+    sigs = emissions_to_signals([ev, ev2])
+    assert len(sigs) == 2
+
+
+def test_wave_bridge_get_recent_signals(tmp_path: Path):
+    """WaveBridge.get_recent_signals returns Signal objects от recent emissions."""
+    WaveBridge.reset()
+    bridge = WaveBridge.get(state_path=tmp_path / 'wave_state')
+
+    # Lazy session — нет emissions yet
+    assert bridge.get_recent_signals() == []
+
+    # Trigger session с some text
+    bridge.observe_user_message("calm relaxed peaceful breathing focused")
+    sigs = bridge.get_recent_signals()
+    # signals list (может быть empty если no emissions, но возвращает list)
+    assert isinstance(sigs, list)
+
+    # Filter by tick — все после tick=999 = none (никаких emissions так далеко)
+    filtered = bridge.get_recent_signals(since_tick=999999)
+    assert filtered == []
+
+
 def test_phase_memory_recall():
     """PhaseMemory recall returns most similar entry first."""
     mem = PhaseMemory()

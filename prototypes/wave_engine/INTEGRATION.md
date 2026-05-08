@@ -202,10 +202,16 @@ emissions logged, state persists между sessions, diagnostics visible.
    - ⏳ Embedding-based search bridge для legacy compat (если нужен)
    - ⏳ Migration script: state_graph.jsonl → MemoryEntry imports
 
-2. **detectors.py → emission events** (3-5 days)
-   - Replace 13+ hand-coded detectors с 3 generic emissions (focus / dissonance / recall)
-   - Domain rules → memory tags (e.g. emission.kind='focus' + memory.tag='ovrload')
-   - W learns specific patterns through experience
+2. **detectors.py → emission events** 🚧 facade ready
+   - ✅ `src/wave_engine/detector_facade.py` — emission_to_signal() + batch
+   - ✅ Mapping: focus → wave_focus(0.4), dissonance → wave_dissonance(0.75),
+     recall → wave_recall(0.55) с urgency/expires/dedup_key
+   - ✅ `WaveBridge.get_recent_signals(since_tick)` returns Signal list для
+     Dispatcher integration
+   - ⏳ Wire bridge.get_recent_signals() → cognitive_loop candidates list
+   - ⏳ Gradually deprecate hand-coded detectors as wave coverage matures
+   - Domain rules → memory tags (e.g. emission.kind='focus' + memory.metadata
+     contains source-axis info)
 
 3. **nand.py → WaveGenerator + core** (1-2 days)
    - distinct/Bayes/emit triad → triadic primitive (already in core)

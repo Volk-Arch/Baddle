@@ -226,6 +226,35 @@ class WaveBridge:
         except Exception as e:
             logger.warning("WaveBridge save failed — %s", e)
 
+    def get_recent_signals(self, since_tick: Optional[int] = None,
+                           extra_metadata: Optional[dict] = None) -> list:
+        """Convert recent wave emissions → Baddle Signal objects.
+
+        For cognitive_loop integration: bridge can be queried per cycle,
+        emissions become candidate Signals для Dispatcher вместе с
+        existing detectors output.
+
+        Args:
+            since_tick: only emissions с tick > since_tick. None = all.
+            extra_metadata: additional content fields для signal.
+
+        Returns: list[Signal] (lazy import — empty list если signals
+        module unavailable).
+        """
+        if self._session is None:
+            return []
+        events = self._session.events
+        if since_tick is not None:
+            events = [e for e in events if e.tick > since_tick]
+        if not events:
+            return []
+        try:
+            from .detector_facade import emissions_to_signals
+            return emissions_to_signals(events, extra_metadata=extra_metadata)
+        except Exception as e:
+            logger.warning("WaveBridge get_recent_signals failed: %s", e)
+            return []
+
     def get_state_summary(self) -> dict:
         """Snapshot для diagnostics / monitoring endpoints.
 
