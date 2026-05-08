@@ -202,14 +202,16 @@ emissions logged, state persists между sessions, diagnostics visible.
    - ⏳ Embedding-based search bridge для legacy compat (если нужен)
    - ⏳ Migration script: state_graph.jsonl → MemoryEntry imports
 
-2. **detectors.py → emission events** 🚧 facade ready
+2. **detectors.py → emission events** 🚧 wired (parallel)
    - ✅ `src/wave_engine/detector_facade.py` — emission_to_signal() + batch
    - ✅ Mapping: focus → wave_focus(0.4), dissonance → wave_dissonance(0.75),
      recall → wave_recall(0.55) с urgency/expires/dedup_key
-   - ✅ `WaveBridge.get_recent_signals(since_tick)` returns Signal list для
-     Dispatcher integration
-   - ⏳ Wire bridge.get_recent_signals() → cognitive_loop candidates list
+   - ✅ `WaveBridge.get_recent_signals(since_tick)` returns Signal list
+   - ✅ Wired в `cognitive_loop._loop()` — wave signals joined с existing
+     detector candidates перед Dispatcher.dispatch(). Incremental tick
+     tracking через `_last_wave_tick` чтобы не re-emit one events.
    - ⏳ Gradually deprecate hand-coded detectors as wave coverage matures
+     (parallel coexistence сейчас — wave learns, дispatcher decides)
    - Domain rules → memory tags (e.g. emission.kind='focus' + memory.metadata
      contains source-axis info)
 

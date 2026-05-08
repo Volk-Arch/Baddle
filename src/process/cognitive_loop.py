@@ -362,6 +362,10 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         self._latest_loop_activations: dict | None = None
         self._latest_dominant_loop: str | None = None
 
+        # Phase 2 wave_engine integration — track последний tick из wave
+        # emissions чтобы incremental fetch (не re-emit одни и те же).
+        self._last_wave_tick: Optional[int] = None
+
     def set_thinking(self, kind: str, detail: Optional[dict] = None):
         """Отметить текущее тяжёлое действие (pump / elaborate / ...).
         UI polls /assist/state и рисует соответствующий cone-режим. Вызывать
@@ -663,6 +667,27 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                         except TypeError:
                             log.warning(f"[detector] {detector.__name__} returned "
                                         f"non-iterable non-Signal: {type(result)}")
+
+                # 2.5. Wave engine emissions joined как dispatcher candidates
+                # (Phase 2 integration). Wave learns patterns параллельно с
+                # hand-coded detectors; her emissions go through same
+                # dispatcher path (urgency + dedup + budget). Read-only,
+                # graceful exception handling — wave failure не break loop.
+                try:
+                    from ..wave_engine.bridge import WaveBridge
+                    wave_signals = WaveBridge.get().get_recent_signals(
+                        since_tick=self._last_wave_tick,
+                    )
+                    if wave_signals:
+                        candidates.extend(wave_signals)
+                        ticks = [s.content.get('tick', 0) for s in wave_signals]
+                        self._last_wave_tick = max(
+                            self._last_wave_tick or 0, max(ticks),
+                        )
+                except Exception as _wave_e:
+                    log.debug(
+                        f"[cognitive_loop] wave signals unavailable: {_wave_e}"
+                    )
 
                 # 3. Dispatch — urgency sort + budget gate + dedup + drop logging.
                 # Push-mute (Правило 7 + балансовая ось): is_push_muted() = True
