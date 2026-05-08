@@ -96,15 +96,48 @@ class WaveBridge:
         """Feed user message → wave_engine. Returns emission events.
 
         Phase 1: read-only. Events logged. Baddle decisions не affected.
+        Memory entries tagged kind='word' с metadata source='user'.
         """
-        if not message or not message.strip():
+        return self._observe_text(message, source='user')
+
+    def observe_assistant_response(self, text: str,
+                                   metadata: Optional[dict] = None) -> list[EmissionEvent]:
+        """Feed LLM/system assistant response → wave_engine.
+
+        Proxy pattern: wave learns от обеих сторон диалога — user input
+        AND assistant output. Memory tagged source='assistant', plus
+        any provided metadata (mode, intent, etc.).
+        """
+        meta = dict(metadata or {})
+        meta.setdefault('source', 'assistant')
+        return self._observe_text(text, source='assistant', metadata=meta)
+
+    def _observe_text(self, text: str, source: str,
+                       metadata: Optional[dict] = None) -> list[EmissionEvent]:
+        """Internal — common path для user / assistant text observation."""
+        if not text or not text.strip():
             return []
         try:
-            events = self.session.process_text(message.strip())
+            sess = self.session
+            # Snapshot starting tick — для tagging entries from this call
+            start_tick = sess.tick
+            events = sess.process_text(text.strip())
+            # Tag memory entries created в этом call'е
+            if metadata:
+                for entry in sess.memory.entries:
+                    if entry.tick > start_tick and not entry.metadata:
+                        entry.metadata = dict(metadata)
+                    elif entry.tick > start_tick:
+                        entry.metadata.update(metadata)
+            else:
+                for entry in sess.memory.entries:
+                    if entry.tick > start_tick and 'source' not in entry.metadata:
+                        entry.metadata['source'] = source
+
             if events:
                 logger.info(
-                    "WaveBridge observed %d emissions: %s",
-                    len(events),
+                    "WaveBridge[%s] %d emissions: %s",
+                    source, len(events),
                     ', '.join(f"{e.kind}({e.note[:30]})" for e in events),
                 )
                 self._emissions_since_save += len(events)
@@ -112,7 +145,7 @@ class WaveBridge:
                     self.save_state()
             return events
         except Exception as e:
-            logger.exception("WaveBridge observe failed: %s", e)
+            logger.exception("WaveBridge observe[%s] failed: %s", source, e)
             return []
 
     def observe_event(self, name: str, kind: str = 'event',

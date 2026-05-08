@@ -159,6 +159,18 @@ def assist():
                           meta={"command": cmd_res.get("chat_command"),
                                 "message": message[:200]})
             _save_state(state)
+            # Wave engine observes assistant response (proxy pattern)
+            try:
+                resp_text = cmd_res.get("text") or cmd_res.get("intro") or ""
+                if resp_text:
+                    from ...wave_engine.bridge import WaveBridge
+                    WaveBridge.get().observe_assistant_response(
+                        resp_text,
+                        metadata={'path': 'chat_command',
+                                  'command': cmd_res.get("chat_command")},
+                    )
+            except Exception as _wave_e:
+                log.warning(f"[/assist] wave assistant observe failed: {_wave_e}")
             return jsonify(cmd_res)
     except Exception as e:
         log.warning(f"[/assist] chat-command prefilter failed: {e}")
@@ -604,6 +616,18 @@ def assist():
                                               source="assist_low_conf")
             except Exception as e:
                 log.debug(f"[/assist] low-conf note_query failed: {e}")
+
+    # Wave engine observes assistant response (proxy pattern — wave learns
+    # от обеих сторон диалога)
+    try:
+        if response_text:
+            from ...wave_engine.bridge import WaveBridge
+            WaveBridge.get().observe_assistant_response(
+                response_text,
+                metadata={'path': 'main_llm', 'mode': mode_id},
+            )
+    except Exception as _wave_e:
+        log.warning(f"[/assist] wave assistant observe failed: {_wave_e}")
 
     return jsonify({
         "text": response_text,

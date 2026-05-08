@@ -244,6 +244,42 @@ def test_wave_bridge_observe_event(tmp_path: Path):
     assert event_entries[0].metadata['rpe'] == 0.5
 
 
+def test_wave_bridge_proxy_pattern(tmp_path: Path):
+    """WaveBridge observes both user input + assistant responses.
+
+    Memory entries tagged source='user' / source='assistant' для filtering."""
+    WaveBridge.reset()
+    bridge = WaveBridge.get(state_path=tmp_path / 'wave_state')
+
+    # Simulate user → assistant exchange
+    bridge.observe_user_message("how are you")
+    bridge.observe_assistant_response("doing well, focused")
+
+    sess = bridge.session
+    assert len(sess.memory) > 0
+
+    user_entries = [e for e in sess.memory.entries
+                    if e.metadata.get('source') == 'user']
+    assistant_entries = [e for e in sess.memory.entries
+                         if e.metadata.get('source') == 'assistant']
+
+    assert len(user_entries) > 0, "user-tagged entries expected"
+    assert len(assistant_entries) > 0, "assistant-tagged entries expected"
+
+    # Assistant entries reflect words from response
+    assistant_words = {e.word for e in assistant_entries}
+    assert 'doing' in assistant_words or 'well' in assistant_words
+
+    # Custom metadata propagated
+    bridge.observe_assistant_response(
+        "morning briefing ready",
+        metadata={'path': 'cmd', 'mode': 'briefing'},
+    )
+    briefing_entries = [e for e in sess.memory.entries
+                        if e.metadata.get('mode') == 'briefing']
+    assert len(briefing_entries) > 0
+
+
 def test_phase_memory_recall():
     """PhaseMemory recall returns most similar entry first."""
     mem = PhaseMemory()
