@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  {% include "partials/head.html" %}
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+  <style>
+    body { background: #0e1117; color: #d0d4dc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 16px; }
+    a { color: #6db3f2; }
+    h1 { font-size: 20px; margin: 0 0 12px; font-weight: 600; }
+    h2 { font-size: 13px; margin: 0 0 8px; font-weight: 600; color: #9ba3b0; text-transform: uppercase; letter-spacing: 0.5px; }
+    .wd-grid { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 12px; max-width: 1500px; }
+    .wd-card { background: #161a22; border: 1px solid #2a2f3a; border-radius: 8px; padding: 12px; }
+    .wd-card.tall { grid-row: span 2; }
+    .wd-stat { display: flex; flex-direction: column; gap: 2px; }
+    .wd-stat-label { font-size: 11px; color: #7b828e; text-transform: uppercase; letter-spacing: 0.4px; }
+    .wd-stat-value { font-size: 22px; font-weight: 600; color: #e8ecf3; line-height: 1.1; }
+    .wd-stat-value-sm { font-size: 14px; font-weight: 500; }
+    .wd-stat-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    .wd-spark { width: 100%; height: 40px; display: block; }
+    .wd-meter { font-size: 11px; color: #7b828e; margin-top: 4px; }
+    .wd-events { max-height: 260px; overflow-y: auto; font-size: 12px; line-height: 1.5; }
+    .wd-event { padding: 4px 0; border-bottom: 1px solid #1f242e; display: grid; grid-template-columns: 60px 90px 1fr; gap: 8px; align-items: baseline; }
+    .wd-event:last-child { border-bottom: none; }
+    .wd-event-tick { color: #7b828e; font-variant-numeric: tabular-nums; }
+    .wd-event-kind { font-weight: 500; padding: 1px 6px; border-radius: 3px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; text-align: center; }
+    .kind-focus { background: #1f3d2a; color: #6fcf97; }
+    .kind-dissonance { background: #3d1f1f; color: #eb5757; }
+    .kind-recall { background: #2a2a4a; color: #9b88e8; }
+    .wd-memory { max-height: 360px; overflow-y: auto; font-size: 12px; line-height: 1.5; }
+    .wd-mem-row { padding: 3px 0; border-bottom: 1px solid #1f242e; display: grid; grid-template-columns: 60px 80px 1fr 60px; gap: 8px; align-items: baseline; }
+    .wd-mem-row:last-child { border-bottom: none; }
+    .wd-mem-tick { color: #7b828e; font-variant-numeric: tabular-nums; }
+    .wd-mem-kind { font-size: 10px; color: #7b828e; text-transform: uppercase; }
+    .wd-mem-word { color: #d0d4dc; word-break: break-all; }
+    .wd-mem-source { font-size: 10px; color: #7b828e; text-align: right; }
+    .src-user { color: #6db3f2; }
+    .src-assistant { color: #f2c46d; }
+    canvas.heat { image-rendering: pixelated; image-rendering: crisp-edges; width: 100%; height: 200px; background: #0a0d12; border-radius: 4px; }
+    .wd-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .wd-status { font-size: 11px; color: #7b828e; }
+    .wd-status .live { color: #6fcf97; }
+    .wd-status .stale { color: #eb5757; }
+    .wd-empty { color: #5b6270; padding: 12px 0; font-style: italic; font-size: 12px; }
+    .wd-toolbar a { font-size: 12px; color: #6db3f2; text-decoration: none; margin-left: 12px; }
+    .wd-toolbar a:hover { text-decoration: underline; }
+    button.wd-btn { background: #1f242e; border: 1px solid #2a2f3a; color: #d0d4dc; padding: 4px 10px; font-size: 11px; border-radius: 4px; cursor: pointer; margin-left: 8px; }
+    button.wd-btn:hover { background: #262c39; }
+    .wd-cmap-strip { width: 100%; height: 8px; border-radius: 2px; background: linear-gradient(to right, #4a1a1a, #1a1a1a, #1a4a1a); margin-top: 4px; }
+    .wd-w-stats { display: flex; justify-content: space-between; font-size: 10px; color: #7b828e; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+
+<div class="wd-bar">
+  <h1>Wave engine dashboard</h1>
+  <div class="wd-toolbar">
+    <span class="wd-status" id="wd-status">—</span>
+    <button class="wd-btn" id="wd-pause">Pause</button>
+    <button class="wd-btn" onclick="wdSaveState()">Save state</button>
+    <a href="/">← Baddle</a>
+  </div>
+</div>
+
+<div class="wd-grid">
+
+  <!-- Row 1: Coherence | Distinctness | Phases polar -->
+  <div class="wd-card">
+    <h2>Coherence (R)</h2>
+    <div class="wd-stat">
+      <div class="wd-stat-value" id="wd-coh">—</div>
+      <svg class="wd-spark" id="wd-coh-spark" viewBox="0 0 200 40" preserveAspectRatio="none"></svg>
+      <div class="wd-meter" id="wd-coh-meter">history: —</div>
+    </div>
+  </div>
+
+  <div class="wd-card">
+    <h2>Distinctness (D)</h2>
+    <div class="wd-stat">
+      <div class="wd-stat-value" id="wd-dist">—</div>
+      <svg class="wd-spark" id="wd-dist-spark" viewBox="0 0 200 40" preserveAspectRatio="none"></svg>
+      <div class="wd-meter" id="wd-dist-meter">history: —</div>
+    </div>
+  </div>
+
+  <div class="wd-card tall">
+    <h2>Phases (n_units oscillators · E blue / I red)</h2>
+    <div id="wd-polar" style="height: 320px;"></div>
+    <div class="wd-meter" id="wd-polar-meter">—</div>
+  </div>
+
+  <!-- Row 2: Stats | Events | (polar continues) -->
+  <div class="wd-card">
+    <h2>Stats</h2>
+    <div class="wd-stat-row">
+      <div class="wd-stat">
+        <span class="wd-stat-label">Tick</span>
+        <span class="wd-stat-value" id="wd-tick">—</span>
+      </div>
+      <div class="wd-stat">
+        <span class="wd-stat-label">Memory</span>
+        <span class="wd-stat-value" id="wd-mem-count">—</span>
+      </div>
+      <div class="wd-stat">
+        <span class="wd-stat-label">Events total</span>
+        <span class="wd-stat-value-sm" id="wd-evt-count">—</span>
+      </div>
+      <div class="wd-stat">
+        <span class="wd-stat-label">Time (sec)</span>
+        <span class="wd-stat-value-sm" id="wd-time">—</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="wd-card">
+    <h2>Recent emissions <span style="font-weight: 400; color: #7b828e;" id="wd-evt-summary"></span></h2>
+    <div class="wd-events" id="wd-events"><div class="wd-empty">no emissions yet</div></div>
+  </div>
+
+  <!-- Row 3: W heatmap | Memory timeline (spans 2 cols) -->
+  <div class="wd-card">
+    <h2>W internal heatmap (n×n → 16×16 pooled)</h2>
+    <canvas class="heat" id="wd-heat-int" width="16" height="16"></canvas>
+    <div class="wd-cmap-strip"></div>
+    <div class="wd-w-stats"><span>I (red)</span><span id="wd-heat-int-stats">—</span><span>E (green)</span></div>
+  </div>
+
+  <div class="wd-card" style="grid-column: span 2;">
+    <h2>Memory timeline <span style="font-weight: 400; color: #7b828e;" id="wd-mem-summary"></span></h2>
+    <div class="wd-memory" id="wd-memory"><div class="wd-empty">no memory entries yet</div></div>
+  </div>
+
+</div>
+
+<script>
+'use strict';
+
+const REFRESH_MS = 5000;
+let wdPaused = false;
+let wdLastTick = null;
+let wdLastFetchTs = 0;
+
+// ── Sparkline drawing ─────────────────────────────────────────────────
+function wdSparkline(svgId, values, color) {
+  const svg = document.getElementById(svgId);
+  if (!svg) return;
+  const w = 200, h = 40;
+  if (!values || values.length === 0) { svg.innerHTML = ''; return; }
+  const min = Math.min(...values, 0);
+  const max = Math.max(...values, 1);
+  const range = max - min || 1;
+  const step = w / Math.max(values.length - 1, 1);
+  let path = '';
+  values.forEach((v, i) => {
+    const x = i * step;
+    const y = h - ((v - min) / range) * (h - 4) - 2;
+    path += (i === 0 ? 'M' : 'L') + x.toFixed(1) + ',' + y.toFixed(1) + ' ';
+  });
+  svg.innerHTML = `<path d="${path}" stroke="${color}" stroke-width="1.5" fill="none" stroke-linejoin="round"/>`;
+}
+
+// ── Polar plot via Plotly ─────────────────────────────────────────────
+function wdRenderPolar(phases, isExcitatory, intrinsicVelocity) {
+  const ePhases = [], iPhases = [], eR = [], iR = [], eIdx = [], iIdx = [];
+  phases.forEach((p, i) => {
+    // Radius = abs(intrinsic_velocity) normalized — bigger = more spontaneous activity
+    const r = 0.5 + Math.min(Math.abs(intrinsicVelocity[i] || 0), 1.0);
+    if (isExcitatory[i]) {
+      ePhases.push(p * 180 / Math.PI);
+      eR.push(r);
+      eIdx.push(i);
+    } else {
+      iPhases.push(p * 180 / Math.PI);
+      iR.push(r);
+      iIdx.push(i);
+    }
+  });
+  const traces = [
+    { type: 'scatterpolar', mode: 'markers', r: eR, theta: ePhases, marker: { color: '#6db3f2', size: 8 }, name: 'E (excitatory)', text: eIdx.map(i => 'osc ' + i), hoverinfo: 'text+theta' },
+    { type: 'scatterpolar', mode: 'markers', r: iR, theta: iPhases, marker: { color: '#eb5757', size: 8 }, name: 'I (inhibitory)', text: iIdx.map(i => 'osc ' + i), hoverinfo: 'text+theta' },
+  ];
+  const layout = {
+    paper_bgcolor: '#161a22', plot_bgcolor: '#161a22',
+    font: { color: '#9ba3b0', size: 10 },
+    polar: { bgcolor: '#0e1117',
+             angularaxis: { tickfont: { color: '#7b828e', size: 9 }, gridcolor: '#2a2f3a' },
+             radialaxis: { visible: false, range: [0, 1.7] } },
+    margin: { t: 10, b: 30, l: 10, r: 10 },
+    showlegend: true,
+    legend: { x: 0, y: -0.05, orientation: 'h', font: { size: 10 } },
+  };
+  Plotly.react('wd-polar', traces, layout, { displayModeBar: false, responsive: true });
+}
+
+// ── Heatmap (canvas, scaled by CSS) ──────────────────────────────────
+function wdHeatmap(canvasId, matrix, vmin, vmax) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || !matrix || !matrix.length) return;
+  const n = matrix.length;
+  canvas.width = n;
+  canvas.height = n;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(n, n);
+  const range = (vmax - vmin) || 1;
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      // matrix[i][j] — incoming row i from source j
+      const v = matrix[i][j];
+      // Normalize to [-1, 1] symmetric around 0
+      const t = (v - (vmin + vmax) / 2) / (range / 2 || 1);
+      let r, g, b;
+      if (t > 0) {
+        // Positive (excitatory) — green
+        const k = Math.min(t, 1);
+        r = 26; g = Math.round(26 + 100 * k); b = 26;
+      } else {
+        // Negative (inhibitory) — red
+        const k = Math.min(-t, 1);
+        r = Math.round(26 + 100 * k); g = 26; b = 26;
+      }
+      const idx = (i * n + j) * 4;
+      img.data[idx] = r;
+      img.data[idx + 1] = g;
+      img.data[idx + 2] = b;
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// ── Endpoint fetchers ────────────────────────────────────────────────
+async function wdFetchAll() {
+  if (wdPaused) return;
+  try {
+    const [stateRes, phasesRes, eventsRes, memoryRes, wRes] = await Promise.all([
+      fetch('/wave/state').then(r => r.json()),
+      fetch('/wave/phases').then(r => r.json()),
+      fetch('/wave/events?limit=50').then(r => r.json()),
+      fetch('/wave/memory?limit=80').then(r => r.json()),
+      fetch('/wave/w_thumbnail').then(r => r.json()),
+    ]);
+    wdLastFetchTs = Date.now();
+    wdRender(stateRes, phasesRes, eventsRes, memoryRes, wRes);
+    wdSetStatus(stateRes.initialized);
+  } catch (e) {
+    console.error('wave fetch failed', e);
+    wdSetStatus(false, 'fetch error');
+  }
+}
+
+function wdSetStatus(initialized, errMsg) {
+  const el = document.getElementById('wd-status');
+  if (errMsg) {
+    el.innerHTML = '<span class="stale">⚠ ' + errMsg + '</span>';
+    return;
+  }
+  if (!initialized) {
+    el.innerHTML = '<span class="stale">● uninitialized — wave engine не активен</span>';
+    return;
+  }
+  const tickChanged = wdLastTick !== null && wdLastTick !== undefined;
+  el.innerHTML = '<span class="live">● live</span> · refresh ' + (REFRESH_MS / 1000) + 's';
+}
+
+function wdRender(state, phases, events, memory, w) {
+  // Stats card
+  if (state.initialized) {
+    document.getElementById('wd-tick').textContent = state.tick;
+    document.getElementById('wd-mem-count').textContent = state.memory_entries;
+    document.getElementById('wd-evt-count').textContent = state.events_total;
+    document.getElementById('wd-time').textContent = state.time_seconds ? state.time_seconds.toFixed(1) : '—';
+    document.getElementById('wd-coh').textContent = (state.coherence || 0).toFixed(3);
+    document.getElementById('wd-dist').textContent = (state.distinctness || 0).toFixed(3);
+    wdLastTick = state.tick;
+  } else {
+    ['wd-tick','wd-mem-count','wd-evt-count','wd-time','wd-coh','wd-dist'].forEach(id => {
+      document.getElementById(id).textContent = '—';
+    });
+  }
+
+  // Sparklines (coherence + distinctness)
+  if (phases.initialized && phases.coherence_history) {
+    const coh = phases.coherence_history;
+    const dist = phases.distinctness_history;
+    wdSparkline('wd-coh-spark', coh, '#6db3f2');
+    wdSparkline('wd-dist-spark', dist, '#f2c46d');
+    document.getElementById('wd-coh-meter').textContent = `n=${coh.length} · min ${Math.min(...coh, 0).toFixed(3)} · max ${Math.max(...coh, 0).toFixed(3)}`;
+    document.getElementById('wd-dist-meter').textContent = `n=${dist.length} · min ${Math.min(...dist, 0).toFixed(3)} · max ${Math.max(...dist, 0).toFixed(3)}`;
+  }
+
+  // Polar plot
+  if (phases.initialized && phases.phases) {
+    wdRenderPolar(phases.phases, phases.is_excitatory, phases.intrinsic_velocity);
+    const eCount = phases.is_excitatory.filter(x => x).length;
+    document.getElementById('wd-polar-meter').textContent = `n=${phases.phases.length} oscillators · ${eCount} E / ${phases.phases.length - eCount} I`;
+  }
+
+  // Events feed
+  const evtEl = document.getElementById('wd-events');
+  if (events.initialized && events.events && events.events.length) {
+    const counts = { focus: 0, dissonance: 0, recall: 0 };
+    events.events.forEach(e => { counts[e.kind] = (counts[e.kind] || 0) + 1; });
+    document.getElementById('wd-evt-summary').textContent =
+      ` · focus ${counts.focus || 0} · dissonance ${counts.dissonance || 0} · recall ${counts.recall || 0}`;
+    // Reverse — most recent first
+    const reversed = [...events.events].reverse();
+    evtEl.innerHTML = reversed.map(e => `
+      <div class="wd-event">
+        <span class="wd-event-tick">${e.tick}</span>
+        <span class="wd-event-kind kind-${e.kind}">${e.kind}</span>
+        <span>${escapeHtml(e.note || '')} <span style="color:#5b6270">R=${e.coherence.toFixed(2)} D=${e.distinctness.toFixed(2)}</span></span>
+      </div>
+    `).join('');
+  } else {
+    evtEl.innerHTML = '<div class="wd-empty">no emissions yet</div>';
+    document.getElementById('wd-evt-summary').textContent = '';
+  }
+
+  // Memory timeline
+  const memEl = document.getElementById('wd-memory');
+  if (memory.initialized && memory.entries && memory.entries.length) {
+    const kindCounts = {};
+    memory.entries.forEach(e => { kindCounts[e.kind] = (kindCounts[e.kind] || 0) + 1; });
+    const kindStr = Object.entries(kindCounts).map(([k,v]) => `${k}:${v}`).join(' · ');
+    document.getElementById('wd-mem-summary').textContent = ` · total ${memory.total} · showing ${memory.entries.length} (${kindStr})`;
+    const reversed = [...memory.entries].reverse();
+    memEl.innerHTML = reversed.map(e => {
+      const src = e.metadata && e.metadata.source ? e.metadata.source : '';
+      const srcCls = src === 'user' ? 'src-user' : (src === 'assistant' ? 'src-assistant' : '');
+      return `
+        <div class="wd-mem-row">
+          <span class="wd-mem-tick">${e.tick}</span>
+          <span class="wd-mem-kind">${e.kind}</span>
+          <span class="wd-mem-word">${escapeHtml(e.word)}</span>
+          <span class="wd-mem-source ${srcCls}">${src}</span>
+        </div>
+      `;
+    }).join('');
+  } else {
+    memEl.innerHTML = '<div class="wd-empty">no memory entries yet</div>';
+    document.getElementById('wd-mem-summary').textContent = '';
+  }
+
+  // W heatmap
+  if (w.initialized && w.W_internal_thumbnail) {
+    wdHeatmap('wd-heat-int', w.W_internal_thumbnail, w.W_internal_min, w.W_internal_max);
+    document.getElementById('wd-heat-int-stats').textContent = `min ${w.W_internal_min.toFixed(3)} · max ${w.W_internal_max.toFixed(3)}`;
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function wdSaveState() {
+  try {
+    const r = await fetch('/wave/save', { method: 'POST' }).then(x => x.json());
+    if (r.ok) {
+      const el = document.getElementById('wd-status');
+      const prev = el.innerHTML;
+      el.innerHTML = '<span class="live">✓ saved</span>';
+      setTimeout(() => { el.innerHTML = prev; }, 2000);
+    } else {
+      alert('Save failed: ' + (r.error || 'unknown'));
+    }
+  } catch (e) {
+    alert('Save failed: ' + e.message);
+  }
+}
+
+document.getElementById('wd-pause').addEventListener('click', () => {
+  wdPaused = !wdPaused;
+  const btn = document.getElementById('wd-pause');
+  btn.textContent = wdPaused ? 'Resume' : 'Pause';
+  if (!wdPaused) wdFetchAll();
+});
+
+// Initial fetch + auto-refresh
+wdFetchAll();
+setInterval(wdFetchAll, REFRESH_MS);
+</script>
+
+</body>
+</html>

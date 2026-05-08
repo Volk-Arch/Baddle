@@ -10,7 +10,7 @@ canonical chat-frontend control surface.
 import logging
 import time
 
-from flask import request, jsonify
+from flask import request, jsonify, render_template
 
 from . import assistant_bp
 from ..state import (
@@ -1183,5 +1183,150 @@ def _wave_save():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+def _wave_memory():
+    """Paginated memory entries для timeline view.
+
+    Query: ?kind=word&since_tick=100&limit=50
+    Returns chronological tail (most recent last). Не initializes session
+    если wave не использован — returns пустой list.
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        bridge = WaveBridge.get()
+        if bridge._session is None:
+            return jsonify({"initialized": False, "entries": []})
+        entries = bridge._session.memory.entries
+        kind = request.args.get("kind")
+        since_tick = request.args.get("since_tick", type=int)
+        limit = request.args.get("limit", default=100, type=int)
+        if kind:
+            entries = [e for e in entries if e.kind == kind]
+        if since_tick is not None:
+            entries = [e for e in entries if e.tick > since_tick]
+        # Tail — most recent N
+        entries = entries[-max(1, min(limit, 500)):]
+        return jsonify({
+            "initialized": True,
+            "entries": [
+                {
+                    "tick": e.tick,
+                    "word": e.word,
+                    "kind": e.kind,
+                    "coherence": float(e.coherence),
+                    "distinctness": float(e.distinctness),
+                    "metadata": e.metadata,
+                } for e in entries
+            ],
+            "total": len(bridge._session.memory.entries),
+        })
+    except Exception as e:
+        return jsonify({"error": str(e), "entries": []}), 500
+
+
+def _wave_events():
+    """Recent emission events feed для events panel.
+
+    Query: ?limit=50
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        bridge = WaveBridge.get()
+        if bridge._session is None:
+            return jsonify({"initialized": False, "events": []})
+        limit = request.args.get("limit", default=50, type=int)
+        events = bridge._session.events[-max(1, min(limit, 500)):]
+        return jsonify({
+            "initialized": True,
+            "events": [
+                {
+                    "tick": e.tick,
+                    "kind": e.kind,
+                    "note": e.note,
+                    "coherence": float(e.coherence),
+                    "distinctness": float(e.distinctness),
+                } for e in events
+            ],
+            "total": len(bridge._session.events),
+        })
+    except Exception as e:
+        return jsonify({"error": str(e), "events": []}), 500
+
+
+def _wave_phases():
+    """Current phase distribution + types для polar plot.
+
+    Plus coherence/distinctness histories (sparklines).
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        bridge = WaveBridge.get()
+        if bridge._session is None:
+            return jsonify({"initialized": False})
+        s = bridge._session
+        return jsonify({
+            "initialized": True,
+            "tick": int(s.tick),
+            "phases": s.resonator.phases.tolist(),
+            "is_excitatory": s.resonator.is_excitatory.tolist(),
+            "intrinsic_velocity": s.resonator.intrinsic_velocity.tolist(),
+            "coherence_history": list(s.coherence_history[-200:]),
+            "distinctness_history": list(s.distinctness_history[-200:]),
+        })
+    except Exception as e:
+        return jsonify({"error": str(e), "initialized": False}), 500
+
+
+def _wave_w_thumbnail():
+    """Downsampled W matrices для heatmap.
+
+    Pools n_units × n_units → 16 × 16 (или меньше если n_units < 16).
+    """
+    try:
+        import numpy as np
+        from ...wave_engine.bridge import WaveBridge
+        bridge = WaveBridge.get()
+        if bridge._session is None:
+            return jsonify({"initialized": False})
+        W_int = bridge._session.resonator.W_internal
+        W_in = bridge._session.resonator.W_in
+        n = W_int.shape[0]
+        target = min(16, n)
+        # Pool only if cleanly divisible
+        if n % target == 0 and n > target:
+            factor = n // target
+            W_int_thumb = W_int.reshape(target, factor, target, factor).mean(axis=(1, 3))
+        else:
+            W_int_thumb = W_int
+        # W_in pooling — rows (n_units) → target, cols (n_channels) keep as-is
+        ch = W_in.shape[1]
+        if n % target == 0 and n > target:
+            factor = n // target
+            W_in_thumb = W_in.reshape(target, factor, ch).mean(axis=1)
+        else:
+            W_in_thumb = W_in
+        # Stats для colormap normalization client-side
+        return jsonify({
+            "initialized": True,
+            "W_internal_thumbnail": W_int_thumb.tolist(),
+            "W_internal_min": float(W_int.min()),
+            "W_internal_max": float(W_int.max()),
+            "W_in_thumbnail": W_in_thumb.tolist(),
+            "W_in_min": float(W_in.min()),
+            "W_in_max": float(W_in.max()),
+        })
+    except Exception as e:
+        return jsonify({"error": str(e), "initialized": False}), 500
+
+
+def _wave_dashboard():
+    """Render wave engine dashboard page."""
+    return render_template("wave_dashboard.html", page_title="wave engine")
+
+
 assistant_bp.add_url_rule("/wave/state", "wave_state", _wave_state, methods=["GET"])
 assistant_bp.add_url_rule("/wave/save",  "wave_save",  _wave_save,  methods=["POST"])
+assistant_bp.add_url_rule("/wave/memory",       "wave_memory",       _wave_memory,       methods=["GET"])
+assistant_bp.add_url_rule("/wave/events",       "wave_events",       _wave_events,       methods=["GET"])
+assistant_bp.add_url_rule("/wave/phases",       "wave_phases",       _wave_phases,       methods=["GET"])
+assistant_bp.add_url_rule("/wave/w_thumbnail",  "wave_w_thumbnail",  _wave_w_thumbnail,  methods=["GET"])
+assistant_bp.add_url_rule("/wave/dashboard",    "wave_dashboard",    _wave_dashboard,    methods=["GET"])
