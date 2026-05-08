@@ -345,6 +345,24 @@ class WaveBridge:
         except Exception as e:
             logger.warning("WaveBridge save failed — %s", e)
 
+    def get_recent_emissions(self, since_seconds: float = 60.0) -> list:
+        """Recent EmissionEvent objects от session.events (filtered by age).
+
+        Phase 3 D detector replacements consume recent emissions, не Signals
+        (raw events дают access к coherence/distinctness/note без convert
+        overhead). Если session не initialized — пустой list.
+
+        Note: events не имеют wall-clock ts, только tick. Used as proxy:
+        last N events ≈ last 60s assuming ~1 tick/sec sustained traffic.
+        Для idle periods — overshoots, OK для replacement gating.
+        """
+        if self._session is None:
+            return []
+        # Approximate: 60s ≈ 60 ticks @ Polar 1Hz. Take last N events
+        # where N is conservative 50 — should cover 60s worth of activity
+        # без overflow в high-emission burst.
+        return list(self._session.events[-50:])
+
     def get_recent_signals(self, since_tick: Optional[int] = None,
                            extra_metadata: Optional[dict] = None) -> list:
         """Convert recent wave emissions → Baddle Signal objects.

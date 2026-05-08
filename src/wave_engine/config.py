@@ -5,10 +5,34 @@ topology-derived или statistical conventions — никаких magic strengt
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field, asdict
 import json
 from pathlib import Path
 from typing import Optional
+
+
+# ── Phase 3 D — gradual detector replacement ──────────────────────────────
+#
+# Hand-coded detectors named here skipped в cognitive_loop main loop;
+# wave-driven replacements (см. `detector_replacements.py`) emit signals
+# с original detector's type/dedup_key чтобы UI сделать seamless switch.
+#
+# Включается через env var `WAVE_DEPRECATED_DETECTORS` (comma-separated)
+# OR runtime mutation `DEPRECATED_DETECTORS.add('detect_X')`.
+# Initially pure observation — both old + new fire parallel, A/B log
+# в `data/detector_ab_log.jsonl` фиксирует что когда сработало.
+#
+# Pilot kandidates ordered by replacement risk (low → high):
+#   1. detect_coherence_crit       — simple threshold, static text, no actions
+#   2. detect_morning_briefing     — ritual timing, predictable
+#   3. detect_evening_retro        — ritual timing
+#   4. detect_overloaded_state     — rich (heavy_goal, actions) — late stage
+DEPRECATED_DETECTORS: set[str] = set(
+    name.strip() for name in
+    (os.environ.get("WAVE_DEPRECATED_DETECTORS") or "").split(",")
+    if name.strip()
+)
 
 
 @dataclass
