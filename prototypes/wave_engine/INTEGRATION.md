@@ -215,9 +215,20 @@ emissions logged, state persists между sessions, diagnostics visible.
    - Domain rules → memory tags (e.g. emission.kind='focus' + memory.metadata
      contains source-axis info)
 
-3. **nand.py → WaveGenerator + core** (1-2 days)
-   - distinct/Bayes/emit triad → triadic primitive (already in core)
-   - Backwards compat shim if needed
+3. **nand.py → WaveGenerator + core** ✅ observation bridge
+   - **Realization:** nand.py (graph thinking engine, discrete nodes + LLM) и
+     WaveGenerator (continuous phase resonator) — **complementary layers**, не
+     direct replacement. Different abstractions: nand reasons о content graph
+     hypotheses/verified statements; wave_engine resonates на phase substrate.
+   - ✅ `WaveBridge.observe_thinking_action(action_dict)` — feeds nand
+     decisions (merge/pump/doubt/compare) к wave learning
+   - ✅ Wired в `cognitive_loop.tick_foreground()` после tick_emergent return
+   - ✅ Wired в `dmn_runners.py` после tick_emergent return
+   - Wave learns correlations между graph thinking decisions и resonator
+     state at decision moments (kind='thinking_action' с nand_action / phase
+     / reason metadata)
+   - Future: wave emissions могут influence nand thresholds через active
+     inference (closed loop) — emergence из learned patterns
 
 4. **rgk.py → core.py + chem projection** (3-5 days)
    - Per-axis chem posteriors → projected to extra channels

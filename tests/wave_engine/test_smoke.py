@@ -335,6 +335,35 @@ def test_wave_bridge_get_recent_signals(tmp_path: Path):
     assert filtered == []
 
 
+def test_wave_bridge_observe_thinking_action(tmp_path: Path):
+    """WaveBridge.observe_thinking_action — bridge nand thinking decisions."""
+    WaveBridge.reset()
+    bridge = WaveBridge.get(state_path=tmp_path / 'wave_state')
+
+    # Simulate nand tick result (как от tick_emergent)
+    action_dict = {
+        'action': 'merge',
+        'phase': 'collapse',
+        'reason': 'τ_in passed, similar candidates available',
+        'target': 5,
+    }
+    events = bridge.observe_thinking_action(action_dict)
+    assert isinstance(events, list)
+
+    # Memory should have entry с kind='thinking_action'
+    sess = bridge.session
+    thinking_entries = sess.memory.filter_by_kind('thinking_action')
+    assert len(thinking_entries) == 1
+    assert thinking_entries[0].metadata['nand_action'] == 'merge'
+    assert thinking_entries[0].metadata['nand_phase'] == 'collapse'
+
+    # Empty action dict → no entry
+    n_before = len(thinking_entries)
+    bridge.observe_thinking_action({})
+    thinking_after = sess.memory.filter_by_kind('thinking_action')
+    assert len(thinking_after) == n_before
+
+
 def test_phase_memory_recall():
     """PhaseMemory recall returns most similar entry first."""
     mem = PhaseMemory()

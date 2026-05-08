@@ -195,6 +195,12 @@ class DMNRunnersMixin:
             tick_result = tick_emergent(nodes, edges, _graph,
                                          threshold=NEURAL_THRESHOLD,
                                          min_hyp=5, user_initiated=False)
+            # Wave engine observes nand action для pattern learning
+            try:
+                from ..wave_engine.bridge import WaveBridge
+                WaveBridge.get().observe_thinking_action(tick_result)
+            except Exception:
+                pass
             action = tick_result.get("action", "?")
             actions_log.append(action)
             steps_taken += 1

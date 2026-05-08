@@ -603,7 +603,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         self._register_user_event(reason="foreground_tick")
         nodes = _graph["nodes"]
         edges = _compute_edges(nodes, threshold)
-        return tick_emergent(
+        result = tick_emergent(
             nodes, edges, _graph,
             threshold=threshold,
             stable_threshold=stable_threshold,
@@ -612,6 +612,14 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
             min_hyp=min_hyp,
             user_initiated=True,
         )
+        # Wave engine observes nand action — learn correlations между
+        # graph thinking decisions и resonator state (Phase 2 step 4).
+        try:
+            from ..wave_engine.bridge import WaveBridge
+            WaveBridge.get().observe_thinking_action(result)
+        except Exception as _wave_e:
+            log.debug(f"[cognitive_loop] wave nand observe failed: {_wave_e}")
+        return result
 
     # ── Background loop ────────────────────────────────────────────────
 

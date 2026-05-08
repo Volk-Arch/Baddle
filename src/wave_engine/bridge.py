@@ -215,6 +215,38 @@ class WaveBridge:
             logger.exception("WaveBridge observe_event failed: %s", e)
             return []
 
+    def observe_thinking_action(self, action_dict: dict) -> list[EmissionEvent]:
+        """Feed nand thinking action → wave_engine.
+
+        Action dict from tick_emergent: {'action', 'phase', 'reason', ...}.
+        Stored as kind='thinking_action' с full nand context as metadata.
+
+        Allows wave to learn correlations между:
+        - nand zones (CONFIRM/EXPLORE/CONFLICT)
+        - nand actions (merge/pump/doubt/compare)
+        - resonator state at decision moments
+
+        Future: wave emissions могут influence nand thresholds (active
+        inference closed loop — nand actions tagged с emission feedback).
+        """
+        if not action_dict:
+            return []
+        action = str(action_dict.get('action', 'unknown'))
+        phase = str(action_dict.get('phase', ''))
+        reason = str(action_dict.get('reason', ''))[:100]
+        name = f"nand_{action}"
+        if phase:
+            name = f"{name}_{phase}"
+        return self.observe_event(
+            name,
+            kind='thinking_action',
+            metadata={
+                'nand_action': action,
+                'nand_phase': phase,
+                'nand_reason': reason,
+            },
+        )
+
     def save_state(self) -> None:
         """Persist current session state. Called auto + on demand."""
         if self._session is None:
