@@ -35,9 +35,6 @@
 
 ### Capacity полишинг
 
-- [x] ~~**`detect_morning_briefing`** добавить causal explanation зоны~~ — done
-  todo-21: `_briefing_capacity` рендерит per-contour explanation (тело /
-  эмоции / когнитивная нагрузка) с конкретными reasons вместо raw кодов.
 - [ ] **`detect_evening_retro` расширить** по 6 observable + progress дня.
   *Deferred — нужен список конкретных observables (substrate уже даёт
   capacity_pressure / sleep / activity_zone / mode switches / surprises /
@@ -75,7 +72,6 @@ Routes у которых готовый backend, но UI / consumer не под�
 | Scout/bridges commit path | **Immediate `record_committed`** для scout / dmn_bridge / dmn_deep_research. Accumulate=True path — speculative. | Bridges станут потоком (background scout каждые 5 мин с регулярными hits) → переключить на accumulating. |
 | EN i18n strategy (TD #1) | **Defer до B2C** — single-user RU production. Probe questions / briefing axis labels / refine prompts остаются RU-only. | Second EN user materializes → добавить per-feature (analogies QUESTIONS, _AXIS_LABELS_EN, refine_prompts). Не делаем целиком наперёд. |
 | Precision anchors approximation (TD #4) | **Accept chem-only до 2-4 нед observables data** — explicit signatures (`time_in_dmn_vs_tpn`, `surprise_amplitude_at_novel`, `recovery_time_after_trigger`) добавляются после sustained baseline иначе noise dominates. | 2-4 нед daily-use accumulated + chem proximity profile показывает stable patterns → add observables hooks (`cognitive_loop._check_dmn` + surprise detector). |
-| ~~Adaptive RMSSD baseline (TD #5)~~ | **✅ Closed (2026-05-08).** `RGK.rmssd_baseline` EMA (HRV_BASELINE decay, seed_on_first, bounds=None). Fed continuously через `u_hrv` per Polar/sim observation. `_set_hrv` использует личный baseline для stress + obs normalization (replaces hardcoded `/80.0`). `hrv_to_baddle_state(metrics, baseline_ms=None)` lazily читает `get_global_rgk().rmssd_baseline` if seeded; final fallback 80ms. Persist через `serialize_user`/`load_user` (strict break Rule 10). 13 unit tests. Also unblocks Event-based HRV compression в backlog (зависел от TD #5). | — |
 | Final collapse дубли (TD #6) | **Accept current quality** для daily use — LLM diversity tuning (temperature/diversity_min/seed) defer until sustained low-quality observation OR user complaint. | User flags «карточки повторяются» в feedback OR embedding-similarity logs показывают consistent >0.85 в финальных synthesize frames. |
 | LLM integration tests (TD #11) | **Mocks adequate** для current development pace. Real-LM tests slow (~30-60s each), opportunistic only когда mock-coverage gap revealed. | Mock-only test miss настоящий LLM regression (e.g. prompt format change, model behavior shift) → add integration fixture для тех specific paths. Polar BLE adapter уже даёт real sensor feedback. |
 | REM cycle docs (TD #12) | **Inline в `night_cycle.py` docstrings**, separate `docs/rem-cycle.md` не нужен — phases described в module docstring + per-phase comments. | Если REM cycle станет независимой фичей с external integration (e.g. dream content export) — выделить spec doc. |
@@ -95,7 +91,6 @@ Routes у которых готовый backend, но UI / consumer не под�
 ### Sensors
 
 - **HRV-аналитика** — VO2max тест (Cooper / Åstrand / step), HRR (Heart Rate Recovery), «Аварийный режим коробки» детектор (хронический симпатический перегруз).
-- ~~**Event-based HRV compression**~~ — ✅ closed 2026-05-08. `src/sensors/event_compressor.py` (HRVEventDetector singleton). 4 event kinds: `transition` (zone change recovery↔normal↔stress↔overload), `anomaly_spike` (RR z-score > 2.5σ), `autonomic_strain` (sustained stress > 20min), `baseline_update` (TD #5 personal RMSSD baseline drift > 5ms). `data/hrv_events.jsonl` append-only, in-memory deque(500) для quick query. Raw RR (`KIND_RR`) больше не персистится — memory buffer достаточен для online метрик. `GET /sensor/events?limit=50&kind=transition,anomaly_spike` endpoint. 19 unit tests.
 
 > Multi-modal sensor extensions (AppleWatch / EEG / video gaze / voice prosody) → wave-overlay-spec.md Group B (SensorAdapter pattern).
 
@@ -112,6 +107,7 @@ Routes у которых готовый backend, но UI / consumer не под�
 - **Dialog pivot detection** — embedding distance между последовательными user-сообщениями. Третий канал OR рядом с HRV+text markers. ~2ч.
 - **openmythos-style** — iterative layered refinement passes; resonance с W14.5 cross-processing. Применимо как фоновый DMN pass?
 - **Astrocytes как pattern** (research) — split «neurons-слой» (active processing) vs «glia-слой» (background housekeeping). Глия = ночной cycle?
+- **Astrocytes** как связаны между собой все графы?
 
 ### UX / Workflow
 
@@ -182,21 +178,6 @@ Substrate landed (РГК + PersonalState + loop_engine + sensor stream — direc
 - **I22 Resonance score + I1/I2/I3/I20** (~3-5ч) — `I22` **hard prerequisite** для Phase 4 A/B validation, без него «does wave-mediated work better?» субъективно
 - **H1 sync_error 5-axis live chart + H4 phase coherence pair** (~3-5ч) — wave dynamics tangible
 - **E1 personality export endpoint** (~3-5ч) — soul file concrete
-
-#### Prerequisites (сделать first)
-
-- **TD #5 Adaptive RMSSD baseline** (~1-2ч) — Decisions table «Unblocked». Pre-req для Group F (TOD-specific posteriors per axis).
-- TD #7 sensor stream write+read — ✅ closed в todo-21.
-
----
-
-## 🔬 Research notes
-
-Не задачи — направления для investigation.
-
-- **Астроциты как pattern** — как связаны между собой все графы?
-
----
 
 ## 🤔 Открытые архитектурные вопросы
 

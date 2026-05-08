@@ -1,50 +1,32 @@
 # INTEGRATION.md — миграция wave_mvp_free в основной Baddle
 
-Документ для развилки: **что осталось допилить в прототипе** + **как
-интегрировать в основной код Baddle**.
-
-## Развилка: А или B?
-
-**A. Имплементировать прототип в основной код** — keeping rgk.py / nand.py /
-detectors.py / state_graph.py, добавлять wave_mvp_free как parallel layer.
-
-**B. Перенести функционал на прототип** — wave_mvp_free становится новой
-основой, старая Bayesian-парадигма постепенно дропается.
-
-### Рекомендация: B
-
-Аргументы:
-- **Один paradigm cleaner long-term** — Bayesian posteriors (per-axis
-  chem) vs phase coupling resonator — fundamentally different mental
-  models. Гибрид путает разработчика и систему.
-- **Меньше LOC** — wave_mvp_free 1080 LOC vs Baddle's analogous
-  ~7220 LOC (rgk + personal_state + nand + cognitive_loop +
-  detectors + state_graph). 7× compression при сохранении функций.
-- **Ontology unification** — `[55]` Реализация в Baddle как живой код.
-  Sole paradigm выражает ontology прямее, без compromise.
-- **Меньше технического долга** — гибрид требует dual maintenance,
-  обновление в двух парадигмах при каждом изменении.
-- **Architecture closed** — wave_mvp_free уже functionally complete
-  для core operations. Расширения (sleep, attention, multi-modal)
-  cleanly строятся на существующей base.
-
-Аргументы против B (которые надо учитывать):
-- Substantial migration effort (~30-50 hours)
-- Pause feature development пока миграция в процессе
-- Risk что domain-specific things (chem balance formulas, balance corridor,
-  R/C mode) не имеют natural fit в wave paradigm — нужны bridges
-
-### Когда выбрать A
-
-Если в ближайшие 2-4 недели нужно ship features (production critical),
-parallel layer быстрее. Migration deferred.
+> **Direction chosen: B** (wave_mvp_free как новая основа, Bayesian
+> постепенно дропается). Phases 0/1/2 + 3B + F1 done; Phase 3 D (gradual
+> detector replacement) — pending validation report после real-use data.
+>
+> **Why B:** один paradigm cleaner long-term · 7× compression (1080 LOC vs
+> 7220 LOC analogous) · biological honesty / ontology unification · fewer
+> dual maintenance points. Trade-off — substantial migration effort + risk
+> что domain-specific stuff (chem balance, R/C mode) нужно перетащить как
+> domain-layer wrapper, не drop.
 
 ---
 
-## ⭐ Текущее состояние (end of session, для pickup в следующей)
+## ⭐ Текущее состояние (2026-05-08)
 
-**Phase 1 + Phase 2 complete на bridge level.** Wave engine fully wired
-parallel ко всему Baddle pipeline. 921/921 tests pass с активной LLM.
+**Phase 1 + Phase 2 complete на bridge level + Phase 3B (dashboard) +
+Phase 0 F1 (sleep cycle consolidation).** Wave engine fully wired parallel
+ко всему Baddle pipeline. 961/961 tests pass.
+
+### Что landed после первого pickup (28-page diff после оригинальной волны)
+
+- **Phase 3B Visualization dashboard** ✅ — `templates/wave_dashboard.html`
+  + 4 JSON endpoints (`/wave/memory`, `/wave/events`, `/wave/phases`,
+  `/wave/w_thumbnail`) + 1 page (`/wave/dashboard`). Plotly polar plot,
+  SVG sparklines, canvas heatmap, memory timeline, auto-refresh 5s.
+  «🌊 Wave» button в Baddle UI Настройки sub-tab.
+- **Phase 0 F1 Sleep cycle / REM-style consolidation** ✅ — `Session.consolidate(n_replays=5, replay_ticks=20)` runs Hebbian-strengthening replay top-K memory entries без external input. Wired как Phase 10 в `_run_night_cycle` (1×/24h автоматически) + manual trigger `POST /wave/consolidate` + `💤 Consolidate` button на dashboard. `last_consolidation_ts` exposed в `get_state_summary`.
+- **Adjacent (substrate-side, не wave_engine):** TD #5 adaptive RMSSD baseline closed (личный baseline EMA replaces hardcoded 80ms константу) + Event-based HRV compression закрыто (raw RR в RAM only; на диск только смысловые changes — transitions/anomalies/strain/baseline_update).
 
 ### Как это работает в чате — concrete flow
 
@@ -170,103 +152,15 @@ curl localhost:5000/wave/state | jq
 **Когда переходить к B/C/D:** после 2+ недель regular use, или 100+
 events accumulated (whichever first).
 
-### B. Visualization dashboard ⭐ recommended параллельно с A
+### B. Visualization dashboard ✅ landed (af2d993)
 
-**Implementation plan (~5-8h):**
+5 endpoints + page + Baddle button. Plotly polar plot (E blue / I red),
+SVG sparklines (coherence/distinctness 200-tick window), canvas heatmap
+(W_internal 16×16 pooled), memory timeline + emissions feed с kind-coded
+badges, auto-refresh 5s + Pause/Save/💤 Consolidate buttons.
 
-**Backend endpoints добавить в `src/io/routes/chat.py`:**
-```python
-@assistant_bp.route("/wave/memory", methods=["GET"])
-def _wave_memory():
-    """Paginated memory entries для timeline view.
-    Query: ?kind=word&since_tick=100&limit=50
-    """
-    from ...wave_engine.bridge import WaveBridge
-    sess = WaveBridge.get().session
-    entries = sess.memory.entries
-    # filter by query params, return [{tick, word, kind, metadata, R, D}]
-    ...
-
-@assistant_bp.route("/wave/events", methods=["GET"])
-def _wave_events():
-    """Recent emission events feed."""
-    sess = WaveBridge.get().session
-    return jsonify({
-        'events': [{'tick': e.tick, 'kind': e.kind, 'note': e.note,
-                   'coherence': e.coherence, 'distinctness': e.distinctness}
-                  for e in sess.events[-50:]]
-    })
-
-@assistant_bp.route("/wave/phases", methods=["GET"])
-def _wave_phases():
-    """Current phase distribution для polar plot."""
-    sess = WaveBridge.get().session
-    return jsonify({
-        'phases': sess.resonator.phases.tolist(),
-        'is_excitatory': sess.resonator.is_excitatory.tolist(),
-        'intrinsic_velocity': sess.resonator.intrinsic_velocity.tolist(),
-    })
-
-@assistant_bp.route("/wave/w_thumbnail", methods=["GET"])
-def _wave_w_thumbnail():
-    """Downsampled W matrices для heatmap (~16x16 thumbnail)."""
-    sess = WaveBridge.get().session
-    # Average pool 64×64 → 16×16
-    import numpy as np
-    W_int = sess.resonator.W_internal
-    pooled = W_int.reshape(16, 4, 16, 4).mean(axis=(1, 3))
-    return jsonify({'W_internal_thumbnail': pooled.tolist()})
-```
-
-Add к `EXPECTED_ROUTES` в `tests/test_routes_smoke.py`.
-
-**Frontend — новый файл `templates/wave_dashboard.html`** (или page в existing app):
-
-Layout (suggested):
-```
-┌──────────────────────────────────────────────────────────┐
-│  ← Wave Engine Dashboard          [auto-refresh 5s]     │
-├────────────────────┬─────────────────────────────────────┤
-│ Coherence (R)      │ Recent Emissions                   │
-│ ════════════       │ ◉ tick 1247: R=0.42 stable        │
-│ 0.34 ↑             │ ✗ tick 1198: dissonance R drop    │
-│ [sparkline 60min]  │ ↺ tick 1102: «morning» z=3.4      │
-├────────────────────┤                                     │
-│ Distinctness (D)   │ Memory Timeline                     │
-│ 0.49 →             │ tick 1247  word    "ready"  user   │
-│ [sparkline]        │ tick 1232  word    "ok"     assist │
-├────────────────────┤ tick 1180  feedback "accepted"     │
-│  Phases (cone)     │ tick 1105  chem    DA=0.5 R=mode   │
-│  [polar plot 64]   │ ...                                 │
-│  E=blue I=red      │                                     │
-├────────────────────┴─────────────────────────────────────┤
-│  W Internal Heatmap 16×16            Stats               │
-│  [gradient image]                     tick: 1247        │
-│                                       memory: 156 (62 user, │
-│                                              78 assistant,  │
-│                                              12 events,     │
-│                                              4 thinking)    │
-│                                       events: 23 (12 focus, │
-│                                               6 diss, 5 rec)│
-└──────────────────────────────────────────────────────────┘
-```
-
-**Tech choices:**
-- Plotly.js for polar plot (existing Baddle pattern — see static/js)
-- Простые sparkline через canvas или Chart.js
-- Heatmap через d3 или canvas
-- Auto-refresh через setInterval(5000)
-
-**Render route:**
-```python
-@assistant_bp.route("/wave/dashboard")
-def _wave_dashboard():
-    return render_template("wave_dashboard.html")
-```
-
-**Test additions:**
-- Add new endpoints к EXPECTED_ROUTES
-- test_wave_dashboard_renders — basic 200 OK check
+Files: `src/io/routes/chat.py` (5 endpoints) · `templates/wave_dashboard.html`
+· `templates/index.html` (🌊 Wave button в Настройки sub-tab).
 
 ### C. Validation reports
 
@@ -391,85 +285,29 @@ git rm test_coherence_crit
 
 ### E. Other Baddle features (return к main backlog)
 
-См. `planning/roadmap.md` § Active candidates:
-- Task progress live tracking (~2-3ч)
-- Future-scheduled tasks (~3-6ч)
-- Insight viewer ⭐ list (~2-3ч)
-- Postponed-heavy resurfacing (~1-2ч)
-- Adaptive RMSSD baseline (~1-2ч)
-
-Wave continues learning в фоне zero overhead. Если decided что Phase 3
-не приоритет — main roadmap continues normally.
+См. `planning/roadmap.md` § Active candidates. Wave continues learning в
+фоне zero overhead. **Adjacent landed (substrate, не wave_engine):** TD #5
+adaptive RMSSD baseline (5d66717) + Event-based HRV compression (e74c726).
 
 ### F. Phase 0 nice-to-haves (architectural extensions)
 
-**Sleep cycle / consolidation (~5-8h):**
-```python
-# В src/wave_engine/session.py
-def consolidate(self, n_replays=5):
-    """Offline replay top-K recent memory entries для Hebbian
-    strengthening. Биологически — REM sleep replay.
+**F1 Sleep cycle / consolidation** ✅ landed (6d0287e). `Session.consolidate(n_replays=5, replay_ticks=20)` — REM-style replay top-K memory entries. Set resonator phases к stored snapshot, run K ticks с silent channels — STDP + homeostatic strengthen co-active oscillators. Wired как Phase 10 в `_run_night_cycle` (1×/24h) + `POST /wave/consolidate` + `💤 Consolidate` button. `last_consolidation_ts` exposed в state summary.
 
-    Pick top-N by similarity к current state, re-run resonator с
-    stored phases as input → Hebbian update strengthens patterns.
-    Без external input — system autonomously consolidates."""
-    if len(self.memory) < n_replays:
-        return
-    current = self.resonator.phases
-    top = self.memory.recall(current, top_k=n_replays)
-    for sim, entry in top:
-        # Re-run brief sequence с stored phases as drive
-        for _ in range(20):  # short replay
-            self.resonator.step(entry.phases_snapshot)
-```
+**F2 Attention gain modulation** (~3-5h, pending) — per-channel multiplier для top-down focus narrow на specific channels (e.g. HRV during biofeedback). Adds `self.attention_gain` к Resonator + `session.set_attention_gain(channel_idxs, multiplier)` API.
 
-Wire от `_check_heartbeat` ночью (e.g. 3 AM trigger) или idle period.
-
-**Attention gain modulation (~3-5h):**
-```python
-# В RelationalResonator.step()
-self.attention_gain: np.ndarray  # per-channel multiplier, default 1.0
-# В drive computation:
-ext_drive = (self.W_in * sin_diff * self.attention_gain[None, :]).sum(axis=1)
-```
-
-API:
-```python
-session.set_attention_gain(channel_indices, multiplier=2.0)
-session.reset_attention_gain()
-```
-
-Use case: focus narrow на specific channels (e.g. only HRV channels во
-время biofeedback).
-
-**Working memory buffer (~3-5h):**
-```python
-# В session.py
-self.working_memory = deque(maxlen=7)  # 7±2 Miller's law
-# При process_text — push к buffer + decay older
-# При recall — bias toward buffer entries (multiplier × similarity)
-```
+**F3 Working memory buffer** (~3-5h, pending) — deque(maxlen=7) Miller's law explicit STM. Push при process_text, recall biased к buffer entries (multiplier × similarity).
 
 ### Recommendation для следующей сессии
 
-**Order:**
-
-1. **Push commits** (`git push origin todo-22`) — wave engine landed
-   live. 26 commits ready, 921/921 tests pass. ~5 min.
-
-2. **B (Visualization dashboard)** — concrete plan above. ~5-8h work.
-   Foundation для всех future decisions.
-
-3. **A (Live use)** parallel — use Baddle с dashboard open. Daily
-   monitor.
-
-4. **После 2-4 weeks data:**
-   - Run **C (Validation report)** — concrete overlap data
-   - Decide **D (Phase 3 replacement)** start с highest-overlap detector
-   - Or pivot к **E (main roadmap features)** if wave coverage слабый
-
-**Quick win если хочется немедленно делать что-то — start B (dashboard).**
-Это standalone work, не блокирует ничего, immediate intuition gain.
+1. **Push commits** — branch ahead of origin, wave_engine + dashboard +
+   sleep cycle + TD #5 + HRV events landed. ~5 min.
+2. **A (Live use)** — passive, накапливает данные для будущего C report.
+3. **C (Validation report)** через 2+ нед real use. Concrete overlap
+   detector vs wave emission → decide D (component replacement).
+4. **Or:** F2/F3 (attention gain, working memory) — pure architectural
+   extensions, не зависят от usage data.
+5. **Or:** Wave-overlay MVP B3 voice prosody + E1 soul file
+   (см. `planning/wave-overlay-spec.md`).
 
 **Если контекст заканчивается** — push commits + finalize INTEGRATION.md
 для следующей сессии (this section). Pickup directly to B implementation.
@@ -541,63 +379,18 @@ underneath, не paradigm-shift.
 
 ## Что нужно допилить в прототипе
 
-### Critical (блокирует production use)
-
-1. **Persistence layer** (~3-5h)
-   - Save resonator state (phases, prev_phases, W_in, W_internal, intrinsic_velocity)
-   - Save memory entries (PhaseMemory.entries)
-   - Save generator state (last_emission, history)
-   - Format: JSON для readability + numpy save для arrays
-   - File: `data/wave_state/{user_id}/state.json` + `weights.npz`
-
-2. **Multi-modal adapters** (~5-10h)
-   - `AudioPhaseAdapter` — librosa MFCC + prosody → channel phases
-   - `HRVPhaseAdapter` — RMSSD/LF-HF → channel phases
-   - `MotionPhaseAdapter` — accelerometer → channel phases
-   - Each adapter follows same Protocol: `encode() → channel_phases (rad)`
-
-3. **Configuration system** (~2-3h)
-   - Single config object: n_units, n_channels, excitatory_ratio, time_periods
-   - YAML/JSON config file
-   - Default values где topology-derived (no magic strengths exposed)
-
-### Quality of life (улучшает но не блокирует)
-
-4. **Sleep cycle / consolidation** (~5-8h)
-   - Periodic offline replay (top-K memory entries → Hebbian update без external input)
-   - Strengthens stored patterns
-   - Биологически — REM sleep, hippocampal replay
-   - Trigger: sleep timer или idle period detection
-
-5. **Attention gain modulation** (~3-5h)
-   - Per-channel multiplier (focus narrow vs broad)
-   - Top-down signal (как prefrontal control)
-   - API: `session.set_attention_gain(channel_indices, multiplier)`
-
-6. **Working memory buffer** (~3-5h)
-   - Explicit short-term store (~7 ± 2 items)
-   - Bridge между live phases и long-term W
-   - Recall biased к buffer items
-
-### Nice to have
-
-7. **Multi-resonator hierarchy** (~10-15h)
-   - Multiple resonators chained (sensory → cognitive → meta)
-   - Each level operates on different timescale
-   - Higher levels see emission events of lower
-
-8. **Visualization dashboard** (~5-8h)
-   - Web/desktop UI showing live phases (cone), memory, events
-   - Real-time interaction
-
-9. **Performance optimization** (~3-5h)
-   - sentence-transformer caching
-   - Vectorized batch operations
-   - GPU support for large N_UNITS
-
-10. **Production logging** (~2-3h)
-    - Structured logs for emissions, recall, errors
-    - Telemetry hooks
+| # | Item | Status |
+|---|---|---|
+| 1 | Persistence layer | ✅ done (Phase 0, Session.save/load + arrays.npz + metadata.json) |
+| 2 | Multi-modal adapters | ✅ done (Phase 0, HRV scalar/RR + lightweight Audio prosody, Protocol-based) |
+| 3 | Configuration system | ✅ done (Phase 0, Configuration dataclass + JSON) |
+| 4 | Sleep cycle / consolidation | ✅ done (F1, `Session.consolidate` + night_cycle Phase 10) |
+| 5 | Attention gain modulation | pending F2 (~3-5h) — per-channel multiplier для top-down focus |
+| 6 | Working memory buffer | pending F3 (~3-5h) — deque(7) Miller's law explicit STM |
+| 7 | Multi-resonator hierarchy | nice-to-have (~10-15h) — sensory → cognitive → meta layered |
+| 8 | Visualization dashboard | ✅ done (Phase 3B) |
+| 9 | Performance optimization | pending (~3-5h) — sentence-transformer caching, batch ops |
+| 10 | Production logging | ✅ done (Phase 1, structured logging.* в session/generator/bridge) |
 
 ## Migration phases (если выбран B)
 
@@ -610,124 +403,51 @@ underneath, не paradigm-shift.
 - ✅ Migrated к standard Baddle structure (src/wave_engine/, tests/, tools/)
 - ✅ Minimal logging (structured logging.* в session/generator/bridge)
 
-### Phase 1: Bridge layer 🚧 IN PROGRESS
+### Phase 1: Bridge layer ✅ COMPLETE
 
-Существующий Baddle и wave_engine coexist:
-- ✅ `src/wave_engine/` package created
-- ✅ `WaveBridge` observability layer (`src/wave_engine/bridge.py`)
-  - Singleton pattern, lazy session init
-  - `observe_user_message(text)` — feeds wave_engine, returns emissions
-  - Auto-save state каждые 10 emissions
-  - Auto-load existing state on first access
-  - `get_state_summary()` для diagnostics endpoint
-- ⏳ Wire bridge call в chat handler (минимальный 1-line addition)
-- ⏳ Sensor stream adapters bridge (HRV / audio когда есть real Polar data)
-- ⏳ Diagnostics endpoint exposing wave state summary
+Wave_engine coexists с Baddle, observes 6 streams read-only через
+`WaveBridge` singleton:
+- user/assistant text (`observe_user_message` / `observe_assistant_response`)
+- thinking actions от nand (`observe_thinking_action`)
+- user feedback (`observe_user_feedback`)
+- chem snapshots heartbeat 5min (`observe_chem_snapshot`)
+- system events (`observe_event`)
 
-**Exit criteria:** wave engine receives real user input через chat,
-emissions logged, state persists между sessions, diagnostics visible.
+Lazy session init, auto-save каждые 10 emissions, auto-load on first access,
+`get_state_summary` через `/wave/state` endpoint. Plus dashboard (Phase 3B).
 
-### Phase 2: Component replacement 🚧 IN PROGRESS
+### Phase 2: Component replacement ✅ COMPLETE на bridge level
 
-Замена by component:
+| Component | Status |
+|---|---|
+| `state_graph.py` → `PhaseMemory` enhanced | ✅ kinds + metadata + filter_by_kind / recall_by_metadata. Embedding-based search bridge не нужен пока (LTM остаётся в state_graph). |
+| `detectors.py` → emission events | ✅ wired parallel (`detector_facade.py`, `WaveBridge.get_recent_signals`, joined в cognitive_loop с `_last_wave_tick` incremental). Gradual deprecation — Phase 3 D на основе validation report. |
+| `nand.py` → wave generator | ✅ observation bridge (complementary layers — nand graph thinking, wave phase substrate; не direct replacement). Wired в cognitive_loop + dmn_runners. |
+| `rgk.py` → wave + chem projection | ✅ observation bridge (РГК 2085 LOC слишком rich для direct replacement; observed parallel via feedback + chem heartbeat snapshots). |
+| `cognitive_loop.py` → tick loop | partial — wave runs parallel, full tick-loop replacement отложено к Phase 3 D. |
 
-1. **state_graph.py → PhaseMemory enhanced** ✅ kinds + metadata done
-   - ✅ MemoryEntry с `kind` field ('word' / 'event' / 'pattern' / 'insight' / custom)
-   - ✅ MemoryEntry с `metadata` dict (arbitrary application tags)
-   - ✅ filter_by_kind(), recall_by_metadata(), kind-filtered recall
-   - ✅ WaveBridge.observe_event() для non-text system events
-   - ⏳ Embedding-based search bridge для legacy compat (если нужен)
-   - ⏳ Migration script: state_graph.jsonl → MemoryEntry imports
+### Phase 3: Drop legacy
 
-2. **detectors.py → emission events** 🚧 wired (parallel)
-   - ✅ `src/wave_engine/detector_facade.py` — emission_to_signal() + batch
-   - ✅ Mapping: focus → wave_focus(0.4), dissonance → wave_dissonance(0.75),
-     recall → wave_recall(0.55) с urgency/expires/dedup_key
-   - ✅ `WaveBridge.get_recent_signals(since_tick)` returns Signal list
-   - ✅ Wired в `cognitive_loop._loop()` — wave signals joined с existing
-     detector candidates перед Dispatcher.dispatch(). Incremental tick
-     tracking через `_last_wave_tick` чтобы не re-emit one events.
-   - ⏳ Gradually deprecate hand-coded detectors as wave coverage matures
-     (parallel coexistence сейчас — wave learns, дispatcher decides)
-   - Domain rules → memory tags (e.g. emission.kind='focus' + memory.metadata
-     contains source-axis info)
-
-3. **nand.py → WaveGenerator + core** ✅ observation bridge
-   - **Realization:** nand.py (graph thinking engine, discrete nodes + LLM) и
-     WaveGenerator (continuous phase resonator) — **complementary layers**, не
-     direct replacement. Different abstractions: nand reasons о content graph
-     hypotheses/verified statements; wave_engine resonates на phase substrate.
-   - ✅ `WaveBridge.observe_thinking_action(action_dict)` — feeds nand
-     decisions (merge/pump/doubt/compare) к wave learning
-   - ✅ Wired в `cognitive_loop.tick_foreground()` после tick_emergent return
-   - ✅ Wired в `dmn_runners.py` после tick_emergent return
-   - Wave learns correlations между graph thinking decisions и resonator
-     state at decision moments (kind='thinking_action' с nand_action / phase
-     / reason metadata)
-   - Future: wave emissions могут influence nand thresholds через active
-     inference (closed loop) — emergence из learned patterns
-
-4. **rgk.py → core.py + chem projection** ✅ observation bridge
-   - **Realization:** РГК (2085 LOC) — Bayesian dual mirror + many domain
-     methods (chem axes, balance, R/C mode, action_outcomes, contour
-     estimates, stress profile). Direct replacement не feasible — Phase 2
-     observes parallel, Phase 3+ может migrate где coverage достаточна.
-   - ✅ `WaveBridge.observe_user_feedback(kind, metadata)` — kind='feedback'
-     critical signal: accepted / rejected / ignored / ... closes user
-     expectation ↔ outcome loop
-   - ✅ `WaveBridge.observe_chem_snapshot(vector, balance, mode)` — kind=
-     'chem_state' periodic snapshot (heartbeat 5-min cadence) с per-axis
-     metadata (DA/5HT/NE/ACh/GABA + balance + mode)
-   - ✅ Wired в `chat.py:/assist/feedback` для feedback events
-   - ✅ Wired в `bookkeeping._check_heartbeat` для chem state snapshots
-   - Wave learns correlations chem state ↔ user outcomes ↔ emergent patterns.
-     Future: wave emissions могут influence chem balance gates через active
-     inference (closed loop).
-
-5. **cognitive_loop.py → tick loop** (2-3 days)
-   - Background processing → simple per-tick observe()
-   - Scheduled triggers → time waves + emission cooldowns
-
-**Exit criteria:** all old components have wave-based replacements running.
-
-### Phase 3: Drop legacy (1 week)
-
-- Remove rgk.py, nand.py, cognitive_loop.py, detectors.py
-- Move chem balance + R/C mode logic к domain layer (если still useful)
-- Update tests + documentation
-- Migration script для existing user data (state_graph → PhaseMemory)
-
-**Exit criteria:** single paradigm в codebase, tests green.
+Gradual через A/B compare, не bulk drop. Procedure: validation report →
+mark_deprecated detector → wave-side replacement → A/B неделя → drop. Pace
+~1 detector/week sustainable. Не блокирует other work — wave learning
+continues в фоне.
 
 ### Phase 4: Extensions (ongoing)
 
-- Sleep cycle (#4)
-- Attention gain (#5)
-- Working memory buffer (#6)
-- Hierarchy если нужна (#7)
-- Visualization (#8)
+- ✅ Sleep cycle (F1)
+- ✅ Visualization dashboard (Phase 3B)
+- pending: F2 Attention gain · F3 Working memory · Multi-resonator hierarchy
 
-## Risk assessment
+## Risk assessment (актуально для оставшейся Phase 3 D)
 
-### Low risk
-
-- Persistence layer (mechanical, well-understood)
-- Audio/HRV adapters (additive, follow existing Protocol)
-- Drop legacy при condition что Phase 2 complete
-
-### Medium risk
-
-- Replacing rgk.py — chem posteriors deeply tied к UI cone rendering и
-  named state map. Bridge или domain layer needed.
-- Detectors → emissions — 13+ hand-coded behaviors, не все могут naturally
-  emerge через generic emission events. Some may need domain hints.
-
-### High risk
-
-- User data migration — existing state_graph data может не fit cleanly
-  в PhaseMemory. Need conversion script + backup strategy.
-- Production downtime если migration не chunked properly. Phase 1
-  (parallel) обязательно перед Phase 2 (replacement).
+- **Medium:** Replacing rgk.py — chem posteriors deeply tied к UI cone и
+  named state map. Bridge / domain layer needed.
+- **Medium:** Detectors → emissions — 21 hand-coded behaviors, не все
+  могут naturally emerge через 3 generic emission kinds. Some may need
+  domain hints (chem_state metadata filter pattern).
+- **High:** User data migration — existing state_graph data может не fit
+  cleanly в PhaseMemory. Conversion script + backup strategy needed.
 
 ## Persistence strategy для existing user data
 
@@ -753,33 +473,14 @@ Migration script:
 
 Rollback path: restore from archive_legacy.
 
-## Decision points
+## Open decision points
 
-### Сразу:
-- Подтвердить B как direction (vs A keep parallel)
-- Установить timeline (sprint vs marathon)
-- Backup strategy для existing data
-
-### После Phase 0:
-- Decide chem posteriors: bridge or drop
-- Decide UI cone: keep current rendering или wave-driven viz
-- Decide LLM integration: standalone или wave-aware
-
-### После Phase 2:
-- Confirm legacy drop OK
-- Plan extensions priority (#4-#10)
-
-## Что новый разработчик видит
-
-Если выбран B и migration complete:
-- Single architecture (wave-based) во всём Baddle
-- ~1500 LOC core code (current 1080 + persistence + adapters + bridges)
-- Clear ontology mapping
-- Biological honesty preserved
-- Same demo.py REPL pattern на real user data
-
-Если выбран A:
-- Two paradigms coexist
-- Documented bridges between
-- Bayesian для chem domain, wave для general patterns
-- More LOC overall, more cognitive load
+- **Chem posteriors fate** — bridge или drop когда Phase 3 D progresses.
+  РГК axes (DA/5HT/NE/ACh/GABA + balance) deeply tied к UI cone rendering
+  и named_state map. Возможно остаются как domain-layer wrapper над
+  wave substrate, не bulk drop.
+- **Multi-modal expansion** — wave-overlay-spec.md Group B (B3 voice
+  prosody, B2 video gaze) priority после dashboard / sleep cycle landed.
+- **Legacy state_graph migration** — script нужен когда Phase 3 D complete.
+  Conversion `state_graph.jsonl → MemoryEntry` + initial W from accumulated
+  patterns. Snapshot к `data/archive_legacy/` перед switch.
