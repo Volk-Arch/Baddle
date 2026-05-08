@@ -123,9 +123,21 @@ class WaveGenerator:
 
         Z-score outlier: top match significantly above rest of memory by 2σ.
         Не magic threshold — universal stats convention.
+
+        Respects anti-duplicate: если current phase ≈ last emit signature
+        (sim > 0.95), skip — same as `observe()` behavior. Это prevents
+        spam recall'ов когда state остаётся similar across consecutive
+        check intervals.
         """
         if len(memory) < 5:
             return None
+        # Anti-duplicate — same gate как observe()
+        if self.last_emit_signature is not None:
+            sim = PhaseMemory.circular_similarity(
+                self.r.phases, self.last_emit_signature
+            )
+            if sim > 0.95:
+                return None
         all_matches = memory.recall(self.r.phases, top_k=len(memory))
         sims = np.array([s for s, _ in all_matches])
         top_sim, top_entry = all_matches[0]
@@ -138,12 +150,10 @@ class WaveGenerator:
             return None
         z = (top_sim - rest_mean) / rest_std
         if z > 2.0:
-            event = EmissionEvent(
-                tick=self.tick_count,
-                kind='recall',
-                phases=self.r.phases.copy(),
-                coherence=self.r.coherence(),
-                distinctness=self.r.distinctness(),
+            # Use _emit() helper для anti-duplicate signature update +
+            # last_emit_tick → consistent state с observe() emissions
+            event = self._emit(
+                'recall', self.r.coherence(), self.r.distinctness(),
                 note=f'«{top_entry.word}» z={z:.2f}',
             )
             logger.info("spontaneous recall: %s", event.note)

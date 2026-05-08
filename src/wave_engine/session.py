@@ -330,6 +330,22 @@ class Session:
                     event.kind, event.tick, event.note,
                 )
 
+            # Auto-spontaneous — closes documented 3-kind generator design.
+            # Production раньше fired только focus/dissonance via observe().
+            # Recall (`spontaneous`) was manual-only через REPL. Throttled
+            # check каждые `spontaneous_check_interval` ticks (~25 = 1 word).
+            interval = self.config.spontaneous_check_interval
+            if interval > 0 and self.tick % interval == 0:
+                spont = self.generator.spontaneous(self.memory)
+                if spont is not None:
+                    self.events.append(spont)
+                    self.last_emission = spont
+                    events_this_call.append(spont)
+                    logger.info(
+                        "emission [%s] tick=%d: %s",
+                        spont.kind, spont.tick, spont.note,
+                    )
+
         return events_this_call
 
     # ── Persistence ──────────────────────────────────────────────────────
