@@ -77,6 +77,26 @@ rate `1/√N`.
 
 5/5 generator behavioral tests pass.
 
+## Heterogeneous E/I types (Dale's law)
+
+Каждый осциллятор assigned excitatory или inhibitory на init —
+80/20 cortical biology ratio. Sign consistent на всех outgoing connections:
+- E source → column W_internal[:, j] all positive
+- I source → column negative
+- W_in (channels = thalamic relay) all positive (sensory excitatory)
+
+Это разрешает symmetric Kuramoto bifurcation. Demo R удвоился (0.08 → 0.25).
+
+## Loop closure — emission feedback
+
+Generator emits → следующие 50 ticks resonator слышит **свой выход** через
+6 dedicated feedback channels. Это `[10]` бытие = вечный акт выбора +
+Friston active inference loop в minimal form.
+
+Architecture: 33 total channels = 24 input + 3 time + 6 feedback. После
+emission первые 6 phases of event populate feedback channels на 50 ticks.
+Без active emission — zeros.
+
 ## Что показал результат
 
 **4/5 ontological criteria passed без констант силы.** Это significant — architecture проявляет primitive ontology properties используя только topology + relational dynamics.

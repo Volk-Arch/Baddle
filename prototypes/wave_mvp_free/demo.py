@@ -26,6 +26,7 @@ Run: python demo.py
 from __future__ import annotations
 
 import sys
+from typing import Optional
 import numpy as np
 
 from core import RelationalResonator, TimeWaves
@@ -37,12 +38,17 @@ from generator import WaveGenerator, EmissionEvent
 N_UNITS = 64
 N_INPUT_CHANNELS = 24
 N_TIME_CHANNELS = TimeWaves.N_CHANNELS  # 3 (circadian / ultradian / infradian)
-N_CHANNELS = N_INPUT_CHANNELS + N_TIME_CHANNELS  # 27 total
+N_FEEDBACK_CHANNELS = 6  # echo от собственных emissions — loop closure
+N_CHANNELS = N_INPUT_CHANNELS + N_TIME_CHANNELS + N_FEEDBACK_CHANNELS  # 33 total
 
 # Per-tick simulated time advancement (sec). Real wall-clock дает 5ms но
 # для observable rhythm dynamics в demo используем faster simulated time.
 # Не magic — пользователь может пройти full circadian cycle в ~24k ticks.
 TICK_SECONDS = 1.0
+
+# Feedback duration после emission — echoic memory window.
+# 50 ticks ≈ 50 sec biologically motivated (visual afterimage, echoic memory).
+FEEDBACK_DURATION_TICKS = 50
 
 
 class Session:
@@ -63,10 +69,25 @@ class Session:
         self.coherence_history: list[float] = []
         self.distinctness_history: list[float] = []
         self.events: list[EmissionEvent] = []
+        # Loop closure — echoic memory of recent emission phases
+        self.last_emission: Optional[EmissionEvent] = None
         self.tick = 0
 
     def reset(self):
         self.__init__(self.seed, self.words_per_tick, self.tick_seconds)
+
+    def _feedback_phases(self) -> np.ndarray:
+        """Echo phases от last emission — loop closure feedback channel.
+
+        Если recent emission в окне FEEDBACK_DURATION — return first
+        N_FEEDBACK_CHANNELS phases от emission. Если нет — zeros.
+        """
+        if self.last_emission is None:
+            return np.zeros(N_FEEDBACK_CHANNELS)
+        age = self.tick - self.last_emission.tick
+        if age > FEEDBACK_DURATION_TICKS:
+            return np.zeros(N_FEEDBACK_CHANNELS)
+        return self.last_emission.phases[:N_FEEDBACK_CHANNELS].copy()
 
     def process_text(self, text: str, verbose: bool = True) -> int:
         """Push text + run ticks until adapter drained."""
@@ -76,7 +97,8 @@ class Session:
             input_phases = self.adapter.encode()
             self.time_waves.step(self.tick_seconds)
             time_phases = self.time_waves.phases()
-            ch_phases = np.concatenate([input_phases, time_phases])
+            feedback_phases = self._feedback_phases()
+            ch_phases = np.concatenate([input_phases, time_phases, feedback_phases])
             self.resonator.step(ch_phases)
             self.tick += 1
 
@@ -84,6 +106,7 @@ class Session:
             event = self.generator.observe()
             if event is not None:
                 self.events.append(event)
+                self.last_emission = event  # loop closure — feedback на следующие ticks
                 if verbose:
                     icon = {'focus': '◉', 'recall': '↺', 'dissonance': '✗'}[event.kind]
                     print(f"      {icon} [{event.kind}] {event.note}")
@@ -241,9 +264,10 @@ def cmd_rollout(s: Session, args):
     from adapter import PhaseTextAdapter
     static_adapter = PhaseTextAdapter(n_channels=N_INPUT_CHANNELS, seed=s.seed)
     hyp_input = static_adapter.encode(text)
-    # Append current time waves
+    # Append current time waves + feedback echo (zeros для hypothetical, no emission yet)
     time_phases = s.time_waves.phases()
-    hyp_full = np.concatenate([hyp_input, time_phases])
+    feedback_phases = np.zeros(N_FEEDBACK_CHANNELS)
+    hyp_full = np.concatenate([hyp_input, time_phases, feedback_phases])
 
     n_steps = 50
     result = s.generator.rollout(n_steps, hyp_full)
