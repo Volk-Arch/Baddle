@@ -243,6 +243,36 @@ Recommendation от sync_error analysis  Recommendation от emission events
    через question: «does это reinforce mirror paradigm или companion
    paradigm?»
 
+## Wave events ≠ Thresholds — fundamental principle
+
+Phase 3 D pilot (replacement `detect_coherence_crit` через `wave_dissonance`)
+показал **77% agreement, 23% miss** на sustained-low-coherence cases.
+
+Это не tuning gap — это **categorical difference** в типах observation:
+
+**Wave events** answer «что только что изменилось»:
+- `dissonance` = sudden coherence drop
+- `focus` = stability emerged just now
+- `recall` = past pattern surfaced
+
+**Threshold detectors** answer «как условия держатся»:
+- `coherence_crit` = below value over time
+- `sync_seeking` = silence accumulated
+- `overloaded` = pressure exceeded duration
+
+These are **complementary observations, не competitive**. Замена одного
+другим теряет 23% real fires (sustained low coh без recent change —
+chronic stress, habituation, acute event resolved into baseline).
+
+**Phase 3 D direction (drop-in replacement) abandoned.** Wave's actual
+role — **emerge novel alert types** что existing detectors не могут
+produce: holographic memory recall, Hebbian pattern crystallization,
+phase coherence locks. Wave coexists, не replaces.
+
+Companion paradigm finally fully realized: wave **complements** existing
+pipeline, не replaces. Это и есть eventual consistency vs strong
+consistency на architectural level.
+
 ## Закрывающая мысль
 
 Aircraft mirrors instruments показывают pilot raw data. Companion

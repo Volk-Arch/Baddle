@@ -33,23 +33,39 @@ from .generator import EmissionEvent
 
 # Default urgencies — wave emissions advisory, не critical
 DEFAULT_URGENCY = {
-    'focus': 0.4,        # noticing stable state — gentle
-    'dissonance': 0.75,  # significant pattern divergence
-    'recall': 0.55,      # past pattern surface — suggestion
+    'focus':            0.4,   # noticing stable state — gentle
+    'dissonance':       0.75,  # significant pattern divergence
+    'recall':           0.55,  # past pattern surface — suggestion
+    # ── Phase 3' additive (placeholders, см. INTEGRATION.md §C+D).
+    # Actual detection logic landed per-kind в WaveGenerator / separate
+    # detector functions; mapping здесь чтобы emission_to_signal знал
+    # urgency/expires/severity при появлении.
+    'resonance_match':  0.55,  # rich recall (z>2σ + substantive metadata)
+    'focus_lock':       0.35,  # sustained focus N ticks — positive reinforcement
+    'dissonance_burst': 0.65,  # explicit semantic complement к coherence_crit
+    'pattern_emerged':  0.45,  # W matrix crystallization milestone (~1/hour cap)
 }
 
 # Default expires durations (seconds) — pattern relevance window
 DEFAULT_EXPIRES_SEC = {
-    'focus': 60.0,        # 1 min — focus state fades quickly
-    'dissonance': 300.0,  # 5 min — mismatch persists awhile
-    'recall': 600.0,      # 10 min — past patterns relevant longer
+    'focus':            60.0,    # 1 min — focus state fades quickly
+    'dissonance':       300.0,   # 5 min — mismatch persists awhile
+    'recall':           600.0,   # 10 min — past patterns relevant longer
+    'resonance_match':  900.0,   # 15 min — recall context relevant дольше
+    'focus_lock':       120.0,   # 2 min — flow state markup
+    'dissonance_burst': 300.0,
+    'pattern_emerged':  3600.0,  # 1 hour — milestone, не frequent
 }
 
 # Severity mapping для Signal content
 DEFAULT_SEVERITY = {
-    'focus': 'info',
-    'dissonance': 'medium',
-    'recall': 'info',
+    'focus':            'info',
+    'dissonance':       'medium',
+    'recall':           'info',
+    'resonance_match':  'info',
+    'focus_lock':       'info',
+    'dissonance_burst': 'medium',
+    'pattern_emerged':  'info',
 }
 
 

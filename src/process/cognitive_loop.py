@@ -656,37 +656,14 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                 state.rgk.s_ne_decay(self.NE_DECAY_PER_TICK, self.NE_BASELINE)
 
                 # 2. Build context once, iterate detectors.
-                # Phase 3 D: detectors в `DEPRECATED_DETECTORS` set skipped;
-                # их wave-driven replacements run после loop (см. шаг 2.6).
-                from ..wave_engine.config import DEPRECATED_DETECTORS
-                from ..wave_engine.detector_replacements import (
-                    log_ab_decision, REPLACEMENT_FUNCTIONS,
-                )
                 ctx = build_detector_context(self, now)
                 candidates: list[Signal] = []
                 for detector in DETECTORS:
-                    name = detector.__name__
-                    if name in DEPRECATED_DETECTORS:
-                        # Original skipped — wave replacement takes over в шаге 2.6
-                        continue
                     try:
                         result = detector(ctx)
                     except Exception as e:
-                        log.warning(f"[detector] {name} failed: {e}")
+                        log.warning(f"[detector] {detector.__name__} failed: {e}")
                         continue
-                    # A/B observation: log original's outcome для detectors
-                    # с wave replacement available — даже когда original active.
-                    # Это даёт baseline frequency vs wave coverage до flip switch.
-                    if name in REPLACEMENT_FUNCTIONS:
-                        log_ab_decision(
-                            name, source='original',
-                            fired=result is not None,
-                            content_summary=(
-                                {'urgency': round(float(result.urgency), 3),
-                                 'type': result.type}
-                                if isinstance(result, Signal) else None
-                            ),
-                        )
                     if result is None:
                         continue
                     if isinstance(result, Signal):
@@ -696,7 +673,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                         try:
                             candidates.extend(result)
                         except TypeError:
-                            log.warning(f"[detector] {name} returned "
+                            log.warning(f"[detector] {detector.__name__} returned "
                                         f"non-iterable non-Signal: {type(result)}")
 
                 # 2.5. Wave engine emissions joined как dispatcher candidates
@@ -720,44 +697,6 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                         f"[cognitive_loop] wave signals unavailable: {_wave_e}"
                     )
 
-                # 2.6. Wave-driven detector replacements (Phase 3 D).
-                # Когда original detector в DEPRECATED_DETECTORS — replacement
-                # function здесь generates Signal с original's type/dedup_key.
-                # Когда NOT deprecated — observation only (logs frequency для
-                # later compare с original's baseline через log_ab_decision).
-                try:
-                    from ..wave_engine.bridge import WaveBridge
-                    recent_emissions = WaveBridge.get().get_recent_emissions(
-                        since_seconds=60.0,
-                    )
-                    for det_name, replacement_fn in REPLACEMENT_FUNCTIONS.items():
-                        is_active = det_name in DEPRECATED_DETECTORS
-                        try:
-                            sig = replacement_fn(state.rgk, recent_emissions, now)
-                        except Exception as e:
-                            log.warning(
-                                f"[wave_replacement] {det_name} failed: {e}"
-                            )
-                            continue
-                        # Always log replacement attempt — gives frequency
-                        # baseline даже когда original active (parallel obs).
-                        log_ab_decision(
-                            det_name, source='wave_replacement',
-                            fired=sig is not None,
-                            content_summary=(
-                                {'urgency': round(float(sig.urgency), 3),
-                                 'type': sig.type,
-                                 'active': is_active}
-                                if sig is not None else None
-                            ),
-                        )
-                        if sig is not None and is_active:
-                            # Only emit когда original deprecated (avoid double-fire)
-                            candidates.append(sig)
-                except Exception as _wr_e:
-                    log.debug(
-                        f"[cognitive_loop] wave replacements unavailable: {_wr_e}"
-                    )
 
                 # 3. Dispatch — urgency sort + budget gate + dedup + drop logging.
                 # Push-mute (Правило 7 + балансовая ось): is_push_muted() = True

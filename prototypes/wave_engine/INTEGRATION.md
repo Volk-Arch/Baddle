@@ -162,126 +162,40 @@ badges, auto-refresh 5s + Pause/Save/💤 Consolidate buttons.
 Files: `src/io/routes/chat.py` (5 endpoints) · `templates/wave_dashboard.html`
 · `templates/index.html` (🌊 Wave button в Настройки sub-tab).
 
-### C. Validation reports
+### C+D. Phase 3' — wave-native novel alerts (redirected after pilot)
 
-**Goal:** measure overlap между existing detector firings и wave emissions.
-Когда wave coverage > 80% per detector → кандидат на deprecation.
+**Pilot finding (Phase 3 D iteration #1):** drop-in замена
+`detect_coherence_crit` через `wave_dissonance` показала **77% agreement,
+23% miss** на sustained-low-coherence cases (`tools/compare_detector_pilot.py`).
 
-**Implementation (~3-4h) — `tools/wave_validation_report.py`:**
+**Это categorical difference, не tuning gap:**
+- Wave events = change-driven (`dissonance`/`focus`/`recall`)
+- Threshold detectors = state-driven (`coherence_crit`/`sync_seeking`/`overloaded`)
 
-```python
-"""wave_validation_report.py — detector × wave emission overlap analysis.
+См. PARADIGM.md «Wave events ≠ Thresholds» principle.
 
-Reads:
-  - data/state_graph/state_graph.jsonl (existing detector signals via dispatcher)
-  - data/wave_state/default/metadata.json (wave emissions)
+**Phase 3 D (replacement) abandoned. Pivot к additive design:** wave
+emerges **novel alert types** что existing detectors не могут produce.
+Coexistence permanent — complementary architecture.
 
-Computes per-detector overlap:
-  - count_detector_fired(detector_name, days=N)
-  - count_wave_overlap(detector_name, wave_kind, time_window_s=60)
-  - overlap_ratio = wave_overlap / detector_fired
+**Candidates** (~10h impl total, each ~2-3h):
 
-Output: markdown table + suggested deprecation candidates.
-"""
+| Kind | Trigger | Value |
+|---|---|---|
+| `wave_resonance_match` | recall z>2σ + entry has substantive metadata (>1d ago user/assistant text, или accepted feedback) | «текущее ≈ паттерн X из 12 апреля» — past pattern surfacing через Hebbian distributed memory |
+| `wave_focus_lock` | coherence sustained > q70 для N=50 ticks с stable phase config | «стабильный паттерн N tick'ов, не сбивайся» — positive reinforcement |
+| `wave_dissonance_burst` | existing 'dissonance' kind, retag для clarity (complement к coherence_crit, не replace) | «резкое расхождение» — semantic complement |
+| `wave_pattern_emerged` | W_internal change-rate dropped below threshold после period of high change | «новый attractor settled» — Hebbian crystallization milestone |
 
-# Pseudo-implementation:
-def main(days=14):
-    detector_events = load_state_graph_signals(days)  # [(ts, type, content)]
-    wave_events = load_wave_metadata_events(days)     # [(tick, kind, note)]
+**For each:** add detection в `WaveGenerator`/separate detector function +
+emission kind в `detector_facade.DEFAULT_URGENCY` mapping + wire через
+existing facade pipeline. Hand-coded detectors **не трогаем**.
 
-    # Convert wave ticks to timestamps via session metadata
-    # (need session start_time for accurate mapping)
-
-    overlaps = {}
-    for det_type, det_events_list in group_by_type(detector_events).items():
-        wave_matches = []
-        for det_ev in det_events_list:
-            # Find wave events within ±60s of detector event
-            nearby = [w for w in wave_events
-                      if abs(w.timestamp - det_ev.timestamp) < 60]
-            wave_matches.append(nearby)
-        overlap_count = sum(1 for m in wave_matches if m)
-        overlaps[det_type] = {
-            'detector_fired': len(det_events_list),
-            'wave_overlap': overlap_count,
-            'ratio': overlap_count / len(det_events_list)
-                      if det_events_list else 0,
-            'wave_kinds': Counter(w.kind for matches in wave_matches
-                                  for w in matches),
-        }
-
-    print_report(overlaps)
-    suggest_deprecation_candidates(overlaps, threshold=0.8)
-```
-
-**Sample output:**
-```
-Wave validation report — 14 days, 1247 ticks, 156 memory entries
-
-Detector            | Fired | Wave overlap | Ratio | Wave kinds
-detect_coherence_crit |   23  |      18      | 78%   | dissonance:14 focus:4
-detect_morning_brief  |   14  |      14      | 100%  | focus:14
-detect_sync_seeking   |    8  |       3      | 38%   | recall:3
-...
-
-Suggested for Phase 3 deprecation (>80% coverage):
-  - detect_morning_briefing (100%) — replace с wave_focus при morning chem
-  - detect_evening_retro (95%) — same pattern другой time
-```
-
-### D. Phase 3 — actual component replacement (gradual)
-
-**Pick first detector based on C report.** Easiest candidates обычно:
-- Ritual-based (morning_briefing / evening_retro) — predictable timing
-- Coherence-based (coherence_crit / overloaded_state) — direct map к dissonance
-
-**Replacement procedure для одного detector (~2-3h):**
-
-1. **Mark as deprecated** в `src/process/detectors.py`:
-```python
-@deprecated('replaced by wave_dissonance + chem_state metadata filter')
-def detect_coherence_crit(ctx):
-    ...
-```
-
-2. **Add wave-side replacement** через emission filter в `detector_facade.py`:
-```python
-def wave_coherence_crit_emissions(events, threshold=0.25):
-    """Emit wave_dissonance events когда chem_state.axis_HRV < threshold.
-    Replaces detect_coherence_crit semantics через wave learning."""
-    return [e for e in events
-            if e.kind == 'dissonance'
-            and e.metadata.get('chem_state', {}).get('axis_HRV', 1) < threshold]
-```
-
-3. **Add toggle config** в `src/wave_engine/config.py`:
-```python
-DEPRECATED_DETECTORS = {'detect_coherence_crit'}  # skip these
-```
-
-4. **Cognitive_loop respects toggle:**
-```python
-for detector in DETECTORS:
-    if detector.__name__ in DEPRECATED_DETECTORS:
-        continue
-    candidates.append(detector(ctx))
-```
-
-5. **A/B compare неделю:**
-- Half users (или dev/prod split): old detector active
-- Half: wave replacement only
-- Compare emission rates, false positive/negative
-
-6. **If wave OK** — drop old code:
-```bash
-git rm test_coherence_crit
-# delete detect_coherence_crit function
-```
-
-7. **Repeat** для следующего detector.
-
-**Pace:** ~1 detector/week sustainable. Total ~21 detectors → 6 months
-с testing + observation.
+**Implementation order (easiest → most novel):**
+1. `wave_dissonance_burst` (~1h) — mostly relabeling, semantic clarification
+2. `wave_resonance_match` (~2h) — uses existing `spontaneous()` machinery + filter
+3. `wave_focus_lock` (~3h) — needs phase history tracking
+4. `wave_pattern_emerged` (~4h) — needs W matrix change tracking + milestone gate
 
 ### E. Other Baddle features (return к main backlog)
 
