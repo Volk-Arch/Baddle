@@ -332,10 +332,13 @@ class Session:
 
             # Auto-spontaneous — closes documented 3-kind generator design.
             # Production раньше fired только focus/dissonance via observe().
-            # Recall (`spontaneous`) was manual-only через REPL. Throttled
-            # check каждые `spontaneous_check_interval` ticks (~25 = 1 word).
-            interval = self.config.spontaneous_check_interval
-            if interval > 0 and self.tick % interval == 0:
+            # Recall (`spontaneous`) was manual-only через REPL.
+            #
+            # Per-tick invocation; throttling через generator's state-change
+            # gate (sim > 0.85 to last check → skip). Wave-native rhythm —
+            # «когда настройка изменилась — проверь резонанс с прошлым»,
+            # не word-boundary tick counter. `auto_spontaneous=False` opts out.
+            if self.config.auto_spontaneous:
                 spont = self.generator.spontaneous(self.memory)
                 if spont is not None:
                     self.events.append(spont)

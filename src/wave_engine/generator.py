@@ -50,6 +50,11 @@ class WaveGenerator:
         dissonance  — coherence sharply dropped relative own history
     """
 
+    # Spontaneous state-change gate — sim threshold above which we skip
+    # check ('state didn't shift enough since last spontaneous attempt').
+    # 0.85 ≈ ~15% pattern shift required, semantic «новое слышу» trigger.
+    SPONTANEOUS_STATE_SHIFT_THRESHOLD = 0.85
+
     def __init__(
         self,
         resonator: RelationalResonator,
@@ -63,6 +68,10 @@ class WaveGenerator:
         self.last_emit_tick: int = -1
         self.tick_count: int = 0
         self.cooldown_ticks = cooldown_ticks
+        # State-change tracking для spontaneous (separate от last_emit_signature
+        # потому что spontaneous может skip без emit — нужен independent
+        # «когда последний раз check'ал» marker).
+        self._last_spontaneous_state: Optional[np.ndarray] = None
 
     def observe(self) -> Optional[EmissionEvent]:
         """One tick observation. Returns event если эмиссия наступила."""
@@ -124,14 +133,30 @@ class WaveGenerator:
         Z-score outlier: top match significantly above rest of memory by 2σ.
         Не magic threshold — universal stats convention.
 
-        Respects anti-duplicate: если current phase ≈ last emit signature
-        (sim > 0.95), skip — same as `observe()` behavior. Это prevents
-        spam recall'ов когда state остаётся similar across consecutive
-        check intervals.
+        Two-stage gating:
+          1. **State-change gate** — skip если current phase ≈
+             `_last_spontaneous_state` (sim > SPONTANEOUS_STATE_SHIFT_THRESHOLD).
+             «Wave настройка не сдвинулась с последней проверки → нет смысла
+             заново сравнивать с памятью». Это semantic «когда что-то новое
+             слышу» trigger, не tick-counter throttle. Adaptive density:
+             stable state → silent; shifting state → frequent recall checks.
+          2. **Anti-duplicate** — skip если current phase ≈ last_emit_signature
+             (sim > 0.95). Same gate как observe() — prevents spam после emit.
+
+        Cost per call O(n_units × len(memory)) — typically <1ms даже при
+        N=1000 entries, но state-change gate skips most calls anyway.
         """
         if len(memory) < 5:
             return None
-        # Anti-duplicate — same gate как observe()
+        # State-change gate (1) — primary throttle, semantic «новое слышу»
+        if self._last_spontaneous_state is not None:
+            shift_sim = PhaseMemory.circular_similarity(
+                self.r.phases, self._last_spontaneous_state
+            )
+            if shift_sim > self.SPONTANEOUS_STATE_SHIFT_THRESHOLD:
+                return None
+        self._last_spontaneous_state = self.r.phases.copy()
+        # Anti-duplicate (2) — same gate как observe()
         if self.last_emit_signature is not None:
             sim = PhaseMemory.circular_similarity(
                 self.r.phases, self.last_emit_signature

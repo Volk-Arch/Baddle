@@ -46,10 +46,11 @@ class Configuration:
     # Generator behavior
     history_window: int = 200
     cooldown_ticks: int = 10
-    # Auto-spontaneous: каждые N ticks check для z>2σ outlier match с памятью.
-    # 0 = disabled. 25 ticks ≈ 1 word streaming (~1 sec) — frequent enough to
-    # catch transient resonances, не throttle dominantly через recall O(N).
-    spontaneous_check_interval: int = 25
+    # Auto-spontaneous: per-tick invocation gated through generator's
+    # state-change check (sim > 0.85 to last check → skip). Wave-native
+    # rhythm — «когда настройка изменилась» trigger, не tick counter.
+    # `False` opts out — recall fires только manually через REPL.
+    auto_spontaneous: bool = True
 
     # Reproducibility
     seed: int = 42

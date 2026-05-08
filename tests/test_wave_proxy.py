@@ -589,37 +589,35 @@ def test_spontaneous_anti_duplicate(fresh_bridge):
             assert sim > 0.95 or len(sess.memory) < 5
 
 
-def test_auto_spontaneous_interval_zero_disables(fresh_bridge):
-    """spontaneous_check_interval=0 → spontaneous never auto-invoked."""
+def test_auto_spontaneous_disabled_via_config(fresh_bridge):
+    """auto_spontaneous=False → spontaneous never auto-invoked в process_text."""
     bridge = fresh_bridge
     sess = bridge.session
-    sess.config.spontaneous_check_interval = 0
+    sess.config.auto_spontaneous = False
     bridge.observe_user_message("alpha beta gamma delta epsilon zeta")
-    # No recall emissions без auto-invoke
     recall_events = [e for e in sess.events if e.kind == 'recall']
     assert len(recall_events) == 0
 
 
-def test_auto_spontaneous_throttle_respects_interval(fresh_bridge):
-    """При interval=25, spontaneous invoked ~ tick % 25 == 0 каждые 25 ticks."""
+def test_auto_spontaneous_state_change_gate(fresh_bridge):
+    """State-change gate: sim > 0.85 к last spontaneous check → skip.
+    Sim < 0.85 → check proceeds. Verify gate state transitions correctly."""
     bridge = fresh_bridge
     sess = bridge.session
-    # Build memory
-    bridge.observe_user_message(
-        "alpha beta gamma delta epsilon zeta eta theta iota kappa "
-        "lambda mu nu xi omicron pi rho sigma tau upsilon"
-    )
-    # Verify spontaneous attempts happened (через event counts).
-    # Не каждый attempt fires recall (требует z>2σ + memory > 5),
-    # но throttle invariant — generator.spontaneous() invoked ровно
-    # tick // interval раз. Direct verification сложна, но verify
-    # что нет crashes при auto-invoke loop.
-    assert sess.tick > 0  # ticks advanced
-    # Spontaneous can fire или nope (depending on resonance) — оба OK
-    # Main check: process_text не упал с auto-spontaneous integration
-    recall_count = sum(1 for e in sess.events if e.kind == 'recall')
-    # zero-or-more recalls — depends on resonance signal
-    assert recall_count >= 0
+    bridge.observe_user_message("alpha beta gamma delta epsilon zeta")
+    # После process_text — _last_spontaneous_state должен быть populated
+    # хотя бы один раз (если text trigger spontaneous attempts)
+    # Не строгий assertion на specific count — depends on resonance
+    assert sess.tick > 0
+    # Gate работает invariant: повторный invoke без state shift возвращает None
+    gen = sess.generator
+    if gen._last_spontaneous_state is not None:
+        # Force same phases — gate should skip
+        saved_phases = sess.resonator.phases.copy()
+        sess.resonator.phases = gen._last_spontaneous_state.copy()
+        result = gen.spontaneous(sess.memory)
+        assert result is None  # state didn't shift since last check
+        sess.resonator.phases = saved_phases
 
 
 def test_chrono_takes_priority_over_memory(fresh_bridge):
