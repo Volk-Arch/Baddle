@@ -244,19 +244,52 @@ relative quantiles + z-scores (mathematical conventions):
 ## Файлы
 
 ```
-core.py             RelationalResonator + TimeWaves        (263 LOC)
-adapter.py          PhaseTextAdapter + StreamingPhaseAdapter (127 LOC)
-memory.py           PhaseMemory + circular similarity recall  (86 LOC)
-generator.py        WaveGenerator + EmissionEvent          (180 LOC)
-demo.py             Interactive REPL с loop closure        (427 LOC)
+core.py             RelationalResonator + TimeWaves
+adapter.py          PhaseTextAdapter + StreamingPhaseAdapter
+                    HRVPhaseAdapter + AudioPhaseAdapter
+memory.py           PhaseMemory + circular similarity recall
+generator.py        WaveGenerator + EmissionEvent
+demo.py             Interactive REPL с loop closure + persistence
+config.py           Configuration dataclass
 
 behavioral_test.py  Ontology criteria validation
 generator_test.py   Generator behavioral tests (5/5)
-demo_test.py        Non-interactive smoke test
+demo_test.py        Non-interactive smoke test (7/7 reverse recall)
 dynamics_test.py    Loop closure diagnostic
 multi_task.py       AUC matrix (honest negative — see below)
+persistence_test.py Save/load round-trip (12/12 + config)
+adapter_test.py     Multi-modal adapter protocol (HRV/audio/text)
 diagnose.py, test.py  Earlier exploration
 ```
+
+## Multi-modal adapters
+
+Все adapters follow Protocol: `encode(signal) → np.ndarray[n_channels]`
+с phases в [0, 2π]. Это позволяет любую modality drive resonator через
+unified phase coupling pipeline.
+
+| Adapter | Input | Output channels | Notes |
+|---|---|---|---|
+| PhaseTextAdapter | text string | 24 | sentence-transformer + Xavier projection |
+| StreamingPhaseAdapter | text + per-tick streaming | 24 | slerp interpolation между words |
+| HRVPhaseAdapter | scalar [0,1] OR RR intervals (ms) | 3 | RMSSD computation built-in |
+| AudioPhaseAdapter | numpy waveform | 4 | lightweight prosody (no librosa) |
+
+Производительность можно расширять через librosa MFCC, real Polar HRV
+adapters, video gaze tracking — all follow same Protocol.
+
+## Persistence
+
+Session save/load — directory с тремя файлами:
+```
+state_dir/
+├── config.json     — system configuration
+├── arrays.npz      — все numpy arrays (resonator + memory snapshots)
+└── metadata.json   — non-array state (time, generator, events)
+```
+
+REPL: `:save <dir>` / `:load <dir>`. `persistence_test.py` validates
+12/12 round-trip equality + continued processing seamless after load.
 
 ## Quickstart
 

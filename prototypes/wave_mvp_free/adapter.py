@@ -1,10 +1,16 @@
-"""adapter.py — text → channel phases conversion.
+"""adapter.py — modality → channel phases conversion.
 
-Текст конвертируется в channel phases через sentence-transformer + Xavier
-projection. Phase encoding: (value + 1) × π → [0, 2π].
+Все adapters follow same Protocol: `encode(signal) → np.ndarray[n_channels]`
+with values в [0, 2π]. Это позволяет любую modality drive resonator через
+unified phase coupling pipeline.
 
-Streaming version delivers per-word с slerp interpolation на круге между
-consecutive word embeddings — smooth phase transitions, не jumps.
+Adapters:
+    PhaseTextAdapter         — text → 24 phases (sentence-transformer)
+    StreamingPhaseAdapter    — per-word streaming с slerp interpolation
+    HRVPhaseAdapter          — heart rate variability → 3 phases
+    AudioPhaseAdapter        — audio prosody → 4 phases (lightweight)
+
+Phase encoding convention: (normalized_value + 1) × π → [0, 2π].
 """
 from __future__ import annotations
 
@@ -125,3 +131,118 @@ class StreamingPhaseAdapter:
         self._current_phases = np.zeros(self.n_channels)
         self._current_word = None
         self._ticks_since_advance = self.ticks_per_word
+
+
+# ── HRV adapter ──────────────────────────────────────────────────────────
+
+
+class HRVPhaseAdapter:
+    """Heart rate variability → channel phases.
+
+    Input form 1: scalar HRV ∈ [0, 1] (already normalized).
+        - 0 = autonomic stress (low variability, sympathetic dominance)
+        - 1 = vagal tone high (parasympathetic, recovery)
+
+    Input form 2: raw RR intervals (ms array) — RMSSD computed internally,
+        scaled через tanh(RMSSD / 50ms) — 50 ms midpoint biological norm.
+
+    Output: n_channels phases (rad). Multiple nonlinear projections дают
+    encoding richness — similar к biological cell type diversity (different
+    cells respond к same HRV via different transfer functions).
+    """
+
+    def __init__(self, n_channels: int = 3):
+        self.n_channels = n_channels
+
+    def encode(self, hrv: Optional[float]) -> np.ndarray:
+        """Scalar HRV in [0, 1] → phases."""
+        if hrv is None:
+            return np.zeros(self.n_channels)
+        h = float(np.clip(hrv, 0.0, 1.0))
+        # Multiple encodings — linear / cyclical / saturating
+        all_phases = np.array([
+            (2 * h) * np.pi,                          # linear
+            (np.sin(h * np.pi) + 1) * np.pi,          # cyclical
+            (np.tanh(2 * h - 1) + 1) * np.pi,         # saturating
+            (h ** 2) * 2 * np.pi,                     # quadratic
+            (1 - np.cos(h * np.pi)) * np.pi,          # raised cosine
+            np.exp(-(h - 0.5) ** 2 * 8) * 2 * np.pi,  # gaussian peak
+        ])
+        return (all_phases[:self.n_channels]) % (2 * np.pi)
+
+    def encode_rr_intervals(self, rr_intervals_ms: Optional[np.ndarray]) -> np.ndarray:
+        """Raw RR intervals (ms) → RMSSD → normalized scalar → phases.
+
+        RMSSD = √mean(diff(RR)²) — standard time-domain HRV metric.
+        Healthy adults RMSSD ~ 20-60 ms. tanh(RMSSD/50) maps к [0, 1] roughly.
+        """
+        if rr_intervals_ms is None or len(rr_intervals_ms) < 2:
+            return np.zeros(self.n_channels)
+        rr = np.asarray(rr_intervals_ms, dtype=np.float64)
+        diffs = np.diff(rr)
+        rmssd = float(np.sqrt(np.mean(diffs ** 2)))
+        hrv_scalar = float(np.tanh(rmssd / 50.0))  # midpoint 50 ms
+        return self.encode(hrv_scalar)
+
+
+# ── Audio adapter ────────────────────────────────────────────────────────
+
+
+class AudioPhaseAdapter:
+    """Audio prosody → channel phases (lightweight, no librosa).
+
+    Input: numpy waveform array.
+    Features extracted (no external deps):
+        - Energy (mean |amplitude|)
+        - Variance (std)
+        - Spectral centroid (FFT-derived frequency centroid)
+        - Zero-crossing rate (proxy для voicing/noise)
+        - Spectral rolloff (frequency below which 85% energy concentrated)
+        - Spectral spread (variance around centroid)
+
+    Each feature normalized via tanh → [-1, 1] → phase [0, 2π].
+
+    Production: добавить librosa MFCC + pitch + prosody contour для richer
+    representation. Lightweight version sufficient для prototype.
+    """
+
+    def __init__(self, n_channels: int = 4):
+        self.n_channels = n_channels
+
+    def encode(self, audio: Optional[np.ndarray]) -> np.ndarray:
+        if audio is None or len(audio) == 0:
+            return np.zeros(self.n_channels)
+        x = np.asarray(audio, dtype=np.float64)
+
+        energy = float(np.mean(np.abs(x)))
+        var = float(np.std(x))
+
+        # Spectral features через FFT
+        fft = np.abs(np.fft.rfft(x))
+        total_e = float(fft.sum())
+        if total_e > 1e-9:
+            freqs = np.arange(len(fft), dtype=np.float64)
+            # Spectral centroid — normalized к [0, 1] dividing by len
+            centroid = float((freqs * fft).sum() / total_e / max(len(fft) - 1, 1))
+            # Spectral spread (variance around centroid)
+            spread = float(np.sqrt(((freqs - centroid * (len(fft) - 1)) ** 2 * fft).sum()
+                                   / total_e) / max(len(fft) - 1, 1))
+            # Spectral rolloff — freq index below which 85% energy
+            cumsum = np.cumsum(fft)
+            rolloff_idx = int(np.searchsorted(cumsum, 0.85 * total_e))
+            rolloff = float(rolloff_idx / max(len(fft) - 1, 1))
+        else:
+            centroid = spread = rolloff = 0.0
+
+        # Zero-crossing rate
+        if len(x) > 1:
+            zcr = float(np.mean(np.diff(np.sign(x)) != 0))
+        else:
+            zcr = 0.0
+
+        all_features = np.array([energy, var, centroid, zcr, rolloff, spread])
+        # Normalize via tanh — maps unbounded к [-1, 1]
+        normalized = np.tanh(all_features * 2 - 1)
+        # Map [-1, 1] → [0, 2π]
+        phases = (normalized + 1) * np.pi
+        return (phases[:self.n_channels]) % (2 * np.pi)
