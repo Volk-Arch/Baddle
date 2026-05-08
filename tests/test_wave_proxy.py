@@ -599,25 +599,20 @@ def test_auto_spontaneous_disabled_via_config(fresh_bridge):
     assert len(recall_events) == 0
 
 
-def test_auto_spontaneous_state_change_gate(fresh_bridge):
-    """State-change gate: sim > 0.85 к last spontaneous check → skip.
-    Sim < 0.85 → check proceeds. Verify gate state transitions correctly."""
+def test_spontaneous_anti_dup_blocks_when_state_unchanged(fresh_bridge):
+    """Anti-duplicate gate (sim > 0.95 к last_emit_signature) blocks recall
+    когда current phase ≈ last emit — same as observe()'s anti-dup."""
     bridge = fresh_bridge
     sess = bridge.session
-    bridge.observe_user_message("alpha beta gamma delta epsilon zeta")
-    # После process_text — _last_spontaneous_state должен быть populated
-    # хотя бы один раз (если text trigger spontaneous attempts)
-    # Не строгий assertion на specific count — depends on resonance
-    assert sess.tick > 0
-    # Gate работает invariant: повторный invoke без state shift возвращает None
+    bridge.observe_user_message("alpha beta gamma delta epsilon zeta eta theta")
     gen = sess.generator
-    if gen._last_spontaneous_state is not None:
-        # Force same phases — gate should skip
-        saved_phases = sess.resonator.phases.copy()
-        sess.resonator.phases = gen._last_spontaneous_state.copy()
-        result = gen.spontaneous(sess.memory)
-        assert result is None  # state didn't shift since last check
-        sess.resonator.phases = saved_phases
+    if gen.last_emit_signature is None:
+        # Force a signature так чтобы anti-dup activate
+        gen.last_emit_signature = sess.resonator.phases.copy()
+    # Now resonator phases = last emit → anti-dup should skip
+    sess.resonator.phases = gen.last_emit_signature.copy()
+    result = gen.spontaneous(sess.memory)
+    assert result is None  # anti-duplicate blocks
 
 
 # ── Predictive rollout (Session.simulate_text) ────────────────────────

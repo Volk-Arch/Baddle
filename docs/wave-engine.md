@@ -219,7 +219,8 @@ relative quantiles + z-scores (mathematical conventions):
 
 ## Design philosophy — никаких magic strengths
 
-Все scaling decisions либо:
+**Substrate physics layer** (`resonator.py`, `generator.py`, `memory.py`) —
+ВСЕ scaling decisions либо:
 - **Topology-derived** (`1/√fan-in`, `1/√N`, `√N` characteristic lengths)
 - **Mathematical conventions** (unit row norm, z-score 2σ outlier)
 - **Statistical primitives** (Xavier init, peak normal density)
@@ -237,9 +238,37 @@ relative quantiles + z-scores (mathematical conventions):
 | Row norm target | unit convention | 1 |
 | Emission threshold | quartile | 75th percentile |
 | Spontaneous threshold | z-score | 2σ outlier |
-| Anti-duplicate | similarity | 0.95 |
+| Anti-duplicate | similarity | 0.95 («practically same» convention) |
 | Feedback duration | echoic memory | 50 ticks |
 | TimeWaves periods | physical reality | 24h / 90min / 7d |
+
+### Application/proxy layer — application policy, not substrate physics
+
+Proxy (`proxy.py` Roles 1/4/5), event compressor (`event_compressor.py`),
+and state prefix (`state_prefix.py`) layers — это **application decisions
+о том когда действовать**, не substrate physics. Здесь thresholds
+declared honestly как policy, не derived. Tuning surface — explicit:
+
+| Application threshold | Layer | Honesty |
+|---|---|---|
+| `RECALL_MIN_MEMORY = 10` | proxy Role 1 | «accumulated content gate» — heuristic |
+| `RECALL_RECENCY_TICK_THRESHOLD = 60` | proxy Role 1 | «not too-recent» heuristic |
+| `RECALL_MIN_WORD_LEN = 3` | proxy Role 1 | filler word heuristic |
+| `CIRCADIAN_PHASE_WINDOW = 0.3 rad` | proxy Role 4 | ~17° «same time of day» |
+| `STRAIN_DURATION_SEC = 1200` | event_compressor | 20 min strain window |
+| Day/week/month windows (1800/7200/14400 s) | proxy Role 5 | semantic temporal precision |
+
+**Распределение responsibilities:**
+- Substrate gives raw signals (focus / dissonance / recall emissions, phase
+  similarity, time channel phases). Physics-derived per philosophy outlined.
+- Application layer decides **когда reagueer** на эти signals. Policy
+  thresholds — explicitly tuning surface, не masquerading как physics.
+
+Раньше я (Claude) добавлял `SPONTANEOUS_STATE_SHIFT_THRESHOLD = 0.85` как
+«throttle» в substrate generator — это нарушало layer separation.
+Удалено: anti-duplicate sim>0.95 «practically same» convention достаточно;
+spontaneous fires per-tick if state shifted enough от last emit. Layer
+boundary восстановлена.
 
 ## Файлы
 

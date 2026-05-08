@@ -103,11 +103,24 @@ only, disk only transitions/anomalies/strain/baseline_update).
 | **Multi-resonator hierarchy** | ~10-15ч | sensory → cognitive → meta layered, different timescales. |
 | **B2/B3 multi-modal sensors** | ~5-15ч each | EEG (Muse/OpenBCI), video gaze (Vision Pro/Tobii). Hardware-gated. |
 
-### Production tuning observed
+### Layer discipline (substrate vs application)
 
-- Auto-spontaneous fires ~71% rate during text streaming (gate threshold
-  0.85 lenient at adapter rate). Real idle/focus likely much lower.
-  Tunable: `SPONTANEOUS_STATE_SHIFT_THRESHOLD` 0.85 → 0.7 если noise observed.
+Substrate physics (`resonator.py`, `generator.py`, `memory.py`) — ВСЕ
+scaling decisions topology-derived OR statistical conventions OR biological
+constants. Никаких magic strengths (`K`, `lr`, `freq_band`).
+См. [docs/wave-engine.md § Design philosophy](../docs/wave-engine.md).
+
+Proxy/application layer (`proxy.py`, `event_compressor.py`, `state_prefix.py`)
+— application decisions «когда действовать», не physics. Thresholds здесь
+**declared honestly как policy** (RECALL_MIN_MEMORY, CIRCADIAN_PHASE_WINDOW,
+STRAIN_DURATION_SEC, etc) — explicit tuning surface, не masquerading как
+physics constants.
+
+Прошлое я добавлял `SPONTANEOUS_STATE_SHIFT_THRESHOLD = 0.85` как
+«throttle» в substrate generator — нарушало layer separation, dropped.
+Anti-duplicate `sim > 0.95` («practically same» convention) единственная
+gate в spontaneous() — fires per-tick если state shifted достаточно от
+last emit. Layer boundary восстановлена.
 
 ### Open decisions
 
