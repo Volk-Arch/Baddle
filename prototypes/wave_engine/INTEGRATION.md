@@ -39,6 +39,170 @@ detectors.py / state_graph.py, добавлять wave_mvp_free как parallel 
 Если в ближайшие 2-4 недели нужно ship features (production critical),
 parallel layer быстрее. Migration deferred.
 
+---
+
+## ⭐ Текущее состояние (end of session, для pickup в следующей)
+
+**Phase 1 + Phase 2 complete на bridge level.** Wave engine fully wired
+parallel ко всему Baddle pipeline. 921/921 tests pass с активной LLM.
+
+### Как это работает в чате — concrete flow
+
+Когда юзер пишет «как мне найти время на работу»:
+
+**1. POST /assist endpoint** (`src/io/routes/chat.py`)
+```python
+WaveBridge.get().observe_user_message(message)  # Phase 1 wired
+```
+- Lazy init Session на первом сообщении (sentence-transformer load ~5-10s)
+- Auto-load state из `data/wave_state/default/` если есть
+
+**2. Per word ~25 ticks** (resonator dynamics)
+```
+input_phases (24) ⊕ time_waves (3) ⊕ feedback_echo (6) = 33 channels
+            ↓
+RelationalResonator.step():
+  • distinct: sin(channel - osc_phase)
+  • tension: drive = (W_in × distinct).sum() + (W_int × osc_distinct).sum() + intrinsic
+  • collapse: phase += drive
+  • STDP: W ← cos(prev_phase - curr_phase) cross-time leaky integrator
+  • Dale's law per source column (E giving +, I giving −)
+  • Homeostatic scaling (row norm = 1)
+  • Locality mask (ring + Gaussian decay)
+```
+
+**3. На peak each word** — memory snapshot
+```python
+memory.add(word, phases, coherence, distinctness, tick,
+           kind='word', metadata={'source': 'user'})
+```
+
+**4. Generator observes per tick:**
+- `coherence > running 75% quantile + stable` → **focus emission**
+- `coherence > 2σ below recent mean` → **dissonance emission**
+- `top memory match z > 2σ outlier` → **recall emission** (spontaneous)
+
+**5. Existing Baddle continues unchanged** — chat-commands prefilter →
+tool picker (LLM intent) → rgk.u_engage() → LLM response generation →
+response_text formed.
+
+**6. Wave observes assistant response** (Phase 2 proxy pattern)
+```python
+WaveBridge.get().observe_assistant_response(response_text,
+    metadata={'path': 'main_llm', 'mode': mode_id})
+```
+Same flow с tag `source='assistant'`.
+
+**7. Background CognitiveLoop tick** (`src/process/cognitive_loop.py`):
+```python
+candidates = [detector(ctx) for detector in DETECTORS]    # 21 hand-coded
+wave_signals = WaveBridge.get().get_recent_signals(...)    # parallel
+candidates.extend(wave_signals)
+emitted = Dispatcher.dispatch(candidates, ...)              # urgency + dedup
+for sig in emitted:
+    workspace.add(sig)  → user UI alert
+```
+
+**8. Heartbeat (5 min)** — `bookkeeping._check_heartbeat`:
+chem snapshot observed (`axis_DA / axis_5HT / ...` + balance + mode).
+
+**9. User clicks "tick"** — `cognitive_loop.tick_foreground` →
+`nand.tick_emergent` → `WaveBridge.observe_thinking_action(result)`.
+
+**10. User feedback** (`POST /assist/feedback`):
+`rgk.u_feedback(kind)` → `WaveBridge.observe_user_feedback(kind)`.
+
+### Что wave знает после первого диалога — пример
+
+```
+memory.entries:
+  [word, "как",       source='user',      tick=12, R=0.18]
+  [word, "найти",     source='user',      tick=62, R=0.25]
+  [word, "Попробуй",  source='assistant', tick=156, R=0.32, mode='briefing']
+  [word, "записать",  source='assistant', tick=181, R=0.35]
+  [feedback, "feedback_accepted", metadata={'feedback_kind':'accepted'}]
+  [chem_state, "chem_snapshot_R", metadata={'axis_DA':0.5, 'balance':1.05}]
+
+W_in matrix:        24×64 — какие channels связаны с какими oscillators
+W_internal matrix:  64×64 — Dale's law per source, locality-masked
+events:             [focus@tick 87, recall@tick 200, ...]
+auto-saves каждые 10 emissions → data/wave_state/default/
+```
+
+### Read-only observability mode сейчас
+
+Wave наблюдает 6 streams (user/assistant text + events + thinking actions
++ feedback + chem state) **read-only**. Generates Signal candidates →
+Dispatcher decides. Но **user-facing decisions всё ещё governed
+existing hand-coded detectors** — wave coexist, не replace yet.
+
+---
+
+## ⭐ Phase 3 — варианты дальнейших шагов
+
+После накопления данных (real user sessions с wave wired) — выбор как
+продвигаться дальше.
+
+### A. Live use & accumulate ⭐ recommended
+
+Используй Baddle нормально. Wave учится в фоне.
+- Periodically `GET /wave/state` — monitor patterns/memory growing
+- Через 2-4 недели — analyze что wave learned
+- Compare с existing detectors
+
+### B. Visualization dashboard ⭐ recommended параллельно с A
+
+UI page showing wave state:
+- Cone with current phases (polar plot)
+- Memory timeline (chronological events с tags)
+- Recent emissions feed
+- Coherence/distinctness trajectory
+- W matrix heatmap
+
+~5-8h work. Together с A — daily feedback loop, intuition о что система learning.
+
+### C. Validation reports
+
+Per existing detector: check overlaps с wave emissions.
+- «detect_coherence_crit fired 23 раза, wave dissonance fired 18 раз, 14 совпадений»
+- Когда wave coverage > 80% per detector → кандидат на deprecation
+
+### D. Phase 3 — actual component replacement
+
+Pick simplest detector (например `detect_plan_reminder`):
+1. Replace с wave emission rule
+2. A/B compare неделю
+3. Если wave OK → drop hand-coded version
+4. Repeat для каждого detector
+
+Gradual deprecation pace. Total path: ~3-6 months для всей detectors.py.
+
+### E. Other Baddle features (return к main backlog)
+
+- Intent picker improvements
+- Tool dispatch enhancements
+- Other deferred features
+- Wave continues learning в фоне (zero overhead если просто accumulate)
+
+### F. Phase 0 nice-to-haves (architectural extensions)
+
+Не блокеры production:
+- **Sleep cycle** — periodic offline replay top-K memory entries для Hebbian
+  consolidation. ~5-8h.
+- **Attention gain** — per-channel multiplier для focus narrow vs broad.
+  ~3-5h.
+- **Working memory buffer** — explicit short-term store ~7±2 items. ~3-5h.
+
+### Recommendation
+
+**A + B parallel.** Use Baddle live, build minimal visualization. После 2-4
+weeks data — Phase 3 starts с confidence + visual intuition.
+
+Если хочешь немедленно делать что-то конкретное — **B (visualization)**
+приносит immediate insight + foundation для future Phase 3 decisions.
+
+---
+
 ## Что есть в основном Baddle и куда мапится
 
 ```
