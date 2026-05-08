@@ -31,6 +31,7 @@ import numpy as np
 from core import RelationalResonator, TimeWaves
 from adapter import StreamingPhaseAdapter
 from memory import PhaseMemory
+from generator import WaveGenerator, EmissionEvent
 
 
 N_UNITS = 64
@@ -58,8 +59,10 @@ class Session:
         )
         self.time_waves = TimeWaves(sync_to_now=sync_time_to_now)
         self.memory = PhaseMemory()
+        self.generator = WaveGenerator(self.resonator)
         self.coherence_history: list[float] = []
         self.distinctness_history: list[float] = []
+        self.events: list[EmissionEvent] = []
         self.tick = 0
 
     def reset(self):
@@ -76,6 +79,14 @@ class Session:
             ch_phases = np.concatenate([input_phases, time_phases])
             self.resonator.step(ch_phases)
             self.tick += 1
+
+            # Generator observes, может эмиттить event
+            event = self.generator.observe()
+            if event is not None:
+                self.events.append(event)
+                if verbose:
+                    icon = {'focus': '◉', 'recall': '↺', 'dissonance': '✗'}[event.kind]
+                    print(f"      {icon} [{event.kind}] {event.note}")
             coh = self.resonator.coherence()
             dist = self.resonator.distinctness()
             self.coherence_history.append(coh)
@@ -220,6 +231,60 @@ def cmd_plot(s: Session, filename: str = 'demo_state.png'):
     print(f"  Saved: {filename}")
 
 
+def cmd_rollout(s: Session, args):
+    """Predictive rollout — simulate forward с hypothetical text."""
+    if not args:
+        print("  Usage: :rollout <text>")
+        return
+    text = " ".join(args)
+    # Encode hypothetical text → phases (single shot, no streaming)
+    from adapter import PhaseTextAdapter
+    static_adapter = PhaseTextAdapter(n_channels=N_INPUT_CHANNELS, seed=s.seed)
+    hyp_input = static_adapter.encode(text)
+    # Append current time waves
+    time_phases = s.time_waves.phases()
+    hyp_full = np.concatenate([hyp_input, time_phases])
+
+    n_steps = 50
+    result = s.generator.rollout(n_steps, hyp_full)
+    print(f"  Rollout «{text}» × {n_steps} ticks (snapshot/restore):")
+    print(f"    Final R: {result['final_coherence']:.3f} "
+          f"(actual stays {s.resonator.coherence():.3f})")
+    print(f"    Final D: {result['final_distinctness']:.3f}")
+    coh_traj = result['coherence_trajectory']
+    print(f"    R trajectory: start={coh_traj[0]:.2f}  "
+          f"mid={coh_traj[len(coh_traj)//2]:.2f}  end={coh_traj[-1]:.2f}")
+
+
+def cmd_spontaneous(s: Session):
+    """Check для strong resonance с past memory (z > 2 outlier)."""
+    event = s.generator.spontaneous(s.memory)
+    if event is None:
+        if len(s.memory) < 5:
+            print("  Memory too small (<5 entries) для spontaneous detection.")
+        else:
+            print("  No strong resonance — no past pattern stands out z > 2σ.")
+        return
+    print(f"  ↺ Spontaneous resonance: {event.note}")
+    print(f"     R={event.coherence:.2f}  D={event.distinctness:.2f}")
+
+
+def cmd_events(s: Session):
+    """List all emission events from this session."""
+    if not s.events:
+        print("  No events emitted yet.")
+        return
+    print(f"  {len(s.events)} emission events:")
+    by_kind = {}
+    for ev in s.events:
+        by_kind.setdefault(ev.kind, []).append(ev)
+    for kind, evs in by_kind.items():
+        icon = {'focus': '◉', 'recall': '↺', 'dissonance': '✗'}[kind]
+        print(f"    {icon} {kind}: {len(evs)}")
+        for ev in evs[-3:]:  # last 3
+            print(f"      tick {ev.tick}: {ev.note}")
+
+
 def cmd_test(s: Session):
     test_phrase = "calm relaxed peaceful breathing slowly mindfully present settled"
     print(f"  Running test roundtrip: «{test_phrase}»")
@@ -240,15 +305,18 @@ def print_help():
   ─── Type text to add к memory ───
 
   ─── Commands ───
-  :recall [N]   — top-N memory matches к current state (default 3)
-  :replay       — stored sequence + reverse-recall reconstruction
-  :state        — resonator metrics + relation strengths
-  :memory       — list all memory entries chronologically
-  :plot [file]  — save state visualization (default demo_state.png)
-  :test         — auto-run test phrase + reconstruction
-  :forget       — clear memory + reset resonator
-  :help         — this help
-  :quit / :q    — exit
+  :recall [N]    — top-N memory matches к current state (default 3)
+  :replay        — stored sequence + reverse-recall reconstruction
+  :state         — resonator metrics + relation strengths
+  :memory        — list all memory entries chronologically
+  :events        — list emission events (focus / recall / dissonance)
+  :spontaneous   — check для strong past pattern resonance (z > 2σ)
+  :rollout TEXT  — predictive rollout без mutation (snapshot/restore)
+  :plot [file]   — save state visualization (default demo_state.png)
+  :test          — auto-run test phrase + reconstruction
+  :forget        — clear memory + reset resonator
+  :help          — this help
+  :quit / :q     — exit
 """)
 
 
@@ -302,6 +370,12 @@ def main():
                 cmd_state(session)
             elif cmd == "memory":
                 cmd_memory(session)
+            elif cmd == "events":
+                cmd_events(session)
+            elif cmd == "spontaneous":
+                cmd_spontaneous(session)
+            elif cmd == "rollout":
+                cmd_rollout(session, args)
             elif cmd == "plot":
                 cmd_plot(session, args[0] if args else 'demo_state.png')
             elif cmd == "test":

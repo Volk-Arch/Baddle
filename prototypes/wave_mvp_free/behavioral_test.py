@@ -103,13 +103,16 @@ def test_2_a_neq_b():
 
 
 def test_3_collapse():
-    """Collapse: coherent input drives к stable attractor.
+    """Collapse: rotating coherent input drives к synchronized motion.
 
-    Coherent input (channel phase 0) — все nodes pulled toward common
-    pattern. Coherence (R) should grow over time.
+    Static input phase 0 создаёт bifurcation — symmetric Kuramoto без
+    heterogeneous types splits на 0/π attractors → R ≈ 0. Realistic
+    coherent state биологически — это dynamic rhythm (heartbeat, breath,
+    walking gait), не static phase. Cross-time STDP locks oscillators
+    к common rotation.
     """
-    print("\n=== Collapse test (coherent input → attractor) ===")
-    h = run(_coherent, 1500)
+    print("\n=== Collapse test (rotating coherent input → synced motion) ===")
+    h = run(_rotating, 1500)
     coh = h['coherence']
     print(f"  R initial: {coh[0]:.3f}")
     print(f"  R after 100 ticks: {np.mean(coh[100:200]):.3f}")

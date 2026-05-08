@@ -95,6 +95,13 @@ class RelationalResonator:
         # Phases — random initial spread (natural diversity от topology choice).
         self.phases = np.random.uniform(0, 2 * np.pi, n_units)
 
+        # Previous-tick phases — для cross-time STDP-like plasticity.
+        # Asymmetric Hebbian: «j leads i» когда j's prev_phase ≈ i's current_phase.
+        # Initial = current (no spurious correlation на первом tick).
+        self.prev_phases = self.phases.copy()
+        self.prev_channel_phases = np.zeros(n_channels)
+        self._first_step = True
+
         # Relation matrices — Xavier 1/√fan-in, topology-derived initial spread.
         self.W_in = np.random.randn(n_units, n_channels) / np.sqrt(n_channels)
         self.W_internal = np.random.randn(n_units, n_units) / np.sqrt(n_units)
@@ -132,17 +139,27 @@ class RelationalResonator:
         #    No DT — single tick = single stabilization event
         self.phases = (self.phases + drive) % (2 * np.pi)
 
-        # Hebbian — relations track running correlation между co-aligned pairs.
-        # Leaky integrator: W → average cos(phase_diff). При saturating Hebbian
-        # weights → ±1 ablate nuanced patterns. Leaky form preserves them.
-        # Equilibrium W_ij = E[cos(diff_ij)] over time history.
-        ch_corr = np.cos(channel_phases[None, :] - self.phases[:, None])
-        self.W_in += (ch_corr - self.W_in) * self._plasticity_scale
+        # STDP-like asymmetric plasticity (cross-time correlation).
+        # Pre = j's previous tick state, post = i's current state.
+        # W_ij strengthens когда j's prev ≈ i's current → j caused i's pattern
+        # (j leads causally). Естественно asymmetric — W_ij ≠ W_ji.
+        # Это разрешает symmetric bifurcation в Hebbian — без асимметрии система
+        # стопорится в anti-phase pairs канселя global collapse (`[4]` A≠A).
+        if self._first_step:
+            # No previous tick yet — skip plasticity update (avoid spurious init bias)
+            self._first_step = False
+        else:
+            ch_corr = np.cos(self.prev_channel_phases[None, :] - self.phases[:, None])
+            self.W_in += (ch_corr - self.W_in) * self._plasticity_scale
 
-        int_corr = np.cos(self.phases[None, :] - self.phases[:, None])
-        dW_int = (int_corr - self.W_internal) * self._plasticity_scale
-        np.fill_diagonal(dW_int, 0)
-        self.W_internal += dW_int
+            int_corr = np.cos(self.prev_phases[None, :] - self.phases[:, None])
+            dW_int = (int_corr - self.W_internal) * self._plasticity_scale
+            np.fill_diagonal(dW_int, 0)
+            self.W_internal += dW_int
+
+        # Track для следующего tick'a STDP
+        self.prev_channel_phases = channel_phases.copy()
+        self.prev_phases = self.phases.copy()
 
     # ── Behavioral observables (не AUC, а ontological criteria) ──────────
 

@@ -1,0 +1,180 @@
+"""generator.py — output side wave architecture.
+
+Замыкает loop: resonator state → emission events.
+
+Онтология:
+    - `[3]` Можно всё → стало одно (главная операция emit moment)
+    - `[19]` Фокус — точка стабилизации
+    - `[10]` Бытие = вечный акт выбора (rollout = пробовать ветви)
+    - `[40]` Голография — past patterns surface при resonance match
+
+Параметр-free thresholds:
+    - Emission: coherence > running 75th quantile AND recent stability
+      (quartile decomposition — mathematical convention, не magic)
+    - Spontaneous: top match similarity > rest mean + 2σ (z-score outlier,
+      universal stats convention 95% rule)
+    - Anti-duplicate: skip emit если phase signature ≈ last_emit
+"""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+from typing import Optional
+
+import numpy as np
+
+from core import RelationalResonator
+from memory import PhaseMemory, MemoryEntry
+
+
+@dataclass
+class EmissionEvent:
+    """One emission event from generator."""
+    tick: int
+    kind: str  # 'focus' / 'recall' / 'dissonance'
+    phases: np.ndarray
+    coherence: float
+    distinctness: float
+    note: str = ''
+
+
+class WaveGenerator:
+    """Output side resonator. Наблюдает живой Resonator, эмиттит events.
+
+    Three event kinds:
+        focus       — стабильный focus (high coherence + low recent change)
+        recall      — current state strong-resonates с past memory
+        dissonance  — coherence sharply dropped relative own history
+    """
+
+    def __init__(
+        self,
+        resonator: RelationalResonator,
+        history_window: int = 200,
+        cooldown_ticks: int = 10,
+    ):
+        self.r = resonator
+        self.coh_history: deque[float] = deque(maxlen=history_window)
+        self.dist_history: deque[float] = deque(maxlen=history_window)
+        self.last_emit_signature: Optional[np.ndarray] = None
+        self.last_emit_tick: int = -1
+        self.tick_count: int = 0
+        self.cooldown_ticks = cooldown_ticks
+
+    def observe(self) -> Optional[EmissionEvent]:
+        """One tick observation. Returns event если эмиссия наступила."""
+        coh = self.r.coherence()
+        dist = self.r.distinctness()
+        self.coh_history.append(coh)
+        self.dist_history.append(dist)
+        self.tick_count += 1
+
+        if len(self.coh_history) < 50:
+            return None  # warmup — не достаточно history для quantiles
+
+        # Cooldown — после emit подождать перед следующей
+        if self.tick_count - self.last_emit_tick < self.cooldown_ticks:
+            return None
+
+        # Anti-duplicate — skip если phase pattern ≈ last emit
+        if self.last_emit_signature is not None:
+            sim = PhaseMemory.circular_similarity(
+                self.r.phases, self.last_emit_signature
+            )
+            if sim > 0.95:
+                return None
+
+        # Detect dissonance — coherence sharply dropped
+        recent = list(self.coh_history)
+        recent_mean = np.mean(recent[-30:])
+        recent_std = np.std(recent[-30:])
+        if recent_std > 1e-6 and coh < recent_mean - 2 * recent_std:
+            return self._emit('dissonance', coh, dist,
+                              note=f'R={coh:.2f} below {recent_mean:.2f}-2σ')
+
+        # Detect focus — coherence at top quartile + stable recent
+        q75 = float(np.quantile(recent, 0.75))
+        if coh > q75:
+            recent_change = float(np.abs(np.diff(recent[-10:])).mean())
+            if recent_change < recent_std * 0.5:
+                return self._emit('focus', coh, dist,
+                                  note=f'R={coh:.2f} > q75={q75:.2f}, stable')
+
+        return None
+
+    def _emit(self, kind: str, coh: float, dist: float, note: str = '') -> EmissionEvent:
+        event = EmissionEvent(
+            tick=self.tick_count,
+            kind=kind,
+            phases=self.r.phases.copy(),
+            coherence=coh,
+            distinctness=dist,
+            note=note,
+        )
+        self.last_emit_signature = self.r.phases.copy()
+        self.last_emit_tick = self.tick_count
+        return event
+
+    def spontaneous(self, memory: PhaseMemory) -> Optional[EmissionEvent]:
+        """Surface strong past pattern matching current state.
+
+        Z-score outlier: top match significantly above rest of memory by 2σ.
+        Не magic threshold — universal stats convention.
+        """
+        if len(memory) < 5:
+            return None
+        all_matches = memory.recall(self.r.phases, top_k=len(memory))
+        sims = np.array([s for s, _ in all_matches])
+        top_sim, top_entry = all_matches[0]
+        rest = sims[1:]
+        if len(rest) < 2:
+            return None
+        rest_mean = float(rest.mean())
+        rest_std = float(rest.std())
+        if rest_std < 1e-6:
+            return None
+        z = (top_sim - rest_mean) / rest_std
+        if z > 2.0:
+            return EmissionEvent(
+                tick=self.tick_count,
+                kind='recall',
+                phases=self.r.phases.copy(),
+                coherence=self.r.coherence(),
+                distinctness=self.r.distinctness(),
+                note=f'«{top_entry.word}» z={z:.2f}',
+            )
+        return None
+
+    def rollout(self, n_steps: int, hypothetical_input: np.ndarray) -> dict:
+        """Predictive rollout с snapshot/restore.
+
+        Simulate forward с гипотетическим input — return final state +
+        coherence trajectory. Restore actual state after — без mutation.
+        """
+        # Snapshot full state
+        saved_phases = self.r.phases.copy()
+        saved_prev_phases = self.r.prev_phases.copy()
+        saved_prev_ch = self.r.prev_channel_phases.copy()
+        saved_W_in = self.r.W_in.copy()
+        saved_W_int = self.r.W_internal.copy()
+        saved_first = self.r._first_step
+
+        coh_traj = []
+        try:
+            for _ in range(n_steps):
+                self.r.step(hypothetical_input)
+                coh_traj.append(self.r.coherence())
+            return {
+                'final_phases': self.r.phases.copy(),
+                'final_coherence': self.r.coherence(),
+                'final_distinctness': self.r.distinctness(),
+                'coherence_trajectory': np.array(coh_traj),
+            }
+        finally:
+            # Restore — actual dynamics не affected
+            self.r.phases = saved_phases
+            self.r.prev_phases = saved_prev_phases
+            self.r.prev_channel_phases = saved_prev_ch
+            self.r.W_in = saved_W_in
+            self.r.W_internal = saved_W_int
+            self.r._first_step = saved_first

@@ -40,12 +40,42 @@ Triadic primitive per tick:
 Тесты против ontology criteria, **не AUC classifier**.
 
 ```
-✅ A≠A (internal asymmetry):     phase drift 1.39 rad без input через recurrent W_internal
+✅ A≠A (internal asymmetry):     phase drift 1.5 rad без input через recurrent W_internal
 ✅ A≠B (pairwise differentiation): distinctness preserved 0.507 → 0.507
-❌ Collapse (стало одно):         R остаётся ~0.11, не растёт
-✅ Distinguishability:            different inputs → different attractors (0.27-0.35 signature dist)
-✅ Holography:                    W matrices retain pattern shadow
+❌ Collapse (стало одно):         R ~0.11 weak — symmetric Kuramoto bifurcation
+✅ Distinguishability:            different inputs → different attractors
+                                  (signature dist 0.76-0.90 на rotating с STDP)
+⚠ Holography:                    W matrices stabilize (leaky integrator equilibrium)
+                                  vs. saturating Hebbian — preserves nuances
 ```
+
+Collapse weak — fundamental ограничение symmetric coupling (нужны heterogeneous
+excitatory/inhibitory types для symmetry breaking). STDP добавил causal asymmetry
+к plasticity — distinguishability вырос 2-3× (0.27 → 0.90 на rotating).
+
+## STDP — cross-time plasticity (`[4]` A≠A)
+
+Asymmetric Hebbian via cross-time correlation:
+```python
+# pre = j's previous tick state, post = i's current state
+W_ij ← cos(prev_phase_j − current_phase_i)  # leaky integrator
+```
+
+Естественно asymmetric (`W_ij ≠ W_ji`) — strengthens когда j leads i causally.
+Никаких magic constants — только tracking `prev_phases` per tick + same plasticity
+rate `1/√N`.
+
+## Generator — output side (`generator.py`)
+
+Замыкает loop: resonator state → emission events. Параметр-free thresholds
+через relative quantiles + z-scores (mathematical conventions, не magic strengths):
+
+- **focus** — coherence > running 75th quantile + recent stable
+- **dissonance** — coherence > 2σ below recent mean
+- **recall** — top memory match > rest_mean + 2σ outlier (spontaneous)
+- **rollout** — snapshot → simulate forward → restore (без mutation)
+
+5/5 generator behavioral tests pass.
 
 ## Что показал результат
 
@@ -90,14 +120,17 @@ Triadic primitive per tick:
 
 ## Файлы
 
-- `core.py` — `RelationalResonator` class (relation-primitive)
+- `core.py` — `RelationalResonator` + `TimeWaves` (117 LOC actual code)
+- `adapter.py` — text → channel phases via sentence-transformer
+- `memory.py` — phase snapshots + circular similarity recall
+- `generator.py` — emission events (focus / recall / dissonance) + rollout
+- `demo.py` — interactive REPL с full pipeline
 - `behavioral_test.py` — ontology criteria validation
-- `behavioral.png` — visualization (coherence/distinctness trajectories,
-  W accumulation, attractor signatures)
-- `test.py`, `diagnose.py` — earlier experiments (Xavier velocities,
-  saturating Hebbian)
+- `generator_test.py` — generator behavioral tests (5/5 pass)
+- `demo_test.py` — non-interactive smoke test (100% reverse recall)
+- `test.py`, `diagnose.py` — earlier exploration scripts
 
-Run: `python behavioral_test.py`
+Run: `python demo.py`, `python behavioral_test.py`, `python generator_test.py`
 
 ## Что это значит для wave architecture
 
