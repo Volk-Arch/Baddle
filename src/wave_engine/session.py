@@ -546,7 +546,10 @@ class Session:
         arrays = {f'r_{k}': v for k, v in r_state.items()
                   if isinstance(v, np.ndarray)}
         arrays['m_phases_snapshots'] = m_state['phases_snapshots']
-        np.savez(path / 'arrays.npz', **arrays)
+        # Compressed save (zlib) — ~50-70% reduction для float arrays.
+        # Cuts disk I/O / SSD wear при frequent saves (memory cap 50K
+        # entries → 25MB raw → ~10-12MB compressed). CPU cost negligible.
+        np.savez_compressed(path / 'arrays.npz', **arrays)
 
         meta = {
             'time_waves': self.time_waves.save_state(),

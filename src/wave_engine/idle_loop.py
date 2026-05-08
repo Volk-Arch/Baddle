@@ -163,6 +163,9 @@ class WaveIdleLoop:
                 if emitted is not None:
                     self._last_emission_kind = emitted.kind
                     self._last_emission_note = emitted.note
+                    # Trigger time-throttled auto-save с emergency flush.
+                    # Idle emissions accumulate; bridge decides когда persist.
+                    self._bridge._maybe_auto_save(1)
         except Exception as e:
             logger.warning(f"[idle_loop] tick failed: {e}")
 

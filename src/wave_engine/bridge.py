@@ -59,20 +59,49 @@ class WaveBridge:
         """Reset singleton — для testing."""
         cls._instance = None
 
+    # Auto-save policy — time-based + emergency flush.
+    # Was count-based (every 10 emissions) — generated 25MB writes раз в
+    # минуту при active use → 3.6GB/day SSD wear. Time-based caps freq;
+    # emergency flush prevents losing >N emissions если crash без save.
+    DEFAULT_AUTO_SAVE_INTERVAL_SEC = 600.0  # 10 min minimum between saves
+    EMERGENCY_FLUSH_EMISSIONS = 100         # force save если accumulated много
+
     def __init__(self, state_path: Path | str = DEFAULT_STATE_PATH,
                  config: Optional[Configuration] = None,
-                 auto_save_every: int = 10):
+                 auto_save_interval_sec: Optional[float] = None):
+        import time as _time
         self.state_path = Path(state_path)
         self.config = config
         self._session: Optional[Session] = None
-        self._auto_save_every = auto_save_every
+        self._auto_save_interval_sec = (auto_save_interval_sec
+                                          if auto_save_interval_sec is not None
+                                          else self.DEFAULT_AUTO_SAVE_INTERVAL_SEC)
         self._emissions_since_save = 0
+        self._last_save_ts: float = _time.time()  # init now → next save в 10 min
         # Last consolidation tracking — для diagnostics + 24h gate
         self._last_consolidation_ts: Optional[float] = None
         self._last_consolidation_summary: Optional[dict] = None
         # Idle loop — continuous activation между user messages
         self._idle_loop: Optional["WaveIdleLoop"] = None  # noqa: F821
-        logger.debug("WaveBridge created — state_path=%s", self.state_path)
+        logger.debug("WaveBridge created — state_path=%s, save_interval=%.0fs",
+                      self.state_path, self._auto_save_interval_sec)
+
+    def _maybe_auto_save(self, n_new_emissions: int) -> None:
+        """Time-throttled auto-save с emergency flush.
+
+        Saves когда EITHER `_auto_save_interval_sec` elapsed (10 min default)
+        OR `_emissions_since_save >= EMERGENCY_FLUSH_EMISSIONS` (>100 — risk
+        loss too high). No-op если no new emissions accumulated.
+        """
+        import time as _time
+        self._emissions_since_save += max(0, n_new_emissions)
+        if self._emissions_since_save <= 0:
+            return  # nothing к save
+        now = _time.time()
+        elapsed = now - self._last_save_ts
+        force = self._emissions_since_save >= self.EMERGENCY_FLUSH_EMISSIONS
+        if force or elapsed >= self._auto_save_interval_sec:
+            self.save_state()  # resets counter + updates _last_save_ts
 
     @property
     def session(self) -> Session:
@@ -150,9 +179,7 @@ class WaveBridge:
                     source, len(events),
                     ', '.join(f"{e.kind}({e.note[:30]})" for e in events),
                 )
-                self._emissions_since_save += len(events)
-                if self._emissions_since_save >= self._auto_save_every:
-                    self.save_state()
+                self._maybe_auto_save(len(events))
             return events
         except Exception as e:
             logger.exception("WaveBridge observe[%s] failed: %s", source, e)
@@ -224,9 +251,7 @@ class WaveBridge:
                     "WaveBridge event '%s' triggered emission [%s]: %s",
                     name, event.kind, event.note,
                 )
-                self._emissions_since_save += 1
-                if self._emissions_since_save >= self._auto_save_every:
-                    self.save_state()
+                self._maybe_auto_save(1)
             return emissions
         except Exception as e:
             logger.exception("WaveBridge observe_event failed: %s", e)
@@ -466,12 +491,14 @@ class WaveBridge:
             return {'replays': 0, 'reason': f'error: {e}'}
 
     def save_state(self) -> None:
-        """Persist current session state. Called auto + on demand."""
+        """Persist current session state. Called auto (time-throttled) + on demand."""
+        import time as _time
         if self._session is None:
             return
         try:
             self._session.save(self.state_path)
             self._emissions_since_save = 0
+            self._last_save_ts = _time.time()
             logger.debug("WaveBridge state saved к %s", self.state_path)
         except Exception as e:
             logger.warning("WaveBridge save failed — %s", e)
