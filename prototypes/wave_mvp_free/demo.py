@@ -26,6 +26,8 @@ Run: python demo.py
 from __future__ import annotations
 
 import sys
+import json
+from pathlib import Path
 from typing import Optional
 import numpy as np
 
@@ -33,6 +35,7 @@ from core import RelationalResonator, TimeWaves
 from adapter import StreamingPhaseAdapter
 from memory import PhaseMemory
 from generator import WaveGenerator, EmissionEvent
+from config import Configuration
 
 
 N_UNITS = 64
@@ -75,6 +78,133 @@ class Session:
 
     def reset(self):
         self.__init__(self.seed, self.words_per_tick, self.tick_seconds)
+
+    # ── Persistence ──────────────────────────────────────────────────────
+
+    def save(self, path: Path | str) -> None:
+        """Save full session state в directory.
+
+        Layout:
+            <path>/config.json     — system configuration
+            <path>/arrays.npz      — все numpy arrays (resonator + memory)
+            <path>/metadata.json   — non-array state (time, gen, mem meta)
+        """
+        path = Path(path)
+        path.mkdir(parents=True, exist_ok=True)
+
+        # Config — derived от current Session settings
+        config = Configuration(
+            n_units=N_UNITS,
+            n_input_channels=N_INPUT_CHANNELS,
+            n_time_channels=N_TIME_CHANNELS,
+            n_feedback_channels=N_FEEDBACK_CHANNELS,
+            feedback_duration_ticks=FEEDBACK_DURATION_TICKS,
+            tick_seconds=self.tick_seconds,
+            words_per_tick=self.words_per_tick,
+            seed=self.seed,
+        )
+        config.save(path / 'config.json')
+
+        # Numpy arrays
+        r_state = self.resonator.save_state()
+        m_state = self.memory.save_state()
+        arrays = {f'r_{k}': v for k, v in r_state.items() if isinstance(v, np.ndarray)}
+        arrays['m_phases_snapshots'] = m_state['phases_snapshots']
+        np.savez(path / 'arrays.npz', **arrays)
+
+        # JSON metadata
+        meta = {
+            'time_waves': self.time_waves.save_state(),
+            'memory_meta': m_state['meta'],
+            'generator': self.generator.save_state(),
+            'tick': int(self.tick),
+            'resonator_first_step': bool(r_state['first_step']),
+            'last_emission': (
+                {
+                    'tick': self.last_emission.tick,
+                    'kind': self.last_emission.kind,
+                    'phases': self.last_emission.phases.tolist(),
+                    'coherence': float(self.last_emission.coherence),
+                    'distinctness': float(self.last_emission.distinctness),
+                    'note': self.last_emission.note,
+                } if self.last_emission else None
+            ),
+            'coherence_history': list(self.coherence_history),
+            'distinctness_history': list(self.distinctness_history),
+            'events': [
+                {
+                    'tick': e.tick, 'kind': e.kind,
+                    'phases': e.phases.tolist(),
+                    'coherence': float(e.coherence),
+                    'distinctness': float(e.distinctness),
+                    'note': e.note,
+                } for e in self.events
+            ],
+        }
+        with open(path / 'metadata.json', 'w', encoding='utf-8') as f:
+            json.dump(meta, f, indent=2, ensure_ascii=False)
+
+    def load(self, path: Path | str) -> None:
+        """Restore session state from directory saved via .save()."""
+        path = Path(path)
+        if not path.is_dir():
+            raise FileNotFoundError(f"State directory not found: {path}")
+
+        config = Configuration.load(path / 'config.json')
+        # Topology must match current Session N_UNITS/N_CHANNELS — soft check
+        if config.n_units != N_UNITS or config.n_channels != N_CHANNELS:
+            raise ValueError(
+                f"Config mismatch: saved n_units={config.n_units}, "
+                f"n_channels={config.n_channels}; current N_UNITS={N_UNITS}, "
+                f"N_CHANNELS={N_CHANNELS}"
+            )
+
+        arrays = np.load(path / 'arrays.npz', allow_pickle=False)
+        with open(path / 'metadata.json', 'r', encoding='utf-8') as f:
+            meta = json.load(f)
+
+        # Resonator arrays
+        r_state = {k[2:]: arrays[k] for k in arrays.files if k.startswith('r_')}
+        r_state['first_step'] = meta['resonator_first_step']
+        self.resonator.load_state(r_state)
+
+        # Time waves
+        self.time_waves.load_state(meta['time_waves'])
+
+        # Memory
+        self.memory.load_state({
+            'phases_snapshots': arrays['m_phases_snapshots'],
+            'meta': meta['memory_meta'],
+        })
+
+        # Generator
+        self.generator.load_state(meta['generator'])
+
+        # Session-level
+        self.tick = int(meta['tick'])
+        self.coherence_history = list(meta['coherence_history'])
+        self.distinctness_history = list(meta['distinctness_history'])
+        last_em = meta.get('last_emission')
+        if last_em:
+            self.last_emission = EmissionEvent(
+                tick=last_em['tick'], kind=last_em['kind'],
+                phases=np.array(last_em['phases']),
+                coherence=last_em['coherence'],
+                distinctness=last_em['distinctness'],
+                note=last_em['note'],
+            )
+        else:
+            self.last_emission = None
+        self.events = [
+            EmissionEvent(
+                tick=e['tick'], kind=e['kind'],
+                phases=np.array(e['phases']),
+                coherence=e['coherence'], distinctness=e['distinctness'],
+                note=e['note'],
+            ) for e in meta.get('events', [])
+        ]
+        # Reset adapter (not persisted — typing pipeline)
+        self.adapter.reset()
 
     def _feedback_phases(self) -> np.ndarray:
         """Echo phases от last emission — loop closure feedback channel.
@@ -309,6 +439,38 @@ def cmd_events(s: Session):
             print(f"      tick {ev.tick}: {ev.note}")
 
 
+def cmd_save(s: Session, args):
+    """Save session state к directory."""
+    if not args:
+        print("  Usage: :save <directory>")
+        return
+    path = Path(args[0])
+    try:
+        s.save(path)
+        print(f"  ✓ Saved session к {path}")
+        print(f"     config.json + arrays.npz + metadata.json")
+        print(f"     {len(s.memory)} memory entries, {len(s.events)} events, "
+              f"{s.tick} ticks")
+    except Exception as e:
+        print(f"  ✗ Save failed: {e}")
+
+
+def cmd_load(s: Session, args):
+    """Load session state from directory."""
+    if not args:
+        print("  Usage: :load <directory>")
+        return
+    path = Path(args[0])
+    try:
+        s.load(path)
+        print(f"  ✓ Loaded session from {path}")
+        print(f"     {len(s.memory)} memory entries, {len(s.events)} events, "
+              f"{s.tick} ticks")
+        print(f"     R={s.resonator.coherence():.3f}  D={s.resonator.distinctness():.3f}")
+    except Exception as e:
+        print(f"  ✗ Load failed: {e}")
+
+
 def cmd_test(s: Session):
     test_phrase = "calm relaxed peaceful breathing slowly mindfully present settled"
     print(f"  Running test roundtrip: «{test_phrase}»")
@@ -336,6 +498,8 @@ def print_help():
   :events        — list emission events (focus / recall / dissonance)
   :spontaneous   — check для strong past pattern resonance (z > 2σ)
   :rollout TEXT  — predictive rollout без mutation (snapshot/restore)
+  :save DIR      — save session state к directory
+  :load DIR      — load session state from directory
   :plot [file]   — save state visualization (default demo_state.png)
   :test          — auto-run test phrase + reconstruction
   :forget        — clear memory + reset resonator
@@ -400,6 +564,10 @@ def main():
                 cmd_spontaneous(session)
             elif cmd == "rollout":
                 cmd_rollout(session, args)
+            elif cmd == "save":
+                cmd_save(session, args)
+            elif cmd == "load":
+                cmd_load(session, args)
             elif cmd == "plot":
                 cmd_plot(session, args[0] if args else 'demo_state.png')
             elif cmd == "test":

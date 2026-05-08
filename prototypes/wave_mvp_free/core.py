@@ -71,6 +71,12 @@ class TimeWaves:
             for period in self.PERIODS_SEC.values()
         ])
 
+    def save_state(self) -> dict:
+        return {'t_seconds': float(self.t_seconds)}
+
+    def load_state(self, state: dict) -> None:
+        self.t_seconds = float(state['t_seconds'])
+
 
 class RelationalResonator:
     """Wave resonator с relations primitive.
@@ -261,3 +267,33 @@ class RelationalResonator:
         produce different signatures (different attractors).
         """
         return np.sort(self.phases)
+
+    # ── Persistence ──────────────────────────────────────────────────────
+
+    def save_state(self) -> dict:
+        """Snapshot всех arrays + flags для round-trip persistence."""
+        return {
+            'phases': self.phases.copy(),
+            'prev_phases': self.prev_phases.copy(),
+            'prev_channel_phases': self.prev_channel_phases.copy(),
+            'W_in': self.W_in.copy(),
+            'W_internal': self.W_internal.copy(),
+            'intrinsic_velocity': self.intrinsic_velocity.copy(),
+            'is_excitatory': self.is_excitatory.copy(),
+            'sign': self._sign.copy(),
+            'locality_mask': self.locality_mask.copy(),
+            'first_step': bool(self._first_step),
+        }
+
+    def load_state(self, state: dict) -> None:
+        """Restore от save_state output. State arrays applied in-place."""
+        self.phases = np.asarray(state['phases']).copy()
+        self.prev_phases = np.asarray(state['prev_phases']).copy()
+        self.prev_channel_phases = np.asarray(state['prev_channel_phases']).copy()
+        self.W_in = np.asarray(state['W_in']).copy()
+        self.W_internal = np.asarray(state['W_internal']).copy()
+        self.intrinsic_velocity = np.asarray(state['intrinsic_velocity']).copy()
+        self.is_excitatory = np.asarray(state['is_excitatory']).copy()
+        self._sign = np.asarray(state['sign']).copy()
+        self.locality_mask = np.asarray(state['locality_mask']).copy()
+        self._first_step = bool(state['first_step'])

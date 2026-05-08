@@ -145,6 +145,28 @@ class WaveGenerator:
             )
         return None
 
+    def save_state(self) -> dict:
+        sig = self.last_emit_signature
+        return {
+            'coh_history': list(self.coh_history),
+            'dist_history': list(self.dist_history),
+            'last_emit_signature': sig.tolist() if sig is not None else None,
+            'last_emit_tick': int(self.last_emit_tick),
+            'tick_count': int(self.tick_count),
+        }
+
+    def load_state(self, state: dict) -> None:
+        from collections import deque
+        maxlen = self.coh_history.maxlen
+        self.coh_history = deque(state['coh_history'], maxlen=maxlen)
+        self.dist_history = deque(state['dist_history'], maxlen=maxlen)
+        sig = state['last_emit_signature']
+        self.last_emit_signature = (
+            np.asarray(sig).copy() if sig is not None else None
+        )
+        self.last_emit_tick = int(state['last_emit_tick'])
+        self.tick_count = int(state['tick_count'])
+
     def rollout(self, n_steps: int, hypothetical_input: np.ndarray) -> dict:
         """Predictive rollout с snapshot/restore.
 

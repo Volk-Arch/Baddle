@@ -84,3 +84,42 @@ class PhaseMemory:
         # Sort chronologically
         top.sort(key=lambda x: x[1].tick)
         return [(e.word, sim, e.tick) for sim, e in top]
+
+    # ── Persistence ──────────────────────────────────────────────────────
+
+    def save_state(self) -> dict:
+        """Snapshot для persistence: phases array + meta list."""
+        if not self.entries:
+            return {
+                'phases_snapshots': np.zeros((0, 0), dtype=np.float64),
+                'meta': [],
+            }
+        n_entries = len(self.entries)
+        n_units = self.entries[0].phases_snapshot.shape[0]
+        phases_arr = np.zeros((n_entries, n_units), dtype=np.float64)
+        meta = []
+        for i, e in enumerate(self.entries):
+            phases_arr[i] = e.phases_snapshot
+            meta.append({
+                'word': e.word,
+                'coherence': float(e.coherence),
+                'distinctness': float(e.distinctness),
+                'tick': int(e.tick),
+            })
+        return {'phases_snapshots': phases_arr, 'meta': meta}
+
+    def load_state(self, state: dict) -> None:
+        """Restore entries от save_state output."""
+        self.entries.clear()
+        meta = state.get('meta', [])
+        if not meta:
+            return
+        phases_arr = np.asarray(state['phases_snapshots'])
+        for i, m in enumerate(meta):
+            self.entries.append(MemoryEntry(
+                word=str(m['word']),
+                phases_snapshot=phases_arr[i].copy(),
+                coherence=float(m['coherence']),
+                distinctness=float(m['distinctness']),
+                tick=int(m['tick']),
+            ))
