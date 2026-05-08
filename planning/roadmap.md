@@ -176,6 +176,38 @@ phase-archetypable). Pure-clock / counter / heavy-delegate stay
 per detector → detector semantics live external state, не substrate.
 Validates что Phase 3 D abandonment правильный.
 
+**Связь с 13ch.txt session intuition** («detector firing = state vector
+configuration»). 13ch предлагал upfront commit — replace detectors с
+unified State Vector. Archetype pilot — same intuition empirically
+testable без paradigm commit:
+
+| 13ch upfront | Archetype pilot |
+|---|---|
+| Single WaveState collapses РГК + wave | Phase snapshots при firings — empirical archive |
+| Detection через State Vector recognition | Detection через phase coherence к archetype |
+| Replace detector logic | Hand-coded keeps firing initially; shadow matcher parallel |
+| No validation step | A/B agreement after N samples |
+| Paradigm collapse | Bilateral substrate intact |
+
+**Critical distinction для понимания:** archetype pilot tests **detection
+layer** encoding (subset of system). НЕ tests **state representation**
+unification (separate question). РГК Bayesian numbers + wave phase
+patterns остаются partner-substrates regardless of pilot result.
+
+13ch's mistake — conflate detection-encoding с state-representation-
+unification. Они separate layers с separate validation:
+- Detection layer (когда сигнал fires) — testable empirically через pilot
+- State representation (как substrate models user) — paradigm choice
+  (bilateral, recorded principle)
+
+Pilot outcomes (любой informative):
+- **All archetypable** → detection encodable in phase space, migrate
+  detectors. РГК stays for state representation.
+- **Split** (как expected) → state-driven detectors archetypable, others
+  not. Bilateral confirmed through empirical evidence.
+- **None archetypable** → substrate too generic для detection encoding.
+  Phase 3 D abandonment validated retroactively.
+
 #### B. Active autopoiesis (Group G — recipe from 12ch.txt)
 
 Closes wave's «собственные мысли» — Group G partial → fuller. Recipe из
