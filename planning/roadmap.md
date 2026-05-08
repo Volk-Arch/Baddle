@@ -112,6 +112,124 @@ context injected (Group A1 prompt prefix).
 | **Group K guest mode** | — | B2C | single-user assumption now |
 | **Group L universal engine** | — | separate | substrate уже domain-agnostic in принципе |
 
+### Open architectural directions (обсуждены 2026-05-08, не landed)
+
+Два direction что emerged в final discussion. Записаны для следующей
+сессии — empirical/exploratory, requires pilot phase перед commit.
+
+#### A. Detector archetype recognition (pattern-based, не drop-in)
+
+**Different от abandoned Phase 3 D pilot.** Pilot mapped abstract semantic
+(«coherence_crit» = sustained low coh) к abstract event («wave_dissonance»
+= sudden drop) — failed (temporal mismatch).
+
+Archetype approach: каждый detector firing → snapshot
+`wave.resonator.phases`. Accumulate over N firings → archetype pattern.
+Detection через `circular_similarity(current_phases, archetype) > thr`.
+Phase pattern **naturally encodes whatever temporal semantics happened**
+через locality mask + STDP cross-time + intrinsic velocity. Не explicit
+mapping.
+
+Brain analog literal — Hopfield content-addressable memory. Cortex
+recognizes face через pattern reactivation, не logic gate.
+
+**Pilot path (empirical, не upfront commit):**
+
+1. Phase 1 instrumentation (~1-2ч):
+   - Capture `phases_at_firing` в cognitive_loop dispatcher per detector
+   - Persist `data/detector_archetypes.jsonl` per firing с {detector_name, phases, ts, ctx_summary}
+   - Shadow run 1-2 нед в production, accumulate samples
+
+2. Phase 2 analysis (~1-2ч после data):
+   - `tools/wave_archetype_report.py` — per detector compute archetype mean phase + within-detector tightness + between-detector divergence
+   - High tightness + clear divergence → archetypable
+   - Low tightness OR drift → not archetypable (semantic external к substrate)
+
+3. Phase 3 A/B (~3-4ч):
+   - Shadow archetype matcher fires в parallel с hand-coded
+   - Log agreement / disagreement
+   - Drop hand-coded если agreement >80% per detector
+
+**Realistic compression если works:** ~600-800 LOC (10-12 of 21 detectors
+phase-archetypable). Pure-clock / counter / heavy-delegate stay
+(`morning_briefing`, `recurring_lag`, `night_cycle`, `dmn_*` — semantic
+не в substrate).
+
+**Negative result valuable:** proves phase patterns не cluster cleanly
+per detector → detector semantics live external state, не substrate.
+Validates что Phase 3 D abandonment правильный.
+
+#### B. Active autopoiesis (Group G — recipe from 12ch.txt)
+
+Closes wave's «собственные мысли» — Group G partial → fuller. Recipe из
+ассистента 12ch.txt session.
+
+**B1 SDE drift в idle_tick (~1-2ч):**
+Replace plain silent input на small stochastic noise + bias toward
+PersonalState attractors:
+```
+dx/dt = -∇U(x) + σ·dW
+   U(x) = PersonalState landscape (привычки, интересы)
+   σ·dW = small noise (prevents stuck state)
+```
+Wave drifts в «знакомые аттракторы» во время idle, не frozen в feedback
+echo loop. Partial G1 без full SDE infrastructure.
+
+**B2 Variance/novelty trigger + LLM consultation (~3-4ч):**
+Generic detector в idle loop:
+```python
+if accumulated_variance > THRESHOLD or silence_duration > N_min:
+    probe = build_probe_from_current_state()
+    ideas = call_llm_associative(probe, max_tokens=200)  # rate-limited 1/hour
+    resonant_ideas = filter_through_resonator(ideas)
+    if resonant_ideas:
+        save_to_memory(top) OR voluntary_chat_inject(top)
+```
+Rate limit strict (1 cycle/hour cap), cost bounded ~$0.05/cycle × 24/day
+= $1.50/day max. **Wave invokes LLM** (companion uses tools), не reactive
+proxy. Closes Group G6 imagination.
+
+**B3 Predictive rollouts background (~3-4ч):**
+Every N minutes — wave snapshots state, runs 3-5 hypothetical scenarios
+через existing `simulate_text`, picks lowest expected PE path. Surface
+если significant: «возможно стоит [X] next». Closes Group G2.
+
+**B4 LLM offline enrichment в night cycle (~2-3ч):**
+Phase 11 (after consolidation): take new memory entries since last night,
+query LLM «extract concepts / find связи / generate brief recall summary».
+Tag entries metadata. Future recalls richer. Wave + LLM bilateral
+substrate during sleep — biological analog REM.
+
+**Loop control concerns:**
+- Wave observes own LLM responses (`observe_assistant_response` already
+  wired) → could trigger another cycle
+- Per-cycle lock + max-depth protection нужен
+- Companion paradigm: brain's DMN/cortex consultation = bounded, alternates
+  с task-positive. Mirror that.
+
+**Total Group G addition: ~10-12ч across 2-3 sessions.**
+
+#### C. Code audit pass (~1-2ч guaranteed wins)
+
+Drop dead/legacy/half-implemented. Realistic 30k → 27-28k LOC. Targets:
+- Forgotten-to-wire backend без UI consumer (~500-800)
+- Half-implemented backlog features (drop wholesale OR finish)
+- Unused private helpers (grep `def _*` + caller check)
+- Inline duplicate detector logic (DRY helpers)
+- Lab features что не critical
+
+**Не cross-paradigm migration.** РГК и wave complement, не duplicate.
+PARADIGM.md fixed.
+
+### Что NOT делать (corrections from 2026-05-08 discussion)
+
+1. **Detector phase routing drop-in replacement** — abandoned pilot. NOT путь.
+2. **РГК migrate к wave** — paradigm loss. They complement (Bayesian
+   calibrated points + phase coupling holographic patterns = different
+   epistemic objects).
+3. **Cross-paradigm unification** — substrate stays bilateral. РГК numbers,
+   wave patterns, both kept.
+
 ### Conceptual completion (2026-05-08)
 
 «Полноценный житель» — companion paradigm — **operationally complete**
