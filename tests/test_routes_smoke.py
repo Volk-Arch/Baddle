@@ -197,6 +197,10 @@ EXPECTED_ROUTES = {
     "/hrv/metrics",
     "/hrv/calibrate",
     "/hrv/simulate",
+
+    # wave_engine diagnostics (Phase 1 observability)
+    "/wave/state",
+    "/wave/save",
 }
 
 
