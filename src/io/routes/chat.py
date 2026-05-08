@@ -123,6 +123,18 @@ def assist():
     if not message:
         return jsonify({"error": "empty message"})
 
+    # Phase 1 wave_engine observability — feed user message в parallel
+    # resonator. Read-only, не влияет на decisions. Failures graceful (logged).
+    # См. prototypes/wave_engine/INTEGRATION.md.
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        WaveBridge.get().observe_user_message(message)
+    except Exception as _wave_e:
+        import logging as _logging
+        _logging.getLogger(__name__).warning(
+            "wave_engine observe failed: %s", _wave_e,
+        )
+
     # Deterministic chat-commands prefilter: «как я?», «запусти код», «план»,
     # «что я ел» — обрабатываем локально без LLM. Экономит токены и даёт
     # мгновенный UX. Если ни один паттерн не матчится — продолжаем как обычно.
@@ -1112,3 +1124,32 @@ def _loop_status():
 assistant_bp.add_url_rule("/loop/start",  "loop_start",  _loop_start,  methods=["POST"])
 assistant_bp.add_url_rule("/loop/stop",   "loop_stop",   _loop_stop,   methods=["POST"])
 assistant_bp.add_url_rule("/loop/status", "loop_status", _loop_status, methods=["GET"])
+
+
+# ── Wave engine diagnostics (Phase 1 observability) ─────────────────────
+
+def _wave_state():
+    """Wave engine state snapshot для diagnostics / monitoring.
+
+    Returns lightweight metrics: tick count, memory entries, recent emissions,
+    coherence/distinctness. Без heavy data (no full W matrices).
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        return jsonify(WaveBridge.get().get_state_summary())
+    except Exception as e:
+        return jsonify({"error": str(e), "initialized": False}), 500
+
+
+def _wave_save():
+    """Manually trigger save of wave_engine state."""
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        WaveBridge.get().save_state()
+        return jsonify({"ok": True})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+assistant_bp.add_url_rule("/wave/state", "wave_state", _wave_state, methods=["GET"])
+assistant_bp.add_url_rule("/wave/save",  "wave_save",  _wave_save,  methods=["POST"])
