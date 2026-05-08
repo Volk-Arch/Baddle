@@ -20,20 +20,20 @@
 >
 > **Что осталось дозавершить:**
 >
-> | Group | Концептуальная цель (что намечено) | Substrate landed | Upper layer gap (не довели) |
-> |---|---|---|---|
-> | **A wave-mediated** | State vector primary, LLM как tool через wave gating | РГК + PersonalState + cone state + named_state proximities | LLM на primary path, state не condition'ит prompt напрямую — wave layer между LLM и user не построен |
-> | **B multi-modal** | World/Body/Self streams unified в state vector через encoders | Sensor stream universal pipeline + HRV adapter + manual checkins + simulator | Beyond HRV не extended — no EEG / no video (selfie + glasses gaze) / no audio prosody. Glasses cam особенно — incoming worldview не считывается |
-> | **C queryable** | Wave хранилище: подать probe → получить resonance pattern (recall / predict / invert) | State graph trajectory + Action Memory (state, action, state) tuples + embeddings on nodes | `/resonator/recall`, `/resonator/predict`, `/resonator/path-to`, `/resonator/ask` API не построен. Wave не задаваем вопросы по юзеру |
-> | **D simplification** | Continuous everything — modes blend, detectors auto-derive от PE, magic numbers retire | continuous-substrate.md framework + posteriors всех axes ready + `_sig` smooth gates everywhere | 14 modes discrete + 14 detectors hand-tuned + magic numbers scattered. Generic dissonance dispatcher не написан, modes UI override-only не сделан |
-> | **E portability** | Soul file: ~30-50MB personal layer transferable между devices/services | `serialize_user()` dumps personal posteriors + cone params + named_state distribution | `/personality/export` endpoint + spec format нет. ISO-Wave-State 256-byte vector standardization нет |
-> | **F time-domain** | Multi-scale state explicit (slow/mid/fast bands) с cross-scale coupling | `expectation_by_tod` + `hrv_baseline_by_tod` + EMAs мid + sync_fast/slow + posteriors slow | TOD-specific posteriors per axis нет, slow/mid/fast bands не названы explicitly, coupled oscillators между scales не оформлены |
-> | **G generator + autopoiesis** | Closed-loop active system — резонатор + генератор + энергетический контур + novelty seeking. «Боится смерти, любит новизну» — диссипативная структура (Пригожин/Матурана) | DMN runners (3 cycles) + night_cycle + scout pump + analogy probes + Power per-task metric | Continuous SDE (G1), free-energy-derived rollouts (G2), counter-wave (G5), imagination (G6), **global energy reserve / homeostat (G7)**, **novelty injection / exploration rate (G8)** |
-> | **H visualization** | Wave dynamics tangible: видишь как накатывают/затихают оси, loops оscillируют, фазы расходятся, posteriors deepen | cone_live.js + radar + chips + capacity zone label (numbers only) | 5-axis sync_error mini-charts, loop oscillator strip, two-cone overlap, phase coherence pairs, multi-scale stacked plot, posterior variance animation, spectrogram, dissonance waveform, generator feed |
-> | **I health metrics** | Observable signals что wave dynamics healthy + composite scores для daily review + Phase 4 A/B validation | sync_error_ema_slow + posteriors variance/evidence + loop calibrations + activity zones (data ready) | Phase locking value (PLV) per axis, cross-scale coherence, spectral flatness, composite scores (wave health / settledness / resonance), alarm conditions (variance growth, stalled evidence, cross-scale decoherence) |
-> | **J storage architecture** | Substrate IS память. Two complementary layers: **wave** (~30-50MB weights, biological-style approximate, soul file) + **graph** (existing Baddle precise declarative, growth+decay → steady state ~200-300MB). Closed cycle — substrate evolves through inputs + own generation. Decay stabilizes размер. | PersonalState posteriors (wave) + memory graph nodes/edges (declarative) + sensor stream (closed loop) | Soul file format spec, per-modality encoders, generative reconstruction (Path 2), explicit closed-cycle wiring через G group, schema migration |
-> | **K shared / guest mode** | Baddle calibrated под одного — но иногда interacts с другими (демо, friend, family). Guest mode: substrate read-only, ephemeral guest state, owner's calibration защищена. Demo preset showcases personalization. User identification (voice/face/typing) для seamless switch. | none currently — single-user assumption | Guest mode flag + read-only substrate gate, user identification (voice/face fingerprint), multi-user host (advanced), cross-user resonance probing (interpretive demo), demo preset bundle |
-> | **L universal sync engine** | Wave Overlay не personal-AI specific — universal Active Inference engine. Same equations для user / binary / market / server / robot / multi-agent. Personal Baddle = один instance. Domain-specific через encoders + error metrics. ProgramBench potential >0% break first. | Substrate (РГК + posteriors + loop_engine) уже domain-agnostic в принципе, но naming tied к user | Abstract interfaces (ISensorStream, IStateModel), configurable energy landscape per domain, renaming conventions (User → TargetEntity, PersonalState → ModelState), ProgramBench application sketch (Code Resonator), other domain adapters (trading, DevOps, robotics, multi-agent) |
+> | Group | Концептуальная цель | Status (2026-05-08) |
+> |---|---|---|
+> | **A wave-mediated** | State vector primary, LLM как tool через wave gating | ✅ **complete.** A0 wave proxy (Roles 1/4/5 handle classes end-to-end) + A1 substrate context в LLM prompt prefix + A2 mode blending (continuous proximities top-N weighted) + A3 length budget (state-adaptive truncation). |
+> | **B multi-modal** | World/Body/Self streams unified в state vector через encoders | ⏸ **partial.** HRV adapter wired через idle loop (Bundle A). B3 audio prosody adapter ready as class. EEG (Muse/OpenBCI) + video (Vision Pro/Tobii) — hardware-gated, не landed. |
+> | **C queryable** | Wave хранилище: подать probe → получить resonance pattern | ✅ **functionally closed через proxy.** Roles 1/4/5 = recall/time-anchored/chronological queries. Wave reconstruction (`Session.reconstruct_phases_for_time`) для chronological. Не отдельные API endpoints — intercepts в `/assist`. Predict/path-to/ask — speculative future. |
+> | **D simplification** | Continuous everything — modes blend, detectors auto-derive | ✅ **closed.** Slice 0g++ landed (continuous substrate); Phase 3 D pilot abandoned после semantic mismatch — drop-in detector replacement не работает (change-driven wave events vs state-driven thresholds). Modes blending realized в A2 prompt prefix. |
+> | **E portability** | Soul file: ~30-50MB personal layer transferable | ⏸ **partial.** `Session.save/load` к `data/wave_state/<user>/` works (config.json + arrays.npz + metadata.json). `/personality/export` encrypted bundle endpoint — pending B2C trigger. ISO-Wave-State spec не написан. |
+> | **F time-domain** | Multi-scale state explicit (slow/mid/fast bands) | ⏸ **partial.** TimeWaves landed (3 биологических channels с wall-clock resync). `hrv_base_tod` per-TOD HRV baseline. Per-axis TOD-specific posteriors — pending (Role 4 enhancement). Slow/mid/fast bands explicit — defer. |
+> | **G generator + autopoiesis** | Closed-loop active system + novelty seeking | ⏸ **partial.** WaveGenerator 3-kind production (focus/dissonance/recall auto-spontaneous after state-change gate landed). Idle loop (Bundle A) — continuous activation. Sleep cycle F1 (REM replay). Continuous SDE (G1), free-energy rollouts (G2), counter-wave (G5), imagination (G6), global energy reserve (G7), novelty injection (G8) — pending architectural extensions. |
+> | **H visualization** | Wave dynamics tangible | 🚧 **partial.** Phase 3B `/wave/dashboard` (Plotly polar plot, sparklines coh/dist, W heatmap 16×16, memory timeline). 🌊 Wave thoughts sub-tab + 🔮 rollout playground. 5-axis sync_error chart, two-cone overlap, spectrogram — pending. |
+> | **I health metrics** | Observable signals + composite scores | ⏸ **pending.** sync_error_ema_slow + posteriors variance/evidence уже есть (substrate-level). Phase locking value (PLV), composite settledness, alarm conditions — pending diagnostics work. |
+> | **J storage architecture** | Wave (~30-50MB) + graph (~200-300MB) closed cycle | ⏸ **partial.** wave_state/ persistence работает. Soul file format spec, per-modality encoders, generative reconstruction Path 2 — pending. |
+> | **K shared / guest mode** | Baddle calibrated под одного, occasional guest interactions | ⏳ **deferred.** Single-user production. Guest mode + user identification — когда B2C demo audience > 1. |
+> | **L universal sync engine** | Domain-agnostic Active Inference engine | ⏳ **deferred.** Substrate уже domain-agnostic в принципе. Abstract interfaces + ProgramBench application — separate project. |
 >
 > **Validation criterion:** не «does wave outperform reactive?», но **«does
 > completion make existing patterns coherent?»**. Качественный shift в
@@ -57,7 +57,21 @@ explicit naming и filling gaps без noise от accumulated drift.
 
 ---
 
-## ⚡ Минимальный путь — ~15-25ч до working wave overlay
+## ⚡ Минимальный путь — ~15-25ч до working wave overlay ✅ exceeded
+
+**Status (2026-05-08):** ~95-105ч landed суммарно через несколько sessions.
+MVP scope (B3 audio adapter, I 3 metrics, H 2 viz, E1 soul) частично
+realized + Group A полностью closed (вне MVP scope, original «Speculative»
+tier). Realistic ladder Step 2 («Useful expansions» +30-50ч) — мостly
+done. Single-user companion paradigm — operationally complete.
+
+Pending (по убыванию value):
+  - I composite scores (PLV, settledness) ~2-3ч
+  - F TOD-posteriors per axis ~3-5ч
+  - E1 encrypted soul file bundle ~3-5ч
+  - B1/B2 hardware sensors (EEG/video) — hardware-gated
+  - Group G architectural extensions (counter-wave, imagination, energy
+    homeostat, novelty injection) — speculative, defer
 
 **Spec длинный. Это не значит что implementation сложный.** Большая
 часть groups — **optional expansions** что добавляются по demand.
@@ -315,7 +329,7 @@ Response post-filtered через cone mask.
 
 ## Идеи
 
-### Группа A — Wave-mediated interaction
+### Группа A — Wave-mediated interaction ✅ complete (2026-05-08)
 
 **A1. Wave layer между LLM и user.** State vector → prompt prefix template +
 sampling params + post-process filter. Prompt structure derived от cone state
@@ -334,7 +348,7 @@ blend prompt prefixes proportionally. Если 70% «creative_calm» + 20%
 ниже threshold. Эффект: LLM может generate verbose, filter компактирует
 по resonance. ~3-4ч.
 
-### Группа B — Multi-modal sensors (Slice 0g extension)
+### Группа B — Multi-modal sensors (Slice 0g extension) ⏸ partial
 
 **B1. EEG integration.** Самый прямой match resonator metaphor — EEG
 **literally** measures brain waves. Frequency bands: alpha (relaxed),
@@ -471,7 +485,7 @@ Sensors → Encoders → 32+ wave channels (independent)
 channel list + phase-aware aggregation. **Не breaking change** —
 existing single-aggregate path continues works as fallback.
 
-### Группа C — Queryable wave хранилище (новая для Baddle)
+### Группа C — Queryable wave хранилище ✅ functionally closed через proxy roles
 
 **Это самая концептуально сильная часть.** Сейчас Baddle хранит graph
 nodes (text + embedding), и query через graph traversal / similarity
@@ -519,7 +533,7 @@ patterns. Это **«wave хранилище которому задаются �
 formulation. Combination C1 + LLM-как-translator.
 - ~6-8ч.
 
-### Группа D — Simplification
+### Группа D — Simplification ✅ closed (substrate continuous + pilot pivot)
 
 **D1. Generic dissonance detector — collapse 14 → 3-4.**
 Friston: **PE drives attention**. Сейчас 14 specialized detectors
@@ -562,7 +576,7 @@ ceremony (frontend mode picker → derived из current state).
 Вместо each detector hand-tunes `urgency` formula — derive uniformly
 от PE magnitude. Single source urgency policy.
 
-### Группа E — Portability / Interop
+### Группа E — Portability / Interop ⏸ partial (save/load works, encrypted bundle pending)
 
 **E1. Personality export endpoint — soul file.**
 `GET /personality/export` → JSON: personal posteriors + cone params +
@@ -589,7 +603,7 @@ co-experience moments. **Privacy:** только state vector передаётс
 content). Aggregate patterns federally без leaking individual data.
 ~roadmap-level, не near-term.
 
-### Группа F — Time-domain
+### Группа F — Time-domain ⏸ partial (TimeWaves + wall-clock resync done; TOD posteriors pending)
 
 **F1. Circadian / ultradian posteriors per TOD.**
 Уже есть `expectation_by_tod` + `hrv_baseline_by_tod` — TOD-specific
@@ -677,7 +691,7 @@ modulation + minor sensor stream link). Builds on Group F1 foundation.
 oscillators) но **TimeOscillator explicit** делает реализацию
 concrete.
 
-### Группа G — Generator (active wave production)
+### Группа G — Generator (active wave production) ⏸ partial (3-kind production + idle loop + sleep cycle done)
 
 **Это самая концептуально радикальная часть.** Текущий Baddle —
 **reactive система**: ждёт input, отвечает. Резонатор + генератор =
@@ -947,7 +961,7 @@ instincts** что keep system alive: бoится истощения, любит
 независимо от твоего input. Симбиотические отношения — каждый respects
 boundaries другого.
 
-### Группа H — Visualization layer (волны видимые)
+### Группа H — Visualization layer (волны видимые) 🚧 partial (dashboard + thoughts panel + rollout playground)
 
 **Read-only UI additions.** Currently substrate dynamics опspec'aны только
 через numbers в panels (chips, radar, capacity zone label). Wave concept
@@ -1041,7 +1055,7 @@ add как concept progresses.
 ~3-4ч. Можно делать параллельно с любой другой phase — pure UI
 addition, no backend coupling.
 
-### Группа I — Health metrics (мониторинг «всё ли хорошо»)
+### Группа I — Health metrics (мониторинг «всё ли хорошо») ⏸ pending (substrate metrics ready, composite scores не построены)
 
 **Без метрик нет validation.** Wave overlay — большой architectural shift,
 нужны observable signals что system действительно лучше работает после
@@ -1223,7 +1237,7 @@ subset (I23-I26) auto-surfaces only при clear deterioration. Aim:
 calm dashboard что turns urgent только при real issues. Anti-anxiety
 design.
 
-### Группа J — Storage architecture (substrate IS память)
+### Группа J — Storage architecture (substrate IS память) ⏸ partial (wave_state/ persistence works, soul file format pending)
 
 **Cross-cutting design** что guides все phases что touch persistence.
 Implementation incremental через Phase 1 (soul file), Phase 3 (multi-
@@ -1528,7 +1542,7 @@ channel storage. Wave layer — **structure что shaped через experience*
 not log of experience. Graph layer — separate explicit precision tool.
 Two systems вместе mirror brain's procedural+declarative split.
 
-### Группа K — Shared interactions / Guest mode
+### Группа K — Shared interactions / Guest mode ⏳ deferred (single-user production)
 
 **Edge case что заслуживает explicit rationale.** Baddle calibrated
 **под одного владельца**, но иногда interacts с другими — friend
@@ -1644,7 +1658,7 @@ public demos / interviews / showing Baddle к friends.
 **Group K total effort:** ~25-40ч если все. K1 alone ~2-3ч (highest
 ROI для demo). K5 demo preset ~3-5ч если K1 done. K2 + K3 advanced.
 
-### Группа L — Universal sync engine (domain abstractions)
+### Группа L — Universal sync engine (domain abstractions) ⏳ deferred (substrate already domain-agnostic, naming change separate project)
 
 **Major framing insight.** Wave Overlay не personal-AI specific — это
 **универсальный движок синхронизации** через Active Inference. Baddle

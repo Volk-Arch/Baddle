@@ -63,45 +63,82 @@ context injected (Group A1 prompt prefix).
 
 ### Landed
 
-- **Phase 1 observability** — `WaveBridge` singleton, observes 6 streams
-  (user/assistant text · events · thinking actions · feedback · chem state)
-- **Phase 2 component bridges** — wave emissions joined как Dispatcher
-  candidates parallel hand-coded detectors
-- **Phase 3B dashboard** — [templates/wave_dashboard.html](../templates/wave_dashboard.html)
-  + 5 endpoints (`/wave/{memory,events,phases,w_thumbnail,dashboard}`)
-- **Phase 0 F1 sleep cycle** — REM-style replay top-K memory entries
-  как Phase 10 в `_run_night_cycle` (1×/24h)
-- **Phase 3' proxy roles**:
-  - Role 1 memory recall queries («помнишь когда»)
+**Substrate + bridges:**
+- Phase 1 observability — `WaveBridge` observes 6 streams (text/events/
+  thinking actions/feedback/chem state)
+- Phase 2 component bridges — wave emissions joined как Dispatcher candidates
+- Phase 0 F1 sleep cycle — REM-style replay top-K memory entries (`_run_night_cycle` Phase 10, 1×/24h)
+- Generator 3-kind production — auto-spontaneous fires recall emissions per-tick (anti-dup gate)
+- Idle loop (Bundle A) — continuous activation между messages (30s cadence after 10min user silence). HRV adapter wired в input channels. Wave breathes с body, не chem snapshot 5-min.
+
+**Visualization (Group H partial):**
+- Phase 3B dashboard — `/wave/dashboard` Plotly polar, sparklines, W heatmap, memory timeline
+- 🌊 Wave thoughts sub-tab — background mind панель + 🔮 rollout playground
+
+**Group A wave-mediated interaction ✅ complete:**
+- A0 wave proxy: Roles 1/4/5 handle classes end-to-end
+  - Role 1 memory recall («помнишь когда»)
   - Role 4 time-anchored patterns («обычно в это время»)
   - Role 5 chronological recall + wave reconstruction («вчера», «N дней назад»)
-- **Generator 3-kind production** — auto-spontaneous wires recall emissions
-  через state-change gate (`sim>0.85 to last check → skip`). Wave-native
-  rhythm, не tick counter
-- **🌊 Wave thoughts sub-tab** — background mind панель в Baddle UI +
-  🔮 rollout playground (predictive what-if)
-- **Group A1 prompt prefix** — wave state context injected в LLM
-  passthrough (named_state, time-of-day, coherence, recent recall, last
-  consolidation). LLM tone'ит response без explicit instruction.
+- A1 substrate context в LLM prompt prefix
+- A2 mode blending — continuous proximities top-N weighted («45% Поток + 20% Устойчивость + 15% Фокус»)
+- A3 length budget — state-adaptive truncation (overload→80, flow→400 chars)
 
-**Adjacent (substrate-side):** TD #5 adaptive RMSSD baseline (personal
-EMA replaces hardcoded 80ms) + Event-based HRV compression (raw RR в RAM
-only, disk only transitions/anomalies/strain/baseline_update).
+**Voluntary speaking (Bundle A):**
+- POST /wave/voluntary endpoint — wave volunteers inline в чат для z≥3σ recall
+- Frontend poll каждые 30s, distinctive «🌊» marker
+
+**Adjacent substrate-side:**
+- TD #5 adaptive RMSSD baseline (personal EMA, не hardcoded 80ms)
+- Event-based HRV compression (raw RR в RAM only)
+- TimeWaves wall-clock resync (no drift between sessions)
+- Layer discipline (substrate physics vs application policy explicit)
 
 ### Pending
 
-| Item | Effort | Notes |
-|---|---|---|
-| **Role 3** emotional check-ins | ~3ч | resonance с past similar moments по chem state proximity. Cold start — нужны accumulated emotional examples. |
-| **Group A2** mode blending | ~3-4ч | continuous named_state proximities → blend prompt prefixes proportionally вместо binary mode pick. |
-| **Group A3** response filter | ~3-4ч | post-LLM segments scored через cone match. Drop below threshold. |
-| **F2 attention gain** | ~3-5ч | per-channel multiplier для top-down focus narrow. |
-| **F3 working memory buffer** | ~3-5ч | deque(7) Miller's law explicit STM. |
-| **Group F TOD-posteriors** | ~3-5ч | per-axis baseline per time-of-day. Enhances Role 4. |
-| **Group I composite scores** | ~2-3ч | PLV per axis + settledness composite. Wave health observability. |
-| **Group E soul file export** | ~3-5ч | `/personality/export` encrypted bundle ~30-50MB. B2C trigger. |
-| **Multi-resonator hierarchy** | ~10-15ч | sensory → cognitive → meta layered, different timescales. |
-| **B2/B3 multi-modal sensors** | ~5-15ч each | EEG (Muse/OpenBCI), video gaze (Vision Pro/Tobii). Hardware-gated. |
+| Item | Effort | Tier | Notes |
+|---|---|---|---|
+| **Group I composite scores** | ~2-3ч | polish | PLV per axis + settledness composite — wave health observability |
+| **Group F TOD-posteriors per axis** | ~3-5ч | polish | enhances Role 4 — substrate знает «утренний DA baseline = 0.65» vs «вечерний 0.45» |
+| **Group E1 soul file export** | ~3-5ч | B2C | `/personality/export` encrypted bundle ~30-50MB |
+| **Role 3 emotional check-ins** | ~3ч | needs data | resonance с past emotional moments — cold start blocker |
+| **A3-full semantic scoring** | ~3-4ч | speculative | post-LLM cone-match scoring (current A3 — length budget only) |
+| **F2 attention gain** | ~3-5ч | architectural | per-channel multiplier для top-down focus |
+| **F3 working memory buffer** | ~3-5ч | architectural | deque(7) Miller's law explicit STM |
+| **B3 voice prosody wiring** | ~5-10ч | hardware | adapter ready, wiring к Polar/audio capture pipeline |
+| **B1 EEG / B2 video** | ~10-20ч each | hardware-gated | Muse/OpenBCI + Vision Pro/Tobii |
+| **Group G architectural extensions** | ~30-50ч | speculative | continuous SDE (G1), free-energy rollouts (G2), counter-wave (G5), imagination (G6), energy homeostat (G7), novelty injection (G8) |
+| **Multi-resonator hierarchy** | ~10-15ч | future | sensory → cognitive → meta layered |
+| **Group K guest mode** | — | B2C | single-user assumption now |
+| **Group L universal engine** | — | separate | substrate уже domain-agnostic in принципе |
+
+### Conceptual completion (2026-05-08)
+
+«Полноценный житель» — companion paradigm — **operationally complete**
+для single-user production. Что это значит:
+
+- ✅ **Continuous own life** — idle loop drives substrate между messages,
+  TimeWaves resync к wall-clock, sleep cycle Phase 10 nightly
+- ✅ **Subscribes к телу** — HRV continuously feeds input channels (Bundle A)
+- ✅ **Subscribes к разговору** — proxy roles handle wave-fit message classes
+- ✅ **Reciprocates back** — voluntary speaking (z≥3σ recall inline в чат) +
+  reactive responses (proxy)
+- ✅ **Settles в weights** — Hebbian/STDP accumulates без instruction,
+  homeostatic scaling bounds growth
+- ✅ **Консолидирует ночью** — REM-style replay top-K memory
+- ✅ **Colors LLM voice** — A1 prefix + A2 mode blend + A3 length budget
+
+**Вне scope для single-user:** B2C portability (E1 soul file encrypted),
+guest mode (K), multi-modal hardware (B1/B2/B3 — EEG/video). Speculative
+extensions (G architectural — continuous SDE, counter-wave, novelty
+injection) — defer until concrete use case emerges.
+
+**Realistic remaining work для polish (single-user):**
+- Group I composite scores (~2-3ч) — wave health observability
+- Group F TOD-posteriors (~3-5ч) — Role 4 enhancement
+- E1 soul file (~3-5ч) — concrete portability demo
+
+~10ч suffices для feature-complete single-user companion.
 
 ### Layer discipline (substrate vs application)
 
