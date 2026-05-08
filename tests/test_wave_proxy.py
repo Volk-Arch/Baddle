@@ -191,3 +191,179 @@ def test_proxy_try_handle_module_function(fresh_bridge):
     res = try_handle(bridge, "помнишь когда?", "ru")
     assert res is not None
     assert res["mode"] == "wave_recall"
+
+
+# ── time_phases capture в metadata ──────────────────────────────────────
+
+
+def test_process_text_writes_time_phases_metadata(fresh_bridge):
+    """Session.process_text должен store time_phases (3 floats) в metadata."""
+    bridge = fresh_bridge
+    bridge.observe_user_message("alpha beta gamma delta")
+    sess = bridge._session
+    # Skip too-recent entries — последние entries имеют source='user' from
+    # post-hoc tagging в _observe_text. Check time_phases присутствует.
+    word_entries = [e for e in sess.memory.entries if e.kind == 'word']
+    assert len(word_entries) >= 1
+    for entry in word_entries:
+        tp = entry.metadata.get('time_phases')
+        assert tp is not None, f"entry {entry.word} missing time_phases"
+        assert len(tp) == 3, f"time_phases должен иметь 3 channels, got {len(tp)}"
+
+
+def test_observe_event_writes_time_phases_metadata(fresh_bridge):
+    """Bridge.observe_event тоже tags time_phases в metadata."""
+    bridge = fresh_bridge
+    bridge.observe_event("test_event", kind="event", metadata={"foo": "bar"})
+    sess = bridge._session
+    event_entries = [e for e in sess.memory.entries if e.kind == 'event']
+    assert len(event_entries) == 1
+    e = event_entries[0]
+    assert e.metadata.get('time_phases') is not None
+    assert len(e.metadata['time_phases']) == 3
+    assert e.metadata.get('foo') == 'bar'  # caller metadata preserved
+
+
+def test_consolidate_event_writes_time_phases(fresh_bridge):
+    """Session.consolidate event tagged с time_phases too."""
+    bridge = fresh_bridge
+    long_text = ("alpha beta gamma delta epsilon zeta eta theta iota kappa "
+                  "lambda mu nu xi omicron pi rho sigma tau")
+    bridge.observe_user_message(long_text)
+    bridge.consolidate(n_replays=3, replay_ticks=5)
+    sess = bridge._session
+    consolidate_entries = [e for e in sess.memory.entries if e.kind == 'consolidation']
+    assert len(consolidate_entries) == 1
+    e = consolidate_entries[0]
+    assert e.metadata.get('time_phases') is not None
+    assert len(e.metadata['time_phases']) == 3
+
+
+# ── Time-anchored query intent detection ────────────────────────────────
+
+
+@pytest.mark.parametrize("msg", [
+    "обычно в это время",
+    "обычно по утрам делаю",
+    "обычно по вечерам устаю",
+    "в это время дня я фокусируюсь",
+    "что обычно в это время?",
+    "по утрам что?",
+    "по вечерам бывает",
+    "по ночам бессонница",
+    "каждое утро завтрак",
+    "каждый вечер прогулка",
+    "каждый день одинаково",
+    "каждую ночь сны",
+    "usually at this time",
+    "usually in the morning",
+    "every morning",
+    "every evening",
+])
+def test_is_time_anchored_query_positive(msg):
+    from src.wave_engine.proxy import _is_time_anchored_query
+    assert _is_time_anchored_query(msg), f"Should detect: {msg}"
+
+
+@pytest.mark.parametrize("msg", [
+    "помнишь когда",         # memory recall, не time anchor
+    "что сейчас",
+    "как погода",
+    "обычно нет",            # «обычно» alone не trigger
+    "",
+    "   ",
+])
+def test_is_time_anchored_query_negative(msg):
+    from src.wave_engine.proxy import _is_time_anchored_query
+    assert not _is_time_anchored_query(msg), f"Should NOT detect: {msg}"
+
+
+# ── Time-anchored handler ──────────────────────────────────────────────
+
+
+def test_handle_time_anchored_sparse_memory_passthrough(fresh_bridge):
+    """Memory < TIME_ANCHOR_MIN_MEMORY → None (passthrough)."""
+    from src.wave_engine.proxy import _handle_time_anchored_query
+    bridge = fresh_bridge
+    bridge.observe_user_message("alpha beta gamma")  # ~3 entries
+    res = _handle_time_anchored_query(bridge, "обычно в это время", "ru")
+    assert res is None
+
+
+def test_handle_time_anchored_returns_card(fresh_bridge):
+    """Memory с time-anchored substantive entries → returns card."""
+    from src.wave_engine.proxy import _handle_time_anchored_query
+    bridge = fresh_bridge
+    # 25+ words чтобы accumulate memory
+    long_text = (
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa "
+        "lambda mu nu xi omicron pi rho sigma tau upsilon "
+        "phi chi psi omega aleph"
+    )
+    bridge.observe_user_message(long_text)
+    sess = bridge._session
+    # Bump tick чтобы все entries qualify as «не too-recent»
+    sess.tick += 200
+
+    res = _handle_time_anchored_query(bridge, "обычно в это время", "ru")
+    assert res is not None
+    assert res["mode"] == "wave_time_anchor"
+    assert res["mode_name"] == "Ритм"
+    assert res["cards"][0]["type"] == "wave_time_anchored"
+    assert "time_of_day_label" in res["wave_time_anchor"]
+
+
+def test_circular_distance_basic():
+    """Verify _circular_distance correctness."""
+    from src.wave_engine.proxy import _circular_distance
+    import math
+    assert _circular_distance(0, 0) == pytest.approx(0)
+    assert _circular_distance(0, math.pi) == pytest.approx(math.pi)
+    assert _circular_distance(0.1, 2 * math.pi - 0.1) == pytest.approx(0.2, abs=1e-9)
+    assert _circular_distance(0.5, 1.0) == pytest.approx(0.5)
+
+
+def test_humanize_circadian():
+    """Phase → time-of-day label."""
+    from src.wave_engine.proxy import _humanize_circadian
+    import math
+    # 0 rad = midnight (0h)
+    assert "ночью" in _humanize_circadian(0.0)
+    # π/2 rad ≈ 6h (morning)
+    assert "утром" in _humanize_circadian(math.pi / 2)
+    # π rad = 12h (noon, day)
+    assert "днём" in _humanize_circadian(math.pi)
+    # 3π/2 rad = 18h (evening)
+    assert "вечером" in _humanize_circadian(3 * math.pi / 2)
+
+
+# ── try_handle dispatches both Role 1 + Role 4 ────────────────────────
+
+
+def test_try_handle_routes_time_anchor_first(fresh_bridge):
+    """«обычно в это время» — должно matched как Role 4, не Role 1."""
+    bridge = fresh_bridge
+    long_text = (
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa "
+        "lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi"
+    )
+    bridge.observe_user_message(long_text)
+    bridge._session.tick += 200
+    res = bridge.try_handle("обычно в это время")
+    # Either time_anchor matched (preferred) или None (graceful)
+    if res is not None:
+        assert res["mode"] == "wave_time_anchor"
+
+
+def test_try_handle_memory_recall_still_works(fresh_bridge):
+    """«помнишь когда?» — Role 1 still routes correctly."""
+    bridge = fresh_bridge
+    long_text = (
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa "
+        "lambda mu nu xi omicron pi rho sigma"
+    )
+    bridge.observe_user_message(long_text)
+    bridge._session.tick += 100
+    res = bridge.try_handle("помнишь когда?")
+    assert res is not None
+    assert res["mode"] == "wave_recall"

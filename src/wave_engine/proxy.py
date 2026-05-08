@@ -2,7 +2,7 @@
 
 Wave architecture не replacement, а **proxy** между user и main pipeline
 (LLM/tool_picker/etc). Берёт на себя семантические классы где её substrate
-натурально fit (memory recall, state queries, emotional resonance);
+натурально fit (memory recall, time-anchored patterns, emotional resonance);
 остальное — passes через к chat-commands → tool_picker → LLM.
 
 Pattern в `/assist` endpoint:
@@ -16,6 +16,10 @@ Pattern в `/assist` endpoint:
 
 - **Memory recall queries** — «помнишь когда...», «было ли», «вспомни»
   → PhaseMemory.recall surfaces past entries с context, no LLM call.
+- **Time-anchored patterns** — «обычно в это время», «по утрам», «каждый
+  вечер» → filter memory by circadian phase proximity, surface what
+  happened at this time-of-day across past days. Использует TimeWaves
+  (3 биологических channels) что substrate уже tracks через `sync_to_now`.
 
 ## Design principles
 
@@ -31,6 +35,7 @@ Pattern в `/assist` endpoint:
 from __future__ import annotations
 
 import logging
+import math
 import re
 from typing import Optional, TYPE_CHECKING
 
@@ -183,6 +188,169 @@ def _handle_memory_query(bridge: "WaveBridge", message: str,
     }
 
 
+# ── Time-anchored pattern surfacing (Role 4) ────────────────────────────
+#
+# TimeWaves substrate (`circadian` 24h, `ultradian` 90min, `infradian` 7d)
+# с `sync_to_now=True` wires phases к wall-clock через `dt.datetime.now()`.
+# Memory entries store `time_phases` snapshot в metadata (см. Session.
+# process_text + Bridge.observe_event). Это дает wave натуральную ability
+# surface «обычно в это время дня» patterns без hand-coded morning_briefing.
+#
+# Filter window CIRCADIAN_PHASE_WINDOW = 0.3 rad ≈ 17° ≈ ~1.1 hour матч
+# вокруг current circadian phase. Достаточно tight чтобы «утром» не
+# accidentally захватывало вечер, но достаточно wide чтобы early-morning
+# vs mid-morning entries shared.
+
+_TIME_ANCHOR_PATTERNS = (
+    r"\bобычно\s+(в\s+это\s+время|по\s+утрам|по\s+вечерам|по\s+ночам)",
+    r"\bв\s+это\s+время\s+дня\b",
+    r"\bв\s+это\s+время\s+(утром|вечером|днём|ночью)?",
+    r"\bчто\s+обычно\b",
+    r"\bпо\s+утрам\b",
+    r"\bпо\s+вечерам\b",
+    r"\bпо\s+ночам\b",
+    r"\bкаждое\s+утро\b",
+    r"\bкаждый\s+(вечер|день)\b",
+    r"\bкажду[юь]\s+ночь\b",
+    # English (cheap addition):
+    r"\busually\s+(at\s+this\s+time|in\s+the\s+morning|in\s+the\s+evening)\b",
+    r"\bevery\s+(morning|evening|night)\b",
+)
+
+CIRCADIAN_PHASE_WINDOW = 0.3      # rad — ~17° ~ 1.1 hour для 24h period
+TIME_ANCHOR_MIN_MEMORY = 20        # больше чем recall чтобы patterns смогли cluster
+
+
+def _is_time_anchored_query(message: str) -> bool:
+    msg = message.strip().lower()
+    if not msg:
+        return False
+    return any(re.search(p, msg, flags=re.IGNORECASE)
+                for p in _TIME_ANCHOR_PATTERNS)
+
+
+def _circular_distance(a: float, b: float) -> float:
+    """Smallest angular distance between phases на ring [0, 2π]."""
+    d = abs(float(a) - float(b)) % (2 * math.pi)
+    return min(d, 2 * math.pi - d)
+
+
+def _humanize_circadian(phase: float) -> str:
+    """0 rad → midnight, π/2 → 6am, π → noon, 3π/2 → 6pm. Coarse hour mark."""
+    hour = (phase / (2 * math.pi)) * 24.0
+    hour_int = int(hour) % 24
+    if 5 <= hour_int < 12:
+        return f"утром (~{hour_int}ч)"
+    if 12 <= hour_int < 17:
+        return f"днём (~{hour_int}ч)"
+    if 17 <= hour_int < 22:
+        return f"вечером (~{hour_int}ч)"
+    return f"ночью (~{hour_int}ч)"
+
+
+def _handle_time_anchored_query(bridge: "WaveBridge", message: str,
+                                  lang: str) -> Optional[dict]:
+    """Surface memory entries что произошли в same circadian phase в past."""
+    sess = bridge.session
+    if len(sess.memory) < TIME_ANCHOR_MIN_MEMORY:
+        log.debug("[wave_proxy] time_anchor: memory too sparse (%d < %d)",
+                   len(sess.memory), TIME_ANCHOR_MIN_MEMORY)
+        return None
+
+    current_tw = sess.time_waves.phases()
+    current_circadian = float(current_tw[0])
+
+    # Filter memory by circadian phase proximity + substantive
+    candidates = []
+    for entry in sess.memory.entries:
+        meta = entry.metadata or {}
+        tp = meta.get('time_phases')
+        if not tp or len(tp) < 1:
+            continue  # entry без time anchor — skip (saved before this code landed)
+        entry_circadian = float(tp[0])
+        dist = _circular_distance(current_circadian, entry_circadian)
+        if dist > CIRCADIAN_PHASE_WINDOW:
+            continue
+        word = (entry.word or '').strip()
+        if len(word) < RECALL_MIN_WORD_LEN:
+            continue
+        source = meta.get('source')
+        if (source not in ('user', 'assistant')
+                and entry.kind not in (
+                    'event', 'feedback', 'thinking_action', 'consolidation')):
+            continue
+        # Skip too-recent — same-day entries don't qualify as «обычно»
+        age_ticks = sess.tick - entry.tick
+        if age_ticks < RECALL_RECENCY_TICK_THRESHOLD:
+            continue
+        candidates.append((entry, dist))
+
+    if not candidates:
+        log.debug("[wave_proxy] time_anchor: no past entries в circadian window")
+        return None
+
+    # Rank by phase similarity (resonance match) within time-filtered set
+    scored = [
+        (sess.memory.circular_similarity(sess.resonator.phases,
+                                           e.phases_snapshot), e, d)
+        for e, d in candidates
+    ]
+    scored.sort(key=lambda x: -x[0])
+    top = scored[:3]
+
+    # Format
+    sections = []
+    for sim, entry, time_dist in top:
+        meta = entry.metadata or {}
+        source = meta.get('source', entry.kind)
+        emoji = {
+            'user':            '🗣️',
+            'assistant':       '🤖',
+            'feedback':        '👍',
+            'thinking_action': '🧠',
+            'consolidation':   '💤',
+            'event':           '📌',
+        }.get(source, '🔹')
+        title = (f"«{entry.word}»" if source in ('user', 'assistant')
+                  else entry.word)
+        # Time distance в минутах (circadian window ~1.1h max)
+        time_min = (time_dist / (2 * math.pi)) * 24 * 60
+        subtitle_bits = [
+            _format_age(sess.tick - entry.tick),
+            f"±{int(time_min)}мин от текущего часа",
+            f"sim {sim:.2f}",
+        ]
+        sections.append({
+            "emoji": emoji,
+            "title": title,
+            "subtitle": " · ".join(subtitle_bits),
+            "kind": "highlight",
+        })
+
+    intro_when = _humanize_circadian(current_circadian)
+    intro = (f"🕐 Обычно {intro_when}:" if lang == 'ru'
+              else f"🕐 Usually around this time ({intro_when}):")
+
+    return {
+        "text":      intro,
+        "intro":     intro,
+        "mode":      "wave_time_anchor",
+        "mode_name": "Ритм",
+        "cards": [{
+            "type":     "wave_time_anchored",
+            "sections": sections,
+        }],
+        "graph_updated": False,
+        "chat_command":  "wave_time_anchor",
+        "wave_time_anchor": {
+            "current_circadian":  current_circadian,
+            "matches_in_window":  len(candidates),
+            "memory_size":        len(sess.memory),
+            "time_of_day_label":  intro_when,
+        },
+    }
+
+
 # ── Public entry — dispatcher ────────────────────────────────────────────
 
 def try_handle(bridge: "WaveBridge", message: str,
@@ -190,17 +358,25 @@ def try_handle(bridge: "WaveBridge", message: str,
     """Wave first-responder. Returns response dict если handled, else None.
 
     Currently dispatches:
-        - Memory recall queries → _handle_memory_query
+        - Memory recall queries → _handle_memory_query (Role 1)
+        - Time-anchored queries → _handle_time_anchored_query (Role 4)
 
     Future roles (per INTEGRATION.md §C+D Phase 3'):
-        - Self-state queries («как я?» — wave-driven coherence + recall)
-        - Emotional check-ins (resonance с past similar moments)
+        - Self-state queries («как я?» — currently overlaps с chat-command,
+          deferred until canonical path decided)
+        - Emotional check-ins (resonance с past similar emotional moments)
 
     Always graceful — exceptions logged, returns None для passthrough.
+    Order matters: time_anchored matches narrower phrases чем memory_query,
+    проверяется first чтобы «обычно в это время помнишь...» mapped correctly.
     """
     if not message or not message.strip():
         return None
     try:
+        if _is_time_anchored_query(message):
+            handled = _handle_time_anchored_query(bridge, message, lang)
+            if handled is not None:
+                return handled
         if _is_memory_query(message):
             return _handle_memory_query(bridge, message, lang)
     except Exception as e:

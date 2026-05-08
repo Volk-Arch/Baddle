@@ -141,7 +141,8 @@ class Session:
                 'source_tick': int(entry.tick),
             })
 
-        # Tag consolidation event в memory чтобы оно было visible в timeline
+        # Tag consolidation event в memory чтобы оно было visible в timeline.
+        # time_phases captured так же как в process_text (Role 4 anchor).
         self.memory.add(
             word=f'consolidate_{n_replays}x{replay_ticks}',
             phases=self.resonator.phases,
@@ -152,6 +153,7 @@ class Session:
             metadata={
                 'n_replays': n_replays,
                 'replay_ticks': replay_ticks,
+                'time_phases': self.time_waves.phases().tolist(),
                 'replayed': replayed,
             },
         )
@@ -206,12 +208,15 @@ class Session:
             self.distinctness_history.append(dist)
 
             if self.adapter.at_peak() and self.adapter.current_word:
+                # Time anchor — circadian/ultradian/infradian phase snapshot
+                # для time-conditioned recall (Role 4 «обычно в это время»).
                 self.memory.add(
                     word=self.adapter.current_word,
                     phases=self.resonator.phases,
                     coherence=coh,
                     distinctness=dist,
                     tick=self.tick,
+                    metadata={'time_phases': time_phases.tolist()},
                 )
 
             event = self.generator.observe()

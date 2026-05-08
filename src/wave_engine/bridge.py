@@ -188,7 +188,11 @@ class WaveBridge:
             sess.coherence_history.append(coh)
             sess.distinctness_history.append(dist)
 
-            # Store с specified kind + metadata
+            # Store с specified kind + metadata + time anchor.
+            # time_phases (circadian/ultradian/infradian) snapshot enables
+            # time-conditioned recall (Role 4 «обычно в это время»).
+            event_metadata = dict(metadata or {})
+            event_metadata.setdefault('time_phases', time_phases.tolist())
             sess.memory.add(
                 word=name.strip(),
                 phases=sess.resonator.phases,
@@ -196,7 +200,7 @@ class WaveBridge:
                 distinctness=dist,
                 tick=sess.tick,
                 kind=kind,
-                metadata=metadata or {},
+                metadata=event_metadata,
             )
 
             # Generator observe для emission detection
