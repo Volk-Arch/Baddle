@@ -408,6 +408,15 @@ class РГК:
         self.u_exp_vec    = VectorEMA([0.5, 0.5, 0.5, 0.5, 0.5], decay=Decays.EXPECTATION_VEC)
         self.hrv_base_tod = {t: EMA(0.0, decay=Decays.HRV_BASELINE,
                                      seed_on_first=True) for t in _TOD}
+        # TD #5 closed: per-user adaptive RMSSD baseline (ms scale).
+        # Fed continuously through u_hrv; seeded на first observation.
+        # Replaces hardcoded 80ms константу для stress/obs normalization —
+        # athlete's 60ms baseline ≠ elderly user's 30ms baseline. Personal
+        # rolling baseline corrects that bias. Decay HRV_BASELINE (0.99 → ~7d).
+        # bounds=(None, None) — RMSSD не в [0,1], default clamp убрал бы значения.
+        self.rmssd_baseline = EMA(80.0, decay=Decays.HRV_BASELINE,
+                                    bounds=(None, None),
+                                    seed_on_first=True)
 
         # System self-prediction baseline
         self.s_exp_vec = VectorEMA([0.5, 0.5, 0.5, 0.5, 0.5], decay=Decays.SELF_EXPECTATION)
@@ -899,8 +908,16 @@ class РГК:
         """
         if rmssd is not None:
             self.hrv_rmssd = float(rmssd)
+            # TD #5: feed personal RMSSD baseline EMA. Slowly accumulates
+            # user's typical RMSSD (HRV_BASELINE decay ~7d) — corrects
+            # hardcoded 80ms bias для athlete vs elderly populations.
+            self.rmssd_baseline.feed(float(rmssd))
+            # Adaptive baseline для stress derivation (fallback 80ms если
+            # baseline ещё не seeded — first observation flow).
+            baseline = (float(self.rmssd_baseline.value)
+                        if self.rmssd_baseline._seeded else 80.0)
             if stress is None:
-                stress = clamp01(1.0 - float(rmssd) / 80.0)
+                stress = clamp01(1.0 - float(rmssd) / max(baseline, 1.0))
         if coherence is not None:
             self.hrv_coherence = clamp01(float(coherence))
             self.hrv_base_tod[self._current_tod()].feed(self.hrv_coherence)
@@ -915,7 +932,10 @@ class РГК:
         if stress is not None:
             obs["hrv_stress"] = self.hrv_stress
         if rmssd is not None:
-            obs["hrv_rmssd"] = clamp01(float(rmssd) / 80.0)
+            # Adaptive: normalize RMSSD к personal baseline (TD #5).
+            base = (float(self.rmssd_baseline.value)
+                    if self.rmssd_baseline._seeded else 80.0)
+            obs["hrv_rmssd"] = clamp01(float(rmssd) / max(base, 1.0))
         if obs:
             self.update_personal(obs)
         self.tick_u_pred()
@@ -1397,6 +1417,9 @@ class РГК:
             "hrv_baseline_by_tod": {t: (round(float(self.hrv_base_tod[t].value), 3)
                                           if self.hrv_base_tod[t]._seeded else None)
                                       for t in _TOD},
+            # TD #5: per-user RMSSD baseline (ms scale). None если ещё не seeded.
+            "rmssd_baseline_ms": (round(float(self.rmssd_baseline.value), 1)
+                                    if self.rmssd_baseline._seeded else None),
             "reality":   round((proj["dopamine_gain"] + proj["serotonin_hysteresis"]) / 2.0, 3),
             "surprise":  round(float(proj["surprise"]), 3),
             "imbalance": round(float(proj["imbalance"]), 3),
@@ -1494,6 +1517,15 @@ class РГК:
             else:
                 ema.value = clamp01(float(v))
                 ema._seeded = True
+        # TD #5: restore adaptive RMSSD baseline. Strict — Rule 10 no
+        # backward compat; old saves без поля fail loud, fresh re-init OK.
+        rb = d["rmssd_baseline_ms"]  # KeyError signals stale state.json
+        if rb is None:
+            self.rmssd_baseline.value = 80.0
+            self.rmssd_baseline._seeded = False
+        else:
+            self.rmssd_baseline.value = float(rb)
+            self.rmssd_baseline._seeded = True
         # `hrv` — None когда HRV не запущен (легитимная runtime variability,
         # не legacy compat).
         hrv = d.get("hrv") or {}
@@ -1836,6 +1868,8 @@ class РГК:
                 "hrv_baseline_by_tod": {t: (float(self.hrv_base_tod[t].value)
                                             if self.hrv_base_tod[t]._seeded else None)
                                         for t in _TOD},
+                "rmssd_baseline_ms": (float(self.rmssd_baseline.value)
+                                        if self.rmssd_baseline._seeded else None),
                 "vector":    [float(x) for x in vec.tolist()],
                 "surprise":  float(sl - ref),
                 "surprise_vec": [float(x) for x in surprise_vec.tolist()],

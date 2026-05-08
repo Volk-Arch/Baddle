@@ -167,13 +167,20 @@ def calculate_hrv_metrics(rr_intervals: List[float]) -> Dict[str, Optional[float
 
 # ── Stress/Coherence normalization for Baddle ──
 
-def hrv_to_baddle_state(metrics: Dict) -> Dict:
+def hrv_to_baddle_state(metrics: Dict,
+                          baseline_ms: Optional[float] = None) -> Dict:
     """Convert HRV metrics to Baddle state params (0-1 range).
 
     Returns:
-      stress ∈ [0,1] — 0 calm, 1 stressed (from 1/RMSSD)
+      stress ∈ [0,1] — 0 calm, 1 stressed (from 1/RMSSD relative к baseline)
       coherence ∈ [0,1] — already normalized
       energy_recovery ∈ [0,1] — suggests daily energy level
+
+    Args:
+      metrics: dict с rmssd / coherence / heart_rate / lf_hf_ratio
+      baseline_ms: per-user adaptive RMSSD baseline (TD #5). Если None —
+         lazy-fetch из RGK; final fallback 80ms (healthy young adult median)
+         когда RGK недоступен или baseline ещё не seeded.
 
     Used by `/hrv/metrics` UI endpoint. Substrate feed идёт через
     SensorStream → rgk.refresh_hrv_from_stream() (см. TD #7).
@@ -181,19 +188,34 @@ def hrv_to_baddle_state(metrics: Dict) -> Dict:
     rmssd = metrics.get('rmssd')
     coherence = metrics.get('coherence')
 
-    # Stress from RMSSD: ~20ms = high stress, ~80ms = low stress
+    # Adaptive baseline (TD #5): personal RMSSD median replaces hardcoded
+    # 80ms — корректирует bias для athlete (60ms) vs elderly (30ms) populations.
+    if baseline_ms is None:
+        try:
+            from ..substrate.rgk import get_global_rgk
+            ema = get_global_rgk().rmssd_baseline
+            if ema._seeded:
+                baseline_ms = float(ema.value)
+        except Exception:
+            pass
+    if baseline_ms is None or baseline_ms <= 0:
+        baseline_ms = 80.0  # fallback — healthy young adult median
+
+    # Stress: 0 на baseline, увеличивается as RMSSD drops below
     if rmssd is not None:
-        stress = clamp01(1.0 - (rmssd / 80.0))
+        stress = clamp01(1.0 - (rmssd / baseline_ms))
     else:
         stress = None
 
-    # Energy recovery estimate from RMSSD + coherence
+    # Energy recovery: scaled relative к personal baseline.
+    # Below 30% of baseline = low recovery; at baseline = full recovery (1.0).
+    low = 0.3 * baseline_ms  # personal "low end" threshold
+    rng = max(baseline_ms - low, 1.0)
     if rmssd is not None and coherence is not None:
-        # Typical healthy: RMSSD 30-80ms
-        rmssd_score = clamp01((rmssd - 15.0) / 65.0)
+        rmssd_score = clamp01((rmssd - low) / rng)
         energy_recovery = 0.5 * rmssd_score + 0.5 * coherence
     elif rmssd is not None:
-        energy_recovery = clamp01((rmssd - 15.0) / 65.0)
+        energy_recovery = clamp01((rmssd - low) / rng)
     else:
         energy_recovery = 0.5  # unknown
 
@@ -204,6 +226,7 @@ def hrv_to_baddle_state(metrics: Dict) -> Dict:
         'rmssd': rmssd,
         'heart_rate': metrics.get('heart_rate'),
         'lf_hf_ratio': metrics.get('lf_hf_ratio'),
+        'baseline_ms': baseline_ms,
     }
 
 
