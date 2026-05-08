@@ -1,225 +1,319 @@
 # wave_mvp_free — relation-primitive wave architecture
 
-Принцип: в мозге нет magic strengths (`K=20`, `lr=0.05`, etc.). Архитектура
-работает только на **relations** (ontology `[1]` различие первично) и
-emergence через dynamics — без констант силы.
+Параметр-free резонатор на coupled oscillators с биологически
+обоснованными architectural ingredients. Реализует онтологический principle
+«различие первично» через минимальные topology choices без magic strengths.
 
-## Onтологическая база (examples/ontology-v3.json)
+## Онтологический фундамент
+
+Система — implementation онтологии разворачивания (`examples/ontology-v3.json`).
+Каждый primitive ontology node маппится в конкретный architectural element:
 
 | Узел | Принцип | Реализация |
 |---|---|---|
-| `[1]` Различие первично | Primitive = relation, не object | State = pairwise differences |
-| `[3]` Можно всё → стало одно | Главная операция collapse | Phase advance per tick |
-| `[4]` A ≠ A — внутренняя асимметрия | Drives motion | Internal recurrence через W_internal |
-| `[5]` A ≠ B — было и стало | Gives direction | sin(channel_phase − osc_phase) |
-| `[8]` Время = счётчик стабилизаций | Tick = collapse event | Single tick = single update |
-| `[35]` Резонатор настраивается | Calibration, не storage | W matrices adaptive |
-| `[40]` Голография | Past leaves shadow | W tracks correlation history |
+| `[1]` Различие первично | Primitive = relation, не object | State = matrix relations через phases + W |
+| `[3]` Можно всё → стало одно | Главная операция collapse | Phase advance per tick + emission events |
+| `[4]` A ≠ A — внутренняя асимметрия | Drives motion | STDP cross-time plasticity + intrinsic velocity |
+| `[5]` A ≠ B — направление | Sync error | sin(phase_j − phase_i) coupling |
+| `[8]` Время = счётчик стабилизаций | Tick = collapse event | TimeWaves + per-tick discrete update |
+| `[10]` Бытие = акт выбора | Branch trying | Predictive rollout (snapshot/restore) |
+| `[16]` Конус — геометрия разворачивания | Apex/base/focus | Phase coupling pulls к focus phase |
+| `[19]` Фокус — точка стабилизации | Стало одно | Focus emission events |
+| `[32]` Коллапс = выбор пути | Discrete commit | Emission with cooldown |
+| `[35]` Резонатор настраивается | Calibration не storage | Adaptive W matrices |
+| `[37]` Внимание = акт сужения конуса | Attention | Coherence-driven emission threshold |
+| `[40]` Голография | Past leaves shadow | W matrices retain Hebbian patterns |
 
-## Architecture (`core.py`)
-
-`RelationalResonator`:
-- **Только параметры:** `n_units`, `n_channels` (топология)
-- **Plasticity rate:** `1/√N` — natural separation timescales от topology
-- **Веса init:** Xavier `1/√fan-in`
-- **Никаких** explicit `K`, `lr`, `freq_band`, `noise`, `kernel_sigma`
-
-Triadic primitive per tick:
-1. **distinct()** — pairwise differences `sin(φ_j − φ_i)`
-2. **tension()** — drive accumulation `(W * distinct).sum(axis=1)`
-3. **collapse()** — phase advance + Hebbian `(cos(diff) − W) × 1/√N`
-
-`TimeWaves` — биологические rhythm channels (`[8]` время = счётчик стабилизаций):
-- Periods: circadian (24h), ultradian (90 min), infradian (week)
-- Это **physical reality** биологии, не tuning constants
-- 3 phase channels coupled к resonator через regular W_in mechanism
-- В demo: simulated time advance (1 sec/tick → full circadian в ~24k ticks)
-
-## Behavioral validation (`behavioral_test.py`)
-
-Тесты против ontology criteria, **не AUC classifier**.
+## Архитектура
 
 ```
-✅ A≠A (internal asymmetry):     phase drift 1.5 rad без input через recurrent W_internal
-✅ A≠B (pairwise differentiation): distinctness preserved 0.507 → 0.507
-❌ Collapse (стало одно):         R ~0.11 weak — symmetric Kuramoto bifurcation
-✅ Distinguishability:            different inputs → different attractors
-                                  (signature dist 0.76-0.90 на rotating с STDP)
-⚠ Holography:                    W matrices stabilize (leaky integrator equilibrium)
-                                  vs. saturating Hebbian — preserves nuances
+                    Внешние каналы (sensory входы)
+                              │
+                              ▼
+                  ┌────────────────────────┐
+                  │  StreamingPhaseAdapter  │  text → phase channels
+                  └────────────┬───────────┘
+                               │ phases (rad)
+       TimeWaves ──── ───────► concat ◄────── WaveGenerator
+       (24h/90min/7d)          │              feedback echo
+                               ▼
+       ┌──────────────────────────────────────────────┐
+       │             RelationalResonator               │
+       │  ┌────────────────────────────────────────┐  │
+       │  │  N coupled oscillators (E/I 80/20)     │  │
+       │  │  Phase coupling Kuramoto sin/cos       │  │
+       │  │  STDP cross-time plasticity            │  │
+       │  │  Dale's law per source column          │  │
+       │  │  Local connectivity (ring + Gaussian)  │  │
+       │  │  Homeostatic synaptic scaling          │  │
+       │  │  Intrinsic velocity per oscillator     │  │
+       │  └────────────────────────────────────────┘  │
+       └──────────────────────┬───────────────────────┘
+                              │ phases + W matrices
+                ┌─────────────┴─────────────┐
+                ▼                           ▼
+        ┌──────────────┐            ┌────────────────┐
+        │  PhaseMemory │            │ WaveGenerator  │
+        │  snapshots + │            │  focus events  │
+        │  recall      │            │  dissonance    │
+        └──────────────┘            │  recall        │
+                                    │  predictive    │
+                                    │  rollout       │
+                                    └────────────────┘
 ```
 
-Collapse weak — fundamental ограничение symmetric coupling (нужны heterogeneous
-excitatory/inhibitory types для symmetry breaking). STDP добавил causal asymmetry
-к plasticity — distinguishability вырос 2-3× (0.27 → 0.90 на rotating).
+## Architectural ingredients — что и почему
 
-## STDP — cross-time plasticity (`[4]` A≠A)
+### 1. Relations primitive (`RelationalResonator`)
 
-Asymmetric Hebbian via cross-time correlation:
-```python
-# pre = j's previous tick state, post = i's current state
-W_ij ← cos(prev_phase_j − current_phase_i)  # leaky integrator
-```
+Состояние системы — не объекты с свойствами, а **матрица отношений**.
+Phases на круге выводятся из weighted relations с другими нодами и каналами.
 
-Естественно asymmetric (`W_ij ≠ W_ji`) — strengthens когда j leads i causally.
-Никаких magic constants — только tracking `prev_phases` per tick + same plasticity
-rate `1/√N`.
+Per-tick triadic primitive:
+- `distinct()` — pairwise differences `sin(φ_j − φ_i)` ∈ [-1, 1]
+- `tension()` — drive accumulation `(W * distinct).sum(axis=1)`
+- `collapse()` — phase advance + Hebbian update
 
-## Generator — output side (`generator.py`)
+Это `[1]` ontology — nothing precedes ability к различению.
 
-Замыкает loop: resonator state → emission events. Параметр-free thresholds
-через relative quantiles + z-scores (mathematical conventions, не magic strengths):
+### 2. Phase coupling (Kuramoto canonical)
 
-- **focus** — coherence > running 75th quantile + recent stable
-- **dissonance** — coherence > 2σ below recent mean
-- **recall** — top memory match > rest_mean + 2σ outlier (spontaneous)
-- **rollout** — snapshot → simulate forward → restore (без mutation)
+Drive = `Σ W_ij × sin(channel_j − osc_i) + intrinsic_velocity_i`
 
-5/5 generator behavioral tests pass.
+Не amplitude coupling (просто modulation angular velocity), а **phase
+coupling** что pulls oscillator phase к channel phase. Реализует `[5]`
+A≠B — pairwise difference dictates direction.
 
-## Heterogeneous E/I types (Dale's law)
+### 3. STDP — cross-time plasticity
 
-Каждый осциллятор assigned excitatory или inhibitory на init —
-80/20 cortical biology ratio. Sign consistent на всех outgoing connections:
-- E source → column W_internal[:, j] all positive
-- I source → column negative
-- W_in (channels = thalamic relay) all positive (sensory excitatory)
+`W_ij ← cos(prev_phase_j − current_phase_i)` через leaky integrator.
 
-Это разрешает symmetric Kuramoto bifurcation. Demo R удвоился (0.08 → 0.25).
+Естественно asymmetric (`W_ij ≠ W_ji`) — strengthens когда j leads i
+causally. Без causal asymmetry symmetric Hebbian создает bifurcation.
+Реализует `[4]` A≠A — внутренняя асимметрия запускает движение.
 
-## Intrinsic velocity (Kuramoto natural diversity)
+### 4. Heterogeneous E/I types (Dale's law)
 
-Каждый осциллятор имеет own drift rate ~ N(0, 1/√(2π)) ≈ 0.4 — без этого
+80% excitatory, 20% inhibitory — биологический cortical ratio. Каждый
+neuron имеет consistent sign на исходящих связях:
+- E source → column W[:, j] all positive (release glutamate everywhere)
+- I source → column W[:, j] all negative (release GABA everywhere)
+- Channels (sensory thalamic relay) → all positive
+
+Реализует биологическую константу cortex, не tuning strength.
+
+### 5. Intrinsic velocity (Kuramoto natural diversity)
+
+Каждый oscillator имеет own drift rate `~ N(0, 1/√(2π)) ≈ 0.4`. Без этого
 система frozen без external drive. Heterogeneous natural rates → Kuramoto
 critical phase transition possible.
 
-## Homeostatic synaptic scaling
+Scale `1/√(2π)` — peak height standard normal density, dimensionless
+mathematical convention.
+
+### 6. Homeostatic synaptic scaling
 
 После каждого Hebbian update — row L2 norm нормализуется к 1. Без этого
 weights saturate к ±1, total drive растёт неограниченно → phase
-instability. С нормализацией каждый осциллятор receives bounded total
-drive. Биологически — synaptic scaling preserves firing rate homeostasis.
+instability. С нормализацией каждый osc receives bounded total drive.
 
-## Local connectivity (ring + Gaussian)
+Биологически — synaptic scaling preserves firing rate homeostasis.
 
-Биологически кортекс имеет cortical microcircuit — neurons connect к
-spatial neighbors, не all-to-all. Ring topology: osc i на угле 2π·i/N.
-Gaussian distance decay с characteristic length √N angular spacings.
-Не magic — topology-derived geometry.
+### 7. Local connectivity (cortical microcircuit)
+
+Биологически кортекс имеет microcircuit — neurons connect к spatial
+neighbors, не all-to-all. Ring topology: osc i на угле `2π·i/N`. Gaussian
+distance decay с characteristic length `√N` angular spacings.
+
+`locality_mask = exp(-0.5 × (angular_distance / char_length)²)`
 
 Mask applied к initial W_internal + к Hebbian update → distant connections
-не учатся, preserving microcircuit structure. Это allows local patterns
-без global sync (biologically realistic — functional clusters в кортексе).
+не учатся, preserving microcircuit structure. Allows local patterns
+без global sync (functional clusters).
 
-## Прогресс через layers
+### 8. TimeWaves (biological rhythms)
 
-Demo R evolution через session:
-```
-Start (basic relations):              0.08
-+ STDP:                                0.14
-+ Heterogeneous E/I types:             0.22
-+ Intrinsic velocity:                  0.14
-+ Homeostatic scaling:                 0.30
-+ Local connectivity (ring):           0.35
-```
+Three rhythm channels с физическими periods:
+- circadian (24h day/night)
+- ultradian (90min focus/rest)
+- infradian (week)
 
-7/7 reverse recall preserved через все changes.
+Periods — physical reality biology, не tuning. Coupled к resonator через
+regular W_in mechanism. `sync_to_now=True` синхронизирует с реальным
+часом дня. Реализует `[8]` ontology.
 
-## Multi-task AUC test — honest negative result
+### 9. Loop closure (emission feedback)
 
-`multi_task.py` запускает 5 scenarios × 5 detectors AUC matrix. Naive
-`modality_var` тривиально perfect (1.0) потому что `cos(coherent rotating)`
-дает uniform values → block means equal → variance 0.
-
-Wave detectors (wave_R, wave_D) AUC < 0.5 — fires opposite direction.
-Coherent rotating drives uniform → less Hebbian variability → low R.
-Conflict scenarios → diverse drive → more learning → higher R/D.
-
-**Wave architecture измеряет «engagement / learning activity», не
-«coherence vs conflict» binary.** Это different observable.
-
-Real wave generality не в AUC test — в functional capabilities что
-naive stats не имеют:
-- Reverse recall (100% chronological reconstruction)
-- Predictive rollout (snapshot/restore)
-- Spontaneous emissions (focus/dissonance/recall events)
-- Loop closure (self-referential feedback)
-- Holographic memory (W matrices retain shadow)
-
-## Loop closure — emission feedback
-
-Generator emits → следующие 50 ticks resonator слышит **свой выход** через
-6 dedicated feedback channels. Это `[10]` бытие = вечный акт выбора +
+После emission first 6 phases of event populate dedicated feedback channels
+на 50 ticks (echoic memory window). Это `[10]` бытие = акт выбора +
 Friston active inference loop в minimal form.
 
-Architecture: 33 total channels = 24 input + 3 time + 6 feedback. После
-emission первые 6 phases of event populate feedback channels на 50 ticks.
-Без active emission — zeros.
+System «слышит» свой собственный output — self-referential dynamics.
 
-## Что показал результат
+### 10. WaveGenerator (output side)
 
-**4/5 ontological criteria passed без констант силы.** Это significant — architecture проявляет primitive ontology properties используя только topology + relational dynamics.
+Замыкает loop: state → emission events. Параметр-free thresholds через
+relative quantiles + z-scores (mathematical conventions):
 
-**Single failed criterion — collapse.** R остаётся ~0.11 (random level для 64 oscillators) даже при coherent input.
+- **focus** — coherence > running 75th quantile + recent stable
+- **dissonance** — coherence > 2σ below recent mean
+- **recall** — top memory match > rest_mean + 2σ outlier
+- **rollout** — snapshot → simulate forward → restore (без mutation)
 
-**Корень:** symmetric Hebbian + symmetric coupling → bifurcation symmetric. Никакого механизма symmetry breaking. Random initial W means половина nodes pulled toward channel phase, половина anti-toward → cancellation в global R.
+## Биологические аналоги
 
-**Это validates ontology `[4]`:** «A ≠ A — внутренняя асимметрия запускает движение». Без causal asymmetry (STDP — pre-before-post)
-система не достигает global collapse даже с right primitives.
+| Architectural element | Biological counterpart |
+|---|---|
+| Phase coupling | Synaptic transmission with phase-locking |
+| STDP cross-time | Spike-timing-dependent plasticity |
+| Dale's law signs | Glutamate (excitatory) / GABA (inhibitory) consistent release |
+| Intrinsic velocity | Neuron's intrinsic firing rate from membrane dynamics |
+| Homeostatic scaling | Synaptic homeostasis preserving firing rate |
+| Local connectivity | Cortical microcircuit (V1/A1/etc local clusters) |
+| Ring topology | Pinwheel / orientation map cortical organization |
+| TimeWaves | Suprachiasmatic nucleus (SCN) circadian + locus coeruleus arousal |
+| Feedback echo | Cortico-thalamic-cortical loop, echoic memory |
+| Phase memory | Hippocampal phase precession + replay |
+| Focus emission | Sustained attention / cognitive lock |
+| Dissonance event | Mismatch negativity (ERP component) |
+| Spontaneous recall | DMN-driven memory surface |
+| Predictive rollout | Active inference / mental simulation |
 
-## Ingredients для full collapse (точки роста)
+## Что система делает
 
-Без magic strengths, но **architectural ingredients:**
+**Functional capabilities:**
 
-1. **STDP (asymmetric plasticity)** — pre fires before post strengthens, vice versa weakens. Реализует `[4]` A≠A через causal directionality.
+1. **Slow text streaming** — sentence-transformer encodes слово,
+   slerp interpolation between consecutive embeddings даёт smooth phase
+   evolution per channel.
 
-2. **Heterogeneous unit types** — некоторые osc only positive coupling (excitatory), некоторые only negative (inhibitory). Topology choice не magic strength.
+2. **Phase-coupled integration** — каналы pulls oscillators к
+   их phases через W_in. Internal W_internal coupling создаёт network
+   dynamics. Hebbian учит patterns.
 
-3. **Homeostatic synaptic scaling** — global activity tracked, weights normalize если total отклоняется от baseline. Self-regulating, не magic baseline.
+3. **Memory accumulation** — phase snapshots stored at-peak per word.
+   Circular similarity recall — finds entries closest к current resonator state.
 
-4. **Multi-stream parallel input** — thalamic-cortical loops с asymmetric coupling. Initial spread breaking symmetry.
+4. **Reverse recall (chronological reconstruction)** — given current
+   phases, retrieve stored memory entries sorted chronologically. **100%
+   match на 7-word phrases в demo** даже при distributed memory.
 
-Эти не magic strengths — это **architectural ingredients** что биология имеет.
+5. **Spontaneous resonance detection** — z-score outlier match: top
+   memory similarity significantly above rest of memory → surface это.
 
-## Comparison с parametric (`wave_mvp/`)
+6. **Focus emission** — когда coherence stable + above quantile →
+   эмиттит discrete event. Это «collapse moment» в ontology.
 
-`wave_mvp` достигает AUC=1.0 в multi-task через tuned параметры (`K=30`,
-`lr=0.05`, `freq-aligned routing` с `kernel_sigma=0.3`). Эти tuning choices
-компенсируют biological mechanisms которые мы не моделируем.
+7. **Dissonance detection** — coherence sharply drops below recent
+   baseline → эмиттит mismatch event.
 
-**Trade-off:**
+8. **Predictive rollout** — snapshot full state, simulate forward с
+   hypothetical input, restore. «Что было бы если...» без commitment.
 
-| | wave_mvp | wave_mvp_free |
+9. **Loop closure feedback** — emission output feeds обратно как
+   input next 50 ticks. Self-referential dynamics — система отвечает
+   на собственные events.
+
+10. **Holographic memory** — каждый «да» оставляет shadow в W matrices.
+    Past patterns affect future dynamics через learned weights.
+
+## Design philosophy — никаких magic strengths
+
+Все scaling decisions либо:
+- **Topology-derived** (`1/√fan-in`, `1/√N`, `√N` characteristic lengths)
+- **Mathematical conventions** (unit row norm, z-score 2σ outlier)
+- **Statistical primitives** (Xavier init, peak normal density)
+- **Biological constants** (80/20 E/I ratio, 24h circadian period)
+
+Никаких arbitrary tuning parameters: `K=20`, `lr=0.05`, `freq_band`, etc.
+
+| Parameter | Source | Scale |
 |---|---|---|
-| Magic strengths | ~10 const tuned | 0 (только topology) |
-| Multi-task AUC | 1.000 | n/a (не AUC test) |
-| Behavioral primitives | implicit | 4/5 explicit ✓ |
-| Collapse achieved | yes | weak |
-| Ontologically honest | partially | fully |
+| Plasticity rate | topology | `1/√N` |
+| W init | Xavier convention | `1/√fan-in` |
+| Intrinsic velocity | normal density peak | `1/√(2π)` ≈ 0.4 |
+| E/I ratio | cortical biology | 0.8 |
+| Local char length | random graph | `√N` spacings |
+| Row norm target | unit convention | 1 |
+| Emission threshold | quartile | 75th percentile |
+| Spontaneous threshold | z-score | 2σ outlier |
+| Anti-duplicate | similarity | 0.95 |
+| Feedback duration | echoic memory | 50 ticks |
+| TimeWaves periods | physical reality | 24h / 90min / 7d |
 
 ## Файлы
 
-- `core.py` — `RelationalResonator` + `TimeWaves` (117 LOC actual code)
-- `adapter.py` — text → channel phases via sentence-transformer
-- `memory.py` — phase snapshots + circular similarity recall
-- `generator.py` — emission events (focus / recall / dissonance) + rollout
-- `demo.py` — interactive REPL с full pipeline
-- `behavioral_test.py` — ontology criteria validation
-- `generator_test.py` — generator behavioral tests (5/5 pass)
-- `demo_test.py` — non-interactive smoke test (100% reverse recall)
-- `test.py`, `diagnose.py` — earlier exploration scripts
+```
+core.py             RelationalResonator + TimeWaves        (263 LOC)
+adapter.py          PhaseTextAdapter + StreamingPhaseAdapter (127 LOC)
+memory.py           PhaseMemory + circular similarity recall  (86 LOC)
+generator.py        WaveGenerator + EmissionEvent          (180 LOC)
+demo.py             Interactive REPL с loop closure        (427 LOC)
 
-Run: `python demo.py`, `python behavioral_test.py`, `python generator_test.py`
+behavioral_test.py  Ontology criteria validation
+generator_test.py   Generator behavioral tests (5/5)
+demo_test.py        Non-interactive smoke test
+dynamics_test.py    Loop closure diagnostic
+multi_task.py       AUC matrix (honest negative — see below)
+diagnose.py, test.py  Earlier exploration
+```
 
-## Что это значит для wave architecture
+## Запуск
 
-Parametric prototype **scaffolding** валидирует principles (phase coupling,
-multi-task generality). Parameter-free prototype **honest constraint** —
-показывает где lieconstraints сами и какие architectural ingredients нужны
-для full emergence.
+```bash
+pip install numpy sentence-transformers matplotlib
+python demo.py            # interactive REPL
+python demo_test.py       # smoke test
+python behavioral_test.py # ontology criteria
+python generator_test.py  # generator tests
+python dynamics_test.py   # loop closure diagnostic
+```
 
-**Игоря тезис «в мозге нет констант» partially validated:**
-- Можно architecture без magic strengths (4/5 criteria)
-- Но full functionality требует biological architectural ingredients
-  (STDP, heterogeneous types, homeostasis) — не magic strengths,
-  но also not zero-architecture
+Demo commands:
+- type text → words stream через resonator, memory accumulates
+- `:recall [N]` — top memory matches к current state
+- `:replay` — chronological sequence + reverse recall
+- `:rollout TEXT` — predictive what-if simulation
+- `:spontaneous` — check для strong past pattern resonance
+- `:events` — emission events log
+- `:state` — resonator metrics + relation strengths
+- `:plot` — save state visualization
+- `:test` — auto-run reconstruction test
+
+## Известные ограничения
+
+1. **Full collapse weak** — global coherence R reaches ~0.30 maximum,
+   не 1.0. Symmetric Kuramoto без strong coupling fundamentally limits
+   global sync. Local clusters form через locality mask — это и есть
+   biologically realistic substitute (functional cortical assemblies,
+   не whole-brain sync).
+
+2. **Multi-task AUC test fails** — wave architecture измеряет
+   «engagement / learning activity», не «coherence vs conflict» binary.
+   Naive variance-based stats тривиально perfect на synthetic AUC tests.
+   Wave's value не в AUC — в functional capabilities (recall, rollout,
+   emissions, holography) что naive не имеют.
+
+3. **Echo не sustains indefinitely** — feedback channels active 50 ticks
+   after emission, потом silent until next emission. Не self-amplifying
+   chaos, не fully self-sustaining. Stable эпизодическое поведение.
+
+4. **Initial alignment decays** — high-coherence start (all phases
+   aligned) decays быстрее steady state из-за intrinsic velocity spread.
+   Realistic — biology не starts из идеального alignment.
+
+## Что система is
+
+**Resonant substrate** что:
+- Воспринимает phase patterns через каналы
+- Учит associations через Hebbian + STDP без rate
+- Помнит patterns через distributed W matrices (голография)
+- Эмиттит discrete events на стабилизациях / рассогласованиях /
+  резонансах с памятью
+- Может симулировать что было бы (rollout)
+- Слышит свой собственный output (loop closure)
+- Embedded во временные ритмы (circadian/ultradian/infradian)
+
+Все это в **~1080 LOC actual code** через minimal architectural ingredients
+без magic strengths. Биологически honest, ontologically grounded, functional
+emergence из relations + topology.
