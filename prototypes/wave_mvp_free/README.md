@@ -90,14 +90,40 @@ rate `1/√N`.
 ## Intrinsic velocity (Kuramoto natural diversity)
 
 Каждый осциллятор имеет own drift rate ~ N(0, 1/√(2π)) ≈ 0.4 — без этого
-система frozen без external drive (echo dies в silent input). Heterogeneous
-natural rates → Kuramoto critical phase transition possible.
+система frozen без external drive. Heterogeneous natural rates → Kuramoto
+critical phase transition possible.
 
-Scale 1/√(2π) — physical convention (peak height standard normal density),
-не magic strength.
+## Homeostatic synaptic scaling
 
-Trade-off: больший σ allows spontaneous patterns но разрушает initial
-alignment; меньший σ — система frozen. Sweet spot при 0.4.
+После каждого Hebbian update — row L2 norm нормализуется к 1. Без этого
+weights saturate к ±1, total drive растёт неограниченно → phase
+instability. С нормализацией каждый осциллятор receives bounded total
+drive. Биологически — synaptic scaling preserves firing rate homeostasis.
+
+## Local connectivity (ring + Gaussian)
+
+Биологически кортекс имеет cortical microcircuit — neurons connect к
+spatial neighbors, не all-to-all. Ring topology: osc i на угле 2π·i/N.
+Gaussian distance decay с characteristic length √N angular spacings.
+Не magic — topology-derived geometry.
+
+Mask applied к initial W_internal + к Hebbian update → distant connections
+не учатся, preserving microcircuit structure. Это allows local patterns
+без global sync (biologically realistic — functional clusters в кортексе).
+
+## Прогресс через layers
+
+Demo R evolution через session:
+```
+Start (basic relations):              0.08
++ STDP:                                0.14
++ Heterogeneous E/I types:             0.22
++ Intrinsic velocity:                  0.14
++ Homeostatic scaling:                 0.30
++ Local connectivity (ring):           0.35
+```
+
+7/7 reverse recall preserved через все changes.
 
 ## Loop closure — emission feedback
 

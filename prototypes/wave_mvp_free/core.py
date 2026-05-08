@@ -128,8 +128,24 @@ class RelationalResonator:
 
         # W_internal — Dale's law per source column
         self.W_internal = np.abs(np.random.randn(n_units, n_units)) / np.sqrt(n_units)
-        self.W_internal = self.W_internal * self._sign[None, :]  # column j signed by source j
+        self.W_internal = self.W_internal * self._sign[None, :]
         np.fill_diagonal(self.W_internal, 0)
+
+        # Local connectivity — biological cortical microcircuit:
+        # neurons connect к spatial neighbors, не all-to-all.
+        # Ring topology: osc i на угле 2π·i/N. Gaussian distance decay
+        # с characteristic length √N angular spacings — topology-derived,
+        # не magic. Без этого global all-to-all coupling всех тащит к
+        # mean field, размывая local structure.
+        angles = np.arange(n_units) * 2 * np.pi / n_units
+        diffs = np.abs(angles[None, :] - angles[:, None])
+        diffs = np.minimum(diffs, 2 * np.pi - diffs)  # ring wrap
+        char_length = np.sqrt(n_units) * (2 * np.pi / n_units)
+        self.locality_mask = np.exp(-0.5 * (diffs / char_length) ** 2)
+        np.fill_diagonal(self.locality_mask, 0)
+
+        # Apply mask к initial W_internal — distant connections fade
+        self.W_internal = self.W_internal * self.locality_mask
 
         # Plasticity timescale ratio: 1/√N
         self._plasticity_scale = 1.0 / np.sqrt(n_units)
@@ -171,22 +187,39 @@ class RelationalResonator:
             self._first_step = False
         else:
             # W_in — channel drives all positive (sensory excitatory).
-            # Plasticity targets |corr| (all positive) — keeps W_in non-negative.
             ch_corr = np.cos(self.prev_channel_phases[None, :] - self.phases[:, None])
             target_w_in = np.abs(ch_corr)
             self.W_in += (target_w_in - self.W_in) * self._plasticity_scale
 
-            # W_internal — Dale's law per source column. Column j gets sign
-            # от unit j's type (E source → positive column, I source → negative).
+            # W_internal — Dale's law per source column + locality mask.
+            # Distant connections не учатся (mask zero), preserving cortical
+            # microcircuit structure через все Hebbian updates.
             int_corr = np.cos(self.prev_phases[None, :] - self.phases[:, None])
             target_w_int = np.abs(int_corr) * self._sign[None, :]
-            dW_int = (target_w_int - self.W_internal) * self._plasticity_scale
+            dW_int = (target_w_int - self.W_internal) * self._plasticity_scale * self.locality_mask
             np.fill_diagonal(dW_int, 0)
             self.W_internal += dW_int
+
+            # Homeostatic synaptic scaling — каждая incoming row normalized
+            # к unit norm. Без этого Hebbian saturates row norms к √fan_in,
+            # drive magnitude grows → phase instability. С нормализацией
+            # каждый osc receives comparable total drive (target = 1 unit
+            # convention). Биологически — synaptic scaling preserves firing
+            # rate homeostasis.
+            self._normalize_rows()
 
         # Track для следующего tick'a STDP
         self.prev_channel_phases = channel_phases.copy()
         self.prev_phases = self.phases.copy()
+
+    def _normalize_rows(self) -> None:
+        """Homeostatic scaling — row L2 norm → 1 (preserving signs)."""
+        w_in_norms = np.linalg.norm(self.W_in, axis=1, keepdims=True)
+        self.W_in = np.where(w_in_norms > 1e-6, self.W_in / w_in_norms, self.W_in)
+
+        w_int_norms = np.linalg.norm(self.W_internal, axis=1, keepdims=True)
+        self.W_internal = np.where(w_int_norms > 1e-6,
+                                    self.W_internal / w_int_norms, self.W_internal)
 
     # ── Behavioral observables (не AUC, а ontological criteria) ──────────
 
