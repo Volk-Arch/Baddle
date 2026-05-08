@@ -6,8 +6,10 @@ Session — public API surface для wave_engine. Объединяет комп
 """
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import logging
+import time as _time
 from pathlib import Path
 from typing import Optional
 
@@ -79,6 +81,97 @@ class Session:
         """Re-initialize всех компонентов (preserve config)."""
         self.__init__(self.config)
 
+    # ── Time wave reconstruction (chronological recall) ─────────────────
+
+    @staticmethod
+    def _time_phases_at(target_ts: float) -> np.ndarray:
+        """Compute TimeWaves phases для arbitrary wall-clock timestamp.
+
+        Mirrors `TimeWaves.phases()` logic: project target_ts на week-relative
+        offset (Monday 0:00 = 0) и derive 3 phases (circadian/ultradian/
+        infradian). Stateless — не mutates session.time_waves.
+        """
+        from .resonator import TimeWaves
+        target_dt = _dt.datetime.fromtimestamp(target_ts)
+        secs_today = (target_dt.hour * 3600 + target_dt.minute * 60
+                       + target_dt.second)
+        secs_week = target_dt.weekday() * 86400 + secs_today
+        return np.array([
+            (2 * np.pi * secs_week / period) % (2 * np.pi)
+            for period in TimeWaves.PERIODS_SEC.values()
+        ])
+
+    def reconstruct_phases_for_time(self, target_ts: float,
+                                      run_ticks: int = 30) -> np.ndarray:
+        """Reconstruct resonator's settled phases for given past timestamp.
+
+        Mechanism (`[35]` ontology «резонатор настраивается, не хранит»):
+            1. Compute target time_waves для target_ts (3 phases — circadian/
+               ultradian/infradian)
+            2. Snapshot current resonator state (phases + W matrices + STDP buffer)
+            3. Drive resonator с ONLY time-channels active (input + feedback zero)
+               for run_ticks — settles в time-conditioned attractor
+            4. Capture settled phases
+            5. Restore original state (no mutation)
+
+        Result — phase pattern что resonator имел бы при только time inputs
+        в тот момент. Used as probe для PhaseMemory.recall — surfaces entries
+        что resonated с этим time-attractor (chronological recall).
+
+        Args:
+            target_ts: target wall-clock timestamp (epoch seconds)
+            run_ticks: drive duration. 30 ticks ~ enough для settle при
+                normal resonator dynamics. Above ~50 — diminishing returns
+                (homeostatic scaling bounds growth).
+
+        Returns: settled phases (n_units,) — probe для recall.
+        """
+        c = self.config
+        n_inp = c.n_input_channels
+        n_time = c.n_time_channels
+        n_fb = c.n_feedback_channels
+
+        # 1. Compute target time phases
+        target_time = self._time_phases_at(target_ts)
+        if target_time.shape != (n_time,):
+            raise ValueError(
+                f"target_time shape mismatch: expected ({n_time},), "
+                f"got {target_time.shape}"
+            )
+
+        # 2. Snapshot resonator state (mirrors consolidate's preserve pattern,
+        # plus W matrices because drive с time-only causes Hebbian update).
+        saved_phases = self.resonator.phases.copy()
+        saved_prev_phases = self.resonator.prev_phases.copy()
+        saved_prev_ch = self.resonator.prev_channel_phases.copy()
+        saved_W_in = self.resonator.W_in.copy()
+        saved_W_int = self.resonator.W_internal.copy()
+        saved_first = self.resonator._first_step
+
+        try:
+            # 3. Build silent input + target time + zero feedback
+            silent_input = np.zeros(n_inp)
+            zero_feedback = np.zeros(n_fb)
+            drive = np.concatenate([silent_input, target_time, zero_feedback])
+            # Reset prev для clean STDP — иначе past tick correlates с current
+            # waking state, не с time-attractor reconstruction
+            self.resonator.prev_phases = self.resonator.phases.copy()
+            self.resonator.prev_channel_phases = drive.copy()
+            for _ in range(run_ticks):
+                self.resonator.step(drive)
+            # 4. Capture settled phases
+            settled = self.resonator.phases.copy()
+        finally:
+            # 5. Restore — no side effects на main session state
+            self.resonator.phases = saved_phases
+            self.resonator.prev_phases = saved_prev_phases
+            self.resonator.prev_channel_phases = saved_prev_ch
+            self.resonator.W_in = saved_W_in
+            self.resonator.W_internal = saved_W_int
+            self.resonator._first_step = saved_first
+
+        return settled
+
     # ── Sleep cycle / consolidation ──────────────────────────────────────
 
     def consolidate(self, n_replays: int = 5,
@@ -143,6 +236,7 @@ class Session:
 
         # Tag consolidation event в memory чтобы оно было visible в timeline.
         # time_phases captured так же как в process_text (Role 4 anchor).
+        # created_at wall-clock — для chronological recall (Role 5 «вчера»).
         self.memory.add(
             word=f'consolidate_{n_replays}x{replay_ticks}',
             phases=self.resonator.phases,
@@ -154,6 +248,7 @@ class Session:
                 'n_replays': n_replays,
                 'replay_ticks': replay_ticks,
                 'time_phases': self.time_waves.phases().tolist(),
+                'created_at': _time.time(),
                 'replayed': replayed,
             },
         )
@@ -210,13 +305,19 @@ class Session:
             if self.adapter.at_peak() and self.adapter.current_word:
                 # Time anchor — circadian/ultradian/infradian phase snapshot
                 # для time-conditioned recall (Role 4 «обычно в это время»).
+                # `created_at` wall-clock — для chronological recall Role 5
+                # («вчера / N дней назад»): wave reconstruction даёт time-
+                # attractor, wall-clock filter discriminates конкретный day.
                 self.memory.add(
                     word=self.adapter.current_word,
                     phases=self.resonator.phases,
                     coherence=coh,
                     distinctness=dist,
                     tick=self.tick,
-                    metadata={'time_phases': time_phases.tolist()},
+                    metadata={
+                        'time_phases': time_phases.tolist(),
+                        'created_at': _time.time(),
+                    },
                 )
 
             event = self.generator.observe()

@@ -2,7 +2,7 @@
 
 Wave architecture не replacement, а **proxy** между user и main pipeline
 (LLM/tool_picker/etc). Берёт на себя семантические классы где её substrate
-натурально fit (memory recall, time-anchored patterns, emotional resonance);
+натурально fit (memory recall, time-anchored patterns, chronological recall);
 остальное — passes через к chat-commands → tool_picker → LLM.
 
 Pattern в `/assist` endpoint:
@@ -14,12 +14,16 @@ Pattern в `/assist` endpoint:
 
 ## Roles wave currently owns
 
-- **Memory recall queries** — «помнишь когда...», «было ли», «вспомни»
+- **Role 1 — Memory recall queries** — «помнишь когда...», «было ли», «вспомни»
   → PhaseMemory.recall surfaces past entries с context, no LLM call.
-- **Time-anchored patterns** — «обычно в это время», «по утрам», «каждый
-  вечер» → filter memory by circadian phase proximity, surface what
-  happened at this time-of-day across past days. Использует TimeWaves
-  (3 биологических channels) что substrate уже tracks через `sync_to_now`.
+- **Role 4 — Time-anchored patterns** — «обычно в это время», «по утрам»,
+  «каждый вечер» → filter memory by circadian phase proximity, surface
+  pattern across past days.
+- **Role 5 — Chronological recall** — «как я был вчера», «3 дня назад»,
+  «на прошлой неделе» → wave reconstructs time-attractor для target moment
+  через `Session.reconstruct_phases_for_time` (`[35]` резонатор настраивается),
+  затем wall-clock filter discriminates конкретный day. Combine wave-native
+  resonance со chronological discrimination.
 
 ## Design principles
 
@@ -37,6 +41,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import time
 from typing import Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -351,6 +356,212 @@ def _handle_time_anchored_query(bridge: "WaveBridge", message: str,
     }
 
 
+# ── Chronological recall (Role 5) ───────────────────────────────────────
+#
+# Combines wave reconstruction (Игорь intuition: drive resonator с target
+# time waves → settled phases capture past moment's attractor) c wall-clock
+# filter discriminating конкретный day.
+#
+# Без wall-clock filter, pure wave reconstruction surfaces ВСЕ entries в
+# same time-attractor across all past days — same что Role 4 делает
+# (broader pattern). Wall-clock filter narrows к specific day.
+
+# Patterns: relative-day modifiers. Capture group возвращает int (days_back)
+# OR None (для built-in modifiers like «вчера»).
+# Format: (regex, days_back_or_None, window_seconds)
+_RELATIVE_DAY_PATTERNS = (
+    # (pattern, fixed_days_back, window_sec)
+    (r"\bвчера\b",                     1,  1800),   # ±30 min
+    (r"\bпозавчера\b",                 2,  1800),
+    (r"\bтри\s+дня\s+назад\b",         3,  1800),
+    (r"\b(\d+)\s+дн[яеи]\s+назад\b",   None, 1800),  # captured digit
+    (r"\b(\d+)\s+дне[йя]\s+назад\b",   None, 1800),
+    (r"\bна\s+прошлой\s+неделе\b",     7,  7200),   # ±2 hours
+    (r"\bнеделю\s+назад\b",            7,  7200),
+    (r"\bмесяц\s+назад\b",             30, 14400),  # ±4 hours
+    (r"\bтри\s+недели\s+назад\b",      21, 7200),
+    (r"\bдве\s+недели\s+назад\b",      14, 7200),
+    # English
+    (r"\byesterday\b",                  1,  1800),
+    (r"\b(\d+)\s+days?\s+ago\b",        None, 1800),
+    (r"\blast\s+week\b",                7,  7200),
+    (r"\b(\d+)\s+weeks?\s+ago\b",       None, 7200),
+    (r"\ba\s+month\s+ago\b",            30, 14400),
+)
+
+CHRONO_RECALL_MIN_MEMORY = 20  # need accumulated past чтобы discriminate
+CHRONO_RECALL_RUN_TICKS = 30    # wave reconstruction drive duration
+
+
+def _parse_relative_day(message: str) -> Optional[tuple[int, int]]:
+    """Detect relative-day modifier. Returns (days_back, window_sec) или None.
+
+    Возвращаемое window_sec adjusts по специфике period:
+        - day-precise modifiers (вчера, N дней назад) → 1800s (±30 min)
+        - week-precise (на прошлой неделе) → 7200s (±2 hours)
+        - month-precise → 14400s (±4 hours)
+    Wider windows для дальних дат accommodate clock drift + relative
+    looser semantics («месяц назад» — никто не имеет в виду тот же час).
+    """
+    msg = message.strip().lower()
+    if not msg:
+        return None
+    for pattern, fixed_days, window in _RELATIVE_DAY_PATTERNS:
+        m = re.search(pattern, msg, flags=re.IGNORECASE)
+        if not m:
+            continue
+        if fixed_days is not None:
+            return (fixed_days, window)
+        # Captured digit
+        try:
+            days = int(m.group(1))
+        except (IndexError, ValueError):
+            continue
+        # Convert weeks → days если pattern был «N недель назад»
+        if "недел" in pattern or "week" in pattern:
+            days = days * 7
+        if 0 < days <= 365:  # sanity bound
+            return (days, window)
+    return None
+
+
+def _is_chrono_recall_query(message: str) -> bool:
+    """Quick gate — есть ли relative-day modifier в message."""
+    return _parse_relative_day(message) is not None
+
+
+def _handle_chrono_recall_query(bridge: "WaveBridge", message: str,
+                                  lang: str) -> Optional[dict]:
+    """Wave reconstruction + wall-clock discriminator для specific past day."""
+    parsed = _parse_relative_day(message)
+    if parsed is None:
+        return None
+    days_back, window_sec = parsed
+
+    sess = bridge.session
+    if len(sess.memory) < CHRONO_RECALL_MIN_MEMORY:
+        log.debug("[wave_proxy] chrono recall: memory too sparse (%d < %d)",
+                   len(sess.memory), CHRONO_RECALL_MIN_MEMORY)
+        return None
+
+    # Compute target wall-clock timestamp
+    now_ts = time.time()
+    target_ts = now_ts - days_back * 86400
+
+    # Wall-clock filter FIRST — chrono recall — wall-clock primary anchor
+    # для «именно вчера», phase resonance — secondary ranking signal внутри
+    # filtered subset. Reverse order бы скипал valid wall-clock matches с
+    # weak phase similarity (entry's phases не align с reconstructed time-
+    # attractor — это нормально, time-attractor представляет typical state
+    # at that hour, не specific event).
+    in_window: list = []
+    for entry in sess.memory.entries:
+        meta = entry.metadata or {}
+        created_at = meta.get('created_at')
+        if created_at is None:
+            continue
+        if abs(float(created_at) - target_ts) > window_sec:
+            continue
+        word = (entry.word or '').strip()
+        if len(word) < RECALL_MIN_WORD_LEN:
+            continue
+        source = meta.get('source')
+        if (source not in ('user', 'assistant')
+                and entry.kind not in (
+                    'event', 'feedback', 'thinking_action', 'consolidation')):
+            continue
+        in_window.append(entry)
+
+    if not in_window:
+        log.debug("[wave_proxy] chrono recall: no entries в window ±%ds к %ds назад",
+                   window_sec, days_back * 86400)
+        return None
+
+    # Wave reconstruction — settled phases для target time-attractor.
+    # Used для ranking entries IN window, не для filter.
+    try:
+        settled = sess.reconstruct_phases_for_time(
+            target_ts, run_ticks=CHRONO_RECALL_RUN_TICKS,
+        )
+    except Exception as e:
+        log.warning("[wave_proxy] reconstruct failed: %s", e)
+        # Fallback — current resonator state как probe (still wave-driven)
+        settled = sess.resonator.phases.copy()
+
+    # Rank in-window entries by phase similarity к time-attractor
+    scored = [
+        (sess.memory.circular_similarity(settled, e.phases_snapshot), e)
+        for e in in_window
+    ]
+    scored.sort(key=lambda x: -x[0])
+    candidates = scored
+    top = candidates[:5]
+
+    # Format card
+    sections = []
+    for sim, entry in top:
+        meta = entry.metadata or {}
+        source = meta.get('source', entry.kind)
+        emoji = {
+            'user':            '🗣️',
+            'assistant':       '🤖',
+            'feedback':        '👍',
+            'thinking_action': '🧠',
+            'consolidation':   '💤',
+            'event':           '📌',
+        }.get(source, '🔹')
+        title = (f"«{entry.word}»" if source in ('user', 'assistant')
+                  else entry.word)
+        # Time of that moment — humanize hour
+        try:
+            import datetime as _dt
+            entry_dt = _dt.datetime.fromtimestamp(float(meta['created_at']))
+            time_label = entry_dt.strftime("%H:%M")
+        except Exception:
+            time_label = "?"
+        subtitle = f"в {time_label} · R={entry.coherence:.2f} · sim {sim:.2f}"
+        if source not in ('user', 'assistant'):
+            subtitle += f" · {source}"
+        sections.append({
+            "emoji": emoji,
+            "title": title,
+            "subtitle": subtitle,
+            "kind": "highlight",
+        })
+
+    # Humanize day reference
+    day_label = {
+        1: "вчера",
+        2: "позавчера",
+        7: "неделю назад",
+        14: "две недели назад",
+        21: "три недели назад",
+        30: "месяц назад",
+    }.get(days_back, f"{days_back} {('день' if days_back == 1 else 'дн.')} назад")
+    intro = (f"🕰 Что было {day_label}:" if lang == 'ru'
+              else f"🕰 What happened {days_back} day(s) ago:")
+
+    return {
+        "text":      intro,
+        "intro":     intro,
+        "mode":      "wave_chrono_recall",
+        "mode_name": "Хронология",
+        "cards": [{
+            "type":     "wave_chrono_recall",
+            "sections": sections,
+        }],
+        "graph_updated": False,
+        "chat_command":  "wave_chrono_recall",
+        "wave_chrono_recall": {
+            "days_back":         days_back,
+            "target_ts":         target_ts,
+            "window_sec":        window_sec,
+            "candidates_in_window": len(candidates),
+            "memory_size":       len(sess.memory),
+        },
+    }
+
+
 # ── Public entry — dispatcher ────────────────────────────────────────────
 
 def try_handle(bridge: "WaveBridge", message: str,
@@ -358,21 +569,30 @@ def try_handle(bridge: "WaveBridge", message: str,
     """Wave first-responder. Returns response dict если handled, else None.
 
     Currently dispatches:
-        - Memory recall queries → _handle_memory_query (Role 1)
-        - Time-anchored queries → _handle_time_anchored_query (Role 4)
+        - Chronological recall → _handle_chrono_recall_query (Role 5)
+          «вчера» / «N дней назад» / «месяц назад» — wave reconstruct + filter
+        - Time-anchored patterns → _handle_time_anchored_query (Role 4)
+          «обычно в это время» / «по утрам»
+        - Memory recall → _handle_memory_query (Role 1)
+          «помнишь когда» / «вспомни»
 
     Future roles (per INTEGRATION.md §C+D Phase 3'):
-        - Self-state queries («как я?» — currently overlaps с chat-command,
-          deferred until canonical path decided)
+        - Self-state queries («как я?» — overlaps с chat-command, deferred)
         - Emotional check-ins (resonance с past similar emotional moments)
 
     Always graceful — exceptions logged, returns None для passthrough.
-    Order matters: time_anchored matches narrower phrases чем memory_query,
-    проверяется first чтобы «обычно в это время помнишь...» mapped correctly.
+
+    Order matters: chrono_recall matches narrowest (relative-day modifier);
+    time_anchored matches «в это время» without day modifier; memory_recall
+    matches general «помнишь / вспомни». First match wins.
     """
     if not message or not message.strip():
         return None
     try:
+        if _is_chrono_recall_query(message):
+            handled = _handle_chrono_recall_query(bridge, message, lang)
+            if handled is not None:
+                return handled
         if _is_time_anchored_query(message):
             handled = _handle_time_anchored_query(bridge, message, lang)
             if handled is not None:

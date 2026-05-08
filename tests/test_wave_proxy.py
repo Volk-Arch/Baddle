@@ -367,3 +367,218 @@ def test_try_handle_memory_recall_still_works(fresh_bridge):
     res = bridge.try_handle("помнишь когда?")
     assert res is not None
     assert res["mode"] == "wave_recall"
+
+
+# ── created_at metadata ────────────────────────────────────────────────
+
+
+def test_process_text_writes_created_at_metadata(fresh_bridge):
+    """Session.process_text должен store created_at wall-clock в metadata."""
+    import time as _time
+    bridge = fresh_bridge
+    t_before = _time.time()
+    bridge.observe_user_message("alpha beta gamma delta")
+    t_after = _time.time()
+    word_entries = [e for e in bridge._session.memory.entries if e.kind == 'word']
+    assert len(word_entries) >= 1
+    for entry in word_entries:
+        ca = entry.metadata.get('created_at')
+        assert ca is not None
+        assert t_before <= ca <= t_after + 0.5  # small slack для timing
+
+
+def test_observe_event_writes_created_at(fresh_bridge):
+    """observe_event tags created_at."""
+    import time as _time
+    bridge = fresh_bridge
+    t_before = _time.time()
+    bridge.observe_event("test_event", kind="event")
+    t_after = _time.time()
+    event_entries = [e for e in bridge._session.memory.entries if e.kind == 'event']
+    assert len(event_entries) == 1
+    ca = event_entries[0].metadata.get('created_at')
+    assert ca is not None
+    assert t_before <= ca <= t_after + 0.5
+
+
+# ── Wave reconstruction ────────────────────────────────────────────────
+
+
+def test_reconstruct_phases_for_time_returns_correct_shape(fresh_bridge):
+    """reconstruct_phases_for_time возвращает (n_units,) array."""
+    import time as _time
+    bridge = fresh_bridge
+    bridge.observe_user_message("alpha beta")  # init session
+    sess = bridge._session
+    target = _time.time() - 86400  # вчера
+    settled = sess.reconstruct_phases_for_time(target, run_ticks=10)
+    assert settled.shape == (sess.config.n_units,)
+
+
+def test_reconstruct_phases_no_mutation(fresh_bridge):
+    """reconstruct_phases_for_time не должен mutate resonator state."""
+    import time as _time
+    import numpy as np
+    bridge = fresh_bridge
+    bridge.observe_user_message("alpha beta gamma delta")
+    sess = bridge._session
+    phases_before = sess.resonator.phases.copy()
+    w_in_before = sess.resonator.W_in.copy()
+    w_int_before = sess.resonator.W_internal.copy()
+    tick_before = sess.tick
+
+    sess.reconstruct_phases_for_time(_time.time() - 86400, run_ticks=20)
+
+    np.testing.assert_array_equal(sess.resonator.phases, phases_before)
+    np.testing.assert_array_equal(sess.resonator.W_in, w_in_before)
+    np.testing.assert_array_equal(sess.resonator.W_internal, w_int_before)
+    assert sess.tick == tick_before
+
+
+def test_reconstruct_phases_different_for_different_times(fresh_bridge):
+    """Different target_ts → different settled phases (time-attractor varies)."""
+    import time as _time
+    import numpy as np
+    bridge = fresh_bridge
+    bridge.observe_user_message("alpha beta gamma delta epsilon zeta")
+    sess = bridge._session
+
+    yesterday = _time.time() - 86400  # 24h назад same time-of-day → close circadian
+    twelve_hours = _time.time() - 12 * 3600  # opposite time of day
+    s1 = sess.reconstruct_phases_for_time(yesterday, run_ticks=20)
+    s2 = sess.reconstruct_phases_for_time(twelve_hours, run_ticks=20)
+    # Phases should differ — different time-attractor signatures
+    diff = float(np.abs(s1 - s2).mean())
+    assert diff > 0.0
+
+
+def test_time_phases_at_static_method():
+    """Session._time_phases_at returns 3 phases в [0, 2π]."""
+    import time as _time
+    import numpy as np
+    from src.wave_engine import Session
+    target = _time.time()
+    phases = Session._time_phases_at(target)
+    assert phases.shape == (3,)
+    assert (phases >= 0).all() and (phases <= 2 * np.pi).all()
+
+
+# ── Chronological recall — intent detection ───────────────────────────
+
+
+@pytest.mark.parametrize("msg,expected_days", [
+    ("как я был вчера", 1),
+    ("Что было вчера?", 1),
+    ("позавчера было плохо", 2),
+    ("что я делал три дня назад", 3),
+    ("5 дней назад", 5),
+    ("12 дней назад событие", 12),
+    ("на прошлой неделе встреча", 7),
+    ("неделю назад", 7),
+    ("месяц назад приключение", 30),
+    ("две недели назад", 14),
+    ("три недели назад", 21),
+    ("yesterday morning", 1),
+    ("3 days ago", 3),
+    ("last week", 7),
+    ("2 weeks ago", 14),
+    ("a month ago", 30),
+])
+def test_parse_relative_day(msg, expected_days):
+    from src.wave_engine.proxy import _parse_relative_day
+    parsed = _parse_relative_day(msg)
+    assert parsed is not None, f"Should parse: {msg}"
+    days, window = parsed
+    assert days == expected_days
+    assert window > 0
+
+
+@pytest.mark.parametrize("msg", [
+    "помнишь когда",
+    "обычно в это время",
+    "что сейчас",
+    "",
+    "как погода",
+    "как я",
+])
+def test_parse_relative_day_negative(msg):
+    from src.wave_engine.proxy import _parse_relative_day
+    assert _parse_relative_day(msg) is None
+
+
+# ── Chronological recall handler ──────────────────────────────────────
+
+
+def test_handle_chrono_recall_sparse_memory_passthrough(fresh_bridge):
+    """Memory < CHRONO_RECALL_MIN_MEMORY → None."""
+    from src.wave_engine.proxy import _handle_chrono_recall_query
+    bridge = fresh_bridge
+    bridge.observe_user_message("a b c")
+    res = _handle_chrono_recall_query(bridge, "вчера было?", "ru")
+    assert res is None
+
+
+def test_handle_chrono_recall_no_match_in_window(fresh_bridge):
+    """Если no entries в target_ts ± window — None (passthrough)."""
+    from src.wave_engine.proxy import _handle_chrono_recall_query
+    bridge = fresh_bridge
+    # Все entries created NOW. Query «вчера» — target_ts=now-86400, нет matches.
+    bridge.observe_user_message(
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa "
+        "lambda mu nu xi omicron pi rho sigma tau upsilon"
+    )
+    bridge._session.tick += 100
+    res = _handle_chrono_recall_query(bridge, "что было вчера?", "ru")
+    assert res is None  # everything from today, none from вчера
+
+
+def test_handle_chrono_recall_returns_card_when_match(fresh_bridge):
+    """Synthetic past entries — handler returns card."""
+    from src.wave_engine.proxy import _handle_chrono_recall_query
+    import time as _time
+    bridge = fresh_bridge
+    # Seed memory с current entries чтобы pass MIN_MEMORY gate
+    bridge.observe_user_message(
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa "
+        "lambda mu nu xi omicron pi rho sigma tau upsilon"
+    )
+    sess = bridge._session
+    sess.tick += 100
+
+    # Manually backdate one entry's created_at → simulate «вчера»
+    yesterday_ts = _time.time() - 86400
+    if sess.memory.entries:
+        sess.memory.entries[0].metadata['created_at'] = yesterday_ts
+        sess.memory.entries[0].metadata['source'] = 'user'
+
+    res = _handle_chrono_recall_query(bridge, "что было вчера?", "ru")
+    assert res is not None
+    assert res["mode"] == "wave_chrono_recall"
+    assert res["mode_name"] == "Хронология"
+    assert res["cards"][0]["type"] == "wave_chrono_recall"
+    assert res["wave_chrono_recall"]["days_back"] == 1
+    assert res["wave_chrono_recall"]["candidates_in_window"] >= 1
+
+
+# ── Dispatcher order: chrono > time_anchor > memory ───────────────────
+
+
+def test_chrono_takes_priority_over_memory(fresh_bridge):
+    """«помнишь что было вчера?» — chrono detection wins over memory."""
+    bridge = fresh_bridge
+    bridge.observe_user_message(
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa "
+        "lambda mu nu xi omicron pi rho sigma tau upsilon"
+    )
+    import time as _time
+    sess = bridge._session
+    sess.tick += 100
+    if sess.memory.entries:
+        sess.memory.entries[0].metadata['created_at'] = _time.time() - 86400
+        sess.memory.entries[0].metadata['source'] = 'user'
+
+    res = bridge.try_handle("помнишь что было вчера?")
+    assert res is not None
+    # Either chrono fires, или (если no match в window) memory fallback fires.
+    # Поскольку seeded yesterday match — chrono должен win.
+    assert res["mode"] == "wave_chrono_recall"

@@ -190,9 +190,12 @@ class WaveBridge:
 
             # Store с specified kind + metadata + time anchor.
             # time_phases (circadian/ultradian/infradian) snapshot enables
-            # time-conditioned recall (Role 4 «обычно в это время»).
+            # time-conditioned recall (Role 4 «обычно в это время»);
+            # created_at wall-clock — chronological recall (Role 5 «вчера»).
+            import time as _time
             event_metadata = dict(metadata or {})
             event_metadata.setdefault('time_phases', time_phases.tolist())
+            event_metadata.setdefault('created_at', _time.time())
             sess.memory.add(
                 word=name.strip(),
                 phases=sess.resonator.phases,
