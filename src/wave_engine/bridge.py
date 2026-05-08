@@ -70,6 +70,8 @@ class WaveBridge:
         # Last consolidation tracking — для diagnostics + 24h gate
         self._last_consolidation_ts: Optional[float] = None
         self._last_consolidation_summary: Optional[dict] = None
+        # Idle loop — continuous activation между user messages
+        self._idle_loop: Optional["WaveIdleLoop"] = None  # noqa: F821
         logger.debug("WaveBridge created — state_path=%s", self.state_path)
 
     @property
@@ -100,7 +102,12 @@ class WaveBridge:
 
         Phase 1: read-only. Events logged. Baddle decisions не affected.
         Memory entries tagged kind='word' с metadata source='user'.
+
+        Notifies idle loop (если running) — resets silence timer чтобы
+        idle ticks не overlap с active conversation.
         """
+        if self._idle_loop is not None:
+            self._idle_loop.notify_user_activity()
         return self._observe_text(message, source='user')
 
     def observe_assistant_response(self, text: str,
@@ -317,6 +324,42 @@ class WaveBridge:
         """
         from .proxy import try_handle as _proxy_try_handle
         return _proxy_try_handle(self, message, lang)
+
+    # ── Idle loop control ────────────────────────────────────────────
+
+    def start_idle(self,
+                    hrv_provider: Optional[callable] = None) -> dict:
+        """Start background idle loop — continuous activation между messages.
+
+        Args:
+            hrv_provider: optional callable returning current RR intervals
+                (list of floats in ms). None — substrate runs silent input.
+
+        Returns: status dict.
+        """
+        from .idle_loop import WaveIdleLoop
+        if self._idle_loop is None:
+            self._idle_loop = WaveIdleLoop(self, hrv_provider=hrv_provider)
+        else:
+            # Update HRV provider if changed
+            self._idle_loop._hrv = hrv_provider
+        self._idle_loop.start()
+        return self._idle_loop.get_status()
+
+    def stop_idle(self) -> dict:
+        """Stop background idle loop. No-op if not running."""
+        if self._idle_loop is not None:
+            self._idle_loop.stop()
+            return self._idle_loop.get_status()
+        return {"is_running": False}
+
+    def get_idle_status(self) -> dict:
+        """Idle loop diagnostics — для /wave/idle/status endpoint."""
+        if self._idle_loop is None:
+            return {"is_running": False, "ever_started": False}
+        status = self._idle_loop.get_status()
+        status["ever_started"] = True
+        return status
 
     def simulate(self, text: str, ticks_after: int = 0) -> dict:
         """Wrap Session.simulate_text — predictive rollout exposed via bridge.

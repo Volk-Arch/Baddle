@@ -211,6 +211,10 @@ EXPECTED_ROUTES = {
     "/wave/consolidate",
     "/wave/thoughts",
     "/wave/rollout",
+    "/wave/idle/start",
+    "/wave/idle/stop",
+    "/wave/idle/status",
+    "/wave/voluntary",
 }
 
 

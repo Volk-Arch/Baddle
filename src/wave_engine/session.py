@@ -172,6 +172,83 @@ class Session:
 
         return settled
 
+    # ── Idle tick (continuous activation between user messages) ────────
+
+    def idle_tick(self,
+                   sensor_input_phases: Optional[np.ndarray] = None,
+                   ) -> Optional[EmissionEvent]:
+        """Single resonator tick без adapter streaming.
+
+        Used by `WaveIdleLoop` для continuous activation между user
+        messages. Drives resonator c silent text channels (или sensor
+        phases если provided), TimeWaves advance, feedback echo. Generator
+        observes — focus/dissonance fire automatically; spontaneous fires
+        per `auto_spontaneous` config.
+
+        Companion paradigm: substrate continues живёт без user prompt.
+        Hebbian/STDP accumulate с ambient sensor signals + biological
+        rhythms.
+
+        Args:
+            sensor_input_phases: optional (n_input_channels,) array. Если
+                provided — drives input channels через encode'd sensor
+                phases (e.g. HRV adapter output padded к full input).
+                None — silent (zero) input.
+
+        Returns: emission event если any fired этим tick, иначе None.
+                 (Returns most recent: spontaneous overrides observe если
+                 оба fire same tick.)
+        """
+        c = self.config
+        # Resync TimeWaves к wall-clock — handles long idle gaps where
+        # tick advance lagged behind real time.
+        self.time_waves.resync_to_wall_clock()
+
+        if sensor_input_phases is None:
+            input_phases = np.zeros(c.n_input_channels)
+        else:
+            arr = np.asarray(sensor_input_phases, dtype=np.float64)
+            if arr.shape != (c.n_input_channels,):
+                # Pad / truncate к expected size
+                input_phases = np.zeros(c.n_input_channels)
+                copy_len = min(arr.shape[0], c.n_input_channels)
+                input_phases[:copy_len] = arr[:copy_len]
+            else:
+                input_phases = arr
+
+        self.time_waves.step(c.tick_seconds)
+        time_phases = self.time_waves.phases()
+        feedback_phases = self._feedback_phases()
+        ch = np.concatenate([input_phases, time_phases, feedback_phases])
+
+        self.resonator.step(ch)
+        self.tick += 1
+
+        coh = self.resonator.coherence()
+        dist = self.resonator.distinctness()
+        self.coherence_history.append(coh)
+        self.distinctness_history.append(dist)
+
+        emitted: Optional[EmissionEvent] = None
+        event = self.generator.observe()
+        if event is not None:
+            self.events.append(event)
+            self.last_emission = event
+            emitted = event
+            logger.info("idle emission [%s] tick=%d: %s",
+                         event.kind, event.tick, event.note)
+
+        if c.auto_spontaneous:
+            spont = self.generator.spontaneous(self.memory)
+            if spont is not None:
+                self.events.append(spont)
+                self.last_emission = spont
+                emitted = spont
+                logger.info("idle spontaneous [%s] tick=%d: %s",
+                             spont.kind, spont.tick, spont.note)
+
+        return emitted
+
     # ── Predictive rollout ──────────────────────────────────────────────
 
     def simulate_text(self, text: str,

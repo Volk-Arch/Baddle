@@ -1479,6 +1479,113 @@ def _wave_rollout():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+def _wave_idle_start():
+    """Start wave idle loop — continuous activation между messages.
+
+    POST body (optional): {hrv: bool} — if true, wire HRV provider от
+    sensors.manager. Default false (silent idle ticks).
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        d = request.get_json(silent=True) or {}
+        hrv_provider = None
+        if d.get("hrv"):
+            from ...sensors.manager import get_manager
+            mgr = get_manager()
+            def _hrv():
+                if mgr.is_running:
+                    return mgr.get_rr_intervals()
+                return None
+            hrv_provider = _hrv
+        status = WaveBridge.get().start_idle(hrv_provider=hrv_provider)
+        return jsonify({"ok": True, "status": status})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+def _wave_idle_stop():
+    """Stop wave idle loop."""
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        status = WaveBridge.get().stop_idle()
+        return jsonify({"ok": True, "status": status})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+def _wave_idle_status():
+    """Idle loop diagnostics — running, last tick, total ticks, last emission."""
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        return jsonify(WaveBridge.get().get_idle_status())
+    except Exception as e:
+        return jsonify({"error": str(e), "is_running": False}), 500
+
+
+def _wave_voluntary():
+    """Proactive voluntary messages — wave «говорит» inline в чат.
+
+    Returns recent high-signal emissions (z>3σ recall, emerge focus_lock,
+    или strong dissonance) что surface как inline chat messages, не как
+    workspace alerts.
+
+    Query: ?since_tick=<int>  (default = oldest in session.events)
+           ?z_threshold=<float> (default 3.0 — strong outlier only)
+
+    Architectural difference от reactive proxy:
+      - Reactive (Roles 1/4/5): wave answers explicit user query
+      - Proactive (this): wave volunteers без trigger, polled by UI
+
+    Frontend polls каждые ~30 sec, prepends новые messages в chat history
+    с distinctive marker «🌊».
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        bridge = WaveBridge.get()
+        if bridge._session is None:
+            return jsonify({"messages": [], "session_tick": 0})
+        s = bridge._session
+        since_tick = request.args.get("since_tick", type=int) or 0
+        try:
+            z_threshold = float(request.args.get("z_threshold", 3.0))
+        except ValueError:
+            z_threshold = 3.0
+
+        # Filter recent emissions: tick > since AND high signal
+        # «z=N.NN» в note для recall events — extract numerically
+        import re
+        candidates = []
+        for e in s.events:
+            if e.tick <= since_tick:
+                continue
+            # Strong recall signal — z >= threshold
+            if e.kind == "recall":
+                m = re.search(r"z=(\d+\.?\d*)", e.note)
+                if m and float(m.group(1)) >= z_threshold:
+                    candidates.append(e)
+            # Acute dissonance — coherence drop > 2σ already gated в generator,
+            # voluntary surface only самые сильные. Skip MVP — focus first
+            # на recall surfacing, dissonance/focus polish позже.
+
+        messages = []
+        for e in candidates[-10:]:  # last 10 high-signal voluntary
+            messages.append({
+                "tick":         int(e.tick),
+                "kind":         e.kind,
+                "note":         e.note,
+                "coherence":    round(float(e.coherence), 3),
+                "marker":       "🌊",
+                "text":         f"🌊 {e.note}",  # ready-to-render
+            })
+        return jsonify({
+            "messages":     messages,
+            "session_tick": int(s.tick),
+            "n_filtered":   len(candidates),
+        })
+    except Exception as e:
+        return jsonify({"messages": [], "error": str(e)}), 500
+
+
 def _wave_consolidate():
     """Trigger sleep-cycle consolidation manually.
 
@@ -1512,3 +1619,7 @@ assistant_bp.add_url_rule("/wave/dashboard",    "wave_dashboard",    _wave_dashb
 assistant_bp.add_url_rule("/wave/consolidate",  "wave_consolidate",  _wave_consolidate,  methods=["POST"])
 assistant_bp.add_url_rule("/wave/thoughts",     "wave_thoughts",     _wave_thoughts,     methods=["GET"])
 assistant_bp.add_url_rule("/wave/rollout",      "wave_rollout",      _wave_rollout,      methods=["POST"])
+assistant_bp.add_url_rule("/wave/idle/start",   "wave_idle_start",   _wave_idle_start,   methods=["POST"])
+assistant_bp.add_url_rule("/wave/idle/stop",    "wave_idle_stop",    _wave_idle_stop,    methods=["POST"])
+assistant_bp.add_url_rule("/wave/idle/status",  "wave_idle_status",  _wave_idle_status,  methods=["GET"])
+assistant_bp.add_url_rule("/wave/voluntary",    "wave_voluntary",    _wave_voluntary,    methods=["GET"])
