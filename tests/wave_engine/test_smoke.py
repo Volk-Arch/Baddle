@@ -1,7 +1,7 @@
 """test_smoke.py — pytest smoke tests для wave_engine package.
 
 Verifies public API works end-to-end. Detailed validation scripts —
-prototypes/wave_engine/.
+tools/wave_experiments/.
 """
 from __future__ import annotations
 

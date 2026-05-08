@@ -62,40 +62,17 @@ explicit naming и filling gaps без noise от accumulated drift.
 **Spec длинный. Это не значит что implementation сложный.** Большая
 часть groups — **optional expansions** что добавляются по demand.
 
-### Step 0 — Reference implementation (~30 мин setup)
+### Step 0 — Substrate уже landed
 
-**Перед любой Baddle integration работой:** запустить
-`prototypes/wave_mvp_free/` — relation-primitive reference, parameter-free:
+Production substrate в [src/wave_engine/](../src/wave_engine/) — Phase 0/1/2 +
+3B + F1 closed (см. [planning/roadmap.md § 🌊 Wave engine](roadmap.md)).
+Architectural ingredients и ontology mapping — [docs/wave-engine.md](../docs/wave-engine.md).
+Companion paradigm — [docs/wave-paradigm.md](../docs/wave-paradigm.md).
+Validation scripts — [tools/wave_experiments/](../tools/wave_experiments/).
 
-```bash
-cd prototypes/wave_mvp_free
-pip install numpy sentence-transformers matplotlib
-python demo.py            # interactive REPL
-python demo_test.py       # smoke test, 100% reverse recall
-python behavioral_test.py # ontology criteria validation
-```
-
-**Что демонстрирует:**
-- `RelationalResonator` — 64 coupled oscillators, phase coupling Kuramoto
-  canonical через relations (без magic strengths: только n_units, n_channels,
-  Xavier 1/√fan-in, plasticity rate 1/√N)
-- `TimeWaves` — circadian / ultradian / infradian (`[8]` ontology)
-- `PhaseTextAdapter` + `StreamingPhaseAdapter` — sentence-transformer →
-  channel phases с slerp interpolation
-- `PhaseMemory` — phase snapshots с circular similarity recall
-- 4/5 ontology criteria passed (A≠A, A≠B, distinguishability, holography;
-  collapse weak — нужен STDP)
-- 100% reverse recall на 7-word phrase (similarity values low 0.07-0.19,
-  но functional reconstruction)
-
-**Прежняя parametric версия `wave_mvp/` (с tuned constants K=20, lr=0.05,
-freq_band, kernel_sigma) dropped в commit что follow-ed parameter-free
-path.** Architectural insights (phase coupling vs amplitude, freq-aligned
-routing) сохранены в `wave_mvp_free`. См. git history для reference
-к tuned variant если когда-либо понадобится.
-
-См. `prototypes/wave_mvp_free/README.md` для full breakdown + ontology
-mapping.
+Step 0 (reference implementation setup) был для prototype phase до
+migration в Baddle. Сейчас substrate available через `src/wave_engine/`
+package, тестируется через `pytest tests/test_wave_*` + `tests/wave_engine/`.
 
 ### Шаг 1+ — Integration в Baddle
 

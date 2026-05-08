@@ -379,6 +379,11 @@ class Session:
 
         Returns: list of emission events triggered during processing.
         """
+        # Resync TimeWaves к wall-clock — handles drift между process_text
+        # calls (idle periods где tick не advanced). Internal step() advances
+        # by tick_seconds within call (continuous drive), но boundary
+        # resync prevents accumulated drift.
+        self.time_waves.resync_to_wall_clock()
         self.adapter.push_text(text)
         events_this_call: list[EmissionEvent] = []
 

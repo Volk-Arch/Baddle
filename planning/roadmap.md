@@ -42,6 +42,84 @@
 
 ---
 
+## 🌊 Wave engine
+
+> Companion paradigm — wave coexists с Baddle, **proxy** между user и
+> LLM/main pipeline. См. [docs/wave-paradigm.md](../docs/wave-paradigm.md)
+> (концепция «companion not mirror») + [docs/wave-engine.md](../docs/wave-engine.md)
+> (architectural ingredients + ontology mapping). Substrate в
+> [src/wave_engine/](../src/wave_engine/), proxy roles в
+> [src/wave_engine/proxy.py](../src/wave_engine/proxy.py).
+> Wave-overlay completion roadmap для substrate-landed Resonator concept —
+> [wave-overlay-spec.md](wave-overlay-spec.md).
+
+**Direction settled (B):** wave_mvp_free как новая основа, Bayesian
+постепенно. 7× LOC compression (1080 vs 7220 LOC analogous) при
+сохранении функций. Phase 3 D (drop-in detector replacement) abandoned
+после pilot — semantic mismatch (change-driven wave events vs state-driven
+threshold detectors). Pivot к **additive proxy**: wave handles select
+message classes end-to-end, всё остальное — passthrough к LLM с substrate
+context injected (Group A1 prompt prefix).
+
+### Landed
+
+- **Phase 1 observability** — `WaveBridge` singleton, observes 6 streams
+  (user/assistant text · events · thinking actions · feedback · chem state)
+- **Phase 2 component bridges** — wave emissions joined как Dispatcher
+  candidates parallel hand-coded detectors
+- **Phase 3B dashboard** — [templates/wave_dashboard.html](../templates/wave_dashboard.html)
+  + 5 endpoints (`/wave/{memory,events,phases,w_thumbnail,dashboard}`)
+- **Phase 0 F1 sleep cycle** — REM-style replay top-K memory entries
+  как Phase 10 в `_run_night_cycle` (1×/24h)
+- **Phase 3' proxy roles**:
+  - Role 1 memory recall queries («помнишь когда»)
+  - Role 4 time-anchored patterns («обычно в это время»)
+  - Role 5 chronological recall + wave reconstruction («вчера», «N дней назад»)
+- **Generator 3-kind production** — auto-spontaneous wires recall emissions
+  через state-change gate (`sim>0.85 to last check → skip`). Wave-native
+  rhythm, не tick counter
+- **🌊 Wave thoughts sub-tab** — background mind панель в Baddle UI +
+  🔮 rollout playground (predictive what-if)
+- **Group A1 prompt prefix** — wave state context injected в LLM
+  passthrough (named_state, time-of-day, coherence, recent recall, last
+  consolidation). LLM tone'ит response без explicit instruction.
+
+**Adjacent (substrate-side):** TD #5 adaptive RMSSD baseline (personal
+EMA replaces hardcoded 80ms) + Event-based HRV compression (raw RR в RAM
+only, disk only transitions/anomalies/strain/baseline_update).
+
+### Pending
+
+| Item | Effort | Notes |
+|---|---|---|
+| **Role 3** emotional check-ins | ~3ч | resonance с past similar moments по chem state proximity. Cold start — нужны accumulated emotional examples. |
+| **Group A2** mode blending | ~3-4ч | continuous named_state proximities → blend prompt prefixes proportionally вместо binary mode pick. |
+| **Group A3** response filter | ~3-4ч | post-LLM segments scored через cone match. Drop below threshold. |
+| **F2 attention gain** | ~3-5ч | per-channel multiplier для top-down focus narrow. |
+| **F3 working memory buffer** | ~3-5ч | deque(7) Miller's law explicit STM. |
+| **Group F TOD-posteriors** | ~3-5ч | per-axis baseline per time-of-day. Enhances Role 4. |
+| **Group I composite scores** | ~2-3ч | PLV per axis + settledness composite. Wave health observability. |
+| **Group E soul file export** | ~3-5ч | `/personality/export` encrypted bundle ~30-50MB. B2C trigger. |
+| **Multi-resonator hierarchy** | ~10-15ч | sensory → cognitive → meta layered, different timescales. |
+| **B2/B3 multi-modal sensors** | ~5-15ч each | EEG (Muse/OpenBCI), video gaze (Vision Pro/Tobii). Hardware-gated. |
+
+### Production tuning observed
+
+- Auto-spontaneous fires ~71% rate during text streaming (gate threshold
+  0.85 lenient at adapter rate). Real idle/focus likely much lower.
+  Tunable: `SPONTANEOUS_STATE_SHIFT_THRESHOLD` 0.85 → 0.7 если noise observed.
+
+### Open decisions
+
+- **Chem posteriors fate** — bridge или drop когда Phase 3 progresses.
+  РГК axes deeply tied к UI cone rendering. Likely остаются как
+  domain-layer wrapper над wave substrate, не bulk drop.
+- **Legacy state_graph migration** — script когда coverage высокая.
+  Conversion `state_graph.jsonl → MemoryEntry`. Snapshot к
+  `data/archive_legacy/` перед switch.
+
+---
+
 ## 🔌 Forgotten-to-wire (backend готов, ждёт UI / consumer)
 
 Routes у которых готовый backend, но UI / consumer не подключён. Не блокеры — opportunistic, поднимаются когда appetite.

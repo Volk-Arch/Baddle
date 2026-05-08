@@ -125,7 +125,7 @@ def assist():
 
     # Phase 1 wave_engine observability — feed user message в parallel
     # resonator. Read-only, не влияет на decisions. Failures graceful (logged).
-    # См. prototypes/wave_engine/INTEGRATION.md.
+    # См. planning/roadmap.md § 🌊 Wave engine.
     try:
         from ...wave_engine.bridge import WaveBridge
         WaveBridge.get().observe_user_message(message)

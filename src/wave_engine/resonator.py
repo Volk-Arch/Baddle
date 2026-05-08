@@ -52,14 +52,33 @@ class TimeWaves:
     N_CHANNELS = len(PERIODS_SEC)
 
     def __init__(self, sync_to_now: bool = True):
+        self.sync_to_now = sync_to_now
         if sync_to_now:
-            import datetime as _dt
-            now = _dt.datetime.now()
-            secs_today = now.hour * 3600 + now.minute * 60 + now.second
-            secs_week = now.weekday() * 86400 + secs_today
-            self.t_seconds = float(secs_week)
+            self.t_seconds = self._wall_clock_secs_week()
         else:
             self.t_seconds = 0.0
+
+    @staticmethod
+    def _wall_clock_secs_week() -> float:
+        """Current wall-clock time as week-relative offset (Monday 0:00 = 0)."""
+        import datetime as _dt
+        now = _dt.datetime.now()
+        secs_today = now.hour * 3600 + now.minute * 60 + now.second
+        return float(now.weekday() * 86400 + secs_today)
+
+    def resync_to_wall_clock(self) -> None:
+        """Re-sync `t_seconds` к real wall-clock когда sync_to_now=True.
+
+        Без resync, TimeWaves drifts: ticks advance by `tick_seconds` per
+        step (~1 sec) только во время process_text calls. Между sessions
+        OR idle periods t_seconds стает stale (wall-clock advanced 10h, но
+        ticks counted только что-то происходило). Roles 4+5 + state_prefix
+        (A1) reading phases для time-decisions нуждаются в actual wall-clock.
+
+        No-op если sync_to_now=False.
+        """
+        if self.sync_to_now:
+            self.t_seconds = self._wall_clock_secs_week()
 
     def step(self, dt_seconds: float) -> None:
         self.t_seconds += dt_seconds
@@ -76,6 +95,9 @@ class TimeWaves:
 
     def load_state(self, state: dict) -> None:
         self.t_seconds = float(state['t_seconds'])
+        # Resync immediately после load — saved t_seconds может быть stale
+        # (session saved при one wall-clock, loaded при другом).
+        self.resync_to_wall_clock()
 
 
 class RelationalResonator:

@@ -1,8 +1,11 @@
 """wave_engine — relation-primitive wave architecture.
 
 Парameter-free резонатор on coupled oscillators с биологически
-обоснованными architectural ingredients. См. prototypes/wave_engine/
-для design docs (PARADIGM.md, INTEGRATION.md, README.md).
+обоснованными architectural ingredients. Design docs:
+- docs/wave-paradigm.md     — concept «companion not mirror»
+- docs/wave-engine.md       — architectural ingredients + ontology mapping
+- planning/roadmap.md § 🌊 Wave engine — coordination + pending items
+- planning/wave-overlay-spec.md — completion roadmap для Resonator concept
 
 Public API:
     Configuration       — system topology + biology constants
