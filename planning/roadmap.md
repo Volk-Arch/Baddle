@@ -5,7 +5,10 @@
 > - [docs/](../docs/) — как код работает (по подсистемам).
 > - [docs/architecture-rules.md](../docs/architecture-rules.md) — 10 правил архитектуры + фильтр для новых фич.
 > - [docs/foundation.md](../docs/foundation.md) — почему проект существует.
+> - [docs/baddle-as-resonator.md](../docs/baddle-as-resonator.md) — концептуальный overview без кода. **Middleware framing** («тонкий персональный слой над любой большой моделью»), soul file portability, метафоры → understanding. Первая остановка для нового читателя.
 > - [docs/positioning.md](../docs/positioning.md) — AHI vs AGI, что это за класс инструмента.
+> - [docs/wave-paradigm.md](../docs/wave-paradigm.md) — companion not mirror + bilateral substrate principle + phase signature universal address space + two-stage validation philosophy.
+> - [docs/wave-engine.md](../docs/wave-engine.md) — architectural ingredients + ontology mapping + Configuration tuning.
 > - [docs/rgk-spec.md](../docs/rgk-spec.md) — физическая модель + 10 testable claims.
 > - [docs/workspace.md](../docs/workspace.md) — рабочая память (STM) между divergent generation и graph (LTM). 3-фазный sleep cycle + composite quality(N) + lazy LTM recall queue.
 > - [docs/continuous-substrate.md](../docs/continuous-substrate.md) — concept + per-slice rubric + live deferred items (acceptable Rule 8/9 exceptions). Все 17 slices ✅ closed (substrate 0a-0h + decision-layer 1-9); 0g+ единственный deferred (active candidate).
