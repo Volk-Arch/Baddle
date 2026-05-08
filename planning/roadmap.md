@@ -112,6 +112,20 @@ context injected (Group A1 prompt prefix).
 | **Group K guest mode** | — | B2C | single-user assumption now |
 | **Group L universal engine** | — | separate | substrate уже domain-agnostic in принципе |
 
+### Immediate next: 24h running test
+
+Pending real-world validation бandle A landing. Leave wave running, observe:
+- `/wave/idle/status` — idle ticks accumulated (~120/hour expected)
+- `/wave/voluntary?since_tick=0` — voluntary messages emerged (z≥3σ recall
+  rate). Expected sparse but non-zero (~2-5/day с typical use).
+- `/wave/state` — memory entries growing reasonably (50K cap should not
+  hit для weeks)
+- Save frequency — `data/wave_state/default/metadata.json` mtime should
+  update every ~10 min during active periods
+- No memory leaks (process RSS stable за 24h)
+
+Real signal перед commit к bigger directions (archetype pilot, Group G).
+
 ### Open architectural directions (обсуждены 2026-05-08, не landed)
 
 Два direction что emerged в final discussion. Записаны для следующей

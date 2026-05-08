@@ -243,6 +243,102 @@ Recommendation от sync_error analysis  Recommendation от emission events
    через question: «does это reinforce mirror paradigm или companion
    paradigm?»
 
+## Bilateral substrate — РГК + wave complement, не duplicate
+
+РГК (Bayesian posteriors) + Wave (phase coupling) — **different
+epistemic objects** что live в parallel. Не competitive, не one replaces
+other.
+
+| | РГК (Bayesian) | Wave (phase coupling) |
+|---|---|---|
+| Memory primitive | per-axis posteriors + Friston PE | holographic W matrices + Hebbian |
+| State observation | calibrated point estimates («DA = 0.45 ± 0.1») | integrated phase patterns (resonator config) |
+| Time tracking | u_exp_tod baseline EMAs | TimeWaves continuous + wall-clock resync |
+| Past representation | sync_error history (numbers) | PhaseMemory entries (snapshots) |
+| Decision generation | named_state from chem coords | emissions from phase dynamics |
+| Calibration | Bayesian update per observable | STDP cross-time + homeostatic scaling |
+
+**РГК «знает числа»** — calibrated per-axis с explicit uncertainty.
+**Wave «обнимает паттерны»** — distributed holographic resonance.
+
+Drop wave → keep numbers, lose pattern matching + companion presence.
+Drop РГК → keep patterns, lose UI cone rendering + capacity calibration.
+
+Both useful. Phase 3 D pilot abandonment confirmed: drop-in replacement
+detect_coherence_crit на wave_dissonance failed (77% agreement) precisely
+because они **observe different facets of same physical reality**.
+
+Architectural implication: **bilateral substrate is permanent**. Roadmap
+section «what NOT to do» fixes:
+- РГК migrate к wave = paradigm loss
+- Cross-paradigm collapse = epistemic loss
+- Phase routing detectors drop-in replacement = pilot redux
+
+Wave's role — не replace, а **complement**. Closes companion paradigm
+через own substrate что РГК не охватывает (continuous own life, multi-modal
+phase coupling, holographic recall, voluntary speaking, mode blending,
+sleep cycle replay).
+
+## Phase signature как universal address space
+
+Brain integrates components без friction через **phase coupling as
+universal protocol**. Cortical clusters communicate когда their phases
+align — что fires together gets phase-coupled together. Не explicit
+message passing — substrate dynamics.
+
+Baddle equivalent — **phase signature как metadata convention**:
+- Каждое production событие во всех subsystems tags output с
+  `phases_at_creation = wave.resonator.phases.copy()`:
+  - Memory entries (already done)
+  - Graph nodes (proposed)
+  - Workspace alerts (proposed)
+  - LLM calls (proposed)
+  - Sensor readings (proposed)
+- Universal query primitive `WaveBridge.find_resonant(probe_phases,
+  threshold, sources=[...])` — phase coherence lookup across components.
+
+**Что это даёт:**
+- Recall становится cross-subsystem (graph nodes + memory + alerts + LLM
+  responses что resonated с current state surface together)
+- Sleep cycle Phase 10 consolidates across components, не только
+  PhaseMemory
+- Attention substrate-driven (items с high phase coherence к current —
+  без explicit «attention manager»)
+- DMN/insight emerges from cross-component resonance
+- LLM gating без explicit rules
+
+**Brain analogies literal:**
+- Hippocampal-cortical replay = sleep cycle + future cross-component replay
+- Default Mode Network alternation = DMN runners + wave dynamics
+- Binding problem (perceptual unity) = phase coherence across modalities
+
+**Implementation pattern minimal — metadata convention.** Не infrastructure
+overhaul. Каждое extension small (add phase tag к одному subsystem),
+cumulative effect — frictionless integration.
+
+Phase 3' realized это partially для PhaseMemory ↔ Wave proxy roles. Full
+realization (graph + workspace + LLM + sensors all phase-tagged) — pending
+work. См. roadmap «Open architectural directions» § A archetype + B Bundle.
+
+## Two-stage validation philosophy
+
+Lesson from Phase 3 D pilot: **empirical validation первой, refactor
+based on data, не upfront design commitment**.
+
+Pattern для architectural changes:
+1. **Instrument** — capture data что would inform decision (shadow run)
+2. **Analyze** — does pattern actually cluster cleanly? Concrete metrics
+3. **A/B compare** — parallel run old + new, log agreement
+4. **Migrate** только если agreement threshold met (>80%)
+5. **Negative result valuable** — proves direction wrong before invest
+
+Pilot redux risk avoided: detector phase routing was proposed twice this
+session (Phase 3 D + later phase signature config). Both contradicted
+pilot finding. **Empirical-first prevents abstract-pattern-matching
+mistakes.**
+
+Default for any «replace X с Y wholesale» refactor: pilot first.
+
 ## Wave events ≠ Thresholds — fundamental principle
 
 Phase 3 D pilot (replacement `detect_coherence_crit` через `wave_dissonance`)
