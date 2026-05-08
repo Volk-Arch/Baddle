@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import logging
 from collections import deque
 from dataclasses import dataclass
 from typing import Optional
@@ -25,6 +26,8 @@ import numpy as np
 
 from .resonator import RelationalResonator
 from .memory import PhaseMemory, MemoryEntry
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -135,7 +138,7 @@ class WaveGenerator:
             return None
         z = (top_sim - rest_mean) / rest_std
         if z > 2.0:
-            return EmissionEvent(
+            event = EmissionEvent(
                 tick=self.tick_count,
                 kind='recall',
                 phases=self.r.phases.copy(),
@@ -143,6 +146,8 @@ class WaveGenerator:
                 distinctness=self.r.distinctness(),
                 note=f'«{top_entry.word}» z={z:.2f}',
             )
+            logger.info("spontaneous recall: %s", event.note)
+            return event
         return None
 
     def save_state(self) -> dict:

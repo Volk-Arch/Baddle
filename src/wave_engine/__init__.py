@@ -29,10 +29,12 @@ from .adapters import (
 )
 from .memory import PhaseMemory, MemoryEntry
 from .generator import WaveGenerator, EmissionEvent
+from .bridge import WaveBridge
 
 __all__ = [
     'Configuration',
     'Session',
+    'WaveBridge',
     'RelationalResonator',
     'TimeWaves',
     'PhaseTextAdapter',

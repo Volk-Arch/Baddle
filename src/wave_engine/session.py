@@ -7,6 +7,7 @@ Session — public API surface для wave_engine. Объединяет комп
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Optional
 
@@ -17,6 +18,8 @@ from .resonator import RelationalResonator, TimeWaves
 from .adapters import StreamingPhaseAdapter
 from .memory import PhaseMemory
 from .generator import WaveGenerator, EmissionEvent
+
+logger = logging.getLogger(__name__)
 
 
 class Session:
@@ -66,6 +69,11 @@ class Session:
         self.events: list[EmissionEvent] = []
         self.last_emission: Optional[EmissionEvent] = None
         self.tick = 0
+
+        logger.debug(
+            "Session init: n_units=%d, n_channels=%d, E/I=%.2f, seed=%d",
+            c.n_units, c.n_channels, c.excitatory_ratio, c.seed,
+        )
 
     def reset(self) -> None:
         """Re-initialize всех компонентов (preserve config)."""
@@ -117,6 +125,10 @@ class Session:
                 self.events.append(event)
                 self.last_emission = event
                 events_this_call.append(event)
+                logger.info(
+                    "emission [%s] tick=%d: %s",
+                    event.kind, event.tick, event.note,
+                )
 
         return events_this_call
 
@@ -126,6 +138,10 @@ class Session:
         """Save full session state в directory."""
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
+        logger.info(
+            "save → %s (memory=%d, events=%d, tick=%d)",
+            path, len(self.memory), len(self.events), self.tick,
+        )
 
         self.config.save(path / 'config.json')
 
@@ -176,6 +192,12 @@ class Session:
         config = Configuration.load(path / 'config.json')
         if (config.n_units != self.config.n_units
                 or config.n_channels != self.config.n_channels):
+            logger.warning(
+                "config mismatch on load: saved n_units=%d n_channels=%d "
+                "vs current n_units=%d n_channels=%d",
+                config.n_units, config.n_channels,
+                self.config.n_units, self.config.n_channels,
+            )
             raise ValueError(
                 f"Config mismatch: saved n_units={config.n_units}, "
                 f"n_channels={config.n_channels}; current "
@@ -222,3 +244,7 @@ class Session:
             ) for e in meta.get('events', [])
         ]
         self.adapter.reset()
+        logger.info(
+            "load ← %s (memory=%d, events=%d, tick=%d)",
+            path, len(self.memory), len(self.events), self.tick,
+        )

@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from src.wave_engine import (
-    Configuration, Session,
+    Configuration, Session, WaveBridge,
     RelationalResonator, TimeWaves,
     PhaseTextAdapter, StreamingPhaseAdapter,
     HRVPhaseAdapter, AudioPhaseAdapter,
@@ -143,6 +143,50 @@ def test_generator_rollout_preserves_state():
     assert np.allclose(s.resonator.phases, phases_before)
     assert np.allclose(s.resonator.W_in, W_in_before)
     assert 'final_coherence' in result
+
+
+def test_wave_bridge_observability(tmp_path: Path):
+    """WaveBridge — Phase 1 observability mode.
+
+    Bridge accepts user message, runs wave_engine, returns events.
+    Auto-save + auto-load работают."""
+    WaveBridge.reset()  # clean slate
+    bridge = WaveBridge.get(state_path=tmp_path / 'wave_state')
+
+    # Lazy init — session не создан до первого use
+    assert bridge._session is None
+    summary_before = bridge.get_state_summary()
+    assert summary_before['initialized'] is False
+
+    # First message creates session + processes
+    events = bridge.observe_user_message("calm relaxed peaceful")
+    assert isinstance(events, list)
+    assert bridge._session is not None
+    assert bridge.session.tick > 0
+    assert len(bridge.session.memory) > 0
+
+    summary_after = bridge.get_state_summary()
+    assert summary_after['initialized']
+    assert summary_after['memory_entries'] > 0
+    assert 'coherence' in summary_after
+
+    # Empty / whitespace message — no events
+    no_ev = bridge.observe_user_message("")
+    assert no_ev == []
+    no_ev_ws = bridge.observe_user_message("   ")
+    assert no_ev_ws == []
+
+    # Manual save
+    bridge.save_state()
+    assert (tmp_path / 'wave_state' / 'config.json').exists()
+
+    # New bridge instance loads existing state
+    WaveBridge.reset()
+    bridge2 = WaveBridge.get(state_path=tmp_path / 'wave_state')
+    # Trigger lazy load via session access
+    _ = bridge2.session
+    assert bridge2.session.tick == bridge.session.tick
+    assert len(bridge2.session.memory) == len(bridge.session.memory)
 
 
 def test_phase_memory_recall():

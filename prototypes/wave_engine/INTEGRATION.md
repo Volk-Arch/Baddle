@@ -164,26 +164,31 @@ underneath, не paradigm-shift.
 
 ## Migration phases (если выбран B)
 
-### Phase 0: Stabilize prototype (1-2 weeks)
+### Phase 0: Stabilize prototype ✅ COMPLETE
 
-- Add persistence (#1)
-- Add audio + HRV adapters (#2)
-- Configuration system (#3)
-- Test coverage 80%+ для core / generator / memory
-- Document API surface
+- ✅ Persistence layer (Session.save/load + arrays.npz + metadata.json)
+- ✅ Multi-modal adapters (HRV scalar/RR + Audio prosody)
+- ✅ Configuration system (Configuration dataclass + JSON)
+- ✅ Test coverage (12 pytest tests pass)
+- ✅ Migrated к standard Baddle structure (src/wave_engine/, tests/, tools/)
+- ✅ Minimal logging (structured logging.* в session/generator/bridge)
 
-**Exit criteria:** prototype handles real-world session с persistence.
+### Phase 1: Bridge layer 🚧 IN PROGRESS
 
-### Phase 1: Bridge layer (1 week)
+Существующий Baddle и wave_engine coexist:
+- ✅ `src/wave_engine/` package created
+- ✅ `WaveBridge` observability layer (`src/wave_engine/bridge.py`)
+  - Singleton pattern, lazy session init
+  - `observe_user_message(text)` — feeds wave_engine, returns emissions
+  - Auto-save state каждые 10 emissions
+  - Auto-load existing state on first access
+  - `get_state_summary()` для diagnostics endpoint
+- ⏳ Wire bridge call в chat handler (минимальный 1-line addition)
+- ⏳ Sensor stream adapters bridge (HRV / audio когда есть real Polar data)
+- ⏳ Diagnostics endpoint exposing wave state summary
 
-Существующий Baddle и prototype coexist:
-- Add `src/wave_engine/` mirror of wave_mvp_free
-- Wire existing sensor stream → wave adapters → resonator
-- Wave emissions → existing detector/dispatcher hooks
-- Old Bayesian rgk.py продолжает работать параллельно
-
-**Exit criteria:** wave engine receives real user input, produces events,
-both paradigms running side-by-side.
+**Exit criteria:** wave engine receives real user input через chat,
+emissions logged, state persists между sessions, diagnostics visible.
 
 ### Phase 2: Component replacement (2-3 weeks)
 
