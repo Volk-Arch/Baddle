@@ -172,6 +172,101 @@ class Session:
 
         return settled
 
+    # ── Predictive rollout ──────────────────────────────────────────────
+
+    def simulate_text(self, text: str,
+                       ticks_after: int = 0) -> dict:
+        """Snapshot/run/restore — predictive what-if simulation для текста.
+
+        Mirrors `[10]` ontology «бытие = вечный акт выбора, можно пробовать
+        ветви». Wraps process_text в snapshot/restore — runs simulation
+        forward с гипотетическим input, captures coherence trajectory,
+        восстанавливает все state без mutation.
+
+        Use case — wave thoughts playground: «what if я скажу X?» — user
+        sees как state would shift через простой trajectory plot. Не
+        commit'ит anything, exploration tool.
+
+        Args:
+            text: hypothetical input текст
+            ticks_after: дополнительные ticks с silent input после text drained
+                (~simulate post-input «settling»)
+
+        Returns: dict с trajectory + final state.
+        """
+        import copy as _copy
+
+        # Snapshot полное session state
+        saved = {
+            'phases':        self.resonator.phases.copy(),
+            'prev_phases':   self.resonator.prev_phases.copy(),
+            'prev_ch':       self.resonator.prev_channel_phases.copy(),
+            'W_in':          self.resonator.W_in.copy(),
+            'W_int':         self.resonator.W_internal.copy(),
+            'first':         self.resonator._first_step,
+            'tick':          self.tick,
+            'tw_t':          self.time_waves.t_seconds,
+            'gen_state':     self.generator.save_state(),
+            'last_emission': self.last_emission,
+            'coh_hist':      list(self.coherence_history),
+            'dist_hist':     list(self.distinctness_history),
+            'memory_count':  len(self.memory.entries),
+            'adapter':       _copy.deepcopy(self.adapter),
+            'events_count':  len(self.events),
+        }
+
+        start_tick = self.tick
+        try:
+            sim_events = self.process_text(text)
+            # Capture trajectory — slice coherence_history от start point
+            traj_coh = list(self.coherence_history[len(saved['coh_hist']):])
+            traj_dist = list(self.distinctness_history[len(saved['dist_hist']):])
+
+            # Optional silent ticks после text drained — settling phase
+            for _ in range(max(0, ticks_after)):
+                silent = np.zeros(self.config.n_input_channels)
+                self.time_waves.step(self.config.tick_seconds)
+                time_phases = self.time_waves.phases()
+                feedback_phases = self._feedback_phases()
+                ch = np.concatenate([silent, time_phases, feedback_phases])
+                self.resonator.step(ch)
+                self.tick += 1
+                traj_coh.append(self.resonator.coherence())
+                traj_dist.append(self.resonator.distinctness())
+
+            return {
+                'trajectory_R':       [float(x) for x in traj_coh],
+                'trajectory_D':       [float(x) for x in traj_dist],
+                'n_ticks':            len(traj_coh),
+                'events_emitted':     len(sim_events) if sim_events else 0,
+                'event_kinds':        [e.kind for e in sim_events] if sim_events else [],
+                'start_tick':         start_tick,
+                'final_R':            float(self.resonator.coherence()),
+                'final_D':            float(self.resonator.distinctness()),
+                'starting_R':         float(saved['coh_hist'][-1]) if saved['coh_hist'] else 0.0,
+                'starting_D':         float(saved['dist_hist'][-1]) if saved['dist_hist'] else 0.0,
+            }
+        finally:
+            # Restore все session state — no mutation
+            self.resonator.phases = saved['phases']
+            self.resonator.prev_phases = saved['prev_phases']
+            self.resonator.prev_channel_phases = saved['prev_ch']
+            self.resonator.W_in = saved['W_in']
+            self.resonator.W_internal = saved['W_int']
+            self.resonator._first_step = saved['first']
+            self.tick = saved['tick']
+            self.time_waves.t_seconds = saved['tw_t']
+            self.generator.load_state(saved['gen_state'])
+            self.last_emission = saved['last_emission']
+            self.coherence_history = saved['coh_hist']
+            self.distinctness_history = saved['dist_hist']
+            # Trim memory back к pre-simulation count
+            self.memory.entries = self.memory.entries[:saved['memory_count']]
+            # Adapter — restore deep copy
+            self.adapter = saved['adapter']
+            # Events trim
+            self.events = self.events[:saved['events_count']]
+
     # ── Sleep cycle / consolidation ──────────────────────────────────────
 
     def consolidate(self, n_replays: int = 5,

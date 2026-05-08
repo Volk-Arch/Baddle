@@ -1452,6 +1452,33 @@ def _wave_thoughts():
         return jsonify({"error": str(e), "initialized": False}), 500
 
 
+def _wave_rollout():
+    """Predictive rollout playground — «what if я скажу X?» simulation.
+
+    POST body: {text: str, ticks_after?: int}.
+    Snapshot/run/restore — wave simulates processing text + optional silent
+    settling phase, returns coherence/distinctness trajectory + final state.
+    No mutation на actual session — exploration tool.
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        d = request.get_json(silent=True) or {}
+        text = (d.get("text") or "").strip()
+        ticks_after = int(d.get("ticks_after", 0))
+        # Bounds — prevent absurd rollouts (cost O(text_len + ticks_after))
+        ticks_after = max(0, min(ticks_after, 200))
+        if not text:
+            return jsonify({"error": "empty text"}), 400
+        if len(text) > 500:
+            return jsonify({"error": "text too long (max 500 chars)"}), 400
+        result = WaveBridge.get().simulate(text, ticks_after=ticks_after)
+        if "error" in result:
+            return jsonify(result), 400
+        return jsonify({"ok": True, "result": result})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 def _wave_consolidate():
     """Trigger sleep-cycle consolidation manually.
 
@@ -1484,3 +1511,4 @@ assistant_bp.add_url_rule("/wave/w_thumbnail",  "wave_w_thumbnail",  _wave_w_thu
 assistant_bp.add_url_rule("/wave/dashboard",    "wave_dashboard",    _wave_dashboard,    methods=["GET"])
 assistant_bp.add_url_rule("/wave/consolidate",  "wave_consolidate",  _wave_consolidate,  methods=["POST"])
 assistant_bp.add_url_rule("/wave/thoughts",     "wave_thoughts",     _wave_thoughts,     methods=["GET"])
+assistant_bp.add_url_rule("/wave/rollout",      "wave_rollout",      _wave_rollout,      methods=["POST"])

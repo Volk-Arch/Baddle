@@ -620,6 +620,76 @@ def test_auto_spontaneous_state_change_gate(fresh_bridge):
         sess.resonator.phases = saved_phases
 
 
+# ── Predictive rollout (Session.simulate_text) ────────────────────────
+
+
+def test_simulate_text_returns_trajectory(fresh_bridge):
+    """simulate_text returns coh/dist trajectory + final state."""
+    bridge = fresh_bridge
+    bridge.observe_user_message("alpha beta")  # init session
+    sess = bridge._session
+
+    result = sess.simulate_text("gamma delta epsilon", ticks_after=10)
+    assert 'trajectory_R' in result
+    assert 'trajectory_D' in result
+    assert 'final_R' in result
+    assert 'starting_R' in result
+    assert result['n_ticks'] == len(result['trajectory_R'])
+    assert result['n_ticks'] > 0
+
+
+def test_simulate_text_no_mutation(fresh_bridge):
+    """simulate_text не должен mutate session state."""
+    import numpy as np
+    bridge = fresh_bridge
+    bridge.observe_user_message("alpha beta gamma delta")
+    sess = bridge._session
+
+    # Snapshot before
+    phases_before = sess.resonator.phases.copy()
+    w_in_before = sess.resonator.W_in.copy()
+    w_int_before = sess.resonator.W_internal.copy()
+    tick_before = sess.tick
+    memory_count = len(sess.memory.entries)
+    events_count = len(sess.events)
+    coh_hist_len = len(sess.coherence_history)
+
+    sess.simulate_text("test text simulation", ticks_after=15)
+
+    # Verify no mutation
+    np.testing.assert_array_equal(sess.resonator.phases, phases_before)
+    np.testing.assert_array_equal(sess.resonator.W_in, w_in_before)
+    np.testing.assert_array_equal(sess.resonator.W_internal, w_int_before)
+    assert sess.tick == tick_before
+    assert len(sess.memory.entries) == memory_count
+    assert len(sess.events) == events_count
+    assert len(sess.coherence_history) == coh_hist_len
+
+
+def test_simulate_text_empty_ok(fresh_bridge):
+    """Empty trajectory случай (no text drained, no settle ticks)."""
+    bridge = fresh_bridge
+    bridge.observe_user_message("alpha beta")
+    sess = bridge._session
+    # Edge case — нечего обрабатывать
+    result = sess.simulate_text("", ticks_after=0)
+    assert result['n_ticks'] >= 0
+    # Final state равен starting (no ticks)
+    assert result['final_R'] == result['starting_R']
+
+
+def test_simulate_text_settling_ticks(fresh_bridge):
+    """ticks_after extends trajectory с silent settle."""
+    bridge = fresh_bridge
+    bridge.observe_user_message("alpha beta gamma delta")
+    sess = bridge._session
+
+    r1 = sess.simulate_text("test", ticks_after=0)
+    r2 = sess.simulate_text("test", ticks_after=20)
+    # r2 trajectory должна быть >= r1 + 20 ticks
+    assert r2['n_ticks'] >= r1['n_ticks'] + 20
+
+
 def test_chrono_takes_priority_over_memory(fresh_bridge):
     """«помнишь что было вчера?» — chrono detection wins over memory."""
     bridge = fresh_bridge

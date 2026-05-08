@@ -210,6 +210,7 @@ EXPECTED_ROUTES = {
     "/wave/dashboard",
     "/wave/consolidate",
     "/wave/thoughts",
+    "/wave/rollout",
 }
 
 
@@ -259,10 +260,10 @@ def test_no_unexpected_routes(registered_rules):
 
 
 def test_expected_route_count():
-    """Sanity: ~117 routes ожидаются. Обновлять при добавлении/удалении."""
+    """Sanity: ~117-135 routes ожидаются. Обновлять при добавлении/удалении."""
     # Floor — лень обновлять при каждой добавке; ceiling — flag когда что-то
     # внезапно появилось без ожидания.
-    assert 100 <= len(EXPECTED_ROUTES) <= 130, (
+    assert 100 <= len(EXPECTED_ROUTES) <= 140, (
         f"Unexpected EXPECTED_ROUTES count: {len(EXPECTED_ROUTES)} "
         f"(adjust bounds if intentional)"
     )

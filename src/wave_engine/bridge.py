@@ -318,6 +318,20 @@ class WaveBridge:
         from .proxy import try_handle as _proxy_try_handle
         return _proxy_try_handle(self, message, lang)
 
+    def simulate(self, text: str, ticks_after: int = 0) -> dict:
+        """Wrap Session.simulate_text — predictive rollout exposed via bridge.
+
+        Returns trajectory + final state без mutation. Used by wave thoughts
+        playground (`POST /wave/rollout`).
+        """
+        if self._session is None:
+            return {'error': 'session_not_initialized'}
+        try:
+            return self._session.simulate_text(text, ticks_after=ticks_after)
+        except Exception as e:
+            logger.warning("WaveBridge simulate failed: %s", e)
+            return {'error': str(e)}
+
     def consolidate(self, n_replays: int = 5,
                      replay_ticks: int = 20) -> dict:
         """Trigger sleep-cycle consolidation на existing session.

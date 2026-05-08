@@ -143,6 +143,83 @@ function _waveThoughtsTimerEnsure() {
   }, 4000);
 }
 
+// ── Rollout playground — «что если я скажу X?» ──────────────────────
+
+async function waveRollout() {
+  const textEl = document.getElementById('wave-rollout-text');
+  const afterEl = document.getElementById('wave-rollout-after');
+  const statusEl = document.getElementById('wave-rollout-status');
+  const resultEl = document.getElementById('wave-rollout-result');
+  const summaryEl = document.getElementById('wave-rollout-summary');
+  const text = (textEl?.value || '').trim();
+  const ticksAfter = Math.max(0, Math.min(200, parseInt(afterEl?.value || '20')));
+  if (!text) {
+    if (statusEl) statusEl.innerHTML = '<span style="color:#eb5757">введи текст</span>';
+    return;
+  }
+  if (statusEl) statusEl.innerHTML = '<em>симулирую…</em>';
+  try {
+    const r = await fetch('/wave/rollout', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text, ticks_after: ticksAfter}),
+    }).then(x => x.json());
+    if (!r.ok) {
+      if (statusEl) statusEl.innerHTML = '<span style="color:#eb5757">⚠ ' + (r.error || 'failed') + '</span>';
+      return;
+    }
+    const res = r.result;
+    if (statusEl) statusEl.innerHTML = '<span style="color:#6fcf97">✓ done</span>';
+    if (resultEl) resultEl.style.display = '';
+
+    // Render trajectory chart — R + D over n_ticks
+    const svg = document.getElementById('wave-rollout-chart');
+    if (svg) {
+      const w = 300, h = 80;
+      const trajR = res.trajectory_R || [];
+      const trajD = res.trajectory_D || [];
+      const n = trajR.length;
+      if (n === 0) {
+        svg.innerHTML = '<text x="10" y="40" fill="#7b828e" font-size="11">empty trajectory</text>';
+      } else {
+        const allVals = [...trajR, ...trajD, res.starting_R, res.starting_D];
+        const minV = Math.min(...allVals, 0);
+        const maxV = Math.max(...allVals, 1);
+        const rng = maxV - minV || 1;
+        const step = w / Math.max(n - 1, 1);
+        const path = (vals, color) => {
+          let d = '';
+          vals.forEach((v, i) => {
+            const x = i * step;
+            const y = h - ((v - minV) / rng) * (h - 6) - 3;
+            d += (i === 0 ? 'M' : 'L') + x.toFixed(1) + ',' + y.toFixed(1) + ' ';
+          });
+          return `<path d="${d}" stroke="${color}" stroke-width="1.5" fill="none" stroke-linejoin="round"/>`;
+        };
+        // Starting baseline horizontal line
+        const baselineY = h - ((res.starting_R - minV) / rng) * (h - 6) - 3;
+        svg.innerHTML = `
+          <line x1="0" y1="${baselineY}" x2="${w}" y2="${baselineY}" stroke="#3a3f4a" stroke-dasharray="2,3" stroke-width="0.5"/>
+          ${path(trajR, '#6db3f2')}
+          ${path(trajD, '#f2c46d')}
+          <text x="4" y="12" fill="#6db3f2" font-size="9">R</text>
+          <text x="4" y="22" fill="#f2c46d" font-size="9">D</text>
+        `;
+      }
+    }
+    if (summaryEl) {
+      const dR = (res.final_R - res.starting_R);
+      const sign = dR >= 0 ? '+' : '';
+      const eventStr = res.events_emitted > 0
+        ? ` · emissions: ${res.event_kinds.join(', ')}`
+        : '';
+      summaryEl.innerHTML = `${res.n_ticks} ticks · ΔR ${sign}${dR.toFixed(3)} (${res.starting_R.toFixed(2)}→${res.final_R.toFixed(2)}) · ΔD ${(res.final_D - res.starting_D).toFixed(3)}${eventStr}`;
+    }
+  } catch (e) {
+    if (statusEl) statusEl.innerHTML = '<span style="color:#eb5757">⚠ ' + e.message + '</span>';
+  }
+}
+
 // Hook в setBaddleSub — autorefresh при переключении на 'wave' tab
 (function _waveThoughtsHookSubtab() {
   const orig = window.setBaddleSub;
