@@ -668,6 +668,34 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                         continue
                     if isinstance(result, Signal):
                         candidates.append(result)
+                        # Archetype pilot — capture wave phases при detector firing.
+                        # Records detector_name + phases snapshot к detector_archetypes.jsonl.
+                        # Shadow run accumulates samples; analysis через
+                        # tools/wave_archetype_report.py — checks per-detector
+                        # tightness + between-detector divergence. Empirical test
+                        # 13ch State Vector intuition без paradigm commit.
+                        # См. roadmap § Open architectural directions § A.
+                        try:
+                            from ..wave_engine.bridge import WaveBridge
+                            bridge = WaveBridge.get()
+                            if bridge._session is not None:
+                                from ..storage.paths import DETECTOR_ARCHETYPES_FILE
+                                import json as _json
+                                entry = {
+                                    "ts":          round(time.time(), 3),
+                                    "detector":    detector.__name__,
+                                    "signal_type": result.type,
+                                    "urgency":     round(float(result.urgency), 3),
+                                    "phases":      [round(float(p), 4) for p in
+                                                     bridge._session.resonator.phases.tolist()],
+                                    "tick":        int(bridge._session.tick),
+                                    "coherence":   round(float(bridge._session.resonator.coherence()), 3),
+                                }
+                                DETECTOR_ARCHETYPES_FILE.parent.mkdir(parents=True, exist_ok=True)
+                                with DETECTOR_ARCHETYPES_FILE.open("a", encoding="utf-8") as f:
+                                    f.write(_json.dumps(entry, ensure_ascii=False) + "\n")
+                        except Exception as _arch_e:
+                            log.debug(f"[archetype_pilot] capture failed: {_arch_e}")
                     else:
                         # Iterable[Signal] — observation_suggestions returns batch
                         try:
