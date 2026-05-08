@@ -912,6 +912,13 @@ class РГК:
             # user's typical RMSSD (HRV_BASELINE decay ~7d) — corrects
             # hardcoded 80ms bias для athlete vs elderly populations.
             self.rmssd_baseline.feed(float(rmssd))
+            # Event-based compression: emit baseline_update event если drift
+            # > threshold. Lazy import — circular avoidance.
+            try:
+                from ..sensors.event_compressor import get_detector
+                get_detector().feed_baseline(float(self.rmssd_baseline.value))
+            except Exception:
+                pass
             # Adaptive baseline для stress derivation (fallback 80ms если
             # baseline ещё не seeded — first observation flow).
             baseline = (float(self.rmssd_baseline.value)

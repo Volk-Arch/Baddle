@@ -148,6 +148,7 @@ EXPECTED_ROUTES = {
     "/assist/decompose",
     "/sensor/readings",
     "/sensor/aggregate",
+    "/sensor/events",
     "/debug/alerts/trigger-all",
 
     # graph_bp / graph (lab + bayes + studio)

@@ -95,7 +95,7 @@ Routes у которых готовый backend, но UI / consumer не под�
 ### Sensors
 
 - **HRV-аналитика** — VO2max тест (Cooper / Åstrand / step), HRR (Heart Rate Recovery), «Аварийный режим коробки» детектор (хронический симпатический перегруз).
-- **Event-based HRV compression** — `hrv_events.jsonl` вместо raw RR. В RAM держим full RR (rolling buffers), на диск пишем только события (zone_window / transition / anomaly_spike / rest_baseline_update / autonomic_strain). `src/sensors/event_compressor.py` ~150 LOC. Зависит от Adaptive RMSSD baseline (tech debt #5). ~2-3ч.
+- ~~**Event-based HRV compression**~~ — ✅ closed 2026-05-08. `src/sensors/event_compressor.py` (HRVEventDetector singleton). 4 event kinds: `transition` (zone change recovery↔normal↔stress↔overload), `anomaly_spike` (RR z-score > 2.5σ), `autonomic_strain` (sustained stress > 20min), `baseline_update` (TD #5 personal RMSSD baseline drift > 5ms). `data/hrv_events.jsonl` append-only, in-memory deque(500) для quick query. Raw RR (`KIND_RR`) больше не персистится — memory buffer достаточен для online метрик. `GET /sensor/events?limit=50&kind=transition,anomaly_spike` endpoint. 19 unit tests.
 
 > Multi-modal sensor extensions (AppleWatch / EEG / video gaze / voice prosody) → wave-overlay-spec.md Group B (SensorAdapter pattern).
 

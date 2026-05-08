@@ -111,28 +111,34 @@ class SensorStream:
     """
 
     MAX_MEMORY = 2000     # ≈ 5-10 минут при 200ms/beat от Polar
-    RR_DOWNSAMPLE = 10    # пишем на диск каждый 10-й RR (иначе файл раздуется)
 
     def __init__(self):
         self._lock = threading.Lock()
         self._buf: list[SensorReading] = []
-        self._rr_counter = 0
         # Активные источники — кто сейчас пушит. UI показывает статус.
         self._active_sources: dict[str, float] = {}  # source → last push ts
 
     def push(self, reading: SensorReading, persist: bool = True):
-        """Добавить замер. High-freq RR — downsample на диск; остальное — всё."""
+        """Добавить замер.
+
+        High-freq raw RR (kind=KIND_RR) — **только в memory buffer**, не на диск.
+        Event-based compression (см. `event_compressor.py`) логирует только
+        смысловые changes (transitions / anomalies / strain / baseline drift)
+        в `data/hrv_events.jsonl`. Это сокращает диск в 100-1000× при той же
+        информационной плотности.
+
+        Остальные kinds (hrv_snapshot/activity/subjective) персистятся.
+        """
         with self._lock:
             self._buf.append(reading)
             if len(self._buf) > self.MAX_MEMORY:
                 self._buf = self._buf[-self.MAX_MEMORY:]
             self._active_sources[reading.source] = reading.ts
 
-            should_persist = persist
-            if reading.kind == KIND_RR:
-                self._rr_counter += 1
-                if self._rr_counter % self.RR_DOWNSAMPLE != 0:
-                    should_persist = False
+            # Raw RR — никогда не на диск (event compression замещает legacy
+            # downsampled raw RR persistence). Memory buffer достаточен для
+            # online HRV метрик; events log даёт долгосрочную semantic картину.
+            should_persist = persist and reading.kind != KIND_RR
             if should_persist:
                 try:
                     SENSOR_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -220,7 +226,6 @@ class SensorStream:
         with self._lock:
             self._buf.clear()
             self._active_sources.clear()
-            self._rr_counter = 0
 
 
 # ── Singleton ────────────────────────────────────────────────────────────
@@ -243,7 +248,11 @@ def push_hrv_snapshot(source: str, rmssd: Optional[float] = None,
                        lf_hf_ratio: Optional[float] = None,
                        stress: Optional[float] = None,
                        confidence: float = 1.0):
-    """Толкнуть HRV-снимок. None-поля не записываются."""
+    """Толкнуть HRV-снимок. None-поля не записываются.
+
+    Параллельно feed'ит event detector — emits transition / autonomic_strain
+    events если zone changed или sustained stress.
+    """
     metrics = {}
     for k, v in [("rmssd", rmssd), ("coherence", coherence),
                  ("heart_rate", heart_rate), ("lf_hf_ratio", lf_hf_ratio),
@@ -256,14 +265,32 @@ def push_hrv_snapshot(source: str, rmssd: Optional[float] = None,
         ts=time.time(), source=source, kind=KIND_HRV_SNAPSHOT,
         metrics=metrics, confidence=confidence,
     ))
+    # Event-based compression — emit transitions / strain events
+    try:
+        from .event_compressor import get_detector
+        get_detector().feed_snapshot(
+            rmssd=rmssd, coherence=coherence, stress=stress,
+            heart_rate=heart_rate,
+        )
+    except Exception as e:
+        log.debug(f"[sensor_stream] event detector feed_snapshot failed: {e}")
 
 
 def push_rr(source: str, rr_ms: float):
-    """Один RR-interval (high-freq sources: Polar, simulator)."""
+    """Один RR-interval (high-freq sources: Polar, simulator).
+
+    Memory-only — raw RR не persistится. Event detector consumes RR для
+    anomaly_spike detection (z-score over rolling 30-RR window).
+    """
     get_stream().push(SensorReading(
         ts=time.time(), source=source, kind=KIND_RR,
         metrics={"rr_ms": round(float(rr_ms), 1)}, confidence=1.0,
     ))
+    try:
+        from .event_compressor import get_detector
+        get_detector().feed_rr(rr_ms)
+    except Exception as e:
+        log.debug(f"[sensor_stream] event detector feed_rr failed: {e}")
 
 
 def push_activity(source: str, magnitude: float):

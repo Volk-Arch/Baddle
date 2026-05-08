@@ -30,6 +30,8 @@ PLANS_FILE            = DATA_DIR / "plans.jsonl"
 TASKS_FILE            = DATA_DIR / "tasks.jsonl"
 CHAT_HISTORY_FILE     = DATA_DIR / "chat_history.jsonl"
 SENSOR_READINGS_FILE  = DATA_DIR / "sensor_readings.jsonl"
+HRV_EVENTS_FILE       = DATA_DIR / "hrv_events.jsonl"  # event-compressed HRV log
+                                                          # (raw RR в RAM only)
 THROTTLE_DROPS_FILE   = DATA_DIR / "throttle_drops.jsonl"  # когда proactive check
                                                            # детектил сигнал но
                                                            # throttle заблокировал
