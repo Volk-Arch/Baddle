@@ -125,6 +125,27 @@ Start (basic relations):              0.08
 
 7/7 reverse recall preserved через все changes.
 
+## Multi-task AUC test — honest negative result
+
+`multi_task.py` запускает 5 scenarios × 5 detectors AUC matrix. Naive
+`modality_var` тривиально perfect (1.0) потому что `cos(coherent rotating)`
+дает uniform values → block means equal → variance 0.
+
+Wave detectors (wave_R, wave_D) AUC < 0.5 — fires opposite direction.
+Coherent rotating drives uniform → less Hebbian variability → low R.
+Conflict scenarios → diverse drive → more learning → higher R/D.
+
+**Wave architecture измеряет «engagement / learning activity», не
+«coherence vs conflict» binary.** Это different observable.
+
+Real wave generality не в AUC test — в functional capabilities что
+naive stats не имеют:
+- Reverse recall (100% chronological reconstruction)
+- Predictive rollout (snapshot/restore)
+- Spontaneous emissions (focus/dissonance/recall events)
+- Loop closure (self-referential feedback)
+- Holographic memory (W matrices retain shadow)
+
 ## Loop closure — emission feedback
 
 Generator emits → следующие 50 ticks resonator слышит **свой выход** через
