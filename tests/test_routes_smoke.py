@@ -209,6 +209,7 @@ EXPECTED_ROUTES = {
     "/wave/w_thumbnail",
     "/wave/dashboard",
     "/wave/consolidate",
+    "/wave/thoughts",
 }
 
 

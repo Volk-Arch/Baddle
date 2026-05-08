@@ -1360,6 +1360,98 @@ def _wave_dashboard():
     return render_template("wave_dashboard.html", page_title="wave engine")
 
 
+def _wave_thoughts():
+    """Combined snapshot для wave thoughts sub-tab — «что wave думает прямо сейчас».
+
+    В отличие от /wave/state (lightweight diagnostics) — добавляет:
+      - continuous_resonance: top-N memory matches к current phases даже
+        sub-threshold (z<2σ — что wave «слышит» но не emits)
+      - recent_recalls: filtered recall events specifically
+      - tod_label: humanized circadian phase (утро/день/вечер/ночь)
+      - W matrix norms (Hebbian activity proxy)
+    """
+    try:
+        import math
+        import numpy as np
+        from ...wave_engine.bridge import WaveBridge
+        bridge = WaveBridge.get()
+        if bridge._session is None:
+            return jsonify({"initialized": False})
+        s = bridge._session
+
+        # Continuous resonance — top 5 memory matches к current state,
+        # без z>2σ filter. «What wave is currently listening for» —
+        # peripheral awareness даже когда no emission fired.
+        continuous = []
+        if len(s.memory) > 0:
+            matches = s.memory.recall(s.resonator.phases, top_k=5)
+            for sim, entry in matches:
+                meta = entry.metadata or {}
+                continuous.append({
+                    "word":       entry.word,
+                    "kind":       entry.kind,
+                    "similarity": round(float(sim), 3),
+                    "tick_age":   int(s.tick - entry.tick),
+                    "source":     meta.get("source"),
+                    "created_at": meta.get("created_at"),
+                })
+
+        # Recent emissions — full feed last 10
+        recent_events = [
+            {"tick": int(e.tick), "kind": e.kind, "note": e.note,
+             "coherence": round(float(e.coherence), 3),
+             "distinctness": round(float(e.distinctness), 3)}
+            for e in s.events[-10:]
+        ]
+
+        # Filter recalls specifically — «what's been surfacing»
+        recalls = [e for e in s.events if e.kind == "recall"]
+        recent_recalls = [
+            {"tick": int(e.tick), "note": e.note,
+             "coherence": round(float(e.coherence), 3)}
+            for e in recalls[-5:]
+        ]
+
+        # W matrix Hebbian activity proxy
+        w_in_norm = float(np.linalg.norm(s.resonator.W_in))
+        w_int_norm = float(np.linalg.norm(s.resonator.W_internal))
+
+        # Time-of-day humanization
+        current_circadian = float(s.time_waves.phases()[0])
+        hour = (current_circadian / (2 * math.pi)) * 24.0
+        hour_int = int(hour) % 24
+        if 5 <= hour_int < 12:
+            tod_label = f"утро (~{hour_int}ч)"
+        elif 12 <= hour_int < 17:
+            tod_label = f"день (~{hour_int}ч)"
+        elif 17 <= hour_int < 22:
+            tod_label = f"вечер (~{hour_int}ч)"
+        else:
+            tod_label = f"ночь (~{hour_int}ч)"
+
+        last_em = s.last_emission
+        return jsonify({
+            "initialized":           True,
+            "tick":                  int(s.tick),
+            "memory_size":           len(s.memory),
+            "events_total":          len(s.events),
+            "coherence":             round(float(s.resonator.coherence()), 3),
+            "distinctness":          round(float(s.resonator.distinctness()), 3),
+            "circadian_phase":       round(current_circadian, 3),
+            "tod_label":             tod_label,
+            "last_emission": ({"tick": int(last_em.tick), "kind": last_em.kind,
+                                  "note": last_em.note}
+                                  if last_em is not None else None),
+            "continuous_resonance":  continuous,
+            "recent_events":         recent_events,
+            "recent_recalls":        recent_recalls,
+            "w_in_norm":             round(w_in_norm, 3),
+            "w_internal_norm":       round(w_int_norm, 3),
+        })
+    except Exception as e:
+        return jsonify({"error": str(e), "initialized": False}), 500
+
+
 def _wave_consolidate():
     """Trigger sleep-cycle consolidation manually.
 
@@ -1391,3 +1483,4 @@ assistant_bp.add_url_rule("/wave/phases",       "wave_phases",       _wave_phase
 assistant_bp.add_url_rule("/wave/w_thumbnail",  "wave_w_thumbnail",  _wave_w_thumbnail,  methods=["GET"])
 assistant_bp.add_url_rule("/wave/dashboard",    "wave_dashboard",    _wave_dashboard,    methods=["GET"])
 assistant_bp.add_url_rule("/wave/consolidate",  "wave_consolidate",  _wave_consolidate,  methods=["POST"])
+assistant_bp.add_url_rule("/wave/thoughts",     "wave_thoughts",     _wave_thoughts,     methods=["GET"])

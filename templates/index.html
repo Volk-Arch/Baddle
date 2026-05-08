@@ -681,6 +681,74 @@ Daily история — Outcome 🪞 Spread.">
     </div>
     <!-- ═══ /Sub-page: Tasks ═══ -->
 
+    <!-- ═══ Sub-page: Wave thoughts (background mind панель) ═══
+         Что wave думает прямо сейчас — emissions feed, continuous resonance
+         (sub-threshold what wave «слышит»), recall history, W matrix activity.
+         Auto-refresh каждые 4 sec. Не invasive в чат. -->
+    <div class="baddle-sub-page" data-sub-page="wave" style="display:none">
+      <div class="assist-settings-block" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <div>
+          <div class="assist-settings-label">🌊 Что думает wave</div>
+          <div id="wave-thoughts-status" style="font-size:11px;color:var(--text-secondary)">—</div>
+        </div>
+        <a href="/wave/dashboard" class="activity-btn" style="text-decoration:none;font-size:11px"
+           title="Полный dashboard: phases polar plot, sparklines, W heatmap, memory timeline">📊 Dashboard</a>
+      </div>
+
+      <!-- State summary -->
+      <div class="assist-settings-block">
+        <div class="assist-settings-label">Резонатор</div>
+        <div id="wave-state-grid" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;font-size:13px">
+          <div><span style="color:var(--text-secondary)">R</span> <strong id="wave-th-coh">—</strong></div>
+          <div><span style="color:var(--text-secondary)">D</span> <strong id="wave-th-dist">—</strong></div>
+          <div><span style="color:var(--text-secondary)">tick</span> <strong id="wave-th-tick">—</strong></div>
+          <div><span style="color:var(--text-secondary)">memory</span> <strong id="wave-th-mem">—</strong></div>
+          <div style="grid-column:span 2"><span style="color:var(--text-secondary)">время</span> <strong id="wave-th-tod">—</strong></div>
+          <div style="grid-column:span 2"><span style="color:var(--text-secondary)">last</span> <span id="wave-th-last">—</span></div>
+        </div>
+      </div>
+
+      <!-- Continuous resonance (sub-threshold) -->
+      <div class="assist-settings-block">
+        <div class="assist-settings-label" title="Что wave «слышит» прямо сейчас даже без emit. Sub-threshold sims (z<2σ) — peripheral awareness.">
+          Continuous resonance (что слышит)
+        </div>
+        <div id="wave-th-continuous" style="font-size:12px;line-height:1.6;color:var(--text-secondary)">
+          накапливается…
+        </div>
+      </div>
+
+      <!-- Recent emissions feed -->
+      <div class="assist-settings-block">
+        <div class="assist-settings-label">Последние emissions</div>
+        <div id="wave-th-events" style="font-size:12px;line-height:1.5;max-height:200px;overflow-y:auto;color:var(--text-secondary)">
+          —
+        </div>
+      </div>
+
+      <!-- Recalls only (auto-spontaneous activity) -->
+      <div class="assist-settings-block">
+        <div class="assist-settings-label" title="Recall events — wave volunteers «всплыло похожее на X». Auto-spontaneous через state-change gate.">
+          Всплывали (recalls)
+        </div>
+        <div id="wave-th-recalls" style="font-size:12px;line-height:1.5;color:var(--text-secondary)">
+          —
+        </div>
+      </div>
+
+      <!-- W matrix activity -->
+      <div class="assist-settings-block">
+        <div class="assist-settings-label" title="Hebbian activity — homeostatic scaling bounds growth ≈ √n_units = 8 для N=64.">
+          W matrix
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;font-size:13px">
+          <div><span style="color:var(--text-secondary)">||W_in||</span> <strong id="wave-th-win">—</strong></div>
+          <div><span style="color:var(--text-secondary)">||W_int||</span> <strong id="wave-th-wint">—</strong></div>
+        </div>
+      </div>
+
+    </div>
+
     <!-- ═══ Sub-page: Settings (HRV sim + profile + dev toggles) ═══ -->
     <div class="baddle-sub-page" data-sub-page="settings" style="display:none">
 
@@ -842,6 +910,11 @@ Daily история — Outcome 🪞 Spread.">
       <button class="baddle-subtab" data-sub="tasks" onclick="setBaddleSub('tasks')">
         <span class="subtab-icon">✅</span>
         <span class="subtab-label">Задачи</span>
+      </button>
+      <button class="baddle-subtab" data-sub="wave" onclick="setBaddleSub('wave')"
+              title="Что wave думает прямо сейчас — emissions, continuous resonance, W matrix activity. Background mind без spam в чат.">
+        <span class="subtab-icon">🌊</span>
+        <span class="subtab-label">Wave</span>
       </button>
       <button class="baddle-subtab" data-sub="settings" onclick="setBaddleSub('settings')">
         <span class="subtab-icon">⚙</span>
