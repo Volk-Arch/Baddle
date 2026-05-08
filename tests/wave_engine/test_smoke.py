@@ -189,6 +189,61 @@ def test_wave_bridge_observability(tmp_path: Path):
     assert len(bridge2.session.memory) == len(bridge.session.memory)
 
 
+def test_phase_memory_kinds_and_metadata():
+    """MemoryEntry kind + metadata fields work + filterable."""
+    mem = PhaseMemory()
+    n = 32
+    p = np.random.uniform(0, 2 * np.pi, n)
+
+    # Default kind = 'word'
+    mem.add('hello', p, 0.5, 0.5, 1)
+    assert mem.entries[0].kind == 'word'
+    assert mem.entries[0].metadata == {}
+
+    # Custom kind + metadata
+    mem.add('focus_event', p, 0.7, 0.4, 2,
+            kind='event',
+            metadata={'emission_kind': 'focus', 'note': 'stable'})
+    assert mem.entries[1].kind == 'event'
+    assert mem.entries[1].metadata['emission_kind'] == 'focus'
+
+    # Filter by kind
+    words_only = mem.filter_by_kind('word')
+    assert len(words_only) == 1
+    events_only = mem.filter_by_kind('event')
+    assert len(events_only) == 1
+
+    # Recall с kind filter
+    matches_word = mem.recall(p, top_k=5, kind='word')
+    assert len(matches_word) == 1
+    assert matches_word[0][1].kind == 'word'
+
+    # Filter by metadata
+    focus_events = mem.recall_by_metadata('emission_kind', 'focus')
+    assert len(focus_events) == 1
+
+
+def test_wave_bridge_observe_event(tmp_path: Path):
+    """WaveBridge.observe_event для non-text system events."""
+    WaveBridge.reset()
+    bridge = WaveBridge.get(state_path=tmp_path / 'wave_state')
+
+    # Trigger event
+    events = bridge.observe_event(
+        "morning_briefing",
+        kind='event',
+        metadata={'rpe': 0.5},
+    )
+    assert isinstance(events, list)
+
+    # Memory should have entry с kind='event'
+    sess = bridge.session
+    event_entries = sess.memory.filter_by_kind('event')
+    assert len(event_entries) == 1
+    assert event_entries[0].word == 'morning_briefing'
+    assert event_entries[0].metadata['rpe'] == 0.5
+
+
 def test_phase_memory_recall():
     """PhaseMemory recall returns most similar entry first."""
     mem = PhaseMemory()

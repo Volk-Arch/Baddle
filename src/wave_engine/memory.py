@@ -1,25 +1,43 @@
 """memory.py — phase-state memory + circular similarity recall.
 
-В parametric `wave_mvp` память хранится как (state_before, action, state_after,
-time_phase) tuples с cosine similarity recall.
+Stores phase snapshots of resonator state at significant moments. Recall
+через circular similarity: 1 - |⟨exp(i·(probe_phases - stored_phases))⟩|.
 
-Здесь храним snapshot phases каждого word event. Recall через circular
-similarity: 1 - |⟨exp(i·(probe_phases - stored_phases))⟩|. Это natural
-distance metric на multi-dim phase space.
+MemoryEntry поддерживает arbitrary kinds (word / event / pattern / insight /
+state) с metadata dict. Это позволяет PhaseMemory replace state_graph.py
+для most use cases (Phase 2 migration).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Optional
 import numpy as np
 
 
 @dataclass
 class MemoryEntry:
+    """Single memory snapshot.
+
+    `kind`: discriminates entry types. Built-in conventions:
+        'word'     — text word event (default, default StreamingPhaseAdapter)
+        'event'    — system event (emission, decision moment)
+        'pattern'  — recognized recurring pattern
+        'insight'  — synthesized observation
+        'state'    — periodic state snapshot
+        Custom kinds — application-defined.
+
+    `metadata`: arbitrary application-specific tags / values. Examples:
+        {'modality': 'text', 'lang': 'ru'}
+        {'emission_kind': 'focus', 'note': '...'}
+        {'rpe': 0.5, 'user_feedback': 'accepted'}
+    """
     word: str
     phases_snapshot: np.ndarray
     coherence: float
     distinctness: float
     tick: int
+    kind: str = 'word'
+    metadata: dict = field(default_factory=dict)
 
 
 class PhaseMemory:
@@ -29,13 +47,17 @@ class PhaseMemory:
         self.entries: list[MemoryEntry] = []
 
     def add(self, word: str, phases: np.ndarray, coherence: float,
-            distinctness: float, tick: int) -> None:
+            distinctness: float, tick: int,
+            kind: str = 'word',
+            metadata: Optional[dict] = None) -> None:
         self.entries.append(MemoryEntry(
             word=word,
             phases_snapshot=phases.copy(),
             coherence=coherence,
             distinctness=distinctness,
             tick=tick,
+            kind=kind,
+            metadata=dict(metadata) if metadata else {},
         ))
 
     def __len__(self) -> int:
@@ -52,20 +74,36 @@ class PhaseMemory:
         diff = a - b
         return float(np.abs(np.exp(1j * diff).mean()))
 
-    def recall(self, probe_phases: np.ndarray, top_k: int = 3) -> list[tuple[float, MemoryEntry]]:
-        """Top-k entries ranked by circular similarity к probe."""
+    def recall(self, probe_phases: np.ndarray, top_k: int = 3,
+               kind: Optional[str] = None) -> list[tuple[float, MemoryEntry]]:
+        """Top-k entries ranked by circular similarity к probe.
+
+        kind: optional filter — recall только entries с matching kind.
+        """
         if not self.entries:
             return []
+        candidates = (e for e in self.entries
+                      if kind is None or e.kind == kind)
         scored = [
             (self.circular_similarity(probe_phases, e.phases_snapshot), e)
-            for e in self.entries
+            for e in candidates
         ]
         scored.sort(key=lambda x: -x[0])
         return scored[:top_k]
 
-    def replay(self) -> list[str]:
-        """Chronological list of stored words."""
-        return [e.word for e in self.entries]
+    def recall_by_metadata(self, key: str, value, top_k: int = 10) -> list[MemoryEntry]:
+        """Filter entries by metadata key/value match. Returns chronological."""
+        return [e for e in self.entries if e.metadata.get(key) == value][:top_k]
+
+    def filter_by_kind(self, kind: str) -> list[MemoryEntry]:
+        """All entries matching kind, chronological."""
+        return [e for e in self.entries if e.kind == kind]
+
+    def replay(self, kind: Optional[str] = None) -> list[str]:
+        """Chronological list of stored words (optionally filtered by kind)."""
+        candidates = (self.entries if kind is None
+                      else (e for e in self.entries if e.kind == kind))
+        return [e.word for e in candidates]
 
     def reverse_recall(self, final_phases: np.ndarray, n_steps: int = 10) -> list[tuple[str, float, int]]:
         """Walk backwards: greedily pick most similar к final, then к its neighborhood.
@@ -105,6 +143,8 @@ class PhaseMemory:
                 'coherence': float(e.coherence),
                 'distinctness': float(e.distinctness),
                 'tick': int(e.tick),
+                'kind': e.kind,
+                'metadata': dict(e.metadata),
             })
         return {'phases_snapshots': phases_arr, 'meta': meta}
 
@@ -122,4 +162,6 @@ class PhaseMemory:
                 coherence=float(m['coherence']),
                 distinctness=float(m['distinctness']),
                 tick=int(m['tick']),
+                kind=str(m.get('kind', 'word')),  # backward compat — old saves без kind
+                metadata=dict(m.get('metadata', {})),
             ))

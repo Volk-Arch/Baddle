@@ -26,6 +26,8 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
+
 from .session import Session
 from .config import Configuration
 from .generator import EmissionEvent
@@ -111,6 +113,73 @@ class WaveBridge:
             return events
         except Exception as e:
             logger.exception("WaveBridge observe failed: %s", e)
+            return []
+
+    def observe_event(self, name: str, kind: str = 'event',
+                      metadata: Optional[dict] = None) -> list[EmissionEvent]:
+        """Feed system event → wave_engine. Stored с metadata.
+
+        Returns triggered emissions (Phase 1 logged).
+
+        Examples:
+            observe_event("morning_briefing", kind='event',
+                          metadata={'rpe': 0.5})
+            observe_event("focus_pattern_detected", kind='pattern',
+                          metadata={'modality': 'hrv'})
+        """
+        if not name or not name.strip():
+            return []
+        try:
+            # Get/create session, then add event manually + run minimal ticks
+            sess = self.session
+            # Use name as "word" surrogate via PhaseTextAdapter fallback
+            from .adapters import PhaseTextAdapter
+            adapter = PhaseTextAdapter(
+                n_channels=sess.config.n_input_channels, seed=sess.config.seed,
+            )
+            input_phases = adapter.encode(name)
+
+            # Run one tick с этим input
+            sess.time_waves.step(sess.config.tick_seconds)
+            time_phases = sess.time_waves.phases()
+            feedback_phases = sess._feedback_phases()
+            ch_phases = np.concatenate([input_phases, time_phases, feedback_phases])
+            sess.resonator.step(ch_phases)
+            sess.tick += 1
+
+            coh = sess.resonator.coherence()
+            dist = sess.resonator.distinctness()
+            sess.coherence_history.append(coh)
+            sess.distinctness_history.append(dist)
+
+            # Store с specified kind + metadata
+            sess.memory.add(
+                word=name.strip(),
+                phases=sess.resonator.phases,
+                coherence=coh,
+                distinctness=dist,
+                tick=sess.tick,
+                kind=kind,
+                metadata=metadata or {},
+            )
+
+            # Generator observe для emission detection
+            event = sess.generator.observe()
+            emissions = []
+            if event is not None:
+                sess.events.append(event)
+                sess.last_emission = event
+                emissions.append(event)
+                logger.info(
+                    "WaveBridge event '%s' triggered emission [%s]: %s",
+                    name, event.kind, event.note,
+                )
+                self._emissions_since_save += 1
+                if self._emissions_since_save >= self._auto_save_every:
+                    self.save_state()
+            return emissions
+        except Exception as e:
+            logger.exception("WaveBridge observe_event failed: %s", e)
             return []
 
     def save_state(self) -> None:

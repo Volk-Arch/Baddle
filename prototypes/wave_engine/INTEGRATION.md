@@ -190,13 +190,17 @@ underneath, не paradigm-shift.
 **Exit criteria:** wave engine receives real user input через chat,
 emissions logged, state persists между sessions, diagnostics visible.
 
-### Phase 2: Component replacement (2-3 weeks)
+### Phase 2: Component replacement 🚧 IN PROGRESS
 
 Замена by component:
 
-1. **state_graph.py → PhaseMemory enhanced** (1-2 days)
-   - Add node types beyond word tags (events, patterns)
-   - Embedding-based search bridge для legacy compat
+1. **state_graph.py → PhaseMemory enhanced** ✅ kinds + metadata done
+   - ✅ MemoryEntry с `kind` field ('word' / 'event' / 'pattern' / 'insight' / custom)
+   - ✅ MemoryEntry с `metadata` dict (arbitrary application tags)
+   - ✅ filter_by_kind(), recall_by_metadata(), kind-filtered recall
+   - ✅ WaveBridge.observe_event() для non-text system events
+   - ⏳ Embedding-based search bridge для legacy compat (если нужен)
+   - ⏳ Migration script: state_graph.jsonl → MemoryEntry imports
 
 2. **detectors.py → emission events** (3-5 days)
    - Replace 13+ hand-coded detectors с 3 generic emissions (focus / dissonance / recall)
