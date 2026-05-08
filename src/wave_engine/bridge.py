@@ -247,6 +247,55 @@ class WaveBridge:
             },
         )
 
+    def observe_user_feedback(self, kind: str,
+                              metadata: Optional[dict] = None) -> list[EmissionEvent]:
+        """Feed user feedback (accepted/rejected/ignored) → wave_engine.
+
+        Critical signal: feedback closes loop user expectation → outcome.
+        Wave learns which patterns lead к accepted vs rejected responses.
+
+        Args:
+            kind: feedback type — 'accepted' / 'rejected' / 'ignored' / etc.
+            metadata: additional context (response_id, prompt, ...).
+        """
+        if not kind:
+            return []
+        meta = dict(metadata or {})
+        meta['feedback_kind'] = kind
+        return self.observe_event(
+            f"feedback_{kind}",
+            kind='feedback',
+            metadata=meta,
+        )
+
+    def observe_chem_snapshot(self, vector: list[float],
+                              balance: float, mode: str,
+                              axis_names: Optional[list[str]] = None) -> list[EmissionEvent]:
+        """Feed РГК chem state snapshot → wave_engine.
+
+        Tracks correlations между chemistry-axis dynamics и emergent
+        wave patterns. Periodic snapshot (heartbeat-frequency) sufficient.
+
+        Args:
+            vector: 5-dim chem state [DA, 5HT, NE, ACh, GABA] нормированный к [0, 1]
+            balance: balance() formula result (~1.0 = corridor center)
+            mode: R/C mode
+            axis_names: optional names — default ['DA', '5HT', 'NE', 'ACh', 'GABA']
+        """
+        names = axis_names or ['DA', '5HT', 'NE', 'ACh', 'GABA']
+        meta = {
+            'balance': float(balance),
+            'mode': str(mode),
+            'chem_vector': [float(v) for v in vector],
+        }
+        for n, v in zip(names, vector):
+            meta[f'axis_{n}'] = float(v)
+        return self.observe_event(
+            f"chem_snapshot_{mode}",
+            kind='chem_state',
+            metadata=meta,
+        )
+
     def save_state(self) -> None:
         """Persist current session state. Called auto + on demand."""
         if self._session is None:

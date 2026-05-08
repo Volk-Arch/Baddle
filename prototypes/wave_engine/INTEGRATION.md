@@ -230,10 +230,22 @@ emissions logged, state persists между sessions, diagnostics visible.
    - Future: wave emissions могут influence nand thresholds через active
      inference (closed loop) — emergence из learned patterns
 
-4. **rgk.py → core.py + chem projection** (3-5 days)
-   - Per-axis chem posteriors → projected to extra channels
-   - Domain formulas (balance(), R/C mode) → bridge functions
-   - Legacy API surface preserved через wrapper
+4. **rgk.py → core.py + chem projection** ✅ observation bridge
+   - **Realization:** РГК (2085 LOC) — Bayesian dual mirror + many domain
+     methods (chem axes, balance, R/C mode, action_outcomes, contour
+     estimates, stress profile). Direct replacement не feasible — Phase 2
+     observes parallel, Phase 3+ может migrate где coverage достаточна.
+   - ✅ `WaveBridge.observe_user_feedback(kind, metadata)` — kind='feedback'
+     critical signal: accepted / rejected / ignored / ... closes user
+     expectation ↔ outcome loop
+   - ✅ `WaveBridge.observe_chem_snapshot(vector, balance, mode)` — kind=
+     'chem_state' periodic snapshot (heartbeat 5-min cadence) с per-axis
+     metadata (DA/5HT/NE/ACh/GABA + balance + mode)
+   - ✅ Wired в `chat.py:/assist/feedback` для feedback events
+   - ✅ Wired в `bookkeeping._check_heartbeat` для chem state snapshots
+   - Wave learns correlations chem state ↔ user outcomes ↔ emergent patterns.
+     Future: wave emissions могут influence chem balance gates через active
+     inference (closed loop).
 
 5. **cognitive_loop.py → tick loop** (2-3 days)
    - Background processing → simple per-tick observe()

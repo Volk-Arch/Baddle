@@ -698,6 +698,14 @@ def assist_feedback():
     # Mirror signal into РГК (accept ↑ dopamine, reject ↑ burnout)
     from ...substrate.rgk import get_global_rgk
     get_global_rgk().u_feedback(kind)
+    # Wave engine observes feedback — critical signal closing user
+    # expectation ↔ outcome loop. Learns which patterns lead к
+    # accepted vs rejected responses.
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        WaveBridge.get().observe_user_feedback(kind)
+    except Exception as _wave_e:
+        log.warning(f"[/assist/feedback] wave observe failed: {_wave_e}")
     # Action Memory: user_accept / user_reject — закрывают открытые
     # baddle-actions (suggestion_*) через `_check_action_outcomes`.
     if kind in ("accepted", "rejected"):

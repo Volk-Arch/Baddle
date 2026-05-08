@@ -364,6 +364,42 @@ def test_wave_bridge_observe_thinking_action(tmp_path: Path):
     assert len(thinking_after) == n_before
 
 
+def test_wave_bridge_user_feedback(tmp_path: Path):
+    """observe_user_feedback — accepted/rejected/ignored events."""
+    WaveBridge.reset()
+    bridge = WaveBridge.get(state_path=tmp_path / 'wave_state')
+
+    bridge.observe_user_feedback('accepted')
+    bridge.observe_user_feedback('rejected', metadata={'response_id': 'abc'})
+
+    sess = bridge.session
+    fb_entries = sess.memory.filter_by_kind('feedback')
+    assert len(fb_entries) == 2
+    assert fb_entries[0].metadata['feedback_kind'] == 'accepted'
+    assert fb_entries[1].metadata['feedback_kind'] == 'rejected'
+    assert fb_entries[1].metadata['response_id'] == 'abc'
+
+
+def test_wave_bridge_chem_snapshot(tmp_path: Path):
+    """observe_chem_snapshot — РГК state correlation tracking."""
+    WaveBridge.reset()
+    bridge = WaveBridge.get(state_path=tmp_path / 'wave_state')
+
+    bridge.observe_chem_snapshot(
+        vector=[0.5, 0.4, 0.6, 0.55, 0.45],  # DA / 5HT / NE / ACh / GABA
+        balance=1.0,
+        mode='R',
+    )
+    sess = bridge.session
+    chem_entries = sess.memory.filter_by_kind('chem_state')
+    assert len(chem_entries) == 1
+    e = chem_entries[0]
+    assert e.metadata['mode'] == 'R'
+    assert abs(e.metadata['balance'] - 1.0) < 1e-9
+    assert abs(e.metadata['axis_DA'] - 0.5) < 1e-9
+    assert abs(e.metadata['axis_GABA'] - 0.45) < 1e-9
+
+
 def test_phase_memory_recall():
     """PhaseMemory recall returns most similar entry first."""
     mem = PhaseMemory()
