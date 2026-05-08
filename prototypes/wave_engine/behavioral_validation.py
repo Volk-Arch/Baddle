@@ -13,10 +13,12 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path as _P
+sys.path.insert(0, str(_P(__file__).resolve().parent.parent.parent))
 import numpy as np
 import matplotlib.pyplot as plt
 
-from core import RelationalResonator
+from src.wave_engine.resonator import RelationalResonator
 
 
 N_UNITS = 64

@@ -1,0 +1,162 @@
+"""test_smoke.py — pytest smoke tests для wave_engine package.
+
+Verifies public API works end-to-end. Detailed validation scripts —
+prototypes/wave_engine/.
+"""
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from src.wave_engine import (
+    Configuration, Session,
+    RelationalResonator, TimeWaves,
+    PhaseTextAdapter, StreamingPhaseAdapter,
+    HRVPhaseAdapter, AudioPhaseAdapter,
+    PhaseMemory, MemoryEntry,
+    WaveGenerator, EmissionEvent,
+)
+
+
+def test_imports_resolve():
+    """Public API symbols все importable."""
+    assert callable(Session)
+    assert callable(RelationalResonator)
+    assert callable(WaveGenerator)
+
+
+def test_configuration_defaults():
+    """Default Configuration valid + topology computed."""
+    c = Configuration()
+    assert c.n_units == 64
+    assert c.n_input_channels == 24
+    assert c.n_channels == c.n_input_channels + c.n_time_channels + c.n_feedback_channels
+    assert 0 < c.excitatory_ratio < 1
+
+
+def test_configuration_round_trip(tmp_path: Path):
+    """Configuration save/load preserves fields."""
+    c1 = Configuration(n_units=128, excitatory_ratio=0.75, seed=99)
+    c1.save(tmp_path / 'config.json')
+    c2 = Configuration.load(tmp_path / 'config.json')
+    assert c1.n_units == c2.n_units
+    assert c1.excitatory_ratio == c2.excitatory_ratio
+    assert c1.seed == c2.seed
+    assert c1.n_channels == c2.n_channels
+
+
+def test_resonator_basic_dynamics():
+    """RelationalResonator step changes phases с input."""
+    r = RelationalResonator(n_units=32, n_channels=10, seed=42)
+    initial = r.phases.copy()
+    for _ in range(20):
+        r.step(np.random.uniform(0, 2 * np.pi, 10))
+    # Phases should evolve (intrinsic + drive)
+    assert not np.allclose(r.phases, initial)
+    # Coherence в bounds
+    assert 0 <= r.coherence() <= 1
+
+
+def test_time_waves_advance():
+    """TimeWaves step advances t_seconds."""
+    tw = TimeWaves(sync_to_now=False)
+    assert tw.t_seconds == 0.0
+    tw.step(60.0)
+    assert tw.t_seconds == 60.0
+    phases = tw.phases()
+    assert phases.shape == (3,)
+
+
+def test_hrv_adapter_protocol():
+    """HRV adapter follows phase protocol."""
+    a = HRVPhaseAdapter(n_channels=3)
+    p = a.encode(0.5)
+    assert p.shape == (3,)
+    assert np.all(p >= 0) and np.all(p < 2 * np.pi)
+    # Different inputs differentiate
+    assert not np.allclose(a.encode(0.2), a.encode(0.8))
+    # None handled
+    assert np.allclose(a.encode(None), 0)
+
+
+def test_audio_adapter_protocol():
+    """Audio adapter follows phase protocol."""
+    a = AudioPhaseAdapter(n_channels=4)
+    audio = np.random.randn(1000)
+    p = a.encode(audio)
+    assert p.shape == (4,)
+    assert np.all(p >= 0) and np.all(p < 2 * np.pi)
+    # None / empty handled
+    assert np.allclose(a.encode(None), 0)
+    assert np.allclose(a.encode(np.array([])), 0)
+
+
+def test_session_text_processing():
+    """Session.process_text full flow."""
+    s = Session()
+    events = s.process_text("calm relaxed peaceful")
+    assert s.tick > 0
+    assert len(s.memory) > 0
+    assert isinstance(events, list)
+    # Each memory entry has required fields
+    for e in s.memory.entries:
+        assert isinstance(e, MemoryEntry)
+        assert e.phases_snapshot.shape[0] == s.config.n_units
+
+
+def test_session_save_load_round_trip(tmp_path: Path):
+    """Session state preserved через save → fresh session → load."""
+    s1 = Session()
+    s1.process_text("test phrase one")
+
+    save_path = tmp_path / 'session_state'
+    s1.save(save_path)
+
+    s2 = Session()
+    s2.load(save_path)
+
+    # Resonator state matches
+    assert np.allclose(s2.resonator.phases, s1.resonator.phases)
+    assert np.allclose(s2.resonator.W_in, s1.resonator.W_in)
+    assert np.allclose(s2.resonator.W_internal, s1.resonator.W_internal)
+    # Memory preserved
+    assert len(s2.memory) == len(s1.memory)
+    assert [e.word for e in s2.memory.entries] == [e.word for e in s1.memory.entries]
+    # Tick match
+    assert s2.tick == s1.tick
+
+
+def test_generator_rollout_preserves_state():
+    """WaveGenerator.rollout не mutates actual resonator state."""
+    s = Session()
+    s.process_text("priming")
+    phases_before = s.resonator.phases.copy()
+    W_in_before = s.resonator.W_in.copy()
+
+    n_input = s.config.n_input_channels + s.config.n_time_channels + s.config.n_feedback_channels
+    hyp_input = np.zeros(n_input)
+    result = s.generator.rollout(50, hyp_input)
+
+    assert np.allclose(s.resonator.phases, phases_before)
+    assert np.allclose(s.resonator.W_in, W_in_before)
+    assert 'final_coherence' in result
+
+
+def test_phase_memory_recall():
+    """PhaseMemory recall returns most similar entry first."""
+    mem = PhaseMemory()
+    n = 64
+    p1 = np.random.uniform(0, 2 * np.pi, n)
+    p2 = np.random.uniform(0, 2 * np.pi, n)
+
+    mem.add('first', p1, 0.5, 0.5, 1)
+    mem.add('second', p2, 0.5, 0.5, 2)
+
+    # Probe near p1 → recall 'first' first
+    probe = p1 + np.random.uniform(-0.05, 0.05, n)
+    matches = mem.recall(probe, top_k=2)
+    assert len(matches) == 2
+    assert matches[0][1].word == 'first'

@@ -6,7 +6,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
-from core import FreeResonator
+from src.wave_engine.resonator import FreeResonator
 from test import (
     N_CHANNELS, N_UNITS,
     _coherent, _phase_scramble, _rotating_aligned, _rotating_scrambled, _chaos,

@@ -16,11 +16,13 @@ Diagnostic outcomes:
 from __future__ import annotations
 
 import sys
+from pathlib import Path as _P
+sys.path.insert(0, str(_P(__file__).resolve().parent.parent.parent))
 import numpy as np
 import matplotlib.pyplot as plt
 
-from core import RelationalResonator, TimeWaves
-from generator import WaveGenerator
+from src.wave_engine.resonator import RelationalResonator, TimeWaves
+from src.wave_engine.generator import WaveGenerator
 
 
 N_UNITS = 64

@@ -1,0 +1,224 @@
+"""session.py — orchestration of resonator + adapters + memory + generator.
+
+Session — public API surface для wave_engine. Объединяет компоненты
+в integrated pipeline: text input → phases → resonator → memory + emissions.
+Без UI concerns — clean library API. Interactive REPL живёт в tools/wave_demo.py.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+
+from .config import Configuration
+from .resonator import RelationalResonator, TimeWaves
+from .adapters import StreamingPhaseAdapter
+from .memory import PhaseMemory
+from .generator import WaveGenerator, EmissionEvent
+
+
+class Session:
+    """Integrated wave engine session.
+
+    Composes:
+        - StreamingPhaseAdapter (text → phases)
+        - TimeWaves (biological rhythms)
+        - RelationalResonator (substrate)
+        - PhaseMemory (snapshots + recall)
+        - WaveGenerator (emission events)
+        - Loop closure feedback (echo channels)
+
+    External API:
+        process_text(text)  — push text, run ticks
+        save(path) / load(path) — persistence
+
+    События emit во время process_text — captured в self.events. UI layer
+    в tools/wave_demo.py renders inline.
+    """
+
+    def __init__(self, config: Optional[Configuration] = None):
+        self.config = config or Configuration()
+        c = self.config
+
+        self.adapter = StreamingPhaseAdapter(
+            words_per_tick=c.words_per_tick,
+            n_channels=c.n_input_channels,
+            seed=c.seed,
+        )
+        self.resonator = RelationalResonator(
+            n_units=c.n_units,
+            n_channels=c.n_channels,
+            seed=c.seed,
+            excitatory_ratio=c.excitatory_ratio,
+        )
+        self.time_waves = TimeWaves(sync_to_now=c.sync_time_to_now)
+        self.memory = PhaseMemory()
+        self.generator = WaveGenerator(
+            self.resonator,
+            history_window=c.history_window,
+            cooldown_ticks=c.cooldown_ticks,
+        )
+
+        self.coherence_history: list[float] = []
+        self.distinctness_history: list[float] = []
+        self.events: list[EmissionEvent] = []
+        self.last_emission: Optional[EmissionEvent] = None
+        self.tick = 0
+
+    def reset(self) -> None:
+        """Re-initialize всех компонентов (preserve config)."""
+        self.__init__(self.config)
+
+    def _feedback_phases(self) -> np.ndarray:
+        """Echo phases от last emission — loop closure feedback channel."""
+        if self.last_emission is None:
+            return np.zeros(self.config.n_feedback_channels)
+        age = self.tick - self.last_emission.tick
+        if age > self.config.feedback_duration_ticks:
+            return np.zeros(self.config.n_feedback_channels)
+        return self.last_emission.phases[:self.config.n_feedback_channels].copy()
+
+    def process_text(self, text: str) -> list[EmissionEvent]:
+        """Push text + run ticks until adapter drained.
+
+        Returns: list of emission events triggered during processing.
+        """
+        self.adapter.push_text(text)
+        events_this_call: list[EmissionEvent] = []
+
+        while self.adapter.has_pending():
+            input_phases = self.adapter.encode()
+            self.time_waves.step(self.config.tick_seconds)
+            time_phases = self.time_waves.phases()
+            feedback_phases = self._feedback_phases()
+            ch_phases = np.concatenate([input_phases, time_phases, feedback_phases])
+
+            self.resonator.step(ch_phases)
+            self.tick += 1
+
+            coh = self.resonator.coherence()
+            dist = self.resonator.distinctness()
+            self.coherence_history.append(coh)
+            self.distinctness_history.append(dist)
+
+            if self.adapter.at_peak() and self.adapter.current_word:
+                self.memory.add(
+                    word=self.adapter.current_word,
+                    phases=self.resonator.phases,
+                    coherence=coh,
+                    distinctness=dist,
+                    tick=self.tick,
+                )
+
+            event = self.generator.observe()
+            if event is not None:
+                self.events.append(event)
+                self.last_emission = event
+                events_this_call.append(event)
+
+        return events_this_call
+
+    # ── Persistence ──────────────────────────────────────────────────────
+
+    def save(self, path: Path | str) -> None:
+        """Save full session state в directory."""
+        path = Path(path)
+        path.mkdir(parents=True, exist_ok=True)
+
+        self.config.save(path / 'config.json')
+
+        r_state = self.resonator.save_state()
+        m_state = self.memory.save_state()
+        arrays = {f'r_{k}': v for k, v in r_state.items()
+                  if isinstance(v, np.ndarray)}
+        arrays['m_phases_snapshots'] = m_state['phases_snapshots']
+        np.savez(path / 'arrays.npz', **arrays)
+
+        meta = {
+            'time_waves': self.time_waves.save_state(),
+            'memory_meta': m_state['meta'],
+            'generator': self.generator.save_state(),
+            'tick': int(self.tick),
+            'resonator_first_step': bool(r_state['first_step']),
+            'last_emission': (
+                {
+                    'tick': self.last_emission.tick,
+                    'kind': self.last_emission.kind,
+                    'phases': self.last_emission.phases.tolist(),
+                    'coherence': float(self.last_emission.coherence),
+                    'distinctness': float(self.last_emission.distinctness),
+                    'note': self.last_emission.note,
+                } if self.last_emission else None
+            ),
+            'coherence_history': list(self.coherence_history),
+            'distinctness_history': list(self.distinctness_history),
+            'events': [
+                {
+                    'tick': e.tick, 'kind': e.kind,
+                    'phases': e.phases.tolist(),
+                    'coherence': float(e.coherence),
+                    'distinctness': float(e.distinctness),
+                    'note': e.note,
+                } for e in self.events
+            ],
+        }
+        with open(path / 'metadata.json', 'w', encoding='utf-8') as f:
+            json.dump(meta, f, indent=2, ensure_ascii=False)
+
+    def load(self, path: Path | str) -> None:
+        """Restore session state from directory saved via .save()."""
+        path = Path(path)
+        if not path.is_dir():
+            raise FileNotFoundError(f"State directory not found: {path}")
+
+        config = Configuration.load(path / 'config.json')
+        if (config.n_units != self.config.n_units
+                or config.n_channels != self.config.n_channels):
+            raise ValueError(
+                f"Config mismatch: saved n_units={config.n_units}, "
+                f"n_channels={config.n_channels}; current "
+                f"n_units={self.config.n_units}, n_channels={self.config.n_channels}"
+            )
+
+        arrays = np.load(path / 'arrays.npz', allow_pickle=False)
+        with open(path / 'metadata.json', 'r', encoding='utf-8') as f:
+            meta = json.load(f)
+
+        r_state = {k[2:]: arrays[k] for k in arrays.files if k.startswith('r_')}
+        r_state['first_step'] = meta['resonator_first_step']
+        self.resonator.load_state(r_state)
+
+        self.time_waves.load_state(meta['time_waves'])
+
+        self.memory.load_state({
+            'phases_snapshots': arrays['m_phases_snapshots'],
+            'meta': meta['memory_meta'],
+        })
+
+        self.generator.load_state(meta['generator'])
+
+        self.tick = int(meta['tick'])
+        self.coherence_history = list(meta['coherence_history'])
+        self.distinctness_history = list(meta['distinctness_history'])
+        last_em = meta.get('last_emission')
+        if last_em:
+            self.last_emission = EmissionEvent(
+                tick=last_em['tick'], kind=last_em['kind'],
+                phases=np.array(last_em['phases']),
+                coherence=last_em['coherence'],
+                distinctness=last_em['distinctness'],
+                note=last_em['note'],
+            )
+        else:
+            self.last_emission = None
+        self.events = [
+            EmissionEvent(
+                tick=e['tick'], kind=e['kind'],
+                phases=np.array(e['phases']),
+                coherence=e['coherence'], distinctness=e['distinctness'],
+                note=e['note'],
+            ) for e in meta.get('events', [])
+        ]
+        self.adapter.reset()

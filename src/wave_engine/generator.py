@@ -23,8 +23,8 @@ from typing import Optional
 
 import numpy as np
 
-from core import RelationalResonator
-from memory import PhaseMemory, MemoryEntry
+from .resonator import RelationalResonator
+from .memory import PhaseMemory, MemoryEntry
 
 
 @dataclass
