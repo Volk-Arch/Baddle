@@ -87,6 +87,18 @@ rate `1/√N`.
 
 Это разрешает symmetric Kuramoto bifurcation. Demo R удвоился (0.08 → 0.25).
 
+## Intrinsic velocity (Kuramoto natural diversity)
+
+Каждый осциллятор имеет own drift rate ~ N(0, 1/√(2π)) ≈ 0.4 — без этого
+система frozen без external drive (echo dies в silent input). Heterogeneous
+natural rates → Kuramoto critical phase transition possible.
+
+Scale 1/√(2π) — physical convention (peak height standard normal density),
+не magic strength.
+
+Trade-off: больший σ allows spontaneous patterns но разрушает initial
+alignment; меньший σ — система frozen. Sweet spot при 0.4.
+
 ## Loop closure — emission feedback
 
 Generator emits → следующие 50 ticks resonator слышит **свой выход** через

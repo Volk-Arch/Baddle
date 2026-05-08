@@ -102,6 +102,13 @@ class RelationalResonator:
         # Phases — random initial spread (natural diversity от topology choice).
         self.phases = np.random.uniform(0, 2 * np.pi, n_units)
 
+        # Intrinsic velocity per oscillator — moderate spread.
+        # 0 → echo dies (system frozen); unit Gaussian → разрушает initial
+        # alignment слишком быстро. 1/√(2π) ≈ 0.4 — physical convention для
+        # standard normal density peak height, dimensionless. Топология-derived
+        # как «inverse coupling diameter» в classical Kuramoto.
+        self.intrinsic_velocity = np.random.randn(n_units) / np.sqrt(2 * np.pi)
+
         # Previous-tick phases — для cross-time STDP-like plasticity.
         self.prev_phases = self.phases.copy()
         self.prev_channel_phases = np.zeros(n_channels)
@@ -149,7 +156,7 @@ class RelationalResonator:
         #    No K coupling constant — W matrices хранят effective coupling
         ext_drive = (self.W_in * ch_distinct).sum(axis=1)
         int_drive = (self.W_internal * int_distinct).sum(axis=1)
-        drive = ext_drive + int_drive
+        drive = self.intrinsic_velocity + ext_drive + int_drive
 
         # 3. collapse — phase advances by drive (стабилизация)
         #    No DT — single tick = single stabilization event
