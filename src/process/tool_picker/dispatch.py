@@ -112,12 +112,31 @@ def _handler_fastpath_instance(message: str, ctx: dict) -> dict:
 
 
 def _handler_fastpath_chat(message: str, ctx: dict) -> dict:
-    """Free-form chat — quick LLM ответ без графа."""
+    """Free-form chat — quick LLM ответ без графа.
+
+    Group A1 (wave-mediated interaction): wave state prefix injected в
+    system prompt prefix — LLM получает substrate context (named_state,
+    time-of-day, coherence, recent recall, last consolidation) и tone'ит
+    response accordingly. Closes companion paradigm на passthrough path.
+    """
     from ...memory.graph_logic import _graph_generate
     lang = ctx.get("lang", "ru")
     sys_p = ("Ты дружелюбный ассистент. Отвечай кратко и по делу, 1-2 предложения."
              if lang == "ru" else
              "You're a friendly assistant. Reply briefly, 1-2 sentences.")
+
+    # A1 — inject wave state prefix если bridge active. Graceful — empty
+    # string когда wave не initialized или нет substrate state.
+    state_injected = False
+    try:
+        from ...wave_engine.state_prefix import wave_state_prefix
+        prefix = wave_state_prefix(lang=lang)
+        if prefix:
+            sys_p = prefix + "\n" + sys_p
+            state_injected = True
+    except Exception as e:
+        log.debug(f"[tool_picker] wave state prefix unavailable: {e}")
+
     try:
         reply, _ = _graph_generate(
             [{"role": "system", "content": sys_p},
@@ -132,6 +151,7 @@ def _handler_fastpath_chat(message: str, ctx: dict) -> dict:
         "mode": "chat", "mode_name": "Разговор",
         "cards": [],
         "steps": [], "graph_updated": False,
+        "wave_state_injected": state_injected,
     }
 
 
