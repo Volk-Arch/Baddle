@@ -171,3 +171,206 @@ def test_fastpath_chat_no_provenance_when_bridge_unavailable(monkeypatch):
     assert result["wave_state_injected"] is False
     sys_msg = captured['messages'][0]['content']
     assert "[контекст" not in sys_msg, f"Prefix shouldn't be present: {sys_msg[:200]}"
+
+
+# ── A2 mode blending tests ────────────────────────────────────────────
+
+
+def test_prefix_includes_blended_proximities(tmp_path, monkeypatch):
+    """prefix line с continuous proximities blend (top-N regions weighted)."""
+    bridge = WaveBridge.get(state_path=tmp_path,
+                              config=Configuration(seed=42, sync_time_to_now=False))
+    bridge.observe_user_message("alpha beta gamma")
+
+    # Mock RGK projection с realistic proximities (top 3 sum > 0.85)
+    fake_proxim = {
+        "flow": 0.45, "stable": 0.20, "focus": 0.15,
+        "explore": 0.08, "overload": 0.05, "apathy": 0.04,
+        "burnout": 0.02, "insight": 0.01,
+    }
+    class FakeRGK:
+        def project(self, domain):
+            if domain == "named_state":
+                return {"key": "flow", "label": "Поток",
+                        "proximities": fake_proxim}
+            if domain == "capacity":
+                return {"zone": "green"}
+            return {}
+        hrv_coherence = 0.5
+    monkeypatch.setattr(
+        "src.substrate.rgk.get_global_rgk", lambda: FakeRGK(),
+    )
+
+    prefix = wave_state_prefix(lang="ru")
+    # Top-3: flow (45%) + stable (20%) + focus (15%) — все ≥8% threshold
+    assert "%" in prefix, f"Blend percentages missing: {prefix!r}"
+    assert "Поток" in prefix or "flow" in prefix
+
+
+def test_prefix_blend_filters_trivial_regions(tmp_path, monkeypatch):
+    """Regions с weight < 8% filtered out — noise."""
+    bridge = WaveBridge.get(state_path=tmp_path,
+                              config=Configuration(seed=42, sync_time_to_now=False))
+    bridge.observe_user_message("alpha beta")
+
+    # Single dominant region, остальные < 8%
+    fake_proxim = {
+        "flow": 0.92,
+        "stable": 0.04, "focus": 0.01, "explore": 0.01,
+        "overload": 0.005, "apathy": 0.005,
+        "burnout": 0.005, "insight": 0.005,
+    }
+    class FakeRGK:
+        def project(self, domain):
+            if domain == "named_state":
+                return {"key": "flow", "proximities": fake_proxim}
+            if domain == "capacity":
+                return {"zone": "green"}
+            return {}
+        hrv_coherence = 0.5
+    monkeypatch.setattr(
+        "src.substrate.rgk.get_global_rgk", lambda: FakeRGK(),
+    )
+
+    prefix = wave_state_prefix(lang="ru")
+    # Only flow (92%) above threshold → solo «92% Поток» (не blend)
+    assert "92%" in prefix or "Поток" in prefix
+    # «4%» and lower не должны появиться
+    assert "4%" not in prefix
+
+
+# ── A3 simple — response length budget ────────────────────────────────
+
+
+def test_target_response_length_overload(monkeypatch):
+    """Overload state → terse (≤80 chars)."""
+    from src.wave_engine.state_prefix import target_response_length
+    class FakeRGK:
+        def project(self, domain):
+            if domain == "capacity":
+                return {"zone": "heavy"}
+            if domain == "named_state":
+                return {"key": "overload"}
+            return {}
+    assert target_response_length(rgk=FakeRGK()) == 80
+
+
+def test_target_response_length_flow(monkeypatch):
+    """Flow state → fuller (400 chars)."""
+    from src.wave_engine.state_prefix import target_response_length
+    class FakeRGK:
+        def project(self, domain):
+            if domain == "capacity":
+                return {"zone": "green"}
+            if domain == "named_state":
+                return {"key": "flow"}
+            return {}
+    assert target_response_length(rgk=FakeRGK()) == 400
+
+
+def test_target_response_length_default(monkeypatch):
+    """Stable / mid state → 200 default."""
+    from src.wave_engine.state_prefix import target_response_length
+    class FakeRGK:
+        def project(self, domain):
+            if domain == "capacity":
+                return {"zone": "green"}
+            if domain == "named_state":
+                return {"key": "stable"}
+            return {}
+    assert target_response_length(rgk=FakeRGK()) == 200
+
+
+def test_truncate_at_sentence_boundary_basic():
+    """Truncate at sentence terminator before max_chars."""
+    from src.wave_engine.state_prefix import truncate_at_sentence_boundary
+    text = "Первое предложение. Второе подлинее предложение. Третье ещё одно длинное."
+    out = truncate_at_sentence_boundary(text, 50)
+    assert len(out) <= 50
+    # Should end at sentence boundary
+    assert out.endswith(".")
+
+
+def test_truncate_no_change_when_short():
+    """Text < max_chars unchanged."""
+    from src.wave_engine.state_prefix import truncate_at_sentence_boundary
+    short = "Короткий ответ."
+    assert truncate_at_sentence_boundary(short, 100) == short
+
+
+def test_truncate_hard_cut_with_ellipsis():
+    """No sentence boundary in budget → hard cut + …"""
+    from src.wave_engine.state_prefix import truncate_at_sentence_boundary
+    long_no_period = "очень очень длинный текст без точек разделителей просто бесконечный поток слов один за другим"
+    out = truncate_at_sentence_boundary(long_no_period, 30)
+    assert out.endswith("…")
+    assert len(out) <= 31  # +1 для ellipsis
+
+
+# ── A3 integration с fastpath_chat ─────────────────────────────────────
+
+
+def test_fastpath_chat_truncates_overlong_response(monkeypatch, tmp_path):
+    """Если LLM response > target_len, truncate + provenance flag."""
+    from src.process.tool_picker.dispatch import _handler_fastpath_chat
+
+    # Init bridge так чтобы prefix non-empty
+    bridge = WaveBridge.get(state_path=tmp_path,
+                              config=Configuration(seed=42, sync_time_to_now=False))
+    bridge.observe_user_message("alpha")
+
+    # Mock LLM возвращает long response
+    long_reply = "Long response. " * 50  # ~750 chars
+    def fake_generate(messages, **kwargs):
+        return (long_reply, {})
+    monkeypatch.setattr(
+        "src.memory.graph_logic._graph_generate", fake_generate,
+    )
+    # Mock RGK: state → small budget (overload)
+    class FakeRGK:
+        def project(self, domain):
+            if domain == "capacity":
+                return {"zone": "heavy"}
+            if domain == "named_state":
+                return {"key": "overload", "proximities": {"overload": 1.0}}
+            return {}
+        hrv_coherence = 0.2
+    monkeypatch.setattr(
+        "src.substrate.rgk.get_global_rgk", lambda: FakeRGK(),
+    )
+
+    result = _handler_fastpath_chat("hi", {"lang": "ru"})
+    assert "wave_response_target" in result
+    assert result["wave_response_target"] == 80  # overload budget
+    assert result["wave_response_truncated"] is True
+    assert len(result["text"]) <= 80
+
+
+def test_fastpath_chat_no_truncate_when_short(monkeypatch, tmp_path):
+    """Short response → не truncated."""
+    from src.process.tool_picker.dispatch import _handler_fastpath_chat
+
+    bridge = WaveBridge.get(state_path=tmp_path,
+                              config=Configuration(seed=42, sync_time_to_now=False))
+    bridge.observe_user_message("alpha")
+
+    def fake_generate(messages, **kwargs):
+        return ("Краткий.", {})
+    monkeypatch.setattr(
+        "src.memory.graph_logic._graph_generate", fake_generate,
+    )
+    class FakeRGK:
+        def project(self, domain):
+            if domain == "capacity":
+                return {"zone": "green"}
+            if domain == "named_state":
+                return {"key": "flow", "proximities": {"flow": 1.0}}
+            return {}
+        hrv_coherence = 0.5
+    monkeypatch.setattr(
+        "src.substrate.rgk.get_global_rgk", lambda: FakeRGK(),
+    )
+
+    result = _handler_fastpath_chat("hi", {"lang": "ru"})
+    assert result["wave_response_truncated"] is False
+    assert result["text"] == "Краткий."

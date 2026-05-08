@@ -76,15 +76,39 @@ def wave_state_prefix(lang: str = "ru") -> str:
 
     lines: list[str] = []
 
-    # Line 1: named_state + time-of-day — most fundamental context
-    named_state_label = None
+    # Line 1: named_state blend (A2 mode blending) + time-of-day
+    # Continuous named_state proximities (softmax weights над 8 anchors) —
+    # blend top-N regions взвешенно вместо binary one-of-14 mode pick.
+    # Если 70% flow + 20% overload + 10% rest — взвешенный template, не
+    # binary pick. Closes wave-overlay Group A2.
+    state_blend_str: Optional[str] = None
+    primary_advice: Optional[str] = None
     try:
         from ..substrate.rgk import get_global_rgk
         rgk = get_global_rgk()
         named = rgk.project("named_state")
-        named_state_label = named.get("label") or named.get("key")
+        proximities = named.get("proximities") or {}
+        if proximities:
+            # Top-N regions by weight (filter out trivial < 8% — noise)
+            sorted_regs = sorted(proximities.items(), key=lambda kv: -kv[1])
+            top = [(k, w) for k, w in sorted_regs if w >= 0.08][:3]
+            if top:
+                # Build labels от list_named_states (RU labels канонические)
+                from ..substrate.user_state_map import list_named_states
+                states = {s_["key"]: s_ for s_ in list_named_states()}
+                if lang == "ru":
+                    parts = [f"{int(round(w*100))}% {states.get(k, {}).get('label', k)}"
+                              for k, w in top]
+                    state_blend_str = " + ".join(parts)
+                else:
+                    parts = [f"{int(round(w*100))}% {k}" for k, w in top]
+                    state_blend_str = " + ".join(parts)
+                # Primary region's advice — short tone hint (capped)
+                primary_advice = states.get(top[0][0], {}).get("advice")
+                if primary_advice:
+                    primary_advice = primary_advice[:100]
     except Exception as e:
-        logger.debug(f"[wave_state_prefix] rgk projection failed: {e}")
+        logger.debug(f"[wave_state_prefix] proximities projection failed: {e}")
 
     try:
         circadian = float(s.time_waves.phases()[0])
@@ -92,13 +116,13 @@ def wave_state_prefix(lang: str = "ru") -> str:
     except Exception:
         tod_label = None
 
-    if named_state_label and tod_label:
+    if state_blend_str and tod_label:
         if lang == "ru":
-            lines.append(f"Состояние: {named_state_label} ({tod_label}).")
+            lines.append(f"Состояние: {state_blend_str} ({tod_label}).")
         else:
-            lines.append(f"State: {named_state_label} ({tod_label}).")
-    elif named_state_label:
-        lines.append(f"{'Состояние' if lang=='ru' else 'State'}: {named_state_label}.")
+            lines.append(f"State: {state_blend_str} ({tod_label}).")
+    elif state_blend_str:
+        lines.append(f"{'Состояние' if lang=='ru' else 'State'}: {state_blend_str}.")
     elif tod_label:
         lines.append(f"{'Время' if lang=='ru' else 'Time'}: {tod_label}.")
 
@@ -156,8 +180,75 @@ def wave_state_prefix(lang: str = "ru") -> str:
     except Exception:
         pass
 
+    # Optional tone hint от primary state's advice (A2 — top region's advice
+    # surfaces чтобы LLM tone'ил accordingly без explicit instruction).
+    if primary_advice:
+        if lang == "ru":
+            lines.append(f"Тон: {primary_advice}")
+        else:
+            lines.append(f"Tone: {primary_advice}")
+
     if not lines:
         return ""
 
     header = "[контекст состояния]" if lang == "ru" else "[state context]"
     return header + "\n" + "\n".join(lines) + "\n"
+
+
+# ── A3 simple — response length budget ─────────────────────────────────
+
+def target_response_length(rgk=None) -> int:
+    """Compute target max response length из substrate state.
+
+    A3-simple (length budget): wave determines «сколько LLM should say»
+    based на user's current capacity. Overload state → terse; flow → fuller.
+    Closes Group A3 simplest variant.
+
+    Returns: max char count для LLM response. Used by `_handler_fastpath_chat`
+    post-LLM truncation (graceful at sentence boundary if exceeded).
+    """
+    if rgk is None:
+        try:
+            from ..substrate.rgk import get_global_rgk
+            rgk = get_global_rgk()
+        except Exception:
+            return 200  # fallback default
+
+    try:
+        cap = rgk.project("capacity")
+        zone = (cap.get("zone") or "").lower()
+        named = rgk.project("named_state")
+        ns_key = (named.get("key") or "").lower()
+    except Exception:
+        return 200
+
+    # Mapping: substrate state → response budget
+    # Overload / heavy → terse (capacity protection)
+    if zone in ("heavy", "red") or ns_key in ("overload", "burnout"):
+        return 80
+    # Apathy / низкое arousal → short, не overwhelm
+    if ns_key in ("apathy",):
+        return 120
+    # Flow / explore / insight → fuller depth allowed
+    if ns_key in ("flow", "explore", "insight"):
+        return 400
+    # Stable / focus — middle ground
+    return 200
+
+
+def truncate_at_sentence_boundary(text: str, max_chars: int) -> str:
+    """Graceful truncation — cut at last sentence boundary before max_chars.
+
+    Falls back к max_chars char hard cut + «…» если нет sentence boundary
+    в budget. Preserves коротких responses unchanged.
+    """
+    if not text or len(text) <= max_chars:
+        return text
+    truncated = text[:max_chars]
+    # Find last sentence terminator
+    for terminator in (". ", "! ", "? ", ".\n", "!\n", "?\n"):
+        idx = truncated.rfind(terminator)
+        if idx > max_chars * 0.5:  # don't truncate < половины budget
+            return truncated[: idx + len(terminator)].rstrip()
+    # No good boundary — hard cut с ellipsis
+    return truncated.rstrip() + "…"

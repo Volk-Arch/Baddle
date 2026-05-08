@@ -127,13 +127,19 @@ def _handler_fastpath_chat(message: str, ctx: dict) -> dict:
 
     # A1 — inject wave state prefix если bridge active. Graceful — empty
     # string когда wave не initialized или нет substrate state.
+    # A2 — proxim прecisions blended в prefix line (top-N regions weighted).
     state_injected = False
+    target_len = None
     try:
-        from ...wave_engine.state_prefix import wave_state_prefix
+        from ...wave_engine.state_prefix import (
+            wave_state_prefix, target_response_length, truncate_at_sentence_boundary,
+        )
         prefix = wave_state_prefix(lang=lang)
         if prefix:
             sys_p = prefix + "\n" + sys_p
             state_injected = True
+        # A3-simple — derive response length budget от substrate state
+        target_len = target_response_length()
     except Exception as e:
         log.debug(f"[tool_picker] wave state prefix unavailable: {e}")
 
@@ -146,12 +152,26 @@ def _handler_fastpath_chat(message: str, ctx: dict) -> dict:
     except Exception as e:
         log.warning(f"[tool_picker] chat failed: {e}")
         reply = "..."
+
+    text = (reply or "").strip() or "..."
+
+    # A3-simple — graceful truncate если LLM exceeded substrate's budget
+    response_truncated = False
+    if target_len and len(text) > target_len:
+        try:
+            text = truncate_at_sentence_boundary(text, target_len)
+            response_truncated = True
+        except Exception as e:
+            log.debug(f"[tool_picker] truncation failed: {e}")
+
     return {
-        "text": (reply or "").strip() or "...",
+        "text": text,
         "mode": "chat", "mode_name": "Разговор",
         "cards": [],
         "steps": [], "graph_updated": False,
-        "wave_state_injected": state_injected,
+        "wave_state_injected":   state_injected,
+        "wave_response_target":  target_len,
+        "wave_response_truncated": response_truncated,
     }
 
 
