@@ -299,6 +299,18 @@ class WaveBridge:
             metadata=meta,
         )
 
+    def try_handle(self, message: str, lang: str = "ru") -> Optional[dict]:
+        """Wave first-responder proxy. Returns response dict if handled, else None.
+
+        Wave intercepts select message classes (memory recall, state queries,
+        emotional resonance) до chat-commands → tool_picker → LLM. Если wave
+        не уверена что responds well — graceful passthrough (None).
+
+        См. `src/wave_engine/proxy.py` для dispatch logic + supported roles.
+        """
+        from .proxy import try_handle as _proxy_try_handle
+        return _proxy_try_handle(self, message, lang)
+
     def consolidate(self, n_replays: int = 5,
                      replay_ticks: int = 20) -> dict:
         """Trigger sleep-cycle consolidation на existing session.

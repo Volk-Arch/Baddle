@@ -135,6 +135,43 @@ def assist():
             "wave_engine observe failed: %s", _wave_e,
         )
 
+    # Phase 3' wave proxy — wave first-responder для select message classes
+    # (memory recall queries сейчас, state queries / emotional check-ins
+    # позже). Если wave handles — return early без LLM. Иначе graceful
+    # passthrough к chat-commands → tool_picker → LLM.
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        wave_res = WaveBridge.get().try_handle(message, lang=lang)
+        if wave_res is not None:
+            from ...substrate.rgk import get_global_rgk
+            get_global_rgk().u_register_input()
+            ctx = _get_context()
+            wave_res.setdefault("capacity", ctx.get("capacity"))
+            wave_res.setdefault("hrv", ctx.get("hrv"))
+            wave_res.setdefault("warnings", [])
+            wave_res.setdefault("lang", lang)
+            wave_res.setdefault("message_echo", message)
+            wave_res.setdefault("api_offline", False)
+            state = ctx["state"]
+            _log_decision(state, kind="wave_proxy",
+                          meta={"role": wave_res.get("chat_command"),
+                                "message": message[:200]})
+            _save_state(state)
+            # Wave observes own response (proxy pattern still applies)
+            try:
+                resp_text = wave_res.get("text") or wave_res.get("intro") or ""
+                if resp_text:
+                    WaveBridge.get().observe_assistant_response(
+                        resp_text,
+                        metadata={'path': 'wave_proxy',
+                                  'role': wave_res.get("chat_command")},
+                    )
+            except Exception as _e:
+                log.debug(f"[/assist] wave proxy self-observe failed: {_e}")
+            return jsonify(wave_res)
+    except Exception as _wp_e:
+        log.warning(f"[/assist] wave proxy failed: {_wp_e}")
+
     # Deterministic chat-commands prefilter: «как я?», «запусти код», «план»,
     # «что я ел» — обрабатываем локально без LLM. Экономит токены и даёт
     # мгновенный UX. Если ни один паттерн не матчится — продолжаем как обычно.
