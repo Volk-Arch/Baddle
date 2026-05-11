@@ -80,6 +80,11 @@ class Runtime:
         # P8 briefings — separate cooldown per kind (morning/evening)
         self._last_morning_briefing_ts: float = -float("inf")
         self._last_evening_briefing_ts: float = -float("inf")
+        # Background auto-tick (started via start_auto_tick(); tests don't call)
+        self._tick_thread: Optional[Any] = None
+        self._tick_stop_event: Optional[Any] = None
+        self._tick_paused: bool = False
+        self.tick_interval_seconds: float = 0.2  # 5 Hz default
         self._recent_events: list = []
         self._recent_interventions: list = []
         # Tick history для trajectory chart (deque maxlen 200 = ~10s at 20Hz)
@@ -235,6 +240,57 @@ class Runtime:
             self.substrate, self.loop.state,
             threshold=threshold, min_cluster_size=min_cluster_size,
         )
+
+    def start_auto_tick(self, interval_seconds: float = 0.2) -> None:
+        """Spawn daemon thread that calls tick(1) каждые interval_seconds.
+
+        Called explicitly от run.py для production — tests don't trigger.
+        Idempotent: no-op если thread уже running. Pauses via .pause_tick() /
+        resume_tick() для debugging.
+        """
+        import threading
+        import time
+
+        if self._tick_thread is not None and self._tick_thread.is_alive():
+            return  # already running
+        self.tick_interval_seconds = interval_seconds
+        self._tick_stop_event = threading.Event()
+        self._tick_paused = False
+
+        def _loop() -> None:
+            while not self._tick_stop_event.is_set():
+                if not self._tick_paused:
+                    try:
+                        self.tick(1)
+                    except Exception:
+                        pass  # never break thread на single tick failure
+                time.sleep(self.tick_interval_seconds)
+
+        self._tick_thread = threading.Thread(
+            target=_loop, daemon=True, name="baddle-auto-tick",
+        )
+        self._tick_thread.start()
+
+    def stop_auto_tick(self) -> None:
+        """Signal background thread to exit. Daemon so process exit kills anyway."""
+        if self._tick_stop_event is not None:
+            self._tick_stop_event.set()
+        self._tick_thread = None
+
+    def pause_tick(self) -> None:
+        self._tick_paused = True
+
+    def resume_tick(self) -> None:
+        self._tick_paused = False
+
+    def auto_tick_status(self) -> dict:
+        return {
+            "running": (
+                self._tick_thread is not None and self._tick_thread.is_alive()
+            ),
+            "paused": self._tick_paused,
+            "interval_seconds": self.tick_interval_seconds,
+        }
 
     def briefing(self, kind: str = "morning") -> Optional[int]:
         """P8: trigger morning|evening briefing — LLM summary of recent activity.

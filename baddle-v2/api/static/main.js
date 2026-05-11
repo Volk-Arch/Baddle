@@ -10,7 +10,6 @@ const STATE_COLORS = {
   burnout: '#7f1d1d',
   insight: '#fbbf24',
 };
-let autoTickInterval = null;
 let currentTab = 'assistant';
 let goalsCache = [];
 
@@ -517,21 +516,6 @@ async function sendChat(text) {
   } catch (e) {
     appendChat('error', e.message);
   }
-}
-
-async function pushFeedback(value) {
-  try {
-    await fetch('/api/feedback', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        source: 'manual',
-        kind: 'feedback',
-        metrics: {engagement_signal: value},
-      }),
-    });
-    await refreshState();
-  } catch (e) { console.error(e); }
 }
 
 function appendChat(role, text, nodeId) {
@@ -1137,43 +1121,9 @@ document.getElementById('chat-form').addEventListener('submit', (e) => {
   sendChat(text);
 });
 
-document.getElementById('tick-btn-10').addEventListener('click', () => tick(10));
-document.getElementById('tick-btn-100').addEventListener('click', () => tick(100));
-document.getElementById('feedback-positive').addEventListener('click', () => pushFeedback(0.9));
-document.getElementById('feedback-negative').addEventListener('click', () => pushFeedback(0.1));
-
-document.getElementById('scout-btn').addEventListener('click', async () => {
-  const btn = document.getElementById('scout-btn');
-  btn.disabled = true;
-  btn.textContent = '🔭 …';
-  try {
-    const r = await fetch('/api/scout', {method: 'POST'});
-    const d = await r.json();
-    if (d.ok) {
-      appendChat('baddle', `[scout · novelty ${d.novelty}] ${d.text}`);
-    } else {
-      appendChat('error', d.reason || d.error || 'scout returned nothing');
-    }
-    await refreshState();
-  } catch (e) {
-    appendChat('error', e.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = '🔭 Scout';
-  }
-});
-
-document.getElementById('hrv-sim-btn').addEventListener('click', async () => {
-  const r = await fetch('/api/state');
-  const s = await r.json();
-  const action = s.hrv_sim_enabled ? 'stop' : 'start';
-  await fetch('/api/hrv-sim', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({action}),
-  });
-  refreshState();
-});
+// Manual controls removed (auto-tick runs continuously; sensor input via
+// real BLE/sensor pipeline; scout/pump/collapse autonomous через DMN +
+// circadian triggers). Existing endpoints stay для tests / dev.
 
 function openSettings() {
   const modal = document.getElementById('settings-modal');
@@ -1195,14 +1145,8 @@ document.getElementById('cfg-save').addEventListener('click', async () => {
   await refreshLlmStatus();
 });
 
-document.getElementById('auto-tick').addEventListener('change', (e) => {
-  if (e.target.checked) {
-    autoTickInterval = setInterval(() => tick(5), 200);
-  } else {
-    clearInterval(autoTickInterval);
-    autoTickInterval = null;
-  }
-});
+// Background auto-tick lives на server (run.py starts daemon thread).
+// UI просто polls /api/state каждые N ms к refresh display.
 
 // Tab nav wiring
 document.querySelectorAll('.tab').forEach(btn => {
@@ -1302,3 +1246,9 @@ if (taskAddForm) {
 loadChatHistory();
 refreshState();
 refreshLlmStatus();
+
+// Poll state every 1s while background tick runs on server.
+// Reflects continuous substrate evolution without manual ticks.
+setInterval(() => {
+  refreshState();
+}, 1000);
