@@ -100,6 +100,26 @@ def api_scout():
     })
 
 
+@app.route("/api/pump", methods=["POST"])
+def api_pump():
+    """Pump (iteratively elaborate) seed node. Body: {seed_node_id, depth}."""
+    data = request.get_json(silent=True) or {}
+    seed_id = data.get("seed_node_id")
+    if seed_id is None:
+        return jsonify({"error": "missing seed_node_id"}), 400
+    depth = max(1, min(10, int(data.get("depth", 3))))
+    rt = get_runtime()
+    try:
+        new_ids = rt.pump(int(seed_id), depth=depth)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 503
+    return jsonify({
+        "ok": True,
+        "new_node_ids": new_ids,
+        "texts": [rt.graph.get_node(nid).text for nid in new_ids if rt.graph.get_node(nid)],
+    })
+
+
 @app.route("/api/hrv-sim", methods=["POST"])
 def api_hrv_sim():
     """Toggle HRV simulator. Body: {action: 'start'|'stop'}."""

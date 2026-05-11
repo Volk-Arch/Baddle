@@ -22,6 +22,7 @@ from process.dmn import DMN
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.mode_blender import blend, render_blend
+from process.pump import pump_node as pump_fn
 from process.scout import scout as scout_fn
 from sensors.stream import SensorStream
 
@@ -105,6 +106,14 @@ class Runtime:
         return scout_fn(
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
+        )
+
+    def pump(self, seed_node_id: int, depth: int = 3) -> list[int]:
+        """Pump (elaborate) node. Returns list of new node ids."""
+        return pump_fn(
+            self.graph, self.text_encoder, self.llm_gateway,
+            self.substrate, self.loop.state,
+            seed_node_id=seed_node_id, depth=depth,
         )
 
     def chat(self, text: str) -> tuple[str, dict]:
