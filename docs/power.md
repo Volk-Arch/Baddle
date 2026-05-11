@@ -114,7 +114,7 @@ Power концепции **выводятся из substrate** (РГК + cone), 
 
 Новая форма — **два встроенных уровня** continuous adaptation:
 
-1. **Substrate level (Rule 9, Slice 0):** PersonalState `(mean, var, evidence)` обновляется online Bayesian update'ом по любым доступным sensor channels. Posterior CI сужается с evidence — drift_rate автоматически замедляется. Cold start = median-person prior из public norms (`data/median_person.json`); convergence к personal через 7-30 дней без явной calibration phase.
+1. **Substrate level (Rule 9, Slice 0):** PersonalState `(mean, var, evidence)` обновляется online Bayesian update'ом по любым доступным sensor channels. Posterior CI сужается с evidence — drift_rate автоматически замедляется. Cold start = median-person prior из public norms (`data/median_baddle.json`); convergence к personal через 7-30 дней без явной calibration phase.
 
 2. **Loop weights level (Slice 5):** `B4_Calibration` петля continuously модулирует sensitivity loops через `sync_error trend`. При росте sync_error edge weights ведущих к рассинхрону drift'ят вниз; ведущих к компенсации — вверх. Нет «фазы калибровки» — continuous topological adaptation.
 

@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "purpose": "Cold-start prior для PersonalState (Rule 9). Substrate axes начинают с этих distributions; Bayesian update'ы dragging posterior к personal по мере накопления evidence.",
+    "purpose": "Cold-start prior для BaddleAxisPosterior (Rule 9). Substrate axes начинают с этих distributions; Bayesian update'ы dragging posterior к personal по мере накопления evidence.",
     "spec": "src/substrate/personal_state.py + docs/continuous-substrate.md § Personal substrate layer",
     "version": "0.2 (2026-05-02) — cited population norms",
     "citations": {
@@ -8,7 +8,7 @@
       "Woods_2015": "Woods DL, Wyma JM, Yund EW, Herron TJ, Reed B. Age-related slowing of response selection and production in a visual choice reaction time task. Front Hum Neurosci. 2015;9:193. Visual simple RT median ~250ms (adults), choice ~450ms",
       "NHANES_steps": "NHANES 2005-2006 accelerometer subset: adults median ~7,500 steps/day (Tudor-Locke et al. 2009). Used as activity baseline reference"
     },
-    "variance_convention": "variance ≈ (σ_population)². σ=0.2 (var=0.04) = wide population variability — узкое CI потребует ~30+ observations для convergence. CLT minimum применяется в is_confident floor (см. PersonalState.safe_ci_width)."
+    "variance_convention": "variance ≈ (σ_population)². σ=0.2 (var=0.04) = wide population variability — узкое CI потребует ~30+ observations для convergence. CLT minimum применяется в is_confident floor (см. BaddleAxisPosterior.safe_ci_width)."
   },
 
   "axes": {

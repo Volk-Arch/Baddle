@@ -83,7 +83,7 @@ class Decays:
 
     # ── User-side aux observables — Slice 0g++ TD #19 (2026-05-04):
     # USER_VALENCE_FEEDBACK / USER_VALENCE_SENTIMENT / USER_AGENCY /
-    # USER_BURNOUT_ENERGY dropped — aux axes мигрированы на PersonalState
+    # USER_BURNOUT_ENERGY dropped — aux axes мигрированы на BaddleAxisPosterior
     # projection (см. _AuxAxisProjection в rgk.py). Same Rule 9 pattern что
     # chem axes в Slice 0g+. Decays.USER_* fully retired для user side.
 

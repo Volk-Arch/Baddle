@@ -276,7 +276,7 @@ zashum'ленного / partial signal entered в knowledge state без пои�
   literally Kuramoto-like architecture, никогда не названная так
 - NAND distinct-zones = **phase relationships** (CONFIRM/EXPLORE/CONFLICT)
 - Sensor stream = unified wave input pipeline (HRV / manual / future EEG)
-- median_person.json = world prior, personal[] = unique signature
+- median_baddle.json = world prior, personal[] = unique signature
 - serialize_user() = почти готовый soul file
 - DMN runners + night_cycle + scout pump = generator partially (just
   discrete-ticked instead of continuous SDE)
@@ -353,7 +353,7 @@ blend prompt prefixes proportionally. Если 70% «creative_calm» + 20%
 **B1. EEG integration.** Самый прямой match resonator metaphor — EEG
 **literally** measures brain waves. Frequency bands: alpha (relaxed),
 beta (focused), theta (dreamy), gamma (bound). Mapping в
-median_person.json:
+median_baddle.json:
 ```json
 "eeg_alpha_power":  {"damping": 0.7, "hyst": 0.4},
 "eeg_beta_power":   {"aperture": 0.8, "gain": 0.4},
@@ -419,7 +419,7 @@ rate, pitch variance, voice energy, pause density:
 ~5-8ч. Less invasive чем video.
 
 **Architectural simplicity:** все три — **zero new code paths**. Sensor
-stream + median_person.json + update_personal pipeline уже universal.
+stream + median_baddle.json + update_personal pipeline уже universal.
 Adding modality = adapter + JSON entries. Slice 0g pattern designed for
 this; extending matches existing investment.
 
@@ -1022,7 +1022,7 @@ viz adapted for personal substrate. ~3-5ч с d3.js (already в Baddle).
 **H8. Posterior variance shrinking animation.** Per-axis bell curve что
 narrows как evidence accumulates. Shows **personal calibration progress**
 visually — early days wide curves, weeks later tight. Side-by-side с
-prior (median_person) curve highlights divergence personal от average.
+prior (median_baddle) curve highlights divergence personal от average.
 ~2-3ч.
 
 **H9. Live spectrogram of state evolution.** FFT over rolling 30-min

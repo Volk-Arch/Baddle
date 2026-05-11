@@ -182,7 +182,7 @@
 - Bayesian decay: variance сужается с evidence, drift_rate замедляется автоматически — нет ручной подкрутки.
 - Self-knowledge: system **знает что не знает** через variance — UI может честно показывать «calibration confidence».
 
-**Каркас:** не отдельный модуль. Это слой над Resonator (substrate primitives) и Power концептами. `PersonalState` wrapper с `(mean, var, sensors_weights, evidence_count)` per primitive. Multi-source aggregator для proxy feeds. Median-person seed из `data/median_person.json` (public norms). См. [docs/continuous-substrate.md § Personal substrate layer](continuous-substrate.md).
+**Каркас:** не отдельный модуль. Это слой над Resonator (substrate primitives) и Power концептами. `PersonalState` wrapper с `(mean, var, sensors_weights, evidence_count)` per primitive. Multi-source aggregator для proxy feeds. Median-person seed из `data/median_baddle.json` (public norms). См. [docs/continuous-substrate.md § Personal substrate layer](continuous-substrate.md).
 
 **Что коллапсируется:** `Decays.NEURO_DOPAMINE = 0.9` фиксированный → `personal_τ` derived; `hrv_base_tod` per time-of-day → расширяется на personal_baseline 7-30d; one-sensor-per-axis → multi-source aggregator; W15.4 calibration phase → встраивается в B4_Calibration петлю; «median-person bias» из W16.3 → переинтерпретация как initial seed для PersonalState'ов.
 

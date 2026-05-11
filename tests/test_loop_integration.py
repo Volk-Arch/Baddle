@@ -473,7 +473,7 @@ class TestModeTrajectoryAdvanceTick:
 
 # test_phase_a_identity_still_holds removed 2026-05-01 (Slice 0g+):
 # test_metric_identity.py был удалён — EMA-based EXPECTED snapshot
-# obsolete после перехода user side substrate на PersonalState projection.
+# obsolete после перехода user side substrate на BaddleAxisPosterior projection.
 
 
 # ── Slice 5b: LoopCalibration B4 adaptive weights ────────────────────────

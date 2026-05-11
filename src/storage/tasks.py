@@ -367,7 +367,7 @@ def add_task(text: str,
 
 
 def _emit_personal_observations(observations: dict, category: Optional[str] = None) -> None:
-    """Slice 0e: feed task lifecycle events into PersonalState posteriors.
+    """Slice 0e: feed task lifecycle events into BaddleAxisPosterior posteriors.
 
     Best-effort — не должен ломать core task lifecycle если RGK недоступен
     (например в isolated tests без singleton).

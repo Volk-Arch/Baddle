@@ -179,7 +179,7 @@ grep -rn "_compute_<thing>\|self\.<thing>\b" src/  # cross-module duplicate comp
 # Что-то хранится одновременно в EMA + posterior + on-disk?
 grep -n "= EMA(" src/substrate/rgk.py    # EMA registry
 # Cross-check каждый axis: есть ли personal[axis] posterior?
-grep -n '"<axis>"' src/substrate/median_person.json
+grep -n '"<axis>"' src/substrate/median_baddle.json
 # Кто читает EMA vs posterior?
 grep -rn "self\.<axis>\.value\|personal\[\"<axis>\"\]" src/
 ```

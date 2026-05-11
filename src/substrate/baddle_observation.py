@@ -1,12 +1,19 @@
-"""User-side substrate helpers — sync error / regime + balance gates.
+"""Baddle observation helpers — sync error / regime + balance gates.
 
-UserState class shim удалён 2026-05-04 (todo-20 W10): production code
-мигрировал в РГК ещё в B5 W5, тесты переведены на `РГК()` напрямую.
-Module имя сохранено для historical continuity + module-level helpers.
+Renamed from `user_state.py` 2026-05-11 под single-resonator companion
+paradigm. UserState class shim was dropped 2026-05-04 (todo-20 W10);
+production code мигрировал в РГК. Под new paradigm substrate describes
+Baddle's own resonator state (input-driven facet + intrinsic facet),
+not user-state inference (см. docs/wave-paradigm.md § Single resonator
+architecture).
 
 Содержит:
-  • `compute_sync_error(rgk)` / `compute_sync_error_wave(rgk)` — L2 + per-axis
-  • `compute_sync_regime(rgk)` — projection (user.mode, system.mode, levels) → 4-метка
+  • `compute_sync_error(rgk)` / `compute_sync_error_wave(rgk)` — L2 + per-axis.
+    Formula currently compares input-driven facet vector vs intrinsic facet
+    vector. Semantic reinterpretation pending Wave 3 reimpl
+    (Baddle's stabilization quality под current input).
+  • `compute_sync_regime(rgk)` — projection (input-driven mode, intrinsic
+    mode, levels) → 4-метка
   • `is_push_muted(rgk)` / `is_apathic(rgk)` — balance() control gates
   • Balance corridor + sync regime constants
 """
@@ -35,7 +42,15 @@ HYPOSTABILITY_THRESHOLD = 0.5
 
 
 def compute_sync_error(rgk) -> float:
-    """‖user_vec − system_vec‖ (L2, 5D). Max = √5 ≈ 2.236.
+    """‖input_facet_vec − intrinsic_facet_vec‖ (L2, 5D). Max = √5 ≈ 2.236.
+
+    Под single-resonator paradigm: measures coherence между двумя facets
+    одного резонатора. `rgk.user` = input-driven facet (axes shaped by
+    user input forcing function). `rgk.system` = intrinsic facet (axes
+    shaped by graph/system dynamics).
+
+    Wave 3 planned reimpl: semantics shift к Baddle's stabilization quality
+    под current input (distance от stable attractor вместо facet diff).
 
     5 chem-axes: DA/5HT/NE/ACh/GABA. Расширено с 3D 2026-04-28 (clean break).
     Per-axis breakdown — см. `compute_sync_error_wave`.

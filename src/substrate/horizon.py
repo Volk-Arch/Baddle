@@ -226,7 +226,7 @@ class CognitiveState:
     @property
     def sync_error(self) -> float:
         try:
-            from .user_state import compute_sync_error
+            from .baddle_observation import compute_sync_error
             return compute_sync_error(self.rgk)
         except Exception:
             return 0.0
@@ -242,7 +242,7 @@ class CognitiveState:
     @property
     def sync_regime(self) -> str:
         try:
-            from .user_state import compute_sync_regime
+            from .baddle_observation import compute_sync_regime
             return compute_sync_regime(self.rgk)
         except Exception:
             return "flow"

@@ -1,7 +1,7 @@
 """Task complexity bias correction через personal posteriors (Rule 9).
 
 Bias factor для task category живёт в `РГК.personal_categories[<cat>]`
-PersonalState posterior. Заполняется через `tasks.complete_task` (Slice 0e
+BaddleAxisPosterior posterior. Заполняется через `tasks.complete_task` (Slice 0e
 flow): actual vs estimated duration → `task_estimation_ratio` observation
 → posterior update. После N completed tasks per category posterior сходится
 к user-specific bias.

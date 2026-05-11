@@ -1,11 +1,11 @@
-"""PersonalState — Bayesian posterior для substrate primitives (Rule 9).
+"""BaddleAxisPosterior — Bayesian posterior для substrate primitives (Rule 9).
 
 См. [docs/architecture-rules.md § Правило 9](../docs/architecture-rules.md) +
 [docs/continuous-substrate.md § Personal substrate layer](../docs/continuous-substrate.md).
 
 Substrate axis = `(mean, variance, evidence_count)` — distribution, не
 stored constant. Cold start = median-person prior из
-`data/median_person.json`; convergence к personal через online Bayesian
+`data/median_baddle.json`; convergence к personal через online Bayesian
 update пропорциональный evidence quality.
 
 System знает variance → знает где не уверена. Compensation triggers
@@ -56,7 +56,7 @@ _CLT_MIN_EVIDENCE = 30
 
 # ── Median-person prior loader ────────────────────────────────────────────
 #
-# Public norms (HRV, RT, etc.) shipped в `src/substrate/median_person.json`
+# Public norms (HRV, RT, etc.) shipped в `src/substrate/median_baddle.json`
 # рядом с этим модулем (read-only, version-controlled). Структура:
 #
 #   {
@@ -79,12 +79,12 @@ _CLT_MIN_EVIDENCE = 30
 from pathlib import Path
 from ..utils import clamp01
 
-_PRIOR_FILE = Path(__file__).parent / "median_person.json"
+_PRIOR_FILE = Path(__file__).parent / "median_baddle.json"
 _PRIOR_CACHE: Optional[dict] = None
 
 
 def _load_prior() -> dict:
-    """Load median_person.json once. Returns dict с axes + sensor_reliability."""
+    """Load median_baddle.json once. Returns dict с axes + sensor_reliability."""
     global _PRIOR_CACHE
     if _PRIOR_CACHE is not None:
         return _PRIOR_CACHE
@@ -317,7 +317,7 @@ class SensorCorrelationTracker:
 # ── Personal threshold derivation (Slice 5h) ──────────────────────────────
 
 
-def personal_threshold(posterior: "PersonalState",
+def personal_threshold(posterior: "BaddleAxisPosterior",
                         fallback: float,
                         direction: str = "below",
                         min_evidence: int = _CLT_MIN_EVIDENCE,
@@ -330,7 +330,7 @@ def personal_threshold(posterior: "PersonalState",
     pressure`. Identity (returns `fallback`) до evidence_count >= CLT minimum.
 
     Args:
-        posterior: PersonalState с personal_baseline (mean) + uncertainty (var).
+        posterior: BaddleAxisPosterior с personal_baseline (mean) + uncertainty (var).
         fallback: hardcoded prior threshold (cold start).
         direction:
             "below" — low values bad (e.g. coherence, dopamine).
@@ -509,7 +509,7 @@ def aggregate_multi_source(
                       Missing sensor просто отсутствует — graceful
                       degradation без HRV / любого другого источника.
         axis_name: target substrate axis (определяет sensor reliability
-                   weights через median_person.json).
+                   weights через median_baddle.json).
         correlation_tracker: optional Open Q #6 derivation — proxy weight =
                              `max(literature_prior, |observed_correlation|)`
                              если tracker накопил CLT minimum samples.
@@ -541,14 +541,14 @@ def aggregate_multi_source(
     return weighted_sum / total_weight, 1.0 / total_weight
 
 
-# ── PersonalState — substrate primitive с posterior ──────────────────────
+# ── BaddleAxisPosterior — substrate primitive с posterior ──────────────────────
 
 @dataclass
-class PersonalState:
+class BaddleAxisPosterior:
     """Substrate primitive держит Bayesian posterior `(mean, var, evidence)`.
 
-    Cold start: `PersonalState.from_prior(axis_name)` — median-person из
-    `data/median_person.json`. Update: `state.update(observations)` —
+    Cold start: `BaddleAxisPosterior.from_prior(axis_name)` — median-person из
+    `data/median_baddle.json`. Update: `state.update(observations)` —
     online Bayesian с multi-source weighted aggregation.
 
     Self-knowledge: `state.is_confident(threshold)` показывает сходимость
@@ -576,7 +576,7 @@ class PersonalState:
     )
 
     @classmethod
-    def from_prior(cls, axis_name: str) -> "PersonalState":
+    def from_prior(cls, axis_name: str) -> "BaddleAxisPosterior":
         """Cold-start с median-person prior. Posterior wide; работает с
         первого тика, сужается с evidence."""
         m, v = get_axis_prior(axis_name)
@@ -734,7 +734,7 @@ class PersonalState:
         return out
 
     @classmethod
-    def from_dict(cls, d: dict) -> "PersonalState":
+    def from_dict(cls, d: dict) -> "BaddleAxisPosterior":
         state = cls(
             mean=float(d.get("mean", 0.5)),
             variance=float(d.get("variance", 1.0)),

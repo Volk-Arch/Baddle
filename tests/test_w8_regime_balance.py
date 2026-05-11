@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from src.substrate.rgk import РГК
-from src.substrate.user_state import (
+from src.substrate.baddle_observation import (
     compute_sync_regime,
     is_apathic,
     is_push_muted,

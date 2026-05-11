@@ -18,7 +18,7 @@ Friston frame: hierarchical predictor с misalignment precision weighting
 у каждого человека есть. Anchors дают «куда сдвиг», не «что у тебя».
 
 Substrate input — `(chem 5-axis means)` × `(precision per axis)` где
-precision = 1 / variance из PersonalState posterior (Rule 9, Slice 0).
+precision = 1 / variance из BaddleAxisPosterior posterior (Rule 9, Slice 0).
 Анкоры — точки в 10D-ish пространстве; nearest по weighted L2.
 
 См. [docs/three-levels.md] для placement: эта карта — observation tool

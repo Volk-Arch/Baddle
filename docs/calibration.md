@@ -38,7 +38,7 @@ Per-category PersonalState — substrate primitive по [Правилу 9](archi
 3. Observation feeds `РГК.personal_categories[category].update(observation)` — Bayesian posterior update пропорциональный evidence quality.
 4. После ~5-10 completed tasks per category posterior сходится к user-specific bias.
 
-Cold start: posterior = `(mean=0.5, variance=0.06)` median-person prior из `src/substrate/median_person.json` § `category_default`. Behavior → bias=1.0 (no correction) пока evidence не накопится.
+Cold start: posterior = `(mean=0.5, variance=0.06)` median-person prior из `src/substrate/median_baddle.json` § `category_default`. Behavior → bias=1.0 (no correction) пока evidence не накопится.
 
 ---
 

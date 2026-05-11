@@ -732,7 +732,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                 # сигналов на 0.3 (см. signals.py COUNTER_WAVE_PUSH_TYPES).
                 push_muted = False
                 try:
-                    from ..substrate.user_state import is_push_muted
+                    from ..substrate.baddle_observation import is_push_muted
                     push_muted = is_push_muted(get_global_state().rgk)
                 except Exception:
                     pass
@@ -1185,7 +1185,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # Apathy override (rgk-spec §6 #3): при balance < 0.5 (гипостабильность)
         # gentle тон сохраняем — апатия требует мягкости, не reference/curious.
         try:
-            from ..substrate.user_state import is_apathic
+            from ..substrate.baddle_observation import is_apathic
             rgk_user = get_global_state().rgk.user
             if (rgk_user.mode == "C"
                 and heuristic_tone in ("caring", "simple")

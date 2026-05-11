@@ -7,12 +7,18 @@ thin facades с @property proxies (см. B0/B4 в memory snapshots).
   1. `Resonator` — один резонатор: 5-chem (gain/hyst/aperture/plasticity/damping)
      + R/C bit + balance() + vector(). 5 параметров — gain~DA, hyst~5HT,
      aperture~NE, plasticity~ACh, damping~GABA.
-  2. `РГК` — два связанных резонатора (user mirror + system mirror) +
-     auxiliary state (valence/agency/burnout, predictive baselines, pressure
-     accumulators, HRV/activity passthrough, day_summary, focus_residue,
-     timestamps) + projectors через `project(domain)`.
-  3. `get_global_rgk()` — singleton для production bootstrap (каскад зеркал
-     = ОДНА пара резонаторов).
+  2. `РГК` — single resonator с двумя facets:
+     - `user` accessor — input-driven facet (axes shaped by user input
+       as forcing function)
+     - `system` accessor — intrinsic facet (axes shaped by graph/system
+       dynamics)
+     + auxiliary state (valence/agency/burnout, predictive baselines,
+     pressure accumulators, HRV/activity passthrough, day_summary,
+     focus_residue, timestamps) + projectors через `project(domain)`.
+     Previously framed bilaterally («user mirror + system mirror»), теперь
+     single resonator под companion paradigm (см. docs/wave-paradigm.md
+     § Single resonator architecture). Math invariant.
+  3. `get_global_rgk()` — singleton для production bootstrap.
 
 Запуск как скрипт:
     python -m src.rgk
@@ -53,7 +59,7 @@ from ..utils import clamp01
 # ── Proxy extractor windows (Rule 9 Slice 0c) ─────────────────────────────
 # Rolling buffer sizes для derived sensor signals. Values — bounded statistics
 # (CV, fraction in range, std-dev) — natural [0, 1] без personal scale assumption;
-# PersonalState учится своему baseline.
+# BaddleAxisPosterior учится своему baseline.
 _PROXY_INPUT_WINDOW = 30      # last N input intervals для latency var
 _PROXY_VALENCE_WINDOW = 20    # last N valence values для volatility
 _PROXY_MODE_WINDOW = 20       # last N mode switches для frequency
@@ -192,7 +198,7 @@ _SYS_DECAYS = {
 
 
 # Slice 0g+ replacement (Rule 9): user side substrate axes больше не
-# stored EMA constants — proжекции от PersonalState posteriors. Каждый axis
+# stored EMA constants — proжекции от BaddleAxisPosterior posteriors. Каждый axis
 # имеет mapping primary sensor для feed translation. Decays.USER_* удалены
 # из Decays registry — они представляли подгоняемую инерцию для всех users
 # одинаково (Rule 9 violation).
@@ -301,7 +307,7 @@ class _UserAxisProjection:
 
 
 class _UserSubstrateProjection:
-    """User side substrate — все axes проектируются от PersonalState.
+    """User side substrate — все axes проектируются от BaddleAxisPosterior.
 
     Personal posteriors (8 axes) держат `(mean, var, evidence)`; этот
     class — interface adapter (`gain`/`hyst`/etc. с `.value` и `.feed`)
@@ -364,14 +370,14 @@ class РГК:
     """
 
     def __init__(self):
-        # Slice 0g+ Rule 9: user side substrate axes — projection от PersonalState
+        # Slice 0g+ Rule 9: user side substrate axes — projection от BaddleAxisPosterior
         # (см. `_UserSubstrateProjection` выше). System side остаётся EMA-based —
         # описывает graph dynamics, не biological state юзера.
         # IMPORTANT: personal posteriors must initialize BEFORE self.user
         # projection (projection reads personal[axis].mean).
-        from .personal_state import PersonalState, SensorCorrelationTracker
+        from .personal_state import BaddleAxisPosterior, SensorCorrelationTracker
         self.personal: dict = {
-            axis: PersonalState.from_prior(axis)
+            axis: BaddleAxisPosterior.from_prior(axis)
             for axis in (
                 "gain", "hyst", "aperture", "plasticity", "damping",
                 "valence", "agency", "burnout",
@@ -395,7 +401,7 @@ class РГК:
         self.user   = _UserSubstrateProjection(self)
         self.system = Resonator(_SYS_DECAYS)
 
-        # Aux axes (Slice 0g++ TD #19 — projection from PersonalState posterior).
+        # Aux axes (Slice 0g++ TD #19 — projection from BaddleAxisPosterior posterior).
         # valence stored как [-1, 1] для UI/sentiment compat; agency/burnout [0, 1].
         # Posterior всегда normalized [0, 1] — projection denormalizes per axis.
         self.valence = _AuxAxisProjection(self, "valence")
@@ -522,7 +528,7 @@ class РГК:
     @_locked
     def update_personal(self, observations: dict) -> int:
         """Multi-axis Bayesian posterior update от any subset available
-        sensors. Каждый PersonalState видит обсервации только от своих
+        sensors. Каждый BaddleAxisPosterior видит обсервации только от своих
         weighted sensors (через aggregate_multi_source).
 
         Также update'ит `_sensor_correlations` (Open Q #6): после 30 paired
@@ -820,25 +826,25 @@ class РГК:
 
         Tracks estimation accuracy / completion patterns per category.
         Replaces W16.3 `bias_per_category` (data/calibration.json).
-        Lazily creates PersonalState на первое observation для category.
+        Lazily creates BaddleAxisPosterior на первое observation для category.
 
         Args:
             category: task category name (work / health / etc. или custom).
             observations: `{sensor_name: value}` — same convention as
                           update_personal. Sensors lookups через global
-                          median_person.json sensor_reliability.
+                          median_baddle.json sensor_reliability.
 
         Returns: True если evidence applied, False иначе.
         """
         if not category or not observations:
             return False
-        from .personal_state import PersonalState
+        from .personal_state import BaddleAxisPosterior
         if category not in self.personal_categories:
             # All category posteriors share axis_name="category_default" —
             # sensor weights resolved через единый axis в sensor_reliability.
             # Posteriors сами independent (один dict entry per category),
             # но share interpretation framework.
-            self.personal_categories[category] = PersonalState.from_prior(
+            self.personal_categories[category] = BaddleAxisPosterior.from_prior(
                 "category_default"
             )
         return self.personal_categories[category].update(observations)
@@ -847,7 +853,7 @@ class РГК:
         """Build proxy sensor values из rolling buffers. ∅ если samples < min.
 
         Bounded statistics (CV, fraction-in-range, std-dev) — natural [0, 1]
-        без personal scale assumption; PersonalState учит свой baseline.
+        без personal scale assumption; BaddleAxisPosterior учит свой baseline.
         Slice 0c (Rule 9): graceful degradation без HRV.
         """
         obs: dict = {}
@@ -1015,7 +1021,7 @@ class РГК:
         s = max(-1.0, min(1.0, float(sentiment)))
         # Slice 0c: track raw valence для volatility / calm-streak proxies
         self._valence_recent.append(s)
-        # Rule 9: PersonalState convention — все axes в [0, 1] (см. Rule 9
+        # Rule 9: BaddleAxisPosterior convention — все axes в [0, 1] (см. Rule 9
         # § Physical boundaries). raw sentiment [-1,1] → (raw+1)/2.
         # Slice 0g++ TD #19: valence posterior single source — direct EMA
         # feed dropped, posterior absorbs via valence_trend sensor.
@@ -1127,7 +1133,7 @@ class РГК:
             r = max(-2.0, min(2.0, float(reality)))
             # Slice 0g++ TD #19: valence posterior single source —
             # checkin_valence sensor (weight 1.0) is the authoritative feed.
-            # PersonalState convention [0, 1]: raw [-2, 2] → (raw + 2) / 4
+            # BaddleAxisPosterior convention [0, 1]: raw [-2, 2] → (raw + 2) / 4
             obs["checkin_valence"] = (r + 2.0) / 4.0
         if obs:
             self.update_personal(obs)
@@ -1543,17 +1549,17 @@ class РГК:
             self._fb[k] = int(d["_fb"][k])
         # Rule 9 § Cold start prior: личные posteriors могут отсутствовать
         # (новый user без evidence) — оставляем prior'ы. Если есть — restore.
-        from .personal_state import PersonalState
+        from .personal_state import BaddleAxisPosterior
         personal_dump = d.get("personal") or {}
         if isinstance(personal_dump, dict):
             for axis in self.personal:
                 axis_dump = personal_dump.get(axis)
                 if isinstance(axis_dump, dict):
-                    self.personal[axis] = PersonalState.from_dict(axis_dump)
+                    self.personal[axis] = BaddleAxisPosterior.from_dict(axis_dump)
         cat_dump = d.get("personal_categories") or {}
         if isinstance(cat_dump, dict):
             self.personal_categories = {
-                cat: PersonalState.from_dict(state_d)
+                cat: BaddleAxisPosterior.from_dict(state_d)
                 for cat, state_d in cat_dump.items()
                 if isinstance(state_d, dict)
             }
@@ -1647,7 +1653,7 @@ class РГК:
         + phase data (W16.1b) если есть snapshot.
         Spectral diagnosis — «по какой частоте расхождение», не только «насколько».
         """
-        from .user_state import compute_sync_error_wave
+        from .baddle_observation import compute_sync_error_wave
         return compute_sync_error_wave(self)
 
     # W16.1b: phase tracking parameters
@@ -1673,7 +1679,7 @@ class РГК:
         Lazy snapshot: при age >= PHASE_SNAPSHOT_MIN_AGE_S обновляется.
         Первый call возвращает все velocities = 0 (нет baseline).
         """
-        from .user_state import _AXIS_FIELDS
+        from .baddle_observation import _AXIS_FIELDS
         now = time.time()
         cur_user = [float(getattr(self.user, f).value) for f in _AXIS_FIELDS.values()]
         cur_sys  = [float(getattr(self.system, f).value) for f in _AXIS_FIELDS.values()]
@@ -1945,7 +1951,7 @@ class РГК:
         if domain == "precision_profile":
             # Friston frame: hierarchical predictor с misalignment precision
             # weighting → 4F responses + neuropsychiatric signature shifts.
-            # Precision per axis = 1 / (variance + epsilon) из PersonalState
+            # Precision per axis = 1 / (variance + epsilon) из BaddleAxisPosterior
             # posterior, normalized к [0, 1]. См. precision_map.py.
             from .precision_map import (
                 nearest_precision_label, precision_proximities,
@@ -1956,7 +1962,7 @@ class РГК:
             ach  = float(self.user.plasticity.value)
             gaba = float(self.user.damping.value)
 
-            # Precision per axis from PersonalState posterior variance.
+            # Precision per axis from BaddleAxisPosterior posterior variance.
             # Normalize 1/var к [0, 1] через tanh squash для stable input.
             import math as _m
             precision: dict[str, float] = {}
@@ -2121,6 +2127,6 @@ def reset_global_rgk() -> "РГК":
 # Note (2026-05-01 Slice 0g+): legacy `_run_identity_sequence` + EXPECTED_*
 # constants + `_diff` + `__main__` debug script removed.
 # Они валидировали EMA-based user side (Decays.USER_*); user side теперь
-# PersonalState projection (Rule 9) — те snapshot values нерелевантны.
+# BaddleAxisPosterior projection (Rule 9) — те snapshot values нерелевантны.
 # Если нужен debug entry — `python -c "from src.substrate.rgk import РГК;
 # rgk = РГК(); rgk.u_hrv(0.6, 0.3, 40.0); print(rgk.project('user_state'))"`.
