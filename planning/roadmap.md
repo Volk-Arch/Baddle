@@ -1,9 +1,10 @@
 # Roadmap
 
-> 🗺 **Status (2026-05-11):** baddle-v2/ rewrite landed — 18 commits, 237 tests,
-> ~5000 LOC. См. [target-architecture.md](../docs/target-architecture.md)
-> blueprint + memory `project_v2_layer1_landed_20260511.md` для current
-> architecture state.
+> 🗺 **Status (2026-05-11):** baddle-v2/ rewrite landed — ~50 commits ahead,
+> **475 tests passing**, ~10k LOC Python + ~1.5k LOC JS/CSS. P1-P8 (port
+> queue) + W1-W9 (architecture sweep) + full-cycle integration test landed.
+> P9 dropped, P10 ✅. См. [target-architecture.md](../docs/target-architecture.md)
+> blueprint + memory `project_v2_layer1_landed_20260511.md`.
 >
 > Этот roadmap содержит:
 > - v2 polish (post-rewrite refinement)
@@ -170,12 +171,11 @@ body[2] = typing phase. Не extracted от actual keystroke timestamps yet.
 
 ### Counter-wave application
 
-#### Mode A only (bias offset)
-`CounterWaveLayer` applies bias shift opposite stuck axis. Modes B
-(phase K perturbation) и C (LLM probe routing к chat) — not implemented.
-
-**Fix:** empirical pilot когда accumulated PE patterns показывают что
-bias-offset не enough.
+#### Mode A + B + C ✅ landed (W4 via Generator extensions)
+`CounterWaveLayer` applies bias shift (mode A). Mode B (phase K perturbation)
+folded в G8 novelty injection — `PhaseDynamics.perturb_K()` triggered when
+Generator detects PE plateau. Mode C (LLM probe routing) folded в G4 —
+Runtime watches dissonance events, fires scout LLM probe on high-urgency.
 
 ### Testing gaps
 
@@ -314,23 +314,25 @@ V2 чанками:
 - Activity timeline — query ActionGraph + dispatcher.recent_committed +
   recent_interventions → unified time-sorted list
 
-### P7 — Goals / tasks / TaskTracker (~5-8ч substantial)
+### P7 — Goals / tasks / TaskTracker ✅ landed (all 3 chunks)
 
-**Chunk 1 ✅ landed** — domain primitives. `process/goals.py` (3 kinds:
-oneshot/recurring/constraint + add/complete/abandon/list/stats +
-instance/violation accumulators). `process/tasks.py` (lifecycle add/schedule/
-complete/defer/abandon/touch + parent_goal edges). `process/activity.py`
-(start_session/end_session/current/pick_next/advance_to_next — TaskTracker
-primitive). 75 tests; 349 total passing. Power inputs (V/U/interest/contours)
-deferred.
+**Chunk 1 ✅** — domain primitives. `process/goals.py` (3 kinds: oneshot/
+recurring/constraint + accumulators), `process/tasks.py` (lifecycle +
+parent_goal edges), `process/activity.py` (TaskTracker session primitive
+с advance_to_next).
 
-**Chunk 2 (pending):** API endpoints `/api/goals/{add,list,complete,abandon}`,
-`/api/tasks/{add,list,start,complete,defer,abandon,next}`. Runtime wiring.
+**Chunk 2 ✅** — 18 API endpoints (`/api/goals/*`, `/api/tasks/*`,
+`/api/activity/*` + `/api/tasks/next`). `Runtime.complete_task_with_
+substrate_hook` nudges agency posterior (target=0.65) + valence (0.6).
 
-**Chunk 3 (pending):** TaskTracker UI panel (current activity + Next + goal
-context) + Goals/Tasks list panels. Substrate hook: task completion →
-SensorReading kind='task_completion_event' (median_baddle.json mapped →
-gain 0.4, agency 0.5).
+**Chunk 3 ✅** — UI: TaskTracker panel (Complete/Next/Pause buttons +
+goal context), Goals list с kind/category/instance counts, Tasks list
+с status tags + parent goal text + touched flag. Substrate hook fires
+на Complete click.
+
+Power inputs (V/U/interest/contours per task) deferred — V1 had them feed
+posterior calibration (estimation accuracy, capacity-aware briefing).
+Revisit when daily-use real data shows need.
 
 ### P8 — Briefings ✅ landed
 
@@ -409,6 +411,26 @@ Dropped 2026-05-11. UI sufficient.
 ---
 
 ## Backlog (post-v2 features)
+
+### V1-parity items не landed (optional)
+
+- **Daily snapshot infrastructure** (~4-6ч) — foundation для V1 Outcome
+  Dashboard 5 sub-tabs (Sync/Chem/Spread/Calibration/PE long-term trends).
+  Currently tick_history bounded к last 200 — need daily aggregates persisted
+  к soul (mean F, mean PE, posterior μ snapshots per day).
+- **Rich multi-section briefing cards** (~2-3ч) — V1 `morning_briefing` имел
+  sleep/recovery/energy/goals/yesterday-recap sub-sections. V2 generates
+  single-block text. Could refactor briefing prompt → multiple LLM calls
+  с structured output, render as nested cards.
+- **precision_profile 4F chip** (~2-3ч) — V1 had Fight/Flight/Freeze/Fawn
+  stress profile (separate LLM call + popover). V2 only has flavor + chips.
+- **Click-popovers на chips** (~30 LOC) — currently tooltips only. V1 had
+  modal popovers с full descriptions / value lists / drill-down.
+- **HRV simulator sliders panel** (~1-2ч) — V1 had HR/coherence/activity
+  sliders для exploring response. V2 only on/off toggle.
+- **V1 → V2 migration script** (~3-4ч) — Blueprint mentioned. Не landed.
+  Required если хочешь preserve старые posteriors/graph/phase_memory.
+- **Real-LLM integration test suite** (~3ч) — covered в § Testing gaps выше.
 
 ### Memory / Reasoning
 
