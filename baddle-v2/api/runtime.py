@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from adapters.hrv_simulator import HRVSimulator
 from adapters.text import TextEncoder
 from core.main_loop import MainLoop
 from core.posteriors import bias_from_posteriors
@@ -48,13 +49,17 @@ class Runtime:
             substrate=self.substrate,
             sensor_stream=self.sensor_stream,
             counter_wave_layer=self.counter_wave,
+            enable_hrv_path_a=True,
         )
+        self.hrv_sim = HRVSimulator(self.sensor_stream)
         self._recent_events: list = []
         self._recent_interventions: list = []
 
     def tick(self, n: int = 1) -> None:
         """Run N integrated ticks (predict + step + Generator + Dispatcher)."""
         for _ in range(n):
+            # HRV simulator (если enabled) — pushes RR events до tick
+            self.hrv_sim.tick(self.loop.ts)
             bias = bias_from_posteriors(self.substrate.posteriors)
             predicted = self.generator.predict_next(
                 self.loop.state, self.substrate.couplings, bias=bias,
@@ -113,4 +118,6 @@ class Runtime:
             "phase_memory": len(self.substrate.phase_memory),
             "dispatcher_signals": self.dispatcher.stats(),
             "counter_wave_active": self.counter_wave.active_count,
+            "hrv_sim_enabled": self.hrv_sim.enabled,
+            "hrv_buffer": len(self.hrv_sim._rr_buffer),
         }

@@ -74,8 +74,15 @@ function renderState(s) {
   document.getElementById('state-label').textContent =
     `tick ${s.tick} · ${s.named_state} · balance ${s.balance.toFixed(2)}`;
 
+  const hrvFlag = s.hrv_sim_enabled ? `· HRV ${s.hrv_buffer}` : '';
   document.getElementById('counts').textContent =
-    `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} · dispatched: ${s.dispatcher_signals.committed_total} · cw active: ${s.counter_wave_active}`;
+    `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} · dispatched: ${s.dispatcher_signals.committed_total} · cw active: ${s.counter_wave_active} ${hrvFlag}`;
+
+  const hrvBtn = document.getElementById('hrv-sim-btn');
+  if (hrvBtn) {
+    hrvBtn.textContent = s.hrv_sim_enabled ? '■ HRV sim' : '▶ HRV sim';
+    hrvBtn.classList.toggle('active', s.hrv_sim_enabled);
+  }
 
   renderCone(s);
 
@@ -198,6 +205,18 @@ document.getElementById('tick-btn-10').addEventListener('click', () => tick(10))
 document.getElementById('tick-btn-100').addEventListener('click', () => tick(100));
 document.getElementById('feedback-positive').addEventListener('click', () => pushFeedback(0.9));
 document.getElementById('feedback-negative').addEventListener('click', () => pushFeedback(0.1));
+
+document.getElementById('hrv-sim-btn').addEventListener('click', async () => {
+  const r = await fetch('/api/state');
+  const s = await r.json();
+  const action = s.hrv_sim_enabled ? 'stop' : 'start';
+  await fetch('/api/hrv-sim', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({action}),
+  });
+  refreshState();
+});
 
 document.getElementById('settings-toggle').addEventListener('click', () => {
   const panel = document.getElementById('settings-panel');

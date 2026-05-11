@@ -80,6 +80,19 @@ def api_config():
     })
 
 
+@app.route("/api/hrv-sim", methods=["POST"])
+def api_hrv_sim():
+    """Toggle HRV simulator. Body: {action: 'start'|'stop'}."""
+    rt = get_runtime()
+    data = request.get_json(silent=True) or {}
+    action = data.get("action", "")
+    if action == "start":
+        rt.hrv_sim.start(rt.loop.ts)
+    elif action == "stop":
+        rt.hrv_sim.stop()
+    return jsonify({"enabled": rt.hrv_sim.enabled})
+
+
 @app.route("/api/chat-history")
 def api_chat_history():
     """Recent chat messages из graph (user_message + baddle_response)."""

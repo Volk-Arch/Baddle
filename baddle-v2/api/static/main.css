@@ -190,3 +190,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   flex-wrap: wrap;
 }
 #controls label { color: #a1a1aa; font-size: 12px; cursor: pointer; }
+
+.hrv-btn { background: #166534; }
+.hrv-btn:hover { background: #16a34a; }
+.hrv-btn.active { background: #dc2626; }
+.hrv-btn.active:hover { background: #ef4444; }
