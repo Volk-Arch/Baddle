@@ -1,0 +1,106 @@
+"""Runtime — bundles все v2 components в один singleton.
+
+Tick = predict → MainLoop step → PE → Generator update → CounterWave apply
+→ Dispatcher route. Chat = LLMGateway.chat_and_record. State snapshot для UI.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from adapters.text import TextEncoder
+from core.main_loop import MainLoop
+from core.posteriors import bias_from_posteriors
+from core.projections import balance, named_state
+from core.soul import Substrate
+from memory.graph import ActionGraph
+from process.counter_wave import CounterWaveLayer
+from process.dispatcher import Dispatcher, signal_from_wave_event
+from process.generator import Generator
+from process.llm_gateway import LLMConfig, LLMGateway
+from process.mode_blender import blend, render_blend
+from sensors.stream import SensorStream
+
+
+class Runtime:
+    """Bundles все runtime components. Singleton-style (one per UI session)."""
+
+    def __init__(self, llm_config: LLMConfig | None = None):
+        self.substrate = Substrate.fresh()
+        self.sensor_stream = SensorStream()
+        self.graph = ActionGraph()
+        self.text_encoder = TextEncoder()  # lazy model load
+        self.counter_wave = CounterWaveLayer()
+        self.dispatcher = Dispatcher(graph=self.graph)
+        self.generator = Generator()
+        self.llm_gateway = LLMGateway(llm_config or LLMConfig())
+        self.loop = MainLoop(
+            substrate=self.substrate,
+            sensor_stream=self.sensor_stream,
+            counter_wave_layer=self.counter_wave,
+        )
+        self._recent_events: list = []
+        self._recent_interventions: list = []
+
+    def tick(self, n: int = 1) -> None:
+        """Run N integrated ticks (predict + step + Generator + Dispatcher)."""
+        for _ in range(n):
+            bias = bias_from_posteriors(self.substrate.posteriors)
+            predicted = self.generator.predict_next(
+                self.loop.state, self.substrate.couplings, bias=bias,
+                anchor=self.loop.anchor, dt=0.05,
+            )
+            result = self.loop.tick(dt=0.05)
+            _, pe_mag = self.generator.compute_pe(predicted, self.loop.state)
+            interventions = self.generator.update(pe_mag, ts=self.loop.ts)
+            for sig in interventions:
+                self.counter_wave.apply_signal(sig, self.substrate)
+                self.dispatcher.receive(sig)
+                self._recent_interventions.append({
+                    "ts": sig.ts, "kind": sig.kind, "urgency": sig.urgency,
+                })
+            for evt in result["events"]:
+                self.dispatcher.receive(signal_from_wave_event(evt))
+                self._recent_events.append({
+                    "ts": evt.ts, "kind": evt.kind, "coherence": evt.coherence,
+                })
+            if len(self._recent_events) > 100:
+                self._recent_events = self._recent_events[-100:]
+            if len(self._recent_interventions) > 50:
+                self._recent_interventions = self._recent_interventions[-50:]
+
+    def chat(self, text: str) -> tuple[str, dict]:
+        """Chat round. Returns (response, state_snapshot)."""
+        _u, _r, response = self.llm_gateway.chat_and_record(
+            text, self.substrate, self.loop.state,
+            graph=self.graph, text_encoder=self.text_encoder,
+        )
+        return response, self.state_snapshot()
+
+    def state_snapshot(self) -> dict[str, Any]:
+        """JSON-safe state for UI display."""
+        components = blend(self.loop.state, top_n=3)
+        return {
+            "tick": self.loop.tick_count,
+            "ts": self.loop.ts,
+            "chem": [float(v) for v in self.loop.state.chem],
+            "aux": [float(v) for v in self.loop.state.aux],
+            "body": [float(v) for v in self.loop.state.body],
+            "balance": balance(self.loop.state),
+            "named_state": named_state(self.loop.state),
+            "flavor": render_blend(components),
+            "posteriors": {
+                name: {
+                    "mean": p.mean,
+                    "variance": p.variance,
+                    "evidence": p.evidence_count,
+                }
+                for name, p in self.substrate.posteriors.items()
+            },
+            "recent_events": list(self._recent_events[-15:]),
+            "recent_interventions": list(self._recent_interventions[-5:]),
+            "graph_nodes": len(self.graph.nodes),
+            "phase_memory": len(self.substrate.phase_memory),
+            "dispatcher_signals": self.dispatcher.stats(),
+            "counter_wave_active": self.counter_wave.active_count,
+        }

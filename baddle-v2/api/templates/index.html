@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Baddle v2</title>
+<link rel="stylesheet" href="/static/main.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <div>
+      <strong>Baddle v2</strong>
+      <span id="state-label">—</span>
+    </div>
+    <div id="counts">—</div>
+  </header>
+
+  <main>
+    <section id="chem-panel">
+      <h2>Chem axes</h2>
+      <div id="chem-bars"></div>
+    </section>
+
+    <section id="aux-panel">
+      <h2>Aux + posteriors</h2>
+      <div id="aux-bars"></div>
+    </section>
+
+    <section id="flavor-panel">
+      <h2>Flavor (Mode Blender)</h2>
+      <p id="flavor-text">—</p>
+    </section>
+
+    <section id="events-panel">
+      <h2>Wave events</h2>
+      <ul id="events-list"></ul>
+    </section>
+
+    <section id="chat-panel" class="full-width">
+      <h2>Chat</h2>
+      <div id="chat-history"></div>
+      <form id="chat-form">
+        <input id="chat-input" type="text" placeholder="напиши сообщение..." autofocus>
+        <button type="submit">Send</button>
+      </form>
+    </section>
+
+    <section id="controls" class="full-width">
+      <button id="tick-btn-10">Tick 10</button>
+      <button id="tick-btn-100">Tick 100</button>
+      <label><input type="checkbox" id="auto-tick"> Auto-tick (5/sec)</label>
+      <button id="feedback-positive">+ feedback (engagement 0.9)</button>
+      <button id="feedback-negative">- feedback (engagement 0.1)</button>
+    </section>
+  </main>
+</div>
+<script src="/static/main.js"></script>
+</body>
+</html>
