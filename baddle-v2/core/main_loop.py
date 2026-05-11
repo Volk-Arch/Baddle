@@ -46,6 +46,7 @@ class MainLoop:
         sigma_phase: float = 0.0,
         enable_hrv_path_a: bool = False,
         hrv_window_rrs: int = 100,
+        counter_wave_layer=None,  # process.CounterWaveLayer | None — bias offset injector
     ):
         self.substrate = substrate
         self.state = state if state is not None else StateVector()
@@ -55,6 +56,7 @@ class MainLoop:
         self.sigma_phase = sigma_phase
         self.enable_hrv_path_a = enable_hrv_path_a
         self.hrv_window_rrs = hrv_window_rrs
+        self.counter_wave_layer = counter_wave_layer
         self.ts: float = 0.0
         self.tick_count: int = 0
         self._last_seen_ts: float = -float("inf")
@@ -79,6 +81,9 @@ class MainLoop:
 
         # 3. Bias from posteriors (re-computed per tick, cheap)
         bias = bias_from_posteriors(self.substrate.posteriors)
+        if self.counter_wave_layer is not None:
+            bias = bias + self.counter_wave_layer.bias_offset()
+            self.counter_wave_layer.tick()
 
         # 4. Langevin step (amplitudes via flat layout)
         self.state = langevin_step(
