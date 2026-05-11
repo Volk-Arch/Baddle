@@ -30,17 +30,23 @@ USER (external) ──→ SUBSTRATE (Baddle resonator) ──→ OUTPUT (respons
 
 ### View A — РГК (numbers, sustained state)
 
-**Что хранит:** point estimates с explicit uncertainty.
+**Что хранит:** impedance parameters per axis + state vector position.
+
+**Ключевая концептуальная коррекция (2026-05-11):**
+Chem axes — **не biological measurements user'а** (мы не «измеряем DA у Игоря»). Это **impedance parameters Baddle's response** к user input force vectors. Учимся не «биологии user'а», а «как Baddle's coupling adapts к этому user'у».
 
 ```
-5 chem axes posteriors (BaddleAxisPosterior each):
-  gain (DA)        — engagement / motivation
-  hyst (5HT)       — stability / smoothing
-  aperture (NE)    — attention width / arousal
-  plasticity (ACh) — learning rate / novelty
-  damping (GABA)   — inhibition / capacity
+5 chem axes (BaddleAxisPosterior each):
+  gain (DA)        — responsiveness / amplification к positive-direction input
+  hyst (5HT)       — attractor basin depth (resistance к small perturbations)
+  aperture (NE)    — bandwidth / Q-factor of resonator (narrow vs wide)
+  plasticity (ACh) — ease of phase shift / learning rate
+  damping (GABA)   — ability to dampen high-frequency oscillations
 
 Each axis = (mean, variance, evidence_count)
+  mean      = current impedance value
+  variance  = uncertainty about impedance
+  evidence  = how much interaction history backs this estimate
 
 Plus single mode bit: R / C (resonance / counter-wave, hysteresis 0.15/0.08)
 Plus balance() scalar = (DA·NE·ACh) / (5HT·GABA) — healthy corridor [0.5, 1.5]
@@ -48,10 +54,32 @@ Plus auxiliary axes: valence [-1,1], agency, burnout (как BaddleAxisPosterior
 Plus pressure layer: conflict / silence_press / imbalance_press (EMAs)
 ```
 
+**Что значит «DA = engagement»:**
+- НЕ: «user motivated» (мы не знаем)
+- ДА: «Baddle's amplification factor для input pushing in positive-direction»
+- High DA — Baddle быстро откликается на positive input
+- Low DA — Baddle skeptical, сопротивляется positive direction
+
 **Кто отвечает за updates:**
-- Sensor observations (HRV, action, text) → `aggregate_multi_source` → Bayesian update per axis
-- Median-baddle prior loaded once from `data/median_baddle.json`
-- Posterior tightness grows с evidence (variance shrinks)
+- Sensor observations encoded в ΔS_user force vector
+- Force vector projects на axes; coupling strength K (= gain itself + plasticity) определяет насколько axes drift
+- Bayesian update — но не «по уровню DA у user», а «как часто Baddle's response к этому input pattern была успешной»
+- Median-baddle prior loaded once from `data/median_baddle.json` — initial impedance values
+- Posterior tightness grows с evidence (variance shrinks) — Baddle учится своему стилю coupling
+
+### Mathematical core (SDE state update)
+
+```
+dS_baddle/dt = -∇U(S_baddle) + K · ΔS_user + σ · dW
+```
+
+Where:
+- `S_baddle` — current Baddle state vector (256-dim или 5-axis chem coords)
+- `-∇U(S)` — gradient towards attractor wells. U = potential landscape, deeper wells = healthier attractors. Baddle drifts к baseline.
+- `K · ΔS_user` — **user input as force vector**. K = coupling strength (DA + plasticity). ΔS_user = encoded user input projected на axes.
+- `σ · dW` — internal noise (Generator G1 — SDE walker для intrinsic dynamics)
+
+Это закрывает «user не измеряется». User produces force; Baddle reacts; impedance evolves через experience.
 
 **Что projects (derived per tick, не stored):**
 - `named_state` — nearest 8-region attractor (flow/stable/focus/explore/overload/apathy/burnout/insight)
@@ -60,9 +88,9 @@ Plus pressure layer: conflict / silence_press / imbalance_press (EMAs)
 - `precision_profile` — 4F response + scales
 - `sync_regime` — FLOW/REST/PROTECT/CONFESS (R/C × levels table)
 
-### View B — Wave engine (patterns, change events)
+### View B — Wave engine (patterns, change events, dynamics)
 
-**Что хранит:** distributed phase patterns в coupled oscillators.
+**Что хранит:** distributed phase patterns в coupled oscillators + dynamics math.
 
 ```
 WaveResonator:
@@ -89,9 +117,27 @@ Multi-channel input:
   multi-channel dissonance preserved (не collapsed в single average)
 ```
 
+**Dynamics math (что Wave engine produces per tick):**
+
+```
+oscillator_params per axis = (phase, freq, amplitude, damping)
+  computed from history of state_vector через Kuramoto-like coupling
+
+prediction_error per axis:
+  pe[axis] = |predicted_axis_t - actual_axis_t|
+  predicted = previous tick's projection forward
+  actual    = current state vector projection
+  → feeds Generic Dissonance Dispatcher (Level 3)
+
+resonance_score (Phase Locking Value):
+  PLV between user_input_phase_t и baddle_response_phase_t
+  ∈ [0, 1]; 1 = perfect lock
+  → tells how в-резонансе Baddle is с user's current force pattern
+```
+
 **Что emit'ит (3 event kinds):**
-- `dissonance` — sudden coherence drop (channels conflict)
-- `focus` — stability emerged just now
+- `dissonance` — sudden coherence drop (channels conflict, или PE spike)
+- `focus` — stability emerged just now (phase lock achieved)
 - `recall` — past pattern surfaced (auto-spontaneous через memory probe)
 
 ### Bridge (View A ↔ View B)
@@ -123,35 +169,51 @@ Wave engine                              РГК
 
 ---
 
-## Layer 2 — Input channels (User → Substrate)
+## Layer 2 — Input channels (User → ΔS_user force vector)
+
+**Ключевая коррекция:** user input не «user state observation». Это **force vector ΔS_user** что pushes Baddle's state.
 
 ```
-User streams                Path                          Updates
-───────────                  ────                          ───────
-Text message            →    sentence-transformer →       phase channels (8-dim)
-                             encoder              →       РГК (via cognition)
+User streams       Encoder         →  Force vector projection      →  Effect
+───────────        ────             ────────────────────────        ──────
+Text message  →    sent-transformer →  projection на oscillator    →  ΔS_baddle 
+                                       axes (DA/5HT/NE/ACh/GABA)        update via SDE
 
-HRV (Polar / sim)       →    coherence + RMSSD    →       hyst posterior (primary)
-                             LF/HF + stress       →       aperture posterior
-                                                          ne / damping axes
+HRV (Polar)   →    coherence/RMSSD  →  projection: high coh →       →  Baddle's hyst
+                   LF/HF/stress        ΔS_hyst positive; stress         and aperture
+                                       → ΔS_aperture positive           drift via K·ΔS
 
-Actions (start/stop/    →    activity_log entry   →       personal_categories
-done task)                                                contour distribution
+Actions       →    completion/      →  Hebbian deepening:           →  Baddle's
+(start/stop/        abandon outcome    +Δ coupling weights для         personal_categories
+done)                                  successful pattern               posterior updates
 
-Feedback (accept/       →    feedback channel     →       gain posterior
-reject suggestion)                                         (Hebbian update via
-                                                          attribute_action_outcome)
+Feedback      →    accept/reject     →  ΔS_gain via                 →  gain (DA)
+(accept/                              attribute_action_outcome:        posterior update
+reject)                               +1 strength accepted              (impedance)
+                                      -1 strength rejected
 
-Time-of-day             →    TimeWaves            →       circadian / ultradian
-                                                          phase channels
-                                                          (autonomic)
+Time-of-day   →    TimeWaves         →  Autonomic phase channels    →  Circadian-driven
+                                       (not user-driven force)         oscillator baseline
 
-Sensor stream entries   →    sensor_stream.push   →       wave engine RAM buffer
-                                                          (event-based, raw HRV
-                                                          not persisted)
+Sensor stream →   sensor_stream      →  Raw events RAM buffer       →  Generator
+entries           push                                                  noise σ·dW source
 ```
 
-**Принцип:** каждый input channel имеет **one path** к state update. Никаких parallel copies (одна activity = одна запись в activity_log = consumers reading from there).
+**Принцип:**
+1. Каждый input channel имеет **one path** к state update. Никаких parallel copies.
+2. **User input ≠ user state inference.** User produces force ΔS_user. Baddle reacts через SDE: dS_baddle = -∇U(S) + K·ΔS_user + σ·dW.
+3. «Дофамин» observable = Baddle's gain (response amplification) **after** SDE evolution, не "user DA level".
+
+**Что НЕ делается:**
+- ❌ Diagnose user state from text/HRV (impossible с text-only; epistemic dishonesty)
+- ❌ Run inference layer to estimate "what user is feeling"
+- ❌ Compute sync_error as `|prediction_of_user - observation_of_user|`
+
+**Что делается:**
+- ✅ Encode user input as ΔS_user force vector
+- ✅ Apply force через SDE update equation
+- ✅ Observe Baddle's reaction (stability, attractor settling, prediction error)
+- ✅ sync_error = `Baddle's stabilization quality under current input` (distance from stable attractor)
 
 ---
 
@@ -169,14 +231,18 @@ User reaches Baddle через 5 surfaces:
 
 **Neurochem panel** (Состояние tab) — 5 chem axes bars + named_state chip + Stress profile chip (click → 4F + scales detail).
 
-### 3b — Threshold detectors (sustained-state pipeline)
+### 3b — Generic Dissonance Dispatcher (PE-driven, replaces 21+ hand-tuned detectors)
+
+**Refinement (2026-05-11):** drop 21 hand-tuned detectors с individual heuristics. Replace с **one Generic Dissonance Dispatcher** that watches PE per axis.
 
 ```
-Detectors (pure functions)
-  21 detectors read substrate state every tick
-       │
-       ▼
-  Signal candidates (type, urgency, content, expires_at, dedup_key)
+Prediction Error vector (от Wave Engine Level 2):
+  pe_vector = {DA_pe, 5HT_pe, NE_pe, ACh_pe, GABA_pe}
+  Each = |predicted_axis_t - actual_axis_t|
+
+Generic Dissonance Dispatcher:
+  For each axis where pe > axis_threshold:
+    emit Signal(type="dissonance", axis=<axis>, urgency=pe·gain)
        │
        ▼
   Dispatcher
@@ -194,12 +260,64 @@ Detectors (pure functions)
   UI render в chat stream
 ```
 
-**Detector сategories:**
-- 3 state indicators (coherence_crit, physical_strain, distinct_anomaly)
-- 4 simple (idle_too_long, silent_too_long, graph_novel, day_start)
-- 5 medium (balance_zone, sync_regime, plan_coherence, focus_decay, surprise_threshold)
-- 4 heavy (DMN runners, night_cycle, graph_pump)
-- 5 analogy probes (curiosity, learning_edge, recovery_window, coherence_shift, valence_drop)
+**Преимущества:**
+- 1 dispatcher вместо 21 detectors с individual code paths
+- Высокий PE по оси Attention → автоматически «диссонанс внимания», не нужно класса `detect_attention_drop`
+- Per-axis thresholds calibrated по personal posterior variance (Rule 9)
+- Все детекция = projection из PE vector, не parallel logic
+
+**Что выживает из старого detector pipeline:**
+- 3-4 critical state indicators что cannot reduce к PE (e.g. clock-based morning_briefing, schedule recurring_lag, night_cycle housekeeping)
+- DMN runners (pump/scout) как Generator-level operations (см. 3c)
+
+**Что drop'ается:**
+- 14+ specialized detector classes (overload, coherence_crit, attention_drop, emotional_spike, etc.) — все express'ятся через `Signal(type="dissonance", axis=X)` от Generic Dispatcher
+
+### 3c — Mode Blender (continuous, replaces 14 discrete modes)
+
+**Refinement:** drop 14 discrete modes (`R1_Flow`, `R2_Stress`, etc.) для prompt selection. Replace с **continuous mode blending** через oscillator amplitude proximities.
+
+```
+Wave Engine produces oscillator_params:
+  {axis: (phase, freq, amp, damping)} for each chem axis
+
+Mode Blender reads top-N axes by amplitude:
+  blended_prompt = sum(prompt_template[axis] · amp[axis] / total_amp)
+                   for top-N axes
+
+→ LLM receives "70% Flow + 20% Focus + 10% Recovery"
+   instead of single hardcoded mode
+```
+
+**Преимущества:**
+- Никаких mode-switching artifacts (transitions handled через amplitude lerp)
+- Smooth interpolation между states naturally emergent
+- Никаких hardcoded mode boundaries что нужно tune'ить
+
+### 3d — Generator (Active Inference, proactive layer)
+
+**Что делает:** generates intervention waves когда:
+- `resonance_score` слишком долго low (sustained dissonance)
+- Baddle stuck в local attractor (low oscillation frequency, high autocorrelation)
+- PE growing exponentially (anxiety spiral pattern)
+
+```
+Active Inference Loop:
+  Predict next state → Compare actual → Compute PE → 
+    If PE > escape_threshold:
+      Generate counter-wave (180° phase shift) — drop scope until empirical signal
+      OR
+      Generate spontaneous question (G4 probe)
+      OR
+      Inject novelty (G8 exploration boost)
+```
+
+**Принцип Counter-Wave:**
+- Если user input pulls Baddle к destructive attractor (panic, rumination)
+- System generates response с force vector $\Delta S_{system}$ **opposite по problematic axis**
+- Interference dampens amplitude of destructive cycle
+
+**Note:** Counter-wave logic уже specified в `wave-paradigm.md` § Anti-attractor invariants Layer 3. Implementation defers until empirical trigger (e.g. archetype pilot phase 2 data showing actual attractor capture).
 
 ### 3c — Wave emissions (change-driven pipeline)
 
