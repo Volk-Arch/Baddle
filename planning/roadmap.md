@@ -49,6 +49,153 @@ route к Dispatcher. Add `MainLoop(dispatcher=...)` constructor arg.
 
 ---
 
+## ⚠️ Углы срезаны (known limitations / shortcuts)
+
+Записано 2026-05-11 в честный assessment. Что не landed properly при rewrite.
+
+### Architectural shortcuts
+
+#### Body phases subject to amplitude Langevin
+State vector flat layout (`chem + aux + body cos + body sin`) — body cos/sin
+units подвергаются Langevin gradient с anchor (anchor pulls к 0). Phase
+oscillators should живут на unit circle, не подчиняться amplitude anchor.
+
+**Fix:** split Langevin step — chem/aux через amplitude SDE, body phases
+через Kuramoto-only (already есть `evolve_body_phases`). Energy/gradient
+exclude body indices от anchor term.
+
+#### Anchor stabilizer α=1 hack
+`E(S) = -½uwu - bu + ½α||u||²` с α=1 — needed чтобы equilibrium bounded.
+Не явно biological. Pure Hopfield should рассчитывать на sgn-activation
+boundedness. Анchor — pragmatic для continuous SDE.
+
+#### Wave engine = «two views» концепция упрощена
+Blueprint описывал РГК (numbers) + wave (patterns) как **two complementary
+views на one resonator**. В v2 wave_observer наблюдает body phases substrate
+напрямую — две views слились в один Hopfield. Concept of partner-substrate
+с feedback loop (chem snapshot ↔ phase pattern) не реализован напрямую.
+
+### Generator extensions не landed
+
+**G6 imagination (predictive rollouts)** — sample N futures, pick lowest F.
+Currently Generator.predict_next() есть, но single-step zero-noise. Multi-
+step rollouts не implemented.
+
+**G8 novelty injection** — random K perturbation когда stuck. Not implemented.
+
+**G4 probe trigger от wave events** — DMN triggers scout, но wave-event-
+driven probes (dissonance > threshold → LLM probe) не wired.
+
+### Kuramoto / phase dynamics simplified
+
+V1 RelationalResonator имел богатый phase substrate:
+- Ring topology с locality mask (cortical microcircuit Gaussian decay)
+- Dale's law: E/I neuron types, signed coupling columns
+- STDP plasticity (asymmetric cross-time correlation)
+- Homeostatic row normalization
+- Intrinsic velocity per oscillator (1/√(2π) topology-derived)
+
+V2 PhaseDynamics — basic Kuramoto + random Gaussian K. Все вышеперечисленное
+defer.
+
+**Fix:** copy verbatim от `v1/src/wave_engine/resonator.py` lines 130-242
+adapted к state vector body phases.
+
+### Posteriors / learning
+
+#### Couplings learning теперь wired (Hebbian per Runtime.tick)
+2026-05-11: Hebbian update wired с lr=0.0005 + homeostatic clamp [-1, 1].
+Cross-axis correlations теперь learnable через experience.
+
+**Что осталось:**
+- STDP на phase K (currently static random)
+- Real personal calibration через 1-2 нед daily use
+- Sync_error trend tracking для validation что learning helps
+
+### Sensory feedback loop
+
+#### sync_error не explicit endpoint
+Blueprint описывал `sync_error = Baddle's stabilization quality under input`
+= free energy F. В v2 это implicit через Generator PE tracking, но не
+explicit observable / endpoint. UI не shows sync_error trend chart.
+
+**Fix:** add `runtime.sync_error()` method computing free energy at
+equilibrium; UI show trend chart.
+
+#### LLM response quality feedback missing
+After chat, LLM response adds к graph as baddle_response. Нет mechanism
+что измеряет «помогает ли response» (user reaction, sentiment) → updates
+posteriors. Sync error stays на 0 без validation loop.
+
+**Fix:** wire feedback after baddle response (UI accept/reject buttons,
+sentiment scoring, follow-up message valence).
+
+### Mode Blender / LLM context
+
+#### Default fragments — placeholders
+`process/mode_blender.py` DEFAULT_FRAGMENTS — generic English/Russian
+mix («engaged drive», «volatile uncertain», etc.). Не tested empirically
+с LLM responses. Wordings might confuse LLM или быть too abstract.
+
+**Fix:** real-chat data → observe LLM response quality по flavor → refine
+fragments.
+
+### HRV pipeline quality
+
+#### breath_phase noisy
+`hrv_phase.breath_phase_from_rr()` — Hilbert-like analytic signal на
+narrow band [0.15, 0.4]Hz. Может быть noisy при real RR data variation.
+
+**Fix:** alternative methods (peak detection, low-pass filter) если real
+Polar shows noisy phase.
+
+#### typing_rate phase — placeholder
+body[2] = typing phase. Не extracted от actual keystroke timestamps yet.
+Идея: text input → keystroke intervals → phase oscillator (как breath).
+
+### Counter-wave application
+
+#### Mode A only (bias offset)
+`CounterWaveLayer` applies bias shift opposite stuck axis. Modes B
+(phase K perturbation) и C (LLM probe routing к chat) — not implemented.
+
+**Fix:** empirical pilot когда accumulated PE patterns показывают что
+bias-offset не enough.
+
+### Testing gaps
+
+#### Real-LLM integration tests
+Tests use mocked gateways (FakeGateway). Real OpenAI-compatible API
+integration tests нет. Mock can miss prompt format issues или real LLM
+behavior shifts.
+
+**Fix:** integration test suite c local LM Studio (или small free model
+сервис) для chat / scout / pump / collapse paths. Slow but valuable.
+
+#### Path A integration в main loop tests
+test_main_loop tests Path A injection method directly, не через real
+HRV simulator + tick chain. End-to-end sensor → state.body verification
+скудная.
+
+### Migration / continuity
+
+#### V1 → V2 migration script not landed
+Blueprint mentioned export v1 posteriors / graph / phase memory → JSON
+import для v2. Не реализован. V2 starts fresh.
+
+**Fix:** одна сессия для migration script если решим preserve
+накопленные personal data из v1.
+
+### Visual / UX
+
+#### UI styling minimal
+Current v2 UI — functional но minimal (dark mono + grid). V1 UI было visual
+rich (header brand + HRV sparkline + tabs + cards + settings modal).
+
+**P10 в port queue** — visual upgrade под v1 style.
+
+---
+
 ## V1 features — port queue (под v2 paradigm)
 
 Conceptual mapping каждой v1 механики на v2 substrate. Priority по value

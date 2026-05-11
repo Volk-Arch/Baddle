@@ -101,6 +101,16 @@ class Runtime:
                     "ts": evt.ts, "kind": evt.kind, "coherence": evt.coherence,
                 })
 
+            # Hebbian update — small lr, clamp к prevent runaway (homeostatic).
+            # Substrate learns cross-axis correlations через experience.
+            self.substrate.couplings.hebbian_update(
+                self.loop.state.units, lr=0.0005,
+            )
+            import numpy as _np
+            _np.clip(self.substrate.couplings.w, -1.0, 1.0,
+                     out=self.substrate.couplings.w)
+            _np.fill_diagonal(self.substrate.couplings.w, 0.0)
+
             # Tick history snapshot для trajectory chart
             coh = (self.substrate.wave_observer._coh_history[-1]
                    if self.substrate.wave_observer._coh_history else 0.0)
