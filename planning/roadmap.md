@@ -295,12 +295,23 @@ V2 чанками:
 - Activity timeline — query ActionGraph + dispatcher.recent_committed +
   recent_interventions → unified time-sorted list
 
-### P7 — Goals / tasks (~5-8ч substantial)
+### P7 — Goals / tasks / TaskTracker (~5-8ч substantial)
 
-V1 — task creation + tracking + completion → posteriors update.
-V2 — Action graph supports nodes type='goal' и 'task' (uses extras для
-state). UI: create form, list view, complete button → push `SensorReading`
-kind='task_completion_event' (median_baddle.json mapped → gain 0.4, agency 0.5).
+**Chunk 1 ✅ landed** — domain primitives. `process/goals.py` (3 kinds:
+oneshot/recurring/constraint + add/complete/abandon/list/stats +
+instance/violation accumulators). `process/tasks.py` (lifecycle add/schedule/
+complete/defer/abandon/touch + parent_goal edges). `process/activity.py`
+(start_session/end_session/current/pick_next/advance_to_next — TaskTracker
+primitive). 75 tests; 349 total passing. Power inputs (V/U/interest/contours)
+deferred.
+
+**Chunk 2 (pending):** API endpoints `/api/goals/{add,list,complete,abandon}`,
+`/api/tasks/{add,list,start,complete,defer,abandon,next}`. Runtime wiring.
+
+**Chunk 3 (pending):** TaskTracker UI panel (current activity + Next + goal
+context) + Goals/Tasks list panels. Substrate hook: task completion →
+SensorReading kind='task_completion_event' (median_baddle.json mapped →
+gain 0.4, agency 0.5).
 
 ### P8 — Briefings (~3-5ч)
 
