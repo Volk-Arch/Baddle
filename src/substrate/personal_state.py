@@ -54,6 +54,24 @@ _RECOVERY_PERSIST_COUNT = 3        # 3 consecutive calm → exit
 _CLT_MIN_EVIDENCE = 30
 
 
+# ── Anti-attractor structural floors (Wave 4 Layer 1) ─────────────────────
+#
+# Architectural floors на posterior mean per axis. Posterior cannot drift
+# below floor regardless of input. Defends against pathological attractor
+# capture — e.g. sustained depressive input pulling DA → 0 permanently.
+#
+# Floors apply только к axes где низкое значение = pathological collapse.
+# aperture/hyst/plasticity не floored — natural attractors могут require
+# low values (focus state = narrow aperture, etc.).
+#
+# Spec: docs/wave-paradigm.md § Anti-attractor invariants Layer 1.
+#
+_AXIS_FLOORS = {
+    "gain": 0.15,           # DA — minimum engagement (anti-depression)
+    "damping": 0.15,        # GABA capacity for novelty
+}
+
+
 # ── Median-person prior loader ────────────────────────────────────────────
 #
 # Public norms (HRV, RT, etc.) shipped в `src/substrate/median_baddle.json`
@@ -609,6 +627,13 @@ class BaddleAxisPosterior:
         self.mean, self.variance = bayesian_update(
             self.mean, self.variance, obs_mean, _obs_var,
         )
+        # Wave 4 Layer 1: anti-attractor structural floor. Posterior cannot
+        # drift below floor regardless of input — defends against pathological
+        # attractor capture (sustained depressive/apathy input pulling axis
+        # → 0 permanently). См. wave-paradigm.md § Anti-attractor invariants.
+        floor = _AXIS_FLOORS.get(self.axis_name)
+        if floor is not None and self.mean < floor:
+            self.mean = floor
         self.evidence_count += 1
         return True
 
