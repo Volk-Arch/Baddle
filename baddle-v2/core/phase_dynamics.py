@@ -63,6 +63,33 @@ class PhaseDynamics:
             new_phases = new_phases + sigma * np.sqrt(dt) * rng.standard_normal(phases.shape)
         return new_phases % (2 * np.pi)
 
+    def hebbian_update(
+        self,
+        phases: np.ndarray,
+        lr: float = 0.01,
+    ) -> None:
+        """Hebbian plasticity на phase coupling matrix K.
+
+        target_ij = cos(phase_j - phase_i) — symmetric phase coherence
+        (cos is even). Δ_ij = lr · (target_ij - K_ij). K drifts toward
+        observed pattern: aligned pairs → positive coupling reinforced,
+        anti-aligned pairs → negative coupling.
+
+        Note: V1 RelationalResonator имел STDP cross-time (asymmetric, Dale's
+        law-induced sign columns). V2's symmetric K — current-time Hebbian
+        variant. Temporal directionality dropped (cannot represent с symmetric
+        coupling без asymmetric W). При expansion phase substrate beyond N=3
+        with asymmetric K, revisit STDP cross-time form.
+
+        Caller responsible for homeostatic clipping (e.g. np.clip К [-1, 1])
+        paralleling Hebbian on `couplings.w` в Runtime.tick.
+        """
+        if lr <= 0:
+            return
+        target = np.cos(phases[None, :] - phases[:, None])
+        self.K += lr * (target - self.K)
+        np.fill_diagonal(self.K, 0.0)
+
     def to_dict(self) -> dict:
         return {
             "omega": self.omega.tolist(),

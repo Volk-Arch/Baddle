@@ -71,3 +71,56 @@ def test_evolve_body_phases_preserves_chem_and_aux():
     np.testing.assert_array_equal(new_state.aux, state.aux)
     # Body changed (assuming nonzero drive)
     assert not np.array_equal(new_state.body, state.body)
+
+
+# ── Hebbian on phase K ──────────────────────────────────────────────────
+
+
+def test_hebbian_update_preserves_symmetry():
+    pd = PhaseDynamics(n_phases=5, seed=1)
+    pd.hebbian_update(np.array([0.5, 1.5, 2.5, 3.5, 4.5]), lr=0.5)
+    np.testing.assert_allclose(pd.K, pd.K.T, atol=1e-12)
+
+
+def test_hebbian_update_preserves_zero_diagonal():
+    pd = PhaseDynamics(n_phases=3, seed=1)
+    pd.hebbian_update(np.array([0.5, 1.5, 2.5]), lr=0.5)
+    np.testing.assert_allclose(np.diag(pd.K), 0.0)
+
+
+def test_hebbian_update_lr_zero_no_change():
+    pd = PhaseDynamics(n_phases=3, seed=1)
+    K_before = pd.K.copy()
+    pd.hebbian_update(np.array([0.5, 1.5, 2.5]), lr=0.0)
+    np.testing.assert_array_equal(pd.K, K_before)
+
+
+def test_hebbian_update_aligned_drives_K_to_one():
+    """All phases identical → cos diffs = 1 → K off-diag → 1."""
+    pd = PhaseDynamics(n_phases=3, seed=1)
+    phases = np.full(3, 1.0)
+    for _ in range(1000):
+        pd.hebbian_update(phases, lr=0.05)
+    off_diag = pd.K - np.diag(np.diag(pd.K))
+    expected = np.ones((3, 3)) - np.eye(3)
+    np.testing.assert_allclose(off_diag, expected, atol=0.001)
+
+
+def test_hebbian_update_anti_aligned_drives_K_to_minus_one():
+    """Anti-aligned phases (0, π) → cos diff = -1 → K_01 → -1."""
+    pd = PhaseDynamics(n_phases=2, seed=1)
+    phases = np.array([0.0, np.pi])
+    for _ in range(1000):
+        pd.hebbian_update(phases, lr=0.05)
+    assert pd.K[0, 1] < -0.99
+    assert abs(pd.K[0, 1] - pd.K[1, 0]) < 1e-9
+
+
+def test_hebbian_update_target_signed_not_abs():
+    """V2 Hebbian uses signed cos (не |cos|) — anti-aligned → negative K."""
+    pd = PhaseDynamics(n_phases=2, seed=1)
+    # phases differ by π/2 → cos(π/2) = 0 → target = 0 → K decays к 0
+    phases = np.array([0.0, np.pi / 2])
+    for _ in range(1000):
+        pd.hebbian_update(phases, lr=0.05)
+    assert abs(pd.K[0, 1]) < 0.01

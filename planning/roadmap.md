@@ -93,7 +93,7 @@ V2 phase substrate = **3 body rhythms** (breath/hr/typing) — другая аб
 | V1 feature | At N=3 | V2 status |
 |---|---|---|
 | Intrinsic velocity per-osc 1/√(2π) | ✅ scales | **Landed (W1)** — `DEFAULT_INTRINSIC_SCALE = 1/√(2π)` |
-| STDP plasticity | Marginal — учит 3×3 K | **Planned W2** |
+| STDP plasticity | Marginal — учит 3×3 K | **Landed (W2)** as current-time Hebbian variant (V2 symmetric K) |
 | Ring topology + Gaussian locality | ❌ σ=√3·(2π/3)≈3.6 rad ≈ full coupling | **Skip** at N=3 |
 | Dale's law E/I 80/20 | ❌ 2E+1I не biology-meaningful | **Skip** at N=3 |
 | Homeostatic row normalization | Asymmetric K required (Dale's law) | **Skip** at N=3 |
@@ -109,8 +109,12 @@ inert infrastructure at current scale = bloat. Если позже expand body p
 2026-05-11: Hebbian update wired с lr=0.0005 + homeostatic clamp [-1, 1].
 Cross-axis correlations теперь learnable через experience.
 
+**Phase K Hebbian (W2 2026-05-11):** wired в Runtime.tick с lr=0.001 + clamp.
+Current-time symmetric Hebbian: `target_ij = cos(φ_j - φ_i)`. V2's symmetric
+K constraint precludes literal V1 STDP cross-time form (which requires
+asymmetric coupling). Revisit if phase substrate expands к asymmetric K.
+
 **Что осталось:**
-- STDP на phase K (currently static random)
 - Real personal calibration через 1-2 нед daily use
 - Sync_error trend tracking для validation что learning helps
 
