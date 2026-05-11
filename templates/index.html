@@ -74,10 +74,10 @@
          layout/labels refactor pending — см. docs/wave-paradigm.md
          § Single resonator architecture). -->
     <div id="assist-neurochem" class="assist-neurochem assist-neurochem-labeled state-row">
-      <!-- ═ 🧍 Input-driven facet side ═ -->
+      <!-- ═ 🌊 Input-driven facet side ═ -->
       <div class="neuro-side-card neuro-user-card" title="Входная facet Baddle's резонатора: обновляется от HRV, таймингов, feedback'а (все каналы что push Baddle's state).">
         <div class="neuro-side-header">
-          <span class="neuro-side-title">🧍 ТЫ</span>
+          <span class="neuro-side-title">🌊 ВХОДЯЩИЙ</span>
           <div class="neuro-side-chips">
             <span id="neuro-user-named" class="neuro-named-badge clickable-chip" onclick="chipInfoNamedState(this)" title="Named state (Voronoi) — клик для списка всех регионов">😐 нейтральное</span>
             <span id="neuro-activity-zone" class="neuro-zone-badge clickable-chip" style="display:none" onclick="chipInfoActivityZone(this)" title="Activity zone — клик для 4 зон"></span>
@@ -179,20 +179,20 @@ Daily история — Outcome 🪞 Spread.">
         <div class="sync-block" id="assist-balance" title="🌊 Резонанс (Phase D): User × System balance. Формула (DA·NE·ACh)/(5HT·GABA). Зелёный [0.5–1.5] = резонанс, жёлтый [0.3–0.5]/[1.5–2.0] = пограничный, красный = срыв или застой. R/C — Counter-wave bit: R = passive resonance, C = active compensation.">
           <div class="sync-block-label">Резонанс <span class="sync-block-tech">balance · R/C</span></div>
           <div class="sync-balance-pair">
-            <span class="balance-side-label">User</span>
+            <span class="balance-side-label">Входящий</span>
             <span class="balance-cell" id="balance-user">U <span id="balance-user-val">—</span><span class="balance-mode" id="balance-user-mode"></span></span>
           </div>
           <div class="sync-balance-pair">
-            <span class="balance-side-label">Baddle</span>
+            <span class="balance-side-label">Внутренний</span>
             <span class="balance-cell" id="balance-system">S <span id="balance-system-val">—</span><span class="balance-mode" id="balance-system-mode"></span></span>
           </div>
         </div>
       </div>
 
-      <!-- ═ 🤖 BADDLE side ═ -->
-      <div class="neuro-side-card neuro-system-card" title="Baddle-сторона: питается динамикой графа (distinct-matrix в tick'ах)">
+      <!-- ═ 🧠 Intrinsic facet side ═ -->
+      <div class="neuro-side-card neuro-system-card" title="Внутренняя facet Baddle's резонатора: питается динамикой графа (distinct-matrix в tick'ах).">
         <div class="neuro-side-header">
-          <span class="neuro-side-title">🤖 BADDLE</span>
+          <span class="neuro-side-title">🧠 ВНУТРЕННИЙ</span>
           <div class="neuro-side-chips">
             <span id="neuro-mode" class="neuro-mode-badge clickable-chip" onclick="chipInfoHorizonState(this)" title="Horizon state + 14 thinking modes — клик для списка">исследует</span>
             <span id="neuro-origin" class="neuro-origin-badge clickable-chip" onclick="chipInfoOrigin(this)" title="State origin — клик для списка">◌ покой</span>
