@@ -1,50 +1,50 @@
-// Cone live-renderer — каскад зеркал: ТЫ ↔ BADDLE side-by-side.
-// Three targets:
-//   #baddle-cone-svg + #baddle-cone-label                — mini-viz в Baddle header
-//   #dash-cone-svg + #dash-cone-state + sub              — Baddle конус в dashboard
-//   #dash-user-cone-svg + #dash-user-cone-state          — User конус в dashboard
+// Cone live-renderer — single Baddle resonator cone.
 //
-// Poll /assist/state каждые 700мс → tween текущих значений к целевым через
-// requestAnimationFrame.
+// Под single-resonator companion paradigm: один cone рендерит Baddle's
+// resonator state через две facets. Shape берётся от input-driven facet
+// (aperture/frequency observations); color от 8-region РГК map
+// (named_state); cognitive state и thinking — secondary labels.
 //
-// Baddle side (precision-driven): precision → (halfAngle + length) плавно;
-// pump → плавно раздвигаем apex'ы от центра к краям (single → dual);
-// thinking !== idle → CSS pulse на wrapper; bridge-found → overlap-зона.
+// Refactored from cascade зеркал dual rendering 2026-05-11 (Wave 5 UI).
+// См. docs/wave-paradigm.md § Single resonator architecture.
 //
-// User side (aperture+frequency-driven): NE aperture → halfAngle (узкий
-// laser-focus / широкий explore); frequency_regime → длина horizon
-// (long_wave → длинный, short_wave → короткий); named_state → цвет.
-// Single cone always — у user нет cognitive_loop dual modes.
+// Render targets:
+//   #baddle-cone-svg + #baddle-cone-label       — header mini-viz
+//   #dash-cone-svg + #dash-cone-state + sub     — dashboard cone
+//   #graph-cone-viz                              — Lab view
+//
+// Poll /assist/state каждые 700мс → tween к target through requestAnimationFrame.
+//
+// Baddle dynamics:
+//   pump → раздвигаем apex'ы от центра (single → dual cognitive mode)
+//   thinking !== idle → CSS pulse на wrapper
+//   bridge-found → overlap-зона (зелёный diamond)
 
 (function() {
   const NS = 'http://www.w3.org/2000/svg';
 
-  // ── Baddle target/cur ────────────────────────────────────────────────
+  // ── Single cone state — Baddle's resonator ───────────────────────────
   const target = {
-    precision: 0.5,
-    state: 'exploration',
+    // Input-driven facet — cone shape inputs
+    aperture: 0.5,            // NE — width of attention
+    frequency: 0.5,           // derived from frequency_regime → length factor
+    valence: 0.0,             // [-1, 1] — apex Y orientation
+
+    // 8-region РГК map — primary color
+    state: 'stable',          // named_state.key
+    label: '—',               // named_state.label с emoji
+
+    // Intrinsic facet — cognitive state (secondary label)
+    cognitive_state: 'exploration',
     thinking: 'idle',
-    pumpT: 0,          // 0..1 — сила раздвижения apex'ов (single=0, dual=1)
-    freeze: false,
-    gamma: 1.0,
-    syncRegime: null,
-    syncErr: 0.5,      // sync_error для resonance overlap visualization
+
+    // Resonator dynamics
+    pumpT: 0,                 // 0..1 — сила раздвижения apex'ов (single=0, dual=1)
+    freeze: false,            // burnout / overload visual freeze
+    gamma: 1.0,               // balance() — apex glow modulator
   };
   const cur = { ...target };
 
-  // ── User target/cur (каскад зеркал, левая сторона) ──────────────────
-  const targetUser = {
-    aperture: 0.5,    // NE — ширина внимания (0..1)
-    frequency: 0.5,   // derived из frequency_regime → длина horizon (0..1)
-    state: 'stable',  // named_state.key (РГК-карта 8 регионов)
-    label: '—',       // named_state.label с emoji
-    gamma: 1.0,       // user balance() — модулирует apex glow
-    freeze: false,    // burnout > 0.7 → визуальный freeze
-    valence: 0.0,     // -1..1 — orientation: + смотрит вверх, − ниже
-  };
-  const curUser = { ...targetUser };
-
-  // frequency_regime → length factor (0..1, scales horizon depth).
   const FREQUENCY_LENGTH = {
     long_wave: 0.9,
     mixed:     0.6,
@@ -52,22 +52,12 @@
     short_wave: 0.25,
   };
 
-  const STATE_COLORS = {
-    exploration:       { stroke: '#818cf8', fill: 'rgba(129,140,248,0.18)' },
-    execution:         { stroke: '#10b981', fill: 'rgba(16,185,129,0.18)' },
-    recovery:          { stroke: '#f59e0b', fill: 'rgba(245,158,11,0.18)' },
-    integration:       { stroke: '#a78bfa', fill: 'rgba(167,139,250,0.18)' },
-    stabilize:         { stroke: '#06b6d4', fill: 'rgba(6,182,212,0.18)' },
-    conflict:          { stroke: '#ef4444', fill: 'rgba(239,68,68,0.22)' },
-    protective_freeze: { stroke: '#dc2626', fill: 'rgba(220,38,38,0.32)' },
-  };
-
-  // 8 регионов РГК-карты (см. src/substrate/user_state_map.py).
+  // 8-region РГК map (см. src/substrate/user_state_map.py).
   // Цвет ↔ emoji у каждого региона:
   //   🔵 flow → синий, 🟢 stable → зелёный, 🟠 focus → оранжевый,
   //   🟡 explore → жёлтый, 🔴 overload → красный, ⚫ apathy → серый,
   //   ⚪ burnout → светло-серый, ✨ insight → фиолетовый.
-  const USER_STATE_COLORS = {
+  const STATE_COLORS = {
     flow:     { stroke: '#3b82f6', fill: 'rgba(59,130,246,0.18)' },
     stable:   { stroke: '#10b981', fill: 'rgba(16,185,129,0.16)' },
     focus:    { stroke: '#f59e0b', fill: 'rgba(245,158,11,0.18)' },
@@ -89,7 +79,7 @@
   };
 
   const THINKING_LABELS_RU = {
-    idle:       null,            // не показываем отдельно
+    idle:       null,
     pump:       'ищет мост',
     elaborate:  'углубляет',
     smartdc:    'проверяет',
@@ -116,21 +106,10 @@
     return `M${apexX},${apexY} L${leftX},${leftY} L${rightX},${rightY} Z`;
   }
 
-  // Baddle-side shape: precision → (halfAngleDeg, length).
-  // Низкая precision = широкий + короткий, высокая = узкий + длинный.
-  function shapeFromPrecision(p, maxLength, maxSpread) {
-    const halfAngleDeg = 10 + (1 - p) * 42;     // 10°..52°
-    const halfAngleRad = halfAngleDeg * Math.PI / 180;
-    const tanA = Math.tan(halfAngleRad);
-    const wantLength = maxLength * (0.55 + p * 0.37);
-    const capByWidth = maxSpread / tanA;
-    return { halfAngleRad, length: Math.min(wantLength, capByWidth) };
-  }
-
-  // User-side shape: aperture (NE) → halfAngle, frequency → length.
-  // Ширина внимания и горизонт развязаны — у юзера это два разных сигнала
-  // (NE даёт focus/explore, frequency_regime — длинный/короткий ритм).
-  function shapeFromAperture(aperture, frequency, maxLength, maxSpread) {
+  // Single cone shape — aperture (NE) controls halfAngle, frequency
+  // controls length. Aperture и frequency развязаны — NE даёт focus/explore,
+  // frequency_regime — длинный/короткий ритм.
+  function shapeFromObservations(aperture, frequency, maxLength, maxSpread) {
     const a = Math.max(0, Math.min(1, aperture));
     const f = Math.max(0, Math.min(1, frequency));
     const halfAngleDeg = 8 + a * 44;             // 8°..52°
@@ -158,33 +137,23 @@
     return `url(#${gradId})`;
   }
 
-  // src — текущее состояние (cur или curUser); palette — STATE_COLORS
-  // или USER_STATE_COLORS; useAperture=true → shape из (aperture, frequency),
-  // false → из precision.
-  function renderCone(svg, size, src, palette, useAperture) {
+  function renderCone(svg, size, src) {
     if (!svg) return;
     while (svg.firstChild) svg.removeChild(svg.firstChild);
-    const fallbackKey = Object.keys(palette)[0];
-    const color = palette[src.state] || palette[fallbackKey];
+    const color = STATE_COLORS[src.state] || STATE_COLORS.stable;
     const cx = size / 2, cy = size / 2;
     const pumpT = Math.max(0, Math.min(1, src.pumpT || 0));
 
     const margin = size * 0.08;
     const innerW = size - 2 * margin;
-
     const maxLength = innerW * (pumpT > 0.5 ? 0.55 : 0.82);
     const maxSpread = innerW * 0.36;
-    const shape = useAperture
-      ? shapeFromAperture(src.aperture, src.frequency, maxLength, maxSpread)
-      : shapeFromPrecision(src.precision, maxLength, maxSpread);
+    const shape = shapeFromObservations(src.aperture, src.frequency, maxLength, maxSpread);
 
     const apexDist = innerW * 0.42 * pumpT;
-    // Valence orientation (user cone only): positive valence → apex выше
-    // (открытая поза, вверх-смотрящий cone); negative → apex ниже
-    // (droopy/closed). Subtle ±0.06×size shift, lerped плавно.
-    const valShift = useAperture
-      ? -(src.valence || 0) * size * 0.06
-      : 0;
+    // Valence orientation: positive valence → apex выше (открытая поза);
+    // negative → apex ниже (closed/droopy). Subtle ±0.06×size shift.
+    const valShift = -(src.valence || 0) * size * 0.06;
     const apexY = cy + (1 - pumpT) * (-size * 0.22) + valShift;
 
     const apex1 = [cx - apexDist, apexY];
@@ -236,8 +205,6 @@
   }
 
   function applyWrapperClasses() {
-    // Baddle side: header mini-viz (.baddle-cone-wrap) + dashboard side
-    // (.cone-side-baddle). Класс thinking/pump/freeze живёт здесь.
     const baddleWrap = document.querySelector('.baddle-cone-wrap');
     const baddleSide = document.querySelector('.cone-side-baddle');
     const isPumping = cur.pumpT > 0.4;
@@ -247,44 +214,26 @@
       w.classList.toggle('pump', isPumping);
       w.classList.toggle('freeze', cur.freeze);
     });
+
+    // Header label — show 8-region state или thinking action
     const baddleLabel = document.getElementById('baddle-cone-label');
     if (baddleLabel) {
       const tl = THINKING_LABELS_RU[cur.thinking];
-      baddleLabel.textContent = tl || STATE_LABELS_RU[cur.state] || cur.state;
+      baddleLabel.textContent = tl || cur.label || cur.state;
     }
+
+    // Dashboard state — show 8-region state name с emoji
     const dashState = document.getElementById('dash-cone-state');
     if (dashState) {
       const tl = THINKING_LABELS_RU[cur.thinking];
-      dashState.textContent = tl ? `${tl}…` : (STATE_LABELS_RU[cur.state] || cur.state);
+      dashState.textContent = tl ? `${tl}…` : (cur.label || cur.state);
     }
+
+    // Sub-text — cognitive state + gamma (intrinsic facet info)
     const dashSub = document.getElementById('dash-cone-sub');
     if (dashSub) {
-      dashSub.textContent = `precision ${cur.precision.toFixed(2)} · γ ${cur.gamma.toFixed(2)}`
-        + (cur.syncRegime ? ` · sync ${cur.syncRegime}` : '');
-    }
-
-    // User side: visual freeze для overload/burnout.
-    const userSide = document.querySelector('.cone-side-user');
-    if (userSide) {
-      userSide.classList.toggle('freeze', curUser.freeze);
-    }
-    const userState = document.getElementById('dash-user-cone-state');
-    if (userState) {
-      userState.textContent = curUser.label || curUser.state || '—';
-    }
-
-    // Resonance overlap: translate cone-sides по sync_error. Negative gap
-    // CSS не поддерживается, поэтому используем translateX:
-    //   se=0.0 (perfect resonance) → user→+30, baddle→-30 → cones overlap
-    //   se=0.5 → no shift (default gap)
-    //   se=1.0 (max dissonance) → user→-30, baddle→+30 → wider apart
-    const userSideEl = document.querySelector('.cone-side-user');
-    const baddleSideEl = document.querySelector('.cone-side-baddle');
-    if (userSideEl && baddleSideEl) {
-      const se = Math.max(0, Math.min(1, cur.syncErr || 0.5));
-      const offset = (0.5 - se) * 60;  // positive: resonance; negative: dissonance
-      userSideEl.style.transform = `translateX(${offset}px)`;
-      baddleSideEl.style.transform = `translateX(${-offset}px)`;
+      const cogLabel = STATE_LABELS_RU[cur.cognitive_state] || cur.cognitive_state;
+      dashSub.textContent = `${cogLabel} · γ ${cur.gamma.toFixed(2)}`;
     }
   }
 
@@ -292,34 +241,25 @@
     // Lerp к target — плавная интерполяция на каждом кадре.
     const aSlow = 0.08;
     const aFast = 0.14;
-    cur.precision += (target.precision - cur.precision) * aSlow;
+    cur.aperture += (target.aperture - cur.aperture) * aSlow;
+    cur.frequency += (target.frequency - cur.frequency) * aSlow;
     cur.gamma += (target.gamma - cur.gamma) * aSlow;
+    cur.valence += (target.valence - cur.valence) * aSlow;
     cur.pumpT += (target.pumpT - cur.pumpT) * aFast;
-    cur.syncErr += (target.syncErr - cur.syncErr) * aSlow;
     cur.state = target.state;
+    cur.label = target.label;
+    cur.cognitive_state = target.cognitive_state;
     cur.thinking = target.thinking;
     cur.freeze = target.freeze;
-    cur.syncRegime = target.syncRegime;
 
-    // User-side lerp (тот же slow tempo — естественное «дыхание» состояния).
-    curUser.aperture += (targetUser.aperture - curUser.aperture) * aSlow;
-    curUser.frequency += (targetUser.frequency - curUser.frequency) * aSlow;
-    curUser.gamma += (targetUser.gamma - curUser.gamma) * aSlow;
-    curUser.valence += (targetUser.valence - curUser.valence) * aSlow;
-    curUser.state = targetUser.state;
-    curUser.label = targetUser.label;
-    curUser.freeze = targetUser.freeze;
-
-    renderCone(document.getElementById('baddle-cone-svg'), 80, cur, STATE_COLORS, false);
-    renderCone(document.getElementById('dash-cone-svg'), 200, cur, STATE_COLORS, false);
-    renderCone(document.getElementById('dash-user-cone-svg'), 200, curUser, USER_STATE_COLORS, true);
-    // В /lab — тот же Baddle конус.
+    renderCone(document.getElementById('baddle-cone-svg'), 80, cur);
+    renderCone(document.getElementById('dash-cone-svg'), 200, cur);
     const labSvg = document.getElementById('graph-cone-viz');
     if (labSvg) {
       if (!labSvg.getAttribute('viewBox')) {
         labSvg.setAttribute('viewBox', '0 0 180 180');
       }
-      renderCone(labSvg, 180, cur, STATE_COLORS, false);
+      renderCone(labSvg, 180, cur);
     }
     applyWrapperClasses();
     requestAnimationFrame(tickFrame);
@@ -340,54 +280,51 @@
     try {
       const r = await fetch('/assist/state');
       const d = await r.json();
-      target.precision = typeof d.effective_precision === 'number'
-        ? d.effective_precision : (d.precision || 0.5);
-      target.state = d.state || 'exploration';
-      target.gamma = (d.neurochem && d.neurochem.gamma) || d.gamma || 1.0;
-      target.syncRegime = d.sync_regime || null;
-      target.syncErr = typeof d.sync_error === 'number' ? d.sync_error : 0.5;
-      target.freeze = !!(d.neurochem && d.neurochem.freeze_active);
+
+      // Intrinsic facet — cognitive state, thinking, pump dynamics
+      target.cognitive_state = d.state || 'exploration';
       const t = d.thinking || {};
       target.thinking = t.kind || 'idle';
-      const isPump = target.thinking === 'pump' || target.state === 'integration';
+      const isPump = target.thinking === 'pump' || target.cognitive_state === 'integration';
       target.pumpT = isPump ? 1 : 0;
+      target.gamma = (d.neurochem && d.neurochem.gamma) || d.gamma || 1.0;
+      target.freeze = !!(d.neurochem && d.neurochem.freeze_active);
 
-      // ── User cone — каскад зеркал. Берём из d.user_state. ──
+      // Input-driven facet observations → cone shape + named_state color
       const us = d.user_state || {};
       const named = us.named_state || {};
-      targetUser.aperture = typeof us.norepinephrine_aperture === 'number'
+      target.aperture = typeof us.norepinephrine_aperture === 'number'
         ? us.norepinephrine_aperture : 0.5;
-      targetUser.frequency = _frequencyToLength(us.frequency_regime);
-      targetUser.state = named.key || 'stable';
-      targetUser.label = named.label
+      target.frequency = _frequencyToLength(us.frequency_regime);
+      target.state = named.key || 'stable';
+      target.label = named.label
         ? (named.emoji ? `${named.emoji} ${named.label}` : named.label)
         : '—';
-      targetUser.gamma = typeof us.balance === 'number'
-        ? Math.max(0.4, Math.min(2.0, us.balance)) : 1.0;
-      targetUser.valence = typeof us.valence === 'number'
+      target.valence = typeof us.valence === 'number'
         ? Math.max(-1, Math.min(1, us.valence)) : 0;
-      // Burnout high → визуальный freeze для user-сайда.
-      targetUser.freeze = typeof us.burnout === 'number' && us.burnout > 0.7;
+
+      // Burnout high → visual freeze override
+      if (typeof us.burnout === 'number' && us.burnout > 0.7) {
+        target.freeze = true;
+      }
+      // Balance() — apex glow modulator
+      if (typeof us.balance === 'number') {
+        target.gamma = Math.max(0.4, Math.min(2.0, us.balance));
+      }
 
       const isActive = target.thinking && target.thinking !== 'idle';
       newMode = (isActive || target.freeze) ? 'fast' : 'slow';
     } catch(e) { /* silent — сервер может дышать */ }
 
-    if (newMode !== _pollMode) {
-      _pollMode = newMode;
-      if (_pollTimer) clearTimeout(_pollTimer);
-      const delay = newMode === 'fast' ? POLL_FAST_MS : POLL_SLOW_MS;
-      _pollTimer = setTimeout(pollState, delay);
-    } else {
-      const delay = newMode === 'fast' ? POLL_FAST_MS : POLL_SLOW_MS;
-      _pollTimer = setTimeout(pollState, delay);
-    }
+    if (_pollTimer) clearTimeout(_pollTimer);
+    const delay = newMode === 'fast' ? POLL_FAST_MS : POLL_SLOW_MS;
+    _pollTimer = setTimeout(pollState, delay);
+    _pollMode = newMode;
   }
 
   function startConeLive() {
     const hasTarget = document.getElementById('baddle-cone-svg')
                    || document.getElementById('dash-cone-svg')
-                   || document.getElementById('dash-user-cone-svg')
                    || document.getElementById('graph-cone-viz');
     if (!hasTarget) return;
     pollState();

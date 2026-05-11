@@ -1,8 +1,8 @@
 # РГК — Резонансно-Генерирующий Контур: спецификация физической модели Baddle
 
-> Зафиксировано 2026-04-25. Единая физическая модель — волновая физика + 5-axis нейрохимия + порог с гистерезисом + R/C режимы.
+> Зафиксировано 2026-04-25. Единая физическая модель — волновая физика + 5-axis нейрохимия + порог с гистерезисом + R/C режимы. **Paradigm shift 2026-05-11:** substrate теперь describes **Baddle's own resonator state** — не bilateral «user mirror + system mirror». Input-driven facet (axes shaped by user input as forcing function) + intrinsic facet (axes shaped by graph/system dynamics) — это **два view на one resonator**, не два tracked объекта. Math unchanged, semantics shifts (см. [wave-paradigm.md § Single resonator architecture](wave-paradigm.md)).
 >
-> **Реализация:** Phase A+B+C+D (5-axis substrate + dual-pool→3-zone capacity + MetricRegistry + Signal/Dispatcher) closed 2026-04-25; Slice 0 (Rule 9: substrate parameters = personal posteriors через PersonalState) closed 2026-05-01. User-side `_rgk.user` теперь projection от 8 axes posteriors; system-side остался EMA-based. Decision layer (Slices 1-9) перешёл на continuous реализацию (capacity_pressure / frequency_proximities / named_state proximities / loop engine) — см. [docs/continuous-substrate.md](continuous-substrate.md).
+> **Реализация:** Phase A+B+C+D (5-axis substrate + dual-pool→3-zone capacity + MetricRegistry + Signal/Dispatcher) closed 2026-04-25; Slice 0 (Rule 9: substrate parameters = posteriors с personal scale) closed 2026-05-01. Input-driven axes projection from posteriors; intrinsic dynamics axes остались EMA-based. Decision layer (Slices 1-9) перешёл на continuous реализацию (capacity_pressure / frequency_proximities / named_state proximities / loop engine) — см. [docs/continuous-substrate.md](continuous-substrate.md).
 
 ---
 
@@ -128,13 +128,13 @@ Mode C активен пока S(t) > Thr_high
 | Hysteresis (5-HT) | `_rgk.system.hyst` EMA + `_rgk.FREEZE_ACTIVE/RECOVERY_THRESHOLD` ✓ |
 | Aperture (NE) | `_rgk.system.aperture` EMA + γ-формула ✓ (UI-aperture для depth engine — Tier 2) |
 | Threshold + hysteresis | `FREEZE_ACTIVE_THRESHOLD=0.15` / `FREEZE_RECOVERY_THRESHOLD=0.08` ✓ |
-| Perturbation | `sync_error = ‖user − system‖` (5D) или `imbalance_press` ✓ |
+| Perturbation | `sync_error` = Baddle's resonator stabilization quality под current input (distance от stable attractor; conceptually вычисляется через 5D state vector deviation или `imbalance_press`). Reimplementation Wave 3. ✓ |
 | Mode switching | R/C bit на резонаторе ✓ (Counter-wave Правило 7); legacy `sync_regime` FLOW/REST/PROTECT/CONFESS — derived label для UI |
 
 ### Расхождения
 
 **1. ✅ sync_regime 4 режима vs R/C bit (closed W8 2026-04-30).**
-`compute_sync_regime` — table-проекция (`user.mode`, `system.mode`, level) → 4 ярлыка FLOW/REST/PROTECT/CONFESS. Гистерезис R↔C наследуется автоматически (THETA_ACT/THETA_REC). Реализация — `src/substrate/user_state.py:compute_sync_regime`.
+`compute_sync_regime` — table-проекция (`user.mode`, `system.mode`, level) → 4 ярлыка FLOW/REST/PROTECT/CONFESS. Гистерезис R↔C наследуется автоматически (THETA_ACT/THETA_REC). Реализация — `src/substrate/baddle_observation.py:compute_sync_regime`.
 
 **2. ✅ Counter-wave размазана (closed W8 audit 2026-04-30 как no-op).**
 13 детекторов уже остались независимыми наблюдателями, а **гашение** push'a централизовано: 2-layer penalty в `Dispatcher.dispatch(push_muted=…)` + `workspace.select`/`_effective_urgency`. `is_push_muted(rgk)` объединяет `mode == 'C'` и balance > 1.5 (см. #3).
@@ -161,27 +161,28 @@ ACh + GABA добавлены в Phase D (5-axis subset Glutamate-free). Пол�
 ```python
 # src/substrate/rgk.py  ~200 строк
 class РГК:
-    """One resonator-generator circuit. State + dynamics + projections."""
+    """Single resonator-generator circuit. State + dynamics + projections."""
 
-    # 2 связанных резонатора (mirror каскада)
-    user_chem: dict = {gain, hyst, aperture, plasticity, damping}
-    system_chem: dict = {...}
-    user_amp: ndarray   # N-D wave state (3-5 axis)
-    system_amp: ndarray
-    user_mode: Literal["R", "C"]
-    system_mode: Literal["R", "C"]
+    # Single resonator с двумя facets:
+    # - input-driven: axes shaped by user input as forcing function
+    # - intrinsic: axes shaped by graph/system internal dynamics
+    input_chem: dict = {gain, hyst, aperture, plasticity, damping}  # input-facing facet
+    intrinsic_chem: dict = {...}  # graph/system-facing facet
+    input_amp: ndarray   # N-D wave state from input channels (3-5 axis)
+    intrinsic_amp: ndarray  # internal computational state
+    mode: Literal["R", "C"]  # single mode bit для resonator
 
     def step(self, obs, dt):
-        pe = distinct(obs, self.predict_user())
-        self.user_amp += pe * gradient(self.user_chem) * dt
-        self.user_amp -= damping(self.user_chem) * dt
-        self.user_mode = toggle_with_hysteresis(pe, self.user_mode, threshold)
-        # symmetric for system
-        # coupling: sync_error = ||user_amp - system_amp||
+        pe = distinct(obs, self.predict_input())  # PE: expected vs actual input
+        self.input_amp += pe * gradient(self.input_chem) * dt
+        self.input_amp -= damping(self.input_chem) * dt
+        self.mode = toggle_with_hysteresis(pe, self.mode, threshold)
+        # intrinsic facet driven by separate graph/system dynamics
+        # sync_error = input_amp distance от stable attractor (stabilization quality)
 
     def balance(self) -> float:
-        """≈ 1.0 = резонанс. Trend = долгосрочное здоровье."""
-        c = self.user_chem
+        """≈ 1.0 = healthy resonance. Trend = долгосрочное здоровье."""
+        c = self.input_chem
         return (c.gain * c.aperture * c.plasticity) / (c.hyst * c.damping)
 
     def project(self, domain: str):
@@ -195,7 +196,7 @@ class РГК:
 ### Размер
 
 Pre-B5 (2026-04-25 prediction):
-- `src/user_state.py`: 1300 строк
+- `src/substrate/baddle_observation.py`: 1300 строк
 - `src/neurochem.py`: 400 строк
 - `src/horizon.py`: 600 строк
 - `src/process/signals.py` + `src/process/detectors.py`: 1200 строк
@@ -205,7 +206,7 @@ Pre-B5 (2026-04-25 prediction):
 
 **Фактически после B5 (2026-04-26):**
 - `src/substrate/rgk.py`: 1053 строки (РГК-ядро + 5 проекторов)
-- `src/user_state.py`: 451 строка (shim для test fixtures, под W10 deletion)
+- `src/substrate/baddle_observation.py`: 451 строка (shim для test fixtures, под W10 deletion)
 - `src/neurochem.py`: 35 строк (deprecated stub — historical mapping table)
 - `src/horizon.py`: 597 строк
 - `src/process/signals.py` + `src/process/detectors.py`: 301 + 1296 = 1597 строк (включая user-side surprise после W11 #1)
@@ -316,15 +317,15 @@ Phase A identity (10 тестов) фиксирует bit-identical EMA values. 
 
 ### Claim 4 — Прайм-директива sync_error измерима и служит универсальной метрикой valid'ации механик
 
-**Утверждение:** `sync_error = ‖user_vec − system_vec‖` (L2 в 3D) — единственная метрика «работает ли архитектура». EMA fast (1ч) + slow (3д), пишутся раз в час в `data/prime_directive.jsonl`.
+**Утверждение:** `sync_error` measures Baddle's resonator stabilization quality под current input (distance от stable attractor) — главная метрика «работает ли архитектура». EMA fast (1ч) + slow (3д), пишутся раз в час в `data/prime_directive.jsonl`. Под companion paradigm дополняется **goal completion rate** для chat-only owners — outcome discrete, более reliable signal чем sync_error при sparse text input (см. [wave-paradigm.md § Power как outcome-driven coupling capacity](wave-paradigm.md)).
 
 **Validation:** comparison mean(sync_error_slow) за первый месяц vs последний месяц через 2-3 мес use. Endpoint `/assist/prime-directive?window_days=30` returns aggregate + verdict (improving / stable / worsening).
 
 **Что бы опровергло:**
-- sync_error не падает за 2-3 мес → или модель user'а не сходится, или метрика не отражает actually значимое.
-- sync_error падает но user-reported satisfaction остаётся плоской → метрика не аналог satisfaction (что плохо для prime-directive claim).
+- sync_error не падает за 2-3 мес → или Baddle's resonator не entrain'ится к user input, или метрика не отражает actually значимое.
+- sync_error падает но completion rate падает → одна метрика gaming другую, нужна joint optimization (Layer 4 anti-attractor mechanism).
 
-**Что бы подтвердило:** monotone падение mean(sync_error_slow) на ≥15% за 2 мес use, при этом user продолжает использовать (не стал делать exit ритуал).
+**Что бы подтвердило:** monotone падение mean(sync_error_slow) на ≥15% за 2 мес use AND completion rate сохраняется / растёт. Joint movement = healthy coupling.
 
 ### Claim 5 — Workspace (STM/LTM scope) улучшает quality of insights через cross-кандидатную обработку
 

@@ -426,6 +426,32 @@ def sensor_readings():
     })
 
 
+@assistant_bp.route("/sensor/events", methods=["GET"])
+def sensor_events():
+    """Recent HRV compressed events (transitions / anomalies / strain / baseline).
+
+    Query: ?limit=50&kind=transition,anomaly_spike
+    Reads in-memory deque; для long-term history use data/hrv_events.jsonl directly.
+    """
+    from ...sensors.event_compressor import get_detector
+    try:
+        limit = int(request.args.get("limit", 50))
+    except ValueError:
+        limit = 50
+    limit = max(1, min(limit, 500))
+    kinds_str = request.args.get("kind")
+    kinds = [k.strip() for k in kinds_str.split(",")] if kinds_str else None
+    events = get_detector().recent(limit=limit, kinds=kinds)
+    return jsonify({
+        "count": len(events),
+        "events": [
+            {"ts": e.ts, "kind": e.kind, "detail": e.detail,
+             "confidence": e.confidence}
+            for e in events
+        ],
+    })
+
+
 @assistant_bp.route("/sensor/aggregate", methods=["GET"])
 def sensor_aggregate():
     """Weighted HRV aggregate за окно (время-decay × confidence).

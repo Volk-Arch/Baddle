@@ -185,9 +185,11 @@ def test_weekly_recurring_progress(temp_data_dir):
         schedule={"times_per_week": 3},
         category="learning",
     )
-    # Один instance сегодня, один вчера — неделя одна и та же
-    record_instance(gid, note="сегодня")
-    record_instance(gid, ts=time.time() - 86400, note="вчера")
+    # Два instance в одной неделе — second timestamp 100s назад (избегаем
+    # Monday-boundary flake: на Понедельник «вчера» = Воскресенье прошлой
+    # недели per _instances_this_week Monday-start convention).
+    record_instance(gid, note="сейчас")
+    record_instance(gid, ts=time.time() - 100, note="чуть раньше")
 
     p = get_progress(gid)
     assert p is not None

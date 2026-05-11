@@ -10,7 +10,7 @@ canonical chat-frontend control surface.
 import logging
 import time
 
-from flask import request, jsonify
+from flask import request, jsonify, render_template
 
 from . import assistant_bp
 from ..state import (
@@ -123,6 +123,55 @@ def assist():
     if not message:
         return jsonify({"error": "empty message"})
 
+    # Phase 1 wave_engine observability — feed user message в parallel
+    # resonator. Read-only, не влияет на decisions. Failures graceful (logged).
+    # См. planning/roadmap.md § 🌊 Wave engine.
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        WaveBridge.get().observe_user_message(message)
+    except Exception as _wave_e:
+        import logging as _logging
+        _logging.getLogger(__name__).warning(
+            "wave_engine observe failed: %s", _wave_e,
+        )
+
+    # Phase 3' wave proxy — wave first-responder для select message classes
+    # (memory recall queries сейчас, state queries / emotional check-ins
+    # позже). Если wave handles — return early без LLM. Иначе graceful
+    # passthrough к chat-commands → tool_picker → LLM.
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        wave_res = WaveBridge.get().try_handle(message, lang=lang)
+        if wave_res is not None:
+            from ...substrate.rgk import get_global_rgk
+            get_global_rgk().u_register_input()
+            ctx = _get_context()
+            wave_res.setdefault("capacity", ctx.get("capacity"))
+            wave_res.setdefault("hrv", ctx.get("hrv"))
+            wave_res.setdefault("warnings", [])
+            wave_res.setdefault("lang", lang)
+            wave_res.setdefault("message_echo", message)
+            wave_res.setdefault("api_offline", False)
+            state = ctx["state"]
+            _log_decision(state, kind="wave_proxy",
+                          meta={"role": wave_res.get("chat_command"),
+                                "message": message[:200]})
+            _save_state(state)
+            # Wave observes own response (proxy pattern still applies)
+            try:
+                resp_text = wave_res.get("text") or wave_res.get("intro") or ""
+                if resp_text:
+                    WaveBridge.get().observe_assistant_response(
+                        resp_text,
+                        metadata={'path': 'wave_proxy',
+                                  'role': wave_res.get("chat_command")},
+                    )
+            except Exception as _e:
+                log.debug(f"[/assist] wave proxy self-observe failed: {_e}")
+            return jsonify(wave_res)
+    except Exception as _wp_e:
+        log.warning(f"[/assist] wave proxy failed: {_wp_e}")
+
     # Deterministic chat-commands prefilter: «как я?», «запусти код», «план»,
     # «что я ел» — обрабатываем локально без LLM. Экономит токены и даёт
     # мгновенный UX. Если ни один паттерн не матчится — продолжаем как обычно.
@@ -147,6 +196,18 @@ def assist():
                           meta={"command": cmd_res.get("chat_command"),
                                 "message": message[:200]})
             _save_state(state)
+            # Wave engine observes assistant response (proxy pattern)
+            try:
+                resp_text = cmd_res.get("text") or cmd_res.get("intro") or ""
+                if resp_text:
+                    from ...wave_engine.bridge import WaveBridge
+                    WaveBridge.get().observe_assistant_response(
+                        resp_text,
+                        metadata={'path': 'chat_command',
+                                  'command': cmd_res.get("chat_command")},
+                    )
+            except Exception as _wave_e:
+                log.warning(f"[/assist] wave assistant observe failed: {_wave_e}")
             return jsonify(cmd_res)
     except Exception as e:
         log.warning(f"[/assist] chat-command prefilter failed: {e}")
@@ -593,6 +654,18 @@ def assist():
             except Exception as e:
                 log.debug(f"[/assist] low-conf note_query failed: {e}")
 
+    # Wave engine observes assistant response (proxy pattern — wave learns
+    # от обеих сторон диалога)
+    try:
+        if response_text:
+            from ...wave_engine.bridge import WaveBridge
+            WaveBridge.get().observe_assistant_response(
+                response_text,
+                metadata={'path': 'main_llm', 'mode': mode_id},
+            )
+    except Exception as _wave_e:
+        log.warning(f"[/assist] wave assistant observe failed: {_wave_e}")
+
     return jsonify({
         "text": response_text,
         "intro": response["intro"],
@@ -662,6 +735,14 @@ def assist_feedback():
     # Mirror signal into РГК (accept ↑ dopamine, reject ↑ burnout)
     from ...substrate.rgk import get_global_rgk
     get_global_rgk().u_feedback(kind)
+    # Wave engine observes feedback — critical signal closing user
+    # expectation ↔ outcome loop. Learns which patterns lead к
+    # accepted vs rejected responses.
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        WaveBridge.get().observe_user_feedback(kind)
+    except Exception as _wave_e:
+        log.warning(f"[/assist/feedback] wave observe failed: {_wave_e}")
     # Action Memory: user_accept / user_reject — закрывают открытые
     # baddle-actions (suggestion_*) через `_check_action_outcomes`.
     if kind in ("accepted", "rejected"):
@@ -1112,3 +1193,470 @@ def _loop_status():
 assistant_bp.add_url_rule("/loop/start",  "loop_start",  _loop_start,  methods=["POST"])
 assistant_bp.add_url_rule("/loop/stop",   "loop_stop",   _loop_stop,   methods=["POST"])
 assistant_bp.add_url_rule("/loop/status", "loop_status", _loop_status, methods=["GET"])
+
+
+# ── Wave engine diagnostics (Phase 1 observability) ─────────────────────
+
+def _wave_state():
+    """Wave engine state snapshot для diagnostics / monitoring.
+
+    Returns lightweight metrics: tick count, memory entries, recent emissions,
+    coherence/distinctness. Без heavy data (no full W matrices).
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        return jsonify(WaveBridge.get().get_state_summary())
+    except Exception as e:
+        return jsonify({"error": str(e), "initialized": False}), 500
+
+
+def _wave_save():
+    """Manually trigger save of wave_engine state."""
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        WaveBridge.get().save_state()
+        return jsonify({"ok": True})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+def _wave_memory():
+    """Paginated memory entries для timeline view.
+
+    Query: ?kind=word&since_tick=100&limit=50
+    Returns chronological tail (most recent last). Не initializes session
+    если wave не использован — returns пустой list.
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        bridge = WaveBridge.get()
+        if bridge._session is None:
+            return jsonify({"initialized": False, "entries": []})
+        entries = bridge._session.memory.entries
+        kind = request.args.get("kind")
+        since_tick = request.args.get("since_tick", type=int)
+        limit = request.args.get("limit", default=100, type=int)
+        if kind:
+            entries = [e for e in entries if e.kind == kind]
+        if since_tick is not None:
+            entries = [e for e in entries if e.tick > since_tick]
+        # Tail — most recent N
+        entries = entries[-max(1, min(limit, 500)):]
+        return jsonify({
+            "initialized": True,
+            "entries": [
+                {
+                    "tick": e.tick,
+                    "word": e.word,
+                    "kind": e.kind,
+                    "coherence": float(e.coherence),
+                    "distinctness": float(e.distinctness),
+                    "metadata": e.metadata,
+                } for e in entries
+            ],
+            "total": len(bridge._session.memory.entries),
+        })
+    except Exception as e:
+        return jsonify({"error": str(e), "entries": []}), 500
+
+
+def _wave_events():
+    """Recent emission events feed для events panel.
+
+    Query: ?limit=50
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        bridge = WaveBridge.get()
+        if bridge._session is None:
+            return jsonify({"initialized": False, "events": []})
+        limit = request.args.get("limit", default=50, type=int)
+        events = bridge._session.events[-max(1, min(limit, 500)):]
+        return jsonify({
+            "initialized": True,
+            "events": [
+                {
+                    "tick": e.tick,
+                    "kind": e.kind,
+                    "note": e.note,
+                    "coherence": float(e.coherence),
+                    "distinctness": float(e.distinctness),
+                } for e in events
+            ],
+            "total": len(bridge._session.events),
+        })
+    except Exception as e:
+        return jsonify({"error": str(e), "events": []}), 500
+
+
+def _wave_phases():
+    """Current phase distribution + types для polar plot.
+
+    Plus coherence/distinctness histories (sparklines).
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        bridge = WaveBridge.get()
+        if bridge._session is None:
+            return jsonify({"initialized": False})
+        s = bridge._session
+        return jsonify({
+            "initialized": True,
+            "tick": int(s.tick),
+            "phases": s.resonator.phases.tolist(),
+            "is_excitatory": s.resonator.is_excitatory.tolist(),
+            "intrinsic_velocity": s.resonator.intrinsic_velocity.tolist(),
+            "coherence_history": list(s.coherence_history[-200:]),
+            "distinctness_history": list(s.distinctness_history[-200:]),
+        })
+    except Exception as e:
+        return jsonify({"error": str(e), "initialized": False}), 500
+
+
+def _wave_w_thumbnail():
+    """Downsampled W matrices для heatmap.
+
+    Pools n_units × n_units → 16 × 16 (или меньше если n_units < 16).
+    """
+    try:
+        import numpy as np
+        from ...wave_engine.bridge import WaveBridge
+        bridge = WaveBridge.get()
+        if bridge._session is None:
+            return jsonify({"initialized": False})
+        W_int = bridge._session.resonator.W_internal
+        W_in = bridge._session.resonator.W_in
+        n = W_int.shape[0]
+        target = min(16, n)
+        # Pool only if cleanly divisible
+        if n % target == 0 and n > target:
+            factor = n // target
+            W_int_thumb = W_int.reshape(target, factor, target, factor).mean(axis=(1, 3))
+        else:
+            W_int_thumb = W_int
+        # W_in pooling — rows (n_units) → target, cols (n_channels) keep as-is
+        ch = W_in.shape[1]
+        if n % target == 0 and n > target:
+            factor = n // target
+            W_in_thumb = W_in.reshape(target, factor, ch).mean(axis=1)
+        else:
+            W_in_thumb = W_in
+        # Stats для colormap normalization client-side
+        return jsonify({
+            "initialized": True,
+            "W_internal_thumbnail": W_int_thumb.tolist(),
+            "W_internal_min": float(W_int.min()),
+            "W_internal_max": float(W_int.max()),
+            "W_in_thumbnail": W_in_thumb.tolist(),
+            "W_in_min": float(W_in.min()),
+            "W_in_max": float(W_in.max()),
+        })
+    except Exception as e:
+        return jsonify({"error": str(e), "initialized": False}), 500
+
+
+def _wave_dashboard():
+    """Render wave engine dashboard page."""
+    return render_template("wave_dashboard.html", page_title="wave engine")
+
+
+def _wave_thoughts():
+    """Combined snapshot для wave thoughts sub-tab — «что wave думает прямо сейчас».
+
+    В отличие от /wave/state (lightweight diagnostics) — добавляет:
+      - continuous_resonance: top-N memory matches к current phases даже
+        sub-threshold (z<2σ — что wave «слышит» но не emits)
+      - recent_recalls: filtered recall events specifically
+      - tod_label: humanized circadian phase (утро/день/вечер/ночь)
+      - W matrix norms (Hebbian activity proxy)
+    """
+    try:
+        import math
+        import numpy as np
+        from ...wave_engine.bridge import WaveBridge
+        bridge = WaveBridge.get()
+        if bridge._session is None:
+            return jsonify({"initialized": False})
+        s = bridge._session
+
+        # Continuous resonance — top 5 memory matches к current state,
+        # без z>2σ filter. «What wave is currently listening for» —
+        # peripheral awareness даже когда no emission fired.
+        continuous = []
+        if len(s.memory) > 0:
+            matches = s.memory.recall(s.resonator.phases, top_k=5)
+            for sim, entry in matches:
+                meta = entry.metadata or {}
+                continuous.append({
+                    "word":       entry.word,
+                    "kind":       entry.kind,
+                    "similarity": round(float(sim), 3),
+                    "tick_age":   int(s.tick - entry.tick),
+                    "source":     meta.get("source"),
+                    "created_at": meta.get("created_at"),
+                })
+
+        # Recent emissions — full feed last 10
+        recent_events = [
+            {"tick": int(e.tick), "kind": e.kind, "note": e.note,
+             "coherence": round(float(e.coherence), 3),
+             "distinctness": round(float(e.distinctness), 3)}
+            for e in s.events[-10:]
+        ]
+
+        # Filter recalls specifically — «what's been surfacing»
+        recalls = [e for e in s.events if e.kind == "recall"]
+        recent_recalls = [
+            {"tick": int(e.tick), "note": e.note,
+             "coherence": round(float(e.coherence), 3)}
+            for e in recalls[-5:]
+        ]
+
+        # W matrix Hebbian activity proxy
+        w_in_norm = float(np.linalg.norm(s.resonator.W_in))
+        w_int_norm = float(np.linalg.norm(s.resonator.W_internal))
+
+        # Time-of-day humanization
+        current_circadian = float(s.time_waves.phases()[0])
+        hour = (current_circadian / (2 * math.pi)) * 24.0
+        hour_int = int(hour) % 24
+        if 5 <= hour_int < 12:
+            tod_label = f"утро (~{hour_int}ч)"
+        elif 12 <= hour_int < 17:
+            tod_label = f"день (~{hour_int}ч)"
+        elif 17 <= hour_int < 22:
+            tod_label = f"вечер (~{hour_int}ч)"
+        else:
+            tod_label = f"ночь (~{hour_int}ч)"
+
+        last_em = s.last_emission
+        return jsonify({
+            "initialized":           True,
+            "tick":                  int(s.tick),
+            "memory_size":           len(s.memory),
+            "events_total":          len(s.events),
+            "coherence":             round(float(s.resonator.coherence()), 3),
+            "distinctness":          round(float(s.resonator.distinctness()), 3),
+            "circadian_phase":       round(current_circadian, 3),
+            "tod_label":             tod_label,
+            "last_emission": ({"tick": int(last_em.tick), "kind": last_em.kind,
+                                  "note": last_em.note}
+                                  if last_em is not None else None),
+            "continuous_resonance":  continuous,
+            "recent_events":         recent_events,
+            "recent_recalls":        recent_recalls,
+            "w_in_norm":             round(w_in_norm, 3),
+            "w_internal_norm":       round(w_int_norm, 3),
+        })
+    except Exception as e:
+        return jsonify({"error": str(e), "initialized": False}), 500
+
+
+def _wave_rollout():
+    """Predictive rollout playground — «what if я скажу X?» simulation.
+
+    POST body: {text: str, ticks_after?: int}.
+    Snapshot/run/restore — wave simulates processing text + optional silent
+    settling phase, returns coherence/distinctness trajectory + final state.
+    No mutation на actual session — exploration tool.
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        d = request.get_json(silent=True) or {}
+        text = (d.get("text") or "").strip()
+        ticks_after = int(d.get("ticks_after", 0))
+        # Bounds — prevent absurd rollouts (cost O(text_len + ticks_after))
+        ticks_after = max(0, min(ticks_after, 200))
+        if not text:
+            return jsonify({"error": "empty text"}), 400
+        if len(text) > 500:
+            return jsonify({"error": "text too long (max 500 chars)"}), 400
+        result = WaveBridge.get().simulate(text, ticks_after=ticks_after)
+        if "error" in result:
+            return jsonify(result), 400
+        return jsonify({"ok": True, "result": result})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+def _wave_reset():
+    """Reset wave session — drop в-memory state, fresh start.
+
+    POST. Equivalent of demo `:forget`. Stops idle loop, drops session,
+    next observe_user_message lazy-инитит anew. Saved state на disk
+    preserved (`data/wave_state/` not deleted) — restoration via load if
+    desired.
+
+    Returns: stats just before reset (memory_entries / events_total / tick).
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        stats = WaveBridge.get().reset_session()
+        return jsonify({"ok": True, "pre_reset": stats})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+def _wave_spontaneous_trigger():
+    """Manually invoke generator.spontaneous() — debug/testing tool.
+
+    POST. Auto-spontaneous fires automatically через process_text/idle_tick;
+    this endpoint forces «check now» без waiting for next tick. Useful
+    для UI «🌊 ↺ Recall now» button.
+
+    Returns: emission dict если fired, или None если sub-threshold.
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        event = WaveBridge.get().trigger_spontaneous()
+        return jsonify({"ok": True, "event": event})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+def _wave_idle_start():
+    """Start wave idle loop — continuous activation между messages.
+
+    POST body (optional): {hrv: bool} — if true, wire HRV provider от
+    sensors.manager. Default false (silent idle ticks).
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        d = request.get_json(silent=True) or {}
+        hrv_provider = None
+        if d.get("hrv"):
+            from ...sensors.manager import get_manager
+            mgr = get_manager()
+            def _hrv():
+                if mgr.is_running:
+                    return mgr.get_rr_intervals()
+                return None
+            hrv_provider = _hrv
+        status = WaveBridge.get().start_idle(hrv_provider=hrv_provider)
+        return jsonify({"ok": True, "status": status})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+def _wave_idle_stop():
+    """Stop wave idle loop."""
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        status = WaveBridge.get().stop_idle()
+        return jsonify({"ok": True, "status": status})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+def _wave_idle_status():
+    """Idle loop diagnostics — running, last tick, total ticks, last emission."""
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        return jsonify(WaveBridge.get().get_idle_status())
+    except Exception as e:
+        return jsonify({"error": str(e), "is_running": False}), 500
+
+
+def _wave_voluntary():
+    """Proactive voluntary messages — wave «говорит» inline в чат.
+
+    Returns recent high-signal emissions (z>3σ recall, emerge focus_lock,
+    или strong dissonance) что surface как inline chat messages, не как
+    workspace alerts.
+
+    Query: ?since_tick=<int>  (default = oldest in session.events)
+           ?z_threshold=<float> (default 3.0 — strong outlier only)
+
+    Architectural difference от reactive proxy:
+      - Reactive (Roles 1/4/5): wave answers explicit user query
+      - Proactive (this): wave volunteers без trigger, polled by UI
+
+    Frontend polls каждые ~30 sec, prepends новые messages в chat history
+    с distinctive marker «🌊».
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        bridge = WaveBridge.get()
+        if bridge._session is None:
+            return jsonify({"messages": [], "session_tick": 0})
+        s = bridge._session
+        since_tick = request.args.get("since_tick", type=int) or 0
+        try:
+            z_threshold = float(request.args.get("z_threshold", 3.0))
+        except ValueError:
+            z_threshold = 3.0
+
+        # Filter recent emissions: tick > since AND high signal
+        # «z=N.NN» в note для recall events — extract numerically
+        import re
+        candidates = []
+        for e in s.events:
+            if e.tick <= since_tick:
+                continue
+            # Strong recall signal — z >= threshold
+            if e.kind == "recall":
+                m = re.search(r"z=(\d+\.?\d*)", e.note)
+                if m and float(m.group(1)) >= z_threshold:
+                    candidates.append(e)
+            # Acute dissonance — coherence drop > 2σ already gated в generator,
+            # voluntary surface only самые сильные. Skip MVP — focus first
+            # на recall surfacing, dissonance/focus polish позже.
+
+        messages = []
+        for e in candidates[-10:]:  # last 10 high-signal voluntary
+            messages.append({
+                "tick":         int(e.tick),
+                "kind":         e.kind,
+                "note":         e.note,
+                "coherence":    round(float(e.coherence), 3),
+                "marker":       "🌊",
+                "text":         f"🌊 {e.note}",  # ready-to-render
+            })
+        return jsonify({
+            "messages":     messages,
+            "session_tick": int(s.tick),
+            "n_filtered":   len(candidates),
+        })
+    except Exception as e:
+        return jsonify({"messages": [], "error": str(e)}), 500
+
+
+def _wave_consolidate():
+    """Trigger sleep-cycle consolidation manually.
+
+    POST body (optional): {n_replays: int, replay_ticks: int}.
+    REM-style offline replay top-K memory entries — Hebbian
+    strengthening без external input. Auto-saves state после.
+    """
+    try:
+        from ...wave_engine.bridge import WaveBridge
+        d = request.get_json(silent=True) or {}
+        n_replays = int(d.get("n_replays", 5))
+        replay_ticks = int(d.get("replay_ticks", 20))
+        # Bounds — prevent runaway consolidation from accidental call
+        n_replays = max(1, min(n_replays, 20))
+        replay_ticks = max(1, min(replay_ticks, 100))
+        summary = WaveBridge.get().consolidate(
+            n_replays=n_replays, replay_ticks=replay_ticks,
+        )
+        return jsonify({"ok": True, "summary": summary})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+assistant_bp.add_url_rule("/wave/state", "wave_state", _wave_state, methods=["GET"])
+assistant_bp.add_url_rule("/wave/save",  "wave_save",  _wave_save,  methods=["POST"])
+assistant_bp.add_url_rule("/wave/memory",       "wave_memory",       _wave_memory,       methods=["GET"])
+assistant_bp.add_url_rule("/wave/events",       "wave_events",       _wave_events,       methods=["GET"])
+assistant_bp.add_url_rule("/wave/phases",       "wave_phases",       _wave_phases,       methods=["GET"])
+assistant_bp.add_url_rule("/wave/w_thumbnail",  "wave_w_thumbnail",  _wave_w_thumbnail,  methods=["GET"])
+assistant_bp.add_url_rule("/wave/dashboard",    "wave_dashboard",    _wave_dashboard,    methods=["GET"])
+assistant_bp.add_url_rule("/wave/consolidate",  "wave_consolidate",  _wave_consolidate,  methods=["POST"])
+assistant_bp.add_url_rule("/wave/thoughts",     "wave_thoughts",     _wave_thoughts,     methods=["GET"])
+assistant_bp.add_url_rule("/wave/rollout",      "wave_rollout",      _wave_rollout,      methods=["POST"])
+assistant_bp.add_url_rule("/wave/reset",        "wave_reset",        _wave_reset,        methods=["POST"])
+assistant_bp.add_url_rule("/wave/spontaneous-now", "wave_spontaneous_trigger", _wave_spontaneous_trigger, methods=["POST"])
+assistant_bp.add_url_rule("/wave/idle/start",   "wave_idle_start",   _wave_idle_start,   methods=["POST"])
+assistant_bp.add_url_rule("/wave/idle/stop",    "wave_idle_stop",    _wave_idle_stop,    methods=["POST"])
+assistant_bp.add_url_rule("/wave/idle/status",  "wave_idle_status",  _wave_idle_status,  methods=["GET"])
+assistant_bp.add_url_rule("/wave/voluntary",    "wave_voluntary",    _wave_voluntary,    methods=["GET"])

@@ -1,6 +1,8 @@
 # Нейрохимия Baddle
 
-Симметрично с user-стороной (моделирует пользователя — [user-model-design.md](user-model-design.md)) Baddle держит свой собственный вектор состояния в `_rgk.system` (Resonator). Пять скаляров + pressure layer (`_rgk.conflict/silence_press/imbalance_press`). Минимальный набор сигналов, который даёт системе «настроение», любопытство и защиту от перегрузки — без того чтобы копировать состояние пользователя. Расстояние между двумя векторами — `sync_error`, прайм-директива проекта; симметрия раскрывается в [symbiosis-design.md](symbiosis-design.md).
+> **Paradigm shift 2026-05-11:** под single-resonator companion paradigm substrate describes Baddle's own resonator state. Math/structure intact; semantics shift only. `_rgk.system` = intrinsic facet, `_rgk.user` = input-driven facet — two views на один резонатор, не bilateral substrate. См. [wave-paradigm.md § Single resonator architecture](wave-paradigm.md).
+
+Baddle держит вектор состояния в `_rgk` (Resonator) — single resonator с двумя facets: input-driven (`.user` accessor — axes shaped by user input as forcing function) + intrinsic (`.system` accessor — axes shaped by graph/system dynamics). Пять скаляров + pressure layer (`_rgk.conflict/silence_press/imbalance_press`). Минимальный набор сигналов, который даёт системе «настроение», любопытство и защиту от перегрузки. Расстояние между двумя facets — `sync_error`, прайм-директива проекта (Wave 3 reimpl planned as Baddle's stabilization quality); раскрывается в [symbiosis-design.md](symbiosis-design.md).
 
 ---
 

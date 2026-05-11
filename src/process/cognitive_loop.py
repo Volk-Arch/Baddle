@@ -362,6 +362,10 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         self._latest_loop_activations: dict | None = None
         self._latest_dominant_loop: str | None = None
 
+        # Phase 2 wave_engine integration — track последний tick из wave
+        # emissions чтобы incremental fetch (не re-emit одни и те же).
+        self._last_wave_tick: Optional[int] = None
+
     def set_thinking(self, kind: str, detail: Optional[dict] = None):
         """Отметить текущее тяжёлое действие (pump / elaborate / ...).
         UI polls /assist/state и рисует соответствующий cone-режим. Вызывать
@@ -582,7 +586,6 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
 
     def tick_foreground(self,
                         threshold: float = NEURAL_THRESHOLD,
-                        sim_mode: str = "embedding",
                         stable_threshold: float = STABLE_THRESHOLD,
                         force_collapse: bool = False,
                         max_meta: int = 2,
@@ -599,8 +602,8 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # Юзер тикнул руками → снижаем silence_pressure (user-event)
         self._register_user_event(reason="foreground_tick")
         nodes = _graph["nodes"]
-        edges = _compute_edges(nodes, threshold, sim_mode)
-        return tick_emergent(
+        edges = _compute_edges(nodes, threshold)
+        result = tick_emergent(
             nodes, edges, _graph,
             threshold=threshold,
             stable_threshold=stable_threshold,
@@ -609,6 +612,14 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
             min_hyp=min_hyp,
             user_initiated=True,
         )
+        # Wave engine observes nand action — learn correlations между
+        # graph thinking decisions и resonator state (Phase 2 step 4).
+        try:
+            from ..wave_engine.bridge import WaveBridge
+            WaveBridge.get().observe_thinking_action(result)
+        except Exception as _wave_e:
+            log.debug(f"[cognitive_loop] wave nand observe failed: {_wave_e}")
+        return result
 
     # ── Background loop ────────────────────────────────────────────────
 
@@ -644,7 +655,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                 # 1. NE homeostasis (decay toward baseline)
                 state.rgk.s_ne_decay(self.NE_DECAY_PER_TICK, self.NE_BASELINE)
 
-                # 2. Build context once, iterate detectors
+                # 2. Build context once, iterate detectors.
                 ctx = build_detector_context(self, now)
                 candidates: list[Signal] = []
                 for detector in DETECTORS:
@@ -657,6 +668,34 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                         continue
                     if isinstance(result, Signal):
                         candidates.append(result)
+                        # Archetype pilot — capture wave phases при detector firing.
+                        # Records detector_name + phases snapshot к detector_archetypes.jsonl.
+                        # Shadow run accumulates samples; analysis через
+                        # tools/wave_archetype_report.py — checks per-detector
+                        # tightness + between-detector divergence. Empirical test
+                        # 13ch State Vector intuition без paradigm commit.
+                        # См. roadmap § Open architectural directions § A.
+                        try:
+                            from ..wave_engine.bridge import WaveBridge
+                            bridge = WaveBridge.get()
+                            if bridge._session is not None:
+                                from ..storage.paths import DETECTOR_ARCHETYPES_FILE
+                                import json as _json
+                                entry = {
+                                    "ts":          round(time.time(), 3),
+                                    "detector":    detector.__name__,
+                                    "signal_type": result.type,
+                                    "urgency":     round(float(result.urgency), 3),
+                                    "phases":      [round(float(p), 4) for p in
+                                                     bridge._session.resonator.phases.tolist()],
+                                    "tick":        int(bridge._session.tick),
+                                    "coherence":   round(float(bridge._session.resonator.coherence()), 3),
+                                }
+                                DETECTOR_ARCHETYPES_FILE.parent.mkdir(parents=True, exist_ok=True)
+                                with DETECTOR_ARCHETYPES_FILE.open("a", encoding="utf-8") as f:
+                                    f.write(_json.dumps(entry, ensure_ascii=False) + "\n")
+                        except Exception as _arch_e:
+                            log.debug(f"[archetype_pilot] capture failed: {_arch_e}")
                     else:
                         # Iterable[Signal] — observation_suggestions returns batch
                         try:
@@ -665,13 +704,35 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
                             log.warning(f"[detector] {detector.__name__} returned "
                                         f"non-iterable non-Signal: {type(result)}")
 
+                # 2.5. Wave engine emissions joined как dispatcher candidates
+                # (Phase 2 integration). Wave learns patterns параллельно с
+                # hand-coded detectors; her emissions go through same
+                # dispatcher path (urgency + dedup + budget). Read-only,
+                # graceful exception handling — wave failure не break loop.
+                try:
+                    from ..wave_engine.bridge import WaveBridge
+                    wave_signals = WaveBridge.get().get_recent_signals(
+                        since_tick=self._last_wave_tick,
+                    )
+                    if wave_signals:
+                        candidates.extend(wave_signals)
+                        ticks = [s.content.get('tick', 0) for s in wave_signals]
+                        self._last_wave_tick = max(
+                            self._last_wave_tick or 0, max(ticks),
+                        )
+                except Exception as _wave_e:
+                    log.debug(
+                        f"[cognitive_loop] wave signals unavailable: {_wave_e}"
+                    )
+
+
                 # 3. Dispatch — urgency sort + budget gate + dedup + drop logging.
                 # Push-mute (Правило 7 + балансовая ось): is_push_muted() = True
                 # при mode='C' OR balance>1.5 — понижает urgency push-style
                 # сигналов на 0.3 (см. signals.py COUNTER_WAVE_PUSH_TYPES).
                 push_muted = False
                 try:
-                    from ..substrate.user_state import is_push_muted
+                    from ..substrate.baddle_observation import is_push_muted
                     push_muted = is_push_muted(get_global_state().rgk)
                 except Exception:
                     pass
@@ -1124,7 +1185,7 @@ class CognitiveLoop(BookkeepingMixin, DMNRunnersMixin, NightCycleMixin):
         # Apathy override (rgk-spec §6 #3): при balance < 0.5 (гипостабильность)
         # gentle тон сохраняем — апатия требует мягкости, не reference/curious.
         try:
-            from ..substrate.user_state import is_apathic
+            from ..substrate.baddle_observation import is_apathic
             rgk_user = get_global_state().rgk.user
             if (rgk_user.mode == "C"
                 and heuristic_tone in ("caring", "simple")

@@ -597,6 +597,22 @@ class BookkeepingMixin:
         except Exception as e:
             log.debug(f"[cognitive_loop] heartbeat write failed: {e}")
 
+        # Wave engine observes chem snapshot per heartbeat (5-min cadence).
+        # Wave learns correlations chem state ↔ emergent patterns без
+        # replacing rgk.py — parallel observation layer.
+        try:
+            rgk = self._get_rgk()
+            chem_vec = rgk.user.vector().tolist() if hasattr(rgk, 'user') else []
+            balance = float(rgk.user.balance()) if hasattr(rgk, 'user') else 1.0
+            mode = str(getattr(rgk.user, 'mode', 'R')) if hasattr(rgk, 'user') else 'R'
+            if chem_vec:
+                from ..wave_engine.bridge import WaveBridge
+                WaveBridge.get().observe_chem_snapshot(
+                    vector=chem_vec, balance=balance, mode=mode,
+                )
+        except Exception as _wave_e:
+            log.debug(f"[cognitive_loop] wave chem observe failed: {_wave_e}")
+
     # ── Agency update (OQ #2, 5-я ось) ─────────────────────────────────
 
     def _check_cognitive_load_update(self):

@@ -14,7 +14,7 @@ from .horizon import (
     PROTECTIVE_FREEZE,
     INTEGRATION,
 )
-from .user_state import (
+from .baddle_observation import (
     compute_sync_error,
     compute_sync_error_wave,
     compute_sync_regime,
@@ -24,7 +24,7 @@ from .user_state import (
     HYPOSTABILITY_THRESHOLD,
 )
 from .personal_state import (
-    PersonalState,
+    BaddleAxisPosterior,
     bayesian_update,
     aggregate_multi_source,
     get_axis_prior,
@@ -49,7 +49,7 @@ __all__ = [
     "is_apathic",
     "HYPERRESONANCE_THRESHOLD",
     "HYPOSTABILITY_THRESHOLD",
-    "PersonalState",
+    "BaddleAxisPosterior",
     "bayesian_update",
     "aggregate_multi_source",
     "get_axis_prior",

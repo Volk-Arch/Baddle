@@ -1,4 +1,4 @@
-"""Tests for PersonalState — substrate primitive с posterior (Rule 9, Slice 0).
+"""Tests for BaddleAxisPosterior — substrate primitive с posterior (Rule 9, Slice 0).
 
 См. src/substrate/personal_state.py + docs/continuous-substrate.md.
 """
@@ -6,7 +6,7 @@ import pytest
 
 from src.substrate.personal_state import (
     DistributionPosterior,
-    PersonalState,
+    BaddleAxisPosterior,
     RatioStats,
     SensorCorrelationTracker,
     aggregate_multi_source,
@@ -25,7 +25,7 @@ from src.substrate.personal_state import (
 
 
 @pytest.fixture
-def mock_median_person():
+def mock_median_baddle():
     """Override prior cache с synthetic data — cleaner чем file I/O."""
     data = {
         "axes": {
@@ -96,14 +96,14 @@ def test_bayesian_update_degenerate_returns_prior():
 # ── aggregate_multi_source ────────────────────────────────────────────────
 
 
-def test_aggregate_single_primary_sensor(mock_median_person):
+def test_aggregate_single_primary_sensor(mock_median_baddle):
     """Один primary sensor (weight=1.0) → obs_var=1.0, mean=value."""
     obs, var = aggregate_multi_source({"hrv_coherence": 0.7}, "hyst")
     assert obs == pytest.approx(0.7)
     assert var == pytest.approx(1.0)
 
 
-def test_aggregate_multiple_sensors_increases_precision(mock_median_person):
+def test_aggregate_multiple_sensors_increases_precision(mock_median_baddle):
     """Несколько sensors на один axis → total weight↑ → var↓."""
     obs, var = aggregate_multi_source({
         "hrv_coherence": 0.7,             # weight 1.0
@@ -115,7 +115,7 @@ def test_aggregate_multiple_sensors_increases_precision(mock_median_person):
     assert var == pytest.approx(1.0 / 1.4, abs=1e-6)
 
 
-def test_aggregate_irrelevant_sensors_excluded(mock_median_person):
+def test_aggregate_irrelevant_sensors_excluded(mock_median_baddle):
     """Sensor с weight=0 для axis игнорируется (e.g. hrv_stress для hyst)."""
     obs, var = aggregate_multi_source({
         "hrv_coherence": 0.7,    # primary для hyst
@@ -125,17 +125,17 @@ def test_aggregate_irrelevant_sensors_excluded(mock_median_person):
     assert var == pytest.approx(1.0)
 
 
-def test_aggregate_no_relevant_sensors_returns_none(mock_median_person):
+def test_aggregate_no_relevant_sensors_returns_none(mock_median_baddle):
     """Все sensors irrelevant для axis → None."""
     result = aggregate_multi_source({"hrv_stress": 0.5}, "hyst")
     assert result is None
 
 
-def test_aggregate_empty_observations_returns_none(mock_median_person):
+def test_aggregate_empty_observations_returns_none(mock_median_baddle):
     assert aggregate_multi_source({}, "hyst") is None
 
 
-def test_aggregate_unknown_axis_returns_none(mock_median_person):
+def test_aggregate_unknown_axis_returns_none(mock_median_baddle):
     """Axis не в файле → no sensor weights → None."""
     result = aggregate_multi_source({"hrv_coherence": 0.7}, "nonexistent_axis")
     assert result is None
@@ -144,48 +144,48 @@ def test_aggregate_unknown_axis_returns_none(mock_median_person):
 # ── Prior loading + caching ───────────────────────────────────────────────
 
 
-def test_get_axis_prior_from_file(mock_median_person):
+def test_get_axis_prior_from_file(mock_median_baddle):
     mean, var = get_axis_prior("gain")
     assert mean == 0.5
     assert var == 0.04
 
 
-def test_get_axis_prior_fallback_for_unknown(mock_median_person):
+def test_get_axis_prior_fallback_for_unknown(mock_median_baddle):
     """Unknown axis → wide-prior fallback (0.5, 1.0)."""
     assert get_axis_prior("unknown_xyz") == (0.5, 1.0)
 
 
 def test_get_axis_prior_no_file_fallback(empty_prior):
-    """Нет median_person.json → fallback на любом axis."""
+    """Нет median_baddle.json → fallback на любом axis."""
     assert get_axis_prior("gain") == (0.5, 1.0)
 
 
-def test_get_sensor_weight_primary(mock_median_person):
+def test_get_sensor_weight_primary(mock_median_baddle):
     assert get_sensor_weight("hrv_coherence", "hyst") == 1.0
 
 
-def test_get_sensor_weight_proxy(mock_median_person):
+def test_get_sensor_weight_proxy(mock_median_baddle):
     assert get_sensor_weight("response_latency_var", "hyst") == 0.4
 
 
-def test_get_sensor_weight_unknown_zero(mock_median_person):
+def test_get_sensor_weight_unknown_zero(mock_median_baddle):
     assert get_sensor_weight("unknown_sensor", "hyst") == 0.0
     assert get_sensor_weight("hrv_coherence", "unknown_axis") == 0.0
 
 
-# ── PersonalState ─────────────────────────────────────────────────────────
+# ── BaddleAxisPosterior ─────────────────────────────────────────────────────────
 
 
-def test_personal_state_from_prior_loads_median(mock_median_person):
-    state = PersonalState.from_prior("gain")
+def test_personal_state_from_prior_loads_median(mock_median_baddle):
+    state = BaddleAxisPosterior.from_prior("gain")
     assert state.mean == 0.5
     assert state.variance == 0.04
     assert state.evidence_count == 0
     assert state.axis_name == "gain"
 
 
-def test_personal_state_update_integrates_observation(mock_median_person):
-    state = PersonalState.from_prior("hyst")
+def test_personal_state_update_integrates_observation(mock_median_baddle):
+    state = BaddleAxisPosterior.from_prior("hyst")
     initial_var = state.variance
     applied = state.update({"hrv_coherence": 0.8})
     assert applied is True
@@ -195,8 +195,8 @@ def test_personal_state_update_integrates_observation(mock_median_person):
     assert state.variance < initial_var
 
 
-def test_personal_state_update_no_relevant_sensors_no_change(mock_median_person):
-    state = PersonalState.from_prior("hyst")
+def test_personal_state_update_no_relevant_sensors_no_change(mock_median_baddle):
+    state = BaddleAxisPosterior.from_prior("hyst")
     snapshot = (state.mean, state.variance, state.evidence_count)
     # hrv_stress не для hyst
     applied = state.update({"hrv_stress": 0.5})
@@ -204,20 +204,20 @@ def test_personal_state_update_no_relevant_sensors_no_change(mock_median_person)
     assert (state.mean, state.variance, state.evidence_count) == snapshot
 
 
-def test_personal_state_update_empty_observations(mock_median_person):
-    state = PersonalState.from_prior("hyst")
+def test_personal_state_update_empty_observations(mock_median_baddle):
+    state = BaddleAxisPosterior.from_prior("hyst")
     assert state.update({}) is False
     assert state.evidence_count == 0
 
 
-def test_personal_state_ci_width(mock_median_person):
-    state = PersonalState(mean=0.5, variance=0.04, axis_name="hyst")
+def test_personal_state_ci_width(mock_median_baddle):
+    state = BaddleAxisPosterior(mean=0.5, variance=0.04, axis_name="hyst")
     assert state.ci_width == pytest.approx(0.4)  # 2 × √0.04
 
 
-def test_personal_state_is_confident_threshold(mock_median_person):
+def test_personal_state_is_confident_threshold(mock_median_baddle):
     """is_confident = safe_ci_width < threshold (CLT floor применяется)."""
-    state = PersonalState(mean=0.5, variance=0.04, axis_name="hyst",
+    state = BaddleAxisPosterior(mean=0.5, variance=0.04, axis_name="hyst",
                           _prior_var=0.04)
     # ci_width ≈ 0.4
     assert state.is_confident(threshold=0.5) is True
@@ -231,9 +231,9 @@ def test_personal_state_is_confident_threshold(mock_median_person):
     assert state.is_confident(threshold=0.1) is True
 
 
-def test_personal_state_safe_ci_width_clt_floor(mock_median_person):
+def test_personal_state_safe_ci_width_clt_floor(mock_median_baddle):
     """safe_ci_width = max(posterior, prior) до evidence_count >= 30."""
-    state = PersonalState(mean=0.5, variance=0.001, axis_name="hyst",
+    state = BaddleAxisPosterior(mean=0.5, variance=0.001, axis_name="hyst",
                           _prior_var=0.04, evidence_count=0)
     # posterior σ = √0.001 ≈ 0.032 → 2σ ≈ 0.063
     # prior σ = √0.04 = 0.2 → 2σ = 0.4
@@ -244,9 +244,9 @@ def test_personal_state_safe_ci_width_clt_floor(mock_median_person):
     assert state.safe_ci_width() == pytest.approx(0.063, abs=0.01)
 
 
-def test_personal_state_safe_ci_width_custom_clt_min(mock_median_person):
+def test_personal_state_safe_ci_width_custom_clt_min(mock_median_baddle):
     """clt_min_evidence parameter — настраиваемая граница switch."""
-    state = PersonalState(mean=0.5, variance=0.001, axis_name="hyst",
+    state = BaddleAxisPosterior(mean=0.5, variance=0.001, axis_name="hyst",
                           _prior_var=0.04, evidence_count=10)
     # clt_min=10 → pure posterior уже active
     assert state.safe_ci_width(clt_min_evidence=10) == pytest.approx(0.063, abs=0.01)
@@ -254,9 +254,9 @@ def test_personal_state_safe_ci_width_custom_clt_min(mock_median_person):
     assert state.safe_ci_width(clt_min_evidence=20) == pytest.approx(0.4)
 
 
-def test_personal_state_safe_ci_width_custom_k(mock_median_person):
+def test_personal_state_safe_ci_width_custom_k(mock_median_baddle):
     """k parameter — σ multiplier (default 2.0 = 95% baseline)."""
-    state = PersonalState(mean=0.5, variance=0.04, axis_name="hyst",
+    state = BaddleAxisPosterior(mean=0.5, variance=0.04, axis_name="hyst",
                           _prior_var=0.04, evidence_count=30)
     # k=1 (1σ ≈ 68%): √0.04 = 0.2
     assert state.safe_ci_width(k=1.0) == pytest.approx(0.2)
@@ -264,9 +264,9 @@ def test_personal_state_safe_ci_width_custom_k(mock_median_person):
     assert state.safe_ci_width(k=3.0) == pytest.approx(0.6)
 
 
-def test_personal_state_normalized_deviation(mock_median_person):
+def test_personal_state_normalized_deviation(mock_median_baddle):
     """normalized_deviation = (current - mean) / σ."""
-    state = PersonalState(mean=0.5, variance=0.04, axis_name="hyst")
+    state = BaddleAxisPosterior(mean=0.5, variance=0.04, axis_name="hyst")
     # σ = √0.04 = 0.2
     assert state.normalized_deviation(0.7) == pytest.approx(1.0)
     assert state.normalized_deviation(0.9) == pytest.approx(2.0)
@@ -274,15 +274,15 @@ def test_personal_state_normalized_deviation(mock_median_person):
 
 
 def test_personal_state_normalized_deviation_degenerate():
-    state = PersonalState(mean=0.5, variance=0.0, axis_name="hyst")
+    state = BaddleAxisPosterior(mean=0.5, variance=0.0, axis_name="hyst")
     assert state.normalized_deviation(0.7) == 0.0
 
 
-def test_personal_state_to_dict_from_dict_roundtrip(mock_median_person):
-    state = PersonalState.from_prior("gain")
+def test_personal_state_to_dict_from_dict_roundtrip(mock_median_baddle):
+    state = BaddleAxisPosterior.from_prior("gain")
     state.update({"engagement_signal": 0.7})
     d = state.to_dict()
-    restored = PersonalState.from_dict(d)
+    restored = BaddleAxisPosterior.from_dict(d)
     assert restored.mean == state.mean
     assert restored.variance == state.variance
     assert restored.evidence_count == state.evidence_count
@@ -292,7 +292,7 @@ def test_personal_state_to_dict_from_dict_roundtrip(mock_median_person):
 # ── Synthetic «бабушка» vs «парень» — showcase test ──────────────────────
 
 
-def test_granny_vs_guy_same_logic_different_posteriors(mock_median_person):
+def test_granny_vs_guy_same_logic_different_posteriors(mock_median_baddle):
     """Same code, different observations → divergent personal posteriors.
 
     Бабушка: устойчиво низкие HRV coherence (slow ВНС, low arousal).
@@ -308,8 +308,8 @@ def test_granny_vs_guy_same_logic_different_posteriors(mock_median_person):
     Это **realistic Bayesian convergence**: tight prior требует много
     evidence; loose prior (бо́льший variance) сошёлся бы быстрее.
     """
-    granny = PersonalState.from_prior("hyst")
-    guy = PersonalState.from_prior("hyst")
+    granny = BaddleAxisPosterior.from_prior("hyst")
+    guy = BaddleAxisPosterior.from_prior("hyst")
     assert granny.mean == guy.mean  # начинают одинаково
 
     for _ in range(100):
@@ -329,7 +329,7 @@ def test_granny_vs_guy_same_logic_different_posteriors(mock_median_person):
     assert guy_dev < -2.0            # severe deviation для guy
 
 
-def test_hrv_missing_proxies_hold_posterior(mock_median_person):
+def test_hrv_missing_proxies_hold_posterior(mock_median_baddle):
     """Без HRV (Polar disconnected) proxies всё ещё updating posterior,
     но slower / wider CI.
 
@@ -338,8 +338,8 @@ def test_hrv_missing_proxies_hold_posterior(mock_median_person):
     После N updates: primary получит больше precision → mean ближе к obs +
     variance ниже. Это **graceful degradation** Polar-less environment.
     """
-    primary = PersonalState.from_prior("hyst")
-    proxy_only = PersonalState.from_prior("hyst")
+    primary = BaddleAxisPosterior.from_prior("hyst")
+    proxy_only = BaddleAxisPosterior.from_prior("hyst")
 
     for _ in range(20):
         primary.update({"hrv_coherence": 0.7})
@@ -353,9 +353,9 @@ def test_hrv_missing_proxies_hold_posterior(mock_median_person):
     assert primary.variance < proxy_only.variance
 
 
-def test_cold_start_behavior_first_tick(mock_median_person):
+def test_cold_start_behavior_first_tick(mock_median_baddle):
     """С первого тика state работает (на prior); evidence_count=0."""
-    state = PersonalState.from_prior("aperture")
+    state = BaddleAxisPosterior.from_prior("aperture")
     # Без updates — values из prior
     assert state.mean == 0.5   # neutral midpoint per Slice 0g+ aperture prior
     assert state.variance == 0.04
@@ -370,15 +370,15 @@ def test_cold_start_behavior_first_tick(mock_median_person):
 # ── Slice 0g: personal τ recovery tracker ────────────────────────────────
 
 
-def test_personal_tau_none_until_min_samples(mock_median_person):
+def test_personal_tau_none_until_min_samples(mock_median_baddle):
     """Без recovery events — personal_tau_s = None."""
-    state = PersonalState.from_prior("hyst")
+    state = BaddleAxisPosterior.from_prior("hyst")
     assert state.personal_tau_s is None
 
 
-def test_recovery_event_recorded_on_return_to_baseline(mock_median_person):
+def test_recovery_event_recorded_on_return_to_baseline(mock_median_baddle):
     """Deviation > 2σ затем возврат < 1σ → recovery duration recorded."""
-    state = PersonalState.from_prior("hyst")
+    state = BaddleAxisPosterior.from_prior("hyst")
     # Push posterior strongly (low obs_var) toward 0.9 — fast deviation
     base_ts = 1000.0
     # Multiple sharp updates → mean drift into deviated zone
@@ -395,9 +395,9 @@ def test_recovery_event_recorded_on_return_to_baseline(mock_median_person):
     assert duration > 0
 
 
-def test_personal_tau_median_after_three_recoveries(mock_median_person):
+def test_personal_tau_median_after_three_recoveries(mock_median_baddle):
     """3+ recovery events → median = personal_tau_s."""
-    state = PersonalState.from_prior("hyst")
+    state = BaddleAxisPosterior.from_prior("hyst")
     # Manually pump 3 deviation/recovery cycles
     for cycle in range(3):
         base = 1000.0 + cycle * 1000
@@ -413,22 +413,22 @@ def test_personal_tau_median_after_three_recoveries(mock_median_person):
     assert tau > 0
 
 
-def test_recovery_duration_persists_via_to_dict(mock_median_person):
+def test_recovery_duration_persists_via_to_dict(mock_median_baddle):
     """_recovery_durations serializes / restores."""
-    state = PersonalState.from_prior("hyst")
+    state = BaddleAxisPosterior.from_prior("hyst")
     state._recovery_durations.append(120.0)
     state._recovery_durations.append(180.0)
     state._recovery_durations.append(240.0)
     d = state.to_dict()
     assert "_recovery_durations" in d
-    restored = PersonalState.from_dict(d)
+    restored = BaddleAxisPosterior.from_dict(d)
     assert len(restored._recovery_durations) == 3
     assert restored.personal_tau_s == 180.0  # median
 
 
-def test_no_recovery_for_continuous_baseline_obs(mock_median_person):
+def test_no_recovery_for_continuous_baseline_obs(mock_median_baddle):
     """Constant baseline observations → no deviations registered."""
-    state = PersonalState.from_prior("hyst")
+    state = BaddleAxisPosterior.from_prior("hyst")
     for i in range(30):
         state.update({"hrv_coherence": 0.5}, ts=1000.0 + i)
     assert state._is_deviated is False
@@ -436,10 +436,10 @@ def test_no_recovery_for_continuous_baseline_obs(mock_median_person):
     assert state.personal_tau_s is None
 
 
-def test_granny_vs_guy_different_recovery_rates(mock_median_person):
+def test_granny_vs_guy_different_recovery_rates(mock_median_baddle):
     """Бабушка медленно восстанавливается (τ большой), парень быстро."""
-    granny = PersonalState.from_prior("hyst")
-    guy = PersonalState.from_prior("hyst")
+    granny = BaddleAxisPosterior.from_prior("hyst")
+    guy = BaddleAxisPosterior.from_prior("hyst")
 
     # Both have 3 deviation cycles; granny takes 5x longer to recover
     for cycle in range(3):
@@ -527,27 +527,27 @@ class TestSensorCorrelationTracker:
 
 
 class TestPrimarySensor:
-    def test_get_primary_sensor_max_weight(self, mock_median_person):
+    def test_get_primary_sensor_max_weight(self, mock_median_baddle):
         # hyst: hrv_coherence=1.0 (primary), response_latency_var=0.4
         assert get_primary_sensor("hyst") == "hrv_coherence"
         # gain: engagement_signal=1.0
         assert get_primary_sensor("gain") == "engagement_signal"
 
-    def test_get_primary_sensor_unknown_axis(self, mock_median_person):
+    def test_get_primary_sensor_unknown_axis(self, mock_median_baddle):
         assert get_primary_sensor("nonexistent") is None
 
 
 class TestEffectiveSensorWeight:
-    def test_no_tracker_returns_prior(self, mock_median_person):
+    def test_no_tracker_returns_prior(self, mock_median_baddle):
         # response_latency_var → hyst prior weight = 0.4
         assert effective_sensor_weight("response_latency_var", "hyst") == pytest.approx(0.4)
 
-    def test_primary_sensor_unchanged(self, mock_median_person):
+    def test_primary_sensor_unchanged(self, mock_median_baddle):
         # primary sensor — correlation с собой trivially 1.0, не нужно derive
         tracker = SensorCorrelationTracker()
         assert effective_sensor_weight("hrv_coherence", "hyst", tracker) == pytest.approx(1.0)
 
-    def test_observed_correlation_overrides_prior(self, mock_median_person):
+    def test_observed_correlation_overrides_prior(self, mock_median_baddle):
         """Observed |corr| > prior → effective_weight = observed."""
         tracker = SensorCorrelationTracker()
         # response_latency_var ↔ hrv_coherence (primary для hyst).
@@ -558,11 +558,11 @@ class TestEffectiveSensorWeight:
                 "response_latency_var": float(i) + (i % 3) * 0.1,
                 "hrv_coherence": float(i) * 0.95 + 0.5,
             })
-        prior = 0.4  # из mock_median_person
+        prior = 0.4  # из mock_median_baddle
         eff = effective_sensor_weight("response_latency_var", "hyst", tracker)
         assert eff > prior  # observed correlation strong → boosted
 
-    def test_below_clt_minimum_falls_back_to_prior(self, mock_median_person):
+    def test_below_clt_minimum_falls_back_to_prior(self, mock_median_baddle):
         tracker = SensorCorrelationTracker()
         # Только 10 observations < 30 CLT minimum
         for i in range(10):
@@ -573,7 +573,7 @@ class TestEffectiveSensorWeight:
         # Floor от prior 0.4 — observed correlation N/A (insufficient samples)
         assert effective_sensor_weight("response_latency_var", "hyst", tracker) == pytest.approx(0.4)
 
-    def test_zero_prior_returns_zero(self, mock_median_person):
+    def test_zero_prior_returns_zero(self, mock_median_baddle):
         """Если prior weight = 0 (sensor нерелевантен axis) — никаких boost."""
         tracker = SensorCorrelationTracker()
         for i in range(30):
@@ -583,7 +583,7 @@ class TestEffectiveSensorWeight:
 
 
 class TestAggregateMultiSourceWithTracker:
-    def test_tracker_passed_through(self, mock_median_person):
+    def test_tracker_passed_through(self, mock_median_baddle):
         """aggregate_multi_source принимает tracker и использует effective_weight."""
         tracker = SensorCorrelationTracker()
         # Простая sanity: с empty tracker (нет observed correlation) — fallback prior
@@ -850,16 +850,16 @@ class TestGetBiasForCategoryWithDerivedBounds:
 
 
 class TestPersonalThreshold:
-    def test_below_clt_returns_fallback(self, mock_median_person):
-        state = PersonalState(mean=0.5, variance=0.04, axis_name="hyst",
+    def test_below_clt_returns_fallback(self, mock_median_baddle):
+        state = BaddleAxisPosterior(mean=0.5, variance=0.04, axis_name="hyst",
                               _prior_var=0.04, evidence_count=10)
         # Below CLT minimum (30) → fallback
         assert personal_threshold(state, fallback=0.5,
                                     direction="below") == 0.5
 
-    def test_below_direction_after_clt(self, mock_median_person):
+    def test_below_direction_after_clt(self, mock_median_baddle):
         """direction='below': threshold = mean - 0.5 × safe_ci_width."""
-        state = PersonalState(mean=0.7, variance=0.04, axis_name="hyst",
+        state = BaddleAxisPosterior(mean=0.7, variance=0.04, axis_name="hyst",
                               _prior_var=0.04, evidence_count=30)
         # safe_ci_width = 2 × √0.04 = 0.4
         # threshold = 0.7 - 0.5 × 0.4 = 0.5
@@ -867,9 +867,9 @@ class TestPersonalThreshold:
                                         direction="below")
         assert threshold == pytest.approx(0.5, abs=0.01)
 
-    def test_above_direction_after_clt(self, mock_median_person):
+    def test_above_direction_after_clt(self, mock_median_baddle):
         """direction='above': threshold = mean + 0.5 × safe_ci_width."""
-        state = PersonalState(mean=0.3, variance=0.04, axis_name="burnout",
+        state = BaddleAxisPosterior(mean=0.3, variance=0.04, axis_name="burnout",
                               _prior_var=0.04, evidence_count=30)
         # safe_ci_width ≈ 0.4
         # threshold = 0.3 + 0.5 × 0.4 = 0.5
@@ -877,9 +877,9 @@ class TestPersonalThreshold:
                                         direction="above")
         assert threshold == pytest.approx(0.5, abs=0.01)
 
-    def test_clamped_to_unit_interval(self, mock_median_person):
+    def test_clamped_to_unit_interval(self, mock_median_baddle):
         """Threshold ∈ [0, 1] — clamped даже при extreme mean."""
-        state = PersonalState(mean=0.95, variance=0.04, axis_name="hyst",
+        state = BaddleAxisPosterior(mean=0.95, variance=0.04, axis_name="hyst",
                               _prior_var=0.04, evidence_count=30)
         # mean + 0.5σ = 0.95 + 0.2 = 1.15 → clamp 1.0
         t_above = personal_threshold(state, fallback=0.5,
@@ -893,9 +893,9 @@ class TestPersonalThreshold:
     def test_none_posterior_returns_fallback(self):
         assert personal_threshold(None, fallback=0.5) == 0.5
 
-    def test_custom_spread_k(self, mock_median_person):
+    def test_custom_spread_k(self, mock_median_baddle):
         """spread_k controls sensitivity."""
-        state = PersonalState(mean=0.7, variance=0.04, axis_name="hyst",
+        state = BaddleAxisPosterior(mean=0.7, variance=0.04, axis_name="hyst",
                               _prior_var=0.04, evidence_count=30)
         # spread_k=0 — threshold = mean exactly
         t0 = personal_threshold(state, fallback=0.5,

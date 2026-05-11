@@ -1,17 +1,20 @@
 # Резонансный промпт-преset — Слой 5
 
-Chat-фича: пользователь описывает своё состояние через шаблон
-(«контекст волны»), Baddle/LLM зеркалит параметры в ответе.
-Делает active inference юзера явным.
+Chat-фича: LLM tone matches «волну» (короткая / длинная) автоматически
+по `frequency_regime`. Делает active inference юзера явным —
+substrate-derived, без UI friction.
 
-Статус: **✅ done 2026-04-30** (Variant A через `/` cmd menu + Variant C
-через `freq_hint_*` в system prompt). Реализация ниже отражает actual
-state — не черновик.
+**Статус:**
+- **Variant C (auto-inject)** — ✅ live с 2026-04-30. Substrate-derived
+  hints в system prompt, юзер ничего не видит.
+- **Variant A (manual preset)** — ❌ removed 2026-05-07. 4 items
+  (🔵/🔴/⚪/✏️) дублировали Variant C + добавляли template-fill friction
+  (placeholder'ы `[опиши как чувствуется]` юзер обязан был заполнить).
+  ⚪ «сброс» имел неправильную семантику — это counter-wave intervention
+  (G5 / breathing-mode), не «формат ответа». Defer to wave-overlay G5.
 
 **Где в коде:**
-- Frontend (Variant A): [static/js/assistant.js](../static/js/assistant.js)
-  `_CHAT_COMMANDS` — 4 resonance items (🔵/🔴/⚪/✏️) с `template`-pre-fill.
-- Backend (Variant C): [src/prompts.py](../src/prompts.py)
+- Backend (Variant C, live): [src/prompts.py](../src/prompts.py)
   `freq_hint_short_wave` / `freq_hint_long_wave`; auto-инжект в
   [src/io/routes/chat.py](../src/io/routes/chat.py) `_fastpath_chat` +
   [src/assistant_exec.py](../src/assistant_exec.py) `execute_deep`.
@@ -20,124 +23,16 @@ state — не черновик.
 
 ## Идея
 
-Сейчас юзер пишет сообщение → LLM отвечает в своём стандартном
-стиле (essay или формат который выставлен в settings). Нет
-механизма **явно просить** ответ в определённом темпе, глубине
-или формате — для конкретного состояния.
+Общение = **интерференция двух резонаторов**. Чтобы резонанс случился,
+параметры резонаторов должны совпадать. Если юзер в короткой волне
+(быстро, по делу) — а LLM отвечает длинным эссе — интерференция
+деструктивная, ответ не попадает.
 
-Резонансный взгляд: общение — это **интерференция двух
-резонаторов**. Чтобы резонанс случился, параметры резонаторов
-должны совпадать. Если юзер в короткой волне (быстро, по делу) —
-а LLM отвечает длинным эссе — интерференция деструктивная, ответ
-не попадает.
+Substrate уже знает «волну» юзера через `rgk.frequency_regime()` ∈
+`{long_wave, short_wave, mixed, flat}`. Native подход — substrate
+условит system prompt автоматически (Variant C), без UI friction.
 
-## Шаблон преsetа
-
-```
-[Контекст волны] 🔵 / 🔴 / смешанный
-[Состояние] образно, 1-2 фразы как чувствуется
-[Запрос] insight / план / критика / поддержка / структура
-[Параметры ответа]
-  • Темп: медленно / быстро
-  • Глубина: образы и аналогии / факты и шаги
-  • Формат: список / эссе / диалог / схема
-  • Тон: поддерживающий / вызывающий / нейтральный
-[Якорь] ключевая фраза или метафора (опционально)
-```
-
-### Пример использования (длинная волна)
-
-```
-[Контекст волны] 🔵 длинная
-[Состояние] чувствую, идея где-то рядом, но не могу схватить форму
-[Запрос] помоги проявить структуру мысли
-[Параметры ответа]
-  • Темп: медленно, с паузами
-  • Глубина: метафоры и аналогии
-  • Формат: диалог, не монолог
-  • Тон: исследовательский
-[Якорь] начни с: «Давай представим, что эта идея — это...»
-```
-
-### Пример использования (короткая волна)
-
-```
-[Контекст волны] 🔴 короткая
-[Состояние] задача горит, надо быстро решить
-[Запрос] конкретный следующий шаг
-[Параметры ответа]
-  • Темп: быстро
-  • Глубина: факты и шаги
-  • Формат: пронумерованный список
-  • Тон: прямой
-```
-
-## UI реализация
-
-### Вариант A: Preset-кнопка над chat input
-
-Над полем ввода — маленький dropdown `📡 Резонанс ▾`:
-- 🔵 Длинная волна (исследовательская)
-- 🔴 Короткая волна (действие)
-- ⚪ Сброс к нулю (из стресса)
-- ✏️ Настроить (открывает полный шаблон)
-
-Клик по варианту → pre-fills input с шаблоном (заполненные
-параметры для этого режима, placeholder'ы для состояния/запроса
-для заполнения юзером).
-
-**Преимущество:** быстро, не нужно каждый раз писать шаблон.
-**Недостаток:** Добавляет ещё один UI элемент.
-
-### Вариант B: Slash-команда
-
-`/rez 🔵 быстрый план задачи X` — парсится backend'ом, превращается
-в полный шаблон перед передачей LLM.
-
-**Преимущество:** минимальная UI нагрузка, power-user friendly.
-**Недостаток:** нужно помнить команду.
-
-### Вариант C: Auto-detect из frequency_regime
-
-При `frequency_regime=short_wave` → автоматически добавляется
-hidden header к промпту: «[system hint] user is in short_wave,
-respond terse». Юзер ничего не видит.
-
-**Преимущество:** zero UI, honest use of sensor data.
-**Недостаток:** юзер не знает что LLM адаптируется, меньше
-control.
-
-### Рекомендация
-
-**A + C в комбинации.** Preset-кнопка для explicit control
-(когда юзер хочет), auto-detect через frequency_regime как
-fallback (когда юзер не думает об этом). Sla`sh`-команду можно
-добавить позже как power-user shortcut.
-
-## Реализация (как сделано)
-
-### Frontend (Variant A — через `/` cmd menu)
-
-Чтобы не плодить кнопки в input row, 4 пресета добавлены items'ами в
-существующий `/` cmd menu (вместе с `как я?`/`план`/`check-in`/`help`).
-
-[static/js/assistant.js](../static/js/assistant.js) — `_CHAT_COMMANDS`:
-
-```js
-{icon: '🔵', name: '📡 длинная волна',
- template: '[Контекст волны] 🔵 длинная\n[Состояние] [опиши как чувствуется]\n...',
- desc: 'Резонанс: исследовательская — медленный темп, образы', autoSubmit: false},
-// + 🔴 короткая / ⚪ сброс / ✏️ настроить
-```
-
-`_applyChatCommand` существующим flow заполняет input шаблоном с
-placeholder'ами `[опиши как чувствуется]` / `[что нужно]` — юзер
-заполняет и отправляет. Фокус на textarea, курсор в конец.
-
-⭐ Insight bookmark тоже коллапсирован в этот же menu через `action: 'bookmark'` —
-открывает modal вместо template-flow.
-
-### Backend (Variant C — auto-detect)
+## Реализация (Variant C, live)
 
 [src/prompts.py](../src/prompts.py) добавляет два hint-ключа:
 
@@ -153,45 +48,39 @@ Auto-инжект в system prompt происходит в двух точках
 - [src/assistant_exec.py](../src/assistant_exec.py) `execute_deep` —
   после chem-state hint (`ns_hint_*`), до tools.
 
-Логика: `rgk.frequency_regime() ∈ {long_wave, short_wave, mixed, flat}`.
 `mixed` / `flat` → no hint (silent fallback). Independent от
 named_state — named_state описывает «где» юзер (regions Voronoi),
 frequency_regime описывает «с какой скоростью».
 
-## Ценность
+## Почему Variant A removed (2026-05-07)
 
-- **Explicit control.** Юзер явно управляет формой ответа без
-  лезения в settings. Per-message, не per-session.
-- **Обучает пользователя.** Просто заполняя шаблон, юзер начинает
-  замечать своё состояние — это само по себе ценно.
-- **Ложится в резонансную рамку.** Не случайная фича —
-  операционализация принципа «общение = совпадение метрик
-  резонаторов».
-- **Низкий риск.** Минимум кода, не меняет backend, не
-  конфликтует ни с чем.
+Изначально landed «A + C в комбинации» — 4 preset items в `/` cmd menu
+(🔵/🔴/⚪/✏️) pre-fill'или input template'ом + Variant C silent.
 
-## Риск
+После использования — три проблемы:
 
-- **Шум в UI** — ещё одна кнопка рядом с чат-input. Решение:
-  collapse в маленькую иконку 📡, открывается по клику.
-- **Юзер может игнорировать.** Это ок — preset опциональный.
-- **LLM может не зеркалить идеально** — это вопрос prompt
-  engineering, не архитектуры. Через месяц можно калибровать
-  шаблоны если окажется что «[Темп: быстро]» не влияет.
+1. **Дублирование Variant C.** Auto-detect уже даёт LLM «волну» из state.
+   Manual preset = explicit override который юзер должен writeать руками.
+2. **Template-fill friction.** Placeholder'ы `[опиши как чувствуется]` /
+   `[что нужно]` юзер обязан заполнить, иначе literal текст уходит в prompt.
+3. **⚪ «сброс» — wrong semantic.** Это counter-wave intervention
+   (drown-out reset, breathing-mode, wave-overlay G5), не «формат ответа».
+   Defer to wave-overlay G5 как отдельный action.
 
-## Оценка
+✏️ «настроить» (5+ полей custom-fill) — UX overkill для chat command.
+Юзер если реально хочет custom override — пишет «отвечай списком, кратко»
+прямо в чате, LLM понимает.
 
-~1-2ч. Минимальный риск.
+## Future: explicit override (если приfреться)
 
-## Критерий успеха
+Если auto-detect через `frequency_regime` окажется недостаточным
+(state-derived hint mismatch'ит юзер intent чаще 10-20% случаев) —
+landing'нуть **inline chip** рядом с input: `[🔵 next] [🔴 next]`,
+toggle `wave_override` flag для следующего message. Backend overrides
+`freq_hint_*` derived. ~1-2ч. Без template-fill friction.
 
-Через 1-2 нед use:
-- **Частота использования:** сколько % сообщений через preset.
-  < 5% = фича невостребована, можно удалить.
-- **Изменение паттерна:** использует ли юзер 🔵 vs 🔴
-  адекватно ситуации (по корреляции с frequency_regime).
-- **Feedback Игоря:** субъективное ощущение что «ответы попадают
-  лучше».
+Defer до wave-overlay Phase 4 (A2 mode blending) — там это станет
+continuous mixture через named_state proximity, не discrete picker.
 
 ## Связь
 
@@ -199,6 +88,7 @@ frequency_regime описывает «с какой скоростью».
 - [resonance-model.md](resonance-model.md) — теоретическая рамка.
 - [hrv-design.md § Frequency regime](hrv-design.md) — auto-detect
   variant зависит от этой классификации.
+- [../planning/wave-overlay-spec.md § Group A](../planning/wave-overlay-spec.md) —
+  A2 mode blending через named_state proximity (continuous mixture).
 - [../planning/breathing-mode.md](../planning/breathing-mode.md) —
-  parallel UX-фича, похожая семантика (оба помогают пользователю
-  осознать резонанс).
+  reset gesture (counter-wave intervention) живёт здесь, не в preset menu.

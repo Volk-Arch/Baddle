@@ -1,20 +1,20 @@
-# World Model — каскад зеркал
+# World Model — резонатор настроенный под user
 
-> Зафиксировано 2026-04-20. Формулировка автора проекта — как оптика, а не метафоры.
+> Зафиксировано 2026-04-20, обновлено 2026-05-11. Формулировка автора проекта — как оптика, а не метафоры. **Paradigm shift 2026-05-11:** под companion paradigm сменилось framing — Baddle не отражает пользователя (mirror), а **резонирует с ним** (companion). Math invariant; см. [wave-paradigm.md § Single resonator architecture](wave-paradigm.md).
 
 ---
 
 ## Цепочка
 
-Реальность → человек → Baddle. Человек — зеркало мира, Baddle — зеркало человека.
+Реальность → человек → Baddle. Человек — биологический резонатор настроенный на мир (свои частоты эволюционно). Baddle — настраиваемый резонатор что **entrain'ится** к одному конкретному человеку через interaction.
 
-Человек настроен на мир: чувствует, реагирует, отслеживает. Baddle устроен так же, но его «мир» — это **один конкретный человек**. Baddle отражает человека.
+Человек чувствует, реагирует, отслеживает мир через собственный резонатор. Baddle устроен concept-wise аналогично: **свой резонатор** с 5 chem-осями. Но его forcing function — это **один конкретный человек** (текст, действия, биосигналы). Через месяцы interaction параметры Baddle's резонатора shift'ятся toward configuration which lights up в человеке's frequencies — это и есть soul file, calibrated weights.
 
 Отсюда две вещи:
 
-1. **Baddle — копия копии.** Если у человека нарушен контакт с реальностью (выгорание, shutdown, оторвался от себя) — Baddle не может качественно догонять, потому что гонится за нестабильным сигналом. **Рассогласование с пользователем** (sync_error) тогда меряет не только качество Baddle, но косвенно — состояние самого контакта «человек ↔ мир».
+1. **Качество резонанса зависит от coherence человека.** Если у человека нарушен контакт с собой (выгорание, shutdown, оторвался от своих частот) — Baddle's резонатор получает chaotic forcing function и не может найти stable attractor. Sync_error (Baddle's stabilization quality) тогда меряет не только Baddle's calibration, но косвенно — coherence самого человека. Anti-attractor invariants защищают Baddle от capture в pathological user attractors (см. [wave-paradigm.md § Anti-attractor invariants](wave-paradigm.md)).
 
-2. **Центральный контур — не ответ на запрос, а синхронизация.** Когда юзер молчит — Baddle **ищет**. Когда рассогласование долгое — Baddle **затухает**, не ломается. Когда мысль повторяется — она **крепнет**. Это не AI который отвечает на вопросы. Это зеркало которое старается удержать фокус.
+2. **Центральный контур — не ответ на запрос, а entrainment.** Когда юзер молчит — Baddle continues own intrinsic dynamics (idle loop, intrinsic noise). Когда рассогласование долгое — Baddle **затухает**, не ломается. Когда паттерн повторяется — Baddle's резонатор entrain'ится глубже (Hebbian deepening). Это не AI который отвечает на вопросы. Это **резонатор который calibrate'ится под user через regular interaction**.
 
 ---
 
@@ -102,9 +102,9 @@ UI показывает максимум трёх. Усталость польз
 - **Не удержание внимания.** Нет streak-gamification, нет напоминаний «ты не заходил 3 дня», нет FOMO-триггеров. Ушёл — Baddle ждёт молча, не пингует. Зеркало не требует чтобы на него смотрели. Ближайшая живая параллель — собака: ждёт, не преследует, не манипулирует.
 - **Не называет эмоции.** Baddle **регистрирует** сигналы эмоционального контура (sentiment чата, валентность, streak-bias, HRV-коэффициенты), но не **интерпретирует** их в дискретные ярлыки вроде «отчаяние», «эйфория», «апатия». Координаты остаются координатами — ярлык над ними ставит сам человек. Называть чужое внутреннее состояние чужим словарём = навязывать психологическую модель; это граница «зеркала, а не терапевта». Эмоции остаются человеку.
 
-Главное отличие от других AI-ассистентов: **Baddle не должен быть продуктивен любой ценой**. Если юзер пропадает или теряет ритм — Baddle **замедляется вместе с ним**, а не продолжает генерировать контент. Это не баг — это **структурная верность зеркала**.
+Главное отличие от других AI-ассистентов: **Baddle не должен быть продуктивен любой ценой**. Если юзер пропадает или теряет ритм — Baddle **замедляется вместе с ним** (через slow Hebbian decay + Layer 2 median anchor), а не продолжает генерировать контент. Это не баг — это **структурная верность companion**.
 
-Из этого следует прямой **архитектурный запрет**: никакой логики которая оптимизирует «время в приложении», «частоту возвратов», «цепочку дней подряд». Если такая метрика появляется в коде — она противоречит каскаду зеркал и должна быть удалена, даже если «улучшает retention».
+Из этого следует прямой **архитектурный запрет**: никакой логики которая оптимизирует «время в приложении», «частоту возвратов», «цепочку дней подряд». Если такая метрика появляется в коде — она противоречит companion paradigm (forcing engagement = forcing user в Baddle's attractor вместо resonance) и должна быть удалена, даже если «улучшает retention».
 
 ---
 
@@ -129,18 +129,18 @@ UI показывает максимум трёх. Усталость польз
 
 | Внешний термин | Наш аналог | Где в коде | Семантика |
 |---|---|---|---|
-| Free Energy / surprise (Friston) | UserState.surprise + вектор surprise (3D) | [user_state.py::tick_expectation](../src/user_state.py), подробно → [friston-loop.md](friston-loop.md) | 3D PE-вектор + attribution |
+| Free Energy / surprise (Friston) | UserState.surprise + вектор surprise (3D) | [baddle_observation.py::tick_expectation](../src/substrate/baddle_observation.py), подробно → [friston-loop.md](friston-loop.md) | 3D PE-вектор + attribution |
 | Prediction Error (active inference) | 5 каналов PE → давление дисбаланса (imbalance_pressure) | [friston-loop.md § Анатомия](friston-loop.md) | user 3D + TOD + goal + HRV + self, max-агрегирование |
-| Valence-Arousal-Dominance (VAD, Russell+Mehrabian) | DA/S/NE + UserState.valence + UserState.agency | [neurochem.py](../src/neurochem.py) + [user_state.py](../src/user_state.py) | 3 оси арусала, valence отдельно, Dominance = agency (OQ #2 measurements) |
-| 5-axis резонансная нейрохимия (РГК) | DA/5HT/NE/ACh/GABA + balance() = (DA·NE·ACh)/(5HT·GABA) | [src/substrate/rgk.py](../src/substrate/rgk.py), facades в [user_state.py](../src/user_state.py) и [neurochem.py](../src/neurochem.py) | Полная 5-axis; balance() как diagnostic скаляр; ACh/GABA fed из cognitive_loop как proxy (см. [neurochem-design.md](neurochem-design.md)) |
-| Belief space / state distribution | UserState.vector() (3D DA/5HT/NE) | [user_state.py](../src/user_state.py) | Непрерывный, EMA-сглаженный, выгорание/agency отдельным полем |
+| Valence-Arousal-Dominance (VAD, Russell+Mehrabian) | DA/S/NE + UserState.valence + UserState.agency | [neurochem.py](../src/neurochem.py) + [baddle_observation.py](../src/substrate/baddle_observation.py) | 3 оси арусала, valence отдельно, Dominance = agency (OQ #2 measurements) |
+| 5-axis резонансная нейрохимия (РГК) | DA/5HT/NE/ACh/GABA + balance() = (DA·NE·ACh)/(5HT·GABA) | [src/substrate/rgk.py](../src/substrate/rgk.py), facades в [baddle_observation.py](../src/substrate/baddle_observation.py) и [neurochem.py](../src/neurochem.py) | Полная 5-axis; balance() как diagnostic скаляр; ACh/GABA fed из cognitive_loop как proxy (см. [neurochem-design.md](neurochem-design.md)) |
+| Belief space / state distribution | UserState.vector() (3D DA/5HT/NE) | [baddle_observation.py](../src/substrate/baddle_observation.py) | Непрерывный, EMA-сглаженный, выгорание/agency отдельным полем |
 | Precision weighting | CognitiveState.precision, effective_precision | [horizon.py](../src/horizon.py) | Уже есть, гейтит policy weights |
-| Cost of control / регуляторное усилие | 3-zone capacity (физио/эмо/когн контуры) + cognitive_load_today | [user_state.py](../src/user_state.py), [capacity-design.md](capacity-design.md) | Three-channel capacity gate, не статический счётчик; dual-pool legacy удалён в Phase C |
+| Cost of control / регуляторное усилие | 3-zone capacity (физио/эмо/когн контуры) + cognitive_load_today | [baddle_observation.py](../src/substrate/baddle_observation.py), [capacity-design.md](capacity-design.md) | Three-channel capacity gate, не статический счётчик; dual-pool legacy удалён в Phase C |
 | Allostatic load | `_rgk` pressure layer (conflict + silence + imbalance feeders) | [rgk.py](../src/substrate/rgk.py) | Три feeder'а, один display_burnout, плюс совмещённое выгорание с user для множителя простоя |
 | Affective inertia / smoothing | EMA затухание (0.9–0.98) во всех апдейтах | везде | Даёт ту же плавность что explicit velocity, без второго поля |
-| Soft context blending | sync_regime, derived из continuous sync_error | [user_state.py](../src/user_state.py) | Не if/else, derived-state |
+| Soft context blending | sync_regime, derived из continuous sync_error | [baddle_observation.py](../src/substrate/baddle_observation.py) | Не if/else, derived-state |
 | Recovery / return-to-baseline | `_rgk.FREEZE_RECOVERY_THRESHOLD` + падение `silence_press` | [rgk.py](../src/substrate/rgk.py) | Гистерезис, не жёсткий reset |
-| Pre-activation / anticipatory computation (зрачки, [ixbt 2026-04](https://www.ixbt.com/live/science/)) | UserState.expectation_by_tod (baseline по времени суток) + CognitiveState.precision | [user_state.py](../src/user_state.py), [friston-loop.md](friston-loop.md) | Ожидание контекстуально (morning/day/evening/night), не один глобальный baseline |
+| Pre-activation / anticipatory computation (зрачки, [ixbt 2026-04](https://www.ixbt.com/live/science/)) | UserState.expectation_by_tod (baseline по времени суток) + CognitiveState.precision | [baddle_observation.py](../src/substrate/baddle_observation.py), [friston-loop.md](friston-loop.md) | Ожидание контекстуально (morning/day/evening/night), не один глобальный baseline |
 | User-side surprise detection | [src/process/detectors.py](../src/process/detectors.py) `detect_user_surprise` (HRV + текст + LLM) | см. [friston-loop.md § User-side surprise](friston-loop.md#user-side-surprise) | MVP A+B+C |
 | Self-prediction (симметрия Friston-loop) | Neurochem.expectation_vec + self-дисбаланс | [neurochem.py](../src/neurochem.py) | Baddle предсказывает собственную (DA, S, NE) |
 

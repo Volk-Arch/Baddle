@@ -62,7 +62,7 @@ _Number = Union[int, float]
 # ── Central decay registry ──────────────────────────────────────────────────
 #
 # Все EMA decay-параметры Baddle в одном месте. До 2026-04-23 были magic
-# numbers в user_state.py / neurochem.py / checkins.py — сейчас тут.
+# numbers в baddle_observation.py / neurochem.py / checkins.py — сейчас тут.
 # Используются либо напрямую (inline EMA: `x = DECAYS.X * x + (1 - DECAYS.X) * sig`)
 # либо через `EMA(..., decay=DECAYS.X)`.
 
@@ -83,7 +83,7 @@ class Decays:
 
     # ── User-side aux observables — Slice 0g++ TD #19 (2026-05-04):
     # USER_VALENCE_FEEDBACK / USER_VALENCE_SENTIMENT / USER_AGENCY /
-    # USER_BURNOUT_ENERGY dropped — aux axes мигрированы на PersonalState
+    # USER_BURNOUT_ENERGY dropped — aux axes мигрированы на BaddleAxisPosterior
     # projection (см. _AuxAxisProjection в rgk.py). Same Rule 9 pattern что
     # chem axes в Slice 0g+. Decays.USER_* fully retired для user side.
 

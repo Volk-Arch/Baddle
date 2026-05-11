@@ -160,7 +160,7 @@ curl http://localhost:7860/assist/prime-directive?window_days=1
 
 ## Где в коде
 
-- [src/user_state.py](../src/user_state.py) — ожидание, ожидание по времени суток, вектор ожидания, baseline HRV по времени суток, вектор surprise, дисбаланс, attribution, apply_surprise_boost
+- [src/substrate/baddle_observation.py](../src/substrate/baddle_observation.py) — ожидание, ожидание по времени суток, вектор ожидания, baseline HRV по времени суток, вектор surprise, дисбаланс, attribution, apply_surprise_boost
 - [src/substrate/rgk.py](../src/substrate/rgk.py) — `_rgk.s_exp_vec` (вектор self-ожидания) + `self_imbalance` через `project("system")`; pressure layer `_rgk.p_tick(dt, sync_err, imbalance)` (EMA sync_error + дисбаланс).
 - [src/process/cognitive_loop.py](../src/process/cognitive_loop.py) — `_advance_tick` (агрегация 5 каналов), `_check_user_surprise` (детектор user-side surprise), `_check_prime_directive_record`
 - [src/process/detectors.py](../src/process/detectors.py) `detect_user_surprise` — HRV + текст + LLM каналы (отдельный API внизу файла, не Signal-style)

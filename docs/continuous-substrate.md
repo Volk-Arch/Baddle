@@ -4,6 +4,8 @@
 >
 > **Status:** все 17 slices ✅ closed (substrate-stack 0a-0h ✅; decision-layer 1-9 ✅). 0g+ formulation устарела — user-side substrate axes уже posteriors (не EMA), system side preserved by design. Future work — Slice 5d personal_tau consumer (in roadmap). Migration history — git log (commits `8999e8a`..`8a62417`).
 >
+> **Terminology под single-resonator paradigm (2026-05-11):** «user-side substrate axes» = **input-driven facet** of Baddle's resonator (axes shaped by user input as forcing function). «System side» = **intrinsic facet** (axes shaped by graph / system dynamics). Both are facets of one resonator, not separate tracked objects. См. [wave-paradigm.md § Single resonator architecture](wave-paradigm.md). Math / structure intact; semantics shifted from «user mirror + system mirror» к «two facets of one resonator».
+>
 > Этот файл — concept + per-slice rubric + live deferred items (acceptable Rule 8/9 exceptions). План реализации (historical) — drop'нут с `planning/continuous-substrate.md` 2026-05-02.
 
 ---
@@ -24,7 +26,7 @@
 | (c) | **Physical boundaries** | `[0, 1]` / `[-1, 1]` нормализация |
 | (d) | **Topology signs** | `±1` на edges — направление связи, structural |
 | (e) | **Bayesian primitives** | Beta `α/β`, Gaussian `σ` — математика, не калибрация |
-| (f) | **Median-person prior seed** | Cold start из public norms (`data/median_person.json`), drift'ит к personal через evidence |
+| (f) | **Median-person prior seed** | Cold start из public norms (`data/median_baddle.json`), drift'ит к personal через evidence |
 
 Все остальное (`capacity_zone == "red"` как gate, `regime == "short_wave"` как branching, `severity == "medium"`, magic thresholds в decision layer, fixed `Decays.X = 0.9` для substrate axes, hardcoded `baseline = 0.5`, one-sensor-per-axis маппинг, `bias_per_category` EMA, multiplicative chains с free coefficients) — **архитектурный долг**, должны исчезнуть.
 
@@ -59,7 +61,7 @@ Reliability weights: primary → 1.0, proxy → 0.3-0.6. Без primary → wide
 
 **Convergence как emergent.** Day 0-7: prior dominates. Day 7-30: CI сужается. Day 30+: full personal model. Drift_rate автоматически замедляется (wide CI → быстрая адаптация, narrow CI → стабильность).
 
-Implementation: [src/substrate/personal_state.py](../src/substrate/personal_state.py) + [src/substrate/median_person.json](../src/substrate/median_person.json).
+Implementation: [src/substrate/personal_state.py](../src/substrate/personal_state.py) + [src/substrate/median_baddle.json](../src/substrate/median_baddle.json).
 
 ---
 
@@ -257,11 +259,11 @@ Cold-start значения для PersonalState posteriors. **By design** — d
 
 | Constant | Где | Что |
 |---|---|---|
-| `mean=0.5, var=0.04` per axis в `median_person.json` | substrate/median_person.json | Cited norms (Shaffer 2017 / Woods 2015 / NHANES) — Open Q #5 closed |
+| `mean=0.5, var=0.04` per axis в `median_baddle.json` | substrate/median_baddle.json | Cited norms (Shaffer 2017 / Woods 2015 / NHANES) — Open Q #5 closed |
 | `_DEFAULT_CONTOURS_PER_CATEGORY` | tasks.py | Cold-start prior per category — Slice 5f reads posterior после accumulation |
 | `_FALLBACK_CONTOURS = {phys: 0.20, affect: 0.30, cogload: 0.50}` | tasks.py | Fallback для unknown category |
 | `_STATES` 8 anchor coordinates | user_state_map.py | Physical anchors per neurochem-design.md |
-| Sensor reliability priors в `median_person.json` | substrate/median_person.json | Literature priors — observed correlation overrides через `effective_sensor_weight` (Open Q #6) |
+| Sensor reliability priors в `median_baddle.json` | substrate/median_baddle.json | Literature priors — observed correlation overrides через `effective_sensor_weight` (Open Q #6) |
 
 **Re-trigger:** never as constants (это by design priors). Re-trigger для **values themselves** — обновление literature norms (e.g. new HRV population study).
 
@@ -312,7 +314,7 @@ Cold-start значения для PersonalState posteriors. **By design** — d
 | 2 | `active_if` conditions с discrete check | ⚪ moot | Concept никогда не материализован — loop_engine activations используют tanh weighted sum без discrete gating. `active_if` живёт только как planned form в [docs/power.md](power.md). Resolution `gate ∈ [0, 1]` остаётся guidance если когда-либо появятся |
 | 3 | `docs/power.md` судьба | ✅ implemented | Переписан 2026-05-01 под personal posterior + loop activation. Концепты V/U/P/interest/contours preserved |
 | 4 | `STUCK_THRESHOLD = 3` в NAND | ✅ implemented | **Structural** — counter с bistable detection (synaptic depression / habituation analog) |
-| 5 | Median-person prior data source | ✅ implemented 2026-05-02 | Cited norms добавлены в [median_person.json `_meta.citations`](../src/substrate/median_person.json) — Shaffer & Ginsberg 2017 (HRV), Woods et al. 2015 (RT), NHANES 2005-2006 (activity). Per-axis source комментарии mapped к references. `_meta.review_status` removed — placeholder TODO closed |
+| 5 | Median-person prior data source | ✅ implemented 2026-05-02 | Cited norms добавлены в [median_baddle.json `_meta.citations`](../src/substrate/median_baddle.json) — Shaffer & Ginsberg 2017 (HRV), Woods et al. 2015 (RT), NHANES 2005-2006 (activity). Per-axis source комментарии mapped к references. `_meta.review_status` removed — placeholder TODO closed |
 | 6 | Proxy weights — сами не подгонки? | ✅ implemented 2026-05-02 | [`SensorCorrelationTracker`](../src/substrate/personal_state.py) — Welford online Pearson correlation между всеми sensor pairs, accumulated в РГК. `effective_sensor_weight(sensor, axis, tracker) = max(literature_prior, |observed_correlation|)` после CLT minimum (30 paired samples). Floor от prior — proxy не disable'ится noisy correlation на маленькой выборке. Persistence через serialize_user / load_user |
 | 7 | Personal `δ` validation | ✅ implemented 2026-05-02 | [`PersonalState.safe_ci_width(k=2.0)`](../src/substrate/personal_state.py) — `max(k×σ_personal, k×σ_prior)` до `evidence_count >= 30` (CLT minimum). После — pure posterior σ. `is_confident(threshold)` использует safe_ci_width — system не считает себя confident на early evidence даже при случайно low variance |
 

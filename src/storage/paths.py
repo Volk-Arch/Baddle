@@ -30,11 +30,14 @@ PLANS_FILE            = DATA_DIR / "plans.jsonl"
 TASKS_FILE            = DATA_DIR / "tasks.jsonl"
 CHAT_HISTORY_FILE     = DATA_DIR / "chat_history.jsonl"
 SENSOR_READINGS_FILE  = DATA_DIR / "sensor_readings.jsonl"
+HRV_EVENTS_FILE       = DATA_DIR / "hrv_events.jsonl"  # event-compressed HRV log
+                                                          # (raw RR в RAM only)
 THROTTLE_DROPS_FILE   = DATA_DIR / "throttle_drops.jsonl"  # когда proactive check
                                                            # детектил сигнал но
                                                            # throttle заблокировал
 PRIME_DIRECTIVE_FILE  = DATA_DIR / "prime_directive.jsonl"  # sync_error EMA лог
 TOOL_PICKER_AUDIT_FILE = DATA_DIR / "tool_picker_audit.jsonl"  # picker decisions for drift detection
+DETECTOR_ARCHETYPES_FILE = DATA_DIR / "detector_archetypes.jsonl"  # phase snapshots при detector firings (archetype pilot)
 
 # ── UI defaults (персистентные, но перезаписываемые; см. ui.py fallback) ──
 ROLES_FILE            = DATA_DIR / "roles.json"

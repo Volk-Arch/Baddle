@@ -6,17 +6,6 @@
 <body class="min-h-screen" style="padding:0 12px 30px 12px">
 <div class="mx-auto" style="max-width:1500px">
 
-  <!-- Title bar: brand + model + token counter + ← Baddle -->
-  <div class="title-bar flex items-center gap-3" style="margin:0 -12px 0 -12px;padding:6px 14px;">
-    <a href="/" style="color:var(--text-secondary);font-size:11px;text-decoration:none;padding:2px 8px;border:1px solid var(--border);border-radius:4px"
-       title="Вернуться в Baddle">← Baddle</a>
-    <span style="color:var(--accent);font-weight:600;font-size:15px;letter-spacing:-0.02em">lab</span>
-    <span style="color:var(--text-secondary);font-size:12px">{{ model }}</span>
-    <span id="token-counter" style="color:var(--text-tertiary);font-size:11px"></span>
-    <span class="flex-1"></span>
-    <span id="batch-tag" style="color:var(--text-tertiary);font-size:11px"></span>
-  </div>
-
   <!-- Status bar (fixed bottom) -->
   <div id="statusbar">
     <span class="sb-item" id="sb-model">{{ model }}</span>
@@ -30,6 +19,8 @@
 
   <!-- Mode tabs (graph only — TD #8 dropped legacy chat tab) + Load + Lang -->
   <div class="tab-bar flex items-center" style="margin:0 -12px;padding:0 12px;">
+    <a href="/" style="color:var(--text-secondary);font-size:11px;text-decoration:none;padding:4px 10px;border:1px solid var(--border);border-radius:4px;margin-right:8px"
+       title="Вернуться в Baddle">← Baddle</a>
     <button id="tab-graph" onclick="setMode('graph')"
       class="tab-active px-4 py-2 text-sm">graph</button>
     <span style="flex:1"></span>
@@ -138,12 +129,6 @@
         <div class="flex flex-wrap gap-2 items-center mt-2">
           <span style="color:var(--text-tertiary);font-size:12px">thoughts</span>
           <input id="graph-n" type="number" value="6" min="2" max="20" style="width:60px">
-          <span style="color:var(--text-tertiary);font-size:12px">similarity</span>
-          <select id="graph-sim-mode" onchange="graphSimModeChanged()" class="modal-select" style="width:100px;padding:4px 8px;font-size:12px;">
-            <option value="embedding">Embedding</option>
-            <option value="jaccard">Jaccard</option>
-            <option value="off">Off</option>
-          </select>
           <span style="color:var(--text-tertiary);font-size:12px">threshold</span>
           <input id="graph-threshold" type="number" value="0.91" step="0.01" min="0" max="1" style="width:90px"
             onchange="graphRecalcEdges()" onblur="graphRecalcEdges()">
@@ -301,7 +286,8 @@
 
 </div>
 
-{% include "partials/scripts.html" %}
+{% include "partials/scripts-shared.html" %}
+{% include "partials/scripts-lab.html" %}
 
 <!-- Generation Studio Modal (Lab-only) -->
 <div id="studio-modal" style="display:none;position:fixed;inset:0;z-index:200;background:rgba(0,0,0,0.3);align-items:center;justify-content:center">

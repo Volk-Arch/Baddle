@@ -143,7 +143,7 @@ def select(now: Optional[float] = None, max_emit: int = 1) -> list[int]:
 
     try:
         from ..substrate.rgk import get_global_rgk
-        from ..substrate.user_state import is_push_muted
+        from ..substrate.baddle_observation import is_push_muted
         push_muted = is_push_muted(get_global_rgk())
     except Exception:
         push_muted = False

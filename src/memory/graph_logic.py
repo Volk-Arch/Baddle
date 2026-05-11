@@ -1451,43 +1451,30 @@ def _ensure_embeddings(texts: list[str]):
             n["embedding"] = cache[i]
 
 
-def _jaccard(i: int, j: int, texts: list[str]) -> float:
-    """Jaccard similarity on word sets (simple fallback)."""
-    toks_i = set(texts[i].lower().split())
-    toks_j = set(texts[j].lower().split())
-    if not toks_i or not toks_j:
-        return 0.0
-    return len(toks_i & toks_j) / len(toks_i | toks_j)
-
-
 def _embedding_sim(i: int, j: int, texts: list[str]) -> float:
-    """Cosine similarity on embeddings."""
+    """Cosine similarity on embeddings. Returns 0.0 if either embedding missing."""
     cache = _graph.get("embeddings", [])
     emb_i = cache[i] if i < len(cache) else None
     emb_j = cache[j] if j < len(cache) else None
     if emb_i is not None and emb_j is not None:
         return cosine_similarity(np.array(emb_i, dtype=np.float32),
                                  np.array(emb_j, dtype=np.float32))
-    return _jaccard(i, j, texts)  # fallback
+    return 0.0
 
 
-def _compute_edges(nodes: list[dict], threshold: float, sim_mode: str = "embedding") -> list[dict]:
-    """Compute similarity edges between nodes.
+def _compute_edges(nodes: list[dict], threshold: float) -> list[dict]:
+    """Compute similarity edges between nodes (cosine on embeddings).
 
-    sim_mode: "embedding" (cosine on model embeddings), "jaccard" (token overlap), or "off" (no edges).
+    Embeddings unavailable (LLM offline / cold start before prefetch) → return []
+    rather than silent quality drop. Caller should display «similarity unavailable».
     """
     texts = _get_texts(nodes)
-    if sim_mode == "off":
+    try:
+        _ensure_embeddings(texts)
+    except Exception as e:
+        print(f"[graph] Embedding unavailable: {e}")
         return []
-    if sim_mode == "embedding":
-        try:
-            _ensure_embeddings(texts)
-            sim_fn = _embedding_sim
-        except Exception as e:
-            print(f"[graph] Embedding failed, falling back to Jaccard: {e}")
-            sim_fn = _jaccard
-    else:
-        sim_fn = _jaccard
+    sim_fn = _embedding_sim
 
     n = len(nodes)
     manual_links = {(a, b) for a, b in _graph["edges"].get("manual_links", [])}

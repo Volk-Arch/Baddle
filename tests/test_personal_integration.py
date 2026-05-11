@@ -1,11 +1,11 @@
-"""Integration tests для PersonalState ↔ РГК (Rule 9, Slice 0b).
+"""Integration tests для BaddleAxisPosterior ↔ РГК (Rule 9, Slice 0b).
 
 См. src/substrate/rgk.py update_personal + u_hrv/u_engage/u_feedback/u_plan/u_chat.
 """
 import pytest
 
 from src.substrate.rgk import РГК
-from src.substrate.personal_state import PersonalState, set_prior_cache, reset_prior_cache
+from src.substrate.personal_state import BaddleAxisPosterior, set_prior_cache, reset_prior_cache
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────
@@ -55,7 +55,7 @@ def test_rgk_init_creates_personal_dict(mock_prior):
     assert "burnout" in rgk.personal
     # Cold start от prior
     for state in rgk.personal.values():
-        assert isinstance(state, PersonalState)
+        assert isinstance(state, BaddleAxisPosterior)
         assert state.evidence_count == 0
 
 
@@ -279,7 +279,7 @@ def test_serialize_user_includes_personal(mock_prior):
     assert "gain" in p
     assert "hyst" in p
     assert "aperture" in p
-    # PersonalState.to_dict format
+    # BaddleAxisPosterior.to_dict format
     assert p["gain"]["evidence_count"] == 1
     assert p["hyst"]["evidence_count"] == 1
 
@@ -674,7 +674,7 @@ def test_s_outcome_emits_surprise_frequency_after_window(slice_0d_prior):
 
 
 def test_valence_personal_uses_unit_domain(slice_0d_prior):
-    """All PersonalState axes use [0, 1] convention. Valence prior mean=0.5
+    """All BaddleAxisPosterior axes use [0, 1] convention. Valence prior mean=0.5
     (neutral); raw [-1, 1] sentiment normalized via (raw + 1) / 2."""
     rgk = РГК()
     # Negative sentiment -1 → 0.0 (strongly negative)

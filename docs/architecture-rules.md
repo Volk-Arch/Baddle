@@ -76,9 +76,9 @@
 
 ## Правило 6 — Состояние = один резонатор, всё остальное проекции
 
-**Контракт:** один `Resonator` (5 chem axes — gain/hyst/aperture/plasticity/damping = DA/5HT/NE/ACh/GABA + R/C bit + balance()). `РГК = два связанных резонатора` (user mirror + system mirror) + auxiliary state (valence/agency/burnout, predictive baselines, pressure accumulators). Всё остальное — проекции через `project(domain)`.
+**Контракт:** один `Resonator` (5 chem axes — gain/hyst/aperture/plasticity/damping = DA/5HT/NE/ACh/GABA + R/C bit + balance()). `РГК` = single resonator с двумя facets (input-driven + intrinsic) + auxiliary state (valence/agency/burnout, predictive baselines, pressure accumulators). Всё остальное — проекции через `project(domain)`. Math invariant; previously framed bilaterally («user mirror + system mirror»), теперь single resonator под companion paradigm (см. [wave-paradigm.md § Single resonator architecture](../docs/wave-paradigm.md)).
 
-**Каркас:** [src/substrate/rgk.py](../src/substrate/rgk.py) — `Resonator` + `РГК` + `project()`. Singleton `get_global_rgk()`: production bootstrap shares один объект (каскад зеркал — один резонатор, не три). После B5 + W10 facades удалены: `Neurochem` (W4), `ProtectiveFreeze` (W3), `UserState` class shim (W10, 2026-05-04) — всё в `_rgk` напрямую. `src/substrate/user_state.py` остался как module-level helpers (`compute_sync_error/regime`, balance gates).
+**Каркас:** [src/substrate/rgk.py](../src/substrate/rgk.py) — `Resonator` + `РГК` + `project()`. Singleton `get_global_rgk()`: production bootstrap shares один объект (каскад зеркал — один резонатор, не три). После B5 + W10 facades удалены: `Neurochem` (W4), `ProtectiveFreeze` (W3), `UserState` class shim (W10, 2026-05-04) — всё в `_rgk` напрямую. `src/substrate/baddle_observation.py` остался как module-level helpers (`compute_sync_error/regime`, balance gates).
 
 **Балансовая формула:** `balance = (DA · NE · ACh) / (5HT · GABA)`. Корридор `[0.3, 1.5]` маркирует здоровый резонанс. Diagnostic скаляр для долгосрочного здоровья системы.
 
@@ -92,7 +92,7 @@
 
 **Контракт:** R/C bit на резонаторе через гистерезис (`Resonator.MODE_ACT=0.15 / MODE_REC=0.08` — численно совпадают с `_rgk.FREEZE_*` thresholds, физически одно явление с разных точек зрения). Mode `R` (passive resonance) — пассивный приёмник, следует за полем. Mode `C` (counter-wave) — генератор инверсной волны, разрывает деструктивный аттрактор. При `user.mode == 'C'` ИЛИ `user.balance() > 1.5` (гиперрезонанс — мания/срыв) push-style сигналы (sync_seeking, recurring_lag, observation_suggestion, morning_briefing) понижают urgency на 0.3 — не усиливают давление. Disjunction формализована в `is_push_muted(rgk)` — counter-wave (mode bit) и гиперрезонанс (chem balance) сходятся в одну подавляющую логику.
 
-**Каркас:** `Resonator.update_mode(perturbation)` — гистерезисный flip. `cognitive_loop._advance_tick` вызывает каждый tick с `sync_err` (user mirror) и `combined_imbalance` (system mirror). `signals.py` определяет `COUNTER_WAVE_PUSH_TYPES`; `Dispatcher.dispatch()` принимает `push_muted: bool` параметр (caller вычисляет через `is_push_muted(rgk)`).
+**Каркас:** `Resonator.update_mode(perturbation)` — гистерезисный flip. `cognitive_loop._advance_tick` вызывает каждый tick с `sync_err` (input-driven facet) и `combined_imbalance` (intrinsic facet). `signals.py` определяет `COUNTER_WAVE_PUSH_TYPES`; `Dispatcher.dispatch()` принимает `push_muted: bool` параметр (caller вычисляет через `is_push_muted(rgk)`).
 
 **Три способа инверсии (без давления):**
 - **Инверсия частоты** — генерировать сигнал противоположный фундаментальной гармонике паттерна (парадоксальная интенция Франкла).
@@ -182,7 +182,7 @@
 - Bayesian decay: variance сужается с evidence, drift_rate замедляется автоматически — нет ручной подкрутки.
 - Self-knowledge: system **знает что не знает** через variance — UI может честно показывать «calibration confidence».
 
-**Каркас:** не отдельный модуль. Это слой над Resonator (substrate primitives) и Power концептами. `PersonalState` wrapper с `(mean, var, sensors_weights, evidence_count)` per primitive. Multi-source aggregator для proxy feeds. Median-person seed из `data/median_person.json` (public norms). См. [docs/continuous-substrate.md § Personal substrate layer](continuous-substrate.md).
+**Каркас:** не отдельный модуль. Это слой над Resonator (substrate primitives) и Power концептами. `PersonalState` wrapper с `(mean, var, sensors_weights, evidence_count)` per primitive. Multi-source aggregator для proxy feeds. Median-person seed из `data/median_baddle.json` (public norms). См. [docs/continuous-substrate.md § Personal substrate layer](continuous-substrate.md).
 
 **Что коллапсируется:** `Decays.NEURO_DOPAMINE = 0.9` фиксированный → `personal_τ` derived; `hrv_base_tod` per time-of-day → расширяется на personal_baseline 7-30d; one-sensor-per-axis → multi-source aggregator; W15.4 calibration phase → встраивается в B4_Calibration петлю; «median-person bias» из W16.3 → переинтерпретация как initial seed для PersonalState'ов.
 

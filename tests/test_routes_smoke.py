@@ -148,6 +148,7 @@ EXPECTED_ROUTES = {
     "/assist/decompose",
     "/sensor/readings",
     "/sensor/aggregate",
+    "/sensor/events",
     "/debug/alerts/trigger-all",
 
     # graph_bp / graph (lab + bayes + studio)
@@ -197,6 +198,25 @@ EXPECTED_ROUTES = {
     "/hrv/metrics",
     "/hrv/calibrate",
     "/hrv/simulate",
+
+    # wave_engine diagnostics (Phase 1 observability) + dashboard (Phase 3)
+    # + sleep cycle consolidation (REM-style replay, F1 architectural extension)
+    "/wave/state",
+    "/wave/save",
+    "/wave/memory",
+    "/wave/events",
+    "/wave/phases",
+    "/wave/w_thumbnail",
+    "/wave/dashboard",
+    "/wave/consolidate",
+    "/wave/thoughts",
+    "/wave/rollout",
+    "/wave/idle/start",
+    "/wave/idle/stop",
+    "/wave/idle/status",
+    "/wave/voluntary",
+    "/wave/reset",
+    "/wave/spontaneous-now",
 }
 
 
@@ -246,10 +266,10 @@ def test_no_unexpected_routes(registered_rules):
 
 
 def test_expected_route_count():
-    """Sanity: ~117 routes ожидаются. Обновлять при добавлении/удалении."""
+    """Sanity: ~117-135 routes ожидаются. Обновлять при добавлении/удалении."""
     # Floor — лень обновлять при каждой добавке; ceiling — flag когда что-то
     # внезапно появилось без ожидания.
-    assert 100 <= len(EXPECTED_ROUTES) <= 130, (
+    assert 100 <= len(EXPECTED_ROUTES) <= 140, (
         f"Unexpected EXPECTED_ROUTES count: {len(EXPECTED_ROUTES)} "
         f"(adjust bounds if intentional)"
     )

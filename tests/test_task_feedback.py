@@ -1,7 +1,7 @@
 """Slice 0e: Task feedback loop → personal posteriors.
 
 complete_task / abandon_task / update_task_complexity emit observations в
-РГК.personal + per-category PersonalState. Bias calibration теперь живёт
+РГК.personal + per-category BaddleAxisPosterior. Bias calibration теперь живёт
 в posterior, не в data/calibration.json.
 """
 import pytest

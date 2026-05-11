@@ -1,9 +1,9 @@
 """Capacity indicators + cognitive_load calculation (W18 Phase 5a 2026-05-02).
 
-Extracted из `substrate/user_state.py` — capacity domain belongs в
+Extracted из `substrate/baddle_observation.py` — capacity domain belongs в
 `capacity/` подгруппе ontology mirror (W18 file structure). Substrate
 layer (sync helpers, system vector, regime label) остаётся в
-`user_state.py`; capacity-specific compute живёт здесь рядом с
+`baddle_observation.py`; capacity-specific compute живёт здесь рядом с
 `loop_engine.py` и `policy_router.py`.
 
 Содержимое:

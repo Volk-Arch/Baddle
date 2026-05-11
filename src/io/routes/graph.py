@@ -65,7 +65,6 @@ def _p_data():
     from ...process.nand import NEURAL_THRESHOLD
     d = request.get_json(force=True)
     d.setdefault("threshold", NEURAL_THRESHOLD)
-    d.setdefault("sim_mode", "embedding")
     d.setdefault("lang", "en")
     d.setdefault("temp", 0.9)
     d.setdefault("top_k", 40)
@@ -77,9 +76,9 @@ def _p_data():
     return d
 
 
-def _finalize(nodes, threshold, sim_mode, **extra):
+def _finalize(nodes, threshold, **extra):
     """Compute edges/clusters and return standard graph response."""
-    edges = _compute_edges(nodes, threshold, sim_mode)
+    edges = _compute_edges(nodes, threshold)
     clusters = _find_clusters(len(nodes), edges, threshold)
     traps = _detect_traps(nodes, edges)
     alpha_beta = _compute_alpha_beta(nodes)
@@ -248,7 +247,7 @@ def graph_think():
 
     if duplicates_skipped > 0:
         print(f"[think] {len(new_thoughts)} new, {duplicates_skipped} novelty-rejected")
-    return _finalize(nodes, d["threshold"], d["sim_mode"],
+    return _finalize(nodes, d["threshold"],
                      duplicates_skipped=duplicates_skipped, new_count=len(new_thoughts))
 
 
@@ -259,7 +258,7 @@ def graph_recalc():
     nodes = _graph["nodes"]
     if not nodes:
         return jsonify({"error": "no thoughts"})
-    return _finalize(nodes, d["threshold"], d["sim_mode"])
+    return _finalize(nodes, d["threshold"])
 
 
 @graph_bp.route("/graph/add", methods=["POST"])
@@ -330,7 +329,7 @@ def graph_add():
                 if pair not in manual_links:
                     manual_links.append(pair)
 
-    return _finalize(nodes, d["threshold"], d["sim_mode"])
+    return _finalize(nodes, d["threshold"])
 
 
 @graph_bp.route("/graph/remove", methods=["POST"])
@@ -342,7 +341,7 @@ def graph_remove():
     if idx < 0 or idx >= len(nodes):
         return jsonify({"error": "invalid index"})
     _remove_node(idx)
-    return _finalize(_graph["nodes"], d["threshold"], d["sim_mode"])
+    return _finalize(_graph["nodes"], d["threshold"])
 
 
 @graph_bp.route("/graph/confidence", methods=["POST"])
@@ -370,7 +369,7 @@ def graph_link():
     pair = (min(a, b), max(a, b))
     manual_links = _graph["edges"]["manual_links"]
     manual_unlinks = _graph["edges"]["manual_unlinks"]
-    edges_before = _compute_edges(nodes, d["threshold"], d["sim_mode"])
+    edges_before = _compute_edges(nodes, d["threshold"])
     has_edge = any(e["from"] == pair[0] and e["to"] == pair[1] for e in edges_before)
     if has_edge:
         if list(pair) in manual_links:
@@ -382,7 +381,7 @@ def graph_link():
             manual_unlinks.remove(list(pair))
         else:
             manual_links.append(list(pair))
-    return _finalize(nodes, d["threshold"], d["sim_mode"])
+    return _finalize(nodes, d["threshold"])
 
 
 @graph_bp.route("/graph/collapse", methods=["POST"])
@@ -430,7 +429,7 @@ def graph_collapse():
             pair = [min(src, new_idx), max(src, new_idx)]
             if pair not in manual_links:
                 manual_links.append(pair)
-        return _finalize(nodes, d["threshold"], d["sim_mode"], text=collapse_override)
+        return _finalize(nodes, d["threshold"], text=collapse_override)
 
     # LLM path через helper
     if collapse_mode == "long":
@@ -459,7 +458,7 @@ def graph_collapse():
     if not res:
         return jsonify({"error": "collapse LLM failed"})
 
-    return _finalize(nodes, d["threshold"], d["sim_mode"], text=res.get("text", ""))
+    return _finalize(nodes, d["threshold"], text=res.get("text", ""))
 
 
 @graph_bp.route("/graph/sync", methods=["POST"])
@@ -506,7 +505,7 @@ def graph_sync():
 
     # Otherwise recompute
     _graph["embeddings"] = []
-    return _finalize(_graph["nodes"], d["threshold"], d["sim_mode"])
+    return _finalize(_graph["nodes"], d["threshold"])
 
 
 @graph_bp.route("/graph/expand", methods=["POST"])
@@ -585,7 +584,7 @@ def graph_expand():
             else:
                 print(f"[auto-evidence] expand #{idx}→#{new_idx}: {rel} str={strength} (conf unchanged at {nodes[idx]['confidence']:.2f})")
 
-    return _finalize(nodes, d["threshold"], d["sim_mode"])
+    return _finalize(nodes, d["threshold"])
 
 
 @graph_bp.route("/graph/elaborate", methods=["POST"])
@@ -680,7 +679,7 @@ def graph_elaborate():
             else:
                 print(f"[auto-evidence] elaborate #{idx}→#{new_idx}: {rel} str={strength} (conf unchanged at {nodes[idx]['confidence']:.2f})")
 
-    return _finalize(nodes, d["threshold"], d["sim_mode"])
+    return _finalize(nodes, d["threshold"])
 
 
 # ── Generation Studio ────────────────────────────────────────────────────────
@@ -766,7 +765,7 @@ def graph_studio_apply_rephrase():
     if idx < len(cache):
         cache[idx] = None
 
-    return _finalize(nodes, d["threshold"], d["sim_mode"])
+    return _finalize(nodes, d["threshold"])
 
 
 @graph_bp.route("/graph/studio/apply-child", methods=["POST"])
@@ -802,7 +801,7 @@ def graph_studio_apply_child():
     if child_type == "elaborate":
         hubs.add(parent_idx)
 
-    return _finalize(nodes, d["threshold"], d["sim_mode"])
+    return _finalize(nodes, d["threshold"])
 
 
 # --------------- Smart DC (Dialectical Convergence) ---------------
@@ -1417,7 +1416,6 @@ def graph_tick():
     d = _p_data()
     result = get_cognitive_loop().tick_foreground(
         threshold=d["threshold"],
-        sim_mode=d["sim_mode"],
         stable_threshold=float(d.get("stable_threshold", 0.8)),
         force_collapse=d.get("force_collapse", False),
         max_meta=int(d.get("max_meta", 2)),
@@ -1495,7 +1493,7 @@ def graph_add_evidence():
 
     print(f"[bayes] hyp #{hyp_idx} '{hyp['text'][:40]}': {old_conf:.2f} → {posterior:.3f} ({relation}, strength={strength})")
 
-    return _finalize(nodes, d["threshold"], d["sim_mode"], bayes_update={
+    return _finalize(nodes, d["threshold"], bayes_update={
         "hypothesis": hyp_idx,
         "prior": old_conf,
         "posterior": posterior,
@@ -1546,7 +1544,6 @@ def graph_walk():
     steps = int(data.get("steps", 5))
     runs = int(data.get("runs", 50))
     threshold = float(data.get("threshold", NEURAL_THRESHOLD))
-    sim_mode = data.get("sim_mode", "embedding")
 
     nodes = _graph["nodes"]
     if start < 0 or start >= len(nodes):
@@ -1554,7 +1551,7 @@ def graph_walk():
 
     # Use lower threshold for walk so it can navigate even when display edges are sparse
     walk_threshold = max(0.3, threshold - 0.3)
-    edges = _compute_edges(nodes, walk_threshold, sim_mode)
+    edges = _compute_edges(nodes, walk_threshold)
 
     adj = defaultdict(list)
     for e in edges:
@@ -1773,7 +1770,6 @@ def graph_save():
         "manual_links": data.get("manual_links", _graph["edges"].get("manual_links", [])),
         "manual_unlinks": data.get("manual_unlinks", _graph["edges"].get("manual_unlinks", [])),
         "threshold": data.get("threshold", NEURAL_THRESHOLD),
-        "sim_mode": data.get("sim_mode", "embedding"),
     }
 
     path = _graphs_dir() / f"{name}.json"

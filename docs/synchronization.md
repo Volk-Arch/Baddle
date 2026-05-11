@@ -90,7 +90,7 @@ sync_error_wave[axis] = |user[axis] − system[axis]| per component
 
 ### 1. `sync_error_wave` per axis ✅ MVP сделан 2026-04-28
 
-`compute_sync_error_wave(rgk)` в [user_state.py](../src/user_state.py) +
+`compute_sync_error_wave(rgk)` в [baddle_observation.py](../src/substrate/baddle_observation.py) +
 `РГК.sync_error_wave()` method в [rgk.py](../src/substrate/rgk.py) +
 `CognitiveState.sync_error_wave` property в [horizon.py](../src/horizon.py).
 
