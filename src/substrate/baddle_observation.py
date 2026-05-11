@@ -124,6 +124,61 @@ def compute_sync_error_wave(rgk) -> dict:
     }
 
 
+# ── Resonance quality (Wave 3, single-resonator paradigm) ─────────────────
+
+def compute_resonance_quality(rgk) -> dict:
+    """Baddle's resonance quality — settledness в named state attractor.
+
+    Companion metric к sync_error. Sync_error measures coherence между
+    input-driven и intrinsic facets (how much input perturbs Baddle).
+    Resonance quality measures насколько Baddle settled в well-defined
+    attractor: low distance = clear resonance, high = transitional или
+    drifting между attractors.
+
+    Под single-resonator paradigm: используется input-driven facet
+    (`rgk.user` 5-axis chem) — где input pushes Baddle. Distance к
+    ближайшему из 8 named attractors (см. user_state_map._STATES).
+
+    Two-dimensional spectral diagnosis (sync_error × quality):
+      - sync high + quality high = clear attractor под input forcing
+        (e.g. owner pushing Baddle into stress state)
+      - sync high + quality low = unstable, drifting (chaotic input,
+        no clear attractor — sustained dissonance)
+      - sync low + quality high = stable resonance (companion paradigm
+        ideal: Baddle settled, facets coherent)
+      - sync low + quality low = transitional smooth (between attractors,
+        не stuck)
+
+    Returns:
+        {
+            "label": str,        # nearest attractor name (e.g. "Поток")
+            "key": str,           # attractor key (e.g. "flow")
+            "emoji": str,
+            "distance": float,    # L2 distance в 5D chem space
+            "quality": float,     # 1 - distance/sqrt(5) ∈ [0, 1]
+        }
+    """
+    from .user_state_map import nearest_named_state
+    user = rgk.user
+    nearest = nearest_named_state(
+        da=float(user.gain.value),
+        s=float(user.hyst.value),
+        ne=float(user.aperture.value),
+        ach=float(user.plasticity.value),
+        gaba=float(user.damping.value),
+    )
+    distance = float(nearest.get("distance", 0.0))
+    # Max distance в [0,1]^5 = sqrt(5) ≈ 2.236
+    quality = max(0.0, 1.0 - distance / (5.0 ** 0.5))
+    return {
+        "label": nearest.get("label", ""),
+        "key": nearest.get("key", ""),
+        "emoji": nearest.get("emoji", ""),
+        "distance": distance,
+        "quality": round(quality, 4),
+    }
+
+
 def compute_sync_regime(rgk) -> str:
     """Проекция (user.mode, system.mode, levels) → 4-метка симбиоза.
 

@@ -166,3 +166,71 @@ def test_apathic_false_at_hyperresonance():
     r.user.hyst.value = 0.4
     r.user.damping.value = 0.4
     assert is_apathic(r) is False
+
+
+# ── compute_resonance_quality (Wave 3, single-resonator paradigm) ─────────
+
+def test_resonance_quality_returns_expected_dict_structure():
+    from src.substrate.baddle_observation import compute_resonance_quality
+    r = РГК()
+    result = compute_resonance_quality(r)
+    assert set(result.keys()) >= {"label", "key", "emoji", "distance", "quality"}
+    assert isinstance(result["label"], str)
+    assert isinstance(result["distance"], float)
+    assert 0.0 <= result["quality"] <= 1.0
+
+
+def test_resonance_quality_at_flow_attractor():
+    """Setting chem к flow profile → ближайший attractor key='flow'."""
+    from src.substrate.baddle_observation import compute_resonance_quality
+    r = РГК()
+    # Flow profile from user_state_map._STATES:
+    # ("flow", 0.70, 0.60, 0.60, 0.70, 0.50, ...)
+    r.user.gain.value = 0.70       # DA
+    r.user.hyst.value = 0.60        # 5HT
+    r.user.aperture.value = 0.60    # NE
+    r.user.plasticity.value = 0.70  # ACh
+    r.user.damping.value = 0.50     # GABA
+    result = compute_resonance_quality(r)
+    assert result["key"] == "flow"
+    assert result["quality"] > 0.9  # Very close к attractor
+
+
+def test_resonance_quality_at_overload_attractor():
+    """Setting chem к overload profile → key='overload'."""
+    from src.substrate.baddle_observation import compute_resonance_quality
+    r = РГК()
+    # Overload: (0.50, 0.20, 1.00, 0.50, 0.15)
+    r.user.gain.value = 0.50
+    r.user.hyst.value = 0.20
+    r.user.aperture.value = 1.00
+    r.user.plasticity.value = 0.50
+    r.user.damping.value = 0.15
+    result = compute_resonance_quality(r)
+    assert result["key"] == "overload"
+
+
+def test_resonance_quality_far_from_attractors_lower():
+    """Centroid (0.5 across axes) — finds nearest but не perfect match.
+
+    Quality monotone: closer к attractor → higher quality. Far state
+    has measurable distance > 0.1.
+    """
+    from src.substrate.baddle_observation import compute_resonance_quality
+    r = РГК()
+    r.user.gain.value = 0.5
+    r.user.hyst.value = 0.5
+    r.user.aperture.value = 0.5
+    r.user.plasticity.value = 0.5
+    r.user.damping.value = 0.5
+    result = compute_resonance_quality(r)
+    assert 0.0 <= result["quality"] <= 1.0
+    assert result["distance"] > 0.1   # Not zero — между attractors
+    # Quality strictly less than perfect flow position
+    r.user.gain.value = 0.70
+    r.user.hyst.value = 0.60
+    r.user.aperture.value = 0.60
+    r.user.plasticity.value = 0.70
+    r.user.damping.value = 0.50
+    perfect = compute_resonance_quality(r)
+    assert result["quality"] < perfect["quality"]
