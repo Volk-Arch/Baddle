@@ -2218,12 +2218,8 @@ select {
   flex-shrink: 0;
   transition: filter 0.6s ease;
 }
-.cone-side-user svg {
-  /* Тёплая обводка — отражает «человеческую сторону» каскада. */
-  filter: drop-shadow(0 0 14px rgba(251, 191, 36, 0.22));
-}
 .cone-side-baddle svg {
-  /* Холодная обводка — машинная сторона. */
+  /* Single resonator cone (Wave 5 — dropped cone-side-user dual). */
   filter: drop-shadow(0 0 14px rgba(129, 140, 248, 0.25));
 }
 .cone-side-baddle.thinking svg {

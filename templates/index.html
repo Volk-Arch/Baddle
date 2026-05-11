@@ -43,19 +43,16 @@
          3. Toolbar внизу (Check-in / Sparkline / Sync-график / Timeline / Weekly / Камера) -->
     <div class="baddle-sub-page" data-sub-page="dashboard" style="display:none">
 
-    <!-- 1. Cognitive cone block — каскад зеркал: ТЫ (как мыслишь) ↔ BADDLE (что думает в ответ).
-         User: aperture (NE) → ширина, named_state → цвет, frequency_regime → длина horizon.
-         Baddle: precision → раствор + длина, state → цвет, pulse когда думает, dual cones при pump. -->
-    <div id="dash-cone-block" class="dash-cone-block" title="Каскад зеркал. Слева — твой когнитивный конус (как ты мыслишь сейчас). Справа — Baddle (что думает в ответ). Резонанс = совпадение формы и ритма.">
+    <!-- 1. Cognitive cone block — single Baddle resonator state cone.
+         Shape from aperture (NE width) + frequency_regime (length); color
+         from 8-region РГК map (named_state); pulse когда думает; dual
+         cones при pump (cognitive bridge mode).
+         См. docs/wave-paradigm.md § Single resonator architecture. -->
+    <div id="dash-cone-block" class="dash-cone-block" title="Резонатор Baddle. Форма отражает текущее состояние: ширина по aperture (NE), длина по frequency_regime, цвет по 8-region РГК map. Settledness в clear attractor → устойчивая форма; transitional → forme drifts.">
       <div class="cone-pair">
-        <div class="cone-side cone-side-user">
-          <svg id="dash-user-cone-svg" viewBox="0 0 200 200" width="120" height="120"></svg>
-          <div class="cone-side-label">🧍 ТЫ</div>
-          <div class="cone-side-state" id="dash-user-cone-state">—</div>
-        </div>
         <div class="cone-side cone-side-baddle">
-          <svg id="dash-cone-svg" viewBox="0 0 200 200" width="120" height="120"></svg>
-          <div class="cone-side-label">🎭 BADDLE</div>
+          <svg id="dash-cone-svg" viewBox="0 0 200 200" width="180" height="180"></svg>
+          <div class="cone-side-label">🌊 РЕЗОНАТОР</div>
           <div class="cone-side-state" id="dash-cone-state">—</div>
         </div>
       </div>
@@ -71,10 +68,14 @@
       </div>
     </div>
 
-    <!-- 2. 3-card row: ТЫ ↔ СИНХРОН ↔ BADDLE (каскад зеркал, см. docs/world-model.md) -->
+    <!-- 2. 3-card row: input-driven facet · coherence · intrinsic facet
+         (Wave 5 paradigm transition: prior labels «ТЫ ↔ СИНХРОН ↔ BADDLE»
+         from bilateral cascade зеркал era kept temporarily для UI continuity;
+         layout/labels refactor pending — см. docs/wave-paradigm.md
+         § Single resonator architecture). -->
     <div id="assist-neurochem" class="assist-neurochem assist-neurochem-labeled state-row">
-      <!-- ═ 🧍 ТЫ side ═ -->
-      <div class="neuro-side-card neuro-user-card" title="Твоё состояние: питается HRV, таймингами, feedback'ом">
+      <!-- ═ 🧍 Input-driven facet side ═ -->
+      <div class="neuro-side-card neuro-user-card" title="Входная facet Baddle's резонатора: обновляется от HRV, таймингов, feedback'а (все каналы что push Baddle's state).">
         <div class="neuro-side-header">
           <span class="neuro-side-title">🧍 ТЫ</span>
           <div class="neuro-side-chips">
@@ -146,17 +147,17 @@
         </div>
       </div>
 
-      <!-- ═ 🌊 СИНХРОН (середина: связь юзер ↔ Baddle) ═
-           Симбиоз = ‖user − system‖ в 4D нейрохимии. Прайм-директива.
-           Резонанс = (DA·NE·ACh)/(5HT·GABA), Phase D balance().
-           R/C = Counter-wave bit (Правило 7) — резонатор активно компенсирует. -->
-      <div class="neuro-side-card neuro-sync-card" title="Связь: насколько ТЫ и BADDLE звучат на одной волне. Симбиоз — Friston-метрика расстояния. Резонанс — мультипликативная формула баланса.">
+      <!-- ═ 🌊 Coherence middle: between input-driven и intrinsic facets ═
+           sync_error = ‖input − intrinsic‖ в 5D chem (Baddle's stabilization
+           quality, прайм-директива). Резонанс = (DA·NE·ACh)/(5HT·GABA),
+           balance(). R/C = Counter-wave bit (резонатор активно компенсирует). -->
+      <div class="neuro-side-card neuro-sync-card" title="Когерентность между facets резонатора. sync_error — distance в 5D chem пространстве (stabilization quality). Резонанс — balance() formula.">
         <div class="neuro-side-header">
           <span class="neuro-side-title">🌊 СИНХРОН</span>
         </div>
-        <!-- Симбиоз: regime + sync% (был status-strip card #1) -->
-        <div class="sync-block" title="Симбиоз: близость ТЫ↔BADDLE в 5D chem-пространстве (DA/5HT/NE/ACh/GABA). Прайм-директива.">
-          <div class="sync-block-label">Симбиоз <span class="sync-block-tech">‖user − system‖</span></div>
+        <!-- sync_error: regime + value (Baddle's stabilization quality) -->
+        <div class="sync-block" title="sync_error: distance между input-driven и intrinsic facets в 5D chem-пространстве (DA/5HT/NE/ACh/GABA). Прайм-директива (Wave 3 reimpl: stabilization quality).">
+          <div class="sync-block-label">Симбиоз <span class="sync-block-tech">‖input − intrinsic‖</span></div>
           <div class="sync-block-value" id="dash-sync-regime">—</div>
           <div class="sync-block-sub" id="dash-sync-error">sync —</div>
           <!-- Per-axis расхождение (5D chem). Большая площадь = больше desync.
