@@ -1,0 +1,74 @@
+"""Phase dynamics — Kuramoto coupling на phase oscillators.
+
+dθ_i/dt = ω_i + Σ_j K_ij · sin(θ_j - θ_i) + σ · dW
+
+Phase oscillators living в state_vector.body[]. Updated separately от Langevin
+step on amplitudes (chem, aux) — phases не Hopfield-style (unit circle, не
+amplitude in [0,1]).
+
+См. ../../docs/target-architecture.md § Layer 1 — body rhythm phases.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from .state_vector import BODY_PHASES, StateVector
+
+
+class PhaseDynamics:
+    """Kuramoto-style coupling на body phases.
+
+    K_ij — symmetric coupling matrix. ω_i — intrinsic velocities (моtopological).
+    """
+
+    def __init__(
+        self,
+        n_phases: int | None = None,
+        seed: int = 42,
+        intrinsic_scale: float = 0.1,
+        coupling_scale: float = 0.1,
+    ):
+        n = n_phases if n_phases is not None else len(BODY_PHASES)
+        rng = np.random.default_rng(seed)
+        self.omega = rng.standard_normal(n) * intrinsic_scale
+        K = rng.standard_normal((n, n)) * coupling_scale
+        K = (K + K.T) / 2
+        np.fill_diagonal(K, 0.0)
+        self.K = K
+
+    def step(
+        self,
+        phases: np.ndarray,
+        dt: float = 0.01,
+        sigma: float = 0.0,
+        rng: np.random.Generator | None = None,
+    ) -> np.ndarray:
+        """One Kuramoto step. Returns new phases ∈ [0, 2π)."""
+        if rng is None:
+            rng = np.random.default_rng()
+        diff = phases[None, :] - phases[:, None]
+        sin_diff = np.sin(diff)
+        coupling_term = (self.K * sin_diff).sum(axis=1)
+        drive = self.omega + coupling_term
+        new_phases = phases + drive * dt
+        if sigma > 0:
+            new_phases = new_phases + sigma * np.sqrt(dt) * rng.standard_normal(phases.shape)
+        return new_phases % (2 * np.pi)
+
+
+def kuramoto_order_parameter(phases: np.ndarray) -> float:
+    """R = |⟨e^iφ⟩| ∈ [0, 1]. 1 = perfect sync, 0 = uniform scatter."""
+    return float(np.abs(np.exp(1j * phases).mean()))
+
+
+def evolve_body_phases(
+    state: StateVector,
+    phase_dyn: PhaseDynamics,
+    dt: float = 0.01,
+    sigma: float = 0.0,
+    rng: np.random.Generator | None = None,
+) -> StateVector:
+    """Evolve body phases of state via PhaseDynamics. Chem/aux untouched."""
+    new_body = phase_dyn.step(state.body, dt=dt, sigma=sigma, rng=rng)
+    return StateVector(chem=state.chem.copy(), aux=state.aux.copy(), body=new_body)
