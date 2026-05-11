@@ -60,23 +60,34 @@
           <label>URL
             <input id="cfg-url" type="text" placeholder="http://localhost:1234">
           </label>
-          <label>Model
-            <input id="cfg-model" type="text" placeholder="(auto)">
-          </label>
           <label>API key
             <input id="cfg-key" type="password" placeholder="sk-...">
+          </label>
+          <div class="load-row">
+            <button id="cfg-load-llm" class="load-btn" type="button">Load models</button>
+            <span id="cfg-load-llm-status" class="muted"></span>
+          </div>
+          <label>Model
+            <select id="cfg-model-select">
+              <option value="">— select after load —</option>
+            </select>
           </label>
         </div>
       </div>
       <div class="settings-section">
         <h3>Embedding</h3>
         <div class="settings-grid">
+          <div class="load-row">
+            <button id="cfg-load-embed" class="load-btn" type="button">Load presets</button>
+            <span id="cfg-load-embed-status" class="muted"></span>
+          </div>
           <label>Model
-            <input id="cfg-embed-model" type="text"
-                   placeholder="all-MiniLM-L6-v2">
+            <select id="cfg-embed-select">
+              <option value="">— select after load —</option>
+            </select>
           </label>
-          <p class="hint muted">sentence-transformers model name.
-            Changing reloads encoder (≥10s download если новая модель).</p>
+          <p class="hint muted">sentence-transformers preset. Changing
+            reloads encoder (≥10s download если новая модель).</p>
         </div>
       </div>
       <div class="settings-footer">
@@ -211,6 +222,22 @@
             <g id="w-cells"></g>
             <g id="w-labels"></g>
           </svg>
+        </section>
+
+        <section id="wave-thinking-panel" class="full-width">
+          <h2>Wave thinking <span class="muted">continuous resonance · what substrate currently «hears»</span></h2>
+          <div class="thinking-row">
+            <span class="thinking-label">memory size</span>
+            <span class="thinking-value" id="thinking-mem-size">—</span>
+          </div>
+          <h3 class="sub-section-label">Top resonance (sub-threshold PhaseMemory)</h3>
+          <div id="thinking-matches" class="thinking-matches">
+            <div class="muted" style="padding:8px">—</div>
+          </div>
+          <h3 class="sub-section-label">Recent interventions</h3>
+          <div id="thinking-interventions" class="thinking-interventions">
+            <div class="muted" style="padding:8px">—</div>
+          </div>
         </section>
 
         <section id="events-panel">

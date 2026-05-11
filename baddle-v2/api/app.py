@@ -63,6 +63,66 @@ def api_chat():
     })
 
 
+@app.route("/api/llm/models", methods=["POST"])
+def api_llm_models():
+    """Fetch available models от LLM server. Body: {api_url, api_key?}.
+
+    Calls OpenAI-compatible GET /v1/models. Returns {ok, models: [...]} or
+    {ok: False, error}. Lets settings UI populate dropdown without manual typing.
+    """
+    import json as _json
+    import urllib.error
+    import urllib.request
+
+    data = request.get_json(silent=True) or {}
+    api_url = (data.get("api_url") or "").strip()
+    api_key = (data.get("api_key") or "").strip()
+    if not api_url:
+        return jsonify({"ok": False, "error": "api_url required"}), 400
+    url = api_url.rstrip("/")
+    if not url.endswith("/v1"):
+        url = url + "/v1"
+    url = url + "/models"
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=10.0) as resp:
+            d = _json.loads(resp.read().decode("utf-8"))
+    except urllib.error.URLError as e:
+        return jsonify({"ok": False, "error": f"fetch failed: {e}"})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)})
+    items = d.get("data") or d.get("models") or []
+    model_ids = sorted(
+        m.get("id") if isinstance(m, dict) else str(m)
+        for m in items
+        if (isinstance(m, dict) and m.get("id")) or isinstance(m, str)
+    )
+    return jsonify({"ok": True, "models": model_ids})
+
+
+# Suggested sentence-transformer embedding models. Не fetched live — HF Hub
+# doesn't expose simple list endpoint. Keep curated.
+EMBEDDING_PRESETS = [
+    "all-MiniLM-L6-v2",
+    "all-mpnet-base-v2",
+    "paraphrase-multilingual-MiniLM-L12-v2",
+    "paraphrase-multilingual-mpnet-base-v2",
+    "intfloat/multilingual-e5-small",
+    "intfloat/multilingual-e5-base",
+    "BAAI/bge-small-en-v1.5",
+    "BAAI/bge-m3",
+]
+
+
+@app.route("/api/embedding/models", methods=["GET"])
+def api_embedding_models():
+    """Curated sentence-transformer presets для embedding settings."""
+    return jsonify({"ok": True, "models": EMBEDDING_PRESETS})
+
+
 @app.route("/api/config", methods=["GET", "POST"])
 def api_config():
     """Get/set LLM + embedding config. Live runtime mutation."""
@@ -236,6 +296,14 @@ def api_feedback():
     )
     rt.sensor_stream.push(reading)
     return jsonify({"ok": True, "stream_size": len(rt.sensor_stream)})
+
+
+@app.route("/api/wave/thinking")
+def api_wave_thinking():
+    """Continuous resonance: what wave engine «hears» в PhaseMemory + recent
+    events + active interventions. V1 had a Wave Thoughts sub-tab с this."""
+    top_k = max(1, min(20, int(request.args.get("top_k", 5))))
+    return jsonify(get_runtime().wave_thinking(top_k=top_k))
 
 
 @app.route("/api/imagine", methods=["POST"])

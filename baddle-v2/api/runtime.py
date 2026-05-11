@@ -356,6 +356,54 @@ class Runtime:
             for n in nodes
         ]
 
+    def wave_thinking(self, top_k: int = 5) -> dict[str, Any]:
+        """V1-style continuous resonance — what the wave engine currently
+        «hears» in PhaseMemory at sub-threshold (no min_age filter, no
+        recall_min_similarity gate).
+
+        These matches don't fire recall WaveEvents but indicate what
+        patterns are passively resonating с the current phase configuration.
+        Plus recent observer events + Generator interventions.
+        """
+        import numpy as _np
+
+        body = self.loop.state.body
+        tw_phases = self.substrate.timewaves.phases()
+        combined = _np.concatenate([body, tw_phases])
+
+        memory = self.substrate.phase_memory
+        memory_size = len(memory)
+        matches: list[dict] = []
+        if memory_size > 0:
+            try:
+                results = memory.retrieve(
+                    combined, top_k=top_k, min_similarity=0.0,
+                )
+                now = self.loop.ts
+                for _idx, sim, snap in results:
+                    matches.append({
+                        "similarity": float(sim),
+                        "age_seconds": float(max(0.0, now - snap.ts)),
+                        "stored_ts": float(snap.ts),
+                        "context": dict(snap.context or {}),
+                    })
+            except Exception:
+                pass
+
+        return {
+            "memory_size": memory_size,
+            "matches": matches,
+            "current_coherence": float(
+                self.loop.state.body.shape[0] > 0 and float(
+                    _np.abs(_np.exp(1j * combined).mean()) if len(combined)
+                    else 0.0
+                ) or 0.0
+            ),
+            "recent_events": list(self._recent_events[-10:]),
+            "recent_interventions": list(self._recent_interventions[-5:]),
+            "tick": self.loop.tick_count,
+        }
+
     def imagine(
         self,
         n_steps: int = 10,

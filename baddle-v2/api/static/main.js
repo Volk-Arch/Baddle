@@ -553,11 +553,12 @@ const BODY_PHASE_COLORS = ['#22d3ee', '#f87171', '#a78bfa'];
 
 async function loadWave() {
   try {
-    const [stateR, thR, tlR, cR] = await Promise.all([
+    const [stateR, thR, tlR, cR, wtR] = await Promise.all([
       fetch('/api/state'),
       fetch('/api/wave-thoughts?limit=30'),
       fetch('/api/timeline?limit=50'),
       fetch('/api/couplings'),
+      fetch('/api/wave/thinking?top_k=5'),
     ]);
     const stateD = await stateR.json();
     renderCone(stateD);
@@ -570,7 +571,50 @@ async function loadWave() {
     renderTimeline((await tlR.json()).timeline || []);
     const cD = await cR.json();
     renderWHeatmap(cD.w || []);
+    renderWaveThinking(await wtR.json());
   } catch (e) { console.error(e); }
+}
+
+function renderWaveThinking(d) {
+  if (!d) return;
+  const memSize = document.getElementById('thinking-mem-size');
+  if (memSize) memSize.textContent = String(d.memory_size || 0);
+  const matchesEl = document.getElementById('thinking-matches');
+  if (matchesEl) {
+    if (!d.matches || !d.matches.length) {
+      matchesEl.innerHTML = '<div class="muted" style="padding:8px">(memory empty или no matches above floor)</div>';
+    } else {
+      matchesEl.innerHTML = d.matches.map(m => {
+        const ageStr = m.age_seconds < 60
+          ? `${m.age_seconds.toFixed(1)}s`
+          : `${(m.age_seconds / 60).toFixed(1)}m`;
+        const simPct = Math.max(0, Math.min(1, m.similarity)) * 100;
+        return `
+          <div class="resonance-row">
+            <span class="resonance-sim">${m.similarity.toFixed(2)}</span>
+            <div class="thinking-bar">
+              <div class="thinking-bar-fill" style="width:${simPct.toFixed(0)}%"></div>
+            </div>
+            <span class="resonance-age">age ${ageStr}</span>
+            <span class="resonance-context">tick ${m.stored_ts.toFixed(1)}</span>
+          </div>`;
+      }).join('');
+    }
+  }
+  const intvEl = document.getElementById('thinking-interventions');
+  if (intvEl) {
+    const intvs = d.recent_interventions || [];
+    if (!intvs.length) {
+      intvEl.innerHTML = '<div class="muted" style="padding:8px">(no recent interventions)</div>';
+    } else {
+      intvEl.innerHTML = intvs.slice().reverse().map(i => `
+        <div class="intv-row">
+          <span class="intv-kind">${escapeHtml(i.kind)}</span>
+          <span class="intv-urgency">urg ${(i.urgency || 0).toFixed(2)}</span>
+          <span class="intv-ts">t=${(i.ts || 0).toFixed(1)}</span>
+        </div>`).join('');
+    }
+  }
 }
 
 function renderPhaseCoherence(s) {
@@ -1052,16 +1096,76 @@ async function submitFeedback(nodeId, rating, upBtn, downBtn) {
 }
 
 // Settings
+function _ensureSelectHasOption(sel, value) {
+  if (!sel || !value) return;
+  const exists = Array.from(sel.options).some(o => o.value === value);
+  if (!exists) {
+    const opt = document.createElement('option');
+    opt.value = value; opt.textContent = value;
+    sel.appendChild(opt);
+  }
+  sel.value = value;
+}
+
 async function loadConfig() {
   try {
     const r = await fetch('/api/config');
     const d = await r.json();
     document.getElementById('cfg-url').value = d.api_url || '';
-    document.getElementById('cfg-model').value = d.model || '';
-    document.getElementById('cfg-embed-model').value = d.embedding_model || '';
+    _ensureSelectHasOption(document.getElementById('cfg-model-select'), d.model || '');
+    _ensureSelectHasOption(document.getElementById('cfg-embed-select'), d.embedding_model || '');
     document.getElementById('cfg-status').textContent = d.api_key_set ? '(key set)' : '(no key)';
     return d;
   } catch (e) { console.error(e); return null; }
+}
+
+async function loadLlmModels() {
+  const url = document.getElementById('cfg-url').value.trim();
+  const key = document.getElementById('cfg-key').value.trim();
+  const status = document.getElementById('cfg-load-llm-status');
+  const sel = document.getElementById('cfg-model-select');
+  if (!url) { status.textContent = '⚠ URL required'; return; }
+  status.textContent = 'loading...';
+  try {
+    const r = await fetch('/api/llm/models', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({api_url: url, api_key: key}),
+    });
+    const d = await r.json();
+    if (!d.ok) { status.textContent = '⚠ ' + (d.error || 'failed'); return; }
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">— pick —</option>';
+    for (const m of d.models) {
+      const opt = document.createElement('option');
+      opt.value = m; opt.textContent = m;
+      sel.appendChild(opt);
+    }
+    if (prev && d.models.includes(prev)) sel.value = prev;
+    status.textContent = `✓ ${d.models.length} models`;
+  } catch (e) {
+    status.textContent = '⚠ ' + e.message;
+  }
+}
+
+async function loadEmbedPresets() {
+  const status = document.getElementById('cfg-load-embed-status');
+  const sel = document.getElementById('cfg-embed-select');
+  status.textContent = 'loading...';
+  try {
+    const r = await fetch('/api/embedding/models');
+    const d = await r.json();
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">— pick —</option>';
+    for (const m of d.models) {
+      const opt = document.createElement('option');
+      opt.value = m; opt.textContent = m;
+      sel.appendChild(opt);
+    }
+    if (prev && d.models.includes(prev)) sel.value = prev;
+    status.textContent = `✓ ${d.models.length} presets`;
+  } catch (e) {
+    status.textContent = '⚠ ' + e.message;
+  }
 }
 
 async function refreshLlmStatus() {
@@ -1092,8 +1196,8 @@ async function refreshLlmStatus() {
 async function saveConfig() {
   const data = {
     api_url: document.getElementById('cfg-url').value.trim(),
-    model: document.getElementById('cfg-model').value.trim(),
-    embedding_model: document.getElementById('cfg-embed-model').value.trim(),
+    model: document.getElementById('cfg-model-select').value,
+    embedding_model: document.getElementById('cfg-embed-select').value,
   };
   const key = document.getElementById('cfg-key').value.trim();
   if (key) data.api_key = key;
@@ -1144,6 +1248,12 @@ document.getElementById('cfg-save').addEventListener('click', async () => {
   await saveConfig();
   await refreshLlmStatus();
 });
+
+const loadLlmBtn = document.getElementById('cfg-load-llm');
+if (loadLlmBtn) loadLlmBtn.addEventListener('click', loadLlmModels);
+
+const loadEmbedBtn = document.getElementById('cfg-load-embed');
+if (loadEmbedBtn) loadEmbedBtn.addEventListener('click', loadEmbedPresets);
 
 // Background auto-tick lives на server (run.py starts daemon thread).
 // UI просто polls /api/state каждые N ms к refresh display.
