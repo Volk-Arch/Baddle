@@ -39,12 +39,26 @@ class Substrate:
     phase_memory: PhaseMemory
 
     @classmethod
-    def fresh(cls, seed: int = 42, sync_time_to_now: bool = False) -> "Substrate":
-        """Cold-start substrate. WaveObserver wired к PhaseMemory."""
+    def fresh(
+        cls,
+        seed: int = 42,
+        sync_time_to_now: bool = False,
+        biology_couplings: bool = True,
+    ) -> "Substrate":
+        """Cold-start substrate. WaveObserver wired к PhaseMemory.
+
+        biology_couplings=True (default) → CouplingMatrix.biology_init() —
+        neurotransmitter interactions encoded в w_ij (DA-5HT antagonism etc.).
+        False → random Gaussian baseline.
+        """
         memory = PhaseMemory()
+        if biology_couplings:
+            couplings = CouplingMatrix.biology_init()
+        else:
+            couplings = CouplingMatrix(n_units=StateVector.n_units(), seed=seed)
         return cls(
             posteriors=make_default_posteriors(),
-            couplings=CouplingMatrix(n_units=StateVector.n_units(), seed=seed),
+            couplings=couplings,
             phase_dynamics=PhaseDynamics(seed=seed),
             wave_observer=WaveObserver(memory=memory),
             timewaves=TimeWaves(sync_to_now=sync_time_to_now),
