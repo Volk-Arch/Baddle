@@ -7,7 +7,7 @@ Tick = predict → MainLoop step → PE → Generator update → CounterWave app
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, Optional
 
 from adapters.hrv_simulator import HRVSimulator
 from adapters.text import TextEncoder
@@ -21,6 +21,7 @@ from process.dispatcher import Dispatcher, signal_from_wave_event
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.mode_blender import blend, render_blend
+from process.scout import scout as scout_fn
 from sensors.stream import SensorStream
 
 
@@ -83,6 +84,13 @@ class Runtime:
                 self._recent_events = self._recent_events[-100:]
             if len(self._recent_interventions) > 50:
                 self._recent_interventions = self._recent_interventions[-50:]
+
+    def scout(self) -> Optional[int]:
+        """Run one scout cycle. Returns new node_id или None."""
+        return scout_fn(
+            self.graph, self.text_encoder, self.llm_gateway,
+            self.substrate, self.loop.state,
+        )
 
     def chat(self, text: str) -> tuple[str, dict]:
         """Chat round. Returns (response, state_snapshot)."""

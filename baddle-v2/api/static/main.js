@@ -206,6 +206,27 @@ document.getElementById('tick-btn-100').addEventListener('click', () => tick(100
 document.getElementById('feedback-positive').addEventListener('click', () => pushFeedback(0.9));
 document.getElementById('feedback-negative').addEventListener('click', () => pushFeedback(0.1));
 
+document.getElementById('scout-btn').addEventListener('click', async () => {
+  const btn = document.getElementById('scout-btn');
+  btn.disabled = true;
+  btn.textContent = '🔭 …';
+  try {
+    const r = await fetch('/api/scout', {method: 'POST'});
+    const d = await r.json();
+    if (d.ok) {
+      appendChat('baddle', `[scout · novelty ${d.novelty}] ${d.text}`);
+    } else {
+      appendChat('error', d.reason || d.error || 'scout returned nothing');
+    }
+    await refreshState();
+  } catch (e) {
+    appendChat('error', e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🔭 Scout';
+  }
+});
+
 document.getElementById('hrv-sim-btn').addEventListener('click', async () => {
   const r = await fetch('/api/state');
   const s = await r.json();

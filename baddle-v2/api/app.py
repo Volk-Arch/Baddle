@@ -80,6 +80,26 @@ def api_config():
     })
 
 
+@app.route("/api/scout", methods=["POST"])
+def api_scout():
+    """Trigger Scout — LLM generates adjacent thought, add к graph if novel."""
+    rt = get_runtime()
+    try:
+        nid = rt.scout()
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 503
+    if nid is None:
+        return jsonify({"ok": False, "reason": "no_novelty_or_no_candidates"})
+    node = rt.graph.get_node(nid)
+    return jsonify({
+        "ok": True,
+        "node_id": nid,
+        "text": node.text if node else "",
+        "novelty": (node.extras or {}).get("novelty"),
+        "seed_node_id": (node.extras or {}).get("seed_node_id"),
+    })
+
+
 @app.route("/api/hrv-sim", methods=["POST"])
 def api_hrv_sim():
     """Toggle HRV simulator. Body: {action: 'start'|'stop'}."""
