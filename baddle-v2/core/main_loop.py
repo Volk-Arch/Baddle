@@ -30,6 +30,10 @@ class MainLoop:
 
     State vector S — ephemeral (settles в landscape each tick). Slow params
     (posteriors, couplings, phase K, observer history, time) — в `substrate`.
+
+    Path A HRV phase injection (optional): RR readings от sensor_stream
+    extracted into body[0] (breath) и body[1] (hr) перед Kuramoto step.
+    Enable via `enable_hrv_path_a=True`.
     """
 
     def __init__(
@@ -40,6 +44,8 @@ class MainLoop:
         anchor: float = 1.0,
         sigma_amp: float = 0.05,
         sigma_phase: float = 0.0,
+        enable_hrv_path_a: bool = False,
+        hrv_window_rrs: int = 100,
     ):
         self.substrate = substrate
         self.state = state if state is not None else StateVector()
@@ -47,6 +53,8 @@ class MainLoop:
         self.anchor = anchor
         self.sigma_amp = sigma_amp
         self.sigma_phase = sigma_phase
+        self.enable_hrv_path_a = enable_hrv_path_a
+        self.hrv_window_rrs = hrv_window_rrs
         self.ts: float = 0.0
         self.tick_count: int = 0
         self._last_seen_ts: float = -float("inf")
@@ -87,7 +95,12 @@ class MainLoop:
         # 6. TimeWaves advance
         self.substrate.timewaves.step(dt)
 
-        # 7. Wave observer (body phases + TimeWaves combined)
+        # 7. Path A — inject HRV phases (overwrites body[0,1] после dynamics)
+        # When sensor data available, sensor wins. Иначе body evolves через Kuramoto.
+        if self.enable_hrv_path_a:
+            self._inject_hrv_phases()
+
+        # 8. Wave observer (body phases + TimeWaves combined)
         all_phases = np.concatenate([
             self.state.body,
             self.substrate.timewaves.phases(),
@@ -105,6 +118,30 @@ class MainLoop:
             "state": self.state,
             "events": events,
         }
+
+    def _inject_hrv_phases(self) -> None:
+        """Path A — extract phases от recent RR readings → state.body[0,1]."""
+        from adapters.hrv_phase import breath_phase_from_rr, hr_phase_from_rr
+
+        rr_readings = self.sensor_stream.recent(kinds={"rr_event"})
+        rr_values: list[float] = []
+        for r in rr_readings[-self.hrv_window_rrs:]:
+            v = r.metrics.get("rr")
+            if v is not None:
+                rr_values.append(float(v))
+        if not rr_values:
+            return
+
+        new_body = self.state.body.copy()
+        new_body[1] = hr_phase_from_rr(rr_values, current_phase=float(new_body[1]))
+        breath = breath_phase_from_rr(rr_values)
+        if breath is not None:
+            new_body[0] = breath
+        self.state = StateVector(
+            chem=self.state.chem.copy(),
+            aux=self.state.aux.copy(),
+            body=new_body,
+        )
 
     def run_steps(
         self,
