@@ -12,10 +12,33 @@
       <strong>Baddle v2</strong>
       <span id="state-label">—</span>
     </div>
-    <div id="counts">—</div>
+    <div>
+      <span id="counts">—</span>
+      <button id="settings-toggle" class="icon-btn" title="Settings">⚙</button>
+    </div>
   </header>
 
+  <section id="settings-panel" class="full-width" hidden>
+    <h2>LLM config</h2>
+    <div class="settings-row">
+      <label>URL <input id="cfg-url" type="text" placeholder="http://localhost:1234"></label>
+      <label>Model <input id="cfg-model" type="text" placeholder="(auto)"></label>
+      <label>API key <input id="cfg-key" type="password" placeholder="sk-..."></label>
+      <button id="cfg-save">Save</button>
+      <span id="cfg-status"></span>
+    </div>
+  </section>
+
   <main>
+    <section id="cone-panel">
+      <h2>Resonator</h2>
+      <svg id="cone-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+        <polygon id="cone-shape" points="100,20 60,180 140,180" fill="#3b82f6" opacity="0.6"/>
+        <circle id="cone-center" cx="100" cy="100" r="5" fill="#e4e4e7"/>
+      </svg>
+      <div id="cone-label">—</div>
+    </section>
+
     <section id="chem-panel">
       <h2>Chem axes</h2>
       <div id="chem-bars"></div>

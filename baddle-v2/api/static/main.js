@@ -1,11 +1,33 @@
 const CHEM_NAMES = ['gain', 'hyst', 'aperture', 'plasticity', 'damping'];
 const AUX_NAMES = ['valence', 'agency', 'burnout'];
+const STATE_COLORS = {
+  flow: '#22d3ee',
+  focus: '#3b82f6',
+  stable: '#71717a',
+  explore: '#a78bfa',
+  overload: '#ef4444',
+  apathy: '#52525b',
+  burnout: '#7f1d1d',
+  insight: '#fbbf24',
+};
 let autoTickInterval = null;
 
 async function refreshState() {
   try {
     const r = await fetch('/api/state');
     renderState(await r.json());
+  } catch (e) { console.error(e); }
+}
+
+async function loadChatHistory() {
+  try {
+    const r = await fetch('/api/chat-history?limit=50');
+    const d = await r.json();
+    const hist = document.getElementById('chat-history');
+    hist.innerHTML = '';
+    for (const m of d.messages || []) {
+      appendChat(m.role, m.text);
+    }
   } catch (e) { console.error(e); }
 }
 
@@ -23,12 +45,39 @@ function renderBar(name, val, posterior, klass) {
     </div>`;
 }
 
+function renderCone(s) {
+  // Aperture (idx 2) — wider state → wider cone (apex angle)
+  // Map aperture [0,1] → half-angle [10°, 60°]
+  const aperture = s.chem[2];
+  const halfAngle = 10 + aperture * 50;  // degrees
+  const apexY = 20;
+  const baseY = 180;
+  const height = baseY - apexY;
+  const halfBase = height * Math.tan(halfAngle * Math.PI / 180);
+  const apexX = 100;
+  const points = `${apexX},${apexY} ${apexX - halfBase},${baseY} ${apexX + halfBase},${baseY}`;
+  const shape = document.getElementById('cone-shape');
+  shape.setAttribute('points', points);
+  // Color от named_state
+  const color = STATE_COLORS[s.named_state] || '#3b82f6';
+  shape.setAttribute('fill', color);
+  // Center marker offset by valence (y-shift)
+  const valenceY = 100 - (s.aux[0] - 0.5) * 60;  // valence > 0.5 → up
+  const cone = document.getElementById('cone-center');
+  cone.setAttribute('cy', valenceY);
+
+  document.getElementById('cone-label').textContent =
+    `${s.named_state} · aperture ${aperture.toFixed(2)} · valence ${s.aux[0].toFixed(2)}`;
+}
+
 function renderState(s) {
   document.getElementById('state-label').textContent =
     `tick ${s.tick} · ${s.named_state} · balance ${s.balance.toFixed(2)}`;
 
   document.getElementById('counts').textContent =
-    `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} · dispatched: ${s.dispatcher_signals.committed_total} · counter-wave active: ${s.counter_wave_active}`;
+    `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} · dispatched: ${s.dispatcher_signals.committed_total} · cw active: ${s.counter_wave_active}`;
+
+  renderCone(s);
 
   const chem = document.getElementById('chem-bars');
   chem.innerHTML = CHEM_NAMES.map((n, i) => renderBar(n, s.chem[i], s.posteriors[n], '')).join('');
@@ -103,6 +152,38 @@ function appendChat(role, text) {
   hist.scrollTop = hist.scrollHeight;
 }
 
+// Settings
+async function loadConfig() {
+  try {
+    const r = await fetch('/api/config');
+    const d = await r.json();
+    document.getElementById('cfg-url').value = d.api_url || '';
+    document.getElementById('cfg-model').value = d.model || '';
+    document.getElementById('cfg-status').textContent = d.api_key_set ? '(key set)' : '(no key)';
+  } catch (e) { console.error(e); }
+}
+
+async function saveConfig() {
+  const data = {
+    api_url: document.getElementById('cfg-url').value.trim(),
+    model: document.getElementById('cfg-model').value.trim(),
+  };
+  const key = document.getElementById('cfg-key').value.trim();
+  if (key) data.api_key = key;
+  try {
+    const r = await fetch('/api/config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(data),
+    });
+    const d = await r.json();
+    document.getElementById('cfg-status').textContent = d.api_key_set ? '✓ saved (key set)' : '✓ saved';
+    document.getElementById('cfg-key').value = '';
+  } catch (e) {
+    document.getElementById('cfg-status').textContent = '⚠ ' + e.message;
+  }
+}
+
 document.getElementById('chat-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const input = document.getElementById('chat-input');
@@ -118,6 +199,17 @@ document.getElementById('tick-btn-100').addEventListener('click', () => tick(100
 document.getElementById('feedback-positive').addEventListener('click', () => pushFeedback(0.9));
 document.getElementById('feedback-negative').addEventListener('click', () => pushFeedback(0.1));
 
+document.getElementById('settings-toggle').addEventListener('click', () => {
+  const panel = document.getElementById('settings-panel');
+  if (panel.hasAttribute('hidden')) {
+    panel.removeAttribute('hidden');
+    loadConfig();
+  } else {
+    panel.setAttribute('hidden', '');
+  }
+});
+document.getElementById('cfg-save').addEventListener('click', saveConfig);
+
 document.getElementById('auto-tick').addEventListener('change', (e) => {
   if (e.target.checked) {
     autoTickInterval = setInterval(() => tick(5), 200);
@@ -127,4 +219,5 @@ document.getElementById('auto-tick').addEventListener('change', (e) => {
   }
 });
 
+loadChatHistory();
 refreshState();
