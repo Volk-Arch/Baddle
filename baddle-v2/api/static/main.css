@@ -777,6 +777,12 @@ button:disabled {
   font-variant-numeric: tabular-nums;
   font-weight: 500;
 }
+.phase-spark {
+  width: 100%;
+  height: 24px;
+  display: block;
+  margin-top: 6px;
+}
 
 /* ── Tabs navigation ────────────────────────────────────────────────── */
 

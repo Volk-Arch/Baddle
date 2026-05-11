@@ -140,12 +140,35 @@ function renderTrajectory(traj) {
   function toPoints(values) {
     return values.map((v, i) => `${xs[i].toFixed(1)},${(H - v * H).toFixed(1)}`).join(' ');
   }
-  document.getElementById('traj-balance').setAttribute('points', toPoints(series.balance));
-  document.getElementById('traj-coherence').setAttribute('points', toPoints(series.coherence));
-  document.getElementById('traj-valence').setAttribute('points', toPoints(series.valence));
+  const tb = document.getElementById('traj-balance');
+  const tc = document.getElementById('traj-coherence');
+  const tv = document.getElementById('traj-valence');
+  if (tb) tb.setAttribute('points', toPoints(series.balance));
+  if (tc) tc.setAttribute('points', toPoints(series.coherence));
+  if (tv) tv.setAttribute('points', toPoints(series.valence));
 
+  // Phase R+D sparklines в Wave tab
+  renderPhaseSparks(traj);
   // Header sparkline — valence trend (compact view)
   renderHeaderSpark(traj);
+}
+
+function renderPhaseSparks(traj) {
+  const rLine = document.getElementById('phase-R-spark');
+  const dLine = document.getElementById('phase-D-spark');
+  if (!rLine && !dLine) return;
+  const recent = traj.slice(-60);
+  const W = 100, H = 24;
+  function mkPoints(getter) {
+    return recent.map((p, i) => {
+      const x = (i / Math.max(1, recent.length - 1)) * W;
+      const v = getter(p);
+      const y = H - Math.max(0, Math.min(1, v)) * (H - 4) - 2;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+  }
+  if (rLine) rLine.setAttribute('points', mkPoints(p => p.coherence ?? 0));
+  if (dLine) dLine.setAttribute('points', mkPoints(p => p.distinctness ?? 0));
 }
 
 function renderHeaderSpark(traj) {

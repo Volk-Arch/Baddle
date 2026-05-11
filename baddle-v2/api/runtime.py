@@ -174,6 +174,7 @@ class Runtime:
                 "ts": self.loop.ts,
                 "balance": balance(self.loop.state),
                 "coherence": float(coh),
+                "distinctness": float(distinctness(self.loop.state.body)),
                 "named_state": named_state(self.loop.state),
                 "pe": pe_mag,
                 "valence": float(self.loop.state.aux[0]),
