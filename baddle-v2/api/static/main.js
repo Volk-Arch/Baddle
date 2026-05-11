@@ -14,6 +14,11 @@ let autoTickInterval = null;
 let currentTab = 'assistant';
 let goalsCache = [];
 
+let eventFilter = 'all';
+let thoughtFilter = 'all';
+let lastEventsRaw = [];
+let lastThoughtsRaw = [];
+
 function selectTab(name) {
   currentTab = name;
   document.querySelectorAll('.tab').forEach(t =>
@@ -24,6 +29,8 @@ function selectTab(name) {
     else c.setAttribute('hidden', '');
   });
   if (name === 'goals') loadGoalsTasks();
+  if (name === 'wave') loadWave();
+  if (name === 'metrics') loadMetrics();
 }
 
 async function refreshState() {
@@ -320,6 +327,221 @@ function appendChat(role, text, nodeId) {
   }
   hist.appendChild(div);
   hist.scrollTop = hist.scrollHeight;
+}
+
+// ── Wave tab ─────────────────────────────────────────────────────────
+
+const BODY_PHASE_NAMES = ['breath', 'hr', 'typing'];
+const BODY_PHASE_COLORS = ['#22d3ee', '#f87171', '#a78bfa'];
+
+async function loadWave() {
+  try {
+    const [stateR, evR, thR, tlR] = await Promise.all([
+      fetch('/api/state'),
+      fetch('/api/state'),  // events come via /api/state.recent_events
+      fetch('/api/wave-thoughts?limit=30'),
+      fetch('/api/timeline?limit=50'),
+    ]);
+    const stateD = await stateR.json();
+    renderPhaseCoherence(stateD);
+    lastEventsRaw = stateD.recent_events || [];
+    renderWaveEvents();
+    const th = (await thR.json()).thoughts || [];
+    lastThoughtsRaw = th;
+    renderThoughts(th);
+    renderTimeline((await tlR.json()).timeline || []);
+  } catch (e) { console.error(e); }
+}
+
+function renderPhaseCoherence(s) {
+  const dots = document.getElementById('phase-dots');
+  const meanEl = document.getElementById('phase-mean');
+  const Rlabel = document.getElementById('phase-R-label');
+  const legend = document.getElementById('phase-legend');
+  if (!dots) return;
+  dots.innerHTML = '';
+  const body = s.body || [];
+  // Mean vector for R (Kuramoto order parameter)
+  let sumX = 0, sumY = 0;
+  for (let i = 0; i < body.length; i++) {
+    const phi = body[i];
+    const x = 90 * Math.cos(phi);
+    const y = 90 * Math.sin(phi);
+    const color = BODY_PHASE_COLORS[i] || '#fbbf24';
+    dots.innerHTML += `<circle class="phase-dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="6" fill="${color}" opacity="0.85"/>`;
+    sumX += Math.cos(phi);
+    sumY += Math.sin(phi);
+  }
+  const n = Math.max(1, body.length);
+  const meanX = (sumX / n) * 90;
+  const meanY = (sumY / n) * 90;
+  const R = Math.sqrt((sumX / n) ** 2 + (sumY / n) ** 2);
+  meanEl.setAttribute('cx', meanX.toFixed(1));
+  meanEl.setAttribute('cy', meanY.toFixed(1));
+  Rlabel.textContent = `R=${R.toFixed(2)}`;
+  document.getElementById('coh-meta').textContent = `R=${R.toFixed(2)}`;
+  // Legend
+  legend.innerHTML = BODY_PHASE_NAMES.map((n, i) =>
+    `<span class="legend-item"><span class="dot" style="background:${BODY_PHASE_COLORS[i]}"></span>${n}</span>`
+  ).join('');
+}
+
+function renderWaveEvents() {
+  const list = document.getElementById('events-list');
+  const meta = document.getElementById('events-meta');
+  if (!list) return;
+  const filtered = eventFilter === 'all'
+    ? lastEventsRaw
+    : lastEventsRaw.filter(e => e.kind === eventFilter);
+  meta.textContent = `(${filtered.length})`;
+  list.innerHTML = '';
+  if (!filtered.length) {
+    list.innerHTML = '<li class="muted" style="padding:8px">(no events)</li>';
+    return;
+  }
+  for (const e of filtered.slice().reverse()) {
+    const li = document.createElement('li');
+    li.className = `event event-${e.kind}`;
+    li.innerHTML = `<span>${e.kind}</span><span>t=${e.ts.toFixed(1)} · coh=${e.coherence.toFixed(2)}</span>`;
+    list.appendChild(li);
+  }
+}
+
+function renderThoughtsFiltered() {
+  const filtered = thoughtFilter === 'all'
+    ? lastThoughtsRaw
+    : lastThoughtsRaw.filter(t => t.type === thoughtFilter);
+  renderThoughts(filtered);
+}
+
+// ── Metrics tab ──────────────────────────────────────────────────────
+
+async function loadMetrics() {
+  try {
+    const [mR, trajR] = await Promise.all([
+      fetch('/api/metrics'),
+      fetch('/api/trajectory?limit=200'),
+    ]);
+    const m = await mR.json();
+    const traj = (await trajR.json()).trajectory || [];
+    renderMetrics(m, traj);
+  } catch (e) { console.error(e); }
+}
+
+function renderMetrics(m, traj) {
+  // Sync error tiles
+  const se = m.sync_error || {};
+  const elF = document.getElementById('sync-F');
+  const elPe = document.getElementById('sync-pe-mean');
+  const elBal = document.getElementById('sync-balance');
+  const elTick = document.getElementById('metrics-tick');
+  if (elF) elF.textContent = typeof se.F === 'number' ? se.F.toFixed(3) : '—';
+  if (elPe) elPe.textContent = typeof se.pe_mean === 'number' ? se.pe_mean.toFixed(3) : '—';
+  if (elBal) elBal.textContent = typeof se.balance === 'number' ? se.balance.toFixed(3) : '—';
+  if (elTick) elTick.textContent = m.tick_count;
+
+  // F trend chart
+  const fLine = document.getElementById('F-trend-line');
+  if (fLine && traj.length) {
+    const W = 400, H = 80;
+    const Fvals = traj.map(p => p.F).filter(v => typeof v === 'number');
+    if (Fvals.length) {
+      const minF = Math.min(...Fvals);
+      const maxF = Math.max(...Fvals);
+      const range = Math.max(0.001, maxF - minF);
+      const points = Fvals.map((v, i) => {
+        const x = (i / Math.max(1, Fvals.length - 1)) * W;
+        const y = H - ((v - minF) / range) * (H - 8) - 4;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+      fLine.setAttribute('points', points);
+    }
+  }
+
+  // PE sparkline
+  const peLine = document.getElementById('sync-pe-line');
+  const pe = se.pe_recent || [];
+  if (peLine && pe.length) {
+    const W = 400, H = 44;
+    const maxPe = Math.max(0.001, ...pe);
+    const points = pe.map((v, i) => {
+      const x = (i / Math.max(1, pe.length - 1)) * W;
+      const y = H - (v / maxPe) * (H - 6) - 3;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    peLine.setAttribute('points', points);
+  }
+
+  // Posteriors detail
+  renderPosteriorsDetail(m.posteriors || {});
+
+  // Goal/task stats
+  renderStatTiles('goal-stats-content', formatGoalStats(m.goals || {}));
+  renderStatTiles('task-stats-content', formatTaskStats(m.tasks_by_status || {}));
+
+  // Interventions + dispatcher
+  const intv = m.interventions_by_kind || {};
+  const disp = m.dispatcher_stats || {};
+  const rows = [
+    ...Object.entries(intv).map(([k, v]) => [`intervention: ${k}`, v]),
+    ['dispatcher committed', disp.committed_total || 0],
+    ...Object.entries(disp.by_kind || {}).map(([k, v]) => [`  ${k}`, v]),
+    ['graph nodes (live)', m.graph_size],
+  ];
+  renderStatTiles('intv-stats-content', rows);
+}
+
+function renderPosteriorsDetail(posteriors) {
+  const root = document.getElementById('posteriors-detail');
+  if (!root) return;
+  root.innerHTML = '';
+  for (const [name, p] of Object.entries(posteriors)) {
+    const row = document.createElement('div');
+    row.className = 'post-row';
+    const ciW = (p.ci_upper - p.ci_lower) * 100;
+    const ciL = p.ci_lower * 100;
+    const meanPos = p.mean * 100;
+    const priorPos = p.prior_mean * 100;
+    row.innerHTML = `
+      <span class="post-name">${name}</span>
+      <div class="post-bar">
+        <div class="post-bar-ci" style="left:${ciL.toFixed(1)}%; width:${ciW.toFixed(1)}%"></div>
+        <div class="post-bar-prior" style="left:${priorPos.toFixed(1)}%"></div>
+        <div class="post-bar-mean" style="left:${meanPos.toFixed(1)}%"></div>
+      </div>
+      <span class="post-numbers">μ=${p.mean.toFixed(2)} σ=${p.sigma.toFixed(2)}</span>
+      <span class="post-evidence ${p.is_confident ? 'confident' : ''}">n=${p.evidence_count}</span>`;
+    root.appendChild(row);
+  }
+}
+
+function formatGoalStats(g) {
+  const rows = [['Total', g.total || 0]];
+  for (const [k, v] of Object.entries(g.by_status || {})) {
+    rows.push([`  ${k}`, v]);
+  }
+  for (const [k, v] of Object.entries(g.by_kind || {})) {
+    rows.push([`kind: ${k}`, v]);
+  }
+  rows.push(['Completion rate', (g.completion_rate || 0).toFixed(2)]);
+  return rows;
+}
+
+function formatTaskStats(s) {
+  const total = Object.values(s).reduce((a, b) => a + b, 0);
+  const rows = [['Total', total]];
+  for (const [k, v] of Object.entries(s)) {
+    rows.push([`  ${k}`, v]);
+  }
+  return rows;
+}
+
+function renderStatTiles(elId, rows) {
+  const root = document.getElementById(elId);
+  if (!root) return;
+  root.innerHTML = rows.map(([label, value]) =>
+    `<div class="stat-tile"><span class="stat-label">${escapeHtml(label)}</span><span class="stat-value">${value}</span></div>`
+  ).join('');
 }
 
 // ── Goals / Tasks / TaskTracker ──────────────────────────────────────
@@ -691,6 +913,28 @@ document.getElementById('auto-tick').addEventListener('change', (e) => {
 // Tab nav wiring
 document.querySelectorAll('.tab').forEach(btn => {
   btn.addEventListener('click', () => selectTab(btn.dataset.tab));
+});
+
+// Event filter buttons
+document.querySelectorAll('[data-filter]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    eventFilter = btn.dataset.filter;
+    document.querySelectorAll('[data-filter]').forEach(b =>
+      b.classList.toggle('active', b.dataset.filter === eventFilter)
+    );
+    renderWaveEvents();
+  });
+});
+
+// Thought filter buttons
+document.querySelectorAll('[data-thought-filter]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    thoughtFilter = btn.dataset.thoughtFilter;
+    document.querySelectorAll('[data-thought-filter]').forEach(b =>
+      b.classList.toggle('active', b.dataset.thoughtFilter === thoughtFilter)
+    );
+    renderThoughtsFiltered();
+  });
 });
 
 // Goal kind → polarity toggle

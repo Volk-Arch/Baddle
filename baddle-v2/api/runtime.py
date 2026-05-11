@@ -155,6 +155,11 @@ class Runtime:
             # Tick history snapshot для trajectory chart
             coh = (self.substrate.wave_observer._coh_history[-1]
                    if self.substrate.wave_observer._coh_history else 0.0)
+            from core.energy import energy as _energy
+            F = float(_energy(
+                self.loop.state, self.substrate.couplings,
+                bias=bias, anchor=self.loop.anchor,
+            ))
             self._tick_history.append({
                 "tick": self.loop.tick_count,
                 "ts": self.loop.ts,
@@ -163,6 +168,7 @@ class Runtime:
                 "named_state": named_state(self.loop.state),
                 "pe": pe_mag,
                 "valence": float(self.loop.state.aux[0]),
+                "F": F,
             })
             if len(self._recent_events) > 100:
                 self._recent_events = self._recent_events[-100:]
@@ -227,6 +233,53 @@ class Runtime:
                 }
                 for s in traj
             ],
+        }
+
+    def metrics(self) -> dict[str, Any]:
+        """Aggregate snapshot for Metrics tab — synthesizes sync_error,
+        posterior detail, goal/task counts, intervention counts.
+        """
+        from process.goals import goal_stats
+
+        # Posteriors detail с CI
+        posteriors_detail = {}
+        for name, p in self.substrate.posteriors.items():
+            sigma = p.variance ** 0.5
+            posteriors_detail[name] = {
+                "mean": float(p.mean),
+                "variance": float(p.variance),
+                "sigma": float(sigma),
+                "ci_lower": max(0.0, float(p.mean - 1.96 * sigma)),
+                "ci_upper": min(1.0, float(p.mean + 1.96 * sigma)),
+                "evidence_count": int(p.evidence_count),
+                "prior_mean": float(p._prior_mean),
+                "is_confident": p.is_confident(),
+            }
+
+        # Task stats by status
+        task_status_counts: dict[str, int] = {}
+        for n in self.graph.nodes:
+            if n.type == "task" and n.scope == "graph":
+                s = n.extras.get("status", "unknown")
+                task_status_counts[s] = task_status_counts.get(s, 0) + 1
+
+        # Intervention counts by kind
+        intv_counts: dict[str, int] = {}
+        for itv in self._recent_interventions:
+            k = itv.get("kind", "unknown")
+            intv_counts[k] = intv_counts.get(k, 0) + 1
+
+        return {
+            "sync_error": self.sync_error(),
+            "posteriors": posteriors_detail,
+            "goals": goal_stats(self.graph),
+            "tasks_by_status": task_status_counts,
+            "interventions_by_kind": intv_counts,
+            "dispatcher_stats": self.dispatcher.stats(),
+            "graph_size": sum(
+                1 for n in self.graph.nodes if n.scope == "graph"
+            ),
+            "tick_count": self.loop.tick_count,
         }
 
     def sync_error(self) -> dict[str, Any]:

@@ -201,17 +201,108 @@
 
     <!-- ── Wave tab ───────────────────────────────────────────────── -->
     <section class="tab-content" data-tab="wave" hidden>
-      <div id="wave-placeholder" class="placeholder muted">
-        Wave dashboard coming next chunk — phase coherence visualization,
-        wave events filter, autonomous thoughts panel.
+      <div class="panel-grid">
+        <section id="phase-coherence-panel">
+          <h2>Phase coherence <span class="muted" id="coh-meta">—</span></h2>
+          <svg id="phase-circle" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="0" cy="0" r="90" fill="none" stroke="#27272a" stroke-width="1"/>
+            <circle cx="0" cy="0" r="60" fill="none" stroke="#1a1f30" stroke-width="0.5"/>
+            <circle cx="0" cy="0" r="30" fill="none" stroke="#1a1f30" stroke-width="0.5"/>
+            <line x1="-100" y1="0" x2="100" y2="0" stroke="#1a1f30" stroke-width="0.5"/>
+            <line x1="0" y1="-100" x2="0" y2="100" stroke="#1a1f30" stroke-width="0.5"/>
+            <g id="phase-dots"></g>
+            <circle id="phase-mean" cx="0" cy="0" r="3" fill="#fbbf24"/>
+            <text id="phase-R-label" x="0" y="105" text-anchor="middle"
+                  fill="#71717a" font-size="9">R=—</text>
+          </svg>
+          <div class="legend" id="phase-legend"></div>
+        </section>
+
+        <section id="events-panel">
+          <h2>Wave events <span class="muted" id="events-meta"></span></h2>
+          <div class="filter-row">
+            <button class="filter-btn active" data-filter="all">all</button>
+            <button class="filter-btn" data-filter="focus">focus</button>
+            <button class="filter-btn" data-filter="dissonance">dissonance</button>
+            <button class="filter-btn" data-filter="recall">recall</button>
+          </div>
+          <ul id="events-list"></ul>
+        </section>
+
+        <section id="thoughts-panel" class="full-width">
+          <h2>Wave thoughts <span class="muted" id="thoughts-meta"></span></h2>
+          <div class="filter-row">
+            <button class="filter-btn active" data-thought-filter="all">all</button>
+            <button class="filter-btn" data-thought-filter="scout_seed">scout</button>
+            <button class="filter-btn" data-thought-filter="pump_thought">pump</button>
+            <button class="filter-btn" data-thought-filter="consolidated">consolidated</button>
+          </div>
+          <ul id="thoughts-list"></ul>
+        </section>
+
+        <section id="timeline-panel" class="full-width">
+          <h2>Activity timeline <span class="muted" id="timeline-meta"></span></h2>
+          <ul id="timeline-list"></ul>
+        </section>
       </div>
     </section>
 
     <!-- ── Metrics tab ────────────────────────────────────────────── -->
     <section class="tab-content" data-tab="metrics" hidden>
-      <div id="metrics-placeholder" class="placeholder muted">
-        Metrics dashboard coming next chunk — sync_error trend chart,
-        posterior convergence, activity stats.
+      <div class="panel-grid">
+        <section id="sync-error-panel" class="full-width">
+          <h2>Sync error <span class="muted">F (free energy) · PE trajectory · balance</span></h2>
+          <div class="metric-row">
+            <div class="metric-tile">
+              <div class="metric-label">F</div>
+              <div class="metric-value" id="sync-F">—</div>
+            </div>
+            <div class="metric-tile">
+              <div class="metric-label">PE mean</div>
+              <div class="metric-value" id="sync-pe-mean">—</div>
+            </div>
+            <div class="metric-tile">
+              <div class="metric-label">Balance</div>
+              <div class="metric-value" id="sync-balance">—</div>
+            </div>
+            <div class="metric-tile">
+              <div class="metric-label">Tick</div>
+              <div class="metric-value" id="metrics-tick">—</div>
+            </div>
+          </div>
+          <svg id="F-trend-svg" viewBox="0 0 400 80" preserveAspectRatio="none"
+               xmlns="http://www.w3.org/2000/svg">
+            <polyline id="F-trend-line" fill="none" stroke="#22d3ee" stroke-width="1.2"/>
+          </svg>
+          <svg id="sync-pe-spark" viewBox="0 0 400 44" preserveAspectRatio="none"
+               xmlns="http://www.w3.org/2000/svg">
+            <polyline id="sync-pe-line" fill="none" stroke="#fbbf24" stroke-width="1.2"/>
+          </svg>
+          <div class="legend">
+            <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>F trend</span>
+            <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>PE recent</span>
+          </div>
+        </section>
+
+        <section id="posteriors-detail-panel" class="full-width">
+          <h2>Posterior convergence <span class="muted">α / β · CI · evidence</span></h2>
+          <div id="posteriors-detail"></div>
+        </section>
+
+        <section id="goal-stats-panel">
+          <h2>Goal stats</h2>
+          <div id="goal-stats-content"></div>
+        </section>
+
+        <section id="task-stats-panel">
+          <h2>Task stats</h2>
+          <div id="task-stats-content"></div>
+        </section>
+
+        <section id="intervention-stats-panel" class="full-width">
+          <h2>Recent interventions + dispatcher</h2>
+          <div id="intv-stats-content"></div>
+        </section>
       </div>
     </section>
   </main>

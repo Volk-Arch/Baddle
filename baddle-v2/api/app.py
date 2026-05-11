@@ -252,6 +252,12 @@ def api_sync_error():
     return jsonify(get_runtime().sync_error())
 
 
+@app.route("/api/metrics")
+def api_metrics():
+    """Aggregate metrics for Metrics tab dashboard."""
+    return jsonify(get_runtime().metrics())
+
+
 @app.route("/api/chat/feedback", methods=["POST"])
 def api_chat_feedback():
     """User feedback на baddle_response — updates node confidence + valence.
