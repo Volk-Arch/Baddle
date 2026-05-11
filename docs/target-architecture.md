@@ -493,6 +493,116 @@ Test: trace module output → consumer → consumer's consumer → ... → user-
 
 ---
 
+## Migration strategy — rewrite vs incremental
+
+### Honest assessment (2026-05-11)
+
+Target architecture требует инверсии load-bearing structures. Это **не extension** существующей arch, а **fundamental inversion** в 4 местах:
+
+1. **Main loop inversion** — текущий: Flask-request-driven, optional background loop. Target: continuous SDE update loop, LLM становится optional service called только когда `Free Energy` высока или needed factual answer. Incremental → temporary dual loops, fragile.
+
+2. **21 hand-tuned detectors → 1 Generic Dispatcher.** Каждый detector имеет own logic + tests + custom emission patterns. Migration требует first build PE-vector tracking, потом per-detector audit + replacement, потом drop old code. Не trivial.
+
+3. **14 discrete modes → continuous Mode Blender.** Modes thread через dispatcher policy / prompt selection / UI mode chip / tone gates / loop engine activation. Hardcoded lookups в many places. Migrating one-by-one leaves system в incoherent state.
+
+4. **Force vector encoding.** Current encoders: input → observation → Bayesian posterior update on axes. Target: encode input как ΔS_user force vector → apply через SDE integration `dS/dt = -∇U(S) + K·ΔS_user + σ·dW`. Math-wise разный update path — rewrite, не augmentation.
+
+### Time / risk comparison
+
+| Path | Time | Risk |
+|---|---|---|
+| **Incremental refactor** | ~10-15 waves, 3-6 sessions | Half-states throughout, legacy artifacts, accumulated cruft не drops cleanly, fragile inversions |
+| **Rewrite from blueprint** | ~2-3 sessions для MVP | Clean implementation, data migration script needed, lose accumulated edge-case fixes |
+
+### Recommended approach: clean rewrite + selective code transplant
+
+**Не «full delete».** Best move:
+
+```
+baddle-v2/  (new directory, clean slate — не branch)
+  core/
+    state_vector.py        # 256-dim, single source of truth
+    resonator.py            # COPY math из loop_engine.py + personal_state.py
+    sde_loop.py             # NEW — continuous main update loop
+    pe_calc.py              # NEW — prediction error per axis
+    generator.py            # NEW — Active Inference (counter-waves, probes)
+  sensors/
+    hub.py                  # COPY + extend sensor pipeline
+    encoders/               # Reuse frozen models (sentence-transformer, etc.)
+  interface/
+    llm_gateway.py          # NEW — conditional caller
+    prompt_blender.py       # NEW — continuous mode blending
+    response_filter.py      # NEW — state-aware filtering
+  api/
+    main.py                 # NEW — infinite loop entry point
+  migration/
+    export_from_v1.py       # Script — old posteriors/graph/calibration → JSON
+    import_to_v2.py         # New baddle bootstraps from JSON
+```
+
+**Copy as-is из текущего (math primitives — все правильные):**
+- `BaddleAxisPosterior` math (`src/substrate/personal_state.py`)
+- `RelationalResonator` + Kuramoto coupling (`src/wave_engine/`)
+- Sensor stream pipeline (`src/sensors/stream.py` + manager)
+- Frozen encoders (sentence-transformer integration, Polar adapter)
+- `loop_engine.py` core (5 loops + lateral inhibition)
+- Action graph primitive (`src/memory/graph_logic.py`)
+- TimeWaves (circadian/ultradian/infradian)
+
+**НЕ copy (rewrite under blueprint):**
+- 21 detectors → drop, replace одним Generic Dissonance Dispatcher
+- 14 discrete modes → drop, replace continuous blender
+- Cognitive loop scheduler → rewrite as SDE main loop
+- Most Flask routes → rewrite as API consumers of state vector
+- Most тестов → rewrite under blueprint semantics (~900 tests survive paradigm, но structure меняется)
+
+### Preparation work possible BEFORE rewrite kickoff
+
+В текущем repo (не блокируя rewrite later):
+
+1. **PE-vector tracking infrastructure** (~1 wave) — math layer что reused в new core
+2. **Soul file export script** (~1 wave) — outputs migration-ready JSON; works в both architectures
+3. **State vector projection из РГК** (~1 wave) — unified 256-dim representation для new core
+4. **Documentation refinement** — blueprint polish по мере questions
+
+Это **preparation**, не «improvement» текущего кода. Готовит artifacts для smooth migration.
+
+### Decision criteria для rewrite (vs incremental)
+
+**Rewrite when ALL of:**
+- ✓ Target architecture inverts load-bearing structures (not just extends)
+- ✓ Incremental path crosses fragile dual-state phases
+- ✓ Accumulated code growth despite simplification feeling (Игорев observation 2026-05-11)
+- ✓ Codebase < critical mass для replacement cost (22-23k LOC manageable)
+- ✓ No production users dependent on continuity
+
+**Incremental when:**
+- ✗ Target architecture extends, не inverts
+- ✗ Production users blocked by transitions
+- ✗ Test coverage validates control flow что preserves через rewrite
+
+**Conclusion для Baddle:** **Rewrite path recommended.** Selectively transplant core math primitives; rewrite control flow + decision layer от blueprint. Existing code остаётся как reference + source for soul file export.
+
+### Data migration plan
+
+1. **Export from v1** (script):
+   - РГК posteriors per axis (mean, variance, evidence_count) → JSON
+   - PersonalState `personal_categories` posteriors → JSON
+   - Action graph (nodes, edges, action_kind taxonomy) → JSON
+   - Wave engine PhaseMemory snapshots → JSON
+   - Activity log (last 30 days) → JSONL
+   - User profile (preferences, constraints) → JSON
+
+2. **Import to v2** (bootstrap):
+   - State vector initialized с migrated chem axes
+   - Resonator weights initialized с migrated posteriors
+   - Action graph re-loaded (same primitive)
+   - Phase memory bootstrapped (если new wave engine compatible)
+
+3. **Result:** user не feels разрыв. Cognitive «душа» (calibrated impedance + memory) переезжает в new architecture.
+
+---
+
 ## Связь с существующими docs
 
 - [wave-paradigm.md](wave-paradigm.md) — companion-not-mirror + single resonator philosophy
