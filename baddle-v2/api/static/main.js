@@ -189,29 +189,182 @@ function renderBar(name, val, posterior, klass) {
 }
 
 function renderCone(s) {
-  // Aperture (idx 2) — wider state → wider cone (apex angle)
-  // Map aperture [0,1] → half-angle [10°, 60°]
+  const shape = document.getElementById('cone-shape');
+  if (!shape) return;
+  // Aperture (chem[2]) → cone half-angle [10°, 60°]
   const aperture = s.chem[2];
   const halfAngle = 10 + aperture * 50;
   const apexY = 20;
   const baseY = 180;
   const height = baseY - apexY;
   const halfBase = height * Math.tan(halfAngle * Math.PI / 180);
-  const apexX = 100;
-  const points = `${apexX},${apexY} ${apexX - halfBase},${baseY} ${apexX + halfBase},${baseY}`;
-  const shape = document.getElementById('cone-shape');
+  // Valence tilt — apex shifts horizontally (positive valence → right)
+  const valence = s.aux[0];
+  const apexX = 100 + (valence - 0.5) * 30;
+  const points = `${apexX},${apexY} ${100 - halfBase},${baseY} ${100 + halfBase},${baseY}`;
   shape.setAttribute('points', points);
+
+  // Dual-apex pump indicator: when burnout high, show secondary darker cone
+  // offset (split feel — substrate overloaded into two attractors)
+  const burnout = s.aux[2] || 0;
+  const shape2 = document.getElementById('cone-shape-2');
+  if (shape2) {
+    if (burnout > 0.3) {
+      const apex2X = 100 - (valence - 0.5) * 30;
+      const points2 = `${apex2X},${apexY} ${100 - halfBase},${baseY} ${100 + halfBase},${baseY}`;
+      shape2.setAttribute('points', points2);
+      shape2.setAttribute('opacity', Math.min(0.35, burnout * 0.5));
+    } else {
+      shape2.setAttribute('opacity', '0');
+    }
+  }
+
+  // Color от named_state
   const color = STATE_COLORS[s.named_state] || '#3b82f6';
   shape.setAttribute('fill', color);
-  // Aura inherits color through currentColor — set parent SVG color
+  if (shape2) shape2.setAttribute('fill', color);
+  // Aura inherits через currentColor — set svg color; radius modulated by balance
   const aura = document.getElementById('cone-aura');
-  if (aura) aura.style.color = color;
-  // Center marker offset by valence (y-shift)
+  if (aura) {
+    aura.style.color = color;
+    const balanceFactor = Math.min(1.5, Math.max(0.3, s.balance || 0.5));
+    aura.setAttribute('r', (60 + balanceFactor * 35).toFixed(1));
+  }
+  // Center marker: y shifted by valence, x by agency
   const valenceY = 100 - (s.aux[0] - 0.5) * 60;
-  document.getElementById('cone-center').setAttribute('cy', valenceY);
+  const agencyX = 100 + (s.aux[1] - 0.5) * 40;
+  const center = document.getElementById('cone-center');
+  if (center) {
+    center.setAttribute('cy', valenceY);
+    center.setAttribute('cx', agencyX);
+    center.setAttribute('fill', s.aux[0] > 0.5 ? '#e4e4e7' : '#a1a1aa');
+  }
 
-  document.getElementById('cone-label').textContent =
-    `${s.named_state} · aperture ${aperture.toFixed(2)} · valence ${s.aux[0].toFixed(2)}`;
+  const label = document.getElementById('cone-label');
+  if (label) {
+    label.textContent =
+      `${s.named_state} · aperture ${aperture.toFixed(2)} · valence ${valence.toFixed(2)}`;
+  }
+  const meta = document.getElementById('cone-meta');
+  if (meta) meta.textContent = `balance ${(s.balance || 0).toFixed(2)}`;
+}
+
+// ── W coupling heatmap ──────────────────────────────────────────────
+
+const W_LABELS = [
+  'gain', 'hyst', 'aper', 'plast', 'damp',
+  'val', 'agen', 'burn',
+  'br-c', 'hr-c', 'tp-c', 'br-s', 'hr-s', 'tp-s',
+];
+
+async function loadCouplings() {
+  try {
+    const r = await fetch('/api/couplings');
+    const d = await r.json();
+    renderWHeatmap(d.w || []);
+  } catch (e) { console.error(e); }
+}
+
+function renderWHeatmap(W) {
+  const cells = document.getElementById('w-cells');
+  const labels = document.getElementById('w-labels');
+  if (!cells || !W.length) return;
+  const N = W.length;
+  const M = 240;  // cell area size
+  const offset = 30;  // label margin
+  const cellSize = M / N;
+  // Find max abs для normalization
+  let maxAbs = 0.001;
+  for (const row of W) for (const v of row) {
+    if (Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+  }
+  let cellsHtml = '';
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const v = W[i][j];
+      const ratio = Math.max(-1, Math.min(1, v / maxAbs));
+      let color;
+      if (Math.abs(ratio) < 0.05) {
+        color = '#1a1f30';
+      } else if (ratio > 0) {
+        const a = Math.abs(ratio);
+        color = `rgba(52, 211, 153, ${a.toFixed(2)})`;
+      } else {
+        const a = Math.abs(ratio);
+        color = `rgba(248, 113, 113, ${a.toFixed(2)})`;
+      }
+      const x = offset + j * cellSize;
+      const y = offset + i * cellSize;
+      cellsHtml += `<rect class="w-cell" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cellSize.toFixed(2)}" height="${cellSize.toFixed(2)}" fill="${color}"><title>${W_LABELS[i]}↔${W_LABELS[j]}: ${v.toFixed(3)}</title></rect>`;
+    }
+  }
+  cells.innerHTML = cellsHtml;
+
+  if (labels) {
+    let labelsHtml = '';
+    for (let i = 0; i < N; i++) {
+      const cx = offset + i * cellSize + cellSize / 2;
+      const cy = offset + i * cellSize + cellSize / 2;
+      labelsHtml += `<text x="${(offset - 4).toFixed(1)}" y="${(cy + 3).toFixed(1)}" fill="#71717a" font-size="7" text-anchor="end">${W_LABELS[i]}</text>`;
+      labelsHtml += `<text x="${cx.toFixed(1)}" y="${(offset - 4).toFixed(1)}" fill="#71717a" font-size="7" text-anchor="middle">${W_LABELS[i]}</text>`;
+    }
+    labels.innerHTML = labelsHtml;
+  }
+}
+
+// ── Neurochem radar pentagon ────────────────────────────────────────
+
+const CHEM_AXIS_NAMES_RADAR = ['DA', '5HT', 'NE', 'ACh', 'GABA'];
+
+function renderNeurochemRadar(s) {
+  const userPoly = document.getElementById('radar-user');
+  if (!userPoly) return;
+  const frame = document.getElementById('radar-frame');
+  const mid = document.getElementById('radar-mid');
+  const inner = document.getElementById('radar-inner');
+  const priorPoly = document.getElementById('radar-prior');
+  const labels = document.getElementById('radar-labels');
+
+  const R = 90;  // outer radius
+  const N = 5;
+  function polyAt(values) {
+    return values.map((v, i) => {
+      const angle = -Math.PI / 2 + (2 * Math.PI / N) * i;
+      const r = v * R;
+      const x = Math.cos(angle) * r;
+      const y = Math.sin(angle) * r;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+  }
+
+  // Reference frames at 1.0, 0.5, 0.25
+  frame.setAttribute('points', polyAt([1, 1, 1, 1, 1]));
+  mid.setAttribute('points', polyAt([0.5, 0.5, 0.5, 0.5, 0.5]));
+  inner.setAttribute('points', polyAt([0.25, 0.25, 0.25, 0.25, 0.25]));
+
+  const user = (s.chem || []).slice(0, 5);
+  userPoly.setAttribute('points', polyAt(user));
+
+  // Posterior means from s.posteriors
+  const post = s.posteriors || {};
+  const priorVals = [
+    post.gain?.mean ?? 0.5,
+    post.hyst?.mean ?? 0.5,
+    post.aperture?.mean ?? 0.5,
+    post.plasticity?.mean ?? 0.5,
+    post.damping?.mean ?? 0.5,
+  ];
+  priorPoly.setAttribute('points', polyAt(priorVals));
+
+  // Labels at outer corners
+  if (labels) {
+    labels.innerHTML = CHEM_AXIS_NAMES_RADAR.map((name, i) => {
+      const angle = -Math.PI / 2 + (2 * Math.PI / N) * i;
+      const x = Math.cos(angle) * (R + 14);
+      const y = Math.sin(angle) * (R + 14);
+      return `<text x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" fill="#a1a1aa" font-size="10" text-anchor="middle" font-weight="500">${name}</text>`;
+    }).join('');
+  }
 }
 
 function renderState(s) {
@@ -229,14 +382,16 @@ function renderState(s) {
   }
 
   renderCone(s);
+  renderNeurochemRadar(s);
 
   const chem = document.getElementById('chem-bars');
-  chem.innerHTML = CHEM_NAMES.map((n, i) => renderBar(n, s.chem[i], s.posteriors[n], '')).join('');
+  if (chem) chem.innerHTML = CHEM_NAMES.map((n, i) => renderBar(n, s.chem[i], s.posteriors[n], '')).join('');
 
   const aux = document.getElementById('aux-bars');
-  aux.innerHTML = AUX_NAMES.map((n, i) => renderBar(n, s.aux[i], s.posteriors[n], 'aux')).join('');
+  if (aux) aux.innerHTML = AUX_NAMES.map((n, i) => renderBar(n, s.aux[i], s.posteriors[n], 'aux')).join('');
 
-  document.getElementById('flavor-text').textContent = s.flavor || '— (state neutral)';
+  const flav = document.getElementById('flavor-text');
+  if (flav) flav.textContent = s.flavor || '— (state neutral)';
 
   const evtList = document.getElementById('events-list');
   if (evtList) {
@@ -262,11 +417,15 @@ async function tick(n) {
     });
     renderState(await r.json());
     const [trajR, seR] = await Promise.all([
-      fetch('/api/trajectory?limit=100'),
+      fetch('/api/trajectory?limit=200'),
       fetch('/api/sync-error'),
     ]);
-    renderTrajectory((await trajR.json()).trajectory || []);
+    const traj = (await trajR.json()).trajectory || [];
+    renderTrajectory(traj);
     renderSyncError(await seR.json());
+    // Refresh per-tab content
+    if (currentTab === 'wave') loadWave();
+    if (currentTab === 'metrics') loadMetrics();
   } catch (e) { console.error(e); }
 }
 
@@ -336,13 +495,14 @@ const BODY_PHASE_COLORS = ['#22d3ee', '#f87171', '#a78bfa'];
 
 async function loadWave() {
   try {
-    const [stateR, evR, thR, tlR] = await Promise.all([
+    const [stateR, thR, tlR, cR] = await Promise.all([
       fetch('/api/state'),
-      fetch('/api/state'),  // events come via /api/state.recent_events
       fetch('/api/wave-thoughts?limit=30'),
       fetch('/api/timeline?limit=50'),
+      fetch('/api/couplings'),
     ]);
     const stateD = await stateR.json();
+    renderCone(stateD);
     renderPhaseCoherence(stateD);
     lastEventsRaw = stateD.recent_events || [];
     renderWaveEvents();
@@ -350,6 +510,8 @@ async function loadWave() {
     lastThoughtsRaw = th;
     renderThoughts(th);
     renderTimeline((await tlR.json()).timeline || []);
+    const cD = await cR.json();
+    renderWHeatmap(cD.w || []);
   } catch (e) { console.error(e); }
 }
 

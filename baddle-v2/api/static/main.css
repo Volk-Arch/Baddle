@@ -979,7 +979,45 @@ main > section:hover { border: none; }
   line-height: 1.6;
 }
 
-/* ── Wave tab: phase coherence + filters ────────────────────────────── */
+/* ── Wave tab: cone richer + heatmap + phase coherence + filters ────── */
+
+#cone-shape {
+  transform-origin: 100px 120px;
+  animation: cone-breath 4s ease-in-out infinite;
+  transition: fill 0.5s ease, points 0.3s ease;
+}
+#cone-shape-2 {
+  transform-origin: 100px 120px;
+  transition: opacity 0.4s ease, points 0.3s ease;
+}
+#cone-aura {
+  animation: aura-pulse 4s ease-in-out infinite;
+  transition: color 0.5s ease, r 0.3s ease;
+}
+#cone-center {
+  transition: cy 0.4s ease, cx 0.4s ease, fill 0.4s ease;
+}
+
+#w-heatmap {
+  width: 100%;
+  height: 280px;
+  display: block;
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 6px;
+  padding: 6px;
+}
+.w-cell {
+  transition: fill 0.3s ease;
+}
+
+#neurochem-radar {
+  width: 100%;
+  height: 220px;
+  display: block;
+}
+#radar-prior, #radar-user {
+  transition: points 0.3s ease;
+}
 
 #phase-circle {
   width: 100%;

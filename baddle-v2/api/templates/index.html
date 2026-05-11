@@ -80,56 +80,9 @@
   </div>
 
   <main>
-    <!-- ── Assistant tab ──────────────────────────────────────────── -->
+    <!-- ── Assistant tab — chat only ──────────────────────────────── -->
     <section class="tab-content" data-tab="assistant">
       <div class="panel-grid">
-        <section id="cone-panel">
-          <h2>Resonator</h2>
-          <svg id="cone-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <radialGradient id="cone-glow" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="currentColor" stop-opacity="0.3"/>
-                <stop offset="100%" stop-color="currentColor" stop-opacity="0"/>
-              </radialGradient>
-            </defs>
-            <circle id="cone-aura" cx="100" cy="120" r="80" fill="url(#cone-glow)"/>
-            <polygon id="cone-shape" points="100,20 60,180 140,180" fill="#3b82f6" opacity="0.65"/>
-            <circle id="cone-center" cx="100" cy="100" r="5" fill="#e4e4e7"/>
-          </svg>
-          <div id="cone-label">—</div>
-        </section>
-
-        <section id="trajectory-panel">
-          <h2>Trajectory</h2>
-          <svg id="trajectory-svg" viewBox="0 0 400 120" preserveAspectRatio="none"
-               xmlns="http://www.w3.org/2000/svg">
-            <line x1="0" y1="60" x2="400" y2="60" stroke="#27272a" stroke-width="0.5"/>
-            <polyline id="traj-balance" fill="none" stroke="#3b82f6" stroke-width="1.5"/>
-            <polyline id="traj-coherence" fill="none" stroke="#22d3ee" stroke-width="1.5"/>
-            <polyline id="traj-valence" fill="none" stroke="#16a34a" stroke-width="1.5"/>
-          </svg>
-          <div class="legend">
-            <span class="legend-item"><span class="dot" style="background:#3b82f6"></span>balance</span>
-            <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>coherence</span>
-            <span class="legend-item"><span class="dot" style="background:#16a34a"></span>valence</span>
-          </div>
-        </section>
-
-        <section id="chem-panel">
-          <h2>Chem axes</h2>
-          <div id="chem-bars"></div>
-        </section>
-
-        <section id="aux-panel">
-          <h2>Aux + posteriors</h2>
-          <div id="aux-bars"></div>
-        </section>
-
-        <section id="flavor-panel" class="full-width">
-          <h2>Flavor <span class="muted">(Mode Blender)</span></h2>
-          <p id="flavor-text">—</p>
-        </section>
-
         <section id="chat-panel" class="full-width">
           <h2>Chat</h2>
           <div id="chat-history"></div>
@@ -202,6 +155,23 @@
     <!-- ── Wave tab ───────────────────────────────────────────────── -->
     <section class="tab-content" data-tab="wave" hidden>
       <div class="panel-grid">
+        <section id="cone-panel">
+          <h2>Resonator <span class="muted" id="cone-meta">—</span></h2>
+          <svg id="cone-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <radialGradient id="cone-glow" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="currentColor" stop-opacity="0.45"/>
+                <stop offset="100%" stop-color="currentColor" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+            <circle id="cone-aura" cx="100" cy="120" r="80" fill="url(#cone-glow)"/>
+            <polygon id="cone-shape" points="100,20 60,180 140,180" fill="#3b82f6" opacity="0.7"/>
+            <polygon id="cone-shape-2" points="100,20 60,180 140,180" fill="#3b82f6" opacity="0" />
+            <circle id="cone-center" cx="100" cy="100" r="5" fill="#e4e4e7"/>
+          </svg>
+          <div id="cone-label">—</div>
+        </section>
+
         <section id="phase-coherence-panel">
           <h2>Phase coherence <span class="muted" id="coh-meta">—</span></h2>
           <svg id="phase-circle" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg">
@@ -218,6 +188,14 @@
           <div class="legend" id="phase-legend"></div>
         </section>
 
+        <section id="w-heatmap-panel" class="full-width">
+          <h2>Coupling W <span class="muted">14×14 substrate weights · green=positive · red=negative</span></h2>
+          <svg id="w-heatmap" viewBox="0 0 280 280" xmlns="http://www.w3.org/2000/svg">
+            <g id="w-cells"></g>
+            <g id="w-labels"></g>
+          </svg>
+        </section>
+
         <section id="events-panel">
           <h2>Wave events <span class="muted" id="events-meta"></span></h2>
           <div class="filter-row">
@@ -229,7 +207,7 @@
           <ul id="events-list"></ul>
         </section>
 
-        <section id="thoughts-panel" class="full-width">
+        <section id="thoughts-panel">
           <h2>Wave thoughts <span class="muted" id="thoughts-meta"></span></h2>
           <div class="filter-row">
             <button class="filter-btn active" data-thought-filter="all">all</button>
@@ -282,6 +260,61 @@
             <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>F trend</span>
             <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>PE recent</span>
           </div>
+        </section>
+
+        <section id="neurochem-radar-panel">
+          <h2>Neurochem radar <span class="muted">user vs prior · pentagon</span></h2>
+          <svg id="neurochem-radar" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg">
+            <polygon id="radar-frame" points=""
+                     fill="none" stroke="#27272a" stroke-width="1"/>
+            <polygon id="radar-mid" points=""
+                     fill="none" stroke="#1a1f30" stroke-width="0.5"/>
+            <polygon id="radar-inner" points=""
+                     fill="none" stroke="#1a1f30" stroke-width="0.5"/>
+            <polygon id="radar-prior" points=""
+                     fill="rgba(34,211,238,0.08)"
+                     stroke="rgba(34,211,238,0.4)" stroke-width="1"
+                     stroke-dasharray="2,2"/>
+            <polygon id="radar-user" points=""
+                     fill="rgba(251,191,36,0.15)"
+                     stroke="#fbbf24" stroke-width="1.5"/>
+            <g id="radar-labels"></g>
+          </svg>
+          <div class="legend">
+            <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>user state</span>
+            <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>posterior μ</span>
+          </div>
+        </section>
+
+        <section id="trajectory-panel">
+          <h2>Trajectory <span class="muted">balance · coherence · valence</span></h2>
+          <svg id="trajectory-svg" viewBox="0 0 400 120" preserveAspectRatio="none"
+               xmlns="http://www.w3.org/2000/svg">
+            <line x1="0" y1="60" x2="400" y2="60" stroke="#27272a" stroke-width="0.5"/>
+            <polyline id="traj-balance" fill="none" stroke="#3b82f6" stroke-width="1.5"/>
+            <polyline id="traj-coherence" fill="none" stroke="#22d3ee" stroke-width="1.5"/>
+            <polyline id="traj-valence" fill="none" stroke="#16a34a" stroke-width="1.5"/>
+          </svg>
+          <div class="legend">
+            <span class="legend-item"><span class="dot" style="background:#3b82f6"></span>balance</span>
+            <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>coherence</span>
+            <span class="legend-item"><span class="dot" style="background:#16a34a"></span>valence</span>
+          </div>
+        </section>
+
+        <section id="chem-panel">
+          <h2>Chem axes</h2>
+          <div id="chem-bars"></div>
+        </section>
+
+        <section id="aux-panel">
+          <h2>Aux + posteriors</h2>
+          <div id="aux-bars"></div>
+        </section>
+
+        <section id="flavor-panel" class="full-width">
+          <h2>Flavor <span class="muted">(Mode Blender)</span></h2>
+          <p id="flavor-text">—</p>
         </section>
 
         <section id="posteriors-detail-panel" class="full-width">

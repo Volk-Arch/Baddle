@@ -258,6 +258,16 @@ def api_metrics():
     return jsonify(get_runtime().metrics())
 
 
+@app.route("/api/couplings")
+def api_couplings():
+    """W coupling matrix (14x14) + K phase matrix (3x3) — substrate state."""
+    rt = get_runtime()
+    return jsonify({
+        "w": [[float(v) for v in row] for row in rt.substrate.couplings.w],
+        "K": [[float(v) for v in row] for row in rt.substrate.phase_dynamics.K],
+    })
+
+
 @app.route("/api/chat/feedback", methods=["POST"])
 def api_chat_feedback():
     """User feedback на baddle_response — updates node confidence + valence.
