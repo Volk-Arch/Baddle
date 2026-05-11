@@ -67,19 +67,53 @@ Plus pressure layer: conflict / silence_press / imbalance_press (EMAs)
 - Median-baddle prior loaded once from `data/median_baddle.json` — initial impedance values
 - Posterior tightness grows с evidence (variance shrinks) — Baddle учится своему стилю coupling
 
-### Mathematical core (SDE state update)
+### Mathematical core — Hopfield/Ising substrate + Langevin dynamics
+
+**Substrate физика:** Hopfield network = continuous Ising lattice. Units (chem axes + auxiliary + body rhythm phases) с learned couplings `w_ij`:
 
 ```
-dS_baddle/dt = -∇U(S_baddle) + K · ΔS_user + σ · dW
+E(S) = -½ · Σ w_ij · s_i · s_j
+```
+
+Learned weights = «память» substrate'а (Hebbian / STDP update). Posteriors на axes (`BaddleAxisPosterior`) form these coupling weights — single source of truth.
+
+**Dynamics — Langevin SDE:**
+
+```
+dS/dt = -∇U(S | predictions, sensory, ΔS_user) + σ · dW
 ```
 
 Where:
-- `S_baddle` — current Baddle state vector (256-dim или 5-axis chem coords)
-- `-∇U(S)` — gradient towards attractor wells. U = potential landscape, deeper wells = healthier attractors. Baddle drifts к baseline.
-- `K · ΔS_user` — **user input as force vector**. K = coupling strength (DA + plasticity). ΔS_user = encoded user input projected на axes.
-- `σ · dW` — internal noise (Generator G1 — SDE walker для intrinsic dynamics)
+- `S` — state vector (units = chem axes + aux + body rhythm phases)
+- `U(S | context)` — energy landscape shaped by:
+  - Hopfield/Ising couplings `w_ij` (substrate memory, learned)
+  - Current predictions (top-down active inference)
+  - Sensory observations (bottom-up)
+  - User input (conditioning, reshapes valleys)
+- `σ · dW` — internal noise (prevents stuck в local minima)
 
-Это закрывает «user не измеряется». User produces force; Baddle reacts; impedance evolves через experience.
+**Inhibitory paradigm — ΔS_user reshapes landscape U, не pushes S directly.**
+
+В Bayesian terms: observation создаёт evidence что reshapes posterior landscape; state (belief) settles в new MAP estimate via gradient descent. Sensory не «толкает» state — оно создаёт valleys в U.
+
+**«Картинка из шума» = settling dynamics:**
+1. State init = noise
+2. U landscape сформирован learned weights + current context
+3. State settles via Langevin (gradient descent + noise)
+4. Что emerges = configuration that fits landscape
+
+Diffusion models (DDPM, Stable Diffusion) делают именно это — learned Langevin sampling. Brain analog = predictive coding loop iterating до equilibrium.
+
+**Inhibition как core mechanism:**
+- Predictions cancel expected sensory (descending inhibition cortex → thalamus)
+- Lateral inhibition между competing patterns (Ising anti-correlation)
+- PE per axis = `∂U/∂S_axis` при equilibrium = что NOT suppressed (Friston surprise)
+- Mode selection = winner-take-all через mutual inhibition между attractors
+- Generator (Layer 3d) генерирует predictions что reshape U (active inference), not counter-activations
+
+Это maps к **Friston Free Energy Principle** — наиболее empirically validated framework cortical computation.
+
+**Caveats:** FEP — dominant theory но не universally accepted. Hopfield/Ising для chem axes — metaphorical mapping (axes ≠ neurons; меньше units, более abstract). Diffusion как cortical analog — productive speculation, не established равенство.
 
 **Что projects (derived per tick, не stored):**
 - `named_state` — nearest 8-region attractor (flow/stable/focus/explore/overload/apathy/burnout/insight)
@@ -169,51 +203,70 @@ Wave engine                              РГК
 
 ---
 
-## Layer 2 — Input channels (User → ΔS_user force vector)
+## Layer 2 — Input channels (User → evidence reshaping landscape U)
 
-**Ключевая коррекция:** user input не «user state observation». Это **force vector ΔS_user** что pushes Baddle's state.
+**Ключевая коррекция:** user input не «user state observation» и не «force vector». Это **evidence что reshapes landscape U** — substrate settles в новый attractor через Langevin dynamics.
 
-```
-User streams       Encoder         →  Force vector projection      →  Effect
-───────────        ────             ────────────────────────        ──────
-Text message  →    sent-transformer →  projection на oscillator    →  ΔS_baddle 
-                                       axes (DA/5HT/NE/ACh/GABA)        update via SDE
-
-HRV (Polar)   →    coherence/RMSSD  →  projection: high coh →       →  Baddle's hyst
-                   LF/HF/stress        ΔS_hyst positive; stress         and aperture
-                                       → ΔS_aperture positive           drift via K·ΔS
-
-Actions       →    completion/      →  Hebbian deepening:           →  Baddle's
-(start/stop/        abandon outcome    +Δ coupling weights для         personal_categories
-done)                                  successful pattern               posterior updates
-
-Feedback      →    accept/reject     →  ΔS_gain via                 →  gain (DA)
-(accept/                              attribute_action_outcome:        posterior update
-reject)                               +1 strength accepted              (impedance)
-                                      -1 strength rejected
-
-Time-of-day   →    TimeWaves         →  Autonomic phase channels    →  Circadian-driven
-                                       (not user-driven force)         oscillator baseline
-
-Sensor stream →   sensor_stream      →  Raw events RAM buffer       →  Generator
-entries           push                                                  noise σ·dW source
-```
+| User stream | Encoder | Substrate update | Effect |
+|---|---|---|---|
+| Text message | sentence-transformer | Evidence на chem axes (Bayesian posterior update) | Coupling weights `w_ij` reshape U landscape |
+| HRV (Polar) | Hybrid pipeline (см. § HRV ниже) | Path A: phase → fast oscillator units; Path B: metrics → posteriors | Body rhythm entrains chem substrate via Hopfield coupling |
+| Actions (start/stop/done) | completion / abandon outcome | Hebbian deepening +Δ coupling weights для successful pattern | personal_categories posterior updates |
+| Feedback (accept / reject) | accept / reject signal | `attribute_action_outcome`: +1 strength accepted, −1 rejected | gain (DA) posterior → coupling |
+| Time-of-day | TimeWaves | Autonomic phase channels (intrinsic, not user-driven) | Circadian-driven oscillator baseline |
+| Sensor stream entries | `sensor_stream` push | Raw events RAM buffer | Generator noise σ·dW source |
 
 **Принцип:**
-1. Каждый input channel имеет **one path** к state update. Никаких parallel copies.
-2. **User input ≠ user state inference.** User produces force ΔS_user. Baddle reacts через SDE: dS_baddle = -∇U(S) + K·ΔS_user + σ·dW.
-3. «Дофамин» observable = Baddle's gain (response amplification) **after** SDE evolution, не "user DA level".
+1. Каждый input channel имеет **one path** к substrate update. Никаких parallel copies.
+2. **User input ≠ user state inference.** User input creates evidence that reshapes landscape U; substrate settles via Langevin: `dS/dt = -∇U(S | context) + σ·dW`.
+3. «Дофамин» observable = Baddle's gain (response amplification) **after** settling, не "user DA level".
 
 **Что НЕ делается:**
 - ❌ Diagnose user state from text/HRV (impossible с text-only; epistemic dishonesty)
 - ❌ Run inference layer to estimate "what user is feeling"
-- ❌ Compute sync_error as `|prediction_of_user - observation_of_user|`
+- ❌ Compute sync_error as `|prediction_of_user − observation_of_user|`
+- ❌ Push state directly через `+ K·ΔS_user` force term (activation framing dropped)
 
 **Что делается:**
-- ✅ Encode user input as ΔS_user force vector
-- ✅ Apply force через SDE update equation
-- ✅ Observe Baddle's reaction (stability, attractor settling, prediction error)
-- ✅ sync_error = `Baddle's stabilization quality under current input` (distance from stable attractor)
+- ✅ Encode user input as evidence что reshapes U landscape (Bayesian update на posteriors → coupling weights)
+- ✅ Substrate settles via Langevin dynamics (gradient descent + noise)
+- ✅ Observe Baddle's stabilization quality (PE per axis at equilibrium = что NOT suppressed)
+- ✅ sync_error = `Baddle's stabilization quality under current input` = free energy F at equilibrium
+
+### HRV hybrid pipeline (item 9 — direct phase coupling + slow metrics)
+
+HRV — это **rhythm partner**, не abstract metric. Brain syncs к body oscillations через RSA (respiratory sinus arrhythmia) + vagal afferents. Pipeline split на 2 paths:
+
+**Path A — Fast phase channels (direct oscillator coupling):**
+
+```
+RR-intervals → phase extraction (Hilbert / peak detect) → fast oscillator units:
+  breath_phase(t)   ~ 0.1-0.3 Hz   (RSA peak)
+  hr_phase(t)       ~ 0.5-2 Hz    (heart rate)
+  typing_rate(t)    ~ variable     (input cadence as oscillator)
+```
+
+Эти units добавляются в Hopfield lattice наряду с chem axes. Coupling matrix включает `w_body↔chem` (e.g. breath ↔ NE/aperture, hr ↔ DA/gain). Body rhythm = part of energy landscape U что substrate settles в.
+
+Coherent body rhythm → constrains substrate к coherent attractor (low U valley). Chaotic body → substrate hard settle (high U everywhere).
+
+**Path B — Slow metrics (posterior updates):**
+
+```
+Rolling window aggregation (5 min):
+  RMSSD               → posterior update damping (GABA)
+  Coherence (0.1Hz)   → posterior update hyst (5HT)
+  LF/HF ratio         → posterior update aperture (NE)
+```
+
+Posterior updates → coupling weights `w_ij` через Hebbian (long-term learning). Не push state directly — reshape landscape для будущих settling cycles.
+
+**Координация:**
+- Path A — runs every tick (ms resolution)
+- Path B — runs every aggregation window (5 min)
+- Both feed same Hopfield lattice but через different mechanisms (state-level coupling vs structural learning)
+
+**Brain analog:** vagus nerve carries heart rhythm → brainstem (NTS) → integrates с brain oscillations directly (Path A); HPA axis + autonomic state assessment slowly modulates neurotransmitter baselines (Path B).
 
 ---
 

@@ -382,6 +382,19 @@ Routes у которых готовый backend, но UI / consumer не под�
 - **Future-scheduled tasks** (~3-6ч) — расширение `scheduled_for: "YYYY-MM-DD"`: `start_after: ts` (lazy не-pickup до даты) + **conditional triggers** `trigger: {kind: "weekend" | "guests_arrive" | "category_done:cat" | ...}`. *Phased:* сначала date-based, потом conditional после реального use.
 - **Insight viewer (⭐ list)** (~2-3ч) — UI tab для bookmarks. GET `/assist/bookmarks?limit=50` отдаёт graph nodes с `action_kind="insight_bookmark"` desc + context (zone/mode/regime/state). 5-й tab в Outcome panel: timeline list, chip-row context, click → ноду в графе.
 - **Postponed-heavy resurfacing на свежую голову** (~1-2ч) — gap detected при TD #28: `goals/postpone` сейчас просто переставляет `deadline=tomorrow_at_wake_hour`, **пассивный delay** без re-trigger logic. Юзер увидел «перенести на утро?» — отложил — но goal не surface'ит активно когда reality становится свежее. Implementation: detector `detect_heavy_ready_at_fresh_state` fires при (`deadline <= now` AND `mode in HEAVY_MODES` AND `pressure < OVERLOAD_PRESSURE_LOW` AND now > wake_hour). Signal type `heavy_goal_ready`, severity `info`, suggestion «отложил вчера, сейчас свежо — взяться?». Анти-spam: dedup_key `heavy_goal_ready:<id>` 24h window. Закрывает loop «перенести на свежую голову» что concept implied но system не enforced.
+- Убрать метрики пользователя, теперь считаем только baddle и влияние на него
+- Прокинуть книгу в wave попробовоать обучить на ней
+- NASA task load index
+- Задачи кодировать временной шкалой на будущее
+- Модель изинга
+- Считать sync error скорость изменения вектора и направления
+- Не активации а подавление лишнего (торможение), как картинка из шума
+- Фри режим собирать как в обычный чат и передавать контект нейросети
+- hrv напрямую должен влиять на осцилляторы а не просто постериоры (дыхание, скорость ввода)
+- hrv агрегироватьь для юзера чтобы было понятнее динамика
+- Почему много волновых файликов?
+- Человек не основа, baddle живет самостоятельно, но юзер влияет на него и по длинамике давление вычисляется состояние юзера
+- Строить план по задачам на утро вечер итп
 
 ### Sensors
 
