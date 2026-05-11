@@ -1,6 +1,6 @@
 """Baddle observation helpers — sync error / regime + balance gates.
 
-Renamed from `user_state.py` 2026-05-11 под single-resonator companion
+Renamed from `baddle_observation.py` 2026-05-11 под single-resonator companion
 paradigm. UserState class shim was dropped 2026-05-04 (todo-20 W10);
 production code мигрировал в РГК. Под new paradigm substrate describes
 Baddle's own resonator state (input-driven facet + intrinsic facet),

@@ -198,7 +198,7 @@ frequency_regime покажет стабильность порогов (1-2 н�
 ## Зависимости
 
 `frequency_regime` derived field — ✅ реализован 2026-04-25 как
-`UserState.frequency_regime` (см. `src/user_state.py`). Возвращает
+`UserState.frequency_regime` (см. `src/substrate/baddle_observation.py`). Возвращает
 `long_wave` / `short_wave` / `mixed` / `flat`. Без него
 `_check_breathing_suggestion` не смог бы правильно триггерить —
 блокер снят.

@@ -220,7 +220,7 @@ class CognitiveState:
     # ── Derived: sync_error + hrv passthrough from rgk.user/aux ───────────
     # Prime-directive: sync_error = ‖user − system‖ (L2 в 5-мерном chem-пространстве
     # DA/5HT/NE/ACh/GABA). Не скаляр, не хранится — вычисляется из глобального
-    # РГК. См. src/substrate/user_state.py (compute_sync_error) и
+    # РГК. См. src/substrate/baddle_observation.py (compute_sync_error) и
     # docs/symbiosis-design.md.
 
     @property

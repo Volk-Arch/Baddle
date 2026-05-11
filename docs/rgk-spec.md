@@ -134,7 +134,7 @@ Mode C активен пока S(t) > Thr_high
 ### Расхождения
 
 **1. ✅ sync_regime 4 режима vs R/C bit (closed W8 2026-04-30).**
-`compute_sync_regime` — table-проекция (`user.mode`, `system.mode`, level) → 4 ярлыка FLOW/REST/PROTECT/CONFESS. Гистерезис R↔C наследуется автоматически (THETA_ACT/THETA_REC). Реализация — `src/substrate/user_state.py:compute_sync_regime`.
+`compute_sync_regime` — table-проекция (`user.mode`, `system.mode`, level) → 4 ярлыка FLOW/REST/PROTECT/CONFESS. Гистерезис R↔C наследуется автоматически (THETA_ACT/THETA_REC). Реализация — `src/substrate/baddle_observation.py:compute_sync_regime`.
 
 **2. ✅ Counter-wave размазана (closed W8 audit 2026-04-30 как no-op).**
 13 детекторов уже остались независимыми наблюдателями, а **гашение** push'a централизовано: 2-layer penalty в `Dispatcher.dispatch(push_muted=…)` + `workspace.select`/`_effective_urgency`. `is_push_muted(rgk)` объединяет `mode == 'C'` и balance > 1.5 (см. #3).
@@ -196,7 +196,7 @@ class РГК:
 ### Размер
 
 Pre-B5 (2026-04-25 prediction):
-- `src/user_state.py`: 1300 строк
+- `src/substrate/baddle_observation.py`: 1300 строк
 - `src/neurochem.py`: 400 строк
 - `src/horizon.py`: 600 строк
 - `src/process/signals.py` + `src/process/detectors.py`: 1200 строк
@@ -206,7 +206,7 @@ Pre-B5 (2026-04-25 prediction):
 
 **Фактически после B5 (2026-04-26):**
 - `src/substrate/rgk.py`: 1053 строки (РГК-ядро + 5 проекторов)
-- `src/user_state.py`: 451 строка (shim для test fixtures, под W10 deletion)
+- `src/substrate/baddle_observation.py`: 451 строка (shim для test fixtures, под W10 deletion)
 - `src/neurochem.py`: 35 строк (deprecated stub — historical mapping table)
 - `src/horizon.py`: 597 строк
 - `src/process/signals.py` + `src/process/detectors.py`: 301 + 1296 = 1597 строк (включая user-side surprise после W11 #1)

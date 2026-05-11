@@ -262,7 +262,7 @@ shims под W10 deletion. W18 stragglers domigrated 2026-04-30.
 |---|---|
 | `rgk.py` | `Resonator` (5 chem-axes + R/C bit + balance) + `РГК` (mirrors + auxiliaries + projectors) + `combined_imbalance()` aggregator. **Single source.** |
 | `horizon.py` | `CognitiveState` — adaptive controller (precision, policy, T, KL, maturity drift, state machine). Делегирует chem/freeze в `self.rgk` |
-| `user_state.py` | Sync substrate helpers — `compute_sync_error/regime`, `is_push_muted/apathic`, balance corridor constants. UserState class shim удалён 2026-05-04 (W10) |
+| `baddle_observation.py` | Sync substrate helpers — `compute_sync_error/regime`, `is_push_muted/apathic`, balance corridor constants. UserState class shim удалён 2026-05-04 (W10) |
 | `ema.py` | EMA / VectorEMA / Decays / TimeConsts — единое место всех EMA-обновлений |
 | `user_state_map.py` | 8-region РГК-карта именованных состояний (nearest-neighbor по 5D chem) |
 | `modes.py` | 14 режимов мышления (presets для horizon: precision + policy + target_surprise) |
@@ -381,7 +381,7 @@ External LLM dependency layer (parallel `sensors/` для HRV).
 |---|---|
 | `loop_engine.py` | 5 stateless loop activations (R1_Flow / R2_Stress / B1_Homeostasis / B3_Recovery / B4_Calibration) + LoopCalibration (Slice 5b) |
 | `policy_router.py` | dominant loop → dispatcher policy {filter, tone, suggest, budget_mode} |
-| `cognitive_load.py` | CAPACITY_* fallback thresholds + compute_cognitive_load (W18 Phase 5a 2026-05-02 — extract из user_state.py) |
+| `cognitive_load.py` | CAPACITY_* fallback thresholds + compute_cognitive_load (W18 Phase 5a 2026-05-02 — extract из baddle_observation.py) |
 
 ### `ui_render/` ⚪ moot (UI helpers already distributed)
 

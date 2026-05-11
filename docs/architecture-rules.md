@@ -78,7 +78,7 @@
 
 **Контракт:** один `Resonator` (5 chem axes — gain/hyst/aperture/plasticity/damping = DA/5HT/NE/ACh/GABA + R/C bit + balance()). `РГК` = single resonator с двумя facets (input-driven + intrinsic) + auxiliary state (valence/agency/burnout, predictive baselines, pressure accumulators). Всё остальное — проекции через `project(domain)`. Math invariant; previously framed bilaterally («user mirror + system mirror»), теперь single resonator под companion paradigm (см. [wave-paradigm.md § Single resonator architecture](../docs/wave-paradigm.md)).
 
-**Каркас:** [src/substrate/rgk.py](../src/substrate/rgk.py) — `Resonator` + `РГК` + `project()`. Singleton `get_global_rgk()`: production bootstrap shares один объект (каскад зеркал — один резонатор, не три). После B5 + W10 facades удалены: `Neurochem` (W4), `ProtectiveFreeze` (W3), `UserState` class shim (W10, 2026-05-04) — всё в `_rgk` напрямую. `src/substrate/user_state.py` остался как module-level helpers (`compute_sync_error/regime`, balance gates).
+**Каркас:** [src/substrate/rgk.py](../src/substrate/rgk.py) — `Resonator` + `РГК` + `project()`. Singleton `get_global_rgk()`: production bootstrap shares один объект (каскад зеркал — один резонатор, не три). После B5 + W10 facades удалены: `Neurochem` (W4), `ProtectiveFreeze` (W3), `UserState` class shim (W10, 2026-05-04) — всё в `_rgk` напрямую. `src/substrate/baddle_observation.py` остался как module-level helpers (`compute_sync_error/regime`, balance gates).
 
 **Балансовая формула:** `balance = (DA · NE · ACh) / (5HT · GABA)`. Корридор `[0.3, 1.5]` маркирует здоровый резонанс. Diagnostic скаляр для долгосрочного здоровья системы.
 

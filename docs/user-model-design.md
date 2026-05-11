@@ -85,7 +85,7 @@ UserState отвечает за состояние пользователя; р�
 
 ## Где в коде
 
-- [src/user_state.py](../src/user_state.py) — UserState, EMA-объекты через [src/ema.py](../src/ema.py).
+- [src/substrate/baddle_observation.py](../src/substrate/baddle_observation.py) — UserState, EMA-объекты через [src/ema.py](../src/ema.py).
 - [src/user_state_map.py](../src/user_state_map.py) — 8 РГК-регионов с целевыми химическими профилями.
 - [src/io/state.py](../src/io/state.py) — persistence через `_load_state` / `_save_state`.
 

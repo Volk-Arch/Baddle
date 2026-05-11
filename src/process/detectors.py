@@ -1123,7 +1123,7 @@ def detect_axis_mismatch_probe(ctx: DetectorContext) -> Optional[Signal]:
 
     Один axis расходится больше остальных → пробинг axis-specific question.
     Question library покрывает все 5 user-low directions (см. _AXIS_FIELDS
-    в user_state.py — DA/5HT/NE/ACh/GABA).
+    в baddle_observation.py — DA/5HT/NE/ACh/GABA).
     """
     try:
         wave = ctx.rgk.sync_error_wave()

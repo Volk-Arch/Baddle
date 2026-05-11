@@ -274,7 +274,7 @@ def pick_analogy(deficit_kind: str,
     """Выбрать probe-вопрос для данного deficit. Возвращает None если rate-limit.
 
     axis_name — для axis_mismatch выбираем правильную ось ('dopamine_gain' /
-    'serotonin_hysteresis' / etc., см. _AXIS_FIELDS в user_state.py).
+    'serotonin_hysteresis' / etc., см. _AXIS_FIELDS в baddle_observation.py).
 
     Round-robin внутри deficit_kind: если был previous emit, выбираем next
     question по порядку в QUESTIONS list (wrap around). Empty state имеет

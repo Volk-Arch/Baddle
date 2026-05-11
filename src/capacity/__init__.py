@@ -10,7 +10,7 @@ Policy router (`policy_router.py`) maps dominant loop → dispatcher policy
 parameterize emission strictness per loop.
 
 Cognitive load (`cognitive_load.py`, W18 Phase 5a 2026-05-02) — capacity
-formulas extracted из substrate/user_state.py: CAPACITY_* fallback
+formulas extracted из substrate/baddle_observation.py: CAPACITY_* fallback
 thresholds + compute_cognitive_load(). Capacity projection идёт
 через `rgk.project("capacity")` напрямую.
 

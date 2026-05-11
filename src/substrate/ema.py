@@ -62,7 +62,7 @@ _Number = Union[int, float]
 # ── Central decay registry ──────────────────────────────────────────────────
 #
 # Все EMA decay-параметры Baddle в одном месте. До 2026-04-23 были magic
-# numbers в user_state.py / neurochem.py / checkins.py — сейчас тут.
+# numbers в baddle_observation.py / neurochem.py / checkins.py — сейчас тут.
 # Используются либо напрямую (inline EMA: `x = DECAYS.X * x + (1 - DECAYS.X) * sig`)
 # либо через `EMA(..., decay=DECAYS.X)`.
 
