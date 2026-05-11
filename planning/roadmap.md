@@ -130,7 +130,12 @@ V2 — embedding cluster + LLM summary:
 Implementation: `process/consolidate.py`. Trigger nightly через TimeWaves
 circadian phase или manually.
 
-### P6 — UI parity: trajectory chart + wave thoughts panel + activity timeline (~3-5ч)
+### P6 — UI parity: trajectory chart + wave thoughts panel + activity timeline ✅ landed
+
+3 chunks: trajectory sparkline (commit fa33a53), activity timeline
+(1f01693), wave thoughts panel (fb12d09). Все wired в Flask UI.
+
+
 
 V1 имел:
 - Mini sparklines (HRV, balance) в header
