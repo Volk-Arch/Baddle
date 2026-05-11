@@ -18,7 +18,9 @@ from core.projections import balance, named_state
 from core.soul import Substrate
 from memory.graph import ActionGraph
 from process.counter_wave import CounterWaveLayer
-from process.dispatcher import Dispatcher, signal_from_wave_event
+from process.dispatcher import (
+    Dispatcher, _WAVE_EVENT_URGENCY, signal_from_wave_event,
+)
 from process.dmn import DMN
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
@@ -59,6 +61,10 @@ class Runtime:
         self.hrv_sim = HRVSimulator(self.sensor_stream)
         # DMN — short defaults для testing; production 300s/600s
         self.dmn = DMN(idle_threshold_seconds=60.0, probe_cooldown_seconds=120.0)
+        # G4 wave-event-triggered probe: separate cooldown от DMN idle probe
+        self._last_wave_probe_ts: float = -float("inf")
+        self.wave_probe_urgency_threshold: float = 0.75
+        self.wave_probe_cooldown_seconds: float = 90.0
         self._recent_events: list = []
         self._recent_interventions: list = []
         # Tick history для trajectory chart (deque maxlen 200 = ~10s at 20Hz)
@@ -90,7 +96,11 @@ class Runtime:
             _, pe_mag = self.generator.compute_pe(predicted, self.loop.state)
             interventions = self.generator.update(pe_mag, ts=self.loop.ts)
             for sig in interventions:
+                # G1 counter_wave — bias offset
                 self.counter_wave.apply_signal(sig, self.substrate)
+                # G8 novelty — phase K perturbation
+                if sig.kind == "novelty":
+                    self.substrate.phase_dynamics.perturb_K(magnitude=0.1)
                 self.dispatcher.receive(sig)
                 self._recent_interventions.append({
                     "ts": sig.ts, "kind": sig.kind, "urgency": sig.urgency,
@@ -100,6 +110,28 @@ class Runtime:
                 self._recent_events.append({
                     "ts": evt.ts, "kind": evt.kind, "coherence": evt.coherence,
                 })
+                # G4 wave-event-triggered LLM probe — fires on dissonance с
+                # urgency > threshold + own cooldown. Reuses scout() pipeline.
+                if (
+                    evt.kind == "dissonance"
+                    and (self.loop.ts - self._last_wave_probe_ts
+                         >= self.wave_probe_cooldown_seconds)
+                ):
+                    urgency = _WAVE_EVENT_URGENCY.get(evt.kind, 0.5)
+                    if urgency >= self.wave_probe_urgency_threshold:
+                        try:
+                            nid = scout_fn(
+                                self.graph, self.text_encoder, self.llm_gateway,
+                                self.substrate, self.loop.state,
+                            )
+                            if nid is not None:
+                                self._last_wave_probe_ts = self.loop.ts
+                                n = self.graph.get_node(nid)
+                                if n is not None:
+                                    n.extras["trigger"] = "wave_dissonance"
+                                    n.extras["trigger_ts"] = self.loop.ts
+                        except Exception:
+                            pass
 
             # Hebbian update — small lr, clamp к prevent runaway (homeostatic).
             # Substrate learns cross-axis correlations через experience.
@@ -159,6 +191,43 @@ class Runtime:
             self.substrate, self.loop.state,
             threshold=threshold, min_cluster_size=min_cluster_size,
         )
+
+    def imagine(
+        self,
+        n_steps: int = 10,
+        n_samples: int = 5,
+        sigma: float = 0.1,
+    ) -> dict[str, Any]:
+        """G6 active inference rollouts. Returns best trajectory + diagnostics.
+
+        Samples N futures from current state. Each is noisy Langevin rollout
+        n_steps deep. Returns the one с lowest final F (most plausible
+        attractor). UI/caller may use для planning / what-if scenarios.
+        """
+        from core.posteriors import bias_from_posteriors
+
+        bias = bias_from_posteriors(self.substrate.posteriors)
+        result = self.generator.imagine(
+            self.loop.state, self.substrate.couplings,
+            bias=bias, anchor=self.loop.anchor,
+            n_steps=n_steps, n_samples=n_samples, sigma=sigma,
+        )
+        # Trajectories aren't JSON-safe (StateVector objects); summarize.
+        traj = result["best_trajectory"]
+        return {
+            "best_F": result["best_F"],
+            "all_final_F": result["all_final_F"],
+            "n_samples": result["n_samples"],
+            "n_steps": result["n_steps"],
+            "trajectory_summary": [
+                {
+                    "chem": [float(v) for v in s.chem],
+                    "aux": [float(v) for v in s.aux],
+                    "body": [float(v) for v in s.body],
+                }
+                for s in traj
+            ],
+        }
 
     def sync_error(self) -> dict[str, Any]:
         """Free energy F at equilibrium + recent PE trajectory + balance.

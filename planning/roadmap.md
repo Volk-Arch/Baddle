@@ -74,16 +74,22 @@ views на one resonator**. В v2 wave_observer наблюдает body phases s
 напрямую — две views слились в один Hopfield. Concept of partner-substrate
 с feedback loop (chem snapshot ↔ phase pattern) не реализован напрямую.
 
-### Generator extensions не landed
+### Generator extensions ✅ landed (W4)
 
-**G6 imagination (predictive rollouts)** — sample N futures, pick lowest F.
-Currently Generator.predict_next() есть, но single-step zero-noise. Multi-
-step rollouts не implemented.
+**G4 wave-event-triggered LLM probe ✅** — Runtime.tick observes wave events;
+on `kind=dissonance` с urgency ≥ 0.75 + 90s cooldown, calls `scout_fn`
+(LLM probe). Generated node tagged `extras.trigger='wave_dissonance'`.
 
-**G8 novelty injection** — random K perturbation когда stuck. Not implemented.
+**G6 imagination rollouts ✅** — `Generator.imagine(state, couplings, ...)`
+samples N noisy Langevin trajectories n_steps each, returns the one с
+lowest final free energy. `Runtime.imagine()` wraps + JSON-safe summary.
+`POST /api/imagine` body `{n_steps?, n_samples?, sigma?}`.
 
-**G4 probe trigger от wave events** — DMN triggers scout, но wave-event-
-driven probes (dissonance > threshold → LLM probe) не wired.
+**G8 novelty injection ✅** — `Generator.detect_stuck()` watches PE variance
+over recent window; when below `stuck_variance_threshold` for `stuck_min_ticks`
+ticks, emits `Signal(kind="novelty")`. Runtime catches it и calls
+`PhaseDynamics.perturb_K(magnitude=0.1)` — random symmetric K perturbation.
+Independent cooldown от counter_wave.
 
 ### Kuramoto / phase dynamics — scale mismatch с V1
 
