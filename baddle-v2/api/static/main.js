@@ -14,14 +14,49 @@ let autoTickInterval = null;
 
 async function refreshState() {
   try {
-    const [stateR, trajR] = await Promise.all([
+    const [stateR, trajR, tlR] = await Promise.all([
       fetch('/api/state'),
       fetch('/api/trajectory?limit=100'),
+      fetch('/api/timeline?limit=50'),
     ]);
     renderState(await stateR.json());
     const traj = (await trajR.json()).trajectory || [];
     renderTrajectory(traj);
+    const tl = (await tlR.json()).timeline || [];
+    renderTimeline(tl);
   } catch (e) { console.error(e); }
+}
+
+function renderTimeline(items) {
+  const list = document.getElementById('timeline-list');
+  const meta = document.getElementById('timeline-meta');
+  list.innerHTML = '';
+  if (!items.length) {
+    list.innerHTML = '<li style="color:#52525b; padding:8px">(empty)</li>';
+    meta.textContent = '';
+    return;
+  }
+  meta.textContent = `(${items.length} entries)`;
+  for (const it of items) {
+    const li = document.createElement('li');
+    const category = it.kind.split(':')[0];
+    li.className = `tl-item tl-${category}`;
+    const subkind = it.kind.split(':')[1] || it.kind;
+    let detail = '';
+    if (it.text) detail = it.text;
+    else if (it.coherence !== undefined) detail = `coh=${it.coherence.toFixed(2)}`;
+    else if (it.urgency !== undefined) detail = `urgency=${it.urgency.toFixed(2)} src=${it.source || '—'}`;
+    const tsStr = typeof it.ts === 'number' ? `t=${it.ts.toFixed(1)}` : String(it.ts).slice(11, 19);
+    li.innerHTML = `<span class="tl-ts">${tsStr}</span><span class="tl-kind">${subkind}</span><span class="tl-text">${escapeHtml(detail)}</span>`;
+    list.appendChild(li);
+  }
+}
+
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 function renderTrajectory(traj) {
@@ -137,9 +172,13 @@ async function tick(n) {
       body: JSON.stringify({n}),
     });
     renderState(await r.json());
-    // Refresh trajectory после tick
-    const trajR = await fetch('/api/trajectory?limit=100');
+    // Refresh trajectory + timeline после tick
+    const [trajR, tlR] = await Promise.all([
+      fetch('/api/trajectory?limit=100'),
+      fetch('/api/timeline?limit=50'),
+    ]);
     renderTrajectory((await trajR.json()).trajectory || []);
+    renderTimeline((await tlR.json()).timeline || []);
   } catch (e) { console.error(e); }
 }
 

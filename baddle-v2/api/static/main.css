@@ -159,6 +159,33 @@ h2 {
 .event-focus { background: rgba(22, 163, 74, 0.15); border-left: 2px solid #16a34a; }
 .event-recall { background: rgba(245, 158, 11, 0.15); border-left: 2px solid #f59e0b; }
 
+#timeline-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  font-size: 11px;
+}
+.tl-item {
+  display: grid;
+  grid-template-columns: 90px 120px 1fr;
+  gap: 10px;
+  padding: 4px 8px;
+  margin: 2px 0;
+  border-left: 2px solid #27272a;
+  border-radius: 3px;
+}
+.tl-item:hover { background: #0c1220; }
+.tl-kind { color: #71717a; font-variant: small-caps; }
+.tl-text { color: #d4d4d8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-ts { color: #52525b; font-variant-numeric: tabular-nums; font-size: 10px; }
+.tl-node { border-left-color: #3b82f6; }
+.tl-signal { border-left-color: #fbbf24; }
+.tl-event { border-left-color: #16a34a; }
+.tl-intervention { border-left-color: #dc2626; }
+.muted { color: #52525b; font-size: 10px; font-weight: normal; text-transform: none; }
+
 #chat-history {
   background: #0c1220;
   padding: 10px;
