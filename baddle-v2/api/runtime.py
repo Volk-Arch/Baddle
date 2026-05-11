@@ -258,6 +258,33 @@ class Runtime:
             "tick": self.loop.tick_count,
         }
 
+    def complete_task_with_substrate_hook(self, task_id: int) -> bool:
+        """Complete a task + nudge agency/valence posteriors (substrate hook).
+
+        Task completion = closure event = signal к substrate что user follows
+        through. Nudges agency posterior (control/efficacy) and valence
+        (positive affect) upward — small obs_var (high confidence signal).
+
+        Mirrors V1 task_completion_event → agency 0.5 / gain 0.4 mapping
+        от median_baddle.json. V2: direct posterior update (skip sensor
+        pipeline — explicit user signal, не noisy reading).
+        """
+        from core.posteriors import bayesian_update
+        from process.tasks import complete_task
+
+        ok = complete_task(self.graph, task_id)
+        if not ok:
+            return False
+
+        # Substrate hook — small positive nudge per task closure
+        for axis_name, target in (("agency", 0.65), ("valence", 0.6)):
+            p = self.substrate.posteriors.get(axis_name)
+            if p is None:
+                continue
+            p.mean, p.variance = bayesian_update(p.mean, p.variance, target, 0.5)
+            p.evidence_count += 1
+        return True
+
     def submit_chat_feedback(
         self, node_id: int, rating: str, note: str = "",
     ) -> dict[str, Any]:

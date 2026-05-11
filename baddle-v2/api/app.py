@@ -267,5 +267,265 @@ def api_chat_feedback():
     return jsonify(result)
 
 
+# ── Goals/Tasks/TaskTracker (P7) ────────────────────────────────────────
+
+
+def _goal_to_dict(g) -> dict:
+    return {
+        "id": g.id, "text": g.text, "type": g.type,
+        "confidence": g.confidence,
+        "created_at": g.created_at,
+        **g.extras,
+    }
+
+
+def _task_to_dict(t) -> dict:
+    return {
+        "id": t.id, "text": t.text, "type": t.type,
+        "confidence": t.confidence,
+        "created_at": t.created_at,
+        **t.extras,
+    }
+
+
+def _activity_to_dict(a) -> dict:
+    return {
+        "id": a.id, "text": a.text, "type": a.type,
+        "created_at": a.created_at,
+        **a.extras,
+    }
+
+
+@app.route("/api/goals", methods=["GET"])
+def api_goals_list():
+    from process.goals import list_goals
+    rt = get_runtime()
+    status = request.args.get("status")
+    category = request.args.get("category")
+    kind = request.args.get("kind")
+    limit_raw = request.args.get("limit")
+    limit = int(limit_raw) if limit_raw else None
+    goals = list_goals(
+        rt.graph, status=status, category=category, kind=kind, limit=limit,
+    )
+    return jsonify({"goals": [_goal_to_dict(g) for g in goals]})
+
+
+@app.route("/api/goals", methods=["POST"])
+def api_goals_add():
+    from process.goals import add_goal
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "text required"}), 400
+    rt = get_runtime()
+    try:
+        gid = add_goal(
+            rt.graph, text,
+            kind=data.get("kind", "oneshot"),
+            priority=float(data.get("priority", 0.5)),
+            deadline=data.get("deadline"),
+            category=data.get("category"),
+            schedule=data.get("schedule"),
+            polarity=data.get("polarity"),
+        )
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "goal_id": gid})
+
+
+@app.route("/api/goals/stats", methods=["GET"])
+def api_goals_stats():
+    from process.goals import goal_stats
+    return jsonify(goal_stats(get_runtime().graph))
+
+
+@app.route("/api/goals/<int:goal_id>/complete", methods=["POST"])
+def api_goals_complete(goal_id: int):
+    from process.goals import complete_goal
+    reason = str((request.get_json(silent=True) or {}).get("reason", ""))
+    ok = complete_goal(get_runtime().graph, goal_id, reason=reason)
+    return jsonify({"ok": ok})
+
+
+@app.route("/api/goals/<int:goal_id>/abandon", methods=["POST"])
+def api_goals_abandon(goal_id: int):
+    from process.goals import abandon_goal
+    reason = str((request.get_json(silent=True) or {}).get("reason", ""))
+    ok = abandon_goal(get_runtime().graph, goal_id, reason=reason)
+    return jsonify({"ok": ok})
+
+
+@app.route("/api/goals/<int:goal_id>/instance", methods=["POST"])
+def api_goals_instance(goal_id: int):
+    from process.goals import record_instance
+    note = str((request.get_json(silent=True) or {}).get("note", ""))
+    ok = record_instance(get_runtime().graph, goal_id, note=note)
+    return jsonify({"ok": ok})
+
+
+@app.route("/api/goals/<int:goal_id>/violation", methods=["POST"])
+def api_goals_violation(goal_id: int):
+    from process.goals import record_violation
+    note = str((request.get_json(silent=True) or {}).get("note", ""))
+    ok = record_violation(get_runtime().graph, goal_id, note=note)
+    return jsonify({"ok": ok})
+
+
+@app.route("/api/goals/<int:goal_id>", methods=["PATCH"])
+def api_goals_update(goal_id: int):
+    from process.goals import update_goal
+    data = request.get_json(silent=True) or {}
+    allowed = {"text", "priority", "deadline", "category", "schedule"}
+    fields = {k: v for k, v in data.items() if k in allowed}
+    ok = update_goal(get_runtime().graph, goal_id, **fields)
+    return jsonify({"ok": ok})
+
+
+@app.route("/api/tasks", methods=["GET"])
+def api_tasks_list():
+    from process.tasks import get_parent_goal_ids, list_tasks
+    rt = get_runtime()
+    status = request.args.get("status")
+    category = request.args.get("category")
+    deadline_before = request.args.get("deadline_before")
+    deadline_before = float(deadline_before) if deadline_before else None
+    limit_raw = request.args.get("limit")
+    limit = int(limit_raw) if limit_raw else None
+    tasks = list_tasks(
+        rt.graph, status=status, category=category,
+        deadline_before=deadline_before, limit=limit,
+    )
+    out = []
+    for t in tasks:
+        d = _task_to_dict(t)
+        d["parent_goal_ids"] = get_parent_goal_ids(rt.graph, t.id)
+        out.append(d)
+    return jsonify({"tasks": out})
+
+
+@app.route("/api/tasks", methods=["POST"])
+def api_tasks_add():
+    from process.tasks import add_task
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "text required"}), 400
+    rt = get_runtime()
+    tid = add_task(
+        rt.graph, text,
+        category=data.get("category"),
+        deadline=data.get("deadline"),
+        parent_goal_ids=data.get("parent_goal_ids") or None,
+    )
+    return jsonify({"ok": True, "task_id": tid})
+
+
+@app.route("/api/tasks/<int:task_id>/schedule", methods=["POST"])
+def api_tasks_schedule(task_id: int):
+    from process.tasks import schedule_task
+    data = request.get_json(silent=True) or {}
+    scheduled_for = data.get("scheduled_for")
+    ok = schedule_task(
+        get_runtime().graph, task_id,
+        scheduled_for=float(scheduled_for) if scheduled_for else None,
+    )
+    return jsonify({"ok": ok})
+
+
+@app.route("/api/tasks/<int:task_id>/complete", methods=["POST"])
+def api_tasks_complete(task_id: int):
+    rt = get_runtime()
+    ok = rt.complete_task_with_substrate_hook(task_id)
+    return jsonify({"ok": ok})
+
+
+@app.route("/api/tasks/<int:task_id>/defer", methods=["POST"])
+def api_tasks_defer(task_id: int):
+    from process.tasks import defer_task
+    data = request.get_json(silent=True) or {}
+    new_deadline = data.get("new_deadline")
+    ok = defer_task(
+        get_runtime().graph, task_id,
+        new_deadline=float(new_deadline) if new_deadline else None,
+    )
+    return jsonify({"ok": ok})
+
+
+@app.route("/api/tasks/<int:task_id>/abandon", methods=["POST"])
+def api_tasks_abandon(task_id: int):
+    from process.tasks import abandon_task
+    reason = str((request.get_json(silent=True) or {}).get("reason", ""))
+    ok = abandon_task(get_runtime().graph, task_id, reason=reason)
+    return jsonify({"ok": ok})
+
+
+@app.route("/api/tasks/<int:task_id>/touch", methods=["POST"])
+def api_tasks_touch(task_id: int):
+    from process.tasks import touch_task
+    return jsonify({"ok": touch_task(get_runtime().graph, task_id)})
+
+
+@app.route("/api/tasks/<int:task_id>/parent-goals", methods=["POST"])
+def api_tasks_set_parents(task_id: int):
+    from process.tasks import set_parent_goals
+    data = request.get_json(silent=True) or {}
+    goal_ids = data.get("goal_ids") or []
+    ok = set_parent_goals(get_runtime().graph, task_id, [int(g) for g in goal_ids])
+    return jsonify({"ok": ok})
+
+
+@app.route("/api/tasks/next", methods=["GET"])
+def api_tasks_next():
+    """Pick next task без starting session (preview / scheduling tool)."""
+    from process.activity import pick_next_task
+    rt = get_runtime()
+    n = pick_next_task(rt.graph)
+    if n is None:
+        return jsonify({"next": None})
+    return jsonify({"next": _task_to_dict(n)})
+
+
+@app.route("/api/activity/current", methods=["GET"])
+def api_activity_current():
+    from process.activity import current_session
+    n = current_session(get_runtime().graph)
+    if n is None:
+        return jsonify({"current": None})
+    return jsonify({"current": _activity_to_dict(n)})
+
+
+@app.route("/api/activity/start", methods=["POST"])
+def api_activity_start():
+    from process.activity import start_session
+    data = request.get_json(silent=True) or {}
+    task_id = data.get("task_id")
+    if task_id is None:
+        return jsonify({"error": "task_id required"}), 400
+    aid = start_session(get_runtime().graph, int(task_id))
+    if aid is None:
+        return jsonify({"ok": False, "error": "task invalid or terminal"}), 400
+    return jsonify({"ok": True, "activity_id": aid})
+
+
+@app.route("/api/activity/<int:activity_id>/end", methods=["POST"])
+def api_activity_end(activity_id: int):
+    from process.activity import end_session
+    reason = str((request.get_json(silent=True) or {}).get("reason", "paused"))
+    ok = end_session(get_runtime().graph, activity_id, reason=reason)
+    return jsonify({"ok": ok})
+
+
+@app.route("/api/activity/<int:activity_id>/advance", methods=["POST"])
+def api_activity_advance(activity_id: int):
+    """TaskTracker «Next» button — end current + start next available."""
+    from process.activity import advance_to_next
+    next_aid = advance_to_next(get_runtime().graph, activity_id, end_reason="next")
+    if next_aid is None:
+        return jsonify({"ok": True, "next_activity_id": None,
+                        "reason": "no_next_task"})
+    return jsonify({"ok": True, "next_activity_id": next_aid})
+
+
 if __name__ == "__main__":
     app.run(debug=True, host="127.0.0.1", port=5000)
