@@ -22,6 +22,43 @@ from memory.graph import ActionGraph
 from .llm_gateway import LLMGateway
 
 
+def scout_until_no_novelty(
+    graph: ActionGraph,
+    encoder: TextEncoder,
+    llm_gateway: LLMGateway,
+    substrate: Substrate,
+    state: StateVector,
+    novelty_threshold: float = 0.4,
+    max_iterations: int = 15,
+    max_consecutive_fail: int = 3,
+    seed_pool_size: int = 20,
+    rng: random.Random | None = None,
+) -> list[int]:
+    """V1-style convergence: repeatedly call scout() until LLM saturates.
+
+    Stops после `max_consecutive_fail` consecutive iterations с no novelty
+    OR `max_iterations` reached. Каждый successful scout adds к pool,
+    making subsequent attempts richer. Returns list of new node ids.
+    """
+    new_ids: list[int] = []
+    consecutive_fail = 0
+    for _ in range(max_iterations):
+        nid = scout(
+            graph, encoder, llm_gateway, substrate, state,
+            novelty_threshold=novelty_threshold,
+            n_attempts=1,  # single inner try per iteration
+            seed_pool_size=seed_pool_size, rng=rng,
+        )
+        if nid is None:
+            consecutive_fail += 1
+            if consecutive_fail >= max_consecutive_fail:
+                break
+        else:
+            consecutive_fail = 0
+            new_ids.append(nid)
+    return new_ids
+
+
 def scout(
     graph: ActionGraph,
     encoder: TextEncoder,

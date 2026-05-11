@@ -31,9 +31,15 @@ from process.briefing import (
     list_briefings as _list_briefings_fn,
     should_generate_briefing,
 )
-from process.consolidate import collapse as collapse_fn
+from process.consolidate import (
+    collapse as collapse_fn,
+    collapse_until_no_more_clusters as collapse_converge_fn,
+)
 from process.pump import pump_node as pump_fn
-from process.scout import scout as scout_fn
+from process.scout import (
+    scout as scout_fn,
+    scout_until_no_novelty as scout_converge_fn,
+)
 from sensors.stream import SensorStream
 
 
@@ -93,14 +99,15 @@ class Runtime:
     def tick(self, n: int = 1) -> None:
         """Run N integrated ticks (predict + step + Generator + Dispatcher + DMN)."""
         for _ in range(n):
-            # DMN — idle probe trigger BEFORE tick
+            # DMN — idle probe trigger BEFORE tick. Uses convergence form:
+            # keeps scouting until LLM saturates (V1 «до сходимости» semantics).
             if self.dmn.should_probe(self.loop.ts):
                 try:
-                    nid = scout_fn(
+                    new_ids = scout_converge_fn(
                         self.graph, self.text_encoder, self.llm_gateway,
                         self.substrate, self.loop.state,
                     )
-                    if nid is not None:
+                    if new_ids:
                         self.dmn.mark_probe_emitted(self.loop.ts)
                 except Exception:
                     pass
@@ -215,16 +222,22 @@ class Runtime:
             if len(self._recent_interventions) > 50:
                 self._recent_interventions = self._recent_interventions[-50:]
 
-    def scout(self) -> Optional[int]:
-        """Run one scout cycle. Returns new node_id или None."""
+    def scout(self) -> list[int]:
+        """V1-style convergence: loop scout() until LLM saturates (no novelty
+        для consecutive iterations). Returns list of new node ids.
+        """
         self._mark_origin("autonomous")
-        return scout_fn(
+        return scout_converge_fn(
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
         )
 
-    def pump(self, seed_node_id: int, depth: int = 3) -> list[int]:
-        """Pump (elaborate) node. Returns list of new node ids."""
+    def pump(self, seed_node_id: int, depth: int = 15) -> list[int]:
+        """Pump (elaborate) seed node via iterative LLM с redundancy gate.
+
+        Default depth=15 + internal similarity > 0.95 stop = V1-style
+        convergence: continues until LLM repeats itself.
+        """
         self._mark_origin("autonomous")
         return pump_fn(
             self.graph, self.text_encoder, self.llm_gateway,
@@ -233,9 +246,13 @@ class Runtime:
         )
 
     def collapse(self, threshold: float = 0.85, min_cluster_size: int = 2) -> list[int]:
-        """Collapse similar nodes → synthetic + archive. Returns new synth ids."""
+        """V1-style convergence: collapse iteratively while clusters still form.
+
+        Каждый pass condenses similar nodes; синтетические могут затем
+        cluster again. Returns all new synth ids across passes.
+        """
         self._mark_origin("autonomous")
-        return collapse_fn(
+        return collapse_converge_fn(
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
             threshold=threshold, min_cluster_size=min_cluster_size,

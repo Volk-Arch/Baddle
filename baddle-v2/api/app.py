@@ -90,21 +90,26 @@ def api_config():
 
 @app.route("/api/scout", methods=["POST"])
 def api_scout():
-    """Trigger Scout — LLM generates adjacent thought, add к graph if novel."""
+    """Trigger Scout convergence — V1 «до сходимости»: keeps generating
+    adjacent thoughts until LLM saturates. Returns list of new nodes."""
     rt = get_runtime()
     try:
-        nid = rt.scout()
+        new_ids = rt.scout()
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
-    if nid is None:
-        return jsonify({"ok": False, "reason": "no_novelty_or_no_candidates"})
-    node = rt.graph.get_node(nid)
+    nodes = [rt.graph.get_node(nid) for nid in new_ids]
     return jsonify({
-        "ok": True,
-        "node_id": nid,
-        "text": node.text if node else "",
-        "novelty": (node.extras or {}).get("novelty"),
-        "seed_node_id": (node.extras or {}).get("seed_node_id"),
+        "ok": bool(new_ids),
+        "new_ids": new_ids,
+        "thoughts": [
+            {
+                "id": n.id,
+                "text": n.text,
+                "novelty": (n.extras or {}).get("novelty"),
+            }
+            for n in nodes if n is not None
+        ],
+        "reason": None if new_ids else "no_novelty_or_no_candidates",
     })
 
 

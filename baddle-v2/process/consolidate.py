@@ -55,6 +55,34 @@ def find_clusters(
     return clusters
 
 
+def collapse_until_no_more_clusters(
+    graph: ActionGraph,
+    encoder: TextEncoder,
+    llm_gateway: LLMGateway,
+    substrate: Substrate,
+    state: StateVector,
+    threshold: float = 0.85,
+    min_cluster_size: int = 2,
+    max_iterations: int = 10,
+) -> list[int]:
+    """V1-style convergence: iterate collapse() while clusters still form.
+
+    Каждый pass condenses similar nodes; новые synthetic nodes могут themselves
+    cluster с других существующих. Stops после max_iterations или когда
+    find_clusters returns empty list. Returns all new synth ids across passes.
+    """
+    all_new: list[int] = []
+    for _ in range(max_iterations):
+        new_ids = collapse(
+            graph, encoder, llm_gateway, substrate, state,
+            threshold=threshold, min_cluster_size=min_cluster_size,
+        )
+        if not new_ids:
+            break
+        all_new.extend(new_ids)
+    return all_new
+
+
 def collapse(
     graph: ActionGraph,
     encoder: TextEncoder,

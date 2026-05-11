@@ -27,11 +27,15 @@ def pump_node(
     substrate: Substrate,
     state: StateVector,
     seed_node_id: int,
-    depth: int = 3,
+    depth: int = 15,
     rag_top_k: int = 3,
     redundancy_threshold: float = 0.95,
 ) -> list[int]:
-    """Recursively elaborate seed node. Returns list of new node ids."""
+    """Recursively elaborate seed node. Returns list of new node ids.
+
+    Default depth 15 + internal redundancy gate (similarity > 0.95 → stop)
+    = V1-style convergence: continues until LLM repeats itself OR hits cap.
+    """
     current_id = seed_node_id
     new_ids: list[int] = []
     initial = graph.get_node(seed_node_id)
