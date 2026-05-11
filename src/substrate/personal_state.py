@@ -54,24 +54,6 @@ _RECOVERY_PERSIST_COUNT = 3        # 3 consecutive calm → exit
 _CLT_MIN_EVIDENCE = 30
 
 
-# ── Anti-attractor structural floors (Wave 4 Layer 1) ─────────────────────
-#
-# Architectural floors на posterior mean per axis. Posterior cannot drift
-# below floor regardless of input. Defends against pathological attractor
-# capture — e.g. sustained depressive input pulling DA → 0 permanently.
-#
-# Floors apply только к axes где низкое значение = pathological collapse.
-# aperture/hyst/plasticity не floored — natural attractors могут require
-# low values (focus state = narrow aperture, etc.).
-#
-# Spec: docs/wave-paradigm.md § Anti-attractor invariants Layer 1.
-#
-_AXIS_FLOORS = {
-    "gain": 0.15,           # DA — minimum engagement (anti-depression)
-    "damping": 0.15,        # GABA capacity for novelty
-}
-
-
 # ── Median-person prior loader ────────────────────────────────────────────
 #
 # Public norms (HRV, RT, etc.) shipped в `src/substrate/median_baddle.json`
@@ -624,85 +606,11 @@ class BaddleAxisPosterior:
         # Slice 0g: track recovery on incoming observation (before update).
         # Sharp obs > 2σ from posterior → deviation start; close obs → recovery.
         self._track_recovery(obs_mean, wall_ts)
-        # Wave 4 meta-mechanism: asymmetric coupling. Modulate obs_var by
-        # pattern health — unhealthy state (overconfident / floor-pinned)
-        # → weak coupling (noisier effective obs → slower update). Baddle
-        # resists capture; healthy state → full coupling.
-        health = self.pattern_health_score()
-        effective_obs_var = _obs_var / max(health, 0.1)
         self.mean, self.variance = bayesian_update(
-            self.mean, self.variance, obs_mean, effective_obs_var,
+            self.mean, self.variance, obs_mean, _obs_var,
         )
-        # Wave 4 Layer 1: anti-attractor structural floor. Posterior cannot
-        # drift below floor regardless of input — defends against pathological
-        # attractor capture (sustained depressive/apathy input pulling axis
-        # → 0 permanently). См. wave-paradigm.md § Anti-attractor invariants.
-        self._enforce_floor()
         self.evidence_count += 1
         return True
-
-    def pattern_health_score(self) -> float:
-        """Wave 4 meta: per-axis pattern health ∈ [0.1, 1.0].
-
-        Modulates Hebbian coupling strength в update. Healthy posterior →
-        strong coupling (Baddle learns fast from input). Unhealthy
-        (overconfident, floor-pinned) → weak coupling (Baddle stays own
-        dynamics, resists capture в pathological attractor).
-
-        Components:
-          - **confidence_quality**: posterior не overconfident — penalized
-            если variance < 0.001 (shrunk posterior locked в single value)
-          - **not_floor_pinned**: penalized если mean stuck near Layer 1
-            floor (axis collapsed)
-
-        Returns:
-            float ∈ [0.1, 1.0]. Minimum 0.1 ensures Baddle never fully
-            disables learning (escape velocity via healthy new input
-            preserved). Maximum 1.0 = full coupling.
-
-        Spec: docs/wave-paradigm.md § Anti-attractor invariants meta.
-        """
-        confidence_quality = 1.0
-        if self.variance < 0.001:
-            confidence_quality = max(0.1, self.variance / 0.001)
-        not_floor = 1.0
-        floor = _AXIS_FLOORS.get(self.axis_name)
-        if floor is not None and self.mean <= floor + 0.02:
-            not_floor = 0.3
-        return max(0.1, confidence_quality * not_floor)
-
-    def _enforce_floor(self) -> None:
-        """Layer 1 helper: clamp mean к axis floor если below."""
-        floor = _AXIS_FLOORS.get(self.axis_name)
-        if floor is not None and self.mean < floor:
-            self.mean = floor
-
-    def drift_toward_prior(self, rate: float = 0.01) -> None:
-        """Wave 4 Layer 2: slow gravitational pull toward median baseline.
-
-        Posterior mean drifts: `new = (1 - rate) × mean + rate × _prior_mean`.
-        Variance unchanged — posterior tightness preserved; posterior position
-        relaxed toward prior («forgetting» when pattern не reinforced).
-
-        Caller responsible для time-based scheduling (e.g. nightly call от
-        loop_engine или consolidation cycle). Rate 0.01 = 1% pull per call;
-        ~63% of distance bridged toward prior после 100 calls без updates
-        (exponential decay constant).
-
-        Layer 1 floor still enforced — drift cannot pull mean below floor
-        even if `_prior_mean < floor` (shouldn't happen с reasonable priors).
-
-        Args:
-            rate: pull strength ∈ (0, 1). Default 0.01 — gentle. Recommended
-                  range 0.005-0.05; higher rates risk fighting genuine
-                  pattern changes.
-
-        Spec: docs/wave-paradigm.md § Anti-attractor invariants Layer 2.
-        """
-        if rate <= 0 or rate >= 1:
-            return
-        self.mean = (1.0 - rate) * self.mean + rate * self._prior_mean
-        self._enforce_floor()
 
     def _track_recovery(self, obs_value: float, ts: float) -> None:
         """Sustained-signal state machine: calm → deviated → calm.
