@@ -111,3 +111,25 @@ def test_wave_observer_dict_roundtrip_preserves_history():
     assert obs2._consecutive_focus == obs._consecutive_focus
     assert obs2._coh_history == obs._coh_history
     assert obs2.focus_persist_count == 3
+
+
+def test_phase_memory_persists_across_save_load(tmp_path: Path):
+    s = Substrate.fresh()
+    s.phase_memory.add(np.array([0.5, 1.0, 1.5]), ts=10.0, context={"kind": "test"})
+    s.phase_memory.add(np.array([2.0, 2.5, 3.0]), ts=20.0)
+    path = tmp_path / "soul.json"
+    s.save(path)
+    s2 = Substrate.load(path)
+    assert len(s2.phase_memory) == 2
+    snap = s2.phase_memory._snapshots[0]
+    assert snap.ts == 10.0
+    assert snap.context["kind"] == "test"
+
+
+def test_loaded_observer_wired_to_loaded_memory(tmp_path: Path):
+    """After load, wave_observer.memory points к the loaded phase_memory instance."""
+    s = Substrate.fresh()
+    path = tmp_path / "soul.json"
+    s.save(path)
+    s2 = Substrate.load(path)
+    assert s2.wave_observer.memory is s2.phase_memory

@@ -1,8 +1,8 @@
 """Substrate soul file — single JSON persistence для всех structural params.
 
 Soul = что persists across sessions (slow-learned params): posteriors,
-couplings, phase dynamics K, observer history, time. State vector S не
-persisted — re-settles в landscape each tick.
+couplings, phase dynamics K, observer history, phase memory, time.
+State vector S не persisted — re-settles в landscape each tick.
 
 Item 11 cleanup (v2 wishlist): single file vs v1 multi-file wave_state/.
 """
@@ -17,13 +17,14 @@ from pathlib import Path
 
 from .couplings import CouplingMatrix
 from .phase_dynamics import PhaseDynamics
+from .phase_memory import PhaseMemory
 from .posteriors import BaddleAxisPosterior, make_default_posteriors
 from .state_vector import StateVector
 from .timewaves import TimeWaves
 from .wave_observer import WaveObserver
 
 
-SOUL_VERSION = "0.1"
+SOUL_VERSION = "0.2"  # bumped — added phase_memory section
 
 
 @dataclass
@@ -35,16 +36,19 @@ class Substrate:
     phase_dynamics: PhaseDynamics
     wave_observer: WaveObserver
     timewaves: TimeWaves
+    phase_memory: PhaseMemory
 
     @classmethod
     def fresh(cls, seed: int = 42, sync_time_to_now: bool = False) -> "Substrate":
-        """Cold-start substrate с defaults (posteriors от median prior)."""
+        """Cold-start substrate. WaveObserver wired к PhaseMemory."""
+        memory = PhaseMemory()
         return cls(
             posteriors=make_default_posteriors(),
             couplings=CouplingMatrix(n_units=StateVector.n_units(), seed=seed),
             phase_dynamics=PhaseDynamics(seed=seed),
-            wave_observer=WaveObserver(),
+            wave_observer=WaveObserver(memory=memory),
             timewaves=TimeWaves(sync_to_now=sync_time_to_now),
+            phase_memory=memory,
         )
 
     def to_dict(self) -> dict:
@@ -55,6 +59,7 @@ class Substrate:
             "phase_dynamics": self.phase_dynamics.to_dict(),
             "wave_observer": self.wave_observer.to_dict(),
             "timewaves": self.timewaves.to_dict(),
+            "phase_memory": self.phase_memory.to_dict(),
         }
 
     @classmethod
@@ -68,12 +73,18 @@ class Substrate:
             name: BaddleAxisPosterior.from_dict(p_data)
             for name, p_data in d.get("posteriors", {}).items()
         }
+        phase_memory = PhaseMemory.from_dict(d.get("phase_memory", {}))
+        # WaveObserver гets memory wired post-init
+        wave_observer = WaveObserver.from_dict(
+            d["wave_observer"], memory=phase_memory,
+        )
         return cls(
             posteriors=posteriors,
             couplings=CouplingMatrix.from_dict(d["couplings"]),
             phase_dynamics=PhaseDynamics.from_dict(d["phase_dynamics"]),
-            wave_observer=WaveObserver.from_dict(d["wave_observer"]),
+            wave_observer=wave_observer,
             timewaves=TimeWaves.from_dict(d["timewaves"]),
+            phase_memory=phase_memory,
         )
 
     def save(self, path: Path | str) -> None:

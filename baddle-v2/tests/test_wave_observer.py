@@ -58,3 +58,72 @@ def test_event_carries_context():
     assert focus.context.get("source") == "test"
     assert focus.ts == 5.0
     assert focus.coherence > 0.85
+
+
+# ── Recall events (PhaseMemory integration) ──────────────────────────────
+
+
+def test_no_recall_without_memory():
+    obs = WaveObserver()  # memory=None
+    aligned = np.full(10, np.pi / 3)
+    events = obs.observe(aligned, ts=1.0)
+    assert not any(e.kind == "recall" for e in events)
+
+
+def test_recall_emitted_for_old_matching_pattern():
+    from core.phase_memory import PhaseMemory
+
+    memory = PhaseMemory()
+    obs = WaveObserver(
+        memory=memory,
+        recall_min_similarity=0.9,
+        recall_min_age_seconds=10.0,
+    )
+    aligned = np.full(10, np.pi / 3)
+    # First — recorded; no recall (memory was empty при check)
+    events1 = obs.observe(aligned, ts=1.0)
+    assert not any(e.kind == "recall" for e in events1)
+    # Second — too recent (within min_age=10s)
+    events2 = obs.observe(aligned, ts=5.0)
+    assert not any(e.kind == "recall" for e in events2)
+    # Third — past min_age window
+    events3 = obs.observe(aligned, ts=20.0)
+    assert any(e.kind == "recall" for e in events3)
+
+
+def test_recall_event_carries_recalled_metadata():
+    from core.phase_memory import PhaseMemory
+
+    memory = PhaseMemory()
+    obs = WaveObserver(
+        memory=memory,
+        recall_min_similarity=0.9,
+        recall_min_age_seconds=10.0,
+    )
+    aligned = np.full(10, np.pi / 3)
+    obs.observe(aligned, ts=1.0, ctx={"event": "initial"})
+    events = obs.observe(aligned, ts=20.0)
+    recall = next(e for e in events if e.kind == "recall")
+    assert "similarity" in recall.context
+    assert recall.context["recalled_ts"] == 1.0
+    assert recall.context["recalled_context"]["event"] == "initial"
+
+
+def test_memory_records_observed_snapshots():
+    from core.phase_memory import PhaseMemory
+
+    memory = PhaseMemory()
+    obs = WaveObserver(memory=memory)
+    obs.observe(np.full(5, 0.5), ts=1.0)
+    obs.observe(np.full(5, 0.5), ts=2.0)
+    obs.observe(np.full(5, 0.5), ts=3.0)
+    assert len(memory) == 3
+
+
+def test_record_to_memory_false_skips_recording():
+    from core.phase_memory import PhaseMemory
+
+    memory = PhaseMemory()
+    obs = WaveObserver(memory=memory, record_to_memory=False)
+    obs.observe(np.full(5, 0.5), ts=1.0)
+    assert len(memory) == 0
