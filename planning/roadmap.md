@@ -1,7 +1,7 @@
 # Roadmap
 
-> 🗺 **Status (2026-05-11):** baddle-v2/ rewrite landed — 16 commits, 226 tests,
-> ~4800 LOC. См. [target-architecture.md](../docs/target-architecture.md)
+> 🗺 **Status (2026-05-11):** baddle-v2/ rewrite landed — 18 commits, 237 tests,
+> ~5000 LOC. См. [target-architecture.md](../docs/target-architecture.md)
 > blueprint + memory `project_v2_layer1_landed_20260511.md` для current
 > architecture state.
 >
@@ -29,16 +29,6 @@ stabilization quality under current input ≈ free energy F at equilibrium.
 
 ## v2 (post-rewrite) polish
 
-### counter_wave application к substrate (~1-2ч)
-
-Generator emits `counter_wave` Signal при sustained high PE. Consumer пока
-**не applies** bias shift. Implementation: subscribe Dispatcher к
-counter_wave signals → modify `substrate.posteriors[axis]` mean (temporary
-shift в opposite direction, ~3-5 ticks).
-
-Альтернативы: phase dynamics K perturbation, LLM probe question (через
-Dispatcher → Graph → next chat).
-
 ### Real chat CLI demo (~30мин)
 
 Wraps existing components (Substrate.fresh + TextEncoder + LLMGateway +
@@ -56,6 +46,106 @@ route к Dispatcher. Add `MainLoop(dispatcher=...)` constructor arg.
 - PhaseMemory `recall_min_similarity` (default 0.92) — empirical adjustment
 - Generator `sustained_pe_threshold` — calibrate к actual PE distribution
 - HRV Path A weighting в state.body
+
+---
+
+## V1 features — port queue (под v2 paradigm)
+
+Conceptual mapping каждой v1 механики на v2 substrate. Priority по value
+для daily use.
+
+### P1 — Biology-informed coupling matrix (~1-2ч)
+
+V1 RGK имел explicit cross-axis dynamics. V2 couplings сейчас random
+Gaussian — chem axes drift independently. Biology-informed initial w_ij
+делает явными:
+```
+gain↔hyst:                 −0.3   (DA-5HT mutual inhibition)
+gain↔aperture:             +0.3   (catecholamines co-activate)
+plasticity↔novelty inputs: +0.4   (ACh learning rate)
+damping↔всё chem:          −0.1   (GABA inhibits)
+```
+
+Balance invariant `(DA·NE·ACh)/(5HT·GABA)≈1.0` emerges из Hopfield
+equilibrium с правильным w. Не enforced externally.
+
+Implementation: `core/couplings.py` add `biology_init()` constructor mode.
+
+### P2 — DMN (Generator idle extensions) (~3-5ч)
+
+V1 — background runners (pump/scout/dmn_deep_research) during idle.
+V2 — extend Generator (Layer 3d). Current G1 (counter_wave для PE).
+Add:
+
+- **G4 probe** — LLM probe когда idle_seconds > N + low PE («что у тебя сейчас?»)
+- **G6 imagination** — predictive rollouts (sample N futures, pick lowest F)
+- **G8 novelty** — random K perturbation когда stuck в attractor
+
+Trigger gate: `idle_detector(last_user_event_ts, recent_dispatcher_signals)`.
+
+### P3 — Scout (~2-3ч)
+
+V1 — `sample_in_embedding_space` + novelty gate + LLM gen.
+V2 — inverse `graph.retrieve_similar`:
+1. Sample random vector в embedding space
+2. `graph.retrieve_similar(vec, top_k=1)` → cosine к closest existing
+3. Если `1 - closest_sim > novelty_threshold` → LLM gen probe → add node
+
+Implementation: `process/scout.py` standalone primitive. Called by DMN G4
+или manually через UI.
+
+### P4 — Pump (~2-3ч)
+
+V1 — iterative LLM elaboration of node chain.
+V2 — `pump_node(graph, idx, encoder, llm_gateway, depth=3)`:
+1. Get node text + RAG context (retrieve_similar)
+2. LLM «развей мысль» с substrate prefix
+3. Add child node, edge `branched_from`
+4. Recurse `depth` times или until LLM doesn't add novelty
+
+Implementation: `process/pump.py`.
+
+### P5 — Collapse / consolidate (~2-3ч)
+
+V1 — night cycle clusters similar nodes → synthetic single.
+V2 — embedding cluster + LLM summary:
+1. `find_clusters(graph, threshold=0.85)` через pairwise cosine
+2. Для каждого cluster: LLM summarizes
+3. Add synthetic node, mark cluster `scope='archived'`
+
+Implementation: `process/consolidate.py`. Trigger nightly через TimeWaves
+circadian phase или manually.
+
+### P6 — UI parity: trajectory chart + wave thoughts panel + activity timeline (~3-5ч)
+
+V1 имел:
+- Mini sparklines (HRV, balance) в header
+- Wave thoughts panel — separate detailed event log с context
+- Activity timeline — chronological all events
+
+V2 чанками:
+- Tick state history (deque последних N) → SVG mini-chart в Resonator
+- Wave events panel — отдельный section с filter by kind
+- Activity timeline — query ActionGraph + dispatcher.recent_committed +
+  recent_interventions → unified time-sorted list
+
+### P7 — Goals / tasks (~5-8ч substantial)
+
+V1 — task creation + tracking + completion → posteriors update.
+V2 — Action graph supports nodes type='goal' и 'task' (uses extras для
+state). UI: create form, list view, complete button → push `SensorReading`
+kind='task_completion_event' (median_baddle.json mapped → gain 0.4, agency 0.5).
+
+### P8 — Briefings (~3-5ч)
+
+V1 — morning/evening summary cards.
+V2 — TimeWaves circadian phase trigger → LLM summary of substrate state +
+recent events + posterior drift. Add к graph как node type='briefing'.
+
+### P9 — Real chat CLI demo (~30мин)
+
+Standalone alternative к Flask UI: REPL wraps Substrate.fresh +
+TextEncoder + LLMGateway + MainLoop. Polish item.
 
 ---
 
@@ -94,18 +184,10 @@ route к Dispatcher. Add `MainLoop(dispatcher=...)` constructor arg.
 
 | # | Item | Status |
 |---|------|--------|
-| 1 | Убрать метрики юзера, только baddle + влияние | ✅ paradigm-built-in (chem axes = impedance) |
 | 2 | Прокинуть книгу в wave (обучить) | 🆕 future enhancement |
 | 3 | NASA task load index | 🆕 future projection |
 | 4 | Задачи на временной шкале вперёд | 🆕 future ActionGraph schema |
-| 5 | Модель Изинга | ✅ Hopfield network = continuous Ising lattice |
-| 6 | sync_error как скорость + направление | ✅ PE-vector в Generator |
-| 7 | Не активации, а подавление (inhibition) | ✅ adopted в blueprint + Layer 1 |
-| 8 | Фри режим = чат + контекст в нейросеть | ✅ LLMGateway.chat (state prefix + RAG) |
-| 9 | HRV → осцилляторы напрямую | ✅ Path A wired (hrv_phase → state.body) |
 | 10 | HRV aggregate для юзера | 🆕 future UI |
-| 11 | Почему много волновых файликов? | ✅ Single soul.json (atomic) |
-| 12 | Человек не основа, baddle живёт сам | ✅ reinforced; one Hopfield substrate |
 | 13 | Строить план по задачам утро/вечер | 🆕 future application |
 
 ---
@@ -149,35 +231,34 @@ route к Dispatcher. Add `MainLoop(dispatcher=...)` constructor arg.
 
 ## 🤔 Открытые архитектурные вопросы (v2)
 
-### #1 counter_wave application semantics
-
-Generator emits `counter_wave` Signal. Как consumer applies?
-- **A:** Temporary bias shift opposite problematic axis (~3-5 ticks)
-- **B:** Phase dynamics K perturbation (shake oscillator coupling)
-- **C:** LLM probe question (route к chat через Dispatcher)
-
-Решение: empirical pilot после accumulated PE patterns.
-
-### #2 Mode Blender fragments tuning
+### #1 Mode Blender fragments tuning
 
 Default fragments в `process/mode_blender.py` — placeholder. Refinement
 требует real-chat data — какие wordings LLM лучше воспринимает.
 
-### #3 PhaseMemory recall threshold
+### #2 PhaseMemory recall threshold
 
 Default 0.92 — может быть слишком high (recall events rare). Real-world
 data покажет.
 
-### #4 Path A breath_phase quality
+### #3 Path A breath_phase quality
 
 Hilbert-style extraction может быть noisy. Real Polar data покажет signal
 quality. Если плохо — alternative (peak detection, low-pass filter).
 
-### #5 PE-vector per axis (vs scalar magnitude)
+### #4 PE-vector per axis (vs scalar magnitude)
 
 Generator сейчас uses scalar `pe_magnitude`. PE-vector per axis даёт богаче
-info — какая ось специфически failing predict. Может drive per-axis
-counter_wave.
+info — какая ось специфически failing predict. CounterWaveLayer уже использует
+max-deviated axis, но Generator не пускает PE-vector в Signal context.
+
+### #5 counter_wave secondary modes
+
+CounterWaveLayer currently applies bias offset (mode A). Future variants:
+- Mode B: phase dynamics K perturbation (shake oscillator coupling)
+- Mode C: LLM probe question (route к chat через Dispatcher → Graph)
+
+Pilot когда есть accumulated PE patterns + real chat data.
 
 ---
 
