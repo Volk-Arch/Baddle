@@ -151,6 +151,18 @@ def api_hrv_sim():
     return jsonify({"enabled": rt.hrv_sim.enabled})
 
 
+@app.route("/api/trajectory")
+def api_trajectory():
+    limit = int(request.args.get("limit", 100))
+    return jsonify({"trajectory": get_runtime().trajectory(limit=limit)})
+
+
+@app.route("/api/timeline")
+def api_timeline():
+    limit = int(request.args.get("limit", 50))
+    return jsonify({"timeline": get_runtime().timeline(limit=limit)})
+
+
 @app.route("/api/chat-history")
 def api_chat_history():
     """Recent chat messages из graph (user_message + baddle_response)."""

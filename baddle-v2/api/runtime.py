@@ -7,6 +7,7 @@ Tick = predict → MainLoop step → PE → Generator update → CounterWave app
 from __future__ import annotations
 
 import os
+from collections import deque
 from typing import Any, Optional
 
 from adapters.hrv_simulator import HRVSimulator
@@ -60,6 +61,8 @@ class Runtime:
         self.dmn = DMN(idle_threshold_seconds=60.0, probe_cooldown_seconds=120.0)
         self._recent_events: list = []
         self._recent_interventions: list = []
+        # Tick history для trajectory chart (deque maxlen 200 = ~10s at 20Hz)
+        self._tick_history: deque[dict] = deque(maxlen=200)
 
     def tick(self, n: int = 1) -> None:
         """Run N integrated ticks (predict + step + Generator + Dispatcher + DMN)."""
@@ -97,6 +100,19 @@ class Runtime:
                 self._recent_events.append({
                     "ts": evt.ts, "kind": evt.kind, "coherence": evt.coherence,
                 })
+
+            # Tick history snapshot для trajectory chart
+            coh = (self.substrate.wave_observer._coh_history[-1]
+                   if self.substrate.wave_observer._coh_history else 0.0)
+            self._tick_history.append({
+                "tick": self.loop.tick_count,
+                "ts": self.loop.ts,
+                "balance": balance(self.loop.state),
+                "coherence": float(coh),
+                "named_state": named_state(self.loop.state),
+                "pe": pe_mag,
+                "valence": float(self.loop.state.aux[0]),
+            })
             if len(self._recent_events) > 100:
                 self._recent_events = self._recent_events[-100:]
             if len(self._recent_interventions) > 50:
@@ -133,6 +149,39 @@ class Runtime:
             graph=self.graph, text_encoder=self.text_encoder,
         )
         return response, self.state_snapshot()
+
+    def trajectory(self, limit: int = 100) -> list[dict]:
+        """Return recent N tick history entries."""
+        return list(self._tick_history)[-limit:]
+
+    def timeline(self, limit: int = 50) -> list[dict]:
+        """Combined chronological timeline: graph nodes + signals + events."""
+        items: list[dict] = []
+        for n in self.graph.nodes:
+            if n.scope == "deleted":
+                continue
+            items.append({
+                "ts": n.created_at, "kind": "node:" + n.type,
+                "id": n.id, "text": n.text[:120], "topic": n.topic,
+            })
+        for sig in self.dispatcher._recent_committed:
+            items.append({
+                "ts": sig.ts, "kind": "signal:" + sig.kind,
+                "urgency": sig.urgency, "source": sig.source,
+            })
+        for evt in self._recent_events:
+            items.append({
+                "ts": evt["ts"], "kind": "event:" + evt["kind"],
+                "coherence": evt["coherence"],
+            })
+        for itv in self._recent_interventions:
+            items.append({
+                "ts": itv["ts"], "kind": "intervention:" + itv["kind"],
+                "urgency": itv.get("urgency"),
+            })
+        # Sort by ts (string ISO sort works для node.created_at; float для signals)
+        items.sort(key=lambda x: str(x.get("ts", "")), reverse=True)
+        return items[:limit]
 
     def state_snapshot(self) -> dict[str, Any]:
         """JSON-safe state for UI display."""

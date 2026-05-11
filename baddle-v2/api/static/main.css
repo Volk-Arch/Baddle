@@ -91,6 +91,28 @@ h2 {
   margin-top: 4px;
 }
 
+#trajectory-svg {
+  width: 100%;
+  height: 120px;
+  display: block;
+  background: #0c1220;
+  border-radius: 4px;
+}
+.legend {
+  display: flex;
+  gap: 14px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: #a1a1aa;
+  justify-content: center;
+}
+.legend-item { display: flex; align-items: center; gap: 4px; }
+.legend .dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
 .bar {
   display: grid;
   grid-template-columns: 80px 1fr 50px 110px;

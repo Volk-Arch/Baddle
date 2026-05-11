@@ -39,6 +39,22 @@
       <div id="cone-label">—</div>
     </section>
 
+    <section id="trajectory-panel">
+      <h2>Trajectory</h2>
+      <svg id="trajectory-svg" viewBox="0 0 400 120" preserveAspectRatio="none"
+           xmlns="http://www.w3.org/2000/svg">
+        <line x1="0" y1="60" x2="400" y2="60" stroke="#27272a" stroke-width="0.5"/>
+        <polyline id="traj-balance" fill="none" stroke="#3b82f6" stroke-width="1.5"/>
+        <polyline id="traj-coherence" fill="none" stroke="#22d3ee" stroke-width="1.5"/>
+        <polyline id="traj-valence" fill="none" stroke="#16a34a" stroke-width="1.5"/>
+      </svg>
+      <div class="legend">
+        <span class="legend-item"><span class="dot" style="background:#3b82f6"></span>balance</span>
+        <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>coherence</span>
+        <span class="legend-item"><span class="dot" style="background:#16a34a"></span>valence</span>
+      </div>
+    </section>
+
     <section id="chem-panel">
       <h2>Chem axes</h2>
       <div id="chem-bars"></div>

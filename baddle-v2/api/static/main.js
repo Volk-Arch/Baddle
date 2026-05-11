@@ -14,9 +14,31 @@ let autoTickInterval = null;
 
 async function refreshState() {
   try {
-    const r = await fetch('/api/state');
-    renderState(await r.json());
+    const [stateR, trajR] = await Promise.all([
+      fetch('/api/state'),
+      fetch('/api/trajectory?limit=100'),
+    ]);
+    renderState(await stateR.json());
+    const traj = (await trajR.json()).trajectory || [];
+    renderTrajectory(traj);
   } catch (e) { console.error(e); }
+}
+
+function renderTrajectory(traj) {
+  if (!traj.length) return;
+  const W = 400, H = 120;
+  const xs = traj.map((_, i) => (i / Math.max(1, traj.length - 1)) * W);
+  const series = {
+    balance: traj.map(p => Math.max(0, Math.min(1.5, p.balance / 1.5))),
+    coherence: traj.map(p => p.coherence),
+    valence: traj.map(p => p.valence),
+  };
+  function toPoints(values) {
+    return values.map((v, i) => `${xs[i].toFixed(1)},${(H - v * H).toFixed(1)}`).join(' ');
+  }
+  document.getElementById('traj-balance').setAttribute('points', toPoints(series.balance));
+  document.getElementById('traj-coherence').setAttribute('points', toPoints(series.coherence));
+  document.getElementById('traj-valence').setAttribute('points', toPoints(series.valence));
 }
 
 async function loadChatHistory() {
@@ -115,6 +137,9 @@ async function tick(n) {
       body: JSON.stringify({n}),
     });
     renderState(await r.json());
+    // Refresh trajectory после tick
+    const trajR = await fetch('/api/trajectory?limit=100');
+    renderTrajectory((await trajR.json()).trajectory || []);
   } catch (e) { console.error(e); }
 }
 
