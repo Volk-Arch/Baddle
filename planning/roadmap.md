@@ -54,7 +54,9 @@ route к Dispatcher. Add `MainLoop(dispatcher=...)` constructor arg.
 Conceptual mapping каждой v1 механики на v2 substrate. Priority по value
 для daily use.
 
-### P1 — Biology-informed coupling matrix (~1-2ч)
+### P1 — Biology-informed coupling matrix ✅ landed
+
+Реализован в `core/couplings.py::CouplingMatrix.biology_init()`. См. commit `803c482`.
 
 V1 RGK имел explicit cross-axis dynamics. V2 couplings сейчас random
 Gaussian — chem axes drift independently. Biology-informed initial w_ij
@@ -71,7 +73,10 @@ equilibrium с правильным w. Не enforced externally.
 
 Implementation: `core/couplings.py` add `biology_init()` constructor mode.
 
-### P2 — DMN (Generator idle extensions) (~3-5ч)
+### P2 — DMN (idle-time autonomous probing) ✅ landed
+
+Реализован в `process/dmn.py`. Runtime integration в `api/runtime.py::tick()`.
+См. commit `f2ecc1c`. Triggers scout автоматически после idle threshold.
 
 V1 — background runners (pump/scout/dmn_deep_research) during idle.
 V2 — extend Generator (Layer 3d). Current G1 (counter_wave для PE).
@@ -83,7 +88,10 @@ Add:
 
 Trigger gate: `idle_detector(last_user_event_ts, recent_dispatcher_signals)`.
 
-### P3 — Scout (~2-3ч)
+### P3 — Scout ✅ landed
+
+Реализован в `process/scout.py` + UI 🔭 button. См. commit `5080a87`.
+Verified novelty 0.966 в preview test.
 
 V1 — `sample_in_embedding_space` + novelty gate + LLM gen.
 V2 — inverse `graph.retrieve_similar`:
@@ -94,7 +102,10 @@ V2 — inverse `graph.retrieve_similar`:
 Implementation: `process/scout.py` standalone primitive. Called by DMN G4
 или manually через UI.
 
-### P4 — Pump (~2-3ч)
+### P4 — Pump ✅ landed
+
+Реализован в `process/pump.py`. POST /api/pump. См. commit `a93b34f`.
+Iterative с redundancy gate (stops if LLM repeats).
 
 V1 — iterative LLM elaboration of node chain.
 V2 — `pump_node(graph, idx, encoder, llm_gateway, depth=3)`:
@@ -105,7 +116,10 @@ V2 — `pump_node(graph, idx, encoder, llm_gateway, depth=3)`:
 
 Implementation: `process/pump.py`.
 
-### P5 — Collapse / consolidate (~2-3ч)
+### P5 — Collapse / consolidate ✅ landed
+
+Реализован в `process/consolidate.py`. POST /api/collapse. См. commit `cc192a6`.
+Pairwise cosine clustering + LLM summary + archive.
 
 V1 — night cycle clusters similar nodes → synthetic single.
 V2 — embedding cluster + LLM summary:
