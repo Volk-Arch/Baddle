@@ -11,38 +11,47 @@ const STATE_COLORS = {
   insight: '#fbbf24',
 };
 let autoTickInterval = null;
+let currentTab = 'assistant';
+let goalsCache = [];
+
+function selectTab(name) {
+  currentTab = name;
+  document.querySelectorAll('.tab').forEach(t =>
+    t.classList.toggle('active', t.dataset.tab === name)
+  );
+  document.querySelectorAll('.tab-content').forEach(c => {
+    if (c.dataset.tab === name) c.removeAttribute('hidden');
+    else c.setAttribute('hidden', '');
+  });
+  if (name === 'goals') loadGoalsTasks();
+}
 
 async function refreshState() {
   try {
-    const [stateR, trajR, tlR, thR, seR] = await Promise.all([
+    const [stateR, trajR, seR] = await Promise.all([
       fetch('/api/state'),
       fetch('/api/trajectory?limit=100'),
-      fetch('/api/timeline?limit=50'),
-      fetch('/api/wave-thoughts?limit=30'),
       fetch('/api/sync-error'),
     ]);
     renderState(await stateR.json());
     renderTrajectory((await trajR.json()).trajectory || []);
-    renderTimeline((await tlR.json()).timeline || []);
-    renderThoughts((await thR.json()).thoughts || []);
     renderSyncError(await seR.json());
+    if (currentTab === 'goals') await loadGoalsTasks();
   } catch (e) { console.error(e); }
 }
 
 function renderSyncError(se) {
   if (!se) return;
-  document.getElementById('sync-F').textContent =
-    typeof se.F === 'number' ? se.F.toFixed(3) : '—';
-  document.getElementById('sync-pe-mean').textContent =
-    typeof se.pe_mean === 'number' ? se.pe_mean.toFixed(3) : '—';
-  document.getElementById('sync-balance').textContent =
-    typeof se.balance === 'number' ? se.balance.toFixed(3) : '—';
-
+  const elF = document.getElementById('sync-F');
+  const elPe = document.getElementById('sync-pe-mean');
+  const elBal = document.getElementById('sync-balance');
+  const elLine = document.getElementById('sync-pe-line');
+  if (elF) elF.textContent = typeof se.F === 'number' ? se.F.toFixed(3) : '—';
+  if (elPe) elPe.textContent = typeof se.pe_mean === 'number' ? se.pe_mean.toFixed(3) : '—';
+  if (elBal) elBal.textContent = typeof se.balance === 'number' ? se.balance.toFixed(3) : '—';
+  if (!elLine) return;
   const pe = se.pe_recent || [];
-  if (!pe.length) {
-    document.getElementById('sync-pe-line').setAttribute('points', '');
-    return;
-  }
+  if (!pe.length) { elLine.setAttribute('points', ''); return; }
   const W = 200, H = 40;
   const maxPe = Math.max(0.001, ...pe);
   const points = pe.map((v, i) => {
@@ -50,12 +59,13 @@ function renderSyncError(se) {
     const y = H - (v / maxPe) * (H - 4) - 2;
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   }).join(' ');
-  document.getElementById('sync-pe-line').setAttribute('points', points);
+  elLine.setAttribute('points', points);
 }
 
 function renderThoughts(items) {
   const list = document.getElementById('thoughts-list');
   const meta = document.getElementById('thoughts-meta');
+  if (!list) return;  // tab not visible
   list.innerHTML = '';
   if (!items.length) {
     list.innerHTML = '<li style="color:#52525b; padding:8px">(no autonomous thoughts yet — try Scout)</li>';
@@ -81,6 +91,7 @@ function renderThoughts(items) {
 function renderTimeline(items) {
   const list = document.getElementById('timeline-list');
   const meta = document.getElementById('timeline-meta');
+  if (!list) return;  // tab not visible
   list.innerHTML = '';
   if (!items.length) {
     list.innerHTML = '<li style="color:#52525b; padding:8px">(empty)</li>';
@@ -174,7 +185,7 @@ function renderCone(s) {
   // Aperture (idx 2) — wider state → wider cone (apex angle)
   // Map aperture [0,1] → half-angle [10°, 60°]
   const aperture = s.chem[2];
-  const halfAngle = 10 + aperture * 50;  // degrees
+  const halfAngle = 10 + aperture * 50;
   const apexY = 20;
   const baseY = 180;
   const height = baseY - apexY;
@@ -183,13 +194,14 @@ function renderCone(s) {
   const points = `${apexX},${apexY} ${apexX - halfBase},${baseY} ${apexX + halfBase},${baseY}`;
   const shape = document.getElementById('cone-shape');
   shape.setAttribute('points', points);
-  // Color от named_state
   const color = STATE_COLORS[s.named_state] || '#3b82f6';
   shape.setAttribute('fill', color);
+  // Aura inherits color through currentColor — set parent SVG color
+  const aura = document.getElementById('cone-aura');
+  if (aura) aura.style.color = color;
   // Center marker offset by valence (y-shift)
-  const valenceY = 100 - (s.aux[0] - 0.5) * 60;  // valence > 0.5 → up
-  const cone = document.getElementById('cone-center');
-  cone.setAttribute('cy', valenceY);
+  const valenceY = 100 - (s.aux[0] - 0.5) * 60;
+  document.getElementById('cone-center').setAttribute('cy', valenceY);
 
   document.getElementById('cone-label').textContent =
     `${s.named_state} · aperture ${aperture.toFixed(2)} · valence ${s.aux[0].toFixed(2)}`;
@@ -220,15 +232,17 @@ function renderState(s) {
   document.getElementById('flavor-text').textContent = s.flavor || '— (state neutral)';
 
   const evtList = document.getElementById('events-list');
-  evtList.innerHTML = '';
-  for (const e of (s.recent_events || []).slice().reverse()) {
-    const li = document.createElement('li');
-    li.className = `event event-${e.kind}`;
-    li.innerHTML = `<span>${e.kind}</span><span>t=${e.ts.toFixed(1)} · coh=${e.coherence.toFixed(2)}</span>`;
-    evtList.appendChild(li);
-  }
-  if (!s.recent_events || !s.recent_events.length) {
-    evtList.innerHTML = '<li style="color:#52525b; padding:8px">(no events yet)</li>';
+  if (evtList) {
+    evtList.innerHTML = '';
+    for (const e of (s.recent_events || []).slice().reverse()) {
+      const li = document.createElement('li');
+      li.className = `event event-${e.kind}`;
+      li.innerHTML = `<span>${e.kind}</span><span>t=${e.ts.toFixed(1)} · coh=${e.coherence.toFixed(2)}</span>`;
+      evtList.appendChild(li);
+    }
+    if (!s.recent_events || !s.recent_events.length) {
+      evtList.innerHTML = '<li style="color:#52525b; padding:8px">(no events yet)</li>';
+    }
   }
 }
 
@@ -240,16 +254,11 @@ async function tick(n) {
       body: JSON.stringify({n}),
     });
     renderState(await r.json());
-    // Refresh trajectory + timeline + thoughts + sync_error после tick
-    const [trajR, tlR, thR, seR] = await Promise.all([
+    const [trajR, seR] = await Promise.all([
       fetch('/api/trajectory?limit=100'),
-      fetch('/api/timeline?limit=50'),
-      fetch('/api/wave-thoughts?limit=30'),
       fetch('/api/sync-error'),
     ]);
     renderTrajectory((await trajR.json()).trajectory || []);
-    renderTimeline((await tlR.json()).timeline || []);
-    renderThoughts((await thR.json()).thoughts || []);
     renderSyncError(await seR.json());
   } catch (e) { console.error(e); }
 }
@@ -313,6 +322,217 @@ function appendChat(role, text, nodeId) {
   hist.scrollTop = hist.scrollHeight;
 }
 
+// ── Goals / Tasks / TaskTracker ──────────────────────────────────────
+
+async function loadGoalsTasks() {
+  try {
+    const [goalsR, tasksR, curR] = await Promise.all([
+      fetch('/api/goals'),
+      fetch('/api/tasks'),
+      fetch('/api/activity/current'),
+    ]);
+    const goals = (await goalsR.json()).goals || [];
+    const tasks = (await tasksR.json()).tasks || [];
+    const current = (await curR.json()).current || null;
+    goalsCache = goals;
+    renderGoals(goals);
+    renderTasks(tasks, goals);
+    renderTaskTracker(current, tasks, goals);
+    refreshTaskGoalSelector(goals);
+  } catch (e) { console.error(e); }
+}
+
+function refreshTaskGoalSelector(goals) {
+  const sel = document.getElementById('task-goal-select');
+  if (!sel) return;
+  const openGoals = goals.filter(g => g.status === 'open');
+  sel.innerHTML = '<option value="">(no parent)</option>' +
+    openGoals.map(g => `<option value="${g.id}">${escapeHtml(g.text).slice(0, 40)}</option>`).join('');
+}
+
+function renderGoals(goals) {
+  const list = document.getElementById('goals-list');
+  const meta = document.getElementById('goals-meta');
+  if (!list) return;
+  list.innerHTML = '';
+  if (meta) meta.textContent = goals.length ? `(${goals.length})` : '';
+  if (!goals.length) {
+    list.innerHTML = '<li class="muted" style="padding:8px">(нет целей — добавьте через форму выше)</li>';
+    return;
+  }
+  for (const g of goals) {
+    const li = document.createElement('li');
+    li.className = 'goal-item';
+    const meta = [
+      `<span class="status-tag ${g.status}">${g.status}</span>`,
+      g.kind,
+      g.category ? `· ${escapeHtml(g.category)}` : '',
+      g.kind === 'recurring' && g.instances ? `· ${g.instances.length}×` : '',
+      g.kind === 'constraint' && g.violations ? `· ${g.violations.length} viol` : '',
+    ].filter(Boolean).join(' ');
+    const actions = [];
+    if (g.status === 'open') {
+      if (g.kind === 'oneshot') {
+        actions.push(`<button class="btn-positive" data-goal-action="complete" data-id="${g.id}">✓</button>`);
+      } else if (g.kind === 'recurring') {
+        actions.push(`<button data-goal-action="instance" data-id="${g.id}">⌒</button>`);
+      } else if (g.kind === 'constraint') {
+        actions.push(`<button data-goal-action="violation" data-id="${g.id}">⚠</button>`);
+      }
+      actions.push(`<button class="btn-danger" data-goal-action="abandon" data-id="${g.id}">✕</button>`);
+    }
+    li.innerHTML = `
+      <div class="gt-text">
+        <span class="gt-title">${escapeHtml(g.text)}</span>
+        <span class="gt-meta">${meta}</span>
+      </div>
+      <div class="gt-actions">${actions.join('')}</div>`;
+    list.appendChild(li);
+  }
+  list.querySelectorAll('[data-goal-action]').forEach(btn => {
+    btn.addEventListener('click', () => handleGoalAction(
+      btn.dataset.goalAction, parseInt(btn.dataset.id, 10),
+    ));
+  });
+}
+
+async function handleGoalAction(action, id) {
+  try {
+    let url, body = {};
+    if (action === 'complete') url = `/api/goals/${id}/complete`;
+    else if (action === 'abandon') url = `/api/goals/${id}/abandon`;
+    else if (action === 'instance') url = `/api/goals/${id}/instance`;
+    else if (action === 'violation') url = `/api/goals/${id}/violation`;
+    else return;
+    await fetch(url, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    await loadGoalsTasks();
+  } catch (e) { console.error(e); }
+}
+
+function renderTasks(tasks, goals) {
+  const list = document.getElementById('tasks-list');
+  const meta = document.getElementById('tasks-meta');
+  if (!list) return;
+  list.innerHTML = '';
+  if (meta) meta.textContent = tasks.length ? `(${tasks.length})` : '';
+  if (!tasks.length) {
+    list.innerHTML = '<li class="muted" style="padding:8px">(нет задач)</li>';
+    return;
+  }
+  const goalById = new Map(goals.map(g => [g.id, g]));
+  for (const t of tasks) {
+    const li = document.createElement('li');
+    li.className = 'task-item';
+    const parentTexts = (t.parent_goal_ids || [])
+      .map(gid => goalById.get(gid)?.text)
+      .filter(Boolean)
+      .map(s => s.slice(0, 30));
+    const metaStr = [
+      `<span class="status-tag ${t.status}">${t.status}</span>`,
+      t.category ? `· ${escapeHtml(t.category)}` : '',
+      parentTexts.length ? `· goal: ${escapeHtml(parentTexts.join(', '))}` : '',
+      t.touched_today ? '· touched' : '',
+    ].filter(Boolean).join(' ');
+    const actions = [];
+    const terminal = t.status === 'done' || t.status === 'abandoned';
+    if (!terminal) {
+      if (t.status !== 'in_progress') {
+        actions.push(`<button data-task-action="start" data-id="${t.id}">▶</button>`);
+      }
+      actions.push(`<button class="btn-positive" data-task-action="complete" data-id="${t.id}">✓</button>`);
+      if (t.status !== 'deferred') {
+        actions.push(`<button data-task-action="defer" data-id="${t.id}">⏸</button>`);
+      }
+      actions.push(`<button class="btn-danger" data-task-action="abandon" data-id="${t.id}">✕</button>`);
+    }
+    li.innerHTML = `
+      <div class="gt-text">
+        <span class="gt-title">${escapeHtml(t.text)}</span>
+        <span class="gt-meta">${metaStr}</span>
+      </div>
+      <div class="gt-actions">${actions.join('')}</div>`;
+    list.appendChild(li);
+  }
+  list.querySelectorAll('[data-task-action]').forEach(btn => {
+    btn.addEventListener('click', () => handleTaskAction(
+      btn.dataset.taskAction, parseInt(btn.dataset.id, 10),
+    ));
+  });
+}
+
+async function handleTaskAction(action, id) {
+  try {
+    let url, method = 'POST', body = {};
+    if (action === 'start') {
+      url = '/api/activity/start';
+      body = {task_id: id};
+    } else if (action === 'complete') url = `/api/tasks/${id}/complete`;
+    else if (action === 'defer') url = `/api/tasks/${id}/defer`;
+    else if (action === 'abandon') url = `/api/tasks/${id}/abandon`;
+    else return;
+    await fetch(url, {
+      method, headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    await loadGoalsTasks();
+    await refreshState();  // substrate hook on complete updates posteriors
+  } catch (e) { console.error(e); }
+}
+
+function renderTaskTracker(current, tasks, goals) {
+  const cur = document.getElementById('tt-current');
+  const actions = document.getElementById('tt-actions');
+  const ctx = document.getElementById('tt-goal-context');
+  if (!cur || !actions || !ctx) return;
+  if (!current) {
+    cur.textContent = 'Нет активной задачи. Нажми ▶ на задаче чтобы начать сессию.';
+    cur.classList.add('empty');
+    actions.innerHTML = '';
+    ctx.textContent = '';
+    return;
+  }
+  cur.textContent = '◊ ' + current.text;
+  cur.classList.remove('empty');
+  // Find linked task — to render parent goals
+  const task = tasks.find(t => t.id === current.task_id);
+  const goalById = new Map(goals.map(g => [g.id, g]));
+  let goalText = '';
+  if (task && task.parent_goal_ids && task.parent_goal_ids.length) {
+    goalText = '↳ ' + task.parent_goal_ids
+      .map(gid => goalById.get(gid)?.text)
+      .filter(Boolean)
+      .join(' · ');
+  }
+  ctx.textContent = goalText || '(no linked goals)';
+
+  actions.innerHTML = `
+    <button class="btn-positive gt-actions-large" id="tt-complete">✓ Complete</button>
+    <button id="tt-next">→ Next</button>
+    <button id="tt-pause">⏸ Pause</button>`;
+  document.getElementById('tt-complete').addEventListener('click', async () => {
+    if (!task) return;
+    await fetch(`/api/tasks/${task.id}/complete`, {method: 'POST'});
+    await loadGoalsTasks();
+    await refreshState();
+  });
+  document.getElementById('tt-next').addEventListener('click', async () => {
+    await fetch(`/api/activity/${current.id}/advance`, {method: 'POST'});
+    await loadGoalsTasks();
+    await refreshState();
+  });
+  document.getElementById('tt-pause').addEventListener('click', async () => {
+    await fetch(`/api/activity/${current.id}/end`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({reason: 'paused'}),
+    });
+    await loadGoalsTasks();
+  });
+}
+
 async function submitFeedback(nodeId, rating, upBtn, downBtn) {
   try {
     const r = await fetch('/api/chat/feedback', {
@@ -338,6 +558,7 @@ async function loadConfig() {
     const d = await r.json();
     document.getElementById('cfg-url').value = d.api_url || '';
     document.getElementById('cfg-model').value = d.model || '';
+    document.getElementById('cfg-embed-model').value = d.embedding_model || '';
     document.getElementById('cfg-status').textContent = d.api_key_set ? '(key set)' : '(no key)';
     return d;
   } catch (e) { console.error(e); return null; }
@@ -372,6 +593,7 @@ async function saveConfig() {
   const data = {
     api_url: document.getElementById('cfg-url').value.trim(),
     model: document.getElementById('cfg-model').value.trim(),
+    embedding_model: document.getElementById('cfg-embed-model').value.trim(),
   };
   const key = document.getElementById('cfg-key').value.trim();
   if (key) data.api_key = key;
@@ -465,6 +687,69 @@ document.getElementById('auto-tick').addEventListener('change', (e) => {
     autoTickInterval = null;
   }
 });
+
+// Tab nav wiring
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.addEventListener('click', () => selectTab(btn.dataset.tab));
+});
+
+// Goal kind → polarity toggle
+const goalKindSelect = document.getElementById('goal-kind-select');
+if (goalKindSelect) {
+  goalKindSelect.addEventListener('change', () => {
+    const pol = document.getElementById('goal-polarity-select');
+    if (goalKindSelect.value === 'constraint') pol.removeAttribute('hidden');
+    else pol.setAttribute('hidden', '');
+  });
+}
+
+// Goal add form
+const goalAddForm = document.getElementById('goal-add-form');
+if (goalAddForm) {
+  goalAddForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('goal-input');
+    const text = input.value.trim();
+    if (!text) return;
+    const kind = document.getElementById('goal-kind-select').value;
+    const body = {text, kind};
+    if (kind === 'constraint') {
+      body.polarity = document.getElementById('goal-polarity-select').value;
+    }
+    const r = await fetch('/api/goals', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    if (d.ok) {
+      input.value = '';
+      await loadGoalsTasks();
+    }
+  });
+}
+
+// Task add form
+const taskAddForm = document.getElementById('task-add-form');
+if (taskAddForm) {
+  taskAddForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('task-input');
+    const text = input.value.trim();
+    if (!text) return;
+    const goalId = document.getElementById('task-goal-select').value;
+    const body = {text};
+    if (goalId) body.parent_goal_ids = [parseInt(goalId, 10)];
+    const r = await fetch('/api/tasks', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    if (d.ok) {
+      input.value = '';
+      await loadGoalsTasks();
+    }
+  });
+}
 
 loadChatHistory();
 refreshState();

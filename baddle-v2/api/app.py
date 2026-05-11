@@ -65,7 +65,7 @@ def api_chat():
 
 @app.route("/api/config", methods=["GET", "POST"])
 def api_config():
-    """Get/set LLM config (api_url / api_key / model). Live runtime mutation."""
+    """Get/set LLM + embedding config. Live runtime mutation."""
     rt = get_runtime()
     if request.method == "POST":
         data = request.get_json(silent=True) or {}
@@ -75,10 +75,16 @@ def api_config():
             rt.llm_gateway.config.api_key = str(data["api_key"])
         if "model" in data:
             rt.llm_gateway.config.model = str(data["model"])
+        if "embedding_model" in data:
+            new_model = str(data["embedding_model"]).strip()
+            if new_model and new_model != rt.text_encoder.model_name:
+                from adapters.text import TextEncoder
+                rt.text_encoder = TextEncoder(model_name=new_model)
     return jsonify({
         "api_url": rt.llm_gateway.config.api_url,
         "api_key_set": bool(rt.llm_gateway.config.api_key),
         "model": rt.llm_gateway.config.model,
+        "embedding_model": rt.text_encoder.model_name,
     })
 
 
