@@ -700,6 +700,84 @@ button:disabled {
 }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
 
+/* ── Chips strip (state diagnostics) ────────────────────────────────── */
+
+.chips-strip {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 0 4px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 100px;
+  font-size: 11px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  letter-spacing: 0.3px;
+  transition: all 0.15s;
+  cursor: help;
+}
+.chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+  background: var(--bg-elev-2);
+}
+.chip::before {
+  content: attr(data-chip);
+  color: var(--text-faint);
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin-right: 2px;
+  font-weight: 500;
+}
+
+/* Color-code chips by category */
+#chip-named-state { border-color: rgba(34, 211, 238, 0.3); color: var(--accent-2); }
+#chip-named-state:hover { background: rgba(34, 211, 238, 0.08); }
+#chip-activity-zone { border-color: rgba(167, 139, 250, 0.3); color: #a78bfa; }
+#chip-activity-zone:hover { background: rgba(167, 139, 250, 0.08); }
+#chip-origin { border-color: rgba(251, 191, 36, 0.3); color: var(--accent-warm); }
+#chip-origin:hover { background: rgba(251, 191, 36, 0.08); }
+#chip-horizon { border-color: rgba(52, 211, 153, 0.3); color: var(--positive); }
+#chip-horizon:hover { background: rgba(52, 211, 153, 0.08); }
+
+/* ── Phase metrics (R + D side-by-side) ─────────────────────────────── */
+
+.phase-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 12px;
+}
+.phase-metric {
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 6px;
+  padding: 8px 12px;
+  text-align: center;
+}
+.phase-metric .metric-label {
+  display: block;
+  font-size: 9px;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 4px;
+}
+.phase-metric .metric-value {
+  display: block;
+  font-size: 18px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
 /* ── Tabs navigation ────────────────────────────────────────────────── */
 
 .tabs {

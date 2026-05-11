@@ -32,3 +32,20 @@ def named_state(state: StateVector) -> str:
     if activation > 0.8:
         return "focus"
     return "stable"
+
+
+def activity_zone(state: StateVector) -> str:
+    """Chem-activation classification: rest / light / active / intense.
+
+    Based on L1 norm of chem (sum of all 5 neurotransmitter amplitudes).
+    Healthy resting state has sum ~2.5 (5 axes × 0.5 baseline). Higher
+    activation indicates sustained sympathetic/dopaminergic load.
+    """
+    chem_sum = float(state.chem.sum())
+    if chem_sum < 1.8:
+        return "rest"
+    if chem_sum < 2.5:
+        return "light"
+    if chem_sum < 3.2:
+        return "active"
+    return "intense"

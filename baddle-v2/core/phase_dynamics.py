@@ -132,6 +132,26 @@ def kuramoto_order_parameter(phases: np.ndarray) -> float:
     return float(np.abs(np.exp(1j * phases).mean()))
 
 
+def distinctness(phases: np.ndarray) -> float:
+    """Mean off-diagonal sin²(phase_j - phase_i) — V1 RelationalResonator metric.
+
+    0 = phases identical (collapsed).
+    ~0.5 = uniform random scatter.
+    High = rich pattern of relations.
+
+    Complementary к coherence (R): high R + high distinctness = rich
+    locked pattern. Low R + low distinctness = collapsed identity. См. V1
+    `wave_engine/resonator.py:254`.
+    """
+    if len(phases) < 2:
+        return 0.0
+    n = len(phases)
+    diff = phases[None, :] - phases[:, None]
+    sin_diff = np.sin(diff)
+    mask = ~np.eye(n, dtype=bool)
+    return float((sin_diff[mask] ** 2).mean())
+
+
 def evolve_body_phases(
     state: StateVector,
     phase_dyn: PhaseDynamics,

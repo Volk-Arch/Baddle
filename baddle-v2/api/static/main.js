@@ -367,9 +367,60 @@ function renderNeurochemRadar(s) {
   }
 }
 
+const CHIP_TOOLTIPS = {
+  named_state: {
+    flow: 'flow — DA·NE high, 5HT·GABA low — sustained engagement',
+    focus: 'focus — moderate-high activation, narrowed attention',
+    stable: 'stable — baseline, no strong direction',
+    explore: 'explore — high plasticity, low hyst, learning mode',
+    overload: 'overload — too much activation, capacity exceeded',
+    apathy: 'apathy — low activation, low arousal',
+    burnout: 'burnout — depleted DA, high 5HT/GABA',
+    insight: 'insight — pump/scout consolidation moment',
+  },
+  activity_zone: {
+    rest: 'rest — chem sum < 1.8 (parasympathetic baseline)',
+    light: 'light — chem sum 1.8-2.5 (normal awake)',
+    active: 'active — chem sum 2.5-3.2 (engaged work)',
+    intense: 'intense — chem sum > 3.2 (sustained high arousal)',
+  },
+  origin: {
+    user_input: 'user_input — last update от chat message',
+    sensor: 'sensor — last update от sensor reading',
+    hrv: 'hrv — last update от HRV stream',
+    autonomous: 'autonomous — last update от scout/pump/collapse',
+    feedback: 'feedback — last update от user accept/reject',
+    decay: 'decay — no input for >60s, drifting',
+    init: 'init — system just started',
+  },
+};
+
+function chipTooltip(category, value) {
+  const tt = CHIP_TOOLTIPS[category];
+  if (!tt) return value;
+  return tt[value] || `${category}: ${value}`;
+}
+
+function renderChips(s) {
+  const chips = [
+    ['chip-named-state', 'named_state', s.named_state],
+    ['chip-activity-zone', 'activity_zone', s.activity_zone],
+    ['chip-origin', 'origin', s.origin],
+    ['chip-horizon', 'horizon', s.horizon],
+  ];
+  for (const [id, category, value] of chips) {
+    const el = document.getElementById(id);
+    if (!el || value === undefined) continue;
+    el.textContent = value;
+    el.title = chipTooltip(category, value);
+  }
+}
+
 function renderState(s) {
   document.getElementById('state-label').textContent =
     `tick ${s.tick} · ${s.named_state} · balance ${s.balance.toFixed(2)}`;
+
+  renderChips(s);
 
   const hrvFlag = s.hrv_sim_enabled ? `· HRV ${s.hrv_buffer}` : '';
   document.getElementById('counts').textContent =
@@ -523,7 +574,6 @@ function renderPhaseCoherence(s) {
   if (!dots) return;
   dots.innerHTML = '';
   const body = s.body || [];
-  // Mean vector for R (Kuramoto order parameter)
   let sumX = 0, sumY = 0;
   for (let i = 0; i < body.length; i++) {
     const phi = body[i];
@@ -537,11 +587,22 @@ function renderPhaseCoherence(s) {
   const n = Math.max(1, body.length);
   const meanX = (sumX / n) * 90;
   const meanY = (sumY / n) * 90;
-  const R = Math.sqrt((sumX / n) ** 2 + (sumY / n) ** 2);
+  // Prefer backend-computed R + D (more accurate, includes timewaves если used).
+  // Fallback к local sin/cos computation on body alone.
+  const R = (typeof s.coherence_R === 'number')
+    ? s.coherence_R
+    : Math.sqrt((sumX / n) ** 2 + (sumY / n) ** 2);
+  const D = (typeof s.distinctness === 'number') ? s.distinctness : 0;
   meanEl.setAttribute('cx', meanX.toFixed(1));
   meanEl.setAttribute('cy', meanY.toFixed(1));
   Rlabel.textContent = `R=${R.toFixed(2)}`;
-  document.getElementById('coh-meta').textContent = `R=${R.toFixed(2)}`;
+  document.getElementById('coh-meta').textContent =
+    `R=${R.toFixed(2)} · D=${D.toFixed(2)}`;
+  // Phase metric tiles
+  const Rval = document.getElementById('phase-R-value');
+  const Dval = document.getElementById('phase-D-value');
+  if (Rval) Rval.textContent = R.toFixed(3);
+  if (Dval) Dval.textContent = D.toFixed(3);
   // Legend
   legend.innerHTML = BODY_PHASE_NAMES.map((n, i) =>
     `<span class="legend-item"><span class="dot" style="background:${BODY_PHASE_COLORS[i]}"></span>${n}</span>`

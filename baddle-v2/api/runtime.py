@@ -13,8 +13,9 @@ from typing import Any, Optional
 from adapters.hrv_simulator import HRVSimulator
 from adapters.text import TextEncoder
 from core.main_loop import MainLoop
+from core.phase_dynamics import distinctness, kuramoto_order_parameter
 from core.posteriors import bias_from_posteriors
-from core.projections import balance, named_state
+from core.projections import activity_zone, balance, named_state
 from core.soul import Substrate
 from memory.graph import ActionGraph
 from process.counter_wave import CounterWaveLayer
@@ -65,6 +66,12 @@ class Runtime:
         self._last_wave_probe_ts: float = -float("inf")
         self.wave_probe_urgency_threshold: float = 0.75
         self.wave_probe_cooldown_seconds: float = 90.0
+        # Provenance — who triggered the most recent substrate state change
+        # (chat/sensor/autonomous/feedback/decay). Reset к "decay" если no
+        # input для long period.
+        self._last_origin: str = "init"
+        self._last_origin_ts: float = 0.0
+        self.origin_decay_seconds: float = 60.0
         self._recent_events: list = []
         self._recent_interventions: list = []
         # Tick history для trajectory chart (deque maxlen 200 = ~10s at 20Hz)
@@ -87,6 +94,8 @@ class Runtime:
 
             # HRV simulator (если enabled) — pushes RR events до tick
             self.hrv_sim.tick(self.loop.ts)
+            if self.hrv_sim.enabled or self.sensor_stream.recent():
+                self._mark_origin("hrv" if self.hrv_sim.enabled else "sensor")
             bias = bias_from_posteriors(self.substrate.posteriors)
             predicted = self.generator.predict_next(
                 self.loop.state, self.substrate.couplings, bias=bias,
@@ -177,6 +186,7 @@ class Runtime:
 
     def scout(self) -> Optional[int]:
         """Run one scout cycle. Returns new node_id или None."""
+        self._mark_origin("autonomous")
         return scout_fn(
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
@@ -184,6 +194,7 @@ class Runtime:
 
     def pump(self, seed_node_id: int, depth: int = 3) -> list[int]:
         """Pump (elaborate) node. Returns list of new node ids."""
+        self._mark_origin("autonomous")
         return pump_fn(
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
@@ -192,6 +203,7 @@ class Runtime:
 
     def collapse(self, threshold: float = 0.85, min_cluster_size: int = 2) -> list[int]:
         """Collapse similar nodes → synthetic + archive. Returns new synth ids."""
+        self._mark_origin("autonomous")
         return collapse_fn(
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
@@ -390,11 +402,38 @@ class Runtime:
     def chat(self, text: str) -> tuple[str, dict, int]:
         """Chat round. Returns (response, state_snapshot, response_node_id)."""
         self.dmn.mark_user_activity(self.loop.ts)
+        self._mark_origin("user_input")
         _u, response_nid, response = self.llm_gateway.chat_and_record(
             text, self.substrate, self.loop.state,
             graph=self.graph, text_encoder=self.text_encoder,
         )
         return response, self.state_snapshot(), response_nid
+
+    def _mark_origin(self, origin: str) -> None:
+        """Update provenance tracker. Called от input handlers."""
+        self._last_origin = origin
+        self._last_origin_ts = self.loop.ts
+
+    def _current_origin(self) -> str:
+        """Returns active origin or 'decay' if last input was long ago."""
+        if self.loop.ts - self._last_origin_ts > self.origin_decay_seconds:
+            return "decay"
+        return self._last_origin
+
+    def _horizon_chip(self) -> str:
+        """Top Mode Blender component — `axis-direction` (e.g. 'gain-high').
+
+        V1 had 14 discrete thinking modes (bayes/dispute/tournament/scout/...).
+        V2 Mode Blender produces continuous amplitude-weighted blend. The
+        chip surfaces the single most-deviated axis as «current horizon».
+        Falls к "neutral" если все axes within ±0.15 of midpoint.
+        """
+        from process.mode_blender import blend
+        components = blend(self.loop.state, top_n=1)
+        if not components:
+            return "neutral"
+        top = components[0]
+        return f"{top.axis}-{top.direction}"
 
     def trajectory(self, limit: int = 100) -> list[dict]:
         """Return recent N tick history entries."""
@@ -432,6 +471,9 @@ class Runtime:
     def state_snapshot(self) -> dict[str, Any]:
         """JSON-safe state for UI display."""
         components = blend(self.loop.state, top_n=3)
+        body = self.loop.state.body
+        coh = float(kuramoto_order_parameter(body))
+        dist = float(distinctness(body))
         return {
             "tick": self.loop.tick_count,
             "ts": self.loop.ts,
@@ -440,6 +482,11 @@ class Runtime:
             "body": [float(v) for v in self.loop.state.body],
             "balance": balance(self.loop.state),
             "named_state": named_state(self.loop.state),
+            "activity_zone": activity_zone(self.loop.state),
+            "origin": self._current_origin(),
+            "horizon": self._horizon_chip(),
+            "coherence_R": coh,
+            "distinctness": dist,
             "flavor": render_blend(components),
             "posteriors": {
                 name: {
