@@ -34,17 +34,29 @@ class LLMConfig:
     timeout_seconds: float = 60.0
 
 
-def build_state_prefix(state: StateVector, substrate: Substrate) -> str:
+def build_state_prefix(
+    state: StateVector,
+    substrate: Substrate,
+    blend_top_n: int = 3,
+) -> str:
     """Build substrate context string для system prompt.
 
-    Includes: named_state, balance, top-2 axes by deviation, time-of-day.
+    Includes: named_state, balance, mode blend (top-N axes по deviation
+    с directional fragments), time-of-day.
     """
+    from process.mode_blender import blend, render_blend
+
     parts: list[str] = []
 
     parts.append(f"current state: {named_state(state)}")
     parts.append(f"balance: {balance(state):.2f} (healthy 0.5-1.5)")
 
-    # Top-2 axes by deviation от default 0.5
+    # Mode blend (replaces v1 14 discrete modes — continuous amplitude-weighted)
+    components = blend(state, top_n=blend_top_n)
+    if components:
+        parts.append(f"flavor: {render_blend(components)}")
+
+    # Top posterior axes by mean deviation (numeric, для diagnostic context)
     deviations = sorted(
         ((name, abs(p.mean - 0.5), p.mean)
          for name, p in substrate.posteriors.items()),
@@ -52,9 +64,9 @@ def build_state_prefix(state: StateVector, substrate: Substrate) -> str:
         reverse=True,
     )
     top = deviations[:2]
-    if top:
+    if top and top[0][1] > 0.05:
         ax_str = ", ".join(f"{name}={mean:.2f}" for name, _, mean in top)
-        parts.append(f"dominant axes: {ax_str}")
+        parts.append(f"posteriors: {ax_str}")
 
     # Time-of-day от circadian phase
     import math
