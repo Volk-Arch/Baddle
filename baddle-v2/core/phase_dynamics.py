@@ -11,22 +11,29 @@ amplitude in [0,1]).
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from .state_vector import BODY_PHASES, StateVector
 
 
+# V1 convention: ω_i ~ N(0, 1) / √(2π) — dimensionless «inverse coupling diameter»
+# from classical Kuramoto. Faster intrinsic drift than V2's prior 0.1 default.
+DEFAULT_INTRINSIC_SCALE = 1.0 / math.sqrt(2.0 * math.pi)
+
+
 class PhaseDynamics:
     """Kuramoto-style coupling на body phases.
 
-    K_ij — symmetric coupling matrix. ω_i — intrinsic velocities (топologической).
+    K_ij — symmetric coupling matrix. ω_i — heterogeneous intrinsic velocities.
     """
 
     def __init__(
         self,
         n_phases: int | None = None,
         seed: int = 42,
-        intrinsic_scale: float = 0.1,
+        intrinsic_scale: float = DEFAULT_INTRINSIC_SCALE,
         coupling_scale: float = 0.1,
     ):
         n = n_phases if n_phases is not None else len(BODY_PHASES)

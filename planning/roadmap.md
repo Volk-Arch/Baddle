@@ -55,14 +55,13 @@ route к Dispatcher. Add `MainLoop(dispatcher=...)` constructor arg.
 
 ### Architectural shortcuts
 
-#### Body phases subject to amplitude Langevin
+#### Body phases subject to amplitude Langevin ✅ fixed (W1)
 State vector flat layout (`chem + aux + body cos + body sin`) — body cos/sin
-units подвергаются Langevin gradient с anchor (anchor pulls к 0). Phase
-oscillators should живут на unit circle, не подчиняться amplitude anchor.
-
-**Fix:** split Langevin step — chem/aux через amplitude SDE, body phases
-через Kuramoto-only (already есть `evolve_body_phases`). Energy/gradient
-exclude body indices от anchor term.
+units подвергались Langevin gradient с anchor (anchor pulled к 0). Fixed в W1:
+`langevin_step` zeros grad/noise на body indices [n_amp:]. Body unit-circle
+invariant preserved. `Generator.predict_next` refactored к use `langevin_step`
+с σ=0 (DRY + body-freeze symmetry → no spurious PE artifact).
+Regression tests в `test_body_unit_circle.py` (8 cases).
 
 #### Anchor stabilizer α=1 hack
 `E(S) = -½uwu - bu + ½α||u||²` с α=1 — needed чтобы equilibrium bounded.
@@ -86,20 +85,23 @@ step rollouts не implemented.
 **G4 probe trigger от wave events** — DMN triggers scout, но wave-event-
 driven probes (dissonance > threshold → LLM probe) не wired.
 
-### Kuramoto / phase dynamics simplified
+### Kuramoto / phase dynamics — scale mismatch с V1
 
-V1 RelationalResonator имел богатый phase substrate:
-- Ring topology с locality mask (cortical microcircuit Gaussian decay)
-- Dale's law: E/I neuron types, signed coupling columns
-- STDP plasticity (asymmetric cross-time correlation)
-- Homeostatic row normalization
-- Intrinsic velocity per oscillator (1/√(2π) topology-derived)
+V1 RelationalResonator работал с **N=64 oscillators** (cortical microcircuit).
+V2 phase substrate = **3 body rhythms** (breath/hr/typing) — другая абстракция.
 
-V2 PhaseDynamics — basic Kuramoto + random Gaussian K. Все вышеперечисленное
-defer.
+| V1 feature | At N=3 | V2 status |
+|---|---|---|
+| Intrinsic velocity per-osc 1/√(2π) | ✅ scales | **Landed (W1)** — `DEFAULT_INTRINSIC_SCALE = 1/√(2π)` |
+| STDP plasticity | Marginal — учит 3×3 K | **Planned W2** |
+| Ring topology + Gaussian locality | ❌ σ=√3·(2π/3)≈3.6 rad ≈ full coupling | **Skip** at N=3 |
+| Dale's law E/I 80/20 | ❌ 2E+1I не biology-meaningful | **Skip** at N=3 |
+| Homeostatic row normalization | Asymmetric K required (Dale's law) | **Skip** at N=3 |
 
-**Fix:** copy verbatim от `v1/src/wave_engine/resonator.py` lines 130-242
-adapted к state vector body phases.
+**Defer ring/Dale/row-norm until phase substrate expands beyond N=3.** Adding
+inert infrastructure at current scale = bloat. Если позже expand body phases
+(e.g., add RSA / HRV peak / micro-rest channels к N≥10), revisit с port от
+`v1/src/wave_engine/resonator.py` lines 130-242.
 
 ### Posteriors / learning
 

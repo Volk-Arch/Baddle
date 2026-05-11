@@ -18,7 +18,7 @@ from __future__ import annotations
 import numpy as np
 
 from core.couplings import CouplingMatrix
-from core.energy import gradient
+from core.langevin import langevin_step
 from core.state_vector import StateVector
 
 from .dispatcher import Signal
@@ -53,10 +53,15 @@ class Generator:
         anchor: float = 1.0,
         dt: float = 0.05,
     ) -> StateVector:
-        """Zero-noise Langevin step — где state would settle without noise."""
-        grad = gradient(state, couplings, bias=bias, anchor=anchor)
-        new_units = state.units - grad * dt
-        return StateVector.from_units(new_units)
+        """Zero-noise Langevin step — где state would settle without noise.
+
+        Mirrors `langevin_step` (с σ=0) — body phases frozen, only chem/aux
+        evolve via gradient descent. Ensures predicted vs actual PE = noise-only
+        contribution (no spurious body-decay artifact).
+        """
+        return langevin_step(
+            state, couplings, bias=bias, anchor=anchor, dt=dt, sigma=0.0,
+        )
 
     def compute_pe(
         self,
