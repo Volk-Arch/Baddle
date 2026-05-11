@@ -125,6 +125,23 @@ function renderTrajectory(traj) {
   document.getElementById('traj-balance').setAttribute('points', toPoints(series.balance));
   document.getElementById('traj-coherence').setAttribute('points', toPoints(series.coherence));
   document.getElementById('traj-valence').setAttribute('points', toPoints(series.valence));
+
+  // Header sparkline — valence trend (compact view)
+  renderHeaderSpark(traj);
+}
+
+function renderHeaderSpark(traj) {
+  const line = document.getElementById('hdr-spark-line');
+  if (!line || !traj.length) return;
+  const W = 120, H = 24;
+  const recent = traj.slice(-40);  // last 40 ticks
+  const points = recent.map((p, i) => {
+    const x = (i / Math.max(1, recent.length - 1)) * W;
+    const v = Math.max(0, Math.min(1, p.valence));
+    const y = H - v * (H - 4) - 2;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  line.setAttribute('points', points);
 }
 
 async function loadChatHistory() {
@@ -322,7 +339,33 @@ async function loadConfig() {
     document.getElementById('cfg-url').value = d.api_url || '';
     document.getElementById('cfg-model').value = d.model || '';
     document.getElementById('cfg-status').textContent = d.api_key_set ? '(key set)' : '(no key)';
-  } catch (e) { console.error(e); }
+    return d;
+  } catch (e) { console.error(e); return null; }
+}
+
+async function refreshLlmStatus() {
+  const pill = document.getElementById('llm-status');
+  if (!pill) return;
+  try {
+    const r = await fetch('/api/config');
+    const d = await r.json();
+    const hasUrl = !!d.api_url;
+    const dot = pill.querySelector('.status-dot');
+    const txt = pill.querySelector('.status-text');
+    pill.classList.remove('status-ok', 'status-warn', 'status-err', 'status-unknown');
+    if (hasUrl && d.api_key_set) {
+      pill.classList.add('status-ok');
+      txt.textContent = 'LLM ready';
+    } else if (hasUrl) {
+      pill.classList.add('status-warn');
+      txt.textContent = 'LLM no key';
+    } else {
+      pill.classList.add('status-err');
+      txt.textContent = 'LLM —';
+    }
+  } catch (e) {
+    pill.classList.add('status-err');
+  }
 }
 
 async function saveConfig() {
@@ -394,16 +437,25 @@ document.getElementById('hrv-sim-btn').addEventListener('click', async () => {
   refreshState();
 });
 
-document.getElementById('settings-toggle').addEventListener('click', () => {
-  const panel = document.getElementById('settings-panel');
-  if (panel.hasAttribute('hidden')) {
-    panel.removeAttribute('hidden');
-    loadConfig();
-  } else {
-    panel.setAttribute('hidden', '');
-  }
+function openSettings() {
+  const modal = document.getElementById('settings-modal');
+  modal.removeAttribute('hidden');
+  loadConfig();
+}
+function closeSettings() {
+  document.getElementById('settings-modal').setAttribute('hidden', '');
+}
+document.getElementById('settings-toggle').addEventListener('click', openSettings);
+document.getElementById('settings-close').addEventListener('click', closeSettings);
+document.querySelector('#settings-modal .modal-backdrop')
+  .addEventListener('click', closeSettings);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeSettings();
 });
-document.getElementById('cfg-save').addEventListener('click', saveConfig);
+document.getElementById('cfg-save').addEventListener('click', async () => {
+  await saveConfig();
+  await refreshLlmStatus();
+});
 
 document.getElementById('auto-tick').addEventListener('change', (e) => {
   if (e.target.checked) {
@@ -416,3 +468,4 @@ document.getElementById('auto-tick').addEventListener('change', (e) => {
 
 loadChatHistory();
 refreshState();
+refreshLlmStatus();

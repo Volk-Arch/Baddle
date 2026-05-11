@@ -203,11 +203,15 @@ import для v2. Не реализован. V2 starts fresh.
 
 ### Visual / UX
 
-#### UI styling minimal
-Current v2 UI — functional но minimal (dark mono + grid). V1 UI было visual
-rich (header brand + HRV sparkline + tabs + cards + settings modal).
-
-**P10 в port queue** — visual upgrade под v1 style.
+#### UI styling polished ✅ landed (W6)
+P10 visual upgrade. Header redesigned: gradient brand logo + version pill +
+state label + valence sparkline + LLM status pill (ok/warn/err) + counts
++ settings cog. Settings modal с backdrop blur (replaces inline panel).
+Card sections с hover transitions + subtle border + gradient bars
+(glowing fills) + colored thought/event/timeline accents. Custom
+scrollbar + responsive @media query (max-width 900px → single column).
+CSS vars для palette: bg/elev/border/text/accent/positive/negative.
+~500 LOC. Anti-bloat preserved — single-page composable, no tab nav.
 
 ---
 
@@ -334,21 +338,13 @@ V1 — morning/evening summary cards.
 V2 — TimeWaves circadian phase trigger → LLM summary of substrate state +
 recent events + posterior drift. Add к graph как node type='briefing'.
 
-### P10 — UI styling в стиле v1 (~3-5ч)
+### P10 — UI styling ✅ landed (W6)
 
-V1 UI был visually rich: header brand + HRV mini-chart sparkline, tabs
-(Assistant / Goals / Lab / Wave Dashboard), card-rendered events, settings
-modal, mockup-styled main view.
-
-V2 текущая UI — functional но minimal (dark mono + grid). Visual upgrade:
-- Header brand panel (logo + HRV chart sparkline + LLM status)
-- Tab navigation (chat / state / lab / dashboard)
-- Card render для events / scout thoughts с hover details
-- Settings as modal (currently inline)
-- More visual hierarchy, breathing space
-
-Reference: v1/templates/index.html + v1/static/css/style.css. UI assets
-preserved для reference.
+Visual upgrade. Header gradient brand + valence sparkline + LLM status pill,
+settings modal overlay (replaces inline), card sections hover + glowing
+bars, custom palette via CSS vars, responsive @900px. Tab navigation
+deliberately **skipped** per anti-bloat discipline (single-page composable
+preserved).
 
 ### ❌ P9 — Real chat CLI demo
 

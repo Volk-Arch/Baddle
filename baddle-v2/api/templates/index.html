@@ -8,26 +8,55 @@
 <body>
 <div id="app">
   <header>
-    <div>
-      <strong>Baddle v2</strong>
-      <span id="state-label">—</span>
+    <div class="brand">
+      <div class="brand-logo">◊</div>
+      <div class="brand-text">
+        <strong>Baddle</strong>
+        <span class="brand-version">v2</span>
+      </div>
+      <span id="state-label" class="brand-state">—</span>
     </div>
-    <div>
+    <div class="header-spark">
+      <svg id="hdr-spark" viewBox="0 0 120 24" preserveAspectRatio="none"
+           xmlns="http://www.w3.org/2000/svg">
+        <polyline id="hdr-spark-line" fill="none" stroke="#22d3ee"
+                  stroke-width="1.2"/>
+      </svg>
+      <span id="hdr-spark-label" class="muted">valence</span>
+    </div>
+    <div class="header-meta">
+      <span id="llm-status" class="status-pill status-unknown" title="LLM status">
+        <span class="status-dot"></span><span class="status-text">LLM —</span>
+      </span>
       <span id="counts">—</span>
       <button id="settings-toggle" class="icon-btn" title="Settings">⚙</button>
     </div>
   </header>
 
-  <section id="settings-panel" class="full-width" hidden>
-    <h2>LLM config</h2>
-    <div class="settings-row">
-      <label>URL <input id="cfg-url" type="text" placeholder="http://localhost:1234"></label>
-      <label>Model <input id="cfg-model" type="text" placeholder="(auto)"></label>
-      <label>API key <input id="cfg-key" type="password" placeholder="sk-..."></label>
-      <button id="cfg-save">Save</button>
-      <span id="cfg-status"></span>
+  <div id="settings-modal" class="modal" hidden>
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>LLM config</h2>
+        <button id="settings-close" class="icon-btn" title="Close">✕</button>
+      </div>
+      <div class="settings-grid">
+        <label>URL
+          <input id="cfg-url" type="text" placeholder="http://localhost:1234">
+        </label>
+        <label>Model
+          <input id="cfg-model" type="text" placeholder="(auto)">
+        </label>
+        <label>API key
+          <input id="cfg-key" type="password" placeholder="sk-...">
+        </label>
+      </div>
+      <div class="settings-footer">
+        <span id="cfg-status" class="muted"></span>
+        <button id="cfg-save">Save</button>
+      </div>
     </div>
-  </section>
+  </div>
 
   <main>
     <section id="cone-panel">
@@ -86,7 +115,7 @@
     </section>
 
     <section id="flavor-panel">
-      <h2>Flavor (Mode Blender)</h2>
+      <h2>Flavor <span class="muted">(Mode Blender)</span></h2>
       <p id="flavor-text">—</p>
     </section>
 
@@ -115,13 +144,19 @@
     </section>
 
     <section id="controls" class="full-width">
-      <button id="tick-btn-10">Tick 10</button>
-      <button id="tick-btn-100">Tick 100</button>
-      <label><input type="checkbox" id="auto-tick"> Auto-tick (5/sec)</label>
-      <button id="hrv-sim-btn" class="hrv-btn">▶ HRV sim</button>
-      <button id="scout-btn">🔭 Scout</button>
-      <button id="feedback-positive">+ feedback (engagement 0.9)</button>
-      <button id="feedback-negative">- feedback (engagement 0.1)</button>
+      <div class="control-group">
+        <button id="tick-btn-10">Tick 10</button>
+        <button id="tick-btn-100">Tick 100</button>
+        <label><input type="checkbox" id="auto-tick"> Auto-tick (5/sec)</label>
+      </div>
+      <div class="control-group control-divider">
+        <button id="hrv-sim-btn" class="hrv-btn">▶ HRV sim</button>
+        <button id="scout-btn">🔭 Scout</button>
+      </div>
+      <div class="control-group control-divider">
+        <button id="feedback-positive" class="feedback-btn feedback-pos">+ engagement</button>
+        <button id="feedback-negative" class="feedback-btn feedback-neg">− engagement</button>
+      </div>
     </section>
   </main>
 </div>
