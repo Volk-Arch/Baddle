@@ -19,7 +19,7 @@ from .state_vector import BODY_PHASES, StateVector
 class PhaseDynamics:
     """Kuramoto-style coupling на body phases.
 
-    K_ij — symmetric coupling matrix. ω_i — intrinsic velocities (моtopological).
+    K_ij — symmetric coupling matrix. ω_i — intrinsic velocities (топologической).
     """
 
     def __init__(
@@ -55,6 +55,19 @@ class PhaseDynamics:
         if sigma > 0:
             new_phases = new_phases + sigma * np.sqrt(dt) * rng.standard_normal(phases.shape)
         return new_phases % (2 * np.pi)
+
+    def to_dict(self) -> dict:
+        return {
+            "omega": self.omega.tolist(),
+            "K": self.K.tolist(),
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "PhaseDynamics":
+        instance = cls.__new__(cls)
+        instance.omega = np.asarray(d["omega"], dtype=float)
+        instance.K = np.asarray(d["K"], dtype=float)
+        return instance
 
 
 def kuramoto_order_parameter(phases: np.ndarray) -> float:

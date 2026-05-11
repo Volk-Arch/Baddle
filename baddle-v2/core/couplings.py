@@ -24,3 +24,12 @@ class CouplingMatrix:
         outer = (outer + outer.T) / 2
         np.fill_diagonal(outer, 0.0)
         self.w += lr * outer
+
+    def to_dict(self) -> dict:
+        return {"w": self.w.tolist()}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "CouplingMatrix":
+        instance = cls.__new__(cls)
+        instance.w = np.asarray(d["w"], dtype=float)
+        return instance

@@ -54,9 +54,16 @@ class TimeWaves:
             for period in self.PERIODS_SEC.values()
         ])
 
-    def save_state(self) -> dict:
-        return {"t_seconds": float(self.t_seconds)}
+    def to_dict(self) -> dict:
+        return {
+            "t_seconds": float(self.t_seconds),
+            "sync_to_now": bool(self.sync_to_now),
+        }
 
-    def load_state(self, state: dict) -> None:
-        self.t_seconds = float(state["t_seconds"])
-        self.resync_to_wall_clock()
+    @classmethod
+    def from_dict(cls, d: dict) -> "TimeWaves":
+        instance = cls.__new__(cls)
+        instance.sync_to_now = bool(d.get("sync_to_now", True))
+        instance.t_seconds = float(d.get("t_seconds", 0.0))
+        instance.resync_to_wall_clock()  # no-op если sync_to_now=False
+        return instance

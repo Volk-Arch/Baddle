@@ -29,7 +29,6 @@ def test_step_advances_ultradian_faster():
     tw = TimeWaves(sync_to_now=False)
     tw.step(1)  # 1 sec
     p = tw.phases()
-    # Ultradian period 5400s; phase advance = 2π/5400 ≈ 0.00116
     assert p[1] > p[0]  # ultradian advances faster чем circadian
 
 
@@ -43,10 +42,10 @@ def test_phases_wrap_modulo_2pi():
 def test_save_load_roundtrip():
     tw = TimeWaves(sync_to_now=False)
     tw.step(12345)
-    saved = tw.save_state()
-    tw2 = TimeWaves(sync_to_now=False)
-    tw2.load_state(saved)
+    saved = tw.to_dict()
+    tw2 = TimeWaves.from_dict(saved)
     assert tw2.t_seconds == tw.t_seconds
+    assert tw2.sync_to_now == tw.sync_to_now
 
 
 def test_resync_no_op_when_not_sync_to_now():
