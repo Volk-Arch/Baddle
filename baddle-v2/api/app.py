@@ -298,6 +298,27 @@ def api_feedback():
     return jsonify({"ok": True, "stream_size": len(rt.sensor_stream)})
 
 
+@app.route("/api/book/feed", methods=["POST"])
+def api_book_feed():
+    """Ingest long-form text → substrate. Body: {text, source?, max_sentences?}.
+    Returns {ok, count, source} с new graph node ids."""
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"ok": False, "error": "text required"}), 400
+    source = str(data.get("source", "book"))
+    max_sentences = max(1, min(2000, int(data.get("max_sentences", 500))))
+    rt = get_runtime()
+    new_ids = rt.ingest_book(text, source=source, max_sentences=max_sentences)
+    return jsonify({
+        "ok": True,
+        "count": len(new_ids),
+        "source": source,
+        "first_id": new_ids[0] if new_ids else None,
+        "last_id": new_ids[-1] if new_ids else None,
+    })
+
+
 @app.route("/api/wave/thinking")
 def api_wave_thinking():
     """Continuous resonance: what wave engine «hears» в PhaseMemory + recent

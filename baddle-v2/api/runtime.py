@@ -26,6 +26,7 @@ from process.dmn import DMN
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.mode_blender import blend, render_blend
+from process.book_ingest import ingest_text as _ingest_text_fn
 from process.briefing import (
     generate_briefing,
     list_briefings as _list_briefings_fn,
@@ -339,6 +340,16 @@ class Runtime:
             else:
                 self._last_evening_briefing_ts = now
         return nid
+
+    def ingest_book(
+        self, text: str, source: str = "book", max_sentences: int = 500,
+    ) -> list[int]:
+        """Feed long-form text → substrate semantic memory. Returns new node ids."""
+        self._mark_origin("autonomous")
+        return _ingest_text_fn(
+            self.graph, self.text_encoder, text,
+            source=source, max_sentences=max_sentences,
+        )
 
     def list_briefings(
         self, limit: int = 10, kind: Optional[str] = None,

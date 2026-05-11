@@ -575,6 +575,32 @@ async function loadWave() {
   } catch (e) { console.error(e); }
 }
 
+async function feedBookText() {
+  const textEl = document.getElementById('book-text');
+  const sourceEl = document.getElementById('book-source');
+  const statusEl = document.getElementById('book-status');
+  const text = (textEl?.value || '').trim();
+  if (!text) { statusEl.textContent = '⚠ empty text'; return; }
+  const source = (sourceEl?.value || '').trim() || 'book';
+  statusEl.textContent = 'ingesting...';
+  try {
+    const r = await fetch('/api/book/feed', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text, source}),
+    });
+    const d = await r.json();
+    if (d.ok) {
+      statusEl.textContent = `✓ ${d.count} фрагментов из «${d.source}»`;
+      textEl.value = '';
+      await refreshState();
+    } else {
+      statusEl.textContent = '⚠ ' + (d.error || 'failed');
+    }
+  } catch (e) {
+    statusEl.textContent = '⚠ ' + e.message;
+  }
+}
+
 function renderWaveThinking(d) {
   if (!d) return;
   const memSize = document.getElementById('thinking-mem-size');
@@ -1254,6 +1280,9 @@ if (loadLlmBtn) loadLlmBtn.addEventListener('click', loadLlmModels);
 
 const loadEmbedBtn = document.getElementById('cfg-load-embed');
 if (loadEmbedBtn) loadEmbedBtn.addEventListener('click', loadEmbedPresets);
+
+const bookFeedBtn = document.getElementById('book-feed-btn');
+if (bookFeedBtn) bookFeedBtn.addEventListener('click', feedBookText);
 
 // Background auto-tick lives на server (run.py starts daemon thread).
 // UI просто polls /api/state каждые N ms к refresh display.
