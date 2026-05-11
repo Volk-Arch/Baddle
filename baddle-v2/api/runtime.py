@@ -108,7 +108,8 @@ class Runtime:
             # P8: circadian-triggered briefings (morning ~7am, evening ~22pm).
             # Auto-fire only when LLM gateway configured (api_url + key) — else
             # would spam errors. Manual trigger через API endpoint always works.
-            if self.llm_gateway.config.api_url:
+            cfg = getattr(self.llm_gateway, "config", None)
+            if cfg is not None and getattr(cfg, "api_url", ""):
                 for kind, last_ts in (
                     ("morning", self._last_morning_briefing_ts),
                     ("evening", self._last_evening_briefing_ts),
