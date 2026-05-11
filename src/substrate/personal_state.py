@@ -624,8 +624,14 @@ class BaddleAxisPosterior:
         # Slice 0g: track recovery on incoming observation (before update).
         # Sharp obs > 2σ from posterior → deviation start; close obs → recovery.
         self._track_recovery(obs_mean, wall_ts)
+        # Wave 4 meta-mechanism: asymmetric coupling. Modulate obs_var by
+        # pattern health — unhealthy state (overconfident / floor-pinned)
+        # → weak coupling (noisier effective obs → slower update). Baddle
+        # resists capture; healthy state → full coupling.
+        health = self.pattern_health_score()
+        effective_obs_var = _obs_var / max(health, 0.1)
         self.mean, self.variance = bayesian_update(
-            self.mean, self.variance, obs_mean, _obs_var,
+            self.mean, self.variance, obs_mean, effective_obs_var,
         )
         # Wave 4 Layer 1: anti-attractor structural floor. Posterior cannot
         # drift below floor regardless of input — defends against pathological
@@ -634,6 +640,36 @@ class BaddleAxisPosterior:
         self._enforce_floor()
         self.evidence_count += 1
         return True
+
+    def pattern_health_score(self) -> float:
+        """Wave 4 meta: per-axis pattern health ∈ [0.1, 1.0].
+
+        Modulates Hebbian coupling strength в update. Healthy posterior →
+        strong coupling (Baddle learns fast from input). Unhealthy
+        (overconfident, floor-pinned) → weak coupling (Baddle stays own
+        dynamics, resists capture в pathological attractor).
+
+        Components:
+          - **confidence_quality**: posterior не overconfident — penalized
+            если variance < 0.001 (shrunk posterior locked в single value)
+          - **not_floor_pinned**: penalized если mean stuck near Layer 1
+            floor (axis collapsed)
+
+        Returns:
+            float ∈ [0.1, 1.0]. Minimum 0.1 ensures Baddle never fully
+            disables learning (escape velocity via healthy new input
+            preserved). Maximum 1.0 = full coupling.
+
+        Spec: docs/wave-paradigm.md § Anti-attractor invariants meta.
+        """
+        confidence_quality = 1.0
+        if self.variance < 0.001:
+            confidence_quality = max(0.1, self.variance / 0.001)
+        not_floor = 1.0
+        floor = _AXIS_FLOORS.get(self.axis_name)
+        if floor is not None and self.mean <= floor + 0.02:
+            not_floor = 0.3
+        return max(0.1, confidence_quality * not_floor)
 
     def _enforce_floor(self) -> None:
         """Layer 1 helper: clamp mean к axis floor если below."""

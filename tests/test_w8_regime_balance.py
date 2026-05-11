@@ -234,3 +234,121 @@ def test_resonance_quality_far_from_attractors_lower():
     r.user.damping.value = 0.50
     perfect = compute_resonance_quality(r)
     assert result["quality"] < perfect["quality"]
+
+
+# ── classify_stuck_pattern (Wave 4 Layer 3) ───────────────────────────────
+
+
+def test_classify_stuck_pattern_healthy_baseline():
+    """Fresh RGK с default posteriors → healthy classification."""
+    from src.substrate.baddle_observation import classify_stuck_pattern
+    r = РГК()
+    result = classify_stuck_pattern(r)
+    assert result["classification"] == "healthy"
+    assert result["stuck"] is False
+    assert result["should_disrupt"] is False
+
+
+def test_classify_stuck_pattern_overconfident_detected():
+    """Variance shrunk + high evidence → overconfident axis detected."""
+    from src.substrate.baddle_observation import classify_stuck_pattern
+    r = РГК()
+    r.personal["gain"].variance = 0.001
+    r.personal["gain"].evidence_count = 100
+    result = classify_stuck_pattern(r)
+    assert result["stuck"] is True
+    assert "gain" in result["overconfident_axes"]
+
+
+def test_classify_stuck_pattern_floor_pinned_detected():
+    """Posterior at Layer 1 floor → floor_pinned detected."""
+    from src.substrate.baddle_observation import classify_stuck_pattern
+    r = РГК()
+    r.personal["gain"].mean = 0.15        # at floor
+    r.personal["gain"].evidence_count = 30
+    result = classify_stuck_pattern(r)
+    assert result["stuck"] is True
+    assert "gain" in result["floor_pinned_axes"]
+
+
+def test_classify_stuck_pattern_depression_disrupts():
+    """Stuck + low valence + low arousal → depression, disrupt."""
+    from src.substrate.baddle_observation import classify_stuck_pattern
+    r = РГК()
+    r.personal["gain"].mean = 0.15            # floor pinned
+    r.personal["valence"].mean = -0.5         # negative
+    r.personal["aperture"].mean = 0.30        # low arousal
+    result = classify_stuck_pattern(r)
+    assert result["classification"] == "depression"
+    assert result["should_disrupt"] is True
+
+
+def test_classify_stuck_pattern_rumination_disrupts():
+    """Stuck + low valence + moderate arousal → rumination, disrupt."""
+    from src.substrate.baddle_observation import classify_stuck_pattern
+    r = РГК()
+    r.personal["gain"].variance = 0.001
+    r.personal["gain"].evidence_count = 100
+    r.personal["valence"].mean = -0.4         # negative
+    r.personal["aperture"].mean = 0.55        # moderate arousal
+    result = classify_stuck_pattern(r)
+    assert result["classification"] == "rumination"
+    assert result["should_disrupt"] is True
+
+
+def test_classify_stuck_pattern_focus_no_disrupt():
+    """Stuck + positive valence + healthy arousal → focus, DON'T disrupt."""
+    from src.substrate.baddle_observation import classify_stuck_pattern
+    r = РГК()
+    r.personal["gain"].variance = 0.001
+    r.personal["gain"].evidence_count = 100
+    r.personal["valence"].mean = 0.3          # positive
+    r.personal["aperture"].mean = 0.6         # healthy arousal
+    result = classify_stuck_pattern(r)
+    assert result["classification"] == "focus"
+    assert result["should_disrupt"] is False
+
+
+# ── compute_self_eval_score (Wave 4 Layer 4) ──────────────────────────────
+
+
+def test_self_eval_score_empty_categories():
+    """No personal_categories tracked → optimistic 1.0 cold start."""
+    from src.substrate.baddle_observation import compute_self_eval_score
+    r = РГК()
+    assert compute_self_eval_score(r) == 1.0
+
+
+def test_self_eval_score_neutral_categories():
+    """All category posteriors at mean=0.5 → 1.0 (perfectly calibrated)."""
+    from src.substrate.baddle_observation import compute_self_eval_score
+    from src.substrate.personal_state import BaddleAxisPosterior
+    r = РГК()
+    r.personal_categories["work"] = BaddleAxisPosterior(
+        mean=0.5, variance=0.04, axis_name="work")
+    r.personal_categories["learning"] = BaddleAxisPosterior(
+        mean=0.5, variance=0.04, axis_name="learning")
+    assert compute_self_eval_score(r) == pytest.approx(1.0)
+
+
+def test_self_eval_score_heavily_biased_low():
+    """All categories heavily biased → score 0.0 (poor coupling)."""
+    from src.substrate.baddle_observation import compute_self_eval_score
+    from src.substrate.personal_state import BaddleAxisPosterior
+    r = РГК()
+    r.personal_categories["work"] = BaddleAxisPosterior(
+        mean=0.0, variance=0.04, axis_name="work")
+    r.personal_categories["learning"] = BaddleAxisPosterior(
+        mean=1.0, variance=0.04, axis_name="learning")
+    assert compute_self_eval_score(r) == pytest.approx(0.0)
+
+
+def test_self_eval_score_moderate_bias():
+    """Posterior at 0.3 → deviation 0.4 → score 0.6."""
+    from src.substrate.baddle_observation import compute_self_eval_score
+    from src.substrate.personal_state import BaddleAxisPosterior
+    r = РГК()
+    r.personal_categories["work"] = BaddleAxisPosterior(
+        mean=0.3, variance=0.04, axis_name="work")
+    # |0.3 - 0.5| * 2 = 0.4 deviation → score = 1 - 0.4 = 0.6
+    assert compute_self_eval_score(r) == pytest.approx(0.6)

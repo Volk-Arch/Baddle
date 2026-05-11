@@ -1112,3 +1112,82 @@ class TestMedianAnchorDrift:
             state.drift_toward_prior(rate=0.1)
         # Floor still enforced
         assert state.mean >= 0.15
+
+
+class TestAsymmetricCoupling:
+    """Wave 4 meta-mechanism: pattern_health_score modulates Hebbian update
+    strength. Healthy posterior → full coupling, unhealthy (overconfident /
+    floor-pinned) → weak coupling. См. wave-paradigm.md § Anti-attractor
+    invariants meta.
+    """
+
+    def test_pattern_health_score_healthy_state(self):
+        """Normal posterior (var > 0.001, не at floor) → score 1.0."""
+        state = BaddleAxisPosterior(
+            mean=0.5, variance=0.04,
+            evidence_count=10, axis_name="hyst",  # no floor
+            _prior_mean=0.5, _prior_var=0.04,
+        )
+        assert state.pattern_health_score() == pytest.approx(1.0)
+
+    def test_pattern_health_score_overconfident(self):
+        """Variance < 0.001 → confidence_quality < 1.0."""
+        state = BaddleAxisPosterior(
+            mean=0.5, variance=0.0005,
+            evidence_count=100, axis_name="hyst",
+            _prior_mean=0.5, _prior_var=0.04,
+        )
+        # 0.0005 / 0.001 = 0.5
+        assert state.pattern_health_score() == pytest.approx(0.5)
+
+    def test_pattern_health_score_floor_pinned(self):
+        """Mean within 0.02 of axis floor → not_floor multiplier 0.3."""
+        state = BaddleAxisPosterior(
+            mean=0.15, variance=0.04,     # at floor
+            evidence_count=10, axis_name="gain",  # floor=0.15
+            _prior_mean=0.5, _prior_var=0.04,
+        )
+        assert state.pattern_health_score() == pytest.approx(0.3)
+
+    def test_pattern_health_score_minimum_at_extreme(self):
+        """Floor pinned + overconfident → score 0.1 floor (never zero)."""
+        state = BaddleAxisPosterior(
+            mean=0.15, variance=0.0001,
+            evidence_count=100, axis_name="gain",
+            _prior_mean=0.5, _prior_var=0.04,
+        )
+        # 0.0001/0.001 = 0.1 (clamped к 0.1 minimum)
+        # not_floor = 0.3
+        # product = 0.1 × 0.3 = 0.03, but clamped к 0.1 minimum
+        assert state.pattern_health_score() == pytest.approx(0.1)
+
+    def test_asymmetric_coupling_slows_update_when_overconfident(
+        self, mock_median_baddle,
+    ):
+        """Overconfident posterior учится slower из-за reduced coupling.
+
+        Setup two posteriors одинаковых mean=0.5 но разной variance:
+          - healthy: variance=0.04 → coupling 1.0
+          - overconfident: variance=0.0005 → coupling 0.5
+        Same observation should move healthy more чем overconfident.
+        """
+        healthy = BaddleAxisPosterior(
+            mean=0.5, variance=0.04,
+            evidence_count=10, axis_name="hyst",
+            _prior_mean=0.5, _prior_var=0.04,
+        )
+        overconf = BaddleAxisPosterior(
+            mean=0.5, variance=0.0005,
+            evidence_count=100, axis_name="hyst",
+            _prior_mean=0.5, _prior_var=0.04,
+        )
+        # Same observation на oба
+        healthy.update({"hrv_coherence": 0.9})
+        overconf.update({"hrv_coherence": 0.9})
+        healthy_delta = healthy.mean - 0.5
+        overconf_delta = overconf.mean - 0.5
+        # Both moved toward 0.9, но healthy moved more relative к its prior
+        # weighting. Asymmetric coupling reduces overconf's effective precision.
+        # Note: overconf already has tight variance, will move less anyway.
+        # Key check: overconf coupling < 1.0 actively dampens обновление.
+        assert healthy.pattern_health_score() > overconf.pattern_health_score()

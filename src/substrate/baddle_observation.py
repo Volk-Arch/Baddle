@@ -179,6 +179,147 @@ def compute_resonance_quality(rgk) -> dict:
     }
 
 
+def compute_self_eval_score(rgk) -> float:
+    """Wave 4 Layer 4: Baddle's outcome-driven self-evaluation ∈ [0, 1].
+
+    Companion paradigm: «owner failing planned activities = Baddle failed
+    to resonate adequately». Self-eval drops trigger exploration boost
+    (Layer 3 G8 driver — Baddle tries different coupling strategies).
+
+    Aggregates `rgk.personal_categories` posteriors. Each category posterior
+    tracks estimation bias (actual / estimated task duration). Posterior
+    mean ~0.5 = well-calibrated coupling (completion rate trending normal);
+    far from 0.5 = systematic mis-estimation → poor coupling.
+
+    Score formula:
+        score = 1 - mean(|posterior.mean - 0.5| × 2)
+        - All neutral posteriors → 1.0 (perfect self-eval)
+        - All heavily biased → 0.0 (poor coupling)
+        - No categories tracked → 1.0 (optimistic cold start)
+
+    Returns:
+        float ∈ [0, 1] — Baddle's confidence в своей coupling quality.
+
+    Spec: docs/wave-paradigm.md § Anti-attractor invariants Layer 4.
+    """
+    try:
+        cats = rgk.personal_categories
+    except AttributeError:
+        return 1.0
+    if not cats:
+        return 1.0
+    deviations: list = []
+    for posterior in cats.values():
+        if posterior is None:
+            continue
+        dev = abs(float(posterior.mean) - 0.5) * 2.0
+        deviations.append(dev)
+    if not deviations:
+        return 1.0
+    avg_dev = sum(deviations) / len(deviations)
+    return max(0.0, 1.0 - avg_dev)
+
+
+def classify_stuck_pattern(rgk) -> dict:
+    """Wave 4 Layer 3: stuck pattern detection с context gate.
+
+    Detects pathological stagnation в Baddle's resonator и classifies type
+    через context gate. Output drives counter-wave injection decisions
+    (G5/G8 emissions — caller responsibility).
+
+    Stuck signals (per-axis от input-driven facet posteriors):
+      - **overconfident** — variance shrunk below 0.005 с evidence_count > 50
+        (posterior locked into single attractor)
+      - **floor_pinned** — mean within 0.02 of axis floor (Layer 1 active)
+
+    Context classification (когда stuck across multiple axes):
+      - `rumination` — stuck + low valence + moderate arousal (negative loop)
+      - `depression` — stuck + low valence + low arousal (flat affect)
+      - `focus` — stuck + neutral/positive valence + healthy arousal
+        (deep work — do NOT interrupt)
+      - `transitional` — partial stuck без clear context signal
+
+    Returns:
+        {
+            "stuck": bool,                  # any axis overconfident or pinned
+            "classification": str,           # one of above categories or "healthy"
+            "overconfident_axes": list[str], # axes с shrunk variance
+            "floor_pinned_axes": list[str],  # axes at Layer 1 floor
+            "should_disrupt": bool,          # True если counter-wave warranted
+        }
+
+    Spec: docs/wave-paradigm.md § Anti-attractor invariants Layer 3.
+    """
+    overconfident: list = []
+    floor_pinned: list = []
+    # Iterate over personal axes (5 chem + aux)
+    try:
+        personal = rgk.personal
+    except AttributeError:
+        return {
+            "stuck": False,
+            "classification": "healthy",
+            "overconfident_axes": [],
+            "floor_pinned_axes": [],
+            "should_disrupt": False,
+        }
+    from .personal_state import _AXIS_FLOORS
+    for axis_name, posterior in personal.items():
+        if posterior is None:
+            continue
+        # Overconfident: tight posterior с long evidence accumulation
+        if (posterior.variance < 0.005
+                and posterior.evidence_count > 50):
+            overconfident.append(axis_name)
+        # Floor pinned: posterior mean stuck near Layer 1 floor
+        floor = _AXIS_FLOORS.get(axis_name)
+        if floor is not None and posterior.mean <= floor + 0.02:
+            floor_pinned.append(axis_name)
+
+    stuck = bool(overconfident or floor_pinned)
+    if not stuck:
+        return {
+            "stuck": False,
+            "classification": "healthy",
+            "overconfident_axes": [],
+            "floor_pinned_axes": [],
+            "should_disrupt": False,
+        }
+
+    # Context gate — check valence/arousal для classification
+    # Valence: aux axis (signed [-1, 1] convention в Baddle)
+    valence_post = personal.get("valence")
+    valence_mean = float(valence_post.mean) if valence_post is not None else 0.0
+    # Arousal proxy: aperture (NE) — narrow при стрессе
+    aperture_post = personal.get("aperture")
+    arousal = float(aperture_post.mean) if aperture_post is not None else 0.5
+
+    classification = "transitional"
+    should_disrupt = False
+    if valence_mean < -0.2:
+        if arousal < 0.4:
+            classification = "depression"   # flat affect, low energy
+            should_disrupt = True
+        else:
+            classification = "rumination"   # negative loop с агитацией
+            should_disrupt = True
+    elif valence_mean >= 0.0:
+        if 0.4 <= arousal <= 0.75:
+            classification = "focus"        # deep work, do NOT interrupt
+            should_disrupt = False
+        else:
+            classification = "transitional"
+            should_disrupt = False  # ambiguous — defer
+
+    return {
+        "stuck": True,
+        "classification": classification,
+        "overconfident_axes": overconfident,
+        "floor_pinned_axes": floor_pinned,
+        "should_disrupt": should_disrupt,
+    }
+
+
 def compute_sync_regime(rgk) -> str:
     """Проекция (user.mode, system.mode, levels) → 4-метка симбиоза.
 
