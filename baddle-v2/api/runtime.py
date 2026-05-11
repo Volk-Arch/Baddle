@@ -18,6 +18,7 @@ from core.soul import Substrate
 from memory.graph import ActionGraph
 from process.counter_wave import CounterWaveLayer
 from process.dispatcher import Dispatcher, signal_from_wave_event
+from process.dmn import DMN
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.mode_blender import blend, render_blend
@@ -53,12 +54,26 @@ class Runtime:
             enable_hrv_path_a=True,
         )
         self.hrv_sim = HRVSimulator(self.sensor_stream)
+        # DMN — short defaults для testing; production 300s/600s
+        self.dmn = DMN(idle_threshold_seconds=60.0, probe_cooldown_seconds=120.0)
         self._recent_events: list = []
         self._recent_interventions: list = []
 
     def tick(self, n: int = 1) -> None:
-        """Run N integrated ticks (predict + step + Generator + Dispatcher)."""
+        """Run N integrated ticks (predict + step + Generator + Dispatcher + DMN)."""
         for _ in range(n):
+            # DMN — idle probe trigger BEFORE tick
+            if self.dmn.should_probe(self.loop.ts):
+                try:
+                    nid = scout_fn(
+                        self.graph, self.text_encoder, self.llm_gateway,
+                        self.substrate, self.loop.state,
+                    )
+                    if nid is not None:
+                        self.dmn.mark_probe_emitted(self.loop.ts)
+                except Exception:
+                    pass
+
             # HRV simulator (если enabled) — pushes RR events до tick
             self.hrv_sim.tick(self.loop.ts)
             bias = bias_from_posteriors(self.substrate.posteriors)
@@ -94,6 +109,7 @@ class Runtime:
 
     def chat(self, text: str) -> tuple[str, dict]:
         """Chat round. Returns (response, state_snapshot)."""
+        self.dmn.mark_user_activity(self.loop.ts)
         _u, _r, response = self.llm_gateway.chat_and_record(
             text, self.substrate, self.loop.state,
             graph=self.graph, text_encoder=self.text_encoder,
@@ -128,4 +144,9 @@ class Runtime:
             "counter_wave_active": self.counter_wave.active_count,
             "hrv_sim_enabled": self.hrv_sim.enabled,
             "hrv_buffer": len(self.hrv_sim._rr_buffer),
+            "dmn": {
+                "idle_seconds": self.dmn.idle_seconds(self.loop.ts),
+                "probe_count": self.dmn.probe_count,
+                "should_probe": self.dmn.should_probe(self.loop.ts),
+            },
         }
