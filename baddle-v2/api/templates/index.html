@@ -55,6 +55,26 @@
       </div>
     </section>
 
+    <section id="sync-error-panel">
+      <h2>Sync error <span class="muted">(F + PE)</span></h2>
+      <div class="sync-row">
+        <span class="sync-label">F</span>
+        <span id="sync-F" class="sync-value">—</span>
+      </div>
+      <div class="sync-row">
+        <span class="sync-label">PE mean</span>
+        <span id="sync-pe-mean" class="sync-value">—</span>
+      </div>
+      <div class="sync-row">
+        <span class="sync-label">balance</span>
+        <span id="sync-balance" class="sync-value">—</span>
+      </div>
+      <svg id="sync-pe-spark" viewBox="0 0 200 40" preserveAspectRatio="none"
+           xmlns="http://www.w3.org/2000/svg">
+        <polyline id="sync-pe-line" fill="none" stroke="#fbbf24" stroke-width="1"/>
+      </svg>
+    </section>
+
     <section id="chem-panel">
       <h2>Chem axes</h2>
       <div id="chem-bars"></div>

@@ -120,21 +120,24 @@ asymmetric coupling). Revisit if phase substrate expands к asymmetric K.
 
 ### Sensory feedback loop
 
-#### sync_error не explicit endpoint
-Blueprint описывал `sync_error = Baddle's stabilization quality under input`
-= free energy F. В v2 это implicit через Generator PE tracking, но не
-explicit observable / endpoint. UI не shows sync_error trend chart.
+#### sync_error explicit endpoint ✅ landed (W3)
+`Runtime.sync_error()` returns dict `{F, balance, pe_recent, pe_mean, pe_count, tick}`.
+F = energy(state | couplings, bias, anchor) — Hopfield energy = Friston FEP
+approximation. Exposed via `GET /api/sync-error`. UI panel renders F + PE
+mean + balance numeric + yellow PE sparkline (recent 30 ticks).
 
-**Fix:** add `runtime.sync_error()` method computing free energy at
-equilibrium; UI show trend chart.
+#### LLM response quality feedback loop ✅ landed (W3)
+`Runtime.submit_chat_feedback(node_id, rating, note?)` applies:
+1. Bayesian update на graph node confidence (supports=positive)
+2. Direct valence posterior nudge (target=0.7 positive / 0.3 negative,
+   obs_var=0.3) — bypasses sensor pipeline (explicit user signal, не noisy)
+3. Stores rating + ts + note в node.extras для audit trail
 
-#### LLM response quality feedback missing
-After chat, LLM response adds к graph as baddle_response. Нет mechanism
-что измеряет «помогает ли response» (user reaction, sentiment) → updates
-posteriors. Sync error stays на 0 без validation loop.
+Exposed via `POST /api/chat/feedback`. UI thumbs 👍/👎 buttons inline с each
+baddle_response message; click triggers refresh state.
 
-**Fix:** wire feedback after baddle response (UI accept/reject buttons,
-sentiment scoring, follow-up message valence).
+Sentiment scoring / follow-up valence trajectory deferred (more elaborate
+NLP). Single-feedback-per-response sufficient для MVP validation loop.
 
 ### Mode Blender / LLM context
 

@@ -14,17 +14,43 @@ let autoTickInterval = null;
 
 async function refreshState() {
   try {
-    const [stateR, trajR, tlR, thR] = await Promise.all([
+    const [stateR, trajR, tlR, thR, seR] = await Promise.all([
       fetch('/api/state'),
       fetch('/api/trajectory?limit=100'),
       fetch('/api/timeline?limit=50'),
       fetch('/api/wave-thoughts?limit=30'),
+      fetch('/api/sync-error'),
     ]);
     renderState(await stateR.json());
     renderTrajectory((await trajR.json()).trajectory || []);
     renderTimeline((await tlR.json()).timeline || []);
     renderThoughts((await thR.json()).thoughts || []);
+    renderSyncError(await seR.json());
   } catch (e) { console.error(e); }
+}
+
+function renderSyncError(se) {
+  if (!se) return;
+  document.getElementById('sync-F').textContent =
+    typeof se.F === 'number' ? se.F.toFixed(3) : '—';
+  document.getElementById('sync-pe-mean').textContent =
+    typeof se.pe_mean === 'number' ? se.pe_mean.toFixed(3) : '—';
+  document.getElementById('sync-balance').textContent =
+    typeof se.balance === 'number' ? se.balance.toFixed(3) : '—';
+
+  const pe = se.pe_recent || [];
+  if (!pe.length) {
+    document.getElementById('sync-pe-line').setAttribute('points', '');
+    return;
+  }
+  const W = 200, H = 40;
+  const maxPe = Math.max(0.001, ...pe);
+  const points = pe.map((v, i) => {
+    const x = (i / Math.max(1, pe.length - 1)) * W;
+    const y = H - (v / maxPe) * (H - 4) - 2;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  document.getElementById('sync-pe-line').setAttribute('points', points);
 }
 
 function renderThoughts(items) {
@@ -108,7 +134,7 @@ async function loadChatHistory() {
     const hist = document.getElementById('chat-history');
     hist.innerHTML = '';
     for (const m of d.messages || []) {
-      appendChat(m.role, m.text);
+      appendChat(m.role, m.text, m.id);
     }
   } catch (e) { console.error(e); }
 }
@@ -197,15 +223,17 @@ async function tick(n) {
       body: JSON.stringify({n}),
     });
     renderState(await r.json());
-    // Refresh trajectory + timeline + thoughts после tick
-    const [trajR, tlR, thR] = await Promise.all([
+    // Refresh trajectory + timeline + thoughts + sync_error после tick
+    const [trajR, tlR, thR, seR] = await Promise.all([
       fetch('/api/trajectory?limit=100'),
       fetch('/api/timeline?limit=50'),
       fetch('/api/wave-thoughts?limit=30'),
+      fetch('/api/sync-error'),
     ]);
     renderTrajectory((await trajR.json()).trajectory || []);
     renderTimeline((await tlR.json()).timeline || []);
     renderThoughts((await thR.json()).thoughts || []);
+    renderSyncError(await seR.json());
   } catch (e) { console.error(e); }
 }
 
@@ -218,7 +246,7 @@ async function sendChat(text) {
     });
     const d = await r.json();
     if (d.error) { appendChat('error', d.error); return; }
-    appendChat('baddle', d.response);
+    appendChat('baddle', d.response, d.response_id);
     renderState(d.state);
   } catch (e) {
     appendChat('error', e.message);
@@ -240,14 +268,50 @@ async function pushFeedback(value) {
   } catch (e) { console.error(e); }
 }
 
-function appendChat(role, text) {
+function appendChat(role, text, nodeId) {
   const hist = document.getElementById('chat-history');
   const div = document.createElement('div');
   div.className = `chat-msg chat-msg-${role}`;
   const prefix = role === 'user' ? '› ' : role === 'baddle' ? '◊ ' : '⚠ ';
-  div.textContent = prefix + text;
+  const textSpan = document.createElement('span');
+  textSpan.textContent = prefix + text;
+  div.appendChild(textSpan);
+  if (role === 'baddle' && nodeId !== undefined && nodeId !== null) {
+    div.dataset.nodeId = String(nodeId);
+    const fb = document.createElement('span');
+    fb.className = 'chat-feedback';
+    const up = document.createElement('button');
+    up.textContent = '👍';
+    up.title = 'helpful';
+    up.addEventListener('click', () => submitFeedback(nodeId, 'positive', up, down));
+    const down = document.createElement('button');
+    down.textContent = '👎';
+    down.title = 'not helpful';
+    down.addEventListener('click', () => submitFeedback(nodeId, 'negative', up, down));
+    fb.appendChild(up);
+    fb.appendChild(down);
+    div.appendChild(fb);
+  }
   hist.appendChild(div);
   hist.scrollTop = hist.scrollHeight;
+}
+
+async function submitFeedback(nodeId, rating, upBtn, downBtn) {
+  try {
+    const r = await fetch('/api/chat/feedback', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({node_id: nodeId, rating}),
+    });
+    const d = await r.json();
+    if (d.ok) {
+      upBtn.classList.toggle('active-positive', rating === 'positive');
+      downBtn.classList.toggle('active-negative', rating === 'negative');
+      upBtn.classList.toggle('active-negative', false);
+      downBtn.classList.toggle('active-positive', false);
+      await refreshState();
+    }
+  } catch (e) { console.error(e); }
 }
 
 // Settings

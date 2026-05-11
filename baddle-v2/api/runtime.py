@@ -160,14 +160,92 @@ class Runtime:
             threshold=threshold, min_cluster_size=min_cluster_size,
         )
 
-    def chat(self, text: str) -> tuple[str, dict]:
-        """Chat round. Returns (response, state_snapshot)."""
+    def sync_error(self) -> dict[str, Any]:
+        """Free energy F at equilibrium + recent PE trajectory + balance.
+
+        F = U(state | couplings, bias, anchor) — energy of current state в
+        landscape. Lower = closer к attractor (better fit). Friston FEP frame:
+        F ≈ negative log-evidence under Gaussian approximation.
+
+        Recent PE history = predicted vs actual L2 magnitude per tick (Generator).
+        EMA trend = system learning indicator (decreasing → posteriors сходятся).
+        """
+        from core.energy import energy as _energy
+        from core.posteriors import bias_from_posteriors
+
+        bias = bias_from_posteriors(self.substrate.posteriors)
+        F = _energy(
+            self.loop.state, self.substrate.couplings,
+            bias=bias, anchor=self.loop.anchor,
+        )
+        pe = self.generator.pe_history()
+        pe_recent = pe[-30:] if pe else []
+        return {
+            "F": float(F),
+            "balance": float(balance(self.loop.state)),
+            "pe_recent": [float(p) for p in pe_recent],
+            "pe_mean": float(sum(pe_recent) / len(pe_recent)) if pe_recent else 0.0,
+            "pe_count": len(pe),
+            "tick": self.loop.tick_count,
+        }
+
+    def submit_chat_feedback(
+        self, node_id: int, rating: str, note: str = "",
+    ) -> dict[str, Any]:
+        """Apply user feedback к baddle_response — Bayesian node update + valence
+        posterior nudge.
+
+        Rating: 'positive' | 'negative'. Other values treated как negative.
+        Positive → reinforce current substrate config (valence target 0.7).
+        Negative → drift away (valence target 0.3). Obs_var=0.3 (moderate
+        confidence — explicit user signal, single observation per round).
+        """
+        from core.posteriors import bayesian_update
+
+        node = self.graph.get_node(node_id)
+        if node is None or node.type != "baddle_response":
+            return {"ok": False, "error": "node not found or wrong type"}
+
+        is_positive = rating == "positive"
+
+        # 1. Graph node confidence (Bayesian)
+        self.graph.bayes_update(node_id, supports=is_positive, strength=1.0)
+
+        # 2. Mark в node.extras для UI display + audit trail
+        node.extras["feedback"] = rating
+        node.extras["feedback_ts"] = self.loop.ts
+        if note:
+            node.extras["feedback_note"] = note
+
+        # 3. Direct valence posterior nudge — bypass sensor pipeline (explicit
+        # user signal, не noisy sensor reading)
+        target = 0.7 if is_positive else 0.3
+        obs_var = 0.3
+        valence_p = self.substrate.posteriors.get("valence")
+        if valence_p is not None:
+            valence_p.mean, valence_p.variance = bayesian_update(
+                valence_p.mean, valence_p.variance, target, obs_var,
+            )
+            valence_p.evidence_count += 1
+
+        return {
+            "ok": True,
+            "node_id": node_id,
+            "confidence": float(node.confidence),
+            "rating": rating,
+            "valence_mean": (
+                float(valence_p.mean) if valence_p is not None else None
+            ),
+        }
+
+    def chat(self, text: str) -> tuple[str, dict, int]:
+        """Chat round. Returns (response, state_snapshot, response_node_id)."""
         self.dmn.mark_user_activity(self.loop.ts)
-        _u, _r, response = self.llm_gateway.chat_and_record(
+        _u, response_nid, response = self.llm_gateway.chat_and_record(
             text, self.substrate, self.loop.state,
             graph=self.graph, text_encoder=self.text_encoder,
         )
-        return response, self.state_snapshot()
+        return response, self.state_snapshot(), response_nid
 
     def trajectory(self, limit: int = 100) -> list[dict]:
         """Return recent N tick history entries."""

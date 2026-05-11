@@ -55,10 +55,12 @@ def api_chat():
         return jsonify({"error": "empty text"}), 400
     rt = get_runtime()
     try:
-        response, state = rt.chat(text)
+        response, state, response_id = rt.chat(text)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
-    return jsonify({"response": response, "state": state})
+    return jsonify({
+        "response": response, "state": state, "response_id": response_id,
+    })
 
 
 @app.route("/api/config", methods=["GET", "POST"])
@@ -223,6 +225,33 @@ def api_feedback():
     )
     rt.sensor_stream.push(reading)
     return jsonify({"ok": True, "stream_size": len(rt.sensor_stream)})
+
+
+@app.route("/api/sync-error")
+def api_sync_error():
+    """Free energy F + recent PE trajectory + balance — substrate health metric."""
+    return jsonify(get_runtime().sync_error())
+
+
+@app.route("/api/chat/feedback", methods=["POST"])
+def api_chat_feedback():
+    """User feedback на baddle_response — updates node confidence + valence.
+
+    Body: {"node_id": int, "rating": "positive"|"negative", "note": str?}
+    """
+    data = request.get_json(silent=True) or {}
+    node_id = data.get("node_id")
+    rating = data.get("rating", "positive")
+    note = str(data.get("note", ""))
+    if node_id is None:
+        return jsonify({"error": "missing node_id"}), 400
+    if rating not in ("positive", "negative"):
+        return jsonify({"error": "rating must be 'positive' or 'negative'"}), 400
+    rt = get_runtime()
+    result = rt.submit_chat_feedback(int(node_id), rating, note)
+    if not result.get("ok"):
+        return jsonify({"error": result.get("error", "feedback failed")}), 400
+    return jsonify(result)
 
 
 if __name__ == "__main__":
