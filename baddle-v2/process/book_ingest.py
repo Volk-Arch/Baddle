@@ -47,8 +47,27 @@ def ingest_text(
     source: str = "book",
     max_sentences: int = 500,
     min_chars: int = 10,
+    phase_memory=None,
+    current_phases=None,
+    current_ts: float = 0.0,
+    sensor_stream=None,
+    engagement_per_fragment: float = 0.7,
 ) -> list[int]:
-    """Split + encode + add. Returns new node ids."""
+    """Split + encode + add к graph. Optionally bind text к PhaseMemory
+    snapshot и push engagement signal — V1-style bidirectional text↔wave.
+
+    Args:
+        phase_memory: PhaseMemory к bind each sentence к current phase
+            snapshot. Recall events with matching phases will surface text
+            via WaveEvent.context.recalled_context.text.
+        current_phases: combined body+timewaves phase vector at ingestion.
+        current_ts: timestamp used for phase memory entry.
+        sensor_stream: optional sensor stream — pushes engagement_signal=0.7
+            reading per fragment, drives posterior nudge → bias shift →
+            state responds к text input как «engaged».
+
+    Returns new graph node ids.
+    """
     sentences = split_sentences(text, min_chars=min_chars, max_sentences=max_sentences)
     new_ids: list[int] = []
     for idx, sentence in enumerate(sentences):
@@ -64,6 +83,31 @@ def ingest_text(
             },
         )
         new_ids.append(nid)
+        # Bind text к phase snapshot — V1 stored (word, phases) pairs,
+        # recall returns the bound word.
+        if phase_memory is not None and current_phases is not None:
+            phase_memory.add(
+                current_phases,
+                ts=float(current_ts),
+                context={
+                    "text": sentence[:300],  # cap для serialization
+                    "source": source,
+                    "fragment_idx": idx,
+                    "graph_node_id": nid,
+                },
+            )
+        # Push engagement signal — text input drives posterior
+        if sensor_stream is not None:
+            try:
+                from sensors.stream import SensorReading
+                sensor_stream.push(SensorReading(
+                    ts=float(current_ts),
+                    source="book_ingest",
+                    kind="text_input",
+                    metrics={"engagement_signal": float(engagement_per_fragment)},
+                ))
+            except Exception:
+                pass
     return new_ids
 
 

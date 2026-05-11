@@ -627,6 +627,29 @@ function renderWaveThinking(d) {
       }).join('');
     }
   }
+  const textEl = document.getElementById('thinking-text-matches');
+  if (textEl) {
+    const tm = d.text_matches || [];
+    if (!tm.length) {
+      textEl.innerHTML = '<div class="muted" style="padding:8px">(нет text-bound resonance — попробуй feed text)</div>';
+    } else {
+      textEl.innerHTML = tm.map(m => {
+        const ageStr = m.age_seconds < 60
+          ? `${m.age_seconds.toFixed(1)}s`
+          : `${(m.age_seconds / 60).toFixed(1)}m`;
+        const simPct = Math.max(0, Math.min(1, m.similarity)) * 100;
+        const src = m.source ? `[${escapeHtml(m.source)}]` : '';
+        return `
+          <div class="text-resonance-row">
+            <span class="resonance-sim">${m.similarity.toFixed(2)}</span>
+            <div class="text-resonance-content">
+              <span class="resonance-text-content">«${escapeHtml(m.text)}»</span>
+              <span class="resonance-meta">${src} age ${ageStr}</span>
+            </div>
+          </div>`;
+      }).join('');
+    }
+  }
   const intvEl = document.getElementById('thinking-interventions');
   if (intvEl) {
     const intvs = d.recent_interventions || [];
@@ -702,7 +725,18 @@ function renderWaveEvents() {
   for (const e of filtered.slice().reverse()) {
     const li = document.createElement('li');
     li.className = `event event-${e.kind}`;
-    li.innerHTML = `<span>${e.kind}</span><span>t=${e.ts.toFixed(1)} · coh=${e.coherence.toFixed(2)}</span>`;
+    let body = `<span>${e.kind}</span><span>t=${e.ts.toFixed(1)} · coh=${e.coherence.toFixed(2)}</span>`;
+    // Recall events surface bound text from PhaseMemory snapshot
+    if (e.kind === 'recall' && e.text) {
+      const sim = e.similarity ? ` · sim ${Number(e.similarity).toFixed(2)}` : '';
+      const src = e.source ? ` · ${escapeHtml(e.source)}` : '';
+      body = `
+        <div class="event-recall-body">
+          <span class="recall-text">«${escapeHtml(e.text)}»</span>
+          <span class="recall-meta">t=${e.ts.toFixed(1)} · coh=${e.coherence.toFixed(2)}${sim}${src}</span>
+        </div>`;
+    }
+    li.innerHTML = body;
     list.appendChild(li);
   }
 }

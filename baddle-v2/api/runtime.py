@@ -154,8 +154,20 @@ class Runtime:
                 })
             for evt in result["events"]:
                 self.dispatcher.receive(signal_from_wave_event(evt))
+                # Surface text from recall events — V1 bidirectional bridge
+                # binds text к phase snapshot в PhaseMemory, recall returns
+                # context.recalled_context.text
+                recalled_text = ""
+                recalled_source = ""
+                if evt.kind == "recall":
+                    rc = (evt.context or {}).get("recalled_context", {})
+                    recalled_text = str(rc.get("text", ""))[:200]
+                    recalled_source = str(rc.get("source", ""))
                 self._recent_events.append({
                     "ts": evt.ts, "kind": evt.kind, "coherence": evt.coherence,
+                    "text": recalled_text,
+                    "source": recalled_source,
+                    "similarity": (evt.context or {}).get("similarity"),
                 })
                 # G4 wave-event-triggered LLM probe — fires on dissonance с
                 # urgency > threshold + own cooldown. Reuses scout() pipeline.
@@ -344,11 +356,28 @@ class Runtime:
     def ingest_book(
         self, text: str, source: str = "book", max_sentences: int = 500,
     ) -> list[int]:
-        """Feed long-form text → substrate semantic memory. Returns new node ids."""
+        """Feed long-form text → substrate. V1-style bidirectional bridge:
+
+        1. Each sentence → ActionGraph node с embedding (semantic memory)
+        2. Each sentence binds к current phase snapshot в PhaseMemory с
+           text in context — wave_observer recall will surface text back
+        3. Push engagement_signal sensor reading per fragment — drives
+           posterior nudge, substrate responds к text input
+
+        Returns new graph node ids.
+        """
+        import numpy as _np
         self._mark_origin("autonomous")
+        body = self.loop.state.body
+        tw_phases = self.substrate.timewaves.phases()
+        combined = _np.concatenate([body, tw_phases])
         return _ingest_text_fn(
             self.graph, self.text_encoder, text,
             source=source, max_sentences=max_sentences,
+            phase_memory=self.substrate.phase_memory,
+            current_phases=combined,
+            current_ts=self.loop.ts,
+            sensor_stream=self.sensor_stream,
         )
 
     def list_briefings(
@@ -401,9 +430,48 @@ class Runtime:
             except Exception:
                 pass
 
+        # Separate text-bound matches — V1-style «к чему substrate сейчас
+        # тянется». Sparse text-bound entries lost in dense auto-snapshot
+        # noise — scan все text-bound entries explicitly, compute similarity,
+        # return top-K.
+        text_matches: list[dict] = []
+        if memory_size > 0:
+            try:
+                from core.phase_dynamics import kuramoto_order_parameter  # noqa
+                q_repr = _np.concatenate([_np.cos(combined), _np.sin(combined)])
+                q_norm = float(_np.linalg.norm(q_repr))
+                if q_norm > 0:
+                    text_scored: list[tuple[float, object]] = []
+                    for snap in self.substrate.phase_memory._snapshots:
+                        if not snap.context or not snap.context.get("text"):
+                            continue
+                        s = _np.asarray(snap.phases, dtype=float)
+                        if s.shape != combined.shape:
+                            continue
+                        s_repr = _np.concatenate([_np.cos(s), _np.sin(s)])
+                        s_norm = float(_np.linalg.norm(s_repr))
+                        if s_norm == 0:
+                            continue
+                        sim = float(_np.dot(q_repr, s_repr) / (q_norm * s_norm))
+                        text_scored.append((sim, snap))
+                    text_scored.sort(key=lambda x: x[0], reverse=True)
+                    now = self.loop.ts
+                    for sim, snap in text_scored[:top_k]:
+                        ctx = snap.context
+                        text_matches.append({
+                            "similarity": float(sim),
+                            "age_seconds": float(max(0.0, now - snap.ts)),
+                            "text": str(ctx.get("text", ""))[:200],
+                            "source": str(ctx.get("source", "")),
+                            "fragment_idx": ctx.get("fragment_idx"),
+                        })
+            except Exception:
+                pass
+
         return {
             "memory_size": memory_size,
             "matches": matches,
+            "text_matches": text_matches,
             "current_coherence": float(
                 self.loop.state.body.shape[0] > 0 and float(
                     _np.abs(_np.exp(1j * combined).mean()) if len(combined)
