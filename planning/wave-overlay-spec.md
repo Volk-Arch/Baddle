@@ -987,16 +987,17 @@ color-coded. Dominant loop highlighted (thick line + label). Lateral
 inhibition visible — when one loop wins, others fade. **Литературальная
 визуализация Kuramoto-like dynamics.** ~30-60мин.
 
-**H3. Two-cone resonance overlap.** Уже в Active candidates roadmap
-(«User cone visualization»). В wave framing: **два конуса side-by-side
-overlap visualizes resonance**. Sync_err < 0.2 → cones overlap почти
-полностью; > 0.5 → разнесены. Lerp positions по sync_err. Это direct
-implementation «каскад зеркал» из foundation.md. ~2-3ч (already
-estimated in roadmap).
+**H3. State cone vs baseline overlap.** Single Baddle cone (drop dual
+user/Baddle layout под companion paradigm). State cone overlap с
+baseline cone visualizes resonance: low sync_err → near-full overlap;
+high → cones diverge. Lerp positions по sync_err. Direct implementation
+single-resonator visualization из foundation.md / baddle-as-resonator.md.
+~2-3ч (already estimated in roadmap).
 
-**H4. Phase coherence between user and system.** Two sinusoids — user
-state projection (DA axis например) и system mirror — drawn as live
-oscillating waves. Phase alignment / misalignment visible. When in
+**H4. Phase coherence between input-driven and intrinsic facets.** Two
+sinusoids — input-driven facet projection (DA axis например) и intrinsic
+facet — drawn as live oscillating waves. Phase alignment / misalignment
+visible across facets of single resonator. When in
 phase = constructive interference (high amplitude); out of phase =
 destructive (cancellation). **Educational + aesthetic** — concept
 visible в одном glance. ~1-2ч.

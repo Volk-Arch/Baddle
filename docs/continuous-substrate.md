@@ -4,6 +4,8 @@
 >
 > **Status:** все 17 slices ✅ closed (substrate-stack 0a-0h ✅; decision-layer 1-9 ✅). 0g+ formulation устарела — user-side substrate axes уже posteriors (не EMA), system side preserved by design. Future work — Slice 5d personal_tau consumer (in roadmap). Migration history — git log (commits `8999e8a`..`8a62417`).
 >
+> **Terminology под single-resonator paradigm (2026-05-11):** «user-side substrate axes» = **input-driven facet** of Baddle's resonator (axes shaped by user input as forcing function). «System side» = **intrinsic facet** (axes shaped by graph / system dynamics). Both are facets of one resonator, not separate tracked objects. См. [wave-paradigm.md § Single resonator architecture](wave-paradigm.md). Math / structure intact; semantics shifted from «user mirror + system mirror» к «two facets of one resonator».
+>
 > Этот файл — concept + per-slice rubric + live deferred items (acceptable Rule 8/9 exceptions). План реализации (historical) — drop'нут с `planning/continuous-substrate.md` 2026-05-02.
 
 ---

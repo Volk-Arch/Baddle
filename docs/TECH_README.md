@@ -181,10 +181,10 @@ check в [alerts-and-cycles.md](alerts-and-cycles.md).
                       │ HRV   │ chat  │ feedback
                       ▼       ▼       ▼
    ┌──────────────────────────────────────────────────┐
-   │                    BADDLE                        │  ← второе зеркало
+   │                    BADDLE                        │  ← резонатор
    │  ┌────────────────────────────────────────────┐  │
    │  │              РГК (substrate)               │  │
-   │  │   user mirror   ←── coupling ──→  system   │  │
+   │  │  input-driven  ←── coupling ──→  intrinsic │  │
    │  │      ↑                              ↑      │  │
    │  │   5-axis chem (DA/5HT/NE/ACh/GABA)         │  │
    │  │   R/C bit · balance() · project()          │  │

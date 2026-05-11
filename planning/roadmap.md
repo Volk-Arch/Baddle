@@ -7,7 +7,7 @@
 > - [docs/foundation.md](../docs/foundation.md) — почему проект существует.
 > - [docs/baddle-as-resonator.md](../docs/baddle-as-resonator.md) — концептуальный overview без кода. **Middleware framing** («тонкий персональный слой над любой большой моделью»), soul file portability, метафоры → understanding. Первая остановка для нового читателя.
 > - [docs/positioning.md](../docs/positioning.md) — AHI vs AGI, что это за класс инструмента.
-> - [docs/wave-paradigm.md](../docs/wave-paradigm.md) — companion not mirror + bilateral substrate principle + phase signature universal address space + two-stage validation philosophy.
+> - [docs/wave-paradigm.md](../docs/wave-paradigm.md) — companion not mirror + single-resonator architecture + anti-attractor invariants + Power-outcome loop + phase signature universal address space + two-stage validation philosophy.
 > - [docs/wave-engine.md](../docs/wave-engine.md) — architectural ingredients + ontology mapping + Configuration tuning.
 > - [docs/rgk-spec.md](../docs/rgk-spec.md) — физическая модель + 10 testable claims.
 > - [docs/workspace.md](../docs/workspace.md) — рабочая память (STM) между divergent generation и graph (LTM). 3-фазный sleep cycle + composite quality(N) + lazy LTM recall queue.

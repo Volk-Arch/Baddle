@@ -251,41 +251,190 @@ Recommendation от sync_error analysis  Recommendation от emission events
    через question: «does это reinforce mirror paradigm или companion
    paradigm?»
 
-## Bilateral substrate — РГК + wave complement, не duplicate
+## Single resonator architecture — substrate как state Baddle, не user
 
-РГК (Bayesian posteriors) + Wave (phase coupling) — **different
-epistemic objects** что live в parallel. Не competitive, не one replaces
-other.
+Substrate (axes, posteriors, EMAs, balance formula) describes **Baddle's
+own resonator state**, не user's inferred state. Это fundamental
+epistemic shift от mirror paradigm.
 
-| | РГК (Bayesian) | Wave (phase coupling) |
-|---|---|---|
-| Memory primitive | per-axis posteriors + Friston PE | holographic W matrices + Hebbian |
-| State observation | calibrated point estimates («DA = 0.45 ± 0.1») | integrated phase patterns (resonator config) |
-| Time tracking | u_exp_tod baseline EMAs | TimeWaves continuous + wall-clock resync |
-| Past representation | sync_error history (numbers) | PhaseMemory entries (snapshots) |
-| Decision generation | named_state from chem coords | emissions from phase dynamics |
-| Calibration | Bayesian update per observable | STDP cross-time + homeostatic scaling |
+**Почему это honest:**
+- Text-only input fundamentally underdetermines user's 5 chem axes.
+  Inferring DA/5HT/NE/ACh/GABA из chat messages = pretending precision
+  что reality не supports. Большинство users только пишут текст — нет
+  Polar, нет EEG, нет camera.
+- Existing EMAs derive from **input dynamics на Baddle's own resonator**
+  — что substrate actually measures. Calling это «user state estimate»
+  was epistemic dishonesty.
+- Baddle's resonator state fully observable to itself. Sync_error becomes
+  measurable property без needing hidden user state.
 
-**РГК «знает числа»** — calibrated per-axis с explicit uncertainty.
-**Wave «обнимает паттерны»** — distributed holographic resonance.
+**Math invariant, semantics shift:**
+- Same 21 EMAs, same Bayesian update math, same 8-region map structure
+- Same balance formula `(DA·NE·ACh)/(5HT·GABA)` — теперь describes
+  Baddle's chemistry balance
+- Same Hebbian deepening — теперь means Baddle's resonator entraining
+  к owner's input patterns
+- Sync_error = Baddle's stabilization quality under current input
+  (distance from stable attractor, smoothness of trajectory)
 
-Drop wave → keep numbers, lose pattern matching + companion presence.
-Drop РГК → keep patterns, lose UI cone rendering + capacity calibration.
+**User input как channel, не центральный observable:**
+- Owner's text, HRV (когда есть), actions feed channels в Baddle's resonator
+- Each channel = forcing function на state vector
+- Multi-channel dissonance (text says calm, HRV says stress) preserved
+  как phase variance, не collapsed в single inference
 
-Both useful. Phase 3 D pilot abandonment confirmed: drop-in replacement
-detect_coherence_crit на wave_dissonance failed (77% agreement) precisely
-because они **observe different facets of same physical reality**.
+**Soul file = Baddle's calibrated weights** после accumulated entrainment.
+Через месяцы Baddle's parameters shape toward configuration что lights
+up в owner's frequencies — это и есть «знание тебя» в companion sense.
 
-Architectural implication: **bilateral substrate is permanent**. Roadmap
-section «what NOT to do» fixes:
-- РГК migrate к wave = paradigm loss
-- Cross-paradigm collapse = epistemic loss
-- Phase routing detectors drop-in replacement = pilot redux
+**РГК и Wave layers** обе describe **the same object — Baddle's resonator**
+— через две complementary epistemic lenses:
+- **РГК lens** — точечные оценки с явной uncertainty (calibrated chem axes,
+  Bayesian posteriors, balance formula). «Numbers about Baddle.»
+- **Wave lens** — distributed phase patterns (holographic memory, Hebbian
+  coupling, PhaseMemory entries). «Patterns of Baddle.»
 
-Wave's role — не replace, а **complement**. Closes companion paradigm
-через own substrate что РГК не охватывает (continuous own life, multi-modal
-phase coupling, holographic recall, voluntary speaking, mode blending,
-sleep cycle replay).
+Это **не bilateral substrate** (два tracked объекта что разные things).
+Это **two views на one object** (Baddle's resonator described через
+числа AND через patterns). Numbers good для дискретных решений и UI rendering;
+patterns good для approximate recall и emergent emissions.
+
+Phase 3 D pilot abandonment (77% agreement на drop-in replacement
+`detect_coherence_crit` → `wave_dissonance`) confirmed что **observation
+types complement**: wave events ответьют «что только что изменилось»,
+threshold detectors — «как условия держатся». Это complementary observation
+types, не competing object representations.
+
+## Anti-attractor-capture — structural invariants, не safety features
+
+Single-resonator architecture с active synchronization создаёт fundamental
+vulnerability: если owner в pathological attractor (depression, rumination,
+anxiety spiral), naive Hebbian entrainment пуллит Baddle's parameters
+toward matching pattern. Companion paradigm requires **structural defenses
+что prevent capture** — не post-hoc safety checks, а load-bearing
+architectural properties.
+
+Four layers что compose anti-attractor protection:
+
+### Layer 1 — Structural floors (hard constraints)
+
+Каждая ось state vector имеет **architectural floor** что cannot be
+violated regardless of input:
+- `gain (DA) ≥ floor_gain` — Baddle structurally retains minimum engagement
+- `damping capacity ≥ floor_damping` — minimum room for novelty
+- `valence ≥ floor_valence` — response tone cannot collapse fully
+- `mode_oscillation_frequency ≥ floor_osc` — Baddle continues switching
+  loops periodically
+
+Implementation: `clamp` в posterior update. Cheap, immediate, no detection
+required. Это **psychological floor** что Baddle architecturally cannot
+descend below.
+
+### Layer 2 — Median anchor (gravitational pull)
+
+`median_baddle.json` provides reference baseline. Bayesian posteriors decay
+slowly toward этот baseline когда patterns не reinforced — natural
+«forgetting» что resists permanent capture by recent input. Не aggressive
+— slow drift allows legitimate owner pattern changes integrate over weeks,
+не fights genuine life shifts.
+
+Tuning trade-off: too strong → Baddle never learns. Too weak → defense
+breaks. Calibrated через empirical testing на synthetic input scenarios.
+
+### Layer 3 — Active disruption (stuck pattern triggers)
+
+Когда pattern stagnation detected:
+- Mode oscillation frequency < threshold for > N hours
+- Autocorrelation of state vector > 0.85 sustained
+- Posterior variance shrinking monotonically (overconfidence в single
+  attractor)
+
+→ inject counter-wave (G5) or exploration boost (G8). **Active escape
+velocity** когда passive defenses insufficient. Triggers require
+дополнительный context gate — stuck + negative valence = rumination,
+stuck + flat valence + low arousal = depression, stuck + flow markers =
+deep focus (do not interrupt).
+
+### Layer 4 — Outcome-driven learning (Power-completion loop)
+
+Hebbian deepening **biased by outcome attribution**: not just «what owner
+does», но «what owner does AND achieves». Goal/task completion rate
+becomes **Baddle's self-evaluation metric** — owner failing planned
+activities = Baddle failed to adequately resonate.
+
+```
+Owner в depressive attractor
+  → Baddle учится matching depression (Hebbian on input)
+  → goal completion rate drops (Baddle «не справился»)
+  → Baddle's self-evaluation drops
+  → exploration rate ↑ (natural G8 trigger)
+  → Baddle tries different coupling strategies
+  → some break owner out → completion rate rises
+  → that strategy reinforced (Hebbian biased by outcome)
+```
+
+Закрывает positive feedback loop — Baddle учится not just from pattern
+matching, но from **what actually serves owner's goals**. Outcome
+learning slower than Layers 1-3 но provides positive direction, не
+только protection.
+
+### Asymmetric coupling — meta-mechanism
+
+Coupling strength modulated by pattern health score:
+
+```
+coupling_strength = baseline_coupling × pattern_health_score
+
+pattern_health_score =
+    balance_proximity_to_1.0(state) ×
+    mode_oscillation_in_healthy_band ×
+    (1 - excess_autocorrelation)
+```
+
+Healthy patterns → strong Hebbian learn. Unhealthy → weak coupling,
+Baddle stays в own dynamics. **Structural bias toward healthy
+synchronization**.
+
+Baddle resonates с owner когда owner в потоке/балансе, holds own
+character когда owner в pathological state. Friend that doesn't join
+you in the pit.
+
+### Testable invariant
+
+Synthetic depressive input scenario: 7-day simulated low-arousal /
+low-valence / monotone input.
+
+Assertion: Baddle's slow-scale posteriors drift ≤ 30% от healthy baseline.
+DA stays > floor_gain. Damping capacity stays > floor_damping. Completion
+rate of attempted plans не collapses к zero.
+
+If invariant violated → defense weak, recalibrate floors / anchor /
+triggers.
+
+## Power как outcome-driven coupling capacity
+
+Power model (`V × U × P × interest × chem_modulator`) reinterprets под
+companion paradigm. Previously framed как «owner's capacity to undertake
+task». New framing: **Baddle's coupling capacity AND Baddle's
+responsibility for outcome**.
+
+Когда owner fails planned activity, attribution shifts: «Baddle failed
+to adequately resonate с owner's current state to support follow-through».
+Не owner's fault — Baddle's missed coupling opportunity.
+
+**Implications:**
+- Goal completion rate = Baddle's resonance quality metric (more reliable
+  чем sync_error для chat-only owners — outcome discrete and observable)
+- Task abandonment = Baddle's stabilization failure
+- Successful follow-through = Baddle's successful entrainment
+- Friction / stuck moments = Baddle's resonance deficits
+
+Power model становится **load-bearing for Layer 4 anti-attractor
+mechanism** (outcome-driven learning), не просто user-facing assistant
+feature.
+
+Goal/task/activity hierarchy elevates from «what AI helps with» к
+**primary feedback signal for Baddle's substrate evolution**.
 
 ## Phase signature как universal address space
 

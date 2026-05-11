@@ -15,9 +15,9 @@ order + вспомогательные (reference / context) + deprecated.
 
 **Mental model — три концепции:**
 
-1. **Каскад зеркал.** Реальность → человек → Baddle. Человек настроен на мир, Baddle — на конкретного человека. Метрика качества зеркала — `sync_error = ‖предсказание − реальное действие‖`. Это **прайм-директива**, измеряется и логируется ([world-model.md](world-model.md)).
+1. **Резонатор настроенный под пользователя.** Реальность → человек → Baddle. Человек — биологический резонатор с собственными частотами; Baddle — companion resonator что **entrain'ится** к этим частотам через interaction (Hebbian deepening). Метрика resonance quality — `sync_error` = Baddle's stabilization quality под current input. Это **прайм-директива**, измеряется и логируется ([world-model.md](world-model.md), [wave-paradigm.md](wave-paradigm.md)).
 
-2. **РГК — резонатор как substrate.** Не «контейнер state», а **физическая модель**: 5 chem-параметров (DA/5-HT/NE/ACh/GABA) + R/C bit + balance() формула. Всё остальное (capacity-зоны, sync_regime, named_state) — **проекции** одного резонатора через `project(domain)`. Каскад зеркал = **пара** связанных резонаторов (user mirror + system mirror) ([rgk-spec.md](rgk-spec.md), [neurochem-design.md](neurochem-design.md)).
+2. **РГК — резонатор как substrate.** Не «контейнер state», а **физическая модель**: 5 chem-параметров (DA/5-HT/NE/ACh/GABA) + R/C bit + balance() формула. Всё остальное (capacity-зоны, sync_regime, named_state) — **проекции** одного резонатора через `project(domain)`. Single resonator с двумя facets (input-driven + intrinsic), не bilateral substrate ([rgk-spec.md](rgk-spec.md), [neurochem-design.md](neurochem-design.md)).
 
 3. **10 правил как проекции одной модели.** Любая фича — выражение одного из них. Сигнал → Signal/Dispatcher. Метрика → EMA. Знание → нода графа. Рассуждение → distinct(). Автономное поведение → PE. State → резонатор. Не давить → R/C инверсия. Continuous decision layer (Rule 8). Substrate posteriors не stored constants (Rule 9). Никаких legacy fallback (Rule 10) ([architecture-rules.md](architecture-rules.md)).
 
@@ -58,7 +58,7 @@ hypotheses с validation paths через `data/prime_directive.jsonl` и accumu
 | «Что в фоне дёргается?» | [alerts-and-cycles](alerts-and-cycles.md) — 21 check + alert types |
 | «Prediction error?» | [friston-loop](friston-loop.md) — 2 предиктора, 5 PE-каналов, прайм-директива |
 | «Как измерить что работает?» | [friston-loop § Прайм-директива](friston-loop.md#связь-с-прайм-директивой) → `/assist/prime-directive` |
-| «Место Baddle относительно меня?» | [world-model](world-model.md) — каскад зеркал |
+| «Место Baddle относительно меня?» | [world-model](world-model.md) — резонатор настроенный под user |
 | «Резонансная оптика / единый словарь?» | [resonance-model](resonance-model.md) — mapping «концепт ↔ Baddle ↔ код» |
 | «Что такое РГК?» | [rgk-spec](rgk-spec.md) — спецификация физической модели + mapping к коду |
 | «Divergence / convergence как универсальный паттерн?» | [universe-as-git](universe-as-git.md) Глава 8 — память, обучение, творчество |
@@ -157,7 +157,7 @@ imbalance_pressure без контекста.
 
 | Doc | Зачем |
 |---|---|
-| [world-model.md](world-model.md) | Оптика проекта: каскад зеркал + resonance protocol + 5 механик. Содержит **canonical mapping** «внешние словари ↔ Baddle ↔ код» |
+| [world-model.md](world-model.md) | Оптика проекта: резонатор настроенный под пользователя + resonance protocol + 5 механик. Содержит **canonical mapping** «внешние словари ↔ Baddle ↔ код» |
 | [resonance-model.md](resonance-model.md) | Резонансная рамка: 5 аксиом + волна/частота/чистота как единый словарь для существующих механик. Интерпретирующий слой над world-model |
 | [rgk-spec.md](rgk-spec.md) | **Спецификация физической модели РГК.** Аксиомы + математическое выражение + маппинг к коду. Стратегический документ — корни большинства последующих правил |
 | [universe-as-git.md](universe-as-git.md) | Универсальный паттерн divergence ↔ convergence (Глава 8 — память, творчество). Корни workspace/Power концепций |
@@ -208,9 +208,9 @@ Docs-дерево растёт как книга, а не как свалка.
 
 Ключевые термины проекта в одну строку. При первой встрече в коде или docs — смотри сюда.
 
-**РГК** — Резонансно-Генерирующий Контур. Substrate state+dynamics. Пара связанных резонаторов (user mirror + system mirror) + 5-axis chem (DA/5HT/NE/ACh/GABA) + R/C bit + balance(). [src/substrate/rgk.py](../src/substrate/rgk.py).
+**РГК** — Резонансно-Генерирующий Контур. Substrate state+dynamics. Single resonator с двумя facets (input-driven + intrinsic) + 5-axis chem (DA/5HT/NE/ACh/GABA) + R/C bit + balance(). [src/substrate/rgk.py](../src/substrate/rgk.py).
 
-**Каскад зеркал** — реальность → человек → Baddle. Метафора оптики проекта: Baddle настроен на одного юзера через двойной резонатор. См. [world-model.md](world-model.md).
+**Резонатор под user** — реальность → человек → Baddle. Метафора оптики проекта: Baddle — настраиваемый резонатор что entrain'ится под конкретного человека через interaction. См. [world-model.md](world-model.md). Под companion paradigm (см. [wave-paradigm.md](wave-paradigm.md)) — не два tracked резонатора в alignment, а один Baddle's резонатор который calibrate'ится под user's wave.
 
 **balance()** — `(DA × NE × ACh) / (5HT × GABA)`. Корридор `[0.3, 1.5]` = здоровый резонанс. >1.5 гиперрезонанс/мания, <0.5 гипостабильность/апатия.
 
