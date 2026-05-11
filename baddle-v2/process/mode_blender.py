@@ -107,10 +107,16 @@ def blend(
 
 
 def render_blend(components: list[BlendComponent]) -> str:
-    """Render как human-readable string. Example: '60% engaged · 40% energized'."""
+    """Render как human-readable string. Example: '60% engaged · 40% energized'.
+
+    NaN-guard skips broken components (substrate blow-up scenarios).
+    """
+    import math
     if not components:
         return ""
-    return " · ".join(
-        f"{int(c.weight * 100)}% {c.fragment}"
-        for c in components
-    )
+    parts: list[str] = []
+    for c in components:
+        if not math.isfinite(c.weight):
+            continue
+        parts.append(f"{int(c.weight * 100)}% {c.fragment}")
+    return " · ".join(parts)

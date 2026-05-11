@@ -180,20 +180,32 @@ class Runtime:
                             pass
 
             # Hebbian update — small lr, clamp к prevent runaway (homeostatic).
-            # Substrate learns cross-axis correlations через experience.
+            # lr lowered к 1e-5 (was 5e-4) для continuous 5 Hz auto-tick —
+            # at 300 ticks/min, original lr drove state blow-up. NaN-guard
+            # nudges w back к zeros if поgotten.
             import numpy as _np
             self.substrate.couplings.hebbian_update(
-                self.loop.state.units, lr=0.0005,
+                self.loop.state.units, lr=1e-5,
             )
+            if not _np.all(_np.isfinite(self.substrate.couplings.w)):
+                self.substrate.couplings.w = _np.nan_to_num(
+                    self.substrate.couplings.w, nan=0.0, posinf=1.0, neginf=-1.0,
+                )
             _np.clip(self.substrate.couplings.w, -1.0, 1.0,
                      out=self.substrate.couplings.w)
             _np.fill_diagonal(self.substrate.couplings.w, 0.0)
 
             # Phase K Hebbian — learn body rhythm coupling pattern.
             # cos(phi_j - phi_i) → K[i,j]: aligned rhythms reinforce coupling.
+            # lr lowered к 2e-5 (was 1e-3) для same continuous-tick reason.
             self.substrate.phase_dynamics.hebbian_update(
-                self.loop.state.body, lr=0.001,
+                self.loop.state.body, lr=2e-5,
             )
+            if not _np.all(_np.isfinite(self.substrate.phase_dynamics.K)):
+                self.substrate.phase_dynamics.K = _np.nan_to_num(
+                    self.substrate.phase_dynamics.K, nan=0.0,
+                    posinf=1.0, neginf=-1.0,
+                )
             _np.clip(self.substrate.phase_dynamics.K, -1.0, 1.0,
                      out=self.substrate.phase_dynamics.K)
             _np.fill_diagonal(self.substrate.phase_dynamics.K, 0.0)
