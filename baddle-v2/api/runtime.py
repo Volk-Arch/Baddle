@@ -355,30 +355,127 @@ class Runtime:
 
     def ingest_book(
         self, text: str, source: str = "book", max_sentences: int = 500,
+        ticks_per_fragment: int = 1,
+        hebbian_boost_lr: float = 0.005,
     ) -> list[int]:
-        """Feed long-form text → substrate. V1-style bidirectional bridge:
+        """V1-style text↔wave ingestion. Each sentence is a phase rhythm
+        presented к substrate alongside the current time wave.
 
-        1. Each sentence → ActionGraph node с embedding (semantic memory)
-        2. Each sentence binds к current phase snapshot в PhaseMemory с
-           text in context — wave_observer recall will surface text back
-        3. Push engagement_signal sensor reading per fragment — drives
-           posterior nudge, substrate responds к text input
+        Pipeline per fragment:
+          1. ActionGraph node с embedding (semantic memory)
+          2. PhaseTextAdapter: embedding → text_phases (N=body, deterministic)
+          3. state.body := text_phases (rhythm injection — substrate «hears»
+             text as body oscillation)
+          4. tick(ticks_per_fragment) — substrate responds, time + timewaves
+             advance, phase K + couplings W learn under normal Hebbian
+          5. snapshot (body + timewaves, ts=loop.ts) → PhaseMemory, bound к
+             sentence text. Wave observer recall will surface this back.
+          6. Boosted Hebbian update — visible W + K changes during ingestion
+          7. Engagement signal sensor reading → posterior nudge
+
+        Fragments end up with distinct phase patterns (different text → different
+        adapter output) and distinct timestamps (each tick advances time wave) —
+        Top resonance + W heatmap visibly change as content streams.
+
+        Args:
+            text: long-form input.
+            source: tag for snapshot context.
+            max_sentences: clamp on fragment count.
+            ticks_per_fragment: substrate ticks between fragments (≥0). Default 1.
+            hebbian_boost_lr: extra Hebbian learning rate applied per fragment
+                (on top of the normal in-tick lr). 0 disables boost.
 
         Returns new graph node ids.
         """
         import numpy as _np
+
+        from adapters.phase_text import PhaseTextAdapter
+        from process.book_ingest import split_sentences
+        from sensors.stream import SensorReading
+
         self._mark_origin("autonomous")
-        body = self.loop.state.body
-        tw_phases = self.substrate.timewaves.phases()
-        combined = _np.concatenate([body, tw_phases])
-        return _ingest_text_fn(
-            self.graph, self.text_encoder, text,
-            source=source, max_sentences=max_sentences,
-            phase_memory=self.substrate.phase_memory,
-            current_phases=combined,
-            current_ts=self.loop.ts,
-            sensor_stream=self.sensor_stream,
-        )
+        sentences = split_sentences(text, max_sentences=max_sentences)
+        if not sentences:
+            return []
+
+        adapter = PhaseTextAdapter(n_phases=len(self.loop.state.body))
+        new_ids: list[int] = []
+
+        for idx, sentence in enumerate(sentences):
+            # 1. Semantic memory node
+            nid = self.text_encoder.to_graph_node(
+                self.graph, sentence,
+                node_type="book_text", topic="book", confidence=0.6,
+                extras={
+                    "source": source,
+                    "sentence_idx": idx,
+                    "char_count": len(sentence),
+                },
+            )
+            new_ids.append(nid)
+
+            # 2. Text → phase rhythm
+            text_phases = adapter.encode(sentence, self.text_encoder)
+            text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
+
+            # 3. Inject rhythm into body — V1 «forcing function» analogue
+            n_body = self.loop.state.body.shape[0]
+            self.loop.state.body = text_phases[:n_body].copy()
+
+            # 4. Substrate response — advances time, timewaves, normal Hebbian
+            if ticks_per_fragment > 0:
+                try:
+                    self.tick(ticks_per_fragment)
+                except Exception:
+                    pass
+
+            # 5. Snapshot — body rhythm + current time-wave context, bound к text
+            tw_phases = self.substrate.timewaves.phases()
+            combined = _np.concatenate([self.loop.state.body, tw_phases])
+            try:
+                self.substrate.phase_memory.add(
+                    combined, ts=float(self.loop.ts),
+                    context={
+                        "text": sentence[:300],
+                        "source": source,
+                        "fragment_idx": idx,
+                        "graph_node_id": nid,
+                    },
+                )
+            except Exception:
+                pass
+
+            # 6. Boosted Hebbian — ingest event = stronger learning signal
+            if hebbian_boost_lr > 0:
+                units = self.loop.state.units
+                unit_norm = float(_np.linalg.norm(units))
+                if _np.isfinite(unit_norm) and unit_norm > 0:
+                    self.substrate.couplings.hebbian_update(
+                        units, lr=hebbian_boost_lr,
+                    )
+                    _np.clip(
+                        self.substrate.couplings.w, -2.0, 2.0,
+                        out=self.substrate.couplings.w,
+                    )
+                self.substrate.phase_dynamics.hebbian_update(
+                    self.loop.state.body, lr=hebbian_boost_lr,
+                )
+
+            # 7. Engagement signal — text drives posterior nudge
+            try:
+                self.sensor_stream.push(SensorReading(
+                    ts=float(self.loop.ts),
+                    source="book_ingest",
+                    kind="text_input",
+                    metrics={"engagement_signal": 0.7},
+                ))
+            except Exception:
+                pass
+
+        # Ingest is autonomous overall; subsequent tick() calls may have
+        # marked origin="sensor" due к own engagement reading — re-mark.
+        self._mark_origin("autonomous")
+        return new_ids
 
     def list_briefings(
         self, limit: int = 10, kind: Optional[str] = None,
@@ -396,14 +493,19 @@ class Runtime:
             for n in nodes
         ]
 
-    def wave_thinking(self, top_k: int = 5) -> dict[str, Any]:
+    def wave_thinking(
+        self, top_k: int = 5, min_age_seconds: float = 1.0,
+    ) -> dict[str, Any]:
         """V1-style continuous resonance — what the wave engine currently
-        «hears» in PhaseMemory at sub-threshold (no min_age filter, no
-        recall_min_similarity gate).
+        «hears» in PhaseMemory at sub-threshold (no recall_min_similarity gate).
 
         These matches don't fire recall WaveEvents but indicate what
         patterns are passively resonating с the current phase configuration.
         Plus recent observer events + Generator interventions.
+
+        min_age_seconds filter excludes self-matches от current tick so Top
+        resonance reflects genuine past memories, не just «I'm resonating with
+        myself one tick ago».
         """
         import numpy as _np
 
@@ -413,13 +515,14 @@ class Runtime:
 
         memory = self.substrate.phase_memory
         memory_size = len(memory)
+        now = self.loop.ts
         matches: list[dict] = []
         if memory_size > 0:
             try:
                 results = memory.retrieve(
                     combined, top_k=top_k, min_similarity=0.0,
+                    min_age_seconds=min_age_seconds, now=now,
                 )
-                now = self.loop.ts
                 for _idx, sim, snap in results:
                     matches.append({
                         "similarity": float(sim),
@@ -433,17 +536,18 @@ class Runtime:
         # Separate text-bound matches — V1-style «к чему substrate сейчас
         # тянется». Sparse text-bound entries lost in dense auto-snapshot
         # noise — scan все text-bound entries explicitly, compute similarity,
-        # return top-K.
+        # return top-K. Same min_age filter to exclude self-matches.
         text_matches: list[dict] = []
         if memory_size > 0:
             try:
-                from core.phase_dynamics import kuramoto_order_parameter  # noqa
                 q_repr = _np.concatenate([_np.cos(combined), _np.sin(combined)])
                 q_norm = float(_np.linalg.norm(q_repr))
                 if q_norm > 0:
                     text_scored: list[tuple[float, object]] = []
                     for snap in self.substrate.phase_memory._snapshots:
                         if not snap.context or not snap.context.get("text"):
+                            continue
+                        if now - snap.ts < min_age_seconds:
                             continue
                         s = _np.asarray(snap.phases, dtype=float)
                         if s.shape != combined.shape:
@@ -455,7 +559,6 @@ class Runtime:
                         sim = float(_np.dot(q_repr, s_repr) / (q_norm * s_norm))
                         text_scored.append((sim, snap))
                     text_scored.sort(key=lambda x: x[0], reverse=True)
-                    now = self.loop.ts
                     for sim, snap in text_scored[:top_k]:
                         ctx = snap.context
                         text_matches.append({

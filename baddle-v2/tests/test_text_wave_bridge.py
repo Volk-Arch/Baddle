@@ -99,3 +99,114 @@ def test_runtime_ingest_pushes_engagement_к_stream():
     readings = rt.sensor_stream.recent()
     book_readings = [r for r in readings if r.source == "book_ingest"]
     assert len(book_readings) >= 3
+
+
+# ── V1-style PhaseTextAdapter + ingest_book full pipeline ──────────────
+
+
+def test_adapter_text_to_phases_deterministic():
+    from adapters.phase_text import PhaseTextAdapter
+    from adapters.text import TextEncoder
+    enc = TextEncoder()
+    a = PhaseTextAdapter(n_phases=3)
+    p1 = a.encode("Привет мир тестовое предложение.", enc)
+    p2 = a.encode("Привет мир тестовое предложение.", enc)
+    assert p1.shape == (3,)
+    np.testing.assert_array_almost_equal(p1, p2)
+    # In [0, 2π]
+    assert (p1 >= 0).all() and (p1 <= 2 * np.pi).all()
+
+
+def test_adapter_different_text_different_phases():
+    from adapters.phase_text import PhaseTextAdapter
+    from adapters.text import TextEncoder
+    enc = TextEncoder()
+    a = PhaseTextAdapter(n_phases=3)
+    p1 = a.encode("Кот сидит на крыше дома.", enc)
+    p2 = a.encode("Программирование на питоне в среду.", enc)
+    # Semantically very different sentences → distinct phase vectors
+    assert not np.allclose(p1, p2, atol=0.05)
+
+
+def test_runtime_ingest_book_distinct_fragment_phases():
+    """V1-style: каждое предложение даёт собственный phase pattern в memory."""
+    from api.runtime import Runtime
+    rt = Runtime()
+    rt.ingest_book(
+        "Кот сидит на крыше и смотрит вдаль. "
+        "Программирование требует терпения и аккуратности. "
+        "Закат окрашивает облака в розовый цвет.",
+        source="distinct-test",
+    )
+    snaps = [
+        s for s in rt.substrate.phase_memory._snapshots
+        if s.context.get("source") == "distinct-test"
+    ]
+    assert len(snaps) >= 3
+    # All snapshots should have distinct body phases (different text → different phases)
+    bodies = [s.phases[:3] for s in snaps]
+    for i in range(len(bodies)):
+        for j in range(i + 1, len(bodies)):
+            assert not np.allclose(bodies[i], bodies[j], atol=0.01), (
+                f"Fragments {i} and {j} have identical phases — adapter failed"
+            )
+
+
+def test_runtime_ingest_book_changes_couplings_w():
+    """Hebbian boost during ingestion → coupling matrix visibly evolves."""
+    from api.runtime import Runtime
+    rt = Runtime()
+    w_before = rt.substrate.couplings.w.copy()
+    rt.ingest_book(
+        "Одно длинное предложение для теста. "
+        "Другое длинное предложение для теста. "
+        "Третье длинное предложение для теста.",
+        source="hebbian-test",
+    )
+    w_after = rt.substrate.couplings.w
+    delta = np.abs(w_after - w_before)
+    # Boosted lr=0.005 × 3 fragments → noticeable changes (≥ 1e-4 на средний элемент)
+    assert delta.mean() > 1e-4, (
+        f"Couplings W barely changed (mean Δ={delta.mean():.2e}) — Hebbian boost failed"
+    )
+
+
+def test_runtime_ingest_book_distinct_timestamps():
+    """Each fragment получает свой timestamp — tick между ними advances loop.ts."""
+    from api.runtime import Runtime
+    rt = Runtime()
+    rt.ingest_book(
+        "Первое предложение для timestamp теста. "
+        "Второе предложение для timestamp теста. "
+        "Третье предложение для timestamp теста.",
+        source="ts-test",
+    )
+    snaps = [
+        s for s in rt.substrate.phase_memory._snapshots
+        if s.context.get("source") == "ts-test"
+    ]
+    ts_list = [s.ts for s in snaps]
+    # With ticks_per_fragment=1, dt=0.05 — каждый fragment advances ts на ~0.05
+    assert len(set(ts_list)) == len(ts_list), (
+        f"Timestamps not unique: {ts_list}"
+    )
+
+
+def test_wave_thinking_min_age_excludes_self_match():
+    """Top resonance не должен возвращать только-что записанный snapshot."""
+    from api.runtime import Runtime
+    rt = Runtime()
+    # Seed ингест — generates snapshots
+    rt.ingest_book(
+        "Предложение для memory seeding теста. "
+        "Ещё одно предложение для теста.",
+        source="seed",
+    )
+    # Immediate wave_thinking — recent ingest snapshots should be filtered out
+    out = rt.wave_thinking(top_k=5, min_age_seconds=10.0)
+    for m in out["matches"]:
+        assert m["age_seconds"] >= 10.0, (
+            f"min_age filter failed: got age={m['age_seconds']}"
+        )
+    for tm in out["text_matches"]:
+        assert tm["age_seconds"] >= 10.0
