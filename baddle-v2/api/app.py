@@ -61,6 +61,25 @@ def api_chat():
     return jsonify({"response": response, "state": state})
 
 
+@app.route("/api/config", methods=["GET", "POST"])
+def api_config():
+    """Get/set LLM config (api_url / api_key / model). Live runtime mutation."""
+    rt = get_runtime()
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        if "api_url" in data:
+            rt.llm_gateway.config.api_url = str(data["api_url"])
+        if "api_key" in data:
+            rt.llm_gateway.config.api_key = str(data["api_key"])
+        if "model" in data:
+            rt.llm_gateway.config.model = str(data["model"])
+    return jsonify({
+        "api_url": rt.llm_gateway.config.api_url,
+        "api_key_set": bool(rt.llm_gateway.config.api_key),
+        "model": rt.llm_gateway.config.model,
+    })
+
+
 @app.route("/api/feedback", methods=["POST"])
 def api_feedback():
     """Push manual sensor reading (для testing без real Polar).

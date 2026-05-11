@@ -6,6 +6,7 @@ Tick = predict → MainLoop step → PE → Generator update → CounterWave app
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from adapters.text import TextEncoder
@@ -22,6 +23,15 @@ from process.mode_blender import blend, render_blend
 from sensors.stream import SensorStream
 
 
+def _default_llm_config() -> LLMConfig:
+    """Read LLM config из env vars: BADDLE_LLM_{URL,KEY,MODEL}."""
+    return LLMConfig(
+        api_url=os.environ.get("BADDLE_LLM_URL", "http://localhost:1234"),
+        api_key=os.environ.get("BADDLE_LLM_API_KEY", ""),
+        model=os.environ.get("BADDLE_LLM_MODEL", ""),
+    )
+
+
 class Runtime:
     """Bundles все runtime components. Singleton-style (one per UI session)."""
 
@@ -33,7 +43,7 @@ class Runtime:
         self.counter_wave = CounterWaveLayer()
         self.dispatcher = Dispatcher(graph=self.graph)
         self.generator = Generator()
-        self.llm_gateway = LLMGateway(llm_config or LLMConfig())
+        self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         self.loop = MainLoop(
             substrate=self.substrate,
             sensor_stream=self.sensor_stream,
