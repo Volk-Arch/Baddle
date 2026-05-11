@@ -794,20 +794,68 @@ function renderStatTiles(elId, rows) {
 
 async function loadGoalsTasks() {
   try {
-    const [goalsR, tasksR, curR] = await Promise.all([
+    const [goalsR, tasksR, curR, brR] = await Promise.all([
       fetch('/api/goals'),
       fetch('/api/tasks'),
       fetch('/api/activity/current'),
+      fetch('/api/briefings?limit=6'),
     ]);
     const goals = (await goalsR.json()).goals || [];
     const tasks = (await tasksR.json()).tasks || [];
     const current = (await curR.json()).current || null;
+    const briefings = (await brR.json()).briefings || [];
     goalsCache = goals;
     renderGoals(goals);
     renderTasks(tasks, goals);
     renderTaskTracker(current, tasks, goals);
     refreshTaskGoalSelector(goals);
+    renderBriefings(briefings);
   } catch (e) { console.error(e); }
+}
+
+function renderBriefings(items) {
+  const root = document.getElementById('briefings-list');
+  if (!root) return;
+  if (!items.length) {
+    root.innerHTML = '<div class="muted" style="padding:8px">No briefings yet — trigger morning/evening manually или подожди circadian phase.</div>';
+    return;
+  }
+  root.innerHTML = items.map(b => {
+    const ts = (b.created_at || '').slice(0, 19).replace('T', ' ');
+    const cs = b.context_summary || {};
+    const summaryBits = [];
+    if (cs.completed_tasks) summaryBits.push(`tasks ${cs.completed_tasks}`);
+    if (cs.completed_goals) summaryBits.push(`goals ${cs.completed_goals}`);
+    if (cs.autonomous_thoughts) summaryBits.push(`thoughts ${cs.autonomous_thoughts}`);
+    if (cs.chat_count) summaryBits.push(`chats ${cs.chat_count}`);
+    const summary = summaryBits.length ? '· ' + summaryBits.join(' · ') : '';
+    return `
+      <div class="briefing-card kind-${b.kind}">
+        <div class="briefing-header">
+          <span class="briefing-kind">${b.kind === 'morning' ? '☀ MORNING' : '🌙 EVENING'}</span>
+          <span>${ts}</span>
+        </div>
+        <div class="briefing-text">${escapeHtml(b.text)}</div>
+        ${summary ? `<div class="briefing-summary">${summary}</div>` : ''}
+      </div>`;
+  }).join('');
+}
+
+async function triggerBriefing(kind) {
+  const status = document.getElementById('briefing-status');
+  if (status) status.textContent = `generating ${kind}...`;
+  try {
+    const r = await fetch(`/api/briefings/${kind}`, {method: 'POST'});
+    const d = await r.json();
+    if (d.ok) {
+      if (status) status.textContent = '✓ ' + kind + ' brief added';
+    } else {
+      if (status) status.textContent = '⚠ ' + (d.reason || d.error || 'failed');
+    }
+    await loadGoalsTasks();
+  } catch (e) {
+    if (status) status.textContent = '⚠ ' + e.message;
+  }
 }
 
 function refreshTaskGoalSelector(goals) {
@@ -1216,6 +1264,16 @@ if (goalAddForm) {
       await loadGoalsTasks();
     }
   });
+}
+
+// Briefings buttons
+const briefingMorningBtn = document.getElementById('briefing-morning-btn');
+if (briefingMorningBtn) {
+  briefingMorningBtn.addEventListener('click', () => triggerBriefing('morning'));
+}
+const briefingEveningBtn = document.getElementById('briefing-evening-btn');
+if (briefingEveningBtn) {
+  briefingEveningBtn.addEventListener('click', () => triggerBriefing('evening'));
 }
 
 // Task add form

@@ -332,11 +332,24 @@ context) + Goals/Tasks list panels. Substrate hook: task completion →
 SensorReading kind='task_completion_event' (median_baddle.json mapped →
 gain 0.4, agency 0.5).
 
-### P8 — Briefings (~3-5ч)
+### P8 — Briefings ✅ landed
 
-V1 — morning/evening summary cards.
-V2 — TimeWaves circadian phase trigger → LLM summary of substrate state +
-recent events + posterior drift. Add к graph как node type='briefing'.
+`process/briefing.py` — circadian-triggered LLM summaries. Morning ~7am
+(phase ≈ 1.83), evening ~22pm (phase ≈ 5.76), ±0.25 rad tolerance window.
+18h cooldown per kind (separate morning/evening trackers в Runtime).
+
+Context aggregation: closed tasks/goals + autonomous thoughts (scout/pump/
+consolidated) + chat count за last 24h. Prompt builds в-естественный язык
+ask для 3-5 sentence summary. Adds graph node type='briefing' с extras
+({kind, window_seconds, context_summary}).
+
+Endpoints: `GET /api/briefings?kind=morning&limit=N`, `POST /api/briefings/<kind>`.
+Auto-trigger в Runtime.tick when LLM gateway configured (api_url + key)
+и circadian phase enters window — failed LLM call silently skipped к
+prevent tick breakage.
+
+UI: Briefings panel в Goals tab (top), color-coded cards (amber morning,
+violet evening), manual trigger buttons + status indicator.
 
 ### P10 — UI styling ✅ landed (W6)
 

@@ -120,6 +120,16 @@
     <!-- ── Goals tab ──────────────────────────────────────────────── -->
     <section class="tab-content" data-tab="goals" hidden>
       <div class="panel-grid">
+        <section id="briefings-panel" class="full-width">
+          <h2>Briefings <span class="muted">daily summaries (auto-trigger morning ~7am · evening ~22pm)</span></h2>
+          <div class="briefings-actions">
+            <button id="briefing-morning-btn" class="briefing-btn">☀ Morning</button>
+            <button id="briefing-evening-btn" class="briefing-btn">🌙 Evening</button>
+            <span id="briefing-status" class="muted"></span>
+          </div>
+          <div id="briefings-list"></div>
+        </section>
+
         <section id="tasktracker-panel" class="full-width tracker-card">
           <h2>TaskTracker <span class="muted">running session</span></h2>
           <div id="tt-current" class="tt-current">—</div>

@@ -26,6 +26,11 @@ from process.dmn import DMN
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.mode_blender import blend, render_blend
+from process.briefing import (
+    generate_briefing,
+    list_briefings as _list_briefings_fn,
+    should_generate_briefing,
+)
 from process.consolidate import collapse as collapse_fn
 from process.pump import pump_node as pump_fn
 from process.scout import scout as scout_fn
@@ -72,6 +77,9 @@ class Runtime:
         self._last_origin: str = "init"
         self._last_origin_ts: float = 0.0
         self.origin_decay_seconds: float = 60.0
+        # P8 briefings — separate cooldown per kind (morning/evening)
+        self._last_morning_briefing_ts: float = -float("inf")
+        self._last_evening_briefing_ts: float = -float("inf")
         self._recent_events: list = []
         self._recent_interventions: list = []
         # Tick history для trajectory chart (deque maxlen 200 = ~10s at 20Hz)
@@ -96,6 +104,22 @@ class Runtime:
             self.hrv_sim.tick(self.loop.ts)
             if self.hrv_sim.enabled or self.sensor_stream.recent():
                 self._mark_origin("hrv" if self.hrv_sim.enabled else "sensor")
+
+            # P8: circadian-triggered briefings (morning ~7am, evening ~22pm).
+            # Auto-fire only when LLM gateway configured (api_url + key) — else
+            # would spam errors. Manual trigger через API endpoint always works.
+            if self.llm_gateway.config.api_url:
+                for kind, last_ts in (
+                    ("morning", self._last_morning_briefing_ts),
+                    ("evening", self._last_evening_briefing_ts),
+                ):
+                    if should_generate_briefing(
+                        self.substrate.timewaves, kind, last_ts, self.loop.ts,
+                    ):
+                        try:
+                            self.briefing(kind=kind)
+                        except Exception:
+                            pass  # don't break tick chain
             bias = bias_from_posteriors(self.substrate.posteriors)
             predicted = self.generator.predict_next(
                 self.loop.state, self.substrate.couplings, bias=bias,
@@ -210,6 +234,41 @@ class Runtime:
             self.substrate, self.loop.state,
             threshold=threshold, min_cluster_size=min_cluster_size,
         )
+
+    def briefing(self, kind: str = "morning") -> Optional[int]:
+        """P8: trigger morning|evening briefing — LLM summary of recent activity.
+
+        Adds graph node type='briefing'. Updates last_*_briefing_ts cooldown.
+        Returns node_id или None on LLM failure.
+        """
+        self._mark_origin("autonomous")
+        nid = generate_briefing(
+            self.graph, self.llm_gateway, self.substrate, self.loop.state,
+            kind=kind,
+        )
+        if nid is not None:
+            now = self.loop.ts
+            if kind == "morning":
+                self._last_morning_briefing_ts = now
+            else:
+                self._last_evening_briefing_ts = now
+        return nid
+
+    def list_briefings(
+        self, limit: int = 10, kind: Optional[str] = None,
+    ) -> list[dict]:
+        """Recent briefings as JSON-safe list."""
+        nodes = _list_briefings_fn(self.graph, limit=limit, kind=kind)
+        return [
+            {
+                "id": n.id, "text": n.text,
+                "kind": n.extras.get("kind", "morning"),
+                "created_at": n.created_at,
+                "confidence": float(n.confidence),
+                "context_summary": n.extras.get("context_summary", {}),
+            }
+            for n in nodes
+        ]
 
     def imagine(
         self,

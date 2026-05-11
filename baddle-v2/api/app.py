@@ -268,6 +268,42 @@ def api_couplings():
     })
 
 
+@app.route("/api/briefings", methods=["GET"])
+def api_briefings_list():
+    """Recent briefings. Query: ?kind=morning|evening&limit=N."""
+    rt = get_runtime()
+    kind = request.args.get("kind")
+    limit_raw = request.args.get("limit")
+    limit = int(limit_raw) if limit_raw else 10
+    return jsonify({
+        "briefings": rt.list_briefings(limit=limit, kind=kind),
+    })
+
+
+@app.route("/api/briefings/<kind>", methods=["POST"])
+def api_briefings_trigger(kind: str):
+    """Manual trigger: kind ∈ {morning, evening}."""
+    if kind not in ("morning", "evening"):
+        return jsonify({"error": "kind must be 'morning' or 'evening'"}), 400
+    rt = get_runtime()
+    try:
+        nid = rt.briefing(kind=kind)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 503
+    if nid is None:
+        return jsonify({"ok": False, "reason": "llm_failed_or_empty"})
+    node = rt.graph.get_node(nid)
+    return jsonify({
+        "ok": True,
+        "briefing": {
+            "id": nid,
+            "kind": kind,
+            "text": node.text if node else "",
+            "created_at": node.created_at if node else "",
+        },
+    })
+
+
 @app.route("/api/chat/feedback", methods=["POST"])
 def api_chat_feedback():
     """User feedback на baddle_response — updates node confidence + valence.
