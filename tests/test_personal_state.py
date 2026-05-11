@@ -1013,3 +1013,102 @@ class TestAntiAttractorFloors:
         for _ in range(100):
             state.update({"engagement_signal": 0.0})
         assert state.mean >= 0.15
+
+
+class TestMedianAnchorDrift:
+    """Layer 2 anti-attractor: slow gravitational pull toward median baseline.
+    Posterior mean drifts toward `_prior_mean` когда `drift_toward_prior`
+    вызывается. См. wave-paradigm.md § Anti-attractor invariants Layer 2.
+    """
+
+    def test_drift_pulls_mean_toward_prior(self):
+        """Single drift call moves mean closer к _prior_mean."""
+        state = BaddleAxisPosterior(
+            mean=0.20,
+            variance=0.04,
+            evidence_count=30,
+            axis_name="hyst",
+            _prior_mean=0.5,
+            _prior_var=0.04,
+        )
+        original = state.mean
+        state.drift_toward_prior(rate=0.1)
+        # Mean moved toward 0.5
+        assert state.mean > original
+        assert state.mean < 0.5
+        # rate=0.1 → mean = 0.9*0.20 + 0.1*0.5 = 0.23
+        assert state.mean == pytest.approx(0.23, abs=0.001)
+
+    def test_drift_converges_to_prior_over_many_calls(self):
+        """Repeated drift converges asymptotically к _prior_mean."""
+        state = BaddleAxisPosterior(
+            mean=0.20,
+            variance=0.04,
+            evidence_count=30,
+            axis_name="hyst",
+            _prior_mean=0.5,
+            _prior_var=0.04,
+        )
+        for _ in range(500):
+            state.drift_toward_prior(rate=0.01)
+        # After many slow drifts, mean very close к prior
+        assert state.mean == pytest.approx(0.5, abs=0.005)
+
+    def test_drift_rate_zero_no_op(self):
+        """rate=0 leaves mean unchanged."""
+        state = BaddleAxisPosterior(
+            mean=0.20,
+            variance=0.04,
+            evidence_count=30,
+            axis_name="hyst",
+            _prior_mean=0.5,
+            _prior_var=0.04,
+        )
+        original = state.mean
+        state.drift_toward_prior(rate=0.0)
+        assert state.mean == original
+
+    def test_drift_rate_one_or_above_no_op(self):
+        """rate ≥ 1 ignored (defensive — would overshoot)."""
+        state = BaddleAxisPosterior(
+            mean=0.20,
+            variance=0.04,
+            evidence_count=30,
+            axis_name="hyst",
+            _prior_mean=0.5,
+            _prior_var=0.04,
+        )
+        original = state.mean
+        state.drift_toward_prior(rate=1.0)
+        assert state.mean == original
+        state.drift_toward_prior(rate=1.5)
+        assert state.mean == original
+
+    def test_drift_preserves_variance(self):
+        """Drift only changes mean — variance unchanged."""
+        state = BaddleAxisPosterior(
+            mean=0.20,
+            variance=0.04,
+            evidence_count=30,
+            axis_name="hyst",
+            _prior_mean=0.5,
+            _prior_var=0.04,
+        )
+        state.drift_toward_prior(rate=0.1)
+        assert state.variance == pytest.approx(0.04)
+
+    def test_drift_respects_layer_1_floor(self):
+        """Drift cannot push mean below Layer 1 floor (defense-in-depth)."""
+        # Set up state where drift would push to 0.10 but floor is 0.15
+        state = BaddleAxisPosterior(
+            mean=0.20,
+            variance=0.04,
+            evidence_count=30,
+            axis_name="gain",     # has floor=0.15
+            _prior_mean=0.05,      # below floor (synthetic — wouldn't happen в production)
+            _prior_var=0.04,
+        )
+        for _ in range(100):
+            state.drift_toward_prior(rate=0.1)
+        # Floor still enforced
+        assert state.mean >= 0.15

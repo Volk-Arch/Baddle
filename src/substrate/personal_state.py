@@ -631,11 +631,42 @@ class BaddleAxisPosterior:
         # drift below floor regardless of input — defends against pathological
         # attractor capture (sustained depressive/apathy input pulling axis
         # → 0 permanently). См. wave-paradigm.md § Anti-attractor invariants.
+        self._enforce_floor()
+        self.evidence_count += 1
+        return True
+
+    def _enforce_floor(self) -> None:
+        """Layer 1 helper: clamp mean к axis floor если below."""
         floor = _AXIS_FLOORS.get(self.axis_name)
         if floor is not None and self.mean < floor:
             self.mean = floor
-        self.evidence_count += 1
-        return True
+
+    def drift_toward_prior(self, rate: float = 0.01) -> None:
+        """Wave 4 Layer 2: slow gravitational pull toward median baseline.
+
+        Posterior mean drifts: `new = (1 - rate) × mean + rate × _prior_mean`.
+        Variance unchanged — posterior tightness preserved; posterior position
+        relaxed toward prior («forgetting» when pattern не reinforced).
+
+        Caller responsible для time-based scheduling (e.g. nightly call от
+        loop_engine или consolidation cycle). Rate 0.01 = 1% pull per call;
+        ~63% of distance bridged toward prior после 100 calls без updates
+        (exponential decay constant).
+
+        Layer 1 floor still enforced — drift cannot pull mean below floor
+        even if `_prior_mean < floor` (shouldn't happen с reasonable priors).
+
+        Args:
+            rate: pull strength ∈ (0, 1). Default 0.01 — gentle. Recommended
+                  range 0.005-0.05; higher rates risk fighting genuine
+                  pattern changes.
+
+        Spec: docs/wave-paradigm.md § Anti-attractor invariants Layer 2.
+        """
+        if rate <= 0 or rate >= 1:
+            return
+        self.mean = (1.0 - rate) * self.mean + rate * self._prior_mean
+        self._enforce_floor()
 
     def _track_recovery(self, obs_value: float, ts: float) -> None:
         """Sustained-signal state machine: calm → deviated → calm.
