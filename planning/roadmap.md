@@ -161,10 +161,25 @@ V1 — morning/evening summary cards.
 V2 — TimeWaves circadian phase trigger → LLM summary of substrate state +
 recent events + posterior drift. Add к graph как node type='briefing'.
 
-### P9 — Real chat CLI demo (~30мин)
+### P10 — UI styling в стиле v1 (~3-5ч)
 
-Standalone alternative к Flask UI: REPL wraps Substrate.fresh +
-TextEncoder + LLMGateway + MainLoop. Polish item.
+V1 UI был visually rich: header brand + HRV mini-chart sparkline, tabs
+(Assistant / Goals / Lab / Wave Dashboard), card-rendered events, settings
+modal, mockup-styled main view.
+
+V2 текущая UI — functional но minimal (dark mono + grid). Visual upgrade:
+- Header brand panel (logo + HRV chart sparkline + LLM status)
+- Tab navigation (chat / state / lab / dashboard)
+- Card render для events / scout thoughts с hover details
+- Settings as modal (currently inline)
+- More visual hierarchy, breathing space
+
+Reference: v1/templates/index.html + v1/static/css/style.css. UI assets
+preserved для reference.
+
+### ❌ P9 — Real chat CLI demo
+
+Dropped 2026-05-11. UI sufficient.
 
 ---
 
