@@ -100,6 +100,24 @@ def api_scout():
     })
 
 
+@app.route("/api/collapse", methods=["POST"])
+def api_collapse():
+    """Cluster similar nodes, LLM synthesize, archive originals."""
+    data = request.get_json(silent=True) or {}
+    threshold = float(data.get("threshold", 0.85))
+    min_cluster_size = max(2, int(data.get("min_cluster_size", 2)))
+    rt = get_runtime()
+    try:
+        new_ids = rt.collapse(threshold=threshold, min_cluster_size=min_cluster_size)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 503
+    return jsonify({
+        "ok": True,
+        "synthesized": new_ids,
+        "texts": [rt.graph.get_node(nid).text for nid in new_ids if rt.graph.get_node(nid)],
+    })
+
+
 @app.route("/api/pump", methods=["POST"])
 def api_pump():
     """Pump (iteratively elaborate) seed node. Body: {seed_node_id, depth}."""

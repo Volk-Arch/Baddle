@@ -22,6 +22,7 @@ from process.dmn import DMN
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.mode_blender import blend, render_blend
+from process.consolidate import collapse as collapse_fn
 from process.pump import pump_node as pump_fn
 from process.scout import scout as scout_fn
 from sensors.stream import SensorStream
@@ -114,6 +115,14 @@ class Runtime:
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
             seed_node_id=seed_node_id, depth=depth,
+        )
+
+    def collapse(self, threshold: float = 0.85, min_cluster_size: int = 2) -> list[int]:
+        """Collapse similar nodes → synthetic + archive. Returns new synth ids."""
+        return collapse_fn(
+            self.graph, self.text_encoder, self.llm_gateway,
+            self.substrate, self.loop.state,
+            threshold=threshold, min_cluster_size=min_cluster_size,
         )
 
     def chat(self, text: str) -> tuple[str, dict]:
