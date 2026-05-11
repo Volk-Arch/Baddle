@@ -14,17 +14,42 @@ let autoTickInterval = null;
 
 async function refreshState() {
   try {
-    const [stateR, trajR, tlR] = await Promise.all([
+    const [stateR, trajR, tlR, thR] = await Promise.all([
       fetch('/api/state'),
       fetch('/api/trajectory?limit=100'),
       fetch('/api/timeline?limit=50'),
+      fetch('/api/wave-thoughts?limit=30'),
     ]);
     renderState(await stateR.json());
-    const traj = (await trajR.json()).trajectory || [];
-    renderTrajectory(traj);
-    const tl = (await tlR.json()).timeline || [];
-    renderTimeline(tl);
+    renderTrajectory((await trajR.json()).trajectory || []);
+    renderTimeline((await tlR.json()).timeline || []);
+    renderThoughts((await thR.json()).thoughts || []);
   } catch (e) { console.error(e); }
+}
+
+function renderThoughts(items) {
+  const list = document.getElementById('thoughts-list');
+  const meta = document.getElementById('thoughts-meta');
+  list.innerHTML = '';
+  if (!items.length) {
+    list.innerHTML = '<li style="color:#52525b; padding:8px">(no autonomous thoughts yet — try Scout)</li>';
+    meta.textContent = '';
+    return;
+  }
+  meta.textContent = `(${items.length})`;
+  for (const it of items) {
+    const li = document.createElement('li');
+    li.className = `thought thought-${it.type}`;
+    const extras = it.extras || {};
+    let metaParts = [it.type.replace('_', ' ')];
+    if (extras.novelty !== undefined) metaParts.push(`novelty ${extras.novelty}`);
+    if (extras.pump_step !== undefined) metaParts.push(`step ${extras.pump_step + 1}`);
+    if (extras.cluster_size !== undefined) metaParts.push(`cluster ${extras.cluster_size}`);
+    li.innerHTML = `
+      <div>${escapeHtml(it.text)}</div>
+      <div class="thought-meta">${escapeHtml(metaParts.join(' · '))}</div>`;
+    list.appendChild(li);
+  }
 }
 
 function renderTimeline(items) {
@@ -172,13 +197,15 @@ async function tick(n) {
       body: JSON.stringify({n}),
     });
     renderState(await r.json());
-    // Refresh trajectory + timeline после tick
-    const [trajR, tlR] = await Promise.all([
+    // Refresh trajectory + timeline + thoughts после tick
+    const [trajR, tlR, thR] = await Promise.all([
       fetch('/api/trajectory?limit=100'),
       fetch('/api/timeline?limit=50'),
+      fetch('/api/wave-thoughts?limit=30'),
     ]);
     renderTrajectory((await trajR.json()).trajectory || []);
     renderTimeline((await tlR.json()).timeline || []);
+    renderThoughts((await thR.json()).thoughts || []);
   } catch (e) { console.error(e); }
 }
 

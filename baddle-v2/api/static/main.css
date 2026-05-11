@@ -186,6 +186,25 @@ h2 {
 .tl-intervention { border-left-color: #dc2626; }
 .muted { color: #52525b; font-size: 10px; font-weight: normal; text-transform: none; }
 
+#thoughts-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: 280px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+.thought {
+  padding: 6px 10px;
+  margin: 4px 0;
+  border-radius: 4px;
+  border-left: 3px solid;
+}
+.thought-scout_seed { background: #1e2a44; border-left-color: #60a5fa; }
+.thought-pump_thought { background: #2a1e44; border-left-color: #a78bfa; }
+.thought-consolidated { background: #1e442a; border-left-color: #34d399; }
+.thought-meta { font-size: 10px; color: #71717a; margin-top: 2px; }
+
 #chat-history {
   background: #0c1220;
   padding: 10px;

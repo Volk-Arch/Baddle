@@ -151,6 +151,28 @@ def api_hrv_sim():
     return jsonify({"enabled": rt.hrv_sim.enabled})
 
 
+@app.route("/api/wave-thoughts")
+def api_wave_thoughts():
+    """Recent autonomous-generated thoughts (scout/pump/consolidated) от graph."""
+    rt = get_runtime()
+    limit = int(request.args.get("limit", 30))
+    thought_types = {"scout_seed", "pump_thought", "consolidated"}
+    items = [
+        {
+            "id": n.id,
+            "type": n.type,
+            "text": n.text,
+            "topic": n.topic,
+            "extras": dict(n.extras),
+            "ts": n.created_at,
+        }
+        for n in rt.graph.nodes
+        if n.type in thought_types and n.scope != "deleted"
+    ]
+    items.sort(key=lambda m: m["id"], reverse=True)
+    return jsonify({"thoughts": items[:limit]})
+
+
 @app.route("/api/trajectory")
 def api_trajectory():
     limit = int(request.args.get("limit", 100))
