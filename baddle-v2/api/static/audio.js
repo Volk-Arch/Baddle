@@ -21,6 +21,57 @@
 // movie alien chorus.
 const PENTATONIC_SEMITONES = [0, 3, 5, 7, 10];
 
+// Russian phoneme formant table — approximate F1/F2/F3 для vowels & voiced
+// consonants, noise center frequencies для fricatives/stops. Durations
+// in seconds. Voice synthesis: sawtooth carrier at F0 (pitch) → parallel
+// bandpass filters at F1/F2/F3 → mix. Voiceless: white noise → bandpass
+// at noise center.
+const RUSSIAN_FORMANTS = {
+  // Vowels — full formants
+  'а': {F: [700, 1100, 2500], type: 'vowel', dur: 0.11},
+  'я': {F: [500, 1700, 2500], type: 'vowel', dur: 0.11},
+  'о': {F: [500, 800, 2500],  type: 'vowel', dur: 0.11},
+  'ё': {F: [400, 1000, 2500], type: 'vowel', dur: 0.11},
+  'у': {F: [300, 600, 2500],  type: 'vowel', dur: 0.11},
+  'ю': {F: [300, 800, 2500],  type: 'vowel', dur: 0.11},
+  'э': {F: [500, 1700, 2500], type: 'vowel', dur: 0.11},
+  'е': {F: [400, 2000, 2500], type: 'vowel', dur: 0.11},
+  'и': {F: [300, 2300, 3000], type: 'vowel', dur: 0.11},
+  'ы': {F: [350, 1500, 2500], type: 'vowel', dur: 0.11},
+  // Sonorants — formant-like, voiced, short
+  'м': {F: [250, 1000, 2200], type: 'sonorant', dur: 0.06},
+  'н': {F: [250, 1700, 2700], type: 'sonorant', dur: 0.06},
+  'л': {F: [350, 1100, 2700], type: 'sonorant', dur: 0.06},
+  'р': {F: [400, 1300, 2700], type: 'sonorant', dur: 0.05},
+  'й': {F: [300, 2200, 3000], type: 'sonorant', dur: 0.04},
+  // Voiced consonants — formants с tone
+  'в': {F: [200, 1000, 2200], type: 'voiced', dur: 0.05},
+  'б': {F: [200, 1000, 2200], type: 'voiced', dur: 0.04},
+  'д': {F: [200, 1700, 2500], type: 'voiced', dur: 0.04},
+  'г': {F: [200, 1000, 2300], type: 'voiced', dur: 0.04},
+  'з': {F: [200, 4000, 5000], type: 'voiced', dur: 0.06},
+  'ж': {F: [200, 1500, 2500], type: 'voiced', dur: 0.06},
+  // Voiceless — noise burst, no F0 tone
+  'п': {noiseCenter: 800,  type: 'stop',      dur: 0.04, gap: 0.02},
+  'т': {noiseCenter: 4000, type: 'stop',      dur: 0.04, gap: 0.02},
+  'к': {noiseCenter: 2500, type: 'stop',      dur: 0.04, gap: 0.02},
+  'с': {noiseCenter: 6000, type: 'fricative', dur: 0.08},
+  'ш': {noiseCenter: 3000, type: 'fricative', dur: 0.09},
+  'щ': {noiseCenter: 4000, type: 'fricative', dur: 0.10},
+  'ц': {noiseCenter: 5000, type: 'affricate', dur: 0.06},
+  'ч': {noiseCenter: 3500, type: 'affricate', dur: 0.06},
+  'ф': {noiseCenter: 1500, type: 'fricative', dur: 0.07},
+  'х': {noiseCenter: 1500, type: 'fricative', dur: 0.06},
+  // Soft/hard sign — brief silence
+  'ь': {type: 'silence', dur: 0.02},
+  'ъ': {type: 'silence', dur: 0.02},
+  ' ': {type: 'silence', dur: 0.10},
+  ',': {type: 'silence', dur: 0.10},
+  '.': {type: 'silence', dur: 0.20},
+  '!': {type: 'silence', dur: 0.20},
+  '?': {type: 'silence', dur: 0.20},
+};
+
 function quantizePentatonic(phase) {
   // Map phase ∈ [0, 2π] → nearest semitone в pentatonic scale × octaves
   // covered. Range covers 2 octaves so substrate spans some musical interval.
@@ -429,6 +480,110 @@ class BaddleAudio {
   }
 
   /**
+   * Synthesize one phoneme via formant filter model. Vowels & sonorants:
+   * sawtooth at F0 (pitch) → parallel bandpass(F1, F2, F3) → mix. Voiceless:
+   * white noise → bandpass(center) → envelope.
+   *
+   * Returns end time (sec) for chaining next phoneme.
+   */
+  _synthPhoneme(char, startAt, F0, opts) {
+    const ctx = this.ctx;
+    const data = RUSSIAN_FORMANTS[char];
+    if (!data) return startAt;  // unknown char — skip
+    const dur = (opts && opts.durScale ? opts.durScale : 1) * data.dur;
+    const out = this.eventsGain;
+
+    if (data.type === 'silence') {
+      return startAt + dur;
+    }
+
+    if (data.F) {
+      // Voiced — sawtooth carrier + parallel formant bandpass filters
+      const carrier = ctx.createOscillator();
+      carrier.type = 'sawtooth';
+      carrier.frequency.value = F0;
+      const mix = ctx.createGain();
+      mix.gain.value = 1.0;
+      const formantGains = [1.0, 0.6, 0.35];  // F1 dominant, F3 quietest
+      for (let i = 0; i < data.F.length; i++) {
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = data.F[i];
+        bp.Q.value = 8 - i * 1.5;
+        const g = ctx.createGain();
+        g.gain.value = formantGains[i] || 0.3;
+        carrier.connect(bp).connect(g).connect(mix);
+      }
+      const envelope = ctx.createGain();
+      const peak = (opts && opts.peak) ? opts.peak : 0.20;
+      const attack = data.type === 'sonorant' ? 0.008 : 0.012;
+      const release = Math.min(0.04, dur * 0.4);
+      envelope.gain.setValueAtTime(0, startAt);
+      envelope.gain.linearRampToValueAtTime(peak, startAt + attack);
+      envelope.gain.setValueAtTime(peak, startAt + dur - release);
+      envelope.gain.linearRampToValueAtTime(0, startAt + dur);
+      mix.connect(envelope).connect(out);
+      carrier.start(startAt);
+      carrier.stop(startAt + dur + 0.02);
+      return startAt + dur;
+    }
+
+    if (data.noiseCenter !== undefined) {
+      // Voiceless — white noise burst через bandpass
+      const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * dur));
+      const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+      const channel = buffer.getChannelData(0);
+      for (let i = 0; i < sampleCount; i++) channel[i] = Math.random() * 2 - 1;
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = data.noiseCenter;
+      bp.Q.value = 3;
+      const envelope = ctx.createGain();
+      const peak = (opts && opts.peak) ? opts.peak * 0.7 : 0.13;
+      const gapBefore = data.gap || 0;  // brief silence before stops
+      const onset = startAt + gapBefore;
+      envelope.gain.setValueAtTime(0, onset);
+      envelope.gain.linearRampToValueAtTime(peak, onset + 0.005);
+      envelope.gain.linearRampToValueAtTime(0, onset + dur);
+      noise.connect(bp).connect(envelope).connect(out);
+      noise.start(onset);
+      noise.stop(onset + dur + 0.01);
+      return startAt + dur + gapBefore;
+    }
+    return startAt + dur;
+  }
+
+  /**
+   * Speak text как Russian phoneme sequence. Substrate's «голос» pronounces
+   * actual words via formant synthesis. Stored phases drive pitch contour
+   * (F0 modulation over phrase) + tempo. Chem axes modulate brightness.
+   */
+  speakText(text, phases, opts) {
+    if (!this.running || !this.ctx || !text) return Promise.resolve();
+    const ctx = this.ctx;
+    let cursor = ctx.currentTime + 0.02;
+    const baseF0 = (opts && opts.baseF0) || 130;  // ~C3, warm low voice
+    const chars = (text || '').toLowerCase().split('');
+    // Phase contour — phases array drives F0 modulation across phrase
+    // (substrate's stored body[0..2] pulse → pitch curve)
+    const phaseArr = (phases && phases.length) ? phases : [0];
+    const tempo = (opts && opts.tempo) || 1.0;
+    let pIdx = 0;
+    let endTime = cursor;
+    for (const ch of chars) {
+      const phaseFrac = phaseArr[pIdx % phaseArr.length] / (2 * Math.PI);
+      const F0 = baseF0 + (phaseFrac - 0.5) * 60;  // ±30 Hz contour
+      endTime = this._synthPhoneme(ch, cursor, F0, {durScale: 1 / tempo});
+      cursor = endTime;
+      pIdx++;
+    }
+    const totalSec = endTime - ctx.currentTime;
+    return new Promise(resolve => setTimeout(resolve, Math.max(50, totalSec * 1000 + 50)));
+  }
+
+  /**
    * Duck voices channel during sequence — bring drone к 30% of normal so
    * speech audible above it. Restore on completion.
    */
@@ -459,7 +614,7 @@ class BaddleAudio {
    */
   async speakResonanceItems(items, onItemStart) {
     if (!items || !items.length) return;
-    const baseGain = this._duckVoices(0.30);
+    const baseGain = this._duckVoices(0.25);
     try {
       let prevBranch = null;
       for (let i = 0; i < items.length; i++) {
@@ -471,8 +626,16 @@ class BaddleAudio {
           try { onItemStart(i); } catch (e) {}
         }
         const phases = items[i].phases || [];
-        await this.speakPhrase(phases);
-        await new Promise(r => setTimeout(r, 220));
+        const text = items[i].text || '';
+        // Prefer phoneme-driven speakText когда есть text — substrate
+        // pronounces actual words. Fallback к pent melody speakPhrase
+        // если text empty.
+        if (text && text.trim().length > 0) {
+          await this.speakText(text, phases);
+        } else {
+          await this.speakPhrase(phases);
+        }
+        await new Promise(r => setTimeout(r, 300));
         prevBranch = currentBranch;
       }
     } finally {
