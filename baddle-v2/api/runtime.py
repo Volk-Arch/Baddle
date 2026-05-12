@@ -22,7 +22,7 @@ from process.counter_wave import CounterWaveLayer
 from process.dispatcher import (
     Dispatcher, _WAVE_EVENT_URGENCY, signal_from_wave_event,
 )
-from process.dmn import DMN
+from process.curiosity import CuriosityState, should_explore
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.book_ingest import ingest_text as _ingest_text_fn
@@ -66,8 +66,11 @@ class Runtime:
             enable_hrv_path_a=True,
         )
         self.hrv_sim = HRVSimulator(self.sensor_stream)
-        # DMN — short defaults для testing; production 300s/600s
-        self.dmn = DMN(idle_threshold_seconds=60.0, probe_cooldown_seconds=120.0)
+        # Curiosity — unified explore drive (replaces DMN).
+        # Single signal blending posterior variance + idle + PE plateau.
+        self.curiosity = CuriosityState()
+        self.curiosity_threshold: float = 0.6
+        self.curiosity_cooldown_seconds: float = 120.0
         # G4 wave-event-triggered probe: separate cooldown от DMN idle probe
         self._last_wave_probe_ts: float = -float("inf")
         self.wave_probe_urgency_threshold: float = 0.75
@@ -267,18 +270,21 @@ class Runtime:
     def tick(self, n: int = 1) -> None:
         """Run N integrated ticks (predict + step + Generator + Dispatcher + DMN)."""
         for _ in range(n):
-            # DMN — idle probe trigger BEFORE tick. Uses convergence form:
-            # keeps scouting until LLM saturates (V1 «до сходимости» semantics).
-            # Gate on _llm_active() — без api_key scout_converge_fn fires HTTP
-            # → 30s socket timeout per iteration × N iterations = test hang.
-            if self._llm_active() and self.dmn.should_probe(self.loop.ts):
+            # Curiosity — unified explore trigger (replaces DMN idle probe).
+            # Composes posterior variance + idle + PE plateau into one score.
+            # Gate on _llm_active() — scout fires LLM, без api_key socket hangs.
+            if self._llm_active() and should_explore(
+                self.curiosity, self.substrate, self.generator, self.loop.ts,
+                threshold=self.curiosity_threshold,
+                cooldown_seconds=self.curiosity_cooldown_seconds,
+            ):
                 try:
                     new_ids = scout_converge_fn(
                         self.graph, self.text_encoder, self.llm_gateway,
                         self.substrate, self.loop.state,
                     )
                     if new_ids:
-                        self.dmn.mark_probe_emitted(self.loop.ts)
+                        self.curiosity.mark_explored(self.loop.ts)
                 except Exception:
                     pass
 
@@ -938,7 +944,7 @@ class Runtime:
           3. User text + response (wave-surfaced или LLM-generated) pushed
              к streaming adapter для substrate to «hear» word-by-word.
         """
-        self.dmn.mark_user_activity(self.loop.ts)
+        self.curiosity.mark_user_activity(self.loop.ts)
         self._mark_origin("user_input")
         try:
             self.streaming_adapter.push_text(text)
@@ -1114,9 +1120,22 @@ class Runtime:
             "counter_wave_active": self.counter_wave.active_count,
             "hrv_sim_enabled": self.hrv_sim.enabled,
             "hrv_buffer": len(self.hrv_sim._rr_buffer),
-            "dmn": {
-                "idle_seconds": self.dmn.idle_seconds(self.loop.ts),
-                "probe_count": self.dmn.probe_count,
-                "should_probe": self.dmn.should_probe(self.loop.ts),
+            "curiosity": {
+                "idle_seconds": self.curiosity.idle_seconds(self.loop.ts),
+                "explore_count": self.curiosity.explore_count,
+                "score": self._curiosity_score(),
+                "should_explore": should_explore(
+                    self.curiosity, self.substrate, self.generator,
+                    self.loop.ts,
+                    threshold=self.curiosity_threshold,
+                    cooldown_seconds=self.curiosity_cooldown_seconds,
+                ),
             },
         }
+
+    def _curiosity_score(self) -> float:
+        from process.curiosity import explore_score
+        return explore_score(
+            self.substrate, self.generator,
+            self.curiosity.idle_seconds(self.loop.ts),
+        )

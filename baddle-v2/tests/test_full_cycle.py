@@ -308,7 +308,7 @@ def test_http_state_snapshot_has_all_fields(client):
         "coherence_R", "distinctness", "posteriors",
         "recent_events", "recent_interventions", "graph_nodes",
         "phase_memory", "dispatcher_signals", "counter_wave_active",
-        "hrv_sim_enabled", "hrv_buffer", "dmn",
+        "hrv_sim_enabled", "hrv_buffer", "curiosity",
     )
     for key in required:
         assert key in d, f"missing key: {key}"
