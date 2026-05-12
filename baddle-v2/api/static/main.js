@@ -480,8 +480,11 @@ function renderChips(s) {
 }
 
 function renderState(s) {
+  // Substrate's «sense of time» — decoded от 3 timewaves (v1 parity).
+  // Display alongside tick + named_state в state label.
+  const clk = s.clock ? `${s.clock.clock_str} ${s.clock.day_str} · ` : '';
   document.getElementById('state-label').textContent =
-    `tick ${s.tick} · ${s.named_state} · balance ${s.balance.toFixed(2)}`;
+    `${clk}tick ${s.tick} · ${s.named_state} · balance ${s.balance.toFixed(2)}`;
 
   updateAvatarTargets(s);
   renderChips(s);
@@ -1027,14 +1030,15 @@ function renderThinkingStream(items) {
     list.innerHTML = '<li class="muted" style="padding:8px">substrate тихо настраивается…</li>';
     return;
   }
-  // Show newest first, dedup сigна на (ts, kind, text) signature
   const seen = new Set();
   const html = [];
   for (const it of items) {
-    const sig = `${it.ts.toFixed(2)}|${it.kind}|${(it.text||'').slice(0,40)}`;
+    const sig = `${(it.wall_ts || it.ts || 0).toFixed(0)}|${it.kind}|${(it.text||'').slice(0,40)}`;
     if (seen.has(sig)) continue;
     seen.add(sig);
-    const ts = formatRelativeTs(it.ts);
+    // Wall-clock display — HH:MM if today, else date prefix. Substrate's
+    // sense of time, v1 parity.
+    const ts = formatWallClockTs(it.wall_ts || it.ts);
     html.push(`<li class="think-item think-${it.kind}">
       <span class="think-icon">${it.icon || '•'}</span>
       <span class="think-text">${escapeHtml(it.text || '')}</span>
@@ -1043,6 +1047,19 @@ function renderThinkingStream(items) {
     if (html.length >= 40) break;
   }
   list.innerHTML = html.join('');
+}
+
+function formatWallClockTs(epochSec) {
+  if (typeof epochSec !== 'number' || !isFinite(epochSec) || epochSec <= 0) return '';
+  const d = new Date(epochSec * 1000);
+  const now = new Date();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  // Same day → HH:MM. Earlier → DD.MM HH:MM.
+  if (d.toDateString() === now.toDateString()) return `${hh}:${mm}`;
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  return `${dd}.${mo} ${hh}:${mm}`;
 }
 
 function formatRelativeTs(ts) {

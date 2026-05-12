@@ -500,6 +500,7 @@ def api_thinking_stream():
     Returns: {now, stream: [{ts, kind, text, icon}, ...]}.
     """
     import datetime as _dt
+    import time as _time
     rt = get_runtime()
     since_raw = request.args.get("since", "0")
     try:
@@ -508,6 +509,13 @@ def api_thinking_stream():
         since = 0.0
 
     now_ts = rt.loop.ts
+    # Wall-clock anchor for converting loop-time events к real time.
+    # event_wall = now_wall - (now_loop - event_loop).
+    now_wall = _time.time()
+
+    def _loop_to_wall(loop_ts: float) -> float:
+        return now_wall - (now_ts - loop_ts)
+
     items: list[dict] = []
 
     # 1. Wave events (loop ts based)
@@ -527,14 +535,17 @@ def api_thinking_stream():
         else:
             label = f"{kind} (R={coh:.2f})"
         icon = {"recall": "◯", "focus": "🌊", "dissonance": "⚡"}.get(kind, "•")
-        items.append({"ts": ts, "kind": kind, "text": label, "icon": icon})
+        items.append({
+            "ts": ts, "wall_ts": _loop_to_wall(ts),
+            "kind": kind, "text": label, "icon": icon,
+        })
 
     # 2. Spontaneous z-score emission (current — surface if active)
     try:
         sp = rt.spontaneous()
         if sp and sp.get("text"):
             items.append({
-                "ts": now_ts,
+                "ts": now_ts, "wall_ts": now_wall,
                 "kind": "spontaneous",
                 "text": f"спонтанно: «{str(sp['text'])[:120]}» (z={sp.get('z', 0):.1f})",
                 "icon": "💭",
@@ -565,7 +576,8 @@ def api_thinking_stream():
             icon = {"scout_thought": "🔍", "pump_node": "🌱",
                      "hypothesis": "💡"}.get(node.type, "•")
             items.append({
-                "ts": ts_n, "kind": node.type, "text": label, "icon": icon,
+                "ts": ts_n, "wall_ts": ts_n,  # already epoch seconds
+                "kind": node.type, "text": label, "icon": icon,
             })
         except Exception:
             continue
@@ -586,7 +598,8 @@ def api_thinking_stream():
             parts.append(f"creative-links {cr['merged']}")
         meta = " · ".join(parts) if parts else "ночной цикл"
         items.append({
-            "ts": last_rem, "kind": "rem", "text": f"REM: {meta}", "icon": "🌙",
+            "ts": last_rem, "wall_ts": _loop_to_wall(last_rem),
+            "kind": "rem", "text": f"REM: {meta}", "icon": "🌙",
         })
 
     # 5. Recent goal events (done/missed in last window)
@@ -615,7 +628,8 @@ def api_thinking_stream():
                 label = f"пропустил цель: «{text}»"
                 icon = "✕"
             items.append({
-                "ts": ts_g, "kind": f"goal_{status}", "text": label, "icon": icon,
+                "ts": ts_g, "wall_ts": ts_g,  # ISO timestamp already epoch
+                "kind": f"goal_{status}", "text": label, "icon": icon,
             })
         except Exception:
             continue
@@ -633,7 +647,8 @@ def api_thinking_stream():
             "novelty": f"новизна — встряхиваю K (urgency {urgency:.2f})",
         }.get(kind, f"{kind} urgency {urgency:.2f}")
         items.append({
-            "ts": ts, "kind": kind, "text": label, "icon": icon,
+            "ts": ts, "wall_ts": _loop_to_wall(ts),
+            "kind": kind, "text": label, "icon": icon,
         })
 
     # 7. Book ingest — recent text-bound phase_memory entries (last 15)
@@ -653,7 +668,8 @@ def api_thinking_stream():
             if ts < since:
                 continue
             items.append({
-                "ts": ts, "kind": "ingest",
+                "ts": ts, "wall_ts": _loop_to_wall(ts),
+                "kind": "ingest",
                 "text": f"усвоил [{src}]: «{text[:100]}»",
                 "icon": "📖",
             })

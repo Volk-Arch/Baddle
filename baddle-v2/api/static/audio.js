@@ -407,12 +407,13 @@ class BaddleAudio {
         gain.gain.setValueAtTime(0, onset);
         gain.gain.linearRampToValueAtTime(peakGain * layer.gain, onset + 0.03);
         gain.gain.exponentialRampToValueAtTime(0.001, off);
-        // Filter sawtooth через bandpass — formant shaping
+        // Filter sawtooth через bandpass — formant shaping. Lower Q (3 vs 6)
+        // softens resonance ring — less «horror echo», more vowel-warm.
         if (layer.filtered) {
           const bp = ctx.createBiquadFilter();
           bp.type = 'bandpass';
           bp.frequency.value = formantCenter;
-          bp.Q.value = 6;
+          bp.Q.value = 3;
           osc.connect(bp).connect(gain).connect(this.eventsGain);
         } else {
           osc.connect(gain).connect(this.eventsGain);

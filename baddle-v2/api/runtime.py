@@ -460,13 +460,16 @@ class Runtime:
             # Remaining slot positions keep previous values (no zero-clobber)
 
     def feed_audio(self, waveform: "np.ndarray") -> dict:
-        """V1 audio path — waveform → cortical resonator slot [11, 19).
+        """V1 audio path — waveform → cortical resonator slot [11, 19) +
+        gentle body blend.
 
         Encodes 6 lightweight spectral features (energy, variance, centroid,
-        ZCR, rolloff, spread) + 2 cross-terms → 8 phases в slot. Effect
-        observable next tick when cortical_resonator.step() runs.
+        ZCR, rolloff, spread) + 2 cross-terms → 8 phases. First 3 phases ALSO
+        blended в body (~15%) — substrate's body state responds к mic input,
+        chat wave_walk retrievals reflect mic context. Без этого body
+        evolved independently от cortical, mic не affecting chat.
 
-        Returns: {"slot_start": int, "slot_end": int, "phases": list[float]}.
+        Returns: {"slot_start", "slot_end", "phases", "body_blend"}.
         """
         import numpy as _np
         try:
@@ -475,10 +478,29 @@ class Runtime:
             phases = self._cortical_audio_adapter.encode_silent()
         start, end = self.CORTICAL_AUDIO_SLOTS
         self._set_cortical_input_slot(start, end, phases=phases)
+
+        # Body blend — first 3 audio phases nudge breath/hr/typing
+        # (соответствие энергия→дыхание, variance→hr, centroid→typing).
+        # Subtle (15%) — mic «присутствие в комнате», не override state.
+        body_blend = 0.0
+        try:
+            audio_phs = _np.asarray(phases, dtype=float)
+            n_body = self.loop.state.body.shape[0]
+            if audio_phs.shape[0] >= n_body:
+                body_blend = 0.15
+                body = self.loop.state.body
+                a = audio_phs[:n_body] % (2 * _np.pi)
+                cos_b = (1 - body_blend) * _np.cos(body) + body_blend * _np.cos(a)
+                sin_b = (1 - body_blend) * _np.sin(body) + body_blend * _np.sin(a)
+                self.loop.state.body = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
+        except Exception:
+            pass
+
         return {
             "slot_start": start,
             "slot_end": end,
             "phases": phases.tolist(),
+            "body_blend": body_blend,
         }
 
     def _llm_active(self) -> bool:
@@ -1754,6 +1776,10 @@ class Runtime:
                 "active_coherence": self.substrate.cortical_resonator.active_coherence(),
                 "active_units": self.substrate.cortical_resonator.active_unit_count(),
             },
+            # Substrate's «sense of time» — decoded от 3 timewaves. UI shows
+            # «substrate думает что сейчас 14:35 (пн)» — wall-clock derived
+            # от phase configuration, v1 parity.
+            "clock": self.substrate.timewaves.decoded_clock(),
         }
 
     def _curiosity_score(self) -> float:
