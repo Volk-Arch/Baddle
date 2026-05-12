@@ -1,16 +1,19 @@
-# Wave overlay — SUPERSEDED (2026-05-11)
+# Wave overlay — SUPERSEDED (2026-05-12 strip update)
 
-> 🗺 **STATUS:** Этот spec был completion roadmap для substrate-landed
-> Resonator concept в v1 (~2200 lines, 7 phases × Groups A-L). Большинство
-> groups landed под v2 paradigm или obviated. Original content remains в git
-> history для reference.
+> 🗺 **STATUS:** Этот spec был completion roadmap для v1 Resonator concept
+> (~2200 lines). Большинство groups landed под v2 paradigm, obviated, или
+> dropped в strip Phase 1-5 (commits 21598c2 → 7360678).
 >
 > См. [docs/target-architecture.md](../docs/target-architecture.md) для current
 > architecture + `project_v2_layer1_landed_20260511` memory для kickoff snapshot.
+>
+> **Post-strip update:** Group A (Wave-mediated interaction) — mode_blender
+> dropped Phase 1; state_prefix still surfaces substrate context в LLM. Group
+> H (Visualization) — 4 tabs landed, single chat viewport delivers magic.
 
 ---
 
-## Status by group (за 2026-05-11)
+## Status by group (post-strip 2026-05-12)
 
 | Group | Status under v2 | Notes |
 |---|---|---|

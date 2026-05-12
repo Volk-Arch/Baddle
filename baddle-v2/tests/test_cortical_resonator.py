@@ -261,3 +261,129 @@ def test_repeated_same_input_drives_coherence():
     final_coh = r.coherence()
     # Not strict — depends on initial scatter — assert не worse
     assert final_coh >= initial_coh - 0.05
+
+
+# ── Subtractive paradigm (Koenig-Robert et al 2024) ──────────────────────
+
+
+def test_subtractive_flips_excitatory_ratio_default():
+    """subtractive=True → default flips к 20E/80I."""
+    r = CorticalResonator(n_units=100, subtractive=True, seed=42)
+    excitatory_count = int(r.is_excitatory.sum())
+    # Within ±15% of 20%
+    assert excitatory_count < 40
+
+
+def test_subtractive_explicit_excitatory_ratio_honored():
+    """User can override default flip."""
+    r = CorticalResonator(
+        n_units=100, subtractive=True, excitatory_ratio=0.5, seed=42,
+    )
+    excitatory_count = int(r.is_excitatory.sum())
+    assert 35 < excitatory_count < 65
+
+
+def test_subtractive_baseline_activation_high():
+    """Default baseline ~0.6-1.0 (high noise — pre-suppression)."""
+    r = CorticalResonator(n_units=64, subtractive=True, seed=42)
+    assert r.baseline_activation.min() >= 0.6
+    assert r.baseline_activation.max() <= 1.0
+
+
+def test_subtractive_zero_input_keeps_high_activation():
+    """No input → no inhibition → activation stays near baseline."""
+    r = CorticalResonator(
+        n_units=32, n_input_channels=4, n_time_channels=2,
+        subtractive=True, seed=42,
+    )
+    # Channel phases all zero, but cos(0 - phases) varies — only units whose
+    # phase ≈ 0 get high alignment. Most units have misaligned phases →
+    # measurable inhibition even at «zero» input. But: после первой step
+    # activation должна still average above 0.3 для most units.
+    r.step(np.zeros(6))
+    # Most baseline noise survives — некоторые suppressed by W_in × misalignment
+    assert r.active_unit_count(threshold=0.3) >= r.n_units // 4
+
+
+def test_subtractive_perfectly_aligned_input_preserves_activation():
+    """Channel phases matching unit phases → zero misalignment → no inhibition."""
+    r = CorticalResonator(
+        n_units=16, n_input_channels=2, n_time_channels=1,
+        subtractive=True, seed=42,
+    )
+    # Force all phases = 0.5 → cos(channel - phase) = 1 for matched channel
+    r.phases[:] = 0.5
+    aligned_input = np.array([0.5, 0.5, 0.5])
+    r.step(aligned_input)
+    # Misalignment ≈ 0 → inhibition ≈ 0 → activation ≈ baseline
+    assert (r.activation >= r.baseline_activation * 0.9).all()
+
+
+def test_subtractive_anti_aligned_input_suppresses_activation():
+    """Channel phases π away → max misalignment → strong inhibition."""
+    r = CorticalResonator(
+        n_units=16, n_input_channels=2, n_time_channels=1,
+        subtractive=True, seed=42,
+    )
+    r.phases[:] = 0.0
+    anti_aligned = np.array([np.pi, np.pi, np.pi])
+    r.step(anti_aligned)
+    # Most units should be suppressed (activation lower than baseline)
+    assert (r.activation < r.baseline_activation).all()
+    # И some должны быть полностью suppressed
+    assert r.active_unit_count(threshold=0.3) < r.n_units
+
+
+def test_subtractive_active_coherence_ignores_suppressed():
+    """active_coherence computes только on active units (subtractive output)."""
+    r = CorticalResonator(
+        n_units=32, n_input_channels=2, n_time_channels=1,
+        subtractive=True, seed=42,
+    )
+    # Force half units к same phase, half к random
+    r.phases[:16] = 1.0
+    r.phases[16:] = np.linspace(0, 2 * np.pi, 16)
+    # Manually suppress second half via activation
+    r.activation = np.array([1.0] * 16 + [0.0] * 16)
+    coh = r.active_coherence(threshold=0.3)
+    # Only first 16 units (all at phase 1.0) contribute → coherence ≈ 1
+    assert coh > 0.95
+
+
+def test_subtractive_no_active_units_returns_zero_coherence():
+    r = CorticalResonator(n_units=16, subtractive=True, seed=42)
+    r.activation = np.zeros(16)
+    assert r.active_coherence() == 0.0
+
+
+def test_additive_mode_keeps_default_excitatory():
+    """subtractive=False → preserves 80E/20I default."""
+    r = CorticalResonator(n_units=100, subtractive=False, seed=42)
+    excitatory_count = int(r.is_excitatory.sum())
+    assert excitatory_count > 65  # ~80%
+
+
+def test_additive_mode_activation_baseline_unchanged_by_step():
+    """В additive mode activation stays at baseline (not gated by inhibition)."""
+    r = CorticalResonator(
+        n_units=16, n_input_channels=2, n_time_channels=1,
+        subtractive=False, seed=42,
+    )
+    initial_activation = r.activation.copy()
+    r.step(np.array([1.0, 2.0, 0.5]))
+    # activation untouched в additive paradigm
+    assert np.allclose(r.activation, initial_activation)
+
+
+def test_subtractive_roundtrip_dict():
+    """Save/load preserves subtractive flag + activation state."""
+    r = CorticalResonator(
+        n_units=16, n_input_channels=2, n_time_channels=1,
+        subtractive=True, seed=42,
+    )
+    r.step(np.array([1.0, 2.0, 0.5]))
+    snap = r.to_dict()
+    restored = CorticalResonator.from_dict(snap)
+    assert restored.subtractive is True
+    assert np.allclose(restored.activation, r.activation)
+    assert np.allclose(restored.baseline_activation, r.baseline_activation)

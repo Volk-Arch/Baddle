@@ -46,6 +46,7 @@ class Substrate:
         seed: int = 42,
         sync_time_to_now: bool = False,
         biology_couplings: bool = True,
+        subtractive_cortex: bool = False,
     ) -> "Substrate":
         """Cold-start substrate. WaveObserver wired к PhaseMemory.
 
@@ -54,8 +55,11 @@ class Substrate:
         False → random Gaussian baseline.
 
         cortical_resonator (V1 N=64 port) — multi-modal phase substrate
-        parallel to body[3]. 24 input channels (text/HRV/audio/video slots)
-        + 3 time channels (circadian/ultradian/infradian).
+        parallel to body[3]. 24 input channels + 3 time channels.
+
+        subtractive_cortex=True → Koenig-Robert et al (2024) paradigm POC:
+        baseline noise активность, top-down inhibition sculpts coherent pattern.
+        Flips Dale's law к 20E/80I (cortical reality). См. core/cortical_resonator.
         """
         memory = PhaseMemory()
         if biology_couplings:
@@ -69,7 +73,9 @@ class Substrate:
             wave_observer=WaveObserver(memory=memory),
             timewaves=TimeWaves(sync_to_now=sync_time_to_now),
             phase_memory=memory,
-            cortical_resonator=CorticalResonator(seed=seed),
+            cortical_resonator=CorticalResonator(
+                seed=seed, subtractive=subtractive_cortex,
+            ),
         )
 
     def to_dict(self) -> dict:

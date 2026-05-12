@@ -1131,6 +1131,13 @@ class Runtime:
                     cooldown_seconds=self.curiosity_cooldown_seconds,
                 ),
             },
+            "cortical": {
+                "subtractive": self.substrate.cortical_resonator.subtractive,
+                "n_units": self.substrate.cortical_resonator.n_units,
+                "coherence": self.substrate.cortical_resonator.coherence(),
+                "active_coherence": self.substrate.cortical_resonator.active_coherence(),
+                "active_units": self.substrate.cortical_resonator.active_unit_count(),
+            },
         }
 
     def _curiosity_score(self) -> float:

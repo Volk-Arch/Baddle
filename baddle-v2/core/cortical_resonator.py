@@ -39,9 +39,26 @@ class CorticalResonator:
         n_units: int = 64,
         n_input_channels: int = 24,
         n_time_channels: int = 3,
-        excitatory_ratio: float = 0.8,
+        excitatory_ratio: float | None = None,
         seed: int = 42,
+        subtractive: bool = False,
+        baseline_activation: tuple[float, float] = (0.6, 1.0),
     ):
+        """Build cortical resonator.
+
+        `subtractive=True` — Koenig-Robert et al (2024) paradigm. Substrate
+        starts с high baseline noise (default activation ~0.6-1.0). Top-down
+        channels INHIBIT non-matching units (via channel-phase misalignment).
+        «Image» = coherent activation pattern of unsuppressed units.
+
+        В subtractive mode default `excitatory_ratio` flips к 0.2 (20E/80I —
+        cortical reality: inhibitory interneurons dominate). User override
+        via explicit excitatory_ratio kwarg.
+        """
+        self.subtractive = bool(subtractive)
+        if excitatory_ratio is None:
+            excitatory_ratio = 0.2 if self.subtractive else 0.8
+
         rng = np.random.default_rng(seed)
         self.n_units = n_units
         self.n_input_channels = n_input_channels
@@ -54,6 +71,14 @@ class CorticalResonator:
         # 1/√(2π) ≈ 0.4 — physical convention для standard normal density peak height.
         self.intrinsic_velocity = rng.standard_normal(n_units) / np.sqrt(2 * np.pi)
 
+        # Baseline activation — high noise default (subtractive paradigm:
+        # baseline noise gets sculpted by inhibition). In additive mode unused.
+        self.baseline_activation = rng.uniform(
+            baseline_activation[0], baseline_activation[1], n_units,
+        )
+        # Current activation (gated by inhibition each tick в subtractive mode)
+        self.activation = self.baseline_activation.copy()
+
         # Cross-time STDP tracking
         self.prev_phases = self.phases.copy()
         self.prev_channel_phases = np.zeros(self.n_channels)
@@ -63,7 +88,7 @@ class CorticalResonator:
         self.is_excitatory = rng.uniform(0, 1, n_units) < excitatory_ratio
         self._sign = np.where(self.is_excitatory, 1.0, -1.0)
 
-        # W_in — channel sensory drive, all positive (excitatory thalamic relay)
+        # W_in — channel sensory drive
         self.W_in = (np.abs(rng.standard_normal((n_units, self.n_channels)))
                       / np.sqrt(self.n_channels))
 
@@ -74,15 +99,12 @@ class CorticalResonator:
         np.fill_diagonal(self.W_internal, 0)
 
         # Ring topology + Gaussian distance locality mask
-        # Cortical microcircuit reality: neurons connect spatially, не all-to-all.
         angles = np.arange(n_units) * 2 * np.pi / n_units
         diffs = np.abs(angles[None, :] - angles[:, None])
-        diffs = np.minimum(diffs, 2 * np.pi - diffs)  # ring wrap
+        diffs = np.minimum(diffs, 2 * np.pi - diffs)
         char_length = np.sqrt(n_units) * (2 * np.pi / n_units)
         self.locality_mask = np.exp(-0.5 * (diffs / char_length) ** 2)
         np.fill_diagonal(self.locality_mask, 0)
-
-        # Apply mask к initial W_internal — distant connections fade
         self.W_internal = self.W_internal * self.locality_mask
 
         # Plasticity timescale ratio — 1/√N
@@ -113,6 +135,20 @@ class CorticalResonator:
         ext_drive = (self.W_in * ch_distinct).sum(axis=1)
         int_drive = (self.W_internal * int_distinct).sum(axis=1)
         drive = self.intrinsic_velocity + ext_drive + int_drive
+
+        # 2b. Subtractive paradigm (Koenig-Robert et al 2024):
+        # Top-down channels INHIBIT non-matching units via misalignment.
+        # activation = baseline_noise − inhibition (clipped к [0, 1]).
+        # Phase advance gated by activation — silent units freeze.
+        # «Image» = coherent activation pattern of unsuppressed units.
+        if self.subtractive:
+            ch_diff = channel_phases[None, :] - self.phases[:, None]
+            misalignment = (1.0 - np.cos(ch_diff)) / 2.0  # [0, 1] per pair
+            inhibition = (np.abs(self.W_in) * misalignment).sum(axis=1)
+            self.activation = np.clip(
+                self.baseline_activation - inhibition, 0.0, 1.0,
+            )
+            drive = drive * self.activation
 
         # 3. collapse — phase advances by drive (стабилизация). No dt — single tick = single event.
         self.phases = (self.phases + drive) % (2 * np.pi)
@@ -187,6 +223,27 @@ class CorticalResonator:
         """
         return np.sort(self.phases)
 
+    def active_unit_count(self, threshold: float = 0.3) -> int:
+        """Number of units с activation > threshold (subtractive paradigm).
+
+        Sparse output expected: только units that survive top-down inhibition.
+        In additive mode (subtractive=False), activation stays at baseline →
+        most units active.
+        """
+        return int(np.sum(self.activation > threshold))
+
+    def active_coherence(self, threshold: float = 0.3) -> float:
+        """Kuramoto order parameter computed only on active units.
+
+        Subtractive paradigm: «image» is the coherent pattern of unsuppressed
+        units. Activity-gated coherence ignores frozen (suppressed) phases.
+        Returns 0 if no units active.
+        """
+        mask = self.activation > threshold
+        if not mask.any():
+            return 0.0
+        return float(np.abs(np.exp(1j * self.phases[mask]).mean()))
+
     def relation_strength(self) -> dict:
         """Holography signal: ||W|| показывает накопленную связность."""
         return {
@@ -203,6 +260,7 @@ class CorticalResonator:
             "n_units": int(self.n_units),
             "n_input_channels": int(self.n_input_channels),
             "n_time_channels": int(self.n_time_channels),
+            "subtractive": bool(self.subtractive),
             "phases": self.phases.tolist(),
             "prev_phases": self.prev_phases.tolist(),
             "prev_channel_phases": self.prev_channel_phases.tolist(),
@@ -212,6 +270,8 @@ class CorticalResonator:
             "is_excitatory": self.is_excitatory.tolist(),
             "sign": self._sign.tolist(),
             "locality_mask": self.locality_mask.tolist(),
+            "baseline_activation": self.baseline_activation.tolist(),
+            "activation": self.activation.tolist(),
             "first_step": bool(self._first_step),
         }
 
@@ -222,6 +282,7 @@ class CorticalResonator:
         inst.n_units = int(d["n_units"])
         inst.n_input_channels = int(d["n_input_channels"])
         inst.n_time_channels = int(d["n_time_channels"])
+        inst.subtractive = bool(d.get("subtractive", False))
         inst.phases = np.asarray(d["phases"], dtype=float)
         inst.prev_phases = np.asarray(d["prev_phases"], dtype=float)
         inst.prev_channel_phases = np.asarray(d["prev_channel_phases"], dtype=float)
@@ -231,6 +292,18 @@ class CorticalResonator:
         inst.is_excitatory = np.asarray(d["is_excitatory"], dtype=bool)
         inst._sign = np.asarray(d["sign"], dtype=float)
         inst.locality_mask = np.asarray(d["locality_mask"], dtype=float)
+        base = d.get("baseline_activation")
+        inst.baseline_activation = (
+            np.asarray(base, dtype=float)
+            if base is not None
+            else np.ones(inst.n_units) * 0.8
+        )
+        act = d.get("activation")
+        inst.activation = (
+            np.asarray(act, dtype=float)
+            if act is not None
+            else inst.baseline_activation.copy()
+        )
         inst._first_step = bool(d["first_step"])
         inst._plasticity_scale = 1.0 / np.sqrt(inst.n_units)
         return inst
