@@ -253,19 +253,40 @@ def run_rem_cycle(
     substrate: Any,
     state: Any,
     *,
+    skip_wave_replay: bool = False,
     skip_emotional: bool = False,
     skip_creative: bool = False,
     skip_pruning: bool = False,
+    n_replays: int = 5,
+    replay_ticks: int = 20,
 ) -> dict:
-    """Full REM cycle: emotional → creative → pruning.
+    """Full REM cycle: wave replay → emotional → creative → pruning.
 
-    Each phase independent; failure in one не stops others. `skip_*` flags
-    allow selective firing (e.g. skip_emotional=True if no LLM available —
-    only creative + pruning execute).
+    Phase 0 (wave replay) — hippocampal SP-wave analogue. Re-experience
+    random phase_memory snapshots, Hebbian strengthens recurring patterns.
+    Pure wave, no LLM/graph dependence.
 
-    Returns dict с per-phase results.
+    Phase 1 (emotional, LLM): pump top-N confidence graph nodes.
+    Phase 2 (creative): embedding-close + path-far pairs → manual_link edges.
+    Phase 3 (pruning): Hebbian decay + content prune (low-conf + old).
+
+    `skip_*` flags allow selective firing (e.g. skip_emotional когда
+    LLM unavailable). Each phase failure isolated, не aborts cycle.
     """
     summary: dict = {}
+
+    if skip_wave_replay:
+        summary["wave_replay"] = {"skipped": True}
+    else:
+        try:
+            from core.wave_replay import replay as wave_replay_fn
+            summary["wave_replay"] = wave_replay_fn(
+                state, substrate.phase_dynamics, substrate.phase_memory,
+                n_replays=n_replays, replay_ticks=replay_ticks,
+                couplings=substrate.couplings,
+            )
+        except Exception as e:
+            summary["wave_replay"] = {"error": str(e)}
 
     if skip_emotional:
         summary["emotional"] = {"skipped": True}

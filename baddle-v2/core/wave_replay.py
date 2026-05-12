@@ -1,0 +1,108 @@
+"""Wave replay — V1 bridge.consolidate port. Hippocampal pattern reactivation.
+
+Sample random phase_memory snapshots, force state.body to recorded phases,
+run substrate forward N ticks без external input. Hebbian plasticity on
+phase coupling K + amplitude couplings w strengthens recurring patterns
+(SP wave replay — Sharp-wave ripple analogue).
+
+Triggered:
+  - REM cycle (24h burst replay, large n)
+  - Optional intermittent rest (low-rate во время tick, small n)
+
+V1 `wave_engine/bridge.py:consolidate(n_replays, replay_ticks)` ровно
+этот mechanism. V2 adapted к body phases (N=3) instead of N=64 resonator
+units. Cortical_resonator advance happens as side effect of regular tick
+loop when wave_replay called from outside tick — replay is body-only.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import numpy as np
+
+from .phase_dynamics import PhaseDynamics
+from .phase_memory import PhaseMemory
+from .state_vector import StateVector
+
+log = logging.getLogger(__name__)
+
+
+DEFAULT_N_REPLAYS = 5
+DEFAULT_REPLAY_TICKS = 20
+DEFAULT_REPLAY_LR = 0.01
+
+
+def replay(
+    state: StateVector,
+    phase_dynamics: PhaseDynamics,
+    phase_memory: PhaseMemory,
+    n_replays: int = DEFAULT_N_REPLAYS,
+    replay_ticks: int = DEFAULT_REPLAY_TICKS,
+    hebbian_lr: float = DEFAULT_REPLAY_LR,
+    couplings: Any = None,
+    rng: np.random.Generator | None = None,
+) -> dict:
+    """Replay random phase_memory snapshots — Hebbian strengthening.
+
+    Per replay:
+      1. Random snapshot sampled от phase_memory
+      2. state.body forced к snapshot.phases[:n_body]
+      3. replay_ticks of phase_dynamics.step (no external drive, sigma=0
+         — deterministic re-experience)
+      4. Hebbian update K on body phases each tick
+      5. (Optional) Hebbian update couplings.w на state.units каждый tick
+
+    Returns {"replays": int, "snapshot_ts": list[float], "ticks_per": int}.
+    """
+    if rng is None:
+        rng = np.random.default_rng()
+    if n_replays <= 0 or replay_ticks <= 0:
+        return {"replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks}
+
+    snaps = list(phase_memory._snapshots)
+    if not snaps:
+        return {"replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks}
+
+    n_body = state.body.shape[0]
+    n_total = len(snaps)
+    picks = rng.choice(
+        n_total, size=min(n_replays, n_total), replace=False,
+    )
+
+    replayed_ts: list[float] = []
+
+    for idx in picks:
+        snap = snaps[int(idx)]
+        if snap.phases.size < n_body:
+            continue
+        # Re-experience: force body phases to recorded values
+        state.body = (snap.phases[:n_body] % (2 * np.pi)).astype(float).copy()
+
+        for _ in range(replay_ticks):
+            # Advance phase substrate (no noise — biological replay is
+            # deterministic re-experience, не stochastic exploration)
+            state.body = phase_dynamics.step(state.body, dt=0.05, sigma=0.0, rng=rng)
+            # Hebbian on phase K — strengthens coupling pattern
+            phase_dynamics.hebbian_update(state.body, lr=hebbian_lr)
+            np.clip(phase_dynamics.K, -1.0, 1.0, out=phase_dynamics.K)
+            np.fill_diagonal(phase_dynamics.K, 0.0)
+            # Hebbian on amplitude couplings if provided
+            if couplings is not None and np.all(np.isfinite(state.units)):
+                couplings.hebbian_update(state.units, lr=hebbian_lr)
+                np.clip(couplings.w, -1.0, 1.0, out=couplings.w)
+                np.fill_diagonal(couplings.w, 0.0)
+        replayed_ts.append(float(snap.ts))
+
+    if replayed_ts:
+        log.info(
+            "[wave_replay] replayed %d snapshots × %d ticks",
+            len(replayed_ts), replay_ticks,
+        )
+
+    return {
+        "replays": len(replayed_ts),
+        "snapshot_ts": replayed_ts,
+        "ticks_per": replay_ticks,
+    }
