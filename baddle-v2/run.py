@@ -27,13 +27,27 @@ if __name__ == "__main__":
         "--tick-hz", type=float, default=5.0,
         help="Background tick rate (Hz). Default 5 = 200ms интервал.",
     )
+    parser.add_argument(
+        "--save-interval", type=float, default=300.0,
+        help="Auto-save interval (seconds). Default 300 = 5 минут. 0 disables.",
+    )
     args = parser.parse_args()
 
-    # Eagerly create runtime + start background tick before Flask serves
+    # Eagerly create runtime + start background tick before Flask serves.
+    # get_runtime() passes auto_load=True so previous session bundle hydrates
+    # automatically — friend-opens-2nd-time continuity.
     rt = get_runtime()
     rt.start_auto_tick(interval_seconds=1.0 / max(0.1, args.tick_hz))
+    if args.save_interval > 0:
+        rt.start_auto_save(interval_seconds=args.save_interval)
 
     try:
         app.run(host=args.host, port=args.port, debug=False, use_reloader=False)
     finally:
         rt.stop_auto_tick()
+        rt.stop_auto_save()
+        # Final save on shutdown — best effort; failures non-fatal
+        try:
+            rt.save()
+        except Exception:
+            pass

@@ -6,8 +6,11 @@ Tick = predict → MainLoop step → PE → Generator update → CounterWave app
 
 from __future__ import annotations
 
+import json
 import os
+import tempfile
 from collections import deque
+from pathlib import Path
 from typing import Any, Optional
 
 from adapters.hrv_simulator import HRVSimulator
@@ -47,6 +50,21 @@ def _default_llm_config() -> LLMConfig:
     )
 
 
+# Persistence — single bundled JSON file. Default lives in baddle-v2/data/
+# (gitignored). Override via BADDLE_DATA_PATH или explicit Runtime(data_path=).
+_BADDLE_V2_ROOT = Path(__file__).resolve().parent.parent
+_DEFAULT_DATA_PATH = _BADDLE_V2_ROOT / "data" / "baddle.json"
+BUNDLE_VERSION = "baddle-v2.0"
+
+
+def default_data_path() -> Path:
+    """Resolve persistence path: env override → packaged default."""
+    env = os.environ.get("BADDLE_DATA_PATH", "").strip()
+    if env:
+        return Path(env).expanduser().resolve()
+    return _DEFAULT_DATA_PATH
+
+
 class Runtime:
     """Bundles все runtime components. Singleton-style (one per UI session)."""
 
@@ -54,10 +72,23 @@ class Runtime:
         self,
         llm_config: LLMConfig | None = None,
         subtractive_cortex: bool = True,
+        data_path: str | Path | None = None,
+        auto_load: bool = False,
     ):
         """Runtime bundling. `subtractive_cortex=True` default — Koenig-Robert
         et al 2024 paradigm (baseline noise sculpted by top-down inhibition).
         Set False для additive / V1 paradigm.
+
+        Persistence:
+            data_path — bundle file для save/load. If None и auto_load=True,
+                uses default_data_path() (`baddle-v2/data/baddle.json` или
+                BADDLE_DATA_PATH env override).
+            auto_load — if True и file exists, hydrate substrate+graph+loop
+                от bundle после fresh construction. Mismatched version
+                или corrupted file → warning + fresh fallback.
+
+        Tests typically pass auto_load=False (default) для clean isolation.
+        Production launcher (run.py) wires data_path + auto_load=True.
         """
         self.substrate = Substrate.fresh(
             subtractive_cortex=subtractive_cortex,
@@ -160,6 +191,243 @@ class Runtime:
         self.CORTICAL_TEXT_SLOTS = (0, 8)
         self.CORTICAL_HRV_SLOTS = (8, 11)
         self.CORTICAL_AUDIO_SLOTS = (11, 19)
+
+        # Persistence — single bundled JSON. None disables save/load wiring,
+        # т.е. caller never persists anything.
+        self.data_path: Optional[Path] = (
+            Path(data_path).expanduser().resolve() if data_path is not None
+            else (default_data_path() if auto_load else None)
+        )
+        self._last_save_ts: Optional[float] = None
+        self._last_load_ts: Optional[float] = None
+        self._last_save_error: Optional[str] = None
+        self._save_thread: Optional[Any] = None
+        self._save_stop_event: Optional[Any] = None
+        self.auto_save_interval_seconds: float = 300.0
+        if auto_load and self.data_path is not None and self.data_path.exists():
+            try:
+                self._load_from_file(self.data_path)
+            except Exception as e:  # corrupted, version mismatch, schema drift
+                self._last_save_error = f"auto-load failed: {e}"
+
+    # ── Persistence ──────────────────────────────────────────────────────
+
+    def _bundle(self) -> dict:
+        """Serialize Substrate + ActionGraph + loop snapshot into single dict.
+
+        State vector S is NOT persisted — substrate re-settles в landscape
+        each tick. Transient buffers (_recent_events, _tick_history,
+        _posterior_history) also skipped — re-build naturally от ticks.
+
+        -inf sentinel for `last_seen_ts` written как None — standards-compliant
+        JSON (Python's json module would emit non-standard `-Infinity`).
+        """
+        import math
+        import time as _time
+
+        last_seen = float(self.loop._last_seen_ts)
+        last_seen_serial = last_seen if math.isfinite(last_seen) else None
+        return {
+            "version": BUNDLE_VERSION,
+            "saved_at": _time.time(),
+            "soul": self.substrate.to_dict(),
+            "graph": self.graph.to_dict(),
+            "loop": {
+                "ts": float(self.loop.ts),
+                "tick_count": int(self.loop.tick_count),
+                "last_seen_ts": last_seen_serial,
+            },
+        }
+
+    def save(self, path: str | Path | None = None) -> dict[str, Any]:
+        """Atomic JSON write of substrate + graph + loop snapshot.
+
+        Returns {ok, path, bytes, saved_at} или {ok: False, error}.
+        Path resolution: explicit arg → self.data_path → default_data_path().
+        """
+        target = (
+            Path(path).expanduser().resolve() if path is not None
+            else (self.data_path or default_data_path())
+        )
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = self._bundle()
+            payload = json.dumps(data, ensure_ascii=False, indent=2)
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8",
+                dir=target.parent, delete=False, suffix=".tmp",
+            ) as tmp:
+                tmp.write(payload)
+                tmp_path = tmp.name
+            os.replace(tmp_path, target)
+            self._last_save_ts = data["saved_at"]
+            self._last_save_error = None
+            # Remember path for subsequent saves
+            if self.data_path is None:
+                self.data_path = target
+            return {
+                "ok": True,
+                "path": str(target),
+                "bytes": len(payload.encode("utf-8")),
+                "saved_at": data["saved_at"],
+            }
+        except Exception as e:
+            self._last_save_error = str(e)
+            return {"ok": False, "error": str(e), "path": str(target)}
+
+    def _load_from_file(self, path: str | Path) -> None:
+        """Hydrate substrate + graph + loop от bundle file. Raises на mismatch.
+
+        Mutates self in-place — must be called после __init__ has built
+        Substrate.fresh() etc. (Substrate.from_dict + ActionGraph.from_dict
+        each rebuild their own sub-state from scratch.)
+        """
+        import time as _time
+        source = Path(path).expanduser().resolve()
+        with source.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+        version = data.get("version")
+        if version != BUNDLE_VERSION:
+            raise ValueError(
+                f"Bundle version mismatch: file={version!r}, "
+                f"current={BUNDLE_VERSION!r}"
+            )
+        # Substrate.from_dict raises ValueError on soul version mismatch.
+        new_substrate = Substrate.from_dict(data["soul"])
+        new_graph = ActionGraph.from_dict(data["graph"])
+        loop_data = data.get("loop", {})
+
+        # Mutate in place — preserve wirings (MainLoop.substrate reference,
+        # Dispatcher.graph reference). Field-by-field replace.
+        self.substrate.posteriors = new_substrate.posteriors
+        self.substrate.couplings = new_substrate.couplings
+        self.substrate.phase_dynamics = new_substrate.phase_dynamics
+        self.substrate.wave_observer = new_substrate.wave_observer
+        self.substrate.timewaves = new_substrate.timewaves
+        self.substrate.phase_memory = new_substrate.phase_memory
+        self.substrate.cortical_resonator = new_substrate.cortical_resonator
+        # Restore graph nodes/edges into existing instance
+        self.graph.nodes = new_graph.nodes
+        self.graph.edges = new_graph.edges
+        # Loop continuity. last_seen_ts may be None (serialized sentinel) →
+        # restore -inf so first sensor reading «from epoch» counts as new.
+        self.loop.ts = float(loop_data.get("ts", 0.0))
+        self.loop.tick_count = int(loop_data.get("tick_count", 0))
+        raw_last_seen = loop_data.get("last_seen_ts")
+        self.loop._last_seen_ts = (
+            float(raw_last_seen) if raw_last_seen is not None
+            else -float("inf")
+        )
+        self.data_path = source
+        self._last_load_ts = _time.time()
+
+    def load(self, path: str | Path | None = None) -> dict[str, Any]:
+        """Public load. Errors caught + reported в return dict."""
+        target = (
+            Path(path).expanduser().resolve() if path is not None
+            else (self.data_path or default_data_path())
+        )
+        if not target.exists():
+            return {"ok": False, "error": "file not found", "path": str(target)}
+        try:
+            self._load_from_file(target)
+            return {
+                "ok": True,
+                "path": str(target),
+                "loaded_at": self._last_load_ts,
+            }
+        except Exception as e:
+            self._last_save_error = f"load failed: {e}"
+            return {"ok": False, "error": str(e), "path": str(target)}
+
+    def reset(self, subtractive_cortex: bool = True) -> dict[str, Any]:
+        """Blow away learned state — fresh substrate + empty graph + zeroed loop.
+
+        Persistence file untouched until next save. Useful для «start over»
+        в UI без killing server.
+        """
+        self.substrate = Substrate.fresh(
+            subtractive_cortex=subtractive_cortex,
+            sync_time_to_now=True,
+        )
+        self.graph = ActionGraph()
+        # Re-wire loop substrate reference + reset clock
+        self.loop.substrate = self.substrate
+        self.loop.ts = 0.0
+        self.loop.tick_count = 0
+        self.loop._last_seen_ts = -float("inf")
+        # Re-wire dispatcher → fresh graph
+        self.dispatcher.graph = self.graph
+        # Clear transient buffers
+        self._recent_events.clear()
+        self._recent_interventions.clear()
+        self._tick_history.clear()
+        self._posterior_history.clear()
+        self._last_collapse_ts = None
+        self._last_collapse_summary = {}
+        self._last_rem_run_ts = -float("inf")
+        self._last_rem_summary = {}
+        return {"ok": True}
+
+    def persistence_status(self) -> dict[str, Any]:
+        """Snapshot для UI: path, exists, last save/load times, age."""
+        import time as _time
+        path = self.data_path or default_data_path()
+        exists = path.exists()
+        bytes_on_disk = path.stat().st_size if exists else 0
+        now = _time.time()
+        return {
+            "path": str(path),
+            "exists": exists,
+            "bytes": bytes_on_disk,
+            "last_save_ts": self._last_save_ts,
+            "last_save_age_seconds": (
+                now - self._last_save_ts if self._last_save_ts else None
+            ),
+            "last_load_ts": self._last_load_ts,
+            "last_error": self._last_save_error,
+            "auto_save_running": (
+                self._save_thread is not None and self._save_thread.is_alive()
+            ),
+            "auto_save_interval_seconds": float(self.auto_save_interval_seconds),
+        }
+
+    def start_auto_save(self, interval_seconds: float = 300.0) -> None:
+        """Spawn daemon thread saving substrate каждые N seconds.
+
+        Idempotent — no-op if уже running. Default 5 min. Call от run.py;
+        tests typically skip (explicit .save() in roundtrip suites).
+        """
+        import threading
+        import time as _time
+
+        if self._save_thread is not None and self._save_thread.is_alive():
+            return
+        self.auto_save_interval_seconds = float(max(10.0, interval_seconds))
+        self._save_stop_event = threading.Event()
+
+        def _loop() -> None:
+            # Initial delay so first save isn't competing с startup ticks
+            self._save_stop_event.wait(timeout=self.auto_save_interval_seconds)
+            while not self._save_stop_event.is_set():
+                try:
+                    self.save()
+                except Exception:
+                    pass  # don't kill the thread on single failure
+                self._save_stop_event.wait(
+                    timeout=self.auto_save_interval_seconds,
+                )
+
+        self._save_thread = threading.Thread(
+            target=_loop, daemon=True, name="baddle-auto-save",
+        )
+        self._save_thread.start()
+
+    def stop_auto_save(self) -> None:
+        """Signal background save thread to exit. Daemon — process exit also kills."""
+        if self._save_stop_event is not None:
+            self._save_stop_event.set()
+        self._save_thread = None
 
     def _set_cortical_input_slot(
         self, start: int, end: int, phases: "np.ndarray",

@@ -24,7 +24,9 @@ _runtime: Runtime | None = None
 def get_runtime() -> Runtime:
     global _runtime
     if _runtime is None:
-        _runtime = Runtime()
+        # auto_load=True so friend-opens-2nd-time hydrates от data/baddle.json
+        # if it exists. Missing file → fresh substrate, never raises.
+        _runtime = Runtime(auto_load=True)
     return _runtime
 
 
@@ -647,6 +649,45 @@ def api_imagine():
 def api_sync_error():
     """Free energy F + recent PE trajectory + balance — substrate health metric."""
     return jsonify(get_runtime().sync_error())
+
+
+# ── Persistence ──────────────────────────────────────────────────────────
+
+
+@app.route("/api/persistence", methods=["GET"])
+def api_persistence_status():
+    """Save/load status: path, exists, last save age, bytes."""
+    return jsonify(get_runtime().persistence_status())
+
+
+@app.route("/api/save", methods=["POST"])
+def api_save():
+    """Atomic dump of substrate + graph + loop snapshot. Body {path?}."""
+    data = request.get_json(silent=True) or {}
+    path = data.get("path")
+    result = get_runtime().save(path=path)
+    return jsonify(result), (200 if result.get("ok") else 500)
+
+
+@app.route("/api/load", methods=["POST"])
+def api_load():
+    """Hydrate substrate + graph + loop от saved bundle. Body {path?}."""
+    data = request.get_json(silent=True) or {}
+    path = data.get("path")
+    result = get_runtime().load(path=path)
+    return jsonify(result), (200 if result.get("ok") else 404)
+
+
+@app.route("/api/reset", methods=["POST"])
+def api_reset():
+    """Blow away learned state — fresh substrate + empty graph + zero clock.
+
+    File on disk untouched. Caller must confirm by sending {confirm: true}.
+    """
+    data = request.get_json(silent=True) or {}
+    if not data.get("confirm"):
+        return jsonify({"ok": False, "error": "missing confirm=true"}), 400
+    return jsonify(get_runtime().reset())
 
 
 @app.route("/api/metrics")

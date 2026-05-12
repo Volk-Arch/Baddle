@@ -1640,6 +1640,84 @@ async function refreshLlmStatus() {
   }
 }
 
+// ── Persistence (save/load substrate + graph) ────────────────────────────
+
+function _formatAge(seconds) {
+  if (seconds == null) return null;
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return s + 'с';
+  if (s < 3600) return Math.round(s / 60) + 'м';
+  if (s < 86400) return Math.round(s / 3600) + 'ч';
+  return Math.round(s / 86400) + 'д';
+}
+
+async function refreshSaveStatus() {
+  const btn = document.getElementById('save-soul');
+  const status = document.getElementById('save-status');
+  if (!btn || !status) return;
+  try {
+    const r = await fetch('/api/persistence');
+    const d = await r.json();
+    btn.classList.remove('is-saving', 'is-saved', 'is-error', 'is-dirty');
+    if (d.last_error) {
+      btn.classList.add('is-error');
+      status.textContent = '⚠';
+      btn.title = 'Ошибка: ' + d.last_error;
+      return;
+    }
+    const ageStr = _formatAge(d.last_save_age_seconds);
+    if (ageStr) {
+      btn.classList.add('is-saved');
+      status.textContent = ageStr;
+      btn.title = `Сохранено ${ageStr} назад → ${d.path}`;
+    } else if (d.exists) {
+      status.textContent = '↻';
+      btn.title = `Файл существует, не сохранялся в этой сессии → ${d.path}`;
+    } else {
+      status.textContent = '—';
+      btn.title = `Не сохранено → ${d.path}`;
+    }
+  } catch (e) {
+    btn.classList.add('is-error');
+    status.textContent = '⚠';
+  }
+}
+
+async function saveSoul() {
+  const btn = document.getElementById('save-soul');
+  const status = document.getElementById('save-status');
+  if (!btn || !status) return;
+  btn.classList.remove('is-saved', 'is-error', 'is-dirty');
+  btn.classList.add('is-saving');
+  status.textContent = '…';
+  try {
+    const r = await fetch('/api/save', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: '{}',
+    });
+    const d = await r.json();
+    btn.classList.remove('is-saving');
+    if (d.ok) {
+      btn.classList.add('is-saved');
+      const kb = Math.round((d.bytes || 0) / 1024);
+      status.textContent = `✓ ${kb}кб`;
+      btn.title = `Сохранено: ${d.path} (${kb} КБ)`;
+      // Refresh shortly to switch from "✓" к "Ns ago" relative format
+      setTimeout(refreshSaveStatus, 2500);
+    } else {
+      btn.classList.add('is-error');
+      status.textContent = '⚠';
+      btn.title = 'Ошибка: ' + (d.error || 'unknown');
+    }
+  } catch (e) {
+    btn.classList.remove('is-saving');
+    btn.classList.add('is-error');
+    status.textContent = '⚠';
+    btn.title = 'Ошибка: ' + e.message;
+  }
+}
+
 async function saveConfig() {
   const data = {
     api_url: document.getElementById('cfg-url').value.trim(),
@@ -1684,6 +1762,9 @@ function closeSettings() {
   document.getElementById('settings-modal').setAttribute('hidden', '');
 }
 document.getElementById('settings-toggle').addEventListener('click', openSettings);
+
+const saveSoulBtn = document.getElementById('save-soul');
+if (saveSoulBtn) saveSoulBtn.addEventListener('click', saveSoul);
 document.getElementById('settings-close').addEventListener('click', closeSettings);
 document.querySelector('#settings-modal .modal-backdrop')
   .addEventListener('click', closeSettings);
@@ -1777,8 +1858,13 @@ loadLastResponse();
 loadThinkingStream();
 refreshState();
 refreshLlmStatus();
+refreshSaveStatus();
 loadCorticalForAvatar();
 startAvatarAnimation();
+
+// Poll save status every 15s — shows «saved Nm ago» drifting up;
+// background auto-save thread refreshes it каждые 5 минут.
+setInterval(refreshSaveStatus, 15000);
 
 // Poll state every 1s while background tick runs on server.
 // Reflects continuous substrate evolution without manual ticks.
