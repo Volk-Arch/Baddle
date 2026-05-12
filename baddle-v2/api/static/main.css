@@ -419,6 +419,63 @@ h2 {
   font-size: 10px;
 }
 
+/* ── Memory timeline (V1 dashboard parity) ──────────────────────────── */
+
+#memory-timeline-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: 360px;
+  overflow-y: auto;
+  font-size: 11px;
+}
+.memory-row {
+  display: grid;
+  grid-template-columns: 60px 80px 1fr 80px;
+  gap: 8px;
+  padding: 4px 10px;
+  margin: 2px 0;
+  border-left: 2px solid var(--border);
+  border-radius: 4px;
+  align-items: baseline;
+  transition: background 0.15s, border-color 0.15s;
+}
+.memory-row:hover {
+  background: var(--bg-elev-2);
+  border-left-color: var(--accent);
+}
+.memory-age {
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.memory-kind {
+  font-size: 10px;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+.memory-text {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: break-all;
+}
+.memory-source {
+  font-size: 10px;
+  color: var(--text-faint);
+  text-align: right;
+}
+.mem-src-user { color: #6db3f2; }
+.mem-src-stream { color: #9b88e8; }
+.mem-src-book { color: #f2c46d; }
+
+.metric-sub {
+  font-size: 10px;
+  color: var(--text-faint);
+  margin-top: 2px;
+}
+
 /* ── Timeline ───────────────────────────────────────────────────────── */
 
 #timeline-list {

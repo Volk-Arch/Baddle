@@ -334,6 +334,48 @@ def api_wave_spontaneous():
     return jsonify({"emission": get_runtime().spontaneous()})
 
 
+@app.route("/api/memory/timeline")
+def api_memory_timeline():
+    """V1 dashboard memory timeline — chronological list of text-bound
+    PhaseMemory entries. Params:
+      limit (1..500, default 80) — max entries returned (newest first)
+      kind — filter by snap.context.kind (word/sentence/...)
+      source — filter by snap.context.source
+
+    Returns {total, entries: [{ts, age, text, source, kind}, ...]}.
+    """
+    rt = get_runtime()
+    limit = max(1, min(500, int(request.args.get("limit", 80))))
+    kind_filter = request.args.get("kind", "").strip()
+    source_filter = request.args.get("source", "").strip()
+
+    now = rt.loop.ts
+    snaps = list(rt.substrate.phase_memory._snapshots)
+    text_bound = []
+    for snap in snaps:
+        ctx = snap.context or {}
+        text = ctx.get("text")
+        if not text:
+            continue
+        if kind_filter and str(ctx.get("kind", "")) != kind_filter:
+            continue
+        if source_filter and str(ctx.get("source", "")) != source_filter:
+            continue
+        text_bound.append({
+            "ts": float(snap.ts),
+            "age_seconds": float(max(0.0, now - snap.ts)),
+            "text": str(text)[:200],
+            "source": str(ctx.get("source", "")),
+            "kind": str(ctx.get("kind", "")),
+        })
+    # Newest first
+    text_bound.sort(key=lambda e: e["ts"], reverse=True)
+    return jsonify({
+        "total": len(text_bound),
+        "entries": text_bound[:limit],
+    })
+
+
 @app.route("/api/imagine", methods=["POST"])
 def api_imagine():
     """G6: sample N rollouts from current state. Body: {n_steps?, n_samples?, sigma?}."""

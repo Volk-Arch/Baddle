@@ -282,6 +282,19 @@
           <h2>Activity timeline <span class="muted" id="timeline-meta"></span></h2>
           <ul id="timeline-list"></ul>
         </section>
+
+        <section id="memory-timeline-panel" class="full-width">
+          <h2>Memory timeline <span class="muted" id="memory-timeline-meta">text-bound PhaseMemory entries · newest first</span></h2>
+          <div class="filter-row">
+            <button class="filter-btn active" data-memory-filter="all">all</button>
+            <button class="filter-btn" data-memory-filter="word">word</button>
+            <button class="filter-btn" data-memory-filter="sentence">sentence</button>
+            <button class="filter-btn" data-memory-filter="user">user</button>
+            <button class="filter-btn" data-memory-filter="book">book</button>
+            <button class="filter-btn" data-memory-filter="stream">stream</button>
+          </div>
+          <ul id="memory-timeline-list"></ul>
+        </section>
       </div>
     </section>
 
@@ -306,6 +319,15 @@
             <div class="metric-tile">
               <div class="metric-label">Tick</div>
               <div class="metric-value" id="metrics-tick">—</div>
+            </div>
+            <div class="metric-tile">
+              <div class="metric-label">Memory</div>
+              <div class="metric-value" id="metrics-memory">—</div>
+            </div>
+            <div class="metric-tile">
+              <div class="metric-label">Last collapse</div>
+              <div class="metric-value" id="metrics-last-collapse">—</div>
+              <div class="metric-sub" id="metrics-last-collapse-meta"></div>
             </div>
           </div>
           <svg id="F-trend-svg" viewBox="0 0 400 80" preserveAspectRatio="none"

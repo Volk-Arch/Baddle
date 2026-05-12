@@ -553,12 +553,13 @@ const BODY_PHASE_COLORS = ['#22d3ee', '#f87171', '#a78bfa'];
 
 async function loadWave() {
   try {
-    const [stateR, thR, tlR, cR, wtR] = await Promise.all([
+    const [stateR, thR, tlR, cR, wtR, mtR] = await Promise.all([
       fetch('/api/state'),
       fetch('/api/wave-thoughts?limit=30'),
       fetch('/api/timeline?limit=50'),
       fetch('/api/couplings'),
       fetch('/api/wave/thinking?top_k=5'),
+      fetch('/api/memory/timeline?limit=80'),
     ]);
     const stateD = await stateR.json();
     renderCone(stateD);
@@ -572,7 +573,59 @@ async function loadWave() {
     const cD = await cR.json();
     renderWHeatmap(cD.w || []);
     renderWaveThinking(await wtR.json());
+    const mtD = await mtR.json();
+    lastMemoryTimeline = mtD.entries || [];
+    renderMemoryTimeline();
   } catch (e) { console.error(e); }
+}
+
+let lastMemoryTimeline = [];
+let memoryFilter = 'all';
+
+function renderMemoryTimeline() {
+  const list = document.getElementById('memory-timeline-list');
+  const meta = document.getElementById('memory-timeline-meta');
+  if (!list) return;
+  let entries = lastMemoryTimeline;
+  if (memoryFilter !== 'all') {
+    entries = entries.filter(e => e.kind === memoryFilter || e.source === memoryFilter);
+  }
+  if (meta) {
+    meta.textContent = `${entries.length} of ${lastMemoryTimeline.length} · newest first`;
+  }
+  list.innerHTML = '';
+  if (!entries.length) {
+    const li = document.createElement('li');
+    li.className = 'muted';
+    li.style.padding = '8px';
+    li.textContent = 'no text-bound memory yet';
+    list.appendChild(li);
+    return;
+  }
+  for (const e of entries.slice(0, 80)) {
+    const li = document.createElement('li');
+    li.className = 'memory-row';
+    const age = e.age_seconds;
+    const ageStr = age < 60 ? `${Math.round(age)}s` :
+                    age < 3600 ? `~${Math.round(age / 60)}m` :
+                    age < 86400 ? `~${Math.round(age / 3600)}h` :
+                    `~${Math.round(age / 86400)}d`;
+    const srcCls = e.source === 'user_input' ? 'mem-src-user' :
+                    e.source === 'stream' ? 'mem-src-stream' :
+                    e.source === 'book' || e.source === 'pushkin' ? 'mem-src-book' : '';
+    li.innerHTML = `
+      <span class="memory-age">${ageStr}</span>
+      <span class="memory-kind">${escapeHtml(e.kind || '?')}</span>
+      <span class="memory-text">${escapeHtml(e.text)}</span>
+      <span class="memory-source ${srcCls}">${escapeHtml(e.source || '')}</span>
+    `;
+    list.appendChild(li);
+  }
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 async function feedBookText() {
@@ -773,6 +826,31 @@ function renderMetrics(m, traj) {
   if (elPe) elPe.textContent = typeof se.pe_mean === 'number' ? se.pe_mean.toFixed(3) : '—';
   if (elBal) elBal.textContent = typeof se.balance === 'number' ? se.balance.toFixed(3) : '—';
   if (elTick) elTick.textContent = m.tick_count;
+
+  // V1 dashboard: memory size + last consolidation surface
+  const elMem = document.getElementById('metrics-memory');
+  if (elMem) elMem.textContent = typeof m.phase_memory_size === 'number' ? m.phase_memory_size : '—';
+  const elLC = document.getElementById('metrics-last-collapse');
+  const elLCMeta = document.getElementById('metrics-last-collapse-meta');
+  if (elLC) {
+    if (m.last_collapse && typeof m.last_collapse.age_seconds === 'number') {
+      const age = m.last_collapse.age_seconds;
+      const ageStr = age < 60 ? `${Math.round(age)}s` :
+                      age < 3600 ? `~${Math.round(age / 60)}m` :
+                      age < 86400 ? `~${Math.round(age / 3600)}h` :
+                      `~${Math.round(age / 86400)}d`;
+      elLC.textContent = `${ageStr} ago`;
+      if (elLCMeta) {
+        const s = m.last_collapse.summary || {};
+        elLCMeta.textContent = s.new_synth_count != null
+          ? `${s.new_synth_count} synth · thr=${(s.threshold || 0).toFixed(2)}`
+          : '';
+      }
+    } else {
+      elLC.textContent = 'never';
+      if (elLCMeta) elLCMeta.textContent = '— run Collapse to consolidate';
+    }
+  }
 
   // F trend chart
   const fLine = document.getElementById('F-trend-line');
@@ -1345,6 +1423,17 @@ document.querySelectorAll('[data-thought-filter]').forEach(btn => {
       b.classList.toggle('active', b.dataset.thoughtFilter === thoughtFilter)
     );
     renderThoughtsFiltered();
+  });
+});
+
+// Memory timeline filter buttons (V1 dashboard parity)
+document.querySelectorAll('[data-memory-filter]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    memoryFilter = btn.dataset.memoryFilter;
+    document.querySelectorAll('[data-memory-filter]').forEach(b =>
+      b.classList.toggle('active', b.dataset.memoryFilter === memoryFilter)
+    );
+    renderMemoryTimeline();
   });
 });
 

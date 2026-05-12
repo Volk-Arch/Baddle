@@ -87,6 +87,9 @@ class Runtime:
         # P8 briefings — separate cooldown per kind (morning/evening)
         self._last_morning_briefing_ts: float = -float("inf")
         self._last_evening_briefing_ts: float = -float("inf")
+        # V1 dashboard «Last consolidation» surface (collapse run timestamp)
+        self._last_collapse_ts: Optional[float] = None
+        self._last_collapse_summary: dict = {}
         # Background auto-tick (started via start_auto_tick(); tests don't call)
         self._tick_thread: Optional[Any] = None
         self._tick_stop_event: Optional[Any] = None
@@ -357,11 +360,19 @@ class Runtime:
         cluster again. Returns all new synth ids across passes.
         """
         self._mark_origin("autonomous")
-        return collapse_converge_fn(
+        new_ids = collapse_converge_fn(
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
             threshold=threshold, min_cluster_size=min_cluster_size,
         )
+        # V1 dashboard «Last consolidation» — surface timestamp + summary
+        self._last_collapse_ts = float(self.loop.ts)
+        self._last_collapse_summary = {
+            "new_synth_count": len(new_ids),
+            "threshold": float(threshold),
+            "min_cluster_size": int(min_cluster_size),
+        }
+        return new_ids
 
     def start_auto_tick(self, interval_seconds: float = 0.2) -> None:
         """Spawn daemon thread that calls tick(1) каждые interval_seconds.
@@ -739,6 +750,15 @@ class Runtime:
             k = itv.get("kind", "unknown")
             intv_counts[k] = intv_counts.get(k, 0) + 1
 
+        # V1 dashboard «last consolidation» — collapse run timestamp + summary
+        last_collapse = None
+        if self._last_collapse_ts is not None:
+            last_collapse = {
+                "ts": float(self._last_collapse_ts),
+                "age_seconds": float(max(0.0, self.loop.ts - self._last_collapse_ts)),
+                "summary": dict(self._last_collapse_summary),
+            }
+
         return {
             "sync_error": self.sync_error(),
             "posteriors": posteriors_detail,
@@ -750,6 +770,8 @@ class Runtime:
                 1 for n in self.graph.nodes if n.scope == "graph"
             ),
             "tick_count": self.loop.tick_count,
+            "last_collapse": last_collapse,
+            "phase_memory_size": len(self.substrate.phase_memory),
         }
 
     def sync_error(self) -> dict[str, Any]:
