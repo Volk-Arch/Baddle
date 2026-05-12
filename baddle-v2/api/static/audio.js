@@ -102,7 +102,7 @@ class BaddleAudio {
     // Master + per-channel gains (0..1). Default voices loudest, events
     // softer (already loud transients), breath moderate.
     this.masterVolume = 0.20;
-    this.channelVolumes = { voices: 0.7, events: 0.5, breath: 0.6 };
+    this.channelVolumes = { voices: 0.45, events: 0.85, breath: 0.5 };
     this._lastEventTs = -Infinity;
     this._lastChem = null;
     this._unitTimbres = [];
@@ -498,33 +498,62 @@ class BaddleAudio {
     }
 
     if (data.F) {
-      // Voiced — sawtooth carrier + parallel formant bandpass filters
-      const carrier = ctx.createOscillator();
-      carrier.type = 'sawtooth';
-      carrier.frequency.value = F0;
-      const mix = ctx.createGain();
-      mix.gain.value = 1.0;
-      const formantGains = [1.0, 0.6, 0.35];  // F1 dominant, F3 quietest
+      // Additive synthesis: чистые sine на F0 (carrier buzz) + F1/F2/F3
+      // (formants). Каждая гласная распознаваема по 3-note chord at её
+      // formant frequencies. Bandpass на sawtooth был too narrow Q,
+      // squeeze дал single buzz harmonic — не vowel character.
+      const peak = (opts && opts.peak) ? opts.peak : 0.18;
+      const attack = data.type === 'sonorant' ? 0.010 : 0.015;
+      const release = Math.min(0.05, dur * 0.5);
+
+      // Slight vibrato applied к all oscillators — organic feel
+      const vibrato = ctx.createOscillator();
+      vibrato.frequency.value = 5;
+      const vibratoBus = ctx.createGain();
+      vibratoBus.gain.value = 3;  // ±3 Hz pitch wobble
+      vibrato.connect(vibratoBus);
+
+      const formantGains = [0.55, 0.40, 0.22];  // perceptual: F1 dominant
+      const allOscs = [];
+
+      // F0 carrier (sub buzz, gives «voice» feel)
+      const f0Osc = ctx.createOscillator();
+      f0Osc.type = 'sine';
+      f0Osc.frequency.value = F0;
+      vibratoBus.connect(f0Osc.frequency);
+      const f0Gain = ctx.createGain();
+      f0Gain.gain.setValueAtTime(0, startAt);
+      f0Gain.gain.linearRampToValueAtTime(peak * 0.35, startAt + attack);
+      f0Gain.gain.setValueAtTime(peak * 0.35, startAt + dur - release);
+      f0Gain.gain.linearRampToValueAtTime(0, startAt + dur);
+      f0Osc.connect(f0Gain).connect(out);
+      allOscs.push(f0Osc);
+
+      // F1, F2, F3 — pure sines at formant frequencies
       for (let i = 0; i < data.F.length; i++) {
-        const bp = ctx.createBiquadFilter();
-        bp.type = 'bandpass';
-        bp.frequency.value = data.F[i];
-        bp.Q.value = 8 - i * 1.5;
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = data.F[i];
+        vibratoBus.connect(osc.frequency);
         const g = ctx.createGain();
-        g.gain.value = formantGains[i] || 0.3;
-        carrier.connect(bp).connect(g).connect(mix);
+        g.gain.setValueAtTime(0, startAt);
+        g.gain.linearRampToValueAtTime(
+          peak * (formantGains[i] || 0.2), startAt + attack,
+        );
+        g.gain.setValueAtTime(
+          peak * (formantGains[i] || 0.2), startAt + dur - release,
+        );
+        g.gain.linearRampToValueAtTime(0, startAt + dur);
+        osc.connect(g).connect(out);
+        allOscs.push(osc);
       }
-      const envelope = ctx.createGain();
-      const peak = (opts && opts.peak) ? opts.peak : 0.20;
-      const attack = data.type === 'sonorant' ? 0.008 : 0.012;
-      const release = Math.min(0.04, dur * 0.4);
-      envelope.gain.setValueAtTime(0, startAt);
-      envelope.gain.linearRampToValueAtTime(peak, startAt + attack);
-      envelope.gain.setValueAtTime(peak, startAt + dur - release);
-      envelope.gain.linearRampToValueAtTime(0, startAt + dur);
-      mix.connect(envelope).connect(out);
-      carrier.start(startAt);
-      carrier.stop(startAt + dur + 0.02);
+
+      vibrato.start(startAt);
+      vibrato.stop(startAt + dur + 0.05);
+      for (const o of allOscs) {
+        o.start(startAt);
+        o.stop(startAt + dur + 0.05);
+      }
       return startAt + dur;
     }
 
