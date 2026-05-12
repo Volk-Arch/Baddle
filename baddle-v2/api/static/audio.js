@@ -490,7 +490,9 @@ class BaddleAudio {
     const ctx = this.ctx;
     const data = RUSSIAN_FORMANTS[char];
     if (!data) return startAt;  // unknown char — skip
-    const dur = (opts && opts.durScale ? opts.durScale : 1) * data.dur;
+    // 1.5× по умолчанию — slower speech reads as more natural
+    const baseDurScale = (opts && opts.durScale ? opts.durScale : 1.5);
+    const dur = baseDurScale * data.dur;
     const out = this.eventsGain;
 
     if (data.type === 'silence') {
@@ -498,28 +500,28 @@ class BaddleAudio {
     }
 
     if (data.F) {
-      // Additive synthesis: чистые sine на F0 (carrier buzz) + F1/F2/F3
-      // (formants). Каждая гласная распознаваема по 3-note chord at её
-      // formant frequencies. Bandpass на sawtooth был too narrow Q,
-      // squeeze дал single buzz harmonic — не vowel character.
+      // Additive synthesis: F0 carrier buzz + F1/F2/F3 sines на formant
+      // frequencies. Distinct vowel character via F1/F2 ratio.
       const peak = (opts && opts.peak) ? opts.peak : 0.18;
-      const attack = data.type === 'sonorant' ? 0.010 : 0.015;
-      const release = Math.min(0.05, dur * 0.5);
+      // Slower attack/release — meds curve sounds less digital
+      const attack = data.type === 'sonorant' ? 0.025 : 0.035;
+      const release = Math.min(0.08, dur * 0.55);
 
-      // Slight vibrato applied к all oscillators — organic feel
+      // Vibrato + slight random pitch jitter ⇒ organic feel
       const vibrato = ctx.createOscillator();
-      vibrato.frequency.value = 5;
+      vibrato.frequency.value = 5 + (Math.random() - 0.5) * 0.5;  // ~5 Hz
       const vibratoBus = ctx.createGain();
-      vibratoBus.gain.value = 3;  // ±3 Hz pitch wobble
+      vibratoBus.gain.value = 3;
       vibrato.connect(vibratoBus);
+      // Per-phoneme small pitch jitter — different starting F0 every time
+      const jitterF0 = F0 + (Math.random() - 0.5) * 8;
 
-      const formantGains = [0.55, 0.40, 0.22];  // perceptual: F1 dominant
+      const formantGains = [0.55, 0.40, 0.22];
       const allOscs = [];
 
-      // F0 carrier (sub buzz, gives «voice» feel)
       const f0Osc = ctx.createOscillator();
       f0Osc.type = 'sine';
-      f0Osc.frequency.value = F0;
+      f0Osc.frequency.value = jitterF0;
       vibratoBus.connect(f0Osc.frequency);
       const f0Gain = ctx.createGain();
       f0Gain.gain.setValueAtTime(0, startAt);
@@ -529,11 +531,12 @@ class BaddleAudio {
       f0Osc.connect(f0Gain).connect(out);
       allOscs.push(f0Osc);
 
-      // F1, F2, F3 — pure sines at formant frequencies
+      // F1, F2, F3 + per-formant detune ±5 Hz random — inharmonicity
       for (let i = 0; i < data.F.length; i++) {
         const osc = ctx.createOscillator();
         osc.type = 'sine';
-        osc.frequency.value = data.F[i];
+        const detune = (Math.random() - 0.5) * 10;  // ±5 Hz
+        osc.frequency.value = data.F[i] + detune;
         vibratoBus.connect(osc.frequency);
         const g = ctx.createGain();
         g.gain.setValueAtTime(0, startAt);
@@ -547,6 +550,27 @@ class BaddleAudio {
         osc.connect(g).connect(out);
         allOscs.push(osc);
       }
+
+      // Breath noise floor — soft white noise filtered low-bands добавляет
+      // organic «breath» quality. ~8% of formant gain.
+      const noiseLen = Math.max(1, Math.floor(ctx.sampleRate * dur));
+      const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
+      const noiseCh = noiseBuf.getChannelData(0);
+      for (let i = 0; i < noiseLen; i++) noiseCh[i] = (Math.random() - 0.5);
+      const noiseSrc = ctx.createBufferSource();
+      noiseSrc.buffer = noiseBuf;
+      const noiseFilter = ctx.createBiquadFilter();
+      noiseFilter.type = 'lowpass';
+      noiseFilter.frequency.value = 800;
+      noiseFilter.Q.value = 0.7;
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0, startAt);
+      noiseGain.gain.linearRampToValueAtTime(peak * 0.06, startAt + attack);
+      noiseGain.gain.setValueAtTime(peak * 0.06, startAt + dur - release);
+      noiseGain.gain.linearRampToValueAtTime(0, startAt + dur);
+      noiseSrc.connect(noiseFilter).connect(noiseGain).connect(out);
+      noiseSrc.start(startAt);
+      noiseSrc.stop(startAt + dur + 0.02);
 
       vibrato.start(startAt);
       vibrato.stop(startAt + dur + 0.05);
@@ -619,11 +643,12 @@ class BaddleAudio {
     const tempo = (opts && opts.tempo) || 1.0;
     let pIdx = 0;
     let endTime = cursor;
+    const interPhonemePause = 0.015;  // 15ms — separates без сliding
     for (const ch of chars) {
       const phaseFrac = phaseArr[pIdx % phaseArr.length] / (2 * Math.PI);
       const F0 = baseF0 + (phaseFrac - 0.5) * 60;  // ±30 Hz contour
-      endTime = this._synthPhoneme(ch, cursor, F0, {durScale: 1 / tempo});
-      cursor = endTime;
+      endTime = this._synthPhoneme(ch, cursor, F0, {durScale: 1.5 / tempo});
+      cursor = endTime + interPhonemePause;
       pIdx++;
     }
     const totalSec = endTime - ctx.currentTime;
