@@ -252,11 +252,14 @@ class LLMGateway:
         rag_context = ""
         if graph is not None and text_encoder is not None and rag_top_k > 0:
             query_emb = text_encoder.encode(user_message)
+            # Exclude baddle's own outputs — prevents feedback loop where
+            # LLM mimicks past formatting quirks from accumulated responses.
             similar = graph.retrieve_similar(
                 query_emb,
                 top_k=rag_top_k,
                 min_similarity=rag_min_similarity,
                 scope="graph",
+                exclude_types={"baddle_response", "wave_response", "signal"},
             )
             if similar:
                 rag_lines = []

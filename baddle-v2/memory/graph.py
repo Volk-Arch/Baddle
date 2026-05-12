@@ -293,11 +293,14 @@ class ActionGraph:
         top_k: int = 5,
         min_similarity: float = 0.5,
         node_types: set[str] | None = None,
+        exclude_types: set[str] | None = None,
         scope: str | None = None,
     ) -> list[tuple[int, float]]:
         """Cosine similarity retrieval. Returns (node_id, similarity) sorted desc.
 
         Excludes deleted nodes implicitly. Use scope='workspace' to filter.
+        `exclude_types` blocks specific types (e.g. exclude baddle's own
+        outputs from RAG to prevent self-mimicry feedback loops).
         """
         q = np.asarray(query_embedding, dtype=float)
         results: list[tuple[int, float]] = []
@@ -307,6 +310,8 @@ class ActionGraph:
             if scope is not None and node.scope != scope:
                 continue
             if node_types is not None and node.type not in node_types:
+                continue
+            if exclude_types is not None and node.type in exclude_types:
                 continue
             if node.embedding is None:
                 continue
