@@ -87,6 +87,9 @@ class Runtime:
         # P8 briefings — separate cooldown per kind (morning/evening)
         self._last_morning_briefing_ts: float = -float("inf")
         self._last_evening_briefing_ts: float = -float("inf")
+        # REM cycle (V1 night_cycle port) — 24h emotional + creative + pruning
+        self._last_rem_run_ts: float = -float("inf")
+        self._last_rem_summary: dict = {}
         # V1 dashboard «Last consolidation» surface (collapse run timestamp)
         self._last_collapse_ts: Optional[float] = None
         self._last_collapse_summary: dict = {}
@@ -111,6 +114,81 @@ class Runtime:
         self.streaming_body_blend: float = 0.6
         self.streaming_hebbian_lr: float = 0.001
         self.streaming_dt: float = 0.05  # ts increment per streaming step
+
+        # V1 N=64 cortical resonator integration (Phase C V1 closure).
+        # Channel buffer: 24 input slots + 3 time slots = 27. Adapters write
+        # к input slots via _set_cortical_input_slot helper. TimeWaves auto-
+        # fill last 3 slots каждый tick. cortical_resonator.step() runs at
+        # tick end после all input updates.
+        import numpy as _np_init
+        self._cortical_channels: _np_init.ndarray = _np_init.zeros(
+            self.substrate.cortical_resonator.n_channels,
+        )
+        # Per-modality adapter producing N=8 phases для text input slot (0-7).
+        # Distinct от streaming_adapter которое driving body[3].
+        from adapters.phase_text import PhaseTextAdapter
+        self._cortical_text_adapter = PhaseTextAdapter(
+            n_phases=8, projection_seed=42,
+        )
+        # Audio prosody adapter — fills slot [11, 19). Caller invokes
+        # Runtime.feed_audio(waveform) к update audio channels.
+        from adapters.phase_audio import AudioPhaseAdapter
+        self._cortical_audio_adapter = AudioPhaseAdapter(n_phases=8)
+        # Slot allocation (V1 layout):
+        # [0, 8)   text
+        # [8, 11)  HRV (currently routed via Path A → body[3]; slots reserved)
+        # [11, 19) audio prosody (Phase D wires AudioPhaseAdapter)
+        # [19, 24) reserved (future video)
+        # [24, 27) time channels (circadian/ultradian/infradian) — auto-filled
+        self.CORTICAL_TEXT_SLOTS = (0, 8)
+        self.CORTICAL_HRV_SLOTS = (8, 11)
+        self.CORTICAL_AUDIO_SLOTS = (11, 19)
+
+    def _set_cortical_input_slot(
+        self, start: int, end: int, phases: "np.ndarray",
+    ) -> None:
+        """Write phases (length end-start) к cortical channel slots [start, end).
+
+        Out-of-range slots clipped; wrong-length input zero-padded или truncated.
+        Adapters call this between ticks to drive cortical resonator inputs.
+        """
+        import numpy as _np
+        n_input = self.substrate.cortical_resonator.n_input_channels
+        start = max(0, min(start, n_input))
+        end = max(start, min(end, n_input))
+        if end <= start:
+            return
+        slot_len = end - start
+        arr = _np.asarray(phases, dtype=float).flatten()
+        if arr.shape[0] >= slot_len:
+            self._cortical_channels[start:end] = arr[:slot_len] % (2 * _np.pi)
+        else:
+            self._cortical_channels[start:start + arr.shape[0]] = (
+                arr % (2 * _np.pi)
+            )
+            # Remaining slot positions keep previous values (no zero-clobber)
+
+    def feed_audio(self, waveform: "np.ndarray") -> dict:
+        """V1 audio path — waveform → cortical resonator slot [11, 19).
+
+        Encodes 6 lightweight spectral features (energy, variance, centroid,
+        ZCR, rolloff, spread) + 2 cross-terms → 8 phases в slot. Effect
+        observable next tick when cortical_resonator.step() runs.
+
+        Returns: {"slot_start": int, "slot_end": int, "phases": list[float]}.
+        """
+        import numpy as _np
+        try:
+            phases = self._cortical_audio_adapter.encode(_np.asarray(waveform))
+        except Exception:
+            phases = self._cortical_audio_adapter.encode_silent()
+        start, end = self.CORTICAL_AUDIO_SLOTS
+        self._set_cortical_input_slot(start, end, phases=phases)
+        return {
+            "slot_start": start,
+            "slot_end": end,
+            "phases": phases.tolist(),
+        }
 
     def _llm_active(self) -> bool:
         """True iff LLM gateway has BOTH api_url AND api_key configured.
@@ -231,6 +309,41 @@ class Runtime:
                             self.briefing(kind=kind)
                         except Exception:
                             pass  # don't break tick chain
+
+            # REM cycle (V1 night_cycle port) — 24h emotional + creative
+            # + pruning. Creative+pruning не require LLM; emotional skipped
+            # when LLM unavailable (uses pump → chat).
+            try:
+                from process.rem_cycle import run_rem_cycle, should_run_rem
+                if should_run_rem(
+                    self.substrate.timewaves,
+                    self._last_rem_run_ts,
+                    self.loop.ts,
+                ):
+                    self._last_rem_summary = run_rem_cycle(
+                        self.graph, pump_fn,
+                        self.text_encoder, self.llm_gateway,
+                        self.substrate, self.loop.state,
+                        skip_emotional=not self._llm_active(),
+                    )
+                    self._last_rem_run_ts = self.loop.ts
+            except Exception:
+                pass  # don't break tick chain
+
+            # V1 cortical_resonator advance. Time channels filled from
+            # substrate.timewaves; input slots already set by adapter callers
+            # (chat→text slot via _cortical_text_adapter, audio→audio slot
+            # by Phase D). Step() advances N=64 phase field + STDP plasticity.
+            try:
+                import numpy as _np_ck
+                n_input = self.substrate.cortical_resonator.n_input_channels
+                tw_phases = self.substrate.timewaves.phases()
+                self._cortical_channels[n_input:n_input + tw_phases.shape[0]] = (
+                    tw_phases % (2 * _np_ck.pi)
+                )
+                self.substrate.cortical_resonator.step(self._cortical_channels)
+            except Exception:
+                pass  # don't break tick chain — resonator failure isolated
             bias = bias_from_posteriors(self.substrate.posteriors)
             predicted = self.generator.predict_next(
                 self.loop.state, self.substrate.couplings, bias=bias,
@@ -909,6 +1022,16 @@ class Runtime:
         self._mark_origin("user_input")
         try:
             self.streaming_adapter.push_text(text)
+        except Exception:
+            pass
+        # Cortical resonator text slot — encode user text → 8 phases → slot [0,8)
+        try:
+            text_cortical = self._cortical_text_adapter.encode(
+                text, self.text_encoder,
+            )
+            self._set_cortical_input_slot(
+                *self.CORTICAL_TEXT_SLOTS, phases=text_cortical,
+            )
         except Exception:
             pass
 

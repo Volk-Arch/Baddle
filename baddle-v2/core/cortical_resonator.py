@@ -1,0 +1,236 @@
+"""V1 RelationalResonator port — N=64 multi-modal phase substrate.
+
+Port of v1/src/wave_engine/resonator.py (321 LOC, 1:1 math fidelity).
+Sits orthogonal to existing N=3 body[] phases: cortical_resonator handles
+**multi-modal phase encoding** (text + HRV + audio + future video через
+24 input channels + 3 time channels). body[3] handles physical rhythms.
+
+V1 ontology:
+    distinct(A≠B): pairwise sin(phase_j - phase_i) on circle
+    tension:       weighted sum of distincts (extdrive + intdrive + intrinsic)
+    collapse:      phase advance proportional to tension
+    plasticity:    cross-time STDP — W_ij tracks how j's prev maps к i's now
+
+No magic strengths — только topology (n_units, n_channels) +
+1/√fan-in scaling + Dale's law E/I sign columns + ring locality mask.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+class CorticalResonator:
+    """N-unit phase resonator с Dale's law + ring locality + STDP plasticity.
+
+    State:
+      phases — (n_units,) angles ∈ [0, 2π)
+      W_in — (n_units, n_channels) channel→unit relations (all positive)
+      W_internal — (n_units, n_units) unit→unit relations (Dale columns)
+      prev_phases / prev_channel_phases — для cross-time STDP
+
+    Multi-modal channels layout (caller orchestrates slot allocation):
+      [0 .. n_input_channels)         input modalities (text/HRV/audio/video)
+      [n_input_channels .. n_channels) time channels (circadian/ultradian/infradian)
+    """
+
+    def __init__(
+        self,
+        n_units: int = 64,
+        n_input_channels: int = 24,
+        n_time_channels: int = 3,
+        excitatory_ratio: float = 0.8,
+        seed: int = 42,
+    ):
+        rng = np.random.default_rng(seed)
+        self.n_units = n_units
+        self.n_input_channels = n_input_channels
+        self.n_time_channels = n_time_channels
+
+        # Phases — random initial spread
+        self.phases = rng.uniform(0, 2 * np.pi, n_units)
+
+        # Intrinsic velocity per oscillator — moderate spread (V1 convention)
+        # 1/√(2π) ≈ 0.4 — physical convention для standard normal density peak height.
+        self.intrinsic_velocity = rng.standard_normal(n_units) / np.sqrt(2 * np.pi)
+
+        # Cross-time STDP tracking
+        self.prev_phases = self.phases.copy()
+        self.prev_channel_phases = np.zeros(self.n_channels)
+        self._first_step = True
+
+        # Dale's law — per-column consistent sign (E or I)
+        self.is_excitatory = rng.uniform(0, 1, n_units) < excitatory_ratio
+        self._sign = np.where(self.is_excitatory, 1.0, -1.0)
+
+        # W_in — channel sensory drive, all positive (excitatory thalamic relay)
+        self.W_in = (np.abs(rng.standard_normal((n_units, self.n_channels)))
+                      / np.sqrt(self.n_channels))
+
+        # W_internal — Dale per source column
+        self.W_internal = (np.abs(rng.standard_normal((n_units, n_units)))
+                            / np.sqrt(n_units))
+        self.W_internal = self.W_internal * self._sign[None, :]
+        np.fill_diagonal(self.W_internal, 0)
+
+        # Ring topology + Gaussian distance locality mask
+        # Cortical microcircuit reality: neurons connect spatially, не all-to-all.
+        angles = np.arange(n_units) * 2 * np.pi / n_units
+        diffs = np.abs(angles[None, :] - angles[:, None])
+        diffs = np.minimum(diffs, 2 * np.pi - diffs)  # ring wrap
+        char_length = np.sqrt(n_units) * (2 * np.pi / n_units)
+        self.locality_mask = np.exp(-0.5 * (diffs / char_length) ** 2)
+        np.fill_diagonal(self.locality_mask, 0)
+
+        # Apply mask к initial W_internal — distant connections fade
+        self.W_internal = self.W_internal * self.locality_mask
+
+        # Plasticity timescale ratio — 1/√N
+        self._plasticity_scale = 1.0 / np.sqrt(n_units)
+
+    @property
+    def n_channels(self) -> int:
+        return self.n_input_channels + self.n_time_channels
+
+    def step(self, channel_phases: np.ndarray) -> None:
+        """One tick — one stabilization event.
+
+        Triadic: distinct (pairwise sin diff) → tension (weighted sum) →
+        collapse (phase advance + Hebbian update).
+
+        Raises ValueError if channel_phases shape mismatch.
+        """
+        if channel_phases.shape != (self.n_channels,):
+            raise ValueError(
+                f"Expected ({self.n_channels},), got {channel_phases.shape}"
+            )
+
+        # 1. distinct — pairwise differences A≠B на круге
+        ch_distinct = np.sin(channel_phases[None, :] - self.phases[:, None])
+        int_distinct = np.sin(self.phases[None, :] - self.phases[:, None])
+
+        # 2. tension — weighted accumulation, no K constant — W matrices хранят effective coupling
+        ext_drive = (self.W_in * ch_distinct).sum(axis=1)
+        int_drive = (self.W_internal * int_distinct).sum(axis=1)
+        drive = self.intrinsic_velocity + ext_drive + int_drive
+
+        # 3. collapse — phase advances by drive (стабилизация). No dt — single tick = single event.
+        self.phases = (self.phases + drive) % (2 * np.pi)
+
+        # STDP-like asymmetric plasticity (cross-time).
+        # Pre = j's previous tick state, post = i's current state.
+        # W_ij strengthens когда j's prev ≈ i's current → j caused i's pattern.
+        if self._first_step:
+            self._first_step = False
+        else:
+            # W_in — channel drives all positive (sensory excitatory)
+            ch_corr = np.cos(self.prev_channel_phases[None, :]
+                              - self.phases[:, None])
+            target_w_in = np.abs(ch_corr)
+            self.W_in += (target_w_in - self.W_in) * self._plasticity_scale
+
+            # W_internal — Dale's law per source column + locality mask
+            int_corr = np.cos(self.prev_phases[None, :]
+                               - self.phases[:, None])
+            target_w_int = np.abs(int_corr) * self._sign[None, :]
+            dW_int = ((target_w_int - self.W_internal)
+                       * self._plasticity_scale * self.locality_mask)
+            np.fill_diagonal(dW_int, 0)
+            self.W_internal += dW_int
+
+            # Homeostatic synaptic scaling — row L2 norm к 1
+            # Without this, Hebbian saturates row norms к √fan_in, drive
+            # magnitude grows → phase instability. Biological synaptic scaling.
+            self._normalize_rows()
+
+        # Track для next tick's STDP
+        self.prev_channel_phases = channel_phases.copy()
+        self.prev_phases = self.phases.copy()
+
+    def _normalize_rows(self) -> None:
+        """Homeostatic — row L2 norm → 1 (signs preserved)."""
+        w_in_norms = np.linalg.norm(self.W_in, axis=1, keepdims=True)
+        self.W_in = np.where(w_in_norms > 1e-6,
+                              self.W_in / w_in_norms, self.W_in)
+        w_int_norms = np.linalg.norm(self.W_internal, axis=1, keepdims=True)
+        self.W_internal = np.where(w_int_norms > 1e-6,
+                                    self.W_internal / w_int_norms,
+                                    self.W_internal)
+
+    # ── Observables ──────────────────────────────────────────────────────
+
+    def coherence(self) -> float:
+        """Global Kuramoto order parameter R = |⟨e^iφ⟩| ∈ [0, 1].
+
+        1 = all phases converged ("collapse achieved").
+        0 = uniform scatter.
+        """
+        return float(np.abs(np.exp(1j * self.phases).mean()))
+
+    def distinctness(self) -> float:
+        """Mean off-diagonal sin²(phase_j - phase_i) — pairwise relations.
+
+        0 = identical phases (collapse to one state).
+        ~0.5 = uniform random scatter.
+        High = rich pattern of relations.
+        """
+        diff = self.phases[None, :] - self.phases[:, None]
+        sin_diff = np.sin(diff)
+        n = self.n_units
+        mask = ~np.eye(n, dtype=bool)
+        return float((sin_diff[mask] ** 2).mean())
+
+    def attractor_signature(self) -> np.ndarray:
+        """Sorted phases — rotation-invariant attractor pattern fingerprint.
+
+        Different inputs should produce different signatures (cone control).
+        """
+        return np.sort(self.phases)
+
+    def relation_strength(self) -> dict:
+        """Holography signal: ||W|| показывает накопленную связность."""
+        return {
+            "W_in_norm": float(np.linalg.norm(self.W_in)),
+            "W_internal_norm": float(np.linalg.norm(self.W_internal)),
+            "W_in_max": float(np.abs(self.W_in).max()),
+            "W_internal_max": float(np.abs(self.W_internal).max()),
+        }
+
+    # ── Persistence ──────────────────────────────────────────────────────
+
+    def to_dict(self) -> dict:
+        return {
+            "n_units": int(self.n_units),
+            "n_input_channels": int(self.n_input_channels),
+            "n_time_channels": int(self.n_time_channels),
+            "phases": self.phases.tolist(),
+            "prev_phases": self.prev_phases.tolist(),
+            "prev_channel_phases": self.prev_channel_phases.tolist(),
+            "W_in": self.W_in.tolist(),
+            "W_internal": self.W_internal.tolist(),
+            "intrinsic_velocity": self.intrinsic_velocity.tolist(),
+            "is_excitatory": self.is_excitatory.tolist(),
+            "sign": self._sign.tolist(),
+            "locality_mask": self.locality_mask.tolist(),
+            "first_step": bool(self._first_step),
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "CorticalResonator":
+        """Skip __init__ — populate fields directly от saved dict."""
+        inst = cls.__new__(cls)
+        inst.n_units = int(d["n_units"])
+        inst.n_input_channels = int(d["n_input_channels"])
+        inst.n_time_channels = int(d["n_time_channels"])
+        inst.phases = np.asarray(d["phases"], dtype=float)
+        inst.prev_phases = np.asarray(d["prev_phases"], dtype=float)
+        inst.prev_channel_phases = np.asarray(d["prev_channel_phases"], dtype=float)
+        inst.W_in = np.asarray(d["W_in"], dtype=float)
+        inst.W_internal = np.asarray(d["W_internal"], dtype=float)
+        inst.intrinsic_velocity = np.asarray(d["intrinsic_velocity"], dtype=float)
+        inst.is_excitatory = np.asarray(d["is_excitatory"], dtype=bool)
+        inst._sign = np.asarray(d["sign"], dtype=float)
+        inst.locality_mask = np.asarray(d["locality_mask"], dtype=float)
+        inst._first_step = bool(d["first_step"])
+        inst._plasticity_scale = 1.0 / np.sqrt(inst.n_units)
+        return inst

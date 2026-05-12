@@ -15,6 +15,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from .cortical_resonator import CorticalResonator
 from .couplings import CouplingMatrix
 from .phase_dynamics import PhaseDynamics
 from .phase_memory import PhaseMemory
@@ -24,7 +25,7 @@ from .timewaves import TimeWaves
 from .wave_observer import WaveObserver
 
 
-SOUL_VERSION = "0.2"  # bumped — added phase_memory section
+SOUL_VERSION = "0.3"  # bumped — added cortical_resonator section (V1 N=64 port)
 
 
 @dataclass
@@ -37,6 +38,7 @@ class Substrate:
     wave_observer: WaveObserver
     timewaves: TimeWaves
     phase_memory: PhaseMemory
+    cortical_resonator: CorticalResonator
 
     @classmethod
     def fresh(
@@ -50,6 +52,10 @@ class Substrate:
         biology_couplings=True (default) → CouplingMatrix.biology_init() —
         neurotransmitter interactions encoded в w_ij (DA-5HT antagonism etc.).
         False → random Gaussian baseline.
+
+        cortical_resonator (V1 N=64 port) — multi-modal phase substrate
+        parallel to body[3]. 24 input channels (text/HRV/audio/video slots)
+        + 3 time channels (circadian/ultradian/infradian).
         """
         memory = PhaseMemory()
         if biology_couplings:
@@ -63,6 +69,7 @@ class Substrate:
             wave_observer=WaveObserver(memory=memory),
             timewaves=TimeWaves(sync_to_now=sync_time_to_now),
             phase_memory=memory,
+            cortical_resonator=CorticalResonator(seed=seed),
         )
 
     def to_dict(self) -> dict:
@@ -74,6 +81,7 @@ class Substrate:
             "wave_observer": self.wave_observer.to_dict(),
             "timewaves": self.timewaves.to_dict(),
             "phase_memory": self.phase_memory.to_dict(),
+            "cortical_resonator": self.cortical_resonator.to_dict(),
         }
 
     @classmethod
@@ -99,6 +107,7 @@ class Substrate:
             wave_observer=wave_observer,
             timewaves=TimeWaves.from_dict(d["timewaves"]),
             phase_memory=phase_memory,
+            cortical_resonator=CorticalResonator.from_dict(d["cortical_resonator"]),
         )
 
     def save(self, path: Path | str) -> None:
