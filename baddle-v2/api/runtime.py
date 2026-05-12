@@ -915,6 +915,22 @@ class Runtime:
                 pass
         return response, self.state_snapshot(), response_nid
 
+    def spontaneous(self) -> Optional[dict]:
+        """V1-style spontaneous emission: z-score outlier memory recall.
+
+        Returns dict {text, sim, z, age_seconds, source, kind} если current
+        phase config matches a past pattern significantly above noise
+        (z > 2σ), иначе None. Anti-duplicate gate prevents re-fire while
+        phase stable.
+
+        UI/scout polls this к surface «о чём думает волновая» content.
+        """
+        try:
+            from process.spontaneous import spontaneous_recall
+            return spontaneous_recall(self)
+        except Exception:
+            return None
+
     def _mark_origin(self, origin: str) -> None:
         """Update provenance tracker. Called от input handlers."""
         self._last_origin = origin

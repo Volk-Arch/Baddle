@@ -327,6 +327,13 @@ def api_wave_thinking():
     return jsonify(get_runtime().wave_thinking(top_k=top_k))
 
 
+@app.route("/api/wave/spontaneous")
+def api_wave_spontaneous():
+    """V1 spontaneous emission — z-score outlier memory recall.
+    Returns {emission: {...}} или {emission: null} если no outlier."""
+    return jsonify({"emission": get_runtime().spontaneous()})
+
+
 @app.route("/api/imagine", methods=["POST"])
 def api_imagine():
     """G6: sample N rollouts from current state. Body: {n_steps?, n_samples?, sigma?}."""
