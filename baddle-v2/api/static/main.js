@@ -184,14 +184,20 @@ function renderHeaderSpark(traj) {
   line.setAttribute('points', points);
 }
 
-async function loadChatHistory() {
+async function loadLastResponse() {
+  // On page load: surface latest baddle reply if any. Continuous stream
+  // shows everything else.
   try {
-    const r = await fetch('/api/chat-history?limit=50');
+    const r = await fetch('/api/chat-history?limit=2');
     const d = await r.json();
-    const hist = document.getElementById('chat-history');
-    hist.innerHTML = '';
-    for (const m of d.messages || []) {
-      appendChat(m.role, m.text, m.id);
+    const msgs = d.messages || [];
+    // Walk back from end → first baddle/wave response
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m.role === 'baddle' || m.role === 'wave') {
+        renderResponse(m.text, m.id);
+        return;
+      }
     }
   } catch (e) { console.error(e); }
 }
@@ -507,6 +513,7 @@ async function tick(n) {
 }
 
 async function sendChat(text) {
+  setResponsePending(text);
   try {
     const r = await fetch('/api/chat', {
       method: 'POST',
@@ -514,40 +521,114 @@ async function sendChat(text) {
       body: JSON.stringify({text}),
     });
     const d = await r.json();
-    if (d.error) { appendChat('error', d.error); return; }
-    appendChat('baddle', d.response, d.response_id);
-    renderState(d.state);
+    if (d.error) {
+      renderResponse('⚠ ' + d.error, null);
+      return;
+    }
+    renderResponse(d.response, d.response_id);
+    if (d.state) renderState(d.state);
   } catch (e) {
-    appendChat('error', e.message);
+    renderResponse('⚠ ' + e.message, null);
   }
 }
 
-function appendChat(role, text, nodeId) {
-  const hist = document.getElementById('chat-history');
-  const div = document.createElement('div');
-  div.className = `chat-msg chat-msg-${role}`;
-  const prefix = role === 'user' ? '› ' : role === 'baddle' ? '◊ ' : '⚠ ';
-  const textSpan = document.createElement('span');
-  textSpan.textContent = prefix + text;
-  div.appendChild(textSpan);
-  if (role === 'baddle' && nodeId !== undefined && nodeId !== null) {
-    div.dataset.nodeId = String(nodeId);
-    const fb = document.createElement('span');
-    fb.className = 'chat-feedback';
-    const up = document.createElement('button');
-    up.textContent = '👍';
-    up.title = 'helpful';
-    up.addEventListener('click', () => submitFeedback(nodeId, 'positive', up, down));
-    const down = document.createElement('button');
-    down.textContent = '👎';
-    down.title = 'not helpful';
-    down.addEventListener('click', () => submitFeedback(nodeId, 'negative', up, down));
-    fb.appendChild(up);
-    fb.appendChild(down);
-    div.appendChild(fb);
+function setResponsePending(userText) {
+  const meta = document.getElementById('response-meta');
+  if (meta) meta.textContent = `на «${(userText||'').slice(0, 40)}»...`;
+  const txt = document.getElementById('response-text');
+  if (txt) {
+    txt.textContent = '◊ ... baddle думает';
+    txt.classList.add('muted');
   }
-  hist.appendChild(div);
-  hist.scrollTop = hist.scrollHeight;
+  const actions = document.getElementById('response-actions');
+  if (actions) actions.setAttribute('hidden', '');
+}
+
+function renderResponse(text, nodeId) {
+  const txt = document.getElementById('response-text');
+  const meta = document.getElementById('response-meta');
+  const actions = document.getElementById('response-actions');
+  if (!txt) return;
+  txt.textContent = '◊ ' + (text || '(пустой ответ)');
+  txt.classList.remove('muted');
+  if (meta) meta.textContent = '';
+  if (actions) {
+    if (nodeId !== undefined && nodeId !== null && nodeId >= 0) {
+      actions.removeAttribute('hidden');
+      actions.dataset.nodeId = String(nodeId);
+      actions.querySelectorAll('button').forEach(btn => {
+        btn.onclick = () => submitFeedbackInline(
+          parseInt(actions.dataset.nodeId, 10),
+          btn.dataset.feedback,
+          actions,
+        );
+      });
+    } else {
+      actions.setAttribute('hidden', '');
+    }
+  }
+}
+
+async function submitFeedbackInline(nodeId, rating, actionsEl) {
+  try {
+    await fetch('/api/chat/feedback', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({node_id: nodeId, rating}),
+    });
+    actionsEl.querySelectorAll('button').forEach(b => b.disabled = true);
+    const mark = document.createElement('span');
+    mark.className = 'muted';
+    mark.textContent = rating === 'positive' ? ' ✓ thanks' : ' ✓ noted';
+    actionsEl.appendChild(mark);
+    refreshState();
+  } catch (e) { console.error(e); }
+}
+
+// ── Thinking stream ─────────────────────────────────────────────────
+
+let lastStreamItems = [];
+
+async function loadThinkingStream() {
+  try {
+    const r = await fetch('/api/thinking-stream');
+    const d = await r.json();
+    const items = d.stream || [];
+    renderThinkingStream(items);
+    lastStreamItems = items;
+  } catch (e) { console.error(e); }
+}
+
+function renderThinkingStream(items) {
+  const list = document.getElementById('thinking-stream');
+  if (!list) return;
+  if (!items.length) {
+    list.innerHTML = '<li class="muted" style="padding:8px">substrate тихо настраивается…</li>';
+    return;
+  }
+  // Show newest first, dedup сigна на (ts, kind, text) signature
+  const seen = new Set();
+  const html = [];
+  for (const it of items) {
+    const sig = `${it.ts.toFixed(2)}|${it.kind}|${(it.text||'').slice(0,40)}`;
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    const ts = formatRelativeTs(it.ts);
+    html.push(`<li class="think-item think-${it.kind}">
+      <span class="think-icon">${it.icon || '•'}</span>
+      <span class="think-text">${escapeHtml(it.text || '')}</span>
+      <span class="think-ts muted">${ts}</span>
+    </li>`);
+    if (html.length >= 40) break;
+  }
+  list.innerHTML = html.join('');
+}
+
+function formatRelativeTs(ts) {
+  // Substrate's loop ts — return as seconds with sec precision
+  if (typeof ts !== 'number') return '';
+  if (ts < 60) return `${ts.toFixed(1)}s`;
+  if (ts < 3600) return `${(ts/60).toFixed(1)}m`;
+  return `${(ts/3600).toFixed(1)}h`;
 }
 
 // ── Wave tab ─────────────────────────────────────────────────────────
@@ -1183,7 +1264,6 @@ document.getElementById('chat-form').addEventListener('submit', (e) => {
   const input = document.getElementById('chat-input');
   const text = input.value.trim();
   if (!text) return;
-  appendChat('user', text);
   input.value = '';
   sendChat(text);
 });
@@ -1290,7 +1370,8 @@ if (goalAddForm) {
   });
 }
 
-loadChatHistory();
+loadLastResponse();
+loadThinkingStream();
 refreshState();
 refreshLlmStatus();
 
@@ -1299,3 +1380,8 @@ refreshLlmStatus();
 setInterval(() => {
   refreshState();
 }, 1000);
+
+// Poll thinking stream every 2s — substrate's continuous mental activity.
+setInterval(() => {
+  loadThinkingStream();
+}, 2000);

@@ -99,16 +99,29 @@
   </div>
 
   <main>
-    <!-- ── Assistant tab — chat only ──────────────────────────────── -->
+    <!-- ── Assistant tab — input + response + continuous thinking stream ── -->
     <section class="tab-content" data-tab="assistant">
       <div class="panel-grid">
-        <section id="chat-panel" class="full-width">
-          <h2>Chat</h2>
-          <div id="chat-history"></div>
+        <section id="input-panel" class="full-width">
+          <h2>Стимул</h2>
           <form id="chat-form">
-            <input id="chat-input" type="text" placeholder="напиши сообщение..." autofocus>
+            <input id="chat-input" type="text" placeholder="напиши baddle..." autofocus>
             <button type="submit">Send</button>
           </form>
+        </section>
+
+        <section id="response-panel" class="full-width">
+          <h2>Ответ <span class="muted" id="response-meta">—</span></h2>
+          <div id="response-text" class="response-text muted">пока тихо</div>
+          <div id="response-actions" class="response-actions" hidden>
+            <button class="btn-positive" data-feedback="positive">👍</button>
+            <button class="btn-danger" data-feedback="negative">👎</button>
+          </div>
+        </section>
+
+        <section id="thinking-panel" class="full-width">
+          <h2>Поток мыслей <span class="muted">substrate непрерывно</span></h2>
+          <ul id="thinking-stream"></ul>
         </section>
       </div>
     </section>

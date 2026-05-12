@@ -566,42 +566,68 @@ h2 {
   letter-spacing: 0.3px;
 }
 
-/* ── Chat ───────────────────────────────────────────────────────────── */
+/* ── Input + Response + Thinking stream (Assistant tab) ──────────────── */
 
-#chat-history {
+.response-text {
   background: var(--bg);
-  padding: 12px;
+  padding: 14px 16px;
   border-radius: 8px;
-  min-height: 200px;
-  max-height: 420px;
-  overflow-y: auto;
-  margin-bottom: 12px;
-  font-size: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.02);
-}
-.chat-msg {
-  padding: 8px 12px;
-  margin: 5px 0;
-  border-radius: 8px;
+  border-left: 3px solid var(--accent-2);
   white-space: pre-wrap;
   line-height: 1.55;
-}
-.chat-msg-user {
-  background: linear-gradient(135deg, #1e3a5f 0%, #2a4a72 100%);
-  color: #dbeafe;
-  border-left: 3px solid var(--accent);
-}
-.chat-msg-baddle {
-  background: var(--bg-elev-2);
+  font-size: 13px;
   color: var(--text);
-  border-left: 3px solid var(--accent-2);
-  position: relative;
+  min-height: 60px;
 }
-.chat-msg-error {
-  background: rgba(248, 113, 113, 0.15);
-  color: #fecaca;
-  border-left: 3px solid var(--negative);
+.response-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
 }
+.response-actions button {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  padding: 4px 12px;
+  box-shadow: none;
+}
+
+#thinking-stream {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: 360px;
+  overflow-y: auto;
+  font-size: 12px;
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 8px;
+}
+.think-item {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 12px;
+  border-left: 2px solid transparent;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.02);
+  line-height: 1.45;
+}
+.think-icon { font-size: 13px; }
+.think-text { color: var(--text); }
+.think-ts { font-size: 10px; }
+.think-recall      { border-left-color: #a78bfa; }
+.think-focus       { border-left-color: var(--accent); }
+.think-dissonance  { border-left-color: var(--accent-warm, #fbbf24); }
+.think-spontaneous { border-left-color: #22d3ee; }
+.think-scout_thought { border-left-color: #fb7185; }
+.think-pump_node   { border-left-color: #34d399; }
+.think-hypothesis  { border-left-color: #facc15; }
+.think-rem         { border-left-color: #818cf8; }
+.think-goal_done   { border-left-color: var(--positive); }
+.think-goal_missed { border-left-color: var(--negative); }
+.think-counter_wave { border-left-color: #f59e0b; }
+.think-novelty      { border-left-color: #c084fc; }
+.think-ingest       { border-left-color: #94a3b8; }
 
 #chat-form { display: flex; gap: 8px; }
 #chat-input {

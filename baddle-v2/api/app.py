@@ -376,6 +376,191 @@ def api_memory_timeline():
     })
 
 
+@app.route("/api/thinking-stream", methods=["GET"])
+def api_thinking_stream():
+    """Aggregate substrate's continuous mental activity.
+
+    Returns chronological list (newest first) of «thoughts» from:
+    - Wave events (focus/dissonance/recall) с text если recall surfaced
+    - Spontaneous z-score recall emissions (current state-resonance)
+    - Recent autonomous scout/pump graph nodes (curiosity-driven)
+    - REM cycle summary (replay + emotional + creative outcomes)
+    - Goal lifecycle events (completed/missed) с substrate delta
+
+    Query: ?since=<unix_ts> (default 0 — full window)
+    Returns: {now, stream: [{ts, kind, text, icon}, ...]}.
+    """
+    import datetime as _dt
+    rt = get_runtime()
+    since_raw = request.args.get("since", "0")
+    try:
+        since = float(since_raw)
+    except ValueError:
+        since = 0.0
+
+    now_ts = rt.loop.ts
+    items: list[dict] = []
+
+    # 1. Wave events (loop ts based)
+    for evt in rt._recent_events:
+        ts = float(evt.get("ts", 0.0))
+        if ts < since:
+            continue
+        kind = str(evt.get("kind", ""))
+        text = (evt.get("text") or "").strip()
+        coh = float(evt.get("coherence", 0.0))
+        if kind == "recall" and text:
+            label = f"вспомнилось: «{text[:120]}»"
+        elif kind == "focus":
+            label = f"фокус (R={coh:.2f})"
+        elif kind == "dissonance":
+            label = f"диссонанс (R={coh:.2f})"
+        else:
+            label = f"{kind} (R={coh:.2f})"
+        icon = {"recall": "◯", "focus": "🌊", "dissonance": "⚡"}.get(kind, "•")
+        items.append({"ts": ts, "kind": kind, "text": label, "icon": icon})
+
+    # 2. Spontaneous z-score emission (current — surface if active)
+    try:
+        sp = rt.spontaneous()
+        if sp and sp.get("text"):
+            items.append({
+                "ts": now_ts,
+                "kind": "spontaneous",
+                "text": f"спонтанно: «{str(sp['text'])[:120]}» (z={sp.get('z', 0):.1f})",
+                "icon": "💭",
+            })
+    except Exception:
+        pass
+
+    # 3. Autonomous scout/pump graph nodes (last 30 nodes scanned)
+    for node in rt.graph.nodes[-30:]:
+        if node.scope == "deleted":
+            continue
+        if node.type not in ("scout_thought", "pump_node", "hypothesis"):
+            continue
+        try:
+            ts_n = _dt.datetime.fromisoformat(
+                node.created_at.replace("Z", "+00:00"),
+            ).timestamp()
+            # Translate wall-clock к loop ts (approx — last_collapse_ts as anchor)
+            # Simpler: include только if reasonably recent by wall-clock too.
+            if ts_n < since and since > 0:
+                continue
+            text = (node.text or "").strip()[:150]
+            label = {
+                "scout_thought": f"исследую: «{text}»",
+                "pump_node": f"расширяю: «{text}»",
+                "hypothesis": f"гипотеза: «{text}»",
+            }.get(node.type, text)
+            icon = {"scout_thought": "🔍", "pump_node": "🌱",
+                     "hypothesis": "💡"}.get(node.type, "•")
+            items.append({
+                "ts": ts_n, "kind": node.type, "text": label, "icon": icon,
+            })
+        except Exception:
+            continue
+
+    # 4. REM cycle summary (if recently fired)
+    last_rem = getattr(rt, "_last_rem_run_ts", -float("inf"))
+    if last_rem > since:
+        summary = getattr(rt, "_last_rem_summary", {}) or {}
+        wr = summary.get("wave_replay", {})
+        em = summary.get("emotional", {})
+        cr = summary.get("creative", {})
+        parts = []
+        if isinstance(wr, dict) and wr.get("replays"):
+            parts.append(f"реплеи {wr['replays']}")
+        if isinstance(em, dict) and em.get("pumped"):
+            parts.append(f"пампы {em['pumped']}")
+        if isinstance(cr, dict) and cr.get("merged"):
+            parts.append(f"creative-links {cr['merged']}")
+        meta = " · ".join(parts) if parts else "ночной цикл"
+        items.append({
+            "ts": last_rem, "kind": "rem", "text": f"REM: {meta}", "icon": "🌙",
+        })
+
+    # 5. Recent goal events (done/missed in last window)
+    for node in rt.graph.nodes:
+        if node.scope == "deleted" or node.type != "goal":
+            continue
+        status = node.extras.get("status")
+        if status not in ("done", "missed"):
+            continue
+        ts_field = node.extras.get(
+            "done_ts" if status == "done" else "missed_ts"
+        )
+        if not ts_field:
+            continue
+        try:
+            ts_g = _dt.datetime.fromisoformat(
+                str(ts_field).replace("Z", "+00:00"),
+            ).timestamp()
+            if ts_g < since and since > 0:
+                continue
+            text = (node.text or "").strip()[:80]
+            if status == "done":
+                label = f"закрыл цель: «{text}»"
+                icon = "✓"
+            else:
+                label = f"пропустил цель: «{text}»"
+                icon = "✕"
+            items.append({
+                "ts": ts_g, "kind": f"goal_{status}", "text": label, "icon": icon,
+            })
+        except Exception:
+            continue
+
+    # 6. Generator interventions (counter_wave + novelty signals)
+    for itv in rt._recent_interventions:
+        ts = float(itv.get("ts", 0.0))
+        if ts < since:
+            continue
+        kind = str(itv.get("kind", "")) or "intervention"
+        urgency = float(itv.get("urgency", 0))
+        icon = {"counter_wave": "🌀", "novelty": "✨"}.get(kind, "•")
+        label = {
+            "counter_wave": f"коррекция (urgency {urgency:.2f})",
+            "novelty": f"новизна — встряхиваю K (urgency {urgency:.2f})",
+        }.get(kind, f"{kind} urgency {urgency:.2f}")
+        items.append({
+            "ts": ts, "kind": kind, "text": label, "icon": icon,
+        })
+
+    # 7. Book ingest — recent text-bound phase_memory entries (last 15)
+    try:
+        snaps = list(rt.substrate.phase_memory._snapshots)[-25:]
+        book_seen: set[str] = set()
+        for snap in reversed(snaps):
+            ctx = snap.context or {}
+            src = str(ctx.get("source", ""))
+            if src in ("", "stream"):
+                continue  # streaming words too noisy
+            text = (ctx.get("text") or "").strip()
+            if not text or text in book_seen:
+                continue
+            book_seen.add(text)
+            ts = float(snap.ts)
+            if ts < since:
+                continue
+            items.append({
+                "ts": ts, "kind": "ingest",
+                "text": f"усвоил [{src}]: «{text[:100]}»",
+                "icon": "📖",
+            })
+            if len(book_seen) >= 6:
+                break
+    except Exception:
+        pass
+
+    items.sort(key=lambda x: x["ts"], reverse=True)
+
+    return jsonify({
+        "now": float(now_ts),
+        "stream": items[:100],
+    })
+
+
 @app.route("/api/imagine", methods=["POST"])
 def api_imagine():
     """G6: sample N rollouts from current state. Body: {n_steps?, n_samples?, sigma?}."""
