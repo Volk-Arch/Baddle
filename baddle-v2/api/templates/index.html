@@ -117,8 +117,10 @@
       <div class="panel-grid">
         <section id="goals-panel" class="full-width">
           <h2>Goals <span class="muted" id="goals-meta"></span></h2>
+          <p class="muted" style="font-size:12px;margin:4px 0">predictive: baddle prognoses что выполнишь. ✓ ⇒ valence/agency boost · ✕ или просрочка ⇒ dip.</p>
           <form id="goal-add-form" class="inline-form">
             <input id="goal-input" type="text" placeholder="новая цель...">
+            <input id="goal-deadline" type="datetime-local" title="deadline (optional)">
             <button type="submit">+</button>
           </form>
           <ul id="goals-list"></ul>

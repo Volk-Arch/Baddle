@@ -432,14 +432,15 @@ def api_chat_feedback():
     return jsonify(result)
 
 
-# ── Goals/Tasks/TaskTracker (P7) ────────────────────────────────────────
+# ── Goals (predictive primitives) ────────────────────────────────────────
 
 
 def _goal_to_dict(g) -> dict:
+    from process.goals import goal_belief
     return {
         "id": g.id, "text": g.text, "type": g.type,
-        "confidence": g.confidence,
         "created_at": g.created_at,
+        "belief": goal_belief(g),
         **g.extras,
     }
 
@@ -449,13 +450,9 @@ def api_goals_list():
     from process.goals import list_goals
     rt = get_runtime()
     status = request.args.get("status")
-    category = request.args.get("category")
-    kind = request.args.get("kind")
     limit_raw = request.args.get("limit")
     limit = int(limit_raw) if limit_raw else None
-    goals = list_goals(
-        rt.graph, status=status, category=category, kind=kind, limit=limit,
-    )
+    goals = list_goals(rt.graph, status=status, limit=limit)
     return jsonify({"goals": [_goal_to_dict(g) for g in goals]})
 
 
@@ -467,18 +464,15 @@ def api_goals_add():
     if not text:
         return jsonify({"error": "text required"}), 400
     rt = get_runtime()
-    try:
-        gid = add_goal(
-            rt.graph, text,
-            kind=data.get("kind", "oneshot"),
-            priority=float(data.get("priority", 0.5)),
-            deadline=data.get("deadline"),
-            category=data.get("category"),
-            schedule=data.get("schedule"),
-            polarity=data.get("polarity"),
-        )
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
+    deadline_ts = data.get("deadline_ts")
+    if deadline_ts is not None:
+        deadline_ts = float(deadline_ts)
+    completion_delta = data.get("completion_delta")
+    gid = add_goal(
+        rt.graph, text,
+        deadline_ts=deadline_ts,
+        completion_delta=completion_delta,
+    )
     return jsonify({"ok": True, "goal_id": gid})
 
 
@@ -491,42 +485,17 @@ def api_goals_stats():
 @app.route("/api/goals/<int:goal_id>/complete", methods=["POST"])
 def api_goals_complete(goal_id: int):
     from process.goals import complete_goal
-    reason = str((request.get_json(silent=True) or {}).get("reason", ""))
-    ok = complete_goal(get_runtime().graph, goal_id, reason=reason)
+    rt = get_runtime()
+    ok = complete_goal(rt.graph, goal_id, substrate=rt.substrate)
     return jsonify({"ok": ok})
 
 
-@app.route("/api/goals/<int:goal_id>/abandon", methods=["POST"])
-def api_goals_abandon(goal_id: int):
-    from process.goals import abandon_goal
-    reason = str((request.get_json(silent=True) or {}).get("reason", ""))
-    ok = abandon_goal(get_runtime().graph, goal_id, reason=reason)
-    return jsonify({"ok": ok})
-
-
-@app.route("/api/goals/<int:goal_id>/instance", methods=["POST"])
-def api_goals_instance(goal_id: int):
-    from process.goals import record_instance
-    note = str((request.get_json(silent=True) or {}).get("note", ""))
-    ok = record_instance(get_runtime().graph, goal_id, note=note)
-    return jsonify({"ok": ok})
-
-
-@app.route("/api/goals/<int:goal_id>/violation", methods=["POST"])
-def api_goals_violation(goal_id: int):
-    from process.goals import record_violation
-    note = str((request.get_json(silent=True) or {}).get("note", ""))
-    ok = record_violation(get_runtime().graph, goal_id, note=note)
-    return jsonify({"ok": ok})
-
-
-@app.route("/api/goals/<int:goal_id>", methods=["PATCH"])
-def api_goals_update(goal_id: int):
-    from process.goals import update_goal
-    data = request.get_json(silent=True) or {}
-    allowed = {"text", "priority", "deadline", "category", "schedule"}
-    fields = {k: v for k, v in data.items() if k in allowed}
-    ok = update_goal(get_runtime().graph, goal_id, **fields)
+@app.route("/api/goals/<int:goal_id>/miss", methods=["POST"])
+def api_goals_miss(goal_id: int):
+    """Manual miss trigger (auto-miss fires from tick check_deadlines)."""
+    from process.goals import miss_goal
+    rt = get_runtime()
+    ok = miss_goal(rt.graph, goal_id, substrate=rt.substrate)
     return jsonify({"ok": ok})
 
 

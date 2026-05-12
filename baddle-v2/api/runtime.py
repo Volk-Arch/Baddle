@@ -81,6 +81,9 @@ class Runtime:
         # REM cycle (V1 night_cycle port) — 24h emotional + creative + pruning
         self._last_rem_run_ts: float = -float("inf")
         self._last_rem_summary: dict = {}
+        # Goals deadline polling — wall-clock check каждые N ticks
+        self._last_goal_deadline_check_ts: float = -float("inf")
+        self.goal_deadline_check_interval_sec: float = 60.0
         # V1 dashboard «Last consolidation» surface (collapse run timestamp)
         self._last_collapse_ts: Optional[float] = None
         self._last_collapse_summary: dict = {}
@@ -283,6 +286,17 @@ class Runtime:
             self.hrv_sim.tick(self.loop.ts)
             if self.hrv_sim.enabled or self.sensor_stream.recent():
                 self._mark_origin("hrv" if self.hrv_sim.enabled else "sensor")
+
+            # Goals deadline check — auto-miss expired active goals,
+            # nudges valence/agency posteriors negatively (PE feedback).
+            if (self.loop.ts - self._last_goal_deadline_check_ts
+                    >= self.goal_deadline_check_interval_sec):
+                try:
+                    from process.goals import check_deadlines
+                    check_deadlines(self.graph, substrate=self.substrate)
+                except Exception:
+                    pass
+                self._last_goal_deadline_check_ts = self.loop.ts
 
             # REM cycle (V1 night_cycle port) — 24h emotional + creative
             # + pruning. Creative+pruning не require LLM; emotional skipped

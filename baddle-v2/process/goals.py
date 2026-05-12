@@ -1,27 +1,45 @@
-"""Goals — long-running intents over ActionGraph nodes.
+"""Goals — predictive primitives.
 
-V1 had heavyweight event-sourced goals_store. V2 mirror: goal = graph node
-type='goal' с extras для kind/status/deadline/etc. No new class hierarchy —
-plain functional API над ActionGraph.
+Goal = baddle's prediction что user выполнит X by deadline. Beta(α, β) belief
+tracks confidence. Outcome updates substrate:
 
-Three kinds:
-- oneshot: status open → done/abandoned, completed once
-- recurring: status open forever, accumulates instances list
-- constraint: status open forever, polarity avoid/prefer, accumulates violations
+  - User confirmed → α += 1 + posterior nudge per completion_delta (valence
+    + agency boost)
+  - Deadline passed без confirmation → β += 1 + posterior nudge toward
+    «миssed» state (valence dip, agency dip — PE feedback)
 
-См. ../../planning/roadmap.md § V1 features port queue P7.
+«Goals = смысл жизни» framing: baddle's prediction surprise tied к user
+follow-through. Bad prediction → strong PE signal → substrate adapts.
+
+Replaces v1 heavyweight CRUD (oneshot/recurring/constraint) с single
+prediction primitive. Recurring/constraint can compose as multiple
+short-deadline goals если нужно.
 """
 
 from __future__ import annotations
 
 import datetime as _dt
+import time as _time
 from typing import Any
 
 from memory.graph import ActionGraph, Node
 
 
-GOAL_KINDS = ("oneshot", "recurring", "constraint")
-GOAL_STATUSES = ("open", "done", "abandoned")
+GOAL_STATUSES = ("active", "done", "missed")
+
+# Default substrate state delta applied at completion (positive shift) /
+# inversely при miss (negative shift). Override per goal via add_goal kwarg.
+DEFAULT_COMPLETION_DELTA = {
+    "valence": 0.65,
+    "agency": 0.65,
+}
+
+# Default Beta prior — weakly confident (mean 0.5, low evidence weight).
+DEFAULT_ALPHA = 2.0
+DEFAULT_BETA = 2.0
+
+# Observation variance for posterior update — moderate signal strength.
+POSTERIOR_OBS_VAR = 0.5
 
 
 def _now_iso() -> str:
@@ -35,76 +53,68 @@ def _get_goal(graph: ActionGraph, goal_id: int) -> Node | None:
     return n
 
 
-# ── CRUD ─────────────────────────────────────────────────────────────────
+def _apply_substrate_delta(substrate: Any, delta: dict, invert: bool = False) -> None:
+    """Apply posterior nudge per delta {axis_name: target_mean}.
+
+    invert=True flips target via (1 - target) — used при miss to push
+    posteriors к opposite end (e.g. valence 0.65 → 0.35 on miss).
+    """
+    if substrate is None:
+        return
+    from core.posteriors import bayesian_update
+    for axis_name, target in delta.items():
+        p = substrate.posteriors.get(axis_name)
+        if p is None:
+            continue
+        t = 1.0 - float(target) if invert else float(target)
+        p.mean, p.variance = bayesian_update(
+            p.mean, p.variance, t, POSTERIOR_OBS_VAR,
+        )
+        p.evidence_count += 1
+
+
+# ── Create / read ─────────────────────────────────────────────────────────
 
 
 def add_goal(
     graph: ActionGraph,
     text: str,
-    kind: str = "oneshot",
-    priority: float = 0.5,
-    deadline: float | None = None,
-    category: str | None = None,
-    schedule: dict[str, Any] | None = None,
-    polarity: str | None = None,
+    deadline_ts: float | None = None,
+    completion_delta: dict | None = None,
+    alpha: float = DEFAULT_ALPHA,
+    beta: float = DEFAULT_BETA,
 ) -> int:
-    """Create goal node. Returns node_id.
+    """Register new goal — baddle predicts user will complete by deadline.
 
-    Args:
-        kind: 'oneshot' | 'recurring' | 'constraint'
-        priority: [0, 1]
-        deadline: unix timestamp или None
-        category: free-form tag
-        schedule: only meaningful для kind='recurring' (e.g. {times_per_day: 3})
-        polarity: only meaningful для kind='constraint' — 'avoid' | 'prefer'
+    deadline_ts: Unix timestamp. None = no deadline (won't auto-miss).
+    completion_delta: per-axis target mean при completion. Default
+        {valence: 0.65, agency: 0.65}.
+
+    Returns: graph node id.
     """
-    if kind not in GOAL_KINDS:
-        raise ValueError(f"unknown goal kind: {kind}")
-    if kind == "constraint" and polarity not in ("avoid", "prefer"):
-        raise ValueError("constraint kind requires polarity 'avoid' or 'prefer'")
-
     extras: dict[str, Any] = {
-        "kind": kind,
-        "status": "open",
-        "priority": max(0.0, min(1.0, float(priority))),
-        "deadline": deadline,
-        "category": category,
-        "completed_at": None,
-        "abandoned_at": None,
-        "abandon_reason": None,
+        "status": "active",
+        "alpha": float(alpha),
+        "beta": float(beta),
+        "deadline_ts": deadline_ts,
+        "completion_delta": completion_delta or dict(DEFAULT_COMPLETION_DELTA),
+        "done_ts": None,
+        "missed_ts": None,
     }
-    if kind == "recurring":
-        extras["schedule"] = dict(schedule or {})
-        extras["instances"] = []
-    if kind == "constraint":
-        extras["polarity"] = polarity
-        extras["violations"] = []
-
     return graph.add_node(text, node_type="goal", topic="goal", extras=extras)
-
-
-def get_goal(graph: ActionGraph, goal_id: int) -> Node | None:
-    return _get_goal(graph, goal_id)
 
 
 def list_goals(
     graph: ActionGraph,
     status: str | None = None,
-    category: str | None = None,
-    kind: str | None = None,
     limit: int | None = None,
 ) -> list[Node]:
-    """Filtered list of goal nodes (excludes archived/deleted)."""
+    """Filtered live goal nodes. status ∈ {active, done, missed} or None=all."""
     out: list[Node] = []
     for n in graph.nodes:
         if n.type != "goal" or n.scope != "graph":
             continue
-        ex = n.extras
-        if status is not None and ex.get("status") != status:
-            continue
-        if category is not None and ex.get("category") != category:
-            continue
-        if kind is not None and ex.get("kind") != kind:
+        if status is not None and n.extras.get("status") != status:
             continue
         out.append(n)
     if limit is not None:
@@ -112,93 +122,126 @@ def list_goals(
     return out
 
 
-# ── State transitions ───────────────────────────────────────────────────
+def get_goal(graph: ActionGraph, goal_id: int) -> Node | None:
+    return _get_goal(graph, goal_id)
 
 
-def complete_goal(graph: ActionGraph, goal_id: int, reason: str = "") -> bool:
-    """Mark goal done. Meaningful primarily для oneshot kind."""
+# ── Outcomes (predict ↔ confirm/miss) ─────────────────────────────────────
+
+
+def complete_goal(
+    graph: ActionGraph,
+    goal_id: int,
+    substrate: Any = None,
+) -> bool:
+    """User confirmed completion. α += 1 + apply positive substrate delta.
+
+    Returns False if goal not found или already terminal.
+    """
     n = _get_goal(graph, goal_id)
-    if n is None:
+    if n is None or n.extras.get("status") != "active":
         return False
-    if n.extras.get("status") != "open":
-        return False
+    n.extras["alpha"] = float(n.extras.get("alpha", DEFAULT_ALPHA)) + 1.0
     n.extras["status"] = "done"
-    n.extras["completed_at"] = _now_iso()
-    if reason:
-        n.extras["complete_reason"] = reason
+    n.extras["done_ts"] = _now_iso()
+    _apply_substrate_delta(
+        substrate, n.extras.get("completion_delta") or {},
+        invert=False,
+    )
     return True
 
 
-def abandon_goal(graph: ActionGraph, goal_id: int, reason: str = "") -> bool:
+def miss_goal(
+    graph: ActionGraph,
+    goal_id: int,
+    substrate: Any = None,
+) -> bool:
+    """Goal missed (manual или via check_deadlines). β += 1 + negative delta.
+
+    Returns False if goal not found или already terminal.
+    """
     n = _get_goal(graph, goal_id)
-    if n is None:
+    if n is None or n.extras.get("status") != "active":
         return False
-    if n.extras.get("status") != "open":
-        return False
-    n.extras["status"] = "abandoned"
-    n.extras["abandoned_at"] = _now_iso()
-    n.extras["abandon_reason"] = reason
+    n.extras["beta"] = float(n.extras.get("beta", DEFAULT_BETA)) + 1.0
+    n.extras["status"] = "missed"
+    n.extras["missed_ts"] = _now_iso()
+    _apply_substrate_delta(
+        substrate, n.extras.get("completion_delta") or {},
+        invert=True,
+    )
     return True
 
 
-def update_goal(graph: ActionGraph, goal_id: int, **fields: Any) -> bool:
-    """Update mutable fields. Allowed: text, priority, deadline, category, schedule."""
-    n = _get_goal(graph, goal_id)
-    if n is None:
-        return False
-    if "text" in fields:
-        n.text = str(fields["text"])
-    for key in ("priority", "deadline", "category", "schedule"):
-        if key in fields:
-            n.extras[key] = fields[key]
-    if "priority" in fields:
-        n.extras["priority"] = max(0.0, min(1.0, float(n.extras["priority"])))
-    return True
+def check_deadlines(
+    graph: ActionGraph,
+    substrate: Any = None,
+    now_ts: float | None = None,
+) -> list[int]:
+    """Auto-miss active goals past deadline. Returns missed node ids.
+
+    Called periodically by Runtime.tick() (e.g. every 60 wall-clock seconds).
+    """
+    now = float(now_ts if now_ts is not None else _time.time())
+    missed: list[int] = []
+    for n in graph.nodes:
+        if n.type != "goal" or n.scope != "graph":
+            continue
+        if n.extras.get("status") != "active":
+            continue
+        deadline = n.extras.get("deadline_ts")
+        if deadline is None or now < float(deadline):
+            continue
+        if miss_goal(graph, n.id, substrate=substrate):
+            missed.append(n.id)
+    return missed
 
 
-# ── Recurring / constraint accumulators ─────────────────────────────────
+# ── Belief inspection ────────────────────────────────────────────────────
 
 
-def record_instance(graph: ActionGraph, goal_id: int, note: str = "") -> bool:
-    """Append instance к recurring goal. False if not found или wrong kind."""
-    n = _get_goal(graph, goal_id)
-    if n is None or n.extras.get("kind") != "recurring":
-        return False
-    n.extras.setdefault("instances", []).append({"ts": _now_iso(), "note": note})
-    return True
-
-
-def record_violation(graph: ActionGraph, goal_id: int, note: str = "") -> bool:
-    """Append violation к constraint goal."""
-    n = _get_goal(graph, goal_id)
-    if n is None or n.extras.get("kind") != "constraint":
-        return False
-    n.extras.setdefault("violations", []).append({"ts": _now_iso(), "note": note})
-    return True
+def goal_belief(goal_node: Node) -> dict:
+    """Predictive confidence Mean + 95% CI from Beta(α, β)."""
+    import math
+    a = float(goal_node.extras.get("alpha", DEFAULT_ALPHA))
+    b = float(goal_node.extras.get("beta", DEFAULT_BETA))
+    total = a + b
+    mean = a / total if total > 0 else 0.5
+    var = (a * b) / ((total ** 2) * (total + 1)) if total > 1 else 0.25
+    std = math.sqrt(var)
+    return {
+        "alpha": a, "beta": b,
+        "mean": round(mean, 3),
+        "std": round(std, 3),
+        "ci_lower": max(0.0, round(mean - 1.96 * std, 3)),
+        "ci_upper": min(1.0, round(mean + 1.96 * std, 3)),
+    }
 
 
 # ── Stats ────────────────────────────────────────────────────────────────
 
 
 def goal_stats(graph: ActionGraph) -> dict[str, Any]:
-    """Aggregate counts by status / kind / category + completion_rate."""
+    """Aggregate counts by status + mean confidence across active goals."""
     goals = [n for n in graph.nodes if n.type == "goal" and n.scope == "graph"]
-    by_status: dict[str, int] = {}
-    by_kind: dict[str, int] = {}
-    by_category: dict[str, int] = {}
+    by_status: dict[str, int] = {"active": 0, "done": 0, "missed": 0}
+    active_confidence_sum = 0.0
+    active_count = 0
     for g in goals:
-        s = g.extras.get("status", "unknown")
-        k = g.extras.get("kind", "unknown")
-        c = g.extras.get("category") or "(none)"
+        s = g.extras.get("status", "active")
         by_status[s] = by_status.get(s, 0) + 1
-        by_kind[k] = by_kind.get(k, 0) + 1
-        by_category[c] = by_category.get(c, 0) + 1
+        if s == "active":
+            active_confidence_sum += goal_belief(g)["mean"]
+            active_count += 1
     total = len(goals)
-    completion_rate = by_status.get("done", 0) / total if total else 0.0
+    completed = by_status.get("done", 0)
+    missed = by_status.get("missed", 0)
+    settled = completed + missed
     return {
         "total": total,
         "by_status": by_status,
-        "by_kind": by_kind,
-        "by_category": by_category,
-        "completion_rate": round(completion_rate, 3),
+        "completion_rate": round(completed / settled, 3) if settled else 0.0,
+        "mean_active_confidence": round(
+            active_confidence_sum / active_count, 3
+        ) if active_count else 0.5,
     }

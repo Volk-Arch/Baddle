@@ -964,34 +964,34 @@ function renderGoals(goals) {
   list.innerHTML = '';
   if (meta) meta.textContent = goals.length ? `(${goals.length})` : '';
   if (!goals.length) {
-    list.innerHTML = '<li class="muted" style="padding:8px">(нет целей — добавьте через форму выше)</li>';
+    list.innerHTML = '<li class="muted" style="padding:8px">(нет целей)</li>';
     return;
   }
   for (const g of goals) {
     const li = document.createElement('li');
     li.className = 'goal-item';
-    const meta = [
+    const belief = g.belief || {mean: 0.5};
+    const pct = Math.round(belief.mean * 100);
+    const barColor = belief.mean > 0.5 ? 'var(--accent)' : 'var(--danger, #e57)';
+    const ddl = g.deadline_ts
+      ? `· deadline ${new Date(g.deadline_ts * 1000).toLocaleString()}`
+      : '';
+    const metaLine = [
       `<span class="status-tag ${g.status}">${g.status}</span>`,
-      g.kind,
-      g.category ? `· ${escapeHtml(g.category)}` : '',
-      g.kind === 'recurring' && g.instances ? `· ${g.instances.length}×` : '',
-      g.kind === 'constraint' && g.violations ? `· ${g.violations.length} viol` : '',
+      `α=${(belief.alpha||0).toFixed(0)}/β=${(belief.beta||0).toFixed(0)}`,
+      `prediction ${pct}%`,
+      ddl,
     ].filter(Boolean).join(' ');
     const actions = [];
-    if (g.status === 'open') {
-      if (g.kind === 'oneshot') {
-        actions.push(`<button class="btn-positive" data-goal-action="complete" data-id="${g.id}">✓</button>`);
-      } else if (g.kind === 'recurring') {
-        actions.push(`<button data-goal-action="instance" data-id="${g.id}">⌒</button>`);
-      } else if (g.kind === 'constraint') {
-        actions.push(`<button data-goal-action="violation" data-id="${g.id}">⚠</button>`);
-      }
-      actions.push(`<button class="btn-danger" data-goal-action="abandon" data-id="${g.id}">✕</button>`);
+    if (g.status === 'active') {
+      actions.push(`<button class="btn-positive" data-goal-action="complete" data-id="${g.id}">✓</button>`);
+      actions.push(`<button class="btn-danger" data-goal-action="miss" data-id="${g.id}">✕</button>`);
     }
     li.innerHTML = `
       <div class="gt-text">
         <span class="gt-title">${escapeHtml(g.text)}</span>
-        <span class="gt-meta">${meta}</span>
+        <div class="goal-bar" style="background:linear-gradient(to right, ${barColor} ${pct}%, var(--surface-2, #222) ${pct}%);height:4px;border-radius:2px;margin-top:4px"></div>
+        <span class="gt-meta">${metaLine}</span>
       </div>
       <div class="gt-actions">${actions.join('')}</div>`;
     list.appendChild(li);
@@ -1005,17 +1005,16 @@ function renderGoals(goals) {
 
 async function handleGoalAction(action, id) {
   try {
-    let url, body = {};
+    let url;
     if (action === 'complete') url = `/api/goals/${id}/complete`;
-    else if (action === 'abandon') url = `/api/goals/${id}/abandon`;
-    else if (action === 'instance') url = `/api/goals/${id}/instance`;
-    else if (action === 'violation') url = `/api/goals/${id}/violation`;
+    else if (action === 'miss') url = `/api/goals/${id}/miss`;
     else return;
     await fetch(url, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(body),
+      body: JSON.stringify({}),
     });
     await loadGoalsTasks();
+    await refreshState();  // substrate delta applied — reflect in chips
   } catch (e) { console.error(e); }
 }
 
@@ -1241,7 +1240,7 @@ document.querySelectorAll('[data-memory-filter]').forEach(btn => {
   });
 });
 
-// Goal add form (simplified — kind/polarity dropped pending Phase 2 predictive rewrite)
+// Goal add form — predictive primitive (text + optional deadline)
 const goalAddForm = document.getElementById('goal-add-form');
 if (goalAddForm) {
   goalAddForm.addEventListener('submit', async (e) => {
@@ -1249,13 +1248,21 @@ if (goalAddForm) {
     const input = document.getElementById('goal-input');
     const text = input.value.trim();
     if (!text) return;
+    const deadlineRaw = document.getElementById('goal-deadline')?.value;
+    const body = {text};
+    if (deadlineRaw) {
+      const ts = Math.floor(new Date(deadlineRaw).getTime() / 1000);
+      if (!isNaN(ts)) body.deadline_ts = ts;
+    }
     const r = await fetch('/api/goals', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({text, kind: 'oneshot'}),
+      body: JSON.stringify(body),
     });
     const d = await r.json();
     if (d.ok) {
       input.value = '';
+      const dl = document.getElementById('goal-deadline');
+      if (dl) dl.value = '';
       await loadGoalsTasks();
     }
   });

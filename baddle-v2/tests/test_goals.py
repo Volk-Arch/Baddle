@@ -1,234 +1,242 @@
-"""Goals primitive tests."""
+"""Goals predictive primitive tests."""
 
+from __future__ import annotations
+
+import time
+
+from core.soul import Substrate
 from memory.graph import ActionGraph
 from process.goals import (
-    abandon_goal,
+    DEFAULT_ALPHA,
+    DEFAULT_BETA,
     add_goal,
+    check_deadlines,
     complete_goal,
     get_goal,
+    goal_belief,
     goal_stats,
     list_goals,
-    record_instance,
-    record_violation,
-    update_goal,
+    miss_goal,
 )
 
 
-# ── add_goal ─────────────────────────────────────────────────────────────
+# ── add / list / get ──────────────────────────────────────────────────────
 
 
-def test_add_oneshot_goal_defaults():
+def test_add_goal_creates_node_with_prior():
     g = ActionGraph()
     gid = add_goal(g, "ship release")
-    n = g.get_node(gid)
-    assert n.type == "goal"
-    assert n.topic == "goal"
+    n = get_goal(g, gid)
+    assert n is not None
     assert n.text == "ship release"
-    assert n.extras["kind"] == "oneshot"
-    assert n.extras["status"] == "open"
-    assert n.extras["priority"] == 0.5
-    assert n.extras["deadline"] is None
-    assert n.extras["category"] is None
-    assert "instances" not in n.extras
-    assert "violations" not in n.extras
+    assert n.type == "goal"
+    assert n.extras["status"] == "active"
+    assert n.extras["alpha"] == DEFAULT_ALPHA
+    assert n.extras["beta"] == DEFAULT_BETA
 
 
-def test_add_recurring_goal_has_instances_list():
+def test_add_goal_with_deadline_and_custom_delta():
     g = ActionGraph()
-    gid = add_goal(
-        g, "ходить в зал", kind="recurring",
-        schedule={"times_per_week": 3},
-    )
-    n = g.get_node(gid)
-    assert n.extras["kind"] == "recurring"
-    assert n.extras["schedule"] == {"times_per_week": 3}
-    assert n.extras["instances"] == []
-
-
-def test_add_constraint_goal_has_violations_list():
-    g = ActionGraph()
-    gid = add_goal(
-        g, "не сидеть до ночи", kind="constraint", polarity="avoid",
-    )
-    n = g.get_node(gid)
-    assert n.extras["kind"] == "constraint"
-    assert n.extras["polarity"] == "avoid"
-    assert n.extras["violations"] == []
-
-
-def test_add_constraint_requires_polarity():
-    g = ActionGraph()
-    try:
-        add_goal(g, "x", kind="constraint")
-    except ValueError as e:
-        assert "polarity" in str(e)
-    else:
-        raise AssertionError("expected ValueError")
-
-
-def test_add_unknown_kind_raises():
-    g = ActionGraph()
-    try:
-        add_goal(g, "x", kind="unknown")
-    except ValueError as e:
-        assert "kind" in str(e)
-    else:
-        raise AssertionError("expected ValueError")
-
-
-def test_add_clamps_priority():
-    g = ActionGraph()
-    gid = add_goal(g, "x", priority=1.5)
-    assert g.get_node(gid).extras["priority"] == 1.0
-    gid2 = add_goal(g, "y", priority=-0.5)
-    assert g.get_node(gid2).extras["priority"] == 0.0
-
-
-# ── state transitions ──────────────────────────────────────────────────
-
-
-def test_complete_oneshot_sets_done():
-    g = ActionGraph()
-    gid = add_goal(g, "x")
-    assert complete_goal(g, gid, reason="done it") is True
-    n = g.get_node(gid)
-    assert n.extras["status"] == "done"
-    assert n.extras["completed_at"] is not None
-    assert n.extras.get("complete_reason") == "done it"
-
-
-def test_complete_already_terminal_returns_false():
-    g = ActionGraph()
-    gid = add_goal(g, "x")
-    complete_goal(g, gid)
-    assert complete_goal(g, gid) is False
-
-
-def test_abandon_sets_abandoned():
-    g = ActionGraph()
-    gid = add_goal(g, "x")
-    assert abandon_goal(g, gid, reason="changed mind") is True
-    n = g.get_node(gid)
-    assert n.extras["status"] == "abandoned"
-    assert n.extras["abandoned_at"] is not None
-    assert n.extras["abandon_reason"] == "changed mind"
-
-
-def test_complete_unknown_returns_false():
-    g = ActionGraph()
-    assert complete_goal(g, 99) is False
-
-
-def test_complete_non_goal_node_returns_false():
-    g = ActionGraph()
-    nid = g.add_node("not a goal", node_type="thought")
-    assert complete_goal(g, nid) is False
-
-
-# ── recurring / constraint accumulators ────────────────────────────────
-
-
-def test_record_instance_appends_to_recurring():
-    g = ActionGraph()
-    gid = add_goal(g, "drink water", kind="recurring")
-    assert record_instance(g, gid, note="glass 1") is True
-    assert record_instance(g, gid, note="glass 2") is True
-    n = g.get_node(gid)
-    assert len(n.extras["instances"]) == 2
-    assert n.extras["instances"][0]["note"] == "glass 1"
-    assert "ts" in n.extras["instances"][0]
-
-
-def test_record_instance_wrong_kind_returns_false():
-    g = ActionGraph()
-    gid = add_goal(g, "x", kind="oneshot")
-    assert record_instance(g, gid) is False
-
-
-def test_record_violation_appends_to_constraint():
-    g = ActionGraph()
-    gid = add_goal(g, "x", kind="constraint", polarity="avoid")
-    assert record_violation(g, gid, note="slipped") is True
-    n = g.get_node(gid)
-    assert len(n.extras["violations"]) == 1
-    assert n.extras["violations"][0]["note"] == "slipped"
-
-
-def test_record_violation_wrong_kind_returns_false():
-    g = ActionGraph()
-    gid = add_goal(g, "x", kind="oneshot")
-    assert record_violation(g, gid) is False
-
-
-# ── update ───────────────────────────────────────────────────────────────
-
-
-def test_update_goal_changes_fields():
-    g = ActionGraph()
-    gid = add_goal(g, "x", priority=0.3, category="work")
-    assert update_goal(g, gid, text="x2", priority=0.9, category="life") is True
-    n = g.get_node(gid)
-    assert n.text == "x2"
-    assert n.extras["priority"] == 0.9
-    assert n.extras["category"] == "life"
-
-
-def test_update_unknown_returns_false():
-    g = ActionGraph()
-    assert update_goal(g, 99, text="z") is False
-
-
-# ── list / stats ────────────────────────────────────────────────────────
+    custom = {"valence": 0.8, "burnout": 0.3}
+    gid = add_goal(g, "deep work", deadline_ts=1700_000_000.0,
+                    completion_delta=custom)
+    n = get_goal(g, gid)
+    assert n.extras["deadline_ts"] == 1700_000_000.0
+    assert n.extras["completion_delta"] == custom
 
 
 def test_list_goals_filters_by_status():
     g = ActionGraph()
-    a = add_goal(g, "a")
-    b = add_goal(g, "b")
-    complete_goal(g, a)
-    open_only = list_goals(g, status="open")
-    done_only = list_goals(g, status="done")
-    assert [n.id for n in open_only] == [b]
-    assert [n.id for n in done_only] == [a]
+    g1 = add_goal(g, "a")
+    g2 = add_goal(g, "b")
+    g3 = add_goal(g, "c")
+    complete_goal(g, g1)
+    miss_goal(g, g2)
+    actives = list_goals(g, status="active")
+    dones = list_goals(g, status="done")
+    misseds = list_goals(g, status="missed")
+    assert [n.id for n in actives] == [g3]
+    assert [n.id for n in dones] == [g1]
+    assert [n.id for n in misseds] == [g2]
 
 
-def test_list_goals_filters_by_kind_and_category():
+def test_list_goals_skips_deleted():
     g = ActionGraph()
-    add_goal(g, "a", category="work")
-    add_goal(g, "b", kind="recurring", category="health")
-    add_goal(g, "c", kind="constraint", polarity="avoid", category="health")
-    assert len(list_goals(g, kind="recurring")) == 1
-    assert len(list_goals(g, category="health")) == 2
+    gid = add_goal(g, "a")
+    g.nodes[gid].scope = "deleted"
+    assert list_goals(g) == []
 
 
-def test_list_goals_excludes_non_goal_nodes():
+# ── complete_goal ─────────────────────────────────────────────────────────
+
+
+def test_complete_goal_increments_alpha():
     g = ActionGraph()
-    add_goal(g, "g")
-    g.add_node("thought", node_type="thought")
-    assert len(list_goals(g)) == 1
+    gid = add_goal(g, "task")
+    initial = get_goal(g, gid).extras["alpha"]
+    ok = complete_goal(g, gid)
+    assert ok is True
+    assert get_goal(g, gid).extras["alpha"] == initial + 1.0
+    assert get_goal(g, gid).extras["status"] == "done"
 
 
-def test_get_goal_returns_node():
+def test_complete_goal_returns_false_when_already_done():
     g = ActionGraph()
-    gid = add_goal(g, "x")
-    assert get_goal(g, gid).text == "x"
-    assert get_goal(g, 99) is None
+    gid = add_goal(g, "task")
+    assert complete_goal(g, gid) is True
+    assert complete_goal(g, gid) is False  # second call no-op
 
 
-def test_goal_stats_aggregates_counts():
+def test_complete_goal_returns_false_for_unknown_id():
     g = ActionGraph()
-    a = add_goal(g, "a", category="work")
-    add_goal(g, "b", kind="recurring")
-    complete_goal(g, a)
-    stats = goal_stats(g)
-    assert stats["total"] == 2
-    assert stats["by_status"] == {"open": 1, "done": 1}
-    assert stats["by_kind"] == {"oneshot": 1, "recurring": 1}
-    assert stats["completion_rate"] == 0.5
+    assert complete_goal(g, 9999) is False
 
 
-def test_goal_stats_empty():
+def test_complete_goal_applies_substrate_delta():
+    """Completion nudges valence + agency posteriors toward delta targets."""
     g = ActionGraph()
-    stats = goal_stats(g)
-    assert stats["total"] == 0
-    assert stats["completion_rate"] == 0.0
+    substrate = Substrate.fresh()
+    initial_valence = substrate.posteriors["valence"].mean
+    initial_agency = substrate.posteriors["agency"].mean
+    gid = add_goal(g, "task")
+    complete_goal(g, gid, substrate=substrate)
+    # Default delta has valence=0.65, agency=0.65 — both rise (priors near 0.5)
+    assert substrate.posteriors["valence"].mean > initial_valence
+    assert substrate.posteriors["agency"].mean > initial_agency
+    assert substrate.posteriors["valence"].evidence_count >= 1
+
+
+def test_complete_goal_no_substrate_ok():
+    """Completion без substrate just updates goal extras."""
+    g = ActionGraph()
+    gid = add_goal(g, "task")
+    ok = complete_goal(g, gid, substrate=None)
+    assert ok is True
+
+
+# ── miss_goal ─────────────────────────────────────────────────────────────
+
+
+def test_miss_goal_increments_beta():
+    g = ActionGraph()
+    gid = add_goal(g, "task")
+    initial = get_goal(g, gid).extras["beta"]
+    miss_goal(g, gid)
+    assert get_goal(g, gid).extras["beta"] == initial + 1.0
+    assert get_goal(g, gid).extras["status"] == "missed"
+
+
+def test_miss_goal_applies_negative_delta():
+    """Miss inverts delta — valence/agency dip below initial."""
+    g = ActionGraph()
+    substrate = Substrate.fresh()
+    initial_valence = substrate.posteriors["valence"].mean
+    gid = add_goal(g, "task")
+    miss_goal(g, gid, substrate=substrate)
+    # Inverted delta: 1 - 0.65 = 0.35 target → valence drops below 0.5 prior
+    assert substrate.posteriors["valence"].mean < initial_valence
+
+
+def test_miss_goal_after_complete_returns_false():
+    g = ActionGraph()
+    gid = add_goal(g, "task")
+    complete_goal(g, gid)
+    assert miss_goal(g, gid) is False
+
+
+# ── check_deadlines ──────────────────────────────────────────────────────
+
+
+def test_check_deadlines_misses_past_goals():
+    g = ActionGraph()
+    past = time.time() - 1000.0
+    future = time.time() + 1000.0
+    gid_past = add_goal(g, "expired", deadline_ts=past)
+    gid_future = add_goal(g, "still alive", deadline_ts=future)
+    gid_none = add_goal(g, "no deadline")
+    missed_ids = check_deadlines(g)
+    assert missed_ids == [gid_past]
+    assert get_goal(g, gid_past).extras["status"] == "missed"
+    assert get_goal(g, gid_future).extras["status"] == "active"
+    assert get_goal(g, gid_none).extras["status"] == "active"
+
+
+def test_check_deadlines_applies_substrate_delta_on_miss():
+    g = ActionGraph()
+    substrate = Substrate.fresh()
+    initial = substrate.posteriors["valence"].mean
+    add_goal(g, "expired", deadline_ts=time.time() - 1000.0)
+    check_deadlines(g, substrate=substrate)
+    assert substrate.posteriors["valence"].mean < initial
+
+
+def test_check_deadlines_idempotent_after_miss():
+    g = ActionGraph()
+    add_goal(g, "expired", deadline_ts=time.time() - 1000.0)
+    first = check_deadlines(g)
+    second = check_deadlines(g)
+    assert len(first) == 1
+    assert second == []
+
+
+def test_check_deadlines_accepts_explicit_now_ts():
+    g = ActionGraph()
+    gid = add_goal(g, "future", deadline_ts=2000.0)
+    # Now passed explicitly past deadline
+    missed = check_deadlines(g, now_ts=3000.0)
+    assert missed == [gid]
+
+
+# ── goal_belief / goal_stats ─────────────────────────────────────────────
+
+
+def test_goal_belief_default_prior_mean_near_half():
+    g = ActionGraph()
+    gid = add_goal(g, "task")
+    belief = goal_belief(get_goal(g, gid))
+    assert 0.4 < belief["mean"] < 0.6
+    assert belief["ci_lower"] < belief["mean"] < belief["ci_upper"]
+
+
+def test_goal_belief_rises_after_complete():
+    g = ActionGraph()
+    gid = add_goal(g, "task")
+    initial = goal_belief(get_goal(g, gid))["mean"]
+    complete_goal(g, gid)
+    final = goal_belief(get_goal(g, gid))["mean"]
+    assert final > initial
+
+
+def test_goal_belief_falls_after_miss():
+    g = ActionGraph()
+    gid = add_goal(g, "task")
+    initial = goal_belief(get_goal(g, gid))["mean"]
+    miss_goal(g, gid)
+    final = goal_belief(get_goal(g, gid))["mean"]
+    assert final < initial
+
+
+def test_goal_stats_summary():
+    g = ActionGraph()
+    g1 = add_goal(g, "a")
+    g2 = add_goal(g, "b")
+    g3 = add_goal(g, "c")
+    add_goal(g, "d")  # remains active
+    complete_goal(g, g1)
+    complete_goal(g, g2)
+    miss_goal(g, g3)
+    s = goal_stats(g)
+    assert s["total"] == 4
+    assert s["by_status"]["active"] == 1
+    assert s["by_status"]["done"] == 2
+    assert s["by_status"]["missed"] == 1
+    # 2 done / 3 settled = 0.667
+    assert abs(s["completion_rate"] - 0.667) < 0.01
+
+
+def test_goal_stats_empty_graph():
+    g = ActionGraph()
+    s = goal_stats(g)
+    assert s["total"] == 0
+    assert s["completion_rate"] == 0.0
+    assert s["mean_active_confidence"] == 0.5
