@@ -2031,7 +2031,49 @@ if (mixerBtn) {
 const micState = {
   stream: null, ctx: null, analyser: null, source: null,
   timerId: null, vuId: null, running: false,
+  recognition: null, sttActive: false,
 };
+
+// Web Speech API — Russian transcription of mic. Each final transcript
+// triggers wave-only chat → user's voice becomes substrate's text-bound
+// memory. Browser-dependent: Chrome / Edge full support, Firefox limited.
+function _ensureSTT() {
+  if (micState.recognition) return micState.recognition;
+  const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Ctor) {
+    console.warn('Web Speech API not supported in this browser');
+    return null;
+  }
+  const recog = new Ctor();
+  recog.continuous = true;
+  recog.interimResults = false;
+  recog.lang = 'ru-RU';
+  recog.onresult = async (event) => {
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      if (!event.results[i].isFinal) continue;
+      const transcript = event.results[i][0].transcript.trim();
+      if (transcript.length < 2) continue;
+      // Substrate hears the words — feed как wave-only chat (учится +
+      // walks через память + говорит back).
+      try {
+        sendChat(transcript);
+      } catch (e) { console.error('STT → chat failed', e); }
+    }
+  };
+  recog.onerror = (e) => {
+    if (e.error !== 'no-speech' && e.error !== 'aborted') {
+      console.warn('STT error:', e.error);
+    }
+  };
+  recog.onend = () => {
+    // Auto-restart если still active (Chrome shuts down periodically)
+    if (micState.sttActive) {
+      try { recog.start(); } catch (e) { /* may throw if already running */ }
+    }
+  };
+  micState.recognition = recog;
+  return recog;
+}
 
 async function startMic() {
   const btn = document.getElementById('mic-toggle');
@@ -2092,6 +2134,13 @@ async function startMic() {
     icon.textContent = '🎤';
     btn.classList.add('is-on');
     btn.title = 'Substrate слышит микрофон — клик чтобы выключить';
+    // Start STT — substrate transcribes Russian speech → wave-only chat
+    // → text-bound память (substrate буквально учится твоим словам).
+    const recog = _ensureSTT();
+    if (recog) {
+      micState.sttActive = true;
+      try { recog.start(); } catch (e) { /* may throw if already started */ }
+    }
   } catch (e) {
     btn.classList.add('is-error');
     icon.textContent = '🚫';
@@ -2113,6 +2162,11 @@ function stopMic() {
   if (micState.ctx) { micState.ctx.close(); micState.ctx = null; }
   micState.source = micState.analyser = null;
   micState.running = false;
+  // Stop STT
+  if (micState.recognition && micState.sttActive) {
+    micState.sttActive = false;
+    try { micState.recognition.stop(); } catch (e) {}
+  }
   icon.textContent = '🎙';
   btn.classList.remove('is-on');
   btn.title = 'Передать звук микрофона substrate';
@@ -2141,6 +2195,59 @@ if (waveOnlyBtn) {
     body: JSON.stringify({enabled: waveOnlyMode}),
   }).catch(() => {});
 }
+
+// Autonomous spontaneous speech — каждые 12-18s в wave-only mode substrate
+// emits a spontaneous fragment from memory and speaks it via speakText.
+// Substrate «думает вслух» без user prompt.
+let _lastSpontaneousAt = 0;
+let _lastUserActivityAt = 0;
+
+function _markUserActivity() { _lastUserActivityAt = Date.now(); }
+
+// Hook user activity к chat input + window focus events
+const _chatForm = document.getElementById('chat-form');
+if (_chatForm) _chatForm.addEventListener('submit', _markUserActivity);
+const _chatInput = document.getElementById('chat-input');
+if (_chatInput) _chatInput.addEventListener('input', _markUserActivity);
+
+setInterval(async () => {
+  if (!waveOnlyMode) return;
+  const a = window.__baddleAudio;
+  if (!a || !a.running) return;
+  // Skip if user recently active or substrate currently speaking
+  const sinceUser = Date.now() - _lastUserActivityAt;
+  const sinceSpont = Date.now() - _lastSpontaneousAt;
+  if (sinceUser < 8000) return;  // wait после user activity
+  if (sinceSpont < 12000) return;  // throttle
+  if (a.eventsLevel() > 0.05) return;  // currently speaking
+  // Pull a spontaneous emission — substrate's z-score outlier from phase_memory
+  try {
+    const r = await fetch('/api/wave/spontaneous');
+    const d = await r.json();
+    const em = d.emission;
+    if (!em || !em.text) return;
+    _lastSpontaneousAt = Date.now();
+    // Substrate speaks its spontaneous thought
+    const txt = document.getElementById('response-text');
+    const meta = document.getElementById('response-meta');
+    if (txt) {
+      txt.classList.add('wave-only-response');
+      txt.innerHTML = '';
+      const div = document.createElement('div');
+      div.className = 'wave-branch';
+      div.innerHTML = `
+        <div class="wave-branch-label">💭 спонтанно</div>
+        <div style="font-style:italic;color:#c4b5fd;padding:6px 0">«${escapeHtml(em.text)}»</div>`;
+      txt.appendChild(div);
+    }
+    if (meta) meta.textContent = '🌊 спонтанная мысль';
+    // Resolve phases from emission if available; fallback к neutral
+    const phases = (em.phases || [0, 1, 2, 3, 4, 5]).slice(0, 6);
+    a.speakText(em.text, phases);
+  } catch (e) {
+    console.error('autonomous spontaneous failed', e);
+  }
+}, 5000);
 
 // Speech VU — poll eventsLevel() от audio engine. Бар возле 🌊 toggle
 // заполняется когда substrate «говорит» (speakPhrase fires through

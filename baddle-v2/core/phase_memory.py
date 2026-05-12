@@ -12,7 +12,6 @@ v1/src/wave_engine/memory.py:circular_similarity (lines 105-111).
 
 from __future__ import annotations
 
-from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -56,7 +55,12 @@ class PhaseMemory:
 
     def __init__(self, max_size: int = 10000):
         self.max_size = max_size
-        self._snapshots: deque[PhaseSnapshot] = deque(maxlen=max_size)
+        # Backed by list (was deque) — нужно priority eviction. Auto-observer
+        # snapshots (no context.text) flood; text-bound entries rare и
+        # valuable. При full memory evict oldest non-text-bound first;
+        # text-bound only evicted когда ВСЕ entries text-bound. Без этого
+        # 10К deque заполнялся observer noise, text terms вытеснены FIFO.
+        self._snapshots: list[PhaseSnapshot] = []
 
     def add(
         self,
@@ -64,12 +68,27 @@ class PhaseMemory:
         ts: float,
         context: dict[str, Any] | None = None,
     ) -> None:
-        """Append snapshot. Bounded by max_size (oldest evicted)."""
-        self._snapshots.append(PhaseSnapshot(
+        """Append snapshot. Bounded by max_size с priority eviction —
+        text-bound entries (context.text non-empty) protected. Eviction
+        order: oldest non-text-bound first, only oldest text-bound after."""
+        snap = PhaseSnapshot(
             phases=np.asarray(phases, dtype=float).copy(),
             ts=float(ts),
             context=dict(context or {}),
-        ))
+        )
+        if len(self._snapshots) < self.max_size:
+            self._snapshots.append(snap)
+            return
+        # At capacity — find oldest non-text-bound к evict
+        for i in range(len(self._snapshots)):
+            s_ctx = self._snapshots[i].context or {}
+            if not s_ctx.get("text"):
+                del self._snapshots[i]
+                self._snapshots.append(snap)
+                return
+        # All entries text-bound — evict oldest one (FIFO fallback)
+        del self._snapshots[0]
+        self._snapshots.append(snap)
 
     def retrieve(
         self,
