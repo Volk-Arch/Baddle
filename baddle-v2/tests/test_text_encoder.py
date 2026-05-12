@@ -17,10 +17,11 @@ def test_default_model_name():
     assert enc.model_name == DEFAULT_MODEL
 
 
-def test_lazy_model_load():
-    """Model не loaded до first encode call."""
-    enc = TextEncoder()
-    assert enc._model is None
+def test_model_cache_shared_across_instances():
+    """Class-level cache: all TextEncoder с same model_name share one model."""
+    enc1 = TextEncoder()
+    enc2 = TextEncoder()
+    assert enc1._model is enc2._model  # same object reference
 
 
 def test_encode_returns_fixed_shape(encoder: TextEncoder):

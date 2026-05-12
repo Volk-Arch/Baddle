@@ -84,17 +84,3 @@ def test_state_snapshot_finite_after_long_run():
         assert math.isfinite(p["variance"]), f"posterior {k}.variance"
 
 
-# ── Mode Blender NaN guard ────────────────────────────────────────────
-
-
-def test_mode_blender_render_handles_nan_weight():
-    """render_blend skips components с NaN weight instead of crashing."""
-    from process.mode_blender import BlendComponent, render_blend
-    comps = [
-        BlendComponent(axis="gain", direction="high", weight=0.5, fragment="OK"),
-        BlendComponent(axis="hyst", direction="low", weight=float("nan"), fragment="bad"),
-    ]
-    out = render_blend(comps)
-    assert "50%" in out
-    assert "OK" in out
-    assert "bad" not in out

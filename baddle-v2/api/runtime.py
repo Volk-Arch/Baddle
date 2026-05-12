@@ -25,13 +25,7 @@ from process.dispatcher import (
 from process.dmn import DMN
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
-from process.mode_blender import blend, render_blend
 from process.book_ingest import ingest_text as _ingest_text_fn
-from process.briefing import (
-    generate_briefing,
-    list_briefings as _list_briefings_fn,
-    should_generate_briefing,
-)
 from process.consolidate import (
     collapse as collapse_fn,
     collapse_until_no_more_clusters as collapse_converge_fn,
@@ -84,9 +78,6 @@ class Runtime:
         self._last_origin: str = "init"
         self._last_origin_ts: float = 0.0
         self.origin_decay_seconds: float = 60.0
-        # P8 briefings — separate cooldown per kind (morning/evening)
-        self._last_morning_briefing_ts: float = -float("inf")
-        self._last_evening_briefing_ts: float = -float("inf")
         # REM cycle (V1 night_cycle port) — 24h emotional + creative + pruning
         self._last_rem_run_ts: float = -float("inf")
         self._last_rem_summary: dict = {}
@@ -193,10 +184,9 @@ class Runtime:
     def _llm_active(self) -> bool:
         """True iff LLM gateway has BOTH api_url AND api_key configured.
 
-        Autonomic LLM triggers (DMN scout, briefings, wave-event probe) gate
-        on this — unreachable LLM blocks tick chain for socket-timeout * N
-        seconds otherwise. Manual endpoints (api_chat / api_briefing) bypass:
-        callers explicit, accept latency.
+        Autonomic LLM triggers (DMN scout, wave-event probe, REM emotional)
+        gate on this — unreachable LLM blocks tick chain for socket-timeout
+        * N seconds otherwise. Manual /api/chat bypass: explicit, accept latency.
         """
         cfg = getattr(self.llm_gateway, "config", None)
         if cfg is None:
@@ -293,22 +283,6 @@ class Runtime:
             self.hrv_sim.tick(self.loop.ts)
             if self.hrv_sim.enabled or self.sensor_stream.recent():
                 self._mark_origin("hrv" if self.hrv_sim.enabled else "sensor")
-
-            # P8: circadian-triggered briefings. _llm_active() prevents HTTP
-            # timeout spam в tests/dev cycles. Manual trigger через API
-            # endpoint works regardless of gate.
-            if self._llm_active():
-                for kind, last_ts in (
-                    ("morning", self._last_morning_briefing_ts),
-                    ("evening", self._last_evening_briefing_ts),
-                ):
-                    if should_generate_briefing(
-                        self.substrate.timewaves, kind, last_ts, self.loop.ts,
-                    ):
-                        try:
-                            self.briefing(kind=kind)
-                        except Exception:
-                            pass  # don't break tick chain
 
             # REM cycle (V1 night_cycle port) — 24h emotional + creative
             # + pruning. Creative+pruning не require LLM; emotional skipped
@@ -554,25 +528,6 @@ class Runtime:
             "interval_seconds": self.tick_interval_seconds,
         }
 
-    def briefing(self, kind: str = "morning") -> Optional[int]:
-        """P8: trigger morning|evening briefing — LLM summary of recent activity.
-
-        Adds graph node type='briefing'. Updates last_*_briefing_ts cooldown.
-        Returns node_id или None on LLM failure.
-        """
-        self._mark_origin("autonomous")
-        nid = generate_briefing(
-            self.graph, self.llm_gateway, self.substrate, self.loop.state,
-            kind=kind,
-        )
-        if nid is not None:
-            now = self.loop.ts
-            if kind == "morning":
-                self._last_morning_briefing_ts = now
-            else:
-                self._last_evening_briefing_ts = now
-        return nid
-
     def ingest_book(
         self, text: str, source: str = "book", max_sentences: int = 500,
         ticks_per_fragment: int = 1,
@@ -704,22 +659,6 @@ class Runtime:
         # marked origin="sensor" due к own engagement reading — re-mark.
         self._mark_origin("autonomous")
         return new_ids
-
-    def list_briefings(
-        self, limit: int = 10, kind: Optional[str] = None,
-    ) -> list[dict]:
-        """Recent briefings as JSON-safe list."""
-        nodes = _list_briefings_fn(self.graph, limit=limit, kind=kind)
-        return [
-            {
-                "id": n.id, "text": n.text,
-                "kind": n.extras.get("kind", "morning"),
-                "created_at": n.created_at,
-                "confidence": float(n.confidence),
-                "context_summary": n.extras.get("context_summary", {}),
-            }
-            for n in nodes
-        ]
 
     def wave_thinking(
         self, top_k: int = 5, min_age_seconds: float = 1.0,
@@ -866,13 +805,6 @@ class Runtime:
                 "is_confident": p.is_confident(),
             }
 
-        # Task stats by status
-        task_status_counts: dict[str, int] = {}
-        for n in self.graph.nodes:
-            if n.type == "task" and n.scope == "graph":
-                s = n.extras.get("status", "unknown")
-                task_status_counts[s] = task_status_counts.get(s, 0) + 1
-
         # Intervention counts by kind
         intv_counts: dict[str, int] = {}
         for itv in self._recent_interventions:
@@ -892,7 +824,6 @@ class Runtime:
             "sync_error": self.sync_error(),
             "posteriors": posteriors_detail,
             "goals": goal_stats(self.graph),
-            "tasks_by_status": task_status_counts,
             "interventions_by_kind": intv_counts,
             "dispatcher_stats": self.dispatcher.stats(),
             "graph_size": sum(
@@ -932,31 +863,6 @@ class Runtime:
             "tick": self.loop.tick_count,
         }
 
-    def complete_task_with_substrate_hook(self, task_id: int) -> bool:
-        """Complete a task + nudge agency/valence posteriors (substrate hook).
-
-        Task completion = closure event = signal к substrate что user follows
-        through. Nudges agency posterior (control/efficacy) and valence
-        (positive affect) upward — small obs_var (high confidence signal).
-
-        Mirrors V1 task_completion_event → agency 0.5 / gain 0.4 mapping
-        от median_baddle.json. V2: direct posterior update (skip sensor
-        pipeline — explicit user signal, не noisy reading).
-        """
-        from core.posteriors import bayesian_update
-        from process.tasks import complete_task
-
-        ok = complete_task(self.graph, task_id)
-        if not ok:
-            return False
-
-        # Substrate hook — small positive nudge per task closure
-        for axis_name, target in (("agency", 0.65), ("valence", 0.6)):
-            p = self.substrate.posteriors.get(axis_name)
-            if p is None:
-                continue
-            p.mean, p.variance = bayesian_update(p.mean, p.variance, target, 0.5)
-            p.evidence_count += 1
         return True
 
     def submit_chat_feedback(
@@ -1106,19 +1012,26 @@ class Runtime:
         return self._last_origin
 
     def _horizon_chip(self) -> str:
-        """Top Mode Blender component — `axis-direction` (e.g. 'gain-high').
+        """Most-deviated chem/aux axis surface as «current horizon».
 
-        V1 had 14 discrete thinking modes (bayes/dispute/tournament/scout/...).
-        V2 Mode Blender produces continuous amplitude-weighted blend. The
-        chip surfaces the single most-deviated axis as «current horizon».
-        Falls к "neutral" если все axes within ±0.15 of midpoint.
+        Returns 'axis-direction' (e.g. 'gain-high') или 'neutral' если
+        все axes within ±0.15 of midpoint.
         """
-        from process.mode_blender import blend
-        components = blend(self.loop.state, top_n=1)
-        if not components:
+        from core.state_vector import AUX_AXES, CHEM_AXES
+        names = CHEM_AXES + AUX_AXES
+        values = list(self.loop.state.chem) + list(self.loop.state.aux)
+        best_axis: Optional[str] = None
+        best_dir = ""
+        best_dev = 0.15
+        for name, val in zip(names, values):
+            dev = abs(float(val) - 0.5)
+            if dev > best_dev:
+                best_dev = dev
+                best_axis = name
+                best_dir = "high" if val >= 0.5 else "low"
+        if best_axis is None:
             return "neutral"
-        top = components[0]
-        return f"{top.axis}-{top.direction}"
+        return f"{best_axis}-{best_dir}"
 
     def trajectory(self, limit: int = 100) -> list[dict]:
         """Return recent N tick history entries."""
@@ -1155,7 +1068,6 @@ class Runtime:
 
     def state_snapshot(self) -> dict[str, Any]:
         """JSON-safe state for UI display."""
-        components = blend(self.loop.state, top_n=3)
         body = self.loop.state.body
         coh = float(kuramoto_order_parameter(body))
         dist = float(distinctness(body))
@@ -1172,7 +1084,6 @@ class Runtime:
             "horizon": self._horizon_chip(),
             "coherence_R": coh,
             "distinctness": dist,
-            "flavor": render_blend(components),
             "posteriors": {
                 name: {
                     "mean": p.mean,

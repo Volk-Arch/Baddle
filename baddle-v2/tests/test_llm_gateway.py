@@ -45,17 +45,6 @@ def test_build_state_prefix_includes_time_of_day():
     assert "time-of-day" in prefix
 
 
-def test_build_state_prefix_includes_blend_when_state_skewed():
-    """State с deviated axes → mode blender flavor appears in prefix."""
-    substrate = Substrate.fresh()
-    state = StateVector(
-        chem=np.array([0.9, 0.5, 0.5, 0.5, 0.1]),
-        aux=np.array([0.5, 0.5, 0.5]),
-    )
-    prefix = build_state_prefix(state, substrate)
-    assert "flavor:" in prefix
-
-
 # ── LLMConfig ────────────────────────────────────────────────────────────
 
 

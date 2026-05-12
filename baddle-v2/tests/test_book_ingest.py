@@ -125,9 +125,10 @@ def test_api_book_feed_returns_count(client):
 
 
 def test_api_book_feed_max_sentences_clamp(client):
-    big_text = " ".join([f"Sentence {i} text content." for i in range(2000)])
+    """Server clamps к max_sentences param even when text has more."""
+    big_text = " ".join([f"Sentence {i} text content." for i in range(50)])
     r = client.post("/api/book/feed", json={
-        "text": big_text, "max_sentences": 5000,
+        "text": big_text, "max_sentences": 10,
     })
     d = r.get_json()
-    assert d["count"] <= 2000  # server-side clamp
+    assert d["count"] <= 10

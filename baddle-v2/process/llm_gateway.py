@@ -49,7 +49,7 @@ def build_state_prefix(
 ) -> str:
     """Build substrate context string для system prompt.
 
-    Base lines: named_state, balance, capacity zone, mode blend, top posteriors,
+    Base lines: named_state, balance, capacity zone, top posteriors,
     time-of-day. With `runtime` — adds V1 wave-overlay extras (Group A1):
     recent recall mention (last 60s), today's consolidation summary (<24h).
 
@@ -57,8 +57,6 @@ def build_state_prefix(
     stay English (тестов backward-compat). Default `lang="en"` preserves
     existing test_build_state_prefix_*.
     """
-    from process.mode_blender import blend, render_blend
-
     ru = lang == "ru"
 
     def _kw(en: str, ru_text: str) -> str:
@@ -70,11 +68,6 @@ def build_state_prefix(
     parts.append(f"{_kw('balance', 'balance')}: {balance(state):.2f}"
                   f" (healthy 0.5-1.5)")
     parts.append(f"{_kw('capacity', 'capacity')}: {activity_zone(state)}")
-
-    # Mode blend (replaces v1 14 discrete modes — continuous amplitude-weighted)
-    components = blend(state, top_n=blend_top_n)
-    if components:
-        parts.append(f"{_kw('flavor', 'flavor')}: {render_blend(components)}")
 
     # Top posterior axes by mean deviation (numeric, для diagnostic context)
     deviations = sorted(

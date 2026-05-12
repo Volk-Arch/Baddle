@@ -112,54 +112,16 @@
       </div>
     </section>
 
-    <!-- ── Goals tab ──────────────────────────────────────────────── -->
+    <!-- ── Goals tab (predictive form lands in Phase 2) ─────────────── -->
     <section class="tab-content" data-tab="goals" hidden>
       <div class="panel-grid">
-        <section id="briefings-panel" class="full-width">
-          <h2>Briefings <span class="muted">daily summaries (auto-trigger morning ~7am · evening ~22pm)</span></h2>
-          <div class="briefings-actions">
-            <button id="briefing-morning-btn" class="briefing-btn">☀ Morning</button>
-            <button id="briefing-evening-btn" class="briefing-btn">🌙 Evening</button>
-            <span id="briefing-status" class="muted"></span>
-          </div>
-          <div id="briefings-list"></div>
-        </section>
-
-        <section id="tasktracker-panel" class="full-width tracker-card">
-          <h2>TaskTracker <span class="muted">running session</span></h2>
-          <div id="tt-current" class="tt-current">—</div>
-          <div id="tt-actions" class="tt-actions"></div>
-          <div id="tt-goal-context" class="tt-goal-ctx muted"></div>
-        </section>
-
-        <section id="goals-panel">
+        <section id="goals-panel" class="full-width">
           <h2>Goals <span class="muted" id="goals-meta"></span></h2>
           <form id="goal-add-form" class="inline-form">
             <input id="goal-input" type="text" placeholder="новая цель...">
-            <select id="goal-kind-select">
-              <option value="oneshot">oneshot</option>
-              <option value="recurring">recurring</option>
-              <option value="constraint">constraint</option>
-            </select>
-            <select id="goal-polarity-select" hidden>
-              <option value="avoid">avoid</option>
-              <option value="prefer">prefer</option>
-            </select>
             <button type="submit">+</button>
           </form>
           <ul id="goals-list"></ul>
-        </section>
-
-        <section id="tasks-panel">
-          <h2>Tasks <span class="muted" id="tasks-meta"></span></h2>
-          <form id="task-add-form" class="inline-form">
-            <input id="task-input" type="text" placeholder="новая задача...">
-            <select id="task-goal-select">
-              <option value="">(no parent)</option>
-            </select>
-            <button type="submit">+</button>
-          </form>
-          <ul id="tasks-list"></ul>
         </section>
       </div>
     </section>
@@ -407,11 +369,6 @@
         <section id="goal-stats-panel">
           <h2>Goal stats</h2>
           <div id="goal-stats-content"></div>
-        </section>
-
-        <section id="task-stats-panel">
-          <h2>Task stats</h2>
-          <div id="task-stats-content"></div>
         </section>
 
         <section id="intervention-stats-panel" class="full-width">

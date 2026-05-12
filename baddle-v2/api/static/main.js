@@ -464,7 +464,7 @@ function renderState(s) {
   if (aux) aux.innerHTML = AUX_NAMES.map((n, i) => renderBar(n, s.aux[i], s.posteriors[n], 'aux')).join('');
 
   const flav = document.getElementById('flavor-text');
-  if (flav) flav.textContent = s.flavor || '— (state neutral)';
+  if (flav) flav.textContent = '— ' + (s.horizon || 'neutral');
 
   const evtList = document.getElementById('events-list');
   if (evtList) {
@@ -887,9 +887,8 @@ function renderMetrics(m, traj) {
   // Posteriors detail
   renderPosteriorsDetail(m.posteriors || {});
 
-  // Goal/task stats
+  // Goal stats
   renderStatTiles('goal-stats-content', formatGoalStats(m.goals || {}));
-  renderStatTiles('task-stats-content', formatTaskStats(m.tasks_by_status || {}));
 
   // Interventions + dispatcher
   const intv = m.interventions_by_kind || {};
@@ -939,15 +938,6 @@ function formatGoalStats(g) {
   return rows;
 }
 
-function formatTaskStats(s) {
-  const total = Object.values(s).reduce((a, b) => a + b, 0);
-  const rows = [['Total', total]];
-  for (const [k, v] of Object.entries(s)) {
-    rows.push([`  ${k}`, v]);
-  }
-  return rows;
-}
-
 function renderStatTiles(elId, rows) {
   const root = document.getElementById(elId);
   if (!root) return;
@@ -956,80 +946,15 @@ function renderStatTiles(elId, rows) {
   ).join('');
 }
 
-// ── Goals / Tasks / TaskTracker ──────────────────────────────────────
+// ── Goals (predictive form lands in Phase 2) ─────────────────────────
 
 async function loadGoalsTasks() {
   try {
-    const [goalsR, tasksR, curR, brR] = await Promise.all([
-      fetch('/api/goals'),
-      fetch('/api/tasks'),
-      fetch('/api/activity/current'),
-      fetch('/api/briefings?limit=6'),
-    ]);
+    const goalsR = await fetch('/api/goals');
     const goals = (await goalsR.json()).goals || [];
-    const tasks = (await tasksR.json()).tasks || [];
-    const current = (await curR.json()).current || null;
-    const briefings = (await brR.json()).briefings || [];
     goalsCache = goals;
     renderGoals(goals);
-    renderTasks(tasks, goals);
-    renderTaskTracker(current, tasks, goals);
-    refreshTaskGoalSelector(goals);
-    renderBriefings(briefings);
   } catch (e) { console.error(e); }
-}
-
-function renderBriefings(items) {
-  const root = document.getElementById('briefings-list');
-  if (!root) return;
-  if (!items.length) {
-    root.innerHTML = '<div class="muted" style="padding:8px">No briefings yet — trigger morning/evening manually или подожди circadian phase.</div>';
-    return;
-  }
-  root.innerHTML = items.map(b => {
-    const ts = (b.created_at || '').slice(0, 19).replace('T', ' ');
-    const cs = b.context_summary || {};
-    const summaryBits = [];
-    if (cs.completed_tasks) summaryBits.push(`tasks ${cs.completed_tasks}`);
-    if (cs.completed_goals) summaryBits.push(`goals ${cs.completed_goals}`);
-    if (cs.autonomous_thoughts) summaryBits.push(`thoughts ${cs.autonomous_thoughts}`);
-    if (cs.chat_count) summaryBits.push(`chats ${cs.chat_count}`);
-    const summary = summaryBits.length ? '· ' + summaryBits.join(' · ') : '';
-    return `
-      <div class="briefing-card kind-${b.kind}">
-        <div class="briefing-header">
-          <span class="briefing-kind">${b.kind === 'morning' ? '☀ MORNING' : '🌙 EVENING'}</span>
-          <span>${ts}</span>
-        </div>
-        <div class="briefing-text">${escapeHtml(b.text)}</div>
-        ${summary ? `<div class="briefing-summary">${summary}</div>` : ''}
-      </div>`;
-  }).join('');
-}
-
-async function triggerBriefing(kind) {
-  const status = document.getElementById('briefing-status');
-  if (status) status.textContent = `generating ${kind}...`;
-  try {
-    const r = await fetch(`/api/briefings/${kind}`, {method: 'POST'});
-    const d = await r.json();
-    if (d.ok) {
-      if (status) status.textContent = '✓ ' + kind + ' brief added';
-    } else {
-      if (status) status.textContent = '⚠ ' + (d.reason || d.error || 'failed');
-    }
-    await loadGoalsTasks();
-  } catch (e) {
-    if (status) status.textContent = '⚠ ' + e.message;
-  }
-}
-
-function refreshTaskGoalSelector(goals) {
-  const sel = document.getElementById('task-goal-select');
-  if (!sel) return;
-  const openGoals = goals.filter(g => g.status === 'open');
-  sel.innerHTML = '<option value="">(no parent)</option>' +
-    openGoals.map(g => `<option value="${g.id}">${escapeHtml(g.text).slice(0, 40)}</option>`).join('');
 }
 
 function renderGoals(goals) {
@@ -1092,127 +1017,6 @@ async function handleGoalAction(action, id) {
     });
     await loadGoalsTasks();
   } catch (e) { console.error(e); }
-}
-
-function renderTasks(tasks, goals) {
-  const list = document.getElementById('tasks-list');
-  const meta = document.getElementById('tasks-meta');
-  if (!list) return;
-  list.innerHTML = '';
-  if (meta) meta.textContent = tasks.length ? `(${tasks.length})` : '';
-  if (!tasks.length) {
-    list.innerHTML = '<li class="muted" style="padding:8px">(нет задач)</li>';
-    return;
-  }
-  const goalById = new Map(goals.map(g => [g.id, g]));
-  for (const t of tasks) {
-    const li = document.createElement('li');
-    li.className = 'task-item';
-    const parentTexts = (t.parent_goal_ids || [])
-      .map(gid => goalById.get(gid)?.text)
-      .filter(Boolean)
-      .map(s => s.slice(0, 30));
-    const metaStr = [
-      `<span class="status-tag ${t.status}">${t.status}</span>`,
-      t.category ? `· ${escapeHtml(t.category)}` : '',
-      parentTexts.length ? `· goal: ${escapeHtml(parentTexts.join(', '))}` : '',
-      t.touched_today ? '· touched' : '',
-    ].filter(Boolean).join(' ');
-    const actions = [];
-    const terminal = t.status === 'done' || t.status === 'abandoned';
-    if (!terminal) {
-      if (t.status !== 'in_progress') {
-        actions.push(`<button data-task-action="start" data-id="${t.id}">▶</button>`);
-      }
-      actions.push(`<button class="btn-positive" data-task-action="complete" data-id="${t.id}">✓</button>`);
-      if (t.status !== 'deferred') {
-        actions.push(`<button data-task-action="defer" data-id="${t.id}">⏸</button>`);
-      }
-      actions.push(`<button class="btn-danger" data-task-action="abandon" data-id="${t.id}">✕</button>`);
-    }
-    li.innerHTML = `
-      <div class="gt-text">
-        <span class="gt-title">${escapeHtml(t.text)}</span>
-        <span class="gt-meta">${metaStr}</span>
-      </div>
-      <div class="gt-actions">${actions.join('')}</div>`;
-    list.appendChild(li);
-  }
-  list.querySelectorAll('[data-task-action]').forEach(btn => {
-    btn.addEventListener('click', () => handleTaskAction(
-      btn.dataset.taskAction, parseInt(btn.dataset.id, 10),
-    ));
-  });
-}
-
-async function handleTaskAction(action, id) {
-  try {
-    let url, method = 'POST', body = {};
-    if (action === 'start') {
-      url = '/api/activity/start';
-      body = {task_id: id};
-    } else if (action === 'complete') url = `/api/tasks/${id}/complete`;
-    else if (action === 'defer') url = `/api/tasks/${id}/defer`;
-    else if (action === 'abandon') url = `/api/tasks/${id}/abandon`;
-    else return;
-    await fetch(url, {
-      method, headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(body),
-    });
-    await loadGoalsTasks();
-    await refreshState();  // substrate hook on complete updates posteriors
-  } catch (e) { console.error(e); }
-}
-
-function renderTaskTracker(current, tasks, goals) {
-  const cur = document.getElementById('tt-current');
-  const actions = document.getElementById('tt-actions');
-  const ctx = document.getElementById('tt-goal-context');
-  if (!cur || !actions || !ctx) return;
-  if (!current) {
-    cur.textContent = 'Нет активной задачи. Нажми ▶ на задаче чтобы начать сессию.';
-    cur.classList.add('empty');
-    actions.innerHTML = '';
-    ctx.textContent = '';
-    return;
-  }
-  cur.textContent = '◊ ' + current.text;
-  cur.classList.remove('empty');
-  // Find linked task — to render parent goals
-  const task = tasks.find(t => t.id === current.task_id);
-  const goalById = new Map(goals.map(g => [g.id, g]));
-  let goalText = '';
-  if (task && task.parent_goal_ids && task.parent_goal_ids.length) {
-    goalText = '↳ ' + task.parent_goal_ids
-      .map(gid => goalById.get(gid)?.text)
-      .filter(Boolean)
-      .join(' · ');
-  }
-  ctx.textContent = goalText || '(no linked goals)';
-
-  actions.innerHTML = `
-    <button class="btn-positive gt-actions-large" id="tt-complete">✓ Complete</button>
-    <button id="tt-next">→ Next</button>
-    <button id="tt-pause">⏸ Pause</button>`;
-  document.getElementById('tt-complete').addEventListener('click', async () => {
-    if (!task) return;
-    await fetch(`/api/tasks/${task.id}/complete`, {method: 'POST'});
-    await loadGoalsTasks();
-    await refreshState();
-  });
-  document.getElementById('tt-next').addEventListener('click', async () => {
-    await fetch(`/api/activity/${current.id}/advance`, {method: 'POST'});
-    await loadGoalsTasks();
-    await refreshState();
-  });
-  document.getElementById('tt-pause').addEventListener('click', async () => {
-    await fetch(`/api/activity/${current.id}/end`, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({reason: 'paused'}),
-    });
-    await loadGoalsTasks();
-  });
 }
 
 async function submitFeedback(nodeId, rating, upBtn, downBtn) {
@@ -1437,17 +1241,7 @@ document.querySelectorAll('[data-memory-filter]').forEach(btn => {
   });
 });
 
-// Goal kind → polarity toggle
-const goalKindSelect = document.getElementById('goal-kind-select');
-if (goalKindSelect) {
-  goalKindSelect.addEventListener('change', () => {
-    const pol = document.getElementById('goal-polarity-select');
-    if (goalKindSelect.value === 'constraint') pol.removeAttribute('hidden');
-    else pol.setAttribute('hidden', '');
-  });
-}
-
-// Goal add form
+// Goal add form (simplified — kind/polarity dropped pending Phase 2 predictive rewrite)
 const goalAddForm = document.getElementById('goal-add-form');
 if (goalAddForm) {
   goalAddForm.addEventListener('submit', async (e) => {
@@ -1455,47 +1249,9 @@ if (goalAddForm) {
     const input = document.getElementById('goal-input');
     const text = input.value.trim();
     if (!text) return;
-    const kind = document.getElementById('goal-kind-select').value;
-    const body = {text, kind};
-    if (kind === 'constraint') {
-      body.polarity = document.getElementById('goal-polarity-select').value;
-    }
     const r = await fetch('/api/goals', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(body),
-    });
-    const d = await r.json();
-    if (d.ok) {
-      input.value = '';
-      await loadGoalsTasks();
-    }
-  });
-}
-
-// Briefings buttons
-const briefingMorningBtn = document.getElementById('briefing-morning-btn');
-if (briefingMorningBtn) {
-  briefingMorningBtn.addEventListener('click', () => triggerBriefing('morning'));
-}
-const briefingEveningBtn = document.getElementById('briefing-evening-btn');
-if (briefingEveningBtn) {
-  briefingEveningBtn.addEventListener('click', () => triggerBriefing('evening'));
-}
-
-// Task add form
-const taskAddForm = document.getElementById('task-add-form');
-if (taskAddForm) {
-  taskAddForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const input = document.getElementById('task-input');
-    const text = input.value.trim();
-    if (!text) return;
-    const goalId = document.getElementById('task-goal-select').value;
-    const body = {text};
-    if (goalId) body.parent_goal_ids = [parseInt(goalId, 10)];
-    const r = await fetch('/api/tasks', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(body),
+      body: JSON.stringify({text, kind: 'oneshot'}),
     });
     const d = await r.json();
     if (d.ok) {

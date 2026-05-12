@@ -234,47 +234,7 @@ def test_chat_feedback_updates_node_and_valence():
     assert rt.substrate.posteriors["valence"].mean > valence_before
 
 
-def test_task_complete_nudges_agency_and_valence_posteriors():
-    """Substrate hook — task completion → posterior nudge."""
-    rt = Runtime()
-    from process.tasks import add_task
-    tid = add_task(rt.graph, "test task")
-    agency_before = rt.substrate.posteriors["agency"].mean
-    ok = rt.complete_task_with_substrate_hook(tid)
-    assert ok
-    assert rt.substrate.posteriors["agency"].mean > agency_before
-    assert rt.substrate.posteriors["agency"].evidence_count == 1
-
-
-# ── 7. P8 Briefing — full activity → LLM summary ────────────────────
-
-
-def test_briefing_with_full_activity_creates_node():
-    """End-to-end: tasks/goals/thoughts/chat → briefing summarizes."""
-    rt = Runtime()
-    rt.llm_gateway = _FakeGateway([
-        "Утро началось спокойно. Закрыто 1 задача и 1 цель."
-    ])
-    from process.goals import add_goal, complete_goal
-    from process.tasks import add_task, complete_task
-    gid = add_goal(rt.graph, "ship release")
-    tid = add_task(rt.graph, "draft outline")
-    complete_task(rt.graph, tid)
-    complete_goal(rt.graph, gid)
-    rt.graph.add_node("autonomous probe", node_type="scout_seed", topic="scout")
-
-    nid = rt.briefing(kind="morning")
-    assert nid is not None
-    n = rt.graph.get_node(nid)
-    assert n.type == "briefing"
-    assert n.extras["kind"] == "morning"
-    cs = n.extras["context_summary"]
-    assert cs["completed_tasks"] >= 1
-    assert cs["completed_goals"] >= 1
-    assert cs["autonomous_thoughts"] >= 1
-
-
-# ── 8. Full cycle smoke — runs all phases в single tick chain ────────
+# ── 7. Full cycle smoke — runs all phases в single tick chain ────────
 
 
 def test_full_cycle_smoke():
@@ -345,7 +305,7 @@ def test_http_state_snapshot_has_all_fields(client):
     required = (
         "tick", "ts", "chem", "aux", "body", "balance",
         "named_state", "activity_zone", "origin", "horizon",
-        "coherence_R", "distinctness", "flavor", "posteriors",
+        "coherence_R", "distinctness", "posteriors",
         "recent_events", "recent_interventions", "graph_nodes",
         "phase_memory", "dispatcher_signals", "counter_wave_active",
         "hrv_sim_enabled", "hrv_buffer", "dmn",
@@ -360,7 +320,6 @@ def test_http_metrics_aggregates_posteriors_and_stats(client):
     assert "sync_error" in d
     assert "posteriors" in d
     assert "goals" in d
-    assert "tasks_by_status" in d
     assert "interventions_by_kind" in d
 
 
