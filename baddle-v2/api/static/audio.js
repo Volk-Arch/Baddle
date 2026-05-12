@@ -622,43 +622,152 @@ class BaddleAudio {
   speakText(text, phases, opts) {
     if (!this.running || !this.ctx || !text) return Promise.resolve();
     const ctx = this.ctx;
-    let cursor = ctx.currentTime + 0.02;
-    const baseF0 = (opts && opts.baseF0) || 130;  // ~C3, warm low voice
-    const maxChars = (opts && opts.maxChars) || 50;  // cap phrase ~5s max
-    // Strip markdown noise (*, _, #, > etc.), collapse spaces, lowercase.
-    // Long sentences trimmed к sentence-end (or maxChars hard cap) — speech
-    // shouldn't crawl 14 seconds на whole paragraph.
-    let clean = String(text)
-      .toLowerCase()
+    const out = this.eventsGain;
+    const baseF0 = (opts && opts.baseF0) || 130;
+    const maxChars = (opts && opts.maxChars) || 50;
+    // Clean: strip markdown, collapse spaces, truncate
+    let clean = String(text).toLowerCase()
       .replace(/[*_#>«»"`~()\[\]{}]/g, ' ')
       .replace(/[—–-]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+      .replace(/\s+/g, ' ').trim();
     if (clean.length > maxChars) {
-      // Try truncate на ближайшем sentence boundary
       const cut = clean.substring(0, maxChars);
-      const lastDot = Math.max(cut.lastIndexOf('.'), cut.lastIndexOf('!'), cut.lastIndexOf('?'));
+      const lastDot = Math.max(
+        cut.lastIndexOf('.'), cut.lastIndexOf('!'), cut.lastIndexOf('?'),
+      );
       const lastSpace = cut.lastIndexOf(' ');
-      clean = cut.substring(0, lastDot > maxChars / 2 ? lastDot + 1 :
-        (lastSpace > 0 ? lastSpace : cut.length));
+      clean = cut.substring(
+        0,
+        lastDot > maxChars / 2 ? lastDot + 1 :
+          (lastSpace > 0 ? lastSpace : cut.length),
+      );
     }
     const chars = clean.split('');
-    // Phase contour — phases array drives F0 modulation across phrase
-    // (substrate's stored body[0..2] pulse → pitch curve)
+    if (!chars.length) return Promise.resolve();
+
     const phaseArr = (phases && phases.length) ? phases : [0];
     const tempo = (opts && opts.tempo) || 1.0;
+    const peak = (opts && opts.peak) || 0.30;
+
+    const startT = ctx.currentTime + 0.05;
+
+    // ── Persistent voice channel — ONE sawtooth + ONE filter cascade,
+    // formant frequencies scheduled с linearRampToValueAtTime between
+    // phonemes. Это даёт gliding transitions — vowels связываются в слова.
+    const source = ctx.createOscillator();
+    source.type = 'sawtooth';
+    source.frequency.setValueAtTime(baseF0, startT);
+
+    const vibrato = ctx.createOscillator();
+    vibrato.frequency.value = 5;
+    const vibratoBus = ctx.createGain();
+    vibratoBus.gain.value = 2.5;
+    vibrato.connect(vibratoBus).connect(source.frequency);
+
+    const preLP = ctx.createBiquadFilter();
+    preLP.type = 'lowpass';
+    preLP.frequency.value = 4500;
+    preLP.Q.value = 0.5;
+
+    // Three peaking formant filters
+    const formants = [];
+    const initialF = [700, 1200, 2500];  // neutral schwa-like start
+    const formantQ = [4, 5, 6];
+    const formantDB = [22, 18, 12];
+    for (let i = 0; i < 3; i++) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'peaking';
+      f.frequency.setValueAtTime(initialF[i], startT);
+      f.Q.value = formantQ[i];
+      f.gain.value = formantDB[i];
+      formants.push(f);
+    }
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, startT);
+
+    // Wire cascade
+    source.connect(preLP).connect(formants[0])
+          .connect(formants[1]).connect(formants[2])
+          .connect(env).connect(out);
+
+    // Walk phonemes — schedule formant + envelope + F0 ramps
+    let cursor = startT + 0.005;
     let pIdx = 0;
-    let endTime = cursor;
-    const interPhonemePause = 0.015;  // 15ms — separates без сliding
+    const transitionDur = 0.040;  // 40ms glide between formant positions
+    const consonantNoiseSources = [];  // overlay для voiceless
+
     for (const ch of chars) {
+      const data = RUSSIAN_FORMANTS[ch];
+      if (!data) { pIdx++; continue; }
+      const dur = (data.dur * 1.5) / tempo;
+      // Phase-modulated F0 contour
       const phaseFrac = phaseArr[pIdx % phaseArr.length] / (2 * Math.PI);
-      const F0 = baseF0 + (phaseFrac - 0.5) * 60;  // ±30 Hz contour
-      endTime = this._synthPhoneme(ch, cursor, F0, {durScale: 1.5 / tempo});
-      cursor = endTime + interPhonemePause;
+      const F0target = baseF0 + (phaseFrac - 0.5) * 40;
+      source.frequency.linearRampToValueAtTime(F0target, cursor + transitionDur);
+
+      if (data.type === 'silence') {
+        env.gain.linearRampToValueAtTime(0, cursor + 0.020);
+        env.gain.setValueAtTime(0, cursor + dur);
+        cursor += dur;
+        pIdx++;
+        continue;
+      }
+
+      if (data.F) {
+        // Voiced — ramp formants к phoneme's targets + envelope on
+        for (let i = 0; i < 3; i++) {
+          formants[i].frequency.linearRampToValueAtTime(
+            data.F[i], cursor + transitionDur,
+          );
+        }
+        env.gain.linearRampToValueAtTime(peak, cursor + 0.030);
+        env.gain.setValueAtTime(peak, cursor + dur - 0.020);
+      } else if (data.noiseCenter !== undefined) {
+        // Voiceless — duck voiced source briefly, overlay noise burst
+        const gapBefore = data.gap || 0;
+        const onset = cursor + gapBefore;
+        env.gain.linearRampToValueAtTime(peak * 0.10, onset + 0.005);
+
+        const noiseLen = Math.max(1, Math.floor(ctx.sampleRate * dur));
+        const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
+        const ch_buf = noiseBuf.getChannelData(0);
+        for (let i = 0; i < noiseLen; i++) ch_buf[i] = Math.random() * 2 - 1;
+        const noise = ctx.createBufferSource();
+        noise.buffer = noiseBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = data.noiseCenter;
+        bp.Q.value = 3;
+        const nGain = ctx.createGain();
+        nGain.gain.setValueAtTime(0, onset);
+        nGain.gain.linearRampToValueAtTime(peak * 0.55, onset + 0.005);
+        nGain.gain.linearRampToValueAtTime(0, onset + dur);
+        noise.connect(bp).connect(nGain).connect(out);
+        noise.start(onset);
+        noise.stop(onset + dur + 0.02);
+        consonantNoiseSources.push(noise);
+
+        // Return voiced source level for next phoneme
+        env.gain.setValueAtTime(peak * 0.10, cursor + dur);
+      }
+      cursor += dur;
       pIdx++;
     }
-    const totalSec = endTime - ctx.currentTime;
-    return new Promise(resolve => setTimeout(resolve, Math.max(50, totalSec * 1000 + 50)));
+
+    // Final fade out
+    env.gain.linearRampToValueAtTime(0, cursor + 0.08);
+
+    source.start(startT);
+    vibrato.start(startT);
+    const endT = cursor + 0.1;
+    source.stop(endT);
+    vibrato.stop(endT);
+
+    const totalSec = endT - ctx.currentTime;
+    return new Promise(
+      resolve => setTimeout(resolve, Math.max(50, totalSec * 1000 + 50)),
+    );
   }
 
   /**
