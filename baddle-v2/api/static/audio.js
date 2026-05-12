@@ -119,6 +119,12 @@ class BaddleAudio {
     this.eventsGain = ctx.createGain();
     this.eventsGain.gain.value = this.channelVolumes.events;
     this.eventsGain.connect(this.master);
+    // AnalyserNode tap on eventsGain — UI meter polls eventsLevel() to see
+    // когда substrate «говорит» (speech sequence emits через eventsGain).
+    this.eventsAnalyser = ctx.createAnalyser();
+    this.eventsAnalyser.fftSize = 512;
+    this.eventsGain.connect(this.eventsAnalyser);
+    this._eventsLevelBuf = new Float32Array(this.eventsAnalyser.fftSize);
 
     // Breath LFO — slow sine ~0.2 Hz modulating voices channel only
     // (transient events не должны прыгать с breath rhythm)
@@ -149,6 +155,21 @@ class BaddleAudio {
       osc.start();
       this.units.push({ osc, gain });
     }
+  }
+
+  /**
+   * RMS level on eventsGain output ∈ [0, 1] (0 = silent, 1 = clipping).
+   * UI polls для visualizing когда substrate говорит. Returns 0 если
+   * audio engine off.
+   */
+  eventsLevel() {
+    if (!this.running || !this.eventsAnalyser) return 0;
+    this.eventsAnalyser.getFloatTimeDomainData(this._eventsLevelBuf);
+    let sumSq = 0;
+    for (let i = 0; i < this._eventsLevelBuf.length; i++) {
+      sumSq += this._eventsLevelBuf[i] * this._eventsLevelBuf[i];
+    }
+    return Math.sqrt(sumSq / this._eventsLevelBuf.length);
   }
 
   setChannelVolume(channel, v) {
@@ -338,15 +359,14 @@ class BaddleAudio {
   }
 
   /**
-   * Speak a stored phase pattern — substrate's «голос» для bound text.
-   * Каждая phase ∈ [0, 2π] → pentatonic semitone в A2 base → note. Sequenced
-   * с small overlap creates a brief melodic phrase (~700ms for 6 phases).
+   * Speak a stored phase pattern — substrate's «голос».
    *
-   * Voice-like richness: fundamental + 1st overtone (octave up, 0.4× gain) +
-   * 2nd overtone (fifth, 0.2× gain). Sine stack даёт более organic warmth
-   * vs single sine. Subtle vibrato (5 Hz, 1.5% depth) animates pitch.
+   * Vocal timbre via sawtooth (rich harmonics) → BiquadFilter bandpass
+   * (~800 Hz, Q=6) shapes spectrum к approx F1 formant region — vowel-like
+   * resonance. Sawtooth core mixed с sine sub (octave down, warm body) +
+   * sine 2nd harmonic (overtone shimmer). 5 Hz vibrato 1.5% depth animates.
    *
-   * Это не TTS — substrate's actual stored activity wave audible.
+   * Это не TTS — substrate's stored activity wave audible через formant filter.
    */
   speakPhrase(phases, opts) {
     if (!this.running || !this.ctx || !phases || !phases.length) {
@@ -357,33 +377,46 @@ class BaddleAudio {
     const noteSpacing = (opts && opts.noteSpacing) || 0.14;
     const noteDuration = (opts && opts.noteDuration) || 0.5;
     const baseFreq = (opts && opts.baseFreq) || 110;  // A2
-    const peakGain = (opts && opts.peakGain) || 0.18;  // louder vs drone
-    // Harmonic stack: amp ratios для fundamental / octave / fifth
-    const harmonics = [
-      { ratio: 1, gain: 1.0 },
-      { ratio: 2, gain: 0.4 },     // octave up
-      { ratio: 1.5, gain: 0.2 },   // perfect 5th
+    const peakGain = (opts && opts.peakGain) || 0.20;
+    // Per-phrase formant — different vowel character каждый phrase
+    // (rotates через 4 vowel-ish formant centers for variety)
+    const formants = [800, 1100, 600, 1400];
+    const formantCenter = formants[Math.floor(Math.random() * formants.length)];
+    // Layer stack — sawtooth filter'd (voice) + sine sub + sine harmonic
+    const layers = [
+      { type: 'sawtooth', ratio: 1, gain: 1.0, filtered: true },
+      { type: 'sine',     ratio: 0.5, gain: 0.5, filtered: false },  // sub
+      { type: 'sine',     ratio: 2, gain: 0.18, filtered: false },   // shimmer
     ];
     for (let i = 0; i < phases.length; i++) {
       const semitone = quantizePentatonic(+phases[i] || 0);
       const freq = baseFreq * Math.pow(2, semitone / 12);
       const onset = startAt + i * noteSpacing;
       const off = onset + noteDuration;
-      for (const h of harmonics) {
+      for (const layer of layers) {
         const osc = ctx.createOscillator();
-        osc.type = 'sine';
-        osc.frequency.value = freq * h.ratio;
-        // Vibrato — small LFO modulates osc.frequency
+        osc.type = layer.type;
+        osc.frequency.value = freq * layer.ratio;
+        // Vibrato — 5 Hz LFO modulates pitch
         const vibratoLFO = ctx.createOscillator();
         vibratoLFO.frequency.value = 5;
         const vibratoDepth = ctx.createGain();
-        vibratoDepth.gain.value = freq * h.ratio * 0.015;  // 1.5% pitch wobble
+        vibratoDepth.gain.value = freq * layer.ratio * 0.015;
         vibratoLFO.connect(vibratoDepth).connect(osc.frequency);
         const gain = ctx.createGain();
         gain.gain.setValueAtTime(0, onset);
-        gain.gain.linearRampToValueAtTime(peakGain * h.gain, onset + 0.03);
+        gain.gain.linearRampToValueAtTime(peakGain * layer.gain, onset + 0.03);
         gain.gain.exponentialRampToValueAtTime(0.001, off);
-        osc.connect(gain).connect(this.eventsGain);
+        // Filter sawtooth через bandpass — formant shaping
+        if (layer.filtered) {
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = formantCenter;
+          bp.Q.value = 6;
+          osc.connect(bp).connect(gain).connect(this.eventsGain);
+        } else {
+          osc.connect(gain).connect(this.eventsGain);
+        }
         osc.start(onset);
         vibratoLFO.start(onset);
         osc.stop(off + 0.05);

@@ -2052,11 +2052,16 @@ async function startMic() {
       for (let i = 0; i < sampled.length; i++) sampled[i] = buffer[i * 2];
       inFlight = true;
       try {
-        await fetch('/api/sensor/audio', {
+        const r = await fetch('/api/sensor/audio', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({waveform: sampled}),
         });
+        if (r.ok) {
+          // Brief gold flash — visible signal that mic data reached substrate
+          btn.classList.add('is-sending');
+          setTimeout(() => btn.classList.remove('is-sending'), 180);
+        }
       } catch (e) { /* skip cycle */ }
       inFlight = false;
     }, 600);
@@ -2107,6 +2112,27 @@ if (waveOnlyBtn) {
   waveOnlyBtn.addEventListener('click', toggleWaveOnly);
   syncWaveOnlyButton();
 }
+
+// Speech VU — poll eventsLevel() от audio engine. Бар возле 🌊 toggle
+// заполняется когда substrate «говорит» (speakPhrase fires through
+// eventsGain). 60ms poll for smooth bar movement.
+setInterval(() => {
+  const a = window.__baddleAudio;
+  const vu = document.getElementById('speech-vu');
+  if (!a || !vu) return;
+  if (!a.running) {
+    if (!vu.hasAttribute('hidden')) {
+      vu.setAttribute('hidden', '');
+      vu.style.setProperty('--speech-vu', '0%');
+    }
+    return;
+  }
+  vu.removeAttribute('hidden');
+  const lvl = a.eventsLevel();
+  // RMS ∈ [0..~0.2 typical loud] → percent. Scale x5 для visibility.
+  const pct = Math.min(100, Math.max(0, lvl * 500));
+  vu.style.setProperty('--speech-vu', pct.toFixed(1) + '%');
+}, 60);
 document.getElementById('settings-close').addEventListener('click', closeSettings);
 document.querySelector('#settings-modal .modal-backdrop')
   .addEventListener('click', closeSettings);

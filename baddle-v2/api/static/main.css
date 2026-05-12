@@ -322,10 +322,38 @@ header {
   padding: 4px 8px;
 }
 .wave-only-icon { font-size: 14px; line-height: 1; }
+.wave-only-btn {
+  position: relative;
+}
 .wave-only-btn.is-on {
   color: #a78bfa;
   border-color: #a78bfa;
   box-shadow: 0 0 8px rgba(167, 139, 250, 0.35);
+}
+.speech-vu {
+  position: absolute;
+  bottom: -3px;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  background: var(--bg-elev-2);
+  border-radius: 1px;
+  overflow: hidden;
+}
+.speech-vu[hidden] { display: none; }
+.speech-vu::after {
+  content: "";
+  display: block;
+  height: 100%;
+  width: var(--speech-vu, 0%);
+  background: linear-gradient(90deg, #a78bfa, #fbbf24);
+  transition: width 0.06s linear;
+}
+
+/* Mic send pulse — brief gold flash когда POST /api/sensor/audio долетает */
+.mic-btn.is-sending {
+  border-color: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.55);
 }
 
 /* Wave-only response — резонансные snippets шрифтом крупнее, italic
