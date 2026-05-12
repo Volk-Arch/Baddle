@@ -314,6 +314,31 @@ header {
   background: linear-gradient(90deg, var(--positive), var(--accent-warm));
   transition: width 0.08s linear;
 }
+
+.wave-only-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+}
+.wave-only-icon { font-size: 14px; line-height: 1; }
+.wave-only-btn.is-on {
+  color: #a78bfa;
+  border-color: #a78bfa;
+  box-shadow: 0 0 8px rgba(167, 139, 250, 0.35);
+}
+
+/* Wave-only response — резонансные snippets шрифтом крупнее, italic
+   фиолетовый glow. Substrate quotes itself — no LLM-generated prose,
+   just the items prominent. */
+.response-text.wave-only-response {
+  font-style: italic;
+  color: #c4b5fd;
+  white-space: pre-line;
+  line-height: 1.6;
+  letter-spacing: 0.01em;
+  text-shadow: 0 0 6px rgba(167, 139, 250, 0.18);
+}
 .mic-btn.is-on {
   color: var(--positive);
   border-color: var(--positive);

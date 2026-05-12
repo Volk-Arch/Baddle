@@ -64,9 +64,12 @@ def api_chat():
     text = (data.get("text") or "").strip()
     if not text:
         return jsonify({"error": "empty text"}), 400
+    wave_only = bool(data.get("wave_only", False))
     rt = get_runtime()
     try:
-        response, state, response_id, resonance, resonance_items = rt.chat(text)
+        response, state, response_id, resonance, resonance_items = rt.chat(
+            text, wave_only=wave_only,
+        )
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
     return jsonify({
@@ -75,6 +78,7 @@ def api_chat():
         "response_id": response_id,
         "wave_resonance": resonance,
         "wave_resonance_items": resonance_items,
+        "wave_only": wave_only,
     })
 
 

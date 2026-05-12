@@ -551,20 +551,40 @@ async function tick(n) {
   } catch (e) { console.error(e); }
 }
 
+// Wave-only mode toggle — persistent via localStorage. When on,
+// /api/chat skips LLM, response = resonance items как substrate's
+// «голос». Pure wave dialog — substrate quotes its own memory.
+let waveOnlyMode = localStorage.getItem('baddle_wave_only') === '1';
+
+function syncWaveOnlyButton() {
+  const btn = document.getElementById('wave-only-toggle');
+  if (!btn) return;
+  btn.classList.toggle('is-on', waveOnlyMode);
+  btn.title = waveOnlyMode
+    ? 'Волновой режим: substrate отвечает резонансом, без LLM'
+    : 'LLM режим — кликни чтобы переключиться в волновой';
+}
+
+function toggleWaveOnly() {
+  waveOnlyMode = !waveOnlyMode;
+  localStorage.setItem('baddle_wave_only', waveOnlyMode ? '1' : '0');
+  syncWaveOnlyButton();
+}
+
 async function sendChat(text) {
   setResponsePending(text);
   try {
     const r = await fetch('/api/chat', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({text}),
+      body: JSON.stringify({text, wave_only: waveOnlyMode}),
     });
     const d = await r.json();
     if (d.error) {
       renderResponse('⚠ ' + d.error, null);
       return;
     }
-    renderResponse(d.response, d.response_id);
+    renderResponse(d.response, d.response_id, !!d.wave_only);
     renderWaveResonance(d.wave_resonance || []);
     // Trigger memory ghost if resonance fired — visual «substrate recalled»
     if (d.wave_resonance && d.wave_resonance.length > 0) {
@@ -633,16 +653,22 @@ function setResponsePending(userText) {
   if (resonance) resonance.setAttribute('hidden', '');
 }
 
-function renderResponse(text, nodeId) {
+function renderResponse(text, nodeId, waveOnly) {
   const txt = document.getElementById('response-text');
   const meta = document.getElementById('response-meta');
   const actions = document.getElementById('response-actions');
   if (!txt) return;
-  txt.textContent = '◊ ' + (text || '(пустой ответ)');
+  txt.classList.toggle('wave-only-response', !!waveOnly);
+  if (waveOnly) {
+    // Substrate quotes itself — no «◊» bait LLM marker, render snippets как есть
+    txt.textContent = text || '…тишина…';
+  } else {
+    txt.textContent = '◊ ' + (text || '(пустой ответ)');
+  }
   txt.classList.remove('muted');
-  if (meta) meta.textContent = '';
+  if (meta) meta.textContent = waveOnly ? '🌊 резонанс' : '';
   if (actions) {
-    if (nodeId !== undefined && nodeId !== null && nodeId >= 0) {
+    if (!waveOnly && nodeId !== undefined && nodeId !== null && nodeId >= 0) {
       actions.removeAttribute('hidden');
       actions.dataset.nodeId = String(nodeId);
       actions.querySelectorAll('button').forEach(btn => {
@@ -653,6 +679,7 @@ function renderResponse(text, nodeId) {
         );
       });
     } else {
+      // wave-only нет node к rate
       actions.setAttribute('hidden', '');
     }
   }
@@ -2051,6 +2078,12 @@ async function toggleMic() {
 
 const micBtn = document.getElementById('mic-toggle');
 if (micBtn) micBtn.addEventListener('click', toggleMic);
+
+const waveOnlyBtn = document.getElementById('wave-only-toggle');
+if (waveOnlyBtn) {
+  waveOnlyBtn.addEventListener('click', toggleWaveOnly);
+  syncWaveOnlyButton();
+}
 document.getElementById('settings-close').addEventListener('click', closeSettings);
 document.querySelector('#settings-modal .modal-backdrop')
   .addEventListener('click', closeSettings);

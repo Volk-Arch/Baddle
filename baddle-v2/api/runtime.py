@@ -1250,9 +1250,17 @@ class Runtime:
             ),
         }
 
-    def chat(self, text: str) -> tuple[str, dict, int, list[str], list[dict]]:
+    def chat(
+        self, text: str, wave_only: bool = False,
+    ) -> tuple[str, dict, int, list[str], list[dict]]:
         """Chat round. Returns (response, state_snapshot, response_node_id,
         wave_resonance_lines, wave_resonance_items).
+
+        `wave_only=True` — pure wave dialog: skips LLM entirely. Response
+        derived от phase_memory resonance retrieval; substrate quotes its own
+        text-bound snapshots that match user's stimulus phase pattern. Когда
+        memory пуст или не matches → «...тишина...». LLM не calling значит
+        мгновенный отклик + zero deps на external model.
 
         Pipeline (V1-parity):
           1. WaveProxy try_handle — intent-gated memory recall («помнишь…»)
@@ -1304,6 +1312,29 @@ class Runtime:
         except Exception:
             wave_resonance_lines = []
             wave_resonance_items = []
+
+        # ──── Wave-only mode: substrate quotes itself, без LLM ──────────
+        # Substrate's response IS its resonance. Items list rendered as
+        # response surface (UI handles). No graph baddle_response node —
+        # ничего LLM-generated не существует.
+        if wave_only:
+            try:
+                self.text_encoder.to_graph_node(
+                    self.graph, text, node_type="user_message",
+                    topic="chat", confidence=1.0,
+                )
+            except Exception:
+                pass
+            if wave_resonance_items:
+                # Compose response text от matched snippets — UI shows как
+                # «substrate резонирует» italic block, speakPhrase plays sync
+                response_text = "\n".join(
+                    f"• {it['text']}" for it in wave_resonance_items
+                )
+            else:
+                response_text = "…тишина… (substrate не помнит ничего похожего)"
+            return (response_text, self.state_snapshot(), -1,
+                    wave_resonance_lines, wave_resonance_items)
 
         # V1-style wave-proxy first responder
         wave_response: Optional[str] = None
