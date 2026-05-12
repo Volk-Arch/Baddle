@@ -221,15 +221,10 @@
           <h2>Cortical resonator (N=64)
             <span class="muted" id="cortical-mode">—</span>
           </h2>
-          <p class="muted" style="font-size:12px;margin:4px 0">subtractive: baseline noise → top-down inhibition sculpts coherent activation pattern. «Image» = что не подавилось. Каждая точка — unit. Угол = фаза, яркость = activation, цвет E/I (cyan/coral).</p>
-          <svg id="cortical-circle" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:320px;display:block;margin:8px auto">
-            <circle cx="0" cy="0" r="90" fill="none" stroke="#1a1f30" stroke-width="0.5"/>
-            <circle cx="0" cy="0" r="60" fill="none" stroke="#1a1f30" stroke-width="0.3"/>
-            <circle cx="0" cy="0" r="30" fill="none" stroke="#1a1f30" stroke-width="0.3"/>
-            <line x1="-100" y1="0" x2="100" y2="0" stroke="#1a1f30" stroke-width="0.3"/>
-            <line x1="0" y1="-100" x2="0" y2="100" stroke="#1a1f30" stroke-width="0.3"/>
-            <g id="cortical-dots"></g>
-            <circle id="cortical-mean" cx="0" cy="0" r="2.5" fill="#fbbf24" opacity="0.85"/>
+          <p class="muted" style="font-size:12px;margin:4px 0">avatar (Assistant tab) показывает ring — здесь распределение фаз по 12 bins ×30°. Bar height = units с этой фазой. Coherent state → один высокий bar; диффузный → ровное распределение. E cyan / I coral.</p>
+          <svg id="cortical-histogram" viewBox="0 0 240 90" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:320px;display:block;margin:8px auto">
+            <g id="cortical-hist-bars"></g>
+            <g id="cortical-hist-labels"></g>
           </svg>
           <div class="cortical-metrics">
             <div class="phase-metric">
@@ -317,20 +312,12 @@
         </section>
 
         <section id="wave-thinking-panel" class="full-width">
-          <h2>Wave thinking <span class="muted">continuous resonance · what substrate currently «hears»</span></h2>
+          <h2>Wave thinking <span class="muted">внутренние процессы substrate · resonance в чате surfaces explicit на Assistant tab</span></h2>
           <div class="thinking-row">
             <span class="thinking-label">memory size</span>
             <span class="thinking-value" id="thinking-mem-size">—</span>
           </div>
-          <h3 class="sub-section-label">Top resonance (sub-threshold PhaseMemory)</h3>
-          <div id="thinking-matches" class="thinking-matches">
-            <div class="muted" style="padding:8px">—</div>
-          </div>
-          <h3 class="sub-section-label">Resonating text (bound к phase patterns)</h3>
-          <div id="thinking-text-matches" class="thinking-text-matches">
-            <div class="muted" style="padding:8px">—</div>
-          </div>
-          <h3 class="sub-section-label">Recent interventions</h3>
+          <h3 class="sub-section-label">Recent interventions <span class="muted">counter_wave / novelty injections</span></h3>
           <div id="thinking-interventions" class="thinking-interventions">
             <div class="muted" style="padding:8px">—</div>
           </div>

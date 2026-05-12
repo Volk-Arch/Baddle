@@ -293,18 +293,35 @@ async function loadCouplings() {
   } catch (e) { console.error(e); }
 }
 
+// Persist previous W snapshot so we can highlight cells that changed since
+// last poll — Hebbian deltas are tiny per tick, invisible without delta viz.
+let _prevW = null;
+
 function renderWHeatmap(W) {
   const cells = document.getElementById('w-cells');
   const labels = document.getElementById('w-labels');
   if (!cells || !W.length) return;
   const N = W.length;
-  const M = 240;  // cell area size
-  const offset = 30;  // label margin
+  const M = 240;
+  const offset = 30;
   const cellSize = M / N;
-  // Find max abs для normalization
   let maxAbs = 0.001;
   for (const row of W) for (const v of row) {
     if (Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+  }
+  // Compute change magnitudes vs previous snapshot — gold overlay rect on
+  // top-K changed cells. Hebbian update lr~1e-5 produces |Δ|~1e-5 per tick;
+  // 1-2s between polls → ~5e-5 / cell at most. Scale relative threshold.
+  let maxDelta = 0;
+  const deltas = [];
+  if (_prevW && _prevW.length === N) {
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N; j++) {
+        const dv = Math.abs((W[i][j] || 0) - (_prevW[i]?.[j] || 0));
+        deltas.push({i, j, d: dv});
+        if (dv > maxDelta) maxDelta = dv;
+      }
+    }
   }
   let cellsHtml = '';
   for (let i = 0; i < N; i++) {
@@ -326,7 +343,21 @@ function renderWHeatmap(W) {
       cellsHtml += `<rect class="w-cell" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cellSize.toFixed(2)}" height="${cellSize.toFixed(2)}" fill="${color}"><title>${W_LABELS[i]}↔${W_LABELS[j]}: ${v.toFixed(3)}</title></rect>`;
     }
   }
+  // Top-5 most-changed cells — gold pulse overlay (visible Hebbian update)
+  if (maxDelta > 0) {
+    deltas.sort((a, b) => b.d - a.d);
+    for (let k = 0; k < Math.min(5, deltas.length); k++) {
+      const d = deltas[k];
+      if (d.d < maxDelta * 0.3) break;
+      const x = offset + d.j * cellSize;
+      const y = offset + d.i * cellSize;
+      const strength = Math.min(1, d.d / maxDelta);
+      cellsHtml += `<rect class="w-cell-pulse" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cellSize.toFixed(2)}" height="${cellSize.toFixed(2)}" fill="none" stroke="#fbbf24" stroke-width="0.8" opacity="${strength.toFixed(2)}"><title>Δ ${d.d.toFixed(5)}</title></rect>`;
+    }
+  }
   cells.innerHTML = cellsHtml;
+  // Snapshot for next delta compute
+  _prevW = W.map(row => row.slice());
 
   if (labels) {
     let labelsHtml = '';
@@ -1079,51 +1110,9 @@ function renderWaveThinking(d) {
   if (!d) return;
   const memSize = document.getElementById('thinking-mem-size');
   if (memSize) memSize.textContent = String(d.memory_size || 0);
-  const matchesEl = document.getElementById('thinking-matches');
-  if (matchesEl) {
-    if (!d.matches || !d.matches.length) {
-      matchesEl.innerHTML = '<div class="muted" style="padding:8px">(memory empty или no matches above floor)</div>';
-    } else {
-      matchesEl.innerHTML = d.matches.map(m => {
-        const ageStr = m.age_seconds < 60
-          ? `${m.age_seconds.toFixed(1)}s`
-          : `${(m.age_seconds / 60).toFixed(1)}m`;
-        const simPct = Math.max(0, Math.min(1, m.similarity)) * 100;
-        return `
-          <div class="resonance-row">
-            <span class="resonance-sim">${m.similarity.toFixed(2)}</span>
-            <div class="thinking-bar">
-              <div class="thinking-bar-fill" style="width:${simPct.toFixed(0)}%"></div>
-            </div>
-            <span class="resonance-age">age ${ageStr}</span>
-            <span class="resonance-context">tick ${m.stored_ts.toFixed(1)}</span>
-          </div>`;
-      }).join('');
-    }
-  }
-  const textEl = document.getElementById('thinking-text-matches');
-  if (textEl) {
-    const tm = d.text_matches || [];
-    if (!tm.length) {
-      textEl.innerHTML = '<div class="muted" style="padding:8px">(нет text-bound resonance — попробуй feed text)</div>';
-    } else {
-      textEl.innerHTML = tm.map(m => {
-        const ageStr = m.age_seconds < 60
-          ? `${m.age_seconds.toFixed(1)}s`
-          : `${(m.age_seconds / 60).toFixed(1)}m`;
-        const simPct = Math.max(0, Math.min(1, m.similarity)) * 100;
-        const src = m.source ? `[${escapeHtml(m.source)}]` : '';
-        return `
-          <div class="text-resonance-row">
-            <span class="resonance-sim">${m.similarity.toFixed(2)}</span>
-            <div class="text-resonance-content">
-              <span class="resonance-text-content">«${escapeHtml(m.text)}»</span>
-              <span class="resonance-meta">${src} age ${ageStr}</span>
-            </div>
-          </div>`;
-      }).join('');
-    }
-  }
+  // Resonance matches + text matches dropped — chat «в резонансе всплыло»
+  // panel surfaces these explicitly per chat round. Wave tab focuses на
+  // internal substrate processes (interventions).
   const intvEl = document.getElementById('thinking-interventions');
   if (intvEl) {
     const intvs = d.recent_interventions || [];
@@ -1225,63 +1214,106 @@ async function loadCorticalForAvatar() {
   } catch (e) { console.error(e); }
 }
 
-// SVG dot pool — created once per pane, mutated thereafter. Avoids
-// re-parsing innerHTML × 64 dots × ~2.5 Hz which dominated paint cost.
-const _corticalDotPool = [];
+// Cortical histogram — 12 bins × 30°. E (cyan) bars stack on top of I (coral)
+// per bin, height = unit count weighted by activation. Coherent substrate
+// → spike in one bin; диффузный → flat. Differs от avatar's ring vis.
+const HIST_BINS = 12;
+const _histBarPool = [];
 
-function _ensureCorticalDotPool(parent, n) {
-  while (_corticalDotPool.length < n) {
-    const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    parent.appendChild(c);
-    _corticalDotPool.push(c);
+function _ensureHistBarPool(parent, n) {
+  while (_histBarPool.length < n) {
+    const wrap = {
+      e: document.createElementNS('http://www.w3.org/2000/svg', 'rect'),
+      i: document.createElementNS('http://www.w3.org/2000/svg', 'rect'),
+    };
+    wrap.e.setAttribute('fill', '#22d3ee');
+    wrap.i.setAttribute('fill', '#fb7185');
+    parent.appendChild(wrap.i);
+    parent.appendChild(wrap.e);
+    _histBarPool.push(wrap);
   }
 }
 
 function renderCorticalCircle(d) {
-  const dots = document.getElementById('cortical-dots');
-  if (!dots) return;
+  // Histogram replaces the old dot circle — function name kept чтобы существующие
+  // callers продолжали работать без переименования.
+  const barsG = document.getElementById('cortical-hist-bars');
+  const labelsG = document.getElementById('cortical-hist-labels');
+  if (!barsG) return;
   const phases = d.phases || [];
   const activation = d.activation || [];
   const is_e = d.is_excitatory || [];
-  _ensureCorticalDotPool(dots, phases.length);
+  _ensureHistBarPool(barsG, HIST_BINS);
 
-  const radius = 90;
-  let sumX = 0, sumY = 0, n = 0;
-  for (let i = 0; i < phases.length; i++) {
-    const a = phases[i];
-    const x = Math.cos(a) * radius;
-    const y = Math.sin(a) * radius;
-    const act = Math.max(0, Math.min(1, activation[i] || 0));
-    const r = act * 3 + 0.8;
-    const color = is_e[i] ? '#22d3ee' : '#fb7185';
-    const opacity = (0.15 + act * 0.85).toFixed(2);
-    const dot = _corticalDotPool[i];
-    dot.setAttribute('cx', x.toFixed(1));
-    dot.setAttribute('cy', y.toFixed(1));
-    dot.setAttribute('r', r.toFixed(2));
-    dot.setAttribute('fill', color);
-    dot.setAttribute('opacity', opacity);
+  // Bin counts (E + I separately, weighted by activation)
+  const eBins = new Array(HIST_BINS).fill(0);
+  const iBins = new Array(HIST_BINS).fill(0);
+  let sumX = 0, sumY = 0, nActive = 0;
+  for (let k = 0; k < phases.length; k++) {
+    const a = ((phases[k] % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    const bin = Math.min(HIST_BINS - 1, Math.floor(a / (2 * Math.PI) * HIST_BINS));
+    const act = Math.max(0, Math.min(1, activation[k] || 0));
+    if (is_e[k]) eBins[bin] += act;
+    else iBins[bin] += act;
     if (act > 0.3) {
       sumX += Math.cos(a) * act;
       sumY += Math.sin(a) * act;
-      n += act;
+      nActive += act;
     }
   }
-  // Hide any pool excess (shouldn't happen with stable N=64 but defensive)
-  for (let i = phases.length; i < _corticalDotPool.length; i++) {
-    _corticalDotPool[i].setAttribute('opacity', '0');
+
+  // Render bars — viewBox 240×90, leave 12px top + 12px bottom padding
+  const W = 240, H = 90, pad = 12;
+  const barW = W / HIST_BINS;
+  let maxBin = 0.001;
+  for (let b = 0; b < HIST_BINS; b++) {
+    const tot = eBins[b] + iBins[b];
+    if (tot > maxBin) maxBin = tot;
   }
-  // Mean phase indicator — gold dot inside circle, radial position = R magnitude
-  const meanEl = document.getElementById('cortical-mean');
-  if (meanEl) {
-    if (n > 0) {
-      const meanX = (sumX / n) * radius * 0.6;
-      const meanY = (sumY / n) * radius * 0.6;
-      meanEl.setAttribute('cx', meanX.toFixed(1));
-      meanEl.setAttribute('cy', meanY.toFixed(1));
-      meanEl.setAttribute('opacity', '0.85');
-    } else {
-      meanEl.setAttribute('opacity', '0');
+  const scale = (H - pad * 2) / maxBin;
+  for (let b = 0; b < HIST_BINS; b++) {
+    const x = b * barW + 1;
+    const iH = iBins[b] * scale;
+    const eH = eBins[b] * scale;
+    const bar = _histBarPool[b];
+    // I (coral) sits on baseline; E (cyan) stacks on top of I
+    bar.i.setAttribute('x', x.toFixed(2));
+    bar.i.setAttribute('width', (barW - 2).toFixed(2));
+    bar.i.setAttribute('y', (H - pad - iH).toFixed(2));
+    bar.i.setAttribute('height', iH.toFixed(2));
+    bar.i.setAttribute('opacity', '0.75');
+    bar.e.setAttribute('x', x.toFixed(2));
+    bar.e.setAttribute('width', (barW - 2).toFixed(2));
+    bar.e.setAttribute('y', (H - pad - iH - eH).toFixed(2));
+    bar.e.setAttribute('height', eH.toFixed(2));
+    bar.e.setAttribute('opacity', '0.85');
+  }
+  // Phase angle labels at 0/90/180/270 (показывают где фазовые точки)
+  if (labelsG && !labelsG.children.length) {
+    const labels = [
+      {x: barW / 2, txt: '0'},
+      {x: HIST_BINS / 4 * barW, txt: 'π/2'},
+      {x: HIST_BINS / 2 * barW, txt: 'π'},
+      {x: 3 * HIST_BINS / 4 * barW, txt: '3π/2'},
+    ];
+    labelsG.innerHTML = labels.map(l =>
+      `<text x="${l.x.toFixed(1)}" y="${H - 2}" text-anchor="middle" fill="#52525b" font-size="7">${l.txt}</text>`
+    ).join('');
+  }
+  // Mean phase indicator — visualized via highlight на bin closest to mean
+  // direction. Re-render бar's top with gold tinge when coherent.
+  if (nActive > 0 && maxBin > 0) {
+    const meanAngle = Math.atan2(sumY, sumX);
+    const ma = ((meanAngle + 2 * Math.PI) % (2 * Math.PI));
+    const meanBin = Math.min(HIST_BINS - 1, Math.floor(ma / (2 * Math.PI) * HIST_BINS));
+    for (let b = 0; b < HIST_BINS; b++) {
+      const wrap = _histBarPool[b];
+      if (b === meanBin) {
+        wrap.e.setAttribute('stroke', '#fbbf24');
+        wrap.e.setAttribute('stroke-width', '1');
+      } else {
+        wrap.e.setAttribute('stroke', 'none');
+      }
     }
   }
 }

@@ -1347,8 +1347,66 @@ class Runtime:
                 self.streaming_adapter.push_text(response)
             except Exception:
                 pass
+            # Substrate hears its own response: sentence-level snapshots →
+            # phase_memory с source="baddle_response". Future chats может
+            # surface bоlее ранние свои фразы через resonance — continuity
+            # самостоятельная, не привязанная к user input alone.
+            try:
+                self._ingest_response_to_wave(response)
+            except Exception:
+                pass
         return (response, self.state_snapshot(), response_nid,
                 wave_resonance_lines, wave_resonance_items)
+
+    def _ingest_response_to_wave(self, response_text: str) -> None:
+        """LLM response → sentence-level phase_memory entries.
+
+        Lighter than ingest_book — no graph node creation (chat_and_record
+        already added baddle_response). Just inject sentence rhythm to
+        body, snapshot phases + bind text. Source="baddle_response".
+        """
+        if not response_text or not response_text.strip():
+            return
+        import numpy as _np
+        from adapters.phase_text import PhaseTextAdapter
+        from process.book_ingest import split_sentences
+
+        sentences = split_sentences(response_text, max_sentences=10)
+        if not sentences:
+            return
+        adapter = PhaseTextAdapter(n_phases=len(self.loop.state.body))
+        n_body = self.loop.state.body.shape[0]
+        for sentence in sentences:
+            try:
+                text_phases = adapter.encode(sentence, self.text_encoder)
+                text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
+            except Exception:
+                continue
+            # Gentle blend (40%) — substrate hears response без overriding
+            # current state hard. Differs от ingest_book (which sets body
+            # = text_phases hard, ~80% rhythm inject).
+            blend = 0.4
+            body = self.loop.state.body
+            body_cos = (1 - blend) * _np.cos(body) + blend * _np.cos(text_phases[:n_body])
+            body_sin = (1 - blend) * _np.sin(body) + blend * _np.sin(text_phases[:n_body])
+            self.loop.state.body = _np.arctan2(body_sin, body_cos) % (2 * _np.pi)
+            try:
+                self.tick(1)
+            except Exception:
+                pass
+            tw_phases = self.substrate.timewaves.phases()
+            combined = _np.concatenate([self.loop.state.body, tw_phases])
+            try:
+                self.substrate.phase_memory.add(
+                    combined, ts=float(self.loop.ts),
+                    context={
+                        "text": sentence[:300],
+                        "source": "baddle_response",
+                        "kind": "sentence",
+                    },
+                )
+            except Exception:
+                pass
 
     def spontaneous(self) -> Optional[dict]:
         """V1-style spontaneous emission: z-score outlier memory recall.
