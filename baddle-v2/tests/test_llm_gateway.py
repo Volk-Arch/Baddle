@@ -107,7 +107,7 @@ def test_chat_payload_contains_state_prefix(monkeypatch):
     gateway.chat("hi", Substrate.fresh(), StateVector())
     assert len(captured) == 1
     sys_msg = captured[0]["body"]["messages"][0]["content"]
-    assert "Substrate:" in sys_msg
+    assert "currently feel" in sys_msg or "ощущаешь себя" in sys_msg
     assert "current state" in sys_msg
 
 

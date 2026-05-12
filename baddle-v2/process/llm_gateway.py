@@ -17,6 +17,8 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
+
 from adapters.text import TextEncoder
 from core.projections import (
     activity_zone,
@@ -40,6 +42,9 @@ class LLMConfig:
     # both. Non-thinking models не overrun (typical reply 200-800 tokens).
     max_tokens: int = 2000
     timeout_seconds: float = 60.0
+    # Qwen3 chat template directive — suppress reasoning phase. Non-Qwen3
+    # models ignore the token. Default True для local LM Studio (Qwen3-8B).
+    no_think: bool = True
 
 
 def build_state_prefix(
@@ -128,6 +133,66 @@ def build_state_prefix(
     return " · ".join(parts)
 
 
+def _wave_resonance_lines(
+    user_message: str,
+    runtime: Any,
+    substrate: Substrate,
+    text_encoder: TextEncoder,
+    top_k: int = 3,
+    min_similarity: float = 0.6,
+) -> list[str]:
+    """Encode user_message → phase pattern; retrieve resonant phase_memory.
+
+    Это «волновой ответ» — что substrate помнит при этом стимуле. Surfaced
+    к LLM context как hint. Returns formatted lines или empty list.
+
+    Encoding: user text → 3-phase body-analogue via PhaseTextAdapter, joined
+    с current timewaves для match phase_memory snapshot shape (6 elements).
+    Retrieval: V1 circular_similarity, min_age 5s (skip just-written).
+    """
+    memory = getattr(substrate, "phase_memory", None)
+    if memory is None or len(memory) < 3:
+        return []
+
+    try:
+        adapter = getattr(runtime, "_resonance_text_adapter", None)
+        if adapter is None:
+            from adapters.phase_text import PhaseTextAdapter
+            adapter = PhaseTextAdapter(n_phases=3, projection_seed=42)
+            runtime._resonance_text_adapter = adapter
+        text_phases = adapter.encode(user_message, text_encoder)
+        text_phases = np.asarray(text_phases, dtype=float) % (2 * np.pi)
+    except Exception:
+        return []
+
+    try:
+        tw_phases = substrate.timewaves.phases()
+        query = np.concatenate([text_phases[:3], tw_phases[:3]])
+    except Exception:
+        return []
+
+    now = float(getattr(runtime.loop, "ts", 0.0))
+    results = memory.retrieve(
+        query, top_k=top_k * 3, min_similarity=min_similarity,
+        min_age_seconds=5.0, now=now,
+    )
+
+    lines: list[str] = []
+    seen_texts: set[str] = set()
+    for _idx, _sim, snap in results:
+        text = (snap.context or {}).get("text") if snap.context else None
+        if not text:
+            continue
+        text_str = str(text).strip()
+        if len(text_str) < 3 or text_str.lower() in seen_texts:
+            continue
+        seen_texts.add(text_str.lower())
+        lines.append(f"  • {text_str[:140]}")
+        if len(lines) >= top_k:
+            break
+    return lines
+
+
 class LLMGateway:
     """Conditional LLM caller. OpenAI-compatible HTTP API.
 
@@ -150,14 +215,39 @@ class LLMGateway:
         runtime: Any | None = None,
         lang: str = "en",
     ) -> str:
-        """Single-turn chat. Returns response text.
+        """Single-turn chat. System prompt = base + state prefix + wave
+        resonance (substrate's «что отозвалось») + optional graph RAG.
 
-        System prompt = base + state prefix + optional RAG memory context.
-        When `runtime` provided, prefix gains V1 wave-overlay extras (recent
-        recall, today's consolidation) and `max_tokens` is overridden by
-        substrate-derived `target_response_length` budget (A3 capacity guard).
+        Wave resonance = phase_memory snapshots matching user-query phase
+        pattern (V1 circular_similarity). Это и есть «волновой ответ» —
+        что substrate вспомнило при этом стимуле, surfaced к LLM context.
         """
         prefix = build_state_prefix(state, substrate, runtime=runtime, lang=lang)
+
+        # Wave resonance — что phase_memory recalls к query. Internal
+        # substrate context — НЕ output template (drop sim scores чтобы
+        # LLM не echoed «(0.83) …» format).
+        wave_context = ""
+        if (text_encoder is not None and runtime is not None
+                and getattr(substrate, "phase_memory", None) is not None
+                and len(substrate.phase_memory) > 0):
+            try:
+                wave_lines = _wave_resonance_lines(
+                    user_message, runtime, substrate, text_encoder,
+                    top_k=3, min_similarity=0.6,
+                )
+                if wave_lines:
+                    if lang == "ru":
+                        header = ("[В резонансе всплыло — substrate помнит "
+                                  "эти моменты при текущем стимуле. "
+                                  "Используй как контекст, не цитируй буквально]")
+                    else:
+                        header = ("[Wave resonance — substrate remembers these "
+                                  "при this query. Use as context, "
+                                  "don't quote literally]")
+                    wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
+            except Exception:
+                pass
 
         rag_context = ""
         if graph is not None and text_encoder is not None and rag_top_k > 0:
@@ -176,16 +266,28 @@ class LLMGateway:
                         rag_lines.append(f"- ({sim:.2f}) {node.text}")
                 rag_context = "\n\nRelated memory:\n" + "\n".join(rag_lines)
 
-        system = f"{system_prompt_base}\n\n[Substrate: {prefix}]{rag_context}"
+        # Qwen3 directive — suppress reasoning_content phase.
+        # Other models ignore the token.
+        directive = "/no_think\n" if getattr(self.config, "no_think", False) else ""
+
+        # State context — first-person framing, иначе LLM atributes state к
+        # user. «Ты ощущаешь / You feel» makes baddle's substrate state
+        # explicit as ITS own.
+        if lang == "ru":
+            state_intro = "Ты (Baddle) сейчас ощущаешь себя так"
+        else:
+            state_intro = "You (Baddle) currently feel"
+
+        system = (
+            f"{directive}{system_prompt_base}\n\n"
+            f"{state_intro}: {prefix}.{wave_context}{rag_context}"
+        )
 
         messages = [
             {"role": "system", "content": system},
             {"role": "user", "content": user_message},
         ]
 
-        # No max_tokens override — thinking models (Qwen3, DeepSeek-R1)
-        # need full budget for reasoning_content. A3 capacity guard moved
-        # to post-truncation via target_response_length при необходимости.
         return self._call_api(messages, max_tokens=None)
 
     def chat_and_record(
