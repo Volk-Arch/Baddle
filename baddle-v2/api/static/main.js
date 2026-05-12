@@ -455,6 +455,13 @@ function renderState(s) {
   updateAvatarTargets(s);
   renderChips(s);
 
+  // Audio — substrate's chem axes modulate filter/master, recent events
+  // trigger pings. Cortical bank updates separately в loadCortical*.
+  if (window.__baddleAudio && window.__baddleAudio.running) {
+    window.__baddleAudio.updateState(s);
+    window.__baddleAudio.pushEvents(s.recent_events || []);
+  }
+
   const hrvFlag = s.hrv_sim_enabled ? `· HRV ${s.hrv_buffer}` : '';
   document.getElementById('counts').textContent =
     `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} · dispatched: ${s.dispatcher_signals.committed_total} · cw active: ${s.counter_wave_active} ${hrvFlag}`;
@@ -1161,6 +1168,9 @@ async function loadCorticalCircle() {
     const d = await r.json();
     renderCorticalCircle(d);
     updateAvatarCortical(d);
+    if (window.__baddleAudio && window.__baddleAudio.running) {
+      window.__baddleAudio.updateCortical(d);
+    }
   } catch (e) { console.error(e); }
 }
 
@@ -1170,6 +1180,9 @@ async function loadCorticalForAvatar() {
     const r = await fetch('/api/cortical/snapshot');
     const d = await r.json();
     updateAvatarCortical(d);
+    if (window.__baddleAudio && window.__baddleAudio.running) {
+      window.__baddleAudio.updateCortical(d);
+    }
   } catch (e) { console.error(e); }
 }
 
@@ -1765,6 +1778,48 @@ document.getElementById('settings-toggle').addEventListener('click', openSetting
 
 const saveSoulBtn = document.getElementById('save-soul');
 if (saveSoulBtn) saveSoulBtn.addEventListener('click', saveSoul);
+
+// ── Audio toggle + volume ────────────────────────────────────────────────
+
+async function toggleAudio() {
+  const audio = window.__baddleAudio;
+  const btn = document.getElementById('audio-toggle');
+  const icon = document.getElementById('audio-icon');
+  if (!audio || !btn) return;
+  if (!audio.isAvailable()) {
+    btn.title = 'Web Audio не поддерживается в этом браузере';
+    return;
+  }
+  if (audio.running) {
+    await audio.stop();
+    icon.textContent = '🔇';
+    btn.classList.remove('is-on');
+    btn.title = 'Услышать substrate';
+  } else {
+    await audio.start();
+    icon.textContent = '🔊';
+    btn.classList.add('is-on');
+    btn.title = 'Substrate звучит — клик чтобы заглушить';
+    // Kick off immediately — don't wait for next poll cycle
+    try {
+      const cr = await (await fetch('/api/cortical/snapshot')).json();
+      audio.updateCortical(cr);
+      const st = await (await fetch('/api/state')).json();
+      audio.updateState(st);
+    } catch (e) { /* polls will catch up */ }
+  }
+}
+
+const audioBtn = document.getElementById('audio-toggle');
+if (audioBtn) audioBtn.addEventListener('click', toggleAudio);
+
+const audioVol = document.getElementById('audio-volume');
+if (audioVol) {
+  audioVol.addEventListener('input', (e) => {
+    const v = +e.target.value / 100;
+    if (window.__baddleAudio) window.__baddleAudio.setVolume(v);
+  });
+}
 document.getElementById('settings-close').addEventListener('click', closeSettings);
 document.querySelector('#settings-modal .modal-backdrop')
   .addEventListener('click', closeSettings);

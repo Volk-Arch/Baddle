@@ -29,6 +29,11 @@
         <span class="status-dot"></span><span class="status-text">LLM —</span>
       </span>
       <span id="counts">—</span>
+      <button id="audio-toggle" class="icon-btn audio-btn" title="Услышать substrate (Web Audio)">
+        <span id="audio-icon" class="audio-icon">🔇</span>
+      </button>
+      <input id="audio-volume" type="range" min="0" max="100" value="25"
+             class="audio-volume" title="Громкость" />
       <button id="save-soul" class="icon-btn save-btn" title="Сохранить состояние">
         <span class="save-icon">💾</span>
         <span id="save-status" class="muted save-status">—</span>
@@ -464,6 +469,7 @@
     </section>
   </main>
 </div>
+<script src="/static/audio.js"></script>
 <script src="/static/main.js"></script>
 </body>
 </html>

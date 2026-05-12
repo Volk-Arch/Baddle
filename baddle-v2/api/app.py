@@ -26,7 +26,11 @@ def get_runtime() -> Runtime:
     if _runtime is None:
         # auto_load=True so friend-opens-2nd-time hydrates от data/baddle.json
         # if it exists. Missing file → fresh substrate, never raises.
-        _runtime = Runtime(auto_load=True)
+        # Env var override: BADDLE_AUTO_LOAD=0 disables (conftest sets для test
+        # isolation чтобы accumulated persistence file не leaked в pytest).
+        import os
+        auto_load = os.environ.get("BADDLE_AUTO_LOAD", "1") != "0"
+        _runtime = Runtime(auto_load=auto_load)
     return _runtime
 
 
