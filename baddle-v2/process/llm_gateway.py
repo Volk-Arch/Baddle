@@ -139,7 +139,7 @@ def _wave_resonance_lines(
     substrate: Substrate,
     text_encoder: TextEncoder,
     top_k: int = 3,
-    min_similarity: float = 0.6,
+    min_similarity: float = 0.4,
 ) -> list[str]:
     """Encode user_message → phase pattern; retrieve resonant phase_memory.
 
@@ -172,14 +172,19 @@ def _wave_resonance_lines(
         return []
 
     now = float(getattr(runtime.loop, "ts", 0.0))
+    # No min_age — chat-time retrieval хочет «associative memory».
+    # Retrieve big batch w/o threshold filter; sorting + min_similarity
+    # gate applied after. Иначе snapshots без context.text edят top-K и
+    # text-bound теряются.
     results = memory.retrieve(
-        query, top_k=top_k * 3, min_similarity=min_similarity,
-        min_age_seconds=5.0, now=now,
+        query, top_k=200, min_similarity=0.0,
     )
 
     lines: list[str] = []
     seen_texts: set[str] = set()
-    for _idx, _sim, snap in results:
+    for _idx, sim, snap in results:
+        if sim < min_similarity:
+            break  # sorted desc — дальше будет хуже
         text = (snap.context or {}).get("text") if snap.context else None
         if not text:
             continue
@@ -234,7 +239,7 @@ class LLMGateway:
             try:
                 wave_lines = _wave_resonance_lines(
                     user_message, runtime, substrate, text_encoder,
-                    top_k=3, min_similarity=0.6,
+                    top_k=3, min_similarity=0.4,
                 )
                 if wave_lines:
                     if lang == "ru":

@@ -216,7 +216,7 @@ def test_chat_round_adds_graph_nodes_and_marks_origin():
     rt = Runtime()
     rt.llm_gateway = _FakeGateway(["Привет! Я слышу тебя."])
     rt._mark_origin("init")
-    response, snap, nid = rt.chat("Test message")
+    response, snap, nid, _resonance = rt.chat("Test message")
     assert response == "Привет! Я слышу тебя."
     assert nid is not None
     assert rt.graph.get_node(nid).type == "baddle_response"

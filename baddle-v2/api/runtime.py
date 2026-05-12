@@ -982,8 +982,9 @@ class Runtime:
             ),
         }
 
-    def chat(self, text: str) -> tuple[str, dict, int]:
-        """Chat round. Returns (response, state_snapshot, response_node_id).
+    def chat(self, text: str) -> tuple[str, dict, int, list[str]]:
+        """Chat round. Returns (response, state_snapshot, response_node_id,
+        wave_resonance_lines).
 
         Pipeline (V1-parity):
           1. WaveProxy try_handle — intent-gated memory recall («помнишь…»)
@@ -991,6 +992,9 @@ class Runtime:
           2. Falls к LLM chat_and_record если wave не handled.
           3. User text + response (wave-surfaced или LLM-generated) pushed
              к streaming adapter для substrate to «hear» word-by-word.
+
+        wave_resonance_lines = что substrate recall'нул при этом стимуле
+        (visible к user, mirrors что LLM got в context).
         """
         self.curiosity.mark_user_activity(self.loop.ts)
         self._mark_origin("user_input")
@@ -1008,6 +1012,18 @@ class Runtime:
             )
         except Exception:
             pass
+
+        # Compute wave resonance — phase_memory snapshots что отозвались.
+        # Same retrieval как LLM context gets. Surface к user explicitly.
+        wave_resonance_lines: list[str] = []
+        try:
+            from process.llm_gateway import _wave_resonance_lines
+            wave_resonance_lines = _wave_resonance_lines(
+                text, self, self.substrate, self.text_encoder,
+                top_k=3, min_similarity=0.4,
+            )
+        except Exception:
+            wave_resonance_lines = []
 
         # V1-style wave-proxy first responder
         wave_response: Optional[str] = None
@@ -1036,7 +1052,7 @@ class Runtime:
                 self.streaming_adapter.push_text(wave_response)
             except Exception:
                 pass
-            return wave_response, self.state_snapshot(), response_nid
+            return wave_response, self.state_snapshot(), response_nid, wave_resonance_lines
 
         # Fallback к LLM. Pass runtime=self для wave-overlay state prefix
         # (recent recall + today's consolidation) + A3 response budget.
@@ -1050,7 +1066,7 @@ class Runtime:
                 self.streaming_adapter.push_text(response)
             except Exception:
                 pass
-        return response, self.state_snapshot(), response_nid
+        return response, self.state_snapshot(), response_nid, wave_resonance_lines
 
     def spontaneous(self) -> Optional[dict]:
         """V1-style spontaneous emission: z-score outlier memory recall.

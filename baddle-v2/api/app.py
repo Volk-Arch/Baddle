@@ -60,11 +60,14 @@ def api_chat():
         return jsonify({"error": "empty text"}), 400
     rt = get_runtime()
     try:
-        response, state, response_id = rt.chat(text)
+        response, state, response_id, resonance = rt.chat(text)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
     return jsonify({
-        "response": response, "state": state, "response_id": response_id,
+        "response": response,
+        "state": state,
+        "response_id": response_id,
+        "wave_resonance": resonance,
     })
 
 

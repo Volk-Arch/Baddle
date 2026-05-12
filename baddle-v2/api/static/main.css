@@ -603,6 +603,33 @@ h2 {
   gap: 8px;
   margin-top: 10px;
 }
+
+.wave-resonance-surface {
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: rgba(167, 139, 250, 0.06);
+  border-left: 2px solid #a78bfa;
+  border-radius: 6px;
+}
+.wave-resonance-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin-bottom: 6px;
+  color: #a78bfa;
+}
+#wave-resonance-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+#wave-resonance-list li {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-style: italic;
+  line-height: 1.5;
+  padding: 2px 0;
+}
 .response-actions button {
   background: transparent;
   border: 1px solid var(--border);

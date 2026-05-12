@@ -118,6 +118,8 @@
             </defs>
             <circle id="avatar-halo" cx="0" cy="0" r="110" fill="url(#avatarHalo)" style="color:#3b82f6"/>
             <circle id="avatar-bloom" cx="0" cy="0" r="0" fill="none" stroke="#fde047" stroke-width="2" opacity="0"/>
+            <circle id="avatar-memory-ghost" cx="0" cy="0" r="0" fill="none" stroke="#c4b5fd" stroke-width="1.8" opacity="0" stroke-dasharray="4,4"/>
+            <text id="avatar-memory-label" x="0" y="-90" fill="#c4b5fd" text-anchor="middle" font-size="9" opacity="0" font-style="italic"></text>
             <g id="avatar-cortical-dots"></g>
             <circle id="avatar-breath-ring" cx="0" cy="0" r="60" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.45" style="color:#22d3ee"/>
             <circle id="avatar-core" cx="0" cy="0" r="34" fill="url(#avatarCore)" style="color:#22d3ee"/>
@@ -137,6 +139,10 @@
         <section id="response-panel" class="full-width">
           <h2>Ответ <span class="muted" id="response-meta">—</span></h2>
           <div id="response-text" class="response-text muted">пока тихо</div>
+          <div id="wave-resonance-surface" class="wave-resonance-surface" hidden>
+            <div class="wave-resonance-label muted">в резонансе всплыло</div>
+            <ul id="wave-resonance-list"></ul>
+          </div>
           <div id="response-actions" class="response-actions" hidden>
             <button class="btn-positive" data-feedback="positive">👍</button>
             <button class="btn-danger" data-feedback="negative">👎</button>

@@ -527,10 +527,35 @@ async function sendChat(text) {
       return;
     }
     renderResponse(d.response, d.response_id);
+    renderWaveResonance(d.wave_resonance || []);
+    // Trigger memory ghost if resonance fired — visual «substrate recalled»
+    if (d.wave_resonance && d.wave_resonance.length > 0) {
+      const firstLine = d.wave_resonance[0]
+        .replace(/^\s*[•·\-]\s*/, '')
+        .trim()
+        .slice(0, 40);
+      triggerMemoryGhost(firstLine || 'отозвалось');
+    }
     if (d.state) renderState(d.state);
   } catch (e) {
     renderResponse('⚠ ' + e.message, null);
   }
+}
+
+function renderWaveResonance(lines) {
+  const panel = document.getElementById('wave-resonance-surface');
+  const list = document.getElementById('wave-resonance-list');
+  if (!panel || !list) return;
+  if (!lines || !lines.length) {
+    panel.setAttribute('hidden', '');
+    return;
+  }
+  panel.removeAttribute('hidden');
+  list.innerHTML = lines.map(line => {
+    // line format: «  • text» — drop leading bullet
+    const text = line.replace(/^\s*[•·\-]\s*/, '').trim();
+    return `<li>«${escapeHtml(text)}»</li>`;
+  }).join('');
 }
 
 function setResponsePending(userText) {
@@ -543,6 +568,8 @@ function setResponsePending(userText) {
   }
   const actions = document.getElementById('response-actions');
   if (actions) actions.setAttribute('hidden', '');
+  const resonance = document.getElementById('wave-resonance-surface');
+  if (resonance) resonance.setAttribute('hidden', '');
 }
 
 function renderResponse(text, nodeId) {
@@ -615,9 +642,13 @@ const avatarAnim = {
   curBalance: 1.0,
   curCorticalPhases: [],
   curCorticalActivation: [],
-  // Bloom state
+  // Bloom state (focus/coherence)
   bloomActive: false,
   bloomStartT: 0,
+  // Memory ghost state (recall events) — separate visual
+  ghostActive: false,
+  ghostStartT: 0,
+  ghostLabel: '',
   // Animation start ref
   startT: performance.now(),
   // Last seen events для bloom trigger
@@ -640,10 +671,19 @@ function updateAvatarTargets(s) {
     if (avatarAnim.lastEventIds.size > 200) {
       avatarAnim.lastEventIds = new Set(Array.from(avatarAnim.lastEventIds).slice(-100));
     }
-    if (e.kind === 'recall' || e.kind === 'focus') {
+    if (e.kind === 'focus') {
       triggerAvatarBloom();
+    } else if (e.kind === 'recall') {
+      const label = (e.text || '').slice(0, 40);
+      triggerMemoryGhost(label || 'воспоминание');
     }
   }
+}
+
+function triggerMemoryGhost(label) {
+  avatarAnim.ghostActive = true;
+  avatarAnim.ghostStartT = performance.now();
+  avatarAnim.ghostLabel = label;
 }
 
 function updateAvatarCortical(c) {
@@ -785,7 +825,7 @@ function drawAvatar(elapsed) {
     dotsG.innerHTML = parts.join('');
   }
 
-  // Bloom animation — expand ring on recall
+  // Bloom animation (focus) — gold ring expand outward
   if (avatarAnim.bloomActive && bloom) {
     const dt = (performance.now() - avatarAnim.bloomStartT) / 1000;
     if (dt > 1.5) {
@@ -798,6 +838,32 @@ function drawAvatar(elapsed) {
       const bloomOp = (1 - phase) * 0.65;
       bloom.setAttribute('r', bloomR.toFixed(1));
       bloom.setAttribute('opacity', bloomOp.toFixed(2));
+    }
+  }
+
+  // Memory ghost (recall) — violet dashed ring contracts inward + label
+  const ghost = document.getElementById('avatar-memory-ghost');
+  const ghostLabelEl = document.getElementById('avatar-memory-label');
+  if (avatarAnim.ghostActive && ghost) {
+    const dt = (performance.now() - avatarAnim.ghostStartT) / 1000;
+    const dur = 2.2;
+    if (dt > dur) {
+      avatarAnim.ghostActive = false;
+      ghost.setAttribute('opacity', '0');
+      ghost.setAttribute('r', '0');
+      if (ghostLabelEl) ghostLabelEl.setAttribute('opacity', '0');
+    } else {
+      const phase = dt / dur;
+      // Ring CONTRACTS — past pattern surfacing inward
+      const ghostR = 140 - phase * 90;  // 140 → 50
+      const ghostOp = phase < 0.15 ? (phase / 0.15) * 0.7 : (1 - (phase - 0.15) / 0.85) * 0.7;
+      ghost.setAttribute('r', ghostR.toFixed(1));
+      ghost.setAttribute('opacity', ghostOp.toFixed(2));
+      if (ghostLabelEl) {
+        ghostLabelEl.textContent = '◇ ' + (avatarAnim.ghostLabel || 'воспоминание');
+        const labelOp = phase < 0.2 ? (phase / 0.2) : (1 - (phase - 0.2) / 0.8);
+        ghostLabelEl.setAttribute('opacity', (Math.max(0, labelOp) * 0.9).toFixed(2));
+      }
     }
   }
 
