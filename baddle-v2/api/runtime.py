@@ -1448,6 +1448,23 @@ class Runtime:
         return (response, self.state_snapshot(), response_nid,
                 wave_resonance_lines, wave_resonance_items)
 
+    @staticmethod
+    def _is_text_polluted(text: str) -> bool:
+        """Reject entries с similarity-prefix leak («(0.83) ...») или
+        очевидный markdown noise. Past LLM responses sometimes echoed
+        wave-resonance internal format back, then ingested себя. Skip them
+        от retrieval AND ingestion."""
+        if not text:
+            return True
+        s = text.strip()
+        if not s:
+            return True
+        # «(N.NN) ...» pattern
+        import re as _re
+        if _re.match(r'^\(\d+(\.\d+)?\)', s):
+            return True
+        return False
+
     def _wave_walk(
         self,
         user_text: str,
@@ -1506,7 +1523,9 @@ class Runtime:
             query_3 = _np.asarray(self.loop.state.body[:3], dtype=float)
 
             # Scan text-bound — circular_similarity на first 3 dims (text-only,
-            # skip timewaves drift)
+            # skip timewaves drift). Skip polluted («(N.NN) ...») entries —
+            # past LLM responses echoed wave-format prefix back, ingested
+            # себя — noise при walk retrieval.
             best_sim = -1.0
             best_snap = None
             for snap in memory._snapshots:
@@ -1516,6 +1535,8 @@ class Runtime:
                     continue
                 text_str = str(text).strip()
                 if text_str.lower() in seen_texts or len(text_str) < 3:
+                    continue
+                if Runtime._is_text_polluted(text_str):
                     continue
                 snap_phases = _np.asarray(snap.phases, dtype=float)
                 if snap_phases.shape[0] < 3:
@@ -1601,6 +1622,9 @@ class Runtime:
         Inject sentence rhythm к body (gentle 40% blend), tick, snapshot
         phases + bind text. Sources: 'baddle_response' (LLM), 'user_message'
         (chat input в wave-only mode), 'snippet' (manual feed).
+
+        Skips polluted entries (similarity-prefix leak) — prevents feedback
+        loop где LLM echoed wave format → re-ingested → re-surfaced.
         """
         if not text or not text.strip():
             return
@@ -1609,6 +1633,10 @@ class Runtime:
         from process.book_ingest import split_sentences
 
         sentences = split_sentences(text, max_sentences=10)
+        if not sentences:
+            return
+        # Filter polluted sentences before ingest
+        sentences = [s for s in sentences if not Runtime._is_text_polluted(s)]
         if not sentences:
             return
         adapter = PhaseTextAdapter(n_phases=len(self.loop.state.body))

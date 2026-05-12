@@ -565,7 +565,25 @@ class BaddleAudio {
     const ctx = this.ctx;
     let cursor = ctx.currentTime + 0.02;
     const baseF0 = (opts && opts.baseF0) || 130;  // ~C3, warm low voice
-    const chars = (text || '').toLowerCase().split('');
+    const maxChars = (opts && opts.maxChars) || 50;  // cap phrase ~5s max
+    // Strip markdown noise (*, _, #, > etc.), collapse spaces, lowercase.
+    // Long sentences trimmed к sentence-end (or maxChars hard cap) — speech
+    // shouldn't crawl 14 seconds на whole paragraph.
+    let clean = String(text)
+      .toLowerCase()
+      .replace(/[*_#>«»"`~()\[\]{}]/g, ' ')
+      .replace(/[—–-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (clean.length > maxChars) {
+      // Try truncate на ближайшем sentence boundary
+      const cut = clean.substring(0, maxChars);
+      const lastDot = Math.max(cut.lastIndexOf('.'), cut.lastIndexOf('!'), cut.lastIndexOf('?'));
+      const lastSpace = cut.lastIndexOf(' ');
+      clean = cut.substring(0, lastDot > maxChars / 2 ? lastDot + 1 :
+        (lastSpace > 0 ? lastSpace : cut.length));
+    }
+    const chars = clean.split('');
     // Phase contour — phases array drives F0 modulation across phrase
     // (substrate's stored body[0..2] pulse → pitch curve)
     const phaseArr = (phases && phases.length) ? phases : [0];

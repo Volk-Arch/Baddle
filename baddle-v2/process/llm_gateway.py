@@ -179,7 +179,8 @@ def _wave_resonance_lines(
     scored: list[tuple[float, object]] = []
     for snap in memory._snapshots:
         ctx = snap.context or {}
-        if not ctx.get("text"):
+        text = ctx.get("text")
+        if not text or _text_polluted(text):
             continue
         snap_phases = np.asarray(snap.phases, dtype=float)
         if snap_phases.shape[0] < 3:
@@ -202,6 +203,14 @@ def _wave_resonance_lines(
         if len(lines) >= top_k:
             break
     return lines
+
+
+def _text_polluted(text: str) -> bool:
+    """Reject similarity-prefix leaks. Mirrors Runtime._is_text_polluted."""
+    if not text:
+        return True
+    import re as _re
+    return bool(_re.match(r'^\s*\(\d+(\.\d+)?\)', text.strip()))
 
 
 def wave_resonance_lines_with_phases(
@@ -238,7 +247,8 @@ def wave_resonance_lines_with_phases(
     scored: list[tuple[float, object]] = []
     for snap in memory._snapshots:
         ctx = snap.context or {}
-        if not ctx.get("text"):
+        text = ctx.get("text")
+        if not text or _text_polluted(text):
             continue
         snap_phases = np.asarray(snap.phases, dtype=float)
         if snap_phases.shape[0] < 3:
