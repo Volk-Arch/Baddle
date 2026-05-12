@@ -535,39 +535,33 @@ class Runtime:
 
         # Separate text-bound matches — V1-style «к чему substrate сейчас
         # тянется». Sparse text-bound entries lost in dense auto-snapshot
-        # noise — scan все text-bound entries explicitly, compute similarity,
+        # noise — scan все text-bound entries explicitly, V1 circular_similarity,
         # return top-K. Same min_age filter to exclude self-matches.
         text_matches: list[dict] = []
         if memory_size > 0:
             try:
-                q_repr = _np.concatenate([_np.cos(combined), _np.sin(combined)])
-                q_norm = float(_np.linalg.norm(q_repr))
-                if q_norm > 0:
-                    text_scored: list[tuple[float, object]] = []
-                    for snap in self.substrate.phase_memory._snapshots:
-                        if not snap.context or not snap.context.get("text"):
-                            continue
-                        if now - snap.ts < min_age_seconds:
-                            continue
-                        s = _np.asarray(snap.phases, dtype=float)
-                        if s.shape != combined.shape:
-                            continue
-                        s_repr = _np.concatenate([_np.cos(s), _np.sin(s)])
-                        s_norm = float(_np.linalg.norm(s_repr))
-                        if s_norm == 0:
-                            continue
-                        sim = float(_np.dot(q_repr, s_repr) / (q_norm * s_norm))
-                        text_scored.append((sim, snap))
-                    text_scored.sort(key=lambda x: x[0], reverse=True)
-                    for sim, snap in text_scored[:top_k]:
-                        ctx = snap.context
-                        text_matches.append({
-                            "similarity": float(sim),
-                            "age_seconds": float(max(0.0, now - snap.ts)),
-                            "text": str(ctx.get("text", ""))[:200],
-                            "source": str(ctx.get("source", "")),
-                            "fragment_idx": ctx.get("fragment_idx"),
-                        })
+                from core.phase_memory import circular_similarity
+                text_scored: list[tuple[float, object]] = []
+                for snap in self.substrate.phase_memory._snapshots:
+                    if not snap.context or not snap.context.get("text"):
+                        continue
+                    if now - snap.ts < min_age_seconds:
+                        continue
+                    s = _np.asarray(snap.phases, dtype=float)
+                    if s.shape != combined.shape:
+                        continue
+                    sim = circular_similarity(combined, s)
+                    text_scored.append((sim, snap))
+                text_scored.sort(key=lambda x: x[0], reverse=True)
+                for sim, snap in text_scored[:top_k]:
+                    ctx = snap.context
+                    text_matches.append({
+                        "similarity": float(sim),
+                        "age_seconds": float(max(0.0, now - snap.ts)),
+                        "text": str(ctx.get("text", ""))[:200],
+                        "source": str(ctx.get("source", "")),
+                        "fragment_idx": ctx.get("fragment_idx"),
+                    })
             except Exception:
                 pass
 

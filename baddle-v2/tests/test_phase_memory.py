@@ -50,10 +50,16 @@ def test_retrieve_phase_periodicity():
 
 
 def test_retrieve_dissimilar_filtered():
+    """V1 circular_similarity: dissimilar = phase differences spread evenly
+    around unit circle (no coherent pattern shift). Uniform shift (a vs a+π)
+    is treated as similar — это recognition of «same pattern translated»."""
     m = PhaseMemory()
-    m.add(np.array([0.0, 0.0]), ts=10.0)
-    # Orthogonal phases (cos/sin different)
-    results = m.retrieve(np.array([np.pi, np.pi]), min_similarity=0.5)
+    m.add(np.array([0.0, 0.0, 0.0, 0.0]), ts=10.0)
+    # Phase diffs spread {0, π/2, π, 3π/2} → exp sum к 0 → sim → 0
+    results = m.retrieve(
+        np.array([0.0, np.pi / 2, np.pi, 3 * np.pi / 2]),
+        min_similarity=0.5,
+    )
     assert results == []
 
 

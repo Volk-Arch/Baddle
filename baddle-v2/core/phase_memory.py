@@ -1,10 +1,13 @@
 """PhaseMemory — Hopfield-style content-addressable phase snapshots.
 
-Each snapshot: (phases, ts, context). Retrieval via cosine на (cos, sin) pair
-representation (continuous similarity respecting phase periodicity).
+Each snapshot: (phases, ts, context). Retrieval via V1 circular similarity =
+|⟨e^i·(a-b)⟩| — Kuramoto order parameter of phase differences. Equivalent
+к coherence of mismatch field: 1.0 = phases perfectly aligned mod 2π, 0.0 =
+uniformly distributed differences.
 
 Used by wave observer для 'recall' events когда current pattern matches past.
-См. ../../docs/target-architecture.md § Layer 1 View B.
+См. ../../docs/target-architecture.md § Layer 1 View B,
+v1/src/wave_engine/memory.py:circular_similarity (lines 105-111).
 """
 
 from __future__ import annotations
@@ -24,11 +27,31 @@ class PhaseSnapshot:
     context: dict[str, Any] = field(default_factory=dict)
 
 
-class PhaseMemory:
-    """Bounded snapshot store с similarity retrieval.
+def circular_similarity(a: np.ndarray, b: np.ndarray) -> float:
+    """V1 circular similarity = |⟨e^i·(a-b)⟩| ∈ [0, 1].
 
-    Similarity = cosine на (cos(φ), sin(φ)) pair representation — handles
+    1.0 = perfectly aligned phase pattern (all differences ≡ 0 mod 2π).
+    0.0 = phase differences uniformly distributed (no coherence).
+
+    Equivalent к Kuramoto order parameter computed on `a - b`. Respects
     phase periodicity (φ и φ+2π yield identical similarity).
+
+    См. v1/src/wave_engine/memory.py:circular_similarity.
+    """
+    a_arr = np.asarray(a, dtype=float)
+    b_arr = np.asarray(b, dtype=float)
+    if a_arr.shape != b_arr.shape or a_arr.size == 0:
+        return 0.0
+    diff = a_arr - b_arr
+    return float(np.abs(np.exp(1j * diff).mean()))
+
+
+class PhaseMemory:
+    """Bounded snapshot store с circular-similarity retrieval (V1 math).
+
+    Similarity = |⟨e^i·(a-b)⟩| (Kuramoto order parameter of phase diffs).
+    Handles phase periodicity natively (φ и φ+2π identical), не требует
+    cos+sin lifting.
     """
 
     def __init__(self, max_size: int = 1000):
@@ -56,12 +79,12 @@ class PhaseMemory:
         min_age_seconds: float | None = None,
         now: float | None = None,
     ) -> list[tuple[int, float, PhaseSnapshot]]:
-        """Phase coherence retrieval. Returns sorted (idx, sim, snap) desc.
+        """V1 circular-similarity retrieval. Returns sorted (idx, sim, snap) desc.
 
         Args:
             query_phases: current phase vector
             top_k: max results
-            min_similarity: cutoff
+            min_similarity: cutoff (V1 circular_similarity range [0, 1])
             min_age_seconds: skip snapshots newer than this (avoid recalling
                 «just now»)
             now: timestamp для age filter
@@ -69,9 +92,7 @@ class PhaseMemory:
         if not self._snapshots:
             return []
         q = np.asarray(query_phases, dtype=float)
-        q_repr = np.concatenate([np.cos(q), np.sin(q)])
-        q_norm = float(np.linalg.norm(q_repr))
-        if q_norm == 0:
+        if q.size == 0:
             return []
 
         results: list[tuple[int, float, PhaseSnapshot]] = []
@@ -82,11 +103,7 @@ class PhaseMemory:
             s = snap.phases
             if s.shape != q.shape:
                 continue
-            s_repr = np.concatenate([np.cos(s), np.sin(s)])
-            s_norm = float(np.linalg.norm(s_repr))
-            if s_norm == 0:
-                continue
-            sim = float(np.dot(q_repr, s_repr) / (q_norm * s_norm))
+            sim = circular_similarity(q, s)
             if sim >= min_similarity:
                 results.append((idx, sim, snap))
         results.sort(key=lambda x: x[1], reverse=True)
