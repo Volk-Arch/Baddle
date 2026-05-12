@@ -18,7 +18,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from adapters.text import TextEncoder
-from core.projections import balance, named_state
+from core.projections import (
+    activity_zone,
+    balance,
+    named_state,
+    target_response_length,
+)
 from core.soul import Substrate
 from core.state_vector import StateVector
 from memory.graph import ActionGraph
@@ -38,23 +43,38 @@ def build_state_prefix(
     state: StateVector,
     substrate: Substrate,
     blend_top_n: int = 3,
+    *,
+    runtime: Any | None = None,
+    lang: str = "en",
 ) -> str:
     """Build substrate context string для system prompt.
 
-    Includes: named_state, balance, mode blend (top-N axes по deviation
-    с directional fragments), time-of-day.
+    Base lines: named_state, balance, capacity zone, mode blend, top posteriors,
+    time-of-day. With `runtime` — adds V1 wave-overlay extras (Group A1):
+    recent recall mention (last 60s), today's consolidation summary (<24h).
+
+    `lang` switches keyword labels EN ⇄ RU. Numeric values + axis names
+    stay English (тестов backward-compat). Default `lang="en"` preserves
+    existing test_build_state_prefix_*.
     """
     from process.mode_blender import blend, render_blend
 
+    ru = lang == "ru"
+
+    def _kw(en: str, ru_text: str) -> str:
+        return ru_text if ru else en
+
     parts: list[str] = []
 
-    parts.append(f"current state: {named_state(state)}")
-    parts.append(f"balance: {balance(state):.2f} (healthy 0.5-1.5)")
+    parts.append(f"{_kw('current state', 'состояние')}: {named_state(state)}")
+    parts.append(f"{_kw('balance', 'balance')}: {balance(state):.2f}"
+                  f" (healthy 0.5-1.5)")
+    parts.append(f"{_kw('capacity', 'capacity')}: {activity_zone(state)}")
 
     # Mode blend (replaces v1 14 discrete modes — continuous amplitude-weighted)
     components = blend(state, top_n=blend_top_n)
     if components:
-        parts.append(f"flavor: {render_blend(components)}")
+        parts.append(f"{_kw('flavor', 'flavor')}: {render_blend(components)}")
 
     # Top posterior axes by mean deviation (numeric, для diagnostic context)
     deviations = sorted(
@@ -73,6 +93,41 @@ def build_state_prefix(
     circ_phase = float(substrate.timewaves.phases()[0])
     hour_approx = (circ_phase / (2 * math.pi)) * 24.0
     parts.append(f"time-of-day ~{hour_approx:.0f}h")
+
+    if runtime is not None:
+        # Recent recall mention (V1 A1 wave-overlay: «недавно всплыло»)
+        try:
+            now_ts = float(getattr(runtime.loop, "ts", 0.0))
+            recent_events = list(getattr(runtime, "_recent_events", []))[-30:]
+            for evt in reversed(recent_events):
+                if evt.get("kind") != "recall":
+                    continue
+                age = now_ts - float(evt.get("ts", 0.0))
+                if not (0 <= age <= 60.0):
+                    break
+                text = (evt.get("text") or "").strip()
+                if text:
+                    label = _kw("recent recall", "недавно всплыло")
+                    parts.append(f"{label}: «{text[:80]}»")
+                    break
+        except Exception:
+            pass
+
+        # Today's consolidation summary (V1 A1: «сегодня wave консолидировал»)
+        try:
+            import time as _time
+            last_ts = getattr(runtime, "_last_collapse_ts", None)
+            summary = getattr(runtime, "_last_collapse_summary", {}) or {}
+            if last_ts is not None and (_time.time() - float(last_ts)) < 86400.0:
+                count = (summary.get("synthesized")
+                          or summary.get("clusters")
+                          or summary.get("count")
+                          or 0)
+                if int(count) > 0:
+                    label = _kw("consolidated today", "консолидировано сегодня")
+                    parts.append(f"{label}: {int(count)}")
+        except Exception:
+            pass
 
     return " · ".join(parts)
 
@@ -96,12 +151,17 @@ class LLMGateway:
         rag_top_k: int = 3,
         rag_min_similarity: float = 0.4,
         system_prompt_base: str = "You are Baddle, a resonance-aware companion.",
+        runtime: Any | None = None,
+        lang: str = "en",
     ) -> str:
         """Single-turn chat. Returns response text.
 
         System prompt = base + state prefix + optional RAG memory context.
+        When `runtime` provided, prefix gains V1 wave-overlay extras (recent
+        recall, today's consolidation) and `max_tokens` is overridden by
+        substrate-derived `target_response_length` budget (A3 capacity guard).
         """
-        prefix = build_state_prefix(state, substrate)
+        prefix = build_state_prefix(state, substrate, runtime=runtime, lang=lang)
 
         rag_context = ""
         if graph is not None and text_encoder is not None and rag_top_k > 0:
@@ -127,7 +187,14 @@ class LLMGateway:
             {"role": "user", "content": user_message},
         ]
 
-        return self._call_api(messages)
+        max_tokens_override: int | None = None
+        if runtime is not None:
+            # A3 capacity guard — overload/intense → terse; flow → fuller.
+            # ~4 chars/token rough convention для OpenAI-style tokenizers.
+            char_budget = target_response_length(state)
+            max_tokens_override = max(32, char_budget // 4)
+
+        return self._call_api(messages, max_tokens=max_tokens_override)
 
     def chat_and_record(
         self,
@@ -155,14 +222,22 @@ class LLMGateway:
         graph.add_edge(user_nid, response_nid, "followed_by")
         return user_nid, response_nid, response
 
-    def _call_api(self, messages: list[dict]) -> str:
-        """POST /v1/chat/completions, return assistant content."""
+    def _call_api(
+        self,
+        messages: list[dict],
+        max_tokens: int | None = None,
+    ) -> str:
+        """POST /v1/chat/completions, return assistant content.
+
+        `max_tokens` overrides `self.config.max_tokens` per-call (used by A3
+        substrate-derived response budget).
+        """
         url = f"{self.config.api_url.rstrip('/')}/v1/chat/completions"
         payload = {
             "model": self.config.model,
             "messages": messages,
             "temperature": self.config.temperature,
-            "max_tokens": self.config.max_tokens,
+            "max_tokens": max_tokens if max_tokens is not None else self.config.max_tokens,
         }
         headers = {"Content-Type": "application/json"}
         if self.config.api_key:

@@ -112,6 +112,21 @@ class Runtime:
         self.streaming_hebbian_lr: float = 0.001
         self.streaming_dt: float = 0.05  # ts increment per streaming step
 
+    def _llm_active(self) -> bool:
+        """True iff LLM gateway has BOTH api_url AND api_key configured.
+
+        Autonomic LLM triggers (DMN scout, briefings, wave-event probe) gate
+        on this — unreachable LLM blocks tick chain for socket-timeout * N
+        seconds otherwise. Manual endpoints (api_chat / api_briefing) bypass:
+        callers explicit, accept latency.
+        """
+        cfg = getattr(self.llm_gateway, "config", None)
+        if cfg is None:
+            return False
+        return bool(getattr(cfg, "api_url", "")) and bool(
+            getattr(cfg, "api_key", "")
+        )
+
     def consume_streaming(self, n_steps: int = 1) -> int:
         """V1-style streaming advance — lightweight (без Langevin/DMN/LLM).
 
@@ -183,7 +198,9 @@ class Runtime:
         for _ in range(n):
             # DMN — idle probe trigger BEFORE tick. Uses convergence form:
             # keeps scouting until LLM saturates (V1 «до сходимости» semantics).
-            if self.dmn.should_probe(self.loop.ts):
+            # Gate on _llm_active() — без api_key scout_converge_fn fires HTTP
+            # → 30s socket timeout per iteration × N iterations = test hang.
+            if self._llm_active() and self.dmn.should_probe(self.loop.ts):
                 try:
                     new_ids = scout_converge_fn(
                         self.graph, self.text_encoder, self.llm_gateway,
@@ -199,13 +216,10 @@ class Runtime:
             if self.hrv_sim.enabled or self.sensor_stream.recent():
                 self._mark_origin("hrv" if self.hrv_sim.enabled else "sensor")
 
-            # P8: circadian-triggered briefings. Auto-fire требует BOTH
-            # api_url AND api_key — иначе HTTP timeouts spam tests/dev cycles
-            # каждый tick. Manual trigger через API endpoint works regardless.
-            cfg = getattr(self.llm_gateway, "config", None)
-            if (cfg is not None
-                    and getattr(cfg, "api_url", "")
-                    and getattr(cfg, "api_key", "")):
+            # P8: circadian-triggered briefings. _llm_active() prevents HTTP
+            # timeout spam в tests/dev cycles. Manual trigger через API
+            # endpoint works regardless of gate.
+            if self._llm_active():
                 for kind, last_ts in (
                     ("morning", self._last_morning_briefing_ts),
                     ("evening", self._last_evening_briefing_ts),
@@ -254,8 +268,10 @@ class Runtime:
                 })
                 # G4 wave-event-triggered LLM probe — fires on dissonance с
                 # urgency > threshold + own cooldown. Reuses scout() pipeline.
+                # Gate on _llm_active() — без api_key HTTP socket times out 30s.
                 if (
-                    evt.kind == "dissonance"
+                    self._llm_active()
+                    and evt.kind == "dissonance"
                     and (self.loop.ts - self._last_wave_probe_ts
                          >= self.wave_probe_cooldown_seconds)
                 ):
@@ -925,10 +941,12 @@ class Runtime:
                 pass
             return wave_response, self.state_snapshot(), response_nid
 
-        # Fallback к LLM
+        # Fallback к LLM. Pass runtime=self для wave-overlay state prefix
+        # (recent recall + today's consolidation) + A3 response budget.
         _u, response_nid, response = self.llm_gateway.chat_and_record(
             text, self.substrate, self.loop.state,
             graph=self.graph, text_encoder=self.text_encoder,
+            runtime=self, lang="ru",
         )
         if response:
             try:
