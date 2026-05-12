@@ -492,8 +492,8 @@ class BaddleAudio {
     const ctx = this.ctx;
     const data = RUSSIAN_FORMANTS[char];
     if (!data) return startAt;  // unknown char — skip
-    // 1.5× по умолчанию — slower speech reads as more natural
-    const baseDurScale = (opts && opts.durScale ? opts.durScale : 1.5);
+    // 2.0× по умолчанию — slower speech, vowels sustain
+    const baseDurScale = (opts && opts.durScale ? opts.durScale : 2.0);
     const dur = baseDurScale * data.dur;
     const out = this.eventsGain;
 
@@ -696,7 +696,7 @@ class BaddleAudio {
     // Walk phonemes — schedule formant + envelope + F0 ramps
     let cursor = startT + 0.005;
     let pIdx = 0;
-    const transitionDur = 0.040;  // 40ms glide between formant positions
+    const transitionDur = 0.080;  // 80ms glide — overlap между phonemes
     const consonantNoiseSources = [];  // overlay для voiceless
 
     // Precompute total phrase length чтобы знать когда делать sentence-end fall
@@ -711,7 +711,7 @@ class BaddleAudio {
     for (const ch of chars) {
       const data = RUSSIAN_FORMANTS[ch];
       if (!data) { pIdx++; continue; }
-      const dur = (data.dur * 1.5) / tempo;
+      const dur = (data.dur * 2.0) / tempo;
       // Phase-modulated F0 contour — ±5 Hz only (Russian flat intonation,
       // не tonal). Per-phoneme variations были too much, sounded Chinese.
       const phaseFrac = phaseArr[pIdx % phaseArr.length] / (2 * Math.PI);
@@ -727,19 +727,20 @@ class BaddleAudio {
       }
 
       if (data.F) {
-        // Voiced — ramp formants к phoneme's targets + envelope on
+        // Voiced — ramp formants к phoneme's targets. Envelope stays high
+        // (continuous carrier — wave не дробится между phonemes).
         for (let i = 0; i < 3; i++) {
           formants[i].frequency.linearRampToValueAtTime(
             data.F[i], cursor + transitionDur,
           );
         }
+        // Только initial ramp up если первая phoneme; иначе hold peak
         env.gain.linearRampToValueAtTime(peak, cursor + 0.030);
-        env.gain.setValueAtTime(peak, cursor + dur - 0.020);
       } else if (data.noiseCenter !== undefined) {
-        // Voiceless — duck voiced source briefly, overlay noise burst
+        // Voiceless — carrier continues at peak, noise overlay added
+        // на top. Wave не обрывается; consonant character — burst spectrum.
         const gapBefore = data.gap || 0;
         const onset = cursor + gapBefore;
-        env.gain.linearRampToValueAtTime(peak * 0.10, onset + 0.005);
 
         const noiseLen = Math.max(1, Math.floor(ctx.sampleRate * dur));
         const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
@@ -753,15 +754,14 @@ class BaddleAudio {
         bp.Q.value = 3;
         const nGain = ctx.createGain();
         nGain.gain.setValueAtTime(0, onset);
-        nGain.gain.linearRampToValueAtTime(peak * 0.55, onset + 0.005);
+        nGain.gain.linearRampToValueAtTime(peak * 0.45, onset + 0.005);
         nGain.gain.linearRampToValueAtTime(0, onset + dur);
         noise.connect(bp).connect(nGain).connect(out);
         noise.start(onset);
         noise.stop(onset + dur + 0.02);
         consonantNoiseSources.push(noise);
-
-        // Return voiced source level for next phoneme
-        env.gain.setValueAtTime(peak * 0.10, cursor + dur);
+        // Carrier continues — do NOT drop env. Continuous wave underlies
+        // through consonant; perceptually noise is the «attack» on top.
       }
       cursor += dur;
       pIdx++;
