@@ -860,8 +860,12 @@ class Runtime:
     def chat(self, text: str) -> tuple[str, dict, int]:
         """Chat round. Returns (response, state_snapshot, response_node_id).
 
-        V1-style: user text + LLM response pushed к streaming adapter —
-        substrate hears each word over subsequent consume_streaming() steps.
+        Pipeline (V1-parity):
+          1. WaveProxy try_handle — intent-gated memory recall («помнишь…»)
+             short-circuits к LLM, surfaces past entries directly.
+          2. Falls к LLM chat_and_record если wave не handled.
+          3. User text + response (wave-surfaced или LLM-generated) pushed
+             к streaming adapter для substrate to «hear» word-by-word.
         """
         self.dmn.mark_user_activity(self.loop.ts)
         self._mark_origin("user_input")
@@ -869,6 +873,37 @@ class Runtime:
             self.streaming_adapter.push_text(text)
         except Exception:
             pass
+
+        # V1-style wave-proxy first responder
+        wave_response: Optional[str] = None
+        try:
+            from process.wave_proxy import try_handle as _wave_try_handle
+            wave_response = _wave_try_handle(self, text)
+        except Exception:
+            wave_response = None
+
+        if wave_response is not None:
+            # Record user + wave response в graph as chat exchange (no LLM)
+            response_nid = -1
+            try:
+                self.text_encoder.to_graph_node(
+                    self.graph, text, node_type="user_message",
+                    topic="chat", confidence=1.0,
+                )
+                response_nid = self.text_encoder.to_graph_node(
+                    self.graph, wave_response, node_type="wave_response",
+                    topic="chat", confidence=0.7,
+                    extras={"source": "wave_proxy"},
+                )
+            except Exception:
+                pass
+            try:
+                self.streaming_adapter.push_text(wave_response)
+            except Exception:
+                pass
+            return wave_response, self.state_snapshot(), response_nid
+
+        # Fallback к LLM
         _u, response_nid, response = self.llm_gateway.chat_and_record(
             text, self.substrate, self.loop.state,
             graph=self.graph, text_encoder=self.text_encoder,
