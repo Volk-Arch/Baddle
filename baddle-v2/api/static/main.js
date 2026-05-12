@@ -543,6 +543,16 @@ async function sendChat(text) {
         .slice(0, 40);
       triggerMemoryGhost(firstLine || 'отозвалось');
     }
+    // Substrate's «voice» — stored phase pattern per resonance item plays
+    // as brief pent tonal phrase, with bound text highlighted в sync. Pure
+    // activity waves audible — не TTS. Only fires когда audio engine on.
+    if (window.__baddleAudio && window.__baddleAudio.running
+        && d.wave_resonance_items && d.wave_resonance_items.length > 0) {
+      window.__baddleAudio.speakResonanceItems(
+        d.wave_resonance_items,
+        (idx) => highlightResonanceLine(idx),
+      ).then(() => clearResonanceHighlight());
+    }
     if (d.state) renderState(d.state);
   } catch (e) {
     renderResponse('⚠ ' + e.message, null);
@@ -558,11 +568,24 @@ function renderWaveResonance(lines) {
     return;
   }
   panel.removeAttribute('hidden');
-  list.innerHTML = lines.map(line => {
-    // line format: «  • text» — drop leading bullet
+  list.innerHTML = lines.map((line, idx) => {
     const text = line.replace(/^\s*[•·\-]\s*/, '').trim();
-    return `<li>«${escapeHtml(text)}»</li>`;
+    return `<li data-res-idx="${idx}">«${escapeHtml(text)}»</li>`;
   }).join('');
+}
+
+function highlightResonanceLine(idx) {
+  const list = document.getElementById('wave-resonance-list');
+  if (!list) return;
+  list.querySelectorAll('li').forEach(li => li.classList.remove('speaking'));
+  const li = list.querySelector(`li[data-res-idx="${idx}"]`);
+  if (li) li.classList.add('speaking');
+}
+
+function clearResonanceHighlight() {
+  const list = document.getElementById('wave-resonance-list');
+  if (!list) return;
+  list.querySelectorAll('li').forEach(li => li.classList.remove('speaking'));
 }
 
 function setResponsePending(userText) {

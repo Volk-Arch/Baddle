@@ -336,6 +336,66 @@ class BaddleAudio {
     osc.start(now);
     osc.stop(now + 1.5);
   }
+
+  /**
+   * Speak a stored phase pattern — substrate's «голос» для bound text.
+   * Каждая phase ∈ [0, 2π] → pentatonic semitone в A2 base → note. Sequenced
+   * с small overlap creates a brief melodic phrase (~700ms for 6 phases).
+   *
+   * Это не TTS — это substrate's actual stored activity wave audible,
+   * paired с text label (handled by caller).
+   *
+   * Returns Promise that resolves when phrase completes (для sequence
+   * timing with text reveal).
+   */
+  speakPhrase(phases, opts) {
+    if (!this.running || !this.ctx || !phases || !phases.length) {
+      return Promise.resolve();
+    }
+    const ctx = this.ctx;
+    const startAt = ctx.currentTime + 0.02;
+    const noteSpacing = (opts && opts.noteSpacing) || 0.12;  // sec between notes
+    const noteDuration = (opts && opts.noteDuration) || 0.4;  // each note rings
+    const baseFreq = (opts && opts.baseFreq) || 110;  // A2
+    const peakGain = (opts && opts.peakGain) || 0.08;
+    // Phases as melody — each phase → pentatonic semitone в 2 octaves
+    for (let i = 0; i < phases.length; i++) {
+      const semitone = quantizePentatonic(+phases[i] || 0);
+      const freq = baseFreq * Math.pow(2, semitone / 12);
+      const onset = startAt + i * noteSpacing;
+      const off = onset + noteDuration;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0, onset);
+      gain.gain.linearRampToValueAtTime(peakGain, onset + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, off);
+      osc.connect(gain).connect(this.eventsGain);
+      osc.start(onset);
+      osc.stop(off + 0.05);
+    }
+    const totalSec = phases.length * noteSpacing + noteDuration;
+    return new Promise(resolve => setTimeout(resolve, totalSec * 1000));
+  }
+
+  /**
+   * Sequence multiple resonance items — each item gets a speakPhrase,
+   * spaced с gap. Returns Promise resolving when sequence done.
+   * Optional progress callback fires before each item с index — UI may
+   * highlight bound text line in sync.
+   */
+  async speakResonanceItems(items, onItemStart) {
+    if (!items || !items.length) return;
+    for (let i = 0; i < items.length; i++) {
+      if (onItemStart) {
+        try { onItemStart(i); } catch (e) {}
+      }
+      const phases = items[i].phases || [];
+      await this.speakPhrase(phases);
+      await new Promise(r => setTimeout(r, 220));  // breath between phrases
+    }
+  }
 }
 
 window.__baddleAudio = new BaddleAudio();

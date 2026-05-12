@@ -845,6 +845,12 @@ h2 {
   font-style: italic;
   line-height: 1.5;
   padding: 2px 0;
+  transition: color 0.2s ease, text-shadow 0.2s ease;
+}
+#wave-resonance-list li.speaking {
+  color: #c4b5fd;
+  text-shadow: 0 0 8px rgba(167, 139, 250, 0.45);
+  font-style: normal;
 }
 .response-actions button {
   background: transparent;
