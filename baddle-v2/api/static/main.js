@@ -658,6 +658,9 @@ const avatarAnim = {
   ghostLabel: '',
   // Animation start ref
   startT: performance.now(),
+  // SVG dot pool — created once at first phases arrival, mutated thereafter.
+  // Critical для RAF perf — innerHTML на 60Hz × 64 dots dominated cost.
+  dotPool: [],
   // Last seen events для bloom trigger
   lastEventIds: new Set(),
 };
@@ -755,6 +758,10 @@ function interpAvatar(rate) {
 }
 
 function drawAvatar(elapsed) {
+  // Skip render когда Assistant tab hidden — avatar SVG не painted but
+  // attribute mutations still cost style invalidation. ~60Hz × 64 dots
+  // dominated frame budget on other tabs.
+  if (currentTab !== 'assistant') return;
   const svg = document.getElementById('substrate-avatar');
   if (!svg) return;
   const halo = document.getElementById('avatar-halo');
@@ -812,13 +819,18 @@ function drawAvatar(elapsed) {
     : `hsl(${20 - (0.5 - valence) * 20}, 80%, 55%)`;
   heart.setAttribute('fill', heartColor);
 
-  // Cortical dots ring
+  // Cortical dots ring — pooled, mutate attributes only (no innerHTML
+  // churn at 60Hz RAF rate)
   const phases = avatarAnim.curCorticalPhases;
   const acts = avatarAnim.curCorticalActivation;
   const ise = avatarAnim.targetCorticalIsE;
   if (phases.length > 0) {
     const radius = 90;
-    const parts = [];
+    while (avatarAnim.dotPool.length < phases.length) {
+      const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      dotsG.appendChild(c);
+      avatarAnim.dotPool.push(c);
+    }
     for (let i = 0; i < phases.length; i++) {
       const a = phases[i];
       const x = Math.cos(a) * radius;
@@ -827,9 +839,13 @@ function drawAvatar(elapsed) {
       const r = act * 2.4 + 0.6;
       const dotColor = ise[i] ? '#22d3ee' : '#fb7185';
       const op = (0.15 + act * 0.85).toFixed(2);
-      parts.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="${dotColor}" opacity="${op}"/>`);
+      const dot = avatarAnim.dotPool[i];
+      dot.setAttribute('cx', x.toFixed(1));
+      dot.setAttribute('cy', y.toFixed(1));
+      dot.setAttribute('r', r.toFixed(2));
+      dot.setAttribute('fill', dotColor);
+      dot.setAttribute('opacity', op);
     }
-    dotsG.innerHTML = parts.join('');
   }
 
   // Bloom animation (focus) — gold ring expand outward
@@ -1186,14 +1202,27 @@ async function loadCorticalForAvatar() {
   } catch (e) { console.error(e); }
 }
 
+// SVG dot pool — created once per pane, mutated thereafter. Avoids
+// re-parsing innerHTML × 64 dots × ~2.5 Hz which dominated paint cost.
+const _corticalDotPool = [];
+
+function _ensureCorticalDotPool(parent, n) {
+  while (_corticalDotPool.length < n) {
+    const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    parent.appendChild(c);
+    _corticalDotPool.push(c);
+  }
+}
+
 function renderCorticalCircle(d) {
   const dots = document.getElementById('cortical-dots');
   if (!dots) return;
   const phases = d.phases || [];
   const activation = d.activation || [];
   const is_e = d.is_excitatory || [];
+  _ensureCorticalDotPool(dots, phases.length);
+
   const radius = 90;
-  const parts = [];
   let sumX = 0, sumY = 0, n = 0;
   for (let i = 0; i < phases.length; i++) {
     const a = phases[i];
@@ -1203,15 +1232,22 @@ function renderCorticalCircle(d) {
     const r = act * 3 + 0.8;
     const color = is_e[i] ? '#22d3ee' : '#fb7185';
     const opacity = (0.15 + act * 0.85).toFixed(2);
-    parts.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="${color}" opacity="${opacity}"/>`);
-    // Active units contribute к mean phase indicator
+    const dot = _corticalDotPool[i];
+    dot.setAttribute('cx', x.toFixed(1));
+    dot.setAttribute('cy', y.toFixed(1));
+    dot.setAttribute('r', r.toFixed(2));
+    dot.setAttribute('fill', color);
+    dot.setAttribute('opacity', opacity);
     if (act > 0.3) {
       sumX += Math.cos(a) * act;
       sumY += Math.sin(a) * act;
       n += act;
     }
   }
-  dots.innerHTML = parts.join('');
+  // Hide any pool excess (shouldn't happen with stable N=64 but defensive)
+  for (let i = phases.length; i < _corticalDotPool.length; i++) {
+    _corticalDotPool[i].setAttribute('opacity', '0');
+  }
   // Mean phase indicator — gold dot inside circle, radial position = R magnitude
   const meanEl = document.getElementById('cortical-mean');
   if (meanEl) {
@@ -1820,6 +1856,146 @@ if (audioVol) {
     if (window.__baddleAudio) window.__baddleAudio.setVolume(v);
   });
 }
+
+// Mixer popover: per-channel gains (voices / events / breath)
+function _bindMixerChannel(id, channel) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('input', (e) => {
+    const v = +e.target.value / 100;
+    if (window.__baddleAudio) window.__baddleAudio.setChannelVolume(channel, v);
+  });
+}
+_bindMixerChannel('audio-ch-voices', 'voices');
+_bindMixerChannel('audio-ch-events', 'events');
+_bindMixerChannel('audio-ch-breath', 'breath');
+
+const mixerBtn = document.getElementById('audio-mixer-toggle');
+if (mixerBtn) {
+  mixerBtn.addEventListener('click', () => {
+    const m = document.getElementById('audio-mixer');
+    const isHidden = m.hasAttribute('hidden');
+    if (isHidden) {
+      m.removeAttribute('hidden');
+      mixerBtn.classList.add('is-open');
+    } else {
+      m.setAttribute('hidden', '');
+      mixerBtn.classList.remove('is-open');
+    }
+  });
+  // Click-outside dismissal
+  document.addEventListener('click', (e) => {
+    const m = document.getElementById('audio-mixer');
+    if (!m || m.hasAttribute('hidden')) return;
+    if (m.contains(e.target) || mixerBtn.contains(e.target)) return;
+    m.setAttribute('hidden', '');
+    mixerBtn.classList.remove('is-open');
+  });
+}
+
+// ── Microphone input → cortical audio slot [11, 19) ──────────────────────
+//
+// getUserMedia → AnalyserNode → downsample к ~512 samples → POST
+// /api/sensor/audio каждые 600ms. Substrate hears prosody (energy +
+// spectral features) через AudioPhaseAdapter. No raw audio stored —
+// just 8 phase values по 6 features + 2 cross-terms.
+
+const micState = {
+  stream: null, ctx: null, analyser: null, source: null,
+  timerId: null, vuId: null, running: false,
+};
+
+async function startMic() {
+  const btn = document.getElementById('mic-toggle');
+  const icon = document.getElementById('mic-icon');
+  btn.classList.remove('is-error');
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('getUserMedia не поддерживается');
+    }
+    micState.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+    });
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    micState.ctx = new Ctor();
+    micState.source = micState.ctx.createMediaStreamSource(micState.stream);
+    micState.analyser = micState.ctx.createAnalyser();
+    micState.analyser.fftSize = 1024;
+    micState.source.connect(micState.analyser);
+    // NOT connected к destination — мы только слушаем, не воспроизводим
+
+    const buffer = new Float32Array(micState.analyser.fftSize);
+    const vuEl = document.getElementById('mic-vu');
+    if (vuEl) vuEl.removeAttribute('hidden');
+    let inFlight = false;
+    // VU meter — fast RMS read at 12Hz keeps indicator responsive
+    micState.vuId = setInterval(() => {
+      micState.analyser.getFloatTimeDomainData(buffer);
+      let sumSq = 0;
+      for (let i = 0; i < buffer.length; i++) sumSq += buffer[i] * buffer[i];
+      const rms = Math.sqrt(sumSq / buffer.length);
+      // dB-ish scaling: -60dB silence → 0%, -10dB loud → 100%. Empirically
+      // ambient speech sits ~30-60%, claps spike full.
+      const dbPct = Math.max(0, Math.min(100, (Math.log10(rms + 1e-6) + 3) * 50));
+      if (vuEl) vuEl.style.setProperty('--vu', dbPct.toFixed(1) + '%');
+    }, 80);
+    // POST loop runs slower — substrate doesn't need 12Hz waveform pushes
+    micState.timerId = setInterval(async () => {
+      if (inFlight) return;
+      micState.analyser.getFloatTimeDomainData(buffer);
+      const sampled = new Array(buffer.length / 2);
+      for (let i = 0; i < sampled.length; i++) sampled[i] = buffer[i * 2];
+      inFlight = true;
+      try {
+        await fetch('/api/sensor/audio', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({waveform: sampled}),
+        });
+      } catch (e) { /* skip cycle */ }
+      inFlight = false;
+    }, 600);
+    micState.running = true;
+    icon.textContent = '🎤';
+    btn.classList.add('is-on');
+    btn.title = 'Substrate слышит микрофон — клик чтобы выключить';
+  } catch (e) {
+    btn.classList.add('is-error');
+    icon.textContent = '🚫';
+    btn.title = 'Ошибка: ' + e.message;
+    console.error('mic start failed', e);
+  }
+}
+
+function stopMic() {
+  const btn = document.getElementById('mic-toggle');
+  const icon = document.getElementById('mic-icon');
+  const vuEl = document.getElementById('mic-vu');
+  if (micState.timerId) { clearInterval(micState.timerId); micState.timerId = null; }
+  if (micState.vuId) { clearInterval(micState.vuId); micState.vuId = null; }
+  if (micState.stream) {
+    micState.stream.getTracks().forEach(t => t.stop());
+    micState.stream = null;
+  }
+  if (micState.ctx) { micState.ctx.close(); micState.ctx = null; }
+  micState.source = micState.analyser = null;
+  micState.running = false;
+  icon.textContent = '🎙';
+  btn.classList.remove('is-on');
+  btn.title = 'Передать звук микрофона substrate';
+  if (vuEl) {
+    vuEl.setAttribute('hidden', '');
+    vuEl.style.setProperty('--vu', '0%');
+  }
+}
+
+async function toggleMic() {
+  if (micState.running) stopMic();
+  else await startMic();
+}
+
+const micBtn = document.getElementById('mic-toggle');
+if (micBtn) micBtn.addEventListener('click', toggleMic);
 document.getElementById('settings-close').addEventListener('click', closeSettings);
 document.querySelector('#settings-modal .modal-backdrop')
   .addEventListener('click', closeSettings);
@@ -1839,6 +2015,40 @@ if (loadEmbedBtn) loadEmbedBtn.addEventListener('click', loadEmbedPresets);
 
 const bookFeedBtn = document.getElementById('book-feed-btn');
 if (bookFeedBtn) bookFeedBtn.addEventListener('click', feedBookText);
+
+// Quick-feed accordion на Assistant tab — compact form, reuses /api/book/feed
+async function quickFeedText() {
+  const textEl = document.getElementById('quick-feed-text');
+  const sourceEl = document.getElementById('quick-feed-source');
+  const statusEl = document.getElementById('quick-feed-status');
+  const btn = document.getElementById('quick-feed-btn');
+  const text = (textEl?.value || '').trim();
+  if (!text) { statusEl.textContent = '⚠ пусто'; return; }
+  const source = (sourceEl?.value || '').trim() || 'snippet';
+  statusEl.textContent = 'кормлю...';
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch('/api/book/feed', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text, source}),
+    });
+    const d = await r.json();
+    if (d.ok) {
+      statusEl.textContent = `✓ ${d.count} фрагментов «${d.source}»`;
+      textEl.value = '';
+      await refreshState();
+    } else {
+      statusEl.textContent = '⚠ ' + (d.error || 'failed');
+    }
+  } catch (e) {
+    statusEl.textContent = '⚠ ' + e.message;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+const quickFeedBtn = document.getElementById('quick-feed-btn');
+if (quickFeedBtn) quickFeedBtn.addEventListener('click', quickFeedText);
 
 // Background auto-tick lives на server (run.py starts daemon thread).
 // UI просто polls /api/state каждые N ms к refresh display.

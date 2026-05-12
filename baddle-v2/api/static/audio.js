@@ -15,19 +15,47 @@
  * fetches — minimum coupling.
  */
 
+// Pentatonic minor scale в semitones (root, m3, P4, P5, m7). Constrains
+// substrate's voices к pleasant cluster — no tritone / major-7 dissonance
+// regardless of phase distribution. Without this 64 phases produce horror-
+// movie alien chorus.
+const PENTATONIC_SEMITONES = [0, 3, 5, 7, 10];
+
+function quantizePentatonic(phase) {
+  // Map phase ∈ [0, 2π] → nearest semitone в pentatonic scale × octaves
+  // covered. Range covers 2 octaves so substrate spans some musical interval.
+  const semitoneFloat = (phase / (2 * Math.PI)) * 24;  // 2 octaves
+  const octave = Math.floor(semitoneFloat / 12);
+  const within = semitoneFloat - octave * 12;
+  // Snap к closest pentatonic note
+  let best = PENTATONIC_SEMITONES[0];
+  let bestDist = Math.abs(within - best);
+  for (const s of PENTATONIC_SEMITONES) {
+    const d = Math.abs(within - s);
+    if (d < bestDist) { bestDist = d; best = s; }
+  }
+  return octave * 12 + best;
+}
+
 class BaddleAudio {
   constructor() {
     this.ctx = null;
     this.master = null;
     this.filter = null;
+    this.voicesGain = null;   // 64 cortical voices — main organ
+    this.eventsGain = null;   // bells / flashes / beats (transients)
     this.breathLFO = null;
     this.breathLFOGain = null;
     this.units = [];  // [{osc, gain}] × 64
     this.running = false;
-    this.masterVolume = 0.25;
+    // Master + per-channel gains (0..1). Default voices loudest, events
+    // softer (already loud transients), breath moderate.
+    this.masterVolume = 0.20;
+    this.channelVolumes = { voices: 0.7, events: 0.5, breath: 0.6 };
     this._lastEventTs = -Infinity;
     this._lastChem = null;
-    this._unitTimbres = [];  // 'sine' | 'triangle' per unit, set on init
+    this._unitTimbres = [];
+    this.activationGate = 0.30;
   }
 
   isAvailable() {
@@ -73,7 +101,9 @@ class BaddleAudio {
 
   _buildGraph() {
     const ctx = this.ctx;
-    // Master output chain: 64 voices → master gain → low-pass filter → speakers
+    // Output chain: per-channel gains → master → biquad → speakers.
+    // voices = 64 oscillators, events = transient bell/flash/beat/chime,
+    // breath LFO modulates voicesGain.gain only (events стабильно).
     this.master = ctx.createGain();
     this.master.gain.value = 0.0;
     this.filter = ctx.createBiquadFilter();
@@ -82,34 +112,56 @@ class BaddleAudio {
     this.filter.Q.value = 0.7;
     this.master.connect(this.filter).connect(ctx.destination);
 
-    // Breath LFO — slow sine ~0.2 Hz modulating master gain
+    this.voicesGain = ctx.createGain();
+    this.voicesGain.gain.value = this.channelVolumes.voices;
+    this.voicesGain.connect(this.master);
+
+    this.eventsGain = ctx.createGain();
+    this.eventsGain.gain.value = this.channelVolumes.events;
+    this.eventsGain.connect(this.master);
+
+    // Breath LFO — slow sine ~0.2 Hz modulating voices channel only
+    // (transient events не должны прыгать с breath rhythm)
     this.breathLFO = ctx.createOscillator();
     this.breathLFO.type = 'sine';
     this.breathLFO.frequency.value = 0.2;
     this.breathLFOGain = ctx.createGain();
-    this.breathLFOGain.gain.value = 0.0;  // amount, mod by ACh
+    this.breathLFOGain.gain.value = 0.0;  // depth, set от channelVolumes.breath × ACh
     this.breathLFO.connect(this.breathLFOGain);
-    this.breathLFOGain.connect(this.master.gain);
+    this.breathLFOGain.connect(this.voicesGain.gain);
     this.breathLFO.start();
 
-    // 64 oscillator bank. Initial freq spread так чтобы тишина при init
-    // была мягкой shimmer, не silence + abrupt awake.
+    // 64 oscillator bank. Lower octaves (E 165-330 Hz / I 82-165 Hz) +
+    // pentatonic quantize keeps cluster warm и tonal regardless of phase
+    // distribution.
     for (let i = 0; i < 64; i++) {
       const osc = ctx.createOscillator();
-      // E units (Dale's law от cortical_resonator) sine, I triangle.
+      // E units sine, I triangle (Dale's law от cortical_resonator).
       // Initial guess — first 20% E, rest I (subtractive paradigm default).
-      // Real is_excitatory comes от cortical snapshot.
       const isE = (i / 64) < 0.2;
       osc.type = isE ? 'sine' : 'triangle';
       this._unitTimbres.push(osc.type);
-      const baseFreq = isE ? 220 : 110;
-      osc.frequency.value = baseFreq * (1 + 0.05 * (i / 64));  // slight detune
+      const baseFreq = isE ? 165 : 82;
+      osc.frequency.value = baseFreq * (1 + 0.05 * (i / 64));
       const gain = ctx.createGain();
       gain.gain.value = 0;
-      osc.connect(gain).connect(this.master);
+      osc.connect(gain).connect(this.voicesGain);
       osc.start();
       this.units.push({ osc, gain });
     }
+  }
+
+  setChannelVolume(channel, v) {
+    v = Math.max(0, Math.min(1, +v));
+    this.channelVolumes[channel] = v;
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (channel === 'voices' && this.voicesGain) {
+      this.voicesGain.gain.setTargetAtTime(v, now, 0.15);
+    } else if (channel === 'events' && this.eventsGain) {
+      this.eventsGain.gain.setTargetAtTime(v, now, 0.15);
+    }
+    // breath updates через updateState (depth = channelVolumes.breath × ACh)
   }
 
   /**
@@ -138,20 +190,26 @@ class BaddleAudio {
         this._unitTimbres[i] = targetType;
       }
 
-      // Phase → semitone в octave. Multiply E base by 2^(phase/2π)
-      // covers exactly one octave; I base same. E pitched higher → bright
-      // top, I pitched lower → ground.
-      const baseFreq = isE ? 220 : 110;
-      const freq = baseFreq * Math.pow(2, phase / (2 * Math.PI));
+      // Phase → pentatonic semitone в 2-octave range. E sits на верхней
+      // октаве (165-660 Hz), I на нижней (82-330 Hz). Quantize кладёт
+      // частоту на ближайшую ноту minor pent — кластер из 64 голосов
+      // всегда звучит музыкально, без horror-chorus dissonance.
+      const baseFreq = isE ? 165 : 82;
+      const semitone = quantizePentatonic(phase);
+      const freq = baseFreq * Math.pow(2, semitone / 12);
 
-      // Perceptual gain — squared activation; /48 (E)/24 (I) normalizes
-      // sum-of-active-voices к ≤ master без clipping. I bass weighted heavier.
-      const norm = isE ? 48 : 24;
-      const targetGain = (act * act) / norm;
+      // Gate — silent units (activation ниже gate) не звучат. Substrate
+      // surfacing только active cluster, не constant 64-voice wash.
+      let targetGain = 0;
+      if (act >= this.activationGate) {
+        const aboveGate = (act - this.activationGate) / (1 - this.activationGate);
+        const norm = isE ? 32 : 18;  // I weighted heavier (warm bass)
+        targetGain = (aboveGate * aboveGate) / norm;
+      }
 
-      // Smooth — setTargetAtTime с small τ (≤ poll interval) prevents clicks
-      this.units[i].osc.frequency.setTargetAtTime(freq, now, 0.05);
-      this.units[i].gain.gain.setTargetAtTime(targetGain, now, 0.08);
+      // Slower smoothing → fewer glissando swoops, calmer evolution
+      this.units[i].osc.frequency.setTargetAtTime(freq, now, 0.18);
+      this.units[i].gain.gain.setTargetAtTime(targetGain, now, 0.20);
     }
   }
 
@@ -177,9 +235,10 @@ class BaddleAudio {
     const targetMaster = this.masterVolume * dampScale;
     this.master.gain.setTargetAtTime(targetMaster, now, 0.5);
 
-    // ACh (plasticity) → breath LFO depth. High ACh = breath rocking
-    // master gain visibly (substrate's breath audible). Low ACh = steady.
-    const breathDepth = 0.05 + 0.25 * Math.max(0, Math.min(1, ach));
+    // ACh (plasticity) → breath LFO depth scaled by user channel slider.
+    // Substrate's breath rocks voices gain — substrate visibly breathes.
+    const breathBase = 0.08 + 0.30 * Math.max(0, Math.min(1, ach));
+    const breathDepth = breathBase * Math.max(0, Math.min(1, this.channelVolumes.breath));
     this.breathLFOGain.gain.setTargetAtTime(breathDepth, now, 0.5);
   }
 
@@ -221,17 +280,17 @@ class BaddleAudio {
     osc.frequency.value = freq;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(0.25, now + 0.005);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
-    osc.connect(gain).connect(this.master);
+    gain.gain.linearRampToValueAtTime(0.12, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.8);
+    osc.connect(gain).connect(this.eventsGain);
     osc.start(now);
-    osc.stop(now + 1.5);
+    osc.stop(now + 1.9);
   }
 
   _brightFlash() {
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    // Brief boost across E voices (top half) — bright chord swell
+    // Brief boost across E voices — gentle chord swell
     for (let i = 0; i < this.units.length; i++) {
       const isE = this._unitTimbres[i] === 'sine';
       if (!isE) continue;
@@ -239,28 +298,28 @@ class BaddleAudio {
       const cur = g.value;
       g.cancelScheduledValues(now);
       g.setValueAtTime(cur, now);
-      g.linearRampToValueAtTime(Math.min(0.04, cur + 0.025), now + 0.05);
-      g.linearRampToValueAtTime(cur, now + 0.4);
+      g.linearRampToValueAtTime(cur + 0.015, now + 0.1);
+      g.linearRampToValueAtTime(cur, now + 0.7);
     }
   }
 
   _beat() {
+    // Dissonance — single low warble, не «horror dual-detuned» pair.
+    // Single oscillator с slow frequency mod feels uncertain, not threatening.
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    const f1 = 220;
-    const f2 = 226;  // 6 Hz beat
-    for (const f of [f1, f2]) {
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = f;
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0, now);
-      gain.gain.linearRampToValueAtTime(0.12, now + 0.02);
-      gain.gain.linearRampToValueAtTime(0, now + 0.6);
-      osc.connect(gain).connect(this.master);
-      osc.start(now);
-      osc.stop(now + 0.65);
-    }
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = 165;
+    osc.frequency.linearRampToValueAtTime(155, now + 0.4);
+    osc.frequency.linearRampToValueAtTime(165, now + 0.8);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.06, now + 0.08);
+    gain.gain.linearRampToValueAtTime(0, now + 0.85);
+    osc.connect(gain).connect(this.eventsGain);
+    osc.start(now);
+    osc.stop(now + 0.9);
   }
 
   _gentleChime() {
@@ -268,14 +327,14 @@ class BaddleAudio {
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = 'sine';
-    osc.frequency.value = 528;  // mid bell
+    osc.frequency.value = 392;  // G4 — pentatonic-friendly mid bell
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(0.08, now + 0.05);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
-    osc.connect(gain).connect(this.master);
+    gain.gain.linearRampToValueAtTime(0.05, now + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
+    osc.connect(gain).connect(this.eventsGain);
     osc.start(now);
-    osc.stop(now + 1.1);
+    osc.stop(now + 1.5);
   }
 }
 

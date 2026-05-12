@@ -54,7 +54,7 @@ class PhaseMemory:
     cos+sin lifting.
     """
 
-    def __init__(self, max_size: int = 1000):
+    def __init__(self, max_size: int = 10000):
         self.max_size = max_size
         self._snapshots: deque[PhaseSnapshot] = deque(maxlen=max_size)
 
@@ -130,7 +130,12 @@ class PhaseMemory:
 
     @classmethod
     def from_dict(cls, d: dict) -> "PhaseMemory":
-        max_size = int(d.get("max_size", 1000))
+        # Migrate older bundles forward — never shrink below current default.
+        # Older saves stored max_size=1000; raising default к 10000 should
+        # apply ко всем loaded substrates тоже, иначе hydrated runtime stuck
+        # на старом cap.
+        saved = int(d.get("max_size", 10000))
+        max_size = max(saved, 10000)
         instance = cls(max_size=max_size)
         for s_d in d.get("snapshots", []):
             instance._snapshots.append(PhaseSnapshot(

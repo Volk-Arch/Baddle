@@ -228,6 +228,166 @@ header {
 }
 .audio-volume:disabled { opacity: 0.35; cursor: not-allowed; }
 
+.mixer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+}
+.mixer-icon { font-size: 14px; line-height: 1; font-weight: bold; }
+.mixer-btn.is-open {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.audio-mixer {
+  position: absolute;
+  top: 64px;
+  right: 12px;
+  z-index: 50;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+  min-width: 180px;
+}
+.audio-mixer[hidden] { display: none; }
+.mixer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mixer-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 60px;
+}
+.mixer-row input[type=range] {
+  flex: 1 1 100px;
+  height: 4px;
+  appearance: none;
+  background: var(--bg-elev-2);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.mixer-row input[type=range]::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.mixer-row input[type=range]::-moz-range-thumb {
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: none;
+}
+
+.mic-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+}
+.mic-btn .mic-icon { font-size: 14px; line-height: 1; }
+.mic-vu {
+  position: absolute;
+  bottom: -3px;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  background: var(--bg-elev-2);
+  border-radius: 1px;
+  overflow: hidden;
+}
+.mic-vu[hidden] { display: none; }
+.mic-vu::after {
+  content: "";
+  display: block;
+  height: 100%;
+  width: var(--vu, 0%);
+  background: linear-gradient(90deg, var(--positive), var(--accent-warm));
+  transition: width 0.08s linear;
+}
+.mic-btn.is-on {
+  color: var(--positive);
+  border-color: var(--positive);
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.3);
+  animation: mic-pulse 2s ease-in-out infinite;
+}
+.mic-btn.is-error {
+  color: var(--negative);
+  border-color: var(--negative);
+}
+@keyframes mic-pulse {
+  0%, 100% { box-shadow: 0 0 6px rgba(52, 211, 153, 0.25); }
+  50% { box-shadow: 0 0 14px rgba(52, 211, 153, 0.55); }
+}
+
+/* ── Quick feed (book ingest accordion на Assistant tab) ──────────── */
+
+#quick-feed-panel details {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: var(--bg-elev);
+}
+#quick-feed-panel summary {
+  cursor: pointer;
+  font-size: 13px;
+  user-select: none;
+  padding: 2px 0;
+}
+#quick-feed-panel summary:hover { color: var(--accent); }
+#quick-feed-text {
+  width: 100%;
+  margin-top: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  padding: 8px;
+  font-family: inherit;
+  font-size: 13px;
+  resize: vertical;
+  box-sizing: border-box;
+}
+#quick-feed-text:focus { outline: none; border-color: var(--accent); }
+.quick-feed-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.quick-feed-source {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  padding: 5px 8px;
+  font-size: 12px;
+  flex: 1 1 160px;
+  min-width: 120px;
+}
+.quick-feed-source:focus { outline: none; border-color: var(--accent); }
+.quick-feed-btn {
+  background: transparent;
+  border: 1px solid rgba(34, 211, 238, 0.4);
+  color: var(--accent);
+  padding: 5px 12px;
+  font-size: 12px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.quick-feed-btn:hover { background: rgba(34, 211, 238, 0.1); }
+.quick-feed-btn:disabled { opacity: 0.4; cursor: progress; }
+
 /* ── Modal ──────────────────────────────────────────────────────────── */
 
 .modal {

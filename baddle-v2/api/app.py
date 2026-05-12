@@ -312,6 +312,31 @@ def api_feedback():
     return jsonify({"ok": True, "stream_size": len(rt.sensor_stream)})
 
 
+@app.route("/api/sensor/audio", methods=["POST"])
+def api_sensor_audio():
+    """Push audio waveform → cortical resonator slot [11, 19) (V1 AudioPhase).
+
+    Body: {"waveform": [float, ...]}  — typically 256-2048 samples от
+    getUserMedia + AnalyserNode downsampled.
+
+    Returns: {ok, slot_start, slot_end, phases: 8 values}. Substrate hears
+    audio prosody on next tick.
+    """
+    import numpy as _np
+
+    data = request.get_json(silent=True) or {}
+    waveform = data.get("waveform")
+    if waveform is None or not isinstance(waveform, list) or len(waveform) == 0:
+        return jsonify({"ok": False, "error": "waveform array required"}), 400
+    try:
+        wf = _np.asarray(waveform, dtype=float)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"invalid waveform: {e}"}), 400
+    rt = get_runtime()
+    result = rt.feed_audio(wf)
+    return jsonify({"ok": True, **result})
+
+
 @app.route("/api/book/feed", methods=["POST"])
 def api_book_feed():
     """Ingest long-form text → substrate. Body: {text, source?, max_sentences?}.

@@ -152,8 +152,8 @@ Requires:
   current_position: [x, y], lines: [...]}
 - SVG render с zoom/pan
 
-### F. Real Polar BLE / audio mic wiring (~4-6ч · hardware-bound)
-Substrate reacts на physical inputs.
+### F. Real Polar BLE wiring (~3-4ч · hardware-bound)
+Substrate reacts на physical inputs. **Audio mic уже landed.**
 
 HRV adapter wired через /api/feedback (HRV simulator). Real Polar BLE:
 - Web Bluetooth API page (separate, не main UI)
@@ -161,16 +161,22 @@ HRV adapter wired через /api/feedback (HRV simulator). Real Polar BLE:
 - POST /api/sensor/hrv → SensorStream
 - Substrate's body[1] hr_phase updates в real-time
 
-Audio:
-- AudioPhaseAdapter уже existing
-- getUserMedia microphone → MediaStreamAudioSourceNode → analyser →
-  POST /api/sensor/audio с waveform array (downsampled)
-- AudioPhaseAdapter.encode → cortical slot [11, 19)
+Requires Polar device + Web Bluetooth permissions UX.
 
-Requires:
-- Hardware testing с реальным Polar device
-- Mic permissions UX
-- Real-time data flow validation
+### G. Video / webcam input (~6-8ч · new modality)
+Webcam → cortical slot [19, 24) (reserved для video). Currently slot empty.
+
+- getUserMedia({video:true}) → MediaStreamVideoTrack
+- Capture frames at low rate (1-2 Hz) — substrate doesn't need 30fps
+- Compute lightweight features (per-frame brightness, motion delta,
+  dominant color hue/saturation, edge density) → 5-dim feature vec → 5 phases
+- Display webcam tile в Assistant tab (small corner, ~120px) — user sees
+  what substrate sees, mirrored back
+- Alternative: dlib face detection → emotion estimate → posterior nudge
+  (high-cost, defer)
+
+Substrate's «sight» → modulates breath/cortical state. Pairs nicely с
+audio: см. / слышу = unified attention modality.
 
 ---
 

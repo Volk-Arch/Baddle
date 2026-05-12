@@ -108,16 +108,29 @@ def test_retrieve_mismatched_shape_skipped():
 
 
 def test_to_dict_from_dict_roundtrip():
+    """Loaded max_size never shrinks below current default — older bundles
+    с max_size=1000 hydrate в раскрытые up to default (currently 10000),
+    keeping substrate's memory capacity growing across version bumps.
+    """
     m = PhaseMemory(max_size=100)
     m.add(np.array([0.5, 1.5]), ts=10.0, context={"kind": "test"})
     m.add(np.array([2.5, 3.5]), ts=20.0)
     d = m.to_dict()
     m2 = PhaseMemory.from_dict(d)
     assert len(m2) == 2
-    assert m2.max_size == 100
+    assert m2.max_size >= 100
     snap = m2._snapshots[0]
     np.testing.assert_allclose(snap.phases, [0.5, 1.5])
     assert snap.context["kind"] == "test"
+
+
+def test_from_dict_preserves_explicit_larger_cap():
+    """Saved cap larger than current default — preserve it (никогда не shrink)."""
+    m = PhaseMemory(max_size=50000)
+    m.add(np.array([0.5]), ts=1.0)
+    d = m.to_dict()
+    m2 = PhaseMemory.from_dict(d)
+    assert m2.max_size == 50000
 
 
 def test_clear():

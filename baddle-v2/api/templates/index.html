@@ -32,8 +32,29 @@
       <button id="audio-toggle" class="icon-btn audio-btn" title="Услышать substrate (Web Audio)">
         <span id="audio-icon" class="audio-icon">🔇</span>
       </button>
-      <input id="audio-volume" type="range" min="0" max="100" value="25"
-             class="audio-volume" title="Громкость" />
+      <input id="audio-volume" type="range" min="0" max="100" value="20"
+             class="audio-volume" title="Master громкость" />
+      <button id="audio-mixer-toggle" class="icon-btn mixer-btn" title="Микшер каналов">
+        <span class="mixer-icon">≡</span>
+      </button>
+      <div id="audio-mixer" class="audio-mixer" hidden>
+        <div class="mixer-row">
+          <span class="mixer-label">голоса</span>
+          <input id="audio-ch-voices" type="range" min="0" max="100" value="70" />
+        </div>
+        <div class="mixer-row">
+          <span class="mixer-label">события</span>
+          <input id="audio-ch-events" type="range" min="0" max="100" value="50" />
+        </div>
+        <div class="mixer-row">
+          <span class="mixer-label">дыхание</span>
+          <input id="audio-ch-breath" type="range" min="0" max="100" value="60" />
+        </div>
+      </div>
+      <button id="mic-toggle" class="icon-btn mic-btn" title="Передать звук микрофона substrate">
+        <span id="mic-icon" class="mic-icon">🎙</span>
+        <span id="mic-vu" class="mic-vu" hidden></span>
+      </button>
       <button id="save-soul" class="icon-btn save-btn" title="Сохранить состояние">
         <span class="save-icon">💾</span>
         <span id="save-status" class="muted save-status">—</span>
@@ -156,6 +177,18 @@
             <button class="btn-positive" data-feedback="positive">👍</button>
             <button class="btn-danger" data-feedback="negative">👎</button>
           </div>
+        </section>
+
+        <section id="quick-feed-panel" class="full-width">
+          <details>
+            <summary>📖 покормить книгой <span class="muted">вставь абзац / стих / главу — substrate ingests предложение за предложением</span></summary>
+            <textarea id="quick-feed-text" placeholder="абзац или несколько предложений..." rows="4"></textarea>
+            <div class="quick-feed-actions">
+              <input id="quick-feed-source" type="text" placeholder="метка (поэт, книга)" class="quick-feed-source">
+              <button id="quick-feed-btn" class="quick-feed-btn" type="button">▶ прогнать через волновую</button>
+              <span id="quick-feed-status" class="muted"></span>
+            </div>
+          </details>
         </section>
 
         <section id="thinking-panel" class="full-width">
