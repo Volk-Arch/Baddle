@@ -958,14 +958,68 @@ function renderThoughtsFiltered() {
 
 async function loadMetrics() {
   try {
-    const [mR, trajR] = await Promise.all([
+    const [mR, trajR, phR] = await Promise.all([
       fetch('/api/metrics'),
       fetch('/api/trajectory?limit=200'),
+      fetch('/api/posteriors/history'),
     ]);
     const m = await mR.json();
     const traj = (await trajR.json()).trajectory || [];
+    const ph = await phR.json();
     renderMetrics(m, traj);
+    renderPosteriorTrail(ph);
   } catch (e) { console.error(e); }
+}
+
+function renderPosteriorTrail(ph) {
+  const grid = document.getElementById('posteriors-trail-grid');
+  if (!grid) return;
+  const axes = ph.axes || {};
+  const names = Object.keys(axes);
+  if (!names.length) {
+    grid.innerHTML = '<div class="muted" style="padding:8px;font-size:12px">substrate ещё не накопил историю posteriors — подожди несколько тиков</div>';
+    return;
+  }
+  const W = 200, H = 60;
+  const cards = [];
+  for (const axis of names) {
+    const data = axes[axis] || {};
+    const variances = data.variances || [];
+    const means = data.means || [];
+    const evidences = data.evidences || [];
+    const lastEv = evidences.length ? evidences[evidences.length - 1] : 0;
+    const lastVar = variances.length ? variances[variances.length - 1] : 0;
+    const lastMean = means.length ? means[means.length - 1] : 0.5;
+
+    // Variance scale — normalize к [0, max_observed] for visible shape
+    const maxVar = Math.max(0.001, ...variances);
+    const varPoints = variances.map((v, i) => {
+      const x = variances.length > 1 ? (i / (variances.length - 1)) * W : 0;
+      const y = H - (v / maxVar) * (H - 6) - 3;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+
+    // Mean drift overlay — normalized [0, 1] к chart height
+    const meanPoints = means.map((mn, i) => {
+      const x = means.length > 1 ? (i / (means.length - 1)) * W : 0;
+      const y = H - mn * (H - 6) - 3;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+
+    cards.push(`
+      <div class="post-trail-card">
+        <div class="post-trail-header">
+          <span class="post-trail-name">${escapeHtml(axis)}</span>
+          <span class="post-trail-meta">μ=${lastMean.toFixed(2)} · σ²=${lastVar.toFixed(3)} · n=${lastEv}</span>
+        </div>
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="post-trail-svg">
+          <polyline points="${varPoints}" fill="none" stroke="#22d3ee" stroke-width="1.4" opacity="0.85"/>
+          <polyline points="${meanPoints}" fill="none" stroke="#fbbf24" stroke-width="1" opacity="0.5" stroke-dasharray="2,2"/>
+        </svg>
+      </div>
+    `);
+  }
+  grid.innerHTML = cards.join('');
 }
 
 function renderMetrics(m, traj) {

@@ -107,6 +107,11 @@ class Runtime:
         self._recent_interventions: list = []
         # Tick history для trajectory chart (deque maxlen 200 = ~10s at 20Hz)
         self._tick_history: deque[dict] = deque(maxlen=200)
+        # Posterior history — sparse sampling for convergence trail viz.
+        # Every N ticks → snapshot {ts, axis: {mean, variance, evidence}}.
+        # maxlen 300 × every 20 ticks @5Hz = ~20 min visible window.
+        self._posterior_history: deque[dict] = deque(maxlen=300)
+        self._posterior_sample_every_n_ticks: int = 20
         # V1-style streaming: words flow через adapter, advanced via
         # consume_streaming() — lightweight (no Langevin/DMN/LLM). Background
         # auto-tick polls consume_streaming periodically.
@@ -460,6 +465,22 @@ class Runtime:
                 "valence": float(self.loop.state.aux[0]),
                 "F": F,
             })
+
+            # Posterior convergence sample — sparse (every N ticks).
+            if (self.loop.tick_count
+                    % self._posterior_sample_every_n_ticks == 0):
+                self._posterior_history.append({
+                    "ts": float(self.loop.ts),
+                    "tick": self.loop.tick_count,
+                    "axes": {
+                        name: {
+                            "mean": float(p.mean),
+                            "variance": float(p.variance),
+                            "evidence": int(p.evidence_count),
+                        }
+                        for name, p in self.substrate.posteriors.items()
+                    },
+                })
             if len(self._recent_events) > 100:
                 self._recent_events = self._recent_events[-100:]
             if len(self._recent_interventions) > 50:
