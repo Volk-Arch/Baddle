@@ -333,14 +333,14 @@ class BaddleAudio {
 
   _triggerEvent(e) {
     const kind = String(e.kind || '');
-    if (kind === 'recall') {
-      this._bell(880);  // crisp top — substrate «вспомнило»
-    } else if (kind === 'focus') {
-      this._brightFlash();  // chord swell
+    // Recall bell disabled — speakText surfaces actual memory text instead,
+    // bell ping был redundant + busy при flood of wave-observer recalls.
+    if (kind === 'focus') {
+      this._brightFlash();
     } else if (kind === 'dissonance') {
-      this._beat();  // two slightly detuned tones, audible beat
+      this._beat();
     } else if (kind === 'spontaneous') {
-      this._gentleChime();  // soft sine ping mid-range
+      this._gentleChime();
     }
   }
 
@@ -500,73 +500,81 @@ class BaddleAudio {
     }
 
     if (data.F) {
-      // Additive synthesis: F0 carrier buzz + F1/F2/F3 sines на formant
-      // frequencies. Distinct vowel character via F1/F2 ratio.
-      const peak = (opts && opts.peak) ? opts.peak : 0.18;
-      // Slower attack/release — meds curve sounds less digital
+      // **Real voice synthesis architecture**: sawtooth glottal source →
+      // cascade of peaking biquad filters (one per formant). Peaking
+      // filters boost a band around F1/F2/F3 by dB gain, leaving others
+      // pass through. Cascaded gives natural vowel timbre.
+      // Sawtooth at F0 имеет богатый harmonic spectrum — formant filters
+      // emphasize specific harmonics, как vocal tract физически делает.
+      const peak = (opts && opts.peak) ? opts.peak : 0.30;
       const attack = data.type === 'sonorant' ? 0.025 : 0.035;
-      const release = Math.min(0.08, dur * 0.55);
+      const release = Math.min(0.10, dur * 0.55);
 
-      // Vibrato + slight random pitch jitter ⇒ organic feel
+      // Vibrato applied к source pitch
       const vibrato = ctx.createOscillator();
-      vibrato.frequency.value = 5 + (Math.random() - 0.5) * 0.5;  // ~5 Hz
+      vibrato.frequency.value = 5;
       const vibratoBus = ctx.createGain();
-      vibratoBus.gain.value = 3;
+      vibratoBus.gain.value = 2.5;
       vibrato.connect(vibratoBus);
-      // Per-phoneme small pitch jitter — different starting F0 every time
-      const jitterF0 = F0 + (Math.random() - 0.5) * 8;
+      const jitterF0 = F0 + (Math.random() - 0.5) * 6;
 
-      const formantGains = [0.55, 0.40, 0.22];
-      const allOscs = [];
+      // Glottal source — sawtooth at F0 (rich harmonics)
+      const source = ctx.createOscillator();
+      source.type = 'sawtooth';
+      source.frequency.value = jitterF0;
+      vibratoBus.connect(source.frequency);
 
-      const f0Osc = ctx.createOscillator();
-      f0Osc.type = 'sine';
-      f0Osc.frequency.value = jitterF0;
-      vibratoBus.connect(f0Osc.frequency);
-      const f0Gain = ctx.createGain();
-      f0Gain.gain.setValueAtTime(0, startAt);
-      f0Gain.gain.linearRampToValueAtTime(peak * 0.35, startAt + attack);
-      f0Gain.gain.setValueAtTime(peak * 0.35, startAt + dur - release);
-      f0Gain.gain.linearRampToValueAtTime(0, startAt + dur);
-      f0Osc.connect(f0Gain).connect(out);
-      allOscs.push(f0Osc);
+      // Pre-emphasis lowpass — kill highs above 4kHz (вокальный tract
+      // не передаёт so much above)
+      const preLP = ctx.createBiquadFilter();
+      preLP.type = 'lowpass';
+      preLP.frequency.value = 4500;
+      preLP.Q.value = 0.5;
 
-      // F1, F2, F3 + per-formant detune ±5 Hz random — inharmonicity
+      // Cascade of peaking filters — формант peaks на F1/F2/F3
+      // dB gains: F1 dominant (vowel character), F2 secondary, F3 sheen
+      const formantQ = [4, 5, 6];
+      const formantDB = [22, 18, 12];
+      const filters = [];
       for (let i = 0; i < data.F.length; i++) {
-        const osc = ctx.createOscillator();
-        osc.type = 'sine';
-        const detune = (Math.random() - 0.5) * 10;  // ±5 Hz
-        osc.frequency.value = data.F[i] + detune;
-        vibratoBus.connect(osc.frequency);
-        const g = ctx.createGain();
-        g.gain.setValueAtTime(0, startAt);
-        g.gain.linearRampToValueAtTime(
-          peak * (formantGains[i] || 0.2), startAt + attack,
-        );
-        g.gain.setValueAtTime(
-          peak * (formantGains[i] || 0.2), startAt + dur - release,
-        );
-        g.gain.linearRampToValueAtTime(0, startAt + dur);
-        osc.connect(g).connect(out);
-        allOscs.push(osc);
+        const f = ctx.createBiquadFilter();
+        f.type = 'peaking';
+        f.frequency.value = data.F[i];
+        f.Q.value = formantQ[i] || 5;
+        f.gain.value = formantDB[i] || 10;
+        filters.push(f);
       }
 
-      // Breath noise floor — soft white noise filtered low-bands добавляет
-      // organic «breath» quality. ~8% of formant gain.
+      // Envelope
+      const envelope = ctx.createGain();
+      envelope.gain.setValueAtTime(0, startAt);
+      envelope.gain.linearRampToValueAtTime(peak, startAt + attack);
+      envelope.gain.setValueAtTime(peak, startAt + dur - release);
+      envelope.gain.linearRampToValueAtTime(0, startAt + dur);
+
+      // Wire cascade: source → preLP → F1 → F2 → F3 → envelope → out
+      let node = source;
+      node = node.connect(preLP);
+      for (const f of filters) {
+        node = node.connect(f);
+      }
+      node.connect(envelope).connect(out);
+
+      // Breath noise floor — adds organic «vocal cord» texture
       const noiseLen = Math.max(1, Math.floor(ctx.sampleRate * dur));
       const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
       const noiseCh = noiseBuf.getChannelData(0);
-      for (let i = 0; i < noiseLen; i++) noiseCh[i] = (Math.random() - 0.5);
+      for (let i = 0; i < noiseLen; i++) noiseCh[i] = (Math.random() - 0.5) * 0.5;
       const noiseSrc = ctx.createBufferSource();
       noiseSrc.buffer = noiseBuf;
       const noiseFilter = ctx.createBiquadFilter();
-      noiseFilter.type = 'lowpass';
-      noiseFilter.frequency.value = 800;
-      noiseFilter.Q.value = 0.7;
+      noiseFilter.type = 'bandpass';
+      noiseFilter.frequency.value = 1000;
+      noiseFilter.Q.value = 0.5;
       const noiseGain = ctx.createGain();
       noiseGain.gain.setValueAtTime(0, startAt);
-      noiseGain.gain.linearRampToValueAtTime(peak * 0.06, startAt + attack);
-      noiseGain.gain.setValueAtTime(peak * 0.06, startAt + dur - release);
+      noiseGain.gain.linearRampToValueAtTime(peak * 0.05, startAt + attack);
+      noiseGain.gain.setValueAtTime(peak * 0.05, startAt + dur - release);
       noiseGain.gain.linearRampToValueAtTime(0, startAt + dur);
       noiseSrc.connect(noiseFilter).connect(noiseGain).connect(out);
       noiseSrc.start(startAt);
@@ -574,10 +582,8 @@ class BaddleAudio {
 
       vibrato.start(startAt);
       vibrato.stop(startAt + dur + 0.05);
-      for (const o of allOscs) {
-        o.start(startAt);
-        o.stop(startAt + dur + 0.05);
-      }
+      source.start(startAt);
+      source.stop(startAt + dur + 0.05);
       return startAt + dur;
     }
 
