@@ -584,8 +584,10 @@ async function sendChat(text) {
       renderResponse('⚠ ' + d.error, null);
       return;
     }
-    renderResponse(d.response, d.response_id, !!d.wave_only);
-    renderWaveResonance(d.wave_resonance || []);
+    renderResponse(d.response, d.response_id, !!d.wave_only, d.wave_resonance_items || []);
+    // Wave-only mode: branches ARE the resonance — спрячем дублирующий
+    // «в резонансе всплыло» panel below.
+    renderWaveResonance(d.wave_only ? [] : (d.wave_resonance || []));
     // Trigger memory ghost if resonance fired — visual «substrate recalled»
     if (d.wave_resonance && d.wave_resonance.length > 0) {
       const firstLine = d.wave_resonance[0]
@@ -653,15 +655,36 @@ function setResponsePending(userText) {
   if (resonance) resonance.setAttribute('hidden', '');
 }
 
-function renderResponse(text, nodeId, waveOnly) {
+function renderResponse(text, nodeId, waveOnly, items) {
   const txt = document.getElementById('response-text');
   const meta = document.getElementById('response-meta');
   const actions = document.getElementById('response-actions');
   if (!txt) return;
   txt.classList.toggle('wave-only-response', !!waveOnly);
   if (waveOnly) {
-    // Substrate quotes itself — no «◊» bait LLM marker, render snippets как есть
-    txt.textContent = text || '…тишина…';
+    // Render branches separately когда items carry branch_label — substrate's
+    // parallel thoughts visible as labeled sections.
+    if (items && items.length && items.some(it => it.branch_label)) {
+      txt.innerHTML = '';
+      const grouped = new Map();
+      for (const it of items) {
+        const key = it.branch_label || '—';
+        if (!grouped.has(key)) grouped.set(key, []);
+        grouped.get(key).push(it);
+      }
+      for (const [label, group] of grouped) {
+        const section = document.createElement('div');
+        section.className = 'wave-branch';
+        section.innerHTML = `
+          <div class="wave-branch-label">направление · ${escapeHtml(label)}</div>
+          <ul class="wave-branch-list">${
+            group.map(it => `<li>«${escapeHtml(it.text)}»</li>`).join('')
+          }</ul>`;
+        txt.appendChild(section);
+      }
+    } else {
+      txt.textContent = text || '…тишина…';
+    }
   } else {
     txt.textContent = '◊ ' + (text || '(пустой ответ)');
   }

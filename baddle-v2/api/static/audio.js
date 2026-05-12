@@ -381,19 +381,24 @@ class BaddleAudio {
 
   /**
    * Sequence multiple resonance items — each item gets a speakPhrase,
-   * spaced с gap. Returns Promise resolving when sequence done.
-   * Optional progress callback fires before each item с index — UI may
-   * highlight bound text line in sync.
+   * spaced с gap. Branch transitions get a longer pause (700ms vs 220ms)
+   * — audible separation between substrate's parallel thought streams.
    */
   async speakResonanceItems(items, onItemStart) {
     if (!items || !items.length) return;
+    let prevBranch = null;
     for (let i = 0; i < items.length; i++) {
+      const currentBranch = items[i].branch_label;
+      if (prevBranch !== null && currentBranch !== prevBranch) {
+        await new Promise(r => setTimeout(r, 700));  // branch break
+      }
       if (onItemStart) {
         try { onItemStart(i); } catch (e) {}
       }
       const phases = items[i].phases || [];
       await this.speakPhrase(phases);
       await new Promise(r => setTimeout(r, 220));  // breath between phrases
+      prevBranch = currentBranch;
     }
   }
 }

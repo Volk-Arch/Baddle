@@ -1314,10 +1314,9 @@ class Runtime:
             wave_resonance_items = []
 
         # ──── Wave-only mode: substrate quotes itself, без LLM ──────────
-        # Phrase combination emerges naturally от chained retrieval through
-        # body phase space. Each step pulls body towards picked memory item,
-        # next retrieval seen от new state. Ordered associative chain, не
-        # static top-K от same query.
+        # N parallel walks с different blend ratios — substrate thinks в
+        # several directions simultaneously, each chain pulled от common
+        # starting body но с different injection strength.
         if wave_only:
             try:
                 self.text_encoder.to_graph_node(
@@ -1327,20 +1326,34 @@ class Runtime:
             except Exception:
                 pass
             try:
-                walk_items = self._wave_walk(text, n_steps=3)
+                branches = self._wave_walk_branches(text, n_steps=3)
             except Exception:
-                walk_items = []
-            if walk_items:
-                # Compose response text от walk chain — substrate's chained
-                # associative response, ordered through phase space traversal
-                response_text = "\n".join(
-                    f"• {it['text']}" for it in walk_items
-                )
+                branches = []
+            # Flatten items для existing audio sequence; tag c branch label.
+            flat_items: list[dict] = []
+            for br in branches:
+                for it in br.get("chain", []):
+                    it_copy = dict(it)
+                    it_copy["branch_label"] = br.get("label", "")
+                    it_copy["branch_blend"] = br.get("blend", 0.5)
+                    flat_items.append(it_copy)
+
+            if flat_items:
+                # Response text grouped by branch — UI may parse for sections
+                sections: list[str] = []
+                for br in branches:
+                    chain = br.get("chain", [])
+                    if not chain:
+                        continue
+                    lines = "\n".join(f"  • {it['text']}" for it in chain)
+                    sections.append(
+                        f"[{br['label']}]\n{lines}"
+                    )
+                response_text = "\n\n".join(sections)
             else:
                 response_text = "…тишина… (substrate не помнит ничего похожего)"
-            # Override resonance_items с walk (ordered chain ≠ static top-K)
             return (response_text, self.state_snapshot(), -1,
-                    wave_resonance_lines, walk_items)
+                    wave_resonance_lines, flat_items)
 
         # V1-style wave-proxy first responder
         wave_response: Optional[str] = None
@@ -1498,6 +1511,44 @@ class Runtime:
             self.loop.state.body = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
 
         return chain
+
+    def _wave_walk_branches(
+        self,
+        user_text: str,
+        n_steps: int = 3,
+        blend_variants: tuple[float, ...] = (0.15, 0.5, 0.85),
+        branch_labels: tuple[str, ...] = ("своё", "баланс", "стимул"),
+    ) -> list[dict]:
+        """N parallel walks с different query-vs-substrate blend ratios.
+
+        Substrate думает в нескольких directions одновременно — каждая ветка
+        отражает разное «отношение» к стимулу:
+          - loose (0.35) — substrate-dominant, internal mood pulls больше
+          - balanced (0.5) — default, fair listening
+          - tight (0.65) — query-dominant, user pulls strong
+
+        Каждый branch starts от same body state (saved + restored), runs
+        independent walk. Substrate's body после finishes в last branch's
+        final position (его «last thought» wins).
+
+        Returns list[{label, blend, chain}].
+        """
+        saved_body = self.loop.state.body.copy()
+        branches: list[dict] = []
+        for blend, label in zip(blend_variants, branch_labels):
+            self.loop.state.body = saved_body.copy()
+            try:
+                chain = self._wave_walk(
+                    user_text, n_steps=n_steps, body_blend=blend,
+                )
+            except Exception:
+                chain = []
+            branches.append({
+                "label": label,
+                "blend": float(blend),
+                "chain": chain,
+            })
+        return branches
 
     def _ingest_response_to_wave(self, response_text: str) -> None:
         """LLM response → sentence-level phase_memory entries.

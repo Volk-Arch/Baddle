@@ -339,6 +339,35 @@ header {
   letter-spacing: 0.01em;
   text-shadow: 0 0 6px rgba(167, 139, 250, 0.18);
 }
+
+/* Branched wave response — 3 параллельные walks, each section labeled */
+.wave-branch {
+  margin: 0 0 10px 0;
+  padding: 6px 10px;
+  border-left: 2px solid rgba(167, 139, 250, 0.35);
+}
+.wave-branch:last-child { margin-bottom: 0; }
+.wave-branch-label {
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #a78bfa;
+  opacity: 0.7;
+  margin-bottom: 4px;
+}
+.wave-branch-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.wave-branch-list li {
+  font-style: italic;
+  color: #c4b5fd;
+  padding: 2px 0;
+  line-height: 1.5;
+}
 .mic-btn.is-on {
   color: var(--positive);
   border-color: var(--positive);
