@@ -1314,9 +1314,10 @@ class Runtime:
             wave_resonance_items = []
 
         # ──── Wave-only mode: substrate quotes itself, без LLM ──────────
-        # Substrate's response IS its resonance. Items list rendered as
-        # response surface (UI handles). No graph baddle_response node —
-        # ничего LLM-generated не существует.
+        # Phrase combination emerges naturally от chained retrieval through
+        # body phase space. Each step pulls body towards picked memory item,
+        # next retrieval seen от new state. Ordered associative chain, не
+        # static top-K от same query.
         if wave_only:
             try:
                 self.text_encoder.to_graph_node(
@@ -1325,16 +1326,21 @@ class Runtime:
                 )
             except Exception:
                 pass
-            if wave_resonance_items:
-                # Compose response text от matched snippets — UI shows как
-                # «substrate резонирует» italic block, speakPhrase plays sync
+            try:
+                walk_items = self._wave_walk(text, n_steps=3)
+            except Exception:
+                walk_items = []
+            if walk_items:
+                # Compose response text от walk chain — substrate's chained
+                # associative response, ordered through phase space traversal
                 response_text = "\n".join(
-                    f"• {it['text']}" for it in wave_resonance_items
+                    f"• {it['text']}" for it in walk_items
                 )
             else:
                 response_text = "…тишина… (substrate не помнит ничего похожего)"
+            # Override resonance_items с walk (ordered chain ≠ static top-K)
             return (response_text, self.state_snapshot(), -1,
-                    wave_resonance_lines, wave_resonance_items)
+                    wave_resonance_lines, walk_items)
 
         # V1-style wave-proxy first responder
         wave_response: Optional[str] = None
@@ -1388,6 +1394,110 @@ class Runtime:
                 pass
         return (response, self.state_snapshot(), response_nid,
                 wave_resonance_lines, wave_resonance_items)
+
+    def _wave_walk(
+        self,
+        user_text: str,
+        n_steps: int = 3,
+        min_similarity: float = 0.20,
+        body_blend: float = 0.5,
+    ) -> list[dict]:
+        """Substrate walks через text-bound phase space — chained retrieval.
+
+        Phrase combination emerges naturally от architecture: каждый step's
+        retrieval pulls body towards выбранного memory item, next retrieve
+        смотрит из той точки. Substrate составляет ответ как ordered chain
+        фрагментов, each contextually pulled от previous.
+
+        Pipeline per step:
+          1. Query = current body[:3] (substrate's «present thought»)
+          2. Scan text-bound snapshots, circular_similarity на first 3 dims
+          3. Pick top unseen с sim >= min_similarity
+          4. Blend item's phases into body (substrate «becomes» that memory)
+          5. Repeat
+
+        Returns ordered chain {text, phases, similarity, age, source} —
+        пустой list если memory не помнит ничего similar.
+        """
+        import numpy as _np
+        from core.phase_memory import circular_similarity
+
+        adapter = getattr(self, "_resonance_text_adapter", None)
+        if adapter is None:
+            from adapters.phase_text import PhaseTextAdapter
+            adapter = PhaseTextAdapter(n_phases=3, projection_seed=42)
+            self._resonance_text_adapter = adapter
+
+        # Entry — inject user query phases into body
+        try:
+            text_phases = adapter.encode(user_text, self.text_encoder)
+            text_phases = _np.asarray(text_phases, dtype=float)[:3] % (2 * _np.pi)
+        except Exception:
+            return []
+
+        body = self.loop.state.body
+        n_body = body.shape[0]
+        cos_b = (1 - body_blend) * _np.cos(body) + body_blend * _np.cos(text_phases[:n_body])
+        sin_b = (1 - body_blend) * _np.sin(body) + body_blend * _np.sin(text_phases[:n_body])
+        self.loop.state.body = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
+
+        memory = getattr(self.substrate, "phase_memory", None)
+        if memory is None or len(memory) < 1:
+            return []
+
+        chain: list[dict] = []
+        seen_texts: set[str] = set()
+        now = float(self.loop.ts)
+
+        for _step in range(n_steps):
+            query_3 = _np.asarray(self.loop.state.body[:3], dtype=float)
+
+            # Scan text-bound — circular_similarity на first 3 dims (text-only,
+            # skip timewaves drift)
+            best_sim = -1.0
+            best_snap = None
+            for snap in memory._snapshots:
+                ctx = snap.context or {}
+                text = ctx.get("text")
+                if not text:
+                    continue
+                text_str = str(text).strip()
+                if text_str.lower() in seen_texts or len(text_str) < 3:
+                    continue
+                snap_phases = _np.asarray(snap.phases, dtype=float)
+                if snap_phases.shape[0] < 3:
+                    continue
+                sim = float(circular_similarity(query_3, snap_phases[:3]))
+                if sim < min_similarity:
+                    continue
+                if sim > best_sim:
+                    best_sim = sim
+                    best_snap = snap
+
+            if best_snap is None:
+                break
+
+            ctx = best_snap.context or {}
+            text_str = str(ctx.get("text", "")).strip()
+            seen_texts.add(text_str.lower())
+
+            chain.append({
+                "text": text_str[:200],
+                "phases": [float(p) for p in best_snap.phases],
+                "similarity": round(best_sim, 3),
+                "age_seconds": round(max(0.0, now - best_snap.ts), 2),
+                "source": str(ctx.get("source", "")),
+            })
+
+            # Body drifts towards chosen item's phases — next retrieval seen
+            # from this new position. Substrate's body «becomes» that memory.
+            snap_phases = _np.asarray(best_snap.phases, dtype=float)[:n_body]
+            body = self.loop.state.body
+            cos_b = (1 - body_blend) * _np.cos(body) + body_blend * _np.cos(snap_phases)
+            sin_b = (1 - body_blend) * _np.sin(body) + body_blend * _np.sin(snap_phases)
+            self.loop.state.body = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
+
+        return chain
 
     def _ingest_response_to_wave(self, response_text: str) -> None:
         """LLM response → sentence-level phase_memory entries.
