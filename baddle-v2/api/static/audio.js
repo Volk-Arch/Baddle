@@ -38,12 +38,14 @@ const RUSSIAN_FORMANTS = {
   'е': {F: [400, 2000, 2500], type: 'vowel', dur: 0.11},
   'и': {F: [300, 2300, 3000], type: 'vowel', dur: 0.11},
   'ы': {F: [350, 1500, 2500], type: 'vowel', dur: 0.11},
-  // Sonorants — formant-like, voiced, short
-  'м': {F: [250, 1000, 2200], type: 'sonorant', dur: 0.06},
-  'н': {F: [250, 1700, 2700], type: 'sonorant', dur: 0.06},
-  'л': {F: [350, 1100, 2700], type: 'sonorant', dur: 0.06},
-  'р': {F: [400, 1300, 2700], type: 'sonorant', dur: 0.05},
-  'й': {F: [300, 2200, 3000], type: 'sonorant', dur: 0.04},
+  // Sonorants — voiced, longer чтобы Russian consonant clusters breathed.
+  // «звёзды» = з-в-ё-з-д-ы — должно быть narrative weight на consonants,
+  // не sprint через vowels (что и звучало Chinese-monotonic).
+  'м': {F: [250, 1000, 2200], type: 'sonorant', dur: 0.09},
+  'н': {F: [250, 1700, 2700], type: 'sonorant', dur: 0.09},
+  'л': {F: [350, 1100, 2700], type: 'sonorant', dur: 0.09},
+  'р': {F: [400, 1300, 2700], type: 'sonorant', dur: 0.08},
+  'й': {F: [300, 2200, 3000], type: 'sonorant', dur: 0.06},
   // Voiced consonants — formants с tone
   'в': {F: [200, 1000, 2200], type: 'voiced', dur: 0.05},
   'б': {F: [200, 1000, 2200], type: 'voiced', dur: 0.04},
@@ -697,13 +699,23 @@ class BaddleAudio {
     const transitionDur = 0.040;  // 40ms glide between formant positions
     const consonantNoiseSources = [];  // overlay для voiceless
 
+    // Precompute total phrase length чтобы знать когда делать sentence-end fall
+    let estimatedTotalDur = 0;
+    for (const ch of chars) {
+      const d = RUSSIAN_FORMANTS[ch];
+      if (!d) continue;
+      estimatedTotalDur += (d.dur * 1.5) / tempo;
+    }
+    const sentenceFallStart = cursor + estimatedTotalDur - 0.20;
+
     for (const ch of chars) {
       const data = RUSSIAN_FORMANTS[ch];
       if (!data) { pIdx++; continue; }
       const dur = (data.dur * 1.5) / tempo;
-      // Phase-modulated F0 contour
+      // Phase-modulated F0 contour — ±5 Hz only (Russian flat intonation,
+      // не tonal). Per-phoneme variations были too much, sounded Chinese.
       const phaseFrac = phaseArr[pIdx % phaseArr.length] / (2 * Math.PI);
-      const F0target = baseF0 + (phaseFrac - 0.5) * 40;
+      const F0target = baseF0 + (phaseFrac - 0.5) * 10;
       source.frequency.linearRampToValueAtTime(F0target, cursor + transitionDur);
 
       if (data.type === 'silence') {
@@ -755,12 +767,18 @@ class BaddleAudio {
       pIdx++;
     }
 
+    // Sentence-end pitch fall (Russian statement intonation drop)
+    if (cursor > startT + 0.25) {
+      source.frequency.linearRampToValueAtTime(
+        baseF0 - 15, cursor + 0.05,
+      );
+    }
     // Final fade out
-    env.gain.linearRampToValueAtTime(0, cursor + 0.08);
+    env.gain.linearRampToValueAtTime(0, cursor + 0.10);
 
     source.start(startT);
     vibrato.start(startT);
-    const endT = cursor + 0.1;
+    const endT = cursor + 0.12;
     source.stop(endT);
     vibrato.stop(endT);
 
