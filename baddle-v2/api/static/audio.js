@@ -342,11 +342,11 @@ class BaddleAudio {
    * Каждая phase ∈ [0, 2π] → pentatonic semitone в A2 base → note. Sequenced
    * с small overlap creates a brief melodic phrase (~700ms for 6 phases).
    *
-   * Это не TTS — это substrate's actual stored activity wave audible,
-   * paired с text label (handled by caller).
+   * Voice-like richness: fundamental + 1st overtone (octave up, 0.4× gain) +
+   * 2nd overtone (fifth, 0.2× gain). Sine stack даёт более organic warmth
+   * vs single sine. Subtle vibrato (5 Hz, 1.5% depth) animates pitch.
    *
-   * Returns Promise that resolves when phrase completes (для sequence
-   * timing with text reveal).
+   * Это не TTS — substrate's actual stored activity wave audible.
    */
   speakPhrase(phases, opts) {
     if (!this.running || !this.ctx || !phases || !phases.length) {
@@ -354,51 +354,95 @@ class BaddleAudio {
     }
     const ctx = this.ctx;
     const startAt = ctx.currentTime + 0.02;
-    const noteSpacing = (opts && opts.noteSpacing) || 0.12;  // sec between notes
-    const noteDuration = (opts && opts.noteDuration) || 0.4;  // each note rings
+    const noteSpacing = (opts && opts.noteSpacing) || 0.14;
+    const noteDuration = (opts && opts.noteDuration) || 0.5;
     const baseFreq = (opts && opts.baseFreq) || 110;  // A2
-    const peakGain = (opts && opts.peakGain) || 0.08;
-    // Phases as melody — each phase → pentatonic semitone в 2 octaves
+    const peakGain = (opts && opts.peakGain) || 0.18;  // louder vs drone
+    // Harmonic stack: amp ratios для fundamental / octave / fifth
+    const harmonics = [
+      { ratio: 1, gain: 1.0 },
+      { ratio: 2, gain: 0.4 },     // octave up
+      { ratio: 1.5, gain: 0.2 },   // perfect 5th
+    ];
     for (let i = 0; i < phases.length; i++) {
       const semitone = quantizePentatonic(+phases[i] || 0);
       const freq = baseFreq * Math.pow(2, semitone / 12);
       const onset = startAt + i * noteSpacing;
       const off = onset + noteDuration;
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0, onset);
-      gain.gain.linearRampToValueAtTime(peakGain, onset + 0.025);
-      gain.gain.exponentialRampToValueAtTime(0.001, off);
-      osc.connect(gain).connect(this.eventsGain);
-      osc.start(onset);
-      osc.stop(off + 0.05);
+      for (const h of harmonics) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = freq * h.ratio;
+        // Vibrato — small LFO modulates osc.frequency
+        const vibratoLFO = ctx.createOscillator();
+        vibratoLFO.frequency.value = 5;
+        const vibratoDepth = ctx.createGain();
+        vibratoDepth.gain.value = freq * h.ratio * 0.015;  // 1.5% pitch wobble
+        vibratoLFO.connect(vibratoDepth).connect(osc.frequency);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0, onset);
+        gain.gain.linearRampToValueAtTime(peakGain * h.gain, onset + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, off);
+        osc.connect(gain).connect(this.eventsGain);
+        osc.start(onset);
+        vibratoLFO.start(onset);
+        osc.stop(off + 0.05);
+        vibratoLFO.stop(off + 0.05);
+      }
     }
     const totalSec = phases.length * noteSpacing + noteDuration;
     return new Promise(resolve => setTimeout(resolve, totalSec * 1000));
   }
 
   /**
+   * Duck voices channel during sequence — bring drone к 30% of normal so
+   * speech audible above it. Restore on completion.
+   */
+  _duckVoices(targetRatio) {
+    if (!this.voicesGain || !this.ctx) return null;
+    const now = this.ctx.currentTime;
+    const baseGain = this.channelVolumes.voices || 0.7;
+    this.voicesGain.gain.cancelScheduledValues(now);
+    this.voicesGain.gain.setValueAtTime(this.voicesGain.gain.value, now);
+    this.voicesGain.gain.linearRampToValueAtTime(
+      baseGain * targetRatio, now + 0.25,
+    );
+    return baseGain;
+  }
+
+  _unduckVoices(baseGain) {
+    if (!this.voicesGain || !this.ctx || baseGain == null) return;
+    const now = this.ctx.currentTime;
+    this.voicesGain.gain.cancelScheduledValues(now);
+    this.voicesGain.gain.setValueAtTime(this.voicesGain.gain.value, now);
+    this.voicesGain.gain.linearRampToValueAtTime(baseGain, now + 0.5);
+  }
+
+  /**
    * Sequence multiple resonance items — each item gets a speakPhrase,
-   * spaced с gap. Branch transitions get a longer pause (700ms vs 220ms)
-   * — audible separation between substrate's parallel thought streams.
+   * spaced с gap. Branch transitions get a longer pause (700ms vs 220ms).
+   * Drone ducks к 30% during sequence — speech audible above hum.
    */
   async speakResonanceItems(items, onItemStart) {
     if (!items || !items.length) return;
-    let prevBranch = null;
-    for (let i = 0; i < items.length; i++) {
-      const currentBranch = items[i].branch_label;
-      if (prevBranch !== null && currentBranch !== prevBranch) {
-        await new Promise(r => setTimeout(r, 700));  // branch break
+    const baseGain = this._duckVoices(0.30);
+    try {
+      let prevBranch = null;
+      for (let i = 0; i < items.length; i++) {
+        const currentBranch = items[i].branch_label;
+        if (prevBranch !== null && currentBranch !== prevBranch) {
+          await new Promise(r => setTimeout(r, 700));  // branch break
+        }
+        if (onItemStart) {
+          try { onItemStart(i); } catch (e) {}
+        }
+        const phases = items[i].phases || [];
+        await this.speakPhrase(phases);
+        await new Promise(r => setTimeout(r, 220));
+        prevBranch = currentBranch;
       }
-      if (onItemStart) {
-        try { onItemStart(i); } catch (e) {}
-      }
-      const phases = items[i].phases || [];
-      await this.speakPhrase(phases);
-      await new Promise(r => setTimeout(r, 220));  // breath between phrases
-      prevBranch = currentBranch;
+    } finally {
+      this._unduckVoices(baseGain);
     }
   }
 }
