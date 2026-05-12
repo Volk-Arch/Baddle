@@ -192,6 +192,12 @@ class Runtime:
         self.CORTICAL_HRV_SLOTS = (8, 11)
         self.CORTICAL_AUDIO_SLOTS = (11, 19)
 
+        # Global wave-only mode — when True, ALL LLM activity blocked:
+        # chat path falls к _wave_walk_branches (no LLM call), background
+        # autonomic triggers (DMN scout, REM emotional, G4 wave probe) gated
+        # via _llm_active() returning False. Pure substrate mode.
+        self.wave_only_global: bool = False
+
         # Persistence — single bundled JSON. None disables save/load wiring,
         # т.е. caller never persists anything.
         self.data_path: Optional[Path] = (
@@ -476,13 +482,17 @@ class Runtime:
         }
 
     def _llm_active(self) -> bool:
-        """True iff LLM gateway likely reachable.
+        """True iff LLM gateway likely reachable AND wave-only mode off.
 
         Local URLs (localhost / 127.0.0.1) — LM Studio / Ollama без auth →
         only api_url required. Remote APIs (OpenAI, Anthropic) — require
         non-empty api_key, otherwise 401 + socket timeout spam в tick chain.
-        Manual /api/chat bypasses gate.
+
+        wave_only_global=True → blocks ALL autonomic LLM (DMN scout, REM
+        emotional pump, G4 wave probe). Pure substrate mode.
         """
+        if getattr(self, "wave_only_global", False):
+            return False
         cfg = getattr(self.llm_gateway, "config", None)
         if cfg is None:
             return False
@@ -1317,12 +1327,20 @@ class Runtime:
         # N parallel walks с different blend ratios — substrate thinks в
         # several directions simultaneously, each chain pulled от common
         # starting body но с different injection strength.
-        if wave_only:
+        # Global server-side flag override — toggle через /api/wave-mode.
+        if wave_only or getattr(self, "wave_only_global", False):
             try:
                 self.text_encoder.to_graph_node(
                     self.graph, text, node_type="user_message",
                     topic="chat", confidence=1.0,
                 )
+            except Exception:
+                pass
+            # Substrate учится без LLM — ingest user message как text-bound
+            # phase_memory snapshot. Future chats могут retrieve этот input
+            # back. Substrate's memory растёт от dialog alone.
+            try:
+                self._ingest_text_to_wave(text, source="user_message")
             except Exception:
                 pass
             try:
@@ -1551,19 +1569,24 @@ class Runtime:
         return branches
 
     def _ingest_response_to_wave(self, response_text: str) -> None:
-        """LLM response → sentence-level phase_memory entries.
+        """LLM response → sentence-level text-bound snapshots."""
+        self._ingest_text_to_wave(response_text, source="baddle_response")
 
-        Lighter than ingest_book — no graph node creation (chat_and_record
-        already added baddle_response). Just inject sentence rhythm to
-        body, snapshot phases + bind text. Source="baddle_response".
+    def _ingest_text_to_wave(self, text: str, source: str) -> None:
+        """Generic text → sentence-level phase_memory entries.
+
+        Lighter than ingest_book — no graph node (caller may have added).
+        Inject sentence rhythm к body (gentle 40% blend), tick, snapshot
+        phases + bind text. Sources: 'baddle_response' (LLM), 'user_message'
+        (chat input в wave-only mode), 'snippet' (manual feed).
         """
-        if not response_text or not response_text.strip():
+        if not text or not text.strip():
             return
         import numpy as _np
         from adapters.phase_text import PhaseTextAdapter
         from process.book_ingest import split_sentences
 
-        sentences = split_sentences(response_text, max_sentences=10)
+        sentences = split_sentences(text, max_sentences=10)
         if not sentences:
             return
         adapter = PhaseTextAdapter(n_phases=len(self.loop.state.body))
@@ -1574,9 +1597,6 @@ class Runtime:
                 text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
             except Exception:
                 continue
-            # Gentle blend (40%) — substrate hears response без overriding
-            # current state hard. Differs от ingest_book (which sets body
-            # = text_phases hard, ~80% rhythm inject).
             blend = 0.4
             body = self.loop.state.body
             body_cos = (1 - blend) * _np.cos(body) + blend * _np.cos(text_phases[:n_body])
@@ -1593,7 +1613,7 @@ class Runtime:
                     combined, ts=float(self.loop.ts),
                     context={
                         "text": sentence[:300],
-                        "source": "baddle_response",
+                        "source": source,
                         "kind": "sentence",
                     },
                 )

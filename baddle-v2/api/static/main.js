@@ -569,6 +569,12 @@ function toggleWaveOnly() {
   waveOnlyMode = !waveOnlyMode;
   localStorage.setItem('baddle_wave_only', waveOnlyMode ? '1' : '0');
   syncWaveOnlyButton();
+  // Sync server-side flag — gates ALL LLM activity (chat + autonomic
+  // background triggers like DMN scout / REM emotional / G4 wave probe).
+  fetch('/api/wave-mode', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({enabled: waveOnlyMode}),
+  }).catch(e => console.error('wave-mode sync failed', e));
 }
 
 async function sendChat(text) {
@@ -2111,6 +2117,12 @@ const waveOnlyBtn = document.getElementById('wave-only-toggle');
 if (waveOnlyBtn) {
   waveOnlyBtn.addEventListener('click', toggleWaveOnly);
   syncWaveOnlyButton();
+  // Sync server-side flag к localStorage state on load — substrate's
+  // autonomic LLM follows toggle even if user не click again
+  fetch('/api/wave-mode', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({enabled: waveOnlyMode}),
+  }).catch(() => {});
 }
 
 // Speech VU — poll eventsLevel() от audio engine. Бар возле 🌊 toggle

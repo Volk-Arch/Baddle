@@ -64,11 +64,15 @@ def api_chat():
     text = (data.get("text") or "").strip()
     if not text:
         return jsonify({"error": "empty text"}), 400
-    wave_only = bool(data.get("wave_only", False))
+    wave_only_kwarg = bool(data.get("wave_only", False))
     rt = get_runtime()
+    # Effective wave_only — kwarg OR server-side global flag
+    effective_wave_only = wave_only_kwarg or bool(
+        getattr(rt, "wave_only_global", False)
+    )
     try:
         response, state, response_id, resonance, resonance_items = rt.chat(
-            text, wave_only=wave_only,
+            text, wave_only=wave_only_kwarg,
         )
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
@@ -78,7 +82,7 @@ def api_chat():
         "response_id": response_id,
         "wave_resonance": resonance,
         "wave_resonance_items": resonance_items,
-        "wave_only": wave_only,
+        "wave_only": effective_wave_only,
     })
 
 
@@ -710,6 +714,20 @@ def api_load():
     path = data.get("path")
     result = get_runtime().load(path=path)
     return jsonify(result), (200 if result.get("ok") else 404)
+
+
+@app.route("/api/wave-mode", methods=["GET", "POST"])
+def api_wave_mode():
+    """Toggle pure wave dialog mode. POST {enabled: bool} sets server-side
+    flag. When True: chat skips LLM entirely (always wave_walk), background
+    autonomic triggers (DMN scout, REM emotional, G4 probe) blocked via
+    _llm_active() returning False. GET returns current state.
+    """
+    rt = get_runtime()
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        rt.wave_only_global = bool(data.get("enabled", False))
+    return jsonify({"enabled": bool(rt.wave_only_global)})
 
 
 @app.route("/api/reset", methods=["POST"])
