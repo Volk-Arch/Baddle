@@ -452,6 +452,7 @@ function renderState(s) {
   document.getElementById('state-label').textContent =
     `tick ${s.tick} · ${s.named_state} · balance ${s.balance.toFixed(2)}`;
 
+  updateAvatarTargets(s);
   renderChips(s);
 
   const hrvFlag = s.hrv_sim_enabled ? `· HRV ${s.hrv_buffer}` : '';
@@ -582,6 +583,228 @@ async function submitFeedbackInline(nodeId, rating, actionsEl) {
     actionsEl.appendChild(mark);
     refreshState();
   } catch (e) { console.error(e); }
+}
+
+// ── Substrate avatar (living organism animation) ────────────────────
+
+const STATE_HUE = {
+  flow:    195,  // cyan-teal
+  focus:   200,  // blue
+  stable:  170,  // teal
+  explore: 270,  // violet
+  overload: 15,  // red-orange
+  apathy:  220,  // grey-blue
+  burnout: 0,    // red
+  insight: 50,   // yellow-amber
+};
+
+const avatarAnim = {
+  // Target state (updated from state poll + cortical snapshot)
+  targetChem: [0.5, 0.5, 0.5, 0.5, 0.5],
+  targetAux: [0.5, 0.5, 0.0],
+  targetBody: [0, 0, 0],
+  targetNamedState: 'stable',
+  targetBalance: 1.0,
+  targetCorticalPhases: [],
+  targetCorticalActivation: [],
+  targetCorticalIsE: [],
+  // Current interpolated state
+  curChem: [0.5, 0.5, 0.5, 0.5, 0.5],
+  curAux: [0.5, 0.5, 0.0],
+  curBody: [0, 0, 0],
+  curBalance: 1.0,
+  curCorticalPhases: [],
+  curCorticalActivation: [],
+  // Bloom state
+  bloomActive: false,
+  bloomStartT: 0,
+  // Animation start ref
+  startT: performance.now(),
+  // Last seen events для bloom trigger
+  lastEventIds: new Set(),
+};
+
+function updateAvatarTargets(s) {
+  if (!s) return;
+  avatarAnim.targetChem = (s.chem || avatarAnim.targetChem).slice();
+  avatarAnim.targetAux = (s.aux || avatarAnim.targetAux).slice();
+  avatarAnim.targetBody = (s.body || avatarAnim.targetBody).slice();
+  avatarAnim.targetNamedState = s.named_state || avatarAnim.targetNamedState;
+  avatarAnim.targetBalance = typeof s.balance === 'number' ? s.balance : avatarAnim.targetBalance;
+  // Recall trigger — scan recent_events for new recall kind
+  const ev = (s.recent_events || []).slice(-5);
+  for (const e of ev) {
+    const id = `${e.ts}|${e.kind}`;
+    if (avatarAnim.lastEventIds.has(id)) continue;
+    avatarAnim.lastEventIds.add(id);
+    if (avatarAnim.lastEventIds.size > 200) {
+      avatarAnim.lastEventIds = new Set(Array.from(avatarAnim.lastEventIds).slice(-100));
+    }
+    if (e.kind === 'recall' || e.kind === 'focus') {
+      triggerAvatarBloom();
+    }
+  }
+}
+
+function updateAvatarCortical(c) {
+  if (!c || !c.phases) return;
+  avatarAnim.targetCorticalPhases = c.phases;
+  avatarAnim.targetCorticalActivation = c.activation || [];
+  avatarAnim.targetCorticalIsE = c.is_excitatory || [];
+}
+
+function triggerAvatarBloom() {
+  avatarAnim.bloomActive = true;
+  avatarAnim.bloomStartT = performance.now();
+}
+
+function startAvatarAnimation() {
+  function frame(t) {
+    const elapsed = (t - avatarAnim.startT) / 1000;
+    interpAvatar(0.08);
+    drawAvatar(elapsed);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+function interpAvatar(rate) {
+  // Smooth approach к targets
+  for (let i = 0; i < avatarAnim.curChem.length; i++) {
+    if (avatarAnim.targetChem[i] !== undefined) {
+      avatarAnim.curChem[i] += (avatarAnim.targetChem[i] - avatarAnim.curChem[i]) * rate;
+    }
+  }
+  for (let i = 0; i < avatarAnim.curAux.length; i++) {
+    if (avatarAnim.targetAux[i] !== undefined) {
+      avatarAnim.curAux[i] += (avatarAnim.targetAux[i] - avatarAnim.curAux[i]) * rate;
+    }
+  }
+  for (let i = 0; i < avatarAnim.curBody.length; i++) {
+    if (avatarAnim.targetBody[i] !== undefined) {
+      const diff = ((avatarAnim.targetBody[i] - avatarAnim.curBody[i]) + Math.PI * 3) % (2 * Math.PI) - Math.PI;
+      avatarAnim.curBody[i] += diff * rate;
+    }
+  }
+  avatarAnim.curBalance += (avatarAnim.targetBalance - avatarAnim.curBalance) * rate;
+
+  // Cortical phases: smooth phase interpolation (handle wraparound)
+  const tp = avatarAnim.targetCorticalPhases;
+  if (tp.length > 0) {
+    if (avatarAnim.curCorticalPhases.length !== tp.length) {
+      avatarAnim.curCorticalPhases = tp.slice();
+      avatarAnim.curCorticalActivation = (avatarAnim.targetCorticalActivation || []).slice();
+    } else {
+      for (let i = 0; i < tp.length; i++) {
+        const diff = ((tp[i] - avatarAnim.curCorticalPhases[i]) + Math.PI * 3) % (2 * Math.PI) - Math.PI;
+        avatarAnim.curCorticalPhases[i] = (avatarAnim.curCorticalPhases[i] + diff * rate) % (2 * Math.PI);
+        if (avatarAnim.curCorticalPhases[i] < 0) avatarAnim.curCorticalPhases[i] += 2 * Math.PI;
+        if (avatarAnim.targetCorticalActivation[i] !== undefined) {
+          avatarAnim.curCorticalActivation[i] += (avatarAnim.targetCorticalActivation[i] - avatarAnim.curCorticalActivation[i]) * rate;
+        }
+      }
+    }
+  }
+}
+
+function drawAvatar(elapsed) {
+  const svg = document.getElementById('substrate-avatar');
+  if (!svg) return;
+  const halo = document.getElementById('avatar-halo');
+  const core = document.getElementById('avatar-core');
+  const breathRing = document.getElementById('avatar-breath-ring');
+  const heart = document.getElementById('avatar-heart');
+  const bloom = document.getElementById('avatar-bloom');
+  const dotsG = document.getElementById('avatar-cortical-dots');
+  const caption = document.getElementById('avatar-caption');
+  if (!halo || !core || !heart || !dotsG) return;
+
+  const chem = avatarAnim.curChem;
+  const aux = avatarAnim.curAux;
+  const body = avatarAnim.curBody;
+  const balance = avatarAnim.curBalance;
+  const named = avatarAnim.targetNamedState;
+
+  // Color = HSL from named_state hue + valence saturation + balance lightness
+  const hue = STATE_HUE[named] !== undefined ? STATE_HUE[named] : 200;
+  const valence = aux[0] || 0.5;
+  const sat = 40 + valence * 50;  // [40, 90]
+  const lightness = 38 + Math.min(1.2, Math.max(0.3, balance)) * 12;  // ~[42, 56]
+  const color = `hsl(${hue}, ${sat.toFixed(0)}%, ${lightness.toFixed(0)}%)`;
+
+  // Breath phase drives slow halo pulse — body[0] is breath phase
+  // Continuous animation: combine real body phase + small time-driven oscillation
+  const breathFreq = 0.18;  // ~breath/breath_period sec
+  const breathPhase = body[0] + elapsed * breathFreq * 2 * Math.PI;
+  const breathPulse = 1 + 0.18 * Math.sin(breathPhase);
+  const haloR = 105 + breathPulse * 8;
+  halo.setAttribute('r', haloR.toFixed(1));
+  halo.style.color = color;
+  halo.setAttribute('opacity', (0.45 + 0.25 * Math.sin(breathPhase * 0.5)).toFixed(2));
+
+  // Breath ring expands & contracts с breath
+  breathRing.setAttribute('r', (54 + breathPulse * 8).toFixed(1));
+  breathRing.style.color = color;
+  const dampen = chem[4] || 0.5;
+  breathRing.setAttribute('opacity', (0.3 + (1 - dampen) * 0.4).toFixed(2));
+
+  // Core — pulse with hr phase (body[1])
+  const hrFreq = 1.0;
+  const hrPhase = body[1] + elapsed * hrFreq * 2 * Math.PI;
+  const hrPulse = 1 + 0.12 * Math.sin(hrPhase);
+  const coreR = 30 + hrPulse * 4;
+  core.setAttribute('r', coreR.toFixed(1));
+  core.style.color = color;
+
+  // Heart — small pulsing dot at center, brighter on hr peak
+  const heartPulse = 4 + 3 * Math.abs(Math.sin(hrPhase));
+  heart.setAttribute('r', heartPulse.toFixed(1));
+  // Valence colors heart — high valence yellow, low red-orange
+  const heartColor = valence > 0.5
+    ? `hsl(${50 + (valence - 0.5) * 40}, 90%, 60%)`
+    : `hsl(${20 - (0.5 - valence) * 20}, 80%, 55%)`;
+  heart.setAttribute('fill', heartColor);
+
+  // Cortical dots ring
+  const phases = avatarAnim.curCorticalPhases;
+  const acts = avatarAnim.curCorticalActivation;
+  const ise = avatarAnim.targetCorticalIsE;
+  if (phases.length > 0) {
+    const radius = 90;
+    const parts = [];
+    for (let i = 0; i < phases.length; i++) {
+      const a = phases[i];
+      const x = Math.cos(a) * radius;
+      const y = Math.sin(a) * radius;
+      const act = Math.max(0, Math.min(1, acts[i] || 0));
+      const r = act * 2.4 + 0.6;
+      const dotColor = ise[i] ? '#22d3ee' : '#fb7185';
+      const op = (0.15 + act * 0.85).toFixed(2);
+      parts.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="${dotColor}" opacity="${op}"/>`);
+    }
+    dotsG.innerHTML = parts.join('');
+  }
+
+  // Bloom animation — expand ring on recall
+  if (avatarAnim.bloomActive && bloom) {
+    const dt = (performance.now() - avatarAnim.bloomStartT) / 1000;
+    if (dt > 1.5) {
+      avatarAnim.bloomActive = false;
+      bloom.setAttribute('opacity', '0');
+      bloom.setAttribute('r', '0');
+    } else {
+      const phase = dt / 1.5;
+      const bloomR = 50 + phase * 80;
+      const bloomOp = (1 - phase) * 0.65;
+      bloom.setAttribute('r', bloomR.toFixed(1));
+      bloom.setAttribute('opacity', bloomOp.toFixed(2));
+    }
+  }
+
+  // Caption — state name + balance
+  if (caption) {
+    caption.textContent = `${named} · balance ${balance.toFixed(2)} · ${valence > 0.5 ? '+' : '−'}valence`;
+  }
 }
 
 // ── Thinking stream ─────────────────────────────────────────────────
@@ -871,6 +1094,16 @@ async function loadCorticalCircle() {
     const r = await fetch('/api/cortical/snapshot');
     const d = await r.json();
     renderCorticalCircle(d);
+    updateAvatarCortical(d);
+  } catch (e) { console.error(e); }
+}
+
+async function loadCorticalForAvatar() {
+  // Lightweight: fetch cortical only for avatar (when not on Wave tab).
+  try {
+    const r = await fetch('/api/cortical/snapshot');
+    const d = await r.json();
+    updateAvatarCortical(d);
   } catch (e) { console.error(e); }
 }
 
@@ -1478,6 +1711,8 @@ loadLastResponse();
 loadThinkingStream();
 refreshState();
 refreshLlmStatus();
+loadCorticalForAvatar();
+startAvatarAnimation();
 
 // Poll state every 1s while background tick runs on server.
 // Reflects continuous substrate evolution without manual ticks.
@@ -1495,5 +1730,8 @@ setInterval(() => {
 setInterval(() => {
   if (typeof currentTab === 'string' && currentTab === 'wave') {
     loadCorticalCircle();
+  } else {
+    // Lightweight avatar-only update for other tabs
+    loadCorticalForAvatar();
   }
 }, 400);

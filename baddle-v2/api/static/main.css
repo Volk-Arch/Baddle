@@ -566,6 +566,25 @@ h2 {
   letter-spacing: 0.3px;
 }
 
+/* ── Substrate avatar (living organism view) ─────────────────────────── */
+
+#substrate-avatar-panel {
+  background: radial-gradient(circle at center, rgba(34, 211, 238, 0.04) 0%, transparent 70%);
+  text-align: center;
+}
+#substrate-avatar {
+  width: 100%;
+  max-width: 360px;
+  margin: 0 auto;
+  display: block;
+}
+#avatar-caption {
+  font-size: 12px;
+  margin-top: 4px;
+  letter-spacing: 0.4px;
+  font-variant: small-caps;
+}
+
 /* ── Input + Response + Thinking stream (Assistant tab) ──────────────── */
 
 .response-text {

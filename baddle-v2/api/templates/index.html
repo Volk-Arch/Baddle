@@ -100,9 +100,32 @@
   </div>
 
   <main>
-    <!-- ── Assistant tab — input + response + continuous thinking stream ── -->
+    <!-- ── Assistant tab — substrate avatar + input + response + thinking ── -->
     <section class="tab-content" data-tab="assistant">
       <div class="panel-grid">
+        <section id="substrate-avatar-panel" class="full-width">
+          <svg id="substrate-avatar" viewBox="-130 -130 260 260" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <radialGradient id="avatarHalo" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="currentColor" stop-opacity="0.55"/>
+                <stop offset="60%" stop-color="currentColor" stop-opacity="0.18"/>
+                <stop offset="100%" stop-color="currentColor" stop-opacity="0"/>
+              </radialGradient>
+              <radialGradient id="avatarCore" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="currentColor" stop-opacity="0.95"/>
+                <stop offset="100%" stop-color="currentColor" stop-opacity="0.2"/>
+              </radialGradient>
+            </defs>
+            <circle id="avatar-halo" cx="0" cy="0" r="110" fill="url(#avatarHalo)" style="color:#3b82f6"/>
+            <circle id="avatar-bloom" cx="0" cy="0" r="0" fill="none" stroke="#fde047" stroke-width="2" opacity="0"/>
+            <g id="avatar-cortical-dots"></g>
+            <circle id="avatar-breath-ring" cx="0" cy="0" r="60" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.45" style="color:#22d3ee"/>
+            <circle id="avatar-core" cx="0" cy="0" r="34" fill="url(#avatarCore)" style="color:#22d3ee"/>
+            <circle id="avatar-heart" cx="0" cy="0" r="6" fill="#fde047"/>
+          </svg>
+          <div id="avatar-caption" class="muted">—</div>
+        </section>
+
         <section id="input-panel" class="full-width">
           <h2>Стимул</h2>
           <form id="chat-form">
