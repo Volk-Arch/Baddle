@@ -189,8 +189,9 @@ def test_prefix_recent_recall_filters_non_recall_events():
 # ── chat() max_tokens override (A3 capacity budget) ───────────────────────
 
 
-def test_chat_with_runtime_overrides_max_tokens(monkeypatch):
-    """Runtime-aware chat sets max_tokens от target_response_length budget."""
+def test_chat_uses_config_max_tokens_with_or_without_runtime(monkeypatch):
+    """No max_tokens override — thinking models (Qwen3/R1) need full budget
+    для reasoning_content. Config.max_tokens used regardless of runtime."""
     import json
     import urllib.request
 
@@ -217,11 +218,41 @@ def test_chat_with_runtime_overrides_max_tokens(monkeypatch):
     rt = _StubRuntime()
     gateway = LLMGateway(LLMConfig(max_tokens=500))
     intense_state = StateVector(
-        chem=np.array([0.9, 0.9, 0.9, 0.9, 0.9]),  # intense → 80 chars
+        chem=np.array([0.9, 0.9, 0.9, 0.9, 0.9]),
     )
     gateway.chat("hi", Substrate.fresh(), intense_state, runtime=rt)
-    # 80 chars / 4 chars per token = 20 → max(32, 20) = 32
-    assert captured[0]["max_tokens"] == 32
+    assert captured[0]["max_tokens"] == 500
+
+
+def test_chat_falls_back_to_reasoning_content_when_empty(monkeypatch):
+    """Thinking model returns content='' + reasoning_content full →
+    fallback к reasoning_content."""
+    import json
+    import urllib.request
+
+    from process.llm_gateway import LLMConfig, LLMGateway
+
+    class _MockResp:
+        def __init__(self, payload):
+            self._data = json.dumps(payload).encode("utf-8")
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def read(self):
+            return self._data
+
+    def fake_urlopen(req, timeout=None):
+        return _MockResp({"choices": [{"message": {
+            "content": "",
+            "reasoning_content": "thinking out loud",
+        }}]})
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    gateway = LLMGateway(LLMConfig())
+    out = gateway.chat("hi", Substrate.fresh(), StateVector())
+    assert out == "thinking out loud"
 
 
 def test_chat_without_runtime_uses_config_max_tokens(monkeypatch):

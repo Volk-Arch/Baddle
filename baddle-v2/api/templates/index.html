@@ -132,6 +132,27 @@
     <!-- ── Wave tab ───────────────────────────────────────────────── -->
     <section class="tab-content" data-tab="wave" hidden>
       <div class="panel-grid">
+        <section id="cortical-panel" class="full-width">
+          <h2>Cortical resonator (N=64)
+            <span class="muted" id="cortical-mode">—</span>
+          </h2>
+          <p class="muted" style="font-size:12px;margin:4px 0">subtractive: baseline noise → top-down inhibition sculpts coherent activation pattern. «Image» = что не подавилось.</p>
+          <div class="cortical-metrics">
+            <div class="phase-metric">
+              <span class="metric-label">Active units</span>
+              <span class="metric-value" id="cortical-active">— / 64</span>
+            </div>
+            <div class="phase-metric">
+              <span class="metric-label">Total coherence</span>
+              <span class="metric-value" id="cortical-coh">—</span>
+            </div>
+            <div class="phase-metric">
+              <span class="metric-label">Active coherence</span>
+              <span class="metric-value" id="cortical-active-coh">—</span>
+            </div>
+          </div>
+        </section>
+
         <section id="cone-panel">
           <h2>Resonator <span class="muted" id="cone-meta">—</span></h2>
           <svg id="cone-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">

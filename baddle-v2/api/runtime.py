@@ -50,8 +50,16 @@ def _default_llm_config() -> LLMConfig:
 class Runtime:
     """Bundles все runtime components. Singleton-style (one per UI session)."""
 
-    def __init__(self, llm_config: LLMConfig | None = None):
-        self.substrate = Substrate.fresh()
+    def __init__(
+        self,
+        llm_config: LLMConfig | None = None,
+        subtractive_cortex: bool = True,
+    ):
+        """Runtime bundling. `subtractive_cortex=True` default — Koenig-Robert
+        et al 2024 paradigm (baseline noise sculpted by top-down inhibition).
+        Set False для additive / V1 paradigm.
+        """
+        self.substrate = Substrate.fresh(subtractive_cortex=subtractive_cortex)
         self.sensor_stream = SensorStream()
         self.graph = ActionGraph()
         self.text_encoder = TextEncoder()  # lazy model load
@@ -188,18 +196,22 @@ class Runtime:
         }
 
     def _llm_active(self) -> bool:
-        """True iff LLM gateway has BOTH api_url AND api_key configured.
+        """True iff LLM gateway likely reachable.
 
-        Autonomic LLM triggers (DMN scout, wave-event probe, REM emotional)
-        gate on this — unreachable LLM blocks tick chain for socket-timeout
-        * N seconds otherwise. Manual /api/chat bypass: explicit, accept latency.
+        Local URLs (localhost / 127.0.0.1) — LM Studio / Ollama без auth →
+        only api_url required. Remote APIs (OpenAI, Anthropic) — require
+        non-empty api_key, otherwise 401 + socket timeout spam в tick chain.
+        Manual /api/chat bypasses gate.
         """
         cfg = getattr(self.llm_gateway, "config", None)
         if cfg is None:
             return False
-        return bool(getattr(cfg, "api_url", "")) and bool(
-            getattr(cfg, "api_key", "")
-        )
+        url = getattr(cfg, "api_url", "")
+        if not url:
+            return False
+        if "localhost" in url or "127.0.0.1" in url:
+            return True
+        return bool(getattr(cfg, "api_key", ""))
 
     def consume_streaming(self, n_steps: int = 1) -> int:
         """V1-style streaming advance — lightweight (без Langevin/DMN/LLM).

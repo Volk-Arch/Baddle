@@ -35,7 +35,10 @@ class LLMConfig:
     api_key: str = ""
     model: str = ""
     temperature: float = 0.7
-    max_tokens: int = 500
+    # Thinking models (Qwen3, DeepSeek-R1) burn tokens на reasoning_content
+    # before producing final content. 2000 budget гарантирует room для
+    # both. Non-thinking models не overrun (typical reply 200-800 tokens).
+    max_tokens: int = 2000
     timeout_seconds: float = 60.0
 
 
@@ -180,14 +183,10 @@ class LLMGateway:
             {"role": "user", "content": user_message},
         ]
 
-        max_tokens_override: int | None = None
-        if runtime is not None:
-            # A3 capacity guard — overload/intense → terse; flow → fuller.
-            # ~4 chars/token rough convention для OpenAI-style tokenizers.
-            char_budget = target_response_length(state)
-            max_tokens_override = max(32, char_budget // 4)
-
-        return self._call_api(messages, max_tokens=max_tokens_override)
+        # No max_tokens override — thinking models (Qwen3, DeepSeek-R1)
+        # need full budget for reasoning_content. A3 capacity guard moved
+        # to post-truncation via target_response_length при необходимости.
+        return self._call_api(messages, max_tokens=None)
 
     def chat_and_record(
         self,
@@ -248,4 +247,13 @@ class LLMGateway:
         except urllib.error.URLError as e:
             raise RuntimeError(f"LLM API call failed: {e}") from e
 
-        return data["choices"][0]["message"]["content"]
+        # Thinking models (Qwen3, DeepSeek-R1) put answer в reasoning_content
+        # when budget exhausted before content phase. Fallback к reasoning
+        # iff content empty — preserves response visibility.
+        msg = data["choices"][0]["message"]
+        content = (msg.get("content") or "").strip()
+        if not content:
+            reasoning = (msg.get("reasoning_content") or "").strip()
+            if reasoning:
+                content = reasoning
+        return content

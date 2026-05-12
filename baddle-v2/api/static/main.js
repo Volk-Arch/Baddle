@@ -764,6 +764,24 @@ function renderPhaseCoherence(s) {
   legend.innerHTML = BODY_PHASE_NAMES.map((n, i) =>
     `<span class="legend-item"><span class="dot" style="background:${BODY_PHASE_COLORS[i]}"></span>${n}</span>`
   ).join('');
+  // Cortical resonator (N=64) panel
+  renderCortical(s.cortical || {});
+}
+
+function renderCortical(c) {
+  const mode = document.getElementById('cortical-mode');
+  const active = document.getElementById('cortical-active');
+  const coh = document.getElementById('cortical-coh');
+  const actCoh = document.getElementById('cortical-active-coh');
+  if (!mode) return;
+  const modeLabel = c.subtractive
+    ? '⊖ subtractive (Koenig-Robert 2024)'
+    : '⊕ additive (V1)';
+  mode.textContent = modeLabel;
+  const n = c.n_units || 64;
+  if (active) active.textContent = `${c.active_units || 0} / ${n}`;
+  if (coh) coh.textContent = typeof c.coherence === 'number' ? c.coherence.toFixed(3) : '—';
+  if (actCoh) actCoh.textContent = typeof c.active_coherence === 'number' ? c.active_coherence.toFixed(3) : '—';
 }
 
 function renderWaveEvents() {

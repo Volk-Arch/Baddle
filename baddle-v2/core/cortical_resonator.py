@@ -42,7 +42,7 @@ class CorticalResonator:
         excitatory_ratio: float | None = None,
         seed: int = 42,
         subtractive: bool = False,
-        baseline_activation: tuple[float, float] = (0.6, 1.0),
+        baseline_activation: tuple[float, float] = (0.85, 1.0),
     ):
         """Build cortical resonator.
 
@@ -141,10 +141,16 @@ class CorticalResonator:
         # activation = baseline_noise − inhibition (clipped к [0, 1]).
         # Phase advance gated by activation — silent units freeze.
         # «Image» = coherent activation pattern of unsuppressed units.
+        #
+        # Silent (zero) channels contribute zero inhibition — no top-down
+        # signal означает no suppression. Biological: cortex idle when
+        # higher centers quiet.
         if self.subtractive:
+            channel_active = (np.abs(channel_phases) > 1e-9).astype(float)
             ch_diff = channel_phases[None, :] - self.phases[:, None]
             misalignment = (1.0 - np.cos(ch_diff)) / 2.0  # [0, 1] per pair
-            inhibition = (np.abs(self.W_in) * misalignment).sum(axis=1)
+            inhibition_per_ch = np.abs(self.W_in) * misalignment
+            inhibition = (inhibition_per_ch * channel_active[None, :]).sum(axis=1)
             self.activation = np.clip(
                 self.baseline_activation - inhibition, 0.0, 1.0,
             )

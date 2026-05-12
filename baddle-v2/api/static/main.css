@@ -823,12 +823,13 @@ button:disabled {
 
 /* ── Phase metrics (R + D side-by-side) ─────────────────────────────── */
 
-.phase-metrics {
+.phase-metrics, .cortical-metrics {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr 1fr;
   gap: 12px;
   margin-top: 12px;
 }
+.phase-metrics { grid-template-columns: 1fr 1fr; }
 .phase-metric {
   background: rgba(0, 0, 0, 0.25);
   border-radius: 6px;
