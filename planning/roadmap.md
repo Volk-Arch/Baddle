@@ -1,10 +1,14 @@
 # Roadmap
 
-> 🗺 **Status (2026-05-12):** baddle-v2 strip Phase 1-5 landed (commit
-> 21598c2 → 7360678). 568 tests passing 37s, ~15k LOC Python + ~1.3k JS/CSS.
-> Goals → predictive primitives, curiosity unified, wave replay added,
-> tasks/briefings/activity/mode_blender dropped. Substrate continuously
-> evolves; user observable in browser preview.
+> 🗺 **Status (end of 2026-05-12):** baddle-v2/, ~60 commits ahead of
+> origin/todo-23. Strip Phase 1-7 + «cool & understandable» pass +
+> substrate avatar landed. Substrate visibly живёт в UI: cortical
+> activation circle, breath/heart pulse, posterior convergence trail,
+> wave-mediated chat с phase resonance, autonomic curiosity, REM cycle.
+> LLM is Qwen3-8B local через LM Studio с /no_think directive.
+>
+> См. [target-architecture.md](../docs/target-architecture.md) + memory
+> `project_v2_strip_20260512.md`.
 
 ---
 
@@ -17,65 +21,109 @@
 
 Если механика выводится из физической / биологической / математической модели
 (Friston FEP, Hopfield/Ising, VAD, ВНС, SDT, нейрохимия) — она **остаётся** и
-только калибруется на данных. Gate-решения («оставлять или убирать?») —
-исключительно для ad-hoc механик.
+только калибруется. Gate-решения только для ad-hoc механик.
+
+### Принцип: substrate должен быть видим, не только метрики
+
+Cool & understandable. Каждое substrate feature должно иметь observable
+channel (visual / audio / text) что user видит без чтения cookbook'а.
 
 ---
 
-## Active direction (next chunks)
+## Active candidates (post-avatar)
 
-### Phase 7 candidate: **Subtractive imagination paradigm**
+Шесть направлений на выбор, ordered by quick-win → big-leap:
 
-Koenig-Robert, Pace, Pearson (2024, *Psych Review*) — мозг не генерирует
-образы, а подавляет baseline noise до нужного контура. Top-down inhibition
-signals sculpt activation pattern из spontaneous background activity.
+### A. Memory phase ghost (~2ч · localized aha)
+При wave_proxy/recall event — past phase pattern blooms over current
+substrate avatar. Ghost circle fades в 1.5s. Виден сам момент memory
+surfacing. UI-only, attach к existing avatar bloom logic.
 
-Implementation tier:
-1. **Local POC (cortical_resonator)** — flip Dale's law к 20E/80I, baseline
-   высокая uniform-ноисс активность, top-down inhibition через input channels
-   sculpts coherent slots. ~1-2 chunks. Reversible.
-2. **Full inversion** — chem axes high-baseline, posteriors → inhibition pattern,
-   Langevin gradient sign-flipped. Months. Defer до POC validates.
+### B. Audio output substrate state (~5-6ч · большой leap, другой канал)
+- breath phase → ~0.2Hz LFO drone
+- hr phase → 1Hz pulse beat
+- chem axes → spectral modulation (DA bright, GABA dim, valence pitch)
+- coherent state = harmonic blend, sparse = ambient noise
+- recall → bell ping
 
-### Phase 8 candidate: **Char-level encoder (replace sentence-transformer)**
+Web Audio API, requires user gesture (button «hear baddle»). Substrate
+звучит непрерывно — friend закрывает глаза, слышит как baddle думает.
 
-Pure-wave text encoding: char streams as phase deltas + online co-occurrence
-SVD for semantic structure. 0 deps, emergent semantics, paradigm-fit.
-Replaces 22MB pretrained dep. ~500 LOC re-architecture. Defer до Phase 7.
+### C. Persistence — save/load substrate (~3ч · foundation)
+UI button «save soul» → atomic JSON write. Load on next restart.
+Friend opens 2nd time → продолжает с тем же baddle, который уже learned
+его (posteriors converged, graph populated, phase_memory primed).
+Без этого каждый restart = forget all.
+
+### D. Memory soup viz (~6-8ч · new channel)
+Phase_memory как 2D constellation: snapshots positioned by phase
+similarity (UMAP/t-SNE caching), recent brighter, recall events glow +
+draw line к current substrate position. Substrate's «mental landscape»
+visible как map.
+
+### E. Wave resonance surface в UI (~1ч · understanding)
+В response panel под ответом — small italic «откликнулось в волнах:
+‹snippet 1›, ‹snippet 2›». Сейчас resonance уходит в LLM context
+невидимо для user. Surface explicitly чтобы видеть substrate's attention.
+
+### F. Real Polar BLE / audio mic wiring (~4-6ч · hardware)
+HRV adapter + AudioPhaseAdapter уже portable. Wire к реальному Polar
+device (BLE) + микрофону. Substrate reacts к реальной physiology +
+ambient sound. Hardware-bound, требует setup.
 
 ---
 
-## Open architectural items
+## Foundational / long-term
 
-### Anchor stabilizer α=1 hack
+### Char-level + co-occurrence SVD encoder (~500 LOC)
+Replace sentence-transformer (22MB pretrained dep) с pure-wave online
+encoding. Char streams as phase deltas. Online co-occurrence SVD для
+semantic structure. Paradigm-fit для wave-primary direction.
 
-`E(S) = -½uwu - bu + ½α||u||²` с α=1 — needed чтобы equilibrium bounded.
-Не явно biological. Может стать ненужным если body phases properly Kuramoto-
-bounded + chem/aux clamped.
+Pros: 0 deps, emergent semantics, substrate само строит свою seman map.
+Cons: cold-start poor, breaks current pipeline в нескольких местах.
 
-### Posteriors / learning — real-data validation needed
+### Full subtractive inversion (chem + posteriors)
+Cortical resonator уже subtractive (POC validated). Layers chem axes
++ posteriors сейчас additive (Hopfield attractor pulls). Full inversion
+= chem high-baseline, posteriors → inhibition pattern, Langevin gradient
+sign-flipped. Months of work, risk долгий период «не работает».
+Defer до cortical POC validates feel-good на длинной дистанции.
 
-- Real personal calibration через 1-2 нед daily use
-- Sync_error EMA trend trackers (V1 had fast/slow EMA, V2 endpoint exists
-  но trackers нет)
+### N>3 body phases expansion
+Currently body[3] (breath/hr/typing). V1 had N=64 cortex (now ported
+as cortical_resonator separate). Если HRV → RSA peak + micro-rest add
+N=5-10 body phases — unlock asymmetric K, STDP cross-time. Revisit
+после real Polar wiring.
+
+### Anchor stabilizer α=1
+`E(S) = -½uwu - bu + ½α‖u‖²` с α=1 — pragmatic для bounded equilibrium.
+Не явно biological. Может стать ненужным если body phases properly
+Kuramoto-bounded + chem/aux clamped.
+
+---
+
+## Pending fixes / open questions
+
+### Self-mimicry feedback loop (resolved 19bb030)
+RAG exclude_types={baddle_response, wave_response, signal} — prevents
+LLM mimicking past formatting quirks via accumulated graph nodes.
+
+### Posteriors / learning — real-data validation
+- Real personal calibration через 1-2 недели daily use
+- Sync_error EMA trend trackers (V1 had fast/slow EMA, V2 не landed)
 
 ### HRV pipeline quality (real Polar data needed)
-
-- **breath_phase noisy** — Hilbert-like signal на [0.15, 0.4]Hz band может быть
-  noisy при real RR. Alternative: peak detection / low-pass.
-- **typing_rate phase placeholder** — body[2] не extracted от keystrokes.
+- breath_phase Hilbert-extraction noisy при real RR
+- typing_rate placeholder — не extracted от keystroke timestamps
 
 ### Testing gaps
+- Real-LLM integration suite (currently FakeGateway)
+- Path A E2E (HRV simulator → state.body verification)
 
-- **Real-LLM integration suite** — Tests use FakeGateway. Real API tests
-  catch prompt format issues. ~3ч.
-- **Path A E2E integration** — test_main_loop covers direct injection,
-  не через real HRV simulator + tick chain.
-
-### Migration / continuity
-
-V1 → V2 personal data migration не landed. Required если хочешь preserve
-старые posteriors/graph/phase_memory. Soul migration script ~3-4ч.
+### Long-run drift validation
+30-60 минут automated run с logged metrics. Verify substrate
+actually learns / changes / consolidates. Calibration baseline.
 
 ---
 
@@ -83,73 +131,18 @@ V1 → V2 personal data migration не landed. Required если хочешь pr
 
 | Item | Decision | Re-trigger condition |
 | --- | --- | --- |
-| `chat_history.py` trim | **Не trim** — UI persistence complementary | Истории чата перегрузят UI/диск |
-| EN i18n strategy | **Defer до B2C** — single-user RU production | Second EN user materializes |
+| chat_history.py trim | **Не trim** — graph stores responses, UI surfaces only latest | History overload |
+| EN i18n | **Defer до B2C** — single-user RU production | Second EN user materializes |
 | LLM integration tests | **Mocks adequate** для current pace | Mock-only miss настоящий regression |
-
----
-
-## Backlog (post-strip features)
-
-### Memory / Reasoning
-
-- **Beta-prior consumers (CI к решениям)** — ActionGraph `ci_lower > 0.6`
-  conservative gate вместо `confidence > 0.6`. ~2ч.
-- **Daily PE expectation vs reality** — commitment → closure diff aggregated
-  (Generator/PE tracking ready). ~3-5ч.
-- **Dialog pivot detection** — embedding distance между messages. ~2ч.
-
-### UX / Workflow
-
-- **Insight viewer (⭐ list)** — UI tab для bookmarks (~2-3ч)
-- **Дыхательный режим** — [breathing-mode.md](breathing-mode.md) spec (~5ч)
-
-### Эмоциональная модель
-
-- **Модель Рассела (Valence × Arousal, 2D)** — UI-карта над valence + aperture (~3-4ч)
-
-### Tools / Desktop
-
-- **Слой действий** (calendar/weather/web.search) — separate session когда use case
-- **Desktop notifications** — pystray + plyer (~2-3ч)
-
-### Long-term
-
-- **Glutamate** — 6-я ось substrate (rgk-spec §4). После real HRV data.
-- **Attention-weighted PE** — precision-weights per channel (classical Friston)
-- **Wave consolidate intermittent** — low-rate replay каждые N ticks (not only REM)
-
----
-
-## 🤔 Открытые архитектурные вопросы
-
-### #1 PhaseMemory recall threshold
-
-Default 0.92 — может быть слишком high (recall events rare). Real-world data покажет.
-
-### #2 Path A breath_phase quality
-
-Hilbert-style extraction может быть noisy. Real Polar data покажет signal quality.
-
-### #3 PE-vector per axis (vs scalar magnitude)
-
-Generator uses scalar `pe_magnitude`. PE-vector per axis даёт богаче info —
-какая ось specifically failing predict. CounterWaveLayer уже uses max-deviated;
-Generator не пускает PE-vector в Signal context.
-
-### #4 Subtractive vs additive paradigm coexistence
-
-Если subtractive POC works в cortical_resonator — должен ли chem/posteriors
-тоже инвертироваться? Или layers могут coexist different paradigm (cortex
-subtractive, basal ganglia additive — как реальный мозг)?
+| Subtractive default | **On** для cortical_resonator (POC validating) | Если ломает long-run coherence |
 
 ---
 
 ## Связь
 
 - [breathing-mode.md](breathing-mode.md) — design spec
-- [card-branching-design.md](card-branching-design.md) — v1 UI feature spec
-- [wave-overlay-spec.md](wave-overlay-spec.md) — **mostly obviated** (см. file header)
+- [card-branching-design.md](card-branching-design.md) — v1 UI spec
+- [wave-overlay-spec.md](wave-overlay-spec.md) — **mostly obviated**
 - [docs/target-architecture.md](../docs/target-architecture.md) — v2 blueprint
 - [docs/architecture-rules.md](../docs/architecture-rules.md) — 10 rules
 - [docs/foundation.md](../docs/foundation.md) — почему проект existence
