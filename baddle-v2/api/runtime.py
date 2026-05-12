@@ -96,6 +96,84 @@ class Runtime:
         self._recent_interventions: list = []
         # Tick history для trajectory chart (deque maxlen 200 = ~10s at 20Hz)
         self._tick_history: deque[dict] = deque(maxlen=200)
+        # V1-style streaming: words flow через adapter, advanced via
+        # consume_streaming() — lightweight (no Langevin/DMN/LLM). Background
+        # auto-tick polls consume_streaming periodically.
+        from adapters.phase_text_stream import StreamingPhaseAdapter
+        self.streaming_adapter = StreamingPhaseAdapter(
+            text_encoder=self.text_encoder,
+            words_per_tick=0.2,
+            n_phases=len(self.loop.state.body),
+        )
+        self.streaming_body_blend: float = 0.6
+        self.streaming_hebbian_lr: float = 0.001
+        self.streaming_dt: float = 0.05  # ts increment per streaming step
+
+    def consume_streaming(self, n_steps: int = 1) -> int:
+        """V1-style streaming advance — lightweight (без Langevin/DMN/LLM).
+
+        Каждый step:
+          - StreamingPhaseAdapter.tick() → next phase vector
+          - Body phases blended towards stream (slerp на круге)
+          - loop.ts advances by streaming_dt → timewaves get distinct phases
+          - On at_peak(): snapshot к PhaseMemory (kind=word, text=word) +
+            Hebbian boost на couplings W + phase K
+
+        Returns count of word snapshots created. Background auto-tick polls
+        this every interval; UI/ingest_book может drain manually.
+        """
+        import numpy as _np
+        if n_steps <= 0:
+            return 0
+        snaps_created = 0
+        blend = float(self.streaming_body_blend)
+        lr = float(self.streaming_hebbian_lr)
+        n_body = self.loop.state.body.shape[0]
+        for _ in range(n_steps):
+            if not self.streaming_adapter.has_pending():
+                break
+            try:
+                text_phases = self.streaming_adapter.tick()
+            except Exception:
+                break
+            # Blend body towards text rhythm (slerp на (cos, sin) basis)
+            if text_phases.shape[0] >= n_body and 0 < blend <= 1:
+                body = self.loop.state.body
+                tx = (1 - blend) * _np.cos(body) + blend * _np.cos(text_phases[:n_body])
+                ty = (1 - blend) * _np.sin(body) + blend * _np.sin(text_phases[:n_body])
+                self.loop.state.body = _np.arctan2(ty, tx) % (2 * _np.pi)
+            # Advance time so timewaves + memory ts have distinct values
+            self.loop.ts += self.streaming_dt
+            self.substrate.timewaves.step(self.streaming_dt)
+            # At peak — snapshot + Hebbian boost (word's phase max-expressed)
+            if self.streaming_adapter.at_peak():
+                word = self.streaming_adapter.current_word or ""
+                tw_phases = self.substrate.timewaves.phases()
+                combined = _np.concatenate([self.loop.state.body, tw_phases])
+                try:
+                    self.substrate.phase_memory.add(
+                        combined, ts=float(self.loop.ts),
+                        context={
+                            "text": word,
+                            "source": "stream",
+                            "kind": "word",
+                        },
+                    )
+                    snaps_created += 1
+                except Exception:
+                    pass
+                if lr > 0:
+                    units = self.loop.state.units
+                    if _np.isfinite(_np.linalg.norm(units)):
+                        self.substrate.couplings.hebbian_update(units, lr=lr)
+                        _np.clip(
+                            self.substrate.couplings.w, -1.0, 1.0,
+                            out=self.substrate.couplings.w,
+                        )
+                    self.substrate.phase_dynamics.hebbian_update(
+                        self.loop.state.body, lr=lr,
+                    )
+        return snaps_created
 
     def tick(self, n: int = 1) -> None:
         """Run N integrated ticks (predict + step + Generator + Dispatcher + DMN)."""
@@ -118,11 +196,13 @@ class Runtime:
             if self.hrv_sim.enabled or self.sensor_stream.recent():
                 self._mark_origin("hrv" if self.hrv_sim.enabled else "sensor")
 
-            # P8: circadian-triggered briefings (morning ~7am, evening ~22pm).
-            # Auto-fire only when LLM gateway configured (api_url + key) — else
-            # would spam errors. Manual trigger через API endpoint always works.
+            # P8: circadian-triggered briefings. Auto-fire требует BOTH
+            # api_url AND api_key — иначе HTTP timeouts spam tests/dev cycles
+            # каждый tick. Manual trigger через API endpoint works regardless.
             cfg = getattr(self.llm_gateway, "config", None)
-            if cfg is not None and getattr(cfg, "api_url", ""):
+            if (cfg is not None
+                    and getattr(cfg, "api_url", "")
+                    and getattr(cfg, "api_key", "")):
                 for kind, last_ts in (
                     ("morning", self._last_morning_briefing_ts),
                     ("evening", self._last_evening_briefing_ts),
@@ -472,6 +552,14 @@ class Runtime:
             except Exception:
                 pass
 
+            # 8. V1-style streaming: push words к streaming adapter — substrate
+            # will hear them one-by-one over subsequent consume_streaming() steps
+            # (driven by background poll или explicit drain below).
+            try:
+                self.streaming_adapter.push_text(sentence)
+            except Exception:
+                pass
+
         # Ingest is autonomous overall; subsequent tick() calls may have
         # marked origin="sensor" due к own engagement reading — re-mark.
         self._mark_origin("autonomous")
@@ -770,13 +858,26 @@ class Runtime:
         }
 
     def chat(self, text: str) -> tuple[str, dict, int]:
-        """Chat round. Returns (response, state_snapshot, response_node_id)."""
+        """Chat round. Returns (response, state_snapshot, response_node_id).
+
+        V1-style: user text + LLM response pushed к streaming adapter —
+        substrate hears each word over subsequent consume_streaming() steps.
+        """
         self.dmn.mark_user_activity(self.loop.ts)
         self._mark_origin("user_input")
+        try:
+            self.streaming_adapter.push_text(text)
+        except Exception:
+            pass
         _u, response_nid, response = self.llm_gateway.chat_and_record(
             text, self.substrate, self.loop.state,
             graph=self.graph, text_encoder=self.text_encoder,
         )
+        if response:
+            try:
+                self.streaming_adapter.push_text(response)
+            except Exception:
+                pass
         return response, self.state_snapshot(), response_nid
 
     def _mark_origin(self, origin: str) -> None:
