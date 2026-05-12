@@ -147,10 +147,18 @@ class CorticalResonator:
         # higher centers quiet.
         if self.subtractive:
             channel_active = (np.abs(channel_phases) > 1e-9).astype(float)
+            n_active = float(channel_active.sum())
             ch_diff = channel_phases[None, :] - self.phases[:, None]
             misalignment = (1.0 - np.cos(ch_diff)) / 2.0  # [0, 1] per pair
             inhibition_per_ch = np.abs(self.W_in) * misalignment
-            inhibition = (inhibition_per_ch * channel_active[None, :]).sum(axis=1)
+            inhibition_summed = (inhibition_per_ch * channel_active[None, :]).sum(axis=1)
+            # Normalize by active channel count — иначе много active channels
+            # crush all units. Average means: per-channel scale invariant
+            # of how many channels firing.
+            if n_active > 0:
+                inhibition = inhibition_summed / n_active
+            else:
+                inhibition = inhibition_summed
             self.activation = np.clip(
                 self.baseline_activation - inhibition, 0.0, 1.0,
             )

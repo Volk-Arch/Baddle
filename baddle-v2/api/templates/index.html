@@ -149,7 +149,16 @@
           <h2>Cortical resonator (N=64)
             <span class="muted" id="cortical-mode">—</span>
           </h2>
-          <p class="muted" style="font-size:12px;margin:4px 0">subtractive: baseline noise → top-down inhibition sculpts coherent activation pattern. «Image» = что не подавилось.</p>
+          <p class="muted" style="font-size:12px;margin:4px 0">subtractive: baseline noise → top-down inhibition sculpts coherent activation pattern. «Image» = что не подавилось. Каждая точка — unit. Угол = фаза, яркость = activation, цвет E/I (cyan/coral).</p>
+          <svg id="cortical-circle" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:320px;display:block;margin:8px auto">
+            <circle cx="0" cy="0" r="90" fill="none" stroke="#1a1f30" stroke-width="0.5"/>
+            <circle cx="0" cy="0" r="60" fill="none" stroke="#1a1f30" stroke-width="0.3"/>
+            <circle cx="0" cy="0" r="30" fill="none" stroke="#1a1f30" stroke-width="0.3"/>
+            <line x1="-100" y1="0" x2="100" y2="0" stroke="#1a1f30" stroke-width="0.3"/>
+            <line x1="0" y1="-100" x2="0" y2="100" stroke="#1a1f30" stroke-width="0.3"/>
+            <g id="cortical-dots"></g>
+            <circle id="cortical-mean" cx="0" cy="0" r="2.5" fill="#fbbf24" opacity="0.85"/>
+          </svg>
           <div class="cortical-metrics">
             <div class="phase-metric">
               <span class="metric-label">Active units</span>

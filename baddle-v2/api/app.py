@@ -376,6 +376,28 @@ def api_memory_timeline():
     })
 
 
+@app.route("/api/cortical/snapshot", methods=["GET"])
+def api_cortical_snapshot():
+    """Raw cortical_resonator state — phases + activation per unit.
+
+    For real-time visualization: 64 dots placed at phase angles на circle,
+    activation maps к opacity + size. Excitatory vs inhibitory differs
+    color (E cyan, I coral) — Dale's law colored.
+    """
+    rt = get_runtime()
+    cr = rt.substrate.cortical_resonator
+    return jsonify({
+        "n_units": int(cr.n_units),
+        "subtractive": bool(cr.subtractive),
+        "phases": cr.phases.tolist(),
+        "activation": cr.activation.tolist(),
+        "is_excitatory": cr.is_excitatory.tolist(),
+        "coherence": float(cr.coherence()),
+        "active_units": int(cr.active_unit_count()),
+        "active_coherence": float(cr.active_coherence()),
+    })
+
+
 @app.route("/api/thinking-stream", methods=["GET"])
 def api_thinking_stream():
     """Aggregate substrate's continuous mental activity.

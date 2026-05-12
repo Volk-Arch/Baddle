@@ -661,6 +661,7 @@ async function loadWave() {
     const mtD = await mtR.json();
     lastMemoryTimeline = mtD.entries || [];
     renderMemoryTimeline();
+    loadCorticalCircle();
   } catch (e) { console.error(e); }
 }
 
@@ -863,6 +864,55 @@ function renderCortical(c) {
   if (active) active.textContent = `${c.active_units || 0} / ${n}`;
   if (coh) coh.textContent = typeof c.coherence === 'number' ? c.coherence.toFixed(3) : '—';
   if (actCoh) actCoh.textContent = typeof c.active_coherence === 'number' ? c.active_coherence.toFixed(3) : '—';
+}
+
+async function loadCorticalCircle() {
+  try {
+    const r = await fetch('/api/cortical/snapshot');
+    const d = await r.json();
+    renderCorticalCircle(d);
+  } catch (e) { console.error(e); }
+}
+
+function renderCorticalCircle(d) {
+  const dots = document.getElementById('cortical-dots');
+  if (!dots) return;
+  const phases = d.phases || [];
+  const activation = d.activation || [];
+  const is_e = d.is_excitatory || [];
+  const radius = 90;
+  const parts = [];
+  let sumX = 0, sumY = 0, n = 0;
+  for (let i = 0; i < phases.length; i++) {
+    const a = phases[i];
+    const x = Math.cos(a) * radius;
+    const y = Math.sin(a) * radius;
+    const act = Math.max(0, Math.min(1, activation[i] || 0));
+    const r = act * 3 + 0.8;
+    const color = is_e[i] ? '#22d3ee' : '#fb7185';
+    const opacity = (0.15 + act * 0.85).toFixed(2);
+    parts.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="${color}" opacity="${opacity}"/>`);
+    // Active units contribute к mean phase indicator
+    if (act > 0.3) {
+      sumX += Math.cos(a) * act;
+      sumY += Math.sin(a) * act;
+      n += act;
+    }
+  }
+  dots.innerHTML = parts.join('');
+  // Mean phase indicator — gold dot inside circle, radial position = R magnitude
+  const meanEl = document.getElementById('cortical-mean');
+  if (meanEl) {
+    if (n > 0) {
+      const meanX = (sumX / n) * radius * 0.6;
+      const meanY = (sumY / n) * radius * 0.6;
+      meanEl.setAttribute('cx', meanX.toFixed(1));
+      meanEl.setAttribute('cy', meanY.toFixed(1));
+      meanEl.setAttribute('opacity', '0.85');
+    } else {
+      meanEl.setAttribute('opacity', '0');
+    }
+  }
 }
 
 function renderWaveEvents() {
@@ -1385,3 +1435,11 @@ setInterval(() => {
 setInterval(() => {
   loadThinkingStream();
 }, 2000);
+
+// Poll cortical activation circle every 400ms when Wave tab visible.
+// 64 dots × phase × activation — substrate sculpting visible live.
+setInterval(() => {
+  if (typeof currentTab === 'string' && currentTab === 'wave') {
+    loadCorticalCircle();
+  }
+}, 400);
