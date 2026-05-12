@@ -59,7 +59,10 @@ class Runtime:
         et al 2024 paradigm (baseline noise sculpted by top-down inhibition).
         Set False для additive / V1 paradigm.
         """
-        self.substrate = Substrate.fresh(subtractive_cortex=subtractive_cortex)
+        self.substrate = Substrate.fresh(
+            subtractive_cortex=subtractive_cortex,
+            sync_time_to_now=True,
+        )
         self.sensor_stream = SensorStream()
         self.graph = ActionGraph()
         self.text_encoder = TextEncoder()  # lazy model load
@@ -95,6 +98,10 @@ class Runtime:
         # Goals deadline polling — wall-clock check каждые N ticks
         self._last_goal_deadline_check_ts: float = -float("inf")
         self.goal_deadline_check_interval_sec: float = 60.0
+        # TimeWaves wall-clock resync — substrate's tick_seconds advance
+        # не равен wall-clock seconds (ticks faster или slower depending
+        # на load). Periodic resync compensates drift.
+        self._timewaves_resync_every_n_ticks: int = 100
         # V1 dashboard «Last consolidation» surface (collapse run timestamp)
         self._last_collapse_ts: Optional[float] = None
         self._last_collapse_summary: dict = {}
@@ -287,6 +294,14 @@ class Runtime:
     def tick(self, n: int = 1) -> None:
         """Run N integrated ticks (predict + step + Generator + Dispatcher + DMN)."""
         for _ in range(n):
+            # Resync timewaves к wall-clock — compensates tick-vs-realtime drift
+            if (self.loop.tick_count
+                    % self._timewaves_resync_every_n_ticks == 0):
+                try:
+                    self.substrate.timewaves.resync_to_wall_clock()
+                except Exception:
+                    pass
+
             # Curiosity — unified explore trigger (replaces DMN idle probe).
             # Composes posterior variance + idle + PE plateau into one score.
             # Gate on _llm_active() — scout fires LLM, без api_key socket hangs.
