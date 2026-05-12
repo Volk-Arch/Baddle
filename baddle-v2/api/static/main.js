@@ -424,17 +424,21 @@ function chipTooltip(category, value) {
 }
 
 function renderChips(s) {
+  const cur = s.curiosity || {};
+  const curScore = typeof cur.score === 'number' ? `${Math.round(cur.score * 100)}%` : '—';
+  const curMeta = `idle ${Math.round(cur.idle_seconds || 0)}s · ${cur.explore_count || 0} explored`;
   const chips = [
     ['chip-named-state', 'named_state', s.named_state],
     ['chip-activity-zone', 'activity_zone', s.activity_zone],
     ['chip-origin', 'origin', s.origin],
     ['chip-horizon', 'horizon', s.horizon],
+    ['chip-curiosity', 'curiosity', curScore, curMeta],
   ];
-  for (const [id, category, value] of chips) {
+  for (const [id, category, value, tooltipExtra] of chips) {
     const el = document.getElementById(id);
     if (!el || value === undefined) continue;
     el.textContent = value;
-    el.title = chipTooltip(category, value);
+    el.title = tooltipExtra || chipTooltip(category, value);
   }
 }
 

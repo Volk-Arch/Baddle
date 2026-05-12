@@ -994,103 +994,7 @@ main > section:hover { border: none; }
   margin: 4px 0 0;
 }
 
-/* ── TaskTracker panel ──────────────────────────────────────────────── */
-
-.briefings-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 12px;
-}
-.briefing-btn {
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--text-muted);
-  padding: 6px 14px;
-  border-radius: 6px;
-  font-size: 12px;
-  cursor: pointer;
-  box-shadow: none;
-}
-.briefing-btn:hover {
-  background: var(--bg-elev-2);
-  color: var(--text);
-  border-color: var(--border-strong);
-  transform: none;
-}
-#briefings-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.briefing-card {
-  background: rgba(0, 0, 0, 0.25);
-  border-radius: 8px;
-  padding: 12px 14px;
-  border-left: 3px solid;
-  position: relative;
-}
-.briefing-card.kind-morning { border-left-color: var(--accent-warm); }
-.briefing-card.kind-evening { border-left-color: #a78bfa; }
-.briefing-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 6px;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
-  color: var(--text-dim);
-}
-.briefing-kind { font-weight: 600; }
-.briefing-card.kind-morning .briefing-kind { color: var(--accent-warm); }
-.briefing-card.kind-evening .briefing-kind { color: #a78bfa; }
-.briefing-text {
-  font-size: 13px;
-  color: var(--text);
-  line-height: 1.6;
-}
-.briefing-summary {
-  margin-top: 6px;
-  font-size: 10px;
-  color: var(--text-faint);
-}
-
-.tracker-card {
-  background: linear-gradient(135deg, var(--bg-elev) 0%, var(--bg-elev-2) 100%) !important;
-  border-color: var(--border-strong) !important;
-}
-.tt-current {
-  font-size: 16px;
-  color: var(--text);
-  padding: 14px 16px;
-  background: rgba(0, 0, 0, 0.25);
-  border-radius: 8px;
-  border-left: 3px solid var(--accent-2);
-  margin-bottom: 12px;
-  font-weight: 500;
-  min-height: 48px;
-  display: flex;
-  align-items: center;
-}
-.tt-current.empty {
-  color: var(--text-faint);
-  font-weight: normal;
-  border-left-color: var(--border);
-  font-style: italic;
-}
-.tt-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.tt-goal-ctx {
-  margin-top: 10px;
-  font-size: 11px;
-  padding: 0 4px;
-}
-
-/* ── Goals + Tasks lists ────────────────────────────────────────────── */
+/* ── Goals list ─────────────────────────────────────────────────────── */
 
 .inline-form {
   display: flex;
@@ -1127,14 +1031,14 @@ main > section:hover { border: none; }
   font-size: 14px;
 }
 
-#goals-list, #tasks-list {
+#goals-list {
   list-style: none;
   padding: 0;
   margin: 0;
   max-height: 360px;
   overflow-y: auto;
 }
-.goal-item, .task-item {
+.goal-item {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 8px;
@@ -1147,7 +1051,7 @@ main > section:hover { border: none; }
   transition: background 0.15s, border-color 0.15s;
   font-size: 12px;
 }
-.goal-item:hover, .task-item:hover {
+.goal-item:hover {
   background: var(--bg-elev-2);
 }
 .gt-text {
@@ -1209,16 +1113,9 @@ main > section:hover { border: none; }
   background: var(--bg-elev-2);
   color: var(--text-dim);
 }
-.status-tag.open { color: var(--accent); }
-.status-tag.scheduled { color: var(--accent); }
-.status-tag.in_progress {
-  color: var(--accent-2);
-  background: rgba(34, 211, 238, 0.15);
-}
+.status-tag.active { color: var(--accent); }
 .status-tag.done { color: var(--positive); }
-.status-tag.abandoned { color: var(--negative); }
-.status-tag.deferred { color: var(--accent-warm); }
-.status-tag.backlog { color: var(--text-dim); }
+.status-tag.missed { color: var(--negative); }
 
 /* ── Placeholder ────────────────────────────────────────────────────── */
 
