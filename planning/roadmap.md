@@ -203,38 +203,35 @@ dynamics healthy: chem differentiated, balance в [0.5, 1.5] corridor.
 ## 🛡 Companion paradigm gap-closure (load-bearing per spec)
 
 Pulling architecture closer к `docs/wave-paradigm.md` + `docs/resonance-model.md`
-+ `docs/wave-engine.md`. Layer 1+2 anti-attractor landed; Layers 3+4 plus
++ `docs/wave-engine.md`. Layer 1+2+3 anti-attractor landed; Layer 4 plus
 phase signature universal + biological antenna remain.
 
-### Layer 3 — Active disruption (stuck-pattern triggers) (~150 LOC)
-Когда passive defenses (Layer 1 floors + Layer 2 decay) insufficient, fire
-**escape velocity**: detect stuck pattern + inject counter_wave or novelty.
+### ✅ Layer 3 — Active disruption (LANDED 2026-05-13)
+**StuckPatternDetector** в `core/anti_attractor.py` (~280 LOC + tests).
+Three detection criteria:
+- **Frozen state** — mean L2 step between consecutive state vectors below
+  threshold (sustained N ticks) → state stops moving
+- **Silent waves** — wave_observer event rate < threshold (sustained) →
+  mono-attractor lock, substrate stops switching loops
+- **Overconfident posteriors** — avg posterior variance very small AND avg
+  |mean − prior| > threshold → confidently converged на deviant attractor
 
-**Detection criteria** (any one fires):
-- `mode_oscillation_frequency < threshold` for `> N hours`
-  (substrate stops switching loops — mono-attractor lock)
-- `autocorrelation of state vector > 0.85 sustained 20+ minutes`
-  (state stops moving — frozen)
-- `posterior variance shrinking monotonically across N updates`
-  (overconfidence в single attractor)
+Context gating: flow detection (high coherence + balance в healthy corridor
+[0.5, 1.5]) blocks fire — deep focus structurally similar to stuck.
 
-**Context gating** (избегать false-positive в healthy deep focus):
-- stuck + negative valence + low arousal = depression-like → disrupt
-- stuck + flat valence + low arousal = apathy-like → disrupt
-- stuck + flow markers (high coherence + posterior balance) = deep focus → DO NOT interrupt
+Reason classification: `depression_like` (low valence + low arousal),
+`apathy_like` (low arousal only), `stuck_attractor` (other).
 
-**Action**: trigger `counter_wave_layer.inject_offset` OR
-`phase_dynamics.perturb_K(magnitude=0.2)` — bias offset / phase shift
-к break attractor. Per spec: «inversion not pressure» — counter-wave
-180°-phase, не amplitude amplification.
+Action: silent → **novelty** (perturb_K magnitude=0.2, stronger than G8 0.1),
+otherwise **counter_wave** (existing CounterWaveLayer bias offset).
 
-**Files:**
-- `core/anti_attractor.py` (new) — `StuckPatternDetector` class
-- `core/main_loop.py` — call detector каждые N ticks, fire intervention
-- `process/counter_wave.py` (existing) — extend с stuck-trigger signal
-- `tests/test_anti_attractor.py` — synthetic stuck-pattern scenarios
+Wired в `api/runtime.py.tick` после Generator interventions. Emits via
+existing SSE `intervention` event с `source="stuck_detector"` +
+`reason` payload. State snapshot exposes `stuck_observation` for UI.
 
-**Spec source**: `docs/wave-paradigm.md` § «Layer 3 — Active disruption».
+`pattern_health_score()` available для future asymmetric coupling work.
+
+15 unit + e2e tests passing. Total sweep 624/624 ~37s.
 
 ### Layer 4 — Outcome-driven Hebbian (Power loop closure) (~100 LOC)
 Substrate's success metric = **user's actual goal completion rate**, не
@@ -528,9 +525,10 @@ body phases properly Kuramoto-bounded + chem/aux clamped.
 - **Long-run drift validation** — 30-60min automated с metrics. Calibration.
 - **Cortical activation calibration** — sometimes 0/64 active (after heavy
   chat input). Inhibition normalization may need finer tuning.
-- **Companion gap-closure** — Layer 3 (active disruption) + Layer 4
-  (outcome-driven) + phase signature universal + biological antenna —
-  см. § «Companion paradigm gap-closure» section выше
+- **Companion gap-closure remainder** — Layer 4 (outcome-driven) + phase
+  signature universal + biological antenna + asymmetric coupling +
+  Q-factor/aperture + System 1/2 + counter-wave R-C alignment.
+  Layer 3 closed 2026-05-13. См. § «Companion paradigm gap-closure» section выше
 
 ---
 
@@ -562,7 +560,7 @@ body phases properly Kuramoto-bounded + chem/aux clamped.
      constellation** (PCA 2D map текстовых memory entries)
    - 🔊 audio + 🎙 mic (WebSocket stream 10Hz)
 6. Pick next direction. Top priorities by spec alignment:
-   - **Layer 3 active disruption** (~150 LOC) — completes anti-attractor stack
+   - ~~Layer 3 active disruption~~ — **LANDED 2026-05-13** (StuckPatternDetector)
    - **Layer 4 outcome-driven Hebbian** (~100 LOC) — closes Power loop
    - **Phase signature universal address** (~200 LOC) — cross-subsystem resonance
    - **Biological antenna** (~150 LOC) — companion's outside view

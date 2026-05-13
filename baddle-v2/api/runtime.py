@@ -15,6 +15,7 @@ from typing import Any, Optional
 
 from adapters.hrv_simulator import HRVSimulator
 from adapters.text import TextEncoder
+from core.anti_attractor import StuckPatternDetector
 from core.main_loop import MainLoop
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
 from core.posteriors import bias_from_posteriors
@@ -23,7 +24,7 @@ from core.soul import Substrate
 from memory.graph import ActionGraph
 from process.counter_wave import CounterWaveLayer
 from process.dispatcher import (
-    Dispatcher, _WAVE_EVENT_URGENCY, signal_from_wave_event,
+    Dispatcher, Signal, _WAVE_EVENT_URGENCY, signal_from_wave_event,
 )
 from process.curiosity import CuriosityState, should_explore
 from process.generator import Generator
@@ -100,6 +101,12 @@ class Runtime:
         self.counter_wave = CounterWaveLayer()
         self.dispatcher = Dispatcher(graph=self.graph)
         self.generator = Generator()
+        # Layer 3 active disruption — detects stuck patterns (frozen state /
+        # silent waves / overconfident posteriors) + emits intervention.
+        # Passive defenses (Layer 1 floors + Layer 2 decay) prevent capture
+        # via clamps; Layer 3 fires escape velocity когда они insufficient.
+        # См. core/anti_attractor.py docstring + docs/wave-paradigm.md § Layer 3.
+        self.stuck_detector = StuckPatternDetector()
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         self.loop = MainLoop(
             substrate=self.substrate,
@@ -383,6 +390,8 @@ class Runtime:
         self._last_collapse_summary = {}
         self._last_rem_run_ts = -float("inf")
         self._last_rem_summary = {}
+        # Reset Layer 3 detector buffers — fresh substrate has no stuck history
+        self.stuck_detector = StuckPatternDetector()
         return {"ok": True}
 
     def persistence_status(self) -> dict[str, Any]:
@@ -710,12 +719,63 @@ class Runtime:
                 self.dispatcher.receive(sig)
                 self._recent_interventions.append({
                     "ts": sig.ts, "kind": sig.kind, "urgency": sig.urgency,
+                    "source": sig.source,
                 })
                 self._emit_event("intervention", {
                     "intervention_kind": sig.kind,
                     "urgency": float(sig.urgency),
                     "loop_ts": float(sig.ts),
+                    "source": sig.source,
                 })
+
+            # Layer 3 active disruption — state-vector / event-rate /
+            # posterior-overconfidence detector. Independent от Generator's
+            # PE-based G1/G8 (which fire от prediction error). Layer 3 sees
+            # different stuck signature (frozen state, silent waves, locked-in
+            # posteriors) + classifies depression/apathy/generic + skips flow.
+            _coh_hist = self.substrate.wave_observer._coh_history
+            _last_coh = float(_coh_hist[-1]) if _coh_hist else 0.0
+            stuck = self.stuck_detector.observe(
+                state=self.loop.state,
+                posteriors=self.substrate.posteriors,
+                n_events_this_tick=len(result["events"]),
+                ts=self.loop.ts,
+                coherence=_last_coh,
+            )
+            if stuck is not None:
+                stuck_sig = Signal(
+                    kind=stuck.kind,
+                    ts=stuck.ts,
+                    urgency=stuck.urgency,
+                    context={
+                        "reason": stuck.reason,
+                        "layer": 3,
+                        **stuck.context,
+                    },
+                    source="stuck_detector",
+                )
+                self.counter_wave.apply_signal(stuck_sig, self.substrate)
+                if stuck.kind == "novelty":
+                    # Layer 3 spec: perturb_K magnitude=0.2 (stronger than G8's
+                    # 0.1) — Layer 3 fires когда passive defenses insufficient,
+                    # need более decisive kick.
+                    self.substrate.phase_dynamics.perturb_K(magnitude=0.2)
+                self.dispatcher.receive(stuck_sig)
+                self._recent_interventions.append({
+                    "ts": stuck.ts,
+                    "kind": stuck.kind,
+                    "urgency": stuck.urgency,
+                    "reason": stuck.reason,
+                    "source": "stuck_detector",
+                })
+                self._emit_event("intervention", {
+                    "intervention_kind": stuck.kind,
+                    "urgency": float(stuck.urgency),
+                    "loop_ts": float(stuck.ts),
+                    "source": "stuck_detector",
+                    "reason": stuck.reason,
+                })
+
             for evt in result["events"]:
                 self.dispatcher.receive(signal_from_wave_event(evt))
                 # Surface text from recall events — V1 bidirectional bridge
@@ -1774,6 +1834,7 @@ class Runtime:
             },
             "recent_events": list(self._recent_events[-15:]),
             "recent_interventions": list(self._recent_interventions[-5:]),
+            "stuck_observation": self.stuck_detector.last_observation(),
             "graph_nodes": len(self.graph.nodes),
             "phase_memory": len(self.substrate.phase_memory),
             "dispatcher_signals": self.dispatcher.stats(),
