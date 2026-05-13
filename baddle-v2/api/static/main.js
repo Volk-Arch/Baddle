@@ -2031,49 +2031,8 @@ if (mixerBtn) {
 const micState = {
   stream: null, ctx: null, analyser: null, source: null,
   timerId: null, vuId: null, running: false,
-  recognition: null, sttActive: false,
+  voiceMemoryCounter: 0,  // store phase snapshot каждые N POST cycles
 };
-
-// Web Speech API — Russian transcription of mic. Each final transcript
-// triggers wave-only chat → user's voice becomes substrate's text-bound
-// memory. Browser-dependent: Chrome / Edge full support, Firefox limited.
-function _ensureSTT() {
-  if (micState.recognition) return micState.recognition;
-  const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Ctor) {
-    console.warn('Web Speech API not supported in this browser');
-    return null;
-  }
-  const recog = new Ctor();
-  recog.continuous = true;
-  recog.interimResults = false;
-  recog.lang = 'ru-RU';
-  recog.onresult = async (event) => {
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      if (!event.results[i].isFinal) continue;
-      const transcript = event.results[i][0].transcript.trim();
-      if (transcript.length < 2) continue;
-      // Substrate hears the words — feed как wave-only chat (учится +
-      // walks через память + говорит back).
-      try {
-        sendChat(transcript);
-      } catch (e) { console.error('STT → chat failed', e); }
-    }
-  };
-  recog.onerror = (e) => {
-    if (e.error !== 'no-speech' && e.error !== 'aborted') {
-      console.warn('STT error:', e.error);
-    }
-  };
-  recog.onend = () => {
-    // Auto-restart если still active (Chrome shuts down periodically)
-    if (micState.sttActive) {
-      try { recog.start(); } catch (e) { /* may throw if already running */ }
-    }
-  };
-  micState.recognition = recog;
-  return recog;
-}
 
 async function startMic() {
   const btn = document.getElementById('mic-toggle');
@@ -2116,11 +2075,15 @@ async function startMic() {
       const sampled = new Array(buffer.length / 2);
       for (let i = 0; i < sampled.length; i++) sampled[i] = buffer[i * 2];
       inFlight = true;
+      // Every 5th POST cycle (~3s) ask backend store phase_memory snapshot
+      // — substrate's «voice memory» pattern. Pure wave path, no STT.
+      micState.voiceMemoryCounter = (micState.voiceMemoryCounter + 1) % 5;
+      const storeMemory = (micState.voiceMemoryCounter === 0);
       try {
         const r = await fetch('/api/sensor/audio', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({waveform: sampled}),
+          body: JSON.stringify({waveform: sampled, store_memory: storeMemory}),
         });
         if (r.ok) {
           // Brief gold flash — visible signal that mic data reached substrate
@@ -2134,13 +2097,6 @@ async function startMic() {
     icon.textContent = '🎤';
     btn.classList.add('is-on');
     btn.title = 'Substrate слышит микрофон — клик чтобы выключить';
-    // Start STT — substrate transcribes Russian speech → wave-only chat
-    // → text-bound память (substrate буквально учится твоим словам).
-    const recog = _ensureSTT();
-    if (recog) {
-      micState.sttActive = true;
-      try { recog.start(); } catch (e) { /* may throw if already started */ }
-    }
   } catch (e) {
     btn.classList.add('is-error');
     icon.textContent = '🚫';
@@ -2162,11 +2118,6 @@ function stopMic() {
   if (micState.ctx) { micState.ctx.close(); micState.ctx = null; }
   micState.source = micState.analyser = null;
   micState.running = false;
-  // Stop STT
-  if (micState.recognition && micState.sttActive) {
-    micState.sttActive = false;
-    try { micState.recognition.stop(); } catch (e) {}
-  }
   icon.textContent = '🎙';
   btn.classList.remove('is-on');
   btn.title = 'Передать звук микрофона substrate';

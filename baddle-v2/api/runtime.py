@@ -459,17 +459,21 @@ class Runtime:
             )
             # Remaining slot positions keep previous values (no zero-clobber)
 
-    def feed_audio(self, waveform: "np.ndarray") -> dict:
+    def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:
         """V1 audio path — waveform → cortical resonator slot [11, 19) +
-        gentle body blend.
+        gentle body blend + optional phase_memory snapshot.
 
         Encodes 6 lightweight spectral features (energy, variance, centroid,
         ZCR, rolloff, spread) + 2 cross-terms → 8 phases. First 3 phases ALSO
-        blended в body (~15%) — substrate's body state responds к mic input,
-        chat wave_walk retrievals reflect mic context. Без этого body
-        evolved independently от cortical, mic не affecting chat.
+        blended в body (~15%) — substrate's body state responds к mic input.
 
-        Returns: {"slot_start", "slot_end", "phases", "body_blend"}.
+        store_memory=True: additionally store body+timewaves phases as
+        phase_memory entry с source="voice", text=«голос HH:MM». User's
+        actual voice waves stored verbatim — substrate retrieves через
+        phase similarity без STT/text intermediate (pure wave learning).
+
+        Returns: {"slot_start", "slot_end", "phases", "body_blend",
+                  "stored_memory": bool}.
         """
         import numpy as _np
         try:
@@ -496,11 +500,35 @@ class Runtime:
         except Exception:
             pass
 
+        # Optionally store as phase_memory entry — substrate's «voice
+        # memory». No semantic text — just the body's phase pattern at
+        # moment of hearing. Retrievable через similarity later.
+        stored_memory = False
+        if store_memory:
+            try:
+                import datetime as _dt
+                tw_phases = self.substrate.timewaves.phases()
+                combined = _np.concatenate([self.loop.state.body, tw_phases])
+                clk = self.substrate.timewaves.decoded_clock()
+                label = f"голос {clk['clock_str']}"
+                self.substrate.phase_memory.add(
+                    combined, ts=float(self.loop.ts),
+                    context={
+                        "text": label,
+                        "source": "voice",
+                        "kind": "voice_fragment",
+                    },
+                )
+                stored_memory = True
+            except Exception:
+                pass
+
         return {
             "slot_start": start,
             "slot_end": end,
             "phases": phases.tolist(),
             "body_blend": body_blend,
+            "stored_memory": stored_memory,
         }
 
     def _llm_active(self) -> bool:

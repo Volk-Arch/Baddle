@@ -341,8 +341,9 @@ def api_sensor_audio():
         wf = _np.asarray(waveform, dtype=float)
     except Exception as e:
         return jsonify({"ok": False, "error": f"invalid waveform: {e}"}), 400
+    store_memory = bool(data.get("store_memory", False))
     rt = get_runtime()
-    result = rt.feed_audio(wf)
+    result = rt.feed_audio(wf, store_memory=store_memory)
     return jsonify({"ok": True, **result})
 
 

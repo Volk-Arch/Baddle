@@ -832,10 +832,14 @@ class BaddleAudio {
         }
         const phases = items[i].phases || [];
         const text = items[i].text || '';
-        // Prefer phoneme-driven speakText когда есть text — substrate
-        // pronounces actual words. Fallback к pent melody speakPhrase
-        // если text empty.
-        if (text && text.trim().length > 0) {
+        const source = items[i].source || '';
+        // Voice memories (source="voice") — no semantic text, just stored
+        // phase pattern. Play through speakPhrase (pent melody) — substrate
+        // «echoes» recalled wave fragment без TTS.
+        // Text-bound memories — phoneme formant synth pronounces words.
+        if (source === 'voice') {
+          await this.speakPhrase(phases);
+        } else if (text && text.trim().length > 0) {
           await this.speakText(text, phases);
         } else {
           await this.speakPhrase(phases);
