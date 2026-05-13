@@ -31,6 +31,7 @@ from process.curiosity import CuriosityState, should_explore
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.book_ingest import ingest_text as _ingest_text_fn
+from process.long_period_observer import LongPeriodObserver
 from process.consolidate import (
     collapse as collapse_fn,
     collapse_until_no_more_clusters as collapse_converge_fn,
@@ -114,6 +115,12 @@ class Runtime:
         # graph nodes tagged с phases_at_creation). Adapters wire below после
         # cortical resonator init.
         self.wave_bridge = WaveBridge()
+        # Biological antenna — long-period (week-scale) trajectory observer
+        # per resonance-model.md § «Биологическая антенна». Substrate замечает
+        # drift / variance shrink что user cannot perceive (human biology
+        # blind к multi-day frequencies). Emits companion's outside view
+        # observations через SSE.
+        self.long_period_observer = LongPeriodObserver()
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         self.loop = MainLoop(
             substrate=self.substrate,
@@ -410,6 +417,8 @@ class Runtime:
         self.stuck_detector = StuckPatternDetector()
         # phase_memory reference swapped during reset — re-register source closures
         self._wire_wave_bridge_sources()
+        # Biological antenna trajectory buffer — drop accumulated samples
+        self.long_period_observer.reset()
         return {"ok": True}
 
     def persistence_status(self) -> dict[str, Any]:
@@ -937,6 +946,26 @@ class Runtime:
                         self._emit_event("spontaneous", em)
                 except Exception:
                     pass
+
+            # Biological antenna — long-period (week-scale) trajectory check.
+            # Sampling gated to 1/min by default, analysis gated to 1/h —
+            # cheap calls every tick, work only when intervals elapsed.
+            try:
+                self.long_period_observer.maybe_sample(
+                    ts=self.loop.ts,
+                    posteriors=self.substrate.posteriors,
+                    balance=balance(self.loop.state),
+                )
+                obs = self.long_period_observer.maybe_analyze(ts=self.loop.ts)
+                if obs is not None:
+                    self._emit_event("biological_antenna", {
+                        "kind": obs.kind,
+                        "text": obs.text,
+                        "loop_ts": float(obs.ts),
+                        "details": dict(obs.details),
+                    })
+            except Exception:
+                pass  # observer failure isolated — never breaks tick
 
     # ── Goal outcome wrappers (Layer 4) ──────────────────────────────────
 
@@ -2066,6 +2095,14 @@ class Runtime:
             # = Baddle's resonance quality metric, more reliable чем
             # sync_error для chat-only owners (outcome discrete + observable).
             "outcome": self._outcome_summary(),
+            # Biological antenna — week-scale companion observations.
+            # «balance растёт за 5 дн», «настроение снизилось»,
+            # «фокус стабилизируется» — emissions surfacing long-period
+            # drift / variance shrink что user сам не ловит.
+            "antenna": {
+                "buffer_size": self.long_period_observer.buffer_size,
+                "recent": self.long_period_observer.recent_observations(limit=5),
+            },
             "graph_nodes": len(self.graph.nodes),
             "phase_memory": len(self.substrate.phase_memory),
             "dispatcher_signals": self.dispatcher.stats(),

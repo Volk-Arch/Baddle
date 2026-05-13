@@ -171,31 +171,44 @@ pathological).
 **Spec source**: `docs/wave-paradigm.md` § «Phase signature as universal
 address space» + § «Brain integrates components через phase coupling».
 
-### Biological antenna emissions — long-period projections (~150 LOC)
-Substrate как **внешний резонатор для длинных волн** что user's biology
-не ловит (week trends, month drifts). Surface этих patterns как
-emission events.
+### ✅ Biological antenna emissions (LANDED 2026-05-13)
+**Long-period (week-scale) trajectory observer** — substrate как external
+resonator для длинных волн что user не ловит.
 
-**Detection mechanism:**
-- TimeWaves phases (circadian/ultradian/infradian) over N-day window
-  → compute EMA / autocorrelation / spectral peaks
-- Posterior trajectories over rolling 7-day buffer
-  → detect drift direction, rate, sustained shifts
-- Examples:
-  - «balance drifting к 1.3 over past 7 days» (companion observation)
-  - «ultradian cycle peak времени смещается на 90 minutes»
-  - «gain posterior tightening — substrate более confident этого pattern»
+— `process/long_period_observer.py` (new, ~280 LOC) — `LongPeriodObserver`:
+  - Per-tick `maybe_sample(ts, posteriors, balance)` — gated by
+    `sample_interval_seconds` (default 60s → ~10080 samples/week)
+  - Per-tick `maybe_analyze(ts)` — gated by `analysis_interval_seconds`
+    (default 3600s) + `emit_cooldown_seconds` (default 1800s)
+  - Rolling buffer cap 20000 samples; window default 7 days
+  - 3 observation kinds (precedence order):
+    - `balance_drift` — chem balance shift ≥ 0.3 over window
+    - `axis_drift` — single posterior mean shift ≥ 0.15 (picks max delta)
+    - `variance_shrink` — `cur_var / initial_var < 0.5` (substrate
+      more confident этого pattern)
+  - Russian-language observation text («баланс растёт за последние 5 дн»,
+    «фокус снизился», «настроение стабилизируется»). Axis labels mapped
+    к РУ: gain→фокус, valence→настроение, aperture→возбуждение, etc.
+  - `recent_observations(limit)` newest-first для UI surface
 
-**Emission format**: textual «substrate's outside view» — short companion
-comment в thinking-stream, не intrusive alert. Substrate's perspective.
+— `api/runtime.py`:
+  - `self.long_period_observer = LongPeriodObserver()` init
+  - Tick hook: `maybe_sample` + `maybe_analyze` after spontaneous check.
+    Try/except isolates observer failures.
+  - `_emit_event("biological_antenna", {kind, text, loop_ts, details})`
+    routed через SSE для frontend
+  - `state_snapshot.antenna = {buffer_size, recent: [...]}` для UI panel
+  - `reset()` clears observer buffer
 
-**Files:**
-- `process/long_period_observer.py` (new) — pattern detector
-- `core/main_loop.py` — call hourly / daily
-- `_emit_event("biological_antenna", {observation: text, ...})` через SSE
-- Frontend: special think-item rendering (👁 icon)
+— `api/app.py GET /api/antenna?limit=20` — recent observations endpoint
 
-**Spec source**: `docs/resonance-model.md` § «Биологическая антенна»;
+— Tests: 18 new в `tests/test_long_period_observer.py`. Coverage: sample
+  gating / analysis gating / min samples / balance drift (+ direction) /
+  axis drift (max delta / direction) / variance shrink (+ floor) /
+  cooldown / observation history / reset / window exclusion / Runtime
+  wiring × 4. Full sweep 676/676 passing 42s.
+
+**Spec source**: `docs/resonance-model.md` § «Биологическая антенна» +
 `docs/wave-paradigm.md` § «Companion's outside view».
 
 ### Q-factor + aperture management (~80 LOC)
@@ -387,7 +400,7 @@ body phases properly Kuramoto-bounded + chem/aux clamped.
    - ~~Layer 3 active disruption~~ — **LANDED 2026-05-13** (StuckPatternDetector)
    - ~~Layer 4 outcome-driven Hebbian~~ — **LANDED 2026-05-13** (outcome Hebbian + force_fire)
    - ~~Phase signature universal address~~ — **LANDED 2026-05-13** (WaveBridge.find_resonant)
-   - **Biological antenna** (~150 LOC) — companion's outside view
+   - ~~Biological antenna~~ — **LANDED 2026-05-13** (LongPeriodObserver)
    - **Asymmetric coupling** (~80 LOC) — pattern_health gating Hebbian
    - **F** (real Polar BLE) — physical input modality
    - **H** (daily summary / week trends) — embodied diary UX

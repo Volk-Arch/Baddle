@@ -1001,6 +1001,24 @@ def api_goals_miss(goal_id: int):
     return jsonify({"ok": get_runtime().miss_goal(goal_id)})
 
 
+@app.route("/api/antenna", methods=["GET"])
+def api_antenna():
+    """Biological antenna — recent long-period observations (companion's
+    outside view).
+
+    Query params:
+      - limit: int (default 20)
+
+    Returns: {"items": [...], "buffer_size": N}.
+    """
+    rt = get_runtime()
+    limit = int(request.args.get("limit", 20))
+    return jsonify({
+        "items": rt.long_period_observer.recent_observations(limit=limit),
+        "buffer_size": rt.long_period_observer.buffer_size,
+    })
+
+
 @app.route("/api/resonant", methods=["GET"])
 def api_resonant():
     """Phase signature universal — cross-subsystem coherence query.
