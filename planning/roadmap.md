@@ -37,7 +37,7 @@
 Pulling architecture closer к `docs/wave-paradigm.md` + `docs/resonance-model.md`
 + `docs/wave-engine.md`. **All 4 anti-attractor layers landed (L1-L4)** +
 phase signature universal + biological antenna + asymmetric coupling +
-Q-factor/aperture. Remaining: System 1/2 + counter-wave R-C alignment.
+Q-factor/aperture + System 1/2. Remaining: counter-wave R-C alignment.
 
 ### ✅ Layer 3 — Active disruption (LANDED 2026-05-13)
 **StuckPatternDetector** в `core/anti_attractor.py` (~280 LOC + tests).
@@ -251,23 +251,35 @@ Resonator quality + geometric cone width surfaced как substrate parameters.
 
 **Spec source**: `docs/resonance-model.md` § «Конус как резонатор».
 
-### Two cognitive contours — System 1/2 explicit (~120 LOC)
-Per resonance-model.md: System 1 = «thousands of weak attractors»
-(background pattern matching), System 2 = «7±2 forced coherent modes»
-(deliberate reasoning).
+### ✅ Two cognitive contours — System 1/2 explicit (LANDED 2026-05-13)
+Per resonance-model.md § «Два контура мышления»: System 1 (cheap parallel
+auto wave events) vs System 2 (LLM-mediated 7±2 capacity per нелинейность
+среды spec).
 
-Currently substrate doesn't distinguish. Could surface:
-- System 1 = автоматические wave events (cheap, parallel)
-- System 2 = scout/pump probes (LLM-mediated, expensive, serial)
+— `process/cognition_load.py` (new, ~140 LOC) — `CognitionLoad`:
+  - Rolling-window event tracker (default 60s window, S2 capacity 7).
+  - `record_system1(ts, kind)` / `record_system2(ts, kind)` — append к deque
+  - `system1_load(now)` / `system2_load(now)` — count in window
+  - `system2_pressure(now)` — load / capacity (clamped к [0, 1])
+  - `should_defer_llm(now, threshold=0.85)` — budget gating helper
+  - `snapshot(now)` — JSON-safe dict с per-kind histograms
 
-Make explicit:
-- `state.system1_load` — count of recent wave events
-- `state.system2_load` — count of LLM probes / pump iterations
-- Visualize separation в UI (cheap vs expensive cognition channels)
+— `api/runtime.py`:
+  - `self.cognition_load = CognitionLoad()` init
+  - `_record_s1(kind)` / `_record_s2(kind)` exception-safe helpers
+  - Hooks (System 1): Generator interventions, stuck_detector emit,
+    wave_observer events, outcome_miss disruption, spontaneous, wave-only
+    chat path
+  - Hooks (System 2): chat:llm, scout_manual, pump_manual, curiosity_scout,
+    g4_wave_probe, rem_emotional
+  - `state_snapshot.cognition` exposes full snapshot
+  - `reset()` clears tracker
 
-Useful for:
-- LLM budget gating («System 2 saturated, defer этот probe»)
-- Cost-aware UX («substrate using deep mode — wait»)
+— Tests: 17 new в `tests/test_cognition_load.py`:
+  * init / record / window aging / pressure / saturation / defer helper /
+    snapshot / reset / runtime wiring × 4
+
+— Full sweep 717/717 passing 43.4s (was 700).
 
 **Spec source**: `docs/resonance-model.md` § «Два контура мышления».
 
@@ -388,10 +400,10 @@ body phases properly Kuramoto-bounded + chem/aux clamped.
 - **Long-run drift validation** — 30-60min automated с metrics. Calibration.
 - **Cortical activation calibration** — sometimes 0/64 active (after heavy
   chat input). Inhibition normalization may need finer tuning.
-- **Companion gap-closure remainder** — System 1/2 explicit +
-  counter-wave R-C alignment. L1-L4 anti-attractor stack + phase signature
-  + biological antenna + asymmetric coupling + Q-factor/aperture fully
-  landed 2026-05-13. См. § «Companion paradigm gap-closure» section выше
+- **Companion gap-closure remainder** — counter-wave R-C alignment only.
+  L1-L4 anti-attractor stack + phase signature + biological antenna +
+  asymmetric coupling + Q-factor/aperture + System 1/2 all landed
+  2026-05-13. См. § «Companion paradigm gap-closure» section выше
 
 ---
 

@@ -33,6 +33,7 @@ from process.curiosity import CuriosityState, should_explore
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.book_ingest import ingest_text as _ingest_text_fn
+from process.cognition_load import CognitionLoad
 from process.long_period_observer import LongPeriodObserver
 from process.consolidate import (
     collapse as collapse_fn,
@@ -123,6 +124,10 @@ class Runtime:
         # blind к multi-day frequencies). Emits companion's outside view
         # observations через SSE.
         self.long_period_observer = LongPeriodObserver()
+        # System 1/2 cognition load tracker — per resonance-model.md §
+        # «Два контура мышления». System 1 = automatic wave events; System 2
+        # = LLM probes. Surfaced для UI cost-awareness + LLM budget gating.
+        self.cognition_load = CognitionLoad()
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         self.loop = MainLoop(
             substrate=self.substrate,
@@ -421,6 +426,8 @@ class Runtime:
         self._wire_wave_bridge_sources()
         # Biological antenna trajectory buffer — drop accumulated samples
         self.long_period_observer.reset()
+        # System 1/2 cognition load — drop event history
+        self.cognition_load.reset()
         return {"ok": True}
 
     def persistence_status(self) -> dict[str, Any]:
@@ -682,6 +689,8 @@ class Runtime:
                     )
                     if new_ids:
                         self.curiosity.mark_explored(self.loop.ts)
+                    # System 2 event — autonomous LLM scout fired
+                    self._record_s2("curiosity_scout")
                 except Exception:
                     pass
 
@@ -725,6 +734,9 @@ class Runtime:
                         health_score=self._current_pattern_health(),
                     )
                     self._last_rem_run_ts = self.loop.ts
+                    # System 2 event — REM emotional pump fires LLM
+                    if self._llm_active():
+                        self._record_s2("rem_emotional")
             except Exception:
                 pass  # don't break tick chain
 
@@ -767,6 +779,8 @@ class Runtime:
                     "loop_ts": float(sig.ts),
                     "source": sig.source,
                 })
+                # System 1 — Generator intervention (cheap automatic)
+                self._record_s1(f"intervention:{sig.kind}")
 
             # Layer 3 active disruption — state-vector / event-rate /
             # posterior-overconfidence detector. Independent от Generator's
@@ -815,6 +829,8 @@ class Runtime:
                     "source": "stuck_detector",
                     "reason": stuck.reason,
                 })
+                # System 1 — Layer 3 disruption (automatic)
+                self._record_s1(f"stuck:{stuck.kind}:{stuck.reason}")
 
             for evt in result["events"]:
                 self.dispatcher.receive(signal_from_wave_event(evt))
@@ -841,6 +857,8 @@ class Runtime:
                     "similarity": (evt.context or {}).get("similarity"),
                     "loop_ts": float(evt.ts),
                 })
+                # System 1 — wave events (focus / dissonance / recall) — cheap auto
+                self._record_s1(f"wave:{evt.kind}")
                 # G4 wave-event-triggered LLM probe — fires on dissonance с
                 # urgency > threshold + own cooldown. Reuses scout() pipeline.
                 # Gate on _llm_active() — без api_key HTTP socket times out 30s.
@@ -857,6 +875,8 @@ class Runtime:
                                 self.graph, self.text_encoder, self.llm_gateway,
                                 self.substrate, self.loop.state,
                             )
+                            # System 2 — G4 wave-event-triggered LLM probe
+                            self._record_s2("g4_wave_probe")
                             if nid is not None:
                                 self._last_wave_probe_ts = self.loop.ts
                                 n = self.graph.get_node(nid)
@@ -959,6 +979,8 @@ class Runtime:
                     em = self.spontaneous()
                     if em and em.get("text"):
                         self._emit_event("spontaneous", em)
+                        # System 1 — spontaneous memory emission
+                        self._record_s1("spontaneous")
                 except Exception:
                     pass
 
@@ -1075,12 +1097,16 @@ class Runtime:
             "reason": intervention.reason,
             "goal_id": goal_id,
         })
+        # System 1 — Layer 4 force-disrupt (automatic, не LLM)
+        self._record_s1(f"outcome_miss:{intervention.kind}")
 
     def scout(self) -> list[int]:
         """V1-style convergence: loop scout() until LLM saturates (no novelty
         для consecutive iterations). Returns list of new node ids.
         """
         self._mark_origin("autonomous")
+        # System 2 — manual scout call (multi-iteration LLM)
+        self._record_s2("scout_manual")
         return scout_converge_fn(
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
@@ -1093,6 +1119,8 @@ class Runtime:
         convergence: continues until LLM repeats itself.
         """
         self._mark_origin("autonomous")
+        # System 2 — manual pump call (multi-iteration LLM)
+        self._record_s2("pump_manual")
         return pump_fn(
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
@@ -1683,11 +1711,15 @@ class Runtime:
                 self.streaming_adapter.push_text(wave_response)
             except Exception:
                 pass
+            # System 1 — wave-only chat path (no LLM, pure wave_walk)
+            self._record_s1("chat:wave_only")
             return (wave_response, self.state_snapshot(), response_nid,
                     wave_resonance_lines, wave_resonance_items)
 
         # Fallback к LLM. Pass runtime=self для wave-overlay state prefix
         # (recent recall + today's consolidation) + A3 response budget.
+        # System 2 — LLM chat round (expensive deliberate mode)
+        self._record_s2("chat:llm")
         _u, response_nid, response = self.llm_gateway.chat_and_record(
             text, self.substrate, self.loop.state,
             graph=self.graph, text_encoder=self.text_encoder,
@@ -1978,6 +2010,20 @@ class Runtime:
 
     # ── Phase signature universal address space ──────────────────────────
 
+    def _record_s1(self, kind: str) -> None:
+        """System 1 event — automatic wave/intervention activity."""
+        try:
+            self.cognition_load.record_system1(self.loop.ts, kind)
+        except Exception:
+            pass
+
+    def _record_s2(self, kind: str) -> None:
+        """System 2 event — deliberate LLM-mediated probe."""
+        try:
+            self.cognition_load.record_system2(self.loop.ts, kind)
+        except Exception:
+            pass
+
     def _current_pattern_health(self) -> float:
         """Asymmetric coupling helper — Hebbian lr × pattern_health_score.
 
@@ -2151,6 +2197,10 @@ class Runtime:
                 "buffer_size": self.long_period_observer.buffer_size,
                 "recent": self.long_period_observer.recent_observations(limit=5),
             },
+            # System 1/2 cognition load — per resonance-model.md § «Два
+            # контура мышления». System 1 = automatic wave events; System 2
+            # = LLM probes (7±2 capacity cap per spec нелинейности среды).
+            "cognition": self.cognition_load.snapshot(self.loop.ts),
             "graph_nodes": len(self.graph.nodes),
             "phase_memory": len(self.substrate.phase_memory),
             "dispatcher_signals": self.dispatcher.stats(),
