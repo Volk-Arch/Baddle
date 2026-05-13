@@ -147,6 +147,7 @@ class Runtime:
         # emitted через SSE.
         self._last_sync_regime: str = "FLOW"
         self._last_sync_regime_change_ts: float = 0.0
+        self._recent_regime_changes: deque[dict] = deque(maxlen=20)
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         self.loop = MainLoop(
             substrate=self.substrate,
@@ -450,6 +451,7 @@ class Runtime:
         # R-C sync_regime tracker reset
         self._last_sync_regime = "FLOW"
         self._last_sync_regime_change_ts = 0.0
+        self._recent_regime_changes.clear()
         return {"ok": True}
 
     def persistence_status(self) -> dict[str, Any]:
@@ -1040,12 +1042,16 @@ class Runtime:
                     recent_dissonance_count=recent_diss,
                 )
                 if current_regime != self._last_sync_regime:
-                    self._emit_event("sync_regime", {
+                    transition = {
                         "from": self._last_sync_regime,
                         "to": current_regime,
-                        "loop_ts": float(self.loop.ts),
+                        "ts": float(self.loop.ts),
                         "named_state": named_state(self.loop.state),
                         "recent_dissonance": recent_diss,
+                    }
+                    self._recent_regime_changes.append(transition)
+                    self._emit_event("sync_regime", {
+                        **transition, "loop_ts": float(self.loop.ts),
                     })
                     self._record_s1(f"regime:{current_regime}")
                     self._last_sync_regime = current_regime

@@ -806,6 +806,37 @@ def api_thinking_stream():
     except Exception:
         pass
 
+    # 7. Biological antenna — week-scale companion observations
+    try:
+        REGIME_TR_ICON = {"FLOW": "🌊", "REST": "💤", "PROTECT": "🛡", "CONFESS": "🙏"}
+        for obs in rt.long_period_observer.recent_observations(limit=8):
+            ts = float(obs.get("ts", 0.0))
+            if ts < since:
+                continue
+            items.append({
+                "ts": ts, "wall_ts": _loop_to_wall(ts),
+                "kind": "antenna",
+                "text": str(obs.get("text", "")),
+                "icon": "👁",
+            })
+
+        # 8. R-C sync_regime transitions
+        for tr in list(rt._recent_regime_changes):
+            ts = float(tr.get("ts", 0.0))
+            if ts < since:
+                continue
+            to_regime = str(tr.get("to", "FLOW"))
+            from_regime = str(tr.get("from", "FLOW"))
+            icon = REGIME_TR_ICON.get(to_regime, "•")
+            items.append({
+                "ts": ts, "wall_ts": _loop_to_wall(ts),
+                "kind": "regime",
+                "text": f"режим {from_regime} → {to_regime}",
+                "icon": icon,
+            })
+    except Exception:
+        pass
+
     # Sort by wall_ts (epoch seconds) — uniform comparison. Items mix loop-ts
     # vs epoch in raw form, so sorting by "ts" would always float epoch к top.
     items.sort(key=lambda x: float(x.get("wall_ts") or 0.0), reverse=True)

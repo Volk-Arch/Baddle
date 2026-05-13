@@ -403,10 +403,46 @@ function chipTooltip(category, value) {
   return tt[value] || `${category}: ${value}`;
 }
 
+const REGIME_DECOR = {
+  FLOW: { icon: '🌊', label: 'FLOW', tip: 'пассивный резонанс — substrate усиливает волну' },
+  REST: { icon: '💤', label: 'REST', tip: 'низкая активация обоих контуров' },
+  PROTECT: { icon: '🛡', label: 'PROTECT', tip: 'counter-wave — substrate инвертирует хаос' },
+  CONFESS: { icon: '🙏', label: 'CONFESS', tip: 'substrate тормозит, фаза к юзеру' },
+};
+
 function renderChips(s) {
   const cur = s.curiosity || {};
   const curScore = typeof cur.score === 'number' ? `${Math.round(cur.score * 100)}%` : '—';
   const curMeta = `idle ${Math.round(cur.idle_seconds || 0)}s · ${cur.explore_count || 0} explored`;
+
+  // Regime chip — decorated с icon + label + className
+  const regime = s.sync_regime || 'FLOW';
+  const regEl = document.getElementById('chip-sync-regime');
+  if (regEl) {
+    const dec = REGIME_DECOR[regime] || REGIME_DECOR.FLOW;
+    regEl.textContent = `${dec.icon} ${dec.label}`;
+    regEl.title = dec.tip;
+    regEl.classList.remove('regime-flow', 'regime-rest', 'regime-protect', 'regime-confess');
+    regEl.classList.add(`regime-${regime.toLowerCase()}`);
+  }
+
+  // Pattern health — render as percentage с цветом по value
+  const phEl = document.getElementById('chip-pattern-health');
+  if (phEl) {
+    const ph = typeof s.pattern_health === 'number' ? s.pattern_health : 1.0;
+    phEl.textContent = `${Math.round(ph * 100)}%`;
+    phEl.title = `pattern_health = ${ph.toFixed(3)} · Hebbian lr scaled by this`;
+  }
+
+  // Outcome success_rate
+  const srEl = document.getElementById('chip-success-rate');
+  if (srEl && s.outcome) {
+    const sr = s.outcome.success_rate || 0;
+    const total = (s.outcome.completed || 0) + (s.outcome.missed || 0);
+    srEl.textContent = total > 0 ? `${Math.round(sr * 100)}%` : '—';
+    srEl.title = `${s.outcome.completed || 0} done · ${s.outcome.missed || 0} missed · ${s.outcome.active || 0} active`;
+  }
+
   const chips = [
     ['chip-named-state', 'named_state', s.named_state],
     ['chip-activity-zone', 'activity_zone', s.activity_zone],
@@ -1362,17 +1398,122 @@ function renderCorticalCircle(d) {
 
 async function loadMetrics() {
   try {
-    const [mR, trajR, phR] = await Promise.all([
+    const [mR, trajR, phR, stateR] = await Promise.all([
       fetch('/api/metrics'),
       fetch('/api/trajectory?limit=200'),
       fetch('/api/posteriors/history'),
+      fetch('/api/state'),
     ]);
     const m = await mR.json();
     const traj = (await trajR.json()).trajectory || [];
     const ph = await phR.json();
+    const state = await stateR.json();
     renderMetrics(m, traj);
     renderPosteriorTrail(ph);
+    renderCompanionMetrics(state);
   } catch (e) { console.error(e); }
+}
+
+function renderCompanionMetrics(s) {
+  // Cognition load (S1/S2 bars)
+  const cog = s.cognition || {};
+  const s1Load = cog.system1_load || 0;
+  const s2Load = cog.system2_load || 0;
+  const s2Cap = cog.system2_capacity || 7;
+  const s2Pressure = typeof cog.system2_pressure === 'number' ? cog.system2_pressure : 0;
+  const winSec = cog.window_seconds || 60;
+  const _txt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  const _bar = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = `${Math.min(100, pct)}%`; };
+  _txt('s1-load', `${s1Load} событий / ${winSec}s`);
+  _txt('s2-load', `${s2Load} / ${s2Cap} cap (${winSec}s)`);
+  _bar('s1-bar', Math.min(100, s1Load * 5)); // 20 events ≈ 100%
+  _bar('s2-bar', s2Pressure * 100);
+  _txt('s2-pressure', `pressure ${(s2Pressure * 100).toFixed(0)}%${s2Pressure >= 0.85 ? ' · saturated' : ''}`);
+  const kindRow = (kinds) => Object.entries(kinds || {})
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([k, v]) => `${escapeHtml(k)}:${v}`)
+    .join(' · ') || '—';
+  _txt('s1-kinds', kindRow(cog.system1_kinds));
+  _txt('s2-kinds', kindRow(cog.system2_kinds));
+
+  // Resonator quality (Q + aperture + health)
+  const q = typeof s.q_factor === 'number' ? s.q_factor : 0;
+  const ap = typeof s.aperture_radians === 'number' ? s.aperture_radians : Math.PI / 4;
+  const ph = typeof s.pattern_health === 'number' ? s.pattern_health : 1;
+  _txt('metric-q-factor', q.toFixed(3));
+  _txt('metric-aperture', `${(ap * 180 / Math.PI).toFixed(0)}°`);
+  _txt('metric-pattern-health', `${Math.round(ph * 100)}%`);
+  // Aperture cone fan
+  const fan = document.getElementById('aperture-fan');
+  if (fan) {
+    const r = 50;
+    const halfAp = ap / 2;
+    const x1 = r * Math.cos(Math.PI / 2 - halfAp);
+    const y1 = -r * Math.sin(Math.PI / 2 - halfAp);
+    const x2 = r * Math.cos(Math.PI / 2 + halfAp);
+    const y2 = -r * Math.sin(Math.PI / 2 + halfAp);
+    fan.setAttribute('d', `M 0 0 L ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 0 0 ${x2.toFixed(1)} ${y2.toFixed(1)} Z`);
+  }
+
+  // Stuck observation
+  const stEl = document.getElementById('stuck-content');
+  if (stEl) {
+    const o = s.stuck_observation;
+    if (!o) {
+      stEl.innerHTML = '<span class="muted">substrate ещё разгоняется (warm-up)</span>';
+    } else {
+      const reason = o.consecutive_stuck > 0
+        ? `<span class="stuck-reason">building ${o.consecutive_stuck}</span>`
+        : '<span class="stuck-reason" style="background:rgba(52,211,153,0.12);color:#34d399">clear</span>';
+      stEl.innerHTML = `
+        ${reason}
+        <div style="margin-top:6px">
+          state traj: <strong>${(o.state_traj_norm || 0).toFixed(3)}</strong> ·
+          event rate: <strong>${(o.event_rate || 0).toFixed(3)}</strong>/tick ·
+          post var avg: <strong>${(o.posterior_var_avg || 0).toFixed(3)}</strong>
+        </div>
+        <div class="muted" style="font-size:11px;margin-top:4px">
+          balance ${(o.balance || 1).toFixed(2)} · valence ${(o.valence || 0.5).toFixed(2)} ·
+          coherence ${(o.coherence || 0).toFixed(2)}
+        </div>`;
+    }
+  }
+
+  // Outcome panel
+  const outEl = document.getElementById('outcome-content');
+  if (outEl) {
+    const o = s.outcome || {};
+    const total = (o.completed || 0) + (o.missed || 0);
+    if (total === 0) {
+      outEl.innerHTML = '<span class="muted">пока нет завершённых целей</span>';
+    } else {
+      const rate = (o.success_rate || 0) * 100;
+      outEl.innerHTML = `
+        <div class="outcome-rate">${rate.toFixed(0)}%</div>
+        <div class="outcome-counts">
+          ✓ ${o.completed || 0} done · ✕ ${o.missed || 0} missed · ${o.active || 0} active
+        </div>`;
+    }
+  }
+
+  // Biological antenna
+  const antList = document.getElementById('antenna-list');
+  if (antList) {
+    const items = (s.antenna && s.antenna.recent) || [];
+    if (!items.length) {
+      antList.innerHTML = '<li class="muted" style="padding:8px;font-size:12px">накапливаю данные · нужен ~1ч производственного use для первого emit</li>';
+    } else {
+      antList.innerHTML = items.map(it => {
+        const ts = formatWallClockTs((it.ts || 0));
+        return `<li class="antenna-item">
+          <span class="antenna-icon">👁</span>
+          <span class="antenna-text">${escapeHtml(it.text || '')}</span>
+          <span class="antenna-ts">${ts}</span>
+        </li>`;
+      }).join('');
+    }
+  }
 }
 
 function renderPosteriorTrail(ph) {
@@ -1437,6 +1578,26 @@ function renderMetrics(m, traj) {
   if (elPe) elPe.textContent = typeof se.pe_mean === 'number' ? se.pe_mean.toFixed(3) : '—';
   if (elBal) elBal.textContent = typeof se.balance === 'number' ? se.balance.toFixed(3) : '—';
   if (elTick) elTick.textContent = m.tick_count;
+
+  // EMA fast/slow/delta tiles
+  const fastEl = document.getElementById('sync-pe-fast');
+  const slowEl = document.getElementById('sync-pe-slow');
+  const deltaEl = document.getElementById('sync-pe-delta');
+  const deltaHint = document.getElementById('sync-pe-delta-hint');
+  const fast = typeof se.pe_ema_fast === 'number' ? se.pe_ema_fast : 0;
+  const slow = typeof se.pe_ema_slow === 'number' ? se.pe_ema_slow : 0;
+  const delta = typeof se.pe_ema_delta === 'number' ? se.pe_ema_delta : (fast - slow);
+  if (fastEl) fastEl.textContent = fast.toFixed(3);
+  if (slowEl) slowEl.textContent = slow.toFixed(3);
+  if (deltaEl) {
+    deltaEl.textContent = (delta >= 0 ? '+' : '') + delta.toFixed(3);
+    deltaEl.style.color = delta < -0.001 ? '#34d399' : delta > 0.001 ? '#f87171' : '';
+  }
+  if (deltaHint) {
+    deltaHint.textContent = Math.abs(delta) < 0.001
+      ? 'ровно — устойчивое состояние'
+      : delta < 0 ? '↓ recently improving' : '↑ recently degrading';
+  }
 
   // V1 dashboard: memory size + last consolidation surface
   const elMem = document.getElementById('metrics-memory');
