@@ -19,7 +19,9 @@ from core.anti_attractor import StuckPatternDetector
 from core.main_loop import MainLoop
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
 from core.posteriors import bias_from_posteriors
-from core.projections import activity_zone, balance, named_state
+from core.projections import (
+    activity_zone, aperture_radians, balance, named_state, q_factor,
+)
 from core.soul import Substrate
 from core.wave_bridge import WaveBridge, query_action_graph, query_phase_memory
 from memory.graph import ActionGraph
@@ -2109,6 +2111,17 @@ class Runtime:
             "horizon": self._horizon_chip(),
             "coherence_R": coh,
             "distinctness": dist,
+            # Q-factor — resonator quality (precision × coherence) per
+            # resonance-model.md § Конус как резонатор. Avatar visualization
+            # scales — high Q = sharp focus, low Q = blurry / diffuse.
+            "q_factor": q_factor(
+                self.substrate.posteriors,
+                body_phases=self.loop.state.body,
+                timewave_phases=self.substrate.timewaves.phases(),
+            ),
+            # Aperture radians — geometric cone width. NE-driven (chem[2]):
+            # high NE → narrow (sharp focus), low NE → wide (scanning).
+            "aperture_radians": aperture_radians(self.loop.state),
             "posteriors": {
                 name: {
                     "mean": p.mean,

@@ -35,9 +35,9 @@
 ## 🛡 Companion paradigm gap-closure (load-bearing per spec)
 
 Pulling architecture closer к `docs/wave-paradigm.md` + `docs/resonance-model.md`
-+ `docs/wave-engine.md`. **All 4 anti-attractor layers landed (L1-L4)**.
-Remaining gap-closure: phase signature universal address, biological antenna,
-asymmetric coupling, Q-factor/aperture, System 1/2, counter-wave R-C alignment.
++ `docs/wave-engine.md`. **All 4 anti-attractor layers landed (L1-L4)** +
+phase signature universal + biological antenna + asymmetric coupling +
+Q-factor/aperture. Remaining: System 1/2 + counter-wave R-C alignment.
 
 ### ✅ Layer 3 — Active disruption (LANDED 2026-05-13)
 **StuckPatternDetector** в `core/anti_attractor.py` (~280 LOC + tests).
@@ -221,19 +221,33 @@ resonator для длинных волн что user не ловит.
 **Spec source**: `docs/resonance-model.md` § «Биологическая антенна» +
 `docs/wave-paradigm.md` § «Companion's outside view».
 
-### Q-factor + aperture management (~80 LOC)
-Per `resonance-model.md`: precision × coherence = Q-factor. Currently
-substrate exposes precision и coherence separately, не unified.
-Aperture (cone width) implicit в NE — make explicit как substrate parameter.
+### ✅ Q-factor + aperture management (LANDED 2026-05-13)
+Resonator quality + geometric cone width surfaced как substrate parameters.
 
-**Add к state_snapshot:**
-- `q_factor = posterior['gain'].confidence × phase_coherence(body+timewaves)`
-- `aperture_radians = function(state.chem[2])` — visualize cone width
+— `core/projections.py.posterior_confidence(posterior)` — [0,1] derived
+  от `safe_ci_width()` (pre-CLT floors к prior CI; high evidence ↓ ci ↑ confidence).
 
-**Use cases:**
-- Avatar visualization scales с Q-factor (sharp focus vs blurry)
-- High Q + low aperture → narrow attention rendering
-- Low Q + wide aperture → diffuse rendering
+— `core/projections.py.q_factor(posteriors, body_phases, timewave_phases=None,
+  primary_axis='gain')` — **precision × coherence**. Precision = confidence
+  в primary_axis posterior (DA / gain by default). Coherence = Kuramoto
+  order parameter на body + timewaves. Clamped к [0, 1].
+
+— `core/projections.py.aperture_radians(state, min=π/12, max=π/2)` —
+  geometric cone width. NE-driven (state.chem[2]): high NE → narrow
+  (sharp focus, ~15°); low NE → wide (scanning, ~90°). chem[2] clamped
+  к [0, 1] для safety.
+
+— `state_snapshot.q_factor` + `state_snapshot.aperture_radians` exposed
+  для UI avatar scaling per spec: high Q + low aperture = narrow attention
+  rendering, low Q + wide aperture = diffuse.
+
+— Tests: 16 new в `tests/test_q_factor_aperture.py` — posterior_confidence
+  (None / wide / tight / pre-CLT) / q_factor (empty / zero phases /
+  precision×coherence / clamp / primary_axis kwarg) / aperture (max-NE /
+  min-NE / monotonicity / clamp) / Runtime e2e (snapshot exposure / Q
+  drops on scattered phases).
+
+— Full sweep 700/700 passing 39.6s (was 684).
 
 **Spec source**: `docs/resonance-model.md` § «Конус как резонатор».
 
@@ -374,10 +388,10 @@ body phases properly Kuramoto-bounded + chem/aux clamped.
 - **Long-run drift validation** — 30-60min automated с metrics. Calibration.
 - **Cortical activation calibration** — sometimes 0/64 active (after heavy
   chat input). Inhibition normalization may need finer tuning.
-- **Companion gap-closure remainder** — phase signature universal +
-  biological antenna + asymmetric coupling + Q-factor/aperture + System 1/2
-  + counter-wave R-C alignment. Anti-attractor stack (L1-L4) fully landed
-  2026-05-13. См. § «Companion paradigm gap-closure» section выше
+- **Companion gap-closure remainder** — System 1/2 explicit +
+  counter-wave R-C alignment. L1-L4 anti-attractor stack + phase signature
+  + biological antenna + asymmetric coupling + Q-factor/aperture fully
+  landed 2026-05-13. См. § «Companion paradigm gap-closure» section выше
 
 ---
 
