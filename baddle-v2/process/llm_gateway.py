@@ -160,10 +160,12 @@ def _wave_resonance_lines(
         adapter = getattr(runtime, "_resonance_text_adapter", None)
         if adapter is None:
             from adapters.phase_text import PhaseTextAdapter
-            adapter = PhaseTextAdapter(n_phases=3, projection_seed=42)
+            # 8-d encoding — wider semantic resolution. Same projection_seed
+            # as storage path так чтобы query и stored phases lie на same basis.
+            adapter = PhaseTextAdapter(n_phases=8, projection_seed=42)
             runtime._resonance_text_adapter = adapter
         text_phases = adapter.encode(user_message, text_encoder)
-        text_phases = np.asarray(text_phases, dtype=float)[:3] % (2 * np.pi)
+        text_phases = np.asarray(text_phases, dtype=float) % (2 * np.pi)
     except Exception:
         return []
 
@@ -183,9 +185,12 @@ def _wave_resonance_lines(
         if not text or _text_polluted(text):
             continue
         snap_phases = np.asarray(snap.phases, dtype=float)
-        if snap_phases.shape[0] < 3:
+        # Match shape — text-bound entries должны быть 8-d text-encoded
+        # (post-restructure). Skip otherwise-shaped (voice 8-d audio,
+        # legacy 6-d body+tw — last ones drop через memory clear).
+        if snap_phases.shape[0] != 8:
             continue
-        sim = float(circular_similarity(text_phases, snap_phases[:3]))
+        sim = float(circular_similarity(text_phases, snap_phases))
         if sim < min_similarity:
             continue
         scored.append((sim, snap))
@@ -236,10 +241,12 @@ def wave_resonance_lines_with_phases(
         adapter = getattr(runtime, "_resonance_text_adapter", None)
         if adapter is None:
             from adapters.phase_text import PhaseTextAdapter
-            adapter = PhaseTextAdapter(n_phases=3, projection_seed=42)
+            # 8-d encoding — wider semantic resolution. Same projection_seed
+            # as storage path так чтобы query и stored phases lie на same basis.
+            adapter = PhaseTextAdapter(n_phases=8, projection_seed=42)
             runtime._resonance_text_adapter = adapter
         text_phases = adapter.encode(user_message, text_encoder)
-        text_phases = np.asarray(text_phases, dtype=float)[:3] % (2 * np.pi)
+        text_phases = np.asarray(text_phases, dtype=float) % (2 * np.pi)
     except Exception:
         return []
 
@@ -251,9 +258,12 @@ def wave_resonance_lines_with_phases(
         if not text or _text_polluted(text):
             continue
         snap_phases = np.asarray(snap.phases, dtype=float)
-        if snap_phases.shape[0] < 3:
+        # Match shape — text-bound entries должны быть 8-d text-encoded
+        # (post-restructure). Skip otherwise-shaped (voice 8-d audio,
+        # legacy 6-d body+tw — last ones drop через memory clear).
+        if snap_phases.shape[0] != 8:
             continue
-        sim = float(circular_similarity(text_phases, snap_phases[:3]))
+        sim = float(circular_similarity(text_phases, snap_phases))
         if sim < min_similarity:
             continue
         scored.append((sim, snap))

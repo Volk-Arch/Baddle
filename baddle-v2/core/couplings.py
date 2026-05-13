@@ -19,8 +19,28 @@ class CouplingMatrix:
         np.fill_diagonal(w, 0.0)
         self.w = w
 
-    def hebbian_update(self, units: np.ndarray, lr: float = 0.01) -> None:
-        outer = np.outer(units, units)
+    def hebbian_update(
+        self,
+        units: np.ndarray,
+        lr: float = 0.01,
+        baseline: np.ndarray | None = None,
+    ) -> None:
+        """Hebbian Δw = lr × (u - baseline) ⊗ (u - baseline).
+
+        Mean-centered form prevents runaway when units stationary at baseline:
+        outer(0, 0) = 0 → no update. Раньше outer(u, u) с u≈0.5 baseline
+        давал positive Δw каждый tick → w растёт → equilibrium u amplifies
+        → clamp 1.5 (saturation). С centering only deviations from baseline
+        strengthen couplings, что и должен делать Hebbian conceptually.
+
+        Default baseline=0 (compat с existing callers); pass baseline for
+        amplitude units to prevent steady drift.
+        """
+        if baseline is not None:
+            centered = units - baseline
+        else:
+            centered = units
+        outer = np.outer(centered, centered)
         outer = (outer + outer.T) / 2
         np.fill_diagonal(outer, 0.0)
         self.w += lr * outer

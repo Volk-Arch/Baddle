@@ -58,7 +58,6 @@
       <button id="wave-only-toggle" class="icon-btn wave-only-btn"
               title="Волновой режим: substrate отвечает только resonance retrieval, без LLM">
         <span class="wave-only-icon">🌊</span>
-        <span id="speech-vu" class="speech-vu" hidden></span>
       </button>
       <button id="memory-clear" class="icon-btn" title="Очистить phase memory — substrate начинает слушать с чистого листа">
         <span style="font-size:14px">🗑</span>
@@ -187,18 +186,6 @@
           </div>
         </section>
 
-        <section id="quick-feed-panel" class="full-width">
-          <details>
-            <summary>📖 покормить книгой <span class="muted">вставь абзац / стих / главу — substrate ingests предложение за предложением</span></summary>
-            <textarea id="quick-feed-text" placeholder="абзац или несколько предложений..." rows="4"></textarea>
-            <div class="quick-feed-actions">
-              <input id="quick-feed-source" type="text" placeholder="метка (поэт, книга)" class="quick-feed-source">
-              <button id="quick-feed-btn" class="quick-feed-btn" type="button">▶ прогнать через волновую</button>
-              <span id="quick-feed-status" class="muted"></span>
-            </div>
-          </details>
-        </section>
-
         <section id="thinking-panel" class="full-width">
           <h2>Поток мыслей <span class="muted">substrate непрерывно</span></h2>
           <ul id="thinking-stream"></ul>
@@ -218,6 +205,10 @@
             <button type="submit">+</button>
           </form>
           <ul id="goals-list"></ul>
+          <details id="goals-history" class="goals-history">
+            <summary>История <span class="muted" id="goals-history-meta"></span></summary>
+            <ul id="goals-history-list"></ul>
+          </details>
         </section>
       </div>
     </section>
@@ -319,47 +310,8 @@
           </div>
         </section>
 
-        <section id="wave-thinking-panel" class="full-width">
-          <h2>Wave thinking <span class="muted">внутренние процессы substrate · resonance в чате surfaces explicit на Assistant tab</span></h2>
-          <div class="thinking-row">
-            <span class="thinking-label">memory size</span>
-            <span class="thinking-value" id="thinking-mem-size">—</span>
-          </div>
-          <h3 class="sub-section-label">Recent interventions <span class="muted">counter_wave / novelty injections</span></h3>
-          <div id="thinking-interventions" class="thinking-interventions">
-            <div class="muted" style="padding:8px">—</div>
-          </div>
-        </section>
-
-        <section id="events-panel">
-          <h2>Wave events <span class="muted" id="events-meta"></span></h2>
-          <div class="filter-row">
-            <button class="filter-btn active" data-filter="all">all</button>
-            <button class="filter-btn" data-filter="focus">focus</button>
-            <button class="filter-btn" data-filter="dissonance">dissonance</button>
-            <button class="filter-btn" data-filter="recall">recall</button>
-          </div>
-          <ul id="events-list"></ul>
-        </section>
-
-        <section id="thoughts-panel">
-          <h2>Wave thoughts <span class="muted" id="thoughts-meta"></span></h2>
-          <div class="filter-row">
-            <button class="filter-btn active" data-thought-filter="all">all</button>
-            <button class="filter-btn" data-thought-filter="scout_seed">scout</button>
-            <button class="filter-btn" data-thought-filter="pump_thought">pump</button>
-            <button class="filter-btn" data-thought-filter="consolidated">consolidated</button>
-          </div>
-          <ul id="thoughts-list"></ul>
-        </section>
-
-        <section id="timeline-panel" class="full-width">
-          <h2>Activity timeline <span class="muted" id="timeline-meta"></span></h2>
-          <ul id="timeline-list"></ul>
-        </section>
-
         <section id="memory-timeline-panel" class="full-width">
-          <h2>Memory timeline <span class="muted" id="memory-timeline-meta">text-bound PhaseMemory entries · newest first</span></h2>
+          <h2>Memory <span class="muted" id="memory-timeline-meta">text-bound PhaseMemory · weight = усиление через повторы</span></h2>
           <div class="filter-row">
             <button class="filter-btn active" data-memory-filter="all">all</button>
             <button class="filter-btn" data-memory-filter="word">word</button>
@@ -369,6 +321,17 @@
             <button class="filter-btn" data-memory-filter="stream">stream</button>
           </div>
           <ul id="memory-timeline-list"></ul>
+        </section>
+
+        <section id="memory-constellation-panel" class="full-width">
+          <h2>Memory constellation <span class="muted" id="memory-constellation-meta">PCA 2D · cos/sin lift · clusters by topic, size by weight</span></h2>
+          <svg id="memory-constellation" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">
+            <circle cx="0" cy="0" r="100" fill="none" stroke="#27272a" stroke-width="0.5"/>
+            <line x1="-100" y1="0" x2="100" y2="0" stroke="#1a1f30" stroke-width="0.3"/>
+            <line x1="0" y1="-100" x2="0" y2="100" stroke="#1a1f30" stroke-width="0.3"/>
+            <g id="constellation-points"></g>
+          </svg>
+          <div id="constellation-hover" class="constellation-hover">наведи на точку</div>
         </section>
       </div>
     </section>

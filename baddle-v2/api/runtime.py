@@ -193,9 +193,9 @@ class Runtime:
         self.CORTICAL_AUDIO_SLOTS = (11, 19)
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
-        # chat path falls к _wave_walk_branches (no LLM call), background
-        # autonomic triggers (DMN scout, REM emotional, G4 wave probe) gated
-        # via _llm_active() returning False. Pure substrate mode.
+        # chat path falls к _wave_walk (no LLM call), background autonomic
+        # triggers (DMN scout, REM emotional, G4 wave probe) gated via
+        # _llm_active() returning False. Pure substrate mode.
         self.wave_only_global: bool = False
 
         # Persistence — single bundled JSON. None disables save/load wiring,
@@ -210,6 +210,16 @@ class Runtime:
         self._save_thread: Optional[Any] = None
         self._save_stop_event: Optional[Any] = None
         self.auto_save_interval_seconds: float = 300.0
+
+        # SSE event bus — subscribers each hold queue.Queue. _emit_event puts
+        # к all. Tick loop emits wave_event/intervention/spontaneous events;
+        # frontend subscribes through /api/stream/events. Avoids polling for
+        # discrete substrate events.
+        import queue as _queue
+        self._event_subscribers: list[_queue.Queue] = []
+        self._spontaneous_last_emit_ts: float = -1.0
+        self._spontaneous_check_interval_ticks: int = 10  # check каждые ~2s at 5Hz
+
         if auto_load and self.data_path is not None and self.data_path.exists():
             try:
                 self._load_from_file(self.data_path)
@@ -500,35 +510,15 @@ class Runtime:
         except Exception:
             pass
 
-        # Optionally store as phase_memory entry — substrate's «voice
-        # memory». No semantic text — just the body's phase pattern at
-        # moment of hearing. Retrievable через similarity later.
-        stored_memory = False
-        if store_memory:
-            try:
-                import datetime as _dt
-                tw_phases = self.substrate.timewaves.phases()
-                combined = _np.concatenate([self.loop.state.body, tw_phases])
-                clk = self.substrate.timewaves.decoded_clock()
-                label = f"голос {clk['clock_str']}"
-                self.substrate.phase_memory.add(
-                    combined, ts=float(self.loop.ts),
-                    context={
-                        "text": label,
-                        "source": "voice",
-                        "kind": "voice_fragment",
-                    },
-                )
-                stored_memory = True
-            except Exception:
-                pass
-
+        # Voice fragments not stored — substrate's listening surfaces via
+        # body blend (физический response) + cortical_audio slot (input
+        # encoding). Speech output dropped, no SSE consumer remains.
         return {
             "slot_start": start,
             "slot_end": end,
             "phases": phases.tolist(),
             "body_blend": body_blend,
-            "stored_memory": stored_memory,
+            "stored_memory": False,
         }
 
     def _llm_active(self) -> bool:
@@ -609,7 +599,12 @@ class Runtime:
                 if lr > 0:
                     units = self.loop.state.units
                     if _np.isfinite(_np.linalg.norm(units)):
-                        self.substrate.couplings.hebbian_update(units, lr=lr)
+                        from core.state_vector import CHEM_AXES
+                        _baseline = _np.zeros(units.shape[0])
+                        _baseline[:len(CHEM_AXES)] = 0.5
+                        self.substrate.couplings.hebbian_update(
+                            units, lr=lr, baseline=_baseline,
+                        )
                         _np.clip(
                             self.substrate.couplings.w, -1.0, 1.0,
                             out=self.substrate.couplings.w,
@@ -716,6 +711,11 @@ class Runtime:
                 self._recent_interventions.append({
                     "ts": sig.ts, "kind": sig.kind, "urgency": sig.urgency,
                 })
+                self._emit_event("intervention", {
+                    "intervention_kind": sig.kind,
+                    "urgency": float(sig.urgency),
+                    "loop_ts": float(sig.ts),
+                })
             for evt in result["events"]:
                 self.dispatcher.receive(signal_from_wave_event(evt))
                 # Surface text from recall events — V1 bidirectional bridge
@@ -732,6 +732,14 @@ class Runtime:
                     "text": recalled_text,
                     "source": recalled_source,
                     "similarity": (evt.context or {}).get("similarity"),
+                })
+                self._emit_event("wave_event", {
+                    "event_kind": evt.kind,
+                    "coherence": float(evt.coherence),
+                    "text": recalled_text,
+                    "source": recalled_source,
+                    "similarity": (evt.context or {}).get("similarity"),
+                    "loop_ts": float(evt.ts),
                 })
                 # G4 wave-event-triggered LLM probe — fires on dissonance с
                 # urgency > threshold + own cooldown. Reuses scout() pipeline.
@@ -758,13 +766,18 @@ class Runtime:
                         except Exception:
                             pass
 
-            # Hebbian update — small lr, clamp к prevent runaway (homeostatic).
-            # lr lowered к 1e-5 (was 5e-4) для continuous 5 Hz auto-tick —
-            # at 300 ticks/min, original lr drove state blow-up. NaN-guard
-            # nudges w back к zeros if поgotten.
+            # Hebbian update — small lr + mean-centered (baseline) prevents
+            # runaway. С raw outer(u,u) units c positive baseline 0.5 always
+            # produced positive Δw → couplings grew → equilibrium u amplified
+            # → clamp 1.5 saturation. Centered form: Δw ∝ (u-baseline)² —
+            # stationary u → no update.
             import numpy as _np
+            from core.state_vector import CHEM_AXES, AUX_AXES
+            _n_units = self.loop.state.units.shape[0]
+            _hebb_baseline = _np.zeros(_n_units)
+            _hebb_baseline[:len(CHEM_AXES)] = 0.5  # chem neutral ~0.5
             self.substrate.couplings.hebbian_update(
-                self.loop.state.units, lr=1e-5,
+                self.loop.state.units, lr=1e-5, baseline=_hebb_baseline,
             )
             if not _np.all(_np.isfinite(self.substrate.couplings.w)):
                 self.substrate.couplings.w = _np.nan_to_num(
@@ -828,6 +841,18 @@ class Runtime:
                 self._recent_events = self._recent_events[-100:]
             if len(self._recent_interventions) > 50:
                 self._recent_interventions = self._recent_interventions[-50:]
+
+            # Periodic spontaneous recall check — emit event if fires.
+            # Avoids frontend 2s polling. Cadence ~2s at 5Hz tick rate
+            # (10 ticks). Anti-duplicate inside spontaneous_recall itself.
+            if (self.loop.tick_count
+                    % self._spontaneous_check_interval_ticks == 0):
+                try:
+                    em = self.spontaneous()
+                    if em and em.get("text"):
+                        self._emit_event("spontaneous", em)
+                except Exception:
+                    pass
 
     def scout(self) -> list[int]:
         """V1-style convergence: loop scout() until LLM saturates (no novelty
@@ -969,7 +994,10 @@ class Runtime:
         if not sentences:
             return []
 
-        adapter = PhaseTextAdapter(n_phases=len(self.loop.state.body))
+        # 8-d text encoding — wider semantic resolution than 3-d (raised от
+        # body shape). 384-d → 8 phases via QR-orthonormal — Russian-Russian
+        # poetry lines теперь различимы (раньше collapsed в 3-d cluster).
+        adapter = PhaseTextAdapter(n_phases=8)
         new_ids: list[int] = []
 
         for idx, sentence in enumerate(sentences):
@@ -985,27 +1013,23 @@ class Runtime:
             )
             new_ids.append(nid)
 
-            # 2. Text → phase rhythm
+            # 2. Text → 8-d phase signature (semantic content, direct storage)
             text_phases = adapter.encode(sentence, self.text_encoder)
             text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
 
-            # 3. Inject rhythm into body — V1 «forcing function» analogue
-            n_body = self.loop.state.body.shape[0]
-            self.loop.state.body = text_phases[:n_body].copy()
-
-            # 4. Substrate response — advances time, timewaves, normal Hebbian
+            # 3. Substrate advances time (Hebbian, posteriors), NO body hijack
             if ticks_per_fragment > 0:
                 try:
                     self.tick(ticks_per_fragment)
                 except Exception:
                     pass
 
-            # 5. Snapshot — body rhythm + current time-wave context, bound к text
-            tw_phases = self.substrate.timewaves.phases()
-            combined = _np.concatenate([self.loop.state.body, tw_phases])
+            # 4. Store text encoding directly как snapshot signature.
+            # No body+timewaves mix — body остаётся physiology (breath/hr/typing),
+            # text-bound retrieval works on pure text semantic similarity.
             try:
                 self.substrate.phase_memory.add(
-                    combined, ts=float(self.loop.ts),
+                    text_phases, ts=float(self.loop.ts),
                     context={
                         "text": sentence[:300],
                         "source": source,
@@ -1374,9 +1398,9 @@ class Runtime:
             wave_resonance_items = []
 
         # ──── Wave-only mode: substrate quotes itself, без LLM ──────────
-        # N parallel walks с different blend ratios — substrate thinks в
-        # several directions simultaneously, each chain pulled от common
-        # starting body но с different injection strength.
+        # Single wave walk — chained retrieval. Substrate's body drifts
+        # через text-bound phase space, each step pulls toward closest
+        # memory от current position. Continuous (not discrete branches).
         # Global server-side flag override — toggle через /api/wave-mode.
         if wave_only or getattr(self, "wave_only_global", False):
             try:
@@ -1394,34 +1418,16 @@ class Runtime:
             except Exception:
                 pass
             try:
-                branches = self._wave_walk_branches(text, n_steps=3)
+                chain = self._wave_walk(text, n_steps=3)
             except Exception:
-                branches = []
-            # Flatten items для existing audio sequence; tag c branch label.
-            flat_items: list[dict] = []
-            for br in branches:
-                for it in br.get("chain", []):
-                    it_copy = dict(it)
-                    it_copy["branch_label"] = br.get("label", "")
-                    it_copy["branch_blend"] = br.get("blend", 0.5)
-                    flat_items.append(it_copy)
+                chain = []
 
-            if flat_items:
-                # Response text grouped by branch — UI may parse for sections
-                sections: list[str] = []
-                for br in branches:
-                    chain = br.get("chain", [])
-                    if not chain:
-                        continue
-                    lines = "\n".join(f"  • {it['text']}" for it in chain)
-                    sections.append(
-                        f"[{br['label']}]\n{lines}"
-                    )
-                response_text = "\n\n".join(sections)
+            if chain:
+                response_text = "\n".join(f"  • {it['text']}" for it in chain)
             else:
                 response_text = "…тишина… (substrate не помнит ничего похожего)"
             return (response_text, self.state_snapshot(), -1,
-                    wave_resonance_lines, flat_items)
+                    wave_resonance_lines, chain)
 
         # V1-style wave-proxy first responder
         wave_response: Optional[str] = None
@@ -1523,21 +1529,15 @@ class Runtime:
         adapter = getattr(self, "_resonance_text_adapter", None)
         if adapter is None:
             from adapters.phase_text import PhaseTextAdapter
-            adapter = PhaseTextAdapter(n_phases=3, projection_seed=42)
+            adapter = PhaseTextAdapter(n_phases=8, projection_seed=42)
             self._resonance_text_adapter = adapter
 
-        # Entry — inject user query phases into body
+        # Encode user query in same 8-d text space as stored entries
         try:
-            text_phases = adapter.encode(user_text, self.text_encoder)
-            text_phases = _np.asarray(text_phases, dtype=float)[:3] % (2 * _np.pi)
+            cursor_phases = adapter.encode(user_text, self.text_encoder)
+            cursor_phases = _np.asarray(cursor_phases, dtype=float) % (2 * _np.pi)
         except Exception:
             return []
-
-        body = self.loop.state.body
-        n_body = body.shape[0]
-        cos_b = (1 - body_blend) * _np.cos(body) + body_blend * _np.cos(text_phases[:n_body])
-        sin_b = (1 - body_blend) * _np.sin(body) + body_blend * _np.sin(text_phases[:n_body])
-        self.loop.state.body = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
 
         memory = getattr(self.substrate, "phase_memory", None)
         if memory is None or len(memory) < 1:
@@ -1548,12 +1548,8 @@ class Runtime:
         now = float(self.loop.ts)
 
         for _step in range(n_steps):
-            query_3 = _np.asarray(self.loop.state.body[:3], dtype=float)
-
-            # Scan text-bound — circular_similarity на first 3 dims (text-only,
-            # skip timewaves drift). Skip polluted («(N.NN) ...») entries —
-            # past LLM responses echoed wave-format prefix back, ingested
-            # себя — noise при walk retrieval.
+            # Scan text-bound — circular_similarity на 8-d text encoding.
+            # Skip polluted («(N.NN) ...») entries.
             best_sim = -1.0
             best_snap = None
             for snap in memory._snapshots:
@@ -1566,10 +1562,12 @@ class Runtime:
                     continue
                 if Runtime._is_text_polluted(text_str):
                     continue
+                if str(ctx.get("source", "")) == "voice":
+                    continue  # voice fragments are audio-encoded, not text
                 snap_phases = _np.asarray(snap.phases, dtype=float)
-                if snap_phases.shape[0] < 3:
+                if snap_phases.shape[0] != 8:
                     continue
-                sim = float(circular_similarity(query_3, snap_phases[:3]))
+                sim = float(circular_similarity(cursor_phases, snap_phases))
                 if sim < min_similarity:
                     continue
                 if sim > best_sim:
@@ -1591,53 +1589,15 @@ class Runtime:
                 "source": str(ctx.get("source", "")),
             })
 
-            # Body drifts towards chosen item's phases — next retrieval seen
-            # from this new position. Substrate's body «becomes» that memory.
-            snap_phases = _np.asarray(best_snap.phases, dtype=float)[:n_body]
-            body = self.loop.state.body
-            cos_b = (1 - body_blend) * _np.cos(body) + body_blend * _np.cos(snap_phases)
-            sin_b = (1 - body_blend) * _np.sin(body) + body_blend * _np.sin(snap_phases)
-            self.loop.state.body = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
+            # Cursor drifts towards chosen item's phases — next retrieval seen
+            # from new position. Substrate's «thread of thought» walks через
+            # semantic space, не body. Pure text-space traversal.
+            chosen_phases = _np.asarray(best_snap.phases, dtype=float)
+            cos_b = (1 - body_blend) * _np.cos(cursor_phases) + body_blend * _np.cos(chosen_phases)
+            sin_b = (1 - body_blend) * _np.sin(cursor_phases) + body_blend * _np.sin(chosen_phases)
+            cursor_phases = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
 
         return chain
-
-    def _wave_walk_branches(
-        self,
-        user_text: str,
-        n_steps: int = 3,
-        blend_variants: tuple[float, ...] = (0.15, 0.5, 0.85),
-        branch_labels: tuple[str, ...] = ("своё", "баланс", "стимул"),
-    ) -> list[dict]:
-        """N parallel walks с different query-vs-substrate blend ratios.
-
-        Substrate думает в нескольких directions одновременно — каждая ветка
-        отражает разное «отношение» к стимулу:
-          - loose (0.35) — substrate-dominant, internal mood pulls больше
-          - balanced (0.5) — default, fair listening
-          - tight (0.65) — query-dominant, user pulls strong
-
-        Каждый branch starts от same body state (saved + restored), runs
-        independent walk. Substrate's body после finishes в last branch's
-        final position (его «last thought» wins).
-
-        Returns list[{label, blend, chain}].
-        """
-        saved_body = self.loop.state.body.copy()
-        branches: list[dict] = []
-        for blend, label in zip(blend_variants, branch_labels):
-            self.loop.state.body = saved_body.copy()
-            try:
-                chain = self._wave_walk(
-                    user_text, n_steps=n_steps, body_blend=blend,
-                )
-            except Exception:
-                chain = []
-            branches.append({
-                "label": label,
-                "blend": float(blend),
-                "chain": chain,
-            })
-        return branches
 
     def _ingest_response_to_wave(self, response_text: str) -> None:
         """LLM response → sentence-level text-bound snapshots."""
@@ -1667,28 +1627,21 @@ class Runtime:
         sentences = [s for s in sentences if not Runtime._is_text_polluted(s)]
         if not sentences:
             return
-        adapter = PhaseTextAdapter(n_phases=len(self.loop.state.body))
-        n_body = self.loop.state.body.shape[0]
+        # 8-d text encoding — pure semantic signature, no body hijack.
+        adapter = PhaseTextAdapter(n_phases=8)
         for sentence in sentences:
             try:
                 text_phases = adapter.encode(sentence, self.text_encoder)
                 text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
             except Exception:
                 continue
-            blend = 0.4
-            body = self.loop.state.body
-            body_cos = (1 - blend) * _np.cos(body) + blend * _np.cos(text_phases[:n_body])
-            body_sin = (1 - blend) * _np.sin(body) + blend * _np.sin(text_phases[:n_body])
-            self.loop.state.body = _np.arctan2(body_sin, body_cos) % (2 * _np.pi)
             try:
                 self.tick(1)
             except Exception:
                 pass
-            tw_phases = self.substrate.timewaves.phases()
-            combined = _np.concatenate([self.loop.state.body, tw_phases])
             try:
                 self.substrate.phase_memory.add(
-                    combined, ts=float(self.loop.ts),
+                    text_phases, ts=float(self.loop.ts),
                     context={
                         "text": sentence[:300],
                         "source": source,
@@ -1713,6 +1666,19 @@ class Runtime:
             return spontaneous_recall(self)
         except Exception:
             return None
+
+    def _emit_event(self, kind: str, payload: dict) -> None:
+        """Push event к all SSE subscribers (non-blocking, drops on full).
+        Called от tick thread (wave events / interventions / spontaneous).
+        queue.Queue is thread-safe.
+        """
+        import time as _time
+        evt = {"kind": kind, "ts": _time.time(), **payload}
+        for q in list(self._event_subscribers):
+            try:
+                q.put_nowait(evt)
+            except Exception:
+                pass
 
     def _mark_origin(self, origin: str) -> None:
         """Update provenance tracker. Called от input handlers."""

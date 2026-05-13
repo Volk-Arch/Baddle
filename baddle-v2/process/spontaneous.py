@@ -48,20 +48,26 @@ def spontaneous_recall(
     if len(memory) < SPONTANEOUS_MIN_MEMORY:
         return None
 
-    body = runtime.loop.state.body
-    tw = runtime.substrate.timewaves.phases()
-    combined = np.concatenate([body, tw])
+    # Query от substrate's current semantic context — cortical_text slot
+    # [0,8). 8-d encoding matches stored text-bound entries (post-restructure).
+    cortical = getattr(runtime, "_cortical_channels", None)
+    if cortical is None or cortical.shape[0] < 8:
+        return None
+    query = np.asarray(cortical[0:8], dtype=float) % (2 * np.pi)
+    # No context yet — zero slot means no text input has happened
+    if float(np.abs(query).sum()) < 0.01:
+        return None
     now = runtime.loop.ts
 
-    # Anti-duplicate: same phase signature как last emission → skip
+    # Anti-duplicate: same query как last emission → skip
     last_sig = getattr(runtime, "_spontaneous_last_signature", None)
-    if last_sig is not None and last_sig.shape == combined.shape:
+    if last_sig is not None and last_sig.shape == query.shape:
         from core.phase_memory import circular_similarity
-        if circular_similarity(combined, last_sig) > duplicate_threshold:
+        if circular_similarity(query, last_sig) > duplicate_threshold:
             return None
 
     results = memory.retrieve(
-        combined, top_k=len(memory), min_similarity=0.0,
+        query, top_k=len(memory), min_similarity=0.0,
         min_age_seconds=min_age_seconds, now=now,
     )
     # Filter к text-bound entries, exclude noisy/echo sources
@@ -85,7 +91,7 @@ def spontaneous_recall(
         return None
 
     # Mark signature к suppress same emission on next ticks
-    runtime._spontaneous_last_signature = combined.copy()
+    runtime._spontaneous_last_signature = query.copy()
     return {
         "text": str(top_snap.context.get("text", ""))[:200],
         "source": str(top_snap.context.get("source", "")),

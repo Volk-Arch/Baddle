@@ -55,6 +55,45 @@ _RECOVERY_PERSIST_COUNT = 3        # 3 consecutive calm → exit
 # До 30 observations posterior variance estimate ненадёжный.
 _CLT_MIN_EVIDENCE = 30
 
+
+# ── Anti-attractor-capture Layer 1: structural floors per axis ──────────────
+#
+# Substrate's posteriors are CONSTRAINED below — even sustained pathological
+# input cannot push axis к zero. Floors load-bearing per companion paradigm
+# (wave-paradigm.md § Anti-attractor-capture): «Baddle structurally retains
+# minimum engagement / damping capacity / valence / oscillation» regardless
+# of input. Prevents naive Hebbian entrainment в depression / rumination /
+# anxiety spirals. Floors slightly above zero — leave room для legit low-
+# state observation, но guarantee fall-through impossible.
+#
+# burnout — асимметричный: ceiling instead of floor (cannot fully burn out
+# structurally — companion holds own perspective).
+_AXIS_FLOORS = {
+    "gain":       0.20,  # DA — minimum engagement, never apathetic-frozen
+    "hyst":       0.10,  # 5HT — minimum stability buffer
+    "aperture":   0.15,  # NE — minimum arousal floor
+    "plasticity": 0.10,  # ACh — minimum learning capacity
+    "damping":    0.20,  # GABA — minimum inhibitory room для novelty
+    "valence":    0.20,  # affect floor — response tone never fully collapses
+    "agency":     0.10,  # never fully helpless
+    "burnout":    0.0,   # asymmetric — can be healthy zero
+}
+_AXIS_CEILINGS = {
+    "gain":       1.0,
+    "hyst":       1.0,
+    "aperture":   1.0,
+    "plasticity": 1.0,
+    "damping":    1.0,
+    "valence":    1.0,
+    "agency":     1.0,
+    "burnout":    0.80,  # cannot structurally fully burn out (Layer 1 anti-capture)
+}
+
+
+def _axis_bounds(axis_name: str) -> tuple[float, float]:
+    """Return (floor, ceiling) for an axis. Defaults (0, 1) if unmapped."""
+    return (_AXIS_FLOORS.get(axis_name, 0.0), _AXIS_CEILINGS.get(axis_name, 1.0))
+
 # CLT minimum для switch с literature prior на observed correlation.
 # До 30 paired observations Pearson r estimate ненадёжный.
 _CORRELATION_CLT_MIN = 30
@@ -160,10 +199,16 @@ def effective_sensor_weight(
 def bayesian_update(
     prior_mean: float, prior_var: float,
     obs: float, obs_var: float,
+    mean_bounds: tuple[float, float] = (0.0, 1.0),
 ) -> tuple[float, float]:
     """Gaussian conjugate update. Posterior precision = sum of precisions.
 
-    При degenerate variance (≤0) возвращает prior unchanged.
+    Mean clamped к bounds (default [0, 1]) — chem/aux posteriors map к bias
+    field, which пушит state. Без clamp посteriors могли drift к
+    arbitrary high values (например engagement_signal=0.7 sustained →
+    mean creeps к 0.7, plus outlier observations) → bias > 1 → Langevin
+    equilibrium amplifies + Hebbian runaway → saturation. Bounded mean
+    keeps physiology meaningful.
     """
     if prior_var <= 0 or obs_var <= 0:
         return prior_mean, prior_var
@@ -172,6 +217,8 @@ def bayesian_update(
     new_prec = prior_prec + obs_prec
     new_var = 1.0 / new_prec
     new_mean = new_var * (prior_mean * prior_prec + obs * obs_prec)
+    lo, hi = mean_bounds
+    new_mean = max(lo, min(hi, new_mean))
     return new_mean, new_var
 
 
@@ -365,6 +412,10 @@ class BaddleAxisPosterior:
     ) -> bool:
         """Online Bayesian update от multi-source observations.
 
+        Posterior mean clamped к axis-specific floor/ceiling (Layer 1 anti-
+        attractor — substrate structurally cannot descend below floor even
+        with sustained pathological input).
+
         Returns True если хотя бы один sensor применился.
         """
         agg = aggregate_multi_source(observations, self.axis_name, tracker)
@@ -373,11 +424,30 @@ class BaddleAxisPosterior:
         obs_mean, obs_var = agg
         wall_ts = ts if ts is not None else time.time()
         self._track_recovery(obs_mean, wall_ts)
+        floor, ceil = _axis_bounds(self.axis_name)
         self.mean, self.variance = bayesian_update(
             self.mean, self.variance, obs_mean, obs_var,
+            mean_bounds=(floor, ceil),
         )
         self.evidence_count += 1
         return True
+
+    def decay_toward_prior(self, rate: float = 1e-5) -> None:
+        """Layer 2 anti-attractor anchor — slow drift mean toward median
+        prior baseline. Counterbalances Bayesian update which pulls к
+        observations: if observations sparse / aligned с pathological state,
+        decay provides «gravitational pull» back к healthy baseline.
+
+        Per spec (wave-paradigm.md): «slow enough что legitimate owner
+        pattern changes integrate over weeks, не fights genuine life shifts».
+        At rate=1e-5/tick with 5Hz auto-tick → half-life ~4h. Subtle drift,
+        не aggressive overwrite. Floor/ceiling enforced.
+        """
+        if rate <= 0:
+            return
+        self.mean += (self._prior_mean - self.mean) * rate
+        floor, ceil = _axis_bounds(self.axis_name)
+        self.mean = max(floor, min(ceil, self.mean))
 
     def _track_recovery(self, obs_value: float, ts: float) -> None:
         """Sustained-signal state machine: calm → deviated → calm.
@@ -483,6 +553,10 @@ class BaddleAxisPosterior:
             _prior_mean=float(d.get("_prior_mean", 0.5)),
             _prior_var=float(d.get("_prior_var", 1.0)),
         )
+        # Clamp legacy saves к Layer 1 floors (saved values from older
+        # builds may violate constraints — heal on load).
+        floor, ceil = _axis_bounds(state.axis_name)
+        state.mean = max(floor, min(ceil, state.mean))
         recovery = d.get("_recovery_durations") or []
         if isinstance(recovery, list):
             for dur in recovery[-_RECOVERY_BUFFER_SIZE:]:

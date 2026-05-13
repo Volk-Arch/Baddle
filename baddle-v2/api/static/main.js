@@ -13,11 +13,6 @@ const STATE_COLORS = {
 let currentTab = 'assistant';
 let goalsCache = [];
 
-let eventFilter = 'all';
-let thoughtFilter = 'all';
-let lastEventsRaw = [];
-let lastThoughtsRaw = [];
-
 function selectTab(name) {
   currentTab = name;
   document.querySelectorAll('.tab').forEach(t =>
@@ -66,58 +61,6 @@ function renderSyncError(se) {
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   }).join(' ');
   elLine.setAttribute('points', points);
-}
-
-function renderThoughts(items) {
-  const list = document.getElementById('thoughts-list');
-  const meta = document.getElementById('thoughts-meta');
-  if (!list) return;  // tab not visible
-  list.innerHTML = '';
-  if (!items.length) {
-    list.innerHTML = '<li style="color:#52525b; padding:8px">(no autonomous thoughts yet — try Scout)</li>';
-    meta.textContent = '';
-    return;
-  }
-  meta.textContent = `(${items.length})`;
-  for (const it of items) {
-    const li = document.createElement('li');
-    li.className = `thought thought-${it.type}`;
-    const extras = it.extras || {};
-    let metaParts = [it.type.replace('_', ' ')];
-    if (extras.novelty !== undefined) metaParts.push(`novelty ${extras.novelty}`);
-    if (extras.pump_step !== undefined) metaParts.push(`step ${extras.pump_step + 1}`);
-    if (extras.cluster_size !== undefined) metaParts.push(`cluster ${extras.cluster_size}`);
-    li.innerHTML = `
-      <div>${escapeHtml(it.text)}</div>
-      <div class="thought-meta">${escapeHtml(metaParts.join(' · '))}</div>`;
-    list.appendChild(li);
-  }
-}
-
-function renderTimeline(items) {
-  const list = document.getElementById('timeline-list');
-  const meta = document.getElementById('timeline-meta');
-  if (!list) return;  // tab not visible
-  list.innerHTML = '';
-  if (!items.length) {
-    list.innerHTML = '<li style="color:#52525b; padding:8px">(empty)</li>';
-    meta.textContent = '';
-    return;
-  }
-  meta.textContent = `(${items.length} entries)`;
-  for (const it of items) {
-    const li = document.createElement('li');
-    const category = it.kind.split(':')[0];
-    li.className = `tl-item tl-${category}`;
-    const subkind = it.kind.split(':')[1] || it.kind;
-    let detail = '';
-    if (it.text) detail = it.text;
-    else if (it.coherence !== undefined) detail = `coh=${it.coherence.toFixed(2)}`;
-    else if (it.urgency !== undefined) detail = `urgency=${it.urgency.toFixed(2)} src=${it.source || '—'}`;
-    const tsStr = typeof it.ts === 'number' ? `t=${it.ts.toFixed(1)}` : String(it.ts).slice(11, 19);
-    li.innerHTML = `<span class="tl-ts">${tsStr}</span><span class="tl-kind">${subkind}</span><span class="tl-text">${escapeHtml(detail)}</span>`;
-    list.appendChild(li);
-  }
 }
 
 function escapeHtml(s) {
@@ -605,16 +548,9 @@ async function sendChat(text) {
         .slice(0, 40);
       triggerMemoryGhost(firstLine || 'отозвалось');
     }
-    // Substrate's «voice» — stored phase pattern per resonance item plays
-    // as brief pent tonal phrase, with bound text highlighted в sync. Pure
-    // activity waves audible — не TTS. Only fires когда audio engine on.
-    if (window.__baddleAudio && window.__baddleAudio.running
-        && d.wave_resonance_items && d.wave_resonance_items.length > 0) {
-      window.__baddleAudio.speakResonanceItems(
-        d.wave_resonance_items,
-        (idx) => highlightResonanceLine(idx),
-      ).then(() => clearResonanceHighlight());
-    }
+    // Substrate's audible response — только ambient cortical organ
+    // (updateCortical poll). Speech synthesis dropped — resonance items
+    // surface visually below, не озвучиваются.
     if (d.state) renderState(d.state);
   } catch (e) {
     renderResponse('⚠ ' + e.message, null);
@@ -634,20 +570,6 @@ function renderWaveResonance(lines) {
     const text = line.replace(/^\s*[•·\-]\s*/, '').trim();
     return `<li data-res-idx="${idx}">«${escapeHtml(text)}»</li>`;
   }).join('');
-}
-
-function highlightResonanceLine(idx) {
-  const list = document.getElementById('wave-resonance-list');
-  if (!list) return;
-  list.querySelectorAll('li').forEach(li => li.classList.remove('speaking'));
-  const li = list.querySelector(`li[data-res-idx="${idx}"]`);
-  if (li) li.classList.add('speaking');
-}
-
-function clearResonanceHighlight() {
-  const list = document.getElementById('wave-resonance-list');
-  if (!list) return;
-  list.querySelectorAll('li').forEach(li => li.classList.remove('speaking'));
 }
 
 function setResponsePending(userText) {
@@ -671,26 +593,12 @@ function renderResponse(text, nodeId, waveOnly, items) {
   if (!txt) return;
   txt.classList.toggle('wave-only-response', !!waveOnly);
   if (waveOnly) {
-    // Render branches separately когда items carry branch_label — substrate's
-    // parallel thoughts visible as labeled sections.
-    if (items && items.length && items.some(it => it.branch_label)) {
-      txt.innerHTML = '';
-      const grouped = new Map();
-      for (const it of items) {
-        const key = it.branch_label || '—';
-        if (!grouped.has(key)) grouped.set(key, []);
-        grouped.get(key).push(it);
-      }
-      for (const [label, group] of grouped) {
-        const section = document.createElement('div');
-        section.className = 'wave-branch';
-        section.innerHTML = `
-          <div class="wave-branch-label">направление · ${escapeHtml(label)}</div>
-          <ul class="wave-branch-list">${
-            group.map(it => `<li>«${escapeHtml(it.text)}»</li>`).join('')
-          }</ul>`;
-        txt.appendChild(section);
-      }
+    // Wave walk chain — render as italic resonance list. Substrate's
+    // continuous trajectory через memory, each item pulled от previous.
+    if (items && items.length) {
+      txt.innerHTML = `<ul class="wave-chain-list">${
+        items.map(it => `<li>«${escapeHtml(it.text || '')}»</li>`).join('')
+      }</ul>`;
     } else {
       txt.textContent = text || '…тишина…';
     }
@@ -1011,7 +919,11 @@ function drawAvatar(elapsed) {
 
 // ── Thinking stream ─────────────────────────────────────────────────
 
-let lastStreamItems = [];
+let _streamLastSig = '';
+
+function _streamItemSig(it) {
+  return `${(it.wall_ts || it.ts || 0).toFixed(0)}|${it.kind}|${(it.text || '').slice(0, 40)}`;
+}
 
 async function loadThinkingStream() {
   try {
@@ -1019,7 +931,6 @@ async function loadThinkingStream() {
     const d = await r.json();
     const items = d.stream || [];
     renderThinkingStream(items);
-    lastStreamItems = items;
   } catch (e) { console.error(e); }
 }
 
@@ -1027,26 +938,35 @@ function renderThinkingStream(items) {
   const list = document.getElementById('thinking-stream');
   if (!list) return;
   if (!items.length) {
-    list.innerHTML = '<li class="muted" style="padding:8px">substrate тихо настраивается…</li>';
+    if (_streamLastSig !== '__empty__') {
+      list.innerHTML = '<li class="muted" style="padding:8px">substrate тихо настраивается…</li>';
+      _streamLastSig = '__empty__';
+    }
     return;
   }
+  // Deduplicate by signature, cap к 40 items
   const seen = new Set();
-  const html = [];
+  const filtered = [];
   for (const it of items) {
-    const sig = `${(it.wall_ts || it.ts || 0).toFixed(0)}|${it.kind}|${(it.text||'').slice(0,40)}`;
+    const sig = _streamItemSig(it);
     if (seen.has(sig)) continue;
     seen.add(sig);
-    // Wall-clock display — HH:MM if today, else date prefix. Substrate's
-    // sense of time, v1 parity.
+    filtered.push(it);
+    if (filtered.length >= 40) break;
+  }
+  // Composite signature — only re-render when content actually changed.
+  // Prevents flicker / DOM thrash on poll cycles where data is identical.
+  const composite = filtered.map(_streamItemSig).join(';');
+  if (composite === _streamLastSig) return;
+  _streamLastSig = composite;
+  list.innerHTML = filtered.map(it => {
     const ts = formatWallClockTs(it.wall_ts || it.ts);
-    html.push(`<li class="think-item think-${it.kind}">
+    return `<li class="think-item think-${it.kind}">
       <span class="think-icon">${it.icon || '•'}</span>
       <span class="think-text">${escapeHtml(it.text || '')}</span>
       <span class="think-ts muted">${ts}</span>
-    </li>`);
-    if (html.length >= 40) break;
-  }
-  list.innerHTML = html.join('');
+    </li>`;
+  }).join('');
 }
 
 function formatWallClockTs(epochSec) {
@@ -1077,31 +997,97 @@ const BODY_PHASE_COLORS = ['#22d3ee', '#f87171', '#a78bfa'];
 
 async function loadWave() {
   try {
-    const [stateR, thR, tlR, cR, wtR, mtR] = await Promise.all([
+    const [stateR, cR, mtR, conR] = await Promise.all([
       fetch('/api/state'),
-      fetch('/api/wave-thoughts?limit=30'),
-      fetch('/api/timeline?limit=50'),
       fetch('/api/couplings'),
-      fetch('/api/wave/thinking?top_k=5'),
       fetch('/api/memory/timeline?limit=80'),
+      fetch('/api/memory/constellation'),
     ]);
     const stateD = await stateR.json();
     renderCone(stateD);
     renderPhaseCoherence(stateD);
-    lastEventsRaw = stateD.recent_events || [];
-    renderWaveEvents();
-    const th = (await thR.json()).thoughts || [];
-    lastThoughtsRaw = th;
-    renderThoughts(th);
-    renderTimeline((await tlR.json()).timeline || []);
     const cD = await cR.json();
     renderWHeatmap(cD.w || []);
-    renderWaveThinking(await wtR.json());
     const mtD = await mtR.json();
     lastMemoryTimeline = mtD.entries || [];
     renderMemoryTimeline();
+    const conD = await conR.json();
+    renderConstellation(conD.points || []);
     loadCorticalCircle();
   } catch (e) { console.error(e); }
+}
+
+// ── Memory constellation — 2D PCA projection of text-bound phase memory ──
+// Substrate's semantic landscape. Каждая точка = одна snapshot. Color от
+// source (book/user/sentence/etc), radius от weight (reinforcement count),
+// hover показывает text.
+function renderConstellation(points) {
+  const g = document.getElementById('constellation-points');
+  const meta = document.getElementById('memory-constellation-meta');
+  const hover = document.getElementById('constellation-hover');
+  if (!g) return;
+  if (meta) meta.textContent = `${points.length} entries · PCA 2D · hover для текста`;
+  if (!points.length) {
+    g.innerHTML = '<text x="0" y="0" text-anchor="middle" fill="#52525b" font-size="8">пусто — накорми книгой 📖</text>';
+    return;
+  }
+  // Source → color. Distinct sources get sequentially assigned palette
+  // entries — guarantees no collisions when ≤ palette.length sources.
+  const knownColors = {
+    'book': '#fbbf24',
+    'user_message': '#6db3f2',
+    'baddle_response': '#a78bfa',
+    'stream': '#22d3ee',
+    'sentence': '#c4b5fd',
+    'snippet': '#fde047',
+  };
+  const palette = ['#34d399', '#f472b6', '#fb923c', '#facc15', '#ef4444', '#10b981', '#06b6d4', '#8b5cf6', '#eab308', '#f97316'];
+  const sourceMap = {};
+  let paletteIdx = 0;
+  const srcColor = (src) => {
+    if (knownColors[src]) return knownColors[src];
+    if (!src) return '#71717a';
+    if (sourceMap[src]) return sourceMap[src];
+    const color = palette[paletteIdx % palette.length];
+    sourceMap[src] = color;
+    paletteIdx++;
+    return color;
+  };
+  const scaledR = (w) => 1.2 + Math.log(Math.max(1, w)) * 1.5;
+  const html = points.map((p, i) => {
+    const r = scaledR(p.weight);
+    const color = srcColor(p.source);
+    // Scale [-1,1] coords к viewport ±100 (with small inset)
+    const x = (p.x * 95).toFixed(1);
+    const y = (p.y * 95).toFixed(1);
+    const text = escapeHtml(p.text);
+    return `<circle cx="${x}" cy="${y}" r="${r.toFixed(1)}" fill="${color}" opacity="0.7"
+              data-text="${text}" data-source="${escapeHtml(p.source)}" data-weight="${p.weight}"/>`;
+  }).join('');
+  g.innerHTML = html;
+  // Wire hover handlers — HTML overlay div below SVG
+  g.querySelectorAll('circle').forEach(c => {
+    c.addEventListener('mouseenter', () => {
+      if (hover) {
+        const t = c.dataset.text;
+        const s = c.dataset.source;
+        const w = c.dataset.weight;
+        hover.textContent = `«${t}» · ${s} · ×${w}`;
+        hover.classList.add('active');
+      }
+      c.setAttribute('opacity', '1');
+      c.setAttribute('stroke', '#fff');
+      c.setAttribute('stroke-width', '0.5');
+    });
+    c.addEventListener('mouseleave', () => {
+      if (hover) {
+        hover.textContent = 'наведи на точку';
+        hover.classList.remove('active');
+      }
+      c.setAttribute('opacity', '0.7');
+      c.setAttribute('stroke', 'none');
+    });
+  });
 }
 
 let lastMemoryTimeline = [];
@@ -1138,8 +1124,12 @@ function renderMemoryTimeline() {
     const srcCls = e.source === 'user_input' ? 'mem-src-user' :
                     e.source === 'stream' ? 'mem-src-stream' :
                     e.source === 'book' || e.source === 'pushkin' ? 'mem-src-book' : '';
+    const w = e.weight || 1;
+    const wCls = w >= 5 ? 'memory-weight-strong' :
+                 w >= 2 ? 'memory-weight-mid' : 'memory-weight-weak';
     li.innerHTML = `
       <span class="memory-age">${ageStr}</span>
+      <span class="memory-weight ${wCls}" title="усиление через повторы">×${w.toFixed(0)}</span>
       <span class="memory-kind">${escapeHtml(e.kind || '?')}</span>
       <span class="memory-text">${escapeHtml(e.text)}</span>
       <span class="memory-source ${srcCls}">${escapeHtml(e.source || '')}</span>
@@ -1176,29 +1166,6 @@ async function feedBookText() {
     }
   } catch (e) {
     statusEl.textContent = '⚠ ' + e.message;
-  }
-}
-
-function renderWaveThinking(d) {
-  if (!d) return;
-  const memSize = document.getElementById('thinking-mem-size');
-  if (memSize) memSize.textContent = String(d.memory_size || 0);
-  // Resonance matches + text matches dropped — chat «в резонансе всплыло»
-  // panel surfaces these explicitly per chat round. Wave tab focuses на
-  // internal substrate processes (interventions).
-  const intvEl = document.getElementById('thinking-interventions');
-  if (intvEl) {
-    const intvs = d.recent_interventions || [];
-    if (!intvs.length) {
-      intvEl.innerHTML = '<div class="muted" style="padding:8px">(no recent interventions)</div>';
-    } else {
-      intvEl.innerHTML = intvs.slice().reverse().map(i => `
-        <div class="intv-row">
-          <span class="intv-kind">${escapeHtml(i.kind)}</span>
-          <span class="intv-urgency">urg ${(i.urgency || 0).toFixed(2)}</span>
-          <span class="intv-ts">t=${(i.ts || 0).toFixed(1)}</span>
-        </div>`).join('');
-    }
   }
 }
 
@@ -1389,45 +1356,6 @@ function renderCorticalCircle(d) {
       }
     }
   }
-}
-
-function renderWaveEvents() {
-  const list = document.getElementById('events-list');
-  const meta = document.getElementById('events-meta');
-  if (!list) return;
-  const filtered = eventFilter === 'all'
-    ? lastEventsRaw
-    : lastEventsRaw.filter(e => e.kind === eventFilter);
-  meta.textContent = `(${filtered.length})`;
-  list.innerHTML = '';
-  if (!filtered.length) {
-    list.innerHTML = '<li class="muted" style="padding:8px">(no events)</li>';
-    return;
-  }
-  for (const e of filtered.slice().reverse()) {
-    const li = document.createElement('li');
-    li.className = `event event-${e.kind}`;
-    let body = `<span>${e.kind}</span><span>t=${e.ts.toFixed(1)} · coh=${e.coherence.toFixed(2)}</span>`;
-    // Recall events surface bound text from PhaseMemory snapshot
-    if (e.kind === 'recall' && e.text) {
-      const sim = e.similarity ? ` · sim ${Number(e.similarity).toFixed(2)}` : '';
-      const src = e.source ? ` · ${escapeHtml(e.source)}` : '';
-      body = `
-        <div class="event-recall-body">
-          <span class="recall-text">«${escapeHtml(e.text)}»</span>
-          <span class="recall-meta">t=${e.ts.toFixed(1)} · coh=${e.coherence.toFixed(2)}${sim}${src}</span>
-        </div>`;
-    }
-    li.innerHTML = body;
-    list.appendChild(li);
-  }
-}
-
-function renderThoughtsFiltered() {
-  const filtered = thoughtFilter === 'all'
-    ? lastThoughtsRaw
-    : lastThoughtsRaw.filter(t => t.type === thoughtFilter);
-  renderThoughts(filtered);
 }
 
 // ── Metrics tab ──────────────────────────────────────────────────────
@@ -1643,47 +1571,81 @@ async function loadGoalsTasks() {
 function renderGoals(goals) {
   const list = document.getElementById('goals-list');
   const meta = document.getElementById('goals-meta');
+  const histList = document.getElementById('goals-history-list');
+  const histMeta = document.getElementById('goals-history-meta');
+  const histDetails = document.getElementById('goals-history');
   if (!list) return;
+  const active = goals.filter(g => g.status === 'active');
+  const _closedAt = (g) => {
+    const raw = g.done_ts || g.missed_ts;
+    if (!raw) return 0;
+    return typeof raw === 'string' ? Date.parse(raw) : raw * 1000;
+  };
+  const history = goals
+    .filter(g => g.status === 'done' || g.status === 'missed')
+    .sort((a, b) => _closedAt(b) - _closedAt(a));
+
   list.innerHTML = '';
-  if (meta) meta.textContent = goals.length ? `(${goals.length})` : '';
-  if (!goals.length) {
-    list.innerHTML = '<li class="muted" style="padding:8px">(нет целей)</li>';
-    return;
+  if (meta) meta.textContent = active.length ? `(${active.length} active)` : '';
+  if (!active.length) {
+    list.innerHTML = '<li class="muted" style="padding:8px">(нет активных целей)</li>';
+  } else {
+    for (const g of active) list.appendChild(_renderGoalRow(g, true));
+    list.querySelectorAll('[data-goal-action]').forEach(btn => {
+      btn.addEventListener('click', () => handleGoalAction(
+        btn.dataset.goalAction, parseInt(btn.dataset.id, 10),
+      ));
+    });
   }
-  for (const g of goals) {
-    const li = document.createElement('li');
-    li.className = 'goal-item';
-    const belief = g.belief || {mean: 0.5};
-    const pct = Math.round(belief.mean * 100);
-    const barColor = belief.mean > 0.5 ? 'var(--accent)' : 'var(--danger, #e57)';
-    const ddl = g.deadline_ts
-      ? `· deadline ${new Date(g.deadline_ts * 1000).toLocaleString()}`
-      : '';
-    const metaLine = [
-      `<span class="status-tag ${g.status}">${g.status}</span>`,
-      `α=${(belief.alpha||0).toFixed(0)}/β=${(belief.beta||0).toFixed(0)}`,
-      `prediction ${pct}%`,
-      ddl,
-    ].filter(Boolean).join(' ');
-    const actions = [];
-    if (g.status === 'active') {
-      actions.push(`<button class="btn-positive" data-goal-action="complete" data-id="${g.id}">✓</button>`);
-      actions.push(`<button class="btn-danger" data-goal-action="miss" data-id="${g.id}">✕</button>`);
+
+  if (histDetails) {
+    if (!history.length) {
+      histDetails.setAttribute('hidden', '');
+    } else {
+      histDetails.removeAttribute('hidden');
+      if (histMeta) histMeta.textContent = `(${history.length})`;
+      histList.innerHTML = '';
+      for (const g of history.slice(0, 50)) {
+        histList.appendChild(_renderGoalRow(g, false));
+      }
     }
-    li.innerHTML = `
-      <div class="gt-text">
-        <span class="gt-title">${escapeHtml(g.text)}</span>
-        <div class="goal-bar" style="background:linear-gradient(to right, ${barColor} ${pct}%, var(--surface-2, #222) ${pct}%);height:4px;border-radius:2px;margin-top:4px"></div>
-        <span class="gt-meta">${metaLine}</span>
-      </div>
-      <div class="gt-actions">${actions.join('')}</div>`;
-    list.appendChild(li);
   }
-  list.querySelectorAll('[data-goal-action]').forEach(btn => {
-    btn.addEventListener('click', () => handleGoalAction(
-      btn.dataset.goalAction, parseInt(btn.dataset.id, 10),
-    ));
-  });
+}
+
+function _renderGoalRow(g, withActions) {
+  const li = document.createElement('li');
+  li.className = `goal-item goal-${g.status}`;
+  const belief = g.belief || {mean: 0.5};
+  const pct = Math.round(belief.mean * 100);
+  const barColor = belief.mean > 0.5 ? 'var(--accent)' : 'var(--danger, #e57)';
+  const closedRaw = g.done_ts || g.missed_ts;
+  let closedStr = '';
+  if (closedRaw) {
+    const ms = typeof closedRaw === 'string' ? Date.parse(closedRaw) : closedRaw * 1000;
+    if (isFinite(ms)) closedStr = `· ${new Date(ms).toLocaleString()}`;
+  } else if (g.deadline_ts) {
+    closedStr = `· deadline ${new Date(g.deadline_ts * 1000).toLocaleString()}`;
+  }
+  const statusIcon = g.status === 'done' ? '✓' : g.status === 'missed' ? '✕' : '◯';
+  const metaLine = [
+    `<span class="status-tag ${g.status}">${statusIcon} ${g.status}</span>`,
+    `α=${(belief.alpha||0).toFixed(0)}/β=${(belief.beta||0).toFixed(0)}`,
+    `prediction ${pct}%`,
+    closedStr,
+  ].filter(Boolean).join(' ');
+  const actions = [];
+  if (withActions && g.status === 'active') {
+    actions.push(`<button class="btn-positive" data-goal-action="complete" data-id="${g.id}">✓</button>`);
+    actions.push(`<button class="btn-danger" data-goal-action="miss" data-id="${g.id}">✕</button>`);
+  }
+  li.innerHTML = `
+    <div class="gt-text">
+      <span class="gt-title">${escapeHtml(g.text)}</span>
+      <div class="goal-bar" style="background:linear-gradient(to right, ${barColor} ${pct}%, var(--surface-2, #222) ${pct}%);height:4px;border-radius:2px;margin-top:4px"></div>
+      <span class="gt-meta">${metaLine}</span>
+    </div>
+    <div class="gt-actions">${actions.join('')}</div>`;
+  return li;
 }
 
 async function handleGoalAction(action, id) {
@@ -1964,6 +1926,7 @@ async function toggleAudio() {
     icon.textContent = '🔊';
     btn.classList.add('is-on');
     btn.title = 'Substrate звучит — клик чтобы заглушить';
+    // Real-time echo больше не auto-wires — пользователь выбирает 🔁 или 🪞.
     // Kick off immediately — don't wait for next poll cycle
     try {
       const cr = await (await fetch('/api/cortical/snapshot')).json();
@@ -2049,9 +2012,14 @@ async function startMic() {
     micState.ctx = new Ctor();
     micState.source = micState.ctx.createMediaStreamSource(micState.stream);
     micState.analyser = micState.ctx.createAnalyser();
-    micState.analyser.fftSize = 1024;
+    // 4096 samples ≈ 90ms at 44.1k — enough для 2+ cycles at 80 Hz F0.
+    // Bigger window required для autocorrelation pitch detection на low
+    // male voices (was 1024 = 23ms, missed everything below ~250 Hz).
+    micState.analyser.fftSize = 4096;
     micState.source.connect(micState.analyser);
-    // NOT connected к destination — мы только слушаем, не воспроизводим
+    // Analyser only. Mic feeds substrate via /api/sensor/audio POST loop;
+    // playback paths: 🔁 (loopback diagnostic), 🪞 (wave-echo P1 replay),
+    // both использовать stored audio clips, не real-time pass-through.
 
     const buffer = new Float32Array(micState.analyser.fftSize);
     const vuEl = document.getElementById('mic-vu');
@@ -2063,36 +2031,38 @@ async function startMic() {
       let sumSq = 0;
       for (let i = 0; i < buffer.length; i++) sumSq += buffer[i] * buffer[i];
       const rms = Math.sqrt(sumSq / buffer.length);
-      // dB-ish scaling: -60dB silence → 0%, -10dB loud → 100%. Empirically
-      // ambient speech sits ~30-60%, claps spike full.
       const dbPct = Math.max(0, Math.min(100, (Math.log10(rms + 1e-6) + 3) * 50));
       if (vuEl) vuEl.style.setProperty('--vu', dbPct.toFixed(1) + '%');
     }, 80);
-    // POST loop runs slower — substrate doesn't need 12Hz waveform pushes
-    micState.timerId = setInterval(async () => {
-      if (inFlight) return;
+    // WebSocket — continuous mic stream. Replaces 600ms POST loop с persistent
+    // connection. ~10Hz sample push (every 100ms) → substrate hears spectral
+    // evolution real-time, не chunked-and-aggregated snapshots.
+    try {
+      const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      micState.ws = new WebSocket(`${wsProto}//${location.host}/ws/audio`);
+      micState.ws.binaryType = 'arraybuffer';
+      micState.ws.onclose = () => { micState.ws = null; };
+    } catch (e) {
+      console.warn('WS audio init failed', e);
+      micState.ws = null;
+    }
+    let sendCount = 0;
+    micState.timerId = setInterval(() => {
+      if (!micState.ws || micState.ws.readyState !== 1) return;
       micState.analyser.getFloatTimeDomainData(buffer);
-      const sampled = new Array(buffer.length / 2);
+      // Downsample by 2 — same as old POST path (256 floats per chunk)
+      const sampled = new Float32Array(buffer.length / 2);
       for (let i = 0; i < sampled.length; i++) sampled[i] = buffer[i * 2];
-      inFlight = true;
-      // Every 5th POST cycle (~3s) ask backend store phase_memory snapshot
-      // — substrate's «voice memory» pattern. Pure wave path, no STT.
-      micState.voiceMemoryCounter = (micState.voiceMemoryCounter + 1) % 5;
-      const storeMemory = (micState.voiceMemoryCounter === 0);
       try {
-        const r = await fetch('/api/sensor/audio', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({waveform: sampled, store_memory: storeMemory}),
-        });
-        if (r.ok) {
-          // Brief gold flash — visible signal that mic data reached substrate
+        micState.ws.send(sampled.buffer);
+        sendCount++;
+        // Flash button каждые 10 sends (~1s at 10Hz) for visible signal
+        if (sendCount % 10 === 0) {
           btn.classList.add('is-sending');
           setTimeout(() => btn.classList.remove('is-sending'), 180);
         }
-      } catch (e) { /* skip cycle */ }
-      inFlight = false;
-    }, 600);
+      } catch (e) { /* skip frame */ }
+    }, 100);
     micState.running = true;
     icon.textContent = '🎤';
     btn.classList.add('is-on');
@@ -2111,6 +2081,10 @@ function stopMic() {
   const vuEl = document.getElementById('mic-vu');
   if (micState.timerId) { clearInterval(micState.timerId); micState.timerId = null; }
   if (micState.vuId) { clearInterval(micState.vuId); micState.vuId = null; }
+  if (micState.ws) {
+    try { micState.ws.close(); } catch (e) {}
+    micState.ws = null;
+  }
   if (micState.stream) {
     micState.stream.getTracks().forEach(t => t.stop());
     micState.stream = null;
@@ -2134,6 +2108,42 @@ async function toggleMic() {
 
 const micBtn = document.getElementById('mic-toggle');
 if (micBtn) micBtn.addEventListener('click', toggleMic);
+
+// ── SSE event bus — substrate pushes events instead of UI polling ─────
+// Backend emits: wave_event (focus/dissonance/recall), intervention
+// (counter_wave/novelty), spontaneous (z-score memory emission). Frontend
+// subscribers handle each kind via eventBus.on(kind, fn). Auto-reconnects
+// через browser EventSource retry hint от server.
+
+const eventBus = {
+  handlers: new Map(),
+  source: null,
+  on(kind, fn) {
+    if (!this.handlers.has(kind)) this.handlers.set(kind, []);
+    this.handlers.get(kind).push(fn);
+  },
+  _dispatch(evt) {
+    const handlers = this.handlers.get(evt.kind) || [];
+    for (const fn of handlers) {
+      try { fn(evt); } catch (e) { console.error('event handler', e); }
+    }
+  },
+  connect() {
+    if (this.source) return;
+    try {
+      this.source = new EventSource('/api/stream/events');
+      this.source.onmessage = (e) => {
+        try {
+          const evt = JSON.parse(e.data);
+          this._dispatch(evt);
+        } catch (err) { console.warn('SSE parse fail', err); }
+      };
+    } catch (e) {
+      console.warn('EventSource init failed', e);
+    }
+  },
+};
+eventBus.connect();
 
 const memoryClearBtn = document.getElementById('memory-clear');
 if (memoryClearBtn) {
@@ -2164,60 +2174,43 @@ if (waveOnlyBtn) {
   }).catch(() => {});
 }
 
-// Autonomous spontaneous speech — каждые 12-18s в wave-only mode substrate
-// emits a spontaneous fragment from memory and speaks it via speakText.
-// Substrate «думает вслух» без user prompt.
+// Autonomous spontaneous emission — substrate surfaces matching memory
+// fragment когда current state resonates. Now event-driven (SSE push
+// от tick loop), не polling. Text shown visually; substrate molchит audibly.
 let _lastSpontaneousAt = 0;
 let _lastUserActivityAt = 0;
 
 function _markUserActivity() { _lastUserActivityAt = Date.now(); }
 
-// Hook user activity к chat input + window focus events
 const _chatForm = document.getElementById('chat-form');
 if (_chatForm) _chatForm.addEventListener('submit', _markUserActivity);
 const _chatInput = document.getElementById('chat-input');
 if (_chatInput) _chatInput.addEventListener('input', _markUserActivity);
 
-setInterval(async () => {
+eventBus.on('spontaneous', (em) => {
+  // Only surface в wave-only mode, после некоторого затишья (substrate не
+  // вмешивается прямо в момент interaction с пользователем)
   if (!waveOnlyMode) return;
-  const a = window.__baddleAudio;
-  if (!a || !a.running) return;
-  const sinceUser = Date.now() - _lastUserActivityAt;
-  const sinceSpont = Date.now() - _lastSpontaneousAt;
-  if (sinceUser < 4000) return;
-  if (sinceSpont < 4000) return;  // reactive — отзывается as soon as substrate's state matches
-  if (a.eventsLevel() > 0.05) return;  // currently speaking
-  try {
-    const r = await fetch('/api/wave/spontaneous');
-    const d = await r.json();
-    const em = d.emission;
-    if (!em || !em.text) {
-      // No strong resonance — substrate quietly listens
-      _setListenState('listening');
-      return;
-    }
-    _lastSpontaneousAt = Date.now();
-    _setListenState('responding');
-    const txt = document.getElementById('response-text');
-    const meta = document.getElementById('response-meta');
-    if (txt) {
-      txt.classList.add('wave-only-response');
-      txt.innerHTML = '';
-      const div = document.createElement('div');
-      div.className = 'wave-branch';
-      div.innerHTML = `
-        <div class="wave-branch-label">💭 отозвалось (z=${(em.z||0).toFixed(1)})</div>
-        <div style="font-style:italic;color:#c4b5fd;padding:6px 0">«${escapeHtml(em.text)}»</div>`;
-      txt.appendChild(div);
-    }
-    if (meta) meta.textContent = '🌊 спонтанно';
-    const phases = (em.phases || [0, 1, 2, 3, 4, 5]).slice(0, 6);
-    await a.speakText(em.text, phases);
-    _setListenState('listening');
-  } catch (e) {
-    console.error('autonomous spontaneous failed', e);
+  if (Date.now() - _lastUserActivityAt < 4000) return;
+  if (Date.now() - _lastSpontaneousAt < 4000) return;
+  if (!em || !em.text) return;
+  _lastSpontaneousAt = Date.now();
+  _setListenState('responding');
+  const txt = document.getElementById('response-text');
+  const meta = document.getElementById('response-meta');
+  if (txt) {
+    txt.classList.add('wave-only-response');
+    txt.innerHTML = '';
+    const div = document.createElement('div');
+    div.className = 'spontaneous-emission';
+    div.innerHTML = `
+      <div class="spontaneous-emission-label">💭 отозвалось (z=${(em.z||0).toFixed(1)})</div>
+      <div class="spontaneous-emission-text">«${escapeHtml(em.text)}»</div>`;
+    txt.appendChild(div);
   }
-}, 2000);
+  if (meta) meta.textContent = '🌊 спонтанно';
+  setTimeout(() => _setListenState('listening'), 800);
+});
 
 function _setListenState(state) {
   const meta = document.getElementById('response-meta');
@@ -2229,26 +2222,6 @@ function _setListenState(state) {
   }
 }
 
-// Speech VU — poll eventsLevel() от audio engine. Бар возле 🌊 toggle
-// заполняется когда substrate «говорит» (speakPhrase fires through
-// eventsGain). 60ms poll for smooth bar movement.
-setInterval(() => {
-  const a = window.__baddleAudio;
-  const vu = document.getElementById('speech-vu');
-  if (!a || !vu) return;
-  if (!a.running) {
-    if (!vu.hasAttribute('hidden')) {
-      vu.setAttribute('hidden', '');
-      vu.style.setProperty('--speech-vu', '0%');
-    }
-    return;
-  }
-  vu.removeAttribute('hidden');
-  const lvl = a.eventsLevel();
-  // RMS ∈ [0..~0.2 typical loud] → percent. Scale x5 для visibility.
-  const pct = Math.min(100, Math.max(0, lvl * 500));
-  vu.style.setProperty('--speech-vu', pct.toFixed(1) + '%');
-}, 60);
 document.getElementById('settings-close').addEventListener('click', closeSettings);
 document.querySelector('#settings-modal .modal-backdrop')
   .addEventListener('click', closeSettings);
@@ -2269,68 +2242,12 @@ if (loadEmbedBtn) loadEmbedBtn.addEventListener('click', loadEmbedPresets);
 const bookFeedBtn = document.getElementById('book-feed-btn');
 if (bookFeedBtn) bookFeedBtn.addEventListener('click', feedBookText);
 
-// Quick-feed accordion на Assistant tab — compact form, reuses /api/book/feed
-async function quickFeedText() {
-  const textEl = document.getElementById('quick-feed-text');
-  const sourceEl = document.getElementById('quick-feed-source');
-  const statusEl = document.getElementById('quick-feed-status');
-  const btn = document.getElementById('quick-feed-btn');
-  const text = (textEl?.value || '').trim();
-  if (!text) { statusEl.textContent = '⚠ пусто'; return; }
-  const source = (sourceEl?.value || '').trim() || 'snippet';
-  statusEl.textContent = 'кормлю...';
-  if (btn) btn.disabled = true;
-  try {
-    const r = await fetch('/api/book/feed', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({text, source}),
-    });
-    const d = await r.json();
-    if (d.ok) {
-      statusEl.textContent = `✓ ${d.count} фрагментов «${d.source}»`;
-      textEl.value = '';
-      await refreshState();
-    } else {
-      statusEl.textContent = '⚠ ' + (d.error || 'failed');
-    }
-  } catch (e) {
-    statusEl.textContent = '⚠ ' + e.message;
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-const quickFeedBtn = document.getElementById('quick-feed-btn');
-if (quickFeedBtn) quickFeedBtn.addEventListener('click', quickFeedText);
-
 // Background auto-tick lives на server (run.py starts daemon thread).
 // UI просто polls /api/state каждые N ms к refresh display.
 
 // Tab nav wiring
 document.querySelectorAll('.tab').forEach(btn => {
   btn.addEventListener('click', () => selectTab(btn.dataset.tab));
-});
-
-// Event filter buttons
-document.querySelectorAll('[data-filter]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    eventFilter = btn.dataset.filter;
-    document.querySelectorAll('[data-filter]').forEach(b =>
-      b.classList.toggle('active', b.dataset.filter === eventFilter)
-    );
-    renderWaveEvents();
-  });
-});
-
-// Thought filter buttons
-document.querySelectorAll('[data-thought-filter]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    thoughtFilter = btn.dataset.thoughtFilter;
-    document.querySelectorAll('[data-thought-filter]').forEach(b =>
-      b.classList.toggle('active', b.dataset.thoughtFilter === thoughtFilter)
-    );
-    renderThoughtsFiltered();
-  });
 });
 
 // Memory timeline filter buttons (V1 dashboard parity)
@@ -2390,10 +2307,18 @@ setInterval(() => {
   refreshState();
 }, 1000);
 
-// Poll thinking stream every 2s — substrate's continuous mental activity.
+// Thinking stream — primarily event-driven (SSE events trigger immediate
+// refresh). Slow safety poll каждые 8s catches edge cases (initial load,
+// missed events, reconnect race).
 setInterval(() => {
   loadThinkingStream();
-}, 2000);
+}, 8000);
+
+// Refresh thinking stream on substrate events — appears in UI within tick
+// of firing вместо ждать poll cycle.
+eventBus.on('wave_event', () => loadThinkingStream());
+eventBus.on('intervention', () => loadThinkingStream());
+eventBus.on('spontaneous', () => loadThinkingStream());
 
 // Poll cortical activation circle every 400ms when Wave tab visible.
 // 64 dots × phase × activation — substrate sculpting visible live.

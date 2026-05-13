@@ -115,8 +115,12 @@ def test_wave_observer_dict_roundtrip_preserves_history():
 
 def test_phase_memory_persists_across_save_load(tmp_path: Path):
     s = Substrate.fresh()
-    s.phase_memory.add(np.array([0.5, 1.0, 1.5]), ts=10.0, context={"kind": "test"})
-    s.phase_memory.add(np.array([2.0, 2.5, 3.0]), ts=20.0)
+    # Different shapes (not uniform shifts — circular_similarity sees those
+    # as same Kuramoto pattern and would merge them).
+    s.phase_memory.add(
+        np.array([0.0, 0.0, 0.0]), ts=10.0, context={"kind": "test"},
+    )
+    s.phase_memory.add(np.array([0.0, np.pi, 0.0]), ts=20.0)
     path = tmp_path / "soul.json"
     s.save(path)
     s2 = Substrate.load(path)

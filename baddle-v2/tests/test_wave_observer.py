@@ -110,6 +110,9 @@ def test_recall_event_carries_recalled_metadata():
 
 
 def test_memory_records_observed_snapshots():
+    """Identical observations consolidate into single weighted entry (no bloat
+    от repeated observer firing). Three identical observe() calls → 1 entry,
+    weight=3."""
     from core.phase_memory import PhaseMemory
 
     memory = PhaseMemory()
@@ -117,7 +120,8 @@ def test_memory_records_observed_snapshots():
     obs.observe(np.full(5, 0.5), ts=1.0)
     obs.observe(np.full(5, 0.5), ts=2.0)
     obs.observe(np.full(5, 0.5), ts=3.0)
-    assert len(memory) == 3
+    assert len(memory) == 1
+    assert memory._snapshots[0].weight == 3.0
 
 
 def test_record_to_memory_false_skips_recording():

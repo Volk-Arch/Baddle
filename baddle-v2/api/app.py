@@ -12,12 +12,14 @@ Run: `python -m api.app` from baddle-v2/ directory.
 
 from __future__ import annotations
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request
+from flask_sock import Sock
 
 from .runtime import Runtime
 
 
 app = Flask(__name__)
+sock = Sock(app)
 _runtime: Runtime | None = None
 
 
@@ -76,6 +78,13 @@ def api_chat():
         )
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
+    # Persist after chat — user_message ingested к phase_memory (wave-only
+    # mode) + baddle_response (LLM mode). Best-effort save so reload не
+    # теряет recent dialog.
+    try:
+        rt.save()
+    except Exception:
+        pass
     return jsonify({
         "response": response,
         "state": state,
@@ -321,6 +330,78 @@ def api_feedback():
     return jsonify({"ok": True, "stream_size": len(rt.sensor_stream)})
 
 
+@app.route("/api/stream/events")
+def api_stream_events():
+    """SSE — push substrate events к client as they fire. Used by frontend
+    eventBus к surface spontaneous emissions + wave events + interventions
+    в real time (replaces polling).
+
+    Heartbeat 15s. Auto-reconnects via retry hint.
+    """
+    import json as _json
+    import queue as _queue
+    rt = get_runtime()
+    q: _queue.Queue = _queue.Queue(maxsize=200)
+    rt._event_subscribers.append(q)
+
+    def stream():
+        try:
+            yield "retry: 3000\n\n"
+            yield ": connected\n\n"
+            while True:
+                try:
+                    evt = q.get(timeout=15.0)
+                except _queue.Empty:
+                    yield ": ping\n\n"
+                    continue
+                yield f"data: {_json.dumps(evt, ensure_ascii=False)}\n\n"
+        finally:
+            try:
+                rt._event_subscribers.remove(q)
+            except ValueError:
+                pass
+
+    return Response(
+        stream(),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@sock.route("/ws/audio")
+def ws_audio(ws):
+    """WebSocket — continuous mic stream. Frontend sends Float32 samples
+    binary каждые ~100ms. Backend feeds к cortical_audio_adapter slot [11,19)
+    + body blend per chunk. Replaces /api/sensor/audio POST loop с persistent
+    streaming connection — substrate hears spectral evolution real-time.
+
+    Wire protocol:
+      Client → server: binary Float32Array buffer (256-512 samples typical).
+      Server → client: optional JSON {ok, slot_phases} after encode (skip
+                       для bandwidth, client doesn't need feedback).
+    """
+    import numpy as _np
+    rt = get_runtime()
+    try:
+        while True:
+            msg = ws.receive()
+            if msg is None:
+                break
+            if isinstance(msg, (bytes, bytearray)):
+                try:
+                    samples = _np.frombuffer(msg, dtype=_np.float32)
+                    if samples.size > 0:
+                        rt.feed_audio(samples, store_memory=False)
+                except Exception:
+                    pass
+            # Text messages ignored (could carry control commands later)
+    except Exception:
+        pass
+
+
 @app.route("/api/sensor/audio", methods=["POST"])
 def api_sensor_audio():
     """Push audio waveform → cortical resonator slot [11, 19) (V1 AudioPhase).
@@ -359,6 +440,10 @@ def api_book_feed():
     max_sentences = max(1, min(2000, int(data.get("max_sentences", 500))))
     rt = get_runtime()
     new_ids = rt.ingest_book(text, source=source, max_sentences=max_sentences)
+    try:
+        rt.save()
+    except Exception:
+        pass
     return jsonify({
         "ok": True,
         "count": len(new_ids),
@@ -381,6 +466,79 @@ def api_wave_spontaneous():
     """V1 spontaneous emission — z-score outlier memory recall.
     Returns {emission: {...}} или {emission: null} если no outlier."""
     return jsonify({"emission": get_runtime().spontaneous()})
+
+
+@app.route("/api/memory/constellation")
+def api_memory_constellation():
+    """2D constellation projection of text-bound phase_memory entries.
+
+    Pipeline:
+      1. Collect 8-d text-encoded snapshots (skip voice/empty/short/polluted)
+      2. Lift к 16-d via [cos(phases), sin(phases)] — respects 2π wrap
+      3. PCA project к 2D (top 2 principal components via SVD)
+      4. Normalize coordinates к [-1, 1] viewport
+      5. Return per-entry {x, y, text, source, weight, age_seconds, kind}
+
+    Substrate's semantic landscape visible — клusters by topic, point size
+    by weight (reinforcement count), color by source.
+    """
+    import numpy as _np
+    import re as _re
+    rt = get_runtime()
+    snaps = list(rt.substrate.phase_memory._snapshots)
+    polluted_pat = _re.compile(r'^\s*\(\d+(\.\d+)?\)')
+    entries = []
+    phase_rows = []
+    now = rt.loop.ts
+    for snap in snaps:
+        ctx = snap.context or {}
+        text = str(ctx.get("text", "")).strip()
+        if not text or len(text) < 3 or polluted_pat.match(text):
+            continue
+        src = str(ctx.get("source", ""))
+        if src == "voice":
+            continue
+        ph = _np.asarray(snap.phases, dtype=float)
+        if ph.shape[0] != 8:
+            continue
+        entries.append({
+            "text": text[:200],
+            "source": src,
+            "weight": float(snap.weight),
+            "age_seconds": float(max(0.0, now - snap.ts)),
+            "kind": str(ctx.get("kind", "")),
+        })
+        phase_rows.append(ph)
+
+    if len(phase_rows) < 2:
+        return jsonify({"ok": True, "points": [], "count": len(phase_rows)})
+
+    M = _np.asarray(phase_rows)  # (N, 8) phases
+    # Lift к 16-d cos/sin для circular geometry
+    lifted = _np.hstack([_np.cos(M), _np.sin(M)])  # (N, 16)
+    centered = lifted - lifted.mean(axis=0)
+
+    # PCA via SVD — top 2 principal components
+    try:
+        _, _S, Vt = _np.linalg.svd(centered, full_matrices=False)
+        components = Vt[:2]  # (2, 16)
+        projected = centered @ components.T  # (N, 2)
+    except _np.linalg.LinAlgError:
+        return jsonify({"ok": False, "reason": "SVD failed"})
+
+    # Normalize к [-1, 1] viewport
+    pmax = _np.abs(projected).max() or 1.0
+    projected = projected / pmax
+
+    points = [
+        {**e, "x": float(projected[i, 0]), "y": float(projected[i, 1])}
+        for i, e in enumerate(entries)
+    ]
+    return jsonify({
+        "ok": True,
+        "count": len(points),
+        "points": points,
+    })
 
 
 @app.route("/api/memory/timeline")
@@ -416,6 +574,7 @@ def api_memory_timeline():
             "text": str(text)[:200],
             "source": str(ctx.get("source", "")),
             "kind": str(ctx.get("kind", "")),
+            "weight": float(getattr(snap, "weight", 1.0)),
         })
     # Newest first
     text_bound.sort(key=lambda e: e["ts"], reverse=True)
@@ -603,39 +762,7 @@ def api_thinking_stream():
             "kind": "rem", "text": f"REM: {meta}", "icon": "🌙",
         })
 
-    # 5. Recent goal events (done/missed in last window)
-    for node in rt.graph.nodes:
-        if node.scope == "deleted" or node.type != "goal":
-            continue
-        status = node.extras.get("status")
-        if status not in ("done", "missed"):
-            continue
-        ts_field = node.extras.get(
-            "done_ts" if status == "done" else "missed_ts"
-        )
-        if not ts_field:
-            continue
-        try:
-            ts_g = _dt.datetime.fromisoformat(
-                str(ts_field).replace("Z", "+00:00"),
-            ).timestamp()
-            if ts_g < since and since > 0:
-                continue
-            text = (node.text or "").strip()[:80]
-            if status == "done":
-                label = f"закрыл цель: «{text}»"
-                icon = "✓"
-            else:
-                label = f"пропустил цель: «{text}»"
-                icon = "✕"
-            items.append({
-                "ts": ts_g, "wall_ts": ts_g,  # ISO timestamp already epoch
-                "kind": f"goal_{status}", "text": label, "icon": icon,
-            })
-        except Exception:
-            continue
-
-    # 6. Generator interventions (counter_wave + novelty signals)
+    # 5. Generator interventions (counter_wave + novelty signals)
     for itv in rt._recent_interventions:
         ts = float(itv.get("ts", 0.0))
         if ts < since:
@@ -652,7 +779,7 @@ def api_thinking_stream():
             "kind": kind, "text": label, "icon": icon,
         })
 
-    # 7. Book ingest — recent text-bound phase_memory entries (last 15)
+    # 6. Book ingest — recent text-bound phase_memory entries (last 15)
     try:
         snaps = list(rt.substrate.phase_memory._snapshots)[-25:]
         book_seen: set[str] = set()
@@ -679,7 +806,9 @@ def api_thinking_stream():
     except Exception:
         pass
 
-    items.sort(key=lambda x: x["ts"], reverse=True)
+    # Sort by wall_ts (epoch seconds) — uniform comparison. Items mix loop-ts
+    # vs epoch in raw form, so sorting by "ts" would always float epoch к top.
+    items.sort(key=lambda x: float(x.get("wall_ts") or 0.0), reverse=True)
 
     return jsonify({
         "now": float(now_ts),

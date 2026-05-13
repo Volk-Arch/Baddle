@@ -79,6 +79,16 @@ class MainLoop:
             update_posteriors_from_stream(new_readings, self.substrate.posteriors)
             self._last_seen_ts = max(r.ts for r in new_readings)
 
+        # 2b. Layer 2 anti-attractor anchor — slow drift toward median prior.
+        # Counter-balances Bayesian pull toward observations; without it,
+        # sustained pathological input drags posterior к pathological state
+        # permanently. With decay, posterior reverts к baseline slowly when
+        # input не reinforces, allowing companion's own perspective survive.
+        # Rate 1e-5/tick at 5Hz ≈ half-life 4h — slow enough not to fight
+        # legitimate life-shifts (which integrate over days).
+        for posterior in self.substrate.posteriors.values():
+            posterior.decay_toward_prior(rate=1e-5)
+
         # 3. Bias from posteriors (re-computed per tick, cheap)
         bias = bias_from_posteriors(self.substrate.posteriors)
         if self.counter_wave_layer is not None:

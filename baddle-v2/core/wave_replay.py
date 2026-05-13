@@ -88,9 +88,15 @@ def replay(
             phase_dynamics.hebbian_update(state.body, lr=hebbian_lr)
             np.clip(phase_dynamics.K, -1.0, 1.0, out=phase_dynamics.K)
             np.fill_diagonal(phase_dynamics.K, 0.0)
-            # Hebbian on amplitude couplings if provided
+            # Hebbian on amplitude couplings if provided (mean-centered —
+            # см. CouplingMatrix.hebbian_update docstring)
             if couplings is not None and np.all(np.isfinite(state.units)):
-                couplings.hebbian_update(state.units, lr=hebbian_lr)
+                from .state_vector import CHEM_AXES
+                _baseline = np.zeros(state.units.shape[0])
+                _baseline[:len(CHEM_AXES)] = 0.5
+                couplings.hebbian_update(
+                    state.units, lr=hebbian_lr, baseline=_baseline,
+                )
                 np.clip(couplings.w, -1.0, 1.0, out=couplings.w)
                 np.fill_diagonal(couplings.w, 0.0)
         replayed_ts.append(float(snap.ts))

@@ -330,26 +330,6 @@ header {
   border-color: #a78bfa;
   box-shadow: 0 0 8px rgba(167, 139, 250, 0.35);
 }
-.speech-vu {
-  position: absolute;
-  bottom: -3px;
-  left: 4px;
-  right: 4px;
-  height: 2px;
-  background: var(--bg-elev-2);
-  border-radius: 1px;
-  overflow: hidden;
-}
-.speech-vu[hidden] { display: none; }
-.speech-vu::after {
-  content: "";
-  display: block;
-  height: 100%;
-  width: var(--speech-vu, 0%);
-  background: linear-gradient(90deg, #a78bfa, #fbbf24);
-  transition: width 0.06s linear;
-}
-
 /* Mic send pulse — brief gold flash когда POST /api/sensor/audio долетает */
 .mic-btn.is-sending {
   border-color: #fbbf24;
@@ -368,16 +348,27 @@ header {
   text-shadow: 0 0 6px rgba(167, 139, 250, 0.18);
 }
 
-/* Branched wave response — 3 параллельные walks, each section labeled */
-.wave-branch {
-  margin: 0 0 10px 0;
+/* Wave walk response — substrate's chained retrieval as italic list */
+.wave-chain-list {
+  list-style: none;
+  padding: 6px 10px;
+  margin: 0;
+  border-left: 2px solid rgba(167, 139, 250, 0.35);
+}
+.wave-chain-list li {
+  font-style: italic;
+  color: #c4b5fd;
+  padding: 2px 0;
+  line-height: 1.5;
+}
+/* Spontaneous emission card — autonomous response surface, не tied к chat */
+.spontaneous-emission {
+  margin: 0;
   padding: 6px 10px;
   border-left: 2px solid rgba(167, 139, 250, 0.35);
 }
-.wave-branch:last-child { margin-bottom: 0; }
-.wave-branch-label {
+.spontaneous-emission-label {
   font-size: 10px;
-  font-style: normal;
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -385,15 +376,10 @@ header {
   opacity: 0.7;
   margin-bottom: 4px;
 }
-.wave-branch-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.wave-branch-list li {
+.spontaneous-emission-text {
   font-style: italic;
   color: #c4b5fd;
-  padding: 2px 0;
+  padding: 6px 0;
   line-height: 1.5;
 }
 .mic-btn.is-on {
@@ -401,6 +387,11 @@ header {
   border-color: var(--positive);
   box-shadow: 0 0 8px rgba(52, 211, 153, 0.3);
   animation: mic-pulse 2s ease-in-out infinite;
+}
+.icon-btn.is-error {
+  color: var(--danger, #ef4444);
+  border-color: var(--danger, #ef4444);
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.4);
 }
 .mic-btn.is-error {
   color: var(--negative);
@@ -727,9 +718,24 @@ h2 {
   overflow-y: auto;
   font-size: 11px;
 }
+.constellation-hover {
+  margin-top: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--text-muted);
+  background: var(--bg-elev-2);
+  border-radius: 4px;
+  min-height: 1.2em;
+  border-left: 2px solid #a78bfa;
+}
+.constellation-hover.active {
+  color: var(--text);
+  border-left-color: #c4b5fd;
+}
 .memory-row {
   display: grid;
-  grid-template-columns: 60px 80px 1fr 80px;
+  grid-template-columns: 50px 40px 80px 1fr 80px;
   gap: 8px;
   padding: 4px 10px;
   margin: 2px 0;
@@ -738,6 +744,25 @@ h2 {
   align-items: baseline;
   transition: background 0.15s, border-color 0.15s;
 }
+.memory-weight {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--text-faint);
+}
+.memory-weight-weak { color: var(--text-faint); }
+.memory-weight-mid { color: #c4b5fd; }
+.memory-weight-strong { color: #fde047; font-weight: 600; }
+.goals-history { margin-top: 12px; }
+.goals-history summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 4px 0;
+}
+.goals-history summary:hover { color: var(--text); }
+.goal-done { opacity: 0.7; }
+.goal-missed { opacity: 0.55; }
 .memory-row:hover {
   background: var(--bg-elev-2);
   border-left-color: var(--accent);
@@ -928,11 +953,6 @@ h2 {
   line-height: 1.5;
   padding: 2px 0;
   transition: color 0.2s ease, text-shadow 0.2s ease;
-}
-#wave-resonance-list li.speaking {
-  color: #c4b5fd;
-  text-shadow: 0 0 8px rgba(167, 139, 250, 0.45);
-  font-style: normal;
 }
 .response-actions button {
   background: transparent;

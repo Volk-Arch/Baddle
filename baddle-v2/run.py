@@ -28,8 +28,9 @@ if __name__ == "__main__":
         help="Background tick rate (Hz). Default 5 = 200ms интервал.",
     )
     parser.add_argument(
-        "--save-interval", type=float, default=300.0,
-        help="Auto-save interval (seconds). Default 300 = 5 минут. 0 disables.",
+        "--save-interval", type=float, default=60.0,
+        help="Auto-save interval (seconds). Default 60 = 1 минута. Explicit "
+             "saves fire after book ingest / chat too. 0 disables.",
     )
     args = parser.parse_args()
 
