@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import time
 
+import numpy as np
+
 from core.soul import Substrate
+from core.state_vector import StateVector
 from memory.graph import ActionGraph
 from process.goals import (
     DEFAULT_ALPHA,
     DEFAULT_BETA,
     add_goal,
+    apply_outcome_hebbian,
     check_deadlines,
     complete_goal,
     get_goal,
@@ -240,3 +244,74 @@ def test_goal_stats_empty_graph():
     assert s["total"] == 0
     assert s["completion_rate"] == 0.0
     assert s["mean_active_confidence"] == 0.5
+
+
+# ── Layer 4 outcome-attributed Hebbian ─────────────────────────────────────
+
+
+def _make_state_off_baseline() -> StateVector:
+    """State с chem axes pushed away от 0.5 baseline so mean-centered
+    Hebbian has non-zero update direction."""
+    return StateVector(
+        chem=np.array([0.8, 0.3, 0.7, 0.4, 0.6]),
+        aux=np.array([0.2, 0.8, 0.5]),
+        body=np.zeros(3),
+    )
+
+
+def test_complete_goal_applies_outcome_hebbian():
+    """complete_goal(..., state=...) updates substrate.couplings.w."""
+    g = ActionGraph()
+    substrate = Substrate.fresh()
+    initial_w = substrate.couplings.w.copy()
+    gid = add_goal(g, "task")
+    state = _make_state_off_baseline()
+    complete_goal(g, gid, substrate=substrate, state=state)
+    assert not np.allclose(substrate.couplings.w, initial_w), (
+        "couplings should shift after outcome Hebbian"
+    )
+
+
+def test_complete_goal_no_hebbian_without_state():
+    """Legacy callers without state — couplings untouched (back-compat)."""
+    g = ActionGraph()
+    substrate = Substrate.fresh()
+    initial_w = substrate.couplings.w.copy()
+    gid = add_goal(g, "task")
+    complete_goal(g, gid, substrate=substrate)  # no state arg
+    assert np.allclose(substrate.couplings.w, initial_w), (
+        "couplings should NOT change без state arg"
+    )
+
+
+def test_miss_goal_no_outcome_hebbian():
+    """Per spec: miss MUST NOT apply Hebbian (don't reinforce failure)."""
+    g = ActionGraph()
+    substrate = Substrate.fresh()
+    initial_w = substrate.couplings.w.copy()
+    gid = add_goal(g, "task")
+    miss_goal(g, gid, substrate=substrate)
+    assert np.allclose(substrate.couplings.w, initial_w), (
+        "miss must not reinforce failure pattern via Hebbian"
+    )
+
+
+def test_apply_outcome_hebbian_clamps_couplings():
+    """Hebbian update keeps weights within [-1, 1] + diagonal zero."""
+    substrate = Substrate.fresh()
+    state = _make_state_off_baseline()
+    # Apply with absurdly high lr to push toward clamp
+    apply_outcome_hebbian(substrate, state, lr=10.0)
+    assert substrate.couplings.w.max() <= 1.0
+    assert substrate.couplings.w.min() >= -1.0
+    np.testing.assert_array_equal(
+        np.diag(substrate.couplings.w),
+        np.zeros(substrate.couplings.w.shape[0]),
+    )
+
+
+def test_apply_outcome_hebbian_noop_without_substrate():
+    """No-op when substrate or state missing — safe fallback."""
+    state = _make_state_off_baseline()
+    apply_outcome_hebbian(None, state)  # no exception
+    apply_outcome_hebbian(Substrate.fresh(), None)  # no exception

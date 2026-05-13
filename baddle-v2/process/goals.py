@@ -22,10 +22,19 @@ import datetime as _dt
 import time as _time
 from typing import Any
 
+import numpy as np
+
 from memory.graph import ActionGraph, Node
 
 
 GOAL_STATUSES = ("active", "done", "missed")
+
+# Layer 4 outcome-attributed Hebbian — fired on goal completion. lr_outcome
+# 2e-5 (matches per-tick Hebbian magnitude, но applied once per completion
+# event — substrate «remembers» the state pattern что worked). Mean-centered
+# баseline matches Runtime.tick Hebbian: chem axes neutral at 0.5,
+# aux+body neutral at 0.
+OUTCOME_HEBBIAN_LR = 2e-5
 
 # Default substrate state delta applied at completion (positive shift) /
 # inversely при miss (negative shift). Override per goal via add_goal kwarg.
@@ -71,6 +80,44 @@ def _apply_substrate_delta(substrate: Any, delta: dict, invert: bool = False) ->
             p.mean, p.variance, t, POSTERIOR_OBS_VAR,
         )
         p.evidence_count += 1
+
+
+def apply_outcome_hebbian(
+    substrate: Any,
+    state: Any,
+    lr: float = OUTCOME_HEBBIAN_LR,
+) -> None:
+    """Layer 4 outcome-attributed Hebbian — reinforces state pattern что worked.
+
+    Per wave-paradigm.md § Layer 4 — «outcome-attributed learning: this state
+    pattern WORKED». Called on goal completion (success); NOT called on miss
+    (don't reinforce failure pattern).
+
+    Mean-centered baseline matches Runtime.tick tonic Hebbian — chem axes
+    neutral at 0.5, aux+body neutral at 0. Without centering, outer(u, u)
+    с positive baseline produces runaway saturation.
+
+    Clip + diagonal-zero applied (parallels Runtime.tick chain).
+    No-op if substrate / state / couplings missing.
+    """
+    if substrate is None or state is None:
+        return
+    couplings = getattr(substrate, "couplings", None)
+    if couplings is None:
+        return
+    from core.state_vector import CHEM_AXES
+
+    n_units = state.units.shape[0]
+    baseline = np.zeros(n_units)
+    baseline[:len(CHEM_AXES)] = 0.5
+    couplings.hebbian_update(state.units, lr=lr, baseline=baseline)
+
+    if not np.all(np.isfinite(couplings.w)):
+        couplings.w = np.nan_to_num(
+            couplings.w, nan=0.0, posinf=1.0, neginf=-1.0,
+        )
+    np.clip(couplings.w, -1.0, 1.0, out=couplings.w)
+    np.fill_diagonal(couplings.w, 0.0)
 
 
 # ── Create / read ─────────────────────────────────────────────────────────
@@ -133,8 +180,14 @@ def complete_goal(
     graph: ActionGraph,
     goal_id: int,
     substrate: Any = None,
+    state: Any = None,
 ) -> bool:
-    """User confirmed completion. α += 1 + apply positive substrate delta.
+    """User confirmed completion. α += 1 + positive substrate delta + Layer 4
+    outcome-attributed Hebbian (when state provided).
+
+    Layer 4 Hebbian reinforces the state pattern at completion («this worked»)
+    — substrate gravitates toward similar attractors next time. Mean-centered,
+    same baseline як tonic tick Hebbian — only deviations strengthen.
 
     Returns False if goal not found или already terminal.
     """
@@ -148,6 +201,9 @@ def complete_goal(
         substrate, n.extras.get("completion_delta") or {},
         invert=False,
     )
+    # Layer 4 — outcome-attributed Hebbian (skip if state не provided —
+    # legacy callers / tests without runtime context still work).
+    apply_outcome_hebbian(substrate, state)
     return True
 
 
@@ -157,6 +213,14 @@ def miss_goal(
     substrate: Any = None,
 ) -> bool:
     """Goal missed (manual или via check_deadlines). β += 1 + negative delta.
+
+    NO Hebbian update on miss — per wave-paradigm.md § Layer 4: «No Hebbian
+    update on missed-goal state (don't reinforce failure pattern)». Substrate
+    must NOT learn the pattern что accompanied failure.
+
+    Layer 3 force-disruption (exploration boost) wired separately at Runtime
+    level — caller intercepts missed_ids от check_deadlines / app endpoint
+    + invokes stuck_detector.force_fire.
 
     Returns False if goal not found или already terminal.
     """

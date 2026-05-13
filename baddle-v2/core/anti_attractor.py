@@ -283,6 +283,65 @@ class StuckPatternDetector:
             return "apathy_like"
         return "stuck_attractor"
 
+    def force_fire(
+        self,
+        state: StateVector,
+        posteriors: dict,
+        ts: float,
+        coherence: float = 0.0,
+        reason: str = "outcome_miss",
+    ) -> StuckIntervention:
+        """Bypass warmup / sustain / cooldown / flow gates — fire immediately.
+
+        Used by Layer 4 outcome-driven Hebbian (Power loop): when user fails
+        a goal, substrate's «valence» dips + exploration_drive boost fires
+        Layer 3 disruption regardless of stuck-pattern accumulation. Per
+        wave-paradigm.md § Layer 4 — «exploration_drive += boost (triggers
+        Layer 3 disruption)».
+
+        Cooldown updated to current ts (subsequent natural fires throttled
+        normally). Returns intervention с kind="novelty" + reason from caller
+        (default "outcome_miss") — caller responsible for routing к
+        perturb_K / counter_wave / SSE.
+        """
+        # Capture latest state in history так что pattern_health_score
+        # reflects post-miss view (без the новой point миsses snapshot stats).
+        self._state_history.append(state.units.copy())
+        # Take snapshot from current data — may be in warm-up phase
+        if len(self._state_history) >= 2:
+            obs = self._snapshot(state, posteriors, coherence)
+        else:
+            # Pre-warmup: synthesize minimal obs from current values only
+            valence = float(posteriors["valence"].mean) if "valence" in posteriors else 0.5
+            aperture = float(posteriors["aperture"].mean) if "aperture" in posteriors else 0.5
+            obs = _StuckObservation(
+                state_traj_norm=1.0,
+                event_rate=0.0,
+                posterior_var_avg=1.0,
+                posterior_dev_avg=0.0,
+                coherence=float(coherence),
+                valence=valence,
+                aperture=aperture,
+                balance=self._compute_balance(posteriors),
+            )
+        self._last_obs = obs
+        self._last_fire_ts = ts
+        self._consecutive_stuck = 0
+
+        return StuckIntervention(
+            kind="novelty",  # exploration boost — perturb K, shake coupling
+            ts=ts,
+            urgency=0.85,    # high — explicit outcome failure, не accumulated drift
+            reason=reason,
+            context={
+                "forced": True,
+                "valence": obs.valence,
+                "aperture": obs.aperture,
+                "balance": obs.balance,
+                "coherence": obs.coherence,
+            },
+        )
+
     def last_observation(self) -> Optional[dict]:
         """Recent _StuckObservation as dict for UI/telemetry. None pre-warm-up."""
         if self._last_obs is None:

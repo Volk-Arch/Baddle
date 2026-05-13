@@ -990,19 +990,15 @@ def api_goals_stats():
 
 @app.route("/api/goals/<int:goal_id>/complete", methods=["POST"])
 def api_goals_complete(goal_id: int):
-    from process.goals import complete_goal
-    rt = get_runtime()
-    ok = complete_goal(rt.graph, goal_id, substrate=rt.substrate)
-    return jsonify({"ok": ok})
+    # Layer 4 wrapper: outcome Hebbian + SSE emit
+    return jsonify({"ok": get_runtime().complete_goal(goal_id)})
 
 
 @app.route("/api/goals/<int:goal_id>/miss", methods=["POST"])
 def api_goals_miss(goal_id: int):
     """Manual miss trigger (auto-miss fires from tick check_deadlines)."""
-    from process.goals import miss_goal
-    rt = get_runtime()
-    ok = miss_goal(rt.graph, goal_id, substrate=rt.substrate)
-    return jsonify({"ok": ok})
+    # Layer 4 wrapper: force-disrupt + SSE emit
+    return jsonify({"ok": get_runtime().miss_goal(goal_id)})
 
 
 if __name__ == "__main__":

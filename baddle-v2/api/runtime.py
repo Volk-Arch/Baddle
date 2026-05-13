@@ -663,7 +663,13 @@ class Runtime:
                     >= self.goal_deadline_check_interval_sec):
                 try:
                     from process.goals import check_deadlines
-                    check_deadlines(self.graph, substrate=self.substrate)
+                    missed_ids = check_deadlines(
+                        self.graph, substrate=self.substrate,
+                    )
+                    # Layer 4 — each missed goal triggers Layer 3 force-fire
+                    # (exploration boost через perturb_K + counter_wave).
+                    for mid in missed_ids:
+                        self._fire_outcome_miss_disruption(mid)
                 except Exception:
                     pass
                 self._last_goal_deadline_check_ts = self.loop.ts
@@ -913,6 +919,100 @@ class Runtime:
                         self._emit_event("spontaneous", em)
                 except Exception:
                     pass
+
+    # ── Goal outcome wrappers (Layer 4) ──────────────────────────────────
+
+    def complete_goal(self, goal_id: int) -> bool:
+        """Confirm goal completion. α++ + posterior nudge + Layer 4 outcome
+        Hebbian (substrate reinforces state pattern at completion).
+
+        Emits SSE 'outcome' intervention event с reason='goal_complete'
+        для UI surfacing.
+        """
+        from process.goals import complete_goal as _complete
+        ok = _complete(
+            self.graph, goal_id,
+            substrate=self.substrate, state=self.loop.state,
+        )
+        if ok:
+            self._emit_event("intervention", {
+                "intervention_kind": "outcome_complete",
+                "urgency": 0.5,
+                "loop_ts": float(self.loop.ts),
+                "source": "outcome",
+                "reason": "goal_complete",
+                "goal_id": goal_id,
+            })
+            self._recent_interventions.append({
+                "ts": self.loop.ts,
+                "kind": "outcome_complete",
+                "urgency": 0.5,
+                "reason": "goal_complete",
+                "source": "outcome",
+                "goal_id": goal_id,
+            })
+        return ok
+
+    def miss_goal(self, goal_id: int) -> bool:
+        """Mark goal missed. β++ + negative posterior nudge + Layer 4
+        force-disrupt (Layer 3 force_fire — exploration boost через
+        perturb_K + counter_wave). NO outcome Hebbian (per spec).
+        """
+        from process.goals import miss_goal as _miss
+        ok = _miss(self.graph, goal_id, substrate=self.substrate)
+        if ok:
+            self._fire_outcome_miss_disruption(goal_id)
+        return ok
+
+    def _fire_outcome_miss_disruption(self, goal_id: int) -> None:
+        """Layer 4 trigger: missed goal → Layer 3 force-fire (no gate).
+
+        Per wave-paradigm.md § Layer 4 «exploration_drive += boost (triggers
+        Layer 3 disruption)». Reuses StuckPatternDetector.force_fire + same
+        intervention routing path as natural Layer 3 fires (counter_wave +
+        perturb_K + SSE), tagged source='outcome_miss' + goal_id.
+        """
+        _coh_hist = self.substrate.wave_observer._coh_history
+        _last_coh = float(_coh_hist[-1]) if _coh_hist else 0.0
+        intervention = self.stuck_detector.force_fire(
+            state=self.loop.state,
+            posteriors=self.substrate.posteriors,
+            ts=self.loop.ts,
+            coherence=_last_coh,
+            reason="outcome_miss",
+        )
+        sig = Signal(
+            kind=intervention.kind,
+            ts=intervention.ts,
+            urgency=intervention.urgency,
+            context={
+                "reason": intervention.reason,
+                "goal_id": goal_id,
+                "layer": 4,
+                **intervention.context,
+            },
+            source="outcome_miss",
+        )
+        self.counter_wave.apply_signal(sig, self.substrate)
+        if intervention.kind == "novelty":
+            self.substrate.phase_dynamics.perturb_K(magnitude=0.2)
+        self.dispatcher.receive(sig)
+        self._recent_interventions.append({
+            "ts": intervention.ts,
+            "kind": intervention.kind,
+            "urgency": intervention.urgency,
+            "reason": intervention.reason,
+            "source": "outcome_miss",
+            "goal_id": goal_id,
+        })
+        self._emit_event("intervention", {
+            "intervention_kind": intervention.kind,
+            "urgency": float(intervention.urgency),
+            "loop_ts": float(intervention.ts),
+            "source": "outcome_miss",
+            "reason": intervention.reason,
+            "goal_id": goal_id,
+        })
 
     def scout(self) -> list[int]:
         """V1-style convergence: loop scout() until LLM saturates (no novelty
@@ -1806,6 +1906,21 @@ class Runtime:
         items.sort(key=lambda x: str(x.get("ts", "")), reverse=True)
         return items[:limit]
 
+    def _outcome_summary(self) -> dict:
+        """Layer 4 self-eval snapshot — completion rate + counts for state_snapshot.
+
+        Subset of goal_stats() — minimal payload для frequent state polls.
+        Detailed breakdown остаётся via /api/metrics.goals.
+        """
+        from process.goals import goal_stats
+        s = goal_stats(self.graph)
+        return {
+            "success_rate": s.get("completion_rate", 0.0),
+            "completed": s.get("by_status", {}).get("done", 0),
+            "missed": s.get("by_status", {}).get("missed", 0),
+            "active": s.get("by_status", {}).get("active", 0),
+        }
+
     def state_snapshot(self) -> dict[str, Any]:
         """JSON-safe state for UI display."""
         body = self.loop.state.body
@@ -1835,6 +1950,11 @@ class Runtime:
             "recent_events": list(self._recent_events[-15:]),
             "recent_interventions": list(self._recent_interventions[-5:]),
             "stuck_observation": self.stuck_detector.last_observation(),
+            # Layer 4 self-evaluation — substrate's «am I helping owner?»
+            # signal. Per wave-paradigm.md § Layer 4: goal completion rate
+            # = Baddle's resonance quality metric, more reliable чем
+            # sync_error для chat-only owners (outcome discrete + observable).
+            "outcome": self._outcome_summary(),
             "graph_nodes": len(self.graph.nodes),
             "phase_memory": len(self.substrate.phase_memory),
             "dispatcher_signals": self.dispatcher.stats(),

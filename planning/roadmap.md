@@ -32,179 +32,12 @@
 
 ---
 
-## Что сделано (2026-05-13 — companion paradigm session)
-
-### Memory superposition (merge-on-similar)
-`PhaseMemory.add` ищет existing snapshot с `circular_similarity ≥ 0.85`;
-если есть — circular weighted mean phases + `weight += 1` + `ts = now`.
-Иначе new entry. Eviction по lowest weight (ties → oldest). Merge blocked
-для bool(text) mismatch — observer noise не absorbs text-bound entries.
-Repeating stimulus reinforces single attractor, не linearly grows.
-
-### 8-d text encoding restructure (clean break, no migration)
-Drop body hijack + timewaves mix. Pure architecture:
-- `PhaseTextAdapter(n_phases=8, projection_seed=42)` everywhere
-- `ingest_book` / `_ingest_text_to_wave` store **8-d text_phases directly**
-  как snapshot.phases — body untouched (physiology preserved)
-- `_wave_walk` / chat resonance / spontaneous all query через
-  **cortical_text slot [0,8)** (substrate's current semantic context)
-- Match 8-d query ↔ 8-d stored — semantic resonance, не body-state proxy
-- Russian-Russian sentences теперь различимы в 8-d (3-d collapse fixed)
-
-### Hebbian saturation fix (mean-centered + clamps)
-Found: `outer(u, u)` с positive baseline 0.5 → w grows positive → state
-amplifies → clamp 1.5 (saturation). Two-layer fix:
-- **Mean-centered Hebbian**: `Δw = lr × (u - baseline) ⊗ (u - baseline)`.
-  Stationary u при baseline → zero update. Только deviations strengthen.
-  Baseline для chem = 0.5, aux/body = 0. Applied всюду:
-  `runtime.tick` + `consume_streaming` + `wave_replay`.
-- **Posterior mean clamp** в `bayesian_update`: bounds (default [0,1]).
-  Engagement spikes не drift mean unbounded.
-
-Verified: 20k ticks с engagement_signal=0.7 sustained → chem stays
-differentiated (spread 0.97), couplings max 0.324, posterior gain 0.695
-(was: all saturate к 1.5, couplings к 1.0 clamp).
-
-### Anti-attractor capture — Layer 1 (structural floors)
-Per-axis floors/ceilings load-bearing per wave-paradigm.md spec:
-```
-gain ≥ 0.20, hyst ≥ 0.10, aperture ≥ 0.15, plasticity ≥ 0.10,
-damping ≥ 0.20, valence ≥ 0.20, agency ≥ 0.10, burnout ≤ 0.80
-```
-Clamps в `BaddleAxisPosterior.update()` + `from_dict()` (heals legacy
-saves). Substrate **structurally cannot descend** below floors даже при
-sustained pathological input. «Friend that doesn't join you in the pit».
-
-### Anti-attractor capture — Layer 2 (median anchor decay)
-`BaddleAxisPosterior.decay_toward_prior(rate=1e-5)` per tick. Slow drift
-`mean += (prior_mean - mean) × rate`. Wired в `MainLoop.tick` step 2b.
-Half-life ~4h at 5Hz — slow enough не fight legitimate life-shifts, но
-prevents permanent capture by recent input. Floor/ceiling enforced.
-
-Stress test: 20k ticks pathological input (engagement=0.05, valence=0.05,
-usage=0.85) — все posteriors в bounds. `gain` exactly at floor 0.20,
-`valence` exactly at floor 0.20, `burnout` 0.763 < ceiling 0.80.
-
-### Memory constellation viz (Wave tab)
-`/api/memory/constellation` PCA-projects text-bound 8-d phases (lifted к
-16-d cos/sin для circular geometry) к 2D через SVD. SVG canvas, точки
-sized by weight, colored по source (palette с distinct assignment, не
-hash collision). HTML overlay tooltip below SVG. Wave tab section.
-Updates на tab switch. Verified — 3 sources (pushkin/physics/food)
-visibly separated в distinct centroids.
-
-### WebSocket continuous mic (Phase B)
-`flask_sock` + `@sock.route("/ws/audio")` — persistent stream, Float32
-binary samples каждые 100ms (~10Hz, было 1.7Hz HTTP POST). Frontend
-opens WS on mic-toggle, sends `Float32Array(256).buffer`. Substrate hears
-spectral evolution real-time, не aggregated 600ms snapshots.
-
-### SSE event bus (re-restored with consumer)
-`runtime._event_subscribers: list[Queue]` + `_emit_event(kind, payload)`.
-`GET /api/stream/events` — heartbeat 15s, retry 3s. Emits:
-- `wave_event` (focus/dissonance/recall) — from tick loop
-- `intervention` (counter_wave/novelty) — from generator
-- `spontaneous` (z-score memory emission) — periodic check каждые 10 ticks
-
-Frontend `eventBus.on(kind, fn)` subscriptions:
-- `spontaneous` → surface text в response panel (replaces 2s polling loop)
-- `wave_event` / `intervention` / `spontaneous` → trigger immediate
-  thinking-stream refresh (event-driven, не каждые 2s)
-
-### UI cleanup pass
-- Drop quick-feed-panel (dup of book-ingest)
-- Drop wave-thinking / events / thoughts / timeline panels (subsumed
-  thinking-stream + memory-timeline)
-- Thinking-stream fixes: drop goal events (mixed-ts sorting bug),
-  normalize sort к wall_ts, stable DOM diff (composite sig)
-- Goal history → `<details>` collapse в Goals tab
-- Memory timeline → weight column visible (×N reinforcement count)
-- Spontaneous emission card class: `.spontaneous-emission` (renamed от
-  `.wave-branch` ambiguity)
-
-### Speech output dropped (substrate = pure wave organism)
-- Drop `speakText` / `speakPhrase` / `speakResonanceItems` / `_synthPhoneme`
-  / `_duckVoices` / `_unduckVoices` / `playClipThroughFormants` /
-  `UserVoiceLearner` / `RUSSIAN_FORMANTS` (~700 LOC audio.js)
-- Drop 3 buttons (🔁 loopback, 🪞 wave-echo, 🔴 record-and-feed)
-- Drop 5 endpoints: `/api/audio/clip` POST+GET, `/api/audio/clip/<id>`,
-  `/api/audio/wave-echo-text`, `/api/book/feed_with_audio`
-- Drop voice_fragment storage (no consumer after exclusions)
-- Keep: 64-voice cortical organ (substrate's «гул» от phase coherence
-  + breath LFO + chem mod) + event beeps (focus/dissonance/spontaneous)
-
-Substrate's «response» surfaces visually: chat resonance items,
-spontaneous emission text, thinking-stream items, avatar pulse, memory
-ghost. Honest «companion not TTS» per spec.
-
-### Branches drop (3 parallel walks → single wave walk)
-`_wave_walk_branches` removed. Wave-only chat path uses single
-`_wave_walk` (continuous trajectory). `branch_label` UI sections dropped.
-
-### Metrics tab health restored
-Found saved bundle had chem all saturated к 1.5 (legacy pre-fix). After
-mean-centered Hebbian + posterior clamps + reset + Layer 1/2 — substrate's
-dynamics healthy: chem differentiated, balance в [0.5, 1.5] corridor.
-
----
-
-## Что сделано (2026-05-12)
-
-### Strip Phase 1-7 (commits `21598c2` → `3dbdc66`)
-- Drop: briefings, tasks, activity, mode_blender, DMN
-- Goals rewrite → predictive primitives (Beta α/β + posterior nudge)
-- Curiosity unified (epistemic value drive)
-- Wave replay added (V1 bridge.consolidate port → REM Phase 0)
-- Subtractive cortical_resonator POC (Koenig-Robert et al 2024)
-- Docs cleanup: roadmap + wave-overlay-spec post-strip
-
-### Live demo wiring (commits `717c41d`, `19bb030`, `990cb9c`)
-- `_llm_active()` relaxed для localhost (LM Studio без auth)
-- Qwen3 reasoning_content fallback when content empty + max_tokens 2000
-- /no_think directive в system prompt
-- First-person framing: «Ты (Baddle) сейчас ощущаешь себя так»
-- RAG exclude_types={baddle_response, wave_response, signal} — kill
-  self-mimicry feedback loop
-- TimeWaves wall-clock sync — fix «time of day ~0h» stuck
-- Substrate.fresh(subtractive_cortex=True) default
-
-### Wave-mediated chat (`58cf4b6`)
-- `_wave_resonance_lines` retrieves phase_memory snapshots matching
-  user message (text → 3-phase body-analogue + timewaves[3] = 6-element
-  query, circular_similarity)
-- LLM gets these в context («в резонансе всплыло»)
-- LLM responses wove themes из priming verbatim («Море дышит» surfaces
-  при «о море» query)
-
-### UX rework (`4d8eb48`)
-- Drop chat-history bubbles
-- Assistant tab: 3 panels — Стимул + Ответ + Поток мыслей
-- `/api/thinking-stream` aggregates wave events + spontaneous + scout +
-  pump + REM + goals + interventions + ingest
-- Color-coded icons per kind
-
-### Cool & Understandable (commits `f79240a`, `e8ea442`, `98c87fa`, `f897409`, `796ade4`)
-1. **Cortical activation viz** (Wave tab) — 64 SVG dots phases × activation.
-   E cyan / I coral, golden center = mean phase vector. Animates 400ms.
-2. **About page** (/about) — 5-section explainer + flow diagram.
-3. **Posterior convergence trail** (Metrics tab) — 8 sparklines variance
-   over time. Step-down ladders visible at evidence arrival.
-4. **Substrate avatar** (Assistant tab top) — пульсирующий orb с halo +
-   cortical phase ring + breath ring + heart + bloom. Color HSL от
-   state_hue × valence_sat × balance_lit. RAF animation loop, smooth
-   phase interpolation. Bloom on focus events.
-5. **Wave resonance panel + Memory ghost** — chat response carries
-   resonance lines, surfaced в italic panel под reply. Memory ghost =
-   violet dashed ring contracting inward + label, distinct от gold
-   focus bloom.
-
----
-
 ## 🛡 Companion paradigm gap-closure (load-bearing per spec)
 
 Pulling architecture closer к `docs/wave-paradigm.md` + `docs/resonance-model.md`
-+ `docs/wave-engine.md`. Layer 1+2+3 anti-attractor landed; Layer 4 plus
-phase signature universal + biological antenna remain.
++ `docs/wave-engine.md`. **All 4 anti-attractor layers landed (L1-L4)**.
+Remaining gap-closure: phase signature universal address, biological antenna,
+asymmetric coupling, Q-factor/aperture, System 1/2, counter-wave R-C alignment.
 
 ### ✅ Layer 3 — Active disruption (LANDED 2026-05-13)
 **StuckPatternDetector** в `core/anti_attractor.py` (~280 LOC + tests).
@@ -233,34 +66,41 @@ existing SSE `intervention` event с `source="stuck_detector"` +
 
 15 unit + e2e tests passing. Total sweep 624/624 ~37s.
 
-### Layer 4 — Outcome-driven Hebbian (Power loop closure) (~100 LOC)
-Substrate's success metric = **user's actual goal completion rate**, не
-just pattern matching. Failed goals → substrate's «valence» dips →
-exploration boost (Layer 3 trigger). Closes Power model loop per spec.
+### ✅ Layer 4 — Outcome-driven Hebbian (LANDED 2026-05-13)
+**Power loop closure** — substrate's success metric = user's goal completion
+rate. Failed goals trigger Layer 3 force-disrupt (exploration boost).
 
-**Mechanism:**
-```
-Goal completion ✓:
-  posterior['gain'].mean += completion_delta × success_factor
-  posterior['valence'].mean += valence_lift
-  exploration_drive -= reduction
-  Hebbian on (units, baseline) с lr_outcome=2e-5 (stronger than tick lr)
-    — outcome-attributed learning «this state pattern WORKED»
+— `process/goals.apply_outcome_hebbian(substrate, state, lr=2e-5)` — fired
+on `complete_goal(graph, gid, substrate, state)`. Mean-centered (chem
+baseline 0.5, aux/body 0) — same as tonic tick Hebbian. Clip + zero-diag.
 
-Goal missed ✕:
-  posterior['gain'].mean -= attrition
-  exploration_drive += boost (triggers Layer 3 disruption)
-  No Hebbian update on missed-goal state (don't reinforce failure pattern)
-```
+— `miss_goal` **deliberately NOT applying Hebbian** — per spec «don't
+reinforce failure pattern». Posterior negative nudge только (existing).
 
-Already есть в `process/goals.py:complete_goal` / `miss_goal` —
-posterior nudge basic. Extend:
-- Track outcome-attributed Hebbian (positive on success, suppression on miss)
-- Substrate's «self-evaluation» metric available via `/api/state` —
-  surfaces in UI как «success_rate» chip
-- Failed-goal trigger → Layer 3 stuck-pattern force-disrupt
+— `StuckPatternDetector.force_fire(state, posteriors, ts, reason='outcome_miss')`
+— bypasses warmup / sustain / cooldown / flow gates. Returns `novelty`
+intervention с urgency 0.85. Updates cooldown anchor — subsequent natural
+fires throttled normally.
 
-**Spec source**: `docs/wave-paradigm.md` § «Layer 4 — Outcome-driven learning».
+— `Runtime.complete_goal(gid)` / `Runtime.miss_goal(gid)` wrappers handle
+state + intervention routing. Miss → `_fire_outcome_miss_disruption(gid)`
+→ Layer 3 force_fire → counter_wave + perturb_K(0.2) + SSE emit с
+`source='outcome_miss'` + `goal_id` payload.
+
+— `Runtime.tick` check_deadlines iterates `missed_ids` → invokes
+`_fire_outcome_miss_disruption(mid)` per auto-missed goal.
+
+— `state_snapshot.outcome = {success_rate, completed, missed, active}` —
+self-evaluation metric для UI «success_rate» chip.
+
+— app.py `/api/goals/<id>/complete` and `/miss` endpoints route через
+Runtime wrappers (1-line replacement каждый).
+
+— Tests: 13 new (5 outcome Hebbian в test_goals.py + 8 force_fire +
+runtime e2e в test_anti_attractor.py). 637/637 passing ~36s.
+
+**Spec source**: `docs/wave-paradigm.md` § «Layer 4 — Outcome-driven learning»
++ § «Power как outcome-driven coupling capacity».
 
 ### Asymmetric coupling — pattern_health gating Hebbian (~80 LOC)
 Hebbian learning rate scaled by **substrate's pattern health score**:
@@ -396,19 +236,6 @@ Wire:
 
 Ordered by effort. Each independent, can pick любой.
 
-### ✅ B. Audio output — LANDED (cortical organ, 2026-05-12) → simplified 2026-05-13
-Substrate breathes through speakers. 64-voice oscillator bank + breath
-LFO + chem mod + event beeps. Speech synthesis dropped per companion
-paradigm — substrate's audible voice = ambient cortical organ, не TTS.
-
-### ✅ C. Persistence — LANDED (2026-05-12)
-`data/baddle.json` bundle. Auto-save 60s + explicit saves after book feed
-+ chat. `Runtime.save/load`, auto-load на launch.
-
-### ✅ D. Memory constellation — LANDED (2026-05-13)
-`/api/memory/constellation` — PCA на cos/sin lift 16-d → 2D SVG. Wave tab.
-Hover tooltip с text + source + ×weight. Updates на tab switch.
-
 ### F. Real Polar BLE wiring (~3-4ч · hardware-bound)
 Substrate reacts на physical inputs. **Audio mic landed как WebSocket
 stream (10Hz continuous, не chunked POST).**
@@ -499,22 +326,6 @@ body phases properly Kuramoto-bounded + chem/aux clamped.
 
 ## Pending issues / open questions
 
-### Resolved
-- ✅ Self-mimicry feedback loop (`19bb030`) — RAG exclude_types
-- ✅ TimeWaves stuck at 0h (`990cb9c`) — sync_time_to_now=True + resync
-- ✅ Qwen3 thinking exhausting tokens (`717c41d`) — reasoning_content fallback
-- ✅ «(N.NN)» format leak — drop sim scores in wave_resonance + RAG exclude
-- ✅ Hebbian state saturation (2026-05-13) — mean-centered Hebbian
-  + posterior mean clamps; 20k ticks с engagement=0.7 → chem differentiated,
-  spread 0.97, couplings max 0.324
-- ✅ Memory linear growth (2026-05-13) — merge-on-similar superposition
-- ✅ 8-d text encoding cluster collapse (2026-05-13) — was 3-d (Russian-
-  Russian sentences indistinguishable); now 8-d with cos/sin lift
-- ✅ Anti-attractor capture Layer 1+2 (2026-05-13) — structural floors
-  + median decay anchor. Stress test 20k ticks pathological input passes.
-- ✅ phase_memory max_size=1000 → 10000 default + merge-on-similar prevents
-  bloat
-
 ### Open
 - **Posterior real-data calibration** — 1-2 weeks daily use needed
 - **Sync_error EMA trackers** — fast/slow EMA pair (V1 had, V2 не landed)
@@ -525,10 +336,10 @@ body phases properly Kuramoto-bounded + chem/aux clamped.
 - **Long-run drift validation** — 30-60min automated с metrics. Calibration.
 - **Cortical activation calibration** — sometimes 0/64 active (after heavy
   chat input). Inhibition normalization may need finer tuning.
-- **Companion gap-closure remainder** — Layer 4 (outcome-driven) + phase
-  signature universal + biological antenna + asymmetric coupling +
-  Q-factor/aperture + System 1/2 + counter-wave R-C alignment.
-  Layer 3 closed 2026-05-13. См. § «Companion paradigm gap-closure» section выше
+- **Companion gap-closure remainder** — phase signature universal +
+  biological antenna + asymmetric coupling + Q-factor/aperture + System 1/2
+  + counter-wave R-C alignment. Anti-attractor stack (L1-L4) fully landed
+  2026-05-13. См. § «Companion paradigm gap-closure» section выше
 
 ---
 
@@ -536,9 +347,7 @@ body phases properly Kuramoto-bounded + chem/aux clamped.
 
 | Item | Decision | Re-trigger condition |
 | --- | --- | --- |
-| chat_history.py trim | **Не trim** — graph stores, UI surfaces only latest | Истории чата перегрузят disk |
 | EN i18n | **Defer до B2C** — single-user RU production | Second EN user materializes |
-| LLM integration tests | **Mocks adequate** | Mock-only miss настоящий regression |
 | Subtractive default | **On** для cortical_resonator | Long-run coherence ломается |
 | /no_think | **On** for Qwen3 — saves tokens | Switch к non-thinking model |
 | sentence-transformer | **Keep** — RAG works first chat | Phase 8 char-level encoder lands |
@@ -561,12 +370,11 @@ body phases properly Kuramoto-bounded + chem/aux clamped.
    - 🔊 audio + 🎙 mic (WebSocket stream 10Hz)
 6. Pick next direction. Top priorities by spec alignment:
    - ~~Layer 3 active disruption~~ — **LANDED 2026-05-13** (StuckPatternDetector)
-   - **Layer 4 outcome-driven Hebbian** (~100 LOC) — closes Power loop
+   - ~~Layer 4 outcome-driven Hebbian~~ — **LANDED 2026-05-13** (outcome Hebbian + force_fire)
    - **Phase signature universal address** (~200 LOC) — cross-subsystem resonance
    - **Biological antenna** (~150 LOC) — companion's outside view
    - **Asymmetric coupling** (~80 LOC) — pattern_health gating Hebbian
    - **F** (real Polar BLE) — physical input modality
-   - **G** (video webcam) — visual modality
    - **H** (daily summary / week trends) — embodied diary UX
 
 Все companion gap-closure items в § «Companion paradigm gap-closure» с
