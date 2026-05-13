@@ -2135,6 +2135,23 @@ async function toggleMic() {
 const micBtn = document.getElementById('mic-toggle');
 if (micBtn) micBtn.addEventListener('click', toggleMic);
 
+const memoryClearBtn = document.getElementById('memory-clear');
+if (memoryClearBtn) {
+  memoryClearBtn.addEventListener('click', async () => {
+    if (!confirm('Очистить phase memory? Substrate начнёт слушать с чистого листа.')) return;
+    const r = await fetch('/api/memory/clear', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+    });
+    const d = await r.json();
+    if (d.ok) {
+      const meta = document.getElementById('response-meta');
+      if (meta) meta.textContent = `🗑 очищено ${d.cleared}`;
+      const txt = document.getElementById('response-text');
+      if (txt) { txt.textContent = '…тишина…'; txt.classList.add('wave-only-response'); }
+    }
+  });
+}
+
 const waveOnlyBtn = document.getElementById('wave-only-toggle');
 if (waveOnlyBtn) {
   waveOnlyBtn.addEventListener('click', toggleWaveOnly);
@@ -2165,20 +2182,22 @@ setInterval(async () => {
   if (!waveOnlyMode) return;
   const a = window.__baddleAudio;
   if (!a || !a.running) return;
-  // Skip if user recently active or substrate currently speaking
   const sinceUser = Date.now() - _lastUserActivityAt;
   const sinceSpont = Date.now() - _lastSpontaneousAt;
-  if (sinceUser < 8000) return;  // wait после user activity
-  if (sinceSpont < 12000) return;  // throttle
+  if (sinceUser < 4000) return;
+  if (sinceSpont < 4000) return;  // reactive — отзывается as soon as substrate's state matches
   if (a.eventsLevel() > 0.05) return;  // currently speaking
-  // Pull a spontaneous emission — substrate's z-score outlier from phase_memory
   try {
     const r = await fetch('/api/wave/spontaneous');
     const d = await r.json();
     const em = d.emission;
-    if (!em || !em.text) return;
+    if (!em || !em.text) {
+      // No strong resonance — substrate quietly listens
+      _setListenState('listening');
+      return;
+    }
     _lastSpontaneousAt = Date.now();
-    // Substrate speaks its spontaneous thought
+    _setListenState('responding');
     const txt = document.getElementById('response-text');
     const meta = document.getElementById('response-meta');
     if (txt) {
@@ -2187,18 +2206,28 @@ setInterval(async () => {
       const div = document.createElement('div');
       div.className = 'wave-branch';
       div.innerHTML = `
-        <div class="wave-branch-label">💭 спонтанно</div>
+        <div class="wave-branch-label">💭 отозвалось (z=${(em.z||0).toFixed(1)})</div>
         <div style="font-style:italic;color:#c4b5fd;padding:6px 0">«${escapeHtml(em.text)}»</div>`;
       txt.appendChild(div);
     }
-    if (meta) meta.textContent = '🌊 спонтанная мысль';
-    // Resolve phases from emission if available; fallback к neutral
+    if (meta) meta.textContent = '🌊 спонтанно';
     const phases = (em.phases || [0, 1, 2, 3, 4, 5]).slice(0, 6);
-    a.speakText(em.text, phases);
+    await a.speakText(em.text, phases);
+    _setListenState('listening');
   } catch (e) {
     console.error('autonomous spontaneous failed', e);
   }
-}, 5000);
+}, 2000);
+
+function _setListenState(state) {
+  const meta = document.getElementById('response-meta');
+  if (!meta) return;
+  if (state === 'listening' && waveOnlyMode) {
+    if (!meta.textContent.includes('спонтанно')) {
+      meta.textContent = '👂 слушает';
+    }
+  }
+}
 
 // Speech VU — poll eventsLevel() от audio engine. Бар возле 🌊 toggle
 // заполняется когда substrate «говорит» (speakPhrase fires through

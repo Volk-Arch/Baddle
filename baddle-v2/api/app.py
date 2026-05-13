@@ -747,6 +747,19 @@ def api_wave_mode():
     return jsonify({"enabled": bool(rt.wave_only_global)})
 
 
+@app.route("/api/memory/clear", methods=["POST"])
+def api_memory_clear():
+    """Wipe phase_memory only — substrate keeps couplings/posteriors learned,
+    но starts fresh resonance-wise. Faster than full /api/reset когда user
+    just хочет «послушать substrate с чистого листа».
+    """
+    rt = get_runtime()
+    n_before = len(rt.substrate.phase_memory)
+    rt.substrate.phase_memory.clear()
+    rt._spontaneous_last_signature = None
+    return jsonify({"ok": True, "cleared": n_before})
+
+
 @app.route("/api/reset", methods=["POST"])
 def api_reset():
     """Blow away learned state — fresh substrate + empty graph + zero clock.

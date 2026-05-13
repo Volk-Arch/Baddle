@@ -29,16 +29,21 @@ def spontaneous_recall(
     z_threshold: float = SPONTANEOUS_Z_THRESHOLD,
     duplicate_threshold: float = SPONTANEOUS_DUP_THRESHOLD,
     min_age_seconds: float = SPONTANEOUS_MIN_AGE_SECONDS,
+    exclude_sources: Optional[set] = None,
 ) -> Optional[dict]:
     """Returns z-score outlier text-bound memory entry OR None.
 
     Pipeline (V1 generator.spontaneous):
       1. Build current phase probe (body + timewaves)
       2. Retrieve all text-bound entries past min_age
-      3. Anti-duplicate: skip if current ≈ last emission signature
-      4. Z-score: top_sim - rest_mean / rest_std > threshold
-      5. Mark signature, return {text, sim, z, age, source}
+      3. Filter out exclude_sources (default {'voice'} — substrate doesn't
+         echo own voice frames, only meaningful text emerges spontaneously)
+      4. Anti-duplicate: skip if current ≈ last emission signature
+      5. Z-score: top_sim - rest_mean / rest_std > threshold
+      6. Mark signature, return {text, sim, z, age, source}
     """
+    if exclude_sources is None:
+        exclude_sources = {"voice"}
     memory = runtime.substrate.phase_memory
     if len(memory) < SPONTANEOUS_MIN_MEMORY:
         return None
@@ -59,10 +64,11 @@ def spontaneous_recall(
         combined, top_k=len(memory), min_similarity=0.0,
         min_age_seconds=min_age_seconds, now=now,
     )
-    # Filter к text-bound entries только
+    # Filter к text-bound entries, exclude noisy/echo sources
     text_matches = [
         (sim, snap) for _idx, sim, snap in results
         if snap.context and snap.context.get("text")
+           and snap.context.get("source") not in exclude_sources
     ]
     if len(text_matches) < 3:
         return None  # need enough rest для statistically meaningful z
