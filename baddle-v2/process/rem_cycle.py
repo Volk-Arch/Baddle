@@ -259,6 +259,7 @@ def run_rem_cycle(
     skip_pruning: bool = False,
     n_replays: int = 5,
     replay_ticks: int = 20,
+    health_score: float = 1.0,
 ) -> dict:
     """Full REM cycle: wave replay → emotional → creative → pruning.
 
@@ -284,6 +285,7 @@ def run_rem_cycle(
                 state, substrate.phase_dynamics, substrate.phase_memory,
                 n_replays=n_replays, replay_ticks=replay_ticks,
                 couplings=substrate.couplings,
+                health_score=health_score,
             )
         except Exception as e:
             summary["wave_replay"] = {"error": str(e)}

@@ -633,20 +633,24 @@ class Runtime:
                 except Exception:
                     pass
                 if lr > 0:
+                    # Asymmetric coupling — streaming-text Hebbian scaled by
+                    # substrate's pattern health (см. _current_pattern_health).
+                    _stream_health = self._current_pattern_health()
+                    _effective_lr = lr * _stream_health
                     units = self.loop.state.units
                     if _np.isfinite(_np.linalg.norm(units)):
                         from core.state_vector import CHEM_AXES
                         _baseline = _np.zeros(units.shape[0])
                         _baseline[:len(CHEM_AXES)] = 0.5
                         self.substrate.couplings.hebbian_update(
-                            units, lr=lr, baseline=_baseline,
+                            units, lr=_effective_lr, baseline=_baseline,
                         )
                         _np.clip(
                             self.substrate.couplings.w, -1.0, 1.0,
                             out=self.substrate.couplings.w,
                         )
                     self.substrate.phase_dynamics.hebbian_update(
-                        self.loop.state.body, lr=lr,
+                        self.loop.state.body, lr=_effective_lr,
                     )
         return snaps_created
 
@@ -716,6 +720,7 @@ class Runtime:
                         self.text_encoder, self.llm_gateway,
                         self.substrate, self.loop.state,
                         skip_emotional=not self._llm_active(),
+                        health_score=self._current_pattern_health(),
                     )
                     self._last_rem_run_ts = self.loop.ts
             except Exception:
@@ -864,13 +869,20 @@ class Runtime:
             # produced positive Δw → couplings grew → equilibrium u amplified
             # → clamp 1.5 saturation. Centered form: Δw ∝ (u-baseline)² —
             # stationary u → no update.
+            #
+            # Asymmetric coupling: lr scaled by pattern_health_score. Healthy
+            # patterns → full Hebbian (substrate learns). Pathological state
+            # → weak coupling (substrate holds own dynamics, не absorbs
+            # owner's depression / rumination). Per wave-paradigm.md
+            # § «Asymmetric coupling — meta-mechanism».
             import numpy as _np
             from core.state_vector import CHEM_AXES, AUX_AXES
+            _health = self._current_pattern_health()
             _n_units = self.loop.state.units.shape[0]
             _hebb_baseline = _np.zeros(_n_units)
             _hebb_baseline[:len(CHEM_AXES)] = 0.5  # chem neutral ~0.5
             self.substrate.couplings.hebbian_update(
-                self.loop.state.units, lr=1e-5, baseline=_hebb_baseline,
+                self.loop.state.units, lr=1e-5 * _health, baseline=_hebb_baseline,
             )
             if not _np.all(_np.isfinite(self.substrate.couplings.w)):
                 self.substrate.couplings.w = _np.nan_to_num(
@@ -883,8 +895,9 @@ class Runtime:
             # Phase K Hebbian — learn body rhythm coupling pattern.
             # cos(phi_j - phi_i) → K[i,j]: aligned rhythms reinforce coupling.
             # lr lowered к 2e-5 (was 1e-3) для same continuous-tick reason.
+            # Same asymmetric coupling gate.
             self.substrate.phase_dynamics.hebbian_update(
-                self.loop.state.body, lr=2e-5,
+                self.loop.state.body, lr=2e-5 * _health,
             )
             if not _np.all(_np.isfinite(self.substrate.phase_dynamics.K)):
                 self.substrate.phase_dynamics.K = _np.nan_to_num(
@@ -1963,6 +1976,23 @@ class Runtime:
 
     # ── Phase signature universal address space ──────────────────────────
 
+    def _current_pattern_health(self) -> float:
+        """Asymmetric coupling helper — Hebbian lr × pattern_health_score.
+
+        Per wave-paradigm.md § «Asymmetric coupling — meta-mechanism»:
+        healthy patterns → strong Hebbian (substrate learns); unhealthy →
+        weak coupling (substrate holds own dynamics, не absorbs pathological).
+
+        Returns ∈ [0, 1]. Pre-warmup в StuckPatternDetector returns 1.0
+        (neutral — no data yet, не handicap learning).
+        """
+        try:
+            return float(self.stuck_detector.pattern_health_score(
+                self.substrate.posteriors,
+            ))
+        except Exception:
+            return 1.0
+
     def _wire_wave_bridge_sources(self) -> None:
         """(Re-)register WaveBridge sources против current substrate refs.
 
@@ -2090,6 +2120,11 @@ class Runtime:
             "recent_events": list(self._recent_events[-15:]),
             "recent_interventions": list(self._recent_interventions[-5:]),
             "stuck_observation": self.stuck_detector.last_observation(),
+            # Asymmetric coupling — Hebbian lr scaled by this. Surface для
+            # UI / telemetry. 1.0 = healthy substrate, learns at full rate.
+            # Low = pathological state, Hebbian dampened (companion holds
+            # own dynamics rather чем absorbing pathological pattern).
+            "pattern_health": self._current_pattern_health(),
             # Layer 4 self-evaluation — substrate's «am I helping owner?»
             # signal. Per wave-paradigm.md § Layer 4: goal completion rate
             # = Baddle's resonance quality metric, more reliable чем

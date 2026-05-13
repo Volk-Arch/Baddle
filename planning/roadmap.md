@@ -102,26 +102,36 @@ runtime e2e в test_anti_attractor.py). 637/637 passing ~36s.
 **Spec source**: `docs/wave-paradigm.md` § «Layer 4 — Outcome-driven learning»
 + § «Power как outcome-driven coupling capacity».
 
-### Asymmetric coupling — pattern_health gating Hebbian (~80 LOC)
-Hebbian learning rate scaled by **substrate's pattern health score**:
+### ✅ Asymmetric coupling (LANDED 2026-05-13)
+**Hebbian lr scaled by pattern_health_score** — substrate holds own dynamics
+when current state pathological, learns normally when healthy.
 
-```
-coupling_strength = baseline_coupling × pattern_health_score
+— `core/anti_attractor.py.StuckPatternDetector.pattern_health_score(posteriors)`
+  already exposed from Layer 3 work. Returns ∈ [0, 1] composed from:
+  balance proximity к 1.0 × state movement × max(var_score, dev_score).
+  Pre-warmup returns 1.0 (neutral — не handicap early learning).
 
-pattern_health_score =
-    balance_proximity_to_1.0(state) ×           # in healthy corridor?
-    mode_oscillation_in_healthy_band ×          # switching loops?
-    (1 - excess_autocorrelation)                # state actually moving?
-```
+— `api/runtime.py._current_pattern_health()` wrapper. Surfaced в
+  `state_snapshot.pattern_health` для UI / telemetry.
 
-Healthy patterns → strong Hebbian (substrate learns this state).
-Unhealthy → weak coupling (substrate holds own dynamics, не absorbs
-pathological).
+— Hebbian gates wired:
+  - **Tonic tick** (couplings + phase K): `lr = base × _current_pattern_health()`
+  - **Streaming text** (consume_streaming): same gate, captured once per call
+  - **REM wave_replay**: `replay(..., health_score=...)` kwarg scales
+    effective_lr. `run_rem_cycle(..., health_score=...)` passes through.
+    Runtime tick callsite passes `self._current_pattern_health()`.
 
-**Implementation:**
-- `core/anti_attractor.py:pattern_health_score(state, history)` — computes scalar [0, 1]
-- `runtime.tick` Hebbian call: `lr_effective = 1e-5 × pattern_health_score(...)`
-- Extend `wave_replay` Hebbian тоже к health-gate (REM replays only healthy patterns)
+— Layer 4 outcome Hebbian NOT gated — outcome event already implies success
+  signal, gating с current health would double-discount.
+
+— Tests: 8 new в `tests/test_asymmetric_coupling.py`:
+  - wave_replay health_score kwarg (default 1.0 / scaling / zero disables /
+    clamped к [0,1])
+  - Runtime helper (default neutral / state_snapshot exposure / drops on
+    saturated posteriors)
+  - Runtime tick e2e (low-health vs high-health → smaller Hebbian delta)
+
+— Full sweep 684/684 passing 40s (was 676).
 
 **Spec source**: `docs/wave-paradigm.md` § «Asymmetric coupling — meta-mechanism».
 
@@ -401,7 +411,7 @@ body phases properly Kuramoto-bounded + chem/aux clamped.
    - ~~Layer 4 outcome-driven Hebbian~~ — **LANDED 2026-05-13** (outcome Hebbian + force_fire)
    - ~~Phase signature universal address~~ — **LANDED 2026-05-13** (WaveBridge.find_resonant)
    - ~~Biological antenna~~ — **LANDED 2026-05-13** (LongPeriodObserver)
-   - **Asymmetric coupling** (~80 LOC) — pattern_health gating Hebbian
+   - ~~Asymmetric coupling~~ — **LANDED 2026-05-13** (Hebbian lr × pattern_health_score)
    - **F** (real Polar BLE) — physical input modality
    - **H** (daily summary / week trends) — embodied diary UX
 

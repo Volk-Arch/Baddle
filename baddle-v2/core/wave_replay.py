@@ -43,6 +43,7 @@ def replay(
     hebbian_lr: float = DEFAULT_REPLAY_LR,
     couplings: Any = None,
     rng: np.random.Generator | None = None,
+    health_score: float = 1.0,
 ) -> dict:
     """Replay random phase_memory snapshots — Hebbian strengthening.
 
@@ -54,16 +55,29 @@ def replay(
       4. Hebbian update K on body phases each tick
       5. (Optional) Hebbian update couplings.w на state.units каждый tick
 
-    Returns {"replays": int, "snapshot_ts": list[float], "ticks_per": int}.
+    Asymmetric coupling: `health_score` ∈ [0, 1] scales effective Hebbian
+    lr — REM during pathological substrate state replays patterns with
+    weaker reinforcement (won't deeply consolidate pathological associations).
+    Default 1.0 для backward compat. Per wave-paradigm.md § meta-mechanism.
+
+    Returns {"replays": int, "snapshot_ts": list[float], "ticks_per": int,
+    "effective_lr": float}.
     """
     if rng is None:
         rng = np.random.default_rng()
     if n_replays <= 0 or replay_ticks <= 0:
-        return {"replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks}
+        return {
+            "replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks,
+            "effective_lr": 0.0,
+        }
+    effective_lr = float(hebbian_lr) * float(max(0.0, min(1.0, health_score)))
 
     snaps = list(phase_memory._snapshots)
     if not snaps:
-        return {"replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks}
+        return {
+            "replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks,
+            "effective_lr": effective_lr,
+        }
 
     n_body = state.body.shape[0]
     n_total = len(snaps)
@@ -84,8 +98,9 @@ def replay(
             # Advance phase substrate (no noise — biological replay is
             # deterministic re-experience, не stochastic exploration)
             state.body = phase_dynamics.step(state.body, dt=0.05, sigma=0.0, rng=rng)
-            # Hebbian on phase K — strengthens coupling pattern
-            phase_dynamics.hebbian_update(state.body, lr=hebbian_lr)
+            # Hebbian on phase K — strengthens coupling pattern.
+            # Asymmetric coupling: effective_lr = hebbian_lr × health_score.
+            phase_dynamics.hebbian_update(state.body, lr=effective_lr)
             np.clip(phase_dynamics.K, -1.0, 1.0, out=phase_dynamics.K)
             np.fill_diagonal(phase_dynamics.K, 0.0)
             # Hebbian on amplitude couplings if provided (mean-centered —
@@ -95,7 +110,7 @@ def replay(
                 _baseline = np.zeros(state.units.shape[0])
                 _baseline[:len(CHEM_AXES)] = 0.5
                 couplings.hebbian_update(
-                    state.units, lr=hebbian_lr, baseline=_baseline,
+                    state.units, lr=effective_lr, baseline=_baseline,
                 )
                 np.clip(couplings.w, -1.0, 1.0, out=couplings.w)
                 np.fill_diagonal(couplings.w, 0.0)
@@ -111,4 +126,5 @@ def replay(
         "replays": len(replayed_ts),
         "snapshot_ts": replayed_ts,
         "ticks_per": replay_ticks,
+        "effective_lr": effective_lr,
     }
