@@ -76,6 +76,51 @@ def target_response_length(state: StateVector) -> int:
     return 200
 
 
+SYNC_REGIMES = ("FLOW", "REST", "PROTECT", "CONFESS")
+
+
+def sync_regime(
+    state: StateVector,
+    recent_dissonance_count: int = 0,
+    dissonance_threshold: int = 3,
+) -> str:
+    """Per `docs/resonance-model.md` § «Две роли одного резонатора»:
+
+    | regime  | роль резонатора                                                |
+    |---------|----------------------------------------------------------------|
+    | FLOW    | Пассивный резонанс — юзер + система sync, Baddle усиливает волну |
+    | REST    | Выход из обоих режимов — оба снижают активность                |
+    | PROTECT | Контрволна — Baddle берёт управление, инвертирует юзерский хаос |
+    | CONFESS | Обратная контрволна — Baddle тормозит сам себя, фаза к юзеру    |
+
+    Classification:
+    - **PROTECT**: overload / burnout state OR sustained dissonance signals
+    - **CONFESS**: apathy state (low activation + low valence)
+    - **REST**: chem activation low (`rest` zone)
+    - **FLOW**: default (flow / focus / stable / explore / insight)
+
+    Args:
+        state: substrate StateVector
+        recent_dissonance_count: count of recent wave_observer dissonance
+            events (optional augmentation — sustained dissonance flips to
+            PROTECT even outside overload region).
+        dissonance_threshold: how many recent dissonance events trigger
+            PROTECT regime independent of named_state.
+
+    Returns one of `SYNC_REGIMES`.
+    """
+    ns = named_state(state)
+    if ns in ("overload", "burnout"):
+        return "PROTECT"
+    if recent_dissonance_count >= dissonance_threshold:
+        return "PROTECT"
+    if ns == "apathy":
+        return "CONFESS"
+    if activity_zone(state) == "rest":
+        return "REST"
+    return "FLOW"
+
+
 def posterior_confidence(posterior) -> float:
     """[0, 1] — narrow posterior CI = high confidence.
 

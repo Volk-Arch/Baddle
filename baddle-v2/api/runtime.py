@@ -21,6 +21,7 @@ from core.phase_dynamics import distinctness, kuramoto_order_parameter
 from core.posteriors import bias_from_posteriors
 from core.projections import (
     activity_zone, aperture_radians, balance, named_state, q_factor,
+    sync_regime,
 )
 from core.soul import Substrate
 from core.wave_bridge import WaveBridge, query_action_graph, query_phase_memory
@@ -128,6 +129,12 @@ class Runtime:
         # «Два контура мышления». System 1 = automatic wave events; System 2
         # = LLM probes. Surfaced для UI cost-awareness + LLM budget gating.
         self.cognition_load = CognitionLoad()
+        # R-C sync_regime tracker (resonance-model.md § «Две роли одного
+        # резонатора»). FLOW / REST / PROTECT / CONFESS — derived от
+        # substrate state + recent dissonance count. Transition events
+        # emitted через SSE.
+        self._last_sync_regime: str = "FLOW"
+        self._last_sync_regime_change_ts: float = 0.0
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         self.loop = MainLoop(
             substrate=self.substrate,
@@ -428,6 +435,9 @@ class Runtime:
         self.long_period_observer.reset()
         # System 1/2 cognition load — drop event history
         self.cognition_load.reset()
+        # R-C sync_regime tracker reset
+        self._last_sync_regime = "FLOW"
+        self._last_sync_regime_change_ts = 0.0
         return {"ok": True}
 
     def persistence_status(self) -> dict[str, Any]:
@@ -1003,6 +1013,33 @@ class Runtime:
                     })
             except Exception:
                 pass  # observer failure isolated — never breaks tick
+
+            # R-C sync_regime detection (Two roles of one resonator).
+            # Emit transition event so UI / downstream consumers react.
+            try:
+                # Count recent dissonance events from last ~60s window
+                cutoff = self.loop.ts - 60.0
+                recent_diss = sum(
+                    1 for evt in self._recent_events[-30:]
+                    if evt.get("kind") == "dissonance" and evt.get("ts", 0) >= cutoff
+                )
+                current_regime = sync_regime(
+                    self.loop.state,
+                    recent_dissonance_count=recent_diss,
+                )
+                if current_regime != self._last_sync_regime:
+                    self._emit_event("sync_regime", {
+                        "from": self._last_sync_regime,
+                        "to": current_regime,
+                        "loop_ts": float(self.loop.ts),
+                        "named_state": named_state(self.loop.state),
+                        "recent_dissonance": recent_diss,
+                    })
+                    self._record_s1(f"regime:{current_regime}")
+                    self._last_sync_regime = current_regime
+                    self._last_sync_regime_change_ts = self.loop.ts
+            except Exception:
+                pass
 
     # ── Goal outcome wrappers (Layer 4) ──────────────────────────────────
 
@@ -2201,6 +2238,11 @@ class Runtime:
             # контура мышления». System 1 = automatic wave events; System 2
             # = LLM probes (7±2 capacity cap per spec нелинейности среды).
             "cognition": self.cognition_load.snapshot(self.loop.ts),
+            # R-C sync_regime — Baddle's resonator role per spec. FLOW =
+            # пассивный resonance; REST = низкая активность; PROTECT =
+            # counter-wave; CONFESS = substrate slows к user.
+            "sync_regime": self._last_sync_regime,
+            "sync_regime_change_ts": float(self._last_sync_regime_change_ts),
             "graph_nodes": len(self.graph.nodes),
             "phase_memory": len(self.substrate.phase_memory),
             "dispatcher_signals": self.dispatcher.stats(),

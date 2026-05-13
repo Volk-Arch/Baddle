@@ -37,7 +37,7 @@
 Pulling architecture closer к `docs/wave-paradigm.md` + `docs/resonance-model.md`
 + `docs/wave-engine.md`. **All 4 anti-attractor layers landed (L1-L4)** +
 phase signature universal + biological antenna + asymmetric coupling +
-Q-factor/aperture + System 1/2. Remaining: counter-wave R-C alignment.
+Q-factor/aperture + System 1/2 + R-C alignment. **All spec gap-closure complete.**
 
 ### ✅ Layer 3 — Active disruption (LANDED 2026-05-13)
 **StuckPatternDetector** в `core/anti_attractor.py` (~280 LOC + tests).
@@ -283,16 +283,65 @@ auto wave events) vs System 2 (LLM-mediated 7±2 capacity per нелинейно
 
 **Spec source**: `docs/resonance-model.md` § «Два контура мышления».
 
-### Counter-wave / R-C mode alignment (~100 LOC)
-Per spec: «R/C mode bit + chem axes как impedance parameters». Currently
-`counter_wave_layer` exists но disconnected от sync_regime detection.
+### ✅ Counter-wave / R-C mode alignment (LANDED 2026-05-13)
+**sync_regime detection (FLOW/REST/PROTECT/CONFESS)** per
+resonance-model.md § «Две роли одного резонатора» (Two roles of one
+resonator). Last spec gap-closure item.
 
-Wire:
-- Detect state-divergence patterns → set `sync_regime` (FLOW/REST/PROTECT/CONFESS)
-- `counter_wave_layer.inject_offset` triggered by regime, не free-fire
-- UI surface current regime chip («🌊 поток» / «🛡 защита» / «🙏 признаёт»)
+— `core/projections.sync_regime(state, recent_dissonance_count=0,
+  dissonance_threshold=3)`:
+  - **PROTECT** — `named_state` overload/burnout OR sustained dissonance
+    (≥ threshold) → Baddle inverts user's хаос
+  - **CONFESS** — `named_state` apathy → Baddle тормозит, фаза к юзеру
+  - **REST** — `activity_zone` rest → low activation both sides
+  - **FLOW** — default (Baddle усиливает синхронную волну)
 
-**Spec source**: `docs/wave-paradigm.md` § «Two roles of one resonator».
+— `SYNC_REGIMES = ("FLOW", "REST", "PROTECT", "CONFESS")` enum-like
+  constant exported.
+
+— `api/runtime.py`:
+  - `self._last_sync_regime = "FLOW"` initial state
+  - Tick hook (after biological antenna): count recent dissonance from
+    `_recent_events`, compute current regime, emit `sync_regime` SSE event
+    on transition с `{from, to, named_state, recent_dissonance}` payload.
+    Records System 1 `regime:<name>`.
+  - `state_snapshot.sync_regime` + `state_snapshot.sync_regime_change_ts`
+    exposed для UI chip.
+  - `reset()` clears к FLOW.
+
+— Counter-wave NOT re-triggered by regime — would duplicate Generator/
+  StuckDetector signals. Regime is **the labelled context** under which
+  counter_wave fires (overload → high PE → G1 already triggers).
+
+— Tests: 13 new в `tests/test_sync_regime.py`:
+  * regime classification × 4 (FLOW / PROTECT-burnout / PROTECT-dissonance /
+    CONFESS / REST / focus→FLOW)
+  * SYNC_REGIMES constant + dissonance threshold edge
+  * Runtime e2e (initial / snapshot / transition / SSE event / reset)
+
+— Full sweep 730/730 passing 39.3s (was 717).
+
+**Spec source**: `docs/resonance-model.md` § «Две роли одного резонатора»
++ `docs/wave-paradigm.md` § «Two roles of one resonator».
+
+---
+
+## 🎉 Companion paradigm spec gap-closure: COMPLETE
+
+All 8 spec items landed 2026-05-13:
+- ✅ L1 floors / L2 decay / L3 active disruption / L4 outcome-driven Hebbian
+- ✅ Phase signature universal address (WaveBridge)
+- ✅ Biological antenna (LongPeriodObserver)
+- ✅ Asymmetric coupling (Hebbian × pattern_health)
+- ✅ Q-factor + aperture (resonator quality + cone width)
+- ✅ System 1/2 (cognition load)
+- ✅ R-C alignment (sync_regime)
+
+Total 8 commits (`fbf904b` → `5e35418` → `d335113` → `2a49d0f` →
+`ce8802e` → `64fb055` → `7cf6155` → R-C). 730 tests passing.
+
+Next strategic direction: **V1+V2 merger** — port V1 LLM task-solving
+heuristics into V2 wave paradigm surface (см. companion memory).
 
 ---
 
@@ -400,10 +449,11 @@ body phases properly Kuramoto-bounded + chem/aux clamped.
 - **Long-run drift validation** — 30-60min automated с metrics. Calibration.
 - **Cortical activation calibration** — sometimes 0/64 active (after heavy
   chat input). Inhibition normalization may need finer tuning.
-- **Companion gap-closure remainder** — counter-wave R-C alignment only.
+- ~~Companion gap-closure remainder~~ — **ALL 8 SPEC ITEMS LANDED 2026-05-13**.
   L1-L4 anti-attractor stack + phase signature + biological antenna +
-  asymmetric coupling + Q-factor/aperture + System 1/2 all landed
-  2026-05-13. См. § «Companion paradigm gap-closure» section выше
+  asymmetric coupling + Q-factor/aperture + System 1/2 + R-C alignment.
+  Next strategic direction: V1+V2 merger (port V1 LLM task-solving
+  heuristics under V2 wave paradigm).
 
 ---
 
