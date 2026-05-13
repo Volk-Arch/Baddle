@@ -53,7 +53,76 @@
 
 ## Phased plan
 
-### Phase 3a — Substrate wiring (~1 week, ~300 LOC + tests)
+### Phase 3a — Graph work completeness (~1 week, ~500 LOC + tests)
+
+**Goal:** Port full V1 graph operation suite — user explicit requirement
+(«работу с графом полностью надо»). V2 has ~65% coverage; close remaining 35%.
+
+Per audit (memory + separate agent report), V1 had 90+ distinct graph ops.
+V2 missing ~15 critical ones. Add:
+
+- [ ] **Action outcome tracking** (`memory/graph.py` + `process/goals.py`):
+  - `Node.close_action(outcome_text, delta_sync_error)` — pairs action node с outcome edge
+  - `consolidate_actions(graph, age_days, signal_threshold)` — archive old action/outcome pairs with no signal
+  - V1: `graph_logic.py:close_action`, `consolidation.py:consolidate_actions` ~92 LOC
+  - **Why**: Action memory load-bearing для RL signal. Layer 4 outcome Hebbian extended с per-action RPE.
+
+- [ ] **Evidence edges** (`memory/graph.py`):
+  - Edge relations `supports` / `contradicts` / `evidence_for`
+  - `bump_evidence(parent_id, supports, strength)` updates parent Bayesian + adds edge
+  - V1: `graph_logic.py:_bump_evidence` ~25 LOC
+  - **Why**: Bayesian hypothesis refinement currently unused.
+
+- [ ] **Auto-type + auto-evidence on add_node** (`memory/graph.py` optional kwarg):
+  - `add_node(..., auto_type=True)` calls LLM classifier → returns (type, confidence)
+  - `_auto_evidence_relation(parent_text, child_text)` — LLM verify
+  - V1: `graph_logic.py:_auto_type_and_confidence` + `_auto_evidence_relation` ~73 LOC
+  - **Why**: Reduces UX friction at book ingest + chat.
+
+- [ ] **sample_in_embedding_space** (`process/scout.py`):
+  - Generate vectors w/o text — cheap brainstorm (no LLM call)
+  - Novelty gate: reject if cosine(new, existing) > threshold
+  - V1: `graph_logic.py:sample_in_embedding_space` ~55 LOC
+  - **Why**: 100× cheaper than LLM scout. Use before falling back к LLM.
+
+- [ ] **Pump multi-node bridges** (`process/pump.py`):
+  - V1 `pump(node_a, node_b)` finds hidden axis between two — richer чем V2's single-seed `pump_node`
+  - Cloud expansion + SmartDC verification + pole analysis
+  - V1: `process/pump.py` ~120 LOC (vs V2 65 LOC)
+  - **Why**: Multi-node bridges unlock different reasoning pattern.
+
+- [ ] **Chat continuation linking** (`api/runtime.py` chat path):
+  - V1's `link_chat_continuation(new_idx, chat_kinds)` — chain new node к prior user_message / baddle_response
+  - V2 partially has это (chat creates both nodes + edge), но без graph-aware retrieval
+  - V1: `graph_logic.py:link_chat_continuation` ~40 LOC
+  - **Why**: Conversation continuity through graph traversal.
+
+- [ ] **Action transition probabilities** (`process/policy_analysis.py` new):
+  - Markov bigram P(next_action | prev_action) computed от action_log
+  - `most_likely_next(prev_action)` for predictive UI hint
+  - V1: `state_graph.py:action_transitions` ~45 LOC
+  - **Why**: Lightweight policy analysis без full StateGraph.
+
+- [ ] **Action log** (lightweight, NOT full StateGraph):
+  - Append-only JSONL: tick / action / phase snapshot / outcome RPE
+  - `query_recent_similar(embedding, k, exclude_recent)` для episodic recall
+  - ~100-150 LOC, separate file от ActionGraph
+  - **Why**: Retrospective analysis + Markov transitions без heavy state machinery.
+
+**Decision needed before coding:** full StateGraph restore (200+ LOC, episodic
+DAG history с parent chains) OR lightweight log (above ~150 LOC)? Lightweight
+recommended unless user explicitly wants full V1 StateGraph.
+
+**Tests:** action lifecycle, evidence edges, auto-type round-trip,
+sample_in_embedding_space novelty gate, multi-node pump, transitions math.
+
+**Deliverables:** V2 ActionGraph has full V1 semantic coverage. Action memory
++ evidence edges + episodic recall restored. Cheap brainstorm primitive
+available.
+
+---
+
+### Phase 3b — Substrate wiring (~1 week, ~300 LOC + tests)
 
 **Goal:** V2 substrate observables fully composable для task-domain consumers.
 No task-specific code yet.
@@ -69,7 +138,7 @@ No task-specific code yet.
 
 ---
 
-### Phase 3b — Workspace + session threading (~1 week, ~400 LOC + tests)
+### Phase 3c — Workspace + session threading (~1 week, ~400 LOC + tests)
 
 **Goal:** Multi-turn deep work + draft/confirm suggestion pipeline.
 
@@ -86,7 +155,7 @@ No task-specific code yet.
 
 ---
 
-### Phase 3c — Task model V/U (~1 week, ~300 LOC + tests)
+### Phase 3d — Task model V/U (~1 week, ~300 LOC + tests)
 
 **Goal:** Tasks carry Power vector; cost projected against personal capacity per contour.
 
@@ -102,7 +171,7 @@ No task-specific code yet.
 
 ---
 
-### Phase 3d — Briefing + tool catalog (~1 week, ~400 LOC + tests)
+### Phase 3e — Briefing + tool catalog (~1 week, ~400 LOC + tests)
 
 **Goal:** Morning briefing intelligent per regime + state. Tool catalog для structured task execution.
 
@@ -121,7 +190,7 @@ No task-specific code yet.
 
 ---
 
-### Phase 3e — Validation + polish (~1 week)
+### Phase 3f — Validation + polish (~1 week)
 
 **Goal:** Empirical validation; convergence metrics; edge cases.
 
@@ -167,14 +236,15 @@ Per `feedback_docs_not_authority`:
 
 ## Estimated total
 
-- Phase 3a: ~300 LOC
-- Phase 3b: ~400 LOC
-- Phase 3c: ~300 LOC
-- Phase 3d: ~400 LOC
-- Phase 3e: validation
-- **Total: ~1400 LOC + tests** for V3 task-solving layer on top of V2's ~10000 LOC substrate.
+- Phase 3a: ~500 LOC — graph work completeness (10 V1 ops ported)
+- Phase 3b: ~300 LOC — policy_router + cognition gating
+- Phase 3c: ~400 LOC — workspace + session threading
+- Phase 3d: ~300 LOC — task Power V/U
+- Phase 3e: ~400 LOC — briefing + tool catalog
+- Phase 3f: validation + UI integration
+- **Total: ~1900 LOC + tests** for V3 layer on top of V2's ~10000 LOC substrate.
 
-V1 had 31,992 LOC. V3 port ratio: ~4% — selective patterns + UX, not bulk code.
+V1 had 31,992 LOC. V3 port ratio: ~6% — graph ops + UX patterns + task domain.
 
 ---
 
