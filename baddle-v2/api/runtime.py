@@ -48,6 +48,18 @@ from process.scout import (
 from sensors.stream import SensorStream
 
 
+def _ema(seq, alpha: float) -> float:
+    """Exponential moving average. Empty sequence → 0.0.
+
+    Fast EMA (α large) reacts быстро; slow EMA (α small) тяжёлая инерция.
+    Used by sync_error для PE trend detection.
+    """
+    e = 0.0
+    for x in seq:
+        e = alpha * float(x) + (1 - alpha) * e
+    return e
+
+
 def _default_llm_config() -> LLMConfig:
     """Read LLM config из env vars: BADDLE_LLM_{URL,KEY,MODEL}."""
     return LLMConfig(
@@ -1542,14 +1554,18 @@ class Runtime:
         }
 
     def sync_error(self) -> dict[str, Any]:
-        """Free energy F at equilibrium + recent PE trajectory + balance.
+        """Free energy F at equilibrium + recent PE trajectory + EMA pair.
 
         F = U(state | couplings, bias, anchor) — energy of current state в
         landscape. Lower = closer к attractor (better fit). Friston FEP frame:
         F ≈ negative log-evidence under Gaussian approximation.
 
         Recent PE history = predicted vs actual L2 magnitude per tick (Generator).
-        EMA trend = system learning indicator (decreasing → posteriors сходятся).
+        Fast/slow EMA pair tracks system learning trend:
+        - `pe_ema_fast` α=0.1 — recent (last ~10 ticks dominate)
+        - `pe_ema_slow` α=0.01 — background (last ~100 ticks dominate)
+        - `pe_ema_delta = fast - slow` — negative → improving (recently lower
+          PE than baseline); positive → degrading.
         """
         from core.energy import energy as _energy
         from core.posteriors import bias_from_posteriors
@@ -1561,16 +1577,19 @@ class Runtime:
         )
         pe = self.generator.pe_history()
         pe_recent = pe[-30:] if pe else []
+        fast = _ema(pe, alpha=0.1)
+        slow = _ema(pe, alpha=0.01)
         return {
             "F": float(F),
             "balance": float(balance(self.loop.state)),
             "pe_recent": [float(p) for p in pe_recent],
             "pe_mean": float(sum(pe_recent) / len(pe_recent)) if pe_recent else 0.0,
             "pe_count": len(pe),
+            "pe_ema_fast": float(fast),
+            "pe_ema_slow": float(slow),
+            "pe_ema_delta": float(fast - slow),
             "tick": self.loop.tick_count,
         }
-
-        return True
 
     def submit_chat_feedback(
         self, node_id: int, rating: str, note: str = "",

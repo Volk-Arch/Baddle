@@ -15,6 +15,42 @@ def test_sync_error_returns_dict_with_required_keys():
     assert "pe_mean" in se
     assert "pe_count" in se
     assert "tick" in se
+    assert "pe_ema_fast" in se
+    assert "pe_ema_slow" in se
+    assert "pe_ema_delta" in se
+
+
+def test_sync_error_ema_empty_at_init():
+    rt = Runtime()
+    se = rt.sync_error()
+    assert se["pe_ema_fast"] == 0.0
+    assert se["pe_ema_slow"] == 0.0
+    assert se["pe_ema_delta"] == 0.0
+
+
+def test_sync_error_ema_populates_after_ticks():
+    rt = Runtime()
+    rt.tick(15)
+    se = rt.sync_error()
+    # After ticks, EMA shows non-zero values (PE accumulates)
+    assert se["pe_ema_fast"] >= 0.0
+    assert se["pe_ema_slow"] >= 0.0
+    # Fast EMA converges faster — может быть выше или ниже slow в зависимости
+    # от trajectory; delta surface для UI («recent vs background»)
+    assert se["pe_ema_delta"] == se["pe_ema_fast"] - se["pe_ema_slow"]
+
+
+def test_ema_helper_math():
+    """_ema(seq, alpha) — exponentially weighted mean from scratch."""
+    from api.runtime import _ema
+    # Empty
+    assert _ema([], alpha=0.5) == 0.0
+    # Single value: 0.5*x + 0.5*0 = 0.5x
+    assert _ema([1.0], alpha=0.5) == 0.5
+    # Two values: e1 = 0.5; e2 = 0.5*2 + 0.5*0.5 = 1.25
+    assert abs(_ema([1.0, 2.0], alpha=0.5) - 1.25) < 1e-9
+    # Alpha=1 → just last value
+    assert _ema([5.0, 10.0], alpha=1.0) == 10.0
 
 
 def test_sync_error_F_is_float():

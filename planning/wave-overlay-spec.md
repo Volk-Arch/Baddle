@@ -1,69 +1,56 @@
-# Wave overlay — SUPERSEDED (2026-05-12 strip update)
+# Wave overlay — SUPERSEDED (2026-05-13 update)
 
-> 🗺 **STATUS:** Этот spec был completion roadmap для v1 Resonator concept
-> (~2200 lines). Большинство groups landed под v2 paradigm, obviated, или
-> dropped в strip Phase 1-5 (commits 21598c2 → 7360678).
+> 🗺 **STATUS:** V1-era completion roadmap для Resonator concept (~2200
+> lines original). Mostly landed под V2 paradigm или dropped в strip
+> Phase 1-5 (2026-05-12 commits 21598c2 → 7360678). Companion gap-closure
+> 2026-05-13 (commits fbf904b → 3aff8a4) finishes spec coverage.
 >
-> См. [docs/target-architecture.md](../docs/target-architecture.md) для current
-> architecture + `project_v2_layer1_landed_20260511` memory для kickoff snapshot.
->
-> **Post-strip update:** Group A (Wave-mediated interaction) — mode_blender
-> dropped Phase 1; state_prefix still surfaces substrate context в LLM. Group
-> H (Visualization) — 4 tabs landed, single chat viewport delivers magic.
+> См. [docs/wave-paradigm.md](../docs/wave-paradigm.md) +
+> [docs/resonance-model.md](../docs/resonance-model.md) для current
+> architecture spec, [roadmap.md](roadmap.md) для active candidates.
 
 ---
 
-## Status by group (post-strip 2026-05-12)
+## What's open (post-V2 + post-companion)
 
-| Group | Status under v2 | Notes |
-|---|---|---|
-| **A — Wave-mediated interaction** | ✅ Closed (different mechanism) | v2: `LLMGateway.chat` + state prefix + RAG из graph + Mode Blender (continuous) |
-| **B — Multi-modal sensors** | ⏳ Partial (text + HRV landed) | EEG/video defer; audio sketched в v1, не ported |
-| **C — Queryable wave хранилище** | ✅ Closed | v2: `ActionGraph` (cosine retrieval) + `PhaseMemory` (Hopfield-style content-addressable) |
-| **D — Simplification** | ✅ Closed | Continuous SDE + posteriors → bias unified; 21 detectors → 1 Generic Dispatcher; 14 modes → continuous Mode Blender |
-| **E — Portability / Interop** | ✅ Closed | v2: `Substrate.save/.load` single soul.json (atomic write) |
-| **F — Time-domain** | ⏳ Partial | TimeWaves landed; TOD-posteriors не built (Mode Blender + state prefix покрывают similar) |
-| **G — Generator (active production)** | ✅ Closed | v2: `Generator` class (predict_next via zero-noise Langevin + PE + intervention signals) |
-| **H — Visualization layer** | ❌ Not built | v2 has no UI yet — separate post-v2 work |
-| **I — Health metrics** | ❌ Not built | TBD после data accumulation (composite scores) |
-| **J — Storage architecture** | ✅ Closed | Single soul.json (wishlist item 11) |
-| **K — Shared interactions / Guest** | ⏳ Deferred | Single-user assumption preserved |
-| **L — Universal sync engine** | ⏳ Deferred | Substrate уже domain-agnostic |
+### Group B — Multi-modal sensors (partial)
+- **Polar BLE** (F in roadmap, ~3-4ч) — Web Bluetooth API page → HRV phase
+  injection real-time.
+- **Video / webcam** (G в roadmap, ~6-8ч) — cortical slot [19, 24)
+  reserved, currently empty.
+- **EEG / Muse / OpenBCI** — hardware-gated, defer.
+- **Tobii eye-tracking** — hardware-gated, defer.
 
----
+### Group H — UI integration
+Surface V2 + companion features в UI. Список в [roadmap.md § UI
+integration of new metrics](roadmap.md). ~6-10ч.
 
-## What remains relevant (post-v2)
-
-### Group B extensions
-- Audio prosody adapter (sentence-transformer text encoder уже ported в v2)
-- EEG / Muse / OpenBCI (hardware-gated)
-- Video / Tobii eye-tracking (hardware-gated)
-
-### Group H — UI rewrite (post-v2)
-v2 substrate stable; UI separate undertaking. Visualizations:
-- Single cone (chem axes + named_state)
-- Capacity bars
-- Wave thoughts panel (recent dispatcher events)
-- Coherence trajectory chart
-
-### Group I — Composite health scores
+### Group I — Composite health scores (defer)
 После daily-use data accumulated:
 - Wave health observability (PLV per axis + settledness)
 - Free-energy aggregate visualization
-- Sync_error trend chart
+- Sync_error trend chart (basic version landed под Metrics tab)
 
 ---
 
-## Implementation guidance (post-v2)
+## Closed groups (для record)
 
-Для extensions из Group B/H/I:
-1. Read [docs/target-architecture.md](../docs/target-architecture.md) (current blueprint)
-2. Pattern existing v2 adapter (sentence-transformer text → embedding; Polar BLE)
-3. Wire через `SensorStream` (Path B Bayesian) или direct phase channel (Path A)
-4. Tests-first (см. v2 tests/ для patterns)
+| Group | V2 equivalent |
+|---|---|
+| A — Wave-mediated interaction | `LLMGateway.chat` + state prefix + RAG из graph |
+| C — Queryable wave хранилище | `ActionGraph` + `PhaseMemory` (Hopfield, circular_similarity) |
+| D — Simplification | Continuous SDE + posteriors→bias, 21 detectors→Dispatcher, 14 modes→continuous Mode Blender (then stripped) |
+| E — Portability / Interop | `Substrate.save/load` single soul.json (now bundle с graph + loop) |
+| F — Time-domain | TimeWaves (circadian/ultradian/infradian) landed |
+| G — Generator | `Generator` class (predict_next, PE history, intervention signals) |
+| J — Storage | Single `data/baddle.json` bundle с auto-save (commit `44adce1`) |
+
+### Deferred
+- **K — Shared / Guest** — single-user assumption preserved
+- **L — Universal sync engine** — substrate already domain-agnostic
 
 ---
 
-> **Git history note:** Original 2200-line spec preserved в git revisions
-> до `2026-05-11`. Если нужен historical context для конкретного group —
-> checkout earlier commit.
+> **Git history:** original 2200-line spec preserved в revisions до
+> `2026-05-11`. Checkout earlier commit if historical context needed
+> для конкретного group.
