@@ -21,6 +21,7 @@ from core.phase_dynamics import distinctness, kuramoto_order_parameter
 from core.posteriors import bias_from_posteriors
 from core.projections import activity_zone, balance, named_state
 from core.soul import Substrate
+from core.wave_bridge import WaveBridge, query_action_graph, query_phase_memory
 from memory.graph import ActionGraph
 from process.counter_wave import CounterWaveLayer
 from process.dispatcher import (
@@ -107,6 +108,12 @@ class Runtime:
         # via clamps; Layer 3 fires escape velocity когда они insufficient.
         # См. core/anti_attractor.py docstring + docs/wave-paradigm.md § Layer 3.
         self.stuck_detector = StuckPatternDetector()
+        # Phase signature universal address space — cross-subsystem coherence
+        # query (per wave-paradigm.md § «Phase signature as universal address
+        # space»). Sources registered после substrate ready (phase_memory +
+        # graph nodes tagged с phases_at_creation). Adapters wire below после
+        # cortical resonator init.
+        self.wave_bridge = WaveBridge()
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         self.loop = MainLoop(
             substrate=self.substrate,
@@ -227,6 +234,12 @@ class Runtime:
         self._spontaneous_last_emit_ts: float = -1.0
         self._spontaneous_check_interval_ticks: int = 10  # check каждые ~2s at 5Hz
 
+        # Register WaveBridge sources — phase_memory snapshots + graph nodes
+        # с phases_at_creation tag. Universal cross-subsystem coherence query.
+        # Re-registered after _load_from_file / reset (substrate.phase_memory
+        # reference may swap).
+        self._wire_wave_bridge_sources()
+
         if auto_load and self.data_path is not None and self.data_path.exists():
             try:
                 self._load_from_file(self.data_path)
@@ -343,6 +356,9 @@ class Runtime:
         )
         self.data_path = source
         self._last_load_ts = _time.time()
+        # phase_memory reference swapped — re-register WaveBridge source
+        # closures that captured old object.
+        self._wire_wave_bridge_sources()
 
     def load(self, path: str | Path | None = None) -> dict[str, Any]:
         """Public load. Errors caught + reported в return dict."""
@@ -392,6 +408,8 @@ class Runtime:
         self._last_rem_summary = {}
         # Reset Layer 3 detector buffers — fresh substrate has no stuck history
         self.stuck_detector = StuckPatternDetector()
+        # phase_memory reference swapped during reset — re-register source closures
+        self._wire_wave_bridge_sources()
         return {"ok": True}
 
     def persistence_status(self) -> dict[str, Any]:
@@ -1601,7 +1619,7 @@ class Runtime:
             # Record user + wave response в graph as chat exchange (no LLM)
             response_nid = -1
             try:
-                self.text_encoder.to_graph_node(
+                user_nid = self.text_encoder.to_graph_node(
                     self.graph, text, node_type="user_message",
                     topic="chat", confidence=1.0,
                 )
@@ -1610,6 +1628,11 @@ class Runtime:
                     topic="chat", confidence=0.7,
                     extras={"source": "wave_proxy"},
                 )
+                # Phase signature universal — tag both nodes с substrate's
+                # cortical_text phases at creation. Future find_resonant
+                # probes surface these nodes when current state resonates.
+                self._tag_node_phases(user_nid)
+                self._tag_node_phases(response_nid)
             except Exception:
                 pass
             try:
@@ -1626,6 +1649,9 @@ class Runtime:
             graph=self.graph, text_encoder=self.text_encoder,
             runtime=self, lang="ru",
         )
+        # Phase signature universal — tag chat exchange nodes
+        self._tag_node_phases(_u)
+        self._tag_node_phases(response_nid)
         if response:
             try:
                 self.streaming_adapter.push_text(response)
@@ -1905,6 +1931,91 @@ class Runtime:
         # Sort by ts (string ISO sort works для node.created_at; float для signals)
         items.sort(key=lambda x: str(x.get("ts", "")), reverse=True)
         return items[:limit]
+
+    # ── Phase signature universal address space ──────────────────────────
+
+    def _wire_wave_bridge_sources(self) -> None:
+        """(Re-)register WaveBridge sources против current substrate refs.
+
+        Called от __init__, _load_from_file, reset() — phase_memory reference
+        может swap, source closures need refreshed. Graph object reference
+        is stable so its closure persists, но re-registration idempotent.
+        """
+        self.wave_bridge.register(
+            "phase_memory", query_phase_memory(self.substrate.phase_memory),
+        )
+        self.wave_bridge.register(
+            "graph", query_action_graph(self.graph),
+        )
+
+    def _current_phase_signature(self) -> "np.ndarray":
+        """Canonical 8-d cortical_text phase signature — substrate's current
+        semantic context. Used для universal-address phase tagging on node
+        creation + as default probe для find_resonant.
+
+        Per companion paradigm (8-d text encoding restructure): cortical_text
+        slot [0, 8) holds current semantic phase representation.
+        """
+        import numpy as _np
+        lo, hi = self.CORTICAL_TEXT_SLOTS
+        return _np.asarray(self._cortical_channels[lo:hi], dtype=float).copy()
+
+    def _tag_node_phases(
+        self,
+        node_id: int,
+        phases: "np.ndarray | None" = None,
+    ) -> None:
+        """Universal address space — tag graph node с phase signature at creation.
+
+        WaveBridge can find resonant nodes когда current state phases align
+        с creation-time tag. Skip если node not found, id < 0, or phase
+        signature degenerate.
+        """
+        if node_id is None or node_id < 0:
+            return
+        node = self.graph.get_node(node_id)
+        if node is None:
+            return
+        import numpy as _np
+        if phases is None:
+            phases = self._current_phase_signature()
+        arr = _np.asarray(phases, dtype=float)
+        if arr.size == 0:
+            return
+        node.extras["phases_at_creation"] = [float(v) for v in arr]
+        node.extras["phases_ts"] = float(self.loop.ts)
+
+    def find_resonant(
+        self,
+        query_text: str | None = None,
+        probe_phases: "np.ndarray | None" = None,
+        top_k: int = 10,
+        sources: list[str] | None = None,
+        min_similarity: float = 0.7,
+    ) -> list[dict]:
+        """Cross-subsystem phase coherence query.
+
+        If `query_text` provided, encode → 8-d phases via PhaseTextAdapter.
+        Otherwise если `probe_phases` provided, use it directly.
+        Otherwise fall back к current substrate signature
+        (`_current_phase_signature`).
+
+        Returns ranked list with cross-source items per WaveBridge contract.
+        """
+        import numpy as _np
+        if probe_phases is not None:
+            probe = _np.asarray(probe_phases, dtype=float)
+        elif query_text is not None and query_text.strip():
+            try:
+                probe = self._cortical_text_adapter.encode(query_text)
+            except Exception:
+                probe = self._current_phase_signature()
+        else:
+            probe = self._current_phase_signature()
+        return self.wave_bridge.find_resonant(
+            probe_phases=probe, sources=sources, top_k=top_k,
+            min_similarity=min_similarity,
+        )
 
     def _outcome_summary(self) -> dict:
         """Layer 4 self-eval snapshot — completion rate + counts for state_snapshot.

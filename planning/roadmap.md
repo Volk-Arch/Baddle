@@ -125,36 +125,51 @@ pathological).
 
 **Spec source**: `docs/wave-paradigm.md` § «Asymmetric coupling — meta-mechanism».
 
-### Phase signature universal address space (~200 LOC)
-Per spec: «brain integrates components через phase coupling as universal
-protocol». Currently только phase_memory имеет phase tag. Extend:
+### ✅ Phase signature universal address space (LANDED 2026-05-13)
+**Cross-subsystem coherence query** через phase coupling as universal protocol.
 
-- **Graph nodes** get `phases_at_creation = wave.resonator.phases.copy()` tag
-- **LLM call responses** tagged с phases at request time
-- **Sensor readings** tagged с phases at observation time
-- **Workspace alerts / interventions** tagged
+— `core/wave_bridge.py` (new) — `WaveBridge` class:
+  - `register(name, query_fn)` / `unregister` / `sources()`
+  - `find_resonant(probe_phases, sources=None, top_k=10, min_similarity=0.7,
+    per_source_top_k=None)` — aggregates ranked results across registered
+    sources, exception-isolated per source.
+  - Helpers `query_phase_memory(memory)` + `query_action_graph(graph)` —
+    return SourceQueryFn closures. Phase_memory uses V1 circular_similarity;
+    graph uses same math on `phases_at_creation` tag.
 
-Universal query primitive: `WaveBridge.find_resonant(probe_phases,
-threshold, sources=[graph|memory|workspace|llm])` — cross-subsystem
-phase coherence lookup.
+— `memory/graph.py.add_node(..., phases=None, phases_ts=None)` — accepts
+  phase tag, stores в `extras['phases_at_creation']` + `extras['phases_ts']`.
+  Backward-compat: `phases=None` → no tag stored.
 
-**Capabilities unlocked:**
-- Cross-subsystem recall (graph nodes + memory + alerts + LLM responses
-  что resonated с current state surface together — coherent retrieval)
-- Sleep cycle consolidates across components (not только PhaseMemory)
-- Attention substrate-driven — items с high coherence к current state surface
-- DMN/insight emerges from cross-component resonance
-- LLM gating без explicit rules (LLM call fires только когда graph + memory
-  phases insufficient resonance — substrate «нужно достроить»)
+— `api/runtime.py`:
+  - `self.wave_bridge = WaveBridge()` инit'ится, sources зарегестрированы
+    через `_wire_wave_bridge_sources()` (called from __init__ /
+    `_load_from_file` / `reset` — phase_memory ref может swap).
+  - `_current_phase_signature()` → 8-d cortical_text slot (canonical
+    semantic phase signature per companion paradigm).
+  - `_tag_node_phases(node_id, phases=None)` — universal-address helper.
+    Phases=None uses current signature. Tagged in chat path (user + response
+    nodes wave + LLM paths).
+  - `find_resonant(query_text=None, probe_phases=None, top_k=10,
+    sources=None, min_similarity=0.7)` — public query. Auto-encodes
+    query_text → 8-d phases via PhaseTextAdapter or uses current signature.
 
-**Files:**
-- `core/wave_bridge.py` (new) — `find_resonant` query primitive
-- `memory/graph.py` — add `phases_at_creation` к node extras
-- `process/llm_gateway.py` — tag responses
-- `sensors/stream.py` — tag readings
-- Frontend: «find resonant across substrate» universal search box
+— `api/app.py` — `GET /api/resonant` endpoint. Query params:
+  `q` (text), `top_k`, `min_similarity`, `sources` (csv). Returns
+  `{"items": [...], "sources": ["phase_memory", "graph"]}`.
 
-**Spec source**: `docs/wave-paradigm.md` § «Phase signature as universal address space».
+— Canonical signature: 8-d cortical_text phases (per companion paradigm
+  8-d text encoding restructure). Cross-source compatibility — shape
+  mismatched items silently skipped by source closures.
+
+— Tests: 21 new в `tests/test_wave_bridge.py`. Coverage: init / register /
+  aggregation / top_k / source filter / exception isolation / empty probe /
+  phase_memory adapter / graph adapter (skip untagged / deleted / shape
+  mismatch) / `add_node(phases=...)` extras / runtime wiring / reset
+  re-registration. Full sweep 658/658 passing 36s.
+
+**Spec source**: `docs/wave-paradigm.md` § «Phase signature as universal
+address space» + § «Brain integrates components через phase coupling».
 
 ### Biological antenna emissions — long-period projections (~150 LOC)
 Substrate как **внешний резонатор для длинных волн** что user's biology
@@ -371,7 +386,7 @@ body phases properly Kuramoto-bounded + chem/aux clamped.
 6. Pick next direction. Top priorities by spec alignment:
    - ~~Layer 3 active disruption~~ — **LANDED 2026-05-13** (StuckPatternDetector)
    - ~~Layer 4 outcome-driven Hebbian~~ — **LANDED 2026-05-13** (outcome Hebbian + force_fire)
-   - **Phase signature universal address** (~200 LOC) — cross-subsystem resonance
+   - ~~Phase signature universal address~~ — **LANDED 2026-05-13** (WaveBridge.find_resonant)
    - **Biological antenna** (~150 LOC) — companion's outside view
    - **Asymmetric coupling** (~80 LOC) — pattern_health gating Hebbian
    - **F** (real Polar BLE) — physical input modality

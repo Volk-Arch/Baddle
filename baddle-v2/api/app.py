@@ -1001,5 +1001,33 @@ def api_goals_miss(goal_id: int):
     return jsonify({"ok": get_runtime().miss_goal(goal_id)})
 
 
+@app.route("/api/resonant", methods=["GET"])
+def api_resonant():
+    """Phase signature universal — cross-subsystem coherence query.
+
+    Query params:
+      - q: optional text — encoded → 8-d probe phases (default = current state)
+      - top_k: int (default 10)
+      - min_similarity: float (default 0.7)
+      - sources: csv list (default = all registered: phase_memory + graph)
+
+    Returns: {"items": [...]} с similarity / kind / text / source / payload.
+    """
+    rt = get_runtime()
+    q = request.args.get("q", "").strip() or None
+    top_k = int(request.args.get("top_k", 10))
+    min_sim = float(request.args.get("min_similarity", 0.7))
+    sources_param = request.args.get("sources", "").strip()
+    sources = (
+        [s.strip() for s in sources_param.split(",") if s.strip()]
+        if sources_param else None
+    )
+    items = rt.find_resonant(
+        query_text=q, top_k=top_k,
+        sources=sources, min_similarity=min_sim,
+    )
+    return jsonify({"items": items, "sources": rt.wave_bridge.sources()})
+
+
 if __name__ == "__main__":
     app.run(debug=True, host="127.0.0.1", port=5000)

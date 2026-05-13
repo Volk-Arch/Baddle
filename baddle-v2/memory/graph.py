@@ -202,16 +202,31 @@ class ActionGraph:
         scope: str = "graph",
         expires_at: float | None = None,
         extras: dict[str, Any] | None = None,
+        phases: np.ndarray | list[float] | None = None,
+        phases_ts: float | None = None,
     ) -> int:
-        """Append node с auto-id. Returns id."""
+        """Append node с auto-id. Returns id.
+
+        Optional `phases` argument tags node с substrate's phase signature
+        at creation — universal address space per `core/wave_bridge.py`
+        WaveBridge can find resonant nodes когда current state phases align
+        с creation-time signature.
+        """
         new_id = len(self.nodes)
         alpha, beta = confidence_to_alpha_beta(confidence)
+        merged_extras = dict(extras or {})
+        if phases is not None:
+            arr = np.asarray(phases, dtype=float)
+            if arr.size > 0:
+                merged_extras["phases_at_creation"] = arr.tolist()
+                if phases_ts is not None:
+                    merged_extras["phases_ts"] = float(phases_ts)
         node = Node(
             id=new_id, text=text, type=node_type,
             confidence=round(confidence, 2), alpha=alpha, beta=beta,
             embedding=embedding, topic=topic,
             scope=scope, expires_at=expires_at,
-            extras=dict(extras or {}),
+            extras=merged_extras,
         )
         self.nodes.append(node)
         return new_id
