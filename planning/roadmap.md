@@ -50,7 +50,9 @@ appetite. Endgame `git rm -r v1/...` + push to origin still pending.
   related panels, make it genuinely usable. Supersedes the old piecemeal
   "UI integration of new metrics" candidate.
 - **Metrics tree.** State is scattered across chips/panels — build a
-  structured tree so the substrate is legible at a glance.
+  structured tree so the substrate is legible at a glance. **→ falls out
+  of § Unifying principle below** — the tree IS the projection structure
+  made visible; don't design it separately.
 
 **Concept clarity (→ docs/)**
 - **Role map.** Write the pipeline out: Human → Wave enriches the query →
@@ -64,6 +66,17 @@ appetite. Endgame `git rm -r v1/...` + push to origin still pending.
   distinct from semantic content (per the Article-2 «client = vector»
   read) — composes with the timewave-source. Sharpens the companion
   paradigm (`project_philosophy_3branches` + companion memory).
+- **Positioning — protocol vs app.** Vision: Baddle = a *protocol*
+  between human and any LLM — the layer you route through everywhere, it
+  remembers you. Architecturally consistent already (LLM is peripheral /
+  swappable — `LLMConfig`, `/api/config`). But «protocol» is aspirational
+  — current Baddle is «an app whose core is the substrate». The protocol
+  form (middleware in any client) is a *different product surface* and
+  raises the validation bar (must be invisibly-good — fast, reliable,
+  never in the way). Near-term: prove the substrate's value in app-form
+  first. Local LLM is a *feature*, not a compromise — it forces the
+  substrate to carry the value; keep it the permanent baseline (A/B vs a
+  big paid LLM measures the substrate's actual contribution).
 
 **Testing**
 - **Human-double tests.** Beyond unit tests — a synthetic user that
@@ -76,6 +89,54 @@ appetite. Endgame `git rm -r v1/...` + push to origin still pending.
   tested (`test_state_metrics.py`), UI has 8 colors + 8 tooltips. Only
   the `projections.py` module docstring is stale ("placeholder") — a
   trivial cleanup, fold into the logic audit.
+
+---
+
+## Unifying principle — substrate as single source (2026-05-14)
+
+Emerged from the Habr-articles discussion. Reframes notes #1
+(holographic), #3 (unified metrics), #5 (metrics tree) and part of #4
+(logic audit) into **one direction.**
+
+**The principle.** There is one thing — the substrate. Everything else
+relates to it exactly two ways:
+- **Projection** — every user-facing metric is `f(state)`.
+  `core/projections.py` already proves it (`named_state`, `capacity`,
+  `sync_regime`, `balance`, `q_factor` … all pure projections;
+  `project(domain)` is the unified entry).
+- **Stamp** — every artifact the substrate emits (graph node, draft,
+  response, briefing) carries `phases_at_creation` — a compressed
+  imprint of the substrate-at-creation. This *is* the «holographic
+  principle» from the technotropic Habr article — Baddle already has it
+  via the phase signature; no need to chase the article's literal
+  fractal-code version (overkill).
+
+It is currently **true but enforced by convention, not construction.**
+Two structural moves make it real — both are *simplifications* (less
+hand-code, more structure):
+
+1. **`state_snapshot()` from a projection registry.** Today it's
+   hand-assembled in `runtime.py` (~40 keys). Make it generated:
+   `state_snapshot = {domain: project(domain, …) for domain in DOMAINS}`.
+   `project(domain)` already hints the structure. Unifies the compute +
+   API surface — and **the metrics tree (#5) falls out for free**: the
+   tree IS the domain structure made visible.
+2. **Rich phase-stamp automatic at `add_node`.** Today phase-tagging is
+   bolted on per-call-site (chat, scout/pump/REM, drafts — each wired
+   separately; Phase 3g chunk 1 did some). Make it automatic + richer:
+   every node stamped `{phases, sync_regime, pattern_health}` (the
+   `core/action_log.py` entry pattern) at creation. Then any artifact is
+   a core-sample of the substrate **by construction** — the holographic
+   principle, enforced.
+
+**The thin verb — `emit`.** Baddle's verbs: perturb → evolve → project →
+emit. It is perturbed richly (chat / HRV / audio) and projects richly
+(metrics). But `emit` — the proactive outgoing voice, «what it did while
+you were away» — is thin and un-unified (antenna, scout/pump-into-graph,
+REM each emit separately; no single channel). Same gap as «why would a
+user return». If a concept needs *developing* (not just enforcing), it's
+**emission as a first-class channel** — connects to candidate J (idea
+cultivation) + «front page = what happened while you were away».
 
 ---
 
