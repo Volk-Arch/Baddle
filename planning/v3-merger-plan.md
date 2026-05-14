@@ -59,6 +59,25 @@
 
 ---
 
+## Merger workflow — как обращаться с V1 / V2
+
+**V3 ≠ отдельная директория. V3 = V2 эволюционирует.** Merger строится
+**внутрь `baddle-v2/`**. Каждая фаза = коммиты только в baddle-v2.
+
+- **V1 заморожен как `v1/` референс** на всю дорогу (Phase 3a–3g). Не трогаем.
+  Порт = extraction паттернов, не code-move: читаем V1-файл как спеку,
+  переписываем под V2-парадигму (ActionGraph / posteriors / wave substrate).
+- **«Что перенесли» = чекбоксы в этом плане** + commit messages. НЕ удаление
+  V1-файлов по ходу (V1 не запущен; port ratio 8% → 92% файлов дропать
+  было бы pointless churn).
+- **Эндгейм:** после Phase 3g (validation done) — один коммит `git rm -r
+  v1/src v1/static v1/templates v1/tools v1/ui.py`. Оптом. git history
+  хранит V1 навсегда если понадобится.
+- **`docs/` НЕ трогаем** — V1-эровские дизайн-доки (power.md, loop-engine.md,
+  capacity-design.md и т.д.) всё ещё load-bearing для V3 task model.
+
+---
+
 ## Phased plan
 
 ### Phase 3a — Graph work completeness (~1 week, ~500 LOC + tests)
