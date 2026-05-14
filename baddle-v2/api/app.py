@@ -1072,10 +1072,14 @@ def api_workspace_discard():
 
 def _goal_to_dict(g) -> dict:
     from process.goals import goal_belief
+    from process.task_power import estimate_task_cost
     return {
         "id": g.id, "text": g.text, "type": g.type,
         "created_at": g.created_at,
         "belief": goal_belief(g),
+        # Static per-contour Power cost (Phase 3e). V/U/interest/contours +
+        # realized_cost ride along via **g.extras.
+        "cost": estimate_task_cost(g),
         **g.extras,
     }
 
@@ -1088,7 +1092,15 @@ def api_goals_list():
     limit_raw = request.args.get("limit")
     limit = int(limit_raw) if limit_raw else None
     goals = list_goals(rt.graph, status=status, limit=limit)
-    return jsonify({"goals": [_goal_to_dict(g) for g in goals]})
+    out = []
+    for g in goals:
+        d = _goal_to_dict(g)
+        # Active goals carry a live capacity verdict (Phase 3e) — the
+        # static cost gated against current per-contour pressure + regime.
+        if g.extras.get("status") == "active":
+            d["capacity"] = rt.task_capacity_check(g.id)
+        out.append(d)
+    return jsonify({"goals": out})
 
 
 @app.route("/api/goals", methods=["POST"])
@@ -1103,10 +1115,18 @@ def api_goals_add():
     if deadline_ts is not None:
         deadline_ts = float(deadline_ts)
     completion_delta = data.get("completion_delta")
+    # Power vector (Phase 3e) — optional; add_goal seeds defaults.
+    power_kw: dict = {}
+    for key in ("v", "u", "interest"):
+        if data.get(key) is not None:
+            power_kw[key] = float(data[key])
+    if data.get("contours") is not None:
+        power_kw["contours"] = data["contours"]
     gid = add_goal(
         rt.graph, text,
         deadline_ts=deadline_ts,
         completion_delta=completion_delta,
+        **power_kw,
     )
     return jsonify({"ok": True, "goal_id": gid})
 

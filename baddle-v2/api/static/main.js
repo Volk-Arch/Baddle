@@ -410,6 +410,14 @@ const REGIME_DECOR = {
   CONFESS: { icon: '🙏', label: 'CONFESS', tip: 'substrate тормозит, фаза к юзеру' },
 };
 
+// Capacity pressure → color: low (green) → amber → red (high). Phase 3e.
+function pressureColor(p) {
+  const v = Math.max(0, Math.min(1, p || 0));
+  if (v < 0.4) return '#34d399';   // green — headroom
+  if (v < 0.7) return '#fbbf24';   // amber — filling up
+  return '#f87171';                // red — pressured
+}
+
 function renderChips(s) {
   const cur = s.curiosity || {};
   const curScore = typeof cur.score === 'number' ? `${Math.round(cur.score * 100)}%` : '—';
@@ -441,6 +449,18 @@ function renderChips(s) {
     const total = (s.outcome.completed || 0) + (s.outcome.missed || 0);
     srEl.textContent = total > 0 ? `${Math.round(sr * 100)}%` : '—';
     srEl.title = `${s.outcome.completed || 0} done · ${s.outcome.missed || 0} missed · ${s.outcome.active || 0} active`;
+  }
+
+  // Capacity pressure dots — phys / affect / cogload (Phase 3e)
+  const cap = s.capacity_pressure || {};
+  for (const contour of ['phys', 'affect', 'cogload']) {
+    const dot = document.querySelector(
+      `#chip-capacity .cap-dot[data-contour="${contour}"]`,
+    );
+    if (!dot) continue;
+    const p = typeof cap[contour] === 'number' ? cap[contour] : 0;
+    dot.style.background = pressureColor(p);
+    dot.title = `${contour}: ${Math.round(p * 100)}% pressure`;
   }
 
   const chips = [
@@ -1788,12 +1808,29 @@ function _renderGoalRow(g, withActions) {
     closedStr = `· deadline ${new Date(g.deadline_ts * 1000).toLocaleString()}`;
   }
   const statusIcon = g.status === 'done' ? '✓' : g.status === 'missed' ? '✕' : '◯';
+  // Capacity verdict badge — active goals only (g.capacity from API)
+  let capBadge = '';
+  if (g.capacity) {
+    capBadge = g.capacity.ok
+      ? '<span class="cap-badge cap-ok" title="ёмкости хватает">∋ ok</span>'
+      : `<span class="cap-badge cap-block" title="перегруз по контуру ${g.capacity.blocking_contour}">⚠ ${g.capacity.blocking_contour}</span>`;
+  }
   const metaLine = [
     `<span class="status-tag ${g.status}">${statusIcon} ${g.status}</span>`,
     `α=${(belief.alpha||0).toFixed(0)}/β=${(belief.beta||0).toFixed(0)}`,
     `prediction ${pct}%`,
+    capBadge,
     closedStr,
   ].filter(Boolean).join(' ');
+  // Power cost bar — 3 contour tracks (phys / affect / cogload), Phase 3e
+  const cost = g.cost || {phys: 0, affect: 0, cogload: 0};
+  const contourBar = `<div class="contour-bar">${
+    ['phys', 'affect', 'cogload'].map(c =>
+      `<div class="contour-track" title="${c} cost ${Math.round((cost[c]||0)*100)}%">` +
+      `<div class="contour-fill contour-${c}" style="width:${Math.round((cost[c]||0)*100)}%"></div>` +
+      `</div>`
+    ).join('')
+  }</div>`;
   const actions = [];
   if (withActions && g.status === 'active') {
     actions.push(`<button class="btn-positive" data-goal-action="complete" data-id="${g.id}">✓</button>`);
@@ -1803,6 +1840,7 @@ function _renderGoalRow(g, withActions) {
     <div class="gt-text">
       <span class="gt-title">${escapeHtml(g.text)}</span>
       <div class="goal-bar" style="background:linear-gradient(to right, ${barColor} ${pct}%, var(--surface-2, #222) ${pct}%);height:4px;border-radius:2px;margin-top:4px"></div>
+      ${contourBar}
       <span class="gt-meta">${metaLine}</span>
     </div>
     <div class="gt-actions">${actions.join('')}</div>`;
@@ -2495,6 +2533,13 @@ if (goalAddForm) {
       const ts = Math.floor(new Date(deadlineRaw).getTime() / 1000);
       if (!isNaN(ts)) body.deadline_ts = ts;
     }
+    // Power vector (Phase 3e) — V/U/interest sliders
+    const vEl = document.getElementById('goal-v');
+    const uEl = document.getElementById('goal-u');
+    const iEl = document.getElementById('goal-interest');
+    if (vEl) body.v = parseFloat(vEl.value);
+    if (uEl) body.u = parseFloat(uEl.value);
+    if (iEl) body.interest = parseFloat(iEl.value);
     const r = await fetch('/api/goals', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(body),

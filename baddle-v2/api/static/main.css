@@ -1728,6 +1728,71 @@ main > section:hover { border: none; }
 }
 .draft-actions button.btn-danger:hover { background: rgba(248, 113, 113, 0.1); }
 
+/* ── Task Power — capacity dots + contour cost bar (Phase 3e) ────────── */
+
+.capacity-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+}
+.cap-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border);
+  display: inline-block;
+}
+
+.goal-power-inputs {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 4px 0 6px;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+.goal-power-inputs label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.goal-power-inputs input[type="range"] {
+  width: 64px;
+}
+
+.contour-bar {
+  display: flex;
+  gap: 3px;
+  margin-top: 4px;
+}
+.contour-track {
+  flex: 1;
+  height: 4px;
+  background: var(--surface-2, #222);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.contour-fill {
+  height: 100%;
+  border-radius: 2px;
+}
+.contour-phys { background: #38bdf8; }     /* sky — physical */
+.contour-affect { background: #f472b6; }   /* pink — emotional */
+.contour-cogload { background: #a78bfa; }  /* violet — cognitive */
+
+.cap-badge {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 9px;
+}
+.cap-ok { color: var(--positive); }
+.cap-block {
+  color: var(--negative);
+  background: rgba(248, 113, 113, 0.12);
+}
+
 /* Status pills inside item rows */
 .status-tag {
   display: inline-block;

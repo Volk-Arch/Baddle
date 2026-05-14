@@ -315,3 +315,45 @@ def test_state_snapshot_includes_capacity_pressure():
     assert set(snap["capacity_pressure"].keys()) == {
         "phys", "affect", "cogload",
     }
+
+
+# ── /api/goals Power endpoints ────────────────────────────────────────────
+
+
+@pytest.fixture
+def client():
+    import api.app as api_app
+    from api.app import app
+    api_app._runtime = None
+    with app.test_client() as c:
+        yield c
+    api_app._runtime = None
+
+
+def test_api_goals_add_accepts_power_vector(client):
+    r = client.post("/api/goals", json={
+        "text": "марафон", "v": 1.0, "u": 0.2, "interest": 0.9,
+        "contours": {"phys": 0.8, "affect": 0.1, "cogload": 0.1},
+    })
+    assert r.status_code == 200
+    gid = r.get_json()["goal_id"]
+    goal = next(
+        g for g in client.get("/api/goals").get_json()["goals"]
+        if g["id"] == gid
+    )
+    assert goal["V"] == 1.0
+    assert goal["contours"]["phys"] == 0.8
+
+
+def test_api_goals_list_includes_cost(client):
+    client.post("/api/goals", json={"text": "написать главу"})
+    goal = client.get("/api/goals").get_json()["goals"][0]
+    assert set(goal["cost"].keys()) == {"phys", "affect", "cogload"}
+
+
+def test_api_goals_list_active_goal_has_capacity(client):
+    client.post("/api/goals", json={"text": "активная цель"})
+    goal = client.get("/api/goals").get_json()["goals"][0]
+    assert set(goal["capacity"].keys()) == {
+        "ok", "blocking_contour", "cost", "pressure", "sync_regime",
+    }

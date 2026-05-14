@@ -80,6 +80,11 @@
     <span class="chip" id="chip-curiosity" data-chip="curiosity" title="explore drive: posterior variance + idle + PE plateau">—</span>
     <span class="chip" id="chip-pattern-health" data-chip="pattern_health" title="pattern_health = balance × movement × moderation. Hebbian lr scaled by this">—</span>
     <span class="chip" id="chip-success-rate" data-chip="success_rate" title="goal completion rate · self-evaluation metric (Layer 4)">—</span>
+    <span class="chip capacity-chip" id="chip-capacity" title="capacity pressure — phys / affect / cogn (task-gate headroom)">
+      <span class="cap-dot" data-contour="phys"></span>
+      <span class="cap-dot" data-contour="affect"></span>
+      <span class="cap-dot" data-contour="cogload"></span>
+    </span>
   </div>
 
   <nav class="tabs">
@@ -212,6 +217,11 @@
             <input id="goal-deadline" type="datetime-local" title="deadline (optional)">
             <button type="submit">+</button>
           </form>
+          <div class="goal-power-inputs" title="Power vector — оценка нагрузки задачи (опционально)">
+            <label>V <input id="goal-v" type="range" min="0" max="1" step="0.05" value="0.5" title="Volume — объём задачи"></label>
+            <label>U <input id="goal-u" type="range" min="0" max="1" step="0.05" value="0.3" title="Uncertainty — неизвестные"></label>
+            <label>int <input id="goal-interest" type="range" min="0" max="1" step="0.05" value="0.5" title="Interest — мотивация / тяга"></label>
+          </div>
           <ul id="goals-list"></ul>
           <details id="goals-history" class="goals-history">
             <summary>История <span class="muted" id="goals-history-meta"></span></summary>
