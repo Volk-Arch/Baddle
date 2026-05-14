@@ -814,6 +814,11 @@ class Runtime:
                         health_score=self._current_pattern_health(),
                     )
                     self._last_rem_run_ts = self.loop.ts
+                    # Phase 3g — tag REM-pumped nodes с the phase signature
+                    self._tag_nodes_phases(
+                        (self._last_rem_summary.get("emotional") or {})
+                        .get("node_ids")
+                    )
                     # System 2 event — REM emotional pump fires LLM
                     if self._llm_active():
                         self._record_s2("rem_emotional")
@@ -1307,10 +1312,12 @@ class Runtime:
         self._mark_origin("autonomous")
         # System 2 — manual scout call (multi-iteration LLM)
         self._record_s2("scout_manual")
-        return scout_converge_fn(
+        new_ids = scout_converge_fn(
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
         )
+        self._tag_nodes_phases(new_ids)
+        return new_ids
 
     def pump(self, seed_node_id: int, depth: int = 15) -> list[int]:
         """Pump (elaborate) seed node via iterative LLM с redundancy gate.
@@ -1321,11 +1328,13 @@ class Runtime:
         self._mark_origin("autonomous")
         # System 2 — manual pump call (multi-iteration LLM)
         self._record_s2("pump_manual")
-        return pump_fn(
+        new_ids = pump_fn(
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
             seed_node_id=seed_node_id, depth=depth,
         )
+        self._tag_nodes_phases(new_ids)
+        return new_ids
 
     def collapse(self, threshold: float = 0.85, min_cluster_size: int = 2) -> list[int]:
         """V1-style convergence: collapse iteratively while clusters still form.
@@ -1339,6 +1348,7 @@ class Runtime:
             self.substrate, self.loop.state,
             threshold=threshold, min_cluster_size=min_cluster_size,
         )
+        self._tag_nodes_phases(new_ids)
         # V1 dashboard «Last consolidation» — surface timestamp + summary
         self._last_collapse_ts = float(self.loop.ts)
         self._last_collapse_summary = {
@@ -2525,6 +2535,17 @@ class Runtime:
             return
         node.extras["phases_at_creation"] = [float(v) for v in arr]
         node.extras["phases_ts"] = float(self.loop.ts)
+
+    def _tag_nodes_phases(self, node_ids: "list[int] | None") -> None:
+        """Tag a batch of node ids with the current phase signature.
+
+        Phase 3g — the autonomous generators (scout / pump / collapse /
+        REM) produce graph nodes too; tagging them makes those outputs
+        findable via `WaveBridge.find_resonant`, not just chat nodes.
+        Forward-only — see planning/v3-merger-plan.md § Phase 3g open Q5.
+        """
+        for nid in node_ids or ():
+            self._tag_node_phases(nid)
 
     def find_resonant(
         self,
