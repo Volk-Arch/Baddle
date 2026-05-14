@@ -86,6 +86,10 @@ def api_chat():
         )
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
+    # Intent router (Phase 3f) — classify + light side-effect
+    # (task/observation → workspace draft, command → pick a tool). Runs
+    # after a successful chat — a 503'd request stages nothing.
+    intent_result = rt.route_chat_intent(text)
     # Persist after chat — user_message ingested к phase_memory (wave-only
     # mode) + baddle_response (LLM mode). Best-effort save so reload не
     # теряет recent dialog.
@@ -100,6 +104,9 @@ def api_chat():
         "wave_resonance": resonance,
         "wave_resonance_items": resonance_items,
         "wave_only": effective_wave_only,
+        # Intent prefilter result (Phase 3f) — intent + optional
+        # staged_draft_id / picked_tool.
+        **intent_result,
     }
     # Echo the session's accumulated turn ids so the client can persist
     # them and resume the thread later via prev_session_indices.

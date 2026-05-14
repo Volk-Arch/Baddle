@@ -1085,7 +1085,7 @@ class Runtime:
                 obs = self.long_period_observer.maybe_analyze(ts=self.loop.ts)
                 if obs is not None:
                     self._emit_event("biological_antenna", {
-                        "kind": obs.kind,
+                        "observation_kind": obs.kind,
                         "text": obs.text,
                         "loop_ts": float(obs.ts),
                         "details": dict(obs.details),
@@ -1098,7 +1098,7 @@ class Runtime:
                         self._emit_event("workspace_draft", {
                             "draft_id": draft_id,
                             "text": obs.text,
-                            "kind": "observation_suggestion",
+                            "draft_kind": "observation_suggestion",
                             "reason": f"biological_antenna:{obs.kind}",
                             "loop_ts": float(obs.ts),
                         })
@@ -2261,7 +2261,9 @@ class Runtime:
         queue.Queue is thread-safe.
         """
         import time as _time
-        evt = {"kind": kind, "ts": _time.time(), **payload}
+        # Envelope fields (kind / ts) spread LAST — a payload field named
+        # "kind" must never clobber the event kind the subscribers route on.
+        evt = {**payload, "kind": kind, "ts": _time.time()}
         for q in list(self._event_subscribers):
             try:
                 q.put_nowait(evt)
@@ -2634,6 +2636,33 @@ class Runtime:
             )
         except Exception:
             return None
+
+    def route_chat_intent(self, text: str) -> dict[str, Any]:
+        """Intent prefilter (Phase 3f) — classify chat text + take the light
+        side-effect. command → pick a catalog tool; task / observation →
+        stage a workspace draft (Phase 3d — reviewable in the Drafts panel,
+        surfaced via the workspace_draft SSE). The chat response itself is
+        unchanged — this only augments it. Returns
+        `{intent, staged_draft_id?, picked_tool?}`.
+        """
+        from process.intent_router import classify_intent
+        from process.tools import pick_tool
+        intent = classify_intent(text)
+        result: dict[str, Any] = {"intent": intent}
+        if intent in ("task", "observation"):
+            kind = "goal_draft" if intent == "task" else "observation_suggestion"
+            reason = f"intent_router:{intent}"
+            did = self.stage_draft(text, kind=kind, reason=reason)
+            result["staged_draft_id"] = did
+            self._emit_event("workspace_draft", {
+                "draft_id": did, "text": text, "draft_kind": kind,
+                "reason": reason, "loop_ts": float(self.loop.ts),
+            })
+        elif intent == "command":
+            tool = pick_tool(text)
+            if tool is not None:
+                result["picked_tool"] = tool.to_dict()
+        return result
 
     def _outcome_summary(self) -> dict:
         """Layer 4 self-eval snapshot — completion rate + counts for state_snapshot.

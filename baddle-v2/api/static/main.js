@@ -608,6 +608,20 @@ async function sendChat(text) {
     // (updateCortical poll). Speech synthesis dropped — resonance items
     // surface visually below, не озвучиваются.
     if (d.state) renderState(d.state);
+    // Intent prefilter (Phase 3f) — surface a non-chat classification.
+    // task/observation also staged a workspace draft (the Drafts panel
+    // updates via the workspace_draft SSE event).
+    if (d.intent && d.intent !== 'chat') {
+      const meta = document.getElementById('response-meta');
+      if (meta) {
+        const label = {
+          task: '📋 задача → черновик',
+          observation: '👁 наблюдение → черновик',
+          command: '⚙ команда',
+        }[d.intent] || d.intent;
+        meta.textContent = (meta.textContent ? meta.textContent + ' · ' : '') + label;
+      }
+    }
   } catch (e) {
     renderResponse('⚠ ' + e.message, null);
   }
