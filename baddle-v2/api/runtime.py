@@ -35,6 +35,7 @@ from process.curiosity import CuriosityState, should_explore
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.book_ingest import ingest_text as _ingest_text_fn
+from process.capacity_policy import get_policy, policy_max_iter
 from process.cognition_load import CognitionLoad
 from process.long_period_observer import LongPeriodObserver
 from process.consolidate import (
@@ -712,10 +713,18 @@ class Runtime:
             # Curiosity — unified explore trigger (replaces DMN idle probe).
             # Composes posterior variance + idle + PE plateau into one score.
             # Gate on _llm_active() — scout fires LLM, без api_key socket hangs.
-            if self._llm_active() and should_explore(
-                self.curiosity, self.substrate, self.generator, self.loop.ts,
-                threshold=self.curiosity_threshold,
-                cooldown_seconds=self.curiosity_cooldown_seconds,
+            if (
+                self._llm_active()
+                # Cognition-load budget gate — defer autonomic LLM probes
+                # when System 2 is saturated (per resonance-model.md § two
+                # contours; policy_router companion).
+                and not self.cognition_load.should_defer_llm(self.loop.ts)
+                and should_explore(
+                    self.curiosity, self.substrate, self.generator,
+                    self.loop.ts,
+                    threshold=self.curiosity_threshold,
+                    cooldown_seconds=self.curiosity_cooldown_seconds,
+                )
             ):
                 try:
                     new_ids = scout_converge_fn(
@@ -903,6 +912,8 @@ class Runtime:
                 # Gate on _llm_active() — без api_key HTTP socket times out 30s.
                 if (
                     self._llm_active()
+                    # Cognition-load budget gate — same as curiosity_scout
+                    and not self.cognition_load.should_defer_llm(self.loop.ts)
                     and evt.kind == "dissonance"
                     and (self.loop.ts - self._last_wave_probe_ts
                          >= self.wave_probe_cooldown_seconds)
@@ -1234,8 +1245,11 @@ class Runtime:
         # System 2 — deliberate multi-iteration LLM-mediated reasoning
         self._record_s2("cognitive_engine")
         self._record_action("think")
+        # Capacity policy caps the deliberate-LLM budget per sync_regime —
+        # PROTECT / REST keep the loop short (substrate defensive / resting).
+        effective_max_iter = policy_max_iter(self._last_sync_regime, max_iter)
         result = hybrid_think(
-            self, query, max_iter=max_iter,
+            self, query, max_iter=effective_max_iter,
             on_iteration=lambda entry: self._emit_event(
                 "think_iteration", entry,
             ),
@@ -2341,6 +2355,11 @@ class Runtime:
             # counter-wave; CONFESS = substrate slows к user.
             "sync_regime": self._last_sync_regime,
             "sync_regime_change_ts": float(self._last_sync_regime_change_ts),
+            # Capacity policy — sync_regime → {tone, budget_mode,
+            # filter_urgency_floor}. Routes deliberate-LLM behaviour
+            # (Runtime.think max_iter cap); tone / filter consumers wired
+            # by later chunks. См. process/capacity_policy.py.
+            "policy": get_policy(self._last_sync_regime),
             "graph_nodes": len(self.graph.nodes),
             "phase_memory": len(self.substrate.phase_memory),
             "dispatcher_signals": self.dispatcher.stats(),
