@@ -105,12 +105,6 @@ V2 missing ~15 critical ones. Add:
   - V1: `graph_logic.py:link_chat_continuation` ~40 LOC
   - **Why**: Conversation continuity through graph traversal.
 
-- [ ] **Action transition probabilities** (`process/policy_analysis.py` new):
-  - Markov bigram P(next_action | prev_action) computed от action_log
-  - `most_likely_next(prev_action)` for predictive UI hint
-  - V1: `state_graph.py:action_transitions` ~45 LOC
-  - **Why**: Lightweight policy analysis без full StateGraph.
-
 - [ ] **⚠ Timewave retrieval metric — `phase_proximity`, NOT `circular_similarity`**
   - Experiment 2026-05-14 (`tools/time_reverse_experiment.py`, commit `353a7d1`)
     proved `circular_similarity = |⟨e^iΔ⟩|` is **shift-invariant** — meряет
@@ -129,11 +123,28 @@ V2 missing ~15 critical ones. Add:
   - `phase_proximity` helper готов в эксперименте — портировать в `core/phase_memory.py`
     или `core/wave_bridge.py` рядом с `circular_similarity`.
 
-- [ ] **Action log** (lightweight, NOT full StateGraph):
-  - Append-only JSONL: tick / action / phase snapshot / outcome RPE
-  - `query_recent_similar(embedding, k, exclude_recent)` для episodic recall
-  - ~100-150 LOC, separate file от ActionGraph
-  - **Why**: Retrospective analysis + Markov transitions без heavy state machinery.
+- [ ] **Action log** (`core/action_log.py` new, ~120 LOC) — **DECIDED 2026-05-14:
+  lightweight capped log, NOT full V1 StateGraph.**
+  - **Почему не StateGraph:** единственное что отличает full StateGraph —
+    DAG/parent-chain структура. Но substrate evolution линейна (continuous
+    SDE — каждый tick следует за предыдущим, это линия не дерево). Ветвление
+    мыслей живёт в **ActionGraph** (nodes + `branched_from`/`followed_by`
+    edges) — он УЖЕ DAG. Дублировать = нарушить feedback_v2_anti_bloat.
+  - **Что лог хранит:** capped in-memory deque (cap ~8000, FIFO eviction) +
+    эмбеддинги, persisted в `data/baddle.json` bundle. Совпадает с
+    существующими паттернами V2 (`_posterior_history` maxlen 300,
+    `phase_memory` cap 10000). НЕ отдельный JSONL-файл.
+  - Запись per significant tick: `{tick, ts, action, phase_signature,
+    sync_regime, pattern_health, outcome_rpe?}`.
+  - `query_similar(probe, k, exclude_recent)` — episodic K-NN. Use
+    `phase_proximity` для timewave-keyed queries, `circular_similarity`
+    для semantic. (см. ⚠-пункт выше).
+  - `action_transitions()` / `most_likely_next()` — Markov bigrams
+    считаются прямо из лога (поглощает отдельный `policy_analysis.py` пункт
+    выше — оба в `action_log.py`).
+  - **Роли V1 StateGraph → кто покрывает:** DAG → ActionGraph · append-history
+    → этот лог · transitions → лог · episodic query → лог + WaveBridge ·
+    most_likely_next → лог. Ничего не теряем.
 
 - [ ] **LLM tool primitives** (`process/thought_tools.py` new) — V1's tool
   suite что V2 partially has. Each = single LLM call mutating graph nodes.
@@ -149,13 +160,13 @@ V2 missing ~15 critical ones. Add:
   - **Why**: These primitives — building blocks для Cognitive Engine (Phase 3b).
     Without полный suite the orchestrator has empty toolbox.
 
-**Decision needed before coding:** full StateGraph restore (200+ LOC, episodic
-DAG history с parent chains) OR lightweight log (above ~150 LOC)? Lightweight
-recommended unless user explicitly wants full V1 StateGraph.
+**✅ Decision resolved 2026-05-14:** lightweight capped log (`core/action_log.py`),
+NOT full V1 StateGraph. ActionGraph already IS the thought-DAG; substrate
+history is linear → flat log suffices. См. Action log item выше.
 
 **Tests:** action lifecycle, evidence edges, auto-type round-trip,
-sample_in_embedding_space novelty gate, multi-node pump, transitions math,
-each tool primitive round-trip.
+sample_in_embedding_space novelty gate, multi-node pump, action_log
+transitions + episodic query, each tool primitive round-trip.
 
 **Deliverables:** V2 ActionGraph has full V1 semantic coverage. Action memory
 + evidence edges + episodic recall restored. Cheap brainstorm primitive +
@@ -395,6 +406,7 @@ them «пока не сойдётся». Everything after (3c-3g) is task-domain
 **Status:** Research complete (3 audits + Igor's external chat). Plan revised
 2026-05-14 — Cognitive Engine added as Phase 3b (the core).
 
-**Next:** Resolve open question for Phase 3a (StateGraph full vs lightweight log),
-then start Phase 3a — graph work completeness + full LLM tool suite. Phase 3a
+**Next:** Phase 3a open decision RESOLVED (lightweight `action_log`, не
+StateGraph — ActionGraph уже DAG, substrate history линейна). Ready to
+start Phase 3a — graph work completeness + full LLM tool suite. Phase 3a
 toolbox → Phase 3b orchestrator. Together = heart of the merger.
