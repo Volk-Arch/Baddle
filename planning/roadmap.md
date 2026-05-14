@@ -1,14 +1,17 @@
 # Roadmap
 
-> **Status (end of 2026-05-13):** baddle-v2/ paradigm-complete. 8/8 companion
-> spec items landed today (`fbf904b` → `3aff8a4`). **730/730 tests passing.**
-> Next strategic direction: V1+V2 merger (port V1 task-solving heuristics
-> under V2 wave paradigm).
+> **Status (end of 2026-05-14):** **V3 merger COMPLETE** — Phase 3a-3g done,
+> V2's wave substrate now carries V1's full task-solving surface (composed,
+> not rewritten). **1127/1127 tests passing.** todo-24, 22 commits ahead of
+> main (not yet pushed). + post-merger WaveBridge timewave-source.
 >
 > Substrate = pure wave organism per `docs/wave-paradigm.md` +
-> `docs/resonance-model.md` spec. 4-layer anti-attractor stack + universal
-> phase address + companion's outside view + asymmetric Hebbian +
-> Q-factor/aperture + System 1/2 + R-C regimes — all in place.
+> `docs/resonance-model.md`. Companion paradigm (8/8 spec items, 2026-05-13)
+> + V3 task-domain surface (graph ops · Cognitive Engine · substrate state
+> layer · workspace/sessions · task Power model · briefing/tools/intent).
+> Phase detail → memory `project_v3_phase3*` + `project_v2_companion_*`.
+>
+> **Next: post-merger consolidation — see Igor's notes below.**
 
 ---
 
@@ -23,55 +26,55 @@
 
 ---
 
-## 🎉 Companion paradigm spec gap-closure — COMPLETE (2026-05-13)
+## Post-merger consolidation — Igor's notes (2026-05-14)
 
-Все 8 spec items per `docs/wave-paradigm.md` + `docs/resonance-model.md`:
+V3 merger done. Igor's backlog for what's next — unordered, pick by
+appetite. Endgame `git rm -r v1/...` + push to origin still pending.
 
-| # | Item | Commit | Module |
-|---|---|---|---|
-| 1 | L1 structural floors | (companion batch) | `core/posteriors.py` |
-| 2 | L2 median anchor decay | (companion batch) | `core/posteriors.py` |
-| 3 | L3 active disruption | `fbf904b` | `core/anti_attractor.py` |
-| 4 | L4 outcome-driven Hebbian | `5e35418` | `process/goals.py` + Runtime wrappers |
-| 5 | Phase signature universal | `d335113` | `core/wave_bridge.py` |
-| 6 | Biological antenna | `2a49d0f` | `process/long_period_observer.py` |
-| 7 | Asymmetric coupling | `ce8802e` | `core/anti_attractor.pattern_health_score` × Hebbian |
-| 8 | Q-factor + aperture | `64fb055` | `core/projections.py` |
-| 9 | System 1/2 explicit | `7cf6155` | `process/cognition_load.py` |
-| 10 | R-C sync_regime | `3aff8a4` | `core/projections.sync_regime` |
+**Cleanup / consolidation**
+- **Move V2 → repo root.** `baddle-v2/` becomes the project. The bigger
+  version of the endgame (`git rm -r v1/...` then relocate). Deliberate,
+  one go — `docs/` stays.
+- **V1 port audit.** Re-scan V1 for anything load-bearing not yet brought
+  over (merger port-ratio was ~8% by design — verify nothing essential
+  slipped). Feeds the move-to-root decision.
+- **Logic audit.** Read the whole V2 surface — where the merger
+  over-complicated, where a primitive does it simpler, where a concept
+  got implemented wrong. A `feedback_v2_anti_bloat` retrospective.
 
-Подробное описание landings — в memory `project_v2_companion_paradigm_20260513.md`
-+ commit messages. Roadmap не дублирует.
+**UI**
+- **Full UI redo, V1-style layout.** Re-lay the pages properly — group
+  related panels, make it genuinely usable. Supersedes the old piecemeal
+  "UI integration of new metrics" candidate.
+- **Metrics tree.** State is scattered across chips/panels — build a
+  structured tree so the substrate is legible at a glance.
+
+**Concept clarity (→ docs/)**
+- **Role map.** Write the pipeline out: Human → Wave enriches the query →
+  LLM → Wave → Human, + Wave stores memory + computes metrics. One doc,
+  each component's role explicit.
+- **Autonomy framing.** baddle is autonomous — the metrics shown are ITS
+  state, not the user's. The user only *pushes* it; the meaningful
+  quantity is the *vector* of where the user pushes. Sharpens the
+  companion paradigm (`project_philosophy_3branches` + companion memory).
+
+**Testing**
+- **Human-double tests.** Beyond unit tests — a synthetic user that
+  replays a week of realistic usage end-to-end. Catches integration
+  drift the unit suite misses.
+
+**Resolved from the notes**
+- *named_state→8* — already done (`ce66c74`): 8-region Voronoi anchors +
+  `named_state` + `named_state_proximities` in `core/projections.py`,
+  tested (`test_state_metrics.py`), UI has 8 colors + 8 tooltips. Only
+  the `projections.py` module docstring is stale ("placeholder") — a
+  trivial cleanup, fold into the logic audit.
 
 ---
 
 ## Active candidates
 
 Ordered by effort. Independent — pick любой.
-
-### V1+V2 merger (strategic — multi-session)
-Port V1's LLM task-solving heuristics под V2 wave paradigm. V2 wave
-substrate complete; V1 had stronger task / goal / deep_mode / capacity
-zone logic. Selectively bring back what proved spec-grounded.
-
-Plan: см. memory `project_v1_v2_merger_direction.md`. Litmus per V1 feature:
-1. Mirror paradigm assumption? → reframe под companion
-2. Continuous data dependency? → adapt к sparse / eventual consistency
-3. Threshold detector? → keep as Signal source
-4. Maps к existing V2 primitive? → use that
-
-### UI integration of new metrics (~6-10ч)
-Surface всё что landed 2026-05-13 в UI:
-- **sync_regime chip** в header (🌊 поток / 💤 покой / 🛡 защита / 🙏 признаёт)
-- **cognition load bars** (S1/S2 + saturation)
-- **biological antenna panel** (recent observations list, 👁 icon)
-- **Q-factor avatar scaling** (sharp focus vs blurry)
-- **memory constellation** (already landed — verify rendering)
-- **stuck_observation telemetry** panel
-- **outcome success_rate chip**
-- **pattern_health gauge**
-
-Files: `api/static/main.js` + `main.css` + `templates/index.html`.
 
 ### F. Real Polar BLE (~3-4ч · hardware-bound)
 HRV adapter wired via `/api/feedback` (HRV simulator). Real Polar:
@@ -98,34 +101,26 @@ Foundation для surfacing biological antenna observations.
 
 Files: `api/runtime.py` state_history buffer + `/api/metrics/daily` + Metrics tab panel.
 
-### I. Time-keyed retrieval — время как ось памяти (~4-6ч · new capability)
-Эксперимент 2026-05-14 (`tools/time_reverse_experiment.py`, commit `353a7d1`)
-доказал: момент времени = content-addressable ключ. Обратное кодирование
-прошлого момента → timewave phase signature → `phase_proximity` retrieval
-достаёт слова/память этого времени. **Никогда не было ни в V1, ни в V2 как
-фича** — V1 имел только `reverse_recall` на сломанной метрике.
+### I. Time-keyed retrieval — время как ось памяти (~3-4ч remaining)
+**Foundation DONE (`b4bcb8d`):** WaveBridge `query_timewaves` source —
+derives a node's circadian/ultradian/infradian signature от `created_at`,
+ranks by *weighted* `phase_proximity` (not shift-invariant
+`circular_similarity`). `phase_proximity` gained per-channel weights;
+`TimeWaves.phases_at` + `week_seconds_from_iso`; `Runtime.resonant_at_time`
++ `GET /api/resonant/time`.
 
-Фичи что ложатся на эту способность:
-- **«Что было в это время»** — explicit query: encode прошлый момент →
-  retrieve memory того часа/дня. `/api/memory/at-time?moment=...`
+Features still open on top of the source:
 - **Rhythmic déjà vu** — substrate спонтанно surface'ит память от «этого
-  часа суток на прошлой неделе». Circadian-резонанс как spontaneous trigger
-  (расширение `spontaneous_recall` — добавить timewave-probe источником).
+  часа суток на прошлой неделе». Circadian-резонанс как spontaneous
+  trigger (`process/spontaneous.py` — add a timewave-probe source).
 - **Rhythm-aware briefing** — morning briefing подтягивает «что ты обычно
-  делаешь в этот час» из time-keyed памяти (composes с candidate H).
+  делаешь в этот час» из time-keyed памяти (composes with candidate H +
+  the Phase 3f briefing).
 - **Temporal pattern surface** — «ты в это время суток читаешь физику» —
-  concrete pairing времени и контента (LongPeriodObserver видит drift, time-
-  key видит конкретику).
-- **Timewave-source в WaveBridge** — время становится retrieval-осью наравне
-  с семантикой. `find_resonant(probe, sources=['phase_memory','graph','time'])`.
-
-**Зависимость:** требует `phase_proximity` + per-channel weights (см.
-v3-merger-plan.md Phase 3a ⚠-пункт). Сначала метрика, потом фичи.
-Snapshots должны нести timewave-сигнатуру (6-d body+timewaves уже несут;
-8-d text — нет, нужен combined tag или отдельный time-index).
-
-Files: `core/wave_bridge.py` time source + `core/phase_memory.py`
-phase_proximity + `process/spontaneous.py` timewave-probe + endpoints.
+  concrete pairing of time и content (LongPeriodObserver sees drift,
+  time-key sees the specifics).
+- **UI** — surface `/api/resonant/time` somewhere (composes with the UI
+  redo + metrics tree above).
 
 ---
 
@@ -181,12 +176,12 @@ Modest scope (not core paradigm):
 
 ## Next session bootstrap
 
-1. `cd baddle-v2 && python -m pytest --timeout=120 --timeout-method=thread -q` → 730 passing ~40s
+1. `cd baddle-v2 && python -m pytest --timeout=120 --timeout-method=thread -q` → 1127 passing ~56s
 2. `python baddle-v2/run.py --port 5001` — LM Studio Qwen3-8B локально
-3. Read `docs/wave-paradigm.md` + `docs/resonance-model.md` — spec orientation
-4. Read latest session memory (`project_v2_companion_paradigm_20260513.md`)
-5. Open `localhost:5001`. Substrate avatar пульсирует + chat + memory constellation
-6. Pick: V1+V2 merger / UI integration / F / G / H (см. Active candidates выше)
+3. Read latest session memory (`project_v3_phase3*` + MEMORY.md recent-state)
+4. **Endgame still open:** `git rm -r v1/...` + push origin/todo-24 (12 behind)
+5. Open `localhost:5001`. Substrate avatar + chat + Goals tab (briefing/tools/capacity)
+6. Pick from **Post-merger consolidation** (Igor's notes) or F / G / H / I
 
 ---
 
@@ -194,7 +189,6 @@ Modest scope (not core paradigm):
 
 - [breathing-mode.md](breathing-mode.md) — design spec
 - [card-branching-design.md](card-branching-design.md) — v1 UI spec
-- [wave-overlay-spec.md](wave-overlay-spec.md) — mostly obviated
 - [docs/target-architecture.md](../docs/target-architecture.md) — v2 blueprint
 - [docs/architecture-rules.md](../docs/architecture-rules.md) — 10 rules
 - [docs/foundation.md](../docs/foundation.md) — почему проект existence
