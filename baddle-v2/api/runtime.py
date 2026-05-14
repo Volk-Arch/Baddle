@@ -1280,6 +1280,26 @@ class Runtime:
             "sync_regime": regime,
         }
 
+    def morning_briefing(self) -> dict[str, Any]:
+        """Regime-driven morning briefing (Phase 3f) — which active goals
+        to surface, shaped by the substrate's current state. The regime +
+        dominant_loop set the posture; `capacity_pressure` gates each goal.
+        Returns `{text, regime, skip, tasks}`."""
+        from process.briefings import render_briefing, select_tasks_for_briefing
+        from process.goals import list_goals
+        selection = select_tasks_for_briefing(
+            list_goals(self.graph, status="active"),
+            self._last_sync_regime,
+            self._current_dominant_loop(),
+            self._capacity_pressure(),
+        )
+        return {
+            "text": render_briefing(selection),
+            "regime": selection["regime"],
+            "skip": selection["skip"],
+            "tasks": selection["tasks"],
+        }
+
     def scout(self) -> list[int]:
         """V1-style convergence: loop scout() until LLM saturates (no novelty
         для consecutive iterations). Returns list of new node ids.

@@ -1150,6 +1150,14 @@ def api_goals_miss(goal_id: int):
     return jsonify({"ok": get_runtime().miss_goal(goal_id)})
 
 
+@app.route("/api/briefing/morning", methods=["GET"])
+def api_briefing_morning():
+    """Regime-driven morning briefing (Phase 3f) — which active goals to
+    surface, shaped by the substrate's current state. REST → skip;
+    FLOW → ambitious; PROTECT/CONFESS → gentle + decompose hints."""
+    return jsonify(get_runtime().morning_briefing())
+
+
 @app.route("/api/antenna", methods=["GET"])
 def api_antenna():
     """Biological antenna — recent long-period observations (companion's
