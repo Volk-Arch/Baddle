@@ -13,8 +13,11 @@ from core.soul import Substrate
 from core.state_vector import StateVector
 from memory.graph import ActionGraph
 from process.thought_tools import (
-    _parse_lines,
+    add_node_classified,
+    auto_evidence,
+    auto_type,
     elaborate,
+    parse_lines,
     rephrase,
     smartdc,
     think,
@@ -44,18 +47,18 @@ def _sub_state():
     return Substrate.fresh(), StateVector()
 
 
-# ── _parse_lines ─────────────────────────────────────────────────────────
+# ── parse_lines ─────────────────────────────────────────────────────────
 
 
-def test_parse_lines_strips_markers_and_short_lines():
+def testparse_lines_strips_markers_and_short_lines():
     raw = "1. первая хорошая идея\n- вторая хорошая идея\n  \nмало"
-    lines = _parse_lines(raw, min_len=8, max_n=5)
+    lines = parse_lines(raw, min_len=8, max_n=5)
     assert lines == ["первая хорошая идея", "вторая хорошая идея"]
 
 
-def test_parse_lines_respects_max_n():
+def testparse_lines_respects_max_n():
     raw = "\n".join(f"идея номер {i} длинная" for i in range(10))
-    assert len(_parse_lines(raw, max_n=3)) == 3
+    assert len(parse_lines(raw, max_n=3)) == 3
 
 
 # ── rephrase ─────────────────────────────────────────────────────────────
@@ -262,3 +265,114 @@ def test_smartdc_synthesis_leaning_for_raises_confidence():
 
     assert result["leaning"] == "for"
     assert graph.get_node(nid).confidence > before
+
+
+def test_smartdc_returns_numeric_lean_and_tension():
+    """lean (synthesis-к-pole differential) and tension (thesis↔antithesis
+    proximity) are numeric — they feed pump_bridge's quality metric."""
+    graph = ActionGraph()
+    encoder = TextEncoder()
+    nid = encoder.to_graph_node(
+        graph, "гипотеза для проверки", node_type="hypothesis",
+    )
+    gw = _FakeGateway([
+        "аргумент за гипотезу",
+        "аргумент против гипотезы",
+        "взвешенный синтез позиций",
+    ])
+    result = smartdc(graph, encoder, gw, *_sub_state(), nid)
+    assert isinstance(result["lean"], float)
+    assert isinstance(result["tension"], float)
+    assert -2.0 <= result["lean"] <= 2.0
+    assert -1.0 <= result["tension"] <= 1.0
+
+
+# ── auto_type / auto_evidence / add_node_classified ──────────────────────
+
+
+def test_auto_type_parses_llm_response():
+    gw = _FakeGateway(["hypothesis 45"])
+    t, c = auto_type(gw, *_sub_state(), "возможно кофе бодрит")
+    assert t == "hypothesis"
+    assert c == 0.45
+
+
+def test_auto_type_fact_high_confidence():
+    gw = _FakeGateway(["fact 90"])
+    t, c = auto_type(gw, *_sub_state(), "вода кипит при 100 градусах")
+    assert t == "fact"
+    assert c == 0.9
+
+
+def test_auto_type_heuristic_fallback_question():
+    gw = _FakeGateway(["неразборчивый бред"])  # unparseable → heuristic
+    t, c = auto_type(gw, *_sub_state(), "что такое сознание?")
+    assert t == "question"
+    assert c == 0.5
+
+
+def test_auto_type_heuristic_fallback_thought():
+    gw = _FakeGateway([""])  # empty → heuristic
+    t, c = auto_type(gw, *_sub_state(), "просто какая-то мысль")
+    assert t == "thought"
+    assert c == 0.5
+
+
+def test_auto_type_llm_error_falls_back():
+    t, c = auto_type(_FailingGateway(), *_sub_state(), "мысль без вопроса")
+    assert t == "thought"
+    assert c == 0.5
+
+
+def test_auto_type_empty_text_bails_before_llm():
+    gw = _FakeGateway(["fact 90"])
+    t, c = auto_type(gw, *_sub_state(), "")
+    assert (t, c) == ("thought", 0.5)
+    assert gw.call_count == 0
+
+
+def test_auto_evidence_supports():
+    gw = _FakeGateway(["поддерживает 70"])
+    rel, strength = auto_evidence(
+        gw, *_sub_state(), "кофе полезен", "кофе бодрит",
+    )
+    assert rel == "supports"
+    assert strength == 0.7
+
+
+def test_auto_evidence_contradicts():
+    gw = _FakeGateway(["опровергает 80"])
+    rel, strength = auto_evidence(
+        gw, *_sub_state(), "кофе полезен", "кофе вредит сну",
+    )
+    assert rel == "contradicts"
+    assert strength == 0.8
+
+
+def test_auto_evidence_heuristic_negation_fallback():
+    rel, strength = auto_evidence(
+        _FailingGateway(), *_sub_state(), "кофе полезен", "нет, кофе вредит",
+    )
+    assert rel == "contradicts"
+    assert strength == 0.6
+
+
+def test_auto_evidence_heuristic_default_supports():
+    rel, strength = auto_evidence(
+        _FailingGateway(), *_sub_state(), "кофе полезен", "кофе даёт энергию",
+    )
+    assert rel == "supports"
+    assert strength == 0.5
+
+
+def test_add_node_classified_creates_typed_node():
+    graph = ActionGraph()
+    encoder = TextEncoder()
+    gw = _FakeGateway(["hypothesis 55"])
+    nid = add_node_classified(
+        graph, encoder, gw, *_sub_state(), "кофе наверное помогает фокусу",
+    )
+    n = graph.get_node(nid)
+    assert n.type == "hypothesis"
+    assert n.confidence == 0.55
+    assert n.embedding is not None

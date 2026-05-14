@@ -351,3 +351,19 @@ def test_reset_clears_action_log():
     rt.action_log.record(tick=1, ts=1.0, action="x")
     rt.reset()
     assert len(rt.action_log) == 0
+
+
+# ── Chat continuation wiring ─────────────────────────────────────────────
+
+
+def test_chat_continuation_links_turns():
+    """Two wave-only chat turns → second user_message linked `followed_by`
+    к the first (chat path wires graph.link_chat_continuation in all 3
+    branches; wave_only exercises branch 1)."""
+    rt = Runtime()
+    rt.chat("первое сообщение", wave_only=True)
+    rt.chat("второе сообщение", wave_only=True)
+    chat_nodes = [n for n in rt.graph.nodes if n.type == "user_message"]
+    assert len(chat_nodes) == 2
+    followed = rt.graph.get_edges("followed_by")
+    assert (chat_nodes[0].id, chat_nodes[1].id) in followed

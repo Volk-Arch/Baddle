@@ -35,7 +35,7 @@ from memory.graph import ActionGraph, cosine_similarity
 from .llm_gateway import LLMGateway
 
 
-def _parse_lines(raw: str, min_len: int = 8, max_n: int = 5) -> list[str]:
+def parse_lines(raw: str, min_len: int = 8, max_n: int = 5) -> list[str]:
     """Split an LLM multi-line response into clean idea strings.
 
     Strips list markers / numbering / surrounding quotes, drops lines
@@ -129,7 +129,7 @@ def elaborate(
     except Exception:
         return []
     new_ids: list[int] = []
-    for line in _parse_lines(response, max_n=n):
+    for line in parse_lines(response, max_n=n):
         new_id = encoder.to_graph_node(
             graph, line, node_type="elaboration",
             topic=node.topic or "elaborate",
@@ -172,7 +172,7 @@ def think(
     except Exception:
         return []
     new_ids: list[int] = []
-    for line in _parse_lines(response, max_n=n):
+    for line in parse_lines(response, max_n=n):
         new_id = encoder.to_graph_node(
             graph, line, node_type="thought",
             topic=node.topic or "think",
@@ -203,9 +203,13 @@ def smartdc(
     V1 used a crude response-length proxy for pole strength; V2 uses the
     substrate's own semantic space (synthesis-к-pole cosine similarity).
 
-    Returns {thesis_id, antithesis_id, synthesis_id, leaning} — ids may be
-    None if a pole's LLM call returned empty; leaning ∈ {for, against,
-    neutral}. Returns None only if the node is missing or every call failed.
+    Returns {thesis_id, antithesis_id, synthesis_id, leaning, lean, tension}
+    — ids may be None if a pole's LLM call returned empty; `leaning` ∈
+    {for, against, neutral}; `lean` is the numeric synthesis-к-pole
+    differential (+ toward thesis, − toward antithesis); `tension` is the
+    thesis↔antithesis embedding proximity (low = poles far apart). `lean`
+    and `tension` feed `pump_bridge`'s quality metric. Returns None only if
+    the node is missing or every LLM call failed.
     """
     node = graph.get_node(node_id)
     if node is None or node.scope == "deleted" or not node.text:
@@ -234,6 +238,7 @@ def smartdc(
     result: dict = {
         "thesis_id": None, "antithesis_id": None,
         "synthesis_id": None, "leaning": "neutral",
+        "lean": 0.0, "tension": 0.0,
     }
     if thesis:
         tid = encoder.to_graph_node(
@@ -281,8 +286,17 @@ def smartdc(
         and s_node.embedding is not None
     ):
         s_emb = np.asarray(s_node.embedding, dtype=float)
-        t_sim = cosine_similarity(s_emb, np.asarray(t_node.embedding, dtype=float))
-        a_sim = cosine_similarity(s_emb, np.asarray(a_node.embedding, dtype=float))
+        t_emb = np.asarray(t_node.embedding, dtype=float)
+        a_emb = np.asarray(a_node.embedding, dtype=float)
+        t_sim = cosine_similarity(s_emb, t_emb)
+        a_sim = cosine_similarity(s_emb, a_emb)
+        # lean — synthesis leans toward thesis (+) or antithesis (−);
+        # tension — thesis↔antithesis proximity (low = poles far apart =
+        # deep disagreement). Both feed pump_bridge's quality metric.
+        result["lean"] = round(t_sim - a_sim, 4)
+        result["tension"] = round(
+            cosine_similarity(t_emb, a_emb), 4,
+        )
         if t_sim > a_sim + 0.05:
             graph.bayes_update(node_id, supports=True, strength=1.0)
             result["leaning"] = "for"
@@ -291,3 +305,142 @@ def smartdc(
             result["leaning"] = "against"
         # else: balanced — no update, leaning stays "neutral"
     return result
+
+
+# ── Classifiers — auto-type / auto-evidence ──────────────────────────────
+# Reduce UX friction: text gets a meaningful node type / a parent↔child
+# relation без a manual step. Best-effort — an LLM failure degrades к a
+# cheap heuristic, the classifier always returns an answer.
+
+# Node types the auto-classifier chooses between. `thought` is the catch-all
+# default when the LLM (or the heuristic fallback) is unsure.
+AUTO_TYPES = ("hypothesis", "fact", "question", "observation", "thought")
+
+# Negation cues for the auto_evidence heuristic fallback.
+_NEGATION_CUES = ("не ", "нет", "но ", "однако", "напротив", "опроверг")
+
+
+def auto_type(
+    llm_gateway: LLMGateway,
+    substrate: Substrate,
+    state: StateVector,
+    text: str,
+) -> tuple[str, float]:
+    """Classify free text → (node_type, confidence) — best-effort, never fails.
+
+    Asks the LLM for «ТИП УВЕРЕННОСТЬ» (e.g. «hypothesis 45»); on any
+    failure or unparseable reply falls back к a cheap heuristic (trailing
+    «?» → question, else thought; confidence 0.5). Confidence is normalised
+    к [0, 1] — the LLM is asked for 0–100.
+
+    Per V1 graph_logic._auto_type_and_confidence.
+    """
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return "thought", 0.5
+    type_list = ", ".join(AUTO_TYPES)
+    prompt = (
+        f'Текст: «{cleaned}»\n\n'
+        f'Классифицируй его одним типом из списка: {type_list}.\n'
+        '(hypothesis — предположение; fact — установленный факт; '
+        'question — вопрос; observation — наблюдение; thought — общая мысль)\n'
+        'Уверенность — число 0-100: насколько текст уже подтверждён '
+        '(hypothesis ~30-60, fact ~80-99, question ~50).\n'
+        'Ответь РОВНО двумя словами: ТИП УВЕРЕННОСТЬ.'
+    )
+    try:
+        response = llm_gateway.chat(
+            user_message=prompt, substrate=substrate, state=state,
+            graph=None, text_encoder=None,
+        ).strip().lower()
+    except Exception:
+        response = ""
+    parts = response.split()
+    if len(parts) >= 2 and parts[0] in AUTO_TYPES:
+        try:
+            conf = float(parts[1].rstrip("%.,")) / 100.0
+        except ValueError:
+            conf = 0.5
+        return parts[0], max(0.0, min(1.0, conf))
+    # Heuristic fallback
+    if cleaned.endswith("?"):
+        return "question", 0.5
+    return "thought", 0.5
+
+
+def auto_evidence(
+    llm_gateway: LLMGateway,
+    substrate: Substrate,
+    state: StateVector,
+    parent_text: str,
+    child_text: str,
+) -> tuple[str, float]:
+    """Classify a parent↔child relation → (relation, strength) — never fails.
+
+    `relation` ∈ {supports, contradicts}; `strength` ∈ [0, 1]. Asks the LLM
+    for «ПОДДЕРЖИВАЕТ/ОПРОВЕРГАЕТ СИЛА»; on failure falls back к a
+    negation-cue heuristic on the child text. Feeds `graph.bump_evidence`.
+
+    Per V1 graph_logic._auto_evidence_relation.
+    """
+    parent = (parent_text or "").strip()
+    child = (child_text or "").strip()
+    if not parent or not child:
+        return "supports", 0.5
+    prompt = (
+        f'Гипотеза: «{parent}»\n'
+        f'Свидетельство: «{child}»\n\n'
+        'Свидетельство ПОДДЕРЖИВАЕТ или ОПРОВЕРГАЕТ гипотезу? '
+        'Сила — число 0-100. Ответь РОВНО двумя словами: '
+        '«ПОДДЕРЖИВАЕТ СИЛА» или «ОПРОВЕРГАЕТ СИЛА».'
+    )
+    try:
+        response = llm_gateway.chat(
+            user_message=prompt, substrate=substrate, state=state,
+            graph=None, text_encoder=None,
+        ).strip().lower()
+    except Exception:
+        response = ""
+    parts = response.split()
+    if parts:
+        strength = 0.5
+        if len(parts) >= 2:
+            try:
+                strength = float(parts[1].rstrip("%.,")) / 100.0
+            except ValueError:
+                strength = 0.5
+        strength = max(0.0, min(1.0, strength))
+        if parts[0].startswith("поддерж"):
+            return "supports", strength
+        if parts[0].startswith("опроверг") or parts[0].startswith("противоре"):
+            return "contradicts", strength
+    # Heuristic fallback — negation cues in the child text
+    low = child.lower()
+    if any(cue in low for cue in _NEGATION_CUES):
+        return "contradicts", 0.6
+    return "supports", 0.5
+
+
+def add_node_classified(
+    graph: ActionGraph,
+    encoder: TextEncoder,
+    llm_gateway: LLMGateway,
+    substrate: Substrate,
+    state: StateVector,
+    text: str,
+    topic: str = "",
+    extras: dict | None = None,
+) -> int:
+    """Encode + add a node whose type & confidence are auto-classified.
+
+    Integration helper — runs `auto_type` then `encoder.to_graph_node`, so
+    callers get a typed, confidence-weighted node без a manual classification
+    step. graph.py stays pure-no-LLM; the LLM call lives here in the
+    application layer (per graph.py docstring «Auto-type — application
+    layer»). Returns the new node id.
+    """
+    node_type, confidence = auto_type(llm_gateway, substrate, state, text)
+    return encoder.to_graph_node(
+        graph, text, node_type=node_type, confidence=confidence,
+        topic=topic, extras=extras,
+    )

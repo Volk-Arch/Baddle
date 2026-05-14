@@ -120,6 +120,16 @@ def _now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).isoformat()
 
 
+def _iso_gap_seconds(iso_a: str, iso_b: str) -> float | None:
+    """Absolute seconds between two ISO-8601 timestamps; None if unparseable."""
+    try:
+        ta = _dt.datetime.fromisoformat(iso_a)
+        tb = _dt.datetime.fromisoformat(iso_b)
+        return abs((tb - ta).total_seconds())
+    except Exception:
+        return None
+
+
 TOUCH_BOOST_DEFAULT = 0.02
 
 
@@ -414,6 +424,47 @@ class ActionGraph:
             else:
                 kept += 1
         return {"scanned": scanned, "archived": archived, "kept": kept}
+
+    def link_chat_continuation(
+        self,
+        new_node_id: int,
+        chat_types: tuple[str, ...] = (
+            "user_message", "baddle_response", "wave_response",
+        ),
+        window_s: float = 3600.0,
+    ) -> int | None:
+        """Chain a fresh chat node к the previous turn's last chat node.
+
+        Scans backward for the most recent live node (id < new_node_id)
+        whose type is a chat type and — if it falls within `window_s` of
+        the new node — adds a `followed_by` edge (prior → new) so the
+        conversation reads as a forward-traversable chain. The within-turn
+        (user_message → response) edge is created separately by the chat
+        path; this links turn N к turn N−1.
+
+        Per V1 graph_logic.link_chat_continuation. Returns the prior node
+        id, or None — no prior chat node (root message), the prior node is
+        outside the window, or `new_node_id` is invalid.
+        """
+        new_node = self.get_node(new_node_id)
+        if new_node is None:
+            return None
+        prior_id: int | None = None
+        for nid in range(new_node_id - 1, -1, -1):
+            node = self.nodes[nid]
+            if node.scope == "graph" and node.type in chat_types:
+                prior_id = nid
+                break
+        if prior_id is None:
+            return None
+        if window_s is not None:
+            gap = _iso_gap_seconds(
+                self.nodes[prior_id].created_at, new_node.created_at,
+            )
+            if gap is not None and gap > float(window_s):
+                return None
+        self.add_edge(prior_id, new_node_id, "followed_by")
+        return prior_id
 
     # ── Touch (Hebbian) ───────────────────────────────────────────────────
 

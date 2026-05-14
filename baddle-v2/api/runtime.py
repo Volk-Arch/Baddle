@@ -1731,10 +1731,12 @@ class Runtime:
         # Global server-side flag override — toggle через /api/wave-mode.
         if wave_only or getattr(self, "wave_only_global", False):
             try:
-                self.text_encoder.to_graph_node(
+                user_nid = self.text_encoder.to_graph_node(
                     self.graph, text, node_type="user_message",
                     topic="chat", confidence=1.0,
                 )
+                # Chain this turn к the previous turn's last chat node
+                self.graph.link_chat_continuation(user_nid)
             except Exception:
                 pass
             # Substrate учится без LLM — ingest user message как text-bound
@@ -1772,6 +1774,8 @@ class Runtime:
                     self.graph, text, node_type="user_message",
                     topic="chat", confidence=1.0,
                 )
+                # Chain this turn к the previous turn's last chat node
+                self.graph.link_chat_continuation(user_nid)
                 response_nid = self.text_encoder.to_graph_node(
                     self.graph, wave_response, node_type="wave_response",
                     topic="chat", confidence=0.7,
@@ -1805,6 +1809,8 @@ class Runtime:
         # Phase signature universal — tag chat exchange nodes
         self._tag_node_phases(_u)
         self._tag_node_phases(response_nid)
+        # Chain this turn к the previous turn's last chat node
+        self.graph.link_chat_continuation(_u)
         if response:
             try:
                 self.streaming_adapter.push_text(response)

@@ -443,3 +443,61 @@ def test_consolidate_actions_ignores_open_actions():
     summary = g.consolidate_actions(age_days=30, now=99 * 86400.0)
     assert summary["scanned"] == 0
     assert summary["archived"] == 0
+
+
+# ── Chat continuation linking ────────────────────────────────────────────
+
+
+def test_link_chat_continuation_links_to_prior_chat_node():
+    g = ActionGraph()
+    g.add_node("привет", node_type="user_message")
+    r0 = g.add_node("здравствуй", node_type="baddle_response")
+    u1 = g.add_node("как дела", node_type="user_message")
+    prior = g.link_chat_continuation(u1)
+    assert prior == r0  # most recent prior chat node
+    assert (r0, u1) in g.get_edges("followed_by")
+
+
+def test_link_chat_continuation_root_message_returns_none():
+    g = ActionGraph()
+    u0 = g.add_node("первое сообщение", node_type="user_message")
+    assert g.link_chat_continuation(u0) is None
+    assert g.get_edges("followed_by") == []
+
+
+def test_link_chat_continuation_skips_non_chat_nodes():
+    g = ActionGraph()
+    u0 = g.add_node("привет", node_type="user_message")
+    g.add_node("случайная мысль", node_type="thought")
+    g.add_node("гипотеза", node_type="hypothesis")
+    u1 = g.add_node("ещё сообщение", node_type="user_message")
+    assert g.link_chat_continuation(u1) == u0  # skips thought/hypothesis
+
+
+def test_link_chat_continuation_invalid_id_returns_none():
+    g = ActionGraph()
+    assert g.link_chat_continuation(99) is None
+
+
+def test_link_chat_continuation_skips_deleted_prior():
+    g = ActionGraph()
+    u0 = g.add_node("удалённое", node_type="user_message")
+    g.delete_node(u0)
+    u1 = g.add_node("новое", node_type="user_message")
+    assert g.link_chat_continuation(u1) is None
+
+
+def test_link_chat_continuation_window_excludes_stale_prior():
+    g = ActionGraph()
+    u0 = g.add_node("старое сообщение", node_type="user_message")
+    u1 = g.add_node("новое сообщение", node_type="user_message")
+    g.get_node(u0).created_at = "2020-01-01T00:00:00+00:00"
+    assert g.link_chat_continuation(u1, window_s=3600.0) is None
+    assert g.get_edges("followed_by") == []
+
+
+def test_link_chat_continuation_wave_response_is_chat_type():
+    g = ActionGraph()
+    w0 = g.add_node("волновой ответ", node_type="wave_response")
+    u1 = g.add_node("следующее", node_type="user_message")
+    assert g.link_chat_continuation(u1) == w0
