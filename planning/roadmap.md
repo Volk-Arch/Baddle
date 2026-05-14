@@ -129,14 +129,53 @@ hand-code, more structure):
    a core-sample of the substrate **by construction** — the holographic
    principle, enforced.
 
-**The thin verb — `emit`.** Baddle's verbs: perturb → evolve → project →
-emit. It is perturbed richly (chat / HRV / audio) and projects richly
-(metrics). But `emit` — the proactive outgoing voice, «what it did while
-you were away» — is thin and un-unified (antenna, scout/pump-into-graph,
-REM each emit separately; no single channel). Same gap as «why would a
-user return». If a concept needs *developing* (not just enforcing), it's
-**emission as a first-class channel** — connects to candidate J (idea
-cultivation) + «front page = what happened while you were away».
+**The thin verb — `emit`.** Of the four verbs (perturb → evolve →
+project → emit), `emit` is the one that needs *developing*, not just
+enforcing — see § **Emission** below.
+
+---
+
+## Emission — the substrate's outward voice (2026-05-14)
+
+The 4th verb (perturb → evolve → project → **emit**) — and the one that
+needs *developing*, not just enforcing. It is also, per the «why would a
+user return» discussion, **the product surface that creates the return
+loop**: «what it did while you were away» *is* the emission feed.
+
+**Currently scattered.** Baddle already emits — biological-antenna
+observations, scout/pump graph nodes, spontaneous z-score recall, REM
+emotional/creative output, intent-router + antenna workspace drafts, the
+morning briefing. But every emitter has its own surfacing path: there is
+no single emission channel, no shared salience, no «since you were last
+here» cursor. Emissions scroll by as SSE events or land in disparate
+buffers.
+
+**Anti-bloat shape — a view, not a subsystem.** Per the unifying
+principle, emission-as-first-class is NOT a new store — it's a
+*composition over what already emits*:
+- **Unified `emissions()` view** — one query over the existing emitters
+  (graph nodes by kind + antenna buffer + spontaneous), returning a
+  ranked feed.
+- **Salience** — curated, not dumped. Gated by substrate state (PROTECT
+  emits less; high `pattern_health` surfaces more) — the antenna's
+  1/hour throttle, generalised.
+- **Last-seen cursor** — so «what's new since you were here» works (the
+  one genuinely new piece — session threading has turn-indices, not an
+  emission-review timestamp).
+- **Front page = the emission feed.** The UI redo's first screen for a
+  returning user *is* this — not the chat box.
+
+**Composes with the rest.** The rich stamp (Unifying principle, move 2)
+is the foundation — once every emitted artifact carries
+`{phases, regime, health}`, the feed becomes queryable + rankable
+(`find_resonant` over emissions = «show me what resonates with my state
+right now»). It unifies candidate J (cultivated ideas are emissions),
+the antenna, spontaneous recall, the briefing — into one outgoing voice.
+
+**Reactive vs proactive.** A chat reply is *reactive* emission
+(perturb → … → emit-in-reply). The return loop is fed by *proactive*
+emission — the substrate speaking unprompted. Keep the distinction: the
+feed is the proactive channel.
 
 ---
 
