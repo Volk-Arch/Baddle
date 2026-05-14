@@ -1,16 +1,24 @@
-"""Phase 3c chunk 2 — HRV-derived state layer.
+"""Phase 3c chunks 2-3 — state metrics.
 
-frequency_regime / frequency_proximities + activity_zone_rich (pure
-projections) + HrvSurpriseTracker (stateful TOD-keyed baseline) + the
-Runtime wiring that surfaces them in state_snapshot.
+Chunk 2 — HRV-derived state layer: frequency_regime / frequency_proximities
++ activity_zone_rich + HrvSurpriseTracker.
+Chunk 3 — synthesis layer: FocusResidue + dominant_loop + project(domain).
+Plus the Runtime wiring that surfaces them in state_snapshot.
 """
 
 from core.projections import (
     activity_zone_rich,
+    dominant_loop,
     frequency_proximities,
     frequency_regime,
+    project,
 )
-from core.state_metrics import HRV_BASELINE_DECAY, HrvSurpriseTracker, tod_bucket
+from core.state_metrics import (
+    HRV_BASELINE_DECAY,
+    FocusResidue,
+    HrvSurpriseTracker,
+    tod_bucket,
+)
 from core.state_vector import StateVector
 
 
@@ -211,3 +219,136 @@ def test_reset_clears_hrv_surprise_tracker():
     rt.hrv_surprise_tracker.feed(0.5, hour=10)
     rt.reset()
     assert rt.hrv_surprise_tracker.baseline(hour=10) is None
+
+
+# ── FocusResidue (chunk 3) ───────────────────────────────────────────────
+
+
+def test_focus_residue_starts_at_zero():
+    assert FocusResidue().value == 0.0
+
+
+def test_focus_residue_bump_dissonance():
+    f = FocusResidue()
+    f.bump_dissonance()
+    assert f.value > 0.0
+
+
+def test_focus_residue_regime_switch_bumps_more_than_dissonance():
+    a, b = FocusResidue(), FocusResidue()
+    a.bump_dissonance()
+    b.bump_regime_switch()
+    assert b.value > a.value  # V1: mode switch (0.15) > input (0.05)
+
+
+def test_focus_residue_decays_toward_zero():
+    f = FocusResidue(value=0.5)
+    f.decay(60.0)  # one minute of idle
+    assert f.value < 0.5
+
+
+def test_focus_residue_clamped_to_unit_range():
+    f = FocusResidue()
+    for _ in range(50):
+        f.bump_regime_switch()
+    assert f.value == 1.0  # saturates, never exceeds 1
+    f.decay(10_000.0)
+    assert f.value == 0.0  # floors at 0, never negative
+
+
+def test_focus_residue_to_dict_from_dict_roundtrip():
+    f = FocusResidue()
+    f.bump_dissonance()
+    f.bump_regime_switch()
+    f2 = FocusResidue.from_dict(f.to_dict())
+    assert f2.value == f.value
+
+
+# ── dominant_loop (chunk 3) ──────────────────────────────────────────────
+
+
+def test_dominant_loop_r2_stress_from_protect():
+    assert dominant_loop(_state(0.5), "mixed", "PROTECT") == "R2_Stress"
+
+
+def test_dominant_loop_r2_stress_from_short_wave():
+    # short_wave HRV carrier → R2_Stress even though sync_regime is FLOW
+    assert dominant_loop(_state(0.5), "short_wave", "FLOW") == "R2_Stress"
+
+
+def test_dominant_loop_b3_recovery_from_rest_regime():
+    assert dominant_loop(_state(0.5), "mixed", "REST") == "B3_Recovery"
+
+
+def test_dominant_loop_b3_recovery_from_long_wave_at_rest():
+    # long_wave carrier + rest activity zone → winding down
+    assert dominant_loop(_state(0.1), "long_wave", "FLOW") == "B3_Recovery"
+
+
+def test_dominant_loop_r1_flow_from_active_zone():
+    # high chem activation → active/intense zone → active productive flow
+    assert dominant_loop(_state(0.7), "mixed", "FLOW") == "R1_Flow"
+
+
+def test_dominant_loop_b1_homeostasis_default():
+    # middling everything → the default stable attractor
+    assert dominant_loop(_state(0.4), "mixed", "FLOW") == "B1_Homeostasis"
+
+
+# ── project(domain) (chunk 3) ────────────────────────────────────────────
+
+
+def test_project_named_state_domain():
+    out = project("named_state", _state(0.5))
+    assert "named_state" in out and "balance" in out
+
+
+def test_project_capacity_domain():
+    out = project("capacity", _state(0.5), hrv_coherence=0.8)
+    assert "activity_zone" in out
+    assert out["activity_zone_rich"] is not None  # hrv_coherence given
+
+
+def test_project_frequency_domain():
+    out = project(
+        "frequency", _state(0.5), hrv_coherence=0.9, hrv_rmssd=60.0, ne=0.2,
+    )
+    assert out["frequency_regime"] == "long_wave"
+    assert "frequency_proximities" in out
+
+
+def test_project_unknown_domain_returns_empty():
+    assert project("nonsense", _state(0.5)) == {}
+
+
+# ── Runtime integration (chunk 3) ────────────────────────────────────────
+
+
+def test_state_snapshot_includes_dominant_loop_and_focus_residue():
+    from api.runtime import Runtime
+    rt = Runtime()
+    snap = rt.state_snapshot()
+    assert "dominant_loop" in snap
+    assert "focus_residue" in snap
+    assert snap["focus_residue"] == 0.0  # fresh substrate
+
+
+def test_focus_residue_persists(tmp_path):
+    from api.runtime import Runtime
+    path = tmp_path / "bundle.json"
+    rt = Runtime(data_path=path)
+    rt.focus_residue.bump_regime_switch()
+    saved = rt.focus_residue.value
+    rt.save()
+
+    rt2 = Runtime(data_path=path)
+    rt2.load()
+    assert rt2.focus_residue.value == saved
+
+
+def test_reset_clears_focus_residue():
+    from api.runtime import Runtime
+    rt = Runtime()
+    rt.focus_residue.bump_regime_switch()
+    rt.reset()
+    assert rt.focus_residue.value == 0.0

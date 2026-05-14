@@ -22,11 +22,11 @@ from core.phase_dynamics import distinctness, kuramoto_order_parameter
 from core.posteriors import bias_from_posteriors
 from core.projections import (
     activity_zone, activity_zone_rich, aperture_radians, balance,
-    frequency_proximities, frequency_regime, named_state, q_factor,
-    sync_regime,
+    dominant_loop, frequency_proximities, frequency_regime, named_state,
+    project, q_factor, sync_regime,
 )
 from core.soul import Substrate
-from core.state_metrics import HrvSurpriseTracker
+from core.state_metrics import FocusResidue, HrvSurpriseTracker
 from core.wave_bridge import WaveBridge, query_action_graph, query_phase_memory
 from memory.graph import ActionGraph
 from process.counter_wave import CounterWaveLayer
@@ -169,6 +169,9 @@ class Runtime:
         # Fed once per HRV snapshot; persisted in the bundle.
         self.hrv_surprise_tracker = HrvSurpriseTracker()
         self._last_hrv_snapshot_ts: float = -float("inf")
+        # Cognitive-noise carry-over — decays per tick, bumped by dissonance
+        # + sync_regime switches. Persisted in the bundle.
+        self.focus_residue = FocusResidue()
         # Curiosity — unified explore drive (replaces DMN).
         # Single signal blending posterior variance + idle + PE plateau.
         self.curiosity = CuriosityState()
@@ -317,6 +320,7 @@ class Runtime:
             "graph": self.graph.to_dict(),
             "action_log": self.action_log.to_dict(),
             "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
+            "focus_residue": self.focus_residue.to_dict(),
             "loop": {
                 "ts": float(self.loop.ts),
                 "tick_count": int(self.loop.tick_count),
@@ -400,6 +404,9 @@ class Runtime:
         self.hrv_surprise_tracker = HrvSurpriseTracker.from_dict(
             data.get("hrv_surprise_tracker", {})
         )
+        self.focus_residue = FocusResidue.from_dict(
+            data.get("focus_residue", {})
+        )
         self._last_hrv_snapshot_ts = -float("inf")
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
@@ -448,6 +455,7 @@ class Runtime:
         self.graph = ActionGraph()
         self.action_log = ActionLog()
         self.hrv_surprise_tracker = HrvSurpriseTracker()
+        self.focus_residue = FocusResidue()
         self._last_hrv_snapshot_ts = -float("inf")
         # Re-wire loop substrate reference + reset clock
         self.loop.substrate = self.substrate
@@ -757,6 +765,8 @@ class Runtime:
                 self._mark_origin("hrv" if self.hrv_sim.enabled else "sensor")
             # Fold a fresh HRV snapshot into the time-of-day surprise baseline
             self._maybe_feed_hrv_surprise()
+            # Cognitive-noise residue relaxes toward 0 each tick (dt = 0.05)
+            self.focus_residue.decay(0.05)
 
             # Goals deadline check — auto-miss expired active goals,
             # nudges valence/agency posteriors negatively (PE feedback).
@@ -897,6 +907,9 @@ class Runtime:
 
             for evt in result["events"]:
                 self.dispatcher.receive(signal_from_wave_event(evt))
+                # Unresolved dissonance leaves cognitive-noise residue
+                if evt.kind == "dissonance":
+                    self.focus_residue.bump_dissonance()
                 # Surface text from recall events — V1 bidirectional bridge
                 # binds text к phase snapshot в PhaseMemory, recall returns
                 # context.recalled_context.text
@@ -1095,6 +1108,8 @@ class Runtime:
                         **transition, "loop_ts": float(self.loop.ts),
                     })
                     self._record_s1(f"regime:{current_regime}")
+                    # A context shift leaves cognitive-noise residue
+                    self.focus_residue.bump_regime_switch()
                     self._last_sync_regime = current_regime
                     self._last_sync_regime_change_ts = self.loop.ts
             except Exception:
@@ -1262,7 +1277,9 @@ class Runtime:
         self._record_action("think")
         # Capacity policy caps the deliberate-LLM budget per sync_regime —
         # PROTECT / REST keep the loop short (substrate defensive / resting).
-        effective_max_iter = policy_max_iter(self._last_sync_regime, max_iter)
+        effective_max_iter = policy_max_iter(
+            self._last_sync_regime, max_iter, self._current_dominant_loop(),
+        )
         result = hybrid_think(
             self, query, max_iter=effective_max_iter,
             on_iteration=lambda entry: self._emit_event(
@@ -2268,6 +2285,18 @@ class Runtime:
         except Exception:
             pass
 
+    def _current_dominant_loop(self) -> str:
+        """The substrate's dominant operating loop (Phase 3c) — V1's
+        loop-engine label, derived from named_state + activity_zone + the
+        HRV frequency regime + the current sync_regime.
+        """
+        hrv = self._latest_hrv()
+        freq = frequency_regime(
+            hrv.get("hrv_coherence"), hrv.get("hrv_rmssd"),
+            float(self.loop.state.chem[2]),
+        )
+        return dominant_loop(self.loop.state, freq, self._last_sync_regime)
+
     def _tag_node_phases(
         self,
         node_id: int,
@@ -2351,6 +2380,10 @@ class Runtime:
         _hrv_coh = _hrv.get("hrv_coherence")
         _hrv_rmssd = _hrv.get("hrv_rmssd")
         _ne = float(self.loop.state.chem[2])
+        _freq_regime = frequency_regime(_hrv_coh, _hrv_rmssd, _ne)
+        _dominant_loop = dominant_loop(
+            self.loop.state, _freq_regime, self._last_sync_regime,
+        )
         _hrv_surprise = (
             self.hrv_surprise_tracker.surprise(
                 float(_hrv_coh), self._current_hour(),
@@ -2368,7 +2401,7 @@ class Runtime:
             "activity_zone": activity_zone(self.loop.state),
             # HRV-derived state layer — frequency carrier regime, HRV-aware
             # activity zone, time-of-day surprise. См. Phase 3c chunk 2.
-            "frequency_regime": frequency_regime(_hrv_coh, _hrv_rmssd, _ne),
+            "frequency_regime": _freq_regime,
             "frequency_proximities": frequency_proximities(
                 _hrv_coh, _hrv_rmssd, _ne,
             ),
@@ -2376,6 +2409,9 @@ class Runtime:
                 self.loop.state, _hrv_coh,
             ),
             "hrv_surprise": round(_hrv_surprise, 4),
+            # Dominant operating loop + cognitive-noise residue (Phase 3c).
+            "dominant_loop": _dominant_loop,
+            "focus_residue": round(self.focus_residue.value, 4),
             "origin": self._current_origin(),
             "horizon": self._horizon_chip(),
             "coherence_R": coh,
@@ -2433,7 +2469,7 @@ class Runtime:
             # filter_urgency_floor}. Routes deliberate-LLM behaviour
             # (Runtime.think max_iter cap); tone / filter consumers wired
             # by later chunks. См. process/capacity_policy.py.
-            "policy": get_policy(self._last_sync_regime),
+            "policy": get_policy(self._last_sync_regime, _dominant_loop),
             "graph_nodes": len(self.graph.nodes),
             "phase_memory": len(self.substrate.phase_memory),
             "dispatcher_signals": self.dispatcher.stats(),

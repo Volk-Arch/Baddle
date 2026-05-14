@@ -123,3 +123,39 @@ def test_cognition_gating_keeps_autonomic_quiet_when_saturated():
     kinds = rt.cognition_load.snapshot(rt.loop.ts).get("system2_kinds", {})
     assert "curiosity_scout" not in kinds
     assert "g4_wave_probe" not in kinds
+
+
+# ── get_policy dominant_loop refinement (chunk 3) ────────────────────────
+
+
+def test_get_policy_refines_flow_under_r2_stress():
+    """FLOW chem-state + an R2_Stress loop (e.g. a short_wave HRV carrier)
+    → policy refined down к PROTECT."""
+    refined = get_policy("FLOW", dominant_loop="R2_Stress")
+    protect = get_policy("PROTECT")
+    assert refined["budget_mode"] == protect["budget_mode"]
+    assert refined["tone"] == protect["tone"]
+    assert refined["refined_from"] == "FLOW"
+
+
+def test_get_policy_no_refine_for_non_flow_regime():
+    """A non-FLOW regime already carries its own guard — not refined."""
+    assert get_policy("REST", dominant_loop="R2_Stress") == get_policy("REST")
+    assert "refined_from" not in get_policy(
+        "PROTECT", dominant_loop="R2_Stress",
+    )
+
+
+def test_get_policy_no_refine_for_non_stress_loop():
+    assert get_policy("FLOW", dominant_loop="R1_Flow") == get_policy("FLOW")
+    assert get_policy(
+        "FLOW", dominant_loop="B1_Homeostasis",
+    ) == get_policy("FLOW")
+
+
+def test_policy_max_iter_refined_by_dominant_loop():
+    """FLOW alone allows 50, but an R2_Stress loop caps it к PROTECT's bracket."""
+    assert policy_max_iter("FLOW", 50) == BUDGET_MAP["expanded"]
+    assert policy_max_iter("FLOW", 50, dominant_loop="R2_Stress") == (
+        BUDGET_MAP["minimal"]
+    )

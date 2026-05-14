@@ -64,24 +64,34 @@ BUDGET_MAP: dict[str, int] = {
 
 
 def get_policy(sync_regime: str, dominant_loop: str | None = None) -> dict:
-    """Look up the response policy for a substrate `sync_regime`.
+    """Look up the response policy for a substrate `sync_regime`, optionally
+    refined by the `dominant_loop`.
 
-    `dominant_loop` is reserved for a future finer sub-key — V1 keyed its
-    POLICY_TABLE by loop label, but V2's sync_regime already subsumes the
-    dominant-loop concept, so the loop dimension is folded in for now.
-    Unknown regimes fall back to FLOW.
+    The base policy comes from `sync_regime`. When `dominant_loop` reads
+    `R2_Stress` but the regime is the unguarded `FLOW` — e.g. a FLOW
+    chem-state sitting over a short_wave HRV carrier, so the body is
+    aroused even though the cognitive state looks fine — the policy is
+    refined down к PROTECT (V1's R2_STRESS_VARIANTS pattern: the loop
+    catches arousal the coarse regime missed). A `refined_from` key marks
+    a refined policy. Unknown regimes fall back to FLOW.
     """
+    if dominant_loop == "R2_Stress" and sync_regime == "FLOW":
+        refined = dict(POLICY_TABLE["PROTECT"])
+        refined["refined_from"] = "FLOW"
+        return refined
     return dict(POLICY_TABLE.get(sync_regime, POLICY_TABLE["FLOW"]))
 
 
-def policy_max_iter(sync_regime: str, requested: int) -> int:
+def policy_max_iter(
+    sync_regime: str, requested: int, dominant_loop: str | None = None,
+) -> int:
     """Cap a deliberate-LLM iteration budget by the regime's policy.
 
-    The regime's `budget_mode` → BUDGET_MAP → a hard cap; the effective
-    budget is `min(requested, cap)`. PROTECT / REST keep the loop short
-    (the substrate is defensive / resting — don't grind); FLOW lets the
-    caller's full request through.
+    The (optionally `dominant_loop`-refined) policy's `budget_mode` →
+    BUDGET_MAP → a hard cap; the effective budget is `min(requested, cap)`.
+    PROTECT / REST keep the loop short (the substrate is defensive /
+    resting — don't grind); FLOW lets the caller's full request through.
     """
-    policy = get_policy(sync_regime)
+    policy = get_policy(sync_regime, dominant_loop)
     cap = BUDGET_MAP.get(policy["budget_mode"], BUDGET_MAP["expanded"])
     return max(1, min(int(requested), cap))

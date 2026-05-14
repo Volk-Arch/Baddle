@@ -170,6 +170,85 @@ def frequency_regime(
     return "mixed"
 
 
+LOOP_LABELS = ("R1_Flow", "R2_Stress", "B1_Homeostasis", "B3_Recovery")
+
+
+def dominant_loop(
+    state: StateVector,
+    freq_regime: str,
+    regime: str,
+) -> str:
+    """The substrate's dominant operating loop — V1's loop-engine label.
+
+    V1 ran a 5-contour activation-function competition; V2 derives the
+    label from projections it already has — `sync_regime` (`regime`)
+    carries the coarse signal, `frequency_regime` (`freq_regime`) +
+    `activity_zone` + `named_state` add the finer within-regime distinction
+    (e.g. active deep-work flow R1_Flow vs idle homeostatic stable
+    B1_Homeostasis — both «FLOW» к sync_regime alone).
+
+      - R2_Stress      — aroused / reactive (PROTECT, short_wave, overload)
+      - B3_Recovery    — winding down (REST / CONFESS, burnout, long+rest)
+      - R1_Flow        — active productive flow (flow state / active zone)
+      - B1_Homeostasis — the default stable attractor
+
+    Per planning/v3-merger-plan.md § Phase 3c + V1 capacity/loop_engine.py
+    (the full activation-function engine — «maybe V4» — is not ported).
+    """
+    ns = named_state(state)
+    zone = activity_zone(state)
+    if (
+        regime == "PROTECT"
+        or freq_regime == "short_wave"
+        or ns == "overload"
+    ):
+        return "R2_Stress"
+    if (
+        regime in ("REST", "CONFESS")
+        or ns == "burnout"
+        or (freq_regime == "long_wave" and zone == "rest")
+    ):
+        return "B3_Recovery"
+    if ns == "flow" or zone in ("active", "intense"):
+        return "R1_Flow"
+    return "B1_Homeostasis"
+
+
+def project(domain: str, state: StateVector, **kwargs) -> dict:
+    """Unified projector — one entry point for a grouped subset of
+    projections.
+
+    V1 had a scattered `project(domain)`; V2 keeps the convenience-grouping
+    but over the co-located `core/projections.py` primitives.
+    `domain` ∈ {named_state, capacity, frequency}. `kwargs` carries the
+    non-state inputs a domain needs (hrv_coherence / hrv_rmssd / ne).
+    Unknown domains return {}.
+    """
+    if domain == "named_state":
+        return {
+            "named_state": named_state(state),
+            "balance": balance(state),
+        }
+    if domain == "capacity":
+        return {
+            "activity_zone": activity_zone(state),
+            "activity_zone_rich": activity_zone_rich(
+                state, kwargs.get("hrv_coherence"),
+            ),
+        }
+    if domain == "frequency":
+        ne = float(kwargs.get("ne", state.chem[2]))
+        hrv_coh = kwargs.get("hrv_coherence")
+        hrv_rmssd = kwargs.get("hrv_rmssd")
+        return {
+            "frequency_regime": frequency_regime(hrv_coh, hrv_rmssd, ne),
+            "frequency_proximities": frequency_proximities(
+                hrv_coh, hrv_rmssd, ne,
+            ),
+        }
+    return {}
+
+
 def target_response_length(state: StateVector) -> int:
     """Substrate state → LLM max response char budget (V1 wave-overlay A3).
 

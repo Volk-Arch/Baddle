@@ -7,8 +7,8 @@ those trackers.
   - HrvSurpriseTracker — a time-of-day-keyed HRV-coherence baseline. The
     «physical prediction error of the body» is `|hrv_coherence −
     baseline[time_of_day]|`, so the baseline must be learned + persisted.
-
-(Phase 3c chunk 3 adds FocusResidue here too.)
+  - FocusResidue — a cognitive-noise carry-over scalar. Decays per tick,
+    bumped by unresolved dissonance + sync_regime switches.
 
 Per planning/v3-merger-plan.md § Phase 3c + V1 substrate/rgk.py.
 """
@@ -86,3 +86,46 @@ class HrvSurpriseTracker:
         for bucket, value in (d.get("baseline") or {}).items():
             inst._baseline[str(bucket)] = float(value)
         return inst
+
+
+# FocusResidue — cognitive-noise carry-over.
+FOCUS_DECAY_PER_SECOND = 0.05 / 60.0   # V1: −0.05 per minute of idle decay
+FOCUS_DISSONANCE_BUMP = 0.05           # one unresolved-dissonance event
+FOCUS_REGIME_SWITCH_BUMP = 0.15        # V1's mode-switch bump
+
+
+class FocusResidue:
+    """Cognitive-noise carry-over scalar ∈ [0, 1].
+
+    Decays slowly toward 0 (the mind settling); bumped up by unresolved
+    dissonance and by sync_regime switches (V1's mode-switch analog — a
+    context shift leaves residue behind). High residue → terser responses
+    (a policy_router consumer) + a breathing-mode trigger.
+
+    Per V1 rgk.py focus_residue. Stateful — `decay` per tick, `bump_*` on
+    the trigger events; persisted in the data bundle.
+    """
+
+    def __init__(self, value: float = 0.0) -> None:
+        self.value = max(0.0, min(1.0, float(value)))
+
+    def decay(self, dt_seconds: float) -> None:
+        """Relax toward 0 over `dt_seconds` of elapsed substrate time."""
+        self.value = max(
+            0.0, self.value - FOCUS_DECAY_PER_SECOND * max(0.0, dt_seconds),
+        )
+
+    def bump_dissonance(self) -> None:
+        """One unresolved-dissonance event leaves cognitive noise behind."""
+        self.value = min(1.0, self.value + FOCUS_DISSONANCE_BUMP)
+
+    def bump_regime_switch(self) -> None:
+        """A sync_regime transition is a context shift — leaves residue."""
+        self.value = min(1.0, self.value + FOCUS_REGIME_SWITCH_BUMP)
+
+    def to_dict(self) -> dict:
+        return {"value": self.value}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "FocusResidue":
+        return cls(value=float(d.get("value", 0.0)))
