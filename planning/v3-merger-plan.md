@@ -289,9 +289,33 @@ V1's Cognitive Engine alive under V2 paradigm.
   frequency_proximities math, hrv_surprise TOD-baseline, activity_zone 4-zone,
   focus_residue decay.
 
+- [ ] **V1 state-UI metrics** (screenshots 2026-05-14 — V1 «Состояние» tab).
+  ⚠ **Paradigm caveat:** V1 state-UI frame = dual resonator (ВХОДЯЩИЙ user /
+  ВНУТРЕННИЙ system / СИНХРОН). V2 companion paradigm dropped dual resonator —
+  **port metrics, NOT the frame.** Single-resonator reframe each:
+  - **4F responses** (Fight / Flight / Freeze / Fawn % — «behavior pending»)
+    — trauma-response decomposition. Paradigm-neutral. Net new в V2.
+    Projection over posteriors → behavioral-tendency readout. ~50 LOC.
+  - **Syndrome shifts** (Hyperarousal-shift / Sensory-lock-shift %) — net new.
+  - **3-contour capacity dots** (ФИЗО / ЭМО / КОГН) — live indicator поверх
+    Power-model contours (Phase 3e). UI surface = Phase 3g.
+  - **ШКАЛЫ БАЛАНСА** 4 биполяра: truth-source (priors↔signals) /
+    стресс-реакция (push↔switch = sync_regime PROTECT↔CONFESS) /
+    контекст (stable↔switching = mode oscillation) / приоритеты
+    (own↔other = companion↔mirror axis). Часть mapи к V2, часть net new.
+  - **HORIZON STATE** 8 режимов + RU-описания — richer чем V2 sync_regime
+    (4). Возможно sync_regime расширить, или отдельная horizon-проекция.
+  - **NAMED STATE Voronoi** 8 регионов + описания — V2 named_state ~4.
+    Расширить до 8 (поток/любопытство/стресс/выгорание/апатия/медитация/
+    возбуждение/раздражение).
+  - **Decision needed:** 4F + syndrome shifts требуют substrate work (новые
+    проекции) — это Phase 3c. UI всех — Phase 3g. Решить scope: minimal
+    (named_state→8 + 4F) vs full (все 6 групп).
+
 **Deliverables:** policy_router routes LLM behavior per regime. CognitionLoad
 enforces budget. **Full V1 state-observable parity** — frequency_regime +
-hrv_surprise (TOD-keyed) + rich activity_zone + focus_residue restored.
+hrv_surprise (TOD-keyed) + rich activity_zone + focus_residue + 4F/syndrome +
+8-state maps restored (single-resonator reframe).
 
 ---
 
