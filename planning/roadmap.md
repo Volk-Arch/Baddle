@@ -98,6 +98,35 @@ Foundation для surfacing biological antenna observations.
 
 Files: `api/runtime.py` state_history buffer + `/api/metrics/daily` + Metrics tab panel.
 
+### I. Time-keyed retrieval — время как ось памяти (~4-6ч · new capability)
+Эксперимент 2026-05-14 (`tools/time_reverse_experiment.py`, commit `353a7d1`)
+доказал: момент времени = content-addressable ключ. Обратное кодирование
+прошлого момента → timewave phase signature → `phase_proximity` retrieval
+достаёт слова/память этого времени. **Никогда не было ни в V1, ни в V2 как
+фича** — V1 имел только `reverse_recall` на сломанной метрике.
+
+Фичи что ложатся на эту способность:
+- **«Что было в это время»** — explicit query: encode прошлый момент →
+  retrieve memory того часа/дня. `/api/memory/at-time?moment=...`
+- **Rhythmic déjà vu** — substrate спонтанно surface'ит память от «этого
+  часа суток на прошлой неделе». Circadian-резонанс как spontaneous trigger
+  (расширение `spontaneous_recall` — добавить timewave-probe источником).
+- **Rhythm-aware briefing** — morning briefing подтягивает «что ты обычно
+  делаешь в этот час» из time-keyed памяти (composes с candidate H).
+- **Temporal pattern surface** — «ты в это время суток читаешь физику» —
+  concrete pairing времени и контента (LongPeriodObserver видит drift, time-
+  key видит конкретику).
+- **Timewave-source в WaveBridge** — время становится retrieval-осью наравне
+  с семантикой. `find_resonant(probe, sources=['phase_memory','graph','time'])`.
+
+**Зависимость:** требует `phase_proximity` + per-channel weights (см.
+v3-merger-plan.md Phase 3a ⚠-пункт). Сначала метрика, потом фичи.
+Snapshots должны нести timewave-сигнатуру (6-d body+timewaves уже несут;
+8-d text — нет, нужен combined tag или отдельный time-index).
+
+Files: `core/wave_bridge.py` time source + `core/phase_memory.py`
+phase_proximity + `process/spontaneous.py` timewave-probe + endpoints.
+
 ---
 
 ## Foundational / long-term (paradigm work)
