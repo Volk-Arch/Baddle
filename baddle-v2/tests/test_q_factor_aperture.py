@@ -202,6 +202,11 @@ def test_runtime_q_factor_drops_when_state_scattered():
     """Manipulate body phases — Q should drop with scattered phases."""
     from api.runtime import Runtime
     rt = Runtime(auto_load=False)
+    # Pin timewaves к a coherent (all-zero) phase state. q_factor() blends
+    # body + timewave phases, so without this the test is at the mercy of
+    # wall-clock timewave phases — a timewave sum pointing against the body
+    # can invert the ordering (flaky). t_seconds=0 → phases() == [0, 0, 0].
+    rt.substrate.timewaves.t_seconds = 0.0
     # Sharpen primary posterior — fix precision high
     rt.substrate.posteriors["gain"].variance = 0.001
     rt.substrate.posteriors["gain"].evidence_count = 100

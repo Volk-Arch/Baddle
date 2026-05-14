@@ -307,3 +307,139 @@ def test_extras_roundtrip(tmp_path: Path):
     n = g2.get_node(0)
     assert n.extras["actor"] == "baddle"
     assert n.extras["action_kind"] == "sync_seeking"
+
+
+# ── Evidence edges (bump_evidence) ───────────────────────────────────────
+
+
+def test_bump_evidence_supports_raises_confidence_and_adds_edges():
+    g = ActionGraph()
+    h = g.add_node("hypothesis", node_type="hypothesis", confidence=0.5)
+    e = g.add_node("supporting evidence", node_type="evidence")
+    assert g.bump_evidence(h, e, supports=True, strength=2.0) is True
+    assert g.get_node(h).confidence > 0.5
+    assert (h, e) in g.get_edges("supports")
+    assert (e, h) in g.get_edges("evidence_for")
+
+
+def test_bump_evidence_contradicts_lowers_confidence_and_adds_edges():
+    g = ActionGraph()
+    h = g.add_node("hypothesis", node_type="hypothesis", confidence=0.7)
+    e = g.add_node("counter evidence", node_type="evidence")
+    assert g.bump_evidence(h, e, supports=False, strength=2.0) is True
+    assert g.get_node(h).confidence < 0.7
+    assert (h, e) in g.get_edges("contradicts")
+    assert (e, h) in g.get_edges("evidence_for")
+
+
+def test_bump_evidence_updates_beta_backing():
+    g = ActionGraph()
+    h = g.add_node("hypothesis", confidence=0.5)
+    e = g.add_node("evidence")
+    initial_alpha = g.get_node(h).alpha
+    g.bump_evidence(h, e, supports=True, strength=1.0)
+    assert g.get_node(h).alpha > initial_alpha
+
+
+def test_bump_evidence_invalid_ids_returns_false():
+    g = ActionGraph()
+    h = g.add_node("hypothesis")
+    assert g.bump_evidence(h, 99, supports=True) is False
+    assert g.bump_evidence(99, h, supports=True) is False
+
+
+# ── Action lifecycle (close_action / consolidate_actions) ────────────────
+
+
+def test_close_action_creates_outcome_node_and_caused_by_edge():
+    g = ActionGraph()
+    a = g.add_node("counter_wave fired", node_type="action")
+    oid = g.close_action(a, "coherence rose", delta_sync_error=-0.3, now=1000.0)
+    assert oid is not None
+    outcome = g.get_node(oid)
+    assert outcome.type == "outcome"
+    assert outcome.text == "coherence rose"
+    assert g.get_edges("caused_by") == [(a, oid)]
+
+
+def test_close_action_marks_action_closed():
+    g = ActionGraph()
+    a = g.add_node("action", node_type="action")
+    oid = g.close_action(a, "outcome", delta_sync_error=-0.1, now=1000.0)
+    n = g.get_node(a)
+    assert n.extras["closed"] is True
+    assert n.extras["closed_ts"] == 1000.0
+    assert n.extras["outcome_id"] == oid
+    assert n.extras["delta_sync_error"] == -0.1
+
+
+def test_close_action_records_outcome_metadata():
+    g = ActionGraph()
+    a = g.add_node("action", node_type="action")
+    oid = g.close_action(a, "user replied", delta_sync_error=-0.25,
+                         user_reaction="reply", now=500.0)
+    outcome = g.get_node(oid)
+    assert outcome.extras["delta_sync_error"] == -0.25
+    assert outcome.extras["user_reaction"] == "reply"
+    assert outcome.extras["action_id"] == a
+    assert outcome.extras["closed_ts"] == 500.0
+
+
+def test_close_action_invalid_id_returns_none():
+    g = ActionGraph()
+    assert g.close_action(99, "outcome", delta_sync_error=0.0) is None
+
+
+def test_close_action_already_closed_returns_none():
+    g = ActionGraph()
+    a = g.add_node("action", node_type="action")
+    g.close_action(a, "first", delta_sync_error=-0.1, now=1.0)
+    assert g.close_action(a, "second", delta_sync_error=-0.2, now=2.0) is None
+
+
+def test_close_action_deleted_action_returns_none():
+    g = ActionGraph()
+    a = g.add_node("action", node_type="action")
+    g.delete_node(a)
+    assert g.close_action(a, "outcome", delta_sync_error=0.0) is None
+
+
+def test_consolidate_actions_archives_old_weak_signal_pair():
+    g = ActionGraph()
+    a = g.add_node("old weak action", node_type="action")
+    oid = g.close_action(a, "no change", delta_sync_error=0.01, now=0.0)
+    summary = g.consolidate_actions(
+        age_days=30, signal_threshold=0.05, now=40 * 86400.0,
+    )
+    assert summary["archived"] == 1
+    assert g.get_node(a).scope == "archived"
+    assert g.get_node(oid).scope == "archived"
+
+
+def test_consolidate_actions_keeps_high_signal():
+    g = ActionGraph()
+    a = g.add_node("old strong action", node_type="action")
+    g.close_action(a, "big improvement", delta_sync_error=-0.5, now=0.0)
+    summary = g.consolidate_actions(
+        age_days=30, signal_threshold=0.05, now=40 * 86400.0,
+    )
+    assert summary["archived"] == 0
+    assert summary["kept"] == 1
+    assert g.get_node(a).scope == "graph"
+
+
+def test_consolidate_actions_keeps_recent_weak_signal():
+    g = ActionGraph()
+    a = g.add_node("recent weak action", node_type="action")
+    g.close_action(a, "no change", delta_sync_error=0.01, now=0.0)
+    summary = g.consolidate_actions(age_days=30, now=5 * 86400.0)
+    assert summary["archived"] == 0
+    assert g.get_node(a).scope == "graph"
+
+
+def test_consolidate_actions_ignores_open_actions():
+    g = ActionGraph()
+    g.add_node("never closed", node_type="action")
+    summary = g.consolidate_actions(age_days=30, now=99 * 86400.0)
+    assert summary["scanned"] == 0
+    assert summary["archived"] == 0

@@ -301,3 +301,53 @@ def test_auto_save_idempotent_double_start(bundle_path: Path):
     rt.start_auto_save(interval_seconds=10.0)  # no-op
     assert rt._save_thread is first_thread
     rt.stop_auto_save()
+
+
+# ── Action log persistence ───────────────────────────────────────────────
+
+
+def test_save_bundle_includes_action_log(bundle_path: Path):
+    rt = _fresh_runtime(bundle_path)
+    rt.save()
+    data = json.loads(bundle_path.read_text(encoding="utf-8"))
+    assert "action_log" in data
+    assert "entries" in data["action_log"]
+
+
+def test_load_restores_action_log(bundle_path: Path):
+    rt = _fresh_runtime(bundle_path)
+    rt.action_log.record(
+        tick=10, ts=5.0, action="intervention:counter_wave",
+        phase_signature=np.array([0.1, 0.2, 0.3]),
+        sync_regime="PROTECT", pattern_health=0.5,
+    )
+    rt.save()
+
+    rt2 = _fresh_runtime(bundle_path)
+    rt2.load()
+    assert len(rt2.action_log) == 1
+    entry = rt2.action_log.recent(limit=1)[0]
+    assert entry.action == "intervention:counter_wave"
+    assert entry.sync_regime == "PROTECT"
+    assert entry.phase_signature == [0.1, 0.2, 0.3]
+
+
+def test_load_legacy_bundle_without_action_log(bundle_path: Path):
+    """Older bundle без the action_log key → empty log, no error."""
+    rt = _fresh_runtime(bundle_path)
+    rt.save()
+    data = json.loads(bundle_path.read_text(encoding="utf-8"))
+    del data["action_log"]
+    bundle_path.write_text(json.dumps(data), encoding="utf-8")
+
+    rt2 = _fresh_runtime(bundle_path)
+    res = rt2.load()
+    assert res["ok"] is True
+    assert len(rt2.action_log) == 0
+
+
+def test_reset_clears_action_log():
+    rt = Runtime()
+    rt.action_log.record(tick=1, ts=1.0, action="x")
+    rt.reset()
+    assert len(rt.action_log) == 0

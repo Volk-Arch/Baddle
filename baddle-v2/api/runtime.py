@@ -15,6 +15,7 @@ from typing import Any, Optional
 
 from adapters.hrv_simulator import HRVSimulator
 from adapters.text import TextEncoder
+from core.action_log import ActionLog
 from core.anti_attractor import StuckPatternDetector
 from core.main_loop import MainLoop
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
@@ -115,6 +116,11 @@ class Runtime:
         )
         self.sensor_stream = SensorStream()
         self.graph = ActionGraph()
+        # Episodic action log — capped flat record of significant-tick
+        # actions (phase signature + sync_regime + pattern_health). Sibling
+        # of graph; persisted in the bundle. Markov bigrams + episodic K-NN
+        # for policy analysis. См. core/action_log.py.
+        self.action_log = ActionLog()
         self.text_encoder = TextEncoder()  # lazy model load
         self.counter_wave = CounterWaveLayer()
         self.dispatcher = Dispatcher(graph=self.graph)
@@ -302,6 +308,7 @@ class Runtime:
             "saved_at": _time.time(),
             "soul": self.substrate.to_dict(),
             "graph": self.graph.to_dict(),
+            "action_log": self.action_log.to_dict(),
             "loop": {
                 "ts": float(self.loop.ts),
                 "tick_count": int(self.loop.tick_count),
@@ -379,6 +386,9 @@ class Runtime:
         # Restore graph nodes/edges into existing instance
         self.graph.nodes = new_graph.nodes
         self.graph.edges = new_graph.edges
+        # Action log — no external refs, safe to reassign. Older bundles
+        # без the key load с an empty log (forward-compatible default).
+        self.action_log = ActionLog.from_dict(data.get("action_log", {}))
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
         self.loop.ts = float(loop_data.get("ts", 0.0))
@@ -424,6 +434,7 @@ class Runtime:
             sync_time_to_now=True,
         )
         self.graph = ActionGraph()
+        self.action_log = ActionLog()
         # Re-wire loop substrate reference + reset clock
         self.loop.substrate = self.substrate
         self.loop.ts = 0.0
@@ -805,6 +816,8 @@ class Runtime:
                 })
                 # System 1 — Generator intervention (cheap automatic)
                 self._record_s1(f"intervention:{sig.kind}")
+                # Episodic log — substrate took an action this tick
+                self._record_action(f"intervention:{sig.kind}")
 
             # Layer 3 active disruption — state-vector / event-rate /
             # posterior-overconfidence detector. Independent от Generator's
@@ -855,6 +868,8 @@ class Runtime:
                 })
                 # System 1 — Layer 3 disruption (automatic)
                 self._record_s1(f"stuck:{stuck.kind}:{stuck.reason}")
+                # Episodic log — substrate took a Layer 3 disruption action
+                self._record_action(f"stuck:{stuck.kind}")
 
             for evt in result["events"]:
                 self.dispatcher.receive(signal_from_wave_event(evt))
@@ -2128,6 +2143,28 @@ class Runtime:
         import numpy as _np
         lo, hi = self.CORTICAL_TEXT_SLOTS
         return _np.asarray(self._cortical_channels[lo:hi], dtype=float).copy()
+
+    def _record_action(
+        self, action: str, outcome_rpe: float | None = None,
+    ) -> None:
+        """Log one significant-tick action к the episodic ActionLog.
+
+        Captures the substrate context (8-d phase signature, sync_regime,
+        pattern_health) at the moment the action fired. Failures isolated —
+        episodic logging must never break the tick chain.
+        """
+        try:
+            self.action_log.record(
+                tick=self.loop.tick_count,
+                ts=self.loop.ts,
+                action=action,
+                phase_signature=self._current_phase_signature(),
+                sync_regime=self._last_sync_regime,
+                pattern_health=self._current_pattern_health(),
+                outcome_rpe=outcome_rpe,
+            )
+        except Exception:
+            pass
 
     def _tag_node_phases(
         self,

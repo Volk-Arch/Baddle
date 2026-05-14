@@ -50,6 +50,31 @@ def circular_similarity(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.abs(np.exp(1j * diff).mean()))
 
 
+def phase_proximity(a: np.ndarray, b: np.ndarray) -> float:
+    """Phase-closeness metric = mean(cos(a − b)) ∈ [−1, 1].
+
+    Peaks at +1 when phases coincide channel-wise (Δ → 0 per channel —
+    the moments are genuinely close). Unlike `circular_similarity` =
+    |⟨e^iΔ⟩|, which is shift-invariant (it measures coherence of the
+    difference vector, not closeness of the moments) — two distant moments
+    match if their Δ-vector is uniform.
+
+    Use for time-keyed retrieval — timewave channels (circadian / ultradian
+    / infradian) where «same moment» must score high and «morning vs night»
+    must score low / negative. For semantic 8-d snapshots keep
+    `circular_similarity` (shift-invariance is meaningful there: «same
+    thought, shifted phase»).
+
+    См. tools/time_reverse_experiment.py — empirical justification (V3
+    merger plan Phase 3a ⚠-item).
+    """
+    a_arr = np.asarray(a, dtype=float)
+    b_arr = np.asarray(b, dtype=float)
+    if a_arr.shape != b_arr.shape or a_arr.size == 0:
+        return 0.0
+    return float(np.cos(a_arr - b_arr).mean())
+
+
 def _circular_weighted_mean(
     a: np.ndarray, b: np.ndarray, w_a: float, w_b: float,
 ) -> np.ndarray:

@@ -16,6 +16,7 @@ import json
 import math
 import os
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -287,6 +288,132 @@ class ActionGraph:
         if node is None:
             return None
         return beta_mean_ci(node.alpha, node.beta)
+
+    def bump_evidence(
+        self,
+        hypothesis_id: int,
+        evidence_id: int,
+        supports: bool,
+        strength: float = 1.0,
+        gamma: float = 0.5,
+    ) -> bool:
+        """Attach an evidence node к hypothesis + refine its Bayesian belief.
+
+        Adds a signed edge — `supports` или `contradicts` (hypothesis →
+        evidence) — plus an `evidence_for` back-edge (evidence → hypothesis)
+        for reverse traversal, then applies the Beta + scalar Bayesian update
+        to the hypothesis confidence via `bayes_update`.
+
+        Per V1 graph_logic._bump_evidence — Bayesian hypothesis refinement
+        (previously unused в v2: edge buckets existed, no caller wired them
+        к the posterior update).
+
+        Returns False if either node id is invalid.
+        """
+        if self.get_node(hypothesis_id) is None:
+            return False
+        if self.get_node(evidence_id) is None:
+            return False
+        relation = "supports" if supports else "contradicts"
+        self.add_edge(hypothesis_id, evidence_id, relation)
+        self.add_edge(evidence_id, hypothesis_id, "evidence_for")
+        self.bayes_update(
+            hypothesis_id, supports, strength=strength, gamma=gamma,
+        )
+        return True
+
+    # ── Action lifecycle ──────────────────────────────────────────────────
+
+    def close_action(
+        self,
+        action_id: int,
+        outcome_text: str,
+        delta_sync_error: float,
+        user_reaction: str = "silence",
+        outcome_confidence: float = 0.5,
+        now: float | None = None,
+    ) -> int | None:
+        """Pair an action node с an outcome node — RL signal anchor.
+
+        Creates an `outcome` node, links it via a `caused_by` edge
+        (action_id → outcome_id), and records the observed `delta_sync_error`
+        (sync_error_before − sync_error_after; negative = substrate improved
+        after the action) plus the `user_reaction` label. The action node is
+        marked `closed` с a numeric `closed_ts` so `consolidate_actions` can
+        later age it out.
+
+        Per V1 graph_logic.close_action — action memory is load-bearing для
+        the Cognitive Engine's outcome-attributed learning (Phase 3b RPE).
+
+        Returns the outcome node id, or None if `action_id` is invalid,
+        deleted, or already closed.
+        """
+        action = self.get_node(action_id)
+        if action is None or action.scope == "deleted":
+            return None
+        if action.extras.get("closed"):
+            return None
+        ts = float(now if now is not None else time.time())
+        outcome_id = self.add_node(
+            outcome_text,
+            node_type="outcome",
+            confidence=outcome_confidence,
+            topic=action.topic,
+            extras={
+                "action_id": int(action_id),
+                "delta_sync_error": float(delta_sync_error),
+                "user_reaction": str(user_reaction),
+                "closed_ts": ts,
+            },
+        )
+        self.add_edge(action_id, outcome_id, "caused_by")
+        action.extras["closed"] = True
+        action.extras["closed_ts"] = ts
+        action.extras["outcome_id"] = outcome_id
+        action.extras["delta_sync_error"] = float(delta_sync_error)
+        return outcome_id
+
+    def consolidate_actions(
+        self,
+        age_days: float = 30.0,
+        signal_threshold: float = 0.05,
+        now: float | None = None,
+    ) -> dict:
+        """Archive old closed action/outcome pairs с negligible learning signal.
+
+        A closed action older than `age_days` whose |delta_sync_error| is
+        below `signal_threshold` carried no usable RL signal — archive both
+        the action and its paired outcome node (`scope='archived'`: dropped
+        from the active working set, preserved для audit). High-signal pairs
+        and still-open actions are kept.
+
+        Per V1 consolidation.consolidate_actions — keeps learning memory lean
+        без discarding the patterns that actually moved the substrate.
+
+        Returns {scanned, archived, kept}.
+        """
+        now_ts = float(now if now is not None else time.time())
+        cutoff = now_ts - float(age_days) * 86400.0
+        scanned = archived = kept = 0
+        for node in self.nodes:
+            if node.scope != "graph":
+                continue
+            if not node.extras.get("closed"):
+                continue
+            scanned += 1
+            closed_ts = float(node.extras.get("closed_ts", now_ts))
+            signal = abs(float(node.extras.get("delta_sync_error", 0.0)))
+            if closed_ts <= cutoff and signal < float(signal_threshold):
+                node.scope = "archived"
+                outcome_id = node.extras.get("outcome_id")
+                if outcome_id is not None:
+                    outcome = self.get_node(int(outcome_id))
+                    if outcome is not None and outcome.scope == "graph":
+                        outcome.scope = "archived"
+                archived += 1
+            else:
+                kept += 1
+        return {"scanned": scanned, "archived": archived, "kept": kept}
 
     # ── Touch (Hebbian) ───────────────────────────────────────────────────
 

@@ -7,7 +7,7 @@ where similarity is informative.
 
 import numpy as np
 
-from core.phase_memory import PhaseMemory, PhaseSnapshot
+from core.phase_memory import PhaseMemory, PhaseSnapshot, phase_proximity
 
 
 def test_init_empty():
@@ -236,3 +236,58 @@ def test_clear():
     m.add(np.array([1.0, 1.1, 1.2]), ts=2.0)
     m.clear()
     assert len(m) == 0
+
+
+# ── phase_proximity (time-keyed metric, см. time_reverse_experiment.py) ───
+
+
+def test_phase_proximity_identical_is_one():
+    p = np.array([0.3, 1.1, 2.7])
+    assert phase_proximity(p, p) == pytest_approx(1.0)
+
+
+def test_phase_proximity_opposite_is_minus_one():
+    a = np.array([0.0, 1.0, 2.0])
+    b = a + np.pi
+    assert phase_proximity(a, b) == pytest_approx(-1.0)
+
+
+def test_phase_proximity_quarter_turn_near_zero():
+    a = np.array([0.0, 1.0, 2.0])
+    b = a + np.pi / 2
+    assert abs(phase_proximity(a, b)) < 1e-9
+
+
+def test_phase_proximity_periodicity():
+    """φ and φ+2π are the same phase → proximity ≈ 1."""
+    a = np.array([0.5, 1.0, 1.5])
+    b = a + 2 * np.pi
+    assert phase_proximity(a, b) == pytest_approx(1.0)
+
+
+def test_phase_proximity_NOT_shift_invariant():
+    """The whole point: a uniform shift LOWERS phase_proximity, whereas
+    circular_similarity stays 1.0 (shift-invariant). This is why timewave
+    retrieval must use phase_proximity, not circular_similarity."""
+    from core.phase_memory import circular_similarity
+    a = np.array([0.0, 1.0, 2.0])
+    b = a + 0.5  # uniform shift
+    assert circular_similarity(a, b) == pytest_approx(1.0)
+    assert phase_proximity(a, b) == pytest_approx(float(np.cos(0.5)))
+    assert phase_proximity(a, b) < 1.0
+
+
+def test_phase_proximity_shape_mismatch_returns_zero():
+    assert phase_proximity(np.array([0.0, 1.0]), np.array([0.0, 1.0, 2.0])) == 0.0
+
+
+def test_phase_proximity_empty_returns_zero():
+    assert phase_proximity(np.array([]), np.array([])) == 0.0
+
+
+def pytest_approx(expected: float, abs_tol: float = 1e-9):
+    """Lightweight approx comparator — mirrors test_graph.py helper."""
+    class _Approx:
+        def __eq__(self, other):
+            return abs(float(other) - expected) <= abs_tol
+    return _Approx()
