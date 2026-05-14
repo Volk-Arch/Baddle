@@ -28,3 +28,4 @@ workspaces/*
 # Accidental subprocess wrote here once — runtime data, not source
 src/graphs/
 tools/wave_experiments/*.png
+v1/graphs

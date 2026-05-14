@@ -1,0 +1,164 @@
+"""Phase dynamics — Kuramoto coupling на phase oscillators.
+
+dθ_i/dt = ω_i + Σ_j K_ij · sin(θ_j - θ_i) + σ · dW
+
+Phase oscillators living в state_vector.body[]. Updated separately от Langevin
+step on amplitudes (chem, aux) — phases не Hopfield-style (unit circle, не
+amplitude in [0,1]).
+
+См. ../../docs/target-architecture.md § Layer 1 — body rhythm phases.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from .state_vector import BODY_PHASES, StateVector
+
+
+# V1 convention: ω_i ~ N(0, 1) / √(2π) — dimensionless «inverse coupling diameter»
+# from classical Kuramoto. Faster intrinsic drift than V2's prior 0.1 default.
+DEFAULT_INTRINSIC_SCALE = 1.0 / math.sqrt(2.0 * math.pi)
+
+
+class PhaseDynamics:
+    """Kuramoto-style coupling на body phases.
+
+    K_ij — symmetric coupling matrix. ω_i — heterogeneous intrinsic velocities.
+    """
+
+    def __init__(
+        self,
+        n_phases: int | None = None,
+        seed: int = 42,
+        intrinsic_scale: float = DEFAULT_INTRINSIC_SCALE,
+        coupling_scale: float = 0.1,
+    ):
+        n = n_phases if n_phases is not None else len(BODY_PHASES)
+        rng = np.random.default_rng(seed)
+        self.omega = rng.standard_normal(n) * intrinsic_scale
+        K = rng.standard_normal((n, n)) * coupling_scale
+        K = (K + K.T) / 2
+        np.fill_diagonal(K, 0.0)
+        self.K = K
+
+    def step(
+        self,
+        phases: np.ndarray,
+        dt: float = 0.01,
+        sigma: float = 0.0,
+        rng: np.random.Generator | None = None,
+    ) -> np.ndarray:
+        """One Kuramoto step. Returns new phases ∈ [0, 2π)."""
+        if rng is None:
+            rng = np.random.default_rng()
+        diff = phases[None, :] - phases[:, None]
+        sin_diff = np.sin(diff)
+        coupling_term = (self.K * sin_diff).sum(axis=1)
+        drive = self.omega + coupling_term
+        new_phases = phases + drive * dt
+        if sigma > 0:
+            new_phases = new_phases + sigma * np.sqrt(dt) * rng.standard_normal(phases.shape)
+        return new_phases % (2 * np.pi)
+
+    def perturb_K(
+        self,
+        magnitude: float = 0.1,
+        rng: np.random.Generator | None = None,
+    ) -> None:
+        """G8 novelty injection: random symmetric perturbation на K.
+
+        Adds Gaussian noise к K, symmetrized + zero diagonal preserved. Used
+        when Generator detects stuck-in-attractor (PE variance plateau): shake
+        coupling matrix to explore alternative attractor structure.
+
+        Magnitude small (default 0.1) — perturbation должна be enough к break
+        symmetry of stuck pattern, не enough к destroy learned structure.
+        """
+        if rng is None:
+            rng = np.random.default_rng()
+        noise = rng.standard_normal(self.K.shape) * magnitude
+        noise = (noise + noise.T) / 2.0
+        np.fill_diagonal(noise, 0.0)
+        self.K += noise
+        np.clip(self.K, -1.0, 1.0, out=self.K)
+        np.fill_diagonal(self.K, 0.0)
+
+    def hebbian_update(
+        self,
+        phases: np.ndarray,
+        lr: float = 0.01,
+    ) -> None:
+        """Hebbian plasticity на phase coupling matrix K.
+
+        target_ij = cos(phase_j - phase_i) — symmetric phase coherence
+        (cos is even). Δ_ij = lr · (target_ij - K_ij). K drifts toward
+        observed pattern: aligned pairs → positive coupling reinforced,
+        anti-aligned pairs → negative coupling.
+
+        Note: V1 RelationalResonator имел STDP cross-time (asymmetric, Dale's
+        law-induced sign columns). V2's symmetric K — current-time Hebbian
+        variant. Temporal directionality dropped (cannot represent с symmetric
+        coupling без asymmetric W). При expansion phase substrate beyond N=3
+        with asymmetric K, revisit STDP cross-time form.
+
+        Caller responsible for homeostatic clipping (e.g. np.clip К [-1, 1])
+        paralleling Hebbian on `couplings.w` в Runtime.tick.
+        """
+        if lr <= 0:
+            return
+        target = np.cos(phases[None, :] - phases[:, None])
+        self.K += lr * (target - self.K)
+        np.fill_diagonal(self.K, 0.0)
+
+    def to_dict(self) -> dict:
+        return {
+            "omega": self.omega.tolist(),
+            "K": self.K.tolist(),
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "PhaseDynamics":
+        instance = cls.__new__(cls)
+        instance.omega = np.asarray(d["omega"], dtype=float)
+        instance.K = np.asarray(d["K"], dtype=float)
+        return instance
+
+
+def kuramoto_order_parameter(phases: np.ndarray) -> float:
+    """R = |⟨e^iφ⟩| ∈ [0, 1]. 1 = perfect sync, 0 = uniform scatter."""
+    return float(np.abs(np.exp(1j * phases).mean()))
+
+
+def distinctness(phases: np.ndarray) -> float:
+    """Mean off-diagonal sin²(phase_j - phase_i) — V1 RelationalResonator metric.
+
+    0 = phases identical (collapsed).
+    ~0.5 = uniform random scatter.
+    High = rich pattern of relations.
+
+    Complementary к coherence (R): high R + high distinctness = rich
+    locked pattern. Low R + low distinctness = collapsed identity. См. V1
+    `wave_engine/resonator.py:254`.
+    """
+    if len(phases) < 2:
+        return 0.0
+    n = len(phases)
+    diff = phases[None, :] - phases[:, None]
+    sin_diff = np.sin(diff)
+    mask = ~np.eye(n, dtype=bool)
+    return float((sin_diff[mask] ** 2).mean())
+
+
+def evolve_body_phases(
+    state: StateVector,
+    phase_dyn: PhaseDynamics,
+    dt: float = 0.01,
+    sigma: float = 0.0,
+    rng: np.random.Generator | None = None,
+) -> StateVector:
+    """Evolve body phases of state via PhaseDynamics. Chem/aux untouched."""
+    new_body = phase_dyn.step(state.body, dt=dt, sigma=sigma, rng=rng)
+    return StateVector(chem=state.chem.copy(), aux=state.aux.copy(), body=new_body)

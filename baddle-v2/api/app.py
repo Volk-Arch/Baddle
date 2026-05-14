@@ -1,0 +1,1082 @@
+"""Flask app для baddle-v2 UI.
+
+Routes:
+- GET /              — UI page
+- GET /api/state     — JSON snapshot
+- POST /api/tick     — run N ticks
+- POST /api/chat     — chat round (LLMGateway)
+- POST /api/feedback — push manual sensor reading
+
+Run: `python -m api.app` from baddle-v2/ directory.
+"""
+
+from __future__ import annotations
+
+from flask import Flask, Response, jsonify, render_template, request
+from flask_sock import Sock
+
+from .runtime import Runtime
+
+
+app = Flask(__name__)
+sock = Sock(app)
+_runtime: Runtime | None = None
+
+
+def get_runtime() -> Runtime:
+    global _runtime
+    if _runtime is None:
+        # auto_load=True so friend-opens-2nd-time hydrates от data/baddle.json
+        # if it exists. Missing file → fresh substrate, never raises.
+        # Env var override: BADDLE_AUTO_LOAD=0 disables (conftest sets для test
+        # isolation чтобы accumulated persistence file не leaked в pytest).
+        import os
+        auto_load = os.environ.get("BADDLE_AUTO_LOAD", "1") != "0"
+        _runtime = Runtime(auto_load=auto_load)
+    return _runtime
+
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/about")
+def about():
+    return render_template("about.html")
+
+
+@app.route("/api/state")
+def api_state():
+    return jsonify(get_runtime().state_snapshot())
+
+
+@app.route("/api/tick", methods=["POST"])
+def api_tick():
+    data = request.get_json(silent=True) or {}
+    n = max(1, min(500, int(data.get("n", 1))))
+    rt = get_runtime()
+    rt.tick(n)
+    return jsonify(rt.state_snapshot())
+
+
+@app.route("/api/chat", methods=["POST"])
+def api_chat():
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "empty text"}), 400
+    wave_only_kwarg = bool(data.get("wave_only", False))
+    rt = get_runtime()
+    # Effective wave_only — kwarg OR server-side global flag
+    effective_wave_only = wave_only_kwarg or bool(
+        getattr(rt, "wave_only_global", False)
+    )
+    try:
+        response, state, response_id, resonance, resonance_items = rt.chat(
+            text, wave_only=wave_only_kwarg,
+        )
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 503
+    # Persist after chat — user_message ingested к phase_memory (wave-only
+    # mode) + baddle_response (LLM mode). Best-effort save so reload не
+    # теряет recent dialog.
+    try:
+        rt.save()
+    except Exception:
+        pass
+    return jsonify({
+        "response": response,
+        "state": state,
+        "response_id": response_id,
+        "wave_resonance": resonance,
+        "wave_resonance_items": resonance_items,
+        "wave_only": effective_wave_only,
+    })
+
+
+@app.route("/api/llm/models", methods=["POST"])
+def api_llm_models():
+    """Fetch available models от LLM server. Body: {api_url, api_key?}.
+
+    Calls OpenAI-compatible GET /v1/models. Returns {ok, models: [...]} or
+    {ok: False, error}. Lets settings UI populate dropdown without manual typing.
+    """
+    import json as _json
+    import urllib.error
+    import urllib.request
+
+    data = request.get_json(silent=True) or {}
+    api_url = (data.get("api_url") or "").strip()
+    api_key = (data.get("api_key") or "").strip()
+    if not api_url:
+        return jsonify({"ok": False, "error": "api_url required"}), 400
+    url = api_url.rstrip("/")
+    if not url.endswith("/v1"):
+        url = url + "/v1"
+    url = url + "/models"
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=10.0) as resp:
+            d = _json.loads(resp.read().decode("utf-8"))
+    except urllib.error.URLError as e:
+        return jsonify({"ok": False, "error": f"fetch failed: {e}"})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)})
+    items = d.get("data") or d.get("models") or []
+    model_ids = sorted(
+        m.get("id") if isinstance(m, dict) else str(m)
+        for m in items
+        if (isinstance(m, dict) and m.get("id")) or isinstance(m, str)
+    )
+    return jsonify({"ok": True, "models": model_ids})
+
+
+# Suggested sentence-transformer embedding models. Не fetched live — HF Hub
+# doesn't expose simple list endpoint. Keep curated.
+EMBEDDING_PRESETS = [
+    "all-MiniLM-L6-v2",
+    "all-mpnet-base-v2",
+    "paraphrase-multilingual-MiniLM-L12-v2",
+    "paraphrase-multilingual-mpnet-base-v2",
+    "intfloat/multilingual-e5-small",
+    "intfloat/multilingual-e5-base",
+    "BAAI/bge-small-en-v1.5",
+    "BAAI/bge-m3",
+]
+
+
+@app.route("/api/embedding/models", methods=["GET"])
+def api_embedding_models():
+    """Curated sentence-transformer presets для embedding settings."""
+    return jsonify({"ok": True, "models": EMBEDDING_PRESETS})
+
+
+@app.route("/api/config", methods=["GET", "POST"])
+def api_config():
+    """Get/set LLM + embedding config. Live runtime mutation."""
+    rt = get_runtime()
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        if "api_url" in data:
+            rt.llm_gateway.config.api_url = str(data["api_url"])
+        if "api_key" in data:
+            rt.llm_gateway.config.api_key = str(data["api_key"])
+        if "model" in data:
+            rt.llm_gateway.config.model = str(data["model"])
+        if "embedding_model" in data:
+            new_model = str(data["embedding_model"]).strip()
+            if new_model and new_model != rt.text_encoder.model_name:
+                from adapters.text import TextEncoder
+                rt.text_encoder = TextEncoder(model_name=new_model)
+    return jsonify({
+        "api_url": rt.llm_gateway.config.api_url,
+        "api_key_set": bool(rt.llm_gateway.config.api_key),
+        "model": rt.llm_gateway.config.model,
+        "embedding_model": rt.text_encoder.model_name,
+    })
+
+
+@app.route("/api/scout", methods=["POST"])
+def api_scout():
+    """Trigger Scout convergence — V1 «до сходимости»: keeps generating
+    adjacent thoughts until LLM saturates. Returns list of new nodes."""
+    rt = get_runtime()
+    try:
+        new_ids = rt.scout()
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 503
+    nodes = [rt.graph.get_node(nid) for nid in new_ids]
+    return jsonify({
+        "ok": bool(new_ids),
+        "new_ids": new_ids,
+        "thoughts": [
+            {
+                "id": n.id,
+                "text": n.text,
+                "novelty": (n.extras or {}).get("novelty"),
+            }
+            for n in nodes if n is not None
+        ],
+        "reason": None if new_ids else "no_novelty_or_no_candidates",
+    })
+
+
+@app.route("/api/collapse", methods=["POST"])
+def api_collapse():
+    """Cluster similar nodes, LLM synthesize, archive originals."""
+    data = request.get_json(silent=True) or {}
+    threshold = float(data.get("threshold", 0.85))
+    min_cluster_size = max(2, int(data.get("min_cluster_size", 2)))
+    rt = get_runtime()
+    try:
+        new_ids = rt.collapse(threshold=threshold, min_cluster_size=min_cluster_size)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 503
+    return jsonify({
+        "ok": True,
+        "synthesized": new_ids,
+        "texts": [rt.graph.get_node(nid).text for nid in new_ids if rt.graph.get_node(nid)],
+    })
+
+
+@app.route("/api/pump", methods=["POST"])
+def api_pump():
+    """Pump (iteratively elaborate) seed node. Body: {seed_node_id, depth}."""
+    data = request.get_json(silent=True) or {}
+    seed_id = data.get("seed_node_id")
+    if seed_id is None:
+        return jsonify({"error": "missing seed_node_id"}), 400
+    depth = max(1, min(10, int(data.get("depth", 3))))
+    rt = get_runtime()
+    try:
+        new_ids = rt.pump(int(seed_id), depth=depth)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 503
+    return jsonify({
+        "ok": True,
+        "new_node_ids": new_ids,
+        "texts": [rt.graph.get_node(nid).text for nid in new_ids if rt.graph.get_node(nid)],
+    })
+
+
+@app.route("/api/hrv-sim", methods=["POST"])
+def api_hrv_sim():
+    """Toggle HRV simulator. Body: {action: 'start'|'stop'}."""
+    rt = get_runtime()
+    data = request.get_json(silent=True) or {}
+    action = data.get("action", "")
+    if action == "start":
+        rt.hrv_sim.start(rt.loop.ts)
+    elif action == "stop":
+        rt.hrv_sim.stop()
+    return jsonify({"enabled": rt.hrv_sim.enabled})
+
+
+@app.route("/api/wave-thoughts")
+def api_wave_thoughts():
+    """Recent autonomous-generated thoughts (scout/pump/consolidated) от graph."""
+    rt = get_runtime()
+    limit = int(request.args.get("limit", 30))
+    thought_types = {"scout_seed", "pump_thought", "consolidated"}
+    items = [
+        {
+            "id": n.id,
+            "type": n.type,
+            "text": n.text,
+            "topic": n.topic,
+            "extras": dict(n.extras),
+            "ts": n.created_at,
+        }
+        for n in rt.graph.nodes
+        if n.type in thought_types and n.scope != "deleted"
+    ]
+    items.sort(key=lambda m: m["id"], reverse=True)
+    return jsonify({"thoughts": items[:limit]})
+
+
+@app.route("/api/trajectory")
+def api_trajectory():
+    limit = int(request.args.get("limit", 100))
+    return jsonify({"trajectory": get_runtime().trajectory(limit=limit)})
+
+
+@app.route("/api/timeline")
+def api_timeline():
+    limit = int(request.args.get("limit", 50))
+    return jsonify({"timeline": get_runtime().timeline(limit=limit)})
+
+
+@app.route("/api/chat-history")
+def api_chat_history():
+    """Recent chat messages из graph (user_message + baddle_response)."""
+    rt = get_runtime()
+    limit = int(request.args.get("limit", 50))
+    chat_types = {"user_message", "baddle_response"}
+    msgs = [
+        {
+            "id": n.id,
+            "role": "user" if n.type == "user_message" else "baddle",
+            "text": n.text,
+            "ts": n.created_at,
+        }
+        for n in rt.graph.nodes
+        if n.type in chat_types and n.scope != "deleted"
+    ]
+    msgs.sort(key=lambda m: m["id"])
+    return jsonify({"messages": msgs[-limit:]})
+
+
+@app.route("/api/feedback", methods=["POST"])
+def api_feedback():
+    """Push manual sensor reading (для testing без real Polar).
+
+    Body: {"source": str, "kind": str, "metrics": {sensor_name: value}}
+    """
+    from sensors.stream import SensorReading
+
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    reading = SensorReading(
+        ts=rt.loop.ts,
+        source=str(data.get("source", "manual")),
+        kind=str(data.get("kind", "checkin")),
+        metrics={k: float(v) for k, v in (data.get("metrics") or {}).items()},
+    )
+    rt.sensor_stream.push(reading)
+    return jsonify({"ok": True, "stream_size": len(rt.sensor_stream)})
+
+
+@app.route("/api/stream/events")
+def api_stream_events():
+    """SSE — push substrate events к client as they fire. Used by frontend
+    eventBus к surface spontaneous emissions + wave events + interventions
+    в real time (replaces polling).
+
+    Heartbeat 15s. Auto-reconnects via retry hint.
+    """
+    import json as _json
+    import queue as _queue
+    rt = get_runtime()
+    q: _queue.Queue = _queue.Queue(maxsize=200)
+    rt._event_subscribers.append(q)
+
+    def stream():
+        try:
+            yield "retry: 3000\n\n"
+            yield ": connected\n\n"
+            while True:
+                try:
+                    evt = q.get(timeout=15.0)
+                except _queue.Empty:
+                    yield ": ping\n\n"
+                    continue
+                yield f"data: {_json.dumps(evt, ensure_ascii=False)}\n\n"
+        finally:
+            try:
+                rt._event_subscribers.remove(q)
+            except ValueError:
+                pass
+
+    return Response(
+        stream(),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@sock.route("/ws/audio")
+def ws_audio(ws):
+    """WebSocket — continuous mic stream. Frontend sends Float32 samples
+    binary каждые ~100ms. Backend feeds к cortical_audio_adapter slot [11,19)
+    + body blend per chunk. Replaces /api/sensor/audio POST loop с persistent
+    streaming connection — substrate hears spectral evolution real-time.
+
+    Wire protocol:
+      Client → server: binary Float32Array buffer (256-512 samples typical).
+      Server → client: optional JSON {ok, slot_phases} after encode (skip
+                       для bandwidth, client doesn't need feedback).
+    """
+    import numpy as _np
+    rt = get_runtime()
+    try:
+        while True:
+            msg = ws.receive()
+            if msg is None:
+                break
+            if isinstance(msg, (bytes, bytearray)):
+                try:
+                    samples = _np.frombuffer(msg, dtype=_np.float32)
+                    if samples.size > 0:
+                        rt.feed_audio(samples, store_memory=False)
+                except Exception:
+                    pass
+            # Text messages ignored (could carry control commands later)
+    except Exception:
+        pass
+
+
+@app.route("/api/sensor/audio", methods=["POST"])
+def api_sensor_audio():
+    """Push audio waveform → cortical resonator slot [11, 19) (V1 AudioPhase).
+
+    Body: {"waveform": [float, ...]}  — typically 256-2048 samples от
+    getUserMedia + AnalyserNode downsampled.
+
+    Returns: {ok, slot_start, slot_end, phases: 8 values}. Substrate hears
+    audio prosody on next tick.
+    """
+    import numpy as _np
+
+    data = request.get_json(silent=True) or {}
+    waveform = data.get("waveform")
+    if waveform is None or not isinstance(waveform, list) or len(waveform) == 0:
+        return jsonify({"ok": False, "error": "waveform array required"}), 400
+    try:
+        wf = _np.asarray(waveform, dtype=float)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"invalid waveform: {e}"}), 400
+    store_memory = bool(data.get("store_memory", False))
+    rt = get_runtime()
+    result = rt.feed_audio(wf, store_memory=store_memory)
+    return jsonify({"ok": True, **result})
+
+
+@app.route("/api/book/feed", methods=["POST"])
+def api_book_feed():
+    """Ingest long-form text → substrate. Body: {text, source?, max_sentences?}.
+    Returns {ok, count, source} с new graph node ids."""
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"ok": False, "error": "text required"}), 400
+    source = str(data.get("source", "book"))
+    max_sentences = max(1, min(2000, int(data.get("max_sentences", 500))))
+    rt = get_runtime()
+    new_ids = rt.ingest_book(text, source=source, max_sentences=max_sentences)
+    try:
+        rt.save()
+    except Exception:
+        pass
+    return jsonify({
+        "ok": True,
+        "count": len(new_ids),
+        "source": source,
+        "first_id": new_ids[0] if new_ids else None,
+        "last_id": new_ids[-1] if new_ids else None,
+    })
+
+
+@app.route("/api/wave/thinking")
+def api_wave_thinking():
+    """Continuous resonance: what wave engine «hears» в PhaseMemory + recent
+    events + active interventions. V1 had a Wave Thoughts sub-tab с this."""
+    top_k = max(1, min(20, int(request.args.get("top_k", 5))))
+    return jsonify(get_runtime().wave_thinking(top_k=top_k))
+
+
+@app.route("/api/wave/spontaneous")
+def api_wave_spontaneous():
+    """V1 spontaneous emission — z-score outlier memory recall.
+    Returns {emission: {...}} или {emission: null} если no outlier."""
+    return jsonify({"emission": get_runtime().spontaneous()})
+
+
+@app.route("/api/memory/constellation")
+def api_memory_constellation():
+    """2D constellation projection of text-bound phase_memory entries.
+
+    Pipeline:
+      1. Collect 8-d text-encoded snapshots (skip voice/empty/short/polluted)
+      2. Lift к 16-d via [cos(phases), sin(phases)] — respects 2π wrap
+      3. PCA project к 2D (top 2 principal components via SVD)
+      4. Normalize coordinates к [-1, 1] viewport
+      5. Return per-entry {x, y, text, source, weight, age_seconds, kind}
+
+    Substrate's semantic landscape visible — клusters by topic, point size
+    by weight (reinforcement count), color by source.
+    """
+    import numpy as _np
+    import re as _re
+    rt = get_runtime()
+    snaps = list(rt.substrate.phase_memory._snapshots)
+    polluted_pat = _re.compile(r'^\s*\(\d+(\.\d+)?\)')
+    entries = []
+    phase_rows = []
+    now = rt.loop.ts
+    for snap in snaps:
+        ctx = snap.context or {}
+        text = str(ctx.get("text", "")).strip()
+        if not text or len(text) < 3 or polluted_pat.match(text):
+            continue
+        src = str(ctx.get("source", ""))
+        if src == "voice":
+            continue
+        ph = _np.asarray(snap.phases, dtype=float)
+        if ph.shape[0] != 8:
+            continue
+        entries.append({
+            "text": text[:200],
+            "source": src,
+            "weight": float(snap.weight),
+            "age_seconds": float(max(0.0, now - snap.ts)),
+            "kind": str(ctx.get("kind", "")),
+        })
+        phase_rows.append(ph)
+
+    if len(phase_rows) < 2:
+        return jsonify({"ok": True, "points": [], "count": len(phase_rows)})
+
+    M = _np.asarray(phase_rows)  # (N, 8) phases
+    # Lift к 16-d cos/sin для circular geometry
+    lifted = _np.hstack([_np.cos(M), _np.sin(M)])  # (N, 16)
+    centered = lifted - lifted.mean(axis=0)
+
+    # PCA via SVD — top 2 principal components
+    try:
+        _, _S, Vt = _np.linalg.svd(centered, full_matrices=False)
+        components = Vt[:2]  # (2, 16)
+        projected = centered @ components.T  # (N, 2)
+    except _np.linalg.LinAlgError:
+        return jsonify({"ok": False, "reason": "SVD failed"})
+
+    # Normalize к [-1, 1] viewport
+    pmax = _np.abs(projected).max() or 1.0
+    projected = projected / pmax
+
+    points = [
+        {**e, "x": float(projected[i, 0]), "y": float(projected[i, 1])}
+        for i, e in enumerate(entries)
+    ]
+    return jsonify({
+        "ok": True,
+        "count": len(points),
+        "points": points,
+    })
+
+
+@app.route("/api/memory/timeline")
+def api_memory_timeline():
+    """V1 dashboard memory timeline — chronological list of text-bound
+    PhaseMemory entries. Params:
+      limit (1..500, default 80) — max entries returned (newest first)
+      kind — filter by snap.context.kind (word/sentence/...)
+      source — filter by snap.context.source
+
+    Returns {total, entries: [{ts, age, text, source, kind}, ...]}.
+    """
+    rt = get_runtime()
+    limit = max(1, min(500, int(request.args.get("limit", 80))))
+    kind_filter = request.args.get("kind", "").strip()
+    source_filter = request.args.get("source", "").strip()
+
+    now = rt.loop.ts
+    snaps = list(rt.substrate.phase_memory._snapshots)
+    text_bound = []
+    for snap in snaps:
+        ctx = snap.context or {}
+        text = ctx.get("text")
+        if not text:
+            continue
+        if kind_filter and str(ctx.get("kind", "")) != kind_filter:
+            continue
+        if source_filter and str(ctx.get("source", "")) != source_filter:
+            continue
+        text_bound.append({
+            "ts": float(snap.ts),
+            "age_seconds": float(max(0.0, now - snap.ts)),
+            "text": str(text)[:200],
+            "source": str(ctx.get("source", "")),
+            "kind": str(ctx.get("kind", "")),
+            "weight": float(getattr(snap, "weight", 1.0)),
+        })
+    # Newest first
+    text_bound.sort(key=lambda e: e["ts"], reverse=True)
+    return jsonify({
+        "total": len(text_bound),
+        "entries": text_bound[:limit],
+    })
+
+
+@app.route("/api/posteriors/history", methods=["GET"])
+def api_posteriors_history():
+    """Sparse posterior convergence trail per axis.
+
+    Returns {ticks, axes: {axis_name: {means, variances, evidences}}}
+    where means/variances/evidences are aligned arrays sorted by tick.
+
+    Source: Runtime._posterior_history (sampled every N ticks via tick()).
+    Visualizes substrate's Bayesian learning — variance shrinks as
+    evidence accumulates → convergence visible.
+    """
+    rt = get_runtime()
+    history = list(rt._posterior_history)
+    if not history:
+        return jsonify({"ticks": [], "axes": {}})
+
+    ticks = [h["tick"] for h in history]
+    timestamps = [h["ts"] for h in history]
+
+    # Bucket per axis
+    axes_out: dict = {}
+    sample_axes = list(history[0]["axes"].keys())
+    for axis in sample_axes:
+        means = [h["axes"].get(axis, {}).get("mean", 0.5) for h in history]
+        variances = [h["axes"].get(axis, {}).get("variance", 0.0) for h in history]
+        evidences = [h["axes"].get(axis, {}).get("evidence", 0) for h in history]
+        axes_out[axis] = {
+            "means": means,
+            "variances": variances,
+            "evidences": evidences,
+        }
+
+    return jsonify({
+        "ticks": ticks,
+        "timestamps": timestamps,
+        "axes": axes_out,
+    })
+
+
+@app.route("/api/cortical/snapshot", methods=["GET"])
+def api_cortical_snapshot():
+    """Raw cortical_resonator state — phases + activation per unit.
+
+    For real-time visualization: 64 dots placed at phase angles на circle,
+    activation maps к opacity + size. Excitatory vs inhibitory differs
+    color (E cyan, I coral) — Dale's law colored.
+    """
+    rt = get_runtime()
+    cr = rt.substrate.cortical_resonator
+    return jsonify({
+        "n_units": int(cr.n_units),
+        "subtractive": bool(cr.subtractive),
+        "phases": cr.phases.tolist(),
+        "activation": cr.activation.tolist(),
+        "is_excitatory": cr.is_excitatory.tolist(),
+        "coherence": float(cr.coherence()),
+        "active_units": int(cr.active_unit_count()),
+        "active_coherence": float(cr.active_coherence()),
+    })
+
+
+@app.route("/api/thinking-stream", methods=["GET"])
+def api_thinking_stream():
+    """Aggregate substrate's continuous mental activity.
+
+    Returns chronological list (newest first) of «thoughts» from:
+    - Wave events (focus/dissonance/recall) с text если recall surfaced
+    - Spontaneous z-score recall emissions (current state-resonance)
+    - Recent autonomous scout/pump graph nodes (curiosity-driven)
+    - REM cycle summary (replay + emotional + creative outcomes)
+    - Goal lifecycle events (completed/missed) с substrate delta
+
+    Query: ?since=<unix_ts> (default 0 — full window)
+    Returns: {now, stream: [{ts, kind, text, icon}, ...]}.
+    """
+    import datetime as _dt
+    import time as _time
+    rt = get_runtime()
+    since_raw = request.args.get("since", "0")
+    try:
+        since = float(since_raw)
+    except ValueError:
+        since = 0.0
+
+    now_ts = rt.loop.ts
+    # Wall-clock anchor for converting loop-time events к real time.
+    # event_wall = now_wall - (now_loop - event_loop).
+    now_wall = _time.time()
+
+    def _loop_to_wall(loop_ts: float) -> float:
+        return now_wall - (now_ts - loop_ts)
+
+    items: list[dict] = []
+
+    # 1. Wave events (loop ts based)
+    for evt in rt._recent_events:
+        ts = float(evt.get("ts", 0.0))
+        if ts < since:
+            continue
+        kind = str(evt.get("kind", ""))
+        text = (evt.get("text") or "").strip()
+        coh = float(evt.get("coherence", 0.0))
+        if kind == "recall" and text:
+            label = f"вспомнилось: «{text[:120]}»"
+        elif kind == "focus":
+            label = f"фокус (R={coh:.2f})"
+        elif kind == "dissonance":
+            label = f"диссонанс (R={coh:.2f})"
+        else:
+            label = f"{kind} (R={coh:.2f})"
+        icon = {"recall": "◯", "focus": "🌊", "dissonance": "⚡"}.get(kind, "•")
+        items.append({
+            "ts": ts, "wall_ts": _loop_to_wall(ts),
+            "kind": kind, "text": label, "icon": icon,
+        })
+
+    # 2. Spontaneous z-score emission (current — surface if active)
+    try:
+        sp = rt.spontaneous()
+        if sp and sp.get("text"):
+            items.append({
+                "ts": now_ts, "wall_ts": now_wall,
+                "kind": "spontaneous",
+                "text": f"спонтанно: «{str(sp['text'])[:120]}» (z={sp.get('z', 0):.1f})",
+                "icon": "💭",
+            })
+    except Exception:
+        pass
+
+    # 3. Autonomous scout/pump graph nodes (last 30 nodes scanned)
+    for node in rt.graph.nodes[-30:]:
+        if node.scope == "deleted":
+            continue
+        if node.type not in ("scout_thought", "pump_node", "hypothesis"):
+            continue
+        try:
+            ts_n = _dt.datetime.fromisoformat(
+                node.created_at.replace("Z", "+00:00"),
+            ).timestamp()
+            # Translate wall-clock к loop ts (approx — last_collapse_ts as anchor)
+            # Simpler: include только if reasonably recent by wall-clock too.
+            if ts_n < since and since > 0:
+                continue
+            text = (node.text or "").strip()[:150]
+            label = {
+                "scout_thought": f"исследую: «{text}»",
+                "pump_node": f"расширяю: «{text}»",
+                "hypothesis": f"гипотеза: «{text}»",
+            }.get(node.type, text)
+            icon = {"scout_thought": "🔍", "pump_node": "🌱",
+                     "hypothesis": "💡"}.get(node.type, "•")
+            items.append({
+                "ts": ts_n, "wall_ts": ts_n,  # already epoch seconds
+                "kind": node.type, "text": label, "icon": icon,
+            })
+        except Exception:
+            continue
+
+    # 4. REM cycle summary (if recently fired)
+    last_rem = getattr(rt, "_last_rem_run_ts", -float("inf"))
+    if last_rem > since:
+        summary = getattr(rt, "_last_rem_summary", {}) or {}
+        wr = summary.get("wave_replay", {})
+        em = summary.get("emotional", {})
+        cr = summary.get("creative", {})
+        parts = []
+        if isinstance(wr, dict) and wr.get("replays"):
+            parts.append(f"реплеи {wr['replays']}")
+        if isinstance(em, dict) and em.get("pumped"):
+            parts.append(f"пампы {em['pumped']}")
+        if isinstance(cr, dict) and cr.get("merged"):
+            parts.append(f"creative-links {cr['merged']}")
+        meta = " · ".join(parts) if parts else "ночной цикл"
+        items.append({
+            "ts": last_rem, "wall_ts": _loop_to_wall(last_rem),
+            "kind": "rem", "text": f"REM: {meta}", "icon": "🌙",
+        })
+
+    # 5. Generator interventions (counter_wave + novelty signals)
+    for itv in rt._recent_interventions:
+        ts = float(itv.get("ts", 0.0))
+        if ts < since:
+            continue
+        kind = str(itv.get("kind", "")) or "intervention"
+        urgency = float(itv.get("urgency", 0))
+        icon = {"counter_wave": "🌀", "novelty": "✨"}.get(kind, "•")
+        label = {
+            "counter_wave": f"коррекция (urgency {urgency:.2f})",
+            "novelty": f"новизна — встряхиваю K (urgency {urgency:.2f})",
+        }.get(kind, f"{kind} urgency {urgency:.2f}")
+        items.append({
+            "ts": ts, "wall_ts": _loop_to_wall(ts),
+            "kind": kind, "text": label, "icon": icon,
+        })
+
+    # 6. Book ingest — recent text-bound phase_memory entries (last 15)
+    try:
+        snaps = list(rt.substrate.phase_memory._snapshots)[-25:]
+        book_seen: set[str] = set()
+        for snap in reversed(snaps):
+            ctx = snap.context or {}
+            src = str(ctx.get("source", ""))
+            if src in ("", "stream"):
+                continue  # streaming words too noisy
+            text = (ctx.get("text") or "").strip()
+            if not text or text in book_seen:
+                continue
+            book_seen.add(text)
+            ts = float(snap.ts)
+            if ts < since:
+                continue
+            items.append({
+                "ts": ts, "wall_ts": _loop_to_wall(ts),
+                "kind": "ingest",
+                "text": f"усвоил [{src}]: «{text[:100]}»",
+                "icon": "📖",
+            })
+            if len(book_seen) >= 6:
+                break
+    except Exception:
+        pass
+
+    # 7. Biological antenna — week-scale companion observations
+    try:
+        REGIME_TR_ICON = {"FLOW": "🌊", "REST": "💤", "PROTECT": "🛡", "CONFESS": "🙏"}
+        for obs in rt.long_period_observer.recent_observations(limit=8):
+            ts = float(obs.get("ts", 0.0))
+            if ts < since:
+                continue
+            items.append({
+                "ts": ts, "wall_ts": _loop_to_wall(ts),
+                "kind": "antenna",
+                "text": str(obs.get("text", "")),
+                "icon": "👁",
+            })
+
+        # 8. R-C sync_regime transitions
+        for tr in list(rt._recent_regime_changes):
+            ts = float(tr.get("ts", 0.0))
+            if ts < since:
+                continue
+            to_regime = str(tr.get("to", "FLOW"))
+            from_regime = str(tr.get("from", "FLOW"))
+            icon = REGIME_TR_ICON.get(to_regime, "•")
+            items.append({
+                "ts": ts, "wall_ts": _loop_to_wall(ts),
+                "kind": "regime",
+                "text": f"режим {from_regime} → {to_regime}",
+                "icon": icon,
+            })
+    except Exception:
+        pass
+
+    # Sort by wall_ts (epoch seconds) — uniform comparison. Items mix loop-ts
+    # vs epoch in raw form, so sorting by "ts" would always float epoch к top.
+    items.sort(key=lambda x: float(x.get("wall_ts") or 0.0), reverse=True)
+
+    return jsonify({
+        "now": float(now_ts),
+        "stream": items[:100],
+    })
+
+
+@app.route("/api/imagine", methods=["POST"])
+def api_imagine():
+    """G6: sample N rollouts from current state. Body: {n_steps?, n_samples?, sigma?}."""
+    data = request.get_json(silent=True) or {}
+    n_steps = max(1, min(50, int(data.get("n_steps", 10))))
+    n_samples = max(1, min(20, int(data.get("n_samples", 5))))
+    sigma = max(0.0, min(1.0, float(data.get("sigma", 0.1))))
+    rt = get_runtime()
+    return jsonify(rt.imagine(
+        n_steps=n_steps, n_samples=n_samples, sigma=sigma,
+    ))
+
+
+@app.route("/api/sync-error")
+def api_sync_error():
+    """Free energy F + recent PE trajectory + balance — substrate health metric."""
+    return jsonify(get_runtime().sync_error())
+
+
+# ── Persistence ──────────────────────────────────────────────────────────
+
+
+@app.route("/api/persistence", methods=["GET"])
+def api_persistence_status():
+    """Save/load status: path, exists, last save age, bytes."""
+    return jsonify(get_runtime().persistence_status())
+
+
+@app.route("/api/save", methods=["POST"])
+def api_save():
+    """Atomic dump of substrate + graph + loop snapshot. Body {path?}."""
+    data = request.get_json(silent=True) or {}
+    path = data.get("path")
+    result = get_runtime().save(path=path)
+    return jsonify(result), (200 if result.get("ok") else 500)
+
+
+@app.route("/api/load", methods=["POST"])
+def api_load():
+    """Hydrate substrate + graph + loop от saved bundle. Body {path?}."""
+    data = request.get_json(silent=True) or {}
+    path = data.get("path")
+    result = get_runtime().load(path=path)
+    return jsonify(result), (200 if result.get("ok") else 404)
+
+
+@app.route("/api/wave-mode", methods=["GET", "POST"])
+def api_wave_mode():
+    """Toggle pure wave dialog mode. POST {enabled: bool} sets server-side
+    flag. When True: chat skips LLM entirely (always wave_walk), background
+    autonomic triggers (DMN scout, REM emotional, G4 probe) blocked via
+    _llm_active() returning False. GET returns current state.
+    """
+    rt = get_runtime()
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        rt.wave_only_global = bool(data.get("enabled", False))
+    return jsonify({"enabled": bool(rt.wave_only_global)})
+
+
+@app.route("/api/memory/clear", methods=["POST"])
+def api_memory_clear():
+    """Wipe phase_memory only — substrate keeps couplings/posteriors learned,
+    но starts fresh resonance-wise. Faster than full /api/reset когда user
+    just хочет «послушать substrate с чистого листа».
+    """
+    rt = get_runtime()
+    n_before = len(rt.substrate.phase_memory)
+    rt.substrate.phase_memory.clear()
+    rt._spontaneous_last_signature = None
+    return jsonify({"ok": True, "cleared": n_before})
+
+
+@app.route("/api/reset", methods=["POST"])
+def api_reset():
+    """Blow away learned state — fresh substrate + empty graph + zero clock.
+
+    File on disk untouched. Caller must confirm by sending {confirm: true}.
+    """
+    data = request.get_json(silent=True) or {}
+    if not data.get("confirm"):
+        return jsonify({"ok": False, "error": "missing confirm=true"}), 400
+    return jsonify(get_runtime().reset())
+
+
+@app.route("/api/metrics")
+def api_metrics():
+    """Aggregate metrics for Metrics tab dashboard."""
+    return jsonify(get_runtime().metrics())
+
+
+@app.route("/api/couplings")
+def api_couplings():
+    """W coupling matrix (14x14) + K phase matrix (3x3) — substrate state."""
+    rt = get_runtime()
+    return jsonify({
+        "w": [[float(v) for v in row] for row in rt.substrate.couplings.w],
+        "K": [[float(v) for v in row] for row in rt.substrate.phase_dynamics.K],
+    })
+
+
+@app.route("/api/chat/feedback", methods=["POST"])
+def api_chat_feedback():
+    """User feedback на baddle_response — updates node confidence + valence.
+
+    Body: {"node_id": int, "rating": "positive"|"negative", "note": str?}
+    """
+    data = request.get_json(silent=True) or {}
+    node_id = data.get("node_id")
+    rating = data.get("rating", "positive")
+    note = str(data.get("note", ""))
+    if node_id is None:
+        return jsonify({"error": "missing node_id"}), 400
+    if rating not in ("positive", "negative"):
+        return jsonify({"error": "rating must be 'positive' or 'negative'"}), 400
+    rt = get_runtime()
+    result = rt.submit_chat_feedback(int(node_id), rating, note)
+    if not result.get("ok"):
+        return jsonify({"error": result.get("error", "feedback failed")}), 400
+    return jsonify(result)
+
+
+# ── Goals (predictive primitives) ────────────────────────────────────────
+
+
+def _goal_to_dict(g) -> dict:
+    from process.goals import goal_belief
+    return {
+        "id": g.id, "text": g.text, "type": g.type,
+        "created_at": g.created_at,
+        "belief": goal_belief(g),
+        **g.extras,
+    }
+
+
+@app.route("/api/goals", methods=["GET"])
+def api_goals_list():
+    from process.goals import list_goals
+    rt = get_runtime()
+    status = request.args.get("status")
+    limit_raw = request.args.get("limit")
+    limit = int(limit_raw) if limit_raw else None
+    goals = list_goals(rt.graph, status=status, limit=limit)
+    return jsonify({"goals": [_goal_to_dict(g) for g in goals]})
+
+
+@app.route("/api/goals", methods=["POST"])
+def api_goals_add():
+    from process.goals import add_goal
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "text required"}), 400
+    rt = get_runtime()
+    deadline_ts = data.get("deadline_ts")
+    if deadline_ts is not None:
+        deadline_ts = float(deadline_ts)
+    completion_delta = data.get("completion_delta")
+    gid = add_goal(
+        rt.graph, text,
+        deadline_ts=deadline_ts,
+        completion_delta=completion_delta,
+    )
+    return jsonify({"ok": True, "goal_id": gid})
+
+
+@app.route("/api/goals/stats", methods=["GET"])
+def api_goals_stats():
+    from process.goals import goal_stats
+    return jsonify(goal_stats(get_runtime().graph))
+
+
+@app.route("/api/goals/<int:goal_id>/complete", methods=["POST"])
+def api_goals_complete(goal_id: int):
+    # Layer 4 wrapper: outcome Hebbian + SSE emit
+    return jsonify({"ok": get_runtime().complete_goal(goal_id)})
+
+
+@app.route("/api/goals/<int:goal_id>/miss", methods=["POST"])
+def api_goals_miss(goal_id: int):
+    """Manual miss trigger (auto-miss fires from tick check_deadlines)."""
+    # Layer 4 wrapper: force-disrupt + SSE emit
+    return jsonify({"ok": get_runtime().miss_goal(goal_id)})
+
+
+@app.route("/api/antenna", methods=["GET"])
+def api_antenna():
+    """Biological antenna — recent long-period observations (companion's
+    outside view).
+
+    Query params:
+      - limit: int (default 20)
+
+    Returns: {"items": [...], "buffer_size": N}.
+    """
+    rt = get_runtime()
+    limit = int(request.args.get("limit", 20))
+    return jsonify({
+        "items": rt.long_period_observer.recent_observations(limit=limit),
+        "buffer_size": rt.long_period_observer.buffer_size,
+    })
+
+
+@app.route("/api/resonant", methods=["GET"])
+def api_resonant():
+    """Phase signature universal — cross-subsystem coherence query.
+
+    Query params:
+      - q: optional text — encoded → 8-d probe phases (default = current state)
+      - top_k: int (default 10)
+      - min_similarity: float (default 0.7)
+      - sources: csv list (default = all registered: phase_memory + graph)
+
+    Returns: {"items": [...]} с similarity / kind / text / source / payload.
+    """
+    rt = get_runtime()
+    q = request.args.get("q", "").strip() or None
+    top_k = int(request.args.get("top_k", 10))
+    min_sim = float(request.args.get("min_similarity", 0.7))
+    sources_param = request.args.get("sources", "").strip()
+    sources = (
+        [s.strip() for s in sources_param.split(",") if s.strip()]
+        if sources_param else None
+    )
+    items = rt.find_resonant(
+        query_text=q, top_k=top_k,
+        sources=sources, min_similarity=min_sim,
+    )
+    return jsonify({"items": items, "sources": rt.wave_bridge.sources()})
+
+
+if __name__ == "__main__":
+    app.run(debug=True, host="127.0.0.1", port=5000)

@@ -1,0 +1,228 @@
+"""PhaseMemory — Hopfield-style content-addressable phase snapshots.
+
+Each snapshot: (phases, ts, context, weight). Retrieval via V1 circular
+similarity = |⟨e^i·(a-b)⟩| — Kuramoto order parameter of phase differences.
+1.0 = phases perfectly aligned mod 2π, 0.0 = uniformly distributed differences.
+
+Superposition on add: if incoming phases match an existing snapshot above
+`merge_threshold`, phases get circular-weighted-mean blended and weight
+incremented. Eviction prefers lowest-weight entries (least-reinforced
+patterns drop first). Repeating stimulus reinforces a single attractor
+instead of multiplying entries — memory bounded не linearly с experience.
+
+См. ../../docs/target-architecture.md § Layer 1 View B,
+v1/src/wave_engine/memory.py:circular_similarity (lines 105-111).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+
+@dataclass
+class PhaseSnapshot:
+    """One stored phase pattern + temporal + contextual metadata."""
+    phases: np.ndarray
+    ts: float
+    context: dict[str, Any] = field(default_factory=dict)
+    weight: float = 1.0
+
+
+def circular_similarity(a: np.ndarray, b: np.ndarray) -> float:
+    """V1 circular similarity = |⟨e^i·(a-b)⟩| ∈ [0, 1].
+
+    1.0 = perfectly aligned phase pattern (all differences ≡ 0 mod 2π).
+    0.0 = phase differences uniformly distributed (no coherence).
+
+    Equivalent к Kuramoto order parameter computed on `a - b`. Respects
+    phase periodicity (φ и φ+2π yield identical similarity).
+
+    См. v1/src/wave_engine/memory.py:circular_similarity.
+    """
+    a_arr = np.asarray(a, dtype=float)
+    b_arr = np.asarray(b, dtype=float)
+    if a_arr.shape != b_arr.shape or a_arr.size == 0:
+        return 0.0
+    diff = a_arr - b_arr
+    return float(np.abs(np.exp(1j * diff).mean()))
+
+
+def _circular_weighted_mean(
+    a: np.ndarray, b: np.ndarray, w_a: float, w_b: float,
+) -> np.ndarray:
+    """Weighted mean на unit circle — converts phases to vectors, averages,
+    extracts angle. Respects phase periodicity (no naive linear average
+    bleed across 2π wrap).
+    """
+    total = w_a + w_b
+    cos_m = (w_a * np.cos(a) + w_b * np.cos(b)) / total
+    sin_m = (w_a * np.sin(a) + w_b * np.sin(b)) / total
+    return np.arctan2(sin_m, cos_m) % (2 * np.pi)
+
+
+class PhaseMemory:
+    """Bounded snapshot store с superposition-on-add + circular-similarity
+    retrieval (V1 math).
+
+    Add semantics: similar incoming pattern (sim >= merge_threshold) merges
+    into existing entry — phases blend via circular weighted mean, weight
+    +=1, ts refreshed. Dissimilar pattern appends new entry. Если оба snap
+    имеют непустой `context.text` и они различны — merging blocked
+    (semantic collision protection: same phases by accident ≠ same memory).
+
+    Eviction: lowest-weight first; ties broken by oldest. Repeated patterns
+    accumulate weight → resist eviction naturally.
+    """
+
+    def __init__(
+        self,
+        max_size: int = 10000,
+        merge_threshold: float = 0.85,
+    ):
+        self.max_size = max_size
+        self.merge_threshold = float(merge_threshold)
+        self._snapshots: list[PhaseSnapshot] = []
+
+    def add(
+        self,
+        phases: np.ndarray,
+        ts: float,
+        context: dict[str, Any] | None = None,
+    ) -> None:
+        """Superpose onto similar existing or append new. См. class docstring."""
+        phases = np.asarray(phases, dtype=float).copy()
+        ctx = dict(context or {})
+        ts_f = float(ts)
+        new_text = str(ctx.get("text", "")).strip()
+
+        # Find best mergeable snapshot. Merge eligibility:
+        #   both untexted (observer noise consolidates) → eligible
+        #   both same text (memory reinforcement) → eligible
+        #   text vs untexted (preserve anchor от noise inflation) → blocked
+        #   different texts (semantic distinct) → blocked
+        best_idx, best_sim = -1, -1.0
+        for idx, snap in enumerate(self._snapshots):
+            if snap.phases.shape != phases.shape:
+                continue
+            old_text = str((snap.context or {}).get("text", "")).strip()
+            if bool(old_text) != bool(new_text):
+                continue
+            if old_text and new_text and old_text != new_text:
+                continue
+            sim = circular_similarity(phases, snap.phases)
+            if sim > best_sim:
+                best_sim = sim
+                best_idx = idx
+
+        if best_idx >= 0 and best_sim >= self.merge_threshold:
+            old = self._snapshots[best_idx]
+            old.phases = _circular_weighted_mean(
+                old.phases, phases, old.weight, 1.0,
+            )
+            old.weight += 1.0
+            old.ts = ts_f
+            # Same-text or both-untexted by merge rule — shallow-overwrite
+            # newer non-text fields. Text never changes by merge.
+            for k, v in ctx.items():
+                if k != "text":
+                    old.context[k] = v
+            return
+
+        snap = PhaseSnapshot(
+            phases=phases, ts=ts_f, context=ctx, weight=1.0,
+        )
+        if len(self._snapshots) < self.max_size:
+            self._snapshots.append(snap)
+            return
+
+        # At capacity — evict lowest-weight entry; ties → oldest.
+        min_idx = 0
+        for i in range(1, len(self._snapshots)):
+            cur = self._snapshots[i]
+            cand = self._snapshots[min_idx]
+            if cur.weight < cand.weight or (
+                cur.weight == cand.weight and cur.ts < cand.ts
+            ):
+                min_idx = i
+        del self._snapshots[min_idx]
+        self._snapshots.append(snap)
+
+    def retrieve(
+        self,
+        query_phases: np.ndarray,
+        top_k: int = 5,
+        min_similarity: float = 0.7,
+        min_age_seconds: float | None = None,
+        now: float | None = None,
+    ) -> list[tuple[int, float, PhaseSnapshot]]:
+        """V1 circular-similarity retrieval. Returns sorted (idx, sim, snap) desc.
+
+        Args:
+            query_phases: current phase vector
+            top_k: max results
+            min_similarity: cutoff (V1 circular_similarity range [0, 1])
+            min_age_seconds: skip snapshots newer than this (avoid recalling
+                «just now»)
+            now: timestamp для age filter
+        """
+        if not self._snapshots:
+            return []
+        q = np.asarray(query_phases, dtype=float)
+        if q.size == 0:
+            return []
+
+        results: list[tuple[int, float, PhaseSnapshot]] = []
+        for idx, snap in enumerate(self._snapshots):
+            if min_age_seconds is not None and now is not None:
+                if now - snap.ts < min_age_seconds:
+                    continue
+            s = snap.phases
+            if s.shape != q.shape:
+                continue
+            sim = circular_similarity(q, s)
+            if sim >= min_similarity:
+                results.append((idx, sim, snap))
+        results.sort(key=lambda x: x[1], reverse=True)
+        return results[:top_k]
+
+    def clear(self) -> None:
+        self._snapshots.clear()
+
+    def __len__(self) -> int:
+        return len(self._snapshots)
+
+    def to_dict(self) -> dict:
+        return {
+            "max_size": self.max_size,
+            "merge_threshold": self.merge_threshold,
+            "snapshots": [
+                {
+                    "phases": s.phases.tolist(),
+                    "ts": s.ts,
+                    "context": dict(s.context),
+                    "weight": s.weight,
+                }
+                for s in self._snapshots
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "PhaseMemory":
+        # Migrate older bundles forward — never shrink cap below current
+        # default. Older saves stored max_size=1000; raising default к 10000
+        # should apply ко всем loaded substrates тоже.
+        saved = int(d.get("max_size", 10000))
+        max_size = max(saved, 10000)
+        threshold = float(d.get("merge_threshold", 0.85))
+        instance = cls(max_size=max_size, merge_threshold=threshold)
+        for s_d in d.get("snapshots", []):
+            instance._snapshots.append(PhaseSnapshot(
+                phases=np.asarray(s_d.get("phases", []), dtype=float),
+                ts=float(s_d.get("ts", 0.0)),
+                context=dict(s_d.get("context", {})),
+                weight=float(s_d.get("weight", 1.0)),
+            ))
+        return instance
