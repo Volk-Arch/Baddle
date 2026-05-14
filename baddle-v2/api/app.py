@@ -988,6 +988,71 @@ def api_chat_feedback():
     return jsonify(result)
 
 
+# ── Workspace — draft/confirm staging ────────────────────────────────────
+
+
+@app.route("/api/workspace/pending", methods=["GET"])
+def api_workspace_pending():
+    """Drafts awaiting user review — staged observations not yet committed
+    к the active graph. UI surfaces these as Confirm/Discard cards."""
+    return jsonify({"drafts": get_runtime().pending_drafts()})
+
+
+@app.route("/api/workspace/stage", methods=["POST"])
+def api_workspace_stage():
+    """Stage a draft. Body: {content, kind?, reason?, parent_id?}.
+    Returns {ok, draft_id}. Draft stays out of RAG until committed."""
+    data = request.get_json(silent=True) or {}
+    content = (data.get("content") or "").strip()
+    if not content:
+        return jsonify({"error": "content required"}), 400
+    rt = get_runtime()
+    parent_id = data.get("parent_id")
+    draft_id = rt.stage_draft(
+        content,
+        kind=str(data.get("kind", "observation_suggestion")),
+        reason=str(data.get("reason", "")),
+        parent_id=int(parent_id) if parent_id is not None else None,
+    )
+    return jsonify({"ok": True, "draft_id": draft_id})
+
+
+@app.route("/api/workspace/commit", methods=["POST"])
+def api_workspace_commit():
+    """Commit a draft → active graph node. Body: {draft_id, edits?}.
+    edits={"text": ...} rewrites the draft before commit."""
+    data = request.get_json(silent=True) or {}
+    draft_id = data.get("draft_id")
+    if draft_id is None:
+        return jsonify({"error": "draft_id required"}), 400
+    rt = get_runtime()
+    node_id = rt.commit_draft(int(draft_id), edits=data.get("edits"))
+    if node_id is None:
+        return jsonify({"ok": False, "error": "not a pending draft"}), 404
+    try:
+        rt.save()
+    except Exception:
+        pass
+    return jsonify({"ok": True, "node_id": node_id})
+
+
+@app.route("/api/workspace/discard", methods=["POST"])
+def api_workspace_discard():
+    """Discard a draft (soft-delete). Body: {draft_id}."""
+    data = request.get_json(silent=True) or {}
+    draft_id = data.get("draft_id")
+    if draft_id is None:
+        return jsonify({"error": "draft_id required"}), 400
+    rt = get_runtime()
+    if not rt.discard_draft(int(draft_id)):
+        return jsonify({"ok": False, "error": "not a pending draft"}), 404
+    try:
+        rt.save()
+    except Exception:
+        pass
+    return jsonify({"ok": True})
+
+
 # ── Goals (predictive primitives) ────────────────────────────────────────
 
 

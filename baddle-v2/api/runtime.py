@@ -2394,6 +2394,63 @@ class Runtime:
             min_similarity=min_similarity,
         )
 
+    # ── Workspace — draft/confirm staging (Phase 3d) ─────────────────────
+
+    def stage_draft(
+        self,
+        content: str,
+        kind: str = "observation_suggestion",
+        reason: str = "",
+        parent_id: int | None = None,
+        confidence: float = 0.5,
+    ) -> int:
+        """Stage a workspace draft — encodes the embedding, then delegates к
+        memory.workspace.stage. Draft stays out of RAG retrieval until
+        commit_draft flips it к scope='graph'."""
+        from memory.workspace import stage
+        embedding: list[float] | None = None
+        try:
+            embedding = self.text_encoder.encode(content).tolist()
+        except Exception:
+            embedding = None
+        return stage(
+            self.graph, content, kind=kind, reason=reason,
+            parent_id=parent_id, confidence=confidence, embedding=embedding,
+        )
+
+    def commit_draft(
+        self, draft_id: int, edits: dict[str, Any] | None = None,
+    ) -> int | None:
+        """Commit a workspace draft к the active graph. Re-encodes the
+        embedding if `edits` rewrote the text, then tags the node с the
+        substrate's current phase signature (universal address space).
+
+        Returns the node id, or None if `draft_id` is not a pending draft.
+        """
+        from memory.workspace import commit
+        nid = commit(self.graph, draft_id, edits=edits)
+        if nid is None:
+            return None
+        node = self.graph.get_node(nid)
+        if node is not None and node.embedding is None:
+            try:
+                node.embedding = self.text_encoder.encode(node.text).tolist()
+            except Exception:
+                pass
+        self._tag_node_phases(nid)
+        return nid
+
+    def discard_draft(self, draft_id: int) -> bool:
+        """Discard a workspace draft (soft-delete). Returns False if
+        `draft_id` is not a pending draft."""
+        from memory.workspace import discard
+        return discard(self.graph, draft_id)
+
+    def pending_drafts(self) -> list[dict[str, Any]]:
+        """JSON-safe drafts awaiting review — UI pending-cards surface."""
+        from memory.workspace import draft_to_dict, pending
+        return [draft_to_dict(n) for n in pending(self.graph)]
+
     def _outcome_summary(self) -> dict:
         """Layer 4 self-eval snapshot — completion rate + counts for state_snapshot.
 

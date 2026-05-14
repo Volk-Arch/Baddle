@@ -491,7 +491,10 @@ class ActionGraph:
     ) -> list[tuple[int, float]]:
         """Cosine similarity retrieval. Returns (node_id, similarity) sorted desc.
 
-        Excludes deleted nodes implicitly. Use scope='workspace' to filter.
+        Excludes deleted nodes implicitly. Default (scope=None) also excludes
+        workspace drafts — staged, not committed, so they stay out of RAG
+        until commit() flips scope к 'graph'. Pass scope='workspace' to
+        query drafts explicitly.
         `exclude_types` blocks specific types (e.g. exclude baddle's own
         outputs from RAG to prevent self-mimicry feedback loops).
         """
@@ -500,7 +503,10 @@ class ActionGraph:
         for node in self.nodes:
             if node.scope == "deleted":
                 continue
-            if scope is not None and node.scope != scope:
+            if scope is None:
+                if node.scope == "workspace":
+                    continue
+            elif node.scope != scope:
                 continue
             if node_types is not None and node.type not in node_types:
                 continue
