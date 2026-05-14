@@ -1,12 +1,18 @@
 # V3 merger plan — V2 wave substrate × V1 task-solving
 
-> **Research output 2026-05-13.** Two parallel audits:
+> **Research output 2026-05-13, revised 2026-05-14.** Three audits + Igor's
+> external ONN-LLM design chat:
 > - **V1 audit** (Agent 1): `v1/src/` 31,992 LOC — what to port concretely
-> - **V2 design synthesis** (Agent 2): docs/ — what spec prescribes для task-solving under wave paradigm
+> - **V2 design synthesis** (Agent 2): docs/ — what spec prescribes для task-solving
+> - **V1 graph audit** (Agent 3): 90+ graph ops, V2 ~65% coverage
+> - **Igor's external chat** (`chat-ONN.txt`, memory
+>   `project_onn_llm_cognitive_engine_20260514.md`) — revealed the graph
+>   audit MISSED the core: V1's **convergence orchestrator** («Cognitive
+>   Engine»). That's the killer feature.
 >
-> Both reports preserved в commit message + git log. This doc is the
-> reconciled plan: **V2's wave substrate is immutable core; V1 contributes
-> UX patterns + task domain knowledge; V3 = composition, не rewrite**.
+> Reconciled plan: **V2's wave substrate is immutable core; V1 contributes
+> the Cognitive Engine + UX patterns + task domain; V3 = composition, не
+> rewrite**.
 
 ---
 
@@ -32,6 +38,8 @@
 **What V2 lacks (and V1 had — port это):**
 | Missing | V1 location | Port plan |
 |---|---|---|
+| **Cognitive Engine** (convergence loop) | V1 `assistant_exec` + tool chain orchestrator | **CORE.** `process/cognitive_engine.py` — iterative thought-evolution loop «пока не сойдётся». V2 substrate IS the judge/router. Phase 3b. |
+| **LLM tool suite** (rephrase/elaborate/think/smartdc) | `v1/src/llm/` + `v1/src/process/` | `process/thought_tools.py` — V2 has collapse/pump partial; missing rephrase/elaborate/think/smartdc. Phase 3a. |
 | Workspace (staging suggestions) | `v1/src/memory/workspace.py` ~250 LOC | New `memory/workspace.py` под V2 paradigm — observation_suggestion как card kind с draft/confirm transition |
 | Session threading | `v1/src/chat/` + `session_indices` | `/api/chat?session_id=...` + `prev_session_indices=[...]` resume; ActionGraph node store transaction id |
 | Tool picker | `v1/src/process/tool_picker/` ~280 LOC | New `process/tools.py` catalog + LLM selector |
@@ -109,20 +117,97 @@ V2 missing ~15 critical ones. Add:
   - ~100-150 LOC, separate file от ActionGraph
   - **Why**: Retrospective analysis + Markov transitions без heavy state machinery.
 
+- [ ] **LLM tool primitives** (`process/thought_tools.py` new) — V1's tool
+  suite что V2 partially has. Each = single LLM call mutating graph nodes.
+  Confirmed by Igor's external ONN-LLM chat (см. memory
+  `project_onn_llm_cognitive_engine_20260514.md`):
+  - `rephrase(node)` — перефразировать, убрать ложную семантическую близость
+  - `elaborate(node)` — углубить одну ноду (V2 `pump_node` partial — extract single-node variant)
+  - `think(node, n=3)` — генерит N похожих мыслей (V2 `scout` adjacent — extract)
+  - `smartdc(node)` — тезис / антитезис / нейтраль → **Bayesian-weighted синтез**
+    («истина посередине»). Uses Node Beta(α,β) для weighting. V1 had это,
+    V2 missing. ~80 LOC.
+  - (`collapse` + multi-node `pump` уже covered above)
+  - **Why**: These primitives — building blocks для Cognitive Engine (Phase 3b).
+    Without полный suite the orchestrator has empty toolbox.
+
 **Decision needed before coding:** full StateGraph restore (200+ LOC, episodic
 DAG history с parent chains) OR lightweight log (above ~150 LOC)? Lightweight
 recommended unless user explicitly wants full V1 StateGraph.
 
 **Tests:** action lifecycle, evidence edges, auto-type round-trip,
-sample_in_embedding_space novelty gate, multi-node pump, transitions math.
+sample_in_embedding_space novelty gate, multi-node pump, transitions math,
+each tool primitive round-trip.
 
 **Deliverables:** V2 ActionGraph has full V1 semantic coverage. Action memory
-+ evidence edges + episodic recall restored. Cheap brainstorm primitive
-available.
++ evidence edges + episodic recall restored. Cheap brainstorm primitive +
+full LLM tool suite (rephrase/elaborate/think/smartdc/collapse/pump) available.
 
 ---
 
-### Phase 3b — Substrate wiring (~1 week, ~300 LOC + tests)
+### Phase 3b — Cognitive Engine (convergence orchestrator) (~1 week, ~400 LOC + tests)
+
+**Goal:** Port V1's **core killer feature** — iterative thought-evolution loop
+that runs tool primitives «пока не сойдётся». This is what V1-graph-audit
+MISSED (found tools, missed the orchestrator). Confirmed essential by Igor's
+external design conversation.
+
+> Igor: «суть что я любой запрос мог проводить пайплайном порядка 50
+> итераций выявляя сильное, убирая слабое, пока не закончатся идеи у llm и
+> так чтобы сошлось в единый текст… не просто 50 итераций, а пока не сойдётся»
+
+**Architecture — substrate IS the judge/router:**
+
+```
+hybrid_think(query):
+  thought = Thought(text=query, phases=encode(query))
+  for i in range(max_iter):           # max_iter = safety cap, не primary stop
+    metrics = substrate_observe(thought)   # ← V2 observables (free!)
+    action  = decide_action(metrics)       # ← router
+    thought = execute(action, thought)     # ← LLM worker (tool primitive)
+    if converged(thought, prev): break     # ← V2 convergence observables
+  return finalize(thought)
+```
+
+- [ ] **`process/cognitive_engine.py`** (new):
+  - `Thought` dataclass — text + phases + metadata (history, scores, tags)
+  - `decide_action(metrics)` — router. Metrics ARE V2 substrate observables
+    (no new logic needed):
+    - `sync_regime` → tone bias
+    - `pattern_health` low / `stuck_detector` firing → REPHRASE / COLLAPSE
+    - high `coherence` + low novelty → converged, stop
+    - `cognition_load.should_defer_llm()` → budget gate
+  - `execute(action, thought)` — dispatcher → `thought_tools` primitives
+  - `converged(thought, prev)` — V2 convergence observables:
+    - phase stability: `kuramoto_order_parameter` delta < ε
+    - F (free energy) plateau via sync_error
+    - semantic: `WaveBridge.find_resonant` self-similarity > 0.95 × 3 ticks
+    - posterior variance plateau
+  - `hybrid_think(query, max_iter=50)` — the loop. Iteration log surfaced
+    для UI («рождение мысли» visible).
+
+- [ ] **Random activation → creative seed** — `spontaneous_recall` z-score
+  emission fed как optional creative seed в pump/smartdc (Igor's «декодер
+  бреда» idea). Gated — only в creative mode / low-coherence state.
+
+- [ ] **`/api/think` endpoint** — async (long-running). SSE streams iteration
+  log. Returns converged text + iteration count + tool sequence.
+
+- [ ] **Tests:** convergence detection (each criterion), router action
+  selection per metric, max_iter safety cap, tool sequence e2e,
+  Thought lifecycle.
+
+**Litmus:** NOT a `*Engine` class hierarchy — `cognitive_engine.py` =
+functions + Thought dataclass. Orchestrator dёргает existing primitives.
+Per Igor + external chat: «не усложняй, MVP first».
+
+**Deliverables:** Wave substrate orchestrates LLM tool loop. ONN says
+«not converged, think more» / «stop, this is it»; LLM does the work.
+V1's Cognitive Engine alive under V2 paradigm.
+
+---
+
+### Phase 3c — Substrate wiring (~1 week, ~300 LOC + tests)
 
 **Goal:** V2 substrate observables fully composable для task-domain consumers.
 No task-specific code yet.
@@ -138,7 +223,7 @@ No task-specific code yet.
 
 ---
 
-### Phase 3c — Workspace + session threading (~1 week, ~400 LOC + tests)
+### Phase 3d — Workspace + session threading (~1 week, ~400 LOC + tests)
 
 **Goal:** Multi-turn deep work + draft/confirm suggestion pipeline.
 
@@ -155,7 +240,7 @@ No task-specific code yet.
 
 ---
 
-### Phase 3d — Task model V/U (~1 week, ~300 LOC + tests)
+### Phase 3e — Task model V/U (~1 week, ~300 LOC + tests)
 
 **Goal:** Tasks carry Power vector; cost projected against personal capacity per contour.
 
@@ -171,7 +256,7 @@ No task-specific code yet.
 
 ---
 
-### Phase 3e — Briefing + tool catalog (~1 week, ~400 LOC + tests)
+### Phase 3f — Briefing + tool catalog (~1 week, ~400 LOC + tests)
 
 **Goal:** Morning briefing intelligent per regime + state. Tool catalog для structured task execution.
 
@@ -190,7 +275,7 @@ No task-specific code yet.
 
 ---
 
-### Phase 3f — Validation + polish (~1 week)
+### Phase 3g — Validation + polish (~1 week)
 
 **Goal:** Empirical validation; convergence metrics; edge cases.
 
@@ -218,43 +303,80 @@ No task-specific code yet.
 5. **Phase-tagging coverage** — retrospective full migration vs forward-only?
    - **Tentative:** Forward-only. Phase memory ground truth для recent hours; embedding fallback для older nodes.
 
+6. **Cognitive Engine — chat path replacement vs separate endpoint?**
+   - Current `/api/chat` = single LLM round. Cognitive Engine = N-iteration loop.
+   - **Tentative:** Separate `/api/think` endpoint (async + SSE iteration log).
+     `/api/chat` stays fast single-round. User chooses «think deeply» explicitly,
+     OR substrate auto-routes к /api/think when stuck_detector / low pattern_health.
+
+7. **Cognitive Engine convergence — which criterion is primary?**
+   - 4 candidates: phase stability / F-plateau / semantic self-sim / posterior plateau.
+   - **Tentative:** semantic self-similarity primary (`WaveBridge.find_resonant`
+     > 0.95 × 3 iters) + max_iter=50 safety. Others as supplementary signals
+     в `decide_action`. Empirical tune after first runs (two-stage validation).
+
+8. **Tool selection — substrate-driven vs LLM-driven router?**
+   - `decide_action(metrics)` — rules over substrate observables, OR LLM picks tool?
+   - **Tentative:** Rules first (cheap, deterministic, debuggable). LLM-pick
+     as later upgrade if rules too rigid. Per Igor «не усложняй».
+
 ---
 
 ## Litmus tests (per phase commit)
 
 Per `feedback_v2_anti_bloat`:
-- ❌ New `*Manager` / `*Engine` class — stop, reuse existing primitive
+- ❌ New `*Manager` / `*Engine` **class hierarchy** — stop, reuse existing primitive
+- ✅ `process/cognitive_engine.py` OK as module name — но содержимое = functions
+  + `Thought` dataclass, NOT a class tree. Orchestrator dёргает existing tools.
 - ✅ Compose через existing substrate observables + UX layer
 
 Per `feedback_no_backward_compat`:
-- Clean breaks OK, no V1 shim shims
+- Clean breaks OK, no V1 shims
 
 Per `feedback_docs_not_authority`:
 - Spec orients, не constrains. If V2 substrate observable doesn't exist yet, defer phase until landed.
+
+Per Igor (external chat) + усталость:
+- MVP first — cognitive loop на одном запросе, visible iteration log.
+- «Не изобретай велосипед» — orchestrator reuses landed tools.
 
 ---
 
 ## Estimated total
 
-- Phase 3a: ~500 LOC — graph work completeness (10 V1 ops ported)
-- Phase 3b: ~300 LOC — policy_router + cognition gating
-- Phase 3c: ~400 LOC — workspace + session threading
-- Phase 3d: ~300 LOC — task Power V/U
-- Phase 3e: ~400 LOC — briefing + tool catalog
-- Phase 3f: validation + UI integration
-- **Total: ~1900 LOC + tests** for V3 layer on top of V2's ~10000 LOC substrate.
+- Phase 3a: ~650 LOC — graph work completeness (V1 ops + full LLM tool suite)
+- Phase 3b: ~400 LOC — **Cognitive Engine (convergence orchestrator)** ← core
+- Phase 3c: ~300 LOC — policy_router + cognition gating
+- Phase 3d: ~400 LOC — workspace + session threading
+- Phase 3e: ~300 LOC — task Power V/U
+- Phase 3f: ~400 LOC — briefing + tool catalog
+- Phase 3g: validation + UI integration
+- **Total: ~2450 LOC + tests** for V3 layer on top of V2's ~10000 LOC substrate.
 
-V1 had 31,992 LOC. V3 port ratio: ~6% — graph ops + UX patterns + task domain.
+V1 had 31,992 LOC. V3 port ratio: ~8% — graph ops + cognitive engine +
+UX patterns + task domain. Selective patterns, не bulk code.
+
+**Phase 3a + 3b together = the heart of the merger.** Graph tools (3a)
+populate the toolbox; Cognitive Engine (3b) is the orchestrator that runs
+them «пока не сойдётся». Everything after (3c-3g) is task-domain surface.
 
 ---
 
 ## Связь
 - [roadmap.md](roadmap.md) — active candidates + companion gap-closure status
 - `project_v1_v2_merger_direction.md` (memory) — strategic framing
+- `project_v3_merger_research_20260513.md` (memory) — 3-agent audit summary
+- `project_onn_llm_cognitive_engine_20260514.md` (memory) — Igor's external
+  ONN-LLM chat — Cognitive Engine insight
 - `project_v2_companion_paradigm_20260513.md` (memory) — V2 substrate state
 - `docs/wave-paradigm.md` + `docs/resonance-model.md` — V2 spec foundation
 - `docs/power.md` + `docs/loop-engine.md` + `docs/capacity-design.md` — V1 design docs still load-bearing для task model
 
 ---
 
-**Status:** Research complete. Awaiting decision: start Phase 3a (substrate wiring / policy_router), or pause + review plan?
+**Status:** Research complete (3 audits + Igor's external chat). Plan revised
+2026-05-14 — Cognitive Engine added as Phase 3b (the core).
+
+**Next:** Resolve open question for Phase 3a (StateGraph full vs lightweight log),
+then start Phase 3a — graph work completeness + full LLM tool suite. Phase 3a
+toolbox → Phase 3b orchestrator. Together = heart of the merger.
