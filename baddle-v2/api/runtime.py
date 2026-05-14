@@ -21,10 +21,12 @@ from core.main_loop import MainLoop
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
 from core.posteriors import bias_from_posteriors
 from core.projections import (
-    activity_zone, aperture_radians, balance, named_state, q_factor,
+    activity_zone, activity_zone_rich, aperture_radians, balance,
+    frequency_proximities, frequency_regime, named_state, q_factor,
     sync_regime,
 )
 from core.soul import Substrate
+from core.state_metrics import HrvSurpriseTracker
 from core.wave_bridge import WaveBridge, query_action_graph, query_phase_memory
 from memory.graph import ActionGraph
 from process.counter_wave import CounterWaveLayer
@@ -163,6 +165,10 @@ class Runtime:
             enable_hrv_path_a=True,
         )
         self.hrv_sim = HRVSimulator(self.sensor_stream)
+        # HRV-coherence time-of-day baseline → hrv_surprise (physical PE).
+        # Fed once per HRV snapshot; persisted in the bundle.
+        self.hrv_surprise_tracker = HrvSurpriseTracker()
+        self._last_hrv_snapshot_ts: float = -float("inf")
         # Curiosity — unified explore drive (replaces DMN).
         # Single signal blending posterior variance + idle + PE plateau.
         self.curiosity = CuriosityState()
@@ -310,6 +316,7 @@ class Runtime:
             "soul": self.substrate.to_dict(),
             "graph": self.graph.to_dict(),
             "action_log": self.action_log.to_dict(),
+            "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
             "loop": {
                 "ts": float(self.loop.ts),
                 "tick_count": int(self.loop.tick_count),
@@ -390,6 +397,10 @@ class Runtime:
         # Action log — no external refs, safe to reassign. Older bundles
         # без the key load с an empty log (forward-compatible default).
         self.action_log = ActionLog.from_dict(data.get("action_log", {}))
+        self.hrv_surprise_tracker = HrvSurpriseTracker.from_dict(
+            data.get("hrv_surprise_tracker", {})
+        )
+        self._last_hrv_snapshot_ts = -float("inf")
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
         self.loop.ts = float(loop_data.get("ts", 0.0))
@@ -436,6 +447,8 @@ class Runtime:
         )
         self.graph = ActionGraph()
         self.action_log = ActionLog()
+        self.hrv_surprise_tracker = HrvSurpriseTracker()
+        self._last_hrv_snapshot_ts = -float("inf")
         # Re-wire loop substrate reference + reset clock
         self.loop.substrate = self.substrate
         self.loop.ts = 0.0
@@ -742,6 +755,8 @@ class Runtime:
             self.hrv_sim.tick(self.loop.ts)
             if self.hrv_sim.enabled or self.sensor_stream.recent():
                 self._mark_origin("hrv" if self.hrv_sim.enabled else "sensor")
+            # Fold a fresh HRV snapshot into the time-of-day surprise baseline
+            self._maybe_feed_hrv_surprise()
 
             # Goals deadline check — auto-miss expired active goals,
             # nudges valence/agency posteriors negatively (PE feedback).
@@ -2216,6 +2231,43 @@ class Runtime:
         except Exception:
             pass
 
+    def _current_hour(self) -> int:
+        """Wall-clock hour [0, 24) — time-of-day key for HRV-surprise baseline."""
+        import datetime as _dt
+        return _dt.datetime.now().hour
+
+    def _latest_hrv(self) -> dict:
+        """Most recent HRV snapshot metrics (coherence / rmssd / stress).
+
+        HRVSimulator / Polar push `hrv_snapshot` readings к the sensor
+        stream; this surfaces the latest one as a runtime observable.
+        Returns {} when no HRV snapshot has arrived yet.
+        """
+        snapshots = self.sensor_stream.recent(kinds={"hrv_snapshot"})
+        return dict(snapshots[-1].metrics) if snapshots else {}
+
+    def _maybe_feed_hrv_surprise(self) -> None:
+        """Fold a fresh HRV snapshot into the time-of-day baseline tracker.
+
+        Fed once per snapshot (guarded by ts) — feeding every tick would
+        over-weight the EMA. Failures isolated — never break the tick chain.
+        """
+        try:
+            snapshots = self.sensor_stream.recent(kinds={"hrv_snapshot"})
+            if not snapshots:
+                return
+            latest = snapshots[-1]
+            if latest.ts <= self._last_hrv_snapshot_ts:
+                return
+            self._last_hrv_snapshot_ts = latest.ts
+            coherence = latest.metrics.get("hrv_coherence")
+            if coherence is not None:
+                self.hrv_surprise_tracker.feed(
+                    float(coherence), self._current_hour(),
+                )
+        except Exception:
+            pass
+
     def _tag_node_phases(
         self,
         node_id: int,
@@ -2293,6 +2345,18 @@ class Runtime:
         body = self.loop.state.body
         coh = float(kuramoto_order_parameter(body))
         dist = float(distinctness(body))
+        # HRV-derived state layer (Phase 3c) — latest snapshot → frequency
+        # carrier regime / HRV-aware activity zone / time-of-day surprise PE.
+        _hrv = self._latest_hrv()
+        _hrv_coh = _hrv.get("hrv_coherence")
+        _hrv_rmssd = _hrv.get("hrv_rmssd")
+        _ne = float(self.loop.state.chem[2])
+        _hrv_surprise = (
+            self.hrv_surprise_tracker.surprise(
+                float(_hrv_coh), self._current_hour(),
+            )
+            if _hrv_coh is not None else 0.0
+        )
         return {
             "tick": self.loop.tick_count,
             "ts": self.loop.ts,
@@ -2302,6 +2366,16 @@ class Runtime:
             "balance": balance(self.loop.state),
             "named_state": named_state(self.loop.state),
             "activity_zone": activity_zone(self.loop.state),
+            # HRV-derived state layer — frequency carrier regime, HRV-aware
+            # activity zone, time-of-day surprise. См. Phase 3c chunk 2.
+            "frequency_regime": frequency_regime(_hrv_coh, _hrv_rmssd, _ne),
+            "frequency_proximities": frequency_proximities(
+                _hrv_coh, _hrv_rmssd, _ne,
+            ),
+            "activity_zone_rich": activity_zone_rich(
+                self.loop.state, _hrv_coh,
+            ),
+            "hrv_surprise": round(_hrv_surprise, 4),
             "origin": self._current_origin(),
             "horizon": self._horizon_chip(),
             "coherence_R": coh,

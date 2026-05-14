@@ -55,6 +55,121 @@ def activity_zone(state: StateVector) -> str:
     return "intense"
 
 
+# (active, hrv_ok) → (zone, advice, emoji). V1 rgk.py:1818 — 2D HRV-aware
+# activity classification. Advice in Russian, matching V1.
+_ACTIVITY_ZONE_RICH: dict[tuple[bool, bool], tuple[str, str, str]] = {
+    (False, True): (
+        "recovery", "Хорошее время для отдыха или медитации.", "🟢",
+    ),
+    (False, False): (
+        "stress_rest",
+        "Тело напряжено без нагрузки — подыши минуту.", "🟡",
+    ),
+    (True, True): (
+        "healthy_load", "Хороший ритм — используй его для работы.", "🔵",
+    ),
+    (True, False): (
+        "overload",
+        "Высокая активность при низком HRV — риск перегрузки, притормози.",
+        "🔴",
+    ),
+}
+
+
+def activity_zone_rich(
+    state: StateVector, hrv_coherence: float | None,
+) -> dict | None:
+    """HRV-aware activity zone — 2D (activity × HRV coherence).
+
+    V1 crossed an accelerometer activity magnitude with HRV coherence; V2
+    has no accelerometer, so it uses the chem-activation `activity_zone` as
+    the activity axis and the HRV snapshot's coherence as the recovery axis:
+
+      | active? | HRV ok? | zone         |
+      |---------|---------|--------------|
+      |   no    |   yes   | recovery     |
+      |   no    |   no    | stress_rest  |
+      |   yes   |   yes   | healthy_load |
+      |   yes   |   no    | overload     |
+
+    Returns {zone, advice, emoji, active, hrv_ok}, or None when there is no
+    HRV signal (the plain `activity_zone` projection still applies then).
+    Per V1 rgk.py — restores the HRV-aware version V2 had degraded к the
+    chem-L1-norm `activity_zone`.
+    """
+    if hrv_coherence is None:
+        return None
+    active = activity_zone(state) in ("active", "intense")
+    hrv_ok = float(hrv_coherence) >= 0.5
+    zone, advice, emoji = _ACTIVITY_ZONE_RICH[(active, hrv_ok)]
+    return {
+        "zone": zone, "advice": advice, "emoji": emoji,
+        "active": active, "hrv_ok": hrv_ok,
+    }
+
+
+FREQUENCY_REGIMES = ("long_wave", "short_wave", "mixed", "flat")
+
+
+def _freq_sigmoid(x: float) -> float:
+    """Steep sigmoid (gain 6) — ~0.05-unit transition band. V1 rgk.py."""
+    return 1.0 / (1.0 + math.exp(-6.0 * float(x)))
+
+
+def frequency_proximities(
+    hrv_coherence: float | None,
+    hrv_rmssd: float | None,
+    ne: float,
+) -> dict[str, float]:
+    """Continuous carrier-frequency proximities — long_wave / short_wave.
+
+    Per `docs/resonance-model.md` § «ВНС как переключатель несущей» + V1
+    rgk.py. `long_wave` = relaxed / reflective carrier (high HRV coherence
+    AND high RMSSD AND low NE — all three crossed); `short_wave` = aroused /
+    reactive (low coherence OR high NE). Both ∈ [0, 1].
+
+    Returns {} when there is no HRV signal — the caller reads that as the
+    «flat» regime. `ne` is the substrate's NE axis (state.chem[2]).
+    """
+    if hrv_coherence is None or hrv_rmssd is None:
+        return {}
+    rmssd_norm = float(hrv_rmssd) / 80.0
+    ne = max(0.0, min(1.0, float(ne)))
+    long_wave = min(
+        _freq_sigmoid(float(hrv_coherence) - 0.6),
+        _freq_sigmoid(rmssd_norm - 0.375),
+        _freq_sigmoid(0.5 - ne),
+    )
+    short_wave = max(
+        _freq_sigmoid(0.4 - float(hrv_coherence)),
+        _freq_sigmoid(ne - 0.75),
+    )
+    return {
+        "long_wave": round(long_wave, 3),
+        "short_wave": round(short_wave, 3),
+    }
+
+
+def frequency_regime(
+    hrv_coherence: float | None,
+    hrv_rmssd: float | None,
+    ne: float,
+) -> str:
+    """Discrete carrier-frequency label from `frequency_proximities`.
+
+    `long_wave` / `short_wave` when that proximity dominates (> 0.5),
+    `mixed` otherwise; `flat` when there is no HRV signal at all.
+    """
+    prox = frequency_proximities(hrv_coherence, hrv_rmssd, ne)
+    if not prox:
+        return "flat"
+    if prox["long_wave"] > 0.5:
+        return "long_wave"
+    if prox["short_wave"] > 0.5:
+        return "short_wave"
+    return "mixed"
+
+
 def target_response_length(state: StateVector) -> int:
     """Substrate state → LLM max response char budget (V1 wave-overlay A3).
 
