@@ -255,19 +255,43 @@ V1's Cognitive Engine alive under V2 paradigm.
 
 ---
 
-### Phase 3c — Substrate wiring (~1 week, ~300 LOC + tests)
+### Phase 3c — Substrate wiring + missing state metrics (~1 week, ~400 LOC + tests)
 
-**Goal:** V2 substrate observables fully composable для task-domain consumers.
-No task-specific code yet.
+**Goal:** V2 substrate observables fully composable для task-domain consumers
++ port V1 state metrics что companion paradigm не покрыл. No task-specific code.
 
 - [ ] **policy_router** (`process/capacity_policy.py`):
   - `POLICY_TABLE` keyed by `(sync_regime, dominant_loop?)` → `{tone, budget_mode, filter_urgency_floor}`
   - Consumers: chat path, scout/pump LLM calls, dispatcher
 - [ ] **cognition load → LLM gating actually wired**: `should_defer_llm()` checked при curiosity_scout, G4 wave probe. Currently exposed но not enforced.
 - [ ] **Loop label** (optional observability): tag tick с dominant_loop label (R1_Flow / R2_Stress / B1 / B4 / B3) — derived from posteriors. Surface в state_snapshot для UI chip.
-- [ ] **Tests:** policy table coverage, dispatcher routing, cognition gating wires.
 
-**Deliverables:** Sub-policy_router routes LLM behavior per regime. CognitionLoad enforces budget. Substrate observables exposed для downstream task logic.
+- [ ] **Missing V1 state metrics** (`core/projections.py` extend). Companion
+  paradigm landed named_state / sync_regime / balance / q_factor / aperture /
+  pattern_health / sync_error+EMA / posteriors — но V1 имел ещё:
+  - **`frequency_regime` / `frequency_proximities`** — несущая частота
+    long_wave / short_wave / mixed / flat. HRV+NE-driven. Spec:
+    `resonance-model.md § ВНС как переключатель несущей`. Continuous
+    proximities (sigmoid blend) + discrete label. **Net new в V2.**
+  - **`hrv_surprise`** — `|hrv_coherence − baseline[time_of_day]|` —
+    физический PE тела. **TOD-keyed baseline** — прямо связано с
+    candidate I (время как ключ). EMA-per-time-of-day. ~40 LOC.
+  - **`activity_zone` rich** — V1 = HRV-coherence × activity 4-зоны
+    (recovery / stress_rest / healthy_load / overload) + advice + emoji.
+    V2 деградировал к chem-L1-norm. Восстановить HRV-aware версию.
+  - **`focus_residue`** — cognitive noise carry-over scalar [0,1]. Decays
+    per tick, bumped by unresolved dissonance. Feeds policy_router (high
+    residue → terse) + breathing-mode trigger (см. `breathing-mode.md`).
+  - **`project(domain)`** unified projector pattern — single entry для
+    named_state / capacity / frequency проекций (V1 had это, V2 scattered).
+
+- [ ] **Tests:** policy table coverage, dispatcher routing, cognition gating,
+  frequency_proximities math, hrv_surprise TOD-baseline, activity_zone 4-zone,
+  focus_residue decay.
+
+**Deliverables:** policy_router routes LLM behavior per regime. CognitionLoad
+enforces budget. **Full V1 state-observable parity** — frequency_regime +
+hrv_surprise (TOD-keyed) + rich activity_zone + focus_residue restored.
 
 ---
 
@@ -394,12 +418,12 @@ Per Igor (external chat) + усталость:
 
 - Phase 3a: ~650 LOC — graph work completeness (V1 ops + full LLM tool suite)
 - Phase 3b: ~400 LOC — **Cognitive Engine (convergence orchestrator)** ← core
-- Phase 3c: ~300 LOC — policy_router + cognition gating
+- Phase 3c: ~400 LOC — policy_router + cognition gating + missing V1 state metrics
 - Phase 3d: ~400 LOC — workspace + session threading
 - Phase 3e: ~300 LOC — task Power V/U
 - Phase 3f: ~400 LOC — briefing + tool catalog
 - Phase 3g: validation + UI integration
-- **Total: ~2450 LOC + tests** for V3 layer on top of V2's ~10000 LOC substrate.
+- **Total: ~2550 LOC + tests** for V3 layer on top of V2's ~10000 LOC substrate.
 
 V1 had 31,992 LOC. V3 port ratio: ~8% — graph ops + cognitive engine +
 UX patterns + task domain. Selective patterns, не bulk code.
