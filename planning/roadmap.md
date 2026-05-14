@@ -58,8 +58,12 @@ appetite. Endgame `git rm -r v1/...` + push to origin still pending.
   each component's role explicit.
 - **Autonomy framing.** baddle is autonomous — the metrics shown are ITS
   state, not the user's. The user only *pushes* it; the meaningful
-  quantity is the *vector* of where the user pushes. Sharpens the
-  companion paradigm (`project_philosophy_3branches` + companion memory).
+  quantity is the *vector* of where the user pushes — **direction AND
+  rhythm**: when / how often / in what bursts the user interacts is part
+  of the push, not just what they say. A behavioural-sequence signal,
+  distinct from semantic content (per the Article-2 «client = vector»
+  read) — composes with the timewave-source. Sharpens the companion
+  paradigm (`project_philosophy_3branches` + companion memory).
 
 **Testing**
 - **Human-double tests.** Beyond unit tests — a synthetic user that
@@ -260,6 +264,33 @@ Features still open on top of the source:
   time-key sees the specifics).
 - **UI** — surface `/api/resonant/time` somewhere (composes with the UI
   redo + metrics tree above).
+
+### J. Idea cultivation — a feed baddle develops itself (Igor, 2026-05-14)
+A dedicated «new idea» input — the user drops a raw idea, baddle
+**develops** it autonomously (elaborates, explores, deepens) rather than
+just filing it. Sparked by the «incoming ideas» Habr post — but inverted:
+not an inbox the user sorts, an inbox baddle *works*.
+
+Composes on machinery that already exists — `process/cognitive_engine.py`
+`hybrid_think` («пока не сойдётся»), `process/scout.py` (adjacent
+thoughts), `process/pump.py` (iterative elaboration),
+`process/thought_tools.py` (rephrase / elaborate / smartdc),
+`memory/workspace.py` (draft staging). Not new substrate — an entry point
++ wiring.
+
+- **Entry point** — UI input + `/api/idea` → seed a graph node, tagged
+  into an «idea pool».
+- **Cultivation** — the autonomous loop (curiosity / DMN / REM) picks
+  from the pool during idle ticks and works it through pump / scout /
+  hybrid_think. The genuinely autonomous reading of note #7 — baddle has
+  a creative life of its own that the user feeds.
+- **Surface** — the developed result lands as a workspace draft for
+  review (Phase 3d Drafts panel — already there).
+- **MVP vs full** — MVP: explicit «develop this» button → `hybrid_think`
+  on demand. Full: baddle picks ideas up on its own, paced by curiosity.
+
+Files: UI input + `/api/idea` endpoint + an idea-pool node tag +
+curiosity/REM hook in the tick loop.
 
 ---
 
