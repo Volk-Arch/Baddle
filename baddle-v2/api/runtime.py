@@ -20,10 +20,14 @@ from core.anti_attractor import StuckPatternDetector
 from core.main_loop import MainLoop
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
 from core.posteriors import bias_from_posteriors
+from core.precision_map import (
+    FOUR_F_KEYS, SIGNATURE_KEYS, precision_proximities, precision_scales,
+    renormalised_subset,
+)
 from core.projections import (
     activity_zone, activity_zone_rich, aperture_radians, balance,
     dominant_loop, frequency_proximities, frequency_regime, named_state,
-    project, q_factor, sync_regime,
+    posterior_confidence, project, q_factor, sync_regime,
 )
 from core.soul import Substrate
 from core.state_metrics import FocusResidue, HrvSurpriseTracker
@@ -2297,6 +2301,15 @@ class Runtime:
         )
         return dominant_loop(self.loop.state, freq, self._last_sync_regime)
 
+    def _precision_dict(self) -> dict:
+        """Per-axis precision ∈ [0, 1] (narrow posterior CI = high) — the
+        input the precision_map anchors weight against (Phase 3c).
+        """
+        return {
+            name: posterior_confidence(p)
+            for name, p in self.substrate.posteriors.items()
+        }
+
     def _tag_node_phases(
         self,
         node_id: int,
@@ -2384,6 +2397,11 @@ class Runtime:
         _dominant_loop = dominant_loop(
             self.loop.state, _freq_regime, self._last_sync_regime,
         )
+        # Precision-weighted state map — anchor proximities over chem +
+        # posterior precision (computed once, sliced into the views below).
+        _prox = precision_proximities(
+            *self.loop.state.chem, self._precision_dict(),
+        )
         _hrv_surprise = (
             self.hrv_surprise_tracker.surprise(
                 float(_hrv_coh), self._current_hour(),
@@ -2412,6 +2430,12 @@ class Runtime:
             # Dominant operating loop + cognitive-noise residue (Phase 3c).
             "dominant_loop": _dominant_loop,
             "focus_residue": round(self.focus_residue.value, 4),
+            # Precision-weighted state map (Phase 3c) — 4F trauma-response
+            # decomposition, neuropsychiatric signature shifts, the 4
+            # bipolar balance scales. См. core/precision_map.py.
+            "four_f_response": renormalised_subset(_prox, FOUR_F_KEYS),
+            "syndrome_proximities": renormalised_subset(_prox, SIGNATURE_KEYS),
+            "balance_scales": precision_scales(_prox),
             "origin": self._current_origin(),
             "horizon": self._horizon_chip(),
             "coherence_R": coh,
