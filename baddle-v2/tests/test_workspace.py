@@ -6,6 +6,7 @@ persistence round-trip.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,6 +22,7 @@ from memory.workspace import (
     pending,
     stage,
 )
+from process.long_period_observer import LongPeriodObserver, _Observation
 
 
 # ── Pure: stage ───────────────────────────────────────────────────────────
@@ -400,3 +402,80 @@ def test_api_discard_bad_draft_id_returns_404(client):
 def test_api_discard_missing_draft_id_returns_400(client):
     r = client.post("/api/workspace/discard", json={})
     assert r.status_code == 400
+
+
+# ── Observation suggestion emission (Phase 3d chunk 3) ────────────────────
+
+
+def _observation(kind="balance_drift", text="баланс растёт за 3 дн"):
+    return _Observation(kind=kind, text=text, ts=0.0, details={})
+
+
+def test_stage_observation_draft_creates_workspace_draft():
+    rt = Runtime()
+    did = rt._stage_observation_draft(_observation())
+    assert did is not None
+    node = rt.graph.get_node(did)
+    assert node.scope == WORKSPACE_SCOPE
+    assert node.type == "observation_suggestion"
+    assert node.text == "баланс растёт за 3 дн"
+
+
+def test_stage_observation_draft_reason_includes_kind():
+    rt = Runtime()
+    did = rt._stage_observation_draft(_observation(kind="axis_drift"))
+    assert rt.graph.get_node(did).extras["draft_reason"] == (
+        "biological_antenna:axis_drift"
+    )
+
+
+def test_stage_observation_draft_dedups_pending():
+    rt = Runtime()
+    first = rt._stage_observation_draft(_observation())
+    second = rt._stage_observation_draft(_observation())  # same text
+    assert first is not None
+    assert second is None
+    assert len(rt.pending_drafts()) == 1
+
+
+def test_stage_observation_draft_redrafts_after_discard():
+    rt = Runtime()
+    first = rt._stage_observation_draft(_observation())
+    rt.discard_draft(first)
+    # No longer pending → same observation can be re-staged
+    assert rt._stage_observation_draft(_observation()) is not None
+
+
+def test_stage_observation_draft_skips_empty_text():
+    rt = Runtime()
+    assert rt._stage_observation_draft(_observation(text="  ")) is None
+    assert rt._stage_observation_draft(SimpleNamespace()) is None
+
+
+def test_tick_antenna_observation_becomes_draft():
+    """End-to-end: a long-period observation surfacing during tick() is
+    staged as a pending workspace draft."""
+    rt = Runtime()
+    # Fast-fire observer pre-loaded with a balance drift. Seeded sample
+    # timestamps are days ahead of the tick clock, so the tick's own
+    # maybe_sample stays gated out and analysis runs on exactly the two
+    # seeded samples.
+    obs = LongPeriodObserver(
+        sample_interval_seconds=0.0,
+        analysis_interval_seconds=0.0,
+        emit_cooldown_seconds=0.0,
+        min_samples_for_analysis=2,
+        balance_drift_threshold=0.3,
+    )
+    posteriors = {"gain": SimpleNamespace(mean=0.5, variance=0.04)}
+    day = 86400.0
+    obs.maybe_sample(ts=0.0, posteriors=posteriors, balance=1.0)
+    obs.maybe_sample(ts=7 * day, posteriors=posteriors, balance=1.5)
+    rt.long_period_observer = obs
+
+    rt.tick(1)
+
+    drafts = rt.pending_drafts()
+    assert len(drafts) == 1
+    assert drafts[0]["kind"] == "observation_suggestion"
+    assert drafts[0]["reason"] == "biological_antenna:balance_drift"

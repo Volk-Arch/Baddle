@@ -1666,6 +1666,68 @@ main > section:hover { border: none; }
 }
 .gt-actions button.btn-danger:hover { background: rgba(248, 113, 113, 0.1); }
 
+/* ── Workspace drafts (Phase 3d) ────────────────────────────────────── */
+
+#drafts-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.draft-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 6px;
+  border-left: 2px solid #fbbf24;
+}
+.draft-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+}
+.draft-title { color: var(--text); }
+.draft-reason {
+  font-size: 10px;
+  color: var(--text-faint);
+  font-family: ui-monospace, monospace;
+}
+.draft-actions {
+  display: flex;
+  gap: 4px;
+}
+.draft-actions button {
+  padding: 3px 8px;
+  font-size: 11px;
+  background: transparent;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: none;
+}
+.draft-actions button:hover {
+  color: var(--text);
+  background: var(--bg-elev-2);
+  border-color: var(--border-strong);
+  transform: none;
+}
+.draft-actions button.btn-positive {
+  color: var(--positive);
+  border-color: rgba(52, 211, 153, 0.3);
+}
+.draft-actions button.btn-positive:hover { background: rgba(52, 211, 153, 0.1); }
+.draft-actions button.btn-danger {
+  color: var(--negative);
+  border-color: rgba(248, 113, 113, 0.3);
+}
+.draft-actions button.btn-danger:hover { background: rgba(248, 113, 113, 0.1); }
+
 /* Status pills inside item rows */
 .status-tag {
   display: inline-block;

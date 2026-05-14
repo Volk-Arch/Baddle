@@ -1824,6 +1824,65 @@ async function handleGoalAction(action, id) {
   } catch (e) { console.error(e); }
 }
 
+// ── Workspace drafts (Phase 3d) — substrate suggestions awaiting review ──
+
+async function loadDrafts() {
+  try {
+    const r = await fetch('/api/workspace/pending');
+    renderDrafts((await r.json()).drafts || []);
+  } catch (e) { console.error(e); }
+}
+
+function renderDrafts(drafts) {
+  const panel = document.getElementById('drafts-panel');
+  const list = document.getElementById('drafts-list');
+  const meta = document.getElementById('drafts-meta');
+  if (!panel || !list) return;
+  if (!drafts.length) {
+    panel.setAttribute('hidden', '');
+    list.innerHTML = '';
+    return;
+  }
+  panel.removeAttribute('hidden');
+  if (meta) meta.textContent = `(${drafts.length}) — подтверди или отклони`;
+  list.innerHTML = '';
+  for (const d of drafts) {
+    const li = document.createElement('li');
+    li.className = 'draft-item';
+    const reason = d.reason
+      ? `<span class="draft-reason">${escapeHtml(d.reason)}</span>` : '';
+    li.innerHTML = `
+      <div class="draft-text">
+        <span class="draft-title">${escapeHtml(d.text || '')}</span>
+        ${reason}
+      </div>
+      <div class="draft-actions">
+        <button class="btn-positive" data-draft-action="commit" data-id="${d.id}" title="Подтвердить — добавить в граф">✓</button>
+        <button class="btn-danger" data-draft-action="discard" data-id="${d.id}" title="Отклонить">✕</button>
+      </div>`;
+    list.appendChild(li);
+  }
+  list.querySelectorAll('[data-draft-action]').forEach(btn => {
+    btn.addEventListener('click', () => handleDraftAction(
+      btn.dataset.draftAction, parseInt(btn.dataset.id, 10),
+    ));
+  });
+}
+
+async function handleDraftAction(action, id) {
+  try {
+    let url;
+    if (action === 'commit') url = '/api/workspace/commit';
+    else if (action === 'discard') url = '/api/workspace/discard';
+    else return;
+    await fetch(url, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({draft_id: id}),
+    });
+    await loadDrafts();
+  } catch (e) { console.error(e); }
+}
+
 async function submitFeedback(nodeId, rating, upBtn, downBtn) {
   try {
     const r = await fetch('/api/chat/feedback', {
@@ -2452,6 +2511,7 @@ if (goalAddForm) {
 
 loadLastResponse();
 loadThinkingStream();
+loadDrafts();
 refreshState();
 refreshLlmStatus();
 refreshSaveStatus();
@@ -2480,6 +2540,12 @@ setInterval(() => {
 eventBus.on('wave_event', () => loadThinkingStream());
 eventBus.on('intervention', () => loadThinkingStream());
 eventBus.on('spontaneous', () => loadThinkingStream());
+
+// Workspace drafts — substrate stages an observation as a user-approvable
+// draft. Event-driven (workspace_draft SSE); slow safety poll catches the
+// initial-load race + missed events.
+eventBus.on('workspace_draft', () => loadDrafts());
+setInterval(() => { loadDrafts(); }, 20000);
 
 // Poll cortical activation circle every 400ms when Wave tab visible.
 // 64 dots × phase × activation — substrate sculpting visible live.

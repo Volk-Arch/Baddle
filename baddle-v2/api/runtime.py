@@ -1090,6 +1090,18 @@ class Runtime:
                         "loop_ts": float(obs.ts),
                         "details": dict(obs.details),
                     })
+                    # Outside-view observation → user-approvable workspace
+                    # draft (Phase 3d). User confirms it into the graph as
+                    # a memory, or discards it.
+                    draft_id = self._stage_observation_draft(obs)
+                    if draft_id is not None:
+                        self._emit_event("workspace_draft", {
+                            "draft_id": draft_id,
+                            "text": obs.text,
+                            "kind": "observation_suggestion",
+                            "reason": f"biological_antenna:{obs.kind}",
+                            "loop_ts": float(obs.ts),
+                        })
             except Exception:
                 pass  # observer failure isolated — never breaks tick
 
@@ -2534,6 +2546,28 @@ class Runtime:
         """JSON-safe drafts awaiting review — UI pending-cards surface."""
         from memory.workspace import draft_to_dict, pending
         return [draft_to_dict(n) for n in pending(self.graph)]
+
+    def _stage_observation_draft(self, obs: Any) -> int | None:
+        """Stage a biological-antenna observation as a workspace draft —
+        the substrate's outside-view pattern becomes user-approvable rather
+        than a silent emission. Deduped against pending drafts so a
+        re-detected pattern doesn't pile up. Returns the draft id, or None
+        if skipped (empty text / duplicate) or staging failed.
+        """
+        from memory.workspace import pending
+        text = (getattr(obs, "text", "") or "").strip()
+        if not text:
+            return None
+        if any(n.text == text for n in pending(self.graph)):
+            return None
+        try:
+            return self.stage_draft(
+                text,
+                kind="observation_suggestion",
+                reason=f"biological_antenna:{getattr(obs, 'kind', 'observation')}",
+            )
+        except Exception:
+            return None
 
     def _outcome_summary(self) -> dict:
         """Layer 4 self-eval snapshot — completion rate + counts for state_snapshot.
