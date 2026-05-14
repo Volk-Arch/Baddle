@@ -1158,6 +1158,26 @@ def api_briefing_morning():
     return jsonify(get_runtime().morning_briefing())
 
 
+@app.route("/api/tools", methods=["GET"])
+def api_tools_list():
+    """Tool catalog (Phase 3f) — declarative tool descriptors."""
+    from process.tools import list_tools
+    return jsonify({"tools": list_tools()})
+
+
+@app.route("/api/tools/pick", methods=["POST"])
+def api_tools_pick():
+    """Rules-first tool selection. Body: {text}. Returns {picked} — the
+    matched tool descriptor, or null when no catalog keyword matches."""
+    from process.tools import pick_tool
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "text required"}), 400
+    tool = pick_tool(text)
+    return jsonify({"picked": tool.to_dict() if tool else None})
+
+
 @app.route("/api/antenna", methods=["GET"])
 def api_antenna():
     """Biological antenna — recent long-period observations (companion's
