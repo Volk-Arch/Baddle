@@ -67,6 +67,12 @@ def api_chat():
     if not text:
         return jsonify({"error": "empty text"}), 400
     wave_only_kwarg = bool(data.get("wave_only", False))
+    # Session threading — session_id groups chat turns; prev_session_indices
+    # is the client-held resume handle (chat node ids от a prior session).
+    session_id = (str(data.get("session_id") or "")).strip() or None
+    prev_session_indices = data.get("prev_session_indices")
+    if not isinstance(prev_session_indices, list):
+        prev_session_indices = None
     rt = get_runtime()
     # Effective wave_only — kwarg OR server-side global flag
     effective_wave_only = wave_only_kwarg or bool(
@@ -75,6 +81,8 @@ def api_chat():
     try:
         response, state, response_id, resonance, resonance_items = rt.chat(
             text, wave_only=wave_only_kwarg,
+            session_id=session_id,
+            prev_session_indices=prev_session_indices,
         )
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
@@ -85,14 +93,20 @@ def api_chat():
         rt.save()
     except Exception:
         pass
-    return jsonify({
+    result = {
         "response": response,
         "state": state,
         "response_id": response_id,
         "wave_resonance": resonance,
         "wave_resonance_items": resonance_items,
         "wave_only": effective_wave_only,
-    })
+    }
+    # Echo the session's accumulated turn ids so the client can persist
+    # them and resume the thread later via prev_session_indices.
+    if session_id:
+        result["session_id"] = session_id
+        result["session_indices"] = rt.session_indices(session_id)
+    return jsonify(result)
 
 
 @app.route("/api/llm/models", methods=["POST"])

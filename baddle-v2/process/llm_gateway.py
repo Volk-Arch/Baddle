@@ -310,13 +310,19 @@ class LLMGateway:
         system_prompt_base: str = "You are Baddle, a resonance-aware companion.",
         runtime: Any | None = None,
         lang: str = "en",
+        history: list[dict] | None = None,
     ) -> str:
-        """Single-turn chat. System prompt = base + state prefix + wave
-        resonance (substrate's «что отозвалось») + optional graph RAG.
+        """Chat round. System prompt = base + state prefix + wave resonance
+        (substrate's «что отозвалось») + optional graph RAG.
 
         Wave resonance = phase_memory snapshots matching user-query phase
         pattern (V1 circular_similarity). Это и есть «волновой ответ» —
         что substrate вспомнило при этом стимуле, surfaced к LLM context.
+
+        `history` — prior {role, content} messages, inserted between the
+        system prompt and the current user message. Session threading
+        (Runtime._active_sessions) feeds это для multi-turn continuity;
+        None = single-turn (autonomic callers: scout / pump / collapse).
         """
         prefix = build_state_prefix(state, substrate, runtime=runtime, lang=lang)
 
@@ -382,10 +388,10 @@ class LLMGateway:
             f"{state_intro}: {prefix}.{wave_context}{rag_context}"
         )
 
-        messages = [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user_message},
-        ]
+        messages: list[dict] = [{"role": "system", "content": system}]
+        if history:
+            messages.extend(history)
+        messages.append({"role": "user", "content": user_message})
 
         return self._call_api(messages, max_tokens=None)
 

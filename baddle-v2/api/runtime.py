@@ -212,6 +212,11 @@ class Runtime:
         self.tick_interval_seconds: float = 0.2  # 5 Hz default
         self._recent_events: list = []
         self._recent_interventions: list = []
+        # Chat session threading — session_id → ordered chat-turn node ids.
+        # Transient buffer (not persisted): chat nodes live in the graph,
+        # the client holds `prev_session_indices` as the cross-restart
+        # resume handle. Feeds multi-turn LLM history. Cleared on reset.
+        self._active_sessions: dict[str, list[int]] = {}
         # Tick history для trajectory chart (deque maxlen 200 = ~10s at 20Hz)
         self._tick_history: deque[dict] = deque(maxlen=200)
         # Posterior history — sparse sampling for convergence trail viz.
@@ -472,6 +477,7 @@ class Runtime:
         # Clear transient buffers
         self._recent_events.clear()
         self._recent_interventions.clear()
+        self._active_sessions.clear()
         self._tick_history.clear()
         self._posterior_history.clear()
         self._last_collapse_ts = None
@@ -1742,8 +1748,77 @@ class Runtime:
             ),
         }
 
+    # ── Chat session threading (Phase 3d) ────────────────────────────────
+
+    def session_indices(self, session_id: str) -> list[int]:
+        """Chat-turn node ids accumulated for a session — the resume handle
+        the client persists and passes back as `prev_session_indices`."""
+        return list(self._active_sessions.get(session_id, []))
+
+    def _build_chat_history(
+        self, node_ids: list[int], max_nodes: int = 20,
+    ) -> list[dict]:
+        """Map chat-turn node ids → OpenAI-style messages (recent window).
+
+        user_message → user · baddle_response / wave_response → assistant.
+        Deleted / missing / non-chat nodes skipped. Capped at the last
+        `max_nodes` so a long session doesn't blow up the LLM context.
+        """
+        out: list[dict] = []
+        for nid in node_ids[-max_nodes:]:
+            node = self.graph.get_node(int(nid))
+            if node is None or node.scope == "deleted":
+                continue
+            if node.type == "user_message":
+                out.append({"role": "user", "content": node.text})
+            elif node.type in ("baddle_response", "wave_response"):
+                out.append({"role": "assistant", "content": node.text})
+        return out
+
+    def _session_history(
+        self,
+        session_id: str | None,
+        prev_session_indices: list[int] | None,
+    ) -> list[dict]:
+        """LLM conversation history for a session.
+
+        Seeds a fresh session from `prev_session_indices` — the client-held
+        cross-restart resume handle (chat nodes persist in the graph; the
+        session→ids map is transient). Returns [] when no session_id.
+        """
+        if not session_id:
+            return []
+        sess = self._active_sessions.setdefault(session_id, [])
+        if not sess and prev_session_indices:
+            try:
+                sess.extend(int(i) for i in prev_session_indices)
+            except (TypeError, ValueError):
+                pass
+        return self._build_chat_history(sess)
+
+    def _record_session_turn(
+        self,
+        session_id: str | None,
+        user_nid: int | None,
+        response_nid: int | None,
+    ) -> None:
+        """Append a completed turn's chat-node ids to the session index.
+        No-op without session_id; negative ids (wave-walk has no response
+        node) skipped."""
+        if not session_id:
+            return
+        sess = self._active_sessions.setdefault(session_id, [])
+        if user_nid is not None and user_nid >= 0:
+            sess.append(int(user_nid))
+        if response_nid is not None and response_nid >= 0:
+            sess.append(int(response_nid))
+
     def chat(
-        self, text: str, wave_only: bool = False,
+        self,
+        text: str,
+        wave_only: bool = False,
+        session_id: str | None = None,
+        prev_session_indices: list[int] | None = None,
     ) -> tuple[str, dict, int, list[str], list[dict]]:
         """Chat round. Returns (response, state_snapshot, response_node_id,
         wave_resonance_lines, wave_resonance_items).
@@ -1766,6 +1841,11 @@ class Runtime:
         """
         self.curiosity.mark_user_activity(self.loop.ts)
         self._mark_origin("user_input")
+        # Resolve multi-turn LLM history for this session — seeds a fresh
+        # session from the client's prev_session_indices resume handle.
+        session_history = self._session_history(
+            session_id, prev_session_indices,
+        )
         try:
             self.streaming_adapter.push_text(text)
         except Exception:
@@ -1818,6 +1898,8 @@ class Runtime:
                 )
                 # Chain this turn к the previous turn's last chat node
                 self.graph.link_chat_continuation(user_nid)
+                # Wave-walk has no response node — record user turn only
+                self._record_session_turn(session_id, user_nid, -1)
             except Exception:
                 pass
             # Substrate учится без LLM — ingest user message как text-bound
@@ -1867,6 +1949,7 @@ class Runtime:
                 # probes surface these nodes when current state resonates.
                 self._tag_node_phases(user_nid)
                 self._tag_node_phases(response_nid)
+                self._record_session_turn(session_id, user_nid, response_nid)
             except Exception:
                 pass
             try:
@@ -1885,13 +1968,14 @@ class Runtime:
         _u, response_nid, response = self.llm_gateway.chat_and_record(
             text, self.substrate, self.loop.state,
             graph=self.graph, text_encoder=self.text_encoder,
-            runtime=self, lang="ru",
+            runtime=self, lang="ru", history=session_history,
         )
         # Phase signature universal — tag chat exchange nodes
         self._tag_node_phases(_u)
         self._tag_node_phases(response_nid)
         # Chain this turn к the previous turn's last chat node
         self.graph.link_chat_continuation(_u)
+        self._record_session_turn(session_id, _u, response_nid)
         if response:
             try:
                 self.streaming_adapter.push_text(response)
