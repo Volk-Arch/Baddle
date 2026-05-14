@@ -26,8 +26,9 @@ from core.precision_map import (
 )
 from core.projections import (
     activity_zone, activity_zone_rich, aperture_radians, balance,
-    dominant_loop, frequency_proximities, frequency_regime, named_state,
-    posterior_confidence, project, q_factor, sync_regime,
+    dominant_loop, frequency_proximities, frequency_regime, horizon_state,
+    named_state, named_state_proximities, posterior_confidence, project,
+    q_factor, sync_regime,
 )
 from core.soul import Substrate
 from core.state_metrics import FocusResidue, HrvSurpriseTracker
@@ -2310,6 +2311,32 @@ class Runtime:
             for name, p in self.substrate.posteriors.items()
         }
 
+    def _current_horizon_state(self) -> str:
+        """Cognitive-control horizon state (Phase 3c) — derived from mean
+        posterior precision + HRV coherence + the anti-attractor detector +
+        the recent prediction-error trajectory.
+        """
+        precision_vals = list(self._precision_dict().values())
+        precision = (
+            sum(precision_vals) / len(precision_vals)
+            if precision_vals else 0.5
+        )
+        hrv_coh = self._latest_hrv().get("hrv_coherence")
+        freeze = self.stuck_detector.last_observation() is not None
+        pes = [h["pe"] for h in self._tick_history if "pe" in h]
+        recent_surprise = (
+            max(0.0, pes[-1] - pes[-2]) if len(pes) >= 2 else 0.0
+        )
+        pe_degrading = False
+        if len(pes) >= 15:
+            recent = sum(pes[-5:]) / 5.0
+            older = sum(pes[-15:-5]) / 10.0
+            pe_degrading = recent > older * 1.15
+        return horizon_state(
+            precision, hrv_coherence=hrv_coh, freeze_active=freeze,
+            recent_surprise=recent_surprise, pe_degrading=pe_degrading,
+        )
+
     def _tag_node_phases(
         self,
         node_id: int,
@@ -2416,6 +2443,8 @@ class Runtime:
             "body": [float(v) for v in self.loop.state.body],
             "balance": balance(self.loop.state),
             "named_state": named_state(self.loop.state),
+            "named_state_proximities": named_state_proximities(self.loop.state),
+            "horizon_state": self._current_horizon_state(),
             "activity_zone": activity_zone(self.loop.state),
             # HRV-derived state layer — frequency carrier regime, HRV-aware
             # activity zone, time-of-day surprise. См. Phase 3c chunk 2.

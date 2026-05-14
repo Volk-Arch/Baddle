@@ -35,9 +35,9 @@ def test_target_response_length_intense_terse():
 
 def test_target_response_length_flow_fuller():
     """Flow named_state → 400 char fuller depth."""
-    # named_state = flow when activation>1.2 (DA+NE) AND calm<0.6 (5HT+GABA)
+    # the 8-region `flow` anchor (DA, 5HT, NE, ACh, GABA)
     state = StateVector(
-        chem=np.array([0.8, 0.3, 0.8, 0.5, 0.2]),
+        chem=np.array([0.70, 0.60, 0.60, 0.70, 0.50]),
     )
     from core.projections import named_state as _ns
     assert _ns(state) == "flow"
@@ -46,7 +46,8 @@ def test_target_response_length_flow_fuller():
 
 def test_target_response_length_stable_default():
     """Stable state → 200 mid-ground budget."""
-    state = StateVector()  # all 0.5 — stable
+    # the 8-region `stable` anchor → named_state «stable» → 200
+    state = StateVector(chem=np.array([0.50, 0.85, 0.40, 0.50, 0.85]))
     assert target_response_length(state) == 200
 
 

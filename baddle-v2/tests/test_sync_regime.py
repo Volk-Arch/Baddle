@@ -34,13 +34,9 @@ def test_flow_regime_default_balanced_state():
 
 
 def test_protect_when_overload_named_state():
-    """High activation + high calm → named_state не overload immediately,
-    но high activation alone reaches focus → FLOW. Need true overload."""
-    # named_state overload condition: not currently mapped — flow/focus/stable
-    # only have direct triggers. Let's use burnout (named_state='burnout').
-    # named_state 'burnout': activation < 0.6 AND calm > 1.2
-    s = _state(da=0.2, ne=0.2, hyst=0.7, gaba=0.7)
-    # activation = 0.2+0.2 = 0.4 < 0.6; calm = 0.7+0.7 = 1.4 > 1.2 → burnout
+    """8-region named_state 'overload' → PROTECT regime."""
+    # the `overload` anchor (DA, 5HT, NE, ACh, GABA)
+    s = _state(da=0.5, hyst=0.2, ne=1.0, ach=0.5, gaba=0.15)
     assert sync_regime(s) == "PROTECT"
 
 
@@ -57,10 +53,10 @@ def test_protect_dissonance_below_threshold_keeps_flow():
 
 
 def test_rest_regime_low_activation():
-    """chem_sum < 1.8 → rest zone → REST regime (unless overload/apathy)."""
-    s = _state(da=0.2, hyst=0.3, ne=0.3, ach=0.3, gaba=0.3)
-    # sum = 1.4 < 1.8 → rest
-    # named_state: activation=0.5, calm=0.6 — neither rule matches → stable
+    """chem_sum < 1.8 → rest zone → REST regime (named_state not in the
+    overload / burnout / apathy alarm set)."""
+    # sum = 1.70 → rest zone; nearest 8-region anchor is `explore`
+    s = _state(da=0.55, hyst=0.2, ne=0.2, ach=0.55, gaba=0.2)
     assert sync_regime(s) == "REST"
 
 
@@ -116,8 +112,8 @@ def test_runtime_regime_transition_recorded():
     """When state shifts к PROTECT region, regime updates after tick."""
     from api.runtime import Runtime
     rt = Runtime(auto_load=False)
-    # Force burnout state directly
-    rt.loop.state = _state(da=0.2, ne=0.2, hyst=0.7, gaba=0.7)
+    # Force an overload state directly (8-region `overload` anchor)
+    rt.loop.state = _state(da=0.5, hyst=0.2, ne=1.0, ach=0.5, gaba=0.15)
     # Run tick — regime computed at end of tick
     rt.tick(1)
     assert rt._last_sync_regime == "PROTECT"
@@ -131,8 +127,8 @@ def test_runtime_regime_change_event_emitted():
     rt = Runtime(auto_load=False)
     q: _queue.Queue = _queue.Queue()
     rt._event_subscribers.append(q)
-    # Force regime change
-    rt.loop.state = _state(da=0.2, ne=0.2, hyst=0.7, gaba=0.7)
+    # Force regime change (8-region `overload` anchor)
+    rt.loop.state = _state(da=0.5, hyst=0.2, ne=1.0, ach=0.5, gaba=0.15)
     rt.tick(1)
     # Drain queue, look for sync_regime event by kind
     events = []
@@ -147,7 +143,7 @@ def test_runtime_regime_change_event_emitted():
 def test_runtime_reset_resets_regime():
     from api.runtime import Runtime
     rt = Runtime(auto_load=False)
-    rt.loop.state = _state(da=0.2, ne=0.2, hyst=0.7, gaba=0.7)
+    rt.loop.state = _state(da=0.5, hyst=0.2, ne=1.0, ach=0.5, gaba=0.15)
     rt.tick(1)
     assert rt._last_sync_regime == "PROTECT"
     rt.reset()

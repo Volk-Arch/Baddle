@@ -18,6 +18,21 @@ NAMED_STATES = (
     "overload", "apathy", "burnout", "insight",
 )
 
+# 8-region named-state anchors in the 5-D chem space (DA, 5HT, NE, ACh,
+# GABA) = V2 chem axes (gain, hyst, aperture, plasticity, damping). Per V1
+# substrate/user_state_map.py.
+_NAMED_STATE_ANCHORS: dict[str, tuple] = {
+    "flow":     (0.70, 0.60, 0.60, 0.70, 0.50),
+    "stable":   (0.50, 0.85, 0.40, 0.50, 0.85),
+    "focus":    (0.60, 0.30, 0.90, 0.40, 0.30),
+    "explore":  (0.60, 0.50, 0.30, 0.90, 0.50),
+    "overload": (0.50, 0.20, 1.00, 0.50, 0.15),
+    "apathy":   (0.15, 0.50, 0.30, 0.40, 0.60),
+    "burnout":  (0.30, 0.40, 0.70, 0.30, 0.50),
+    "insight":  (0.85, 0.50, 0.40, 0.95, 0.50),
+}
+_NAMED_STATE_SCALE = 0.3
+
 
 def balance(state: StateVector) -> float:
     """(DA · NE · ACh) / (5HT · GABA) — healthy corridor [0.5, 1.5]."""
@@ -25,17 +40,35 @@ def balance(state: StateVector) -> float:
     return float((gain * aperture * plasticity) / max(hyst * damping, 1e-6))
 
 
+def _named_state_distances(state: StateVector) -> dict[str, float]:
+    """L2 distance от the chem state к each of the 8 named-state anchors."""
+    chem = np.asarray(state.chem, dtype=float)
+    return {
+        name: float(np.linalg.norm(chem - np.asarray(anchor, dtype=float)))
+        for name, anchor in _NAMED_STATE_ANCHORS.items()
+    }
+
+
 def named_state(state: StateVector) -> str:
-    """Nearest 8-region attractor (MVP placeholder — magnitude-based)."""
-    activation = state.chem[0] + state.chem[2]  # DA + NE
-    calm = state.chem[1] + state.chem[4]  # 5HT + GABA
-    if activation > 1.2 and calm < 0.6:
-        return "flow"
-    if activation < 0.6 and calm > 1.2:
-        return "burnout"
-    if activation > 0.8:
-        return "focus"
-    return "stable"
+    """Nearest of 8 named-state regions — argmin L2 distance in chem space.
+
+    Per V1 substrate/user_state_map.py — 8 anchors in the 5-D chem space.
+    Replaces the magnitude-based MVP placeholder (which only reached 4 of
+    the 8 regions).
+    """
+    dists = _named_state_distances(state)
+    return min(dists, key=dists.get)
+
+
+def named_state_proximities(state: StateVector) -> dict[str, float]:
+    """Softmax(−distance / scale) over the 8 named-state anchors — a
+    probability distribution (sums к 1) of how close the substrate sits к
+    each region. Per V1 user_state_map.py.
+    """
+    dists = _named_state_distances(state)
+    exps = {n: math.exp(-d / _NAMED_STATE_SCALE) for n, d in dists.items()}
+    total = sum(exps.values()) or 1.0
+    return {n: round(e / total, 4) for n, e in exps.items()}
 
 
 def activity_zone(state: StateVector) -> str:
@@ -212,6 +245,57 @@ def dominant_loop(
     if ns == "flow" or zone in ("active", "intense"):
         return "R1_Flow"
     return "B1_Homeostasis"
+
+
+HORIZON_STATES = (
+    "exploration", "execution", "recovery", "integration",
+    "stabilize", "conflict", "protective_freeze",
+)
+
+
+def horizon_state(
+    precision: float,
+    hrv_coherence: float | None = None,
+    freeze_active: bool = False,
+    recent_surprise: float = 0.0,
+    pe_degrading: bool = False,
+    novelty: float | None = None,
+) -> str:
+    """Cognitive-control horizon state — V1's CognitiveState state machine
+    rendered as a pure projection.
+
+    V1's `horizon.py` is a stateful controller (hysteresis + 2-tick
+    debounce); that machinery is controller plumbing, not the readout —
+    V2's continuous substrate damps jitter on its own, so this keeps the
+    entry-threshold logic without the debounce.
+
+    Priority: protective_freeze > stabilize (HRV) > conflict > recovery >
+    precision-driven (exploration / execution / integration).
+
+    Single-resonator reframe (the companion paradigm dropped V1's dual
+    resonator): V1's `conflict` was user↔system chem divergence; V2's is
+    the substrate's own prediction model degrading (`pe_degrading` — recent
+    PE rising above baseline). V1's `protective_freeze` was a freeze
+    accumulator; V2's is the anti-attractor StuckPatternDetector firing
+    (`freeze_active`).
+
+    Per planning/v3-merger-plan.md § Phase 3c + V1 substrate/horizon.py.
+    """
+    if freeze_active:
+        return "protective_freeze"
+    if hrv_coherence is not None and hrv_coherence < 0.3:
+        return "stabilize"
+    if pe_degrading:
+        return "conflict"
+    if recent_surprise > 0.3:
+        return "recovery"
+    if precision < 0.4:
+        return "exploration"
+    if precision > 0.7:
+        return "execution"
+    if novelty is not None and novelty < 0.3:
+        return "integration"
+    return "exploration" if precision < 0.5 else "integration"
 
 
 def project(domain: str, state: StateVector, **kwargs) -> dict:

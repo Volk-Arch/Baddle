@@ -1,16 +1,22 @@
-"""Phase 3c chunks 2-3 — state metrics.
+"""Phase 3c chunks 2-4 — state metrics.
 
 Chunk 2 — HRV-derived state layer: frequency_regime / frequency_proximities
 + activity_zone_rich + HrvSurpriseTracker.
 Chunk 3 — synthesis layer: FocusResidue + dominant_loop + project(domain).
-Plus the Runtime wiring that surfaces them in state_snapshot.
+Chunk 4b — named_state → 8-region Voronoi + named_state_proximities +
+horizon_state. Plus the Runtime wiring that surfaces them in state_snapshot.
 """
 
 from core.projections import (
+    HORIZON_STATES,
+    _NAMED_STATE_ANCHORS,
     activity_zone_rich,
     dominant_loop,
     frequency_proximities,
     frequency_regime,
+    horizon_state,
+    named_state,
+    named_state_proximities,
     project,
 )
 from core.state_metrics import (
@@ -26,6 +32,13 @@ def _state(chem_value: float) -> StateVector:
     """StateVector with every chem axis pinned — drives activity_zone."""
     s = StateVector()
     s.chem[:] = chem_value
+    return s
+
+
+def _state_chem(chem: tuple) -> StateVector:
+    """StateVector with explicit per-axis chem (DA, 5HT, NE, ACh, GABA)."""
+    s = StateVector()
+    s.chem[:] = chem
     return s
 
 
@@ -291,8 +304,10 @@ def test_dominant_loop_r1_flow_from_active_zone():
 
 
 def test_dominant_loop_b1_homeostasis_default():
-    # middling everything → the default stable attractor
-    assert dominant_loop(_state(0.4), "mixed", "FLOW") == "B1_Homeostasis"
+    # not flow/overload/burnout, not an active zone → the default attractor
+    # chem → named_state «apathy», chem_sum 2.0 → «light» zone
+    state = _state_chem((0.4, 0.5, 0.3, 0.4, 0.4))
+    assert dominant_loop(state, "mixed", "FLOW") == "B1_Homeostasis"
 
 
 # ── project(domain) (chunk 3) ────────────────────────────────────────────
@@ -352,3 +367,74 @@ def test_reset_clears_focus_residue():
     rt.focus_residue.bump_regime_switch()
     rt.reset()
     assert rt.focus_residue.value == 0.0
+
+
+# ── named_state → 8-region Voronoi (chunk 4b) ────────────────────────────
+
+
+def test_named_state_resolves_each_anchor():
+    """A chem state sitting exactly on an anchor → that region wins."""
+    for name, anchor in _NAMED_STATE_ANCHORS.items():
+        assert named_state(_state_chem(anchor)) == name
+
+
+def test_named_state_proximities_sum_to_one():
+    prox = named_state_proximities(_state(0.5))
+    assert len(prox) == 8
+    assert abs(sum(prox.values()) - 1.0) < 1e-3
+    assert all(0.0 <= v <= 1.0 for v in prox.values())
+
+
+def test_named_state_proximities_peaks_at_nearest():
+    for name, anchor in _NAMED_STATE_ANCHORS.items():
+        prox = named_state_proximities(_state_chem(anchor))
+        assert max(prox, key=prox.get) == name
+
+
+# ── horizon_state (chunk 4b) ─────────────────────────────────────────────
+
+
+def test_horizon_state_protective_freeze_highest_priority():
+    # freeze_active wins over every other signal
+    assert horizon_state(
+        precision=0.9, hrv_coherence=0.1, freeze_active=True,
+        recent_surprise=1.0, pe_degrading=True,
+    ) == "protective_freeze"
+
+
+def test_horizon_state_stabilize_on_low_hrv():
+    assert horizon_state(precision=0.5, hrv_coherence=0.2) == "stabilize"
+
+
+def test_horizon_state_conflict_on_pe_degrading():
+    assert horizon_state(
+        precision=0.5, hrv_coherence=0.8, pe_degrading=True,
+    ) == "conflict"
+
+
+def test_horizon_state_recovery_on_surprise_spike():
+    assert horizon_state(
+        precision=0.5, hrv_coherence=0.8, recent_surprise=0.5,
+    ) == "recovery"
+
+
+def test_horizon_state_precision_bands():
+    assert horizon_state(precision=0.2, hrv_coherence=0.8) == "exploration"
+    assert horizon_state(precision=0.9, hrv_coherence=0.8) == "execution"
+    assert horizon_state(precision=0.6, hrv_coherence=0.8) == "integration"
+
+
+def test_horizon_state_returns_known_label():
+    assert horizon_state(precision=0.5) in HORIZON_STATES
+
+
+# ── Runtime integration (chunk 4b) ───────────────────────────────────────
+
+
+def test_state_snapshot_includes_named_proximities_and_horizon():
+    from api.runtime import Runtime
+    rt = Runtime()
+    snap = rt.state_snapshot()
+    assert len(snap["named_state_proximities"]) == 8
+    assert abs(sum(snap["named_state_proximities"].values()) - 1.0) < 1e-3
+    assert snap["horizon_state"] in HORIZON_STATES
