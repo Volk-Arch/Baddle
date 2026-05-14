@@ -111,6 +111,24 @@ V2 missing ~15 critical ones. Add:
   - V1: `state_graph.py:action_transitions` ~45 LOC
   - **Why**: Lightweight policy analysis без full StateGraph.
 
+- [ ] **⚠ Timewave retrieval metric — `phase_proximity`, NOT `circular_similarity`**
+  - Experiment 2026-05-14 (`tools/time_reverse_experiment.py`, commit `353a7d1`)
+    proved `circular_similarity = |⟨e^iΔ⟩|` is **shift-invariant** — meряет
+    когерентность вектора дельт, не близость моментов. Wrong для time-keyed
+    retrieval («утренний» probe вытащил «книга 22:00»). Single-channel version
+    вырождена (≡1.0).
+  - **Fix:** `phase_proximity(a,b) = mean(cos(a−b))` — пик при Δ→0 per channel.
+    Verified: вечерний probe → все вечерние слова, точный момент → 1.00.
+  - **Channel weighting:** 3 timewave-канала (24h/90min/7d) нельзя усреднять
+    в одну метрику — infradian тянет вниз same-hour-different-day, ultradian
+    скачет внутри получаса. Need per-channel weights: circadian-dominant для
+    «тот же час суток», infradian для «та же точка недели».
+  - **Где применять:** `WaveBridge.find_resonant` register для timewave-source
+    + любой retrieval по времени. Семантические 8-d snapshots — `circular_similarity`
+    ОСТАВИТЬ (shift-invariance там осмысленна: «та же мысль, сдвинутая фаза»).
+  - `phase_proximity` helper готов в эксперименте — портировать в `core/phase_memory.py`
+    или `core/wave_bridge.py` рядом с `circular_similarity`.
+
 - [ ] **Action log** (lightweight, NOT full StateGraph):
   - Append-only JSONL: tick / action / phase snapshot / outcome RPE
   - `query_recent_similar(embedding, k, exclude_recent)` для episodic recall
