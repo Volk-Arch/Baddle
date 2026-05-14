@@ -25,6 +25,12 @@ from typing import Any
 import numpy as np
 
 from memory.graph import ActionGraph, Node
+from process.task_power import (
+    DEFAULT_INTEREST,
+    DEFAULT_U,
+    DEFAULT_V,
+    normalize_contours,
+)
 
 
 GOAL_STATUSES = ("active", "done", "missed")
@@ -130,12 +136,20 @@ def add_goal(
     completion_delta: dict | None = None,
     alpha: float = DEFAULT_ALPHA,
     beta: float = DEFAULT_BETA,
+    v: float = DEFAULT_V,
+    u: float = DEFAULT_U,
+    interest: float = DEFAULT_INTEREST,
+    contours: dict | None = None,
 ) -> int:
     """Register new goal — baddle predicts user will complete by deadline.
 
     deadline_ts: Unix timestamp. None = no deadline (won't auto-miss).
     completion_delta: per-axis target mean при completion. Default
         {valence: 0.65, agency: 0.65}.
+    v / u / interest / contours: Power vector (Phase 3e) — volume,
+        uncertainty, motivation, and where the cost lands (phys/affect/
+        cogload). Defaults seed a midrange estimate; the static per-contour
+        cost is `process/task_power.estimate_task_cost`.
 
     Returns: graph node id.
     """
@@ -147,6 +161,10 @@ def add_goal(
         "completion_delta": completion_delta or dict(DEFAULT_COMPLETION_DELTA),
         "done_ts": None,
         "missed_ts": None,
+        "V": float(v),
+        "U": float(u),
+        "interest": float(interest),
+        "contours": normalize_contours(contours),
     }
     return graph.add_node(text, node_type="goal", topic="goal", extras=extras)
 

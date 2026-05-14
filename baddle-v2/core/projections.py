@@ -13,6 +13,16 @@ import numpy as np
 from .state_vector import StateVector
 
 
+def _clamp01(x: float) -> float:
+    return max(0.0, min(1.0, float(x)))
+
+
+# The 3 capacity contours (docs/capacity-design.md): physical / emotional /
+# cognitive load. The canonical vocabulary — `process/task_power` imports
+# this so cost and pressure speak the same contours.
+CAPACITY_CONTOURS = ("phys", "affect", "cogload")
+
+
 NAMED_STATES = (
     "flow", "stable", "focus", "explore",
     "overload", "apathy", "burnout", "insight",
@@ -138,6 +148,67 @@ def activity_zone_rich(
     return {
         "zone": zone, "advice": advice, "emoji": emoji,
         "active": active, "hrv_ok": hrv_ok,
+    }
+
+
+def _posterior_mean(posteriors: dict, name: str, default: float = 0.5) -> float:
+    """Clamped posterior mean for `name`, `default` when the axis is absent."""
+    p = (posteriors or {}).get(name)
+    if p is None:
+        return default
+    return _clamp01(p.mean)
+
+
+def capacity_pressure(
+    posteriors: dict,
+    hrv_coherence: float | None = None,
+    focus_residue: float = 0.0,
+    cognition_pressure: float = 0.0,
+) -> dict[str, float]:
+    """Per-contour capacity pressure ∈ [0, 1] — phys / affect / cogload.
+
+    A projection (computed per tick, never stored). Capacity is a *slow*
+    quantity — «how depleted are you» — so the chem/aux contours read off
+    the **posteriors** (the personal-baseline layer `docs/power.md`'s
+    capacity model wants), not the instantaneous StateVector: a momentary
+    chem spike must not flip the task gate. V2's posteriors already are
+    that personal layer — there is no separate `personal_capacity` store.
+    Higher pressure = less headroom; the task gate is
+    `process/task_power.can_take_task`.
+
+      | contour | high pressure when …                            |
+      |---------|-------------------------------------------------|
+      | phys    | burnout high, HRV coherence low                 |
+      | affect  | valence / 5HT (hyst) / DA (gain) low             |
+      | cogload | focus_residue OR System-2 saturation high       |
+
+    `hrv_coherence` None → phys reads burnout alone. `focus_residue` and
+    `cognition_pressure` default 0 (no carry-over, idle System 2).
+
+    Per docs/capacity-design.md § 3 контура + planning/v3-merger-plan.md
+    § Phase 3e.
+    """
+    burnout = _posterior_mean(posteriors, "burnout", default=0.0)
+    valence = _posterior_mean(posteriors, "valence")
+    hyst = _posterior_mean(posteriors, "hyst")
+    gain = _posterior_mean(posteriors, "gain")
+
+    # phys — autonomic / body load
+    if hrv_coherence is not None:
+        phys = 0.5 * burnout + 0.5 * (1.0 - _clamp01(hrv_coherence))
+    else:
+        phys = burnout
+
+    # affect — emotional load: low valence / 5HT / DA → high pressure
+    affect = 1.0 - (valence + hyst + gain) / 3.0
+
+    # cogload — executive depletion: worst of residual noise / deep-mode load
+    cogload = max(_clamp01(focus_residue), _clamp01(cognition_pressure))
+
+    return {
+        "phys": round(_clamp01(phys), 4),
+        "affect": round(_clamp01(affect), 4),
+        "cogload": round(_clamp01(cogload), 4),
     }
 
 
@@ -318,6 +389,12 @@ def project(domain: str, state: StateVector, **kwargs) -> dict:
             "activity_zone": activity_zone(state),
             "activity_zone_rich": activity_zone_rich(
                 state, kwargs.get("hrv_coherence"),
+            ),
+            "capacity_pressure": capacity_pressure(
+                kwargs.get("posteriors") or {},
+                hrv_coherence=kwargs.get("hrv_coherence"),
+                focus_residue=kwargs.get("focus_residue", 0.0),
+                cognition_pressure=kwargs.get("cognition_pressure", 0.0),
             ),
         }
     if domain == "frequency":
