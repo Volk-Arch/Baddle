@@ -26,9 +26,9 @@ from core.precision_map import (
 )
 from core.projections import (
     activity_zone, activity_zone_rich, aperture_radians, balance,
-    dominant_loop, frequency_proximities, frequency_regime, horizon_state,
-    named_state, named_state_proximities, posterior_confidence, project,
-    q_factor, sync_regime,
+    capacity_pressure, dominant_loop, frequency_proximities, frequency_regime,
+    horizon_state, named_state, named_state_proximities, posterior_confidence,
+    project, q_factor, sync_regime,
 )
 from core.soul import Substrate
 from core.state_metrics import FocusResidue, HrvSurpriseTracker
@@ -1153,6 +1153,11 @@ class Runtime:
             substrate=self.substrate, state=self.loop.state,
         )
         if ok:
+            # Phase 3e — the task's cogload cost leaves cognitive residue
+            # (closes the capacity loop). _complete recorded realized_cost.
+            node = self.graph.get_node(goal_id)
+            realized = (node.extras.get("realized_cost") or {}) if node else {}
+            self.focus_residue.bump_task_cost(realized.get("cogload", 0.0))
             self._emit_event("intervention", {
                 "intervention_kind": "outcome_complete",
                 "urgency": 0.5,
@@ -1233,6 +1238,47 @@ class Runtime:
         })
         # System 1 — Layer 4 force-disrupt (automatic, не LLM)
         self._record_s1(f"outcome_miss:{intervention.kind}")
+
+    # ── Task capacity (Phase 3e) ─────────────────────────────────────────
+
+    def _capacity_pressure(self) -> dict[str, float]:
+        """Live per-contour capacity pressure — the `capacity_pressure`
+        projection fed the substrate's current posteriors + HRV coherence +
+        focus_residue + System-2 saturation."""
+        hrv = self._latest_hrv()
+        return capacity_pressure(
+            self.substrate.posteriors,
+            hrv_coherence=hrv.get("hrv_coherence"),
+            focus_residue=self.focus_residue.value,
+            cognition_pressure=self.cognition_load.system2_pressure(
+                self.loop.ts,
+            ),
+        )
+
+    def task_capacity_check(self, goal_id: int) -> dict[str, Any]:
+        """Can the substrate take on this task right now?
+
+        Projects the goal's static Power cost (`estimate_task_cost`) against
+        live per-contour `capacity_pressure`, gated by the current
+        `sync_regime` (PROTECT → stricter headroom). Returns
+        `{ok, blocking_contour, cost, pressure, sync_regime}`, or
+        `{ok: False, error}` when `goal_id` is not a goal node.
+        """
+        from process.task_power import can_take_task, estimate_task_cost
+        node = self.graph.get_node(goal_id)
+        if node is None or node.type != "goal":
+            return {"ok": False, "error": "not a goal node"}
+        cost = estimate_task_cost(node)
+        pressure = self._capacity_pressure()
+        regime = self._last_sync_regime
+        ok, blocking = can_take_task(cost, pressure, regime)
+        return {
+            "ok": ok,
+            "blocking_contour": blocking,
+            "cost": cost,
+            "pressure": pressure,
+            "sync_regime": regime,
+        }
 
     def scout(self) -> list[int]:
         """V1-style convergence: loop scout() until LLM saturates (no novelty
@@ -2634,6 +2680,9 @@ class Runtime:
             # Dominant operating loop + cognitive-noise residue (Phase 3c).
             "dominant_loop": _dominant_loop,
             "focus_residue": round(self.focus_residue.value, 4),
+            # Per-contour capacity pressure (Phase 3e) — the 3-contour
+            # capacity readout the task gate (can_take_task) consumes.
+            "capacity_pressure": self._capacity_pressure(),
             # Precision-weighted state map (Phase 3c) — 4F trauma-response
             # decomposition, neuropsychiatric signature shifts, the 4
             # bipolar balance scales. См. core/precision_map.py.

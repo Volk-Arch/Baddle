@@ -92,6 +92,7 @@ class HrvSurpriseTracker:
 FOCUS_DECAY_PER_SECOND = 0.05 / 60.0   # V1: −0.05 per minute of idle decay
 FOCUS_DISSONANCE_BUMP = 0.05           # one unresolved-dissonance event
 FOCUS_REGIME_SWITCH_BUMP = 0.15        # V1's mode-switch bump
+FOCUS_TASK_COST_SCALE = 0.5            # fraction of a task's cogload cost left
 
 
 class FocusResidue:
@@ -122,6 +123,19 @@ class FocusResidue:
     def bump_regime_switch(self) -> None:
         """A sync_regime transition is a context shift — leaves residue."""
         self.value = min(1.0, self.value + FOCUS_REGIME_SWITCH_BUMP)
+
+    def bump_task_cost(self, cogload_cost: float) -> None:
+        """A completed task's cognitive cost leaves carry-over residue.
+
+        `cogload_cost` ∈ [0, 1] is the task's cogload-contour Power cost
+        (process/task_power); a fraction persists as cognitive noise —
+        closes the capacity loop (do costly cogwork → cogload pressure
+        rises → the next task is gated harder).
+        """
+        self.value = min(
+            1.0,
+            self.value + FOCUS_TASK_COST_SCALE * max(0.0, float(cogload_cost)),
+        )
 
     def to_dict(self) -> dict:
         return {"value": self.value}

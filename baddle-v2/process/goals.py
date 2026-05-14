@@ -29,6 +29,7 @@ from process.task_power import (
     DEFAULT_INTEREST,
     DEFAULT_U,
     DEFAULT_V,
+    estimate_task_cost,
     normalize_contours,
 )
 
@@ -215,6 +216,10 @@ def complete_goal(
     n.extras["alpha"] = float(n.extras.get("alpha", DEFAULT_ALPHA)) + 1.0
     n.extras["status"] = "done"
     n.extras["done_ts"] = _now_iso()
+    # Phase 3e — record the realized per-contour Power cost. Observable
+    # outcome signal; the Runtime wrapper feeds the cogload component back
+    # into focus_residue (closes the capacity loop).
+    n.extras["realized_cost"] = estimate_task_cost(n)
     _apply_substrate_delta(
         substrate, n.extras.get("completion_delta") or {},
         invert=False,

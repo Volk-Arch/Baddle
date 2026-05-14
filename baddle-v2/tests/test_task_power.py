@@ -8,9 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from api.runtime import Runtime
 from core.projections import capacity_pressure
 from memory.graph import ActionGraph, Node
-from process.goals import add_goal
+from process.goals import add_goal, complete_goal
 from process.task_power import (
     DEFAULT_CONTOURS,
     DEFAULT_INTEREST,
@@ -246,3 +247,71 @@ def test_add_goal_power_vector_round_trips_through_estimate():
     assert estimate_task_cost(g.get_node(gid)) == power_cost(
         0.8, 0.6, 0.3, DEFAULT_CONTOURS,
     )
+
+
+# ── complete_goal records realized cost ───────────────────────────────────
+
+
+def test_complete_goal_records_realized_cost():
+    g = ActionGraph()
+    gid = add_goal(g, "task", v=0.8, u=0.6, interest=0.3)
+    complete_goal(g, gid)  # no substrate — pure path still records cost
+    node = g.get_node(gid)
+    assert node.extras["realized_cost"] == estimate_task_cost(node)
+
+
+# ── Runtime wiring ────────────────────────────────────────────────────────
+
+
+def test_capacity_pressure_method_returns_three_contours():
+    rt = Runtime()
+    out = rt._capacity_pressure()
+    assert set(out.keys()) == {"phys", "affect", "cogload"}
+
+
+def test_capacity_pressure_method_reflects_focus_residue():
+    rt = Runtime()
+    rt.focus_residue.value = 0.7
+    assert rt._capacity_pressure()["cogload"] >= 0.7
+
+
+def test_task_capacity_check_returns_shape():
+    rt = Runtime()
+    gid = add_goal(rt.graph, "написать раздел")
+    check = rt.task_capacity_check(gid)
+    assert set(check.keys()) == {
+        "ok", "blocking_contour", "cost", "pressure", "sync_regime",
+    }
+    assert check["cost"] == estimate_task_cost(rt.graph.get_node(gid))
+
+
+def test_task_capacity_check_rejects_non_goal():
+    rt = Runtime()
+    nid = rt.graph.add_node("обычная мысль", node_type="thought")
+    assert rt.task_capacity_check(nid)["ok"] is False
+    assert rt.task_capacity_check(9999)["ok"] is False
+
+
+def test_task_capacity_check_blocks_under_high_residue():
+    rt = Runtime()
+    rt.focus_residue.value = 0.95  # cogload pressure pinned high
+    gid = add_goal(rt.graph, "глубокая задача")  # default contours: cogload 0.5
+    check = rt.task_capacity_check(gid)
+    assert check["ok"] is False
+    assert check["blocking_contour"] == "cogload"
+
+
+def test_complete_goal_bumps_focus_residue():
+    rt = Runtime()
+    gid = add_goal(rt.graph, "task")
+    before = rt.focus_residue.value
+    assert rt.complete_goal(gid) is True
+    assert rt.focus_residue.value > before
+
+
+def test_state_snapshot_includes_capacity_pressure():
+    rt = Runtime()
+    snap = rt.state_snapshot()
+    assert set(snap["capacity_pressure"].keys()) == {
+        "phys", "affect", "cogload",
+    }
