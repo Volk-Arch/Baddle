@@ -22,7 +22,7 @@ function selectTab(name) {
     if (c.dataset.tab === name) c.removeAttribute('hidden');
     else c.setAttribute('hidden', '');
   });
-  if (name === 'goals') loadGoalsTasks();
+  if (name === 'goals') { loadGoalsTasks(); loadBriefing(); loadTools(); }
   if (name === 'wave') loadWave();
   if (name === 'metrics') loadMetrics();
 }
@@ -395,6 +395,12 @@ const CHIP_TOOLTIPS = {
     decay: 'decay — no input for >60s, drifting',
     init: 'init — system just started',
   },
+  dominant_loop: {
+    R1_Flow: 'R1_Flow — active productive flow',
+    R2_Stress: 'R2_Stress — aroused / reactive (overload, short_wave)',
+    B1_Homeostasis: 'B1_Homeostasis — the default stable attractor',
+    B3_Recovery: 'B3_Recovery — winding down (rest, burnout)',
+  },
 };
 
 function chipTooltip(category, value) {
@@ -469,6 +475,7 @@ function renderChips(s) {
     ['chip-origin', 'origin', s.origin],
     ['chip-horizon', 'horizon', s.horizon],
     ['chip-curiosity', 'curiosity', curScore, curMeta],
+    ['chip-dominant-loop', 'dominant_loop', s.dominant_loop],
   ];
   for (const [id, category, value, tooltipExtra] of chips) {
     const el = document.getElementById(id);
@@ -1763,6 +1770,42 @@ async function loadGoalsTasks() {
   } catch (e) { console.error(e); }
 }
 
+// Morning briefing (Phase 3f) — regime-driven task selection.
+async function loadBriefing() {
+  try {
+    const r = await fetch('/api/briefing/morning');
+    renderBriefing(await r.json());
+  } catch (e) { console.error(e); }
+}
+
+function renderBriefing(d) {
+  const txt = document.getElementById('briefing-text');
+  const regimeEl = document.getElementById('briefing-regime');
+  if (!txt) return;
+  txt.textContent = (d && d.text) || '—';
+  txt.classList.toggle('muted', !d || !d.text);
+  if (regimeEl) {
+    regimeEl.textContent = d
+      ? `${d.regime}${d.skip ? ' · отдых' : ''}` : '—';
+  }
+}
+
+// Tool catalog (Phase 3f) — what Baddle can do.
+async function loadTools() {
+  try {
+    const r = await fetch('/api/tools');
+    const tools = (await r.json()).tools || [];
+    const list = document.getElementById('tools-list');
+    if (!list) return;
+    list.innerHTML = tools.map(t =>
+      `<li class="tool-item">
+        <span class="tool-label">${escapeHtml(t.label)}</span>
+        <span class="tool-desc">${escapeHtml(t.description)}</span>
+      </li>`
+    ).join('');
+  } catch (e) { console.error(e); }
+}
+
 function renderGoals(goals) {
   const list = document.getElementById('goals-list');
   const meta = document.getElementById('goals-meta');
@@ -2532,6 +2575,10 @@ document.querySelectorAll('[data-memory-filter]').forEach(btn => {
     renderMemoryTimeline();
   });
 });
+
+// Morning briefing refresh (Phase 3g)
+const briefingRefresh = document.getElementById('briefing-refresh');
+if (briefingRefresh) briefingRefresh.addEventListener('click', loadBriefing);
 
 // Goal add form — predictive primitive (text + optional deadline)
 const goalAddForm = document.getElementById('goal-add-form');

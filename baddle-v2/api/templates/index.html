@@ -85,6 +85,7 @@
       <span class="cap-dot" data-contour="affect"></span>
       <span class="cap-dot" data-contour="cogload"></span>
     </span>
+    <span class="chip" id="chip-dominant-loop" data-chip="dominant_loop" title="dominant operating loop — finer than sync_regime">—</span>
   </div>
 
   <nav class="tabs">
@@ -209,6 +210,12 @@
     <!-- ── Goals tab (predictive form lands in Phase 2) ─────────────── -->
     <section class="tab-content" data-tab="goals" hidden>
       <div class="panel-grid">
+        <section id="briefing-panel" class="full-width">
+          <h2>Утренний briefing <span class="muted" id="briefing-regime">—</span>
+            <button id="briefing-refresh" class="icon-btn" title="Обновить briefing">↻</button>
+          </h2>
+          <pre id="briefing-text" class="briefing-text muted">—</pre>
+        </section>
         <section id="goals-panel" class="full-width">
           <h2>Goals <span class="muted" id="goals-meta"></span></h2>
           <p class="muted" style="font-size:12px;margin:4px 0">predictive: baddle prognoses что выполнишь. ✓ ⇒ valence/agency boost · ✕ или просрочка ⇒ dip.</p>
@@ -227,6 +234,10 @@
             <summary>История <span class="muted" id="goals-history-meta"></span></summary>
             <ul id="goals-history-list"></ul>
           </details>
+        </section>
+        <section id="tools-panel" class="full-width">
+          <h2>Инструменты <span class="muted">что Baddle умеет</span></h2>
+          <ul id="tools-list" class="tools-list"></ul>
         </section>
       </div>
     </section>
