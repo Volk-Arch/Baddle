@@ -10,7 +10,25 @@ feed Layer 2 input pipeline.
 
 from __future__ import annotations
 
+import datetime as _dt
+
 import numpy as np
+
+
+def week_seconds_from_iso(iso_ts: str) -> float | None:
+    """Week-relative seconds (Monday 0:00 = 0) from an ISO-8601 timestamp.
+
+    The week-offset coordinate `TimeWaves` runs in — lets any timestamped
+    item (graph node `created_at`, …) be placed on the timewave cycles so
+    its signature is recoverable от the timestamp alone. Returns None on
+    unparseable input.
+    """
+    try:
+        dt = _dt.datetime.fromisoformat(str(iso_ts))
+    except (ValueError, TypeError):
+        return None
+    secs_today = dt.hour * 3600 + dt.minute * 60 + dt.second
+    return float(dt.weekday() * 86400 + secs_today)
 
 
 class TimeWaves:
@@ -47,12 +65,23 @@ class TimeWaves:
     def step(self, dt_seconds: float) -> None:
         self.t_seconds += dt_seconds
 
+    @classmethod
+    def phases_at(cls, t_seconds: float) -> np.ndarray:
+        """Timewave phases at an arbitrary moment — pure function of time.
+
+        `phases()` is `phases_at(self.t_seconds)`. Lets any timestamped
+        item recover its 3-channel timewave signature без storing it —
+        time itself is the address (см. tools/time_reverse_experiment.py).
+        """
+        t = float(t_seconds)
+        return np.array([
+            (2 * np.pi * t / period) % (2 * np.pi)
+            for period in cls.PERIODS_SEC.values()
+        ])
+
     def phases(self) -> np.ndarray:
         """Returns 3 channel phases [circadian, ultradian, infradian]."""
-        return np.array([
-            (2 * np.pi * self.t_seconds / period) % (2 * np.pi)
-            for period in self.PERIODS_SEC.values()
-        ])
+        return self.phases_at(self.t_seconds)
 
     def decoded_clock(self) -> dict:
         """Reconstruct wall-clock from 3 phases (v1 parity).

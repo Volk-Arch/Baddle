@@ -198,3 +198,60 @@ def query_action_graph(graph) -> SourceQueryFn:
         results.sort(key=lambda r: r["similarity"], reverse=True)
         return results[:top_k]
     return _fn
+
+
+# Per-channel weights for the timewave-source [circadian, ultradian,
+# infradian]. Circadian-dominant — «same hour of day» is the common
+# «оценка динамики» query; ultradian down-weighted (it swings fast within
+# the 90-min cycle and would otherwise add noise). Infradian carries «same
+# point in the week». См. planning/v3-merger-plan.md § Phase 3a ⚠-item.
+DEFAULT_TIMEWAVE_WEIGHTS = (0.55, 0.10, 0.35)
+
+
+def query_timewaves(graph, weights=DEFAULT_TIMEWAVE_WEIGHTS) -> SourceQueryFn:
+    """Build SourceQueryFn for time-keyed retrieval over ActionGraph nodes.
+
+    Each node's 3-channel timewave signature (circadian / ultradian /
+    infradian) is derived от its `created_at` timestamp — time IS the
+    address, no stored tag. Ranks by weighted `phase_proximity`, NOT
+    `circular_similarity`: the latter is shift-invariant, so it matches
+    distant moments whose Δ-vector is uniform — wrong for time-keyed
+    retrieval (см. tools/time_reverse_experiment.py).
+
+    The probe must be a 3-d timewave signature (`TimeWaves.phases_at`);
+    query via `find_resonant(probe, sources=["timewaves"])` so 8-d
+    semantic probes don't reach here — the shape guard skips them anyway.
+    Negative proximity (opposite moments) clamps к 0 — not a match.
+    """
+    from .phase_memory import phase_proximity
+    from .timewaves import TimeWaves, week_seconds_from_iso
+
+    w = np.asarray(weights, dtype=float)
+
+    def _fn(probe: np.ndarray, min_similarity: float, top_k: int) -> list[dict]:
+        if probe.shape != (TimeWaves.N_CHANNELS,):
+            return []  # not a timewave probe — semantic 8-d skipped here
+        results: list[dict] = []
+        for node in graph.nodes:
+            if node.scope == "deleted":
+                continue
+            week_secs = week_seconds_from_iso(node.created_at)
+            if week_secs is None:
+                continue
+            sig = TimeWaves.phases_at(week_secs)
+            sim = max(0.0, phase_proximity(probe, sig, weights=w))
+            if sim < min_similarity:
+                continue
+            results.append({
+                "similarity": float(sim),
+                "kind": "timewave_node",
+                "text": str(node.text)[:200],
+                "ts": node.created_at,
+                "payload": {
+                    "node_id": int(node.id),
+                    "node_type": str(node.type),
+                },
+            })
+        results.sort(key=lambda r: r["similarity"], reverse=True)
+        return results[:top_k]
+    return _fn

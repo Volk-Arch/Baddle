@@ -1231,5 +1231,35 @@ def api_resonant():
     return jsonify({"items": items, "sources": rt.wave_bridge.sources()})
 
 
+@app.route("/api/resonant/time", methods=["GET"])
+def api_resonant_time():
+    """Time-keyed recall (Phase 3g) — graph nodes from a similar point in
+    the circadian / weekly cycles («оценка динамики»).
+
+    Query params:
+      - day: int 0=Mon..6=Sun (optional)
+      - hour: float 0..24 (optional)
+      - both omitted → the current moment
+      - top_k: int (default 10) · min_similarity: float (default 0.6)
+
+    Returns {"items": [...]} ranked by weighted phase_proximity.
+    """
+    rt = get_runtime()
+    day = request.args.get("day")
+    hour = request.args.get("hour")
+    week_secs = None
+    if day is not None and hour is not None:
+        try:
+            week_secs = (int(day) % 7) * 86400.0 + float(hour) * 3600.0
+        except (ValueError, TypeError):
+            week_secs = None
+    top_k = int(request.args.get("top_k", 10))
+    min_sim = float(request.args.get("min_similarity", 0.6))
+    items = rt.resonant_at_time(
+        week_offset_seconds=week_secs, top_k=top_k, min_similarity=min_sim,
+    )
+    return jsonify({"items": items})
+
+
 if __name__ == "__main__":
     app.run(debug=True, host="127.0.0.1", port=5000)

@@ -50,7 +50,11 @@ def circular_similarity(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.abs(np.exp(1j * diff).mean()))
 
 
-def phase_proximity(a: np.ndarray, b: np.ndarray) -> float:
+def phase_proximity(
+    a: np.ndarray,
+    b: np.ndarray,
+    weights: "np.ndarray | list[float] | None" = None,
+) -> float:
     """Phase-closeness metric = mean(cos(a − b)) ∈ [−1, 1].
 
     Peaks at +1 when phases coincide channel-wise (Δ → 0 per channel —
@@ -65,6 +69,12 @@ def phase_proximity(a: np.ndarray, b: np.ndarray) -> float:
     `circular_similarity` (shift-invariance is meaningful there: «same
     thought, shifted phase»).
 
+    `weights` — optional per-channel weights (same length as the phase
+    vectors): the metric becomes `Σ wᵢ·cos(Δᵢ) / Σ wᵢ`. The timewave-source
+    uses it to weight circadian / ultradian / infradian unequally —
+    ultradian swings fast within the half-hour and must not dominate.
+    None / malformed / zero-sum → the equal-weight mean.
+
     См. tools/time_reverse_experiment.py — empirical justification (V3
     merger plan Phase 3a ⚠-item).
     """
@@ -72,7 +82,14 @@ def phase_proximity(a: np.ndarray, b: np.ndarray) -> float:
     b_arr = np.asarray(b, dtype=float)
     if a_arr.shape != b_arr.shape or a_arr.size == 0:
         return 0.0
-    return float(np.cos(a_arr - b_arr).mean())
+    cos_delta = np.cos(a_arr - b_arr)
+    if weights is None:
+        return float(cos_delta.mean())
+    w = np.asarray(weights, dtype=float)
+    total = float(w.sum())
+    if w.shape != a_arr.shape or total <= 0:
+        return float(cos_delta.mean())  # malformed → equal-weight fallback
+    return float((w * cos_delta).sum() / total)
 
 
 def _circular_weighted_mean(
