@@ -5,8 +5,8 @@ import numpy as np
 from adapters.text import TextEncoder
 from core.soul import Substrate
 from core.state_vector import StateVector
-from memory.graph import ActionGraph
-from process.scout import scout
+from memory.graph import ActionGraph, cosine_similarity
+from process.scout import sample_in_embedding_space, scout
 
 
 class _FakeGateway:
@@ -90,3 +90,79 @@ def test_scout_skips_on_llm_error():
     result = scout(graph, encoder, FailingGW(), Substrate.fresh(), StateVector(),
                    n_attempts=2)
     assert result is None
+
+
+# ── sample_in_embedding_space (no-LLM cheap brainstorm) ──────────────────
+
+
+def test_sample_in_embedding_space_returns_up_to_n():
+    seed = np.array([1.0, 0.3, 0.5, 0.2, 0.1, 0.4, 0.7, 0.0])
+    samples = sample_in_embedding_space(
+        seed, n=3, sigma=2.0, novelty_threshold=0.05,
+        max_distance_from_seed=0.95, rng=np.random.default_rng(11),
+    )
+    assert 0 < len(samples) <= 3
+
+
+def test_sample_in_embedding_space_unit_normalized():
+    seed = np.array([0.6, 0.8, 0.1, 0.2, 0.3, 0.0])
+    samples = sample_in_embedding_space(
+        seed, n=4, sigma=2.0, novelty_threshold=0.05,
+        max_distance_from_seed=0.95, rng=np.random.default_rng(5),
+    )
+    assert len(samples) >= 1
+    for s in samples:
+        assert abs(float(np.linalg.norm(np.array(s))) - 1.0) < 1e-9
+
+
+def test_sample_in_embedding_space_stays_near_seed():
+    seed = np.array([1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    samples = sample_in_embedding_space(
+        seed, n=5, sigma=2.0, novelty_threshold=0.05,
+        max_distance_from_seed=0.5, rng=np.random.default_rng(3),
+    )
+    assert len(samples) >= 1
+    seed_u = seed / np.linalg.norm(seed)
+    for s in samples:
+        assert 1.0 - cosine_similarity(np.array(s), seed_u) < 0.5
+
+
+def test_sample_in_embedding_space_accepted_are_mutually_novel():
+    seed = np.array([1.0, 0.5, 0.2, 0.1, 0.0, 0.3, 0.0, 0.4])
+    samples = sample_in_embedding_space(
+        seed, n=4, sigma=3.0, novelty_threshold=0.1,
+        max_distance_from_seed=0.95, rng=np.random.default_rng(7),
+    )
+    for i in range(len(samples)):
+        for j in range(i + 1, len(samples)):
+            dist = 1.0 - cosine_similarity(
+                np.array(samples[i]), np.array(samples[j]),
+            )
+            assert dist > 0.1
+
+
+def test_sample_in_embedding_space_rejects_near_existing():
+    """max_distance_from_seed < novelty_threshold against the seed itself →
+    every in-region candidate fails the novelty gate → empty."""
+    seed = np.array([1.0, 0.0, 0.0, 0.0, 0.0])
+    samples = sample_in_embedding_space(
+        seed, n=5, sigma=0.5, novelty_threshold=0.3,
+        max_distance_from_seed=0.2, existing_embeddings=[seed],
+        rng=np.random.default_rng(1),
+    )
+    assert samples == []
+
+
+def test_sample_in_embedding_space_empty_seed_returns_empty():
+    assert sample_in_embedding_space(np.array([])) == []
+
+
+def test_sample_in_embedding_space_zero_seed_returns_empty():
+    assert sample_in_embedding_space(np.array([0.0, 0.0, 0.0])) == []
+
+
+def test_sample_in_embedding_space_deterministic_with_rng():
+    seed = np.array([1.0, 0.5, 0.2, 0.0, 0.1])
+    a = sample_in_embedding_space(seed, n=3, rng=np.random.default_rng(42))
+    b = sample_in_embedding_space(seed, n=3, rng=np.random.default_rng(42))
+    assert a == b
