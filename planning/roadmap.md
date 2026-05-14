@@ -35,9 +35,12 @@ appetite. Endgame `git rm -r v1/...` + push to origin still pending.
 - **Move V2 → repo root.** `baddle-v2/` becomes the project. The bigger
   version of the endgame (`git rm -r v1/...` then relocate). Deliberate,
   one go — `docs/` stays.
-- **V1 port audit.** Re-scan V1 for anything load-bearing not yet brought
-  over (merger port-ratio was ~8% by design — verify nothing essential
-  slipped). Feeds the move-to-root decision.
+- **V1 port audit.** ✅ DONE 2026-05-14 — full `v1/src/` scan (114 files,
+  cross-referenced with provenance comments + the «What NOT to port»
+  list). Verdict: merger disciplined, V1 runtime-safe to delete (zero
+  imports/path-refs from `baddle-v2/`), but **8 grey-area items** fell
+  between «ported» and «explicitly dropped» — see § **V1 port audit
+  findings** below. Decisions pending; do before move-to-root.
 - **Logic audit.** Read the whole V2 surface — where the merger
   over-complicated, where a primitive does it simpler, where a concept
   got implemented wrong. A `feedback_v2_anti_bloat` retrospective.
@@ -69,6 +72,142 @@ appetite. Endgame `git rm -r v1/...` + push to origin still pending.
   tested (`test_state_metrics.py`), UI has 8 colors + 8 tooltips. Only
   the `projections.py` module docstring is stale ("placeholder") — a
   trivial cleanup, fold into the logic audit.
+
+---
+
+## V1 port audit — findings (2026-05-14)
+
+Full `v1/src/` scan vs `baddle-v2/` provenance map + the merger plan's
+«What NOT to port» list. **Bottom line:** the merger was executed with
+discipline — substrate math, wave engine, graph ops, Cognitive Engine,
+LLM tool suite all have provenance-commented V2 homes; everything on the
+explicit drop list (21 detectors, `nand`, `cognitive_loop`,
+`mode_blender`, dual-resonator, EMA/RollingBuffer) is correctly absent.
+`v1/` is runtime-safe to delete *now* (zero imports / path-refs from
+`baddle-v2/` — all `v1` mentions are provenance comments). git history
+retains `v1/` regardless, so none of the below *blocks* deletion — but
+each needs an explicit keep/drop call so nothing vanishes silently.
+
+8 grey-area items, ordered by confidence it's a real gap:
+
+### 1. `transfer/analogies.py` + `transfer/refine.py` — analogy probe/refine UX
+**Confidence: MEDIUM · Action: DECIDE (keep paradigm-neutral part / drop)**
+- **What:** on a sync deficit (empty content / axis mismatch / phase
+  mismatch) V1 probes the user with an analogy question («вспомни случай
+  когда…»), scores the answer's resonance (embedding cos-sim vs a
+  target-state seed), and blends chem toward the target. `refine.py`
+  reformulates rejected responses through the user's known patterns
+  (past accepted analogy answers + their own chat text). A whole
+  `/analogy/answer` endpoint + 16-question library (V1 W16.2 / W16.5).
+- **Verdict:** MISSED? — no V2 counterpart, not on the drop list.
+- **Paradigm caveat:** the «blend chem toward target» piece writes to
+  the *user-side* resonator — incompatible with V2's single-resonator
+  companion paradigm. But the probe-question + resonance-scoring +
+  response-refinement *pattern* is paradigm-neutral.
+- **Action:** real keep-or-drop decision. If kept, port only the neutral
+  probe/score/refine, drop the chem-blend.
+
+### 2. `memory/graph_logic.py:score_action_candidates` — per-action-variant RL readout
+**Confidence: MEDIUM (VERIFIED) · Action: PORT — highest priority**
+- **What:** given an `action_kind` + variants (e.g. `sync_seeking` tones
+  caring / ambient / curious / …), scans closed action→outcome pairs and
+  returns `{variant: mean −delta_sync_error}` — *which response variant
+  has historically reduced sync_error*, with an optional time-of-day
+  filter.
+- **Verdict:** MISSED? — **verified by direct grep.** The *storage*
+  landed (`memory/graph.py close_action` writes `delta_sync_error`;
+  `core/action_log.py` records `outcome_rpe`) but there is **no
+  variant-quality readout**. `action_log` has transitions / `most_likely_
+  next` (Markov bigrams = *sequence*), not variant-quality. The merger
+  plan's Phase 3a explicitly framed action memory as «load-bearing for
+  the RL signal… per-action RPE» — storage without readout = the RL loop
+  is half-wired.
+- **Action:** port the readout. Clearest gap, plan-intended, small.
+
+### 3. `capacity/loop_engine.py:LoopCalibration` — auto-calibrated loop weights
+**Confidence: MEDIUM-LOW · Action: DEFER — rides with the V4 loop engine**
+- **What:** Welford running stats per loop over `activation × Δsync_error`;
+  after a CLT minimum (30 obs) loops that systematically reduced
+  sync_error get a weight boost, ones that increased it get suppressed.
+  Plus `attribute_action_outcome` for explicit accept/reject credit.
+  Identity behaviour until 30 observations.
+- **Verdict:** MISSED? — V2 has the `dominant_loop` *label* projection
+  but no calibration/feedback mechanism. Matches `feedback_auto_
+  calibration_pattern` (auto-calibratable → live from tick 0).
+- **Caveat:** tied to the full 5-loop engine, which the plan deliberately
+  deferred to «V4». Calibration arguably rides with it.
+- **Action:** note as deferred-with-V4 so it isn't forgotten if the loop
+  engine ever lands.
+
+### 4. `wave_engine/proxy.py` Roles 4 & 5 — chronological + time-anchored chat recall
+**Confidence: MEDIUM-LOW · Action: QUICK CHECK then cheap wire**
+- **What:** wave first-responder. Role 4 = time-anchored patterns
+  («обычно по утрам» — circadian-phase filter); Role 5 = chronological
+  recall («как я был вчера» — `reconstruct_phases_for_time` drives the
+  resonator to a past time-attractor, then wall-clock-filters). V2's
+  `process/wave_proxy.py` ports `proxy.py` lines **1–200 only** (intent-
+  gate + Role 1 recall) — Roles 4 & 5 (lines 196–605) unported.
+- **Verdict:** MISSED? (partial) — the substrate-side retrieval-by-time
+  primitive *did* land post-merger (`b4bcb8d` timewave-source +
+  `phase_proximity` + `resonant_at_time`). The user-facing **chat
+  handlers** («вчера»-style queries → reconstructed card) may not be
+  wired into `/api/chat`.
+- **Action:** check whether `/api/chat` routes relative-day queries; if
+  not, cheap to wire on top of the timewave-source.
+
+### 5. `wave_engine/session.py:simulate_text` / `generator.py:rollout` — what-if rollout
+**Confidence: LOW · Action: DECIDE — likely a deliberate cut**
+- **What:** snapshot → run a hypothetical input forward → capture the
+  coherence trajectory → restore (no mutation). Powered a «wave thoughts
+  playground» (`POST /wave/rollout`) — «what if I say X?» preview.
+- **Verdict:** MISSED? — no V2 equivalent. But a playground/debug
+  feature, not core.
+- **Action:** decide if the playground is wanted; otherwise note dropped.
+
+### 6. `sensors/event_compressor.py` — HRV event-based compression
+**Confidence: LOW · Action: REVISIT with daily-summary (candidate H)**
+- **What:** logs only state-changing HRV events (zone transitions,
+  anomaly spikes, autonomic strain, baseline shifts) instead of raw RR —
+  100–1000× log reduction.
+- **Verdict:** MISSED? — V2 `sensors/pipeline.py` exists, no event-
+  compression equivalent. Efficiency/observability, not a substrate
+  capability. The V1 docstring itself says a rolling buffer is
+  «достаточно».
+- **Action:** low priority — likely fine. Revisit if long-term HRV
+  history matters (couples with candidate H — daily summary / week
+  trends).
+
+### 7. `memory/graph_logic.py:force_synthesize_top` + `memory/solved_archive.py`
+**Confidence: LOW · Action: CONFIRM subsumed, else note dropped**
+- **What:** `force_synthesize_top` — forced LLM synthesis of the top-N
+  verified nodes (V1 DMN-converge + graph-tab autorun). `solved_archive`
+  — snapshots the full content-graph + state trace when a goal resolves,
+  for replay.
+- **Verdict:** MISSED? — but `force_synthesize_top` is tied to the
+  dropped `cognitive_loop`/`nand` autorun, and `solved_archive` to the
+  dropped goal-FSM. The Cognitive Engine's `_finalize` arguably subsumes
+  «synthesize the answer».
+- **Action:** confirm `_finalize` covers the synthesis need; if so, note
+  these dropped-with-their-host-subsystems.
+
+### 8. `process/patterns.py` + `process/suggestions.py` + `storage/recurring.py` / `plans.py` — weekday-pattern detection + recurring habits
+**Confidence: LOW · Action: couples with metrics-tree / daily-summary**
+- **What:** `patterns.py` detects weekday×category anti-patterns («3
+  Thursdays skipped breakfast»); `suggestions.py` turns 6 trigger
+  sources into draft suggestion cards; `recurring.py` / `plans.py` track
+  recurring goals + habit adherence.
+- **Verdict:** MISSED? (partial) — V2 *has* observation→suggestion drafts
+  (`memory/workspace.py` + Phase 3d), `process/briefings.py`,
+  `process/goals.py` — covers the *shape*. The specific weekday-pattern
+  *detector* has no V2 home.
+- **Action:** low priority — the workspace-draft + briefing infra covers
+  the shape; the weekday-pattern detector is plausibly an intentional
+  task-domain reduction. Couples with the metrics-tree / candidate-H
+  work.
+
+**Recommended order:** #2 (port — clearest, plan-intended) → #1 (decide)
+→ #4 (quick check) → #3 / #5–8 (note/defer). None block the `v1/`
+deletion or the move-to-root — but settle #1 + #2 first.
 
 ---
 
