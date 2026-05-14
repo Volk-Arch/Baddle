@@ -243,6 +243,25 @@ def api_pump():
     })
 
 
+@app.route("/api/think", methods=["POST"])
+def api_think():
+    """Cognitive Engine — run a query «пока не сойдётся». Body:
+    {query, max_iter?}. The per-iteration log streams live via
+    /api/stream/events (`think_iteration` events); the converged thought —
+    final_text, iterations, stop_reason, history — is returned here."""
+    data = request.get_json(silent=True) or {}
+    query = (data.get("query") or "").strip()
+    if not query:
+        return jsonify({"error": "empty query"}), 400
+    max_iter = max(1, min(100, int(data.get("max_iter", 50))))
+    rt = get_runtime()
+    try:
+        result = rt.think(query, max_iter=max_iter)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 503
+    return jsonify(result)
+
+
 @app.route("/api/hrv-sim", methods=["POST"])
 def api_hrv_sim():
     """Toggle HRV simulator. Body: {action: 'start'|'stop'}."""

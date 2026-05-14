@@ -7,12 +7,17 @@ Runtime + a mocked LLM gateway (low max_iter — convergence dynamics are
 covered by the is_converged unit tests).
 """
 
+import pytest
+
+import api.app as api_app
+from api.app import app
 from memory.graph import ActionGraph
 from process.cognitive_engine import (
     Thought,
     _avg_confidence,
     _pick_weakest,
     decide_action,
+    execute,
     hybrid_think,
     is_converged,
     substrate_observe,
@@ -283,3 +288,143 @@ def test_hybrid_think_history_records_actions():
     assert "action" in entry
     assert "avg_confidence" in entry
     assert "sync_regime" in entry
+
+
+# ── creative_seed — router branch + dispatcher ───────────────────────────
+
+
+def test_decide_action_low_coherence_creative_seed():
+    metrics = {
+        "system2_pressure": 0.0, "pattern_health": 1.0, "stuck": False,
+        "coherence": 0.1,
+    }
+    assert decide_action(
+        metrics, _thought(), refinable_count=5,
+    ) == "creative_seed"
+
+
+def test_decide_action_creative_seed_loop_guard():
+    """low coherence, but the last action was already creative_seed → deepen."""
+    metrics = {
+        "system2_pressure": 0.0, "pattern_health": 1.0, "stuck": False,
+        "coherence": 0.1,
+    }
+    t = _thought(history=[{"action": "creative_seed"}])
+    assert decide_action(metrics, t, refinable_count=5) == "deepen"
+
+
+def test_decide_action_coherent_substrate_no_creative_seed():
+    metrics = {
+        "system2_pressure": 0.0, "pattern_health": 1.0, "stuck": False,
+        "coherence": 0.9,
+    }
+    assert decide_action(metrics, _thought(), refinable_count=5) == "deepen"
+
+
+def test_execute_creative_seed_adds_spontaneous_node():
+    from api.runtime import Runtime
+    rt = Runtime()
+    rt.spontaneous = lambda: {"text": "случайная искра подсознания"}
+    root = rt.text_encoder.to_graph_node(
+        rt.graph, "корень мысли", node_type="hypothesis",
+    )
+    thought = Thought(query="q", root_node_id=root, node_ids=[root])
+    info = execute("creative_seed", thought, root, rt)
+    assert len(info["new_node_ids"]) == 1
+    node = rt.graph.get_node(info["new_node_ids"][0])
+    assert node.text == "случайная искра подсознания"
+    assert node.type == "thought"
+    assert node.extras["via"] == "creative_seed"
+    assert info["new_node_ids"][0] in thought.node_ids
+
+
+def test_execute_creative_seed_noop_when_no_recall():
+    from api.runtime import Runtime
+    rt = Runtime()
+    rt.spontaneous = lambda: None
+    root = rt.text_encoder.to_graph_node(
+        rt.graph, "корень мысли", node_type="hypothesis",
+    )
+    thought = Thought(query="q", root_node_id=root, node_ids=[root])
+    info = execute("creative_seed", thought, root, rt)
+    assert info["new_node_ids"] == []
+
+
+# ── on_iteration callback ────────────────────────────────────────────────
+
+
+def test_hybrid_think_on_iteration_callback():
+    from api.runtime import Runtime
+    rt = Runtime()
+    rt.llm_gateway = _FakeGateway(["идея одна длинная\nидея два длинная"])
+    seen: list = []
+    result = hybrid_think(rt, "запрос", max_iter=1, on_iteration=seen.append)
+    assert len(seen) == result["iterations"] == 1
+    assert "action" in seen[0]
+
+
+def test_hybrid_think_on_iteration_failure_isolated():
+    """A throwing callback must never break the loop."""
+    from api.runtime import Runtime
+    rt = Runtime()
+    rt.llm_gateway = _FakeGateway(["идея одна длинная\nидея два длинная"])
+
+    def _bad(_entry):
+        raise RuntimeError("callback boom")
+
+    result = hybrid_think(rt, "запрос", max_iter=1, on_iteration=_bad)
+    assert result["iterations"] == 1  # loop survived the callback failure
+
+
+# ── Runtime.think + /api/think endpoint ──────────────────────────────────
+
+
+def test_runtime_think_returns_result_and_emits_events():
+    import queue as _queue
+    from api.runtime import Runtime
+    rt = Runtime()
+    rt.llm_gateway = _FakeGateway([
+        "мысль раз длинная\nмысль два длинная\nмысль три длинная",
+    ])
+    q: _queue.Queue = _queue.Queue(maxsize=100)
+    rt._event_subscribers.append(q)
+    result = rt.think("почему небо голубое", max_iter=1)
+    assert result["query"] == "почему небо голубое"
+    assert "final_text" in result and "stop_reason" in result
+    events = []
+    while not q.empty():
+        events.append(q.get_nowait())
+    kinds = {e.get("kind") for e in events}
+    assert "think_iteration" in kinds
+    assert "think_complete" in kinds
+
+
+@pytest.fixture
+def client():
+    api_app._runtime = None
+    with app.test_client() as c:
+        yield c
+    api_app._runtime = None
+
+
+def test_api_think_endpoint_returns_result(client):
+    # warm up the runtime, then stub its gateway for a deterministic run
+    client.get("/api/state")
+    api_app._runtime.llm_gateway = _FakeGateway([
+        "идея раз длинная\nидея два длинная\nидея три длинная",
+    ])
+    r = client.post("/api/think", json={"query": "почему", "max_iter": 2})
+    assert r.status_code == 200
+    d = r.get_json()
+    for key in (
+        "query", "final_text", "iterations", "stop_reason",
+        "node_ids", "history",
+    ):
+        assert key in d
+    assert d["iterations"] <= 2
+
+
+def test_api_think_empty_query_returns_400(client):
+    r = client.post("/api/think", json={})
+    assert r.status_code == 400
+    assert "error" in r.get_json()

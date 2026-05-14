@@ -37,7 +37,7 @@ Phase 3a thought_tools; it adds no new substrate logic.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from memory.graph import ActionGraph, Node
 
@@ -58,6 +58,7 @@ STALL_DELTA = 0.015            # «flat» = average spread ≤ this
 BUDGET_PRESSURE = 0.85         # system2_pressure at/above → stop (budget gate)
 UNHEALTHY_PATTERN = 0.4        # pattern_health below → rephrase (shake loose)
 THIN_THOUGHT = 3               # fewer refinable nodes → think (expand first)
+CREATIVE_COHERENCE = 0.25      # substrate coherence below → creative_seed
 
 
 @dataclass
@@ -154,6 +155,9 @@ def decide_action(
       - substrate stuck / pathological pattern_health → rephrase (shake the
         thought loose), guarded against rephrase loops
       - thin thought (few refinable nodes) → think (expand laterally first)
+      - low substrate coherence + an established thought → creative_seed:
+        the substrate's wandering mind contributes a spontaneous recall as
+        fresh material (guarded against loops)
 
     sync_regime is observed + recorded in history but not yet a router
     branch — pending empirical tuning (v3-merger-plan open question #7).
@@ -169,6 +173,11 @@ def decide_action(
         return "rephrase"
     if refinable_count < THIN_THOUGHT:
         return "think"
+    if (
+        metrics.get("coherence", 1.0) < CREATIVE_COHERENCE
+        and last_action != "creative_seed"
+    ):
+        return "creative_seed"
     return "deepen"
 
 
@@ -208,6 +217,22 @@ def execute(
                 nid = dc.get(key)
                 if nid is not None:
                     new_ids.append(nid)
+    elif action == "creative_seed":
+        # The substrate's wandering mind contributes a spontaneous recall
+        # (z-score outlier memory) as a fresh `thought` node — refinable
+        # material the deliberate loop didn't ask for. No-op if the
+        # substrate has nothing к surface.
+        recall = None
+        try:
+            recall = runtime.spontaneous()
+        except Exception:
+            recall = None
+        if recall and recall.get("text"):
+            new_ids.append(encoder.to_graph_node(
+                graph, str(recall["text"]), node_type="thought",
+                topic="creative_seed",
+                extras={"via": "creative_seed", "source": "spontaneous_recall"},
+            ))
 
     thought.node_ids.extend(new_ids)
     return {
@@ -281,7 +306,12 @@ def _finalize(thought: Thought, graph: ActionGraph) -> tuple[int, str]:
 # ── The loop ─────────────────────────────────────────────────────────────
 
 
-def hybrid_think(runtime: Any, query: str, max_iter: int = 50) -> dict:
+def hybrid_think(
+    runtime: Any,
+    query: str,
+    max_iter: int = 50,
+    on_iteration: Callable[[dict], Any] | None = None,
+) -> dict:
     """Convergence orchestrator — evolve a query into a converged thought.
 
     Each iteration: observe the substrate (the judge) → pick the weakest
@@ -289,6 +319,10 @@ def hybrid_think(runtime: Any, query: str, max_iter: int = 50) -> dict:
     Runs «пока не сойдётся» — avg-confidence threshold or stall — with
     `max_iter` as the hard safety cap (convergence usually stops it far
     earlier). Per v3-merger-plan § Phase 3b + V1 execute_deep.
+
+    `on_iteration`, if given, is called with each iteration's history entry
+    as it lands — surfaces «рождение мысли» live (Runtime.think wires it к
+    the SSE bus). A callback failure never breaks the loop.
 
     Returns {query, final_text, final_node_id, root_node_id, node_ids,
     iterations, stop_reason, avg_confidence, history}. `stop_reason` ∈
@@ -312,13 +346,19 @@ def hybrid_think(runtime: Any, query: str, max_iter: int = 50) -> dict:
             break
         info = execute(action, thought, target_id, runtime)
         thought.avg_confidence = _avg_confidence(thought, graph)
-        thought.history.append({
+        entry = {
             "iteration": i,
             "avg_confidence": round(thought.avg_confidence, 4),
             "sync_regime": metrics["sync_regime"],
             "pattern_health": round(metrics["pattern_health"], 3),
             **info,
-        })
+        }
+        thought.history.append(entry)
+        if on_iteration is not None:
+            try:
+                on_iteration(entry)
+            except Exception:
+                pass  # a callback failure must not break the loop
         converged, reason = is_converged(thought, graph)
         if converged:
             thought.stop_reason = reason

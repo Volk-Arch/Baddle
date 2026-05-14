@@ -1218,6 +1218,36 @@ class Runtime:
         }
         return new_ids
 
+    def think(self, query: str, max_iter: int = 50) -> dict:
+        """Cognitive Engine — run a query through the convergence orchestrator.
+
+        V1's «пока не сойдётся» loop: observe the substrate (judge) → pick
+        the weakest node → route к a thought_tool → execute → converge. Each
+        iteration emits a `think_iteration` SSE event («рождение мысли»
+        visible); a `think_complete` event fires at the end. The substrate's
+        thought_tools degrade gracefully when the LLM is unavailable (the
+        loop then just hits max_iter), so this mirrors scout/pump — no
+        explicit _llm_active() gate. См. process/cognitive_engine.py.
+        """
+        from process.cognitive_engine import hybrid_think
+        self._mark_origin("user_input")
+        # System 2 — deliberate multi-iteration LLM-mediated reasoning
+        self._record_s2("cognitive_engine")
+        self._record_action("think")
+        result = hybrid_think(
+            self, query, max_iter=max_iter,
+            on_iteration=lambda entry: self._emit_event(
+                "think_iteration", entry,
+            ),
+        )
+        self._emit_event("think_complete", {
+            "query": query,
+            "final_text": result["final_text"],
+            "iterations": result["iterations"],
+            "stop_reason": result["stop_reason"],
+        })
+        return result
+
     def start_auto_tick(self, interval_seconds: float = 0.2) -> None:
         """Spawn daemon thread that calls tick(1) каждые interval_seconds.
 
