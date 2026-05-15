@@ -201,13 +201,13 @@ B DMN/TPN bias · C engagement (Σ precision) · D agency · E focus
 (Q-factor) · F tempo (HRV). UI panel в Metrics tab (Wave 1 `57192c8`).
 Detail + 6-axis table в memory `project_personality_radar_axes_20260515`.
 
-**Trait vs state split — deferred follow-up.** The 6 axes are mixed по
-time-scale: C/E trait-lean (posteriors), A/D state-lean (chem
-instantaneous), F/B rolling-window. Honest Bayesian split = pair
-`(trait, state)` per axis — trait from posterior means, state from
-momentary StateVector; UI render trait as line + state as dot. Flag для
-future wave (couples с broader audit if trait projections surface more
-(c) coefficients).
+**✅ Trait/state split** (2026-05-15) — radar axes A · D · E carry
+`trait_position` (slow priors baseline) alongside `position` (current
+state). A/D via `precision_proximities` с neutral chem + actual
+posterior precision; E via `mean(posterior_confidence)` separate from
+the Q-factor mix. C/F/B stay single (inherently single time-scale).
+UI renders trait as a faded dashed marker the state dot orbits.
+Surfaces divergence honestly («обычно фокус, сейчас многомерность»).
 
 ## § Constants audit — codebase ✅ DONE (2026-05-15)
 
