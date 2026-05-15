@@ -78,12 +78,50 @@ def api_chat():
     effective_wave_only = wave_only_kwarg or bool(
         getattr(rt, "wave_only_global", False)
     )
+    # Substrate-decided depth: if substrate (a) has bandwidth (FLOW
+    # regime — не PROTECT/REST/CONFESS) AND (b) sees no familiar
+    # context for this query (top graph similarity below the
+    # curiosity threshold = «substrate doesn't have ready material»),
+    # escalate к hybrid_think convergence. Otherwise single-shot.
+    # No hardcoded trigger words — substrate's own resonance с the
+    # topic decides depth (per «1 точка входа» principle). Thresholds
+    # come от existing Runtime.curiosity_threshold; nothing new.
+    convergence_meta: dict | None = None
     try:
-        response, state, response_id, resonance, resonance_items = rt.chat(
-            text, wave_only=wave_only_kwarg,
-            session_id=session_id,
-            prev_session_indices=prev_session_indices,
+        bandwidth_ok = (
+            getattr(rt, "_last_sync_regime", "FLOW") == "FLOW"
+            and not effective_wave_only
+            and rt._llm_active()
+            and not rt.cognition_load.should_defer_llm(rt.loop.ts)
         )
+        topic_novel = False
+        if bandwidth_ok and rt.text_encoder is not None:
+            emb = rt.text_encoder.encode(text)
+            similar = rt.graph.retrieve_similar(emb, top_k=1, min_similarity=0.0)
+            top_sim = float(similar[0][1]) if similar else 0.0
+            topic_novel = (1.0 - top_sim) > getattr(rt, "curiosity_threshold", 0.6)
+        escalate = bandwidth_ok and topic_novel
+    except Exception:
+        escalate = False
+
+    try:
+        if escalate:
+            think = rt.think(text, max_iter=30)
+            response = think.get("final_text") or "...substrate сходится тих"
+            state = rt.state_snapshot()
+            response_id = think.get("final_node_id", -1) or -1
+            resonance, resonance_items = [], []
+            convergence_meta = {
+                "iterations": think.get("iterations", 0),
+                "stop_reason": think.get("stop_reason", ""),
+                "avg_confidence": think.get("avg_confidence", 0.5),
+            }
+        else:
+            response, state, response_id, resonance, resonance_items = rt.chat(
+                text, wave_only=wave_only_kwarg,
+                session_id=session_id,
+                prev_session_indices=prev_session_indices,
+            )
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
     # Intent router (Phase 3f) — classify + light side-effect
@@ -108,6 +146,8 @@ def api_chat():
         # staged_draft_id / picked_tool.
         **intent_result,
     }
+    if convergence_meta is not None:
+        result["convergence_meta"] = convergence_meta
     # Echo the session's accumulated turn ids so the client can persist
     # them and resume the thread later via prev_session_indices.
     if session_id:

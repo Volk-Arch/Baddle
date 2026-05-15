@@ -924,17 +924,6 @@ h2 {
   padding-top: 12px;
   padding-bottom: 12px;
 }
-/* «Подумать» variant — cognitive_engine trigger button, distinct от
-   primary «Send» but same row. */
-.btn-think {
-  background: rgba(167, 139, 250, 0.18);
-  border: 1px solid rgba(167, 139, 250, 0.45);
-  color: #a78bfa;
-  margin-left: 6px;
-}
-.btn-think:hover {
-  background: rgba(167, 139, 250, 0.28);
-}
 #avatar-caption {
   font-size: 12px;
   margin-top: 4px;
