@@ -2193,6 +2193,67 @@ main > section:hover { border: none; }
   color: var(--text);
 }
 
+/* ── Substrate strip (Assistant chunk B — live header) ─────────────────
+   Compact horizontal strip atop Assistant tab: mini avatar (continuous
+   indicator) + named_state + emoji + live «о чём думает» meta line.
+   Replaces the big avatar panel — substrate's living-organism viz lives
+   here as a small chip, не доминирует. Animation code targets the same
+   SVG sub-element ids; CSS shrinks visual размер. */
+.substrate-strip {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  text-align: left;  /* override #substrate-avatar-panel center */
+}
+.substrate-strip #substrate-avatar.avatar-mini {
+  width: 56px;
+  height: 56px;
+  max-width: 56px;
+  flex-shrink: 0;
+  display: block;
+  margin: 0;
+}
+.substrate-strip .strip-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.substrate-strip .strip-state-row {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.substrate-strip .strip-state-emoji {
+  font-size: 18px;
+  line-height: 1;
+}
+.substrate-strip .strip-state-name {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text);
+  text-transform: capitalize;
+}
+.substrate-strip .strip-state-detail {
+  font-size: 11px;
+  color: var(--text-muted, #a1a1aa);
+  font-family: var(--font-mono, monospace);
+}
+.substrate-strip .strip-meta {
+  font-size: 12px;
+  color: var(--text-muted, #a1a1aa);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: italic;
+}
+.substrate-strip .strip-meta.is-converging { color: var(--accent-2, #22d3ee); }
+.substrate-strip .strip-meta.is-resonance  { color: #fde047; }
+.substrate-strip .strip-meta.is-complete   { color: #a78bfa; }
+
 /* ── Chat-thread (Assistant tab — bubble layout) ────────────────────────
    Replaces emissions-list ul. Chat turns + autonomous emissions render
    как bubbles в one scrollable timeline, interspersed by ts. Long

@@ -10,6 +10,74 @@ const STATE_COLORS = {
   burnout: '#7f1d1d',
   insight: '#fbbf24',
 };
+
+// Per-named_state emoji для substrate-strip (Assistant chunk B). 8 states
+// match core.projections.NAMED_STATES.
+const STATE_EMOJI = {
+  flow:     '🌊',
+  stable:   '🪨',
+  focus:    '🎯',
+  explore:  '🧭',
+  overload: '🔥',
+  apathy:   '🌫',
+  burnout:  '🥀',
+  insight:  '✨',
+};
+
+// Live «о чём думает substrate» status (Assistant chunk B). Three signals
+// drive the meta line — most recent within window wins:
+//   - think_iteration SSE (hybrid_think convergence) → «◊ сходится»
+//   - think_complete SSE → «◊ сошёлся» (flash)
+//   - spontaneous SSE (z-score recall) → «◊ в резонансе: «...»»
+// Default (no recent activity) → «◊ слушаю».
+const _threadActivity = {
+  lastThinkIteration: 0,
+  lastIterCount: 0,
+  lastThinkComplete: 0,
+  lastSpontaneous: 0,
+  lastSpontaneousText: '',
+};
+
+function updateThreadStatus(s) {
+  if (!s) return;
+  const emojiEl = document.getElementById('strip-state-emoji');
+  const nameEl  = document.getElementById('strip-state-name');
+  const metaEl  = document.getElementById('strip-meta');
+  if (!nameEl || !metaEl) return;
+
+  const named = s.named_state || '—';
+  if (emojiEl) emojiEl.textContent = STATE_EMOJI[named] || '◊';
+  nameEl.textContent = named;
+  nameEl.style.color = STATE_COLORS[named] || '';
+
+  const now = Date.now();
+  let meta = '◊ слушаю';
+  let cls = '';
+  if (now - _threadActivity.lastThinkIteration < 2500) {
+    const n = _threadActivity.lastIterCount;
+    meta = n > 0 ? `◊ сходится... ${n} ит.` : '◊ сходится...';
+    cls = 'is-converging';
+  } else if (now - _threadActivity.lastThinkComplete < 3500) {
+    meta = '◊ сошёлся';
+    cls = 'is-complete';
+  } else if (now - _threadActivity.lastSpontaneous < 6000
+             && _threadActivity.lastSpontaneousText) {
+    const snippet = _threadActivity.lastSpontaneousText.slice(0, 70);
+    meta = `◊ в резонансе: «${snippet}»`;
+    cls = 'is-resonance';
+  } else {
+    // Quiet substrate — derive an honest tone от sync_regime instead of
+    // a fake static «listening». PROTECT/CONFESS уже have curtailed
+    // emission floor; show that here too.
+    const regime = s.sync_regime || 'FLOW';
+    if (regime === 'PROTECT') meta = '◊ оберегается';
+    else if (regime === 'CONFESS') meta = '◊ замедляется к тебе';
+    else if (regime === 'REST') meta = '◊ отдыхает';
+    else meta = '◊ слушаю';
+  }
+  metaEl.textContent = meta;
+  metaEl.className = 'strip-meta' + (cls ? ' ' + cls : '');
+}
 let currentTab = 'assistant';
 let goalsCache = [];
 
@@ -591,6 +659,7 @@ function renderState(s) {
 
   updateAvatarTargets(s);
   renderChips(s);
+  updateThreadStatus(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.
@@ -2998,6 +3067,23 @@ eventBus.on('spontaneous', () => loadChatThread());
 eventBus.on('biological_antenna', () => loadChatThread());
 eventBus.on('think_complete', () => loadChatThread());
 eventBus.on('idea_cultivated', () => loadChatThread());
+
+// Substrate-strip live status (Assistant chunk B). Three event sources
+// drive «о чём думает» — think_iteration (convergence в процессе),
+// think_complete (сошёлся), spontaneous (резонанс). Each updates the
+// shared _threadActivity timeline; updateThreadStatus reads the most
+// recent активity within its window и emits the line.
+eventBus.on('think_iteration', (e) => {
+  _threadActivity.lastThinkIteration = Date.now();
+  _threadActivity.lastIterCount = (e && (e.iteration ?? e.iter ?? 0)) || 0;
+});
+eventBus.on('think_complete', () => {
+  _threadActivity.lastThinkComplete = Date.now();
+});
+eventBus.on('spontaneous', (em) => {
+  _threadActivity.lastSpontaneous = Date.now();
+  _threadActivity.lastSpontaneousText = (em && em.text) ? String(em.text) : '';
+});
 
 // Workspace drafts — substrate stages an observation as a user-approvable
 // draft. Event-driven (workspace_draft SSE); slow safety poll catches the
