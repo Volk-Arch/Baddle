@@ -536,41 +536,14 @@ class Runtime:
         }
 
     def start_auto_save(self, interval_seconds: float = 300.0) -> None:
-        """Spawn daemon thread saving substrate каждые N seconds.
-
-        Idempotent — no-op if уже running. Default 5 min. Call от run.py;
-        tests typically skip (explicit .save() in roundtrip suites).
-        """
-        import threading
-        import time as _time
-
-        if self._save_thread is not None and self._save_thread.is_alive():
-            return
-        self.auto_save_interval_seconds = float(max(10.0, interval_seconds))
-        self._save_stop_event = threading.Event()
-
-        def _loop() -> None:
-            # Initial delay so first save isn't competing с startup ticks
-            self._save_stop_event.wait(timeout=self.auto_save_interval_seconds)
-            while not self._save_stop_event.is_set():
-                try:
-                    self.save()
-                except Exception:
-                    pass  # don't kill the thread on single failure
-                self._save_stop_event.wait(
-                    timeout=self.auto_save_interval_seconds,
-                )
-
-        self._save_thread = threading.Thread(
-            target=_loop, daemon=True, name="baddle-auto-save",
-        )
-        self._save_thread.start()
+        """Background save daemon — delegates к `api.daemons.start_auto_save`."""
+        from api.daemons import start_auto_save
+        start_auto_save(self, interval_seconds=interval_seconds)
 
     def stop_auto_save(self) -> None:
-        """Signal background save thread to exit. Daemon — process exit also kills."""
-        if self._save_stop_event is not None:
-            self._save_stop_event.set()
-        self._save_thread = None
+        """Stop save daemon — delegates к `api.daemons.stop_auto_save`."""
+        from api.daemons import stop_auto_save
+        stop_auto_save(self)
 
     def _set_cortical_input_slot(
         self, start: int, end: int, phases: "np.ndarray",
@@ -1445,197 +1418,52 @@ class Runtime:
 
     # ── Idea cultivation (candidate J) ───────────────────────────────────
 
+    # ── Candidate J — idea pool / cultivation ──────────────────────────
+    # Logic lives в `process/idea_pool.py` (extracted 2026-05-15 per
+    # `planning/logic-audit-20260515.md` finding F). Runtime keeps thin
+    # delegates so existing API/tests work без изменения.
+
     def cultivate_idea(
         self,
         text: str | None = None,
         seed_id: int | None = None,
         max_iter: int = 20,
     ) -> dict:
-        """Drop a raw idea + develop it через hybrid_think + surface к drafts.
-
-        Two entry points to the same pipeline:
-          - `text` only (default) — new seed created from text. The /api/
-             idea path.
-          - `seed_id` only — cultivate an existing pool seed (no duplicate
-            seed). The autonomous-picker path uses this.
-
-        Candidate J. Pipeline:
-          1. Idea pool seed — `raw_idea` node tagged `idea_pool` (caller
-             retrieves via `idea_pool()`; autonomous cultivation picks
-             pending seeds from там during idle ticks).
-          2. Cultivation — runs `hybrid_think(text)` synchronously. The
-             converged thought subgraph attaches via standard chain
-             (hypothesis root, children, edges).
-          3. Surface — final_text staged as a workspace draft (Phase 3d
-             pending-cards panel). User confirms or discards.
-
-        Composes на cognitive_engine (Phase 3b) + workspace (Phase 3d).
-        No new substrate primitive. Per roadmap § Candidate J.
-
-        Returns `{seed_id, draft_id, iterations, final_text, stop_reason,
-        cognitive_root_id}`. `draft_id` is None если cultivation produced
-        no converged text (LLM unavailable / early-stop).
-        """
-        if seed_id is not None:
-            # Autonomous-picker path — cultivate an existing pool seed.
-            existing = self.graph.get_node(seed_id)
-            if existing is None or existing.scope == "deleted":
-                return {"error": "seed_id not found"}
-            text = (existing.text or "").strip()
-            if not text:
-                return {"error": "seed has no text"}
-        else:
-            # Explicit-input path — new seed from `text`.
-            text = (text or "").strip()
-            if not text:
-                return {"error": "empty idea"}
-            # 1. Seed — `raw_idea` node, idea_pool tag, cultivation_pending.
-            seed_id = self.text_encoder.to_graph_node(
-                self.graph,
-                text,
-                node_type="raw_idea",
-                topic="idea_pool",
-                confidence=0.5,
-                extras={"idea_pool": True, "cultivation_pending": True},
-            )
-            self._tag_node_phases(seed_id)
-        # 2. Cultivate. `think` returns the standard hybrid_think result.
-        result = self.think(text, max_iter=max_iter)
-        final_text = (result or {}).get("final_text") or ""
-        cognitive_root_id = (result or {}).get("root_node_id")
-        # 3. Surface — stage as draft, link seed.
-        draft_id: int | None = None
-        if final_text:
-            draft_id = self.stage_draft(
-                content=final_text,
-                kind="idea_cultivation",
-                reason=f"developed from idea «{text[:80]}»",
-                parent_id=seed_id,
-                confidence=float((result or {}).get("avg_confidence", 0.5)),
-            )
-        # Mark seed as cultivated (or attempted) — closes the pool entry.
-        seed = self.graph.get_node(seed_id)
-        if seed is not None:
-            seed.extras["cultivation_pending"] = False
-            if draft_id is not None:
-                seed.extras["cultivation_draft_id"] = int(draft_id)
-            if cognitive_root_id is not None:
-                seed.extras["cognitive_root_id"] = int(cognitive_root_id)
-                self.graph.add_edge(
-                    seed_id, int(cognitive_root_id), "cultivated_into",
-                )
-        self._emit_event("idea_cultivated", {
-            "seed_id": int(seed_id),
-            "draft_id": int(draft_id) if draft_id is not None else None,
-            "iterations": int((result or {}).get("iterations", 0)),
-            "stop_reason": str((result or {}).get("stop_reason", "")),
-            "preview": final_text[:200],
-        })
-        return {
-            "seed_id": int(seed_id),
-            "draft_id": int(draft_id) if draft_id is not None else None,
-            "iterations": int((result or {}).get("iterations", 0)),
-            "final_text": final_text,
-            "stop_reason": str((result or {}).get("stop_reason", "")),
-            "cognitive_root_id": (
-                int(cognitive_root_id) if cognitive_root_id is not None else None
-            ),
-        }
+        """Cultivate an idea — delegates к `process.idea_pool.cultivate`."""
+        from process.idea_pool import cultivate
+        return cultivate(self, text=text, seed_id=seed_id, max_iter=max_iter)
 
     def idea_pool(self, pending_only: bool = False) -> list[dict]:
-        """List idea-pool seeds (raw_idea nodes). `pending_only=True`
-        returns only seeds awaiting cultivation. JSON-safe summary."""
-        out: list[dict] = []
-        for node in self.graph.nodes:
-            if node.scope == "deleted":
-                continue
-            if not node.extras.get("idea_pool"):
-                continue
-            if pending_only and not node.extras.get("cultivation_pending"):
-                continue
-            out.append({
-                "id": int(node.id),
-                "text": str(node.text),
-                "created_at": str(node.created_at or ""),
-                "pending": bool(node.extras.get("cultivation_pending")),
-                "draft_id": node.extras.get("cultivation_draft_id"),
-                "cognitive_root_id": node.extras.get("cognitive_root_id"),
-            })
-        return out
+        """List idea-pool seeds — delegates к `process.idea_pool.pool`."""
+        from process.idea_pool import pool
+        return pool(self, pending_only=pending_only)
 
     def _pick_pool_seed(self) -> int | None:
-        """Oldest pending idea-pool seed id, or None if pool is empty.
-
-        «Oldest first» = FIFO — substrate works through the backlog в
-        the order ideas were dropped. The autonomous picker (tick loop)
-        calls this — explicit /api/idea always passes `text`, never
-        `seed_id`, so this is purely for the autonomous path.
-        """
-        oldest_id: int | None = None
-        oldest_created: str = ""
-        for node in self.graph.nodes:
-            if node.scope != "graph":
-                continue
-            if not node.extras.get("idea_pool"):
-                continue
-            if not node.extras.get("cultivation_pending"):
-                continue
-            created = str(node.created_at or "")
-            if oldest_id is None or created < oldest_created:
-                oldest_id = int(node.id)
-                oldest_created = created
-        return oldest_id
+        """Oldest pending pool seed — delegates к `process.idea_pool.pick_seed`."""
+        from process.idea_pool import pick_seed
+        return pick_seed(self)
 
     def start_auto_tick(self, interval_seconds: float = 0.2) -> None:
-        """Spawn daemon thread that calls tick(1) каждые interval_seconds.
-
-        Called explicitly от run.py для production — tests don't trigger.
-        Idempotent: no-op если thread уже running. Pauses via .pause_tick() /
-        resume_tick() для debugging.
-        """
-        import threading
-        import time
-
-        if self._tick_thread is not None and self._tick_thread.is_alive():
-            return  # already running
-        self.tick_interval_seconds = interval_seconds
-        self._tick_stop_event = threading.Event()
-        self._tick_paused = False
-
-        def _loop() -> None:
-            while not self._tick_stop_event.is_set():
-                if not self._tick_paused:
-                    try:
-                        self.tick(1)
-                    except Exception:
-                        pass  # never break thread на single tick failure
-                time.sleep(self.tick_interval_seconds)
-
-        self._tick_thread = threading.Thread(
-            target=_loop, daemon=True, name="baddle-auto-tick",
-        )
-        self._tick_thread.start()
+        """Background tick daemon — delegates к `api.daemons.start_auto_tick`."""
+        from api.daemons import start_auto_tick
+        start_auto_tick(self, interval_seconds=interval_seconds)
 
     def stop_auto_tick(self) -> None:
-        """Signal background thread to exit. Daemon so process exit kills anyway."""
-        if self._tick_stop_event is not None:
-            self._tick_stop_event.set()
-        self._tick_thread = None
+        """Stop tick daemon — delegates к `api.daemons.stop_auto_tick`."""
+        from api.daemons import stop_auto_tick
+        stop_auto_tick(self)
 
     def pause_tick(self) -> None:
-        self._tick_paused = True
+        from api.daemons import pause_tick
+        pause_tick(self)
 
     def resume_tick(self) -> None:
-        self._tick_paused = False
+        from api.daemons import resume_tick
+        resume_tick(self)
 
     def auto_tick_status(self) -> dict:
-        return {
-            "running": (
-                self._tick_thread is not None and self._tick_thread.is_alive()
-            ),
-            "paused": self._tick_paused,
-            "interval_seconds": self.tick_interval_seconds,
-        }
+        from api.daemons import auto_tick_status
+        return auto_tick_status(self)
 
     def ingest_book(
         self, text: str, source: str = "book", max_sentences: int = 500,
@@ -2877,65 +2705,10 @@ class Runtime:
         from memory.workspace import draft_to_dict, pending
         return [draft_to_dict(n) for n in pending(self.graph)]
 
-    # ── § Emission feed — substrate's outward voice (2026-05-15) ────────
-
-    # Graph node types that count as substrate emissions. Per the
-    # «1 точка выхода» consolidation (2026-05-15) chat replies are
-    # emissions too — kind=chat surfaces prominently in the unified
-    # voice feed. Reactive vs proactive is a `kind` tag, не a separate
-    # surface. user_message / outcome / signal still excluded — those
-    # are inputs / metadata, not substrate's voice.
-    _EMISSION_GRAPH_TYPES = {
-        "scout_thought": "scout",
-        "pump_thought": "pump",
-        "consolidated": "collapse",
-        "rem_emotional": "rem",
-        "rem_creative": "rem",
-        "raw_idea": "idea",
-        "baddle_response": "chat",
-        "wave_response": "chat",
-    }
-
-    # Per-kind intrinsic salience — «how valuable is this kind of emission
-    # at peak freshness». Antenna + spontaneous + chat replies are at the
-    # top — substrate's voice directly to the user. scout/pump are bulk
-    # autonomic work. Floor 0.5 для unknown kinds.
-    _EMISSION_KIND_SALIENCE = {
-        "chat":        1.00,   # substrate's reactive voice к user
-        "antenna":     1.00,   # outside-view companion observation
-        "spontaneous": 0.90,   # z-score outlier phase recall
-        "collapse":    0.85,   # consolidation synthesis
-        "rem":         0.85,   # nightly creative output
-        "draft":       0.80,   # pending user review
-        "idea":        0.65,   # user-seeded pool entry
-        "scout":       0.55,   # adjacent thought
-        "pump":        0.55,   # iterative elaboration
-    }
-
-    # Age decay — `exp(−age_s / HALF_LIFE)`. 1 hour half-life — emissions
-    # past their first hour fade to ~37%, past 3h к ~5%.
-    _EMISSION_HALF_LIFE_SECONDS = 3600.0
-
-    # Substrate-state floor — minimum salience an emission must clear to
-    # surface. PROTECT/CONFESS curate aggressively; FLOW lets more
-    # through. The substrate's «emission threshold», per roadmap §
-    # Emission «salience — curated, not dumped».
-    _EMISSION_REGIME_FLOOR = {
-        "FLOW":    0.05,
-        "REST":    0.10,
-        "CONFESS": 0.15,
-        "PROTECT": 0.25,
-    }
-
-    def _emission_salience(
-        self, kind: str, ts: float, now_ts: float,
-    ) -> float:
-        """Salience = kind_weight × age_decay. Pure function — caller
-        compares к the substrate-state floor to filter the feed."""
-        import math
-        base = self._EMISSION_KIND_SALIENCE.get(kind, 0.5)
-        age = max(0.0, float(now_ts) - float(ts))
-        return base * math.exp(-age / self._EMISSION_HALF_LIFE_SECONDS)
+    # ── § Emission feed — substrate's outward voice ─────────────────────
+    # Logic lives в `process/emissions.py` (extracted 2026-05-15 per
+    # `planning/logic-audit-20260515.md` finding D). Runtime keeps thin
+    # delegates so existing API/tests work без изменения.
 
     def emissions(
         self,
@@ -2943,142 +2716,19 @@ class Runtime:
         limit: int = 20,
         salience_floor: float | None = None,
     ) -> list[dict[str, Any]]:
-        """Unified view over what substrate emits unprompted.
-
-        Composes existing buffers + graph queries — no new store, no new
-        emission channel. Sources merged + ranked by ts desc:
-
-          - **antenna** — biological_antenna observations (long-period
-            outside view, ~1/hour gated)
-          - **spontaneous** — recent_events of kind 'spontaneous'
-            (z-score outlier phase recall)
-          - **scout / pump / collapse / rem / idea** — graph nodes by
-            type from `_EMISSION_GRAPH_TYPES`
-          - **draft** — pending workspace drafts (Phase 3d), the
-            observation-suggestion path
-
-        `since_ts` filters к items after a wall-clock cursor (client
-        passes its «last seen»). `limit` caps returned items.
-
-        Per roadmap § Emission. The «last-seen cursor» lives client-side
-        (localStorage) — this endpoint is stateless.
-        """
-        import datetime as _dt
-        out: list[dict[str, Any]] = []
-
-        def _iso_to_epoch(iso: str) -> float | None:
-            if not iso:
-                return None
-            try:
-                ts = _dt.datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
-            except (ValueError, TypeError):
-                return None
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=_dt.timezone.utc)
-            return ts.timestamp()
-
-        # 1. Biological antenna — outside view
-        try:
-            for obs in self.long_period_observer.observations():
-                out.append({
-                    "kind": "antenna",
-                    "ts": float(obs.ts),
-                    "text": str(obs.text),
-                    "obs_kind": str(obs.kind),
-                    "ref_id": None,
-                })
-        except Exception:
-            pass
-
-        # 2. Spontaneous recall — z-score outlier surfaced phase memory
-        for evt in self._recent_events:
-            if evt.get("kind") != "spontaneous":
-                continue
-            text = str(evt.get("text") or "")
-            if not text:
-                continue
-            out.append({
-                "kind": "spontaneous",
-                "ts": float(evt.get("ts") or 0.0),
-                "text": text,
-                "ref_id": None,
-            })
-
-        # 3. Graph nodes — autonomic outputs (scout / pump / collapse /
-        # REM / idea). Walk active graph; skip deleted / archived.
-        for node in self.graph.nodes:
-            if node.scope != "graph":
-                continue
-            label = self._EMISSION_GRAPH_TYPES.get(node.type)
-            if label is None:
-                continue
-            text = str(node.text or "").strip()
-            if not text:
-                continue
-            ts_epoch = _iso_to_epoch(node.created_at) or 0.0
-            out.append({
-                "kind": label,
-                "ts": ts_epoch,
-                "text": text[:300],
-                "ref_id": int(node.id),
-            })
-
-        # 4. Pending workspace drafts — observation-suggestion path
-        for d in self.pending_drafts():
-            ts_epoch = _iso_to_epoch(d.get("staged_at") or "") or 0.0
-            out.append({
-                "kind": "draft",
-                "ts": ts_epoch,
-                "text": str(d.get("text") or "")[:300],
-                "ref_id": d.get("id"),
-                "draft_kind": d.get("kind", ""),
-            })
-
-        # § Salience gating (2026-05-15). Each emission scored = kind_weight
-        # × age_decay; substrate sync_regime sets a floor (PROTECT curates
-        # aggressively, FLOW lets more through). Filter + sort by salience
-        # — not pure recency. Recency contributes via the age-decay term.
-        # `salience_floor` overrides the substrate-derived floor — useful
-        # для tests / debugging / explicit «show everything» (`floor=0`).
-        import time
-        now_ts = time.time()
-        if salience_floor is not None:
-            floor = max(0.0, float(salience_floor))
-        else:
-            regime = getattr(self, "_last_sync_regime", None) or "FLOW"
-            floor = self._EMISSION_REGIME_FLOOR.get(regime, 0.05)
-        for e in out:
-            e["salience"] = round(
-                self._emission_salience(e["kind"], e["ts"], now_ts), 4,
-            )
-        # since_ts gate first (client cursor), then salience floor.
-        if since_ts is not None:
-            out = [e for e in out if e["ts"] > float(since_ts)]
-        out = [e for e in out if e["salience"] >= floor]
-        out.sort(key=lambda e: e["salience"], reverse=True)
-        return out[: max(1, int(limit))]
+        """Unified view over what substrate emits unprompted —
+        delegates к `process.emissions.collect`."""
+        from process.emissions import collect
+        return collect(
+            self, since_ts=since_ts, limit=limit,
+            salience_floor=salience_floor,
+        )
 
     def _stage_observation_draft(self, obs: Any) -> int | None:
         """Stage a biological-antenna observation as a workspace draft —
-        the substrate's outside-view pattern becomes user-approvable rather
-        than a silent emission. Deduped against pending drafts so a
-        re-detected pattern doesn't pile up. Returns the draft id, or None
-        if skipped (empty text / duplicate) or staging failed.
-        """
-        from memory.workspace import pending
-        text = (getattr(obs, "text", "") or "").strip()
-        if not text:
-            return None
-        if any(n.text == text for n in pending(self.graph)):
-            return None
-        try:
-            return self.stage_draft(
-                text,
-                kind="observation_suggestion",
-                reason=f"biological_antenna:{getattr(obs, 'kind', 'observation')}",
-            )
-        except Exception:
-            return None
+        delegates к `process.emissions.stage_observation_draft`."""
+        from process.emissions import stage_observation_draft
+        return stage_observation_draft(self, obs)
 
     def route_chat_intent(self, text: str) -> dict[str, Any]:
         """Intent prefilter (Phase 3f) — classify chat text + take the light
