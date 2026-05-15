@@ -25,7 +25,7 @@
 
 ---
 
-## Post-merger consolidation — checklist (2026-05-14)
+## Post-merger consolidation — checklist
 
 V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
@@ -35,8 +35,12 @@ V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / n
 - [x] **V1 port audit** (2026-05-14) — 9 grey-area items в § V1 port
       audit ниже; 3 top-tier ported 2026-05-15 (#9 / #2 / #4); #1
       active (DECIDE). `v1/` runtime-safe to delete.
-- [ ] **Logic audit** — read V2 surface, где merger over-complicated,
-      где primitive does simpler. `feedback_v2_anti_bloat` retrospective.
+- [x] **Logic audit** (2026-05-15, `caa4548`) — 7 findings в
+      `planning/logic-audit-20260515.md`. Litmus passes на surface
+      level; **Runtime = implicit god-object** (3332 LOC, 70+ methods,
+      sequencer для cross-subsystem coordination). Recommended
+      sequence D→F→G→E→A→B would drop Runtime к ~2400 LOC. Quick
+      wins not applied — explicit decision needed per item.
 
 **UI** (per § Unifying principle + § Emission)
 - [x] **Metrics-tab redo** (2026-05-15) — 8 sections, chip-trim 10→4,
@@ -85,7 +89,7 @@ V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / n
 
 ---
 
-## Unifying principle — substrate as single source (2026-05-14)
+## Unifying principle — substrate as single source
 
 Emerged from the Habr-articles discussion. Reframes notes #1
 (holographic), #3 (unified metrics), #5 (metrics tree) and part of #4
@@ -264,7 +268,7 @@ persistence (`/assist/chat/append` + `/history`).
 
 ---
 
-## Emission — the substrate's outward voice (2026-05-14)
+## Emission — the substrate's outward voice
 
 **Status: ✅ shipped 2026-05-15** — `Runtime.emissions` + `/api/emissions`
 + `#emissions-panel` в Assistant tab. Salience gating по sync_regime
@@ -316,7 +320,7 @@ feed is the proactive channel.
 
 ---
 
-## V1 port audit — findings (2026-05-14)
+## V1 port audit — findings
 
 Full `v1/src/` scan vs `baddle-v2/` provenance map + the merger plan's
 «What NOT to port» list. **Bottom line:** the merger was executed with
