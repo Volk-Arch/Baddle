@@ -681,6 +681,44 @@ def dmn_tpn_scale(
     )
 
 
+# LLM-sampling-param mapping for the substrate→LLM modulation port (V1 port
+# audit #9). Bounds carried over from V1 horizon.to_llm_params — (b)
+# calibrated values, treated as part of the formula not free coefficients.
+_LLM_TEMP_MIN = 0.1
+_LLM_TEMP_MAX = 1.5
+_LLM_TOP_P_MIN = 0.7
+_LLM_TOP_P_MAX = 0.95
+
+
+def substrate_llm_params(q_factor_value: float) -> dict:
+    """Substrate Q-factor → LLM sampling params (temperature / top_p).
+
+    V1-port (audit #9): V1 `horizon.to_llm_params` derived sampling params
+    от `effective_precision` (the cone metric). V2's `q_factor` (precision
+    × coherence) is the natural successor — same «острота конуса» idea с
+    coherence layer added.
+
+    Formula (V1 exact):
+      temperature = clamp(1 − Q,           [0.1, 1.5])
+      top_p       = clamp(0.5 + 0.5·Q,     [0.7, 0.95])
+
+    High Q (sharp narrow cone) → low temperature, high top_p (precise
+    sampling). Low Q (blurry / wide) → high temperature, lower top_p
+    (exploratory sampling).
+
+    Composes с § Unifying principle — temperature becomes a projection of
+    substrate state, the fourth proof of the projection-registry idea.
+    Used by `LLMGateway.chat` when `LLMConfig.substrate_modulation=True`.
+    """
+    p = max(0.0, min(1.0, float(q_factor_value)))
+    temperature = max(_LLM_TEMP_MIN, min(_LLM_TEMP_MAX, 1.0 - p))
+    top_p = max(_LLM_TOP_P_MIN, min(_LLM_TOP_P_MAX, 0.5 + 0.5 * p))
+    return {
+        "temperature": round(temperature, 3),
+        "top_p": round(top_p, 3),
+    }
+
+
 def tempo_scale(frequency_prox: dict) -> dict | None:
     """HRV carrier balance → Стабильный темп ↔ Спайки (radar axis F).
 

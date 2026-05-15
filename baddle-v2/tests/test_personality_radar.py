@@ -10,7 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from core.projections import (
-    dmn_tpn_scale, engagement_scale, focus_scale, tempo_scale,
+    dmn_tpn_scale, engagement_scale, focus_scale, substrate_llm_params,
+    tempo_scale,
 )
 
 
@@ -222,3 +223,40 @@ def test_dmn_tpn_scale_shape():
         assert key in s
     assert "Поглощённость" in s["left"]["label"]
     assert "Свободный поиск" in s["right"]["label"]
+
+
+# ── substrate_llm_params — V1-port #9 substrate→LLM modulation ────────────
+
+
+def test_substrate_llm_params_high_q_is_sharp():
+    # Q=1 (sharp focus) → low temperature, high top_p
+    p = substrate_llm_params(1.0)
+    assert p["temperature"] == 0.1
+    assert p["top_p"] == 0.95
+
+
+def test_substrate_llm_params_low_q_is_exploratory():
+    # Q=0 (blurry) → high temperature, low top_p (both clamped к bounds)
+    p = substrate_llm_params(0.0)
+    assert p["temperature"] == 1.0
+    assert p["top_p"] == 0.7   # 0.5 + 0 = 0.5, clamped к min 0.7
+
+
+def test_substrate_llm_params_mid_q():
+    p = substrate_llm_params(0.5)
+    assert p["temperature"] == 0.5
+    assert p["top_p"] == 0.75
+
+
+def test_substrate_llm_params_clamps_oob():
+    # Out-of-range Q clamped к [0, 1]
+    assert substrate_llm_params(2.0)["temperature"] == 0.1   # ≡ Q=1
+    assert substrate_llm_params(-1.0)["temperature"] == 1.0  # ≡ Q=0
+
+
+def test_substrate_llm_params_bounds():
+    # Temperature stays in [0.1, 1.5]; top_p в [0.7, 0.95] for any Q ∈ [0,1].
+    for q in [0.0, 0.25, 0.5, 0.75, 1.0]:
+        p = substrate_llm_params(q)
+        assert 0.1 <= p["temperature"] <= 1.5
+        assert 0.7 <= p["top_p"] <= 0.95

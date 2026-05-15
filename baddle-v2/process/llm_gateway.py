@@ -24,6 +24,8 @@ from core.projections import (
     activity_zone,
     balance,
     named_state,
+    q_factor,
+    substrate_llm_params,
     target_response_length,
 )
 from core.soul import Substrate
@@ -45,6 +47,12 @@ class LLMConfig:
     # Qwen3 chat template directive — suppress reasoning phase. Non-Qwen3
     # models ignore the token. Default True для local LM Studio (Qwen3-8B).
     no_think: bool = True
+    # Substrate-driven sampling — `LLMGateway.chat` computes the per-call
+    # temperature / top_p from substrate Q-factor (V1-port #9, см.
+    # core/projections.substrate_llm_params). Static `temperature` /
+    # `top_p` configs above are the fallback when this is False or no
+    # substrate is reachable (autonomic raw `_call_api` paths).
+    substrate_modulation: bool = True
 
 
 def build_state_prefix(
@@ -393,7 +401,25 @@ class LLMGateway:
             messages.extend(history)
         messages.append({"role": "user", "content": user_message})
 
-        return self._call_api(messages, max_tokens=None)
+        # Substrate-driven sampling params (V1-port #9). When enabled, the
+        # current substrate Q-factor maps к (temperature, top_p) per the
+        # V1 horizon.to_llm_params formula. Static config values are the
+        # fallback (autonomic _call_api callers + tests pass them through).
+        params_override: dict | None = None
+        if self.config.substrate_modulation:
+            try:
+                q = q_factor(
+                    substrate.posteriors,
+                    body_phases=state.body,
+                    timewave_phases=substrate.timewaves.phases(),
+                )
+                params_override = substrate_llm_params(q)
+            except Exception:
+                params_override = None  # any failure → fall back к static
+
+        return self._call_api(
+            messages, max_tokens=None, params_override=params_override,
+        )
 
     def chat_and_record(
         self,
@@ -425,19 +451,27 @@ class LLMGateway:
         self,
         messages: list[dict],
         max_tokens: int | None = None,
+        params_override: dict | None = None,
     ) -> str:
         """POST /v1/chat/completions, return assistant content.
 
         `max_tokens` overrides `self.config.max_tokens` per-call (used by A3
         substrate-derived response budget).
+
+        `params_override` (V1-port #9): per-call sampling-param overrides
+        for substrate-driven temperature / top_p. None → use static
+        config defaults. Keys honoured: `temperature`, `top_p`.
         """
+        override = params_override or {}
         url = f"{self.config.api_url.rstrip('/')}/v1/chat/completions"
         payload = {
             "model": self.config.model,
             "messages": messages,
-            "temperature": self.config.temperature,
+            "temperature": override.get("temperature", self.config.temperature),
             "max_tokens": max_tokens if max_tokens is not None else self.config.max_tokens,
         }
+        if "top_p" in override:
+            payload["top_p"] = override["top_p"]
         headers = {"Content-Type": "application/json"}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
