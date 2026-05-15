@@ -357,13 +357,18 @@ def test_reset_clears_action_log():
 
 
 def test_chat_continuation_links_turns():
-    """Two wave-only chat turns → second user_message linked `followed_by`
-    к the first (chat path wires graph.link_chat_continuation in all 3
-    branches; wave_only exercises branch 1)."""
+    """Two wave-only chat turns → second user_message linked `followed_by` к
+    the prior turn's last chat node (chat path wires link_chat_continuation
+    in all 3 branches; wave_only now persists wave_response symmetrically с
+    LLM-mode — so the «last chat node» is the wave_response, not the
+    user_message)."""
     rt = Runtime()
     rt.chat("первое сообщение", wave_only=True)
     rt.chat("второе сообщение", wave_only=True)
-    chat_nodes = [n for n in rt.graph.nodes if n.type == "user_message"]
-    assert len(chat_nodes) == 2
+    user_msgs = [n for n in rt.graph.nodes if n.type == "user_message"]
+    wave_resps = [n for n in rt.graph.nodes if n.type == "wave_response"]
+    assert len(user_msgs) == 2
+    assert len(wave_resps) >= 1
     followed = rt.graph.get_edges("followed_by")
-    assert (chat_nodes[0].id, chat_nodes[1].id) in followed
+    # Turn 2 user → links back to last chat node от turn 1 = wave_response.
+    assert (wave_resps[0].id, user_msgs[1].id) in followed

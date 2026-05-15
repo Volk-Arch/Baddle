@@ -436,16 +436,20 @@ def api_timeline():
 
 @app.route("/api/chat-history")
 def api_chat_history():
-    """Recent chat messages из graph (user_message + baddle_response)."""
+    """Recent chat messages из graph. Includes user_message + baddle_response
+    (LLM path) + wave_response (wave-only path) — все три = canonical chat
+    surface. Без wave_response чат-thread теряет реплики substrate'a в wave-
+    only mode."""
     rt = get_runtime()
     limit = int(request.args.get("limit", 50))
-    chat_types = {"user_message", "baddle_response"}
+    chat_types = {"user_message", "baddle_response", "wave_response"}
     msgs = [
         {
             "id": n.id,
             "role": "user" if n.type == "user_message" else "baddle",
             "text": n.text,
             "ts": n.created_at,
+            "wave_only": n.type == "wave_response",
         }
         for n in rt.graph.nodes
         if n.type in chat_types and n.scope != "deleted"

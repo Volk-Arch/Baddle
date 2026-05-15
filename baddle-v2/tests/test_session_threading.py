@@ -149,8 +149,12 @@ def test_chat_wave_only_records_session_turn():
     rt = Runtime()
     rt.chat("первое сообщение", wave_only=True, session_id="s1")
     indices = rt._active_sessions["s1"]
-    assert len(indices) == 1  # user node only — wave-walk has no response node
+    # Symmetric с LLM-mode (chunk A — chat-thread bubble layout): wave-only
+    # path now persists wave_response node alongside the user_message so chat-
+    # thread surface'ит обе стороны диалога одинаково.
+    assert len(indices) == 2
     assert rt.graph.get_node(indices[0]).type == "user_message"
+    assert rt.graph.get_node(indices[1]).type == "wave_response"
 
 
 def test_chat_wave_only_accumulates_across_turns():
@@ -158,9 +162,18 @@ def test_chat_wave_only_accumulates_across_turns():
     rt.chat("turn one", wave_only=True, session_id="s1")
     rt.chat("turn two", wave_only=True, session_id="s1")
     indices = rt._active_sessions["s1"]
-    assert len(indices) == 2
-    texts = [rt.graph.get_node(i).text for i in indices]
-    assert texts == ["turn one", "turn two"]
+    # 2 turns × 2 nodes (user + response) = 4 — symmetric persistence.
+    assert len(indices) == 4
+    types = [rt.graph.get_node(i).type for i in indices]
+    assert types == [
+        "user_message", "wave_response", "user_message", "wave_response",
+    ]
+    user_texts = [
+        rt.graph.get_node(i).text
+        for i in indices
+        if rt.graph.get_node(i).type == "user_message"
+    ]
+    assert user_texts == ["turn one", "turn two"]
 
 
 def test_chat_without_session_id_no_tracking():
@@ -173,8 +186,9 @@ def test_chat_separate_sessions_isolated():
     rt = Runtime()
     rt.chat("alice msg", wave_only=True, session_id="alice")
     rt.chat("bob msg", wave_only=True, session_id="bob")
-    assert len(rt._active_sessions["alice"]) == 1
-    assert len(rt._active_sessions["bob"]) == 1
+    # Each session: user + wave_response = 2.
+    assert len(rt._active_sessions["alice"]) == 2
+    assert len(rt._active_sessions["bob"]) == 2
 
 
 def test_reset_clears_active_sessions():
@@ -271,7 +285,8 @@ def test_api_chat_session_id_returns_indices(client):
     d = r.get_json()
     assert d["session_id"] == "s1"
     assert isinstance(d["session_indices"], list)
-    assert len(d["session_indices"]) == 1
+    # Symmetric chat persistence (chunk A): user_message + wave_response.
+    assert len(d["session_indices"]) == 2
 
 
 def test_api_chat_no_session_id_omits_session_keys(client):
@@ -288,7 +303,8 @@ def test_api_chat_accumulates_indices_across_calls(client):
     r = client.post("/api/chat", json={
         "text": "turn 2", "wave_only": True, "session_id": "s1",
     })
-    assert len(r.get_json()["session_indices"]) == 2
+    # 2 turns × 2 nodes each = 4.
+    assert len(r.get_json()["session_indices"]) == 4
 
 
 def test_api_chat_resume_with_prev_session_indices(client):
@@ -304,9 +320,9 @@ def test_api_chat_resume_with_prev_session_indices(client):
         "session_id": "s1", "prev_session_indices": prev,
     })
     indices = r.get_json()["session_indices"]
-    # Seeded from prev (1) + the new turn (1)
+    # Seeded from prev (2) + the new turn (2 — user + wave_response).
     assert indices[: len(prev)] == prev
-    assert len(indices) == len(prev) + 1
+    assert len(indices) == len(prev) + 2
 
 
 def test_api_chat_ignores_non_list_prev_indices(client):
@@ -315,4 +331,5 @@ def test_api_chat_ignores_non_list_prev_indices(client):
         "session_id": "s1", "prev_session_indices": "garbage",
     })
     assert r.status_code == 200
-    assert len(r.get_json()["session_indices"]) == 1
+    # user + wave_response.
+    assert len(r.get_json()["session_indices"]) == 2

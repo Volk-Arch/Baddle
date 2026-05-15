@@ -2172,6 +2172,7 @@ class Runtime:
         # memory от current position. Continuous (not discrete branches).
         # Global server-side flag override — toggle через /api/wave-mode.
         if wave_only or getattr(self, "wave_only_global", False):
+            user_nid = -1
             try:
                 user_nid = self.text_encoder.to_graph_node(
                     self.graph, text, node_type="user_message",
@@ -2179,8 +2180,6 @@ class Runtime:
                 )
                 # Chain this turn к the previous turn's last chat node
                 self.graph.link_chat_continuation(user_nid)
-                # Wave-walk has no response node — record user turn only
-                self._record_session_turn(session_id, user_nid, -1)
             except Exception:
                 pass
             # Substrate учится без LLM — ingest user message как text-bound
@@ -2199,7 +2198,23 @@ class Runtime:
                 response_text = "\n".join(f"  • {it['text']}" for it in chain)
             else:
                 response_text = "…тишина… (substrate не помнит ничего похожего)"
-            return (response_text, self.state_snapshot(), -1,
+            # Persist wave-walk output as wave_response node так chat-thread
+            # surface'ит обе стороны диалога симметрично с LLM-mode. Тишина
+            # тоже substrate's voice — persist даже когда chain пустой, чтобы
+            # session indices не плавали по count в зависимости от substrate's
+            # memory state.
+            response_nid = -1
+            try:
+                response_nid = self.text_encoder.to_graph_node(
+                    self.graph, response_text, node_type="wave_response",
+                    topic="chat", confidence=0.7,
+                    extras={"source": "wave_walk"},
+                )
+                self._tag_node_phases(response_nid)
+            except Exception:
+                response_nid = -1
+            self._record_session_turn(session_id, user_nid, response_nid)
+            return (response_text, self.state_snapshot(), response_nid,
                     wave_resonance_lines, chain)
 
         # V1-style wave-proxy first responder

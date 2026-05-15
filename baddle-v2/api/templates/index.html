@@ -177,14 +177,14 @@
         </section>
 
         <section id="emissions-panel" class="full-width">
-          <h2>Substrate говорит <span class="muted" id="emissions-meta">единый поток — chat-ответы, эмиссии, мысли</span>
+          <h2>Substrate говорит <span class="muted" id="thread-meta">диалог + эмиссии в одной timeline</span>
             <button id="emissions-mark-seen" class="icon-btn" title="Отметить прочитанным">✓</button>
           </h2>
-          <!-- Hidden compat slot — sendChat() updates the «pending»
-               meta line here; visible emission feed picks up the
-               persisted chat-reply node from /api/emissions. -->
+          <!-- Pending status — sendChat() updates this slot before the
+               server returns; chat-thread below refreshes когда reply
+               persisted. -->
           <div id="response-meta-slot" class="muted" style="font-size:11px;padding:2px 4px"></div>
-          <ul id="emissions-list" class="emissions-list"></ul>
+          <div id="chat-thread" class="chat-thread" aria-live="polite"></div>
         </section>
 
         <details id="thinking-panel" class="full-width">

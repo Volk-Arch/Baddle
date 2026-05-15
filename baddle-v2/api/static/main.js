@@ -776,7 +776,7 @@ function renderResponse(text, nodeId, waveOnly, items) {
   // Trigger a fast refresh to surface the new reply atop the feed.
   const slot = document.getElementById('response-meta-slot');
   if (slot) slot.textContent = waveOnly ? '🌊 резонанс' : '';
-  if (typeof loadEmissions === 'function') loadEmissions();
+  if (typeof loadChatThread === 'function') loadChatThread();
   // Legacy elements removed; the rest of this function ran feedback
   // buttons + wave-resonance panel that no longer exist. Bail out
   // gracefully — feedback signal capture is a future iteration on
@@ -2848,42 +2848,98 @@ function _formatEmissionAge(ts) {
   return `${Math.floor(age / 86400)}д`;
 }
 
-async function loadEmissions() {
-  const list = document.getElementById('emissions-list');
-  const meta = document.getElementById('emissions-meta');
-  if (!list) return;
+async function loadChatThread() {
+  // Chat-thread bubble layout (Assistant chunk A). Merges /api/chat-history
+  // (user + baddle turns) с /api/emissions (non-chat autonomous emissions)
+  // в one timeline sorted by ts ascending. Long convergence answers fit
+  // naturally в bubbles; emissions interspersed at their actual ts (не в
+  // parallel digest).
+  const thread = document.getElementById('chat-thread');
+  const metaEl = document.getElementById('thread-meta');
+  if (!thread) return;
   try {
-    const r = await fetch('/api/emissions?limit=20');
-    const d = await r.json();
-    const items = d.emissions || [];
-    const lastSeen = _emissionsLastSeen();
+    const [histR, emR] = await Promise.all([
+      fetch('/api/chat-history?limit=50'),
+      fetch('/api/emissions?limit=50'),
+    ]);
+    const hist = await histR.json();
+    const em = await emR.json();
+    const messages = hist.messages || [];
+    // kind=chat emissions are baddle_response/wave_response nodes —
+    // already в chat-history as role=baddle. Dedup by dropping them
+    // here (chat-history is the canonical surface для chat turns).
+    const emissions = (em.emissions || []).filter(e => e.kind !== 'chat');
+
+    // Normalize ts to epoch seconds. /api/chat-history returns ISO string
+    // (graph node created_at); /api/emissions returns float epoch. Merge
+    // needs one scale.
+    const _tsEpoch = (t) => {
+      if (typeof t === 'number') return t;
+      if (!t) return 0;
+      const ms = Date.parse(String(t));
+      return isNaN(ms) ? 0 : ms / 1000;
+    };
+
+    const items = [];
+    for (const m of messages) {
+      items.push({
+        role: m.role === 'user' ? 'user' : 'baddle',
+        text: m.text || '',
+        ts: _tsEpoch(m.ts),
+      });
+    }
+    for (const e of emissions) {
+      items.push({
+        role: 'emission',
+        kind: e.kind,
+        text: e.text || '',
+        ts: _tsEpoch(e.ts),
+      });
+    }
+    items.sort((a, b) => a.ts - b.ts);
+
     if (!items.length) {
-      list.innerHTML = '<li class="muted" style="font-size:12px;padding:6px 0">пока пусто — substrate ещё собирается</li>';
-      if (meta) meta.textContent = 'что substrate сделал пока тебя не было';
+      thread.innerHTML = '<div class="thread-empty">пока тишина — substrate ещё собирается</div>';
+      if (metaEl) metaEl.textContent = '';
       return;
     }
-    const newCount = items.filter(e => e.ts > lastSeen).length;
-    if (meta) {
-      meta.textContent = newCount > 0
-        ? `${newCount} новых · ${items.length} в фиде`
-        : `${items.length} в фиде`;
-    }
-    list.innerHTML = items.map((e) => {
-      const m = EMISSION_KIND_META[e.kind] || {emoji: '·', label: e.kind, hint: ''};
-      const isNew = e.ts > lastSeen;
-      const isChat = e.kind === 'chat';
-      // kind=chat = substrate ответил тебе → prominent. Other kinds =
-      // background voice (autonomous).
-      const text = escapeHtml(e.text || '').slice(0, isChat ? 600 : 200);
-      const cls = ['emission-row'];
-      if (isNew) cls.push('is-new');
-      if (isChat) cls.push('is-chat');
-      return `<li class="${cls.join(' ')}" title="${m.hint}">
-        <span class="emission-kind">${m.emoji} ${m.label}</span>
-        <span class="emission-text">${text}</span>
-        <span class="emission-age muted">${_formatEmissionAge(e.ts)}</span>
-      </li>`;
+
+    // Preserve scroll position if user scrolled up; stick to bottom otherwise.
+    const atBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60
+                     || thread.scrollHeight <= thread.clientHeight;
+
+    const lastSeen = _emissionsLastSeen();
+    let newEmissionCount = 0;
+
+    thread.innerHTML = items.map(it => {
+      const cls = ['thread-bubble', `role-${it.role}`];
+      let metaLabel = '';
+      if (it.role === 'user') {
+        metaLabel = 'ты';
+      } else if (it.role === 'baddle') {
+        metaLabel = '◊ baddle';
+      } else {
+        const km = EMISSION_KIND_META[it.kind] || {emoji: '·', label: it.kind, hint: ''};
+        metaLabel = `${km.emoji} ${km.label}`;
+        if (it.ts > lastSeen) { cls.push('is-new'); newEmissionCount++; }
+      }
+      const age = _formatEmissionAge(it.ts);
+      return `<div class="${cls.join(' ')}">
+        <span class="bubble-meta">${escapeHtml(metaLabel)}</span>
+        <span class="bubble-text">${escapeHtml(it.text)}</span>
+        <span class="bubble-age">${age}</span>
+      </div>`;
     }).join('');
+
+    if (metaEl) {
+      metaEl.textContent = newEmissionCount > 0
+        ? `${newEmissionCount} новых эмиссий · ${items.length} в timeline`
+        : `${items.length} в timeline`;
+    }
+
+    if (atBottom) {
+      thread.scrollTop = thread.scrollHeight;
+    }
   } catch (e) { /* idle */ }
 }
 
@@ -2891,7 +2947,7 @@ const emissionsMarkSeenBtn = document.getElementById('emissions-mark-seen');
 if (emissionsMarkSeenBtn) {
   emissionsMarkSeenBtn.addEventListener('click', () => {
     _emissionsMarkSeen(Date.now() / 1000);
-    loadEmissions();
+    loadChatThread();
   });
 }
 
@@ -2899,11 +2955,12 @@ loadLastResponse();
 loadThinkingStream();
 loadDrafts();
 loadIdeaPool();
-loadEmissions();
+loadChatThread();
 loadTools();   // tool chips под input на Assistant tab
-// Periodically refresh emissions (every 30s) — surfaces new outputs
-// without a hard page reload.
-setInterval(loadEmissions, 30000);
+// Periodically refresh chat-thread (every 30s) — surfaces new turns +
+// autonomous emissions without a hard reload. Event-driven refresh hooks
+// below catch faster paths.
+setInterval(loadChatThread, 30000);
 refreshState();
 refreshLlmStatus();
 refreshSaveStatus();
@@ -2933,10 +2990,19 @@ eventBus.on('wave_event', () => loadThinkingStream());
 eventBus.on('intervention', () => loadThinkingStream());
 eventBus.on('spontaneous', () => loadThinkingStream());
 
+// Chat-thread refresh on emission-firing events — thread picks up new
+// autonomous voice within a tick (без ждать 30s poll). Each handler also
+// keeps its own subsystem refresh (loadThinkingStream / loadDrafts) so
+// chunk A is purely additive.
+eventBus.on('spontaneous', () => loadChatThread());
+eventBus.on('biological_antenna', () => loadChatThread());
+eventBus.on('think_complete', () => loadChatThread());
+eventBus.on('idea_cultivated', () => loadChatThread());
+
 // Workspace drafts — substrate stages an observation as a user-approvable
 // draft. Event-driven (workspace_draft SSE); slow safety poll catches the
 // initial-load race + missed events.
-eventBus.on('workspace_draft', () => loadDrafts());
+eventBus.on('workspace_draft', () => { loadDrafts(); loadChatThread(); });
 setInterval(() => { loadDrafts(); }, 20000);
 
 // Poll cortical activation circle every 400ms when Wave tab visible.
