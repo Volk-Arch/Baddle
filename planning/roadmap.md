@@ -285,7 +285,7 @@ each needs an explicit keep/drop call so nothing vanishes silently.
   probe/score/refine, drop the chem-blend.
 
 ### 2. `memory/graph_logic.py:score_action_candidates` — per-action-variant RL readout
-**Confidence: MEDIUM (VERIFIED) · Action: PORT — highest priority**
+**Status: ✅ DONE** (`6698988`, 2026-05-15) · Confidence: MEDIUM (VERIFIED)
 - **What:** given an `action_kind` + variants (e.g. `sync_seeking` tones
   caring / ambient / curious / …), scans closed action→outcome pairs and
   returns `{variant: mean −delta_sync_error}` — *which response variant
@@ -405,9 +405,9 @@ each needs an explicit keep/drop call so nothing vanishes silently.
   `_call_api` honours `params_override`. Static config remains the
   fallback. 5 tests, 1155 passing.
 
-**Recommended order:** **#9 ✅** · #2 (port — RL readout, clearest gap
-remaining) → #1 (decide) → #4 (quick check) → #3 / #5–8 (note/defer).
-None block the `v1/` deletion or the move-to-root — but settle #1 + #2
+**Recommended order:** **#9 ✅** · **#2 ✅** · #1 (decide — chem-blend
+paradigm caveat) · #4 (quick check) · #3 / #5–8 (note/defer). None
+block the `v1/` deletion or the move-to-root — but settle #1
 first.
 
 ---
