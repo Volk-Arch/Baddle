@@ -357,20 +357,21 @@ Features still open on top of the source:
 - **UI** — surface `/api/resonant/time` somewhere (composes with the UI
   redo + metrics tree above).
 
-### J. Idea cultivation — ✅ MVP DONE (`3568c61`, 2026-05-15)
+### J. Idea cultivation — ✅ DONE (full mode, 2026-05-15)
 Drop a raw idea → substrate develops it through `hybrid_think` → result
-lands as a workspace draft. Pure composition над existing infra —
-`Runtime.cultivate_idea` + `POST /api/idea` + `GET /api/idea/pool` + UI
-«Идеи» panel в Goals tab.
+lands as a workspace draft. Pure composition над existing infra.
 
-- ✅ **Entry point** — UI input + `/api/idea` seeding `raw_idea` /
-  `topic='idea_pool'` graph node, phase-stamped.
-- ✅ **Cultivation** — on-demand via «Развей» button (`hybrid_think`).
-- ✅ **Surface** — final_text staged as workspace draft (Phase 3d).
-  Seed `cultivated_into` edge + `cultivation_draft_id` linkage.
-- 🟡 **Autonomous picker** (deferred) — curiosity / DMN / REM hook
-  that picks pending pool seeds during idle ticks. Pool listing already
-  filters `pending=1`; just need the tick-loop wire.
+- ✅ **Entry point** (`3568c61`) — UI «Идеи» в Goals tab + `/api/idea`
+  + `/api/idea/pool`. Seed: `raw_idea` node, `topic='idea_pool'`,
+  phase-stamped.
+- ✅ **On-demand cultivation** — «Развей» button → `hybrid_think`.
+  Surface — staged as workspace draft (Phase 3d). Seed `cultivated_into`
+  edge + `cultivation_draft_id` linkage.
+- ✅ **Autonomous picker** — tick-loop hook (curiosity-gated, 10 min
+  cooldown) picks oldest pending pool seed, cultivates via
+  `cultivate_idea(seed_id=…)`. The «inversion» — substrate работает
+  through the backlog itself. `_pick_pool_seed()` FIFO over pending
+  seeds.
 
 ---
 
