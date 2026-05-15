@@ -369,6 +369,101 @@ function renderNeurochemRadar(s) {
   }
 }
 
+// Personality radar — 6 bipolar scales (Wave 1: A wired from balance_scales,
+// B/C/D/E/F placeholders). См. memory/project_personality_radar_axes_20260515.
+// Labels = personality-style; clinical terms forbidden in UI per
+// feedback_adhd_modeling + precision_map docstring «direction shift, not
+// diagnosis».
+const PERSONALITY_AXES = [
+  { key: 'truth_source',
+    label: 'A · Концептуалист ↔ Сенсорик',
+    left:  { text: 'Концептуалист', sub: 'priors доминируют' },
+    right: { text: 'Сенсорик', sub: 'сигналы доминируют' },
+    source: 'balance_scales' },
+  { key: 'tpn_dmn',
+    label: 'B · Поглощённость ↔ Свободный поиск',
+    left:  { text: 'Поглощённость задачей', sub: 'TPN bias' },
+    right: { text: 'Свободный поиск', sub: 'DMN bias' },
+    source: 'pending',
+    note: 'нужен metric DMN-dwell + task-hold' },
+  { key: 'engagement',
+    label: 'C · Активность ↔ Покой',
+    left:  { text: 'Активность', sub: 'Σ precision high' },
+    right: { text: 'Покой', sub: 'precision flat' },
+    source: 'pending',
+    note: 'precision_map total — следующая волна' },
+  { key: 'agency',
+    label: 'D · Своя ось ↔ Внешняя',
+    left:  { text: 'Свои приоритеты', sub: 'self-driven' },
+    right: { text: 'Внешняя ось', sub: 'other-driven' },
+    source: 'pending',
+    note: 'есть в balance_scales — wire в следующей волне' },
+  { key: 'q_factor',
+    label: 'E · Фокус ↔ Многомерность',
+    left:  { text: 'Фокус', sub: 'узкий конус' },
+    right: { text: 'Многомерность', sub: 'широкий спектр' },
+    source: 'pending',
+    note: 'Q-factor surfaced, нужна bipolar projection' },
+  { key: 'tempo',
+    label: 'F · Стабильный темп ↔ Спайки',
+    left:  { text: 'Стабильный темп', sub: 'tonic' },
+    right: { text: 'Спайки', sub: 'phasic' },
+    source: 'pending',
+    note: 'HRV frequency_regime — derive bipolar' },
+];
+
+function renderPersonalityRadar(s) {
+  const root = document.getElementById('personality-scales');
+  if (!root) return;
+  const byKey = {};
+  for (const sc of (s.balance_scales || [])) byKey[sc.key] = sc;
+  root.innerHTML = PERSONALITY_AXES.map((ax) => {
+    const live = ax.source === 'balance_scales' ? byKey[ax.key] : null;
+    return renderPersonalityAxis(ax, live);
+  }).join('');
+}
+
+function renderPersonalityAxis(ax, live) {
+  if (!live) {
+    return `
+      <div class="personality-axis pending">
+        <div class="axis-header">
+          <span class="axis-label">${ax.label}</span>
+          <span class="axis-note muted">${escapeHtml(ax.note || 'TBD')}</span>
+        </div>
+        <div class="axis-bar">
+          <span class="pole left muted">${ax.left.text}</span>
+          <div class="bar-track"><div class="bar-center"></div></div>
+          <span class="pole right muted">${ax.right.text}</span>
+        </div>
+      </div>`;
+  }
+  const position = typeof live.position === 'number' ? live.position : 0;
+  // position [-1, +1] → marker offset [0, 100]%
+  const markerLeftPct = ((position + 1) / 2) * 100;
+  const dominantSide = live.dominant_side || 'balanced';
+  const advice = live.advice || '';
+  return `
+    <div class="personality-axis live" title="${escapeHtml(advice)}">
+      <div class="axis-header">
+        <span class="axis-label">${ax.label}</span>
+        <span class="axis-position ${dominantSide}">${position.toFixed(2)}</span>
+      </div>
+      <div class="axis-bar">
+        <span class="pole left ${dominantSide === 'left' ? 'active' : ''}">
+          ${ax.left.text}<span class="pole-sub muted">${ax.left.sub}</span>
+        </span>
+        <div class="bar-track">
+          <div class="bar-center"></div>
+          <div class="bar-marker ${live.balanced ? 'balanced' : ''}" style="left:${markerLeftPct.toFixed(1)}%"></div>
+        </div>
+        <span class="pole right ${dominantSide === 'right' ? 'active' : ''}">
+          ${ax.right.text}<span class="pole-sub muted">${ax.right.sub}</span>
+        </span>
+      </div>
+    </div>`;
+}
+
 const CHIP_TOOLTIPS = {
   named_state: {
     flow: 'flow — DA·NE high, 5HT·GABA low — sustained engagement',
@@ -514,6 +609,7 @@ function renderState(s) {
 
   renderCone(s);
   renderNeurochemRadar(s);
+  renderPersonalityRadar(s);
 
   const chem = document.getElementById('chem-bars');
   if (chem) chem.innerHTML = CHEM_NAMES.map((n, i) => renderBar(n, s.chem[i], s.posteriors[n], '')).join('');
