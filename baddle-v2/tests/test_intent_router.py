@@ -86,10 +86,11 @@ def test_route_command_picks_tool():
 
 
 def test_route_chat_no_side_effect():
+    from memory.workspace import pending
     rt = Runtime()
     result = rt.route_chat_intent("как дела?")
     assert result == {"intent": "chat"}
-    assert rt.pending_drafts() == []
+    assert pending(rt.graph) == []
 
 
 # ── /api/chat intent prefilter ────────────────────────────────────────────

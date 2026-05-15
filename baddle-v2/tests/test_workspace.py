@@ -274,18 +274,24 @@ def test_commit_draft_returns_none_for_non_draft():
     assert rt.commit_draft(999) is None
 
 
-def test_discard_draft_wrapper():
+def test_workspace_discard_after_runtime_stage():
+    """Integration: Runtime.stage_draft → memory.workspace.discard (Runtime's
+    `discard_draft` wrapper dropped 2026-05-15 per logic audit finding E)."""
+    from memory.workspace import discard
     rt = Runtime()
     did = rt.stage_draft("draft to drop")
-    assert rt.discard_draft(did) is True
+    assert discard(rt.graph, did) is True
     assert rt.graph.get_node(did).scope == "deleted"
 
 
-def test_pending_drafts_returns_json_safe_dicts():
+def test_pending_json_returns_dicts():
+    """`memory.workspace.pending_json` returns JSON-safe dicts for the UI
+    surface (replaces dropped `Runtime.pending_drafts` wrapper)."""
+    from memory.workspace import pending_json
     rt = Runtime()
     rt.stage_draft("first", reason="r1")
     rt.stage_draft("second")
-    drafts = rt.pending_drafts()
+    drafts = pending_json(rt.graph)
     assert len(drafts) == 2
     assert drafts[0]["text"] == "first"
     assert drafts[0]["reason"] == "r1"
@@ -430,18 +436,20 @@ def test_stage_observation_draft_reason_includes_kind():
 
 
 def test_stage_observation_draft_dedups_pending():
+    from memory.workspace import pending_json
     rt = Runtime()
     first = rt._stage_observation_draft(_observation())
     second = rt._stage_observation_draft(_observation())  # same text
     assert first is not None
     assert second is None
-    assert len(rt.pending_drafts()) == 1
+    assert len(pending_json(rt.graph)) == 1
 
 
 def test_stage_observation_draft_redrafts_after_discard():
+    from memory.workspace import discard
     rt = Runtime()
     first = rt._stage_observation_draft(_observation())
-    rt.discard_draft(first)
+    discard(rt.graph, first)
     # No longer pending → same observation can be re-staged
     assert rt._stage_observation_draft(_observation()) is not None
 
@@ -475,7 +483,8 @@ def test_tick_antenna_observation_becomes_draft():
 
     rt.tick(1)
 
-    drafts = rt.pending_drafts()
+    from memory.workspace import pending_json
+    drafts = pending_json(rt.graph)
     assert len(drafts) == 1
     assert drafts[0]["kind"] == "observation_suggestion"
     assert drafts[0]["reason"] == "biological_antenna:balance_drift"

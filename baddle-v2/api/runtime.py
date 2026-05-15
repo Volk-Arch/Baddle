@@ -2694,16 +2694,11 @@ class Runtime:
         self._tag_node_phases(nid)
         return nid
 
-    def discard_draft(self, draft_id: int) -> bool:
-        """Discard a workspace draft (soft-delete). Returns False if
-        `draft_id` is not a pending draft."""
-        from memory.workspace import discard
-        return discard(self.graph, draft_id)
-
-    def pending_drafts(self) -> list[dict[str, Any]]:
-        """JSON-safe drafts awaiting review — UI pending-cards surface."""
-        from memory.workspace import draft_to_dict, pending
-        return [draft_to_dict(n) for n in pending(self.graph)]
+    # `discard_draft` / `pending_drafts` wrappers dropped 2026-05-15
+    # (logic audit finding E). Callers use `memory.workspace.discard` +
+    # `memory.workspace.pending_json` directly. `stage_draft` /
+    # `commit_draft` wrappers stay — they add embedding + phase-tagging
+    # which is Runtime concern.
 
     # ── § Emission feed — substrate's outward voice ─────────────────────
     # Logic lives в `process/emissions.py` (extracted 2026-05-15 per

@@ -1124,7 +1124,8 @@ def api_chat_feedback():
 def api_workspace_pending():
     """Drafts awaiting user review — staged observations not yet committed
     к the active graph. UI surfaces these as Confirm/Discard cards."""
-    return jsonify({"drafts": get_runtime().pending_drafts()})
+    from memory.workspace import pending_json
+    return jsonify({"drafts": pending_json(get_runtime().graph)})
 
 
 @app.route("/api/workspace/stage", methods=["POST"])
@@ -1173,7 +1174,8 @@ def api_workspace_discard():
     if draft_id is None:
         return jsonify({"error": "draft_id required"}), 400
     rt = get_runtime()
-    if not rt.discard_draft(int(draft_id)):
+    from memory.workspace import discard
+    if not discard(rt.graph, int(draft_id)):
         return jsonify({"ok": False, "error": "not a pending draft"}), 404
     try:
         rt.save()

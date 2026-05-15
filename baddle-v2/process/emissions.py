@@ -158,7 +158,8 @@ def collect(
         })
 
     # 4. Pending workspace drafts — observation-suggestion path
-    for d in rt.pending_drafts():
+    from memory.workspace import pending_json
+    for d in pending_json(rt.graph):
         ts_epoch = _iso_to_epoch(d.get("staged_at") or "") or 0.0
         out.append({
             "kind": "draft",

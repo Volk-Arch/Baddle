@@ -71,6 +71,12 @@ def pending(graph: ActionGraph) -> list[Node]:
     return [n for n in graph.nodes if n.scope == WORKSPACE_SCOPE]
 
 
+def pending_json(graph: ActionGraph) -> list[dict[str, Any]]:
+    """Drafts awaiting review as JSON-safe dicts — `pending` mapped через
+    `draft_to_dict`. Convenience for API / UI surfaces."""
+    return [draft_to_dict(n) for n in pending(graph)]
+
+
 def commit(
     graph: ActionGraph,
     draft_id: int,
