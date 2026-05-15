@@ -24,18 +24,26 @@ const STATE_EMOJI = {
   insight:  '✨',
 };
 
-// Live «о чём думает substrate» status (Assistant chunk B). Three signals
-// drive the meta line — most recent within window wins:
-//   - think_iteration SSE (hybrid_think convergence) → «◊ сходится»
-//   - think_complete SSE → «◊ сошёлся» (flash)
-//   - spontaneous SSE (z-score recall) → «◊ в резонансе: «...»»
-// Default (no recent activity) → «◊ слушаю».
+// Live «о чём думает substrate» status (Assistant chunks B + wave-UI-fix).
+// Surfaces both **event-driven** state и **continuous** wave signal (fix
+// для wave UI discretization paradigm leak, см. memory
+// `project_wave_discretized_ui_20260515`). Option 3: chat-thread =
+// discrete artifacts, strip-meta + avatar = continuous channel.
+//
+// Cascade (most recent within window wins):
+//   - think_iteration SSE → «◊ сходится... N ит.» (LLM convergence)
+//   - think_complete SSE  → «◊ сошёлся» (flash)
+//   - wave_event recall   → «◊ резонанс: «text»» (cortical recall path)
+//   - spontaneous SSE     → «◊ в резонансе: «text»» (z-score outlier)
+//   - fall-back: regime-honest tone · live cortical coherence value
 const _threadActivity = {
   lastThinkIteration: 0,
   lastIterCount: 0,
   lastThinkComplete: 0,
   lastSpontaneous: 0,
   lastSpontaneousText: '',
+  lastWaveRecall: 0,
+  lastWaveRecallText: '',
 };
 
 function updateThreadStatus(s) {
@@ -50,8 +58,19 @@ function updateThreadStatus(s) {
   nameEl.textContent = named;
   nameEl.style.color = STATE_COLORS[named] || '';
 
+  // Live cortical coherence — continuous channel. Surfaced inline в the
+  // idle fall-back; high/low get qualitative tag.
+  const coh = (s.cortical && typeof s.cortical.coherence === 'number')
+    ? s.cortical.coherence : null;
+  const cohTag = (c) => {
+    if (c === null) return '';
+    if (c >= 0.75) return `когерентно ${c.toFixed(2)}`;
+    if (c >= 0.45) return `coh ${c.toFixed(2)}`;
+    return `разлажено ${c.toFixed(2)}`;
+  };
+
   const now = Date.now();
-  let meta = '◊ слушаю';
+  let meta = '';
   let cls = '';
   if (now - _threadActivity.lastThinkIteration < 2500) {
     const n = _threadActivity.lastIterCount;
@@ -60,20 +79,29 @@ function updateThreadStatus(s) {
   } else if (now - _threadActivity.lastThinkComplete < 3500) {
     meta = '◊ сошёлся';
     cls = 'is-complete';
+  } else if (now - _threadActivity.lastWaveRecall < 5000
+             && _threadActivity.lastWaveRecallText) {
+    const snippet = _threadActivity.lastWaveRecallText.slice(0, 70);
+    meta = `◊ резонанс: «${snippet}»`;
+    cls = 'is-resonance';
   } else if (now - _threadActivity.lastSpontaneous < 6000
              && _threadActivity.lastSpontaneousText) {
     const snippet = _threadActivity.lastSpontaneousText.slice(0, 70);
     meta = `◊ в резонансе: «${snippet}»`;
     cls = 'is-resonance';
   } else {
-    // Quiet substrate — derive an honest tone от sync_regime instead of
-    // a fake static «listening». PROTECT/CONFESS уже have curtailed
-    // emission floor; show that here too.
+    // Quiet substrate — regime-honest tone PLUS continuous coherence
+    // signal. Substrate is always doing something в wave space — the
+    // numeric ticker surfaces «what's it like inside» вместо fake
+    // static «listening».
     const regime = s.sync_regime || 'FLOW';
-    if (regime === 'PROTECT') meta = '◊ оберегается';
-    else if (regime === 'CONFESS') meta = '◊ замедляется к тебе';
-    else if (regime === 'REST') meta = '◊ отдыхает';
-    else meta = '◊ слушаю';
+    let tone;
+    if (regime === 'PROTECT') tone = '◊ оберегается';
+    else if (regime === 'CONFESS') tone = '◊ замедляется к тебе';
+    else if (regime === 'REST') tone = '◊ отдыхает';
+    else tone = '◊ слушаю';
+    const tag = cohTag(coh);
+    meta = tag ? `${tone} · ${tag}` : tone;
   }
   metaEl.textContent = meta;
   metaEl.className = 'strip-meta' + (cls ? ' ' + cls : '');
@@ -2961,6 +2989,16 @@ eventBus.on('think_complete', () => {
 eventBus.on('spontaneous', (em) => {
   _threadActivity.lastSpontaneous = Date.now();
   _threadActivity.lastSpontaneousText = (em && em.text) ? String(em.text) : '';
+});
+// Wave-recall — cortical resonator's recall event (coherence-driven,
+// distinct mechanism от spontaneous z-score path). Surfaces в strip-meta
+// как «◊ резонанс: «text»». Restores continuous wave UI presence per
+// option 3 of `project_wave_discretized_ui_20260515`.
+eventBus.on('wave_event', (e) => {
+  if (e && e.event_kind === 'recall' && e.text) {
+    _threadActivity.lastWaveRecall = Date.now();
+    _threadActivity.lastWaveRecallText = String(e.text);
+  }
 });
 
 // Workspace drafts — substrate stages an observation as a user-approvable
