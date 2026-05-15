@@ -57,9 +57,11 @@ appetite. Endgame `git rm -r v1/...` + push to origin still pending.
     chips relocated к «Key state» section · dead `flavor-panel` removed
     · `posteriors-trail` cold-start fixed · 2 cones disambiguated
     («Resonator field» / «Aperture cone — NE-driven»).
-  - 🟡 Wave tab redo (not yet started) — 2 cones could fully merge later;
-    memory timeline/constellation pair could share section. Lower
-    priority — Wave tab is already focused.
+  - ✅ Wave-tab first pass (2026-05-15) — same metrics-section pattern,
+    4 named sections: **Резонатор** (cortical + cone + phase coherence)
+    · **Связи** (coupling W heatmap) · **Память** (timeline +
+    constellation pair) · **Вход** (book ingest). No panels removed;
+    no behavior change.
   - 🟡 Assistant/Goals tabs — no current changes. Consider if «emission
     feed» (§ Emission) lands as front page of Assistant.
 - **Metrics tree.** State is scattered across chips/panels — build a
