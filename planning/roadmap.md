@@ -25,59 +25,44 @@
 
 ---
 
-## Post-merger consolidation — Igor's notes (2026-05-14)
+## Post-merger consolidation — checklist (2026-05-14)
 
-V3 merger done. Igor's backlog for what's next — unordered, pick by
-appetite. Endgame `git rm -r v1/...` + push to origin still pending.
+V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 **Cleanup / consolidation**
-- **Move V2 → repo root.** `baddle-v2/` becomes the project. The bigger
-  version of the endgame (`git rm -r v1/...` then relocate). Deliberate,
-  one go — `docs/` stays.
-- **V1 port audit.** ✅ DONE 2026-05-14 — `v1/src/` scan (114 files),
-  9 grey-area items in § **V1 port audit findings** below; 3 top-tier
-  PORTed in 2026-05-15 session (#9, #2, #4), only #1 (DECIDE) remains
-  active. V1 runtime-safe to delete (zero imports от `baddle-v2/`).
-- **Logic audit.** Read the whole V2 surface — where the merger
-  over-complicated, where a primitive does it simpler, where a concept
-  got implemented wrong. A `feedback_v2_anti_bloat` retrospective.
+- [ ] **Move V2 → repo root** — `baddle-v2/` becomes the project;
+      `git rm -r v1/...` then relocate. `docs/` stays.
+- [x] **V1 port audit** (2026-05-14) — 9 grey-area items в § V1 port
+      audit ниже; 3 top-tier ported 2026-05-15 (#9 / #2 / #4); #1
+      active (DECIDE). `v1/` runtime-safe to delete.
+- [ ] **Logic audit** — read V2 surface, где merger over-complicated,
+      где primitive does simpler. `feedback_v2_anti_bloat` retrospective.
 
-**UI**
-- **Full UI redo, V1-style layout** — ✅ first passes landed 2026-05-15:
-  Metrics-tab sectioning, Wave-tab sectioning, Assistant front page =
-  emission feed. Remaining: Goals tab redo if needed, mobile
-  responsiveness, salience-based ranking iterations.
-- **Metrics tree** — falls out of § Unifying principle (the tree IS the
-  projection structure made visible).
+**UI** (per § Unifying principle + § Emission)
+- [x] **Metrics-tab redo** (2026-05-15) — 8 sections, chip-trim 10→4,
+      dead flavor removed, 2 cones disambiguated.
+- [x] **Wave-tab redo** (2026-05-15) — 4 sections (Резонатор / Связи /
+      Память / Вход).
+- [x] **Assistant front page = emission feed** (2026-05-15) — between
+      avatar и input; last-seen cursor; salience gating.
+- [ ] **Goals tab redo** — current functional; revisit if needs surface.
+- [ ] **Metrics tree** — falls out of § Unifying principle.
 
 **Concept clarity (→ docs/)**
-- **Role map.** Write the pipeline out: Human → Wave enriches the query →
-  LLM → Wave → Human, + Wave stores memory + computes metrics. One doc,
-  each component's role explicit.
-- **Autonomy framing.** baddle is autonomous — the metrics shown are ITS
-  state, not the user's. The user only *pushes* it; the meaningful
-  quantity is the *vector* of where the user pushes — **direction AND
-  rhythm**: when / how often / in what bursts the user interacts is part
-  of the push, not just what they say. A behavioural-sequence signal,
-  distinct from semantic content (per the Article-2 «client = vector»
-  read) — composes with the timewave-source. Sharpens the companion
-  paradigm (`project_philosophy_3branches` + companion memory).
-- **Positioning — protocol vs app.** Vision: Baddle = a *protocol*
-  between human and any LLM — the layer you route through everywhere, it
-  remembers you. Architecturally consistent already (LLM is peripheral /
-  swappable — `LLMConfig`, `/api/config`). But «protocol» is aspirational
-  — current Baddle is «an app whose core is the substrate». The protocol
-  form (middleware in any client) is a *different product surface* and
-  raises the validation bar (must be invisibly-good — fast, reliable,
-  never in the way). Near-term: prove the substrate's value in app-form
-  first. Local LLM is a *feature*, not a compromise — it forces the
-  substrate to carry the value; keep it the permanent baseline (A/B vs a
-  big paid LLM measures the substrate's actual contribution).
+- [ ] **Role map** — pipeline doc: Human → Wave → LLM → Wave → Human +
+      Wave stores memory + computes metrics. One doc, components explicit.
+- [ ] **Autonomy framing doc** — baddle is autonomous; metrics shown
+      are ITS state, не user's. User's *push* = vector (direction +
+      rhythm — when / how often / в каких бёрстах). Composes с
+      timewave-source. Sharpens companion paradigm.
+- [ ] **Positioning — protocol vs app** — Vision: Baddle = protocol
+      между человеком и any LLM. Near-term: prove value app-form first;
+      protocol = different product surface (must be invisibly-good).
+      Local LLM = feature не compromise (forces substrate to carry value).
 
 **Testing**
-- **Human-double tests.** Beyond unit tests — a synthetic user that
-  replays a week of realistic usage end-to-end. Catches integration
-  drift the unit suite misses.
+- [ ] **Human-double tests** — synthetic user replays week-of-usage
+      end-to-end; catches integration drift unit suite misses.
 
 ---
 
@@ -126,6 +111,14 @@ enforcing — see § **Emission** below.
 
 ## Emission — the substrate's outward voice (2026-05-14)
 
+**Status: ✅ shipped 2026-05-15** — `Runtime.emissions` + `/api/emissions`
++ `#emissions-panel` в Assistant tab. Salience gating по sync_regime
+(FLOW 0.05 floor → PROTECT 0.25). The paradigm explanation below is
+**reference doc, не open action items** — kept так что future sessions
+have context if iterations needed.
+
+---
+
 The 4th verb (perturb → evolve → project → **emit**) — and the one that
 needs *developing*, not just enforcing. It is also, per the «why would a
 user return» discussion, **the product surface that creates the return
@@ -166,10 +159,6 @@ the antenna, spontaneous recall, the briefing — into one outgoing voice.
 emission — the substrate speaking unprompted. Keep the distinction: the
 feed is the proactive channel.
 
-**✅ Landed 2026-05-15** — `Runtime.emissions` + `/api/emissions` +
-`#emissions-panel`. Salience gating by sync_regime (FLOW 0.05 floor →
-PROTECT 0.25). Detail в memory + commit history.
-
 ---
 
 ## V1 port audit — findings (2026-05-14)
@@ -185,131 +174,93 @@ explicit drop list (21 detectors, `nand`, `cognitive_loop`,
 retains `v1/` regardless, so none of the below *blocks* deletion — but
 each needs an explicit keep/drop call so nothing vanishes silently.
 
-9 grey-area items. **3 top-tier ported 2026-05-15** (#9 substrate→LLM
-modulation · #2 score_action_candidates · #4 wave_proxy Roles 4&5 —
-see git log). Only **#1** active; #3 + #5-#8 deferred/note.
+9 grey-area items. None block `v1/` deletion or move-to-root.
 
-### 1. `transfer/analogies.py` + `transfer/refine.py` — analogy probe/refine UX
-**Confidence: MEDIUM · Action: DECIDE (keep paradigm-neutral part / drop)**
-- **What:** on sync deficit V1 probes user with an analogy question,
-  scores answer's resonance (embedding cos-sim vs target-state seed),
-  AND blends chem toward target. `refine.py` reformulates rejected
-  responses through user's known patterns. `/analogy/answer` endpoint
-  + 16-question library (V1 W16.2 / W16.5).
-- **Paradigm caveat:** «blend chem toward target» writes к *user-side*
-  resonator → incompatible с V2 single-resonator companion paradigm.
-  But probe-question + resonance-scoring + response-refinement *pattern*
-  is paradigm-neutral.
-- **Action:** keep-or-drop decision. If kept, port only the neutral
-  probe/score/refine, drop the chem-blend.
+- [x] **#9 substrate→LLM modulation** (2026-05-15) — `substrate_llm_params(q_factor)`
+- [x] **#2 score_action_candidates** (2026-05-15) — per-variant RL readout
+- [x] **#4 wave_proxy Roles 4 & 5** (2026-05-15) — chronological + time-anchored
+- [ ] **#1 transfer/analogies + refine** — DECIDE (paradigm caveat ниже)
+- [-] **#3 LoopCalibration** — deferred-with-V4 loop engine
+- [-] **#5 simulate_text / generator.rollout** — DECIDE if playground wanted (likely cut)
+- [-] **#6 event_compressor.py** — revisit с candidate H (long-term HRV history)
+- [-] **#7 force_synthesize_top + solved_archive** — confirm subsumed by Cognitive Engine `_finalize`
+- [-] **#8 patterns/suggestions/recurring** — V2 covers shape; weekday×category detector unported, couples с metrics-tree
 
-### Deferred / note (#3 + #5–#8)
+### Detail on #1 (the active DECIDE)
 
-- **#3 `loop_engine.LoopCalibration`** — Welford per-loop weights tied
-  к the full 5-loop engine (deferred к «V4» per merger plan). Note as
-  deferred-with-V4.
-- **#5 `simulate_text` / `generator.rollout`** — «what if I say X?»
-  playground. No V2 equivalent. DECIDE if wanted (likely intentional cut).
-- **#6 `event_compressor.py`** — HRV event-based compression
-  (100–1000× log reduction). V1 doc itself says rolling buffer
-  «достаточно». Revisit if long-term HRV history matters (couples с
-  candidate H daily-summary).
-- **#7 `force_synthesize_top` + `solved_archive`** — tied к dropped
-  `cognitive_loop`/`nand` + goal-FSM; `_finalize` in Cognitive Engine
-  arguably subsumes. CONFIRM subsumed, else note dropped.
-- **#8 `patterns.py` + `suggestions.py` + `recurring.py` / `plans.py`**
-  — weekday-pattern detector; V2 covers the *shape* via workspace-draft
-  + briefing + goals; specific weekday×category detector unported.
-  Couples с metrics-tree / candidate H.
+V1 `transfer/analogies.py` + `transfer/refine.py`: on sync deficit
+probes user с analogy question, scores answer's resonance (embedding
+cos-sim vs target-state seed), AND blends chem toward target.
+`refine.py` reformulates rejected responses through user's known
+patterns. `/analogy/answer` endpoint + 16-question library (V1 W16.2 /
+W16.5).
 
-None of #1 / #3 / #5-#8 block the `v1/` deletion or the move-to-root.
+**Paradigm caveat:** «blend chem toward target» writes к *user-side*
+resonator → incompatible с V2 single-resonator companion paradigm. But
+probe-question + resonance-scoring + response-refinement *pattern* is
+paradigm-neutral.
+
+**Action:** keep-or-drop. If kept, port only the neutral probe/score/
+refine, drop the chem-blend.
 
 ---
 
 ## Active candidates
 
-Ordered by effort. Independent — pick любой.
+Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 
-### F. Real Polar BLE (~3-4ч · hardware-bound)
-HRV adapter wired via `/api/feedback` (HRV simulator). Real Polar:
-- Web Bluetooth API page (separate)
-- Receive RR intervals → POST `/api/sensor/hrv`
-- body[1] hr_phase updates real-time
-
-Requires Polar device + Web Bluetooth permissions UX.
-
-### G. Video / webcam input (~6-8ч)
-Webcam → cortical slot [19, 24) (reserved для video, currently empty).
-- `getUserMedia({video:true})` → MediaStreamVideoTrack
-- 1-2 Hz frames (no need 30fps)
-- Lightweight features (brightness, motion, hue, edge density) → 5-d → 5 phases
-- Display webcam tile в Assistant tab (~120px corner)
-
-### H. Daily summary / week trends (~4-5ч · embodied diary UX)
-Substrate's chem/posterior trajectory over days surfaced:
-- Daily chip — «balance avg today: 1.05»
-- Week sparklines per chem axis
-- Search by state — «показать что я читал когда balance > 1.2»
-
-Foundation для surfacing biological antenna observations.
-
-Files: `api/runtime.py` state_history buffer + `/api/metrics/daily` + Metrics tab panel.
-
-### I. Time-keyed retrieval — время как ось памяти (~3-4ч remaining)
-**Foundation DONE (`b4bcb8d`):** WaveBridge `query_timewaves` source —
-derives a node's circadian/ultradian/infradian signature от `created_at`,
-ranks by *weighted* `phase_proximity` (not shift-invariant
-`circular_similarity`). `phase_proximity` gained per-channel weights;
-`TimeWaves.phases_at` + `week_seconds_from_iso`; `Runtime.resonant_at_time`
-+ `GET /api/resonant/time`.
-
-Features still open on top of the source:
-- **Rhythmic déjà vu** — substrate спонтанно surface'ит память от «этого
-  часа суток на прошлой неделе». Circadian-резонанс как spontaneous
-  trigger (`process/spontaneous.py` — add a timewave-probe source).
-- **Rhythm-aware briefing** — morning briefing подтягивает «что ты обычно
-  делаешь в этот час» из time-keyed памяти (composes with candidate H +
-  the Phase 3f briefing).
-- **Temporal pattern surface** — «ты в это время суток читаешь физику» —
-  concrete pairing of time и content (LongPeriodObserver sees drift,
-  time-key sees the specifics).
-- **UI** — surface `/api/resonant/time` somewhere (composes with the UI
-  redo + metrics tree above).
+- [-] **F. Real Polar BLE** (~3-4ч, blocked: hardware) — Web Bluetooth
+      page, RR intervals → `POST /api/sensor/hrv`, body[1] hr_phase
+      real-time. Requires Polar device + permissions UX.
+- [ ] **G. Video / webcam input** (~6-8ч) — `getUserMedia({video})` →
+      cortical slot [19, 24) (reserved). Lightweight features
+      (brightness, motion, hue, edge density) → 5-d phases. Webcam tile
+      в Assistant tab (~120px corner).
+- [ ] **H. Daily summary / week trends** (~4-5ч · embodied diary) —
+      substrate's chem/posterior trajectory over days; daily chip
+      (balance avg), week sparklines, search by state.
+      Files: `api/runtime.py state_history buffer` + `/api/metrics/daily`
+      + Metrics-tab panel. Foundation для surfacing biological antenna.
+- [ ] **I. Time-keyed retrieval surface** (~3-4ч remaining).
+      Foundation done (`b4bcb8d` WaveBridge `query_timewaves` +
+      `Runtime.resonant_at_time`). Remaining features:
+      - Rhythmic déjà vu — spontaneous trigger в `process/spontaneous.py`
+      - Rhythm-aware briefing — pull «обычно в этот час» (composes с H)
+      - Temporal pattern surface — «в это время суток ты читаешь физику»
+      - UI — surface `/api/resonant/time` somewhere (composes с UI redo)
 
 ---
 
 ## Foundational / long-term (paradigm work)
 
-### Char-level + co-occurrence SVD encoder (~500 LOC)
-Replace sentence-transformer с pure-wave online encoding. Chars → phase
-deltas, running co-occurrence + SVD каждые N words. Cold-start poor
-(substrate learns via use). Approach: keep ST as fallback, add char-level
-parallel, A/B accuracy over use.
-
-### Full subtractive inversion (chem + posteriors)
-Currently cortical_resonator subtractive; chem + posteriors additive.
-Full inversion: chem default 1.0, posteriors → inhibition pattern,
-Langevin gradient flipped, «attractor» = «what didn't suppress».
-Months of work — defer до cortical POC validates 7+ days real use.
-
-### N>3 body phases expansion
-body[3] (breath/hr/typing) → 5-10. Real Polar adds: RSA peak / micro-rest
-/ sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
+- [ ] **Char-level + co-occurrence SVD encoder** (~500 LOC) — replace
+      sentence-transformer с pure-wave online encoding. Chars → phase
+      deltas, running co-occurrence + SVD каждые N words. Cold-start
+      poor (substrate learns via use). Approach: keep ST fallback +
+      char-level parallel, A/B accuracy over time.
+- [-] **Full subtractive inversion (chem + posteriors)** — months
+      work, defer до cortical POC validates 7+ days real use. Currently
+      cortical_resonator subtractive; chem + posteriors additive. Full
+      inversion: chem default 1.0, posteriors → inhibition pattern,
+      Langevin gradient flipped, «attractor» = «what didn't suppress».
+- [-] **N>3 body phases expansion** — blocked: hardware. body[3]
+      (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
+      sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
 
 ---
 
 ## Pending / open issues
 
-Hardware/data-dependent (need real use):
-- **Posterior real-data calibration** — 1-2 weeks daily use needed
-- **HRV breath_phase noisy при real Polar** — alternative peak detection
-- **Long-run drift validation** — 30-60min automated с metrics
-- **Cortical activation calibration** — sometimes 0/64 active after heavy chat
+Hardware / data-dependent (need real use):
+- [-] **Posterior real-data calibration** — 1-2 weeks daily use needed
+- [-] **HRV breath_phase noisy при real Polar** — alternative peak detection
+- [-] **Long-run drift validation** — 30-60min automated с metrics
+- [-] **Cortical activation calibration** — sometimes 0/64 active after heavy chat
 
 Modest scope (not core paradigm):
-- **typing_rate phase** — body[2] не extracted от keystroke timestamps (couple с UI work)
-- **Real-LLM integration tests** — currently FakeGateway, ~3ч add
-- **Path A E2E integration** — direct injection tested, не chain
+- [ ] **typing_rate phase** — body[2] не extracted от keystroke timestamps (couple с UI work)
+- [ ] **Real-LLM integration tests** — currently FakeGateway, ~3ч add
+- [ ] **Path A E2E integration** — direct injection tested, не chain
 
 ---
 
