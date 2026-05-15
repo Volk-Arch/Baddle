@@ -1406,6 +1406,105 @@ class Runtime:
         })
         return result
 
+    # ── Idea cultivation (candidate J) ───────────────────────────────────
+
+    def cultivate_idea(self, text: str, max_iter: int = 20) -> dict:
+        """Drop a raw idea + develop it через hybrid_think + surface к drafts.
+
+        Candidate J. Pipeline:
+          1. Idea pool seed — `raw_idea` node tagged `idea_pool` (caller
+             retrieves via `idea_pool()`; future autonomous cultivation
+             picks from там).
+          2. Cultivation — runs `hybrid_think(text)` synchronously. The
+             converged thought subgraph attaches via standard chain
+             (hypothesis root, children, edges).
+          3. Surface — final_text staged as a workspace draft (Phase 3d
+             pending-cards panel). User confirms or discards.
+
+        Composes на cognitive_engine (Phase 3b) + workspace (Phase 3d).
+        No new substrate primitive. Per roadmap § Candidate J.
+
+        Returns `{seed_id, draft_id, iterations, final_text, stop_reason,
+        cognitive_root_id}`. `draft_id` is None если cultivation produced
+        no converged text (LLM unavailable / early-stop).
+        """
+        text = (text or "").strip()
+        if not text:
+            return {"error": "empty idea"}
+        # 1. Seed — `raw_idea` node, idea_pool tag, cultivation_pending.
+        seed_id = self.text_encoder.to_graph_node(
+            self.graph,
+            text,
+            node_type="raw_idea",
+            topic="idea_pool",
+            confidence=0.5,
+            extras={"idea_pool": True, "cultivation_pending": True},
+        )
+        self._tag_node_phases(seed_id)
+        # 2. Cultivate. `think` returns the standard hybrid_think result.
+        result = self.think(text, max_iter=max_iter)
+        final_text = (result or {}).get("final_text") or ""
+        cognitive_root_id = (result or {}).get("root_node_id")
+        # 3. Surface — stage as draft, link seed.
+        draft_id: int | None = None
+        if final_text:
+            draft_id = self.stage_draft(
+                content=final_text,
+                kind="idea_cultivation",
+                reason=f"developed from idea «{text[:80]}»",
+                parent_id=seed_id,
+                confidence=float((result or {}).get("avg_confidence", 0.5)),
+            )
+        # Mark seed as cultivated (or attempted) — closes the pool entry.
+        seed = self.graph.get_node(seed_id)
+        if seed is not None:
+            seed.extras["cultivation_pending"] = False
+            if draft_id is not None:
+                seed.extras["cultivation_draft_id"] = int(draft_id)
+            if cognitive_root_id is not None:
+                seed.extras["cognitive_root_id"] = int(cognitive_root_id)
+                self.graph.add_edge(
+                    seed_id, int(cognitive_root_id), "cultivated_into",
+                )
+        self._emit_event("idea_cultivated", {
+            "seed_id": int(seed_id),
+            "draft_id": int(draft_id) if draft_id is not None else None,
+            "iterations": int((result or {}).get("iterations", 0)),
+            "stop_reason": str((result or {}).get("stop_reason", "")),
+            "preview": final_text[:200],
+        })
+        return {
+            "seed_id": int(seed_id),
+            "draft_id": int(draft_id) if draft_id is not None else None,
+            "iterations": int((result or {}).get("iterations", 0)),
+            "final_text": final_text,
+            "stop_reason": str((result or {}).get("stop_reason", "")),
+            "cognitive_root_id": (
+                int(cognitive_root_id) if cognitive_root_id is not None else None
+            ),
+        }
+
+    def idea_pool(self, pending_only: bool = False) -> list[dict]:
+        """List idea-pool seeds (raw_idea nodes). `pending_only=True`
+        returns only seeds awaiting cultivation. JSON-safe summary."""
+        out: list[dict] = []
+        for node in self.graph.nodes:
+            if node.scope == "deleted":
+                continue
+            if not node.extras.get("idea_pool"):
+                continue
+            if pending_only and not node.extras.get("cultivation_pending"):
+                continue
+            out.append({
+                "id": int(node.id),
+                "text": str(node.text),
+                "created_at": str(node.created_at or ""),
+                "pending": bool(node.extras.get("cultivation_pending")),
+                "draft_id": node.extras.get("cultivation_draft_id"),
+                "cognitive_root_id": node.extras.get("cognitive_root_id"),
+            })
+        return out
+
     def start_auto_tick(self, interval_seconds: float = 0.2) -> None:
         """Spawn daemon thread that calls tick(1) каждые interval_seconds.
 

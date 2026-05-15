@@ -2106,6 +2106,34 @@ main > section:hover { border: none; }
   border-color: rgba(34, 211, 238, 0.4);
 }
 
+/* ── Idea cultivation (candidate J) ─────────────────────────────────── */
+#ideas-panel .inline-form input[type="text"] {
+  flex: 1;
+}
+.ideas-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0 0;
+}
+.ideas-list .idea-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  gap: 12px;
+}
+.ideas-list .idea-row:last-child { border-bottom: none; }
+.ideas-list .idea-text {
+  flex: 1;
+  color: var(--text);
+}
+.ideas-list .idea-tag {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 /* ── Personality radar (Wave 1: ось A populated, остальные pending) ── */
 .personality-scales {
   display: flex;

@@ -283,6 +283,36 @@ def api_think():
     return jsonify(result)
 
 
+@app.route("/api/idea", methods=["POST"])
+def api_idea_cultivate():
+    """Candidate J — drop a raw idea, develop it through hybrid_think, surface
+    к workspace drafts. Body: {text, max_iter?}. The per-iteration log streams
+    live via /api/stream/events (`think_iteration`); the cultivated thought —
+    seed_id / draft_id / final_text / iterations — is returned here. Also
+    emits a single `idea_cultivated` SSE event when done.
+    """
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "empty idea"}), 400
+    max_iter = max(1, min(100, int(data.get("max_iter", 20))))
+    rt = get_runtime()
+    try:
+        result = rt.cultivate_idea(text, max_iter=max_iter)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 503
+    return jsonify(result)
+
+
+@app.route("/api/idea/pool", methods=["GET"])
+def api_idea_pool():
+    """Candidate J — list idea-pool seeds. Query param `pending=1` filters к
+    seeds awaiting cultivation (e.g. for a future autonomous-loop picker)."""
+    pending_only = request.args.get("pending") in ("1", "true", "yes")
+    rt = get_runtime()
+    return jsonify({"ideas": rt.idea_pool(pending_only=pending_only)})
+
+
 @app.route("/api/hrv-sim", methods=["POST"])
 def api_hrv_sim():
     """Toggle HRV simulator. Body: {action: 'start'|'stop'}."""

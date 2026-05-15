@@ -22,7 +22,7 @@ function selectTab(name) {
     if (c.dataset.tab === name) c.removeAttribute('hidden');
     else c.setAttribute('hidden', '');
   });
-  if (name === 'goals') { loadGoalsTasks(); loadBriefing(); loadTools(); }
+  if (name === 'goals') { loadGoalsTasks(); loadBriefing(); loadTools(); loadIdeaPool(); }
   if (name === 'wave') loadWave();
   if (name === 'metrics') loadMetrics();
 }
@@ -2713,9 +2713,68 @@ if (goalAddForm) {
   });
 }
 
+// Idea cultivation (candidate J) — drop a raw idea, baddle develops it via
+// hybrid_think; result lands as a workspace draft for review.
+const ideaForm = document.getElementById('idea-form');
+if (ideaForm) {
+  ideaForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('idea-input');
+    const status = document.getElementById('idea-status');
+    const text = (input?.value || '').trim();
+    if (!text) return;
+    if (status) status.textContent = '…развиваю — substrate думает (поток в Drafts)';
+    input.disabled = true;
+    try {
+      const r = await fetch('/api/idea', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({text}),
+      });
+      const d = await r.json();
+      if (d.error) {
+        if (status) status.textContent = `ошибка: ${d.error}`;
+      } else {
+        input.value = '';
+        const preview = (d.final_text || '').slice(0, 140);
+        if (status) {
+          status.textContent = d.draft_id !== null
+            ? `развёрнуто (${d.iterations} итераций · ${d.stop_reason}) → черновик #${d.draft_id} в Assistant`
+            : `не сошлось (${d.iterations} итераций · ${d.stop_reason}) — substrate тих, попробуй позже`;
+        }
+        await loadIdeaPool();
+        if (typeof loadDrafts === 'function') await loadDrafts();
+      }
+    } catch (err) {
+      if (status) status.textContent = `ошибка: ${err.message || err}`;
+    } finally {
+      input.disabled = false;
+    }
+  });
+}
+
+async function loadIdeaPool() {
+  const list = document.getElementById('ideas-list');
+  if (!list) return;
+  try {
+    const r = await fetch('/api/idea/pool');
+    const d = await r.json();
+    const ideas = d.ideas || [];
+    if (!ideas.length) {
+      list.innerHTML = '<li class="muted" style="font-size:12px">пока пусто — брось идею выше</li>';
+      return;
+    }
+    list.innerHTML = ideas.slice().reverse().map((it) => {
+      const tag = it.pending ? '⏳ pending' : (it.draft_id !== null && it.draft_id !== undefined ? `→ draft #${it.draft_id}` : '— cultivation failed');
+      return `<li class="idea-row"><span class="idea-text">${escapeHtml(it.text || '')}</span>` +
+             `<span class="muted idea-tag">${tag}</span></li>`;
+    }).join('');
+  } catch (e) { /* idle */ }
+}
+
 loadLastResponse();
 loadThinkingStream();
 loadDrafts();
+loadIdeaPool();
 refreshState();
 refreshLlmStatus();
 refreshSaveStatus();
