@@ -45,11 +45,15 @@ V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / n
       Память / Вход).
 - [x] **Assistant front page = emission feed** (2026-05-15) — between
       avatar и input; last-seen cursor; salience gating.
-- [ ] **Assistant tab — chat-thread redesign** (next, см. § Assistant
-      chat-thread redesign ниже). Three chunks: A bubble thread · B
-      live «о чём думает» status strip · C cleanup. Replaces current
-      panel-stack с chat-messenger paradigm; large convergence results
-      fit naturally; continuous state separated от discrete emissions.
+- [x] **Assistant tab — chat-thread redesign** (2026-05-15) — three
+      chunks shipped: A bubble thread (`5cc57d9`) · B live substrate
+      strip (`b141aec`) · C cleanup orphans (`504c030`). Chat-messenger
+      paradigm: long convergence answers wrap naturally в bubbles;
+      antenna/spontaneous/scout emissions interspersed in timeline by
+      ts; continuous «о чём думает» = strip-meta line, regime-honest
+      fall-back. Net: -290 LOC, 1224/1224 passing. Backend: /api/chat-
+      history includes wave_response; wave-only mode persists symmetric
+      с LLM-mode. Full spec ↓.
 - [ ] **Goals tab redo** — current functional; revisit if needs surface.
 - [ ] **Metrics tree** — falls out of § Unifying principle.
 
