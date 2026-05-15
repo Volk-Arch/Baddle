@@ -246,125 +246,146 @@
     </section>
 
     <!-- ── Wave tab ───────────────────────────────────────────────── -->
+    <!-- Sectioned layout (UI redo 2026-05-15) — same metrics-section
+         pattern as Metrics tab. 4 groups by domain: live resonator
+         dynamics · structural wiring · text-bound memory · input. -->
     <section class="tab-content" data-tab="wave" hidden>
-      <div class="panel-grid">
-        <section id="cortical-panel" class="full-width">
-          <h2>Cortical resonator (N=64)
-            <span class="muted" id="cortical-mode">—</span>
-          </h2>
-          <p class="muted" style="font-size:12px;margin:4px 0">avatar (Assistant tab) показывает ring — здесь распределение фаз по 12 bins ×30°. Bar height = units с этой фазой. Coherent state → один высокий bar; диффузный → ровное распределение. E cyan / I coral.</p>
-          <svg id="cortical-histogram" viewBox="0 0 240 90" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:320px;display:block;margin:8px auto">
-            <g id="cortical-hist-bars"></g>
-            <g id="cortical-hist-labels"></g>
-          </svg>
-          <div class="cortical-metrics">
-            <div class="phase-metric">
-              <span class="metric-label">Active units</span>
-              <span class="metric-value" id="cortical-active">— / 64</span>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Резонатор <span class="muted">live substrate dynamics · cortical · cone · phase coherence</span></h2>
+        <div class="panel-grid">
+          <section id="cortical-panel" class="full-width">
+            <h2>Cortical resonator (N=64)
+              <span class="muted" id="cortical-mode">—</span>
+            </h2>
+            <p class="muted" style="font-size:12px;margin:4px 0">avatar (Assistant tab) показывает ring — здесь распределение фаз по 12 bins ×30°. Bar height = units с этой фазой. Coherent state → один высокий bar; диффузный → ровное распределение. E cyan / I coral.</p>
+            <svg id="cortical-histogram" viewBox="0 0 240 90" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:320px;display:block;margin:8px auto">
+              <g id="cortical-hist-bars"></g>
+              <g id="cortical-hist-labels"></g>
+            </svg>
+            <div class="cortical-metrics">
+              <div class="phase-metric">
+                <span class="metric-label">Active units</span>
+                <span class="metric-value" id="cortical-active">— / 64</span>
+              </div>
+              <div class="phase-metric">
+                <span class="metric-label">Total coherence</span>
+                <span class="metric-value" id="cortical-coh">—</span>
+              </div>
+              <div class="phase-metric">
+                <span class="metric-label">Active coherence</span>
+                <span class="metric-value" id="cortical-active-coh">—</span>
+              </div>
             </div>
-            <div class="phase-metric">
-              <span class="metric-label">Total coherence</span>
-              <span class="metric-value" id="cortical-coh">—</span>
+          </section>
+
+          <section id="cone-panel">
+            <h2>Resonator field <span class="muted" id="cone-meta">chem-modulated geometry</span></h2>
+            <svg id="cone-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <radialGradient id="cone-glow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="currentColor" stop-opacity="0.45"/>
+                  <stop offset="100%" stop-color="currentColor" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+              <circle id="cone-aura" cx="100" cy="120" r="80" fill="url(#cone-glow)"/>
+              <polygon id="cone-shape" points="100,20 60,180 140,180" fill="#3b82f6" opacity="0.7"/>
+              <polygon id="cone-shape-2" points="100,20 60,180 140,180" fill="#3b82f6" opacity="0" />
+              <circle id="cone-center" cx="100" cy="100" r="5" fill="#e4e4e7"/>
+            </svg>
+            <div id="cone-label">—</div>
+          </section>
+
+          <section id="phase-coherence-panel">
+            <h2>Phase coherence <span class="muted" id="coh-meta">R=— · D=—</span></h2>
+            <svg id="phase-circle" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="0" cy="0" r="90" fill="none" stroke="#27272a" stroke-width="1"/>
+              <circle cx="0" cy="0" r="60" fill="none" stroke="#1a1f30" stroke-width="0.5"/>
+              <circle cx="0" cy="0" r="30" fill="none" stroke="#1a1f30" stroke-width="0.5"/>
+              <line x1="-100" y1="0" x2="100" y2="0" stroke="#1a1f30" stroke-width="0.5"/>
+              <line x1="0" y1="-100" x2="0" y2="100" stroke="#1a1f30" stroke-width="0.5"/>
+              <g id="phase-dots"></g>
+              <circle id="phase-mean" cx="0" cy="0" r="3" fill="#fbbf24"/>
+              <text id="phase-R-label" x="0" y="105" text-anchor="middle"
+                    fill="#71717a" font-size="9">R=—</text>
+            </svg>
+            <div class="phase-metrics">
+              <div class="phase-metric">
+                <span class="metric-label">Coherence (R)</span>
+                <span class="metric-value" id="phase-R-value">—</span>
+                <svg class="phase-spark" viewBox="0 0 100 24" preserveAspectRatio="none">
+                  <polyline id="phase-R-spark" fill="none" stroke="#22d3ee" stroke-width="1"/>
+                </svg>
+              </div>
+              <div class="phase-metric">
+                <span class="metric-label">Distinctness</span>
+                <span class="metric-value" id="phase-D-value">—</span>
+                <svg class="phase-spark" viewBox="0 0 100 24" preserveAspectRatio="none">
+                  <polyline id="phase-D-spark" fill="none" stroke="#a78bfa" stroke-width="1"/>
+                </svg>
+              </div>
             </div>
-            <div class="phase-metric">
-              <span class="metric-label">Active coherence</span>
-              <span class="metric-value" id="cortical-active-coh">—</span>
+            <div class="legend" id="phase-legend"></div>
+          </section>
+        </div>
+      </div>
+
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Связи <span class="muted">substrate wiring — 14×14 coupling weights</span></h2>
+        <div class="panel-grid">
+          <section id="w-heatmap-panel" class="full-width">
+            <h2>Coupling W <span class="muted">14×14 substrate weights · green=positive · red=negative</span></h2>
+            <svg id="w-heatmap" viewBox="0 0 280 280" xmlns="http://www.w3.org/2000/svg">
+              <g id="w-cells"></g>
+              <g id="w-labels"></g>
+            </svg>
+          </section>
+        </div>
+      </div>
+
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Память <span class="muted">text-bound PhaseMemory · timeline + constellation</span></h2>
+        <div class="panel-grid">
+          <section id="memory-timeline-panel" class="full-width">
+            <h2>Memory <span class="muted" id="memory-timeline-meta">text-bound PhaseMemory · weight = усиление через повторы</span></h2>
+            <div class="filter-row">
+              <button class="filter-btn active" data-memory-filter="all">all</button>
+              <button class="filter-btn" data-memory-filter="word">word</button>
+              <button class="filter-btn" data-memory-filter="sentence">sentence</button>
+              <button class="filter-btn" data-memory-filter="user">user</button>
+              <button class="filter-btn" data-memory-filter="book">book</button>
+              <button class="filter-btn" data-memory-filter="stream">stream</button>
             </div>
-          </div>
-        </section>
+            <ul id="memory-timeline-list"></ul>
+          </section>
 
-        <section id="cone-panel">
-          <h2>Resonator field <span class="muted" id="cone-meta">chem-modulated geometry</span></h2>
-          <svg id="cone-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <radialGradient id="cone-glow" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="currentColor" stop-opacity="0.45"/>
-                <stop offset="100%" stop-color="currentColor" stop-opacity="0"/>
-              </radialGradient>
-            </defs>
-            <circle id="cone-aura" cx="100" cy="120" r="80" fill="url(#cone-glow)"/>
-            <polygon id="cone-shape" points="100,20 60,180 140,180" fill="#3b82f6" opacity="0.7"/>
-            <polygon id="cone-shape-2" points="100,20 60,180 140,180" fill="#3b82f6" opacity="0" />
-            <circle id="cone-center" cx="100" cy="100" r="5" fill="#e4e4e7"/>
-          </svg>
-          <div id="cone-label">—</div>
-        </section>
+          <section id="memory-constellation-panel" class="full-width">
+            <h2>Memory constellation <span class="muted" id="memory-constellation-meta">PCA 2D · cos/sin lift · clusters by topic, size by weight</span></h2>
+            <svg id="memory-constellation" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">
+              <circle cx="0" cy="0" r="100" fill="none" stroke="#27272a" stroke-width="0.5"/>
+              <line x1="-100" y1="0" x2="100" y2="0" stroke="#1a1f30" stroke-width="0.3"/>
+              <line x1="0" y1="-100" x2="0" y2="100" stroke="#1a1f30" stroke-width="0.3"/>
+              <g id="constellation-points"></g>
+            </svg>
+            <div id="constellation-hover" class="constellation-hover">наведи на точку</div>
+          </section>
+        </div>
+      </div>
 
-        <section id="phase-coherence-panel">
-          <h2>Phase coherence <span class="muted" id="coh-meta">R=— · D=—</span></h2>
-          <svg id="phase-circle" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg">
-            <circle cx="0" cy="0" r="90" fill="none" stroke="#27272a" stroke-width="1"/>
-            <circle cx="0" cy="0" r="60" fill="none" stroke="#1a1f30" stroke-width="0.5"/>
-            <circle cx="0" cy="0" r="30" fill="none" stroke="#1a1f30" stroke-width="0.5"/>
-            <line x1="-100" y1="0" x2="100" y2="0" stroke="#1a1f30" stroke-width="0.5"/>
-            <line x1="0" y1="-100" x2="0" y2="100" stroke="#1a1f30" stroke-width="0.5"/>
-            <g id="phase-dots"></g>
-            <circle id="phase-mean" cx="0" cy="0" r="3" fill="#fbbf24"/>
-            <text id="phase-R-label" x="0" y="105" text-anchor="middle"
-                  fill="#71717a" font-size="9">R=—</text>
-          </svg>
-          <div class="phase-metrics">
-            <div class="phase-metric">
-              <span class="metric-label">Coherence (R)</span>
-              <span class="metric-value" id="phase-R-value">—</span>
-              <svg class="phase-spark" viewBox="0 0 100 24" preserveAspectRatio="none">
-                <polyline id="phase-R-spark" fill="none" stroke="#22d3ee" stroke-width="1"/>
-              </svg>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Вход <span class="muted">feed substrate — text ingestion populates wave memory</span></h2>
+        <div class="panel-grid">
+          <section id="book-ingest-panel" class="full-width">
+            <h2>Feed text → wave <span class="muted">populates semantic memory · scout/pump/chat will draw от ingested material</span></h2>
+            <textarea id="book-text" placeholder="Вставь главу / стих / статью..."
+                      rows="6"></textarea>
+            <div class="book-actions">
+              <input id="book-source" type="text" placeholder="source label (e.g. 'borges-aleph')"
+                     class="book-source-input">
+              <button id="book-feed-btn" class="book-feed-btn">▶ Прогнать через волновую</button>
+              <span id="book-status" class="muted"></span>
             </div>
-            <div class="phase-metric">
-              <span class="metric-label">Distinctness</span>
-              <span class="metric-value" id="phase-D-value">—</span>
-              <svg class="phase-spark" viewBox="0 0 100 24" preserveAspectRatio="none">
-                <polyline id="phase-D-spark" fill="none" stroke="#a78bfa" stroke-width="1"/>
-              </svg>
-            </div>
-          </div>
-          <div class="legend" id="phase-legend"></div>
-        </section>
-
-        <section id="w-heatmap-panel" class="full-width">
-          <h2>Coupling W <span class="muted">14×14 substrate weights · green=positive · red=negative</span></h2>
-          <svg id="w-heatmap" viewBox="0 0 280 280" xmlns="http://www.w3.org/2000/svg">
-            <g id="w-cells"></g>
-            <g id="w-labels"></g>
-          </svg>
-        </section>
-
-        <section id="book-ingest-panel" class="full-width">
-          <h2>Feed text → wave <span class="muted">populates semantic memory · scout/pump/chat will draw от ingested material</span></h2>
-          <textarea id="book-text" placeholder="Вставь главу / стих / статью..."
-                    rows="6"></textarea>
-          <div class="book-actions">
-            <input id="book-source" type="text" placeholder="source label (e.g. 'borges-aleph')"
-                   class="book-source-input">
-            <button id="book-feed-btn" class="book-feed-btn">▶ Прогнать через волновую</button>
-            <span id="book-status" class="muted"></span>
-          </div>
-        </section>
-
-        <section id="memory-timeline-panel" class="full-width">
-          <h2>Memory <span class="muted" id="memory-timeline-meta">text-bound PhaseMemory · weight = усиление через повторы</span></h2>
-          <div class="filter-row">
-            <button class="filter-btn active" data-memory-filter="all">all</button>
-            <button class="filter-btn" data-memory-filter="word">word</button>
-            <button class="filter-btn" data-memory-filter="sentence">sentence</button>
-            <button class="filter-btn" data-memory-filter="user">user</button>
-            <button class="filter-btn" data-memory-filter="book">book</button>
-            <button class="filter-btn" data-memory-filter="stream">stream</button>
-          </div>
-          <ul id="memory-timeline-list"></ul>
-        </section>
-
-        <section id="memory-constellation-panel" class="full-width">
-          <h2>Memory constellation <span class="muted" id="memory-constellation-meta">PCA 2D · cos/sin lift · clusters by topic, size by weight</span></h2>
-          <svg id="memory-constellation" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">
-            <circle cx="0" cy="0" r="100" fill="none" stroke="#27272a" stroke-width="0.5"/>
-            <line x1="-100" y1="0" x2="100" y2="0" stroke="#1a1f30" stroke-width="0.3"/>
-            <line x1="0" y1="-100" x2="0" y2="100" stroke="#1a1f30" stroke-width="0.3"/>
-            <g id="constellation-points"></g>
-          </svg>
-          <div id="constellation-hover" class="constellation-hover">наведи на точку</div>
-        </section>
+          </section>
+        </div>
       </div>
     </section>
 
