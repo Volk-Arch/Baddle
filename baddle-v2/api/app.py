@@ -304,6 +304,32 @@ def api_idea_cultivate():
     return jsonify(result)
 
 
+@app.route("/api/emissions", methods=["GET"])
+def api_emissions():
+    """§ Emission feed — substrate's outward voice (proactive surface).
+    Composes antenna observations + spontaneous recall + scout/pump/REM/
+    idea outputs + workspace drafts into one ranked list. Query params:
+
+      - `since` — float epoch seconds; items returned have ts > since.
+        Client's «last-seen» cursor (localStorage). Omit для full feed.
+      - `limit` — max items (default 20, clamped к [1, 100]).
+    """
+    since_raw = request.args.get("since")
+    try:
+        since_ts = float(since_raw) if since_raw not in (None, "") else None
+    except ValueError:
+        since_ts = None
+    try:
+        limit = max(1, min(100, int(request.args.get("limit", 20))))
+    except ValueError:
+        limit = 20
+    rt = get_runtime()
+    return jsonify({
+        "emissions": rt.emissions(since_ts=since_ts, limit=limit),
+        "now_ts": __import__("time").time(),
+    })
+
+
 @app.route("/api/idea/pool", methods=["GET"])
 def api_idea_pool():
     """Candidate J — list idea-pool seeds. Query param `pending=1` filters к

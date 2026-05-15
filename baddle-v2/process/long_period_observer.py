@@ -115,6 +115,12 @@ class LongPeriodObserver:
         self._last_analysis_ts: float = -float("inf")
         self._last_emit_ts: float = -float("inf")
 
+    # ── Public read (for the emissions feed — § Emission) ──────────────
+
+    def observations(self) -> list[_Observation]:
+        """Snapshot of the bounded observation history (oldest first)."""
+        return list(self._observations)
+
     # ── Sampling ─────────────────────────────────────────────────────────
 
     def maybe_sample(

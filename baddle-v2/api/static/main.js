@@ -2780,10 +2780,91 @@ async function loadIdeaPool() {
   } catch (e) { /* idle */ }
 }
 
+// § Emission feed — substrate's outward voice (proactive surface).
+// Client-side last-seen cursor (localStorage) marks read; «new» badge on
+// items whose ts > cursor. Front page of Assistant tab per roadmap.
+const EMISSIONS_LS_KEY = 'baddle_emissions_last_seen';
+const EMISSION_KIND_META = {
+  antenna:      {emoji: '👁',  label: 'antenna',     hint: 'long-period observation'},
+  spontaneous:  {emoji: '✨', label: 'spontaneous', hint: 'z-score outlier recall'},
+  scout:        {emoji: '🧭', label: 'scout',       hint: 'adjacent thought'},
+  pump:         {emoji: '💧', label: 'pump',        hint: 'iterative elaboration'},
+  collapse:     {emoji: '🔮', label: 'collapse',    hint: 'consolidation synthesis'},
+  rem:          {emoji: '💤', label: 'REM',         hint: 'nightly creative pump'},
+  idea:         {emoji: '🌱', label: 'idea',        hint: 'pool seed'},
+  draft:        {emoji: '📋', label: 'draft',       hint: 'pending review'},
+};
+
+function _emissionsLastSeen() {
+  try {
+    const v = localStorage.getItem(EMISSIONS_LS_KEY);
+    return v ? parseFloat(v) : 0;
+  } catch (e) { return 0; }
+}
+
+function _emissionsMarkSeen(ts) {
+  try { localStorage.setItem(EMISSIONS_LS_KEY, String(ts)); }
+  catch (e) {}
+}
+
+function _formatEmissionAge(ts) {
+  const now = Date.now() / 1000;
+  const age = Math.max(0, now - ts);
+  if (age < 60) return `${Math.floor(age)}с`;
+  if (age < 3600) return `${Math.floor(age / 60)}м`;
+  if (age < 86400) return `${Math.floor(age / 3600)}ч`;
+  return `${Math.floor(age / 86400)}д`;
+}
+
+async function loadEmissions() {
+  const list = document.getElementById('emissions-list');
+  const meta = document.getElementById('emissions-meta');
+  if (!list) return;
+  try {
+    const r = await fetch('/api/emissions?limit=20');
+    const d = await r.json();
+    const items = d.emissions || [];
+    const lastSeen = _emissionsLastSeen();
+    if (!items.length) {
+      list.innerHTML = '<li class="muted" style="font-size:12px;padding:6px 0">пока пусто — substrate ещё собирается</li>';
+      if (meta) meta.textContent = 'что substrate сделал пока тебя не было';
+      return;
+    }
+    const newCount = items.filter(e => e.ts > lastSeen).length;
+    if (meta) {
+      meta.textContent = newCount > 0
+        ? `${newCount} новых · ${items.length} в фиде`
+        : `${items.length} в фиде`;
+    }
+    list.innerHTML = items.map((e) => {
+      const m = EMISSION_KIND_META[e.kind] || {emoji: '·', label: e.kind, hint: ''};
+      const isNew = e.ts > lastSeen;
+      const text = escapeHtml(e.text || '').slice(0, 200);
+      return `<li class="emission-row ${isNew ? 'is-new' : ''}" title="${m.hint}">
+        <span class="emission-kind">${m.emoji} ${m.label}</span>
+        <span class="emission-text">${text}</span>
+        <span class="emission-age muted">${_formatEmissionAge(e.ts)}</span>
+      </li>`;
+    }).join('');
+  } catch (e) { /* idle */ }
+}
+
+const emissionsMarkSeenBtn = document.getElementById('emissions-mark-seen');
+if (emissionsMarkSeenBtn) {
+  emissionsMarkSeenBtn.addEventListener('click', () => {
+    _emissionsMarkSeen(Date.now() / 1000);
+    loadEmissions();
+  });
+}
+
 loadLastResponse();
 loadThinkingStream();
 loadDrafts();
 loadIdeaPool();
+loadEmissions();
+// Periodically refresh emissions (every 30s) — surfaces new outputs
+// without a hard page reload.
+setInterval(loadEmissions, 30000);
 refreshState();
 refreshLlmStatus();
 refreshSaveStatus();

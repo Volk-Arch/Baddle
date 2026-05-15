@@ -2106,6 +2106,50 @@ main > section:hover { border: none; }
   border-color: rgba(34, 211, 238, 0.4);
 }
 
+/* ── § Emission feed (Assistant front page) ─────────────────────────── */
+#emissions-panel h2 button.icon-btn {
+  float: right;
+  font-size: 14px;
+  margin-top: -2px;
+}
+.emissions-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0 0;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.emissions-list .emission-row {
+  display: grid;
+  grid-template-columns: 110px 1fr 40px;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.emissions-list .emission-row:last-child { border-bottom: none; }
+.emissions-list .emission-row.is-new {
+  background: rgba(34, 211, 238, 0.06);
+  border-left: 2px solid rgba(34, 211, 238, 0.6);
+  padding-left: 6px;
+}
+.emissions-list .emission-kind {
+  font-size: 11px;
+  color: var(--text-muted, #a1a1aa);
+  white-space: nowrap;
+}
+.emissions-list .emission-text {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.emissions-list .emission-age {
+  font-size: 11px;
+  text-align: right;
+  font-family: var(--font-mono, monospace);
+}
+
 /* ── Idea cultivation (candidate J) ─────────────────────────────────── */
 #ideas-panel .inline-form input[type="text"] {
   flex: 1;

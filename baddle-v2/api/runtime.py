@@ -2862,6 +2862,124 @@ class Runtime:
         from memory.workspace import draft_to_dict, pending
         return [draft_to_dict(n) for n in pending(self.graph)]
 
+    # ── § Emission feed — substrate's outward voice (2026-05-15) ────────
+
+    # Graph node types that count as proactive substrate emissions —
+    # autonomous outputs the user didn't directly request. baddle_response
+    # / wave_response / user_message / outcome / signal are reactive,
+    # excluded. Per roadmap § Emission «anti-bloat shape — a view, not a
+    # subsystem» — composition over what already emits.
+    _EMISSION_GRAPH_TYPES = {
+        "scout_thought": "scout",
+        "pump_thought": "pump",
+        "consolidated": "collapse",
+        "rem_emotional": "rem",
+        "rem_creative": "rem",
+        "raw_idea": "idea",
+    }
+
+    def emissions(
+        self,
+        since_ts: float | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Unified view over what substrate emits unprompted.
+
+        Composes existing buffers + graph queries — no new store, no new
+        emission channel. Sources merged + ranked by ts desc:
+
+          - **antenna** — biological_antenna observations (long-period
+            outside view, ~1/hour gated)
+          - **spontaneous** — recent_events of kind 'spontaneous'
+            (z-score outlier phase recall)
+          - **scout / pump / collapse / rem / idea** — graph nodes by
+            type from `_EMISSION_GRAPH_TYPES`
+          - **draft** — pending workspace drafts (Phase 3d), the
+            observation-suggestion path
+
+        `since_ts` filters к items after a wall-clock cursor (client
+        passes its «last seen»). `limit` caps returned items.
+
+        Per roadmap § Emission. The «last-seen cursor» lives client-side
+        (localStorage) — this endpoint is stateless.
+        """
+        import datetime as _dt
+        out: list[dict[str, Any]] = []
+
+        def _iso_to_epoch(iso: str) -> float | None:
+            if not iso:
+                return None
+            try:
+                ts = _dt.datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+            except (ValueError, TypeError):
+                return None
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=_dt.timezone.utc)
+            return ts.timestamp()
+
+        # 1. Biological antenna — outside view
+        try:
+            for obs in self.long_period_observer.observations():
+                out.append({
+                    "kind": "antenna",
+                    "ts": float(obs.ts),
+                    "text": str(obs.text),
+                    "obs_kind": str(obs.kind),
+                    "ref_id": None,
+                })
+        except Exception:
+            pass
+
+        # 2. Spontaneous recall — z-score outlier surfaced phase memory
+        for evt in self._recent_events:
+            if evt.get("kind") != "spontaneous":
+                continue
+            text = str(evt.get("text") or "")
+            if not text:
+                continue
+            out.append({
+                "kind": "spontaneous",
+                "ts": float(evt.get("ts") or 0.0),
+                "text": text,
+                "ref_id": None,
+            })
+
+        # 3. Graph nodes — autonomic outputs (scout / pump / collapse /
+        # REM / idea). Walk active graph; skip deleted / archived.
+        for node in self.graph.nodes:
+            if node.scope != "graph":
+                continue
+            label = self._EMISSION_GRAPH_TYPES.get(node.type)
+            if label is None:
+                continue
+            text = str(node.text or "").strip()
+            if not text:
+                continue
+            ts_epoch = _iso_to_epoch(node.created_at) or 0.0
+            out.append({
+                "kind": label,
+                "ts": ts_epoch,
+                "text": text[:300],
+                "ref_id": int(node.id),
+            })
+
+        # 4. Pending workspace drafts — observation-suggestion path
+        for d in self.pending_drafts():
+            ts_epoch = _iso_to_epoch(d.get("staged_at") or "") or 0.0
+            out.append({
+                "kind": "draft",
+                "ts": ts_epoch,
+                "text": str(d.get("text") or "")[:300],
+                "ref_id": d.get("id"),
+                "draft_kind": d.get("kind", ""),
+            })
+
+        # Sort desc by ts; apply since/limit
+        out.sort(key=lambda e: e["ts"], reverse=True)
+        if since_ts is not None:
+            out = [e for e in out if e["ts"] > float(since_ts)]
+        return out[: max(1, int(limit))]
+
     def _stage_observation_draft(self, obs: Any) -> int | None:
         """Stage a biological-antenna observation as a workspace draft —
         the substrate's outside-view pattern becomes user-approvable rather
