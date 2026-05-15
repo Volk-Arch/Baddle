@@ -336,52 +336,6 @@ header {
   box-shadow: 0 0 8px rgba(251, 191, 36, 0.55);
 }
 
-/* Wave-only response — резонансные snippets шрифтом крупнее, italic
-   фиолетовый glow. Substrate quotes itself — no LLM-generated prose,
-   just the items prominent. */
-.response-text.wave-only-response {
-  font-style: italic;
-  color: #c4b5fd;
-  white-space: pre-line;
-  line-height: 1.6;
-  letter-spacing: 0.01em;
-  text-shadow: 0 0 6px rgba(167, 139, 250, 0.18);
-}
-
-/* Wave walk response — substrate's chained retrieval as italic list */
-.wave-chain-list {
-  list-style: none;
-  padding: 6px 10px;
-  margin: 0;
-  border-left: 2px solid rgba(167, 139, 250, 0.35);
-}
-.wave-chain-list li {
-  font-style: italic;
-  color: #c4b5fd;
-  padding: 2px 0;
-  line-height: 1.5;
-}
-/* Spontaneous emission card — autonomous response surface, не tied к chat */
-.spontaneous-emission {
-  margin: 0;
-  padding: 6px 10px;
-  border-left: 2px solid rgba(167, 139, 250, 0.35);
-}
-.spontaneous-emission-label {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: #a78bfa;
-  opacity: 0.7;
-  margin-bottom: 4px;
-}
-.spontaneous-emission-text {
-  font-style: italic;
-  color: #c4b5fd;
-  padding: 6px 0;
-  line-height: 1.5;
-}
 .mic-btn.is-on {
   color: var(--positive);
   border-color: var(--positive);
@@ -908,82 +862,13 @@ h2 {
   letter-spacing: 0.3px;
 }
 
-/* ── Substrate avatar (living organism view) ─────────────────────────── */
-
+/* ── Substrate strip background — radial halo tinting на the strip
+   container, hint of the «living organism» behind the mini avatar. */
 #substrate-avatar-panel {
   background: radial-gradient(circle at center, rgba(34, 211, 238, 0.04) 0%, transparent 70%);
-  text-align: center;
-}
-#substrate-avatar {
-  width: 100%;
-  max-width: 240px;
-  margin: 0 auto;
-  display: block;
-}
-#substrate-avatar-panel {
-  padding-top: 12px;
-  padding-bottom: 12px;
-}
-#avatar-caption {
-  font-size: 12px;
-  margin-top: 4px;
-  letter-spacing: 0.4px;
-  font-variant: small-caps;
 }
 
-/* ── Input + Response + Thinking stream (Assistant tab) ──────────────── */
-
-.response-text {
-  background: var(--bg);
-  padding: 14px 16px;
-  border-radius: 8px;
-  border-left: 3px solid var(--accent-2);
-  white-space: pre-wrap;
-  line-height: 1.55;
-  font-size: 13px;
-  color: var(--text);
-  min-height: 60px;
-}
-.response-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.wave-resonance-surface {
-  margin-top: 12px;
-  padding: 10px 14px;
-  background: rgba(167, 139, 250, 0.06);
-  border-left: 2px solid #a78bfa;
-  border-radius: 6px;
-}
-.wave-resonance-label {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
-  margin-bottom: 6px;
-  color: #a78bfa;
-}
-#wave-resonance-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-#wave-resonance-list li {
-  font-size: 12px;
-  color: var(--text-muted);
-  font-style: italic;
-  line-height: 1.5;
-  padding: 2px 0;
-  transition: color 0.2s ease, text-shadow 0.2s ease;
-}
-.response-actions button {
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--text-muted);
-  padding: 4px 12px;
-  box-shadow: none;
-}
+/* ── Thinking stream (Assistant tab — collapsed диагностика) ───────── */
 
 #thinking-stream {
   list-style: none;
@@ -2140,59 +2025,6 @@ main > section:hover { border: none; }
   font-size: 14px;
   margin-top: -2px;
 }
-.emissions-list {
-  list-style: none;
-  padding: 0;
-  margin: 8px 0 0 0;
-  max-height: 280px;
-  overflow-y: auto;
-}
-.emissions-list .emission-row {
-  display: grid;
-  grid-template-columns: 110px 1fr 40px;
-  align-items: baseline;
-  gap: 10px;
-  padding: 6px 4px;
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
-}
-.emissions-list .emission-row:last-child { border-bottom: none; }
-.emissions-list .emission-row.is-new {
-  background: rgba(34, 211, 238, 0.06);
-  border-left: 2px solid rgba(34, 211, 238, 0.6);
-  padding-left: 6px;
-}
-.emissions-list .emission-kind {
-  font-size: 11px;
-  color: var(--text-muted, #a1a1aa);
-  white-space: nowrap;
-}
-.emissions-list .emission-text {
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.emissions-list .emission-age {
-  font-size: 11px;
-  text-align: right;
-  font-family: var(--font-mono, monospace);
-}
-/* kind=chat row — substrate ответил тебе → визуально prominent.
-   1-точка-выхода консолидация (2026-05-15): chat reply lives в the
-   unified voice feed, не в parallel panel. */
-.emissions-list .emission-row.is-chat {
-  grid-template-columns: 110px 1fr 40px;
-  background: rgba(34, 211, 238, 0.05);
-  border-left: 3px solid var(--accent-2, #22d3ee);
-  padding: 10px 8px;
-  font-size: 14px;
-  line-height: 1.5;
-}
-.emissions-list .emission-row.is-chat .emission-text {
-  white-space: normal;
-  color: var(--text);
-}
-
 /* ── Substrate strip (Assistant chunk B — live header) ─────────────────
    Compact horizontal strip atop Assistant tab: mini avatar (continuous
    indicator) + named_state + emoji + live «о чём думает» meta line.

@@ -195,24 +195,6 @@ function renderHeaderSpark(traj) {
   line.setAttribute('points', points);
 }
 
-async function loadLastResponse() {
-  // On page load: surface latest baddle reply if any. Continuous stream
-  // shows everything else.
-  try {
-    const r = await fetch('/api/chat-history?limit=2');
-    const d = await r.json();
-    const msgs = d.messages || [];
-    // Walk back from end → first baddle/wave response
-    for (let i = msgs.length - 1; i >= 0; i--) {
-      const m = msgs[i];
-      if (m.role === 'baddle' || m.role === 'wave') {
-        renderResponse(m.text, m.id);
-        return;
-      }
-    }
-  } catch (e) { console.error(e); }
-}
-
 function renderBar(name, val, posterior, klass) {
   const fillWidth = Math.max(0, Math.min(1, val)) * 100;
   const postStr = posterior
@@ -764,22 +746,10 @@ async function sendChat(text) {
       return;
     }
     renderResponse(d.response, d.response_id, !!d.wave_only, d.wave_resonance_items || []);
-    // Substrate-decided convergence (api_chat escalates when topic
-    // novel + bandwidth OK). Surface meta так user sees когда substrate
-    // потратил deep work versus quick reply.
-    if (d.convergence_meta) {
-      const meta = document.getElementById('response-meta');
-      if (meta) {
-        const cm = d.convergence_meta;
-        const stamp = `🌀 substrate сошёлся · ${cm.iterations} итераций · stop=${cm.stop_reason}`;
-        meta.textContent = meta.textContent
-          ? meta.textContent + ' · ' + stamp
-          : stamp;
-      }
-    }
-    // Wave-only mode: branches ARE the resonance — спрячем дублирующий
-    // «в резонансе всплыло» panel below.
-    renderWaveResonance(d.wave_only ? [] : (d.wave_resonance || []));
+    // Convergence ack — strip-meta «◊ сошёлся» fires already via the
+    // think_complete SSE; no need for separate UI element. Same для
+    // intent (task/observation → workspace draft bubble appears в the
+    // thread via workspace_draft SSE → loadChatThread refresh).
     // Trigger memory ghost if resonance fired — visual «substrate recalled»
     if (d.wave_resonance && d.wave_resonance.length > 0) {
       const firstLine = d.wave_resonance[0]
@@ -792,98 +762,26 @@ async function sendChat(text) {
     // (updateCortical poll). Speech synthesis dropped — resonance items
     // surface visually below, не озвучиваются.
     if (d.state) renderState(d.state);
-    // Intent prefilter (Phase 3f) — surface a non-chat classification.
-    // task/observation also staged a workspace draft (the Drafts panel
-    // updates via the workspace_draft SSE event).
-    if (d.intent && d.intent !== 'chat') {
-      const meta = document.getElementById('response-meta');
-      if (meta) {
-        let label = {
-          task: '📋 задача → черновик',
-          observation: '👁 наблюдение → черновик',
-          command: '⚙ команда',
-        }[d.intent] || d.intent;
-        // Surface specific tool picked by intent_router когда command —
-        // user sees which inструмент substrate выбрал.
-        if (d.intent === 'command' && d.picked_tool && d.picked_tool.label) {
-          label = `⚙ ${d.picked_tool.label}`;
-        }
-        meta.textContent = (meta.textContent ? meta.textContent + ' · ' : '') + label;
-      }
-    }
   } catch (e) {
     renderResponse('⚠ ' + e.message, null);
   }
 }
 
-function renderWaveResonance(lines) {
-  const panel = document.getElementById('wave-resonance-surface');
-  const list = document.getElementById('wave-resonance-list');
-  if (!panel || !list) return;
-  if (!lines || !lines.length) {
-    panel.setAttribute('hidden', '');
-    return;
-  }
-  panel.removeAttribute('hidden');
-  list.innerHTML = lines.map((line, idx) => {
-    const text = line.replace(/^\s*[•·\-]\s*/, '').trim();
-    return `<li data-res-idx="${idx}">«${escapeHtml(text)}»</li>`;
-  }).join('');
-}
-
 function setResponsePending(userText) {
-  // 1-точка-выхода: pending status surfaces в #response-meta-slot
-  // above the unified «Substrate говорит» feed. Chat reply lands в
-  // the feed itself (as a kind=chat emission) когда server returns.
+  // Pending ack — slot above chat-thread says «◊ baddle думает на...»
+  // while server processes. Chat reply lands в the thread as a bubble
+  // when /api/chat returns (renderResponse → loadChatThread).
   const slot = document.getElementById('response-meta-slot');
   if (slot) slot.textContent = `◊ baddle думает на «${(userText||'').slice(0, 40)}»...`;
 }
 
 function renderResponse(text, nodeId, waveOnly, items) {
-  // Chat reply persisted на server as a graph node (baddle_response /
-  // wave_response) → /api/emissions feed picks it up на refresh.
-  // Trigger a fast refresh to surface the new reply atop the feed.
+  // Chat reply persisted на server (baddle_response / wave_response
+  // graph node) → /api/chat-history picks it up. Refresh the thread
+  // и clear the pending slot. The reply itself renders as a bubble.
   const slot = document.getElementById('response-meta-slot');
-  if (slot) slot.textContent = waveOnly ? '🌊 резонанс' : '';
+  if (slot) slot.textContent = '';
   if (typeof loadChatThread === 'function') loadChatThread();
-  // Legacy elements removed; the rest of this function ran feedback
-  // buttons + wave-resonance panel that no longer exist. Bail out
-  // gracefully — feedback signal capture is a future iteration on
-  // emission-row affordances.
-  const txt = document.getElementById('response-text');
-  const meta = document.getElementById('response-meta');
-  const actions = document.getElementById('response-actions');
-  if (!txt) return;
-  txt.classList.toggle('wave-only-response', !!waveOnly);
-  if (waveOnly) {
-    if (items && items.length) {
-      txt.innerHTML = `<ul class="wave-chain-list">${
-        items.map(it => `<li>«${escapeHtml(it.text || '')}»</li>`).join('')
-      }</ul>`;
-    } else {
-      txt.textContent = text || '…тишина…';
-    }
-  } else {
-    txt.textContent = '◊ ' + (text || '(пустой ответ)');
-  }
-  txt.classList.remove('muted');
-  if (meta) meta.textContent = waveOnly ? '🌊 резонанс' : '';
-  if (actions) {
-    if (!waveOnly && nodeId !== undefined && nodeId !== null && nodeId >= 0) {
-      actions.removeAttribute('hidden');
-      actions.dataset.nodeId = String(nodeId);
-      actions.querySelectorAll('button').forEach(btn => {
-        btn.onclick = () => submitFeedbackInline(
-          parseInt(actions.dataset.nodeId, 10),
-          btn.dataset.feedback,
-          actions,
-        );
-      });
-    } else {
-      // wave-only нет node к rate
-      actions.setAttribute('hidden', '');
-    }
-  }
 }
 
 async function submitFeedbackInline(nodeId, rating, actionsEl) {
@@ -2676,10 +2574,11 @@ if (memoryClearBtn) {
     });
     const d = await r.json();
     if (d.ok) {
-      const meta = document.getElementById('response-meta');
-      if (meta) meta.textContent = `🗑 очищено ${d.cleared}`;
-      const txt = document.getElementById('response-text');
-      if (txt) { txt.textContent = '…тишина…'; txt.classList.add('wave-only-response'); }
+      // Surface the clear ack briefly в the pending slot — thread auto-
+      // refreshes via state poll и shows the empty timeline.
+      const slot = document.getElementById('response-meta-slot');
+      if (slot) slot.textContent = `🗑 очищено ${d.cleared}`;
+      if (typeof loadChatThread === 'function') loadChatThread();
     }
   });
 }
@@ -2709,40 +2608,19 @@ if (_chatForm) _chatForm.addEventListener('submit', _markUserActivity);
 const _chatInput = document.getElementById('chat-input');
 if (_chatInput) _chatInput.addEventListener('input', _markUserActivity);
 
+// Spontaneous recall surface — substrate's z-score-outlier voice now
+// lands в chat-thread as a kind=spontaneous bubble (via eventBus →
+// loadChatThread refresh + /api/emissions feed). The strip-meta flashes
+// «◊ в резонансе: «...»» from the eventBus hook в the substrate-strip
+// block, so no separate panel needed here. Activity-gate retained so
+// the strip-meta doesn't flash при the user mid-typing.
 eventBus.on('spontaneous', (em) => {
-  // Only surface в wave-only mode, после некоторого затишья (substrate не
-  // вмешивается прямо в момент interaction с пользователем)
+  if (!em || !em.text) return;
   if (!waveOnlyMode) return;
   if (Date.now() - _lastUserActivityAt < 4000) return;
   if (Date.now() - _lastSpontaneousAt < 4000) return;
-  if (!em || !em.text) return;
   _lastSpontaneousAt = Date.now();
-  _setListenState('responding');
-  const txt = document.getElementById('response-text');
-  const meta = document.getElementById('response-meta');
-  if (txt) {
-    txt.classList.add('wave-only-response');
-    txt.innerHTML = '';
-    const div = document.createElement('div');
-    div.className = 'spontaneous-emission';
-    div.innerHTML = `
-      <div class="spontaneous-emission-label">💭 отозвалось (z=${(em.z||0).toFixed(1)})</div>
-      <div class="spontaneous-emission-text">«${escapeHtml(em.text)}»</div>`;
-    txt.appendChild(div);
-  }
-  if (meta) meta.textContent = '🌊 спонтанно';
-  setTimeout(() => _setListenState('listening'), 800);
 });
-
-function _setListenState(state) {
-  const meta = document.getElementById('response-meta');
-  if (!meta) return;
-  if (state === 'listening' && waveOnlyMode) {
-    if (!meta.textContent.includes('спонтанно')) {
-      meta.textContent = '👂 слушает';
-    }
-  }
-}
 
 document.getElementById('settings-close').addEventListener('click', closeSettings);
 document.querySelector('#settings-modal .modal-backdrop')
@@ -2884,8 +2762,9 @@ async function loadIdeaPool() {
 // Client-side last-seen cursor (localStorage) marks read; «new» badge on
 // items whose ts > cursor. Front page of Assistant tab per roadmap.
 const EMISSIONS_LS_KEY = 'baddle_emissions_last_seen';
+// kind=chat dropped — chat replies render как role=baddle bubbles в the
+// thread (canonical surface), not as emissions.
 const EMISSION_KIND_META = {
-  chat:         {emoji: '◊',  label: 'chat',        hint: 'substrate ответил на стимул'},
   antenna:      {emoji: '👁',  label: 'antenna',     hint: 'long-period observation'},
   spontaneous:  {emoji: '✨', label: 'spontaneous', hint: 'z-score outlier recall'},
   scout:        {emoji: '🧭', label: 'scout',       hint: 'adjacent thought'},
@@ -3020,7 +2899,6 @@ if (emissionsMarkSeenBtn) {
   });
 }
 
-loadLastResponse();
 loadThinkingStream();
 loadDrafts();
 loadIdeaPool();
