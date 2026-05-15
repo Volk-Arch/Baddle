@@ -1,22 +1,16 @@
 # Roadmap
 
 > **Status (end of 2026-05-15):** Post-merger work continuing.
-> **1188/1188 tests passing.** todo-24, 49 commits ahead of main.
+> **1224/1224 tests passing.** todo-24, 64 commits ahead of main.
 >
-> Big 2026-05-15 session: § Personality radar **DONE (6/6 axes)** ·
-> § Constants audit **DONE codebase-wide (~40 modules)** · Metrics-tab
-> UI redo first pass · V1 port audit top-tier **DONE (#9, #2, #4)** —
-> only #1 (DECIDE — paradigm caveat) remains in top tier.
+> Substrate = pure wave organism per `docs/wave-paradigm.md` +
+> `docs/resonance-model.md`. Companion paradigm (8/8, 2026-05-13) + V3
+> merger COMPLETE 2026-05-14 (Phase 3a-3g) + WaveBridge timewave-source.
+> Detail of completed work → memory entries (radar axes, constants
+> audit, V3 phase3a-g, companion paradigm).
 >
-> 2026-05-14: V3 merger COMPLETE (Phase 3a-3g). Substrate = pure wave
-> organism per `docs/wave-paradigm.md` + `docs/resonance-model.md`.
-> Companion paradigm (8/8, 2026-05-13) + V3 task-domain surface +
-> WaveBridge timewave-source. Detail → memory `project_v3_phase3*` +
-> `project_v2_companion_*` + `project_personality_radar_axes_20260515`
-> + `project_constants_audit_20260515`.
->
-> **Next: #1 transfer/analogies (DECIDE) · push origin/todo-24 · v1/
-> endgame · candidates F/G/H/J · UI Wave-tab redo.**
+> **Next:** push origin/todo-24 · `git rm -r v1/...` endgame · V1-port
+> #1 transfer/analogies (DECIDE) · candidates F/G/H.
 
 ---
 
@@ -49,28 +43,12 @@ appetite. Endgame `git rm -r v1/...` + push to origin still pending.
   got implemented wrong. A `feedback_v2_anti_bloat` retrospective.
 
 **UI**
-- **Full UI redo, V1-style layout.** Re-lay the pages properly — group
-  related panels, make it genuinely usable. Supersedes the old piecemeal
-  "UI integration of new metrics" candidate.
-  - ✅ Metrics-tab first pass (`38d4825`, 2026-05-15) — 8 named sections
-    with dividers · chip-strip trimmed 10 → 4 essentials · 6 diagnostic
-    chips relocated к «Key state» section · dead `flavor-panel` removed
-    · `posteriors-trail` cold-start fixed · 2 cones disambiguated
-    («Resonator field» / «Aperture cone — NE-driven»).
-  - ✅ Wave-tab first pass (2026-05-15) — same metrics-section pattern,
-    4 named sections: **Резонатор** (cortical + cone + phase coherence)
-    · **Связи** (coupling W heatmap) · **Память** (timeline +
-    constellation pair) · **Вход** (book ingest). No panels removed;
-    no behavior change.
-  - ✅ Assistant front page = emission feed (2026-05-15) — `Runtime.
-    emissions` composes antenna + spontaneous + scout/pump/collapse/REM/
-    idea graph nodes + drafts into one ranked list; UI panel between
-    avatar and chat input shows last-seen-aware «X новых» badge +
-    mark-as-seen ✓. Goals tab unchanged.
-- **Metrics tree.** State is scattered across chips/panels — build a
-  structured tree so the substrate is legible at a glance. **→ falls out
-  of § Unifying principle below** — the tree IS the projection structure
-  made visible; don't design it separately.
+- **Full UI redo, V1-style layout** — ✅ first passes landed 2026-05-15:
+  Metrics-tab sectioning, Wave-tab sectioning, Assistant front page =
+  emission feed. Remaining: Goals tab redo if needed, mobile
+  responsiveness, salience-based ranking iterations.
+- **Metrics tree** — falls out of § Unifying principle (the tree IS the
+  projection structure made visible).
 
 **Concept clarity (→ docs/)**
 - **Role map.** Write the pipeline out: Human → Wave enriches the query →
@@ -100,13 +78,6 @@ appetite. Endgame `git rm -r v1/...` + push to origin still pending.
 - **Human-double tests.** Beyond unit tests — a synthetic user that
   replays a week of realistic usage end-to-end. Catches integration
   drift the unit suite misses.
-
-**Resolved from the notes**
-- *named_state→8* — already done (`ce66c74`): 8-region Voronoi anchors +
-  `named_state` + `named_state_proximities` in `core/projections.py`,
-  tested (`test_state_metrics.py`), UI has 8 colors + 8 tooltips. Only
-  the `projections.py` module docstring is stale ("placeholder") — a
-  trivial cleanup, fold into the logic audit.
 
 ---
 
@@ -195,48 +166,9 @@ the antenna, spontaneous recall, the briefing — into one outgoing voice.
 emission — the substrate speaking unprompted. Keep the distinction: the
 feed is the proactive channel.
 
-**✅ MVP + salience gating landed 2026-05-15.** `Runtime.emissions` +
-`GET /api/emissions` + `#emissions-panel` в Assistant tab между avatar
-и input. Composition over what already emits (antenna · spontaneous ·
-scout/pump/collapse/REM/idea graph nodes · pending drafts). Each item
-scored = `kind_weight × exp(−age/3600s)`; substrate sync_regime sets
-the «curation level» floor (FLOW 0.05 → PROTECT 0.25). Ranking
-switches от pure-recency к salience-desc; recency still contributes
-via age-decay term. `since_ts` (client localStorage cursor) + `floor`
-override (debug / «show everything») both supported via endpoint
-query params. Per-kind weights: antenna 1.0 / spontaneous 0.9 /
-collapse-rem-draft 0.85-0.8 / idea 0.65 / scout-pump 0.55.
-
----
-
-## Personality radar — substrate as mirror (2026-05-15) — ✅ 6/6
-
-Manifestation of § Unifying principle + § Emission as a UI feature. 6
-bipolar axes, Bayesian-grounded, substrate showing the user themselves
-as continuum-positions (not labels). All 6 shipped — A truth_source ·
-B DMN/TPN bias · C engagement (Σ precision) · D agency · E focus
-(Q-factor) · F tempo (HRV). UI panel в Metrics tab (Wave 1 `57192c8`).
-Detail + 6-axis table в memory `project_personality_radar_axes_20260515`.
-
-**✅ Trait/state split** (2026-05-15) — radar axes A · D · E carry
-`trait_position` (slow priors baseline) alongside `position` (current
-state). A/D via `precision_proximities` с neutral chem + actual
-posterior precision; E via `mean(posterior_confidence)` separate from
-the Q-factor mix. C/F/B stay single (inherently single time-scale).
-UI renders trait as a faded dashed marker the state dot orbits.
-Surfaces divergence honestly («обычно фокус, сейчас многомерность»).
-
-## § Constants audit — codebase ✅ DONE (2026-05-15)
-
-~40 modules surveyed across `core/`/`process/`/`memory/`/`adapters/`/
-`api/`. All follow «expose-as-kwarg» OR «module-level-named-const»
-discipline; `precision_map.py` was the localized exception (refactored
-`c70ffa2` — 6 magic literals → named consts, `RADAR_BALANCED_THRESHOLD`
-unified between `precision_scales` и `projections._scale_dict`).
-Behaviour identity preserved (1188 tests passing). Remaining: a
-calibration pass (c → b) когда real-user-data materialises — not
-blocking. Detail → memory `project_constants_audit_20260515`. Confirms
-paradigm-fit at code-hygiene level (`feedback_v1_port_litmus`).
+**✅ Landed 2026-05-15** — `Runtime.emissions` + `/api/emissions` +
+`#emissions-panel`. Salience gating by sync_regime (FLOW 0.05 floor →
+PROTECT 0.25). Detail в memory + commit history.
 
 ---
 
@@ -253,38 +185,9 @@ explicit drop list (21 detectors, `nand`, `cognitive_loop`,
 retains `v1/` regardless, so none of the below *blocks* deletion — but
 each needs an explicit keep/drop call so nothing vanishes silently.
 
-9 grey-area items, ordered by confidence it's a real gap:
-
-### 1. `transfer/analogies.py` + `transfer/refine.py` — analogy probe/refine UX
-**Confidence: MEDIUM · Action: DECIDE (keep paradigm-neutral part / drop)**
-- **What:** on a sync deficit (empty content / axis mismatch / phase
-  mismatch) V1 probes the user with an analogy question («вспомни случай
-  когда…»), scores the answer's resonance (embedding cos-sim vs a
-  target-state seed), and blends chem toward the target. `refine.py`
-  reformulates rejected responses through the user's known patterns
-  (past accepted analogy answers + their own chat text). A whole
-  `/analogy/answer` endpoint + 16-question library (V1 W16.2 / W16.5).
-- **Verdict:** MISSED? — no V2 counterpart, not on the drop list.
-- **Paradigm caveat:** the «blend chem toward target» piece writes to
-  the *user-side* resonator — incompatible with V2's single-resonator
-  companion paradigm. But the probe-question + resonance-scoring +
-  response-refinement *pattern* is paradigm-neutral.
-- **Action:** real keep-or-drop decision. If kept, port only the neutral
-  probe/score/refine, drop the chem-blend.
-
-### ✅ Ported in 2026-05-15 session
-
-- **#9 `substrate/horizon.py:to_llm_params`** — precision → LLM
-  temperature/top_p modulation. Landed `f570f22` as
-  `core/projections.substrate_llm_params(q_factor)` (V1 formula exact)
-  + `LLMConfig.substrate_modulation = True` default. Composes с
-  § Unifying principle (4th proof of projection-registry).
-- **#2 `memory/graph_logic.py:score_action_candidates`** — per-variant
-  RL readout. Landed `6698988` as `ActionGraph.score_action_candidates`.
-  Closes the RL loop (storage без readout was half-wired).
-- **#4 `wave_engine/proxy.py` Roles 4 & 5** — chronological + time-
-  anchored chat recall. Landed `4b23298` in `process/wave_proxy.py`
-  с regex intent gates + dispatch к `Runtime.resonant_at_time`.
+9 grey-area items. **3 top-tier ported 2026-05-15** (#9 substrate→LLM
+modulation · #2 score_action_candidates · #4 wave_proxy Roles 4&5 —
+see git log). Only **#1** active; #3 + #5-#8 deferred/note.
 
 ### 1. `transfer/analogies.py` + `transfer/refine.py` — analogy probe/refine UX
 **Confidence: MEDIUM · Action: DECIDE (keep paradigm-neutral part / drop)**
@@ -319,8 +222,7 @@ each needs an explicit keep/drop call so nothing vanishes silently.
   + briefing + goals; specific weekday×category detector unported.
   Couples с metrics-tree / candidate H.
 
-**Top-tier recommended order:** **#9 ✅** · **#2 ✅** · **#4 ✅** · #1
-(decide). None block the `v1/` deletion or the move-to-root.
+None of #1 / #3 / #5-#8 block the `v1/` deletion or the move-to-root.
 
 ---
 
@@ -374,22 +276,6 @@ Features still open on top of the source:
 - **UI** — surface `/api/resonant/time` somewhere (composes with the UI
   redo + metrics tree above).
 
-### J. Idea cultivation — ✅ DONE (full mode, 2026-05-15)
-Drop a raw idea → substrate develops it through `hybrid_think` → result
-lands as a workspace draft. Pure composition над existing infra.
-
-- ✅ **Entry point** (`3568c61`) — UI «Идеи» в Goals tab + `/api/idea`
-  + `/api/idea/pool`. Seed: `raw_idea` node, `topic='idea_pool'`,
-  phase-stamped.
-- ✅ **On-demand cultivation** — «Развей» button → `hybrid_think`.
-  Surface — staged as workspace draft (Phase 3d). Seed `cultivated_into`
-  edge + `cultivation_draft_id` linkage.
-- ✅ **Autonomous picker** — tick-loop hook (curiosity-gated, 10 min
-  cooldown) picks oldest pending pool seed, cultivates via
-  `cultivate_idea(seed_id=…)`. The «inversion» — substrate работает
-  through the backlog itself. `_pick_pool_seed()` FIFO over pending
-  seeds.
-
 ---
 
 ## Foundational / long-term (paradigm work)
@@ -409,14 +295,6 @@ Months of work — defer до cortical POC validates 7+ days real use.
 ### N>3 body phases expansion
 body[3] (breath/hr/typing) → 5-10. Real Polar adds: RSA peak / micro-rest
 / sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
-
-### ~~Anchor α=1 deprecation~~ — REFUTED 2026-05-15
-**Tested. Load-bearing.** Dropped default к α=0 (3 tests fail, state
-saturates к clamps); к α=0.5 (2 tests fail, equilibria shift). Stability
-requires α > spectral radius of `w`; biology_init couplings put that
-radius just below 1, so α=1 is the safe-side calibrated value — class
-(b), not (c). Empirical finding documented in `core/energy.py`
-docstring. Don't re-attempt without re-deriving coupling spectrum first.
 
 ---
 
@@ -448,12 +326,12 @@ Modest scope (not core paradigm):
 
 ## Next session bootstrap
 
-1. `cd baddle-v2 && python -m pytest --timeout=120 --timeout-method=thread -q` → 1188 passing ~60s
+1. `cd baddle-v2 && python -m pytest --timeout=120 --timeout-method=thread -q` → 1224 passing ~65s
 2. `python baddle-v2/run.py --port 5001` — LM Studio Qwen3-8B локально
-3. Read latest session memory (MEMORY.md recent-state + radar/audit entries)
-4. **Open:** push origin/todo-24 (49 behind) · `git rm -r v1/...` endgame · V1-port #1 DECIDE
-5. Open `localhost:5001`. Substrate avatar + chat + Goals tab + new Metrics-tab sectioning
-6. Pick from **Post-merger consolidation** (Igor's notes) or candidates F / G / H / J
+3. Read MEMORY.md recent-state pointer
+4. **Open:** push origin/todo-24 (64 behind) · `git rm -r v1/...` endgame · V1-port #1 DECIDE
+5. Open `localhost:5001`. Assistant emission feed · Metrics-tab sectioning · Wave-tab sectioning
+6. Pick from **Post-merger consolidation** (Igor's notes) or candidates F / G / H
 
 ---
 
