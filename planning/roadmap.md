@@ -1,17 +1,19 @@
 # Roadmap
 
-> **Status (end of 2026-05-14):** **V3 merger COMPLETE** — Phase 3a-3g done,
-> V2's wave substrate now carries V1's full task-solving surface (composed,
-> not rewritten). **1127/1127 tests passing.** todo-24, 22 commits ahead of
-> main (not yet pushed). + post-merger WaveBridge timewave-source.
+> **Status (end of 2026-05-15):** Post-merger work continuing. **1142/1142
+> tests passing.** todo-24, 26 commits ahead of main.
 >
-> Substrate = pure wave organism per `docs/wave-paradigm.md` +
-> `docs/resonance-model.md`. Companion paradigm (8/8 spec items, 2026-05-13)
-> + V3 task-domain surface (graph ops · Cognitive Engine · substrate state
-> layer · workspace/sessions · task Power model · briefing/tools/intent).
-> Phase detail → memory `project_v3_phase3*` + `project_v2_companion_*`.
+> 2026-05-15 session: § Personality radar 5/6 axes shipped (Wave 1 · 2 · F);
+> V1 port audit #9 added (precision → LLM temp/top_p — verified gap, PORT).
 >
-> **Next: post-merger consolidation — see Igor's notes below.**
+> 2026-05-14: **V3 merger COMPLETE** — Phase 3a-3g done, V2's wave substrate
+> carries V1's full task-solving surface (composed, not rewritten). + post-
+> merger WaveBridge timewave-source. Substrate = pure wave organism per
+> `docs/wave-paradigm.md` + `docs/resonance-model.md`. Companion paradigm
+> (8/8 spec items, 2026-05-13) + V3 task-domain surface. Phase detail →
+> memory `project_v3_phase3*` + `project_v2_companion_*`.
+>
+> **Next: Wave B (last radar axis), then post-merger consolidation.**
 
 ---
 
@@ -176,6 +178,42 @@ the antenna, spontaneous recall, the briefing — into one outgoing voice.
 (perturb → … → emit-in-reply). The return loop is fed by *proactive*
 emission — the substrate speaking unprompted. Keep the distinction: the
 feed is the proactive channel.
+
+---
+
+## Personality radar — substrate as mirror (2026-05-15)
+
+Manifestation of § Unifying principle + § Emission as a UI feature. **6
+bipolar axes, Bayesian-grounded**, substrate showing the user themselves
+as continuum-positions (not labels). V1 had the idea as personality scales
+(introversion ↔ extraversion); V2 generalises through precision_map's
+Friston-frame + 2 direct projections от existing primitives. Polar labels
+are personality-style; clinical/diagnostic terms forbidden in UI per
+precision_map docstring («direction shift, not diagnosis») and
+`feedback_adhd_modeling`.
+
+The 6 axes (decided + shipped this session):
+
+| # | Pole 1 ↔ Pole 2 | Source | Status |
+|---|---|---|---|
+| **A** | Концептуалист ↔ Сенсорик | `balance_scales.truth_source` (priors / sensory likelihood) | ✅ Wave 1 `57192c8` |
+| **B** | Поглощённость задачей ↔ Свободный поиск | DMN↔TPN bias — DMN-dwell + task-entry latency + task-hold | 🟡 deferred (needs new metrics) |
+| **C** | Активность ↔ Покой | `engagement_scale(posteriors)` — Σ posterior confidence | ✅ Wave 2 `6aeb9b0` |
+| **D** | Своя ось ↔ Внешняя | `balance_scales.agency` (4F fight↔fawn) | ✅ Wave 2 (free) |
+| **E** | Фокус ↔ Многомерность | `focus_scale(q_factor)` — Q узкий конус | ✅ Wave 2 `6aeb9b0` |
+| **F** | Стабильный темп ↔ Спайки | `tempo_scale(frequency_proximities)` — HRV long/short_wave | ✅ Wave F `b5feb20` |
+
+**Wave B (deferred — last + hardest).** Per `feedback_adhd_modeling`,
+СДВГ-spectrum = DMN→TPN transition difficulty, NOT switch frequency.
+Substrate metric = DMN-dwell + task-entry latency + task-hold; needs new
+rolling counters on `origin` stream (autonomous vs user_input ticks) +
+transition latency tracker. NEW Runtime state — not pure projection.
+
+**§ Constants audit on the radar path** — 6 free coefficients flagged
+during waves 1-F, all category (c). Live в memory
+`project_personality_radar_axes_20260515.md`. The new Wave 2/F projections
+(`engagement_scale` / `focus_scale` / `tempo_scale`) introduced **zero**
+new magic — pure linear inversions. Audit pass is a separate future thread.
 
 ---
 
@@ -470,7 +508,7 @@ Modest scope (not core paradigm):
 
 ## Next session bootstrap
 
-1. `cd baddle-v2 && python -m pytest --timeout=120 --timeout-method=thread -q` → 1127 passing ~56s
+1. `cd baddle-v2 && python -m pytest --timeout=120 --timeout-method=thread -q` → 1142 passing ~56s
 2. `python baddle-v2/run.py --port 5001` — LM Studio Qwen3-8B локально
 3. Read latest session memory (`project_v3_phase3*` + MEMORY.md recent-state)
 4. **Endgame still open:** `git rm -r v1/...` + push origin/todo-24 (12 behind)
