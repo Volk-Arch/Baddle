@@ -629,6 +629,57 @@ def focus_scale(q_factor_value: float) -> dict:
     )
 
 
+def dmn_tpn_scale(
+    origin_window,
+    min_samples: int = 60,
+) -> dict | None:
+    """DMN ↔ TPN bias → Поглощённость задачей ↔ Свободный поиск (radar axis B).
+
+    Reads the recent `origin_window` (a sequence of per-tick origin labels)
+    and measures the ratio of autonomous (DMN-side) к user_input (TPN-side)
+    ticks. Other origins (`hrv` / `sensor` / `decay` / `init` / `feedback`)
+    are ignored — only the autonomous-vs-task dichotomy carries the bias
+    signal.
+
+    Per `feedback_adhd_modeling`: СДВГ-like → DMN→TPN transition difficulty,
+    NOT switch frequency. Position high (right) = DMN-dominant; position
+    low (left) = TPN-dominant. The user emerges between the poles as their
+    personal baseline accumulates.
+
+    Returns None if fewer than `min_samples` task-or-autonomic ticks have
+    been recorded — the radar then falls back к the F-style placeholder
+    until the buffer is hot.
+    """
+    if not origin_window:
+        return None
+    dmn = 0
+    task = 0
+    for origin in origin_window:
+        if origin == "autonomous":
+            dmn += 1
+        elif origin == "user_input":
+            task += 1
+    total = dmn + task
+    if total < min_samples:
+        return None
+    ratio_dmn = dmn / total
+    # high DMN → right pole (Свободный поиск) → positive position
+    position = 2.0 * ratio_dmn - 1.0
+    return _scale_dict(
+        key="tpn_dmn",
+        label="Поглощённость задачей ↔ Свободный поиск",
+        left={
+            "key": "task", "label": "Поглощённость задачей", "emoji": "🎯",
+            "advice": "Полезно сделать DMN-окно — отойти, дать substrate'у блуждать.",
+        },
+        right={
+            "key": "dmn", "label": "Свободный поиск", "emoji": "🌊",
+            "advice": "Полезен якорь на task — короткий sustained-focus блок 25-45мин.",
+        },
+        position=position,
+    )
+
+
 def tempo_scale(frequency_prox: dict) -> dict | None:
     """HRV carrier balance → Стабильный темп ↔ Спайки (radar axis F).
 

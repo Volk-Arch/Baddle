@@ -26,10 +26,10 @@ from core.precision_map import (
 )
 from core.projections import (
     activity_zone, activity_zone_rich, aperture_radians, balance,
-    capacity_pressure, dominant_loop, engagement_scale, focus_scale,
-    frequency_proximities, frequency_regime, horizon_state, named_state,
-    named_state_proximities, posterior_confidence, project, q_factor,
-    sync_regime, tempo_scale,
+    capacity_pressure, dmn_tpn_scale, dominant_loop, engagement_scale,
+    focus_scale, frequency_proximities, frequency_regime, horizon_state,
+    named_state, named_state_proximities, posterior_confidence, project,
+    q_factor, sync_regime, tempo_scale,
 )
 from core.soul import Substrate
 from core.state_metrics import FocusResidue, HrvSurpriseTracker
@@ -215,6 +215,10 @@ class Runtime:
         self.tick_interval_seconds: float = 0.2  # 5 Hz default
         self._recent_events: list = []
         self._recent_interventions: list = []
+        # Per-tick origin sample for the DMN↔TPN bias axis (radar B). Bounded
+        # rolling window — at the 5 Hz default tick rate, 300 samples ≈ 60 s.
+        # Transient: not persisted, repopulates on session resume.
+        self._origin_window: deque = deque(maxlen=300)
         # Chat session threading — session_id → ordered chat-turn node ids.
         # Transient buffer (not persisted): chat nodes live in the graph,
         # the client holds `prev_session_indices` as the cross-restart
@@ -482,6 +486,7 @@ class Runtime:
         self._recent_interventions.clear()
         self._active_sessions.clear()
         self._tick_history.clear()
+        self._origin_window.clear()
         self._posterior_history.clear()
         self._last_collapse_ts = None
         self._last_collapse_summary = {}
@@ -1145,6 +1150,11 @@ class Runtime:
                     self._last_sync_regime_change_ts = self.loop.ts
             except Exception:
                 pass
+
+            # Origin sample for radar axis B (DMN↔TPN bias). Sample the
+            # current origin at the END of each tick — after any event
+            # handlers in this iteration may have updated `_last_origin`.
+            self._origin_window.append(self._current_origin())
 
     # ── Goal outcome wrappers (Layer 4) ──────────────────────────────────
 
@@ -2778,6 +2788,9 @@ class Runtime:
         _tempo = tempo_scale(frequency_proximities(_hrv_coh, _hrv_rmssd, _ne))
         if _tempo is not None:
             _radar_scales["tempo"] = _tempo
+        _tpn_dmn = dmn_tpn_scale(self._origin_window)
+        if _tpn_dmn is not None:
+            _radar_scales["tpn_dmn"] = _tpn_dmn
         return {
             "tick": self.loop.tick_count,
             "ts": self.loop.ts,

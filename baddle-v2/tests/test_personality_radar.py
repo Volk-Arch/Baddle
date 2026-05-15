@@ -9,7 +9,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from core.projections import engagement_scale, focus_scale, tempo_scale
+from core.projections import (
+    dmn_tpn_scale, engagement_scale, focus_scale, tempo_scale,
+)
 
 
 @dataclass
@@ -154,3 +156,69 @@ def test_tempo_scale_shape():
         assert key in s
     assert "Стабильный темп" in s["left"]["label"]
     assert "Спайки" in s["right"]["label"]
+
+
+# ── dmn_tpn_scale ─────────────────────────────────────────────────────────
+
+
+def test_dmn_tpn_scale_empty_returns_none():
+    assert dmn_tpn_scale([]) is None
+    assert dmn_tpn_scale(None) is None
+
+
+def test_dmn_tpn_scale_below_min_samples_returns_none():
+    # Only 10 task ticks → below default min_samples=60
+    window = ["user_input"] * 10
+    assert dmn_tpn_scale(window) is None
+
+
+def test_dmn_tpn_scale_ignores_non_dichotomy_origins():
+    # decay/hrv/sensor/init не считаются ни DMN ни TPN — they pad the
+    # window but don't contribute к the ratio. Min samples is on
+    # autonomous+user_input total, not the whole window.
+    window = ["decay"] * 200 + ["user_input"] * 30  # only 30 valid → None
+    assert dmn_tpn_scale(window) is None
+
+
+def test_dmn_tpn_scale_all_task_is_left():
+    # Pure user_input → ratio_dmn = 0 → position = -1 (Поглощённость)
+    window = ["user_input"] * 100
+    s = dmn_tpn_scale(window)
+    assert s["key"] == "tpn_dmn"
+    assert s["position"] == -1.0
+    assert s["dominant_side"] == "left"
+
+
+def test_dmn_tpn_scale_all_autonomous_is_right():
+    window = ["autonomous"] * 100
+    s = dmn_tpn_scale(window)
+    assert s["position"] == 1.0
+    assert s["dominant_side"] == "right"
+
+
+def test_dmn_tpn_scale_balanced_when_even():
+    window = ["autonomous"] * 50 + ["user_input"] * 50
+    s = dmn_tpn_scale(window)
+    assert s["position"] == 0.0
+    assert s["balanced"] is True
+
+
+def test_dmn_tpn_scale_mixed_with_noise():
+    # 80 autonomous, 20 user_input + lots of decay → ratio_dmn = 0.8
+    window = (
+        ["autonomous"] * 80 + ["user_input"] * 20 + ["decay"] * 50 +
+        ["hrv"] * 30
+    )
+    s = dmn_tpn_scale(window)
+    # position = 2*0.8 - 1 = 0.6
+    assert abs(s["position"] - 0.6) < 0.01
+    assert s["dominant_side"] == "right"
+
+
+def test_dmn_tpn_scale_shape():
+    s = dmn_tpn_scale(["autonomous"] * 60)
+    for key in ("key", "label", "left", "right", "position",
+                "balanced", "dominant_side", "advice"):
+        assert key in s
+    assert "Поглощённость" in s["left"]["label"]
+    assert "Свободный поиск" in s["right"]["label"]
