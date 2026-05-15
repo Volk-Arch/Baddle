@@ -5,8 +5,12 @@ import pytest
 
 from process.wave_proxy import (
     is_memory_query,
+    is_time_anchored_query,
+    parse_chronological_offset,
+    try_chronological,
     try_handle,
     try_recall,
+    try_time_anchored,
     _format_card,
     _format_age,
     RECALL_MIN_MEMORY,
@@ -155,3 +159,178 @@ def test_try_handle_returns_card_when_memory_match():
     assert card is not None
     assert "Из памяти" in card
     assert "воспоминание" in card
+
+
+# ── Time-anchored intent detection ──────────────────────────────────────
+
+
+@pytest.mark.parametrize("msg", [
+    "что я обычно делаю в это время",
+    "обычно по утрам читаю",
+    "в это время дня я обычно занят",
+    "каждое утро я гуляю",
+    "по вечерам тихо",
+    "usually at this time I read",
+    "every morning",
+])
+def test_is_time_anchored_query_positive(msg):
+    assert is_time_anchored_query(msg) is True
+
+
+@pytest.mark.parametrize("msg", [
+    "помнишь когда",                     # semantic recall, not time-anchored
+    "вчера было хорошо",                 # chronological
+    "просто хочу спросить",
+    "",
+])
+def test_is_time_anchored_query_negative(msg):
+    assert is_time_anchored_query(msg) is False
+
+
+# ── Chronological offset parsing ────────────────────────────────────────
+
+
+def test_parse_chronological_offset_yesterday():
+    offset, label = parse_chronological_offset("что я делал вчера")
+    assert offset == -86400.0
+    assert label == "вчера"
+
+
+def test_parse_chronological_offset_day_before_yesterday():
+    offset, label = parse_chronological_offset("позавчера было событие")
+    assert offset == -2 * 86400.0
+    assert label == "позавчера"
+
+
+def test_parse_chronological_offset_last_week():
+    offset, label = parse_chronological_offset("на прошлой неделе")
+    assert offset == -7 * 86400.0
+    assert label == "на прошлой неделе"
+
+
+def test_parse_chronological_offset_n_days_ago():
+    offset, label = parse_chronological_offset("это было 3 дня назад")
+    assert offset == -3 * 86400.0
+    assert "3 дней назад" == label
+
+
+def test_parse_chronological_offset_n_hours_ago():
+    offset, label = parse_chronological_offset("2 часа назад")
+    assert offset == -2 * 3600.0
+    assert "2 часов назад" == label
+
+
+def test_parse_chronological_offset_english():
+    offset, label = parse_chronological_offset("yesterday I was thinking")
+    assert offset == -86400.0
+    assert label == "yesterday"
+
+
+def test_parse_chronological_offset_none_when_no_match():
+    assert parse_chronological_offset("просто текст") == (None, None)
+    assert parse_chronological_offset("") == (None, None)
+
+
+# ── Time-query handlers (integration, with stub Runtime.resonant_at_time) ─
+
+
+class _TimeStubRuntime(_StubRuntime):
+    """Adds resonant_at_time stub returning canned results.
+
+    Calls are recorded в `self.resonant_calls` для assertions.
+    """
+
+    def __init__(self, canned: list[dict] | None = None):
+        super().__init__()
+        self.resonant_calls: list[dict] = []
+        self._canned = canned or []
+
+    def resonant_at_time(
+        self,
+        week_offset_seconds: float | None = None,
+        top_k: int = 10,
+        min_similarity: float = 0.6,
+    ) -> list[dict]:
+        self.resonant_calls.append({
+            "week_offset_seconds": week_offset_seconds,
+            "top_k": top_k,
+            "min_similarity": min_similarity,
+        })
+        return list(self._canned)
+
+
+def test_try_time_anchored_passes_none_offset():
+    rt = _TimeStubRuntime(canned=[{
+        "text": "утренняя медитация",
+        "similarity": 0.78,
+        "ts": "2026-05-08T07:30:00",
+        "kind": "timewave_node",
+    }])
+    card = rt  # placeholder so mypy doesn't complain
+    card = try_time_anchored(rt, "что я обычно делаю по утрам")
+    assert card is not None
+    assert "Похожие моменты суток" in card
+    assert "утренняя медитация" in card
+    # Time-anchored uses current moment — offset is None.
+    assert rt.resonant_calls[0]["week_offset_seconds"] is None
+
+
+def test_try_time_anchored_returns_none_for_unrelated():
+    rt = _TimeStubRuntime(canned=[])
+    assert try_time_anchored(rt, "просто сообщение") is None
+    # No resonant_at_time call — intent gate first.
+    assert rt.resonant_calls == []
+
+
+def test_try_chronological_passes_offset_to_resonant():
+    rt = _TimeStubRuntime(canned=[{
+        "text": "вчерашнее раздумье",
+        "similarity": 0.7,
+        "ts": "2026-05-14T20:00:00",
+        "kind": "timewave_node",
+    }])
+    card = try_chronological(rt, "что я думал вчера вечером")
+    assert card is not None
+    assert "вчера" in card
+    assert "вчерашнее раздумье" in card
+    # Offset был передан (some non-None value).
+    assert rt.resonant_calls[0]["week_offset_seconds"] is not None
+
+
+def test_try_chronological_returns_none_when_no_match():
+    rt = _TimeStubRuntime(canned=[])
+    assert try_chronological(rt, "обычное сообщение") is None
+    # Pattern gate first — нет call к resonant_at_time.
+    assert rt.resonant_calls == []
+
+
+def test_try_handle_prioritizes_chronological_over_anchored():
+    # Message with BOTH «вчера» AND «по утрам» — chronological wins (handler
+    # priority — more specific past-moment intent over recurring pattern).
+    rt = _TimeStubRuntime(canned=[{
+        "text": "вчерашний day",
+        "similarity": 0.6,
+        "ts": "2026-05-14T08:00:00",
+    }])
+    card = try_handle(rt, "что я делал вчера по утрам")
+    # Header указывает на chronological интерпретацию
+    assert card is not None
+    assert "вчера" in card
+
+
+def test_try_handle_falls_through_к_memory_recall():
+    # Non-time query — falls к Role 1 semantic recall (or None if sparse).
+    rt = _TimeStubRuntime(canned=[])
+    body_now = np.array([1.0, 2.0, 0.5])
+    tw_now = np.array([0.1, 0.2, 0.3])
+    combined_now = np.concatenate([body_now, tw_now])
+    for i in range(RECALL_MIN_MEMORY):
+        rt.substrate.phase_memory.add(
+            combined_now, ts=0.0,
+            context={"text": f"мысль {i}", "source": "test", "kind": "word"},
+        )
+    card = try_handle(rt, "помнишь?")
+    assert card is not None
+    assert "Из памяти" in card
+    # Time-handlers didn't fire — Role 1 path used.
+    assert rt.resonant_calls == []
