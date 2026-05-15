@@ -2310,6 +2310,44 @@ document.getElementById('chat-form').addEventListener('submit', (e) => {
   sendChat(text);
 });
 
+// «Подумать» — Cognitive Engine convergence loop. Same input field, но
+// иной механизм: substrate iteratively refines («пока не сойдётся»),
+// per-iteration log streams через `think_iteration` SSE; final
+// converged text lands в response panel like a normal chat reply.
+async function sendThink(text) {
+  setResponsePending(text);
+  const meta = document.getElementById('response-meta');
+  if (meta) meta.textContent = `думаю «${text.slice(0, 40)}»... (Cognitive Engine)`;
+  try {
+    const r = await fetch('/api/think', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({query: text, max_iter: 30}),
+    });
+    const d = await r.json();
+    if (d.error) {
+      renderResponse('⚠ ' + d.error, null);
+      return;
+    }
+    const summary = `${d.iterations} итераций · stop=${d.stop_reason} · avg_conf=${(d.avg_confidence||0).toFixed(2)}`;
+    renderResponse(d.final_text || '...сошлось пусто', null);
+    if (meta) meta.textContent = summary;
+  } catch (e) {
+    renderResponse('⚠ ' + e.message, null);
+  }
+}
+
+const thinkBtn = document.getElementById('think-btn');
+if (thinkBtn) {
+  thinkBtn.addEventListener('click', () => {
+    const input = document.getElementById('chat-input');
+    const text = (input.value || '').trim();
+    if (!text) return;
+    input.value = '';
+    sendThink(text);
+  });
+}
+
 // Manual controls removed (auto-tick runs continuously; sensor input via
 // real BLE/sensor pipeline; scout/pump/collapse autonomous через DMN +
 // circadian triggers). Existing endpoints stay для tests / dev.
