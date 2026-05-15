@@ -317,7 +317,7 @@ each needs an explicit keep/drop call so nothing vanishes silently.
   engine ever lands.
 
 ### 4. `wave_engine/proxy.py` Roles 4 & 5 — chronological + time-anchored chat recall
-**Status: ✅ DONE** (todo-24 commit, 2026-05-15) · Confidence: MEDIUM-LOW
+**Status: ✅ DONE** (`4b23298`, 2026-05-15) · Confidence: MEDIUM-LOW
 - **What:** wave first-responder. Role 4 = time-anchored patterns
   («обычно по утрам» — circadian-phase filter); Role 5 = chronological
   recall («как я был вчера» — `reconstruct_phases_for_time` drives the
