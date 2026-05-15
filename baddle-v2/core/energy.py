@@ -7,6 +7,15 @@ E(S) = -½·u·w·u - b·u + ½·α·||u||²
 - b_i — bias field (от posteriors на axes)
 - α — anchor strength (quadratic stabilizer; α=1 → equilibrium u ≈ (I-w)⁻¹·b)
 
+**α=1 IS load-bearing — empirically validated 2026-05-15.** Roadmap had
+flagged α=1 as «pragmatic, может быть лишним». Tested by dropping default
+to α=0 (3 tests failed, state saturated к clamps as expected for an
+unbounded-below energy) и к α=0.5 (2 tests failed, equilibria shifted
+since calibration assumes α=1). Stability requires α > spectral radius
+of w; biology_init couplings put that radius just below 1. The «pragmatic»
+1.0 is the safe-side calibrated value — classify as (b), not (c). Don't
+re-attempt deprecation without re-deriving the coupling spectrum first.
+
 Inhibitory paradigm — bias reshapes U landscape; state settles в new attractor.
 """
 

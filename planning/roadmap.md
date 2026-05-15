@@ -393,9 +393,13 @@ Months of work — defer до cortical POC validates 7+ days real use.
 body[3] (breath/hr/typing) → 5-10. Real Polar adds: RSA peak / micro-rest
 / sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
 
-### Anchor α=1 deprecation
-`E(S) = -½uwu - bu + ½α‖u‖²` с α=1 — pragmatic. Может быть лишним если
-body phases properly Kuramoto-bounded + chem/aux clamped.
+### ~~Anchor α=1 deprecation~~ — REFUTED 2026-05-15
+**Tested. Load-bearing.** Dropped default к α=0 (3 tests fail, state
+saturates к clamps); к α=0.5 (2 tests fail, equilibria shift). Stability
+requires α > spectral radius of `w`; biology_init couplings put that
+radius just below 1, so α=1 is the safe-side calibrated value — class
+(b), not (c). Empirical finding documented in `core/energy.py`
+docstring. Don't re-attempt without re-deriving coupling spectrum first.
 
 ---
 
