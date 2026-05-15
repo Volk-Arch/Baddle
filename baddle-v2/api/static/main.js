@@ -662,10 +662,11 @@ function renderChips(s) {
 
 function renderState(s) {
   // Substrate's «sense of time» — decoded от 3 timewaves (v1 parity).
-  // Display alongside tick + named_state в state label.
+  // named_state + balance — moved к substrate-strip ниже, header label
+  // shows только clock + tick (no duplication).
   const clk = s.clock ? `${s.clock.clock_str} ${s.clock.day_str} · ` : '';
   document.getElementById('state-label').textContent =
-    `${clk}tick ${s.tick} · ${s.named_state} · balance ${s.balance.toFixed(2)}`;
+    `${clk}tick ${s.tick}`;
 
   updateAvatarTargets(s);
   renderChips(s);
@@ -1004,22 +1005,24 @@ function drawAvatar(elapsed) {
   halo.style.color = color;
   halo.setAttribute('opacity', (0.45 + 0.25 * Math.sin(breathPhase * 0.5)).toFixed(2));
 
-  // Breath ring expands & contracts с breath
-  breathRing.setAttribute('r', (54 + breathPulse * 8).toFixed(1));
+  // Breath ring expands & contracts с breath (mini-strip avatar — bigger
+  // baseline + thicker stroke = «пульсирующее сердце» feel)
+  breathRing.setAttribute('r', (58 + breathPulse * 10).toFixed(1));
   breathRing.style.color = color;
   const dampen = chem[4] || 0.5;
-  breathRing.setAttribute('opacity', (0.3 + (1 - dampen) * 0.4).toFixed(2));
+  breathRing.setAttribute('opacity', (0.4 + (1 - dampen) * 0.45).toFixed(2));
 
   // Core — pulse with hr phase (body[1])
   const hrFreq = 1.0;
   const hrPhase = body[1] + elapsed * hrFreq * 2 * Math.PI;
-  const hrPulse = 1 + 0.12 * Math.sin(hrPhase);
-  const coreR = 30 + hrPulse * 4;
+  const hrPulse = 1 + 0.14 * Math.sin(hrPhase);
+  const coreR = 38 + hrPulse * 6;
   core.setAttribute('r', coreR.toFixed(1));
   core.style.color = color;
 
-  // Heart — small pulsing dot at center, brighter on hr peak
-  const heartPulse = 4 + 3 * Math.abs(Math.sin(hrPhase));
+  // Heart — pulsing core dot, bigger & brighter on hr peak (chunk B+
+  // tuning — substrate's «пульсирующее сердце» as primary affordance)
+  const heartPulse = 8 + 5 * Math.abs(Math.sin(hrPhase));
   heart.setAttribute('r', heartPulse.toFixed(1));
   // Valence colors heart — high valence yellow, low red-orange
   const heartColor = valence > 0.5
@@ -2409,28 +2412,9 @@ _bindMixerChannel('audio-ch-voices', 'voices');
 _bindMixerChannel('audio-ch-events', 'events');
 _bindMixerChannel('audio-ch-breath', 'breath');
 
-const mixerBtn = document.getElementById('audio-mixer-toggle');
-if (mixerBtn) {
-  mixerBtn.addEventListener('click', () => {
-    const m = document.getElementById('audio-mixer');
-    const isHidden = m.hasAttribute('hidden');
-    if (isHidden) {
-      m.removeAttribute('hidden');
-      mixerBtn.classList.add('is-open');
-    } else {
-      m.setAttribute('hidden', '');
-      mixerBtn.classList.remove('is-open');
-    }
-  });
-  // Click-outside dismissal
-  document.addEventListener('click', (e) => {
-    const m = document.getElementById('audio-mixer');
-    if (!m || m.hasAttribute('hidden')) return;
-    if (m.contains(e.target) || mixerBtn.contains(e.target)) return;
-    m.setAttribute('hidden', '');
-    mixerBtn.classList.remove('is-open');
-  });
-}
+// Audio mixer toggle removed — sliders теперь live inline в Settings
+// modal под секцией «Аудио каналы». `_bindMixerChannel` calls above
+// still bind the same input ids; visibility handled by modal open/close.
 
 // ── Microphone input → cortical audio slot [11, 19) ──────────────────────
 //
@@ -2984,10 +2968,10 @@ async function loadChatThread() {
         if (it.ts > lastSeen) { cls.push('is-new'); newEmissionCount++; }
       }
       const age = _formatEmissionAge(it.ts);
+      // Compact header row (meta + age inline) над text — bubble takes
+      // ~2 lines minimum для short messages вместо 3.
       return `<div class="${cls.join(' ')}">
-        <span class="bubble-meta">${escapeHtml(metaLabel)}</span>
-        <span class="bubble-text">${escapeHtml(it.text)}</span>
-        <span class="bubble-age">${age}</span>
+        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span><span class="bubble-text">${escapeHtml(it.text)}</span>
       </div>`;
     }).join('');
 

@@ -34,23 +34,6 @@
       </button>
       <input id="audio-volume" type="range" min="0" max="100" value="20"
              class="audio-volume" title="Master громкость" />
-      <button id="audio-mixer-toggle" class="icon-btn mixer-btn" title="Микшер каналов">
-        <span class="mixer-icon">≡</span>
-      </button>
-      <div id="audio-mixer" class="audio-mixer" hidden>
-        <div class="mixer-row">
-          <span class="mixer-label">гул</span>
-          <input id="audio-ch-voices" type="range" min="0" max="100" value="45" />
-        </div>
-        <div class="mixer-row">
-          <span class="mixer-label">голос</span>
-          <input id="audio-ch-events" type="range" min="0" max="100" value="85" />
-        </div>
-        <div class="mixer-row">
-          <span class="mixer-label">дыхание</span>
-          <input id="audio-ch-breath" type="range" min="0" max="100" value="50" />
-        </div>
-      </div>
       <button id="mic-toggle" class="icon-btn mic-btn" title="Передать звук микрофона substrate">
         <span id="mic-icon" class="mic-icon">🎙</span>
         <span id="mic-vu" class="mic-vu" hidden></span>
@@ -59,14 +42,6 @@
               title="Волновой режим: substrate отвечает только resonance retrieval, без LLM">
         <span class="wave-only-icon">🌊</span>
       </button>
-      <button id="memory-clear" class="icon-btn" title="Очистить phase memory — substrate начинает слушать с чистого листа">
-        <span style="font-size:14px">🗑</span>
-      </button>
-      <button id="save-soul" class="icon-btn save-btn" title="Сохранить состояние">
-        <span class="save-icon">💾</span>
-        <span id="save-status" class="muted save-status">—</span>
-      </button>
-      <a href="/about" class="icon-btn" title="Как устроен Baddle" style="text-decoration:none">?</a>
       <button id="settings-toggle" class="icon-btn" title="Settings">⚙</button>
     </div>
   </header>
@@ -131,6 +106,38 @@
             reloads encoder (≥10s download если новая модель).</p>
         </div>
       </div>
+      <div class="settings-section">
+        <h3>Аудио каналы</h3>
+        <div id="audio-mixer-inline" class="audio-mixer-inline">
+          <div class="mixer-row">
+            <span class="mixer-label">гул</span>
+            <input id="audio-ch-voices" type="range" min="0" max="100" value="45" />
+          </div>
+          <div class="mixer-row">
+            <span class="mixer-label">голос</span>
+            <input id="audio-ch-events" type="range" min="0" max="100" value="85" />
+          </div>
+          <div class="mixer-row">
+            <span class="mixer-label">дыхание</span>
+            <input id="audio-ch-breath" type="range" min="0" max="100" value="50" />
+          </div>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h3>Состояние</h3>
+        <div class="settings-actions">
+          <button id="save-soul" class="util-btn" type="button" title="Сохранить состояние сейчас (auto-save also runs в background)">
+            <span class="save-icon">💾</span> Сохранить
+            <span id="save-status" class="muted save-status">—</span>
+          </button>
+          <button id="memory-clear" class="util-btn" type="button" title="Очистить phase memory — substrate начинает слушать с чистого листа">
+            🗑 Очистить память
+          </button>
+          <a href="/about" class="util-btn" style="text-decoration:none" title="Как устроен Baddle">
+            ? О Baddle
+          </a>
+        </div>
+      </div>
       <div class="settings-footer">
         <span id="cfg-status" class="muted"></span>
         <button id="cfg-save">Save</button>
@@ -156,13 +163,13 @@
               </radialGradient>
             </defs>
             <circle id="avatar-halo" cx="0" cy="0" r="110" fill="url(#avatarHalo)" style="color:#3b82f6"/>
-            <circle id="avatar-bloom" cx="0" cy="0" r="0" fill="none" stroke="#fde047" stroke-width="2" opacity="0"/>
-            <circle id="avatar-memory-ghost" cx="0" cy="0" r="0" fill="none" stroke="#c4b5fd" stroke-width="1.8" opacity="0" stroke-dasharray="4,4"/>
+            <circle id="avatar-bloom" cx="0" cy="0" r="0" fill="none" stroke="#fde047" stroke-width="3" opacity="0"/>
+            <circle id="avatar-memory-ghost" cx="0" cy="0" r="0" fill="none" stroke="#c4b5fd" stroke-width="2.6" opacity="0" stroke-dasharray="4,4"/>
             <text id="avatar-memory-label" x="0" y="-90" fill="#c4b5fd" text-anchor="middle" font-size="9" opacity="0" font-style="italic"></text>
             <g id="avatar-cortical-dots"></g>
-            <circle id="avatar-breath-ring" cx="0" cy="0" r="60" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.45" style="color:#22d3ee"/>
-            <circle id="avatar-core" cx="0" cy="0" r="34" fill="url(#avatarCore)" style="color:#22d3ee"/>
-            <circle id="avatar-heart" cx="0" cy="0" r="6" fill="#fde047"/>
+            <circle id="avatar-breath-ring" cx="0" cy="0" r="60" fill="none" stroke="currentColor" stroke-width="3.2" opacity="0.5" style="color:#22d3ee"/>
+            <circle id="avatar-core" cx="0" cy="0" r="42" fill="url(#avatarCore)" style="color:#22d3ee"/>
+            <circle id="avatar-heart" cx="0" cy="0" r="11" fill="#fde047"/>
           </svg>
           <div class="strip-info">
             <div class="strip-state-row">
