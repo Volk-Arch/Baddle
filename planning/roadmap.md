@@ -357,32 +357,20 @@ Features still open on top of the source:
 - **UI** — surface `/api/resonant/time` somewhere (composes with the UI
   redo + metrics tree above).
 
-### J. Idea cultivation — a feed baddle develops itself (Igor, 2026-05-14)
-A dedicated «new idea» input — the user drops a raw idea, baddle
-**develops** it autonomously (elaborates, explores, deepens) rather than
-just filing it. Sparked by the «incoming ideas» Habr post — but inverted:
-not an inbox the user sorts, an inbox baddle *works*.
+### J. Idea cultivation — ✅ MVP DONE (`3568c61`, 2026-05-15)
+Drop a raw idea → substrate develops it through `hybrid_think` → result
+lands as a workspace draft. Pure composition над existing infra —
+`Runtime.cultivate_idea` + `POST /api/idea` + `GET /api/idea/pool` + UI
+«Идеи» panel в Goals tab.
 
-Composes on machinery that already exists — `process/cognitive_engine.py`
-`hybrid_think` («пока не сойдётся»), `process/scout.py` (adjacent
-thoughts), `process/pump.py` (iterative elaboration),
-`process/thought_tools.py` (rephrase / elaborate / smartdc),
-`memory/workspace.py` (draft staging). Not new substrate — an entry point
-+ wiring.
-
-- **Entry point** — UI input + `/api/idea` → seed a graph node, tagged
-  into an «idea pool».
-- **Cultivation** — the autonomous loop (curiosity / DMN / REM) picks
-  from the pool during idle ticks and works it through pump / scout /
-  hybrid_think. The genuinely autonomous reading of note #7 — baddle has
-  a creative life of its own that the user feeds.
-- **Surface** — the developed result lands as a workspace draft for
-  review (Phase 3d Drafts panel — already there).
-- **MVP vs full** — MVP: explicit «develop this» button → `hybrid_think`
-  on demand. Full: baddle picks ideas up on its own, paced by curiosity.
-
-Files: UI input + `/api/idea` endpoint + an idea-pool node tag +
-curiosity/REM hook in the tick loop.
+- ✅ **Entry point** — UI input + `/api/idea` seeding `raw_idea` /
+  `topic='idea_pool'` graph node, phase-stamped.
+- ✅ **Cultivation** — on-demand via «Развей» button (`hybrid_think`).
+- ✅ **Surface** — final_text staged as workspace draft (Phase 3d).
+  Seed `cultivated_into` edge + `cultivation_draft_id` linkage.
+- 🟡 **Autonomous picker** (deferred) — curiosity / DMN / REM hook
+  that picks pending pool seeds during idle ticks. Pool listing already
+  filters `pending=1`; just need the tick-loop wire.
 
 ---
 
