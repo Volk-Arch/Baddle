@@ -317,7 +317,7 @@ each needs an explicit keep/drop call so nothing vanishes silently.
   engine ever lands.
 
 ### 4. `wave_engine/proxy.py` Roles 4 & 5 — chronological + time-anchored chat recall
-**Confidence: MEDIUM-LOW · Action: QUICK CHECK then cheap wire**
+**Status: ✅ DONE** (todo-24 commit, 2026-05-15) · Confidence: MEDIUM-LOW
 - **What:** wave first-responder. Role 4 = time-anchored patterns
   («обычно по утрам» — circadian-phase filter); Role 5 = chronological
   recall («как я был вчера» — `reconstruct_phases_for_time` drives the
@@ -405,9 +405,9 @@ each needs an explicit keep/drop call so nothing vanishes silently.
   `_call_api` honours `params_override`. Static config remains the
   fallback. 5 tests, 1155 passing.
 
-**Recommended order:** **#9 ✅** · **#2 ✅** · #1 (decide — chem-blend
-paradigm caveat) · #4 (quick check) · #3 / #5–8 (note/defer). None
-block the `v1/` deletion or the move-to-root — but settle #1
+**Recommended order:** **#9 ✅** · **#2 ✅** · **#4 ✅** · #1 (decide —
+chem-blend paradigm caveat) · #3 / #5–8 (note/defer). None block the
+`v1/` deletion or the move-to-root — but settle #1
 first.
 
 ---
