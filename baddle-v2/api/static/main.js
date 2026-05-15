@@ -22,7 +22,7 @@ function selectTab(name) {
     if (c.dataset.tab === name) c.removeAttribute('hidden');
     else c.setAttribute('hidden', '');
   });
-  if (name === 'goals') { loadGoalsTasks(); loadBriefing(); loadTools(); loadIdeaPool(); }
+  if (name === 'goals') { loadGoalsTasks(); loadBriefing(); loadIdeaPool(); }
   if (name === 'wave') loadWave();
   if (name === 'metrics') loadMetrics();
 }
@@ -729,11 +729,16 @@ async function sendChat(text) {
     if (d.intent && d.intent !== 'chat') {
       const meta = document.getElementById('response-meta');
       if (meta) {
-        const label = {
+        let label = {
           task: '📋 задача → черновик',
           observation: '👁 наблюдение → черновик',
           command: '⚙ команда',
         }[d.intent] || d.intent;
+        // Surface specific tool picked by intent_router когда command —
+        // user sees which inструмент substrate выбрал.
+        if (d.intent === 'command' && d.picked_tool && d.picked_tool.label) {
+          label = `⚙ ${d.picked_tool.label}`;
+        }
         meta.textContent = (meta.textContent ? meta.textContent + ' · ' : '') + label;
       }
     }
@@ -1910,19 +1915,30 @@ function renderBriefing(d) {
   }
 }
 
-// Tool catalog (Phase 3f) — what Baddle can do.
+// Tool catalog (Phase 3f) — what Baddle can do. Rendered as clickable
+// chips under chat input. Click → prefill the keyword-prefix into the
+// input + focus. intent_router still auto-routes on free-form text; the
+// chip just gives the user a template hint, не parallel entry point.
 async function loadTools() {
   try {
     const r = await fetch('/api/tools');
     const tools = (await r.json()).tools || [];
     const list = document.getElementById('tools-list');
     if (!list) return;
-    list.innerHTML = tools.map(t =>
-      `<li class="tool-item">
-        <span class="tool-label">${escapeHtml(t.label)}</span>
-        <span class="tool-desc">${escapeHtml(t.description)}</span>
-      </li>`
-    ).join('');
+    list.innerHTML = tools.map(t => {
+      const trigger = (t.keywords && t.keywords[0]) || t.label.toLowerCase();
+      return `<li class="tool-chip" data-trigger="${escapeHtml(trigger)}"
+                  title="${escapeHtml(t.description)}">${escapeHtml(t.label)}</li>`;
+    }).join('');
+    list.querySelectorAll('.tool-chip').forEach(el => {
+      el.addEventListener('click', () => {
+        const input = document.getElementById('chat-input');
+        if (!input) return;
+        const trigger = el.getAttribute('data-trigger') || '';
+        input.value = (trigger ? trigger + ' ' : '');
+        input.focus();
+      });
+    });
   } catch (e) { console.error(e); }
 }
 
@@ -2875,6 +2891,7 @@ loadThinkingStream();
 loadDrafts();
 loadIdeaPool();
 loadEmissions();
+loadTools();   // tool chips под input на Assistant tab
 // Periodically refresh emissions (every 30s) — surfaces new outputs
 // without a hard page reload.
 setInterval(loadEmissions, 30000);

@@ -1848,6 +1848,30 @@ main > section:hover { border: none; }
 .tool-label { color: var(--text); font-size: 12px; }
 .tool-desc { color: var(--text-faint); font-size: 10px; }
 
+/* Tools-chips variant — compact horizontal pills под chat input. Click
+   prefills the keyword-prefix into the input field. */
+.tools-list.tools-chips {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.tools-chips .tool-chip {
+  display: inline-block;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: rgba(167, 139, 250, 0.10);
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  color: var(--text-muted, #a1a1aa);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.tools-chips .tool-chip:hover {
+  background: rgba(167, 139, 250, 0.22);
+  color: var(--text);
+}
+
 /* Status pills inside item rows */
 .status-tag {
   display: inline-block;
