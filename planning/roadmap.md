@@ -211,6 +211,17 @@ window (deque maxlen=300, ≈60 s @ 5 Hz), sampled at end of each tick;
 other origins (decay / hrv / sensor) are ignored. Falls back к placeholder
 when fewer than 60 task-or-autonomic ticks have been recorded.
 
+**Trait vs state split — deferred follow-up.** The 6 axes are currently
+mixed по time-scale: C/E lean *trait* (read posteriors → slow), A/D lean
+*state* (instantaneous chem → volatile), F/B sit on rolling windows
+(~minute). User sees one position without knowing «это я сейчас или я
+в принципе». Honest Bayesian split: each axis = pair `(trait_position,
+state_position)` — trait from posterior means (the priors layer),
+state from momentary StateVector (the likelihood layer). UI render
+trait as line/background + state as dot orbiting it. NOT active —
+flag for a future wave (couples with broader audit because trait
+projections may surface more (c) coefficients).
+
 **§ Constants audit — radar path DONE** (`c70ffa2`). 6 magic literals in
 `precision_map.py` extracted к named module constants; `_NEUTRAL_
 MISALIGNMENT`, `_PRECISION_SHARP_THRESHOLD`, `_PRECISION_WIDE_THRESHOLD`,
