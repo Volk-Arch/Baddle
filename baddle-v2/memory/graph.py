@@ -425,6 +425,75 @@ class ActionGraph:
                 kept += 1
         return {"scanned": scanned, "archived": archived, "kept": kept}
 
+    def score_action_candidates(
+        self,
+        action_kind: str,
+        candidates: list[str],
+        variant_field: str = "tone",
+        time_of_day: str | None = None,
+        min_history: int = 3,
+    ) -> dict[str, float]:
+        """Per-variant RL readout — `{variant: mean(−delta_sync_error)}`.
+
+        For closed actions matching `action_kind`, group by the
+        `variant_field` extras value (V1 default `"tone"` matches the
+        `sync_seeking` convention — caring / ambient / curious / …),
+        average the **negated** delta_sync_error (positive = the variant
+        historically *reduced* sync_error → preferred). The «total below
+        min_history → all zeros» gate is the cold-start fallback (V1).
+
+        V1-port (audit #2). Storage already landed (`close_action` writes
+        `delta_sync_error` к `action.extras` AND к the paired outcome
+        node); this is the **readout half** of the RL loop. Without this,
+        the substrate could record outcomes but not learn from them.
+
+        Args:
+            action_kind: filter `extras["action_kind"]` к this value.
+            candidates: variants внутри kind (the value set the caller
+                expects к see — others ignored).
+            variant_field: `extras` key holding the variant label.
+            time_of_day: optional filter `extras["context"]["time_of_day"]`
+                — score only same-time-of-day past actions.
+            min_history: minimum total closed actions across all
+                candidates — below this, return all zeros.
+
+        Returns: `{candidate: mean_score}`. Score > 0 = preferred,
+        < 0 = avoid, 0 = no data.
+
+        Per V1 graph_logic.score_action_candidates.
+        """
+        buckets: dict[str, list[float]] = {c: [] for c in candidates}
+        for node in self.nodes:
+            if node.scope != "graph":
+                continue
+            if node.type != "action":
+                continue
+            if not node.extras.get("closed"):
+                continue
+            if node.extras.get("action_kind") != action_kind:
+                continue
+            variant = node.extras.get(variant_field)
+            if variant not in buckets:
+                continue
+            if time_of_day:
+                ctx = node.extras.get("context") or {}
+                if ctx.get("time_of_day") != time_of_day:
+                    continue
+            delta = node.extras.get("delta_sync_error")
+            if delta is None:
+                continue
+            try:
+                buckets[variant].append(-float(delta))
+            except (TypeError, ValueError):
+                continue
+        total = sum(len(v) for v in buckets.values())
+        if total < min_history:
+            return {c: 0.0 for c in candidates}
+        return {
+            c: round(sum(scores) / len(scores), 4) if scores else 0.0
+            for c, scores in buckets.items()
+        }
+
     def link_chat_continuation(
         self,
         new_node_id: int,

@@ -445,6 +445,130 @@ def test_consolidate_actions_ignores_open_actions():
     assert summary["archived"] == 0
 
 
+# ── score_action_candidates — V1-port #2 RL readout ──────────────────────
+
+
+def _add_closed_action(
+    g: ActionGraph,
+    kind: str,
+    tone: str,
+    delta: float,
+    now: float = 0.0,
+    time_of_day: str | None = None,
+) -> int:
+    """Helper — add an action with the right extras shape and close it."""
+    extras = {"action_kind": kind, "tone": tone}
+    if time_of_day:
+        extras["context"] = {"time_of_day": time_of_day}
+    aid = g.add_node("action", node_type="action", extras=extras)
+    g.close_action(aid, "outcome", delta_sync_error=delta, now=now)
+    return aid
+
+
+def test_score_action_candidates_empty_graph_all_zeros():
+    g = ActionGraph()
+    scores = g.score_action_candidates("sync_seeking", ["caring", "ambient"])
+    assert scores == {"caring": 0.0, "ambient": 0.0}
+
+
+def test_score_action_candidates_below_min_history_all_zeros():
+    # min_history=3 — only 2 closed actions across all variants
+    g = ActionGraph()
+    _add_closed_action(g, "sync_seeking", "caring", -0.1)
+    _add_closed_action(g, "sync_seeking", "ambient", -0.2)
+    scores = g.score_action_candidates(
+        "sync_seeking", ["caring", "ambient"], min_history=3,
+    )
+    assert scores == {"caring": 0.0, "ambient": 0.0}
+
+
+def test_score_action_candidates_mean_negated_delta():
+    # delta_sync_error = after − before. Negative = sync_error fell = good.
+    # Score = −delta; so negative deltas give positive scores.
+    g = ActionGraph()
+    _add_closed_action(g, "sync_seeking", "caring", -0.3)  # → score +0.3
+    _add_closed_action(g, "sync_seeking", "caring", -0.1)  # → score +0.1
+    _add_closed_action(g, "sync_seeking", "caring", -0.2)  # → score +0.2
+    scores = g.score_action_candidates("sync_seeking", ["caring"])
+    assert abs(scores["caring"] - 0.2) < 1e-6  # mean (0.3+0.1+0.2)/3 = 0.2
+
+
+def test_score_action_candidates_ranks_variants():
+    # Caring consistently helps, ambient consistently hurts.
+    g = ActionGraph()
+    for _ in range(3):
+        _add_closed_action(g, "sync_seeking", "caring", -0.4)
+    for _ in range(3):
+        _add_closed_action(g, "sync_seeking", "ambient", +0.2)
+    scores = g.score_action_candidates(
+        "sync_seeking", ["caring", "ambient"],
+    )
+    assert scores["caring"] > 0
+    assert scores["ambient"] < 0
+    assert scores["caring"] > scores["ambient"]
+
+
+def test_score_action_candidates_wrong_kind_ignored():
+    g = ActionGraph()
+    for _ in range(3):
+        _add_closed_action(g, "novelty_probe", "caring", -0.5)  # wrong kind
+    scores = g.score_action_candidates("sync_seeking", ["caring"])
+    assert scores == {"caring": 0.0}  # min_history not met
+
+
+def test_score_action_candidates_open_actions_ignored():
+    g = ActionGraph()
+    # 3 open + 0 closed — none counted
+    for _ in range(3):
+        g.add_node(
+            "open", node_type="action",
+            extras={"action_kind": "sync_seeking", "tone": "caring"},
+        )
+    scores = g.score_action_candidates("sync_seeking", ["caring"])
+    assert scores == {"caring": 0.0}
+
+
+def test_score_action_candidates_time_of_day_filter():
+    g = ActionGraph()
+    # 3 morning + 3 evening — same variant, opposite outcomes
+    for _ in range(3):
+        _add_closed_action(g, "sync_seeking", "caring", -0.3,
+                            time_of_day="morning")
+    for _ in range(3):
+        _add_closed_action(g, "sync_seeking", "caring", +0.3,
+                            time_of_day="evening")
+    morning = g.score_action_candidates(
+        "sync_seeking", ["caring"], time_of_day="morning",
+    )
+    evening = g.score_action_candidates(
+        "sync_seeking", ["caring"], time_of_day="evening",
+    )
+    assert morning["caring"] > 0
+    assert evening["caring"] < 0
+
+
+def test_score_action_candidates_unknown_variant_dropped():
+    # Closed actions with a tone not in candidates list — silently skipped.
+    g = ActionGraph()
+    for _ in range(3):
+        _add_closed_action(g, "sync_seeking", "weird_tone", -0.5)
+    scores = g.score_action_candidates("sync_seeking", ["caring"])
+    assert scores == {"caring": 0.0}  # min_history not met
+
+
+def test_score_action_candidates_archived_excluded():
+    # Archived actions (post-consolidation) не counted — score reflects
+    # only active learning material.
+    g = ActionGraph()
+    for _ in range(3):
+        _add_closed_action(g, "sync_seeking", "caring", +0.5)  # bad
+    # Archive them all
+    for n in list(g.nodes):
+        n.scope = "archived"
+    scores = g.score_action_candidates("sync_seeking", ["caring"])
+    assert scores == {"caring": 0.0}
+
+
 # ── Chat continuation linking ────────────────────────────────────────────
 
 
