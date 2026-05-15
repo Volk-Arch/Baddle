@@ -211,11 +211,19 @@ window (deque maxlen=300, ≈60 s @ 5 Hz), sampled at end of each tick;
 other origins (decay / hrv / sensor) are ignored. Falls back к placeholder
 when fewer than 60 task-or-autonomic ticks have been recorded.
 
-**§ Constants audit on the radar path** — 6 free coefficients flagged
-during waves 1-F, all category (c). Live в memory
-`project_personality_radar_axes_20260515.md`. The new Wave 2/F projections
-(`engagement_scale` / `focus_scale` / `tempo_scale`) introduced **zero**
-new magic — pure linear inversions. Audit pass is a separate future thread.
+**§ Constants audit — radar path DONE** (`c70ffa2`). 6 magic literals in
+`precision_map.py` extracted к named module constants; `_NEUTRAL_
+MISALIGNMENT`, `_PRECISION_SHARP_THRESHOLD`, `_PRECISION_WIDE_THRESHOLD`,
+`_PRECISION_COLLAPSED_TARGET`, `_PRECISION_LOW_PENALTY_CUTOFF`,
+`_PRECISION_WEIGHT_IN_DISTANCE`, `PROXIMITY_SOFTMAX_SCALE`. The balanced-
+position threshold is now shared as public `RADAR_BALANCED_THRESHOLD` —
+single source between `precision_scales` и `projections._scale_dict`
+(was duplicated). All classified (c) free coefficient at site, calibration
+TODO когда real-user-profile sample set materialises. **Behaviour
+identity** — 1150/1150 tests still pass. The Wave-2/F/B projections
+(`engagement_scale`, `focus_scale`, `tempo_scale`, `dmn_tpn_scale`)
+introduced ZERO new magic. Broader baddle-v2 audit (other modules) =
+separate future thread.
 
 ---
 
