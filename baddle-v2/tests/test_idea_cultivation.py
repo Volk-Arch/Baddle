@@ -141,6 +141,94 @@ def test_api_idea_rejects_empty():
     assert "error" in r.get_json()
 
 
+def test_cultivate_idea_with_seed_id_no_duplicate():
+    """Autonomous-picker path — pass existing seed_id, do NOT create a
+    duplicate seed. Used by the tick-loop hook (`_pick_pool_seed` →
+    `cultivate_idea(seed_id=…)`)."""
+    from api.runtime import Runtime
+    rt = Runtime()
+    rt.llm_gateway = _FakeGateway(["развитие подробное"])
+    # Pre-existing pool seed
+    seed_id = rt.text_encoder.to_graph_node(
+        rt.graph, "ранее посаженная идея",
+        node_type="raw_idea", topic="idea_pool",
+        extras={"idea_pool": True, "cultivation_pending": True},
+    )
+    nodes_before = len(rt.graph.nodes)
+    result = rt.cultivate_idea(seed_id=seed_id, max_iter=1)
+    nodes_after = len(rt.graph.nodes)
+    # No NEW raw_idea seed (existing one re-used). The cultivation does
+    # create a hypothesis root + draft, so node count increases — but
+    # only by hybrid_think outputs, not a duplicate seed.
+    assert result["seed_id"] == seed_id
+    pool_seeds = [n for n in rt.graph.nodes if n.type == "raw_idea"]
+    assert len(pool_seeds) == 1  # not duplicated
+    # Original seed marked cultivated
+    seed = rt.graph.get_node(seed_id)
+    assert seed.extras["cultivation_pending"] is False
+
+
+def test_cultivate_idea_with_missing_seed_id_returns_error():
+    from api.runtime import Runtime
+    rt = Runtime()
+    rt.llm_gateway = _FakeGateway([])
+    assert rt.cultivate_idea(seed_id=9999) == {"error": "seed_id not found"}
+
+
+def test_pick_pool_seed_returns_oldest_pending():
+    """FIFO — substrate works через the backlog в drop order."""
+    from api.runtime import Runtime
+    rt = Runtime()
+    # Seed 1 (older — earlier created_at)
+    s1 = rt.text_encoder.to_graph_node(
+        rt.graph, "первая",
+        node_type="raw_idea", topic="idea_pool",
+        extras={"idea_pool": True, "cultivation_pending": True},
+    )
+    # Manually backdate created_at for deterministic ordering
+    rt.graph.get_node(s1).created_at = "2026-05-15T08:00:00+00:00"
+    s2 = rt.text_encoder.to_graph_node(
+        rt.graph, "вторая",
+        node_type="raw_idea", topic="idea_pool",
+        extras={"idea_pool": True, "cultivation_pending": True},
+    )
+    rt.graph.get_node(s2).created_at = "2026-05-15T09:00:00+00:00"
+    assert rt._pick_pool_seed() == s1
+
+
+def test_pick_pool_seed_empty_pool_returns_none():
+    from api.runtime import Runtime
+    rt = Runtime()
+    assert rt._pick_pool_seed() is None
+
+
+def test_pick_pool_seed_skips_cultivated_seeds():
+    from api.runtime import Runtime
+    rt = Runtime()
+    cultivated = rt.text_encoder.to_graph_node(
+        rt.graph, "уже развёрнуто",
+        node_type="raw_idea", topic="idea_pool",
+        extras={
+            "idea_pool": True, "cultivation_pending": False,
+            "cultivation_draft_id": 42,
+        },
+    )
+    # Only cultivated seed in pool → None
+    assert rt._pick_pool_seed() is None
+
+
+def test_pick_pool_seed_skips_deleted():
+    from api.runtime import Runtime
+    rt = Runtime()
+    s = rt.text_encoder.to_graph_node(
+        rt.graph, "soft-deleted",
+        node_type="raw_idea", topic="idea_pool",
+        extras={"idea_pool": True, "cultivation_pending": True},
+    )
+    rt.graph.delete_node(s)
+    assert rt._pick_pool_seed() is None
+
+
 def test_api_idea_pool_endpoint():
     from api.app import app, get_runtime
     rt = get_runtime()

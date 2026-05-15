@@ -189,6 +189,12 @@ class Runtime:
         self._last_wave_probe_ts: float = -float("inf")
         self.wave_probe_urgency_threshold: float = 0.75
         self.wave_probe_cooldown_seconds: float = 90.0
+        # Idea-pool autonomous cultivation (candidate J full mode) — picks
+        # one pending pool seed during idle ticks, cultivates it через
+        # hybrid_think. Slow cadence: ideas develop better без burst-firing.
+        self._last_idea_cultivation_ts: float = -float("inf")
+        self.idea_cultivation_cooldown_seconds: float = 600.0   # 10 min
+        self.idea_cultivation_max_iter: int = 20
         # Provenance — who triggered the most recent substrate state change
         # (chat/sensor/autonomous/feedback/decay). Reset к "decay" если no
         # input для long period.
@@ -777,6 +783,37 @@ class Runtime:
                     self._record_s2("curiosity_scout")
                 except Exception:
                     pass
+
+            # Idea-pool autonomous cultivation (candidate J full mode) —
+            # substrate picks one pending pool seed during idle ticks and
+            # develops it. Cooldown keeps cadence slow (10 min default) —
+            # ideas need room to settle, not burst-fired. Same autonomic
+            # gates as curiosity-scout: LLM available + System 2 has
+            # budget + curiosity drive present.
+            if (
+                self._llm_active()
+                and not self.cognition_load.should_defer_llm(self.loop.ts)
+                and (self.loop.ts - self._last_idea_cultivation_ts
+                     >= self.idea_cultivation_cooldown_seconds)
+                and should_explore(
+                    self.curiosity, self.substrate, self.generator,
+                    self.loop.ts,
+                    threshold=self.curiosity_threshold,
+                    cooldown_seconds=self.curiosity_cooldown_seconds,
+                )
+            ):
+                seed_id = self._pick_pool_seed()
+                if seed_id is not None:
+                    try:
+                        result = self.cultivate_idea(
+                            seed_id=seed_id,
+                            max_iter=self.idea_cultivation_max_iter,
+                        )
+                        if "error" not in result:
+                            self._last_idea_cultivation_ts = self.loop.ts
+                            self._record_s2("idea_cultivation_autonomous")
+                    except Exception:
+                        pass
 
             # HRV simulator (если enabled) — pushes RR events до tick
             self.hrv_sim.tick(self.loop.ts)
@@ -1408,13 +1445,24 @@ class Runtime:
 
     # ── Idea cultivation (candidate J) ───────────────────────────────────
 
-    def cultivate_idea(self, text: str, max_iter: int = 20) -> dict:
+    def cultivate_idea(
+        self,
+        text: str | None = None,
+        seed_id: int | None = None,
+        max_iter: int = 20,
+    ) -> dict:
         """Drop a raw idea + develop it через hybrid_think + surface к drafts.
+
+        Two entry points to the same pipeline:
+          - `text` only (default) — new seed created from text. The /api/
+             idea path.
+          - `seed_id` only — cultivate an existing pool seed (no duplicate
+            seed). The autonomous-picker path uses this.
 
         Candidate J. Pipeline:
           1. Idea pool seed — `raw_idea` node tagged `idea_pool` (caller
-             retrieves via `idea_pool()`; future autonomous cultivation
-             picks from там).
+             retrieves via `idea_pool()`; autonomous cultivation picks
+             pending seeds from там during idle ticks).
           2. Cultivation — runs `hybrid_think(text)` synchronously. The
              converged thought subgraph attaches via standard chain
              (hypothesis root, children, edges).
@@ -1428,19 +1476,29 @@ class Runtime:
         cognitive_root_id}`. `draft_id` is None если cultivation produced
         no converged text (LLM unavailable / early-stop).
         """
-        text = (text or "").strip()
-        if not text:
-            return {"error": "empty idea"}
-        # 1. Seed — `raw_idea` node, idea_pool tag, cultivation_pending.
-        seed_id = self.text_encoder.to_graph_node(
-            self.graph,
-            text,
-            node_type="raw_idea",
-            topic="idea_pool",
-            confidence=0.5,
-            extras={"idea_pool": True, "cultivation_pending": True},
-        )
-        self._tag_node_phases(seed_id)
+        if seed_id is not None:
+            # Autonomous-picker path — cultivate an existing pool seed.
+            existing = self.graph.get_node(seed_id)
+            if existing is None or existing.scope == "deleted":
+                return {"error": "seed_id not found"}
+            text = (existing.text or "").strip()
+            if not text:
+                return {"error": "seed has no text"}
+        else:
+            # Explicit-input path — new seed from `text`.
+            text = (text or "").strip()
+            if not text:
+                return {"error": "empty idea"}
+            # 1. Seed — `raw_idea` node, idea_pool tag, cultivation_pending.
+            seed_id = self.text_encoder.to_graph_node(
+                self.graph,
+                text,
+                node_type="raw_idea",
+                topic="idea_pool",
+                confidence=0.5,
+                extras={"idea_pool": True, "cultivation_pending": True},
+            )
+            self._tag_node_phases(seed_id)
         # 2. Cultivate. `think` returns the standard hybrid_think result.
         result = self.think(text, max_iter=max_iter)
         final_text = (result or {}).get("final_text") or ""
@@ -1504,6 +1562,29 @@ class Runtime:
                 "cognitive_root_id": node.extras.get("cognitive_root_id"),
             })
         return out
+
+    def _pick_pool_seed(self) -> int | None:
+        """Oldest pending idea-pool seed id, or None if pool is empty.
+
+        «Oldest first» = FIFO — substrate works through the backlog в
+        the order ideas were dropped. The autonomous picker (tick loop)
+        calls this — explicit /api/idea always passes `text`, never
+        `seed_id`, so this is purely for the autonomous path.
+        """
+        oldest_id: int | None = None
+        oldest_created: str = ""
+        for node in self.graph.nodes:
+            if node.scope != "graph":
+                continue
+            if not node.extras.get("idea_pool"):
+                continue
+            if not node.extras.get("cultivation_pending"):
+                continue
+            created = str(node.created_at or "")
+            if oldest_id is None or created < oldest_created:
+                oldest_id = int(node.id)
+                oldest_created = created
+        return oldest_id
 
     def start_auto_tick(self, interval_seconds: float = 0.2) -> None:
         """Spawn daemon thread that calls tick(1) каждые interval_seconds.
