@@ -546,10 +546,19 @@ def _scale_dict(
     key: str, label: str,
     left: dict, right: dict,
     position: float,
+    trait_position: float | None = None,
 ) -> dict:
     """Assemble a personality-radar scale entry. `left`/`right` carry the
     pole labels; `advice` is read from the *opposite* pole (how к bring
-    balance back) when one side dominates, mirroring `precision_scales`."""
+    balance back) when one side dominates, mirroring `precision_scales`.
+
+    `trait_position` (optional) — slow / personality-baseline value for
+    the same axis. UI renders it как a faded backdrop marker around
+    which the `position` dot moves (the «priors layer» vs «likelihood
+    layer» split). None → axis surfaces a single value only (axes where
+    trait/state are inherently the same: C engagement, F tempo, B DMN
+    rolling-window).
+    """
     position = max(-1.0, min(1.0, float(position)))
     balanced = abs(position) < RADAR_BALANCED_THRESHOLD
     if balanced:
@@ -558,7 +567,7 @@ def _scale_dict(
         dominant_side, advice = "right", right.get("advice", "")
     else:
         dominant_side, advice = "left", left.get("advice", "")
-    return {
+    out: dict = {
         "key": key,
         "label": label,
         "left": left,
@@ -568,6 +577,11 @@ def _scale_dict(
         "dominant_side": dominant_side,
         "advice": advice,
     }
+    if trait_position is not None:
+        out["trait_position"] = round(
+            max(-1.0, min(1.0, float(trait_position))), 3,
+        )
+    return out
 
 
 def engagement_scale(posteriors: dict) -> dict:
@@ -604,17 +618,30 @@ def engagement_scale(posteriors: dict) -> dict:
     )
 
 
-def focus_scale(q_factor_value: float) -> dict:
+def focus_scale(
+    q_factor_value: float,
+    mean_posterior_precision: float | None = None,
+) -> dict:
     """Q-factor → Фокус ↔ Многомерность (radar axis E).
 
     Per docs/resonance-model.md § Конус как резонатор: Q = precision ×
     coherence. High Q = sharp narrow cone = «Фокус» pole. Low Q = wide /
     blurry = «Многомерность» pole. Pure projection of the already-computed
     `q_factor` projection.
+
+    `mean_posterior_precision` (optional) — average posterior_confidence
+    across the chem axes (the «priors layer»). If given, surfaces as
+    `trait_position` — the slow «focusing habit» baseline, separable от
+    the instantaneous coherence contribution that makes up the rest of
+    Q. UI renders trait as a faded marker the state-dot orbits.
     """
     q = max(0.0, min(1.0, float(q_factor_value)))
     # high Q → focused → left pole → negative position
     position = 1.0 - 2.0 * q
+    trait_position: float | None = None
+    if mean_posterior_precision is not None:
+        p = max(0.0, min(1.0, float(mean_posterior_precision)))
+        trait_position = 1.0 - 2.0 * p
     return _scale_dict(
         key="focus",
         label="Фокус ↔ Многомерность",
@@ -627,6 +654,7 @@ def focus_scale(q_factor_value: float) -> dict:
             "advice": "Полезно сузить конус — narrow focus crystallises insight.",
         },
         position=position,
+        trait_position=trait_position,
     )
 
 

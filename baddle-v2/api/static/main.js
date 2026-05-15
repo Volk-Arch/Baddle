@@ -436,6 +436,14 @@ function renderPersonalityAxis(ax, live) {
   const markerLeftPct = ((position + 1) / 2) * 100;
   const dominantSide = live.dominant_side || 'balanced';
   const advice = live.advice || '';
+  // Trait/state split: optional faded backdrop marker at trait_position
+  // (slow personality baseline) — state dot orbits around it. Only
+  // present for A/D/E per memory project_personality_radar_axes.
+  let traitMarker = '';
+  if (typeof live.trait_position === 'number') {
+    const traitLeftPct = ((live.trait_position + 1) / 2) * 100;
+    traitMarker = `<div class="bar-trait-marker" style="left:${traitLeftPct.toFixed(1)}%" title="Личная база (trait): ${live.trait_position.toFixed(2)}"></div>`;
+  }
   return `
     <div class="personality-axis live" title="${escapeHtml(advice)}">
       <div class="axis-header">
@@ -448,6 +456,7 @@ function renderPersonalityAxis(ax, live) {
         </span>
         <div class="bar-track">
           <div class="bar-center"></div>
+          ${traitMarker}
           <div class="bar-marker ${live.balanced ? 'balanced' : ''}" style="left:${markerLeftPct.toFixed(1)}%"></div>
         </div>
         <span class="pole right ${dominantSide === 'right' ? 'active' : ''}">

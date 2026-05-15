@@ -117,6 +117,39 @@ def test_focus_scale_shape():
         assert key in s
     assert "Фокус" in s["left"]["label"]
     assert "Многомерность" in s["right"]["label"]
+    assert "trait_position" not in s  # no trait input → no trait field
+
+
+# ── Trait/state split (E focus carries trait_position when precision given) ─
+
+
+def test_focus_scale_trait_position_when_precision_given():
+    # High precision → trait pointing toward Фокус (negative)
+    s = focus_scale(0.5, mean_posterior_precision=0.9)
+    assert "trait_position" in s
+    assert s["trait_position"] < 0  # trait = «focused habit»
+
+
+def test_focus_scale_trait_position_low_precision_is_wide():
+    # Wide CIs → trait pointing toward Многомерность (positive)
+    s = focus_scale(0.5, mean_posterior_precision=0.1)
+    assert s["trait_position"] > 0
+
+
+def test_focus_scale_trait_position_independent_of_state():
+    # Q-factor 0 vs 1 → position swings, но trait_position stays at
+    # whatever precision dictates. Demonstrates priors/likelihood split.
+    s_low_state = focus_scale(0.0, mean_posterior_precision=0.8)
+    s_high_state = focus_scale(1.0, mean_posterior_precision=0.8)
+    assert s_low_state["trait_position"] == s_high_state["trait_position"]
+    assert s_low_state["position"] != s_high_state["position"]
+
+
+def test_focus_scale_trait_position_clamped():
+    s = focus_scale(0.5, mean_posterior_precision=2.0)
+    assert s["trait_position"] == -1.0
+    s = focus_scale(0.5, mean_posterior_precision=-1.0)
+    assert s["trait_position"] == 1.0
 
 
 # ── tempo_scale ───────────────────────────────────────────────────────────

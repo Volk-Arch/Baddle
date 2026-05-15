@@ -2954,17 +2954,53 @@ class Runtime:
         )
         # Personality-radar scales — anchor-based 4 (precision_scales) +
         # 2 direct projections (engagement / focus). One unified dict keyed
-        # by axis-key for the UI's single read path. Wave 1 wired axis A
-        # (truth_source); Wave 2 adds C (engagement) + E (focus).
+        # by axis-key for the UI's single read path.
+        #
+        # Trait/state split: A (truth_source) + D (agency) + E (focus)
+        # carry `trait_position` (slow «priors» baseline) alongside
+        # `position` (current «likelihood»). UI renders trait as a faded
+        # marker the state-dot orbits.
+        #
+        #   - A/D trait := precision_scales(proximities computed на neutral
+        #     chem = (0.5,)*5 + actual precision_dict). Isolates the
+        #     slow-precision contribution; chem variation freezes at
+        #     midpoint.
+        #   - E trait := mean posterior_confidence over chem axes (pure
+        #     precision, no coherence layer).
+        #   - C/F/B: no separate trait — axes are inherently single time-
+        #     scale (C posterior-confidence-only; F/B rolling windows).
         _q_factor = q_factor(
             self.substrate.posteriors,
             body_phases=self.loop.state.body,
             timewave_phases=self.substrate.timewaves.phases(),
         )
         _balance_scales = precision_scales(_prox)
+        # Trait variant — neutral chem, same posterior precision.
+        _prox_trait = precision_proximities(
+            0.5, 0.5, 0.5, 0.5, 0.5, self._precision_dict(),
+        )
+        _balance_scales_trait = precision_scales(_prox_trait)
+        _trait_by_key = {
+            s["key"]: s["position"] for s in _balance_scales_trait
+        }
+        for s in _balance_scales:
+            if s["key"] in ("truth_source", "agency"):
+                t = _trait_by_key.get(s["key"])
+                if t is not None:
+                    s["trait_position"] = t
         _radar_scales = {s["key"]: s for s in _balance_scales}
         _radar_scales["engagement"] = engagement_scale(self.substrate.posteriors)
-        _radar_scales["focus"] = focus_scale(_q_factor)
+        # E trait — mean posterior_confidence (pure precision; coherence
+        # contribution к Q is the «state» half, kept в `position`).
+        _chem_axes = ("gain", "hyst", "aperture", "plasticity", "damping")
+        _mean_prec = (
+            sum(posterior_confidence(self.substrate.posteriors.get(k))
+                for k in _chem_axes)
+            / max(1, len(_chem_axes))
+        )
+        _radar_scales["focus"] = focus_scale(
+            _q_factor, mean_posterior_precision=_mean_prec,
+        )
         _tempo = tempo_scale(frequency_proximities(_hrv_coh, _hrv_rmssd, _ne))
         if _tempo is not None:
             _radar_scales["tempo"] = _tempo
