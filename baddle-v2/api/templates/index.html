@@ -71,20 +71,13 @@
     </div>
   </header>
 
+  <!-- Essentials only — 4 chips at-a-glance. Diagnostic chips (origin /
+       horizon / curiosity / pattern_health / success_rate / capacity)
+       moved к the «Key state» panel at top of Metrics tab. Same IDs. -->
   <div class="chips-strip">
     <span class="chip" id="chip-sync-regime" data-chip="sync_regime" title="резонатор: FLOW/REST/PROTECT/CONFESS">—</span>
     <span class="chip" id="chip-named-state" data-chip="named_state">—</span>
     <span class="chip" id="chip-activity-zone" data-chip="activity_zone">—</span>
-    <span class="chip" id="chip-origin" data-chip="origin">—</span>
-    <span class="chip" id="chip-horizon" data-chip="horizon">—</span>
-    <span class="chip" id="chip-curiosity" data-chip="curiosity" title="explore drive: posterior variance + idle + PE plateau">—</span>
-    <span class="chip" id="chip-pattern-health" data-chip="pattern_health" title="pattern_health = balance × movement × moderation. Hebbian lr scaled by this">—</span>
-    <span class="chip" id="chip-success-rate" data-chip="success_rate" title="goal completion rate · self-evaluation metric (Layer 4)">—</span>
-    <span class="chip capacity-chip" id="chip-capacity" title="capacity pressure — phys / affect / cogn (task-gate headroom)">
-      <span class="cap-dot" data-contour="phys"></span>
-      <span class="cap-dot" data-contour="affect"></span>
-      <span class="cap-dot" data-contour="cogload"></span>
-    </span>
     <span class="chip" id="chip-dominant-loop" data-chip="dominant_loop" title="dominant operating loop — finer than sync_regime">—</span>
   </div>
 
@@ -271,7 +264,7 @@
         </section>
 
         <section id="cone-panel">
-          <h2>Resonator <span class="muted" id="cone-meta">—</span></h2>
+          <h2>Resonator field <span class="muted" id="cone-meta">chem-modulated geometry</span></h2>
           <svg id="cone-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
             <defs>
               <radialGradient id="cone-glow" cx="50%" cy="50%" r="50%">
@@ -366,203 +359,254 @@
     </section>
 
     <!-- ── Metrics tab ────────────────────────────────────────────── -->
+    <!-- Sectioned layout (UI redo 2026-05-15): 7 named groups with
+         dividers, NOT one flat panel-grid. The 6 diagnostic chips moved
+         from header chip-strip to the «Key state» section at top. -->
     <section class="tab-content" data-tab="metrics" hidden>
-      <div class="panel-grid">
-        <section id="sync-error-panel" class="full-width">
-          <h2>Sync error <span class="muted">F (free energy) · PE trajectory · balance</span></h2>
-          <div class="metric-row">
-            <div class="metric-tile">
-              <div class="metric-label">F</div>
-              <div class="metric-value" id="sync-F">—</div>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Key state <span class="muted">diagnostic chips · cause-of-now</span></h2>
+        <div class="panel-grid">
+          <section id="key-state-panel" class="full-width">
+            <div class="chips-strip key-chips">
+              <span class="chip" id="chip-origin" data-chip="origin" title="last update source">—</span>
+              <span class="chip" id="chip-horizon" data-chip="horizon" title="most-deviated axis">—</span>
+              <span class="chip" id="chip-curiosity" data-chip="curiosity" title="explore drive: posterior variance + idle + PE plateau">—</span>
+              <span class="chip" id="chip-pattern-health" data-chip="pattern_health" title="pattern_health = balance × movement × moderation. Hebbian lr scaled by this">—</span>
+              <span class="chip" id="chip-success-rate" data-chip="success_rate" title="goal completion rate · self-evaluation metric (Layer 4)">—</span>
+              <span class="chip capacity-chip" id="chip-capacity" title="capacity pressure — phys / affect / cogn (task-gate headroom)">
+                <span class="cap-dot" data-contour="phys"></span>
+                <span class="cap-dot" data-contour="affect"></span>
+                <span class="cap-dot" data-contour="cogload"></span>
+              </span>
             </div>
-            <div class="metric-tile">
-              <div class="metric-label">PE mean</div>
-              <div class="metric-value" id="sync-pe-mean">—</div>
+          </section>
+        </div>
+      </div>
+
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Free energy &amp; sync <span class="muted">F · PE trajectory · balance</span></h2>
+        <div class="panel-grid">
+          <section id="sync-error-panel" class="full-width">
+            <h2>Sync error <span class="muted">F (free energy) · PE trajectory · balance</span></h2>
+            <div class="metric-row">
+              <div class="metric-tile">
+                <div class="metric-label">F</div>
+                <div class="metric-value" id="sync-F">—</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">PE mean</div>
+                <div class="metric-value" id="sync-pe-mean">—</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">Balance</div>
+                <div class="metric-value" id="sync-balance">—</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">Tick</div>
+                <div class="metric-value" id="metrics-tick">—</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">Memory</div>
+                <div class="metric-value" id="metrics-memory">—</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">Last collapse</div>
+                <div class="metric-value" id="metrics-last-collapse">—</div>
+                <div class="metric-sub" id="metrics-last-collapse-meta"></div>
+              </div>
             </div>
-            <div class="metric-tile">
-              <div class="metric-label">Balance</div>
-              <div class="metric-value" id="sync-balance">—</div>
+            <svg id="F-trend-svg" viewBox="0 0 400 80" preserveAspectRatio="none"
+                 xmlns="http://www.w3.org/2000/svg">
+              <polyline id="F-trend-line" fill="none" stroke="#22d3ee" stroke-width="1.2"/>
+            </svg>
+            <svg id="sync-pe-spark" viewBox="0 0 400 44" preserveAspectRatio="none"
+                 xmlns="http://www.w3.org/2000/svg">
+              <polyline id="sync-pe-line" fill="none" stroke="#fbbf24" stroke-width="1.2"/>
+            </svg>
+            <div class="ema-row">
+              <div class="metric-tile">
+                <div class="metric-label">PE EMA fast (α=0.1)</div>
+                <div class="metric-value" id="sync-pe-fast">—</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">PE EMA slow (α=0.01)</div>
+                <div class="metric-value" id="sync-pe-slow">—</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">Δ (fast - slow)</div>
+                <div class="metric-value" id="sync-pe-delta">—</div>
+                <div class="metric-sub muted" id="sync-pe-delta-hint">— = ровно</div>
+              </div>
             </div>
-            <div class="metric-tile">
-              <div class="metric-label">Tick</div>
-              <div class="metric-value" id="metrics-tick">—</div>
+            <div class="legend">
+              <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>F trend</span>
+              <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>PE recent</span>
             </div>
-            <div class="metric-tile">
-              <div class="metric-label">Memory</div>
-              <div class="metric-value" id="metrics-memory">—</div>
+          </section>
+
+          <section id="trajectory-panel" class="full-width">
+            <h2>Trajectory <span class="muted">balance · coherence · valence</span></h2>
+            <svg id="trajectory-svg" viewBox="0 0 400 120" preserveAspectRatio="none"
+                 xmlns="http://www.w3.org/2000/svg">
+              <line x1="0" y1="60" x2="400" y2="60" stroke="#27272a" stroke-width="0.5"/>
+              <polyline id="traj-balance" fill="none" stroke="#3b82f6" stroke-width="1.5"/>
+              <polyline id="traj-coherence" fill="none" stroke="#22d3ee" stroke-width="1.5"/>
+              <polyline id="traj-valence" fill="none" stroke="#16a34a" stroke-width="1.5"/>
+            </svg>
+            <div class="legend">
+              <span class="legend-item"><span class="dot" style="background:#3b82f6"></span>balance</span>
+              <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>coherence</span>
+              <span class="legend-item"><span class="dot" style="background:#16a34a"></span>valence</span>
             </div>
-            <div class="metric-tile">
-              <div class="metric-label">Last collapse</div>
-              <div class="metric-value" id="metrics-last-collapse">—</div>
-              <div class="metric-sub" id="metrics-last-collapse-meta"></div>
+          </section>
+        </div>
+      </div>
+
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Substrate state <span class="muted">chem profile · posteriors · pentagon</span></h2>
+        <div class="panel-grid">
+          <section id="neurochem-radar-panel">
+            <h2>Neurochem radar <span class="muted">user vs prior · pentagon</span></h2>
+            <svg id="neurochem-radar" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg">
+              <polygon id="radar-frame" points=""
+                       fill="none" stroke="#27272a" stroke-width="1"/>
+              <polygon id="radar-mid" points=""
+                       fill="none" stroke="#1a1f30" stroke-width="0.5"/>
+              <polygon id="radar-inner" points=""
+                       fill="none" stroke="#1a1f30" stroke-width="0.5"/>
+              <polygon id="radar-prior" points=""
+                       fill="rgba(34,211,238,0.08)"
+                       stroke="rgba(34,211,238,0.4)" stroke-width="1"
+                       stroke-dasharray="2,2"/>
+              <polygon id="radar-user" points=""
+                       fill="rgba(251,191,36,0.15)"
+                       stroke="#fbbf24" stroke-width="1.5"/>
+              <g id="radar-labels"></g>
+            </svg>
+            <div class="legend">
+              <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>user state</span>
+              <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>posterior μ</span>
             </div>
-          </div>
-          <svg id="F-trend-svg" viewBox="0 0 400 80" preserveAspectRatio="none"
-               xmlns="http://www.w3.org/2000/svg">
-            <polyline id="F-trend-line" fill="none" stroke="#22d3ee" stroke-width="1.2"/>
-          </svg>
-          <svg id="sync-pe-spark" viewBox="0 0 400 44" preserveAspectRatio="none"
-               xmlns="http://www.w3.org/2000/svg">
-            <polyline id="sync-pe-line" fill="none" stroke="#fbbf24" stroke-width="1.2"/>
-          </svg>
-          <div class="ema-row">
-            <div class="metric-tile">
-              <div class="metric-label">PE EMA fast (α=0.1)</div>
-              <div class="metric-value" id="sync-pe-fast">—</div>
+          </section>
+
+          <section id="chem-panel">
+            <h2>Chem axes</h2>
+            <div id="chem-bars"></div>
+          </section>
+
+          <section id="aux-panel">
+            <h2>Aux + posteriors</h2>
+            <div id="aux-bars"></div>
+          </section>
+        </div>
+      </div>
+
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Substrate as mirror <span class="muted">substrate shows you to yourself</span></h2>
+        <div class="panel-grid">
+          <section id="personality-panel" class="full-width">
+            <h2>Personality radar <span class="muted">6 осей · где ты живёшь</span></h2>
+            <div id="personality-scales" class="personality-scales"></div>
+          </section>
+        </div>
+      </div>
+
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Resonator quality <span class="muted">Q · aperture · pattern health · cone-now</span></h2>
+        <div class="panel-grid">
+          <section id="resonator-quality-panel" class="full-width">
+            <h2>Resonator quality <span class="muted">aperture cone — NE-driven</span></h2>
+            <div class="metric-row">
+              <div class="metric-tile">
+                <div class="metric-label">Q-factor</div>
+                <div class="metric-value" id="metric-q-factor">—</div>
+                <div class="metric-sub muted">precision × coherence</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">Aperture</div>
+                <div class="metric-value" id="metric-aperture">—</div>
+                <div class="metric-sub muted">NE-driven cone width</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">Pattern health</div>
+                <div class="metric-value" id="metric-pattern-health">—</div>
+                <div class="metric-sub muted">Hebbian lr gate</div>
+              </div>
             </div>
-            <div class="metric-tile">
-              <div class="metric-label">PE EMA slow (α=0.01)</div>
-              <div class="metric-value" id="sync-pe-slow">—</div>
+            <svg id="aperture-cone" viewBox="-60 -60 120 120" xmlns="http://www.w3.org/2000/svg">
+              <line x1="-50" y1="0" x2="50" y2="0" stroke="#27272a" stroke-width="0.5"/>
+              <path id="aperture-fan" d="" fill="rgba(34,211,238,0.18)" stroke="#22d3ee" stroke-width="1"/>
+              <circle cx="0" cy="0" r="3" fill="#fbbf24"/>
+            </svg>
+          </section>
+        </div>
+      </div>
+
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Cognition <span class="muted">System 1 / System 2 load · stuck detector</span></h2>
+        <div class="panel-grid">
+          <section id="cognition-panel" class="full-width">
+            <h2>Cognition load <span class="muted">System 1 (auto wave) / System 2 (LLM probes · 7±2 capacity)</span></h2>
+            <div class="cognition-grid">
+              <div class="cognition-channel">
+                <div class="cognition-label">System 1 <span class="muted" id="s1-load">—</span></div>
+                <div class="cognition-bar"><div class="cognition-fill" id="s1-bar" style="background:#22d3ee;width:0%"></div></div>
+                <div class="cognition-kinds muted" id="s1-kinds"></div>
+              </div>
+              <div class="cognition-channel">
+                <div class="cognition-label">System 2 <span class="muted" id="s2-load">—</span></div>
+                <div class="cognition-bar"><div class="cognition-fill" id="s2-bar" style="background:#fbbf24;width:0%"></div></div>
+                <div class="cognition-meta muted" id="s2-pressure">pressure —</div>
+                <div class="cognition-kinds muted" id="s2-kinds"></div>
+              </div>
             </div>
-            <div class="metric-tile">
-              <div class="metric-label">Δ (fast - slow)</div>
-              <div class="metric-value" id="sync-pe-delta">—</div>
-              <div class="metric-sub muted" id="sync-pe-delta-hint">— = ровно</div>
-            </div>
-          </div>
-          <div class="legend">
-            <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>F trend</span>
-            <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>PE recent</span>
-          </div>
-        </section>
+          </section>
 
-        <section id="neurochem-radar-panel">
-          <h2>Neurochem radar <span class="muted">user vs prior · pentagon</span></h2>
-          <svg id="neurochem-radar" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg">
-            <polygon id="radar-frame" points=""
-                     fill="none" stroke="#27272a" stroke-width="1"/>
-            <polygon id="radar-mid" points=""
-                     fill="none" stroke="#1a1f30" stroke-width="0.5"/>
-            <polygon id="radar-inner" points=""
-                     fill="none" stroke="#1a1f30" stroke-width="0.5"/>
-            <polygon id="radar-prior" points=""
-                     fill="rgba(34,211,238,0.08)"
-                     stroke="rgba(34,211,238,0.4)" stroke-width="1"
-                     stroke-dasharray="2,2"/>
-            <polygon id="radar-user" points=""
-                     fill="rgba(251,191,36,0.15)"
-                     stroke="#fbbf24" stroke-width="1.5"/>
-            <g id="radar-labels"></g>
-          </svg>
-          <div class="legend">
-            <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>user state</span>
-            <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>posterior μ</span>
-          </div>
-        </section>
+          <section id="stuck-panel" class="full-width">
+            <h2>Stuck detector <span class="muted">Layer 3 active disruption</span></h2>
+            <div id="stuck-content" class="muted">substrate ещё разгоняется</div>
+          </section>
+        </div>
+      </div>
 
-        <section id="trajectory-panel">
-          <h2>Trajectory <span class="muted">balance · coherence · valence</span></h2>
-          <svg id="trajectory-svg" viewBox="0 0 400 120" preserveAspectRatio="none"
-               xmlns="http://www.w3.org/2000/svg">
-            <line x1="0" y1="60" x2="400" y2="60" stroke="#27272a" stroke-width="0.5"/>
-            <polyline id="traj-balance" fill="none" stroke="#3b82f6" stroke-width="1.5"/>
-            <polyline id="traj-coherence" fill="none" stroke="#22d3ee" stroke-width="1.5"/>
-            <polyline id="traj-valence" fill="none" stroke="#16a34a" stroke-width="1.5"/>
-          </svg>
-          <div class="legend">
-            <span class="legend-item"><span class="dot" style="background:#3b82f6"></span>balance</span>
-            <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>coherence</span>
-            <span class="legend-item"><span class="dot" style="background:#16a34a"></span>valence</span>
-          </div>
-        </section>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Outcomes &amp; emission <span class="muted">Layer 4 Power loop · interventions · antenna</span></h2>
+        <div class="panel-grid">
+          <section id="goal-stats-panel">
+            <h2>Goal stats</h2>
+            <div id="goal-stats-content"></div>
+          </section>
 
-        <section id="chem-panel">
-          <h2>Chem axes</h2>
-          <div id="chem-bars"></div>
-        </section>
+          <section id="outcome-panel">
+            <h2>Outcome <span class="muted">Layer 4 Power loop</span></h2>
+            <div id="outcome-content" class="muted">нет завершённых целей</div>
+          </section>
 
-        <section id="aux-panel">
-          <h2>Aux + posteriors</h2>
-          <div id="aux-bars"></div>
-        </section>
+          <section id="intervention-stats-panel" class="full-width">
+            <h2>Recent interventions + dispatcher</h2>
+            <div id="intv-stats-content"></div>
+          </section>
 
-        <section id="flavor-panel" class="full-width">
-          <h2>Flavor <span class="muted">(Mode Blender)</span></h2>
-          <p id="flavor-text">—</p>
-        </section>
+          <section id="antenna-panel" class="full-width">
+            <h2>Биологическая антенна <span class="muted">long-period observations (week-scale)</span></h2>
+            <ul id="antenna-list" class="antenna-list"></ul>
+          </section>
+        </div>
+      </div>
 
-        <section id="posteriors-trail-panel" class="full-width">
-          <h2>Posterior trail <span class="muted">variance shrinks as substrate learns → convergence visible</span></h2>
-          <div id="posteriors-trail-grid" class="posteriors-trail-grid"></div>
-        </section>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Convergence <span class="muted">posteriors learn over time → CI narrows</span></h2>
+        <div class="panel-grid">
+          <section id="posteriors-trail-panel" class="full-width">
+            <h2>Posterior trail <span class="muted">variance shrinks as substrate learns → convergence visible</span></h2>
+            <div id="posteriors-trail-grid" class="posteriors-trail-grid"></div>
+          </section>
 
-        <section id="posteriors-detail-panel" class="full-width">
-          <h2>Posterior detail <span class="muted">α / β · CI · evidence</span></h2>
-          <div id="posteriors-detail"></div>
-        </section>
-
-        <section id="goal-stats-panel">
-          <h2>Goal stats</h2>
-          <div id="goal-stats-content"></div>
-        </section>
-
-        <section id="intervention-stats-panel" class="full-width">
-          <h2>Recent interventions + dispatcher</h2>
-          <div id="intv-stats-content"></div>
-        </section>
-
-        <section id="cognition-panel" class="full-width">
-          <h2>Cognition load <span class="muted">System 1 (auto wave) / System 2 (LLM probes · 7±2 capacity)</span></h2>
-          <div class="cognition-grid">
-            <div class="cognition-channel">
-              <div class="cognition-label">System 1 <span class="muted" id="s1-load">—</span></div>
-              <div class="cognition-bar"><div class="cognition-fill" id="s1-bar" style="background:#22d3ee;width:0%"></div></div>
-              <div class="cognition-kinds muted" id="s1-kinds"></div>
-            </div>
-            <div class="cognition-channel">
-              <div class="cognition-label">System 2 <span class="muted" id="s2-load">—</span></div>
-              <div class="cognition-bar"><div class="cognition-fill" id="s2-bar" style="background:#fbbf24;width:0%"></div></div>
-              <div class="cognition-meta muted" id="s2-pressure">pressure —</div>
-              <div class="cognition-kinds muted" id="s2-kinds"></div>
-            </div>
-          </div>
-        </section>
-
-        <section id="resonator-quality-panel">
-          <h2>Resonator quality <span class="muted">Q · aperture · pattern health</span></h2>
-          <div class="metric-row">
-            <div class="metric-tile">
-              <div class="metric-label">Q-factor</div>
-              <div class="metric-value" id="metric-q-factor">—</div>
-              <div class="metric-sub muted">precision × coherence</div>
-            </div>
-            <div class="metric-tile">
-              <div class="metric-label">Aperture</div>
-              <div class="metric-value" id="metric-aperture">—</div>
-              <div class="metric-sub muted">NE-driven cone width</div>
-            </div>
-            <div class="metric-tile">
-              <div class="metric-label">Pattern health</div>
-              <div class="metric-value" id="metric-pattern-health">—</div>
-              <div class="metric-sub muted">Hebbian lr gate</div>
-            </div>
-          </div>
-          <svg id="aperture-cone" viewBox="-60 -60 120 120" xmlns="http://www.w3.org/2000/svg">
-            <line x1="-50" y1="0" x2="50" y2="0" stroke="#27272a" stroke-width="0.5"/>
-            <path id="aperture-fan" d="" fill="rgba(34,211,238,0.18)" stroke="#22d3ee" stroke-width="1"/>
-            <circle cx="0" cy="0" r="3" fill="#fbbf24"/>
-          </svg>
-        </section>
-
-        <section id="personality-panel" class="full-width">
-          <h2>Personality radar <span class="muted">substrate-mirror · 6 осей · где ты живёшь</span></h2>
-          <div id="personality-scales" class="personality-scales"></div>
-        </section>
-
-        <section id="stuck-panel">
-          <h2>Stuck detector <span class="muted">Layer 3 active disruption</span></h2>
-          <div id="stuck-content" class="muted">substrate ещё разгоняется</div>
-        </section>
-
-        <section id="outcome-panel">
-          <h2>Outcome <span class="muted">Layer 4 Power loop</span></h2>
-          <div id="outcome-content" class="muted">нет завершённых целей</div>
-        </section>
-
-        <section id="antenna-panel" class="full-width">
-          <h2>Биологическая антенна <span class="muted">long-period observations (week-scale)</span></h2>
-          <ul id="antenna-list" class="antenna-list"></ul>
-        </section>
+          <section id="posteriors-detail-panel" class="full-width">
+            <h2>Posterior detail <span class="muted">α / β · CI · evidence</span></h2>
+            <div id="posteriors-detail"></div>
+          </section>
+        </div>
       </div>
     </section>
   </main>

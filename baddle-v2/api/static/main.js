@@ -610,9 +610,6 @@ function renderState(s) {
   const aux = document.getElementById('aux-bars');
   if (aux) aux.innerHTML = AUX_NAMES.map((n, i) => renderBar(n, s.aux[i], s.posteriors[n], 'aux')).join('');
 
-  const flav = document.getElementById('flavor-text');
-  if (flav) flav.textContent = '— ' + (s.horizon || 'neutral');
-
   const evtList = document.getElementById('events-list');
   if (evtList) {
     evtList.innerHTML = '';
@@ -1653,6 +1650,18 @@ function renderPosteriorTrail(ph) {
   const names = Object.keys(axes);
   if (!names.length) {
     grid.innerHTML = '<div class="muted" style="padding:8px;font-size:12px">substrate ещё не накопил историю posteriors — подожди несколько тиков</div>';
+    return;
+  }
+  // Cold-start: history endpoint returns prior values without evidence —
+  // flat polylines look like «не работает». Show explicit message instead.
+  const totalEvidence = names.reduce((acc, n) => {
+    const evs = (axes[n] || {}).evidences || [];
+    return acc + (evs.length ? Math.max(...evs) : 0);
+  }, 0);
+  if (totalEvidence === 0) {
+    grid.innerHTML = '<div class="muted" style="padding:8px;font-size:12px">' +
+      'posteriors на prior — substrate ещё не получил evidence (HRV / chat / sensors). ' +
+      'Trail заполнится по мере накопления.</div>';
     return;
   }
   const W = 200, H = 60;

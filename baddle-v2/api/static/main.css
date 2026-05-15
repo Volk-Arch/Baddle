@@ -649,15 +649,34 @@ h2 {
   font-variant-numeric: tabular-nums;
 }
 
-/* ── Flavor ─────────────────────────────────────────────────────────── */
+/* ── Metrics section dividers (UI redo 2026-05-15) ──────────────────── */
 
-#flavor-text {
-  font-size: 13px;
-  color: var(--text);
-  line-height: 1.6;
-  min-height: 24px;
-  font-style: italic;
+.metrics-section {
+  margin-bottom: 32px;
+}
+.metrics-section:not(:first-child) {
+  border-top: 1px solid var(--border);
+  padding-top: 18px;
+}
+.metrics-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  color: var(--text-muted, #a1a1aa);
+  margin: 0 0 14px 0;
+  padding-left: 4px;
+}
+.metrics-section-title .muted {
+  text-transform: none;
   letter-spacing: 0.2px;
+  font-weight: 400;
+  margin-left: 6px;
+}
+.chips-strip.key-chips {
+  margin: 0;
+  flex-wrap: wrap;
+  padding: 4px 0;
 }
 
 /* ── Wave events ────────────────────────────────────────────────────── */
