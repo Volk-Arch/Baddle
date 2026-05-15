@@ -1,20 +1,22 @@
 # Roadmap
 
-> **Status (end of 2026-05-15):** Post-merger work continuing. **1150/1150
-> tests passing.** todo-24, 28 commits ahead of main.
+> **Status (end of 2026-05-15):** Post-merger work continuing.
+> **1188/1188 tests passing.** todo-24, 49 commits ahead of main.
 >
-> 2026-05-15 session: § Personality radar **DONE — all 6 axes shipped**
-> (Wave 1 · 2 · F · B); V1 port audit #9 added (precision → LLM temp/top_p
-> — verified gap, PORT).
+> Big 2026-05-15 session: § Personality radar **DONE (6/6 axes)** ·
+> § Constants audit **DONE codebase-wide (~40 modules)** · Metrics-tab
+> UI redo first pass · V1 port audit top-tier **DONE (#9, #2, #4)** —
+> only #1 (DECIDE — paradigm caveat) remains in top tier.
 >
-> 2026-05-14: **V3 merger COMPLETE** — Phase 3a-3g done, V2's wave substrate
-> carries V1's full task-solving surface (composed, not rewritten). + post-
-> merger WaveBridge timewave-source. Substrate = pure wave organism per
-> `docs/wave-paradigm.md` + `docs/resonance-model.md`. Companion paradigm
-> (8/8 spec items, 2026-05-13) + V3 task-domain surface. Phase detail →
-> memory `project_v3_phase3*` + `project_v2_companion_*`.
+> 2026-05-14: V3 merger COMPLETE (Phase 3a-3g). Substrate = pure wave
+> organism per `docs/wave-paradigm.md` + `docs/resonance-model.md`.
+> Companion paradigm (8/8, 2026-05-13) + V3 task-domain surface +
+> WaveBridge timewave-source. Detail → memory `project_v3_phase3*` +
+> `project_v2_companion_*` + `project_personality_radar_axes_20260515`
+> + `project_constants_audit_20260515`.
 >
-> **Next: Wave B (last radar axis), then post-merger consolidation.**
+> **Next: #1 transfer/analogies (DECIDE) · push origin/todo-24 · v1/
+> endgame · candidates F/G/H/J · UI Wave-tab redo.**
 
 ---
 
@@ -38,12 +40,10 @@ appetite. Endgame `git rm -r v1/...` + push to origin still pending.
 - **Move V2 → repo root.** `baddle-v2/` becomes the project. The bigger
   version of the endgame (`git rm -r v1/...` then relocate). Deliberate,
   one go — `docs/` stays.
-- **V1 port audit.** ✅ DONE 2026-05-14 — full `v1/src/` scan (114 files,
-  cross-referenced with provenance comments + the «What NOT to port»
-  list). Verdict: merger disciplined, V1 runtime-safe to delete (zero
-  imports/path-refs from `baddle-v2/`), but **8 grey-area items** fell
-  between «ported» and «explicitly dropped» — see § **V1 port audit
-  findings** below. Decisions pending; do before move-to-root.
+- **V1 port audit.** ✅ DONE 2026-05-14 — `v1/src/` scan (114 files),
+  9 grey-area items in § **V1 port audit findings** below; 3 top-tier
+  PORTed in 2026-05-15 session (#9, #2, #4), only #1 (DECIDE) remains
+  active. V1 runtime-safe to delete (zero imports от `baddle-v2/`).
 - **Logic audit.** Read the whole V2 surface — where the merger
   over-complicated, where a primitive does it simpler, where a concept
   got implemented wrong. A `feedback_v2_anti_bloat` retrospective.
@@ -192,63 +192,34 @@ feed is the proactive channel.
 
 ---
 
-## Personality radar — substrate as mirror (2026-05-15)
+## Personality radar — substrate as mirror (2026-05-15) — ✅ 6/6
 
-Manifestation of § Unifying principle + § Emission as a UI feature. **6
-bipolar axes, Bayesian-grounded**, substrate showing the user themselves
-as continuum-positions (not labels). V1 had the idea as personality scales
-(introversion ↔ extraversion); V2 generalises through precision_map's
-Friston-frame + 2 direct projections от existing primitives. Polar labels
-are personality-style; clinical/diagnostic terms forbidden in UI per
-precision_map docstring («direction shift, not diagnosis») and
-`feedback_adhd_modeling`.
+Manifestation of § Unifying principle + § Emission as a UI feature. 6
+bipolar axes, Bayesian-grounded, substrate showing the user themselves
+as continuum-positions (not labels). All 6 shipped — A truth_source ·
+B DMN/TPN bias · C engagement (Σ precision) · D agency · E focus
+(Q-factor) · F tempo (HRV). UI panel в Metrics tab (Wave 1 `57192c8`).
+Detail + 6-axis table в memory `project_personality_radar_axes_20260515`.
 
-The 6 axes (decided + shipped this session):
+**Trait vs state split — deferred follow-up.** The 6 axes are mixed по
+time-scale: C/E trait-lean (posteriors), A/D state-lean (chem
+instantaneous), F/B rolling-window. Honest Bayesian split = pair
+`(trait, state)` per axis — trait from posterior means, state from
+momentary StateVector; UI render trait as line + state as dot. Flag для
+future wave (couples с broader audit if trait projections surface more
+(c) coefficients).
 
-| # | Pole 1 ↔ Pole 2 | Source | Status |
-|---|---|---|---|
-| **A** | Концептуалист ↔ Сенсорик | `balance_scales.truth_source` (priors / sensory likelihood) | ✅ Wave 1 `57192c8` |
-| **B** | Поглощённость задачей ↔ Свободный поиск | `dmn_tpn_scale(origin_window)` — DMN↔TPN bias from rolling origin samples | ✅ Wave B `bced251` |
-| **C** | Активность ↔ Покой | `engagement_scale(posteriors)` — Σ posterior confidence | ✅ Wave 2 `6aeb9b0` |
-| **D** | Своя ось ↔ Внешняя | `balance_scales.agency` (4F fight↔fawn) | ✅ Wave 2 (free) |
-| **E** | Фокус ↔ Многомерность | `focus_scale(q_factor)` — Q узкий конус | ✅ Wave 2 `6aeb9b0` |
-| **F** | Стабильный темп ↔ Спайки | `tempo_scale(frequency_proximities)` — HRV long/short_wave | ✅ Wave F `b5feb20` |
+## § Constants audit — codebase ✅ DONE (2026-05-15)
 
-**Wave B implementation note.** Per `feedback_adhd_modeling` — СДВГ-
-spectrum = DMN→TPN transition difficulty, NOT switch frequency. The
-substrate metric is the autonomous-vs-user_input ratio over a rolling
-window (deque maxlen=300, ≈60 s @ 5 Hz), sampled at end of each tick;
-other origins (decay / hrv / sensor) are ignored. Falls back к placeholder
-when fewer than 60 task-or-autonomic ticks have been recorded.
-
-**Trait vs state split — deferred follow-up.** The 6 axes are currently
-mixed по time-scale: C/E lean *trait* (read posteriors → slow), A/D lean
-*state* (instantaneous chem → volatile), F/B sit on rolling windows
-(~minute). User sees one position without knowing «это я сейчас или я
-в принципе». Honest Bayesian split: each axis = pair `(trait_position,
-state_position)` — trait from posterior means (the priors layer),
-state from momentary StateVector (the likelihood layer). UI render
-trait as line/background + state as dot orbiting it. NOT active —
-flag for a future wave (couples with broader audit because trait
-projections may surface more (c) coefficients).
-
-**§ Constants audit — radar path DONE** (`c70ffa2`). 6 magic literals in
-`precision_map.py` extracted к named module constants. `RADAR_BALANCED_
-THRESHOLD` unified between `precision_scales` и `projections._scale_dict`
-(was duplicated). All classified (c) at site. **Behaviour identity** —
-1150/1150 tests still pass.
-
-**§ Constants audit — codebase DONE** (2026-05-15). **~40 modules
-surveyed** across `core/` (14) + `process/` (20) + `memory/` (2) +
-`adapters/` (8) + `api/` (2) — **all follow «expose-as-kwarg» OR
-«module-level-named-const» pattern**. `precision_map.py` was the
-localized exception (refactored above). No further extraction required.
-The Wave-2/F/B projections (`engagement_scale`, `focus_scale`,
-`tempo_scale`, `dmn_tpn_scale`) introduced ZERO new magic. Detail в
-memory `project_constants_audit_20260515.md`. Remaining: a calibration
-pass (c → b) when real-user-data materialises — «when sample set
-appears» work, not blocking. The discipline confirms paradigm-fit at
-the level of code hygiene (per `feedback_v1_port_litmus`).
+~40 modules surveyed across `core/`/`process/`/`memory/`/`adapters/`/
+`api/`. All follow «expose-as-kwarg» OR «module-level-named-const»
+discipline; `precision_map.py` was the localized exception (refactored
+`c70ffa2` — 6 magic literals → named consts, `RADAR_BALANCED_THRESHOLD`
+unified between `precision_scales` и `projections._scale_dict`).
+Behaviour identity preserved (1188 tests passing). Remaining: a
+calibration pass (c → b) когда real-user-data materialises — not
+blocking. Detail → memory `project_constants_audit_20260515`. Confirms
+paradigm-fit at code-hygiene level (`feedback_v1_port_litmus`).
 
 ---
 
@@ -284,131 +255,55 @@ each needs an explicit keep/drop call so nothing vanishes silently.
 - **Action:** real keep-or-drop decision. If kept, port only the neutral
   probe/score/refine, drop the chem-blend.
 
-### 2. `memory/graph_logic.py:score_action_candidates` — per-action-variant RL readout
-**Status: ✅ DONE** (`6698988`, 2026-05-15) · Confidence: MEDIUM (VERIFIED)
-- **What:** given an `action_kind` + variants (e.g. `sync_seeking` tones
-  caring / ambient / curious / …), scans closed action→outcome pairs and
-  returns `{variant: mean −delta_sync_error}` — *which response variant
-  has historically reduced sync_error*, with an optional time-of-day
-  filter.
-- **Verdict:** MISSED? — **verified by direct grep.** The *storage*
-  landed (`memory/graph.py close_action` writes `delta_sync_error`;
-  `core/action_log.py` records `outcome_rpe`) but there is **no
-  variant-quality readout**. `action_log` has transitions / `most_likely_
-  next` (Markov bigrams = *sequence*), not variant-quality. The merger
-  plan's Phase 3a explicitly framed action memory as «load-bearing for
-  the RL signal… per-action RPE» — storage without readout = the RL loop
-  is half-wired.
-- **Action:** port the readout. Clearest gap, plan-intended, small.
+### ✅ Ported in 2026-05-15 session
 
-### 3. `capacity/loop_engine.py:LoopCalibration` — auto-calibrated loop weights
-**Confidence: MEDIUM-LOW · Action: DEFER — rides with the V4 loop engine**
-- **What:** Welford running stats per loop over `activation × Δsync_error`;
-  after a CLT minimum (30 obs) loops that systematically reduced
-  sync_error get a weight boost, ones that increased it get suppressed.
-  Plus `attribute_action_outcome` for explicit accept/reject credit.
-  Identity behaviour until 30 observations.
-- **Verdict:** MISSED? — V2 has the `dominant_loop` *label* projection
-  but no calibration/feedback mechanism. Matches `feedback_auto_
-  calibration_pattern` (auto-calibratable → live from tick 0).
-- **Caveat:** tied to the full 5-loop engine, which the plan deliberately
-  deferred to «V4». Calibration arguably rides with it.
-- **Action:** note as deferred-with-V4 so it isn't forgotten if the loop
-  engine ever lands.
+- **#9 `substrate/horizon.py:to_llm_params`** — precision → LLM
+  temperature/top_p modulation. Landed `f570f22` as
+  `core/projections.substrate_llm_params(q_factor)` (V1 formula exact)
+  + `LLMConfig.substrate_modulation = True` default. Composes с
+  § Unifying principle (4th proof of projection-registry).
+- **#2 `memory/graph_logic.py:score_action_candidates`** — per-variant
+  RL readout. Landed `6698988` as `ActionGraph.score_action_candidates`.
+  Closes the RL loop (storage без readout was half-wired).
+- **#4 `wave_engine/proxy.py` Roles 4 & 5** — chronological + time-
+  anchored chat recall. Landed `4b23298` in `process/wave_proxy.py`
+  с regex intent gates + dispatch к `Runtime.resonant_at_time`.
 
-### 4. `wave_engine/proxy.py` Roles 4 & 5 — chronological + time-anchored chat recall
-**Status: ✅ DONE** (`4b23298`, 2026-05-15) · Confidence: MEDIUM-LOW
-- **What:** wave first-responder. Role 4 = time-anchored patterns
-  («обычно по утрам» — circadian-phase filter); Role 5 = chronological
-  recall («как я был вчера» — `reconstruct_phases_for_time` drives the
-  resonator to a past time-attractor, then wall-clock-filters). V2's
-  `process/wave_proxy.py` ports `proxy.py` lines **1–200 only** (intent-
-  gate + Role 1 recall) — Roles 4 & 5 (lines 196–605) unported.
-- **Verdict:** MISSED? (partial) — the substrate-side retrieval-by-time
-  primitive *did* land post-merger (`b4bcb8d` timewave-source +
-  `phase_proximity` + `resonant_at_time`). The user-facing **chat
-  handlers** («вчера»-style queries → reconstructed card) may not be
-  wired into `/api/chat`.
-- **Action:** check whether `/api/chat` routes relative-day queries; if
-  not, cheap to wire on top of the timewave-source.
+### 1. `transfer/analogies.py` + `transfer/refine.py` — analogy probe/refine UX
+**Confidence: MEDIUM · Action: DECIDE (keep paradigm-neutral part / drop)**
+- **What:** on sync deficit V1 probes user with an analogy question,
+  scores answer's resonance (embedding cos-sim vs target-state seed),
+  AND blends chem toward target. `refine.py` reformulates rejected
+  responses through user's known patterns. `/analogy/answer` endpoint
+  + 16-question library (V1 W16.2 / W16.5).
+- **Paradigm caveat:** «blend chem toward target» writes к *user-side*
+  resonator → incompatible с V2 single-resonator companion paradigm.
+  But probe-question + resonance-scoring + response-refinement *pattern*
+  is paradigm-neutral.
+- **Action:** keep-or-drop decision. If kept, port only the neutral
+  probe/score/refine, drop the chem-blend.
 
-### 5. `wave_engine/session.py:simulate_text` / `generator.py:rollout` — what-if rollout
-**Confidence: LOW · Action: DECIDE — likely a deliberate cut**
-- **What:** snapshot → run a hypothetical input forward → capture the
-  coherence trajectory → restore (no mutation). Powered a «wave thoughts
-  playground» (`POST /wave/rollout`) — «what if I say X?» preview.
-- **Verdict:** MISSED? — no V2 equivalent. But a playground/debug
-  feature, not core.
-- **Action:** decide if the playground is wanted; otherwise note dropped.
+### Deferred / note (#3 + #5–#8)
 
-### 6. `sensors/event_compressor.py` — HRV event-based compression
-**Confidence: LOW · Action: REVISIT with daily-summary (candidate H)**
-- **What:** logs only state-changing HRV events (zone transitions,
-  anomaly spikes, autonomic strain, baseline shifts) instead of raw RR —
-  100–1000× log reduction.
-- **Verdict:** MISSED? — V2 `sensors/pipeline.py` exists, no event-
-  compression equivalent. Efficiency/observability, not a substrate
-  capability. The V1 docstring itself says a rolling buffer is
-  «достаточно».
-- **Action:** low priority — likely fine. Revisit if long-term HRV
-  history matters (couples with candidate H — daily summary / week
-  trends).
+- **#3 `loop_engine.LoopCalibration`** — Welford per-loop weights tied
+  к the full 5-loop engine (deferred к «V4» per merger plan). Note as
+  deferred-with-V4.
+- **#5 `simulate_text` / `generator.rollout`** — «what if I say X?»
+  playground. No V2 equivalent. DECIDE if wanted (likely intentional cut).
+- **#6 `event_compressor.py`** — HRV event-based compression
+  (100–1000× log reduction). V1 doc itself says rolling buffer
+  «достаточно». Revisit if long-term HRV history matters (couples с
+  candidate H daily-summary).
+- **#7 `force_synthesize_top` + `solved_archive`** — tied к dropped
+  `cognitive_loop`/`nand` + goal-FSM; `_finalize` in Cognitive Engine
+  arguably subsumes. CONFIRM subsumed, else note dropped.
+- **#8 `patterns.py` + `suggestions.py` + `recurring.py` / `plans.py`**
+  — weekday-pattern detector; V2 covers the *shape* via workspace-draft
+  + briefing + goals; specific weekday×category detector unported.
+  Couples с metrics-tree / candidate H.
 
-### 7. `memory/graph_logic.py:force_synthesize_top` + `memory/solved_archive.py`
-**Confidence: LOW · Action: CONFIRM subsumed, else note dropped**
-- **What:** `force_synthesize_top` — forced LLM synthesis of the top-N
-  verified nodes (V1 DMN-converge + graph-tab autorun). `solved_archive`
-  — snapshots the full content-graph + state trace when a goal resolves,
-  for replay.
-- **Verdict:** MISSED? — but `force_synthesize_top` is tied to the
-  dropped `cognitive_loop`/`nand` autorun, and `solved_archive` to the
-  dropped goal-FSM. The Cognitive Engine's `_finalize` arguably subsumes
-  «synthesize the answer».
-- **Action:** confirm `_finalize` covers the synthesis need; if so, note
-  these dropped-with-their-host-subsystems.
-
-### 8. `process/patterns.py` + `process/suggestions.py` + `storage/recurring.py` / `plans.py` — weekday-pattern detection + recurring habits
-**Confidence: LOW · Action: couples with metrics-tree / daily-summary**
-- **What:** `patterns.py` detects weekday×category anti-patterns («3
-  Thursdays skipped breakfast»); `suggestions.py` turns 6 trigger
-  sources into draft suggestion cards; `recurring.py` / `plans.py` track
-  recurring goals + habit adherence.
-- **Verdict:** MISSED? (partial) — V2 *has* observation→suggestion drafts
-  (`memory/workspace.py` + Phase 3d), `process/briefings.py`,
-  `process/goals.py` — covers the *shape*. The specific weekday-pattern
-  *detector* has no V2 home.
-- **Action:** low priority — the workspace-draft + briefing infra covers
-  the shape; the weekday-pattern detector is plausibly an intentional
-  task-domain reduction. Couples with the metrics-tree / candidate-H
-  work.
-
-### 9. `substrate/horizon.py:to_llm_params` — precision → LLM temperature/top_p modulation
-**Status: ✅ DONE** (`f570f22`, 2026-05-15) · Confidence: HIGH (VERIFIED)
-- **What:** V1 `Horizon.to_llm_params()` derives `{temperature, top_k, top_p,
-  novelty_threshold}` from `effective_precision` (the cone metric). Formula:
-  `T = clamp(1.0 − precision, 0.1, 1.5)` — high precision (narrow cone) → low
-  T (sharp choice); low precision (wide cone) → high T (exploratory). Wired
-  in `process/nand.py:450`. Parallel paths: `effective_temperature()` from
-  NE/aperture (`T₀·(1 − κ·aperture)` — stress → sharper); DMN-specific
-  `T = baseline − dopamine` in `process/cognitive_loop.py` for pair-selection
-  softmax.
-- **Verdict:** MISSED — **verified by direct grep.** V2 has `precision_map.py`
-  (Phase 3c) — the concept landed — but `llm_gateway.py:438` passes static
-  `self.config.temperature` straight through. No call-site modulates
-  temperature by precision/q_factor/aperture/sync_regime. (A3 substrate-
-  derived budget modulates `max_tokens`, not temperature.) Same shape as #2 —
-  concept ported in V3, readout/wire didn't.
-- **Action — landed:** `core/projections.substrate_llm_params(q_factor)`
-  pure projection (V1 formula exact: `T = clamp(1−Q, [0.1, 1.5])`,
-  `top_p = clamp(0.5+0.5·Q, [0.7, 0.95])`); `LLMConfig.substrate_modulation
-  = True` default; `LLMGateway.chat` reads substrate Q-factor +
-  `_call_api` honours `params_override`. Static config remains the
-  fallback. 5 tests, 1155 passing.
-
-**Recommended order:** **#9 ✅** · **#2 ✅** · **#4 ✅** · #1 (decide —
-chem-blend paradigm caveat) · #3 / #5–8 (note/defer). None block the
-`v1/` deletion or the move-to-root — but settle #1
-first.
+**Top-tier recommended order:** **#9 ✅** · **#2 ✅** · **#4 ✅** · #1
+(decide). None block the `v1/` deletion or the move-to-root.
 
 ---
 
@@ -543,12 +438,12 @@ Modest scope (not core paradigm):
 
 ## Next session bootstrap
 
-1. `cd baddle-v2 && python -m pytest --timeout=120 --timeout-method=thread -q` → 1150 passing ~55s
+1. `cd baddle-v2 && python -m pytest --timeout=120 --timeout-method=thread -q` → 1188 passing ~60s
 2. `python baddle-v2/run.py --port 5001` — LM Studio Qwen3-8B локально
-3. Read latest session memory (`project_v3_phase3*` + MEMORY.md recent-state)
-4. **Endgame still open:** `git rm -r v1/...` + push origin/todo-24 (12 behind)
-5. Open `localhost:5001`. Substrate avatar + chat + Goals tab (briefing/tools/capacity)
-6. Pick from **Post-merger consolidation** (Igor's notes) or F / G / H / I
+3. Read latest session memory (MEMORY.md recent-state + radar/audit entries)
+4. **Open:** push origin/todo-24 (49 behind) · `git rm -r v1/...` endgame · V1-port #1 DECIDE
+5. Open `localhost:5001`. Substrate avatar + chat + Goals tab + new Metrics-tab sectioning
+6. Pick from **Post-merger consolidation** (Igor's notes) or candidates F / G / H / J
 
 ---
 
