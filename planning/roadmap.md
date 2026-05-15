@@ -54,6 +54,12 @@ V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / n
       fall-back. Net: -290 LOC, 1224/1224 passing. Backend: /api/chat-
       history includes wave_response; wave-only mode persists symmetric
       с LLM-mode. Full spec ↓.
+- [ ] **Wave-layer persistence violation fix** (~30min, found
+      2026-05-15). `cortical_resonator.phases` + `activation` +
+      `wave_observer._coh_history` persist через session boundary,
+      violating «State не persisted» paradigm rule. Fix: from_dict
+      reset операционные fields, keep structural weights/baselines.
+      Detail в memory `project_wave_persistence_violation_20260515`.
 - [ ] **Goals tab redo** — current functional; revisit if needs surface.
 - [ ] **Metrics tree** — falls out of § Unifying principle.
 
