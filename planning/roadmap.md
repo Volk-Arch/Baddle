@@ -192,7 +192,7 @@ explicit drop list (21 detectors, `nand`, `cognitive_loop`,
 retains `v1/` regardless, so none of the below *blocks* deletion — but
 each needs an explicit keep/drop call so nothing vanishes silently.
 
-8 grey-area items, ordered by confidence it's a real gap:
+9 grey-area items, ordered by confidence it's a real gap:
 
 ### 1. `transfer/analogies.py` + `transfer/refine.py` — analogy probe/refine UX
 **Confidence: MEDIUM · Action: DECIDE (keep paradigm-neutral part / drop)**
@@ -309,9 +309,33 @@ each needs an explicit keep/drop call so nothing vanishes silently.
   task-domain reduction. Couples with the metrics-tree / candidate-H
   work.
 
-**Recommended order:** #2 (port — clearest, plan-intended) → #1 (decide)
-→ #4 (quick check) → #3 / #5–8 (note/defer). None block the `v1/`
-deletion or the move-to-root — but settle #1 + #2 first.
+### 9. `substrate/horizon.py:to_llm_params` — precision → LLM temperature/top_p modulation
+**Confidence: HIGH (VERIFIED) · Action: PORT**
+- **What:** V1 `Horizon.to_llm_params()` derives `{temperature, top_k, top_p,
+  novelty_threshold}` from `effective_precision` (the cone metric). Formula:
+  `T = clamp(1.0 − precision, 0.1, 1.5)` — high precision (narrow cone) → low
+  T (sharp choice); low precision (wide cone) → high T (exploratory). Wired
+  in `process/nand.py:450`. Parallel paths: `effective_temperature()` from
+  NE/aperture (`T₀·(1 − κ·aperture)` — stress → sharper); DMN-specific
+  `T = baseline − dopamine` in `process/cognitive_loop.py` for pair-selection
+  softmax.
+- **Verdict:** MISSED — **verified by direct grep.** V2 has `precision_map.py`
+  (Phase 3c) — the concept landed — but `llm_gateway.py:438` passes static
+  `self.config.temperature` straight through. No call-site modulates
+  temperature by precision/q_factor/aperture/sync_regime. (A3 substrate-
+  derived budget modulates `max_tokens`, not temperature.) Same shape as #2 —
+  concept ported in V3, readout/wire didn't.
+- **Action:** port the wire. Minimal: `substrate_llm_params(state_snapshot) ->
+  dict` in `process/` returning `{temperature, top_p}` from `precision`;
+  `LLMConfig.substrate_modulation: bool = True` opt-in; `LLMGateway._call_api`
+  overrides config-defaults when enabled. Composes with § Unifying principle
+  («temperature = projection of substrate state», fourth proof of the
+  projection registry idea).
+
+**Recommended order:** #2 + #9 (port — clearest, plan-intended, both readout-
+over-storage gaps) → #1 (decide) → #4 (quick check) → #3 / #5–8 (note/defer).
+None block the `v1/` deletion or the move-to-root — but settle #1 + #2 + #9
+first.
 
 ---
 
