@@ -2864,11 +2864,12 @@ class Runtime:
 
     # ── § Emission feed — substrate's outward voice (2026-05-15) ────────
 
-    # Graph node types that count as proactive substrate emissions —
-    # autonomous outputs the user didn't directly request. baddle_response
-    # / wave_response / user_message / outcome / signal are reactive,
-    # excluded. Per roadmap § Emission «anti-bloat shape — a view, not a
-    # subsystem» — composition over what already emits.
+    # Graph node types that count as substrate emissions. Per the
+    # «1 точка выхода» consolidation (2026-05-15) chat replies are
+    # emissions too — kind=chat surfaces prominently in the unified
+    # voice feed. Reactive vs proactive is a `kind` tag, не a separate
+    # surface. user_message / outcome / signal still excluded — those
+    # are inputs / metadata, not substrate's voice.
     _EMISSION_GRAPH_TYPES = {
         "scout_thought": "scout",
         "pump_thought": "pump",
@@ -2876,12 +2877,16 @@ class Runtime:
         "rem_emotional": "rem",
         "rem_creative": "rem",
         "raw_idea": "idea",
+        "baddle_response": "chat",
+        "wave_response": "chat",
     }
 
     # Per-kind intrinsic salience — «how valuable is this kind of emission
-    # at peak freshness». Antenna + spontaneous are rare-and-meaningful;
-    # scout/pump are bulk autonomic work. Floor 0.5 для unknown kinds.
+    # at peak freshness». Antenna + spontaneous + chat replies are at the
+    # top — substrate's voice directly to the user. scout/pump are bulk
+    # autonomic work. Floor 0.5 для unknown kinds.
     _EMISSION_KIND_SALIENCE = {
+        "chat":        1.00,   # substrate's reactive voice к user
         "antenna":     1.00,   # outside-view companion observation
         "spontaneous": 0.90,   # z-score outlier phase recall
         "collapse":    0.85,   # consolidation synthesis

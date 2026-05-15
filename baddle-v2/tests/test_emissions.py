@@ -64,8 +64,10 @@ def test_emissions_includes_multiple_graph_types():
     assert {"scout", "pump", "rem", "idea", "collapse"} <= kinds
 
 
-def test_emissions_excludes_user_message_and_baddle_response():
-    """Reactive turns are not emissions — only proactive substrate output."""
+def test_emissions_includes_chat_replies_excludes_user_input():
+    """Per «1 точка выхода» consolidation: chat replies ARE emissions
+    (kind=chat). Only user_message stays excluded — что is input, не
+    substrate's voice."""
     from api.runtime import Runtime
     rt = Runtime()
     rt.text_encoder.to_graph_node(
@@ -77,7 +79,15 @@ def test_emissions_excludes_user_message_and_baddle_response():
     rt.text_encoder.to_graph_node(
         rt.graph, "wave replied", node_type="wave_response",
     )
-    assert rt.emissions() == []
+    items = rt.emissions(salience_floor=0.0)
+    kinds = [it["kind"] for it in items]
+    texts = [it["text"] for it in items]
+    # User input excluded
+    assert "user said something" not in texts
+    # Both chat-flavor replies included as kind=chat
+    assert kinds.count("chat") == 2
+    assert "baddle replied" in texts
+    assert "wave replied" in texts
 
 
 def test_emissions_excludes_deleted_nodes():

@@ -167,13 +167,6 @@
           <div id="avatar-caption" class="muted">—</div>
         </section>
 
-        <section id="emissions-panel" class="full-width">
-          <h2>Эмиссии <span class="muted" id="emissions-meta">что substrate сделал пока тебя не было</span>
-            <button id="emissions-mark-seen" class="icon-btn" title="Отметить прочитанным">✓</button>
-          </h2>
-          <ul id="emissions-list" class="emissions-list"></ul>
-        </section>
-
         <section id="input-panel" class="full-width">
           <h2>Стимул <span class="muted">substrate решает глубину + инструмент сам · клик по подсказке = template в поле</span></h2>
           <form id="chat-form">
@@ -183,23 +176,21 @@
           <ul id="tools-list" class="tools-list tools-chips"></ul>
         </section>
 
-        <section id="response-panel" class="full-width">
-          <h2>Ответ <span class="muted" id="response-meta">—</span></h2>
-          <div id="response-text" class="response-text muted">пока тихо</div>
-          <div id="wave-resonance-surface" class="wave-resonance-surface" hidden>
-            <div class="wave-resonance-label muted">в резонансе всплыло</div>
-            <ul id="wave-resonance-list"></ul>
-          </div>
-          <div id="response-actions" class="response-actions" hidden>
-            <button class="btn-positive" data-feedback="positive">👍</button>
-            <button class="btn-danger" data-feedback="negative">👎</button>
-          </div>
+        <section id="emissions-panel" class="full-width">
+          <h2>Substrate говорит <span class="muted" id="emissions-meta">единый поток — chat-ответы, эмиссии, мысли</span>
+            <button id="emissions-mark-seen" class="icon-btn" title="Отметить прочитанным">✓</button>
+          </h2>
+          <!-- Hidden compat slot — sendChat() updates the «pending»
+               meta line here; visible emission feed picks up the
+               persisted chat-reply node from /api/emissions. -->
+          <div id="response-meta-slot" class="muted" style="font-size:11px;padding:2px 4px"></div>
+          <ul id="emissions-list" class="emissions-list"></ul>
         </section>
 
-        <section id="thinking-panel" class="full-width">
-          <h2>Поток мыслей <span class="muted">substrate непрерывно</span></h2>
+        <details id="thinking-panel" class="full-width">
+          <summary>События substrate <span class="muted">метаболика: режим переходы, S1/S2, intervention сигналы</span></summary>
           <ul id="thinking-stream"></ul>
-        </section>
+        </details>
 
         <section id="drafts-panel" class="full-width" hidden>
           <h2>Черновики <span class="muted" id="drafts-meta">substrate предлагает — подтверди или отклони</span></h2>

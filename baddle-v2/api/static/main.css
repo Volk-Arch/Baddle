@@ -2177,6 +2177,38 @@ main > section:hover { border: none; }
   text-align: right;
   font-family: var(--font-mono, monospace);
 }
+/* kind=chat row — substrate ответил тебе → визуально prominent.
+   1-точка-выхода консолидация (2026-05-15): chat reply lives в the
+   unified voice feed, не в parallel panel. */
+.emissions-list .emission-row.is-chat {
+  grid-template-columns: 110px 1fr 40px;
+  background: rgba(34, 211, 238, 0.05);
+  border-left: 3px solid var(--accent-2, #22d3ee);
+  padding: 10px 8px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.emissions-list .emission-row.is-chat .emission-text {
+  white-space: normal;
+  color: var(--text);
+}
+
+/* «События substrate» — collapsed <details>, secondary surface. */
+#thinking-panel summary {
+  cursor: pointer;
+  font-size: 13px;
+  padding: 8px 0;
+  user-select: none;
+}
+#thinking-panel summary::-webkit-details-marker { display: none; }
+#thinking-panel summary::before {
+  content: "▸ ";
+  display: inline-block;
+  transition: transform 0.2s;
+}
+#thinking-panel[open] summary::before {
+  content: "▾ ";
+}
 
 /* ── Idea cultivation (candidate J) ─────────────────────────────────── */
 #ideas-panel .inline-form input[type="text"] {

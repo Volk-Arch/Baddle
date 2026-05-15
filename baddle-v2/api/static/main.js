@@ -763,28 +763,30 @@ function renderWaveResonance(lines) {
 }
 
 function setResponsePending(userText) {
-  const meta = document.getElementById('response-meta');
-  if (meta) meta.textContent = `на «${(userText||'').slice(0, 40)}»...`;
-  const txt = document.getElementById('response-text');
-  if (txt) {
-    txt.textContent = '◊ ... baddle думает';
-    txt.classList.add('muted');
-  }
-  const actions = document.getElementById('response-actions');
-  if (actions) actions.setAttribute('hidden', '');
-  const resonance = document.getElementById('wave-resonance-surface');
-  if (resonance) resonance.setAttribute('hidden', '');
+  // 1-точка-выхода: pending status surfaces в #response-meta-slot
+  // above the unified «Substrate говорит» feed. Chat reply lands в
+  // the feed itself (as a kind=chat emission) когда server returns.
+  const slot = document.getElementById('response-meta-slot');
+  if (slot) slot.textContent = `◊ baddle думает на «${(userText||'').slice(0, 40)}»...`;
 }
 
 function renderResponse(text, nodeId, waveOnly, items) {
+  // Chat reply persisted на server as a graph node (baddle_response /
+  // wave_response) → /api/emissions feed picks it up на refresh.
+  // Trigger a fast refresh to surface the new reply atop the feed.
+  const slot = document.getElementById('response-meta-slot');
+  if (slot) slot.textContent = waveOnly ? '🌊 резонанс' : '';
+  if (typeof loadEmissions === 'function') loadEmissions();
+  // Legacy elements removed; the rest of this function ran feedback
+  // buttons + wave-resonance panel that no longer exist. Bail out
+  // gracefully — feedback signal capture is a future iteration on
+  // emission-row affordances.
   const txt = document.getElementById('response-text');
   const meta = document.getElementById('response-meta');
   const actions = document.getElementById('response-actions');
   if (!txt) return;
   txt.classList.toggle('wave-only-response', !!waveOnly);
   if (waveOnly) {
-    // Wave walk chain — render as italic resonance list. Substrate's
-    // continuous trajectory через memory, each item pulled от previous.
     if (items && items.length) {
       txt.innerHTML = `<ul class="wave-chain-list">${
         items.map(it => `<li>«${escapeHtml(it.text || '')}»</li>`).join('')
@@ -2814,6 +2816,7 @@ async function loadIdeaPool() {
 // items whose ts > cursor. Front page of Assistant tab per roadmap.
 const EMISSIONS_LS_KEY = 'baddle_emissions_last_seen';
 const EMISSION_KIND_META = {
+  chat:         {emoji: '◊',  label: 'chat',        hint: 'substrate ответил на стимул'},
   antenna:      {emoji: '👁',  label: 'antenna',     hint: 'long-period observation'},
   spontaneous:  {emoji: '✨', label: 'spontaneous', hint: 'z-score outlier recall'},
   scout:        {emoji: '🧭', label: 'scout',       hint: 'adjacent thought'},
@@ -2868,8 +2871,14 @@ async function loadEmissions() {
     list.innerHTML = items.map((e) => {
       const m = EMISSION_KIND_META[e.kind] || {emoji: '·', label: e.kind, hint: ''};
       const isNew = e.ts > lastSeen;
-      const text = escapeHtml(e.text || '').slice(0, 200);
-      return `<li class="emission-row ${isNew ? 'is-new' : ''}" title="${m.hint}">
+      const isChat = e.kind === 'chat';
+      // kind=chat = substrate ответил тебе → prominent. Other kinds =
+      // background voice (autonomous).
+      const text = escapeHtml(e.text || '').slice(0, isChat ? 600 : 200);
+      const cls = ['emission-row'];
+      if (isNew) cls.push('is-new');
+      if (isChat) cls.push('is-chat');
+      return `<li class="${cls.join(' ')}" title="${m.hint}">
         <span class="emission-kind">${m.emoji} ${m.label}</span>
         <span class="emission-text">${text}</span>
         <span class="emission-age muted">${_formatEmissionAge(e.ts)}</span>
