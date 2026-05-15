@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from core.projections import engagement_scale, focus_scale
+from core.projections import engagement_scale, focus_scale, tempo_scale
 
 
 @dataclass
@@ -114,3 +114,43 @@ def test_focus_scale_shape():
         assert key in s
     assert "Фокус" in s["left"]["label"]
     assert "Многомерность" in s["right"]["label"]
+
+
+# ── tempo_scale ───────────────────────────────────────────────────────────
+
+
+def test_tempo_scale_no_hrv_returns_none():
+    # No HRV → frequency_proximities returns {} → tempo unavailable, UI
+    # keeps the F placeholder.
+    assert tempo_scale({}) is None
+    assert tempo_scale(None) is None
+
+
+def test_tempo_scale_long_wave_is_left():
+    # Pure long_wave (relaxed tonic carrier) → left pole (Стабильный темп)
+    s = tempo_scale({"long_wave": 0.9, "short_wave": 0.05})
+    assert s["key"] == "tempo"
+    assert s["position"] < -0.5
+    assert s["dominant_side"] == "left"
+
+
+def test_tempo_scale_short_wave_is_right():
+    # Pure short_wave (aroused phasic) → right pole (Спайки)
+    s = tempo_scale({"long_wave": 0.05, "short_wave": 0.9})
+    assert s["position"] > 0.5
+    assert s["dominant_side"] == "right"
+
+
+def test_tempo_scale_balanced_when_equal():
+    s = tempo_scale({"long_wave": 0.4, "short_wave": 0.4})
+    assert s["position"] == 0.0
+    assert s["balanced"] is True
+
+
+def test_tempo_scale_shape():
+    s = tempo_scale({"long_wave": 0.3, "short_wave": 0.6})
+    for key in ("key", "label", "left", "right", "position",
+                "balanced", "dominant_side", "advice"):
+        assert key in s
+    assert "Стабильный темп" in s["left"]["label"]
+    assert "Спайки" in s["right"]["label"]

@@ -29,7 +29,7 @@ from core.projections import (
     capacity_pressure, dominant_loop, engagement_scale, focus_scale,
     frequency_proximities, frequency_regime, horizon_state, named_state,
     named_state_proximities, posterior_confidence, project, q_factor,
-    sync_regime,
+    sync_regime, tempo_scale,
 )
 from core.soul import Substrate
 from core.state_metrics import FocusResidue, HrvSurpriseTracker
@@ -2775,6 +2775,9 @@ class Runtime:
         _radar_scales = {s["key"]: s for s in _balance_scales}
         _radar_scales["engagement"] = engagement_scale(self.substrate.posteriors)
         _radar_scales["focus"] = focus_scale(_q_factor)
+        _tempo = tempo_scale(frequency_proximities(_hrv_coh, _hrv_rmssd, _ne))
+        if _tempo is not None:
+            _radar_scales["tempo"] = _tempo
         return {
             "tick": self.loop.tick_count,
             "ts": self.loop.ts,

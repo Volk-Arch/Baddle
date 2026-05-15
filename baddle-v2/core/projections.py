@@ -629,6 +629,38 @@ def focus_scale(q_factor_value: float) -> dict:
     )
 
 
+def tempo_scale(frequency_prox: dict) -> dict | None:
+    """HRV carrier balance → Стабильный темп ↔ Спайки (radar axis F).
+
+    Composes on `frequency_proximities` (already computed for the frequency
+    regime). `long_wave` = relaxed/tonic carrier; `short_wave` = aroused/
+    phasic. Position = short − long ∈ [−1, +1]: high `long_wave` pulls
+    toward the «Стабильный темп» pole, high `short_wave` toward «Спайки».
+
+    Returns None when there is no HRV signal (`frequency_prox` empty) —
+    the radar render falls back к the placeholder for axis F until a sensor
+    is wired.
+    """
+    if not frequency_prox:
+        return None
+    long_w = float(frequency_prox.get("long_wave", 0.0))
+    short_w = float(frequency_prox.get("short_wave", 0.0))
+    position = short_w - long_w
+    return _scale_dict(
+        key="tempo",
+        label="Стабильный темп ↔ Спайки",
+        left={
+            "key": "tonic", "label": "Стабильный темп", "emoji": "🌀",
+            "advice": "Полезно немного дискретности — короткие спайки активности освежают.",
+        },
+        right={
+            "key": "phasic", "label": "Спайки", "emoji": "⚡",
+            "advice": "Полезно tonic-окно — длинная стабильная фаза для consolidation.",
+        },
+        position=position,
+    )
+
+
 def aperture_radians(
     state: StateVector,
     min_aperture: float = math.pi / 12,   # ~15° — narrowest sustained focus
