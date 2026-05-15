@@ -60,6 +60,14 @@ V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / n
       violating «State не persisted» paradigm rule. Fix: from_dict
       reset операционные fields, keep structural weights/baselines.
       Detail в memory `project_wave_persistence_violation_20260515`.
+- [ ] **Wave UI discretization fix** (~1-2ч, found 2026-05-15). Chunk A
+      chat-thread squeezed wave-mode replies into LLM-mode plain
+      bubbles. Wave's continuous resonance trajectory rendering
+      (wave-chain-list) orphaned. Verify strip-meta currently surfaces
+      continuous state; if не — extend к live coherence + recent
+      resonance fragments. Detail в memory
+      `project_wave_discretized_ui_20260515`. Three fix options;
+      option 3 («separate continuous + discrete channels») simplest.
 - [ ] **Goals tab redo** — current functional; revisit if needs surface.
 - [ ] **Metrics tree** — falls out of § Unifying principle.
 
