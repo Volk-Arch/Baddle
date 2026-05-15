@@ -26,9 +26,10 @@ from core.precision_map import (
 )
 from core.projections import (
     activity_zone, activity_zone_rich, aperture_radians, balance,
-    capacity_pressure, dominant_loop, frequency_proximities, frequency_regime,
-    horizon_state, named_state, named_state_proximities, posterior_confidence,
-    project, q_factor, sync_regime,
+    capacity_pressure, dominant_loop, engagement_scale, focus_scale,
+    frequency_proximities, frequency_regime, horizon_state, named_state,
+    named_state_proximities, posterior_confidence, project, q_factor,
+    sync_regime,
 )
 from core.soul import Substrate
 from core.state_metrics import FocusResidue, HrvSurpriseTracker
@@ -2761,6 +2762,19 @@ class Runtime:
             )
             if _hrv_coh is not None else 0.0
         )
+        # Personality-radar scales — anchor-based 4 (precision_scales) +
+        # 2 direct projections (engagement / focus). One unified dict keyed
+        # by axis-key for the UI's single read path. Wave 1 wired axis A
+        # (truth_source); Wave 2 adds C (engagement) + E (focus).
+        _q_factor = q_factor(
+            self.substrate.posteriors,
+            body_phases=self.loop.state.body,
+            timewave_phases=self.substrate.timewaves.phases(),
+        )
+        _balance_scales = precision_scales(_prox)
+        _radar_scales = {s["key"]: s for s in _balance_scales}
+        _radar_scales["engagement"] = engagement_scale(self.substrate.posteriors)
+        _radar_scales["focus"] = focus_scale(_q_factor)
         return {
             "tick": self.loop.tick_count,
             "ts": self.loop.ts,
@@ -2793,7 +2807,11 @@ class Runtime:
             # bipolar balance scales. См. core/precision_map.py.
             "four_f_response": renormalised_subset(_prox, FOUR_F_KEYS),
             "syndrome_proximities": renormalised_subset(_prox, SIGNATURE_KEYS),
-            "balance_scales": precision_scales(_prox),
+            "balance_scales": _balance_scales,
+            # Personality radar — single read path, 4 anchor-based scales
+            # (precision_map) + engagement (Σ precision) + focus (Q-factor).
+            # B/D/F axes still pending; see memory radar_axes.
+            "radar_scales": _radar_scales,
             "origin": self._current_origin(),
             "horizon": self._horizon_chip(),
             "coherence_R": coh,
@@ -2801,11 +2819,7 @@ class Runtime:
             # Q-factor — resonator quality (precision × coherence) per
             # resonance-model.md § Конус как резонатор. Avatar visualization
             # scales — high Q = sharp focus, low Q = blurry / diffuse.
-            "q_factor": q_factor(
-                self.substrate.posteriors,
-                body_phases=self.loop.state.body,
-                timewave_phases=self.substrate.timewaves.phases(),
-            ),
+            "q_factor": _q_factor,
             # Aperture radians — geometric cone width. NE-driven (chem[2]):
             # high NE → narrow (sharp focus), low NE → wide (scanning).
             "aperture_radians": aperture_radians(self.loop.state),

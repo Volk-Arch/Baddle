@@ -369,57 +369,50 @@ function renderNeurochemRadar(s) {
   }
 }
 
-// Personality radar — 6 bipolar scales (Wave 1: A wired from balance_scales,
-// B/C/D/E/F placeholders). См. memory/project_personality_radar_axes_20260515.
-// Labels = personality-style; clinical terms forbidden in UI per
+// Personality radar — 6 bipolar scales. Each axis reads from
+// `s.radar_scales[ax.key]` (single read path; runtime.state_snapshot
+// composes the dict from precision_scales + direct projections). Missing
+// key → placeholder render with `note`.
+// См. memory/project_personality_radar_axes_20260515. Labels are
+// personality-style; clinical terms forbidden in UI per
 // feedback_adhd_modeling + precision_map docstring «direction shift, not
 // diagnosis».
 const PERSONALITY_AXES = [
   { key: 'truth_source',
     label: 'A · Концептуалист ↔ Сенсорик',
     left:  { text: 'Концептуалист', sub: 'priors доминируют' },
-    right: { text: 'Сенсорик', sub: 'сигналы доминируют' },
-    source: 'balance_scales' },
+    right: { text: 'Сенсорик', sub: 'сигналы доминируют' } },
   { key: 'tpn_dmn',
     label: 'B · Поглощённость ↔ Свободный поиск',
     left:  { text: 'Поглощённость задачей', sub: 'TPN bias' },
     right: { text: 'Свободный поиск', sub: 'DMN bias' },
-    source: 'pending',
     note: 'нужен metric DMN-dwell + task-hold' },
   { key: 'engagement',
     label: 'C · Активность ↔ Покой',
     left:  { text: 'Активность', sub: 'Σ precision high' },
-    right: { text: 'Покой', sub: 'precision flat' },
-    source: 'pending',
-    note: 'precision_map total — следующая волна' },
+    right: { text: 'Покой', sub: 'precision flat' } },
   { key: 'agency',
     label: 'D · Своя ось ↔ Внешняя',
     left:  { text: 'Свои приоритеты', sub: 'self-driven' },
     right: { text: 'Внешняя ось', sub: 'other-driven' },
-    source: 'pending',
-    note: 'есть в balance_scales — wire в следующей волне' },
-  { key: 'q_factor',
+    note: 'wire pending' },
+  { key: 'focus',
     label: 'E · Фокус ↔ Многомерность',
-    left:  { text: 'Фокус', sub: 'узкий конус' },
-    right: { text: 'Многомерность', sub: 'широкий спектр' },
-    source: 'pending',
-    note: 'Q-factor surfaced, нужна bipolar projection' },
+    left:  { text: 'Фокус', sub: 'узкий конус (Q high)' },
+    right: { text: 'Многомерность', sub: 'широкий спектр (Q low)' } },
   { key: 'tempo',
     label: 'F · Стабильный темп ↔ Спайки',
     left:  { text: 'Стабильный темп', sub: 'tonic' },
     right: { text: 'Спайки', sub: 'phasic' },
-    source: 'pending',
     note: 'HRV frequency_regime — derive bipolar' },
 ];
 
 function renderPersonalityRadar(s) {
   const root = document.getElementById('personality-scales');
   if (!root) return;
-  const byKey = {};
-  for (const sc of (s.balance_scales || [])) byKey[sc.key] = sc;
+  const scales = s.radar_scales || {};
   root.innerHTML = PERSONALITY_AXES.map((ax) => {
-    const live = ax.source === 'balance_scales' ? byKey[ax.key] : null;
-    return renderPersonalityAxis(ax, live);
+    return renderPersonalityAxis(ax, scales[ax.key] || null);
   }).join('');
 }
 

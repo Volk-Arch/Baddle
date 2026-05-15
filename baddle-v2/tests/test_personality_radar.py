@@ -1,0 +1,116 @@
+"""Personality-radar direct projections — engagement_scale + focus_scale.
+
+Per memory/project_personality_radar_axes_20260515. Wave 2 adds axes C
+(engagement) and E (focus) as pure projections, not anchor-proximity scales.
+Both return the same shape as precision_scales items so the UI renders them
+uniformly via the unified `radar_scales` dict.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from core.projections import engagement_scale, focus_scale
+
+
+@dataclass
+class _StubPosterior:
+    """Minimal posterior shim — only `safe_ci_width` is read by
+    posterior_confidence. Tight CI → high confidence; wide CI → low."""
+    ci_width: float
+
+    def safe_ci_width(self) -> float:
+        return float(self.ci_width)
+
+
+# ── engagement_scale ──────────────────────────────────────────────────────
+
+
+def test_engagement_scale_all_tight_is_left():
+    # Tight CIs everywhere → high precision → engaged → left pole (negative)
+    posteriors = {
+        k: _StubPosterior(ci_width=0.05)
+        for k in ("gain", "hyst", "aperture", "plasticity", "damping")
+    }
+    s = engagement_scale(posteriors)
+    assert s["key"] == "engagement"
+    assert s["position"] < -0.5
+    assert s["dominant_side"] == "left"
+
+
+def test_engagement_scale_all_wide_is_right():
+    # Wide CIs everywhere → low precision → flat → right pole (positive)
+    posteriors = {
+        k: _StubPosterior(ci_width=1.0)
+        for k in ("gain", "hyst", "aperture", "plasticity", "damping")
+    }
+    s = engagement_scale(posteriors)
+    assert s["position"] > 0.5
+    assert s["dominant_side"] == "right"
+
+
+def test_engagement_scale_balanced_when_mid():
+    # ci_width 0.5 → confidence 0.5 → position 0
+    posteriors = {
+        k: _StubPosterior(ci_width=0.5)
+        for k in ("gain", "hyst", "aperture", "plasticity", "damping")
+    }
+    s = engagement_scale(posteriors)
+    assert abs(s["position"]) < 0.01
+    assert s["balanced"] is True
+    assert s["dominant_side"] == "balanced"
+
+
+def test_engagement_scale_empty_posteriors_balanced():
+    # No posteriors → all confidences default 0 → mean 0 → position +1
+    # (legitimately «flat» — substrate has no info yet)
+    s = engagement_scale({})
+    assert s["position"] == 1.0
+    assert s["dominant_side"] == "right"
+
+
+def test_engagement_scale_shape():
+    s = engagement_scale({})
+    for key in ("key", "label", "left", "right", "position",
+                "balanced", "dominant_side", "advice"):
+        assert key in s
+    assert "Активность" in s["left"]["label"]
+    assert "Покой" in s["right"]["label"]
+
+
+# ── focus_scale ───────────────────────────────────────────────────────────
+
+
+def test_focus_scale_high_q_is_left():
+    # Q=1 → sharp focus → left pole (Фокус)
+    s = focus_scale(1.0)
+    assert s["key"] == "focus"
+    assert s["position"] == -1.0
+    assert s["dominant_side"] == "left"
+
+
+def test_focus_scale_low_q_is_right():
+    # Q=0 → blurry / wide spectrum → right pole (Многомерность)
+    s = focus_scale(0.0)
+    assert s["position"] == 1.0
+    assert s["dominant_side"] == "right"
+
+
+def test_focus_scale_balanced_when_mid():
+    s = focus_scale(0.5)
+    assert s["position"] == 0.0
+    assert s["balanced"] is True
+
+
+def test_focus_scale_clamps_oob():
+    # Out-of-range Q is clamped к [0, 1]
+    assert focus_scale(2.0)["position"] == -1.0
+    assert focus_scale(-1.0)["position"] == 1.0
+
+
+def test_focus_scale_shape():
+    s = focus_scale(0.5)
+    for key in ("key", "label", "left", "right", "position",
+                "balanced", "dominant_side", "advice"):
+        assert key in s
+    assert "Фокус" in s["left"]["label"]
+    assert "Многомерность" in s["right"]["label"]

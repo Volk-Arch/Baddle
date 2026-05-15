@@ -534,6 +534,101 @@ def q_factor(
     return float(max(0.0, min(1.0, precision * coherence)))
 
 
+# Personality-radar scale shape, matching precision_map._SCALE_DEFS items so
+# UI renders them uniformly. Bipolar position ∈ [−1, +1]; left pole negative,
+# right positive; |position| < 0.3 = balanced (same threshold as precision_
+# scales — borrowed for consistency, flagged in the constants-audit pass).
+_RADAR_BALANCED_THRESHOLD = 0.3
+
+
+def _scale_dict(
+    key: str, label: str,
+    left: dict, right: dict,
+    position: float,
+) -> dict:
+    """Assemble a personality-radar scale entry. `left`/`right` carry the
+    pole labels; `advice` is read from the *opposite* pole (how к bring
+    balance back) when one side dominates, mirroring `precision_scales`."""
+    position = max(-1.0, min(1.0, float(position)))
+    balanced = abs(position) < _RADAR_BALANCED_THRESHOLD
+    if balanced:
+        dominant_side, advice = "balanced", "В балансе. Continue what works."
+    elif position > 0:
+        dominant_side, advice = "right", right.get("advice", "")
+    else:
+        dominant_side, advice = "left", left.get("advice", "")
+    return {
+        "key": key,
+        "label": label,
+        "left": left,
+        "right": right,
+        "position": round(position, 3),
+        "balanced": balanced,
+        "dominant_side": dominant_side,
+        "advice": advice,
+    }
+
+
+def engagement_scale(posteriors: dict) -> dict:
+    """Σ precision — Активность ↔ Покой (radar axis C).
+
+    Per planning radar memory: mean posterior confidence across the 5 chem
+    posteriors. High mean = sharp posteriors all around = «engaged» substrate
+    («Активность» pole). Low mean = wide CIs everywhere ≈ V1's
+    flat_precision anchor (depressive-like flatness) («Покой» pole).
+
+    Cold-start posteriors are wide → engagement reads low at first; settles
+    к the personal baseline as evidence accumulates (BaddleAxisPosterior
+    convergence). Pure projection: NO anchor proximity, NO state.chem read.
+    """
+    keys = ("gain", "hyst", "aperture", "plasticity", "damping")
+    confs = [
+        posterior_confidence((posteriors or {}).get(k)) for k in keys
+    ]
+    mean_conf = sum(confs) / max(1, len(confs))
+    # high mean → engaged → left pole → negative position
+    position = 1.0 - 2.0 * mean_conf
+    return _scale_dict(
+        key="engagement",
+        label="Активность ↔ Покой",
+        left={
+            "key": "active", "label": "Активность", "emoji": "⚡",
+            "advice": "Время для отдыха. Снизь нагрузку, дай posteriors остыть.",
+        },
+        right={
+            "key": "calm", "label": "Покой", "emoji": "🌙",
+            "advice": "Можно прибавить engagement — sharp posteriors говорят «ты готов».",
+        },
+        position=position,
+    )
+
+
+def focus_scale(q_factor_value: float) -> dict:
+    """Q-factor → Фокус ↔ Многомерность (radar axis E).
+
+    Per docs/resonance-model.md § Конус как резонатор: Q = precision ×
+    coherence. High Q = sharp narrow cone = «Фокус» pole. Low Q = wide /
+    blurry = «Многомерность» pole. Pure projection of the already-computed
+    `q_factor` projection.
+    """
+    q = max(0.0, min(1.0, float(q_factor_value)))
+    # high Q → focused → left pole → negative position
+    position = 1.0 - 2.0 * q
+    return _scale_dict(
+        key="focus",
+        label="Фокус ↔ Многомерность",
+        left={
+            "key": "narrow", "label": "Фокус", "emoji": "🔍",
+            "advice": "Полезно расширить взгляд — wide cone catches what's missed.",
+        },
+        right={
+            "key": "wide", "label": "Многомерность", "emoji": "🌈",
+            "advice": "Полезно сузить конус — narrow focus crystallises insight.",
+        },
+        position=position,
+    )
+
+
 def aperture_radians(
     state: StateVector,
     min_aperture: float = math.pi / 12,   # ~15° — narrowest sustained focus
