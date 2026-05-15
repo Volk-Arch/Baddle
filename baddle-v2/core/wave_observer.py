@@ -140,6 +140,16 @@ class WaveObserver:
 
     @classmethod
     def from_dict(cls, d: dict, memory: PhaseMemory | None = None) -> "WaveObserver":
+        """Restore from saved dict — load thresholds / config, **re-init
+        operating state**.
+
+        Paradigm rule: «State не persisted — substrate re-settles в
+        landscape after load». `_coh_history` (recent coherence trace)
+        и `_consecutive_focus` (sustained-focus counter) are operating
+        state — they rebuild от ticks. Saved values ignored even though
+        to_dict still records them (backward-compat). См. memory
+        `project_wave_persistence_violation_20260515`.
+        """
         instance = cls(
             dissonance_drop_threshold=float(d.get("dissonance_drop_threshold", 0.3)),
             focus_threshold=float(d.get("focus_threshold", 0.85)),
@@ -150,6 +160,7 @@ class WaveObserver:
             recall_min_age_seconds=float(d.get("recall_min_age_seconds", 60.0)),
             record_to_memory=bool(d.get("record_to_memory", True)),
         )
-        instance._coh_history = [float(x) for x in d.get("_coh_history", [])]
-        instance._consecutive_focus = int(d.get("_consecutive_focus", 0))
+        # Operating state — re-init empty, не restore.
+        instance._coh_history = []
+        instance._consecutive_focus = 0
         return instance

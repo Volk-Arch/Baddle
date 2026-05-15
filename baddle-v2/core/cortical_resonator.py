@@ -291,15 +291,26 @@ class CorticalResonator:
 
     @classmethod
     def from_dict(cls, d: dict) -> "CorticalResonator":
-        """Skip __init__ — populate fields directly от saved dict."""
+        """Restore from saved dict — load structural / learned fields,
+        **re-init operating state**.
+
+        Paradigm rule: «State не persisted — substrate re-settles в
+        landscape after load». StateVector honours this (нет в bundle);
+        cortical operating state must too. So `phases` / `activation`
+        / `prev_phases` / `prev_channel_phases` / `_first_step` are
+        re-initialised from random + baseline, NOT restored от dict,
+        even though to_dict still records them (backward-compat для
+        old bundles).
+
+        Restored (structural / learned):
+        - W_in, W_internal, intrinsic_velocity, is_excitatory, _sign,
+          locality_mask, baseline_activation.
+        """
         inst = cls.__new__(cls)
         inst.n_units = int(d["n_units"])
         inst.n_input_channels = int(d["n_input_channels"])
         inst.n_time_channels = int(d["n_time_channels"])
         inst.subtractive = bool(d.get("subtractive", False))
-        inst.phases = np.asarray(d["phases"], dtype=float)
-        inst.prev_phases = np.asarray(d["prev_phases"], dtype=float)
-        inst.prev_channel_phases = np.asarray(d["prev_channel_phases"], dtype=float)
         inst.W_in = np.asarray(d["W_in"], dtype=float)
         inst.W_internal = np.asarray(d["W_internal"], dtype=float)
         inst.intrinsic_velocity = np.asarray(d["intrinsic_velocity"], dtype=float)
@@ -312,12 +323,15 @@ class CorticalResonator:
             if base is not None
             else np.ones(inst.n_units) * 0.8
         )
-        act = d.get("activation")
-        inst.activation = (
-            np.asarray(act, dtype=float)
-            if act is not None
-            else inst.baseline_activation.copy()
-        )
-        inst._first_step = bool(d["first_step"])
+        # Operating state — re-init, не restore. Substrate re-settles
+        # от random phases + baseline activation. Saved values в dict
+        # ignored (paradigm-purity, см. memory project_wave_persistence_
+        # violation_20260515).
+        rng = np.random.default_rng()
+        inst.phases = rng.uniform(0, 2 * np.pi, inst.n_units)
+        inst.activation = inst.baseline_activation.copy()
+        inst.prev_phases = inst.phases.copy()
+        inst.prev_channel_phases = np.zeros(inst.n_channels)
+        inst._first_step = True
         inst._plasticity_scale = 1.0 / np.sqrt(inst.n_units)
         return inst

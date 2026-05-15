@@ -221,6 +221,13 @@ def test_attractor_signature_rotation_invariant():
 
 
 def test_to_dict_from_dict_roundtrip():
+    """Roundtrip preserves structural / learned fields; resets operating state.
+
+    Paradigm rule: «State не persisted — substrate re-settles в landscape».
+    `phases` / `activation` / `prev_phases` / `prev_channel_phases` /
+    `_first_step` re-init from random + baseline. См. memory
+    `project_wave_persistence_violation_20260515`.
+    """
     r = CorticalResonator(n_units=8, n_input_channels=4, n_time_channels=2,
                             seed=42)
     # Advance several steps to populate plasticity state
@@ -228,12 +235,21 @@ def test_to_dict_from_dict_roundtrip():
         r.step(np.random.uniform(0, 2 * np.pi, 6))
     snap = r.to_dict()
     restored = CorticalResonator.from_dict(snap)
-    assert np.allclose(restored.phases, r.phases)
+    # Structural / learned — preserved.
     assert np.allclose(restored.W_in, r.W_in)
     assert np.allclose(restored.W_internal, r.W_internal)
     assert np.allclose(restored.intrinsic_velocity, r.intrinsic_velocity)
+    assert np.allclose(restored.baseline_activation, r.baseline_activation)
+    assert np.allclose(restored.is_excitatory, r.is_excitatory)
+    assert np.allclose(restored._sign, r._sign)
+    assert np.allclose(restored.locality_mask, r.locality_mask)
     assert restored.n_units == r.n_units
-    assert restored._first_step == r._first_step
+    # Operating state — reset (re-settles от landscape).
+    assert restored._first_step is True
+    assert np.allclose(restored.activation, r.baseline_activation)
+    assert np.allclose(restored.prev_channel_phases, 0.0)
+    # phases re-init from random — vanishingly unlikely к match saved.
+    assert not np.allclose(restored.phases, r.phases)
 
 
 def test_relation_strength_returns_dict():
@@ -376,7 +392,8 @@ def test_additive_mode_activation_baseline_unchanged_by_step():
 
 
 def test_subtractive_roundtrip_dict():
-    """Save/load preserves subtractive flag + activation state."""
+    """Save/load preserves subtractive flag + structural baseline_activation.
+    Operating `activation` resets к baseline on load (paradigm re-settle)."""
     r = CorticalResonator(
         n_units=16, n_input_channels=2, n_time_channels=1,
         subtractive=True, seed=42,
@@ -385,5 +402,6 @@ def test_subtractive_roundtrip_dict():
     snap = r.to_dict()
     restored = CorticalResonator.from_dict(snap)
     assert restored.subtractive is True
-    assert np.allclose(restored.activation, r.activation)
     assert np.allclose(restored.baseline_activation, r.baseline_activation)
+    # Activation re-init к baseline, not preserved.
+    assert np.allclose(restored.activation, r.baseline_activation)

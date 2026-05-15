@@ -29,7 +29,10 @@ def test_to_dict_includes_version():
 
 
 def test_save_load_roundtrip(tmp_path: Path):
-    """save → load preserves all components."""
+    """save → load preserves structural / learned fields. Operating state
+    (wave_observer counters etc.) resets per paradigm «substrate re-settles
+    в landscape» rule — см. memory `project_wave_persistence_violation_
+    20260515`."""
     s = Substrate.fresh()
     s.posteriors["gain"].update({"engagement_signal": 0.7})
     s.couplings.w[0, 1] = 0.5
@@ -47,7 +50,8 @@ def test_save_load_roundtrip(tmp_path: Path):
     np.testing.assert_allclose(s2.couplings.w, s.couplings.w)
     np.testing.assert_allclose(s2.phase_dynamics.omega, s.phase_dynamics.omega)
     np.testing.assert_allclose(s2.phase_dynamics.K, s.phase_dynamics.K)
-    assert s2.wave_observer._consecutive_focus == 2
+    # Operating state — reset, NOT preserved (paradigm re-settle).
+    assert s2.wave_observer._consecutive_focus == 0
 
 
 def test_save_atomic_no_partial_file(tmp_path: Path):
@@ -101,16 +105,24 @@ def test_phase_dynamics_dict_roundtrip():
     np.testing.assert_allclose(pd2.K, pd.K)
 
 
-def test_wave_observer_dict_roundtrip_preserves_history():
+def test_wave_observer_dict_roundtrip_resets_operating_state():
+    """Roundtrip preserves config thresholds; resets operating state
+    (`_coh_history` / `_consecutive_focus` per paradigm «substrate re-
+    settles в landscape» rule). См. memory
+    `project_wave_persistence_violation_20260515`."""
     obs = WaveObserver(focus_persist_count=3)
     aligned = np.full(10, np.pi / 3)
     obs.observe(aligned, ts=1.0)
     obs.observe(aligned, ts=2.0)
+    assert obs._consecutive_focus > 0  # observed accumulates
+    assert len(obs._coh_history) > 0
     d = obs.to_dict()
     obs2 = WaveObserver.from_dict(d)
-    assert obs2._consecutive_focus == obs._consecutive_focus
-    assert obs2._coh_history == obs._coh_history
+    # Config preserved.
     assert obs2.focus_persist_count == 3
+    # Operating state reset.
+    assert obs2._consecutive_focus == 0
+    assert obs2._coh_history == []
 
 
 def test_phase_memory_persists_across_save_load(tmp_path: Path):
