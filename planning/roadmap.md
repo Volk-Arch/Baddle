@@ -1,10 +1,11 @@
 # Roadmap
 
-> **Status (end of 2026-05-15):** Post-merger work continuing. **1142/1142
-> tests passing.** todo-24, 26 commits ahead of main.
+> **Status (end of 2026-05-15):** Post-merger work continuing. **1150/1150
+> tests passing.** todo-24, 28 commits ahead of main.
 >
-> 2026-05-15 session: § Personality radar 5/6 axes shipped (Wave 1 · 2 · F);
-> V1 port audit #9 added (precision → LLM temp/top_p — verified gap, PORT).
+> 2026-05-15 session: § Personality radar **DONE — all 6 axes shipped**
+> (Wave 1 · 2 · F · B); V1 port audit #9 added (precision → LLM temp/top_p
+> — verified gap, PORT).
 >
 > 2026-05-14: **V3 merger COMPLETE** — Phase 3a-3g done, V2's wave substrate
 > carries V1's full task-solving surface (composed, not rewritten). + post-
@@ -197,17 +198,18 @@ The 6 axes (decided + shipped this session):
 | # | Pole 1 ↔ Pole 2 | Source | Status |
 |---|---|---|---|
 | **A** | Концептуалист ↔ Сенсорик | `balance_scales.truth_source` (priors / sensory likelihood) | ✅ Wave 1 `57192c8` |
-| **B** | Поглощённость задачей ↔ Свободный поиск | DMN↔TPN bias — DMN-dwell + task-entry latency + task-hold | 🟡 deferred (needs new metrics) |
+| **B** | Поглощённость задачей ↔ Свободный поиск | `dmn_tpn_scale(origin_window)` — DMN↔TPN bias from rolling origin samples | ✅ Wave B `bced251` |
 | **C** | Активность ↔ Покой | `engagement_scale(posteriors)` — Σ posterior confidence | ✅ Wave 2 `6aeb9b0` |
 | **D** | Своя ось ↔ Внешняя | `balance_scales.agency` (4F fight↔fawn) | ✅ Wave 2 (free) |
 | **E** | Фокус ↔ Многомерность | `focus_scale(q_factor)` — Q узкий конус | ✅ Wave 2 `6aeb9b0` |
 | **F** | Стабильный темп ↔ Спайки | `tempo_scale(frequency_proximities)` — HRV long/short_wave | ✅ Wave F `b5feb20` |
 
-**Wave B (deferred — last + hardest).** Per `feedback_adhd_modeling`,
-СДВГ-spectrum = DMN→TPN transition difficulty, NOT switch frequency.
-Substrate metric = DMN-dwell + task-entry latency + task-hold; needs new
-rolling counters on `origin` stream (autonomous vs user_input ticks) +
-transition latency tracker. NEW Runtime state — not pure projection.
+**Wave B implementation note.** Per `feedback_adhd_modeling` — СДВГ-
+spectrum = DMN→TPN transition difficulty, NOT switch frequency. The
+substrate metric is the autonomous-vs-user_input ratio over a rolling
+window (deque maxlen=300, ≈60 s @ 5 Hz), sampled at end of each tick;
+other origins (decay / hrv / sensor) are ignored. Falls back к placeholder
+when fewer than 60 task-or-autonomic ticks have been recorded.
 
 **§ Constants audit on the radar path** — 6 free coefficients flagged
 during waves 1-F, all category (c). Live в memory
@@ -508,7 +510,7 @@ Modest scope (not core paradigm):
 
 ## Next session bootstrap
 
-1. `cd baddle-v2 && python -m pytest --timeout=120 --timeout-method=thread -q` → 1142 passing ~56s
+1. `cd baddle-v2 && python -m pytest --timeout=120 --timeout-method=thread -q` → 1150 passing ~55s
 2. `python baddle-v2/run.py --port 5001` — LM Studio Qwen3-8B локально
 3. Read latest session memory (`project_v3_phase3*` + MEMORY.md recent-state)
 4. **Endgame still open:** `git rm -r v1/...` + push origin/todo-24 (12 behind)
