@@ -2175,6 +2175,73 @@ main > section:hover { border: none; }
   padding: 12px 0;
 }
 
+/* ── Recall log (continuous wave channel, paradigm-fit) ─────────────────
+   Substrate's узнавания — past text re-surfaces when current cortical
+   phase pattern matches stored phase signature. NOT generated thoughts
+   (those go в chat-thread); these are recognition flashes. Collapsed
+   `<details>` рядом с thinking-panel — secondary surface. См. memory
+   `project_wave_discretized_ui_20260515`. */
+.recall-list {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0 0;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.recall-list .recall-row {
+  display: grid;
+  grid-template-columns: 50px 90px 1fr 50px;
+  gap: 10px;
+  align-items: baseline;
+  padding: 5px 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.recall-list .recall-row:last-child { border-bottom: none; }
+.recall-list .recall-row.is-fresh {
+  background: rgba(167, 139, 250, 0.06);
+  border-left: 2px solid rgba(167, 139, 250, 0.6);
+  padding-left: 6px;
+}
+.recall-list .recall-time {
+  color: var(--text-muted, #a1a1aa);
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+}
+.recall-list .recall-source {
+  color: var(--text-muted, #a1a1aa);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.recall-list .recall-source.is-user   { color: var(--accent-2, #22d3ee); }
+.recall-list .recall-source.is-baddle { color: #fde047; }
+.recall-list .recall-text {
+  color: var(--text);
+  font-style: italic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recall-list .recall-sim {
+  text-align: right;
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  color: var(--text-muted, #a1a1aa);
+}
+#recall-panel summary {
+  cursor: pointer;
+  font-size: 13px;
+  padding: 8px 0;
+  user-select: none;
+}
+#recall-panel summary::-webkit-details-marker { display: none; }
+#recall-panel summary::before {
+  content: "▸ ";
+  display: inline-block;
+  transition: transform 0.2s;
+}
+#recall-panel[open] summary::before { content: "▾ "; }
+
 /* «События substrate» — collapsed <details>, secondary surface. */
 #thinking-panel summary {
   cursor: pointer;

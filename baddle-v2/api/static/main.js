@@ -2824,6 +2824,90 @@ function _formatEmissionAge(ts) {
   return `${Math.floor(age / 86400)}д`;
 }
 
+// Recall log — substrate's узнавания (past text re-surfaces when current
+// cortical phase pattern matches stored signature). Feeds от `wave_event`
+// SSE с event_kind='recall'. Capped к last RECALL_MAX. Init loads any
+// recent recalls already in state.recent_events buffer.
+const _recallHistory = [];
+const _RECALL_MAX = 50;
+
+function _pushRecall(e) {
+  if (!e || !e.text) return;
+  _recallHistory.unshift({
+    ts: e.loop_ts || (Date.now() / 1000),
+    text: String(e.text),
+    source: String(e.source || ''),
+    coherence: e.coherence,
+    similarity: e.similarity,
+    isFresh: true,
+  });
+  if (_recallHistory.length > _RECALL_MAX) _recallHistory.length = _RECALL_MAX;
+  renderRecallList();
+  // Drop is-fresh after fade window so it doesn't accumulate.
+  setTimeout(() => {
+    for (const r of _recallHistory) r.isFresh = false;
+  }, 4000);
+}
+
+function renderRecallList() {
+  const list = document.getElementById('recall-list');
+  const meta = document.getElementById('recall-meta');
+  if (!list) return;
+  if (!_recallHistory.length) {
+    list.innerHTML = '<li class="muted" style="font-size:12px;padding:6px 0">пока тишина — substrate не узнал ничего</li>';
+    if (meta) meta.textContent = 'past text re-surfaces при phase-match — узнавания, не мысли';
+    return;
+  }
+  if (meta) meta.textContent = `${_recallHistory.length} узнаваний`;
+  list.innerHTML = _recallHistory.map(r => {
+    const age = _formatEmissionAge(r.ts);
+    const src = r.source || '';
+    let sourceTag, sourceCls;
+    if (src === 'user_message') {
+      sourceTag = '🧍 ты'; sourceCls = 'is-user';
+    } else if (src.startsWith('baddle') || src.startsWith('wave')) {
+      sourceTag = '◊ baddle'; sourceCls = 'is-baddle';
+    } else {
+      sourceTag = src || '·'; sourceCls = '';
+    }
+    const simStr = (r.similarity != null && !isNaN(r.similarity))
+      ? Number(r.similarity).toFixed(2) : '';
+    const rowCls = ['recall-row'];
+    if (r.isFresh) rowCls.push('is-fresh');
+    return `<li class="${rowCls.join(' ')}">
+      <span class="recall-time">${age}</span>
+      <span class="recall-source ${sourceCls}">${sourceTag}</span>
+      <span class="recall-text" title="coh ${r.coherence != null ? Number(r.coherence).toFixed(2) : '?'}">«${escapeHtml(r.text)}»</span>
+      <span class="recall-sim">${simStr}</span>
+    </li>`;
+  }).join('');
+}
+
+async function loadRecallHistory() {
+  // Init pass — pick up recalls already в state.recent_events buffer.
+  // Subsequent recalls added live via eventBus wave_event hook.
+  try {
+    const r = await fetch('/api/state');
+    const d = await r.json();
+    const recent = d.recent_events || [];
+    const recalls = recent.filter(e => e.kind === 'recall' && e.text);
+    // recent_events is oldest-first; newest goes to top of recall log.
+    recalls.reverse();
+    _recallHistory.length = 0;
+    for (const e of recalls.slice(0, _RECALL_MAX)) {
+      _recallHistory.push({
+        ts: e.ts || (Date.now() / 1000),
+        text: e.text || '',
+        source: e.source || '',
+        coherence: e.coherence,
+        similarity: e.similarity,
+        isFresh: false,
+      });
+    }
+    renderRecallList();
+  } catch (e) { /* idle */ }
+}
+
 async function loadChatThread() {
   // Chat-thread bubble layout (Assistant chunk A). Merges /api/chat-history
   // (user + baddle turns) с /api/emissions (non-chat autonomous emissions)
@@ -2931,6 +3015,7 @@ loadThinkingStream();
 loadDrafts();
 loadIdeaPool();
 loadChatThread();
+loadRecallHistory();
 loadTools();   // tool chips под input на Assistant tab
 // Periodically refresh chat-thread (every 30s) — surfaces new turns +
 // autonomous emissions without a hard reload. Event-driven refresh hooks
@@ -2991,13 +3076,17 @@ eventBus.on('spontaneous', (em) => {
   _threadActivity.lastSpontaneousText = (em && em.text) ? String(em.text) : '';
 });
 // Wave-recall — cortical resonator's recall event (coherence-driven,
-// distinct mechanism от spontaneous z-score path). Surfaces в strip-meta
-// как «◊ резонанс: «text»». Restores continuous wave UI presence per
-// option 3 of `project_wave_discretized_ui_20260515`.
+// distinct mechanism от spontaneous z-score path). Surfaces twice:
+//   - strip-meta flash «◊ резонанс: «text»» (5s) — moment-of-recognition
+//   - recall-panel collapsed log — durable scrollable history of
+//     узнаваний since session start
+// Both = recognition events, NOT generated thoughts (which live в chat-
+// thread). См. `project_wave_discretized_ui_20260515` option 3.
 eventBus.on('wave_event', (e) => {
   if (e && e.event_kind === 'recall' && e.text) {
     _threadActivity.lastWaveRecall = Date.now();
     _threadActivity.lastWaveRecallText = String(e.text);
+    _pushRecall(e);
   }
 });
 
