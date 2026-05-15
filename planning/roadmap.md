@@ -62,8 +62,11 @@ appetite. Endgame `git rm -r v1/...` + push to origin still pending.
     · **Связи** (coupling W heatmap) · **Память** (timeline +
     constellation pair) · **Вход** (book ingest). No panels removed;
     no behavior change.
-  - 🟡 Assistant/Goals tabs — no current changes. Consider if «emission
-    feed» (§ Emission) lands as front page of Assistant.
+  - ✅ Assistant front page = emission feed (2026-05-15) — `Runtime.
+    emissions` composes antenna + spontaneous + scout/pump/collapse/REM/
+    idea graph nodes + drafts into one ranked list; UI panel between
+    avatar and chat input shows last-seen-aware «X новых» badge +
+    mark-as-seen ✓. Goals tab unchanged.
 - **Metrics tree.** State is scattered across chips/panels — build a
   structured tree so the substrate is legible at a glance. **→ falls out
   of § Unifying principle below** — the tree IS the projection structure
@@ -191,6 +194,14 @@ the antenna, spontaneous recall, the briefing — into one outgoing voice.
 (perturb → … → emit-in-reply). The return loop is fed by *proactive*
 emission — the substrate speaking unprompted. Keep the distinction: the
 feed is the proactive channel.
+
+**✅ MVP landed 2026-05-15** — `Runtime.emissions` + `GET /api/emissions`
++ `#emissions-panel` в Assistant tab между avatar и input. Composition
+over what already emits (antenna · spontaneous · scout/pump/collapse/
+REM/idea graph nodes · pending drafts), sorted desc by ts, `since_ts`
+filter for the client-side last-seen cursor (localStorage). Salience-
+gating by substrate state (PROTECT/health weighting) remains a future
+iteration — current MVP is pure recency order.
 
 ---
 
