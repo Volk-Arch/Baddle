@@ -54,20 +54,16 @@ V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / n
       fall-back. Net: -290 LOC, 1224/1224 passing. Backend: /api/chat-
       history includes wave_response; wave-only mode persists symmetric
       с LLM-mode. Full spec ↓.
-- [ ] **Wave-layer persistence violation fix** (~30min, found
-      2026-05-15). `cortical_resonator.phases` + `activation` +
-      `wave_observer._coh_history` persist через session boundary,
-      violating «State не persisted» paradigm rule. Fix: from_dict
-      reset операционные fields, keep structural weights/baselines.
-      Detail в memory `project_wave_persistence_violation_20260515`.
-- [ ] **Wave UI discretization fix** (~1-2ч, found 2026-05-15). Chunk A
-      chat-thread squeezed wave-mode replies into LLM-mode plain
-      bubbles. Wave's continuous resonance trajectory rendering
-      (wave-chain-list) orphaned. Verify strip-meta currently surfaces
-      continuous state; if не — extend к live coherence + recent
-      resonance fragments. Detail в memory
-      `project_wave_discretized_ui_20260515`. Three fix options;
-      option 3 («separate continuous + discrete channels») simplest.
+- [x] **Wave-layer persistence violation fix** (2026-05-15, `ef3f967`).
+      `cortical_resonator.from_dict` + `wave_observer.from_dict` re-init
+      operating-state fields (phases/activation/_coh_history/etc.) so
+      substrate re-settles в landscape после load. Structural / learned
+      preserved. 4 roundtrip tests updated к new contract.
+- [x] **Wave UI discretization fix** (2026-05-15, `d00d0ef`). Strip-meta
+      gains continuous wave channel per option 3: live cortical coherence
+      tag in idle («◊ слушаю · когерентно 0.85»), wave_event recall
+      path («◊ резонанс: «text»»). Chat-thread остаётся discrete
+      artifact surface; continuous wave + avatar = parallel channel.
 - [ ] **Goals tab redo** — current functional; revisit if needs surface.
 - [ ] **Metrics tree** — falls out of § Unifying principle.
 
