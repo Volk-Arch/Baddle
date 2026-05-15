@@ -2878,10 +2878,50 @@ class Runtime:
         "raw_idea": "idea",
     }
 
+    # Per-kind intrinsic salience — «how valuable is this kind of emission
+    # at peak freshness». Antenna + spontaneous are rare-and-meaningful;
+    # scout/pump are bulk autonomic work. Floor 0.5 для unknown kinds.
+    _EMISSION_KIND_SALIENCE = {
+        "antenna":     1.00,   # outside-view companion observation
+        "spontaneous": 0.90,   # z-score outlier phase recall
+        "collapse":    0.85,   # consolidation synthesis
+        "rem":         0.85,   # nightly creative output
+        "draft":       0.80,   # pending user review
+        "idea":        0.65,   # user-seeded pool entry
+        "scout":       0.55,   # adjacent thought
+        "pump":        0.55,   # iterative elaboration
+    }
+
+    # Age decay — `exp(−age_s / HALF_LIFE)`. 1 hour half-life — emissions
+    # past their first hour fade to ~37%, past 3h к ~5%.
+    _EMISSION_HALF_LIFE_SECONDS = 3600.0
+
+    # Substrate-state floor — minimum salience an emission must clear to
+    # surface. PROTECT/CONFESS curate aggressively; FLOW lets more
+    # through. The substrate's «emission threshold», per roadmap §
+    # Emission «salience — curated, not dumped».
+    _EMISSION_REGIME_FLOOR = {
+        "FLOW":    0.05,
+        "REST":    0.10,
+        "CONFESS": 0.15,
+        "PROTECT": 0.25,
+    }
+
+    def _emission_salience(
+        self, kind: str, ts: float, now_ts: float,
+    ) -> float:
+        """Salience = kind_weight × age_decay. Pure function — caller
+        compares к the substrate-state floor to filter the feed."""
+        import math
+        base = self._EMISSION_KIND_SALIENCE.get(kind, 0.5)
+        age = max(0.0, float(now_ts) - float(ts))
+        return base * math.exp(-age / self._EMISSION_HALF_LIFE_SECONDS)
+
     def emissions(
         self,
         since_ts: float | None = None,
         limit: int = 20,
+        salience_floor: float | None = None,
     ) -> list[dict[str, Any]]:
         """Unified view over what substrate emits unprompted.
 
@@ -2974,10 +3014,28 @@ class Runtime:
                 "draft_kind": d.get("kind", ""),
             })
 
-        # Sort desc by ts; apply since/limit
-        out.sort(key=lambda e: e["ts"], reverse=True)
+        # § Salience gating (2026-05-15). Each emission scored = kind_weight
+        # × age_decay; substrate sync_regime sets a floor (PROTECT curates
+        # aggressively, FLOW lets more through). Filter + sort by salience
+        # — not pure recency. Recency contributes via the age-decay term.
+        # `salience_floor` overrides the substrate-derived floor — useful
+        # для tests / debugging / explicit «show everything» (`floor=0`).
+        import time
+        now_ts = time.time()
+        if salience_floor is not None:
+            floor = max(0.0, float(salience_floor))
+        else:
+            regime = getattr(self, "_last_sync_regime", None) or "FLOW"
+            floor = self._EMISSION_REGIME_FLOOR.get(regime, 0.05)
+        for e in out:
+            e["salience"] = round(
+                self._emission_salience(e["kind"], e["ts"], now_ts), 4,
+            )
+        # since_ts gate first (client cursor), then salience floor.
         if since_ts is not None:
             out = [e for e in out if e["ts"] > float(since_ts)]
+        out = [e for e in out if e["salience"] >= floor]
+        out.sort(key=lambda e: e["salience"], reverse=True)
         return out[: max(1, int(limit))]
 
     def _stage_observation_draft(self, obs: Any) -> int | None:

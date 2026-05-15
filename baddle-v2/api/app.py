@@ -323,9 +323,17 @@ def api_emissions():
         limit = max(1, min(100, int(request.args.get("limit", 20))))
     except ValueError:
         limit = 20
+    # Optional salience floor override — debug / «show everything» query.
+    floor_raw = request.args.get("floor")
+    try:
+        salience_floor = float(floor_raw) if floor_raw not in (None, "") else None
+    except ValueError:
+        salience_floor = None
     rt = get_runtime()
     return jsonify({
-        "emissions": rt.emissions(since_ts=since_ts, limit=limit),
+        "emissions": rt.emissions(
+            since_ts=since_ts, limit=limit, salience_floor=salience_floor,
+        ),
         "now_ts": __import__("time").time(),
     })
 

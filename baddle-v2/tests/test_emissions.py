@@ -14,6 +14,14 @@ def _iso(epoch: float) -> str:
     return _dt.datetime.fromtimestamp(epoch, tz=_dt.timezone.utc).isoformat()
 
 
+def _now_minus(seconds: float) -> float:
+    """Fresh-ish epoch — current minus `seconds`. Tests need recent ts
+    after salience-gating lands (2026-05-15) — ancient ts get age-
+    decayed below the floor."""
+    import time
+    return time.time() - float(seconds)
+
+
 def test_emissions_empty_runtime_returns_empty():
     from api.runtime import Runtime
     rt = Runtime()
@@ -96,18 +104,19 @@ def test_emissions_includes_pending_drafts():
     assert "наблюдение substrate" in drafts[0]["text"]
 
 
-def test_emissions_sorted_desc_by_ts():
+def test_emissions_sorted_desc_by_salience():
+    """For same-kind items, older → lower salience (age decay). Order
+    by salience (which IS sort-correlated с recency для same kind)."""
     from api.runtime import Runtime
     rt = Runtime()
-    # Add nodes; force created_at ordering
     a = rt.text_encoder.to_graph_node(
         rt.graph, "older scout", node_type="scout_thought",
     )
-    rt.graph.get_node(a).created_at = _iso(1000.0)
+    rt.graph.get_node(a).created_at = _iso(_now_minus(600))   # 10 min ago
     b = rt.text_encoder.to_graph_node(
         rt.graph, "newer scout", node_type="scout_thought",
     )
-    rt.graph.get_node(b).created_at = _iso(2000.0)
+    rt.graph.get_node(b).created_at = _iso(_now_minus(60))    # 1 min ago
     items = rt.emissions(limit=5)
     assert items[0]["text"] == "newer scout"
     assert items[1]["text"] == "older scout"
@@ -119,13 +128,13 @@ def test_emissions_since_ts_filters_old_items():
     a = rt.text_encoder.to_graph_node(
         rt.graph, "old", node_type="scout_thought",
     )
-    rt.graph.get_node(a).created_at = _iso(1000.0)
+    rt.graph.get_node(a).created_at = _iso(_now_minus(600))   # before cursor
     b = rt.text_encoder.to_graph_node(
         rt.graph, "new", node_type="scout_thought",
     )
-    rt.graph.get_node(b).created_at = _iso(2000.0)
-    # since=1500 — only «new» qualifies
-    items = rt.emissions(since_ts=1500.0)
+    rt.graph.get_node(b).created_at = _iso(_now_minus(60))    # after cursor
+    cursor = _now_minus(300)
+    items = rt.emissions(since_ts=cursor)
     assert len(items) == 1
     assert items[0]["text"] == "new"
 
@@ -146,7 +155,7 @@ def test_emissions_includes_spontaneous_from_recent_events():
     rt = Runtime()
     rt._recent_events.append({
         "kind": "spontaneous",
-        "ts": 1500.0,
+        "ts": _now_minus(60),  # 1 min ago — passes salience floor
         "text": "вспомнилось внезапно",
         "source": "phase_memory",
     })
@@ -154,6 +163,99 @@ def test_emissions_includes_spontaneous_from_recent_events():
     spontaneous = [it for it in items if it["kind"] == "spontaneous"]
     assert len(spontaneous) == 1
     assert spontaneous[0]["text"] == "вспомнилось внезапно"
+
+
+# ── § Salience gating (2026-05-15) ──────────────────────────────────────
+
+
+def test_emissions_carry_salience_field():
+    from api.runtime import Runtime
+    rt = Runtime()
+    rt.text_encoder.to_graph_node(
+        rt.graph, "fresh scout", node_type="scout_thought",
+    )
+    items = rt.emissions()
+    assert items
+    assert "salience" in items[0]
+    assert isinstance(items[0]["salience"], float)
+
+
+def test_emissions_kind_weight_orders_same_age():
+    """Same age, different kinds — antenna outranks scout по intrinsic
+    salience (antenna weight 1.0 vs scout 0.55)."""
+    from api.runtime import Runtime
+    rt = Runtime()
+    # Two fresh emissions of different kinds (use recent_events для
+    # antenna shortcut isn't available; instead inject both as graph
+    # nodes — REM ranks higher than scout по kind weight)
+    a = rt.text_encoder.to_graph_node(
+        rt.graph, "scout fresh", node_type="scout_thought",
+    )
+    rt.graph.get_node(a).created_at = _iso(_now_minus(30))
+    b = rt.text_encoder.to_graph_node(
+        rt.graph, "rem fresh", node_type="rem_emotional",
+    )
+    rt.graph.get_node(b).created_at = _iso(_now_minus(30))
+    items = rt.emissions(limit=5)
+    # REM (kind_weight=0.85) > scout (0.55) at the same age.
+    assert items[0]["kind"] == "rem"
+    assert items[1]["kind"] == "scout"
+
+
+def test_emissions_age_decay_filters_ancient_items():
+    """Default floor (FLOW=0.05). An emission > ~3 half-lives back
+    (≈3h, decay → 0.05·base) falls below the floor."""
+    from api.runtime import Runtime
+    rt = Runtime()
+    a = rt.text_encoder.to_graph_node(
+        rt.graph, "very old scout", node_type="scout_thought",
+    )
+    # 6 hours back — scout weight 0.55 × exp(−6) ≈ 0.0014 << 0.05
+    rt.graph.get_node(a).created_at = _iso(_now_minus(6 * 3600))
+    items = rt.emissions()
+    assert items == []
+
+
+def test_emissions_salience_floor_override_to_zero_shows_all():
+    """Passing `salience_floor=0` disables substrate gating — useful
+    для debug / endpoint `?floor=0`."""
+    from api.runtime import Runtime
+    rt = Runtime()
+    a = rt.text_encoder.to_graph_node(
+        rt.graph, "ancient scout", node_type="scout_thought",
+    )
+    rt.graph.get_node(a).created_at = _iso(_now_minus(24 * 3600))
+    items = rt.emissions(salience_floor=0.0)
+    assert len(items) == 1
+    assert items[0]["salience"] < 0.001  # heavily decayed but visible
+
+
+def test_emissions_substrate_regime_affects_floor():
+    """PROTECT's floor (0.25) drops items FLOW's floor (0.05) shows."""
+    from api.runtime import Runtime
+    rt = Runtime()
+    a = rt.text_encoder.to_graph_node(
+        rt.graph, "moderate scout", node_type="scout_thought",
+    )
+    # ~30 min ago — scout 0.55 × exp(−0.5) ≈ 0.33. Passes FLOW (0.05),
+    # passes PROTECT (0.25), but a 1-hour-old one would not pass PROTECT.
+    rt.graph.get_node(a).created_at = _iso(_now_minus(30 * 60))
+    rt._last_sync_regime = "FLOW"
+    in_flow = len(rt.emissions())
+    rt._last_sync_regime = "PROTECT"
+    in_protect = len(rt.emissions())
+    # 30-min scout с salience ≈ 0.33 passes both floors
+    assert in_flow == 1
+    assert in_protect == 1
+    # Push it older — now between floors
+    rt.graph.get_node(a).created_at = _iso(_now_minus(75 * 60))
+    rt._last_sync_regime = "FLOW"
+    in_flow2 = len(rt.emissions())
+    rt._last_sync_regime = "PROTECT"
+    in_protect2 = len(rt.emissions())
+    # ~75 min: 0.55 × exp(−1.25) ≈ 0.16 — passes FLOW 0.05, fails PROTECT 0.25
+    assert in_flow2 == 1
+    assert in_protect2 == 0
 
 
 # ── /api/emissions endpoint ─────────────────────────────────────────────
