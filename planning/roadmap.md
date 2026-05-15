@@ -195,13 +195,17 @@ the antenna, spontaneous recall, the briefing — into one outgoing voice.
 emission — the substrate speaking unprompted. Keep the distinction: the
 feed is the proactive channel.
 
-**✅ MVP landed 2026-05-15** — `Runtime.emissions` + `GET /api/emissions`
-+ `#emissions-panel` в Assistant tab между avatar и input. Composition
-over what already emits (antenna · spontaneous · scout/pump/collapse/
-REM/idea graph nodes · pending drafts), sorted desc by ts, `since_ts`
-filter for the client-side last-seen cursor (localStorage). Salience-
-gating by substrate state (PROTECT/health weighting) remains a future
-iteration — current MVP is pure recency order.
+**✅ MVP + salience gating landed 2026-05-15.** `Runtime.emissions` +
+`GET /api/emissions` + `#emissions-panel` в Assistant tab между avatar
+и input. Composition over what already emits (antenna · spontaneous ·
+scout/pump/collapse/REM/idea graph nodes · pending drafts). Each item
+scored = `kind_weight × exp(−age/3600s)`; substrate sync_regime sets
+the «curation level» floor (FLOW 0.05 → PROTECT 0.25). Ranking
+switches от pure-recency к salience-desc; recency still contributes
+via age-decay term. `since_ts` (client localStorage cursor) + `floor`
+override (debug / «show everything») both supported via endpoint
+query params. Per-kind weights: antenna 1.0 / spontaneous 0.9 /
+collapse-rem-draft 0.85-0.8 / idea 0.65 / scout-pump 0.55.
 
 ---
 
