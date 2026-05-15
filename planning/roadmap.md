@@ -233,18 +233,20 @@ flag for a future wave (couples with broader audit because trait
 projections may surface more (c) coefficients).
 
 **§ Constants audit — radar path DONE** (`c70ffa2`). 6 magic literals in
-`precision_map.py` extracted к named module constants; `_NEUTRAL_
-MISALIGNMENT`, `_PRECISION_SHARP_THRESHOLD`, `_PRECISION_WIDE_THRESHOLD`,
-`_PRECISION_COLLAPSED_TARGET`, `_PRECISION_LOW_PENALTY_CUTOFF`,
-`_PRECISION_WEIGHT_IN_DISTANCE`, `PROXIMITY_SOFTMAX_SCALE`. The balanced-
-position threshold is now shared as public `RADAR_BALANCED_THRESHOLD` —
-single source between `precision_scales` и `projections._scale_dict`
-(was duplicated). All classified (c) free coefficient at site, calibration
-TODO когда real-user-profile sample set materialises. **Behaviour
-identity** — 1150/1150 tests still pass. The Wave-2/F/B projections
-(`engagement_scale`, `focus_scale`, `tempo_scale`, `dmn_tpn_scale`)
-introduced ZERO new magic. Broader baddle-v2 audit (other modules) =
-separate future thread.
+`precision_map.py` extracted к named module constants. `RADAR_BALANCED_
+THRESHOLD` unified between `precision_scales` и `projections._scale_dict`
+(was duplicated). All classified (c) at site. **Behaviour identity** —
+1150/1150 tests still pass.
+
+**§ Constants audit — broader pass on core/ DONE** (2026-05-15). 14 of
+~20 `baddle-v2/core/` modules surveyed — all follow «expose-as-kwarg»
+OR «module-level-named-const» pattern. precision_map.py was the
+localized exception (refactored above). No further extraction required.
+The Wave-2/F/B projections (`engagement_scale`, `focus_scale`,
+`tempo_scale`, `dmn_tpn_scale`) introduced ZERO new magic. Detail в
+memory `project_constants_audit_20260515.md`. Remaining future thread:
+process/ modules (pump/scout/cognitive_engine — lower-risk because they
+compose on already-audited core/ primitives).
 
 ---
 
