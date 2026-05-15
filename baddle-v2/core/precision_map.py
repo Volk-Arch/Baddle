@@ -39,6 +39,35 @@ def _clamp01(x: float) -> float:
     return max(0.0, min(1.0, float(x)))
 
 
+# ── Tunables (§ Constants audit · all category (c) — calibrate from data
+# когда set of real-user-profile samples exists. See planning/roadmap.md
+# § Personality radar · audit findings + memory/project_personality_radar_
+# axes). Named here once instead of scattered magic literals at call sites.
+# Behaviour identity is preserved by the extraction — values unchanged.
+
+_NEUTRAL_MISALIGNMENT = 0.5          # _precision_misalignment fallback when
+                                     # no info (neither signature nor target)
+_PRECISION_SHARP_THRESHOLD = 0.7     # posterior confidence above = «sharp»
+_PRECISION_WIDE_THRESHOLD = 0.3      # posterior confidence below = «wide»
+_PRECISION_COLLAPSED_TARGET = 0.2    # all_precision_collapsed anchor's
+                                     # expected mean confidence
+_PRECISION_LOW_PENALTY_CUTOFF = 0.4  # all_precision_low anchor's penalty
+                                     # kicks in above this mean confidence
+
+_PRECISION_WEIGHT_IN_DISTANCE = 0.5  # _full_distance: chem_L2 + this × prec.
+                                     # Chem dominates; precision is a
+                                     # refinement. Conservative — guards
+                                     # against noisy CIs at cold start.
+
+PROXIMITY_SOFTMAX_SCALE = 0.4        # precision_proximities default temp.
+                                     # «Empirical» — chosen so a small chem
+                                     # delta (~0.1) still moves softmax mass
+
+RADAR_BALANCED_THRESHOLD = 0.3       # |position| below = «balanced». Shared
+                                     # with core.projections._scale_dict.
+                                     # Public — imported there.
+
+
 # ── Anchor schema ────────────────────────────────────────────────────────
 # Each anchor: target chem profile + precision pattern + label.
 #
@@ -133,7 +162,7 @@ def _precision_misalignment(
     «expect sharp axis Y» / «expect wide axis Y», otherwise neutral.
     """
     if not anchor_signature or not target_precision:
-        return 0.5  # neutral when no info
+        return _NEUTRAL_MISALIGNMENT
 
     misalign = 0.0
     n = 0
@@ -152,31 +181,32 @@ def _precision_misalignment(
     for sig_key, (axis, direction) in axis_expectations.items():
         if not anchor_signature.get(sig_key):
             continue
-        actual = float(target_precision.get(axis, 0.5))
+        actual = float(target_precision.get(axis, _NEUTRAL_MISALIGNMENT))
         if direction == "high":
-            misalign += max(0.0, 0.7 - actual)   # penalty if not sharp
+            misalign += max(0.0, _PRECISION_SHARP_THRESHOLD - actual)
         else:
-            misalign += max(0.0, actual - 0.3)   # penalty if too sharp
+            misalign += max(0.0, actual - _PRECISION_WIDE_THRESHOLD)
         n += 1
 
     if anchor_signature.get("all_precision_collapsed"):
         avg = sum(target_precision.values()) / max(1, len(target_precision))
-        misalign += abs(avg - 0.2)
+        misalign += abs(avg - _PRECISION_COLLAPSED_TARGET)
         n += 1
     if anchor_signature.get("all_precision_low"):
         avg = sum(target_precision.values()) / max(1, len(target_precision))
-        misalign += max(0.0, avg - 0.4)
+        misalign += max(0.0, avg - _PRECISION_LOW_PENALTY_CUTOFF)
         n += 1
 
     if n == 0:
-        return 0.5
+        return _NEUTRAL_MISALIGNMENT
     return min(1.0, misalign / n)
 
 
 def _full_distance(
     target_chem: tuple, target_precision: dict, anchor,
 ) -> float:
-    """Combined distance: chem L2 + 0.5 × precision misalignment.
+    """Combined distance: chem L2 + `_PRECISION_WEIGHT_IN_DISTANCE` × prec
+    misalignment.
 
     Chem dominates — the anchor's precision signature is a refinement. The
     conservative weight prevents overreaction to noisy precision estimates
@@ -185,7 +215,7 @@ def _full_distance(
     _key, d, h, n, a, g, sig, *_rest = anchor
     chem_d = _chem_distance(target_chem, (d, h, n, a, g))
     prec_d = _precision_misalignment(target_precision, sig)
-    return chem_d + 0.5 * prec_d
+    return chem_d + _PRECISION_WEIGHT_IN_DISTANCE * prec_d
 
 
 def _format_entry(anchor, distance: float) -> dict:
@@ -213,7 +243,7 @@ def _target_tuple(
 def precision_proximities(
     da: float, s: float, ne: float, ach: float, gaba: float,
     precision: dict | None = None,
-    scale: float = 0.4,
+    scale: float = PROXIMITY_SOFTMAX_SCALE,
 ) -> dict:
     """Softmax(−distance / scale) over all anchors (4F + signatures).
 
@@ -311,7 +341,16 @@ STRESS_RESPONSE_MAP = {
 # ── Bipolar balance scales (Friston precision spectra) ──────────────────
 # The anchors re-framed as 4 scales between two poles. The user is
 # **between** the extremes, not «in» an anchor. Each scale = position
-# ∈ [−1, +1]; 0 = balanced, |position| > 0.3 = a significant shift.
+# ∈ [−1, +1]; 0 = balanced, |position| > `RADAR_BALANCED_THRESHOLD` = a
+# significant shift.
+#
+# Anchor-count asymmetry is intentional, NOT a coefficient to «balance»:
+# the pole carrying more V1 Friston anchors fires more often by design —
+# e.g., `truth_source` right (Сенсорик) lists 3 anchors (sensory_lock /
+# flight / novelty_alarm) vs 2 left (internal_dominance / fight) because
+# the Friston inventory simply has more sensory-precision-dominated
+# patterns. Position is normalised by `total` so this does NOT bias
+# magnitude — only response sensitivity на each side.
 
 _SCALE_DEFS = [
     {
@@ -374,8 +413,8 @@ def precision_scales(proximities: dict) -> list[dict]:
 
     Each scale: `{key, label, left, right, position ∈ [−1, +1], balanced,
     dominant_side, advice}`. position = (right_sum − left_sum) / total;
-    balanced = |position| < 0.3. A shift toward one side returns the
-    opposite side's advice (how к bring balance back).
+    balanced = |position| < `RADAR_BALANCED_THRESHOLD`. A shift toward one
+    side returns the opposite side's advice (how к bring balance back).
     """
     out = []
     for scale in _SCALE_DEFS:
@@ -383,7 +422,7 @@ def precision_scales(proximities: dict) -> list[dict]:
         right_sum = _sum_proximities(proximities, scale["right"]["anchors_pos"])
         total = left_sum + right_sum
         position = 0.0 if total < 1e-6 else (right_sum - left_sum) / total
-        balanced = abs(position) < 0.3
+        balanced = abs(position) < RADAR_BALANCED_THRESHOLD
         if balanced:
             dominant_side, advice = "balanced", "В балансе. Continue what works."
         elif position > 0:

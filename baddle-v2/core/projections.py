@@ -536,9 +536,10 @@ def q_factor(
 
 # Personality-radar scale shape, matching precision_map._SCALE_DEFS items so
 # UI renders them uniformly. Bipolar position ∈ [−1, +1]; left pole negative,
-# right positive; |position| < 0.3 = balanced (same threshold as precision_
-# scales — borrowed for consistency, flagged in the constants-audit pass).
-_RADAR_BALANCED_THRESHOLD = 0.3
+# right positive; |position| < `RADAR_BALANCED_THRESHOLD` = balanced. The
+# threshold is shared with `precision_map.precision_scales` — one source
+# of truth (§ Constants audit: was duplicated, now imported).
+from core.precision_map import RADAR_BALANCED_THRESHOLD
 
 
 def _scale_dict(
@@ -550,7 +551,7 @@ def _scale_dict(
     pole labels; `advice` is read from the *opposite* pole (how к bring
     balance back) when one side dominates, mirroring `precision_scales`."""
     position = max(-1.0, min(1.0, float(position)))
-    balanced = abs(position) < _RADAR_BALANCED_THRESHOLD
+    balanced = abs(position) < RADAR_BALANCED_THRESHOLD
     if balanced:
         dominant_side, advice = "balanced", "В балансе. Continue what works."
     elif position > 0:
