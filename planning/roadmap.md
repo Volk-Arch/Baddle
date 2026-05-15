@@ -238,17 +238,17 @@ THRESHOLD` unified between `precision_scales` и `projections._scale_dict`
 (was duplicated). All classified (c) at site. **Behaviour identity** —
 1150/1150 tests still pass.
 
-**§ Constants audit — core/ + process/ DONE** (2026-05-15). 14 of ~20
-`core/` + 17 of 24 `process/` modules surveyed (30+ total) — **all
-follow «expose-as-kwarg» OR «module-level-named-const» pattern**.
-`precision_map.py` was the localized exception (refactored above). No
-further extraction required. The Wave-2/F/B projections
-(`engagement_scale`, `focus_scale`, `tempo_scale`, `dmn_tpn_scale`)
-introduced ZERO new magic. Detail в memory
-`project_constants_audit_20260515.md`. Remaining: a calibration pass
-(c → b) when real-user-data materialises — «when sample set appears»
-work, not blocking. The discipline confirms paradigm-fit at the level
-of code hygiene (per `feedback_v1_port_litmus`).
+**§ Constants audit — codebase DONE** (2026-05-15). **~40 modules
+surveyed** across `core/` (14) + `process/` (20) + `memory/` (2) +
+`adapters/` (8) + `api/` (2) — **all follow «expose-as-kwarg» OR
+«module-level-named-const» pattern**. `precision_map.py` was the
+localized exception (refactored above). No further extraction required.
+The Wave-2/F/B projections (`engagement_scale`, `focus_scale`,
+`tempo_scale`, `dmn_tpn_scale`) introduced ZERO new magic. Detail в
+memory `project_constants_audit_20260515.md`. Remaining: a calibration
+pass (c → b) when real-user-data materialises — «when sample set
+appears» work, not blocking. The discipline confirms paradigm-fit at
+the level of code hygiene (per `feedback_v1_port_litmus`).
 
 ---
 
