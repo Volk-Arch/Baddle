@@ -52,6 +52,16 @@ appetite. Endgame `git rm -r v1/...` + push to origin still pending.
 - **Full UI redo, V1-style layout.** Re-lay the pages properly — group
   related panels, make it genuinely usable. Supersedes the old piecemeal
   "UI integration of new metrics" candidate.
+  - ✅ Metrics-tab first pass (`38d4825`, 2026-05-15) — 8 named sections
+    with dividers · chip-strip trimmed 10 → 4 essentials · 6 diagnostic
+    chips relocated к «Key state» section · dead `flavor-panel` removed
+    · `posteriors-trail` cold-start fixed · 2 cones disambiguated
+    («Resonator field» / «Aperture cone — NE-driven»).
+  - 🟡 Wave tab redo (not yet started) — 2 cones could fully merge later;
+    memory timeline/constellation pair could share section. Lower
+    priority — Wave tab is already focused.
+  - 🟡 Assistant/Goals tabs — no current changes. Consider if «emission
+    feed» (§ Emission) lands as front page of Assistant.
 - **Metrics tree.** State is scattered across chips/panels — build a
   structured tree so the substrate is legible at a glance. **→ falls out
   of § Unifying principle below** — the tree IS the projection structure
