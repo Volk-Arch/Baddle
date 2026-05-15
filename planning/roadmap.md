@@ -383,7 +383,7 @@ each needs an explicit keep/drop call so nothing vanishes silently.
   work.
 
 ### 9. `substrate/horizon.py:to_llm_params` — precision → LLM temperature/top_p modulation
-**Confidence: HIGH (VERIFIED) · Action: PORT**
+**Status: ✅ DONE** (`f570f22`, 2026-05-15) · Confidence: HIGH (VERIFIED)
 - **What:** V1 `Horizon.to_llm_params()` derives `{temperature, top_k, top_p,
   novelty_threshold}` from `effective_precision` (the cone metric). Formula:
   `T = clamp(1.0 − precision, 0.1, 1.5)` — high precision (narrow cone) → low
@@ -398,16 +398,16 @@ each needs an explicit keep/drop call so nothing vanishes silently.
   temperature by precision/q_factor/aperture/sync_regime. (A3 substrate-
   derived budget modulates `max_tokens`, not temperature.) Same shape as #2 —
   concept ported in V3, readout/wire didn't.
-- **Action:** port the wire. Minimal: `substrate_llm_params(state_snapshot) ->
-  dict` in `process/` returning `{temperature, top_p}` from `precision`;
-  `LLMConfig.substrate_modulation: bool = True` opt-in; `LLMGateway._call_api`
-  overrides config-defaults when enabled. Composes with § Unifying principle
-  («temperature = projection of substrate state», fourth proof of the
-  projection registry idea).
+- **Action — landed:** `core/projections.substrate_llm_params(q_factor)`
+  pure projection (V1 formula exact: `T = clamp(1−Q, [0.1, 1.5])`,
+  `top_p = clamp(0.5+0.5·Q, [0.7, 0.95])`); `LLMConfig.substrate_modulation
+  = True` default; `LLMGateway.chat` reads substrate Q-factor +
+  `_call_api` honours `params_override`. Static config remains the
+  fallback. 5 tests, 1155 passing.
 
-**Recommended order:** #2 + #9 (port — clearest, plan-intended, both readout-
-over-storage gaps) → #1 (decide) → #4 (quick check) → #3 / #5–8 (note/defer).
-None block the `v1/` deletion or the move-to-root — but settle #1 + #2 + #9
+**Recommended order:** **#9 ✅** · #2 (port — RL readout, clearest gap
+remaining) → #1 (decide) → #4 (quick check) → #3 / #5–8 (note/defer).
+None block the `v1/` deletion or the move-to-root — but settle #1 + #2
 first.
 
 ---
