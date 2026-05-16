@@ -1,0 +1,351 @@
+"""V1 REM cycle port — dual-phase nightly consolidation.
+
+Port of v1/src/process/night_cycle.py core REM logic. V2-native adaptation:
+V1 workspace + state_graph + cognitive_loop scaffolding не существуют —
+заменены на V2 ActionGraph + Generator.pe_history + Runtime._tick_history.
+
+Two parallel REM phases (biological: emotional consolidation + creative
+associations) on 24h circadian trigger:
+
+  1. **REM emotional** — pump highest-confidence recent graph nodes.
+     Salient memories get LLM elaboration → новые связи поверх удивившего.
+
+  2. **REM creative** — find embedding-close + graph-path-far node pairs,
+     add manual_link edges. «Парадоксальные связи»: близкие по смыслу но
+     не linked — creative bridge.
+
+Trigger: circadian phase near target hour (e.g. 3am) + >24h since last run.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from collections import defaultdict, deque
+from typing import Any, Optional
+
+import numpy as np
+
+from memory.graph import ActionGraph, cosine_similarity
+
+log = logging.getLogger(__name__)
+
+
+# ── Tunable constants ─────────────────────────────────────────────────────
+
+REM_COOLDOWN_HOURS = 24.0
+REM_TARGET_HOUR = 3.0  # 3am — middle of typical sleep window
+REM_TRIGGER_HOUR_WINDOW = 1.5  # ±h window around target
+
+REM_EMO_MAX_PUMPS = 3
+REM_EMO_CONFIDENCE_FLOOR = 0.5
+REM_EMO_RECENT_NODES_WINDOW = 50
+
+REM_CREATIVE_SIM_MIN = 0.7
+REM_CREATIVE_PATH_DIST_MIN = 3
+REM_CREATIVE_BFS_CAP = 8
+REM_CREATIVE_MAX_MERGES = 5
+REM_CREATIVE_MIN_GRAPH_SIZE = 6
+
+PUMPABLE_NODE_TYPES = frozenset({
+    "thought", "hypothesis", "baddle_response", "wave_response",
+    "scout_thought", "pump_node", "book_text",
+})
+
+
+# ── Trigger ───────────────────────────────────────────────────────────────
+
+
+def should_run_rem(
+    timewaves: Any,
+    last_run_ts: float,
+    current_ts: float,
+    cooldown_hours: float = REM_COOLDOWN_HOURS,
+    target_hour: float = REM_TARGET_HOUR,
+    window_hours: float = REM_TRIGGER_HOUR_WINDOW,
+) -> bool:
+    """True iff (a) >cooldown_hours since last_run AND (b) circadian phase
+    в window около target_hour.
+
+    Mirrors V1 _throttled_idle 24h gate + adds biological «nighttime»
+    timing (target_hour) so REM fires когда user actually sleeps.
+    """
+    if current_ts - last_run_ts < cooldown_hours * 3600.0:
+        return False
+    try:
+        circ_phase = float(timewaves.phases()[0])
+    except Exception:
+        return False
+    hour_of_day = (circ_phase / (2 * math.pi)) * 24.0
+    delta = min(
+        abs(hour_of_day - target_hour),
+        abs(hour_of_day - target_hour + 24.0),
+        abs(hour_of_day - target_hour - 24.0),
+    )
+    return delta <= window_hours
+
+
+# ── REM emotional — pump salient recent nodes ─────────────────────────────
+
+
+def rem_emotional(
+    graph: ActionGraph,
+    pump_fn: Any,
+    text_encoder: Any,
+    llm_gateway: Any,
+    substrate: Any,
+    state: Any,
+    max_pumps: int = REM_EMO_MAX_PUMPS,
+    confidence_floor: float = REM_EMO_CONFIDENCE_FLOOR,
+    recent_window: int = REM_EMO_RECENT_NODES_WINDOW,
+) -> dict:
+    """Pump highest-confidence recent pumpable nodes — salient memories
+    get LLM elaboration.
+
+    V2 adaptation: V1 used state_graph |RPE| threshold to identify
+    «эмоционально-насыщенные эпизоды». V2 substitutes high-confidence
+    recent nodes (proxy: salient = often-touched = high confidence).
+
+    Returns {"pumped": int, "node_ids": list[int]}.
+    """
+    if not callable(pump_fn):
+        return {"pumped": 0, "error": "pump_fn not callable"}
+
+    recent = list(graph.nodes)[-recent_window:]
+    candidates: list[tuple[float, int]] = []
+    for node in recent:
+        if node.scope == "deleted":
+            continue
+        if node.type not in PUMPABLE_NODE_TYPES:
+            continue
+        if node.confidence < confidence_floor:
+            continue
+        if node.embedding is None:
+            continue
+        candidates.append((node.confidence, node.id))
+
+    if not candidates:
+        return {"pumped": 0, "reason": "no_candidates"}
+
+    candidates.sort(key=lambda x: -x[0])
+    pumped_ids: list[int] = []
+
+    for _, nid in candidates[:max_pumps]:
+        try:
+            new_ids = pump_fn(
+                graph, text_encoder, llm_gateway, substrate, state,
+                seed_node_id=nid, depth=3,
+            )
+            if new_ids:
+                pumped_ids.append(nid)
+        except Exception as e:
+            log.debug("[rem_emotional] pump failed for node %d: %s", nid, e)
+
+    if pumped_ids:
+        log.info("[rem_emotional] pumped %d nodes", len(pumped_ids))
+
+    return {"pumped": len(pumped_ids), "node_ids": pumped_ids}
+
+
+# ── REM creative — embedding-close + graph-path-far → manual_link ─────────
+
+
+def _build_adjacency(graph: ActionGraph) -> dict[int, set[int]]:
+    """Undirected adjacency from all edges (any relation). Excludes deleted."""
+    adj: dict[int, set[int]] = defaultdict(set)
+    deleted = {n.id for n in graph.nodes if n.scope == "deleted"}
+    for pairs in graph.edges.values():
+        for src, dst in pairs:
+            if src in deleted or dst in deleted:
+                continue
+            adj[src].add(dst)
+            adj[dst].add(src)
+    return adj
+
+
+def _path_distance(
+    adj: dict[int, set[int]],
+    start: int,
+    goal: int,
+    cap: int = REM_CREATIVE_BFS_CAP,
+) -> int:
+    """BFS shortest-path distance. Returns cap+1 if unreachable or >cap."""
+    if start == goal:
+        return 0
+    visited = {start}
+    queue = deque([(start, 0)])
+    while queue:
+        node, dist = queue.popleft()
+        if dist >= cap:
+            return cap + 1
+        for neighbor in adj.get(node, ()):
+            if neighbor == goal:
+                return dist + 1
+            if neighbor not in visited:
+                visited.add(neighbor)
+                queue.append((neighbor, dist + 1))
+    return cap + 1
+
+
+def rem_creative(
+    graph: ActionGraph,
+    sim_min: float = REM_CREATIVE_SIM_MIN,
+    path_dist_min: int = REM_CREATIVE_PATH_DIST_MIN,
+    max_merges: int = REM_CREATIVE_MAX_MERGES,
+    bfs_cap: int = REM_CREATIVE_BFS_CAP,
+    min_graph_size: int = REM_CREATIVE_MIN_GRAPH_SIZE,
+    relation: str = "manual_link",
+) -> dict:
+    """Find embedding-close + graph-path-far pairs, add `relation` edges.
+
+    «Парадоксальные связи» — ноды думают похожее но не linked. Creative
+    bridge без LLM synthesis (cheap) — просто manual_link для morning
+    surface in briefing.
+
+    Returns {"merged": int, "pairs": list[tuple[int, int, float, int]]}
+    where each tuple = (node_a_id, node_b_id, embedding_sim, path_dist).
+    """
+    active_nodes = [n for n in graph.nodes
+                    if n.scope != "deleted" and n.embedding is not None]
+    if len(active_nodes) < min_graph_size:
+        return {"merged": 0, "reason": "graph_too_small",
+                "size": len(active_nodes)}
+
+    adj = _build_adjacency(graph)
+
+    # Collect pairwise embedding similarities — cap pairs to consider
+    candidates: list[tuple[float, int, int, int]] = []
+    for i, a in enumerate(active_nodes):
+        emb_a = np.asarray(a.embedding, dtype=float)
+        for b in active_nodes[i + 1:]:
+            emb_b = np.asarray(b.embedding, dtype=float)
+            sim = cosine_similarity(emb_a, emb_b)
+            if sim < sim_min:
+                continue
+            dist = _path_distance(adj, a.id, b.id, cap=bfs_cap)
+            if dist < path_dist_min:
+                continue
+            candidates.append((sim, a.id, b.id, dist))
+
+    candidates.sort(key=lambda x: -x[0])
+    merged: list[tuple[int, int, float, int]] = []
+
+    for sim, a_id, b_id, dist in candidates[:max_merges]:
+        if graph.add_edge(a_id, b_id, relation=relation):
+            merged.append((a_id, b_id, round(sim, 3), dist))
+
+    if merged:
+        log.info("[rem_creative] merged %d pairs (relation=%s)",
+                  len(merged), relation)
+
+    return {"merged": len(merged), "pairs": merged,
+            "candidates_considered": len(candidates)}
+
+
+# ── Combined REM cycle orchestrator ───────────────────────────────────────
+
+
+def run_rem_cycle(
+    graph: ActionGraph,
+    pump_fn: Any,
+    text_encoder: Any,
+    llm_gateway: Any,
+    substrate: Any,
+    state: Any,
+    *,
+    skip_wave_replay: bool = False,
+    skip_emotional: bool = False,
+    skip_creative: bool = False,
+    skip_pruning: bool = False,
+    n_replays: int = 5,
+    replay_ticks: int = 20,
+    health_score: float = 1.0,
+) -> dict:
+    """Full REM cycle: wave replay → emotional → creative → pruning.
+
+    Phase 0 (wave replay) — hippocampal SP-wave analogue. Re-experience
+    random phase_memory snapshots, Hebbian strengthens recurring patterns.
+    Pure wave, no LLM/graph dependence.
+
+    Phase 1 (emotional, LLM): pump top-N confidence graph nodes.
+    Phase 2 (creative): embedding-close + path-far pairs → manual_link edges.
+    Phase 3 (pruning): Hebbian decay + content prune (low-conf + old).
+
+    `skip_*` flags allow selective firing (e.g. skip_emotional когда
+    LLM unavailable). Each phase failure isolated, не aborts cycle.
+    """
+    summary: dict = {}
+
+    if skip_wave_replay:
+        summary["wave_replay"] = {"skipped": True}
+    else:
+        try:
+            from core.wave_replay import replay as wave_replay_fn
+            summary["wave_replay"] = wave_replay_fn(
+                state, substrate.phase_dynamics, substrate.phase_memory,
+                n_replays=n_replays, replay_ticks=replay_ticks,
+                couplings=substrate.couplings,
+                health_score=health_score,
+            )
+        except Exception as e:
+            summary["wave_replay"] = {"error": str(e)}
+
+    if skip_emotional:
+        summary["emotional"] = {"skipped": True}
+    else:
+        try:
+            summary["emotional"] = rem_emotional(
+                graph, pump_fn, text_encoder, llm_gateway, substrate, state,
+            )
+        except Exception as e:
+            summary["emotional"] = {"error": str(e)}
+
+    if skip_creative:
+        summary["creative"] = {"skipped": True}
+    else:
+        try:
+            summary["creative"] = rem_creative(graph)
+        except Exception as e:
+            summary["creative"] = {"error": str(e)}
+
+    if skip_pruning:
+        summary["pruning"] = {"skipped": True}
+    else:
+        try:
+            from process.pruning import consolidate_all
+            summary["pruning"] = consolidate_all(graph)
+        except Exception as e:
+            summary["pruning"] = {"error": str(e)}
+
+    return summary
+
+
+def maybe_run(rt: "Any") -> None:  # noqa: F821 — Runtime-typed at runtime
+    """Per-tick REM hook (extracted 2026-05-15 per logic audit finding A).
+
+    Fires `run_rem_cycle` on the 24h circadian trigger. Mutates
+    `rt._last_rem_run_ts` + `rt._last_rem_summary`. Phase 3g — tags
+    REM-pumped nodes с phase signature for universal address space.
+    Silent on failure — tick chain must not break.
+    """
+    from process.pump import pump_node as pump_fn
+    try:
+        if not should_run_rem(
+            rt.substrate.timewaves, rt._last_rem_run_ts, rt.loop.ts,
+        ):
+            return
+        rt._last_rem_summary = run_rem_cycle(
+            rt.graph, pump_fn,
+            rt.text_encoder, rt.llm_gateway,
+            rt.substrate, rt.loop.state,
+            skip_emotional=not rt._llm_active(),
+            health_score=rt._current_pattern_health(),
+        )
+        rt._last_rem_run_ts = rt.loop.ts
+        # Phase-tag automatic via graph.phase_stamper — REM-pumped nodes
+        # auto-tagged at creation per § Unifying principle move 2.
+        # System 2 event — REM emotional pump fires LLM
+        if rt._llm_active():
+            rt._record_s2("rem_emotional")
+    except Exception:
+        pass

@@ -1,0 +1,209 @@
+"""ActionLog — lightweight capped episodic log of substrate actions.
+
+DECIDED 2026-05-14 (V3 merger plan Phase 3a): a flat capped log,
+NOT a full V1 StateGraph. The ActionGraph already IS the thought-DAG (nodes +
+branched_from / followed_by edges); substrate evolution is linear (continuous
+SDE — each tick follows the previous, a line not a tree). A flat append-log
+therefore suffices for episodic recall + Markov transition analysis, and
+duplicating the DAG structure would violate feedback_v2_anti_bloat.
+
+Each entry records one significant tick — which action the substrate took,
+its phase signature at the time, the substrate context (sync_regime,
+pattern_health), and an optional outcome RPE. Capped deque с FIFO eviction
+— matches V2's bounded-buffer patterns (PhaseMemory cap 10000,
+_posterior_history maxlen 300). Persisted inside the data/baddle.json bundle.
+
+Retrieval:
+  - query_similar(probe, metric="circular") — semantic K-NN over the 8-d
+    phase signature (circular_similarity — shift-invariant, «same thought»)
+  - query_similar(probe, metric="proximity") — time-keyed K-NN
+    (phase_proximity — «same moment»; см. time_reverse_experiment.py)
+  - action_transitions / most_likely_next — Markov bigrams over the action
+    sequence, for policy analysis (поглощает V1's separate policy_analysis).
+
+См. ../../V3 merger plan Phase 3a — Action log item.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from core.phase_memory import circular_similarity, phase_proximity
+
+DEFAULT_MAX_SIZE = 8000
+
+
+@dataclass
+class ActionLogEntry:
+    """One significant-tick record — what the substrate did + its context."""
+
+    tick: int
+    ts: float
+    action: str
+    phase_signature: list[float] = field(default_factory=list)
+    sync_regime: str = "FLOW"
+    pattern_health: float = 1.0
+    outcome_rpe: float | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "tick": self.tick,
+            "ts": self.ts,
+            "action": self.action,
+            "phase_signature": list(self.phase_signature),
+            "sync_regime": self.sync_regime,
+            "pattern_health": self.pattern_health,
+            "outcome_rpe": self.outcome_rpe,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "ActionLogEntry":
+        rpe = d.get("outcome_rpe")
+        return cls(
+            tick=int(d.get("tick", 0)),
+            ts=float(d.get("ts", 0.0)),
+            action=str(d.get("action", "")),
+            phase_signature=[float(x) for x in d.get("phase_signature", [])],
+            sync_regime=str(d.get("sync_regime", "FLOW")),
+            pattern_health=float(d.get("pattern_health", 1.0)),
+            outcome_rpe=None if rpe is None else float(rpe),
+        )
+
+
+class ActionLog:
+    """Capped episodic log of substrate actions + Markov transition analysis.
+
+    Not a manager / engine — a bounded data structure, sibling of PhaseMemory
+    and ActionGraph. Append-only с FIFO eviction at capacity.
+    """
+
+    def __init__(self, max_size: int = DEFAULT_MAX_SIZE):
+        self.max_size = int(max_size)
+        self._entries: deque[ActionLogEntry] = deque(maxlen=self.max_size)
+
+    def record(
+        self,
+        tick: int,
+        ts: float,
+        action: str,
+        phase_signature: np.ndarray | list[float] | None = None,
+        sync_regime: str = "FLOW",
+        pattern_health: float = 1.0,
+        outcome_rpe: float | None = None,
+    ) -> ActionLogEntry:
+        """Append one significant-tick entry. FIFO eviction at capacity."""
+        if phase_signature is None:
+            sig: list[float] = []
+        else:
+            sig = [
+                float(x)
+                for x in np.asarray(phase_signature, dtype=float).ravel()
+            ]
+        entry = ActionLogEntry(
+            tick=int(tick),
+            ts=float(ts),
+            action=str(action),
+            phase_signature=sig,
+            sync_regime=str(sync_regime),
+            pattern_health=float(pattern_health),
+            outcome_rpe=None if outcome_rpe is None else float(outcome_rpe),
+        )
+        self._entries.append(entry)
+        return entry
+
+    def query_similar(
+        self,
+        probe_phases: np.ndarray | list[float],
+        k: int = 5,
+        exclude_recent: int = 0,
+        metric: str = "circular",
+        min_similarity: float = 0.0,
+    ) -> list[tuple[int, float, ActionLogEntry]]:
+        """Episodic K-NN over entries' phase signature.
+
+        Args:
+            probe_phases: phase vector to match against.
+            k: max results.
+            exclude_recent: skip the newest N entries (avoid recalling
+                «just now» — mirrors PhaseMemory.retrieve min_age_seconds).
+            metric: "circular" — circular_similarity (semantic, shift-
+                invariant); "proximity" — phase_proximity (time-keyed,
+                «same moment»). См. module docstring.
+            min_similarity: cutoff threshold.
+
+        Returns [(index, similarity, entry)] sorted by similarity desc.
+        Entries без a phase signature or с a mismatched shape are skipped.
+        """
+        probe = np.asarray(probe_phases, dtype=float)
+        if probe.size == 0:
+            return []
+        sim_fn = phase_proximity if metric == "proximity" else circular_similarity
+        horizon = max(0, len(self._entries) - int(exclude_recent))
+        results: list[tuple[int, float, ActionLogEntry]] = []
+        for idx in range(horizon):
+            entry = self._entries[idx]
+            if not entry.phase_signature:
+                continue
+            sig = np.asarray(entry.phase_signature, dtype=float)
+            if sig.shape != probe.shape:
+                continue
+            sim = sim_fn(probe, sig)
+            if sim >= min_similarity:
+                results.append((idx, float(sim), entry))
+        results.sort(key=lambda x: x[1], reverse=True)
+        return results[:k]
+
+    def action_transitions(self) -> dict[str, dict[str, int]]:
+        """Markov bigram counts — transitions[from_action][to_action] = count.
+
+        Built from the consecutive-entry action sequence. Policy analysis
+        primitive — «after counter_wave, what does the substrate do next?»
+        """
+        transitions: dict[str, dict[str, int]] = {}
+        prev: str | None = None
+        for entry in self._entries:
+            if prev is not None:
+                bucket = transitions.setdefault(prev, {})
+                bucket[entry.action] = bucket.get(entry.action, 0) + 1
+            prev = entry.action
+        return transitions
+
+    def most_likely_next(self, action: str) -> str | None:
+        """Most frequent action observed immediately after `action`.
+
+        Returns None if `action` never appears (or only as the last entry).
+        Ties broken by first-seen order (dict insertion order).
+        """
+        bucket = self.action_transitions().get(action)
+        if not bucket:
+            return None
+        return max(bucket.items(), key=lambda kv: kv[1])[0]
+
+    def recent(self, limit: int = 20) -> list[ActionLogEntry]:
+        """Newest-first slice of up to `limit` entries."""
+        if limit <= 0:
+            return []
+        return list(self._entries)[-limit:][::-1]
+
+    def clear(self) -> None:
+        self._entries.clear()
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def to_dict(self) -> dict:
+        return {
+            "max_size": self.max_size,
+            "entries": [e.to_dict() for e in self._entries],
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "ActionLog":
+        max_size = int(d.get("max_size", DEFAULT_MAX_SIZE))
+        instance = cls(max_size=max_size)
+        for entry_d in d.get("entries", []):
+            instance._entries.append(ActionLogEntry.from_dict(entry_d))
+        return instance

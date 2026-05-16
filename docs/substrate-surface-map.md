@@ -1,0 +1,233 @@
+# Substrate surface map
+
+> **Что есть у substrate как observable channels** — для verification что
+> всё работает после refactor / new feature, и для понимания paradigm
+> (substrate visible через эти surfaces).
+>
+> Created 2026-05-15 post-logic-audit (Runtime god-object split к 16
+> domain functions + 3 chat modules + per-tick subsystem hooks). This
+> doc inventories: state_snapshot domains · emission kinds · SSE event
+> channels · UI surfaces · REST endpoints. **Checking «works» means
+> walking this list.**
+
+---
+
+## 1. State snapshot — 16 domains
+
+`process/state_snapshot.py` — `_build_context(rt)` pre-computes shared
+intermediates once · 16 domain functions take `(rt, ctx)` · `snapshot(rt)`
+merges sub-dicts into flat dict (UI back-compat). Each domain owns a
+coherent slice of «what is substrate right now».
+
+| # | Domain | Keys | Notes |
+|---|---|---|---|
+| 1 | `_kinematic` | `tick`, `ts`, `chem[5]`, `aux[3]`, `body[6]`, `coherence_R`, `distinctness` | Raw state vector + Kuramoto coherence |
+| 2 | `_named` | `balance`, `named_state`, `named_state_proximities`, `horizon_state`, `aperture_radians`, `q_factor` | 8-class named state + aperture cone width |
+| 3 | `_capacity` | `activity_zone`, `activity_zone_rich`, `capacity_pressure` | 3-contour capacity readout (Phase 3e) |
+| 4 | `_frequency` | `frequency_regime`, `frequency_proximities`, `hrv_surprise`, `dominant_loop`, `focus_residue` | HRV-derived carrier regime + dom_loop |
+| 5 | `_precision_map` | `four_f_response`, `syndrome_proximities`, `balance_scales` | 4F trauma decomp + syndrome signatures + 4 bipolar scales |
+| 6 | `_radar` | `radar_scales` (6 axes) | Personality radar — trait/state split on A/D/E |
+| 7 | `_posteriors` | `posteriors` (per-axis Bayesian) | Mean/variance/evidence для 8 axes |
+| 8 | `_origin_horizon` | `origin`, `horizon` | «Where am I looking» (DMN/TPN) + horizon chip |
+| 9 | `_events` | `recent_events`, `recent_interventions`, `stuck_observation` | Last 15 wave events + 5 interventions + Layer 3 obs |
+| 10 | `_quality` | `pattern_health`, `outcome` | Asymmetric coupling health + Layer 4 goal stats |
+| 11 | `_antenna` | `antenna` (buffer_size + recent observations) | Long-period biological observer |
+| 12 | `_regime` | `cognition`, `sync_regime`, `sync_regime_change_ts`, `policy` | S1/S2 load + R-C role + capacity policy |
+| 13 | `_subsystem_counts` | `graph_nodes`, `phase_memory`, `dispatcher_signals`, `counter_wave_active`, `hrv_sim_enabled`, `hrv_buffer` | Counter / size readouts |
+| 14 | `_curiosity` | `curiosity` (idle / explore_count / score / should_explore) | Unified explore drive (replaces DMN) |
+| 15 | `_cortical` | `cortical` (n_units / subtractive / coherence / active_coherence / active_units) | N=64 resonator state |
+| 16 | `_clock` | `clock` (clock_str / day_str / decoded) | Substrate's «sense of time» от 3 timewaves |
+
+**Per § Unifying principle:** every key here is a projection `f(state)`.
+DOMAINS list = metrics tree made visible. Future move (deferred):
+nested `{domain: {...}}` shape вместо flat merge → metrics tree falls
+out for free, но breaks UI compat.
+
+---
+
+## 2. Emission kinds — 9 substrate voices
+
+`process/emissions.py` — composes existing buffers + graph queries
+(NOT a new store). `collect(rt)` returns ranked list filtered by
+salience floor (sync_regime-driven). UI surfaces these in chat-thread
+как `role-emission` bubbles, interspersed with chat turns by ts.
+
+| Kind | Source | Salience | Trigger |
+|---|---|---|---|
+| `chat` | `baddle_response` + `wave_response` graph nodes | 1.00 | Чat reply (reactive emission) |
+| `antenna` | `long_period_observer.observations()` | 1.00 | Week-scale balance drift / variance shrink (1/h gated) |
+| `spontaneous` | `_recent_events[kind=='spontaneous']` | 0.90 | Z-score outlier phase memory match (~2s tick check) |
+| `collapse` | `consolidated` graph nodes | 0.85 | REM creative consolidation synthesis |
+| `rem` | `rem_emotional` + `rem_creative` graph nodes | 0.85 | 24h circadian REM cycle |
+| `draft` | `pending_json(graph)` workspace drafts | 0.80 | observation_suggestion / goal_draft (antenna or intent_router) |
+| `idea` | `raw_idea` graph nodes | 0.65 | User-seeded idea pool entries |
+| `scout` | `scout_thought` graph nodes | 0.55 | Curiosity-scout autonomous LLM probe (FLOW + idle + bandwidth) |
+| `pump` | `pump_thought` graph nodes | 0.55 | Iterative elaboration via cognitive_engine |
+
+**Salience formula:** `kind_weight × exp(−age_seconds / 3600)`.
+
+**Substrate-state floor** (`EMISSION_REGIME_FLOOR`): FLOW=0.05 ·
+REST=0.10 · CONFESS=0.15 · PROTECT=0.25. PROTECT curates aggressively;
+FLOW lets more through.
+
+**chat-thread dedup:** UI filters `kind=='chat'` out of emissions (chat
+turns come от `/api/chat-history` separately) so chat replies render как
+`role-baddle` bubbles, не `role-emission`.
+
+---
+
+## 3. SSE event channels — `_emit_event(kind, payload)`
+
+`/api/stream/events` SSE bus pushes events к connected clients. Each
+event has a `kind` + arbitrary payload. UI's `eventBus` subscribers
+react to specific kinds (refresh related surfaces).
+
+| Kind | Emitter | Payload | Consumer surfaces |
+|---|---|---|---|
+| `intervention` | Generator G1/G8 (PE-driven) · Layer 3 stuck detector · outcome_complete / outcome_miss | `intervention_kind`, `urgency`, `loop_ts`, `source`, `reason?` | thinking-panel (refresh) |
+| `wave_event` | wave_observer (focus / dissonance / recall events) | `event_kind`, `coherence`, `text` (для recall), `source`, `similarity` | thinking-panel · strip-meta flash («◊ резонанс»; recall only) · recall-panel (recall only) |
+| `spontaneous` | tick periodic check (z-score outlier) | `text`, `z`, `sim`, `age_seconds`, `source`, `kind` | chat-thread (kind=spontaneous bubble) · strip-meta flash («◊ в резонансе») · thinking-panel |
+| `biological_antenna` | long_period_observer | `observation_kind`, `text`, `loop_ts`, `details` | chat-thread (kind=antenna bubble) |
+| `workspace_draft` | intent_router (task/observation) · biological_antenna stager | `draft_id`, `text`, `draft_kind`, `reason`, `loop_ts` | drafts-panel · chat-thread (kind=draft bubble) |
+| `sync_regime` | sync_regime_watcher (on transition) | `from`, `to`, `ts`, `named_state`, `recent_dissonance`, `loop_ts` | (no JS handler yet — channel reserved) |
+| `think_iteration` | cognitive_engine `hybrid_think` per iteration | iteration metadata | strip-meta «◊ сходится... N ит.» |
+| `think_complete` | cognitive_engine on convergence | `iterations`, `stop_reason`, `avg_confidence` | strip-meta «◊ сошёлся» flash · chat-thread refresh |
+| `idea_cultivated` | idea_pool autonomous picker | `seed_id`, `draft_id`, `iterations`, `stop_reason`, `preview` | chat-thread refresh |
+
+---
+
+## 4. UI surfaces (Assistant tab)
+
+Three parallel observables (per redesign 2026-05-15):
+
+### Discrete artifacts — `#chat-thread`
+Bubble timeline. User+baddle from `/api/chat-history`, autonomous emissions from `/api/emissions` (non-chat kinds), merged by ts ascending. Long convergence answers wrap naturally. Pending ack via `#response-meta-slot` above thread.
+
+### Continuous wave — `.substrate-strip`
+- `#substrate-avatar` (84px mini-avatar — halo + breath ring + core + heart, animated per state/HRV)
+- `#strip-state-emoji` + `#strip-state-name` (named_state с emoji)
+- `#avatar-caption` (named_state · balance X.XX · ±valence)
+- `#strip-meta` — live cascade:
+  1. think_iteration (~2.5s) → «◊ сходится... N ит.»
+  2. think_complete (~3.5s) → «◊ сошёлся»
+  3. wave_event recall (~5s) → «◊ резонанс: «text»»
+  4. spontaneous (~6s) → «◊ в резонансе: «text»»
+  5. idle fall-back: regime-honest tone + live coherence tag («◊ слушаю · когерентно 0.85»)
+
+### Recognition log — `#recall-panel` (collapsed `<details>`)
+- `#recall-list` — 50-entry buffer of wave_event recall events
+- Each row: time / source-tag (🧍 ты / ◊ baddle) / fragment / similarity
+- Feeds от `eventBus.on('wave_event', ...)` + init load via `/api/state.recent_events` filter
+
+### Diagnostics — `#thinking-panel` (collapsed `<details>`)
+- `#thinking-stream` — substrate metabolic events: режим переходы, S1/S2 markers, intervention signals
+- 30s poll via `/api/thinking-stream` + eventBus refresh on wave_event/intervention/spontaneous
+
+### Pending review — `#drafts-panel` (hidden until populated)
+- `#drafts-list` — workspace drafts awaiting Confirm/Discard
+- Loaded via `memory.workspace.pending_json(graph)` + eventBus refresh on workspace_draft SSE
+
+### Pipeline header (above tabs)
+- `#state-label` — clock + tick
+- `#hdr-spark` — valence sparkline (last 40 ticks)
+- `#llm-status` — LLM connection pill
+- `#counts` — graph/phase_mem/dispatcher/cw counts
+- Chip strip: `#chip-sync-regime` · `#chip-named-state` · `#chip-activity-zone` · `#chip-dominant-loop`
+
+---
+
+## 5. UI surfaces (Goals / Wave / Metrics tabs)
+
+### Goals tab
+- `#briefing-panel` — morning briefing (regime-driven)
+- `#goals-panel` — predictive goals list + add form + Power vector inputs
+- `#ideas-panel` — raw idea pool + cultivate form
+
+### Wave tab — 4 sections (per 2026-05-15 redo)
+- Резонатор — cortical histogram + active count
+- Связи — couplings W heatmap
+- Память — phase memory constellation / timeline
+- Вход — book ingest + manual probe
+
+### Metrics tab — 8 sections (per 2026-05-15 redo)
+- Key state (chip-strip diagnostic moved here)
+- Trajectory · Sync error · Phase coherence
+- Aux/chem bars + posteriors detail + posteriors trail
+- Stuck observation · Outcome stats · Intervention stats
+- Cone · Neurochem radar · Personality radar · Resonator quality · Cognition · Antenna
+
+---
+
+## 6. REST endpoints (api/app.py)
+
+### State + ticking
+- `GET /api/state` — full snapshot (calls `process.state_snapshot.snapshot`)
+- `POST /api/tick` — manual ticks
+- `GET /api/trajectory?limit=` — recent tick history
+- `GET /api/timeline?limit=` — combined event timeline
+
+### Chat
+- `POST /api/chat` — chat round (wave_only / session_id support)
+- `POST /api/chat/feedback` — Bayesian rating
+- `GET /api/chat-history?limit=` — user_message + baddle_response + wave_response nodes
+
+### Emissions + autonomous
+- `GET /api/emissions?since=&limit=&floor=` — ranked emissions feed
+- `POST /api/scout`, `POST /api/collapse`, `POST /api/pump`, `POST /api/think`
+- `POST /api/idea` (cultivate) · `GET /api/idea/pool` (list seeds)
+- `POST /api/imagine`
+
+### Workspace drafts
+- `GET /api/workspace/pending` · `POST /api/workspace/stage` · `POST /api/workspace/commit` · `POST /api/workspace/discard`
+
+### Sensors + audio
+- `POST /api/feedback` (sensor reading) · `POST /api/sensor/audio`
+- `POST /api/hrv-sim` (toggle)
+
+### Memory + book
+- `POST /api/book/feed` · `POST /api/memory/clear`
+- `GET /api/memory/constellation` · `GET /api/memory/timeline`
+
+### Cortical + wave
+- `GET /api/cortical/snapshot` · `GET /api/wave/thinking` · `GET /api/wave/spontaneous`
+- `GET /api/wave-thoughts?limit=`
+
+### Goals
+- `GET /api/goals` · `POST /api/goals` · `GET /api/goals/stats`
+- `POST /api/goals/<id>/complete`
+
+### Metrics + diagnostic
+- `GET /api/metrics` · `GET /api/couplings`
+- `GET /api/posteriors/history` · `GET /api/sync-error`
+- `GET /api/thinking-stream`
+
+### Config + persistence
+- `GET/POST /api/config` · `POST /api/llm/models` · `GET /api/embedding/models`
+- `GET /api/persistence` · `POST /api/save` · `POST /api/load`
+- `GET/POST /api/wave-mode` · `POST /api/reset`
+
+### Streaming
+- `GET /api/stream/events` — SSE bus (see § 3)
+
+---
+
+## How к use
+
+**After refactor:** walk § 1 (DOMAINS) — every key still surfaces?
+Walk § 3 (SSE) — emitter still fires? Walk § 4 (UI) — surfaces still
+render?
+
+**Adding new feature:** which surface(s) does it touch? Add к the
+relevant section. If new surface is created — add к § 4. If new
+state field — add к § 1 (becomes new domain function or extends
+existing).
+
+**Debugging «substrate seems quiet»:** check § 2 emission kinds —
+which should be firing? Check § 3 SSE — are events emitted? Check § 4
+— is the surface even consuming? Three places к look, not «somewhere
+в the god-object».
+
+**Litmus that paradigm is intact:** every observable here = projection
+or stamp (per § Unifying principle в roadmap). No subsystem owns a
+parallel store; everything composes from substrate state + graph +
+recent buffers.

@@ -1,0 +1,816 @@
+"""Derived projections from state vector — computed per tick, never stored.
+
+MVP: balance + named_state placeholder. Refinement в next waves
+(actual attractor coords, capacity_zone, frequency_regime, sync_regime).
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from .state_vector import StateVector
+
+
+def _clamp01(x: float) -> float:
+    return max(0.0, min(1.0, float(x)))
+
+
+# The 3 capacity contours (docs/capacity-design.md): physical / emotional /
+# cognitive load. The canonical vocabulary — `process/task_power` imports
+# this so cost and pressure speak the same contours.
+CAPACITY_CONTOURS = ("phys", "affect", "cogload")
+
+
+NAMED_STATES = (
+    "flow", "stable", "focus", "explore",
+    "overload", "apathy", "burnout", "insight",
+)
+
+# 8-region named-state anchors in the 5-D chem space (DA, 5HT, NE, ACh,
+# GABA) = V2 chem axes (gain, hyst, aperture, plasticity, damping). Per V1
+# substrate/user_state_map.py.
+_NAMED_STATE_ANCHORS: dict[str, tuple] = {
+    "flow":     (0.70, 0.60, 0.60, 0.70, 0.50),
+    "stable":   (0.50, 0.85, 0.40, 0.50, 0.85),
+    "focus":    (0.60, 0.30, 0.90, 0.40, 0.30),
+    "explore":  (0.60, 0.50, 0.30, 0.90, 0.50),
+    "overload": (0.50, 0.20, 1.00, 0.50, 0.15),
+    "apathy":   (0.15, 0.50, 0.30, 0.40, 0.60),
+    "burnout":  (0.30, 0.40, 0.70, 0.30, 0.50),
+    "insight":  (0.85, 0.50, 0.40, 0.95, 0.50),
+}
+_NAMED_STATE_SCALE = 0.3
+
+
+def balance(state: StateVector) -> float:
+    """(DA · NE · ACh) / (5HT · GABA) — healthy corridor [0.5, 1.5]."""
+    gain, hyst, aperture, plasticity, damping = state.chem
+    return float((gain * aperture * plasticity) / max(hyst * damping, 1e-6))
+
+
+def _named_state_distances(state: StateVector) -> dict[str, float]:
+    """L2 distance от the chem state к each of the 8 named-state anchors."""
+    chem = np.asarray(state.chem, dtype=float)
+    return {
+        name: float(np.linalg.norm(chem - np.asarray(anchor, dtype=float)))
+        for name, anchor in _NAMED_STATE_ANCHORS.items()
+    }
+
+
+def named_state(state: StateVector) -> str:
+    """Nearest of 8 named-state regions — argmin L2 distance in chem space.
+
+    Per V1 substrate/user_state_map.py — 8 anchors in the 5-D chem space.
+    Replaces the magnitude-based MVP placeholder (which only reached 4 of
+    the 8 regions).
+    """
+    dists = _named_state_distances(state)
+    return min(dists, key=dists.get)
+
+
+def named_state_proximities(state: StateVector) -> dict[str, float]:
+    """Softmax(−distance / scale) over the 8 named-state anchors — a
+    probability distribution (sums к 1) of how close the substrate sits к
+    each region. Per V1 user_state_map.py.
+    """
+    dists = _named_state_distances(state)
+    exps = {n: math.exp(-d / _NAMED_STATE_SCALE) for n, d in dists.items()}
+    total = sum(exps.values()) or 1.0
+    return {n: round(e / total, 4) for n, e in exps.items()}
+
+
+def activity_zone(state: StateVector) -> str:
+    """Chem-activation classification: rest / light / active / intense.
+
+    Based on L1 norm of chem (sum of all 5 neurotransmitter amplitudes).
+    Healthy resting state has sum ~2.5 (5 axes × 0.5 baseline). Higher
+    activation indicates sustained sympathetic/dopaminergic load.
+    """
+    chem_sum = float(state.chem.sum())
+    if chem_sum < 1.8:
+        return "rest"
+    if chem_sum < 2.5:
+        return "light"
+    if chem_sum < 3.2:
+        return "active"
+    return "intense"
+
+
+# (active, hrv_ok) → (zone, advice, emoji). V1 rgk.py:1818 — 2D HRV-aware
+# activity classification. Advice in Russian, matching V1.
+_ACTIVITY_ZONE_RICH: dict[tuple[bool, bool], tuple[str, str, str]] = {
+    (False, True): (
+        "recovery", "Хорошее время для отдыха или медитации.", "🟢",
+    ),
+    (False, False): (
+        "stress_rest",
+        "Тело напряжено без нагрузки — подыши минуту.", "🟡",
+    ),
+    (True, True): (
+        "healthy_load", "Хороший ритм — используй его для работы.", "🔵",
+    ),
+    (True, False): (
+        "overload",
+        "Высокая активность при низком HRV — риск перегрузки, притормози.",
+        "🔴",
+    ),
+}
+
+
+def activity_zone_rich(
+    state: StateVector, hrv_coherence: float | None,
+) -> dict | None:
+    """HRV-aware activity zone — 2D (activity × HRV coherence).
+
+    V1 crossed an accelerometer activity magnitude with HRV coherence; V2
+    has no accelerometer, so it uses the chem-activation `activity_zone` as
+    the activity axis and the HRV snapshot's coherence as the recovery axis:
+
+      | active? | HRV ok? | zone         |
+      |---------|---------|--------------|
+      |   no    |   yes   | recovery     |
+      |   no    |   no    | stress_rest  |
+      |   yes   |   yes   | healthy_load |
+      |   yes   |   no    | overload     |
+
+    Returns {zone, advice, emoji, active, hrv_ok}, or None when there is no
+    HRV signal (the plain `activity_zone` projection still applies then).
+    Per V1 rgk.py — restores the HRV-aware version V2 had degraded к the
+    chem-L1-norm `activity_zone`.
+    """
+    if hrv_coherence is None:
+        return None
+    active = activity_zone(state) in ("active", "intense")
+    hrv_ok = float(hrv_coherence) >= 0.5
+    zone, advice, emoji = _ACTIVITY_ZONE_RICH[(active, hrv_ok)]
+    return {
+        "zone": zone, "advice": advice, "emoji": emoji,
+        "active": active, "hrv_ok": hrv_ok,
+    }
+
+
+def _posterior_mean(posteriors: dict, name: str, default: float = 0.5) -> float:
+    """Clamped posterior mean for `name`, `default` when the axis is absent."""
+    p = (posteriors or {}).get(name)
+    if p is None:
+        return default
+    return _clamp01(p.mean)
+
+
+def capacity_pressure(
+    posteriors: dict,
+    hrv_coherence: float | None = None,
+    focus_residue: float = 0.0,
+    cognition_pressure: float = 0.0,
+) -> dict[str, float]:
+    """Per-contour capacity pressure ∈ [0, 1] — phys / affect / cogload.
+
+    A projection (computed per tick, never stored). Capacity is a *slow*
+    quantity — «how depleted are you» — so the chem/aux contours read off
+    the **posteriors** (the personal-baseline layer `docs/power.md`'s
+    capacity model wants), not the instantaneous StateVector: a momentary
+    chem spike must not flip the task gate. V2's posteriors already are
+    that personal layer — there is no separate `personal_capacity` store.
+    Higher pressure = less headroom; the task gate is
+    `process/task_power.can_take_task`.
+
+      | contour | high pressure when …                            |
+      |---------|-------------------------------------------------|
+      | phys    | burnout high, HRV coherence low                 |
+      | affect  | valence / 5HT (hyst) / DA (gain) low             |
+      | cogload | focus_residue OR System-2 saturation high       |
+
+    `hrv_coherence` None → phys reads burnout alone. `focus_residue` and
+    `cognition_pressure` default 0 (no carry-over, idle System 2).
+
+    Per docs/capacity-design.md § 3 контура + V3 merger plan
+    § Phase 3e.
+    """
+    burnout = _posterior_mean(posteriors, "burnout", default=0.0)
+    valence = _posterior_mean(posteriors, "valence")
+    hyst = _posterior_mean(posteriors, "hyst")
+    gain = _posterior_mean(posteriors, "gain")
+
+    # phys — autonomic / body load
+    if hrv_coherence is not None:
+        phys = 0.5 * burnout + 0.5 * (1.0 - _clamp01(hrv_coherence))
+    else:
+        phys = burnout
+
+    # affect — emotional load: low valence / 5HT / DA → high pressure
+    affect = 1.0 - (valence + hyst + gain) / 3.0
+
+    # cogload — executive depletion: worst of residual noise / deep-mode load
+    cogload = max(_clamp01(focus_residue), _clamp01(cognition_pressure))
+
+    return {
+        "phys": round(_clamp01(phys), 4),
+        "affect": round(_clamp01(affect), 4),
+        "cogload": round(_clamp01(cogload), 4),
+    }
+
+
+FREQUENCY_REGIMES = ("long_wave", "short_wave", "mixed", "flat")
+
+
+def _freq_sigmoid(x: float) -> float:
+    """Steep sigmoid (gain 6) — ~0.05-unit transition band. V1 rgk.py."""
+    return 1.0 / (1.0 + math.exp(-6.0 * float(x)))
+
+
+def frequency_proximities(
+    hrv_coherence: float | None,
+    hrv_rmssd: float | None,
+    ne: float,
+) -> dict[str, float]:
+    """Continuous carrier-frequency proximities — long_wave / short_wave.
+
+    Per `docs/resonance-model.md` § «ВНС как переключатель несущей» + V1
+    rgk.py. `long_wave` = relaxed / reflective carrier (high HRV coherence
+    AND high RMSSD AND low NE — all three crossed); `short_wave` = aroused /
+    reactive (low coherence OR high NE). Both ∈ [0, 1].
+
+    Returns {} when there is no HRV signal — the caller reads that as the
+    «flat» regime. `ne` is the substrate's NE axis (state.chem[2]).
+    """
+    if hrv_coherence is None or hrv_rmssd is None:
+        return {}
+    rmssd_norm = float(hrv_rmssd) / 80.0
+    ne = max(0.0, min(1.0, float(ne)))
+    long_wave = min(
+        _freq_sigmoid(float(hrv_coherence) - 0.6),
+        _freq_sigmoid(rmssd_norm - 0.375),
+        _freq_sigmoid(0.5 - ne),
+    )
+    short_wave = max(
+        _freq_sigmoid(0.4 - float(hrv_coherence)),
+        _freq_sigmoid(ne - 0.75),
+    )
+    return {
+        "long_wave": round(long_wave, 3),
+        "short_wave": round(short_wave, 3),
+    }
+
+
+def frequency_regime(
+    hrv_coherence: float | None,
+    hrv_rmssd: float | None,
+    ne: float,
+) -> str:
+    """Discrete carrier-frequency label from `frequency_proximities`.
+
+    `long_wave` / `short_wave` when that proximity dominates (> 0.5),
+    `mixed` otherwise; `flat` when there is no HRV signal at all.
+    """
+    prox = frequency_proximities(hrv_coherence, hrv_rmssd, ne)
+    if not prox:
+        return "flat"
+    if prox["long_wave"] > 0.5:
+        return "long_wave"
+    if prox["short_wave"] > 0.5:
+        return "short_wave"
+    return "mixed"
+
+
+LOOP_LABELS = ("R1_Flow", "R2_Stress", "B1_Homeostasis", "B3_Recovery")
+
+
+def dominant_loop(
+    state: StateVector,
+    freq_regime: str,
+    regime: str,
+) -> str:
+    """The substrate's dominant operating loop — V1's loop-engine label.
+
+    V1 ran a 5-contour activation-function competition; V2 derives the
+    label from projections it already has — `sync_regime` (`regime`)
+    carries the coarse signal, `frequency_regime` (`freq_regime`) +
+    `activity_zone` + `named_state` add the finer within-regime distinction
+    (e.g. active deep-work flow R1_Flow vs idle homeostatic stable
+    B1_Homeostasis — both «FLOW» к sync_regime alone).
+
+      - R2_Stress      — aroused / reactive (PROTECT, short_wave, overload)
+      - B3_Recovery    — winding down (REST / CONFESS, burnout, long+rest)
+      - R1_Flow        — active productive flow (flow state / active zone)
+      - B1_Homeostasis — the default stable attractor
+
+    Per V3 merger plan Phase 3c + V1 capacity/loop_engine.py
+    (the full activation-function engine — «maybe V4» — is not ported).
+    """
+    ns = named_state(state)
+    zone = activity_zone(state)
+    if (
+        regime == "PROTECT"
+        or freq_regime == "short_wave"
+        or ns == "overload"
+    ):
+        return "R2_Stress"
+    if (
+        regime in ("REST", "CONFESS")
+        or ns == "burnout"
+        or (freq_regime == "long_wave" and zone == "rest")
+    ):
+        return "B3_Recovery"
+    if ns == "flow" or zone in ("active", "intense"):
+        return "R1_Flow"
+    return "B1_Homeostasis"
+
+
+HORIZON_STATES = (
+    "exploration", "execution", "recovery", "integration",
+    "stabilize", "conflict", "protective_freeze",
+)
+
+
+def horizon_state(
+    precision: float,
+    hrv_coherence: float | None = None,
+    freeze_active: bool = False,
+    recent_surprise: float = 0.0,
+    pe_degrading: bool = False,
+    novelty: float | None = None,
+) -> str:
+    """Cognitive-control horizon state — V1's CognitiveState state machine
+    rendered as a pure projection.
+
+    V1's `horizon.py` is a stateful controller (hysteresis + 2-tick
+    debounce); that machinery is controller plumbing, not the readout —
+    V2's continuous substrate damps jitter on its own, so this keeps the
+    entry-threshold logic without the debounce.
+
+    Priority: protective_freeze > stabilize (HRV) > conflict > recovery >
+    precision-driven (exploration / execution / integration).
+
+    Single-resonator reframe (the companion paradigm dropped V1's dual
+    resonator): V1's `conflict` was user↔system chem divergence; V2's is
+    the substrate's own prediction model degrading (`pe_degrading` — recent
+    PE rising above baseline). V1's `protective_freeze` was a freeze
+    accumulator; V2's is the anti-attractor StuckPatternDetector firing
+    (`freeze_active`).
+
+    Per V3 merger plan Phase 3c + V1 substrate/horizon.py.
+    """
+    if freeze_active:
+        return "protective_freeze"
+    if hrv_coherence is not None and hrv_coherence < 0.3:
+        return "stabilize"
+    if pe_degrading:
+        return "conflict"
+    if recent_surprise > 0.3:
+        return "recovery"
+    if precision < 0.4:
+        return "exploration"
+    if precision > 0.7:
+        return "execution"
+    if novelty is not None and novelty < 0.3:
+        return "integration"
+    return "exploration" if precision < 0.5 else "integration"
+
+
+def project(domain: str, state: StateVector, **kwargs) -> dict:
+    """Unified projector — one entry point for a grouped subset of
+    projections.
+
+    V1 had a scattered `project(domain)`; V2 keeps the convenience-grouping
+    but over the co-located `core/projections.py` primitives.
+    `domain` ∈ {named_state, capacity, frequency}. `kwargs` carries the
+    non-state inputs a domain needs (hrv_coherence / hrv_rmssd / ne).
+    Unknown domains return {}.
+    """
+    if domain == "named_state":
+        return {
+            "named_state": named_state(state),
+            "balance": balance(state),
+        }
+    if domain == "capacity":
+        return {
+            "activity_zone": activity_zone(state),
+            "activity_zone_rich": activity_zone_rich(
+                state, kwargs.get("hrv_coherence"),
+            ),
+            "capacity_pressure": capacity_pressure(
+                kwargs.get("posteriors") or {},
+                hrv_coherence=kwargs.get("hrv_coherence"),
+                focus_residue=kwargs.get("focus_residue", 0.0),
+                cognition_pressure=kwargs.get("cognition_pressure", 0.0),
+            ),
+        }
+    if domain == "frequency":
+        ne = float(kwargs.get("ne", state.chem[2]))
+        hrv_coh = kwargs.get("hrv_coherence")
+        hrv_rmssd = kwargs.get("hrv_rmssd")
+        return {
+            "frequency_regime": frequency_regime(hrv_coh, hrv_rmssd, ne),
+            "frequency_proximities": frequency_proximities(
+                hrv_coh, hrv_rmssd, ne,
+            ),
+        }
+    return {}
+
+
+def target_response_length(state: StateVector) -> int:
+    """Substrate state → LLM max response char budget (V1 wave-overlay A3).
+
+    Wave determines «сколько LLM should say» от user's current capacity.
+    Overload/intense → terse (capacity protection). Flow/explore/insight →
+    fuller depth allowed. Apathy → short (не overwhelm). Stable midground.
+
+    Callers convert chars → tokens (~4 chars/token) для LLM max_tokens override.
+    См. v1/wave_engine/state_prefix.py:200-236.
+    """
+    zone = activity_zone(state)
+    ns = named_state(state)
+    if zone == "intense" or ns in ("overload", "burnout"):
+        return 80
+    if ns == "apathy":
+        return 120
+    if ns in ("flow", "explore", "insight"):
+        return 400
+    return 200
+
+
+SYNC_REGIMES = ("FLOW", "REST", "PROTECT", "CONFESS")
+
+
+def sync_regime(
+    state: StateVector,
+    recent_dissonance_count: int = 0,
+    dissonance_threshold: int = 3,
+) -> str:
+    """Per `docs/resonance-model.md` § «Две роли одного резонатора»:
+
+    | regime  | роль резонатора                                                |
+    |---------|----------------------------------------------------------------|
+    | FLOW    | Пассивный резонанс — юзер + система sync, Baddle усиливает волну |
+    | REST    | Выход из обоих режимов — оба снижают активность                |
+    | PROTECT | Контрволна — Baddle берёт управление, инвертирует юзерский хаос |
+    | CONFESS | Обратная контрволна — Baddle тормозит сам себя, фаза к юзеру    |
+
+    Classification:
+    - **PROTECT**: overload / burnout state OR sustained dissonance signals
+    - **CONFESS**: apathy state (low activation + low valence)
+    - **REST**: chem activation low (`rest` zone)
+    - **FLOW**: default (flow / focus / stable / explore / insight)
+
+    Args:
+        state: substrate StateVector
+        recent_dissonance_count: count of recent wave_observer dissonance
+            events (optional augmentation — sustained dissonance flips to
+            PROTECT even outside overload region).
+        dissonance_threshold: how many recent dissonance events trigger
+            PROTECT regime independent of named_state.
+
+    Returns one of `SYNC_REGIMES`.
+    """
+    ns = named_state(state)
+    if ns in ("overload", "burnout"):
+        return "PROTECT"
+    if recent_dissonance_count >= dissonance_threshold:
+        return "PROTECT"
+    if ns == "apathy":
+        return "CONFESS"
+    if activity_zone(state) == "rest":
+        return "REST"
+    return "FLOW"
+
+
+def posterior_confidence(posterior) -> float:
+    """[0, 1] — narrow posterior CI = high confidence.
+
+    Per `docs/resonance-model.md` § Конус как резонатор: «precision задаёт
+    базовую остроту настройки». Substrate's certainty about an axis maps
+    к 1 - normalized_ci_width.
+
+    Pre-CLT (evidence_count < 30), `safe_ci_width` floors к prior CI — so
+    early-life substrate has lower confidence by design.
+    """
+    if posterior is None:
+        return 0.0
+    ci = posterior.safe_ci_width()
+    # Typical CI range: 0.05 (very confident) — 1.0+ (wide). Normalize к [0,1].
+    return float(max(0.0, min(1.0, 1.0 - ci)))
+
+
+def q_factor(
+    posteriors: dict,
+    body_phases: np.ndarray,
+    timewave_phases: np.ndarray | None = None,
+    primary_axis: str = "gain",
+) -> float:
+    """Resonator quality factor — precision × coherence.
+
+    Per `docs/resonance-model.md` § Конус как резонатор:
+    «precision из CognitiveState, умноженная на когерентность текущей
+    сессии: precision задаёт базовую остроту настройки, а когерентность
+    усиливает её... В литературе это **Q-factor** (quality factor)».
+
+    - Precision: confidence в `posteriors[primary_axis]` (DA / gain default).
+      High = posterior tight, substrate sure of this axis.
+    - Coherence: kuramoto order parameter on body+timewave phases.
+      High = phases locked together, substrate's rhythms synchronize.
+
+    Returns ∈ [0, 1]. Avatar visualization scales — high Q = sharp focus
+    rendering, low Q = blurry / diffuse.
+    """
+    if not posteriors:
+        precision = 0.0
+    else:
+        p = posteriors.get(primary_axis)
+        precision = posterior_confidence(p)
+
+    # Coherence — combine body + timewaves if both available
+    phases = np.asarray(body_phases, dtype=float)
+    if timewave_phases is not None:
+        tw = np.asarray(timewave_phases, dtype=float)
+        if tw.size > 0:
+            phases = np.concatenate([phases, tw])
+    if phases.size == 0:
+        coherence = 0.0
+    else:
+        coherence = float(np.abs(np.exp(1j * phases).mean()))
+
+    return float(max(0.0, min(1.0, precision * coherence)))
+
+
+# Personality-radar scale shape, matching precision_map._SCALE_DEFS items so
+# UI renders them uniformly. Bipolar position ∈ [−1, +1]; left pole negative,
+# right positive; |position| < `RADAR_BALANCED_THRESHOLD` = balanced. The
+# threshold is shared with `precision_map.precision_scales` — one source
+# of truth (§ Constants audit: was duplicated, now imported).
+from core.precision_map import RADAR_BALANCED_THRESHOLD
+
+
+def _scale_dict(
+    key: str, label: str,
+    left: dict, right: dict,
+    position: float,
+    trait_position: float | None = None,
+) -> dict:
+    """Assemble a personality-radar scale entry. `left`/`right` carry the
+    pole labels; `advice` is read from the *opposite* pole (how к bring
+    balance back) when one side dominates, mirroring `precision_scales`.
+
+    `trait_position` (optional) — slow / personality-baseline value for
+    the same axis. UI renders it как a faded backdrop marker around
+    which the `position` dot moves (the «priors layer» vs «likelihood
+    layer» split). None → axis surfaces a single value only (axes where
+    trait/state are inherently the same: C engagement, F tempo, B DMN
+    rolling-window).
+    """
+    position = max(-1.0, min(1.0, float(position)))
+    balanced = abs(position) < RADAR_BALANCED_THRESHOLD
+    if balanced:
+        dominant_side, advice = "balanced", "В балансе. Continue what works."
+    elif position > 0:
+        dominant_side, advice = "right", right.get("advice", "")
+    else:
+        dominant_side, advice = "left", left.get("advice", "")
+    out: dict = {
+        "key": key,
+        "label": label,
+        "left": left,
+        "right": right,
+        "position": round(position, 3),
+        "balanced": balanced,
+        "dominant_side": dominant_side,
+        "advice": advice,
+    }
+    if trait_position is not None:
+        out["trait_position"] = round(
+            max(-1.0, min(1.0, float(trait_position))), 3,
+        )
+    return out
+
+
+def engagement_scale(posteriors: dict) -> dict:
+    """Σ precision — Активность ↔ Покой (radar axis C).
+
+    Per planning radar memory: mean posterior confidence across the 5 chem
+    posteriors. High mean = sharp posteriors all around = «engaged» substrate
+    («Активность» pole). Low mean = wide CIs everywhere ≈ V1's
+    flat_precision anchor (depressive-like flatness) («Покой» pole).
+
+    Cold-start posteriors are wide → engagement reads low at first; settles
+    к the personal baseline as evidence accumulates (BaddleAxisPosterior
+    convergence). Pure projection: NO anchor proximity, NO state.chem read.
+    """
+    keys = ("gain", "hyst", "aperture", "plasticity", "damping")
+    confs = [
+        posterior_confidence((posteriors or {}).get(k)) for k in keys
+    ]
+    mean_conf = sum(confs) / max(1, len(confs))
+    # high mean → engaged → left pole → negative position
+    position = 1.0 - 2.0 * mean_conf
+    return _scale_dict(
+        key="engagement",
+        label="Активность ↔ Покой",
+        left={
+            "key": "active", "label": "Активность", "emoji": "⚡",
+            "advice": "Время для отдыха. Снизь нагрузку, дай posteriors остыть.",
+        },
+        right={
+            "key": "calm", "label": "Покой", "emoji": "🌙",
+            "advice": "Можно прибавить engagement — sharp posteriors говорят «ты готов».",
+        },
+        position=position,
+    )
+
+
+def focus_scale(
+    q_factor_value: float,
+    mean_posterior_precision: float | None = None,
+) -> dict:
+    """Q-factor → Фокус ↔ Многомерность (radar axis E).
+
+    Per docs/resonance-model.md § Конус как резонатор: Q = precision ×
+    coherence. High Q = sharp narrow cone = «Фокус» pole. Low Q = wide /
+    blurry = «Многомерность» pole. Pure projection of the already-computed
+    `q_factor` projection.
+
+    `mean_posterior_precision` (optional) — average posterior_confidence
+    across the chem axes (the «priors layer»). If given, surfaces as
+    `trait_position` — the slow «focusing habit» baseline, separable от
+    the instantaneous coherence contribution that makes up the rest of
+    Q. UI renders trait as a faded marker the state-dot orbits.
+    """
+    q = max(0.0, min(1.0, float(q_factor_value)))
+    # high Q → focused → left pole → negative position
+    position = 1.0 - 2.0 * q
+    trait_position: float | None = None
+    if mean_posterior_precision is not None:
+        p = max(0.0, min(1.0, float(mean_posterior_precision)))
+        trait_position = 1.0 - 2.0 * p
+    return _scale_dict(
+        key="focus",
+        label="Фокус ↔ Многомерность",
+        left={
+            "key": "narrow", "label": "Фокус", "emoji": "🔍",
+            "advice": "Полезно расширить взгляд — wide cone catches what's missed.",
+        },
+        right={
+            "key": "wide", "label": "Многомерность", "emoji": "🌈",
+            "advice": "Полезно сузить конус — narrow focus crystallises insight.",
+        },
+        position=position,
+        trait_position=trait_position,
+    )
+
+
+def dmn_tpn_scale(
+    origin_window,
+    min_samples: int = 60,
+) -> dict | None:
+    """DMN ↔ TPN bias → Поглощённость задачей ↔ Свободный поиск (radar axis B).
+
+    Reads the recent `origin_window` (a sequence of per-tick origin labels)
+    and measures the ratio of autonomous (DMN-side) к user_input (TPN-side)
+    ticks. Other origins (`hrv` / `sensor` / `decay` / `init` / `feedback`)
+    are ignored — only the autonomous-vs-task dichotomy carries the bias
+    signal.
+
+    Per `feedback_adhd_modeling`: СДВГ-like → DMN→TPN transition difficulty,
+    NOT switch frequency. Position high (right) = DMN-dominant; position
+    low (left) = TPN-dominant. The user emerges between the poles as their
+    personal baseline accumulates.
+
+    Returns None if fewer than `min_samples` task-or-autonomic ticks have
+    been recorded — the radar then falls back к the F-style placeholder
+    until the buffer is hot.
+    """
+    if not origin_window:
+        return None
+    dmn = 0
+    task = 0
+    for origin in origin_window:
+        if origin == "autonomous":
+            dmn += 1
+        elif origin == "user_input":
+            task += 1
+    total = dmn + task
+    if total < min_samples:
+        return None
+    ratio_dmn = dmn / total
+    # high DMN → right pole (Свободный поиск) → positive position
+    position = 2.0 * ratio_dmn - 1.0
+    return _scale_dict(
+        key="tpn_dmn",
+        label="Поглощённость задачей ↔ Свободный поиск",
+        left={
+            "key": "task", "label": "Поглощённость задачей", "emoji": "🎯",
+            "advice": "Полезно сделать DMN-окно — отойти, дать substrate'у блуждать.",
+        },
+        right={
+            "key": "dmn", "label": "Свободный поиск", "emoji": "🌊",
+            "advice": "Полезен якорь на task — короткий sustained-focus блок 25-45мин.",
+        },
+        position=position,
+    )
+
+
+# LLM-sampling-param mapping for the substrate→LLM modulation port (V1 port
+# audit #9). Bounds carried over from V1 horizon.to_llm_params — (b)
+# calibrated values, treated as part of the formula not free coefficients.
+_LLM_TEMP_MIN = 0.1
+_LLM_TEMP_MAX = 1.5
+_LLM_TOP_P_MIN = 0.7
+_LLM_TOP_P_MAX = 0.95
+
+
+def substrate_llm_params(q_factor_value: float) -> dict:
+    """Substrate Q-factor → LLM sampling params (temperature / top_p).
+
+    V1-port (audit #9): V1 `horizon.to_llm_params` derived sampling params
+    от `effective_precision` (the cone metric). V2's `q_factor` (precision
+    × coherence) is the natural successor — same «острота конуса» idea с
+    coherence layer added.
+
+    Formula (V1 exact):
+      temperature = clamp(1 − Q,           [0.1, 1.5])
+      top_p       = clamp(0.5 + 0.5·Q,     [0.7, 0.95])
+
+    High Q (sharp narrow cone) → low temperature, high top_p (precise
+    sampling). Low Q (blurry / wide) → high temperature, lower top_p
+    (exploratory sampling).
+
+    Composes с § Unifying principle — temperature becomes a projection of
+    substrate state, the fourth proof of the projection-registry idea.
+    Used by `LLMGateway.chat` when `LLMConfig.substrate_modulation=True`.
+    """
+    p = max(0.0, min(1.0, float(q_factor_value)))
+    temperature = max(_LLM_TEMP_MIN, min(_LLM_TEMP_MAX, 1.0 - p))
+    top_p = max(_LLM_TOP_P_MIN, min(_LLM_TOP_P_MAX, 0.5 + 0.5 * p))
+    return {
+        "temperature": round(temperature, 3),
+        "top_p": round(top_p, 3),
+    }
+
+
+def tempo_scale(frequency_prox: dict) -> dict | None:
+    """HRV carrier balance → Стабильный темп ↔ Спайки (radar axis F).
+
+    Composes on `frequency_proximities` (already computed for the frequency
+    regime). `long_wave` = relaxed/tonic carrier; `short_wave` = aroused/
+    phasic. Position = short − long ∈ [−1, +1]: high `long_wave` pulls
+    toward the «Стабильный темп» pole, high `short_wave` toward «Спайки».
+
+    Returns None when there is no HRV signal (`frequency_prox` empty) —
+    the radar render falls back к the placeholder for axis F until a sensor
+    is wired.
+    """
+    if not frequency_prox:
+        return None
+    long_w = float(frequency_prox.get("long_wave", 0.0))
+    short_w = float(frequency_prox.get("short_wave", 0.0))
+    position = short_w - long_w
+    return _scale_dict(
+        key="tempo",
+        label="Стабильный темп ↔ Спайки",
+        left={
+            "key": "tonic", "label": "Стабильный темп", "emoji": "🌀",
+            "advice": "Полезно немного дискретности — короткие спайки активности освежают.",
+        },
+        right={
+            "key": "phasic", "label": "Спайки", "emoji": "⚡",
+            "advice": "Полезно tonic-окно — длинная стабильная фаза для consolidation.",
+        },
+        position=position,
+    )
+
+
+def aperture_radians(
+    state: StateVector,
+    min_aperture: float = math.pi / 12,   # ~15° — narrowest sustained focus
+    max_aperture: float = math.pi / 2,    # ~90° — diffuse / scanning mode
+) -> float:
+    """Cone aperture as radians — geometric width parameter.
+
+    Per `docs/resonance-model.md` § Конус как резонатор + § Нейрохимия:
+    NE (state.chem[2]) controls aperture. **Higher NE = sharper attention
+    = narrower cone** (Yerkes-Dodson arousal → focal field). Lower NE =
+    relaxed / scanning / wide field.
+
+    Mapping: `aperture = max - (max - min) × clamp(chem[2], 0, 1)`.
+    chem[2]=0 → max_aperture (diffuse); chem[2]=1 → min_aperture (sharp).
+
+    Returns radians. UI maps к visual cone width.
+    """
+    ne = float(max(0.0, min(1.0, state.chem[2])))
+    return float(min_aperture + (max_aperture - min_aperture) * (1.0 - ne))
+
+
+def truncate_at_sentence_boundary(text: str, max_chars: int) -> str:
+    """Graceful truncation — cut at last sentence boundary before max_chars.
+
+    Falls back to hard cut + ellipsis if no boundary within budget. Returns
+    text unchanged when short enough. См. v1/wave_engine/state_prefix.py:239.
+    """
+    if not text or len(text) <= max_chars:
+        return text
+    truncated = text[:max_chars]
+    for terminator in (". ", "! ", "? ", ".\n", "!\n", "?\n"):
+        idx = truncated.rfind(terminator)
+        if idx > max_chars * 0.5:
+            return truncated[: idx + len(terminator)].rstrip()
+    return truncated.rstrip() + "…"

@@ -1,0 +1,190 @@
+"""Scout — inverse retrieve_similar + novelty gate + LLM probe.
+
+V1 had sample_in_embedding_space + LLM gen. V2 mirror:
+1. Pick recent graph node как seed
+2. LLM probe «related but different» thought
+3. Encode response, check novelty (1 - cosine к closest existing)
+4. Add к graph if novelty > threshold
+
+См. ../../planning/roadmap.md § V1 features port queue P3.
+"""
+
+from __future__ import annotations
+
+import random
+from typing import Optional
+
+import numpy as np
+
+from adapters.text import TextEncoder
+from core.soul import Substrate
+from core.state_vector import StateVector
+from memory.graph import ActionGraph, cosine_similarity
+
+from .llm_gateway import LLMGateway
+
+
+def scout_until_no_novelty(
+    graph: ActionGraph,
+    encoder: TextEncoder,
+    llm_gateway: LLMGateway,
+    substrate: Substrate,
+    state: StateVector,
+    novelty_threshold: float = 0.4,
+    max_iterations: int = 15,
+    max_consecutive_fail: int = 3,
+    seed_pool_size: int = 20,
+    rng: random.Random | None = None,
+) -> list[int]:
+    """V1-style convergence: repeatedly call scout() until LLM saturates.
+
+    Stops после `max_consecutive_fail` consecutive iterations с no novelty
+    OR `max_iterations` reached. Каждый successful scout adds к pool,
+    making subsequent attempts richer. Returns list of new node ids.
+    """
+    new_ids: list[int] = []
+    consecutive_fail = 0
+    for _ in range(max_iterations):
+        nid = scout(
+            graph, encoder, llm_gateway, substrate, state,
+            novelty_threshold=novelty_threshold,
+            n_attempts=1,  # single inner try per iteration
+            seed_pool_size=seed_pool_size, rng=rng,
+        )
+        if nid is None:
+            consecutive_fail += 1
+            if consecutive_fail >= max_consecutive_fail:
+                break
+        else:
+            consecutive_fail = 0
+            new_ids.append(nid)
+    return new_ids
+
+
+def scout(
+    graph: ActionGraph,
+    encoder: TextEncoder,
+    llm_gateway: LLMGateway,
+    substrate: Substrate,
+    state: StateVector,
+    novelty_threshold: float = 0.4,
+    n_attempts: int = 3,
+    seed_pool_size: int = 20,
+    rng: random.Random | None = None,
+) -> Optional[int]:
+    """Generate adjacent thought, add к graph if novel enough.
+
+    Args:
+        novelty_threshold: 1 - cosine к closest existing > threshold
+        n_attempts: retry attempts если LLM produces non-novel
+        seed_pool_size: last N nodes from which seed picked
+
+    Returns new node_id или None.
+    """
+    rng = rng or random.Random()
+    candidates = [
+        n for n in graph.nodes
+        if n.scope != "deleted" and n.embedding is not None and n.text
+    ]
+    if not candidates:
+        return None
+
+    pool = candidates[-seed_pool_size:]
+    for _ in range(n_attempts):
+        seed = rng.choice(pool)
+        prompt = (
+            f'Мысль связана с: «{seed.text}»\n\n'
+            'Выдай другую мысль которая может возникнуть в этом контексте — '
+            'связанную, но в новом направлении. Одной фразой.'
+        )
+        try:
+            response = llm_gateway.chat(
+                user_message=prompt,
+                substrate=substrate,
+                state=state,
+                graph=None,
+                text_encoder=None,
+            )
+        except Exception:
+            continue
+        response = response.strip()
+        if not response:
+            continue
+
+        new_emb = encoder.encode(response)
+        similar = graph.retrieve_similar(new_emb, top_k=1, min_similarity=0.0)
+        closest_sim = similar[0][1] if similar else 0.0
+        novelty = 1.0 - closest_sim
+        if novelty >= novelty_threshold:
+            return encoder.to_graph_node(
+                graph, response,
+                node_type="scout_seed",
+                topic="scout",
+                extras={
+                    "seed_node_id": seed.id,
+                    "novelty": round(novelty, 3),
+                },
+            )
+    return None
+
+
+def sample_in_embedding_space(
+    seed_embedding: list[float] | np.ndarray,
+    n: int = 5,
+    sigma: float = 1.0,
+    novelty_threshold: float = 0.2,
+    max_distance_from_seed: float = 0.6,
+    existing_embeddings: list | None = None,
+    max_attempts: int = 100,
+    rng: np.random.Generator | None = None,
+) -> list[list[float]]:
+    """Sample N novel embedding vectors near a seed — cheap brainstorm, no LLM.
+
+    Perturbs `seed_embedding` with Gaussian noise (scaled by sigma/√dim so
+    the spread is dimension-invariant) and keeps a candidate only if it is:
+      - close enough to the seed — distinct(cand, seed) < max_distance_from_seed
+        (stay in the seed's conceptual region)
+      - novel enough — distinct(cand, e) > novelty_threshold for every e in
+        existing_embeddings AND every already-accepted sample
+
+    distinct(a, b) = 1 − cosine_similarity(a, b). Returns up to `n` unit-
+    normalised vectors (no text — the caller may LLM-decode them later, or
+    use them purely as a novelty pre-filter before falling back к an LLM
+    scout). ~100× cheaper than an LLM scout call.
+
+    Per V1 graph_logic.sample_in_embedding_space — см.
+    V3 merger plan Phase 3a item 4.
+    """
+    rng = rng or np.random.default_rng()
+    seed = np.asarray(seed_embedding, dtype=float)
+    if seed.size == 0:
+        return []
+    seed_norm = float(np.linalg.norm(seed))
+    if seed_norm == 0.0:
+        return []
+    seed = seed / seed_norm
+    dim = seed.size
+    noise_scale = sigma / np.sqrt(dim)
+
+    existing = [np.asarray(e, dtype=float) for e in (existing_embeddings or [])]
+    accepted: list[np.ndarray] = []
+    for _ in range(max_attempts):
+        if len(accepted) >= n:
+            break
+        cand = seed + rng.normal(0.0, noise_scale, size=dim)
+        cand_norm = float(np.linalg.norm(cand))
+        if cand_norm == 0.0:
+            continue
+        cand = cand / cand_norm
+        # Stay in the seed's conceptual region
+        if 1.0 - cosine_similarity(cand, seed) >= max_distance_from_seed:
+            continue
+        # Novel against existing snapshots + already-accepted samples
+        too_close = any(
+            1.0 - cosine_similarity(cand, e) <= novelty_threshold
+            for e in existing + accepted
+        )
+        if too_close:
+            continue
+        accepted.append(cand)
+    return [c.tolist() for c in accepted]
