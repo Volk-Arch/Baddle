@@ -267,6 +267,12 @@ matter (just remove EMA wrappers).
 
 ---
 
+> **Note on a.3 (diffusion lit mapping).** Per 2026-05-16 paradigm
+> correction — **OPTIONAL** (Habr article / paper citation context only,
+> не required для c implementation). a.1+a.2+a.4+a.5 are sufficient
+> derivation surface для direct rewrite. Skip unless documenting for
+> external audience.
+
 ## Workstream a · Theory — FEP в subtractive frame
 
 *Status: Not started. Active — work anytime, gates c. Time: ~10-20ч total
