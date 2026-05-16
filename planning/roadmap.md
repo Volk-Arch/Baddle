@@ -13,7 +13,15 @@
 > 3. **[docs/architecture-rules.md](../docs/architecture-rules.md)** —
 >    10 «как делать» rules (anti-bloat, no procedural orchestration,
 >    substrate primitives instead of stored constants etc.).
-> 4. **[docs/wave-paradigm.md](../docs/wave-paradigm.md)** +
+> 4. **[docs/role-map.md](../docs/role-map.md)** — pipeline (Human →
+>    Wave → LLM → Wave → Human) + component responsibilities.
+> 5. **[docs/autonomy-framing.md](../docs/autonomy-framing.md)** —
+>    substrate's metrics = ITS state; user push = vector. Companion ≠
+>    assistant. Why substrate sometimes сопротивляется.
+> 6. **[docs/protocol-vs-app.md](../docs/protocol-vs-app.md)** +
+>    **[docs/positioning.md](../docs/positioning.md)** — product
+>    positioning (protocol surface vision · AGI/AHI complement framing).
+> 7. **[docs/wave-paradigm.md](../docs/wave-paradigm.md)** +
 >    **[docs/resonance-model.md](../docs/resonance-model.md)** —
 >    wave-organism paradigm detail.
 >
@@ -42,16 +50,17 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       built once). Mobile-responsive (1-column at ≤760px).
 
 **Concept clarity (→ docs/)**
-- [ ] **Role map** — pipeline doc: Human → Wave → LLM → Wave → Human +
-      Wave stores memory + computes metrics. One doc, components explicit.
-- [ ] **Autonomy framing doc** — baddle is autonomous; metrics shown
-      are ITS state, не user's. User's *push* = vector (direction +
-      rhythm — when / how often / в каких бёрстах). Composes с
-      timewave-source. Sharpens companion paradigm.
-- [ ] **Positioning — protocol vs app** — Vision: Baddle = protocol
-      между человеком и any LLM. Near-term: prove value app-form first;
-      protocol = different product surface (must be invisibly-good).
-      Local LLM = feature не compromise (forces substrate to carry value).
+- [x] **Role map** (2026-05-15) — pipeline + component responsibilities.
+      См. [docs/role-map.md](../docs/role-map.md).
+- [x] **Autonomy framing** (2026-05-15) — substrate's metrics = ITS,
+      not user's; user push = vector (direction + rhythm + intensity).
+      Companion ≠ assistant. См.
+      [docs/autonomy-framing.md](../docs/autonomy-framing.md).
+- [x] **Protocol vs app** (2026-05-15) — vision: protocol между
+      человеком и any LLM. Near-term: app-form first, local LLM =
+      feature. См. [docs/protocol-vs-app.md](../docs/protocol-vs-app.md).
+      Companion к existing [docs/positioning.md](../docs/positioning.md)
+      (AGI/AHI «огонь и очаг» framing).
 
 **Testing**
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
