@@ -8,7 +8,7 @@
 | # | Check | Verdict | Observation |
 |---|---|---|---|
 | **P1** | Default-state widening | ✓ PASS | Kernel-bank density bounded ≤ N_axes × 1.0 saturating cap (60s no-input run; cold-start empty banks → density 0.0) |
-| **P2** | Drift cessation (named_state flicker) | ✓ PASS | Median smoothed flips 2-4/60s (5-run sample) ≤ 4 target. Raw flips ~30-50 (paradigm-level chem drift через equidistant anchors at cold-start chem-centroid). EMA smoothing + N-consecutive hysteresis (25 ticks ≈ 5s) masks raw flicker effectively |
+| **P2** | Drift cessation (named_state flicker) | ✓ PASS | Median smoothed flips 0-2/60s (5-run sample) ≤ 4 target — after fuzzy-formula rewrite (40 anchor coords → 8 semantic rules). EMA smoothing + N-consecutive hysteresis (25 ticks ≈ 5s) further mask any residual flicker |
 | **P3** | Layer 3 deletion didn't break tick | ✓ PASS | 1000 ticks @ ~1500 ticks/s, finite state, `stuck_detector` attribute absent |
 | **P4** | Magic threshold count ≤ 5 | ✓ PASS | Paradigm classification thresholds: **0**. Domain calibration: 6. Operational: 4 |
 | **P5** | Net LOC reduction ≥ 500 | ✗ FAIL | Net delta -179 LOC (1039 ins / 1218 del). Major c.6 delete (-451) balanced by doc-rich additions (paradigm explanations + structural reference imports) |
@@ -19,19 +19,21 @@
 
 ## Honest notes на failures / partial
 
-### P2 — fixed (was partial, now passes consistently)
+### P2 — fixed (4-part structural correction)
 
-Initial measurement showed 5-22 smoothed flips/60s vs target ≤4. Root cause: cold-start chem-at-centroid sits в boundary region между equidistant anchors (flow/burnout/apathy/explore all within 0.32-0.46 L2 от default chem).
+Initial measurement showed 5-22 smoothed flips/60s vs target ≤4. Root cause: cold-start chem-at-centroid (0.5, ...) sits в boundary region между equidistant anchors. Four-part structural fix:
 
-**Fixes applied (2026-05-16 P2 patch):**
+1. **`_NAMED_STATE_MASK_WIDTH` derived structurally от anchor geometry** — `mean_nearest_neighbor / 4 ≈ 0.0895`. Sharper Gaussian projection. (Later обsoleted by fix #4.)
 
-1. **`_NAMED_STATE_MASK_WIDTH` derived structurally от anchor geometry** — was `_DEFAULT_KERNEL_WIDTH=0.4` (shared с posterior kernels), now `mean_nearest_neighbor / 4 ≈ 0.0895`. Sharper Gaussian projection → closest anchor dominates clearly (5-6× margin к 2nd at cold-start chem).
+2. **EMA smoothing window extended** — `DEFAULT_EMA_ALPHA = 0.25 → 0.15` (window ~20 ticks ≈ 4s).
 
-2. **EMA smoothing window extended** — `DEFAULT_EMA_ALPHA = 0.25 → 0.15` (window ~20 ticks ≈ 4s vs ~12 ticks ≈ 2.4s). Slower response к chem fluctuations, faster than legitimate state shifts.
+3. **N-consecutive-ticks hysteresis на label commit** — `NAMED_STATE_HYSTERESIS_TICKS = 25` (~5s @ 5Hz). Substrate must show new top-prox anchor для 25 consecutive ticks before label commits. Matches `sync_regime_watcher` pattern.
 
-3. **N-consecutive-ticks hysteresis на label commit** — new pattern (matches `sync_regime_watcher` hysteresis). `NAMED_STATE_HYSTERESIS_TICKS = 25` (~5s @ 5Hz) — substrate must show new top-prox anchor для 25 consecutive ticks before label commits. Kills boundary-residence flicker структурно.
+4. **Fuzzy formula rewrite — anchor table eliminated** (Igor's «формулы отношений» insight). 40 hardcoded chem-coord magic numbers (8 anchors × 5 axes) → 8 semantic Sugeno-style fuzzy rules. Each named state = product of fuzzy memberships («high gain» · «mid arousal» · «high learn» · etc.). Spec consistency verified: all 8 V1 anchors return correct label as argmax. Default chem (0.5, ...) → explore (substrate «wandering без specific engagement»). Margins 1.0-2.2× к 2nd-closest, hysteresis covers rest.
 
-**Verification:** 3 invocations of 5-run health check show median smoothed flips ∈ {2, 3, 4} — all ≤ 4 target. Raw flicker (paradigm-level chem drift) stays ~30-50/60s — paradigm-structural при empty cold-start posteriors, masked by EMA + hysteresis for UI «glance».
+**Verification:** 5-run health check shows median smoothed flips = 0 (most runs show 0 flips). Raw flicker remains paradigm-level diffusion at cold-start chem-centroid; masked by EMA + hysteresis.
+
+**Paradigm killshot:** 40 magic anchor coords → 8 explicit rules. The «what makes substrate в flow vs burnout» definitions теперь readable / auditable / editable. No hidden semantics в numbers.
 
 ### P5 — LOC delta partial
 

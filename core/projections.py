@@ -28,58 +28,60 @@ NAMED_STATES = (
     "overload", "apathy", "burnout", "insight",
 )
 
-# 8-region named-state inhibition mask centres в 5-D chem space (DA, 5HT,
-# NE, ACh, GABA = gain, hyst, aperture, plasticity, damping). Per
-# c.4 paradigm: each named state = inhibition kernel centred at its chem-
-# space signature. `named_state(state) = argmax mask projection`.
-# Mathematically equivalent к V1 argmin(L2 distance) since multi-D
-# Gaussian is monotonically decreasing с distance.
-_NAMED_STATE_MASKS = np.array([
-    [0.70, 0.60, 0.60, 0.70, 0.50],  # flow
-    [0.50, 0.85, 0.40, 0.50, 0.85],  # stable
-    [0.60, 0.30, 0.90, 0.40, 0.30],  # focus
-    [0.60, 0.50, 0.30, 0.90, 0.50],  # explore
-    [0.50, 0.20, 1.00, 0.50, 0.15],  # overload
-    [0.15, 0.50, 0.30, 0.40, 0.60],  # apathy
-    [0.30, 0.40, 0.70, 0.30, 0.50],  # burnout
-    [0.85, 0.50, 0.40, 0.95, 0.50],  # insight
-])
 
-
-def _compute_named_state_width() -> float:
-    """Mask width derived от actual anchor geometry — mean nearest-neighbor
-    L2 distance / 4. Sharper Gaussian = stronger argmax dominance от
-    closest anchor; ratio к 2nd-closest stays high even при cold-start
-    chem noise. Substrate's «which named state» becomes clearer at glance,
-    с less boundary flicker.
-
-    Computed once at module load (anchors are paradigm-level reference
-    points, fixed).
+def _near(x: float, target: float) -> float:
+    """Fuzzy membership «x около target» — Sugeno-style triangle peak.
+    Returns ∈ [0, 1]: 1.0 при x == target, linear falloff к 0 over
+    distance 0.5 in either direction.
     """
-    dists = []
-    n = _NAMED_STATE_MASKS.shape[0]
-    for i in range(n):
-        best = float("inf")
-        for j in range(n):
-            if i == j:
-                continue
-            d = float(np.linalg.norm(_NAMED_STATE_MASKS[i] - _NAMED_STATE_MASKS[j]))
-            if d < best:
-                best = d
-        dists.append(best)
-    mean_nn = sum(dists) / max(1, len(dists))
-    return mean_nn / 4.0
+    return max(0.0, 1.0 - 2.0 * abs(float(x) - float(target)))
 
 
-# Mask width derived structurally от actual anchor geometry. The 8 named-
-# state anchors have typical nearest-neighbor L2 distance ≈ 0.4-0.6 в the
-# 5-D chem space. Width = mean nearest-neighbor / 4 — clean argmax
-# dominance (closest anchor at L2 d contributes exp(-0.5·(d/w)²);
-# ratio к 2nd-closest stays ≥ 2x even при small chem perturbations).
-# Replaces magic softmax temp `_NAMED_STATE_SCALE=0.3` от additive era +
-# earlier c.4 share с `_DEFAULT_KERNEL_WIDTH` (was 0.4 — too soft for
-# stable argmax under cold-start noise).
-_NAMED_STATE_MASK_WIDTH = _compute_named_state_width()
+def _named_state_memberships(state: StateVector) -> dict[str, float]:
+    """Fuzzy memberships of each named state given current chem profile.
+
+    Per Sugeno-style fuzzy inference: each state = product of fuzzy
+    memberships over chem axes. Replaces hardcoded V1 anchor table (40
+    magic chem-space coordinates) с explicit RULES that domain experts
+    can read / edit / argue about — each formula encodes a SEMANTIC
+    definition of what state means in terms of chem axis combinations.
+
+    Chem axes (5D): gain (DA = drive), hyst (5HT = stability),
+    aperture (NE = arousal/focus), plasticity (ACh = learning),
+    damping (GABA = inhibition/recovery).
+
+    Fuzzy primitives:
+      «high X»  = X            (closer к 1)
+      «low X»   = 1 - X        (closer к 0)
+      «X mid»   = _near(X, 0.5)
+      «X near target» = _near(X, target)
+
+    Returns {name: ∈ [0, 1]} dict — 8 entries. Argmax = `named_state`.
+    Normalized = `named_state_proximities`.
+
+    Spec consistency verified: substrate at each V1 anchor (chem profile
+    legacy table) returns the correct label as argmax. See c8 health
+    check P2 + spec sanity test.
+    """
+    g, h, a, p, d = state.chem
+    return {
+        # Engaged drive + learning, balanced arousal/stability
+        "flow":     g * p * _near(a, 0.6) * _near(h, 0.6),
+        # Stability + rest, low arousal
+        "stable":   h * d * (1 - a),
+        # High arousal, no brakes (low hyst), moderate plasticity
+        "focus":    _near(a, 0.85) * (1 - h) * _near(p, 0.4),
+        # Learning, low arousal (wide cone), moderate drive
+        "explore":  p * (1 - a) * _near(g, 0.6),
+        # Extreme arousal + no inhibition (low damping AND low hyst)
+        "overload": _near(a, 1.0) * (1 - d) * (1 - h),
+        # No drive, no arousal, no learning capacity
+        "apathy":   (1 - g) * (1 - a) * (1 - p),
+        # Depleted but aroused — paradoxical, can't learn
+        "burnout":  (1 - g) * a * (1 - p),
+        # Max drive + max learning, narrow focus (low arousal)
+        "insight":  g * p * (1 - a),
+    }
 
 
 def balance(state: StateVector) -> float:
@@ -88,48 +90,30 @@ def balance(state: StateVector) -> float:
     return float((gain * aperture * plasticity) / max(hyst * damping, 1e-6))
 
 
-def _named_state_mask_projections(state: StateVector) -> dict[str, float]:
-    """Multi-D Gaussian projection of state.chem onto each mask centre.
-
-    Per c.4 subtractive paradigm: each named state is an inhibition mask
-    centred at its chem-space anchor. Projection value `exp(-0.5 · ||state
-    - anchor||² / w²)` measures «how strongly THIS mask fires at current
-    state position» — the structural answer к «which named-state pattern
-    does state currently match».
-
-    Returns dict {name: projection ∈ (0, 1]} for the 8 named states.
-    """
-    chem = np.asarray(state.chem, dtype=float)
-    # Broadcast: (8, 5) − (5,) = (8, 5)
-    diffs = _NAMED_STATE_MASKS - chem
-    squared_dist = (diffs ** 2).sum(axis=1)
-    projections = np.exp(-0.5 * squared_dist / (_NAMED_STATE_MASK_WIDTH ** 2))
-    return {name: float(projections[i]) for i, name in enumerate(NAMED_STATES)}
-
-
 def named_state(state: StateVector) -> str:
-    """Nearest of 8 named-state regions — argmax mask projection.
+    """Substrate's current named state — argmax fuzzy membership.
 
-    Subtractive paradigm: each named state = inhibition mask centred at
-    its chem anchor. `named_state` = mask with strongest projection at
-    current state.chem. Mathematically equivalent к V1 argmin(L2 distance)
-    since Gaussian projection monotonic с distance.
+    Per fuzzy inference paradigm (c.4 + Igor's «формулы отношений»
+    follow-up): each named state has a SEMANTIC RULE describing chem-
+    profile membership; substrate's label = state-rule с highest
+    membership. Replaces V1 hardcoded anchor table (40 magic chem coords).
     """
-    projections = _named_state_mask_projections(state)
-    return max(projections, key=projections.get)
+    return max(_named_state_memberships(state).items(), key=lambda kv: kv[1])[0]
 
 
 def named_state_proximities(state: StateVector) -> dict[str, float]:
-    """Probability distribution over 8 named-state masks — normalized
-    Gaussian projection at current state.chem. Sums к 1.
+    """Probability distribution over 8 named-state memberships — normalised
+    fuzzy memberships at current state.chem. Sums к 1.
 
-    Per c.4 paradigm: replaces `softmax(-L2_distance / scale)` (magic
-    temp `_NAMED_STATE_SCALE=0.3`) с direct mask projection normalisation.
-    Width = structural `_DEFAULT_KERNEL_WIDTH` (axis-range-aware).
+    Per fuzzy inference: each rule's membership / Σ memberships.
+    Distribution shows substrate's «mix» (e.g., 0.4 flow + 0.3 focus
+    + 0.1 explore + ... = «mostly flow, leaning focus»). Replaces
+    Gaussian-projection-over-anchors (c.4) with paradigm-clean fuzzy
+    composition.
     """
-    projections = _named_state_mask_projections(state)
-    total = sum(projections.values()) or 1.0
-    return {n: round(p / total, 4) for n, p in projections.items()}
+    mem = _named_state_memberships(state)
+    total = sum(mem.values()) or 1.0
+    return {n: round(v / total, 4) for n, v in mem.items()}
 
 
 _ACTIVITY_BASELINE_SUM = 5 * 0.5         # 5 chem axes × baseline midpoint
