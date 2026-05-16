@@ -74,19 +74,17 @@ def _apply_substrate_delta(substrate: Any, delta: dict, invert: bool = False) ->
 
     invert=True flips target via (1 - target) — used при miss to push
     posteriors к opposite end (e.g. valence 0.65 → 0.35 on miss).
+
+    Kernel-bank absorb (subtractive paradigm — workstream c.2).
     """
     if substrate is None:
         return
-    from core.posteriors import bayesian_update
     for axis_name, target in delta.items():
         p = substrate.posteriors.get(axis_name)
         if p is None:
             continue
         t = 1.0 - float(target) if invert else float(target)
-        p.mean, p.variance = bayesian_update(
-            p.mean, p.variance, t, POSTERIOR_OBS_VAR,
-        )
-        p.evidence_count += 1
+        p.absorb(t)
 
 
 def apply_outcome_hebbian(

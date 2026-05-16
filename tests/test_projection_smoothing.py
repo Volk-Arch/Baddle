@@ -198,7 +198,10 @@ def test_sync_regime_hysteresis_blocks_single_tick_transition():
 
 def test_sync_regime_hysteresis_blocks_brief_excursion():
     """Brief excursion into PROTECT region (fewer than hysteresis ticks) →
-    no transition, pending cleared when state returns к FLOW."""
+    no transition, pending cleared when state returns к FLOW. Wave events
+    accumulate dissonance during overload pin что can independently trigger
+    PROTECT — clear `_recent_events` before the return tick к isolate the
+    hysteresis behaviour from dissonance-count shortcut."""
     from api.runtime import Runtime
     rt = Runtime(auto_load=False)
     overload = _state(da=0.5, hyst=0.2, ne=1.0, ach=0.5, gaba=0.15)
@@ -208,6 +211,9 @@ def test_sync_regime_hysteresis_blocks_brief_excursion():
     for _ in range(brief):
         rt.loop.state = overload
         rt.tick(1)
+    # Clear accumulated dissonance events так that sync_regime computation
+    # depends only on state, not on event-count shortcut к PROTECT.
+    rt._recent_events.clear()
     # Return к neutral
     rt.loop.state = neutral
     rt.tick(1)

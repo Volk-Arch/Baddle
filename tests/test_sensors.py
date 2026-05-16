@@ -1,7 +1,6 @@
 """Sensor stream + posteriors pipeline tests."""
 
 from core.posteriors import (
-    BaddleAxisPosterior,
     SensorCorrelationTracker,
     make_default_posteriors,
 )

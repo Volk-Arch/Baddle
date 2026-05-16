@@ -1,98 +1,36 @@
-"""BaddleAxisPosterior — Bayesian posterior для substrate primitives.
+"""Posteriors module — public API after workstream c.2 rewrite.
 
-См. ../../docs/target-architecture.md § Layer 1 — Mathematical core.
+**As of 2026-05-16:** `BaddleAxisPosterior` (additive Bayesian
+mean/variance per axis) DELETED. Replaced by `SuppressionPosterior`
+(kernel-bank inhibition field) per `docs/diffusion-paradigm.md` § c.2
++ `docs/fep-subtractive-derivation.md` § 7.4.
 
-Substrate axis = `(mean, variance, evidence_count)` — distribution, не stored
-constant. Cold start = median-person prior из `core/median_baddle.json`;
-convergence к personal через online Bayesian update пропорциональный evidence
-quality.
+This module now hosts only paradigm-agnostic primitives:
+- prior loader (`median_baddle.json` → axis priors + sensor weights)
+- sensor correlation tracker (Welford online Pearson r)
+- multi-source aggregation (sensor → weighted observation)
+- `make_default_posteriors` → SuppressionPosterior bank
+- `bias_from_posteriors` → bias-field projection (reads `.mean` compat)
 
-System знает variance → знает где не уверена. Compensation triggers держатся
-conservative при wide CI; tight gate когда posterior сошёлся.
-
-## Math
-
-Gaussian conjugate update (один observation):
-
-    posterior_precision = prior_precision + obs_precision
-    posterior_var       = 1 / posterior_precision
-    posterior_mean      = posterior_var × (prior_mean × prior_prec + obs × obs_prec)
-
-Multi-source aggregation (несколько available sensors → один pseudo-obs):
-
-    obs_mean = Σ w_i × value_i / Σ w_i
-    obs_var  = 1 / Σ w_i
-
-Высокая reliability primary sensor'а (weight ~1.0) → низкая obs_var →
-posterior сужается быстро. Только proxies (weights 0.3-0.6) → высокая
-obs_var → wider CI, evidence накапливается медленнее.
+Removed:
+- `BaddleAxisPosterior` class — replaced by SuppressionPosterior
+- `_AXIS_FLOORS` / `_AXIS_CEILINGS` / `_axis_bounds` — Layer 1 anti-
+  attractor floor (additive frame need); subtractive paradigm makes
+  attractors structurally hard к form, floors redundant
+- `personal_threshold` — derived от BaddleAxisPosterior.safe_ci_width,
+  use direct `posterior.safe_ci_width()` instead
+- `bayesian_update` — Gaussian conjugate, callers refactored к
+  `SuppressionPosterior.absorb(target)` directly
 """
 from __future__ import annotations
 
 import json
-import time
-from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 
-from utils import clamp01
-
-
-# Recovery tracking constants (Slice 0g): how много recovery events
-# нужно для valid personal_τ estimate; max буфер.
-_RECOVERY_MIN_SAMPLES = 3
-_RECOVERY_BUFFER_SIZE = 20
-# Deviation detection — sustained-signal approach (counts consecutive obs):
-_DEVIATION_OBS_SIGMA_HIGH = 2.0    # obs > 2σ from posterior_mean = deviating
-_DEVIATION_OBS_SIGMA_LOW = 1.0     # obs < 1σ = calm
-_DEVIATION_PERSIST_COUNT = 3       # 3 consecutive deviating → entry
-_RECOVERY_PERSIST_COUNT = 3        # 3 consecutive calm → exit
-
-# CLT minimum для switch с prior floor на pure posterior σ.
-# До 30 observations posterior variance estimate ненадёжный.
-_CLT_MIN_EVIDENCE = 30
-
-
-# ── Anti-attractor-capture Layer 1: structural floors per axis ──────────────
-#
-# Substrate's posteriors are CONSTRAINED below — even sustained pathological
-# input cannot push axis к zero. Floors load-bearing per companion paradigm
-# (wave-paradigm.md § Anti-attractor-capture): «Baddle structurally retains
-# minimum engagement / damping capacity / valence / oscillation» regardless
-# of input. Prevents naive Hebbian entrainment в depression / rumination /
-# anxiety spirals. Floors slightly above zero — leave room для legit low-
-# state observation, но guarantee fall-through impossible.
-#
-# burnout — асимметричный: ceiling instead of floor (cannot fully burn out
-# structurally — companion holds own perspective).
-_AXIS_FLOORS = {
-    "gain":       0.20,  # DA — minimum engagement, never apathetic-frozen
-    "hyst":       0.10,  # 5HT — minimum stability buffer
-    "aperture":   0.15,  # NE — minimum arousal floor
-    "plasticity": 0.10,  # ACh — minimum learning capacity
-    "damping":    0.20,  # GABA — minimum inhibitory room для novelty
-    "valence":    0.20,  # affect floor — response tone never fully collapses
-    "agency":     0.10,  # never fully helpless
-    "burnout":    0.0,   # asymmetric — can be healthy zero
-}
-_AXIS_CEILINGS = {
-    "gain":       1.0,
-    "hyst":       1.0,
-    "aperture":   1.0,
-    "plasticity": 1.0,
-    "damping":    1.0,
-    "valence":    1.0,
-    "agency":     1.0,
-    "burnout":    0.80,  # cannot structurally fully burn out (Layer 1 anti-capture)
-}
-
-
-def _axis_bounds(axis_name: str) -> tuple[float, float]:
-    """Return (floor, ceiling) for an axis. Defaults (0, 1) if unmapped."""
-    return (_AXIS_FLOORS.get(axis_name, 0.0), _AXIS_CEILINGS.get(axis_name, 1.0))
 
 # CLT minimum для switch с literature prior на observed correlation.
 # До 30 paired observations Pearson r estimate ненадёжный.
@@ -193,35 +131,6 @@ def effective_sensor_weight(
     return max(prior, abs(corr))
 
 
-# ── Bayesian update primitive ──────────────────────────────────────────────
-
-
-def bayesian_update(
-    prior_mean: float, prior_var: float,
-    obs: float, obs_var: float,
-    mean_bounds: tuple[float, float] = (0.0, 1.0),
-) -> tuple[float, float]:
-    """Gaussian conjugate update. Posterior precision = sum of precisions.
-
-    Mean clamped к bounds (default [0, 1]) — chem/aux posteriors map к bias
-    field, which пушит state. Без clamp посteriors могли drift к
-    arbitrary high values (например engagement_signal=0.7 sustained →
-    mean creeps к 0.7, plus outlier observations) → bias > 1 → Langevin
-    equilibrium amplifies + Hebbian runaway → saturation. Bounded mean
-    keeps physiology meaningful.
-    """
-    if prior_var <= 0 or obs_var <= 0:
-        return prior_mean, prior_var
-    prior_prec = 1.0 / prior_var
-    obs_prec = 1.0 / obs_var
-    new_prec = prior_prec + obs_prec
-    new_var = 1.0 / new_prec
-    new_mean = new_var * (prior_mean * prior_prec + obs * obs_prec)
-    lo, hi = mean_bounds
-    new_mean = max(lo, min(hi, new_mean))
-    return new_mean, new_var
-
-
 # ── Online correlation tracker (Open Q #6) ────────────────────────────────
 
 
@@ -230,7 +139,7 @@ class SensorCorrelationTracker:
     """Welford online Pearson correlation между всеми sensor pairs.
 
     Resolution Open Q #6: proxy weights derived from observed correlation
-    вместо free literature prior.
+    вместо free literature prior. Paradigm-agnostic — survives c rewrite.
     """
     n: dict = field(default_factory=dict)
     mean_a: dict = field(default_factory=dict)
@@ -311,30 +220,6 @@ class SensorCorrelationTracker:
         )
 
 
-# ── Personal threshold derivation ─────────────────────────────────────────
-
-
-def personal_threshold(
-    posterior: "BaddleAxisPosterior",
-    fallback: float,
-    direction: str = "below",
-    min_evidence: int = _CLT_MIN_EVIDENCE,
-    spread_k: float = 0.5,
-) -> float:
-    """Personal-derived "below/above typical" threshold для capacity gates.
-
-    Identity (returns `fallback`) до evidence_count >= CLT minimum.
-    """
-    if posterior is None or posterior.evidence_count < min_evidence:
-        return float(fallback)
-    spread = float(spread_k) * posterior.safe_ci_width()
-    if direction == "above":
-        threshold = posterior.mean + spread
-    else:
-        threshold = posterior.mean - spread
-    return clamp01(threshold)
-
-
 # ── Multi-source aggregation ──────────────────────────────────────────────
 
 
@@ -343,7 +228,7 @@ def aggregate_multi_source(
     axis_name: str,
     correlation_tracker: Optional[SensorCorrelationTracker] = None,
 ) -> Optional[tuple[float, float]]:
-    """Weighted aggregate observations → (obs, obs_var) для Bayesian update.
+    """Weighted aggregate observations → (obs, obs_var) for SuppressionPosterior.
 
     Returns:
         (obs_mean, obs_var) если хотя бы один sensor с positive weight для axis;
@@ -368,205 +253,6 @@ def aggregate_multi_source(
     return weighted_sum / total_weight, 1.0 / total_weight
 
 
-# ── BaddleAxisPosterior — substrate primitive с posterior ──────────────────
-
-
-@dataclass
-class BaddleAxisPosterior:
-    """Substrate primitive держит Bayesian posterior `(mean, var, evidence)`.
-
-    Cold start: `BaddleAxisPosterior.from_prior(axis_name)` — median-person из
-    `core/median_baddle.json`. Update: `state.update(observations)` —
-    online Bayesian с multi-source weighted aggregation.
-
-    Self-knowledge: `state.is_confident(threshold)` показывает сходимость.
-
-    Tracks recovery τ — медианное время от deviation event до возврата.
-    """
-    mean: float
-    variance: float
-    evidence_count: int = 0
-    axis_name: str = ""
-    _prior_mean: float = 0.5
-    _prior_var: float = 1.0
-    _is_deviated: bool = False
-    _deviation_start_ts: Optional[float] = None
-    _consecutive_deviating: int = 0
-    _consecutive_calm: int = 0
-    _recovery_durations: deque = field(
-        default_factory=lambda: deque(maxlen=_RECOVERY_BUFFER_SIZE)
-    )
-
-    @classmethod
-    def from_prior(cls, axis_name: str) -> "BaddleAxisPosterior":
-        """Cold-start с median-person prior."""
-        m, v = get_axis_prior(axis_name)
-        return cls(
-            mean=m, variance=v, evidence_count=0, axis_name=axis_name,
-            _prior_mean=m, _prior_var=v,
-        )
-
-    def update(
-        self, observations: dict, ts: Optional[float] = None,
-        tracker: Optional["SensorCorrelationTracker"] = None,
-    ) -> bool:
-        """Online Bayesian update от multi-source observations.
-
-        Posterior mean clamped к axis-specific floor/ceiling (Layer 1 anti-
-        attractor — substrate structurally cannot descend below floor even
-        with sustained pathological input).
-
-        Returns True если хотя бы один sensor применился.
-        """
-        agg = aggregate_multi_source(observations, self.axis_name, tracker)
-        if agg is None:
-            return False
-        obs_mean, obs_var = agg
-        wall_ts = ts if ts is not None else time.time()
-        self._track_recovery(obs_mean, wall_ts)
-        floor, ceil = _axis_bounds(self.axis_name)
-        self.mean, self.variance = bayesian_update(
-            self.mean, self.variance, obs_mean, obs_var,
-            mean_bounds=(floor, ceil),
-        )
-        self.evidence_count += 1
-        return True
-
-    def decay_toward_prior(self, rate: float = 1e-5) -> None:
-        """Layer 2 anti-attractor anchor — slow drift mean toward median
-        prior baseline. Counterbalances Bayesian update which pulls к
-        observations: if observations sparse / aligned с pathological state,
-        decay provides «gravitational pull» back к healthy baseline.
-
-        Per spec (wave-paradigm.md): «slow enough что legitimate owner
-        pattern changes integrate over weeks, не fights genuine life shifts».
-        At rate=1e-5/tick with 5Hz auto-tick → half-life ~4h. Subtle drift,
-        не aggressive overwrite. Floor/ceiling enforced.
-        """
-        if rate <= 0:
-            return
-        self.mean += (self._prior_mean - self.mean) * rate
-        floor, ceil = _axis_bounds(self.axis_name)
-        self.mean = max(floor, min(ceil, self.mean))
-
-    def _track_recovery(self, obs_value: float, ts: float) -> None:
-        """Sustained-signal state machine: calm → deviated → calm.
-
-        Uses prior sigma как fixed reference scale (не posterior sigma который
-        shrinks с evidence). Deviation от prior baseline detected consistently
-        regardless того сколько evidence накопилось.
-
-        Counts consecutive observations:
-        - |obs - prior_mean| > 2σ_prior → consecutive_deviating++
-        - |obs - prior_mean| < 1σ_prior → consecutive_calm++
-
-        Entry: 3 consecutive deviating obs (sustained perturbation).
-        Exit: 3 consecutive calm obs (sustained recovery).
-        """
-        sigma = self._prior_var ** 0.5
-        if sigma <= 1e-9:
-            return
-        obs_dev = abs(obs_value - self._prior_mean) / sigma
-        if obs_dev > _DEVIATION_OBS_SIGMA_HIGH:
-            self._consecutive_deviating += 1
-            self._consecutive_calm = 0
-        elif obs_dev < _DEVIATION_OBS_SIGMA_LOW:
-            self._consecutive_calm += 1
-            self._consecutive_deviating = 0
-        if (not self._is_deviated and
-                self._consecutive_deviating >= _DEVIATION_PERSIST_COUNT):
-            self._is_deviated = True
-            self._deviation_start_ts = ts
-        elif (self._is_deviated and
-              self._consecutive_calm >= _RECOVERY_PERSIST_COUNT):
-            if self._deviation_start_ts is not None:
-                duration = ts - self._deviation_start_ts
-                if duration > 0:
-                    self._recovery_durations.append(duration)
-            self._is_deviated = False
-            self._deviation_start_ts = None
-
-    @property
-    def personal_tau_s(self) -> Optional[float]:
-        """Median recovery time in seconds. None пока меньше N samples."""
-        if len(self._recovery_durations) < _RECOVERY_MIN_SAMPLES:
-            return None
-        sorted_durs = sorted(self._recovery_durations)
-        return sorted_durs[len(sorted_durs) // 2]
-
-    @property
-    def ci_width(self) -> float:
-        """95% CI width ≈ 2 × √variance (raw posterior). Для consumer-facing
-        decision gates предпочитайте `safe_ci_width()`."""
-        return 2.0 * (self.variance ** 0.5)
-
-    def safe_ci_width(
-        self, k: float = 2.0, clt_min_evidence: int = _CLT_MIN_EVIDENCE,
-    ) -> float:
-        """Compensation gate δ = max(k × σ_personal, k × σ_prior) до CLT minimum.
-
-        Первые ~30 observations posterior variance estimate ненадёжный (CLT
-        requires ≥30 для normal approximation). Без floor early variance может
-        случайно shrink → overconfident decisions на маленькой выборке.
-        """
-        posterior_ci = k * (self.variance ** 0.5)
-        if self.evidence_count >= clt_min_evidence:
-            return posterior_ci
-        prior_ci = k * (self._prior_var ** 0.5)
-        return max(posterior_ci, prior_ci)
-
-    def is_confident(self, threshold: float = 0.1) -> bool:
-        """CI узкий enough для personal-aware decisions?"""
-        return self.safe_ci_width() < threshold
-
-    def deviation(self, current: float) -> float:
-        """dev = (current - posterior_mean), signed."""
-        return float(current) - self.mean
-
-    def normalized_deviation(self, current: float) -> float:
-        """dev в единицах personal σ. |normalized_deviation| > 2 = outlier."""
-        sigma = self.variance ** 0.5
-        if sigma <= 1e-9:
-            return 0.0
-        return (float(current) - self.mean) / sigma
-
-    def to_dict(self) -> dict:
-        out = {
-            "mean": self.mean,
-            "variance": self.variance,
-            "evidence_count": self.evidence_count,
-            "axis_name": self.axis_name,
-            "_prior_mean": self._prior_mean,
-            "_prior_var": self._prior_var,
-        }
-        if self._recovery_durations:
-            out["_recovery_durations"] = list(self._recovery_durations)
-        return out
-
-    @classmethod
-    def from_dict(cls, d: dict) -> "BaddleAxisPosterior":
-        state = cls(
-            mean=float(d.get("mean", 0.5)),
-            variance=float(d.get("variance", 1.0)),
-            evidence_count=int(d.get("evidence_count", 0)),
-            axis_name=str(d.get("axis_name", "")),
-            _prior_mean=float(d.get("_prior_mean", 0.5)),
-            _prior_var=float(d.get("_prior_var", 1.0)),
-        )
-        # Clamp legacy saves к Layer 1 floors (saved values from older
-        # builds may violate constraints — heal on load).
-        floor, ceil = _axis_bounds(state.axis_name)
-        state.mean = max(floor, min(ceil, state.mean))
-        recovery = d.get("_recovery_durations") or []
-        if isinstance(recovery, list):
-            for dur in recovery[-_RECOVERY_BUFFER_SIZE:]:
-                try:
-                    state._recovery_durations.append(float(dur))
-                except (TypeError, ValueError):
-                    continue
-        return state
-
-
 # ── Posteriors → Bias field (для energy landscape) ────────────────────────
 
 
@@ -578,6 +264,11 @@ def bias_from_posteriors(posteriors: dict) -> np.ndarray:
 
     Returns array shape (StateVector.n_units(),).
     Posteriors dict keys что отсутствуют → 0 для that slot.
+
+    Reads `posterior.mean` compat property — works с SuppressionPosterior
+    (weighted-mean of kernel bank) so no change needed на projection side
+    после c.2 rewrite. c.5 may rewrite this fundamentally если subtractive
+    «bias» concept differs.
     """
     from .state_vector import CHEM_AXES, AUX_AXES, StateVector
     bias = np.zeros(StateVector.n_units())
@@ -588,9 +279,16 @@ def bias_from_posteriors(posteriors: dict) -> np.ndarray:
 
 
 def make_default_posteriors() -> dict:
-    """Build dict с posteriors для всех chem + aux axes, cold-start от prior."""
+    """Build dict с posteriors для всех chem + aux axes, cold-start от prior.
+
+    Workstream c.2: returns SuppressionPosterior bank (kernel-bank inhibition
+    field per axis), replacing the old BaddleAxisPosterior (additive
+    Bayesian mean/variance). Same dict shape; same `.mean` / `.variance` /
+    `.evidence_count` external read API; absorb-semantic для observations.
+    """
     from .state_vector import CHEM_AXES, AUX_AXES
+    from .suppression_posterior import SuppressionPosterior
     return {
-        name: BaddleAxisPosterior.from_prior(name)
+        name: SuppressionPosterior.from_prior(name)
         for name in CHEM_AXES + AUX_AXES
     }

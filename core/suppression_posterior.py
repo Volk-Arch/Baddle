@@ -142,6 +142,14 @@ class SuppressionPosterior:
         self._evidence_count += 1
         return True
 
+    def absorb(self, observation: float) -> None:
+        """Public: absorb one direct observation into the kernel bank
+        (bypass sensor weighting — used by chat_feedback / goals / other
+        callers с already-resolved scalar target). Bumps evidence_count.
+        """
+        self._absorb_observation(float(observation))
+        self._evidence_count += 1
+
     def _absorb_observation(self, obs: float) -> None:
         """Strengthen nearest kernel или add fresh kernel at `obs`."""
         merge_distance = self._merge_k * self.kernel_width
@@ -218,6 +226,16 @@ class SuppressionPosterior:
             return self._prior_centre
         return float(np.dot(self.kernel_weights, self.kernel_centres) / total_w)
 
+    @mean.setter
+    def mean(self, value: float) -> None:
+        """Collapse kernel bank к a single dominant kernel at `value` —
+        paradigm-compatible shorthand для «substrate is now expecting this
+        position». Used by tests + intervention machinery (counter_wave
+        bias_offset). Equivalent semantically к «replace learned
+        inhibition pattern with one peaked at value»."""
+        self.kernel_centres = np.array([float(value)])
+        self.kernel_weights = np.array([_INITIAL_PRIOR_WEIGHT])
+
     @property
     def variance(self) -> float:
         """Weighted-variance of kernel positions + intrinsic kernel
@@ -236,15 +254,41 @@ class SuppressionPosterior:
         # Total variance = scatter of kernel centres + each kernel's own width²
         return centre_var + self.kernel_width ** 2
 
+    @variance.setter
+    def variance(self, value: float) -> None:
+        """Set kernel_width = √value — paradigm-compatible shorthand для
+        «substrate's uncertainty on this axis is √value». Assumes single-
+        kernel case (centre_var=0 → variance = width²). Multi-kernel
+        callers should set `kernel_width` directly."""
+        self.kernel_width = math.sqrt(max(float(value), 1e-12))
+
     @property
     def evidence_count(self) -> int:
         """# of `update()` calls applied. Compat с BaddleAxisPosterior."""
         return self._evidence_count
 
+    @evidence_count.setter
+    def evidence_count(self, value: int) -> None:
+        """Direct write — used by callers что bump count outside `update()`
+        (chat_feedback, goals before refactor — kept available for migration)."""
+        self._evidence_count = int(value)
+
     @property
     def kernel_count(self) -> int:
         """Subtractive-paradigm-specific: # of active kernels в bank."""
         return int(self.kernel_centres.size)
+
+    @property
+    def _prior_mean(self) -> float:
+        """Compat alias — BaddleAxisPosterior had `_prior_mean`; here it
+        maps к `_prior_centre` (subtractive paradigm — prior IS a kernel
+        position, не Bayesian mean parameter)."""
+        return self._prior_centre
+
+    def is_confident(self, threshold: float = 0.1) -> bool:
+        """CI узкий enough для personal-aware decisions? Compat
+        с BaddleAxisPosterior."""
+        return self.safe_ci_width() < threshold
 
     def safe_ci_width(
         self, k: float = 2.0, clt_min_evidence: int = 30,

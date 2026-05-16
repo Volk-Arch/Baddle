@@ -3,6 +3,10 @@
 Per `docs/resonance-model.md` § Конус как резонатор:
 - Q-factor = precision × coherence
 - Aperture = geometric cone width (NE-driven)
+
+Post-c.2: SuppressionPosterior replaces BaddleAxisPosterior. Tests
+build posteriors via single-kernel banks с specific kernel_width к
+control variance compat property.
 """
 
 from __future__ import annotations
@@ -11,13 +15,36 @@ import math
 
 import numpy as np
 
-from core.posteriors import BaddleAxisPosterior
 from core.projections import (
     aperture_radians,
     posterior_confidence,
     q_factor,
 )
 from core.state_vector import StateVector
+from core.suppression_posterior import SuppressionPosterior
+
+
+def _posterior(
+    mean: float = 0.5,
+    variance: float = 0.001,
+    evidence_count: int = 100,
+    axis_name: str = "gain",
+) -> SuppressionPosterior:
+    """Build SuppressionPosterior с single kernel that produces target
+    (mean, variance) via .mean / .variance compat properties.
+
+    Single kernel: centre scatter = 0, so variance == kernel_width².
+    """
+    width = math.sqrt(max(variance, 1e-12))
+    return SuppressionPosterior(
+        kernel_centres=np.array([mean]),
+        kernel_weights=np.array([1.0]),
+        kernel_width=width,
+        axis_name=axis_name,
+        _evidence_count=evidence_count,
+        _prior_centre=0.5,
+        _prior_width=0.2,
+    )
 
 
 # ── posterior_confidence ──────────────────────────────────────────────────
@@ -28,20 +55,14 @@ def test_posterior_confidence_none_returns_zero():
 
 
 def test_posterior_confidence_wide_ci_low_confidence():
-    p = BaddleAxisPosterior(
-        mean=0.5, variance=0.5, evidence_count=100,
-        axis_name="gain", _prior_mean=0.5, _prior_var=0.04,
-    )
+    p = _posterior(variance=0.5)
     conf = posterior_confidence(p)
     # variance 0.5 → CI width ~1.4 → confidence clamped к 0
     assert conf < 0.1
 
 
 def test_posterior_confidence_tight_ci_high():
-    p = BaddleAxisPosterior(
-        mean=0.5, variance=0.001, evidence_count=100,
-        axis_name="gain", _prior_mean=0.5, _prior_var=0.04,
-    )
+    p = _posterior(variance=0.001)
     conf = posterior_confidence(p)
     # variance 0.001 → CI width ~0.06 → confidence ~0.94
     assert conf > 0.8
@@ -49,13 +70,10 @@ def test_posterior_confidence_tight_ci_high():
 
 def test_posterior_confidence_pre_clt_uses_floor():
     """Pre-CLT (evidence < 30), `safe_ci_width` floors к prior CI."""
-    p = BaddleAxisPosterior(
-        mean=0.5, variance=0.001, evidence_count=5,
-        axis_name="gain", _prior_mean=0.5, _prior_var=0.04,
-    )
+    p = _posterior(variance=0.001, evidence_count=5)
     conf = posterior_confidence(p)
-    # prior_var=0.04, prior σ=0.2, prior CI=0.4 → confidence ~0.6
-    # Even though posterior var tiny, safe_ci_width returns prior CI
+    # prior_width=0.2, prior CI=0.4 → confidence ~0.6
+    # Even though posterior tiny, safe_ci_width returns prior CI
     assert conf < 0.7
 
 
@@ -69,19 +87,13 @@ def test_q_factor_empty_posteriors_returns_zero():
 
 def test_q_factor_zero_phases_returns_zero():
     # No phases → coherence undefined, returns 0
-    posteriors = {"gain": BaddleAxisPosterior(
-        mean=0.5, variance=0.001, evidence_count=100,
-        axis_name="gain", _prior_mean=0.5, _prior_var=0.04,
-    )}
+    posteriors = {"gain": _posterior(variance=0.001)}
     assert q_factor(posteriors, np.array([])) == 0.0
 
 
 def test_q_factor_high_precision_high_coherence():
     """Tight posterior + locked phases → Q close к 1."""
-    posteriors = {"gain": BaddleAxisPosterior(
-        mean=0.5, variance=0.001, evidence_count=100,
-        axis_name="gain", _prior_mean=0.5, _prior_var=0.04,
-    )}
+    posteriors = {"gain": _posterior(variance=0.001)}
     # All-zero phases → perfect coherence (R=1)
     body = np.zeros(3)
     tw = np.zeros(3)
@@ -91,10 +103,7 @@ def test_q_factor_high_precision_high_coherence():
 
 def test_q_factor_high_precision_low_coherence():
     """Confident posterior но scattered phases → low Q."""
-    posteriors = {"gain": BaddleAxisPosterior(
-        mean=0.5, variance=0.001, evidence_count=100,
-        axis_name="gain", _prior_mean=0.5, _prior_var=0.04,
-    )}
+    posteriors = {"gain": _posterior(variance=0.001)}
     # Phases scattered around circle → R near 0
     body = np.array([0.0, 2 * math.pi / 3, 4 * math.pi / 3])
     q = q_factor(posteriors, body)
@@ -102,10 +111,7 @@ def test_q_factor_high_precision_low_coherence():
 
 
 def test_q_factor_clamped_to_unit():
-    posteriors = {"gain": BaddleAxisPosterior(
-        mean=0.5, variance=0.0001, evidence_count=1000,
-        axis_name="gain", _prior_mean=0.5, _prior_var=0.04,
-    )}
+    posteriors = {"gain": _posterior(variance=0.0001, evidence_count=1000)}
     body = np.zeros(3)
     q = q_factor(posteriors, body)
     assert 0.0 <= q <= 1.0
@@ -114,14 +120,8 @@ def test_q_factor_clamped_to_unit():
 def test_q_factor_uses_primary_axis_kwarg():
     """primary_axis selects which posterior contributes precision."""
     posteriors = {
-        "gain": BaddleAxisPosterior(
-            mean=0.5, variance=0.5, evidence_count=100,
-            axis_name="gain", _prior_mean=0.5, _prior_var=0.04,
-        ),  # low precision
-        "aperture": BaddleAxisPosterior(
-            mean=0.5, variance=0.001, evidence_count=100,
-            axis_name="aperture", _prior_mean=0.5, _prior_var=0.04,
-        ),  # high precision
+        "gain": _posterior(variance=0.5, axis_name="gain"),   # low precision
+        "aperture": _posterior(variance=0.001, axis_name="aperture"),  # high
     }
     body = np.zeros(3)
     q_gain = q_factor(posteriors, body, primary_axis="gain")
@@ -199,17 +199,18 @@ def test_runtime_state_snapshot_exposes_q_factor_and_aperture():
 
 
 def test_runtime_q_factor_drops_when_state_scattered():
-    """Manipulate body phases — Q should drop with scattered phases."""
+    """Manipulate body phases — Q should drop with scattered phases.
+
+    Post-c.2: posteriors are SuppressionPosterior — replace «gain» entry
+    с a single-kernel bank tuned для high precision (tight kernel width).
+    """
     from api.runtime import Runtime
     rt = Runtime(auto_load=False)
-    # Pin timewaves к a coherent (all-zero) phase state. q_factor() blends
-    # body + timewave phases, so without this the test is at the mercy of
-    # wall-clock timewave phases — a timewave sum pointing against the body
-    # can invert the ordering (flaky). t_seconds=0 → phases() == [0, 0, 0].
     rt.substrate.timewaves.t_seconds = 0.0
-    # Sharpen primary posterior — fix precision high
-    rt.substrate.posteriors["gain"].variance = 0.001
-    rt.substrate.posteriors["gain"].evidence_count = 100
+    # Replace gain posterior с tight-kernel SuppressionPosterior (precision high)
+    rt.substrate.posteriors["gain"] = _posterior(
+        variance=0.001, evidence_count=100, axis_name="gain",
+    )
 
     # Coherent phases — high Q
     rt.loop.state.body[:] = 0.0

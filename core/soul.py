@@ -19,20 +19,21 @@ from .cortical_resonator import CorticalResonator
 from .couplings import CouplingMatrix
 from .phase_dynamics import PhaseDynamics
 from .phase_memory import PhaseMemory
-from .posteriors import BaddleAxisPosterior, make_default_posteriors
+from .posteriors import make_default_posteriors
 from .state_vector import StateVector
+from .suppression_posterior import SuppressionPosterior
 from .timewaves import TimeWaves
 from .wave_observer import WaveObserver
 
 
-SOUL_VERSION = "0.3"  # bumped — added cortical_resonator section (V1 N=64 port)
+SOUL_VERSION = "0.4"  # bumped — c.2 swap к SuppressionPosterior bank
 
 
 @dataclass
 class Substrate:
     """Все substrate structural params — single source of truth для soul file."""
 
-    posteriors: dict[str, BaddleAxisPosterior]
+    posteriors: dict[str, SuppressionPosterior]
     couplings: CouplingMatrix
     phase_dynamics: PhaseDynamics
     wave_observer: WaveObserver
@@ -98,7 +99,7 @@ class Substrate:
                 f"Soul version mismatch: file={version!r}, current={SOUL_VERSION!r}"
             )
         posteriors = {
-            name: BaddleAxisPosterior.from_dict(p_data)
+            name: SuppressionPosterior.from_dict(p_data)
             for name, p_data in d.get("posteriors", {}).items()
         }
         phase_memory = PhaseMemory.from_dict(d.get("phase_memory", {}))

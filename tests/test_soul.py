@@ -7,7 +7,6 @@ import numpy as np
 
 from core.couplings import CouplingMatrix
 from core.phase_dynamics import PhaseDynamics
-from core.posteriors import BaddleAxisPosterior
 from core.soul import SOUL_VERSION, Substrate
 from core.state_vector import StateVector
 from core.wave_observer import WaveObserver

@@ -11,14 +11,15 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from core.posteriors import BaddleAxisPosterior, SensorCorrelationTracker
+from core.posteriors import SensorCorrelationTracker
+from core.suppression_posterior import SuppressionPosterior
 
 from .stream import SensorReading
 
 
 def update_posteriors_from_reading(
     reading: SensorReading,
-    posteriors: dict[str, BaddleAxisPosterior],
+    posteriors: dict[str, SuppressionPosterior],
     tracker: SensorCorrelationTracker | None = None,
 ) -> dict[str, bool]:
     """Apply one reading через aggregate_multi_source к each posterior.
@@ -36,7 +37,7 @@ def update_posteriors_from_reading(
 
 def update_posteriors_from_stream(
     readings: Iterable[SensorReading],
-    posteriors: dict[str, BaddleAxisPosterior],
+    posteriors: dict[str, SuppressionPosterior],
     tracker: SensorCorrelationTracker | None = None,
 ) -> int:
     """Process iterable of readings. Returns count where any axis updated."""
