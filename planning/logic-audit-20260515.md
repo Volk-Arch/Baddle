@@ -42,7 +42,30 @@ clarity/simplification opportunities, не functional bugs.
 
 ## Findings
 
-### A. `Runtime.tick()` is a 450-LOC procedural orchestrator
+### A. `Runtime.tick()` is a 450-LOC procedural orchestrator  ✅ DONE 2026-05-15 (`3664204`)
+
+**Shipped:** 7 sub-loops extracted as subsystem `maybe_*` hooks. Tick
+keeps the orchestration sequence; subsystems own gating + side-effects.
+
+- `process.curiosity.maybe_scout(rt)`
+- `process.idea_pool.maybe_cultivate_autonomous(rt)`
+- `process.rem_cycle.maybe_run(rt)`
+- `process.goals.maybe_check_deadlines(rt)`
+- `core.anti_attractor.maybe_layer3_disrupt(rt, n_events)`
+- `process.long_period_observer.maybe_tick(rt)`
+- `process.sync_regime_watcher.maybe_detect_change(rt)` *(new module)*
+
+Tick body: 450 → 254 LOC. Runtime total: 3332 → 2781 (-551, -17%).
+Note: did **not** create `process/tick_step.py` per the original
+sketch — instead each `maybe_*` lives с its subsystem, which is more
+paradigm-coherent (each module owns its concern). Tick stays the thin
+sequencer на Runtime.
+
+---
+
+### A. *(original assessment)*
+
+
 
 Lines 748-1197. The body is a sequence of conditional triggers (LLM
 scout / idea cultivation / HRV surprise / goal deadlines / REM /
@@ -103,7 +126,13 @@ Lines 3125-3325. Hand-built dict of ~40 keys. **Already в roadmap as
 Not re-stating; flagging как top priority for the unifying refactor.
 
 ### D. `Runtime.emissions()` + `_EMISSION_GRAPH_TYPES` + `_EMISSION_KIND_SALIENCE`
-   + `_emission_salience()` + `_stage_observation_draft()` = 200 LOC
+   + `_emission_salience()` + `_stage_observation_draft()` = 200 LOC  ✅ DONE 2026-05-15 (`8744971`)
+
+Extracted к `process/emissions.py`. Constants module-level; `collect(rt, …)`
++ `stage_observation_draft(rt, obs)` take rt as param. Runtime keeps thin
+delegate methods. Originally batched с F + G в one commit.
+
+
 
 Lines 2880-3082. The «emissions» concept (substrate's outward voice)
 is **conceptually self-contained** but currently sits на Runtime as
@@ -125,7 +154,15 @@ a class-method + classvars block.
 **Quick win value:** ~200 LOC out of runtime.py, single-file move,
 no API change.
 
-### E. Workspace wrappers — partial bloat
+### E. Workspace wrappers — partial bloat  ✅ DONE 2026-05-15 (`0f32aba`)
+
+`discard_draft` + `pending_drafts` dropped from Runtime — pure pass-throughs
+к workspace.* без value-add. `stage_draft` + `commit_draft` kept (embedding
++ phase-tagging — real Runtime concern). Added `memory.workspace.pending_json`
+helper для callers. Pattern теперь explicit: Runtime owns ONLY embed/phase-tag
+wrappers, everything else direct.
+
+
 
 Lines 2825-2878. Four methods:
 - `stage_draft` — adds **embedding** before delegating. **Value-add: yes.**
@@ -141,7 +178,13 @@ Update callers (app.py:1127, app.py:1176, tests/test_workspace.py
 DX value. Decide explicitly: «keep all 4 for symmetry» OR «keep only
 encoding-related wrappers».
 
-### F. `Runtime.idea_pool` + `_pick_pool_seed` + `cultivate_idea` (150 LOC)
+### F. `Runtime.idea_pool` + `_pick_pool_seed` + `cultivate_idea` (150 LOC)  ✅ DONE 2026-05-15 (`8744971`)
+
+Extracted к `process/idea_pool.py`: `cultivate(rt, …)`, `pool(rt, …)`,
+`pick_seed(rt)`, `maybe_cultivate_autonomous(rt)` (the last per-tick
+hook added в commit A `3664204`). Runtime keeps thin delegates.
+
+
 
 Lines 1448-1588. Candidate J landed это feature directly on Runtime.
 The logic isn't Runtime-specific — it's «autonomous picker over graph
@@ -150,7 +193,12 @@ nodes of type raw_idea». Could live в `process/idea_pool.py`.
 **Refactor sketch (small, ~1h):** extract к `process/idea_pool.py`
 similar к scout/pump pattern. ~150 LOC out of runtime.py.
 
-### G. Auto-save + auto-tick background daemons на Runtime
+### G. Auto-save + auto-tick background daemons на Runtime  ✅ DONE 2026-05-15 (`8744971`)
+
+Extracted к `api/daemons.py`. Thread lifecycle still owned by Runtime
+(_save_thread / _tick_thread fields), but start/stop logic moves out.
+
+
 
 Lines 538-575 (save daemon) + 1589-1638 (tick daemon). Threading
 plumbing on the Runtime class. Not really Runtime concern.
