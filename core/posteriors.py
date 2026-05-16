@@ -27,6 +27,7 @@ Removed:
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -222,6 +223,48 @@ class SensorCorrelationTracker:
         )
 
 
+# ── Sensor value normalisation ────────────────────────────────────────────
+#
+# Sensor readings emit в native units (raw ms, ratios, counts). Posteriors
+# expect normalised values в chem-axis range [0, 1]. Pre-aggregation
+# normalisation prevents kernels from forming at out-of-range positions
+# (e.g. hrv_rmssd=30ms leaked к kernel @ chem=30 — out of [0, 1.5] clamp).
+# Per-sensor functions defined for those with non-[0,1] native ranges;
+# unknown sensors default к clamp01 (assume already normalised).
+
+
+def _normalise_hrv_rmssd(v: float) -> float:
+    """HRV RMSSD raw ms (10-80 typical adults) → [0, 1] axis position.
+    Linear cap at 80ms (Shaffer & Ginsberg 2017 upper inter-quartile)."""
+    return max(0.0, min(1.0, float(v) / 80.0))
+
+
+def _normalise_hrv_stress(v: float) -> float:
+    """LF/HF ratio (0-5+ typical) → [0, 1]. tanh(v/2) — parasympathetic
+    (v≈0) maps к 0, balanced (v≈1) к ~0.46, sympathetic (v≥3) к ~0.9+."""
+    return max(0.0, min(1.0, math.tanh(float(v) / 2.0))) if v > 0 else 0.0
+
+
+_SENSOR_NORMALISATION = {
+    "hrv_rmssd": _normalise_hrv_rmssd,
+    "hrv_stress": _normalise_hrv_stress,
+    # Other sensors emit native [0, 1] values: hrv_coherence (HeartMath
+    # convention), event-rate proxies (engagement_signal / feedback_accept_
+    # rate / etc.), sentiment values, etc. Default normaliser clamps к
+    # [0, 1] — graceful if a value drifts outside.
+}
+
+
+def normalise_sensor_value(sensor_name: str, value: float) -> float:
+    """Map raw sensor reading к axis [0, 1] range. Per-sensor transforms
+    for non-normalised native units (HRV ms, LF/HF ratio); default = clamp01.
+    """
+    fn = _SENSOR_NORMALISATION.get(sensor_name)
+    if fn is not None:
+        return fn(value)
+    return max(0.0, min(1.0, float(value)))
+
+
 # ── Multi-source aggregation ──────────────────────────────────────────────
 
 
@@ -232,12 +275,16 @@ def aggregate_multi_source(
 ) -> Optional[tuple[float, float]]:
     """Weighted aggregate observations → (obs, obs_var) for SuppressionPosterior.
 
+    Sensor values normalised к [0, 1] axis range via `normalise_sensor_value`
+    before weighting. Prevents kernel positions от leaking out of chem-axis
+    bounds (раньше hrv_rmssd raw ms feeds → kernel @ chem=30+).
+
     Returns:
         (obs_mean, obs_var) если хотя бы один sensor с positive weight для axis;
         None иначе (posterior не обновляется).
 
     Math:
-        obs_mean = Σ w_i × value_i / Σ w_i
+        obs_mean = Σ w_i × normalise(value_i) / Σ w_i
         obs_var  = 1 / Σ w_i
     """
     if not observations:
@@ -248,7 +295,8 @@ def aggregate_multi_source(
         w = effective_sensor_weight(sensor_name, axis_name, correlation_tracker)
         if w <= 0:
             continue
-        weighted_sum += float(value) * w
+        normalised = normalise_sensor_value(sensor_name, value)
+        weighted_sum += normalised * w
         total_weight += w
     if total_weight <= 0:
         return None
