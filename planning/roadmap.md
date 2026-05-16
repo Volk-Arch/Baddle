@@ -191,9 +191,16 @@ Below items expose / leverage that property — **не new capability**.
         reference в fep-subtractive-derivation.md § 6.4 + worked
         generation example § 7) · (3) observable additive-frame limit
         partially confirmed (pre-work 2026-05-16 — substrate-side drift
-        through named_state regions IS structural). **1/3 green +
-        1/3 partial + 1/3 retrospective. Effectively cleared к start
-        c.1.**
+        through named_state regions IS structural).
+        - **c.1 SHIPPED** (2026-05-16) — `subtractive_chem` flag reserved
+          on Runtime + Substrate, default False, no-op marker; c.2-c.10
+          will gate behaviour off it. Plus paradigm flag accessible via
+          `rt.subtractive_chem` and propagates through Runtime.reset.
+        - c.2-c.10 pending: posteriors interface split (SuppressionPosterior
+          per a.4 § 7.4 sketch) · chem dynamics rewrite · anchor
+          redefinition · projection rewrites · test paradigm split ·
+          A/B run · calibration period · cutover decision (c.9 gate
+          per a.5) · additive deprecation.
 
       **Drift problem trigger (session 2026-05-16):** projection-layer
       smoothing experiment **SHIPPED** (pre-work pass — EMA на

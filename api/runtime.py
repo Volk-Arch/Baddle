@@ -105,12 +105,19 @@ class Runtime:
         self,
         llm_config: LLMConfig | None = None,
         subtractive_cortex: bool = True,
+        subtractive_chem: bool = False,
         data_path: str | Path | None = None,
         auto_load: bool = False,
     ):
         """Runtime bundling. `subtractive_cortex=True` default — Koenig-Robert
         et al 2024 paradigm (baseline noise sculpted by top-down inhibition).
         Set False для additive / V1 paradigm.
+
+        `subtractive_chem=False` default — RESERVED flag для workstream c в
+        `docs/diffusion-paradigm.md` (chem dynamics + posteriors к
+        suppression-kernel paradigm). Currently a no-op marker; c.2-c.10
+        gate behaviour off this flag. Set True early к experiment с
+        per-component subtractive code as it lands.
 
         Persistence:
             data_path — bundle file для save/load. If None и auto_load=True,
@@ -123,8 +130,14 @@ class Runtime:
         Tests typically pass auto_load=False (default) для clean isolation.
         Production launcher (run.py) wires data_path + auto_load=True.
         """
+        # Construction-time paradigm flags (not persisted — explicit each
+        # boot per Runtime configuration; subtractive_cortex carried inside
+        # cortical_resonator's own state).
+        self.subtractive_cortex = subtractive_cortex
+        self.subtractive_chem = subtractive_chem
         self.substrate = Substrate.fresh(
             subtractive_cortex=subtractive_cortex,
+            subtractive_chem=subtractive_chem,
             sync_time_to_now=True,
         )
         self.sensor_stream = SensorStream()
@@ -489,14 +502,28 @@ class Runtime:
             self._last_save_error = f"load failed: {e}"
             return {"ok": False, "error": str(e), "path": str(target)}
 
-    def reset(self, subtractive_cortex: bool = True) -> dict[str, Any]:
+    def reset(
+        self,
+        subtractive_cortex: bool = True,
+        subtractive_chem: bool | None = None,
+    ) -> dict[str, Any]:
         """Blow away learned state — fresh substrate + empty graph + zeroed loop.
 
         Persistence file untouched until next save. Useful для «start over»
         в UI без killing server.
+
+        `subtractive_chem=None` (default) preserves the Runtime's current
+        flag; pass explicit `True/False` к flip the paradigm at reset time.
         """
+        chem_flag = (
+            self.subtractive_chem if subtractive_chem is None
+            else bool(subtractive_chem)
+        )
+        self.subtractive_cortex = subtractive_cortex
+        self.subtractive_chem = chem_flag
         self.substrate = Substrate.fresh(
             subtractive_cortex=subtractive_cortex,
+            subtractive_chem=chem_flag,
             sync_time_to_now=True,
         )
         self.graph = ActionGraph()

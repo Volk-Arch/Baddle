@@ -39,6 +39,13 @@ class Substrate:
     timewaves: TimeWaves
     phase_memory: PhaseMemory
     cortical_resonator: CorticalResonator
+    # Workstream c flag (reserved 2026-05-16 per c.1 of diffusion-paradigm.md).
+    # Default False — chem evolution stays additive. When True (c.3+), chem
+    # dynamics switch к subtractive (denoising of baseline toward inhibition-
+    # weighted equilibrium) and posteriors к SuppressionPosterior bank (c.2).
+    # **Currently a no-op marker** — no code reads it yet. Reserved early so
+    # c.2-c.10 work can branch off без constructor signature churn.
+    subtractive_chem: bool = False
 
     @classmethod
     def fresh(
@@ -47,6 +54,7 @@ class Substrate:
         sync_time_to_now: bool = False,
         biology_couplings: bool = True,
         subtractive_cortex: bool = False,
+        subtractive_chem: bool = False,
     ) -> "Substrate":
         """Cold-start substrate. WaveObserver wired к PhaseMemory.
 
@@ -60,6 +68,11 @@ class Substrate:
         subtractive_cortex=True → Koenig-Robert et al (2024) paradigm POC:
         baseline noise активность, top-down inhibition sculpts coherent pattern.
         Flips Dale's law к 20E/80I (cortical reality). См. core/cortical_resonator.
+
+        subtractive_chem=False (default) — RESERVED flag для workstream c
+        в `docs/diffusion-paradigm.md`. Switches chem dynamics + posteriors
+        к suppression-kernel paradigm. Currently no-op; c.2-c.10 will gate
+        behaviour off this flag.
         """
         memory = PhaseMemory()
         if biology_couplings:
@@ -76,6 +89,7 @@ class Substrate:
             cortical_resonator=CorticalResonator(
                 seed=seed, subtractive=subtractive_cortex,
             ),
+            subtractive_chem=subtractive_chem,
         )
 
     def to_dict(self) -> dict:
