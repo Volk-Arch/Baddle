@@ -527,7 +527,144 @@ Per `docs/diffusion-paradigm.md` § a.2:
 
 ---
 
-## 6. Pre-work crossfeed
+## 6. Testable predictions list — section a.5 (c.9 cutover gate)
+
+> Status: shipped 2026-05-16. **This section IS the c.9 cutover decision
+> reference** (per `docs/diffusion-paradigm.md` § c.9). Sections a.3
+> (diffusion lit mapping) и a.4 (generation worked example) are
+> supportive but a.5 standalone-actionable от a.1+a.2 theory + pre-work
+> empirical data + V2 substrate observables.
+
+### 6.1 Why this section exists
+
+Workstream c (full chem + posteriors inversion) is 2-3 months work. The
+risk profile (per `docs/diffusion-paradigm.md` § decision discipline):
+- **Premature commitment** — start c before theory green → expensive
+  backtrack
+- **Lived UX не improves visibly** — calibration period (c.8) shows
+  subtractive worse than additive
+
+Mitigation: **pre-define success criteria pre-launch**. After c.7 A/B
+run + c.8 calibration period, decision (c.9) compares observed data
+against this list. **Green** → c.10 deprecation. **Red** → rollback,
+flag-gated experimental support, no paradigm deprecation.
+
+Without predefined criteria, c.9 becomes an ad-hoc «is it better?»
+debate — Igor + substrate-author bias dominate. With this list,
+decision becomes a defensible binary on enumerated metrics.
+
+### 6.2 Pre-launch baseline capture protocol
+
+**Before c.1 flag landed:** measure these quantities в current additive
+substrate over 7-day baseline window. The numbers become the «additive
+baseline» column in § 6.3 table.
+
+| Quantity | How to capture | Output |
+|---|---|---|
+| Daily Layer 3 disrupt fire count | Count `_recent_interventions` entries с `kind=disrupt` aggregated per day | scalar: mean fires/day |
+| Drift flip frequency under quiescent input | 60-min run без external input; poll `state_snapshot` every 1s; count `named_state` label flips | scalar: flips/min |
+| Posterior variance trajectory under no input | 60-min quiescent run; log `posteriors[axis].variance` mean across 5 chem axes; report `var(t=60min) / var(t=0)` | ratio |
+| Cortical activation stability under heavy chat | 50-message session; log `cortical.active_units` per snapshot; compute coefficient of variation | CV = std/mean |
+| Magic threshold constants count | Grep numeric literals в `core/projections.py`, `process/task_match.py`, `core/anti_attractor.py`, `process/curiosity.py` filtered к those in classification chains | integer count |
+| Runtime LOC (core paradigm code) | `wc -l core/*.py process/*.py` excluding tests | integer |
+
+**Capture timing.** Window starts post-`pre-work projection smoothing`
+commit (`f361c21`) и pre-`c.1` (additive substrate как paradigm anchor).
+Stored as `docs/c-cutover-baseline.md` или sister artifact (TBD c.1
+deliverable).
+
+### 6.3 Predictions table (the c.9 gate)
+
+Each row = а binary prediction. Pass condition is the «subtractive
+target» strictly satisfied. Multiple metrics → combined verdict in § 6.4.
+
+| # | Prediction | Measurement | Additive baseline | Subtractive target | Confidence |
+|---|---|---|---|---|---|
+| **P1** | **Default-state widening** — substrate quiescent → posteriors widen, не tighten | 60-min no-input run; ratio `var(t=end)/var(t=0)` across 5 chem posteriors mean | ratio ≈ 0.5 (additive narrows toward prior over time) | ratio ≥ 1.5 (subtractive widens toward max-entropy) | **High** — direct mechanical consequence of Diff 4.1 |
+| **P2** | **Drift cessation** — flicker through `named_state` regions under no input drops ≥ 50% | 60s state_snapshot poll, count `named_state` label flips | 9 flips/60s (measured 2026-05-16 post pre-work) | ≤ 4 flips/60s | **High** — pre-work empirically proved drift IS structural, subtractive removes the chem-region force |
+| **P3** | **Layer 3 disrupt firings drop ≥ 50%** | Daily count `_recent_interventions[kind=disrupt]` across 7-day window | Baseline TBD per § 6.2 (expect ~5-15/day per Igor daily-use scale) | ≤ 0.5 × baseline | **High** — Diff 4.2 structural; substrate physically cannot enter persistent attractor under subtractive |
+| **P4** | **Magic threshold count ≤ 5** | Grep paradigm-classification numeric literals (§ 6.2) | ~40 thresholds | ≤ 5 (only user-facing tuning, не classification) | **High** — Diff 4.4 follows from c.4 anchor redefinition + c.5 projection rewrites |
+| **P5** | **Net code LOC reduction 800–1500 lines** | `git diff --stat main..post-c.10 -- core/*.py process/*.py` (excluding tests) | ~6000 LOC current | -800 to -1500 (anti_attractor Layers 1-3 retired + projection redundancy + generation path unification) | **Medium-high** — depends on disciplined application of 5 simplifications; estimate range уже generous |
+| **P6** | **Cortical activation stability under heavy chat** | 10-min 50-message chat; `cortical.active_units` CV | CV TBD (memory note: «sometimes 0/64 after heavy chat» — high CV expected) | CV ≤ 0.2 | **Medium** — Diff 4.5 (holographic resilience) is paradigm-true но cortical layer already subtractive, so partial improvement already realised |
+| **P7** | **Tests pass in subtractive frame ≥ 95%** | `pytest tests/diffusion/` after c.6 parallel suite split | N/A (suite не существует pre-c.6) | ≥ 95% of `tests/diffusion/` green | **Medium** — depends on test rewrite quality during c.6; ≥ 95% reasonable if c.6 done carefully |
+| **P8** | **Sustained PE history shows reduced spike rate** | Over 24h run, count `pe_mag > sustained_pe_threshold` ticks | TBD baseline | ≤ 0.5 × baseline | **Medium** — follows from P2 + P3 (less drift = less sustained PE) |
+| **P9** | **User-perceived UX stability** — Igor reports «substrate feels more stable» | Subjective verdict at c.8 calibration end | N/A | Igor positive | **Critical** — companion paradigm depends on lived experience; **load-bearing для cutover decision regardless of other metrics** |
+
+### 6.4 Decision matrix for c.9 cutover
+
+Per-prediction outcome → combined verdict:
+
+| Predictions passed | Verdict | Action |
+|---|---|---|
+| P1+P2+P3+P9 ✓ (the «paradigm core») | **GREEN** | Proceed к c.10 deprecation, retire additive |
+| P1+P2+P3 ✓ but P9 ✗ | **YELLOW-RED** | Substrate works paradigm-mechanically but lived UX worse — debug calibration (c.8 extension); если не fixable в 1 week, roll back |
+| P1 OR P2 OR P3 ✗ | **RED** | Substrate'ивные prediction failed — paradigm doesn't deliver promised semantic. Roll back, document failure mode, retain experimental flag |
+| P4 ✗ (thresholds не gone) | **YELLOW** | Math works но implementation has hidden constants — refactor before c.10 |
+| P5 ✗ (LOC не dropped) | **YELLOW** | Implementation possibly bloated — code review pass, не paradigm failure per se |
+| P6 ✗ alone | **YELLOW** | Cortical layer needs separate fix, не blocker для chem + posteriors c |
+| P7 ✗ | **HOLD** | Tests broken implies API contract break — fix before any cutover decision |
+| P8 ✗ alone | **NEUTRAL** | PE spike rate is downstream metric; не decisive |
+
+**The core gate: P1 + P2 + P3 + P9.** P4-P8 are quality / engineering
+gates. **P9 — Igor's lived experience — has veto power** regardless of
+P1-P8 outcomes. Companion paradigm fails if user doesn't trust the
+substrate, regardless of math elegance.
+
+### 6.5 Connection к pre-work empirical findings
+
+**P2 already partially proven** (2026-05-16 pre-work commit `f361c21`):
+
+- Pre-work projection-smoothing experiment shipped EMA + hysteresis.
+- Result: `sync_regime` flicker 0/60s ✓ projection-fixed.
+- Result: `named_state` flicker 9/60s through 3 distinct regions (focus
+  / flow / burnout) under pure Langevin — **structural drift, не
+  projection thrash**.
+- Implication: P2's «additive baseline» measurement is already in hand
+  (9 flips/60s); subtractive target (≤ 4) is a 56% reduction request.
+
+**P1 partially expected** based on additive Langevin behaviour (posteriors
+should narrow toward prior under no input — to be confirmed in baseline
+capture).
+
+### 6.6 Open prediction-design questions
+
+- **P9 quantification.** Subjective Igor verdict — should we add explicit
+  Likert scale (1-5) + structured prompts («drift gone?» «labels
+  stable?» «substrate feels alive?»)? a.4 generation worked example
+  may surface secondary observables.
+- **P2/P3 confounds.** Both rely on «no input» runs. Need controlled
+  conditions — substrate state at t=0 (fresh init or post-load?),
+  cortical_resonator subtractive flag, LLM availability. Pre-launch
+  protocol must standardise.
+- **Layer 3 fires not direct paradigm test.** Layer 3 may fire less
+  если intervention thresholds were tuned for additive PE — subtractive
+  PE has different magnitude scale. Need to either (a) re-tune Layer 3
+  threshold for subtractive frame or (b) measure attractor-entry
+  attempts via different proxy (e.g., posterior variance collapse
+  events).
+- **Cortical baseline (P6).** Cortical layer is **already** subtractive
+  by default. P6 measurement must compare subtractive-cortex with
+  additive-chem vs full subtractive — isolating chem contribution.
+- **Sample size.** 7-day baseline → ~30 «no input» 60-min windows
+  realistic if Igor's daily use has ≥4h work + ≥4h idle. Statistical
+  power для ratio comparison probably OK for `n=30`.
+
+### 6.7 Done criteria — verification against a.5 spec
+
+Per `docs/diffusion-paradigm.md` § a.5:
+
+- [x] **All 6 sections written** — sections 1-6 (a.5 IS section 6).
+- [~] **Document peer-reviewable** — paper-shape derivation through
+  sections 1-6; FEP-background reader can follow algebra + paradigm-
+  difference logic + prediction operationalisation.
+- [x] **Testable predictions enumerated** — 9 predictions с specific
+  measurement protocols, baselines, targets, и confidence ratings.
+  Decision matrix (§ 6.4) converts predictions → verdict. **These become
+  workstream c.9 success criteria reference.**
+
+---
+
+## 7. Pre-work crossfeed
 
 The pre-work projection-smoothing experiment (`f361c21` commit, 2026-05-16)
 **partially confirmed criterion #3** of workstream c gate:
@@ -545,10 +682,12 @@ is structural artifact of additive frame.**
 
 ---
 
-## 7. Roadmap для sections a.3–a.5
+## 8. Roadmap для sections a.3–a.4 (a.5 done out of order)
 
-Per `docs/diffusion-paradigm.md` workstream a spec. **a.1 + a.2 shipped**;
-remaining steps:
+Per `docs/diffusion-paradigm.md` workstream a spec. **a.1 + a.2 + a.5
+shipped**; a.3 + a.4 remaining (supportive — refine a.5 predictions с
+diffusion-lit framing и concrete generation example, but a.5 already
+actionable как c.9 gate).
 
 ### a.3 — Map к diffusion-model literature (3-4 h)
 
@@ -567,26 +706,15 @@ remaining steps:
 - Compare to existing additive impl
 - Identify «kernel cache» — what posteriors would store
 
-### a.5 — Testable predictions list (2-4 h, deliverable)
+### a.5 — Testable predictions list **SHIPPED** в section 6 above.
 
-Section c.9 cutover gate. Predictions что subtractive frame should show
-that additive can't:
-
-| Prediction | Measurement | Threshold |
-|---|---|---|
-| Substrate-drift through named_state regions: cessation | Pre/post drift test, 60s sample | ≥ 50% flip reduction |
-| Anti-attractor Layer 3 firings: drop | Daily count від `_recent_interventions` filter `kind=disrupt` | ≥ 50% drop |
-| Metric flicker on quiescent substrate: cessation | UI poll, label stability over 10 min | ≥ 90% labels held |
-| Cortical activation under heavy chat: stability | Active-unit count variance | ≤ 20% variance |
-| Total LOC reduction: realised | git stat post-c.10 | 800-1500 line drop |
-| Tests in subtractive frame: pass rate | `tests/diffusion/` after c.6 split | ≥ 95% |
-
-**a.5 deliverable IS the c.9 success criteria reference.** Don't commit
-к c without a.5 written.
+Done out of sequence (a.3 + a.4 can backfill later). Pre-launch baseline
+capture (§ 6.2) and decision matrix (§ 6.4) are the c.9 cutover
+reference.
 
 ---
 
-## 8. Open questions (informal, for future sessions)
+## 9. Open questions (informal, for future sessions)
 
 1. **Persistence semantic в subtractive c.** Currently cortical re-noises
    on load (`ef3f967`). Should chem + posteriors also re-noise? Or do
@@ -610,13 +738,16 @@ that additive can't:
 
 ---
 
-**Status.** Sections a.1 + a.2 complete (sections 1–5 substantive content,
-≥ 3 paradigm differences identified, equivalence proof done, PE_sub
-formula + belief-update gradient + ≤ 20 LOC pseudocode). Sections a.3,
-a.4, a.5 reserved для following sessions. Workstream a progress: **2/5
-of plan**.
+**Status.** Sections a.1 + a.2 + a.5 complete (sections 1-6 substantive
+content). Sections a.3 (diffusion lit mapping) and a.4 (generation
+worked example) reserved для following sessions — supportive but не
+blocking c.9 gate (a.5 is the deliverable). Workstream a progress:
+**3/5 of plan, gate deliverable shipped**.
 
 > Per `docs/diffusion-paradigm.md` § decision discipline: workstream c
-> stays cold until 3/3 triplet green. After a.2: criterion #2 (theory
-> derivation green) moves к 2/5 progress. Criteria #1 + #3 still 0/3
-> cumulative.
+> stays cold until 3/3 triplet green. After a.5: criterion #2 (theory
+> derivation green) is **effectively complete** для c.9 cutover purposes —
+> predictions list + decision matrix + pre-launch baseline protocol
+> all defined. Criterion #1 (cortical 7+ days) still requires Igor
+> daily-use period. Criterion #3 (observable additive limit) partially
+> confirmed by pre-work (`f361c21`).
