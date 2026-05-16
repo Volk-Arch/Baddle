@@ -2049,6 +2049,83 @@ main > section:hover { border: none; }
   font-size: 14px;
   margin-top: -2px;
 }
+/* ── Metrics tree (Metrics tab — DOMAINS visible) ──────────────────────
+   Per § Unifying principle (docs/paradigm.md) — DOMAINS registry made
+   visible. 16 collapsible domain blocks; each expands к field rows с
+   live values. Reads state_snapshot directly (no extra endpoint). */
+.metrics-tree {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.metrics-tree .mtree-domain {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elev-1);
+  padding: 0;
+}
+.metrics-tree .mtree-domain[open] {
+  border-color: var(--border-strong);
+}
+.metrics-tree .mtree-domain summary {
+  cursor: pointer;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text);
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.metrics-tree .mtree-domain summary::-webkit-details-marker { display: none; }
+.metrics-tree .mtree-domain summary::before {
+  content: "▸";
+  margin-right: 6px;
+  display: inline-block;
+  transition: transform 0.15s;
+}
+.metrics-tree .mtree-domain[open] summary::before {
+  transform: rotate(90deg);
+}
+.metrics-tree .mtree-domain .mtree-hint {
+  font-size: 10px;
+  color: var(--text-muted, #a1a1aa);
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: normal;
+  margin-left: auto;
+}
+.metrics-tree .mtree-fields {
+  padding: 4px 12px 10px;
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 4px 12px;
+  font-size: 11px;
+}
+.metrics-tree .mtree-key {
+  color: var(--text-muted, #a1a1aa);
+  font-family: var(--font-mono, monospace);
+}
+.metrics-tree .mtree-val {
+  color: var(--text);
+  font-family: var(--font-mono, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.metrics-tree .mtree-val.is-obj {
+  white-space: normal;
+  font-size: 10px;
+  line-height: 1.4;
+}
+@media (max-width: 760px) {
+  .metrics-tree { grid-template-columns: 1fr; }
+}
+
 /* ── Goals capacity strip (Goals tab — task-acceptance signal) ────────
    Compact header above goal-add form: aggregate verdict (accept / caution
    / block) + per-contour detail. Reads `state.capacity_pressure`. */

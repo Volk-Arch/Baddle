@@ -672,6 +672,7 @@ function renderState(s) {
   renderChips(s);
   updateThreadStatus(s);
   renderGoalsCapacityStrip(s);
+  renderMetricsTree(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.
@@ -1886,6 +1887,182 @@ function renderStatTiles(elId, rows) {
 }
 
 // ── Goals (predictive form lands in Phase 2) ─────────────────────────
+
+// ── Metrics tree (DOMAINS registry made visible) ──────────────────────
+//
+// Per docs/paradigm.md § Unifying principle: state_snapshot из 16 domains
+// (process/state_snapshot.py). Tree mirrors that registry — each domain
+// = collapsible block, fields = leaf rows. Live values updated на каждом
+// state poll. UI structure built once on init; updates touch only value
+// text (no re-render perf hit).
+
+const DOMAINS_TREE = [
+  {id: 'kinematic', label: 'Kinematic', hint: 'raw state vector + coherence', fields: [
+    {key: 'tick', fmt: 'int'},
+    {key: 'ts', fmt: 'fix1'},
+    {key: 'chem', fmt: 'vec', labels: ['gain', 'hyst', 'aper', 'plast', 'damp']},
+    {key: 'aux', fmt: 'vec', labels: ['val', 'agen', 'burn']},
+    {key: 'body', fmt: 'vec'},
+    {key: 'coherence_R', fmt: 'fix3'},
+    {key: 'distinctness', fmt: 'fix3'},
+  ]},
+  {id: 'named', label: 'Named', hint: 'state name + horizon + q-factor', fields: [
+    {key: 'named_state', fmt: 'str'},
+    {key: 'balance', fmt: 'fix3'},
+    {key: 'aperture_radians', fmt: 'fix3'},
+    {key: 'q_factor', fmt: 'fix3'},
+    {key: 'horizon_state', fmt: 'str'},
+    {key: 'named_state_proximities', fmt: 'obj'},
+  ]},
+  {id: 'capacity', label: 'Capacity', hint: 'task-gate headroom', fields: [
+    {key: 'activity_zone', fmt: 'str'},
+    {key: 'activity_zone_rich', fmt: 'str'},
+    {key: 'capacity_pressure', fmt: 'obj'},
+  ]},
+  {id: 'frequency', label: 'Frequency', hint: 'HRV carrier regime', fields: [
+    {key: 'frequency_regime', fmt: 'str'},
+    {key: 'frequency_proximities', fmt: 'obj'},
+    {key: 'hrv_surprise', fmt: 'fix3'},
+    {key: 'dominant_loop', fmt: 'str'},
+    {key: 'focus_residue', fmt: 'fix3'},
+  ]},
+  {id: 'precision', label: 'Precision map', hint: '4F · syndromes · balance scales', fields: [
+    {key: 'four_f_response', fmt: 'obj'},
+    {key: 'syndrome_proximities', fmt: 'obj'},
+    {key: 'balance_scales', fmt: 'count'},
+  ]},
+  {id: 'radar', label: 'Radar', hint: 'personality axes (6)', fields: [
+    {key: 'radar_scales', fmt: 'count'},
+  ]},
+  {id: 'posteriors', label: 'Posteriors', hint: 'Bayesian axes', fields: [
+    {key: 'posteriors', fmt: 'count'},
+  ]},
+  {id: 'origin', label: 'Origin / Horizon', hint: 'where am I looking', fields: [
+    {key: 'origin', fmt: 'str'},
+    {key: 'horizon', fmt: 'str'},
+  ]},
+  {id: 'events', label: 'Events', hint: 'recent wave + interventions', fields: [
+    {key: 'recent_events', fmt: 'count'},
+    {key: 'recent_interventions', fmt: 'count'},
+    {key: 'stuck_observation', fmt: 'objNullable'},
+  ]},
+  {id: 'quality', label: 'Quality', hint: 'pattern health + outcome', fields: [
+    {key: 'pattern_health', fmt: 'fix3'},
+    {key: 'outcome', fmt: 'obj'},
+  ]},
+  {id: 'antenna', label: 'Antenna', hint: 'long-period biological observer', fields: [
+    {key: 'antenna', fmt: 'obj'},
+  ]},
+  {id: 'regime', label: 'Regime', hint: 'R-C role + policy + cognition', fields: [
+    {key: 'sync_regime', fmt: 'str'},
+    {key: 'sync_regime_change_ts', fmt: 'fix1'},
+    {key: 'policy', fmt: 'obj'},
+    {key: 'cognition', fmt: 'obj'},
+  ]},
+  {id: 'counts', label: 'Subsystem counts', hint: 'graph · memory · dispatcher', fields: [
+    {key: 'graph_nodes', fmt: 'int'},
+    {key: 'phase_memory', fmt: 'int'},
+    {key: 'dispatcher_signals', fmt: 'obj'},
+    {key: 'counter_wave_active', fmt: 'int'},
+    {key: 'hrv_sim_enabled', fmt: 'bool'},
+    {key: 'hrv_buffer', fmt: 'int'},
+  ]},
+  {id: 'curiosity', label: 'Curiosity', hint: 'explore drive', fields: [
+    {key: 'curiosity', fmt: 'obj'},
+  ]},
+  {id: 'cortical', label: 'Cortical', hint: 'N=64 resonator', fields: [
+    {key: 'cortical', fmt: 'obj'},
+  ]},
+  {id: 'clock', label: 'Clock', hint: 'substrate sense of time', fields: [
+    {key: 'clock', fmt: 'obj'},
+  ]},
+];
+
+function _mtreeFormat(val, fmt, labels) {
+  if (val === null || val === undefined) return '—';
+  switch (fmt) {
+    case 'int':  return String(Math.round(val));
+    case 'fix1': return Number(val).toFixed(1);
+    case 'fix3': return Number(val).toFixed(3);
+    case 'str':  return String(val);
+    case 'bool': return val ? 'true' : 'false';
+    case 'count': {
+      if (Array.isArray(val)) return `${val.length} items`;
+      if (val && typeof val === 'object') return `${Object.keys(val).length} keys`;
+      return String(val);
+    }
+    case 'vec': {
+      if (!Array.isArray(val)) return String(val);
+      const items = val.map((v, i) => {
+        const num = (typeof v === 'number') ? v.toFixed(2) : String(v);
+        return labels && labels[i] ? `${labels[i]}:${num}` : num;
+      });
+      return `[${items.join(' ')}]`;
+    }
+    case 'obj': {
+      if (val === null) return '∅';
+      if (Array.isArray(val)) return `[${val.length}]`;
+      if (typeof val !== 'object') return String(val);
+      const entries = Object.entries(val).slice(0, 8).map(([k, v]) => {
+        let vs;
+        if (typeof v === 'number') vs = v.toFixed(2);
+        else if (typeof v === 'object') vs = Array.isArray(v) ? `[${v.length}]` : '{…}';
+        else vs = String(v);
+        return `${k}:${vs}`;
+      });
+      const more = Object.keys(val).length > 8 ? ` +${Object.keys(val).length - 8}` : '';
+      return entries.join(' · ') + more;
+    }
+    case 'objNullable':
+      return val === null || val === undefined ? '∅' : _mtreeFormat(val, 'obj');
+    default: return String(val);
+  }
+}
+
+function _mtreeBuildOnce() {
+  // Build DOM structure once; subsequent updates fill values only.
+  const root = document.getElementById('metrics-tree');
+  if (!root || root.childNodes.length) return; // already built
+  for (const domain of DOMAINS_TREE) {
+    const det = document.createElement('details');
+    det.className = 'mtree-domain';
+    det.dataset.domain = domain.id;
+    const summary = document.createElement('summary');
+    summary.innerHTML = `${domain.label} <span class="mtree-hint">${escapeHtml(domain.hint)}</span>`;
+    det.appendChild(summary);
+    const grid = document.createElement('div');
+    grid.className = 'mtree-fields';
+    for (const f of domain.fields) {
+      const key = document.createElement('div');
+      key.className = 'mtree-key';
+      key.textContent = f.key;
+      const val = document.createElement('div');
+      val.className = 'mtree-val' + (f.fmt === 'obj' || f.fmt === 'objNullable' ? ' is-obj' : '');
+      val.dataset.field = f.key;
+      val.dataset.fmt = f.fmt;
+      if (f.labels) val.dataset.labels = f.labels.join(',');
+      val.textContent = '—';
+      grid.appendChild(key);
+      grid.appendChild(val);
+    }
+    det.appendChild(grid);
+    root.appendChild(det);
+  }
+}
+
+function renderMetricsTree(s) {
+  const root = document.getElementById('metrics-tree');
+  if (!root || !s) return;
+  _mtreeBuildOnce();
+  // Walk all value slots, fill from snapshot
+  root.querySelectorAll('.mtree-val').forEach(el => {
+    const key = el.dataset.field;
+    const fmt = el.dataset.fmt;
+    const labels = el.dataset.labels ? el.dataset.labels.split(',') : null;
+    const next = _mtreeFormat(s[key], fmt, labels);
+    if (el.textContent !== next) el.textContent = next;
+  });
+}
 
 function renderGoalsCapacityStrip(s) {
   // Goals tab — aggregate task-acceptance verdict от per-contour
