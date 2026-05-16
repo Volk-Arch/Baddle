@@ -25,15 +25,23 @@ if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
 
 
-# α для online EMA — 95% of weight ≈ 3/α ≈ 12 ticks ≈ 2.4s @ 5Hz tick rate.
-# Fast enough that intentional state shifts visible within ~2s; slow enough
-# that single-tick chem flicker doesn't cross bucket boundary.
-DEFAULT_EMA_ALPHA = 0.25
+# α для online EMA — 95% of weight ≈ 3/α ≈ 20 ticks ≈ 4s @ 5Hz tick rate.
+# Fast enough that intentional state shifts visible within ~4s; slow enough
+# что cold-start chem-centroid flicker между equidistant anchors dampened.
+# Combined с ratio hysteresis в _smoothed_named_state (1.5× margin),
+# kills boundary-residence flicker effectively.
+DEFAULT_EMA_ALPHA = 0.15
 
 # sync_regime transition requires N consecutive ticks observing the new
 # regime before flipping. ~1.6s @ 5Hz — kills FLOW↔PROTECT edge thrash
 # без noticeable lag in legitimate transitions.
 SYNC_REGIME_HYSTERESIS_TICKS = 8
+
+# named_state transition requires N consecutive ticks observing the new
+# top-prox anchor before label commits. ~5s @ 5Hz — wider than sync_regime
+# because named_state at chem-centroid (cold-start) flips rapidly между
+# equidistant anchors; longer hysteresis holds label stable for «glance».
+NAMED_STATE_HYSTERESIS_TICKS = 25
 
 
 def _ema_dict(

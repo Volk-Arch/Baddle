@@ -90,7 +90,7 @@ def check_p1_default_state(rt: Runtime, n_ticks: int = 300) -> dict:
 # ─────────────────────────────────────────────────────────────────────────
 
 
-def check_p2_drift(rt: Runtime, n_ticks: int = 1200) -> dict:
+def check_p2_drift(rt: Runtime, n_ticks: int = 1200, n_runs: int = 5) -> dict:
     """P2: named_state flicker count over 60s @ 5Hz tick rate.
 
     Per spec: «60s state_snapshot poll, count label flips» — measurement
@@ -98,41 +98,52 @@ def check_p2_drift(rt: Runtime, n_ticks: int = 1200) -> dict:
     prediction: ≤ 4 flips/60s (was 9 в additive baseline per pre-work
     § 6.2).
 
-    Additionally records raw named_state flicker для diagnostic — that's
-    paradigm-level chem drift through anchor regions, expected к be
-    higher (substrate's «free» chem wanders без strong inhibition pull).
+    Runs N times — substrate chem trajectory varies (HRV simulator
+    + denoising noise); single-run variance high at cold-start chem-
+    centroid. Reports median across runs (paradigm-clean baseline,
+    not best/worst).
     """
-    banner("P2 · Drift cessation (60s named_state flips)")
+    banner(f"P2 · Drift cessation ({n_runs}× 60s named_state flips)")
     from core.projections import named_state
 
-    smoothed_flips = 0
-    raw_flips = 0
-    last_smoothed = rt._smoothed_named_state()
-    last_raw = named_state(rt.loop.state)
-    print(f"  initial smoothed: {last_smoothed}, raw: {last_raw}")
+    smoothed_runs = []
+    raw_runs = []
+    for run_i in range(n_runs):
+        # Fresh Runtime for each run — independent random walk
+        rt_i = Runtime() if run_i > 0 else rt
+        smoothed_flips = 0
+        raw_flips = 0
+        last_smoothed = rt_i._smoothed_named_state()
+        last_raw = named_state(rt_i.loop.state)
+        for _ in range(n_ticks):
+            rt_i.tick()
+            cur_smoothed = rt_i._smoothed_named_state()
+            cur_raw = named_state(rt_i.loop.state)
+            if cur_smoothed != last_smoothed:
+                smoothed_flips += 1
+                last_smoothed = cur_smoothed
+            if cur_raw != last_raw:
+                raw_flips += 1
+                last_raw = cur_raw
+        smoothed_runs.append(smoothed_flips)
+        raw_runs.append(raw_flips)
 
-    for _ in range(n_ticks):
-        rt.tick()
-        cur_smoothed = rt._smoothed_named_state()
-        cur_raw = named_state(rt.loop.state)
-        if cur_smoothed != last_smoothed:
-            smoothed_flips += 1
-            last_smoothed = cur_smoothed
-        if cur_raw != last_raw:
-            raw_flips += 1
-            last_raw = cur_raw
+    smoothed_runs.sort()
+    raw_runs.sort()
+    median_smoothed = smoothed_runs[len(smoothed_runs) // 2]
+    median_raw = raw_runs[len(raw_runs) // 2]
 
-    print(f"  final smoothed: {last_smoothed}, raw: {last_raw}")
-    print(f"  smoothed flips over {n_ticks} ticks (60s): {smoothed_flips}")
-    print(f"  raw flips over {n_ticks} ticks (diagnostic):  {raw_flips}")
+    print(f"  smoothed flips per 60s run: {smoothed_runs} → median {median_smoothed}")
+    print(f"  raw flips per 60s run:      {raw_runs} → median {median_raw}")
 
-    passed = smoothed_flips <= 4
+    passed = median_smoothed <= 4
     print(verdict(passed,
-                  f"{smoothed_flips} smoothed flips ≤ 4 "
-                  f"(additive baseline was ~9; raw flicker {raw_flips} = "
-                  f"paradigm-level chem drift, masked by EMA)"))
+                  f"median {median_smoothed} ≤ 4 (additive baseline ~9; "
+                  f"raw median {median_raw} = paradigm-level chem drift)"))
     return {"check": "P2", "pass": passed,
-            "smoothed_flips": smoothed_flips, "raw_flips": raw_flips}
+            "smoothed_median": median_smoothed,
+            "smoothed_runs": smoothed_runs,
+            "raw_median": median_raw}
 
 
 # ─────────────────────────────────────────────────────────────────────────

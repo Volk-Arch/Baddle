@@ -170,6 +170,9 @@ class Runtime:
         # bucket-boundary flicker без changing substrate dynamics.
         # All transient — not persisted, repopulates от ticks.
         self._named_state_prox_ema: dict[str, float] = {}
+        self._last_smoothed_named_state: Optional[str] = None
+        self._named_state_pending: Optional[str] = None
+        self._named_state_pending_ticks: int = 0
         self._capacity_pressure_ema: dict[str, float] = {}
         self._sync_regime_pending: Optional[str] = None
         self._sync_regime_pending_ticks: int = 0
@@ -530,6 +533,9 @@ class Runtime:
         self._recent_regime_changes.clear()
         # Projection smoothing buffers — empty restarts from raw observation
         self._named_state_prox_ema = {}
+        self._last_smoothed_named_state = None
+        self._named_state_pending = None
+        self._named_state_pending_ticks = 0
         self._capacity_pressure_ema = {}
         self._sync_regime_pending = None
         self._sync_regime_pending_ticks = 0
@@ -1131,11 +1137,43 @@ class Runtime:
 
     def _smoothed_named_state(self) -> str:
         """`argmax` over the EMA proximities — smoothed `named_state` label
-        for UI surfaces. Cold start → falls back к live `named_state`."""
+        for UI surfaces. Cold start → falls back к live `named_state`.
+
+        N-consecutive-ticks hysteresis (same pattern как `sync_regime_
+        watcher`): new candidate must be argmax для NAMED_STATE_
+        HYSTERESIS_TICKS consecutive ticks before label commits. Kills
+        cold-start flicker когда substrate sits at chem-centroid между
+        near-equidistant anchors. Without commit pressure, label holds
+        regardless of slow EMA proximity drift.
+        """
+        from process.projection_smoothing import NAMED_STATE_HYSTERESIS_TICKS
         ema = self._named_state_prox_ema
         if not ema:
             return named_state(self.loop.state)
-        return max(ema, key=ema.get)
+        candidate = max(ema, key=ema.get)
+        previous = self._last_smoothed_named_state
+        if previous is None:
+            self._last_smoothed_named_state = candidate
+            self._named_state_pending = candidate
+            self._named_state_pending_ticks = 0
+            return candidate
+        if candidate == previous:
+            # Reset pending counter when raw argmax returns к committed.
+            self._named_state_pending = None
+            self._named_state_pending_ticks = 0
+            return previous
+        # Different from committed — accumulate pending hysteresis.
+        if candidate != self._named_state_pending:
+            self._named_state_pending = candidate
+            self._named_state_pending_ticks = 1
+            return previous
+        self._named_state_pending_ticks += 1
+        if self._named_state_pending_ticks >= NAMED_STATE_HYSTERESIS_TICKS:
+            self._last_smoothed_named_state = candidate
+            self._named_state_pending = None
+            self._named_state_pending_ticks = 0
+            return candidate
+        return previous
 
     def _smoothed_capacity_pressure(self) -> dict[str, float]:
         """EMA-smoothed `capacity_pressure` (pre-work step 3). Falls back

@@ -44,10 +44,42 @@ _NAMED_STATE_MASKS = np.array([
     [0.30, 0.40, 0.70, 0.30, 0.50],  # burnout
     [0.85, 0.50, 0.40, 0.95, 0.50],  # insight
 ])
-# Width = default kernel width (axis-range-aware, ≈ chem range / 4).
-# Replaces magic softmax temp `_NAMED_STATE_SCALE=0.3` от additive era.
-# Per c.4 paradigm correction — structural, no tuning knob.
-from .suppression_posterior import _DEFAULT_KERNEL_WIDTH as _NAMED_STATE_MASK_WIDTH
+
+
+def _compute_named_state_width() -> float:
+    """Mask width derived от actual anchor geometry — mean nearest-neighbor
+    L2 distance / 4. Sharper Gaussian = stronger argmax dominance от
+    closest anchor; ratio к 2nd-closest stays high even при cold-start
+    chem noise. Substrate's «which named state» becomes clearer at glance,
+    с less boundary flicker.
+
+    Computed once at module load (anchors are paradigm-level reference
+    points, fixed).
+    """
+    dists = []
+    n = _NAMED_STATE_MASKS.shape[0]
+    for i in range(n):
+        best = float("inf")
+        for j in range(n):
+            if i == j:
+                continue
+            d = float(np.linalg.norm(_NAMED_STATE_MASKS[i] - _NAMED_STATE_MASKS[j]))
+            if d < best:
+                best = d
+        dists.append(best)
+    mean_nn = sum(dists) / max(1, len(dists))
+    return mean_nn / 4.0
+
+
+# Mask width derived structurally от actual anchor geometry. The 8 named-
+# state anchors have typical nearest-neighbor L2 distance ≈ 0.4-0.6 в the
+# 5-D chem space. Width = mean nearest-neighbor / 4 — clean argmax
+# dominance (closest anchor at L2 d contributes exp(-0.5·(d/w)²);
+# ratio к 2nd-closest stays ≥ 2x even при small chem perturbations).
+# Replaces magic softmax temp `_NAMED_STATE_SCALE=0.3` от additive era +
+# earlier c.4 share с `_DEFAULT_KERNEL_WIDTH` (was 0.4 — too soft for
+# stable argmax under cold-start noise).
+_NAMED_STATE_MASK_WIDTH = _compute_named_state_width()
 
 
 def balance(state: StateVector) -> float:
