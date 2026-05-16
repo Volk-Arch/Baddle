@@ -28,7 +28,7 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 **Cleanup / consolidation**
 - [ ] **Move V2 → repo root** — `baddle-v2/` becomes the project;
-      `git rm -r v1/...` then relocate. `docs/` stays.
+      `v1/` stays. `docs/` stays.
 
 **UI** (per § Unifying principle + § Emission)
 - [x] **Goals tab redo** (2026-05-15, `c6717ac`) — capacity-strip
@@ -61,6 +61,24 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 
 ## Active Candidates
+- [ ] **Full goal/task system port от V1** (~5-8ч) — Igor: «классная
+      система матчинга + UI». Substrate-aware match projections already
+      ported (`4c948ff` — fatigue / strain / bucket). Remaining V1 bits:
+      - Tasks backlog (separate от goals) — categories + complexity bins
+        + per-category default contours (`v1/src/io/routes/tasks.py`)
+      - Goal × task linking (task covers recurring + constraint
+        simultaneously)
+      - LLM-powered Power estimation («🤖 Оценить» button →
+        `/tasks/suggest-power` calls LLM для V/U + per-category
+        interest/contours suggestion)
+      - Activity timeline + auto-task creation от activity events
+      - Tasks panel UI — see `v1/templates/index.html` line 514+ tasks-
+        panel as reference («Backlog задач» + category/complexity/
+        duration form + V/U/interest grid)
+      - effective_duration_minutes UI surfacing on goal cards
+      - Overrun calibration loop (V1 task_state_match.py bottom half) —
+        per-(category, bucket) posteriors; needs actual/estimated time
+        tracking
 - [ ] **V1-port #1 transfer/analogies + refine** — DECIDE keep/drop.
       V1 `transfer/analogies.py` + `refine.py`: on sync deficit probes
       user с analogy question, scores answer's resonance (embedding
