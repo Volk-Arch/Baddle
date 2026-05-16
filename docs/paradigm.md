@@ -57,13 +57,14 @@ hand-code, more structure):
    Currently flat output для UI back-compat; future move (nested
    `{domain: {...}}` shape) → **metrics tree falls out** of the domain
    structure made visible.
-2. **Rich phase-stamp automatic at `add_node`.** Today phase-tagging is
-   bolted on per-call-site (chat, scout/pump/REM, drafts — each wired
-   separately; Phase 3g chunk 1 did some). Make it automatic + richer:
-   every node stamped `{phases, sync_regime, pattern_health}` (the
-   `core/action_log.py` entry pattern) at creation. Then any artifact
-   is a core-sample of the substrate **by construction** — the
-   holographic principle, enforced. *(Open — see roadmap.)*
+2. **Rich phase-stamp automatic at `add_node`.** ✅ done 2026-05-15
+   (`1fe07df`). `ActionGraph.phase_stamper` callback (wired by Runtime)
+   attaches `{phases_at_creation, phases_ts, sync_regime, pattern_health}`
+   к every new node at creation. 10 per-call-site `_tag_node_phases`
+   calls dropped (chat / scout / pump / collapse / REM / idea_pool /
+   commit_draft) — обсолетны. Каждый artifact is now a core-sample by
+   construction — the holographic principle enforced без caller
+   cooperation.
 
 **The thin verb — `emit`.** Of the four verbs (perturb → evolve →
 project → emit), `emit` is the one that needs *developing*, not just
