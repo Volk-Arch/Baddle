@@ -48,7 +48,37 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 # Candidates
 Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 
-## Active Candidates
+> **Note on categories:** «Surfaces / leverages existing substrate
+> properties» (find_resonant / phase_memory / wave_walk / auto-stamp —
+> all уже shipped, see [substrate-surface-map § 6](../docs/substrate-surface-map.md))
+> vs «New capability adapters» (sensors / encoders / hardware). First
+> category ships UI / hooks / tests over existing primitives — paradigm-
+> agnostic, safe parallel к diffusion work.
+
+## Substrate-native surfaces (exposing existing properties)
+
+Substrate is already wave-organism с resonance-addressable memory.
+Below items expose / leverage that property — **не new capability**.
+
+- [ ] **Wave-driven graph development** (~3-4ч) — autonomic loop hook:
+      substrate's current phase signature → `find_resonant` returns
+      related graph node → pump elaborates. Closes curiosity loop
+      («not only «explore», но «знает откуда»). New `process/wave_
+      search.py` или extend `curiosity.maybe_scout`.
+- [ ] **UI wave search surface** (~2ч) — click substrate-strip / chip /
+      named_state → fires `find_resonant(current phases)` → list of
+      resonant artifacts. Surfaces existing API; «дай мне всё что
+      я был в этом mood».
+- [ ] **Wave cluster visualization** (~3-4ч) — probe text → `find_
+      resonant` top-K → force-directed graph render. «Деньги» probe
+      surfaces all phase configs. New section в Wave tab.
+- [ ] **Associative search validation** (~2ч) — test harness: corpus
+      feed → probe set → verify `find_resonant` returns sensible
+      neighbors. Quality benchmark, не new feature.
+- [ ] **Wave animation polish** — propagation viz on chat events;
+      phase oscillation visible on avatar.
+
+## Active Candidates (new capability / adapter additions)
 - [-] **Full goal/task system port от V1** ⏸ **paused pending diffusion
       paradigm decision** (heavy additive-frame calibration cost — V1
       anchors / complexity bins / contour defaults could be throw-away
@@ -108,16 +138,6 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
         (subsumes V1 port audit #8 weekday×category detector — V2's
         timewave-source covers shape, projection-mode TBD here)
       - UI — surface `/api/resonant/time` somewhere (composes с UI redo)
-- [ ] **Wave-driven graph development** (~3-4ч) — substrate's current
-      phase signature как query → `find_resonant` returns related graph
-      node → autonomic pump elaborates. Замыкает curiosity loop:
-      substrate not only «explores» (curiosity score), но «знает откуда».
-      Composes existing primitives — new `process/wave_search.py` or
-      extend `process/curiosity.py` wave-driven mode.
-- [ ] **UI wave search surface** (~2ч) — click substrate-strip / chip /
-      named_state → fires `find_resonant(current phases)` → list of
-      resonant artifacts. Surfaces existing capability; «дай мне всё что
-      я был в этом mood».
 - [-] **Multi-profile cognitive simulation** ⏸ **paused pending
       diffusion decision** (per-profile chem baseline + posterior
       priors — workstream c.2 rewrites posteriors interface; profile
@@ -125,22 +145,11 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
       existing Runtime — add `BADDLE_PROFILE` env var к pick bundle,
       switcher в Settings modal. Comparative demo: «Аналитик» vs «Творец»
       vs default — same chat → different responses per profile.
-- [ ] **Wave cluster visualization** (~3-4ч) — semantic clusters в
-      phase memory. Probe text → `find_resonant` top-K → render как
-      connected node graph (force-directed by phase similarity).
-      «Деньги» probe surfaces all related phase configs. New section
-      in Wave tab.
-- [ ] **Associative search validation** (~2ч) — test harness: corpus
-      feed → probe set → verify `find_resonant` returns sensible
-      neighbors. Quality benchmark. Falls under human-double-tests
-      direction.
-- [ ] **Wave animation polish** — propagation visualization on chat
-      events; phase oscillation visible on avatar; memory ghosts orbit
-      at retrieval moments. Avatar already partial.
 - [ ] **Day planning surface** — V1's day-block planning (composes с
       `capacity_pressure` + `dominant_loop` + `focus_residue`). Likely
       merge с «Full goal/task port от V1» above — V1 routes share
-      `v1/src/io/routes/plans.py` + tasks.py.
+      `v1/src/io/routes/plans.py` + tasks.py. ⏸ Partially deferred —
+      composes projections that may rewrite в workstream c.5.
 
 ## Foundational / long-term (paradigm work)
 - [ ] **Char-level + co-occurrence SVD encoder** (~500 LOC) — replace
