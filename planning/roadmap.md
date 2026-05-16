@@ -169,9 +169,11 @@ Below items expose / leverage that property — **не new capability**.
       **Three workstreams** (see doc для detail):
       - **a. Theory** — FEP в subtractive frame derivation. Paper-
         shape doc, не code. Active — work anytime, gates c.
-      - **b. FFT lens** — spectral decomposition tooling. Useful
-        immediately в additive frame, composable without paradigm
-        switch. Active — ship anytime, gates nothing.
+      - **b. FFT lens** — spectral decomposition tooling. **SHIPPED**
+        (commits 511ef44 + 4790a41, 2026-05-16). `process/spectral.py`
+        primitives + 2 state_snapshot DOMAINS (spectral_body /
+        spectral_cortical) + UI Metrics tree entries + PLV cross-coupling
+        pairs + HRV VLF/LF/HF band powers extending `_frequency` DOMAIN.
       - **c. Code** (full chem + posteriors inversion) — gated by
         3-criterion triplet: cortical POC validates 7+ days · theory
         derivation green · observable additive-frame limit. Currently
