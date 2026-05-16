@@ -3,11 +3,14 @@
 Implements continuous SDE-style update loop blueprint (§ Layer 1).
 Each tick:
   1. Posteriors update от new sensor readings (Path B Bayesian)
-  2. Bias recomputed from posteriors → reshapes landscape U
-  3. Langevin step (amplitudes + body cos/sin под flat layout)
-  4. Phase dynamics step (Kuramoto coupling на body phases)
-  5. TimeWaves advance (intrinsic circadian/ultradian/infradian)
-  6. Wave observer (coherence на body + TimeWaves; focus/dissonance events)
+  2. Denoising step on chem + aux (relax toward baseline + posterior inhibition)
+  3. Phase dynamics step (Kuramoto coupling на body phases)
+  4. TimeWaves advance (intrinsic circadian/ultradian/infradian)
+  5. Wave observer (coherence на body + TimeWaves; focus/dissonance events)
+
+Workstream c.3 rewrite (2026-05-16): Langevin energy-descent → denoising
+diffusion step. Substrate's chem evolution decouples от Hopfield couplings;
+inhibition kernels в SuppressionPosterior bank carry learned structure.
 """
 
 from __future__ import annotations
@@ -17,9 +20,8 @@ import numpy as np
 from sensors.pipeline import update_posteriors_from_stream
 from sensors.stream import SensorStream
 
-from .langevin import langevin_step
+from .diffusion_dynamics import denoising_step
 from .phase_dynamics import evolve_body_phases
-from .posteriors import bias_from_posteriors
 from .soul import Substrate
 from .state_vector import StateVector
 from .wave_observer import WaveEvent
@@ -41,8 +43,8 @@ class MainLoop:
         substrate: Substrate,
         state: StateVector | None = None,
         sensor_stream: SensorStream | None = None,
-        anchor: float = 1.0,
-        sigma_amp: float = 0.05,
+        gamma: float = 0.5,
+        sigma_amp: float = 0.02,
         sigma_phase: float = 0.0,
         enable_hrv_path_a: bool = False,
         hrv_window_rrs: int = 100,
@@ -51,7 +53,7 @@ class MainLoop:
         self.substrate = substrate
         self.state = state if state is not None else StateVector()
         self.sensor_stream = sensor_stream if sensor_stream is not None else SensorStream()
-        self.anchor = anchor
+        self.gamma = gamma
         self.sigma_amp = sigma_amp
         self.sigma_phase = sigma_phase
         self.enable_hrv_path_a = enable_hrv_path_a
@@ -79,26 +81,29 @@ class MainLoop:
             update_posteriors_from_stream(new_readings, self.substrate.posteriors)
             self._last_seen_ts = max(r.ts for r in new_readings)
 
-        # 2b. Layer 2 anti-attractor anchor — slow drift toward median prior.
-        # Counter-balances Bayesian pull toward observations; without it,
-        # sustained pathological input drags posterior к pathological state
-        # permanently. With decay, posterior reverts к baseline slowly when
-        # input не reinforces, allowing companion's own perspective survive.
-        # Rate 1e-5/tick at 5Hz ≈ half-life 4h — slow enough not to fight
-        # legitimate life-shifts (which integrate over days).
+        # 2b. Slow kernel decay toward prior (Layer 2 — retire candidate в c.6).
+        # Subtractive frame: kernels accumulate с observations и should drift
+        # back toward median-person prior when input не reinforces, allowing
+        # companion's own perspective to survive sustained pathological input.
+        # Rate 1e-5/tick at 5Hz ≈ half-life 4h.
         for posterior in self.substrate.posteriors.values():
             posterior.decay_toward_prior(rate=1e-5)
 
-        # 3. Bias from posteriors (re-computed per tick, cheap)
-        bias = bias_from_posteriors(self.substrate.posteriors)
+        # 3. Intervention bias (Layer 4 outcome-feedback Hebbian — orthogonal
+        # к anti-attractor; structurally retained).
+        bias_force = None
         if self.counter_wave_layer is not None:
-            bias = bias + self.counter_wave_layer.bias_offset()
+            bias_force = self.counter_wave_layer.bias_offset()
             self.counter_wave_layer.tick()
 
-        # 4. Langevin step (amplitudes via flat layout)
-        self.state = langevin_step(
-            self.state, self.substrate.couplings, bias=bias,
-            anchor=self.anchor, dt=dt, sigma=self.sigma_amp, rng=rng,
+        # 4. Denoising step — chem + aux relax toward max-entropy baseline +
+        # posterior inhibition pushes away from kernel centres. Hopfield
+        # couplings dropped here — substrate's «free» chem dynamics no longer
+        # threaded через CouplingMatrix (see core/diffusion_dynamics.py).
+        self.state = denoising_step(
+            self.state, self.substrate.posteriors,
+            gamma=self.gamma, bias_force=bias_force,
+            dt=dt, sigma=self.sigma_amp, rng=rng,
         )
 
         # 5. Phase dynamics step (Kuramoto на body phases)

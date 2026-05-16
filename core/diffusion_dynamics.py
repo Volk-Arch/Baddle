@@ -1,0 +1,203 @@
+"""Diffusion dynamics — denoising step (subtractive paradigm, workstream c.3
+в `docs/diffusion-paradigm.md`).
+
+```
+du/dt = (baseline - u) · γ - ∇i_θ(u) + bias_force + σ · dW
+```
+
+Where:
+- `baseline` — max-entropy default state (chem uniform 0.5, aux 0.0). Substrate's
+  «free» configuration when no posterior pressure is present.
+- `γ` — denoise rate (relax toward baseline; replaces additive anchor α).
+- `∇i_θ(u)` — gradient of suppression at `u` from `SuppressionPosterior` bank.
+  Pushes state AWAY from kernel-rich regions (anti-attractor by structure).
+- `bias_force` — external nudge vector (e.g., `counter_wave_layer.bias_offset()`
+  для Layer 4 outcome-feedback Hebbian; orthogonal к structural anti-attractor).
+- `σ · dW` — exploration noise (Euler-Maruyama).
+
+Per `docs/fep-subtractive-derivation.md` § 2.3 free energy form `F_sub =
+H[q] + E_q[i(s)] + const` + § 5.3 belief-update gradient (Boltzmann-Gibbs).
+
+**Hopfield coupling dropped.** Additive frame had `du/dt = -∇U = w·u - α·u + b`
+(recurrent Hebbian + anchor + bias). Subtractive replaces this entirely:
+substrate's «free» dynamics no longer thread chem axes через coupling matrix —
+inhibition kernels carry the learned structure instead. `Substrate.couplings`
+still maintained для Hebbian updates that feed cortical / wave layers; chem
+state evolution decouples от it.
+
+**Body phases unchanged** — cos/sin slots evolved separately via
+`evolve_body_phases` (Kuramoto). Same as in additive frame.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from .state_vector import AUX_AXES, CHEM_AXES, StateVector
+
+
+_N_CHEM = len(CHEM_AXES)  # 5
+_N_AUX = len(AUX_AXES)    # 3
+
+# Default baselines — max-entropy defaults для chem / aux ranges.
+# chem ∈ [0, 1.5] → midpoint 0.5 (matches StateVector default).
+# aux  ∈ [-1, 1.5] → 0.0 (neutral, matches StateVector default).
+_DEFAULT_BASELINE_CHEM = np.full(_N_CHEM, 0.5)
+_DEFAULT_BASELINE_AUX = np.zeros(_N_AUX)
+
+
+def denoising_step(
+    state: StateVector,
+    posteriors: dict | None = None,
+    gamma: float = 0.5,
+    bias_force: np.ndarray | None = None,
+    dt: float = 0.05,
+    sigma: float = 0.02,
+    rng: np.random.Generator | None = None,
+    baseline_chem: np.ndarray | None = None,
+    baseline_aux: np.ndarray | None = None,
+    inhibition_gain: float = 0.002,
+) -> StateVector:
+    """One Euler-Maruyama denoising step.
+
+    Returns new `StateVector` with chem + aux evolved one step; body phases
+    untouched (handled separately by `evolve_body_phases` Kuramoto).
+
+    Args:
+        state: current substrate state.
+        posteriors: `{axis_name: SuppressionPosterior}` — if None, treated as
+            empty (state denoises к baseline без inhibition force).
+        gamma: relax-toward-baseline rate. Substrate без input drifts к
+            baseline over ~1/γ ticks.
+        bias_force: optional external force vector matching
+            `StateVector.n_units()` (chem + aux + body slots). Only the
+            chem + aux slots are applied; body slots ignored.
+        dt: integration step (seconds equivalent).
+        sigma: exploration noise std.
+        rng: PRNG; defaults к `np.random.default_rng()`.
+        baseline_chem: override max-entropy baseline для chem (5-vec).
+        baseline_aux: override max-entropy baseline для aux (3-vec).
+        inhibition_gain: Langevin temperature on inhibition gradient.
+            Calibration knob — kernel widths × weights в SuppressionPosterior
+            don't carry а natural «unit» that matches chem-axis scale, so
+            scale here keeps dynamics in stable range. Tune в c.7 (live
+            calibration period). Default 0.002 keeps substrate stable
+            around baseline under default prior kernels (weight=5, width=0.2):
+            stability margin требует `gain × peak∂i/∂u < γ` → `gain < γ/250`.
+    """
+    if rng is None:
+        rng = np.random.default_rng()
+    if baseline_chem is None:
+        baseline_chem = _DEFAULT_BASELINE_CHEM
+    if baseline_aux is None:
+        baseline_aux = _DEFAULT_BASELINE_AUX
+
+    # 1. Denoising drift — relax toward max-entropy baseline.
+    drift_chem = (baseline_chem - state.chem) * gamma
+    drift_aux = (baseline_aux - state.aux) * gamma
+
+    # 2. Inhibition gradient — push state away from posterior kernel centres.
+    # Per docs/fep-subtractive-derivation.md § 2.2 (q ∝ exp(-i)) and § 5.3
+    # (Boltzmann-Gibbs gradient identity), substrate samples от q via Langevin
+    # SDE `du = -∇i · dt + σ dW`. Per-axis kernel-bank gradient computed by
+    # `_inhibition_gradient`.
+    grad_i_chem = np.zeros(_N_CHEM)
+    grad_i_aux = np.zeros(_N_AUX)
+    if posteriors:
+        for i, axis in enumerate(CHEM_AXES):
+            post = posteriors.get(axis)
+            if post is not None:
+                grad_i_chem[i] = _inhibition_gradient(post, state.chem[i])
+        for i, axis in enumerate(AUX_AXES):
+            post = posteriors.get(axis)
+            if post is not None:
+                grad_i_aux[i] = _inhibition_gradient(post, state.aux[i])
+
+    # 3. External bias (counter_wave intervention или similar). Body slots
+    # ignored — bias_force vector matches full StateVector layout but only
+    # chem + aux slots influence the step.
+    if bias_force is not None:
+        bias_chem = bias_force[:_N_CHEM]
+        bias_aux = bias_force[_N_CHEM:_N_CHEM + _N_AUX]
+    else:
+        bias_chem = np.zeros(_N_CHEM)
+        bias_aux = np.zeros(_N_AUX)
+
+    # 4. Stochastic step (Euler-Maruyama).
+    noise_chem = sigma * np.sqrt(dt) * rng.standard_normal(_N_CHEM)
+    noise_aux = sigma * np.sqrt(dt) * rng.standard_normal(_N_AUX)
+
+    new_chem = (
+        state.chem
+        + (drift_chem - inhibition_gain * grad_i_chem + bias_chem) * dt
+        + noise_chem
+    )
+    new_aux = (
+        state.aux
+        + (drift_aux - inhibition_gain * grad_i_aux + bias_aux) * dt
+        + noise_aux
+    )
+
+    # 5. NaN/Inf guard — reset к baseline if blew up.
+    if not (np.all(np.isfinite(new_chem)) and np.all(np.isfinite(new_aux))):
+        new_chem = baseline_chem.copy()
+        new_aux = baseline_aux.copy()
+
+    # 6. Clamp к biological ranges (preserved from additive frame).
+    np.clip(new_chem, 0.0, 1.5, out=new_chem)
+    np.clip(new_aux, -1.0, 1.5, out=new_aux)
+
+    return StateVector(chem=new_chem, aux=new_aux, body=state.body.copy())
+
+
+def _inhibition_gradient(posterior, u: float) -> float:
+    """`∂i/∂u` for `SuppressionPosterior` kernel bank.
+
+    `i(u) = Σ_k weight_k · gaussian(u; centre_k, width)`
+    `∂i/∂u = Σ_k weight_k · gaussian(u; centre_k, width) · -(u - centre_k) / width²`
+
+    Sign: when `u > centre_k`, gradient is negative (`i` decreasing as `u`
+    moves further above `centre_k`). The SDE applies `-∂i/∂u`, so positive
+    correction → `u` increases → moves AWAY from `centre_k`. Anti-attractor
+    by construction.
+    """
+    if posterior.kernel_centres.size == 0:
+        return 0.0
+    w = float(posterior.kernel_width)
+    if w <= 0:
+        return 0.0
+    diffs = float(u) - posterior.kernel_centres
+    norm = 1.0 / (w * math.sqrt(2.0 * math.pi))
+    gaussians = norm * np.exp(-0.5 * (diffs / w) ** 2)
+    grad = -float(
+        np.dot(posterior.kernel_weights, gaussians * diffs / (w * w))
+    )
+    return grad
+
+
+def total_inhibition(state: StateVector, posteriors: dict | None) -> float:
+    """`F_sub` surrogate — sum of suppression projected at current chem + aux
+    coordinates. Replaces additive `core.energy.energy()` in ranking and
+    diagnostic contexts (`Generator.imagine` trajectory selection, runtime
+    `F` metric для tick history + summary).
+
+    Per `docs/fep-subtractive-derivation.md` § 2.3:
+    `F_sub[q; x] = H[q] + E_q[i(s; x)] + const`. Evaluated at a single sample
+    `s`, the data-fit term reduces to `i(s; x)` — что мы и считаем здесь.
+    Entropy term `H[q]` depends on full distribution shape — omitted as
+    a per-tick constant (kernel bank shape is slow-varying across one tick).
+    """
+    if not posteriors:
+        return 0.0
+    total = 0.0
+    for i, axis in enumerate(CHEM_AXES):
+        post = posteriors.get(axis)
+        if post is not None:
+            total += post.project(float(state.chem[i]))
+    for i, axis in enumerate(AUX_AXES):
+        post = posteriors.get(axis)
+        if post is not None:
+            total += post.project(float(state.aux[i]))
+    return float(total)

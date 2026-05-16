@@ -24,11 +24,11 @@ import numpy as np
 def test_core_imports():
     """All core math primitives import cleanly — typo/syntax guard."""
     from core import (
-        couplings, energy, langevin, phase_dynamics, phase_memory,
+        couplings, diffusion_dynamics, phase_dynamics, phase_memory,
         posteriors, projections, soul, state_vector, suppression_posterior,
     )
     assert all([
-        couplings, energy, langevin, phase_dynamics, phase_memory,
+        couplings, diffusion_dynamics, phase_dynamics, phase_memory,
         posteriors, projections, soul, state_vector, suppression_posterior,
     ])
 
@@ -194,21 +194,77 @@ def kuramoto_R(phases):
     return kuramoto_order_parameter(phases)
 
 
-def test_langevin_step_preserves_finiteness():
-    """Math primitive — langevin step doesn't introduce NaN under
-    reasonable inputs."""
-    from core.couplings import CouplingMatrix
-    from core.langevin import langevin_step
+def test_denoising_step_preserves_finiteness():
+    """Math primitive — denoising step doesn't introduce NaN under
+    reasonable inputs (workstream c.3 substrate paradigm sanity)."""
+    from core.diffusion_dynamics import denoising_step
+    from core.posteriors import make_default_posteriors
     from core.state_vector import StateVector
     rng = np.random.default_rng(seed=42)
-    couplings = CouplingMatrix(n_units=StateVector.n_units(), seed=7, scale=0.05)
+    posteriors = make_default_posteriors()
     state = StateVector(
         chem=np.full(5, 0.5),
         aux=np.zeros(3),
         body=np.zeros(3),
     )
     for _ in range(500):
-        state = langevin_step(state, couplings, dt=0.05, sigma=0.02, rng=rng)
+        state = denoising_step(state, posteriors, dt=0.05, sigma=0.02, rng=rng)
     assert np.all(np.isfinite(state.chem))
     assert np.all(np.isfinite(state.aux))
     assert np.all(np.isfinite(state.body))
+
+
+def test_denoising_relaxes_to_baseline_under_no_inhibition():
+    """Paradigm sanity — empty posteriors → chem relaxes к max-entropy
+    baseline (0.5). Direct consequence of subtractive frame: substrate's
+    «free» state = uniform когда no inhibition pressure arrives."""
+    from core.diffusion_dynamics import denoising_step
+    from core.state_vector import StateVector
+    rng = np.random.default_rng(seed=0)
+    state = StateVector(
+        chem=np.array([0.8, 0.2, 0.9, 0.1, 0.7]),  # far from baseline 0.5
+        aux=np.zeros(3),
+        body=np.zeros(3),
+    )
+    for _ in range(300):
+        state = denoising_step(state, posteriors=None, gamma=0.5, dt=0.05,
+                               sigma=0.0, rng=rng)
+    # After many ticks, chem should be near 0.5 (denoise convergence).
+    assert np.all(np.abs(state.chem - 0.5) < 0.05)
+
+
+def test_denoising_avoids_suppression_kernel():
+    """Paradigm sanity — kernel at chem-axis position repels state away
+    (anti-attractor by structure). Per docs/fep-subtractive-derivation.md
+    § 2.2 (q ∝ exp(-i)) and § 4.2 (anti-attractor structural)."""
+    import math
+    from core.diffusion_dynamics import denoising_step
+    from core.state_vector import CHEM_AXES, StateVector
+    from core.suppression_posterior import SuppressionPosterior
+    rng = np.random.default_rng(seed=11)
+    # Plant a single kernel at chem[0] = 0.6 (gain axis); state starts at 0.5.
+    # Drift toward baseline (0.5) is zero at chem[0]=0.5 → only the inhibition
+    # gradient (and noise) move state. Substrate should drift AWAY from 0.6.
+    posteriors = {
+        CHEM_AXES[0]: SuppressionPosterior(
+            kernel_centres=np.array([0.6]),
+            kernel_weights=np.array([5.0]),
+            kernel_width=0.3,
+            axis_name=CHEM_AXES[0],
+        ),
+    }
+    state = StateVector(
+        chem=np.array([0.5, 0.5, 0.5, 0.5, 0.5]),
+        aux=np.zeros(3),
+        body=np.zeros(3),
+    )
+    initial_dist = abs(state.chem[0] - 0.6)
+    for _ in range(40):
+        state = denoising_step(state, posteriors, gamma=0.5, dt=0.05,
+                               sigma=0.0, rng=rng, inhibition_gain=0.05)
+    # State should have moved further от kernel centre than start.
+    final_dist = abs(state.chem[0] - 0.6)
+    assert final_dist > initial_dist + 0.05, (
+        f"expected state.chem[0] to drift away from 0.6; "
+        f"initial_dist={initial_dist:.3f} final_dist={final_dist:.3f}"
+    )

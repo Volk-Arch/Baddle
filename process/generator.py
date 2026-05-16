@@ -16,8 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from core.couplings import CouplingMatrix
-from core.langevin import langevin_step
+from core.diffusion_dynamics import denoising_step, total_inhibition
 from core.state_vector import StateVector
 
 from .dispatcher import Signal
@@ -54,19 +53,20 @@ class Generator:
     def predict_next(
         self,
         state: StateVector,
-        couplings: CouplingMatrix,
-        bias: np.ndarray | None = None,
-        anchor: float = 1.0,
+        posteriors: dict,
+        gamma: float = 0.5,
+        bias_force: np.ndarray | None = None,
         dt: float = 0.05,
     ) -> StateVector:
-        """Zero-noise Langevin step — где state would settle without noise.
+        """Zero-noise denoising step — где state would settle without exploration.
 
-        Mirrors `langevin_step` (с σ=0) — body phases frozen, only chem/aux
-        evolve via gradient descent. Ensures predicted vs actual PE = noise-only
-        contribution (no spurious body-decay artifact).
+        Mirrors `denoising_step` с σ=0 — body phases frozen, only chem/aux
+        evolve under (baseline-u)·γ - ∇i_θ(u) + bias_force. PE = noise-only
+        difference between this prediction и realised tick state.
         """
-        return langevin_step(
-            state, couplings, bias=bias, anchor=anchor, dt=dt, sigma=0.0,
+        return denoising_step(
+            state, posteriors,
+            gamma=gamma, bias_force=bias_force, dt=dt, sigma=0.0,
         )
 
     def compute_pe(
@@ -142,20 +142,22 @@ class Generator:
     def imagine(
         self,
         state: StateVector,
-        couplings: CouplingMatrix,
-        bias: np.ndarray | None = None,
-        anchor: float = 1.0,
+        posteriors: dict,
+        gamma: float = 0.5,
+        bias_force: np.ndarray | None = None,
         dt: float = 0.05,
         n_steps: int = 10,
         n_samples: int = 5,
         sigma: float = 0.1,
         rng: np.random.Generator | None = None,
     ) -> dict:
-        """G6 imagination: sample N trajectories n_steps each, return best
-        (lowest final free energy F).
+        """G6 imagination: sample N denoising trajectories, return best
+        (lowest final `F_sub`).
 
-        Active inference: planning via mental simulation. Each sample = noisy
-        Langevin rollout. Lowest F at endpoint = most plausible attractor.
+        Active inference: planning via mental simulation. Each sample =
+        noisy denoising rollout. Lowest `F_sub = total_inhibition(state)`
+        at endpoint = «least-suppressed» landing configuration (most
+        plausible attractor в subtractive frame).
 
         Returns dict с keys:
         - best_F: float — final F of selected trajectory
@@ -163,8 +165,6 @@ class Generator:
         - all_final_F: list[float] — final F for each sample (diagnostic)
         - n_samples / n_steps: int — params used
         """
-        from core.energy import energy as _energy
-
         if rng is None:
             rng = np.random.default_rng()
         if n_samples < 1 or n_steps < 1:
@@ -180,14 +180,13 @@ class Generator:
             traj_state = state
             trajectory: list[StateVector] = []
             for _ in range(n_steps):
-                traj_state = langevin_step(
-                    traj_state, couplings, bias=bias, anchor=anchor,
+                traj_state = denoising_step(
+                    traj_state, posteriors,
+                    gamma=gamma, bias_force=bias_force,
                     dt=dt, sigma=sigma, rng=rng,
                 )
                 trajectory.append(traj_state)
-            final_F = float(_energy(
-                traj_state, couplings, bias=bias, anchor=anchor,
-            ))
+            final_F = total_inhibition(traj_state, posteriors)
             all_final_F.append(final_F)
             if final_F < best_F:
                 best_F = final_F

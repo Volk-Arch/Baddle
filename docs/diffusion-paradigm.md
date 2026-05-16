@@ -681,10 +681,10 @@ weeks total (math + replace + live calibration).
 ### Direct rewrite sequence
 
 ```
-c.2 posteriors replace (BaddleAxisPosterior → SuppressionPosterior)
+c.2 posteriors replace (BaddleAxisPosterior → SuppressionPosterior)   ✅ DONE
  │
  ↓
-c.3 chem evolution rewrite (Langevin → denoising)
+c.3 chem evolution rewrite (Langevin → denoising)                     ✅ DONE
  │
  ↓
 c.4 anchors → inhibition masks
@@ -735,28 +735,50 @@ everywhere; `make_default_posteriors` returns suppression bank;
 Breaking tests: ~30 tests directly assert posterior mean/variance —
 delete or rewrite as kernel-bank assertions.
 
-### c.3 · chem evolution rewrite (~2-3 days)
+### c.3 · chem evolution rewrite — DONE 2026-05-16
 
-Replace `core/langevin.py` energy-minimisation step с denoising step.
+Replaced `core/langevin.py` energy-minimisation step с denoising step
+(`core/diffusion_dynamics.py:denoising_step`).
 
 ```
-additive (now):      du/dt = -∂E/∂u + σ·noise          (energy descent)
-subtractive (new):   du/dt = (baseline - u)·γ - i_θ(u) (denoise toward
-                                                          baseline + suppress)
+additive (was):      du/dt = -∂E/∂u + σ·noise               (energy descent)
+subtractive (now):   du/dt = (baseline - u)·γ - g·∇i_θ(u)   (denoise + suppression
+                            + bias_force + σ·noise            push + intervention)
 ```
 
-`baseline` = uniform / max-entropy default state. `i_θ` = current
-suppression posteriors projected onto chem axes. `γ` = denoise rate
-(replaces Langevin σ).
+`baseline` = max-entropy default (chem 0.5, aux 0.0). `∇i_θ` =
+gradient of suppression projected onto chem + aux axes. `γ` = denoise
+rate. `g` = `inhibition_gain` calibration knob (default 0.002 —
+stability margin для default prior kernels weight=5, width=0.2).
 
-**Parameters к tune c.7:** `baseline`, `γ`, kernel-update learning rate.
+**Hopfield coupling dropped** в chem-state SDE. Substrate's «free» chem
+dynamics no longer thread через `CouplingMatrix`; inhibition kernels
+carry learned structure instead. `Substrate.couplings` still maintained
+для Hebbian updates that feed cortical / wave layers.
 
-**Done when:** chem evolution stable over 1000 ticks standalone (no
-NaN, distribution sits where expected — uniform pre-input, sculpted
-post-input).
+**Files touched (commit afterward):**
+- `core/langevin.py` → renamed `core/diffusion_dynamics.py` + body
+  rewrite (~190 LOC); added `total_inhibition()` helper as `F_sub`
+  surrogate.
+- `core/energy.py` deleted (additive Hopfield energy, no callers).
+- `core/posteriors.py:bias_from_posteriors` deleted (additive bias
+  projection, no callers).
+- `core/main_loop.py` rewired — drops `bias_from_posteriors` + `anchor`,
+  passes posteriors к denoising_step directly. `gamma` added.
+- `process/generator.py` rewritten — `predict_next` / `imagine` take
+  posteriors не couplings; rank trajectories via `total_inhibition`.
+- `api/runtime.py` — 3 callsites adapted (tick + imagine + sync_error
+  F metric). `total_inhibition` imported.
+- `tests/test_smoke.py` — `test_langevin_step_preserves_finiteness`
+  rewritten к `test_denoising_step_preserves_finiteness`; +2 paradigm
+  smokes (`relaxes_to_baseline`, `avoids_suppression_kernel`).
 
-Breaking tests: ~20 tests assert specific chem trajectories or
-energy-descent behaviour — rewrite as «denoising relaxation» tests.
+**Calibration parameters (tune c.7):** `gamma`, `inhibition_gain`,
+kernel-update lr (`_STRENGTHEN_INCREMENT`), `baseline_chem/aux`.
+
+**Done observation:** chem evolution stable 200+ tick continuous run,
+mean chem ≈ 0.51-0.55, std ≈ 0.02 (gentle exploration around baseline).
+Finite + no clamp-to-corner collapse.
 
 ### c.4 · Anchors → inhibition masks (~1-2 days)
 

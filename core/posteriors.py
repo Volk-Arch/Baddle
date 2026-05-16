@@ -1,4 +1,4 @@
-"""Posteriors module — public API after workstream c.2 rewrite.
+"""Posteriors module — public API after workstream c.2 + c.3 rewrite.
 
 **As of 2026-05-16:** `BaddleAxisPosterior` (additive Bayesian
 mean/variance per axis) DELETED. Replaced by `SuppressionPosterior`
@@ -10,7 +10,6 @@ This module now hosts only paradigm-agnostic primitives:
 - sensor correlation tracker (Welford online Pearson r)
 - multi-source aggregation (sensor → weighted observation)
 - `make_default_posteriors` → SuppressionPosterior bank
-- `bias_from_posteriors` → bias-field projection (reads `.mean` compat)
 
 Removed:
 - `BaddleAxisPosterior` class — replaced by SuppressionPosterior
@@ -21,6 +20,9 @@ Removed:
   use direct `posterior.safe_ci_width()` instead
 - `bayesian_update` — Gaussian conjugate, callers refactored к
   `SuppressionPosterior.absorb(target)` directly
+- `bias_from_posteriors` — additive-frame bias field projection.
+  Subtractive frame (c.3): substrate dynamics consume posteriors directly
+  via inhibition gradients в `core.diffusion_dynamics.denoising_step`.
 """
 from __future__ import annotations
 
@@ -253,29 +255,7 @@ def aggregate_multi_source(
     return weighted_sum / total_weight, 1.0 / total_weight
 
 
-# ── Posteriors → Bias field (для energy landscape) ────────────────────────
-
-
-def bias_from_posteriors(posteriors: dict) -> np.ndarray:
-    """Map posterior means to bias vector matching StateVector layout.
-
-    Layout: chem (5) + aux (3) → posterior means (in CHEM_AXES + AUX_AXES order);
-    body cos/sin (6) → 0 (oscillator phases have no Bayesian bias).
-
-    Returns array shape (StateVector.n_units(),).
-    Posteriors dict keys что отсутствуют → 0 для that slot.
-
-    Reads `posterior.mean` compat property — works с SuppressionPosterior
-    (weighted-mean of kernel bank) so no change needed на projection side
-    после c.2 rewrite. c.5 may rewrite this fundamentally если subtractive
-    «bias» concept differs.
-    """
-    from .state_vector import CHEM_AXES, AUX_AXES, StateVector
-    bias = np.zeros(StateVector.n_units())
-    for i, name in enumerate(CHEM_AXES + AUX_AXES):
-        if name in posteriors:
-            bias[i] = posteriors[name].mean
-    return bias
+# ── Default posteriors bank ────────────────────────────────────────────────
 
 
 def make_default_posteriors() -> dict:

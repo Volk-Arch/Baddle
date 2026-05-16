@@ -17,9 +17,9 @@ from adapters.hrv_simulator import HRVSimulator
 from adapters.text import TextEncoder
 from core.action_log import ActionLog
 from core.anti_attractor import StuckPatternDetector
+from core.diffusion_dynamics import total_inhibition
 from core.main_loop import MainLoop
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
-from core.posteriors import bias_from_posteriors
 from core.precision_map import (
     FOUR_F_KEYS, SIGNATURE_KEYS, precision_proximities, precision_scales,
     renormalised_subset,
@@ -799,10 +799,10 @@ class Runtime:
                 self.substrate.cortical_resonator.step(self._cortical_channels)
             except Exception:
                 pass  # don't break tick chain — resonator failure isolated
-            bias = bias_from_posteriors(self.substrate.posteriors)
+            bias_force = self.counter_wave.bias_offset()
             predicted = self.generator.predict_next(
-                self.loop.state, self.substrate.couplings, bias=bias,
-                anchor=self.loop.anchor, dt=0.05,
+                self.loop.state, self.substrate.posteriors,
+                gamma=self.loop.gamma, bias_force=bias_force, dt=0.05,
             )
             result = self.loop.tick(dt=0.05)
             _, pe_mag = self.generator.compute_pe(predicted, self.loop.state)
@@ -939,11 +939,7 @@ class Runtime:
             # Tick history snapshot для trajectory chart
             coh = (self.substrate.wave_observer._coh_history[-1]
                    if self.substrate.wave_observer._coh_history else 0.0)
-            from core.energy import energy as _energy
-            F = float(_energy(
-                self.loop.state, self.substrate.couplings,
-                bias=bias, anchor=self.loop.anchor,
-            ))
+            F = total_inhibition(self.loop.state, self.substrate.posteriors)
             self._tick_history.append({
                 "tick": self.loop.tick_count,
                 "ts": self.loop.ts,
@@ -1584,12 +1580,10 @@ class Runtime:
         n_steps deep. Returns the one с lowest final F (most plausible
         attractor). UI/caller may use для planning / what-if scenarios.
         """
-        from core.posteriors import bias_from_posteriors
-
-        bias = bias_from_posteriors(self.substrate.posteriors)
+        bias_force = self.counter_wave.bias_offset()
         result = self.generator.imagine(
-            self.loop.state, self.substrate.couplings,
-            bias=bias, anchor=self.loop.anchor,
+            self.loop.state, self.substrate.posteriors,
+            gamma=self.loop.gamma, bias_force=bias_force,
             n_steps=n_steps, n_samples=n_samples, sigma=sigma,
         )
         # Trajectories aren't JSON-safe (StateVector objects); summarize.
@@ -1673,14 +1667,7 @@ class Runtime:
         - `pe_ema_delta = fast - slow` — negative → improving (recently lower
           PE than baseline); positive → degrading.
         """
-        from core.energy import energy as _energy
-        from core.posteriors import bias_from_posteriors
-
-        bias = bias_from_posteriors(self.substrate.posteriors)
-        F = _energy(
-            self.loop.state, self.substrate.couplings,
-            bias=bias, anchor=self.loop.anchor,
-        )
+        F = total_inhibition(self.loop.state, self.substrate.posteriors)
         pe = self.generator.pe_history()
         pe_recent = pe[-30:] if pe else []
         fast = _ema(pe, alpha=0.1)

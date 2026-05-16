@@ -215,9 +215,9 @@ class SuppressionPosterior:
     @property
     def mean(self) -> float:
         """Weighted-mean centre of kernel bank — interop с code reading
-        `posterior.mean` for bias-field projection (bias_from_posteriors)
-        + threshold derivation. Subtractive paradigm equivalent: «where is
-        the inhibition centred on average».
+        `posterior.mean` для threshold derivation + state-axis summary.
+        Subtractive paradigm equivalent: «where is the inhibition centred
+        on average».
         """
         if self.kernel_centres.size == 0:
             return self._prior_centre
