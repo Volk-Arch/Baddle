@@ -693,6 +693,9 @@ c.4 anchors → inhibition masks                                        ✅ DONE
 c.5 projections updated к new posterior shape                         ✅ DONE
  │
  ↓
+c.6 anti-attractor Layers 1-3 retired                                 ✅ DONE
+ │
+ ↓
 c.6 anti-attractor Layers 1-3 retired (~400 LOC drop)
  │
  ↓
@@ -836,23 +839,45 @@ Magic constants eliminated в c.5: 5 total
   `_PRECISION_COLLAPSED_TARGET=0.2`, `_PRECISION_LOW_PENALTY_CUTOFF=0.4`,
   plus `PROXIMITY_SOFTMAX_SCALE=0.4` (now structural import).
 
-### c.6 · Anti-attractor Layers 1-3 retired (~1 day, mostly delete)
+### c.6 · Anti-attractor Layers 1-3 retired — DONE 2026-05-16
 
-Per paradigm difference 4.2 (anti-attractor structural): subtractive
-substrate cannot enter persistent attractor without active inhibition.
-Layers 1-3 (~400 LOC clamps + decay + StuckPatternDetector + counter_wave
-machinery) become redundant.
+Per paradigm difference 4.2: subtractive substrate cannot enter persistent
+attractor without active inhibition. Layer 3 machinery (StuckPatternDetector)
+becomes redundant.
 
-**Delete:**
-- `core/anti_attractor.py:Layer1Clamps` (если есть)
-- `core/anti_attractor.py:Layer2Decay`
-- `core/anti_attractor.py:StuckPatternDetector` (Layer 3)
-- `process/counter_wave.py` Layer 1-3 hooks
-- `process/anti_attractor.maybe_layer3_disrupt` tick hook
-- ~30 tests covering Layers 1-3
+**Deleted:**
+- `core/anti_attractor.py` entirely (-451 LOC): `StuckPatternDetector`
+  (observe / force_fire / pattern_health_score / last_observation),
+  `StuckIntervention`, `_StuckObservation`, `maybe_layer3_disrupt`.
+- 10 magic constants killed (7 detection thresholds + 3 timing constants).
 
-**Keep Layer 4** (outcome feedback Hebbian) — orthogonal к attractor
-prevention, still meaningful.
+**`api/runtime.py` cleanup (~50 LOC):**
+- `stuck_detector` field removed (init + reset).
+- `maybe_layer3_disrupt` tick hook removed.
+- `_fire_outcome_miss_disruption` inlined — direct novelty Signal +
+  perturb_K, без stuck_detector.force_fire indirection.
+- `_current_pattern_health` reframed к coherence-based (waves locked =
+  healthy). Empty buffer → 1.0 (neutral).
+- `_current_horizon_state` — `freeze` gate forced False (Layer 3
+  retired); `protective_freeze` branch unreachable but retained для
+  API stability.
+
+**`process/state_snapshot.py`:** dropped `stuck_observation` field
+from `_events` DOMAIN.
+
+**Layer 4 (outcome feedback)** retained:
+- Generator G1 (counter_wave от sustained PE) — PE-driven, paradigm-clean
+- Generator G8 (novelty от PE plateau) — same
+- `_fire_outcome_miss_disruption` (goal miss → perturb_K + counter_wave)
+- counter_wave.py bias offset mechanism
+
+**Notes:**
+- Layers 1-2 already retired earlier: Layer 1 axis floors removed в c.2
+  (per posteriors.py docstring); Layer 2 decay simplified в c.3 (all
+  kernels fade uniformly, no special prior-kernel preservation).
+- ~30 tests covering Layers 1-3 already pruned в mass test prune cc21336.
+
+60/60 tests passing. ~448 LOC net reduction commit-time.
 
 ### c.7 · Live calibration period (~1 week wall-clock)
 
