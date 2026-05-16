@@ -11,114 +11,15 @@
 >
 > **Next:** push origin/todo-24 · `git rm -r v1/...` endgame · V1-port
 > #1 transfer/analogies (DECIDE) · candidates F/G/H.
+>
+> **3 paradigm principles** (prime directive · unifying principle ·
+> emission) moved к [docs/paradigm.md](../docs/paradigm.md) 2026-05-15.
+> Roadmap = action items; principles = reference. См. также
+> [docs/substrate-surface-map.md](../docs/substrate-surface-map.md) для
+> observable channels inventory.
 
 ---
 
-# 🎯 Прайм-директива
-
-`sync_error = d(model_prediction, user_action)` ≈ free energy F at equilibrium.
-
-## Принципы
-1. **Параметр с теоретической основой не выходит на переговоры** — Friston / Hopfield / нейрохимия остаётся, калибруется.
-2. **Substrate должен быть видим, не только метрики** — каждое feature имеет observable channel.
-3. **LLM = narrator своего substrate state, не fabricator** — substrate имеет independent dynamics.
-
----
-
-# Unifying principle — substrate as single source
-
-Emerged from the Habr-articles discussion. Reframes notes #1
-(holographic), #3 (unified metrics), #5 (metrics tree) and part of #4
-(logic audit) into **one direction.**
-
-**The principle.** There is one thing — the substrate. Everything else
-relates to it exactly two ways:
-- **Projection** — every user-facing metric is `f(state)`.
-  `core/projections.py` already proves it (`named_state`, `capacity`,
-  `sync_regime`, `balance`, `q_factor` … all pure projections;
-  `project(domain)` is the unified entry).
-- **Stamp** — every artifact the substrate emits (graph node, draft,
-  response, briefing) carries `phases_at_creation` — a compressed
-  imprint of the substrate-at-creation. This *is* the «holographic
-  principle» from the technotropic Habr article — Baddle already has it
-  via the phase signature; no need to chase the article's literal
-  fractal-code version (overkill).
-
-It is currently **true but enforced by convention, not construction.**
-Two structural moves make it real — both are *simplifications* (less
-hand-code, more structure):
-
-1. **`state_snapshot()` from a projection registry.** Today it's
-   hand-assembled in `runtime.py` (~40 keys). Make it generated:
-   `state_snapshot = {domain: project(domain, …) for domain in DOMAINS}`.
-   `project(domain)` already hints the structure. Unifies the compute +
-   API surface — and **the metrics tree (#5) falls out for free**: the
-   tree IS the domain structure made visible.
-2. **Rich phase-stamp automatic at `add_node`.** Today phase-tagging is
-   bolted on per-call-site (chat, scout/pump/REM, drafts — each wired
-   separately; Phase 3g chunk 1 did some). Make it automatic + richer:
-   every node stamped `{phases, sync_regime, pattern_health}` (the
-   `core/action_log.py` entry pattern) at creation. Then any artifact is
-   a core-sample of the substrate **by construction** — the holographic
-   principle, enforced.
-
-**The thin verb — `emit`.** Of the four verbs (perturb → evolve →
-project → emit), `emit` is the one that needs *developing*, not just
-enforcing — see § **Emission** below.
-
----
-
-# Emission — the substrate's outward voice
-
-**Status: ✅ shipped 2026-05-15** — `Runtime.emissions` + `/api/emissions`
-+ `#emissions-panel` в Assistant tab. Salience gating по sync_regime
-(FLOW 0.05 floor → PROTECT 0.25). The paradigm explanation below is
-**reference doc, не open action items** — kept так что future sessions
-have context if iterations needed.
-
----
-
-The 4th verb (perturb → evolve → project → **emit**) — and the one that
-needs *developing*, not just enforcing. It is also, per the «why would a
-user return» discussion, **the product surface that creates the return
-loop**: «what it did while you were away» *is* the emission feed.
-
-**Currently scattered.** Baddle already emits — biological-antenna
-observations, scout/pump graph nodes, spontaneous z-score recall, REM
-emotional/creative output, intent-router + antenna workspace drafts, the
-morning briefing. But every emitter has its own surfacing path: there is
-no single emission channel, no shared salience, no «since you were last
-here» cursor. Emissions scroll by as SSE events or land in disparate
-buffers.
-
-**Anti-bloat shape — a view, not a subsystem.** Per the unifying
-principle, emission-as-first-class is NOT a new store — it's a
-*composition over what already emits*:
-- **Unified `emissions()` view** — one query over the existing emitters
-  (graph nodes by kind + antenna buffer + spontaneous), returning a
-  ranked feed.
-- **Salience** — curated, not dumped. Gated by substrate state (PROTECT
-  emits less; high `pattern_health` surfaces more) — the antenna's
-  1/hour throttle, generalised.
-- **Last-seen cursor** — so «what's new since you were here» works (the
-  one genuinely new piece — session threading has turn-indices, not an
-  emission-review timestamp).
-- **Front page = the emission feed.** The UI redo's first screen for a
-  returning user *is* this — not the chat box.
-
-**Composes with the rest.** The rich stamp (Unifying principle, move 2)
-is the foundation — once every emitted artifact carries
-`{phases, regime, health}`, the feed becomes queryable + rankable
-(`find_resonant` over emissions = «show me what resonates with my state
-right now»). It unifies candidate J (cultivated ideas are emissions),
-the antenna, spontaneous recall, the briefing — into one outgoing voice.
-
-**Reactive vs proactive.** A chat reply is *reactive* emission
-(perturb → … → emit-in-reply). The return loop is fed by *proactive*
-emission — the substrate speaking unprompted. Keep the distinction: the
-feed is the proactive channel.
-
----
 # Post-merger consolidation — checklist
 
 V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
