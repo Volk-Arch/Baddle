@@ -1902,6 +1902,7 @@ const DOMAINS_TREE = [
   // ── VITALS — glance-level «is substrate healthy?» (open by default) ──
   {id: 'vitals', label: 'Vitals', hint: 'substrate health at a glance', open: true, fields: [
     {key: 'named_state', fmt: 'str'},
+    {key: 'named_state_proximities', fmt: 'histogram'},
     {key: 'sync_regime', fmt: 'str'},
     {key: 'dominant_loop', fmt: 'str'},
     {key: 'balance', fmt: 'fix3', range: {ok: [0.5, 1.5]}, spread: true},
@@ -1932,7 +1933,6 @@ const DOMAINS_TREE = [
   // ── DETAIL — collapsed by default ──
   {id: 'detail', label: 'Detail', hint: 'posteriors · spectral · subsystem · raw vectors', fields: [
     {key: 'posteriors', fmt: 'count'},
-    {key: 'named_state_proximities', fmt: 'obj'},
     {key: 'four_f_response', fmt: 'obj'},
     {key: 'syndrome_proximities', fmt: 'obj'},
     {key: 'balance_scales', fmt: 'count'},
@@ -2035,6 +2035,43 @@ function _mtreeFormat(val, fmt, labels) {
         return Object.entries(val).map(([k, v]) => `${k}:${v}`).join(' · ');
       }
       return String(val);
+    }
+    case 'histogram': {
+      // Distribution renderer — proximity dict {label: ∈ [0, 1]} → inline
+      // unicode bars + percent. Argmax highlighted [BRACKETS].
+      // Used для `named_state_proximities` к visualise substrate's «state
+      // mix» (Igor's «не одно состояние а histogram»).
+      if (!val || typeof val !== 'object') return '—';
+      const NS_ORDER = [
+        'flow', 'stable', 'focus', 'explore',
+        'overload', 'apathy', 'burnout', 'insight',
+      ];
+      const SHORT = {
+        flow: 'fl', stable: 'st', focus: 'fo', explore: 'ex',
+        overload: 'ov', apathy: 'ap', burnout: 'bu', insight: 'in',
+      };
+      const BARS = '▁▂▃▄▅▆▇█';
+      const entries = Object.keys(val);
+      const order = NS_ORDER.every(k => k in val) ? NS_ORDER : entries;
+      // Argmax
+      let max_k = order[0];
+      let max_v = -1;
+      for (const k of order) {
+        const v = +val[k];
+        if (Number.isFinite(v) && v > max_v) { max_v = v; max_k = k; }
+      }
+      // Scale: max proximity → full bar. Others proportional.
+      const scale = max_v > 0 ? (BARS.length - 1) / max_v : 0;
+      return order.map(k => {
+        const v = +val[k] || 0;
+        const bar_idx = Math.max(0, Math.min(BARS.length - 1,
+          Math.round(v * scale)));
+        const bar = BARS[bar_idx];
+        const pct = Math.round(v * 100);
+        const label = SHORT[k] || k.slice(0, 2);
+        const tag = k === max_k ? `[${label.toUpperCase()}]` : label;
+        return `${tag}${bar}${String(pct).padStart(2)}`;
+      }).join(' ');
     }
     default: return String(val);
   }
