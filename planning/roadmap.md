@@ -68,142 +68,6 @@ enforcing — see § **Emission** below.
 
 ---
 
-# Assistant chat-thread redesign — paradigm-aligned UI (next)
-
-The current Assistant tab feed («Substrate говорит») was the
-consolidation of 3 panels (response + emissions + thinking events).
-Right move — но fed mixes continuous и discrete poorly. Igor's
-diagnosis 2026-05-15:
-
-> «Куда будут выводиться огромные результаты исследований? Тоже в это
-> маленькое окошко?» (truncated chat-row не подходит для long converged
-> answers)
-> «"О чём думает substrate" не должно быть отдельной строкой которая
-> постоянно обновляется?» (continuous state ≠ discrete event log row)
-
-## Architectural rationale
-
-Substrate emits two kinds of signal:
-- **Continuous state** — sync_regime / named_state / chem balance /
-  dominant_loop / live resonance. Updates per tick. Smooth. **NOT
-  events**.
-- **Discrete emissions** — chat reply (kind=chat), antenna observation,
-  spontaneous recall, scout/pump/REM thought, workspace draft. Each
-  has ts, lives as a graph node OR a recent_events entry.
-
-User-facing conversation is a *thread* of turns с emissions
-**interspersed by ts**: antenna at 12:34 belongs между chat msg at
-12:30 и chat msg at 12:35.
-
-## V1 reference
-
-V1 had `assist-messages` bubble container с `assist-msg assist-user` /
-`assist-msg assist-assistant` (chat-messenger layout). 28+ card types
-(brief / dialectic / briefing / observation_suggestion / ideas_list /
-…) rendered as specialised bubbles в the same flow. Server-side
-persistence (`/assist/chat/append` + `/history`).
-
-## Target layout
-
-```
-┌─────────────────────────────────────────┐
-│ [avatar(mini)] · FLOW · gain-high       │  ← continuous strip
-│ ◊ слушаю · в резонансе: «…»             │     (live, updates per tick)
-├─────────────────────────────────────────┤
-│ 🧍 ты:        Что ты думаешь о связи... │
-│ ◊ baddle:     Я заметил что posterior.. │  ← chat thread (scrollable)
-│ ◊ baddle:     (длинный converged ответ) │     bubbles by role
-│ 👁 antenna:   Третий вечер подряд...    │     emissions interspersed
-│ 🧍 ты:        А если по другому?        │     by ts
-│ ✨ spontaneous: Вспомнилось «...»       │
-│ ◊ baddle:     ...                        │
-├─────────────────────────────────────────┤
-│ [chat input...........] [Send]          │  ← sticky bottom
-│ [chip] [chip] [chip] [chip]             │
-└─────────────────────────────────────────┘
-[▸ События substrate] (collapsed)
-```
-
-## Key design rules
-
-1. **Chat-thread bubbles, не compact rows** — bubble = standard chat
-   widget. Long convergence результат естественно fit'ит как assistant
-   bubble (как в ChatGPT). User scroll'ит timeline.
-2. **«О чём думает substrate» = live status line** в header. NOT a row
-   в feed. Continuous-state surface, updates per tick. Shows
-   sync_regime + named_state + dominant_loop OR recent resonance
-   fragment OR «◊ собираюсь сходиться» when convergence в процессе.
-3. **Emissions interspersed в thread по ts** — antenna / spontaneous /
-   draft / scout / pump etc. появляются как neutral-center bubbles
-   между user и baddle turns. Timestamp-honest: emission в 12:34
-   стоит между msg-в-12:30 и msg-в-12:35.
-4. **Avatar shrinks к mini-icon** в header (continuous indicator), не
-   доминирует.
-5. **Input sticky at bottom**, chip-tools под input (already done в
-   prior chunk — keep).
-6. **События substrate (metabolic)** остаются в `<details>` collapsed
-   — диагностика, не conversation.
-
-## Chunked plan
-
-- [ ] **A. Chat-thread layout** (~2-3ч)
-  - Replace `#emissions-panel` ul-rendering с bubble-thread container.
-    `.thread-bubble` styles per role (user / baddle / emission).
-  - Load history from `/api/chat-history` (existing). Reverse chronology
-    (oldest top, newest bottom).
-  - Splice emissions (chat/antenna/spontaneous/scout/etc) by ts into
-    same scroll container.
-  - Auto-scroll к bottom on new arrival; preserve scroll position when
-    user scrolled up.
-  - Long bubbles wrap naturally; max-width ~75%, hidden overflow none.
-  - Drop the old «🌀 substrate сошёлся» meta — instead set a small
-    badge on the assistant bubble itself.
-
-- [ ] **B. Live status strip** (~1-1.5ч)
-  - Replace big `#substrate-avatar-panel` block с compact header strip:
-    avatar mini (40px) + sync_regime badge + named_state + named_state
-    emoji + tiny meta line.
-  - Tiny meta line shows: «◊ слушаю» (idle) / «◊ сходится...»
-    (convergence в процессе, derived от cognition_load + recent
-    think_iteration SSE) / «◊ в резонансе: «...»» (когда wave_proxy
-    fired recently — extract last `recall` event text).
-  - Updates на каждом `state` SSE / poll cycle.
-
-- [ ] **C. Cleanup** (~30мин)
-  - Remove old `substrate-avatar-panel` section entirely (mini lives в
-    new header).
-  - Remove `loadLastResponse` JS (history now drives the thread).
-  - Remove dead `response-text` / `response-meta` / `response-actions`
-    refs in JS (those were already orphaned после 1-точка-выхода
-    commit но stubs остались — clean them).
-  - Drop `EMISSION_KIND_META.chat` distinct prominence styling — chat
-    bubbles in the thread already get role-based rendering.
-
-## What this earns
-
-- **Big results fit**: bubble = standard, long text wraps without
-  feeling cramped.
-- **«О чём думает» continuous**: live status line obvious, не competing
-  с emissions as a row.
-- **Conversation mental model**: matches how users think about chatting
-  с substrate.
-- **Emissions in context**: substrate's outside-view observations land
-  in the timeline they happened, not in a parallel digest.
-- **1 точка входа + 1 точка выхода preserved**: input field stays
-  single; thread IS the single output surface.
-
-## What NOT to do
-
-- Не превращать обратно в 3+ panels.
-- Не вырезать emissions из thread — substrate's outside-view voice is
-  load-bearing.
-- Не делать fake «typing» indicator — substrate не печатает, у него
-  есть convergence state (`is_converged()` / `cognition_load`).
-- Не мигрировать chat persistence на client-side localStorage —
-  `/api/chat-history` (server, graph-backed) уже работает.
-
----
-
 # Emission — the substrate's outward voice
 
 **Status: ✅ shipped 2026-05-15** — `Runtime.emissions` + `/api/emissions`
@@ -279,15 +143,23 @@ V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / n
       Память / Вход).
 - [x] **Assistant front page = emission feed** (2026-05-15) — between
       avatar и input; last-seen cursor; salience gating.
-- [x] **Assistant tab — chat-thread redesign** (2026-05-15) — three
-      chunks shipped: A bubble thread (`5cc57d9`) · B live substrate
-      strip (`b141aec`) · C cleanup orphans (`504c030`). Chat-messenger
-      paradigm: long convergence answers wrap naturally в bubbles;
-      antenna/spontaneous/scout emissions interspersed in timeline by
-      ts; continuous «о чём думает» = strip-meta line, regime-honest
-      fall-back. Net: -290 LOC, 1224/1224 passing. Backend: /api/chat-
-      history includes wave_response; wave-only mode persists symmetric
-      с LLM-mode. Full spec ↓.
+- [x] **Assistant tab — chat-thread redesign** (2026-05-15) — chat-
+      messenger paradigm replaces panel-stack. Original 3 chunks + 4
+      follow-on items:
+      - A bubble thread (`5cc57d9`) · B live substrate strip (`b141aec`)
+        · C cleanup orphans (`504c030`)
+      - **Follow-on:** 5-point polish — header de-dup / settings
+        consolidation / livelier avatar / bubble compaction (`551c93b`)
+      - **Follow-on:** recall log panel («Узнавания substrate») as
+        third surface — past text re-surfaces при phase-match (`c9a7f19`)
+      - **Paradigm fixes:** wave-layer persistence (`ef3f967`) + wave
+        UI discretization (strip-meta gains coherence ticker +
+        wave_recall) (`d00d0ef`)
+      Net: ~-290 LOC. Three parallel surfaces теперь: chat-thread
+      (discrete artifacts) · strip-meta + avatar (continuous wave) ·
+      recall-panel (recognition log). Backend: `/api/chat-history`
+      includes `wave_response`; wave-only mode persists symmetric с
+      LLM-mode. Detail в commit messages.
 - [x] **Wave-layer persistence violation fix** (2026-05-15, `ef3f967`).
       `cortical_resonator.from_dict` + `wave_observer.from_dict` re-init
       operating-state fields (phases/activation/_coh_history/etc.) so
