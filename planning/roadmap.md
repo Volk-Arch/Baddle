@@ -168,11 +168,12 @@ Below items expose / leverage that property — **не new capability**.
 
       **Three workstreams** (see doc для detail):
       - **a. Theory** — FEP в subtractive frame derivation. Paper-shape
-        doc, не code. **a.1 SHIPPED** (2026-05-16) →
-        `docs/fep-subtractive-derivation.md` (Section a.1: FEP refresher
-        + subtractive algebra + equivalence proof + 5 paradigm
-        differences identified). a.2–a.5 reserved для future sessions
-        (~8-13h remaining). Active — gates c.
+        doc, не code. **a.1 + a.2 SHIPPED** (2026-05-16) →
+        `docs/fep-subtractive-derivation.md` (a.1: FEP refresher +
+        subtractive algebra + equivalence proof + 5 paradigm differences ·
+        a.2: PE_sub formal + belief-update gradient + ≤ 20 LOC pseudocode).
+        a.3–a.5 reserved для future sessions (~7-10h remaining). Active
+        — gates c.
       - **b. FFT lens** — spectral decomposition tooling. **SHIPPED**
         (commits 511ef44 + 4790a41, 2026-05-16). `process/spectral.py`
         primitives + 2 state_snapshot DOMAINS (spectral_body /

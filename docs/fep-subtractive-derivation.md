@@ -354,7 +354,180 @@ Cortical layer уже first piece — verify в long-run validation.)
 
 ---
 
-## 5. Pre-work crossfeed
+## 5. Subtractive prediction error — section a.2
+
+> Status: shipped 2026-05-16. Defines `PE_sub`, derives belief-update
+> gradient, compares к `process/generator.py:compute_pe`, gives ≤ 20 LOC
+> pseudocode что replaces additive impl under c.5 + c.3.
+
+### 5.1 Recall additive PE
+
+V2's current implementation (`process/generator.py:Generator.compute_pe`):
+
+```python
+def compute_pe(predicted: StateVector, actual: StateVector) -> tuple:
+    pe_vec = np.abs(actual.units - predicted.units)     # per-unit residual
+    pe_mag = float(np.linalg.norm(pe_vec))              # L2 aggregate
+    return pe_vec, pe_mag
+```
+
+Semantically: **L2 distance в state-vector space** between zero-noise
+Langevin prediction (`predicted`) и realised post-tick state (`actual`).
+Sustained `pe_mag > threshold` → `counter_wave` intervention (G1);
+`pe_mag` plateau → `novelty` perturbation (G8).
+
+Properties:
+- vector-valued residual (`pe_vec` per unit) + scalar aggregate (`pe_mag`)
+- units: chem (0-1) ∪ aux (0-1) ∪ cos/sin(body phases) (-1..1) — mixed
+  scales но Hopfield-style flat aggregation OK
+- belief update implicit: posteriors absorb via Bayesian updates separately;
+  PE only triggers interventions (not direct posterior gradient)
+
+### 5.2 Subtractive PE — definition
+
+В subtractive frame, prediction и observation become **inhibition
+kernels**, not state vectors. Substrate's instantaneous state `s` is just
+a sample from current posterior `q(s) ∝ exp(-i_actual(s))`. Mismatch
+lives between **predicted vs actual inhibition**, evaluated under the
+posterior.
+
+**Formal definition:**
+
+```
+PE_sub(i_pred, i_act) := D_KL[ q_act ‖ q_pred ]                  (7)
+                       = E_{q_act}[ log q_act(s) - log q_pred(s) ]
+                       = E_{q_act}[ (-i_act(s) + log Z_act)
+                                   - (-i_pred(s) + log Z_pred) ]
+                       = E_{q_act}[ i_pred(s) - i_act(s) ]
+                         + log( Z_act / Z_pred )                 (8)
+```
+
+где `q_pred(s) ∝ exp(-i_pred(s))`, `q_act(s) ∝ exp(-i_act(s))`,
+`Z = ∫_S exp(-i)` partition functions.
+
+**Interpretation.** PE_sub measures **belief divergence**, not state
+distance. Substrate's «error» is the gap between expected suppression
+pattern и realised suppression pattern, weighted by which configurations
+the substrate actually visits.
+
+**Scalar form.** Unlike additive `(pe_vec, pe_mag)` tuple, subtractive
+PE is intrinsically a single scalar (KL divergence is non-negative real).
+This is paradigm-clean — there's no per-unit residual because units are
+not the carriers; the inhibition function is. Per-channel decomposition
+(если нужно для UI) reconstructed via per-channel `i_pred / i_act` —
+section 5.4 pseudocode shows.
+
+### 5.3 Belief update gradient
+
+Standard FEP active inference: minimise expected `F` via action `a` AND
+update internal model (posterior parameters) via gradient on `F`. В
+subtractive frame, internal model = inhibition kernel parameters `θ`
+(what shape учится substrate's inhibition takes).
+
+**Gradient.** Assume parameterised `i_θ(s)` (e.g., kernel weights в
+suppression-posterior store, analog of `BaddleAxisPosterior`). Belief
+update minimises `F_sub` over `θ`:
+
+```
+∂F_sub/∂θ_k = ∂/∂θ_k [ H[q_θ] + E_{q_θ}[i_θ(s)] ]
+            = E_{q_θ}[ ∂i_θ(s)/∂θ_k ]
+              - Cov_{q_θ}[ i_θ(s), ∂i_θ(s)/∂θ_k ]            (9)
+```
+
+(via reparameterisation на `q_θ = exp(-i_θ)/Z_θ` — Boltzmann-Gibbs
+gradient identity.)
+
+**Practical online update:**
+
+```
+θ_k ← θ_k - η · ( ∂i_θ(s_obs)/∂θ_k - E_{q_θ}[∂i_θ(s)/∂θ_k] )    (10)
+```
+
+(stochastic gradient — `s_obs` is current substrate sample.) **Same
+form as Boltzmann-machine learning rule** (positive phase data − negative
+phase model). Maps directly к Hebbian-style update used в `Substrate.
+couplings.hebbian_update` (V2 line 888 в `runtime.py:tick`), but в
+log-inhibition space.
+
+**Direction equivalent к additive PE.** Both gradients descend free
+energy. Additive PE drives counter_wave intervention (state-level
+correction); subtractive PE drives `θ` update (kernel-level learning).
+Both reduce mismatch — different mechanism, same FEP teleology.
+
+### 5.4 Comparison к generator.compute_pe + pseudocode
+
+**What changes structurally in V2:**
+
+| Aspect | Current additive (`generator.compute_pe`) | Subtractive replacement |
+|---|---|---|
+| Input | `StateVector` predicted + `StateVector` actual | inhibition functions `i_pred` + `i_act` + sample `s_obs` |
+| Output | `(pe_vec, pe_mag)` — per-unit + scalar | scalar `pe_sub` |
+| Drives | counter_wave + novelty (state-level interventions) | kernel `θ` update + counter_wave (kernel-level + state-level) |
+| Storage | `pe_history: list[float]` (sliding window) | same form — pe_history scalar |
+| Triggers | sustained PE > threshold → counter_wave (G1) | same trigger rule applies (threshold tuned anew per c.8) |
+
+**Pseudocode (≤ 20 LOC) — what would replace `compute_pe`:**
+
+```python
+def compute_pe_subtractive(
+    i_pred,           # callable: S -> R≥0  (predicted inhibition kernel)
+    i_act,            # callable: S -> R≥0  (actual inhibition kernel)
+    samples,          # np.ndarray (N, dim_S) sampled от q_act
+) -> float:
+    """Subtractive PE = D_KL[ q_act || q_pred ]
+    ≈ E_{q_act}[ i_pred(s) - i_act(s) ] + log(Z_act/Z_pred)
+
+    Sample-based estimate. Partition log-ratio omitted at first order
+    (cancels in stochastic gradient — equation 10). Re-add when
+    measuring absolute KL для UI / metrics.
+    """
+    pred_vals = i_pred(samples)               # shape (N,)
+    act_vals  = i_act(samples)                # shape (N,)
+    return float(np.mean(pred_vals - act_vals))
+```
+
+11 LOC. Drop-in replacement signature differs (kernel callables instead
+of state vectors), но downstream consumers (`Generator.update`) need
+only the scalar. Migration path:
+1. Add `compute_pe_subtractive` alongside `compute_pe` (no removal).
+2. `Substrate.evolve()` (per c.3) yields `i_act` за tick.
+3. Switch `Generator.update` reader к use new fn when `subtractive_chem`
+   flag on.
+
+### 5.5 Done criteria — verification against a.2 spec
+
+Per `docs/diffusion-paradigm.md` § a.2:
+
+- [x] **PE formula explicit** — equation (8) closed-form, equation (7)
+  conceptual.
+- [x] **Belief update equation derived** — equations (9) + (10),
+  gradient on inhibition kernel weights, recognisable as Boltzmann
+  learning rule.
+- [x] **Pseudocode ≤ 20 LOC** — 11 LOC above + docstring.
+- [x] **Direction equivalent к additive PE** — both descend `F`; section
+  5.3 closing paragraph.
+
+### 5.6 Open issues для a.3 / a.4
+
+- **Partition correction `log(Z_act/Z_pred)`.** Section 5.2 equation (8)
+  has it; pseudocode in 5.4 drops it (cancels в gradient). When measuring
+  absolute KL для metric tree / UI, must reconstruct via importance
+  sampling или Laplace approximation. a.3's diffusion-literature mapping
+  may have standard approach.
+- **Per-channel decomposition.** Current V2 has V1-style 5-channel PE
+  (`friston-loop.md`); subtractive single scalar loses that detail.
+  Either decompose via per-channel `i_pred^(c) / i_act^(c)` (KL per
+  channel) или keep scalar + reconstruct channels via posthoc
+  attribution. Decision deferred к a.4 (generation worked example —
+  если sampling cleanly per-channel, decomposition follows).
+- **What plays the role of `compute_pe`'s zero-noise prediction?**
+  Currently `langevin_step(σ=0)`. Subtractive analog: «if I run denoise
+  step с currently expected inhibition kernels, where do I land?» —
+  matches step a.4's «generation = sampling» worked example.
+
+---
+
+## 6. Pre-work crossfeed
 
 The pre-work projection-smoothing experiment (`f361c21` commit, 2026-05-16)
 **partially confirmed criterion #3** of workstream c gate:
@@ -372,16 +545,10 @@ is structural artifact of additive frame.**
 
 ---
 
-## 6. Roadmap для sections a.2–a.5
+## 7. Roadmap для sections a.3–a.5
 
-Per `docs/diffusion-paradigm.md` workstream a spec:
-
-### a.2 — Subtractive prediction error formal (2-3 h)
-
-- Define `PE_sub` precisely from § 2.5 sketch
-- Verify belief update direction equivalent к additive PE gradient
-- Comparison code: replace `generator.compute_pe` стоит rewrite?
-- Pseudocode ≤ 20 LOC
+Per `docs/diffusion-paradigm.md` workstream a spec. **a.1 + a.2 shipped**;
+remaining steps:
 
 ### a.3 — Map к diffusion-model literature (3-4 h)
 
@@ -419,7 +586,7 @@ that additive can't:
 
 ---
 
-## 7. Open questions (informal, for future sessions)
+## 8. Open questions (informal, for future sessions)
 
 1. **Persistence semantic в subtractive c.** Currently cortical re-noises
    on load (`ef3f967`). Should chem + posteriors also re-noise? Or do
@@ -439,15 +606,17 @@ that additive can't:
 4. **Active inference / action selection.** Standard FEP picks `a` to
    minimise expected `G(a)`. Subtractive equivalent: pick `a` that
    minimises expected inhibition on goal config? Same? Different?
-   Future section a.2 или a.4.
+   Future section a.4 (generation = sampling worked example).
 
 ---
 
-**Status.** Section a.1 complete (sections 1–4, ≥ 3 paradigm differences
-identified, equivalence proof done). Sections a.2–a.5 reserved для
-following sessions. Workstream a progress: **1/5 of plan**.
+**Status.** Sections a.1 + a.2 complete (sections 1–5 substantive content,
+≥ 3 paradigm differences identified, equivalence proof done, PE_sub
+formula + belief-update gradient + ≤ 20 LOC pseudocode). Sections a.3,
+a.4, a.5 reserved для following sessions. Workstream a progress: **2/5
+of plan**.
 
 > Per `docs/diffusion-paradigm.md` § decision discipline: workstream c
-> stays cold until 3/3 triplet green. After this doc complete, criterion
-> #2 (theory derivation green) moves к 1/5 progress. Criteria #1 + #3
-> still 0/3 cumulative.
+> stays cold until 3/3 triplet green. After a.2: criterion #2 (theory
+> derivation green) moves к 2/5 progress. Criteria #1 + #3 still 0/3
+> cumulative.
