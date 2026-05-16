@@ -1976,6 +1976,12 @@ const DOMAINS_TREE = [
   {id: 'clock', label: 'Clock', hint: 'substrate sense of time', fields: [
     {key: 'clock', fmt: 'obj'},
   ]},
+  {id: 'spectral_body', label: 'Spectral (body)', hint: 'FFT lens · breath/hr/typing VLF·LF·HF bands', fields: [
+    {key: 'spectral_body', fmt: 'obj'},
+  ]},
+  {id: 'spectral_cortical', label: 'Spectral (cortical)', hint: 'spatial FFT · N=64 phase ring', fields: [
+    {key: 'spectral_cortical', fmt: 'obj'},
+  ]},
 ];
 
 function _mtreeFormat(val, fmt, labels) {

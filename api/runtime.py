@@ -247,6 +247,11 @@ class Runtime:
         self._active_sessions: dict[str, list[int]] = {}
         # Tick history для trajectory chart (deque maxlen 200 = ~10s at 20Hz)
         self._tick_history: deque[dict] = deque(maxlen=200)
+        # Body[3] rolling buffer for the FFT lens (workstream b — spectral
+        # decomposition). 200 ticks ≈ 40s @ 5 Hz — enough для VLF band
+        # (0.04 Hz needs ≥ 25 s window). Transient — not persisted.
+        from process.spectral import BODY_BUFFER_SIZE as _BODY_BUF
+        self._body_buffer: deque = deque(maxlen=_BODY_BUF)
         # Posterior history — sparse sampling for convergence trail viz.
         # Every N ticks → snapshot {ts, axis: {mean, variance, evidence}}.
         # maxlen 300 × every 20 ticks @5Hz = ~20 min visible window.
@@ -510,6 +515,7 @@ class Runtime:
         self._tick_history.clear()
         self._origin_window.clear()
         self._posterior_history.clear()
+        self._body_buffer.clear()
         self._last_collapse_ts = None
         self._last_collapse_summary = {}
         self._last_rem_run_ts = -float("inf")
@@ -944,6 +950,10 @@ class Runtime:
                 "valence": float(self.loop.state.aux[0]),
                 "F": F,
             })
+            # Body rolling buffer для FFT lens (workstream b spectral).
+            self._body_buffer.append(
+                [float(v) for v in self.loop.state.body[:3]],
+            )
 
             # Posterior convergence sample — sparse (every N ticks).
             if (self.loop.tick_count

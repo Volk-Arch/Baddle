@@ -49,6 +49,7 @@ from core.projections import (
 )
 from process.capacity_policy import get_policy
 from process.curiosity import should_explore
+from process.spectral import body_spectrum, cortical_spectrum
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -312,6 +313,25 @@ def _clock(rt: "Runtime", ctx: dict) -> dict:
     return {"clock": rt.substrate.timewaves.decoded_clock()}
 
 
+def _spectral_body(rt: "Runtime", ctx: dict) -> dict:
+    """Temporal FFT over body[3] rolling buffer — VLF / LF / HF band
+    powers per axis (breath / hr / typing). Spectral self-view: which
+    autonomic frequencies dominate. Empty buffer (cold start) → zero
+    bands. Workstream b lens, paradigm-agnostic."""
+    import numpy as np
+    buf = list(rt._body_buffer)
+    arr = np.asarray(buf, dtype=float) if buf else np.zeros((0, 3))
+    return {"spectral_body": body_spectrum(arr)}
+
+
+def _spectral_cortical(rt: "Runtime", ctx: dict) -> dict:
+    """Spatial FFT over N=64 cortical phase ring — peak spatial frequency
+    + top-3 powers + uniformity. Captures «what's the wavelength of the
+    current cortical pattern». Workstream b lens."""
+    phases = rt.substrate.cortical_resonator.phases
+    return {"spectral_cortical": cortical_spectrum(phases)}
+
+
 # ── Registry ───────────────────────────────────────────────────────────
 
 
@@ -332,6 +352,8 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _curiosity,
     _cortical,
     _clock,
+    _spectral_body,
+    _spectral_cortical,
 ]
 
 
