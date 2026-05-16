@@ -117,15 +117,15 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 
 ## Decisions (still relevant)
 
+> Live decisions с monitorable re-trigger criteria. Closed dilemmas
+> без realistic re-trigger live в git log only (don't pile here).
+
 | Item | Decision | Re-trigger |
 | --- | --- | --- |
 | EN i18n | Defer до B2C — single-user RU production | Second EN user materializes |
 | Subtractive default | On для cortical_resonator | Long-run coherence ломается |
 | /no_think | On для Qwen3 | Switch к non-thinking model |
 | sentence-transformer | Keep — RAG works first chat | Char-level encoder lands |
-| V1-port #3 LoopCalibration | Dropped — current loop stable (5k-tick test); no V4 plan | V4 loop engine rewrite proposed |
-| V1-port #5 simulate_text / rollout | Dropped — FakeGateway covers test need; no playground demand | User-facing playground demanded |
-| V1-port #7 force_synthesize_top + solved_archive | Subsumed — `cognitive_engine._finalize` picks top-confidence; phase_memory + `find_resonant` cover «don't re-solve» semantic | Convergence fails в new way `_finalize` does not catch |
 
 # Связь
 
