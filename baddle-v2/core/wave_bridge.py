@@ -204,7 +204,7 @@ def query_action_graph(graph) -> SourceQueryFn:
 # infradian]. Circadian-dominant — «same hour of day» is the common
 # «оценка динамики» query; ultradian down-weighted (it swings fast within
 # the 90-min cycle and would otherwise add noise). Infradian carries «same
-# point in the week». См. planning/v3-merger-plan.md § Phase 3a ⚠-item.
+# point in the week». См. V3 merger plan Phase 3a ⚠-item.
 DEFAULT_TIMEWAVE_WEIGHTS = (0.55, 0.10, 0.35)
 
 

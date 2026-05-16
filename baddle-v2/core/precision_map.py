@@ -27,7 +27,7 @@ a paradigm-neutral observation layer (per its own docstring «observation
 tool поверх substrate, не отдельная подсистема»), so it ports near-verbatim;
 only the chem axes are now V2's (gain, hyst, aperture, plasticity, damping)
 = (DA, 5HT, NE, ACh, GABA) and the precision dict comes from V2 posteriors.
-Per planning/v3-merger-plan.md § Phase 3c — V1 state-UI metrics.
+Per V3 merger plan Phase 3c — V1 state-UI metrics.
 """
 
 from __future__ import annotations

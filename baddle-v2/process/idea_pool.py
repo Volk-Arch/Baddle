@@ -1,6 +1,6 @@
 """Idea pool — drop a raw idea + cultivate it через hybrid_think (candidate J).
 
-Extracted 2026-05-15 per `planning/logic-audit-20260515.md` finding F —
+Extracted 2026-05-15 per logic audit (2026-05-15) finding F —
 moved от Runtime god-object к own module. Pure functions taking runtime
 as param; no module-level state. Composes на cognitive_engine (Phase 3b)
 + workspace (Phase 3d). No new substrate primitive.

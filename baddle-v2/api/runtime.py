@@ -1224,7 +1224,7 @@ class Runtime:
 
     # ── Candidate J — idea pool / cultivation ──────────────────────────
     # Logic lives в `process/idea_pool.py` (extracted 2026-05-15 per
-    # `planning/logic-audit-20260515.md` finding F). Runtime keeps thin
+    # logic audit (2026-05-15) finding F). Runtime keeps thin
     # delegates so existing API/tests work без изменения.
 
     def cultivate_idea(
@@ -1947,7 +1947,7 @@ class Runtime:
         Phase 3g — the autonomous generators (scout / pump / collapse /
         REM) produce graph nodes too; tagging them makes those outputs
         findable via `WaveBridge.find_resonant`, not just chat nodes.
-        Forward-only — see planning/v3-merger-plan.md § Phase 3g open Q5.
+        Forward-only — see V3 merger plan Phase 3g open Q5.
         """
         for nid in node_ids or ():
             self._tag_node_phases(nid)
@@ -2064,7 +2064,7 @@ class Runtime:
 
     # ── § Emission feed — substrate's outward voice ─────────────────────
     # Logic lives в `process/emissions.py` (extracted 2026-05-15 per
-    # `planning/logic-audit-20260515.md` finding D). Runtime keeps thin
+    # logic audit (2026-05-15) finding D). Runtime keeps thin
     # delegates so existing API/tests work без изменения.
 
     def emissions(

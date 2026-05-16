@@ -10,7 +10,7 @@ ActionGraph:
   - smartdc   — dialectic: thesis / antithesis / synthesis + Bayesian-weighted
                 update of the hypothesis confidence («истина посередине»)
 
-Ported from V1's tool suite (llm/ + process/) — см. planning/v3-merger-plan.md
+Ported from V1's tool suite (llm/ + process/) — см. V3 merger plan
 § Phase 3a item 9 and memory project_onn_llm_cognitive_engine_20260514.md.
 
 Litmus (feedback_v2_anti_bloat): functions, not a class hierarchy. Each tool

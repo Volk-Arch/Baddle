@@ -1,6 +1,6 @@
 """Background daemons — auto-save + auto-tick (extracted 2026-05-15).
 
-Per `planning/logic-audit-20260515.md` finding G — threading plumbing
+Per logic audit (2026-05-15) finding G — threading plumbing
 moved off the Runtime class. Daemons are pure orchestration around
 `rt.save()` / `rt.tick(1)`; the lifecycle handles live as functions
 taking runtime as arg. Runtime still owns the `_save_thread`,

@@ -1,6 +1,6 @@
 """Chat pipeline — V2 chat round, V1-parity (wave-only / wave-proxy / LLM).
 
-Extracted 2026-05-15 per `planning/logic-audit-20260515.md` finding B.
+Extracted 2026-05-15 per logic audit (2026-05-15) finding B.
 Functions take Runtime as `rt` param.
 
 Pipeline (V1-parity):

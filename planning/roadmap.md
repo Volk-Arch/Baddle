@@ -266,7 +266,7 @@ V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / n
       audit ниже; 3 top-tier ported 2026-05-15 (#9 / #2 / #4); #1
       active (DECIDE). `v1/` runtime-safe to delete.
 - [x] **Logic audit** (2026-05-15, `caa4548`) — 7 findings в
-      `planning/logic-audit-20260515.md`. Litmus passes на surface
+      `logic audit 2026-05-15`. Litmus passes на surface
       level; **Runtime = implicit god-object** (3332 LOC, 70+ methods,
       sequencer для cross-subsystem coordination). Recommended
       sequence D→F→G→E→A→B would drop Runtime к ~2400 LOC. Quick

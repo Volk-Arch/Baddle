@@ -185,7 +185,7 @@ def capacity_pressure(
     `hrv_coherence` None → phys reads burnout alone. `focus_residue` and
     `cognition_pressure` default 0 (no carry-over, idle System 2).
 
-    Per docs/capacity-design.md § 3 контура + planning/v3-merger-plan.md
+    Per docs/capacity-design.md § 3 контура + V3 merger plan
     § Phase 3e.
     """
     burnout = _posterior_mean(posteriors, "burnout", default=0.0)
@@ -296,7 +296,7 @@ def dominant_loop(
       - R1_Flow        — active productive flow (flow state / active zone)
       - B1_Homeostasis — the default stable attractor
 
-    Per planning/v3-merger-plan.md § Phase 3c + V1 capacity/loop_engine.py
+    Per V3 merger plan Phase 3c + V1 capacity/loop_engine.py
     (the full activation-function engine — «maybe V4» — is not ported).
     """
     ns = named_state(state)
@@ -350,7 +350,7 @@ def horizon_state(
     accumulator; V2's is the anti-attractor StuckPatternDetector firing
     (`freeze_active`).
 
-    Per planning/v3-merger-plan.md § Phase 3c + V1 substrate/horizon.py.
+    Per V3 merger plan Phase 3c + V1 substrate/horizon.py.
     """
     if freeze_active:
         return "protective_freeze"

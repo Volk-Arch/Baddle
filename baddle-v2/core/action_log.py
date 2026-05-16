@@ -1,6 +1,6 @@
 """ActionLog — lightweight capped episodic log of substrate actions.
 
-DECIDED 2026-05-14 (planning/v3-merger-plan.md Phase 3a): a flat capped log,
+DECIDED 2026-05-14 (V3 merger plan Phase 3a): a flat capped log,
 NOT a full V1 StateGraph. The ActionGraph already IS the thought-DAG (nodes +
 branched_from / followed_by edges); substrate evolution is linear (continuous
 SDE — each tick follows the previous, a line not a tree). A flat append-log
@@ -21,7 +21,7 @@ Retrieval:
   - action_transitions / most_likely_next — Markov bigrams over the action
     sequence, for policy analysis (поглощает V1's separate policy_analysis).
 
-См. ../../planning/v3-merger-plan.md § Phase 3a — Action log item.
+См. ../../V3 merger plan Phase 3a — Action log item.
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """Chat session threading — multi-turn history + resume handle helpers.
 
-Extracted 2026-05-15 per `planning/logic-audit-20260515.md` finding B.
+Extracted 2026-05-15 per logic audit (2026-05-15) finding B.
 Functions take Runtime as `rt` param; `rt._active_sessions` is the
 in-memory session-id → list[node_id] index. Chat nodes persist в graph;
 session→ids map is transient (rebuilt от client's prev_session_indices

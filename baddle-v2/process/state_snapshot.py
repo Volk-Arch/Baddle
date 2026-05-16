@@ -1,6 +1,6 @@
 """state_snapshot — registry-driven JSON view of substrate for UI.
 
-Extracted 2026-05-15 per `planning/logic-audit-20260515.md` finding C.
+Extracted 2026-05-15 per logic audit (2026-05-15) finding C.
 Replaces ~200 LOC hand-assembled dict в Runtime.
 
 **Pattern.** A `snapshot(rt)` walks the `DOMAINS` registry — each domain

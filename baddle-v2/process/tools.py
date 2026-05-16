@@ -1,6 +1,6 @@
 """Tool catalog — declarative tool descriptors + a rules-first picker.
 
-Per planning/v3-merger-plan.md § Phase 3f + open question 8: «Rules first
+Per V3 merger plan Phase 3f + open question 8: «Rules first
 — cheap, deterministic, debuggable. LLM-pick as a later upgrade.» So
 `pick_tool` is keyword matching against the catalog, NOT an LLM call (V1's
 tool_picker was a single LLM call with the catalog in the system prompt —

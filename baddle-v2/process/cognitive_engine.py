@@ -25,7 +25,7 @@ stall (flat average for N iterations), or a hard iteration cap. `smartdc`
 already drives node confidence via `graph.bayes_update`, so running the
 loop naturally moves the average — no separate scoring machinery needed.
 
-Per planning/v3-merger-plan.md § Phase 3b + memory
+Per V3 merger plan Phase 3b + memory
 project_onn_llm_cognitive_engine_20260514.md. V1 ref:
 v1/src/process/assistant_exec.py:643 (execute_deep) + modes.py:184 (should_stop).
 
@@ -160,7 +160,7 @@ def decide_action(
         fresh material (guarded against loops)
 
     sync_regime is observed + recorded in history but not yet a router
-    branch — pending empirical tuning (v3-merger-plan open question #7).
+    branch — pending empirical tuning (V3 merger plan open question #7).
     """
     if metrics.get("system2_pressure", 0.0) >= BUDGET_PRESSURE:
         return "stop"
@@ -318,7 +318,7 @@ def hybrid_think(
     refinable node → route к a thought_tool → execute → check convergence.
     Runs «пока не сойдётся» — avg-confidence threshold or stall — with
     `max_iter` as the hard safety cap (convergence usually stops it far
-    earlier). Per v3-merger-plan § Phase 3b + V1 execute_deep.
+    earlier). Per V3 merger plan Phase 3b + V1 execute_deep.
 
     `on_iteration`, if given, is called with each iteration's history entry
     as it lands — surfaces «рождение мысли» live (Runtime.think wires it к

@@ -1,6 +1,6 @@
 """User feedback on baddle_response chat nodes — Bayesian update.
 
-Extracted 2026-05-15 per `planning/logic-audit-20260515.md` finding B.
+Extracted 2026-05-15 per logic audit (2026-05-15) finding B.
 Function takes Runtime as `rt` param.
 """
 

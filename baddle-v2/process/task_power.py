@@ -13,7 +13,7 @@ multiplicative chain — free coefficients = calibration debt. The chem-state
 modulation does NOT re-enter the cost: it lives in the **gate**.
 `can_take_task` compares the static cost against live per-contour capacity
 pressure, with `sync_regime` tightening the available headroom (PROTECT →
-stricter). Per planning/v3-merger-plan.md § Phase 3e + open question 3
+stricter). Per V3 merger plan Phase 3e + open question 3
 («cost stays static, sync_regime is the chem-modulation point»).
 
 Pure functions — no substrate, no Runtime. The capacity-pressure half of

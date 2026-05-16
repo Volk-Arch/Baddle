@@ -10,7 +10,7 @@ those trackers.
   - FocusResidue — a cognitive-noise carry-over scalar. Decays per tick,
     bumped by unresolved dissonance + sync_regime switches.
 
-Per planning/v3-merger-plan.md § Phase 3c + V1 substrate/rgk.py.
+Per V3 merger plan Phase 3c + V1 substrate/rgk.py.
 """
 
 from __future__ import annotations

@@ -153,7 +153,7 @@ def sample_in_embedding_space(
     scout). ~100× cheaper than an LLM scout call.
 
     Per V1 graph_logic.sample_in_embedding_space — см.
-    planning/v3-merger-plan.md § Phase 3a item 4.
+    V3 merger plan Phase 3a item 4.
     """
     rng = rng or np.random.default_rng()
     seed = np.asarray(seed_embedding, dtype=float)

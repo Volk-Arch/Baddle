@@ -1,6 +1,6 @@
 """§ Emission — substrate's outward voice (extracted 2026-05-15).
 
-Per `planning/logic-audit-20260515.md` finding D — emissions block moved
+Per logic audit (2026-05-15) finding D — emissions block moved
 от Runtime god-object к own module. Pure functions operating on the
 Runtime (passed as `rt`); no state lives here. Module-level constants
 replace classvars.

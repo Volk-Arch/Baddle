@@ -6,7 +6,7 @@ B1_Homeostasis / B3_Recovery — its 5-contour loop engine's argmax). V2's
 R1_Flow ≈ FLOW, R2_Stress ≈ PROTECT, B1/B3 ≈ REST/CONFESS. So V2 keys the
 table by `sync_regime` directly — no separate loop engine (V1's full
 activation-function + lateral-inhibition + Welford machinery is «maybe V4»
-per planning/v3-merger-plan.md).
+per V3 merger plan).
 
 Each policy entry routes LLM behaviour per regime:
   - `tone`        — system-prompt disposition hint (focused / calm / gentle)
@@ -17,7 +17,7 @@ Each policy entry routes LLM behaviour per regime:
 `get_policy` accepts a reserved `dominant_loop` arg for a future finer
 sub-key; it is unused for now (sync_regime carries the signal).
 
-Per planning/v3-merger-plan.md § Phase 3c + V1 capacity/policy_router.py.
+Per V3 merger plan Phase 3c + V1 capacity/policy_router.py.
 """
 
 from __future__ import annotations
