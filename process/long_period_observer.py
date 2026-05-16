@@ -32,9 +32,48 @@ Spec: `docs/wave-paradigm.md` § «Companion's outside view» +
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Optional
+
+from core.suppression_posterior import CLT_MIN_EVIDENCE
+
+
+# Statistics convention — 2σ outlier (≈ 5% rare). Universal, не magic.
+_DRIFT_OUTLIER_SIGMA = 2.0
+
+
+@dataclass
+class _DriftStats:
+    """Welford online stats для drift-delta magnitudes (per-axis + balance).
+
+    Tracks |delta| values seen across past analyses. After CLT_MIN_EVIDENCE
+    samples, returns adaptive `mean + 2σ` threshold; before, returns the
+    `fallback` value (substrate's identity-before-data).
+    """
+    n: int = 0
+    mean: float = 0.0
+    M2: float = 0.0
+
+    def update(self, delta: float) -> None:
+        """Welford one-pass."""
+        self.n += 1
+        d = abs(float(delta))
+        old_mean = self.mean
+        self.mean = old_mean + (d - old_mean) / self.n
+        self.M2 = self.M2 + (d - old_mean) * (d - self.mean)
+
+    def std(self) -> float:
+        if self.n < 2:
+            return 0.0
+        return math.sqrt(self.M2 / (self.n - 1))
+
+    def adaptive_threshold(self, fallback: float) -> float:
+        """`mean + 2σ` после CLT_MIN observations; else fallback."""
+        if self.n < CLT_MIN_EVIDENCE:
+            return fallback
+        return self.mean + _DRIFT_OUTLIER_SIGMA * self.std()
 
 
 # Human-readable RU labels for chem + aux axes (used in emission text).
@@ -89,12 +128,11 @@ class LongPeriodObserver:
         analysis_interval_seconds: float = 3600.0,
         window_seconds: float = 7 * 86400.0,  # 7 days
         min_samples_for_analysis: int = 10,
-        # Drift detection thresholds — domain calibration к ~7-day
-        # window scale. Adaptive 2σ-from-rolling-mean replacement deferred
-        # (would require building rolling-σ infrastructure here; current
-        # values represent «notable shift» в [0, 1] axis range).
-        drift_threshold: float = 0.15,        # axis mean shift к fire
-        balance_drift_threshold: float = 0.3, # balance shift к fire
+        # Drift «identity-before-data» fallback values (used до CLT_MIN
+        # historical drift samples accumulated, then adaptive mean+2σ
+        # takes over via _DriftStats). Per feedback_auto_calibration_pattern.
+        drift_threshold: float = 0.15,        # axis mean shift fallback
+        balance_drift_threshold: float = 0.3, # balance shift fallback
         variance_shrink_ratio: float = 0.5,   # cur_var < ratio × initial_var
         variance_floor: float = 1e-4,         # ignore var changes below floor
         emit_cooldown_seconds: float = 1800.0, # 30min between any emissions
@@ -118,6 +156,11 @@ class LongPeriodObserver:
         self._last_sample_ts: float = -float("inf")
         self._last_analysis_ts: float = -float("inf")
         self._last_emit_ts: float = -float("inf")
+
+        # Welford drift-magnitude stats — populated per analysis run.
+        # Adaptive «mean + 2σ» replaces fallback после CLT_MIN samples.
+        self._balance_drift_stats = _DriftStats()
+        self._axis_drift_stats: dict[str, _DriftStats] = {}
 
     # ── Public read (for the emissions feed — § Emission) ──────────────
 
@@ -189,9 +232,14 @@ class LongPeriodObserver:
             else f"{int(round(elapsed / 3600.0))} ч"
         )
 
-        # 1. balance drift — most observable / actionable signal
+        # 1. balance drift — adaptive mean+2σ from historical drifts
+        # (fallback к `balance_drift_threshold` до CLT_MIN samples).
         balance_drift = last.balance - first.balance
-        if abs(balance_drift) >= self.balance_drift_threshold:
+        balance_gate = self._balance_drift_stats.adaptive_threshold(
+            fallback=self.balance_drift_threshold,
+        )
+        self._balance_drift_stats.update(balance_drift)  # always learn
+        if abs(balance_drift) >= balance_gate:
             direction = "растёт" if balance_drift > 0 else "снижается"
             text = (
                 f"баланс {direction} за последние {days_str}: "
@@ -204,20 +252,37 @@ class LongPeriodObserver:
                     "to_value": last.balance,
                     "delta": balance_drift,
                     "days": days,
+                    "gate": balance_gate,
+                    "stats_n": self._balance_drift_stats.n,
                 },
             )
 
-        # 2. axis drift — single chem/aux posterior mean shifted
+        # 2. axis drift — single chem/aux posterior mean shifted.
+        # Per-axis adaptive threshold (mean+2σ от history, fallback to
+        # `drift_threshold` до CLT_MIN). Update all axis stats with current
+        # drifts, then pick the best (max ratio к its own gate).
         best_axis: Optional[str] = None
         best_drift = 0.0
+        best_ratio = 0.0
+        best_gate = self.drift_threshold
         for axis in first.means:
             if axis not in last.means:
                 continue
             drift = last.means[axis] - first.means[axis]
-            if abs(drift) > abs(best_drift):
+            stats = self._axis_drift_stats.setdefault(axis, _DriftStats())
+            axis_gate = stats.adaptive_threshold(
+                fallback=self.drift_threshold,
+            )
+            stats.update(drift)  # always learn
+            # Rank by «how far over the gate» (ratio) — paradigm-clean
+            # vs picking absolute-largest (which would bias к loud axes).
+            ratio = abs(drift) / axis_gate if axis_gate > 0 else 0.0
+            if ratio > best_ratio:
+                best_ratio = ratio
                 best_drift = drift
                 best_axis = axis
-        if best_axis is not None and abs(best_drift) >= self.drift_threshold:
+                best_gate = axis_gate
+        if best_axis is not None and abs(best_drift) >= best_gate:
             label = _label(best_axis)
             direction = "вырос" if best_drift > 0 else "снизился"
             text = (
@@ -233,6 +298,8 @@ class LongPeriodObserver:
                     "to_value": last.means[best_axis],
                     "delta": best_drift,
                     "days": days,
+                    "gate": best_gate,
+                    "stats_n": self._axis_drift_stats[best_axis].n,
                 },
             )
 
@@ -289,6 +356,9 @@ class LongPeriodObserver:
         self._last_sample_ts = -float("inf")
         self._last_analysis_ts = -float("inf")
         self._last_emit_ts = -float("inf")
+        # Drift stats also reset — fresh substrate has no historical drifts
+        self._balance_drift_stats = _DriftStats()
+        self._axis_drift_stats = {}
 
 
 def maybe_tick(rt: "Any") -> None:  # noqa: F821
