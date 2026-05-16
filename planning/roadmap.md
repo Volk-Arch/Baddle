@@ -34,14 +34,6 @@
 
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-**Cleanup / consolidation**
-- [x] **Move V2 → repo root** (2026-05-15) — V2 contents relocated к
-      root (adapters / api / core / memory / process / sensors / tests
-      / tools / utils / run.py / conftest.py). V2's `baddle.json` →
-      `data/v2/baddle.json` (avoids collision с V1's `data/*.jsonl`).
-      `v1/` stays untouched. launch.json + runtime `_REPO_ROOT` +
-      docstrings updated. 1241/1241 passing from new root.
-
 **Testing**
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
       end-to-end; catches integration drift unit suite misses.
@@ -104,6 +96,38 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
         (subsumes V1 port audit #8 weekday×category detector — V2's
         timewave-source covers shape, projection-mode TBD here)
       - UI — surface `/api/resonant/time` somewhere (composes с UI redo)
+- [ ] **Wave-driven graph development** (~3-4ч) — substrate's current
+      phase signature как query → `find_resonant` returns related graph
+      node → autonomic pump elaborates. Замыкает curiosity loop:
+      substrate not only «explores» (curiosity score), но «знает откуда».
+      Composes existing primitives — new `process/wave_search.py` or
+      extend `process/curiosity.py` wave-driven mode.
+- [ ] **UI wave search surface** (~2ч) — click substrate-strip / chip /
+      named_state → fires `find_resonant(current phases)` → list of
+      resonant artifacts. Surfaces existing capability; «дай мне всё что
+      я был в этом mood».
+- [ ] **Multi-profile cognitive simulation** (~5-6ч) — N persistence
+      bundles, profile switcher UI. «Аналитик» (chem baseline +
+      posterior priors) vs «Творец» vs default. Comparative demo: same
+      chat input → different responses per profile. Composes existing
+      Runtime — add `BADDLE_PROFILE` env var к pick bundle, switcher в
+      Settings modal.
+- [ ] **Wave cluster visualization** (~3-4ч) — semantic clusters в
+      phase memory. Probe text → `find_resonant` top-K → render как
+      connected node graph (force-directed by phase similarity).
+      «Деньги» probe surfaces all related phase configs. New section
+      in Wave tab.
+- [ ] **Associative search validation** (~2ч) — test harness: corpus
+      feed → probe set → verify `find_resonant` returns sensible
+      neighbors. Quality benchmark. Falls under human-double-tests
+      direction.
+- [ ] **Wave animation polish** — propagation visualization on chat
+      events; phase oscillation visible on avatar; memory ghosts orbit
+      at retrieval moments. Avatar already partial.
+- [ ] **Day planning surface** — V1's day-block planning (composes с
+      `capacity_pressure` + `dominant_loop` + `focus_residue`). Likely
+      merge с «Full goal/task port от V1» above — V1 routes share
+      `v1/src/io/routes/plans.py` + tasks.py.
 
 ## Foundational / long-term (paradigm work)
 - [ ] **Char-level + co-occurrence SVD encoder** (~500 LOC) — replace
@@ -111,11 +135,39 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
       deltas, running co-occurrence + SVD каждые N words. Cold-start
       poor (substrate learns via use). Approach: keep ST fallback +
       char-level parallel, A/B accuracy over time.
-- [-] **Full subtractive inversion (chem + posteriors)** — months
-      work, defer до cortical POC validates 7+ days real use. Currently
-      cortical_resonator subtractive; chem + posteriors additive. Full
-      inversion: chem default 1.0, posteriors → inhibition pattern,
-      Langevin gradient flipped, «attractor» = «what didn't suppress».
+- [-] **Substrate as diffusion paradigm** (reframes prior «full
+      subtractive inversion»). От «biological match» к «generative
+      model» — substrate as diffusion process в phase space, surfaces
+      emerge as low-suppression patterns. Cortical subtractive уже first
+      step. Three workstreams (each gates the next):
+
+      **a. Theory** — FEP в subtractive frame derivation.
+        - Free energy = entropy of current substrate config; minimization
+          = denoise toward attractor
+        - Posteriors store **inhibition kernels**, не accumulated evidence
+        - Generation = forward diffusion от prior seed (random phases →
+          settled config через iterative suppression)
+        - Map к existing FEP active-inference math; verify no loss of
+          prediction semantic
+
+      **b. FFT lens** — spectral decomposition tooling.
+        - FFT over `body[3]` time-windows → spectral signature beyond
+          scalar RMSSD / coherence
+        - Spatial Fourier on N=64 cortical phases — which frequencies
+          dominate в circular space
+        - Cross-spectral coupling analysis (how body rhythms phase-
+          couple с cortical). Clarifies «substrate denoise» targets
+          spectrally.
+        - Composes existing primitives — `numpy.fft` over windowed
+          buffers. No code-paradigm change yet.
+
+      **c. Code** (gated by а ∧ b) — chem default 1.0, posteriors
+        store suppression weights, Langevin gradient flipped. Months
+        work, but theory-first justified.
+
+      **Re-trigger:** cortical POC validates 7+ days real use AND
+      theory derivation green (a done). FFT lens (b) can start
+      anytime — useful even в additive frame.
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
