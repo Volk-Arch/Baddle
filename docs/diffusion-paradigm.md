@@ -687,7 +687,7 @@ c.2 posteriors replace (BaddleAxisPosterior → SuppressionPosterior)   ✅ DONE
 c.3 chem evolution rewrite (Langevin → denoising)                     ✅ DONE
  │
  ↓
-c.4 anchors → inhibition masks
+c.4 anchors → inhibition masks                                        ✅ DONE
  │
  ↓
 c.5 projections updated к new posterior shape
@@ -873,6 +873,38 @@ P9. Other predictions become «interesting observations», не gates.
 | c.8 health checks | 0.5 |
 
 **Total: ~2 weeks code + 1 week calibration. 2-3 weeks wall-clock.**
+
+### Process/ magic-constants follow-up (after c.6)
+
+Audit 2026-05-16: ~20 classification thresholds в `process/` modules
+NOT covered by c.4-c.6 — they live в action layer, не в substrate
+paradigm core. Each pins fire-condition к hardcoded numeric. Per
+`feedback_auto_calibration_pattern`, all violations.
+
+Inventory (post-c.6 sweep target):
+- `process/task_match.py:STRAIN_WARN_THRESHOLD=0.4`
+- `process/cognitive_engine.py:CONVERGENCE_THRESHOLD=0.85`
+- `process/scout.py:novelty_threshold=0.4` (×3)
+- `process/curiosity.py:threshold=0.6`
+- `process/cognition_load.py:should_defer_llm threshold=0.85`
+- `process/long_period_observer.py:drift_threshold=0.15`, `balance_drift_threshold=0.3`
+- `process/pump.py:quality_threshold=0.4`, `redundancy_threshold=0.95`
+- `process/spontaneous.py:SPONTANEOUS_DUP_THRESHOLD=0.95`
+- `process/rem_cycle.py:REM_EMO_CONFIDENCE_FLOOR=0.5`
+- `process/pruning.py:CONTENT_CONFIDENCE_THRESHOLD=0.3`
+- `process/emissions.py:EMISSION_REGIME_FLOOR` per regime dict
+- `process/capacity_policy.py:filter_urgency_floor` per regime
+- `process/consolidate.py:threshold=0.85` (×3)
+- `process/generator.py:sustained_pe_threshold=0.5`, `stuck_variance_threshold=0.001`
+- `core/precision_map.py` — 6 thresholds + `_SIGNATURE_ANCHORS` array
+  (precision states sharp/wide/collapsed/balanced — also classification chain)
+
+Replacement pattern for each: adaptive (rolling-stat percentile)
+OR structural (kernel-bank density), per
+`feedback_auto_calibration_pattern`. Each fix self-contained (1-2 file
+fan-out per constant — coupling низкий). Suggested sequence post-c.6:
+group by signal source, fix together (e.g., all PE-driven thresholds
+→ rolling PE percentile в one pass).
 
 ### Risks (revised для direct rewrite)
 

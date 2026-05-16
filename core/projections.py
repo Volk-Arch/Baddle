@@ -28,20 +28,26 @@ NAMED_STATES = (
     "overload", "apathy", "burnout", "insight",
 )
 
-# 8-region named-state anchors in the 5-D chem space (DA, 5HT, NE, ACh,
-# GABA) = V2 chem axes (gain, hyst, aperture, plasticity, damping). Per V1
-# substrate/user_state_map.py.
-_NAMED_STATE_ANCHORS: dict[str, tuple] = {
-    "flow":     (0.70, 0.60, 0.60, 0.70, 0.50),
-    "stable":   (0.50, 0.85, 0.40, 0.50, 0.85),
-    "focus":    (0.60, 0.30, 0.90, 0.40, 0.30),
-    "explore":  (0.60, 0.50, 0.30, 0.90, 0.50),
-    "overload": (0.50, 0.20, 1.00, 0.50, 0.15),
-    "apathy":   (0.15, 0.50, 0.30, 0.40, 0.60),
-    "burnout":  (0.30, 0.40, 0.70, 0.30, 0.50),
-    "insight":  (0.85, 0.50, 0.40, 0.95, 0.50),
-}
-_NAMED_STATE_SCALE = 0.3
+# 8-region named-state inhibition mask centres в 5-D chem space (DA, 5HT,
+# NE, ACh, GABA = gain, hyst, aperture, plasticity, damping). Per
+# c.4 paradigm: each named state = inhibition kernel centred at its chem-
+# space signature. `named_state(state) = argmax mask projection`.
+# Mathematically equivalent к V1 argmin(L2 distance) since multi-D
+# Gaussian is monotonically decreasing с distance.
+_NAMED_STATE_MASKS = np.array([
+    [0.70, 0.60, 0.60, 0.70, 0.50],  # flow
+    [0.50, 0.85, 0.40, 0.50, 0.85],  # stable
+    [0.60, 0.30, 0.90, 0.40, 0.30],  # focus
+    [0.60, 0.50, 0.30, 0.90, 0.50],  # explore
+    [0.50, 0.20, 1.00, 0.50, 0.15],  # overload
+    [0.15, 0.50, 0.30, 0.40, 0.60],  # apathy
+    [0.30, 0.40, 0.70, 0.30, 0.50],  # burnout
+    [0.85, 0.50, 0.40, 0.95, 0.50],  # insight
+])
+# Width = default kernel width (axis-range-aware, ≈ chem range / 4).
+# Replaces magic softmax temp `_NAMED_STATE_SCALE=0.3` от additive era.
+# Per c.4 paradigm correction — structural, no tuning knob.
+from .suppression_posterior import _DEFAULT_KERNEL_WIDTH as _NAMED_STATE_MASK_WIDTH
 
 
 def balance(state: StateVector) -> float:
@@ -50,35 +56,48 @@ def balance(state: StateVector) -> float:
     return float((gain * aperture * plasticity) / max(hyst * damping, 1e-6))
 
 
-def _named_state_distances(state: StateVector) -> dict[str, float]:
-    """L2 distance от the chem state к each of the 8 named-state anchors."""
+def _named_state_mask_projections(state: StateVector) -> dict[str, float]:
+    """Multi-D Gaussian projection of state.chem onto each mask centre.
+
+    Per c.4 subtractive paradigm: each named state is an inhibition mask
+    centred at its chem-space anchor. Projection value `exp(-0.5 · ||state
+    - anchor||² / w²)` measures «how strongly THIS mask fires at current
+    state position» — the structural answer к «which named-state pattern
+    does state currently match».
+
+    Returns dict {name: projection ∈ (0, 1]} for the 8 named states.
+    """
     chem = np.asarray(state.chem, dtype=float)
-    return {
-        name: float(np.linalg.norm(chem - np.asarray(anchor, dtype=float)))
-        for name, anchor in _NAMED_STATE_ANCHORS.items()
-    }
+    # Broadcast: (8, 5) − (5,) = (8, 5)
+    diffs = _NAMED_STATE_MASKS - chem
+    squared_dist = (diffs ** 2).sum(axis=1)
+    projections = np.exp(-0.5 * squared_dist / (_NAMED_STATE_MASK_WIDTH ** 2))
+    return {name: float(projections[i]) for i, name in enumerate(NAMED_STATES)}
 
 
 def named_state(state: StateVector) -> str:
-    """Nearest of 8 named-state regions — argmin L2 distance in chem space.
+    """Nearest of 8 named-state regions — argmax mask projection.
 
-    Per V1 substrate/user_state_map.py — 8 anchors in the 5-D chem space.
-    Replaces the magnitude-based MVP placeholder (which only reached 4 of
-    the 8 regions).
+    Subtractive paradigm: each named state = inhibition mask centred at
+    its chem anchor. `named_state` = mask with strongest projection at
+    current state.chem. Mathematically equivalent к V1 argmin(L2 distance)
+    since Gaussian projection monotonic с distance.
     """
-    dists = _named_state_distances(state)
-    return min(dists, key=dists.get)
+    projections = _named_state_mask_projections(state)
+    return max(projections, key=projections.get)
 
 
 def named_state_proximities(state: StateVector) -> dict[str, float]:
-    """Softmax(−distance / scale) over the 8 named-state anchors — a
-    probability distribution (sums к 1) of how close the substrate sits к
-    each region. Per V1 user_state_map.py.
+    """Probability distribution over 8 named-state masks — normalized
+    Gaussian projection at current state.chem. Sums к 1.
+
+    Per c.4 paradigm: replaces `softmax(-L2_distance / scale)` (magic
+    temp `_NAMED_STATE_SCALE=0.3`) с direct mask projection normalisation.
+    Width = structural `_DEFAULT_KERNEL_WIDTH` (axis-range-aware).
     """
-    dists = _named_state_distances(state)
-    exps = {n: math.exp(-d / _NAMED_STATE_SCALE) for n, d in dists.items()}
-    total = sum(exps.values()) or 1.0
-    return {n: round(e / total, 4) for n, e in exps.items()}
+    projections = _named_state_mask_projections(state)
+    total = sum(projections.values()) or 1.0
+    return {n: round(p / total, 4) for n, p in projections.items()}
 
 
 def activity_zone(state: StateVector) -> str:
