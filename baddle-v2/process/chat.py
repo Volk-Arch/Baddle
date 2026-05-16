@@ -1,0 +1,378 @@
+"""Chat pipeline — V2 chat round, V1-parity (wave-only / wave-proxy / LLM).
+
+Extracted 2026-05-15 per `planning/logic-audit-20260515.md` finding B.
+Functions take Runtime as `rt` param.
+
+Pipeline (V1-parity):
+  1. Wave-only path (если wave_only=True) — pure phase memory walk,
+     skips LLM entirely.
+  2. WaveProxy try_handle — intent-gated memory recall («помнишь…»)
+     short-circuits к LLM, surfaces past entries directly.
+  3. Falls к LLM chat_and_record если wave не handled.
+  4. User text + response (wave-surfaced или LLM-generated) pushed
+     к streaming adapter для substrate to «hear» word-by-word.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:  # pragma: no cover
+    from api.runtime import Runtime
+
+
+def is_text_polluted(text: str) -> bool:
+    """Reject entries с similarity-prefix leak («(0.83) ...») или
+    очевидный markdown noise. Past LLM responses sometimes echoed
+    wave-resonance internal format back, then ingested себя. Skip them
+    от retrieval AND ingestion."""
+    if not text:
+        return True
+    s = text.strip()
+    if not s:
+        return True
+    # «(N.NN) ...» pattern
+    if re.match(r'^\(\d+(\.\d+)?\)', s):
+        return True
+    return False
+
+
+def ingest_response_to_wave(rt: "Runtime", response_text: str) -> None:
+    """LLM response → sentence-level text-bound snapshots."""
+    ingest_text_to_wave(rt, response_text, source="baddle_response")
+
+
+def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
+    """Generic text → sentence-level phase_memory entries.
+
+    Lighter than ingest_book — no graph node (caller may have added).
+    Inject sentence rhythm к body (gentle 40% blend), tick, snapshot
+    phases + bind text. Sources: 'baddle_response' (LLM), 'user_message'
+    (chat input в wave-only mode), 'snippet' (manual feed).
+
+    Skips polluted entries (similarity-prefix leak) — prevents feedback
+    loop где LLM echoed wave format → re-ingested → re-surfaced.
+    """
+    if not text or not text.strip():
+        return
+    import numpy as _np
+    from adapters.phase_text import PhaseTextAdapter
+    from process.book_ingest import split_sentences
+
+    sentences = split_sentences(text, max_sentences=10)
+    if not sentences:
+        return
+    # Filter polluted sentences before ingest
+    sentences = [s for s in sentences if not is_text_polluted(s)]
+    if not sentences:
+        return
+    # 8-d text encoding — pure semantic signature, no body hijack.
+    adapter = PhaseTextAdapter(n_phases=8)
+    for sentence in sentences:
+        try:
+            text_phases = adapter.encode(sentence, rt.text_encoder)
+            text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
+        except Exception:
+            continue
+        try:
+            rt.tick(1)
+        except Exception:
+            pass
+        try:
+            rt.substrate.phase_memory.add(
+                text_phases, ts=float(rt.loop.ts),
+                context={
+                    "text": sentence[:300],
+                    "source": source,
+                    "kind": "sentence",
+                },
+            )
+        except Exception:
+            pass
+
+
+def wave_walk(
+    rt: "Runtime",
+    user_text: str,
+    n_steps: int = 3,
+    min_similarity: float = 0.20,
+    body_blend: float = 0.5,
+) -> list[dict]:
+    """Substrate walks через text-bound phase space — chained retrieval.
+
+    Phrase combination emerges naturally от architecture: каждый step's
+    retrieval pulls body towards выбранного memory item, next retrieve
+    смотрит из той точки. Substrate составляет ответ как ordered chain
+    фрагментов, each contextually pulled от previous.
+
+    Pipeline per step:
+      1. Query = current body[:3] (substrate's «present thought»)
+      2. Scan text-bound snapshots, circular_similarity на first 3 dims
+      3. Pick top unseen с sim >= min_similarity
+      4. Blend item's phases into body (substrate «becomes» that memory)
+      5. Repeat
+
+    Returns ordered chain {text, phases, similarity, age, source} —
+    пустой list если memory не помнит ничего similar.
+    """
+    import numpy as _np
+    from core.phase_memory import circular_similarity
+
+    adapter = getattr(rt, "_resonance_text_adapter", None)
+    if adapter is None:
+        from adapters.phase_text import PhaseTextAdapter
+        adapter = PhaseTextAdapter(n_phases=8, projection_seed=42)
+        rt._resonance_text_adapter = adapter
+
+    # Encode user query в same 8-d text space as stored entries
+    try:
+        cursor_phases = adapter.encode(user_text, rt.text_encoder)
+        cursor_phases = _np.asarray(cursor_phases, dtype=float) % (2 * _np.pi)
+    except Exception:
+        return []
+
+    memory = getattr(rt.substrate, "phase_memory", None)
+    if memory is None or len(memory) < 1:
+        return []
+
+    chain: list[dict] = []
+    seen_texts: set[str] = set()
+    now = float(rt.loop.ts)
+
+    for _step in range(n_steps):
+        # Scan text-bound — circular_similarity на 8-d text encoding.
+        # Skip polluted («(N.NN) ...») entries.
+        best_sim = -1.0
+        best_snap = None
+        for snap in memory._snapshots:
+            ctx = snap.context or {}
+            text = ctx.get("text")
+            if not text:
+                continue
+            text_str = str(text).strip()
+            if text_str.lower() in seen_texts or len(text_str) < 3:
+                continue
+            if is_text_polluted(text_str):
+                continue
+            if str(ctx.get("source", "")) == "voice":
+                continue  # voice fragments are audio-encoded, not text
+            snap_phases = _np.asarray(snap.phases, dtype=float)
+            if snap_phases.shape[0] != 8:
+                continue
+            sim = float(circular_similarity(cursor_phases, snap_phases))
+            if sim < min_similarity:
+                continue
+            if sim > best_sim:
+                best_sim = sim
+                best_snap = snap
+
+        if best_snap is None:
+            break
+
+        ctx = best_snap.context or {}
+        text_str = str(ctx.get("text", "")).strip()
+        seen_texts.add(text_str.lower())
+
+        chain.append({
+            "text": text_str[:200],
+            "phases": [float(p) for p in best_snap.phases],
+            "similarity": round(best_sim, 3),
+            "age_seconds": round(max(0.0, now - best_snap.ts), 2),
+            "source": str(ctx.get("source", "")),
+        })
+
+        # Cursor drifts towards chosen item's phases — next retrieval seen
+        # от new position. Substrate's «thread of thought» walks через
+        # semantic space, не body. Pure text-space traversal.
+        chosen_phases = _np.asarray(best_snap.phases, dtype=float)
+        cos_b = (1 - body_blend) * _np.cos(cursor_phases) + body_blend * _np.cos(chosen_phases)
+        sin_b = (1 - body_blend) * _np.sin(cursor_phases) + body_blend * _np.sin(chosen_phases)
+        cursor_phases = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
+
+    return chain
+
+
+def execute(
+    rt: "Runtime",
+    text: str,
+    wave_only: bool = False,
+    session_id: str | None = None,
+    prev_session_indices: list[int] | None = None,
+) -> tuple[str, dict, int, list[str], list[dict]]:
+    """Chat round. Returns (response, state_snapshot, response_node_id,
+    wave_resonance_lines, wave_resonance_items).
+
+    `wave_only=True` — pure wave dialog: skips LLM entirely. Response
+    derived от phase_memory resonance retrieval; substrate quotes its
+    own text-bound snapshots that match user's stimulus phase pattern.
+    Когда memory пуст или не matches → «...тишина...». LLM не calling
+    значит мгновенный отклик + zero deps на external model.
+    """
+    from process.chat_session import record_session_turn, session_history
+
+    rt.curiosity.mark_user_activity(rt.loop.ts)
+    rt._mark_origin("user_input")
+    # Resolve multi-turn LLM history for this session — seeds a fresh
+    # session от the client's prev_session_indices resume handle.
+    sess_history = session_history(rt, session_id, prev_session_indices)
+    try:
+        rt.streaming_adapter.push_text(text)
+    except Exception:
+        pass
+    # Cortical resonator text slot — encode user text → 8 phases → slot [0,8)
+    try:
+        text_cortical = rt._cortical_text_adapter.encode(
+            text, rt.text_encoder,
+        )
+        rt._set_cortical_input_slot(
+            *rt.CORTICAL_TEXT_SLOTS, phases=text_cortical,
+        )
+    except Exception:
+        pass
+
+    # Compute wave resonance — phase_memory snapshots что отозвались.
+    # Same retrieval как LLM context gets. Surface к user explicitly.
+    # Structured items carry stored phases — client renders bound text
+    # AND synthesizes substrate's «voice» (pent tonal phrase derived от
+    # stored phase pattern) синхронно.
+    wave_resonance_lines: list[str] = []
+    wave_resonance_items: list[dict] = []
+    try:
+        from process.llm_gateway import (
+            _wave_resonance_lines,
+            wave_resonance_lines_with_phases,
+        )
+        wave_resonance_lines = _wave_resonance_lines(
+            text, rt, rt.substrate, rt.text_encoder,
+            top_k=3, min_similarity=0.25,
+        )
+        wave_resonance_items = wave_resonance_lines_with_phases(
+            text, rt, rt.substrate, rt.text_encoder,
+            top_k=3, min_similarity=0.25,
+        )
+    except Exception:
+        wave_resonance_lines = []
+        wave_resonance_items = []
+
+    # ──── Wave-only mode: substrate quotes itself, без LLM ──────────
+    # Single wave walk — chained retrieval. Substrate's body drifts
+    # через text-bound phase space, each step pulls toward closest
+    # memory от current position. Continuous (not discrete branches).
+    # Global server-side flag override — toggle через /api/wave-mode.
+    if wave_only or getattr(rt, "wave_only_global", False):
+        user_nid = -1
+        try:
+            user_nid = rt.text_encoder.to_graph_node(
+                rt.graph, text, node_type="user_message",
+                topic="chat", confidence=1.0,
+            )
+            # Chain this turn к the previous turn's last chat node
+            rt.graph.link_chat_continuation(user_nid)
+        except Exception:
+            pass
+        # Substrate учится без LLM — ingest user message как text-bound
+        # phase_memory snapshot. Future chats могут retrieve этот input
+        # back. Substrate's memory растёт от dialog alone.
+        try:
+            ingest_text_to_wave(rt, text, source="user_message")
+        except Exception:
+            pass
+        try:
+            chain = wave_walk(rt, text, n_steps=3)
+        except Exception:
+            chain = []
+
+        if chain:
+            response_text = "\n".join(f"  • {it['text']}" for it in chain)
+        else:
+            response_text = "…тишина… (substrate не помнит ничего похожего)"
+        # Persist wave-walk output as wave_response node так chat-thread
+        # surface'ит обе стороны диалога симметрично с LLM-mode. Тишина
+        # тоже substrate's voice — persist даже когда chain пустой, чтобы
+        # session indices не плавали по count в зависимости от substrate's
+        # memory state.
+        response_nid = -1
+        try:
+            response_nid = rt.text_encoder.to_graph_node(
+                rt.graph, response_text, node_type="wave_response",
+                topic="chat", confidence=0.7,
+                extras={"source": "wave_walk"},
+            )
+            rt._tag_node_phases(response_nid)
+        except Exception:
+            response_nid = -1
+        record_session_turn(rt, session_id, user_nid, response_nid)
+        return (response_text, rt.state_snapshot(), response_nid,
+                wave_resonance_lines, chain)
+
+    # V1-style wave-proxy first responder
+    wave_response: Optional[str] = None
+    try:
+        from process.wave_proxy import try_handle as _wave_try_handle
+        wave_response = _wave_try_handle(rt, text)
+    except Exception:
+        wave_response = None
+
+    if wave_response is not None:
+        # Record user + wave response в graph as chat exchange (no LLM)
+        response_nid = -1
+        try:
+            user_nid = rt.text_encoder.to_graph_node(
+                rt.graph, text, node_type="user_message",
+                topic="chat", confidence=1.0,
+            )
+            # Chain this turn к the previous turn's last chat node
+            rt.graph.link_chat_continuation(user_nid)
+            response_nid = rt.text_encoder.to_graph_node(
+                rt.graph, wave_response, node_type="wave_response",
+                topic="chat", confidence=0.7,
+                extras={"source": "wave_proxy"},
+            )
+            # Phase signature universal — tag both nodes с substrate's
+            # cortical_text phases at creation. Future find_resonant
+            # probes surface these nodes when current state resonates.
+            rt._tag_node_phases(user_nid)
+            rt._tag_node_phases(response_nid)
+            record_session_turn(rt, session_id, user_nid, response_nid)
+        except Exception:
+            pass
+        try:
+            rt.streaming_adapter.push_text(wave_response)
+        except Exception:
+            pass
+        # System 1 — wave-only chat path (no LLM, pure wave_walk)
+        rt._record_s1("chat:wave_only")
+        return (wave_response, rt.state_snapshot(), response_nid,
+                wave_resonance_lines, wave_resonance_items)
+
+    # Fallback к LLM. Pass runtime=rt для wave-overlay state prefix
+    # (recent recall + today's consolidation) + A3 response budget.
+    # System 2 — LLM chat round (expensive deliberate mode)
+    rt._record_s2("chat:llm")
+    _u, response_nid, response = rt.llm_gateway.chat_and_record(
+        text, rt.substrate, rt.loop.state,
+        graph=rt.graph, text_encoder=rt.text_encoder,
+        runtime=rt, lang="ru", history=sess_history,
+    )
+    # Phase signature universal — tag chat exchange nodes
+    rt._tag_node_phases(_u)
+    rt._tag_node_phases(response_nid)
+    # Chain this turn к the previous turn's last chat node
+    rt.graph.link_chat_continuation(_u)
+    record_session_turn(rt, session_id, _u, response_nid)
+    if response:
+        try:
+            rt.streaming_adapter.push_text(response)
+        except Exception:
+            pass
+        # Substrate hears its own response: sentence-level snapshots →
+        # phase_memory с source="baddle_response". Future chats может
+        # surface bоlее ранние свои фразы через resonance — continuity
+        # самостоятельная, не привязанная к user input alone.
+        try:
+            ingest_response_to_wave(rt, response)
+        except Exception:
+            pass
+    return (response, rt.state_snapshot(), response_nid,
+            wave_resonance_lines, wave_resonance_items)

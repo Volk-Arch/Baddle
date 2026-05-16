@@ -17,7 +17,7 @@ from core.state_vector import StateVector
 from process.llm_gateway import LLMGateway
 
 
-# ── _build_chat_history ───────────────────────────────────────────────────
+# ── build_chat_history (moved к process.chat_session 2026-05-15 audit B) ─
 
 
 def test_active_sessions_initialized_empty():
@@ -25,10 +25,11 @@ def test_active_sessions_initialized_empty():
 
 
 def test_build_chat_history_maps_roles():
+    from process.chat_session import build_chat_history
     rt = Runtime()
     u = rt.graph.add_node("привет", node_type="user_message")
     r = rt.graph.add_node("отвечаю", node_type="baddle_response")
-    history = rt._build_chat_history([u, r])
+    history = build_chat_history(rt, [u, r])
     assert history == [
         {"role": "user", "content": "привет"},
         {"role": "assistant", "content": "отвечаю"},
@@ -36,55 +37,61 @@ def test_build_chat_history_maps_roles():
 
 
 def test_build_chat_history_maps_wave_response_to_assistant():
+    from process.chat_session import build_chat_history
     rt = Runtime()
     w = rt.graph.add_node("волновой отклик", node_type="wave_response")
-    assert rt._build_chat_history([w]) == [
+    assert build_chat_history(rt, [w]) == [
         {"role": "assistant", "content": "волновой отклик"},
     ]
 
 
 def test_build_chat_history_skips_deleted():
+    from process.chat_session import build_chat_history
     rt = Runtime()
     u = rt.graph.add_node("kept", node_type="user_message")
     d = rt.graph.add_node("gone", node_type="user_message")
     rt.graph.delete_node(d)
-    assert rt._build_chat_history([u, d]) == [
+    assert build_chat_history(rt, [u, d]) == [
         {"role": "user", "content": "kept"},
     ]
 
 
 def test_build_chat_history_skips_unknown_types_and_missing():
+    from process.chat_session import build_chat_history
     rt = Runtime()
     u = rt.graph.add_node("real turn", node_type="user_message")
     t = rt.graph.add_node("a thought", node_type="thought")
-    history = rt._build_chat_history([u, t, 9999])
+    history = build_chat_history(rt, [u, t, 9999])
     assert history == [{"role": "user", "content": "real turn"}]
 
 
 def test_build_chat_history_window_caps_at_max_nodes():
+    from process.chat_session import build_chat_history
     rt = Runtime()
     ids = [
         rt.graph.add_node(f"msg {i}", node_type="user_message")
         for i in range(30)
     ]
-    history = rt._build_chat_history(ids, max_nodes=20)
+    history = build_chat_history(rt, ids, max_nodes=20)
     assert len(history) == 20
     assert history[0]["content"] == "msg 10"  # oldest 10 dropped
     assert history[-1]["content"] == "msg 29"
 
 
-# ── _session_history ──────────────────────────────────────────────────────
+# ── session_history ──────────────────────────────────────────────────────
 
 
 def test_session_history_empty_without_session_id():
-    assert Runtime()._session_history(None, [1, 2, 3]) == []
+    from process.chat_session import session_history
+    assert session_history(Runtime(), None, [1, 2, 3]) == []
 
 
 def test_session_history_seeds_from_prev_indices():
+    from process.chat_session import session_history
     rt = Runtime()
     u = rt.graph.add_node("прошлый вопрос", node_type="user_message")
     r = rt.graph.add_node("прошлый ответ", node_type="baddle_response")
-    history = rt._session_history("sess-1", [u, r])
+    history = session_history(rt, "sess-1", [u, r])
     assert history == [
         {"role": "user", "content": "прошлый вопрос"},
         {"role": "assistant", "content": "прошлый ответ"},
@@ -94,20 +101,22 @@ def test_session_history_seeds_from_prev_indices():
 
 
 def test_session_history_does_not_reseed_existing_session():
+    from process.chat_session import session_history
     rt = Runtime()
     rt._active_sessions["sess-1"] = [42]
     rt.graph.add_node("ignored", node_type="user_message")  # id 0
-    rt._session_history("sess-1", [0])  # prev_indices ignored — session live
+    session_history(rt, "sess-1", [0])  # prev_indices ignored
     assert rt._active_sessions["sess-1"] == [42]
 
 
 def test_session_history_tolerates_bad_prev_indices():
+    from process.chat_session import session_history
     rt = Runtime()
     # Non-int-able values must not crash the seeding
-    assert rt._session_history("sess-1", ["bad", None]) == []
+    assert session_history(rt, "sess-1", ["bad", None]) == []
 
 
-# ── session_indices + _record_session_turn ───────────────────────────────
+# ── session_indices + record_session_turn ────────────────────────────────
 
 
 def test_session_indices_returns_copy():
@@ -124,21 +133,24 @@ def test_session_indices_unknown_session_empty():
 
 
 def test_record_session_turn_appends_ids():
+    from process.chat_session import record_session_turn
     rt = Runtime()
-    rt._record_session_turn("s", 3, 4)
-    rt._record_session_turn("s", 5, 6)
+    record_session_turn(rt, "s", 3, 4)
+    record_session_turn(rt, "s", 5, 6)
     assert rt._active_sessions["s"] == [3, 4, 5, 6]
 
 
 def test_record_session_turn_noop_without_session_id():
+    from process.chat_session import record_session_turn
     rt = Runtime()
-    rt._record_session_turn(None, 1, 2)
+    record_session_turn(rt, None, 1, 2)
     assert rt._active_sessions == {}
 
 
 def test_record_session_turn_skips_negative_response_id():
+    from process.chat_session import record_session_turn
     rt = Runtime()
-    rt._record_session_turn("s", 7, -1)  # wave-walk: no response node
+    record_session_turn(rt, "s", 7, -1)  # wave-walk: no response node
     assert rt._active_sessions["s"] == [7]
 
 
