@@ -12,7 +12,9 @@
 > Sister docs: [paradigm.md](paradigm.md) (3 current principles) ·
 > [wave-paradigm.md](wave-paradigm.md) (current additive substrate
 > mechanics) · [autonomy-framing.md](autonomy-framing.md) (companion
-> paradigm context).
+> paradigm context) · [fep-subtractive-derivation.md](fep-subtractive-derivation.md)
+> (workstream a — formal FEP derivation в subtractive frame, section a.1
+> shipped).
 
 ---
 

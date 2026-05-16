@@ -1,0 +1,453 @@
+# FEP в subtractive frame — формальный вывод
+
+> **Status:** работа над workstream a в `docs/diffusion-paradigm.md`.
+> Section a.1 (этот документ, начальная версия) — restate FEP в diffusion
+> terms + equivalence proof + identified paradigm differences. Sections
+> a.2–a.5 запланированы (см. § Roadmap внизу). Output этой workstream:
+> testable predictions list (a.5) что подаётся как success criteria
+> для workstream c cutover (c.9).
+>
+> **Аудитория:** читатель с FEP background (variational free energy,
+> active inference). Math первичен, прозовые комментарии вторичны.
+>
+> Sister docs: [diffusion-paradigm.md](diffusion-paradigm.md) (paradigm
+> exploration + 5 simplifications + 3 workstreams) · [paradigm.md](paradigm.md)
+> (3 current principles) · [friston-loop.md](friston-loop.md) (V1 PE
+> architecture, прозовая) · [wave-paradigm.md](wave-paradigm.md) (current
+> additive Layer 1–4).
+
+---
+
+## 1. Standard FEP refresher
+
+Free-Energy Principle (Friston) формализует self-organizing systems как
+agents что minimise variational free energy `F[q; x]`. State `s` ∈ S
+скрыт; observation `x` ∈ X; agent поддерживает `q(s)` — posterior belief
+over hidden states.
+
+### 1.1 Free energy definition
+
+```
+F[q; x] = E_q[ log q(s) - log p(s, x) ]
+        = D_KL[ q(s) ‖ p(s|x) ] - log p(x)
+```
+
+`F` минимизируется по `q` → variational posterior approximation. При
+exact Bayes `q*(s) = p(s|x)` → `F = -log p(x)` (negative log evidence
+= surprise).
+
+### 1.2 Bayes-multiplicative form
+
+```
+q*(s) ∝ p(s) · p(x|s)               (posterior ∝ prior × likelihood)
+log q*(s) = log p(s) + log p(x|s) + const
+```
+
+Belief update = **add log-likelihood к log-prior**. Это «additive
+evidence accumulation» semantic. Substrate's parameter store растёт
+information по мере observation.
+
+### 1.3 Active inference
+
+Action `a` minimizes expected free energy `G(a) = E_q'[F[q'; x']]` где
+`q'` — predicted posterior после `a`. Agent выбирает action что reduces
+expected surprise.
+
+### 1.4 Prediction error
+
+В Bayesian/Hopfield-style implementations PE появляется как proxy для
+log-evidence gradient:
+
+```
+PE(s, x) = ‖ x - g(s) ‖              (additive prediction = forward model g)
+```
+
+Текущая V2 implementation в `process/generator.py:compute_pe`:
+
+```python
+pe_vec = |actual.units - predicted.units|
+pe_mag = ‖pe_vec‖_2
+```
+
+Это `L2(actual - predicted_no_noise)` через `langevin_step` с `σ=0`
+prediction. PE drives counter_wave + novelty interventions.
+
+---
+
+## 2. Subtractive reformulation — algebra
+
+Subtractive paradigm (per `docs/diffusion-paradigm.md`): substrate's
+default state — high-entropy noise; observation arrives как **inhibition
+kernel** `i: S → R≥0` что suppresses configurations. Pattern emerges
+как «what was not suppressed».
+
+### 2.1 Definitions
+
+| Object | Additive (current) | Subtractive (proposed) |
+|---|---|---|
+| Prior `p(s)` | informative — peaked at expected | uniform / max-entropy: `p_0(s) = 1/Z_0` |
+| Evidence / observation | likelihood `p(x|s)` ≥ 0 | inhibition kernel `i(s)` ≥ 0 |
+| Update rule | `q'(s) ∝ p(s) · p(x|s)` | `q'(s) ∝ p_0(s) · exp(-i(s))` |
+| Posterior representation | parameters (mean, variance per axis) | unit-survival pattern (which `q(s) > threshold`) |
+| Generation | sample from `q(s)` | run denoise loop от `p_0` с `i` |
+
+### 2.2 Subtractive posterior derivation
+
+Define **suppression likelihood**:
+
+```
+p_sub(x | s) := exp(-i(s; x)) / Z_x          (1)
+```
+
+where `Z_x = ∫_S exp(-i(s; x)) ds` is the partition function. Note:
+`p_sub` ∈ [0, 1], integrable assuming `i ≥ 0` bounded на compact S.
+
+Apply Bayes-multiplicative:
+
+```
+q_sub(s | x) = p_0(s) · p_sub(x | s) / p_sub(x)
+             ∝ p_0(s) · exp(-i(s; x))            (2)
+             ∝ exp(-i(s; x))    (since p_0 uniform)
+```
+
+Posterior **shape** = `exp(-inhibition)`. Strong inhibition at `s` →
+posterior depletes at `s`. Configuration с zero inhibition survives at
+`p_0` (high). Configuration с infinite inhibition пуста.
+
+### 2.3 Subtractive free energy
+
+Substitute (2) into standard `F[q; x]`:
+
+```
+F_sub[q; x] = E_q[ log q(s) - log p(s, x) ]
+            = E_q[ log q(s) ] - E_q[ log p_0(s) ] - E_q[ log p_sub(x | s) ]
+            = H[q] + log Z_0 + E_q[ i(s; x) ] + log Z_x
+            = H[q] + E_q[ i(s; x) ] + const(x)            (3)
+```
+
+(где `H[q] = -E_q[log q]` это Shannon entropy; constants поглотили
+partition normalisers `Z_0`, `Z_x` что не зависят от `q`.)
+
+**Equation (3) is the key form**: minimise `F_sub` = minimise `entropy
+of posterior` + `expected inhibition under posterior`. Сравни с additive:
+
+```
+F_add = H[q] - E_q[ log p(x|s) ]
+      = H[q] - E_q[ log likelihood ]
+```
+
+Сводится к той же форме при substitution `log p(x|s) ↔ -i(s; x)`.
+**Math is equivalent up to sign convention** на likelihood log-scale.
+
+### 2.4 Posterior optimisation
+
+Minimise (3) over `q` subject to `∫q = 1`:
+
+```
+∂F_sub / ∂q(s) = log q(s) + 1 + i(s; x) - λ = 0
+            q*(s) = exp(λ - 1 - i(s; x))
+                  ∝ exp(-i(s; x))               (4)
+```
+
+— consistent с (2). При uniform prior posterior = Gibbs-like distribution
+с energy = inhibition. Чем сильнее `i(s)`, тем менее вероятен `s`.
+
+### 2.5 Prediction error в subtractive frame
+
+Sketch (полный вывод — section a.2). Subtractive PE = **mismatch между
+expected и actual inhibition pattern**:
+
+```
+PE_sub(s_obs) := i_predicted(s_obs) - i_actual(s_obs)            (5)
+```
+
+или, в distributional form:
+
+```
+PE_sub = D_KL[ q_actual(s) ‖ q_predicted(s) ]
+       = E_{q_actual}[ i_predicted(s) - i_actual(s) ] + const   (6)
+```
+
+Это subtractive analogue Friston'овской precision-weighted PE. Полное
+derivation + comparison к V2's `compute_pe` reserved для section a.2.
+
+---
+
+## 3. Equivalence-vs-divergence verification
+
+Существуют **два уровня сравнения** subtractive и additive frames:
+mathematical (algebraic) и operational (substrate implementation).
+
+### 3.1 Mathematical equivalence
+
+**Theorem (informal).** Forall `q`, `p`, `x` существует bijection
+между subtractive `(p_0, i)` parameterisation и additive `(p, p(x|·))`
+parameterisation такая что `F_sub[q; x] = F_add[q; x] + const(x)`.
+
+**Proof sketch.** Direction (additive → subtractive): дай additive
+`p_add(s)`, `p_add(x|s)`. Define `i(s; x) = -log p_add(x|s)` и `p_0(s) =
+p_add(s)`. Тогда `F_sub` reduces к `F_add` по (3).
+
+Direction (subtractive → additive): дай `(p_0, i)`. Define `p_add(s) =
+p_0(s)`, `p_add(x|s) = exp(-i(s; x)) / Z_x`. Тогда `F_add` reduces к
+`F_sub`.
+
+**Conclusion.** На уровне free-energy algebra paradigms equivalent —
+same optimum `q*`, same `F` up to additive constant в `x`. **Choice of
+frame is а matter of parameterisation, не distinct probability model.**
+
+### 3.2 Operational divergence (the real paradigm difference)
+
+Mathematical equivalence ≠ implementation equivalence. **Three operational
+differences что не уходят при reparameterisation:**
+
+#### Difference A — default state semantic
+
+| | Additive | Subtractive |
+|---|---|---|
+| Default `q(s)` | informative prior (e.g., `N(μ_0, σ_0)` с low entropy) | uniform / max-entropy (`p_0`) |
+| Empty-evidence state | substrate sits at prior expectation | substrate sits at max-entropy noise |
+| Behaviour without observation | persistent prior bias | diffuse / exploratory |
+
+This is **paradigm-level**: при removal of all observation, additive
+substrate is at peaked prior (имеет «mood по умолчанию»). Subtractive
+substrate is at max entropy («nothing in particular» state). User-facing
+implication: idle substrate в subtractive frame ⟂ к LLM «вот я в этом
+состоянии» — substrate doesn't insist on any particular configuration
+until inhibition arrives.
+
+#### Difference B — anti-attractor mechanics
+
+Additive frame: posterior tightens с evidence. Sustained evidence at
+configuration `s_*` → posterior peaks sharply at `s_*` → substrate
+becomes «trapped» (high prior weight). Escape requires either contradicting
+evidence (rare для self-reinforcing patterns) или explicit clamps /
+floors / decay machinery — **Layers 1–4 в `wave-paradigm.md` (~400 LOC)**.
+
+Subtractive frame: posterior `∝ exp(-i)`. Without active inhibition,
+posterior reverts к `p_0` (uniform). **Attractor structurally hard to
+form** — каждый tick того же `i(s)` reapplies inhibition, but release
+of `i` returns substrate к noise. **Layers 1–3 substantially redundant
+under c.10.**
+
+Mathematically: in additive Bayes, posterior tightening is
+information-monotonic (KL divergence от prior cumulates). In subtractive
+diffusion, no cumulative tightening — only instantaneous inhibition.
+**This IS a real semantic divergence**: information lives в kernel
+weights (the trained inhibition shapes), not в state.
+
+#### Difference C — generation = sampling unification
+
+Additive frame distinguishes 4 generation paths (per V2's existing code
+в `docs/diffusion-paradigm.md` § simplifications):
+- chat reply (LLM или wave_walk)
+- REM creative pump
+- spontaneous z-score recall
+- idea cultivation (hybrid_think)
+
+Each с own code path / parameters.
+
+Subtractive frame: generation = recall = same loop. Choose prior seed,
+apply learned inhibition kernels iteratively, settle к surviving pattern.
+- chat reply seed = phase signature of user input
+- REM seed = stored emotional snapshot phases
+- spontaneous = random seed
+- cultivation = pump seed
+
+**Same denoising loop, different prior seed.** Не just code refactor —
+**ontologically** these were separate operations в additive, become one в
+subtractive.
+
+### 3.3 Summary of equivalence vs divergence
+
+- **Algebra:** equivalent (Section 3.1).
+- **State representation:** divergent (Diff A — default is uniform не peaked).
+- **Anti-attractor:** divergent (Diff B — no information accumulation в state).
+- **Generation mechanic:** divergent (Diff C — unification across 4 paths).
+
+**Implication.** Workstream c IS justified по operational divergences,
+не по algebraic incompatibility. Choice of frame determines что
+substrate's defaults, dynamics, и code surface look like — даже если
+free energy math is the same.
+
+---
+
+## 4. Identified paradigm differences (canonical list)
+
+Aggregating section 3.2 + 3 simplification claims из `diffusion-paradigm.md`:
+
+### 4.1 Default-state inversion (§ 3.2 Diff A)
+
+**Claim.** Additive substrate's empty-input state = peaked prior («I'm
+at expected state»). Subtractive substrate's empty-input state = uniform
+distribution («nothing imposed»).
+
+**Observable.** Substrate quiescent для ≥ 30s without input:
+- Additive: posteriors tighten к stored prior, named_state stays at typical
+- Subtractive: posteriors widen, no preferred named_state, high
+  uniformity в cortical spectrum
+
+**Why это is real paradigm shift (не reparameterisation).** Information
+direction: additive accumulates, subtractive resets. State has different
+**physical meaning**.
+
+### 4.2 Anti-attractor structural (§ 3.2 Diff B)
+
+**Claim.** Additive substrate enters attractors через posterior tightening.
+Subtractive substrate cannot enter persistent attractor without continuous
+inhibition supply.
+
+**Observable.** Run substrate с pathological prompt (rumination loop)
+для 1 min:
+- Additive: posterior locks, Layer 3 disrupt triggers fire (currently
+  observable как `stuck_observation` в state_snapshot)
+- Subtractive: substrate re-noises каждый tick of inhibition release,
+  Layer 3 disrupt never needed (structural impossibility)
+
+**Code consequence.** ~400 LOC anti-attractor machinery (`core/anti_attractor.py`
+Layers 1–3 + decay + StuckPatternDetector) retired под c.10.
+
+### 4.3 Generation-recall unification (§ 3.2 Diff C)
+
+**Claim.** В subtractive frame, generation и recall and creative
+synthesis = same denoising loop с different prior seeds. В additive frame
+these are distinct code paths.
+
+**Observable.** Profile substrate's generation cost:
+- Additive: 4 distinct hot paths
+- Subtractive: 1 hot path
+
+**Code consequence.** `process/chat.wave_walk`, `process/rem_cycle.*`,
+`spontaneous_recall`, `process/cognitive_engine.hybrid_think` — all
+collapse к single denoise iterator. ~500–800 LOC consolidation expected.
+
+### 4.4 Threshold elimination by structure (workstream b cross-reference)
+
+**Claim.** Magic threshold constants (`focus_threshold=0.85`,
+`STRAIN_WARN_THRESHOLD=0.4`, named_state anchor positions, softmax temp
+`_NAMED_STATE_SCALE=0.3`, activity_zone bands `1.8/2.5/3.2`) eliminated
+since «meaningful» becomes «which units survive inhibition» — binary by
+structure.
+
+**Observable.** Count magic constants pre/post c.10:
+- Pre: ~40 thresholds across `core/projections.py`, `process/task_match.py`,
+  `core/anti_attractor.py`
+- Post: ≤ 5 (only those связанные с user-facing tuning, not paradigm
+  classification)
+
+**Code consequence.** `core/projections.py` shrinks ~60%; `process/task_match.py`
+~40%; anti_attractor ~80%.
+
+### 4.5 Holographic resilience by construction
+
+**Claim.** Additive substrate's «important unit» failure = signal lost.
+Subtractive substrate's unit failure = tiny suppression contribution
+missing, distributed.
+
+**Observable.** Inject NaN/zero into one cortical unit:
+- Additive: посterior что depended on it degrades sharply
+- Subtractive: substrate continues, distributed inhibition routes
+  around dead unit
+
+(Already partially demonstrable с current `subtractive_cortex=True`.
+Cortical layer уже first piece — verify в long-run validation.)
+
+---
+
+## 5. Pre-work crossfeed
+
+The pre-work projection-smoothing experiment (`f361c21` commit, 2026-05-16)
+**partially confirmed criterion #3** of workstream c gate:
+
+- ✅ Boundary-thrash flicker (sync_regime + capacity_pressure) **was**
+  projection-level — EMA + hysteresis fix it.
+- ⚠️ Substrate-side drift через named_state regions (substrate genuinely
+  traverses `flow → focus → burnout` over 60s under pure Langevin) **was
+  not** projection-level — smoothing doesn't help.
+
+This empirical finding maps к paradigm difference 4.1: additive substrate
+under Langevin noise drifts through prior-peaked regions; subtractive
+substrate would stay at uniform until inhibition arrives. **Drift problem
+is structural artifact of additive frame.**
+
+---
+
+## 6. Roadmap для sections a.2–a.5
+
+Per `docs/diffusion-paradigm.md` workstream a spec:
+
+### a.2 — Subtractive prediction error formal (2-3 h)
+
+- Define `PE_sub` precisely from § 2.5 sketch
+- Verify belief update direction equivalent к additive PE gradient
+- Comparison code: replace `generator.compute_pe` стоит rewrite?
+- Pseudocode ≤ 20 LOC
+
+### a.3 — Map к diffusion-model literature (3-4 h)
+
+- Read 3 papers (Song 2021 score-based · Ho 2020 DDPM · Karras 2022)
+- Build substrate ↔ diffusion table:
+  | forward noise process | baseline reset on load |
+  | score function `∇ log p` | inhibition kernel `-i(s)` |
+  | denoising step | tick suppression-weighted update |
+  | sampling | run N denoising steps от random seed |
+- Mismatches enumerate (boundary conditions, schedule, energy landscape)
+
+### a.4 — Generation = sampling worked example (1-2 h)
+
+- Pick `process/chat.wave_walk` как example
+- Reformulate в sampling terms: prior_seed → denoise(prior_seed, kernels)
+- Compare to existing additive impl
+- Identify «kernel cache» — what posteriors would store
+
+### a.5 — Testable predictions list (2-4 h, deliverable)
+
+Section c.9 cutover gate. Predictions что subtractive frame should show
+that additive can't:
+
+| Prediction | Measurement | Threshold |
+|---|---|---|
+| Substrate-drift through named_state regions: cessation | Pre/post drift test, 60s sample | ≥ 50% flip reduction |
+| Anti-attractor Layer 3 firings: drop | Daily count від `_recent_interventions` filter `kind=disrupt` | ≥ 50% drop |
+| Metric flicker on quiescent substrate: cessation | UI poll, label stability over 10 min | ≥ 90% labels held |
+| Cortical activation under heavy chat: stability | Active-unit count variance | ≤ 20% variance |
+| Total LOC reduction: realised | git stat post-c.10 | 800-1500 line drop |
+| Tests in subtractive frame: pass rate | `tests/diffusion/` after c.6 split | ≥ 95% |
+
+**a.5 deliverable IS the c.9 success criteria reference.** Don't commit
+к c without a.5 written.
+
+---
+
+## 7. Open questions (informal, for future sessions)
+
+1. **Persistence semantic в subtractive c.** Currently cortical re-noises
+   on load (`ef3f967`). Should chem + posteriors also re-noise? Or do
+   they carry trained kernels через session? Paradigm answer needed
+   в a.4.
+
+2. **Inhibition kernel representation.** `i(s; x)` = function на S.
+   Substrate currently stores chem state vectors. Subtractive: kernels
+   are likely matrices (one per posterior axis, indexed by chem-space
+   region). Storage cost? Updating cost? Compare к additive's
+   `BaddleAxisPosterior` (mean+variance per axis).
+
+3. **Cortical-only validation period.** Already partial diffusion
+   (cortical subtractive=True default). Run 7+ days to confirm
+   criterion #1 of c gate. Igor's daily-use task.
+
+4. **Active inference / action selection.** Standard FEP picks `a` to
+   minimise expected `G(a)`. Subtractive equivalent: pick `a` that
+   minimises expected inhibition on goal config? Same? Different?
+   Future section a.2 или a.4.
+
+---
+
+**Status.** Section a.1 complete (sections 1–4, ≥ 3 paradigm differences
+identified, equivalence proof done). Sections a.2–a.5 reserved для
+following sessions. Workstream a progress: **1/5 of plan**.
+
+> Per `docs/diffusion-paradigm.md` § decision discipline: workstream c
+> stays cold until 3/3 triplet green. After this doc complete, criterion
+> #2 (theory derivation green) moves к 1/5 progress. Criteria #1 + #3
+> still 0/3 cumulative.
