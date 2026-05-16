@@ -39,33 +39,36 @@ def _clamp01(x: float) -> float:
     return max(0.0, min(1.0, float(x)))
 
 
-# ── Tunables (§ Constants audit · all category (c) — calibrate from data
-# когда set of real-user-profile samples exists. See planning/roadmap.md
-# § Personality radar · audit findings + memory/project_personality_radar_
-# axes). Named here once instead of scattered magic literals at call sites.
-# Behaviour identity is preserved by the extraction — values unchanged.
+# ── Structural constants (c.5 paradigm clean — kernel-bank-derived) ──────
+# Subtractive paradigm: posterior_confidence = max kernel weight ∈ [0, 1]
+# via saturating updates (`_SATURATION_ALPHA = 1/30` в SuppressionPosterior).
+# «Sharp» / «wide» классификация uses single midpoint 0.5 (structural —
+# weight halfway к saturation), not separate thresholds. Eliminates 3
+# magic threshold constants (was 0.7 / 0.3 / 0.2 / 0.4 of old additive
+# precision-CI semantic).
 
-_NEUTRAL_MISALIGNMENT = 0.5          # _precision_misalignment fallback when
-                                     # no info (neither signature nor target)
-_PRECISION_SHARP_THRESHOLD = 0.7     # posterior confidence above = «sharp»
-_PRECISION_WIDE_THRESHOLD = 0.3      # posterior confidence below = «wide»
-_PRECISION_COLLAPSED_TARGET = 0.2    # all_precision_collapsed anchor's
-                                     # expected mean confidence
-_PRECISION_LOW_PENALTY_CUTOFF = 0.4  # all_precision_low anchor's penalty
-                                     # kicks in above this mean confidence
+_PRECISION_MIDPOINT = 0.5            # weight halfway к saturation —
+                                     # «sharp» above, «wide» below.
+                                     # Structural midpoint of [0, 1].
+
+_NEUTRAL_MISALIGNMENT = 0.5          # _precision_misalignment fallback —
+                                     # no info either side. Maximum
+                                     # uncertainty = mid of [0, 1].
 
 _PRECISION_WEIGHT_IN_DISTANCE = 0.5  # _full_distance: chem_L2 + this × prec.
-                                     # Chem dominates; precision is a
-                                     # refinement. Conservative — guards
-                                     # against noisy CIs at cold start.
+                                     # Equal-weight structural choice
+                                     # (chem and precision both contribute).
 
-PROXIMITY_SOFTMAX_SCALE = 0.4        # precision_proximities default temp.
-                                     # «Empirical» — chosen so a small chem
-                                     # delta (~0.1) still moves softmax mass
+# Proximity «softness» = kernel-bank-aware width (matches c.4 named_state
+# fix). Was magic `0.4` softmax temp. Imported от SuppressionPosterior
+# default — single source of truth для «how diffuse projections are».
+from .suppression_posterior import _DEFAULT_KERNEL_WIDTH as PROXIMITY_SOFTMAX_SCALE
 
-RADAR_BALANCED_THRESHOLD = 0.3       # |position| below = «balanced». Shared
-                                     # with core.projections._scale_dict.
-                                     # Public — imported there.
+RADAR_BALANCED_THRESHOLD = 0.3       # |position| below = «balanced». UI
+                                     # rendering choice (radar's «balanced»
+                                     # zone). Paradigm-orthogonal — kept
+                                     # as explicit constant. Imported by
+                                     # core.projections._scale_dict.
 
 
 # ── Anchor schema ────────────────────────────────────────────────────────
@@ -182,19 +185,27 @@ def _precision_misalignment(
         if not anchor_signature.get(sig_key):
             continue
         actual = float(target_precision.get(axis, _NEUTRAL_MISALIGNMENT))
+        # Symmetric penalty around _PRECISION_MIDPOINT (= structural
+        # half-saturation point of kernel weights). High-expected →
+        # misalignment grows below midpoint; low-expected → above.
         if direction == "high":
-            misalign += max(0.0, _PRECISION_SHARP_THRESHOLD - actual)
+            misalign += max(0.0, _PRECISION_MIDPOINT - actual)
         else:
-            misalign += max(0.0, actual - _PRECISION_WIDE_THRESHOLD)
+            misalign += max(0.0, actual - _PRECISION_MIDPOINT)
         n += 1
 
     if anchor_signature.get("all_precision_collapsed"):
+        # «Fully collapsed» = mean confidence at 0 (empty banks across
+        # all axes — substrate has learned nothing). Misalignment grows
+        # с mean confidence (any learning is anti-collapsed).
         avg = sum(target_precision.values()) / max(1, len(target_precision))
-        misalign += abs(avg - _PRECISION_COLLAPSED_TARGET)
+        misalign += avg
         n += 1
     if anchor_signature.get("all_precision_low"):
+        # «Low precision» = mean below midpoint. Misalign penalty kicks
+        # in above midpoint (same threshold as binary sharp/wide split).
         avg = sum(target_precision.values()) / max(1, len(target_precision))
-        misalign += max(0.0, avg - _PRECISION_LOW_PENALTY_CUTOFF)
+        misalign += max(0.0, avg - _PRECISION_MIDPOINT)
         n += 1
 
     if n == 0:
