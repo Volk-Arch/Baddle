@@ -279,10 +279,15 @@ def test_task_capacity_check_returns_shape():
     rt = Runtime()
     gid = add_goal(rt.graph, "написать раздел")
     check = rt.task_capacity_check(gid)
+    # strain + bucket added 2026-05-15 (V1 task_state_match.py port)
     assert set(check.keys()) == {
         "ok", "blocking_contour", "cost", "pressure", "sync_regime",
+        "strain", "bucket",
     }
     assert check["cost"] == estimate_task_cost(rt.graph.get_node(gid))
+    # strain has the expected sub-shape; bucket is a coarse category
+    assert set(check["strain"].keys()) == {"warn", "severity", "reasons"}
+    assert check["bucket"] in {"green", "yellow", "red"}
 
 
 def test_task_capacity_check_rejects_non_goal():
@@ -356,4 +361,5 @@ def test_api_goals_list_active_goal_has_capacity(client):
     goal = client.get("/api/goals").get_json()["goals"][0]
     assert set(goal["capacity"].keys()) == {
         "ok", "blocking_contour", "cost", "pressure", "sync_regime",
+        "strain", "bucket",
     }

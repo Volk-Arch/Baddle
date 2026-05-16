@@ -2038,6 +2038,15 @@ function _renderGoalRow(g, withActions) {
       ? '<span class="cap-badge cap-ok" title="ёмкости хватает">∋ ok</span>'
       : `<span class="cap-badge cap-block" title="перегруз по контуру ${g.capacity.blocking_contour}">⚠ ${g.capacity.blocking_contour}</span>`;
   }
+  // Cognitive strain warning — substrate-aware pre-start signal
+  // (V1 task_state_match.py port, 2026-05-15). Surfaces когда task ×
+  // state mismatch severity above threshold.
+  let strainBadge = '';
+  if (g.capacity && g.capacity.strain && g.capacity.strain.warn) {
+    const s = g.capacity.strain;
+    const reasonsText = (s.reasons || []).join('; ');
+    strainBadge = `<span class="cap-badge strain-warn" title="${escapeHtml(reasonsText)}">⚡ strain ${s.severity.toFixed(2)}</span>`;
+  }
   // Compact meta — status tag · prediction · capacity · deadline. α/β
   // Bayesian internals dropped (low-signal noise; live в belief.alpha
   // tooltip on prediction%).
@@ -2046,6 +2055,7 @@ function _renderGoalRow(g, withActions) {
     `<span class="status-tag ${g.status}">${statusIcon} ${g.status}</span>`,
     `<span title="${beliefTooltip}">${pct}%</span>`,
     capBadge,
+    strainBadge,
     closedStr,
   ].filter(Boolean).join(' · ');
   // Power cost bar — 3 contour tracks (phys / affect / cogload), Phase 3e

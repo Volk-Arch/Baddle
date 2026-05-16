@@ -1720,6 +1720,10 @@ main > section:hover { border: none; }
   color: var(--negative);
   background: rgba(248, 113, 113, 0.12);
 }
+.strain-warn {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.12);
+}
 
 /* ── Briefing + tool catalog (Phase 3f / 3g) ────────────────────────── */
 

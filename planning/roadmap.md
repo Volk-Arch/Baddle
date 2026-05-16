@@ -53,6 +53,8 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 **Testing**
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
       end-to-end; catches integration drift unit suite misses.
+- [ ] **Real-LLM integration tests** — currently FakeGateway, ~3ч add
+- [ ] **Path A E2E integration** — direct injection tested, не chain
 
 
 # Candidates
@@ -116,8 +118,6 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 
 ## Modest scope (not core paradigm):
 - [ ] **typing_rate phase** — body[2] не extracted от keystroke timestamps (couple с UI work)
-- [ ] **Real-LLM integration tests** — currently FakeGateway, ~3ч add
-- [ ] **Path A E2E integration** — direct injection tested, не chain
 
 ## Decisions (still relevant)
 

@@ -1098,10 +1098,19 @@ class Runtime:
 
         Projects the goal's static Power cost (`estimate_task_cost`) against
         live per-contour `capacity_pressure`, gated by the current
-        `sync_regime` (PROTECT → stricter headroom). Returns
-        `{ok, blocking_contour, cost, pressure, sync_regime}`, or
-        `{ok: False, error}` when `goal_id` is not a goal node.
+        `sync_regime` (PROTECT → stricter headroom). Plus substrate-aware
+        match readouts ported от V1 `task_state_match.py` (2026-05-15):
+        cognitive_strain_warning + state_bucket — pre-start UX signal.
+
+        Returns `{ok, blocking_contour, cost, pressure, sync_regime,
+        strain, bucket}`, or `{ok: False, error}` when `goal_id` is not a
+        goal node.
         """
+        from core.projections import named_state_proximities
+        from process.task_match import (
+            cognitive_strain_warning,
+            state_bucket,
+        )
         from process.task_power import can_take_task, estimate_task_cost
         node = self.graph.get_node(goal_id)
         if node is None or node.type != "goal":
@@ -1110,12 +1119,17 @@ class Runtime:
         pressure = self._capacity_pressure()
         regime = self._last_sync_regime
         ok, blocking = can_take_task(cost, pressure, regime)
+        ns_prox = named_state_proximities(self.loop.state)
+        strain = cognitive_strain_warning(cost, pressure, ns_prox)
+        bucket = state_bucket(pressure)
         return {
             "ok": ok,
             "blocking_contour": blocking,
             "cost": cost,
             "pressure": pressure,
             "sync_regime": regime,
+            "strain": strain,
+            "bucket": bucket,
         }
 
     def morning_briefing(self) -> dict[str, Any]:
