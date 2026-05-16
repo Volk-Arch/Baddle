@@ -671,6 +671,7 @@ function renderState(s) {
   updateAvatarTargets(s);
   renderChips(s);
   updateThreadStatus(s);
+  renderGoalsCapacityStrip(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.
@@ -1886,6 +1887,35 @@ function renderStatTiles(elId, rows) {
 
 // ── Goals (predictive form lands in Phase 2) ─────────────────────────
 
+function renderGoalsCapacityStrip(s) {
+  // Goals tab — aggregate task-acceptance verdict от per-contour
+  // capacity_pressure (phys / affect / cogload). Reads `s.capacity_pressure`
+  // (projection — set by `process.state_snapshot._capacity`).
+  const verdictEl = document.getElementById('goals-capacity-verdict');
+  const detailEl = document.getElementById('goals-capacity-detail');
+  if (!verdictEl || !detailEl || !s) return;
+  const cap = s.capacity_pressure || {};
+  const phys = +cap.phys || 0;
+  const affect = +cap.affect || 0;
+  const cogload = +cap.cogload || 0;
+  const peak = Math.max(phys, affect, cogload);
+  let verdict, cls;
+  if (peak >= 0.75) {
+    verdict = '🔴 BLOCK · overload';
+    cls = 'is-block';
+  } else if (peak >= 0.5) {
+    verdict = '🟡 CAUTION · one contour depleted';
+    cls = 'is-caution';
+  } else {
+    verdict = '🟢 ACCEPT · capacity ok';
+    cls = 'is-accept';
+  }
+  verdictEl.textContent = verdict;
+  verdictEl.className = 'capacity-verdict ' + cls;
+  detailEl.textContent =
+    `phys ${phys.toFixed(2)} · affect ${affect.toFixed(2)} · cogload ${cogload.toFixed(2)}`;
+}
+
 async function loadGoalsTasks() {
   try {
     const goalsR = await fetch('/api/goals');
@@ -2008,13 +2038,16 @@ function _renderGoalRow(g, withActions) {
       ? '<span class="cap-badge cap-ok" title="ёмкости хватает">∋ ok</span>'
       : `<span class="cap-badge cap-block" title="перегруз по контуру ${g.capacity.blocking_contour}">⚠ ${g.capacity.blocking_contour}</span>`;
   }
+  // Compact meta — status tag · prediction · capacity · deadline. α/β
+  // Bayesian internals dropped (low-signal noise; live в belief.alpha
+  // tooltip on prediction%).
+  const beliefTooltip = `α=${(belief.alpha||0).toFixed(0)}/β=${(belief.beta||0).toFixed(0)}`;
   const metaLine = [
     `<span class="status-tag ${g.status}">${statusIcon} ${g.status}</span>`,
-    `α=${(belief.alpha||0).toFixed(0)}/β=${(belief.beta||0).toFixed(0)}`,
-    `prediction ${pct}%`,
+    `<span title="${beliefTooltip}">${pct}%</span>`,
     capBadge,
     closedStr,
-  ].filter(Boolean).join(' ');
+  ].filter(Boolean).join(' · ');
   // Power cost bar — 3 contour tracks (phys / affect / cogload), Phase 3e
   const cost = g.cost || {phys: 0, affect: 0, cogload: 0};
   const contourBar = `<div class="contour-bar">${
@@ -2032,7 +2065,7 @@ function _renderGoalRow(g, withActions) {
   li.innerHTML = `
     <div class="gt-text">
       <span class="gt-title">${escapeHtml(g.text)}</span>
-      <div class="goal-bar" style="background:linear-gradient(to right, ${barColor} ${pct}%, var(--surface-2, #222) ${pct}%);height:4px;border-radius:2px;margin-top:4px"></div>
+      <div class="goal-bar" style="background:linear-gradient(to right, ${barColor} ${pct}%, var(--surface-2, #222) ${pct}%);height:3px;border-radius:2px;margin-top:3px"></div>
       ${contourBar}
       <span class="gt-meta">${metaLine}</span>
     </div>

@@ -2045,6 +2045,33 @@ main > section:hover { border: none; }
   font-size: 14px;
   margin-top: -2px;
 }
+/* ── Goals capacity strip (Goals tab — task-acceptance signal) ────────
+   Compact header above goal-add form: aggregate verdict (accept / caution
+   / block) + per-contour detail. Reads `state.capacity_pressure`. */
+.goals-capacity-strip {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elev-1);
+  margin: 8px 0;
+  font-size: 12px;
+}
+.goals-capacity-strip .capacity-verdict {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.goals-capacity-strip .capacity-verdict.is-accept  { color: #34d399; }
+.goals-capacity-strip .capacity-verdict.is-caution { color: #fbbf24; }
+.goals-capacity-strip .capacity-verdict.is-block   { color: #ef4444; }
+.goals-capacity-strip .capacity-detail {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+}
+
 /* ── Substrate strip (Assistant chunk B — live header) ─────────────────
    Compact horizontal strip atop Assistant tab: mini avatar (continuous
    indicator) + named_state + emoji + live «о чём думает» meta line.
