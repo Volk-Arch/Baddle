@@ -12,7 +12,7 @@
 Демонстрирует: момент времени САМ ПО СЕБЕ является адресом в память.
 Circadian phase ≈ час суток. Похожие часы → похожие фазы → резонанс.
 
-Run: python baddle-v2/tools/time_reverse_experiment.py
+Run: python tools/time_reverse_experiment.py (from repo root)
 """
 from __future__ import annotations
 

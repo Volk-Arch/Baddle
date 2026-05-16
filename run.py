@@ -1,6 +1,9 @@
-"""Launcher для baddle-v2 Flask UI.
+"""Launcher для V2 Flask UI.
 
-Run: `python baddle-v2/run.py` from repo root, OR `python run.py` from baddle-v2/.
+Run: `python run.py` from repo root. V2 lives directly at repo root
+(moved 2026-05-15); `from api.app import app` works without sys.path
+manipulation since repo root is automatically on PYTHONPATH when
+launched от there.
 
 Background auto-tick (5 Hz) starts automatically — substrate continuously
 settles regardless of UI activity, like V1.
@@ -9,7 +12,7 @@ settles regardless of UI activity, like V1.
 import os
 import sys
 
-# Ensure baddle-v2/ on sys.path (так чтобы `from api.app import app` работало)
+# Ensure repo root on sys.path (safety belt — works regardless of CWD)
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)

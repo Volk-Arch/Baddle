@@ -1,4 +1,4 @@
-"""Flask app для baddle-v2 UI.
+"""Flask app для V2 UI.
 
 Routes:
 - GET /              — UI page
@@ -7,7 +7,7 @@ Routes:
 - POST /api/chat     — chat round (LLMGateway)
 - POST /api/feedback — push manual sensor reading
 
-Run: `python -m api.app` from baddle-v2/ directory.
+Run: `python run.py` from repo root.
 """
 
 from __future__ import annotations

@@ -81,10 +81,12 @@ def _default_llm_config() -> LLMConfig:
     )
 
 
-# Persistence — single bundled JSON file. Default lives in baddle-v2/data/
-# (gitignored). Override via BADDLE_DATA_PATH или explicit Runtime(data_path=).
-_BADDLE_V2_ROOT = Path(__file__).resolve().parent.parent
-_DEFAULT_DATA_PATH = _BADDLE_V2_ROOT / "data" / "baddle.json"
+# Persistence — single bundled JSON file. Default lives в `data/v2/`
+# at repo root (gitignored). V2 moved к root 2026-05-15; V1 still в
+# `v1/` subdir с its own `data/` files. Override via BADDLE_DATA_PATH
+# или explicit Runtime(data_path=).
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_DEFAULT_DATA_PATH = _REPO_ROOT / "data" / "v2" / "baddle.json"
 BUNDLE_VERSION = "baddle-v2.0"
 
 
@@ -112,7 +114,7 @@ class Runtime:
 
         Persistence:
             data_path — bundle file для save/load. If None и auto_load=True,
-                uses default_data_path() (`baddle-v2/data/baddle.json` или
+                uses default_data_path() (`data/v2/baddle.json` или
                 BADDLE_DATA_PATH env override).
             auto_load — if True и file exists, hydrate substrate+graph+loop
                 от bundle после fresh construction. Mismatched version

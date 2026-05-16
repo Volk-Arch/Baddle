@@ -35,32 +35,12 @@
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 **Cleanup / consolidation**
-- [ ] **Move V2 → repo root** — `baddle-v2/` becomes the project;
-      `v1/` stays. `docs/` stays.
-
-**UI** (per § Unifying principle + § Emission)
-- [x] **Goals tab redo** (2026-05-15, `c6717ac`) — capacity-strip
-      header («🟢 ACCEPT / 🟡 CAUTION / 🔴 BLOCK» по peak capacity_
-      pressure) + compact goal rows (dot-meta · tighter bars · α/β
-      dropped к tooltip). Substrate visible per row через contour bars;
-      global readout в strip header.
-- [x] **Metrics tree** (2026-05-15, `20c8278`) — 16-domain collapsible
-      tree at top of Metrics tab. DOMAINS registry made visible per
-      § Unifying principle. Live values, no re-render (DOM structure
-      built once). Mobile-responsive (1-column at ≤760px).
-
-**Concept clarity (→ docs/)**
-- [x] **Role map** (2026-05-15) — pipeline + component responsibilities.
-      См. [docs/role-map.md](../docs/role-map.md).
-- [x] **Autonomy framing** (2026-05-15) — substrate's metrics = ITS,
-      not user's; user push = vector (direction + rhythm + intensity).
-      Companion ≠ assistant. См.
-      [docs/autonomy-framing.md](../docs/autonomy-framing.md).
-- [x] **Protocol vs app** (2026-05-15) — vision: protocol между
-      человеком и any LLM. Near-term: app-form first, local LLM =
-      feature. См. [docs/protocol-vs-app.md](../docs/protocol-vs-app.md).
-      Companion к existing [docs/positioning.md](../docs/positioning.md)
-      (AGI/AHI «огонь и очаг» framing).
+- [x] **Move V2 → repo root** (2026-05-15) — V2 contents relocated к
+      root (adapters / api / core / memory / process / sensors / tests
+      / tools / utils / run.py / conftest.py). V2's `baddle.json` →
+      `data/v2/baddle.json` (avoids collision с V1's `data/*.jsonl`).
+      `v1/` stays untouched. launch.json + runtime `_REPO_ROOT` +
+      docstrings updated. 1241/1241 passing from new root.
 
 **Testing**
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
@@ -150,9 +130,6 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 - [ ] **typing_rate phase** — body[2] не extracted от keystroke timestamps (couple с UI work)
 
 ## Decisions (still relevant)
-
-> Live decisions с monitorable re-trigger criteria. Closed dilemmas
-> без realistic re-trigger live в git log only (don't pile here).
 
 | Item | Decision | Re-trigger |
 | --- | --- | --- |
