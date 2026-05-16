@@ -879,15 +879,25 @@ from `_events` DOMAIN.
 
 60/60 tests passing. ~448 LOC net reduction commit-time.
 
-### c.7 · Live calibration period (~1 week wall-clock)
+### c.7 · OBSOLETE (paradigm correction 2026-05-16)
 
-Igor's daily-use period. Tune parameters live via UI observation:
-- `baseline` chem value (initial uniform vs slight bias?)
-- `γ` denoise rate (how fast substrate forgets without input)
-- kernel update lr (how aggressively new observations register)
+Was originally specced as «1 week daily-use period к tune `baseline`,
+`γ`, kernel-update learning rate». After paradigm corrections в c.3-c.6
++ process/ magic sweep, **nothing к tune остаётся**:
 
-No A/B reference data — calibration via «does it feel right»
-(companion paradigm — Igor IS the user; UX verdict IS the metric).
+- `baseline` — structural max-entropy midpoint (chem 0.5, aux 0.0)
+- `γ` — physical timescale (0.5 → mean reversion ~2sec @ 5Hz)
+- kernel update lr — `_SATURATION_ALPHA = 1/30` CLT-derived
+
+Substrate auto-calibrates через kernel-bank accumulation от observations
+— «baseline» = «what user looks like normally» = kernels в bank, populated
+organically с daily use. **Не a calibration period — это нормальная жизнь
+substrate.**
+
+Per `feedback_auto_calibration_pattern.md`: «Auto-calibratable constants
+→ infrastructure live с tick 0, identity до CLT, autonomic activation.
+'Требует data' phase нарушает Rule 9». c.7 was the violation; deletion
+закрывает loop.
 
 ### c.8 · Health-check verification (~1-2h)
 
@@ -902,49 +912,63 @@ P9. Other predictions become «interesting observations», не gates.
 
 ### Workstream c total (revised)
 
-| Step | Days |
+| Step | Status |
 |---|---|
-| c.2 posteriors replace | 2-3 |
-| c.3 chem evolution rewrite | 2-3 |
-| c.4 anchors → masks | 1-2 |
-| c.5 projections | 1-2 |
-| c.6 Layers 1-3 retire | 1 |
-| c.7 live calibration | 7 (wall-clock, mostly background) |
-| c.8 health checks | 0.5 |
+| c.2 posteriors replace | ✅ DONE |
+| c.3 chem evolution rewrite | ✅ DONE |
+| c.4 anchors → masks | ✅ DONE |
+| c.5 projections | ✅ DONE |
+| c.6 Layers 1-3 retire | ✅ DONE |
+| c.7 live calibration | ❌ OBSOLETE (paradigm correction) |
+| c.8 health checks | optional verification |
 
-**Total: ~2 weeks code + 1 week calibration. 2-3 weeks wall-clock.**
+**Substrate-paradigm direct rewrite c.2-c.6 COMPLETE.** Process/ magic
+sweep also done (~15 thresholds → structural). c.7 obsolete per paradigm
+correction. c.8 health-checks optional verification (substrate already
+demonstrating predicted properties live).
 
-### Process/ magic-constants follow-up (after c.6)
+### Process/ magic-constants sweep — DONE 2026-05-16
 
-Audit 2026-05-16: ~20 classification thresholds в `process/` modules
-NOT covered by c.4-c.6 — they live в action layer, не в substrate
-paradigm core. Each pins fire-condition к hardcoded numeric. Per
-`feedback_auto_calibration_pattern`, all violations.
+`core/suppression_posterior.py` exports 3 structural confidence levels
+(single source of truth):
+- `HALF_SATURATED = 0.5` (midpoint, half-saturation)
+- `MOSTLY_SATURATED ≈ 0.87` (2×CLT_MIN observations equivalent)
+- `NEAR_SATURATED ≈ 0.95` (3×CLT_MIN — near asymptote)
 
-Inventory (post-c.6 sweep target):
-- `process/task_match.py:STRAIN_WARN_THRESHOLD=0.4`
-- `process/cognitive_engine.py:CONVERGENCE_THRESHOLD=0.85`
-- `process/scout.py:novelty_threshold=0.4` (×3)
-- `process/curiosity.py:threshold=0.6`
-- `process/cognition_load.py:should_defer_llm threshold=0.85`
-- `process/long_period_observer.py:drift_threshold=0.15`, `balance_drift_threshold=0.3`
-- `process/pump.py:quality_threshold=0.4`, `redundancy_threshold=0.95`
-- `process/spontaneous.py:SPONTANEOUS_DUP_THRESHOLD=0.95`
-- `process/rem_cycle.py:REM_EMO_CONFIDENCE_FLOOR=0.5`
-- `process/pruning.py:CONTENT_CONFIDENCE_THRESHOLD=0.3`
-- `process/emissions.py:EMISSION_REGIME_FLOOR` per regime dict
-- `process/capacity_policy.py:filter_urgency_floor` per regime
-- `process/consolidate.py:threshold=0.85` (×3)
-- `process/generator.py:sustained_pe_threshold=0.5`, `stuck_variance_threshold=0.001`
-- `core/precision_map.py` — 6 thresholds + `_SIGNATURE_ANCHORS` array
-  (precision states sharp/wide/collapsed/balanced — also classification chain)
+All derived от `_SATURATION_ALPHA = 1/30` (CLT minimum convention).
 
-Replacement pattern for each: adaptive (rolling-stat percentile)
-OR structural (kernel-bank density), per
-`feedback_auto_calibration_pattern`. Each fix self-contained (1-2 file
-fan-out per constant — coupling низкий). Suggested sequence post-c.6:
-group by signal source, fix together (e.g., all PE-driven thresholds
-→ rolling PE percentile в one pass).
+**Replaced со structural references:**
+- `task_match.STRAIN_WARN_THRESHOLD` → HALF_SATURATED
+- `cognitive_engine.CONVERGENCE_THRESHOLD` → MOSTLY_SATURATED
+- `cognitive_engine.BUDGET_PRESSURE` → MOSTLY_SATURATED
+- `cognitive_engine.UNHEALTHY_PATTERN` → HALF_SATURATED
+- `cognitive_engine.CREATIVE_COHERENCE` → 1 - MOSTLY_SATURATED
+- `scout.novelty_threshold` (×2) → HALF_SATURATED
+- `curiosity.threshold` → HALF_SATURATED
+- `cognition_load.should_defer_llm` → MOSTLY_SATURATED
+- `pump.redundancy_threshold` → NEAR_SATURATED
+- `pump.quality_threshold` → HALF_SATURATED
+- `spontaneous.SPONTANEOUS_DUP_THRESHOLD` → NEAR_SATURATED
+- `rem_cycle.REM_EMO_CONFIDENCE_FLOOR` → HALF_SATURATED
+- `consolidate.threshold` (×3) → MOSTLY_SATURATED
+- `generator.sustained_pe_threshold` → HALF_SATURATED
+
+**Activity zone restructured** — `core/projections.py:activity_zone`
+buckets derived от `_ACTIVITY_BASELINE_SUM = 5 × 0.5` (structural)
+± `_ACTIVITY_STEP = 0.7` (operational step size).
+
+**Documented as domain choices (paradigm-orthogonal, kept):**
+- `long_period_observer.drift_threshold` / `balance_drift_threshold` —
+  adaptive 2σ replacement deferred (needs rolling-σ infrastructure)
+- `pruning.CONTENT_CONFIDENCE_THRESHOLD = 0.3` — domain ~100-day half-life
+  calibration с `DECAY_PER_RUN`
+- `emissions.EMISSION_REGIME_FLOOR` — per-regime monotonic gate dict
+- `capacity_policy.filter_urgency_floor` — per-regime monotonic gate dict
+- `generator.stuck_variance_threshold = 0.001` — operational small floor
+- `task_match.BUCKET_LOW/HIGH = 0.4/0.7` — UI 3-bucket coarse classifier
+
+Total: ~15 magic threshold constants replaced со structural references;
+~5 documented as paradigm-orthogonal domain/operational calibrations.
 
 ### Risks (revised для direct rewrite)
 

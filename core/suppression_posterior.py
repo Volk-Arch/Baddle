@@ -40,6 +40,24 @@ _DEFAULT_MERGE_K = 0.5               # merge new obs into nearest kernel if
 # saturating at 1.0. After N obs at one centre: weight ≈ 1 - (1-α)^N.
 # Choice gives «substrate confident в this kernel» (~95%) after ~90 observations.
 _SATURATION_ALPHA = 1.0 / 30.0
+CLT_MIN_EVIDENCE = 30  # Welford convention; CLT minimum sample size
+
+
+# Structural confidence levels — derived от saturation math, used across
+# process/ + projections как paradigm-clean alternatives к magic thresholds.
+# All values reflect «substrate has accumulated N × CLT_MIN observations».
+
+HALF_SATURATED = 0.5  # = midpoint of [0, 1]; weight halfway к asymptote.
+                      # «Substrate has learned about half» — also natural
+                      # decision midpoint для bipolar classifiers.
+
+# After 2 × CLT_MIN (60) observations с α=1/30: weight ≈ 0.87.
+# Indicates substrate has «mostly converged» on this kernel.
+MOSTLY_SATURATED = 1.0 - (1.0 - _SATURATION_ALPHA) ** (2 * CLT_MIN_EVIDENCE)
+
+# After 3 × CLT_MIN (90) observations: weight ≈ 0.95.
+# «Substrate near asymptotic saturation» — strong learned conviction.
+NEAR_SATURATED = 1.0 - (1.0 - _SATURATION_ALPHA) ** (3 * CLT_MIN_EVIDENCE)
 
 
 @dataclass

@@ -19,6 +19,8 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from core.suppression_posterior import HALF_SATURATED
+
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
 
@@ -105,7 +107,7 @@ def should_explore(
     substrate,
     generator,
     ts: float,
-    threshold: float = 0.6,
+    threshold: float = HALF_SATURATED,
     cooldown_seconds: float = 120.0,
 ) -> bool:
     """Single explore predicate.

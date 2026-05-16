@@ -89,8 +89,12 @@ class LongPeriodObserver:
         analysis_interval_seconds: float = 3600.0,
         window_seconds: float = 7 * 86400.0,  # 7 days
         min_samples_for_analysis: int = 10,
-        drift_threshold: float = 0.15,        # axis mean shift to fire
-        balance_drift_threshold: float = 0.3, # balance shift to fire
+        # Drift detection thresholds — domain calibration к ~7-day
+        # window scale. Adaptive 2σ-from-rolling-mean replacement deferred
+        # (would require building rolling-σ infrastructure here; current
+        # values represent «notable shift» в [0, 1] axis range).
+        drift_threshold: float = 0.15,        # axis mean shift к fire
+        balance_drift_threshold: float = 0.3, # balance shift к fire
         variance_shrink_ratio: float = 0.5,   # cur_var < ratio × initial_var
         variance_floor: float = 1e-4,         # ignore var changes below floor
         emit_cooldown_seconds: float = 1800.0, # 30min between any emissions

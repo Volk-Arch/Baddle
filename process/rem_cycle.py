@@ -33,15 +33,17 @@ log = logging.getLogger(__name__)
 
 # ── Tunable constants ─────────────────────────────────────────────────────
 
+from core.suppression_posterior import HALF_SATURATED, MOSTLY_SATURATED
+
 REM_COOLDOWN_HOURS = 24.0
 REM_TARGET_HOUR = 3.0  # 3am — middle of typical sleep window
 REM_TRIGGER_HOUR_WINDOW = 1.5  # ±h window around target
 
 REM_EMO_MAX_PUMPS = 3
-REM_EMO_CONFIDENCE_FLOOR = 0.5
+REM_EMO_CONFIDENCE_FLOOR = HALF_SATURATED  # «node confident enough к pump»
 REM_EMO_RECENT_NODES_WINDOW = 50
 
-REM_CREATIVE_SIM_MIN = 0.7
+REM_CREATIVE_SIM_MIN = 0.7  # similarity floor для creative merge — domain
 REM_CREATIVE_PATH_DIST_MIN = 3
 REM_CREATIVE_BFS_CAP = 8
 REM_CREATIVE_MAX_MERGES = 5

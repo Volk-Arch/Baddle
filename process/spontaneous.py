@@ -16,12 +16,14 @@ from typing import Optional
 
 import numpy as np
 
+from core.suppression_posterior import NEAR_SATURATED
 
-# V1 conventions
-SPONTANEOUS_MIN_MEMORY = 5      # below this — substrate too sparse
-SPONTANEOUS_Z_THRESHOLD = 2.0   # 2σ outlier (universal stats convention)
-SPONTANEOUS_DUP_THRESHOLD = 0.95  # anti-duplicate gate
-SPONTANEOUS_MIN_AGE_SECONDS = 2.0  # skip «just-arrived» entries
+
+# Conventions
+SPONTANEOUS_MIN_MEMORY = 5      # below this — substrate too sparse (domain)
+SPONTANEOUS_Z_THRESHOLD = 2.0   # 2σ outlier — universal stats convention
+SPONTANEOUS_DUP_THRESHOLD = NEAR_SATURATED  # ≈ 0.95 «near-duplicate» gate
+SPONTANEOUS_MIN_AGE_SECONDS = 2.0  # skip «just-arrived» entries (domain)
 
 
 def spontaneous_recall(

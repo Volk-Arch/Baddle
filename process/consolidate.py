@@ -16,6 +16,7 @@ import numpy as np
 from adapters.text import TextEncoder
 from core.soul import Substrate
 from core.state_vector import StateVector
+from core.suppression_posterior import MOSTLY_SATURATED
 from memory.graph import ActionGraph, cosine_similarity
 
 from .llm_gateway import LLMGateway
@@ -23,7 +24,7 @@ from .llm_gateway import LLMGateway
 
 def find_clusters(
     graph: ActionGraph,
-    threshold: float = 0.85,
+    threshold: float = MOSTLY_SATURATED,  # ≈ 0.87 — «near-duplicate»
     min_cluster_size: int = 2,
 ) -> list[list[int]]:
     """Pairwise cosine clustering. Returns list of node_id clusters."""
@@ -61,7 +62,7 @@ def collapse_until_no_more_clusters(
     llm_gateway: LLMGateway,
     substrate: Substrate,
     state: StateVector,
-    threshold: float = 0.85,
+    threshold: float = MOSTLY_SATURATED,  # ≈ 0.87 — «near-duplicate»
     min_cluster_size: int = 2,
     max_iterations: int = 10,
 ) -> list[int]:
@@ -89,7 +90,7 @@ def collapse(
     llm_gateway: LLMGateway,
     substrate: Substrate,
     state: StateVector,
-    threshold: float = 0.85,
+    threshold: float = MOSTLY_SATURATED,  # ≈ 0.87 — «near-duplicate»
     min_cluster_size: int = 2,
 ) -> list[int]:
     """Cluster similar nodes → LLM synthesize → archive cluster.

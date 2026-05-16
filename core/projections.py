@@ -100,19 +100,24 @@ def named_state_proximities(state: StateVector) -> dict[str, float]:
     return {n: round(p / total, 4) for n, p in projections.items()}
 
 
+_ACTIVITY_BASELINE_SUM = 5 * 0.5         # 5 chem axes × baseline midpoint
+_ACTIVITY_STEP = 0.7                     # «substantial deviation» per zone
+
+
 def activity_zone(state: StateVector) -> str:
     """Chem-activation classification: rest / light / active / intense.
 
     Based on L1 norm of chem (sum of all 5 neurotransmitter amplitudes).
-    Healthy resting state has sum ~2.5 (5 axes × 0.5 baseline). Higher
-    activation indicates sustained sympathetic/dopaminergic load.
+    Baseline sum = 5 axes × 0.5 midpoint = 2.5. Zone bounds = baseline
+    ± step (`_ACTIVITY_STEP = 0.7` = «substantial deviation»). Domain
+    calibration; «step» size operational, не paradigm threshold.
     """
     chem_sum = float(state.chem.sum())
-    if chem_sum < 1.8:
+    if chem_sum < _ACTIVITY_BASELINE_SUM - _ACTIVITY_STEP:    # < 1.8
         return "rest"
-    if chem_sum < 2.5:
+    if chem_sum < _ACTIVITY_BASELINE_SUM:                     # < 2.5
         return "light"
-    if chem_sum < 3.2:
+    if chem_sum < _ACTIVITY_BASELINE_SUM + _ACTIVITY_STEP:    # < 3.2
         return "active"
     return "intense"
 

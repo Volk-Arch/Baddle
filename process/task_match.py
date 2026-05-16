@@ -18,17 +18,22 @@ from __future__ import annotations
 
 from typing import Any
 
+from core.suppression_posterior import HALF_SATURATED, MOSTLY_SATURATED
 
-# Strain severity threshold — `severity > this` = warn.
-STRAIN_WARN_THRESHOLD = 0.4
 
-# Fatigue multiplier bounds — empirical caps для UI sanity.
+# Strain severity threshold — `severity > this` = warn. Structural midpoint
+# (strain = cost × pressure ∈ [0, 1]; midpoint = average load × average
+# pressure → reasonable warn boundary).
+STRAIN_WARN_THRESHOLD = HALF_SATURATED
+
+# Fatigue multiplier bounds — caps для UI sanity (1.0 = no dilation,
+# 2.0 = double effective duration). Domain choice (Yerkes-Dodson scale).
 FATIGUE_MULT_MIN = 1.0
 FATIGUE_MULT_MAX = 2.0
 
 # Per-contour dilation sensitivity (α_c в V1):
 # cogload most sensitive (deep work degrades fastest), phys most resilient
-# (motor switching cheap), affect midway.
+# (motor switching cheap), affect midway. Domain choice (per-axis biology).
 DILATION_ALPHA = {
     "phys":    0.6,
     "affect":  0.5,
@@ -36,16 +41,17 @@ DILATION_ALPHA = {
 }
 
 # named_state penalties — additional multiplier weight when substrate is
-# in pathological-for-task config. proximities ∈ [0, 1].
+# in pathological-for-task config. proximities ∈ [0, 1]. Domain choice.
 NAMED_STATE_PENALTY = {
     "overload": 0.4,
     "burnout":  0.3,
     "apathy":   0.2,
 }
 
-# State bucket thresholds — coarse 3-bucket classification от peak
-# capacity pressure. Used as a coarse key (UI chip + future per-bucket
-# posterior calibration).
+# State bucket thresholds — coarse 3-bucket UI classifier от peak
+# capacity pressure (green / yellow / red chip). Domain values empirically
+# matched to V1 task_state_match behavior. Honest domain choice — not
+# paradigm threshold (operational UI surface).
 BUCKET_LOW = 0.4   # < this → green
 BUCKET_HIGH = 0.7  # ≥ this → red
 

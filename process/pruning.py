@@ -39,7 +39,9 @@ DECAY_GRACE_DAYS = 1.0
 last_accessed. Даёт время natural access pattern до начала decay."""
 
 CONTENT_CONFIDENCE_THRESHOLD = 0.3
-"""Below this → prune candidate (if also old + unprotected)."""
+"""Below this → prune candidate (if also old + unprotected). Domain
+calibration к ~100-day half-life DECAY_PER_RUN; operational lifecycle
+threshold, не paradigm primitive."""
 
 CONTENT_AGE_DAYS = 30.0
 """Min age (last_accessed or created) before prune eligible."""

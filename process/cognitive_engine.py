@@ -41,6 +41,8 @@ from typing import Any, Callable
 
 from memory.graph import ActionGraph, Node
 
+from core.suppression_posterior import HALF_SATURATED, MOSTLY_SATURATED
+
 from .thought_tools import elaborate, rephrase, smartdc, think
 
 # Node types the engine treats as refinable «open ideas» — pick_weakest and
@@ -49,16 +51,18 @@ from .thought_tools import elaborate, rephrase, smartdc, think
 REFINABLE_TYPES = ("hypothesis", "thought")
 
 # Convergence (V1 execute_deep — confidence plateau «пока не сойдётся»).
-CONVERGENCE_THRESHOLD = 0.85   # avg refinable-node confidence
-CONVERGENCE_MIN_NODES = 3      # need enough material before declaring done
-STALL_LIMIT = 3                # iterations of flat average → stop
-STALL_DELTA = 0.015            # «flat» = average spread ≤ this
+# Structural: confidence near 2×CLT_MIN observations equivalent saturation
+# = «substrate has mostly converged on this set of beliefs».
+CONVERGENCE_THRESHOLD = MOSTLY_SATURATED  # ≈ 0.87 — substrate mostly converged
+CONVERGENCE_MIN_NODES = 3                  # domain: need ≥ 3 thoughts
+STALL_LIMIT = 3                            # operational: iterations of flat avg
+STALL_DELTA = 0.015                        # operational: «flat» tolerance
 
 # Router thresholds.
-BUDGET_PRESSURE = 0.85         # system2_pressure at/above → stop (budget gate)
-UNHEALTHY_PATTERN = 0.4        # pattern_health below → rephrase (shake loose)
-THIN_THOUGHT = 3               # fewer refinable nodes → think (expand first)
-CREATIVE_COHERENCE = 0.25      # substrate coherence below → creative_seed
+BUDGET_PRESSURE = MOSTLY_SATURATED         # pressure ≥ mostly-saturated → stop
+UNHEALTHY_PATTERN = HALF_SATURATED         # health below midpoint → rephrase
+THIN_THOUGHT = 3                           # domain: < 3 refinable nodes
+CREATIVE_COHERENCE = 1.0 - MOSTLY_SATURATED  # ≈ 0.13 — «near-incoherent» trigger
 
 
 @dataclass

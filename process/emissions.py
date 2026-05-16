@@ -63,10 +63,11 @@ EMISSION_KIND_SALIENCE: dict[str, float] = {
 # past their first hour fade to ~37%, past 3h к ~5%.
 EMISSION_HALF_LIFE_SECONDS = 3600.0
 
-# Substrate-state floor — minimum salience an emission must clear to
-# surface. PROTECT/CONFESS curate aggressively; FLOW lets more through.
-# The substrate's «emission threshold», per roadmap § Emission «salience
-# — curated, not dumped».
+# Substrate-state floor — minimum salience an emission must clear к
+# surface. Per-regime monotonic gate (PROTECT highest = «curate
+# aggressively», FLOW lowest = «let more through»). Domain calibration
+# per roadmap § Emission («salience — curated, not dumped»). Values are
+# domain choice, не paradigm threshold — per-regime tuning surface.
 EMISSION_REGIME_FLOOR: dict[str, float] = {
     "FLOW":    0.05,
     "REST":    0.10,

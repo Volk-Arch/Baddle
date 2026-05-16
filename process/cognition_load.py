@@ -93,13 +93,18 @@ class CognitionLoad:
             return 1.0 if load > 0 else 0.0
         return min(1.0, load / self.system2_capacity)
 
-    def should_defer_llm(self, now: float, threshold: float = 0.85) -> bool:
+    def should_defer_llm(
+        self, now: float, threshold: float | None = None,
+    ) -> bool:
         """LLM budget gating helper — True when System 2 saturated.
 
-        Callers checking concert pressure before firing new LLM probe.
-        Defaults к 0.85 — leave headroom для critical chat path even при
-        high background probe rate.
+        Default threshold = `MOSTLY_SATURATED` (≈ 0.87) — leave headroom
+        для critical chat path even при high background probe rate.
+        Structural derivation от saturation semantics.
         """
+        from core.suppression_posterior import MOSTLY_SATURATED
+        if threshold is None:
+            threshold = MOSTLY_SATURATED
         return self.system2_pressure(now) >= threshold
 
     def snapshot(self, now: float) -> dict:

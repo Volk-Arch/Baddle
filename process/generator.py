@@ -18,6 +18,7 @@ import numpy as np
 
 from core.diffusion_dynamics import denoising_step, total_inhibition
 from core.state_vector import StateVector
+from core.suppression_posterior import HALF_SATURATED
 
 from .dispatcher import Signal
 
@@ -32,10 +33,10 @@ class Generator:
     def __init__(
         self,
         history_window: int = 30,
-        sustained_pe_threshold: float = 0.5,
+        sustained_pe_threshold: float = HALF_SATURATED,  # midpoint of PE range
         sustained_pe_min_ticks: int = 10,
         cooldown_seconds: float = 60.0,
-        stuck_variance_threshold: float = 0.001,
+        stuck_variance_threshold: float = 0.001,  # operational small floor
         stuck_min_ticks: int = 20,
         novelty_cooldown_seconds: float = 120.0,
     ):

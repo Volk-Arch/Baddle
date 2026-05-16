@@ -29,6 +29,10 @@ from core.projections import SYNC_REGIMES
 #   REST    ← B3_Recovery    — both winding down, surface only the urgent
 #   PROTECT ← R2_Stress      — overload / counter-wave, keep it short + gentle
 #   CONFESS ← apathy region  — Baddle slows к the user, moderate gentle depth
+#
+# `filter_urgency_floor` values are domain calibration (per-regime
+# monotonic gate), не paradigm threshold. REST > PROTECT > CONFESS > FLOW
+# ordering reflects substrate's «curation aggression» per state.
 POLICY_TABLE: dict[str, dict] = {
     "FLOW": {
         "tone": "focused",

@@ -17,6 +17,7 @@ import numpy as np
 from adapters.text import TextEncoder
 from core.soul import Substrate
 from core.state_vector import StateVector
+from core.suppression_posterior import HALF_SATURATED, NEAR_SATURATED
 from memory.graph import ActionGraph, cosine_similarity
 
 from .llm_gateway import LLMGateway
@@ -32,7 +33,7 @@ def pump_node(
     seed_node_id: int,
     depth: int = 15,
     rag_top_k: int = 3,
-    redundancy_threshold: float = 0.95,
+    redundancy_threshold: float = NEAR_SATURATED,  # ≈ 0.95 — «near-duplicate»
 ) -> list[int]:
     """Recursively elaborate seed node. Returns list of new node ids.
 
@@ -214,7 +215,7 @@ def pump_bridge(
     n_bridges: int = 3,
     verify: bool = True,
     max_iterations: int = 1,
-    quality_threshold: float = 0.4,
+    quality_threshold: float = HALF_SATURATED,  # midpoint — «above-average quality»
     min_good_bridges: int = 3,
 ) -> dict:
     """Find the hidden axis (axes) between two graph nodes.

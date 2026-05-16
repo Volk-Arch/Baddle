@@ -19,6 +19,7 @@ import numpy as np
 from adapters.text import TextEncoder
 from core.soul import Substrate
 from core.state_vector import StateVector
+from core.suppression_posterior import HALF_SATURATED
 from memory.graph import ActionGraph, cosine_similarity
 
 from .llm_gateway import LLMGateway
@@ -30,7 +31,7 @@ def scout_until_no_novelty(
     llm_gateway: LLMGateway,
     substrate: Substrate,
     state: StateVector,
-    novelty_threshold: float = 0.4,
+    novelty_threshold: float = HALF_SATURATED,
     max_iterations: int = 15,
     max_consecutive_fail: int = 3,
     seed_pool_size: int = 20,
@@ -67,7 +68,7 @@ def scout(
     llm_gateway: LLMGateway,
     substrate: Substrate,
     state: StateVector,
-    novelty_threshold: float = 0.4,
+    novelty_threshold: float = HALF_SATURATED,
     n_attempts: int = 3,
     seed_pool_size: int = 20,
     rng: random.Random | None = None,
