@@ -31,7 +31,11 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       `git rm -r v1/...` then relocate. `docs/` stays.
 
 **UI** (per § Unifying principle + § Emission)
-- [ ] **Goals tab redo** — current functional; revisit if needs surface.
+- [x] **Goals tab redo** (2026-05-15, `c6717ac`) — capacity-strip
+      header («🟢 ACCEPT / 🟡 CAUTION / 🔴 BLOCK» по peak capacity_
+      pressure) + compact goal rows (dot-meta · tighter bars · α/β
+      dropped к tooltip). Substrate visible per row через contour bars;
+      global readout в strip header.
 - [ ] **Metrics tree** — falls out of § Unifying principle.
 
 **Concept clarity (→ docs/)**
