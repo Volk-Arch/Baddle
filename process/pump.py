@@ -33,15 +33,25 @@ def pump_node(
     substrate: Substrate,
     state: StateVector,
     seed_node_id: int,
-    depth: int = 15,
+    depth: int | None = None,
     rag_top_k: int = 3,
     redundancy_threshold: float = NEAR_SATURATED,  # ≈ 0.95 — «near-duplicate»
 ) -> list[int]:
     """Recursively elaborate seed node. Returns list of new node ids.
 
-    Default depth 15 + internal redundancy gate (similarity > 0.95 → stop)
-    = V1-style convergence: continues until LLM repeats itself OR hits cap.
+    `depth=None` → substrate-modulated default (high plasticity → deeper
+    pump, low → shorter; per `substrate_pump_depth`). Adaptive plateau
+    (PlateauDetector) + redundancy gate (NEAR_SATURATED) handle early-exit;
+    `depth` is safety cap.
     """
+    if depth is None:
+        from core.projections import (
+            posterior_confidence, substrate_pump_depth,
+        )
+        plast_conf = posterior_confidence(
+            substrate.posteriors.get("plasticity"),
+        )
+        depth = substrate_pump_depth(plast_conf, base=15)
     current_id = seed_node_id
     new_ids: list[int] = []
     initial = graph.get_node(seed_node_id)

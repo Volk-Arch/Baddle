@@ -35,6 +35,25 @@ from memory.graph import ActionGraph, cosine_similarity
 from .llm_gateway import LLMGateway
 
 
+def _substrate_default_n(
+    substrate: Substrate, state: StateVector, base: int,
+) -> int:
+    """Substrate-modulated default n-variants for think / elaborate.
+
+    Composes existing primitives: q_factor (precision × coherence) →
+    `substrate_n_variants(q_factor, base)`. Substrate's mood drives
+    branching factor — wide cone → more variants, sharp focus → fewer.
+    Per external LLM «N_variants = base + k · entropy».
+    """
+    from core.projections import q_factor, substrate_n_variants
+    qf = q_factor(
+        substrate.posteriors,
+        body_phases=state.body,
+        timewave_phases=substrate.timewaves.phases(),
+    )
+    return substrate_n_variants(qf, base=base)
+
+
 def parse_lines(raw: str, min_len: int = 8, max_n: int = 5) -> list[str]:
     """Split an LLM multi-line response into clean idea strings.
 
@@ -105,17 +124,22 @@ def elaborate(
     substrate: Substrate,
     state: StateVector,
     node_id: int,
-    n: int = 2,
+    n: int | None = None,
 ) -> list[int]:
     """Deepen one node into N child sub-thoughts (nuance / consequence).
 
     Single-step deepening — contrast with pump_node, which recurses to a
     depth. Each elaboration becomes an `elaboration` node linked
     `branched_from` the seed. Returns the new node ids (possibly empty).
+
+    `n=None` → substrate-modulated default (wide cone → more children,
+    sharp focus → fewer; per `substrate_n_variants`).
     """
     node = graph.get_node(node_id)
     if node is None or node.scope == "deleted" or not node.text:
         return []
+    if n is None:
+        n = _substrate_default_n(substrate, state, base=2)
     prompt = (
         f'Мысль: «{node.text}»\n\n'
         f'Углуби её — дай {n} конкретных развития: нюанс, следствие или пример. '
@@ -147,7 +171,7 @@ def think(
     substrate: Substrate,
     state: StateVector,
     node_id: int,
-    n: int = 3,
+    n: int | None = None,
 ) -> list[int]:
     """Generate N lateral sibling thoughts «in the spirit of» the seed node.
 
@@ -155,10 +179,15 @@ def think(
     («deeper»), think produces several SIMILAR siblings — lateral variation
     around the same idea. Each becomes a `thought` node linked
     `branched_from` the seed. Returns the new node ids.
+
+    `n=None` → substrate-modulated default (wide cone → more siblings,
+    sharp focus → fewer; per `substrate_n_variants`).
     """
     node = graph.get_node(node_id)
     if node is None or node.scope == "deleted" or not node.text:
         return []
+    if n is None:
+        n = _substrate_default_n(substrate, state, base=3)
     prompt = (
         f'Мысль: «{node.text}»\n\n'
         f'Сгенерируй {n} похожих мыслей в том же духе — близких, но каждая своя. '

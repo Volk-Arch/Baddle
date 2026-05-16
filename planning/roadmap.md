@@ -82,15 +82,20 @@ Below items expose / leverage that property — **не new capability**.
       phase oscillation visible on avatar.
 
 ## Active Candidates (new capability / adapter additions)
-- [ ] **LLM primitives state-adaptive** (~3-4ч) — extend pattern uже
-      shipped в `substrate_llm_params(q_factor)` (temperature + top_p
-      derive от Q). Replace fixed kwargs в LLM-touching primitives:
-      `think.n_variants = round(2 + 3·entropy)` (entropy от
-      `1 - q_factor` или average `posterior_confidence`); `rephrase.
-      length = f(coherence_R)` (low coherence → shorter / structured);
-      `pump.depth = round(base + k·plasticity)`. Composes existing
-      substrate signals — no new primitives. External AI feedback
-      («code as flow, не if/else»).
+- [x] **LLM primitives state-adaptive** — DONE 2026-05-16. Extended
+      `substrate_llm_params(q_factor)` pattern с two new modulators в
+      `core/projections.py`:
+      * `substrate_n_variants(q_factor, base)` → int branching factor —
+        low Q (wide cone, entropy high) → more variants, sharp focus →
+        fewer. Used by `think` (base=3) и `elaborate` (base=2) когда
+        caller passes `n=None`.
+      * `substrate_pump_depth(plasticity_confidence, base)` → int safety
+        cap — high plasticity → deeper pump, low → shorter. Combined
+        с adaptive plateau (PlateauDetector landed earlier) — depth
+        is safety net не primary stop.
+      Callers preserved back-compat: explicit `n` / `depth` still works,
+      `None` triggers substrate-modulated default. Composes existing
+      substrate signals — no new primitives.
 - [x] **Probabilistic router via state-affinity matrix** — DONE
       2026-05-16. `process/tools.py:pick_tool(text, loop_activations)`
       now combines keyword-match (integer 0-3, explicit user intent) +
