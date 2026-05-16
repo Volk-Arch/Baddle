@@ -134,7 +134,23 @@ on the god.
 
 **Why deferrable:** same as A.
 
-### C. `Runtime.state_snapshot()` is 200 LOC hand-assembled
+### C. `Runtime.state_snapshot()` is 200 LOC hand-assembled  ✅ DONE 2026-05-15 (`771af05`)
+
+Extracted к `process/state_snapshot.py`. `_build_context(rt)` pre-computes
+shared intermediates (HRV / freq_regime / dominant_loop / prox / q_factor)
+once per call. `DOMAINS` registry = list of 16 domain functions (kinematic
+/ named / capacity / frequency / precision_map / radar / posteriors /
+origin_horizon / events / quality / antenna / regime / subsystem_counts
+/ curiosity / cortical / clock). `snapshot(rt)` walks + merges → flat
+dict (UI back-compat). Runtime delegate = 3 lines. Future nested shape
+= metrics tree falls out (deferred, breaking change). `runtime.py`
+2339 → 2150 LOC (-189). Total session: 3332 → 2150 = **-1182 LOC, -35%**.
+
+---
+
+### C. *(original assessment)*
+
+
 
 Lines 3125-3325. Hand-built dict of ~40 keys. **Already в roadmap as
 § Unifying principle action item** — generate от projection registry.
