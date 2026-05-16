@@ -196,10 +196,20 @@ class ActionGraph:
     'caused_by' / 'followed_by' etc. Каждая edge — (parent_id, child_id) tuple.
 
     delete_node marks `scope='deleted'` (не shift indices) — preserves edge integrity.
+
+    **Auto-stamp** — when `phase_stamper` is set (Runtime wires it on init),
+    `add_node` invokes it to attach substrate context (phases / sync_regime /
+    pattern_health) to every new node automatically. Per § Unifying principle
+    move 2: every artifact = core-sample of substrate **by construction**.
     """
 
     nodes: list[Node] = field(default_factory=list)
     edges: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
+    # Phase-stamper callback — None when graph used standalone (tests / book
+    # ingest). When Runtime wires it, every new node auto-stamped с current
+    # substrate context. Returns dict[str, Any] merged into extras BEFORE
+    # caller's explicit extras (so callers can still override).
+    phase_stamper: Any = None  # Callable[[], dict] | None
 
     # ── CRUD ─────────────────────────────────────────────────────────────
 
@@ -221,11 +231,24 @@ class ActionGraph:
         Optional `phases` argument tags node с substrate's phase signature
         at creation — universal address space per `core/wave_bridge.py`
         WaveBridge can find resonant nodes когда current state phases align
-        с creation-time signature.
+        с creation-time signature. If `phase_stamper` is set on the graph,
+        автоматически applied тоже (caller-passed values override).
         """
         new_id = len(self.nodes)
         alpha, beta = confidence_to_alpha_beta(confidence)
-        merged_extras = dict(extras or {})
+        # Auto-stamp first — caller's explicit `extras` + `phases` override.
+        # Per § Unifying principle move 2: every node = core-sample by
+        # construction.
+        merged_extras: dict[str, Any] = {}
+        if self.phase_stamper is not None:
+            try:
+                stamp = self.phase_stamper()
+                if stamp:
+                    merged_extras.update(stamp)
+            except Exception:
+                pass
+        if extras:
+            merged_extras.update(extras)
         if phases is not None:
             arr = np.asarray(phases, dtype=float)
             if arr.size > 0:

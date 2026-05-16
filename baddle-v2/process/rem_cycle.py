@@ -342,10 +342,8 @@ def maybe_run(rt: "Any") -> None:  # noqa: F821 — Runtime-typed at runtime
             health_score=rt._current_pattern_health(),
         )
         rt._last_rem_run_ts = rt.loop.ts
-        # Phase 3g — tag REM-pumped nodes с the phase signature
-        rt._tag_nodes_phases(
-            (rt._last_rem_summary.get("emotional") or {}).get("node_ids")
-        )
+        # Phase-tag automatic via graph.phase_stamper — REM-pumped nodes
+        # auto-tagged at creation per § Unifying principle move 2.
         # System 2 event — REM emotional pump fires LLM
         if rt._llm_active():
             rt._record_s2("rem_emotional")

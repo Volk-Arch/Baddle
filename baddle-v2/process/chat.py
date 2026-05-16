@@ -299,7 +299,8 @@ def execute(
                 topic="chat", confidence=0.7,
                 extras={"source": "wave_walk"},
             )
-            rt._tag_node_phases(response_nid)
+            # Phase-tag automatic via graph.phase_stamper (auto-stamp at
+            # creation per § Unifying principle move 2).
         except Exception:
             response_nid = -1
         record_session_turn(rt, session_id, user_nid, response_nid)
@@ -329,11 +330,9 @@ def execute(
                 topic="chat", confidence=0.7,
                 extras={"source": "wave_proxy"},
             )
-            # Phase signature universal — tag both nodes с substrate's
-            # cortical_text phases at creation. Future find_resonant
-            # probes surface these nodes when current state resonates.
-            rt._tag_node_phases(user_nid)
-            rt._tag_node_phases(response_nid)
+            # Phase signature universal — auto-stamp at add_node makes
+            # user_nid + response_nid findable via find_resonant when
+            # current state resonates с creation context.
             record_session_turn(rt, session_id, user_nid, response_nid)
         except Exception:
             pass
@@ -355,9 +354,8 @@ def execute(
         graph=rt.graph, text_encoder=rt.text_encoder,
         runtime=rt, lang="ru", history=sess_history,
     )
-    # Phase signature universal — tag chat exchange nodes
-    rt._tag_node_phases(_u)
-    rt._tag_node_phases(response_nid)
+    # Phase signature universal — auto-stamp at add_node tagged user_nid +
+    # response_nid с substrate context (per § Unifying principle move 2).
     # Chain this turn к the previous turn's last chat node
     rt.graph.link_chat_continuation(_u)
     record_session_turn(rt, session_id, _u, response_nid)

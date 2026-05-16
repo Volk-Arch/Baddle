@@ -69,7 +69,7 @@ def cultivate(
             confidence=0.5,
             extras={"idea_pool": True, "cultivation_pending": True},
         )
-        rt._tag_node_phases(seed_id)
+        # Phase-tag automatic via graph.phase_stamper.
     # 2. Cultivate. `think` returns the standard hybrid_think result.
     result = rt.think(text, max_iter=max_iter)
     final_text = (result or {}).get("final_text") or ""

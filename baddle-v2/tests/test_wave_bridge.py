@@ -231,21 +231,24 @@ def test_runtime_find_resonant_returns_list():
     assert isinstance(results, list)
 
 
-def test_runtime_tag_node_phases_writes_extras():
+def test_auto_stamp_writes_phase_extras():
+    """`graph.add_node` auto-stamps substrate context via phase_stamper
+    (wired by Runtime). Per § Unifying principle move 2 — by construction,
+    не per-call-site tagging."""
     from api.runtime import Runtime
     rt = Runtime(auto_load=False)
     # Push something into cortical_text slot so signature non-degenerate
     rt._cortical_channels[0:8] = np.linspace(0.1, 3.0, 8)
     nid = rt.graph.add_node("manual node", node_type="thought")
-    rt._tag_node_phases(nid)
     node = rt.graph.get_node(nid)
     assert "phases_at_creation" in node.extras
     assert len(node.extras["phases_at_creation"]) == 8
     assert "phases_ts" in node.extras
 
 
-def test_runtime_find_resonant_surfaces_tagged_graph_node():
-    """After tagging node с current phases, find_resonant returns it."""
+def test_find_resonant_surfaces_auto_stamped_graph_node():
+    """Node auto-stamped at creation → find_resonant surfaces it
+    when current phases match."""
     from api.runtime import Runtime
     rt = Runtime(auto_load=False)
     # Set substrate's current signature к something distinct
@@ -253,7 +256,6 @@ def test_runtime_find_resonant_surfaces_tagged_graph_node():
     rt._cortical_channels[0:8] = sig
 
     nid = rt.graph.add_node("important thought", node_type="thought")
-    rt._tag_node_phases(nid)
 
     results = rt.find_resonant(top_k=10, min_similarity=0.9)
     graph_hits = [r for r in results if r.get("source") == "graph"]

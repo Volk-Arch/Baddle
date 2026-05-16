@@ -127,6 +127,11 @@ class Runtime:
         )
         self.sensor_stream = SensorStream()
         self.graph = ActionGraph()
+        # Auto-stamp callback — every new graph node tagged с substrate
+        # context (phases / sync_regime / pattern_health) at creation. Per
+        # § Unifying principle move 2: every artifact = core-sample of
+        # substrate by construction (см. docs/paradigm.md).
+        self.graph.phase_stamper = self._stamp_substrate_context
         # Episodic action log — capped flat record of significant-tick
         # actions (phase signature + sync_regime + pattern_health). Sibling
         # of graph; persisted in the bundle. Markov bigrams + episodic K-NN
@@ -476,6 +481,7 @@ class Runtime:
             sync_time_to_now=True,
         )
         self.graph = ActionGraph()
+        self.graph.phase_stamper = self._stamp_substrate_context
         self.action_log = ActionLog()
         self.hrv_surprise_tracker = HrvSurpriseTracker()
         self.focus_residue = FocusResidue()
@@ -1143,7 +1149,6 @@ class Runtime:
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
         )
-        self._tag_nodes_phases(new_ids)
         return new_ids
 
     def pump(self, seed_node_id: int, depth: int = 15) -> list[int]:
@@ -1160,7 +1165,6 @@ class Runtime:
             self.substrate, self.loop.state,
             seed_node_id=seed_node_id, depth=depth,
         )
-        self._tag_nodes_phases(new_ids)
         return new_ids
 
     def collapse(self, threshold: float = 0.85, min_cluster_size: int = 2) -> list[int]:
@@ -1175,7 +1179,6 @@ class Runtime:
             self.substrate, self.loop.state,
             threshold=threshold, min_cluster_size=min_cluster_size,
         )
-        self._tag_nodes_phases(new_ids)
         # V1 dashboard «Last consolidation» — surface timestamp + summary
         self._last_collapse_ts = float(self.loop.ts)
         self._last_collapse_summary = {
@@ -1916,41 +1919,33 @@ class Runtime:
             recent_surprise=recent_surprise, pe_degrading=pe_degrading,
         )
 
-    def _tag_node_phases(
-        self,
-        node_id: int,
-        phases: "np.ndarray | None" = None,
-    ) -> None:
-        """Universal address space — tag graph node с phase signature at creation.
+    def _stamp_substrate_context(self) -> dict:
+        """Substrate stamp for graph auto-stamper (wired в ActionGraph.
+        phase_stamper). Every new graph node gets this tag at creation —
+        универсальный address space (phases_at_creation, phases_ts) +
+        rich context (sync_regime, pattern_health).
 
-        WaveBridge can find resonant nodes когда current state phases align
-        с creation-time tag. Skip если node not found, id < 0, or phase
-        signature degenerate.
+        Per § Unifying principle move 2 (docs/paradigm.md): every
+        artifact = core-sample of substrate **by construction**, not
+        per-call-site tagging. WaveBridge.find_resonant + future
+        queryable surfaces read these directly. Idempotent — graph
+        invokes once per add_node.
         """
-        if node_id is None or node_id < 0:
-            return
-        node = self.graph.get_node(node_id)
-        if node is None:
-            return
-        import numpy as _np
-        if phases is None:
-            phases = self._current_phase_signature()
-        arr = _np.asarray(phases, dtype=float)
-        if arr.size == 0:
-            return
-        node.extras["phases_at_creation"] = [float(v) for v in arr]
-        node.extras["phases_ts"] = float(self.loop.ts)
-
-    def _tag_nodes_phases(self, node_ids: "list[int] | None") -> None:
-        """Tag a batch of node ids with the current phase signature.
-
-        Phase 3g — the autonomous generators (scout / pump / collapse /
-        REM) produce graph nodes too; tagging them makes those outputs
-        findable via `WaveBridge.find_resonant`, not just chat nodes.
-        Forward-only — see V3 merger plan Phase 3g open Q5.
-        """
-        for nid in node_ids or ():
-            self._tag_node_phases(nid)
+        out: dict = {
+            "phases_ts": float(self.loop.ts),
+            "sync_regime": str(self._last_sync_regime),
+            "pattern_health": float(self._current_pattern_health()),
+        }
+        try:
+            import numpy as _np
+            arr = _np.asarray(
+                self._current_phase_signature(), dtype=float,
+            )
+            if arr.size > 0:
+                out["phases_at_creation"] = [float(v) for v in arr]
+        except Exception:
+            pass
+        return out
 
     def find_resonant(
         self,
@@ -2053,7 +2048,6 @@ class Runtime:
                 node.embedding = self.text_encoder.encode(node.text).tolist()
             except Exception:
                 pass
-        self._tag_node_phases(nid)
         return nid
 
     # `discard_draft` / `pending_drafts` wrappers dropped 2026-05-15
