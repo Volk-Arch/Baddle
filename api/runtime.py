@@ -25,7 +25,7 @@ from core.precision_map import (
 )
 from core.projections import (
     activity_zone, activity_zone_rich, aperture_radians, balance,
-    capacity_pressure, dmn_tpn_scale, dominant_loop, engagement_scale,
+    capacity_pressure, dmn_tpn_scale, engagement_scale,
     focus_scale, frequency_proximities, frequency_regime, horizon_state,
     named_state, named_state_proximities, posterior_confidence, project,
     q_factor, sync_regime, tempo_scale,
@@ -1990,21 +1990,14 @@ class Runtime:
             pass
 
     def _current_dominant_loop(self) -> str:
-        """The substrate's dominant operating loop (Phase 3c) — V1's
-        loop-engine label, derived from named_state + activity_zone + the
-        HRV frequency regime + the current sync_regime. The named_state
-        input is the smoothed projection (pre-work § smoothing) so the
-        loop label inherits the projection-flicker fix.
+        """Dominant loop label от V1 loop_engine port (`24bb744`) —
+        argmax of competitive activations + lateral inhibition fallback
+        к `B1_Homeostasis`. Reads `self._loop_activations` populated each
+        tick by `process.loop_engine.activate_loops`. Empty (pre-tick)
+        → `B1_Homeostasis` default.
         """
-        hrv = self._latest_hrv()
-        freq = frequency_regime(
-            hrv.get("hrv_coherence"), hrv.get("hrv_rmssd"),
-            float(self.loop.state.chem[2]),
-        )
-        return dominant_loop(
-            self.loop.state, freq, self._last_sync_regime,
-            named_state_override=self._smoothed_named_state(),
-        )
+        from process.loop_engine import select_dominant
+        return select_dominant(self._loop_activations or {})
 
     def _precision_dict(self) -> dict:
         """Per-axis precision ∈ [0, 1] (narrow posterior CI = high) — the

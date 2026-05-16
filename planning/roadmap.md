@@ -25,9 +25,12 @@
 >    **[docs/resonance-model.md](../docs/resonance-model.md)** —
 >    wave-organism paradigm detail.
 > 8. **[docs/diffusion-paradigm.md](../docs/diffusion-paradigm.md)** —
->    paradigm exploration: substrate as diffusion process. Three
->    workstreams (theory · FFT lens · code). Cortical layer = first
->    piece shipped. Read for paradigm-level context, не immediate work.
+>    substrate as subtractive diffusion paradigm. **DONE 2026-05-16**:
+>    chem evolution + posteriors + projections rewritten к kernel-bank-
+>    derived fuzzy formulas; ~80 magic constants eliminated; Layer 3
+>    anti-attractor retired. Read как paradigm reference + retrospective.
+> 9. **[docs/c8-health-checks.md](../docs/c8-health-checks.md)** —
+>    post-rewrite paradigm verification (7/8 automated checks pass).
 >
 > Read these первыми — потом roadmap внизу = pure action list над
 > stable conceptual foundation.
@@ -79,14 +82,29 @@ Below items expose / leverage that property — **не new capability**.
       phase oscillation visible on avatar.
 
 ## Active Candidates (new capability / adapter additions)
-- [-] **Full goal/task system port от V1** ⏸ **paused pending diffusion
-      paradigm decision** (heavy additive-frame calibration cost — V1
-      anchors / complexity bins / contour defaults could be throw-away
-      if workstream c lands; см. docs/diffusion-paradigm.md). Resume
-      после c-status known (either c green AND ported в subtractive,
-      OR c cold AND additive frame stable). Substrate-aware match
-      projections already ported (`4c948ff` — fatigue / strain /
-      bucket) survive either way. Remaining V1 bits if resumed:
+- [ ] **LLM primitives state-adaptive** (~3-4ч) — extend pattern uже
+      shipped в `substrate_llm_params(q_factor)` (temperature + top_p
+      derive от Q). Replace fixed kwargs в LLM-touching primitives:
+      `think.n_variants = round(2 + 3·entropy)` (entropy от
+      `1 - q_factor` или average `posterior_confidence`); `rephrase.
+      length = f(coherence_R)` (low coherence → shorter / structured);
+      `pump.depth = round(base + k·plasticity)`. Composes existing
+      substrate signals — no new primitives. External AI feedback
+      («code as flow, не if/else»).
+- [ ] **Probabilistic router via state-affinity matrix** (~4-5ч) —
+      replace rules-first picker в `process/intent_router.py` с
+      `Action_Score(A_i) = Σ_j P(loop_j) · Affinity(A_i, loop_j)`.
+      Uses `loop_activations` histogram (V1 port shipped в `24bb744`).
+      Affinity table: e.g. `Explore` → high affinity for `R1_Flow`,
+      `Stable` → `B1_Homeostasis`, `Overload` → `Collapse`. Argmax
+      action score. Removes threshold gates, makes routing emerge от
+      substrate's competitive activation. Substrate's «mood» chooses
+      action paradigm-cleanly.
+- [ ] **Full goal/task system port от V1** — **unblocked 2026-05-16**
+      (diffusion paradigm landed; port в subtractive-frame compatible —
+      apply fuzzy-formula pattern для V1 contour defaults / anchors).
+      Substrate-aware match projections already ported (`4c948ff` —
+      fatigue / strain / bucket). Remaining V1 bits:
       - Tasks backlog (separate от goals) — categories + complexity bins
         + per-category default contours (`v1/src/io/routes/tasks.py`)
       - Goal × task linking (task covers recurring + constraint
@@ -102,18 +120,15 @@ Below items expose / leverage that property — **не new capability**.
       - Overrun calibration loop (V1 task_state_match.py bottom half) —
         per-(category, bucket) posteriors; needs actual/estimated time
         tracking
-- [-] **V1-port #1 transfer/analogies + refine** ⏸ **paused pending
-      diffusion decision** (chem-blend math — workstream c.3 rewrites
-      chem dynamics, port would be throw-away). DECIDE keep/drop after
-      c-status known.
+- [ ] **V1-port #1 transfer/analogies + refine** — **unblocked
+      2026-05-16** (diffusion landed; chem-blend still incompatible с
+      single-resonator paradigm, port ONLY probe/score/refine pattern).
       V1 `transfer/analogies.py` + `refine.py`: on sync deficit probes
       user с analogy question, scores answer's resonance (embedding
-      cos-sim vs target-state seed), AND blends chem toward target.
-      Refine reformulates rejected responses. `/analogy/answer` endpoint
-      + 16-question library. **Paradigm caveat:** chem-blend writes к
-      user-side resonator → incompatible с V2 single-resonator companion
-      paradigm. Probe/score/refine *pattern* paradigm-neutral. **If
-      kept:** port only neutral probe/score/refine, drop chem-blend.
+      cos-sim vs target-state seed). Refine reformulates rejected
+      responses. `/analogy/answer` endpoint + 16-question library.
+      **Drop chem-blend** (V2 single-resonator). Port probe/score/refine
+      mechanism — paradigm-neutral, useful for «sync deficit» recovery.
 - [-] **F. Real Polar BLE** (~3-4ч, blocked: hardware) — Web Bluetooth
       page, RR intervals → `POST /api/sensor/hrv`, body[1] hr_phase
       real-time. Requires Polar device + permissions UX.
@@ -138,13 +153,14 @@ Below items expose / leverage that property — **не new capability**.
         (subsumes V1 port audit #8 weekday×category detector — V2's
         timewave-source covers shape, projection-mode TBD here)
       - UI — surface `/api/resonant/time` somewhere (composes с UI redo)
-- [-] **Multi-profile cognitive simulation** ⏸ **paused pending
-      diffusion decision** (per-profile chem baseline + posterior
-      priors — workstream c.2 rewrites posteriors interface; profile
-      calibration would be throw-away). Resume after c-status. Composes
-      existing Runtime — add `BADDLE_PROFILE` env var к pick bundle,
-      switcher в Settings modal. Comparative demo: «Аналитик» vs «Творец»
-      vs default — same chat → different responses per profile.
+- [ ] **Multi-profile cognitive simulation** — **unblocked 2026-05-16**
+      (diffusion landed; per-profile setup = seed kernel banks с
+      profile-specific patterns). Composes existing Runtime — add
+      `BADDLE_PROFILE` env var к pick bundle, switcher в Settings modal.
+      Seed kernels (gain/plasticity high для «Творец», hyst/damping high
+      для «Аналитик» etc.). Comparative demo: same chat → different
+      substrate-modulated LLM params (via substrate_llm_params) per
+      profile.
 - [ ] **Day planning surface** — V1's day-block planning (composes с
       `capacity_pressure` + `dominant_loop` + `focus_residue`). Likely
       merge с «Full goal/task port от V1» above — V1 routes share
@@ -157,57 +173,31 @@ Below items expose / leverage that property — **не new capability**.
       deltas, running co-occurrence + SVD каждые N words. Cold-start
       poor (substrate learns via use). Approach: keep ST fallback +
       char-level parallel, A/B accuracy over time.
-- [-] **Substrate as diffusion paradigm** — full spec moved к
+- [x] **Substrate as diffusion paradigm — DONE 2026-05-16.** Full
+      retrospective + paradigm reference в
       [docs/diffusion-paradigm.md](../docs/diffusion-paradigm.md).
-      Reframes prior «full subtractive inversion» → «substrate as
-      generative model в phase space».
+      Direct rewrite c.2-c.8 + process magic sweep + UI cleanup landed.
+      ~80 magic constants eliminated. Health checks 7/8 pass
+      ([docs/c8-health-checks.md](../docs/c8-health-checks.md)).
 
-      **Already shipped (first piece):** cortical_resonator subtractive
-      (default Runtime) + wave persistence fix (`ef3f967`) = cortical
-      layer уже diffusion-paradigm operational.
-
-      **Three workstreams** (see doc для detail):
-      - **a. Theory** — FEP в subtractive frame derivation. Paper-shape
-        doc, не code. **a.1 + a.2 + a.4 + a.5 SHIPPED** (2026-05-16) →
-        `docs/fep-subtractive-derivation.md` (a.1: FEP refresher +
-        subtractive algebra + equivalence proof + 5 paradigm differences ·
-        a.2: PE_sub formal + belief-update gradient + ≤ 20 LOC
-        pseudocode · a.4: wave_walk paradigm-relabel + kernel cache
-        identification + 4 generation paths mapped · a.5: 9 testable
-        predictions + pre-launch baseline protocol + decision matrix —
-        **the c.9 cutover gate reference**). a.3 (diffusion lit mapping)
-        reserved для future session, не blocking. Active — gates c
-        criterion #2 **COMPLETE для c.9 purposes**.
-      - **b. FFT lens** — spectral decomposition tooling. **SHIPPED**
-        (commits 511ef44 + 4790a41, 2026-05-16). `process/spectral.py`
-        primitives + 2 state_snapshot DOMAINS (spectral_body /
-        spectral_cortical) + UI Metrics tree entries + PLV cross-coupling
-        pairs + HRV VLF/LF/HF band powers extending `_frequency` DOMAIN.
-      - **c. Code** (full chem + posteriors inversion) — **direct
-        rewrite plan, 2-3 weeks** (paradigm-correction 2026-05-16 —
-        A/B-laden plan dropped per Igor «зачем оставлять старую систему
-        если уже решили идти в новую»). c.1 (flag) reverted. Sequence
-        per `docs/diffusion-paradigm.md` § Workstream c:
-        - c.2 posteriors replace (~2-3d) — `SuppressionPosterior`
-          directly replaces `BaddleAxisPosterior`
-        - c.3 chem evolution rewrite (~2-3d) — Langevin → denoising
-        - c.4 anchors → inhibition masks (~1-2d)
-        - c.5 projections updated к new posterior shape (~1-2d)
-        - c.6 anti-attractor Layers 1-3 retire (~1d, mostly delete)
-        - c.7 live calibration period (~1 week wall-clock, daily use)
-        - c.8 health-check verification (~1-2h) — a.5 predictions IS
-          the post-rewrite verification reference
-        - Tests refactored в place as they break. No parallel test
-          suite. No A/B comparison. No flag. Worst-case rollback =
-          `git revert` к pre-c commit.
-
-      **Drift problem trigger (session 2026-05-16):** projection-layer
-      smoothing experiment **SHIPPED** (pre-work pass — EMA на
-      `named_state_proximities` + `capacity_pressure`, hysteresis на
-      `sync_regime`, smoothed `dominant_loop` inherited). Verdict
-      pending live observation: if drift persists после smoothing →
-      trigger #3 confirmed AND paradigm-fix justified; else projection-
-      level → criterion #3 stays open, stay additive.
+      **Shipped pieces:**
+      - **a. Theory** — FEP subtractive derivation. a.1+a.2+a.4+a.5
+        в [docs/fep-subtractive-derivation.md](../docs/fep-subtractive-derivation.md).
+        a.3 (diffusion lit mapping) reserved для future, не blocking.
+      - **b. FFT lens** — `process/spectral.py` + 2 state_snapshot
+        DOMAINS + PLV cross-coupling + HRV band powers.
+      - **c. Code** — c.2 posteriors / c.3 chem evolution (Langevin →
+        denoising) / c.4 anchors → fuzzy formulas / c.5 projections
+        kernel-bank-derived / c.6 Layer 3 retired + sync_regime cleaned /
+        c.8 health checks. c.7 (live calibration) **OBSOLETE** —
+        substrate auto-calibrates через kernel accumulation от daily
+        observations, no tuning period needed.
+      - **Process sweep** — ~15 thresholds в process/ modules replaced
+        со structural references (`HALF_SATURATED` / `MOSTLY_SATURATED`
+        / `NEAR_SATURATED` derived от saturation math).
+      - **Adjacent fixes**: sensor pipeline normalization (`2044c3f`),
+        V1 loop_engine ported as fuzzy formulas (`24bb744`), UI Metrics
+        tree restructured + histograms (`985ecc2`, `c5765ff`).
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
