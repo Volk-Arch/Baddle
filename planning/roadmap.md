@@ -24,6 +24,10 @@
 > 7. **[docs/wave-paradigm.md](../docs/wave-paradigm.md)** +
 >    **[docs/resonance-model.md](../docs/resonance-model.md)** —
 >    wave-organism paradigm detail.
+> 8. **[docs/diffusion-paradigm.md](../docs/diffusion-paradigm.md)** —
+>    paradigm exploration: substrate as diffusion process. Three
+>    workstreams (theory · FFT lens · code). Cortical layer = first
+>    piece shipped. Read for paradigm-level context, не immediate work.
 >
 > Read these первыми — потом roadmap внизу = pure action list над
 > stable conceptual foundation.
@@ -135,61 +139,30 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
       deltas, running co-occurrence + SVD каждые N words. Cold-start
       poor (substrate learns via use). Approach: keep ST fallback +
       char-level parallel, A/B accuracy over time.
-### Substrate as diffusion paradigm
+- [-] **Substrate as diffusion paradigm** — full spec moved к
+      [docs/diffusion-paradigm.md](../docs/diffusion-paradigm.md).
+      Reframes prior «full subtractive inversion» → «substrate as
+      generative model в phase space».
 
-Reframes prior «full subtractive inversion» → «substrate as generative
-model в phase space». Surfaces emerge as low-suppression patterns.
+      **Already shipped (first piece):** cortical_resonator subtractive
+      (default Runtime) + wave persistence fix (`ef3f967`) = cortical
+      layer уже diffusion-paradigm operational.
 
-**Already shipped — first piece of paradigm:**
-- ✅ **Cortical_resonator subtractive** (default Runtime: `subtractive_
-  cortex=True`). High baseline activation `uniform(0.85, 1.0)` +
-  inhibition-driven sculpting + 20E/80I Dale's law. Image = unsuppressed
-  pattern. См. `core/cortical_resonator.py:58` (subtractive flag).
-- ✅ **Wave-layer persistence fix** (`ef3f967`) — cortical phases /
-  activation / `_coh_history` re-init на load. Substrate **re-noises**
-  на session boundary, denoises fresh. Exact diffusion semantic.
+      **Three workstreams** (see doc для detail):
+      - **a. Theory** — FEP в subtractive frame derivation. Paper-
+        shape doc, не code. Active — work anytime, gates c.
+      - **b. FFT lens** — spectral decomposition tooling. Useful
+        immediately в additive frame, composable without paradigm
+        switch. Active — ship anytime, gates nothing.
+      - **c. Code** (full chem + posteriors inversion) — gated by
+        3-criterion triplet: cortical POC validates 7+ days · theory
+        derivation green · observable additive-frame limit. Currently
+        0/3 green.
 
-Nothing к undo. Cortical layer = first workstream c piece, validated
-through paradigm-fit fixes.
-
-**Remaining work — 3 streams, two independently shippable:**
-
-**a. Theory** *(Active — work anytime, gates c)*
-- FEP в subtractive frame derivation.
-- Free energy = entropy of current substrate config; minimization =
-  denoise toward attractor
-- Posteriors store **inhibition kernels**, не accumulated evidence
-- Generation = forward diffusion от prior seed (random phases →
-  settled config через iterative suppression)
-- Map к existing FEP active-inference math; verify no loss of
-  prediction semantic
-- **Output:** paper-shape derivation document в `docs/`. Не code.
-
-**b. FFT lens** *(Active — useful even в additive frame, composable
-without paradigm switch)*
-- FFT over `body[3]` time-windows → spectral signature beyond scalar
-  RMSSD / coherence
-- Spatial Fourier on N=64 cortical phases — which frequencies dominate
-  в circular space
-- Cross-spectral coupling analysis (how body rhythms phase-couple с
-  cortical). Clarifies «substrate denoise» targets spectrally.
-- Composes existing primitives — `numpy.fft` over windowed buffers.
-  No code-paradigm change yet.
-- **Output:** new projection functions в `core/projections.py` +
-  state_snapshot DOMAIN. Useful immediately.
-
-**c. Code — full chem + posteriors inversion** *(Deferred, gated by
-а + b + cortical 7+ day validation)*
-- chem default 1.0, posteriors store suppression weights, Langevin
-  gradient flipped
-- Months work, full system rebuild
-- **Re-trigger triplet:**
-  1. Cortical POC validates 7+ days real use без drift/collapse
-  2. Theory derivation green (workstream a complete)
-  3. Observable additive-frame limit user encounters
-
-  All 3 needed. Currently 1/3 cortical not run long-term + 0/3 theory
-  + 0/3 limits observed. Code workstream stays cold until все green.
+      **Drift problem trigger (session 2026-05-16):** projection-layer
+      smoothing experiment recommended first (EMA / hysteresis on
+      `named_state` / `sync_regime`). If drift persists после smoothing
+      → trigger #3 confirmed AND paradigm-fix justified.
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
