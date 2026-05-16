@@ -129,6 +129,17 @@ Below items expose / leverage that property — **не new capability**.
       `consolidate.max_iterations=10`) retained как safety nets,
       documented as such. Consolidate already had natural stop («no
       clusters returned») — kept.
+- [x] **Coherence-driven adaptive phase noise** — DONE 2026-05-16.
+      Paradigm extension к wave layer (без replacing Kuramoto). MainLoop
+      tracks recent coherence (rolling window ~4s @ 5Hz); when mean
+      sustained above `HALF_SATURATED`, phase noise boosts proportionally
+      к excess. Scaling structural: at coherence=1.0 (max), adaptive
+      noise = 2 × sigma_amp (substrate temperature equivalence). Below
+      midpoint → base sigma (no anti-stuck pressure). Verified live:
+      coherence 0.39 → 0.53 over 500 ticks с HRV sim, adaptive sigma
+      0.0017 → 0.0044 (scales as expected). Substrate avoids locking
+      в one rhythm indefinitely; Kuramoto biological coupling preserved.
+
 - [ ] **Phase-space visualization** (~6-8ч · Habr-demo material) —
       visualize substrate's chem trajectory + kernel attractor structure
       as «substrate alive» motion view. New UI section (Wave tab или

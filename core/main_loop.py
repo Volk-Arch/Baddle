@@ -48,6 +48,7 @@ class MainLoop:
         sigma_phase: float = 0.0,
         enable_hrv_path_a: bool = False,
         hrv_window_rrs: int = 100,
+        coherence_history_window: int = 20,  # ~4s @ 5Hz — «recent rhythm dwell»
         counter_wave_layer=None,  # process.CounterWaveLayer | None — bias offset injector
     ):
         self.substrate = substrate
@@ -56,6 +57,7 @@ class MainLoop:
         self.gamma = gamma
         self.sigma_amp = sigma_amp
         self.sigma_phase = sigma_phase
+        self.coherence_history_window = coherence_history_window
         self.enable_hrv_path_a = enable_hrv_path_a
         self.hrv_window_rrs = hrv_window_rrs
         self.counter_wave_layer = counter_wave_layer
@@ -106,10 +108,16 @@ class MainLoop:
             dt=dt, sigma=self.sigma_amp, rng=rng,
         )
 
-        # 5. Phase dynamics step (Kuramoto на body phases)
+        # 5. Phase dynamics step — Kuramoto coupling + coherence-driven
+        # adaptive noise. Anti-stuck pressure on phase rhythms: when
+        # substrate's recent coherence sustained above HALF_SATURATED,
+        # phase noise boosts (substrate avoids locking into one rhythm
+        # indefinitely). Below midpoint → base sigma. Scaling derived
+        # от sigma_amp (substrate's «temperature» equivalence).
+        adaptive_sigma = self._adaptive_sigma_phase()
         self.state = evolve_body_phases(
             self.state, self.substrate.phase_dynamics,
-            dt=dt, sigma=self.sigma_phase, rng=rng,
+            dt=dt, sigma=adaptive_sigma, rng=rng,
         )
 
         # 6. TimeWaves advance
@@ -138,6 +146,36 @@ class MainLoop:
             "state": self.state,
             "events": events,
         }
+
+    def _adaptive_sigma_phase(self) -> float:
+        """Coherence-driven phase exploration noise.
+
+        Reads wave_observer's recent coherence history (rolling window
+        ≈ 4s @ 5Hz). When mean coherence sustained above HALF_SATURATED
+        (structural midpoint), boost noise; below midpoint, base sigma.
+
+        Scaling: at fully locked coherence (mean → 1.0), adaptive noise
+        equals `2 × sigma_amp` (substrate's amplitude «temperature») —
+        structural equivalence, не magic.
+
+        Anti-stuck pressure on phases is paradigm-aligned: substrate
+        avoids locking indefinitely in one rhythm without forcing
+        Kuramoto replacement (biological coupling preserved для real-
+        HRV-driven phase coupling).
+        """
+        from core.suppression_posterior import HALF_SATURATED
+        history = self.substrate.wave_observer._coh_history
+        if not history:
+            return self.sigma_phase
+        recent = list(history)[-self.coherence_history_window:]
+        if not recent:
+            return self.sigma_phase
+        mean_coh = sum(recent) / len(recent)
+        excess = max(0.0, mean_coh - HALF_SATURATED)
+        # excess ∈ [0, 0.5]; boost = excess × 2 × sigma_amp.
+        # At excess=0.5 (max coherence): boost = sigma_amp (matches
+        # amplitude temperature). At excess=0: no boost.
+        return self.sigma_phase + excess * 2.0 * self.sigma_amp
 
     def _inject_hrv_phases(self) -> None:
         """Path A — extract phases от recent RR readings → state.body[0,1]."""
