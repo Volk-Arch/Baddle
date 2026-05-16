@@ -957,9 +957,13 @@ All derived от `_SATURATION_ALPHA = 1/30` (CLT minimum convention).
 buckets derived от `_ACTIVITY_BASELINE_SUM = 5 × 0.5` (structural)
 ± `_ACTIVITY_STEP = 0.7` (operational step size).
 
+**`long_period_observer` adaptive 2σ** — drift thresholds now derive
+от Welford online stats of historical drifts. Pre-CLT fallback к prior
+values (substrate identity до 30 observations); post-CLT adaptive
+`mean + 2σ` (universal stats convention). Per-axis ranking by «ratio
+over own gate» (not absolute drift — avoids biasing к loud axes).
+
 **Documented as domain choices (paradigm-orthogonal, kept):**
-- `long_period_observer.drift_threshold` / `balance_drift_threshold` —
-  adaptive 2σ replacement deferred (needs rolling-σ infrastructure)
 - `pruning.CONTENT_CONFIDENCE_THRESHOLD = 0.3` — domain ~100-day half-life
   calibration с `DECAY_PER_RUN`
 - `emissions.EMISSION_REGIME_FLOOR` — per-regime monotonic gate dict
