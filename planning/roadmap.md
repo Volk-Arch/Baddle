@@ -49,9 +49,14 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 
 ## Active Candidates
-- [ ] **Full goal/task system port от V1** (~5-8ч) — Igor: «классная
-      система матчинга + UI». Substrate-aware match projections already
-      ported (`4c948ff` — fatigue / strain / bucket). Remaining V1 bits:
+- [-] **Full goal/task system port от V1** ⏸ **paused pending diffusion
+      paradigm decision** (heavy additive-frame calibration cost — V1
+      anchors / complexity bins / contour defaults could be throw-away
+      if workstream c lands; см. docs/diffusion-paradigm.md). Resume
+      после c-status known (either c green AND ported в subtractive,
+      OR c cold AND additive frame stable). Substrate-aware match
+      projections already ported (`4c948ff` — fatigue / strain /
+      bucket) survive either way. Remaining V1 bits if resumed:
       - Tasks backlog (separate от goals) — categories + complexity bins
         + per-category default contours (`v1/src/io/routes/tasks.py`)
       - Goal × task linking (task covers recurring + constraint
@@ -67,7 +72,10 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
       - Overrun calibration loop (V1 task_state_match.py bottom half) —
         per-(category, bucket) posteriors; needs actual/estimated time
         tracking
-- [ ] **V1-port #1 transfer/analogies + refine** — DECIDE keep/drop.
+- [-] **V1-port #1 transfer/analogies + refine** ⏸ **paused pending
+      diffusion decision** (chem-blend math — workstream c.3 rewrites
+      chem dynamics, port would be throw-away). DECIDE keep/drop after
+      c-status known.
       V1 `transfer/analogies.py` + `refine.py`: on sync deficit probes
       user с analogy question, scores answer's resonance (embedding
       cos-sim vs target-state seed), AND blends chem toward target.
@@ -110,12 +118,13 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
       named_state → fires `find_resonant(current phases)` → list of
       resonant artifacts. Surfaces existing capability; «дай мне всё что
       я был в этом mood».
-- [ ] **Multi-profile cognitive simulation** (~5-6ч) — N persistence
-      bundles, profile switcher UI. «Аналитик» (chem baseline +
-      posterior priors) vs «Творец» vs default. Comparative demo: same
-      chat input → different responses per profile. Composes existing
-      Runtime — add `BADDLE_PROFILE` env var к pick bundle, switcher в
-      Settings modal.
+- [-] **Multi-profile cognitive simulation** ⏸ **paused pending
+      diffusion decision** (per-profile chem baseline + posterior
+      priors — workstream c.2 rewrites posteriors interface; profile
+      calibration would be throw-away). Resume after c-status. Composes
+      existing Runtime — add `BADDLE_PROFILE` env var к pick bundle,
+      switcher в Settings modal. Comparative demo: «Аналитик» vs «Творец»
+      vs default — same chat → different responses per profile.
 - [ ] **Wave cluster visualization** (~3-4ч) — semantic clusters в
       phase memory. Probe text → `find_resonant` top-K → render как
       connected node graph (force-directed by phase similarity).

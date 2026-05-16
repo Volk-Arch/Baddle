@@ -842,6 +842,25 @@ tests still pass с either substrate flag setting.
 - New `tests/diffusion/` parallel suite — validate subtractive.
 - CI runs both.
 
+**Test inventory split (1241 current tests):**
+
+| Category | ~Count | Action during c |
+|---|---|---|
+| **Interface tests** (REST shapes / SSE event kinds / endpoint contracts) | ~200 | Keep — survive both frames |
+| **Component tests** (text_encoder / phase_memory / graph CRUD / wave_proxy / cortical_resonator) | ~400 | Keep — paradigm-independent |
+| **Projection-output-shape tests** (state_snapshot keys exist / dict shapes / DOMAIN registry walks) | ~150 | Keep — c.5 preserves external API |
+| **Substrate-paradigm tests** (chem evolution / posterior Bayesian update / Langevin behavior / specific anchor distances) | ~300 | **Rewrite from scratch** в subtractive frame в `tests/diffusion/` |
+| **Projection-value tests** (e.g., «high cogload + low affect → strain.warn fires») | ~200 | Re-derive под new anchor definitions (~half rewrite) |
+
+**Net:** ~30% need real rewrite (substrate paradigm assertions).
+~70% adjust or pass-through. Suites accrete gradually as each c.X
+step lands; final ~1500+ tests across additive + diffusion suites.
+
+**Bonus angle** — writing fresh tests в clean subtractive frame
+surfaces what's actually paradigm-deep vs incidental. Existing
+tests carry «accidental additive assumptions» mixed с structural
+ones; clean-slate tests expose them.
+
 **Done when:** Both suites green; combined LOC est. 1500+ tests
 (double current).
 
@@ -931,6 +950,38 @@ removed, tests green.
 | FEP subtractive frame не workable | Workstream a derivation gate — fail-fast if theory blocks |
 | Months without ship value | Workstream b ships independently; workstream a is paper; pre-work has immediate value |
 | Calibration parameter explosion | Strict table в c.3; refuse to add new params без A/B justification |
+
+---
+
+## Roadmap items paused pending c-status
+
+If workstream c eventually lands, heavy-calibration items в additive
+frame become throw-away. **3 items paused** в roadmap until c-status
+known:
+
+| Paused item | Why throw-away if c lands |
+|---|---|
+| **Full goal/task system port от V1** | V1 anchor positions / complexity bins / contour defaults calibrated против additive frame; c.4 redefines anchors |
+| **V1-port #1 transfer/analogies** | Chem-blend writes к chem space — c.3 rewrites chem dynamics |
+| **Multi-profile cognitive simulation** | Per-profile chem baseline + posterior priors — c.2 rewrites posteriors interface |
+
+**Safe parallel к c work** (paradigm-agnostic — work в both frames):
+
+| Item | Why safe |
+|---|---|
+| Wave-driven graph search / UI wave search / cluster viz / animation polish | UI / find_resonant primitives — stable interface |
+| Char-level encoder | Substrate-independent (replaces sentence-transformer) |
+| G. Video adapter / I. Time-keyed retrieval | Adapter interfaces / timewaves wall-clock — stable |
+| Pre-work projection smoothing | Lives above substrate paradigm |
+| Workstream b FFT lens | Designed для both frames |
+| H. Daily summary (partial) | Viz survives; posteriors semantic may shift |
+
+**Resume rule:**
+- If c green AND lands → port paused items в subtractive frame
+- If c cold (triplet doesn't green в reasonable time) AND additive
+  stable → resume paused items в additive frame
+- Anti-pattern: ship paused items в additive frame while c work
+  parallel → guaranteed throw-away после c lands
 
 ---
 
