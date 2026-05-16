@@ -22,73 +22,15 @@
 
 ---
 
-> **Status (end of 2026-05-15):** Post-merger work continuing.
-> **1224/1224 tests passing.** todo-24, 64 commits ahead of main.
->
-> Substrate = pure wave organism per `docs/wave-paradigm.md` +
-> `docs/resonance-model.md`. Companion paradigm (8/8, 2026-05-13) + V3
-> merger COMPLETE 2026-05-14 (Phase 3a-3g) + WaveBridge timewave-source.
-> Detail of completed work → memory entries (radar axes, constants
-> audit, V3 phase3a-g, companion paradigm).
->
-> **Next:** push origin/todo-24 · `git rm -r v1/...` endgame · V1-port
-> #1 transfer/analogies (DECIDE) · candidates F/G/H.
-
----
-
 # Post-merger consolidation — checklist
 
-V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
+Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 **Cleanup / consolidation**
 - [ ] **Move V2 → repo root** — `baddle-v2/` becomes the project;
       `git rm -r v1/...` then relocate. `docs/` stays.
-- [x] **V1 port audit** (2026-05-14) — 9 items walked. 3 top-tier
-      ported 2026-05-15 (#9 substrate→LLM modulation `f570f22` · #2
-      score_action_candidates `6698988` · #4 wave_proxy time-anchored
-      `4b23298`). 5 deferred (`v1/` covers shape OR обсолетно).
-      #1 transfer/analogies — moved к Candidates (DECIDE). `v1/`
-      runtime-safe to delete.
-- [x] **Logic audit** (2026-05-15) — all 7 findings shipped (D/E/F/G
-      `8744971`+`0f32aba` · A `3664204` · B `aec1612` · C `771af05`).
-      Runtime: 3332 → ~2140 LOC (-36%). Plus § Unifying principle
-      move 1 (state_snapshot registry) + move 2 (auto-stamp phases at
-      add_node `1fe07df`). См. [docs/paradigm.md](../docs/paradigm.md).
 
 **UI** (per § Unifying principle + § Emission)
-- [x] **Metrics-tab redo** (2026-05-15) — 8 sections, chip-trim 10→4,
-      dead flavor removed, 2 cones disambiguated.
-- [x] **Wave-tab redo** (2026-05-15) — 4 sections (Резонатор / Связи /
-      Память / Вход).
-- [x] **Assistant front page = emission feed** (2026-05-15) — between
-      avatar и input; last-seen cursor; salience gating.
-- [x] **Assistant tab — chat-thread redesign** (2026-05-15) — chat-
-      messenger paradigm replaces panel-stack. Original 3 chunks + 4
-      follow-on items:
-      - A bubble thread (`5cc57d9`) · B live substrate strip (`b141aec`)
-        · C cleanup orphans (`504c030`)
-      - **Follow-on:** 5-point polish — header de-dup / settings
-        consolidation / livelier avatar / bubble compaction (`551c93b`)
-      - **Follow-on:** recall log panel («Узнавания substrate») as
-        third surface — past text re-surfaces при phase-match (`c9a7f19`)
-      - **Paradigm fixes:** wave-layer persistence (`ef3f967`) + wave
-        UI discretization (strip-meta gains coherence ticker +
-        wave_recall) (`d00d0ef`)
-      Net: ~-290 LOC. Three parallel surfaces теперь: chat-thread
-      (discrete artifacts) · strip-meta + avatar (continuous wave) ·
-      recall-panel (recognition log). Backend: `/api/chat-history`
-      includes `wave_response`; wave-only mode persists symmetric с
-      LLM-mode. Detail в commit messages.
-- [x] **Wave-layer persistence violation fix** (2026-05-15, `ef3f967`).
-      `cortical_resonator.from_dict` + `wave_observer.from_dict` re-init
-      operating-state fields (phases/activation/_coh_history/etc.) so
-      substrate re-settles в landscape после load. Structural / learned
-      preserved. 4 roundtrip tests updated к new contract.
-- [x] **Wave UI discretization fix** (2026-05-15, `d00d0ef`). Strip-meta
-      gains continuous wave channel per option 3: live cortical coherence
-      tag in idle («◊ слушаю · когерентно 0.85»), wave_event recall
-      path («◊ резонанс: «text»»). Chat-thread остаётся discrete
-      artifact surface; continuous wave + avatar = parallel channel.
 - [ ] **Goals tab redo** — current functional; revisit if needs surface.
 - [ ] **Metrics tree** — falls out of § Unifying principle.
 
@@ -134,12 +76,17 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
       (balance avg), week sparklines, search by state.
       Files: `api/runtime.py state_history buffer` + `/api/metrics/daily`
       + Metrics-tab panel. Foundation для surfacing biological antenna.
+      Sub-task: port V1 `event_compressor.py` (port audit #6) для long-
+      term HRV/event stream compression — current `_recent_events`
+      capped к 100, недостаточно для week+ history.
 - [ ] **I. Time-keyed retrieval surface** (~3-4ч remaining).
       Foundation done (`b4bcb8d` WaveBridge `query_timewaves` +
       `Runtime.resonant_at_time`). Remaining features:
       - Rhythmic déjà vu — spontaneous trigger в `process/spontaneous.py`
       - Rhythm-aware briefing — pull «обычно в этот час» (composes с H)
       - Temporal pattern surface — «в это время суток ты читаешь физику»
+        (subsumes V1 port audit #8 weekday×category detector — V2's
+        timewave-source covers shape, projection-mode TBD here)
       - UI — surface `/api/resonant/time` somewhere (composes с UI redo)
 
 ## Foundational / long-term (paradigm work)
@@ -176,6 +123,9 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 | Subtractive default | On для cortical_resonator | Long-run coherence ломается |
 | /no_think | On для Qwen3 | Switch к non-thinking model |
 | sentence-transformer | Keep — RAG works first chat | Char-level encoder lands |
+| V1-port #3 LoopCalibration | Dropped — current loop stable (5k-tick test); no V4 plan | V4 loop engine rewrite proposed |
+| V1-port #5 simulate_text / rollout | Dropped — FakeGateway covers test need; no playground demand | User-facing playground demanded |
+| V1-port #7 force_synthesize_top + solved_archive | Subsumed — `cognitive_engine._finalize` picks top-confidence; phase_memory + `find_resonant` cover «don't re-solve» semantic | Convergence fails в new way `_finalize` does not catch |
 
 # Связь
 
