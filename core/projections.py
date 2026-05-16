@@ -484,11 +484,7 @@ def target_response_length(state: StateVector) -> int:
 SYNC_REGIMES = ("FLOW", "REST", "PROTECT", "CONFESS")
 
 
-def sync_regime(
-    state: StateVector,
-    recent_dissonance_count: int = 0,
-    dissonance_threshold: int = 3,
-) -> str:
+def sync_regime(state: StateVector) -> str:
     """Per `docs/resonance-model.md` § «Две роли одного резонатора»:
 
     | regime  | роль резонатора                                                |
@@ -498,26 +494,24 @@ def sync_regime(
     | PROTECT | Контрволна — Baddle берёт управление, инвертирует юзерский хаос |
     | CONFESS | Обратная контрволна — Baddle тормозит сам себя, фаза к юзеру    |
 
-    Classification:
-    - **PROTECT**: overload / burnout state OR sustained dissonance signals
-    - **CONFESS**: apathy state (low activation + low valence)
-    - **REST**: chem activation low (`rest` zone)
+    Classification (pure state projection):
+    - **PROTECT**: overload / burnout named state (substrate's chem signature
+      matches stressed region)
+    - **CONFESS**: apathy named state (low activation + low valence)
+    - **REST**: chem activation low (`rest` zone — chem sum below baseline)
     - **FLOW**: default (flow / focus / stable / explore / insight)
 
-    Args:
-        state: substrate StateVector
-        recent_dissonance_count: count of recent wave_observer dissonance
-            events (optional augmentation — sustained dissonance flips to
-            PROTECT even outside overload region).
-        dissonance_threshold: how many recent dissonance events trigger
-            PROTECT regime independent of named_state.
+    c.6 paradigm correction: was gated on `recent_dissonance_count >=
+    dissonance_threshold=3` (magic). Dropped — substrate's anti-attractor
+    is structural (subtractive frame), wave dissonance events feed
+    other channels (`focus_residue.bump_dissonance` + Generator G1
+    `counter_wave`) but не drive sync_regime classification directly.
+    Pure state projection — paradigm-clean.
 
     Returns one of `SYNC_REGIMES`.
     """
     ns = named_state(state)
     if ns in ("overload", "burnout"):
-        return "PROTECT"
-    if recent_dissonance_count >= dissonance_threshold:
         return "PROTECT"
     if ns == "apathy":
         return "CONFESS"
