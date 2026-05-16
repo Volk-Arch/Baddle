@@ -17,6 +17,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover
+    from api.runtime import Runtime
 
 
 @dataclass
@@ -116,3 +120,36 @@ def should_explore(
         return False
     idle = curiosity.idle_seconds(ts)
     return explore_score(substrate, generator, idle) >= threshold
+
+
+def maybe_scout(rt: "Runtime") -> None:
+    """Per-tick autonomous-scout hook (extracted 2026-05-15 per logic
+    audit finding A).
+
+    Composes the standard gate (LLM available + System 2 has budget +
+    explore drive present) and fires `scout_until_no_novelty` if green.
+    Mutates curiosity tracker (`mark_explored`) + records System 2 event.
+    Silent on failure — tick chain must not break.
+    """
+    from process.scout import scout_until_no_novelty
+
+    if not rt._llm_active():
+        return
+    if rt.cognition_load.should_defer_llm(rt.loop.ts):
+        return
+    if not should_explore(
+        rt.curiosity, rt.substrate, rt.generator, rt.loop.ts,
+        threshold=rt.curiosity_threshold,
+        cooldown_seconds=rt.curiosity_cooldown_seconds,
+    ):
+        return
+    try:
+        new_ids = scout_until_no_novelty(
+            rt.graph, rt.text_encoder, rt.llm_gateway,
+            rt.substrate, rt.loop.state,
+        )
+        if new_ids:
+            rt.curiosity.mark_explored(rt.loop.ts)
+        rt._record_s2("curiosity_scout")
+    except Exception:
+        pass

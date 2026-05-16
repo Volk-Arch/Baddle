@@ -384,3 +384,67 @@ class StuckPatternDetector:
         moderation = max(var_score, dev_score)
 
         return float(balance_score * move_score * moderation)
+
+
+def maybe_layer3_disrupt(rt: "Any", n_events_this_tick: int) -> None:  # noqa: F821
+    """Per-tick Layer 3 stuck-pattern hook (extracted 2026-05-15 per logic
+    audit finding A).
+
+    State-vector / event-rate / posterior-overconfidence detector.
+    Independent от Generator's PE-based G1/G8 (which fire от prediction
+    error). Layer 3 sees different stuck signature (frozen state, silent
+    waves, locked-in posteriors), classifies depression/apathy/generic,
+    skips flow.
+
+    Fires stuck_sig через counter_wave + dispatcher + records to recent
+    interventions buffer + emits SSE intervention event + System 1 +
+    episodic log.
+    """
+    from process.dispatcher import Signal
+    _coh_hist = rt.substrate.wave_observer._coh_history
+    _last_coh = float(_coh_hist[-1]) if _coh_hist else 0.0
+    stuck = rt.stuck_detector.observe(
+        state=rt.loop.state,
+        posteriors=rt.substrate.posteriors,
+        n_events_this_tick=n_events_this_tick,
+        ts=rt.loop.ts,
+        coherence=_last_coh,
+    )
+    if stuck is None:
+        return
+    stuck_sig = Signal(
+        kind=stuck.kind,
+        ts=stuck.ts,
+        urgency=stuck.urgency,
+        context={
+            "reason": stuck.reason,
+            "layer": 3,
+            **stuck.context,
+        },
+        source="stuck_detector",
+    )
+    rt.counter_wave.apply_signal(stuck_sig, rt.substrate)
+    if stuck.kind == "novelty":
+        # Layer 3 spec: perturb_K magnitude=0.2 (stronger than G8's 0.1)
+        # — Layer 3 fires когда passive defenses insufficient, need more
+        # decisive kick.
+        rt.substrate.phase_dynamics.perturb_K(magnitude=0.2)
+    rt.dispatcher.receive(stuck_sig)
+    rt._recent_interventions.append({
+        "ts": stuck.ts,
+        "kind": stuck.kind,
+        "urgency": stuck.urgency,
+        "reason": stuck.reason,
+        "source": "stuck_detector",
+    })
+    rt._emit_event("intervention", {
+        "intervention_kind": stuck.kind,
+        "urgency": float(stuck.urgency),
+        "loop_ts": float(stuck.ts),
+        "source": "stuck_detector",
+        "reason": stuck.reason,
+    })
+    # System 1 — Layer 3 disruption (automatic)
+    rt._record_s1(f"stuck:{stuck.kind}:{stuck.reason}")
+    # Episodic log — substrate took a Layer 3 disruption action
+    rt._record_action(f"stuck:{stuck.kind}")

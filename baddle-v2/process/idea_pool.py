@@ -136,6 +136,47 @@ def pool(rt: "Runtime", pending_only: bool = False) -> list[dict]:
     return out
 
 
+def maybe_cultivate_autonomous(rt: "Runtime") -> None:
+    """Per-tick autonomous-picker hook (candidate J full mode).
+
+    Substrate picks one pending pool seed during idle ticks and develops
+    it via `cultivate`. Cooldown keeps cadence slow (10 min default) —
+    ideas need room to settle, not burst-fired. Gates: LLM available +
+    System 2 has budget + curiosity drive present.
+
+    Mutates `rt._last_idea_cultivation_ts` on success.
+    """
+    from process.curiosity import should_explore
+
+    if not rt._llm_active():
+        return
+    if rt.cognition_load.should_defer_llm(rt.loop.ts):
+        return
+    if (rt.loop.ts - rt._last_idea_cultivation_ts
+            < rt.idea_cultivation_cooldown_seconds):
+        return
+    if not should_explore(
+        rt.curiosity, rt.substrate, rt.generator, rt.loop.ts,
+        threshold=rt.curiosity_threshold,
+        cooldown_seconds=rt.curiosity_cooldown_seconds,
+    ):
+        return
+    seed_id = pick_seed(rt)
+    if seed_id is None:
+        return
+    try:
+        result = cultivate(
+            rt,
+            seed_id=seed_id,
+            max_iter=rt.idea_cultivation_max_iter,
+        )
+        if "error" not in result:
+            rt._last_idea_cultivation_ts = rt.loop.ts
+            rt._record_s2("idea_cultivation_autonomous")
+    except Exception:
+        pass
+
+
 def pick_seed(rt: "Runtime") -> int | None:
     """Oldest pending idea-pool seed id, or None если pool is empty.
 

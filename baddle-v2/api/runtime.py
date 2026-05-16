@@ -729,64 +729,13 @@ class Runtime:
                 except Exception:
                     pass
 
-            # Curiosity — unified explore trigger (replaces DMN idle probe).
-            # Composes posterior variance + idle + PE plateau into one score.
-            # Gate on _llm_active() — scout fires LLM, без api_key socket hangs.
-            if (
-                self._llm_active()
-                # Cognition-load budget gate — defer autonomic LLM probes
-                # when System 2 is saturated (per resonance-model.md § two
-                # contours; policy_router companion).
-                and not self.cognition_load.should_defer_llm(self.loop.ts)
-                and should_explore(
-                    self.curiosity, self.substrate, self.generator,
-                    self.loop.ts,
-                    threshold=self.curiosity_threshold,
-                    cooldown_seconds=self.curiosity_cooldown_seconds,
-                )
-            ):
-                try:
-                    new_ids = scout_converge_fn(
-                        self.graph, self.text_encoder, self.llm_gateway,
-                        self.substrate, self.loop.state,
-                    )
-                    if new_ids:
-                        self.curiosity.mark_explored(self.loop.ts)
-                    # System 2 event — autonomous LLM scout fired
-                    self._record_s2("curiosity_scout")
-                except Exception:
-                    pass
-
-            # Idea-pool autonomous cultivation (candidate J full mode) —
-            # substrate picks one pending pool seed during idle ticks and
-            # develops it. Cooldown keeps cadence slow (10 min default) —
-            # ideas need room to settle, not burst-fired. Same autonomic
-            # gates as curiosity-scout: LLM available + System 2 has
-            # budget + curiosity drive present.
-            if (
-                self._llm_active()
-                and not self.cognition_load.should_defer_llm(self.loop.ts)
-                and (self.loop.ts - self._last_idea_cultivation_ts
-                     >= self.idea_cultivation_cooldown_seconds)
-                and should_explore(
-                    self.curiosity, self.substrate, self.generator,
-                    self.loop.ts,
-                    threshold=self.curiosity_threshold,
-                    cooldown_seconds=self.curiosity_cooldown_seconds,
-                )
-            ):
-                seed_id = self._pick_pool_seed()
-                if seed_id is not None:
-                    try:
-                        result = self.cultivate_idea(
-                            seed_id=seed_id,
-                            max_iter=self.idea_cultivation_max_iter,
-                        )
-                        if "error" not in result:
-                            self._last_idea_cultivation_ts = self.loop.ts
-                            self._record_s2("idea_cultivation_autonomous")
-                    except Exception:
-                        pass
+            # Autonomous LLM probes — curiosity scout + idea pool
+            # cultivation. Each has own cooldown + gate (LLM available,
+            # System 2 budget, explore drive). Extracted 2026-05-15.
+            from process.curiosity import maybe_scout
+            from process.idea_pool import maybe_cultivate_autonomous
+            maybe_scout(self)
+            maybe_cultivate_autonomous(self)
 
             # HRV simulator (если enabled) — pushes RR events до tick
             self.hrv_sim.tick(self.loop.ts)
@@ -797,51 +746,12 @@ class Runtime:
             # Cognitive-noise residue relaxes toward 0 each tick (dt = 0.05)
             self.focus_residue.decay(0.05)
 
-            # Goals deadline check — auto-miss expired active goals,
-            # nudges valence/agency posteriors negatively (PE feedback).
-            if (self.loop.ts - self._last_goal_deadline_check_ts
-                    >= self.goal_deadline_check_interval_sec):
-                try:
-                    from process.goals import check_deadlines
-                    missed_ids = check_deadlines(
-                        self.graph, substrate=self.substrate,
-                    )
-                    # Layer 4 — each missed goal triggers Layer 3 force-fire
-                    # (exploration boost через perturb_K + counter_wave).
-                    for mid in missed_ids:
-                        self._fire_outcome_miss_disruption(mid)
-                except Exception:
-                    pass
-                self._last_goal_deadline_check_ts = self.loop.ts
-
-            # REM cycle (V1 night_cycle port) — 24h emotional + creative
-            # + pruning. Creative+pruning не require LLM; emotional skipped
-            # when LLM unavailable (uses pump → chat).
-            try:
-                from process.rem_cycle import run_rem_cycle, should_run_rem
-                if should_run_rem(
-                    self.substrate.timewaves,
-                    self._last_rem_run_ts,
-                    self.loop.ts,
-                ):
-                    self._last_rem_summary = run_rem_cycle(
-                        self.graph, pump_fn,
-                        self.text_encoder, self.llm_gateway,
-                        self.substrate, self.loop.state,
-                        skip_emotional=not self._llm_active(),
-                        health_score=self._current_pattern_health(),
-                    )
-                    self._last_rem_run_ts = self.loop.ts
-                    # Phase 3g — tag REM-pumped nodes с the phase signature
-                    self._tag_nodes_phases(
-                        (self._last_rem_summary.get("emotional") or {})
-                        .get("node_ids")
-                    )
-                    # System 2 event — REM emotional pump fires LLM
-                    if self._llm_active():
-                        self._record_s2("rem_emotional")
-            except Exception:
-                pass  # don't break tick chain
+            # Goals deadline auto-miss + REM cycle (24h trigger).
+            # Extracted 2026-05-15.
+            from process.goals import maybe_check_deadlines
+            from process.rem_cycle import maybe_run as maybe_rem
+            maybe_check_deadlines(self)
+            maybe_rem(self)
 
             # V1 cortical_resonator advance. Time channels filled from
             # substrate.timewaves; input slots already set by adapter callers
@@ -887,57 +797,9 @@ class Runtime:
                 # Episodic log — substrate took an action this tick
                 self._record_action(f"intervention:{sig.kind}")
 
-            # Layer 3 active disruption — state-vector / event-rate /
-            # posterior-overconfidence detector. Independent от Generator's
-            # PE-based G1/G8 (which fire от prediction error). Layer 3 sees
-            # different stuck signature (frozen state, silent waves, locked-in
-            # posteriors) + classifies depression/apathy/generic + skips flow.
-            _coh_hist = self.substrate.wave_observer._coh_history
-            _last_coh = float(_coh_hist[-1]) if _coh_hist else 0.0
-            stuck = self.stuck_detector.observe(
-                state=self.loop.state,
-                posteriors=self.substrate.posteriors,
-                n_events_this_tick=len(result["events"]),
-                ts=self.loop.ts,
-                coherence=_last_coh,
-            )
-            if stuck is not None:
-                stuck_sig = Signal(
-                    kind=stuck.kind,
-                    ts=stuck.ts,
-                    urgency=stuck.urgency,
-                    context={
-                        "reason": stuck.reason,
-                        "layer": 3,
-                        **stuck.context,
-                    },
-                    source="stuck_detector",
-                )
-                self.counter_wave.apply_signal(stuck_sig, self.substrate)
-                if stuck.kind == "novelty":
-                    # Layer 3 spec: perturb_K magnitude=0.2 (stronger than G8's
-                    # 0.1) — Layer 3 fires когда passive defenses insufficient,
-                    # need более decisive kick.
-                    self.substrate.phase_dynamics.perturb_K(magnitude=0.2)
-                self.dispatcher.receive(stuck_sig)
-                self._recent_interventions.append({
-                    "ts": stuck.ts,
-                    "kind": stuck.kind,
-                    "urgency": stuck.urgency,
-                    "reason": stuck.reason,
-                    "source": "stuck_detector",
-                })
-                self._emit_event("intervention", {
-                    "intervention_kind": stuck.kind,
-                    "urgency": float(stuck.urgency),
-                    "loop_ts": float(stuck.ts),
-                    "source": "stuck_detector",
-                    "reason": stuck.reason,
-                })
-                # System 1 — Layer 3 disruption (automatic)
-                self._record_s1(f"stuck:{stuck.kind}:{stuck.reason}")
-                # Episodic log — substrate took a Layer 3 disruption action
-                self._record_action(f"stuck:{stuck.kind}")
+            # Layer 3 active disruption — extracted 2026-05-15.
+            from core.anti_attractor import maybe_layer3_disrupt
+            maybe_layer3_disrupt(self, len(result["events"]))
 
             for evt in result["events"]:
                 self.dispatcher.receive(signal_from_wave_event(evt))
@@ -1096,70 +958,12 @@ class Runtime:
                 except Exception:
                     pass
 
-            # Biological antenna — long-period (week-scale) trajectory check.
-            # Sampling gated to 1/min by default, analysis gated to 1/h —
-            # cheap calls every tick, work only when intervals elapsed.
-            try:
-                self.long_period_observer.maybe_sample(
-                    ts=self.loop.ts,
-                    posteriors=self.substrate.posteriors,
-                    balance=balance(self.loop.state),
-                )
-                obs = self.long_period_observer.maybe_analyze(ts=self.loop.ts)
-                if obs is not None:
-                    self._emit_event("biological_antenna", {
-                        "observation_kind": obs.kind,
-                        "text": obs.text,
-                        "loop_ts": float(obs.ts),
-                        "details": dict(obs.details),
-                    })
-                    # Outside-view observation → user-approvable workspace
-                    # draft (Phase 3d). User confirms it into the graph as
-                    # a memory, or discards it.
-                    draft_id = self._stage_observation_draft(obs)
-                    if draft_id is not None:
-                        self._emit_event("workspace_draft", {
-                            "draft_id": draft_id,
-                            "text": obs.text,
-                            "draft_kind": "observation_suggestion",
-                            "reason": f"biological_antenna:{obs.kind}",
-                            "loop_ts": float(obs.ts),
-                        })
-            except Exception:
-                pass  # observer failure isolated — never breaks tick
-
-            # R-C sync_regime detection (Two roles of one resonator).
-            # Emit transition event so UI / downstream consumers react.
-            try:
-                # Count recent dissonance events from last ~60s window
-                cutoff = self.loop.ts - 60.0
-                recent_diss = sum(
-                    1 for evt in self._recent_events[-30:]
-                    if evt.get("kind") == "dissonance" and evt.get("ts", 0) >= cutoff
-                )
-                current_regime = sync_regime(
-                    self.loop.state,
-                    recent_dissonance_count=recent_diss,
-                )
-                if current_regime != self._last_sync_regime:
-                    transition = {
-                        "from": self._last_sync_regime,
-                        "to": current_regime,
-                        "ts": float(self.loop.ts),
-                        "named_state": named_state(self.loop.state),
-                        "recent_dissonance": recent_diss,
-                    }
-                    self._recent_regime_changes.append(transition)
-                    self._emit_event("sync_regime", {
-                        **transition, "loop_ts": float(self.loop.ts),
-                    })
-                    self._record_s1(f"regime:{current_regime}")
-                    # A context shift leaves cognitive-noise residue
-                    self.focus_residue.bump_regime_switch()
-                    self._last_sync_regime = current_regime
-                    self._last_sync_regime_change_ts = self.loop.ts
-            except Exception:
-                pass
+            # Biological antenna + sync_regime change watcher — extracted
+            # 2026-05-15. Each silent on failure (tick chain protected).
+            from process.long_period_observer import maybe_tick as maybe_antenna
+            from process.sync_regime_watcher import maybe_detect_change
+            maybe_antenna(self)
+            maybe_detect_change(self)
 
             # Origin sample for radar axis B (DMN↔TPN bias). Sample the
             # current origin at the END of each tick — after any event

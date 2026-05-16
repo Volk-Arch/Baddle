@@ -318,3 +318,36 @@ def run_rem_cycle(
             summary["pruning"] = {"error": str(e)}
 
     return summary
+
+
+def maybe_run(rt: "Any") -> None:  # noqa: F821 — Runtime-typed at runtime
+    """Per-tick REM hook (extracted 2026-05-15 per logic audit finding A).
+
+    Fires `run_rem_cycle` on the 24h circadian trigger. Mutates
+    `rt._last_rem_run_ts` + `rt._last_rem_summary`. Phase 3g — tags
+    REM-pumped nodes с phase signature for universal address space.
+    Silent on failure — tick chain must not break.
+    """
+    from process.pump import pump_node as pump_fn
+    try:
+        if not should_run_rem(
+            rt.substrate.timewaves, rt._last_rem_run_ts, rt.loop.ts,
+        ):
+            return
+        rt._last_rem_summary = run_rem_cycle(
+            rt.graph, pump_fn,
+            rt.text_encoder, rt.llm_gateway,
+            rt.substrate, rt.loop.state,
+            skip_emotional=not rt._llm_active(),
+            health_score=rt._current_pattern_health(),
+        )
+        rt._last_rem_run_ts = rt.loop.ts
+        # Phase 3g — tag REM-pumped nodes с the phase signature
+        rt._tag_nodes_phases(
+            (rt._last_rem_summary.get("emotional") or {}).get("node_ids")
+        )
+        # System 2 event — REM emotional pump fires LLM
+        if rt._llm_active():
+            rt._record_s2("rem_emotional")
+    except Exception:
+        pass

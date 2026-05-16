@@ -285,3 +285,45 @@ class LongPeriodObserver:
         self._last_sample_ts = -float("inf")
         self._last_analysis_ts = -float("inf")
         self._last_emit_ts = -float("inf")
+
+
+def maybe_tick(rt: "Any") -> None:  # noqa: F821
+    """Per-tick biological-antenna hook (extracted 2026-05-15 per logic
+    audit finding A).
+
+    Long-period (week-scale) trajectory check. Sampling gated к 1/min by
+    default, analysis к 1/h — cheap calls every tick, work only when
+    intervals elapsed. New observations emit `biological_antenna` SSE +
+    stage workspace draft (user-approvable). Silent on failure — tick
+    chain must not break.
+    """
+    from core.projections import balance
+    try:
+        rt.long_period_observer.maybe_sample(
+            ts=rt.loop.ts,
+            posteriors=rt.substrate.posteriors,
+            balance=balance(rt.loop.state),
+        )
+        obs = rt.long_period_observer.maybe_analyze(ts=rt.loop.ts)
+        if obs is None:
+            return
+        rt._emit_event("biological_antenna", {
+            "observation_kind": obs.kind,
+            "text": obs.text,
+            "loop_ts": float(obs.ts),
+            "details": dict(obs.details),
+        })
+        # Outside-view observation → user-approvable workspace draft
+        # (Phase 3d). User confirms it into the graph as a memory, or
+        # discards.
+        draft_id = rt._stage_observation_draft(obs)
+        if draft_id is not None:
+            rt._emit_event("workspace_draft", {
+                "draft_id": draft_id,
+                "text": obs.text,
+                "draft_kind": "observation_suggestion",
+                "reason": f"biological_antenna:{obs.kind}",
+                "loop_ts": float(obs.ts),
+            })
+    except Exception:
+        pass  # observer failure isolated — never breaks tick

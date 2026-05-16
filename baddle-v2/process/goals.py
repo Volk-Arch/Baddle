@@ -332,3 +332,24 @@ def goal_stats(graph: ActionGraph) -> dict[str, Any]:
             active_confidence_sum / active_count, 3
         ) if active_count else 0.5,
     }
+
+
+def maybe_check_deadlines(rt: "Any") -> None:  # noqa: F821
+    """Per-tick goal-deadline hook (extracted 2026-05-15 per logic
+    audit finding A).
+
+    Interval-gated `check_deadlines` call. Auto-misses expired active
+    goals + nudges valence/agency posteriors negatively (PE feedback).
+    Layer 4 — each missed goal triggers Layer 3 force-fire
+    (`_fire_outcome_miss_disruption`). Silent on failure.
+    """
+    if (rt.loop.ts - rt._last_goal_deadline_check_ts
+            < rt.goal_deadline_check_interval_sec):
+        return
+    try:
+        missed_ids = check_deadlines(rt.graph, substrate=rt.substrate)
+        for mid in missed_ids:
+            rt._fire_outcome_miss_disruption(mid)
+    except Exception:
+        pass
+    rt._last_goal_deadline_check_ts = rt.loop.ts
