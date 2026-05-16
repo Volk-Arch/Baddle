@@ -36,7 +36,10 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       pressure) + compact goal rows (dot-meta · tighter bars · α/β
       dropped к tooltip). Substrate visible per row через contour bars;
       global readout в strip header.
-- [ ] **Metrics tree** — falls out of § Unifying principle.
+- [x] **Metrics tree** (2026-05-15, `20c8278`) — 16-domain collapsible
+      tree at top of Metrics tab. DOMAINS registry made visible per
+      § Unifying principle. Live values, no re-render (DOM structure
+      built once). Mobile-responsive (1-column at ≤760px).
 
 **Concept clarity (→ docs/)**
 - [ ] **Role map** — pipeline doc: Human → Wave → LLM → Wave → Human +
