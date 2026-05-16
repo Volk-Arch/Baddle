@@ -43,15 +43,17 @@ V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / n
 **Cleanup / consolidation**
 - [ ] **Move V2 → repo root** — `baddle-v2/` becomes the project;
       `git rm -r v1/...` then relocate. `docs/` stays.
-- [x] **V1 port audit** (2026-05-14) — 9 grey-area items в § V1 port
-      audit ниже; 3 top-tier ported 2026-05-15 (#9 / #2 / #4); #1
-      active (DECIDE). `v1/` runtime-safe to delete.
-- [x] **Logic audit** (2026-05-15, `caa4548`) — 7 findings в
-      `logic audit 2026-05-15`. Litmus passes на surface
-      level; **Runtime = implicit god-object** (3332 LOC, 70+ methods,
-      sequencer для cross-subsystem coordination). Recommended
-      sequence D→F→G→E→A→B would drop Runtime к ~2400 LOC. Quick
-      wins not applied — explicit decision needed per item.
+- [x] **V1 port audit** (2026-05-14) — 9 items walked. 3 top-tier
+      ported 2026-05-15 (#9 substrate→LLM modulation `f570f22` · #2
+      score_action_candidates `6698988` · #4 wave_proxy time-anchored
+      `4b23298`). 5 deferred (`v1/` covers shape OR обсолетно).
+      #1 transfer/analogies — moved к Candidates (DECIDE). `v1/`
+      runtime-safe to delete.
+- [x] **Logic audit** (2026-05-15) — all 7 findings shipped (D/E/F/G
+      `8744971`+`0f32aba` · A `3664204` · B `aec1612` · C `771af05`).
+      Runtime: 3332 → ~2140 LOC (-36%). Plus § Unifying principle
+      move 1 (state_snapshot registry) + move 2 (auto-stamp phases at
+      add_node `1fe07df`). См. [docs/paradigm.md](../docs/paradigm.md).
 
 **UI** (per § Unifying principle + § Emission)
 - [x] **Metrics-tab redo** (2026-05-15) — 8 sections, chip-trim 10→4,
@@ -106,54 +108,20 @@ V3 merger done. Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / n
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
       end-to-end; catches integration drift unit suite misses.
 
----
-
-# V1 port audit — findings
-
-Full `v1/src/` scan vs `baddle-v2/` provenance map + the merger plan's
-«What NOT to port» list. **Bottom line:** the merger was executed with
-discipline — substrate math, wave engine, graph ops, Cognitive Engine,
-LLM tool suite all have provenance-commented V2 homes; everything on the
-explicit drop list (21 detectors, `nand`, `cognitive_loop`,
-`mode_blender`, dual-resonator, EMA/RollingBuffer) is correctly absent.
-`v1/` is runtime-safe to delete *now* (zero imports / path-refs from
-`baddle-v2/` — all `v1` mentions are provenance comments). git history
-retains `v1/` regardless, so none of the below *blocks* deletion — but
-each needs an explicit keep/drop call so nothing vanishes silently.
-
-## Detail on #1 (the active DECIDE)
-
-V1 `transfer/analogies.py` + `transfer/refine.py`: on sync deficit
-probes user с analogy question, scores answer's resonance (embedding
-cos-sim vs target-state seed), AND blends chem toward target.
-`refine.py` reformulates rejected responses through user's known
-patterns. `/analogy/answer` endpoint + 16-question library (V1 W16.2 /
-W16.5).
-
-**Paradigm caveat:** «blend chem toward target» writes к *user-side*
-resonator → incompatible с V2 single-resonator companion paradigm. But
-probe-question + resonance-scoring + response-refinement *pattern* is
-paradigm-neutral.
-
-**Action:** keep-or-drop. If kept, port only the neutral probe/score/
-refine, drop the chem-blend.
-
-- [x] **#9 substrate→LLM modulation** (2026-05-15) — `substrate_llm_params(q_factor)`
-- [x] **#2 score_action_candidates** (2026-05-15) — per-variant RL readout
-- [x] **#4 wave_proxy Roles 4 & 5** (2026-05-15) — chronological + time-anchored
-- [ ] **#1 transfer/analogies + refine** — DECIDE (paradigm caveat ниже)
-- [-] **#3 LoopCalibration** — deferred-with-V4 loop engine
-- [-] **#5 simulate_text / generator.rollout** — DECIDE if playground wanted (likely cut)
-- [-] **#6 event_compressor.py** — revisit с candidate H (long-term HRV history)
-- [-] **#7 force_synthesize_top + solved_archive** — confirm subsumed by Cognitive Engine `_finalize`
-- [-] **#8 patterns/suggestions/recurring** — V2 covers shape; weekday×category detector unported, couples с metrics-tree
-
----
 
 # Candidates
 Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 
 ## Active Candidates
+- [ ] **V1-port #1 transfer/analogies + refine** — DECIDE keep/drop.
+      V1 `transfer/analogies.py` + `refine.py`: on sync deficit probes
+      user с analogy question, scores answer's resonance (embedding
+      cos-sim vs target-state seed), AND blends chem toward target.
+      Refine reformulates rejected responses. `/analogy/answer` endpoint
+      + 16-question library. **Paradigm caveat:** chem-blend writes к
+      user-side resonator → incompatible с V2 single-resonator companion
+      paradigm. Probe/score/refine *pattern* paradigm-neutral. **If
+      kept:** port only neutral probe/score/refine, drop chem-blend.
 - [-] **F. Real Polar BLE** (~3-4ч, blocked: hardware) — Web Bluetooth
       page, RR intervals → `POST /api/sensor/hrv`, body[1] hr_phase
       real-time. Requires Polar device + permissions UX.
