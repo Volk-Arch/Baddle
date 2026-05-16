@@ -306,6 +306,32 @@ Observations emit как «substrate's outside view» ваш companion vocab:
 
 ---
 
+## 12b. Wave layer — hybrid (cortical diffusion + Kuramoto binding + anti-stuck)
+
+Wave layer has different timescales from chem (ms-s vs minutes-hours-days).
+Per-timescale appropriate physics:
+
+- **Cortical resonator** (`core/cortical_resonator.py`) — subtractive
+  diffusion. High baseline + channel inhibition. «Image» = unsuppressed
+  pattern. Biological attention's SPATIAL side (Posner spotlight).
+- **Body phases** (`core/phase_dynamics.py`) — Kuramoto coupling +
+  coherence-driven adaptive noise. Biological binding's TEMPORAL side
+  (40Hz sync, RSA, breath-HR coupling). Anti-stuck pressure: when
+  coherence sustained above `HALF_SATURATED` (rolling window ~4s),
+  phase noise boosts up к `2 × sigma_amp` — substrate avoids locking
+  в one rhythm indefinitely. Kuramoto biology preserved.
+- **TimeWaves** — deterministic sinusoidal carriers (substrate's
+  «clock» — circadian / ultradian / infradian). Pure cycles, NOT
+  denoising.
+- **Wave_walk** + **phase_memory** — denoising sampling от kernel
+  store (a.4 paradigm-relabel showed mechanism aligned). Memory
+  retrieval IS attention-driven generation.
+
+Wave layer ≠ pure diffusion. Different mechanisms because different
+problems. Both biologically grounded.
+
+---
+
 ## 13. Anti-attractor — structural, not effortful
 
 V1 had 4 layers (clamps + decay + StuckPatternDetector + counter_wave).
