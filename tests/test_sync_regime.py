@@ -108,44 +108,56 @@ def test_runtime_state_snapshot_exposes_sync_regime():
     assert snap["sync_regime"] in SYNC_REGIMES
 
 
+def _hold_state(rt, st, ticks):
+    """Hold the substrate at `st` across `ticks` ticks — tick(1) advances
+    Langevin which will pull chem back к ~0.5; re-clamp each tick so the
+    sync_regime watcher sees the held state long enough к pass hysteresis.
+    """
+    for _ in range(ticks):
+        rt.loop.state = st
+        rt.tick(1)
+
+
 def test_runtime_regime_transition_recorded():
-    """When state shifts к PROTECT region, regime updates after tick."""
+    """When state holds at PROTECT region, regime commits after hysteresis
+    window (pre-work § projection smoothing — N consecutive ticks)."""
     from api.runtime import Runtime
+    from process.projection_smoothing import SYNC_REGIME_HYSTERESIS_TICKS
     rt = Runtime(auto_load=False)
-    # Force an overload state directly (8-region `overload` anchor)
-    rt.loop.state = _state(da=0.5, hyst=0.2, ne=1.0, ach=0.5, gaba=0.15)
-    # Run tick — regime computed at end of tick
-    rt.tick(1)
+    overload = _state(da=0.5, hyst=0.2, ne=1.0, ach=0.5, gaba=0.15)
+    _hold_state(rt, overload, SYNC_REGIME_HYSTERESIS_TICKS)
     assert rt._last_sync_regime == "PROTECT"
     assert rt._last_sync_regime_change_ts > 0
 
 
 def test_runtime_regime_change_event_emitted():
-    """Subscriber sees sync_regime event when transition fires."""
+    """Subscriber sees sync_regime event once hysteresis confirms transition."""
     import queue as _queue
     from api.runtime import Runtime
+    from process.projection_smoothing import SYNC_REGIME_HYSTERESIS_TICKS
     rt = Runtime(auto_load=False)
     q: _queue.Queue = _queue.Queue()
     rt._event_subscribers.append(q)
-    # Force regime change (8-region `overload` anchor)
-    rt.loop.state = _state(da=0.5, hyst=0.2, ne=1.0, ach=0.5, gaba=0.15)
-    rt.tick(1)
-    # Drain queue, look for sync_regime event by kind
+    overload = _state(da=0.5, hyst=0.2, ne=1.0, ach=0.5, gaba=0.15)
+    _hold_state(rt, overload, SYNC_REGIME_HYSTERESIS_TICKS)
     events = []
     while not q.empty():
         events.append(q.get_nowait())
     regime_events = [e for e in events if e.get("kind") == "sync_regime"]
-    assert len(regime_events) >= 1
+    assert len(regime_events) == 1
     assert regime_events[0]["to"] == "PROTECT"
     assert regime_events[0]["from"] == "FLOW"
 
 
 def test_runtime_reset_resets_regime():
     from api.runtime import Runtime
+    from process.projection_smoothing import SYNC_REGIME_HYSTERESIS_TICKS
     rt = Runtime(auto_load=False)
-    rt.loop.state = _state(da=0.5, hyst=0.2, ne=1.0, ach=0.5, gaba=0.15)
-    rt.tick(1)
+    overload = _state(da=0.5, hyst=0.2, ne=1.0, ach=0.5, gaba=0.15)
+    _hold_state(rt, overload, SYNC_REGIME_HYSTERESIS_TICKS)
     assert rt._last_sync_regime == "PROTECT"
     rt.reset()
     assert rt._last_sync_regime == "FLOW"
     assert rt._last_sync_regime_change_ts == 0.0
+    assert rt._sync_regime_pending is None
+    assert rt._sync_regime_pending_ticks == 0

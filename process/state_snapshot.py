@@ -43,8 +43,6 @@ from core.projections import (
     focus_scale,
     frequency_proximities,
     frequency_regime,
-    named_state,
-    named_state_proximities,
     posterior_confidence,
     q_factor,
     tempo_scale,
@@ -73,7 +71,13 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
     hrv_rmssd = hrv.get("hrv_rmssd")
     ne = float(rt.loop.state.chem[2])
     freq_regime = frequency_regime(hrv_coh, hrv_rmssd, ne)
-    dom_loop = dominant_loop(rt.loop.state, freq_regime, rt._last_sync_regime)
+    # Smoothed named_state feeds dominant_loop so the loop label inherits
+    # the pre-work § projection-smoothing flicker fix.
+    ns_smoothed = rt._smoothed_named_state()
+    dom_loop = dominant_loop(
+        rt.loop.state, freq_regime, rt._last_sync_regime,
+        named_state_override=ns_smoothed,
+    )
     precision_dict = rt._precision_dict()
     prox = precision_proximities(*rt.loop.state.chem, precision_dict)
     # Trait variant — neutral chem, same posterior precision.
@@ -122,11 +126,12 @@ def _kinematic(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _named(rt: "Runtime", ctx: dict) -> dict:
-    """Named-state proximities + balance + horizon + aperture."""
+    """Named-state proximities + balance + horizon + aperture. Smoothed
+    `named_state` + proximities per pre-work § projection smoothing."""
     return {
         "balance": balance(rt.loop.state),
-        "named_state": named_state(rt.loop.state),
-        "named_state_proximities": named_state_proximities(rt.loop.state),
+        "named_state": rt._smoothed_named_state(),
+        "named_state_proximities": rt._smoothed_named_state_proximities(),
         "horizon_state": rt._current_horizon_state(),
         "aperture_radians": aperture_radians(rt.loop.state),
         "q_factor": ctx["q_factor"],
@@ -134,11 +139,12 @@ def _named(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _capacity(rt: "Runtime", ctx: dict) -> dict:
-    """Activity zone + HRV-aware rich zone + per-contour capacity pressure."""
+    """Activity zone + HRV-aware rich zone + per-contour capacity pressure.
+    Smoothed `capacity_pressure` per pre-work § projection smoothing."""
     return {
         "activity_zone": activity_zone(rt.loop.state),
         "activity_zone_rich": activity_zone_rich(rt.loop.state, ctx["hrv_coh"]),
-        "capacity_pressure": rt._capacity_pressure(),
+        "capacity_pressure": rt._smoothed_capacity_pressure(),
     }
 
 

@@ -178,9 +178,12 @@ Below items expose / leverage that property — **не new capability**.
         0/3 green.
 
       **Drift problem trigger (session 2026-05-16):** projection-layer
-      smoothing experiment recommended first (EMA / hysteresis on
-      `named_state` / `sync_regime`). If drift persists после smoothing
-      → trigger #3 confirmed AND paradigm-fix justified.
+      smoothing experiment **SHIPPED** (pre-work pass — EMA на
+      `named_state_proximities` + `capacity_pressure`, hysteresis на
+      `sync_regime`, smoothed `dominant_loop` inherited). Verdict
+      pending live observation: if drift persists после smoothing →
+      trigger #3 confirmed AND paradigm-fix justified; else projection-
+      level → criterion #3 stays open, stay additive.
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).

@@ -281,6 +281,7 @@ def dominant_loop(
     state: StateVector,
     freq_regime: str,
     regime: str,
+    named_state_override: str | None = None,
 ) -> str:
     """The substrate's dominant operating loop — V1's loop-engine label.
 
@@ -296,10 +297,14 @@ def dominant_loop(
       - R1_Flow        — active productive flow (flow state / active zone)
       - B1_Homeostasis — the default stable attractor
 
+    `named_state_override` lets callers feed an EMA-smoothed `named_state`
+    (Pre-work § projection smoothing) so the dominant loop label inherits
+    the smoothing instead of re-deriving от raw chem each tick.
+
     Per V3 merger plan Phase 3c + V1 capacity/loop_engine.py
     (the full activation-function engine — «maybe V4» — is not ported).
     """
-    ns = named_state(state)
+    ns = named_state_override if named_state_override is not None else named_state(state)
     zone = activity_zone(state)
     if (
         regime == "PROTECT"

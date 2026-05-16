@@ -172,6 +172,14 @@ class Runtime:
         self._last_sync_regime: str = "FLOW"
         self._last_sync_regime_change_ts: float = 0.0
         self._recent_regime_changes: deque[dict] = deque(maxlen=20)
+        # Pre-work § projection smoothing (docs/diffusion-paradigm.md).
+        # Transient EMA buffers + sync_regime hysteresis counter. Kill
+        # bucket-boundary flicker без changing substrate dynamics.
+        # All transient — not persisted, repopulates от ticks.
+        self._named_state_prox_ema: dict[str, float] = {}
+        self._capacity_pressure_ema: dict[str, float] = {}
+        self._sync_regime_pending: Optional[str] = None
+        self._sync_regime_pending_ticks: int = 0
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         self.loop = MainLoop(
             substrate=self.substrate,
@@ -518,6 +526,11 @@ class Runtime:
         self._last_sync_regime = "FLOW"
         self._last_sync_regime_change_ts = 0.0
         self._recent_regime_changes.clear()
+        # Projection smoothing buffers — empty restarts from raw observation
+        self._named_state_prox_ema = {}
+        self._capacity_pressure_ema = {}
+        self._sync_regime_pending = None
+        self._sync_regime_pending_ticks = 0
         return {"ok": True}
 
     def persistence_status(self) -> dict[str, Any]:
@@ -966,11 +979,14 @@ class Runtime:
                 except Exception:
                     pass
 
-            # Biological antenna + sync_regime change watcher — extracted
-            # 2026-05-15. Each silent on failure (tick chain protected).
+            # Biological antenna + sync_regime change watcher + projection
+            # smoothing — extracted hooks (2026-05-15 / pre-work
+            # 2026-05-16). Each silent on failure (tick chain protected).
             from process.long_period_observer import maybe_tick as maybe_antenna
+            from process.projection_smoothing import maybe_smooth_projections
             from process.sync_regime_watcher import maybe_detect_change
             maybe_antenna(self)
+            maybe_smooth_projections(self)
             maybe_detect_change(self)
 
             # Origin sample for radar axis B (DMN↔TPN bias). Sample the
@@ -1095,6 +1111,31 @@ class Runtime:
             ),
         )
 
+    def _smoothed_named_state_proximities(self) -> dict[str, float]:
+        """EMA-smoothed `named_state_proximities` (pre-work step 1). Falls
+        back к the live softmax when the EMA buffer is empty (cold start /
+        post-reset). Rounded к 4 decimals to match the live projection."""
+        ema = self._named_state_prox_ema
+        if not ema:
+            return named_state_proximities(self.loop.state)
+        return {k: round(float(v), 4) for k, v in ema.items()}
+
+    def _smoothed_named_state(self) -> str:
+        """`argmax` over the EMA proximities — smoothed `named_state` label
+        for UI surfaces. Cold start → falls back к live `named_state`."""
+        ema = self._named_state_prox_ema
+        if not ema:
+            return named_state(self.loop.state)
+        return max(ema, key=ema.get)
+
+    def _smoothed_capacity_pressure(self) -> dict[str, float]:
+        """EMA-smoothed `capacity_pressure` (pre-work step 3). Falls back
+        к the live computation when the EMA buffer is empty."""
+        ema = self._capacity_pressure_ema
+        if not ema:
+            return self._capacity_pressure()
+        return {k: round(float(v), 4) for k, v in ema.items()}
+
     def task_capacity_check(self, goal_id: int) -> dict[str, Any]:
         """Can the substrate take on this task right now?
 
@@ -1108,7 +1149,6 @@ class Runtime:
         strain, bucket}`, or `{ok: False, error}` when `goal_id` is not a
         goal node.
         """
-        from core.projections import named_state_proximities
         from process.task_match import (
             cognitive_strain_warning,
             state_bucket,
@@ -1118,10 +1158,11 @@ class Runtime:
         if node is None or node.type != "goal":
             return {"ok": False, "error": "not a goal node"}
         cost = estimate_task_cost(node)
-        pressure = self._capacity_pressure()
+        # Smoothed projections — UX-stable goal-card pressure / strain chip.
+        pressure = self._smoothed_capacity_pressure()
         regime = self._last_sync_regime
         ok, blocking = can_take_task(cost, pressure, regime)
-        ns_prox = named_state_proximities(self.loop.state)
+        ns_prox = self._smoothed_named_state_proximities()
         strain = cognitive_strain_warning(cost, pressure, ns_prox)
         bucket = state_bucket(pressure)
         return {
@@ -1145,7 +1186,7 @@ class Runtime:
             list_goals(self.graph, status="active"),
             self._last_sync_regime,
             self._current_dominant_loop(),
-            self._capacity_pressure(),
+            self._smoothed_capacity_pressure(),
         )
         return {
             "text": render_briefing(selection),
@@ -1891,14 +1932,19 @@ class Runtime:
     def _current_dominant_loop(self) -> str:
         """The substrate's dominant operating loop (Phase 3c) — V1's
         loop-engine label, derived from named_state + activity_zone + the
-        HRV frequency regime + the current sync_regime.
+        HRV frequency regime + the current sync_regime. The named_state
+        input is the smoothed projection (pre-work § smoothing) so the
+        loop label inherits the projection-flicker fix.
         """
         hrv = self._latest_hrv()
         freq = frequency_regime(
             hrv.get("hrv_coherence"), hrv.get("hrv_rmssd"),
             float(self.loop.state.chem[2]),
         )
-        return dominant_loop(self.loop.state, freq, self._last_sync_regime)
+        return dominant_loop(
+            self.loop.state, freq, self._last_sync_regime,
+            named_state_override=self._smoothed_named_state(),
+        )
 
     def _precision_dict(self) -> dict:
         """Per-axis precision ∈ [0, 1] (narrow posterior CI = high) — the
