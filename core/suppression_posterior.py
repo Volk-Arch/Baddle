@@ -30,38 +30,50 @@ from typing import Optional
 import numpy as np
 
 
-# Defaults — scalar bandwidth per axis. Per-kernel widths can be added
-# later если c.7 calibration shows need.
-_DEFAULT_KERNEL_WIDTH = 0.20         # σ для each gaussian kernel
+# Defaults — scalar bandwidth per axis.
+_DEFAULT_KERNEL_WIDTH = 0.40         # σ для each gaussian kernel (≈ axis range / 4)
 _DEFAULT_MAX_KERNELS = 32            # cap K (prune lowest-weight when over)
 _DEFAULT_MERGE_K = 0.5               # merge new obs into nearest kernel if
                                      # |centre - obs| < merge_k * width
-_INITIAL_PRIOR_WEIGHT = 5.0          # cold-start kernel weight (= ~5 obs equiv)
-_FRESH_KERNEL_WEIGHT = 1.0           # weight для newly added kernel
-_STRENGTHEN_INCREMENT = 1.0          # added к existing kernel on near-hit
+# Saturation rate — derived от CLT minimum sample size (30, Welford convention).
+# Each observation adds (1 - weight) · α к kernel weight, asymptotically
+# saturating at 1.0. After N obs at one centre: weight ≈ 1 - (1-α)^N.
+# Choice gives «substrate confident в this kernel» (~95%) after ~90 observations.
+_SATURATION_ALPHA = 1.0 / 30.0
 
 
 @dataclass
 class SuppressionPosterior:
-    """Kernel-bank posterior — replacement для BaddleAxisPosterior.
+    """Kernel-bank posterior — subtractive-paradigm posterior (workstream c.2-c.3).
 
     Stores K Gaussian inhibition kernels along one chem-axis number line.
-    `mean` / `variance` / `safe_ci_width` derive от kernel statistics —
-    compatible с code что still reads old BaddleAxisPosterior shape.
+    Each kernel weight bounded в [0, 1] via saturating updates («confidence
+    that this region should be suppressed»). `i(s) = Σ weight · gauss(s; c, w)`
+    is the inhibition field; substrate samples от `q ∝ exp(-i)` via Langevin
+    в `core/diffusion_dynamics.denoising_step`.
+
+    **Cold-start semantic (c.3):** kernel bank is EMPTY — substrate's «free»
+    posterior is uniform max-entropy. Observations create kernels with
+    saturating weight growth (no magic increment constant). Per
+    `feedback_auto_calibration_pattern` — no thresholds, no hardcoded
+    initial confidences; structure-derived parameters только.
 
     Field semantics:
         kernel_centres — shape (K,) — positions
-        kernel_weights — shape (K,) — strengths
+        kernel_weights — shape (K,) — strengths (≤ 1.0 after saturation)
         kernel_width   — scalar bandwidth (σ для each kernel)
         axis_name      — chem/aux axis label
         _evidence_count — # of update() calls applied
-        _prior_centre / _prior_width — cold-start anchor (for decay)
+        _prior_centre / _prior_width — axis prior reference (read by
+                                       `mean`/`variance`/`safe_ci_width`
+                                       fallbacks when kernel bank empty;
+                                       NOT planted as initial kernel)
     """
     kernel_centres: np.ndarray = field(
-        default_factory=lambda: np.array([0.5]),
+        default_factory=lambda: np.array([], dtype=float),
     )
     kernel_weights: np.ndarray = field(
-        default_factory=lambda: np.array([_INITIAL_PRIOR_WEIGHT]),
+        default_factory=lambda: np.array([], dtype=float),
     )
     kernel_width: float = _DEFAULT_KERNEL_WIDTH
     axis_name: str = ""
@@ -75,19 +87,22 @@ class SuppressionPosterior:
 
     @classmethod
     def from_prior(cls, axis_name: str) -> "SuppressionPosterior":
-        """Cold-start posterior — single seed kernel at median-person prior.
+        """Cold-start posterior — EMPTY kernel bank.
 
-        Reads `get_axis_prior(axis_name)` from existing `core/posteriors`
-        prior loader (median_baddle.json) для interop с current median
-        person data. Width defaults к axis-prior variance √.
+        Subtractive paradigm: substrate's «default» = max-entropy (no
+        inhibition). Median-person prior data из `median_baddle.json` carried
+        в `_prior_centre` + `_prior_width` only — used by `mean`/`variance`
+        fallbacks для read-side compat, NOT as an initial inhibition kernel.
+
+        Reads `get_axis_prior(axis_name)` from existing prior loader.
+        Width derived от axis-prior variance √ (range-aware scale, не magic).
         """
         from core.posteriors import get_axis_prior
         prior_mean, prior_var = get_axis_prior(axis_name)
-        # Width = √variance (≈ standard deviation) capped к sensible range
         width = max(0.05, min(0.5, math.sqrt(max(prior_var, 1e-6))))
         return cls(
-            kernel_centres=np.array([float(prior_mean)]),
-            kernel_weights=np.array([_INITIAL_PRIOR_WEIGHT]),
+            kernel_centres=np.array([], dtype=float),
+            kernel_weights=np.array([], dtype=float),
             kernel_width=width,
             axis_name=axis_name,
             _evidence_count=0,
@@ -151,29 +166,36 @@ class SuppressionPosterior:
         self._evidence_count += 1
 
     def _absorb_observation(self, obs: float) -> None:
-        """Strengthen nearest kernel или add fresh kernel at `obs`."""
+        """Strengthen nearest kernel (saturating) или add fresh kernel at `obs`.
+
+        Saturating weight update: `delta_w = max(0, (1 - w_old) · α)`. Weights
+        asymptotically approach 1.0 as observations accumulate. Per
+        `feedback_auto_calibration_pattern` — bounded confidence by structure,
+        not by magic threshold cap. α derived от CLT minimum (1/30).
+        """
         merge_distance = self._merge_k * self.kernel_width
         if self.kernel_centres.size > 0:
             distances = np.abs(self.kernel_centres - obs)
             nearest_idx = int(np.argmin(distances))
             if distances[nearest_idx] < merge_distance:
-                # Strengthen existing — increment weight + nudge centre
-                # к equilibrium between current centre and new obs (mean
-                # weighted by old vs new weight).
-                w_old = self.kernel_weights[nearest_idx]
-                w_new = w_old + _STRENGTHEN_INCREMENT
-                self.kernel_centres[nearest_idx] = (
-                    w_old * self.kernel_centres[nearest_idx]
-                    + _STRENGTHEN_INCREMENT * obs
-                ) / w_new
+                # Strengthen existing — saturating weight increment.
+                # Centre nudged toward obs weighted by delta_w.
+                w_old = float(self.kernel_weights[nearest_idx])
+                delta_w = max(0.0, (1.0 - w_old) * _SATURATION_ALPHA)
+                w_new = w_old + delta_w
+                if w_new > 0:
+                    self.kernel_centres[nearest_idx] = (
+                        w_old * self.kernel_centres[nearest_idx]
+                        + delta_w * obs
+                    ) / w_new
                 self.kernel_weights[nearest_idx] = w_new
                 return
-        # Add fresh kernel
+        # Add fresh kernel — weight = α (one observation = «confidence ~ 1/30»).
         self.kernel_centres = np.append(
             self.kernel_centres, float(obs),
         )
         self.kernel_weights = np.append(
-            self.kernel_weights, _FRESH_KERNEL_WEIGHT,
+            self.kernel_weights, _SATURATION_ALPHA,
         )
         # Cap K — prune lowest-weight if over.
         if self.kernel_centres.size > self._max_kernels:
@@ -183,29 +205,21 @@ class SuppressionPosterior:
             self.kernel_weights = self.kernel_weights[keep]
 
     def decay_toward_prior(self, rate: float = 1e-5) -> None:
-        """Slow drift weight from learned kernels back toward the prior
-        kernel. Subtractive analog of additive `decay_toward_prior` — gentle
-        forgetting pressure что substrate's accumulated suppression pattern
-        relaxes если observations sparse / pathological.
+        """All kernel weights fade toward zero with rate per tick.
 
-        Implementation: scale all non-prior kernel weights toward zero;
-        prior kernel (closest to `_prior_centre`) holds its weight.
-        At rate=1e-5/tick @ 5Hz → half-life ~4h (matches BaddleAxisPosterior
-        decay semantics).
+        Subtractive paradigm: posteriors hold LEARNED inhibition. Without
+        reinforcing observations, learned suppression patterns fade back
+        toward uniform (empty bank = max-entropy default). No special
+        «prior kernel» к preserve — paradigm-clean: max-entropy IS the
+        prior.
+
+        At rate=1e-5/tick @ 5Hz → half-life ~4h. Pruning when weight
+        falls below 1e-3 (effectively zero contribution к inhibition).
         """
         if rate <= 0 or self.kernel_centres.size == 0:
             return
-        # Identify prior kernel (nearest к _prior_centre)
-        prior_idx = int(np.argmin(np.abs(self.kernel_centres - self._prior_centre)))
-        # Decay all OTHER weights toward zero (non-prior kernels fade)
-        decay_factor = 1.0 - rate
-        for i in range(self.kernel_weights.size):
-            if i == prior_idx:
-                continue
-            self.kernel_weights[i] *= decay_factor
-        # Prune kernels that decayed к negligible weight
+        self.kernel_weights = self.kernel_weights * (1.0 - rate)
         keep_mask = self.kernel_weights > 1e-3
-        keep_mask[prior_idx] = True  # always keep prior kernel
         if not keep_mask.all():
             self.kernel_centres = self.kernel_centres[keep_mask]
             self.kernel_weights = self.kernel_weights[keep_mask]
@@ -228,13 +242,12 @@ class SuppressionPosterior:
 
     @mean.setter
     def mean(self, value: float) -> None:
-        """Collapse kernel bank к a single dominant kernel at `value` —
-        paradigm-compatible shorthand для «substrate is now expecting this
-        position». Used by tests + intervention machinery (counter_wave
-        bias_offset). Equivalent semantically к «replace learned
-        inhibition pattern with one peaked at value»."""
+        """Collapse kernel bank к a single saturated kernel at `value` —
+        paradigm-compatible shorthand для «substrate has settled inhibition
+        pattern peaked at value». Used by intervention machinery + tests.
+        Weight = 1.0 (saturated — equivalent к «fully confident»)."""
         self.kernel_centres = np.array([float(value)])
-        self.kernel_weights = np.array([_INITIAL_PRIOR_WEIGHT])
+        self.kernel_weights = np.array([1.0])
 
     @property
     def variance(self) -> float:
@@ -317,11 +330,8 @@ class SuppressionPosterior:
 
     @classmethod
     def from_dict(cls, d: dict) -> "SuppressionPosterior":
-        centres = np.array(d.get("kernel_centres", [0.5]), dtype=float)
-        weights = np.array(
-            d.get("kernel_weights", [_INITIAL_PRIOR_WEIGHT]),
-            dtype=float,
-        )
+        centres = np.array(d.get("kernel_centres", []), dtype=float)
+        weights = np.array(d.get("kernel_weights", []), dtype=float)
         return cls(
             kernel_centres=centres,
             kernel_weights=weights,

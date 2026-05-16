@@ -14,37 +14,40 @@ from core.suppression_posterior import (
     SuppressionPosterior,
     _DEFAULT_KERNEL_WIDTH,
     _DEFAULT_MAX_KERNELS,
-    _FRESH_KERNEL_WEIGHT,
-    _INITIAL_PRIOR_WEIGHT,
+    _SATURATION_ALPHA,
 )
 
 
 # ── Construction ──────────────────────────────────────────────────────
 
 
-def test_default_construction_has_single_kernel():
+def test_default_construction_has_empty_bank():
+    """Cold start = empty kernel bank (subtractive paradigm: max-entropy
+    posterior unless observations create kernels). c.3 paradigm fix."""
     sp = SuppressionPosterior()
-    assert sp.kernel_count == 1
-    assert sp.kernel_centres[0] == 0.5
-    assert sp.kernel_weights[0] == _INITIAL_PRIOR_WEIGHT
+    assert sp.kernel_count == 0
     assert sp.evidence_count == 0
 
 
-def test_from_prior_uses_axis_prior_data():
-    """from_prior reads median_baddle.json via existing get_axis_prior."""
+def test_from_prior_reads_axis_prior_into_centre_width_reference():
+    """from_prior reads median_baddle.json — prior info carried в
+    `_prior_centre`/`_prior_width` references, NOT planted as kernel.
+    Subtractive paradigm: cold-start bank empty, prior = max-entropy."""
     sp = SuppressionPosterior.from_prior("gain")
     assert sp.axis_name == "gain"
-    assert sp.kernel_count == 1
-    # Width derived от prior variance, clamped к [0.05, 0.5]
+    assert sp.kernel_count == 0
     assert 0.05 <= sp.kernel_width <= 0.5
-    assert sp._prior_centre == sp.kernel_centres[0]
+    # Prior reference set for fallback mean / safe_ci_width
+    assert 0.0 <= sp._prior_centre <= 1.0
+    assert sp._prior_width > 0
 
 
-def test_from_prior_unknown_axis_uses_default_prior():
+def test_from_prior_unknown_axis_uses_default_prior_reference():
     sp = SuppressionPosterior.from_prior("nonexistent_axis_xyz")
-    # Default prior (0.5, 1.0) — sqrt(1) clamped к 0.5
-    assert sp.kernel_centres[0] == 0.5
-    assert sp.kernel_width == 0.5  # clamped
+    # Empty kernel bank; fallback prior reference 0.5, width clamped к 0.5
+    assert sp.kernel_count == 0
+    assert sp._prior_centre == 0.5
+    assert sp.kernel_width == 0.5  # clamped from sqrt(variance=1.0)
 
 
 # ── project: suppression strength at query ─────────────────────────────
@@ -126,32 +129,50 @@ def test_update_returns_false_when_no_sensor_matches_axis():
 
 
 def test_update_strengthens_nearest_kernel_when_close():
-    """Observation within merge tolerance → existing kernel strengthens."""
+    """Observation within merge tolerance → existing kernel strengthens
+    (saturating). Per c.3: weight bounded ≤ 1.0; growth = (1-w)·α per obs."""
     sp = SuppressionPosterior(
         kernel_centres=np.array([0.5]),
-        kernel_weights=np.array([1.0]),
+        kernel_weights=np.array([0.5]),
         kernel_width=0.2,
         axis_name="gain",
         _prior_centre=0.5,
         _prior_width=0.2,
     )
-    # Patch in fake aggregate function via direct _absorb call
     sp._absorb_observation(0.55)  # within merge tolerance (0.5 * 0.2 = 0.1)
     assert sp.kernel_count == 1  # no new kernel added
-    assert sp.kernel_weights[0] > 1.0  # weight increased
+    assert 0.5 < sp.kernel_weights[0] < 1.0  # weight increased, still saturating
 
 
 def test_update_adds_fresh_kernel_when_far():
-    """Observation beyond merge tolerance → new kernel added."""
+    """Observation beyond merge tolerance → new kernel added at α (one-
+    observation confidence). Per c.3 saturating semantic."""
     sp = SuppressionPosterior(
         kernel_centres=np.array([0.5]),
-        kernel_weights=np.array([1.0]),
+        kernel_weights=np.array([0.5]),
         kernel_width=0.2,
     )
     sp._absorb_observation(0.9)  # beyond merge tolerance
     assert sp.kernel_count == 2
     assert 0.9 in sp.kernel_centres
-    assert _FRESH_KERNEL_WEIGHT in sp.kernel_weights
+    # Fresh kernel weight = α (saturation alpha — one-obs confidence)
+    fresh_weight = sp.kernel_weights[sp.kernel_centres == 0.9][0]
+    assert math.isclose(fresh_weight, _SATURATION_ALPHA, rel_tol=1e-6)
+
+
+def test_kernel_weight_saturates_at_unity():
+    """Many merges at one centre → weight asymptotically → 1.0, never exceeds.
+    Bounded confidence by structure (paradigm: no magic accumulation)."""
+    sp = SuppressionPosterior(
+        kernel_centres=np.array([0.5]),
+        kernel_weights=np.array([0.0]),
+        kernel_width=0.2,
+    )
+    for _ in range(200):
+        sp._absorb_observation(0.5)
+    assert sp.kernel_count == 1
+    assert sp.kernel_weights[0] <= 1.0
+    assert sp.kernel_weights[0] > 0.99  # asymptotic к 1.0
 
 
 def test_update_caps_at_max_kernels():
@@ -238,7 +259,7 @@ def test_kernel_count_property_reports_bank_size():
 def test_decay_toward_prior_zero_rate_is_noop():
     sp = SuppressionPosterior(
         kernel_centres=np.array([0.5, 0.9]),
-        kernel_weights=np.array([1.0, 2.0]),
+        kernel_weights=np.array([0.8, 0.6]),
         _prior_centre=0.5,
     )
     w_before = sp.kernel_weights.copy()
@@ -246,28 +267,31 @@ def test_decay_toward_prior_zero_rate_is_noop():
     assert np.array_equal(sp.kernel_weights, w_before)
 
 
-def test_decay_toward_prior_fades_non_prior_kernels():
-    """Non-prior kernels lose weight; prior kernel held."""
+def test_decay_fades_all_kernels_equally():
+    """Per c.3 paradigm: ALL kernels fade toward zero (no special «prior
+    kernel» — max-entropy IS the prior). Learned suppression patterns
+    relax back к uniform if observations stop."""
     sp = SuppressionPosterior(
         kernel_centres=np.array([0.5, 0.9]),
-        kernel_weights=np.array([5.0, 2.0]),
+        kernel_weights=np.array([0.8, 0.6]),
         _prior_centre=0.5,
     )
     sp.decay_toward_prior(rate=0.1)
-    # Prior kernel (at 0.5) unchanged; other kernel (at 0.9) decayed
-    assert sp.kernel_weights[0] == 5.0  # prior held
-    assert sp.kernel_weights[1] < 2.0   # non-prior decayed
+    # Both kernels lose 10% — uniform decay (no preservation of prior centre)
+    assert math.isclose(sp.kernel_weights[0], 0.72, rel_tol=1e-6)
+    assert math.isclose(sp.kernel_weights[1], 0.54, rel_tol=1e-6)
 
 
 def test_decay_prunes_kernels_что_decayed_к_negligible():
-    """Kernels с weight < 1e-3 dropped — except prior kernel."""
+    """Kernels с weight < 1e-3 dropped — bank can become empty if all
+    kernels decay completely (max-entropy = empty bank)."""
     sp = SuppressionPosterior(
         kernel_centres=np.array([0.5, 0.9]),
-        kernel_weights=np.array([5.0, 0.0005]),
+        kernel_weights=np.array([0.8, 0.0005]),
         _prior_centre=0.5,
     )
     sp.decay_toward_prior(rate=0.1)
-    # Tiny kernel pruned, prior kernel kept
+    # Tiny kernel pruned; substantial one kept
     assert sp.kernel_count == 1
     assert sp.kernel_centres[0] == 0.5
 
@@ -296,10 +320,9 @@ def test_to_dict_round_trip_preserves_state():
 
 
 def test_from_dict_defaults_when_empty():
-    """Empty dict → defaults (don't crash)."""
+    """Empty dict → empty kernel bank (cold-start paradigm-clean default)."""
     sp = SuppressionPosterior.from_dict({})
-    assert sp.kernel_count == 1
-    assert sp.kernel_centres[0] == 0.5
+    assert sp.kernel_count == 0
     assert sp.axis_name == ""
 
 
@@ -311,23 +334,24 @@ def test_subtractive_paradigm_strong_inhibition_at_observed_locations():
     than project(0.3) — substrate has «learned» к suppress (= recognise)
     that region. Subtractive-paradigm sanity check."""
     sp = SuppressionPosterior(
-        kernel_centres=np.array([0.5]),
-        kernel_weights=np.array([1.0]),
+        kernel_centres=np.array([], dtype=float),
+        kernel_weights=np.array([], dtype=float),
         kernel_width=0.1,
     )
-    # Absorb many obs around 0.7
-    for _ in range(10):
+    for _ in range(20):
         sp._absorb_observation(0.7)
     assert sp.project(0.7) > sp.project(0.3)
 
 
 def test_kernel_centre_drifts_toward_observations_когда_strengthened():
-    """When merging close obs into existing kernel, centre nudges toward obs."""
+    """When merging close obs into existing kernel, centre nudges toward obs
+    weighted by saturating increment (1-w)·α."""
     sp = SuppressionPosterior(
         kernel_centres=np.array([0.5]),
-        kernel_weights=np.array([1.0]),
+        kernel_weights=np.array([0.1]),
         kernel_width=0.2,
     )
     sp._absorb_observation(0.55)  # within merge tolerance
-    # Old centre 0.5, new obs 0.55, weight 1+1=2 → new centre = 0.525
-    assert math.isclose(sp.kernel_centres[0], 0.525, rel_tol=1e-6)
+    # w_old=0.1, delta_w = (1-0.1)·α = 0.9·(1/30) = 0.03
+    # c_new = (0.1·0.5 + 0.03·0.55) / 0.13 = 0.0665/0.13 ≈ 0.5115
+    assert math.isclose(sp.kernel_centres[0], 0.5115, rel_tol=0.01)

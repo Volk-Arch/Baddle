@@ -742,14 +742,23 @@ Replaced `core/langevin.py` energy-minimisation step с denoising step
 
 ```
 additive (was):      du/dt = -∂E/∂u + σ·noise               (energy descent)
-subtractive (now):   du/dt = (baseline - u)·γ - g·∇i_θ(u)   (denoise + suppression
-                            + bias_force + σ·noise            push + intervention)
+subtractive (now):   du/dt = (baseline - u)·γ - ∇i_θ(u)    (denoise + inhibition
+                            + bias_force + σ·dW              push + intervention)
 ```
 
 `baseline` = max-entropy default (chem 0.5, aux 0.0). `∇i_θ` =
 gradient of suppression projected onto chem + aux axes. `γ` = denoise
-rate. `g` = `inhibition_gain` calibration knob (default 0.002 —
-stability margin для default prior kernels weight=5, width=0.2).
+rate. Math runs **unscaled** — no `inhibition_gain` magic knob.
+
+**Stability comes от structure (paradigm correction 2026-05-16):**
+- Cold-start posteriors EMPTY (no planted prior kernels). Substrate's
+  «default» = max-entropy uniform; observations create kernels.
+- Kernel weights SATURATE at 1.0 via `delta_w = (1-w)·α` updates
+  (α = 1/30, derived от CLT minimum). No magic accumulation.
+- Default kernel width 0.4 (axis-range-aware, replaces 0.2 sharp default).
+- Earlier ship had `inhibition_gain=0.002` ad-hoc multiplier hiding
+  unstable defaults — dropped, paradigm violation per
+  `feedback_auto_calibration_pattern`.
 
 **Hopfield coupling dropped** в chem-state SDE. Substrate's «free» chem
 dynamics no longer thread через `CouplingMatrix`; inhibition kernels
@@ -773,12 +782,14 @@ carry learned structure instead. `Substrate.couplings` still maintained
   rewritten к `test_denoising_step_preserves_finiteness`; +2 paradigm
   smokes (`relaxes_to_baseline`, `avoids_suppression_kernel`).
 
-**Calibration parameters (tune c.7):** `gamma`, `inhibition_gain`,
-kernel-update lr (`_STRENGTHEN_INCREMENT`), `baseline_chem/aux`.
+**Calibration parameters (tune c.7):** `gamma`, `sigma`, `kernel_width`
+defaults, saturation α (timescale params, не magic thresholds).
+`baseline_chem/aux` derived от axis bounds.
 
 **Done observation:** chem evolution stable 200+ tick continuous run,
-mean chem ≈ 0.51-0.55, std ≈ 0.02 (gentle exploration around baseline).
-Finite + no clamp-to-corner collapse.
+mean chem ≈ 0.49-0.53, std ≈ 0.01-0.02 (gentle exploration around
+baseline). Finite, F → 0 при empty posteriors (no inhibition pressure),
+no clamp-to-corner collapse.
 
 ### c.4 · Anchors → inhibition masks (~1-2 days)
 

@@ -25,6 +25,14 @@ inhibition kernels carry the learned structure instead. `Substrate.couplings`
 still maintained для Hebbian updates that feed cortical / wave layers; chem
 state evolution decouples от it.
 
+**No magic gain knob (paradigm correction 2026-05-16).** Earlier ship had
+`inhibition_gain` ad-hoc multiplier masking unstable defaults — pure tuning
+constant, paradigm violation per `feedback_auto_calibration_pattern`.
+Removed. Stability comes от structure: kernel weights saturate ≤ 1.0 в
+`SuppressionPosterior._absorb_observation`, default width 0.4 (axis range /
+~4), cold-start posteriors empty (no planted prior kernel). With these,
+math runs unscaled.
+
 **Body phases unchanged** — cos/sin slots evolved separately via
 `evolve_body_phases` (Kuramoto). Same as in additive frame.
 """
@@ -58,7 +66,6 @@ def denoising_step(
     rng: np.random.Generator | None = None,
     baseline_chem: np.ndarray | None = None,
     baseline_aux: np.ndarray | None = None,
-    inhibition_gain: float = 0.002,
 ) -> StateVector:
     """One Euler-Maruyama denoising step.
 
@@ -79,13 +86,6 @@ def denoising_step(
         rng: PRNG; defaults к `np.random.default_rng()`.
         baseline_chem: override max-entropy baseline для chem (5-vec).
         baseline_aux: override max-entropy baseline для aux (3-vec).
-        inhibition_gain: Langevin temperature on inhibition gradient.
-            Calibration knob — kernel widths × weights в SuppressionPosterior
-            don't carry а natural «unit» that matches chem-axis scale, so
-            scale here keeps dynamics in stable range. Tune в c.7 (live
-            calibration period). Default 0.002 keeps substrate stable
-            around baseline under default prior kernels (weight=5, width=0.2):
-            stability margin требует `gain × peak∂i/∂u < γ` → `gain < γ/250`.
     """
     if rng is None:
         rng = np.random.default_rng()
@@ -131,12 +131,12 @@ def denoising_step(
 
     new_chem = (
         state.chem
-        + (drift_chem - inhibition_gain * grad_i_chem + bias_chem) * dt
+        + (drift_chem - grad_i_chem + bias_chem) * dt
         + noise_chem
     )
     new_aux = (
         state.aux
-        + (drift_aux - inhibition_gain * grad_i_aux + bias_aux) * dt
+        + (drift_aux - grad_i_aux + bias_aux) * dt
         + noise_aux
     )
 

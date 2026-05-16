@@ -144,8 +144,10 @@ def test_persistence_round_trip(tmp_path):
 
 
 def test_posteriors_are_suppression_kernel_banks():
-    """After c.2: substrate posteriors are SuppressionPosterior, не
-    BaddleAxisPosterior. Has kernel_count + .mean compat properties."""
+    """After c.2-c.3: substrate posteriors are SuppressionPosterior, не
+    BaddleAxisPosterior. Cold-start = empty kernel bank (max-entropy);
+    `.mean` falls back к `_prior_centre` reference, `.variance` к
+    `_prior_width²`."""
     from api.runtime import Runtime
     from core.suppression_posterior import SuppressionPosterior
     rt = Runtime(auto_load=False)
@@ -153,7 +155,9 @@ def test_posteriors_are_suppression_kernel_banks():
                  "valence", "agency", "burnout"):
         p = rt.substrate.posteriors[name]
         assert isinstance(p, SuppressionPosterior)
-        assert p.kernel_count >= 1
+        # Cold-start empty bank — max-entropy default per c.3 paradigm fix
+        assert p.kernel_count == 0
+        # `.mean` falls back к prior centre reference (axis prior mean)
         assert 0.0 <= p.mean <= 1.0
         assert p.variance >= 0.0
 
@@ -236,20 +240,20 @@ def test_denoising_relaxes_to_baseline_under_no_inhibition():
 def test_denoising_avoids_suppression_kernel():
     """Paradigm sanity — kernel at chem-axis position repels state away
     (anti-attractor by structure). Per docs/fep-subtractive-derivation.md
-    § 2.2 (q ∝ exp(-i)) and § 4.2 (anti-attractor structural)."""
-    import math
+    § 2.2 (q ∝ exp(-i)) and § 4.2 (anti-attractor structural).
+
+    Uses saturated kernel (weight=1.0, structural max) с default width.
+    No magic gain knob — math runs unscaled."""
     from core.diffusion_dynamics import denoising_step
     from core.state_vector import CHEM_AXES, StateVector
     from core.suppression_posterior import SuppressionPosterior
     rng = np.random.default_rng(seed=11)
-    # Plant a single kernel at chem[0] = 0.6 (gain axis); state starts at 0.5.
-    # Drift toward baseline (0.5) is zero at chem[0]=0.5 → only the inhibition
-    # gradient (and noise) move state. Substrate should drift AWAY from 0.6.
+    # Plant saturated kernel at chem[0] = 0.6 (gain axis); state starts at 0.5.
     posteriors = {
         CHEM_AXES[0]: SuppressionPosterior(
             kernel_centres=np.array([0.6]),
-            kernel_weights=np.array([5.0]),
-            kernel_width=0.3,
+            kernel_weights=np.array([1.0]),  # saturated
+            kernel_width=0.4,                # default width
             axis_name=CHEM_AXES[0],
         ),
     }
@@ -261,8 +265,7 @@ def test_denoising_avoids_suppression_kernel():
     initial_dist = abs(state.chem[0] - 0.6)
     for _ in range(40):
         state = denoising_step(state, posteriors, gamma=0.5, dt=0.05,
-                               sigma=0.0, rng=rng, inhibition_gain=0.05)
-    # State should have moved further от kernel centre than start.
+                               sigma=0.0, rng=rng)
     final_dist = abs(state.chem[0] - 0.6)
     assert final_dist > initial_dist + 0.05, (
         f"expected state.chem[0] to drift away from 0.6; "
