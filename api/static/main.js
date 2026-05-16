@@ -1896,92 +1896,71 @@ function renderStatTiles(elId, rows) {
 // state poll. UI structure built once on init; updates touch only value
 // text (no re-render perf hit).
 
+// Each field can specify `range: {ok: [lo, hi]}` — value inside = green, outside = warn.
+// Multi-axis fmts like `pressure` apply ranges per-component.
 const DOMAINS_TREE = [
-  {id: 'kinematic', label: 'Kinematic', hint: 'raw state vector + coherence', fields: [
-    {key: 'tick', fmt: 'int'},
-    {key: 'ts', fmt: 'fix1'},
-    {key: 'chem', fmt: 'vec', labels: ['gain', 'hyst', 'aper', 'plast', 'damp']},
-    {key: 'aux', fmt: 'vec', labels: ['val', 'agen', 'burn']},
-    {key: 'body', fmt: 'vec'},
-    {key: 'coherence_R', fmt: 'fix3'},
-    {key: 'distinctness', fmt: 'fix3'},
-  ]},
-  {id: 'named', label: 'Named', hint: 'state name + horizon + q-factor', fields: [
+  // ── VITALS — glance-level «is substrate healthy?» (open by default) ──
+  {id: 'vitals', label: 'Vitals', hint: 'substrate health at a glance', open: true, fields: [
     {key: 'named_state', fmt: 'str'},
-    {key: 'balance', fmt: 'fix3'},
-    {key: 'aperture_radians', fmt: 'fix3'},
-    {key: 'q_factor', fmt: 'fix3'},
-    {key: 'horizon_state', fmt: 'str'},
-    {key: 'named_state_proximities', fmt: 'obj'},
-  ]},
-  {id: 'capacity', label: 'Capacity', hint: 'task-gate headroom', fields: [
-    {key: 'activity_zone', fmt: 'str'},
-    {key: 'activity_zone_rich', fmt: 'str'},
-    {key: 'capacity_pressure', fmt: 'obj'},
-  ]},
-  {id: 'frequency', label: 'Frequency', hint: 'HRV carrier regime + autonomic bands', fields: [
-    {key: 'frequency_regime', fmt: 'str'},
-    {key: 'frequency_proximities', fmt: 'obj'},
-    {key: 'hrv_surprise', fmt: 'fix3'},
+    {key: 'sync_regime', fmt: 'str'},
     {key: 'dominant_loop', fmt: 'str'},
-    {key: 'focus_residue', fmt: 'fix3'},
-    {key: 'hrv_bands', fmt: 'obj'},
+    {key: 'balance', fmt: 'fix3', range: {ok: [0.5, 1.5]}, spread: true},
+    {key: 'coherence_R', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spread: true},
+    {key: 'pattern_health', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spread: true},
+    {key: 'q_factor', fmt: 'fix3', range: {ok: [0.2, 1.0]}, spread: true},
+    {key: 'capacity_pressure', fmt: 'pressure', range: {ok: [0.0, 0.4], warnHigh: 0.7}},
   ]},
-  {id: 'precision', label: 'Precision map', hint: '4F · syndromes · balance scales', fields: [
+  // ── STATE — what substrate looks like right now (open by default) ──
+  {id: 'state', label: 'State', hint: 'chem profile + activity + cortical', open: true, fields: [
+    {key: 'chem', fmt: 'vec', labels: ['gain', 'hyst', 'aper', 'plast', 'damp']},
+    {key: 'activity_zone', fmt: 'str'},
+    {key: 'frequency_regime', fmt: 'str'},
+    {key: 'cortical', fmt: 'cortical'},
+    {key: 'clock', fmt: 'clock'},
+  ]},
+  // ── ACTIVITY — what's happening (open by default) ──
+  {id: 'activity', label: 'Activity', hint: 'recent events + curiosity + antenna', open: true, fields: [
+    {key: 'recent_events', fmt: 'count'},
+    {key: 'recent_interventions', fmt: 'count'},
+    {key: 'curiosity', fmt: 'curiosity'},
+    {key: 'antenna', fmt: 'antenna'},
+  ]},
+  // ── PERSONALITY — own widget, count only here ──
+  {id: 'personality', label: 'Personality radar', hint: '6 bipolar axes (own widget)', fields: [
+    {key: 'radar_scales', fmt: 'count'},
+  ]},
+  // ── DETAIL — collapsed by default ──
+  {id: 'detail', label: 'Detail', hint: 'posteriors · spectral · subsystem · raw vectors', fields: [
+    {key: 'posteriors', fmt: 'count'},
+    {key: 'named_state_proximities', fmt: 'obj'},
     {key: 'four_f_response', fmt: 'obj'},
     {key: 'syndrome_proximities', fmt: 'obj'},
     {key: 'balance_scales', fmt: 'count'},
-  ]},
-  {id: 'radar', label: 'Radar', hint: 'personality axes (6)', fields: [
-    {key: 'radar_scales', fmt: 'count'},
-  ]},
-  {id: 'posteriors', label: 'Posteriors', hint: 'Bayesian axes', fields: [
-    {key: 'posteriors', fmt: 'count'},
-  ]},
-  {id: 'origin', label: 'Origin / Horizon', hint: 'where am I looking', fields: [
+    {key: 'frequency_proximities', fmt: 'obj'},
+    {key: 'hrv_bands', fmt: 'obj'},
+    {key: 'hrv_surprise', fmt: 'fix3'},
+    {key: 'focus_residue', fmt: 'fix3'},
+    {key: 'aperture_radians', fmt: 'fix3'},
+    {key: 'distinctness', fmt: 'fix3'},
+    {key: 'horizon_state', fmt: 'str'},
     {key: 'origin', fmt: 'str'},
     {key: 'horizon', fmt: 'str'},
-  ]},
-  {id: 'events', label: 'Events', hint: 'recent wave + interventions', fields: [
-    {key: 'recent_events', fmt: 'count'},
-    {key: 'recent_interventions', fmt: 'count'},
-    {key: 'stuck_observation', fmt: 'objNullable'},
-  ]},
-  {id: 'quality', label: 'Quality', hint: 'pattern health + outcome', fields: [
-    {key: 'pattern_health', fmt: 'fix3'},
-    {key: 'outcome', fmt: 'obj'},
-  ]},
-  {id: 'antenna', label: 'Antenna', hint: 'long-period biological observer', fields: [
-    {key: 'antenna', fmt: 'obj'},
-  ]},
-  {id: 'regime', label: 'Regime', hint: 'R-C role + policy + cognition', fields: [
-    {key: 'sync_regime', fmt: 'str'},
-    {key: 'sync_regime_change_ts', fmt: 'fix1'},
-    {key: 'policy', fmt: 'obj'},
-    {key: 'cognition', fmt: 'obj'},
-  ]},
-  {id: 'counts', label: 'Subsystem counts', hint: 'graph · memory · dispatcher', fields: [
+    {key: 'spectral_body', fmt: 'obj'},
+    {key: 'spectral_cortical', fmt: 'obj'},
     {key: 'graph_nodes', fmt: 'int'},
     {key: 'phase_memory', fmt: 'int'},
     {key: 'dispatcher_signals', fmt: 'obj'},
     {key: 'counter_wave_active', fmt: 'int'},
-    {key: 'hrv_sim_enabled', fmt: 'bool'},
     {key: 'hrv_buffer', fmt: 'int'},
-  ]},
-  {id: 'curiosity', label: 'Curiosity', hint: 'explore drive', fields: [
-    {key: 'curiosity', fmt: 'obj'},
-  ]},
-  {id: 'cortical', label: 'Cortical', hint: 'N=64 resonator', fields: [
-    {key: 'cortical', fmt: 'obj'},
-  ]},
-  {id: 'clock', label: 'Clock', hint: 'substrate sense of time', fields: [
-    {key: 'clock', fmt: 'obj'},
-  ]},
-  {id: 'spectral_body', label: 'Spectral (body)', hint: 'FFT lens · breath/hr/typing VLF·LF·HF bands', fields: [
-    {key: 'spectral_body', fmt: 'obj'},
-  ]},
-  {id: 'spectral_cortical', label: 'Spectral (cortical)', hint: 'spatial FFT · N=64 phase ring', fields: [
-    {key: 'spectral_cortical', fmt: 'obj'},
+    {key: 'hrv_sim_enabled', fmt: 'bool'},
+    {key: 'aux', fmt: 'vec', labels: ['val', 'agen', 'burn']},
+    {key: 'body', fmt: 'vec'},
+    {key: 'outcome', fmt: 'obj'},
+    {key: 'policy', fmt: 'obj'},
+    {key: 'cognition', fmt: 'obj'},
+    {key: 'activity_zone_rich', fmt: 'obj'},
+    {key: 'tick', fmt: 'int'},
+    {key: 'ts', fmt: 'fix1'},
   ]},
 ];
 
@@ -2022,8 +2001,103 @@ function _mtreeFormat(val, fmt, labels) {
     }
     case 'objNullable':
       return val === null || val === undefined ? '∅' : _mtreeFormat(val, 'obj');
+    case 'pressure': {
+      // capacity_pressure { phys, affect, cogload } — compact glanceable.
+      if (!val || typeof val !== 'object') return '—';
+      return ['phys', 'affect', 'cogload'].map(k =>
+        `${k}:${(+val[k] || 0).toFixed(2)}`
+      ).join(' · ');
+    }
+    case 'cortical': {
+      if (!val || typeof val !== 'object') return '—';
+      const coh = (+val.coherence || 0).toFixed(2);
+      const ac = (+val.active_coherence || 0).toFixed(2);
+      return `coh:${coh} · active_coh:${ac} · units:${val.active_units}/${val.n_units}`;
+    }
+    case 'curiosity': {
+      if (!val || typeof val !== 'object') return '—';
+      const explore = val.should_explore ? '◉ explore' : '○ idle';
+      const score = (+val.score || 0).toFixed(2);
+      const idle = Math.round(+val.idle_seconds || 0);
+      return `score:${score} · idle:${idle}s · ${explore} · n:${val.explore_count || 0}`;
+    }
+    case 'antenna': {
+      if (!val || typeof val !== 'object') return '—';
+      const recent = val.recent || [];
+      const last = recent[0];
+      const tail = last ? ` · last: ${last.kind}` : '';
+      return `buf:${val.buffer_size} · obs:${recent.length}${tail}`;
+    }
+    case 'clock': {
+      if (val === null || val === undefined) return '—';
+      if (typeof val === 'string') return val;
+      if (typeof val === 'object') {
+        return Object.entries(val).map(([k, v]) => `${k}:${v}`).join(' · ');
+      }
+      return String(val);
+    }
     default: return String(val);
   }
+}
+
+
+function _mtreeRangeClass(val, field) {
+  // Returns 'is-ok' | 'is-warn' | 'is-bad' | '' для glance-level coloring.
+  if (val === null || val === undefined) return '';
+  if (!field.range) return '';
+  const r = field.range;
+  // Multi-component (pressure): worst-axis-wins.
+  if (field.fmt === 'pressure') {
+    if (typeof val !== 'object') return '';
+    let worst = 'is-ok';
+    for (const k of Object.keys(val)) {
+      const v = +val[k];
+      if (!Number.isFinite(v)) continue;
+      if (r.warnHigh && v >= r.warnHigh) return 'is-bad';
+      if (r.ok && (v < r.ok[0] || v > r.ok[1])) worst = 'is-warn';
+    }
+    return worst;
+  }
+  // Scalar: ok-range → green, outside → yellow.
+  const v = +val;
+  if (!Number.isFinite(v)) return '';
+  if (r.ok && v >= r.ok[0] && v <= r.ok[1]) return 'is-ok';
+  if (r.warnHigh && v >= r.warnHigh) return 'is-bad';
+  return 'is-warn';
+}
+
+// Map field key → field-config (for class lookup during render).
+const _MTREE_FIELD_CONFIG = (() => {
+  const m = {};
+  for (const d of DOMAINS_TREE) {
+    for (const f of d.fields) {
+      m[`${d.id}::${f.key}`] = f;
+    }
+  }
+  return m;
+})();
+
+
+// Rolling history per metric — for «spread over period» indicator
+// («разброс» per Igor's UI cleanup request). Last N polls; std appended
+// inline на numeric vitals → «0.52 ±0.03» = «substrate stable» / «±0.20» =
+// «volatile». Only tracked for fields that opt in via `spread: true`.
+const _MTREE_HISTORY = new Map();  // key → number[]
+const _MTREE_HISTORY_LEN = 30;     // ~30 polls @ 1Hz = 30s window
+
+function _trackSpread(key, val) {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return null;
+  let buf = _MTREE_HISTORY.get(key);
+  if (!buf) {
+    buf = [];
+    _MTREE_HISTORY.set(key, buf);
+  }
+  buf.push(val);
+  if (buf.length > _MTREE_HISTORY_LEN) buf.shift();
+  if (buf.length < 3) return null;  // не enough data
+  const mean = buf.reduce((a, b) => a + b, 0) / buf.length;
+  const variance = buf.reduce((a, b) => a + (b - mean) ** 2, 0) / buf.length;
+  return Math.sqrt(variance);
 }
 
 function _mtreeBuildOnce() {
@@ -2034,6 +2108,7 @@ function _mtreeBuildOnce() {
     const det = document.createElement('details');
     det.className = 'mtree-domain';
     det.dataset.domain = domain.id;
+    if (domain.open) det.open = true;
     const summary = document.createElement('summary');
     summary.innerHTML = `${domain.label} <span class="mtree-hint">${escapeHtml(domain.hint)}</span>`;
     det.appendChild(summary);
@@ -2047,6 +2122,7 @@ function _mtreeBuildOnce() {
       val.className = 'mtree-val' + (f.fmt === 'obj' || f.fmt === 'objNullable' ? ' is-obj' : '');
       val.dataset.field = f.key;
       val.dataset.fmt = f.fmt;
+      val.dataset.domain = domain.id;
       if (f.labels) val.dataset.labels = f.labels.join(',');
       val.textContent = '—';
       grid.appendChild(key);
@@ -2061,13 +2137,30 @@ function renderMetricsTree(s) {
   const root = document.getElementById('metrics-tree');
   if (!root || !s) return;
   _mtreeBuildOnce();
-  // Walk all value slots, fill from snapshot
+  // Walk all value slots, fill from snapshot + apply range coloring + spread.
   root.querySelectorAll('.mtree-val').forEach(el => {
     const key = el.dataset.field;
     const fmt = el.dataset.fmt;
+    const domain = el.dataset.domain;
     const labels = el.dataset.labels ? el.dataset.labels.split(',') : null;
-    const next = _mtreeFormat(s[key], fmt, labels);
+    const raw = s[key];
+    let next = _mtreeFormat(raw, fmt, labels);
+    const cfg = _MTREE_FIELD_CONFIG[`${domain}::${key}`];
+    // Spread indicator — rolling std over last ~30 polls for opt-in fields.
+    // Plain text, no HTML — keeps textContent simple + no escaping needed.
+    if (cfg && cfg.spread) {
+      const std = _trackSpread(`${domain}::${key}`, raw);
+      if (std !== null) {
+        next += ` ±${std.toFixed(3)}`;
+      }
+    }
     if (el.textContent !== next) el.textContent = next;
+    // Apply range-based glance class (strip prior, re-apply current).
+    if (cfg) {
+      el.classList.remove('is-ok', 'is-warn', 'is-bad');
+      const cls = _mtreeRangeClass(raw, cfg);
+      if (cls) el.classList.add(cls);
+    }
   });
 }
 

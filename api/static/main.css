@@ -2122,6 +2122,12 @@ main > section:hover { border: none; }
   font-size: 10px;
   line-height: 1.4;
 }
+/* Glance-level health indicators — range-based coloring для Vitals.
+   Per UI cleanup 2026-05-16 — substrate health «look and understand»
+   without parsing numbers. */
+.metrics-tree .mtree-val.is-ok   { color: #4ade80; }  /* in healthy range */
+.metrics-tree .mtree-val.is-warn { color: #fbbf24; }  /* outside ok range */
+.metrics-tree .mtree-val.is-bad  { color: #ef4444; }  /* past warn-high */
 @media (max-width: 760px) {
   .metrics-tree { grid-template-columns: 1fr; }
 }
