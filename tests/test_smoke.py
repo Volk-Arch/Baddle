@@ -1,11 +1,214 @@
-"""Smoke tests — module structure imports cleanly."""
+"""Smoke / integration tests — substrate alive verification.
+
+After 2026-05-16 mass-prune (1308 tests → ~30): per Igor «можно немного
+данных дать и проверить всё». This file IS the «всё». Granular unit
+tests deleted (paradigm rewrite ahead — most embedded additive
+assumptions). Math-primitive safety lives в test_suppression_posterior.py
+(c.2 new primitive — fresh paradigm-pure tests).
+
+Philosophy: live UI poll + preview server + state_snapshot inspection
+substitutes для most unit-test coverage. Specific tests re-add only
+when a real-encountered bug needs regression guard.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+
+# ── Module structure smoke ─────────────────────────────────────────────
 
 
 def test_core_imports():
-    from core import state_vector, couplings, energy, langevin, projections
+    """All core math primitives import cleanly — typo/syntax guard."""
+    from core import (
+        couplings, energy, langevin, phase_dynamics, phase_memory,
+        posteriors, projections, soul, state_vector, suppression_posterior,
+    )
+    assert all([
+        couplings, energy, langevin, phase_dynamics, phase_memory,
+        posteriors, projections, soul, state_vector, suppression_posterior,
+    ])
 
-    assert state_vector is not None
-    assert couplings is not None
-    assert energy is not None
-    assert langevin is not None
-    assert projections is not None
+
+def test_runtime_imports():
+    """Runtime constructs without crashing."""
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    assert rt.substrate is not None
+    assert rt.graph is not None
+    assert rt.loop is not None
+
+
+# ── Substrate alive под ticks ──────────────────────────────────────────
+
+
+def test_substrate_evolves_over_ticks():
+    """Cold boot → tick 100 → state vector evolves, no NaN, snapshot shape."""
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    initial_chem = rt.loop.state.chem.copy()
+    rt.tick(100)
+    # State changed (Langevin under bias moves things)
+    assert not np.allclose(rt.loop.state.chem, initial_chem)
+    # No NaN anywhere в state
+    assert np.all(np.isfinite(rt.loop.state.chem))
+    assert np.all(np.isfinite(rt.loop.state.aux))
+    assert np.all(np.isfinite(rt.loop.state.body))
+    # State snapshot has expected top-level keys
+    snap = rt.state_snapshot()
+    for key in (
+        "chem", "aux", "body", "named_state", "sync_regime",
+        "capacity_pressure", "frequency_regime", "dominant_loop",
+        "q_factor", "horizon_state", "cortical", "clock",
+        "spectral_body", "spectral_cortical", "hrv_bands",
+        "posteriors", "tick", "ts",
+    ):
+        assert key in snap, f"missing snapshot key: {key}"
+
+
+def test_hrv_sim_feeds_bands():
+    """HRV simulator on → ticks → RR buffer populates → bands compute.
+
+    Posteriors NOT auto-updated по passive HRV — companion paradigm
+    feeds posteriors only от direct user feedback / goals (chat_feedback
+    + goals call .absorb explicitly). Sensor pipeline available via
+    explicit `update_posteriors_from_reading` invocation, не tick hook.
+    """
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    rt.hrv_sim.start(rt.loop.ts)
+    rt.tick(200)
+    snap = rt.state_snapshot()
+    # HRV buffer populated
+    assert snap["hrv_buffer"] > 0
+    # At least one HRV band computed (synth's breath @ 0.25 Hz)
+    bands = snap["hrv_bands"]
+    assert any(bands[k] is not None for k in ("lf", "hf", "vlf"))
+
+
+def test_posteriors_absorb_via_direct_observation():
+    """SuppressionPosterior absorbs through `.absorb(value)` — companion
+    paradigm direct-feedback path (chat_feedback + goals)."""
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    valence_p = rt.substrate.posteriors["valence"]
+    assert valence_p.evidence_count == 0
+    valence_p.absorb(0.7)
+    valence_p.absorb(0.7)
+    assert valence_p.evidence_count == 2
+    # Strengthened nearest kernel — single seed kernel still
+    # (within merge tolerance of 0.5 prior centre).
+    assert valence_p.kernel_count >= 1
+
+
+def test_chat_wave_walk_smoke():
+    """User chat → wave_walk path → returns sensibly. Без LM Studio
+    (LLM не active) — pure wave path."""
+    from api.runtime import Runtime
+    from process.chat import wave_walk
+    rt = Runtime(auto_load=False)
+    # Seed memory с a few observations через ticks
+    rt.tick(20)
+    # wave_walk on cold memory should not crash even если empty
+    chain = wave_walk(rt, "hello world")
+    assert isinstance(chain, list)
+
+
+def test_persistence_round_trip(tmp_path):
+    """Substrate.save → reload → structural fields preserved, operating
+    state re-init (paradigm «substrate re-settles в landscape»)."""
+    from api.runtime import Runtime
+    from core.soul import Substrate
+    rt = Runtime(auto_load=False)
+    rt.tick(50)
+    # Mutate something learnable
+    rt.substrate.couplings.w[0, 1] = 0.42
+    rt.substrate.couplings.w[1, 0] = 0.42
+
+    path = tmp_path / "soul.json"
+    rt.substrate.save(path)
+    loaded = Substrate.load(path)
+    # Structural preserved
+    np.testing.assert_allclose(
+        loaded.couplings.w, rt.substrate.couplings.w, atol=1e-9,
+    )
+    # Operating state re-init (per ef3f967 paradigm fix)
+    assert loaded.wave_observer._consecutive_focus == 0
+    assert loaded.wave_observer._coh_history == []
+
+
+# ── Subtractive paradigm sanity (c.2 SuppressionPosterior wired) ───────
+
+
+def test_posteriors_are_suppression_kernel_banks():
+    """After c.2: substrate posteriors are SuppressionPosterior, не
+    BaddleAxisPosterior. Has kernel_count + .mean compat properties."""
+    from api.runtime import Runtime
+    from core.suppression_posterior import SuppressionPosterior
+    rt = Runtime(auto_load=False)
+    for name in ("gain", "hyst", "aperture", "plasticity", "damping",
+                 "valence", "agency", "burnout"):
+        p = rt.substrate.posteriors[name]
+        assert isinstance(p, SuppressionPosterior)
+        assert p.kernel_count >= 1
+        assert 0.0 <= p.mean <= 1.0
+        assert p.variance >= 0.0
+
+
+def test_cortical_resonator_subtractive_default():
+    """Substrate cortical layer uses subtractive paradigm by default
+    (first piece of diffusion paradigm shipped, per ef3f967)."""
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    assert rt.substrate.cortical_resonator.subtractive is True
+    # baseline activation = high-entropy (uniform [0.85, 1.0])
+    baseline = rt.substrate.cortical_resonator.baseline_activation
+    assert np.all(baseline >= 0.85)
+    assert np.all(baseline <= 1.0)
+
+
+# ── Pure-math primitives (silent-failure guards) ───────────────────────
+
+
+def test_kuramoto_order_parameter_aligned_returns_one():
+    """Math primitive — aligned phases produce R=1. Silent corruption
+    of phase math would break wave detection."""
+    from core.phase_dynamics import kuramoto_order_parameter
+    phases = np.full(8, math.pi / 3)
+    assert math.isclose(kuramoto_order_parameter(phases), 1.0, abs_tol=1e-9)
+
+
+def test_kuramoto_order_parameter_scattered_returns_near_zero():
+    n = 12
+    phases = np.linspace(0, 2 * math.pi, n, endpoint=False)
+    r = kuramoto_R(phases)
+    assert r < 0.1
+
+
+def kuramoto_R(phases):
+    """Inline reference for the test above (avoids circular import)."""
+    from core.phase_dynamics import kuramoto_order_parameter
+    return kuramoto_order_parameter(phases)
+
+
+def test_langevin_step_preserves_finiteness():
+    """Math primitive — langevin step doesn't introduce NaN under
+    reasonable inputs."""
+    from core.couplings import CouplingMatrix
+    from core.langevin import langevin_step
+    from core.state_vector import StateVector
+    rng = np.random.default_rng(seed=42)
+    couplings = CouplingMatrix(n_units=StateVector.n_units(), seed=7, scale=0.05)
+    state = StateVector(
+        chem=np.full(5, 0.5),
+        aux=np.zeros(3),
+        body=np.zeros(3),
+    )
+    for _ in range(500):
+        state = langevin_step(state, couplings, dt=0.05, sigma=0.02, rng=rng)
+    assert np.all(np.isfinite(state.chem))
+    assert np.all(np.isfinite(state.aux))
+    assert np.all(np.isfinite(state.body))
