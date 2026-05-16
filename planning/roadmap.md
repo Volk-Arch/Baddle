@@ -100,16 +100,23 @@ Below items expose / leverage that property — **не new capability**.
       action score. Removes threshold gates, makes routing emerge от
       substrate's competitive activation. Substrate's «mood» chooses
       action paradigm-cleanly.
-- [ ] **Adaptive convergence — drop fixed iteration caps** (~3-4ч) —
-      replace `pump.depth=15`, `scout.max_iterations=15`,
-      `scout.max_consecutive_fail=3`, `consolidate.max_iterations=10`
-      с «stop when relevant signal stops changing» (dE/dt < ε pattern).
-      Per loop, track substrate signal над last K iterations (rolling),
-      compute gradient std, stop when |Δ| < some structural ε (e.g.,
-      derived от signal's own rolling σ — adaptive 2σ-style). Same
-      pattern as `cognitive_engine.STALL_DELTA` уже paradigm-clean но
-      isolated. Apply uniformly. Per `feedback_auto_calibration_pattern`:
-      identity-before-CLT, adaptive after.
+- [x] **Adaptive convergence — drop fixed iteration caps** — DONE
+      2026-05-16. New `PlateauDetector` в `core/suppression_posterior.py`:
+      rolling window + structural ε = `_SATURATION_ALPHA` (≈ 0.033, CLT-
+      derived). Applied uniformly:
+      - `scout.scout_until_no_novelty`: replaces `max_consecutive_fail=3`
+        magic с PlateauDetector watching success/fail signal — saturation
+        detected когда last 4 attempts uniformly failed.
+      - `pump.pump_node`: adds adaptive novelty-plateau stop on top of
+        existing redundancy_threshold (early-exit when novelty stopped
+        changing, не только при near-duplicate).
+      - `cognitive_engine.is_converged`: replaces `STALL_LIMIT=3` +
+        `STALL_DELTA=0.015` magic с PlateauDetector on avg_confidence
+        history.
+      Iteration caps (`pump.depth=15`, `scout.max_iterations=15`,
+      `consolidate.max_iterations=10`) retained как safety nets,
+      documented as such. Consolidate already had natural stop («no
+      clusters returned») — kept.
 - [ ] **Phase-space visualization** (~6-8ч · Habr-demo material) —
       visualize substrate's chem trajectory + kernel attractor structure.
       Components: 2D/3D projection of 5-D chem state (PCA or UMAP, slow

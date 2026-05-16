@@ -17,7 +17,9 @@ import numpy as np
 from adapters.text import TextEncoder
 from core.soul import Substrate
 from core.state_vector import StateVector
-from core.suppression_posterior import HALF_SATURATED, NEAR_SATURATED
+from core.suppression_posterior import (
+    HALF_SATURATED, NEAR_SATURATED, PlateauDetector,
+)
 from memory.graph import ActionGraph, cosine_similarity
 
 from .llm_gateway import LLMGateway
@@ -46,6 +48,10 @@ def pump_node(
     if initial is None or not initial.text:
         return new_ids
 
+    # Adaptive convergence — track novelty signal (1 − similarity к
+    # graph). Plateau detector stops pump когда novelty stopped changing
+    # (LLM producing nodes that cluster). `depth` retained as safety cap.
+    novelty_plateau = PlateauDetector(window=3)
     for step in range(depth):
         current = graph.get_node(current_id)
         if current is None or not current.text:
@@ -70,10 +76,17 @@ def pump_node(
         if not response:
             break
 
-        # Redundancy gate — stop if LLM repeats себя
+        # Redundancy gate — stop immediately if LLM repeats себя.
         new_emb = encoder.encode(response)
         similar = graph.retrieve_similar(new_emb, top_k=1, min_similarity=0.0)
         if similar and similar[0][1] > redundancy_threshold:
+            break
+
+        # Adaptive plateau — stop early if novelty stopped changing
+        # (LLM producing predictable variation, не genuine elaboration).
+        novelty = 1.0 - (similar[0][1] if similar else 0.0)
+        novelty_plateau.observe(novelty)
+        if novelty_plateau.plateau():
             break
 
         new_id = encoder.to_graph_node(

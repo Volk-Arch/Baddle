@@ -215,10 +215,12 @@ def check_p4_magic_count() -> dict:
     # Operational (small tolerances, caps)
     operational = [
         ("generator.stuck_variance_threshold", 0.001, "small numerical floor"),
-        ("cognitive_engine.STALL_DELTA", 0.015, "convergence tolerance"),
         ("long_period_observer.drift_threshold", 0.15, "identity-before-CLT fallback"),
         ("long_period_observer.balance_drift_threshold", 0.3, "identity-before-CLT fallback"),
     ]
+    # Note: cognitive_engine.STALL_DELTA + STALL_LIMIT replaced by
+    # PlateauDetector с ε = _SATURATION_ALPHA (≈ 0.033). Same paradigm
+    # pattern uniformly applied к scout + pump + cognitive_engine.
 
     print(f"  Paradigm classification thresholds:  {len(paradigm)}  ← target ≤ 5")
     print(f"  Domain calibration constants:        {len(domain)}")

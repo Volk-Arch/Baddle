@@ -61,6 +61,47 @@ NEAR_SATURATED = 1.0 - (1.0 - _SATURATION_ALPHA) ** (3 * CLT_MIN_EVIDENCE)
 
 
 @dataclass
+class PlateauDetector:
+    """Adaptive convergence — «stop when signal stops changing».
+
+    Tracks values в rolling window. Plateau detected when window is full
+    AND value range (max − min) falls below structural ε. Default ε =
+    `_SATURATION_ALPHA` (≈ 0.033) — «one CLT-step worth of change»; if
+    signal stays within this band for `window` observations, it's stopped
+    meaningfully moving.
+
+    Replaces fixed iteration counters (`max_consecutive_fail = 3`,
+    `STALL_LIMIT = 3` + `STALL_DELTA = 0.015` etc.) с paradigm-clean
+    adaptive stop condition per `feedback_auto_calibration_pattern`.
+
+    Usage:
+        det = PlateauDetector(window=4)
+        for step in range(max_safety_cap):
+            value = compute_signal()
+            det.observe(value)
+            if det.plateau():
+                break  # signal converged early
+    """
+    window: int = 4
+    epsilon: float = _SATURATION_ALPHA
+    _history: list = field(default_factory=list)
+
+    def observe(self, value: float) -> None:
+        self._history.append(float(value))
+        if len(self._history) > self.window:
+            self._history.pop(0)
+
+    def plateau(self) -> bool:
+        """True когда window full AND range < ε."""
+        if len(self._history) < self.window:
+            return False
+        return max(self._history) - min(self._history) < self.epsilon
+
+    def reset(self) -> None:
+        self._history.clear()
+
+
+@dataclass
 class SuppressionPosterior:
     """Kernel-bank posterior — subtractive-paradigm posterior (workstream c.2-c.3).
 

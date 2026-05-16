@@ -41,7 +41,9 @@ from typing import Any, Callable
 
 from memory.graph import ActionGraph, Node
 
-from core.suppression_posterior import HALF_SATURATED, MOSTLY_SATURATED
+from core.suppression_posterior import (
+    HALF_SATURATED, MOSTLY_SATURATED, PlateauDetector,
+)
 
 from .thought_tools import elaborate, rephrase, smartdc, think
 
@@ -55,8 +57,9 @@ REFINABLE_TYPES = ("hypothesis", "thought")
 # = «substrate has mostly converged on this set of beliefs».
 CONVERGENCE_THRESHOLD = MOSTLY_SATURATED  # ≈ 0.87 — substrate mostly converged
 CONVERGENCE_MIN_NODES = 3                  # domain: need ≥ 3 thoughts
-STALL_LIMIT = 3                            # operational: iterations of flat avg
-STALL_DELTA = 0.015                        # operational: «flat» tolerance
+# STALL plateau via `PlateauDetector` (window=3, ε = saturation alpha).
+# Replaces `STALL_LIMIT=3` + `STALL_DELTA=0.015` magic with structural
+# adaptive convergence per `feedback_auto_calibration_pattern`.
 
 # Router thresholds.
 BUDGET_PRESSURE = MOSTLY_SATURATED         # pressure ≥ mostly-saturated → stop
@@ -252,14 +255,14 @@ def execute(
 def is_converged(thought: Thought, graph: ActionGraph) -> tuple[bool, str]:
     """V1 execute_deep convergence — confidence plateau «пока не сойдётся».
 
-    Converged when the average confidence of the thought's refinable nodes
-    crosses CONVERGENCE_THRESHOLD (≥ CONVERGENCE_MIN_NODES present), OR when
-    it stalls — flat (≤ STALL_DELTA spread) across the last STALL_LIMIT
-    iterations. The hard max_iter cap is enforced by hybrid_think.
+    Converged when avg confidence of thought's refinable nodes crosses
+    `CONVERGENCE_THRESHOLD` (≥ `CONVERGENCE_MIN_NODES` present), OR
+    `PlateauDetector` detects stall (recent avg_confidence values within
+    ε = `_SATURATION_ALPHA` band). Hard max_iter cap enforced by hybrid_
+    think.
 
-    Reads `thought.history`, which must already include the current
-    iteration's `avg_confidence` — call AFTER appending it.
-    Returns (converged, reason).
+    Reads `thought.history`; must already include the current iteration's
+    `avg_confidence`. Returns (converged, reason).
     """
     nodes = _refinable_nodes(thought, graph)
     if len(nodes) < CONVERGENCE_MIN_NODES:
@@ -267,14 +270,13 @@ def is_converged(thought: Thought, graph: ActionGraph) -> tuple[bool, str]:
     avg_conf = sum(n.confidence for n in nodes) / len(nodes)
     if avg_conf >= CONVERGENCE_THRESHOLD:
         return True, "confidence_converged"
-    recent = [
-        h["avg_confidence"] for h in thought.history[-STALL_LIMIT:]
-        if "avg_confidence" in h
-    ]
-    if (
-        len(recent) >= STALL_LIMIT
-        and (max(recent) - min(recent)) <= STALL_DELTA
-    ):
+    # Adaptive plateau check — replaces STALL_LIMIT=3 + STALL_DELTA=0.015
+    # magic с structural ε derived от saturation math.
+    detector = PlateauDetector(window=3)
+    for h in thought.history:
+        if "avg_confidence" in h:
+            detector.observe(h["avg_confidence"])
+    if detector.plateau():
         return True, "stall"
     return False, ""
 

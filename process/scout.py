@@ -19,7 +19,7 @@ import numpy as np
 from adapters.text import TextEncoder
 from core.soul import Substrate
 from core.state_vector import StateVector
-from core.suppression_posterior import HALF_SATURATED
+from core.suppression_posterior import HALF_SATURATED, PlateauDetector
 from memory.graph import ActionGraph, cosine_similarity
 
 from .llm_gateway import LLMGateway
@@ -33,32 +33,36 @@ def scout_until_no_novelty(
     state: StateVector,
     novelty_threshold: float = HALF_SATURATED,
     max_iterations: int = 15,
-    max_consecutive_fail: int = 3,
     seed_pool_size: int = 20,
     rng: random.Random | None = None,
 ) -> list[int]:
     """V1-style convergence: repeatedly call scout() until LLM saturates.
 
-    Stops после `max_consecutive_fail` consecutive iterations с no novelty
-    OR `max_iterations` reached. Каждый successful scout adds к pool,
-    making subsequent attempts richer. Returns list of new node ids.
+    Stops early via `PlateauDetector` watching success/fail signal —
+    plateau когда last few attempts uniformly failed (success rate
+    stopped changing). `max_iterations` retained as safety cap.
+
+    Каждый successful scout adds к pool, making subsequent attempts
+    richer. Returns list of new node ids.
     """
     new_ids: list[int] = []
-    consecutive_fail = 0
+    # Adaptive convergence — track recent success/fail (1.0 / 0.0).
+    # Plateau (window=4) detects «success rate stopped changing» — typically
+    # when LLM saturates и last 4 attempts all returned None (range 0).
+    plateau = PlateauDetector(window=4)
     for _ in range(max_iterations):
         nid = scout(
             graph, encoder, llm_gateway, substrate, state,
             novelty_threshold=novelty_threshold,
-            n_attempts=1,  # single inner try per iteration
+            n_attempts=1,
             seed_pool_size=seed_pool_size, rng=rng,
         )
-        if nid is None:
-            consecutive_fail += 1
-            if consecutive_fail >= max_consecutive_fail:
-                break
-        else:
-            consecutive_fail = 0
+        plateau.observe(0.0 if nid is None else 1.0)
+        if nid is not None:
             new_ids.append(nid)
+        if plateau.plateau() and (nid is None):
+            # Window of uniform results AND current is failure → saturated.
+            break
     return new_ids
 
 
