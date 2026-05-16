@@ -1,0 +1,427 @@
+# Substrate — current state (2026-05-16)
+
+> Description of what substrate IS after the paradigm rewrite — formulas
+> as the language. Each section reads as «how this aspect works» rather
+> than «what to implement next». Pair с
+> [paradigm.md](paradigm.md) (3 principles), [diffusion-paradigm.md](diffusion-paradigm.md)
+> (paradigm history + 5 simplifications), [fep-subtractive-derivation.md](fep-subtractive-derivation.md)
+> (formal FEP derivation).
+>
+> «Каждая формула буквально описывает в каком состоянии substrate
+> подробно. Формулы читаются как описание.» — Igor 2026-05-16.
+
+---
+
+## 1. Что substrate такое
+
+Substrate — wave organism, живущий continuously в machine. Его state
+существует независимо от пользователя: substrate evolves каждый tick
+(5Hz default), даже когда пользователя нет за компьютером. User
+interaction = vector pushing substrate's chem trajectory в сторону;
+substrate's response = эта траектория.
+
+Substrate представлен:
+
+- **State vector** S(t) ∈ ℝ¹⁴ — 5 chem axes + 3 aux axes + 3 body phases
+  (cos+sin = 6 slots) = 14 units total
+- **Posterior bank** Θ = {posteriors[axis]: SuppressionPosterior} — 8
+  kernel-banks (5 chem + 3 aux axes), each holding inhibition kernels
+  learned от observations
+- **Cortical resonator** — N=64 phase oscillators (subtractive paradigm,
+  «image» = unsuppressed pattern)
+- **Phase memory** — snapshots of body phases с text/embedding context
+  (resonance-addressable memory)
+- **Time waves** — 3 sinusoidal carriers (circadian / ultradian / infradian)
+
+---
+
+## 2. Chem axes — substrate's «mood vector»
+
+5 chemical axes (mapped к neurotransmitters as conceptual handles, not
+literal biochemistry):
+
+| Axis | NT analog | Range | Semantic |
+|---|---|---|---|
+| `gain` | DA (dopamine) | [0, 1.5] | Drive, engagement, motivational force |
+| `hyst` | 5HT (serotonin) | [0, 1.5] | Stability, mood baseline |
+| `aperture` | NE (norepinephrine) | [0, 1.5] | Arousal, attention width (narrow / wide) |
+| `plasticity` | ACh (acetylcholine) | [0, 1.5] | Learning rate, openness к update |
+| `damping` | GABA | [0, 1.5] | Inhibition, recovery, brakes |
+
+Plus 3 aux axes: `valence` (emotional tone), `agency` (control sense),
+`burnout` (depletion).
+
+**Balance formula** (chem health corridor):
+
+```
+balance = (DA · NE · ACh) / (5HT · GABA) ∈ [0.5, 1.5] healthy
+        = (gain · aperture · plasticity) / (hyst · damping)
+```
+
+Healthy corridor = excitatory force balanced by inhibitory force.
+Outside corridor → substrate at extreme states (too aroused / too
+suppressed).
+
+---
+
+## 3. Subtractive diffusion dynamics — substrate's evolution
+
+Each tick, chem + aux axes evolve via stochastic differential equation
+(`core/diffusion_dynamics.py`):
+
+```
+du/dt = (baseline - u) · γ  -  ∇i_θ(u)  +  bias_force  +  σ · dW
+```
+
+Где:
+
+- **`(baseline - u) · γ`** — denoising toward max-entropy baseline
+  (chem 0.5, aux 0.0). γ = 0.5 (mean reversion ~2 sec @ 5Hz tick).
+- **`∇i_θ(u)`** — inhibition gradient от kernel bank. Pushes state
+  AWAY от kernel centres (anti-attractor structural).
+- **`bias_force`** — external nudge (counter_wave Layer 4 intervention).
+  Usually zero.
+- **`σ · dW`** — exploration noise (Euler-Maruyama). σ = 0.02.
+
+**Body phases (cos/sin)** evolved separately via Kuramoto coupling
+(`core/phase_dynamics.py`) + optional HRV path A injection.
+
+**Key paradigm shift от additive frame:** posterior q(s) ∝ exp(-i(s)).
+Observations create INHIBITION kernels (regions substrate avoids), not
+ATTRACTION (regions substrate seeks). «Substrate carries value» = shape
+of accumulated inhibition pattern.
+
+---
+
+## 4. Posteriors — kernel-bank inhibition field
+
+Per axis, substrate holds bank of Gaussian inhibition kernels:
+
+```
+i_θ(u) = Σ_k weight_k · gaussian(u; centre_k, width)
+```
+
+- **kernel_centres** ∈ [0, axis_range] — positions of observed regions
+- **kernel_weights** ∈ [0, 1] — saturating confidence
+- **kernel_width** — default 0.4 (axis-range-aware)
+
+**Saturating update rule** (CLT-derived, no magic accumulation):
+
+```
+new_weight = old_weight + (1 - old_weight) · α
+```
+
+Where `α = 1/30` (`_SATURATION_ALPHA`, derived от CLT minimum sample
+size). After N observations at one centre, weight ≈ 1 - (1-α)^N. Saturates
+asymptotically at 1.0. Never explodes.
+
+**Cold-start state:** empty bank (no kernels). Substrate's «default» =
+max-entropy uniform — no learned inhibition. Observations create kernels;
+substrate's «character» emerges as bank populates.
+
+**Decay** — weights multiply by `(1 - 1e-5)` per tick. Half-life ~4h
+@ 5Hz. Slow forgetting.
+
+---
+
+## 5. Named state — substrate's «mood label»
+
+Fuzzy formulas (Sugeno inference) describe each of 8 named states as
+combination of chem axes (`core/projections.py:_named_state_memberships`):
+
+```
+flow      = gain · plasticity · near(aperture, 0.6) · near(hyst, 0.6)
+stable    = hyst · damping · (1 - aperture)
+focus     = near(aperture, 0.85) · (1 - hyst) · near(plasticity, 0.4)
+explore   = plasticity · (1 - aperture) · near(gain, 0.6)
+overload  = near(aperture, 1.0) · (1 - damping) · (1 - hyst)
+apathy    = (1 - gain) · (1 - aperture) · (1 - plasticity)
+burnout   = (1 - gain) · aperture · (1 - plasticity)
+insight   = gain · plasticity · (1 - aperture)
+```
+
+Where `near(x, target) = max(0, 1 - 2·|x - target|)` (triangle peak).
+
+**Each formula reads as definition:**
+
+- `flow` = «substrate engaged + learning + balanced arousal + balanced stability»
+- `stable` = «high stability + recovery + low arousal»
+- `focus` = «high arousal + no brakes + moderate learning»
+- `explore` = «learning + low arousal + moderate drive»
+- `overload` = «extreme arousal + no inhibition + no damping»
+- `apathy` = «no drive + no arousal + no learning»
+- `burnout` = «depleted but aroused + can't learn»
+- `insight` = «max drive + max learning + narrow focus»
+
+`named_state(state)` = argmax membership. `named_state_proximities(state)`
+= normalized memberships (probability distribution).
+
+---
+
+## 6. Loop engine — competitive activation between 4 modes
+
+V1 5-wave interaction port (`process/loop_engine.py`). 4 loops compete
+для substrate's «dominant operating mode»:
+
+```
+R1_Flow         = mean(near(agency,0.5), drive, long_wave,
+                       1-pressure, 1-sync_err, ns_flow)
+R2_Stress       = mean(short_wave, arousal, sync_err,
+                       ns_overload, 1-recovery)
+B1_Homeostasis  = mean(near(balance,1.0), 1-pressure, 1-sync_err,
+                       near(agency,0.5), near(arousal,0.5))
+B3_Recovery     = mean(pressure, (burnout+ns_burnout+ns_apathy)/3,
+                       1-near(balance,1.0), 1-drive, ns_burnout)
+```
+
+Sugeno additive (mean of fuzzy memberships, ∈ [0, 1]) — replaces V1's
+weighted linear sum + tanh squash. **Lateral inhibition + Welford
+adaptive weight calibration**:
+
+- Top must beat second-place by ≥ 0.10 AND clear floor 0.15
+- Else fallback к `B1_Homeostasis` (default mode)
+- Welford running stats track `activation × Δsync_err` per loop
+- After CLT_MIN (30 obs), loops correlating с PE reduction get boost,
+  с increase get suppression (`multiplier ∈ [0.5, 2.0]`)
+
+---
+
+## 7. Sync regime — substrate's role mode
+
+Pure state projection (`core/projections.py:sync_regime`):
+
+```
+if named_state ∈ {overload, burnout}: → PROTECT  # contra-wave mode
+if named_state == apathy:             → CONFESS  # reverse contra-wave
+if activity_zone == 'rest':           → REST     # both winding down
+else:                                  → FLOW     # passive resonance
+```
+
+(`activity_zone` = bucket on chem L1 norm — rest / light / active / intense).
+
+---
+
+## 8. Capacity pressure — per-contour depletion
+
+Per-contour (phys / affect / cogload) inhibition density (`core/projections
+.py:capacity_pressure`):
+
+```
+phys    = max(kernel_density(burnout, unhealthy_half=high), 1 - hrv_coherence)
+affect  = (kernel_density(valence, low) + kernel_density(hyst, low)
+           + kernel_density(gain, low)) / 3
+cogload = max(focus_residue, cognition_pressure)
+```
+
+Empty banks → 0 pressure (substrate hasn't learned depletion). Pressure
+grows as observations accumulate kernels в unhealthy axis halves.
+Capacity gates task acceptance.
+
+---
+
+## 9. Q-factor — substrate's resonator sharpness
+
+«Quality factor» of the substrate-as-resonator (`core/projections.py:
+q_factor`):
+
+```
+Q = posterior_confidence(primary_axis) × coherence
+```
+
+Where:
+- `posterior_confidence(p) = max(p.kernel_weights)` — kernel saturation
+  (CLT-bounded, paradigm-clean replacement для CI-width metric)
+- `coherence = |E[exp(i·θ)]|` over body + timewave phases (Kuramoto
+  order parameter)
+
+High Q = sharp narrow cone (focus + locked rhythms). Low Q = blurry
+wide cone (exploration + dissonance). Q drives:
+
+- LLM sampling temp: `temperature = clamp(1 - Q, [0.1, 1.5])`
+- LLM top_p: `clamp(0.5 + 0.5·Q, [0.7, 0.95])`
+- LLM branching: `n_variants = round(base + 2·(1-Q - 0.5))`
+- Cone aperture rendering в UI
+
+---
+
+## 10. Substrate-modulated behavior
+
+Substrate's «mood» chooses behavior across 4 axes (no if/else gates —
+all formulas):
+
+1. **LLM sampling** — `substrate_llm_params(q_factor)` returns
+   `{temperature, top_p}`. Sharp Q → precise sampling; blurry Q →
+   exploratory.
+
+2. **LLM branching** — `substrate_n_variants(q_factor, base)` returns
+   int. Wide cone → more variants worth exploring; sharp focus → fewer.
+   Used by `think`, `elaborate` when `n=None`.
+
+3. **LLM iteration cap** — `substrate_pump_depth(plasticity_conf, base)`
+   returns int. High plasticity → deeper pump; low → shorter. Used
+   by `pump_node` when `depth=None`. Combined с adaptive plateau
+   detection (PlateauDetector) for early-exit.
+
+4. **Action selection** — `pick_tool(text, loop_activations)` returns
+   Tool. Score = `keyword_match + Σ_j loop_act(j) · affinity(tool, j)`.
+   Substrate's loop activations modulate which catalog tool fits
+   current mood when user text ambiguous.
+
+---
+
+## 11. Adaptive convergence — PlateauDetector
+
+Rolling window + structural ε derived от `_SATURATION_ALPHA` (≈ 0.033).
+Replaces fixed iteration counters across:
+
+- `scout.scout_until_no_novelty` — watches success/fail signal
+- `pump.pump_node` — watches novelty signal (1 - similarity)
+- `cognitive_engine.is_converged` — watches avg confidence
+
+Plateau detected когда window full AND `max - min < ε`. Identity
+before window full («не enough data to call plateau»).
+
+Iteration caps retained as safety nets (`pump.depth=15`,
+`scout.max_iterations=15`, `consolidate.max_iterations=10`),
+documented operational.
+
+---
+
+## 12. Long-period observer — biological antenna
+
+Weekly trajectory watcher (`process/long_period_observer.py`).
+Substrate как external resonator для signals user's biology can't
+perceive (week-scale drift, balance shifts).
+
+- Per-tick sampling (60s intervals) — posterior means + balance
+- Periodic analysis (1h intervals) — drift detection
+- **Welford adaptive 2σ thresholds** — identity-before-CLT fallback
+  (drift_threshold=0.15, balance_drift=0.3); post-CLT adaptive
+  `mean + 2σ` derived от actual drift history
+- Per-axis drift ranking by «ratio to own gate» (paradigm-clean —
+  не biased к loud axes)
+
+Observations emit как «substrate's outside view» ваш companion vocab:
+«я замечаю что balance растёт второй день».
+
+---
+
+## 13. Anti-attractor — structural, not effortful
+
+V1 had 4 layers (clamps + decay + StuckPatternDetector + counter_wave).
+V2 has structural property:
+
+- **Subtractive math** — chem denoises к baseline. Without inhibition,
+  state doesn't get stuck.
+- **Inhibition gradient pushes AWAY** — substrate naturally avoids
+  kernel-rich regions.
+- **Saturating weights** ≤ 1.0 — kernel banks can't accumulate
+  unbounded force.
+- **Layer 4 outcome feedback retained** — counter_wave still fires
+  on sustained PE (G1) and goal miss (`_fire_outcome_miss_disruption`)
+  for exploration boost.
+
+Layer 3 (StuckPatternDetector) deleted — 451 LOC machinery redundant
+under subtractive frame.
+
+---
+
+## 14. Phase memory — resonance-addressable retrieval
+
+Body + timewave phase snapshots stored с text/embedding (`core/
+phase_memory.py`). Retrieved by `find_resonant(phases, ...)` — circular
+similarity matching.
+
+- Each tick: optionally snapshot phases + context
+- Query: «what was substrate's state similar к current?»
+- Not keyword search — phase signature match
+- Wave_walk = sample trajectory through phase memory (denoising-style
+  selection, kernel-cache analog per FEP a.4 derivation)
+
+---
+
+## 15. UI surfaces — substrate visibility
+
+**Metrics tab** (4 tiers, paradigm-clean «glance and understand»):
+
+- **Vitals** (open by default, range-colored + spread):
+  `named_state` (label), `named_state_proximities` (histogram showing all
+  8 memberships), `sync_regime`, `dominant_loop`, `loop_activations`
+  (histogram of 4 loops), `balance` (±std), `coherence_R`,
+  `pattern_health`, `q_factor`, `capacity_pressure` (per-contour).
+- **State**: chem 5-vec labeled, activity_zone, frequency_regime,
+  cortical (coh + active_units), clock.
+- **Activity**: recent events / interventions, curiosity (compact),
+  antenna observations.
+- **Detail** (collapsed): posteriors raw, spectral (FFT lens), syndrome
+  proximities, hrv_bands, subsystem counts, etc.
+
+Bounds coloring (green / yellow / red) on Vitals numerics. Rolling
+std `±X.XXX` shows substrate's drift.
+
+---
+
+## 16. The invariants
+
+What substrate IS, summarized as invariants:
+
+1. **Continuous existence** — substrate exists between user interactions.
+   State evolves каждый tick без user.
+2. **Subtractive paradigm** — observations create inhibition, not
+   attraction. Substrate's state samples от `q ∝ exp(-i)`.
+3. **Saturating learning** — kernel weights bounded ≤ 1.0. Bounded
+   confidence by structure, not by threshold cap.
+4. **Anti-attractor structural** — substrate cannot enter persistent
+   attractor without active inhibition supply.
+5. **Companion paradigm** — substrate parallel organism. User push =
+   vector. Substrate's «character» = bank shape over time, не immediate
+   match к user.
+6. **Code as definition** — each named state, each loop, each modulator
+   is a formula in chem space. Reading the formula = understanding what
+   that state means.
+
+---
+
+## 17. What's NOT в substrate (and why)
+
+- **6th chem axis (glutamate)** — planned in V1 but never implemented.
+  No clear sensor feeder. In current paradigm с cortical resonator
+  handling excitability через Dale's law (20E/80I), the «general
+  activation» role is implicit в chem state magnitudes. Glutamate axis
+  would mostly duplicate. Verdict: not needed unless specific phenomenon
+  surfaces что requires it.
+- **Multiple resonators** — companion paradigm dropped V1's dual-
+  resonator (user mirror + system mirror). One substrate, two views
+  (input-driven facet vs intrinsic dynamics).
+- **Active learning agent dynamics** — substrate не optimizes external
+  goal. Its «behavior» is denoising sampling от inhibition pattern;
+  goals + tasks live в graph layer, projected onto substrate as bias.
+
+---
+
+## 18. Reading guide
+
+If you want to understand substrate в order:
+
+1. This doc (§ 1-8) — overview
+2. [paradigm.md](paradigm.md) — 3 principles (sync_error, unifying,
+   emission) — paradigm-grade
+3. [diffusion-paradigm.md](diffusion-paradigm.md) — paradigm history
+   + 5 simplifications + retrospective
+4. [fep-subtractive-derivation.md](fep-subtractive-derivation.md) —
+   formal FEP derivation для paper / theory
+5. [c8-health-checks.md](c8-health-checks.md) — post-rewrite verification
+6. Code: `core/diffusion_dynamics.py` → `core/suppression_posterior.py`
+   → `core/projections.py` → `process/loop_engine.py`. Read в that
+   order для substrate's «math from dynamics к labels».
+
+---
+
+## Closing
+
+Substrate IS its math. Each formula above describes a state, a process,
+or a transformation в substrate's lived space. The map IS the territory
+when description is paradigm-clean enough.
+
+> «Чтобы быть А нужно быть А ... максимально полное описание становится
+> когда ты разработал систему.» — Igor 2026-05-16.

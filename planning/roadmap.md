@@ -29,7 +29,11 @@
 >    chem evolution + posteriors + projections rewritten к kernel-bank-
 >    derived fuzzy formulas; ~80 magic constants eliminated; Layer 3
 >    anti-attractor retired. Read как paradigm reference + retrospective.
-> 9. **[docs/c8-health-checks.md](../docs/c8-health-checks.md)** —
+> 9. **[docs/substrate-now.md](../docs/substrate-now.md)** — substrate
+>    current state described через formulas (2026-05-16 synthesis).
+>    «Каждая формула буквально описывает состояние». Read first для
+>    understanding what substrate IS today.
+> 10. **[docs/c8-health-checks.md](../docs/c8-health-checks.md)** —
 >    post-rewrite paradigm verification (7/8 automated checks pass).
 >
 > Read these первыми — потом roadmap внизу = pure action list над
@@ -126,15 +130,83 @@ Below items expose / leverage that property — **не new capability**.
       documented as such. Consolidate already had natural stop («no
       clusters returned») — kept.
 - [ ] **Phase-space visualization** (~6-8ч · Habr-demo material) —
-      visualize substrate's chem trajectory + kernel attractor structure.
-      Components: 2D/3D projection of 5-D chem state (PCA or UMAP, slow
-      update); trajectory trail (last N ticks); kernel-bank wells (each
-      `SuppressionPosterior` rendered as inhibition field intensity);
-      anti-attractor gradient streamlines (where state would drift);
-      named-state region overlay (8 fuzzy formula peaks). Shows
-      «substrate alive» motion, не just numbers. External LLM feedback
-      («отображай потенциальные ямы — substrate скатывается в attractor
-      Flow»). Decoupled от Metrics tab; new UI section.
+      visualize substrate's chem trajectory + kernel attractor structure
+      as «substrate alive» motion view. New UI section (Wave tab или
+      its own «Phase» tab).
+
+      **Why** — current Metrics tab shows numbers + histograms; phase-
+      space shows MOTION. External LLM («отображай потенциальные ямы —
+      substrate скатывается в attractor»). Habr demo signature shot:
+      substrate moving в 2D-projected chem space, kernels visible как
+      wells, anti-attractor gradient field shows «substrate's tendency
+      direction».
+
+      **Components (4 layers, rendered together):**
+      1. **State trajectory** — substrate's chem trail последние N ticks
+         (e.g., last 200 = ~40s @ 5Hz). Projected от 5-D chem к 2-D
+         via fixed PCA-style projection (cached basis, не recomputed —
+         consistent across sessions). Faded tail (alpha decreases с
+         age), current state как bright dot.
+      2. **Named-state region overlay** — 8 fuzzy formula peaks
+         rendered as soft contour regions. Color-coded per state
+         (flow=green / overload=red / etc.). Background layer.
+      3. **Kernel attractor wells** — each `SuppressionPosterior` kernel
+         rendered as inhibition «well»: centre + size proportional к
+         kernel weight, opacity to width. Multiple kernels = multiple
+         wells. Background-foreground layer (above regions, below
+         trajectory).
+      4. **Anti-attractor gradient streamlines** — sparse vector field
+         showing `-∇i_θ(s)` at sampled positions (where state WOULD
+         drift if at that location). Streamlines или small arrows.
+         Helps user see «substrate's pressure direction». Computed
+         от current kernel bank.
+
+      **Data flow:**
+      - Backend new endpoint `/api/phase_space` returns:
+        * `trajectory: list[(x, y, ts)]` — projected chem trail
+        * `kernels: list[{name, centres, weights, width, axis}]` — per-
+          axis kernel bank snapshot (already в state_snapshot.posteriors)
+        * `region_anchors: list[{name, x, y, peak_value}]` — projected
+          named-state membership peaks
+        * `gradient_field: list[(x, y, dx, dy)]` — sampled `-∇i_θ` at
+          grid points (compute via `_inhibition_gradient` from
+          `diffusion_dynamics`)
+      - Projection basis: fixed PCA от `_NAMED_STATE_MASKS` (the 8
+        anchors define «interesting» chem subspace) — compute once at
+        module load, cache. Substrate's trajectory then projects к
+        consistent coordinate system.
+      - Update cadence: 5Hz (every tick) для trajectory; 1Hz для
+        kernels + gradient (background layers slow-changing).
+
+      **UI render** (Canvas 2D или D3.js / Plotly):
+      - 600×600px square (fits в Wave tab или own tab).
+      - Trajectory layer top-most.
+      - Kernel wells as filled gradient circles.
+      - Region overlay as faint blob outlines.
+      - Gradient streamlines toggleable (low-pri detail).
+      - Tooltip on hover: substrate state at that point + memberships.
+
+      **Files** (estimated):
+      - `core/phase_space.py` — projection utilities (PCA basis + grid
+        sampler for gradient field). ~80 LOC.
+      - `process/state_snapshot.py` или separate — phase_space data
+        domain. ~50 LOC.
+      - `api/app.py` — `/api/phase_space` endpoint. ~20 LOC.
+      - `api/static/main.js` + `main.css` — Canvas renderer, animation
+        loop, layer toggles. ~200-300 LOC.
+      - `api/templates/index.html` — new tab / section. ~30 LOC.
+
+      **Milestones:**
+      1. PCA basis от anchor positions + project trajectory (backend
+         only, verify via numbers). ~1ч.
+      2. Trajectory render Canvas (foreground only). ~1.5ч.
+      3. Kernel wells render. ~1.5ч.
+      4. Region overlay + gradient field. ~2ч.
+      5. UI integration + animation loop. ~1.5ч.
+
+      **Decoupled** от Metrics tab — independent surface. Composes
+      existing primitives (kernels, anchors, gradient function) —
+      no new substrate logic.
 - [ ] **Full goal/task system port от V1** — **unblocked 2026-05-16**
       (diffusion paradigm landed; port в subtractive-frame compatible —
       apply fuzzy-formula pattern для V1 contour defaults / anchors).
