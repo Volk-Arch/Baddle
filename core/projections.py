@@ -170,12 +170,26 @@ def activity_zone_rich(
     }
 
 
-def _posterior_mean(posteriors: dict, name: str, default: float = 0.5) -> float:
-    """Clamped posterior mean for `name`, `default` when the axis is absent."""
-    p = (posteriors or {}).get(name)
-    if p is None:
-        return default
-    return _clamp01(p.mean)
+def _kernel_bank_pressure(posterior, direction: str) -> float:
+    """Sum of kernel weights on the unhealthy half of the axis ∈ [0, 1].
+
+    Subtractive paradigm (c.5): «pressure on axis X» = how much learned
+    inhibition has substrate accumulated в X's unhealthy region. Healthy /
+    unhealthy halves split by `posterior._prior_centre` (median-person
+    reference); kernels above (direction='high') or below (direction='low')
+    that point indicate the substrate has «learned to recognise» that
+    pattern → contributes к the contour's pressure.
+
+    direction='high' для burnout-like axes (high value = unhealthy).
+    direction='low' для valence/hyst/gain-like axes (low value = unhealthy).
+    """
+    if posterior is None or posterior.kernel_count == 0:
+        return 0.0
+    centres = posterior.kernel_centres
+    weights = posterior.kernel_weights
+    mid = posterior._prior_centre
+    mask = (centres > mid) if direction == "high" else (centres < mid)
+    return float(min(1.0, weights[mask].sum()))
 
 
 def capacity_pressure(
@@ -186,42 +200,50 @@ def capacity_pressure(
 ) -> dict[str, float]:
     """Per-contour capacity pressure ∈ [0, 1] — phys / affect / cogload.
 
-    A projection (computed per tick, never stored). Capacity is a *slow*
-    quantity — «how depleted are you» — so the chem/aux contours read off
-    the **posteriors** (the personal-baseline layer `docs/power.md`'s
-    capacity model wants), not the instantaneous StateVector: a momentary
-    chem spike must not flip the task gate. V2's posteriors already are
-    that personal layer — there is no separate `personal_capacity` store.
-    Higher pressure = less headroom; the task gate is
-    `process/task_power.can_take_task`.
+    Subtractive paradigm (c.5): pressure derived от kernel-bank density
+    в unhealthy axis regions. Cold-start substrate (empty banks) reads
+    pressure ≈ 0 (no learned depletion); pressure rises gradually as
+    observations accumulate kernels in unhealthy ranges. Replaces additive
+    `_posterior_mean`-based formula (which read `_prior_centre` fallback
+    when bank empty, leaking prior values as «pressure»).
 
       | contour | high pressure when …                            |
       |---------|-------------------------------------------------|
-      | phys    | burnout high, HRV coherence low                 |
-      | affect  | valence / 5HT (hyst) / DA (gain) low             |
+      | phys    | burnout kernels above prior, HRV coherence low  |
+      | affect  | valence/hyst/gain kernels below prior           |
       | cogload | focus_residue OR System-2 saturation high       |
 
-    `hrv_coherence` None → phys reads burnout alone. `focus_residue` and
-    `cognition_pressure` default 0 (no carry-over, idle System 2).
+    `hrv_coherence` None → phys reads burnout bank only. `focus_residue`
+    and `cognition_pressure` operational (transient runtime carry-over —
+    paradigm-orthogonal к posteriors).
 
-    Per docs/capacity-design.md § 3 контура + V3 merger plan
-    § Phase 3e.
+    Per docs/capacity-design.md § 3 контура + docs/diffusion-paradigm.md
+    § Workstream c · c.5.
     """
-    burnout = _posterior_mean(posteriors, "burnout", default=0.0)
-    valence = _posterior_mean(posteriors, "valence")
-    hyst = _posterior_mean(posteriors, "hyst")
-    gain = _posterior_mean(posteriors, "gain")
+    posteriors = posteriors or {}
 
-    # phys — autonomic / body load
+    # phys — burnout kernel mass above prior (high = unhealthy) + HRV.
+    burnout_pressure = _kernel_bank_pressure(
+        posteriors.get("burnout"), direction="high",
+    )
     if hrv_coherence is not None:
-        phys = 0.5 * burnout + 0.5 * (1.0 - _clamp01(hrv_coherence))
+        phys = max(burnout_pressure, 1.0 - _clamp01(hrv_coherence))
     else:
-        phys = burnout
+        phys = burnout_pressure
 
-    # affect — emotional load: low valence / 5HT / DA → high pressure
-    affect = 1.0 - (valence + hyst + gain) / 3.0
+    # affect — kernel mass below prior на valence/hyst/gain (low = unhealthy).
+    val_pressure = _kernel_bank_pressure(
+        posteriors.get("valence"), direction="low",
+    )
+    hyst_pressure = _kernel_bank_pressure(
+        posteriors.get("hyst"), direction="low",
+    )
+    gain_pressure = _kernel_bank_pressure(
+        posteriors.get("gain"), direction="low",
+    )
+    affect = (val_pressure + hyst_pressure + gain_pressure) / 3.0
 
-    # cogload — executive depletion: worst of residual noise / deep-mode load
+    # cogload — executive depletion (operational, paradigm-orthogonal).
     cogload = max(_clamp01(focus_residue), _clamp01(cognition_pressure))
 
     return {
@@ -501,20 +523,22 @@ def sync_regime(
 
 
 def posterior_confidence(posterior) -> float:
-    """[0, 1] — narrow posterior CI = high confidence.
+    """[0, 1] — kernel-bank concentration (subtractive paradigm, c.5).
+
+    Substrate's «confidence» about an axis = max kernel weight в the
+    inhibition bank. Saturating updates bound weight ≤ 1.0; growth rate
+    α = 1/30 (CLT-derived). Empty bank → 0 (no learned inhibition pattern).
 
     Per `docs/resonance-model.md` § Конус как резонатор: «precision задаёт
-    базовую остроту настройки». Substrate's certainty about an axis maps
-    к 1 - normalized_ci_width.
+    базовую остроту настройки» — subtractive analog: «strongest learned
+    inhibition kernel = sharpness of substrate's recognition».
 
-    Pre-CLT (evidence_count < 30), `safe_ci_width` floors к prior CI — so
-    early-life substrate has lower confidence by design.
+    Replaces additive `1 - safe_ci_width` derivation (CLT-floor was hidden
+    threshold semantic) с direct kernel-bank concentration measure.
     """
-    if posterior is None:
+    if posterior is None or posterior.kernel_count == 0:
         return 0.0
-    ci = posterior.safe_ci_width()
-    # Typical CI range: 0.05 (very confident) — 1.0+ (wide). Normalize к [0,1].
-    return float(max(0.0, min(1.0, 1.0 - ci)))
+    return float(min(1.0, posterior.kernel_weights.max()))
 
 
 def q_factor(
