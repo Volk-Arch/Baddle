@@ -1919,12 +1919,13 @@ const DOMAINS_TREE = [
     {key: 'activity_zone_rich', fmt: 'str'},
     {key: 'capacity_pressure', fmt: 'obj'},
   ]},
-  {id: 'frequency', label: 'Frequency', hint: 'HRV carrier regime', fields: [
+  {id: 'frequency', label: 'Frequency', hint: 'HRV carrier regime + autonomic bands', fields: [
     {key: 'frequency_regime', fmt: 'str'},
     {key: 'frequency_proximities', fmt: 'obj'},
     {key: 'hrv_surprise', fmt: 'fix3'},
     {key: 'dominant_loop', fmt: 'str'},
     {key: 'focus_residue', fmt: 'fix3'},
+    {key: 'hrv_bands', fmt: 'obj'},
   ]},
   {id: 'precision', label: 'Precision map', hint: '4F · syndromes · balance scales', fields: [
     {key: 'four_f_response', fmt: 'obj'},

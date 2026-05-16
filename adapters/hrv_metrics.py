@@ -89,6 +89,58 @@ def calculate_frequency_domain(
         return {"lf": None, "hf": None, "lf_hf_ratio": None}
 
 
+def calculate_hrv_band_powers(
+    rr_intervals: list[float], sampling_rate: float = 4.0,
+) -> dict[str, Optional[float]]:
+    """Raw HRV band powers (workstream b.4) — VLF / LF / HF + LF/HF ratio.
+
+    Sister к `calculate_frequency_domain` (which returns normalised units
+    `lf_nu` / `hf_nu` ∈ [0, 100]). Here we expose RAW absolute power +
+    add VLF (< 0.04 Hz). State_snapshot consumes for the FFT-lens view —
+    raw powers preserve magnitude scaling literature uses.
+
+    Bands (standard HRV literature):
+        VLF: 0 - 0.04 Hz   — long-period autonomic baseline drift
+        LF:  0.04 - 0.15   — sympathetic + vagal
+        HF:  0.15 - 0.4    — parasympathetic (respiratory sinus arrhythmia)
+    """
+    if len(rr_intervals) < 10:
+        return {"vlf": None, "lf": None, "hf": None, "lf_hf_ratio": None}
+
+    try:
+        time_points = np.cumsum([0] + rr_intervals[:-1])
+        total_time = float(time_points[-1] + rr_intervals[-1])
+        num_samples = int(total_time / (1000.0 / sampling_rate))
+        if num_samples < 10:
+            return {"vlf": None, "lf": None, "hf": None, "lf_hf_ratio": None}
+
+        uniform_time = np.linspace(0, total_time, num_samples)
+        interpolated_rr = np.interp(uniform_time, time_points, rr_intervals)
+        detrended = interpolated_rr - np.mean(interpolated_rr)
+
+        fft_values = np.fft.fft(detrended)
+        fft_freq = np.fft.fftfreq(len(detrended), 1.0 / sampling_rate)
+        power = np.abs(fft_values) ** 2
+
+        vlf_mask = (fft_freq >= 0.0) & (fft_freq < 0.04)
+        lf_mask = (fft_freq >= 0.04) & (fft_freq < 0.15)
+        hf_mask = (fft_freq >= 0.15) & (fft_freq < 0.4)
+
+        vlf_power = float(np.sum(power[vlf_mask])) if np.any(vlf_mask) else 0.0
+        lf_power = float(np.sum(power[lf_mask])) if np.any(lf_mask) else 0.0
+        hf_power = float(np.sum(power[hf_mask])) if np.any(hf_mask) else 0.0
+
+        lf_hf_ratio = lf_power / hf_power if hf_power > 0 else None
+        return {
+            "vlf": vlf_power,
+            "lf": lf_power,
+            "hf": hf_power,
+            "lf_hf_ratio": lf_hf_ratio,
+        }
+    except Exception:
+        return {"vlf": None, "lf": None, "hf": None, "lf_hf_ratio": None}
+
+
 def calculate_coherence(rr_intervals: list[float]) -> Optional[float]:
     """HRV coherence [0-1] — HeartMath-style peak/total в 0.04-0.26 Hz band.
 

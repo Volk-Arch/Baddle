@@ -212,3 +212,103 @@ def test_state_snapshot_spectral_body_after_warm_buffer():
         total += bands["VLF"] + bands["LF"] + bands["HF"]
     # Body phases evolve via Langevin — should accumulate some power
     assert total > 0.0
+
+
+# ── PLV pairs (b.3) ─────────────────────────────────────────────────────
+
+
+def test_runtime_cortical_mean_phase_buffer_populates_per_tick():
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    assert len(rt._cortical_mean_phase_buffer) == 0
+    rt.tick(5)
+    assert len(rt._cortical_mean_phase_buffer) == 5
+
+
+def test_runtime_reset_clears_cortical_mean_phase_buffer():
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    rt.tick(3)
+    rt.reset()
+    assert len(rt._cortical_mean_phase_buffer) == 0
+
+
+def test_state_snapshot_spectral_body_exposes_plv():
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    snap = rt.state_snapshot()
+    assert "plv" in snap["spectral_body"]
+    plv = snap["spectral_body"]["plv"]
+    for pair in ("breath_cortical", "hr_cortical", "breath_hr"):
+        assert pair in plv
+        assert 0.0 <= plv[pair] <= 1.0
+
+
+def test_state_snapshot_spectral_body_plv_zero_cold_start():
+    """Empty buffer → all PLV pairs == 0.0 fallback."""
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    snap = rt.state_snapshot()  # no tick yet
+    plv = snap["spectral_body"]["plv"]
+    assert plv == {
+        "breath_cortical": 0.0, "hr_cortical": 0.0, "breath_hr": 0.0,
+    }
+
+
+def test_state_snapshot_spectral_body_plv_computed_after_ticks():
+    """After ticks, PLV values are real floats (not necessarily nonzero —
+    depends on coupling, но shape correct)."""
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    rt.tick(20)
+    snap = rt.state_snapshot()
+    plv = snap["spectral_body"]["plv"]
+    for v in plv.values():
+        assert isinstance(v, float)
+        assert 0.0 <= v <= 1.0
+
+
+# ── HRV bands (b.4) ─────────────────────────────────────────────────────
+
+
+def test_calculate_hrv_band_powers_too_few_intervals():
+    from adapters.hrv_metrics import calculate_hrv_band_powers
+    out = calculate_hrv_band_powers([800.0] * 5)
+    assert out == {"vlf": None, "lf": None, "hf": None, "lf_hf_ratio": None}
+
+
+def test_calculate_hrv_band_powers_returns_three_bands():
+    """Synthetic RR с breath modulation @ 0.25 Hz → HF dominates."""
+    import math
+    from adapters.hrv_metrics import calculate_hrv_band_powers
+    rr = [800.0 + 50.0 * math.sin(2 * math.pi * 0.25 * i * 0.8)
+          for i in range(120)]
+    out = calculate_hrv_band_powers(rr)
+    for k in ("vlf", "lf", "hf"):
+        assert out[k] is not None
+        assert out[k] >= 0.0
+    assert out["hf"] > out["lf"]
+    # LF/HF ratio < 1 when HF dominates
+    assert out["lf_hf_ratio"] < 1.0
+
+
+def test_state_snapshot_frequency_includes_hrv_bands_keys():
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    snap = rt.state_snapshot()
+    assert "hrv_bands" in snap
+    for k in ("vlf", "lf", "hf", "lf_hf_ratio"):
+        assert k in snap["hrv_bands"]
+
+
+def test_state_snapshot_hrv_bands_populated_after_hrv_sim_ticks():
+    """HRV simulator enabled + ticks → RR buffer fills → bands computed."""
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    rt.hrv_sim.start(rt.loop.ts)
+    # Need RR events accumulated — at 5 Hz ticks, 0.8s RR → ~4 ticks per beat
+    rt.tick(200)
+    snap = rt.state_snapshot()
+    bands = snap["hrv_bands"]
+    # At least one band should be non-None now
+    assert any(bands[k] is not None for k in ("vlf", "lf", "hf"))

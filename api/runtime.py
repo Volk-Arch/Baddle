@@ -252,6 +252,10 @@ class Runtime:
         # (0.04 Hz needs ≥ 25 s window). Transient — not persisted.
         from process.spectral import BODY_BUFFER_SIZE as _BODY_BUF
         self._body_buffer: deque = deque(maxlen=_BODY_BUF)
+        # Cortical mean-phase rolling buffer для PLV pairs (workstream b.3).
+        # Circular mean of cortical_resonator.phases per tick; PLV пары
+        # breath↔cortical / hr↔cortical / breath↔hr computed в snapshot.
+        self._cortical_mean_phase_buffer: deque = deque(maxlen=_BODY_BUF)
         # Posterior history — sparse sampling for convergence trail viz.
         # Every N ticks → snapshot {ts, axis: {mean, variance, evidence}}.
         # maxlen 300 × every 20 ticks @5Hz = ~20 min visible window.
@@ -516,6 +520,7 @@ class Runtime:
         self._origin_window.clear()
         self._posterior_history.clear()
         self._body_buffer.clear()
+        self._cortical_mean_phase_buffer.clear()
         self._last_collapse_ts = None
         self._last_collapse_summary = {}
         self._last_rem_run_ts = -float("inf")
@@ -954,6 +959,16 @@ class Runtime:
             self._body_buffer.append(
                 [float(v) for v in self.loop.state.body[:3]],
             )
+            # Cortical-ring circular-mean phase для PLV pairs (b.3).
+            try:
+                _cph = self.substrate.cortical_resonator.phases
+                if _cph.size:
+                    _mean_ph = float(
+                        _np.angle(_np.mean(_np.exp(1j * _cph)))
+                    )
+                    self._cortical_mean_phase_buffer.append(_mean_ph)
+            except Exception:
+                pass
 
             # Posterior convergence sample — sparse (every N ticks).
             if (self.loop.tick_count

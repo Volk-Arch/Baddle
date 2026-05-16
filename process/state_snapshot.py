@@ -49,7 +49,7 @@ from core.projections import (
 )
 from process.capacity_policy import get_policy
 from process.curiosity import should_explore
-from process.spectral import body_spectrum, cortical_spectrum
+from process.spectral import body_spectrum, cortical_spectrum, phase_locking_value
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -150,7 +150,14 @@ def _capacity(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _frequency(rt: "Runtime", ctx: dict) -> dict:
-    """HRV-derived frequency carrier regime + proximities + time-of-day surprise."""
+    """HRV-derived frequency carrier regime + proximities + time-of-day
+    surprise + HRV autonomic band powers (b.4 — raw VLF/LF/HF + LF/HF
+    ratio from RR buffer)."""
+    from adapters.hrv_metrics import calculate_hrv_band_powers
+    rr_buf = list(getattr(rt.hrv_sim, "_rr_buffer", []))
+    bands = calculate_hrv_band_powers(rr_buf) if rr_buf else {
+        "vlf": None, "lf": None, "hf": None, "lf_hf_ratio": None,
+    }
     return {
         "frequency_regime": ctx["freq_regime"],
         "frequency_proximities": frequency_proximities(
@@ -159,6 +166,7 @@ def _frequency(rt: "Runtime", ctx: dict) -> dict:
         "hrv_surprise": round(ctx["hrv_surp"], 4),
         "dominant_loop": ctx["dom_loop"],
         "focus_residue": round(rt.focus_residue.value, 4),
+        "hrv_bands": bands,
     }
 
 
@@ -315,13 +323,31 @@ def _clock(rt: "Runtime", ctx: dict) -> dict:
 
 def _spectral_body(rt: "Runtime", ctx: dict) -> dict:
     """Temporal FFT over body[3] rolling buffer — VLF / LF / HF band
-    powers per axis (breath / hr / typing). Spectral self-view: which
-    autonomic frequencies dominate. Empty buffer (cold start) → zero
-    bands. Workstream b lens, paradigm-agnostic."""
+    powers per axis (breath / hr / typing) + PLV cross-coupling pairs
+    (b.3): breath↔cortical, hr↔cortical, breath↔hr. Empty buffer (cold
+    start) → zero bands + zero PLVs. Workstream b lens, paradigm-agnostic."""
     import numpy as np
     buf = list(rt._body_buffer)
     arr = np.asarray(buf, dtype=float) if buf else np.zeros((0, 3))
-    return {"spectral_body": body_spectrum(arr)}
+    spectrum = body_spectrum(arr)
+    cortical_buf = np.asarray(rt._cortical_mean_phase_buffer, dtype=float)
+    if arr.shape[0] > 0 and cortical_buf.size > 0:
+        n = min(arr.shape[0], cortical_buf.size)
+        breath_ph = arr[-n:, 0]
+        hr_ph = arr[-n:, 1]
+        cortical_ph = cortical_buf[-n:]
+        plv = {
+            "breath_cortical": round(
+                phase_locking_value(breath_ph, cortical_ph), 4,
+            ),
+            "hr_cortical": round(
+                phase_locking_value(hr_ph, cortical_ph), 4,
+            ),
+            "breath_hr": round(phase_locking_value(breath_ph, hr_ph), 4),
+        }
+    else:
+        plv = {"breath_cortical": 0.0, "hr_cortical": 0.0, "breath_hr": 0.0}
+    return {"spectral_body": {**spectrum, "plv": plv}}
 
 
 def _spectral_cortical(rt: "Runtime", ctx: dict) -> dict:
