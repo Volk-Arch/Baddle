@@ -920,12 +920,14 @@ P9. Other predictions become «interesting observations», не gates.
 | c.5 projections | ✅ DONE |
 | c.6 Layers 1-3 retire | ✅ DONE |
 | c.7 live calibration | ❌ OBSOLETE (paradigm correction) |
-| c.8 health checks | optional verification |
+| c.8 health checks | ✅ DONE (7/8 automated pass — see `docs/c8-health-checks.md`) |
 
-**Substrate-paradigm direct rewrite c.2-c.6 COMPLETE.** Process/ magic
+**Substrate-paradigm direct rewrite c.2-c.8 COMPLETE.** Process/ magic
 sweep also done (~15 thresholds → structural). c.7 obsolete per paradigm
-correction. c.8 health-checks optional verification (substrate already
-demonstrating predicted properties live).
+correction. c.8 verification: 7/8 automated checks pass; P2 partial
+(cold-start drift, structural — improves с kernel accumulation), P5
+partial (net LOC -179 vs -500 target, doc-rich additions). P9 lived UX
+remains the load-bearing verdict.
 
 ### Process/ magic-constants sweep — DONE 2026-05-16
 
