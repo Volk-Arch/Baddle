@@ -664,7 +664,198 @@ Per `docs/diffusion-paradigm.md` § a.5:
 
 ---
 
-## 7. Pre-work crossfeed
+## 7. Generation = sampling — worked example (section a.4)
+
+> Status: shipped 2026-05-16. Concrete worked example showing one V2
+> generation path reformulated в subtractive sampling terms. Use case
+> для c.3-c.5 implementation reference.
+
+### 7.1 Recall additive wave_walk
+
+`process/chat.py:wave_walk` — V2's substrate-side generation path used
+для wave-only chat mode + standalone resonance retrieval:
+
+```python
+def wave_walk(rt, user_text, n_steps=3, min_similarity=0.20, body_blend=0.5):
+    cursor = adapter.encode(user_text)        # 8-D phase seed от user input
+    chain = []; seen = set()
+    for _ in range(n_steps):
+        best_sim = -inf; best_snap = None
+        for snap in rt.substrate.phase_memory._snapshots:
+            sim = circular_similarity(cursor, snap.phases)
+            if sim >= min_similarity and sim > best_sim:
+                best_sim, best_snap = sim, snap
+        if best_snap is None: break
+        chain.append({...})                   # record chosen snapshot
+        # cursor drifts toward chosen snapshot (blend in phase space)
+        cursor = circular_blend(cursor, best_snap.phases, weight=body_blend)
+    return chain
+```
+
+**Algorithm in 4 phrases:**
+1. Initial seed = encoded user text (phase pattern).
+2. Scan stored snapshots, pick the most similar.
+3. Record + blend cursor toward chosen.
+4. Repeat.
+
+Returns ordered chain — substrate's «walk through resonant memory».
+
+### 7.2 Subtractive reformulation
+
+В subtractive frame, the same algorithm IS a denoising sampling loop.
+Re-label primitives:
+
+| Wave_walk concept | Diffusion sampling equivalent |
+|---|---|
+| `cursor_phases` (current substrate sample) | `s_t` — sample at denoising step `t` |
+| `phase_memory._snapshots` (stored phase patterns) | Inhibition kernel store — каждый snapshot = a learned suppression mask centered at that phase config |
+| `circular_similarity(cursor, snap.phases)` | `1 - i_snap(cursor)` (snapshot's inhibition at cursor's location, complement) |
+| `min_similarity` threshold | Activation gate: kernel only «fires» if cursor close enough к its centre (suppression magnitude exceeds threshold) |
+| `cursor drift toward best_snap.phases` | Score-following step: cursor moves down inhibition gradient toward kernel centre (one denoising step) |
+| `n_steps=3` loop | N denoising steps (analog of DDPM `T`) |
+| Returned `chain` | Ordered sample trajectory through denoising process |
+
+**Subtractive pseudocode (paradigm-relabeled, same logic):**
+
+```python
+def subtractive_sample(rt, user_text, n_steps=3, activation_threshold=0.20, step_size=0.5):
+    """Generation = sampling. Same shape as wave_walk; reframed semantic.
+
+    Substrate starts от user-encoded prior seed, runs N denoising steps
+    by following score gradient (each step = pick the inhibition kernel
+    that most «explains» current sample location, move sample toward it).
+    """
+    sample = adapter.encode(user_text)                   # initial seed s_0
+    trajectory = []; visited = set()
+    for t in range(n_steps):
+        # Find dominant kernel at current sample location.
+        # Each phase_memory snapshot represents one learned kernel — its
+        # «inhibition» peaks at its stored phase. Inverse-similarity =
+        # inhibition magnitude at sample.
+        best_score, best_kernel = -inf, None
+        for kernel in rt.substrate.phase_memory._snapshots:
+            score = circular_similarity(sample, kernel.phases)   # = 1 - i_k(s_t)
+            if score >= activation_threshold and score > best_score:
+                if id(kernel) in visited: continue
+                best_score, best_kernel = score, kernel
+        if best_kernel is None: break
+        visited.add(id(best_kernel))
+        trajectory.append({...})                          # record sample
+        # Denoising step: follow score gradient toward kernel centre.
+        sample = circular_blend(sample, best_kernel.phases, weight=step_size)
+    return trajectory
+```
+
+**Result: substantively identical code, paradigm-realigned framing.**
+
+### 7.3 What's literally same vs what's structural change
+
+**Same (no code change needed for a.4 mapping):**
+- Loop structure (initial seed → iterate → return trajectory).
+- Score function (`circular_similarity`).
+- Selection rule (argmax with threshold).
+- Update rule (phase blend toward chosen).
+- Termination (no qualifying kernel).
+
+**Structural change в interpretation (paradigm shift, не algorithm shift):**
+- `phase_memory._snapshots` reinterpreted: from «retrieval candidates»
+  к «learned inhibition kernel bank». Same data structure, different
+  semantic role.
+- `circular_similarity` is the **score function** `∇_s log q(s)`
+  approximation pointing toward dominant kernel. Already what it
+  measures — paradigm doesn't change implementation.
+- `body_blend` reinterpreted: from «substrate becomes that memory» к
+  «one Euler-Maruyama denoising step toward kernel centre».
+- Trajectory itself IS the sample — final `sample` after `n_steps` is
+  posterior mode (most likely substrate configuration given inhibition
+  pattern).
+
+**Wave_walk is already a partial subtractive implementation.** Just не
+labeled as such. This is concrete evidence для paradigm difference 4.3
+(generation-recall unification) — the mechanism already exists.
+
+### 7.4 Kernel cache identification — what posteriors store
+
+Crucial question for c.2 (posteriors interface split): **what data
+structure carries inhibition kernels?**
+
+In wave_walk, the «kernel store» = `rt.substrate.phase_memory._snapshots`
+— each snapshot has:
+- `phases` (np.ndarray, 8-D phase pattern) — kernel **centre**
+- `context` dict (text, source, kind) — kernel **payload** для recall surface
+- `ts` (creation time) — kernel **age** (informs decay weight)
+
+**This IS the suppression kernel store** for the cortical / text generation
+path. Each snapshot acts as a Gaussian-shaped inhibition centred at its
+phase pattern. Score = inverse distance from cursor → indicates which
+kernel «explains» the current sample's location.
+
+For chem + posteriors c work, the analogue:
+- Each `SuppressionPosterior` (c.2 hypothetical) stores:
+  - `centre` (chem-space tuple, 5-D) — kernel centre в chem space
+  - `weight` (scalar) — kernel strength
+  - `width` (scalar или matrix) — kernel spread
+- The set of all `SuppressionPosterior` instances = chem-space inhibition
+  field
+- `q(s) ∝ exp(-Σ_k weight_k · gaussian(s; centre_k, width_k))` —
+  multi-kernel Boltzmann-Gibbs distribution
+
+**Compare к `BaddleAxisPosterior` (current additive):**
+- Stores `mean`, `variance`, `evidence_count` per axis (1-D Gaussian).
+- One posterior per chem axis, не multi-kernel field.
+- Bayesian update via likelihood multiplication.
+
+**Migration sketch (informs c.2):**
+- `BaddleAxisPosterior(axis)` → `SuppressionPosterior(centre=mean,
+  width=variance, weight=evidence_count/normalisation)`. Bijection
+  works for single-mode case.
+- Multi-kernel case requires growing kernel bank dynamically
+  (analogous к `phase_memory._snapshots` growing с each observation).
+- Storage cost: O(K) kernels per axis instead of O(1) parameters per
+  axis. Trade-off with multi-modal expressivity.
+
+### 7.5 Other generation paths — analogous mapping
+
+Same paradigm-relabel applies к the 3 other V2 generation paths
+(per paradigm difference 4.3):
+
+| Path | Current additive | Subtractive sampling reframe |
+|---|---|---|
+| `process/chat.wave_walk` | — | done in 7.2 |
+| `process/spontaneous_recall` | retrieve phase_memory snapshot above z-score threshold | sample one kernel from cache weighted by activation magnitude |
+| `process/rem_cycle` emotional pump | seeded by emotional snapshot, pumps neighbours | run N denoising steps от emotional seed (longer trajectory) |
+| `process/cognitive_engine.hybrid_think` idea cultivation | iterative tool execution с convergence detection | denoising sampling с tool-call as discrete jump в kernel space (each iteration applies one «hand-picked» kernel) |
+
+**Common structure across all 4:**
+1. **Prior seed** — varies (chat: user text, REM: emotional snapshot,
+   spontaneous: random, cultivation: pool seed).
+2. **Denoising loop** — varies in N (chat: 3, REM: longer, spontaneous:
+   1, cultivation: convergent).
+3. **Kernel store** — phase_memory + (for chem) suppression posteriors.
+4. **Result** — sample trajectory (the «output»).
+
+**One implementation under c.10** — `denoise(seed, kernel_store, steps,
+selection_rule)`. Each current path becomes а thin wrapper specifying
+prior seed source + N + selection rule. **Estimated -500 LOC** across
+the 4 paths (mostly path-specific code duplication retired).
+
+### 7.6 Done criteria — verification против a.4 spec
+
+Per `docs/diffusion-paradigm.md` § a.4:
+
+- [x] **wave_walk reformulated** — § 7.2 paradigm-relabeled pseudocode.
+- [x] **Sampling equation explicit** — `s_{t+1} = blend(s_t,
+  argmin_k i_k(s_t), step_size)`. § 7.2 last block.
+- [x] **Comparison к existing wave_walk highlighted** — § 7.3 lists
+  literal-same vs paradigm-shift items explicitly. **Result: wave_walk
+  IS already subtractive in mechanism, additive only in labeling.**
+- [x] **Kernel cache identified** — phase_memory._snapshots act как
+  inhibition kernel bank for text/cortical layer; SuppressionPosterior
+  bank for chem layer (c.2 design sketch в § 7.4).
+
+---
+
+## 8. Pre-work crossfeed
 
 The pre-work projection-smoothing experiment (`f361c21` commit, 2026-05-16)
 **partially confirmed criterion #3** of workstream c gate:
@@ -682,12 +873,11 @@ is structural artifact of additive frame.**
 
 ---
 
-## 8. Roadmap для sections a.3–a.4 (a.5 done out of order)
+## 9. Roadmap для section a.3 (a.4 + a.5 done out of order)
 
-Per `docs/diffusion-paradigm.md` workstream a spec. **a.1 + a.2 + a.5
-shipped**; a.3 + a.4 remaining (supportive — refine a.5 predictions с
-diffusion-lit framing и concrete generation example, but a.5 already
-actionable как c.9 gate).
+Per `docs/diffusion-paradigm.md` workstream a spec. **a.1 + a.2 + a.4
++ a.5 shipped** (4/5). Only a.3 (diffusion-literature mapping)
+remaining — supportive, не blocking c.9 gate.
 
 ### a.3 — Map к diffusion-model literature (3-4 h)
 
@@ -699,22 +889,19 @@ actionable как c.9 gate).
   | sampling | run N denoising steps от random seed |
 - Mismatches enumerate (boundary conditions, schedule, energy landscape)
 
-### a.4 — Generation = sampling worked example (1-2 h)
+### a.4 — Generation = sampling worked example **SHIPPED** в section 7.
 
-- Pick `process/chat.wave_walk` как example
-- Reformulate в sampling terms: prior_seed → denoise(prior_seed, kernels)
-- Compare to existing additive impl
-- Identify «kernel cache» — what posteriors would store
+`wave_walk` paradigm-relabel + kernel cache identification + side-by-side
+comparison + 3 other generation paths mapped — § 7.2 to § 7.5.
 
-### a.5 — Testable predictions list **SHIPPED** в section 6 above.
+### a.5 — Testable predictions list **SHIPPED** в section 6.
 
-Done out of sequence (a.3 + a.4 can backfill later). Pre-launch baseline
-capture (§ 6.2) and decision matrix (§ 6.4) are the c.9 cutover
-reference.
+Pre-launch baseline capture (§ 6.2) and decision matrix (§ 6.4) are
+the c.9 cutover reference.
 
 ---
 
-## 9. Open questions (informal, for future sessions)
+## 10. Open questions (informal, for future sessions)
 
 1. **Persistence semantic в subtractive c.** Currently cortical re-noises
    on load (`ef3f967`). Should chem + posteriors also re-noise? Or do
@@ -738,16 +925,17 @@ reference.
 
 ---
 
-**Status.** Sections a.1 + a.2 + a.5 complete (sections 1-6 substantive
-content). Sections a.3 (diffusion lit mapping) and a.4 (generation
-worked example) reserved для following sessions — supportive but не
-blocking c.9 gate (a.5 is the deliverable). Workstream a progress:
-**3/5 of plan, gate deliverable shipped**.
+**Status.** Sections a.1 + a.2 + a.4 + a.5 complete (sections 1-7
+substantive content). Only a.3 (diffusion-literature mapping)
+remaining — supportive, не blocking c.9 gate. Workstream a progress:
+**4/5 of plan, gate deliverable shipped + concrete worked example shipped**.
 
 > Per `docs/diffusion-paradigm.md` § decision discipline: workstream c
-> stays cold until 3/3 triplet green. After a.5: criterion #2 (theory
-> derivation green) is **effectively complete** для c.9 cutover purposes —
+> stays cold until triplet decision. After a.4 + a.5: criterion #2
+> (theory derivation green) is **complete** для c.9 cutover purposes —
 > predictions list + decision matrix + pre-launch baseline protocol
-> all defined. Criterion #1 (cortical 7+ days) still requires Igor
-> daily-use period. Criterion #3 (observable additive limit) partially
+> defined; concrete generation = sampling worked example mapped onto
+> existing `wave_walk` code. Criterion #1 (cortical 7+ days) deferred
+> к post-c.10 retrospective validation (Igor's decision per
+> 2026-05-16). Criterion #3 (observable additive limit) partially
 > confirmed by pre-work (`f361c21`).

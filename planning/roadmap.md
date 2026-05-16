@@ -168,27 +168,32 @@ Below items expose / leverage that property — **не new capability**.
 
       **Three workstreams** (see doc для detail):
       - **a. Theory** — FEP в subtractive frame derivation. Paper-shape
-        doc, не code. **a.1 + a.2 + a.5 SHIPPED** (2026-05-16) →
+        doc, не code. **a.1 + a.2 + a.4 + a.5 SHIPPED** (2026-05-16) →
         `docs/fep-subtractive-derivation.md` (a.1: FEP refresher +
         subtractive algebra + equivalence proof + 5 paradigm differences ·
         a.2: PE_sub formal + belief-update gradient + ≤ 20 LOC
-        pseudocode · a.5: 9 testable predictions + pre-launch baseline
-        protocol + decision matrix — **the c.9 cutover gate
-        reference**). a.3 + a.4 (lit mapping + generation example)
-        reserved для future sessions, не blocking. Active — gates c.
+        pseudocode · a.4: wave_walk paradigm-relabel + kernel cache
+        identification + 4 generation paths mapped · a.5: 9 testable
+        predictions + pre-launch baseline protocol + decision matrix —
+        **the c.9 cutover gate reference**). a.3 (diffusion lit mapping)
+        reserved для future session, не blocking. Active — gates c
+        criterion #2 **COMPLETE для c.9 purposes**.
       - **b. FFT lens** — spectral decomposition tooling. **SHIPPED**
         (commits 511ef44 + 4790a41, 2026-05-16). `process/spectral.py`
         primitives + 2 state_snapshot DOMAINS (spectral_body /
         spectral_cortical) + UI Metrics tree entries + PLV cross-coupling
         pairs + HRV VLF/LF/HF band powers extending `_frequency` DOMAIN.
       - **c. Code** (full chem + posteriors inversion) — gated by
-        3-criterion triplet: (1) cortical POC validates 7+ days ❌
-        (Igor daily-use task) · (2) theory derivation green ✅
-        (a.1+a.2+a.5 shipped; c.9 gate reference в fep-subtractive-
-        derivation.md § 6.4) · (3) observable additive-frame limit
+        3-criterion triplet: (1) cortical POC validates 7+ days —
+        **deferred к post-c.10 retrospective per Igor 2026-05-16**
+        («7 days будет как полностью доделаем, не сейчас») · (2) theory
+        derivation green ✅ COMPLETE (a.1+a.2+a.4+a.5 shipped; c.9 gate
+        reference в fep-subtractive-derivation.md § 6.4 + worked
+        generation example § 7) · (3) observable additive-frame limit
         partially confirmed (pre-work 2026-05-16 — substrate-side drift
-        through named_state regions IS structural; needs 7-day data к
-        graduate к full confirm). **1/3 green, 1/3 partial.**
+        through named_state regions IS structural). **1/3 green +
+        1/3 partial + 1/3 retrospective. Effectively cleared к start
+        c.1.**
 
       **Drift problem trigger (session 2026-05-16):** projection-layer
       smoothing experiment **SHIPPED** (pre-work pass — EMA на
