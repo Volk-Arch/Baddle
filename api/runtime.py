@@ -16,7 +16,6 @@ from typing import Any, Optional
 from adapters.hrv_simulator import HRVSimulator
 from adapters.text import TextEncoder
 from core.action_log import ActionLog
-from core.anti_attractor import StuckPatternDetector
 from core.diffusion_dynamics import total_inhibition
 from core.main_loop import MainLoop
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
@@ -143,12 +142,6 @@ class Runtime:
         self.counter_wave = CounterWaveLayer()
         self.dispatcher = Dispatcher(graph=self.graph)
         self.generator = Generator()
-        # Layer 3 active disruption — detects stuck patterns (frozen state /
-        # silent waves / overconfident posteriors) + emits intervention.
-        # Passive defenses (Layer 1 floors + Layer 2 decay) prevent capture
-        # via clamps; Layer 3 fires escape velocity когда они insufficient.
-        # См. core/anti_attractor.py docstring + docs/wave-paradigm.md § Layer 3.
-        self.stuck_detector = StuckPatternDetector()
         # Phase signature universal address space — cross-subsystem coherence
         # query (per wave-paradigm.md § «Phase signature as universal address
         # space»). Sources registered после substrate ready (phase_memory +
@@ -525,8 +518,6 @@ class Runtime:
         self._last_collapse_summary = {}
         self._last_rem_run_ts = -float("inf")
         self._last_rem_summary = {}
-        # Reset Layer 3 detector buffers — fresh substrate has no stuck history
-        self.stuck_detector = StuckPatternDetector()
         # phase_memory reference swapped during reset — re-register source closures
         self._wire_wave_bridge_sources()
         # Biological antenna trajectory buffer — drop accumulated samples
@@ -829,9 +820,13 @@ class Runtime:
                 # Episodic log — substrate took an action this tick
                 self._record_action(f"intervention:{sig.kind}")
 
-            # Layer 3 active disruption — extracted 2026-05-15.
-            from core.anti_attractor import maybe_layer3_disrupt
-            maybe_layer3_disrupt(self, len(result["events"]))
+            # Layer 3 active disruption retired в c.6 — subtractive paradigm
+            # makes attractor structurally hard к form (state denoises к
+            # baseline + inhibition gradients repel from kernel-rich regions).
+            # `StuckPatternDetector` machinery deleted; Generator G1/G8
+            # (PE-driven counter_wave + novelty) covers remaining intervention
+            # surface. Layer 4 outcome-miss handler — `_fire_outcome_miss_
+            # disruption` ниже.
 
             for evt in result["events"]:
                 self.dispatcher.receive(signal_from_wave_event(evt))
@@ -1065,56 +1060,49 @@ class Runtime:
         return ok
 
     def _fire_outcome_miss_disruption(self, goal_id: int) -> None:
-        """Layer 4 trigger: missed goal → Layer 3 force-fire (no gate).
+        """Layer 4 trigger: missed goal → exploration boost (perturb K +
+        counter_wave + SSE), tagged source='outcome_miss' + goal_id.
 
-        Per wave-paradigm.md § Layer 4 «exploration_drive += boost (triggers
-        Layer 3 disruption)». Reuses StuckPatternDetector.force_fire + same
-        intervention routing path as natural Layer 3 fires (counter_wave +
-        perturb_K + SSE), tagged source='outcome_miss' + goal_id.
+        Per wave-paradigm.md § Layer 4 «exploration_drive += boost». Inlined
+        в c.6 — earlier ship dispatched через `StuckPatternDetector.force_fire`
+        (Layer 3 machinery, retired). Subtractive paradigm: no need для
+        stuck-pattern accumulator; outcome miss IS the trigger.
         """
-        _coh_hist = self.substrate.wave_observer._coh_history
-        _last_coh = float(_coh_hist[-1]) if _coh_hist else 0.0
-        intervention = self.stuck_detector.force_fire(
-            state=self.loop.state,
-            posteriors=self.substrate.posteriors,
-            ts=self.loop.ts,
-            coherence=_last_coh,
-            reason="outcome_miss",
-        )
+        ts = self.loop.ts
         sig = Signal(
-            kind=intervention.kind,
-            ts=intervention.ts,
-            urgency=intervention.urgency,
+            kind="novelty",
+            ts=ts,
+            urgency=0.85,
             context={
-                "reason": intervention.reason,
+                "reason": "outcome_miss",
                 "goal_id": goal_id,
                 "layer": 4,
-                **intervention.context,
+                "forced": True,
             },
             source="outcome_miss",
         )
         self.counter_wave.apply_signal(sig, self.substrate)
-        if intervention.kind == "novelty":
-            self.substrate.phase_dynamics.perturb_K(magnitude=0.2)
+        # Exploration boost — perturb K coupling magnitude (Layer 4 spec).
+        self.substrate.phase_dynamics.perturb_K(magnitude=0.2)
         self.dispatcher.receive(sig)
         self._recent_interventions.append({
-            "ts": intervention.ts,
-            "kind": intervention.kind,
-            "urgency": intervention.urgency,
-            "reason": intervention.reason,
+            "ts": ts,
+            "kind": sig.kind,
+            "urgency": sig.urgency,
+            "reason": "outcome_miss",
             "source": "outcome_miss",
             "goal_id": goal_id,
         })
         self._emit_event("intervention", {
-            "intervention_kind": intervention.kind,
-            "urgency": float(intervention.urgency),
-            "loop_ts": float(intervention.ts),
+            "intervention_kind": sig.kind,
+            "urgency": float(sig.urgency),
+            "loop_ts": float(ts),
             "source": "outcome_miss",
-            "reason": intervention.reason,
+            "reason": "outcome_miss",
             "goal_id": goal_id,
         })
-        # System 1 — Layer 4 force-disrupt (automatic, не LLM)
-        self._record_s1(f"outcome_miss:{intervention.kind}")
+        # System 1 — Layer 4 outcome-driven exploration boost (automatic).
+        self._record_s1(f"outcome_miss:{sig.kind}")
 
     # ── Task capacity (Phase 3e) ─────────────────────────────────────────
 
@@ -1839,13 +1827,16 @@ class Runtime:
         healthy patterns → strong Hebbian (substrate learns); unhealthy →
         weak coupling (substrate holds own dynamics, не absorbs pathological).
 
-        Returns ∈ [0, 1]. Pre-warmup в StuckPatternDetector returns 1.0
-        (neutral — no data yet, не handicap learning).
+        c.6 paradigm correction: was derived от `StuckPatternDetector.
+        pattern_health_score` (retired). Subtractive frame: «health» =
+        coherence (waves locked) — high when substrate's rhythms phase-
+        sync, low when dissonant. Empty buffer → 1.0 (neutral).
         """
         try:
-            return float(self.stuck_detector.pattern_health_score(
-                self.substrate.posteriors,
-            ))
+            _coh_hist = self.substrate.wave_observer._coh_history
+            if not _coh_hist:
+                return 1.0
+            return float(max(0.0, min(1.0, _coh_hist[-1])))
         except Exception:
             return 1.0
 
@@ -1969,8 +1960,14 @@ class Runtime:
 
     def _current_horizon_state(self) -> str:
         """Cognitive-control horizon state (Phase 3c) — derived from mean
-        posterior precision + HRV coherence + the anti-attractor detector +
-        the recent prediction-error trajectory.
+        posterior precision + HRV coherence + recent prediction-error
+        trajectory.
+
+        c.6 retired the «freeze» gate (was driven by Layer 3 stuck_detector
+        observations). Subtractive frame: substrate's denoising step makes
+        frozen state structurally hard — the «protective_freeze» branch is
+        unreachable now. `horizon_state` falls through к the precision /
+        surprise / novelty regular logic.
         """
         precision_vals = list(self._precision_dict().values())
         precision = (
@@ -1978,7 +1975,7 @@ class Runtime:
             if precision_vals else 0.5
         )
         hrv_coh = self._latest_hrv().get("hrv_coherence")
-        freeze = self.stuck_detector.last_observation() is not None
+        freeze = False  # Layer 3 retired в c.6
         pes = [h["pe"] for h in self._tick_history if "pe" in h]
         recent_surprise = (
             max(0.0, pes[-1] - pes[-2]) if len(pes) >= 2 else 0.0

@@ -239,9 +239,10 @@ def miss_goal(
     update on missed-goal state (don't reinforce failure pattern)». Substrate
     must NOT learn the pattern что accompanied failure.
 
-    Layer 3 force-disruption (exploration boost) wired separately at Runtime
-    level — caller intercepts missed_ids от check_deadlines / app endpoint
-    + invokes stuck_detector.force_fire.
+    Layer 4 outcome-miss disruption (exploration boost — perturb K +
+    counter_wave) wired separately at Runtime level — caller intercepts
+    missed_ids от check_deadlines / app endpoint + invokes
+    `_fire_outcome_miss_disruption`.
 
     Returns False if goal not found или already terminal.
     """

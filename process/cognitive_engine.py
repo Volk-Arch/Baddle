@@ -16,8 +16,8 @@ iterations — «выявляя сильное, убирая слабое, по�
 
 **Substrate as judge, not driver.** The substrate runs its own dynamics in
 the background; the engine consults `runtime.state_snapshot()` as an oracle
-each iteration. Its observables (sync_regime / pattern_health /
-stuck_detector / cognition_load) divert the router — they are NOT new logic.
+each iteration. Its observables (sync_regime / pattern_health / coherence /
+cognition_load) divert the router — they are NOT new logic.
 
 **Convergence is V1's, grounded.** V1 execute_deep stopped on a confidence
 plateau: ≥3 refinable nodes whose average confidence crosses ~0.85, or a

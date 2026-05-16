@@ -392,9 +392,13 @@ def horizon_state(
     Single-resonator reframe (the companion paradigm dropped V1's dual
     resonator): V1's `conflict` was user↔system chem divergence; V2's is
     the substrate's own prediction model degrading (`pe_degrading` — recent
-    PE rising above baseline). V1's `protective_freeze` was a freeze
-    accumulator; V2's is the anti-attractor StuckPatternDetector firing
-    (`freeze_active`).
+    PE rising above baseline).
+
+    c.6 retirement: V1's `protective_freeze` was driven by Layer 3
+    `StuckPatternDetector`; substrate-paradigm-clean subtractive frame
+    makes attractor structurally hard, Layer 3 retired. `freeze_active`
+    parameter retained для API stability but callers pass False (= state
+    unreachable). Will retire fully когда horizon_state next refactored.
 
     Per V3 merger plan Phase 3c + V1 substrate/horizon.py.
     """

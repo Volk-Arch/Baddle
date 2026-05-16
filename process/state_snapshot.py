@@ -239,11 +239,11 @@ def _origin_horizon(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _events(rt: "Runtime", ctx: dict) -> dict:
-    """Recent wave events + interventions + Layer 3 stuck observation."""
+    """Recent wave events + interventions. Layer 3 stuck_observation retired
+    в c.6 (subtractive paradigm makes attractor structurally hard)."""
     return {
         "recent_events": list(rt._recent_events[-15:]),
         "recent_interventions": list(rt._recent_interventions[-5:]),
-        "stuck_observation": rt.stuck_detector.last_observation(),
     }
 
 
