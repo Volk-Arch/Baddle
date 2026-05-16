@@ -1,5 +1,27 @@
 # Roadmap
 
+> ## 📖 Read first (before touching anything)
+>
+> 1. **[docs/paradigm.md](../docs/paradigm.md)** — 3 principles:
+>    prime directive (sync_error) · unifying principle (substrate as
+>    single source) · emission (4th verb). Reference для **что мы
+>    измеряем + что есть substrate + как он говорит**.
+> 2. **[docs/substrate-surface-map.md](../docs/substrate-surface-map.md)**
+>    — inventory observable channels: 16 state_snapshot domains · 9
+>    emission kinds · 9 SSE events · UI surfaces · REST endpoints.
+>    Используется для verification что всё работает после refactor.
+> 3. **[docs/architecture-rules.md](../docs/architecture-rules.md)** —
+>    10 «как делать» rules (anti-bloat, no procedural orchestration,
+>    substrate primitives instead of stored constants etc.).
+> 4. **[docs/wave-paradigm.md](../docs/wave-paradigm.md)** +
+>    **[docs/resonance-model.md](../docs/resonance-model.md)** —
+>    wave-organism paradigm detail.
+>
+> Read these первыми — потом roadmap внизу = pure action list над
+> stable conceptual foundation.
+
+---
+
 > **Status (end of 2026-05-15):** Post-merger work continuing.
 > **1224/1224 tests passing.** todo-24, 64 commits ahead of main.
 >
@@ -11,12 +33,6 @@
 >
 > **Next:** push origin/todo-24 · `git rm -r v1/...` endgame · V1-port
 > #1 transfer/analogies (DECIDE) · candidates F/G/H.
->
-> **3 paradigm principles** (prime directive · unifying principle ·
-> emission) moved к [docs/paradigm.md](../docs/paradigm.md) 2026-05-15.
-> Roadmap = action items; principles = reference. См. также
-> [docs/substrate-surface-map.md](../docs/substrate-surface-map.md) для
-> observable channels inventory.
 
 ---
 
