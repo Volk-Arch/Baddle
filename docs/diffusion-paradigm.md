@@ -690,7 +690,7 @@ c.3 chem evolution rewrite (Langevin → denoising)                     ✅ DONE
 c.4 anchors → inhibition masks                                        ✅ DONE
  │
  ↓
-c.5 projections updated к new posterior shape
+c.5 projections updated к new posterior shape                         ✅ DONE
  │
  ↓
 c.6 anti-attractor Layers 1-3 retired (~400 LOC drop)
@@ -806,20 +806,35 @@ inhibition pattern that survives).
 `named_state = 'flow'` под subtractive frame. Consistency check —
 mapping preserves UI semantics.
 
-### c.5 · Projections updated (~1-2 days)
+### c.5 · Projections updated — DONE 2026-05-16
 
-`core/projections.py` reads new posterior shape:
-- `named_state_proximities` — softmax over distance к inhibition mask
-  centres → which mask dominates current chem
-- `capacity_pressure` — posterior confidence becomes kernel-bank
-  density (more kernels = more confident substrate, lower available
-  bandwidth)
-- `q_factor` — coherence × kernel-bank concentration
-- `balance_scales` — precision-weighted pairs computed from kernel
-  weights
+`core/projections.py` + `core/precision_map.py` read new posterior shape:
+- `named_state_proximities` — multi-D Gaussian mask projections (c.4)
+- `posterior_confidence` — max kernel weight (saturating ≤ 1.0),
+  replaces `1 - safe_ci_width` (which had hidden CLT-floor semantic)
+- `capacity_pressure` — `_kernel_bank_pressure(posterior, direction)`
+  = sum of kernel weights on unhealthy half of axis. Empty bank → 0
+  pressure (no learned depletion). Replaces `_posterior_mean` reads
+  that leaked `_prior_centre` fallback as pressure.
+- `q_factor` — automatically uses new kernel-concentration precision
+  (no signature change, propagates через posterior_confidence)
+- `balance_scales` (precision_scales в `precision_map.py`) — derives
+  precision via posterior_confidence → kernel-bank, propagates
+  transparently.
+
+Plus precision_map.py magic-thresholds cleanup (c.5b):
+- 4 classification thresholds dropped (sharp/wide/collapsed/low_cutoff)
+  → single `_PRECISION_MIDPOINT = 0.5` (structural half-saturation).
+- `PROXIMITY_SOFTMAX_SCALE` imported от `_DEFAULT_KERNEL_WIDTH`
+  (analogous к c.4 named_state softmax temp).
 
 External API shape preserved (UI surfaces unchanged). Internal math
-shifts. Breaking tests: ~30 projection-value assertions — re-derive.
+purely kernel-bank-derived. 60/60 tests passing.
+
+Magic constants eliminated в c.5: 5 total
+- `_PRECISION_SHARP_THRESHOLD=0.7`, `_PRECISION_WIDE_THRESHOLD=0.3`,
+  `_PRECISION_COLLAPSED_TARGET=0.2`, `_PRECISION_LOW_PENALTY_CUTOFF=0.4`,
+  plus `PROXIMITY_SOFTMAX_SCALE=0.4` (now structural import).
 
 ### c.6 · Anti-attractor Layers 1-3 retired (~1 day, mostly delete)
 
