@@ -2224,7 +2224,10 @@ class Runtime:
                 "reason": reason, "loop_ts": float(self.loop.ts),
             })
         elif intent == "command":
-            tool = pick_tool(text)
+            # Pass loop_activations — substrate's «mood» informs tool pick
+            # (probabilistic state-affinity beyond keyword match). Keyword
+            # match still dominates when explicit user intent present.
+            tool = pick_tool(text, loop_activations=self._loop_activations or None)
             if tool is not None:
                 result["picked_tool"] = tool.to_dict()
         return result

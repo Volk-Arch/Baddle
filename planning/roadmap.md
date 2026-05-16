@@ -91,15 +91,18 @@ Below items expose / leverage that property — **не new capability**.
       `pump.depth = round(base + k·plasticity)`. Composes existing
       substrate signals — no new primitives. External AI feedback
       («code as flow, не if/else»).
-- [ ] **Probabilistic router via state-affinity matrix** (~4-5ч) —
-      replace rules-first picker в `process/intent_router.py` с
-      `Action_Score(A_i) = Σ_j P(loop_j) · Affinity(A_i, loop_j)`.
-      Uses `loop_activations` histogram (V1 port shipped в `24bb744`).
-      Affinity table: e.g. `Explore` → high affinity for `R1_Flow`,
-      `Stable` → `B1_Homeostasis`, `Overload` → `Collapse`. Argmax
-      action score. Removes threshold gates, makes routing emerge от
-      substrate's competitive activation. Substrate's «mood» chooses
-      action paradigm-cleanly.
+- [x] **Probabilistic router via state-affinity matrix** — DONE
+      2026-05-16. `process/tools.py:pick_tool(text, loop_activations)`
+      now combines keyword-match (integer 0-3, explicit user intent) +
+      state-affinity score (float 0-1, substrate's «mood-fit»). Score =
+      keyword_count + Σ_j loop_act(j) · affinity(tool, j). Argmax wins,
+      zero → None. Each `Tool` carries `affinity` tuple
+      `(R1_Flow, R2_Stress, B1_Homeostasis, B3_Recovery)`. Keyword
+      dominates когда explicit, state breaks ties / suggests когда text
+      ambiguous. Verified live: explicit keywords preserved («напомни» →
+      schedule_reminder); ambiguous text + substrate-в-R1_Flow → think;
+      ambiguous + R2_Stress → schedule_reminder (lightweight option).
+      Affinities = domain choices documented inline.
 - [x] **Adaptive convergence — drop fixed iteration caps** — DONE
       2026-05-16. New `PlateauDetector` в `core/suppression_posterior.py`:
       rolling window + structural ε = `_SATURATION_ALPHA` (≈ 0.033, CLT-

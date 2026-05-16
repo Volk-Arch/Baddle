@@ -1284,14 +1284,17 @@ def api_tools_list():
 
 @app.route("/api/tools/pick", methods=["POST"])
 def api_tools_pick():
-    """Rules-first tool selection. Body: {text}. Returns {picked} — the
-    matched tool descriptor, or null when no catalog keyword matches."""
+    """Probabilistic tool selection (keyword match + state-affinity).
+    Body: {text}. Returns {picked} — the matched tool descriptor, or
+    null когда neither keyword nor substrate state suggests one."""
     from process.tools import pick_tool
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
     if not text:
         return jsonify({"error": "text required"}), 400
-    tool = pick_tool(text)
+    rt = get_runtime()
+    loop_acts = getattr(rt, "_loop_activations", None) if rt else None
+    tool = pick_tool(text, loop_activations=loop_acts)
     return jsonify({"picked": tool.to_dict() if tool else None})
 
 
