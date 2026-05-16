@@ -1,0 +1,339 @@
+"""state_snapshot — registry-driven JSON view of substrate for UI.
+
+Extracted 2026-05-15 per `planning/logic-audit-20260515.md` finding C.
+Replaces ~200 LOC hand-assembled dict в Runtime.
+
+**Pattern.** A `snapshot(rt)` walks the `DOMAINS` registry — each domain
+function takes `(rt, ctx)` and returns a flat sub-dict. `ctx` carries
+the cross-domain intermediates computed once в `_build_context(rt)`
+(HRV state, freq_regime, dominant_loop, precision proximities, q_factor)
+so domains не recompute. `snapshot` merges sub-dicts into one flat dict,
+preserving the existing UI/API shape (back-compat).
+
+Per § Unifying principle в `planning/roadmap.md`: «every user-facing
+metric is `f(state)`». Each domain is a pure-ish projection function.
+The metrics tree (#5 в the unifying principle notes) falls out for
+free — it IS the DOMAINS list made visible.
+
+**Future move (deferred):** make snapshot return `{domain: {...}}`
+nested shape вместо flat merge. Currently flat для UI back-compat;
+nesting = breaking change requiring UI rewrite.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Callable
+
+from core.precision_map import (
+    FOUR_F_KEYS,
+    SIGNATURE_KEYS,
+    precision_proximities,
+    precision_scales,
+    renormalised_subset,
+)
+from core.phase_dynamics import distinctness, kuramoto_order_parameter
+from core.projections import (
+    activity_zone,
+    activity_zone_rich,
+    aperture_radians,
+    balance,
+    dmn_tpn_scale,
+    dominant_loop,
+    engagement_scale,
+    focus_scale,
+    frequency_proximities,
+    frequency_regime,
+    named_state,
+    named_state_proximities,
+    posterior_confidence,
+    q_factor,
+    tempo_scale,
+)
+from process.capacity_policy import get_policy
+from process.curiosity import should_explore
+
+if TYPE_CHECKING:  # pragma: no cover
+    from api.runtime import Runtime
+
+
+# ── Shared cross-domain intermediates ──────────────────────────────────
+
+
+def _build_context(rt: "Runtime") -> dict[str, Any]:
+    """Pre-compute the intermediates several domains share.
+
+    Multiple groups (frequency / capacity / dominant_loop / precision_map
+    / radar) read the same HRV snapshot + precision proximities + Q-
+    factor + freq_regime. Compute once per snapshot — UI polls 1/s, не
+    redundant per group.
+    """
+    body = rt.loop.state.body
+    hrv = rt._latest_hrv()
+    hrv_coh = hrv.get("hrv_coherence")
+    hrv_rmssd = hrv.get("hrv_rmssd")
+    ne = float(rt.loop.state.chem[2])
+    freq_regime = frequency_regime(hrv_coh, hrv_rmssd, ne)
+    dom_loop = dominant_loop(rt.loop.state, freq_regime, rt._last_sync_regime)
+    precision_dict = rt._precision_dict()
+    prox = precision_proximities(*rt.loop.state.chem, precision_dict)
+    # Trait variant — neutral chem, same posterior precision.
+    prox_trait = precision_proximities(0.5, 0.5, 0.5, 0.5, 0.5, precision_dict)
+    qf = q_factor(
+        rt.substrate.posteriors,
+        body_phases=rt.loop.state.body,
+        timewave_phases=rt.substrate.timewaves.phases(),
+    )
+    hrv_surp = (
+        rt.hrv_surprise_tracker.surprise(float(hrv_coh), rt._current_hour())
+        if hrv_coh is not None else 0.0
+    )
+    return {
+        "body": body,
+        "coh_R": float(kuramoto_order_parameter(body)),
+        "dist": float(distinctness(body)),
+        "hrv": hrv,
+        "hrv_coh": hrv_coh,
+        "hrv_rmssd": hrv_rmssd,
+        "ne": ne,
+        "freq_regime": freq_regime,
+        "dom_loop": dom_loop,
+        "precision_dict": precision_dict,
+        "prox": prox,
+        "prox_trait": prox_trait,
+        "q_factor": qf,
+        "hrv_surp": hrv_surp,
+    }
+
+
+# ── Domain groups ──────────────────────────────────────────────────────
+
+
+def _kinematic(rt: "Runtime", ctx: dict) -> dict:
+    """Raw state vector + Kuramoto coherence + body distinctness."""
+    return {
+        "tick": rt.loop.tick_count,
+        "ts": rt.loop.ts,
+        "chem": [float(v) for v in rt.loop.state.chem],
+        "aux": [float(v) for v in rt.loop.state.aux],
+        "body": [float(v) for v in ctx["body"]],
+        "coherence_R": ctx["coh_R"],
+        "distinctness": ctx["dist"],
+    }
+
+
+def _named(rt: "Runtime", ctx: dict) -> dict:
+    """Named-state proximities + balance + horizon + aperture."""
+    return {
+        "balance": balance(rt.loop.state),
+        "named_state": named_state(rt.loop.state),
+        "named_state_proximities": named_state_proximities(rt.loop.state),
+        "horizon_state": rt._current_horizon_state(),
+        "aperture_radians": aperture_radians(rt.loop.state),
+        "q_factor": ctx["q_factor"],
+    }
+
+
+def _capacity(rt: "Runtime", ctx: dict) -> dict:
+    """Activity zone + HRV-aware rich zone + per-contour capacity pressure."""
+    return {
+        "activity_zone": activity_zone(rt.loop.state),
+        "activity_zone_rich": activity_zone_rich(rt.loop.state, ctx["hrv_coh"]),
+        "capacity_pressure": rt._capacity_pressure(),
+    }
+
+
+def _frequency(rt: "Runtime", ctx: dict) -> dict:
+    """HRV-derived frequency carrier regime + proximities + time-of-day surprise."""
+    return {
+        "frequency_regime": ctx["freq_regime"],
+        "frequency_proximities": frequency_proximities(
+            ctx["hrv_coh"], ctx["hrv_rmssd"], ctx["ne"],
+        ),
+        "hrv_surprise": round(ctx["hrv_surp"], 4),
+        "dominant_loop": ctx["dom_loop"],
+        "focus_residue": round(rt.focus_residue.value, 4),
+    }
+
+
+def _precision_map(rt: "Runtime", ctx: dict) -> dict:
+    """Precision-weighted state map — 4F trauma-response + syndrome
+    signatures + 4 bipolar balance scales (precision_scales)."""
+    return {
+        "four_f_response": renormalised_subset(ctx["prox"], FOUR_F_KEYS),
+        "syndrome_proximities": renormalised_subset(ctx["prox"], SIGNATURE_KEYS),
+        "balance_scales": precision_scales(ctx["prox"]),
+    }
+
+
+def _radar(rt: "Runtime", ctx: dict) -> dict:
+    """Personality radar — 6 axes (anchor-based + engagement + focus +
+    tempo + DMN/TPN). Trait/state split on A/D/E."""
+    # Build с trait_position for A/D first (precision_scales applied к
+    # neutral-chem proximities isolates slow-precision contribution).
+    bs = precision_scales(ctx["prox"])
+    bs_trait = precision_scales(ctx["prox_trait"])
+    trait_by_key = {s["key"]: s["position"] for s in bs_trait}
+    for s in bs:
+        if s["key"] in ("truth_source", "agency"):
+            t = trait_by_key.get(s["key"])
+            if t is not None:
+                s["trait_position"] = t
+    radar = {s["key"]: s for s in bs}
+    radar["engagement"] = engagement_scale(rt.substrate.posteriors)
+    # E trait — mean posterior_confidence (pure precision; coherence
+    # contribution к Q is the «state» half, kept в `position`).
+    chem_axes = ("gain", "hyst", "aperture", "plasticity", "damping")
+    mean_prec = (
+        sum(posterior_confidence(rt.substrate.posteriors.get(k))
+            for k in chem_axes) / max(1, len(chem_axes))
+    )
+    radar["focus"] = focus_scale(
+        ctx["q_factor"], mean_posterior_precision=mean_prec,
+    )
+    tempo = tempo_scale(frequency_proximities(
+        ctx["hrv_coh"], ctx["hrv_rmssd"], ctx["ne"],
+    ))
+    if tempo is not None:
+        radar["tempo"] = tempo
+    tpn = dmn_tpn_scale(rt._origin_window)
+    if tpn is not None:
+        radar["tpn_dmn"] = tpn
+    return {"radar_scales": radar}
+
+
+def _posteriors(rt: "Runtime", ctx: dict) -> dict:
+    """Bayesian posterior axes — mean/variance/evidence."""
+    return {
+        "posteriors": {
+            name: {
+                "mean": p.mean,
+                "variance": p.variance,
+                "evidence": p.evidence_count,
+            }
+            for name, p in rt.substrate.posteriors.items()
+        },
+    }
+
+
+def _origin_horizon(rt: "Runtime", ctx: dict) -> dict:
+    """Substrate's current «where am I looking» + horizon chip."""
+    return {
+        "origin": rt._current_origin(),
+        "horizon": rt._horizon_chip(),
+    }
+
+
+def _events(rt: "Runtime", ctx: dict) -> dict:
+    """Recent wave events + interventions + Layer 3 stuck observation."""
+    return {
+        "recent_events": list(rt._recent_events[-15:]),
+        "recent_interventions": list(rt._recent_interventions[-5:]),
+        "stuck_observation": rt.stuck_detector.last_observation(),
+    }
+
+
+def _quality(rt: "Runtime", ctx: dict) -> dict:
+    """Asymmetric coupling health score + Layer 4 outcome summary."""
+    return {
+        "pattern_health": rt._current_pattern_health(),
+        "outcome": rt._outcome_summary(),
+    }
+
+
+def _antenna(rt: "Runtime", ctx: dict) -> dict:
+    """Biological antenna — long-period observer buffer + recent obs."""
+    return {
+        "antenna": {
+            "buffer_size": rt.long_period_observer.buffer_size,
+            "recent": rt.long_period_observer.recent_observations(limit=5),
+        },
+    }
+
+
+def _regime(rt: "Runtime", ctx: dict) -> dict:
+    """R-C sync_regime + change ts + capacity policy + cognition load."""
+    return {
+        "cognition": rt.cognition_load.snapshot(rt.loop.ts),
+        "sync_regime": rt._last_sync_regime,
+        "sync_regime_change_ts": float(rt._last_sync_regime_change_ts),
+        "policy": get_policy(rt._last_sync_regime, ctx["dom_loop"]),
+    }
+
+
+def _subsystem_counts(rt: "Runtime", ctx: dict) -> dict:
+    """Graph / phase memory / dispatcher / counter-wave / HRV sim counts."""
+    return {
+        "graph_nodes": len(rt.graph.nodes),
+        "phase_memory": len(rt.substrate.phase_memory),
+        "dispatcher_signals": rt.dispatcher.stats(),
+        "counter_wave_active": rt.counter_wave.active_count,
+        "hrv_sim_enabled": rt.hrv_sim.enabled,
+        "hrv_buffer": len(rt.hrv_sim._rr_buffer),
+    }
+
+
+def _curiosity(rt: "Runtime", ctx: dict) -> dict:
+    """Curiosity — idle / explore count / score / should_explore."""
+    return {
+        "curiosity": {
+            "idle_seconds": rt.curiosity.idle_seconds(rt.loop.ts),
+            "explore_count": rt.curiosity.explore_count,
+            "score": rt._curiosity_score(),
+            "should_explore": should_explore(
+                rt.curiosity, rt.substrate, rt.generator, rt.loop.ts,
+                threshold=rt.curiosity_threshold,
+                cooldown_seconds=rt.curiosity_cooldown_seconds,
+            ),
+        },
+    }
+
+
+def _cortical(rt: "Runtime", ctx: dict) -> dict:
+    """N=64 cortical resonator coherence / active count / subtractive flag."""
+    return {
+        "cortical": {
+            "subtractive": rt.substrate.cortical_resonator.subtractive,
+            "n_units": rt.substrate.cortical_resonator.n_units,
+            "coherence": rt.substrate.cortical_resonator.coherence(),
+            "active_coherence": rt.substrate.cortical_resonator.active_coherence(),
+            "active_units": rt.substrate.cortical_resonator.active_unit_count(),
+        },
+    }
+
+
+def _clock(rt: "Runtime", ctx: dict) -> dict:
+    """Substrate's decoded sense of time — 3 timewaves → wall-clock string."""
+    return {"clock": rt.substrate.timewaves.decoded_clock()}
+
+
+# ── Registry ───────────────────────────────────────────────────────────
+
+
+DOMAINS: list[Callable[["Runtime", dict], dict]] = [
+    _kinematic,
+    _named,
+    _capacity,
+    _frequency,
+    _precision_map,
+    _radar,
+    _posteriors,
+    _origin_horizon,
+    _events,
+    _quality,
+    _antenna,
+    _regime,
+    _subsystem_counts,
+    _curiosity,
+    _cortical,
+    _clock,
+]
+
+
+def snapshot(rt: "Runtime") -> dict[str, Any]:
+    """Walk DOMAINS, merge sub-dicts into one flat snapshot. UI poll
+    consumer; back-compat shape preserved (flat, не nested)."""
+    ctx = _build_context(rt)
+    out: dict[str, Any] = {}
+    for fn in DOMAINS:
+        out.update(fn(rt, ctx))
+    return out
