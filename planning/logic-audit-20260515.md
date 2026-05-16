@@ -100,7 +100,22 @@ already extracted); the **sequencing** is what bloats Runtime.
 **Why deferrable:** tight coupling to `self.*` mutations means careful
 moves; tests cover behaviour не сplit. Не urgent — works correctly.
 
-### B. `Runtime.chat()` + chat-related private methods = 600 LOC
+### B. `Runtime.chat()` + chat-related private methods = 600 LOC  ✅ DONE 2026-05-15 (`aec1612`)
+
+3 new modules — `process/chat.py` (pipeline: execute / wave_walk /
+ingest_* / is_text_polluted), `process/chat_session.py` (session
+threading: build_chat_history / session_history / record_session_turn),
+`process/chat_feedback.py` (Bayesian feedback). Runtime keeps 3 thin
+delegates (public API stable): `chat()`, `submit_chat_feedback()`,
+`session_indices()`. 12 session-threading tests updated к module
+functions. `runtime.py` 2781 → 2339 LOC (-442, total -993 от session
+start, -30%).
+
+---
+
+### B. *(original assessment)*
+
+
 
 Lines 1983-2474. Includes `chat`, `_wave_walk`, `_ingest_*_to_wave`,
 `spontaneous`, `_build_chat_history`, `_session_history`,
