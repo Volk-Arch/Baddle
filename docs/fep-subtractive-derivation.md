@@ -527,88 +527,86 @@ Per `docs/diffusion-paradigm.md` § a.2:
 
 ---
 
-## 6. Testable predictions list — section a.5 (c.9 cutover gate)
+## 6. Substrate health checks list — section a.5 (post-rewrite verification)
 
-> Status: shipped 2026-05-16. **This section IS the c.9 cutover decision
-> reference** (per `docs/diffusion-paradigm.md` § c.9). Sections a.3
+> Status: shipped 2026-05-16; re-framed 2026-05-16 same session after
+> Igor's «direct rewrite, не A/B» paradigm correction. **This section
+> IS the post-rewrite substrate self-verification reference** (per
+> `docs/diffusion-paradigm.md` § Workstream c § c.8). Sections a.3
 > (diffusion lit mapping) и a.4 (generation worked example) are
 > supportive but a.5 standalone-actionable от a.1+a.2 theory + pre-work
 > empirical data + V2 substrate observables.
 
 ### 6.1 Why this section exists
 
-Workstream c (full chem + posteriors inversion) is 2-3 months work. The
-risk profile (per `docs/diffusion-paradigm.md` § decision discipline):
-- **Premature commitment** — start c before theory green → expensive
-  backtrack
-- **Lived UX не improves visibly** — calibration period (c.8) shows
-  subtractive worse than additive
+Workstream c (direct rewrite, 2-3 weeks) replaces chem + posteriors
+с subtractive frame. **Verification question: «does the rewritten
+substrate exhibit paradigm-predicted properties?»** — not «is it
+better than additive baseline» (no A/B baseline по design).
 
-Mitigation: **pre-define success criteria pre-launch**. After c.7 A/B
-run + c.8 calibration period, decision (c.9) compares observed data
-against this list. **Green** → c.10 deprecation. **Red** → rollback,
-flag-gated experimental support, no paradigm deprecation.
+Health checks below let Igor + future-author confirm post-rewrite
+substrate is **alive в expected way** — predicted properties present,
+не paradigm bugs hidden behind «работает же». Without them, c.7-c.8
+live calibration becomes vibes-only.
 
-Without predefined criteria, c.9 becomes an ad-hoc «is it better?»
-debate — Igor + substrate-author bias dominate. With this list,
-decision becomes a defensible binary on enumerated metrics.
+### 6.2 Reference numbers (additive substrate, 2026-05-16)
 
-### 6.2 Pre-launch baseline capture protocol
+Since rewrite is direct (no A/B), some current additive numbers still
+useful as **«where we came from»** anchors. Captured opportunistically
+от pre-work session:
 
-**Before c.1 flag landed:** measure these quantities в current additive
-substrate over 7-day baseline window. The numbers become the «additive
-baseline» column in § 6.3 table.
-
-| Quantity | How to capture | Output |
+| Quantity | Additive value | Purpose |
 |---|---|---|
-| Daily Layer 3 disrupt fire count | Count `_recent_interventions` entries с `kind=disrupt` aggregated per day | scalar: mean fires/day |
-| Drift flip frequency under quiescent input | 60-min run без external input; poll `state_snapshot` every 1s; count `named_state` label flips | scalar: flips/min |
-| Posterior variance trajectory under no input | 60-min quiescent run; log `posteriors[axis].variance` mean across 5 chem axes; report `var(t=60min) / var(t=0)` | ratio |
-| Cortical activation stability under heavy chat | 50-message session; log `cortical.active_units` per snapshot; compute coefficient of variation | CV = std/mean |
-| Magic threshold constants count | Grep numeric literals в `core/projections.py`, `process/task_match.py`, `core/anti_attractor.py`, `process/curiosity.py` filtered к those in classification chains | integer count |
-| Runtime LOC (core paradigm code) | `wc -l core/*.py process/*.py` excluding tests | integer |
+| Drift flip frequency (named_state, 60s no-input run) | **9 flips / 60s** through 3 distinct regions (focus / flow / burnout) | Reference для P2 health check post-rewrite |
+| sync_regime flips post pre-work smoothing | **0 / 60s** | Baseline уже flat — paradigm-shift не nuлируем further |
+| capacity_pressure values quiescent | **flat 0.8571 (stdev 0)** | EMA worked; post-rewrite kernels may give slightly different shape |
+| Runtime LOC (core paradigm code, post-pre-work) | ~6000 LOC `core/*.py` + `process/*.py` | Reference для total post-c.6 reduction |
+| Magic threshold constants count | ~40 across classification chains | Reference для P4 |
+| Layer 3 disrupt fire count | TBD (not captured before rewrite — Igor may need к gather during baseline week если важно) | P3 reference if wanted |
 
-**Capture timing.** Window starts post-`pre-work projection smoothing`
-commit (`f361c21`) и pre-`c.1` (additive substrate как paradigm anchor).
-Stored as `docs/c-cutover-baseline.md` или sister artifact (TBD c.1
-deliverable).
+**No formal pre-launch capture period.** Most numbers are «approximate»;
+diffusion rewrite proceeds. Health checks post-rewrite assess в absolute
+terms (e.g., «posteriors widen under no input — yes/no»), не как ratio
+к pre-rewrite.
 
-### 6.3 Predictions table (the c.9 gate)
+### 6.3 Health checks table (post-rewrite verification)
 
-Each row = а binary prediction. Pass condition is the «subtractive
-target» strictly satisfied. Multiple metrics → combined verdict in § 6.4.
+Each row = а check that substrate exhibits a predicted paradigm
+property. Pass = absolute condition met (не ratio к pre-rewrite).
 
-| # | Prediction | Measurement | Additive baseline | Subtractive target | Confidence |
-|---|---|---|---|---|---|
-| **P1** | **Default-state widening** — substrate quiescent → posteriors widen, не tighten | 60-min no-input run; ratio `var(t=end)/var(t=0)` across 5 chem posteriors mean | ratio ≈ 0.5 (additive narrows toward prior over time) | ratio ≥ 1.5 (subtractive widens toward max-entropy) | **High** — direct mechanical consequence of Diff 4.1 |
-| **P2** | **Drift cessation** — flicker through `named_state` regions under no input drops ≥ 50% | 60s state_snapshot poll, count `named_state` label flips | 9 flips/60s (measured 2026-05-16 post pre-work) | ≤ 4 flips/60s | **High** — pre-work empirically proved drift IS structural, subtractive removes the chem-region force |
-| **P3** | **Layer 3 disrupt firings drop ≥ 50%** | Daily count `_recent_interventions[kind=disrupt]` across 7-day window | Baseline TBD per § 6.2 (expect ~5-15/day per Igor daily-use scale) | ≤ 0.5 × baseline | **High** — Diff 4.2 structural; substrate physically cannot enter persistent attractor under subtractive |
-| **P4** | **Magic threshold count ≤ 5** | Grep paradigm-classification numeric literals (§ 6.2) | ~40 thresholds | ≤ 5 (only user-facing tuning, не classification) | **High** — Diff 4.4 follows from c.4 anchor redefinition + c.5 projection rewrites |
-| **P5** | **Net code LOC reduction 800–1500 lines** | `git diff --stat main..post-c.10 -- core/*.py process/*.py` (excluding tests) | ~6000 LOC current | -800 to -1500 (anti_attractor Layers 1-3 retired + projection redundancy + generation path unification) | **Medium-high** — depends on disciplined application of 5 simplifications; estimate range уже generous |
-| **P6** | **Cortical activation stability under heavy chat** | 10-min 50-message chat; `cortical.active_units` CV | CV TBD (memory note: «sometimes 0/64 after heavy chat» — high CV expected) | CV ≤ 0.2 | **Medium** — Diff 4.5 (holographic resilience) is paradigm-true но cortical layer already subtractive, so partial improvement already realised |
-| **P7** | **Tests pass in subtractive frame ≥ 95%** | `pytest tests/diffusion/` after c.6 parallel suite split | N/A (suite не существует pre-c.6) | ≥ 95% of `tests/diffusion/` green | **Medium** — depends on test rewrite quality during c.6; ≥ 95% reasonable if c.6 done carefully |
-| **P8** | **Sustained PE history shows reduced spike rate** | Over 24h run, count `pe_mag > sustained_pe_threshold` ticks | TBD baseline | ≤ 0.5 × baseline | **Medium** — follows from P2 + P3 (less drift = less sustained PE) |
-| **P9** | **User-perceived UX stability** — Igor reports «substrate feels more stable» | Subjective verdict at c.8 calibration end | N/A | Igor positive | **Critical** — companion paradigm depends on lived experience; **load-bearing для cutover decision regardless of other metrics** |
+| # | Check | Measurement | Pass condition | Confidence |
+|---|---|---|---|---|
+| **P1** | **Default-state widening** — substrate quiescent → posteriors widen toward max-entropy | 30-min no-input run; track suppression-kernel-bank density over time | density decreases OR stays flat (no narrowing) | **High** — direct consequence of Diff 4.1 |
+| **P2** | **Drift cessation** — `named_state` flicker under no-input ≤ 4/60s (was 9 additive) | 60s state_snapshot poll, count label flips | ≤ 4 flips/60s | **High** — pre-work proved drift IS structural; subtractive removes the force |
+| **P3** | **Anti-attractor Layer 3 deletion didn't break tick** | Run heavy session 1 hour; verify no NaN, no infinite loops, no cascading failures | Tick chain stable, no panic | **High** — Layers 1-3 retired в c.6 should be safe if math is correct |
+| **P4** | **Magic threshold count ≤ 5** | Grep classification thresholds в `core/projections.py` + `process/task_match.py` post-c.5 | ≤ 5 (only user-facing tuning, не classification) | **High** — follows от c.4 anchors → masks + c.5 projection rewrite |
+| **P5** | **Net code LOC reduction ≥ 500 lines** | `wc -l core/*.py process/*.py` pre-c vs post-c | -500 LOC minimum (anti_attractor Layers 1-3 + projection redundancy) | **Medium-high** — disciplined cleanup в c.6 |
+| **P6** | **Cortical activation stable under heavy chat** | 10-min 50-message chat; `cortical.active_units` CV | CV ≤ 0.2 | **Medium** — cortical уже subtractive; chem rewrite shouldn't degrade |
+| **P7** | **Test suite stays green** | `pytest` after each c.X commit | ≥ 95% green, all critical paths covered | **Medium** — tests refactored в place as they break |
+| **P8** | **Sustained PE values reasonable** | 1-hour run, PE histogram | mean PE non-zero (substrate learning), не constant zero (substrate frozen) и не constant high (substrate confused) | **Medium** — PE_sub new metric, calibration в c.7 |
+| **P9** | **Igor's lived UX** — «substrate feels alive + stable» | Subjective verdict end of c.7 (1-week daily-use period) | Igor positive | **Critical** — companion paradigm depends on lived experience |
 
-### 6.4 Decision matrix for c.9 cutover
+### 6.4 What to do if checks fail
 
-Per-prediction outcome → combined verdict:
+Direct rewrite means no «cutover decision» — there's no additive
+fallback к keep. If post-rewrite health checks fail:
 
-| Predictions passed | Verdict | Action |
+| Failed check(s) | Diagnosis | Action |
 |---|---|---|
-| P1+P2+P3+P9 ✓ (the «paradigm core») | **GREEN** | Proceed к c.10 deprecation, retire additive |
-| P1+P2+P3 ✓ but P9 ✗ | **YELLOW-RED** | Substrate works paradigm-mechanically but lived UX worse — debug calibration (c.8 extension); если не fixable в 1 week, roll back |
-| P1 OR P2 OR P3 ✗ | **RED** | Substrate'ивные prediction failed — paradigm doesn't deliver promised semantic. Roll back, document failure mode, retain experimental flag |
-| P4 ✗ (thresholds не gone) | **YELLOW** | Math works но implementation has hidden constants — refactor before c.10 |
-| P5 ✗ (LOC не dropped) | **YELLOW** | Implementation possibly bloated — code review pass, не paradigm failure per se |
-| P6 ✗ alone | **YELLOW** | Cortical layer needs separate fix, не blocker для chem + posteriors c |
-| P7 ✗ | **HOLD** | Tests broken implies API contract break — fix before any cutover decision |
-| P8 ✗ alone | **NEUTRAL** | PE spike rate is downstream metric; не decisive |
+| P1 (default не widens) | chem evolution rewrite wrong direction — substrate still settling к point | Re-check c.3 math: denoise toward `baseline` should be max-entropy attractor |
+| P2 (drift persists) | suppression kernels too weak OR baseline biased toward regions | c.7 tuning: kernel update lr, baseline value, kernel widths |
+| P3 (Layer 3 deletion breaks tick) | Some Layer 3 hook had load-bearing side effect not anticipated | Restore minimal subset OR find what depended on it; c.6 partial rollback |
+| P4 (thresholds remain) | c.5 projection rewrite incomplete | Audit remaining magic numbers, replace with kernel-bank derivatives |
+| P5 (LOC didn't drop) | c.6 cleanup incomplete | Delete more — anti-attractor, redundant projection formulas |
+| P6 (cortical destabilises) | Chem rewrite affected cortical inputs unexpectedly | Isolate via per-tick comparison; cortical was already subtractive — fix should be small |
+| P7 (tests broken) | Test refactor lagged code | Catch up tests, не accumulate |
+| P8 (PE pathological) | PE_sub formula wrong OR kernel weights NaN | a.2 § 5.4 pseudocode is reference; check partition correction в c.3 |
+| P9 (Igor unhappy) | Lived UX worse | c.7 extension + tuning; if intractable, `git revert` к pre-c state и rethink paradigm |
 
-**The core gate: P1 + P2 + P3 + P9.** P4-P8 are quality / engineering
-gates. **P9 — Igor's lived experience — has veto power** regardless of
-P1-P8 outcomes. Companion paradigm fails if user doesn't trust the
-substrate, regardless of math elegance.
+**Worst-case:** revert all c.X commits (git history preserves additive
+state). Direct rewrite means rollback = «back к last known good» commit,
+not «flip a flag». Acceptable risk per Igor 2026-05-16 — paradigm
+correctness IS the bet.
 
 ### 6.5 Connection к pre-work empirical findings
 
@@ -656,11 +654,12 @@ Per `docs/diffusion-paradigm.md` § a.5:
 - [x] **All 6 sections written** — sections 1-6 (a.5 IS section 6).
 - [~] **Document peer-reviewable** — paper-shape derivation through
   sections 1-6; FEP-background reader can follow algebra + paradigm-
-  difference logic + prediction operationalisation.
-- [x] **Testable predictions enumerated** — 9 predictions с specific
-  measurement protocols, baselines, targets, и confidence ratings.
-  Decision matrix (§ 6.4) converts predictions → verdict. **These become
-  workstream c.9 success criteria reference.**
+  difference logic + health-check operationalisation.
+- [x] **Testable predictions enumerated** — 9 health checks с specific
+  measurement protocols, absolute pass conditions, и confidence ratings.
+  Failure-mode guidance (§ 6.4) maps each failure к concrete next action.
+  **These verify substrate health post-rewrite, не gate a cutover decision
+  (no A/B baseline по design — direct rewrite).**
 
 ---
 
@@ -927,15 +926,10 @@ the c.9 cutover reference.
 
 **Status.** Sections a.1 + a.2 + a.4 + a.5 complete (sections 1-7
 substantive content). Only a.3 (diffusion-literature mapping)
-remaining — supportive, не blocking c.9 gate. Workstream a progress:
-**4/5 of plan, gate deliverable shipped + concrete worked example shipped**.
+remaining — supportive, не blocking. Workstream a progress: **4/5 of
+plan, theory complete enough к support direct rewrite**.
 
-> Per `docs/diffusion-paradigm.md` § decision discipline: workstream c
-> stays cold until triplet decision. After a.4 + a.5: criterion #2
-> (theory derivation green) is **complete** для c.9 cutover purposes —
-> predictions list + decision matrix + pre-launch baseline protocol
-> defined; concrete generation = sampling worked example mapped onto
-> existing `wave_walk` code. Criterion #1 (cortical 7+ days) deferred
-> к post-c.10 retrospective validation (Igor's decision per
-> 2026-05-16). Criterion #3 (observable additive limit) partially
-> confirmed by pre-work (`f361c21`).
+Per `docs/diffusion-paradigm.md` (2026-05-16 paradigm correction):
+**direct rewrite**, не A/B-gated. Section 6 (predictions) re-framed
+от cutover-gate к post-rewrite health checks. Igor's lived UX (P9) IS
+the load-bearing verdict — no A/B baseline by design.

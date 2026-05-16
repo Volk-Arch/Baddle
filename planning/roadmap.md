@@ -183,24 +183,23 @@ Below items expose / leverage that property — **не new capability**.
         primitives + 2 state_snapshot DOMAINS (spectral_body /
         spectral_cortical) + UI Metrics tree entries + PLV cross-coupling
         pairs + HRV VLF/LF/HF band powers extending `_frequency` DOMAIN.
-      - **c. Code** (full chem + posteriors inversion) — gated by
-        3-criterion triplet: (1) cortical POC validates 7+ days —
-        **deferred к post-c.10 retrospective per Igor 2026-05-16**
-        («7 days будет как полностью доделаем, не сейчас») · (2) theory
-        derivation green ✅ COMPLETE (a.1+a.2+a.4+a.5 shipped; c.9 gate
-        reference в fep-subtractive-derivation.md § 6.4 + worked
-        generation example § 7) · (3) observable additive-frame limit
-        partially confirmed (pre-work 2026-05-16 — substrate-side drift
-        through named_state regions IS structural).
-        - **c.1 SHIPPED** (2026-05-16) — `subtractive_chem` flag reserved
-          on Runtime + Substrate, default False, no-op marker; c.2-c.10
-          will gate behaviour off it. Plus paradigm flag accessible via
-          `rt.subtractive_chem` and propagates through Runtime.reset.
-        - c.2-c.10 pending: posteriors interface split (SuppressionPosterior
-          per a.4 § 7.4 sketch) · chem dynamics rewrite · anchor
-          redefinition · projection rewrites · test paradigm split ·
-          A/B run · calibration period · cutover decision (c.9 gate
-          per a.5) · additive deprecation.
+      - **c. Code** (full chem + posteriors inversion) — **direct
+        rewrite plan, 2-3 weeks** (paradigm-correction 2026-05-16 —
+        A/B-laden plan dropped per Igor «зачем оставлять старую систему
+        если уже решили идти в новую»). c.1 (flag) reverted. Sequence
+        per `docs/diffusion-paradigm.md` § Workstream c:
+        - c.2 posteriors replace (~2-3d) — `SuppressionPosterior`
+          directly replaces `BaddleAxisPosterior`
+        - c.3 chem evolution rewrite (~2-3d) — Langevin → denoising
+        - c.4 anchors → inhibition masks (~1-2d)
+        - c.5 projections updated к new posterior shape (~1-2d)
+        - c.6 anti-attractor Layers 1-3 retire (~1d, mostly delete)
+        - c.7 live calibration period (~1 week wall-clock, daily use)
+        - c.8 health-check verification (~1-2h) — a.5 predictions IS
+          the post-rewrite verification reference
+        - Tests refactored в place as they break. No parallel test
+          suite. No A/B comparison. No flag. Worst-case rollback =
+          `git revert` к pre-c commit.
 
       **Drift problem trigger (session 2026-05-16):** projection-layer
       smoothing experiment **SHIPPED** (pre-work pass — EMA на

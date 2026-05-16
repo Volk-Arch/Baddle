@@ -20,44 +20,23 @@
 
 ## How to read this doc · where to start
 
-**Three workstreams** (a / b / c). Suggested sequence:
-
-```
-┌── PRE-WORK: projection smoothing experiment ─────────────┐
-│  2-3ч. Tests whether drift is paradigm-level or          │
-│  projection-bucketing-level. Outcomes:                   │
-│   · drift solves → criterion #3 NOT triggered → stay     │
-│     additive, ship workstream b parallel                 │
-│   · drift persists → criterion #3 triggered, justifies   │
-│     paradigm work                                        │
-│                                                          │
-│  DO THIS FIRST regardless of other plans.                │
-└──────────────────────────────────────────────────────────┘
-            │
-            ▼
-┌── b. FFT lens (4-6ч total) ────┐  ┌── a. Theory (10-20ч) ──────┐
-│  Useful in additive frame.     │  │  Paper-shape derivation.   │
-│  Ships immediately, gates      │  │  No code. Gates c.         │
-│  nothing. Can be done after    │  │  Iterate between sessions. │
-│  pre-work, in parallel с a.    │  │                            │
-└────────────────────────────────┘  └────────────────────────────┘
-            │                                  │
-            └──────────────┬───────────────────┘
-                           ▼
-            ┌── c. Code (2-3 months) ─────────────┐
-            │  GATED. Triplet must be green:      │
-            │   1. Cortical 7+ days validates     │
-            │   2. Theory (a) complete            │
-            │   3. Observable additive limit      │
-            │      (drift problem if pre-work     │
-            │       smoothing insufficient)       │
-            └─────────────────────────────────────┘
-```
+**Status snapshot (2026-05-16):**
+- Pre-work projection smoothing **SHIPPED** (commit `f361c21`). Verdict:
+  MIXED — boundary thrash (sync_regime + capacity_pressure) was projection-
+  level и fixed; substrate-side chem drift through named_state regions
+  remained — structural artifact of additive frame.
+- Workstream b (FFT lens) **SHIPPED COMPLETE** (commits `511ef44` +
+  `4790a41`). Paradigm-agnostic — survives rewrite.
+- Workstream a (theory) **4/5 SHIPPED** (`907cd09` a.1 + `2295802` a.2 +
+  `868a94b` a.5 + `11d461d` a.4). Only a.3 (diffusion lit mapping)
+  remains — supportive, не blocking.
+- Workstream c (rewrite) **cleared к start** — direct rewrite plan,
+  2-3 weeks. См. § Workstream c ниже.
 
 **Pick-by-time rules:**
-- 30 min available → пробовать smoothing pre-work (start)
-- 2-3 hours available → finish smoothing OR ship workstream b step 1
-- Half-day + research mood → workstream a step 1
+- 30 min available → read § Workstream c plan, ship c.6 partial cleanup
+- 2-3 hours available → c.2 posteriors replace (Day 1-2 of c)
+- Half-day + research mood → a.3 (paper reading)
 - Less than 30 min → read open questions, не code
 
 ---
@@ -103,25 +82,18 @@
    lost unit = tiny suppression contribution, distributed. **Robust
    by structure**, не via redundancy patches.
 
-### Why не just calibrate?
+### Why now (after pre-work mixed verdict)
 
-Current additive substrate **works**. 1241 tests green, companion
-paradigm 8/8 shipped, V3 merger done. The drift / metric jumping
-problem (per session 2026-05-16 discussion) is solvable через
-projection-layer smoothing (EMA / hysteresis) — see «Pre-work» below.
+Pre-work projection smoothing (2026-05-16) partly fixed drift (sync_regime
+boundary thrash killed) но showed substrate-side drift через named_state
+regions IS structural — additive substrate's Langevin + peaked prior
+combine to drift through regions without external input. Smoothing
+**can't** fix that — it's paradigm-level.
 
-Diffusion frame не required to fix drift. It's a **structural
-upgrade**, не bug fix:
-- Anti-attractor machinery becomes redundant — months of code
-  retired
-- Thresholds collapse — calibration debt vanishes
-- Generation unified — substrate carries value more cleanly
-- Match `positioning.md` thesis: «substrate must carry value» becomes
-  structurally enforced
-
-**Cost:** months of disruption. **Trigger:** observable additive-frame
-limit user encounters (currently 0 confirmed; drift problem might be
-solvable in additive frame — see pre-work below).
+Plus paradigm-level structural benefits (the 5 simplifications above)
+make diffusion **the right direction regardless** of drift fix. Igor
+2026-05-16: «более физична и позволяет упростить архитектуру». Direct
+rewrite ~2-3 weeks vs months of A/B-laden migration.
 
 ---
 
@@ -671,312 +643,230 @@ stable).
 
 ---
 
-## Workstream c · Code — full chem + posteriors inversion
+## Workstream c · Code — full chem + posteriors inversion (direct rewrite)
 
-*Status: Deferred, 3-criterion gated. Time: 2-3 months full-time.*
+*Status: cleared к start. Time: 2-3 weeks. Direct rewrite, не A/B.*
 
 **Purpose:** Apply diffusion paradigm к chem + posteriors layers.
 Substrate becomes uniform diffusion process в phase space (cortical +
-chem + posteriors all run на same mechanic).
+chem + posteriors run на same mechanic).
 
-### Gate (must all be green before starting)
+### Why direct rewrite (paradigm-correction 2026-05-16)
 
-1. **Cortical POC validates 7+ days real use** — substrate runs
-   continuously без observable drift/collapse.
-   *Currently: ❌ not run long-term.*
-2. **Theory derivation green (workstream a complete)** — paper
-   ready, predictions enumerated.
-   *Currently: ❌ workstream a not started.*
-3. **Observable additive-frame limit** — concrete user-encountered
-   issue that paradigm-fix solves AND additive smoothing (pre-work)
-   doesn't.
-   *Currently: ❌ pre-work not done; drift status undetermined.*
+The earlier plan was A/B-laden: dual-path flag, parallel test suite,
+A/B parallel run, cutover decision, deprecation cleanup. Per Igor's
+2026-05-16 feedback — **wrong shape for this project's context**:
 
-**Until 3/3 green: workstream c stays cold.**
+- Single developer + single user + runtime-observable UI → A/B comparison
+  gives zero info that can't be seen live в UI.
+- `feedback_no_backward_compat` («Чистый break > shim») applies — flag
+  dual-path = shim.
+- `feedback_break_tests_for_clean_design` — tests refactored / removed
+  в place, not parallel suite.
+- `feedback_v2_anti_bloat` — dual `BaddleAxisPosterior` +
+  `SuppressionPosterior` interface = anti-pattern.
+- `feedback_chunked_execution` — «Не боимся резать архитектуру».
+- Precedent: V1→V2 was direct rewrite (project_rewrite_decision_20260511),
+  not migration.
 
-### Migration plan (step-by-step с dependencies)
+**Effect on estimate:** A/B plan was ~3 months. Direct rewrite ~2-3
+weeks total (math + replace + live calibration).
+
+### Direct rewrite sequence
 
 ```
-c.1 flag (independent, start)
+c.2 posteriors replace (BaddleAxisPosterior → SuppressionPosterior)
  │
  ↓
-c.2 posteriors interface split
- │
- ├──> c.3 chem dynamics rewrite (needs c.2)
- │     │
- │     ↓
- │    c.4 anchor redefinition (needs c.3 + workstream a)
- │     │
- │     ↓
- │    c.5 projection rewrites (needs c.4)
+c.3 chem evolution rewrite (Langevin → denoising)
  │
  ↓
-c.6 test paradigm split (parallel after c.1)
+c.4 anchors → inhibition masks
  │
  ↓
-c.7 A/B parallel run (needs c.5 + c.6)
+c.5 projections updated к new posterior shape
  │
  ↓
-c.8 calibration period (1-2 weeks daily use)
+c.6 anti-attractor Layers 1-3 retired (~400 LOC drop)
  │
  ↓
-c.9 cutover decision (needs workstream a success criteria)
+c.7 live calibration period (1 week daily use, params tune)
  │
  ↓
-c.10 additive deprecation (if c.9 green)
+c.8 health-check verification (a.5 predictions as system live-check)
 ```
 
-### c.1 · Reserve `subtractive_chem` flag
+No `c.1` (no flag — direct replace). No A/B suite. No cutover decision
+(decision happens implicitly when each c.X lands). Tests refactored
+в place as they break.
 
-**What:** Runtime constructor param, default `False`. All workstream-c
-code gated by this flag.
+### c.2 · Posteriors replace (~2-3 days)
 
-**Done when:** Flag passes through to Substrate; existing tests still
-pass с default `False`.
+**Replace** `BaddleAxisPosterior` (Bayesian mean+variance per axis) →
+`SuppressionPosterior` (inhibition kernel weights per axis). Per a.4
+§ 7.4 sketch:
 
-**Time:** 30 min.
-
-### c.2 · Posteriors interface split
-
-**What:**
-- Keep existing `BaddleAxisPosterior` (Bayesian mean/variance) для
-  additive path.
-- Add `SuppressionPosterior` — stores inhibition kernel weights.
-- Both implement same `project()` interface.
-
-**Pseudocode:**
 ```python
 class SuppressionPosterior:
-    """Posterior stores «which configurations к suppress», not
-    «accumulated evidence». Per docs/diffusion-paradigm.md."""
-    kernel: np.ndarray         # inhibition weights per chem region
-    age:    int                # ticks since last update
+    kernel_centres: np.ndarray   # K kernel centres в chem-axis space
+    kernel_weights: np.ndarray   # K strengths
+    kernel_widths:  np.ndarray   # K spreads (scalar OR per-centre)
+    age: int                     # ticks since last update
 
-    def update(self, observation: np.ndarray) -> None:
-        """Strengthen suppression at observed config (substrate's
-        immune system learns to expect this)."""
+    def update(self, observation: float) -> None:
+        """Add kernel at observation OR strengthen nearest existing."""
         ...
 
-    def project(self, query_state: np.ndarray) -> float:
-        """Return suppression strength at query state. Mirrors
-        additive posterior.project() API."""
+    def project(self, query: float) -> float:
+        """Suppression strength at query: Σ weight_k · gaussian(q; c_k, w_k)."""
         ...
 ```
 
-**Done when:** Both classes implement `project()` returning compatible
-shape; runtime can use either based on flag.
+**Done when:** SuppressionPosterior replaces BaddleAxisPosterior
+everywhere; `make_default_posteriors` returns suppression bank;
+`posteriors[name].project(q)` returns suppression score.
 
-**Time:** 1-2 weeks (math + impl + tests for new path).
+Breaking tests: ~30 tests directly assert posterior mean/variance —
+delete or rewrite as kernel-bank assertions.
 
-### c.3 · chem evolution rewrite
+### c.3 · chem evolution rewrite (~2-3 days)
 
-**What:**
-- Current Langevin: `du/dt = -∂E/∂u + noise` (energy minimization).
-- Subtractive: `du/dt = (baseline_chem - u) · σ - inhibition(u, posteriors)`
-  — denoising step toward baseline, gated by accumulated suppression.
+Replace `core/langevin.py` energy-minimisation step с denoising step.
 
-**Where:**
-- New file `core/diffusion_dynamics.py` parallel to existing
-  `core/phase_dynamics.py`.
-- `Substrate.evolve()` dispatches based on flag.
+```
+additive (now):      du/dt = -∂E/∂u + σ·noise          (energy descent)
+subtractive (new):   du/dt = (baseline - u)·γ - i_θ(u) (denoise toward
+                                                          baseline + suppress)
+```
 
-**Free parameters к calibrate** (table for step c.8):
+`baseline` = uniform / max-entropy default state. `i_θ` = current
+suppression posteriors projected onto chem axes. `γ` = denoise rate
+(replaces Langevin σ).
 
-| Parameter | Role | Calibration approach |
-|---|---|---|
-| `baseline_chem` | Default chem value (uniform 1.0?) | A/B compare against additive substrate's typical chem profile |
-| `σ` (denoise rate) | How fast substrate pulls к baseline per tick | Match additive Langevin equivalent timescale |
-| `inhibition_strength` | How strongly posteriors suppress drift | Tuned to keep chem distribution similar к additive after long run |
-| `noise_floor` | Added Brownian drift per tick | Match additive noise spectrum |
+**Parameters к tune c.7:** `baseline`, `γ`, kernel-update learning rate.
 
-**Done when:** chem evolution stable over 1000 ticks in standalone
-test (no NaN, distribution stationary).
+**Done when:** chem evolution stable over 1000 ticks standalone (no
+NaN, distribution sits where expected — uniform pre-input, sculpted
+post-input).
 
-**Time:** 2-3 weeks.
+Breaking tests: ~20 tests assert specific chem trajectories or
+energy-descent behaviour — rewrite as «denoising relaxation» tests.
 
-### c.4 · Anchor redefinition
+### c.4 · Anchors → inhibition masks (~1-2 days)
 
-**Depends on:** c.3 + workstream a step a.1-a.3.
+`_NAMED_STATE_ANCHORS` (8 chem-space tuples) → 8 suppression masks
+(which chem regions inhibited under each named-state).
 
-**What:**
-- Currently anchors = points в chem space (5-tuple per named_state).
-- Subtractive: anchors = **inhibition patterns** (которые units
-  suppressed, which preserved).
-- Need translation: additive anchor (5-tuple) → subtractive anchor
-  (suppression mask).
+Per a.4 § 7.5: same conceptual table, paradigm-relabel. Anchor «flow»
+(0.70, 0.60, 0.60, 0.70, 0.50) becomes mask «suppression peaks at
+(0.30, 0.40, 0.40, 0.30, 0.50)» (complement) или more naturally,
+kernel centred at anchor position itself (strong attractor = active
+inhibition pattern that survives).
 
-**Output:** Updated `core/projections.py:_NAMED_STATE_ANCHORS` (or
-parallel `_NAMED_STATE_SUPPRESSION_MASKS`).
+**Done when:** Substrate at known additive «flow» chem returns
+`named_state = 'flow'` под subtractive frame. Consistency check —
+mapping preserves UI semantics.
 
-**Done when:** Subtractive substrate at known additive «flow» config
-returns `named_state = 'flow'` (consistency check).
+### c.5 · Projections updated (~1-2 days)
 
-**Time:** 1 week.
+`core/projections.py` reads new posterior shape:
+- `named_state_proximities` — softmax over distance к inhibition mask
+  centres → which mask dominates current chem
+- `capacity_pressure` — posterior confidence becomes kernel-bank
+  density (more kernels = more confident substrate, lower available
+  bandwidth)
+- `q_factor` — coherence × kernel-bank concentration
+- `balance_scales` — precision-weighted pairs computed from kernel
+  weights
 
-### c.5 · Projection rewrites
+External API shape preserved (UI surfaces unchanged). Internal math
+shifts. Breaking tests: ~30 projection-value assertions — re-derive.
 
-**Depends on:** c.4.
+### c.6 · Anti-attractor Layers 1-3 retired (~1 day, mostly delete)
 
-**What:** Reformulate в subtractive frame, preserve external API
-shape.
+Per paradigm difference 4.2 (anti-attractor structural): subtractive
+substrate cannot enter persistent attractor without active inhibition.
+Layers 1-3 (~400 LOC clamps + decay + StuckPatternDetector + counter_wave
+machinery) become redundant.
 
-- `named_state_proximities(state)` — same shape, computation through
-  suppression masks.
-- `capacity_pressure(...)` — same dict shape, math through inhibition
-  weights.
-- `q_factor(...)` — same scalar; coherence × precision still applies
-  but coherence от cortical (already subtractive), precision от
-  suppression-posterior confidence.
-- `balance_scales(...)` — same list-of-dicts shape; reformulated
-  internally.
+**Delete:**
+- `core/anti_attractor.py:Layer1Clamps` (если есть)
+- `core/anti_attractor.py:Layer2Decay`
+- `core/anti_attractor.py:StuckPatternDetector` (Layer 3)
+- `process/counter_wave.py` Layer 1-3 hooks
+- `process/anti_attractor.maybe_layer3_disrupt` tick hook
+- ~30 tests covering Layers 1-3
 
-**Done when:** All projections return same JSON shape; existing UI
-tests still pass с either substrate flag setting.
+**Keep Layer 4** (outcome feedback Hebbian) — orthogonal к attractor
+prevention, still meaningful.
 
-**Time:** 2-3 weeks.
+### c.7 · Live calibration period (~1 week wall-clock)
 
-### c.6 · Test paradigm split
+Igor's daily-use period. Tune parameters live via UI observation:
+- `baseline` chem value (initial uniform vs slight bias?)
+- `γ` denoise rate (how fast substrate forgets without input)
+- kernel update lr (how aggressively new observations register)
 
-**Depends on:** c.1.
+No A/B reference data — calibration via «does it feel right»
+(companion paradigm — Igor IS the user; UX verdict IS the metric).
 
-**What:**
-- Existing tests in `tests/` keep — validate additive path.
-- New `tests/diffusion/` parallel suite — validate subtractive.
-- CI runs both.
+### c.8 · Health-check verification (~1-2h)
 
-**Test inventory split (1241 current tests):**
+a.5 predictions list repurposed: **substrate health checks** что
+system живая после rewrite, не A/B comparison gates. Same metrics
+(P1-P9 в `fep-subtractive-derivation.md` § 6.3), different framing:
+«does substrate exhibit predicted properties?» not «does subtractive
+beat additive?».
 
-| Category | ~Count | Action during c |
-|---|---|---|
-| **Interface tests** (REST shapes / SSE event kinds / endpoint contracts) | ~200 | Keep — survive both frames |
-| **Component tests** (text_encoder / phase_memory / graph CRUD / wave_proxy / cortical_resonator) | ~400 | Keep — paradigm-independent |
-| **Projection-output-shape tests** (state_snapshot keys exist / dict shapes / DOMAIN registry walks) | ~150 | Keep — c.5 preserves external API |
-| **Substrate-paradigm tests** (chem evolution / posterior Bayesian update / Langevin behavior / specific anchor distances) | ~300 | **Rewrite from scratch** в subtractive frame в `tests/diffusion/` |
-| **Projection-value tests** (e.g., «high cogload + low affect → strain.warn fires») | ~200 | Re-derive под new anchor definitions (~half rewrite) |
+Pass condition relaxed: P1+P2+P3 measurable + qualitative «yes» on
+P9. Other predictions become «interesting observations», не gates.
 
-**Net:** ~30% need real rewrite (substrate paradigm assertions).
-~70% adjust or pass-through. Suites accrete gradually as each c.X
-step lands; final ~1500+ tests across additive + diffusion suites.
+### Workstream c total (revised)
 
-**Bonus angle** — writing fresh tests в clean subtractive frame
-surfaces what's actually paradigm-deep vs incidental. Existing
-tests carry «accidental additive assumptions» mixed с structural
-ones; clean-slate tests expose them.
+| Step | Days |
+|---|---|
+| c.2 posteriors replace | 2-3 |
+| c.3 chem evolution rewrite | 2-3 |
+| c.4 anchors → masks | 1-2 |
+| c.5 projections | 1-2 |
+| c.6 Layers 1-3 retire | 1 |
+| c.7 live calibration | 7 (wall-clock, mostly background) |
+| c.8 health checks | 0.5 |
 
-**Done when:** Both suites green; combined LOC est. 1500+ tests
-(double current).
+**Total: ~2 weeks code + 1 week calibration. 2-3 weeks wall-clock.**
 
-**Time:** 2-3 weeks gradually (each c.X step adds its own tests).
-
-### c.7 · A/B parallel run
-
-**Depends on:** c.5 + c.6.
-
-**What:**
-- Dual-substrate mode: additive и subtractive run same input, log
-  divergence metrics. Comparative dataset.
-- Runtime spawns both substrates; both receive same chat/sensor;
-  both log state_snapshots; diff-checker compares.
-
-**Done when:** Comparative log streams работают; analysis script
-shows divergence patterns.
-
-**Time:** 1 week.
-
-### c.8 · Calibration period
-
-**Depends on:** c.7.
-
-**What:** Live subtractive substrate 1-2 weeks daily use. Free
-parameters (table в c.3) tuned. Compare to additive baseline.
-
-**Done when:** Subtractive substrate's chem distribution + projections
-match additive baseline on quiescent days; differ predictably on
-high-activity days (per workstream a predictions).
-
-**Time:** 1-2 weeks wall clock (background — most of that is just
-living through the period).
-
-### c.9 · Cutover decision point
-
-**Depends on:** c.8 + workstream a step a.5 (predictions list).
-
-**What:** Compare A/B data к workstream a's predicted improvements.
-
-| Criterion | Source | Pass condition |
-|---|---|---|
-| Drift reduction | a.5 prediction | Subtractive metric drift ≥ 50% lower than additive |
-| Anti-attractor Layer 3 firing | a.5 prediction | Drops by ≥ 50% |
-| User-perceived UX | Subjective | Igor reports «substrate feels more stable» |
-| Test suite | c.6 | Subtractive tests ≥ 95% green |
-
-**Decision:**
-- **Green** → deprecate additive (step c.10).
-- **Red** → roll back, document why paradigm не shipped, keep flag-
-  gated experimental support.
-
-**Time:** 1 week (analysis + decision).
-
-### c.10 · Additive deprecation
-
-**Depends on:** c.9 green.
-
-**What:**
-- Remove `subtractive_chem` flag — subtractive becomes default.
-- Drop `BaddleAxisPosterior` if `SuppressionPosterior` wins.
-- Drop anti-attractor Layers 1-3 (~400 LOC). Layer 4 outcome stays.
-- Drop magic-number thresholds.
-- **Net LOC reduction estimated 800-1500 lines.**
-
-**Done when:** Single substrate paradigm, additive code paths
-removed, tests green.
-
-**Time:** 1-2 weeks cleanup.
-
-### Workstream c total
-
-- Code work: ~10-13 weeks.
-- Calibration period: 1-2 weeks parallel (mostly wait time).
-- Decision + cleanup: 2-3 weeks.
-
-**Total: ~3 months wall clock if focused, 6+ months part-time.**
-
-### Risks
+### Risks (revised для direct rewrite)
 
 | Risk | Mitigation |
 |---|---|
-| Calibration debt — subtractive needs own 1-2 weeks tuning | Live A/B run parallel к additive baseline; user feedback loop |
-| Theory derivation stalls | Workstream a is paper-only; can iterate без blocking code (c stays cold cleanly) |
-| Test rewrite scope | Parallel `tests/diffusion/` suite, не replace; gradual coverage |
-| Lived UX не improves visibly | A/B comparison observable от cutover decision; rollback if red |
-| FEP subtractive frame не workable | Workstream a derivation gate — fail-fast if theory blocks |
-| Months without ship value | Workstream b ships independently; workstream a is paper; pre-work has immediate value |
-| Calibration parameter explosion | Strict table в c.3; refuse to add new params без A/B justification |
+| Substrate broken mid-c without recovery path | Each c.X commit standalone; `git revert` if step bad |
+| Test suite drops below ship-ready | Refactor breaking tests immediately, не accumulate; suite stays green every commit |
+| Calibration params explode | Strict table в c.3; refuse new params без paradigm justification |
+| Lived UX worse | Igor's daily-use period c.7 catches; rollback last 1-2 commits if needed |
+| FEP subtractive math doesn't fit V2 specifics | a.1+a.2 derivations already done; concrete c.X work surfaces gaps fast |
 
 ---
 
-## Roadmap items paused pending c-status
+## Roadmap items paused pending c
 
-If workstream c eventually lands, heavy-calibration items в additive
-frame become throw-away. **3 items paused** в roadmap until c-status
-known:
+While c work в progress (~2-3 weeks), avoid shipping these к additive
+frame — they'd be rewritten под subtractive almost immediately:
 
-| Paused item | Why throw-away if c lands |
+| Paused item | Why |
 |---|---|
-| **Full goal/task system port от V1** | V1 anchor positions / complexity bins / contour defaults calibrated против additive frame; c.4 redefines anchors |
-| **V1-port #1 transfer/analogies** | Chem-blend writes к chem space — c.3 rewrites chem dynamics |
-| **Multi-profile cognitive simulation** | Per-profile chem baseline + posterior priors — c.2 rewrites posteriors interface |
+| **Full goal/task system port от V1** | V1 anchors / complexity bins calibrated к additive; c.4 redefines |
+| **V1-port #1 transfer/analogies** | Chem-blend math; c.3 rewrites chem dynamics |
+| **Multi-profile cognitive simulation** | Per-profile chem priors; c.2 rewrites posteriors |
 
-**Safe parallel к c work** (paradigm-agnostic — work в both frames):
+**Safe parallel к c work** (paradigm-agnostic — survive rewrite):
 
 | Item | Why safe |
 |---|---|
-| Wave-driven graph search / UI wave search / cluster viz / animation polish | UI / find_resonant primitives — stable interface |
-| Char-level encoder | Substrate-independent (replaces sentence-transformer) |
-| G. Video adapter / I. Time-keyed retrieval | Adapter interfaces / timewaves wall-clock — stable |
-| Pre-work projection smoothing | Lives above substrate paradigm |
-| Workstream b FFT lens | Designed для both frames |
-| H. Daily summary (partial) | Viz survives; posteriors semantic may shift |
+| Wave-driven graph search / UI wave search / cluster viz | UI primitives — stable interface |
+| Char-level encoder | Substrate-independent |
+| G video / I time-keyed retrieval | Adapter / timewaves — stable |
+| Workstream b FFT lens | **DONE** — paradigm-agnostic by design |
+| H. Daily summary (partial) | Viz survives |
 
 **Resume rule:**
 - If c green AND lands → port paused items в subtractive frame
