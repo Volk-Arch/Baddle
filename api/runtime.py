@@ -173,6 +173,12 @@ class Runtime:
         self._last_smoothed_named_state: Optional[str] = None
         self._named_state_pending: Optional[str] = None
         self._named_state_pending_ticks: int = 0
+        # Loop engine state (V1 port — 4-loop competitive activation).
+        from process.loop_engine import make_calibrations
+        self._loop_calibrations = make_calibrations()
+        self._loop_activations: dict[str, float] = {}
+        self._prev_loop_activations: Optional[dict[str, float]] = None
+        self._prev_loop_sync_err: Optional[float] = None
         self._capacity_pressure_ema: dict[str, float] = {}
         self._sync_regime_pending: Optional[str] = None
         self._sync_regime_pending_ticks: int = 0
@@ -536,6 +542,12 @@ class Runtime:
         self._last_smoothed_named_state = None
         self._named_state_pending = None
         self._named_state_pending_ticks = 0
+        # Loop engine state (V1 port) reset
+        from process.loop_engine import make_calibrations
+        self._loop_calibrations = make_calibrations()
+        self._loop_activations = {}
+        self._prev_loop_activations = None
+        self._prev_loop_sync_err = None
         self._capacity_pressure_ema = {}
         self._sync_regime_pending = None
         self._sync_regime_pending_ticks = 0
@@ -1005,11 +1017,18 @@ class Runtime:
             # smoothing — extracted hooks (2026-05-15 / pre-work
             # 2026-05-16). Each silent on failure (tick chain protected).
             from process.long_period_observer import maybe_tick as maybe_antenna
+            from process.loop_engine import activate_loops
             from process.projection_smoothing import maybe_smooth_projections
             from process.sync_regime_watcher import maybe_detect_change
             maybe_antenna(self)
             maybe_smooth_projections(self)
             maybe_detect_change(self)
+            # Loop engine — 4-loop competitive activation (V1 port).
+            # Read after smoothing (uses smoothed named_state_prox + capacity).
+            try:
+                self._loop_activations = activate_loops(self)
+            except Exception:
+                pass  # silent — never break tick
 
             # Origin sample for radar axis B (DMN↔TPN bias). Sample the
             # current origin at the END of each tick — after any event

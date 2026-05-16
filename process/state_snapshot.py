@@ -38,7 +38,6 @@ from core.projections import (
     aperture_radians,
     balance,
     dmn_tpn_scale,
-    dominant_loop,
     engagement_scale,
     focus_scale,
     frequency_proximities,
@@ -49,6 +48,7 @@ from core.projections import (
 )
 from process.capacity_policy import get_policy
 from process.curiosity import should_explore
+from process.loop_engine import select_dominant
 from process.spectral import body_spectrum, cortical_spectrum, phase_locking_value
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -72,13 +72,14 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
     hrv_rmssd = hrv.get("hrv_rmssd")
     ne = float(rt.loop.state.chem[2])
     freq_regime = frequency_regime(hrv_coh, hrv_rmssd, ne)
-    # Smoothed named_state feeds dominant_loop so the loop label inherits
-    # the pre-work § projection-smoothing flicker fix.
+    # Smoothed named_state for downstream (UI radar trait split).
     ns_smoothed = rt._smoothed_named_state()
-    dom_loop = dominant_loop(
-        rt.loop.state, freq_regime, rt._last_sync_regime,
-        named_state_override=ns_smoothed,
-    )
+    # Dominant loop derives from loop_engine competitive activations
+    # (V1 port — 4-loop weighted fuzzy product + Welford adaptive).
+    # Activations live на Runtime, populated в tick by `loop_engine.
+    # activate_loops`. State_snapshot just selects argmax.
+    loop_activations = dict(getattr(rt, "_loop_activations", {}) or {})
+    dom_loop = select_dominant(loop_activations) if loop_activations else "B1_Homeostasis"
     precision_dict = rt._precision_dict()
     prox = precision_proximities(*rt.loop.state.chem, precision_dict)
     # Trait variant — neutral chem, same posterior precision.
@@ -102,6 +103,7 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
         "ne": ne,
         "freq_regime": freq_regime,
         "dom_loop": dom_loop,
+        "loop_activations": loop_activations,
         "precision_dict": precision_dict,
         "prox": prox,
         "prox_trait": prox_trait,
@@ -165,6 +167,7 @@ def _frequency(rt: "Runtime", ctx: dict) -> dict:
         ),
         "hrv_surprise": round(ctx["hrv_surp"], 4),
         "dominant_loop": ctx["dom_loop"],
+        "loop_activations": ctx["loop_activations"],
         "focus_residue": round(rt.focus_residue.value, 4),
         "hrv_bands": bands,
     }

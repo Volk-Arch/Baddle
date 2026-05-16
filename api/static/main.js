@@ -1905,6 +1905,7 @@ const DOMAINS_TREE = [
     {key: 'named_state_proximities', fmt: 'histogram'},
     {key: 'sync_regime', fmt: 'str'},
     {key: 'dominant_loop', fmt: 'str'},
+    {key: 'loop_activations', fmt: 'histogram'},
     {key: 'balance', fmt: 'fix3', range: {ok: [0.5, 1.5]}, spread: true},
     {key: 'coherence_R', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spread: true},
     {key: 'pattern_health', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spread: true},
@@ -2047,8 +2048,12 @@ function _mtreeFormat(val, fmt, labels) {
         'overload', 'apathy', 'burnout', 'insight',
       ];
       const SHORT = {
+        // Named states (8)
         flow: 'fl', stable: 'st', focus: 'fo', explore: 'ex',
         overload: 'ov', apathy: 'ap', burnout: 'bu', insight: 'in',
+        // Loop engine (V1 port — 4 loops)
+        R1_Flow: 'R1', R2_Stress: 'R2',
+        B1_Homeostasis: 'B1', B3_Recovery: 'B3',
       };
       const BARS = '▁▂▃▄▅▆▇█';
       const entries = Object.keys(val);
