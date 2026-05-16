@@ -598,8 +598,9 @@ def engagement_scale(posteriors: dict) -> dict:
     flat_precision anchor (depressive-like flatness) («Покой» pole).
 
     Cold-start posteriors are wide → engagement reads low at first; settles
-    к the personal baseline as evidence accumulates (BaddleAxisPosterior
-    convergence). Pure projection: NO anchor proximity, NO state.chem read.
+    к the personal baseline as evidence accumulates (SuppressionPosterior
+    kernel bank densifies). Pure projection: NO anchor proximity, NO
+    state.chem read.
     """
     keys = ("gain", "hyst", "aperture", "plasticity", "damping")
     confs = [
