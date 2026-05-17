@@ -779,12 +779,14 @@ async function sendChat(text) {
       body: JSON.stringify({text, wave_only: waveOnlyMode}),
     });
     const d = await r.json();
+    // Substrate-side ripple — fire on ANY response (success OR error),
+    // substrate has processed and replied. Color same gold к visually
+    // distinguish от incoming cyan.
+    try { triggerAvatarChatRipple('out'); } catch (e) {}
     if (d.error) {
       renderResponse('⚠ ' + d.error, null);
       return;
     }
-    // Substrate-side ripple — wave going OUT (gold)
-    try { triggerAvatarChatRipple('out'); } catch (e) {}
     renderResponse(d.response, d.response_id, !!d.wave_only, d.wave_resonance_items || []);
     // Convergence ack — strip-meta «◊ сошёлся» fires already via the
     // think_complete SSE; no need for separate UI element. Same для
@@ -2865,6 +2867,12 @@ async function runWaveCluster() {
     if (frame >= maxFrames) {
       _wcSimRAF = null;  // freeze
       _renderWaveClusterFrame(items, false);
+      // Final status (sim finished naturally — not interrupted)
+      const strong = items.filter(it => (it.similarity||0) > 0.7).length;
+      const statusEl = document.getElementById('wave-cluster-status');
+      if (statusEl && _wcProbe) {
+        statusEl.textContent = `${items.length} resonant items · ${strong} strong · settled`;
+      }
       return;
     }
     // Forces
@@ -2913,12 +2921,8 @@ async function runWaveCluster() {
     _wcSimRAF = requestAnimationFrame(simStep);
   }
   _wcSimRAF = requestAnimationFrame(simStep);
-
+  // Initial status — final set deterministically by simStep on finish.
   status.textContent = `${items.length} resonant items · ${items.filter(it => (it.similarity||0) > 0.7).length} strong · settling…`;
-  // Final status after sim ends (sim will trigger render)
-  setTimeout(() => {
-    status.textContent = `${items.length} resonant items · ${items.filter(it => (it.similarity||0) > 0.7).length} strong · drag отсутствует; click чип для current-state поиска`;
-  }, (maxFrames / 60 + 0.3) * 1000);
 }
 
 function _renderWaveClusterFrame(items, isEmpty) {
@@ -4164,6 +4168,7 @@ function _renderPhase() {
   if (_phaseToggles.regions) {
   const proxValues = Object.values(_phaseLatestProximities);
   const topProx = proxValues.length ? Math.max(...proxValues) : 1;
+  const currentLabel = _phaseData.current_label || null;
   for (const [name, xy] of Object.entries(_phaseData.anchors)) {
     const x = tx(xy[0]), y = ty(xy[1]);
     const color = _PHASE_STATE_COLORS[name] || '#888';
@@ -4178,10 +4183,24 @@ function _renderPhase() {
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, 2 * Math.PI);
     ctx.fill();
+    // Current-label highlight — explicit ring outline so the labeled
+    // state is unambiguous даже когда proximity glow distributes evenly
+    // (smoothed named_state argmax may differ от brightest visual blob).
+    if (name === currentLabel) {
+      ctx.strokeStyle = color + 'dd';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 0.85, 0, 2 * Math.PI);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     // Label brightness tracks normalized proximity too
     const labelAlpha = 0.45 + norm * 0.55;
     ctx.fillStyle = color + _phaseHexAlpha(labelAlpha);
-    ctx.font = '11px ui-monospace, monospace';
+    ctx.font = name === currentLabel
+      ? 'bold 12px ui-monospace, monospace'
+      : '11px ui-monospace, monospace';
     ctx.textAlign = 'center';
     ctx.fillText(name, x, y + 4);
   }
