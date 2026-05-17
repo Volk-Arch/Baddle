@@ -2173,9 +2173,9 @@ main > section:hover { border: none; }
   text-align: left;  /* override #substrate-avatar-panel center */
 }
 .substrate-strip #substrate-avatar.avatar-mini {
-  width: 84px;
-  height: 84px;
-  max-width: 84px;
+  width: 130px;
+  height: 130px;
+  max-width: 130px;
   flex-shrink: 0;
   display: block;
   margin: 0;

@@ -1087,9 +1087,11 @@ function drawAvatar(elapsed) {
     // Visible only когда body[2] phase actually advancing (substrate has
     // recent typing). Use sin(2·phase) к get a positive proxy of «motion».
     const typingMotion = Math.abs(Math.sin(body[2] * 2));
-    const opacity = 0.15 + typingMotion * 0.45;
-    typingRing.setAttribute('r', (74 + typingPulse * 6).toFixed(1));
+    // Higher floor + stronger gain — readable at small avatar size
+    const opacity = 0.35 + typingMotion * 0.55;
+    typingRing.setAttribute('r', (78 + typingPulse * 8).toFixed(1));
     typingRing.setAttribute('opacity', opacity.toFixed(2));
+    typingRing.setAttribute('stroke-width', '2.2');
   }
 
   // Chat ripple — fires from sendChat / chat response. Cyan ring
@@ -1104,10 +1106,13 @@ function drawAvatar(elapsed) {
       chatRipple.setAttribute('r', '0');
     } else {
       const phase = dt / dur;
-      const rippleR = 40 + phase * 110;
-      const rippleOp = (1 - phase) * 0.75;
+      // ViewBox is -130..+130 — cap max radius к stay visible at any avatar size
+      const rippleR = 40 + phase * 80;       // 40 → 120 max (within viewBox)
+      const rippleOp = (1 - phase) * 0.85;   // brighter to read at small sizes
       chatRipple.setAttribute('r', rippleR.toFixed(1));
       chatRipple.setAttribute('opacity', rippleOp.toFixed(2));
+      // Stroke also scales for visibility at small avatar
+      chatRipple.setAttribute('stroke-width', (3.5 - phase * 1.5).toFixed(1));
       // Direction-encoded color: cyan для user→substrate, gold для substrate→user
       chatRipple.setAttribute('stroke', avatarAnim.chatRippleColor || '#7dd3fc');
     }
@@ -2788,6 +2793,11 @@ function _waveClusterHashAngle(s) {
   return (Math.abs(h) % 10000) / 10000 * 2 * Math.PI;
 }
 
+let _wcSimRAF = null;       // ongoing simulation handle
+let _wcNodes = [];          // simulation nodes (positions, velocities, item)
+let _wcProbe = '';
+let _wcCanvasMetrics = null;
+
 async function runWaveCluster() {
   const probe = (document.getElementById('wave-cluster-probe').value || '').trim();
   const status = document.getElementById('wave-cluster-status');
@@ -2805,90 +2815,185 @@ async function runWaveCluster() {
     status.textContent = 'ошибка запроса';
     return;
   }
+  _wcProbe = probe;
+
+  // Stop previous simulation
+  if (_wcSimRAF !== null) { cancelAnimationFrame(_wcSimRAF); _wcSimRAF = null; }
+
+  if (items.length === 0) {
+    _wcNodes = [];
+    _renderWaveClusterFrame(items, true);
+    status.textContent = `«${probe}» — substrate ещё ничем не резонирует на это`;
+    return;
+  }
+
   const canvas = document.getElementById('wave-cluster-canvas');
+  const W = canvas.width, H = canvas.height;
+  const cx = W / 2, cy = H / 2;
+  const Rmax = Math.min(W, H) * 0.42;
+  const Rmin = 60;  // closest distance к probe — keep some breathing room
+  const N = items.length;
+
+  // Rank-based initial layout — guarantees unique radius per item, even
+  // когда similarities are tightly clustered (e.g., all near 1.0).
+  // Top-similarity item closest (rank 0); worst farthest (rank N-1).
+  _wcNodes = items.map((it, i) => {
+    const rank = i;  // items already ranked by similarity
+    const targetR = Rmin + (rank / Math.max(1, N - 1)) * (Rmax - Rmin);
+    const seed = (it.id !== undefined ? it.id : (it.text || '')) + '|' + i;
+    const initAngle = _waveClusterHashAngle(seed);
+    return {
+      x: cx + targetR * Math.cos(initAngle),
+      y: cy + targetR * Math.sin(initAngle),
+      vx: 0, vy: 0,
+      targetR,
+      angleSeed: initAngle,
+      item: it,
+      sim: Math.max(0, Math.min(1, it.similarity || 0)),
+    };
+  });
+
+  _wcCanvasMetrics = { cx, cy, W, H, Rmax, Rmin };
+
+  // Force-directed simulation loop. Each frame:
+  //   spring(к probe) — pulls toward targetR on a rank-stable radius
+  //   coulomb(между items) — pushes items apart so labels don't overlap
+  //   damping — settles motion within ~3 sec
+  let frame = 0;
+  const maxFrames = 240;  // ~4 sec @ 60fps — should settle well before then
+  function simStep() {
+    if (frame >= maxFrames) {
+      _wcSimRAF = null;  // freeze
+      _renderWaveClusterFrame(items, false);
+      return;
+    }
+    // Forces
+    for (const n of _wcNodes) {
+      // Spring toward target radius from probe (kept on its rank ring)
+      const dx = n.x - cx, dy = n.y - cy;
+      const r = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+      const radialDelta = n.targetR - r;
+      const ux = dx / r, uy = dy / r;
+      // Pull/push along radial axis (k_radial)
+      const kRadial = 0.04;
+      n.vx += -ux * radialDelta * -kRadial;
+      n.vy += -uy * radialDelta * -kRadial;
+      // Coulomb repulsion от other items
+      for (const m of _wcNodes) {
+        if (m === n) continue;
+        const ddx = n.x - m.x, ddy = n.y - m.y;
+        const d2 = ddx * ddx + ddy * ddy + 1e-3;
+        const d = Math.sqrt(d2);
+        const repel = 1800 / d2;  // tuned к spread ~50px between items
+        n.vx += (ddx / d) * repel;
+        n.vy += (ddy / d) * repel;
+      }
+    }
+    // Damping + integrate
+    for (const n of _wcNodes) {
+      n.vx *= 0.82;
+      n.vy *= 0.82;
+      n.x += n.vx * 0.16;
+      n.y += n.vy * 0.16;
+      // Keep within canvas + min-distance к probe
+      const dx = n.x - cx, dy = n.y - cy;
+      const r = Math.sqrt(dx * dx + dy * dy);
+      if (r < Rmin * 0.6) {
+        const a = Math.atan2(dy, dx);
+        n.x = cx + Rmin * 0.6 * Math.cos(a);
+        n.y = cy + Rmin * 0.6 * Math.sin(a);
+        n.vx *= 0.3; n.vy *= 0.3;
+      }
+      // Bounds
+      n.x = Math.max(20, Math.min(W - 20, n.x));
+      n.y = Math.max(20, Math.min(H - 20, n.y));
+    }
+    _renderWaveClusterFrame(items, false);
+    frame++;
+    _wcSimRAF = requestAnimationFrame(simStep);
+  }
+  _wcSimRAF = requestAnimationFrame(simStep);
+
+  status.textContent = `${items.length} resonant items · ${items.filter(it => (it.similarity||0) > 0.7).length} strong · settling…`;
+  // Final status after sim ends (sim will trigger render)
+  setTimeout(() => {
+    status.textContent = `${items.length} resonant items · ${items.filter(it => (it.similarity||0) > 0.7).length} strong · drag отсутствует; click чип для current-state поиска`;
+  }, (maxFrames / 60 + 0.3) * 1000);
+}
+
+function _renderWaveClusterFrame(items, isEmpty) {
+  const canvas = document.getElementById('wave-cluster-canvas');
+  if (!canvas) return;
   const ctx = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height;
   const cx = W / 2, cy = H / 2;
   ctx.clearRect(0, 0, W, H);
 
-  // Background — concentric guides (where high-sim vs low-sim items would sit)
+  // Background — concentric guides
   ctx.strokeStyle = '#1a1f30';
   ctx.lineWidth = 0.5;
-  for (const frac of [0.18, 0.32, 0.46]) {
+  for (const frac of [0.15, 0.28, 0.42]) {
     ctx.beginPath();
     ctx.arc(cx, cy, Math.min(W, H) * frac, 0, 2 * Math.PI);
     ctx.stroke();
   }
 
-  if (items.length === 0) {
-    status.textContent = `«${probe}» — substrate ещё ничем не резонирует на это`;
-    // Just show probe centre с no orbital
+  if (isEmpty) {
     ctx.fillStyle = '#cfe2ff';
-    ctx.font = '13px ui-monospace, monospace';
+    ctx.font = '14px ui-monospace, monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(probe, cx, cy);
+    ctx.fillText(_wcProbe, cx, cy);
     return;
   }
 
-  // Layout — radial с hash-stable angles, similarity-driven radius
-  const positions = items.map((it, i) => {
-    const sim = Math.max(0, Math.min(1, it.similarity || 0));
-    const radius = (1.05 - sim) * Math.min(W, H) * 0.42;  // closer = higher sim
-    const seed = (it.id !== undefined ? it.id : (it.text || '')) + '|' + i;
-    const angle = _waveClusterHashAngle(seed);
-    return { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle), item: it, sim };
-  });
-
-  // Edges first (so dots overlay)
-  positions.forEach(p => {
-    const alpha = p.sim * 0.65 + 0.08;
+  // Edges first (under dots)
+  for (const n of _wcNodes) {
+    const alpha = n.sim * 0.65 + 0.08;
     ctx.strokeStyle = `rgba(99, 160, 245, ${alpha})`;
-    ctx.lineWidth = p.sim * 2.2 + 0.4;
+    ctx.lineWidth = n.sim * 2.2 + 0.4;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
-    ctx.lineTo(p.x, p.y);
+    ctx.lineTo(n.x, n.y);
     ctx.stroke();
-  });
+  }
 
   // Items as colored dots с labels
-  positions.forEach(p => {
-    const color = _WAVE_CLUSTER_COLORS[p.item.source] || '#9ab';
-    const dotR = 4 + p.sim * 9;
+  for (const n of _wcNodes) {
+    const color = _WAVE_CLUSTER_COLORS[n.item.source] || '#9ab';
+    const dotR = 5 + n.sim * 10;
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, dotR, 0, 2 * Math.PI);
+    ctx.arc(n.x, n.y, dotR, 0, 2 * Math.PI);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
-    ctx.lineWidth = 0.5;
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 0.6;
     ctx.stroke();
-    // Label: short text snippet
-    const text = (p.item.text || p.item.kind || '').toString().slice(0, 28);
+    // Text snippet under dot
+    const text = (n.item.text || n.item.kind || '').toString().slice(0, 36);
     ctx.fillStyle = '#cfe2ff';
-    ctx.font = '10px ui-monospace, monospace';
+    ctx.font = '11px ui-monospace, monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(text, p.x, p.y + dotR + 11);
-    // Similarity %
+    ctx.fillText(text, n.x, n.y + dotR + 13);
+    // Similarity % above dot
     ctx.fillStyle = color;
-    ctx.font = '9px ui-monospace, monospace';
-    ctx.fillText((p.sim * 100).toFixed(0) + '%', p.x, p.y - dotR - 4);
-  });
+    ctx.font = '10px ui-monospace, monospace';
+    ctx.fillText((n.sim * 100).toFixed(0) + '%', n.x, n.y - dotR - 4);
+  }
 
-  // Probe в центре поверх всего
+  // Probe in center on top
   ctx.fillStyle = '#fff';
   ctx.beginPath();
-  ctx.arc(cx, cy, 8, 0, 2 * Math.PI);
+  ctx.arc(cx, cy, 10, 0, 2 * Math.PI);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.arc(cx, cy, 14, 0, 2 * Math.PI);
+  ctx.arc(cx, cy, 18, 0, 2 * Math.PI);
   ctx.stroke();
   ctx.fillStyle = '#fff';
-  ctx.font = 'bold 12px ui-monospace, monospace';
+  ctx.font = 'bold 14px ui-monospace, monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(probe, cx, cy + 28);
-
-  status.textContent = `${items.length} resonant items · ${items.filter(it => (it.similarity||0) > 0.7).length} strong · click чип для current-state поиска`;
+  ctx.fillText(_wcProbe, cx, cy + 36);
 }
 
 // Wire UI
