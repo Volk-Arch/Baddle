@@ -684,18 +684,22 @@ def api_phase_space_history():
         x, y = project(chem)
         points.append([float(ts), float(x), float(y)])
 
-    # Buffer total span
+    # Buffer total span (currently filled) + max capacity (deque maxlen
+    # × tick interval). UI uses capacity к scale replay slider exponent.
     buf_span = 0.0
     if rt._chem_trajectory:
         first_ts = rt._chem_trajectory[0][0]
         last_ts = rt._chem_trajectory[-1][0]
         buf_span = float(last_ts - first_ts)
+    maxlen = rt._chem_trajectory.maxlen or 0
+    capacity_seconds = float(maxlen) * float(rt.tick_interval_seconds)
 
     return jsonify({
         "points": points,
         "now_ts": float(now_ts),
         "buffer_seconds": buf_span,
         "buffer_size": len(rt._chem_trajectory),
+        "capacity_seconds": capacity_seconds,
     })
 
 
@@ -751,8 +755,11 @@ def api_phase_space():
             "width": float(post.kernel_width),
         })
 
-    # Gradient field в (gain, aperture) plane, other axes held at current
-    grid = sample_gradient_grid(rt.substrate.posteriors, chem, n=7)
+    # Gradient field в (gain, aperture) plane, other axes held at current.
+    # Use substrate's actual gamma — drift visualization matches runtime SDE.
+    grid = sample_gradient_grid(
+        rt.substrate.posteriors, chem, n=7, gamma=float(rt.loop.gamma),
+    )
     gradient_field = [[float(x), float(y), float(dx), float(dy)] for x, y, dx, dy in grid]
 
     # Region topology — coarse 15×15 grid showing «which named_state would

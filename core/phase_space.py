@@ -68,10 +68,9 @@ def _compute_peaks_from_formulas(resolution: int = 21) -> dict[str, list[float]]
 _NAMED_STATE_PEAKS: dict[str, list[float]] = _compute_peaks_from_formulas()
 
 
-# Chem baseline (substrate's default centroid — denoising target)
-_CHEM_BASELINE: float = 0.5
-# Mean reversion rate (matches core/diffusion_dynamics.py)
-_GAMMA: float = 0.5
+# Baseline + γ derived от diffusion_dynamics (single source of truth).
+# If substrate's SDE parameters shift, gradient visualization shifts с it.
+from .diffusion_dynamics import DEFAULT_BASELINE_CHEM, DEFAULT_GAMMA
 
 
 def _compute_basis() -> np.ndarray:
@@ -142,29 +141,44 @@ def _grad_inhibition(posterior, u: float) -> float:
     return -float(np.dot(posterior.kernel_weights, gaussians * diffs / (w * w)))
 
 
-def gradient_5d(chem: np.ndarray | list, posteriors: dict | None) -> np.ndarray:
+def gradient_5d(
+    chem: np.ndarray | list,
+    posteriors: dict | None,
+    gamma: float = DEFAULT_GAMMA,
+    baseline_chem: np.ndarray | None = None,
+) -> np.ndarray:
     """Substrate's expected drift direction at chem (5D vector).
 
     Matches `denoising_step` math: drift = (baseline - u)·γ + (-∂i/∂u).
     Returns shape (5,) — where substrate would tend к move under deterministic
     portion of SDE (no noise, no bias).
+
+    `gamma` + `baseline_chem` defaults derived от diffusion_dynamics module
+    constants (single source of truth). Callers may override к match a
+    specific MainLoop instance's configured gamma.
     """
     chem_arr = np.asarray(chem, dtype=np.float32)
+    baseline = (
+        DEFAULT_BASELINE_CHEM if baseline_chem is None
+        else np.asarray(baseline_chem, dtype=np.float32)
+    )
     g = np.zeros(5, dtype=np.float32)
     for i, axis in enumerate(CHEM_AXES):
         post = posteriors.get(axis) if posteriors else None
         grad_i = _grad_inhibition(post, float(chem_arr[i]))
         # denoise drift + anti-attractor drift
-        g[i] = (_CHEM_BASELINE - chem_arr[i]) * _GAMMA - grad_i
+        g[i] = (float(baseline[i]) - chem_arr[i]) * gamma - grad_i
     return g
 
 
 def gradient_at(
     chem: np.ndarray | list,
     posteriors: dict | None,
+    gamma: float = DEFAULT_GAMMA,
+    baseline_chem: np.ndarray | None = None,
 ) -> tuple[float, float]:
     """Substrate's expected drift, projected к 2D phase-space coords."""
-    g5 = gradient_5d(chem, posteriors)
+    g5 = gradient_5d(chem, posteriors, gamma=gamma, baseline_chem=baseline_chem)
     g2 = g5 @ PROJECTION_BASIS
     return (float(g2[0]), float(g2[1]))
 
@@ -209,6 +223,8 @@ def sample_gradient_grid(
     posteriors: dict | None,
     current_chem: np.ndarray | list,
     n: int = 7,
+    gamma: float = DEFAULT_GAMMA,
+    baseline_chem: np.ndarray | None = None,
 ) -> list[tuple[float, float, float, float]]:
     """Sample gradient field на n×n grid в (gain, aperture) plane.
 
@@ -216,7 +232,8 @@ def sample_gradient_grid(
     «where would I drift if I were here right now». Returns list of
     (x, y, dx, dy) — all in projected 2D space.
 
-    n=7 default → 49 sample points, cheap.
+    n=7 default → 49 sample points, cheap. `gamma` + `baseline_chem`
+    forwarded к `gradient_at` (source: diffusion_dynamics defaults).
     """
     base = np.asarray(current_chem, dtype=np.float32).copy()
     results: list[tuple[float, float, float, float]] = []
@@ -229,7 +246,7 @@ def sample_gradient_grid(
             chem[0] = i * step  # gain ∈ [0, 1]
             chem[2] = j * step  # aperture ∈ [0, 1]
             x, y = project(chem)
-            dx, dy = gradient_at(chem, posteriors)
+            dx, dy = gradient_at(chem, posteriors, gamma=gamma, baseline_chem=baseline_chem)
             results.append((x, y, dx, dy))
     return results
 

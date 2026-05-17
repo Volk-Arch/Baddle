@@ -52,14 +52,21 @@ _N_AUX = len(AUX_AXES)    # 3
 # Default baselines — max-entropy defaults для chem / aux ranges.
 # chem ∈ [0, 1.5] → midpoint 0.5 (matches StateVector default).
 # aux  ∈ [-1, 1.5] → 0.0 (neutral, matches StateVector default).
-_DEFAULT_BASELINE_CHEM = np.full(_N_CHEM, 0.5)
-_DEFAULT_BASELINE_AUX = np.zeros(_N_AUX)
+# Public: phase_space + other diagnostic projections derive от these
+# rather than duplicate the numbers (single source of truth).
+DEFAULT_BASELINE_CHEM = np.full(_N_CHEM, 0.5)
+DEFAULT_BASELINE_AUX = np.zeros(_N_AUX)
+DEFAULT_GAMMA: float = 0.5  # mean-reversion rate (model-time τ ≈ 2 s)
+
+# Back-compat aliases (private names existed pre-refactor)
+_DEFAULT_BASELINE_CHEM = DEFAULT_BASELINE_CHEM
+_DEFAULT_BASELINE_AUX = DEFAULT_BASELINE_AUX
 
 
 def denoising_step(
     state: StateVector,
     posteriors: dict | None = None,
-    gamma: float = 0.5,
+    gamma: float = DEFAULT_GAMMA,
     bias_force: np.ndarray | None = None,
     dt: float = 0.05,
     sigma: float = 0.02,

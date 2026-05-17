@@ -3529,7 +3529,8 @@ let _phaseVelocity = 0;            // EMA of motion magnitude per frame
 let _phaseReplayMode = false;      // slider > 0 → show historical window
 let _phaseReplayPoints = [];       // [[ts, x, y], ...] от /api/phase_space/history
 let _phaseReplayOffsetSec = 0;     // seconds back от now
-const _PHASE_REPLAY_MAX_SEC = 1800; // 30 min — matches backend buffer maxlen
+let _phaseReplayMaxSec = 1800;     // initial fallback; backend reports actual
+                                   // capacity via /api/phase_space/history
 
 function _phaseHexAlpha(a) {
   // Clamp [0, 1] → 2-hex-digit alpha component
@@ -3595,8 +3596,9 @@ function _wirePhaseReplaySlider() {
   slider._wired = true;
   slider.addEventListener('input', async () => {
     const v = Number(slider.value);  // 0-100
-    // Map slider к exponential scale: 0 = live, 100 = 30 min back
-    const offsetSec = Math.round(_PHASE_REPLAY_MAX_SEC * Math.pow(v / 100, 1.8));
+    // Map slider к exponential scale: 0 = live, 100 = full buffer capacity
+    // (capacity reported by backend, not hardcoded here).
+    const offsetSec = Math.round(_phaseReplayMaxSec * Math.pow(v / 100, 1.8));
     _phaseReplayOffsetSec = offsetSec;
     _phaseReplayMode = v > 0;
     if (label) {
@@ -3616,6 +3618,9 @@ async function _phaseFetchReplay() {
     const r = await fetch(`/api/phase_space/history?seconds=60&end_offset=${_phaseReplayOffsetSec}`);
     const d = await r.json();
     _phaseReplayPoints = d.points || [];
+    if (typeof d.capacity_seconds === 'number' && d.capacity_seconds > 0) {
+      _phaseReplayMaxSec = d.capacity_seconds;
+    }
   } catch (e) { /* transient */ }
 }
 
