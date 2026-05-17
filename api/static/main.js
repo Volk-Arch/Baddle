@@ -3508,10 +3508,20 @@ const _PHASE_STATE_COLORS = {
   insight:  '#f1c40f',
 };
 const _PHASE_TRAJ_MAX = 200;
-let _phaseData = null;          // last /api/phase_space response
-let _phaseTrajectory = [];      // client-accumulated projected points
+let _phaseData = null;             // last /api/phase_space response
+let _phaseTrajectory = [];         // [[x, y, state_name], ...] от state polls
 let _phaseRefreshTimer = null;
 let _phaseRenderRAF = null;
+let _phaseLatestProximities = {};  // {name: 0-1} от latest /api/state
+let _phaseLatestCoherence = 0.5;   // body+timewaves coherence — pulse freq
+let _phaseLastXY = null;           // previous projected point — velocity calc
+let _phaseVelocity = 0;            // EMA of motion magnitude per frame
+
+function _phaseHexAlpha(a) {
+  // Clamp [0, 1] → 2-hex-digit alpha component
+  const v = Math.round(Math.max(0, Math.min(1, a)) * 255);
+  return v.toString(16).padStart(2, '0');
+}
 
 async function loadPhase() {
   try {
@@ -3552,10 +3562,25 @@ function _phasePushPoint(s) {
     x += s.chem[i] * basis[i][0];
     y += s.chem[i] * basis[i][1];
   }
-  _phaseTrajectory.push([x, y]);
+  const state = s.named_state || _phaseData.current_label || 'explore';
+  _phaseTrajectory.push([x, y, state]);
   if (_phaseTrajectory.length > _PHASE_TRAJ_MAX) _phaseTrajectory.shift();
-  // Update current marker от freshest chem (overrides slow /api/phase_space)
+  // Update current marker + label от freshest chem
   _phaseData.current = [x, y];
+  _phaseData.current_label = state;
+  // Region-glow input: latest proximities (8-way fuzzy distribution)
+  _phaseLatestProximities = s.named_state_proximities || {};
+  // Coherence drives pulse frequency — substrate's «breathing» tied к
+  // body+timewaves rhythm sync (1 = fully locked, 0 = scattered).
+  if (typeof s.coherence_R === 'number') _phaseLatestCoherence = s.coherence_R;
+  // Velocity EMA — distance frame-over-frame, drives glow ring expansion
+  if (_phaseLastXY) {
+    const dx = x - _phaseLastXY[0];
+    const dy = y - _phaseLastXY[1];
+    const d = Math.sqrt(dx * dx + dy * dy);
+    _phaseVelocity = _phaseVelocity * 0.7 + d * 0.3;
+  }
+  _phaseLastXY = [x, y];
 }
 
 function _renderPhase() {
@@ -3600,20 +3625,28 @@ function _renderPhase() {
     ctx.stroke();
   }
 
-  // 2. Named-state region overlay — colored blobs at anchors
+  // 2. Named-state region overlay — proximity-modulated blobs.
+  // Normalize alpha к top proximity so substrate's strongest mood-fit
+  // region GLOWS clearly even при tight overall spread.
+  const proxValues = Object.values(_phaseLatestProximities);
+  const topProx = proxValues.length ? Math.max(...proxValues) : 1;
   for (const [name, xy] of Object.entries(_phaseData.anchors)) {
     const x = tx(xy[0]), y = ty(xy[1]);
     const color = _PHASE_STATE_COLORS[name] || '#888';
-    // soft blob
-    const grad = ctx.createRadialGradient(x, y, 0, x, y, 60);
-    grad.addColorStop(0, color + '55');
+    const prox = _phaseLatestProximities[name] || 0;
+    const norm = topProx > 0 ? prox / topProx : 0;  // ∈ [0, 1]
+    const coreAlpha = 0.10 + Math.pow(norm, 1.5) * 0.80;
+    const radius = 45 + Math.pow(norm, 1.2) * 35;
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    grad.addColorStop(0, color + _phaseHexAlpha(coreAlpha));
     grad.addColorStop(1, color + '00');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(x, y, 60, 0, 2 * Math.PI);
+    ctx.arc(x, y, radius, 0, 2 * Math.PI);
     ctx.fill();
-    // label
-    ctx.fillStyle = color;
+    // Label brightness tracks normalized proximity too
+    const labelAlpha = 0.45 + norm * 0.55;
+    ctx.fillStyle = color + _phaseHexAlpha(labelAlpha);
     ctx.font = '11px ui-monospace, monospace';
     ctx.textAlign = 'center';
     ctx.fillText(name, x, y + 4);
@@ -3635,15 +3668,18 @@ function _renderPhase() {
     }
   }
 
-  // 4. Trajectory tail — fading line
+  // 4. Trajectory tail — per-segment color от named_state at that moment.
+  // Line width scales с recent velocity (substrate's «pace» visible).
   if (_phaseTrajectory.length >= 2) {
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.5 + Math.min(_phaseVelocity * 40, 3);
+    ctx.lineCap = 'round';
     const n = _phaseTrajectory.length;
     for (let i = 1; i < n; i++) {
-      const [x0, y0] = _phaseTrajectory[i - 1];
+      const [x0, y0, s0] = _phaseTrajectory[i - 1];
       const [x1, y1] = _phaseTrajectory[i];
-      const alpha = (i / n) * 0.7 + 0.05;
-      ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+      const alpha = (i / n) * 0.75 + 0.05;
+      const color = _PHASE_STATE_COLORS[s0] || '#ffffff';
+      ctx.strokeStyle = color + _phaseHexAlpha(alpha);
       ctx.beginPath();
       ctx.moveTo(tx(x0), ty(y0));
       ctx.lineTo(tx(x1), ty(y1));
@@ -3651,21 +3687,31 @@ function _renderPhase() {
     }
   }
 
-  // 5. Current substrate position — bright dot + ring
+  // 5. Current substrate position — pulsing dot + velocity-driven glow ring
   const cur = _phaseData.current;
   if (cur) {
     const [cx, cy] = cur;
     const x = tx(cx), y = ty(cy);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    // Pulse — sine oscillation, frequency tied к coherence (substrate's
+    // body+timewave rhythm sync). Locked rhythm → faster, calmer breath;
+    // scattered → slower, deeper sweep.
+    const tSec = (typeof performance !== 'undefined') ? performance.now() / 1000 : Date.now() / 1000;
+    const pulseFreq = 1.2 + _phaseLatestCoherence * 1.5;  // 1.2-2.7 Hz
+    const pulse = 1 + 0.25 * Math.sin(tSec * 2 * Math.PI * pulseFreq * 0.3);
+    const baseR = 5;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
     ctx.beginPath();
-    ctx.arc(x, y, 5, 0, 2 * Math.PI);
+    ctx.arc(x, y, baseR * pulse, 0, 2 * Math.PI);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+    // Velocity glow ring — expands proportionally к motion magnitude
+    const glowR = 10 + Math.min(_phaseVelocity * 300, 25);
+    const glowAlpha = 0.25 + Math.min(_phaseVelocity * 15, 0.45);
+    ctx.strokeStyle = `rgba(255, 255, 255, ${glowAlpha})`;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.arc(x, y, 10, 0, 2 * Math.PI);
+    ctx.arc(x, y, glowR, 0, 2 * Math.PI);
     ctx.stroke();
-    // current named_state label
+    // Current named_state label
     if (_phaseData.current_label) {
       ctx.fillStyle = '#fff';
       ctx.font = '12px ui-monospace, monospace';
