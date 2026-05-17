@@ -102,3 +102,83 @@ def spontaneous_recall(
         "z": float(z),
         "age_seconds": float(max(0.0, now - top_snap.ts)),
     }
+
+
+# ── Time-keyed «rhythmic déjà vu» recall ──────────────────────────────────
+
+
+TIME_RECALL_MIN_SIMILARITY = 0.7   # circadian-resonance threshold (domain)
+TIME_RECALL_MIN_GRAPH_NODES = 10   # below this — substrate too sparse
+TIME_RECALL_MIN_NODE_AGE_HOURS = 2.0  # don't déjà vu «sec ago» creations
+
+
+def time_keyed_recall(runtime) -> Optional[dict]:
+    """Rhythmic déjà vu — graph nodes from a similar circadian / weekly
+    point in the past surface when current time-of-day pattern matches.
+
+    Parallel к `spontaneous_recall` but probes via `TimeWaves.phases_at`
+    instead of cortical-text phases — «помнишь, в это время в прошлый
+    вторник ты думал о X».
+
+    Pipeline:
+      1. Skip if graph too sparse (< MIN_GRAPH_NODES)
+      2. Query `resonant_at_time(week_offset=None)` — current moment
+         projected on circadian/ultradian/infradian carriers
+      3. Filter к nodes older than MIN_NODE_AGE_HOURS (no fresh creations)
+      4. Anti-duplicate via `_time_recall_last_node_id`
+      5. Return top-similarity hit когда above threshold
+
+    Returns dict {text, source='time_recall', kind, sim, age_seconds,
+    node_id} OR None.
+    """
+    try:
+        if len(runtime.graph.nodes) < TIME_RECALL_MIN_GRAPH_NODES:
+            return None
+    except Exception:
+        return None
+
+    try:
+        hits = runtime.resonant_at_time(
+            week_offset_seconds=None,
+            top_k=10,
+            min_similarity=TIME_RECALL_MIN_SIMILARITY,
+        )
+    except Exception:
+        return None
+    if not hits:
+        return None
+
+    now = runtime.loop.ts
+    min_age_sec = TIME_RECALL_MIN_NODE_AGE_HOURS * 3600.0
+    last_node_id = getattr(runtime, "_time_recall_last_node_id", None)
+
+    for hit in hits:
+        node_id = hit.get("node_id") or hit.get("id")
+        if node_id is None:
+            continue
+        if last_node_id is not None and int(node_id) == int(last_node_id):
+            continue
+        node = runtime.graph.nodes.get(int(node_id))
+        if node is None:
+            continue
+        age = float(max(0.0, now - float(getattr(node, "ts", now))))
+        if age < min_age_sec:
+            continue
+        text = (
+            getattr(node, "content", "")
+            or hit.get("text")
+            or ""
+        )
+        if not text:
+            continue
+        # Mark signature к prevent re-firing same déjà vu
+        runtime._time_recall_last_node_id = int(node_id)
+        return {
+            "text": str(text)[:200],
+            "source": "time_recall",
+            "kind": str(getattr(node, "type", "graph_node")),
+            "sim": float(hit.get("similarity", 0.0)),
+            "age_seconds": age,
+            "node_id": int(node_id),
+        }
+    return None

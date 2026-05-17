@@ -147,15 +147,18 @@ Below items expose / leverage that property — **не new capability**.
       Sub-task: port V1 `event_compressor.py` (port audit #6) для long-
       term HRV/event stream compression — current `_recent_events`
       capped к 100, недостаточно для week+ history.
-- [ ] **I. Time-keyed retrieval surface** (~3-4ч remaining).
-      Foundation done (`b4bcb8d` WaveBridge `query_timewaves` +
-      `Runtime.resonant_at_time`). Remaining features:
-      - Rhythmic déjà vu — spontaneous trigger в `process/spontaneous.py`
-      - Rhythm-aware briefing — pull «обычно в этот час» (composes с H)
-      - Temporal pattern surface — «в это время суток ты читаешь физику»
-        (subsumes V1 port audit #8 weekday×category detector — V2's
-        timewave-source covers shape, projection-mode TBD here)
-      - UI — surface `/api/resonant/time` somewhere (composes с UI redo)
+- [x] **I. Time-keyed retrieval surface** — DONE 2026-05-17.
+      Rhythmic «déjà vu» spontaneous trigger: `process/spontaneous.py:
+      time_keyed_recall(runtime)` probes via `TimeWaves.phases_at`
+      (current circadian/ultradian/infradian position) → surfaces graph
+      nodes от similar past time-of-day. Anti-duplicate on node_id.
+      Wired в Runtime.tick: cadence 150 ticks (~30s @ 5Hz), cooldown
+      600s между fires, idle ≥ 60s gate (only at rest, no interruption).
+      Min graph size 10 nodes, min node age 2h (no fresh creations
+      surfacing as «déjà vu»). Emits as `spontaneous` event с
+      `source='time_recall'` — existing UI emissions pipeline picks up.
+      Rhythm-aware briefing + temporal pattern detection deferred (need
+      H daily summary stratum first).
 - [ ] **Multi-profile cognitive simulation** — **unblocked 2026-05-16**
       (diffusion landed; per-profile setup = seed kernel banks с
       profile-specific patterns). Composes existing Runtime — add

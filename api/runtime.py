@@ -348,6 +348,14 @@ class Runtime:
         self._event_subscribers: list[_queue.Queue] = []
         self._spontaneous_last_emit_ts: float = -1.0
         self._spontaneous_check_interval_ticks: int = 10  # check каждые ~2s at 5Hz
+        # Time-keyed rhythmic «déjà vu» recall — parallel к spontaneous но
+        # probes via TimeWaves circadian/weekly carriers, surfaces graph
+        # nodes от similar past time-of-day. Slower cadence + idle gate.
+        self._last_time_recall_ts: float = -float("inf")
+        self._time_recall_last_node_id: int | None = None
+        self._time_recall_check_interval_ticks: int = 150   # ~30s @ 5Hz
+        self.time_recall_cooldown_seconds: float = 600.0    # 10 min between
+        self.time_recall_idle_threshold_seconds: float = 60.0  # only at rest
 
         # Register WaveBridge sources — phase_memory snapshots + graph nodes
         # с phases_at_creation tag. Universal cross-subsystem coherence query.
@@ -1041,6 +1049,26 @@ class Runtime:
                         self._emit_event("spontaneous", em)
                         # System 1 — spontaneous memory emission
                         self._record_s1("spontaneous")
+                except Exception:
+                    pass
+
+            # Time-keyed rhythmic «déjà vu» — graph nodes от similar
+            # circadian/weekly point. Slower cadence (~30s @ 5Hz =
+            # every 150 ticks) + cooldown + idle gate. Surfaces as
+            # spontaneous emission с source='time_recall'.
+            if (self.loop.tick_count
+                    % self._time_recall_check_interval_ticks == 0
+                and (self.loop.ts - self._last_time_recall_ts)
+                    >= self.time_recall_cooldown_seconds
+                and self.curiosity.idle_seconds(self.loop.ts)
+                    >= self.time_recall_idle_threshold_seconds):
+                try:
+                    from process.spontaneous import time_keyed_recall
+                    tr = time_keyed_recall(self)
+                    if tr and tr.get("text"):
+                        self._last_time_recall_ts = float(self.loop.ts)
+                        self._emit_event("spontaneous", tr)
+                        self._record_s1("time_recall")
                 except Exception:
                     pass
 
