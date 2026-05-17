@@ -286,11 +286,27 @@ Below items expose / leverage that property — **не new capability**.
       composes projections that may rewrite в workstream c.5.
 
 ## Foundational / long-term (paradigm work)
-- [ ] **Char-level + co-occurrence SVD encoder** (~500 LOC) — replace
-      sentence-transformer с pure-wave online encoding. Chars → phase
-      deltas, running co-occurrence + SVD каждые N words. Cold-start
-      poor (substrate learns via use). Approach: keep ST fallback +
-      char-level parallel, A/B accuracy over time.
+- [ ] **Char-level + co-occurrence SVD encoder** — primitive **DONE
+      2026-05-17** (`core/char_encoder.py` ~220 LOC + Runtime wiring +
+      `state_snapshot.text_encoder` + persistence). Substrate's text-domain
+      wave encoder: vocab 86 (cyrillic+latin+digits+punct), cooccur matrix
+      86×86, lazy SVD recompute @ 500 chars → 32-dim embedding + per-char
+      phase from 2D SVD projection. Auto-absorb от chat (user + response) +
+      book ingest. Live verified cos-similarity ordering: similar phrases
+      0.87, digits vs text 0.27, cross-language 0.04.
+
+      **Remaining work — ST cutover when basis matures:**
+      - **Quality gate** — probe set (~20 sentence pairs labeled similar/
+        different), measure rank-correlation char_encoder cos vs ST cos
+        on substrate's accumulated corpus. Trigger cutover when correlation
+        > 0.7 (tens of thousands of chars from daily use typical).
+      - **Cutover** — `git rm` sentence-transformer dependency, switch
+        phase_memory + cortical_text_adapter + find_resonant к
+        `rt.char_encoder.embed()`. Per `feedback_direct_rewrite_not_ab` —
+        no flag, no A/B, one commit. Rollback = `git revert`.
+      - **Wave-pure text path** (optional, после cutover) — `phase_sequence
+        (text)` can feed `cortical_resonator` text slot directly. Bypasses
+        embedding-к-phase compression altogether — text как wave signal.
 - [x] **Substrate as diffusion paradigm — DONE 2026-05-16.** Full
       retrospective + paradigm reference в
       [docs/diffusion-paradigm.md](../docs/diffusion-paradigm.md).
@@ -327,7 +343,13 @@ Below items expose / leverage that property — **не new capability**.
 - [-] **Cortical activation calibration** — sometimes 0/64 active after heavy chat
 
 ## Modest scope (not core paradigm):
-- [ ] **typing_rate phase** — body[2] не extracted от keystroke timestamps (couple с UI work)
+- [x] **typing_rate phase** — DONE 2026-05-17. body[2] live от keystroke
+      stream: `POST /api/sensor/keystroke` + global `document.keydown`
+      batcher (500ms) + `adapters/typing_phase.py` + `MainLoop._inject_
+      typing_phase` (always-on, cheap no-op без typing). Rate over
+      rolling 10s window → frequency; advance `2π · rate · dt`.
+      Substrate's 3rd body phase live — Kuramoto entrainment с HR/breath +
+      coherence/PLV/cortical channel pick it up automatically.
 
 ## Decisions (still relevant)
 
@@ -336,7 +358,7 @@ Below items expose / leverage that property — **не new capability**.
 | EN i18n | Defer до B2C — single-user RU production | Second EN user materializes |
 | Subtractive default | On для cortical_resonator | Long-run coherence ломается |
 | /no_think | On для Qwen3 | Switch к non-thinking model |
-| sentence-transformer | Keep — RAG works first chat | Char-level encoder lands |
+| sentence-transformer | Keep — RAG works first chat | char_encoder cos-similarity rank-correlates с ST > 0.7 на probe set |
 
 # Связь
 

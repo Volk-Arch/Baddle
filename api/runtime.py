@@ -16,6 +16,7 @@ from typing import Any, Optional
 from adapters.hrv_simulator import HRVSimulator
 from adapters.text import TextEncoder
 from core.action_log import ActionLog
+from core.char_encoder import CharEncoder
 from core.diffusion_dynamics import total_inhibition
 from core.main_loop import MainLoop
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
@@ -126,6 +127,10 @@ class Runtime:
             subtractive_cortex=subtractive_cortex,
             sync_time_to_now=True,
         )
+        # Char-level text encoder — substrate's wave-domain understanding of
+        # language. Online co-occurrence + SVD. Starts blank; absorbs от
+        # chat + book ingest as substrate accumulates user's corpus.
+        self.char_encoder = CharEncoder()
         self.sensor_stream = SensorStream()
         self.graph = ActionGraph()
         # Auto-stamp callback — every new graph node tagged с substrate
@@ -370,6 +375,7 @@ class Runtime:
             "action_log": self.action_log.to_dict(),
             "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
             "focus_residue": self.focus_residue.to_dict(),
+            "char_encoder": self.char_encoder.to_dict(),
             "loop": {
                 "ts": float(self.loop.ts),
                 "tick_count": int(self.loop.tick_count),
@@ -456,6 +462,9 @@ class Runtime:
         self.focus_residue = FocusResidue.from_dict(
             data.get("focus_residue", {})
         )
+        char_enc_data = data.get("char_encoder")
+        if char_enc_data:
+            self.char_encoder = CharEncoder.from_dict(char_enc_data)
         self._last_hrv_snapshot_ts = -float("inf")
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
@@ -1758,11 +1767,23 @@ class Runtime:
         wave-only → wave_proxy → LLM fallback. См. process.chat для detail.
         """
         from process.chat import execute
-        return execute(
+        # Substrate absorbs user text → char_encoder grows over time
+        if text:
+            self.char_encoder.absorb(text)
+        result = execute(
             self, text, wave_only=wave_only,
             session_id=session_id,
             prev_session_indices=prev_session_indices,
         )
+        # Also absorb substrate's own response — both sides of dialogue feed
+        # the basis. response = result[0].
+        try:
+            response_text = result[0]
+            if isinstance(response_text, str) and response_text:
+                self.char_encoder.absorb(response_text)
+        except Exception:
+            pass
+        return result
 
     def spontaneous(self) -> Optional[dict]:
         """V1-style spontaneous emission: z-score outlier memory recall.

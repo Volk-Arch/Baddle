@@ -3452,3 +3452,33 @@ setInterval(() => {
     loadCorticalForAvatar();
   }
 }, 400);
+
+// ── Typing-rate sensor ─────────────────────────────────────────────────
+// Keystrokes feed body[2] phase oscillator via POST /api/sensor/keystroke.
+// Buffer events client-side, flush ~500ms — backend stays cheap, no per-
+// stroke HTTP. Password inputs excluded (chars carry pattern info).
+const _keystrokeBuf = [];
+let _keystrokeFlushTimer = null;
+
+function _flushKeystrokes() {
+  _keystrokeFlushTimer = null;
+  if (_keystrokeBuf.length === 0) return;
+  const events = _keystrokeBuf.splice(0);
+  fetch('/api/sensor/keystroke', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({events}),
+  }).catch(() => {});  // silent — sensor pipeline tolerates loss
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+  const target = e.target;
+  if (target && target.type === 'password') return;
+  const k = e.key;
+  if (!k || k.length !== 1) return;  // skip Shift/Tab/Arrow/Escape/...
+  _keystrokeBuf.push({char: k});
+  if (_keystrokeFlushTimer === null) {
+    _keystrokeFlushTimer = setTimeout(_flushKeystrokes, 500);
+  }
+});

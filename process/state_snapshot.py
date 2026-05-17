@@ -361,6 +361,30 @@ def _spectral_cortical(rt: "Runtime", ctx: dict) -> dict:
     return {"spectral_cortical": cortical_spectrum(phases)}
 
 
+def _text_encoder(rt: "Runtime", ctx: dict) -> dict:
+    """Char-level encoder learning state — total chars absorbed + basis status.
+
+    Substrate-grown vocabulary signature. Cooccur matrix accumulates от chat +
+    book ingest; SVD basis recomputed lazily every `recompute_interval` chars.
+    Cold start (0 chars) — no basis, embed() falls back к one-hot mean.
+    """
+    enc = getattr(rt, "char_encoder", None)
+    if enc is None:
+        return {"text_encoder": None}
+    # State snapshot is substrate's visibility pull — natural moment to
+    # advance the lazy SVD basis. Cost ~1.6ms amortized per recompute_interval
+    # chars, runs only когда basis dirty AND past threshold.
+    enc._maybe_recompute_svd()
+    return {"text_encoder": {
+        "total_chars": int(enc.total_chars),
+        "has_basis": enc._U is not None,
+        "chars_since_svd": int(enc._chars_since_svd),
+        "recompute_interval": int(enc.recompute_interval),
+        "output_dim": int(enc.output_dim),
+        "vocab_size": int(enc.cooccur.shape[0]),
+    }}
+
+
 # ── Registry ───────────────────────────────────────────────────────────
 
 
@@ -383,6 +407,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _clock,
     _spectral_body,
     _spectral_cortical,
+    _text_encoder,
 ]
 
 

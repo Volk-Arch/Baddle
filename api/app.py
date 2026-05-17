@@ -478,6 +478,46 @@ def api_feedback():
     return jsonify({"ok": True, "stream_size": len(rt.sensor_stream)})
 
 
+@app.route("/api/sensor/keystroke", methods=["POST"])
+def api_sensor_keystroke():
+    """Push batched keystroke events → body[2] typing_rate phase.
+
+    Body: {"events": [{"char": "a"}, ...]} OR {"n": 5, "chars": "hello"}
+
+    Each request stored as one SensorReading(kind="keystroke") с aggregated
+    `n` + concatenated `chars`. typing_phase adapter reads `n` from recent
+    readings; future char-level encoder reads `chars`. Reading.ts stamped
+    с current runtime time (frontend clock skew avoided).
+    """
+    from sensors.stream import SensorReading
+
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+
+    events = data.get("events")
+    if isinstance(events, list) and events:
+        chars = "".join(
+            str(e.get("char", ""))[:1] for e in events if isinstance(e, dict)
+        )
+        n = len(events)
+    else:
+        chars = str(data.get("chars", ""))
+        n = int(data.get("n", len(chars) or 0))
+
+    if n <= 0:
+        return jsonify({"ok": False, "reason": "no_events"}), 400
+
+    reading = SensorReading(
+        ts=rt.loop.ts,
+        source="user_keystroke",
+        kind="keystroke",
+        metrics={"n": n, "chars": chars},
+        confidence=1.0,
+    )
+    rt.sensor_stream.push(reading)
+    return jsonify({"ok": True, "n": n, "stream_size": len(rt.sensor_stream)})
+
+
 @app.route("/api/stream/events")
 def api_stream_events():
     """SSE — push substrate events к client as they fire. Used by frontend
@@ -588,6 +628,11 @@ def api_book_feed():
     max_sentences = max(1, min(2000, int(data.get("max_sentences", 500))))
     rt = get_runtime()
     new_ids = rt.ingest_book(text, source=source, max_sentences=max_sentences)
+    # Char encoder absorbs book text — large corpus feed accelerates basis growth
+    try:
+        rt.char_encoder.absorb(text)
+    except Exception:
+        pass
     try:
         rt.save()
     except Exception:

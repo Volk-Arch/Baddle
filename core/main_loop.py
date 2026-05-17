@@ -36,6 +36,10 @@ class MainLoop:
     Path A HRV phase injection (optional): RR readings от sensor_stream
     extracted into body[0] (breath) и body[1] (hr) перед Kuramoto step.
     Enable via `enable_hrv_path_a=True`.
+
+    Path A typing phase injection (always-on, cheap no-op without data):
+    `keystroke` readings от sensor_stream → body[2] phase oscillates at
+    typing rate (Hz). When typing pauses, body[2] reverts к Kuramoto motion.
     """
 
     def __init__(
@@ -48,6 +52,7 @@ class MainLoop:
         sigma_phase: float = 0.0,
         enable_hrv_path_a: bool = False,
         hrv_window_rrs: int = 100,
+        typing_window_s: float = 10.0,
         coherence_history_window: int = 20,  # ~4s @ 5Hz — «recent rhythm dwell»
         counter_wave_layer=None,  # process.CounterWaveLayer | None — bias offset injector
     ):
@@ -60,6 +65,7 @@ class MainLoop:
         self.coherence_history_window = coherence_history_window
         self.enable_hrv_path_a = enable_hrv_path_a
         self.hrv_window_rrs = hrv_window_rrs
+        self.typing_window_s = typing_window_s
         self.counter_wave_layer = counter_wave_layer
         self.ts: float = 0.0
         self.tick_count: int = 0
@@ -128,6 +134,10 @@ class MainLoop:
         if self.enable_hrv_path_a:
             self._inject_hrv_phases()
 
+        # 7b. Path A — typing rate → body[2] (always-on, cheap no-op
+        # when no recent keystrokes; body[2] keeps Kuramoto motion in pauses).
+        self._inject_typing_phase(dt)
+
         # 8. Wave observer (body phases + TimeWaves combined)
         all_phases = np.concatenate([
             self.state.body,
@@ -195,6 +205,49 @@ class MainLoop:
         breath = breath_phase_from_rr(rr_values)
         if breath is not None:
             new_body[0] = breath
+        self.state = StateVector(
+            chem=self.state.chem.copy(),
+            aux=self.state.aux.copy(),
+            body=new_body,
+        )
+
+    def _inject_typing_phase(self, dt: float) -> None:
+        """Path A — typing rate over rolling window → body[2] frequency.
+
+        Counts keystroke readings within `self.typing_window_s` of `self.ts`,
+        advances body[2] by `2π · rate · dt`. Returns early without changes
+        when no keystrokes recently — body[2] stays под Kuramoto control.
+
+        Each `keystroke` reading may carry `metrics["n"]` (batch size) or
+        `metrics["chars"]` (chars string); single events count as 1.
+        """
+        from adapters.typing_phase import typing_phase_advance
+
+        cutoff = self.ts - self.typing_window_s
+        readings = self.sensor_stream.recent(kinds={"keystroke"})
+        count = 0
+        for r in readings:
+            if r.ts < cutoff:
+                continue
+            n = r.metrics.get("n")
+            if isinstance(n, (int, float)) and n > 0:
+                count += int(n)
+                continue
+            chars = r.metrics.get("chars")
+            if isinstance(chars, str) and chars:
+                count += len(chars)
+            else:
+                count += 1
+        if count <= 0:
+            return
+
+        new_body = self.state.body.copy()
+        new_body[2] = typing_phase_advance(
+            keystroke_count=count,
+            window_s=self.typing_window_s,
+            current_phase=float(new_body[2]),
+            dt=dt,
+        )
         self.state = StateVector(
             chem=self.state.chem.copy(),
             aux=self.state.aux.copy(),
