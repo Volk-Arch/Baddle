@@ -2774,6 +2774,34 @@ function closeSettings() {
 }
 document.getElementById('settings-toggle').addEventListener('click', openSettings);
 
+// Engineer view toggle — surface instrumentation strip (sparkline, LLM
+// status, counts, audio/mic/wave-only). Default hidden — calm Assistant-
+// first view; click 👁 к reveal debug chrome.
+const _engToggleBtn = document.getElementById('engineer-toggle');
+if (_engToggleBtn) {
+  // Persist preference across reloads via localStorage
+  const STORAGE_KEY = 'baddle.engineerView';
+  const initial = localStorage.getItem(STORAGE_KEY) === '1';
+  const strip = document.getElementById('header-eng-strip');
+  if (initial && strip) {
+    strip.removeAttribute('hidden');
+    _engToggleBtn.classList.add('active');
+  }
+  _engToggleBtn.addEventListener('click', () => {
+    if (!strip) return;
+    const wasHidden = strip.hasAttribute('hidden');
+    if (wasHidden) {
+      strip.removeAttribute('hidden');
+      _engToggleBtn.classList.add('active');
+      localStorage.setItem(STORAGE_KEY, '1');
+    } else {
+      strip.setAttribute('hidden', '');
+      _engToggleBtn.classList.remove('active');
+      localStorage.setItem(STORAGE_KEY, '0');
+    }
+  });
+}
+
 // ── Wave cluster viz ───────────────────────────────────────────────────
 // User probe text → /api/resonant → radial cluster: probe at center,
 // items orbital by (1 - similarity). Angle от content hash for stable
@@ -3738,7 +3766,7 @@ async function loadChatThread() {
     items.sort((a, b) => a.ts - b.ts);
 
     if (!items.length) {
-      thread.innerHTML = '<div class="thread-empty">пока тишина — substrate ещё собирается</div>';
+      thread.innerHTML = '<div class="thread-empty">◊ ритм только настраивается. напиши что-то — substrate подхватит твою волну</div>';
       if (metaEl) metaEl.textContent = '';
       return;
     }

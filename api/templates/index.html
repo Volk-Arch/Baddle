@@ -16,15 +16,17 @@
       </div>
       <span id="state-label" class="brand-state">—</span>
     </div>
-    <div class="header-spark">
-      <svg id="hdr-spark" viewBox="0 0 120 24" preserveAspectRatio="none"
-           xmlns="http://www.w3.org/2000/svg">
-        <polyline id="hdr-spark-line" fill="none" stroke="#22d3ee"
-                  stroke-width="1.2"/>
-      </svg>
-      <span id="hdr-spark-label" class="muted">valence</span>
-    </div>
-    <div class="header-meta">
+    <!-- Engineer panel — instrumentation behind a toggle. Default view
+         stays calm: substrate name + state caption + settings. -->
+    <div class="header-meta" id="header-eng-strip" hidden>
+      <div class="header-spark">
+        <svg id="hdr-spark" viewBox="0 0 120 24" preserveAspectRatio="none"
+             xmlns="http://www.w3.org/2000/svg">
+          <polyline id="hdr-spark-line" fill="none" stroke="#22d3ee"
+                    stroke-width="1.2"/>
+        </svg>
+        <span id="hdr-spark-label" class="muted">valence</span>
+      </div>
       <span id="llm-status" class="status-pill status-unknown" title="LLM status">
         <span class="status-dot"></span><span class="status-text">LLM —</span>
       </span>
@@ -42,6 +44,9 @@
               title="Волновой режим: substrate отвечает только resonance retrieval, без LLM">
         <span class="wave-only-icon">🌊</span>
       </button>
+    </div>
+    <div class="header-actions">
+      <button id="engineer-toggle" class="icon-btn" title="Engineer view — показать sparkline, LLM статус, audio/mic">👁</button>
       <button id="settings-toggle" class="icon-btn" title="Settings">⚙</button>
     </div>
   </header>
@@ -200,10 +205,9 @@
         </section>
 
         <section id="input-panel" class="full-width">
-          <h2>Стимул <span class="muted">substrate решает глубину + инструмент сам · клик по подсказке = template в поле</span></h2>
           <form id="chat-form">
-            <input id="chat-input" type="text" placeholder="напиши baddle..." autofocus>
-            <button type="submit">Send</button>
+            <input id="chat-input" type="text" placeholder="скажи что-нибудь — substrate слушает" autofocus>
+            <button type="submit">→</button>
           </form>
           <ul id="tools-list" class="tools-list tools-chips"></ul>
         </section>
