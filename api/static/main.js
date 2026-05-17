@@ -2720,6 +2720,93 @@ function closeSettings() {
 }
 document.getElementById('settings-toggle').addEventListener('click', openSettings);
 
+// ── Wave-search surface ────────────────────────────────────────────────
+// Click any substrate chip (sync_regime / named_state / activity_zone /
+// dominant_loop) → modal showing artifacts resonant с current state.
+// Uses existing /api/resonant endpoint (probe = current phase signature
+// when no `q` provided). «Дай мне всё что я был в этом mood».
+
+async function openWaveSearch() {
+  const modal = document.getElementById('wave-search-modal');
+  if (!modal) return;
+  modal.removeAttribute('hidden');
+  const stateLabel = document.getElementById('wave-search-state-label');
+  const body = document.getElementById('wave-search-body');
+  body.innerHTML = '<div class="muted" style="padding:12px">Substrate ищет резонанс…</div>';
+  // Show current state context — helps user understand «what mood we're querying»
+  try {
+    const s = await fetch('/api/state').then(r => r.json());
+    const parts = [];
+    if (s.named_state) parts.push(s.named_state);
+    if (s.sync_regime) parts.push(s.sync_regime);
+    if (s.activity_zone) parts.push(s.activity_zone);
+    if (s.dominant_loop) parts.push(s.dominant_loop);
+    stateLabel.textContent = parts.join(' · ');
+  } catch (e) { stateLabel.textContent = ''; }
+  // Fetch resonant items — lower min_similarity so cold-start substrate
+  // surfaces something even при empty memory
+  try {
+    const r = await fetch('/api/resonant?top_k=15&min_similarity=0.4');
+    const d = await r.json();
+    _renderWaveSearchItems(d.items || []);
+  } catch (e) {
+    body.innerHTML = '<div class="muted" style="padding:12px">Ошибка запроса</div>';
+  }
+}
+
+function closeWaveSearch() {
+  const modal = document.getElementById('wave-search-modal');
+  if (modal) modal.setAttribute('hidden', '');
+}
+
+function _renderWaveSearchItems(items) {
+  const body = document.getElementById('wave-search-body');
+  if (!items || items.length === 0) {
+    body.innerHTML = '<div class="muted" style="padding:12px">'
+      + 'Пока тихо — substrate ещё не накопил резонирующих фрагментов '
+      + 'в этом state. Попиши, скорми книгу — back в этом mood увидишь след.'
+      + '</div>';
+    return;
+  }
+  const rows = items.map(it => {
+    const sim = ((it.similarity || 0) * 100).toFixed(0);
+    const kind = it.kind || '';
+    const source = it.source || '';
+    const text = (it.text || it.content || '').toString().slice(0, 280);
+    const ageDays = it.age_seconds ? (it.age_seconds / 86400).toFixed(1) + 'd' : '';
+    return `<div style="padding:10px 4px;border-bottom:1px solid #1f2630">
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:6px;font-size:11px">
+        <span style="color:#63a0f5;font-weight:600">${sim}%</span>
+        ${kind ? `<span class="muted">${kind}</span>` : ''}
+        ${source ? `<span class="muted">·  ${source}</span>` : ''}
+        ${ageDays ? `<span class="muted">·  ${ageDays}</span>` : ''}
+      </div>
+      <div style="font-size:13px;line-height:1.4;color:#cfe2ff">${_escapeHtml(text) || '<span class="muted">(нет текста)</span>'}</div>
+    </div>`;
+  }).join('');
+  body.innerHTML = rows;
+}
+
+function _escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// Wire chip + close click handlers
+['chip-sync-regime', 'chip-named-state', 'chip-activity-zone', 'chip-dominant-loop'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) {
+    el.style.cursor = 'pointer';
+    el.title = (el.title ? el.title + ' · ' : '') + 'клик: резонансный поиск';
+    el.addEventListener('click', openWaveSearch);
+  }
+});
+const _wsCloseBtn = document.getElementById('wave-search-close');
+if (_wsCloseBtn) _wsCloseBtn.addEventListener('click', closeWaveSearch);
+const _wsBackdrop = document.querySelector('#wave-search-modal .modal-backdrop');
+if (_wsBackdrop) _wsBackdrop.addEventListener('click', closeWaveSearch);
+
 const saveSoulBtn = document.getElementById('save-soul');
 if (saveSoulBtn) saveSoulBtn.addEventListener('click', saveSoul);
 
@@ -3005,7 +3092,10 @@ document.getElementById('settings-close').addEventListener('click', closeSetting
 document.querySelector('#settings-modal .modal-backdrop')
   .addEventListener('click', closeSettings);
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeSettings();
+  if (e.key === 'Escape') {
+    closeSettings();
+    closeWaveSearch();
+  }
 });
 document.getElementById('cfg-save').addEventListener('click', async () => {
   await saveConfig();

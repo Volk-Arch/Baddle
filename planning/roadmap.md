@@ -81,10 +81,14 @@ Below items expose / leverage that property — **не new capability**.
       Emits `wave_search` SSE event for UI surfacing. Substrate's
       «associative thought» loop — its CURRENT state pulls relevant
       past content к elaborate без user prompt.
-- [ ] **UI wave search surface** (~2ч) — click substrate-strip / chip /
-      named_state → fires `find_resonant(current phases)` → list of
-      resonant artifacts. Surfaces existing API; «дай мне всё что
-      я был в этом mood».
+- [x] **UI wave search surface** — DONE 2026-05-17. Click any of 4
+      substrate chips (sync_regime / named_state / activity_zone /
+      dominant_loop) → modal showing artifacts resonant с substrate's
+      current 8-d phase signature (via existing `/api/resonant` —
+      probe = current state when no query). Header shows current
+      named_state · sync_regime · activity_zone · dominant_loop vocab.
+      Body lists items с similarity % + kind/source + text snippet.
+      Empty-state copy для cold-start. Escape + backdrop close.
 - [ ] **Wave cluster visualization** (~3-4ч) — probe text → `find_
       resonant` top-K → force-directed graph render. «Деньги» probe
       surfaces all phase configs. New section в Wave tab.
