@@ -2720,6 +2720,138 @@ function closeSettings() {
 }
 document.getElementById('settings-toggle').addEventListener('click', openSettings);
 
+// ── Wave cluster viz ───────────────────────────────────────────────────
+// User probe text → /api/resonant → radial cluster: probe at center,
+// items orbital by (1 - similarity). Angle от content hash for stable
+// per-item position. Edges encode similarity strength. Color от source.
+
+const _WAVE_CLUSTER_COLORS = {
+  phase_memory: '#1abc9c',
+  graph:        '#f1c40f',
+  timewaves:    '#9b59b6',
+};
+
+function _waveClusterHashAngle(s) {
+  let h = 0;
+  const str = String(s || '');
+  for (let i = 0; i < str.length; i++) {
+    h = ((h << 5) - h) + str.charCodeAt(i);
+    h |= 0;
+  }
+  return (Math.abs(h) % 10000) / 10000 * 2 * Math.PI;
+}
+
+async function runWaveCluster() {
+  const probe = (document.getElementById('wave-cluster-probe').value || '').trim();
+  const status = document.getElementById('wave-cluster-status');
+  if (!probe) {
+    status.textContent = 'нужен текст';
+    return;
+  }
+  status.textContent = 'substrate резонирует…';
+  let items = [];
+  try {
+    const r = await fetch(`/api/resonant?q=${encodeURIComponent(probe)}&top_k=18&min_similarity=0.3`);
+    const d = await r.json();
+    items = d.items || [];
+  } catch (e) {
+    status.textContent = 'ошибка запроса';
+    return;
+  }
+  const canvas = document.getElementById('wave-cluster-canvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const cx = W / 2, cy = H / 2;
+  ctx.clearRect(0, 0, W, H);
+
+  // Background — concentric guides (where high-sim vs low-sim items would sit)
+  ctx.strokeStyle = '#1a1f30';
+  ctx.lineWidth = 0.5;
+  for (const frac of [0.18, 0.32, 0.46]) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.min(W, H) * frac, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
+
+  if (items.length === 0) {
+    status.textContent = `«${probe}» — substrate ещё ничем не резонирует на это`;
+    // Just show probe centre с no orbital
+    ctx.fillStyle = '#cfe2ff';
+    ctx.font = '13px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(probe, cx, cy);
+    return;
+  }
+
+  // Layout — radial с hash-stable angles, similarity-driven radius
+  const positions = items.map((it, i) => {
+    const sim = Math.max(0, Math.min(1, it.similarity || 0));
+    const radius = (1.05 - sim) * Math.min(W, H) * 0.42;  // closer = higher sim
+    const seed = (it.id !== undefined ? it.id : (it.text || '')) + '|' + i;
+    const angle = _waveClusterHashAngle(seed);
+    return { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle), item: it, sim };
+  });
+
+  // Edges first (so dots overlay)
+  positions.forEach(p => {
+    const alpha = p.sim * 0.65 + 0.08;
+    ctx.strokeStyle = `rgba(99, 160, 245, ${alpha})`;
+    ctx.lineWidth = p.sim * 2.2 + 0.4;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  });
+
+  // Items as colored dots с labels
+  positions.forEach(p => {
+    const color = _WAVE_CLUSTER_COLORS[p.item.source] || '#9ab';
+    const dotR = 4 + p.sim * 9;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, dotR, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+    // Label: short text snippet
+    const text = (p.item.text || p.item.kind || '').toString().slice(0, 28);
+    ctx.fillStyle = '#cfe2ff';
+    ctx.font = '10px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(text, p.x, p.y + dotR + 11);
+    // Similarity %
+    ctx.fillStyle = color;
+    ctx.font = '9px ui-monospace, monospace';
+    ctx.fillText((p.sim * 100).toFixed(0) + '%', p.x, p.y - dotR - 4);
+  });
+
+  // Probe в центре поверх всего
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 8, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 14, 0, 2 * Math.PI);
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 12px ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(probe, cx, cy + 28);
+
+  status.textContent = `${items.length} resonant items · ${items.filter(it => (it.similarity||0) > 0.7).length} strong · click чип для current-state поиска`;
+}
+
+// Wire UI
+const _wcGoBtn = document.getElementById('wave-cluster-go');
+if (_wcGoBtn) _wcGoBtn.addEventListener('click', runWaveCluster);
+const _wcInput = document.getElementById('wave-cluster-probe');
+if (_wcInput) _wcInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') runWaveCluster();
+});
+
 // ── Wave-search surface ────────────────────────────────────────────────
 // Click any substrate chip (sync_regime / named_state / activity_zone /
 // dominant_loop) → modal showing artifacts resonant с current state.

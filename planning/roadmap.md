@@ -89,9 +89,13 @@ Below items expose / leverage that property — **не new capability**.
       named_state · sync_regime · activity_zone · dominant_loop vocab.
       Body lists items с similarity % + kind/source + text snippet.
       Empty-state copy для cold-start. Escape + backdrop close.
-- [ ] **Wave cluster visualization** (~3-4ч) — probe text → `find_
-      resonant` top-K → force-directed graph render. «Деньги» probe
-      surfaces all phase configs. New section в Wave tab.
+- [x] **Wave cluster visualization** — DONE 2026-05-17. New «Кластер
+      резонанса» section в Wave tab. Probe text → `/api/resonant?q=...`
+      top-K → Canvas radial cluster: probe golden centre, items orbital
+      at radius ∝ (1 - similarity), stable angle от content hash. Edges
+      encode similarity strength (alpha + width). Source-colored dots
+      (phase_memory teal · graph gold · timewaves purple). Concentric
+      guides show high/mid/low-sim rings. Empty-state copy для cold-start.
 - [ ] **Associative search validation** (~2ч) — test harness: corpus
       feed → probe set → verify `find_resonant` returns sensible
       neighbors. Quality benchmark, не new feature.
