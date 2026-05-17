@@ -55,70 +55,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 # Candidates
 Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 
-> **Note on categories:** «Surfaces / leverages existing substrate
-> properties» (find_resonant / phase_memory / wave_walk / auto-stamp —
-> all уже shipped, see [substrate-surface-map § 6](../docs/substrate-surface-map.md))
-> vs «New capability adapters» (sensors / encoders / hardware). First
-> category ships UI / hooks / tests over existing primitives — paradigm-
-> agnostic, safe parallel к diffusion work.
-
-## Substrate-native surfaces (exposing existing properties)
-
-Substrate is already wave-organism с resonance-addressable memory.
-Below items expose / leverage that property — **не new capability**.
-
-- [x] **Wave-driven graph development** — DONE 2026-05-17.
-      `process/wave_search.py:maybe_wave_search` autonomic hook —
-      substrate's current 8-d cortical-text phase signature →
-      `find_resonant(top_k=5, sources=['phase_memory'], min_similarity=
-      HALF_SATURATED)` → если top match ≥ threshold, `pump_node`
-      elaborates resonant past content (depth=None lets substrate's
-      plasticity decide via `substrate_pump_depth`).
-      Gates: LLM available · cognition_load not deferring · cooldown
-      300s (separate от curiosity scout) · user idle ≥ 30s · phase
-      memory non-empty. Hook wired в Runtime.tick autonomous-probe
-      section alongside maybe_scout + maybe_cultivate_autonomous.
-      Emits `wave_search` SSE event for UI surfacing. Substrate's
-      «associative thought» loop — its CURRENT state pulls relevant
-      past content к elaborate без user prompt.
-- [x] **UI wave search surface** — DONE 2026-05-17. Click any of 4
-      substrate chips (sync_regime / named_state / activity_zone /
-      dominant_loop) → modal showing artifacts resonant с substrate's
-      current 8-d phase signature (via existing `/api/resonant` —
-      probe = current state when no query). Header shows current
-      named_state · sync_regime · activity_zone · dominant_loop vocab.
-      Body lists items с similarity % + kind/source + text snippet.
-      Empty-state copy для cold-start. Escape + backdrop close.
-- [x] **Wave cluster visualization** — DONE 2026-05-17. New «Кластер
-      резонанса» section в Wave tab. Probe text → `/api/resonant?q=...`
-      top-K → Canvas radial cluster: probe golden centre, items orbital
-      at radius ∝ (1 - similarity), stable angle от content hash. Edges
-      encode similarity strength (alpha + width). Source-colored dots
-      (phase_memory teal · graph gold · timewaves purple). Concentric
-      guides show high/mid/low-sim rings. Empty-state copy для cold-start.
-- [x] **Associative search validation** — DONE 2026-05-17.
-      `process/validate_resonance.py:probe_resonance(rt)` runs 8 canonical
-      probes (деньги · страх · фокус · отдых · работа · любовь · тело · цель)
-      against `Runtime.find_resonant`. Per-probe report: count + hits above
-      50% / 70% bands + mean similarity + top-5 items. Overall: total hits,
-      empty count, source distribution, phase_memory_size, graph_node_count.
-      Endpoint `GET /api/validate_resonance` + UI button «▶ Probe set» в
-      Wave tab под cluster section с collapsible result table. Diagnostic —
-      Igor eyeballs substrate's «coverage» в semantic space at glance.
-      Future char_encoder cutover gate will extend с ST-vs-char rank
-      correlation на same probe surface.
-- [x] **Wave animation polish** — DONE 2026-05-17. Avatar gets 2 new
-      live SVG rings:
-      `#avatar-typing-ring` (purple-dashed) — body[2] live phase
-        oscillation, opacity ∝ recent typing motion (substrate's «3rd
-        body phase» visible — joins existing breath/HR rings).
-      `#avatar-chat-ripple` — fires on user submit (cyan, in-going) +
-        substrate response arrival (gold, out-going). Wave propagates
-        outward 40→150px over 1.3s, fade. `triggerAvatarChatRipple(
-        direction)` exposed для future emit hooks.
-      Pure SVG attribute updates inside existing `drawAvatar` rAF loop —
-      no new render path. Composes existing avatar infrastructure.
-
 ## Active Candidates (new capability / adapter additions)
 - [ ] **Full goal/task system port от V1** — **unblocked 2026-05-16**
       (diffusion paradigm landed; port в subtractive-frame compatible —
@@ -164,18 +100,6 @@ Below items expose / leverage that property — **не new capability**.
       Sub-task: port V1 `event_compressor.py` (port audit #6) для long-
       term HRV/event stream compression — current `_recent_events`
       capped к 100, недостаточно для week+ history.
-- [x] **I. Time-keyed retrieval surface** — DONE 2026-05-17.
-      Rhythmic «déjà vu» spontaneous trigger: `process/spontaneous.py:
-      time_keyed_recall(runtime)` probes via `TimeWaves.phases_at`
-      (current circadian/ultradian/infradian position) → surfaces graph
-      nodes от similar past time-of-day. Anti-duplicate on node_id.
-      Wired в Runtime.tick: cadence 150 ticks (~30s @ 5Hz), cooldown
-      600s между fires, idle ≥ 60s gate (only at rest, no interruption).
-      Min graph size 10 nodes, min node age 2h (no fresh creations
-      surfacing as «déjà vu»). Emits as `spontaneous` event с
-      `source='time_recall'` — existing UI emissions pipeline picks up.
-      Rhythm-aware briefing + temporal pattern detection deferred (need
-      H daily summary stratum first).
 - [ ] **Multi-profile cognitive simulation** — **unblocked 2026-05-16**
       (diffusion landed; per-profile setup = seed kernel banks с
       profile-specific patterns). Composes existing Runtime — add
