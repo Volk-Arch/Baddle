@@ -2852,6 +2852,56 @@ if (_wcInput) _wcInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') runWaveCluster();
 });
 
+// ── Probe-set validation diagnostic ────────────────────────────────────
+// Runs canonical probes against /api/validate_resonance, renders table:
+// probe · hits · top-1 sim · top-K snippets. Substrate's «coverage» в
+// semantic space visible at glance.
+
+async function runProbeValidation() {
+  const status = document.getElementById('probe-validate-status');
+  const wrap = document.getElementById('probe-validate-results');
+  status.textContent = 'Substrate отвечает на 8 probes...';
+  wrap.style.display = 'block';
+  wrap.innerHTML = '<div class="muted" style="padding:8px">Querying…</div>';
+  try {
+    const r = await fetch('/api/validate_resonance?top_k=5&min_similarity=0.3');
+    const d = await r.json();
+    const overall = d.overall || {};
+    const probes = d.probes || [];
+    const empty = overall.empty_probes || 0;
+    const summary = `${overall.total_hits || 0} hits across ${overall.probe_count || 0} probes · ${empty} empty · phase_memory: ${overall.phase_memory_size || 0} · graph: ${overall.graph_node_count || 0}`;
+    status.textContent = summary;
+    const rows = probes.map(p => {
+      const top = p.items && p.items[0];
+      const topSim = top ? (top.similarity * 100).toFixed(0) + '%' : '—';
+      const topText = top ? _escapeHtml((top.text || '').slice(0, 80)) : '<span class="muted">пусто</span>';
+      const concept = _escapeHtml(p.concept || '');
+      const itemList = (p.items || []).slice(0, 5).map(it => {
+        const sim = (it.similarity * 100).toFixed(0);
+        const txt = _escapeHtml((it.text || '').slice(0, 60));
+        const src = _escapeHtml(it.source || '');
+        return `<div style="padding:2px 0;font-size:10px"><span style="color:#63a0f5">${sim}%</span> <span class="muted">${src}</span> ${txt}</div>`;
+      }).join('') || '<div class="muted" style="font-size:10px;padding:2px 0">нет hits</div>';
+      return `<div style="padding:8px 4px;border-bottom:1px solid #1f2630">
+        <div style="display:flex;gap:10px;align-items:center;font-size:12px;margin-bottom:4px">
+          <strong style="color:#cfe2ff;min-width:80px">${_escapeHtml(p.probe)}</strong>
+          <span class="muted" style="font-size:10px">${concept}</span>
+          <span style="margin-left:auto;color:#63a0f5">${topSim}</span>
+          <span class="muted" style="font-size:10px">${p.count} hits · ${p.above_70}@70%+</span>
+        </div>
+        <div style="padding-left:14px">${itemList}</div>
+      </div>`;
+    }).join('');
+    wrap.innerHTML = rows || '<div class="muted" style="padding:8px">нет результатов</div>';
+  } catch (e) {
+    status.textContent = 'ошибка';
+    wrap.innerHTML = '<div class="muted" style="padding:8px">request failed</div>';
+  }
+}
+
+const _probeBtn = document.getElementById('probe-validate-btn');
+if (_probeBtn) _probeBtn.addEventListener('click', runProbeValidation);
+
 // ── Wave-search surface ────────────────────────────────────────────────
 // Click any substrate chip (sync_regime / named_state / activity_zone /
 // dominant_loop) → modal showing artifacts resonant с current state.

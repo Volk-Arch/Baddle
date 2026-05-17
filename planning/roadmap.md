@@ -96,9 +96,17 @@ Below items expose / leverage that property — **не new capability**.
       encode similarity strength (alpha + width). Source-colored dots
       (phase_memory teal · graph gold · timewaves purple). Concentric
       guides show high/mid/low-sim rings. Empty-state copy для cold-start.
-- [ ] **Associative search validation** (~2ч) — test harness: corpus
-      feed → probe set → verify `find_resonant` returns sensible
-      neighbors. Quality benchmark, не new feature.
+- [x] **Associative search validation** — DONE 2026-05-17.
+      `process/validate_resonance.py:probe_resonance(rt)` runs 8 canonical
+      probes (деньги · страх · фокус · отдых · работа · любовь · тело · цель)
+      against `Runtime.find_resonant`. Per-probe report: count + hits above
+      50% / 70% bands + mean similarity + top-5 items. Overall: total hits,
+      empty count, source distribution, phase_memory_size, graph_node_count.
+      Endpoint `GET /api/validate_resonance` + UI button «▶ Probe set» в
+      Wave tab под cluster section с collapsible result table. Diagnostic —
+      Igor eyeballs substrate's «coverage» в semantic space at glance.
+      Future char_encoder cutover gate will extend с ST-vs-char rank
+      correlation на same probe surface.
 - [ ] **Wave animation polish** — propagation viz on chat events;
       phase oscillation visible on avatar.
 

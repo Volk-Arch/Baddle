@@ -1516,6 +1516,22 @@ def api_resonant():
     return jsonify({"items": items, "sources": rt.wave_bridge.sources()})
 
 
+@app.route("/api/validate_resonance", methods=["GET"])
+def api_validate_resonance():
+    """Probe-set diagnostic — run canonical probes against substrate's
+    accumulated memory, report per-probe hits + cross-probe stats.
+
+    Quality eyeball check. Empty probes = substrate gap в that topic.
+    Future char_encoder cutover gate will extend с ST-vs-char-encoder
+    rank correlation.
+    """
+    from process.validate_resonance import probe_resonance
+    rt = get_runtime()
+    top_k = max(1, min(20, int(request.args.get("top_k", 5))))
+    min_sim = float(request.args.get("min_similarity", 0.3))
+    return jsonify(probe_resonance(rt, top_k=top_k, min_similarity=min_sim))
+
+
 @app.route("/api/resonant/time", methods=["GET"])
 def api_resonant_time():
     """Time-keyed recall (Phase 3g) — graph nodes from a similar point in
