@@ -29,15 +29,17 @@ NAMED_STATES = (
 )
 
 
-def _near(x: float, target: float) -> float:
+def _near(x, target):
     """Fuzzy membership «x около target» — Sugeno-style triangle peak.
+
     Returns ∈ [0, 1]: 1.0 при x == target, linear falloff к 0 over
-    distance 0.5 in either direction.
+    distance 0.5 in either direction. Vectorized: accepts scalar OR
+    ndarray (used by `core.phase_space` для grid-sample peak derivation).
     """
-    return max(0.0, 1.0 - 2.0 * abs(float(x) - float(target)))
+    return np.maximum(0.0, 1.0 - 2.0 * np.abs(np.asarray(x) - float(target)))
 
 
-def _named_state_memberships(state: StateVector) -> dict[str, float]:
+def _named_state_memberships(state):
     """Fuzzy memberships of each named state given current chem profile.
 
     Per Sugeno-style fuzzy inference: each state = product of fuzzy
@@ -59,12 +61,22 @@ def _named_state_memberships(state: StateVector) -> dict[str, float]:
     Returns {name: ∈ [0, 1]} dict — 8 entries. Argmax = `named_state`.
     Normalized = `named_state_proximities`.
 
+    Vectorized: `state` may be a `StateVector` (returns dict of floats)
+    OR an ndarray of shape `(..., 5)` (returns dict of ndarrays с last
+    dim collapsed — `core.phase_space` uses this for grid-sample peak
+    derivation, paradigm-clean «формулы — единственный источник правды»).
+
     Spec consistency verified: substrate at each V1 anchor (chem profile
     legacy table) returns the correct label as argmax. See c8 health
     check P2 + spec sanity test.
     """
-    g, h, a, p, d = state.chem
-    return {
+    chem = state.chem if hasattr(state, "chem") else np.asarray(state)
+    g = chem[..., 0]
+    h = chem[..., 1]
+    a = chem[..., 2]
+    p = chem[..., 3]
+    d = chem[..., 4]
+    raw = {
         # Engaged drive + learning, balanced arousal/stability
         "flow":     g * p * _near(a, 0.6) * _near(h, 0.6),
         # Stability + rest, low arousal
@@ -82,6 +94,10 @@ def _named_state_memberships(state: StateVector) -> dict[str, float]:
         # Max drive + max learning, narrow focus (low arousal)
         "insight":  g * p * (1 - a),
     }
+    # Scalar path: caller passed StateVector, expects dict of floats.
+    if hasattr(state, "chem"):
+        return {k: float(v) for k, v in raw.items()}
+    return raw
 
 
 def balance(state: StateVector) -> float:

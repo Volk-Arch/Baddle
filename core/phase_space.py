@@ -28,29 +28,44 @@ import numpy as np
 from .state_vector import CHEM_AXES
 
 
-# Peaks derived от core/projections.py:_named_state_memberships fuzzy formulas.
-# For each named state, position где membership maximizes. Free axes (not
-# constrained by formula) set к 0.5 midpoint.
-#
-# Order matches CHEM_AXES = (gain, hyst, aperture, plasticity, damping).
-_NAMED_STATE_PEAKS: dict[str, list[float]] = {
-    # gain · plasticity · near(aperture, 0.6) · near(hyst, 0.6)
-    "flow":     [1.0, 0.6, 0.6, 1.0, 0.5],
-    # hyst · damping · (1 - aperture)
-    "stable":   [0.5, 1.0, 0.0, 0.5, 1.0],
-    # near(aperture, 0.85) · (1 - hyst) · near(plasticity, 0.4)
-    "focus":    [0.5, 0.0, 0.85, 0.4, 0.5],
-    # plasticity · (1 - aperture) · near(gain, 0.6)
-    "explore":  [0.6, 0.5, 0.0, 1.0, 0.5],
-    # near(aperture, 1.0) · (1 - damping) · (1 - hyst)
-    "overload": [0.5, 0.0, 1.0, 0.5, 0.0],
-    # (1 - gain) · (1 - aperture) · (1 - plasticity)
-    "apathy":   [0.0, 0.5, 0.0, 0.0, 0.5],
-    # (1 - gain) · aperture · (1 - plasticity)
-    "burnout":  [0.0, 0.5, 1.0, 0.0, 0.5],
-    # gain · plasticity · (1 - aperture)
-    "insight":  [1.0, 0.5, 0.0, 1.0, 0.5],
-}
+def _compute_peaks_from_formulas(resolution: int = 21) -> dict[str, list[float]]:
+    """Derive named-state peak positions от fuzzy formulas via grid search.
+
+    Single source of truth = `core.projections._named_state_memberships`.
+    Если formulas change there — peaks (and PCA basis) recompute at next
+    import без duplicated hardcoded coordinates. Closes the «40 magic
+    anchor coords» paradigm-violation that c.4 eliminated.
+
+    Resolution=21 → step 0.05 → 21^5 ≈ 4M points. Vectorized membership
+    eval via batched `_named_state_memberships(chem_ndarray)` — completes
+    in ~100ms at import. Free axes (not constrained by formula) resolve
+    к the midpoint-ish value the grid's tie-breaker picks (numerically
+    consistent across re-imports).
+    """
+    from .projections import NAMED_STATES, _named_state_memberships
+
+    axis_vals = np.linspace(0.0, 1.0, resolution)
+    # Build (N, 5) grid
+    mesh = np.meshgrid(*([axis_vals] * 5), indexing="ij")
+    points = np.stack([m.ravel() for m in mesh], axis=1)  # (N, 5)
+
+    mem = _named_state_memberships(points)  # dict of (N,) ndarrays
+    peaks: dict[str, list[float]] = {}
+    for name in NAMED_STATES:
+        values = mem[name]
+        peak_val = float(values.max())
+        # Centroid over ALL points при peak membership — free axes (не
+        # constrained formulaой) naturally resolve к 0.5 instead of 0
+        # which `argmax` tie-break would pick arbitrarily.
+        mask = values >= peak_val - 1e-9
+        peaks[name] = [float(v) for v in points[mask].mean(axis=0)]
+    return peaks
+
+
+# Computed once at module load. Single source of truth = fuzzy formulas в
+# core/projections._named_state_memberships. No hardcoded coordinates here —
+# если formulas change there, peaks recompute next import.
+_NAMED_STATE_PEAKS: dict[str, list[float]] = _compute_peaks_from_formulas()
 
 
 # Chem baseline (substrate's default centroid — denoising target)
