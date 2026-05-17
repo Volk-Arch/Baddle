@@ -67,11 +67,20 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 Substrate is already wave-organism с resonance-addressable memory.
 Below items expose / leverage that property — **не new capability**.
 
-- [ ] **Wave-driven graph development** (~3-4ч) — autonomic loop hook:
-      substrate's current phase signature → `find_resonant` returns
-      related graph node → pump elaborates. Closes curiosity loop
-      («not only «explore», но «знает откуда»). New `process/wave_
-      search.py` или extend `curiosity.maybe_scout`.
+- [x] **Wave-driven graph development** — DONE 2026-05-17.
+      `process/wave_search.py:maybe_wave_search` autonomic hook —
+      substrate's current 8-d cortical-text phase signature →
+      `find_resonant(top_k=5, sources=['phase_memory'], min_similarity=
+      HALF_SATURATED)` → если top match ≥ threshold, `pump_node`
+      elaborates resonant past content (depth=None lets substrate's
+      plasticity decide via `substrate_pump_depth`).
+      Gates: LLM available · cognition_load not deferring · cooldown
+      300s (separate от curiosity scout) · user idle ≥ 30s · phase
+      memory non-empty. Hook wired в Runtime.tick autonomous-probe
+      section alongside maybe_scout + maybe_cultivate_autonomous.
+      Emits `wave_search` SSE event for UI surfacing. Substrate's
+      «associative thought» loop — its CURRENT state pulls relevant
+      past content к elaborate без user prompt.
 - [ ] **UI wave search surface** (~2ч) — click substrate-strip / chip /
       named_state → fires `find_resonant(current phases)` → list of
       resonant artifacts. Surfaces existing API; «дай мне всё что
@@ -86,20 +95,6 @@ Below items expose / leverage that property — **не new capability**.
       phase oscillation visible on avatar.
 
 ## Active Candidates (new capability / adapter additions)
-- [x] **Phase-space visualization** — DONE 2026-05-17 · Habr-demo material.
-      5D chem → 2D projection через fixed PCA basis от 8 named-state
-      semantic peaks. Live Canvas surface на own Phase tab, 5 composed
-      layers: gradient streamlines (drift direction sample grid) ·
-      named-state region overlay (colored blobs at anchors) · kernel
-      inhibition wells (red circles, radius ∝ weight) · trajectory tail
-      (200-point client deque от /api/state polls, alpha-fade) · current
-      position bright dot с named_state label.
-      Files: `core/phase_space.py` (PCA basis + project + gradient_5d +
-      grid sampler) · `api/app.py:/api/phase_space` endpoint · index.html
-      Phase tab/section · main.js renderer (rAF loop при tab active, 1Hz
-      slow refresh для basis/kernels/gradient, trajectory от existing
-      state polls). Decoupled — composes existing primitives, no new
-      substrate logic.
 - [ ] **Full goal/task system port от V1** — **unblocked 2026-05-16**
       (diffusion paradigm landed; port в subtractive-frame compatible —
       apply fuzzy-formula pattern для V1 contour defaults / anchors).

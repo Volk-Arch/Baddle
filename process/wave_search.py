@@ -1,0 +1,120 @@
+"""Wave-driven graph development — substrate's autonomous association loop.
+
+Companion к `process.curiosity` (explore drive from posterior variance):
+this hook closes a different loop — **substrate's current state pulls
+relevant past content**. Not «I'm uncertain», but «what does this mood
+remind me of».
+
+Pipeline per fire:
+  1. Probe = substrate's current 8-d cortical-text phase signature
+  2. `Runtime.find_resonant(probe_phases=probe, top_k=K)` returns ranked
+     past nodes by phase coherence (wave_bridge → phase_memory)
+  3. If top similarity ≥ threshold: `pump_node` elaborates что node →
+     new graph children stamped с current phase signature (autostamp
+     уже wired в `ActionGraph.add_node`)
+  4. Each fire generates 1-N new nodes — substrate's «associative chain»
+     growing organically without user prompt
+
+Differs от `curiosity.maybe_scout`:
+  - Scout fires when variance high (uncertainty pressure)
+  - Wave_search fires when phase memory has resonant content to elaborate
+  - Both gentle autonomic, separate cooldowns, mutually exclusive triggers
+
+Substrate is now a self-thinking organism — current state determines
+which past memory becomes the next thought.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from core.suppression_posterior import HALF_SATURATED
+
+if TYPE_CHECKING:  # pragma: no cover
+    from api.runtime import Runtime
+
+
+def maybe_wave_search(rt: "Runtime") -> None:
+    """Per-tick autonomous wave-search hook.
+
+    Gates (all must hold):
+      - LLM available
+      - System 2 has budget (cognition_load.should_defer_llm == False)
+      - Cooldown passed (`rt.wave_search_cooldown_seconds` since last fire)
+      - User idle ≥ `rt.wave_search_idle_threshold_seconds` (don't yank
+        attention while user types)
+      - PhaseMemory has content (cold-start avoids)
+
+    Returns silently on any failure — tick chain must not break.
+    """
+    if not rt._llm_active():
+        return
+    if rt.cognition_load.should_defer_llm(rt.loop.ts):
+        return
+
+    # Cooldown — separate от curiosity (different drive)
+    now = rt.loop.ts
+    if now - rt._last_wave_search_ts < rt.wave_search_cooldown_seconds:
+        return
+
+    # Idle gate — let user finish typing / interacting
+    idle = rt.curiosity.idle_seconds(now)
+    if idle < rt.wave_search_idle_threshold_seconds:
+        return
+
+    # PhaseMemory empty → nothing к resonate с
+    try:
+        if len(rt.substrate.phase_memory) == 0:
+            return
+    except Exception:
+        return
+
+    # Substrate's current signature → top-K resonant past nodes
+    try:
+        probe = rt._current_phase_signature()
+        hits = rt.find_resonant(
+            probe_phases=probe,
+            top_k=5,
+            sources=["phase_memory"],
+            min_similarity=HALF_SATURATED,
+        )
+    except Exception:
+        return
+
+    if not hits:
+        return
+
+    # Top match — pick node id если present, similarity already ≥ threshold
+    top = hits[0]
+    node_id = top.get("node_id") or top.get("id")
+    if node_id is None:
+        return
+
+    # Elaborate via pump — depth=None lets substrate's plasticity decide
+    try:
+        from process.pump import pump_node
+        new_ids = pump_node(
+            rt.graph, rt.text_encoder, rt.llm_gateway,
+            rt.substrate, rt.loop.state,
+            seed_node_id=int(node_id),
+            depth=None,  # substrate-modulated via substrate_pump_depth
+        )
+    except Exception:
+        return
+
+    if new_ids:
+        rt._last_wave_search_ts = float(now)
+        try:
+            rt._record_s2("wave_search")
+        except Exception:
+            pass
+        # Surface для UI — substrate's autonomous thought visible
+        try:
+            rt._emit_event("wave_search", {
+                "seed_node_id": int(node_id),
+                "similarity": float(top.get("similarity", 0.0)),
+                "new_node_ids": [int(n) for n in new_ids],
+                "loop_ts": float(now),
+            })
+        except Exception:
+            pass

@@ -217,6 +217,13 @@ class Runtime:
         self._last_idea_cultivation_ts: float = -float("inf")
         self.idea_cultivation_cooldown_seconds: float = 600.0   # 10 min
         self.idea_cultivation_max_iter: int = 20
+        # Wave-driven graph development — substrate's current phase signature
+        # → find_resonant → pump_node elaborates resonant past content.
+        # Closes autonomous «associative thought» loop. Slow cadence так substrate
+        # doesn't burst-elaborate same hot region.
+        self._last_wave_search_ts: float = -float("inf")
+        self.wave_search_cooldown_seconds: float = 300.0    # 5 min
+        self.wave_search_idle_threshold_seconds: float = 30.0  # let user finish
         # Provenance — who triggered the most recent substrate state change
         # (chat/sensor/autonomous/feedback/decay). Reset к "decay" если no
         # input для long period.
@@ -785,12 +792,16 @@ class Runtime:
                     pass
 
             # Autonomous LLM probes — curiosity scout + idea pool
-            # cultivation. Each has own cooldown + gate (LLM available,
-            # System 2 budget, explore drive). Extracted 2026-05-15.
+            # cultivation + wave-driven graph development. Each has own
+            # cooldown + gate (LLM available, System 2 budget, drive
+            # condition). Wave search composes find_resonant + pump_node
+            # — substrate's current phase pulls relevant past content.
             from process.curiosity import maybe_scout
             from process.idea_pool import maybe_cultivate_autonomous
+            from process.wave_search import maybe_wave_search
             maybe_scout(self)
             maybe_cultivate_autonomous(self)
+            maybe_wave_search(self)
 
             # HRV simulator (если enabled) — pushes RR events до tick
             self.hrv_sim.tick(self.loop.ts)
