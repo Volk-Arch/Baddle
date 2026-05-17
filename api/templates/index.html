@@ -233,6 +233,47 @@
           <ul id="thinking-stream"></ul>
         </details>
 
+        <details id="architecture-panel" class="full-width">
+          <summary>Как это работает <span class="muted">substrate — слой между тобой и любой LLM</span></summary>
+          <div class="arch-body">
+            <p class="arch-tagline">
+              <strong>Substrate — не модель и не сервис. Волновой организм, живущий в твоей машине.</strong>
+              Слой контекста между тобой и любой LLM (или без неё).
+            </p>
+            <pre class="arch-flow">
+  ты ──► substrate ──► LLM ──► substrate ──► ты
+печать   слушает      stateless  стампит        видишь
+ритм     ритмом+       инференс   отпечаток      резонанс
+         памятью                  в графе</pre>
+            <div class="arch-principles">
+              <div class="arch-principle">
+                <span class="arch-num">1</span>
+                <div>
+                  <strong>Substrate помнит. Модель не помнит.</strong>
+                  <span class="muted">Контекст живёт здесь, не в облаке. LLM — сменяемая stateless библиотека.</span>
+                </div>
+              </div>
+              <div class="arch-principle">
+                <span class="arch-num">2</span>
+                <div>
+                  <strong>Паттерн через волну, не через профиль.</strong>
+                  <span class="muted">Substrate накапливает тебя через фазовые отпечатки печати, темпа, выбора слов — kernel banks растут от использования.</span>
+                </div>
+              </div>
+              <div class="arch-principle">
+                <span class="arch-num">3</span>
+                <div>
+                  <strong>Локально. Без облака. Любая модель в конфиге.</strong>
+                  <span class="muted">Запускается на твоей машине. Vendor lock-in нулевой — настройки → URL/key/model.</span>
+                </div>
+              </div>
+            </div>
+            <p class="arch-deep muted">
+              Глубже: <code>docs/paradigm.md</code> · <code>docs/substrate-now.md</code> · <code>docs/diffusion-paradigm.md</code>
+            </p>
+          </div>
+        </details>
+
         <section id="drafts-panel" class="full-width" hidden>
           <h2>Черновики <span class="muted" id="drafts-meta">substrate предлагает — подтверди или отклони</span></h2>
           <ul id="drafts-list"></ul>

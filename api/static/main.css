@@ -868,6 +868,80 @@ h2 {
 }
 .header-meta[hidden] { display: none !important; }
 
+/* «Как это работает» disclosure — chatfeed audit «покажите архитектуру» surface.
+   Calm, readable, paradigm-clean explanation. */
+.arch-body {
+  padding: 10px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.arch-tagline {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #cfe2ff;
+}
+.arch-tagline strong { color: #fff; }
+.arch-flow {
+  margin: 0;
+  padding: 12px 16px;
+  background: #0d1117;
+  border-radius: 6px;
+  border-left: 2px solid #22d3ee;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #9aa6b8;
+  overflow-x: auto;
+  white-space: pre;
+}
+.arch-principles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.arch-principle {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 8px 0;
+}
+.arch-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(34, 211, 238, 0.15);
+  color: #22d3ee;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+  font-weight: 600;
+}
+.arch-principle strong {
+  display: block;
+  font-size: 13px;
+  color: #cfe2ff;
+  margin-bottom: 3px;
+}
+.arch-principle .muted {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.arch-deep {
+  margin: 4px 0 0;
+  font-size: 11px;
+}
+.arch-deep code {
+  background: rgba(34, 211, 238, 0.08);
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: ui-monospace, monospace;
+}
+
 /* ── Thinking stream (Assistant tab — collapsed диагностика) ───────── */
 
 #thinking-stream {
