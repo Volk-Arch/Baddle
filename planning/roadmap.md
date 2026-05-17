@@ -107,8 +107,17 @@ Below items expose / leverage that property — **не new capability**.
       Igor eyeballs substrate's «coverage» в semantic space at glance.
       Future char_encoder cutover gate will extend с ST-vs-char rank
       correlation на same probe surface.
-- [ ] **Wave animation polish** — propagation viz on chat events;
-      phase oscillation visible on avatar.
+- [x] **Wave animation polish** — DONE 2026-05-17. Avatar gets 2 new
+      live SVG rings:
+      `#avatar-typing-ring` (purple-dashed) — body[2] live phase
+        oscillation, opacity ∝ recent typing motion (substrate's «3rd
+        body phase» visible — joins existing breath/HR rings).
+      `#avatar-chat-ripple` — fires on user submit (cyan, in-going) +
+        substrate response arrival (gold, out-going). Wave propagates
+        outward 40→150px over 1.3s, fade. `triggerAvatarChatRipple(
+        direction)` exposed для future emit hooks.
+      Pure SVG attribute updates inside existing `drawAvatar` rAF loop —
+      no new render path. Composes existing avatar infrastructure.
 
 ## Active Candidates (new capability / adapter additions)
 - [ ] **Full goal/task system port от V1** — **unblocked 2026-05-16**

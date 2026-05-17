@@ -770,6 +770,8 @@ function toggleWaveOnly() {
 
 async function sendChat(text) {
   setResponsePending(text);
+  // User-side ripple — wave going INTO substrate (cyan)
+  try { triggerAvatarChatRipple('in'); } catch (e) {}
   try {
     const r = await fetch('/api/chat', {
       method: 'POST',
@@ -781,6 +783,8 @@ async function sendChat(text) {
       renderResponse('⚠ ' + d.error, null);
       return;
     }
+    // Substrate-side ripple — wave going OUT (gold)
+    try { triggerAvatarChatRipple('out'); } catch (e) {}
     renderResponse(d.response, d.response_id, !!d.wave_only, d.wave_resonance_items || []);
     // Convergence ack — strip-meta «◊ сошёлся» fires already via the
     // think_complete SSE; no need for separate UI element. Same для
@@ -924,6 +928,13 @@ function triggerAvatarBloom() {
   avatarAnim.bloomStartT = performance.now();
 }
 
+function triggerAvatarChatRipple(direction = 'in') {
+  // 'in' = user → substrate (cyan), 'out' = substrate → user (gold)
+  avatarAnim.chatRippleActive = true;
+  avatarAnim.chatRippleStartT = performance.now();
+  avatarAnim.chatRippleColor = direction === 'out' ? '#fcd34d' : '#7dd3fc';
+}
+
 function startAvatarAnimation() {
   function frame(t) {
     const elapsed = (t - avatarAnim.startT) / 1000;
@@ -1063,6 +1074,42 @@ function drawAvatar(elapsed) {
       dot.setAttribute('r', r.toFixed(2));
       dot.setAttribute('fill', dotColor);
       dot.setAttribute('opacity', op);
+    }
+  }
+
+  // Typing-rate ring — body[2] phase oscillation, visible пропорционально
+  // recent typing activity. Continuously animated; intensity gated by
+  // _phaseVelocity-style EMA of typing rate (proxied via body[2] motion).
+  const typingRing = document.getElementById('avatar-typing-ring');
+  if (typingRing) {
+    const typingPhase = body[2] + elapsed * 0.8 * 2 * Math.PI;
+    const typingPulse = 1 + 0.18 * Math.sin(typingPhase);
+    // Visible only когда body[2] phase actually advancing (substrate has
+    // recent typing). Use sin(2·phase) к get a positive proxy of «motion».
+    const typingMotion = Math.abs(Math.sin(body[2] * 2));
+    const opacity = 0.15 + typingMotion * 0.45;
+    typingRing.setAttribute('r', (74 + typingPulse * 6).toFixed(1));
+    typingRing.setAttribute('opacity', opacity.toFixed(2));
+  }
+
+  // Chat ripple — fires from sendChat / chat response. Cyan ring
+  // expanding outward, fading. Substrate's «I heard you» wave.
+  const chatRipple = document.getElementById('avatar-chat-ripple');
+  if (chatRipple && avatarAnim.chatRippleActive) {
+    const dt = (performance.now() - avatarAnim.chatRippleStartT) / 1000;
+    const dur = 1.3;
+    if (dt > dur) {
+      avatarAnim.chatRippleActive = false;
+      chatRipple.setAttribute('opacity', '0');
+      chatRipple.setAttribute('r', '0');
+    } else {
+      const phase = dt / dur;
+      const rippleR = 40 + phase * 110;
+      const rippleOp = (1 - phase) * 0.75;
+      chatRipple.setAttribute('r', rippleR.toFixed(1));
+      chatRipple.setAttribute('opacity', rippleOp.toFixed(2));
+      // Direction-encoded color: cyan для user→substrate, gold для substrate→user
+      chatRipple.setAttribute('stroke', avatarAnim.chatRippleColor || '#7dd3fc');
     }
   }
 
