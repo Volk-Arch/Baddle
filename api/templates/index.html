@@ -420,6 +420,11 @@
               Цветные пятна — semantic regions (flow / focus / overload / ...). Красные круги — inhibition wells (где substrate накопил kernels). Тонкие стрелки — direction drift. Белая точка — substrate сейчас, faded tail — где был.
             </p>
             <canvas id="phase-canvas" width="600" height="600" style="display:block;margin:0 auto;background:#0d1117;border-radius:8px;max-width:100%;height:auto"></canvas>
+            <div class="phase-replay" style="margin:10px 4px 0;display:flex;align-items:center;gap:10px;font-size:12px">
+              <span class="muted" style="min-width:64px">Replay:</span>
+              <input id="phase-replay-slider" type="range" min="0" max="100" value="0" step="1" style="flex:1">
+              <span id="phase-replay-label" class="muted" style="min-width:96px;text-align:right;font-family:ui-monospace,monospace">live</span>
+            </div>
             <div id="phase-legend" class="phase-legend"></div>
           </section>
         </div>

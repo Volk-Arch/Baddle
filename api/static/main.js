@@ -3516,6 +3516,10 @@ let _phaseLatestProximities = {};  // {name: 0-1} от latest /api/state
 let _phaseLatestCoherence = 0.5;   // body+timewaves coherence — pulse freq
 let _phaseLastXY = null;           // previous projected point — velocity calc
 let _phaseVelocity = 0;            // EMA of motion magnitude per frame
+let _phaseReplayMode = false;      // slider > 0 → show historical window
+let _phaseReplayPoints = [];       // [[ts, x, y], ...] от /api/phase_space/history
+let _phaseReplayOffsetSec = 0;     // seconds back от now
+const _PHASE_REPLAY_MAX_SEC = 1800; // 30 min — matches backend buffer maxlen
 
 function _phaseHexAlpha(a) {
   // Clamp [0, 1] → 2-hex-digit alpha component
@@ -3528,6 +3532,7 @@ async function loadPhase() {
     const r = await fetch('/api/phase_space');
     _phaseData = await r.json();
     _renderPhaseLegend();
+    _wirePhaseReplaySlider();
     if (_phaseRefreshTimer === null) {
       _phaseRefreshTimer = setInterval(_phaseSlowRefresh, 1000);
     }
@@ -3537,12 +3542,46 @@ async function loadPhase() {
   } catch (e) { console.error('phase load', e); }
 }
 
+function _wirePhaseReplaySlider() {
+  const slider = document.getElementById('phase-replay-slider');
+  const label = document.getElementById('phase-replay-label');
+  if (!slider || slider._wired) return;  // idempotent
+  slider._wired = true;
+  slider.addEventListener('input', async () => {
+    const v = Number(slider.value);  // 0-100
+    // Map slider к exponential scale: 0 = live, 100 = 30 min back
+    const offsetSec = Math.round(_PHASE_REPLAY_MAX_SEC * Math.pow(v / 100, 1.8));
+    _phaseReplayOffsetSec = offsetSec;
+    _phaseReplayMode = v > 0;
+    if (label) {
+      if (v === 0) label.textContent = 'live';
+      else if (offsetSec < 60) label.textContent = `-${offsetSec}s`;
+      else if (offsetSec < 3600) label.textContent = `-${Math.floor(offsetSec / 60)}m ${offsetSec % 60}s`;
+      else label.textContent = `-${(offsetSec / 60).toFixed(1)}m`;
+    }
+    await _phaseFetchReplay();
+  });
+}
+
+async function _phaseFetchReplay() {
+  if (!_phaseReplayMode) return;
+  try {
+    // Show last 60s window ending at offset
+    const r = await fetch(`/api/phase_space/history?seconds=60&end_offset=${_phaseReplayOffsetSec}`);
+    const d = await r.json();
+    _phaseReplayPoints = d.points || [];
+  } catch (e) { /* transient */ }
+}
+
 async function _phaseSlowRefresh() {
   if (currentTab !== 'phase') return;  // pause when tab hidden
   try {
     const r = await fetch('/api/phase_space');
     _phaseData = await r.json();
   } catch (e) { /* transient */ }
+  // Replay window also stale если scrubbed — refetch (buffer might've
+  // grown с new ticks shifting visible points)
+  if (_phaseReplayMode) await _phaseFetchReplay();
 }
 
 function _phaseRenderLoop() {
@@ -3668,9 +3707,27 @@ function _renderPhase() {
     }
   }
 
-  // 4. Trajectory tail — per-segment color от named_state at that moment.
-  // Line width scales с recent velocity (substrate's «pace» visible).
-  if (_phaseTrajectory.length >= 2) {
+  // 4. Trajectory tail — live mode = client deque с per-segment state
+  // colors; replay mode = historical points from backend buffer (no state
+  // info, render as white fade). Line width scales с recent velocity.
+  if (_phaseReplayMode && _phaseReplayPoints.length >= 2) {
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = 'round';
+    const n = _phaseReplayPoints.length;
+    for (let i = 1; i < n; i++) {
+      const x0 = _phaseReplayPoints[i - 1][1];
+      const y0 = _phaseReplayPoints[i - 1][2];
+      const x1 = _phaseReplayPoints[i][1];
+      const y1 = _phaseReplayPoints[i][2];
+      const alpha = (i / n) * 0.85 + 0.05;
+      // Replay tail — golden tint к distinguish от live
+      ctx.strokeStyle = '#ffd166' + _phaseHexAlpha(alpha);
+      ctx.beginPath();
+      ctx.moveTo(tx(x0), ty(y0));
+      ctx.lineTo(tx(x1), ty(y1));
+      ctx.stroke();
+    }
+  } else if (!_phaseReplayMode && _phaseTrajectory.length >= 2) {
     ctx.lineWidth = 1.5 + Math.min(_phaseVelocity * 40, 3);
     ctx.lineCap = 'round';
     const n = _phaseTrajectory.length;
@@ -3687,8 +3744,14 @@ function _renderPhase() {
     }
   }
 
-  // 5. Current substrate position — pulsing dot + velocity-driven glow ring
-  const cur = _phaseData.current;
+  // 5. Current substrate position — pulsing dot + velocity-driven glow ring.
+  // Replay mode → dot pinned к end of historical window (where substrate
+  // was at that point in past); live mode → freshest projected chem.
+  let cur = _phaseData.current;
+  if (_phaseReplayMode && _phaseReplayPoints.length > 0) {
+    const last = _phaseReplayPoints[_phaseReplayPoints.length - 1];
+    cur = [last[1], last[2]];
+  }
   if (cur) {
     const [cx, cy] = cur;
     const x = tx(cx), y = ty(cy);
@@ -3703,20 +3766,25 @@ function _renderPhase() {
     ctx.beginPath();
     ctx.arc(x, y, baseR * pulse, 0, 2 * Math.PI);
     ctx.fill();
-    // Velocity glow ring — expands proportionally к motion magnitude
-    const glowR = 10 + Math.min(_phaseVelocity * 300, 25);
-    const glowAlpha = 0.25 + Math.min(_phaseVelocity * 15, 0.45);
-    ctx.strokeStyle = `rgba(255, 255, 255, ${glowAlpha})`;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(x, y, glowR, 0, 2 * Math.PI);
-    ctx.stroke();
-    // Current named_state label
-    if (_phaseData.current_label) {
-      ctx.fillStyle = '#fff';
+    // Velocity glow ring — live mode only (no real velocity для replay)
+    if (!_phaseReplayMode) {
+      const glowR = 10 + Math.min(_phaseVelocity * 300, 25);
+      const glowAlpha = 0.25 + Math.min(_phaseVelocity * 15, 0.45);
+      ctx.strokeStyle = `rgba(255, 255, 255, ${glowAlpha})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(x, y, glowR, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+    // Label — live state name, or time-back marker в replay
+    const labelText = _phaseReplayMode
+      ? ` -${_phaseReplayOffsetSec}s`
+      : (_phaseData.current_label ? ' ' + _phaseData.current_label : '');
+    if (labelText) {
+      ctx.fillStyle = _phaseReplayMode ? '#ffd166' : '#fff';
       ctx.font = '12px ui-monospace, monospace';
       ctx.textAlign = 'left';
-      ctx.fillText(' ' + _phaseData.current_label, x + 12, y + 4);
+      ctx.fillText(labelText, x + 12, y + 4);
     }
   }
 }

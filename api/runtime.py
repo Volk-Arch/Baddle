@@ -259,6 +259,10 @@ class Runtime:
         # (0.04 Hz needs ≥ 25 s window). Transient — not persisted.
         from process.spectral import BODY_BUFFER_SIZE as _BODY_BUF
         self._body_buffer: deque = deque(maxlen=_BODY_BUF)
+        # Chem trajectory for phase-space replay (Wave 2). Wall-clock ts
+        # + 5 chem axes. maxlen 9000 ≈ 30 min @ 5 Hz tick rate. Transient —
+        # restart resets, акceptable для replay-recent demo.
+        self._chem_trajectory: deque = deque(maxlen=9000)
         # Cortical mean-phase rolling buffer для PLV pairs (workstream b.3).
         # Circular mean of cortical_resonator.phases per tick; PLV пары
         # breath↔cortical / hr↔cortical / breath↔hr computed в snapshot.
@@ -531,6 +535,7 @@ class Runtime:
         self._origin_window.clear()
         self._posterior_history.clear()
         self._body_buffer.clear()
+        self._chem_trajectory.clear()
         self._cortical_mean_phase_buffer.clear()
         self._last_collapse_ts = None
         self._last_collapse_summary = {}
@@ -977,6 +982,12 @@ class Runtime:
             self._body_buffer.append(
                 [float(v) for v in self.loop.state.body[:3]],
             )
+            # Chem trajectory for phase-space replay viz (Wave 2).
+            import time as _time_wc
+            self._chem_trajectory.append((
+                _time_wc.time(),
+                [float(v) for v in self.loop.state.chem],
+            ))
             # Cortical-ring circular-mean phase для PLV pairs (b.3).
             try:
                 _cph = self.substrate.cortical_resonator.phases

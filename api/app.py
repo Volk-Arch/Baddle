@@ -654,6 +654,51 @@ def api_wave_thinking():
     return jsonify(get_runtime().wave_thinking(top_k=top_k))
 
 
+@app.route("/api/phase_space/history")
+def api_phase_space_history():
+    """Historical chem trajectory для phase-space replay slider.
+
+    Query:
+      seconds: window duration в seconds (default 60, max 1800 ≈ 30 min).
+      end_offset: seconds back от now к place window end (default 0 = live).
+
+    Returns:
+      points: [[ts, x, y], ...] — projected к 2D using same basis
+      now_ts: wall-clock now (для slider reference)
+      buffer_seconds: total span available в buffer
+    """
+    from core.phase_space import project
+    import time as _time_wc
+
+    rt = get_runtime()
+    seconds = max(1, min(1800, int(request.args.get("seconds", 60))))
+    end_offset = max(0, int(request.args.get("end_offset", 0)))
+    now_ts = _time_wc.time()
+    end_ts = now_ts - end_offset
+    start_ts = end_ts - seconds
+
+    points = []
+    for ts, chem in rt._chem_trajectory:
+        if ts < start_ts or ts > end_ts:
+            continue
+        x, y = project(chem)
+        points.append([float(ts), float(x), float(y)])
+
+    # Buffer total span
+    buf_span = 0.0
+    if rt._chem_trajectory:
+        first_ts = rt._chem_trajectory[0][0]
+        last_ts = rt._chem_trajectory[-1][0]
+        buf_span = float(last_ts - first_ts)
+
+    return jsonify({
+        "points": points,
+        "now_ts": float(now_ts),
+        "buffer_seconds": buf_span,
+        "buffer_size": len(rt._chem_trajectory),
+    })
+
+
 @app.route("/api/phase_space")
 def api_phase_space():
     """Substrate phase-space data — 5D chem projected к 2D via fixed PCA basis.
