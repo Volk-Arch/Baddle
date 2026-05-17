@@ -169,6 +169,42 @@ def gradient_at(
     return (float(g2[0]), float(g2[1]))
 
 
+def sample_state_grid(
+    current_chem: np.ndarray | list,
+    n: int = 15,
+) -> list[tuple[float, float, str]]:
+    """Sample named_state argmax over (gain, aperture) plane at current chem.
+
+    Same plane as gradient field — other 3 axes held at substrate's current
+    values. Returns [(x, y, state_name), ...] for each cell. UI renders as
+    colored heatmap showing «if substrate were here, which state would
+    dominate?». Educational topology view.
+
+    Single source of truth: `core.projections._named_state_memberships` —
+    no duplicated formulas here.
+    """
+    from .projections import NAMED_STATES, _named_state_memberships
+
+    base = np.asarray(current_chem, dtype=np.float32).copy()
+    results: list[tuple[float, float, str]] = []
+    if n < 2:
+        return results
+    step = 1.0 / (n - 1)
+    # Build a (n*n, 5) batch of chem points and evaluate vectorized
+    points = np.tile(base, (n * n, 1))
+    for i in range(n):
+        for j in range(n):
+            points[i * n + j, 0] = i * step  # gain
+            points[i * n + j, 2] = j * step  # aperture
+    mem = _named_state_memberships(points)  # dict of (n*n,) ndarrays
+    state_stack = np.stack([mem[name] for name in NAMED_STATES], axis=0)
+    argmax = state_stack.argmax(axis=0)
+    for idx in range(n * n):
+        x, y = project(points[idx])
+        results.append((float(x), float(y), NAMED_STATES[argmax[idx]]))
+    return results
+
+
 def sample_gradient_grid(
     posteriors: dict | None,
     current_chem: np.ndarray | list,

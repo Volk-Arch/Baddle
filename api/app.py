@@ -719,6 +719,7 @@ def api_phase_space():
     from core.phase_space import (
         PROJECTION_BASIS, axis_extents, gradient_at, project,
         project_anchors, project_kernel, sample_gradient_grid,
+        sample_state_grid,
     )
     from core.projections import named_state
     from core.state_vector import CHEM_AXES
@@ -754,6 +755,11 @@ def api_phase_space():
     grid = sample_gradient_grid(rt.substrate.posteriors, chem, n=7)
     gradient_field = [[float(x), float(y), float(dx), float(dy)] for x, y, dx, dy in grid]
 
+    # Region topology — coarse 15×15 grid showing «which named_state would
+    # dominate at this 2D position» (toggleable heatmap layer)
+    topo = sample_state_grid(chem, n=15)
+    region_topology = [[float(x), float(y), name] for x, y, name in topo]
+
     (xmin, xmax), (ymin, ymax) = axis_extents()
 
     return jsonify({
@@ -764,6 +770,7 @@ def api_phase_space():
         "current_label": named_state(state),
         "kernels": kernels_out,
         "gradient_field": gradient_field,
+        "region_topology": region_topology,
     })
 
 

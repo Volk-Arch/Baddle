@@ -3508,6 +3508,16 @@ const _PHASE_STATE_COLORS = {
   insight:  '#f1c40f',
 };
 const _PHASE_TRAJ_MAX = 200;
+// Layer visibility toggles — user controls overload via checkboxes.
+// Default: heatmap off (subtle but can clash с regions), everything else on.
+const _phaseToggles = {
+  heatmap:   false,  // 15×15 region topology grid
+  gradient:  true,   // streamline arrows
+  regions:   true,   // colored anchor blobs
+  kernels:   true,   // inhibition wells
+  trajectory: true,  // tail
+  current:   true,   // pulsing dot + ring
+};
 let _phaseData = null;             // last /api/phase_space response
 let _phaseTrajectory = [];         // [[x, y, state_name], ...] от state polls
 let _phaseRefreshTimer = null;
@@ -3533,6 +3543,7 @@ async function loadPhase() {
     _phaseData = await r.json();
     _renderPhaseLegend();
     _wirePhaseReplaySlider();
+    _wirePhaseToggles();
     if (_phaseRefreshTimer === null) {
       _phaseRefreshTimer = setInterval(_phaseSlowRefresh, 1000);
     }
@@ -3540,6 +3551,41 @@ async function loadPhase() {
       _phaseRenderRAF = requestAnimationFrame(_phaseRenderLoop);
     }
   } catch (e) { console.error('phase load', e); }
+}
+
+function _wirePhaseToggles() {
+  const root = document.getElementById('phase-toggles');
+  if (!root || root._wired) return;
+  root._wired = true;
+  const labels = {
+    heatmap:    'heatmap',
+    gradient:   'gradient',
+    regions:    'regions',
+    kernels:    'wells',
+    trajectory: 'trail',
+    current:    'now',
+  };
+  root.innerHTML = '';
+  for (const key of Object.keys(_phaseToggles)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = labels[key];
+    btn.dataset.toggle = key;
+    btn.style.cssText = 'padding:4px 10px;border-radius:14px;border:1px solid #2a3340;'
+      + 'background:transparent;color:#9aa6b8;cursor:pointer;font-size:11px';
+    const apply = () => {
+      const on = _phaseToggles[key];
+      btn.style.background = on ? 'rgba(99,160,245,0.18)' : 'transparent';
+      btn.style.color = on ? '#cfe2ff' : '#9aa6b8';
+      btn.style.borderColor = on ? '#3a6fb0' : '#2a3340';
+    };
+    btn.addEventListener('click', () => {
+      _phaseToggles[key] = !_phaseToggles[key];
+      apply();
+    });
+    apply();
+    root.appendChild(btn);
+  }
 }
 
 function _wirePhaseReplaySlider() {
@@ -3639,7 +3685,25 @@ function _renderPhase() {
   const tx = (x) => pad + (x - ext.x[0]) * sx;
   const ty = (y) => H - pad - (y - ext.y[0]) * sy;
 
+  // 0. Heatmap layer — region_topology grid colored by argmax named_state.
+  // Optional (default off, toggle к see substrate's chem-space «topology»).
+  if (_phaseToggles.heatmap && _phaseData.region_topology) {
+    const topo = _phaseData.region_topology;
+    const n = Math.round(Math.sqrt(topo.length));
+    if (n > 1) {
+      // Cell size в screen pixels — slightly oversized к avoid gaps
+      const cellW = (W - 2 * pad) / (n - 1) + 1;
+      const cellH = (H - 2 * pad) / (n - 1) + 1;
+      for (const [gx, gy, state] of topo) {
+        const color = _PHASE_STATE_COLORS[state] || '#666';
+        ctx.fillStyle = color + '22';  // 13% alpha — subtle wash
+        ctx.fillRect(tx(gx) - cellW / 2, ty(gy) - cellH / 2, cellW, cellH);
+      }
+    }
+  }
+
   // 1. Gradient streamlines — faint arrows showing drift direction
+  if (_phaseToggles.gradient) {
   ctx.strokeStyle = 'rgba(120, 160, 200, 0.22)';
   ctx.lineWidth = 1;
   const arrowScale = 12;  // pixel arrow length factor
@@ -3663,10 +3727,12 @@ function _renderPhase() {
     ctx.lineTo(x2 - 4 * Math.cos(ang + 0.4), y2 - 4 * Math.sin(ang + 0.4));
     ctx.stroke();
   }
+  }  // gradient toggle
 
   // 2. Named-state region overlay — proximity-modulated blobs.
   // Normalize alpha к top proximity so substrate's strongest mood-fit
   // region GLOWS clearly even при tight overall spread.
+  if (_phaseToggles.regions) {
   const proxValues = Object.values(_phaseLatestProximities);
   const topProx = proxValues.length ? Math.max(...proxValues) : 1;
   for (const [name, xy] of Object.entries(_phaseData.anchors)) {
@@ -3690,8 +3756,10 @@ function _renderPhase() {
     ctx.textAlign = 'center';
     ctx.fillText(name, x, y + 4);
   }
+  }  // regions toggle
 
   // 3. Kernel inhibition wells — per-axis projected centres
+  if (_phaseToggles.kernels) {
   for (const k of _phaseData.kernels) {
     const projected = k.projected_centres;
     const weights = k.weights;
@@ -3706,10 +3774,12 @@ function _renderPhase() {
       ctx.fill();
     }
   }
+  }  // kernels toggle
 
   // 4. Trajectory tail — live mode = client deque с per-segment state
   // colors; replay mode = historical points from backend buffer (no state
   // info, render as white fade). Line width scales с recent velocity.
+  if (_phaseToggles.trajectory) {
   if (_phaseReplayMode && _phaseReplayPoints.length >= 2) {
     ctx.lineWidth = 1.5;
     ctx.lineCap = 'round';
@@ -3743,10 +3813,12 @@ function _renderPhase() {
       ctx.stroke();
     }
   }
+  }  // trajectory toggle
 
   // 5. Current substrate position — pulsing dot + velocity-driven glow ring.
   // Replay mode → dot pinned к end of historical window (where substrate
   // was at that point in past); live mode → freshest projected chem.
+  if (_phaseToggles.current) {
   let cur = _phaseData.current;
   if (_phaseReplayMode && _phaseReplayPoints.length > 0) {
     const last = _phaseReplayPoints[_phaseReplayPoints.length - 1];
@@ -3787,6 +3859,7 @@ function _renderPhase() {
       ctx.fillText(labelText, x + 12, y + 4);
     }
   }
+  }  // current toggle
 }
 
 function _renderPhaseLegend() {
