@@ -115,27 +115,6 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
       composes projections that may rewrite в workstream c.5.
 
 ## Foundational / long-term (paradigm work)
-- [ ] **Char-level + co-occurrence SVD encoder** — primitive **DONE
-      2026-05-17** (`core/char_encoder.py` ~220 LOC + Runtime wiring +
-      `state_snapshot.text_encoder` + persistence). Substrate's text-domain
-      wave encoder: vocab 86 (cyrillic+latin+digits+punct), cooccur matrix
-      86×86, lazy SVD recompute @ 500 chars → 32-dim embedding + per-char
-      phase from 2D SVD projection. Auto-absorb от chat (user + response) +
-      book ingest. Live verified cos-similarity ordering: similar phrases
-      0.87, digits vs text 0.27, cross-language 0.04.
-
-      **Remaining work — ST cutover when basis matures:**
-      - **Quality gate** — probe set (~20 sentence pairs labeled similar/
-        different), measure rank-correlation char_encoder cos vs ST cos
-        on substrate's accumulated corpus. Trigger cutover when correlation
-        > 0.7 (tens of thousands of chars from daily use typical).
-      - **Cutover** — `git rm` sentence-transformer dependency, switch
-        phase_memory + cortical_text_adapter + find_resonant к
-        `rt.char_encoder.embed()`. Per `feedback_direct_rewrite_not_ab` —
-        no flag, no A/B, one commit. Rollback = `git revert`.
-      - **Wave-pure text path** (optional, после cutover) — `phase_sequence
-        (text)` can feed `cortical_resonator` text slot directly. Bypasses
-        embedding-к-phase compression altogether — text как wave signal.
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
@@ -145,6 +124,10 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 - [-] **HRV breath_phase noisy при real Polar** — alternative peak detection
 - [-] **Long-run drift validation** — 30-60min automated с metrics
 - [-] **Cortical activation calibration** — sometimes 0/64 active after heavy chat
+- [-] **Char-level encoder ST cutover** — primitive shipped (`core/char_encoder.py`).
+      Cutover gated на substrate's accumulated corpus: rank-correlation > 0.7
+      vs ST on probe set (tens of thousands chars от daily use). Then `git rm`
+      ST, switch consumers к `rt.char_encoder.embed()` per direct-rewrite rule.
 
 ## Decisions (still relevant)
 
