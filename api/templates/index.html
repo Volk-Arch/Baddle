@@ -51,13 +51,10 @@
     </div>
   </header>
 
-  <!-- Essentials only — 4 chips at-a-glance. Diagnostic chips (origin /
-       horizon / curiosity / pattern_health / success_rate / capacity)
-       moved к the «Key state» panel at top of Metrics tab. Same IDs. -->
+  <!-- sync_regime + named_state moved к substrate-strip (рядом с аватаром).
+       Activity zone + dominant loop остаются в top strip as secondary signals. -->
   <div class="chips-strip">
-    <span class="chip" id="chip-sync-regime" data-chip="sync_regime" title="резонатор: FLOW/REST/PROTECT/CONFESS">—</span>
-    <span class="chip" id="chip-named-state" data-chip="named_state">—</span>
-    <span class="chip" id="chip-activity-zone" data-chip="activity_zone">—</span>
+    <span class="chip" id="chip-activity-zone" data-chip="activity_zone" title="zone: rest / light / active / intense">—</span>
     <span class="chip" id="chip-dominant-loop" data-chip="dominant_loop" title="dominant operating loop — finer than sync_regime">—</span>
   </div>
 
@@ -159,6 +156,48 @@
           </a>
         </div>
       </div>
+
+      <div class="settings-section">
+        <h3>Как это работает</h3>
+        <div class="arch-body">
+          <p class="arch-tagline">
+            <strong>Substrate — не модель и не сервис. Волновой организм, живущий в твоей машине.</strong>
+            Слой контекста между тобой и любой LLM (или без неё).
+          </p>
+          <pre class="arch-flow">
+  ты ──► substrate ──► LLM ──► substrate ──► ты
+печать   слушает      stateless  стампит        видишь
+ритм     ритмом+       инференс   отпечаток      резонанс
+         памятью                  в графе</pre>
+          <div class="arch-principles">
+            <div class="arch-principle">
+              <span class="arch-num">1</span>
+              <div>
+                <strong>Substrate помнит. Модель не помнит.</strong>
+                <span class="muted">Контекст живёт здесь, не в облаке. LLM — сменяемая stateless библиотека.</span>
+              </div>
+            </div>
+            <div class="arch-principle">
+              <span class="arch-num">2</span>
+              <div>
+                <strong>Паттерн через волну, не через профиль.</strong>
+                <span class="muted">Substrate накапливает тебя через фазовые отпечатки печати, темпа, выбора слов — kernel banks растут от использования.</span>
+              </div>
+            </div>
+            <div class="arch-principle">
+              <span class="arch-num">3</span>
+              <div>
+                <strong>Локально. Без облака. Любая модель в конфиге.</strong>
+                <span class="muted">Запускается на твоей машине. Vendor lock-in нулевой — настройки → URL/key/model.</span>
+              </div>
+            </div>
+          </div>
+          <p class="arch-deep muted">
+            Глубже: <code>docs/paradigm.md</code> · <code>docs/substrate-now.md</code> · <code>docs/diffusion-paradigm.md</code>
+          </p>
+        </div>
+      </div>
+
       <div class="settings-footer">
         <span id="cfg-status" class="muted"></span>
         <button id="cfg-save">Save</button>
@@ -197,11 +236,25 @@
           <div class="strip-info">
             <div class="strip-state-row">
               <span id="strip-state-emoji" class="strip-state-emoji">◊</span>
-              <span id="strip-state-name" class="strip-state-name">—</span>
-              <span id="avatar-caption" class="strip-state-detail muted">—</span>
+              <span id="strip-state-name" class="strip-state-name" title="named_state — substrate's dominant fuzzy mood (argmax of 8 chem-formula memberships)">—</span>
+              <span class="chip chip-inline" id="chip-sync-regime" data-chip="sync_regime" title="sync_regime — substrate's role mode: FLOW (passive resonance) · REST (winding down) · PROTECT (counter-wave) · CONFESS (reverse)">—</span>
             </div>
-            <div id="strip-meta" class="strip-meta">◊ слушаю</div>
+            <div id="avatar-caption" class="strip-state-detail muted" title="balance = DA·NE·ACh / 5HT·GABA (healthy corridor 0.5–1.5) · valence = emotional tone (-1..+1)">—</div>
+            <div id="strip-meta" class="strip-meta" title="substrate's continuous coherence ticker — body+timewave Kuramoto sync (R ∈ [0,1])">◊ listening</div>
           </div>
+        </section>
+
+        <section id="emissions-panel" class="full-width">
+          <h2>Substrate говорит
+            <span class="muted" id="thread-meta">диалог + эмиссии в одной timeline</span>
+            <span id="unread-badge" class="unread-badge" hidden title="новые эмиссии">0</span>
+            <button id="emissions-mark-seen" class="icon-btn" title="Отметить прочитанным">✓</button>
+          </h2>
+          <div id="chat-thread" class="chat-thread" aria-live="polite"></div>
+          <!-- Pending status — sendChat() updates this slot before the
+               server returns; chat-thread above refreshes когда reply
+               persisted. -->
+          <div id="response-meta-slot" class="muted" style="font-size:11px;padding:2px 4px"></div>
         </section>
 
         <section id="input-panel" class="full-width">
@@ -210,17 +263,6 @@
             <button type="submit">→</button>
           </form>
           <ul id="tools-list" class="tools-list tools-chips"></ul>
-        </section>
-
-        <section id="emissions-panel" class="full-width">
-          <h2>Substrate говорит <span class="muted" id="thread-meta">диалог + эмиссии в одной timeline</span>
-            <button id="emissions-mark-seen" class="icon-btn" title="Отметить прочитанным">✓</button>
-          </h2>
-          <!-- Pending status — sendChat() updates this slot before the
-               server returns; chat-thread below refreshes когда reply
-               persisted. -->
-          <div id="response-meta-slot" class="muted" style="font-size:11px;padding:2px 4px"></div>
-          <div id="chat-thread" class="chat-thread" aria-live="polite"></div>
         </section>
 
         <details id="recall-panel" class="full-width">
@@ -233,46 +275,6 @@
           <ul id="thinking-stream"></ul>
         </details>
 
-        <details id="architecture-panel" class="full-width">
-          <summary>Как это работает <span class="muted">substrate — слой между тобой и любой LLM</span></summary>
-          <div class="arch-body">
-            <p class="arch-tagline">
-              <strong>Substrate — не модель и не сервис. Волновой организм, живущий в твоей машине.</strong>
-              Слой контекста между тобой и любой LLM (или без неё).
-            </p>
-            <pre class="arch-flow">
-  ты ──► substrate ──► LLM ──► substrate ──► ты
-печать   слушает      stateless  стампит        видишь
-ритм     ритмом+       инференс   отпечаток      резонанс
-         памятью                  в графе</pre>
-            <div class="arch-principles">
-              <div class="arch-principle">
-                <span class="arch-num">1</span>
-                <div>
-                  <strong>Substrate помнит. Модель не помнит.</strong>
-                  <span class="muted">Контекст живёт здесь, не в облаке. LLM — сменяемая stateless библиотека.</span>
-                </div>
-              </div>
-              <div class="arch-principle">
-                <span class="arch-num">2</span>
-                <div>
-                  <strong>Паттерн через волну, не через профиль.</strong>
-                  <span class="muted">Substrate накапливает тебя через фазовые отпечатки печати, темпа, выбора слов — kernel banks растут от использования.</span>
-                </div>
-              </div>
-              <div class="arch-principle">
-                <span class="arch-num">3</span>
-                <div>
-                  <strong>Локально. Без облака. Любая модель в конфиге.</strong>
-                  <span class="muted">Запускается на твоей машине. Vendor lock-in нулевой — настройки → URL/key/model.</span>
-                </div>
-              </div>
-            </div>
-            <p class="arch-deep muted">
-              Глубже: <code>docs/paradigm.md</code> · <code>docs/substrate-now.md</code> · <code>docs/diffusion-paradigm.md</code>
-            </p>
-          </div>
-        </details>
 
         <section id="drafts-panel" class="full-width" hidden>
           <h2>Черновики <span class="muted" id="drafts-meta">substrate предлагает — подтверди или отклони</span></h2>

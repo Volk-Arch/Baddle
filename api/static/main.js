@@ -58,15 +58,15 @@ function updateThreadStatus(s) {
   nameEl.textContent = named;
   nameEl.style.color = STATE_COLORS[named] || '';
 
-  // Live cortical coherence — continuous channel. Surfaced inline в the
-  // idle fall-back; high/low get qualitative tag.
+  // Continuous coherence ticker — substrate's body+timewave Kuramoto sync.
+  // English labels so chip-sync-regime carries the regime word separately.
   const coh = (s.cortical && typeof s.cortical.coherence === 'number')
     ? s.cortical.coherence : null;
   const cohTag = (c) => {
     if (c === null) return '';
-    if (c >= 0.75) return `когерентно ${c.toFixed(2)}`;
-    if (c >= 0.45) return `coh ${c.toFixed(2)}`;
-    return `разлажено ${c.toFixed(2)}`;
+    if (c >= 0.75) return `coherent ${c.toFixed(2)}`;
+    if (c >= 0.45) return `mid coh ${c.toFixed(2)}`;
+    return `scattered ${c.toFixed(2)}`;
   };
 
   const now = Date.now();
@@ -74,34 +74,26 @@ function updateThreadStatus(s) {
   let cls = '';
   if (now - _threadActivity.lastThinkIteration < 2500) {
     const n = _threadActivity.lastIterCount;
-    meta = n > 0 ? `◊ сходится... ${n} ит.` : '◊ сходится...';
+    meta = n > 0 ? `◊ converging... ${n} iter` : '◊ converging...';
     cls = 'is-converging';
   } else if (now - _threadActivity.lastThinkComplete < 3500) {
-    meta = '◊ сошёлся';
+    meta = '◊ converged';
     cls = 'is-complete';
   } else if (now - _threadActivity.lastWaveRecall < 5000
              && _threadActivity.lastWaveRecallText) {
     const snippet = _threadActivity.lastWaveRecallText.slice(0, 70);
-    meta = `◊ резонанс: «${snippet}»`;
+    meta = `◊ resonance: «${snippet}»`;
     cls = 'is-resonance';
   } else if (now - _threadActivity.lastSpontaneous < 6000
              && _threadActivity.lastSpontaneousText) {
     const snippet = _threadActivity.lastSpontaneousText.slice(0, 70);
-    meta = `◊ в резонансе: «${snippet}»`;
+    meta = `◊ recall: «${snippet}»`;
     cls = 'is-resonance';
   } else {
-    // Quiet substrate — regime-honest tone PLUS continuous coherence
-    // signal. Substrate is always doing something в wave space — the
-    // numeric ticker surfaces «what's it like inside» вместо fake
-    // static «listening».
-    const regime = s.sync_regime || 'FLOW';
-    let tone;
-    if (regime === 'PROTECT') tone = '◊ оберегается';
-    else if (regime === 'CONFESS') tone = '◊ замедляется к тебе';
-    else if (regime === 'REST') tone = '◊ отдыхает';
-    else tone = '◊ слушаю';
+    // Quiet substrate — concrete coherence-driven phrase. sync_regime
+    // sits в chip-sync-regime (substrate-strip) so we don't duplicate.
     const tag = cohTag(coh);
-    meta = tag ? `${tone} · ${tag}` : tone;
+    meta = tag ? `◊ ${tag}` : '◊ listening';
   }
   metaEl.textContent = meta;
   metaEl.className = 'strip-meta' + (cls ? ' ' + cls : '');
@@ -1162,9 +1154,14 @@ function drawAvatar(elapsed) {
     }
   }
 
-  // Caption — state name + balance
+  // Caption — balance (chem corridor) + valence (emotional tone, -1..+1).
+  // Tooltip on element объясняет what these mean.
   if (caption) {
-    caption.textContent = `${named} · balance ${balance.toFixed(2)} · ${valence > 0.5 ? '+' : '−'}valence`;
+    // valence в state.aux[0] uses 0..1 mapping where 0.5 = neutral; show
+    // signed value relative к neutral for clarity (-0.50..+0.50 typical).
+    const valenceCentered = (valence - 0.5).toFixed(2);
+    const sign = valence >= 0.5 ? '+' : '';
+    caption.textContent = `balance ${balance.toFixed(2)} · valence ${sign}${valenceCentered}`;
   }
 }
 
@@ -3799,9 +3796,18 @@ async function loadChatThread() {
     }).join('');
 
     if (metaEl) {
-      metaEl.textContent = newEmissionCount > 0
-        ? `${newEmissionCount} новых эмиссий · ${items.length} в timeline`
-        : `${items.length} в timeline`;
+      metaEl.textContent = `${items.length} в timeline`;
+    }
+    // Restore visible unread counter (Igor's «раньше был счетчик
+    // непрочитанных»). Badge in section header — bright when > 0.
+    const badge = document.getElementById('unread-badge');
+    if (badge) {
+      if (newEmissionCount > 0) {
+        badge.textContent = String(newEmissionCount);
+        badge.removeAttribute('hidden');
+      } else {
+        badge.setAttribute('hidden', '');
+      }
     }
 
     if (atBottom) {
