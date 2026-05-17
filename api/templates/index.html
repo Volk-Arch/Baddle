@@ -60,6 +60,7 @@
     <button class="tab active" data-tab="assistant">Assistant</button>
     <button class="tab" data-tab="goals">Goals</button>
     <button class="tab" data-tab="wave">Wave</button>
+    <button class="tab" data-tab="phase">Phase</button>
     <button class="tab" data-tab="metrics">Metrics</button>
   </nav>
 
@@ -401,6 +402,25 @@
               <button id="book-feed-btn" class="book-feed-btn">▶ Прогнать через волновую</button>
               <span id="book-status" class="muted"></span>
             </div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Phase tab ──────────────────────────────────────────────── -->
+    <!-- Phase-space visualization: substrate's chem trajectory + kernel
+         attractor structure + named-state regions + drift gradient field.
+         Projected к 2D via fixed PCA basis от named-state semantic peaks. -->
+    <section class="tab-content" data-tab="phase" hidden>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Phase space <span class="muted">5D chem → 2D projection · substrate motion view</span></h2>
+        <div class="panel-grid">
+          <section id="phase-panel" class="full-width">
+            <p class="muted" style="font-size:12px;margin:4px 0 8px">
+              Цветные пятна — semantic regions (flow / focus / overload / ...). Красные круги — inhibition wells (где substrate накопил kernels). Тонкие стрелки — direction drift. Белая точка — substrate сейчас, faded tail — где был.
+            </p>
+            <canvas id="phase-canvas" width="600" height="600" style="display:block;margin:0 auto;background:#0d1117;border-radius:8px;max-width:100%;height:auto"></canvas>
+            <div id="phase-legend" class="phase-legend"></div>
           </section>
         </div>
       </div>

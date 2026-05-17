@@ -86,138 +86,20 @@ Below items expose / leverage that property — **не new capability**.
       phase oscillation visible on avatar.
 
 ## Active Candidates (new capability / adapter additions)
-- [x] **LLM primitives state-adaptive** — DONE 2026-05-16. Extended
-      `substrate_llm_params(q_factor)` pattern с two new modulators в
-      `core/projections.py`:
-      * `substrate_n_variants(q_factor, base)` → int branching factor —
-        low Q (wide cone, entropy high) → more variants, sharp focus →
-        fewer. Used by `think` (base=3) и `elaborate` (base=2) когда
-        caller passes `n=None`.
-      * `substrate_pump_depth(plasticity_confidence, base)` → int safety
-        cap — high plasticity → deeper pump, low → shorter. Combined
-        с adaptive plateau (PlateauDetector landed earlier) — depth
-        is safety net не primary stop.
-      Callers preserved back-compat: explicit `n` / `depth` still works,
-      `None` triggers substrate-modulated default. Composes existing
-      substrate signals — no new primitives.
-- [x] **Probabilistic router via state-affinity matrix** — DONE
-      2026-05-16. `process/tools.py:pick_tool(text, loop_activations)`
-      now combines keyword-match (integer 0-3, explicit user intent) +
-      state-affinity score (float 0-1, substrate's «mood-fit»). Score =
-      keyword_count + Σ_j loop_act(j) · affinity(tool, j). Argmax wins,
-      zero → None. Each `Tool` carries `affinity` tuple
-      `(R1_Flow, R2_Stress, B1_Homeostasis, B3_Recovery)`. Keyword
-      dominates когда explicit, state breaks ties / suggests когда text
-      ambiguous. Verified live: explicit keywords preserved («напомни» →
-      schedule_reminder); ambiguous text + substrate-в-R1_Flow → think;
-      ambiguous + R2_Stress → schedule_reminder (lightweight option).
-      Affinities = domain choices documented inline.
-- [x] **Adaptive convergence — drop fixed iteration caps** — DONE
-      2026-05-16. New `PlateauDetector` в `core/suppression_posterior.py`:
-      rolling window + structural ε = `_SATURATION_ALPHA` (≈ 0.033, CLT-
-      derived). Applied uniformly:
-      - `scout.scout_until_no_novelty`: replaces `max_consecutive_fail=3`
-        magic с PlateauDetector watching success/fail signal — saturation
-        detected когда last 4 attempts uniformly failed.
-      - `pump.pump_node`: adds adaptive novelty-plateau stop on top of
-        existing redundancy_threshold (early-exit when novelty stopped
-        changing, не только при near-duplicate).
-      - `cognitive_engine.is_converged`: replaces `STALL_LIMIT=3` +
-        `STALL_DELTA=0.015` magic с PlateauDetector on avg_confidence
-        history.
-      Iteration caps (`pump.depth=15`, `scout.max_iterations=15`,
-      `consolidate.max_iterations=10`) retained как safety nets,
-      documented as such. Consolidate already had natural stop («no
-      clusters returned») — kept.
-- [x] **Coherence-driven adaptive phase noise** — DONE 2026-05-16.
-      Paradigm extension к wave layer (без replacing Kuramoto). MainLoop
-      tracks recent coherence (rolling window ~4s @ 5Hz); when mean
-      sustained above `HALF_SATURATED`, phase noise boosts proportionally
-      к excess. Scaling structural: at coherence=1.0 (max), adaptive
-      noise = 2 × sigma_amp (substrate temperature equivalence). Below
-      midpoint → base sigma (no anti-stuck pressure). Verified live:
-      coherence 0.39 → 0.53 over 500 ticks с HRV sim, adaptive sigma
-      0.0017 → 0.0044 (scales as expected). Substrate avoids locking
-      в one rhythm indefinitely; Kuramoto biological coupling preserved.
-
-- [ ] **Phase-space visualization** (~6-8ч · Habr-demo material) —
-      visualize substrate's chem trajectory + kernel attractor structure
-      as «substrate alive» motion view. New UI section (Wave tab или
-      its own «Phase» tab).
-
-      **Why** — current Metrics tab shows numbers + histograms; phase-
-      space shows MOTION. External LLM («отображай потенциальные ямы —
-      substrate скатывается в attractor»). Habr demo signature shot:
-      substrate moving в 2D-projected chem space, kernels visible как
-      wells, anti-attractor gradient field shows «substrate's tendency
-      direction».
-
-      **Components (4 layers, rendered together):**
-      1. **State trajectory** — substrate's chem trail последние N ticks
-         (e.g., last 200 = ~40s @ 5Hz). Projected от 5-D chem к 2-D
-         via fixed PCA-style projection (cached basis, не recomputed —
-         consistent across sessions). Faded tail (alpha decreases с
-         age), current state как bright dot.
-      2. **Named-state region overlay** — 8 fuzzy formula peaks
-         rendered as soft contour regions. Color-coded per state
-         (flow=green / overload=red / etc.). Background layer.
-      3. **Kernel attractor wells** — each `SuppressionPosterior` kernel
-         rendered as inhibition «well»: centre + size proportional к
-         kernel weight, opacity to width. Multiple kernels = multiple
-         wells. Background-foreground layer (above regions, below
-         trajectory).
-      4. **Anti-attractor gradient streamlines** — sparse vector field
-         showing `-∇i_θ(s)` at sampled positions (where state WOULD
-         drift if at that location). Streamlines или small arrows.
-         Helps user see «substrate's pressure direction». Computed
-         от current kernel bank.
-
-      **Data flow:**
-      - Backend new endpoint `/api/phase_space` returns:
-        * `trajectory: list[(x, y, ts)]` — projected chem trail
-        * `kernels: list[{name, centres, weights, width, axis}]` — per-
-          axis kernel bank snapshot (already в state_snapshot.posteriors)
-        * `region_anchors: list[{name, x, y, peak_value}]` — projected
-          named-state membership peaks
-        * `gradient_field: list[(x, y, dx, dy)]` — sampled `-∇i_θ` at
-          grid points (compute via `_inhibition_gradient` from
-          `diffusion_dynamics`)
-      - Projection basis: fixed PCA от `_NAMED_STATE_MASKS` (the 8
-        anchors define «interesting» chem subspace) — compute once at
-        module load, cache. Substrate's trajectory then projects к
-        consistent coordinate system.
-      - Update cadence: 5Hz (every tick) для trajectory; 1Hz для
-        kernels + gradient (background layers slow-changing).
-
-      **UI render** (Canvas 2D или D3.js / Plotly):
-      - 600×600px square (fits в Wave tab или own tab).
-      - Trajectory layer top-most.
-      - Kernel wells as filled gradient circles.
-      - Region overlay as faint blob outlines.
-      - Gradient streamlines toggleable (low-pri detail).
-      - Tooltip on hover: substrate state at that point + memberships.
-
-      **Files** (estimated):
-      - `core/phase_space.py` — projection utilities (PCA basis + grid
-        sampler for gradient field). ~80 LOC.
-      - `process/state_snapshot.py` или separate — phase_space data
-        domain. ~50 LOC.
-      - `api/app.py` — `/api/phase_space` endpoint. ~20 LOC.
-      - `api/static/main.js` + `main.css` — Canvas renderer, animation
-        loop, layer toggles. ~200-300 LOC.
-      - `api/templates/index.html` — new tab / section. ~30 LOC.
-
-      **Milestones:**
-      1. PCA basis от anchor positions + project trajectory (backend
-         only, verify via numbers). ~1ч.
-      2. Trajectory render Canvas (foreground only). ~1.5ч.
-      3. Kernel wells render. ~1.5ч.
-      4. Region overlay + gradient field. ~2ч.
-      5. UI integration + animation loop. ~1.5ч.
-
-      **Decoupled** от Metrics tab — independent surface. Composes
-      existing primitives (kernels, anchors, gradient function) —
-      no new substrate logic.
+- [x] **Phase-space visualization** — DONE 2026-05-17 · Habr-demo material.
+      5D chem → 2D projection через fixed PCA basis от 8 named-state
+      semantic peaks. Live Canvas surface на own Phase tab, 5 composed
+      layers: gradient streamlines (drift direction sample grid) ·
+      named-state region overlay (colored blobs at anchors) · kernel
+      inhibition wells (red circles, radius ∝ weight) · trajectory tail
+      (200-point client deque от /api/state polls, alpha-fade) · current
+      position bright dot с named_state label.
+      Files: `core/phase_space.py` (PCA basis + project + gradient_5d +
+      grid sampler) · `api/app.py:/api/phase_space` endpoint · index.html
+      Phase tab/section · main.js renderer (rAF loop при tab active, 1Hz
+      slow refresh для basis/kernels/gradient, trajectory от existing
+      state polls). Decoupled — composes existing primitives, no new
+      substrate logic.
 - [ ] **Full goal/task system port от V1** — **unblocked 2026-05-16**
       (diffusion paradigm landed; port в subtractive-frame compatible —
       apply fuzzy-formula pattern для V1 contour defaults / anchors).
@@ -307,31 +189,6 @@ Below items expose / leverage that property — **не new capability**.
       - **Wave-pure text path** (optional, после cutover) — `phase_sequence
         (text)` can feed `cortical_resonator` text slot directly. Bypasses
         embedding-к-phase compression altogether — text как wave signal.
-- [x] **Substrate as diffusion paradigm — DONE 2026-05-16.** Full
-      retrospective + paradigm reference в
-      [docs/diffusion-paradigm.md](../docs/diffusion-paradigm.md).
-      Direct rewrite c.2-c.8 + process magic sweep + UI cleanup landed.
-      ~80 magic constants eliminated. Health checks 7/8 pass
-      ([docs/c8-health-checks.md](../docs/c8-health-checks.md)).
-
-      **Shipped pieces:**
-      - **a. Theory** — FEP subtractive derivation. a.1+a.2+a.4+a.5
-        в [docs/fep-subtractive-derivation.md](../docs/fep-subtractive-derivation.md).
-        a.3 (diffusion lit mapping) reserved для future, не blocking.
-      - **b. FFT lens** — `process/spectral.py` + 2 state_snapshot
-        DOMAINS + PLV cross-coupling + HRV band powers.
-      - **c. Code** — c.2 posteriors / c.3 chem evolution (Langevin →
-        denoising) / c.4 anchors → fuzzy formulas / c.5 projections
-        kernel-bank-derived / c.6 Layer 3 retired + sync_regime cleaned /
-        c.8 health checks. c.7 (live calibration) **OBSOLETE** —
-        substrate auto-calibrates через kernel accumulation от daily
-        observations, no tuning period needed.
-      - **Process sweep** — ~15 thresholds в process/ modules replaced
-        со structural references (`HALF_SATURATED` / `MOSTLY_SATURATED`
-        / `NEAR_SATURATED` derived от saturation math).
-      - **Adjacent fixes**: sensor pipeline normalization (`2044c3f`),
-        V1 loop_engine ported as fuzzy formulas (`24bb744`), UI Metrics
-        tree restructured + histograms (`985ecc2`, `c5765ff`).
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
@@ -341,15 +198,6 @@ Below items expose / leverage that property — **не new capability**.
 - [-] **HRV breath_phase noisy при real Polar** — alternative peak detection
 - [-] **Long-run drift validation** — 30-60min automated с metrics
 - [-] **Cortical activation calibration** — sometimes 0/64 active after heavy chat
-
-## Modest scope (not core paradigm):
-- [x] **typing_rate phase** — DONE 2026-05-17. body[2] live от keystroke
-      stream: `POST /api/sensor/keystroke` + global `document.keydown`
-      batcher (500ms) + `adapters/typing_phase.py` + `MainLoop._inject_
-      typing_phase` (always-on, cheap no-op без typing). Rate over
-      rolling 10s window → frequency; advance `2π · rate · dt`.
-      Substrate's 3rd body phase live — Kuramoto entrainment с HR/breath +
-      coherence/PLV/cortical channel pick it up automatically.
 
 ## Decisions (still relevant)
 

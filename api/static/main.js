@@ -120,6 +120,7 @@ function selectTab(name) {
   });
   if (name === 'goals') { loadGoalsTasks(); loadBriefing(); loadIdeaPool(); }
   if (name === 'wave') loadWave();
+  if (name === 'phase') loadPhase();
   if (name === 'metrics') loadMetrics();
 }
 
@@ -661,6 +662,10 @@ function renderChips(s) {
 }
 
 function renderState(s) {
+  // Phase-space trajectory accumulation — every state poll feeds projection
+  // (cheap no-op when basis not yet fetched / no chem field).
+  try { _phasePushPoint(s); } catch (e) { /* trajectory non-critical */ }
+
   // Substrate's «sense of time» — decoded от 3 timewaves (v1 parity).
   // named_state + balance — moved к substrate-strip ниже, header label
   // shows только clock + tick (no duplication).
@@ -3482,3 +3487,205 @@ document.addEventListener('keydown', (e) => {
     _keystrokeFlushTimer = setTimeout(_flushKeystrokes, 500);
   }
 });
+
+// ── Phase-space visualization ──────────────────────────────────────────
+// Substrate's chem trajectory (5D) projected к 2D via fixed PCA basis
+// derived от named-state semantic peaks. 5 layers Canvas-rendered:
+//   1. Gradient streamlines (faint — drift direction sample grid)
+//   2. Named-state region overlay (translucent colored blobs at anchors)
+//   3. Kernel inhibition wells (red circles at projected kernel centres)
+//   4. Trajectory faded tail (last ~200 points, accumulated client-side)
+//   5. Current position bright dot
+
+const _PHASE_STATE_COLORS = {
+  flow:     '#2ecc71',
+  stable:   '#3498db',
+  focus:    '#9b59b6',
+  explore:  '#1abc9c',
+  overload: '#e74c3c',
+  apathy:   '#7f8c8d',
+  burnout:  '#e67e22',
+  insight:  '#f1c40f',
+};
+const _PHASE_TRAJ_MAX = 200;
+let _phaseData = null;          // last /api/phase_space response
+let _phaseTrajectory = [];      // client-accumulated projected points
+let _phaseRefreshTimer = null;
+let _phaseRenderRAF = null;
+
+async function loadPhase() {
+  try {
+    const r = await fetch('/api/phase_space');
+    _phaseData = await r.json();
+    _renderPhaseLegend();
+    if (_phaseRefreshTimer === null) {
+      _phaseRefreshTimer = setInterval(_phaseSlowRefresh, 1000);
+    }
+    if (_phaseRenderRAF === null) {
+      _phaseRenderRAF = requestAnimationFrame(_phaseRenderLoop);
+    }
+  } catch (e) { console.error('phase load', e); }
+}
+
+async function _phaseSlowRefresh() {
+  if (currentTab !== 'phase') return;  // pause when tab hidden
+  try {
+    const r = await fetch('/api/phase_space');
+    _phaseData = await r.json();
+  } catch (e) { /* transient */ }
+}
+
+function _phaseRenderLoop() {
+  if (currentTab === 'phase' && _phaseData) {
+    _renderPhase();
+  }
+  _phaseRenderRAF = requestAnimationFrame(_phaseRenderLoop);
+}
+
+function _phasePushPoint(s) {
+  // Project current chem (5D) → 2D using cached basis. Skip if basis not
+  // loaded yet или state missing chem.
+  if (!_phaseData || !s || !Array.isArray(s.chem) || s.chem.length < 5) return;
+  const basis = _phaseData.basis;
+  let x = 0, y = 0;
+  for (let i = 0; i < 5; i++) {
+    x += s.chem[i] * basis[i][0];
+    y += s.chem[i] * basis[i][1];
+  }
+  _phaseTrajectory.push([x, y]);
+  if (_phaseTrajectory.length > _PHASE_TRAJ_MAX) _phaseTrajectory.shift();
+  // Update current marker от freshest chem (overrides slow /api/phase_space)
+  _phaseData.current = [x, y];
+}
+
+function _renderPhase() {
+  const canvas = document.getElementById('phase-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // World → screen transform (pad 30px, y-flip)
+  const ext = _phaseData.extents;
+  const pad = 30;
+  const xSpan = ext.x[1] - ext.x[0];
+  const ySpan = ext.y[1] - ext.y[0];
+  const sx = (W - 2 * pad) / xSpan;
+  const sy = (H - 2 * pad) / ySpan;
+  const tx = (x) => pad + (x - ext.x[0]) * sx;
+  const ty = (y) => H - pad - (y - ext.y[0]) * sy;
+
+  // 1. Gradient streamlines — faint arrows showing drift direction
+  ctx.strokeStyle = 'rgba(120, 160, 200, 0.22)';
+  ctx.lineWidth = 1;
+  const arrowScale = 12;  // pixel arrow length factor
+  for (const [x, y, dx, dy] of _phaseData.gradient_field) {
+    const x1 = tx(x), y1 = ty(y);
+    const mag = Math.sqrt(dx * dx + dy * dy);
+    if (mag < 1e-6) continue;
+    const norm = arrowScale / mag;
+    const x2 = x1 + dx * norm;
+    const y2 = y1 - dy * norm;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    // arrowhead
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - 4 * Math.cos(ang - 0.4), y2 - 4 * Math.sin(ang - 0.4));
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - 4 * Math.cos(ang + 0.4), y2 - 4 * Math.sin(ang + 0.4));
+    ctx.stroke();
+  }
+
+  // 2. Named-state region overlay — colored blobs at anchors
+  for (const [name, xy] of Object.entries(_phaseData.anchors)) {
+    const x = tx(xy[0]), y = ty(xy[1]);
+    const color = _PHASE_STATE_COLORS[name] || '#888';
+    // soft blob
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, 60);
+    grad.addColorStop(0, color + '55');
+    grad.addColorStop(1, color + '00');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, 60, 0, 2 * Math.PI);
+    ctx.fill();
+    // label
+    ctx.fillStyle = color;
+    ctx.font = '11px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(name, x, y + 4);
+  }
+
+  // 3. Kernel inhibition wells — per-axis projected centres
+  for (const k of _phaseData.kernels) {
+    const projected = k.projected_centres;
+    const weights = k.weights;
+    for (let i = 0; i < projected.length; i++) {
+      const [cx, cy] = projected[i];
+      const w = weights[i] || 0;
+      const x = tx(cx), y = ty(cy);
+      const radius = 6 + w * 14;
+      ctx.fillStyle = `rgba(231, 76, 60, ${Math.min(0.6, w * 0.6 + 0.1)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+  }
+
+  // 4. Trajectory tail — fading line
+  if (_phaseTrajectory.length >= 2) {
+    ctx.lineWidth = 1.5;
+    const n = _phaseTrajectory.length;
+    for (let i = 1; i < n; i++) {
+      const [x0, y0] = _phaseTrajectory[i - 1];
+      const [x1, y1] = _phaseTrajectory[i];
+      const alpha = (i / n) * 0.7 + 0.05;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(tx(x0), ty(y0));
+      ctx.lineTo(tx(x1), ty(y1));
+      ctx.stroke();
+    }
+  }
+
+  // 5. Current substrate position — bright dot + ring
+  const cur = _phaseData.current;
+  if (cur) {
+    const [cx, cy] = cur;
+    const x = tx(cx), y = ty(cy);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(x, y, 10, 0, 2 * Math.PI);
+    ctx.stroke();
+    // current named_state label
+    if (_phaseData.current_label) {
+      ctx.fillStyle = '#fff';
+      ctx.font = '12px ui-monospace, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(' ' + _phaseData.current_label, x + 12, y + 4);
+    }
+  }
+}
+
+function _renderPhaseLegend() {
+  const el = document.getElementById('phase-legend');
+  if (!el || !_phaseData) return;
+  const labels = Object.keys(_phaseData.anchors).map(name => {
+    const color = _PHASE_STATE_COLORS[name] || '#888';
+    return `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:12px;font-size:11px">` +
+           `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${color}"></span>` +
+           `${name}</span>`;
+  });
+  el.innerHTML = labels.join('') +
+    '<div class="muted" style="margin-top:8px;font-size:11px">' +
+    'projection basis fixed от named-state semantic peaks · trajectory accumulates client-side от /api/state' +
+    '</div>';
+}

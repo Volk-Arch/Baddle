@@ -654,6 +654,74 @@ def api_wave_thinking():
     return jsonify(get_runtime().wave_thinking(top_k=top_k))
 
 
+@app.route("/api/phase_space")
+def api_phase_space():
+    """Substrate phase-space data — 5D chem projected к 2D via fixed PCA basis.
+
+    Returns layers for UI rendering:
+      - `basis` (5, 2): projection matrix
+      - `extents`: {x, y} bounding box of [0,1]^5 chem cube projected
+      - `anchors`: {name: [x, y]} — fixed named-state semantic positions
+      - `current`: [x, y] — substrate's current chem projected
+      - `current_label`: substrate's current `named_state`
+      - `kernels`: per-axis kernel banks с projected centres (where inhibition
+        wells sit в 2D); shape varies с substrate's accumulated experience
+      - `gradient_field`: list of [x, y, dx, dy] — sample drift direction
+        в (gain, aperture) plane (other axes held at current substrate)
+
+    UI polls 1Hz typically; trajectory accumulates client-side от /api/state.
+    """
+    from core.phase_space import (
+        PROJECTION_BASIS, axis_extents, gradient_at, project,
+        project_anchors, project_kernel, sample_gradient_grid,
+    )
+    from core.projections import named_state
+    from core.state_vector import CHEM_AXES
+
+    rt = get_runtime()
+    state = rt.loop.state
+    chem = state.chem
+
+    # Project current substrate position
+    cur_x, cur_y = project(chem)
+
+    # Project all kernel banks per-axis. Each (centre, weight) → (x, y)
+    # using current chem with axis replaced. Kernels с very low weight
+    # filtered к keep UI clean.
+    kernels_out = []
+    for i, axis_name in enumerate(CHEM_AXES):
+        post = rt.substrate.posteriors.get(axis_name)
+        if post is None or post.kernel_centres.size == 0:
+            continue
+        proj = [
+            list(project_kernel(float(c), i, chem))
+            for c in post.kernel_centres
+        ]
+        kernels_out.append({
+            "axis": axis_name,
+            "centres": [float(c) for c in post.kernel_centres],
+            "weights": [float(w) for w in post.kernel_weights],
+            "projected_centres": proj,
+            "width": float(post.kernel_width),
+        })
+
+    # Gradient field в (gain, aperture) plane, other axes held at current
+    grid = sample_gradient_grid(rt.substrate.posteriors, chem, n=7)
+    gradient_field = [[float(x), float(y), float(dx), float(dy)] for x, y, dx, dy in grid]
+
+    (xmin, xmax), (ymin, ymax) = axis_extents()
+
+    return jsonify({
+        "basis": PROJECTION_BASIS.tolist(),
+        "extents": {"x": [xmin, xmax], "y": [ymin, ymax]},
+        "anchors": {name: list(xy) for name, xy in project_anchors().items()},
+        "current": [cur_x, cur_y],
+        "current_label": named_state(state),
+        "kernels": kernels_out,
+        "gradient_field": gradient_field,
+    })
+
+
 @app.route("/api/wave/spontaneous")
 def api_wave_spontaneous():
     """V1 spontaneous emission — z-score outlier memory recall.
