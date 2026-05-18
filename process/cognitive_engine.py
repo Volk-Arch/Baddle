@@ -706,21 +706,29 @@ def hybrid_think(
         float(final_node.confidence)
         if final_node is not None else thought.avg_confidence
     )
-    # Schultz/Montague RPE through SUBSTRATE'S OWN BIOLOGY.
-    # Igor's paradigm: confidence ≡ 5HT (chem[1] hyst), DA reinforces
-    # current state but не encodes confidence itself. So:
-    #   expected = substrate's current 5HT level (chem[1])
-    #   actual   = final_confidence от the just-finished task
-    #   RPE      = actual − expected, plus convergence bonus
-    #   → push DA (chem[0] gain) by RPE
-    #   → DA-5HT coupling в biology_init carries downstream effect on 5HT
-    #     (positive DA reinforces concurrent 5HT level; negative DA leaves
-    #     5HT к decay toward baseline naturally через denoise drift).
-    # No separate expected_task_conf field — substrate's biology IS the
-    # memory. Sustained low DA → 5HT decays → substrate «depressed»
-    # emerges от dynamics, не from а flag. Same loop works для recovery
-    # (sustained DA spikes re-saturate 5HT).
-    import numpy as _np
+    # RPE through SUBSTRATE'S BIOLOGY, без magic chem pushes.
+    # Igor's paradigm correction 2026-05-18: «+0.10 это не биологически».
+    # Substrate's chem dynamics уже learn через две существующие primitives:
+    #   - Hebbian couplings (per-tick): successful chem co-occurrence
+    #     strengthens basins → substrate naturally returns к proven state
+    #     after similar query (already runs в runtime.tick).
+    #   - Anti-attractor posteriors: failed state → kernel absorbed →
+    #     anti-attractor pushes chem AWAY next time → substrate's drift
+    #     finds different path.
+    # RPE is now structural diagnostic + a switch for which mechanism to
+    # invoke. No magic numbers pushing chem directly. Substrate's biology
+    # IS the feedback loop.
+    #
+    # expected = chem[1] (5HT — substrate's current belief level)
+    # RPE = final_confidence − expected + convergence_bonus (±0.05)
+    #   positive → substrate exceeded its own prediction. Don't push
+    #     chem — Hebbian уже укрепил the co-occurrence pattern that
+    #     produced this success. Future similar query → couplings
+    #     replay naturally.
+    #   negative → substrate failed prediction. Absorb the chem state
+    #     during failure into per-axis posteriors → anti-attractor
+    #     pushes chem away from this trajectory next time. Substrate
+    #     learns «эта область даёт плохой исход» структурно, не магией.
     substrate = runtime.substrate
     state = runtime.loop.state
     expected = float(state.chem[1])  # current 5HT — substrate's «belief»
@@ -730,18 +738,21 @@ def hybrid_think(
         else 0.0
     )
     rpe = (final_confidence - expected) + convergence_bonus
-    # DA bump — direct push на chem[0] (gain) с RPE. Substrate's
-    # biology couplings then propagate к 5HT в following ticks
-    # (DA-5HT reinforcement). Scaled small so single task doesn't
-    # overwhelm circadian / autonomous baseline; clamped chem-range.
-    da_bump = max(-0.15, min(0.15, rpe * 0.4))
-    if da_bump != 0.0:
-        new_chem = state.chem.copy()
-        new_chem[0] = max(0.05, min(1.45, float(new_chem[0]) + da_bump))
-        from core.state_vector import StateVector as _SV
-        runtime.loop.state = _SV(
-            chem=new_chem, aux=state.aux.copy(), body=state.body.copy(),
-        )
+    # Negative RPE → anti-attractor learning. For each chem axis,
+    # observe current state value — posteriors absorb it as «kernel
+    # region к suppress». Anti-attractor will repel chem от this
+    # trajectory next time same area of phase space is approached.
+    # No magic strength — posterior's saturating kernel updates
+    # (`_SATURATION_ALPHA`-derived) handle weight naturally.
+    from core.state_vector import CHEM_AXES
+    if rpe <= -0.05:
+        for i, axis_name in enumerate(CHEM_AXES):
+            post = substrate.posteriors.get(axis_name)
+            if post is not None:
+                try:
+                    post.absorb(float(state.chem[i]))
+                except Exception:
+                    pass
     # Behavioral-correction signal — sustained negative RPE counted.
     # Igor's anchor: «если не решил, это даёт обратную связь что нужно
     # что-то поменять». N consecutive frustrated tasks → substrate
@@ -795,6 +806,5 @@ def hybrid_think(
         "final_confidence": round(final_confidence, 4),
         "rpe": round(rpe, 4),
         "expected_5ht": round(expected, 4),
-        "da_bump": round(da_bump, 4),
         "history": thought.history,
     }

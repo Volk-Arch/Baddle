@@ -124,6 +124,42 @@ untouched (valence is hedonic tone, orthogonal to arousal/learning).
 y}}`. Layer 1 is derived от `timewaves.phases()[0]` and already visible
 via `clock`. Substrate-strip chips render energy + valence directly.
 
+## Task outcome → biology (Igor 2026-05-18 paradigm correction)
+
+After hybrid_think completes:
+
+- **Positive RPE** (substrate exceeded its own prediction): **nothing
+  is pushed**. Substrate's Hebbian couplings (per-tick) already
+  reinforce the chem co-occurrence pattern that produced this state.
+  Future similar query → couplings replay the basin naturally. No
+  magic `+0.10`.
+- **Negative RPE** (substrate underperformed): for each chem axis,
+  the current state value is `absorb`ed by the corresponding
+  `SuppressionPosterior`. The kernel bank gains weight at this
+  point — anti-attractor force pushes substrate's chem AWAY from
+  this trajectory in future. Substrate learns «эта область даёт
+  плохой исход» structurally, not by magic number.
+
+This was an explicit correction of earlier RPE → chem[0] direct push
+code (`da_bump = rpe × 0.4`). Igor's note: «+0.10 не биологически».
+Substrate's two existing learning mechanisms — Hebbian for what
+worked, anti-attractor posteriors for what didn't — handle outcome
+naturally. No new numbers, no new state. Same with
+`mood_recovery` — surfaces а past memory through the spontaneous
+event pathway; substrate's biology processes it via existing
+ingest / coupling / drift primitives, не через explicit
+`chem[0] += 0.06`.
+
+The closed loop is now:
+```
+failed task → posterior absorbs current state
+            → anti-attractor pushes chem away next time
+            → substrate's drift finds a different trajectory
+            → if it succeeds → Hebbian strengthens new basin
+            → substrate's biology has learned «differently»
+                without any direct push
+```
+
 ## Why this is paradigm-clean
 
 - **No new classes / managers.** Pure functions in `diffusion_dynamics`
