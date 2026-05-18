@@ -320,21 +320,38 @@ def test_natural_rhythms_ultradian_aperture_peak():
 
 
 def test_natural_rhythms_infradian_midweek_peak():
-    """Infradian baseline: peak at mid-week (phase=π → Thu midnight),
-    trough at week boundary (phase=0 / 2π → Mon/Sun edge). Gain peaks
-    Wed-Thu; damping inverts (weekend rest cycle)."""
+    """Infradian baseline: peak at Wed noon (φ ≈ 2.244), trough at Sun
+    midnight (φ ≈ 5.385). Sat afternoon AND Sun BOTH clearly в trough
+    (Igor's «выходные = все циклы падают» anchor — pure π-offset peaked
+    Thu midnight and left Saturday neutral). Damping inverts (weekend
+    rest cycle ↑damping)."""
+    import numpy as _np
     from core.diffusion_dynamics import (
-        INFRADIAN_BASELINE_AMPLITUDE, infradian_modulated_baseline,
+        INFRADIAN_BASELINE_AMPLITUDE, INFRADIAN_PEAK_PHASE,
+        infradian_modulated_baseline,
     )
-    midweek = infradian_modulated_baseline(math.pi)
-    weekend = infradian_modulated_baseline(0.0)
-    # Gain (axis 0) peaks mid-week, dips at weekend boundary
-    assert math.isclose(midweek[0], INFRADIAN_BASELINE_AMPLITUDE, abs_tol=1e-9)
-    assert math.isclose(weekend[0], -INFRADIAN_BASELINE_AMPLITUDE, abs_tol=1e-9)
-    # Damping (axis 4) inverts — weekend gets MORE damping
-    assert weekend[4] > midweek[4]
+    peak = infradian_modulated_baseline(INFRADIAN_PEAK_PHASE)
+    trough = infradian_modulated_baseline(INFRADIAN_PEAK_PHASE + math.pi)
+    # Gain (axis 0) peaks at peak_phase, opposite at +π
+    assert math.isclose(peak[0], INFRADIAN_BASELINE_AMPLITUDE, abs_tol=1e-9)
+    assert math.isclose(trough[0], -INFRADIAN_BASELINE_AMPLITUDE, abs_tol=1e-9)
+    # Damping (axis 4) inverts — trough gets MORE damping
+    assert trough[4] > peak[4]
+    # Weekend window — Sat afternoon AND Sun noon both clearly negative
+    # gain. Wed-Thu solidly up. Mon early morning clearly negative.
+    # (Friday slides into negative от afternoon onwards under а Wed-peak
+    # cosine — Friday culturally «high energy» is anticipatory valence,
+    # not drive; substrate's biological drive does dip by then.)
+    sat_afternoon = (5.0 / 7.0) * 2 * math.pi
+    sat_eve = ((5 + 0.75) / 7.0) * 2 * math.pi
+    sun_noon = ((6 + 0.5) / 7.0) * 2 * math.pi
+    thu_noon = (3.5 / 7.0) * 2 * math.pi
+    assert infradian_modulated_baseline(sat_afternoon)[0] < 0
+    assert infradian_modulated_baseline(sat_eve)[0] < -0.03  # deeply down
+    assert infradian_modulated_baseline(sun_noon)[0] < -0.04  # near deepest
+    assert infradian_modulated_baseline(thu_noon)[0] > 0      # Thursday still up
     # Other axes untouched
-    assert midweek[1] == 0.0 and midweek[2] == 0.0 and midweek[3] == 0.0
+    assert peak[1] == 0.0 and peak[2] == 0.0 and peak[3] == 0.0
 
 
 def test_denoising_avoids_suppression_kernel():

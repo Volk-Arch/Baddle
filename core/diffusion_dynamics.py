@@ -134,6 +134,15 @@ VALENCE_BASELINE_AMPLITUDE: float = 0.04  # max ±0.04 on gain/hyst
 ULTRADIAN_BASELINE_AMPLITUDE: float = 0.05
 INFRADIAN_BASELINE_AMPLITUDE: float = 0.05
 
+# Infradian peak phase — Wed noon (cultural mid-working-week flow). With
+# this offset, the cos trough lands at Sun midnight (phase + π), so the
+# full weekend (Sat afternoon → Sun → Mon early morning) sits в the
+# gain dip. Mon midnight is also slightly low (recovery from weekend).
+# Igor's anchor: «выходные = все циклы падают». Pure π-offset peaked
+# Thu midnight which made Saturday hover at the neutral inflection
+# point — bumped 12h earlier so Sat & Sun both clearly dip.
+INFRADIAN_PEAK_PHASE: float = (2.5 / 7.0) * 2.0 * math.pi  # ≈ 2.244 rad (Wed noon)
+
 
 def energy_baseline_offset(
     energy: float, amplitude: float = ENERGY_BASELINE_AMPLITUDE,
@@ -199,17 +208,22 @@ def infradian_modulated_baseline(
 ) -> np.ndarray:
     """5-axis baseline offset от weekly cycle (7-day infradian).
 
-    `infradian_phase` ∈ [0, 2π]: 0 = Mon 0:00, π = mid-week midnight
-    Thu, 2π = end of Sun. Sourced от `Substrate.timewaves.phases()[2]`.
+    `infradian_phase` ∈ [0, 2π]: 0 = Mon 0:00, π = mid-week midnight Thu,
+    2π = end of Sun. Sourced от `Substrate.timewaves.phases()[2]`.
 
-    Biology: mid-week flow window (peak gain Wed/Thu); weekend rest
-    cycle (gain dips Sat-Sun, damping elevates). Substrate's weekly
-    rhythm — Mon start cool, Wed peak engagement, Sun calm.
+    Biology + culture: mid-working-week flow window (peak Wed noon);
+    weekend rest cycle (Sat afternoon → Sun → Mon early morning sits
+    в the trough). Damping inverts с half-weight (weekend ↑damping).
+
+    Peak phase = (2.5/7) × 2π ≈ 2.244 rad = Wed noon. Trough at
+    `peak + π` = Sun midnight. By shifting from a pure π-offset (Thu
+    midnight peak, which left Saturday neutral) к Wed noon, the entire
+    Sat-Sun span lands в the gain dip — matches Igor's «выходные = все
+    циклы падают» anchor.
     """
-    # cos(phase − π) peaks at φ=π (mid-week) and dips at φ=0 / 2π (Sun/Mon).
-    cos_phase = math.cos(float(infradian_phase) - math.pi)
+    cos_phase = math.cos(float(infradian_phase) - INFRADIAN_PEAK_PHASE)
     return np.array([
-        cos_phase * amplitude,            # gain — mid-week drive peak
+        cos_phase * amplitude,            # gain — Wed-noon peak / weekend trough
         0.0,                              # hyst — slow stability constant
         0.0,                              # aperture — ultradian territory
         0.0,                              # plasticity — circadian territory

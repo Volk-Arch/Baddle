@@ -55,11 +55,16 @@ rest phase bottom. Maps к Basic Rest-Activity Cycle biology
 drive / stability / recovery (which циркадно дрифтуют).
 
 **Infradian (week, 7d):** `infradian_modulated_baseline(phase,
-amplitude=0.05)`. Peak at φ=π (mid-week, Thu midnight) → gain +0.05;
-trough at φ=0/2π (Mon/Sun edge) → gain −0.05. Damping inverts с
-half-weight (weekend rest cycle ↑damping, mid-week flow ↓damping).
-Substrate's weekly rhythm — Mon cool start, Wed-Thu peak engagement,
-Sun calm.
+amplitude=0.05)`. Peak at Wed noon (`INFRADIAN_PEAK_PHASE ≈ 2.244`)
+→ gain +0.05; trough at Sun midnight (peak + π) → gain −0.05.
+Damping inverts с half-weight (weekend rest cycle ↑damping, mid-week
+flow ↓damping). Substrate's weekly rhythm: Mon cool morning · Tue
+ramping · **Wed peak engagement** · Thu still up · Fri sliding down
+по биологическому drive (Friday's «anticipatory high» = hedonic
+valence, not drive) · **Sat-Sun trough** (deepest Sun midnight). Igor's
+anchor «выходные = все циклы падают» — peak originally landed at Thu
+midnight pure-π offset which left Saturday hovering at neutral; shifted
+12h earlier so the whole weekend sits в the dip.
 
 ## Layer 2 — homeostatic energy reservoir (shipped 2026-05-18)
 
