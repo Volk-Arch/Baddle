@@ -3959,6 +3959,40 @@ if (loadEmbedBtn) loadEmbedBtn.addEventListener('click', loadEmbedPresets);
 const bookFeedBtn = document.getElementById('book-feed-btn');
 if (bookFeedBtn) bookFeedBtn.addEventListener('click', feedBookText);
 
+// File upload — пользователь выбирает .txt, содержимое заливается в textarea
+// (можно отредактировать перед feed), source label auto-fills от filename
+// без расширения. Большие файлы grow textarea height for visibility.
+const bookFileBtn = document.getElementById('book-file-btn');
+const bookFileInput = document.getElementById('book-file');
+if (bookFileBtn && bookFileInput) {
+  bookFileBtn.addEventListener('click', () => bookFileInput.click());
+  bookFileInput.addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const statusEl = document.getElementById('book-status');
+    const textEl = document.getElementById('book-text');
+    const sourceEl = document.getElementById('book-source');
+    if (statusEl) statusEl.textContent = `↓ читаю ${file.name}...`;
+    try {
+      const content = await file.text();
+      if (textEl) textEl.value = content;
+      // Source label = filename без расширения, если поле пустое
+      if (sourceEl && !sourceEl.value.trim()) {
+        const base = file.name.replace(/\.[^/.]+$/, '').trim();
+        if (base) sourceEl.value = base;
+      }
+      const kb = (file.size / 1024).toFixed(1);
+      const chars = content.length;
+      if (statusEl) statusEl.textContent = `✓ ${file.name} (${kb} KB · ${chars} chars). Жми «Прогнать через волновую».`;
+    } catch (err) {
+      if (statusEl) statusEl.textContent = '⚠ ' + (err && err.message || String(err));
+    } finally {
+      // Reset input so re-loading the same file fires change again
+      bookFileInput.value = '';
+    }
+  });
+}
+
 // Background auto-tick lives на server (run.py starts daemon thread).
 // UI просто polls /api/state каждые N ms к refresh display.
 

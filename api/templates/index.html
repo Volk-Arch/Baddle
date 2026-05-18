@@ -550,6 +550,10 @@
             <div class="book-actions">
               <input id="book-source" type="text" placeholder="source label (e.g. 'borges-aleph')"
                      class="book-source-input">
+              <!-- File picker — .txt content loaded into textarea, source = filename без ext -->
+              <input id="book-file" type="file" accept=".txt,text/plain" hidden>
+              <button id="book-file-btn" type="button" class="book-feed-btn"
+                      title="Загрузить .txt файл — содержимое попадёт в textarea, можно отредактировать перед feed">📂 Загрузить файл</button>
               <button id="book-feed-btn" class="book-feed-btn">▶ Прогнать через волновую</button>
               <span id="book-status" class="muted"></span>
             </div>
