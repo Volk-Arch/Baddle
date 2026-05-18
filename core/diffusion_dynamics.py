@@ -152,9 +152,14 @@ def denoising_step(
         new_chem = baseline_chem.copy()
         new_aux = baseline_aux.copy()
 
-    # 6. Clamp к biological ranges (preserved from additive frame).
-    np.clip(new_chem, 0.0, 1.5, out=new_chem)
-    np.clip(new_aux, -1.0, 1.5, out=new_aux)
+    # 6. Clamp к biological ranges с interior margin — substrate stays
+    # «alive» в every axis, none pinned к absolute zero. Igor's «baddle
+    # must live, have internal heart». Prevents degenerate states like
+    # damping=0 → balance formula divide-by-tiny → millions. Interior
+    # floor 0.05 keeps минимальный drive в каждой axis; ceiling 1.45
+    # symmetric around midpoint 0.5 (balance corridor 0.5..1.5 healthy).
+    np.clip(new_chem, 0.05, 1.45, out=new_chem)
+    np.clip(new_aux, -0.95, 1.45, out=new_aux)
 
     return StateVector(chem=new_chem, aux=new_aux, body=state.body.copy())
 

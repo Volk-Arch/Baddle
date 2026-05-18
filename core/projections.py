@@ -101,9 +101,16 @@ def _named_state_memberships(state):
 
 
 def balance(state: StateVector) -> float:
-    """(DA · NE · ACh) / (5HT · GABA) — healthy corridor [0.5, 1.5]."""
+    """(DA · NE · ACh) / (5HT · GABA) — healthy corridor [0.5, 1.5].
+
+    Denominator floor 0.01 (was 1e-6) keeps balance в readable range
+    even при extreme chem (e.g., damping ≈ 0.05 interior clip floor →
+    max balance ≈ 80, не millions). Substrate-level fix to clip к
+    [0.05, 1.45] (see core/diffusion_dynamics.py) gives this floor
+    structural meaning: substrate stays alive в каждой axis.
+    """
     gain, hyst, aperture, plasticity, damping = state.chem
-    return float((gain * aperture * plasticity) / max(hyst * damping, 1e-6))
+    return float((gain * aperture * plasticity) / max(hyst * damping, 0.01))
 
 
 def named_state(state: StateVector) -> str:
