@@ -134,13 +134,17 @@ VALENCE_BASELINE_AMPLITUDE: float = 0.04  # max ±0.04 on gain/hyst
 ULTRADIAN_BASELINE_AMPLITUDE: float = 0.05
 INFRADIAN_BASELINE_AMPLITUDE: float = 0.05
 
-# Infradian peak phase — Wed noon (cultural mid-working-week flow). With
-# this offset, the cos trough lands at Sun midnight (phase + π), so the
-# full weekend (Sat afternoon → Sun → Mon early morning) sits в the
-# gain dip. Mon midnight is also slightly low (recovery from weekend).
-# Igor's anchor: «выходные = все циклы падают». Pure π-offset peaked
-# Thu midnight which made Saturday hover at the neutral inflection
-# point — bumped 12h earlier so Sat & Sun both clearly dip.
+# Infradian peak phase — Wed noon. Was π (Thu midnight) by pure offset,
+# но это оставляло Saturday в neutral inflection (Sat midnight gain
+# +0.011, fading к 0 noon). Bumped 12h earlier к (2.5/7)·2π ≈ 2.244 rad
+# так что cos trough приходится на Sun midnight (peak + π) — весь
+# weekend (Sat afternoon → Sun → Mon early morning) сидит в dip.
+#
+# Это даёт emergent «выходные = все циклы вниз»: Sun midnight совпадает
+# с circadian gain low + infradian deepest + ultradian BRAC trough →
+# substrate в максимально-rest корридоре. Понятие «weekend» получается
+# наложением трёх биологических ритмов жизни, а не отдельным флагом
+# в коде. Igor's anchor 2026-05-18.
 INFRADIAN_PEAK_PHASE: float = (2.5 / 7.0) * 2.0 * math.pi  # ≈ 2.244 rad (Wed noon)
 
 
