@@ -765,6 +765,23 @@ def hybrid_think(
             })
         except Exception:
             pass
+    # Self-improvement loop — на negative RPE substrate fires one
+    # introspection call asking «что бы я сделал иначе?». Reflection
+    # text becomes а meta_reflection graph node; future similar queries
+    # retrieve it naturally через RAG. Substrate writes its own learning
+    # notes, future context gets richer без code change.
+    # См. process/introspection.py для full mechanism.
+    try:
+        from process.introspection import maybe_reflect_on_outcome
+        maybe_reflect_on_outcome(
+            runtime,
+            query=query,
+            mode_id=mode.id if mode is not None else None,
+            rpe=rpe,
+            final_confidence=final_confidence,
+        )
+    except Exception:
+        pass
     return {
         "query": query,
         "mode": mode.id if mode is not None else None,
