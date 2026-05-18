@@ -153,6 +153,7 @@ def _pick_weakest(thought: Thought, graph: ActionGraph) -> int | None:
 
 def decide_action(
     metrics: dict, thought: Thought, refinable_count: int,
+    bypass_budget: bool = False,
 ) -> str:
     """Rule-based router. Returns «stop» / «rephrase» / «think» / «deepen».
 
@@ -168,8 +169,14 @@ def decide_action(
 
     sync_regime is observed + recorded in history but not yet a router
     branch — pending empirical tuning (V3 merger plan open question #7).
+
+    `bypass_budget` — set True when explicit user request triggered the
+    loop. Skips the S2 saturation gate (caller already paid the cost via
+    intent; substrate's autonomic budget tracking is for background
+    probes, не deliberate user-initiated research). Per Igor's research-
+    mode catch: «stopped immediately, 0 iter, budget».
     """
-    if metrics.get("system2_pressure", 0.0) >= BUDGET_PRESSURE:
+    if not bypass_budget and metrics.get("system2_pressure", 0.0) >= BUDGET_PRESSURE:
         return "stop"
     last_action = thought.history[-1]["action"] if thought.history else None
     unhealthy = (
@@ -317,6 +324,7 @@ def hybrid_think(
     query: str,
     max_iter: int = 50,
     on_iteration: Callable[[dict], Any] | None = None,
+    bypass_budget: bool = False,
 ) -> dict:
     """Convergence orchestrator — evolve a query into a converged thought.
 
@@ -346,7 +354,7 @@ def hybrid_think(
         if target_id is None:
             target_id = root_id  # defensive — the root is always refinable
         refinable_count = len(_refinable_nodes(thought, graph))
-        action = decide_action(metrics, thought, refinable_count)
+        action = decide_action(metrics, thought, refinable_count, bypass_budget=bypass_budget)
         if action == "stop":
             thought.stop_reason = "budget"
             break

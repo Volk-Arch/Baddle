@@ -42,7 +42,10 @@ class WaveObserver:
         focus_persist_count: int = 5,
         window_size: int = 10,
         memory: PhaseMemory | None = None,
-        recall_min_similarity: float = 0.92,
+        recall_min_similarity: float = 0.85,  # lowered from 0.92 — too
+        # strict для cold-start substrate где phase memory sparse;
+        # 0.85 surfaces «узнавания» more readily while still requiring
+        # meaningful phase coherence.
         recall_min_age_seconds: float = 60.0,
         record_to_memory: bool = True,
     ):

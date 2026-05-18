@@ -2114,27 +2114,23 @@ function _mtreeFormat(val, fmt, labels) {
         R1_Flow: 'R1', R2_Stress: 'R2',
         B1_Homeostasis: 'B1', B3_Recovery: 'B3',
       };
-      const BARS = '▁▂▃▄▅▆▇█';
+      // Block-elements bars (▁..█) showed как squares в Windows default
+      // fonts. Use clean ASCII percent format instead — argmax highlighted
+      // с [BRACKETS]. Substrate's «mix» readable at glance везде.
       const entries = Object.keys(val);
       const order = NS_ORDER.every(k => k in val) ? NS_ORDER : entries;
-      // Argmax
       let max_k = order[0];
       let max_v = -1;
       for (const k of order) {
         const v = +val[k];
         if (Number.isFinite(v) && v > max_v) { max_v = v; max_k = k; }
       }
-      // Scale: max proximity → full bar. Others proportional.
-      const scale = max_v > 0 ? (BARS.length - 1) / max_v : 0;
       return order.map(k => {
         const v = +val[k] || 0;
-        const bar_idx = Math.max(0, Math.min(BARS.length - 1,
-          Math.round(v * scale)));
-        const bar = BARS[bar_idx];
         const pct = Math.round(v * 100);
         const label = SHORT[k] || k.slice(0, 2);
         const tag = k === max_k ? `[${label.toUpperCase()}]` : label;
-        return `${tag}${bar}${String(pct).padStart(2)}`;
+        return `${tag}:${String(pct).padStart(2)}`;
       }).join(' ');
     }
     default: return String(val);

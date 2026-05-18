@@ -195,6 +195,15 @@ class Runtime:
             enable_hrv_path_a=True,
         )
         self.hrv_sim = HRVSimulator(self.sensor_stream)
+        # Default-on HRV simulator — без biological input substrate drifts
+        # к burnout/apathy zone (no positive valence reinforcement). Sim
+        # provides synthetic body rhythm + coherence для cold-start chemistry
+        # diversity. Real Polar (when wired) overrides — sim still emits
+        # baseline rhythm для гладкого fallback.
+        try:
+            self.hrv_sim.start(0.0)
+        except Exception:
+            pass
         # HRV-coherence time-of-day baseline → hrv_surprise (physical PE).
         # Fed once per HRV snapshot; persisted in the bundle.
         self.hrv_surprise_tracker = HrvSurpriseTracker()
@@ -1396,6 +1405,10 @@ class Runtime:
             on_iteration=lambda entry: self._emit_event(
                 "think_iteration", entry,
             ),
+            # User's explicit research request — bypass autonomic budget gate.
+            # Substrate's S2 tracking is для background probe rate-limit;
+            # deliberate user-initiated think should run к its convergence.
+            bypass_budget=True,
         )
         self._emit_event("think_complete", {
             "query": query,
