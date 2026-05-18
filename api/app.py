@@ -1516,6 +1516,19 @@ def api_resonant():
     return jsonify({"items": items, "sources": rt.wave_bridge.sources()})
 
 
+@app.route("/api/debug/last_llm_prompt", methods=["GET"])
+def api_debug_last_llm_prompt():
+    """Diagnostic — last LLM system prompt + RAG/wave-line counts.
+    For verifying RAG injection efficacy during chat (Igor's audit:
+    «substrate's reply не использует corpus»)."""
+    rt = get_runtime()
+    return jsonify({
+        "system_prompt": getattr(rt, "_last_llm_system_prompt", None),
+        "wave_lines_count": getattr(rt, "_last_llm_wave_lines_count", 0),
+        "rag_lines_count": getattr(rt, "_last_llm_rag_lines_count", 0),
+    })
+
+
 @app.route("/api/validate_resonance", methods=["GET"])
 def api_validate_resonance():
     """Probe-set diagnostic — run canonical probes against substrate's

@@ -319,6 +319,7 @@ class LLMGateway:
         runtime: Any | None = None,
         lang: str = "en",
         history: list[dict] | None = None,
+        exclude_rag_node_ids: set[int] | None = None,
     ) -> str:
         """Chat round. System prompt = base + state prefix + wave resonance
         (substrate's «что отозвалось») + optional graph RAG.
@@ -366,18 +367,28 @@ class LLMGateway:
             # LLM mimicks past formatting quirks from accumulated responses.
             similar = graph.retrieve_similar(
                 query_emb,
-                top_k=rag_top_k,
+                top_k=rag_top_k + 2,  # +2 buffer для dedup трim
                 min_similarity=rag_min_similarity,
                 scope="graph",
                 exclude_types={"baddle_response", "wave_response", "signal"},
+                exclude_ids=exclude_rag_node_ids,
             )
             if similar:
-                rag_lines = []
+                rag_lines: list[str] = []
+                seen_texts: set[str] = set()
                 for nid, sim in similar:
                     node = graph.get_node(nid)
-                    if node and node.text:
-                        rag_lines.append(f"- ({sim:.2f}) {node.text}")
-                rag_context = "\n\nRelated memory:\n" + "\n".join(rag_lines)
+                    if not (node and node.text):
+                        continue
+                    text_key = node.text.strip().lower()
+                    if text_key in seen_texts:
+                        continue  # drop dup лines (same text via graph+phase_memory)
+                    seen_texts.add(text_key)
+                    rag_lines.append(f"- ({sim:.2f}) {node.text}")
+                    if len(rag_lines) >= rag_top_k:
+                        break
+                if rag_lines:
+                    rag_context = "\n\nRelated memory:\n" + "\n".join(rag_lines)
 
         # Qwen3 directive — suppress reasoning_content phase.
         # Other models ignore the token.
@@ -395,6 +406,19 @@ class LLMGateway:
             f"{directive}{system_prompt_base}\n\n"
             f"{state_intro}: {prefix}.{wave_context}{rag_context}"
         )
+        # Expose last system prompt + diagnostic counts через runtime
+        # (helps debugging RAG-injection efficacy). Trimmed к 4kB.
+        try:
+            if runtime is not None:
+                runtime._last_llm_system_prompt = system[:4096]
+                runtime._last_llm_wave_lines_count = (
+                    len(wave_context.split('\n')) - 2 if wave_context else 0
+                )
+                runtime._last_llm_rag_lines_count = (
+                    len(rag_context.split('\n')) - 2 if rag_context else 0
+                )
+        except Exception:
+            pass
 
         messages: list[dict] = [{"role": "system", "content": system}]
         if history:
@@ -437,6 +461,10 @@ class LLMGateway:
         user_nid = text_encoder.to_graph_node(
             graph, user_message, node_type="user_message", topic="chat",
         )
+        # Pass the just-created user_nid к chat() so its RAG retrieve_similar
+        # excludes it — иначе query node matches itself at 1.00 and eats
+        # top-K slot (verified via /api/debug/last_llm_prompt).
+        kwargs["exclude_rag_node_ids"] = {user_nid}
         response = self.chat(
             user_message, substrate, state,
             graph=graph, text_encoder=text_encoder, **kwargs,
