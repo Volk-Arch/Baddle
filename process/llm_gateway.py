@@ -63,30 +63,27 @@ def build_state_prefix(
     runtime: Any | None = None,
     lang: str = "en",
 ) -> str:
-    """Build substrate context string для system prompt.
+    """Build substrate context string для system prompt — VECTOR form.
 
-    Narrative form — qualitative labels LLM can grok без mental decoding
-    of «healthy corridor 0.5-1.5» style numerics. Per Igor's audit:
-    «LLM плохо понимает healthy 0.5 — не влияет на ответ».
+    Three layers (per Igor's audit «куда стремится, а не куда есть»):
+      WHERE — current state в одной строке (mood · self-state · zone)
+      PULL — direction substrate's trajectory tugs toward (dominant_loop +
+             sync_regime stance + top chem-gradient axis)
+      HOW — behavioural posture hint that LLM aligns response с
+            (compose всех above into «отвечай так-то»)
 
-    Layers: mood (named_state) · self-state (balance band) · energy
-    (activity zone) · what stands out (top posteriors как narrative) ·
-    time-of-day (morning/day/evening/night вместо «~8h»).
+    Substrate is a wave organism с drift, не snapshot. Telling LLM «I'm
+    here AND here's where I'm tugging» gives it actionable instruction
+    rather than telemetry.
 
-    `lang` switches keyword labels EN ⇄ RU. Numeric values kept в parens
-    для precise debugging но не как primary signal.
+    `lang` switches keyword labels EN ⇄ RU.
     """
     ru = lang == "ru"
 
     def _kw(en: str, ru_text: str) -> str:
         return ru_text if ru else en
 
-    parts: list[str] = []
-
-    # Mood (named_state — already qualitative)
-    parts.append(f"{_kw('mood', 'настроение')}: {named_state(state)}")
-
-    # Balance — qualitative band, healthy corridor 0.5-1.5 (DA·NE·ACh / 5HT·GABA).
+    # ── Where (current snapshot, single line) ─────────────────────────────
     bal = balance(state)
     if bal < 0.3:
         bal_label = _kw('depleted', 'истощённое')
@@ -98,76 +95,112 @@ def build_state_prefix(
         bal_label = _kw('high arousal', 'повышенная активация')
     else:
         bal_label = _kw('overactive', 'перенасыщенное')
-    parts.append(f"{_kw('self-state', 'самочувствие')}: {bal_label} ({bal:.2f})")
 
-    # Energy zone — narrative, не raw label
     zone_raw = activity_zone(state)
     zone_label_ru = {
-        'rest': 'отдых, тихое внутри',
-        'light': 'мягкая включённость',
-        'active': 'активность, в работе',
-        'intense': 'высокая нагрузка, на пределе',
+        'rest': 'тихо внутри', 'light': 'мягко включён',
+        'active': 'в работе', 'intense': 'на пределе',
     }
     zone_label_en = {
-        'rest': 'resting, quiet inside',
-        'light': 'lightly engaged',
-        'active': 'active, in flow',
-        'intense': 'high load, near limit',
+        'rest': 'quiet inside', 'light': 'lightly engaged',
+        'active': 'in flow', 'intense': 'near limit',
     }
     zone_label = (zone_label_ru if ru else zone_label_en).get(zone_raw, zone_raw)
-    parts.append(f"{_kw('energy', 'энергия')}: {zone_label}")
 
-    # Top posterior axes как narrative («drive повышен», «burnout около нуля»)
-    deviations = sorted(
-        ((name, abs(p.mean - 0.5), p.mean)
-         for name, p in substrate.posteriors.items()),
-        key=lambda x: x[1],
-        reverse=True,
-    )
-    posterior_descs: list[str] = []
-    # Friendly chem axis names (paradigm-aligned semantic labels)
-    axis_label_ru = {
-        'gain': 'драйв', 'hyst': 'стабильность', 'aperture': 'возбуждение',
-        'plasticity': 'обучаемость', 'damping': 'торможение',
-        'valence': 'эмоциональный тон', 'agency': 'агентность', 'burnout': 'выгорание',
-    }
-    axis_label_en = {
-        'gain': 'drive', 'hyst': 'stability', 'aperture': 'arousal',
-        'plasticity': 'learning', 'damping': 'inhibition',
-        'valence': 'mood tone', 'agency': 'agency', 'burnout': 'burnout',
-    }
-    ax_labels = axis_label_ru if ru else axis_label_en
-    for name, dev, mean in deviations[:3]:
-        if dev < 0.15:
-            continue
-        label = ax_labels.get(name, name)
-        if mean > 0.7:
-            tag = _kw('high', 'повышен')
-        elif mean > 0.55:
-            tag = _kw('above mid', 'выше середины')
-        elif mean < 0.3:
-            tag = _kw('low', 'понижен')
-        elif mean < 0.45:
-            tag = _kw('below mid', 'ниже середины')
-        else:
-            continue
-        posterior_descs.append(f"{label} {tag}")
-    if posterior_descs:
-        parts.append(f"{_kw('stands out', 'выделяется')}: {', '.join(posterior_descs)}")
+    where = f"{_kw('mood', 'настроение')} {named_state(state)} · {bal_label} · {zone_label}"
 
-    # Time-of-day natural label
-    import math
-    circ_phase = float(substrate.timewaves.phases()[0])
-    hour_approx = (circ_phase / (2 * math.pi)) * 24.0
-    if 5 <= hour_approx < 11:
-        tod_label = _kw('morning', 'утро')
-    elif 11 <= hour_approx < 17:
-        tod_label = _kw('daytime', 'день')
-    elif 17 <= hour_approx < 22:
-        tod_label = _kw('evening', 'вечер')
+    # ── Pull (direction vector — где substrate stремится) ─────────────────
+    pull_parts: list[str] = []
+
+    # Dominant loop — role mode trajectory (R1_Flow / R2_Stress / B1 / B3)
+    dominant = None
+    sync_regime = None
+    if runtime is not None:
+        try:
+            dominant = runtime._current_dominant_loop()
+            sync_regime = getattr(runtime, "_last_sync_regime", None)
+        except Exception:
+            pass
+
+    loop_pull_ru = {
+        'R1_Flow':       'к потоку, в резонанс',
+        'R2_Stress':     'к разрядке, снизить arousal',
+        'B1_Homeostasis': 'к равновесию, держать середину',
+        'B3_Recovery':   'к восстановлению, тише',
+    }
+    loop_pull_en = {
+        'R1_Flow':       'toward flow, into resonance',
+        'R2_Stress':     'toward release, lowering arousal',
+        'B1_Homeostasis': 'toward balance, holding midpoint',
+        'B3_Recovery':   'toward recovery, quieter',
+    }
+    if dominant:
+        pull_label = (loop_pull_ru if ru else loop_pull_en).get(dominant, dominant)
+        pull_parts.append(pull_label)
+
+    # Top chem-gradient axis — direction substrate's chem hочет двигаться
+    try:
+        from core.phase_space import gradient_5d
+        from core.state_vector import CHEM_AXES
+        g5 = gradient_5d(state.chem, substrate.posteriors)
+        # Largest absolute gradient — substrate's strongest «pull»
+        top_idx = int(np.argmax(np.abs(g5)))
+        if abs(g5[top_idx]) > 0.02:  # nontrivial gradient threshold
+            axis_label_ru = {
+                'gain': 'драйв', 'hyst': 'стабильность', 'aperture': 'возбуждение',
+                'plasticity': 'обучаемость', 'damping': 'торможение',
+            }
+            axis_label_en = {
+                'gain': 'drive', 'hyst': 'stability', 'aperture': 'arousal',
+                'plasticity': 'learning', 'damping': 'inhibition',
+            }
+            ax_name = CHEM_AXES[top_idx]
+            ax_label = (axis_label_ru if ru else axis_label_en).get(ax_name, ax_name)
+            direction = (_kw('rising', 'растёт') if g5[top_idx] > 0
+                          else _kw('falling', 'снижается'))
+            pull_parts.append(f"{ax_label} {direction}")
+    except Exception:
+        pass
+
+    pull_line = " · ".join(pull_parts) if pull_parts else _kw(
+        'gentle drift toward baseline', 'плавное движение к середине')
+
+    # ── How — behavioural posture hint ────────────────────────────────────
+    posture_ru = {
+        'R1_Flow':       'отвечай вовлечённо, плети связи, иди глубже',
+        'R2_Stress':     'отвечай кратко, снижай arousal, упрощай',
+        'B1_Homeostasis': 'отвечай нейтрально, мягко исследуй',
+        'B3_Recovery':   'отвечай тише и медленнее, давай пространство дышать, без лишних предложений',
+    }
+    posture_en = {
+        'R1_Flow':       'reply engaged, weave connections, go deeper',
+        'R2_Stress':     'reply concise, lower arousal tone, simplify',
+        'B1_Homeostasis': 'reply neutral, gentle exploration',
+        'B3_Recovery':   'reply quieter and slower, allow rest, fewer suggestions',
+    }
+    base_posture = (posture_ru if ru else posture_en).get(
+        dominant, _kw('reply naturally, follow user lead', 'отвечай естественно, иди за пользователем'))
+
+    # sync_regime stance modifier — _kw signature is (en, ru), не (ru, en)
+    if sync_regime == 'PROTECT':
+        modifier = _kw(". Don't push — substrate is guarded",
+                       '. Не подталкивай — substrate в защите')
+    elif sync_regime == 'CONFESS':
+        modifier = _kw('. Substrate is opening up — stay patiently close',
+                       '. Substrate раскрывается — будь терпеливо рядом')
+    elif sync_regime == 'REST':
+        modifier = _kw('. Substrate is resting — shorter and quieter',
+                       '. Substrate отдыхает — короче и тише')
     else:
-        tod_label = _kw('night', 'ночь')
-    parts.append(f"{_kw('time of day', 'время')}: {tod_label}")
+        modifier = ''
+    posture = base_posture + modifier
+
+    # ── Compose ──────────────────────────────────────────────────────────
+    parts = [
+        f"{_kw('where', 'где')}: {where}",
+        f"{_kw('pull', 'куда тянет')}: {pull_line}",
+        f"{_kw('how', 'как отвечать')}: {posture}",
+    ]
 
     if runtime is not None:
         # Recent recall mention (V1 A1 wave-overlay: «недавно всплыло»)
