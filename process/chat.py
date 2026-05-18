@@ -199,6 +199,7 @@ def execute(
     wave_only: bool = False,
     session_id: str | None = None,
     prev_session_indices: list[int] | None = None,
+    prefer_chat: bool = False,
 ) -> tuple[str, dict, int, list[str], list[dict]]:
     """Chat round. Returns (response, state_snapshot, response_node_id,
     wave_resonance_lines, wave_resonance_items).
@@ -208,6 +209,10 @@ def execute(
     own text-bound snapshots that match user's stimulus phase pattern.
     Когда memory пуст или не matches → «...тишина...». LLM не calling
     значит мгновенный отклик + zero deps на external model.
+
+    `prefer_chat=True` — UI banner saw a mode match and user explicitly
+    chose «just chat». Skip auto mode-tool dispatch so the user gets
+    a plain chat reply без surprise hybrid_think escalation.
     """
     from process.chat_session import record_session_turn, session_history
 
@@ -265,7 +270,10 @@ def execute(
         # `think_mode` = V1-port mode-tool handler (process/modes.py, port
         # done 2026-05-18). `think` is the legacy handler — kept compatible
         # для any older tool descriptors floating around.
-        if picked and picked.get("handler") in ("think", "think_mode"):
+        if (
+            picked and picked.get("handler") in ("think", "think_mode")
+            and not prefer_chat
+        ):
             mode_id = picked.get("mode_id")
             # Strip trigger keyword from query — «подумай свобода» → «свобода»
             query = text

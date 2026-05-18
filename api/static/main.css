@@ -2936,3 +2936,59 @@ main > section:hover { border: none; }
   .tabs { overflow-x: auto; }
   .tab { padding: 8px 12px; font-size: 11px; }
 }
+
+/* ── Modes panel — V1-port 11 thinking-mode dispatch ──────────────────── */
+
+#modes-panel summary { cursor: pointer; padding: 6px 4px; font-size: 12px; }
+#modes-list { margin-top: 6px; }
+#modes-list .chip { cursor: pointer; transition: background 120ms ease; }
+#modes-list .chip:hover { background: rgba(99, 160, 245, 0.18); }
+
+.mode-form {
+  margin-top: 10px;
+  padding: 12px;
+  background: rgba(15, 23, 36, 0.7);
+  border: 1px solid rgba(99, 160, 245, 0.25);
+  border-radius: 6px;
+}
+.mode-form-header {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 6px;
+}
+.mode-form-header h3 { margin: 0; font-size: 13px; color: #cfe2ff; }
+.mode-form-fields { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.mode-form-field { display: flex; flex-direction: column; gap: 3px; }
+.mode-form-field label { font-size: 11px; color: #a1a1aa; }
+.mode-form-field label .req { color: #fca5a5; }
+.mode-form-field input,
+.mode-form-field textarea {
+  background: rgba(0,0,0,0.25); color: #e5e7eb;
+  border: 1px solid rgba(99, 160, 245, 0.25); border-radius: 4px;
+  padding: 5px 8px; font-size: 12px; font-family: inherit;
+}
+.mode-form-field textarea { min-height: 50px; resize: vertical; }
+.mode-form-field input:focus,
+.mode-form-field textarea:focus {
+  outline: none; border-color: rgba(99, 160, 245, 0.6);
+}
+.mode-form-actions { display: flex; gap: 6px; margin-top: 6px; }
+.mode-form-status { margin: 4px 0 0; font-size: 11px; }
+.mode-form-status.is-error { color: #fca5a5; }
+.mode-form-status.is-running { color: #fde047; }
+
+/* Auto-detect banner — appears outside form, above tools-list */
+.mode-detect-banner {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  margin: 6px 0; padding: 6px 10px;
+  background: rgba(99, 160, 245, 0.08);
+  border: 1px solid rgba(99, 160, 245, 0.25);
+  border-radius: 6px; font-size: 12px;
+}
+.mode-detect-label { color: #cfe2ff; }
+.mode-detect-mode { color: #fde047; font-weight: 600; }
+.mode-detect-args { font-size: 11px; }
+.mode-detect-banner .chip.primary {
+  background: rgba(99, 160, 245, 0.18);
+  border-color: rgba(99, 160, 245, 0.5);
+  color: #cfe2ff;
+}

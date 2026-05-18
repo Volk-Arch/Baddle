@@ -121,6 +121,7 @@ def api_chat():
                 text, wave_only=wave_only_kwarg,
                 session_id=session_id,
                 prev_session_indices=prev_session_indices,
+                prefer_chat=bool(data.get("prefer_chat", False)),
             )
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503

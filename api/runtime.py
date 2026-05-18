@@ -1830,12 +1830,16 @@ class Runtime:
         wave_only: bool = False,
         session_id: str | None = None,
         prev_session_indices: list[int] | None = None,
+        prefer_chat: bool = False,
     ) -> tuple[str, dict, int, list[str], list[dict]]:
         """Chat round — delegates к `process.chat.execute`.
 
         Returns (response, state_snapshot, response_node_id,
         wave_resonance_lines, wave_resonance_items). Pipeline (V1-parity):
         wave-only → wave_proxy → LLM fallback. См. process.chat для detail.
+
+        `prefer_chat=True` — UI told us «пользователь отменил mode-banner,
+        хочет именно чат». Bypasses chat.py's auto mode-tool dispatch.
         """
         from process.chat import execute
         # Substrate absorbs user text → char_encoder grows over time
@@ -1845,6 +1849,7 @@ class Runtime:
             self, text, wave_only=wave_only,
             session_id=session_id,
             prev_session_indices=prev_session_indices,
+            prefer_chat=prefer_chat,
         )
         # Also absorb substrate's own response — both sides of dialogue feed
         # the basis. response = result[0].

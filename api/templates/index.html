@@ -297,8 +297,35 @@
             <input id="chat-input" type="text" placeholder="скажи что-нибудь — substrate слушает" autofocus>
             <button type="submit">→</button>
           </form>
+          <!-- Auto-detection banner — appears когда /api/intent matches a mode -->
+          <div id="mode-detect-banner" class="mode-detect-banner" hidden>
+            <span class="mode-detect-label">◊ Заметил режим:</span>
+            <span id="mode-detect-mode" class="mode-detect-mode"></span>
+            <span id="mode-detect-args" class="muted mode-detect-args"></span>
+            <button id="mode-detect-confirm" type="button" class="chip primary">Запустить</button>
+            <button id="mode-detect-edit" type="button" class="chip">Изменить</button>
+            <button id="mode-detect-cancel" type="button" class="chip">Просто чат</button>
+          </div>
           <ul id="tools-list" class="tools-list tools-chips"></ul>
         </section>
+
+        <details id="modes-panel" class="full-width">
+          <summary>◊ Режимы мышления <span class="muted">11 типов задач — структурированный ответ</span></summary>
+          <ul id="modes-list" class="tools-list tools-chips"></ul>
+          <div id="mode-form" class="mode-form" hidden>
+            <div class="mode-form-header">
+              <h3 id="mode-form-title">—</h3>
+              <button id="mode-form-close" type="button" class="chip">×</button>
+            </div>
+            <p id="mode-form-intro" class="muted"></p>
+            <div id="mode-form-fields"></div>
+            <div class="mode-form-actions">
+              <button id="mode-form-submit" type="button" class="chip primary">Запустить</button>
+              <button id="mode-form-cancel" type="button" class="chip">Отмена</button>
+            </div>
+            <p id="mode-form-status" class="muted mode-form-status"></p>
+          </div>
+        </details>
 
         <details id="recall-panel" class="full-width">
           <summary>Узнавания substrate <span class="muted" id="recall-meta">past text re-surfaces при phase-match — узнавания, не мысли</span></summary>

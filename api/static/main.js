@@ -776,15 +776,18 @@ function toggleWaveOnly() {
   }).catch(e => console.error('wave-mode sync failed', e));
 }
 
-async function sendChat(text) {
+async function sendChat(text, opts) {
+  opts = opts || {};
   setResponsePending(text);
   // User-side ripple — wave going INTO substrate (cyan)
   try { triggerAvatarChatRipple('in'); } catch (e) {}
   try {
+    const body = {text, wave_only: waveOnlyMode};
+    if (opts.preferChat) body.prefer_chat = true;
     const r = await fetch('/api/chat', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({text, wave_only: waveOnlyMode}),
+      body: JSON.stringify(body),
     });
     const d = await r.json();
     // Substrate-side ripple — fire on ANY response (success OR error),
@@ -2426,14 +2429,14 @@ function renderBriefing(d) {
   }
 }
 
-// Tool catalog (Phase 3f) — what Baddle can do. Rendered as clickable
-// chips under chat input. Click → prefill the keyword-prefix into the
-// input + focus. intent_router still auto-routes on free-form text; the
-// chip just gives the user a template hint, не parallel entry point.
+// Tool catalog (Phase 3f) — utility tools only (search_memory / schedule
+// _reminder). Mode-tools (11 thinking modes) live в #modes-list with
+// the form-driven entry point. Click chip → prefill keyword-prefix +
+// focus chat input. intent_router still auto-routes on free-form text.
 async function loadTools() {
   try {
     const r = await fetch('/api/tools');
-    const tools = (await r.json()).tools || [];
+    const tools = ((await r.json()).tools || []).filter(t => !t.mode_id);
     const list = document.getElementById('tools-list');
     if (!list) return;
     list.innerHTML = tools.map(t => {
@@ -2451,6 +2454,259 @@ async function loadTools() {
       });
     });
   } catch (e) { console.error(e); }
+}
+
+// ── V1-port thinking modes — chips + dynamic form + auto-detect banner ──
+
+let _modesCache = null;  // {id: mode_descriptor} lookup
+
+async function loadModes() {
+  try {
+    const r = await fetch('/api/modes');
+    const modes = (await r.json()).modes || [];
+    _modesCache = Object.fromEntries(modes.map(m => [m.id, m]));
+    const list = document.getElementById('modes-list');
+    if (!list) return;
+    list.innerHTML = modes.map(m => {
+      return `<li class="tool-chip mode-chip" data-mode="${escapeHtml(m.id)}"
+                  title="${escapeHtml(m.description)}">${escapeHtml(m.label)}</li>`;
+    }).join('');
+    list.querySelectorAll('.mode-chip').forEach(el => {
+      el.addEventListener('click', () => {
+        openModeForm(el.getAttribute('data-mode'), {});
+      });
+    });
+  } catch (e) { console.error('loadModes', e); }
+}
+
+function openModeForm(modeId, prefilledArgs) {
+  const mode = _modesCache && _modesCache[modeId];
+  if (!mode) return;
+  const form = document.getElementById('mode-form');
+  const title = document.getElementById('mode-form-title');
+  const intro = document.getElementById('mode-form-intro');
+  const fields = document.getElementById('mode-form-fields');
+  const status = document.getElementById('mode-form-status');
+  if (!form || !title || !intro || !fields || !status) return;
+  title.textContent = mode.label;
+  intro.textContent = mode.intro || mode.description || '';
+  status.textContent = '';
+  status.className = 'muted mode-form-status';
+  // Build fields per args_schema
+  fields.innerHTML = (mode.args_schema || []).map(spec => {
+    const reqMark = spec.required ? ' <span class="req">*</span>' : '';
+    const id = `mf-${mode.id}-${spec.name}`;
+    let inputHtml = '';
+    const prefill = prefilledArgs && prefilledArgs[spec.name];
+    if (spec.type === 'textarea' || spec.type === 'list') {
+      const val = Array.isArray(prefill) ? prefill.join('\n') : (prefill || '');
+      const ph = spec.type === 'list'
+        ? (spec.placeholder + ' (по одному в строке)') : spec.placeholder;
+      inputHtml = `<textarea id="${id}" data-name="${escapeHtml(spec.name)}"
+                            data-type="${spec.type}"
+                            placeholder="${escapeHtml(ph || '')}">${escapeHtml(val)}</textarea>`;
+    } else if (spec.type === 'number') {
+      const val = (prefill != null) ? prefill : (spec.default != null ? spec.default : '');
+      const min = spec.min_value != null ? ` min="${spec.min_value}"` : '';
+      const max = spec.max_value != null ? ` max="${spec.max_value}"` : '';
+      inputHtml = `<input type="number" id="${id}" data-name="${escapeHtml(spec.name)}"
+                          data-type="number" value="${escapeHtml(String(val))}"
+                          placeholder="${escapeHtml(spec.placeholder || '')}"${min}${max}>`;
+    } else {
+      const val = prefill || '';
+      inputHtml = `<input type="text" id="${id}" data-name="${escapeHtml(spec.name)}"
+                          data-type="${spec.type}" value="${escapeHtml(val)}"
+                          placeholder="${escapeHtml(spec.placeholder || '')}">`;
+    }
+    return `<div class="mode-form-field">
+              <label for="${id}">${escapeHtml(spec.label)}${reqMark}</label>
+              ${inputHtml}
+            </div>`;
+  }).join('');
+  form.hidden = false;
+  form.dataset.modeId = mode.id;
+  // Open the details if collapsed
+  const panel = document.getElementById('modes-panel');
+  if (panel && !panel.open) panel.open = true;
+  // Focus first field
+  const firstInput = fields.querySelector('input, textarea');
+  if (firstInput) firstInput.focus();
+}
+
+function closeModeForm() {
+  const form = document.getElementById('mode-form');
+  if (form) {
+    form.hidden = true;
+    form.dataset.modeId = '';
+  }
+}
+
+function collectModeArgs(modeId) {
+  const mode = _modesCache && _modesCache[modeId];
+  if (!mode) return {};
+  const args = {};
+  const fields = document.querySelectorAll('#mode-form-fields [data-name]');
+  fields.forEach(el => {
+    const name = el.getAttribute('data-name');
+    const type = el.getAttribute('data-type');
+    const raw = (el.value || '').trim();
+    if (!raw) return;
+    if (type === 'list') {
+      const items = raw.split('\n').map(s => s.trim()).filter(Boolean);
+      if (items.length) args[name] = items;
+    } else if (type === 'number') {
+      const v = parseFloat(raw);
+      if (Number.isFinite(v)) args[name] = v;
+    } else {
+      args[name] = raw;
+    }
+  });
+  return args;
+}
+
+async function submitModeForm() {
+  const form = document.getElementById('mode-form');
+  const status = document.getElementById('mode-form-status');
+  if (!form || !status) return;
+  const modeId = form.dataset.modeId;
+  if (!modeId) return;
+  const args = collectModeArgs(modeId);
+  status.textContent = '◊ substrate converges...';
+  status.className = 'muted mode-form-status is-running';
+  try {
+    const r = await fetch('/api/think', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({mode_id: modeId, args, max_iter: 50}),
+    });
+    const j = await r.json();
+    if (!r.ok || j.error) {
+      status.textContent = '⚠ ' + (j.error || `${r.status} ${r.statusText}`);
+      status.className = 'muted mode-form-status is-error';
+      return;
+    }
+    status.textContent = `◊ ${_modesCache[modeId].label} · ${j.iterations} iter · ${j.stop_reason}`;
+    status.className = 'muted mode-form-status';
+    appendThinkResultToChat(modeId, j);
+    closeModeForm();
+  } catch (e) {
+    status.textContent = '⚠ ' + (e && e.message || String(e));
+    status.className = 'muted mode-form-status is-error';
+  }
+}
+
+function appendThinkResultToChat(modeId, result) {
+  const thread = document.getElementById('chat-thread');
+  if (!thread) return;
+  const mode = _modesCache && _modesCache[modeId];
+  const label = (mode && mode.label) || modeId;
+  const header = `◊ ${label} · ${result.iterations} iter · stop:${result.stop_reason} · conf:${result.avg_confidence}`;
+  const div = document.createElement('div');
+  div.className = 'chat-msg chat-msg-baddle';
+  div.innerHTML = `<div class="chat-msg-header">${escapeHtml(header)}</div>
+                   <div class="chat-msg-body">${escapeHtml(result.final_text || '')}</div>`;
+  thread.appendChild(div);
+  thread.scrollTop = thread.scrollHeight;
+}
+
+// Form action wiring
+document.addEventListener('DOMContentLoaded', () => {
+  const submitBtn = document.getElementById('mode-form-submit');
+  const cancelBtn = document.getElementById('mode-form-cancel');
+  const closeBtn = document.getElementById('mode-form-close');
+  if (submitBtn) submitBtn.addEventListener('click', submitModeForm);
+  if (cancelBtn) cancelBtn.addEventListener('click', closeModeForm);
+  if (closeBtn) closeBtn.addEventListener('click', closeModeForm);
+  // Auto-detection banner wiring — buttons created в HTML, just bind handlers
+  const confirmBtn = document.getElementById('mode-detect-confirm');
+  const editBtn = document.getElementById('mode-detect-edit');
+  const banCancelBtn = document.getElementById('mode-detect-cancel');
+  if (confirmBtn) confirmBtn.addEventListener('click', confirmDetectedMode);
+  if (editBtn) editBtn.addEventListener('click', editDetectedMode);
+  if (banCancelBtn) banCancelBtn.addEventListener('click', cancelDetectedMode);
+});
+
+// ── Auto-detection banner state ─────────────────────────────────────────
+
+let _pendingDetect = null;  // {text, mode_id, args, args_schema, label, intro}
+
+function showDetectBanner(intent) {
+  const banner = document.getElementById('mode-detect-banner');
+  const modeEl = document.getElementById('mode-detect-mode');
+  const argsEl = document.getElementById('mode-detect-args');
+  if (!banner || !modeEl || !argsEl) return;
+  _pendingDetect = intent;
+  modeEl.textContent = intent.label || intent.mode_id;
+  // Compact args preview
+  const argParts = [];
+  for (const k of Object.keys(intent.args || {})) {
+    const v = intent.args[k];
+    if (Array.isArray(v)) argParts.push(`${k}=[${v.length}]`);
+    else if (typeof v === 'string' && v) argParts.push(`${k}: ${v.slice(0, 40)}${v.length > 40 ? '...' : ''}`);
+  }
+  argsEl.textContent = argParts.length ? '· ' + argParts.join(' · ') : '';
+  banner.hidden = false;
+}
+
+function hideDetectBanner() {
+  const banner = document.getElementById('mode-detect-banner');
+  if (banner) banner.hidden = true;
+  _pendingDetect = null;
+}
+
+async function confirmDetectedMode() {
+  if (!_pendingDetect) return;
+  const {mode_id, args} = _pendingDetect;
+  hideDetectBanner();
+  // Fire /api/think directly with extracted args
+  const status = document.getElementById('mode-form-status');
+  try {
+    const r = await fetch('/api/think', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({mode_id, args, max_iter: 50}),
+    });
+    const j = await r.json();
+    if (r.ok && !j.error) {
+      appendThinkResultToChat(mode_id, j);
+    } else if (status) {
+      status.textContent = '⚠ ' + (j.error || r.statusText);
+      status.className = 'muted mode-form-status is-error';
+    }
+  } catch (e) { console.error('confirmDetectedMode', e); }
+}
+
+function editDetectedMode() {
+  if (!_pendingDetect) return;
+  const {mode_id, args} = _pendingDetect;
+  hideDetectBanner();
+  openModeForm(mode_id, args);
+}
+
+function cancelDetectedMode() {
+  if (!_pendingDetect) return;
+  const text = _pendingDetect.text;
+  hideDetectBanner();
+  // Fire plain chat — pass prefer_chat to skip server-side mode auto-route
+  sendChat(text, {preferChat: true});
+}
+
+// Called BEFORE sendChat в chat-form submit. Returns true if banner shown
+// (and submit should defer); false if no detect (proceed normal sendChat).
+async function maybeShowModeDetectBanner(text) {
+  try {
+    const r = await fetch('/api/intent', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text}),
+    });
+    const j = await r.json();
+    if (j && j.mode_id) {
+      showDetectBanner({...j, text});
+      return true;
+    }
+  } catch (e) { /* fall through к plain chat */ }
+  return false;
 }
 
 function renderGoals(goals) {
@@ -2854,12 +3110,19 @@ async function saveConfig() {
   }
 }
 
-document.getElementById('chat-form').addEventListener('submit', (e) => {
+document.getElementById('chat-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const input = document.getElementById('chat-input');
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
+  // V1-port mode dispatch (chunk 2 UI) — check intent first; if a thinking
+  // mode matched, show confirmation banner and defer firing. User then
+  // chooses: Запустить → /api/think directly · Изменить → form with
+  // prefilled args · Просто чат → /api/chat с prefer_chat=true (server
+  // skips auto mode-tool dispatch).
+  const detected = await maybeShowModeDetectBanner(text);
+  if (detected) return;
   sendChat(text);
 });
 
@@ -4048,6 +4311,7 @@ loadIdeaPool();
 loadChatThread();
 loadRecallHistory();
 loadTools();   // tool chips под input на Assistant tab
+loadModes();   // V1-port thinking modes — explicit chips + form (chunk 2)
 // Periodically refresh chat-thread (every 30s) — surfaces new turns +
 // autonomous emissions without a hard reload. Event-driven refresh hooks
 // below catch faster paths.
