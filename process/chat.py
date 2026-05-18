@@ -262,7 +262,11 @@ def execute(
     try:
         intent_meta = rt.route_chat_intent(text)
         picked = intent_meta.get("picked_tool")
-        if picked and picked.get("handler") == "think":
+        # `think_mode` = V1-port mode-tool handler (process/modes.py, port
+        # done 2026-05-18). `think` is the legacy handler — kept compatible
+        # для any older tool descriptors floating around.
+        if picked and picked.get("handler") in ("think", "think_mode"):
+            mode_id = picked.get("mode_id")
             # Strip trigger keyword from query — «подумай свобода» → «свобода»
             query = text
             for kw in picked.get("keywords") or ():
@@ -272,18 +276,29 @@ def execute(
                     break
             if not query:
                 query = text
+            # Prefill mode args от raw chat text (V1 prefill_args port).
+            args: dict = {}
+            if mode_id:
+                from process.intent_router import prefill_args
+                from process.tools import get_tool
+                tool_obj = get_tool(picked.get("name") or mode_id)
+                if tool_obj is not None:
+                    args = prefill_args(tool_obj, query)
             # Persist user message в graph
             try:
                 user_nid = rt.text_encoder.to_graph_node(
                     rt.graph, text, node_type="user_message",
-                    topic="think", confidence=1.0,
+                    topic=mode_id or "think", confidence=1.0,
                 )
                 rt.graph.link_chat_continuation(user_nid)
             except Exception:
                 user_nid = -1
-            # Run cognitive engine — multi-iter convergence
+            # Run cognitive engine — multi-iter convergence + mode-aware
+            # seed shape / finalize strategy when mode_id set.
             try:
-                think_result = rt.think(query, max_iter=50)
+                think_result = rt.think(
+                    query, max_iter=50, mode_id=mode_id, args=args,
+                )
             except Exception as e:
                 think_result = {
                     "final_text": f"⚠ cognitive engine failed: {e}",
@@ -294,18 +309,20 @@ def execute(
             iters = think_result.get("iterations", 0)
             stop = think_result.get("stop_reason", "?")
             avg_conf = think_result.get("avg_confidence", 0.0)
-            # Surface metadata into response
+            mode_label = picked.get("label") or "research mode"
+            # Surface metadata into response — mode label visible
             response_text = (
-                f"◊ research mode · {iters} iter · stop:{stop} · conf:{avg_conf}\n\n"
+                f"◊ {mode_label} · {iters} iter · stop:{stop} · conf:{avg_conf}\n\n"
                 f"{final_text}"
             )
             response_nid = -1
             try:
                 response_nid = rt.text_encoder.to_graph_node(
                     rt.graph, response_text, node_type="baddle_response",
-                    topic="think", confidence=float(avg_conf or 0.5),
+                    topic=mode_id or "think", confidence=float(avg_conf or 0.5),
                     extras={
                         "via": "cognitive_engine",
+                        "mode_id": mode_id,
                         "iterations": iters,
                         "stop_reason": stop,
                         "root_node_id": think_result.get("root_node_id"),

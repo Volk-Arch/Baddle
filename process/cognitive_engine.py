@@ -336,7 +336,10 @@ def is_converged(thought: Thought, graph: ActionGraph) -> tuple[bool, str]:
 # ── Finalize — surface the strongest idea ────────────────────────────────
 
 
-def _finalize(thought: Thought, runtime: Any) -> tuple[int, str]:
+def _finalize(
+    thought: Thought, runtime: Any,
+    finalize_strategy: str = "compile",
+) -> tuple[int, str]:
     """Compile a final answer от the thought's session nodes.
 
     V1's `force_synthesize_top` port: substrate explored N nodes; one
@@ -346,6 +349,16 @@ def _finalize(thought: Thought, runtime: Any) -> tuple[int, str]:
     avoids the prior «pick highest-conf node» failure mode where a
     rephrased query won по confidence alone.
 
+    `finalize_strategy` (per-mode, see `process/modes.py`):
+      compile  — paragraph synthesis от top-K (default)
+      ordered  — preserve list order (pipeline mode)
+      ranked   — sort by importance (cascade / scales)
+      winner   — pick best option, explain choice (tournament / race)
+
+    For modes с child nodes (`extras["role"]`), child nodes get priority
+    placement в the candidate list — they are the substrate's actual
+    inputs к weigh, не just smartdc byproducts.
+
     Graceful degradation:
       - LLM call fails → return top-1 candidate (prior behavior)
       - No candidates at all → return the root query
@@ -354,6 +367,8 @@ def _finalize(thought: Thought, runtime: Any) -> tuple[int, str]:
     с `topic="final_synthesis"` so future recall surfaces the answer,
     not the scratch nodes.
     """
+    from process.modes import finalize_prompt
+
     graph = runtime.graph
     candidates: list[Node] = []
     for nid in thought.node_ids:
@@ -366,22 +381,50 @@ def _finalize(thought: Thought, runtime: Any) -> tuple[int, str]:
     if not candidates:
         root = graph.get_node(thought.root_node_id)
         return thought.root_node_id, (root.text if root else thought.query)
-    # Rank: synthesis nodes first (substrate's converged thinking), then
-    # by confidence descending. Stable sort keeps insertion order for ties.
-    candidates.sort(
-        key=lambda n: (1 if n.type == "synthesis" else 0, n.confidence),
-        reverse=True,
-    )
-    top_k = candidates[:FINAL_SYNTHESIS_K]
+    # Rank — strategy-aware:
+    #   ordered:  preserve insertion order (pipeline steps respect input order)
+    #   ranked:   confidence desc (cascade/scales: weight = importance)
+    #   winner:   confidence desc, child nodes only (tournament/race options)
+    #   compile:  synthesis-first, then confidence (default research)
+    if finalize_strategy == "ordered":
+        # Pipeline — children (role=step) first в insertion order, then
+        # synthesis byproducts. Order matters; don't sort.
+        children = [n for n in candidates if n.extras.get("role")]
+        rest = [n for n in candidates if not n.extras.get("role")]
+        ranked = children + sorted(
+            rest, key=lambda n: (1 if n.type == "synthesis" else 0, n.confidence),
+            reverse=True,
+        )
+    elif finalize_strategy == "winner":
+        # Tournament/race — only child options compete; synthesis nodes feed
+        # context but the winner must come от the input set.
+        children = [n for n in candidates if n.extras.get("role")]
+        if not children:  # fallback к full set if no role-tagged children
+            children = candidates
+        ranked = sorted(
+            children, key=lambda n: n.confidence, reverse=True,
+        )
+    elif finalize_strategy == "ranked":
+        # Cascade/scales — children ordered by confidence
+        children = [n for n in candidates if n.extras.get("role")]
+        rest = [n for n in candidates if not n.extras.get("role")]
+        ranked = sorted(
+            children, key=lambda n: n.confidence, reverse=True,
+        ) + sorted(
+            rest, key=lambda n: (1 if n.type == "synthesis" else 0, n.confidence),
+            reverse=True,
+        )
+    else:  # compile
+        ranked = sorted(
+            candidates,
+            key=lambda n: (1 if n.type == "synthesis" else 0, n.confidence),
+            reverse=True,
+        )
+    top_k = ranked[:FINAL_SYNTHESIS_K]
     # LLM compile pass — one call, returns a connected paragraph.
     try:
         bullets = "\n".join(f"{i + 1}. {n.text}" for i, n in enumerate(top_k))
-        prompt = (
-            f'Запрос: «{thought.query}»\n\n'
-            f'Substrate проработал эти соображения:\n{bullets}\n\n'
-            'Соедини их в финальный связный ответ на запрос. Один-два '
-            'абзаца, по существу, без преамбул и без нумерации.'
-        )
+        prompt = finalize_prompt(finalize_strategy, thought.query, bullets)
         response = runtime.llm_gateway.chat(
             user_message=prompt,
             substrate=runtime.substrate, state=runtime.loop.state,
@@ -398,12 +441,13 @@ def _finalize(thought: Thought, runtime: Any) -> tuple[int, str]:
             extras={
                 "source_nodes": [n.id for n in top_k],
                 "query": thought.query,
+                "finalize_strategy": finalize_strategy,
             },
         )
         thought.node_ids.append(final_id)
         return final_id, response
     # Fallback — best single candidate (prior behavior).
-    best = candidates[0]
+    best = top_k[0] if top_k else candidates[0]
     return best.id, best.text
 
 
@@ -416,6 +460,8 @@ def hybrid_think(
     max_iter: int = 50,
     on_iteration: Callable[[dict], Any] | None = None,
     bypass_budget: bool = False,
+    mode_id: str | None = None,
+    args: dict | None = None,
 ) -> dict:
     """Convergence orchestrator — evolve a query into a converged thought.
 
@@ -429,15 +475,28 @@ def hybrid_think(
     as it lands — surfaces «рождение мысли» live (Runtime.think wires it к
     the SSE bus). A callback failure never breaks the loop.
 
+    `mode_id` + `args` — V1-port mode dispatch (`process/modes.py`).
+    When set: seed shape comes от `seed_thought(mode, args, runtime)`
+    (root + child nodes per the mode's `list_field`), and `_finalize`
+    uses the mode's `finalize_strategy`. When unset: legacy single-query
+    seeding с default «compile» finalize.
+
     Returns {query, final_text, final_node_id, root_node_id, node_ids,
-    iterations, stop_reason, avg_confidence, history}. `stop_reason` ∈
-    {confidence_converged, stall, budget, max_iter}.
+    iterations, stop_reason, avg_confidence, history, mode}. `stop_reason`
+    ∈ {confidence_converged, stall, budget, max_iter}.
     """
+    from process.modes import get_mode, seed_thought
+
     graph = runtime.graph
-    root_id = runtime.text_encoder.to_graph_node(
-        graph, query, node_type="hypothesis", topic="think", confidence=0.5,
-    )
-    thought = Thought(query=query, root_node_id=root_id, node_ids=[root_id])
+    mode = get_mode(mode_id) if mode_id else None
+    if mode is not None:
+        thought = seed_thought(mode, args or {}, runtime)
+    else:
+        root_id = runtime.text_encoder.to_graph_node(
+            graph, query, node_type="hypothesis",
+            topic="think", confidence=0.5,
+        )
+        thought = Thought(query=query, root_node_id=root_id, node_ids=[root_id])
 
     for i in range(max(1, max_iter)):
         metrics = substrate_observe(runtime)
@@ -471,9 +530,13 @@ def hybrid_think(
     else:
         thought.stop_reason = "max_iter"
 
-    thought.final_node_id, thought.final_text = _finalize(thought, runtime)
+    finalize_strategy = mode.finalize_strategy if mode is not None else "compile"
+    thought.final_node_id, thought.final_text = _finalize(
+        thought, runtime, finalize_strategy=finalize_strategy,
+    )
     return {
         "query": query,
+        "mode": mode.id if mode is not None else None,
         "final_text": thought.final_text,
         "final_node_id": thought.final_node_id,
         "root_node_id": thought.root_node_id,

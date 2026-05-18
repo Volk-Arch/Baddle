@@ -307,20 +307,62 @@ def api_pump():
 @app.route("/api/think", methods=["POST"])
 def api_think():
     """Cognitive Engine — run a query «пока не сойдётся». Body:
-    {query, max_iter?}. The per-iteration log streams live via
-    /api/stream/events (`think_iteration` events); the converged thought —
-    final_text, iterations, stop_reason, history — is returned here."""
+    {query, max_iter?, mode_id?, args?}. The per-iteration log streams
+    live via /api/stream/events (`think_iteration` events); the converged
+    thought — final_text, iterations, stop_reason, history, mode — is
+    returned here.
+
+    `mode_id` + `args` — V1-port mode dispatch (process/modes.py). When
+    set, hybrid_think seeds the thought per the mode's `args_schema`
+    (root + child nodes для AND/OR/XOR multi-input modes) and finalizes
+    per the mode's strategy (compile / ordered / ranked / winner)."""
     data = request.get_json(silent=True) or {}
     query = (data.get("query") or "").strip()
-    if not query:
+    mode_id = (data.get("mode_id") or "").strip() or None
+    args = data.get("args") or {}
+    if not query and not mode_id:
         return jsonify({"error": "empty query"}), 400
     max_iter = max(1, min(100, int(data.get("max_iter", 50))))
     rt = get_runtime()
     try:
-        result = rt.think(query, max_iter=max_iter)
+        result = rt.think(query, max_iter=max_iter, mode_id=mode_id, args=args)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
     return jsonify(result)
+
+
+@app.route("/api/modes", methods=["GET"])
+def api_modes():
+    """List available thinking modes — id, label, args_schema, examples.
+    UI uses this к render the mode selector + confirmation form."""
+    from process.modes import list_modes
+    return jsonify({"modes": list_modes()})
+
+
+@app.route("/api/intent", methods=["POST"])
+def api_intent():
+    """Classify chat input — return suggested mode + extracted args.
+
+    Body: {text}. Returns {mode_id, label, args, args_schema} when a
+    catalog mode matched; {mode_id: null} otherwise. UI uses this к
+    pre-render a confirmation form before user fires `/api/think`."""
+    from process.intent_router import pick_mode_with_args
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"mode_id": None})
+    rt = get_runtime()
+    loop_activations = getattr(rt, "_last_loop_activations", None)
+    tool, args = pick_mode_with_args(text, loop_activations=loop_activations)
+    if tool is None or not tool.mode_id:
+        return jsonify({"mode_id": None})
+    return jsonify({
+        "mode_id": tool.mode_id,
+        "label": tool.label,
+        "intro": tool.intro,
+        "args": args,
+        "args_schema": [f.to_dict() for f in tool.args_schema],
+    })
 
 
 @app.route("/api/idea", methods=["POST"])

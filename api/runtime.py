@@ -1377,7 +1377,10 @@ class Runtime:
         }
         return new_ids
 
-    def think(self, query: str, max_iter: int = 50) -> dict:
+    def think(
+        self, query: str, max_iter: int = 50,
+        mode_id: str | None = None, args: dict | None = None,
+    ) -> dict:
         """Cognitive Engine — run a query through the convergence orchestrator.
 
         V1's «пока не сойдётся» loop: observe the substrate (judge) → pick
@@ -1387,6 +1390,10 @@ class Runtime:
         thought_tools degrade gracefully when the LLM is unavailable (the
         loop then just hits max_iter), so this mirrors scout/pump — no
         explicit _llm_active() gate. См. process/cognitive_engine.py.
+
+        `mode_id` + `args` — V1-port mode dispatch (`process/modes.py`).
+        When supplied: seed shape от `seed_thought(mode, args)`, finalize
+        strategy от mode descriptor. None → legacy single-query path.
         """
         from process.cognitive_engine import hybrid_think
         self._mark_origin("user_input")
@@ -1407,9 +1414,12 @@ class Runtime:
             # Substrate's S2 tracking is для background probe rate-limit;
             # deliberate user-initiated think should run к its convergence.
             bypass_budget=True,
+            mode_id=mode_id,
+            args=args,
         )
         self._emit_event("think_complete", {
             "query": query,
+            "mode": result.get("mode"),
             "final_text": result["final_text"],
             "iterations": result["iterations"],
             "stop_reason": result["stop_reason"],
