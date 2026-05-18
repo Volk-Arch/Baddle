@@ -511,6 +511,26 @@ def _finalize(
             rest, key=lambda n: (1 if n.type == "synthesis" else 0, n.confidence),
             reverse=True,
         )
+    elif finalize_strategy == "dialectic":
+        # Dispute — position-children anchor the bullets (they ARE the
+        # disputed positions); thesis/antithesis/synthesis byproducts от
+        # smartdc-each-position feed context. Children first preserves
+        # input order, byproducts ranked by confidence.
+        positions = [n for n in candidates if n.extras.get("role") == "position"]
+        rest = [n for n in candidates if n not in positions]
+        ranked = positions + sorted(
+            rest, key=lambda n: (1 if n.type == "synthesis" else 0, n.confidence),
+            reverse=True,
+        )
+    elif finalize_strategy == "brainstorm":
+        # Fan — many varied ideas. think-output thoughts are the bulk;
+        # synthesis/elaboration is decoration. Prioritize по type
+        # «thought» (explore breadth), then by confidence.
+        ranked = sorted(
+            candidates,
+            key=lambda n: (1 if n.type == "thought" else 0, n.confidence),
+            reverse=True,
+        )
     else:  # compile
         ranked = sorted(
             candidates,
