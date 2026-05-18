@@ -49,7 +49,9 @@ def maybe_wave_search(rt: "Runtime") -> None:
     """
     if not rt._llm_active():
         return
-    if rt.cognition_load.should_defer_llm(rt.loop.ts):
+    if rt.cognition_load.should_defer_llm(
+        rt.loop.ts, energy=rt.substrate.energy,
+    ):
         return
 
     # Cooldown — separate от curiosity (different drive)

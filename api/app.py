@@ -92,7 +92,9 @@ def api_chat():
             getattr(rt, "_last_sync_regime", "FLOW") == "FLOW"
             and not effective_wave_only
             and rt._llm_active()
-            and not rt.cognition_load.should_defer_llm(rt.loop.ts)
+            and not rt.cognition_load.should_defer_llm(
+                rt.loop.ts, energy=rt.substrate.energy,
+            )
         )
         topic_novel = False
         if bandwidth_ok and rt.text_encoder is not None:

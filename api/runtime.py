@@ -925,7 +925,9 @@ class Runtime:
                 if (
                     self._llm_active()
                     # Cognition-load budget gate — same as curiosity_scout
-                    and not self.cognition_load.should_defer_llm(self.loop.ts)
+                    and not self.cognition_load.should_defer_llm(
+                        self.loop.ts, energy=self.substrate.energy,
+                    )
                     and evt.kind == "dissonance"
                     and (self.loop.ts - self._last_wave_probe_ts
                          >= self.wave_probe_cooldown_seconds)

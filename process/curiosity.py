@@ -137,7 +137,9 @@ def maybe_scout(rt: "Runtime") -> None:
 
     if not rt._llm_active():
         return
-    if rt.cognition_load.should_defer_llm(rt.loop.ts):
+    if rt.cognition_load.should_defer_llm(
+        rt.loop.ts, energy=rt.substrate.energy,
+    ):
         return
     if not should_explore(
         rt.curiosity, rt.substrate, rt.generator, rt.loop.ts,

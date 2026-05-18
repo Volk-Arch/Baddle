@@ -150,7 +150,9 @@ def maybe_cultivate_autonomous(rt: "Runtime") -> None:
 
     if not rt._llm_active():
         return
-    if rt.cognition_load.should_defer_llm(rt.loop.ts):
+    if rt.cognition_load.should_defer_llm(
+        rt.loop.ts, energy=rt.substrate.energy,
+    ):
         return
     if (rt.loop.ts - rt._last_idea_cultivation_ts
             < rt.idea_cultivation_cooldown_seconds):

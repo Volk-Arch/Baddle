@@ -65,10 +65,12 @@ def maybe_reflect_on_outcome(
         llm_active = False
     if not llm_active:
         return None
-    # Cognition-load gate — don't pile reflective LLM calls onto an
-    # already-overloaded substrate.
+    # Cognition-load + energy gate — don't pile reflective LLM calls
+    # onto an already-overloaded substrate OR onto an exhausted one.
     try:
-        if runtime.cognition_load.should_defer_llm(runtime.loop.ts):
+        if runtime.cognition_load.should_defer_llm(
+            runtime.loop.ts, energy=runtime.substrate.energy,
+        ):
             return None
     except Exception:
         pass

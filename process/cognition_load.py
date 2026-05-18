@@ -95,14 +95,28 @@ class CognitionLoad:
 
     def should_defer_llm(
         self, now: float, threshold: float | None = None,
+        energy: float | None = None,
+        energy_floor: float = 0.3,
     ) -> bool:
-        """LLM budget gating helper — True when System 2 saturated.
+        """LLM budget gating helper — True when substrate should NOT
+        fire а new autonomic LLM call.
 
-        Default threshold = `MOSTLY_SATURATED` (≈ 0.87) — leave headroom
-        для critical chat path even при high background probe rate.
-        Structural derivation от saturation semantics.
+        Two conditions, either trips it:
+          1. System 2 saturated — `system2_pressure ≥ threshold`. Default
+             `MOSTLY_SATURATED` (≈ 0.87). Leaves headroom для critical
+             chat path even при high background probe rate.
+          2. Energy depleted — when caller passes `energy` and value
+             drops below `energy_floor` (default 0.3), substrate is
+             honestly tired. Non-critical LLM (scout, pump, REM,
+             introspection) should defer; user-initiated chat still
+             fires (passes its own gates).
+
+        Both criteria are structural — saturation math + Layer 2 energy
+        reservoir threshold. No magic.
         """
         from core.suppression_posterior import MOSTLY_SATURATED
+        if energy is not None and float(energy) < float(energy_floor):
+            return True
         if threshold is None:
             threshold = MOSTLY_SATURATED
         return self.system2_pressure(now) >= threshold
