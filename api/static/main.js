@@ -13,15 +13,18 @@ const STATE_COLORS = {
 
 // Per-named_state emoji для substrate-strip (Assistant chunk B). 8 states
 // match core.projections.NAMED_STATES.
+// Geometric-shape glyphs (BMP Unicode) instead of newer emoji — render
+// reliably across all systems including Windows default fonts. Newer
+// emoji (🪨 🌫 🥀) showed as ▢ squares on some setups.
 const STATE_EMOJI = {
-  flow:     '🌊',
-  stable:   '🪨',
-  focus:    '🎯',
-  explore:  '🧭',
-  overload: '🔥',
-  apathy:   '🌫',
-  burnout:  '🥀',
-  insight:  '✨',
+  flow:     '~',    // wave
+  stable:   '■',    // solid block
+  focus:    '◉',    // bullseye
+  explore:  '✱',    // asterisk
+  overload: '!',    // alert
+  apathy:   '·',    // middle dot
+  burnout:  '×',    // cross
+  insight:  '◇',    // outlined diamond
 };
 
 // Live «о чём думает substrate» status (Assistant chunks B + wave-UI-fix).

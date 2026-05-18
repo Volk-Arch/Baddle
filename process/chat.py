@@ -255,6 +255,72 @@ def execute(
         wave_resonance_lines = []
         wave_resonance_items = []
 
+    # ──── Tool-routed: substrate enters research mode (cognitive engine) ──
+    # Igor's «подумать» chip / explicit trigger keyword → hybrid_think
+    # convergence loop (V1 mode_research parity). Returns collapsed text +
+    # iteration count instead of regular single-shot chat reply.
+    try:
+        intent_meta = rt.route_chat_intent(text)
+        picked = intent_meta.get("picked_tool")
+        if picked and picked.get("handler") == "think":
+            # Strip trigger keyword from query — «подумай свобода» → «свобода»
+            query = text
+            for kw in picked.get("keywords") or ():
+                low = query.lower()
+                if low.startswith(kw.lower()):
+                    query = query[len(kw):].strip(' ,:;-').strip()
+                    break
+            if not query:
+                query = text
+            # Persist user message в graph
+            try:
+                user_nid = rt.text_encoder.to_graph_node(
+                    rt.graph, text, node_type="user_message",
+                    topic="think", confidence=1.0,
+                )
+                rt.graph.link_chat_continuation(user_nid)
+            except Exception:
+                user_nid = -1
+            # Run cognitive engine — multi-iter convergence
+            try:
+                think_result = rt.think(query, max_iter=50)
+            except Exception as e:
+                think_result = {
+                    "final_text": f"⚠ cognitive engine failed: {e}",
+                    "iterations": 0,
+                    "stop_reason": "error",
+                }
+            final_text = think_result.get("final_text") or "…тишина… (cognitive engine не сошёлся)"
+            iters = think_result.get("iterations", 0)
+            stop = think_result.get("stop_reason", "?")
+            avg_conf = think_result.get("avg_confidence", 0.0)
+            # Surface metadata into response
+            response_text = (
+                f"◊ research mode · {iters} iter · stop:{stop} · conf:{avg_conf}\n\n"
+                f"{final_text}"
+            )
+            response_nid = -1
+            try:
+                response_nid = rt.text_encoder.to_graph_node(
+                    rt.graph, response_text, node_type="baddle_response",
+                    topic="think", confidence=float(avg_conf or 0.5),
+                    extras={
+                        "via": "cognitive_engine",
+                        "iterations": iters,
+                        "stop_reason": stop,
+                        "root_node_id": think_result.get("root_node_id"),
+                        "final_node_id": think_result.get("final_node_id"),
+                    },
+                )
+            except Exception:
+                pass
+            record_session_turn(rt, session_id, user_nid, response_nid)
+            rt._record_s2("chat:cognitive_engine")
+            return (response_text, rt.state_snapshot(), response_nid,
+                    wave_resonance_lines, wave_resonance_items)
+    except Exception:
+        pass  # fall through к normal chat if intent routing fails
+
     # ──── Wave-only mode: substrate quotes itself, без LLM ──────────
     # Single wave walk — chained retrieval. Substrate's body drifts
     # через text-bound phase space, each step pulls toward closest
