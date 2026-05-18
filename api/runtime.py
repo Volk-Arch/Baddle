@@ -2161,7 +2161,11 @@ class Runtime:
             probe = _np.asarray(probe_phases, dtype=float)
         elif query_text is not None and query_text.strip():
             try:
-                probe = self._cortical_text_adapter.encode(query_text)
+                # PhaseTextAdapter.encode signature: (text, text_encoder).
+                # Missing 2nd arg silently fell к current_phase_signature
+                # (TypeError swallowed) — making all probes collapse к
+                # substrate's current state. Fixed 2026-05-17.
+                probe = self._cortical_text_adapter.encode(query_text, self.text_encoder)
             except Exception:
                 probe = self._current_phase_signature()
         else:
