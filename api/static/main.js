@@ -2587,8 +2587,11 @@ async function submitModeForm() {
     }
     status.textContent = `◊ ${_modesCache[modeId].label} · ${j.iterations} iter · ${j.stop_reason}`;
     status.className = 'muted mode-form-status';
-    appendThinkResultToChat(modeId, j);
+    appendThinkResultToChat(modeId, j);  // instant feedback
     closeModeForm();
+    // Refresh chat-thread от server side (canonical baddle_response node
+    // created by /api/think persistence) — replaces the instant DOM bubble.
+    try { loadChatThread(); } catch (e) {}
   } catch (e) {
     status.textContent = '⚠ ' + (e && e.message || String(e));
     status.className = 'muted mode-form-status is-error';
@@ -2669,6 +2672,7 @@ async function confirmDetectedMode() {
     const j = await r.json();
     if (r.ok && !j.error) {
       appendThinkResultToChat(mode_id, j);
+      try { loadChatThread(); } catch (e) {}
     } else if (status) {
       status.textContent = '⚠ ' + (j.error || r.statusText);
       status.className = 'muted mode-form-status is-error';

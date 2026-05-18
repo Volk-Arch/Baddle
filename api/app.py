@@ -316,7 +316,12 @@ def api_think():
     `mode_id` + `args` — V1-port mode dispatch (process/modes.py). When
     set, hybrid_think seeds the thought per the mode's `args_schema`
     (root + child nodes для AND/OR/XOR multi-input modes) and finalizes
-    per the mode's strategy (compile / ordered / ranked / winner)."""
+    per the mode's strategy (compile / ordered / ranked / winner).
+
+    When mode-driven, also creates user_message + baddle_response graph
+    nodes so the chat-history surface picks up the exchange (parity с
+    chat-routed mode firing in process/chat.py). UI form submissions
+    flow through this path."""
     data = request.get_json(silent=True) or {}
     query = (data.get("query") or "").strip()
     mode_id = (data.get("mode_id") or "").strip() or None
@@ -329,6 +334,54 @@ def api_think():
         result = rt.think(query, max_iter=max_iter, mode_id=mode_id, args=args)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
+    # Persist as chat exchange (user_message + baddle_response) so that
+    # UI-form-driven mode runs surface через chat-history. Build display
+    # text от query / mode label + primary text + child list summary.
+    if mode_id:
+        try:
+            from process.modes import get_mode
+            mode = get_mode(mode_id)
+            display = query
+            if not display and mode is not None:
+                primary = args.get(mode.primary_field) if isinstance(args, dict) else None
+                list_items = args.get(mode.list_field) if (mode.list_field and isinstance(args, dict)) else None
+                parts = [mode.label]
+                if primary:
+                    parts.append(str(primary))
+                if list_items and isinstance(list_items, list):
+                    parts.append("(" + ", ".join(str(x) for x in list_items[:5]) + ")")
+                display = ": ".join(parts[:2]) + (" " + parts[2] if len(parts) > 2 else "")
+            user_nid = rt.text_encoder.to_graph_node(
+                rt.graph, display, node_type="user_message",
+                topic=mode_id, confidence=1.0,
+            )
+            iters = result.get("iterations", 0)
+            stop = result.get("stop_reason", "?")
+            conf = result.get("avg_confidence", 0.5)
+            label = mode.label if mode is not None else mode_id
+            response_text = (
+                f"◊ {label} · {iters} iter · stop:{stop} · conf:{conf}\n\n"
+                f"{result.get('final_text', '')}"
+            )
+            response_nid = rt.text_encoder.to_graph_node(
+                rt.graph, response_text, node_type="baddle_response",
+                topic=mode_id, confidence=float(conf or 0.5),
+                extras={
+                    "via": "api_think_mode",
+                    "mode_id": mode_id,
+                    "iterations": iters,
+                    "stop_reason": stop,
+                    "final_node_id": result.get("final_node_id"),
+                },
+            )
+            try:
+                rt.graph.add_edge(user_nid, response_nid, "followed_by")
+            except Exception:
+                pass
+            result["chat_user_node_id"] = user_nid
+            result["chat_response_node_id"] = response_nid
+        except Exception:
+            pass  # best-effort persistence — never break /api/think
     return jsonify(result)
 
 
