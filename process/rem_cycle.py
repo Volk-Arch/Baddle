@@ -346,8 +346,9 @@ def maybe_run(rt: "Any") -> None:  # noqa: F821 — Runtime-typed at runtime
         rt._last_rem_run_ts = rt.loop.ts
         # Phase-tag automatic via graph.phase_stamper — REM-pumped nodes
         # auto-tagged at creation per § Unifying principle move 2.
-        # System 2 event — REM emotional pump fires LLM
-        if rt._llm_active():
-            rt._record_s2("rem_emotional")
+        # NO _record_s2 — REM is substrate's autonomic consolidation
+        # cycle, not user cognitive load. См. Igor's catch 2026-05-18:
+        # capacity_pressure tracks user state, substrate-internal
+        # activity stays internal (energy depletes via Layer 2).
     except Exception:
         pass

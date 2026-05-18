@@ -75,8 +75,11 @@ def maybe_detect_change(rt: "Runtime") -> None:
             **transition, "loop_ts": float(rt.loop.ts),
         })
         rt._record_s1(f"regime:{current_regime}")
-        # A context shift leaves cognitive-noise residue
-        rt.focus_residue.bump_regime_switch()
+        # NO focus_residue bump — substrate's internal regime flicker IS NOT
+        # the USER's cognitive noise. capacity_pressure (phys/affect/cogload)
+        # gates user tasks по user state; substrate's autonomic chem dynamics
+        # are orthogonal. Igor's catch 2026-05-18: «параметры нагрузки
+        # пользователя, причем тут substrate scout/regime».
         rt._last_sync_regime = current_regime
         rt._last_sync_regime_change_ts = rt.loop.ts
         rt._sync_regime_pending = None

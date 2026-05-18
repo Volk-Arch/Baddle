@@ -891,9 +891,11 @@ class Runtime:
 
             for evt in result["events"]:
                 self.dispatcher.receive(signal_from_wave_event(evt))
-                # Unresolved dissonance leaves cognitive-noise residue
-                if evt.kind == "dissonance":
-                    self.focus_residue.bump_dissonance()
+                # NO focus_residue bump on dissonance — wave_observer's
+                # dissonance is substrate's internal phase de-coherence,
+                # не USER's cognitive load. Igor's paradigm catch
+                # 2026-05-18: capacity_pressure is user-state, substrate's
+                # wave activity stays internal.
                 # Surface text from recall events — V1 bidirectional bridge
                 # binds text к phase snapshot в PhaseMemory, recall returns
                 # context.recalled_context.text
@@ -939,8 +941,10 @@ class Runtime:
                                 self.graph, self.text_encoder, self.llm_gateway,
                                 self.substrate, self.loop.state,
                             )
-                            # System 2 — G4 wave-event-triggered LLM probe
-                            self._record_s2("g4_wave_probe")
+                            # NO _record_s2 — G4 probe is substrate's
+                            # autonomic wave-event response, not user
+                            # cognitive load. Igor 2026-05-18 paradigm
+                            # split: user vs substrate metrics.
                             if nid is not None:
                                 self._last_wave_probe_ts = self.loop.ts
                                 n = self.graph.get_node(nid)

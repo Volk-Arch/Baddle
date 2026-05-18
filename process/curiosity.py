@@ -152,8 +152,10 @@ def maybe_scout(rt: "Runtime") -> None:
             rt.graph, rt.text_encoder, rt.llm_gateway,
             rt.substrate, rt.loop.state,
         )
-        if new_ids:
-            rt.curiosity.mark_explored(rt.loop.ts)
-        rt._record_s2("curiosity_scout")
+        # Rate-limit ATTEMPTS, не only successes (Igor's catch 2026-05-18).
+        rt.curiosity.mark_explored(rt.loop.ts)
+        # NO _record_s2 — substrate's autonomic scout is internal effort,
+        # не USER's cognitive task load. system2/cogload track user state
+        # only. Substrate's LLM cost tracked separately via Layer 2 energy.
     except Exception:
         pass

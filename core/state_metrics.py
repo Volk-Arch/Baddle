@@ -89,10 +89,24 @@ class HrvSurpriseTracker:
 
 
 # FocusResidue — cognitive-noise carry-over.
-FOCUS_DECAY_PER_SECOND = 0.05 / 60.0   # V1: −0.05 per minute of idle decay
-FOCUS_DISSONANCE_BUMP = 0.05           # one unresolved-dissonance event
-FOCUS_REGIME_SWITCH_BUMP = 0.15        # V1's mode-switch bump
-FOCUS_TASK_COST_SCALE = 0.5            # fraction of a task's cogload cost left
+FOCUS_DECAY_PER_SECOND = 0.05 / 60.0   # V1 default — -0.05 per model minute
+                                       # idle decay. Not magically tuned;
+                                       # the «overload» issue Igor caught
+                                       # was substrate-internal events
+                                       # leaking into user-state, not slow
+                                       # decay. See below — bumps now
+                                       # user-only, accumulation rare.
+FOCUS_DISSONANCE_BUMP = 0.05           # unused now — substrate's wave
+                                       # dissonance is internal-state, не
+                                       # user's cognitive load. Bump call
+                                       # removed in runtime.py.
+FOCUS_REGIME_SWITCH_BUMP = 0.15        # unused now — substrate's regime
+                                       # flicker is internal chem dynamic,
+                                       # NOT user's cognitive load. Bump
+                                       # call removed in sync_regime_watcher.
+FOCUS_TASK_COST_SCALE = 0.5            # V1 default — task completion's
+                                       # cognitive cost leaves residue.
+                                       # User-initiated → user-facing OK.
 
 
 class FocusResidue:

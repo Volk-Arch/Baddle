@@ -34,7 +34,9 @@ DEFAULT_EMA_ALPHA = 0.15
 
 # sync_regime transition requires N consecutive ticks observing the new
 # regime before flipping. ~1.6s @ 5Hz — kills FLOW↔PROTECT edge thrash
-# без noticeable lag in legitimate transitions.
+# без noticeable lag in legitimate transitions. (Was bumped к 60 ticks
+# к compensate for focus_residue leak от substrate-internal regime
+# switches, но проще убрать leak — Igor's paradigm catch 2026-05-18.)
 SYNC_REGIME_HYSTERESIS_TICKS = 8
 
 # named_state transition requires N consecutive ticks observing the new

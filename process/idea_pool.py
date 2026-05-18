@@ -174,7 +174,9 @@ def maybe_cultivate_autonomous(rt: "Runtime") -> None:
         )
         if "error" not in result:
             rt._last_idea_cultivation_ts = rt.loop.ts
-            rt._record_s2("idea_cultivation_autonomous")
+            # NO _record_s2 — autonomic idea cultivation is substrate's
+            # internal effort, not user cognitive load. См. Igor's catch
+            # 2026-05-18 about capacity_pressure being user-state.
     except Exception:
         pass
 
