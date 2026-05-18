@@ -336,13 +336,49 @@ def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
 
     Note: substrate's «task expectation» is NOT a separate field — it's
     chem[1] (5HT/hyst). RPE drives chem[0] (DA/gain) directly; biology
-    couplings propagate downstream. Read 5HT / DA value от chem array."""
+    couplings propagate downstream. Read 5HT / DA value от chem array.
+
+    `couplings` surfaces 4 key learned cross-couplings из substrate's
+    Hopfield matrix w[i,j] (core/couplings.py:biology_init). Hebbian
+    per-tick update shifts these toward substrate's lived experience —
+    initial mutual-inhibition defaults gradually adapt к the chem
+    patterns substrate experiences successfully. `delta` shows
+    deviation от the biology_init initial value, surfacing literal
+    «learning» в the chem couplings layer."""
+    cw = rt.substrate.couplings.w
+    # Biology_init defaults — same indices + signs as core/couplings.py
+    # biology_pairs (DA=0, 5HT=1, NE=2, ACh=3, GABA=4, valence=5,
+    # agency=6, burnout=7).
+    _SCALE = 0.3  # matches biology_init default scale
+    _INIT = {
+        "da_5ht":   -_SCALE,         # mutual inhibition (gain↔hyst)
+        "da_ne":    +_SCALE,         # catecholamine co-activation
+        "da_valence": +_SCALE * 0.3,  # motivation→affect
+        "burnout_da": -_SCALE * 0.4,  # exhaustion drains drive
+    }
+    pairs = {
+        "da_5ht":     (0, 1),
+        "da_ne":      (0, 2),
+        "da_valence": (0, 5),
+        "burnout_da": (7, 0),
+    }
+    couplings_out: dict = {}
+    for name, (i, j) in pairs.items():
+        if i < cw.shape[0] and j < cw.shape[1]:
+            current = float(cw[i, j])
+            delta = current - _INIT[name]
+            couplings_out[name] = {
+                "value": round(current, 4),
+                "init": round(_INIT[name], 4),
+                "delta": round(delta, 4),
+            }
     return {
         "autonomous_life": {
             "energy": round(float(rt.substrate.energy), 4),
             "valence": round(float(rt.substrate.valence), 4),
             "negative_rpe_streak": int(rt.substrate.negative_rpe_streak),
             "profile": dopamine_serotonin_profile(rt.loop.state),
+            "couplings": couplings_out,
         },
     }
 
