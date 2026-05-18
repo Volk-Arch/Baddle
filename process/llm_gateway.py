@@ -419,6 +419,8 @@ class LLMGateway:
         lang: str = "en",
         history: list[dict] | None = None,
         exclude_rag_node_ids: set[int] | None = None,
+        suppress_state_prefix: bool = False,
+        max_tokens_override: int | None = None,
     ) -> str:
         """Chat round. System prompt = base + state prefix + wave resonance
         (substrate's «что отозвалось») + optional graph RAG.
@@ -431,6 +433,17 @@ class LLMGateway:
         system prompt and the current user message. Session threading
         (Runtime._active_sessions) feeds это для multi-turn continuity;
         None = single-turn (autonomic callers: scout / pump / collapse).
+
+        `suppress_state_prefix` — drop the «You (Baddle) currently feel:
+        …» preamble + wave/RAG context. Structured-output callers
+        (cognitive_engine `_finalize`, `_tournament_pairwise`) need a
+        clean prompt — substrate state bleeding into the output (LLM
+        hallucinating «Substrate» as а thing к work with) is а real
+        leak observed на live tournament runs.
+
+        `max_tokens_override` — bypass `LLMConfig.max_tokens` для long-
+        form structured output (finalize_winner с pros/cons asks for
+        an essay, default budget truncates it).
         """
         # Layer 2 energy depletion (docs/substrate-autonomous-life.md) —
         # every LLM call costs energy. Push-based at the single network
@@ -509,10 +522,16 @@ class LLMGateway:
         else:
             state_intro = "You (Baddle) currently feel"
 
-        system = (
-            f"{directive}{system_prompt_base}\n\n"
-            f"{state_intro}: {prefix}.{wave_context}{rag_context}"
-        )
+        if suppress_state_prefix:
+            # Clean prompt — only directive + base. Drops state preamble +
+            # wave / RAG context. Use для structured-output calls (finalize,
+            # pairwise judge) where substrate-speak leaks into output.
+            system = f"{directive}{system_prompt_base}".strip()
+        else:
+            system = (
+                f"{directive}{system_prompt_base}\n\n"
+                f"{state_intro}: {prefix}.{wave_context}{rag_context}"
+            )
         # Expose last system prompt + diagnostic counts через runtime
         # (helps debugging RAG-injection efficacy). Trimmed к 4kB.
         try:
@@ -563,7 +582,8 @@ class LLMGateway:
         except Exception:
             pass
         return self._call_api(
-            messages, max_tokens=None, params_override=params_override,
+            messages, max_tokens=max_tokens_override,
+            params_override=params_override,
         )
 
     def chat_and_record(

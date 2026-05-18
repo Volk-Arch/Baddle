@@ -357,7 +357,10 @@ def api_think():
             )
             iters = result.get("iterations", 0)
             stop = result.get("stop_reason", "?")
-            conf = result.get("avg_confidence", 0.5)
+            # Surface the FINAL node's confidence (winner's own conf для
+            # tournament/race) — avg_confidence dilutes с neutral think
+            # byproducts. Falls back к avg if final_confidence missing.
+            conf = result.get("final_confidence", result.get("avg_confidence", 0.5))
             label = mode.label if mode is not None else mode_id
             response_text = (
                 f"◊ {label} · {iters} iter · stop:{stop} · conf:{conf}\n\n"

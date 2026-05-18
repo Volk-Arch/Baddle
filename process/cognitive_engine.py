@@ -349,6 +349,8 @@ def _tournament_pairwise(thought: Thought, runtime: Any) -> None:
                 user_message=prompt,
                 substrate=substrate, state=state,
                 graph=None, text_encoder=None,
+                suppress_state_prefix=True,
+                max_tokens_override=8,
             ).strip().upper()
         except Exception:
             continue
@@ -516,7 +518,12 @@ def _finalize(
             reverse=True,
         )
     top_k = ranked[:FINAL_SYNTHESIS_K]
-    # LLM compile pass — one call, returns a connected paragraph.
+    # LLM compile pass — one call, returns the structured answer. Uses
+    # `suppress_state_prefix=True` so substrate's «You feel: …» preamble
+    # doesn't leak into the user-facing output (was hallucinating
+    # «Substrate» as a thing к work with). Per-strategy max-token
+    # budget (winner / ranked get long-form budget — pros + cons + esse).
+    from process.modes import finalize_max_tokens
     try:
         bullets = "\n".join(f"{i + 1}. {n.text}" for i, n in enumerate(top_k))
         prompt = finalize_prompt(finalize_strategy, thought.query, bullets)
@@ -524,15 +531,27 @@ def _finalize(
             user_message=prompt,
             substrate=runtime.substrate, state=runtime.loop.state,
             graph=None, text_encoder=None,
+            suppress_state_prefix=True,
+            max_tokens_override=finalize_max_tokens(finalize_strategy),
         ).strip()
     except Exception:
         response = ""
     if response:
-        avg_conf = sum(n.confidence for n in top_k) / len(top_k)
+        # Confidence value:
+        #  - winner: use the winner's own confidence (top_k[0]) — user
+        #    sees how strongly substrate believes в the winner. Avg
+        #    across all options conflates winner с losers and gives
+        #    misleadingly low header value.
+        #  - others: avg of contributing nodes (substrate's overall
+        #    convergence на the answer set).
+        if finalize_strategy == "winner" and top_k:
+            final_conf = float(top_k[0].confidence)
+        else:
+            final_conf = sum(n.confidence for n in top_k) / len(top_k)
         final_id = runtime.text_encoder.to_graph_node(
             graph, response, node_type="synthesis",
             topic="final_synthesis",
-            confidence=max(0.5, avg_conf),
+            confidence=max(0.5, final_conf),
             extras={
                 "source_nodes": [n.id for n in top_k],
                 "query": thought.query,
@@ -657,6 +676,15 @@ def hybrid_think(
     thought.final_node_id, thought.final_text = _finalize(
         thought, runtime, finalize_strategy=finalize_strategy,
     )
+    # Expose the final node's confidence — for `winner` strategy this is
+    # the winning option's own confidence (более meaningful header than
+    # avg across all refinable nodes which dilutes with neutral think /
+    # elaborate byproducts).
+    final_node = runtime.graph.get_node(thought.final_node_id)
+    final_confidence = (
+        float(final_node.confidence)
+        if final_node is not None else thought.avg_confidence
+    )
     return {
         "query": query,
         "mode": mode.id if mode is not None else None,
@@ -667,5 +695,6 @@ def hybrid_think(
         "iterations": len(thought.history),
         "stop_reason": thought.stop_reason,
         "avg_confidence": round(thought.avg_confidence, 4),
+        "final_confidence": round(final_confidence, 4),
         "history": thought.history,
     }

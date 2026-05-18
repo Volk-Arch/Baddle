@@ -475,27 +475,51 @@ def seed_thought(mode: Mode, args: dict, runtime: Any):
 _FINALIZE_PROMPTS = {
     "compile": (
         'Запрос: «{query}»\n\n'
-        'Substrate проработал эти соображения:\n{bullets}\n\n'
+        'Эти соображения проработаны по теме:\n{bullets}\n\n'
         'Соедини их в финальный связный ответ на запрос. Один-два '
-        'абзаца, по существу, без преамбул и без нумерации.'
+        'абзаца, по существу, без преамбул и без нумерации. Отвечай '
+        'строго по запросу, не упоминай служебный контекст или '
+        'внутренние термины.'
     ),
     "ordered": (
         'Задача: «{query}»\n\n'
-        'Substrate проработал эти шаги (порядок важен):\n{bullets}\n\n'
+        'Шаги для выполнения (порядок важен):\n{bullets}\n\n'
         'Расположи их в правильной последовательности и опиши план '
-        'выполнения. Пронумерованным списком, по существу.'
+        'выполнения. Пронумерованным списком, по существу. Не упоминай '
+        'служебный контекст.'
     ),
     "ranked": (
         'Решение: «{query}»\n\n'
-        'Substrate проработал эти варианты / измерения:\n{bullets}\n\n'
+        'Варианты / измерения для ранжирования:\n{bullets}\n\n'
         'Расположи по важности (от наиболее значимого к наименее) и '
-        'обоснуй ранжирование. Пронумерованным списком.'
+        'обоснуй ранжирование каждой позиции. Пронумерованным списком. '
+        'Не упоминай служебный контекст.'
     ),
     "winner": (
-        'Выбор: «{query}»\n\n'
-        'Substrate сравнил эти варианты:\n{bullets}\n\n'
-        'Назови лучший вариант и кратко обоснуй выбор. Одним абзацем.'
+        'Сравнение вариантов: «{query}»\n\n'
+        'Варианты:\n{bullets}\n\n'
+        'Дай подробное эссе по такой структуре:\n'
+        '1. Для КАЖДОГО варианта: 2-3 плюса и 2-3 минуса (явно с '
+        '   заголовком варианта).\n'
+        '2. Краткое сравнение между собой по ключевым критериям.\n'
+        '3. **Победитель:** один вариант + развёрнутое обоснование '
+        '   почему он выиграл (3-5 предложений).\n\n'
+        'Структурированно, с заголовками, не одним абзацем. Отвечай '
+        'строго по вариантам, не упоминай служебный контекст или '
+        'внутренние термины.'
     ),
+}
+
+
+# Per-strategy max-token budget — winner / ranked / ordered want long-
+# form structured output (pros+cons+comparison would get truncated under
+# the default chat budget). LLMConfig.max_tokens (~512) is sized для chat
+# replies, не essays.
+FINALIZE_MAX_TOKENS = {
+    "compile": 1500,
+    "ordered": 2000,
+    "ranked": 2000,
+    "winner": 3000,
 }
 
 
@@ -503,3 +527,8 @@ def finalize_prompt(strategy: str, query: str, bullets: str) -> str:
     """Render the finalize LLM prompt по strategy. Falls back к compile."""
     template = _FINALIZE_PROMPTS.get(strategy) or _FINALIZE_PROMPTS["compile"]
     return template.format(query=query, bullets=bullets)
+
+
+def finalize_max_tokens(strategy: str) -> int:
+    """Per-strategy max-token budget. Falls back к compile."""
+    return FINALIZE_MAX_TOKENS.get(strategy, FINALIZE_MAX_TOKENS["compile"])
