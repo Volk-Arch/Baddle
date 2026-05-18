@@ -415,12 +415,18 @@ def api_intent():
     )
     if tool is None or not tool.mode_id:
         return jsonify({"mode_id": None})
+    from process.intent_router import missing_required_fields
+    missing = missing_required_fields(tool, args)
     return jsonify({
         "mode_id": tool.mode_id,
         "label": tool.label,
         "intro": tool.intro,
         "args": args,
         "args_schema": [f.to_dict() for f in tool.args_schema],
+        # Missing required fields — UI surfaces these so user fills them
+        # via the form (substrate's «ask when uncertain» — refuses к fire
+        # с insufficient input).
+        "missing_required": missing,
     })
 
 

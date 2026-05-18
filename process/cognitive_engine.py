@@ -706,6 +706,15 @@ def hybrid_think(
         float(final_node.confidence)
         if final_node is not None else thought.avg_confidence
     )
+    # Reward Prediction Error — substrate's mood reacts к task outcome.
+    # Successful convergence (high final conf + early stop) → valence
+    # bump (positive «удовлетворение от хорошо проделанной работы»).
+    # Max-iter без convergence → mild drop (frustration). Bumps the
+    # AR(1) valence directly; mood weather integrates over future ticks.
+    rpe = _task_rpe(final_confidence, thought.stop_reason)
+    if rpe != 0.0:
+        new_val = max(-1.0, min(1.0, runtime.substrate.valence + rpe))
+        runtime.substrate.valence = new_val
     return {
         "query": query,
         "mode": mode.id if mode is not None else None,
@@ -717,5 +726,41 @@ def hybrid_think(
         "stop_reason": thought.stop_reason,
         "avg_confidence": round(thought.avg_confidence, 4),
         "final_confidence": round(final_confidence, 4),
+        "rpe": round(rpe, 4),
         "history": thought.history,
     }
+
+
+def _task_rpe(final_confidence: float, stop_reason: str) -> float:
+    """Reward Prediction Error от task outcome — drives valence bump.
+
+    Substrate's hedonic response к а completed convergence run.
+    Positive RPE = «удовлетворение» (good convergence, high conviction);
+    negative RPE = «фрустрация» (substrate didn't settle на anything
+    confident). Cumulative effect через AR(1) valence — many good
+    tasks → substrate's mood lifts, many failed → mood dips.
+
+    Calibration — values are SMALL (within ±0.15) so single task
+    doesn't dominate the AR(1) drift; long-run substrate mood reflects
+    overall task-quality history.
+    """
+    # Belief-strength component — positive когда substrate ended
+    # с conviction, negative когда everything stayed neutral.
+    if final_confidence >= 0.7:
+        belief = 0.10
+    elif final_confidence >= 0.55:
+        belief = 0.05
+    elif final_confidence >= 0.45:
+        belief = 0.0
+    elif final_confidence >= 0.3:
+        belief = -0.03
+    else:
+        belief = -0.08
+    # Convergence-quality bonus / penalty
+    if stop_reason == "confidence_converged":
+        bonus = 0.05
+    elif stop_reason == "max_iter":
+        bonus = -0.05
+    else:
+        bonus = 0.0
+    return belief + bonus

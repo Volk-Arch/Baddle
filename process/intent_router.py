@@ -221,6 +221,33 @@ def pick_mode_with_args(
     return tool, prefill_args(tool, text)
 
 
+def missing_required_fields(tool: Tool, args: dict) -> list[str]:
+    """Return field names that are required но missing/empty in args.
+
+    Drives the «ask when uncertain» UX: when intent classifier picks a
+    mode but the user's text didn't supply enough к fire it (e.g.
+    tournament without options, dispute without positions), surface
+    the gap so substrate can ask the user к fill в в the confirmation
+    form — instead of firing с garbage / hallucinating defaults.
+    """
+    missing: list[str] = []
+    for spec in tool.args_schema:
+        if not spec.required:
+            continue
+        v = args.get(spec.name)
+        if v is None:
+            missing.append(spec.name)
+            continue
+        if isinstance(v, str) and not v.strip():
+            missing.append(spec.name)
+        elif isinstance(v, list):
+            min_items = spec.min_items or 1
+            non_empty = [x for x in v if x and str(x).strip()]
+            if len(non_empty) < min_items:
+                missing.append(spec.name)
+    return missing
+
+
 # ── LLM intent classification fallback ──────────────────────────────────
 
 

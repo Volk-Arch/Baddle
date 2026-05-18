@@ -1423,6 +1423,8 @@ class Runtime:
             "final_text": result["final_text"],
             "iterations": result["iterations"],
             "stop_reason": result["stop_reason"],
+            "rpe": result.get("rpe", 0.0),
+            "final_confidence": result.get("final_confidence"),
         })
         return result
 

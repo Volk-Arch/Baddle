@@ -2571,6 +2571,33 @@ async function submitModeForm() {
   const modeId = form.dataset.modeId;
   if (!modeId) return;
   const args = collectModeArgs(modeId);
+  // Client-side validation — required fields filled, list fields meet
+  // min_items. Mirrors server's missing_required_fields() check; gives
+  // immediate feedback before burning an LLM call.
+  const mode = _modesCache && _modesCache[modeId];
+  if (mode) {
+    const missing = [];
+    for (const spec of (mode.args_schema || [])) {
+      if (!spec.required) continue;
+      const v = args[spec.name];
+      if (v == null || (typeof v === 'string' && !v.trim())) {
+        missing.push(spec.label);
+        continue;
+      }
+      if (Array.isArray(v)) {
+        const minItems = spec.min_items || 1;
+        const nonEmpty = v.filter(x => x && String(x).trim());
+        if (nonEmpty.length < minItems) {
+          missing.push(`${spec.label} (≥${minItems})`);
+        }
+      }
+    }
+    if (missing.length > 0) {
+      status.textContent = `⚠ заполни: ${missing.join(', ')}`;
+      status.className = 'muted mode-form-status is-error';
+      return;
+    }
+  }
   status.textContent = '◊ substrate converges...';
   status.className = 'muted mode-form-status is-running';
   try {
@@ -2637,6 +2664,8 @@ function showDetectBanner(intent) {
   const banner = document.getElementById('mode-detect-banner');
   const modeEl = document.getElementById('mode-detect-mode');
   const argsEl = document.getElementById('mode-detect-args');
+  const confirmBtn = document.getElementById('mode-detect-confirm');
+  const editBtn = document.getElementById('mode-detect-edit');
   if (!banner || !modeEl || !argsEl) return;
   _pendingDetect = intent;
   modeEl.textContent = intent.label || intent.mode_id;
@@ -2647,7 +2676,24 @@ function showDetectBanner(intent) {
     if (Array.isArray(v)) argParts.push(`${k}=[${v.length}]`);
     else if (typeof v === 'string' && v) argParts.push(`${k}: ${v.slice(0, 40)}${v.length > 40 ? '...' : ''}`);
   }
-  argsEl.textContent = argParts.length ? '· ' + argParts.join(' · ') : '';
+  // Ask-when-uncertain — surface missing required fields (substrate
+  // refuses к fire с insufficient input; user fills via form).
+  const missing = intent.missing_required || [];
+  if (missing.length > 0) {
+    argsEl.textContent = `· не хватает: ${missing.join(', ')}`;
+    if (confirmBtn) {
+      confirmBtn.textContent = 'Заполнить';
+      confirmBtn.dataset.needsFill = '1';
+    }
+    if (editBtn) editBtn.hidden = true;  // form is the only path
+  } else {
+    argsEl.textContent = argParts.length ? '· ' + argParts.join(' · ') : '';
+    if (confirmBtn) {
+      confirmBtn.textContent = 'Запустить';
+      confirmBtn.dataset.needsFill = '0';
+    }
+    if (editBtn) editBtn.hidden = false;
+  }
   banner.hidden = false;
 }
 
@@ -2659,6 +2705,13 @@ function hideDetectBanner() {
 
 async function confirmDetectedMode() {
   if (!_pendingDetect) return;
+  // Ask-when-uncertain — если required fields missing, hijack confirm
+  // к open the form instead of firing с garbage args.
+  const confirmBtn = document.getElementById('mode-detect-confirm');
+  if (confirmBtn && confirmBtn.dataset.needsFill === '1') {
+    editDetectedMode();
+    return;
+  }
   const {mode_id, args} = _pendingDetect;
   hideDetectBanner();
   // Fire /api/think directly with extracted args
