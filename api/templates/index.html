@@ -265,6 +265,11 @@
               <!-- Autonomous-life Layer 2+3 — substrate's own energy + mood weather. -->
               <span class="chip chip-state" id="chip-energy" title="energy — homeostatic reservoir [0..1]. Depletes per LLM call, recovers idle. Layer 2 of docs/substrate-autonomous-life.md">—</span>
               <span class="chip chip-state" id="chip-mood" title="mood — autonomous emotional weather (AR(1) drift, ~30min autocorrelation, slight + bias). Layer 3 of docs/substrate-autonomous-life.md">—</span>
+              <!-- DA × 5HT profile chip — Igor's external LLM design 2026-05-18.
+                   4 quadrants: Оптимист / Авантюрист / Консерватор / Пессимист.
+                   Также отвечает на «преобладают приоры или сенсорика?» — high
+                   5HT = priors layer, low 5HT = sensors layer. -->
+              <span class="chip chip-state" id="chip-profile" title="DA × 5HT profile — Оптимист (high DA+5HT, deep flow) · Авантюрист (high DA, low 5HT — risk + explore) · Консерватор (low DA, high 5HT — proven patterns) · Пессимист (low DA+5HT — pause / ask).">—</span>
               <!-- Capacity traffic-light — phys/affect/cogload dots; click → modal -->
               <span class="chip-capacity" id="chip-capacity" title="capacity_pressure — phys / affect / cogload load. Click for breakdown">
                 <span class="cap-label">cap</span>

@@ -38,6 +38,7 @@ from core.projections import (
     aperture_radians,
     balance,
     dmn_tpn_scale,
+    dopamine_serotonin_profile,
     engagement_scale,
     focus_scale,
     frequency_proximities,
@@ -341,6 +342,7 @@ def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
             "energy": round(float(rt.substrate.energy), 4),
             "valence": round(float(rt.substrate.valence), 4),
             "negative_rpe_streak": int(rt.substrate.negative_rpe_streak),
+            "profile": dopamine_serotonin_profile(rt.loop.state),
         },
     }
 

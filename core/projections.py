@@ -873,6 +873,56 @@ def substrate_llm_params(q_factor_value: float) -> dict:
     }
 
 
+def dopamine_serotonin_profile(state) -> dict:
+    """Substrate's DA × 5HT quadrant — 4 behavioural profiles.
+
+    Reads chem[0] (DA / gain) and chem[1] (5HT / hyst). Split each
+    axis at midpoint 0.5 → quadrant ∈ {optimist, adventurer,
+    conservative, pessimist}. Igor's external LLM design 2026-05-18:
+
+      High DA + High 5HT  → Оптимист       (motivated + confident — Flow)
+      High DA + Low 5HT   → Авантюрист     (motivated + uncertain — Risk)
+      Low DA + High 5HT   → Консерватор    (settled + confident — Stable)
+      Low DA + Low 5HT    → Пессимист      (no drive + doubting — Pause)
+
+    Also answers Igor's «преобладают приоры или сенсорика?» — high
+    5HT (chem[1]) means substrate's learned posteriors dominate (priors
+    layer), low 5HT means substrate listens к fresh sensors (likelihood
+    layer). Quadrant captures both belief AND motivation in one chip.
+
+    Returns {profile, profile_label_ru, da, _5ht, da_band, _5ht_band,
+    advice_ru} — full readout for state prefix + UI surfacing.
+    """
+    import numpy as _np
+    chem = _np.asarray(state.chem, dtype=float)
+    da = float(chem[0])
+    sht = float(chem[1])
+    midpoint = 0.5
+    da_high = da >= midpoint
+    sht_high = sht >= midpoint
+    if da_high and sht_high:
+        pid, label = "optimist", "Оптимист"
+        advice = "deep analysis, confident phrasing"
+    elif da_high and not sht_high:
+        pid, label = "adventurer", "Авантюрист"
+        advice = "risky associations, explore novelty"
+    elif not da_high and sht_high:
+        pid, label = "conservative", "Консерватор"
+        advice = "use proven patterns, structured reply"
+    else:
+        pid, label = "pessimist", "Пессимист"
+        advice = "pause, ask clarifying questions"
+    return {
+        "profile": pid,
+        "profile_label_ru": label,
+        "da": round(da, 4),
+        "_5ht": round(sht, 4),
+        "da_band": "high" if da_high else "low",
+        "_5ht_band": "high" if sht_high else "low",
+        "advice_ru": advice,
+    }
+
+
 def tempo_scale(frequency_prox: dict) -> dict | None:
     """HRV carrier balance → Стабильный темп ↔ Спайки (radar axis F).
 

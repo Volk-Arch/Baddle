@@ -139,6 +139,16 @@ def build_state_prefix(
         f"{(gaba_labels_ru if ru else gaba_labels_en)[gaba_band]}"
     )
 
+    # DA × 5HT profile — one-token behavioural quadrant. Subordinates the
+    # biology line above: LLM reads «режим: Оптимист» first и colours
+    # everything else accordingly. Igor's external LLM design 2026-05-18.
+    try:
+        from core.projections import dopamine_serotonin_profile
+        prof = dopamine_serotonin_profile(state)
+        profile_label = prof.get("profile_label_ru") if ru else prof.get("profile")
+    except Exception:
+        profile_label = None
+
     # ── Pull (direction vector — где substrate stремится) ─────────────────
     pull_parts: list[str] = []
 
@@ -229,9 +239,13 @@ def build_state_prefix(
     parts = [
         f"{_kw('where', 'где')}: {where}",
         f"{_kw('biology', 'нейрохимия')}: {biology}",
+    ]
+    if profile_label:
+        parts.append(f"{_kw('profile', 'режим')}: {profile_label}")
+    parts.extend([
         f"{_kw('pull', 'куда тянет')}: {pull_line}",
         f"{_kw('how', 'как отвечать')}: {posture}",
-    ]
+    ])
 
     if runtime is not None:
         # Recent recall mention (V1 A1 wave-overlay: «недавно всплыло»)

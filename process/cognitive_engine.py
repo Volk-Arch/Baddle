@@ -633,6 +633,12 @@ def hybrid_think(
         )
         thought = Thought(query=query, root_node_id=root_id, node_ids=[root_id])
 
+    # Snapshot pre-task state для multi-component reward vector
+    # (Igor 2026-05-18 external LLM design): R = ΔCoherence + ΔClarity
+    # − ΔEntropy. Substrate's «outcome vector», не scalar final_conf.
+    pre_coherence = _snapshot_coherence(runtime)
+    pre_entropy = _snapshot_posterior_entropy(runtime)
+
     # Mode opening — fixed action sequence перед plateau-driven loop.
     # Tournament's «pairwise» updates options' confidence; dispute's
     # «disputes» fires smartdc на каждой position. Other modes have
@@ -737,7 +743,22 @@ def hybrid_think(
         else -0.05 if thought.stop_reason == "max_iter"
         else 0.0
     )
-    rpe = (final_confidence - expected) + convergence_bonus
+    # Multi-component reward vector — substrate's «outcome» encoded
+    # как trajectory features (Igor's external LLM design):
+    #   ΔClarity   = final_confidence − initial belief (5HT before task)
+    #   ΔCoherence = wave_observer.coherence_R rise during task
+    #   ΔEntropy   = posterior kernel entropy increase (substrate's
+    #                «confusion gain» — penalty if substrate ends
+    #                less concentrated than it started)
+    delta_clarity = final_confidence - expected
+    post_coherence = _snapshot_coherence(runtime)
+    post_entropy = _snapshot_posterior_entropy(runtime)
+    delta_coherence = post_coherence - pre_coherence
+    delta_entropy = post_entropy - pre_entropy
+    # Combine. Weights = 1 / 1 / 1 — equal priors. Substrate-tunable
+    # later if data show one signal dominates.
+    reward = delta_clarity + delta_coherence - delta_entropy
+    rpe = reward + convergence_bonus
     # Negative RPE → anti-attractor learning. For each chem axis,
     # observe current state value — posteriors absorb it as «kernel
     # region к suppress». Anti-attractor will repel chem от this
@@ -806,5 +827,44 @@ def hybrid_think(
         "final_confidence": round(final_confidence, 4),
         "rpe": round(rpe, 4),
         "expected_5ht": round(expected, 4),
+        # Multi-component reward breakdown — surfaces substrate's reasoning
+        # behind its «good/bad task» judgment. UI can show ΔCoherence /
+        # ΔClarity / ΔEntropy separately.
+        "reward_vector": {
+            "delta_clarity": round(delta_clarity, 4),
+            "delta_coherence": round(delta_coherence, 4),
+            "delta_entropy": round(delta_entropy, 4),
+            "convergence_bonus": round(convergence_bonus, 4),
+        },
         "history": thought.history,
     }
+
+
+def _snapshot_coherence(runtime: Any) -> float:
+    """Current wave coherence (Kuramoto R on body + timewaves)."""
+    try:
+        hist = runtime.substrate.wave_observer._coh_history
+        if hist:
+            return float(hist[-1])
+    except Exception:
+        pass
+    return 0.0
+
+
+def _snapshot_posterior_entropy(runtime: Any) -> float:
+    """Mean inverse-confidence across chem-axis posteriors — substrate's
+    «уверенность distribution». Higher value = more spread / less
+    concentrated, used as ΔEntropy proxy в reward vector. Range [0, 1]."""
+    try:
+        from core.projections import posterior_confidence
+        from core.state_vector import CHEM_AXES
+        confs = [
+            posterior_confidence(runtime.substrate.posteriors.get(axis))
+            for axis in CHEM_AXES
+        ]
+        if not confs:
+            return 0.0
+        # Entropy proxy: 1 − mean(confidence). High concentration = low entropy.
+        return float(max(0.0, min(1.0, 1.0 - (sum(confs) / len(confs)))))
+    except Exception:
+        return 0.0

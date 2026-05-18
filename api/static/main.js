@@ -1221,6 +1221,19 @@ function drawAvatar(elapsed) {
     const mWord = mood < -0.2 ? 'хмуро' : mood > 0.2 ? 'ясно' : 'mood';
     _renderStripStateChip('chip-mood', mWord, (mood >= 0 ? '+' : '') + mood.toFixed(2), mBand);
   }
+  // DA × 5HT profile chip — Igor's external LLM design 2026-05-18.
+  // 4 quadrants color-mapped: Оптимист (high) · Авантюрист / Консерватор (mid)
+  // · Пессимист (low). Дополнительно отвечает на «приоры vs сенсорика».
+  if (al && al.profile && al.profile.profile_label_ru) {
+    const p = al.profile;
+    const pBand = (
+      p.profile === 'optimist' ? 'high' :
+      p.profile === 'pessimist' ? 'low' :
+      'mid'
+    );
+    _renderStripStateChip('chip-profile', p.profile_label_ru,
+      `${p.da_band[0]}DA·${p._5ht_band[0]}5HT`, pBand);
+  }
   // Capacity traffic-light dots
   _renderCapacityDots(avatarAnim.curCapacityPressure);
 }
