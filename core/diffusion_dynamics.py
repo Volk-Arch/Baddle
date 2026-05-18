@@ -63,6 +63,38 @@ _DEFAULT_BASELINE_CHEM = DEFAULT_BASELINE_CHEM
 _DEFAULT_BASELINE_AUX = DEFAULT_BASELINE_AUX
 
 
+def circadian_modulated_baseline(
+    circadian_phase: float, amplitude: float = 0.15,
+) -> np.ndarray:
+    """5-axis chem baseline modulated by circadian phase — substrate's «heart».
+
+    `circadian_phase` ∈ [0, 2π]: 0 = midnight, π = noon. Sourced от
+    `Substrate.timewaves.phases()[0]` (the slowest carrier).
+
+    Per-axis cosine modulation centered on time-of-day peaks (24h cycle):
+      gain (DA, drive)         peaks ~9am  — morning engagement
+      hyst (5HT, stability)    peaks ~8pm  — evening grounding
+      aperture (NE, arousal)   peaks ~1pm  — midday alertness
+      plasticity (ACh, learn)  peaks ~11am — late-morning learning
+      damping (GABA, recovery) peaks ~11pm — night quiet
+
+    Each axis: `0.5 + amplitude × cos(2π × (hour - peak_hour) / 24)`.
+    Default amplitude=0.15 keeps все axes in `[0.35, 0.65]` healthy
+    corridor — gentle modulation, not extreme. Substrate's chemistry
+    drifts с daily cycle even без user/sensor input.
+
+    Per docs/substrate-autonomous-life.md (Option A): substrate's
+    «internal driver / heart» = circadian phase. Time becomes substrate's
+    biology, not just a label.
+    """
+    hour = (float(circadian_phase) / (2 * math.pi)) * 24.0 % 24.0
+    peaks = (9.0, 20.0, 13.0, 11.0, 23.0)  # gain, hyst, aperture, plasticity, damping
+    return np.array([
+        0.5 + amplitude * math.cos(2 * math.pi * (hour - peak) / 24.0)
+        for peak in peaks
+    ], dtype=float)
+
+
 def denoising_step(
     state: StateVector,
     posteriors: dict | None = None,

@@ -115,6 +115,20 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
       composes projections that may rewrite в workstream c.5.
 
 ## Foundational / long-term (paradigm work)
+- [ ] **Substrate autonomous-life Layers 2+3** — Layer 1 shipped
+      2026-05-17 (circadian baseline modulation, `core/diffusion_dynamics.
+      circadian_modulated_baseline`). Substrate's chem наконец cycles
+      с time-of-day even без user/sensor input — drive↑ morning, calm
+      ↑ evening, recovery↑ night. Spec в `docs/substrate-autonomous-
+      life.md`. Remaining (when needed):
+      - **Layer 2 — homeostatic energy reservoir.** Track «energy»
+        variable depleting с LLM calls / chat / scout fires; recovers
+        в idle. Low energy → push к burnout corridor; high → push к
+        flow/explore. Substrate gets «tired когда работает».
+      - **Layer 3 — emotional weather.** Valence axis time-correlated
+        random walk (autocorrelation ~30min). Slight positive bias.
+        Substrate has natural mood swings без причины — медленная
+        погода, не flickers.
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).

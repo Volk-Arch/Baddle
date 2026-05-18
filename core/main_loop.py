@@ -20,7 +20,7 @@ import numpy as np
 from sensors.pipeline import update_posteriors_from_stream
 from sensors.stream import SensorStream
 
-from .diffusion_dynamics import denoising_step
+from .diffusion_dynamics import circadian_modulated_baseline, denoising_step
 from .phase_dynamics import evolve_body_phases
 from .soul import Substrate
 from .state_vector import StateVector
@@ -104,14 +104,21 @@ class MainLoop:
             bias_force = self.counter_wave_layer.bias_offset()
             self.counter_wave_layer.tick()
 
-        # 4. Denoising step — chem + aux relax toward max-entropy baseline +
-        # posterior inhibition pushes away from kernel centres. Hopfield
-        # couplings dropped here — substrate's «free» chem dynamics no longer
-        # threaded через CouplingMatrix (see core/diffusion_dynamics.py).
+        # 4. Denoising step — chem + aux relax toward circadian-modulated
+        # baseline + posterior inhibition pushes away from kernel centres.
+        # Substrate's «heart» = circadian phase (Option A from docs/substrate-
+        # autonomous-life.md). Chemistry naturally cycles с time of day even
+        # без user/sensor input — morning drive, evening calm, night recovery.
+        try:
+            circ_phase = float(self.substrate.timewaves.phases()[0])
+            baseline_chem = circadian_modulated_baseline(circ_phase)
+        except Exception:
+            baseline_chem = None  # fallback к static 0.5 if timewaves broken
         self.state = denoising_step(
             self.state, self.substrate.posteriors,
             gamma=self.gamma, bias_force=bias_force,
             dt=dt, sigma=self.sigma_amp, rng=rng,
+            baseline_chem=baseline_chem,
         )
 
         # 5. Phase dynamics step — Kuramoto coupling + coherence-driven
