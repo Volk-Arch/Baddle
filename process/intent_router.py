@@ -77,12 +77,24 @@ def classify_intent(text: str) -> str:
 _VS_SPLIT = re.compile(r"\s+(?:vs\.?|против|или)\s+", re.IGNORECASE)
 _NUMBERED_LINE = re.compile(r"^\s*\d+[.\)]\s+", re.MULTILINE)
 
+# After a vs-split, the LAST piece often carries trailing context
+# («React vs Vue для нового проекта» → ["React", "Vue для нового
+# проекта"] but really the user means [«React», «Vue»] с context «для
+# нового проекта»). Heuristic: when other pieces are short option-like
+# tokens, strip a trailing context tail off the final piece if its
+# length-ratio exceeds threshold OR a context-marker word starts it.
+_CONTEXT_HEADS = (
+    "для ", "по ", "из ", "у ", "к ", "от ", "при ", "на ",
+    "in ", "for ", "of ", "as ", "with ",
+)
+
 
 def _split_list(text: str) -> list[str]:
     """Heuristic split of raw text into list items.
 
     Tries (in order): numbered lines (1. X / 1) X) → newlines с bullets →
-    vs/против/или splits → comma split. Returns trimmed non-empty items.
+    vs/против/или splits с trailing-context trim → comma split. Returns
+    trimmed non-empty items.
     """
     s = text.strip()
     if not s:
@@ -101,6 +113,27 @@ def _split_list(text: str) -> list[str]:
     if _VS_SPLIT.search(s):
         items = [p.strip() for p in _VS_SPLIT.split(s) if p.strip()]
         if len(items) >= 2:
+            # Trim trailing context off the LAST piece if its word-count
+            # exceeds 2× the median of the others — likely «<option> для
+            # <context>» glued. Also strip when last piece starts с
+            # a context-head word (для / по / for / etc.).
+            if len(items) >= 2:
+                option_lens = [len(it.split()) for it in items[:-1]]
+                median_words = sorted(option_lens)[len(option_lens) // 2]
+                last_words = items[-1].split()
+                last_lower = items[-1].lower()
+                head_idx = -1
+                for i, w in enumerate(last_words):
+                    if i == 0:
+                        continue  # first word of last item IS the option
+                    rest = " ".join(last_words[i:]).lower() + " "
+                    if any(rest.startswith(h) for h in _CONTEXT_HEADS):
+                        head_idx = i
+                        break
+                if head_idx > 0:
+                    items[-1] = " ".join(last_words[:head_idx]).rstrip(",;:")
+                elif median_words >= 1 and len(last_words) > median_words * 2 + 1:
+                    items[-1] = " ".join(last_words[:median_words]).rstrip(",;:")
             return items
     # Bare commas — last resort (only if at least one comma present)
     if "," in s:
@@ -135,14 +168,29 @@ def prefill_args(tool: Tool, text: str) -> dict:
     Returns `{field_name: extracted_value}` only for fields где extraction
     succeeded. Missing fields = caller (UI confirmation form) prompts user.
 
-    Each field reads the WHOLE message — schemas are designed so one input
-    drives the primary field; list fields naturally split on punctuation.
+    Auto-extracted only:
+      - The PRIMARY field (mode's `primary_field`) — gets the whole text.
+      - The LIST field (mode's `list_field`) — `_split_list` heuristic.
+      - Numeric fields — first number from text.
+
+    Other text/textarea fields stay empty so they don't shadow the
+    primary с redundant duplicates (V1 had this bleed too — confused
+    LLM в downstream steps когда tournament's `criteria` echoed `topic`).
     """
     if not tool.args_schema:
         return {}
+    from process.modes import get_mode
+    mode = get_mode(tool.mode_id) if tool.mode_id else None
+    primary = mode.primary_field if mode else ""
+    list_field = mode.list_field if mode else None
     args: dict = {}
     for spec in tool.args_schema:
-        value = _extract_field(spec, text)
+        if spec.type == "list" or spec.type == "number":
+            value = _extract_field(spec, text)
+        elif spec.name == primary or spec.name == list_field:
+            value = _extract_field(spec, text)
+        else:
+            value = None  # secondary text/textarea → user fills explicitly
         if value is not None and value != "":
             args[spec.name] = value
     return args
@@ -151,14 +199,87 @@ def prefill_args(tool: Tool, text: str) -> dict:
 def pick_mode_with_args(
     text: str,
     loop_activations: dict[str, float] | None = None,
+    runtime: object | None = None,
 ) -> tuple[Tool | None, dict]:
     """One-shot mode classification + arg extraction.
 
     Returns `(tool, args)`. Tool is None когда no catalog match — caller
     falls back к plain chat. Args may be empty if extraction failed —
     UI confirmation form is the recovery path.
+
+    Rules-first: `pick_tool` keyword + state-affinity. When rules return
+    None AND `runtime` is given AND the text is non-trivial AND LLM is
+    reachable, ONE classify call asks the LLM к pick а mode (or «none»).
+    Single LLM call only on rules miss — cheap, не shadowing the fast
+    path. Substrate's energy reservoir absorbs the cost (Layer 2).
     """
     tool = pick_tool(text, loop_activations=loop_activations)
+    if tool is None and runtime is not None and _llm_classify_eligible(text):
+        tool = _llm_classify_mode(text, runtime)
     if tool is None:
         return None, {}
     return tool, prefill_args(tool, text)
+
+
+# ── LLM intent classification fallback ──────────────────────────────────
+
+
+_LLM_CLASSIFY_MIN_CHARS = 25  # too short → likely casual chat, skip LLM
+
+
+def _llm_classify_eligible(text: str) -> bool:
+    """Decide whether к spend an LLM call on intent classification.
+
+    Skip casual short messages («привет», «как дела?», «спасибо») —
+    these are conversational, никакой mode fit, LLM would return «none».
+    Threshold = 25 chars — slightly above casual length, captures most
+    real research-mode queries.
+    """
+    return len((text or "").strip()) >= _LLM_CLASSIFY_MIN_CHARS
+
+
+def _llm_classify_mode(text: str, runtime: object) -> Tool | None:
+    """One LLM call к pick the best mode (or none) when rules миssed.
+
+    Builds a compact prompt listing all 11 modes by id + label + short
+    hint. LLM returns one word; matched к catalog → corresponding Tool;
+    «none» or no match → None.
+
+    Safe — any failure (LLM unreachable, network error, garbled output)
+    degrades к None и caller falls back к plain chat.
+    """
+    gateway = getattr(runtime, "llm_gateway", None)
+    substrate = getattr(runtime, "substrate", None)
+    loop = getattr(runtime, "loop", None)
+    if gateway is None or substrate is None or loop is None:
+        return None
+    # Build mode list — id + label + description shortened.
+    from process.modes import MODES
+    catalog_lines = [
+        f"  {m.id}: {m.label} — {m.description}"
+        for m in MODES
+    ]
+    prompt = (
+        'Выбери thinking-mode под запрос пользователя. Список (id: label — описание):\n'
+        + "\n".join(catalog_lines)
+        + '\n\nЗапрос: «' + text.strip() + '»\n\n'
+        'Ответь ОДНИМ словом — id режима из списка, или «none» если не подходит '
+        'ни один. Без пояснений, без кавычек.'
+    )
+    try:
+        response = gateway.chat(
+            user_message=prompt,
+            substrate=substrate,
+            state=loop.state,
+            graph=None,
+            text_encoder=None,
+        ).strip().lower()
+    except Exception:
+        return None
+    # Parse — take first token, strip punctuation.
+    token = re.split(r"[\s,.;:()«»\"']+", response, maxsplit=1)[0].strip()
+    if not token or token == "none":
+        return None
+    # Match к Tool by mode_id
+    from process.tools import get_tool
+    return get_tool(token)

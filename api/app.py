@@ -407,7 +407,9 @@ def api_intent():
         return jsonify({"mode_id": None})
     rt = get_runtime()
     loop_activations = getattr(rt, "_last_loop_activations", None)
-    tool, args = pick_mode_with_args(text, loop_activations=loop_activations)
+    tool, args = pick_mode_with_args(
+        text, loop_activations=loop_activations, runtime=rt,
+    )
     if tool is None or not tool.mode_id:
         return jsonify({"mode_id": None})
     return jsonify({
