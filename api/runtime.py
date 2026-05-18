@@ -143,6 +143,9 @@ class Runtime:
         # of graph; persisted in the bundle. Markov bigrams + episodic K-NN
         # for policy analysis. См. core/action_log.py.
         self.action_log = ActionLog()
+        # Mood-recovery cooldown counter (process/mood_recovery.py).
+        # Transient; не persisted.
+        self._last_mood_recovery_tick: int = -10**9
         self.text_encoder = TextEncoder()  # lazy model load
         self.counter_wave = CounterWaveLayer()
         self.dispatcher = Dispatcher(graph=self.graph)
@@ -1058,6 +1061,18 @@ class Runtime:
                         self._record_s1("spontaneous")
                 except Exception:
                     pass
+
+            # Mood-recovery loop (process/mood_recovery.py) — biological
+            # anti-depression behaviour. Когда chem[1] (5HT) sustained
+            # low, substrate self-soothes через spontaneous recall + DA
+            # bump. Cooldown-gated так it doesn't spam.
+            try:
+                from process.mood_recovery import maybe_fire_mood_recovery
+                rec = maybe_fire_mood_recovery(self)
+                if rec is not None:
+                    self._record_s1("mood_recovery")
+            except Exception:
+                pass
 
             # Time-keyed rhythmic «déjà vu» — graph nodes от similar
             # circadian/weekly point. Slower cadence (~30s @ 5Hz =

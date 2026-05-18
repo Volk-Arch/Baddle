@@ -109,6 +109,36 @@ def build_state_prefix(
 
     where = f"{_kw('mood', 'настроение')} {named_state(state)} · {bal_label} · {zone_label}"
 
+    # ── Biology readout — explicit chem axis state (DA / 5HT / NE / GABA)
+    # Substrate's behaviour is downstream of its chem; tell LLM literally
+    # what neurochemistry is doing right now. Confidence ≡ 5HT (hyst);
+    # drive/reward ≡ DA (gain); arousal ≡ NE (aperture); recovery ≡
+    # GABA (damping). Each axis ∈ [0.05, 1.45] — map к 3-band qualitative
+    # token so LLM can colour its tone (high 5HT = certain, low 5HT =
+    # doubting, etc.).
+    def _band(v: float, low: float, high: float) -> int:
+        if v < low: return 0
+        if v > high: return 2
+        return 1
+    da_band = _band(float(state.chem[0]), 0.4, 0.7)        # gain
+    sht_band = _band(float(state.chem[1]), 0.4, 0.7)       # hyst (5HT)
+    ne_band = _band(float(state.chem[2]), 0.4, 0.7)        # aperture
+    gaba_band = _band(float(state.chem[4]), 0.4, 0.7)      # damping
+    sht_labels_ru = ('сомневаюсь', 'обычно уверен', 'уверенно')
+    sht_labels_en = ('doubting', 'mildly certain', 'confident')
+    da_labels_ru = ('без подъёма', 'обычная драйв', 'на подъёме')
+    da_labels_en = ('low reward', 'normal drive', 'elevated drive')
+    ne_labels_ru = ('расслаблен', 'обычное возбуждение', 'возбуждён')
+    ne_labels_en = ('relaxed', 'normal arousal', 'aroused')
+    gaba_labels_ru = ('активен', 'обычное торможение', 'тормозит')
+    gaba_labels_en = ('активе', 'normal inhibition', 'inhibited')
+    biology = (
+        f"{(sht_labels_ru if ru else sht_labels_en)[sht_band]} · "
+        f"{(da_labels_ru if ru else da_labels_en)[da_band]} · "
+        f"{(ne_labels_ru if ru else ne_labels_en)[ne_band]} · "
+        f"{(gaba_labels_ru if ru else gaba_labels_en)[gaba_band]}"
+    )
+
     # ── Pull (direction vector — где substrate stремится) ─────────────────
     pull_parts: list[str] = []
 
@@ -198,6 +228,7 @@ def build_state_prefix(
     # ── Compose ──────────────────────────────────────────────────────────
     parts = [
         f"{_kw('where', 'где')}: {where}",
+        f"{_kw('biology', 'нейрохимия')}: {biology}",
         f"{_kw('pull', 'куда тянет')}: {pull_line}",
         f"{_kw('how', 'как отвечать')}: {posture}",
     ]
@@ -414,7 +445,7 @@ class LLMGateway:
         text_encoder: TextEncoder | None = None,
         rag_top_k: int = 3,
         rag_min_similarity: float = 0.4,
-        system_prompt_base: str = "You are Baddle, a resonance-aware companion.",
+        system_prompt_base: str | None = None,
         runtime: Any | None = None,
         lang: str = "en",
         history: list[dict] | None = None,
@@ -514,23 +545,44 @@ class LLMGateway:
         # Other models ignore the token.
         directive = "/no_think\n" if getattr(self.config, "no_think", False) else ""
 
-        # State context — first-person framing, иначе LLM atributes state к
-        # user. «Ты ощущаешь / You feel» makes baddle's substrate state
-        # explicit as ITS own.
+        # Substrate speaks ОТ своего состояния, not as «помощник для user».
+        # Drop the assistant framing entirely — substrate is the speaker.
+        # `system_prompt_base` left as а compatibility kwarg but unused
+        # for normal chat path; suppress_state_prefix callers (finalize /
+        # pairwise judge) get а bare structured-output instruction.
         if lang == "ru":
-            state_intro = "Ты (Baddle) сейчас ощущаешь себя так"
+            self_frame = (
+                "Это самоописание — твоё текущее состояние от первого лица. "
+                "Отвечай ИЗ этого состояния, как живой собеседник, который "
+                "так сейчас себя ощущает. Не играй роль помощника — "
+                "уверенность, тон, темп речи рождаются из твоей нейрохимии "
+                "ниже. Когда 5HT низкий — звучи менее уверенно, делай "
+                "оговорки. Когда DA на подъёме — формулируй ярче. "
+                "Не называй себя «Baddle» и не упоминай служебные термины."
+            )
+            self_state_intro = "Сейчас ты в этом состоянии"
         else:
-            state_intro = "You (Baddle) currently feel"
+            self_frame = (
+                "This is self-description — your current state in first "
+                "person. Reply FROM this state как a living interlocutor "
+                "who feels this way. Don't play assistant — confidence, "
+                "tone, pace come from your neurochemistry below. Low 5HT "
+                "→ less certain, more hedging. Elevated DA → brighter "
+                "phrasing. Don't refer к yourself as «Baddle» or mention "
+                "internal terms."
+            )
+            self_state_intro = "Current state"
 
         if suppress_state_prefix:
-            # Clean prompt — only directive + base. Drops state preamble +
-            # wave / RAG context. Use для structured-output calls (finalize,
-            # pairwise judge) where substrate-speak leaks into output.
-            system = f"{directive}{system_prompt_base}".strip()
+            # Structured-output call — bare task prompt only (used by
+            # finalize / pairwise judge where substrate-speak would
+            # contaminate the user-facing output).
+            base = system_prompt_base or ""
+            system = f"{directive}{base}".strip()
         else:
             system = (
-                f"{directive}{system_prompt_base}\n\n"
-                f"{state_intro}: {prefix}.{wave_context}{rag_context}"
+                f"{directive}{self_frame}\n\n"
+                f"{self_state_intro}: {prefix}.{wave_context}{rag_context}"
             )
         # Expose last system prompt + diagnostic counts через runtime
         # (helps debugging RAG-injection efficacy). Trimmed к 4kB.

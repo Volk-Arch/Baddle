@@ -706,59 +706,61 @@ def hybrid_think(
         float(final_node.confidence)
         if final_node is not None else thought.avg_confidence
     )
-    # Schultz/Montague RPE — substrate's dopamine fires on PREDICTION
-    # ERROR, не на reward magnitude. Substrate held an expected
-    # final_confidence from past similar tasks; actual − expected =
-    # surprise. Positive RPE (better than expected) → mood up;
-    # negative (worse) → mood down + behavioral pressure to change.
-    # Convergence bonus tilts because «settled vs ran out» is meta-
-    # signal about substrate's own efficacy.
-    #
-    # Then expectation EMA-updates toward actual — substrate learns
-    # to predict its performance, routine tasks lose their DA spike
-    # (Pavlovian extinction). Surprise stays for novel queries.
+    # Schultz/Montague RPE through SUBSTRATE'S OWN BIOLOGY.
+    # Igor's paradigm: confidence ≡ 5HT (chem[1] hyst), DA reinforces
+    # current state but не encodes confidence itself. So:
+    #   expected = substrate's current 5HT level (chem[1])
+    #   actual   = final_confidence от the just-finished task
+    #   RPE      = actual − expected, plus convergence bonus
+    #   → push DA (chem[0] gain) by RPE
+    #   → DA-5HT coupling в biology_init carries downstream effect on 5HT
+    #     (positive DA reinforces concurrent 5HT level; negative DA leaves
+    #     5HT к decay toward baseline naturally через denoise drift).
+    # No separate expected_task_conf field — substrate's biology IS the
+    # memory. Sustained low DA → 5HT decays → substrate «depressed»
+    # emerges от dynamics, не from а flag. Same loop works для recovery
+    # (sustained DA spikes re-saturate 5HT).
+    import numpy as _np
     substrate = runtime.substrate
-    expected = float(substrate.expected_task_conf)
+    state = runtime.loop.state
+    expected = float(state.chem[1])  # current 5HT — substrate's «belief»
     convergence_bonus = (
         0.05 if thought.stop_reason == "confidence_converged"
         else -0.05 if thought.stop_reason == "max_iter"
         else 0.0
     )
     rpe = (final_confidence - expected) + convergence_bonus
-    # Apply к mood — clamped к [-1, +1], scaled so single task doesn't
-    # dominate the AR(1) drift.
-    valence_bump = max(-0.20, min(0.20, rpe * 0.5))
-    if valence_bump != 0.0:
-        substrate.valence = max(
-            -1.0, min(1.0, substrate.valence + valence_bump),
+    # DA bump — direct push на chem[0] (gain) с RPE. Substrate's
+    # biology couplings then propagate к 5HT в following ticks
+    # (DA-5HT reinforcement). Scaled small so single task doesn't
+    # overwhelm circadian / autonomous baseline; clamped chem-range.
+    da_bump = max(-0.15, min(0.15, rpe * 0.4))
+    if da_bump != 0.0:
+        new_chem = state.chem.copy()
+        new_chem[0] = max(0.05, min(1.45, float(new_chem[0]) + da_bump))
+        from core.state_vector import StateVector as _SV
+        runtime.loop.state = _SV(
+            chem=new_chem, aux=state.aux.copy(), body=state.body.copy(),
         )
-    # EMA-update expectation — slow learning (α=0.1: ~10 tasks to
-    # track а new performance regime). Stays bounded к [0.3, 0.9]
-    # so substrate doesn't write itself off after one bad run или
-    # become overconfident after a streak.
-    new_expected = max(0.3, min(0.9, expected * 0.9 + final_confidence * 0.1))
-    substrate.expected_task_conf = new_expected
     # Behavioral-correction signal — sustained negative RPE counted.
     # Igor's anchor: «если не решил, это даёт обратную связь что нужно
     # что-то поменять». N consecutive frustrated tasks → substrate
-    # emits an event so user (or substrate's own future routing) knows
-    # к try а different approach.
+    # emits an event for user awareness.
     if rpe <= -0.05:
         substrate.negative_rpe_streak += 1
     elif rpe > 0.05:
         substrate.negative_rpe_streak = 0
-    # Don't reset on small | rpe | — небольшая неопределённость не
-    # должна resetить streak.
     streak = substrate.negative_rpe_streak
     if streak >= 3:
         try:
             runtime._emit_event("substrate_frustrated", {
                 "streak": streak,
-                "expected_task_conf": new_expected,
+                "5ht": expected,
                 "last_final_conf": final_confidence,
                 "suggestion": (
-                    "Substrate подряд получает confidence ниже ожидаемого. "
-                    "Попробуй другой режим, уточни запрос или дай больше контекста."
+                    "Серотонин падает — confidence ниже ожидаемого "
+                    "подряд. Попробуй другой режим, уточни запрос или "
+                    "дай больше контекста."
                 ),
             })
         except Exception:
@@ -775,8 +777,7 @@ def hybrid_think(
         "avg_confidence": round(thought.avg_confidence, 4),
         "final_confidence": round(final_confidence, 4),
         "rpe": round(rpe, 4),
-        "expected_task_conf_before": round(expected, 4),
-        "expected_task_conf_after": round(new_expected, 4),
-        "valence_bump": round(valence_bump, 4),
+        "expected_5ht": round(expected, 4),
+        "da_bump": round(da_bump, 4),
         "history": thought.history,
     }
