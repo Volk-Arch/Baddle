@@ -63,6 +63,21 @@
     <button class="tab" data-tab="metrics">Metrics</button>
   </nav>
 
+  <!-- Extended-metrics modal — alternative к Metrics tab walking.
+       Click ▾ detail в substrate-strip → full state breakdown popup. -->
+  <div id="metrics-detail-modal" class="modal" hidden>
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Substrate detail <span class="muted" id="metrics-detail-state" style="font-size:13px;font-weight:normal">—</span></h2>
+        <button id="metrics-detail-close" class="icon-btn" title="Close">✕</button>
+      </div>
+      <div id="metrics-detail-body" class="metrics-detail-body">
+        <div class="muted" style="padding:12px">Загружаем…</div>
+      </div>
+    </div>
+  </div>
+
   <!-- Wave-search modal — click a substrate chip → resonant artifacts.
        Substrate's «дай мне всё что я был в этом mood» surface. -->
   <div id="wave-search-modal" class="modal" hidden>
@@ -246,10 +261,18 @@
             <div class="strip-chip-row strip-chip-where">
               <span class="chip chip-state" id="chip-balance" title="balance = (DA · NE · ACh) / (5HT · GABA) · healthy corridor 0.5-1.5">—</span>
               <span class="chip chip-state" id="chip-valence" title="valence — emotional tone, -1..+1 (centered on 0.5 chem)">—</span>
-              <span class="chip chip-state" id="chip-coherence" title="coherence_R — Kuramoto order parameter over body + timewave phases (0=scattered, 1=locked)">—</span>
+              <span class="chip chip-state" id="chip-coherence" title="coherence_R — Kuramoto order parameter over body + timewave phases">—</span>
+              <!-- Capacity traffic-light — phys/affect/cogload dots; click → modal -->
+              <span class="chip-capacity" id="chip-capacity" title="capacity_pressure — phys / affect / cogload load. Click for breakdown">
+                <span class="cap-label">cap</span>
+                <span class="cap-dot" data-cap="phys"></span>
+                <span class="cap-dot" data-cap="affect"></span>
+                <span class="cap-dot" data-cap="cogload"></span>
+              </span>
+              <span class="strip-detail-toggle" id="strip-detail-toggle" title="Full state breakdown — все ключевые метрики в одном popup">▾ detail</span>
             </div>
             <!-- HOW — substrate's posture/voice (continuous ticker) -->
-            <div id="strip-meta" class="strip-meta" title="substrate's continuous coherence ticker — body+timewave Kuramoto sync (R ∈ [0,1])">◊ listening</div>
+            <div id="strip-meta" class="strip-meta" title="substrate's voice — convergence ticker, recall flash, posture">◊ listening</div>
           </div>
         </section>
 
