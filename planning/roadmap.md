@@ -9,7 +9,6 @@
 > 2. **[docs/substrate-surface-map.md](../docs/substrate-surface-map.md)**
 >    — inventory observable channels: 16 state_snapshot domains · 9
 >    emission kinds · 9 SSE events · UI surfaces · REST endpoints.
->    Используется для verification что всё работает после refactor.
 > 3. **[docs/architecture-rules.md](../docs/architecture-rules.md)** —
 >    10 «как делать» rules (anti-bloat, no procedural orchestration,
 >    substrate primitives instead of stored constants etc.).
@@ -17,27 +16,49 @@
 >    Wave → LLM → Wave → Human) + component responsibilities.
 > 5. **[docs/autonomy-framing.md](../docs/autonomy-framing.md)** —
 >    substrate's metrics = ITS state; user push = vector. Companion ≠
->    assistant. Why substrate sometimes сопротивляется.
+>    assistant.
 > 6. **[docs/protocol-vs-app.md](../docs/protocol-vs-app.md)** +
 >    **[docs/positioning.md](../docs/positioning.md)** — product
->    positioning (protocol surface vision · AGI/AHI complement framing).
+>    positioning.
 > 7. **[docs/wave-paradigm.md](../docs/wave-paradigm.md)** +
 >    **[docs/resonance-model.md](../docs/resonance-model.md)** —
 >    wave-organism paradigm detail.
 > 8. **[docs/diffusion-paradigm.md](../docs/diffusion-paradigm.md)** —
->    substrate as subtractive diffusion paradigm. **DONE 2026-05-16**:
->    chem evolution + posteriors + projections rewritten к kernel-bank-
->    derived fuzzy formulas; ~80 magic constants eliminated; Layer 3
->    anti-attractor retired. Read как paradigm reference + retrospective.
+>    subtractive diffusion paradigm reference + retrospective.
 > 9. **[docs/substrate-now.md](../docs/substrate-now.md)** — substrate
->    current state described через formulas (2026-05-16 synthesis).
->    «Каждая формула буквально описывает состояние». Read first для
->    understanding what substrate IS today.
+>    current state through formulas (2026-05-16 synthesis).
 > 10. **[docs/c8-health-checks.md](../docs/c8-health-checks.md)** —
->    post-rewrite paradigm verification (7/8 automated checks pass).
->
-> Read these первыми — потом roadmap внизу = pure action list над
-> stable conceptual foundation.
+>    post-rewrite paradigm verification.
+> 11. **[docs/substrate-autonomous-life.md](../docs/substrate-autonomous-life.md)**
+>     — Layers 1-3 + biology-emergent learning (DONE 2026-05-18).
+
+---
+
+# Next session — pick first
+
+UI redesign cluster (4 связных пункта из Igor's review 2026-05-18):
+
+- [ ] **UI cards в стиле V1** (Igor pt #2) — substrate-strip + chat-thread
+      + emissions cards redesign. V1 reference в `v1/templates/index.html`.
+      Coordinated work с пунктами ниже.
+- [ ] **Metrics tab redesign** (Igor pt #8) — убрать большинство с chat,
+      оставить пару важных; на metrics-вкладке min/max/dynamics
+      visualization, не plain числа.
+- [ ] **Phase cone V1-style** (Igor pt #9) — beautiful cone vis like V1
+      had. Reference: `v1/templates/index.html` cone-panel.
+- [ ] **Mode selector modal** (Igor pt #10) — V1-style всплывашка для
+      выбора thinking mode вместо текущей inline panel.
+
+Other from today's audit:
+
+- [ ] **valence dualism cleanup** — UI `chip-valence` reads `chem.aux[0]`
+      (substrate-internal Bayesian belief axis), separate от `chip-mood`
+      (`substrate.valence` Layer 3 AR(1)). Two different «valence»es
+      в UI — конфузия. Either rename one OR unify semantic.
+- [ ] **focus_residue conceptual review** — currently bumps only от
+      bump_task_cost (user-initiated). Может вообще не нужен как
+      отдельный scalar — derive от user's task completion rate
+      directly? Paradigm-deeper rethink.
 
 ---
 
@@ -57,80 +78,76 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 
 ## Active Candidates (new capability / adapter additions)
 - [ ] **Full goal/task system port от V1** — **unblocked 2026-05-16**
-      (diffusion paradigm landed; port в subtractive-frame compatible —
-      apply fuzzy-formula pattern для V1 contour defaults / anchors).
-      Substrate-aware match projections already ported (`4c948ff` —
-      fatigue / strain / bucket). Remaining V1 bits:
+      (diffusion landed; port в subtractive-frame compatible).
+      Substrate-aware match projections already ported (`4c948ff`).
+      Remaining V1 bits:
       - Tasks backlog (separate от goals) — categories + complexity bins
-        + per-category default contours (`v1/src/io/routes/tasks.py`)
+        + per-category default contours
       - Goal × task linking (task covers recurring + constraint
         simultaneously)
       - LLM-powered Power estimation («🤖 Оценить» button →
-        `/tasks/suggest-power` calls LLM для V/U + per-category
-        interest/contours suggestion)
+        `/tasks/suggest-power`)
       - Activity timeline + auto-task creation от activity events
-      - Tasks panel UI — see `v1/templates/index.html` line 514+ tasks-
-        panel as reference («Backlog задач» + category/complexity/
-        duration form + V/U/interest grid)
+      - Tasks panel UI (V1 reference: `index.html` line 514+)
       - effective_duration_minutes UI surfacing on goal cards
-      - Overrun calibration loop (V1 task_state_match.py bottom half) —
-        per-(category, bucket) posteriors; needs actual/estimated time
-        tracking
-- [ ] **V1-port #1 transfer/analogies + refine** — **unblocked
-      2026-05-16** (diffusion landed; chem-blend still incompatible с
-      single-resonator paradigm, port ONLY probe/score/refine pattern).
-      V1 `transfer/analogies.py` + `refine.py`: on sync deficit probes
-      user с analogy question, scores answer's resonance (embedding
-      cos-sim vs target-state seed). Refine reformulates rejected
-      responses. `/analogy/answer` endpoint + 16-question library.
-      **Drop chem-blend** (V2 single-resonator). Port probe/score/refine
-      mechanism — paradigm-neutral, useful for «sync deficit» recovery.
+      - Overrun calibration loop — per-(category, bucket) posteriors
+
+- [ ] **V1-port #1 transfer/analogies + refine** — port probe/score/
+      refine pattern from `v1/transfer/analogies.py`. **Drop chem-blend**
+      (V2 single-resonator). `/analogy/answer` endpoint + 16-question
+      library. Useful for «sync deficit» recovery.
+
 - [-] **F. Real Polar BLE** (~3-4ч, blocked: hardware) — Web Bluetooth
       page, RR intervals → `POST /api/sensor/hrv`, body[1] hr_phase
       real-time. Requires Polar device + permissions UX.
+
 - [ ] **G. Video / webcam input** (~6-8ч) — `getUserMedia({video})` →
-      cortical slot [19, 24) (reserved). Lightweight features
-      (brightness, motion, hue, edge density) → 5-d phases. Webcam tile
-      в Assistant tab (~120px corner).
+      cortical slot [19, 24) (reserved). Brightness / motion / hue / edge
+      density → 5-d phases. Webcam tile в Assistant tab (~120px corner).
+
 - [ ] **H. Daily summary / week trends** (~4-5ч · embodied diary) —
-      substrate's chem/posterior trajectory over days; daily chip
+      substrate's chem/posterior trajectory over days. Daily chip
       (balance avg), week sparklines, search by state.
-      Files: `api/runtime.py state_history buffer` + `/api/metrics/daily`
-      + Metrics-tab panel. Foundation для surfacing biological antenna.
-      Sub-task: port V1 `event_compressor.py` (port audit #6) для long-
-      term HRV/event stream compression — current `_recent_events`
+      Files: `api/runtime.py state_history buffer` + `/api/metrics/daily`.
+      Sub-task: port V1 `event_compressor.py` — current `_recent_events`
       capped к 100, недостаточно для week+ history.
-- [ ] **Multi-profile cognitive simulation** — **unblocked 2026-05-16**
-      (diffusion landed; per-profile setup = seed kernel banks с
-      profile-specific patterns). Composes existing Runtime — add
-      `BADDLE_PROFILE` env var к pick bundle, switcher в Settings modal.
-      Seed kernels (gain/plasticity high для «Творец», hyst/damping high
-      для «Аналитик» etc.). Comparative demo: same chat → different
-      substrate-modulated LLM params (via substrate_llm_params) per
-      profile.
+
+- [ ] **Multi-profile cognitive simulation** — **unblocked 2026-05-16**.
+      Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
+      bundle, switcher в Settings modal. Seed kernels (gain/plasticity
+      high для «Творец», hyst/damping high для «Аналитик»).
+
 - [ ] **Day planning surface** — V1's day-block planning (composes с
-      `capacity_pressure` + `dominant_loop` + `focus_residue`). Likely
-      merge с «Full goal/task port от V1» above — V1 routes share
-      `v1/src/io/routes/plans.py` + tasks.py. ⏸ Partially deferred —
-      composes projections that may rewrite в workstream c.5.
+      `capacity_pressure` + `dominant_loop` + `focus_residue`). Merge
+      candidates с «Full goal/task port» above.
 
 ## Foundational / long-term (paradigm work)
+
 - [x] **Substrate autonomous-life Layers 1+2+3 — DONE 2026-05-18.**
-      All three layers landed within 24h:
-      - **Layer 1** (`circadian_modulated_baseline`) — chem cycles
-        с time-of-day, 5 axis peaks (drive↑ morning, calm↑ evening,
-        recovery↑ night).
-      - **Layer 2** (`energy_baseline_offset` + `substrate.energy`) —
-        homeostatic energy reservoir. Depletes per LLM call
-        (push at `LLMGateway.chat`), recovers idle (per-tick в
-        `MainLoop.tick`). Calibration: 5 tasks (~15 LLM calls) →
-        energy ≈ 0.7 (tired, functional); 50 calls → burnout corridor.
-      - **Layer 3** (`valence_baseline_offset` + `substrate.valence`) —
-        emotional weather. AR(1) random walk, ~30min autocorrelation,
-        slight + bias.
-      Composite `autonomous_baseline(phase, energy, valence)` sums all
-      three. UI: `chip-energy` + `chip-mood` on substrate-strip.
-      Full spec в `docs/substrate-autonomous-life.md`.
+      circadian + energy + valence + ultradian + infradian = 5-layer
+      composite baseline. Substrate cycles + tires + drifts в mood
+      без user/sensor input. Spec: `docs/substrate-autonomous-life.md`.
+
+- [x] **V1 modes port — DONE 2026-05-18.** 11 thinking modes (skip 3
+      paradigm-redundant). Per-mode args_schema · FieldSpec · UI
+      confirmation flow с banner · per-mode pipelines (tournament
+      pairwise, dispute thesis/antithesis) · structured finalize
+      outputs (compile/ordered/ranked/winner/brainstorm/dialectic).
+
+- [x] **Biology-emergent task learning — DONE 2026-05-18.** Schultz/
+      Montague RPE: substrate predicts (chem[1] = 5HT), DA reinforces
+      via Hebbian, negative RPE absorbs into anti-attractor posterior.
+      No magic chem pushes. Self-improvement loop (introspection.py)
+      writes meta_reflections, future RAG retrieves naturally.
+      DA × 5HT profile readout (Оптимист/Авантюрист/Консерватор/
+      Пессимист) + chip + LLM context.
+
+- [x] **User vs substrate metric split — DONE 2026-05-18.**
+      capacity_pressure / focus_residue / system2 = USER state ONLY.
+      Substrate's autonomic activity (scout, pump, REM, mood_recovery,
+      introspection, wave_event probes) does NOT bump user metrics —
+      tracked separately via Layer 2 energy.
+
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
