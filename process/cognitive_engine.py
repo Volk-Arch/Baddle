@@ -276,6 +276,26 @@ def execute(
                 topic="creative_seed",
                 extras={"via": "creative_seed", "source": "spontaneous_recall"},
             ))
+    elif action == "pairwise":
+        # Tournament mode opening — pairwise LLM-judge compare of all
+        # option-children, bayes_update each per win-rate. V1's
+        # «execute_tournament» port — ranking signal lives on options'
+        # confidence so finalize_winner picks meaningfully.
+        _tournament_pairwise(thought, runtime)
+    elif action == "disputes":
+        # Dispute mode opening — smartdc on each position-child, so
+        # each position gets its own thesis/antithesis/synthesis
+        # triangle before main loop. V1's «dialectic_flow» parity.
+        for nid in list(thought.node_ids):
+            node = graph.get_node(nid)
+            if node is None or node.extras.get("role") != "position":
+                continue
+            dc = smartdc(graph, encoder, gateway, substrate, state, nid)
+            if dc:
+                for key in ("thesis_id", "antithesis_id", "synthesis_id"):
+                    sid = dc.get(key)
+                    if sid is not None:
+                        new_ids.append(sid)
 
     thought.node_ids.extend(new_ids)
     return {
@@ -283,6 +303,76 @@ def execute(
         "target_node_id": target_id,
         "new_node_ids": new_ids,
     }
+
+
+def _tournament_pairwise(thought: Thought, runtime: Any) -> None:
+    """Pairwise option compare via LLM-judge. Updates each option's
+    confidence by win-rate (bayes_update supports=True for winners,
+    supports=False for losers; strength scales by win-rate). Cap N=5
+    options (10 pairs) к keep cost bounded — beyond that тournament
+    semantics break down anyway.
+    """
+    graph = runtime.graph
+    gateway = runtime.llm_gateway
+    substrate = runtime.substrate
+    state = runtime.loop.state
+    # Gather option-children
+    options = []
+    for nid in thought.node_ids:
+        n = graph.get_node(nid)
+        if n is not None and n.scope == "graph" and n.extras.get("role") == "option":
+            options.append(n)
+    if len(options) < 2:
+        return
+    options = options[:5]  # cost cap — N×(N-1)/2 LLM calls
+    # Optional criteria от root context
+    root = graph.get_node(thought.root_node_id)
+    criteria = ""
+    if root is not None:
+        ctx = root.extras.get("mode_context") if isinstance(root.extras, dict) else None
+        if isinstance(ctx, dict):
+            criteria = str(ctx.get("criteria") or "").strip()
+    # Run all pairs
+    wins: dict[int, int] = {opt.id: 0 for opt in options}
+    pairs = [(a, b) for i, a in enumerate(options) for b in options[i + 1:]]
+    for a, b in pairs:
+        prompt = f'Контекст: «{thought.query}».\n'
+        if criteria:
+            prompt += f'Критерии: {criteria}\n'
+        prompt += (
+            f'A. {a.text}\nB. {b.text}\n\n'
+            'Какой вариант лучше — A или B? Ответь ОДНОЙ буквой (A или B), '
+            'без пояснений и без кавычек.'
+        )
+        try:
+            response = gateway.chat(
+                user_message=prompt,
+                substrate=substrate, state=state,
+                graph=None, text_encoder=None,
+            ).strip().upper()
+        except Exception:
+            continue
+        # Take first letter (LLMs occasionally add «.», «:» or whitespace)
+        first = next((c for c in response if c.isalpha()), "")
+        if first == "A":
+            wins[a.id] += 1
+        elif first == "B":
+            wins[b.id] += 1
+        # else: parse failed — skip this pair
+    # Apply confidence updates по win-rate. n_competitors = N − 1.
+    n_competitors = len(options) - 1
+    for opt in options:
+        win_rate = wins[opt.id] / n_competitors
+        if win_rate >= 0.5:
+            # Winner — confidence boost proportional к dominance
+            graph.bayes_update(
+                opt.id, supports=True, strength=min(1.0, win_rate),
+            )
+        else:
+            # Loser — confidence drag proportional к loss rate
+            graph.bayes_update(
+                opt.id, supports=False, strength=min(1.0, 1.0 - win_rate),
+            )
 
 
 # ── Convergence — V1's confidence plateau ────────────────────────────────
@@ -310,8 +400,13 @@ def is_converged(thought: Thought, graph: ActionGraph) -> tuple[bool, str]:
     avg_conf = sum(n.confidence for n in nodes) / len(nodes)
     if avg_conf >= CONVERGENCE_THRESHOLD:
         return True, "confidence_converged"
+    # Stall counts ONLY the main-loop history — opening_actions (which
+    # may bump avg_confidence в one big step) shouldn't poison the
+    # plateau detector. Filter on iteration >= 0 (opening uses -1).
     history = [
-        h["avg_confidence"] for h in thought.history if "avg_confidence" in h
+        h["avg_confidence"]
+        for h in thought.history
+        if "avg_confidence" in h and h.get("iteration", 0) >= 0
     ]
     if len(history) < MIN_HISTORY_FOR_STALL:
         return False, ""
@@ -497,6 +592,34 @@ def hybrid_think(
             topic="think", confidence=0.5,
         )
         thought = Thought(query=query, root_node_id=root_id, node_ids=[root_id])
+
+    # Mode opening — fixed action sequence перед plateau-driven loop.
+    # Tournament's «pairwise» updates options' confidence; dispute's
+    # «disputes» fires smartdc на каждой position. Other modes have
+    # empty opening_actions и идут сразу в the generic loop.
+    if mode is not None and mode.opening_actions:
+        for opening_action in mode.opening_actions:
+            try:
+                info = execute(
+                    opening_action, thought, thought.root_node_id, runtime,
+                )
+            except Exception:
+                info = {"action": opening_action, "error": True}
+            thought.avg_confidence = _avg_confidence(thought, graph)
+            entry = {
+                "iteration": -1,         # opening phase, not counted к max_iter
+                "avg_confidence": round(thought.avg_confidence, 4),
+                "sync_regime": "OPENING",
+                "pattern_health": 1.0,
+                "mode_opening": True,
+                **info,
+            }
+            thought.history.append(entry)
+            if on_iteration is not None:
+                try:
+                    on_iteration(entry)
+                except Exception:
+                    pass
 
     for i in range(max(1, max_iter)):
         metrics = substrate_observe(runtime)

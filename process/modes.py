@@ -102,6 +102,12 @@ class Mode:
     finalize_strategy: str = "compile"
     affinity: tuple[tuple[str, float], ...] = ()
     intro: str = ""                          # short hint shown в UI
+    # Mode-specific opening — fixed action sequence fired ДО main plateau-
+    # driven loop. Empty for generic modes; tournament uses ("pairwise",),
+    # dispute uses ("disputes",) to drive their distinctive workflows
+    # (V1 had separate execute_mode_* functions; V2 expresses the same
+    # как а DATA recipe over the existing thought_tools dispatcher).
+    opening_actions: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         return {
@@ -117,6 +123,7 @@ class Mode:
             "finalize_strategy": self.finalize_strategy,
             "affinity": dict(self.affinity),
             "intro": self.intro,
+            "opening_actions": list(self.opening_actions),
         }
 
 
@@ -336,6 +343,10 @@ MODES: tuple[Mode, ...] = (
         finalize_strategy="winner",
         affinity=_AFF_DEEP,
         intro="Сравню варианты и выберу лучший.",
+        # Pairwise compare options перед generic loop — substrate's «judge»
+        # call ставит differential confidence on each option, finalize_winner
+        # picks max-conf c осмысленной reasoning.
+        opening_actions=("pairwise",),
     ),
 
     Mode(
@@ -359,6 +370,10 @@ MODES: tuple[Mode, ...] = (
         finalize_strategy="compile",
         affinity=_AFF_DEEP,
         intro="За и против, потом синтез.",
+        # Smartdc на каждой position-child заранее — каждая позиция получает
+        # свой thesis/antithesis/synthesis triangle (V1 dialectic_flow parity);
+        # finalize compiles вокруг всех positions.
+        opening_actions=("disputes",),
     ),
 )
 
