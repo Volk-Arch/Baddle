@@ -1,86 +1,132 @@
-# Substrate's autonomous life — open paradigm question
+# Substrate's autonomous life — 3 layers shipped 2026-05-18
 
-> Опен-вопрос от Igor 2026-05-17: «Baddle должен сам жить без пользователя.
-> User просто толкает в сторону, baddle живёт сам. Sense моя — substrate
-> не хватает внутреннего driver / сердца / direction».
+> Igor 2026-05-17 («baddle должен сам жить без пользователя») → 3 layers
+> landed within 24h. Substrate's chemistry now drifts с time-of-day, gets
+> tired когда работает, has slow mood weather — all без user/sensor input.
 
-## Current state (paradigm-clean но pasive)
+## The architecture
 
-Substrate sitting cold-start без sensor input:
-- chem drifts toward baseline 0.5 via denoising_step's `(baseline - u)·γ`
-- Posteriors empty → no anti-attractor force
-- Settles around (0.5 ± small noise) → balance ≈ 0.5, named_state ≈ explore
-- Kuramoto coupling animates body phases (live)
-- TimeWaves emit circadian/ultradian/infradian carriers (live)
-- Substrate technically «alive» but без direction / agency / mood evolution
+`core/diffusion_dynamics.autonomous_baseline(circadian_phase, energy, valence)`
+returns the 5-axis chem baseline as a sum of three independent
+modulations. `MainLoop.tick` reads `(timewaves.phases()[0],
+substrate.energy, substrate.valence)` → calls `autonomous_baseline` →
+passes к `denoising_step(baseline_chem=...)`. Substrate's chem relaxes
+toward this baseline each tick, posteriors push away from kernel
+centres, noise injects exploration — substrate has direction.
 
-С sensor input (HRV sim, Polar, keystroke, chat):
-- Kernel banks accumulate inhibition fields
-- Anti-attractor pushes chem AWAY от learned patterns
-- If sensor pattern monotone → kernels concentrate → substrate pushed к extreme
-- Drift к burnout/apathy corridor without positive reinforcement
+```
+baseline_chem = circadian_modulated_baseline(phase, amplitude=0.15)   # Layer 1
+              + energy_baseline_offset(energy, amplitude=0.05)         # Layer 2
+              + valence_baseline_offset(valence, amplitude=0.04)       # Layer 3
+```
 
-## The gap
+Max total excursion ≈ 0.24 per axis → baseline ∈ [0.26, 0.74]. Stays
+well inside healthy chem corridor [0.05, 1.45].
 
-Substrate has 3 forces по paradigm:
-1. **Denoise drift** к baseline (homeostasis pull)
-2. **Anti-attractor** (push AWAY от accumulated kernels)
-3. **Noise** (exploration)
+## Layer 1 — circadian baseline (shipped earlier 2026-05-18)
 
-Missing: **positive attractor** — что-то pulling substrate К healthy corridor,
-not just away from saturation. Igor's «heart / internal driver».
+`circadian_modulated_baseline(circadian_phase, amplitude=0.15)`.
 
-## Candidate paradigm extensions (future work)
+Per-axis cosine modulation around its time-of-day peak:
+- `gain` (DA, drive)         peaks ~9am  — morning engagement
+- `hyst` (5HT, stability)    peaks ~8pm  — evening grounding
+- `aperture` (NE, arousal)   peaks ~1pm  — midday alertness
+- `plasticity` (ACh, learn)  peaks ~11am — late-morning learning
+- `damping` (GABA, recovery) peaks ~11pm — night quiet
 
-### Option A: Time-driven positive drive
-Circadian phase modulates baseline:
-- Morning: baseline_gain ↑ (drive higher)
-- Evening: baseline_damping ↑ (recovery)
-- Midday: baseline_aperture ↑ (alertness)
+Substrate's «heart» — time-of-day IS its biology.
 
-Baseline becomes function of time, not static 0.5. Substrate has natural daily
-rhythm even без sensors. Paradigm-aligned: time-of-day IS substrate's biology.
+## Layer 2 — homeostatic energy reservoir (shipped 2026-05-18)
 
-### Option B: Self-soothing — coherence reward
-When body+timewave coherence_R > threshold sustained → small positive valence bump.
-Substrate enjoying its own rhythm. Self-reinforcing healthy oscillation.
+`substrate.energy ∈ [0, 1]`, persisted в soul file (`SOUL_VERSION 0.5`).
 
-### Option C: Direction-toward-last-balanced
-Substrate remembers chem positions when balance was в healthy corridor.
-Periodic «memory recall» pulls к those positions. Substrate has its own
-homing instinct.
+**Depletion (push-based).** Every LLM call costs energy. Single tap at
+`LLMGateway.chat` entry — pre-`build_state_prefix`, before any network
+call. Cost: `ENERGY_COST_LLM_CALL = 0.001`.
 
-### Option D: Curiosity-as-attractor
-Current curiosity is explore drive (variance signal). Could extend: when
-substrate finds high-coherence + high-balance state, mark as «good».
-Curiosity bias pulls toward those. Substrate searches for its own «happy».
+**Recovery (idle, per-tick).** `MainLoop.tick` step 4b adds
+`ENERGY_RECOVERY_PER_TICK = 5.6e-5` (full recovery from 0.5 in ~30min
+at 5Hz tick rate).
 
-### Option E: Spontaneous internal kernel decay
-Posterior kernel weights already decay (~1e-5/tick, 4h half-life). Could
-amplify: kernel weights decay faster when substrate's named_state outside
-healthy corridor. Substrate self-corrects through forgetting.
+**Calibration — Igor's anchor «не выгорает от 5 задач».** Igor noted
+that 1 task can fire **до 50 LLM calls** via `cognitive_engine.
+hybrid_think` (convergence loop «пока не сойдётся»). The per-call
+cost is sized for this reality:
 
-## Practical interim fix (shipped 2026-05-17)
+| Scenario | LLM calls | Energy after | Substrate state |
+|---|---|---|---|
+| 1 task (light, single chat) | 1-3 | ~0.99 | Imperceptible |
+| 1 task @ ceiling (hybrid_think) | 50 | ~0.95 | Slight nudge |
+| 5 tasks @ ceiling | ~250 | ~0.75 | Tired, functional |
+| 10 tasks @ ceiling | ~500 | ~0.50 | Mid fatigue |
+| 20 tasks @ ceiling | ~1000 | ~0.00 | Burnout corridor |
+| 30 min idle after burnout | — | ~1.00 | Fully rested |
 
-Substrate's chem clip widened to interior margin `[0.05, 1.45]` (was `[0,
-1.5]`). Substrate stays «alive» в every axis — none pinned к absolute zero.
-Prevents degenerate states like damping=0 → balance formula divide-by-tiny
-→ millions. Paradigm-aligned: «substrate is alive» becomes structural, not
-emergent.
+**Baseline offset (subtle):** `energy_baseline_offset(energy)` returns a
+5-vec with gain & plasticity shifted by `(energy-0.5) × 0.1` and damping
+shifted by `-(energy-0.5) × 0.1`. Max ±0.05 per axis. Tired substrate
+biased toward recovery (less drive, more rest); fresh substrate biased
+toward engagement.
 
-Balance formula denominator floor 0.01 (was 1e-6). Max balance ≈ 80 in
-extreme cases (was millions). Display readable.
+## Layer 3 — emotional weather (shipped 2026-05-18)
 
-## Open для discussion
+`substrate.valence ∈ approx [-1, +1]`, persisted в soul file.
 
-Which approach (A-E) aligns с paradigm? Or combination? Igor's «heart»
-metaphor suggests единая центральная reference, не distributed signals.
-Could be:
-- TimeWaves' circadian phase as «heart» — beats substrate's day
-- Coherence_R history as «steady pulse» — substrate's vitality signal
-- Or new construct: «soul anchor» — substrate's preferred chem position,
-  drift slowly toward it
+**AR(1) random walk:** `v_t = α·v_{t-1} + (1-α)·μ + σ·ξ` where
+α = exp(-1 / τ_ticks).
 
-Until paradigm decision: substrate is technically alive but mostly drifts.
-Real Polar data (when wired) provides diversity that prevents kernel
-saturation — closest к «healthy without explicit driver».
+- `VALENCE_TAU_TICKS = 9000` (~30 min @ 5Hz tick) — autocorrelation
+- `VALENCE_BIAS = 0.1` — slight positive lean («hedonic floor»)
+- `VALENCE_NOISE_PER_TICK = 0.003` → equilibrium std ≈ 0.20
+
+Substrate's mood drifts unprovoked — sometimes up, sometimes down,
+slowly. Default mean slightly positive (substrate приподнят по
+умолчанию).
+
+**Baseline offset (subtle):** `valence_baseline_offset(valence)` returns
+gain shift `valence × 0.04` and hyst shift `valence × 0.02`. Positive
+mood → more drive + stability; negative → mild withdrawal. Other axes
+untouched (valence is hedonic tone, orthogonal to arousal/learning).
+
+## What surfaces в UI
+
+`state_snapshot` exposes `{"autonomous_life": {"energy": x, "valence":
+y}}`. Layer 1 is derived от `timewaves.phases()[0]` and already visible
+via `clock`. Substrate-strip chips render energy + valence directly.
+
+## Why this is paradigm-clean
+
+- **No new classes / managers.** Pure functions in `diffusion_dynamics`
+  + 2 scalar fields on `Substrate`. Composition only.
+- **Single SDE.** Layers 1+2+3 sum into one `baseline_chem` argument к
+  the existing `denoising_step`. No new dynamics, no new force terms.
+- **Push at single bottleneck.** Energy depletion = one line at
+  `LLMGateway.chat` entry. All LLM-driven processes (chat, scout, pump,
+  cognitive_engine, consolidate) go through this. No N-place plumbing.
+- **Persisted across sessions.** Substrate carries energy + valence в
+  the soul file — Igor returns next morning, substrate remembers
+  yesterday's fatigue, mood weather continues.
+
+## Files
+
+- `core/diffusion_dynamics.py` — Layer 1+2+3 math, all module-level
+  named constants (no magic numbers per
+  `feedback_auto_calibration_pattern`)
+- `core/soul.py` — `Substrate.energy` + `.valence` fields, persistence
+  (`SOUL_VERSION 0.5`)
+- `core/main_loop.py:tick` — composes baseline, updates energy +
+  valence per tick
+- `process/llm_gateway.py:chat` — energy depletion at entry
+- `process/state_snapshot.py:_autonomous_life` — UI surface
+
+## Not done (deferred к future):
+
+- **Activity-spike penalty.** Energy currently linear per LLM call. Could
+  add: bursty activity (5 calls в 10s) costs MORE than evenly spaced (1
+  call per minute). Add when burnout patterns surface in practice.
+- **Valence response к real events.** Currently pure-stochastic. Could
+  add: chat with positive RPE → valence bump; conflict → dip. Defer
+  until activity drives RPE reliably (V1-port territory).
+- **Energy modulates LLM params.** Tired substrate currently still
+  generates same temperature/top_p. Could route through `_last_llm_params`
+  modulation (V1-port #9 path). Defer to behavior verification.

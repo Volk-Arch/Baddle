@@ -237,6 +237,69 @@ def test_denoising_relaxes_to_baseline_under_no_inhibition():
     assert np.all(np.abs(state.chem - 0.5) < 0.05)
 
 
+def test_energy_layer2_5_tasks_no_burnout():
+    """Layer 2 invariant — substrate не выгорает от 5 задач (Igor's anchor).
+
+    1 task = до 50 LLM calls (cognitive_engine.hybrid_think convergence
+    «пока не сойдётся»). 5 tasks at ceiling ≈ 250 depletions → energy
+    ≈ 0.75 (tired но functional). 20 tasks at ceiling drains к burnout.
+    """
+    from core.diffusion_dynamics import ENERGY_COST_LLM_CALL
+    from core.soul import Substrate
+    sub = Substrate.fresh(seed=0)
+    for _ in range(250):  # 5 tasks × 50 LLM calls (ceiling)
+        sub.energy = max(0.0, sub.energy - ENERGY_COST_LLM_CALL)
+    assert 0.6 < sub.energy < 0.85, (
+        f"5 tasks at ceiling — tired не burnout; got {sub.energy}"
+    )
+
+    # 20 tasks at ceiling (~1000 LLM calls) → burnout corridor
+    sub2 = Substrate.fresh(seed=0)
+    for _ in range(1000):
+        sub2.energy = max(0.0, sub2.energy - ENERGY_COST_LLM_CALL)
+    assert sub2.energy < 0.2, f"expected burnout corridor, got {sub2.energy}"
+
+
+def test_valence_layer3_ar1_drifts_to_bias():
+    """Layer 3 invariant — valence AR(1) drifts toward positive bias.
+
+    Math primitive guard: with noise off, deterministic AR(1) converges
+    к μ exponentially (rate 1/τ). After 5τ ticks should be within ~1%.
+    Stochastic check would need huge N (effective sample = N/τ); kept
+    out of the unit suite — live UI shows real valence drift.
+    """
+    from core.diffusion_dynamics import (
+        VALENCE_BIAS, VALENCE_TAU_TICKS, step_valence,
+    )
+    rng = np.random.default_rng(seed=0)
+    v = 0.0
+    for _ in range(int(5 * VALENCE_TAU_TICKS)):
+        v = step_valence(v, rng=rng, noise_per_tick=0.0)
+    # 5τ → 1 - e^-5 ≈ 0.993 of the way к μ
+    assert abs(v - VALENCE_BIAS) < 0.01, (
+        f"deterministic AR(1) should converge к bias; got {v}"
+    )
+
+
+def test_autonomous_baseline_composes_three_layers():
+    """Paradigm sanity — autonomous_baseline = circadian + energy + valence
+    offsets. High energy / positive valence biases gain UP from circadian
+    baseline; low energy / negative valence biases gain DOWN."""
+    from core.diffusion_dynamics import (
+        autonomous_baseline, circadian_modulated_baseline,
+    )
+    # Noon (circadian_phase = π → 12:00 in code's mapping)
+    phase = math.pi
+    pure = circadian_modulated_baseline(phase)
+    high = autonomous_baseline(phase, energy=1.0, valence=0.5)
+    low = autonomous_baseline(phase, energy=0.0, valence=-0.5)
+    # Gain (axis 0) should be higher under high energy / positive valence
+    assert high[0] > pure[0], f"high baseline gain {high[0]} should exceed pure {pure[0]}"
+    assert low[0] < pure[0], f"low baseline gain {low[0]} should be below pure {pure[0]}"
+    # Damping (axis 4) inverted — low energy → more damping (rest)
+    assert low[4] > high[4]
+
+
 def test_denoising_avoids_suppression_kernel():
     """Paradigm sanity — kernel at chem-axis position repels state away
     (anti-attractor by structure). Per docs/fep-subtractive-derivation.md

@@ -30,9 +30,18 @@ import numpy as np
 from adapters.text import TextEncoder
 from core.soul import Substrate
 from core.state_vector import StateVector
+from core.suppression_posterior import _SATURATION_ALPHA
 from memory.graph import ActionGraph, cosine_similarity
 
 from .llm_gateway import LLMGateway
+
+
+# `smartdc` Bayes-update calibration (paradigm-clean от saturation math).
+# Soft scaling so balanced syntheses still nudge confidence — was hard
+# `lean > 0.05 → strength = 1.0` gate that froze the cognitive_engine
+# loop on Qwen-style balanced output.
+_STDC_LEAN_FLOOR = _SATURATION_ALPHA / 4.0     # ≈ 0.008 — embedding noise
+_STDC_LEAN_SATURATION = _SATURATION_ALPHA * 6.0  # ≈ 0.20 — clear lean
 
 
 def _substrate_default_n(
@@ -322,17 +331,24 @@ def smartdc(
         # lean — synthesis leans toward thesis (+) or antithesis (−);
         # tension — thesis↔antithesis proximity (low = poles far apart =
         # deep disagreement). Both feed pump_bridge's quality metric.
-        result["lean"] = round(t_sim - a_sim, 4)
+        lean = round(t_sim - a_sim, 4)
+        result["lean"] = lean
         result["tension"] = round(
             cosine_similarity(t_emb, a_emb), 4,
         )
-        if t_sim > a_sim + 0.05:
-            graph.bayes_update(node_id, supports=True, strength=1.0)
-            result["leaning"] = "for"
-        elif a_sim > t_sim + 0.05:
-            graph.bayes_update(node_id, supports=False, strength=1.0)
-            result["leaning"] = "against"
-        # else: balanced — no update, leaning stays "neutral"
+        # Bayes update — strength scales с |lean| (soft signal). Earlier
+        # hard gate `|lean| > 0.05 → strength=1.0` killed convergence on
+        # balanced syntheses (Qwen's frequent output): no update fires →
+        # avg_confidence frozen → plateau triggers early. Soft scaling:
+        # tiny lean = tiny update, clear lean = full update. Below noise
+        # floor (`STDC_LEAN_FLOOR`) → no update (paradigm-correct «не
+        # уверен» response). Saturation at `STDC_LEAN_SATURATION` matches
+        # CLT-step scale.
+        if abs(lean) > _STDC_LEAN_FLOOR:
+            strength = min(1.0, abs(lean) / _STDC_LEAN_SATURATION)
+            graph.bayes_update(node_id, supports=(lean > 0), strength=strength)
+            result["leaning"] = "for" if lean > 0 else "against"
+        # else: balanced and below noise — no update, leaning stays "neutral"
     return result
 
 

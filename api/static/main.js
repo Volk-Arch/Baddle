@@ -1200,6 +1200,24 @@ function drawAvatar(elapsed) {
       : _coh < 0.75 ? 'coherent' : 'locked');
   _renderStripStateChip('chip-coherence', cohWord,
     _coh !== null ? _coh.toFixed(2) : '—', cohBand);
+  // Autonomous-life Layer 2 + 3 chips — substrate's own energy / mood weather
+  // (separate от chem-derived valence chip outermost-left). See
+  // docs/substrate-autonomous-life.md.
+  const al = (avatarAnim.lastFullState || {}).autonomous_life;
+  if (al && typeof al.energy === 'number') {
+    const energy = al.energy;
+    // Bands: tired (<0.3), low (<0.6), ok (<0.85), fresh (≥0.85)
+    const eBand = energy < 0.3 ? 'low' : energy < 0.6 ? 'mid' : energy < 0.85 ? 'ok' : 'high';
+    const eWord = energy < 0.3 ? 'tired' : energy < 0.6 ? 'low' : energy < 0.85 ? 'energy' : 'fresh';
+    _renderStripStateChip('chip-energy', eWord, energy.toFixed(2), eBand);
+  }
+  if (al && typeof al.valence === 'number') {
+    const mood = al.valence;
+    // Bands: down (<-0.2), neutral (-0.2..+0.2), up (>+0.2)
+    const mBand = mood < -0.2 ? 'low' : mood > 0.2 ? 'high' : 'mid';
+    const mWord = mood < -0.2 ? 'хмуро' : mood > 0.2 ? 'ясно' : 'mood';
+    _renderStripStateChip('chip-mood', mWord, (mood >= 0 ? '+' : '') + mood.toFixed(2), mBand);
+  }
   // Capacity traffic-light dots
   _renderCapacityDots(avatarAnim.curCapacityPressure);
 }

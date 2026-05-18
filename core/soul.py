@@ -26,7 +26,7 @@ from .timewaves import TimeWaves
 from .wave_observer import WaveObserver
 
 
-SOUL_VERSION = "0.4"  # bumped — c.2 swap к SuppressionPosterior bank
+SOUL_VERSION = "0.5"  # bumped — Layer 2 energy + Layer 3 valence scalars
 
 
 @dataclass
@@ -40,6 +40,14 @@ class Substrate:
     timewaves: TimeWaves
     phase_memory: PhaseMemory
     cortical_resonator: CorticalResonator
+    # Autonomous-life scalars (Layers 2 + 3 от docs/substrate-autonomous-life.md).
+    # Slow-evolving substrate state — persisted с the soul. `energy` depletes
+    # за LLM calls (push at LLMGateway.chat), recovers idle (per-tick в
+    # MainLoop.tick). `valence` does an AR(1) random walk c slight + bias —
+    # substrate's «mood weather», ~30min autocorrelation. Both modulate
+    # baseline_chem via diffusion_dynamics.autonomous_baseline().
+    energy: float = 1.0
+    valence: float = 0.0
 
     @classmethod
     def fresh(
@@ -89,6 +97,8 @@ class Substrate:
             "timewaves": self.timewaves.to_dict(),
             "phase_memory": self.phase_memory.to_dict(),
             "cortical_resonator": self.cortical_resonator.to_dict(),
+            "energy": self.energy,
+            "valence": self.valence,
         }
 
     @classmethod
@@ -115,6 +125,8 @@ class Substrate:
             timewaves=TimeWaves.from_dict(d["timewaves"]),
             phase_memory=phase_memory,
             cortical_resonator=CorticalResonator.from_dict(d["cortical_resonator"]),
+            energy=float(d.get("energy", 1.0)),
+            valence=float(d.get("valence", 0.0)),
         )
 
     def save(self, path: Path | str) -> None:

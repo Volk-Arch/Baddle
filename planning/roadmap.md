@@ -115,20 +115,22 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
       composes projections that may rewrite в workstream c.5.
 
 ## Foundational / long-term (paradigm work)
-- [ ] **Substrate autonomous-life Layers 2+3** — Layer 1 shipped
-      2026-05-17 (circadian baseline modulation, `core/diffusion_dynamics.
-      circadian_modulated_baseline`). Substrate's chem наконец cycles
-      с time-of-day even без user/sensor input — drive↑ morning, calm
-      ↑ evening, recovery↑ night. Spec в `docs/substrate-autonomous-
-      life.md`. Remaining (when needed):
-      - **Layer 2 — homeostatic energy reservoir.** Track «energy»
-        variable depleting с LLM calls / chat / scout fires; recovers
-        в idle. Low energy → push к burnout corridor; high → push к
-        flow/explore. Substrate gets «tired когда работает».
-      - **Layer 3 — emotional weather.** Valence axis time-correlated
-        random walk (autocorrelation ~30min). Slight positive bias.
-        Substrate has natural mood swings без причины — медленная
-        погода, не flickers.
+- [x] **Substrate autonomous-life Layers 1+2+3 — DONE 2026-05-18.**
+      All three layers landed within 24h:
+      - **Layer 1** (`circadian_modulated_baseline`) — chem cycles
+        с time-of-day, 5 axis peaks (drive↑ morning, calm↑ evening,
+        recovery↑ night).
+      - **Layer 2** (`energy_baseline_offset` + `substrate.energy`) —
+        homeostatic energy reservoir. Depletes per LLM call
+        (push at `LLMGateway.chat`), recovers idle (per-tick в
+        `MainLoop.tick`). Calibration: 5 tasks (~15 LLM calls) →
+        energy ≈ 0.7 (tired, functional); 50 calls → burnout corridor.
+      - **Layer 3** (`valence_baseline_offset` + `substrate.valence`) —
+        emotional weather. AR(1) random walk, ~30min autocorrelation,
+        slight + bias.
+      Composite `autonomous_baseline(phase, energy, valence)` sums all
+      three. UI: `chip-energy` + `chip-mood` on substrate-strip.
+      Full spec в `docs/substrate-autonomous-life.md`.
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).

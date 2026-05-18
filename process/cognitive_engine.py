@@ -42,7 +42,7 @@ from typing import Any, Callable
 from memory.graph import ActionGraph, Node
 
 from core.suppression_posterior import (
-    HALF_SATURATED, MOSTLY_SATURATED, PlateauDetector,
+    HALF_SATURATED, MOSTLY_SATURATED, _SATURATION_ALPHA,
 )
 
 from .thought_tools import elaborate, rephrase, smartdc, think
@@ -57,13 +57,42 @@ REFINABLE_TYPES = ("hypothesis", "thought")
 # = «substrate has mostly converged on this set of beliefs».
 CONVERGENCE_THRESHOLD = MOSTLY_SATURATED  # ≈ 0.87 — substrate mostly converged
 CONVERGENCE_MIN_NODES = 3                  # domain: need ≥ 3 thoughts
-# STALL plateau via `PlateauDetector` (window=3, ε = saturation alpha).
-# Replaces `STALL_LIMIT=3` + `STALL_DELTA=0.015` magic with structural
-# adaptive convergence per `feedback_auto_calibration_pattern`.
+
+# Stall plateau — V1 execute_deep growth-counter ported. Range-based
+# `PlateauDetector` killed research mode at iter 3 every time: new nodes
+# default к 0.5 confidence, balanced synthesis (Qwen's typical output)
+# fires no `bayes_update`, avg-confidence cluster around 0.5 → range=0
+# triggers plateau. V1's growth-counter measures PROGRESS, not stability:
+# any growth resets the stall, only sustained non-growth stops the loop.
+# Constants:
+#   STALL_EPSILON   — «one CLT-step of growth», structural floor that
+#                     beats numeric noise (V1 had 0.015 magic; ours
+#                     derives от saturation math).
+#   STALL_LIMIT     — V1-proven 3 consecutive non-growths.
+#   MIN_HISTORY     — substrate's warmup; cognitive_engine adds neutral
+#                     nodes early (think/elaborate) before smartdc moves
+#                     anyone's confidence. Skip plateau until enough work
+#                     has happened. = CONVERGENCE_MIN_NODES × 2.
+STALL_EPSILON = _SATURATION_ALPHA / 2.0       # ≈ 0.017
+STALL_LIMIT = 3
+MIN_HISTORY_FOR_STALL = CONVERGENCE_MIN_NODES * 2  # = 6
+
+# Final-synthesis K — top nodes fed back к LLM для compiled answer (V1
+# `force_synthesize_top` default = 7; ours = 2×min_nodes для structural
+# scale parity). Below this size pool degrades naturally — _finalize
+# uses what it has.
+FINAL_SYNTHESIS_K = CONVERGENCE_MIN_NODES * 2  # = 6
 
 # Router thresholds.
 BUDGET_PRESSURE = MOSTLY_SATURATED         # pressure ≥ mostly-saturated → stop
-UNHEALTHY_PATTERN = HALF_SATURATED         # health below midpoint → rephrase
+# `pattern_health` = last `coherence_R` value. With N=6 phases mostly
+# uncoupled, Kuramoto R noise floor sits around 1/√N ≈ 0.4 — a HALF_
+# SATURATED threshold fires nearly every iteration on a cold-start
+# substrate, killing research mode (rephrase loop). Use «near-incoherent»
+# threshold: substrate judged unhealthy only когда coherence drops
+# below the noise floor — true dissociation, not normal low-coupling
+# baseline.
+UNHEALTHY_PATTERN = 1.0 - MOSTLY_SATURATED   # ≈ 0.13 — near-incoherent
 THIN_THOUGHT = 3                           # domain: < 3 refinable nodes
 CREATIVE_COHERENCE = 1.0 - MOSTLY_SATURATED  # ≈ 0.13 — «near-incoherent» trigger
 
@@ -262,11 +291,15 @@ def execute(
 def is_converged(thought: Thought, graph: ActionGraph) -> tuple[bool, str]:
     """V1 execute_deep convergence — confidence plateau «пока не сойдётся».
 
-    Converged when avg confidence of thought's refinable nodes crosses
-    `CONVERGENCE_THRESHOLD` (≥ `CONVERGENCE_MIN_NODES` present), OR
-    `PlateauDetector` detects stall (recent avg_confidence values within
-    ε = `_SATURATION_ALPHA` band). Hard max_iter cap enforced by hybrid_
-    think.
+    Two stop conditions:
+      1. Avg confidence of thought's refinable nodes ≥ CONVERGENCE_THRESHOLD
+         (≥ CONVERGENCE_MIN_NODES present) — substrate confident on enough
+         material.
+      2. Growth-counter stall — STALL_LIMIT consecutive iterations failed
+         к grow avg by > STALL_EPSILON. Substrate stopped progressing.
+         Skipped until history reaches MIN_HISTORY_FOR_STALL (warmup —
+         early iters mostly add neutral 0.5 nodes; smartdc starts moving
+         confidence только когда there's material к synthesize over).
 
     Reads `thought.history`; must already include the current iteration's
     `avg_confidence`. Returns (converged, reason).
@@ -277,42 +310,100 @@ def is_converged(thought: Thought, graph: ActionGraph) -> tuple[bool, str]:
     avg_conf = sum(n.confidence for n in nodes) / len(nodes)
     if avg_conf >= CONVERGENCE_THRESHOLD:
         return True, "confidence_converged"
-    # Adaptive plateau check — replaces STALL_LIMIT=3 + STALL_DELTA=0.015
-    # magic с structural ε derived от saturation math.
-    detector = PlateauDetector(window=3)
-    for h in thought.history:
-        if "avg_confidence" in h:
-            detector.observe(h["avg_confidence"])
-    if detector.plateau():
-        return True, "stall"
+    history = [
+        h["avg_confidence"] for h in thought.history if "avg_confidence" in h
+    ]
+    if len(history) < MIN_HISTORY_FOR_STALL:
+        return False, ""
+    # Plateau = movement smaller than STALL_EPSILON для STALL_LIMIT
+    # consecutive iters. Tracks ABSOLUTE drift, not signed growth — V1's
+    # «no-growth-counter» was right for tasks where confidence is supposed
+    # к monotonically grow, but research-mode substrate may LEGITIMATELY
+    # explore down (smartdc finds contradicting evidence → bayes update
+    # decreases confidence). Substrate's «работа» = any movement; «застрял»
+    # = neither up nor down. Any change > ε resets stall.
+    stall = 0
+    for i in range(len(history) - 1, 0, -1):
+        if abs(history[i] - history[i - 1]) <= STALL_EPSILON:
+            stall += 1
+            if stall >= STALL_LIMIT:
+                return True, "stall"
+        else:
+            break  # meaningful movement (up or down) — substrate still working
     return False, ""
 
 
 # ── Finalize — surface the strongest idea ────────────────────────────────
 
 
-def _finalize(thought: Thought, graph: ActionGraph) -> tuple[int, str]:
-    """Pick the converged answer — the strongest idea the thought produced.
+def _finalize(thought: Thought, runtime: Any) -> tuple[int, str]:
+    """Compile a final answer от the thought's session nodes.
 
-    Highest-confidence live node in the thought's subgraph (excluding the
-    root query), with `synthesis` type as a tiebreaker (smartdc's «истина
-    посередине»). Falls back к the root if nothing else exists.
+    V1's `force_synthesize_top` port: substrate explored N nodes; one
+    extra LLM call compiles top-K (synthesis-type preferred, then by
+    confidence) into a connected final response. Cheap vs the dozens
+    spent on the convergence loop, large payoff in answer quality —
+    avoids the prior «pick highest-conf node» failure mode where a
+    rephrased query won по confidence alone.
+
+    Graceful degradation:
+      - LLM call fails → return top-1 candidate (prior behavior)
+      - No candidates at all → return the root query
+
+    The compiled answer is materialised as a `synthesis` graph node
+    с `topic="final_synthesis"` so future recall surfaces the answer,
+    not the scratch nodes.
     """
-    best: Node | None = None
-    best_key: tuple[float, int] = (-1.0, 0)
+    graph = runtime.graph
+    candidates: list[Node] = []
     for nid in thought.node_ids:
         if nid == thought.root_node_id:
             continue
         node = graph.get_node(nid)
         if node is None or node.scope != "graph" or not node.text:
             continue
-        key = (node.confidence, 1 if node.type == "synthesis" else 0)
-        if key > best_key:
-            best_key = key
-            best = node
-    if best is None:
+        candidates.append(node)
+    if not candidates:
         root = graph.get_node(thought.root_node_id)
         return thought.root_node_id, (root.text if root else thought.query)
+    # Rank: synthesis nodes first (substrate's converged thinking), then
+    # by confidence descending. Stable sort keeps insertion order for ties.
+    candidates.sort(
+        key=lambda n: (1 if n.type == "synthesis" else 0, n.confidence),
+        reverse=True,
+    )
+    top_k = candidates[:FINAL_SYNTHESIS_K]
+    # LLM compile pass — one call, returns a connected paragraph.
+    try:
+        bullets = "\n".join(f"{i + 1}. {n.text}" for i, n in enumerate(top_k))
+        prompt = (
+            f'Запрос: «{thought.query}»\n\n'
+            f'Substrate проработал эти соображения:\n{bullets}\n\n'
+            'Соедини их в финальный связный ответ на запрос. Один-два '
+            'абзаца, по существу, без преамбул и без нумерации.'
+        )
+        response = runtime.llm_gateway.chat(
+            user_message=prompt,
+            substrate=runtime.substrate, state=runtime.loop.state,
+            graph=None, text_encoder=None,
+        ).strip()
+    except Exception:
+        response = ""
+    if response:
+        avg_conf = sum(n.confidence for n in top_k) / len(top_k)
+        final_id = runtime.text_encoder.to_graph_node(
+            graph, response, node_type="synthesis",
+            topic="final_synthesis",
+            confidence=max(0.5, avg_conf),
+            extras={
+                "source_nodes": [n.id for n in top_k],
+                "query": thought.query,
+            },
+        )
+        thought.node_ids.append(final_id)
+        return final_id, response
+    # Fallback — best single candidate (prior behavior).
+    best = candidates[0]
     return best.id, best.text
 
 
@@ -380,7 +471,7 @@ def hybrid_think(
     else:
         thought.stop_reason = "max_iter"
 
-    thought.final_node_id, thought.final_text = _finalize(thought, graph)
+    thought.final_node_id, thought.final_text = _finalize(thought, runtime)
     return {
         "query": query,
         "final_text": thought.final_text,

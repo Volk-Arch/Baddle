@@ -432,6 +432,14 @@ class LLMGateway:
         (Runtime._active_sessions) feeds это для multi-turn continuity;
         None = single-turn (autonomic callers: scout / pump / collapse).
         """
+        # Layer 2 energy depletion (docs/substrate-autonomous-life.md) —
+        # every LLM call costs energy. Push-based at the single network
+        # bottleneck. Substrate gets «tired когда работает», pulled toward
+        # recovery corridor via baseline modulation. Recovers idle в
+        # MainLoop.tick.
+        from core.diffusion_dynamics import ENERGY_COST_LLM_CALL
+        substrate.energy = max(0.0, substrate.energy - ENERGY_COST_LLM_CALL)
+
         prefix = build_state_prefix(state, substrate, runtime=runtime, lang=lang)
 
         # Wave resonance — что phase_memory recalls к query. Internal

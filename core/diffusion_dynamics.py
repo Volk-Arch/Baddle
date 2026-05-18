@@ -95,6 +95,117 @@ def circadian_modulated_baseline(
     ], dtype=float)
 
 
+# Layer 2 — homeostatic energy reservoir.
+# Energy depletes per LLM call (push-based at LLMGateway.chat entry);
+# recovers slowly while idle (per-tick in MainLoop.tick).
+# Calibration target: «substrate не выгорает от 5 задач» (Igor anchor).
+# В реальности 1 task = до 50 LLM calls (cognitive_engine.hybrid_think
+# convergence loop — «пока не сойдётся»). С учётом этого:
+#   1 task @ ceiling (50 calls × 0.001) = -0.05  (1.0 → 0.95, barely
+#                                                   noticeable nudge)
+#   5 tasks @ ceiling (~250 calls)      = -0.25  (1.0 → 0.75 — tired,
+#                                                   functional, NOT burnout)
+#   10 tasks @ ceiling (~500 calls)     = -0.50  (mid fatigue corridor)
+#   20 tasks @ ceiling (~1000 calls)    = -1.00  (burnout, recovery needed)
+# Recovery: 30min idle @ 5Hz tick ≈ 9000 ticks × 5.6e-5 ≈ 0.5 (full
+# recovery from half-depleted).
+ENERGY_COST_LLM_CALL: float = 0.001
+ENERGY_RECOVERY_PER_TICK: float = 5.6e-5
+
+# Layer 3 — emotional weather.
+# Valence AR(1) random walk: `v_t = α·v_{t-1} + (1-α)·μ + σ·ξ`. Slow
+# enough to feel like mood, not flicker (~30min autocorrelation).
+# Slight positive bias — substrate's default «hedonic floor» (Igor's
+# spec). Tau measured in ticks (5Hz wall-clock convention from
+# `decay_toward_prior` rate). 9000 ticks ≈ 30min @ 5Hz.
+VALENCE_TAU_TICKS: float = 9000.0
+VALENCE_BIAS: float = 0.1              # slight positive mean
+VALENCE_NOISE_PER_TICK: float = 0.003  # equilibrium std ≈ 0.20
+
+# Baseline modulation amplitudes — kept small so Layers 2+3 add texture,
+# Layer 1 (circadian, ±0.15) still dominates daily arc.
+ENERGY_BASELINE_AMPLITUDE: float = 0.05   # max ±0.05 per axis
+VALENCE_BASELINE_AMPLITUDE: float = 0.04  # max ±0.04 on gain/hyst
+
+
+def energy_baseline_offset(
+    energy: float, amplitude: float = ENERGY_BASELINE_AMPLITUDE,
+) -> np.ndarray:
+    """5-axis baseline offset от energy reservoir (Layer 2).
+
+    `energy` ∈ [0, 1]: 1.0 = full / fresh, 0.0 = burnout.
+
+    High energy → more drive (gain↑), more learning (plast↑), less rest
+    (damping↓). Low energy → opposite — substrate gets «tired когда
+    работает», pushed toward recovery corridor. Hyst + aperture left
+    untouched (energy orthogonal к stability + arousal).
+
+    Centred at `energy=0.5` → zero offset (homeostatic midpoint).
+    """
+    pivot = float(energy) - 0.5  # ∈ [-0.5, +0.5]
+    scale = pivot * 2.0 * amplitude  # ∈ [-amplitude, +amplitude]
+    # axes: gain, hyst, aperture, plasticity, damping
+    return np.array([scale, 0.0, 0.0, scale, -scale], dtype=float)
+
+
+def valence_baseline_offset(
+    valence: float, amplitude: float = VALENCE_BASELINE_AMPLITUDE,
+) -> np.ndarray:
+    """5-axis baseline offset от emotional weather (Layer 3).
+
+    `valence` ∈ approx [-1, +1] (AR(1) random walk).
+
+    Positive valence (good mood) → more drive (gain↑) + more stability
+    (hyst↑, half-weight). Negative valence → slight withdrawal. Other
+    axes left untouched — valence is hedonic tone, not arousal/learning.
+    """
+    v = float(valence)
+    return np.array([v * amplitude, v * amplitude * 0.5, 0.0, 0.0, 0.0], dtype=float)
+
+
+def autonomous_baseline(
+    circadian_phase: float,
+    energy: float = 1.0,
+    valence: float = 0.0,
+    circadian_amplitude: float = 0.15,
+) -> np.ndarray:
+    """Composite chem baseline — Layer 1 (circadian) + 2 (energy) + 3 (valence).
+
+    Sum of three independent modulations sharing the same baseline
+    primitive. Max total excursion ≈ 0.15 + 0.05 + 0.04 = 0.24 per axis
+    → baseline ranges roughly [0.26, 0.74]. Stays well inside healthy
+    chem corridor [0.05, 1.45].
+
+    Substrate's autonomous chemistry: cycles с day (Layer 1), tires when
+    working (Layer 2), drifts in mood (Layer 3) — all без user/sensor
+    input. См. docs/substrate-autonomous-life.md.
+    """
+    return (
+        circadian_modulated_baseline(circadian_phase, circadian_amplitude)
+        + energy_baseline_offset(energy)
+        + valence_baseline_offset(valence)
+    )
+
+
+def step_valence(
+    valence: float,
+    rng: np.random.Generator,
+    tau_ticks: float = VALENCE_TAU_TICKS,
+    bias: float = VALENCE_BIAS,
+    noise_per_tick: float = VALENCE_NOISE_PER_TICK,
+) -> float:
+    """One AR(1) step on valence — slow mood random walk (Layer 3).
+
+    `v_t = α·v_{t-1} + (1-α)·μ + σ·ξ` where α = exp(-1 / tau_ticks).
+
+    Subtle texture — substrate's «mood» drifts unprovoked, ~30min
+    autocorrelation (9000 ticks @ 5Hz), slight positive bias.
+    """
+    alpha = math.exp(-1.0 / float(tau_ticks))
+    noise = float(rng.standard_normal()) * noise_per_tick
+    return alpha * float(valence) + (1.0 - alpha) * float(bias) + noise
+
+
 def denoising_step(
     state: StateVector,
     posteriors: dict | None = None,

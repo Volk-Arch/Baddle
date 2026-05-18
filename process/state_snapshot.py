@@ -324,6 +324,21 @@ def _clock(rt: "Runtime", ctx: dict) -> dict:
     return {"clock": rt.substrate.timewaves.decoded_clock()}
 
 
+def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
+    """Layers 2 + 3 autonomous-life scalars (Layer 1 ships в baseline math,
+    nothing к surface — it's derived от timewaves' circadian phase, already
+    visible через `clock`). `energy` ∈ [0, 1] — homeostatic reservoir,
+    depletes per LLM call, recovers idle. `valence` ∈ approx [-1, +1] —
+    emotional weather, slow AR(1) drift. См. docs/substrate-autonomous-
+    life.md."""
+    return {
+        "autonomous_life": {
+            "energy": round(float(rt.substrate.energy), 4),
+            "valence": round(float(rt.substrate.valence), 4),
+        },
+    }
+
+
 def _spectral_body(rt: "Runtime", ctx: dict) -> dict:
     """Temporal FFT over body[3] rolling buffer — VLF / LF / HF band
     powers per axis (breath / hr / typing) + PLV cross-coupling pairs
@@ -405,6 +420,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _curiosity,
     _cortical,
     _clock,
+    _autonomous_life,
     _spectral_body,
     _spectral_cortical,
     _text_encoder,
