@@ -706,15 +706,63 @@ def hybrid_think(
         float(final_node.confidence)
         if final_node is not None else thought.avg_confidence
     )
-    # Reward Prediction Error — substrate's mood reacts к task outcome.
-    # Successful convergence (high final conf + early stop) → valence
-    # bump (positive «удовлетворение от хорошо проделанной работы»).
-    # Max-iter без convergence → mild drop (frustration). Bumps the
-    # AR(1) valence directly; mood weather integrates over future ticks.
-    rpe = _task_rpe(final_confidence, thought.stop_reason)
-    if rpe != 0.0:
-        new_val = max(-1.0, min(1.0, runtime.substrate.valence + rpe))
-        runtime.substrate.valence = new_val
+    # Schultz/Montague RPE — substrate's dopamine fires on PREDICTION
+    # ERROR, не на reward magnitude. Substrate held an expected
+    # final_confidence from past similar tasks; actual − expected =
+    # surprise. Positive RPE (better than expected) → mood up;
+    # negative (worse) → mood down + behavioral pressure to change.
+    # Convergence bonus tilts because «settled vs ran out» is meta-
+    # signal about substrate's own efficacy.
+    #
+    # Then expectation EMA-updates toward actual — substrate learns
+    # to predict its performance, routine tasks lose their DA spike
+    # (Pavlovian extinction). Surprise stays for novel queries.
+    substrate = runtime.substrate
+    expected = float(substrate.expected_task_conf)
+    convergence_bonus = (
+        0.05 if thought.stop_reason == "confidence_converged"
+        else -0.05 if thought.stop_reason == "max_iter"
+        else 0.0
+    )
+    rpe = (final_confidence - expected) + convergence_bonus
+    # Apply к mood — clamped к [-1, +1], scaled so single task doesn't
+    # dominate the AR(1) drift.
+    valence_bump = max(-0.20, min(0.20, rpe * 0.5))
+    if valence_bump != 0.0:
+        substrate.valence = max(
+            -1.0, min(1.0, substrate.valence + valence_bump),
+        )
+    # EMA-update expectation — slow learning (α=0.1: ~10 tasks to
+    # track а new performance regime). Stays bounded к [0.3, 0.9]
+    # so substrate doesn't write itself off after one bad run или
+    # become overconfident after a streak.
+    new_expected = max(0.3, min(0.9, expected * 0.9 + final_confidence * 0.1))
+    substrate.expected_task_conf = new_expected
+    # Behavioral-correction signal — sustained negative RPE counted.
+    # Igor's anchor: «если не решил, это даёт обратную связь что нужно
+    # что-то поменять». N consecutive frustrated tasks → substrate
+    # emits an event so user (or substrate's own future routing) knows
+    # к try а different approach.
+    if rpe <= -0.05:
+        substrate.negative_rpe_streak += 1
+    elif rpe > 0.05:
+        substrate.negative_rpe_streak = 0
+    # Don't reset on small | rpe | — небольшая неопределённость не
+    # должна resetить streak.
+    streak = substrate.negative_rpe_streak
+    if streak >= 3:
+        try:
+            runtime._emit_event("substrate_frustrated", {
+                "streak": streak,
+                "expected_task_conf": new_expected,
+                "last_final_conf": final_confidence,
+                "suggestion": (
+                    "Substrate подряд получает confidence ниже ожидаемого. "
+                    "Попробуй другой режим, уточни запрос или дай больше контекста."
+                ),
+            })
+        except Exception:
+            pass
     return {
         "query": query,
         "mode": mode.id if mode is not None else None,
@@ -727,40 +775,8 @@ def hybrid_think(
         "avg_confidence": round(thought.avg_confidence, 4),
         "final_confidence": round(final_confidence, 4),
         "rpe": round(rpe, 4),
+        "expected_task_conf_before": round(expected, 4),
+        "expected_task_conf_after": round(new_expected, 4),
+        "valence_bump": round(valence_bump, 4),
         "history": thought.history,
     }
-
-
-def _task_rpe(final_confidence: float, stop_reason: str) -> float:
-    """Reward Prediction Error от task outcome — drives valence bump.
-
-    Substrate's hedonic response к а completed convergence run.
-    Positive RPE = «удовлетворение» (good convergence, high conviction);
-    negative RPE = «фрустрация» (substrate didn't settle на anything
-    confident). Cumulative effect через AR(1) valence — many good
-    tasks → substrate's mood lifts, many failed → mood dips.
-
-    Calibration — values are SMALL (within ±0.15) so single task
-    doesn't dominate the AR(1) drift; long-run substrate mood reflects
-    overall task-quality history.
-    """
-    # Belief-strength component — positive когда substrate ended
-    # с conviction, negative когда everything stayed neutral.
-    if final_confidence >= 0.7:
-        belief = 0.10
-    elif final_confidence >= 0.55:
-        belief = 0.05
-    elif final_confidence >= 0.45:
-        belief = 0.0
-    elif final_confidence >= 0.3:
-        belief = -0.03
-    else:
-        belief = -0.08
-    # Convergence-quality bonus / penalty
-    if stop_reason == "confidence_converged":
-        bonus = 0.05
-    elif stop_reason == "max_iter":
-        bonus = -0.05
-    else:
-        bonus = 0.0
-    return belief + bonus

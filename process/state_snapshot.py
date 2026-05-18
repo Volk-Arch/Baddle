@@ -329,12 +329,18 @@ def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
     nothing к surface — it's derived от timewaves' circadian phase, already
     visible через `clock`). `energy` ∈ [0, 1] — homeostatic reservoir,
     depletes per LLM call, recovers idle. `valence` ∈ approx [-1, +1] —
-    emotional weather, slow AR(1) drift. См. docs/substrate-autonomous-
-    life.md."""
+    emotional weather, slow AR(1) drift. `expected_task_conf` ∈ [0.3, 0.9]
+    — substrate's prediction для next task's final confidence (Schultz/
+    Montague RPE: DA fires on surprise, not on result). См. docs/substrate-
+    autonomous-life.md."""
     return {
         "autonomous_life": {
             "energy": round(float(rt.substrate.energy), 4),
             "valence": round(float(rt.substrate.valence), 4),
+            "expected_task_conf": round(
+                float(rt.substrate.expected_task_conf), 4,
+            ),
+            "negative_rpe_streak": int(rt.substrate.negative_rpe_streak),
         },
     }
 

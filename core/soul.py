@@ -26,7 +26,7 @@ from .timewaves import TimeWaves
 from .wave_observer import WaveObserver
 
 
-SOUL_VERSION = "0.5"  # bumped — Layer 2 energy + Layer 3 valence scalars
+SOUL_VERSION = "0.6"  # bumped — expected_task_conf (RPE prediction error)
 
 
 @dataclass
@@ -48,6 +48,20 @@ class Substrate:
     # baseline_chem via diffusion_dynamics.autonomous_baseline().
     energy: float = 1.0
     valence: float = 0.0
+    # Schultz/Montague RPE — substrate's predicted final_confidence for
+    # the «next task». After each hybrid_think run: RPE = actual − this.
+    # EMA-updated toward actual after each task (substrate learns to
+    # predict its own performance). Routine tasks → expectation tracks
+    # actual → RPE → 0 → DA flat. Surprise (positive OR negative) → DA
+    # spike, valence bump. Persisted с the soul so learning survives
+    # restarts.
+    expected_task_conf: float = 0.6
+    # Consecutive count of strongly-negative RPE tasks. Resets on a
+    # positive RPE. ≥ 3 triggers а «frustrated» SSE event — substrate
+    # signals that the approach isn't working and asks user (or its
+    # own next routing) to change something. Transient — не persisted
+    # across saves (it's session-scoped meta-signal).
+    negative_rpe_streak: int = 0
 
     @classmethod
     def fresh(
@@ -99,6 +113,7 @@ class Substrate:
             "cortical_resonator": self.cortical_resonator.to_dict(),
             "energy": self.energy,
             "valence": self.valence,
+            "expected_task_conf": self.expected_task_conf,
         }
 
     @classmethod
@@ -127,6 +142,7 @@ class Substrate:
             cortical_resonator=CorticalResonator.from_dict(d["cortical_resonator"]),
             energy=float(d.get("energy", 1.0)),
             valence=float(d.get("valence", 0.0)),
+            expected_task_conf=float(d.get("expected_task_conf", 0.6)),
         )
 
     def save(self, path: Path | str) -> None:
