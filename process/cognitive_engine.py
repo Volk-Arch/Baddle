@@ -73,7 +73,12 @@ CONVERGENCE_MIN_NODES = 3                  # domain: need ≥ 3 thoughts
 #                     nodes early (think/elaborate) before smartdc moves
 #                     anyone's confidence. Skip plateau until enough work
 #                     has happened. = CONVERGENCE_MIN_NODES × 2.
-STALL_EPSILON = _SATURATION_ALPHA / 2.0       # ≈ 0.017
+STALL_EPSILON = _SATURATION_ALPHA       # ≈ 0.033 — full CLT-step (was /2.0
+                                        # = 0.017 which sat exactly at the
+                                        # boundary of typical late-iter
+                                        # deltas → plateau didn't fire,
+                                        # substrate ran к max_iter though
+                                        # clearly settled)
 STALL_LIMIT = 3
 MIN_HISTORY_FOR_STALL = CONVERGENCE_MIN_NODES * 2  # = 6
 
@@ -557,17 +562,13 @@ def _finalize(
     except Exception:
         response = ""
     if response:
-        # Confidence value:
-        #  - winner: use the winner's own confidence (top_k[0]) — user
-        #    sees how strongly substrate believes в the winner. Avg
-        #    across all options conflates winner с losers and gives
-        #    misleadingly low header value.
-        #  - others: avg of contributing nodes (substrate's overall
-        #    convergence на the answer set).
-        if finalize_strategy == "winner" and top_k:
-            final_conf = float(top_k[0].confidence)
-        else:
-            final_conf = sum(n.confidence for n in top_k) / len(top_k)
+        # Confidence value — substrate's MOST-settled belief among ALL
+        # candidates (max), не avg. Avg dilutes с neutral byproducts;
+        # max captures «substrate's conviction в the best idea».
+        # Use candidates (all refinable + byproducts) instead of top_k —
+        # top_k is sorted (is_synthesis, confidence) so synthesis nodes
+        # с default 0.5 conf hide actually-bumped hypothesis nodes ниже.
+        final_conf = max(n.confidence for n in candidates) if candidates else 0.5
         final_id = runtime.text_encoder.to_graph_node(
             graph, response, node_type="synthesis",
             topic="final_synthesis",

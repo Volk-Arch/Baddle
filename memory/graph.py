@@ -71,15 +71,22 @@ def beta_update(
 def d_from_relation(relation: str, strength: float) -> float:
     """Map (relation, strength) → distinct distance d ∈ [0, 1].
 
-    supports → d = 1 - s (close к hypothesis)
-    contradicts → d = s (far)
-    other → d = 0.5 (neutral)
+    Anchored at neutral d=0.5 (no movement) when strength=0 and pulled
+    к the extreme when strength=1. Symmetric around the neutral point:
+      supports    str=0 → d=0.5 (no pull) · str=1 → d=0 (pull к 1.0)
+      contradicts str=0 → d=0.5 (no pull) · str=1 → d=1 (pull к 0.0)
+      other            → d=0.5
+
+    Bug fixed 2026-05-18: previously `d = 1 − s` (supports) gave
+    counter-intuitive «small supports → conf drops below 0.5» — а
+    weak-but-positive lean would PULL confidence away от 1.0. New
+    semantic: strength is intensity, sign comes от the relation.
     """
     s = max(0.0, min(1.0, float(strength)))
     if relation == "supports":
-        return 1.0 - s
+        return 0.5 * (1.0 - s)
     if relation == "contradicts":
-        return s
+        return 0.5 + 0.5 * s
     return 0.5
 
 
