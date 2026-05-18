@@ -1526,6 +1526,7 @@ def api_debug_last_llm_prompt():
         "system_prompt": getattr(rt, "_last_llm_system_prompt", None),
         "wave_lines_count": getattr(rt, "_last_llm_wave_lines_count", 0),
         "rag_lines_count": getattr(rt, "_last_llm_rag_lines_count", 0),
+        "llm_params": getattr(rt, "_last_llm_params", None),
     })
 
 

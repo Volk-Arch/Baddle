@@ -65,13 +65,16 @@ def build_state_prefix(
 ) -> str:
     """Build substrate context string для system prompt.
 
-    Base lines: named_state, balance, capacity zone, top posteriors,
-    time-of-day. With `runtime` — adds V1 wave-overlay extras (Group A1):
-    recent recall mention (last 60s), today's consolidation summary (<24h).
+    Narrative form — qualitative labels LLM can grok без mental decoding
+    of «healthy corridor 0.5-1.5» style numerics. Per Igor's audit:
+    «LLM плохо понимает healthy 0.5 — не влияет на ответ».
 
-    `lang` switches keyword labels EN ⇄ RU. Numeric values + axis names
-    stay English (тестов backward-compat). Default `lang="en"` preserves
-    existing test_build_state_prefix_*.
+    Layers: mood (named_state) · self-state (balance band) · energy
+    (activity zone) · what stands out (top posteriors как narrative) ·
+    time-of-day (morning/day/evening/night вместо «~8h»).
+
+    `lang` switches keyword labels EN ⇄ RU. Numeric values kept в parens
+    для precise debugging но не как primary signal.
     """
     ru = lang == "ru"
 
@@ -80,28 +83,91 @@ def build_state_prefix(
 
     parts: list[str] = []
 
-    parts.append(f"{_kw('current state', 'состояние')}: {named_state(state)}")
-    parts.append(f"{_kw('balance', 'balance')}: {balance(state):.2f}"
-                  f" (healthy 0.5-1.5)")
-    parts.append(f"{_kw('capacity', 'capacity')}: {activity_zone(state)}")
+    # Mood (named_state — already qualitative)
+    parts.append(f"{_kw('mood', 'настроение')}: {named_state(state)}")
 
-    # Top posterior axes by mean deviation (numeric, для diagnostic context)
+    # Balance — qualitative band, healthy corridor 0.5-1.5 (DA·NE·ACh / 5HT·GABA).
+    bal = balance(state)
+    if bal < 0.3:
+        bal_label = _kw('depleted', 'истощённое')
+    elif bal < 0.5:
+        bal_label = _kw('low energy', 'низкая энергия')
+    elif bal <= 1.5:
+        bal_label = _kw('balanced', 'сбалансированное')
+    elif bal <= 2.0:
+        bal_label = _kw('high arousal', 'повышенная активация')
+    else:
+        bal_label = _kw('overactive', 'перенасыщенное')
+    parts.append(f"{_kw('self-state', 'самочувствие')}: {bal_label} ({bal:.2f})")
+
+    # Energy zone — narrative, не raw label
+    zone_raw = activity_zone(state)
+    zone_label_ru = {
+        'rest': 'отдых, тихое внутри',
+        'light': 'мягкая включённость',
+        'active': 'активность, в работе',
+        'intense': 'высокая нагрузка, на пределе',
+    }
+    zone_label_en = {
+        'rest': 'resting, quiet inside',
+        'light': 'lightly engaged',
+        'active': 'active, in flow',
+        'intense': 'high load, near limit',
+    }
+    zone_label = (zone_label_ru if ru else zone_label_en).get(zone_raw, zone_raw)
+    parts.append(f"{_kw('energy', 'энергия')}: {zone_label}")
+
+    # Top posterior axes как narrative («drive повышен», «burnout около нуля»)
     deviations = sorted(
         ((name, abs(p.mean - 0.5), p.mean)
          for name, p in substrate.posteriors.items()),
         key=lambda x: x[1],
         reverse=True,
     )
-    top = deviations[:2]
-    if top and top[0][1] > 0.05:
-        ax_str = ", ".join(f"{name}={mean:.2f}" for name, _, mean in top)
-        parts.append(f"posteriors: {ax_str}")
+    posterior_descs: list[str] = []
+    # Friendly chem axis names (paradigm-aligned semantic labels)
+    axis_label_ru = {
+        'gain': 'драйв', 'hyst': 'стабильность', 'aperture': 'возбуждение',
+        'plasticity': 'обучаемость', 'damping': 'торможение',
+        'valence': 'эмоциональный тон', 'agency': 'агентность', 'burnout': 'выгорание',
+    }
+    axis_label_en = {
+        'gain': 'drive', 'hyst': 'stability', 'aperture': 'arousal',
+        'plasticity': 'learning', 'damping': 'inhibition',
+        'valence': 'mood tone', 'agency': 'agency', 'burnout': 'burnout',
+    }
+    ax_labels = axis_label_ru if ru else axis_label_en
+    for name, dev, mean in deviations[:3]:
+        if dev < 0.15:
+            continue
+        label = ax_labels.get(name, name)
+        if mean > 0.7:
+            tag = _kw('high', 'повышен')
+        elif mean > 0.55:
+            tag = _kw('above mid', 'выше середины')
+        elif mean < 0.3:
+            tag = _kw('low', 'понижен')
+        elif mean < 0.45:
+            tag = _kw('below mid', 'ниже середины')
+        else:
+            continue
+        posterior_descs.append(f"{label} {tag}")
+    if posterior_descs:
+        parts.append(f"{_kw('stands out', 'выделяется')}: {', '.join(posterior_descs)}")
 
-    # Time-of-day от circadian phase
+    # Time-of-day natural label
     import math
     circ_phase = float(substrate.timewaves.phases()[0])
     hour_approx = (circ_phase / (2 * math.pi)) * 24.0
-    parts.append(f"time-of-day ~{hour_approx:.0f}h")
+    if 5 <= hour_approx < 11:
+        tod_label = _kw('morning', 'утро')
+    elif 11 <= hour_approx < 17:
+        tod_label = _kw('daytime', 'день')
+    elif 17 <= hour_approx < 22:
+        tod_label = _kw('evening', 'вечер')
+    else:
+        tod_label = _kw('night', 'ночь')
+    parts.append(f"{_kw('time of day', 'время')}: {tod_label}")
 
     if runtime is not None:
         # Recent recall mention (V1 A1 wave-overlay: «недавно всплыло»)
@@ -441,6 +507,20 @@ class LLMGateway:
             except Exception:
                 params_override = None  # any failure → fall back к static
 
+        # Expose params на runtime для debug visibility (substrate-modulation
+        # effect — Igor's «работает ли top_k / temperature?» check).
+        # top_p has no static fallback в LLMConfig — only set когда substrate
+        # modulation explicitly provides it.
+        try:
+            if runtime is not None:
+                runtime._last_llm_params = {
+                    "temperature": (params_override or {}).get(
+                        "temperature", self.config.temperature),
+                    "top_p": (params_override or {}).get("top_p"),
+                    "modulated": params_override is not None,
+                }
+        except Exception:
+            pass
         return self._call_api(
             messages, max_tokens=None, params_override=params_override,
         )
