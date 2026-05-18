@@ -15,13 +15,17 @@ toward this baseline each tick, posteriors push away from kernel
 centres, noise injects exploration — substrate has direction.
 
 ```
-baseline_chem = circadian_modulated_baseline(phase, amplitude=0.15)   # Layer 1
-              + energy_baseline_offset(energy, amplitude=0.05)         # Layer 2
-              + valence_baseline_offset(valence, amplitude=0.04)       # Layer 3
+baseline_chem = circadian_modulated_baseline(phase, amplitude=0.15)         # Layer 1 (24h)
+              + ultradian_modulated_baseline(ultra_phase, amplitude=0.05)   # BRAC 90min
+              + infradian_modulated_baseline(infra_phase, amplitude=0.05)   # week 7d
+              + energy_baseline_offset(energy, amplitude=0.05)               # Layer 2
+              + valence_baseline_offset(valence, amplitude=0.04)             # Layer 3
 ```
 
-Max total excursion ≈ 0.24 per axis → baseline ∈ [0.26, 0.74]. Stays
-well inside healthy chem corridor [0.05, 1.45].
+Max total excursion ≈ 0.34 per axis → baseline ∈ [0.16, 0.84]. Stays
+well inside healthy chem corridor [0.05, 1.45]. All three TimeWaves
+carriers (`circadian / ultradian / infradian` от `core/timewaves.py`)
+участвуют — substrate's chemistry rides on every natural rhythm.
 
 ## Layer 1 — circadian baseline (shipped earlier 2026-05-18)
 
@@ -35,6 +39,27 @@ Per-axis cosine modulation around its time-of-day peak:
 - `damping` (GABA, recovery) peaks ~11pm — night quiet
 
 Substrate's «heart» — time-of-day IS its biology.
+
+## Natural rhythms — ultradian + infradian (shipped 2026-05-18)
+
+The other two `TimeWaves` carriers also drive baseline. They were
+observational (visible через `decoded_clock()` ultradian_pos /
+day_of_week) but не запитывали substrate's biology — now они тоже.
+
+**Ultradian (BRAC, 90min):** `ultradian_modulated_baseline(phase,
+amplitude=0.05)`. Top of cycle (phase=0) → aperture +0.05 (NE arousal
+peak) + plasticity +0.025 (learning windows). Trough (phase=π) →
+inverse. Substrate's intra-day attention waves — focus phase top vs
+rest phase bottom. Maps к Basic Rest-Activity Cycle biology
+(Kleitman). Other axes untouched — ultradian is arousal/learning, не
+drive / stability / recovery (which циркадно дрифтуют).
+
+**Infradian (week, 7d):** `infradian_modulated_baseline(phase,
+amplitude=0.05)`. Peak at φ=π (mid-week, Thu midnight) → gain +0.05;
+trough at φ=0/2π (Mon/Sun edge) → gain −0.05. Damping inverts с
+half-weight (weekend rest cycle ↑damping, mid-week flow ↓damping).
+Substrate's weekly rhythm — Mon cool start, Wed-Thu peak engagement,
+Sun calm.
 
 ## Layer 2 — homeostatic energy reservoir (shipped 2026-05-18)
 

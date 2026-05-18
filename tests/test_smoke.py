@@ -300,6 +300,43 @@ def test_autonomous_baseline_composes_three_layers():
     assert low[4] > high[4]
 
 
+def test_natural_rhythms_ultradian_aperture_peak():
+    """Ultradian baseline: BRAC cycle top (phase=0, cos=1) → aperture
+    raised; trough (phase=π, cos=-1) → aperture lowered. Plasticity
+    follows weakly. Other axes untouched."""
+    from core.diffusion_dynamics import (
+        ULTRADIAN_BASELINE_AMPLITUDE, ultradian_modulated_baseline,
+    )
+    top = ultradian_modulated_baseline(0.0)
+    trough = ultradian_modulated_baseline(math.pi)
+    # Aperture (axis 2) peaks at top, troughs at bottom
+    assert math.isclose(top[2], ULTRADIAN_BASELINE_AMPLITUDE, abs_tol=1e-9)
+    assert math.isclose(trough[2], -ULTRADIAN_BASELINE_AMPLITUDE, abs_tol=1e-9)
+    # Plasticity (axis 3) follows aperture with half weight
+    assert top[3] > 0 and trough[3] < 0
+    assert abs(top[3]) < abs(top[2])  # half-weight
+    # Other axes (gain / hyst / damping) untouched
+    assert top[0] == 0.0 and top[1] == 0.0 and top[4] == 0.0
+
+
+def test_natural_rhythms_infradian_midweek_peak():
+    """Infradian baseline: peak at mid-week (phase=π → Thu midnight),
+    trough at week boundary (phase=0 / 2π → Mon/Sun edge). Gain peaks
+    Wed-Thu; damping inverts (weekend rest cycle)."""
+    from core.diffusion_dynamics import (
+        INFRADIAN_BASELINE_AMPLITUDE, infradian_modulated_baseline,
+    )
+    midweek = infradian_modulated_baseline(math.pi)
+    weekend = infradian_modulated_baseline(0.0)
+    # Gain (axis 0) peaks mid-week, dips at weekend boundary
+    assert math.isclose(midweek[0], INFRADIAN_BASELINE_AMPLITUDE, abs_tol=1e-9)
+    assert math.isclose(weekend[0], -INFRADIAN_BASELINE_AMPLITUDE, abs_tol=1e-9)
+    # Damping (axis 4) inverts — weekend gets MORE damping
+    assert weekend[4] > midweek[4]
+    # Other axes untouched
+    assert midweek[1] == 0.0 and midweek[2] == 0.0 and midweek[3] == 0.0
+
+
 def test_denoising_avoids_suppression_kernel():
     """Paradigm sanity — kernel at chem-axis position repels state away
     (anti-attractor by structure). Per docs/fep-subtractive-derivation.md

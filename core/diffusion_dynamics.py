@@ -127,6 +127,13 @@ VALENCE_NOISE_PER_TICK: float = 0.003  # equilibrium std ≈ 0.20
 ENERGY_BASELINE_AMPLITUDE: float = 0.05   # max ±0.05 per axis
 VALENCE_BASELINE_AMPLITUDE: float = 0.04  # max ±0.04 on gain/hyst
 
+# Natural-rhythm extensions — ultradian (90min BRAC) + infradian (7-day
+# week). Both subtle (±0.05) so Layer 1 circadian still dominates daily
+# arc. Together max excursion ≈ 0.34 per axis → baseline ∈ [0.16, 0.84],
+# stays inside healthy chem corridor [0.05, 1.45].
+ULTRADIAN_BASELINE_AMPLITUDE: float = 0.05
+INFRADIAN_BASELINE_AMPLITUDE: float = 0.05
+
 
 def energy_baseline_offset(
     energy: float, amplitude: float = ENERGY_BASELINE_AMPLITUDE,
@@ -163,25 +170,86 @@ def valence_baseline_offset(
     return np.array([v * amplitude, v * amplitude * 0.5, 0.0, 0.0, 0.0], dtype=float)
 
 
+def ultradian_modulated_baseline(
+    ultradian_phase: float, amplitude: float = ULTRADIAN_BASELINE_AMPLITUDE,
+) -> np.ndarray:
+    """5-axis baseline offset от BRAC (Basic Rest-Activity Cycle, 90min).
+
+    `ultradian_phase` ∈ [0, 2π]: 0 = start of focus phase, π = transition
+    к rest, 2π = back к next focus phase.
+
+    Biology: ultradian cycle drives intra-day attention waves. Top of
+    cycle = NE-driven focus peak (aperture↑) с mild plasticity boost
+    (learning windows). Bottom = natural rest dip (aperture↓), useful
+    к recognise когда substrate's «not lazy, just dipping into BRAC
+    trough». Sourced от `Substrate.timewaves.phases()[1]`.
+    """
+    cos_phase = math.cos(float(ultradian_phase))
+    return np.array([
+        0.0,                            # gain — circadian + valence territory
+        0.0,                            # hyst — slow stability, не ultradian
+        cos_phase * amplitude,          # aperture — NE arousal
+        cos_phase * amplitude * 0.5,    # plasticity — mild learning window
+        0.0,                            # damping — circadian carries night
+    ], dtype=float)
+
+
+def infradian_modulated_baseline(
+    infradian_phase: float, amplitude: float = INFRADIAN_BASELINE_AMPLITUDE,
+) -> np.ndarray:
+    """5-axis baseline offset от weekly cycle (7-day infradian).
+
+    `infradian_phase` ∈ [0, 2π]: 0 = Mon 0:00, π = mid-week midnight
+    Thu, 2π = end of Sun. Sourced от `Substrate.timewaves.phases()[2]`.
+
+    Biology: mid-week flow window (peak gain Wed/Thu); weekend rest
+    cycle (gain dips Sat-Sun, damping elevates). Substrate's weekly
+    rhythm — Mon start cool, Wed peak engagement, Sun calm.
+    """
+    # cos(phase − π) peaks at φ=π (mid-week) and dips at φ=0 / 2π (Sun/Mon).
+    cos_phase = math.cos(float(infradian_phase) - math.pi)
+    return np.array([
+        cos_phase * amplitude,            # gain — mid-week drive peak
+        0.0,                              # hyst — slow stability constant
+        0.0,                              # aperture — ultradian territory
+        0.0,                              # plasticity — circadian territory
+        -cos_phase * amplitude * 0.5,     # damping — inverse, weekend rest
+    ], dtype=float)
+
+
 def autonomous_baseline(
     circadian_phase: float,
     energy: float = 1.0,
     valence: float = 0.0,
+    ultradian_phase: float = 0.0,
+    infradian_phase: float = 0.0,
     circadian_amplitude: float = 0.15,
 ) -> np.ndarray:
-    """Composite chem baseline — Layer 1 (circadian) + 2 (energy) + 3 (valence).
+    """Composite chem baseline — all autonomous-life layers.
 
-    Sum of three independent modulations sharing the same baseline
-    primitive. Max total excursion ≈ 0.15 + 0.05 + 0.04 = 0.24 per axis
-    → baseline ranges roughly [0.26, 0.74]. Stays well inside healthy
-    chem corridor [0.05, 1.45].
+    Sum of five independent modulations sharing the same baseline
+    primitive:
+      - circadian   (±0.15 — Layer 1, daily arc)
+      - ultradian   (±0.05 — BRAC 90min, aperture / mild plasticity)
+      - infradian   (±0.05 — week, mid-week gain peak / weekend damping)
+      - energy      (±0.05 — Layer 2, fatigue offset)
+      - valence     (±0.04 — Layer 3, mood weather)
 
-    Substrate's autonomous chemistry: cycles с day (Layer 1), tires when
-    working (Layer 2), drifts in mood (Layer 3) — all без user/sensor
-    input. См. docs/substrate-autonomous-life.md.
+    Max total excursion ≈ 0.34 per axis → baseline ∈ [0.16, 0.84],
+    well inside healthy chem corridor [0.05, 1.45].
+
+    Substrate's autonomous chemistry: cycles с day + 90-min BRAC +
+    weekly rhythm, tires when working, drifts in mood — all без
+    user/sensor input. См. docs/substrate-autonomous-life.md.
+
+    `ultradian_phase` + `infradian_phase` default к 0 для callers that
+    don't have them; only the circadian modulation fires (legacy
+    Layer-1-only behavior).
     """
     return (
         circadian_modulated_baseline(circadian_phase, circadian_amplitude)
+        + ultradian_modulated_baseline(ultradian_phase)
+        + infradian_modulated_baseline(infradian_phase)
         + energy_baseline_offset(energy)
         + valence_baseline_offset(valence)
     )

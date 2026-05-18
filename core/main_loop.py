@@ -111,21 +111,28 @@ class MainLoop:
 
         # 4. Denoising step — chem + aux relax toward autonomous baseline +
         # posterior inhibition pushes away from kernel centres. The baseline
-        # composes three autonomous-life layers (docs/substrate-autonomous-
+        # composes five autonomous-life layers (docs/substrate-autonomous-
         # life.md):
         #   Layer 1 — circadian phase modulates each axis к its time-of-day
         #             peak (morning drive, evening calm, night recovery).
+        #   Ultradian — 90-min BRAC adds aperture (NE arousal) + mild
+        #             plasticity ripples within the day.
+        #   Infradian — 7-day week adds mid-week gain peak + weekend damping
+        #             (substrate's natural weekly rhythm).
         #   Layer 2 — energy reservoir adds tired-vs-fresh offset
         #             (depletes per LLM call, recovers idle).
         #   Layer 3 — valence emotional weather adds slow mood offset
         #             (AR(1) ~30min autocorrelation).
-        # Substrate cycles + tires + drifts in mood без user/sensor input.
+        # Substrate cycles (day · 90min · week) + tires + drifts in mood
+        # без user/sensor input. All 3 timewave carriers задействованы.
         try:
-            circ_phase = float(self.substrate.timewaves.phases()[0])
+            phases = self.substrate.timewaves.phases()
             baseline_chem = autonomous_baseline(
-                circ_phase,
+                circadian_phase=float(phases[0]),
                 energy=self.substrate.energy,
                 valence=self.substrate.valence,
+                ultradian_phase=float(phases[1]),
+                infradian_phase=float(phases[2]),
             )
         except Exception:
             baseline_chem = None  # fallback к static 0.5 if timewaves broken
