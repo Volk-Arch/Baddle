@@ -4565,6 +4565,10 @@ const _phaseToggles = {
   kernels:   true,   // inhibition wells
   trajectory: true,  // tail
   current:   true,   // pulsing dot + ring
+  zoom:      true,   // adaptive extents — zoom to substrate's trajectory
+                     // bounds (default ON: substrate's actual motion
+                     // visible. OFF: full chem-space cube extents — semantic
+                     // anchors stay at canvas edges, substrate clusters в center)
 };
 let _phaseData = null;             // last /api/phase_space response
 let _phaseTrajectory = [];         // [[x, y, state_name], ...] от state polls
@@ -4613,6 +4617,7 @@ function _wirePhaseToggles() {
     kernels:    'wells',
     trajectory: 'trail',
     current:    'now',
+    zoom:       'zoom',
   };
   root.innerHTML = '';
   for (const key of Object.keys(_phaseToggles)) {
@@ -4728,8 +4733,31 @@ function _renderPhase() {
   const W = canvas.width, H = canvas.height;
   ctx.clearRect(0, 0, W, H);
 
-  // World → screen transform (pad 30px, y-flip)
-  const ext = _phaseData.extents;
+  // World → screen transform (pad 30px, y-flip).
+  // Zoom mode: substrate's typical chem stays around baseline 0.5 → 12%
+  // canvas span — looks static в default cube extents. Compute adaptive
+  // extents от recent trajectory bounding box (+ а little padding for
+  // breathing room) when zoom toggle ON. Anchors may go off-canvas —
+  // that's the trade for visible substrate motion.
+  let ext = _phaseData.extents;
+  if (_phaseToggles.zoom && _phaseTrajectory.length >= 4) {
+    let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+    // Also include current and anchor positions для context (anchors
+    // visible как edge markers even at zoom).
+    const pool = _phaseTrajectory.slice(-200).map(p => [p[0], p[1]]);
+    if (_phaseData.current) pool.push(_phaseData.current);
+    for (const [x, y] of pool) {
+      if (x < xMin) xMin = x; if (x > xMax) xMax = x;
+      if (y < yMin) yMin = y; if (y > yMax) yMax = y;
+    }
+    // Pad extents 25% each side for breathing room
+    const xPad = Math.max(0.05, (xMax - xMin) * 0.25);
+    const yPad = Math.max(0.05, (yMax - yMin) * 0.25);
+    ext = {
+      x: [xMin - xPad, xMax + xPad],
+      y: [yMin - yPad, yMax + yPad],
+    };
+  }
   const pad = 30;
   const xSpan = ext.x[1] - ext.x[0];
   const ySpan = ext.y[1] - ext.y[0];
