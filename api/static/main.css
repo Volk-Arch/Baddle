@@ -875,6 +875,41 @@ h2 {
   font-size: 11px;
 }
 
+/* Substrate-strip chip rows — WHERE (state details) + PULL (trajectory). */
+.strip-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+  font-size: 11px;
+}
+.strip-chip-row .chip {
+  font-size: 11px;
+  padding: 3px 8px;
+}
+
+/* Pull chips — substrate's role / trajectory. Background-tinted к match
+   sync_regime visual identity from chip-sync-regime existing style. */
+.chip-pull {
+  background: rgba(99, 160, 245, 0.10);
+  border: 1px solid rgba(99, 160, 245, 0.30);
+}
+
+/* State chips — colored band based on value (balance / valence / coherence).
+   Color set via inline style by JS renderer. Default neutral pill. */
+.chip-state {
+  background: rgba(120, 130, 150, 0.12);
+  border: 1px solid rgba(120, 130, 150, 0.35);
+  color: #cfe2ff;
+  font-family: ui-monospace, monospace;
+}
+/* Band classes — JS adds based on value */
+.chip-state.is-depleted { background: rgba(239, 68, 68, 0.15); border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
+.chip-state.is-low      { background: rgba(251, 146, 60, 0.13); border-color: rgba(251, 146, 60, 0.40); color: #fdba74; }
+.chip-state.is-mid      { background: rgba(99, 160, 245, 0.12); border-color: rgba(99, 160, 245, 0.35); color: #cfe2ff; }
+.chip-state.is-good     { background: rgba(34, 197, 94, 0.15); border-color: rgba(34, 197, 94, 0.40); color: #86efac; }
+.chip-state.is-high     { background: rgba(250, 204, 21, 0.15); border-color: rgba(250, 204, 21, 0.40); color: #fde047; }
+
 /* Unread badge — restored prominent counter в emissions section header. */
 .unread-badge {
   display: inline-flex;

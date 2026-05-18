@@ -143,8 +143,9 @@ function renderSyncError(se) {
   if (elPe) elPe.textContent = typeof se.pe_mean === 'number' ? se.pe_mean.toFixed(3) : '—';
   if (elBal) elBal.textContent = typeof se.balance === 'number' ? se.balance.toFixed(3) : '—';
   if (!elLine) return;
-  const pe = se.pe_recent || [];
-  if (!pe.length) { elLine.setAttribute('points', ''); return; }
+  const peRaw = se.pe_recent || [];
+  if (!peRaw.length) { elLine.setAttribute('points', ''); return; }
+  const pe = _smoothSeries(peRaw, 5);  // ditto for PE — substrate adaptive noise
   const W = 200, H = 40;
   const maxPe = Math.max(0.001, ...pe);
   const points = pe.map((v, i) => {
@@ -162,14 +163,32 @@ function escapeHtml(s) {
     .replace(/>/g, '&gt;');
 }
 
+// Rolling-mean smoothing — substrate's adaptive phase noise (33dd68d)
+// adds anti-stuck jitter on coherence; raw signal looks jagged. Smooth
+// UI-side с window=5 EMA-like для readable trajectory.
+function _smoothSeries(vals, window = 5) {
+  if (!Array.isArray(vals) || vals.length <= window) return vals;
+  const out = vals.slice();
+  for (let i = 0; i < vals.length; i++) {
+    const start = Math.max(0, i - Math.floor(window / 2));
+    const end = Math.min(vals.length, i + Math.ceil(window / 2) + 1);
+    let sum = 0, n = 0;
+    for (let j = start; j < end; j++) {
+      if (typeof vals[j] === 'number') { sum += vals[j]; n++; }
+    }
+    out[i] = n > 0 ? sum / n : vals[i];
+  }
+  return out;
+}
+
 function renderTrajectory(traj) {
   if (!traj.length) return;
   const W = 400, H = 120;
   const xs = traj.map((_, i) => (i / Math.max(1, traj.length - 1)) * W);
   const series = {
-    balance: traj.map(p => Math.max(0, Math.min(1.5, p.balance / 1.5))),
-    coherence: traj.map(p => p.coherence),
-    valence: traj.map(p => p.valence),
+    balance: _smoothSeries(traj.map(p => Math.max(0, Math.min(1.5, p.balance / 1.5)))),
+    coherence: _smoothSeries(traj.map(p => p.coherence)),
+    valence: _smoothSeries(traj.map(p => p.valence)),
   };
   function toPoints(values) {
     return values.map((v, i) => `${xs[i].toFixed(1)},${(H - v * H).toFixed(1)}`).join(' ');
@@ -864,6 +883,7 @@ const avatarAnim = {
   curAux: [0.5, 0.5, 0.0],
   curBody: [0, 0, 0],
   curBalance: 1.0,
+  curCoherence: 0.0,
   curCorticalPhases: [],
   curCorticalActivation: [],
   // Bloom state (focus/coherence)
@@ -889,6 +909,7 @@ function updateAvatarTargets(s) {
   avatarAnim.targetBody = (s.body || avatarAnim.targetBody).slice();
   avatarAnim.targetNamedState = s.named_state || avatarAnim.targetNamedState;
   avatarAnim.targetBalance = typeof s.balance === 'number' ? s.balance : avatarAnim.targetBalance;
+  if (typeof s.coherence_R === 'number') avatarAnim.curCoherence = s.coherence_R;
   // Recall trigger — scan recent_events for new recall kind
   const ev = (s.recent_events || []).slice(-5);
   for (const e of ev) {
@@ -1157,15 +1178,49 @@ function drawAvatar(elapsed) {
     }
   }
 
-  // Caption — balance (chem corridor) + valence (emotional tone, -1..+1).
-  // Tooltip on element объясняет what these mean.
-  if (caption) {
-    // valence в state.aux[0] uses 0..1 mapping where 0.5 = neutral; show
-    // signed value relative к neutral for clarity (-0.50..+0.50 typical).
-    const valenceCentered = (valence - 0.5).toFixed(2);
-    const sign = valence >= 0.5 ? '+' : '';
-    caption.textContent = `balance ${balance.toFixed(2)} · valence ${sign}${valenceCentered}`;
-  }
+  // Substrate-strip chips — balance / valence / coherence as band-colored
+  // pills (chip-state). JS sets text + band class по value.
+  _renderStripStateChip('chip-balance', 'balance', balance, _bandBalance);
+  const valenceCentered = valence - 0.5;  // chem 0..1 → display -.50..+.50
+  _renderStripStateChip('chip-valence', 'val',
+    valenceCentered.toFixed(2), _bandValence(valenceCentered));
+  // Coherence read от cortical / wave_observer
+  const _coh = avatarAnim.curCoherence ?? null;
+  _renderStripStateChip('chip-coherence', 'coh',
+    _coh !== null ? _coh.toFixed(2) : '—', _bandCoherence(_coh));
+}
+
+// Band classifiers — colored pill ranges.
+function _bandBalance(b) {
+  if (b == null) return 'is-mid';
+  if (b < 0.3) return 'is-depleted';
+  if (b < 0.5) return 'is-low';
+  if (b <= 1.5) return 'is-good';
+  if (b <= 2.0) return 'is-high';
+  return 'is-depleted';  // overactive — red
+}
+function _bandValence(v) {
+  // v is centered (-0.5..+0.5)
+  if (v == null) return 'is-mid';
+  if (v < -0.2) return 'is-depleted';
+  if (v < -0.05) return 'is-low';
+  if (v <= 0.05) return 'is-mid';
+  if (v <= 0.25) return 'is-good';
+  return 'is-high';
+}
+function _bandCoherence(c) {
+  if (c == null) return 'is-mid';
+  if (c < 0.3) return 'is-depleted';   // scattered
+  if (c < 0.5) return 'is-low';
+  if (c < 0.75) return 'is-good';
+  return 'is-high';                     // locked
+}
+function _renderStripStateChip(elId, label, value, bandClass) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  const txt = typeof value === 'number' ? value.toFixed(2) : String(value);
+  el.textContent = `${label} ${txt}`;
+  el.className = 'chip chip-state ' + bandClass;
 }
 
 // ── Thinking stream ─────────────────────────────────────────────────

@@ -51,12 +51,9 @@
     </div>
   </header>
 
-  <!-- sync_regime + named_state moved к substrate-strip (рядом с аватаром).
-       Activity zone + dominant loop остаются в top strip as secondary signals. -->
-  <div class="chips-strip">
-    <span class="chip" id="chip-activity-zone" data-chip="activity_zone" title="zone: rest / light / active / intense">—</span>
-    <span class="chip" id="chip-dominant-loop" data-chip="dominant_loop" title="dominant operating loop — finer than sync_regime">—</span>
-  </div>
+  <!-- All substrate state chips moved к substrate-strip (where/pull/how
+       grouping per Igor's LLM-context insight). Top chips strip drops. -->
+  <div class="chips-strip" hidden></div>
 
   <nav class="tabs">
     <button class="tab active" data-tab="assistant">Assistant</button>
@@ -234,12 +231,24 @@
             <circle id="avatar-heart" cx="0" cy="0" r="11" fill="#fde047"/>
           </svg>
           <div class="strip-info">
+            <!-- Row 1: WHERE — current state identity -->
             <div class="strip-state-row">
               <span id="strip-state-emoji" class="strip-state-emoji">◊</span>
               <span id="strip-state-name" class="strip-state-name" title="named_state — substrate's dominant fuzzy mood (argmax of 8 chem-formula memberships)">—</span>
-              <span class="chip chip-inline" id="chip-sync-regime" data-chip="sync_regime" title="sync_regime — substrate's role mode: FLOW (passive resonance) · REST (winding down) · PROTECT (counter-wave) · CONFESS (reverse)">—</span>
             </div>
-            <div id="avatar-caption" class="strip-state-detail muted" title="balance = DA·NE·ACh / 5HT·GABA (healthy corridor 0.5–1.5) · valence = emotional tone (-1..+1)">—</div>
+            <!-- Row 2: PULL — direction substrate's trajectory tugs -->
+            <div class="strip-chip-row strip-chip-pull">
+              <span class="chip chip-pull" id="chip-sync-regime" data-chip="sync_regime" title="sync_regime — role mode: FLOW (passive resonance) · REST (winding down) · PROTECT (counter-wave) · CONFESS (reverse)">—</span>
+              <span class="chip chip-pull" id="chip-dominant-loop" data-chip="dominant_loop" title="dominant_loop — competitive activation argmax: R1_Flow · R2_Stress · B1_Homeostasis · B3_Recovery">—</span>
+              <span class="chip chip-pull" id="chip-activity-zone" data-chip="activity_zone" title="activity_zone — load bucket on chem L1 norm: rest · light · active · intense">—</span>
+            </div>
+            <!-- Row 3: WHERE (detail) — substrate's body-state numbers as colored pills -->
+            <div class="strip-chip-row strip-chip-where">
+              <span class="chip chip-state" id="chip-balance" title="balance = (DA · NE · ACh) / (5HT · GABA) · healthy corridor 0.5-1.5">—</span>
+              <span class="chip chip-state" id="chip-valence" title="valence — emotional tone, -1..+1 (centered on 0.5 chem)">—</span>
+              <span class="chip chip-state" id="chip-coherence" title="coherence_R — Kuramoto order parameter over body + timewave phases (0=scattered, 1=locked)">—</span>
+            </div>
+            <!-- HOW — substrate's posture/voice (continuous ticker) -->
             <div id="strip-meta" class="strip-meta" title="substrate's continuous coherence ticker — body+timewave Kuramoto sync (R ∈ [0,1])">◊ listening</div>
           </div>
         </section>
