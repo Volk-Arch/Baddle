@@ -69,13 +69,17 @@ def maybe_wave_search(rt: "Runtime") -> None:
     except Exception:
         return
 
-    # Substrate's current signature → top-K resonant past nodes
+    # Substrate's current signature → top-K resonant past nodes.
+    # MUST query `graph` source — pump_node needs an actual graph node_id.
+    # phase_memory snapshots are memory items без node_id, skipped by gate
+    # below (paradigm bug fix from earlier broken-find_resonant-encoding
+    # session: wave_search was querying phase_memory which has no node_id).
     try:
         probe = rt._current_phase_signature()
         hits = rt.find_resonant(
             probe_phases=probe,
             top_k=5,
-            sources=["phase_memory"],
+            sources=["graph"],
             min_similarity=HALF_SATURATED,
         )
     except Exception:
@@ -84,9 +88,19 @@ def maybe_wave_search(rt: "Runtime") -> None:
     if not hits:
         return
 
-    # Top match — pick node id если present, similarity already ≥ threshold
-    top = hits[0]
-    node_id = top.get("node_id") or top.get("id")
+    # Top match — pick node id из ranked hits; skip phase_memory entries
+    # that lack node_id, и self-references (recent baddle outputs).
+    node_id = None
+    for h in hits:
+        cand = h.get("node_id") or h.get("id")
+        if cand is None:
+            continue
+        kind = (h.get("kind") or "").lower()
+        # Skip substrate's own recent outputs к prevent self-elaboration loop
+        if kind in ("baddle_response", "wave_response", "signal"):
+            continue
+        node_id = cand
+        break
     if node_id is None:
         return
 
