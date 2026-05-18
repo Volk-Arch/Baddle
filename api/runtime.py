@@ -195,15 +195,13 @@ class Runtime:
             enable_hrv_path_a=True,
         )
         self.hrv_sim = HRVSimulator(self.sensor_stream)
-        # Default-on HRV simulator — без biological input substrate drifts
-        # к burnout/apathy zone (no positive valence reinforcement). Sim
-        # provides synthetic body rhythm + coherence для cold-start chemistry
-        # diversity. Real Polar (when wired) overrides — sim still emits
-        # baseline rhythm для гладкого fallback.
-        try:
-            self.hrv_sim.start(0.0)
-        except Exception:
-            pass
+        # NOTE: default-OFF after Igor's «balance до 150000» catch.
+        # HRV simulator emits constant-ish pattern → kernel banks concentrate
+        # → anti-attractor pushes chem к extreme corridor (e.g. damping→0,
+        # balance blows up). Real Polar data has natural variability; sim
+        # doesn't. Keep manual-start (user controls from Settings if needed).
+        # Substrate paradigm-correct work под: see docs/diffusion-paradigm.md
+        # «healthy substrate needs diverse biological grounding signal».
         # HRV-coherence time-of-day baseline → hrv_surprise (physical PE).
         # Fed once per HRV snapshot; persisted in the bundle.
         self.hrv_surprise_tracker = HrvSurpriseTracker()

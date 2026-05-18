@@ -1179,7 +1179,16 @@ function drawAvatar(elapsed) {
 
   // Substrate-strip chips — balance / valence / coherence as band-colored
   // pills (chip-state). JS sets text + band class по value.
-  _renderStripStateChip('chip-balance', 'balance', balance, _bandBalance(balance));
+  // Balance can blow up (formula divides by hyst·damping; if axes drift
+  // to zero под anti-attractor pressure, denominator floor 1e-6 yields
+  // millions). Clip к readable range, mark extreme bands as depleted.
+  const balanceDisplay = (() => {
+    if (typeof balance !== 'number' || !Number.isFinite(balance)) return '—';
+    if (balance > 99) return '>99';
+    if (balance < 0.01) return '<0.01';
+    return balance.toFixed(2);
+  })();
+  _renderStripStateChip('chip-balance', 'balance', balanceDisplay, _bandBalance(balance));
   const valenceCentered = valence - 0.5;  // chem 0..1 → display -.50..+.50
   _renderStripStateChip('chip-valence', 'val',
     valenceCentered.toFixed(2), _bandValence(valenceCentered));
@@ -1223,6 +1232,7 @@ function _bandCoherence(c) {
 function _renderStripStateChip(elId, label, value, bandClass) {
   const el = document.getElementById(elId);
   if (!el) return;
+  // value can be number OR pre-formatted string (e.g. «>99» clipped)
   const txt = typeof value === 'number' ? value.toFixed(2) : String(value);
   el.textContent = `${label} ${txt}`;
   el.className = 'chip chip-state ' + bandClass;
