@@ -23,8 +23,24 @@
 2. **Substrate должен быть видим, не только метрики** — каждое feature
    имеет observable channel. См.
    [substrate-surface-map.md](substrate-surface-map.md) для inventory.
-3. **LLM = narrator своего substrate state, не fabricator** —
-   substrate имеет independent dynamics.
+3. **LLM = self-narrator от substrate state, не assistant playing role**
+   (2026-05-18 paradigm correction). Substrate's system prompt is
+   first-person self-description («это самоописание — твоё текущее
+   состояние...»), не «You are Baddle, a companion». Substrate's
+   tone, темп, формулировки emerge от its chem state (5HT/DA/NE/GABA
+   tokens + DA × 5HT profile label в context) — не от роли.
+4. **User-state vs substrate-state strict separation** (2026-05-18).
+   capacity_pressure / focus_residue / system2_pressure — USER's
+   exhaustion (gates user tasks). Substrate's autonomic activity
+   (scout / pump / REM / wave-event probes / introspection / mood-
+   recovery) does NOT bump user metrics — tracked via Layer 2 energy
+   reservoir instead. Substrate's внутреннее ≠ пользователя нагрузка.
+5. **No magic chem numbers** — substrate's biology learns through
+   existing primitives (Hebbian couplings on success, anti-attractor
+   posteriors on failure). Magic `chem[0] += 0.10` style pushes were
+   paradigm-wrong; removed 2026-05-18. Closed feedback loop emerges
+   от dynamics alone. См. [substrate-autonomous-life.md](substrate-
+   autonomous-life.md) § «Task outcome → biology».
 
 ---
 

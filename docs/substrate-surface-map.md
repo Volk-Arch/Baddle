@@ -12,10 +12,10 @@
 
 ---
 
-## 1. State snapshot — 16 domains
+## 1. State snapshot — 19 domains
 
 `process/state_snapshot.py` — `_build_context(rt)` pre-computes shared
-intermediates once · 16 domain functions take `(rt, ctx)` · `snapshot(rt)`
+intermediates once · 19 domain functions take `(rt, ctx)` · `snapshot(rt)`
 merges sub-dicts into flat dict (UI back-compat). Each domain owns a
 coherent slice of «what is substrate right now».
 
@@ -23,7 +23,7 @@ coherent slice of «what is substrate right now».
 |---|---|---|---|
 | 1 | `_kinematic` | `tick`, `ts`, `chem[5]`, `aux[3]`, `body[6]`, `coherence_R`, `distinctness` | Raw state vector + Kuramoto coherence |
 | 2 | `_named` | `balance`, `named_state`, `named_state_proximities`, `horizon_state`, `aperture_radians`, `q_factor` | 8-class named state + aperture cone width |
-| 3 | `_capacity` | `activity_zone`, `activity_zone_rich`, `capacity_pressure` | 3-contour capacity readout (Phase 3e) |
+| 3 | `_capacity` | `activity_zone`, `activity_zone_rich`, `capacity_pressure` | USER-state 3-contour gate (Igor 2026-05-18: substrate-internal noise removed) |
 | 4 | `_frequency` | `frequency_regime`, `frequency_proximities`, `hrv_surprise`, `dominant_loop`, `focus_residue` | HRV-derived carrier regime + dom_loop |
 | 5 | `_precision_map` | `four_f_response`, `syndrome_proximities`, `balance_scales` | 4F trauma decomp + syndrome signatures + 4 bipolar scales |
 | 6 | `_radar` | `radar_scales` (6 axes) | Personality radar — trait/state split on A/D/E |
@@ -37,6 +37,9 @@ coherent slice of «what is substrate right now».
 | 14 | `_curiosity` | `curiosity` (idle / explore_count / score / should_explore) | Unified explore drive (replaces DMN) |
 | 15 | `_cortical` | `cortical` (n_units / subtractive / coherence / active_coherence / active_units) | N=64 resonator state |
 | 16 | `_clock` | `clock` (clock_str / day_str / decoded) | Substrate's «sense of time» от 3 timewaves |
+| 17 | `_autonomous_life` | `autonomous_life` (energy / valence / negative_rpe_streak / profile / couplings) | Layers 2+3 + DA×5HT profile + key learned couplings (2026-05-18) |
+| 18 | `_spectral_body` | `spectral_body` (VLF/LF/HF bands + PLV) | FFT lens на body[3] rolling buffer (workstream b) |
+| 19 | `_spectral_cortical` | `spectral_cortical` (peak spatial freq + top-3 powers) | Spatial FFT over N=64 cortical phase ring |
 
 **Per § Unifying principle:** every key here is a projection `f(state)`.
 DOMAINS list = metrics tree made visible. Future move (deferred):
@@ -91,8 +94,11 @@ react to specific kinds (refresh related surfaces).
 | `workspace_draft` | intent_router (task/observation) · biological_antenna stager | `draft_id`, `text`, `draft_kind`, `reason`, `loop_ts` | drafts-panel · chat-thread (kind=draft bubble) |
 | `sync_regime` | sync_regime_watcher (on transition) | `from`, `to`, `ts`, `named_state`, `recent_dissonance`, `loop_ts` | (no JS handler yet — channel reserved) |
 | `think_iteration` | cognitive_engine `hybrid_think` per iteration | iteration metadata | strip-meta «◊ сходится... N ит.» |
-| `think_complete` | cognitive_engine on convergence | `iterations`, `stop_reason`, `avg_confidence` | strip-meta «◊ сошёлся» flash · chat-thread refresh |
+| `think_complete` | cognitive_engine on convergence | `iterations`, `stop_reason`, `avg_confidence`, `rpe`, `final_confidence`, `mode` | strip-meta «◊ сошёлся» flash · chat-thread refresh |
 | `idea_cultivated` | idea_pool autonomous picker | `seed_id`, `draft_id`, `iterations`, `stop_reason`, `preview` | chat-thread refresh |
+| `substrate_frustrated` | cognitive_engine on 3+ consecutive negative RPEs | `streak`, `5ht`, `last_final_conf`, `suggestion` | (UI hook reserved — surface как «нужно сменить подход» notification) |
+| `mood_recovery` | process/mood_recovery когда 5HT < 0.4 + spontaneous recall hits | `5ht`, `recall_text`, `recall_z`, `tick` | (UI hook reserved — substrate self-soothes signal) |
+| `introspection` | process/introspection после negative RPE | `node_id`, `query`, `mode_id`, `rpe`, `reflection` | (UI hook reserved — substrate writes own learning notes) |
 
 ---
 
@@ -176,6 +182,14 @@ Bubble timeline. User+baddle from `/api/chat-history`, autonomous emissions from
 - `POST /api/scout`, `POST /api/collapse`, `POST /api/pump`, `POST /api/think`
 - `POST /api/idea` (cultivate) · `GET /api/idea/pool` (list seeds)
 - `POST /api/imagine`
+- `POST /api/think` accepts `mode_id` + `args` (V1-port mode dispatch, 2026-05-18)
+
+### Modes (V1-port 2026-05-18)
+- `GET /api/modes` — list of 11 thinking modes (scout · horizon · vector
+  · builder · pipeline · cascade · scales · race · fan · tournament ·
+  dispute) with args_schema + examples
+- `POST /api/intent` — classify chat text → suggested mode_id +
+  extracted args + missing_required fields (UI banner)
 
 ### Workspace drafts
 - `GET /api/workspace/pending` · `POST /api/workspace/stage` · `POST /api/workspace/commit` · `POST /api/workspace/discard`

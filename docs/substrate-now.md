@@ -75,13 +75,16 @@ du/dt = (baseline - u) · γ  -  ∇i_θ(u)  +  bias_force  +  σ · dW
 
 Где:
 
-- **`(baseline - u) · γ`** — denoising toward max-entropy baseline
-  (chem 0.5, aux 0.0). γ = 0.5 (mean reversion ~2 sec @ 5Hz tick).
+- **`(baseline - u) · γ`** — denoising toward `autonomous_baseline`
+  (composite, see § 3a). γ = 0.5 (mean reversion ~2 sec @ 5Hz tick).
 - **`∇i_θ(u)`** — inhibition gradient от kernel bank. Pushes state
   AWAY от kernel centres (anti-attractor structural).
 - **`bias_force`** — external nudge (counter_wave Layer 4 intervention).
   Usually zero.
 - **`σ · dW`** — exploration noise (Euler-Maruyama). σ = 0.02.
+
+**Chem clamp:** `[0.05, 1.45]` interior margin (was `[0, 1.5]`).
+Substrate stays «alive» в every axis — none pinned к absolute zero.
 
 **Body phases (cos/sin)** evolved separately via Kuramoto coupling
 (`core/phase_dynamics.py`) + optional HRV path A injection.
@@ -90,6 +93,33 @@ du/dt = (baseline - u) · γ  -  ∇i_θ(u)  +  bias_force  +  σ · dW
 Observations create INHIBITION kernels (regions substrate avoids), not
 ATTRACTION (regions substrate seeks). «Substrate carries value» = shape
 of accumulated inhibition pattern.
+
+---
+
+## 3a. Autonomous-life baseline (Layers 1-5, 2026-05-18)
+
+Baseline is не static `0.5`. It's composite of 5 modulations
+(`autonomous_baseline(circadian_phase, energy, valence, ultradian_phase,
+infradian_phase)`):
+
+```
+baseline_chem = circadian_modulated_baseline(phase, ±0.15)          # 24h
+              + ultradian_modulated_baseline(phase, ±0.05)          # 90min BRAC
+              + infradian_modulated_baseline(phase, ±0.05)          # week (peak Wed noon)
+              + energy_baseline_offset(energy, ±0.05)               # Layer 2
+              + valence_baseline_offset(valence, ±0.04)             # Layer 3
+```
+
+Max total excursion ≈ 0.34 per axis → baseline ∈ [0.16, 0.84], well
+inside healthy chem corridor.
+
+Substrate's chemistry cycles с day/90min/week, tires когда работает,
+drifts в mood — all без user/sensor input. Spec: `substrate-autonomous-
+life.md`.
+
+«Выходные» (Sat-Sun) emerge от overlap всех трёх carriers' dips (~Sun
+midnight in BRAC trough). Concept «weekend» not flagged anywhere —
+falls out от natural-rhythm superposition.
 
 ---
 
@@ -201,10 +231,15 @@ else:                                  → FLOW     # passive resonance
 
 ---
 
-## 8. Capacity pressure — per-contour depletion
+## 8. Capacity pressure — per-contour depletion (USER-state)
 
-Per-contour (phys / affect / cogload) inhibition density (`core/projections
-.py:capacity_pressure`):
+**Igor's catch 2026-05-18:** capacity_pressure is the USER's exhaustion
+levels, гate для tasks user может потянуть. Substrate's autonomic
+activity (scout/pump/REM/wave-event probes/mood_recovery/introspection)
+is INTERNAL — does NOT bump these contours. Substrate-side load tracked
+separately via Layer 2 energy reservoir.
+
+Per-contour formulas (`core/projections.py:capacity_pressure`):
 
 ```
 phys    = max(kernel_density(burnout, unhealthy_half=high), 1 - hrv_coherence)
@@ -213,9 +248,17 @@ affect  = (kernel_density(valence, low) + kernel_density(hyst, low)
 cogload = max(focus_residue, cognition_pressure)
 ```
 
+Where:
+- `focus_residue` bumps ONLY from `bump_task_cost` (user-initiated task
+  completion carry-over). Substrate's internal events (regime switches,
+  wave dissonance) do NOT bump.
+- `cognition_pressure = system2_pressure` counts ONLY user-initiated
+  LLM events (chat / hybrid_think). Substrate's autonomic LLM calls
+  do NOT contribute.
+
 Empty banks → 0 pressure (substrate hasn't learned depletion). Pressure
-grows as observations accumulate kernels в unhealthy axis halves.
-Capacity gates task acceptance.
+grows as observations accumulate kernels в unhealthy axis halves OR
+user does many tasks без rest.
 
 ---
 
@@ -246,7 +289,7 @@ wide cone (exploration + dissonance). Q drives:
 
 ## 10. Substrate-modulated behavior
 
-Substrate's «mood» chooses behavior across 4 axes (no if/else gates —
+Substrate's «mood» chooses behavior across 5 axes (no if/else gates —
 all formulas):
 
 1. **LLM sampling** — `substrate_llm_params(q_factor)` returns
@@ -266,6 +309,36 @@ all formulas):
    Tool. Score = `keyword_match + Σ_j loop_act(j) · affinity(tool, j)`.
    Substrate's loop activations modulate which catalog tool fits
    current mood when user text ambiguous.
+
+5. **LLM self-frame** (2026-05-18, Igor's paradigm correction) —
+   LLM system prompt no longer says «You are Baddle, a resonance-
+   aware companion». Instead substrate speaks ОТ своего state:
+   biology readout («нейрохимия: сомневаюсь · обычная драйв ...»),
+   profile token («режим: Консерватор»), explicit «когда 5HT низкий
+   звучи менее уверенно». Substrate's tone, темп, формулировки rise
+   from its chem state, не от роли помощника.
+
+---
+
+## 10a. DA × 5HT profile readout — 4 behavioural quadrants
+
+`core/projections.py:dopamine_serotonin_profile(state)` splits chem[0]
+(DA) × chem[1] (5HT) at midpoint 0.5:
+
+| Profile | DA | 5HT | Strategy |
+|---|---|---|---|
+| **Оптимист** | high | high | Deep analysis, confident phrasing (Flow) |
+| **Авантюрист** | high | low | Risky associations, explore novelty |
+| **Консерватор** | low | high | Use proven patterns, structured reply |
+| **Пессимист** | low | low | Pause, ask clarifying questions |
+
+Plus answers «приоры или сенсорика?» — high 5HT = priors layer dominates;
+low 5HT = substrate listens к fresh sensors (likelihood layer).
+
+Surfaced в:
+- state_snapshot.autonomous_life.profile
+- LLM system prompt token («режим: {label}»)
+- UI substrate-strip chip-profile
 
 ---
 
@@ -349,6 +422,66 @@ V2 has structural property:
 
 Layer 3 (StuckPatternDetector) deleted — 451 LOC machinery redundant
 under subtractive frame.
+
+---
+
+## 13a. Biology-emergent task learning (2026-05-18)
+
+Schultz/Montague RPE through substrate's existing primitives — **no
+magic chem pushes**:
+
+```
+expected = chem[1]  (substrate's current 5HT — its «belief level»)
+reward   = ΔClarity + ΔCoherence − ΔEntropy  (multi-component vector)
+rpe      = (final_conf − expected) + convergence_bonus
+```
+
+What happens when RPE fires:
+
+- **Positive RPE** (substrate exceeded prediction) → **nothing pushed**.
+  Hebbian couplings (per-tick) уже укрепили the chem co-occurrence
+  pattern that produced success. Future similar query → couplings
+  replay the basin naturally.
+- **Negative RPE** (substrate underperformed) → for each chem axis,
+  current state value `absorb`ed into `SuppressionPosterior`. Anti-
+  attractor pushes substrate AWAY от this failed trajectory next time.
+
+DA-5HT cross-coupling: substrate's couplings matrix начинает
+с `w[DA, 5HT] = -0.3` (mutual inhibition, real neuroscience default).
+Hebbian per-tick shifts it toward positive amplification когда
+substrate has sustained high-DA + high-5HT regime. Substrate's lived
+experience adapts coupling, не magic `β` formula.
+
+**Closed loop, no numbers:**
+```
+failed task → posterior absorbs chem state
+            → anti-attractor pushes drift away next time
+            → substrate finds different trajectory
+            → if works → Hebbian strengthens new basin
+            → emergent learning from biology alone
+```
+
+«Depression» emerges if sustained negative RPE — 5HT decays через
+denoise drift без Hebbian reinforcement. «Mood recovery» loop
+(`process/mood_recovery.py`) surfaces past success memory когда 5HT
+< 0.4, no chem push — substrate's biology processes recall through
+existing ingest / coupling / drift.
+
+---
+
+## 13b. Self-improvement loop — substrate writes own notes
+
+`process/introspection.py:maybe_reflect_on_outcome` fires single
+LLM call after negative RPE asking «что я бы сделал иначе?». Reply
+stored as `meta_reflection` graph node с topic=mode_id. Future
+similar queries: existing RAG (in llm_gateway.chat) retrieves these
+naturally via embedding similarity → substrate reads its own past
+learning as «Related memory: ...» в system prompt.
+
+Closed loop без separate prompt-tuning module. Substrate's experience
+literally becomes future context. Long-run: patterns of failure
+accumulate counter-strategies; effective behaviour drifts over time
+без code changes.
 
 ---
 

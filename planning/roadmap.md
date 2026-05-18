@@ -123,31 +123,6 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 
 ## Foundational / long-term (paradigm work)
 
-- [x] **Substrate autonomous-life Layers 1+2+3 — DONE 2026-05-18.**
-      circadian + energy + valence + ultradian + infradian = 5-layer
-      composite baseline. Substrate cycles + tires + drifts в mood
-      без user/sensor input. Spec: `docs/substrate-autonomous-life.md`.
-
-- [x] **V1 modes port — DONE 2026-05-18.** 11 thinking modes (skip 3
-      paradigm-redundant). Per-mode args_schema · FieldSpec · UI
-      confirmation flow с banner · per-mode pipelines (tournament
-      pairwise, dispute thesis/antithesis) · structured finalize
-      outputs (compile/ordered/ranked/winner/brainstorm/dialectic).
-
-- [x] **Biology-emergent task learning — DONE 2026-05-18.** Schultz/
-      Montague RPE: substrate predicts (chem[1] = 5HT), DA reinforces
-      via Hebbian, negative RPE absorbs into anti-attractor posterior.
-      No magic chem pushes. Self-improvement loop (introspection.py)
-      writes meta_reflections, future RAG retrieves naturally.
-      DA × 5HT profile readout (Оптимист/Авантюрист/Консерватор/
-      Пессимист) + chip + LLM context.
-
-- [x] **User vs substrate metric split — DONE 2026-05-18.**
-      capacity_pressure / focus_residue / system2 = USER state ONLY.
-      Substrate's autonomic activity (scout, pump, REM, mood_recovery,
-      introspection, wave_event probes) does NOT bump user metrics —
-      tracked separately via Layer 2 energy.
-
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
@@ -156,7 +131,6 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
 - [-] **Posterior real-data calibration** — 1-2 weeks daily use needed
 - [-] **HRV breath_phase noisy при real Polar** — alternative peak detection
 - [-] **Long-run drift validation** — 30-60min automated с metrics
-- [-] **Cortical activation calibration** — sometimes 0/64 active after heavy chat
 - [-] **Char-level encoder ST cutover** — primitive shipped (`core/char_encoder.py`).
       Cutover gated на substrate's accumulated corpus: rank-correlation > 0.7
       vs ST on probe set (tens of thousands chars от daily use). Then `git rm`
