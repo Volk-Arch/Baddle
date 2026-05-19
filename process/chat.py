@@ -267,6 +267,45 @@ def execute(
     try:
         intent_meta = rt.route_chat_intent(text)
         picked = intent_meta.get("picked_tool")
+
+        # search_memory handler — wave-first retrieval + LLM compile
+        # (Igor 2026-05-18: «должны данные из wave передаться»). Substrate's
+        # phase_memory does the actual recall through circular_similarity;
+        # LLM only stitches the retrieved memories.
+        if (
+            picked and picked.get("handler") == "search_memory"
+            and not prefer_chat
+        ):
+            from process.search_memory import search_memory as _search_memory
+            try:
+                user_nid = rt.text_encoder.to_graph_node(
+                    rt.graph, text, node_type="user_message",
+                    topic="search_memory", confidence=1.0,
+                )
+                rt.graph.link_chat_continuation(user_nid)
+            except Exception:
+                user_nid = -1
+            result = _search_memory(rt, text)
+            response_text = result.get("response") or "…тишина…"
+            retrieved = result.get("retrieved", [])
+            header = f"◊ Поиск в памяти · {len(retrieved)} резонансов\n\n"
+            response_text = header + response_text
+            response_nid = -1
+            try:
+                response_nid = rt.text_encoder.to_graph_node(
+                    rt.graph, response_text, node_type="baddle_response",
+                    topic="search_memory", confidence=0.8,
+                    extras={
+                        "via": "search_memory",
+                        "retrieved_count": len(retrieved),
+                    },
+                )
+            except Exception:
+                pass
+            record_session_turn(rt, session_id, user_nid, response_nid)
+            return (response_text, rt.state_snapshot(), response_nid,
+                    wave_resonance_lines, wave_resonance_items)
+
         # `think_mode` = V1-port mode-tool handler (process/modes.py, port
         # done 2026-05-18). `think` is the legacy handler — kept compatible
         # для any older tool descriptors floating around.
