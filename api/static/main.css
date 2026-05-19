@@ -2247,6 +2247,34 @@ main > section:hover { border: none; }
   letter-spacing: 0.3px;
   padding-top: 2px;
 }
+
+/* Substrate chem trends (Chunk 12) — 4-series sparkline. */
+.chem-trends-wrap {
+  margin: 6px 0 14px;
+  padding: 6px 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+.chem-trends-label {
+  font-size: 10px;
+  margin-bottom: 4px;
+  text-transform: lowercase;
+  letter-spacing: 0.3px;
+}
+.chem-trends-svg {
+  display: block;
+  width: 100%;
+  height: 60px;
+}
+.chem-trends-legend {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 10px;
+  margin-top: 4px;
+}
+.chem-leg {
+  font-variant-numeric: tabular-nums;
+}
 .timeline-day {
   margin: 10px 0 18px;
 }

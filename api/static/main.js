@@ -2965,9 +2965,14 @@ async function loadTimeline() {
   const body = document.getElementById('timeline-body');
   if (body) body.innerHTML = '<div class="muted" style="padding:12px">Загружаем…</div>';
   try {
-    const r = await fetch(`/api/tasks/timeline?days=${timelineCurrentDays}`);
-    const data = await r.json();
-    if (body) body.innerHTML = renderTimelineBody(data);
+    // Parallel fetch: tasks timeline + substrate chem trends.
+    const [taskR, trendR] = await Promise.all([
+      fetch(`/api/tasks/timeline?days=${timelineCurrentDays}`),
+      fetch(`/api/substrate/daily-trends?days=${timelineCurrentDays}`),
+    ]);
+    const data = await taskR.json();
+    const trends = await trendR.json();
+    if (body) body.innerHTML = renderTimelineBody(data, trends);
   } catch (e) {
     if (body) body.innerHTML = '<div class="muted">не загрузилось</div>';
     console.error(e);
@@ -2992,7 +2997,7 @@ function formatDayLabel(dateStr) {
   return d.toLocaleDateString('ru', {weekday: 'short', day: 'numeric', month: 'short'});
 }
 
-function renderTimelineBody(data) {
+function renderTimelineBody(data, trendsData) {
   const days = (data && data.days) || [];
   if (days.length === 0) return '<div class="muted">пусто</div>';
 
@@ -3038,6 +3043,12 @@ function renderTimelineBody(data) {
   // Sparkline trend — minutes per day, oldest left → newest right.
   // SVG inline: width auto-scales к container.
   html += renderTimelineSparkline(days);
+
+  // Substrate chem trends (Chunk 12) — multi-line sparkline of DA / 5HT /
+  // energy / valence mean over days.
+  if (trendsData && trendsData.entries && trendsData.entries.length > 0) {
+    html += renderChemTrends(trendsData.entries, days);
+  }
 
   days.forEach(d => {
     const t = d.totals;
@@ -3098,6 +3109,74 @@ function renderTimelineBody(data) {
     }
     html += '</section>';
   });
+  return html;
+}
+
+function renderChemTrends(entries, taskDays) {
+  // entries are newest-first. Build map by date for alignment с taskDays.
+  const byDate = {};
+  entries.forEach(e => { byDate[e.date] = e; });
+  // Use taskDays order (today→past, reverse к oldest→newest для charts).
+  const ordered = taskDays.slice().reverse();
+  const n = ordered.length;
+  if (n === 0) return '';
+
+  // 4 series: DA (chem[0]) · 5HT (chem[1]) · energy · valence shifted к [0,1].
+  const da = ordered.map(d => {
+    const e = byDate[d.date];
+    return e ? (e.chem_means || [0,0,0,0,0])[0] : null;
+  });
+  const sht = ordered.map(d => {
+    const e = byDate[d.date];
+    return e ? (e.chem_means || [0,0,0,0,0])[1] : null;
+  });
+  const energy = ordered.map(d => {
+    const e = byDate[d.date];
+    return e ? e.energy_mean : null;
+  });
+  const valence = ordered.map(d => {
+    const e = byDate[d.date];
+    // valence ∈ [-1, 1] → map к [0, 1] для same scale.
+    return e ? (e.valence_mean + 1) / 2 : null;
+  });
+
+  const w = 280, h = 60, pad = 4;
+  const stepX = n > 1 ? (w - 2 * pad) / (n - 1) : 0;
+  const yScale = v => h - pad - v * (h - 2 * pad);
+
+  function polyline(values, color, label) {
+    const pts = [];
+    values.forEach((v, i) => {
+      if (v === null || v === undefined) return;
+      pts.push(`${pad + i * stepX},${yScale(v)}`);
+    });
+    if (pts.length < 2) return '';
+    return `<polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="1.4" stroke-linejoin="round" opacity="0.85"><title>${label}</title></polyline>`;
+  }
+
+  let svgInner = '';
+  svgInner += polyline(da,      '#fbbf24', 'DA (драйв)');
+  svgInner += polyline(sht,     '#a78bfa', '5HT (уверенность)');
+  svgInner += polyline(energy,  '#34d399', 'energy');
+  svgInner += polyline(valence, '#22d3ee', 'valence (нормализовано)');
+
+  // Pretty legend.
+  let legend = '<div class="chem-trends-legend">';
+  legend += '<span class="chem-leg" style="color:#fbbf24">— DA</span>';
+  legend += '<span class="chem-leg" style="color:#a78bfa">— 5HT</span>';
+  legend += '<span class="chem-leg" style="color:#34d399">— energy</span>';
+  legend += '<span class="chem-leg" style="color:#22d3ee">— valence</span>';
+  legend += '</div>';
+
+  let html = '<div class="chem-trends-wrap">';
+  html += '<div class="chem-trends-label muted">substrate trends · chem axes / energy / valence per day</div>';
+  html += `<svg class="chem-trends-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">`;
+  // Mid line at 0.5 для reference.
+  html += `<line x1="0" x2="${w}" y1="${yScale(0.5)}" y2="${yScale(0.5)}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="2,3" stroke-width="0.5"/>`;
+  html += svgInner;
+  html += '</svg>';
+  html += legend;
+  html += '</div>';
   return html;
 }
 

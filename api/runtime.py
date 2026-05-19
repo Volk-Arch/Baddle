@@ -17,6 +17,7 @@ from adapters.hrv_simulator import HRVSimulator
 from adapters.text import TextEncoder
 from core.action_log import ActionLog
 from core.category_calibration import CategoryCalibration
+from core.daily_chem_log import DailyChemLog
 from core.char_encoder import CharEncoder
 from core.diffusion_dynamics import total_inhibition
 from core.main_loop import MainLoop
@@ -149,6 +150,11 @@ class Runtime:
         # Three keyed namespaces persisted в bundle. Absorbed on task
         # complete (Chunk 5c wiring); queried by select / suggest / match.
         self.category_calibration = CategoryCalibration()
+        # Daily chem aggregates (Chunk 12) — substrate's «week trend» source.
+        # Sampled every _daily_chem_sample_every_n_ticks (default 50) on
+        # Runtime.tick, finalized at midnight rollover. Persisted в bundle.
+        self.daily_chem_log = DailyChemLog()
+        self._daily_chem_sample_every_n_ticks = 50
         # Mood-recovery cooldown counter (process/mood_recovery.py).
         # Transient; не persisted.
         self._last_mood_recovery_tick: int = -10**9
@@ -412,6 +418,7 @@ class Runtime:
             "graph": self.graph.to_dict(),
             "action_log": self.action_log.to_dict(),
             "category_calibration": self.category_calibration.to_dict(),
+            "daily_chem_log": self.daily_chem_log.to_dict(),
             "last_user_activity_ts": float(self._last_user_activity_ts),
             "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
             "char_encoder": self.char_encoder.to_dict(),
@@ -498,6 +505,9 @@ class Runtime:
         self.category_calibration = CategoryCalibration.from_dict(
             data.get("category_calibration", {})
         )
+        self.daily_chem_log = DailyChemLog.from_dict(
+            data.get("daily_chem_log", {})
+        )
         try:
             self._last_user_activity_ts = float(
                 data.get("last_user_activity_ts") or 0.0,
@@ -561,6 +571,7 @@ class Runtime:
         self.graph.phase_stamper = self._stamp_substrate_context
         self.action_log = ActionLog()
         self.category_calibration = CategoryCalibration()
+        self.daily_chem_log = DailyChemLog()
         self.hrv_surprise_tracker = HrvSurpriseTracker()
         # focus_residue retired 2026-05-18.
         self._last_hrv_snapshot_ts = -float("inf")
@@ -851,6 +862,15 @@ class Runtime:
             # (weekday × hour-of-day). 24h interval + 15-completion + 30%
             # share gates so it surfaces только real patterns.
             maybe_reflect_on_habits(self)
+            # Daily chem aggregate sample (Chunk 12) — every Nth tick
+            # push chem + energy + valence + balance к ringbuffer. Rollover
+            # at midnight automatic.
+            if (self.loop.tick_count
+                    % self._daily_chem_sample_every_n_ticks == 0):
+                try:
+                    self._sample_daily_chem()
+                except Exception:
+                    pass
 
             # HRV simulator (если enabled) — pushes RR events до tick
             self.hrv_sim.tick(self.loop.ts)
@@ -1177,6 +1197,10 @@ class Runtime:
         )
         if ok:
             self._attribute_task_rpe(node, "complete")
+            try:
+                self.daily_chem_log.record_completion()
+            except Exception:
+                pass
             self._emit_event("intervention", {
                 "intervention_kind": "outcome_complete",
                 "urgency": 0.5,
@@ -1402,6 +1426,10 @@ class Runtime:
             self._absorb_task_calibration(node)
             self._attribute_4f("complete", task_id)
             self._attribute_task_rpe(node, "complete")
+            try:
+                self.daily_chem_log.record_completion()
+            except Exception:
+                pass
             self._emit_event("intervention", {
                 "intervention_kind": "outcome_complete",
                 "urgency": 0.4,
@@ -2377,6 +2405,18 @@ class Runtime:
         `process.chat_feedback.submit_feedback`."""
         from process.chat_feedback import submit_feedback
         return submit_feedback(self, node_id, rating, note)
+
+    def _sample_daily_chem(self) -> None:
+        """Snapshot current chem axes / energy / valence / balance к daily
+        ringbuffer (Chunk 12). Called every Nth tick. Rollover automatic."""
+        from core.projections import balance as balance_fn
+        state = self.loop.state
+        self.daily_chem_log.record_sample(
+            chem=state.chem,
+            energy=float(getattr(self.substrate, "energy", 0.5)),
+            valence=float(getattr(self.substrate, "valence", 0.0)),
+            balance=float(balance_fn(state)),
+        )
 
     def _mark_user_activity(self) -> None:
         """Update wall-clock ts of last user interaction. Welcome-back delta

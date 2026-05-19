@@ -1862,6 +1862,29 @@ def api_tasks_capacity(task_id: int):
     return jsonify(rt.task_capacity_check_for_task(task_id))
 
 
+@app.route("/api/substrate/daily-trends", methods=["GET"])
+def api_substrate_daily_trends():
+    """Substrate's chem-axis trajectory over days (Chunk 12). Walks
+    rt.daily_chem_log finalized + live entries within window. Empty days
+    NOT filled here — client renders gaps от date arithmetic.
+
+    Query: ?days=<1..60> (default 7).
+    Returns {days: <window>, entries: [{date, chem_means, energy_mean,
+    valence_mean, balance_mean, sample_count, completed_count}, ...]}.
+    """
+    rt = get_runtime()
+    days_raw = request.args.get("days", "7")
+    try:
+        days = max(1, min(60, int(days_raw)))
+    except ValueError:
+        days = 7
+    entries = rt.daily_chem_log.recent(days=days)
+    return jsonify({
+        "days": days,
+        "entries": entries,
+    })
+
+
 @app.route("/api/tasks/day-planning", methods=["GET"])
 def api_tasks_day_planning():
     """Distribute today's selected tasks across утро/день/вечер blocks
