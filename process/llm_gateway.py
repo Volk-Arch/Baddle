@@ -260,6 +260,30 @@ def build_state_prefix(
         parts.append(f"{_kw('profile', 'режим')}: {profile_label}")
     if russell_label:
         parts.append(f"{_kw('emotion', 'эмоция')}: {russell_label}")
+    # Work context (Chunk 10a/c) — substrate sees its own goal/task arc
+    # as part of self-description. Companion paradigm: SUBSTRATE KNOWS,
+    # response gets grounded в actual life timeline. Не nag.
+    if runtime is not None:
+        try:
+            from process.goals import (
+                format_absence_delta_for_prompt,
+                format_goals_summary_for_prompt,
+            )
+            goals_line = format_goals_summary_for_prompt(
+                runtime.graph, lang=lang,
+            )
+            if goals_line:
+                parts.append(f"{_kw('work', 'работа')}: {goals_line}")
+            absence_line = format_absence_delta_for_prompt(
+                runtime.graph,
+                last_user_ts=getattr(runtime, "_last_user_activity_ts", None),
+                lang=lang,
+            )
+            if absence_line:
+                parts.append(f"{_kw('since last', 'с прошлого раза')}: {absence_line}")
+        except Exception:
+            pass
+
     parts.extend([
         f"{_kw('pull', 'куда тянет')}: {pull_line}",
         f"{_kw('how', 'как отвечать')}: {posture}",

@@ -66,6 +66,9 @@ def api_chat():
     text = (data.get("text") or "").strip()
     if not text:
         return jsonify({"error": "empty text"}), 400
+    # Mark wall-clock user activity (Chunk 10c — welcome-back delta detector).
+    # Snapshot BEFORE we update the marker so the LLM prompt sees the absence
+    # gap; updated after prompt build via `rt._mark_user_activity()`.
     wave_only_kwarg = bool(data.get("wave_only", False))
     # Session threading — session_id groups chat turns; prev_session_indices
     # is the client-held resume handle (chat node ids от a prior session).
@@ -156,6 +159,12 @@ def api_chat():
     if session_id:
         result["session_id"] = session_id
         result["session_indices"] = rt.session_indices(session_id)
+    # Mark user activity AFTER chat builds — substrate's response includes
+    # «absence delta» когда applicable (one-shot per gap).
+    try:
+        rt._mark_user_activity()
+    except Exception:
+        pass
     return jsonify(result)
 
 
@@ -2041,6 +2050,10 @@ def api_activity():
         category=data.get("category"),
         base_minutes=data.get("base_minutes"),
     )
+    try:
+        rt._mark_user_activity()
+    except Exception:
+        pass
     return jsonify(result)
 
 

@@ -152,6 +152,10 @@ class Runtime:
         # Mood-recovery cooldown counter (process/mood_recovery.py).
         # Transient; не persisted.
         self._last_mood_recovery_tick: int = -10**9
+        # Welcome-back delta detector (Chunk 10c) — wall-clock ts of last
+        # user-initiated activity (chat / activity router). Build_state_prefix
+        # surfaces «absence delta» когда gap ≥ 6h. Persisted.
+        self._last_user_activity_ts: float = 0.0
         self.text_encoder = TextEncoder()  # lazy model load
         self.counter_wave = CounterWaveLayer()
         self.dispatcher = Dispatcher(graph=self.graph)
@@ -408,6 +412,7 @@ class Runtime:
             "graph": self.graph.to_dict(),
             "action_log": self.action_log.to_dict(),
             "category_calibration": self.category_calibration.to_dict(),
+            "last_user_activity_ts": float(self._last_user_activity_ts),
             "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
             "char_encoder": self.char_encoder.to_dict(),
             "loop": {
@@ -493,6 +498,12 @@ class Runtime:
         self.category_calibration = CategoryCalibration.from_dict(
             data.get("category_calibration", {})
         )
+        try:
+            self._last_user_activity_ts = float(
+                data.get("last_user_activity_ts") or 0.0,
+            )
+        except (TypeError, ValueError):
+            self._last_user_activity_ts = 0.0
         self.hrv_surprise_tracker = HrvSurpriseTracker.from_dict(
             data.get("hrv_surprise_tracker", {})
         )
@@ -2359,6 +2370,13 @@ class Runtime:
         `process.chat_feedback.submit_feedback`."""
         from process.chat_feedback import submit_feedback
         return submit_feedback(self, node_id, rating, note)
+
+    def _mark_user_activity(self) -> None:
+        """Update wall-clock ts of last user interaction. Welcome-back delta
+        (Chunk 10c) reads this to surface absence summary в state_prefix.
+        Fired от chat + activity endpoints."""
+        import time as _time
+        self._last_user_activity_ts = _time.time()
 
     # ── Chat session threading (Phase 3d) ────────────────────────────────
 

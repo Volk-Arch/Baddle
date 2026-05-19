@@ -334,6 +334,196 @@ def goal_stats(graph: ActionGraph) -> dict[str, Any]:
     }
 
 
+def format_goals_summary_for_prompt(
+    graph: ActionGraph,
+    now_ts: float | None = None,
+    lang: str = "ru",
+    max_active: int = 3,
+) -> str | None:
+    """Compact prompt-friendly summary of substrate's «work context».
+
+    For state_prefix injection — substrate sees its own goal/task arc as
+    part of its self-description and lets it ground response tone naturally.
+    Companion paradigm: substrate KNOWS, не nags. Output stays metadata,
+    не «вы должны».
+
+    Returns None если nothing к surface (no active goals/tasks).
+    """
+    import time as _time
+    if graph is None:
+        return None
+    now = float(now_ts if now_ts is not None else _time.time())
+    ru = lang == "ru"
+
+    active_goals: list = []
+    active_tasks: list = []
+    nearest_deadline_dt: float | None = None
+    nearest_node = None
+
+    for n in graph.nodes:
+        if n.scope != "graph":
+            continue
+        if n.type == "goal" and n.extras.get("status") == "active":
+            active_goals.append(n)
+            dl = n.extras.get("deadline_ts")
+            if dl is not None:
+                try:
+                    dl_f = float(dl)
+                except (TypeError, ValueError):
+                    continue
+                if dl_f < (nearest_deadline_dt or float("inf")):
+                    nearest_deadline_dt = dl_f
+                    nearest_node = n
+        elif n.type == "task":
+            status = n.extras.get("status")
+            if status in ("backlog", "scheduled", "in_progress", "deferred"):
+                if n.extras.get("origin", "user") == "user":
+                    active_tasks.append(n)
+                    dl = n.extras.get("deadline_ts")
+                    if dl is not None:
+                        try:
+                            dl_f = float(dl)
+                        except (TypeError, ValueError):
+                            continue
+                        if dl_f < (nearest_deadline_dt or float("inf")):
+                            nearest_deadline_dt = dl_f
+                            nearest_node = n
+
+    total = len(active_goals) + len(active_tasks)
+    if total == 0:
+        return None
+
+    parts: list[str] = []
+    if ru:
+        parts.append(
+            f"{total} активн" + ("ая" if total == 1 else "ых")
+            + (f" (целей {len(active_goals)}, задач {len(active_tasks)})"
+               if active_goals and active_tasks else "")
+        )
+    else:
+        parts.append(
+            f"{total} active"
+            + (f" ({len(active_goals)} goals, {len(active_tasks)} tasks)"
+               if active_goals and active_tasks else "")
+        )
+
+    if nearest_deadline_dt is not None and nearest_node is not None:
+        dt_sec = nearest_deadline_dt - now
+        text = (nearest_node.text or "").strip()[:50]
+        if dt_sec < 0:
+            label = (
+                f"дедлайн «{text}» уже прошёл" if ru
+                else f"deadline «{text}» already passed"
+            )
+        elif dt_sec < 86400:
+            hrs = max(1, int(dt_sec / 3600))
+            label = (
+                f"ближайший дедлайн «{text}» через {hrs}ч" if ru
+                else f"nearest deadline «{text}» in {hrs}h"
+            )
+        else:
+            days = max(1, int(dt_sec / 86400))
+            label = (
+                f"ближайший дедлайн «{text}» через {days}д" if ru
+                else f"nearest deadline «{text}» in {days}d"
+            )
+        parts.append(label)
+
+    # Find а task that's been «going long» — created > 3 days ago, not done.
+    if active_tasks:
+        long_running = None
+        oldest_ts = float("inf")
+        for n in active_tasks:
+            cts = n.extras.get("created_ts")
+            try:
+                cts_f = float(cts) if cts is not None else None
+            except (TypeError, ValueError):
+                cts_f = None
+            if cts_f is None:
+                continue
+            age_days = (now - cts_f) / 86400.0
+            if age_days >= 3.0 and cts_f < oldest_ts:
+                oldest_ts = cts_f
+                long_running = n
+        if long_running is not None:
+            text = (long_running.text or "").strip()[:50]
+            days = int((now - oldest_ts) / 86400.0)
+            parts.append(
+                f"давно идёт «{text}» ({days}д)" if ru
+                else f"long-running «{text}» ({days}d)"
+            )
+
+    return " · ".join(parts)
+
+
+def format_absence_delta_for_prompt(
+    graph: ActionGraph,
+    last_user_ts: float | None,
+    now_ts: float | None = None,
+    lang: str = "ru",
+    min_absence_seconds: float = 6 * 3600,
+) -> str | None:
+    """Welcome-back delta — что произошло since user's last activity.
+
+    Returns one-line summary («тебя не было 8ч · закрыто 2, ждут 3») when
+    absence ≥ threshold, else None. Substrate gets to see this в its own
+    state and responds naturally — не proactive ping.
+    """
+    import time as _time
+    if last_user_ts is None or last_user_ts <= 0:
+        return None
+    now = float(now_ts if now_ts is not None else _time.time())
+    delta_sec = now - float(last_user_ts)
+    if delta_sec < min_absence_seconds:
+        return None
+    ru = lang == "ru"
+
+    # Count completions / abandons / misses since last_user_ts.
+    completed_after = 0
+    abandoned_after = 0
+    pending_active = 0
+    for n in graph.nodes:
+        if n.scope != "graph":
+            continue
+        if n.type not in ("goal", "task"):
+            continue
+        status = n.extras.get("status")
+        if status == "done":
+            done_iso = n.extras.get("done_ts")
+            done_ts = _parse_done_ts(done_iso)
+            if done_ts is not None and done_ts >= last_user_ts:
+                completed_after += 1
+        elif status in ("abandoned", "missed"):
+            ab_iso = n.extras.get("abandoned_ts") or n.extras.get("missed_ts")
+            ab_ts = _parse_done_ts(ab_iso)
+            if ab_ts is not None and ab_ts >= last_user_ts:
+                abandoned_after += 1
+        elif status in ("active", "backlog", "scheduled", "in_progress", "deferred"):
+            pending_active += 1
+
+    if delta_sec < 24 * 3600:
+        hrs = int(delta_sec / 3600)
+        absence_label = f"тебя не было {hrs}ч" if ru else f"away for {hrs}h"
+    else:
+        days = int(delta_sec / 86400)
+        absence_label = f"тебя не было {days}д" if ru else f"away for {days}d"
+
+    parts = [absence_label]
+    if completed_after:
+        parts.append(
+            f"закрыто {completed_after}" if ru else f"closed {completed_after}"
+        )
+    if abandoned_after:
+        parts.append(
+            f"отпало {abandoned_after}" if ru else f"dropped {abandoned_after}"
+        )
+    if pending_active:
+        parts.append(
+            f"ждут {pending_active}" if ru else f"pending {pending_active}"
+        )
+    return " · ".join(parts)
+
+
 def goals_carry_over(
     graph: ActionGraph,
     now_ts: float,
