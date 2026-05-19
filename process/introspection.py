@@ -127,4 +127,135 @@ def maybe_reflect_on_outcome(
         })
     except Exception:
         pass
+
+
+# ── 4F pattern journal (Chunk 8d) ─────────────────────────────────────────
+
+# Min new 4F events since last journal к trigger а reflection. Tight enough
+# that pattern signal is real, loose enough that substrate writes regularly
+# когда user actually struggling. Combined с time gate (≥6h since last
+# journal) prevents bursting.
+_FOURF_MIN_NEW_EVENTS = 5
+_FOURF_MIN_INTERVAL_SEC = 6 * 3600
+
+
+def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
+    """Substrate notices accumulated 4F attribution and writes а journal
+    entry (meta_reflection node, via=4f_journal) summarizing what it
+    catches itself doing.
+
+    Companion paradigm: substrate говорит ОТ себя, без советов user'у.
+    Surfaces become its self-narrative for the day. Future RAG retrieval
+    pulls these entries в chat / hybrid_think context naturally.
+
+    Gates:
+      - ≥5 new 4F entries в action_log since last journal
+      - ≥6h wall-clock since last journal (prevents bursting)
+      - LLM active + cognition_load budget + energy
+
+    Returns new node id or None if skipped.
+    """
+    import time as _time
+    # Find new 4F entries since last journal marker.
+    last_ts = getattr(runtime, "_last_4f_journal_wall_ts", 0.0)
+    now_wall = _time.time()
+    if (now_wall - last_ts) < _FOURF_MIN_INTERVAL_SEC:
+        return None
+
+    # Tally 4F events since the marker (use tick — action_log timestamps
+    # use loop.ts which is per-tick; here we just take ALL action_log 4f_
+    # entries и dedup by tick > _last_4f_journal_tick).
+    last_tick_marker = getattr(runtime, "_last_4f_journal_tick", -1)
+    new_entries: list = []
+    try:
+        for entry in runtime.action_log.recent(500):
+            if not entry.action.startswith("4f_"):
+                continue
+            if entry.tick <= last_tick_marker:
+                continue
+            new_entries.append(entry)
+    except Exception:
+        return None
+    if len(new_entries) < _FOURF_MIN_NEW_EVENTS:
+        return None
+
+    # LLM gates.
+    try:
+        if not runtime._llm_active():
+            return None
+    except Exception:
+        return None
+    try:
+        if runtime.cognition_load.should_defer_llm(
+            runtime.loop.ts, energy=runtime.substrate.energy,
+        ):
+            return None
+    except Exception:
+        pass
+
+    # Build summary prompt — give substrate raw counts + recent regimes.
+    counts = {"fight": 0, "flight": 0, "freeze": 0}
+    regime_tally: dict[str, int] = {}
+    for e in new_entries:
+        label = e.action[3:]
+        counts[label] = counts.get(label, 0) + 1
+        regime_tally[e.sync_regime] = regime_tally.get(e.sync_regime, 0) + 1
+    regimes_str = ", ".join(
+        f"{r}×{n}" for r, n in sorted(
+            regime_tally.items(), key=lambda kv: -kv[1],
+        )
+    )
+
+    prompt = (
+        f"За последние часы ты зафиксировал паттерны под нагрузкой:\n"
+        f"  fight (продавил)  — {counts['fight']}\n"
+        f"  flight (бросил)   — {counts['flight']}\n"
+        f"  freeze (вернулся без прогресса) — {counts['freeze']}\n"
+        f"Режимы во время этих моментов: {regimes_str}.\n\n"
+        "Что ты замечаешь за собой? 2-3 фразы от первого лица, без "
+        "советов user'у. Это твоя заметка про себя — что узнал про свою "
+        "реакцию на нагрузку. Без слов «substrate», «pattern», «4F»."
+    )
+    try:
+        response = runtime.llm_gateway.chat(
+            user_message=prompt,
+            substrate=runtime.substrate, state=runtime.loop.state,
+            graph=None, text_encoder=None,
+            suppress_state_prefix=True,
+            max_tokens_override=400,
+        ).strip()
+    except Exception:
+        return None
+    if not response:
+        return None
+
+    # Materialise as meta_reflection node (tagged via=4f_journal).
+    try:
+        nid = runtime.text_encoder.to_graph_node(
+            runtime.graph, response, node_type="meta_reflection",
+            topic="4f_journal", confidence=0.7,
+            extras={
+                "via": "4f_journal",
+                "counts": counts,
+                "regime_tally": regime_tally,
+                "events_n": len(new_entries),
+            },
+        )
+    except Exception:
+        return None
+
+    # Mark progress — next call won't double-count.
+    runtime._last_4f_journal_wall_ts = now_wall
+    runtime._last_4f_journal_tick = max(e.tick for e in new_entries)
+
+    try:
+        runtime._emit_event("4f_journal", {
+            "node_id": nid,
+            "counts": counts,
+            "regime_tally": regime_tally,
+            "reflection": response[:400],
+        })
+    except Exception:
+        pass
+    return nid
     return nid

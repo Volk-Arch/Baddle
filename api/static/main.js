@@ -2523,6 +2523,14 @@ function renderTaskItem(t) {
   } else if (t.base_minutes) {
     est = ` <span class="muted">${t.base_minutes} мин</span>`;
   }
+  // Historical 4F tag (Chunk 8e) — substrate помнит похожее состояние.
+  let histTag = '';
+  if (t.historical_4f) {
+    const lbl = t.historical_4f.label;
+    const sim = t.historical_4f.similarity;
+    const emoji = lbl === 'fight' ? '✊' : lbl === 'flight' ? '🏃' : '🧊';
+    histTag = ` <span class="chip task-historical-4f task-h4f-${lbl}" title="substrate помнит ${lbl} в похожем состоянии (sim ${sim})">${emoji}</span>`;
+  }
   let actions = '';
   if (!['done', 'abandoned'].includes(t.status)) {
     if (t.status === 'in_progress') {
@@ -2539,7 +2547,7 @@ function renderTaskItem(t) {
   const cls = `task-item task-${t.status}` + (t.touched_today ? ' task-touched' : '');
   return `<li class="${cls}">
     ${statusBadge}
-    <span class="task-text">${escapeHtml(t.text)}</span>${cat}${est}${dl}${touched}
+    <span class="task-text">${escapeHtml(t.text)}</span>${cat}${est}${histTag}${dl}${touched}
     <span class="task-actions">${actions}</span>
   </li>`;
 }
@@ -2664,6 +2672,8 @@ if (taskCategorySelect) {
 
 // ── 4F chip в substrate-strip ───────────────────────────────────────────
 
+let _last4FTotals = { fight: 0, flight: 0, freeze: 0 };
+
 function render4FChip(data) {
   const chip = document.getElementById('chip-4f');
   if (!chip) return;
@@ -2683,6 +2693,20 @@ function render4FChip(data) {
   if (totals.freeze) parts.push(`${totals.freeze}fr`);
   chip.textContent = '4F: ' + parts.join('·');
   chip.hidden = false;
+  // Pulse animation (Chunk 8f) — any label incremented since last view fires.
+  const grew = (
+    (totals.fight  || 0) > (_last4FTotals.fight  || 0) ||
+    (totals.flight || 0) > (_last4FTotals.flight || 0) ||
+    (totals.freeze || 0) > (_last4FTotals.freeze || 0)
+  );
+  if (grew) {
+    chip.classList.remove('pulsing');
+    // Force reflow so re-adding the class restarts the animation.
+    void chip.offsetWidth;
+    chip.classList.add('pulsing');
+    setTimeout(() => chip.classList.remove('pulsing'), 1600);
+  }
+  _last4FTotals = { ...totals };
 }
 
 async function refresh4FChip() {
@@ -2714,14 +2738,40 @@ function renderInsightsBody(data) {
   const four = data.fourf || {};
   const totals = four.totals || {};
   const recent = four.recent || [];
+  const narrative = data.narrative || [];
 
   let html = '';
-  // Per-category table.
+
+  // Substrate's narrative section — companion voice от 4F journal entries
+  // (process/introspection.maybe_reflect_on_4f_patterns).
+  if (narrative.length > 0) {
+    html += '<h3 class="insights-section-h">Substrate замечает</h3>';
+    html += '<div class="narrative-stack">';
+    narrative.forEach((n, i) => {
+      const ts = n.created_at ? new Date(n.created_at).toLocaleString() : '';
+      const opacity = 1.0 - (i * 0.15);  // older entries fade
+      const cls = i === 0 ? 'narrative-entry narrative-fresh' : 'narrative-entry';
+      const counts = n.counts || {};
+      const breakdown = ['fight', 'flight', 'freeze']
+        .filter(k => counts[k])
+        .map(k => `${k}×${counts[k]}`).join(' · ');
+      html += `<div class="${cls}" style="opacity:${opacity}">
+        <div class="narrative-text">${escapeHtml(n.text)}</div>
+        <div class="narrative-meta muted">${ts}${breakdown ? ' · ' + breakdown : ''}</div>
+      </div>`;
+    });
+    html += '</div>';
+  } else if ((totals.fight || 0) + (totals.flight || 0) + (totals.freeze || 0) >= 5) {
+    html += '<h3 class="insights-section-h">Substrate замечает</h3>';
+    html += '<p class="muted narrative-pending">Substrate накопил паттерны но ещё не оформил мысль. Подожди до следующего tick'а — журнал пишется когда LLM свободен.</p>';
+  }
+
+  // Per-category table (без overrun column — отдельный heatmap below).
   html += '<h3 class="insights-section-h">По категориям</h3>';
   if (cats.length === 0) {
     html += '<p class="muted">Substrate ещё не накопил данных. Закрой несколько задач — он начнёт замечать паттерны.</p>';
   } else {
-    html += '<table class="insights-table"><thead><tr><th>категория</th><th>n</th><th>ratio</th><th>контуры</th><th>overrun</th></tr></thead><tbody>';
+    html += '<table class="insights-table"><thead><tr><th>категория</th><th>n</th><th>ratio</th><th>контуры</th></tr></thead><tbody>';
     cats.forEach(c => {
       const ratio = c.ratio_mean
         ? `<span title="mean log-ratio ${c.stdev_log ? '± ' + c.stdev_log.toFixed(2) : ''}">×${c.ratio_mean.toFixed(2)}</span>`
@@ -2733,23 +2783,39 @@ function renderInsightsBody(data) {
           .map(([k, v]) => `${k} ${v.toFixed(2)}`)
           .join(' · ');
       }
-      let overrunTxt = '—';
-      if (c.overrun_by_bucket) {
-        overrunTxt = Object.entries(c.overrun_by_bucket)
-          .map(([b, r]) => {
-            const pct = Math.round(r * 100);
-            const cls = pct > 50 ? 'overrun-hi' : pct > 25 ? 'overrun-mid' : '';
-            return `<span class="${cls}">${b}:${pct}%</span>`;
-          })
-          .join(' ');
-      }
       html += `<tr>
         <td>${escapeHtml(c.category)}</td>
         <td>${c.count || 0}</td>
         <td>${ratio}</td>
         <td><span class="muted" style="font-size:11px">${contoursTxt}</span></td>
-        <td><span style="font-size:11px">${overrunTxt}</span></td>
       </tr>`;
+    });
+    html += '</tbody></table>';
+  }
+
+  // Overrun heatmap (Chunk 8b) — cat × bucket grid с color intensity.
+  const overrunCats = cats.filter(c => c.overrun_by_bucket);
+  if (overrunCats.length > 0) {
+    html += '<h3 class="insights-section-h">Overrun по нагрузке</h3>';
+    html += '<p class="muted" style="font-size:11px;margin:2px 0 8px">Под какой нагрузкой задачи этой категории выходят за оценку. Зелёный = редко, красный = часто.</p>';
+    html += '<table class="overrun-heatmap"><thead><tr><th></th><th>green</th><th>yellow</th><th>red</th></tr></thead><tbody>';
+    overrunCats.forEach(c => {
+      html += `<tr><td class="heatmap-cat">${escapeHtml(c.category)}</td>`;
+      ['green', 'yellow', 'red'].forEach(bucket => {
+        const rate = (c.overrun_by_bucket || {})[bucket];
+        if (rate === undefined) {
+          html += '<td class="heatmap-cell heatmap-empty">—</td>';
+        } else {
+          const pct = Math.round(rate * 100);
+          // Color от green к red по rate.
+          const r = Math.round(34 + (248 - 34) * rate);
+          const g = Math.round(197 - (197 - 113) * rate);
+          const b = Math.round(94 - (94 - 113) * rate);
+          const bg = `rgba(${r}, ${g}, ${b}, ${0.15 + rate * 0.4})`;
+          html += `<td class="heatmap-cell" style="background:${bg}" title="${bucket} pressure: ${pct}% overrun">${pct}%</td>`;
+        }
+      });
+      html += '</tr>';
     });
     html += '</tbody></table>';
   }
@@ -2766,16 +2832,69 @@ function renderInsightsBody(data) {
     html += `<span class="chip">freeze ${totals.freeze || 0} <span class="muted">(touch без progress)</span></span>`;
     html += '</div>';
     if (recent.length > 0) {
-      html += '<h4 class="muted" style="margin-top:12px">Recent (последние ' + recent.length + ')</h4>';
-      html += '<ul class="fourf-recent">';
-      recent.forEach(r => {
-        html += `<li><strong>${r.label}</strong> · tick ${r.tick} · ${r.sync_regime} · health ${r.pattern_health.toFixed(2)}</li>`;
-      });
-      html += '</ul>';
+      // Timeline section с sort toggle (Chunk 8c).
+      html += '<div class="fourf-timeline-header">';
+      html += `<h4 class="muted">Timeline (${recent.length})</h4>`;
+      html += '<div class="fourf-sort-toggle">';
+      html += `<button class="chip ${insightsSortMode === 'tick' ? 'primary' : ''}" data-sort="tick">по времени</button>`;
+      html += `<button class="chip ${insightsSortMode === 'similar' ? 'primary' : ''}" data-sort="similar" title="отсортировать по похожести phase signature на текущее состояние">по похожести</button>`;
+      html += '</div></div>';
+      html += renderFourFTimeline(recent, four.current_phases || []);
     }
   }
   return html;
 }
+
+let insightsSortMode = 'tick';
+
+function renderFourFTimeline(entries, currentPhases) {
+  let sorted = entries.slice();
+  if (insightsSortMode === 'similar' && currentPhases.length > 0) {
+    sorted = sorted.map(e => {
+      const sim = circularSimilarity(e.phase_signature || [], currentPhases);
+      return Object.assign({}, e, { _sim: sim });
+    }).sort((a, b) => b._sim - a._sim);
+  } else {
+    sorted.sort((a, b) => b.tick - a.tick);
+  }
+  let html = '<ul class="fourf-recent">';
+  sorted.forEach(r => {
+    const emoji = r.label === 'fight' ? '✊' : r.label === 'flight' ? '🏃' : '🧊';
+    const simTag = r._sim !== undefined
+      ? ` <span class="muted">(sim ${r._sim.toFixed(2)})</span>` : '';
+    html += `<li><span class="fourf-emoji">${emoji}</span> <strong>${r.label}</strong>${simTag} · tick ${r.tick} · ${r.sync_regime} · health ${r.pattern_health.toFixed(2)}</li>`;
+  });
+  html += '</ul>';
+  return html;
+}
+
+// Circular similarity (JS port of core.phase_memory.circular_similarity).
+// Pure 1 − mean(|cos(Δθ) - 1|) / 2 sort of metric. For our purpose: cosine
+// of phase difference, averaged across components. Returns ∈ [-1, 1] но
+// clamped к [0, 1] для UI display friendliness.
+function circularSimilarity(a, b) {
+  if (!a || !b || a.length === 0 || b.length === 0) return 0;
+  const n = Math.min(a.length, b.length);
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const da = a[i] - b[i];
+    sum += Math.cos(da);
+  }
+  const avg = sum / n;
+  return Math.max(0, (avg + 1) / 2);  // map [-1, 1] → [0, 1]
+}
+
+// Sort toggle clicks — re-render insights с new sort mode.
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.fourf-sort-toggle button[data-sort]');
+  if (!btn) return;
+  const newMode = btn.getAttribute('data-sort');
+  if (newMode === insightsSortMode) return;
+  insightsSortMode = newMode;
+  // Re-render с cached data (no extra fetch).
+  const body = document.getElementById('insights-body');
+  if (body && insightsCache) body.innerHTML = renderInsightsBody(insightsCache);
+});
 
 const insightsClose = document.getElementById('insights-close');
 if (insightsClose) {

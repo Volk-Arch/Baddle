@@ -1551,6 +1551,9 @@ def api_goals_miss(goal_id: int):
 # ── Tasks (V1 goal/task port — Chunk 3) ───────────────────────────────────
 
 
+_HISTORICAL_4F_MIN_SIMILARITY = 0.7
+
+
 def _task_to_dict(t, rt: Any | None = None) -> dict:
     from process.task_power import estimate_task_cost
     out = {
@@ -1583,6 +1586,29 @@ def _task_to_dict(t, rt: Any | None = None) -> dict:
                         )
                     except (TypeError, ValueError):
                         pass
+        # Historical 4F tag (Chunk 8e) — if а 4f_* action_log entry has
+        # similar phase signature к this task's phases_at_creation, surface
+        # «substrate помнит freeze в похожем состоянии». Circular similarity
+        # over phase signatures — paradigm-pure (already the universal
+        # address space).
+        phases = t.extras.get("phases_at_creation")
+        if phases:
+            try:
+                results = rt.action_log.query_similar(
+                    phases, k=10, metric="circular",
+                    min_similarity=_HISTORICAL_4F_MIN_SIMILARITY,
+                )
+            except Exception:
+                results = []
+            # Filter only к 4f_* entries; pick best.
+            for _idx, sim, entry in results:
+                if entry.action.startswith("4f_"):
+                    out["historical_4f"] = {
+                        "label": entry.action[3:],
+                        "similarity": round(float(sim), 3),
+                        "tick": entry.tick,
+                    }
+                    break
     return out
 
 
@@ -1868,35 +1894,30 @@ def api_calibration_insights():
             entry["overrun_by_bucket"] = overrun_by_bucket
         categories[cat] = entry
 
-    # 4F counts — last 7 days, broken by label.
+    # 4F counts + timeline. Returns up к 50 most recent 4F entries с phase
+    # signature so client can re-sort by similarity к current substrate
+    # state (Chunk 8c).
     by_day: dict[str, dict[str, int]] = {}
     recent: list[dict] = []
     now_wall = _time.time()
-    seven_days_ago = now_wall - 7 * 86400
     for entry in rt.action_log.recent(500):  # cap scan size
         action = entry.action or ""
         if not action.startswith("4f_"):
             continue
         label = action[3:]  # fight / flight / freeze
-        ts = entry.ts
-        # ts is loop.ts (sim time), not wall — use indexed approx «day»
-        # by entry rank instead. Group all into «recent» bucket for the
-        # current snapshot; daily breakdown returns just the most recent
-        # 7-«day-slot» counts derived от tick groups when ticks correlate
-        # с wall time. Cold-start без real time accumulation → single
-        # «today» key.
-        day_key = _dt.date.today().isoformat()  # snapshot ALL
+        day_key = _dt.date.today().isoformat()  # snapshot ALL (sim time)
         day_bucket = by_day.setdefault(day_key, {
             "fight": 0, "flight": 0, "freeze": 0,
         })
         day_bucket[label] = day_bucket.get(label, 0) + 1
-        if len(recent) < 20:
+        if len(recent) < 50:
             recent.append({
                 "label": label,
-                "ts": ts,
+                "ts": entry.ts,
                 "tick": entry.tick,
                 "sync_regime": entry.sync_regime,
                 "pattern_health": entry.pattern_health,
+                "phase_signature": entry.phase_signature,
             })
     # totals across captured entries.
     totals = {"fight": 0, "flight": 0, "freeze": 0}
@@ -1904,13 +1925,44 @@ def api_calibration_insights():
         for lbl, n in day_counts.items():
             totals[lbl] = totals.get(lbl, 0) + n
 
+    # Substrate's 4F narrative — recent meta_reflection nodes (via=4f_journal).
+    # Companion paradigm: substrate говорит ОТ себя что замечает за собой
+    # после периодического `maybe_reflect_on_4f_patterns` (process/introspection.py).
+    narrative: list[dict] = []
+    for n in reversed(rt.graph.nodes):  # newest-first
+        if n.type != "meta_reflection" or n.scope != "graph":
+            continue
+        if n.extras.get("via") != "4f_journal":
+            continue
+        narrative.append({
+            "node_id": n.id,
+            "text": n.text,
+            "created_at": n.created_at,
+            "counts": n.extras.get("counts"),
+            "regime_tally": n.extras.get("regime_tally"),
+            "events_n": n.extras.get("events_n"),
+        })
+        if len(narrative) >= 5:
+            break
+
+    # Current substrate phase signature — client uses for similarity sort.
+    current_phases: list = []
+    try:
+        if hasattr(rt.substrate, "timewaves"):
+            tw_phases = rt.substrate.timewaves.phases()
+            current_phases = list(tw_phases) if tw_phases is not None else []
+    except Exception:
+        pass
+
     return jsonify({
         "categories": list(categories.values()),
         "fourf": {
             "totals": totals,
             "by_day": by_day,
             "recent": recent,
+            "current_phases": current_phases,
         },
+        "narrative": narrative,
     })
 
 

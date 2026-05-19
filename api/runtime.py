@@ -824,10 +824,15 @@ class Runtime:
             # — substrate's current phase pulls relevant past content.
             from process.curiosity import maybe_scout
             from process.idea_pool import maybe_cultivate_autonomous
+            from process.introspection import maybe_reflect_on_4f_patterns
             from process.wave_search import maybe_wave_search
             maybe_scout(self)
             maybe_cultivate_autonomous(self)
             maybe_wave_search(self)
+            # 4F journal — periodic «substrate notices its own patterns»
+            # writing meta_reflection node. Internal 6h interval + 5-event
+            # threshold + LLM/energy gates keep это rare.
+            maybe_reflect_on_4f_patterns(self)
 
             # HRV simulator (если enabled) — pushes RR events до tick
             self.hrv_sim.tick(self.loop.ts)
