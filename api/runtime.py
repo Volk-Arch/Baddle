@@ -1405,6 +1405,21 @@ class Runtime:
             "bucket": bucket,
         }
 
+    def _task_complexity_bias(self) -> dict[str, float]:
+        """Per-category multiplier for daily-selection complexity gate.
+
+        Currently sources: `category_recovery_load` (Chunk 5a) — recently-
+        completed categories get bias > 1.0 → их tasks fall below gate
+        first. Future sources (Chunk 5c): per-(cat, bucket) overrun rate.
+
+        Returns dict like `{"work": 1.4, "health": 1.0}` — 1.0 default
+        for unseen categories (`select_tasks_for_day` reads missing as 1.0).
+        """
+        import time as _time
+        from process.tasks import category_recovery_load
+        load = category_recovery_load(self.graph, now_ts=_time.time())
+        return {cat: 1.0 + w for cat, w in load.items()}
+
     def suggest_task_power(
         self, text: str, category: str | None = None,
     ) -> dict[str, Any]:

@@ -1655,14 +1655,17 @@ def api_tasks_select_for_day():
     max_count = int(max_count_raw) if max_count_raw else None
     pressure = rt._smoothed_capacity_pressure()
     regime = rt._last_sync_regime
+    bias = rt._task_complexity_bias()
     items = select_tasks_for_day(
         rt.graph, pressure, sync_regime=regime,
         max_count=max_count, target_date=target_date, origin=origin,
+        complexity_bias=bias,
     )
     return jsonify({
         "tasks": [_task_to_dict(t) for t in items],
         "pressure": pressure,
         "sync_regime": regime,
+        "complexity_bias": bias,
     })
 
 

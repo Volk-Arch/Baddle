@@ -735,6 +735,61 @@ def select_tasks_for_day(
     return (head + tail)[:cap]
 
 
+# ── Per-category recovery projection (Chunk 5a) ─────────────────────────
+
+
+def category_recovery_load(
+    graph: ActionGraph,
+    now_ts: float,
+    half_life_seconds: float = 14400.0,
+    origin: str | None = ORIGIN_USER,
+) -> dict[str, float]:
+    """Per-category time-decayed completion load.
+
+    Pure projection over completed task nodes — sums each by exponential
+    decay weight (half-life math same as `process.goals.goals_carry_over`):
+        weight = exp(−Δt × ln(2) / half_life_seconds)
+    Returns `{category: Σ weights}`. Tasks без category → key "_none".
+
+    Substrate's «уже делал это» memory. High load on а category means
+    recent activity → wire into `complexity_bias` of `select_tasks_for_day`
+    as `1.0 + load` → heavily-worked categories get cut by daily
+    complexity gate first. Pure function — same paradigm shape as
+    `goals_carry_over` (graph-as-source-of-truth, no stored counter).
+
+    origin defaults user; None counts all origins (including substrate-
+    own tasks once they land — Chunk 8 frontier).
+    """
+    import math
+    from process.goals import _parse_done_ts
+    if graph is None or now_ts is None or half_life_seconds <= 0:
+        return {}
+    half_life = float(half_life_seconds)
+    decay_rate = math.log(2.0) / half_life
+    cutoff_ts = float(now_ts) - 5.0 * half_life
+    out: dict[str, float] = {}
+    for n in graph.nodes:
+        if n.type != "task" or n.scope != "graph":
+            continue
+        if n.extras.get("status") != STATUS_DONE:
+            continue
+        if origin is not None and n.extras.get("origin", ORIGIN_USER) != origin:
+            continue
+        done_ts = _parse_done_ts(n.extras.get("done_ts"))
+        if done_ts is None or done_ts < cutoff_ts:
+            continue
+        dt = max(0.0, float(now_ts) - done_ts)
+        try:
+            weight = math.exp(-dt * decay_rate)
+        except (OverflowError, ValueError):
+            weight = 0.0
+        if weight <= 0.0:
+            continue
+        cat = n.extras.get("category") or "_none"
+        out[cat] = out.get(cat, 0.0) + weight
+    return out
+
+
 # ── Stats ────────────────────────────────────────────────────────────────
 
 

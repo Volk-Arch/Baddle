@@ -27,6 +27,7 @@ from process.tasks import (
     STATUS_SCHEDULED,
     abandon_task,
     add_task,
+    category_recovery_load,
     complete_task,
     defer_task,
     find_active_task_fuzzy,
@@ -379,6 +380,98 @@ def test_select_complexity_bias_per_category(graph):
         graph, pressure, max_count=5, complexity_bias={"work": 2.0},
     )
     assert easy not in {n.id for n in biased}
+
+
+# ── Per-category recovery projection (Chunk 5a) ─────────────────────────
+
+
+def _set_done_ts(graph, tid: int, ts: float):
+    import datetime as _dt
+    graph.get_node(tid).extras["done_ts"] = _dt.datetime.fromtimestamp(
+        ts, _dt.timezone.utc,
+    ).isoformat()
+
+
+def test_recovery_load_empty_graph(graph):
+    assert category_recovery_load(graph, now_ts=1000.0) == {}
+
+
+def test_recovery_load_groups_by_category(graph):
+    """Each completed task contributes weight to its category bucket."""
+    now = 10_000.0
+    a = add_task(graph, "x", category="work")
+    b = add_task(graph, "y", category="work")
+    c = add_task(graph, "z", category="health")
+    for tid in (a, b, c):
+        complete_task(graph, tid)
+        _set_done_ts(graph, tid, now)
+    load = category_recovery_load(graph, now_ts=now)
+    # weight = 1.0 для each just-completed → work=2.0, health=1.0.
+    assert load["work"] == pytest.approx(2.0, abs=1e-3)
+    assert load["health"] == pytest.approx(1.0, abs=1e-3)
+
+
+def test_recovery_load_decays_over_time(graph):
+    """Half-life ago = 0.5 weight."""
+    now = 30_000.0
+    half = 14400.0
+    tid = add_task(graph, "x", category="work")
+    complete_task(graph, tid)
+    _set_done_ts(graph, tid, now - half)
+    load = category_recovery_load(graph, now_ts=now, half_life_seconds=half)
+    assert load["work"] == pytest.approx(0.5, abs=1e-3)
+
+
+def test_recovery_load_untyped_lands_in_none_bucket(graph):
+    """Tasks без category land в "_none" key."""
+    now = 1000.0
+    tid = add_task(graph, "untyped")
+    complete_task(graph, tid)
+    _set_done_ts(graph, tid, now)
+    load = category_recovery_load(graph, now_ts=now)
+    assert load == {"_none": pytest.approx(1.0, abs=1e-3)}
+
+
+def test_recovery_load_ignores_substrate_origin_by_default(graph):
+    """User filter excludes substrate tasks unless origin=None."""
+    now = 1000.0
+    u = add_task(graph, "u", category="work")
+    s = add_task(graph, "s", category="work", origin=ORIGIN_SUBSTRATE)
+    complete_task(graph, u)
+    complete_task(graph, s)
+    _set_done_ts(graph, u, now)
+    _set_done_ts(graph, s, now)
+    user_load = category_recovery_load(graph, now_ts=now)
+    all_load = category_recovery_load(graph, now_ts=now, origin=None)
+    assert user_load["work"] == pytest.approx(1.0, abs=1e-3)
+    assert all_load["work"] == pytest.approx(2.0, abs=1e-3)
+
+
+def test_recovery_load_drives_complexity_bias_in_selection(graph):
+    """End-to-end: recently completed cat → bias > 1 → cat task drops по
+    complexity gate. Composed via _task_complexity_bias на real Runtime
+    pattern: bias = {cat: 1.0 + load}."""
+    now = 1000.0
+    # Two equal-complexity backlog tasks, one cat already overworked.
+    overworked = add_task(graph, "overworked", complexity=0.45, category="work")
+    fresh = add_task(graph, "fresh", complexity=0.45, category="health")
+    # Three recent completions в work → bias[work] = 1.0 + 3.0 = 4.0.
+    for i in range(3):
+        tid = add_task(graph, f"prior{i}", category="work")
+        complete_task(graph, tid)
+        _set_done_ts(graph, tid, now)
+    load = category_recovery_load(graph, now_ts=now)
+    bias = {cat: 1.0 + w for cat, w in load.items()}
+    assert bias["work"] >= 3.0
+    # Moderate pressure → max_complexity = 1.0 − 0.7×0.6 = 0.58
+    pressure = {"phys": 0.6, "affect": 0.6, "cogload": 0.6}
+    selected = select_tasks_for_day(
+        graph, pressure, max_count=5, complexity_bias=bias,
+    )
+    ids = {n.id for n in selected}
+    # «fresh» (bias=1.0 → 0.45) passes; «overworked» (bias=4.0 → 1.8) drops.
+    assert fresh in ids
+    assert overworked not in ids
 
 
 # ── Smoke ───────────────────────────────────────────────────────────────
