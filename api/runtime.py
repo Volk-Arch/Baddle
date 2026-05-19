@@ -155,6 +155,9 @@ class Runtime:
         # Runtime.tick, finalized at midnight rollover. Persisted в bundle.
         self.daily_chem_log = DailyChemLog()
         self._daily_chem_sample_every_n_ticks = 50
+        # Goal-driven mood modulation recompute interval (paradigm decision
+        # #3) — walks graph nodes так каждые 100 ticks достаточно.
+        self._goal_mood_recompute_every_n_ticks = 100
         # Mood-recovery cooldown counter (process/mood_recovery.py).
         # Transient; не persisted.
         self._last_mood_recovery_tick: int = -10**9
@@ -871,6 +874,25 @@ class Runtime:
                     self._sample_daily_chem()
                 except Exception:
                     pass
+            # Layer 3 valence bias modulation от goals state (paradigm
+            # decision #3 V1 goal/task port — substrate's autonomous mood
+            # drifts с backlog pressure / deadline urgency / recent lifts).
+            # Recompute every Nth tick — projection over graph is cheap но
+            # walking N tasks every tick wasteful.
+            if (self.loop.tick_count
+                    % self._goal_mood_recompute_every_n_ticks == 0):
+                try:
+                    self._update_goal_mood_modulation()
+                except Exception:
+                    pass
+            # End-of-day satisfaction check — fires once per local day in
+            # evening hours if enough goals resolved AND substrate не
+            # frustrated. Direct positive valence absorb.
+            try:
+                from process.goals import maybe_end_of_day_satisfaction
+                maybe_end_of_day_satisfaction(self)
+            except Exception:
+                pass
 
             # HRV simulator (если enabled) — pushes RR events до tick
             self.hrv_sim.tick(self.loop.ts)
@@ -2405,6 +2427,19 @@ class Runtime:
         `process.chat_feedback.submit_feedback`."""
         from process.chat_feedback import submit_feedback
         return submit_feedback(self, node_id, rating, note)
+
+    def _update_goal_mood_modulation(self) -> None:
+        """Recompute valence bias modulation от goals state (paradigm
+        decision #3 V1 port). Writes к substrate.valence_bias_modulation;
+        main_loop reads на next step_valence call."""
+        import time as _time
+        from process.goals import goal_mood_modulation
+        try:
+            self.substrate.valence_bias_modulation = goal_mood_modulation(
+                self.graph, now_ts=_time.time(),
+            )
+        except Exception:
+            self.substrate.valence_bias_modulation = 0.0
 
     def _sample_daily_chem(self) -> None:
         """Snapshot current chem axes / energy / valence / balance к daily

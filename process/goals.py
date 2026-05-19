@@ -334,6 +334,154 @@ def goal_stats(graph: ActionGraph) -> dict[str, Any]:
     }
 
 
+def goal_mood_modulation(
+    graph: ActionGraph,
+    now_ts: float | None = None,
+    backlog_full_count: int = 10,
+    urgent_window_sec: float = 48 * 3600,
+    recent_lift_window_sec: float = 24 * 3600,
+) -> float:
+    """Layer 3 valence bias modulation от goals state.
+
+    Paradigm decision #3 (V1 goal/task port) — substrate's autonomous mood
+    weather реагирует на user's actual life arc:
+
+      - **Open-goal-count → drag**: every active goal/task adds light
+        pull. ≥backlog_full_count == saturated drag −0.04.
+      - **Deadline urgency → drag**: nearest deadline within urgent_window
+        adds extra pull. Past-deadline = max drag.
+      - **Sustained backlog → 5HT decays naturally**: result of above
+        staying negative over many ticks (AR(1) drifts к biased mean).
+      - **Recent completions → lift**: completed work within recent_lift
+        window adds positive bias (small — Hebbian уже handles big bump
+        on individual completion via _apply_substrate_delta).
+
+    Output clamped к [-0.05, +0.02]. Added к VALENCE_BIAS (default 0.10)
+    в main_loop step_valence call → substrate's mood mean shifts.
+
+    Companion paradigm: substrate's mood SHIFTS quietly, not announces
+    «вы выгораете». UI's chip-mood reflects this naturally.
+    """
+    import time as _time
+    if graph is None:
+        return 0.0
+    now = float(now_ts if now_ts is not None else _time.time())
+
+    active_count = 0
+    nearest_deadline_gap_sec = float("inf")
+    completed_recent = 0
+    for n in graph.nodes:
+        if n.type not in ("goal", "task") or n.scope != "graph":
+            continue
+        status = n.extras.get("status")
+        if status in ("active", "backlog", "scheduled", "in_progress", "deferred"):
+            # Active user-side work — exclude substrate-origin tasks.
+            if n.extras.get("origin", "user") != "user":
+                continue
+            active_count += 1
+            dl = n.extras.get("deadline_ts")
+            if dl is not None:
+                try:
+                    gap = float(dl) - now
+                    if gap < nearest_deadline_gap_sec:
+                        nearest_deadline_gap_sec = gap
+                except (TypeError, ValueError):
+                    pass
+        elif status == "done":
+            done_ts = _parse_done_ts(n.extras.get("done_ts"))
+            if done_ts is None:
+                continue
+            if (now - done_ts) <= recent_lift_window_sec:
+                completed_recent += 1
+
+    # Backlog drag — linearly scales к -0.04 at backlog_full_count.
+    backlog_drag = -0.04 * min(1.0, active_count / max(1, backlog_full_count))
+
+    # Deadline drag — extra pull when nearest deadline within urgent_window.
+    deadline_drag = 0.0
+    if nearest_deadline_gap_sec < urgent_window_sec:
+        if nearest_deadline_gap_sec < 0:
+            deadline_drag = -0.02  # past-deadline weight
+        else:
+            ratio = 1.0 - (nearest_deadline_gap_sec / urgent_window_sec)
+            deadline_drag = -0.02 * max(0.0, min(1.0, ratio))
+
+    # Recent completion lift — small (big lift is via _apply_substrate_delta).
+    completion_lift = min(0.02, 0.005 * completed_recent)
+
+    total = backlog_drag + deadline_drag + completion_lift
+    return max(-0.05, min(0.02, total))
+
+
+def maybe_end_of_day_satisfaction(
+    runtime: Any,
+    completed_threshold: int = 3,
+    start_hour: int = 21,
+    end_hour: int = 24,
+) -> bool:
+    """End-of-day check — fires once per local day (≥21:00 < 24:00) when
+    enough goals/tasks resolved sense applies.
+
+    «If N goals resolved + RPE positive → Layer 3 valence lifted.
+    Substrate удовлетворён днём». Direct posterior absorb к 0.6 valence
+    target — substrate's mood gets one positive nudge per fulfilling day.
+
+    Returns True if absorb fired this call.
+    """
+    import datetime as _dt
+    if runtime is None:
+        return False
+    now = _dt.datetime.now()
+    if not (start_hour <= now.hour < end_hour):
+        return False
+    today_iso = now.date().isoformat()
+    last_fire = getattr(runtime, "_last_eod_satisfaction_date", None)
+    if last_fire == today_iso:
+        return False
+
+    # Count today's completions.
+    today_start = _dt.datetime.combine(now.date(), _dt.time(0, 0)).timestamp()
+    completed_today = 0
+    rpe_signal_negative = False
+    for n in runtime.graph.nodes:
+        if n.type not in ("goal", "task") or n.scope != "graph":
+            continue
+        if n.extras.get("status") != "done":
+            continue
+        if n.extras.get("origin", "user") != "user":
+            continue
+        done_ts = _parse_done_ts(n.extras.get("done_ts"))
+        if done_ts is None:
+            continue
+        if done_ts >= today_start:
+            completed_today += 1
+    if completed_today < completed_threshold:
+        return False
+
+    # Skip if substrate currently very frustrated — wouldn't feel «satisfied».
+    if getattr(runtime.substrate, "negative_rpe_streak", 0) >= 3:
+        rpe_signal_negative = True
+    if rpe_signal_negative:
+        return False
+
+    # Absorb positive — substrate's mood lifted. Day was good.
+    try:
+        valence_p = runtime.substrate.posteriors.get("valence")
+        if valence_p is not None:
+            valence_p.absorb(0.6)
+    except Exception:
+        pass
+    runtime._last_eod_satisfaction_date = today_iso
+    try:
+        runtime._emit_event("end_of_day_satisfaction", {
+            "completed_today": completed_today,
+            "date": today_iso,
+        })
+    except Exception:
+        pass
+    return True
+
+
 def format_goals_summary_for_prompt(
     graph: ActionGraph,
     now_ts: float | None = None,

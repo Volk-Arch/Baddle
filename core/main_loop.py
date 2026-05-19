@@ -150,8 +150,17 @@ class MainLoop:
         )
         # 4c. Layer 3 — valence AR(1) step (slow mood drift, slight + bias).
         # Tau measured in ticks (5Hz wall-clock convention, same as decay
-        # rates elsewhere).
-        self.substrate.valence = step_valence(self.substrate.valence, rng=rng)
+        # rates elsewhere). Bias modulated by goal state (paradigm decision
+        # #3 V1 port — backlog / deadline pressure drags mood negative,
+        # recent completions lift it). Modulation calculated periodically
+        # в Runtime hook from process.goals.goal_mood_modulation.
+        from core.diffusion_dynamics import VALENCE_BIAS
+        effective_bias = VALENCE_BIAS + float(
+            getattr(self.substrate, "valence_bias_modulation", 0.0)
+        )
+        self.substrate.valence = step_valence(
+            self.substrate.valence, rng=rng, bias=effective_bias,
+        )
 
         # 5. Phase dynamics step — Kuramoto coupling + coherence-driven
         # adaptive noise. Anti-stuck pressure on phase rhythms: when

@@ -61,6 +61,13 @@ class Substrate:
     # positive RPE. ≥ 3 triggers а «frustrated» SSE event для user.
     # Transient — не persisted across saves (session-scoped meta).
     negative_rpe_streak: int = 0
+    # Layer 3 valence bias modulation (paradigm decision #3 — V1 goal/task
+    # port). Recalculated periodically from goals state via
+    # `process.goals.goal_mood_modulation`. Net effect: substrate's
+    # autonomous mood (step_valence) baseline drifts negative когда много
+    # open backlog + close deadlines (substrate worried), positive когда
+    # recent completions cluster. Clamped к [-0.05, +0.02] — subtle.
+    valence_bias_modulation: float = 0.0
 
     @classmethod
     def fresh(
