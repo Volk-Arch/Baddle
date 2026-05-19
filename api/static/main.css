@@ -2190,6 +2190,125 @@ main > section:hover { border: none; }
   border-left: 2px dashed rgba(167, 139, 250, 0.3);
 }
 
+/* Timeline modal (Chunk 9) — daily activity history. */
+.timeline-range-toggle {
+  display: flex;
+  gap: 4px;
+  margin-right: 8px;
+}
+.timeline-range-toggle .chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.timeline-range-toggle .chip.primary {
+  background: rgba(34, 211, 238, 0.15);
+  border-color: rgba(34, 211, 238, 0.5);
+  color: var(--accent-2);
+}
+.timeline-week-summary {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.timeline-week-summary .chip {
+  cursor: default;
+  font-size: 12px;
+}
+.timeline-day {
+  margin: 10px 0 18px;
+}
+.timeline-day-header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px dashed var(--border);
+  padding-bottom: 4px;
+}
+.timeline-day-header h3 {
+  font-size: 13px;
+  margin: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text);
+}
+.timeline-day-date {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.timeline-empty {
+  font-size: 11px;
+  padding: 4px 8px;
+  font-style: italic;
+}
+.timeline-day-totals {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+.timeline-day-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 6px;
+}
+.timeline-cat-chip {
+  font-size: 10px;
+  padding: 1px 6px;
+  cursor: default;
+}
+.timeline-events {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+.timeline-event {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  margin: 2px 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.02);
+  border-left: 2px solid var(--border);
+}
+.timeline-event.timeline-completed { border-left-color: rgba(52, 211, 153, 0.5); }
+.timeline-event.timeline-abandoned { border-left-color: rgba(248, 113, 113, 0.5); opacity: 0.75; }
+.timeline-event.timeline-deferred  { border-left-color: rgba(250, 204, 21, 0.5); }
+.timeline-event.timeline-touched   { border-left-color: rgba(251, 146, 60, 0.5); }
+.timeline-event.timeline-in_progress { border-left-color: rgba(34, 211, 238, 0.6); }
+.timeline-icon {
+  display: inline-block;
+  width: 14px;
+  font-size: 12px;
+  text-align: center;
+}
+.timeline-completed .timeline-icon { color: var(--positive); }
+.timeline-abandoned .timeline-icon { color: var(--negative); }
+.timeline-deferred  .timeline-icon { color: #fde047; }
+.timeline-touched   .timeline-icon { color: #fdba74; }
+.timeline-in_progress .timeline-icon { color: var(--accent-2); }
+.timeline-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  min-width: 36px;
+}
+.timeline-text {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.timeline-ratio {
+  font-size: 10px;
+}
+
 /* ── Workspace drafts (Phase 3d) ────────────────────────────────────── */
 
 #drafts-list {

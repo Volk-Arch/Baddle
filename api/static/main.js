@@ -2950,6 +2950,152 @@ if (insightsBtn) {
   insightsBtn.addEventListener('click', openInsightsModal);
 }
 
+// ── Tasks timeline modal (Chunk 9) — daily activity view ────────────────
+
+let timelineCurrentDays = 7;
+
+async function openTimelineModal() {
+  const modal = document.getElementById('timeline-modal');
+  if (!modal) return;
+  modal.hidden = false;
+  await loadTimeline();
+}
+
+async function loadTimeline() {
+  const body = document.getElementById('timeline-body');
+  if (body) body.innerHTML = '<div class="muted" style="padding:12px">Загружаем…</div>';
+  try {
+    const r = await fetch(`/api/tasks/timeline?days=${timelineCurrentDays}`);
+    const data = await r.json();
+    if (body) body.innerHTML = renderTimelineBody(data);
+  } catch (e) {
+    if (body) body.innerHTML = '<div class="muted">не загрузилось</div>';
+    console.error(e);
+  }
+  // Update active toggle button.
+  document.querySelectorAll('.timeline-range-toggle button').forEach(b => {
+    b.classList.toggle(
+      'primary',
+      parseInt(b.getAttribute('data-timeline-days'), 10) === timelineCurrentDays,
+    );
+  });
+}
+
+function formatDayLabel(dateStr) {
+  const d = new Date(dateStr + 'T00:00:00');
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - d) / 86400000);
+  if (diff === 0) return 'сегодня';
+  if (diff === 1) return 'вчера';
+  if (diff < 7) return `${diff} дн назад · ${d.toLocaleDateString('ru', {weekday: 'short'})}`;
+  return d.toLocaleDateString('ru', {weekday: 'short', day: 'numeric', month: 'short'});
+}
+
+function renderTimelineBody(data) {
+  const days = (data && data.days) || [];
+  if (days.length === 0) return '<div class="muted">пусто</div>';
+
+  // Aggregate top-of-modal summary across все loaded days.
+  let weekCompleted = 0, weekAbandoned = 0, weekMinutes = 0;
+  days.forEach(d => {
+    weekCompleted += d.totals.completed_count || 0;
+    weekAbandoned += d.totals.abandoned_count || 0;
+    weekMinutes += d.totals.total_minutes || 0;
+  });
+  const weekHours = (weekMinutes / 60).toFixed(1);
+
+  let html = '';
+  html += '<div class="timeline-week-summary">';
+  html += `<span class="chip">✓ ${weekCompleted} <span class="muted">done</span></span> `;
+  html += `<span class="chip">✕ ${weekAbandoned} <span class="muted">abandoned</span></span> `;
+  html += `<span class="chip">${weekHours}h <span class="muted">tracked</span></span>`;
+  html += '</div>';
+
+  days.forEach(d => {
+    const t = d.totals;
+    const hasActivity = (
+      t.completed_count + t.abandoned_count + t.deferred_count
+      + t.touched_count + t.in_progress_count
+    ) > 0;
+    html += '<section class="timeline-day">';
+    html += `<header class="timeline-day-header">`;
+    html += `<h3>${formatDayLabel(d.date)}</h3>`;
+    html += `<span class="muted timeline-day-date">${d.date}</span>`;
+    html += `</header>`;
+
+    if (!hasActivity) {
+      html += '<div class="timeline-empty muted">— ничего не отмечено</div>';
+    } else {
+      // Day totals strip.
+      const parts = [];
+      if (t.completed_count) parts.push(`✓ ${t.completed_count}`);
+      if (t.abandoned_count) parts.push(`✕ ${t.abandoned_count}`);
+      if (t.deferred_count) parts.push(`⏸ ${t.deferred_count}`);
+      if (t.touched_count) parts.push(`↩ ${t.touched_count}`);
+      if (t.in_progress_count) parts.push(`▶ ${t.in_progress_count}`);
+      if (t.total_minutes) parts.push(`${Math.round(t.total_minutes)}м tracked`);
+      html += `<div class="timeline-day-totals">${parts.join(' · ')}</div>`;
+
+      // Category breakdown chips.
+      const cats = Object.entries(t.by_category || {}).sort((a, b) => b[1].count - a[1].count);
+      if (cats.length > 0) {
+        html += '<div class="timeline-day-cats">';
+        cats.forEach(([cat, info]) => {
+          const min = Math.round(info.minutes || 0);
+          html += `<span class="chip timeline-cat-chip">${cat === '_none' ? '—' : escapeHtml(cat)} <span class="muted">${info.count}${min ? ' · ' + min + 'м' : ''}</span></span>`;
+        });
+        html += '</div>';
+      }
+
+      // Event list.
+      html += '<ul class="timeline-events">';
+      d.events.forEach(e => {
+        const icon = {
+          completed: '✓', abandoned: '✕', deferred: '⏸',
+          touched: '↩', in_progress: '▶',
+        }[e.kind] || '·';
+        const tsStr = e.ts ? new Date(e.ts).toLocaleTimeString('ru', {hour: '2-digit', minute: '2-digit'}) : '';
+        const catTag = e.category ? ` <span class="muted">[${escapeHtml(e.category)}]</span>` : '';
+        const mins = e.minutes ? ` <span class="muted">${e.minutes}м</span>` : '';
+        const reason = e.abandon_reason ? ` <span class="muted">— ${escapeHtml(e.abandon_reason)}</span>` : '';
+        const baseHint = (e.base_minutes && e.minutes && e.kind === 'completed')
+          ? ` <span class="muted timeline-ratio">(оценка ${e.base_minutes}м)</span>` : '';
+        html += `<li class="timeline-event timeline-${e.kind}">
+          <span class="timeline-icon">${icon}</span>
+          <span class="timeline-time muted">${tsStr}</span>
+          <span class="timeline-text">${escapeHtml(e.text)}</span>${catTag}${mins}${baseHint}${reason}
+        </li>`;
+      });
+      html += '</ul>';
+    }
+    html += '</section>';
+  });
+  return html;
+}
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.timeline-range-toggle button[data-timeline-days]');
+  if (!btn) return;
+  const days = parseInt(btn.getAttribute('data-timeline-days'), 10);
+  if (!days || days === timelineCurrentDays) return;
+  timelineCurrentDays = days;
+  loadTimeline();
+});
+
+const timelineBtn = document.getElementById('tasks-timeline-btn');
+if (timelineBtn) {
+  timelineBtn.addEventListener('click', openTimelineModal);
+}
+
+const timelineClose = document.getElementById('timeline-close');
+if (timelineClose) {
+  timelineClose.addEventListener('click', () => {
+    const m = document.getElementById('timeline-modal');
+    if (m) m.hidden = true;
+  });
+}
+
 // Refresh 4F chip alongside the substrate-strip refresh cycle (loadGoalsTasks
 // already fires on tab switch + action; we hook here for proactive refresh).
 const _origLoadGoalsTasks = loadGoalsTasks;

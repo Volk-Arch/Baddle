@@ -387,7 +387,8 @@ def touch_task(
 
     Switching away или day-end without completing fires touch_task. The flag
     feeds evening-retro list + freezes pattern detection (touched но not
-    completed twice = freeze under stress, Chunk 5).
+    completed twice = freeze under stress, Chunk 5). last_touched_ts ISO
+    pinpoints the moment for timeline reconstruction.
     Returns False if task missing / terminal / not in_progress.
     """
     n = _get_task(graph, task_id)
@@ -396,6 +397,7 @@ def touch_task(
     _close_segment(n, now_ts)
     n.extras["status"] = STATUS_BACKLOG
     n.extras["touched_today"] = True
+    n.extras["last_touched_ts"] = _now_iso()
     return True
 
 
