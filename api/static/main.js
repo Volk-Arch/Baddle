@@ -1238,6 +1238,20 @@ function drawAvatar(elapsed) {
     _renderStripStateChip('chip-profile', p.profile_label_ru,
       `${p.da_band[0]}DA·${p._5ht_band[0]}5HT`, pBand);
   }
+  // Russell circumplex emotion chip — 2D continuous projection over
+  // aux[0] (valence) × chem[2] (arousal), surfaced as 8-segment label.
+  // Center magnitude < 0.15 → «нейтрально». Quadrant maps к color
+  // band (joy/calm = high · tense = low · sad = low · neutral = mid).
+  if (al && al.russell && al.russell.label_ru) {
+    const r = al.russell;
+    const rBand = (
+      r.quadrant === 'joy' ? 'high' :
+      r.quadrant === 'tense' || r.quadrant === 'sad' ? 'low' :
+      'mid'
+    );
+    const coord = `V${r.valence>=0?'+':''}${r.valence.toFixed(2)} A${r.arousal>=0?'+':''}${r.arousal.toFixed(2)}`;
+    _renderStripStateChip('chip-russell', r.label_ru, coord, rBand);
+  }
   // Capacity traffic-light dots
   _renderCapacityDots(avatarAnim.curCapacityPressure);
 }

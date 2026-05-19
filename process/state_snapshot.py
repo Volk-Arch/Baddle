@@ -45,6 +45,7 @@ from core.projections import (
     frequency_regime,
     posterior_confidence,
     q_factor,
+    russell_emotion,
     tempo_scale,
 )
 from process.capacity_policy import get_policy
@@ -378,6 +379,7 @@ def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
             "valence": round(float(rt.substrate.valence), 4),
             "negative_rpe_streak": int(rt.substrate.negative_rpe_streak),
             "profile": dopamine_serotonin_profile(rt.loop.state),
+            "russell": russell_emotion(rt.loop.state),
             "couplings": couplings_out,
         },
     }
