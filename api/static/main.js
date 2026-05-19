@@ -2998,10 +2998,16 @@ function renderTimelineBody(data) {
 
   // Aggregate top-of-modal summary across все loaded days.
   let weekCompleted = 0, weekAbandoned = 0, weekMinutes = 0;
+  const weekByCat = {};
   days.forEach(d => {
     weekCompleted += d.totals.completed_count || 0;
     weekAbandoned += d.totals.abandoned_count || 0;
     weekMinutes += d.totals.total_minutes || 0;
+    Object.entries(d.totals.by_category || {}).forEach(([cat, info]) => {
+      const acc = weekByCat[cat] = weekByCat[cat] || {count: 0, minutes: 0};
+      acc.count += info.count || 0;
+      acc.minutes += info.minutes || 0;
+    });
   });
   const weekHours = (weekMinutes / 60).toFixed(1);
 
@@ -3011,6 +3017,27 @@ function renderTimelineBody(data) {
   html += `<span class="chip">✕ ${weekAbandoned} <span class="muted">abandoned</span></span> `;
   html += `<span class="chip">${weekHours}h <span class="muted">tracked</span></span>`;
   html += '</div>';
+
+  // Per-category aggregation strip — substrate's per-cat time spend over
+  // the window. Sorted by minutes desc, capped at top 8 cats.
+  const sortedCats = Object.entries(weekByCat)
+    .filter(([, info]) => info.count > 0)
+    .sort((a, b) => b[1].minutes - a[1].minutes)
+    .slice(0, 8);
+  if (sortedCats.length > 0) {
+    html += '<div class="timeline-week-cats">';
+    sortedCats.forEach(([cat, info]) => {
+      const label = cat === '_none' ? '—' : escapeHtml(cat);
+      const min = Math.round(info.minutes || 0);
+      const minTxt = min > 0 ? ` <span class="muted">${min}м</span>` : '';
+      html += `<span class="chip timeline-cat-chip">${label} ${info.count}${minTxt}</span>`;
+    });
+    html += '</div>';
+  }
+
+  // Sparkline trend — minutes per day, oldest left → newest right.
+  // SVG inline: width auto-scales к container.
+  html += renderTimelineSparkline(days);
 
   days.forEach(d => {
     const t = d.totals;
@@ -3071,6 +3098,47 @@ function renderTimelineBody(data) {
     }
     html += '</section>';
   });
+  return html;
+}
+
+function renderTimelineSparkline(days) {
+  // Reverse to oldest→newest (server gives newest-first).
+  const ordered = days.slice().reverse();
+  const n = ordered.length;
+  if (n === 0) return '';
+  const minutes = ordered.map(d => d.totals.total_minutes || 0);
+  const completes = ordered.map(d => d.totals.completed_count || 0);
+  const max = Math.max(1, ...minutes);
+  // SVG: 100% width via preserveAspectRatio.
+  const w = 280, h = 48, pad = 4;
+  const stepX = n > 1 ? (w - 2 * pad) / (n - 1) : 0;
+  const yScale = (v) => h - pad - ((v / max) * (h - 2 * pad));
+  // Build polyline points + circle markers + bars (minutes shown как line,
+  // dots где completed_count > 0).
+  const points = minutes.map((m, i) => `${pad + i * stepX},${yScale(m)}`).join(' ');
+  const dots = ordered.map((d, i) => {
+    if ((d.totals.completed_count || 0) === 0) return '';
+    const m = minutes[i];
+    const r = Math.min(3.5, 1.5 + Math.sqrt(d.totals.completed_count));
+    const label = formatDayLabel(d.date);
+    const minTxt = Math.round(m);
+    return `<circle cx="${pad + i * stepX}" cy="${yScale(m)}" r="${r.toFixed(1)}" fill="#22d3ee" opacity="0.85"><title>${label}: ${d.totals.completed_count}✓ · ${minTxt}м</title></circle>`;
+  }).join('');
+  // Today indicator: pulse halo on rightmost dot.
+  const todayHalo = ordered.length > 0 && minutes[n - 1] > 0
+    ? `<circle cx="${pad + (n - 1) * stepX}" cy="${yScale(minutes[n - 1])}" r="6" fill="none" stroke="#22d3ee" stroke-width="1" opacity="0.4"/>`
+    : '';
+  // X-axis labels — first, middle, last day.
+  const firstLabel = formatDayLabel(ordered[0].date).split(' ')[0];
+  const lastLabel = formatDayLabel(ordered[n - 1].date).split(' ')[0];
+  let html = '<div class="timeline-sparkline-wrap">';
+  html += `<svg class="timeline-sparkline" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">`;
+  html += `<polyline points="${points}" fill="none" stroke="#22d3ee" stroke-width="1.5" stroke-linejoin="round" opacity="0.7"/>`;
+  html += dots;
+  html += todayHalo;
+  html += '</svg>';
+  html += `<div class="timeline-sparkline-axis muted"><span>${firstLabel}</span><span>минуты/день · ${Math.round(max)}м max</span><span>${lastLabel}</span></div>`;
+  html += '</div>';
   return html;
 }
 
