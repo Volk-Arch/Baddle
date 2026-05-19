@@ -2437,6 +2437,161 @@ async function loadGoalsTasks() {
     goalsCache = goals;
     renderGoals(goals);
   } catch (e) { console.error(e); }
+  loadTasks();
+  loadTasksToday();
+}
+
+// ── Tasks (V1 goal/task port — Chunk 7 UI) ────────────────────────────────
+
+let tasksCache = [];
+
+async function loadTasks() {
+  try {
+    const r = await fetch('/api/tasks?origin=user');
+    const tasks = (await r.json()).tasks || [];
+    tasksCache = tasks;
+    renderTasks(tasks);
+    const metaEl = document.getElementById('tasks-meta');
+    if (metaEl) {
+      const live = tasks.filter(t => !['done', 'abandoned'].includes(t.status));
+      const touched = tasks.filter(t => t.touched_today);
+      metaEl.textContent = `${live.length} live · ${touched.length} touched today`;
+    }
+  } catch (e) { console.error(e); }
+}
+
+async function loadTasksToday() {
+  const listEl = document.getElementById('tasks-today-list');
+  if (!listEl) return;
+  try {
+    const r = await fetch('/api/tasks/select-for-day');
+    const d = await r.json();
+    const tasks = d.tasks || [];
+    if (tasks.length === 0) {
+      listEl.textContent = '— (capacity полна или нет live tasks)';
+      listEl.classList.add('muted');
+    } else {
+      listEl.classList.remove('muted');
+      listEl.innerHTML = tasks.map(t => {
+        const cat = t.category ? ` <span class="muted">[${t.category}]</span>` : '';
+        return `<span class="chip" data-task-today="${t.id}">${escapeHtml(t.text)}${cat}</span>`;
+      }).join(' ');
+    }
+  } catch (e) { console.error(e); }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+function renderTasks(tasks) {
+  const list = document.getElementById('tasks-list');
+  if (!list) return;
+  // Newest-first; sort already done by API but keep visual stable.
+  const live = tasks.filter(t => !['done', 'abandoned'].includes(t.status));
+  const recent_done = tasks
+    .filter(t => ['done', 'abandoned'].includes(t.status))
+    .slice(0, 5);
+  const items = [...live, ...recent_done];
+  if (items.length === 0) {
+    list.innerHTML = '<li class="muted">— нет задач</li>';
+    return;
+  }
+  list.innerHTML = items.map(t => renderTaskItem(t)).join('');
+  list.querySelectorAll('[data-task-action]').forEach(btn => {
+    btn.addEventListener('click', handleTaskAction);
+  });
+}
+
+function renderTaskItem(t) {
+  const statusBadge = `<span class="task-status task-status-${t.status}">${t.status}</span>`;
+  const cat = t.category
+    ? ` <span class="muted">[${escapeHtml(t.category)}]</span>` : '';
+  const dl = t.deadline_ts
+    ? ` <span class="muted">⏰ ${new Date(t.deadline_ts * 1000).toLocaleDateString()}</span>`
+    : '';
+  const touched = t.touched_today
+    ? ' <span class="chip" title="touched сегодня (switched-away)">↩</span>' : '';
+  let actions = '';
+  if (!['done', 'abandoned'].includes(t.status)) {
+    if (t.status === 'in_progress') {
+      actions += `<button class="btn-positive" data-task-action="complete" data-id="${t.id}" title="завершить">✓</button>`;
+      actions += `<button data-task-action="touch" data-id="${t.id}" title="отложить с touched_today">↩</button>`;
+      actions += `<button data-task-action="stop" data-id="${t.id}" title="стоп без флага">■</button>`;
+    } else {
+      actions += `<button data-task-action="start" data-id="${t.id}" title="начать">▶</button>`;
+      actions += `<button class="btn-positive" data-task-action="complete" data-id="${t.id}" title="отметить done">✓</button>`;
+      actions += `<button data-task-action="defer" data-id="${t.id}" title="отложить">⏸</button>`;
+      actions += `<button class="btn-danger" data-task-action="abandon" data-id="${t.id}" title="отказаться">✕</button>`;
+    }
+  }
+  const cls = `task-item task-${t.status}` + (t.touched_today ? ' task-touched' : '');
+  return `<li class="${cls}">
+    ${statusBadge}
+    <span class="task-text">${escapeHtml(t.text)}</span>${cat}${dl}${touched}
+    <span class="task-actions">${actions}</span>
+  </li>`;
+}
+
+async function handleTaskAction(ev) {
+  const btn = ev.currentTarget;
+  const action = btn.getAttribute('data-task-action');
+  const id = btn.getAttribute('data-id');
+  if (!action || !id) return;
+  const url = `/api/tasks/${id}/${action}`;
+  try {
+    const r = await fetch(url, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({}),
+    });
+    await r.json();
+  } catch (e) { console.error(e); }
+  loadGoalsTasks();
+}
+
+const taskAddForm = document.getElementById('task-add-form');
+if (taskAddForm) {
+  taskAddForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = document.getElementById('task-input');
+    const text = (inp?.value || '').trim();
+    if (!text) return;
+    const body = {text};
+    const cat = document.getElementById('task-category')?.value;
+    if (cat) body.category = cat;
+    const minutes = document.getElementById('task-minutes')?.value;
+    if (minutes) body.base_minutes = parseInt(minutes, 10);
+    const compl = document.getElementById('task-complexity')?.value;
+    if (compl !== undefined && compl !== '') body.complexity = parseFloat(compl);
+    const vEl = document.getElementById('task-v');
+    const uEl = document.getElementById('task-u');
+    const iEl = document.getElementById('task-interest');
+    // Send Power inputs only if at least one slider touched (data-touched attr).
+    // Simpler heuristic: always send them since they have default values.
+    if (vEl) body.v = parseFloat(vEl.value);
+    if (uEl) body.u = parseFloat(uEl.value);
+    if (iEl) body.interest = parseFloat(iEl.value);
+    try {
+      const r = await fetch('/api/tasks', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body),
+      });
+      const d = await r.json();
+      if (d.ok) {
+        inp.value = '';
+        const minEl = document.getElementById('task-minutes');
+        if (minEl) minEl.value = '';
+        loadGoalsTasks();
+      }
+    } catch (e) { console.error(e); }
+  });
+}
+
+const tasksTodayRefresh = document.getElementById('tasks-today-refresh');
+if (tasksTodayRefresh) {
+  tasksTodayRefresh.addEventListener('click', loadTasksToday);
 }
 
 // Morning briefing (Phase 3f) — regime-driven task selection.

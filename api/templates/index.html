@@ -414,6 +414,39 @@
             <ul id="goals-history-list"></ul>
           </details>
         </section>
+        <section id="tasks-panel" class="full-width">
+          <h2>Задачи <span class="muted" id="tasks-meta">—</span></h2>
+          <p class="muted" style="font-size:12px;margin:4px 0">concrete work items. на день автоматически от capacity_pressure + sync_regime.</p>
+
+          <div id="tasks-today-strip" class="goals-capacity-strip">
+            <strong>На сегодня:</strong>
+            <span id="tasks-today-list" class="muted">—</span>
+            <button id="tasks-today-refresh" class="icon-btn" title="Пересчитать на день">↻</button>
+          </div>
+
+          <form id="task-add-form" class="inline-form">
+            <input id="task-input" type="text" placeholder="новая задача..." style="flex:1;min-width:120px">
+            <select id="task-category" title="категория">
+              <option value="">кат</option>
+              <option value="work">work</option>
+              <option value="health">health</option>
+              <option value="social">social</option>
+              <option value="learning">learning</option>
+              <option value="food">food</option>
+            </select>
+            <input id="task-minutes" type="number" placeholder="мин" style="width:60px" min="1" title="оценка минут">
+            <button type="submit">+</button>
+          </form>
+          <div class="goal-power-inputs" title="Сложность + Power inputs (опционально)">
+            <label>compl <input id="task-complexity" type="range" min="0" max="1" step="0.05" value="0.5" title="estimated complexity"></label>
+            <label>V <input id="task-v" type="range" min="0" max="1" step="0.05" value="0.5" title="Volume"></label>
+            <label>U <input id="task-u" type="range" min="0" max="1" step="0.05" value="0.3" title="Uncertainty"></label>
+            <label>int <input id="task-interest" type="range" min="0" max="1" step="0.05" value="0.5" title="Interest"></label>
+          </div>
+
+          <ul id="tasks-list"></ul>
+        </section>
+
         <section id="ideas-panel" class="full-width">
           <h2>Идеи <span class="muted">substrate развивает через hybrid_think → workspace draft</span></h2>
           <form id="idea-form" class="inline-form">
