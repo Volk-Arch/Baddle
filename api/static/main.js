@@ -2523,6 +2523,15 @@ function renderTaskItem(t) {
   } else if (t.base_minutes) {
     est = ` <span class="muted">${t.base_minutes} мин</span>`;
   }
+  // Category readiness chip — substrate's «готов сейчас» для cat (paradigm
+  // decision #4). Shown only when readiness data available.
+  let readyTag = '';
+  if (t.category_readiness !== undefined && t.category_readiness !== null) {
+    const r = t.category_readiness;
+    const pct = Math.round(r * 100);
+    const hue = Math.round(r * 120);
+    readyTag = ` <span class="chip task-readiness" style="color:hsl(${hue}, 70%, 65%);border-color:hsl(${hue}, 55%, 40%)" title="substrate готовность ${pct}% (fuzzy formula + observations)">${pct}%</span>`;
+  }
   // Historical 4F tag (Chunk 8e) — substrate помнит похожее состояние.
   let histTag = '';
   if (t.historical_4f) {
@@ -2547,7 +2556,7 @@ function renderTaskItem(t) {
   const cls = `task-item task-${t.status}` + (t.touched_today ? ' task-touched' : '');
   return `<li class="${cls}">
     ${statusBadge}
-    <span class="task-text">${escapeHtml(t.text)}</span>${cat}${est}${histTag}${dl}${touched}
+    <span class="task-text">${escapeHtml(t.text)}</span>${cat}${est}${readyTag}${histTag}${dl}${touched}
     <span class="task-actions">${actions}</span>
   </li>`;
 }
@@ -2807,6 +2816,26 @@ function renderInsightsBody(data) {
     html += '<p class="muted narrative-pending">Substrate накопил паттерны но ещё не оформил мысль. Подожди до следующего tick'а — журнал пишется когда LLM свободен.</p>';
   }
 
+  // Substrate readiness strip — «am I ready для this category right now?»
+  // Sorted by readiness desc, shows top 8.
+  const readyCats = cats.filter(c => c.readiness !== undefined && c.readiness !== null);
+  if (readyCats.length > 0) {
+    const sorted = readyCats.slice().sort((a, b) => b.readiness - a.readiness).slice(0, 8);
+    html += '<h3 class="insights-section-h">Готовность сейчас</h3>';
+    html += '<p class="muted" style="font-size:11px;margin:2px 0 6px">substrate\'s chem state ↔ category fit. Зелёное = «готов», красное = «не сейчас».</p>';
+    html += '<div class="readiness-strip">';
+    sorted.forEach(c => {
+      const r = c.readiness;
+      const pct = Math.round(r * 100);
+      // Color from red→yellow→green by readiness value.
+      const hue = Math.round(r * 120);  // 0=red, 120=green
+      const cls = r > 0.5 ? 'readiness-hi' : r > 0.25 ? 'readiness-mid' : 'readiness-lo';
+      const obsTxt = c.readiness_obs_count ? ` <span class="muted">(n=${c.readiness_obs_count})</span>` : '';
+      html += `<span class="chip readiness-chip ${cls}" style="border-color:hsl(${hue}, 60%, 45%);color:hsl(${hue}, 70%, 70%)" title="${pct}% readiness · prior formula + observed kernels">${escapeHtml(c.category)} ${pct}%${obsTxt}</span>`;
+    });
+    html += '</div>';
+  }
+
   // Per-category table (без overrun column — отдельный heatmap below).
   html += '<h3 class="insights-section-h">По категориям</h3>';
   if (cats.length === 0) {
@@ -2824,6 +2853,8 @@ function renderInsightsBody(data) {
           .map(([k, v]) => `${k} ${v.toFixed(2)}`)
           .join(' · ');
       }
+      // Skip cats без any output-side data (only readiness — already в strip above).
+      if ((c.count || 0) === 0 && !c.contours && !c.overrun_by_bucket) return;
       html += `<tr>
         <td>${escapeHtml(c.category)}</td>
         <td>${c.count || 0}</td>

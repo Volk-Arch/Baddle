@@ -1595,6 +1595,18 @@ def _task_to_dict(t, rt: Any | None = None) -> dict:
                         )
                     except (TypeError, ValueError):
                         pass
+        # Per-category readiness chip (decision #4) — substrate's «am I
+        # в right chem state для this cat?». Canonical-cats only.
+        readiness_obj = getattr(rt, "category_readiness", None)
+        if readiness_obj is not None and cat is not None:
+            try:
+                from core.category_readiness import CANONICAL_CATEGORIES
+                if cat in CANONICAL_CATEGORIES:
+                    out["category_readiness"] = readiness_obj.readiness(
+                        cat, rt.loop.state.chem,
+                    )
+            except Exception:
+                pass
         # Historical 4F tag (Chunk 8e) — if а 4f_* action_log entry has
         # similar phase signature к this task's phases_at_creation, surface
         # «substrate помнит freeze в похожем состоянии». Circular similarity
@@ -2138,6 +2150,13 @@ def api_calibration_insights():
     all_cats.update(cal.contours.keys())
     for (cat, _bucket) in cal.overrun.keys():
         all_cats.add(cat)
+    # Also include all canonical-readiness cats so substrate shows its
+    # «work-ready / social-ready» surface даже без completion data.
+    from core.category_readiness import CANONICAL_CATEGORIES
+    readiness = getattr(rt, "category_readiness", None)
+    if readiness is not None:
+        all_cats.update(CANONICAL_CATEGORIES)
+    current_chem = rt.loop.state.chem
     for cat in sorted(all_cats):
         entry: dict[str, Any] = {"category": cat}
         stats = cal.estimation_ratio_stats(cat)
@@ -2153,6 +2172,14 @@ def api_calibration_insights():
                 overrun_by_bucket[b] = float(rate)
         if overrun_by_bucket:
             entry["overrun_by_bucket"] = overrun_by_bucket
+        # Substrate's readiness ∈ [0, 1] at current chem state (canonical
+        # cats only — formula must exist).
+        if readiness is not None and cat in CANONICAL_CATEGORIES:
+            try:
+                entry["readiness"] = readiness.readiness(cat, current_chem)
+                entry["readiness_obs_count"] = readiness.observation_count(cat)
+            except Exception:
+                pass
         categories[cat] = entry
 
     # 4F counts + timeline. Returns up к 50 most recent 4F entries с phase

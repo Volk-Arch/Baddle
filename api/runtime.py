@@ -17,6 +17,7 @@ from adapters.hrv_simulator import HRVSimulator
 from adapters.text import TextEncoder
 from core.action_log import ActionLog
 from core.category_calibration import CategoryCalibration
+from core.category_readiness import CategoryReadiness
 from core.daily_chem_log import DailyChemLog
 from core.char_encoder import CharEncoder
 from core.diffusion_dynamics import total_inhibition
@@ -150,6 +151,11 @@ class Runtime:
         # Three keyed namespaces persisted в bundle. Absorbed on task
         # complete (Chunk 5c wiring); queried by select / suggest / match.
         self.category_calibration = CategoryCalibration()
+        # Per-category fuzzy readiness (paradigm decision #4 V1 port) —
+        # «substrate ready для work-cat right now?» based on Sugeno-style
+        # formula over chem axes + KDE over observed chem-during-completion.
+        # Sibling к CategoryCalibration (output side); this is input side.
+        self.category_readiness = CategoryReadiness()
         # Daily chem aggregates (Chunk 12) — substrate's «week trend» source.
         # Sampled every _daily_chem_sample_every_n_ticks (default 50) on
         # Runtime.tick, finalized at midnight rollover. Persisted в bundle.
@@ -421,6 +427,7 @@ class Runtime:
             "graph": self.graph.to_dict(),
             "action_log": self.action_log.to_dict(),
             "category_calibration": self.category_calibration.to_dict(),
+            "category_readiness": self.category_readiness.to_dict(),
             "daily_chem_log": self.daily_chem_log.to_dict(),
             "last_user_activity_ts": float(self._last_user_activity_ts),
             "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
@@ -508,6 +515,9 @@ class Runtime:
         self.category_calibration = CategoryCalibration.from_dict(
             data.get("category_calibration", {})
         )
+        self.category_readiness = CategoryReadiness.from_dict(
+            data.get("category_readiness", {})
+        )
         self.daily_chem_log = DailyChemLog.from_dict(
             data.get("daily_chem_log", {})
         )
@@ -574,6 +584,7 @@ class Runtime:
         self.graph.phase_stamper = self._stamp_substrate_context
         self.action_log = ActionLog()
         self.category_calibration = CategoryCalibration()
+        self.category_readiness = CategoryReadiness()
         self.daily_chem_log = DailyChemLog()
         self.hrv_surprise_tracker = HrvSurpriseTracker()
         # focus_residue retired 2026-05-18.
@@ -1764,6 +1775,16 @@ class Runtime:
         if isinstance(rc, dict):
             cal.absorb_contours(cat, rc)
 
+        # Per-category readiness (paradigm decision #4) — absorb current
+        # chem state as «substrate was ready для this cat» evidence.
+        # Canonical-cats only (formula must exist) — skip silently otherwise.
+        readiness = getattr(self, "category_readiness", None)
+        if readiness is not None and cat is not None:
+            try:
+                readiness.absorb(cat, self.loop.state.chem)
+            except Exception:
+                pass
+
     def task_capacity_check_for_task(self, task_id: int) -> dict[str, Any]:
         """Capacity verdict для a task node — same shape as
         `task_capacity_check` (goal), но gated by task.type. Tasks without
@@ -1804,6 +1825,16 @@ class Runtime:
             cost, pressure, ns_prox,
             category_ratio_mean=ratio_mean,
         )
+        # Per-category readiness (paradigm decision #4) — substrate's
+        # «am I в right chem state для this cat?». Falls back к 0 for
+        # non-canonical / missing category.
+        readiness_val: float | None = None
+        readiness = getattr(self, "category_readiness", None)
+        if readiness is not None and category is not None:
+            try:
+                readiness_val = readiness.readiness(category, self.loop.state.chem)
+            except Exception:
+                readiness_val = None
         return {
             "ok": ok,
             "blocking_contour": blocking,
@@ -1814,6 +1845,7 @@ class Runtime:
             "bucket": bucket,
             "effective_minutes": eff_min,
             "category_ratio_mean": ratio_mean,
+            "category_readiness": readiness_val,
         }
 
     def _task_complexity_bias(self) -> dict[str, float]:
