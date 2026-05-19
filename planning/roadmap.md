@@ -52,26 +52,55 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       (substrate-internal Bayesian belief axis), separate от `chip-mood`
       (`substrate.valence` Layer 3 AR(1)). Two different «valence»es
       в UI — конфузия. Either rename one OR unify semantic.
-- [ ] **focus_residue conceptual review** — currently bumps only от
-      bump_task_cost (user-initiated). Может вообще не нужен как
-      отдельный scalar — derive от user's task completion rate
-      directly? Paradigm-deeper rethink.
+- [x] **focus_residue conceptual review** — retired entirely `aa82d83`
+      (2026-05-18). Long-tail carry-over restored как `goals_carry_over`
+      projection — pure function over completed goal/task realized_cost
+      records, не stored scalar. См. Chunk 4 below.
 
-- [ ] **Full goal/task system port от V1** — **unblocked 2026-05-16**
-      (diffusion landed; port в subtractive-frame compatible).
-      Substrate-aware match projections already ported (`4c948ff`).
-      Remaining V1 bits:
-      - Tasks backlog (separate от goals) — categories + complexity bins
-        + per-category default contours
-      - Goal × task linking (task covers recurring + constraint
-        simultaneously)
-      - LLM-powered Power estimation («🤖 Оценить» button →
-        `/tasks/suggest-power`)
-      - Activity timeline + auto-task creation от activity events
-      - Tasks panel UI (V1 reference: `index.html` line 514+)
-      - effective_duration_minutes UI surfacing on goal cards
-      - Overrun calibration loop — per-(category, bucket) posteriors
-      - Long-tail task carry-over добавить как projection от goals.history когда V1 goal/task port доделан
+- [x] **Full goal/task system port от V1** (2026-05-19 — todo-26 branch,
+      14 commits). All sub-bullets landed:
+      - [x] Tasks backlog separate от goals — `process/tasks.py`
+        graph node type=task с 6 V1 statuses + touched_today
+        flag + multi-goal linking + origin scaffold (Chunk 1)
+      - [x] Goal × task linking via `extras["parent_goal_ids"]: list[int]`
+        — one task closes multiple goals simultaneously (Chunk 1)
+      - [x] LLM-powered Power estimation — `/api/tasks/suggest-power`
+        endpoint + V1 classify_power_inputs port (Chunk 3)
+      - [-] Activity timeline + auto-task creation от activity events —
+        partial. Per-task start/stop accumulator landed (accumulated_
+        seconds в extras). Separate activity_log layer + auto-task
+        fuzzy creation NOT ported (V2 has core/action_log.py for
+        substrate episodes; user-activity layer not needed yet).
+      - [x] Tasks panel UI — V1-style cards с status badges + add form +
+        lifecycle buttons + select-for-day chip (Chunk 7)
+      - [x] effective_duration_minutes UI surfacing — task card chip
+        «~30 мин» с tooltip «×1.3 калибровка от 15 задач» (Chunk 7c)
+      - [x] Overrun calibration loop — `core/category_calibration.py`
+        CategoryCalibration primitive (Welford log-space estimation
+        ratio + EMA contour distribution + per-(cat, bucket) overrun
+        rate). Wired в complete_task absorbs (Chunks 5b/5c) + surfaced
+        в suggest_task_power / select_tasks_for_day complexity_bias /
+        task_capacity_check effective_minutes (Chunk 5d) + heatmap viz
+        в insights modal (Chunk 8b).
+      - [x] Long-tail task carry-over — `process.goals.goals_carry_over`
+        projection over completed goal/task realized_cost (half-life
+        4h decay). Wired как `cogload` floor в `capacity_pressure`
+        (Chunk 4). Replaces retired focus_residue semantically — pure
+        function, не stored counter.
+
+      **Beyond original spec landed:**
+      - [x] Per-category recovery projection (Chunk 5a) — categories
+        с recent completions push themselves out of selection
+      - [x] 4F stress attribution (Chunk 5e) — fight/flight/freeze
+        под burnout-proximity load + valence anti-attractor absorb
+      - [x] Multi-source RPE binding (Chunk 6) — task/goal outcomes
+        feed same path as `hybrid_think` (single learning channel)
+      - [x] Substrate 4F journal (Chunk 8d) — substrate periodically
+        writes meta_reflection node ОТ себя summarizing patterns
+      - [x] Calibration + 4F insights modal (Chunks 8a-c, 8e-f) —
+        narrative · heatmap · timeline · per-task historical tag ·
+        pulse animation. Companion paradigm — substrate notes
+        patterns, surfaces только on click.
 
 
 - [ ] **V1-port #1 transfer/analogies + refine** — port probe/score/
@@ -99,12 +128,18 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       bundle, switcher в Settings modal. Seed kernels (gain/plasticity
       high для «Творец», hyst/damping high для «Аналитик»).
 
-- [ ] **Day planning surface** — V1's day-block planning (composes с
-      `capacity_pressure` + `dominant_loop` + `focus_residue`). Merge
-      candidates с «Full goal/task port» above.
+- [ ] **Day planning surface** — V1's day-block planning. Composes
+      `capacity_pressure` + `dominant_loop` + `goals_carry_over` (the
+      latter replaced retired focus_residue). Foundation pieces ready
+      after Full goal/task port (2026-05-19) — `/api/tasks/select-for-
+      day` + tasks panel UI already serve current-day selection. This
+      bullet narrows к multi-block day visualization (morning / afternoon
+      / evening pressure curves, planned tasks per block).
 
-- [ ] **Substrate's own goals / arcs** (paradigm frontier, post user-
-      goals-port). Идея 2026-05-18 размышления Igor'а: substrate
+- [ ] **Substrate's own goals / arcs** (paradigm frontier — UNBLOCKED
+      2026-05-19 — user-side port done с origin="user"/"substrate"
+      scaffold already wired). Идея 2026-05-18 размышления Igor'а:
+      substrate
       имеет не только user's goals, но и собственные timeline arcs.
       Без forcing emotion labels — substrate's lived experience
       develops own meaning через existing primitives:
