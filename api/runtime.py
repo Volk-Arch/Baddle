@@ -1218,15 +1218,27 @@ class Runtime:
     def _capacity_pressure(self) -> dict[str, float]:
         """Live per-contour capacity pressure — `capacity_pressure`
         projection fed substrate's posteriors + HRV coherence + cognition
-        pressure (user-initiated S2 rolling window). focus_residue
-        retired 2026-05-18 — see core/state_metrics.py."""
+        pressure (user-initiated S2 rolling window + goals/tasks carry-
+        over projection — replaces retired focus_residue scalar).
+
+        cogload contour combines:
+          - cognition_load.system2_pressure (rolling LLM-window load)
+          - goals_carry_over (recently-completed work's cogload, time-
+            weighted decay) — pure projection over realized_cost records.
+        Whichever is higher drives the gate.
+        """
+        import time as _time
+        from process.goals import goals_carry_over
         hrv = self._latest_hrv()
+        s2 = self.cognition_load.system2_pressure(self.loop.ts)
+        # done_ts на goal/task is wall-clock (datetime.now ISO) — carry-over
+        # must compare against wall-clock now. loop.ts is simulation time.
+        carry = goals_carry_over(self.graph, now_ts=_time.time())
+        cogload_input = max(s2, carry)
         return capacity_pressure(
             self.substrate.posteriors,
             hrv_coherence=hrv.get("hrv_coherence"),
-            cognition_pressure=self.cognition_load.system2_pressure(
-                self.loop.ts,
-            ),
+            cognition_pressure=cogload_input,
         )
 
     def _smoothed_named_state_proximities(self) -> dict[str, float]:

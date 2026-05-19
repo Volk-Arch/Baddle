@@ -334,6 +334,96 @@ def goal_stats(graph: ActionGraph) -> dict[str, Any]:
     }
 
 
+def goals_carry_over(
+    graph: ActionGraph,
+    now_ts: float,
+    half_life_seconds: float = 14400.0,
+    contour: str = "cogload",
+) -> float:
+    """Time-weighted sum of recently-completed work's contour cost.
+
+    Replaces retired focus_residue scalar (`aa82d83`, 2026-05-18). Pure
+    projection over the graph's `realized_cost` records — substrate's
+    «cognitive carry» derives от actual completed work history, not от
+    stored scalar bumped per event.
+
+    For each completed goal/task node (status=done) within ~5 half-lives:
+        Δt     = now_ts − parse(done_ts)
+        weight = exp(−Δt / half_life_seconds)
+        contribution = realized_cost[contour] × weight
+
+    Returns the sum, clamped к [0, 1].
+
+    Default half-life 4h: «work completed 4h ago contributes half its
+    cost к carry-over». Substrate's «cognitive day» natural window.
+    Default contour = cogload (replaces focus_residue's role); the gate
+    is per-contour so phys/affect carry-over можно read separately.
+
+    Wired into Runtime._capacity_pressure as а floor for cogload — once
+    goals/tasks accumulate completion history, the contour reads carry-
+    over even between LLM calls.
+    """
+    import math
+    if graph is None or now_ts is None:
+        return 0.0
+    if half_life_seconds <= 0:
+        return 0.0
+    half_life = float(half_life_seconds)
+    # Decay rate такой что Δt = half_life → weight = 0.5 exactly.
+    decay_rate = math.log(2.0) / half_life
+    # Cutoff at 5 half-lives (weight ≈ 0.031) — older drops below noise floor.
+    cutoff_ts = float(now_ts) - 5.0 * half_life
+    total = 0.0
+    for n in graph.nodes:
+        if n.type not in ("goal", "task") or n.scope != "graph":
+            continue
+        if n.extras.get("status") != "done":
+            continue
+        cost = n.extras.get("realized_cost")
+        if not isinstance(cost, dict):
+            continue
+        try:
+            contrib = float(cost.get(contour, 0.0))
+        except (TypeError, ValueError):
+            continue
+        if contrib <= 0.0:
+            continue
+        # done_ts could be ISO string (goals, tasks) or numeric.
+        raw_ts = n.extras.get("done_ts")
+        done_ts = _parse_done_ts(raw_ts)
+        if done_ts is None or done_ts < cutoff_ts:
+            continue
+        dt = float(now_ts) - done_ts
+        if dt < 0:
+            dt = 0.0
+        try:
+            weight = math.exp(-dt * decay_rate)
+        except (OverflowError, ValueError):
+            weight = 0.0
+        total += contrib * weight
+    return max(0.0, min(1.0, total))
+
+
+def _parse_done_ts(raw: Any) -> float | None:
+    """Coerce done_ts (ISO string OR numeric) → unix ts. None on parse fail."""
+    if raw is None:
+        return None
+    if isinstance(raw, (int, float)):
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return None
+    if isinstance(raw, str):
+        try:
+            return _dt.datetime.fromisoformat(raw).timestamp()
+        except ValueError:
+            try:
+                return float(raw)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 def maybe_check_deadlines(rt: "Any") -> None:  # noqa: F821
     """Per-tick goal-deadline hook (extracted 2026-05-15 per logic
     audit finding A).
