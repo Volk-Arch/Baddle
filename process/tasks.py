@@ -48,11 +48,13 @@ import time as _time
 from difflib import SequenceMatcher
 from typing import Any
 
+from core.projections import CAPACITY_CONTOURS
 from memory.graph import ActionGraph, Node
 from process.task_power import (
     DEFAULT_INTEREST,
     DEFAULT_U,
     DEFAULT_V,
+    can_take_task,
     estimate_task_cost,
     normalize_contours,
 )
@@ -552,6 +554,185 @@ def reset_touched_flags(graph: ActionGraph) -> int:
             n.extras["touched_today"] = False
             cleared += 1
     return cleared
+
+
+# ── Daily selection (V1 select_tasks_for_briefing port) ─────────────────
+
+
+# Priority buckets — higher = closer to selection front.
+_PRIO_DEADLINE_URGENT = 4   # deadline < 48h away
+_PRIO_TOUCHED_TODAY = 3     # continued от previous session
+_PRIO_DEFERRED = 2          # was paused, eligible again
+_PRIO_SCHEDULED = 1         # on today's plan
+_PRIO_BACKLOG = 0           # plain
+
+_DEADLINE_URGENT_SEC = 48 * 3600
+
+# Capacity-aware selection — smooth gradient over peak per-contour pressure.
+# Same shape as V1 select_tasks_for_briefing: max_complexity drops к 0.3 at
+# peak overload, max_count к 0. peak = max(phys, affect, cogload) — defensive
+# (any tight contour shrinks the day's plan).
+_MAX_COMPLEXITY_FLOOR = 0.3
+_MAX_COMPLEXITY_RANGE = 0.7  # 1.0 - floor → headroom
+_MAX_COUNT_AT_REST = 4       # 4 tasks pri pressure=0
+_MAX_COUNT_CEILING = 10      # safety cap (UI sanity)
+
+
+def _priority_score(node: Node, now_ts: float) -> int:
+    extras = node.extras
+    deadline = extras.get("deadline_ts")
+    if deadline is not None:
+        try:
+            if float(deadline) - now_ts < _DEADLINE_URGENT_SEC:
+                return _PRIO_DEADLINE_URGENT
+        except (TypeError, ValueError):
+            pass
+    if extras.get("touched_today"):
+        return _PRIO_TOUCHED_TODAY
+    status = extras.get("status")
+    if status == STATUS_DEFERRED:
+        return _PRIO_DEFERRED
+    if status == STATUS_SCHEDULED:
+        return _PRIO_SCHEDULED
+    return _PRIO_BACKLOG
+
+
+def list_backlog_for_day(
+    graph: ActionGraph,
+    target_date: str | None = None,
+    now_ts: float | None = None,
+    origin: str | None = ORIGIN_USER,
+) -> list[Node]:
+    """Priority-sorted live tasks eligible для today's selection.
+
+    Includes statuses ∈ LIVE_STATUSES, excluding tasks scheduled на other
+    date (unless touched_today — was returned k current day after a switch).
+    Sort: priority desc → deadline asc → created_ts asc.
+
+    origin defaults к user (substrate's own tasks selected by separate
+    Chunk 8 path).
+    """
+    target = target_date or _today_iso()
+    now = float(now_ts if now_ts is not None else _time.time())
+
+    candidates: list[Node] = []
+    for n in graph.nodes:
+        if n.type != "task" or n.scope != "graph":
+            continue
+        if n.extras.get("status") not in LIVE_STATUSES:
+            continue
+        if origin is not None and n.extras.get("origin", ORIGIN_USER) != origin:
+            continue
+        # Scheduled for other date — exclude unless touched_today (returned
+        # к current day after switch / day_end).
+        sf = n.extras.get("scheduled_for")
+        if sf and sf != target and not n.extras.get("touched_today"):
+            continue
+        candidates.append(n)
+
+    candidates.sort(
+        key=lambda n: (
+            -_priority_score(n, now),
+            float(n.extras.get("deadline_ts") or 1e18),
+            float(n.extras.get("created_ts") or 0.0),
+        ),
+    )
+    return candidates
+
+
+def _peak_pressure(capacity_pressure: dict[str, float]) -> float:
+    """Max per-contour pressure ∈ [0, 1]. Defensive — any tight contour
+    drives the gradient."""
+    if not capacity_pressure:
+        return 0.0
+    return max(
+        max(0.0, min(1.0, float(capacity_pressure.get(c, 0.0))))
+        for c in CAPACITY_CONTOURS
+    )
+
+
+def select_tasks_for_day(
+    graph: ActionGraph,
+    capacity_pressure: dict[str, float],
+    sync_regime: str = "FLOW",
+    max_count: int | None = None,
+    target_date: str | None = None,
+    now_ts: float | None = None,
+    complexity_bias: dict[str, float] | None = None,
+    origin: str | None = ORIGIN_USER,
+) -> list[Node]:
+    """Capacity-aware daily selection — V1 select_tasks_for_briefing port.
+
+    Smooth gradient (no zone-based bucket switching):
+      max_complexity = 1.0 - 0.7 × peak_pressure   (0.0 → 1.0; 1.0 → 0.3)
+      derived_count  = round(4 × (1 − peak_pressure))   (0.0 → 4; 1.0 → 0)
+
+    Three filters в order:
+      1. Bias-adjusted complexity ≤ max_complexity (None → 0.5 default).
+         complexity_bias map (per-category multiplier) is Chunk 5 surface;
+         missing entry = 1.0 (no bias).
+      2. Vector cost filter — `can_take_task(cost, pressure, sync_regime)`
+         drops tasks whose cost exceeds any contour's headroom (sync_regime
+         tightens headroom in PROTECT/REST).
+      3. Category diversification — one of each category first, then fill
+         by priority. Tasks без category share the "_none" slot.
+
+    capacity_pressure: per-contour dict from `core.projections.capacity_pressure`.
+    sync_regime: substrate regime (FLOW/REST/PROTECT/CONFESS) — affects
+    available headroom via REGIME_HEADROOM.
+    max_count: override gradient cap (still bounded by _MAX_COUNT_CEILING).
+    """
+    peak = _peak_pressure(capacity_pressure)
+    derived_max_complexity = max(
+        _MAX_COMPLEXITY_FLOOR,
+        1.0 - _MAX_COMPLEXITY_RANGE * peak,
+    )
+    derived_count = max(0, int(round(_MAX_COUNT_AT_REST * (1.0 - peak))))
+    cap = max_count if max_count is not None else derived_count
+    cap = max(0, min(int(cap), _MAX_COUNT_CEILING))
+    if cap == 0:
+        return []
+
+    candidates = list_backlog_for_day(
+        graph, target_date=target_date, now_ts=now_ts, origin=origin,
+    )
+    bias = complexity_bias or {}
+
+    def _adjusted_complexity(n: Node) -> float:
+        raw = n.extras.get("complexity")
+        c = 0.5 if raw is None else float(raw)
+        b = float(bias.get(n.extras.get("category") or "", 1.0))
+        return max(0.0, min(1.0, c * b))
+
+    # 1. Complexity gate.
+    filtered = [
+        n for n in candidates
+        if _adjusted_complexity(n) <= derived_max_complexity
+    ]
+
+    # 2. Vector cost gate — skip tasks без Power inputs (haven't been estimated)
+    # so they don't auto-drop. Once estimated, can_take_task does its thing.
+    def _within_capacity(n: Node) -> bool:
+        if "V" not in n.extras:
+            return True  # not-yet-estimated — let UI flow handle later
+        cost = estimate_task_cost(n)
+        ok, _blocking = can_take_task(cost, capacity_pressure, sync_regime)
+        return ok
+
+    filtered = [n for n in filtered if _within_capacity(n)]
+
+    # 3. Category diversification — one of each first, then fill by priority.
+    seen: set[str] = set()
+    head: list[Node] = []
+    tail: list[Node] = []
+    for n in filtered:
+        cat = n.extras.get("category") or "_none"
+        if cat not in seen:
+            head.append(n)
+            seen.add(cat)
+        else:
+            tail.append(n)
+    return (head + tail)[:cap]
 
 
 # ── Stats ────────────────────────────────────────────────────────────────

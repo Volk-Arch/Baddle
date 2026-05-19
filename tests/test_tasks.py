@@ -31,9 +31,11 @@ from process.tasks import (
     defer_task,
     find_active_task_fuzzy,
     get_task,
+    list_backlog_for_day,
     list_tasks,
     reset_touched_flags,
     schedule_task,
+    select_tasks_for_day,
     set_task_goals,
     start_task,
     stop_task,
@@ -255,6 +257,128 @@ def test_task_stats_default_to_user_origin(graph):
     all_origins = task_stats(graph, origin=None)
     assert all_origins["total"] == 3
     assert all_origins["by_status"][STATUS_DONE] == 1
+
+
+# ── Daily selection ─────────────────────────────────────────────────────
+
+
+def _zero_pressure() -> dict:
+    return {"phys": 0.0, "affect": 0.0, "cogload": 0.0}
+
+
+def _heavy_pressure() -> dict:
+    return {"phys": 0.85, "affect": 0.85, "cogload": 0.85}
+
+
+def test_list_backlog_priority_order(graph):
+    """V1 priority: deadline_urgent > touched_today > deferred > scheduled > backlog."""
+    now = 1000.0
+    plain = add_task(graph, "plain backlog")
+    sched = add_task(graph, "scheduled today")
+    schedule_task(graph, sched)
+    deferred = add_task(graph, "deferred work")
+    defer_task(graph, deferred)
+    touched = add_task(graph, "touched today")
+    start_task(graph, touched, now_ts=now - 100)
+    touch_task(graph, touched, now_ts=now - 50)
+    urgent = add_task(graph, "deadline soon", deadline_ts=now + 3600)
+
+    order = [n.id for n in list_backlog_for_day(graph, now_ts=now)]
+    assert order == [urgent, touched, deferred, sched, plain]
+
+
+def test_list_backlog_excludes_terminal_and_other_date(graph):
+    """Done/abandoned drop out, scheduled-for-other-date excluded unless touched."""
+    keep = add_task(graph, "alive")
+    done = add_task(graph, "done")
+    complete_task(graph, done)
+    other = add_task(graph, "tomorrow")
+    schedule_task(graph, other, for_date="2099-12-31")
+
+    ids = {n.id for n in list_backlog_for_day(graph, target_date="2026-05-19")}
+    assert ids == {keep}
+
+
+def test_select_tasks_for_day_count_under_low_pressure(graph):
+    """Зero pressure → up to 4 tasks; full pressure → 0."""
+    for i in range(6):
+        add_task(graph, f"t{i}", complexity=0.3, category=f"cat{i}")
+    rest = select_tasks_for_day(graph, _zero_pressure())
+    assert len(rest) == 4
+    full = select_tasks_for_day(graph, {"phys": 1.0, "affect": 1.0, "cogload": 1.0})
+    assert full == []
+
+
+def test_select_drops_high_complexity_under_pressure(graph):
+    """Peak pressure 0.85 → max_complexity = 1 − 0.7×0.85 = 0.405. Tasks above
+    that threshold (bias=1) drop out."""
+    easy = add_task(graph, "easy", complexity=0.2, category="a")
+    hard = add_task(graph, "hard", complexity=0.7, category="b")
+    selected = select_tasks_for_day(graph, _heavy_pressure(), max_count=5)
+    ids = {n.id for n in selected}
+    assert easy in ids
+    assert hard not in ids
+
+
+def test_select_diversifies_by_category(graph):
+    """One of each category first, then fill by priority. With cap=3 + two
+    cat=work + one cat=health + one no-category → expect work + health + none."""
+    w1 = add_task(graph, "w1", complexity=0.2, category="work")
+    w2 = add_task(graph, "w2", complexity=0.2, category="work")
+    h = add_task(graph, "h", complexity=0.2, category="health")
+    none = add_task(graph, "none", complexity=0.2)
+    selected = select_tasks_for_day(graph, _zero_pressure(), max_count=3)
+    ids = {n.id for n in selected}
+    # Each category represented before second-of-кategory pulled in.
+    assert h in ids
+    assert none in ids
+    assert {w1, w2} & ids   # one of them at least
+    assert len({"work", "health", "_none"} & {
+        (get_task(graph, i).extras.get("category") or "_none") for i in ids
+    }) == 3
+
+
+def test_select_capacity_gate_drops_overweight_task(graph):
+    """can_take_task drops tasks whose cost exceeds any contour's headroom."""
+    # High cost task — V=1.0, U=1.0, interest=0.0, cogload-heavy.
+    heavy = add_task(
+        graph, "expensive", complexity=0.3, category="work",
+        v=1.0, u=1.0, interest=0.0,
+        contours={"phys": 0.0, "affect": 0.0, "cogload": 1.0},
+    )
+    light = add_task(graph, "cheap", complexity=0.3, category="health",
+                     v=0.1, u=0.1, interest=0.9,
+                     contours={"phys": 0.3, "affect": 0.3, "cogload": 0.4})
+    # Cogload pressure already half-saturated — heavy cogload task should drop.
+    pressure = {"phys": 0.0, "affect": 0.0, "cogload": 0.5}
+    selected = select_tasks_for_day(graph, pressure, max_count=5)
+    ids = {n.id for n in selected}
+    assert light in ids
+    assert heavy not in ids
+
+
+def test_select_keeps_unestimated_tasks(graph):
+    """Tasks without Power inputs pass through cost gate (UI flow estimates
+    them later — don't auto-drop)."""
+    unestimated = add_task(graph, "draft idea", complexity=0.2, category="learning")
+    selected = select_tasks_for_day(graph, _heavy_pressure(), max_count=5)
+    # Complexity 0.2 fits, no Power inputs to гate — should pass.
+    assert unestimated in {n.id for n in selected}
+
+
+def test_select_complexity_bias_per_category(graph):
+    """complexity_bias multiplier lifts/depresses category sort gate. Bias > 1
+    can push otherwise-easy task above the gate."""
+    easy = add_task(graph, "easy", complexity=0.4, category="work")
+    pressure = {"phys": 0.6, "affect": 0.6, "cogload": 0.6}
+    # max_complexity = 1 − 0.7 × 0.6 = 0.58 → bias=1.0 passes easy (0.4).
+    base = select_tasks_for_day(graph, pressure, max_count=5)
+    assert easy in {n.id for n in base}
+    # bias=2.0 → adjusted 0.8 > 0.58 → drop.
+    biased = select_tasks_for_day(
+        graph, pressure, max_count=5, complexity_bias={"work": 2.0},
+    )
+    assert easy not in {n.id for n in biased}
 
 
 # ── Smoke ───────────────────────────────────────────────────────────────
