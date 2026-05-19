@@ -1192,9 +1192,13 @@ function drawAvatar(elapsed) {
     return balance.toFixed(2);
   })();
   _renderStripStateChip('chip-balance', 'balance', balanceDisplay, _bandBalance(balance));
-  const valenceCentered = valence - 0.5;  // chem 0..1 → display -.50..+.50
-  _renderStripStateChip('chip-valence', 'val',
-    valenceCentered.toFixed(2), _bandValence(valenceCentered));
+  const affectCentered = valence - 0.5;  // aux[0] 0..1 → display -.50..+.50
+  // Renamed chip-valence → chip-affect (2026-05-18 dualism cleanup):
+  // this reads chem.aux[0] which is substrate's Bayesian-learned affect
+  // axis от user chat_feedback — NOT same as Layer 3 substrate.valence
+  // («mood weather», shown in chip-mood). Two distinct signals.
+  _renderStripStateChip('chip-affect', 'affect',
+    affectCentered.toFixed(2), _bandValence(affectCentered));
   // Coherence — chip label includes band word (coherent/scattered/mid/locked)
   const _coh = avatarAnim.curCoherence ?? null;
   const cohBand = _bandCoherence(_coh);
@@ -2492,9 +2496,28 @@ async function loadModes() {
   } catch (e) { console.error('loadModes', e); }
 }
 
+// ── Modes modal — V1-style всплывашка (Igor pt #10) ────────────────────
+
+function openModesModal() {
+  const modal = document.getElementById('modes-modal');
+  if (!modal) return;
+  modal.removeAttribute('hidden');
+  // Reset к chip list state — form hidden when modal first opens
+  const form = document.getElementById('mode-form');
+  if (form) form.hidden = true;
+}
+
+function closeModesModal() {
+  const modal = document.getElementById('modes-modal');
+  if (modal) modal.setAttribute('hidden', '');
+}
+
 function openModeForm(modeId, prefilledArgs) {
   const mode = _modesCache && _modesCache[modeId];
   if (!mode) return;
+  // Ensure modal open — form lives inside modes-modal now (was в
+  // collapsible details panel pre-2026-05-18 V1-style modal redesign).
+  openModesModal();
   const form = document.getElementById('mode-form');
   const title = document.getElementById('mode-form-title');
   const intro = document.getElementById('mode-form-intro');
@@ -2538,9 +2561,6 @@ function openModeForm(modeId, prefilledArgs) {
   }).join('');
   form.hidden = false;
   form.dataset.modeId = mode.id;
-  // Open the details if collapsed
-  const panel = document.getElementById('modes-panel');
-  if (panel && !panel.open) panel.open = true;
   // Focus first field
   const firstInput = fields.querySelector('input, textarea');
   if (firstInput) firstInput.focus();
@@ -2629,6 +2649,7 @@ async function submitModeForm() {
     status.className = 'muted mode-form-status';
     appendThinkResultToChat(modeId, j);  // instant feedback
     closeModeForm();
+    closeModesModal();  // return user к chat after successful fire
     // Refresh chat-thread от server side (canonical baddle_response node
     // created by /api/think persistence) — replaces the instant DOM bubble.
     try { loadChatThread(); } catch (e) {}
@@ -2658,8 +2679,19 @@ document.addEventListener('DOMContentLoaded', () => {
   const cancelBtn = document.getElementById('mode-form-cancel');
   const closeBtn = document.getElementById('mode-form-close');
   if (submitBtn) submitBtn.addEventListener('click', submitModeForm);
-  if (cancelBtn) cancelBtn.addEventListener('click', closeModeForm);
-  if (closeBtn) closeBtn.addEventListener('click', closeModeForm);
+  if (cancelBtn) cancelBtn.addEventListener('click', () => {
+    closeModeForm();
+    closeModesModal();  // cancel goes ALL the way out
+  });
+  if (closeBtn) closeBtn.addEventListener('click', closeModeForm);  // back к chip list
+  // Modal open/close wiring
+  const trigger = document.getElementById('modes-trigger');
+  const modalClose = document.getElementById('modes-modal-close');
+  if (trigger) trigger.addEventListener('click', openModesModal);
+  if (modalClose) modalClose.addEventListener('click', closeModesModal);
+  // Click backdrop к close
+  const modalBackdrop = document.querySelector('#modes-modal .modal-backdrop');
+  if (modalBackdrop) modalBackdrop.addEventListener('click', closeModesModal);
   // Auto-detection banner wiring — buttons created в HTML, just bind handlers
   const confirmBtn = document.getElementById('mode-detect-confirm');
   const editBtn = document.getElementById('mode-detect-edit');

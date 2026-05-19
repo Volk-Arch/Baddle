@@ -33,10 +33,10 @@
 >     — Layers 1-3 + biology-emergent learning (DONE 2026-05-18).
 
 ---
+# Candidates
 
-# Next session — pick first
-
-UI redesign cluster (4 связных пункта из Igor's review 2026-05-18):
+## Active Candidates (new capability / adapter additions)
+Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **UI cards в стиле V1** (Igor pt #2) — substrate-strip + chat-thread
       + emissions cards redesign. V1 reference в `v1/templates/index.html`.
@@ -48,9 +48,6 @@ UI redesign cluster (4 связных пункта из Igor's review 2026-05-18
       had. Reference: `v1/templates/index.html` cone-panel.
 - [ ] **Mode selector modal** (Igor pt #10) — V1-style всплывашка для
       выбора thinking mode вместо текущей inline panel.
-
-Other from today's audit:
-
 - [ ] **valence dualism cleanup** — UI `chip-valence` reads `chem.aux[0]`
       (substrate-internal Bayesian belief axis), separate от `chip-mood`
       (`substrate.valence` Layer 3 AR(1)). Two different «valence»es
@@ -60,23 +57,6 @@ Other from today's audit:
       отдельный scalar — derive от user's task completion rate
       directly? Paradigm-deeper rethink.
 
----
-
-# Post-merger consolidation — checklist
-
-Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
-
-**Testing**
-- [ ] **Human-double tests** — synthetic user replays week-of-usage
-      end-to-end; catches integration drift unit suite misses.
-- [ ] **Real-LLM integration tests** — currently FakeGateway, ~3ч add
-- [ ] **Path A E2E integration** — direct injection tested, не chain
-
-
-# Candidates
-Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
-
-## Active Candidates (new capability / adapter additions)
 - [ ] **Full goal/task system port от V1** — **unblocked 2026-05-16**
       (diffusion landed; port в subtractive-frame compatible).
       Substrate-aware match projections already ported (`4c948ff`).
@@ -135,6 +115,13 @@ Ordered by effort. Independent — pick любой. `[ ]` open · `[-]` blocked.
       Cutover gated на substrate's accumulated corpus: rank-correlation > 0.7
       vs ST on probe set (tens of thousands chars от daily use). Then `git rm`
       ST, switch consumers к `rt.char_encoder.embed()` per direct-rewrite rule.
+
+## Testing
+- [ ] **Human-double tests** — synthetic user replays week-of-usage
+      end-to-end; catches integration drift unit suite misses.
+- [ ] **Real-LLM integration tests** — currently FakeGateway, ~3ч add
+- [ ] **Path A E2E integration** — direct injection tested, не chain
+
 
 ## Decisions (still relevant)
 

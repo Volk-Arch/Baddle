@@ -2937,9 +2937,31 @@ main > section:hover { border: none; }
   .tab { padding: 8px 12px; font-size: 11px; }
 }
 
-/* ── Modes panel — V1-port 11 thinking-mode dispatch ──────────────────── */
+/* ── Modes modal (V1-style всплывашка) ─────────────────────────────────── */
 
-#modes-panel summary { cursor: pointer; padding: 6px 4px; font-size: 12px; }
+.modes-trigger {
+  margin-top: 8px;
+  padding: 6px 12px;
+  background: rgba(99, 160, 245, 0.10);
+  border: 1px solid rgba(99, 160, 245, 0.30);
+  border-radius: 6px;
+  color: #cfe2ff;
+  cursor: pointer;
+  font-size: 12px;
+  font-family: inherit;
+  transition: background 120ms ease;
+}
+.modes-trigger:hover {
+  background: rgba(99, 160, 245, 0.20);
+  border-color: rgba(99, 160, 245, 0.50);
+}
+
+.modes-modal-body {
+  padding: 12px 16px 16px;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
 #modes-list { margin-top: 6px; }
 #modes-list .chip { cursor: pointer; transition: background 120ms ease; }
 #modes-list .chip:hover { background: rgba(99, 160, 245, 0.18); }

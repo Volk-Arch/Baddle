@@ -78,6 +78,35 @@
     </div>
   </div>
 
+  <!-- Mode selector modal — V1-style всплывашка для 11 thinking modes.
+       Trigger: button#modes-trigger в input-panel. Click mode chip
+       inside → form opens for that mode (args_schema-driven). -->
+  <div id="modes-modal" class="modal" hidden>
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Режимы мышления <span class="muted" style="font-size:13px;font-weight:normal">11 типов задач — структурированный ответ</span></h2>
+        <button id="modes-modal-close" class="icon-btn" title="Close">✕</button>
+      </div>
+      <div class="modes-modal-body">
+        <ul id="modes-list" class="tools-list tools-chips"></ul>
+        <div id="mode-form" class="mode-form" hidden>
+          <div class="mode-form-header">
+            <h3 id="mode-form-title">—</h3>
+            <button id="mode-form-close" type="button" class="chip">←</button>
+          </div>
+          <p id="mode-form-intro" class="muted"></p>
+          <div id="mode-form-fields"></div>
+          <div class="mode-form-actions">
+            <button id="mode-form-submit" type="button" class="chip primary">Запустить</button>
+            <button id="mode-form-cancel" type="button" class="chip">Отмена</button>
+          </div>
+          <p id="mode-form-status" class="muted mode-form-status"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Wave-search modal — click a substrate chip → resonant artifacts.
        Substrate's «дай мне всё что я был в этом mood» surface. -->
   <div id="wave-search-modal" class="modal" hidden>
@@ -260,7 +289,14 @@
             <!-- Row 3: WHERE (detail) — substrate's body-state numbers as colored pills -->
             <div class="strip-chip-row strip-chip-where">
               <span class="chip chip-state" id="chip-balance" title="balance = (DA · NE · ACh) / (5HT · GABA) · healthy corridor 0.5-1.5">—</span>
-              <span class="chip chip-state" id="chip-valence" title="valence — emotional tone, -1..+1 (centered on 0.5 chem)">—</span>
+              <!-- chem.aux[0] = Bayesian-learned affect axis от user chat
+                   feedback. ≠ Layer 3 substrate.valence (chip-mood) which
+                   is autonomous AR(1) mood weather. Two distinct sources:
+                     affect = «substrate's learned emotional state от direct
+                              user feedback» (chat_feedback.absorb)
+                     mood   = «substrate's autonomous emotional weather»
+                              (Layer 3 random walk + slight + bias)  -->
+              <span class="chip chip-state" id="chip-affect" title="affect — learned emotional axis от user chat feedback (Bayesian, aux[0])">—</span>
               <span class="chip chip-state" id="chip-coherence" title="coherence_R — Kuramoto order parameter over body + timewave phases">—</span>
               <!-- Autonomous-life Layer 2+3 — substrate's own energy + mood weather. -->
               <span class="chip chip-state" id="chip-energy" title="energy — homeostatic reservoir [0..1]. Depletes per LLM call, recovers idle. Layer 2 of docs/substrate-autonomous-life.md">—</span>
@@ -312,25 +348,13 @@
             <button id="mode-detect-cancel" type="button" class="chip">Просто чат</button>
           </div>
           <ul id="tools-list" class="tools-list tools-chips"></ul>
+          <!-- Mode selector trigger — opens modal с 11 thinking modes
+               + dynamic form. V1-style всплывашка (Igor pt #10). -->
+          <button id="modes-trigger" type="button" class="modes-trigger"
+                  title="◊ 11 thinking modes — structured tasks">
+            ◊ Режимы мышления
+          </button>
         </section>
-
-        <details id="modes-panel" class="full-width">
-          <summary>◊ Режимы мышления <span class="muted">11 типов задач — структурированный ответ</span></summary>
-          <ul id="modes-list" class="tools-list tools-chips"></ul>
-          <div id="mode-form" class="mode-form" hidden>
-            <div class="mode-form-header">
-              <h3 id="mode-form-title">—</h3>
-              <button id="mode-form-close" type="button" class="chip">×</button>
-            </div>
-            <p id="mode-form-intro" class="muted"></p>
-            <div id="mode-form-fields"></div>
-            <div class="mode-form-actions">
-              <button id="mode-form-submit" type="button" class="chip primary">Запустить</button>
-              <button id="mode-form-cancel" type="button" class="chip">Отмена</button>
-            </div>
-            <p id="mode-form-status" class="muted mode-form-status"></p>
-          </div>
-        </details>
 
         <details id="recall-panel" class="full-width">
           <summary>Узнавания substrate <span class="muted" id="recall-meta">past text re-surfaces при phase-match — узнавания, не мысли</span></summary>
