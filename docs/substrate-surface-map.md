@@ -99,6 +99,11 @@ react to specific kinds (refresh related surfaces).
 | `substrate_frustrated` | cognitive_engine on 3+ consecutive negative RPEs | `streak`, `5ht`, `last_final_conf`, `suggestion` | (UI hook reserved — surface как «нужно сменить подход» notification) |
 | `mood_recovery` | process/mood_recovery когда 5HT < 0.4 + spontaneous recall hits | `5ht`, `recall_text`, `recall_z`, `tick` | (UI hook reserved — substrate self-soothes signal) |
 | `introspection` | process/introspection после negative RPE | `node_id`, `query`, `mode_id`, `rpe`, `reflection` | (UI hook reserved — substrate writes own learning notes) |
+| `4f_attribution` | Runtime._attribute_4f on complete/abandon/touch_no_progress под stress | `intervention_kind`, `urgency`, `reason` (4f_fight/flight/freeze), `task_id`, `severity`, `dominant` | thinking-panel (intervention refresh) |
+| `4f_journal` | process/introspection.maybe_reflect_on_4f_patterns periodic | `node_id`, `counts` (fight/flight/freeze), `regime_tally`, `reflection` | insights modal narrative section · chat-thread refresh |
+| `habit_journal` | process/introspection.maybe_reflect_on_habits periodic | `node_id`, `completions`, `top_weekday`, `top_bucket`, `reflection` | (UI hook reserved — surface in insights modal future) |
+| `task_rpe` | Runtime._attribute_task_rpe on complete/abandon/miss | `intervention_kind`, `reason` (task_complete/task_abandon), `task_id`, `rpe`, `expected`, `actual` | thinking-panel (intervention refresh) |
+| `end_of_day_satisfaction` | process.goals.maybe_end_of_day_satisfaction once per day in evening | `completed_today`, `date` | (UI hook reserved — substrate's daily lift signal) |
 
 ---
 
@@ -147,7 +152,36 @@ Bubble timeline. User+baddle from `/api/chat-history`, autonomous emissions from
 ### Goals tab
 - `#briefing-panel` — morning briefing (regime-driven)
 - `#goals-panel` — predictive goals list + add form + Power vector inputs
+- `#tasks-panel` — V1 task port (2026-05-19):
+  - `#activity-quick-form` ⚡ — free-form «делаю / закончил / пауза» →
+    activity router auto-create / fuzzy match / lifecycle
+  - `#task-add-form` — full add form (text · category · base_minutes ·
+    complexity + V/U/interest sliders)
+  - `#task-category-hint` — appears на category select change с
+    «обычно ×1.3 от оценки (n=15) · cogload-heavy»
+  - `#tasks-today-strip` — capacity-aware «На сегодня» chips
+  - Header buttons: `◊ план дня` · `◊ что было` · `◊ замечает`
+  - `#tasks-list` — V1-style cards с status badges (6 colors) + chips:
+    task-eff («~30 мин»), task-readiness («65%» HSL-graded),
+    task-historical-4f (✊/🏃/🧊 substrate помнит)
 - `#ideas-panel` — raw idea pool + cultivate form
+
+### Tasks modals (Chunks 7-12)
+- `#dayplan-modal` — 3-column grid morning/midday/evening, tasks
+  distributed by preferred contour (cogload/phys/affect)
+- `#timeline-modal` — daily activity history (range toggle сегодня/3/7/30):
+  week summary chips · per-cat totals · minutes/day sparkline ·
+  substrate chem trends sparkline (DA/5HT/energy/valence) · per-day
+  events с color-coded borders
+- `#insights-modal` — substrate's learnings:
+  - Narrative (4F journal `meta_reflection` entries — fade-by-age)
+  - «Готовность сейчас» readiness chips strip
+  - Per-cat table (n · ratio · contours)
+  - Overrun heatmap (cat × bucket с color gradient)
+  - 4F totals + sort-toggle timeline («по времени / по похожести»)
+
+### Substrate-strip additions (Chunk 8f)
+- `#chip-4f` — hidden until 4F events; pulse animation on increment
 
 ### Wave tab — 4 sections (per 2026-05-15 redo)
 - Резонатор — cortical histogram + active count
@@ -208,7 +242,31 @@ Bubble timeline. User+baddle from `/api/chat-history`, autonomous emissions from
 
 ### Goals
 - `GET /api/goals` · `POST /api/goals` · `GET /api/goals/stats`
-- `POST /api/goals/<id>/complete`
+- `POST /api/goals/<id>/complete` · `POST /api/goals/<id>/miss`
+
+### Tasks (V1 goal/task port — 2026-05-19)
+- `GET /api/tasks` · `POST /api/tasks` · `GET /api/tasks/<id>` ·
+  `GET /api/tasks/stats`
+- Lifecycle: `POST /api/tasks/<id>/{schedule,start,stop,touch,complete,
+  defer,abandon,goals,estimates,capacity}`
+- Selection: `GET /api/tasks/backlog-for-day` ·
+  `GET /api/tasks/select-for-day` (capacity + complexity_bias respected)
+- Planning: `GET /api/tasks/day-planning` (3-block contour distribution)
+- History: `GET /api/tasks/timeline?days=N` (daily aggregates + events)
+- LLM Power: `POST /api/tasks/suggest-power` (V/U + covers/violates)
+- Maintenance: `POST /api/tasks/reset-touched` (manual / midnight cron)
+
+### Activity router
+- `POST /api/activity` — free-form text {text, intent?, category?,
+  base_minutes?} → route_activity (start/pause/done с fuzzy match
+  OR auto-create)
+
+### Calibration insights
+- `GET /api/calibration/insights` — per-cat {count, ratio_mean, contours,
+  overrun_by_bucket, readiness, readiness_obs_count} + 4F totals +
+  recent 4F entries + narrative (4f_journal meta_reflection nodes)
+- `GET /api/substrate/daily-trends?days=N` — chem axes + energy +
+  valence + balance per-day means (DailyChemLog ring buffer)
 
 ### Metrics + diagnostic
 - `GET /api/metrics` · `GET /api/couplings`

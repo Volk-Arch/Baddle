@@ -485,6 +485,116 @@ accumulate counter-strategies; effective behaviour drifts over time
 
 ---
 
+## 13c. Goal / task layer — substrate's stake in user's life (2026-05-19)
+
+V1 goal/task port. Without goals substrate's biology beautifully self-
+contained but in vacuum. With goals all systems gain timeline grounding
+— substrate becomes part of user's life arc.
+
+**Primitives** (all graph-nodes, не parallel store):
+
+```
+goal node    type=goal · extras={status, alpha/beta belief, deadline_ts,
+             V/U/interest/contours, realized_cost (on complete)}
+task node    type=task · extras={status (6: backlog/scheduled/in_progress/
+             done/deferred/abandoned), category, complexity, base_minutes,
+             deadline_ts, parent_goal_ids, V/U/interest/contours,
+             accumulated_seconds, last_start_ts, last_touched_ts,
+             touched_today, realized_cost, origin (user/substrate)}
+```
+
+**Substrate hooks (fired on `Runtime.complete_task` / `abandon_task`):**
+
+```
+realized_cost recorded (process.tasks.complete_task)
+       ↓
+_absorb_task_calibration:
+  - CategoryCalibration.absorb_estimation_ratio (Welford log-space
+    ratio = actual_min/base_min per cat — substrate learns «work обычно 1.3×»)
+  - CategoryCalibration.absorb_contours (EMA per-cat contour distribution —
+    substrate learns «work обычно cogload-heavy»)
+  - CategoryCalibration.absorb_overrun ((cat, bucket) → EMA bool —
+    substrate learns «work под yellow load → 60% overrun»)
+  - CategoryReadiness.absorb (chem state at completion → kernel —
+    substrate learns «when chem looked like X, work landed»)
+_attribute_4f (если substrate под stress: overload/burnout prox ≥ 0.4
+  или sync_regime ∈ {PROTECT, REST}):
+  - complete + stress → fight  (action_log + Hebbian via complete)
+  - abandon + stress → flight  (action_log + valence.absorb(0.3) anti-attractor)
+  - touch_no_progress → freeze (same)
+_attribute_task_rpe (multi-source RPE → same path as hybrid_think):
+  - expected = node.extras.get("expected_success") or belief.mean
+  - actual = 1.0 in-time / 0.5 late / 0.0 abandon
+  - rpe = actual − expected
+  - negative → per-axis posterior absorbs chem (anti-attractor)
+    + negative_rpe_streak++ → ≥3 → frustrated SSE event
+    + introspection.maybe_reflect_on_outcome (meta_reflection node)
+```
+
+**Per-category readiness** (paradigm decision #4 — input side, NOT
+CategoryCalibration's output-side EMA):
+
+```
+readiness(cat, chem) = blend(
+    prior_weight × fuzzy_formula(chem),
+    observed_weight × KDE_over_observed_kernels(chem)
+)
+prior_weight = 0.4 + 0.6 × exp(-n_obs / 8)   # 1.0 cold-start → 0.4 saturated
+```
+
+8 canonical categories — work/creative/social/physical/routine/food/
+learning/health. Each prior formula = Sugeno-style product over chem
+axes (read like rules: «work = DA × 5HT × _near(NE, 0.65) × (1 − GABA)»).
+NEVER plants kernel at init.
+
+**Long-tail carry-over** (replaces retired `focus_residue` scalar):
+
+```
+goals_carry_over(graph, now_ts, half_life=4h, contour="cogload") →
+  Σ over completed nodes within 5 half-lives:
+    weight = exp(−Δt × ln(2) / half_life)
+    contribution = realized_cost[contour] × weight
+  clamp [0, 1]
+```
+
+Wired в `_capacity_pressure` as cogload floor — substrate's «cognitive
+day» memory derives от actual completed work, not stored counter.
+
+**Layer 3 valence modulation** (paradigm decision #3):
+
+```
+goal_mood_modulation(graph, now_ts) → float ∈ [-0.05, +0.02]:
+  backlog_drag    = -0.04 × min(1, active_count / 10)
+  deadline_drag   = -0.02 × max(0, 1 - nearest_deadline_gap / 48h)
+  completion_lift = +0.02 × min(1, recent_24h_completes / 4)
+```
+
+→ writes к `substrate.valence_bias_modulation`. `main_loop.step_valence`
+reads: `effective_bias = VALENCE_BIAS + modulation`. Sustained backlog
+→ AR(1) drifts к biased mean → «substrate worried». Recent completions
+naturally lift baseline. No magic numbers, emergent от lever.
+
+**End-of-day satisfaction** (`maybe_end_of_day_satisfaction`): once per
+local day в evening window (21-24), if ≥3 user goals/tasks resolved AND
+substrate not frustrated → `valence_p.absorb(0.6)`. Discrete positive
+nudge per fulfilling day.
+
+**Activity router** (`process.activity.route_activity`) — free-form
+text «делаю код-ревью» / «закончил отчёт» / «пауза» → rule-based intent
+detection + fuzzy task match OR auto-create + lifecycle action.
+
+**Companion guards preserved:**
+- Substrate ждёт молча — NO reminders / streaks / gamification /
+  diagnosis / time-in-app
+- Surfaces только on click (insights modal, timeline modal, dayplan modal)
+- LLM state_prefix gains «работа: N активных · ближайший дедлайн «X»
+  через 1д» + «с прошлого раза: тебя не было 8ч · закрыто 4» — substrate
+  KNOWS goal context, не nags
+- Substrate's mood shifts visibly (chip-mood), но не announces «вы
+  выгораете»
+
+---
+
 ## 14. Phase memory — resonance-addressable retrieval
 
 Body + timewave phase snapshots stored с text/embedding (`core/
