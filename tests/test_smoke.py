@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import pytest
 
 
 # ── Module structure smoke ─────────────────────────────────────────────
@@ -87,6 +88,45 @@ def test_hrv_sim_feeds_bands():
     # At least one HRV band computed (synth's breath @ 0.25 Hz)
     bands = snap["hrv_bands"]
     assert any(bands[k] is not None for k in ("lf", "hf", "vlf"))
+
+
+def test_task_complete_absorbs_category_calibration():
+    """End-to-end: Runtime.complete_task feeds CategoryCalibration с
+    estimation ratio (Welford) + contour distribution (EMA) + overrun rate.
+
+    Pre-fills `accumulated_seconds` (45 min) and zeros `last_start_ts` to
+    avoid wall-clock dependent close_segment math — directly stages а task
+    that «took 45 min vs 30 estimated» = 1.5× ratio.
+    """
+    from api.runtime import Runtime
+    from process.tasks import add_task
+
+    rt = Runtime(auto_load=False)
+    tid = add_task(
+        rt.graph, "code review", category="work",
+        base_minutes=30,
+        v=0.6, u=0.3, interest=0.4,
+        contours={"phys": 0.1, "affect": 0.2, "cogload": 0.7},
+    )
+    node = rt.graph.get_node(tid)
+    # Stage actual = 45 min (1.5× over 30 min estimate).
+    node.extras["accumulated_seconds"] = 45.0 * 60.0
+    node.extras["last_start_ts"] = None
+
+    assert rt.complete_task(tid)
+
+    cal = rt.category_calibration
+    # Estimation ratio absorbed (Welford count = 1, mean_ratio ≈ 1.5).
+    stats = cal.estimation_ratio_stats("work")
+    assert stats is not None and stats["count"] == 1
+    assert stats["mean_ratio"] == pytest.approx(1.5, abs=1e-3)
+    # Contour distribution absorbed (cogload dominant per cost vector).
+    dist = cal.contour_distribution("work")
+    assert dist["cogload"] > dist["phys"]
+    assert dist["cogload"] > dist["affect"]
+    # Overrun rate climbed от 0 (ratio 1.5 ≥ OVERRUN_RATIO 1.2 → True).
+    # Bucket = result of state_bucket on cold-start pressure (≈green).
+    assert any(rate > 0.0 for rate in cal.overrun.values())
 
 
 def test_posteriors_absorb_via_direct_observation():

@@ -1351,15 +1351,20 @@ class Runtime:
     # ── Tasks (V1 goal/task port — Chunk 3) ──────────────────────────────
 
     def complete_task(self, task_id: int) -> bool:
-        """User confirmed task done. Records realized_cost + emits SSE
-        outcome event. Substrate posterior hooks ride на Chunk 5.
+        """User confirmed task done. Three things land:
+          - realized_cost recorded on the node (process.tasks)
+          - per-category calibration absorbed (Chunk 5c — estimation
+            ratio + contour distribution + overrun rate)
+          - SSE intervention event emitted
         """
-        from process.tasks import complete_task as _complete
+        from process.tasks import complete_task as _complete, get_task
         ok = _complete(
             self.graph, task_id,
             substrate=self.substrate, state=self.loop.state,
         )
         if ok:
+            node = get_task(self.graph, task_id)
+            self._absorb_task_calibration(node)
             self._emit_event("intervention", {
                 "intervention_kind": "outcome_complete",
                 "urgency": 0.4,
@@ -1379,12 +1384,65 @@ class Runtime:
         return ok
 
     def abandon_task(self, task_id: int, reason: str | None = None) -> bool:
-        """User abandoned task. 4F stress attribution + SSE emit on Chunk 5.
+        """User abandoned task. 4F stress attribution (fight/flight/freeze)
+        lands on Chunk 5e; calibration absorb skipped on purpose (abandon
+        signals «не подходит» — recording its ratio would bias future
+        estimates wrongly).
         """
         from process.tasks import abandon_task as _abandon
         return _abandon(
             self.graph, task_id, reason=reason, substrate=self.substrate,
         )
+
+    def _absorb_task_calibration(self, node: "Any") -> None:
+        """Feed per-category posteriors после а completion event.
+
+        Three signals:
+          - estimation_ratio = (accumulated_minutes / base_minutes), absorbed
+            if both > 0. Welford log-space accumulator.
+          - contours = realized_cost vector normalized к distribution,
+            absorbed via EMA. Skipped if all-zero (unestimated task).
+          - overrun_rate per (category, bucket), where bucket = current
+            peak-pressure band от task_match.state_bucket. EMA toward
+            True if ratio ≥ OVERRUN_RATIO.
+
+        No-op if node missing or calibration unavailable (defensive).
+        """
+        if node is None:
+            return
+        cal = getattr(self, "category_calibration", None)
+        if cal is None:
+            return
+        from core.category_calibration import overrun_from_ratio
+        from process.task_match import state_bucket
+        cat = node.extras.get("category")
+
+        # Estimation ratio + overrun — both need actual + estimated minutes.
+        accum_sec = float(node.extras.get("accumulated_seconds") or 0.0)
+        base_min_raw = node.extras.get("base_minutes")
+        ratio: float | None = None
+        if accum_sec > 0.0 and base_min_raw is not None:
+            try:
+                base_min = float(base_min_raw)
+                if base_min > 0:
+                    ratio = (accum_sec / 60.0) / base_min
+            except (TypeError, ValueError):
+                ratio = None
+        if ratio is not None and ratio > 0:
+            cal.absorb_estimation_ratio(cat, ratio)
+            # Overrun keyed by current capacity bucket (substrate's load
+            # at completion time — overrun-prone slots emerge naturally).
+            try:
+                pressure = self._smoothed_capacity_pressure()
+                bucket = state_bucket(pressure)
+            except Exception:
+                bucket = None
+            cal.absorb_overrun(cat, bucket, overrun_from_ratio(ratio))
+
+        # Contour distribution — normalize realized_cost к а distribution.
+        rc = node.extras.get("realized_cost")
+        if isinstance(rc, dict):
+            cal.absorb_contours(cat, rc)
 
     def task_capacity_check_for_task(self, task_id: int) -> dict[str, Any]:
         """Capacity verdict для a task node — same shape as
