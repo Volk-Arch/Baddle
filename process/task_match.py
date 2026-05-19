@@ -92,15 +92,25 @@ def effective_duration_minutes(
     cost: dict[str, float],
     capacity_pressure: dict[str, float],
     named_state_proximities: dict[str, float] | None = None,
+    category_ratio_mean: float | None = None,
 ) -> int | None:
-    """`base_minutes × fatigue_multiplier`, rounded. Returns None если
-    no base estimate."""
+    """`base_minutes × fatigue_multiplier × category_ratio_mean`, rounded.
+
+    `category_ratio_mean` (Chunk 5d) = `mean_ratio` от
+    `CategoryCalibration.estimation_ratio_stats(cat)` — substrate's
+    learned «routine tasks usually 1.3× estimate». None / ≤ 0 → identity
+    (no calibration data yet).
+
+    Returns None если no base estimate.
+    """
     if base_minutes is None:
         return None
     try:
         mult = fatigue_multiplier(
             cost, capacity_pressure, named_state_proximities,
         )
+        if category_ratio_mean is not None and category_ratio_mean > 0:
+            mult *= float(category_ratio_mean)
         return int(round(float(base_minutes) * mult))
     except (TypeError, ValueError):
         return None

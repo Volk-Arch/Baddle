@@ -129,6 +129,47 @@ def test_task_complete_absorbs_category_calibration():
     assert any(rate > 0.0 for rate in cal.overrun.values())
 
 
+def test_calibration_surfaces_in_capacity_check_and_suggest():
+    """Once а category has calibration data, both
+    task_capacity_check_for_task AND suggest_task_power read от it."""
+    from api.runtime import Runtime
+    from process.tasks import add_task
+
+    rt = Runtime(auto_load=False)
+    # Train: 3 completed «work» tasks с 1.5× over.
+    for i in range(3):
+        tid = add_task(
+            rt.graph, f"prior{i}", category="work",
+            base_minutes=20,
+            v=0.5, u=0.3, interest=0.4,
+            contours={"phys": 0.05, "affect": 0.15, "cogload": 0.80},
+        )
+        node = rt.graph.get_node(tid)
+        node.extras["accumulated_seconds"] = 30 * 60  # 30 min vs 20
+        node.extras["last_start_ts"] = None
+        rt.complete_task(tid)
+
+    # New task с same cat → capacity check surfaces ratio.
+    new_tid = add_task(
+        rt.graph, "next work", category="work",
+        base_minutes=20,
+        v=0.5, u=0.3, interest=0.4,
+        contours={"phys": 0.05, "affect": 0.15, "cogload": 0.80},
+    )
+    cap = rt.task_capacity_check_for_task(new_tid)
+    assert cap["category_ratio_mean"] == pytest.approx(1.5, abs=1e-2)
+    assert cap["effective_minutes"] is not None
+    # Effective > base — ratio inflates.
+    assert cap["effective_minutes"] >= 20
+
+    # suggest_task_power returns calibrated contours + ratio hint.
+    sug = rt.suggest_task_power("further code review", category="work")
+    assert sug["estimation_ratio_count"] == 3
+    assert sug["estimation_ratio_mean"] == pytest.approx(1.5, abs=1e-2)
+    # contours absorbed cogload-heavy distribution.
+    assert sug["contours"]["cogload"] > sug["contours"]["phys"]
+
+
 def test_posteriors_absorb_via_direct_observation():
     """SuppressionPosterior absorbs through `.absorb(value)` — companion
     paradigm direct-feedback path (chat_feedback + goals)."""

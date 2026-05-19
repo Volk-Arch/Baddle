@@ -1449,8 +1449,15 @@ class Runtime:
         `task_capacity_check` (goal), но gated by task.type. Tasks without
         Power inputs return `ok: True, unestimated: True` so UI знает чтобы
         prompt estimate.
+
+        Surfaces `effective_minutes` (Chunk 5d) когда task has base_minutes
+        — fatigue multiplier × per-category mean_ratio.
         """
-        from process.task_match import cognitive_strain_warning, state_bucket
+        from process.task_match import (
+            cognitive_strain_warning,
+            effective_duration_minutes,
+            state_bucket,
+        )
         from process.task_power import can_take_task, estimate_task_cost
         node = self.graph.get_node(task_id)
         if node is None or node.type != "task":
@@ -1464,6 +1471,19 @@ class Runtime:
         ns_prox = self._smoothed_named_state_proximities()
         strain = cognitive_strain_warning(cost, pressure, ns_prox)
         bucket = state_bucket(pressure)
+        # effective_minutes уважает per-cat estimation ratio (Chunk 5d).
+        category = node.extras.get("category")
+        ratio_mean: float | None = None
+        cal = getattr(self, "category_calibration", None)
+        if cal is not None and category is not None:
+            stats = cal.estimation_ratio_stats(category)
+            if stats is not None:
+                ratio_mean = float(stats["mean_ratio"])
+        eff_min = effective_duration_minutes(
+            node.extras.get("base_minutes"),
+            cost, pressure, ns_prox,
+            category_ratio_mean=ratio_mean,
+        )
         return {
             "ok": ok,
             "blocking_contour": blocking,
@@ -1472,22 +1492,42 @@ class Runtime:
             "sync_regime": regime,
             "strain": strain,
             "bucket": bucket,
+            "effective_minutes": eff_min,
+            "category_ratio_mean": ratio_mean,
         }
 
     def _task_complexity_bias(self) -> dict[str, float]:
         """Per-category multiplier for daily-selection complexity gate.
 
-        Currently sources: `category_recovery_load` (Chunk 5a) — recently-
-        completed categories get bias > 1.0 → их tasks fall below gate
-        first. Future sources (Chunk 5c): per-(cat, bucket) overrun rate.
+        Two sources compose:
+          - `category_recovery_load` (Chunk 5a) — recently-completed categories
+            get bonus → их tasks fall below gate first.
+          - `CategoryCalibration.overrun_rate` (Chunk 5d) — categories with
+            high historical overrun under the CURRENT bucket get additional
+            bonus → «under high-pressure these usually take longer» learning.
 
-        Returns dict like `{"work": 1.4, "health": 1.0}` — 1.0 default
-        for unseen categories (`select_tasks_for_day` reads missing as 1.0).
+        Returns `{category: 1.0 + recovery_w + overrun_bonus}`. Categories
+        unseen by both sources default к 1.0 в caller.
         """
         import time as _time
+        from process.task_match import state_bucket
         from process.tasks import category_recovery_load
         load = category_recovery_load(self.graph, now_ts=_time.time())
-        return {cat: 1.0 + w for cat, w in load.items()}
+        bias = {cat: 1.0 + w for cat, w in load.items()}
+        cal = getattr(self, "category_calibration", None)
+        if cal is not None:
+            try:
+                bucket = state_bucket(self._smoothed_capacity_pressure())
+            except Exception:
+                bucket = None
+            if bucket is not None:
+                # Overrun rate ∈ [0, 1] → bonus up к +0.5 of complexity gate.
+                # Compounds с recovery_load.
+                for (cat, b), rate in cal.overrun.items():
+                    if b != bucket:
+                        continue
+                    bias[cat] = bias.get(cat, 1.0) + 0.5 * float(rate)
+        return bias
 
     def suggest_task_power(
         self, text: str, category: str | None = None,
@@ -1520,10 +1560,17 @@ class Runtime:
             goals=open_goals or None,
         )
 
-        # interest + contours — substrate posteriors land Chunk 5;
-        # placeholder defaults для now.
+        # interest stays median-prior (no per-cat interest namespace —
+        # SuppressionPosterior valence kernel already learns from
+        # chat_feedback / goals для overall mood, не per-cat motivation).
         interest_val = DEFAULT_INTEREST
-        contours = dict(DEFAULT_CONTOURS)
+        # contours — per-cat EMA от CategoryCalibration (Chunk 5d); falls
+        # back к median-person prior когда the category has no completions.
+        cal = getattr(self, "category_calibration", None)
+        if cal is not None and category is not None:
+            contours = cal.contour_distribution(category, prior=DEFAULT_CONTOURS)
+        else:
+            contours = dict(DEFAULT_CONTOURS)
 
         out: dict[str, Any] = {
             "ok": True,
@@ -1531,6 +1578,13 @@ class Runtime:
             "contours": contours,
             "llm_ok": llm is not None,
         }
+        # Per-cat estimation calibration hint (если known) — UI surfaces
+        # «обычно у тебя X-задачи занимают 1.3× оценки».
+        if cal is not None and category is not None:
+            stats = cal.estimation_ratio_stats(category)
+            if stats is not None:
+                out["estimation_ratio_mean"] = stats["mean_ratio"]
+                out["estimation_ratio_count"] = stats["count"]
         if llm is not None:
             out["V"] = llm["V"]
             out["U"] = llm["U"]
