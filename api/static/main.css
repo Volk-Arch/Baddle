@@ -2338,6 +2338,78 @@ main > section:hover { border: none; }
   font-size: 10px;
 }
 
+/* Day planning modal (Chunk 11) — 3-block distribution view. */
+.dayplan-summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 4px 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+.dayplan-summary .chip { cursor: default; font-size: 12px; }
+.dayplan-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-top: 6px;
+}
+@media (max-width: 720px) {
+  .dayplan-grid { grid-template-columns: 1fr; }
+}
+.dayplan-block {
+  background: rgba(255, 255, 255, 0.02);
+  border-radius: 6px;
+  padding: 8px 10px;
+  border-top: 3px solid var(--border);
+}
+.dayplan-block-cogload { border-top-color: rgba(34, 211, 238, 0.6); }
+.dayplan-block-phys    { border-top-color: rgba(52, 211, 153, 0.6); }
+.dayplan-block-affect  { border-top-color: rgba(167, 139, 250, 0.6); }
+.dayplan-block-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.dayplan-block-header h3 {
+  margin: 0;
+  font-size: 13px;
+  text-transform: lowercase;
+  letter-spacing: 0.5px;
+}
+.dayplan-block-header .muted {
+  font-size: 10px;
+}
+.dayplan-empty {
+  font-size: 11px;
+  padding: 8px 4px;
+  font-style: italic;
+}
+.dayplan-tasks {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 12px;
+}
+.dayplan-task {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 6px;
+  margin: 2px 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.dayplan-task-text {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ── Workspace drafts (Phase 3d) ────────────────────────────────────── */
 
 #drafts-list {

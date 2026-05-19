@@ -3156,6 +3156,85 @@ if (timelineBtn) {
   timelineBtn.addEventListener('click', openTimelineModal);
 }
 
+// ── Day planning modal (Chunk 11) — 3-block task distribution ───────────
+
+async function openDayplanModal() {
+  const modal = document.getElementById('dayplan-modal');
+  if (!modal) return;
+  modal.hidden = false;
+  const body = document.getElementById('dayplan-body');
+  if (body) body.innerHTML = '<div class="muted" style="padding:12px">Загружаем…</div>';
+  try {
+    const r = await fetch('/api/tasks/day-planning');
+    const data = await r.json();
+    if (body) body.innerHTML = renderDayplanBody(data);
+  } catch (e) {
+    if (body) body.innerHTML = '<div class="muted">не загрузилось</div>';
+    console.error(e);
+  }
+}
+
+function renderDayplanBody(data) {
+  if (!data || !data.blocks) return '<div class="muted">пусто</div>';
+  const total = data.total_selected || 0;
+  let html = '';
+
+  // Header summary.
+  html += '<div class="dayplan-summary">';
+  html += `<span class="chip">${total} task${total === 1 ? '' : 's'} на день</span> `;
+  html += `<span class="muted">substrate распределяет по доминирующему contour'у</span>`;
+  html += '</div>';
+
+  // Current pressure quick read.
+  const p = data.pressure || {};
+  const peak = Math.max(p.phys || 0, p.affect || 0, p.cogload || 0);
+  const bucket = peak < 0.4 ? 'green' : peak < 0.7 ? 'yellow' : 'red';
+  html += `<div class="muted" style="font-size:11px;margin:4px 0 12px">capacity: ${bucket} · sync_regime: ${data.sync_regime}</div>`;
+
+  // Block columns.
+  html += '<div class="dayplan-grid">';
+  (data.blocks || []).forEach(block => {
+    const accentClass = `dayplan-block-${block.preferred_contour}`;
+    const hours = `${block.hour_range[0]}–${block.hour_range[1]}`;
+    html += `<section class="dayplan-block ${accentClass}">`;
+    html += `<header class="dayplan-block-header">`;
+    html += `<h3>${block.label_ru}</h3>`;
+    html += `<span class="muted">${hours} · ${block.preferred_contour}</span>`;
+    html += `</header>`;
+    if (block.tasks.length === 0) {
+      html += '<div class="dayplan-empty muted">— ничего</div>';
+    } else {
+      html += '<ul class="dayplan-tasks">';
+      block.tasks.forEach(t => {
+        const cat = t.category ? ` <span class="muted">[${escapeHtml(t.category)}]</span>` : '';
+        const min = t.effective_minutes_est
+          ? ` <span class="chip task-eff" style="font-size:10px">~${t.effective_minutes_est}м</span>`
+          : (t.base_minutes ? ` <span class="muted">${t.base_minutes}м</span>` : '');
+        html += `<li class="dayplan-task">
+          <span class="dayplan-task-text">${escapeHtml(t.text)}</span>${cat}${min}
+        </li>`;
+      });
+      html += '</ul>';
+    }
+    html += '</section>';
+  });
+  html += '</div>';
+  return html;
+}
+
+const dayplanBtn = document.getElementById('tasks-dayplan-btn');
+if (dayplanBtn) {
+  dayplanBtn.addEventListener('click', openDayplanModal);
+}
+
+const dayplanClose = document.getElementById('dayplan-close');
+if (dayplanClose) {
+  dayplanClose.addEventListener('click', () => {
+    const m = document.getElementById('dayplan-modal');
+    if (m) m.hidden = true;
+  });
+}
+
 const timelineClose = document.getElementById('timeline-close');
 if (timelineClose) {
   timelineClose.addEventListener('click', () => {

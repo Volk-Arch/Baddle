@@ -737,6 +737,104 @@ def select_tasks_for_day(
     return (head + tail)[:cap]
 
 
+# ── Day planning blocks (Chunk 11) ──────────────────────────────────────
+
+
+# Time-of-day blocks — substrate's circadian rhythm divides the day into
+# 3 windows. Boundaries match docs/substrate-autonomous-life.md Layer 1
+# circadian baseline curve (morning peak ~9-12, afternoon dip ~12-15,
+# evening second peak then taper).
+DAY_BLOCKS = (
+    ("morning", "утро",  9,  12, "cogload"),  # peak focus hours
+    ("midday",  "день",  12, 17, "phys"),     # mixed; phys/social slots
+    ("evening", "вечер", 17, 22, "affect"),   # taper; social/affect slots
+)
+
+
+def _preferred_contour(task: Node) -> str:
+    """Dominant contour of а task — max-weight axis от estimate_task_cost.
+    Returns "phys" | "affect" | "cogload" | "mixed" (when no clear lean)."""
+    if "V" not in task.extras:
+        return "mixed"
+    try:
+        cost = estimate_task_cost(task)
+    except Exception:
+        return "mixed"
+    items = [(c, float(cost.get(c, 0.0))) for c in ("phys", "affect", "cogload")]
+    items.sort(key=lambda x: -x[1])
+    top, top_val = items[0]
+    _second, second_val = items[1]
+    if top_val <= 0:
+        return "mixed"
+    # «Clear» dominance when top is ≥ 1.4× second.
+    if top_val >= 1.4 * second_val:
+        return top
+    return "mixed"
+
+
+def plan_day_blocks(
+    graph: ActionGraph,
+    capacity_pressure: dict[str, float],
+    sync_regime: str = "FLOW",
+    target_date: str | None = None,
+    now_ts: float | None = None,
+    complexity_bias: dict[str, float] | None = None,
+    origin: str | None = ORIGIN_USER,
+) -> dict:
+    """Distribute today's selection across morning / midday / evening blocks
+    by preferred contour. Composes `select_tasks_for_day` (which already
+    applies capacity gate + diversification) and re-routes к blocks.
+
+    Each block receives:
+      - name + label_ru + hour range
+      - preferred_contour anchor (cogload/phys/affect)
+      - tasks list — sorted by priority within
+      - count
+
+    Tasks с «mixed» contour fall into midday by default. Returns:
+      {blocks: [{name, label_ru, hour_range, preferred_contour, tasks}, ...],
+       unassigned_count: int, total_selected: int}
+    """
+    selected = select_tasks_for_day(
+        graph, capacity_pressure, sync_regime=sync_regime,
+        max_count=None,  # use natural gradient
+        target_date=target_date, now_ts=now_ts,
+        complexity_bias=complexity_bias, origin=origin,
+    )
+
+    blocks_by_contour: dict[str, list[Node]] = {
+        "cogload": [], "phys": [], "affect": [],
+    }
+    mixed: list[Node] = []
+    for n in selected:
+        pref = _preferred_contour(n)
+        if pref in blocks_by_contour:
+            blocks_by_contour[pref].append(n)
+        else:
+            mixed.append(n)
+
+    # Distribute mixed evenly — round-robin к smallest bucket.
+    for n in mixed:
+        smallest = min(blocks_by_contour, key=lambda k: len(blocks_by_contour[k]))
+        blocks_by_contour[smallest].append(n)
+
+    out_blocks = []
+    for name, label_ru, h_start, h_end, contour_anchor in DAY_BLOCKS:
+        tasks = blocks_by_contour.get(contour_anchor, [])
+        out_blocks.append({
+            "name": name,
+            "label_ru": label_ru,
+            "hour_range": [h_start, h_end],
+            "preferred_contour": contour_anchor,
+            "tasks": tasks,
+            "count": len(tasks),
+        })
+    return {
+        "blocks": out_blocks,
+        "total_selected": len(selected),
+    }
+
+
 # ── Per-category recovery projection (Chunk 5a) ─────────────────────────
 
 

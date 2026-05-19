@@ -1862,6 +1862,40 @@ def api_tasks_capacity(task_id: int):
     return jsonify(rt.task_capacity_check_for_task(task_id))
 
 
+@app.route("/api/tasks/day-planning", methods=["GET"])
+def api_tasks_day_planning():
+    """Distribute today's selected tasks across утро/день/вечер blocks
+    by preferred contour (Chunk 11). Substrate-aware: cogload-heavy
+    tasks land morning (peak focus), phys midday, affect evening.
+
+    Query: ?date=YYYY-MM-DD, ?origin=user|all.
+    Returns {blocks: [{name, label_ru, hour_range, preferred_contour,
+    tasks: [task_dict, ...], count}], total_selected, pressure, sync_regime}.
+    """
+    from process.tasks import ORIGIN_USER, plan_day_blocks
+    rt = get_runtime()
+    target_date = request.args.get("date") or None
+    origin = request.args.get("origin") or ORIGIN_USER
+    if origin == "all":
+        origin = None
+    pressure = rt._smoothed_capacity_pressure()
+    regime = rt._last_sync_regime
+    bias = rt._task_complexity_bias()
+    plan = plan_day_blocks(
+        rt.graph, pressure, sync_regime=regime,
+        target_date=target_date, origin=origin,
+        complexity_bias=bias,
+    )
+    # Convert task nodes к dicts (enriched с calibration).
+    for block in plan["blocks"]:
+        block["tasks"] = [_task_to_dict(t, rt) for t in block["tasks"]]
+    return jsonify({
+        **plan,
+        "pressure": pressure,
+        "sync_regime": regime,
+    })
+
+
 @app.route("/api/tasks/timeline", methods=["GET"])
 def api_tasks_timeline():
     """Daily activity timeline — что делал вечером / за неделю (Chunk 9a).
