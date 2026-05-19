@@ -2514,6 +2514,15 @@ function renderTaskItem(t) {
     : '';
   const touched = t.touched_today
     ? ' <span class="chip" title="touched сегодня (switched-away)">↩</span>' : '';
+  // Calibration chip (Chunk 7c) — substrate's «~N мин» when ratio known.
+  let est = '';
+  if (t.effective_minutes_est && t.category_ratio_mean) {
+    const r = t.category_ratio_mean.toFixed(2);
+    const n = t.category_ratio_count;
+    est = ` <span class="chip task-eff" title="substrate ожидает (×${r} калибровка от ${n} задач)">~${t.effective_minutes_est} мин</span>`;
+  } else if (t.base_minutes) {
+    est = ` <span class="muted">${t.base_minutes} мин</span>`;
+  }
   let actions = '';
   if (!['done', 'abandoned'].includes(t.status)) {
     if (t.status === 'in_progress') {
@@ -2530,7 +2539,7 @@ function renderTaskItem(t) {
   const cls = `task-item task-${t.status}` + (t.touched_today ? ' task-touched' : '');
   return `<li class="${cls}">
     ${statusBadge}
-    <span class="task-text">${escapeHtml(t.text)}</span>${cat}${dl}${touched}
+    <span class="task-text">${escapeHtml(t.text)}</span>${cat}${est}${dl}${touched}
     <span class="task-actions">${actions}</span>
   </li>`;
 }
@@ -2593,6 +2602,207 @@ const tasksTodayRefresh = document.getElementById('tasks-today-refresh');
 if (tasksTodayRefresh) {
   tasksTodayRefresh.addEventListener('click', loadTasksToday);
 }
+
+// ── Calibration insights (Chunk 7d/7e/7f) ──────────────────────────────
+
+let insightsCache = null;
+let insightsCacheTs = 0;
+
+async function loadInsights(force = false) {
+  // 60s cache — cheap dict lookup в-backend, но avoid hammering on tab refresh.
+  const now = Date.now();
+  if (!force && insightsCache && (now - insightsCacheTs) < 60_000) {
+    return insightsCache;
+  }
+  try {
+    const r = await fetch('/api/calibration/insights');
+    insightsCache = await r.json();
+    insightsCacheTs = now;
+  } catch (e) {
+    console.error(e);
+  }
+  return insightsCache;
+}
+
+function renderCategoryHint(category) {
+  const hintEl = document.getElementById('task-category-hint');
+  if (!hintEl) return;
+  if (!category || !insightsCache) {
+    hintEl.hidden = true;
+    return;
+  }
+  const entry = (insightsCache.categories || []).find(c => c.category === category);
+  if (!entry || !entry.count) {
+    hintEl.hidden = true;
+    return;
+  }
+  const parts = [];
+  if (entry.ratio_mean) {
+    const r = entry.ratio_mean.toFixed(2);
+    parts.push(`обычно ×${r} от оценки (n=${entry.count})`);
+  }
+  if (entry.contours) {
+    const c = entry.contours;
+    const dom = Object.entries(c).sort((a, b) => b[1] - a[1])[0];
+    if (dom && dom[1] > 0.4) parts.push(`${dom[0]}-heavy`);
+  }
+  if (parts.length === 0) {
+    hintEl.hidden = true;
+    return;
+  }
+  hintEl.textContent = '◊ ' + parts.join(' · ');
+  hintEl.hidden = false;
+}
+
+const taskCategorySelect = document.getElementById('task-category');
+if (taskCategorySelect) {
+  taskCategorySelect.addEventListener('change', async (e) => {
+    await loadInsights();
+    renderCategoryHint(e.target.value);
+  });
+}
+
+// ── 4F chip в substrate-strip ───────────────────────────────────────────
+
+function render4FChip(data) {
+  const chip = document.getElementById('chip-4f');
+  if (!chip) return;
+  const totals = (data && data.fourf && data.fourf.totals) || null;
+  if (!totals) {
+    chip.hidden = true;
+    return;
+  }
+  const sum = (totals.fight || 0) + (totals.flight || 0) + (totals.freeze || 0);
+  if (sum === 0) {
+    chip.hidden = true;
+    return;
+  }
+  const parts = [];
+  if (totals.fight) parts.push(`${totals.fight}f`);
+  if (totals.flight) parts.push(`${totals.flight}fl`);
+  if (totals.freeze) parts.push(`${totals.freeze}fr`);
+  chip.textContent = '4F: ' + parts.join('·');
+  chip.hidden = false;
+}
+
+async function refresh4FChip() {
+  const data = await loadInsights();
+  render4FChip(data);
+}
+
+// Hook the chip к insights modal (click → open).
+const chip4f = document.getElementById('chip-4f');
+if (chip4f) {
+  chip4f.addEventListener('click', () => openInsightsModal());
+}
+
+// ── Insights modal — substrate's full learned-stats surface ─────────────
+
+async function openInsightsModal() {
+  const modal = document.getElementById('insights-modal');
+  if (!modal) return;
+  modal.hidden = false;
+  const body = document.getElementById('insights-body');
+  if (body) body.innerHTML = '<div class="muted" style="padding:12px">Загружаем…</div>';
+  const data = await loadInsights(true);
+  if (body) body.innerHTML = renderInsightsBody(data);
+}
+
+function renderInsightsBody(data) {
+  if (!data) return '<div class="muted">не загрузилось</div>';
+  const cats = data.categories || [];
+  const four = data.fourf || {};
+  const totals = four.totals || {};
+  const recent = four.recent || [];
+
+  let html = '';
+  // Per-category table.
+  html += '<h3 class="insights-section-h">По категориям</h3>';
+  if (cats.length === 0) {
+    html += '<p class="muted">Substrate ещё не накопил данных. Закрой несколько задач — он начнёт замечать паттерны.</p>';
+  } else {
+    html += '<table class="insights-table"><thead><tr><th>категория</th><th>n</th><th>ratio</th><th>контуры</th><th>overrun</th></tr></thead><tbody>';
+    cats.forEach(c => {
+      const ratio = c.ratio_mean
+        ? `<span title="mean log-ratio ${c.stdev_log ? '± ' + c.stdev_log.toFixed(2) : ''}">×${c.ratio_mean.toFixed(2)}</span>`
+        : '—';
+      let contoursTxt = '—';
+      if (c.contours) {
+        contoursTxt = Object.entries(c.contours)
+          .filter(([, v]) => v > 0)
+          .map(([k, v]) => `${k} ${v.toFixed(2)}`)
+          .join(' · ');
+      }
+      let overrunTxt = '—';
+      if (c.overrun_by_bucket) {
+        overrunTxt = Object.entries(c.overrun_by_bucket)
+          .map(([b, r]) => {
+            const pct = Math.round(r * 100);
+            const cls = pct > 50 ? 'overrun-hi' : pct > 25 ? 'overrun-mid' : '';
+            return `<span class="${cls}">${b}:${pct}%</span>`;
+          })
+          .join(' ');
+      }
+      html += `<tr>
+        <td>${escapeHtml(c.category)}</td>
+        <td>${c.count || 0}</td>
+        <td>${ratio}</td>
+        <td><span class="muted" style="font-size:11px">${contoursTxt}</span></td>
+        <td><span style="font-size:11px">${overrunTxt}</span></td>
+      </tr>`;
+    });
+    html += '</tbody></table>';
+  }
+
+  // 4F section.
+  html += '<h3 class="insights-section-h">4F паттерны</h3>';
+  const sum = (totals.fight || 0) + (totals.flight || 0) + (totals.freeze || 0);
+  if (sum === 0) {
+    html += '<p class="muted">Substrate не зафиксировал stress-паттернов. Fight/flight/freeze срабатывает только когда overload или burnout proximity ≥ 0.4 или sync_regime PROTECT/REST.</p>';
+  } else {
+    html += '<div class="fourf-totals">';
+    html += `<span class="chip">fight ${totals.fight || 0} <span class="muted">(push through)</span></span> `;
+    html += `<span class="chip">flight ${totals.flight || 0} <span class="muted">(abandon)</span></span> `;
+    html += `<span class="chip">freeze ${totals.freeze || 0} <span class="muted">(touch без progress)</span></span>`;
+    html += '</div>';
+    if (recent.length > 0) {
+      html += '<h4 class="muted" style="margin-top:12px">Recent (последние ' + recent.length + ')</h4>';
+      html += '<ul class="fourf-recent">';
+      recent.forEach(r => {
+        html += `<li><strong>${r.label}</strong> · tick ${r.tick} · ${r.sync_regime} · health ${r.pattern_health.toFixed(2)}</li>`;
+      });
+      html += '</ul>';
+    }
+  }
+  return html;
+}
+
+const insightsClose = document.getElementById('insights-close');
+if (insightsClose) {
+  insightsClose.addEventListener('click', () => {
+    const m = document.getElementById('insights-modal');
+    if (m) m.hidden = true;
+  });
+}
+
+const insightsBtn = document.getElementById('tasks-insights-btn');
+if (insightsBtn) {
+  insightsBtn.addEventListener('click', openInsightsModal);
+}
+
+// Refresh 4F chip alongside the substrate-strip refresh cycle (loadGoalsTasks
+// already fires on tab switch + action; we hook here for proactive refresh).
+const _origLoadGoalsTasks = loadGoalsTasks;
+loadGoalsTasks = async function() {
+  await _origLoadGoalsTasks();
+  refresh4FChip();
+  // Refresh category hint so list updates reflect newly absorbed calibration.
+  const sel = document.getElementById('task-category');
+  if (sel && sel.value) {
+    await loadInsights(true);
+    renderCategoryHint(sel.value);
+  }
+};
 
 // Morning briefing (Phase 3f) — regime-driven task selection.
 async function loadBriefing() {

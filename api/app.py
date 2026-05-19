@@ -1551,7 +1551,7 @@ def api_goals_miss(goal_id: int):
 # ── Tasks (V1 goal/task port — Chunk 3) ───────────────────────────────────
 
 
-def _task_to_dict(t) -> dict:
+def _task_to_dict(t, rt: Any | None = None) -> dict:
     from process.task_power import estimate_task_cost
     out = {
         "id": t.id,
@@ -1563,6 +1563,26 @@ def _task_to_dict(t) -> dict:
     # Static cost present once Power inputs estimated (V present).
     if "V" in t.extras:
         out["cost"] = estimate_task_cost(t)
+    # Per-category calibration hint (Chunk 7b) — surface ratio_mean +
+    # effective_minutes when the category has enough completions. Cheap
+    # dict lookup — caller passes rt; without it, skip enrichment.
+    if rt is not None:
+        cat = t.extras.get("category")
+        cal = getattr(rt, "category_calibration", None)
+        if cal is not None and cat is not None:
+            stats = cal.estimation_ratio_stats(cat)
+            if stats is not None and stats["count"] > 0:
+                ratio = float(stats["mean_ratio"])
+                out["category_ratio_mean"] = ratio
+                out["category_ratio_count"] = stats["count"]
+                base_min = t.extras.get("base_minutes")
+                if base_min is not None:
+                    try:
+                        out["effective_minutes_est"] = int(
+                            round(float(base_min) * ratio)
+                        )
+                    except (TypeError, ValueError):
+                        pass
     return out
 
 
@@ -1585,7 +1605,7 @@ def api_tasks_list():
         rt.graph, status=status, category=category, origin=origin,
         deadline_before_ts=deadline_before_ts, limit=limit,
     )
-    return jsonify({"tasks": [_task_to_dict(t) for t in items]})
+    return jsonify({"tasks": [_task_to_dict(t, rt) for t in items]})
 
 
 @app.route("/api/tasks", methods=["POST"])
@@ -1639,7 +1659,7 @@ def api_tasks_backlog():
     items = list_backlog_for_day(
         rt.graph, target_date=target_date, origin=origin,
     )
-    return jsonify({"tasks": [_task_to_dict(t) for t in items]})
+    return jsonify({"tasks": [_task_to_dict(t, rt) for t in items]})
 
 
 @app.route("/api/tasks/select-for-day", methods=["GET"])
@@ -1662,7 +1682,7 @@ def api_tasks_select_for_day():
         complexity_bias=bias,
     )
     return jsonify({
-        "tasks": [_task_to_dict(t) for t in items],
+        "tasks": [_task_to_dict(t, rt) for t in items],
         "pressure": pressure,
         "sync_regime": regime,
         "complexity_bias": bias,
@@ -1695,7 +1715,7 @@ def api_tasks_get(task_id: int):
     t = get_task(rt.graph, task_id)
     if t is None:
         return jsonify({"error": "task not found"}), 404
-    return jsonify({"task": _task_to_dict(t)})
+    return jsonify({"task": _task_to_dict(t, rt)})
 
 
 @app.route("/api/tasks/<int:task_id>/schedule", methods=["POST"])
@@ -1805,6 +1825,93 @@ def api_tasks_capacity(task_id: int):
     """Capacity verdict for a task — Phase 3e gate, task version."""
     rt = get_runtime()
     return jsonify(rt.task_capacity_check_for_task(task_id))
+
+
+@app.route("/api/calibration/insights", methods=["GET"])
+def api_calibration_insights():
+    """Substrate's per-category learned priors + 4F daily counts (Chunk 7a).
+
+    Surfaces what CategoryCalibration has accumulated — per-cat estimation
+    ratio (Welford log-space) + contour distribution (EMA) + overrun rates
+    keyed by bucket. Plus daily counts of 4F attributions (fight / flight /
+    freeze) over the last N days from action_log.
+
+    Companion paradigm: substrate notes the pattern, surfaces когда
+    user looks. Не диагностика — just substrate's own learned-stats reading.
+    """
+    import datetime as _dt
+    import time as _time
+    rt = get_runtime()
+    cal = rt.category_calibration
+
+    # Per-category insights table.
+    categories: dict[str, dict] = {}
+    all_cats: set[str] = set()
+    all_cats.update(cal.estimation_ratio.keys())
+    all_cats.update(cal.contours.keys())
+    for (cat, _bucket) in cal.overrun.keys():
+        all_cats.add(cat)
+    for cat in sorted(all_cats):
+        entry: dict[str, Any] = {"category": cat}
+        stats = cal.estimation_ratio_stats(cat)
+        if stats is not None:
+            entry["count"] = stats["count"]
+            entry["ratio_mean"] = stats["mean_ratio"]
+            entry["stdev_log"] = stats["stdev_log"]
+        if cat in cal.contours:
+            entry["contours"] = dict(cal.contours[cat])
+        overrun_by_bucket: dict[str, float] = {}
+        for (c, b), rate in cal.overrun.items():
+            if c == cat:
+                overrun_by_bucket[b] = float(rate)
+        if overrun_by_bucket:
+            entry["overrun_by_bucket"] = overrun_by_bucket
+        categories[cat] = entry
+
+    # 4F counts — last 7 days, broken by label.
+    by_day: dict[str, dict[str, int]] = {}
+    recent: list[dict] = []
+    now_wall = _time.time()
+    seven_days_ago = now_wall - 7 * 86400
+    for entry in rt.action_log.recent(500):  # cap scan size
+        action = entry.action or ""
+        if not action.startswith("4f_"):
+            continue
+        label = action[3:]  # fight / flight / freeze
+        ts = entry.ts
+        # ts is loop.ts (sim time), not wall — use indexed approx «day»
+        # by entry rank instead. Group all into «recent» bucket for the
+        # current snapshot; daily breakdown returns just the most recent
+        # 7-«day-slot» counts derived от tick groups when ticks correlate
+        # с wall time. Cold-start без real time accumulation → single
+        # «today» key.
+        day_key = _dt.date.today().isoformat()  # snapshot ALL
+        day_bucket = by_day.setdefault(day_key, {
+            "fight": 0, "flight": 0, "freeze": 0,
+        })
+        day_bucket[label] = day_bucket.get(label, 0) + 1
+        if len(recent) < 20:
+            recent.append({
+                "label": label,
+                "ts": ts,
+                "tick": entry.tick,
+                "sync_regime": entry.sync_regime,
+                "pattern_health": entry.pattern_health,
+            })
+    # totals across captured entries.
+    totals = {"fight": 0, "flight": 0, "freeze": 0}
+    for day_counts in by_day.values():
+        for lbl, n in day_counts.items():
+            totals[lbl] = totals.get(lbl, 0) + n
+
+    return jsonify({
+        "categories": list(categories.values()),
+        "fourf": {
+            "totals": totals,
+            "by_day": by_day,
+            "recent": recent,
+        },
+    })
 
 
 @app.route("/api/briefing/morning", methods=["GET"])

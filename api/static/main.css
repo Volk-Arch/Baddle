@@ -1974,6 +1974,98 @@ main > section:hover { border: none; }
 #tasks-today-list .chip { font-size: 11px; cursor: default; }
 #tasks-today-list .chip:hover { transform: none; }
 
+/* Task card calibration chip — substrate's «~N мин» learned estimate. */
+.chip.task-eff {
+  font-size: 10px;
+  padding: 1px 6px;
+  background: rgba(34, 211, 238, 0.08);
+  border-color: rgba(34, 211, 238, 0.3);
+  color: #7dd3fc;
+  cursor: default;
+}
+.chip.task-eff:hover { transform: none; }
+
+/* Category hint under add-form — substrate's «обычно ×1.3 от оценки». */
+.task-category-hint {
+  font-size: 11px;
+  padding: 4px 8px;
+  margin: 4px 0 0;
+  border-left: 2px solid rgba(34, 211, 238, 0.3);
+  background: rgba(34, 211, 238, 0.04);
+  border-radius: 0 4px 4px 0;
+  color: #7dd3fc;
+}
+
+.tasks-list-header {
+  display: flex;
+  justify-content: flex-end;
+  margin: 8px 0 4px;
+}
+.tasks-list-header .chip {
+  font-size: 11px;
+}
+
+/* 4F chip — substrate's silent stress-pattern notice. */
+.chip-4f {
+  background: rgba(251, 146, 60, 0.08);
+  border-color: rgba(251, 146, 60, 0.35);
+  color: #fdba74;
+  cursor: pointer;
+}
+.chip-4f:hover {
+  background: rgba(251, 146, 60, 0.15);
+}
+
+/* Insights modal — calibration table + 4F recent entries. */
+.insights-section-h {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-dim);
+  margin: 12px 0 6px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 4px;
+}
+.insights-section-h:first-child { margin-top: 4px; }
+.insights-table {
+  width: 100%;
+  font-size: 12px;
+  border-collapse: collapse;
+}
+.insights-table th,
+.insights-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.insights-table th {
+  color: var(--text-faint);
+  font-weight: normal;
+  text-transform: lowercase;
+  font-size: 11px;
+}
+.insights-table .overrun-hi { color: var(--negative); }
+.insights-table .overrun-mid { color: #fde047; }
+.fourf-totals {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 6px 0;
+}
+.fourf-totals .chip { font-size: 11px; cursor: default; }
+.fourf-recent {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+  font-size: 11px;
+}
+.fourf-recent li {
+  padding: 3px 8px;
+  margin: 2px 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
 /* ── Workspace drafts (Phase 3d) ────────────────────────────────────── */
 
 #drafts-list {
