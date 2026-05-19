@@ -149,6 +149,22 @@ def build_state_prefix(
     except Exception:
         profile_label = None
 
+    # Russell circumplex emotion — 8-segment label from valence × arousal
+    # (aux[0] × chem[2]). Redundant с profile + biology lines from LLM's
+    # POV (same source axes different projections), but explicit Russell
+    # vocab («возбуждение» / «уныние» / «умиротворение») gives LLM a
+    # second psych-tradition tone anchor. Igor's external LLM proposal
+    # `RussellToPrompt(V, A)` — paradigm-aligned (existing projection,
+    # not new state). «нейтрально» suppressed since не carries info.
+    try:
+        from core.projections import russell_emotion
+        russ = russell_emotion(state)
+        russell_label = russ.get("label_ru")
+        if russell_label == "нейтрально":
+            russell_label = None
+    except Exception:
+        russell_label = None
+
     # ── Pull (direction vector — где substrate stремится) ─────────────────
     pull_parts: list[str] = []
 
@@ -242,6 +258,8 @@ def build_state_prefix(
     ]
     if profile_label:
         parts.append(f"{_kw('profile', 'режим')}: {profile_label}")
+    if russell_label:
+        parts.append(f"{_kw('emotion', 'эмоция')}: {russell_label}")
     parts.extend([
         f"{_kw('pull', 'куда тянет')}: {pull_line}",
         f"{_kw('how', 'как отвечать')}: {posture}",
