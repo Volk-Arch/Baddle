@@ -16,6 +16,7 @@ from typing import Any, Optional
 from adapters.hrv_simulator import HRVSimulator
 from adapters.text import TextEncoder
 from core.action_log import ActionLog
+from core.category_calibration import CategoryCalibration
 from core.char_encoder import CharEncoder
 from core.diffusion_dynamics import total_inhibition
 from core.main_loop import MainLoop
@@ -143,6 +144,11 @@ class Runtime:
         # of graph; persisted in the bundle. Markov bigrams + episodic K-NN
         # for policy analysis. См. core/action_log.py.
         self.action_log = ActionLog()
+        # Per-category calibration (Chunk 5b) — substrate's learned priors
+        # для estimation accuracy / contour distribution / overrun rate.
+        # Three keyed namespaces persisted в bundle. Absorbed on task
+        # complete (Chunk 5c wiring); queried by select / suggest / match.
+        self.category_calibration = CategoryCalibration()
         # Mood-recovery cooldown counter (process/mood_recovery.py).
         # Transient; не persisted.
         self._last_mood_recovery_tick: int = -10**9
@@ -401,6 +407,7 @@ class Runtime:
             "soul": self.substrate.to_dict(),
             "graph": self.graph.to_dict(),
             "action_log": self.action_log.to_dict(),
+            "category_calibration": self.category_calibration.to_dict(),
             "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
             "char_encoder": self.char_encoder.to_dict(),
             "loop": {
@@ -483,6 +490,9 @@ class Runtime:
         # Action log — no external refs, safe to reassign. Older bundles
         # без the key load с an empty log (forward-compatible default).
         self.action_log = ActionLog.from_dict(data.get("action_log", {}))
+        self.category_calibration = CategoryCalibration.from_dict(
+            data.get("category_calibration", {})
+        )
         self.hrv_surprise_tracker = HrvSurpriseTracker.from_dict(
             data.get("hrv_surprise_tracker", {})
         )
@@ -539,6 +549,7 @@ class Runtime:
         self.graph = ActionGraph()
         self.graph.phase_stamper = self._stamp_substrate_context
         self.action_log = ActionLog()
+        self.category_calibration = CategoryCalibration()
         self.hrv_surprise_tracker = HrvSurpriseTracker()
         # focus_residue retired 2026-05-18.
         self._last_hrv_snapshot_ts = -float("inf")
