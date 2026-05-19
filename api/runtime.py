@@ -1325,6 +1325,127 @@ class Runtime:
             "bucket": bucket,
         }
 
+    # ── Tasks (V1 goal/task port — Chunk 3) ──────────────────────────────
+
+    def complete_task(self, task_id: int) -> bool:
+        """User confirmed task done. Records realized_cost + emits SSE
+        outcome event. Substrate posterior hooks ride на Chunk 5.
+        """
+        from process.tasks import complete_task as _complete
+        ok = _complete(
+            self.graph, task_id,
+            substrate=self.substrate, state=self.loop.state,
+        )
+        if ok:
+            self._emit_event("intervention", {
+                "intervention_kind": "outcome_complete",
+                "urgency": 0.4,
+                "loop_ts": float(self.loop.ts),
+                "source": "outcome",
+                "reason": "task_complete",
+                "task_id": task_id,
+            })
+            self._recent_interventions.append({
+                "ts": self.loop.ts,
+                "kind": "outcome_complete",
+                "urgency": 0.4,
+                "reason": "task_complete",
+                "source": "outcome",
+                "task_id": task_id,
+            })
+        return ok
+
+    def abandon_task(self, task_id: int, reason: str | None = None) -> bool:
+        """User abandoned task. 4F stress attribution + SSE emit on Chunk 5.
+        """
+        from process.tasks import abandon_task as _abandon
+        return _abandon(
+            self.graph, task_id, reason=reason, substrate=self.substrate,
+        )
+
+    def task_capacity_check_for_task(self, task_id: int) -> dict[str, Any]:
+        """Capacity verdict для a task node — same shape as
+        `task_capacity_check` (goal), но gated by task.type. Tasks without
+        Power inputs return `ok: True, unestimated: True` so UI знает чтобы
+        prompt estimate.
+        """
+        from process.task_match import cognitive_strain_warning, state_bucket
+        from process.task_power import can_take_task, estimate_task_cost
+        node = self.graph.get_node(task_id)
+        if node is None or node.type != "task":
+            return {"ok": False, "error": "not a task node"}
+        if "V" not in node.extras:
+            return {"ok": True, "unestimated": True}
+        cost = estimate_task_cost(node)
+        pressure = self._smoothed_capacity_pressure()
+        regime = self._last_sync_regime
+        ok, blocking = can_take_task(cost, pressure, regime)
+        ns_prox = self._smoothed_named_state_proximities()
+        strain = cognitive_strain_warning(cost, pressure, ns_prox)
+        bucket = state_bucket(pressure)
+        return {
+            "ok": ok,
+            "blocking_contour": blocking,
+            "cost": cost,
+            "pressure": pressure,
+            "sync_regime": regime,
+            "strain": strain,
+            "bucket": bucket,
+        }
+
+    def suggest_task_power(
+        self, text: str, category: str | None = None,
+    ) -> dict[str, Any]:
+        """LLM-classified Power inputs (V/U + covers/violates) for an add-task
+        UI flow. interest + contours fall back на substrate posteriors /
+        median-person prior (Chunk 5 surfaces real per-category posteriors).
+
+        Returns `{ok, V?, U?, reason?, covers?, violates?, interest, contours,
+        llm_ok}`. Best-effort — LLM unreachable returns the substrate /
+        prior fallback without V/U fields.
+        """
+        from process.llm_task_power import classify_power_inputs
+        from process.goals import list_goals
+        from process.task_power import DEFAULT_CONTOURS, DEFAULT_INTEREST
+
+        # Collect active goals — slim payload для LLM prompt.
+        open_goals: list[dict] = []
+        try:
+            for g in list_goals(self.graph, status="active", limit=50):
+                open_goals.append({
+                    "id": g.id,
+                    "text": g.text,
+                })
+        except Exception:
+            pass
+
+        llm = classify_power_inputs(
+            self, text, category=category,
+            goals=open_goals or None,
+        )
+
+        # interest + contours — substrate posteriors land Chunk 5;
+        # placeholder defaults для now.
+        interest_val = DEFAULT_INTEREST
+        contours = dict(DEFAULT_CONTOURS)
+
+        out: dict[str, Any] = {
+            "ok": True,
+            "interest": interest_val,
+            "contours": contours,
+            "llm_ok": llm is not None,
+        }
+        if llm is not None:
+            out["V"] = llm["V"]
+            out["U"] = llm["U"]
+            if llm.get("reason"):
+                out["reason"] = llm["reason"]
+            if "covers" in llm:
+                out["covers"] = llm["covers"]
+            if "violates" in llm:
+                out["violates"] = llm["violates"]
+        return out
+
     def morning_briefing(self) -> dict[str, Any]:
         """Regime-driven morning briefing (Phase 3f) — which active goals
         to surface, shaped by the substrate's current state. The regime +

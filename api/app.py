@@ -1548,6 +1548,262 @@ def api_goals_miss(goal_id: int):
     return jsonify({"ok": get_runtime().miss_goal(goal_id)})
 
 
+# ── Tasks (V1 goal/task port — Chunk 3) ───────────────────────────────────
+
+
+def _task_to_dict(t) -> dict:
+    from process.task_power import estimate_task_cost
+    out = {
+        "id": t.id,
+        "text": t.text,
+        "type": t.type,
+        "created_at": t.created_at,
+        **t.extras,
+    }
+    # Static cost present once Power inputs estimated (V present).
+    if "V" in t.extras:
+        out["cost"] = estimate_task_cost(t)
+    return out
+
+
+@app.route("/api/tasks", methods=["GET"])
+def api_tasks_list():
+    """Query: status, category, origin (default user), deadline_before_ts,
+    limit. Returns {tasks: [...]}."""
+    from process.tasks import ORIGIN_USER, list_tasks
+    rt = get_runtime()
+    status = request.args.get("status") or None
+    category = request.args.get("category") or None
+    origin = request.args.get("origin") or ORIGIN_USER
+    if origin == "all":
+        origin = None
+    dl_raw = request.args.get("deadline_before_ts")
+    deadline_before_ts = float(dl_raw) if dl_raw else None
+    limit_raw = request.args.get("limit")
+    limit = int(limit_raw) if limit_raw else None
+    items = list_tasks(
+        rt.graph, status=status, category=category, origin=origin,
+        deadline_before_ts=deadline_before_ts, limit=limit,
+    )
+    return jsonify({"tasks": [_task_to_dict(t) for t in items]})
+
+
+@app.route("/api/tasks", methods=["POST"])
+def api_tasks_add():
+    """Body: {text, category?, complexity?, base_minutes?, deadline_ts?,
+    parent_goal_ids?, v?, u?, interest?, contours?, origin?}."""
+    from process.tasks import ORIGIN_USER, add_task
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "text required"}), 400
+    rt = get_runtime()
+    try:
+        tid = add_task(
+            rt.graph, text,
+            category=data.get("category"),
+            complexity=data.get("complexity"),
+            base_minutes=data.get("base_minutes"),
+            deadline_ts=data.get("deadline_ts"),
+            parent_goal_ids=data.get("parent_goal_ids"),
+            v=data.get("v") if data.get("v") is not None else data.get("V"),
+            u=data.get("u") if data.get("u") is not None else data.get("U"),
+            interest=data.get("interest"),
+            contours=data.get("contours"),
+            origin=data.get("origin") or ORIGIN_USER,
+        )
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "task_id": tid})
+
+
+@app.route("/api/tasks/stats", methods=["GET"])
+def api_tasks_stats():
+    from process.tasks import task_stats
+    rt = get_runtime()
+    origin = request.args.get("origin")
+    if origin == "all":
+        origin = None
+    return jsonify(task_stats(rt.graph, origin=origin))
+
+
+@app.route("/api/tasks/backlog-for-day", methods=["GET"])
+def api_tasks_backlog():
+    """Query: date (YYYY-MM-DD), origin. Returns priority-sorted backlog."""
+    from process.tasks import ORIGIN_USER, list_backlog_for_day
+    rt = get_runtime()
+    target_date = request.args.get("date") or None
+    origin = request.args.get("origin") or ORIGIN_USER
+    if origin == "all":
+        origin = None
+    items = list_backlog_for_day(
+        rt.graph, target_date=target_date, origin=origin,
+    )
+    return jsonify({"tasks": [_task_to_dict(t) for t in items]})
+
+
+@app.route("/api/tasks/select-for-day", methods=["GET"])
+def api_tasks_select_for_day():
+    """Capacity-aware daily pick. Query: date, max_count, origin."""
+    from process.tasks import ORIGIN_USER, select_tasks_for_day
+    rt = get_runtime()
+    target_date = request.args.get("date") or None
+    origin = request.args.get("origin") or ORIGIN_USER
+    if origin == "all":
+        origin = None
+    max_count_raw = request.args.get("max_count")
+    max_count = int(max_count_raw) if max_count_raw else None
+    pressure = rt._smoothed_capacity_pressure()
+    regime = rt._last_sync_regime
+    items = select_tasks_for_day(
+        rt.graph, pressure, sync_regime=regime,
+        max_count=max_count, target_date=target_date, origin=origin,
+    )
+    return jsonify({
+        "tasks": [_task_to_dict(t) for t in items],
+        "pressure": pressure,
+        "sync_regime": regime,
+    })
+
+
+@app.route("/api/tasks/suggest-power", methods=["POST"])
+def api_tasks_suggest_power():
+    """Body: {text, category?}. LLM-classified V/U + goal coverage."""
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "text required"}), 400
+    rt = get_runtime()
+    return jsonify(rt.suggest_task_power(text, category=data.get("category")))
+
+
+@app.route("/api/tasks/reset-touched", methods=["POST"])
+def api_tasks_reset_touched():
+    """Clear touched_today flag on all live tasks. Manual / cron trigger."""
+    from process.tasks import reset_touched_flags
+    rt = get_runtime()
+    return jsonify({"ok": True, "cleared": reset_touched_flags(rt.graph)})
+
+
+@app.route("/api/tasks/<int:task_id>", methods=["GET"])
+def api_tasks_get(task_id: int):
+    from process.tasks import get_task
+    rt = get_runtime()
+    t = get_task(rt.graph, task_id)
+    if t is None:
+        return jsonify({"error": "task not found"}), 404
+    return jsonify({"task": _task_to_dict(t)})
+
+
+@app.route("/api/tasks/<int:task_id>/schedule", methods=["POST"])
+def api_tasks_schedule(task_id: int):
+    """Body: {for_date?: 'YYYY-MM-DD'} (default today)."""
+    from process.tasks import schedule_task
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    if not schedule_task(rt.graph, task_id, for_date=data.get("for_date")):
+        return jsonify({"error": "task not found or terminal"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/start", methods=["POST"])
+def api_tasks_start(task_id: int):
+    from process.tasks import start_task
+    rt = get_runtime()
+    if not start_task(rt.graph, task_id):
+        return jsonify({"error": "task not found or terminal"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/stop", methods=["POST"])
+def api_tasks_stop(task_id: int):
+    from process.tasks import stop_task
+    rt = get_runtime()
+    if not stop_task(rt.graph, task_id):
+        return jsonify({"error": "task not in_progress"}), 409
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/touch", methods=["POST"])
+def api_tasks_touch(task_id: int):
+    """Pause without finishing (V1 «switch» semantics) — sets touched_today."""
+    from process.tasks import touch_task
+    rt = get_runtime()
+    if not touch_task(rt.graph, task_id):
+        return jsonify({"error": "task not in_progress"}), 409
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/complete", methods=["POST"])
+def api_tasks_complete(task_id: int):
+    rt = get_runtime()
+    if not rt.complete_task(task_id):
+        return jsonify({"error": "task not found or terminal"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/defer", methods=["POST"])
+def api_tasks_defer(task_id: int):
+    """Body: {new_deadline_ts?: float}."""
+    from process.tasks import defer_task
+    data = request.get_json(silent=True) or {}
+    new_dl = data.get("new_deadline_ts")
+    rt = get_runtime()
+    if not defer_task(
+        rt.graph, task_id,
+        new_deadline_ts=float(new_dl) if new_dl is not None else None,
+    ):
+        return jsonify({"error": "task not found or terminal"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/abandon", methods=["POST"])
+def api_tasks_abandon(task_id: int):
+    """Body: {reason?: str}."""
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    if not rt.abandon_task(task_id, reason=data.get("reason")):
+        return jsonify({"error": "task not found or terminal"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/goals", methods=["POST"])
+def api_tasks_set_goals(task_id: int):
+    """Body: {goal_ids: list[int]}. Replace parent_goal_ids."""
+    from process.tasks import set_task_goals
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    if not set_task_goals(rt.graph, task_id, data.get("goal_ids") or []):
+        return jsonify({"error": "task not found"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/estimates", methods=["POST"])
+def api_tasks_estimates(task_id: int):
+    """Body: {v?, u?, interest?, complexity?, contours?, base_minutes?}."""
+    from process.tasks import update_task_estimates
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    if not update_task_estimates(
+        rt.graph, task_id,
+        v=data.get("v") if data.get("v") is not None else data.get("V"),
+        u=data.get("u") if data.get("u") is not None else data.get("U"),
+        interest=data.get("interest"),
+        complexity=data.get("complexity"),
+        contours=data.get("contours"),
+        base_minutes=data.get("base_minutes"),
+    ):
+        return jsonify({"error": "task not found or no valid fields"}), 400
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/capacity", methods=["GET"])
+def api_tasks_capacity(task_id: int):
+    """Capacity verdict for a task — Phase 3e gate, task version."""
+    rt = get_runtime()
+    return jsonify(rt.task_capacity_check_for_task(task_id))
+
+
 @app.route("/api/briefing/morning", methods=["GET"])
 def api_briefing_morning():
     """Regime-driven morning briefing (Phase 3f) — which active goals to
