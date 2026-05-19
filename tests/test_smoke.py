@@ -170,6 +170,31 @@ def test_calibration_surfaces_in_capacity_check_and_suggest():
     assert sug["contours"]["cogload"] > sug["contours"]["phys"]
 
 
+def test_4f_attribution_under_stress():
+    """Substrate under stress + abandon → 4F flight tagged в action_log +
+    valence anti-attractor absorb fires. Under FLOW → no attribution."""
+    from api.runtime import Runtime
+    from process.tasks import add_task
+
+    rt = Runtime(auto_load=False)
+    # Force overload signature — heavy named_state proximity к burnout.
+    rt._named_state_prox_ema = {"burnout": 0.6, "overload": 0.1, "flow": 0.05}
+    rt._last_sync_regime = "PROTECT"
+    pre_count = len(rt.action_log)
+    tid = add_task(rt.graph, "хочу бросить", category="work")
+    label = rt._attribute_4f("abandon", tid)
+    assert label == "flight"
+    # action_log entry tagged.
+    assert len(rt.action_log) == pre_count + 1
+    assert rt.action_log.recent(1)[0].action == "4f_flight"
+
+    # Now reset к calm state — no attribution.
+    rt._named_state_prox_ema = {"flow": 0.7, "overload": 0.0, "burnout": 0.0}
+    rt._last_sync_regime = "FLOW"
+    tid2 = add_task(rt.graph, "calm task")
+    assert rt._attribute_4f("abandon", tid2) is None
+
+
 def test_posteriors_absorb_via_direct_observation():
     """SuppressionPosterior absorbs through `.absorb(value)` — companion
     paradigm direct-feedback path (chat_feedback + goals)."""

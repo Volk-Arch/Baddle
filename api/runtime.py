@@ -1351,10 +1351,10 @@ class Runtime:
     # ── Tasks (V1 goal/task port — Chunk 3) ──────────────────────────────
 
     def complete_task(self, task_id: int) -> bool:
-        """User confirmed task done. Three things land:
+        """User confirmed task done. Four things land:
           - realized_cost recorded on the node (process.tasks)
-          - per-category calibration absorbed (Chunk 5c — estimation
-            ratio + contour distribution + overrun rate)
+          - per-category calibration absorbed (Chunk 5c)
+          - 4F attribution if substrate under stress (Chunk 5e — fight)
           - SSE intervention event emitted
         """
         from process.tasks import complete_task as _complete, get_task
@@ -1365,6 +1365,7 @@ class Runtime:
         if ok:
             node = get_task(self.graph, task_id)
             self._absorb_task_calibration(node)
+            self._attribute_4f("complete", task_id)
             self._emit_event("intervention", {
                 "intervention_kind": "outcome_complete",
                 "urgency": 0.4,
@@ -1384,15 +1385,140 @@ class Runtime:
         return ok
 
     def abandon_task(self, task_id: int, reason: str | None = None) -> bool:
-        """User abandoned task. 4F stress attribution (fight/flight/freeze)
-        lands on Chunk 5e; calibration absorb skipped on purpose (abandon
-        signals «не подходит» — recording its ratio would bias future
-        estimates wrongly).
+        """User abandoned task. Calibration absorb skipped (abandon = «не
+        подходит» signal, not «дольше чем ожидал»). 4F attribution fires
+        if substrate under stress (Chunk 5e — flight pattern).
         """
         from process.tasks import abandon_task as _abandon
-        return _abandon(
+        ok = _abandon(
             self.graph, task_id, reason=reason, substrate=self.substrate,
         )
+        if ok:
+            self._attribute_4f("abandon", task_id)
+        return ok
+
+    def touch_task(self, task_id: int) -> bool:
+        """User paused task с touched_today flag. If the task was ALREADY
+        touched_today before this call (repeat pause без progress) AND
+        substrate under stress → 4F freeze attribution. Otherwise no-op
+        beyond the lifecycle state change.
+        """
+        from process.tasks import get_task, touch_task as _touch
+        node = get_task(self.graph, task_id)
+        was_touched = bool(node and node.extras.get("touched_today"))
+        ok = _touch(self.graph, task_id)
+        if ok and was_touched:
+            # Second touch без progress between → freeze pattern.
+            self._attribute_4f("touch_no_progress", task_id)
+        return ok
+
+    # Stress signal threshold — when sum of overload + burnout proximities
+    # crosses this, the substrate is in а stressed config + task outcomes
+    # get tagged как fight/flight/freeze patterns. 0.4 ≈ half-overload OR
+    # half-burnout (loose enough к catch real distress, tight enough so
+    # green/yellow operating doesn't trigger).
+    _4F_STRESS_THRESHOLD = 0.4
+
+    def _4f_under_stress(self) -> tuple[bool, float, str | None]:
+        """Returns (is_stressed, severity, dominant_named_state). Stress =
+        named_state proximity к overload OR burnout above threshold, OR
+        sync_regime ∈ {PROTECT, REST} (substrate defending / resting)."""
+        try:
+            prox = self._smoothed_named_state_proximities()
+        except Exception:
+            prox = {}
+        overload = float(prox.get("overload", 0.0))
+        burnout = float(prox.get("burnout", 0.0))
+        severity = max(overload, burnout)
+        regime = getattr(self, "_last_sync_regime", "FLOW")
+        stressed = (
+            severity >= self._4F_STRESS_THRESHOLD
+            or regime in ("PROTECT", "REST")
+        )
+        dominant = (
+            "burnout" if burnout >= overload and burnout > 0 else
+            "overload" if overload > 0 else None
+        )
+        return stressed, severity, dominant
+
+    def _attribute_4f(self, action: str, task_id: int) -> str | None:
+        """Tag а task outcome action with the appropriate 4F response if
+        the substrate is under stress.
+
+          action="complete"           under stress → "fight"  (push through)
+          action="abandon"            under stress → "flight" (escape)
+          action="touch_no_progress"  under stress → "freeze" (return without progress)
+
+        flight + freeze trigger valence anti-attractor absorb — substrate
+        learns «when stressed AND that pattern fires, avoid similar config».
+        fight = positive outcome under load → Hebbian (от complete_task) и
+        action_log entry alone reinforce structurally; no extra push.
+
+        Action_log gets а tagged entry с current phase signature regardless.
+        SSE intervention event emitted для UI surfacing. Returns the 4F
+        label (fight/flight/freeze) or None if not stressed.
+        """
+        stressed, severity, dominant = self._4f_under_stress()
+        if not stressed:
+            return None
+        label_map = {
+            "complete": "fight",
+            "abandon": "flight",
+            "touch_no_progress": "freeze",
+        }
+        label = label_map.get(action)
+        if label is None:
+            return None
+
+        # action_log entry — phase signature stamps the moment.
+        try:
+            phases = self.substrate.timewaves.phases() if hasattr(
+                self.substrate, "timewaves",
+            ) else None
+            self.action_log.record(
+                tick=self.loop.tick_count,
+                ts=self.loop.ts,
+                action=f"4f_{label}",
+                phase_signature=phases,
+                sync_regime=getattr(self, "_last_sync_regime", "FLOW"),
+                pattern_health=float(
+                    getattr(self, "_last_pattern_health", 1.0)
+                ),
+            )
+        except Exception:
+            pass
+
+        # Anti-attractor absorb on flight/freeze — substrate's valence
+        # posterior pulls AWAY от current chem state when stress + give-up
+        # co-occur. No magic chem number — biology-emergent via existing
+        # kernel-bank.
+        if label in ("flight", "freeze"):
+            try:
+                valence_p = self.substrate.posteriors.get("valence")
+                if valence_p is not None:
+                    # Pull valence target to 0.3 (low — substrate notes
+                    # «this config preceded retreat»). The kernel bank
+                    # accumulates these — repeated flight/freeze в similar
+                    # config strengthens the avoidance.
+                    valence_p.absorb(0.3)
+            except Exception:
+                pass
+
+        # SSE event for UI — companion notes the pattern, doesn't ping user.
+        try:
+            self._emit_event("intervention", {
+                "intervention_kind": "4f_attribution",
+                "urgency": 0.3,
+                "loop_ts": float(self.loop.ts),
+                "source": "4f",
+                "reason": f"4f_{label}",
+                "task_id": task_id,
+                "severity": severity,
+                "dominant": dominant,
+            })
+        except Exception:
+            pass
+        return label
 
     def _absorb_task_calibration(self, node: "Any") -> None:
         """Feed per-category posteriors после а completion event.

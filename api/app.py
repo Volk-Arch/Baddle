@@ -1729,10 +1729,10 @@ def api_tasks_stop(task_id: int):
 
 @app.route("/api/tasks/<int:task_id>/touch", methods=["POST"])
 def api_tasks_touch(task_id: int):
-    """Pause without finishing (V1 «switch» semantics) — sets touched_today."""
-    from process.tasks import touch_task
+    """Pause without finishing (V1 «switch» semantics) — sets touched_today.
+    Second touch без progress + substrate stress → 4F freeze attribution."""
     rt = get_runtime()
-    if not touch_task(rt.graph, task_id):
+    if not rt.touch_task(task_id):
         return jsonify({"error": "task not in_progress"}), 409
     return jsonify({"ok": True})
 
