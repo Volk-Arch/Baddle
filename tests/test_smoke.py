@@ -170,6 +170,47 @@ def test_calibration_surfaces_in_capacity_check_and_suggest():
     assert sug["contours"]["cogload"] > sug["contours"]["phys"]
 
 
+def test_task_rpe_binding_drives_anti_attractor_on_abandon():
+    """Multi-source RPE (Chunk 6) — task abandon → strong negative RPE →
+    posterior absorbs current chem state per axis (anti-attractor)."""
+    from api.runtime import Runtime
+    from core.state_vector import CHEM_AXES
+    from process.tasks import add_task
+
+    rt = Runtime(auto_load=False)
+    # Snapshot pre-abandon kernel counts.
+    pre_counts = {
+        axis: rt.substrate.posteriors[axis].kernel_count
+        for axis in CHEM_AXES if axis in rt.substrate.posteriors
+    }
+    tid = add_task(rt.graph, "frustrating task", category="work")
+    pre_streak = rt.substrate.negative_rpe_streak
+    assert rt.abandon_task(tid, reason="too hard")
+    # Abandon actual=0.0, expected_success default 0.7 → rpe = -0.7,
+    # well past -0.05 threshold → posteriors absorbed на каждой оси.
+    for axis, pre in pre_counts.items():
+        post = rt.substrate.posteriors[axis].kernel_count
+        assert post >= pre, f"axis {axis} expected absorb"
+    # negative_rpe_streak incremented.
+    assert rt.substrate.negative_rpe_streak == pre_streak + 1
+
+
+def test_task_rpe_clean_complete_resets_streak():
+    """Positive RPE after а complete → streak resets."""
+    from api.runtime import Runtime
+    from process.tasks import add_task
+
+    rt = Runtime(auto_load=False)
+    rt.substrate.negative_rpe_streak = 2  # simulate prior frustration
+    tid = add_task(rt.graph, "easy win")
+    # complete с no deadline → actual=1.0, expected=0.3 → rpe=+0.7 > +0.05.
+    # expected_success рукой — add_task doesn't accept that kwarg yet
+    # (Chunk 6 future enhancement к surface в add_task signature).
+    rt.graph.get_node(tid).extras["expected_success"] = 0.3
+    rt.complete_task(tid)
+    assert rt.substrate.negative_rpe_streak == 0
+
+
 def test_4f_attribution_under_stress():
     """Substrate under stress + abandon → 4F flight tagged в action_log +
     valence anti-attractor absorb fires. Under FLOW → no attribution."""

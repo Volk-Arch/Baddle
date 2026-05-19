@@ -1135,21 +1135,25 @@ class Runtime:
         """Confirm goal completion. α++ + posterior nudge + Layer 4 outcome
         Hebbian (substrate reinforces state pattern at completion).
 
-        Emits SSE 'outcome' intervention event с reason='goal_complete'
-        для UI surfacing.
+        Task-style RPE binding (Chunk 6) — same multi-source path used by
+        complete_task. Goal carries а Beta(α, β) belief = baddle's
+        prediction, so expected_success defaults к belief mean when no
+        explicit override. Positive RPE = no action (Hebbian already
+        runs); negative → anti-attractor + streak + introspection.
         """
-        from process.goals import complete_goal as _complete
+        from process.goals import complete_goal as _complete, goal_belief
+        node = self.graph.get_node(goal_id)
+        # Snapshot expected BEFORE complete bumps α (else expected = post-
+        # completion belief, defeating prediction-error semantic).
+        if node is not None and node.type == "goal":
+            belief = goal_belief(node)
+            node.extras.setdefault("expected_success", belief["mean"])
         ok = _complete(
             self.graph, goal_id,
             substrate=self.substrate, state=self.loop.state,
         )
         if ok:
-            # Phase 3e — the task's cogload cost leaves cognitive residue
-            # (closes the capacity loop). _complete recorded realized_cost.
-            # focus_residue retired 2026-05-18 — task carry-over когда V1
-            # goal/task port lands will live как projection over goals
-            # history, не stored scalar bumped here. Goal-complete event
-            # still emits (intervention below).
+            self._attribute_task_rpe(node, "complete")
             self._emit_event("intervention", {
                 "intervention_kind": "outcome_complete",
                 "urgency": 0.5,
@@ -1172,10 +1176,18 @@ class Runtime:
         """Mark goal missed. β++ + negative posterior nudge + Layer 4
         force-disrupt (Layer 3 force_fire — exploration boost через
         perturb_K + counter_wave). NO outcome Hebbian (per spec).
+
+        Task-style RPE binding (Chunk 6) — miss = actual 0.0; combined
+        с belief-derived expected_success drives anti-attractor learning.
         """
-        from process.goals import miss_goal as _miss
+        from process.goals import goal_belief, miss_goal as _miss
+        node = self.graph.get_node(goal_id)
+        if node is not None and node.type == "goal":
+            belief = goal_belief(node)
+            node.extras.setdefault("expected_success", belief["mean"])
         ok = _miss(self.graph, goal_id, substrate=self.substrate)
         if ok:
+            self._attribute_task_rpe(node, "abandon")  # miss = abandon-shape outcome
             self._fire_outcome_miss_disruption(goal_id)
         return ok
 
@@ -1366,6 +1378,7 @@ class Runtime:
             node = get_task(self.graph, task_id)
             self._absorb_task_calibration(node)
             self._attribute_4f("complete", task_id)
+            self._attribute_task_rpe(node, "complete")
             self._emit_event("intervention", {
                 "intervention_kind": "outcome_complete",
                 "urgency": 0.4,
@@ -1389,12 +1402,16 @@ class Runtime:
         подходит» signal, not «дольше чем ожидал»). 4F attribution fires
         if substrate under stress (Chunk 5e — flight pattern).
         """
-        from process.tasks import abandon_task as _abandon
+        from process.tasks import abandon_task as _abandon, get_task
         ok = _abandon(
             self.graph, task_id, reason=reason, substrate=self.substrate,
         )
         if ok:
             self._attribute_4f("abandon", task_id)
+            # Abandon = actual 0.0 vs expected 0.7 → strong negative RPE,
+            # substrate's biology learns «избегать» через anti-attractor.
+            node = get_task(self.graph, task_id)
+            self._attribute_task_rpe(node, "abandon")
         return ok
 
     def touch_task(self, task_id: int) -> bool:
@@ -1418,6 +1435,110 @@ class Runtime:
     # half-burnout (loose enough к catch real distress, tight enough so
     # green/yellow operating doesn't trigger).
     _4F_STRESS_THRESHOLD = 0.4
+
+    def _attribute_task_rpe(
+        self, node: "Any", outcome: str,
+    ) -> float | None:
+        """Multi-source RPE — task outcome feeds the same hybrid_think
+        machinery (Chunk 6).
+
+        outcome ∈ {"complete", "abandon"}. Computes:
+            expected = node.extras.get("expected_success", 0.7)
+            actual   = 1.0 if completed by deadline (or no deadline)
+                       0.5 if completed late
+                       0.0 if abandoned
+            rpe = actual − expected
+
+        Negative RPE drives substrate's biology через existing primitives
+        (same as cognitive_engine.hybrid_think) — paradigm-pure:
+          - posteriors[axis].absorb(state.chem[i]) per axis → anti-attractor
+            pushes chem AWAY от failed configuration next time similar task.
+            No magic numbers; kernel-bank saturation handles weight.
+          - substrate.negative_rpe_streak counter ramps. ≥3 → frustrated
+            event fires for UI surfacing.
+          - introspection.maybe_reflect_on_outcome fires single LLM call
+            writing meta_reflection graph node (substrate's «what I'd do
+            differently» memory — retrieved through standard RAG next time).
+
+        Positive RPE = no action — Hebbian couplings (per-tick) already
+        reinforce the successful state pattern structurally.
+
+        Returns the RPE value or None if node missing.
+        """
+        if node is None:
+            return None
+        import time as _time
+        expected = float(node.extras.get("expected_success", 0.7))
+        if outcome == "abandon":
+            actual = 0.0
+        else:
+            deadline = node.extras.get("deadline_ts")
+            if deadline is None:
+                actual = 1.0
+            else:
+                try:
+                    actual = 1.0 if _time.time() <= float(deadline) else 0.5
+                except (TypeError, ValueError):
+                    actual = 1.0
+        rpe = actual - expected
+
+        if rpe <= -0.05:
+            from core.state_vector import CHEM_AXES
+            state = self.loop.state
+            for i, axis in enumerate(CHEM_AXES):
+                p = self.substrate.posteriors.get(axis)
+                if p is None:
+                    continue
+                try:
+                    p.absorb(float(state.chem[i]))
+                except Exception:
+                    pass
+            if hasattr(self.substrate, "negative_rpe_streak"):
+                self.substrate.negative_rpe_streak += 1
+            streak = getattr(self.substrate, "negative_rpe_streak", 0)
+            if streak >= 3:
+                try:
+                    self._emit_event("substrate_frustrated", {
+                        "streak": streak,
+                        "last_rpe": round(rpe, 4),
+                        "source": "task_outcome",
+                        "suggestion": (
+                            "Серотонин падает — несколько task outcomes "
+                            "ниже ожидаемого подряд. Пересмотри scope или "
+                            "уменьши volume."
+                        ),
+                    })
+                except Exception:
+                    pass
+            try:
+                from process.introspection import maybe_reflect_on_outcome
+                maybe_reflect_on_outcome(
+                    self,
+                    query=(node.text or "")[:200],
+                    mode_id=f"task_{outcome}",
+                    rpe=rpe,
+                    final_confidence=actual,
+                )
+            except Exception:
+                pass
+        elif rpe > 0.05 and hasattr(self.substrate, "negative_rpe_streak"):
+            self.substrate.negative_rpe_streak = 0
+
+        try:
+            self._emit_event("intervention", {
+                "intervention_kind": "task_rpe",
+                "urgency": 0.3,
+                "loop_ts": float(self.loop.ts),
+                "source": "outcome",
+                "reason": f"task_{outcome}",
+                "task_id": getattr(node, "id", None),
+                "rpe": round(rpe, 4),
+                "expected": expected,
+                "actual": actual,
+            })
+        except Exception:
+            pass
+        return rpe
 
     def _4f_under_stress(self) -> tuple[bool, float, str | None]:
         """Returns (is_stressed, severity, dominant_named_state). Stress =
