@@ -71,6 +71,8 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       - Tasks panel UI (V1 reference: `index.html` line 514+)
       - effective_duration_minutes UI surfacing on goal cards
       - Overrun calibration loop — per-(category, bucket) posteriors
+      - Long-tail task carry-over добавить как projection от goals.history когда V1 goal/task port доделан
+
 
 - [ ] **V1-port #1 transfer/analogies + refine** — port probe/score/
       refine pattern from `v1/transfer/analogies.py`. **Drop chem-blend**

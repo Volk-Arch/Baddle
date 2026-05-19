@@ -239,27 +239,35 @@ def _kernel_bank_pressure(posterior, direction: str) -> float:
 def capacity_pressure(
     posteriors: dict,
     hrv_coherence: float | None = None,
-    focus_residue: float = 0.0,
     cognition_pressure: float = 0.0,
 ) -> dict[str, float]:
     """Per-contour capacity pressure ∈ [0, 1] — phys / affect / cogload.
 
-    Subtractive paradigm (c.5): pressure derived от kernel-bank density
-    в unhealthy axis regions. Cold-start substrate (empty banks) reads
-    pressure ≈ 0 (no learned depletion); pressure rises gradually as
-    observations accumulate kernels in unhealthy ranges. Replaces additive
-    `_posterior_mean`-based formula (which read `_prior_centre` fallback
-    when bank empty, leaking prior values as «pressure»).
+    USER-state metric (Igor 2026-05-18) — gates user tasks based on
+    user's exhaustion. Substrate-internal noise (autonomic scout / pump
+    / wave dissonance / regime flicker) does NOT bump these contours;
+    tracked separately via Layer 2 energy.
 
       | contour | high pressure when …                            |
       |---------|-------------------------------------------------|
       | phys    | burnout kernels above prior, HRV coherence low  |
       | affect  | valence/hyst/gain kernels below prior           |
-      | cogload | focus_residue OR System-2 saturation high       |
+      | cogload | rolling 60s user-LLM events saturate capacity   |
 
-    `hrv_coherence` None → phys reads burnout bank only. `focus_residue`
-    and `cognition_pressure` operational (transient runtime carry-over —
-    paradigm-orthogonal к posteriors).
+    `cognition_pressure` = `cognition_load.system2_pressure(now)` —
+    only user-initiated LLM events feed it (chat / hybrid_think).
+    Autonomic substrate activity does not record toward this counter.
+
+    Subtractive paradigm (c.5): pressure derived от kernel-bank density
+    в unhealthy axis regions. Cold-start substrate (empty banks) reads
+    pressure ≈ 0 (no learned depletion); pressure rises gradually as
+    observations accumulate kernels in unhealthy ranges.
+
+    `focus_residue` retired 2026-05-18 — was scalar carry-over that,
+    after removing substrate-internal bumps, had only one source (goal
+    completion) и effectively никогда не accumulated в pre-goals-port
+    state. Long-tail task carry-over will return как projection over
+    goals.history when V1 goal/task port lands.
 
     Per docs/capacity-design.md § 3 контура + docs/diffusion-paradigm.md
     § Workstream c · c.5.
@@ -287,8 +295,8 @@ def capacity_pressure(
     )
     affect = (val_pressure + hyst_pressure + gain_pressure) / 3.0
 
-    # cogload — executive depletion (operational, paradigm-orthogonal).
-    cogload = max(_clamp01(focus_residue), _clamp01(cognition_pressure))
+    # cogload — user-initiated System-2 LLM rolling-window saturation.
+    cogload = _clamp01(cognition_pressure)
 
     return {
         "phys": round(_clamp01(phys), 4),
@@ -487,7 +495,6 @@ def project(domain: str, state: StateVector, **kwargs) -> dict:
             "capacity_pressure": capacity_pressure(
                 kwargs.get("posteriors") or {},
                 hrv_coherence=kwargs.get("hrv_coherence"),
-                focus_residue=kwargs.get("focus_residue", 0.0),
                 cognition_pressure=kwargs.get("cognition_pressure", 0.0),
             ),
         }

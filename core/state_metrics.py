@@ -88,72 +88,22 @@ class HrvSurpriseTracker:
         return inst
 
 
-# FocusResidue — cognitive-noise carry-over.
-FOCUS_DECAY_PER_SECOND = 0.05 / 60.0   # V1 default — -0.05 per model minute
-                                       # idle decay. Not magically tuned;
-                                       # the «overload» issue Igor caught
-                                       # was substrate-internal events
-                                       # leaking into user-state, not slow
-                                       # decay. See below — bumps now
-                                       # user-only, accumulation rare.
-FOCUS_DISSONANCE_BUMP = 0.05           # unused now — substrate's wave
-                                       # dissonance is internal-state, не
-                                       # user's cognitive load. Bump call
-                                       # removed in runtime.py.
-FOCUS_REGIME_SWITCH_BUMP = 0.15        # unused now — substrate's regime
-                                       # flicker is internal chem dynamic,
-                                       # NOT user's cognitive load. Bump
-                                       # call removed in sync_regime_watcher.
-FOCUS_TASK_COST_SCALE = 0.5            # V1 default — task completion's
-                                       # cognitive cost leaves residue.
-                                       # User-initiated → user-facing OK.
-
-
-class FocusResidue:
-    """Cognitive-noise carry-over scalar ∈ [0, 1].
-
-    Decays slowly toward 0 (the mind settling); bumped up by unresolved
-    dissonance and by sync_regime switches (V1's mode-switch analog — a
-    context shift leaves residue behind). High residue → terser responses
-    (a policy_router consumer) + a breathing-mode trigger.
-
-    Per V1 rgk.py focus_residue. Stateful — `decay` per tick, `bump_*` on
-    the trigger events; persisted in the data bundle.
-    """
-
-    def __init__(self, value: float = 0.0) -> None:
-        self.value = max(0.0, min(1.0, float(value)))
-
-    def decay(self, dt_seconds: float) -> None:
-        """Relax toward 0 over `dt_seconds` of elapsed substrate time."""
-        self.value = max(
-            0.0, self.value - FOCUS_DECAY_PER_SECOND * max(0.0, dt_seconds),
-        )
-
-    def bump_dissonance(self) -> None:
-        """One unresolved-dissonance event leaves cognitive noise behind."""
-        self.value = min(1.0, self.value + FOCUS_DISSONANCE_BUMP)
-
-    def bump_regime_switch(self) -> None:
-        """A sync_regime transition is a context shift — leaves residue."""
-        self.value = min(1.0, self.value + FOCUS_REGIME_SWITCH_BUMP)
-
-    def bump_task_cost(self, cogload_cost: float) -> None:
-        """A completed task's cognitive cost leaves carry-over residue.
-
-        `cogload_cost` ∈ [0, 1] is the task's cogload-contour Power cost
-        (process/task_power); a fraction persists as cognitive noise —
-        closes the capacity loop (do costly cogwork → cogload pressure
-        rises → the next task is gated harder).
-        """
-        self.value = min(
-            1.0,
-            self.value + FOCUS_TASK_COST_SCALE * max(0.0, float(cogload_cost)),
-        )
-
-    def to_dict(self) -> dict:
-        return {"value": self.value}
-
-    @classmethod
-    def from_dict(cls, d: dict) -> "FocusResidue":
-        return cls(value=float(d.get("value", 0.0)))
+# FocusResidue retired 2026-05-18 (Igor's paradigm review):
+#
+# It was a scalar in [0, 1] tracking «cognitive-noise carry-over»
+# с bumps from dissonance / regime-switch / task-cost + slow decay.
+# After cleaning out the substrate-internal bumps (dissonance, regime
+# flicker — substrate noise, not user load), it was left с а SINGLE
+# source: bump_task_cost on goal completion. Until V1 goal/task system
+# is fully ported, that fires rarely → focus_residue effectively dead
+# code.
+#
+# Replaced с `cogload = cognition_pressure` (rolling 60-sec window
+# user-initiated LLM events — the actual signal of user's recent
+# cognitive load). When V1 goal/task port lands, long-tail carry-over
+# can come back as а pure projection over goals.history (time-decayed
+# sum of completed-task cogload), not а stored scalar with bumps.
+#
+# See `core/projections.py:capacity_pressure` signature change и
+# `api/runtime.py` — FocusResidue removed from Runtime init/persist/
+# tick decay/goal complete bump.

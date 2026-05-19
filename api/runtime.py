@@ -32,7 +32,7 @@ from core.projections import (
     q_factor, sync_regime, tempo_scale,
 )
 from core.soul import Substrate
-from core.state_metrics import FocusResidue, HrvSurpriseTracker
+from core.state_metrics import HrvSurpriseTracker
 from core.wave_bridge import (
     WaveBridge, query_action_graph, query_phase_memory, query_timewaves,
 )
@@ -209,9 +209,8 @@ class Runtime:
         # Fed once per HRV snapshot; persisted in the bundle.
         self.hrv_surprise_tracker = HrvSurpriseTracker()
         self._last_hrv_snapshot_ts: float = -float("inf")
-        # Cognitive-noise carry-over — decays per tick, bumped by dissonance
-        # + sync_regime switches. Persisted in the bundle.
-        self.focus_residue = FocusResidue()
+        # FocusResidue retired 2026-05-18 — see core/state_metrics.py.
+        # User cogload = cognition_pressure (rolling-window LLM events).
         # Curiosity — unified explore drive (replaces DMN).
         # Single signal blending posterior variance + idle + PE plateau.
         self.curiosity = CuriosityState()
@@ -403,7 +402,6 @@ class Runtime:
             "graph": self.graph.to_dict(),
             "action_log": self.action_log.to_dict(),
             "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
-            "focus_residue": self.focus_residue.to_dict(),
             "char_encoder": self.char_encoder.to_dict(),
             "loop": {
                 "ts": float(self.loop.ts),
@@ -488,9 +486,8 @@ class Runtime:
         self.hrv_surprise_tracker = HrvSurpriseTracker.from_dict(
             data.get("hrv_surprise_tracker", {})
         )
-        self.focus_residue = FocusResidue.from_dict(
-            data.get("focus_residue", {})
-        )
+        # focus_residue retired 2026-05-18 — see core/state_metrics.py.
+        # Old bundles с "focus_residue" key are silently ignored.
         char_enc_data = data.get("char_encoder")
         if char_enc_data:
             self.char_encoder = CharEncoder.from_dict(char_enc_data)
@@ -543,7 +540,7 @@ class Runtime:
         self.graph.phase_stamper = self._stamp_substrate_context
         self.action_log = ActionLog()
         self.hrv_surprise_tracker = HrvSurpriseTracker()
-        self.focus_residue = FocusResidue()
+        # focus_residue retired 2026-05-18.
         self._last_hrv_snapshot_ts = -float("inf")
         # Re-wire loop substrate reference + reset clock
         self.loop.substrate = self.substrate
@@ -827,8 +824,7 @@ class Runtime:
                 self._mark_origin("hrv" if self.hrv_sim.enabled else "sensor")
             # Fold a fresh HRV snapshot into the time-of-day surprise baseline
             self._maybe_feed_hrv_surprise()
-            # Cognitive-noise residue relaxes toward 0 each tick (dt = 0.05)
-            self.focus_residue.decay(0.05)
+            # focus_residue retired 2026-05-18 — no per-tick decay needed.
 
             # Goals deadline auto-miss + REM cycle (24h trigger).
             # Extracted 2026-05-15.
@@ -1139,9 +1135,10 @@ class Runtime:
         if ok:
             # Phase 3e — the task's cogload cost leaves cognitive residue
             # (closes the capacity loop). _complete recorded realized_cost.
-            node = self.graph.get_node(goal_id)
-            realized = (node.extras.get("realized_cost") or {}) if node else {}
-            self.focus_residue.bump_task_cost(realized.get("cogload", 0.0))
+            # focus_residue retired 2026-05-18 — task carry-over когда V1
+            # goal/task port lands will live как projection over goals
+            # history, не stored scalar bumped here. Goal-complete event
+            # still emits (intervention below).
             self._emit_event("intervention", {
                 "intervention_kind": "outcome_complete",
                 "urgency": 0.5,
@@ -1219,14 +1216,14 @@ class Runtime:
     # ── Task capacity (Phase 3e) ─────────────────────────────────────────
 
     def _capacity_pressure(self) -> dict[str, float]:
-        """Live per-contour capacity pressure — the `capacity_pressure`
-        projection fed the substrate's current posteriors + HRV coherence +
-        focus_residue + System-2 saturation."""
+        """Live per-contour capacity pressure — `capacity_pressure`
+        projection fed substrate's posteriors + HRV coherence + cognition
+        pressure (user-initiated S2 rolling window). focus_residue
+        retired 2026-05-18 — see core/state_metrics.py."""
         hrv = self._latest_hrv()
         return capacity_pressure(
             self.substrate.posteriors,
             hrv_coherence=hrv.get("hrv_coherence"),
-            focus_residue=self.focus_residue.value,
             cognition_pressure=self.cognition_load.system2_pressure(
                 self.loop.ts,
             ),

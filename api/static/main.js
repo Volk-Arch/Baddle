@@ -2126,7 +2126,6 @@ const DOMAINS_TREE = [
     {key: 'frequency_proximities', fmt: 'obj'},
     {key: 'hrv_bands', fmt: 'obj'},
     {key: 'hrv_surprise', fmt: 'fix3'},
-    {key: 'focus_residue', fmt: 'fix3'},
     {key: 'aperture_radians', fmt: 'fix3'},
     {key: 'distinctness', fmt: 'fix3'},
     {key: 'horizon_state', fmt: 'str'},

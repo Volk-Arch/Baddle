@@ -169,7 +169,7 @@ def _frequency(rt: "Runtime", ctx: dict) -> dict:
         "hrv_surprise": round(ctx["hrv_surp"], 4),
         "dominant_loop": ctx["dom_loop"],
         "loop_activations": ctx["loop_activations"],
-        "focus_residue": round(rt.focus_residue.value, 4),
+        # focus_residue retired 2026-05-18 — see core/state_metrics.py.
         "hrv_bands": bands,
     }
 

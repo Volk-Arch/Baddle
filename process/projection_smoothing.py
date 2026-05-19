@@ -34,9 +34,7 @@ DEFAULT_EMA_ALPHA = 0.15
 
 # sync_regime transition requires N consecutive ticks observing the new
 # regime before flipping. ~1.6s @ 5Hz — kills FLOW↔PROTECT edge thrash
-# без noticeable lag in legitimate transitions. (Was bumped к 60 ticks
-# к compensate for focus_residue leak от substrate-internal regime
-# switches, но проще убрать leak — Igor's paradigm catch 2026-05-18.)
+# без noticeable lag in legitimate transitions.
 SYNC_REGIME_HYSTERESIS_TICKS = 8
 
 # named_state transition requires N consecutive ticks observing the new
@@ -84,7 +82,6 @@ def maybe_smooth_projections(rt: "Runtime") -> None:
         cp = capacity_pressure(
             rt.substrate.posteriors,
             hrv_coherence=hrv.get("hrv_coherence"),
-            focus_residue=rt.focus_residue.value,
             cognition_pressure=rt.cognition_load.system2_pressure(
                 rt.loop.ts,
             ),
