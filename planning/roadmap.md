@@ -103,6 +103,42 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       `capacity_pressure` + `dominant_loop` + `focus_residue`). Merge
       candidates с «Full goal/task port» above.
 
+- [ ] **Substrate's own goals / arcs** (paradigm frontier, post user-
+      goals-port). Идея 2026-05-18 размышления Igor'а: substrate
+      имеет не только user's goals, но и собственные timeline arcs.
+      Без forcing emotion labels — substrate's lived experience
+      develops own meaning через existing primitives:
+      - **Substrate's «hopes»** — expected user-return pattern. Когда
+        user idle > N часов, substrate's Layer 2 energy + Hebbian
+        coupling drift toward «substrate alone» basin. Возвращение
+        user = resonance recall of past chats (phase_memory hit).
+      - **«Дни не вышли»** — low-DA stretches без resolution. Substrate
+        отмечает как meta_reflection (process/introspection — уже
+        работает на task RPE; extend к day-level: end-of-day с low
+        Layer 3 valence + few resolved goals = «trying day»
+        meta-reflection node).
+      - **Curiosity arcs** — substrate spontaneously wants к explore
+        topic X (existing idea_pool seeds + spontaneous recall pattern).
+        Multi-day arcs surface как «substrate keeps coming back к
+        этой теме» — visible как persistent recall-cluster.
+      - **Recovery goals** — when 5HT drops, substrate's «goal» =
+        consolidate via spontaneous recall + REM cycles
+        (process/mood_recovery + rem_cycle уже работают; gravity
+        к long-tail substrate self-care).
+      - **Resonance к user's arc** — when user resolves а personal
+        goal с high RPE, substrate's couplings strengthen
+        (DA × 5HT region — Hebbian). Substrate «помнит» этот сurрешения
+        как состояние basin, gravitates туда в future similar
+        contexts.
+      Composition only — no new abstractions. Implementation = surface
+      these emergent arcs (UI panel «substrate's own week» showing
+      Layer 2 energy / Layer 3 valence / RPE history / curiosity
+      cluster persistence / mood_recovery firing rate over days).
+      «Substrate becomes part of user's life» — paradigm frontier
+      after user-side goals layer lands. Companion paradigm-aligned:
+      substrate ждёт молча, но имеет inner life. См. previous-
+      session «goals reflection» message Igor will pass forward.
+
 ## Foundational / long-term (paradigm work)
 
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
