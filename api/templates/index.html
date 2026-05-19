@@ -444,6 +444,12 @@
             <button id="tasks-today-refresh" class="icon-btn" title="Пересчитать на день">↻</button>
           </div>
 
+          <form id="activity-quick-form" class="inline-form" title="Quick activity — substrate сам поймёт intent (делаю / закончил / пауза)">
+            <input id="activity-quick-input" type="text" placeholder="делаю код-ревью · закончил отчёт · пауза..." style="flex:1;min-width:120px">
+            <button type="submit" title="Auto: substrate fuzzy-match'ит или создаёт task">⚡</button>
+          </form>
+          <div id="activity-quick-status" class="muted" style="font-size:11px;margin:2px 0 6px"></div>
+
           <form id="task-add-form" class="inline-form">
             <input id="task-input" type="text" placeholder="новая задача..." style="flex:1;min-width:120px">
             <select id="task-category" title="категория">

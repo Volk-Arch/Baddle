@@ -1853,6 +1853,31 @@ def api_tasks_capacity(task_id: int):
     return jsonify(rt.task_capacity_check_for_task(task_id))
 
 
+@app.route("/api/activity", methods=["POST"])
+def api_activity():
+    """Activity intent router — free-form text «делаю X / закончил X / пауза»
+    → task lifecycle action. Auto-creates new task if no fuzzy match on start.
+
+    Body: {text, intent?, category?, base_minutes?}.
+      intent ∈ {"start", "pause", "done"} — auto-detected if omitted.
+
+    Returns {ok, action, task_id, matched, created, task_text}.
+    """
+    from process.activity import route_activity
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "text required"}), 400
+    rt = get_runtime()
+    result = route_activity(
+        rt, text,
+        intent=data.get("intent"),
+        category=data.get("category"),
+        base_minutes=data.get("base_minutes"),
+    )
+    return jsonify(result)
+
+
 @app.route("/api/calibration/insights", methods=["GET"])
 def api_calibration_insights():
     """Substrate's per-category learned priors + 4F daily counts (Chunk 7a).

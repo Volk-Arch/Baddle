@@ -2611,6 +2611,47 @@ if (tasksTodayRefresh) {
   tasksTodayRefresh.addEventListener('click', loadTasksToday);
 }
 
+// Quick activity input — substrate detects intent (делаю/закончил/пауза)
+// и сам fuzzy-matches OR creates task. Single field, no Power inputs.
+const activityQuickForm = document.getElementById('activity-quick-form');
+if (activityQuickForm) {
+  activityQuickForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = document.getElementById('activity-quick-input');
+    const status = document.getElementById('activity-quick-status');
+    const text = (inp?.value || '').trim();
+    if (!text) return;
+    inp.disabled = true;
+    try {
+      const r = await fetch('/api/activity', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({text}),
+      });
+      const d = await r.json();
+      if (d.ok) {
+        inp.value = '';
+        const verb = ({
+          start: d.created ? '+ начал' : '▶ продолжил',
+          pause: '⏸ пауза',
+          done: '✓ закрыл',
+        })[d.action] || d.action;
+        if (status) {
+          status.textContent = `${verb}: ${d.task_text}`;
+          setTimeout(() => { if (status) status.textContent = ''; }, 3500);
+        }
+        loadGoalsTasks();
+      } else if (status) {
+        status.textContent = `не вышло: ${d.error || d.action}`;
+        setTimeout(() => { if (status) status.textContent = ''; }, 3500);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      inp.disabled = false;
+    }
+  });
+}
+
 // ── Calibration insights (Chunk 7d/7e/7f) ──────────────────────────────
 
 let insightsCache = null;

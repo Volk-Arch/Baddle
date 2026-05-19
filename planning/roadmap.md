@@ -46,12 +46,16 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       visualization, не plain числа.
 - [ ] **Phase cone V1-style** (Igor pt #9) — beautiful cone vis like V1
       had. Reference: `v1/templates/index.html` cone-panel.
-- [ ] **Mode selector modal** (Igor pt #10) — V1-style всплывашка для
-      выбора thinking mode вместо текущей inline panel.
-- [ ] **valence dualism cleanup** — UI `chip-valence` reads `chem.aux[0]`
-      (substrate-internal Bayesian belief axis), separate от `chip-mood`
-      (`substrate.valence` Layer 3 AR(1)). Two different «valence»es
-      в UI — конфузия. Either rename one OR unify semantic.
+- [x] **Mode selector modal** (Igor pt #10) — V1-style всплывашка
+      shipped `d416744` (2026-05-18). 11 thinking modes (scout/horizon/
+      vector/builder/pipeline/cascade/scales/race/fan/tournament/dispute)
+      surfaced via `#modes-modal` с args-schema form. Auto-detect banner
+      + missing_required «Заполнить» button.
+- [x] **valence dualism cleanup** — `d416744` (2026-05-18). chip-valence
+      (chem.aux[0]) renamed к **chip-affect** (learned emotional axis от
+      user chat feedback). chip-mood (Layer 3 valence AR(1)) preserved
+      как substrate's autonomous emotional weather. Two distinct sources
+      now have distinct names в UI.
 - [x] **focus_residue conceptual review** — retired entirely `aa82d83`
       (2026-05-18). Long-tail carry-over restored как `goals_carry_over`
       projection — pure function over completed goal/task realized_cost
@@ -66,11 +70,15 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
         — one task closes multiple goals simultaneously (Chunk 1)
       - [x] LLM-powered Power estimation — `/api/tasks/suggest-power`
         endpoint + V1 classify_power_inputs port (Chunk 3)
-      - [-] Activity timeline + auto-task creation от activity events —
-        partial. Per-task start/stop accumulator landed (accumulated_
-        seconds в extras). Separate activity_log layer + auto-task
-        fuzzy creation NOT ported (V2 has core/action_log.py for
-        substrate episodes; user-activity layer not needed yet).
+      - [x] Activity timeline + auto-task creation от activity events —
+        `process/activity.py` route_activity dispatches free-form text
+        («делаю код-ревью» / «закончил отчёт» / «пауза») → task
+        lifecycle. Rule-based intent detection (start/pause/done),
+        fuzzy match existing OR auto-create новую task. /api/activity
+        endpoint + quick-input ⚡ form above add-form. Activity timeline
+        per task lives в extras (last_start_ts / accumulated_seconds);
+        separate jsonl activity_log layer not needed (V2 paradigm —
+        graph is the single source).
       - [x] Tasks panel UI — V1-style cards с status badges + add form +
         lifecycle buttons + select-for-day chip (Chunk 7)
       - [x] effective_duration_minutes UI surfacing — task card chip
