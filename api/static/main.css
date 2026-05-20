@@ -2224,6 +2224,30 @@ main > section:hover { border: none; }
   gap: 4px;
   margin-right: 8px;
 }
+
+/* Search-by-state bar (closes H. Daily summary). */
+.timeline-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.timeline-search-bar select {
+  font-size: 11px;
+  padding: 2px 6px;
+  background: var(--bg-elev-2, #1a1a1a);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.timeline-day-match {
+  outline: 1px solid rgba(34, 211, 238, 0.4);
+  border-radius: 6px;
+}
+.timeline-day-dim {
+  opacity: 0.35;
+}
 .timeline-range-toggle .chip {
   font-size: 11px;
   padding: 2px 8px;

@@ -106,6 +106,21 @@
         </div>
         <button id="timeline-close" class="icon-btn" title="Close">✕</button>
       </div>
+      <div class="timeline-search-bar">
+        <span class="muted" style="font-size:11px">найти дни в состоянии:</span>
+        <select id="timeline-state-search">
+          <option value="">— все —</option>
+          <option value="flow">flow (поток)</option>
+          <option value="stable">stable (стабильно)</option>
+          <option value="focus">focus (фокус)</option>
+          <option value="explore">explore (исследование)</option>
+          <option value="overload">overload (перегруз)</option>
+          <option value="apathy">apathy (апатия)</option>
+          <option value="burnout">burnout (выгорание)</option>
+          <option value="insight">insight (озарение)</option>
+        </select>
+        <span id="timeline-search-result" class="muted" style="font-size:11px"></span>
+      </div>
       <div id="timeline-body" class="timeline-body" style="padding:8px 12px 16px;max-height:65vh;overflow-y:auto">
         <div class="muted" style="padding:12px">Загружаем…</div>
       </div>

@@ -3100,7 +3100,7 @@ function renderTimelineBody(data, trendsData, eventsData) {
     const hasEventActivity = ev && (
       (ev.events_total || 0) + (ev.interventions_total || 0)
     ) > 0;
-    html += '<section class="timeline-day">';
+    html += `<section class="timeline-day" data-date="${d.date}">`;
     html += `<header class="timeline-day-header">`;
     html += `<h3>${formatDayLabel(d.date)}</h3>`;
     html += `<span class="muted timeline-day-date">${d.date}</span>`;
@@ -3316,8 +3316,54 @@ document.addEventListener('click', (e) => {
   const days = parseInt(btn.getAttribute('data-timeline-days'), 10);
   if (!days || days === timelineCurrentDays) return;
   timelineCurrentDays = days;
+  // Reset state search on range change.
+  const sel = document.getElementById('timeline-state-search');
+  if (sel) sel.value = '';
+  const resEl = document.getElementById('timeline-search-result');
+  if (resEl) resEl.textContent = '';
   loadTimeline();
 });
+
+// Search-by-state — highlight days matching а named_state filter (Chunk —
+// closes H. Daily summary «search by state»).
+async function applyStateSearch(state) {
+  const resEl = document.getElementById('timeline-search-result');
+  const sections = document.querySelectorAll('#timeline-body .timeline-day');
+  if (!state) {
+    sections.forEach(s => s.classList.remove('timeline-day-match', 'timeline-day-dim'));
+    if (resEl) resEl.textContent = '';
+    return;
+  }
+  try {
+    const r = await fetch(`/api/substrate/search-days?named_state=${encodeURIComponent(state)}&days=${timelineCurrentDays}`);
+    const d = await r.json();
+    const matchDates = new Set((d.matches || []).map(m => m.date));
+    sections.forEach(s => {
+      const date = s.getAttribute('data-date');
+      if (matchDates.has(date)) {
+        s.classList.add('timeline-day-match');
+        s.classList.remove('timeline-day-dim');
+      } else {
+        s.classList.add('timeline-day-dim');
+        s.classList.remove('timeline-day-match');
+      }
+    });
+    if (resEl) {
+      resEl.textContent = matchDates.size
+        ? `найдено ${matchDates.size} из ${d.scanned}`
+        : `нет дней в «${state}» (сканировано ${d.scanned})`;
+    }
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+const timelineStateSearch = document.getElementById('timeline-state-search');
+if (timelineStateSearch) {
+  timelineStateSearch.addEventListener('change', (e) => {
+    applyStateSearch(e.target.value);
+  });
+}
 
 const timelineBtn = document.getElementById('tasks-timeline-btn');
 if (timelineBtn) {
