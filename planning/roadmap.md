@@ -41,39 +41,32 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
+- [~] **Metrics redistribution** (Igor feedback #3 / pt #8) — IN PROGRESS.
+      «чистое значение не информативно, нужна динамика; на главной
+      открываешь — понимаешь что с тобой». Inventory + рамка
+      распределения зафиксированы: **`planning/ui-surface-inventory-
+      20260520.md`**. Ось: now-glance (strip) / now-full (detail modal) /
+      over-time+mechanism (Metrics tab). Next: hero narrative-строка +
+      trend-чипы на strip · Metrics 11 секций → 3 (Время/Тело/Под капотом).
+      sparklines per leaf уже landed (audit C). Open Qs в inventory файле.
+
 - [ ] **UI cards в стиле V1** (Igor pt #2) — substrate-strip + chat-thread
-      + emissions cards redesign. V1 reference в `v1/templates/index.html`.
-      Coordinated work с пунктами ниже.
-- [ ] **Metrics tab redesign** (Igor pt #8) — убрать большинство с chat,
-      оставить пару важных; на metrics-вкладке min/max/dynamics
-      visualization, не plain числа.
+      + emissions cards redesign. Task runner (#1) + goals V1 kinds (#2)
+      уже landed 2026-05-20 (см. session note). Остаётся: cards-стиль
+      emissions/chat. V1 reference в `v1/templates/index.html`.
 - [ ] **Phase cone V1-style** (Igor pt #9) — beautiful cone vis like V1
-      had. Reference: `v1/templates/index.html` cone-panel.
+      had. Reference: `v1/templates/index.html` cone-panel. Возможно Wave
+      + Phase слить в одну вкладку «Резонатор» (см. inventory файл).
 
 - [ ] **V1-port #1 transfer/analogies + refine** — port probe/score/
       refine pattern from `v1/transfer/analogies.py`. **Drop chem-blend**
       (V2 single-resonator). `/analogy/answer` endpoint + 16-question
       library. Useful for «sync deficit» recovery.
 
-- [x] **H. Daily summary / week trends** (2026-05-19/20) — FULLY DONE.
-      DailyChemLog (Chunk 12) per-day chem/energy/valence/balance means
-      + completed tally, `/api/substrate/daily-trends`, chem-trends
-      sparkline в timeline modal. `event_compressor` (2026-05-20) —
-      two-tier event history (hot FIFO + per-day compressed summaries,
-      `/api/events/history`, surfaced как «◊ substrate» row в timeline
-      modal). «search by state» — `/api/substrate/search-days` (named_state
-      derived от chem_means via live fuzzy formulas, OR axis range) +
-      dropdown filter в timeline modal (highlight matching days).
-
 - [ ] **Multi-profile cognitive simulation** — **unblocked 2026-05-16**.
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
       bundle, switcher в Settings modal. Seed kernels (gain/plasticity
       high для «Творец», hyst/damping high для «Аналитик»).
-
-- [x] **Day planning surface** (2026-05-19 — Chunk 11) —
-      `process.tasks.plan_day_blocks` distributes select_tasks_for_day по
-      contour к утро/день/вечер blocks (cogload/phys/affect anchors,
-      circadian-aligned). `/api/tasks/day-planning` + 3-column modal.
 
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
@@ -144,5 +137,33 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       cluster persistence / mood_recovery firing rate over days).
       «Substrate becomes part of user's life» — paradigm frontier
       after user-side goals layer lands. Companion paradigm-aligned:
-      substrate ждёт молча, но имеет inner life. См. previous-
-      session «goals reflection» message Igor will pass forward.
+      substrate ждёт молча, но имеет inner life.
+
+      **Building blocks NOW available (2026-05-20 — после goal/task port):**
+      - `extras["origin"] ∈ {user, substrate}` wired через add_task /
+        list_tasks / select_tasks_for_day / task_stats — substrate-origin
+        tasks уже НЕ bleed в user surfaces. Substrate's own task =
+        `add_task(graph, text, origin="substrate")`, plug-and-play.
+      - **goal kinds готовы** — substrate's «recovery goals» = recurring
+        kind (process.goals record_instance); substrate's «hopes/arcs» =
+        oneshot с origin=substrate. Constraint kind для substrate self-
+        limits. Всё в process/goals.py.
+      - **RPE machinery** — `_attribute_task_rpe` (multi-source) +
+        `goal_mood_modulation` (valence drift от backlog) +
+        `maybe_end_of_day_satisfaction` (EOD lift). Substrate's own goal
+        outcomes можно прогнать через тот же path.
+      - **journals** — `maybe_reflect_on_4f_patterns` +
+        `maybe_reflect_on_habits` (process/introspection) — паттерн
+        «substrate пишет meta_reflection периодически» готов; extend к
+        day-level «дни не вышли» = новый maybe_reflect_on_day(low DA +
+        few resolved → trying-day node).
+      - **DailyChemLog + event_compressor** — substrate's own week
+        trajectory (energy/valence/chem means + event history) уже
+        persisted; UI «substrate's own week» panel композится из них.
+
+      **First concrete slice (suggested):** substrate's «дни не вышли»
+      day-journal — extend introspection с `maybe_reflect_on_day(rt)`:
+      end-of-day gate, if Layer 3 valence low + few goals resolved →
+      LLM «что за день» meta_reflection (via=day_journal). Surfaces в
+      insights modal narrative section (уже есть для 4f_journal). Mirrors
+      maybe_reflect_on_4f_patterns structure exactly. ~1 chunk.
