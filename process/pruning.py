@@ -46,6 +46,12 @@ threshold, не paradigm primitive."""
 CONTENT_AGE_DAYS = 30.0
 """Min age (last_accessed or created) before prune eligible."""
 
+SIGNAL_MAX_AGE_DAYS = 7.0
+"""Signal-event ноды (dispatcher event-log: signal:novelty/recall/...) —
+НЕ семантическая память, ценны только недавние (timeline). Они не в
+DECAYABLE/PROTECTOR, поэтому без отдельной чистки растут безгранично
+(диспетчер коммитит каждый принятый сигнал, до ~10/min). Prune старше окна."""
+
 # V2 type taxonomy → decay/prune behavior
 DECAYABLE_TYPES = frozenset({
     "thought",
@@ -251,6 +257,45 @@ def consolidate_content_graph(
     }
 
 
+# ── Signal-event log prune ────────────────────────────────────────────────
+
+
+def prune_signal_nodes(
+    graph: ActionGraph,
+    max_age_days: float = SIGNAL_MAX_AGE_DAYS,
+    dry_run: bool = False,
+) -> dict:
+    """Soft-delete signal-event nodes (type='signal') older than max_age_days.
+
+    Event-log, не контент: короткий retention, без confidence/protection
+    проверок (они не decayable и не protected, иначе копились бы вечно).
+    Recent сигналы остаются для timeline; старше окна — архивируются.
+    """
+    candidates: list[int] = []
+    for node in graph.nodes:
+        if node.scope == "deleted" or node.type != "signal":
+            continue
+        age = _age_days(node.last_accessed or node.created_at)
+        if age is None or age < max_age_days:
+            continue
+        candidates.append(node.id)
+
+    if not dry_run:
+        for nid in candidates:
+            graph.delete_node(nid)
+        if candidates:
+            log.info(
+                "[pruning] signal-log pruned %d nodes (>%.0fd)",
+                len(candidates), max_age_days,
+            )
+
+    return {
+        "removed": 0 if dry_run else len(candidates),
+        "candidates": candidates,
+        "dry_run": dry_run,
+    }
+
+
 # ── Combined entry ────────────────────────────────────────────────────────
 
 
@@ -281,4 +326,6 @@ def consolidate_all(
         age_days=age_days,
         dry_run=dry_run,
     )
-    return {"decay": decay, "prune": prune, "dry_run": dry_run}
+    # Signal-event log — отдельная короткая чистка (не decayable/protected).
+    signals = prune_signal_nodes(graph, dry_run=dry_run)
+    return {"decay": decay, "prune": prune, "signals": signals, "dry_run": dry_run}
