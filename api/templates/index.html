@@ -195,23 +195,23 @@
     <!-- ── Assistant tab — substrate avatar + input + response + thinking ── -->
     <section class="tab-content" data-tab="assistant">
       <div class="panel-grid">
+        <!-- Активная задача (Igor pt #8) — V1-style мини-бар НАД «Substrate
+             говорит». Hidden когда нет задачи в работе. -->
+        <div id="chat-active-task" class="chat-active-task full-width" hidden>
+          <span class="activity-dot"></span>
+          <span id="chat-active-name" class="chat-active-name">—</span>
+          <span id="chat-active-timer" class="chat-active-timer">00:00:00</span>
+          <span class="chat-active-spacer"></span>
+          <button id="chat-active-next" class="chat-active-btn" title="Закончить и начать новую">↻</button>
+          <button id="chat-active-finish" class="chat-active-btn chat-active-btn-ok" title="Завершить">✓</button>
+          <button id="chat-active-stop" class="chat-active-btn chat-active-btn-stop" title="Пауза">⏹</button>
+        </div>
         <section id="emissions-panel" class="full-width">
           <h2>Substrate говорит
             <span class="muted" id="thread-meta">диалог + эмиссии в одной timeline</span>
             <span id="unread-badge" class="unread-badge" hidden title="новые эмиссии">0</span>
             <button id="emissions-mark-seen" class="icon-btn" title="Отметить прочитанным">✓</button>
           </h2>
-          <!-- Active-task mini-panel — persistent while working, visible
-               в чате. Mirror of activity-bar runner (V1 chat-active-task). -->
-          <div id="chat-active-task" class="chat-active-task" hidden>
-            <span class="activity-dot"></span>
-            <span id="chat-active-name" class="chat-active-name">—</span>
-            <span id="chat-active-timer" class="chat-active-timer">00:00:00</span>
-            <span class="chat-active-spacer"></span>
-            <button id="chat-active-next" class="chat-active-btn" title="Закончить и начать новую">↻</button>
-            <button id="chat-active-finish" class="chat-active-btn chat-active-btn-ok" title="Завершить">✓</button>
-            <button id="chat-active-stop" class="chat-active-btn chat-active-btn-stop" title="Пауза">⏹</button>
-          </div>
           <div id="chat-thread" class="chat-thread" aria-live="polite"></div>
           <!-- Pending status — sendChat() updates this slot before the
                server returns; chat-thread above refreshes когда reply
@@ -605,6 +605,23 @@
             <h2>Personality radar <span class="muted">Концептуалист↔Сенсорик · Поглощённость↔Поиск · и др.</span></h2>
             <div id="personality-scales" class="personality-scales"></div>
           </section>
+          <!-- Neurochem radar (Igor pt #5) — переехал из Metrics: твоё chem-
+               состояние vs prior, тоже «про тебя». -->
+          <section id="neurochem-radar-panel">
+            <h2>Neurochem radar <span class="muted">твоё состояние vs prior · pentagon</span></h2>
+            <svg id="neurochem-radar" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg">
+              <polygon id="radar-frame" points="" fill="none" stroke="#27272a" stroke-width="1"/>
+              <polygon id="radar-mid" points="" fill="none" stroke="#1a1f30" stroke-width="0.5"/>
+              <polygon id="radar-inner" points="" fill="none" stroke="#1a1f30" stroke-width="0.5"/>
+              <polygon id="radar-prior" points="" fill="rgba(34,211,238,0.08)" stroke="rgba(34,211,238,0.4)" stroke-width="1" stroke-dasharray="2,2"/>
+              <polygon id="radar-user" points="" fill="rgba(251,191,36,0.15)" stroke="#fbbf24" stroke-width="1.5"/>
+              <g id="radar-labels"></g>
+            </svg>
+            <div class="legend">
+              <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>твоё состояние</span>
+              <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>posterior μ</span>
+            </div>
+          </section>
         </div>
       </div>
       <div class="metrics-section">
@@ -746,30 +763,6 @@
       <div class="metrics-section">
         <h2 class="metrics-section-title">Substrate state <span class="muted">chem profile · posteriors · pentagon</span></h2>
         <div class="panel-grid">
-          <section id="neurochem-radar-panel">
-            <h2>Neurochem radar <span class="muted">user vs prior · pentagon</span></h2>
-            <svg id="neurochem-radar" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg">
-              <polygon id="radar-frame" points=""
-                       fill="none" stroke="#27272a" stroke-width="1"/>
-              <polygon id="radar-mid" points=""
-                       fill="none" stroke="#1a1f30" stroke-width="0.5"/>
-              <polygon id="radar-inner" points=""
-                       fill="none" stroke="#1a1f30" stroke-width="0.5"/>
-              <polygon id="radar-prior" points=""
-                       fill="rgba(34,211,238,0.08)"
-                       stroke="rgba(34,211,238,0.4)" stroke-width="1"
-                       stroke-dasharray="2,2"/>
-              <polygon id="radar-user" points=""
-                       fill="rgba(251,191,36,0.15)"
-                       stroke="#fbbf24" stroke-width="1.5"/>
-              <g id="radar-labels"></g>
-            </svg>
-            <div class="legend">
-              <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>user state</span>
-              <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>posterior μ</span>
-            </div>
-          </section>
-
           <section id="chem-panel">
             <h2>Chem axes</h2>
             <div id="chem-bars"></div>
