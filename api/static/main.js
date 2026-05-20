@@ -234,6 +234,7 @@ function selectTab(name) {
   if (name === 'wave') loadWave();
   if (name === 'phase') loadPhase();
   if (name === 'metrics') loadMetrics();
+  if (name === 'settings') loadConfig();
   // Active-task runner — chat mini-panel needs refresh on Assistant tab.
   if (name === 'assistant' && typeof loadActiveTask === 'function') loadActiveTask();
 }
@@ -4769,43 +4770,9 @@ document.getElementById('chat-form').addEventListener('submit', async (e) => {
 // real BLE/sensor pipeline; scout/pump/collapse autonomous через DMN +
 // circadian triggers). Existing endpoints stay для tests / dev.
 
-function openSettings() {
-  const modal = document.getElementById('settings-modal');
-  modal.removeAttribute('hidden');
-  loadConfig();
-}
-function closeSettings() {
-  document.getElementById('settings-modal').setAttribute('hidden', '');
-}
-document.getElementById('settings-toggle').addEventListener('click', openSettings);
-
-// Engineer view toggle — surface instrumentation strip (sparkline, LLM
-// status, counts, audio/mic/wave-only). Default hidden — calm Assistant-
-// first view; click 👁 к reveal debug chrome.
-const _engToggleBtn = document.getElementById('engineer-toggle');
-if (_engToggleBtn) {
-  // Persist preference across reloads via localStorage
-  const STORAGE_KEY = 'baddle.engineerView';
-  const initial = localStorage.getItem(STORAGE_KEY) === '1';
-  const strip = document.getElementById('header-eng-strip');
-  if (initial && strip) {
-    strip.removeAttribute('hidden');
-    _engToggleBtn.classList.add('active');
-  }
-  _engToggleBtn.addEventListener('click', () => {
-    if (!strip) return;
-    const wasHidden = strip.hasAttribute('hidden');
-    if (wasHidden) {
-      strip.removeAttribute('hidden');
-      _engToggleBtn.classList.add('active');
-      localStorage.setItem(STORAGE_KEY, '1');
-    } else {
-      strip.setAttribute('hidden', '');
-      _engToggleBtn.classList.remove('active');
-      localStorage.setItem(STORAGE_KEY, '0');
-    }
-  });
-}
+// Settings — теперь вкладка (Igor pt #1), не модалка. loadConfig() запускается
+// при открытии вкладки (см. selectTab). 👁 engineer-toggle убран: инструментарий
+// (sparkline/LLM/counts/audio/mic/wave) всегда виден в Settings tab.
 
 // ── Extended-metrics modal (key-state at glance, walking-tabs alternative) ──
 
@@ -5570,12 +5537,8 @@ eventBus.on('spontaneous', (em) => {
   _lastSpontaneousAt = Date.now();
 });
 
-document.getElementById('settings-close').addEventListener('click', closeSettings);
-document.querySelector('#settings-modal .modal-backdrop')
-  .addEventListener('click', closeSettings);
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    closeSettings();
     closeWaveSearch();
     closeMetricsDetail();
   }

@@ -50,39 +50,6 @@
       <div id="strip-changes" class="strip-changes" aria-live="polite" title="что у substrate поменялось — переходы + значимые сдвиги"></div>
       <div id="strip-meta" class="strip-meta" title="голос substrate — convergence / recall / posture">◊ listening</div>
     </div>
-    <!-- Engineer panel — instrumentation behind a toggle. Default view
-         stays calm: substrate name + state caption + settings. -->
-    <div class="header-meta" id="header-eng-strip" hidden>
-      <div class="header-spark">
-        <svg id="hdr-spark" viewBox="0 0 120 24" preserveAspectRatio="none"
-             xmlns="http://www.w3.org/2000/svg">
-          <polyline id="hdr-spark-line" fill="none" stroke="#22d3ee"
-                    stroke-width="1.2"/>
-        </svg>
-        <span id="hdr-spark-label" class="muted">valence</span>
-      </div>
-      <span id="llm-status" class="status-pill status-unknown" title="LLM status">
-        <span class="status-dot"></span><span class="status-text">LLM —</span>
-      </span>
-      <span id="counts">—</span>
-      <button id="audio-toggle" class="icon-btn audio-btn" title="Услышать substrate (Web Audio)">
-        <span id="audio-icon" class="audio-icon">🔇</span>
-      </button>
-      <input id="audio-volume" type="range" min="0" max="100" value="20"
-             class="audio-volume" title="Master громкость" />
-      <button id="mic-toggle" class="icon-btn mic-btn" title="Передать звук микрофона substrate">
-        <span id="mic-icon" class="mic-icon">🎙</span>
-        <span id="mic-vu" class="mic-vu" hidden></span>
-      </button>
-      <button id="wave-only-toggle" class="icon-btn wave-only-btn"
-              title="Волновой режим: substrate отвечает только resonance retrieval, без LLM">
-        <span class="wave-only-icon">🌊</span>
-      </button>
-    </div>
-    <div class="header-actions">
-      <button id="engineer-toggle" class="icon-btn" title="Engineer view — показать sparkline, LLM статус, audio/mic">👁</button>
-      <button id="settings-toggle" class="icon-btn" title="Settings">⚙</button>
-    </div>
   </header>
 
   <!-- All substrate state chips moved к substrate-strip (where/pull/how
@@ -95,6 +62,7 @@
     <button class="tab" data-tab="wave">Wave</button>
     <button class="tab" data-tab="phase">Phase</button>
     <button class="tab" data-tab="metrics">Metrics</button>
+    <button class="tab" data-tab="settings">Settings</button>
   </nav>
 
   <!-- Extended-metrics modal — alternative к Metrics tab walking.
@@ -217,130 +185,6 @@
       </div>
       <div id="wave-search-body" class="wave-search-body" style="padding:8px 12px 16px;max-height:60vh;overflow-y:auto">
         <div class="muted" style="padding:12px">Загружаем…</div>
-      </div>
-    </div>
-  </div>
-
-  <div id="settings-modal" class="modal" hidden>
-    <div class="modal-backdrop"></div>
-    <div class="modal-card">
-      <div class="modal-header">
-        <h2>Settings</h2>
-        <button id="settings-close" class="icon-btn" title="Close">✕</button>
-      </div>
-      <div class="settings-section">
-        <h3>LLM</h3>
-        <div class="settings-grid">
-          <label>URL
-            <input id="cfg-url" type="text" placeholder="http://localhost:1234">
-          </label>
-          <label>API key
-            <input id="cfg-key" type="password" placeholder="sk-...">
-          </label>
-          <div class="load-row">
-            <button id="cfg-load-llm" class="load-btn" type="button">Load models</button>
-            <span id="cfg-load-llm-status" class="muted"></span>
-          </div>
-          <label>Model
-            <select id="cfg-model-select">
-              <option value="">— select after load —</option>
-            </select>
-          </label>
-        </div>
-      </div>
-      <div class="settings-section">
-        <h3>Embedding</h3>
-        <div class="settings-grid">
-          <div class="load-row">
-            <button id="cfg-load-embed" class="load-btn" type="button">Load presets</button>
-            <span id="cfg-load-embed-status" class="muted"></span>
-          </div>
-          <label>Model
-            <select id="cfg-embed-select">
-              <option value="">— select after load —</option>
-            </select>
-          </label>
-          <p class="hint muted">sentence-transformers preset. Changing
-            reloads encoder (≥10s download если новая модель).</p>
-        </div>
-      </div>
-      <div class="settings-section">
-        <h3>Аудио каналы</h3>
-        <div id="audio-mixer-inline" class="audio-mixer-inline">
-          <div class="mixer-row">
-            <span class="mixer-label">гул</span>
-            <input id="audio-ch-voices" type="range" min="0" max="100" value="45" />
-          </div>
-          <div class="mixer-row">
-            <span class="mixer-label">голос</span>
-            <input id="audio-ch-events" type="range" min="0" max="100" value="85" />
-          </div>
-          <div class="mixer-row">
-            <span class="mixer-label">дыхание</span>
-            <input id="audio-ch-breath" type="range" min="0" max="100" value="50" />
-          </div>
-        </div>
-      </div>
-      <div class="settings-section">
-        <h3>Состояние</h3>
-        <div class="settings-actions">
-          <button id="save-soul" class="util-btn" type="button" title="Сохранить состояние сейчас (auto-save also runs в background)">
-            <span class="save-icon">💾</span> Сохранить
-            <span id="save-status" class="muted save-status">—</span>
-          </button>
-          <button id="memory-clear" class="util-btn" type="button" title="Очистить phase memory — substrate начинает слушать с чистого листа">
-            🗑 Очистить память
-          </button>
-          <a href="/about" class="util-btn" style="text-decoration:none" title="Как устроен Baddle">
-            ? О Baddle
-          </a>
-        </div>
-      </div>
-
-      <div class="settings-section">
-        <h3>Как это работает</h3>
-        <div class="arch-body">
-          <p class="arch-tagline">
-            <strong>Substrate — не модель и не сервис. Волновой организм, живущий в твоей машине.</strong>
-            Слой контекста между тобой и любой LLM (или без неё).
-          </p>
-          <pre class="arch-flow">
-  ты ──► substrate ──► LLM ──► substrate ──► ты
-печать   слушает      stateless  стампит        видишь
-ритм     ритмом+       инференс   отпечаток      резонанс
-         памятью                  в графе</pre>
-          <div class="arch-principles">
-            <div class="arch-principle">
-              <span class="arch-num">1</span>
-              <div>
-                <strong>Substrate помнит. Модель не помнит.</strong>
-                <span class="muted">Контекст живёт здесь, не в облаке. LLM — сменяемая stateless библиотека.</span>
-              </div>
-            </div>
-            <div class="arch-principle">
-              <span class="arch-num">2</span>
-              <div>
-                <strong>Паттерн через волну, не через профиль.</strong>
-                <span class="muted">Substrate накапливает тебя через фазовые отпечатки печати, темпа, выбора слов — kernel banks растут от использования.</span>
-              </div>
-            </div>
-            <div class="arch-principle">
-              <span class="arch-num">3</span>
-              <div>
-                <strong>Локально. Без облака. Любая модель в конфиге.</strong>
-                <span class="muted">Запускается на твоей машине. Vendor lock-in нулевой — настройки → URL/key/model.</span>
-              </div>
-            </div>
-          </div>
-          <p class="arch-deep muted">
-            Глубже: <code>docs/paradigm.md</code> · <code>docs/substrate-now.md</code> · <code>docs/diffusion-paradigm.md</code>
-          </p>
-        </div>
-      </div>
-
-      <div class="settings-footer">
-        <span id="cfg-status" class="muted"></span>
-        <button id="cfg-save">Save</button>
       </div>
     </div>
   </div>
@@ -1041,6 +885,151 @@
         </div>
       </div>
       </details>
+    </section>
+
+    <!-- ── Settings tab (Igor pt #1) — была модалка ⚙ + инженерный 👁-strip,
+         теперь отдельная вкладка. IDs сохранены → вся логика работает. -->
+    <section class="tab-content" data-tab="settings" hidden>
+      <div class="settings-section">
+        <h3>Инструменты <span class="muted">было за 👁 в header</span></h3>
+        <div class="header-meta header-meta-inline" id="header-eng-strip">
+          <div class="header-spark">
+            <svg id="hdr-spark" viewBox="0 0 120 24" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+              <polyline id="hdr-spark-line" fill="none" stroke="#22d3ee" stroke-width="1.2"/>
+            </svg>
+            <span id="hdr-spark-label" class="muted">valence</span>
+          </div>
+          <span id="llm-status" class="status-pill status-unknown" title="LLM status">
+            <span class="status-dot"></span><span class="status-text">LLM —</span>
+          </span>
+          <span id="counts">—</span>
+          <button id="audio-toggle" class="icon-btn audio-btn" title="Услышать substrate (Web Audio)">
+            <span id="audio-icon" class="audio-icon">🔇</span>
+          </button>
+          <input id="audio-volume" type="range" min="0" max="100" value="20" class="audio-volume" title="Master громкость" />
+          <button id="mic-toggle" class="icon-btn mic-btn" title="Передать звук микрофона substrate">
+            <span id="mic-icon" class="mic-icon">🎙</span>
+            <span id="mic-vu" class="mic-vu" hidden></span>
+          </button>
+          <button id="wave-only-toggle" class="icon-btn wave-only-btn" title="Волновой режим: substrate отвечает только resonance retrieval, без LLM">
+            <span class="wave-only-icon">🌊</span>
+          </button>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h3>LLM</h3>
+        <div class="settings-grid">
+          <label>URL
+            <input id="cfg-url" type="text" placeholder="http://localhost:1234">
+          </label>
+          <label>API key
+            <input id="cfg-key" type="password" placeholder="sk-...">
+          </label>
+          <div class="load-row">
+            <button id="cfg-load-llm" class="load-btn" type="button">Load models</button>
+            <span id="cfg-load-llm-status" class="muted"></span>
+          </div>
+          <label>Model
+            <select id="cfg-model-select">
+              <option value="">— select after load —</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h3>Embedding</h3>
+        <div class="settings-grid">
+          <div class="load-row">
+            <button id="cfg-load-embed" class="load-btn" type="button">Load presets</button>
+            <span id="cfg-load-embed-status" class="muted"></span>
+          </div>
+          <label>Model
+            <select id="cfg-embed-select">
+              <option value="">— select after load —</option>
+            </select>
+          </label>
+          <p class="hint muted">sentence-transformers preset. Changing
+            reloads encoder (≥10s download если новая модель).</p>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h3>Аудио каналы</h3>
+        <div id="audio-mixer-inline" class="audio-mixer-inline">
+          <div class="mixer-row">
+            <span class="mixer-label">гул</span>
+            <input id="audio-ch-voices" type="range" min="0" max="100" value="45" />
+          </div>
+          <div class="mixer-row">
+            <span class="mixer-label">голос</span>
+            <input id="audio-ch-events" type="range" min="0" max="100" value="85" />
+          </div>
+          <div class="mixer-row">
+            <span class="mixer-label">дыхание</span>
+            <input id="audio-ch-breath" type="range" min="0" max="100" value="50" />
+          </div>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h3>Состояние</h3>
+        <div class="settings-actions">
+          <button id="save-soul" class="util-btn" type="button" title="Сохранить состояние сейчас (auto-save also runs в background)">
+            <span class="save-icon">💾</span> Сохранить
+            <span id="save-status" class="muted save-status">—</span>
+          </button>
+          <button id="memory-clear" class="util-btn" type="button" title="Очистить phase memory — substrate начинает слушать с чистого листа">
+            🗑 Очистить память
+          </button>
+          <a href="/about" class="util-btn" style="text-decoration:none" title="Как устроен Baddle">
+            ? О Baddle
+          </a>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <h3>Как это работает</h3>
+        <div class="arch-body">
+          <p class="arch-tagline">
+            <strong>Substrate — не модель и не сервис. Волновой организм, живущий в твоей машине.</strong>
+            Слой контекста между тобой и любой LLM (или без неё).
+          </p>
+          <pre class="arch-flow">
+  ты ──► substrate ──► LLM ──► substrate ──► ты
+печать   слушает      stateless  стампит        видишь
+ритм     ритмом+       инференс   отпечаток      резонанс
+         памятью                  в графе</pre>
+          <div class="arch-principles">
+            <div class="arch-principle">
+              <span class="arch-num">1</span>
+              <div>
+                <strong>Substrate помнит. Модель не помнит.</strong>
+                <span class="muted">Контекст живёт здесь, не в облаке. LLM — сменяемая stateless библиотека.</span>
+              </div>
+            </div>
+            <div class="arch-principle">
+              <span class="arch-num">2</span>
+              <div>
+                <strong>Паттерн через волну, не через профиль.</strong>
+                <span class="muted">Substrate накапливает тебя через фазовые отпечатки печати, темпа, выбора слов — kernel banks растут от использования.</span>
+              </div>
+            </div>
+            <div class="arch-principle">
+              <span class="arch-num">3</span>
+              <div>
+                <strong>Локально. Без облака. Любая модель в конфиге.</strong>
+                <span class="muted">Запускается на твоей машине. Vendor lock-in нулевой — настройки → URL/key/model.</span>
+              </div>
+            </div>
+          </div>
+          <p class="arch-deep muted">
+            Глубже: <code>docs/paradigm.md</code> · <code>docs/substrate-now.md</code> · <code>docs/diffusion-paradigm.md</code>
+          </p>
+        </div>
+      </div>
+
+      <div class="settings-footer">
+        <span id="cfg-status" class="muted"></span>
+        <button id="cfg-save">Save</button>
+      </div>
     </section>
   </main>
 </div>
