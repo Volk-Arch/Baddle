@@ -20,6 +20,7 @@
   --shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
+html { height: 100%; }
 body {
   font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
   background:
@@ -31,9 +32,20 @@ body {
   padding: 14px 18px;
   font-size: 13px;
   line-height: 1.5;
+  height: 100%;
 }
 
-#app { max-width: 1320px; margin: 0 auto; }
+/* App = viewport-height flex column (Igor — chat-app layout). Header + nav
+   фиксируются сверху, main скроллится внутри. Assistant растягивает чат на
+   всю высоту, ввод прикреплён к низу. */
+#app {
+  max-width: 1320px;
+  margin: 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
 
 /* ── Header ─────────────────────────────────────────────────────────── */
 
@@ -1793,7 +1805,7 @@ button:disabled {
 
 /* ── Main: tab-content holds a panel-grid ───────────────────────────── */
 
-main { display: block; }
+main { display: block; flex: 1; min-height: 0; overflow-y: auto; }
 main > section { background: transparent; border: none; padding: 0; }
 main > section:hover { border: none; }
 
@@ -3497,6 +3509,34 @@ main > section:hover { border: none; }
   padding: 4px 2px;
   scroll-behavior: smooth;
 }
+
+/* Assistant chat-app layout (Igor) — ввод прикреплён к низу, «Substrate
+   говорит» растянут на всю доступную высоту. :not([hidden]) обязательно —
+   иначе display:flex перебил бы переключение вкладок (атрибут hidden). */
+.tab-content[data-tab="assistant"]:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.tab-content[data-tab="assistant"] .panel-grid {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.tab-content[data-tab="assistant"] #emissions-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tab-content[data-tab="assistant"] #chat-thread {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+.tab-content[data-tab="assistant"] #input-panel { flex: none; }
 .thread-bubble {
   max-width: 86%;
   padding: 4px 10px;
