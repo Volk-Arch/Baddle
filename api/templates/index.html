@@ -788,35 +788,14 @@
          dividers, NOT one flat panel-grid. The 6 diagnostic chips moved
          from header chip-strip to the «Key state» section at top. -->
     <section class="tab-content" data-tab="metrics" hidden>
-      <div class="metrics-section">
-        <h2 class="metrics-section-title">Metrics tree <span class="muted">primary state + derived projections · 10 themed groups · live values</span></h2>
-        <div class="panel-grid">
-          <section id="metrics-tree-panel" class="full-width">
-            <div id="metrics-tree" class="metrics-tree"></div>
-          </section>
-        </div>
-      </div>
+      <!-- 3 темы вместо 12 секций (Igor pt #8 metrics redistribution):
+           Время (динамика) · Тело (снимок) · Под капотом (механика, свёрнуто).
+           Дедуп — каждая метрика живёт один раз; голые числа → значение +
+           band + sparkline + человеческая RU-подпись. -->
 
-      <div class="metrics-section">
-        <h2 class="metrics-section-title">Key state <span class="muted">diagnostic chips · cause-of-now</span></h2>
-        <div class="panel-grid">
-          <section id="key-state-panel" class="full-width">
-            <div class="chips-strip key-chips">
-              <span class="chip" id="chip-origin" data-chip="origin" title="last update source">—</span>
-              <span class="chip" id="chip-horizon" data-chip="horizon" title="most-deviated axis">—</span>
-              <span class="chip" id="chip-curiosity" data-chip="curiosity" title="explore drive: posterior variance + idle + PE plateau">—</span>
-              <span class="chip" id="chip-pattern-health" data-chip="pattern_health" title="pattern_health = balance × movement × moderation. Hebbian lr scaled by this">—</span>
-              <span class="chip" id="chip-success-rate" data-chip="success_rate" title="goal completion rate · self-evaluation metric (Layer 4)">—</span>
-              <span class="chip capacity-chip" id="chip-capacity" title="capacity pressure — phys / affect / cogn (task-gate headroom)">
-                <span class="cap-dot" data-contour="phys"></span>
-                <span class="cap-dot" data-contour="affect"></span>
-                <span class="cap-dot" data-contour="cogload"></span>
-              </span>
-            </div>
-          </section>
-        </div>
-      </div>
-
+      <!-- ⏱ ВРЕМЯ — куда движется (dynamics-first). -->
+      <details class="metrics-theme" open>
+        <summary class="metrics-theme-title">⏱ Время <span class="muted">куда движется — динамика во времени</span></summary>
       <div class="metrics-section">
         <h2 class="metrics-section-title">Free energy &amp; sync <span class="muted">F · PE trajectory · balance</span></h2>
         <div class="panel-grid">
@@ -892,6 +871,19 @@
               <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>coherence</span>
               <span class="legend-item"><span class="dot" style="background:#16a34a"></span>valence</span>
             </div>
+          </section>
+        </div>
+      </div>
+      </details>
+
+      <!-- ◊ ТЕЛО — что сейчас (снимок + спарклайны). -->
+      <details class="metrics-theme" open>
+        <summary class="metrics-theme-title">◊ Тело <span class="muted">что сейчас — снимок состояния + спарклайны</span></summary>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Дерево метрик <span class="muted">все метрики · 11 тем · значение + band + спарклайн</span></h2>
+        <div class="panel-grid">
+          <section id="metrics-tree-panel" class="full-width">
+            <div id="metrics-tree" class="metrics-tree"></div>
           </section>
         </div>
       </div>
@@ -975,7 +967,11 @@
           </section>
         </div>
       </div>
+      </details>
 
+      <!-- ⚙ ПОД КАПОТОМ — механика (collapsed, для разработчика). -->
+      <details class="metrics-theme">
+        <summary class="metrics-theme-title">⚙ Под капотом <span class="muted">механика — свёрнуто, для разработчика</span></summary>
       <div class="metrics-section">
         <h2 class="metrics-section-title">Cognition <span class="muted">System 1 / System 2 load · stuck detector</span></h2>
         <div class="panel-grid">
@@ -1042,6 +1038,7 @@
           </section>
         </div>
       </div>
+      </details>
     </section>
   </main>
 </div>

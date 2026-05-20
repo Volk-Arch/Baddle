@@ -2150,33 +2150,41 @@ function renderStatTiles(elId, rows) {
 // Each field can specify `range: {ok: [lo, hi]}` — value inside = green, outside = warn.
 // Multi-axis fmts like `pressure` apply ranges per-component.
 const DOMAINS_TREE = [
+  // ── САМОЧУВСТВИЕ — substrate's own energy / mood / profile. Chunk 1 убрал
+  //    эти чипы с главной → канонично живут здесь (dotted keys → autonomous_life). ──
+  {id: 'wellbeing', label: 'Самочувствие', hint: 'энергия · настроение · профиль', open: true, fields: [
+    {key: 'autonomous_life.energy', ru: 'энергия', fmt: 'fix2', range: {ok: [0.3, 1.0]}, spark: true},
+    {key: 'autonomous_life.valence', ru: 'настроение', fmt: 'fix2', range: {ok: [-0.2, 1.0]}, spark: true},
+    {key: 'autonomous_life.profile', ru: 'профиль (DA×5HT)', fmt: 'label_ru'},
+    {key: 'autonomous_life.russell', ru: 'эмоция (Russell)', fmt: 'label_ru'},
+  ]},
   // ── VITALS — glance-level «is substrate healthy?» (open by default) ──
-  {id: 'vitals', label: 'Vitals', hint: 'substrate health at a glance', open: true, fields: [
-    {key: 'named_state', fmt: 'str'},
-    {key: 'named_state_proximities', fmt: 'histogram'},
-    {key: 'sync_regime', fmt: 'str'},
-    {key: 'dominant_loop', fmt: 'str'},
-    {key: 'loop_activations', fmt: 'histogram'},
-    {key: 'balance', fmt: 'fix3', range: {ok: [0.5, 1.5]}, spark: true},
-    {key: 'coherence_R', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spark: true},
-    {key: 'pattern_health', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spark: true},
-    {key: 'q_factor', fmt: 'fix3', range: {ok: [0.2, 1.0]}, spark: true},
-    {key: 'capacity_pressure', fmt: 'pressure', range: {ok: [0.0, 0.4], warnHigh: 0.7}},
+  {id: 'vitals', label: 'Здоровье', hint: 'substrate health at a glance', open: true, fields: [
+    {key: 'named_state', ru: 'состояние', fmt: 'str'},
+    {key: 'named_state_proximities', ru: 'смесь состояний', fmt: 'histogram'},
+    {key: 'sync_regime', ru: 'режим', fmt: 'str'},
+    {key: 'dominant_loop', ru: 'ведущий контур', fmt: 'str'},
+    {key: 'loop_activations', ru: 'активация контуров', fmt: 'histogram'},
+    {key: 'balance', ru: 'баланс', fmt: 'fix3', range: {ok: [0.5, 1.5]}, spark: true},
+    {key: 'coherence_R', ru: 'когерентность', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spark: true},
+    {key: 'pattern_health', ru: 'здоровье паттернов', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spark: true},
+    {key: 'q_factor', ru: 'Q-фактор', fmt: 'fix3', range: {ok: [0.2, 1.0]}, spark: true},
+    {key: 'capacity_pressure', ru: 'ёмкость', fmt: 'pressure', range: {ok: [0.0, 0.4], warnHigh: 0.7}},
   ]},
   // ── STATE — what substrate looks like right now (open by default) ──
-  {id: 'state', label: 'State', hint: 'chem profile + activity + cortical', open: true, fields: [
-    {key: 'chem', fmt: 'vec', labels: ['gain', 'hyst', 'aper', 'plast', 'damp']},
-    {key: 'activity_zone', fmt: 'str'},
-    {key: 'frequency_regime', fmt: 'str'},
-    {key: 'cortical', fmt: 'cortical'},
-    {key: 'clock', fmt: 'clock'},
+  {id: 'state', label: 'Профиль тела', hint: 'chem profile + activity + cortical', open: true, fields: [
+    {key: 'chem', ru: 'нейрохимия', fmt: 'vec', labels: ['gain', 'hyst', 'aper', 'plast', 'damp']},
+    {key: 'activity_zone', ru: 'зона нагрузки', fmt: 'str'},
+    {key: 'frequency_regime', ru: 'ритм (HRV)', fmt: 'str'},
+    {key: 'cortical', ru: 'кортекс', fmt: 'cortical'},
+    {key: 'clock', ru: 'часы', fmt: 'clock'},
   ]},
   // ── ACTIVITY — what's happening (open by default) ──
-  {id: 'activity', label: 'Activity', hint: 'recent events + curiosity + antenna', open: true, fields: [
-    {key: 'recent_events', fmt: 'count'},
-    {key: 'recent_interventions', fmt: 'count'},
-    {key: 'curiosity', fmt: 'curiosity'},
-    {key: 'antenna', fmt: 'antenna'},
+  {id: 'activity', label: 'Что происходит', hint: 'recent events + curiosity + antenna', open: true, fields: [
+    {key: 'recent_events', ru: 'события', fmt: 'count'},
+    {key: 'recent_interventions', ru: 'вмешательства', fmt: 'count'},
+    {key: 'curiosity', ru: 'любопытство', fmt: 'curiosity'},
+    {key: 'antenna', ru: 'антенна', fmt: 'antenna'},
   ]},
   // ── PERSONALITY — own widget, count only here ──
   {id: 'personality', label: 'Personality radar', hint: '6 bipolar axes (own widget)', fields: [
@@ -2239,9 +2247,16 @@ function _mtreeFormat(val, fmt, labels) {
   switch (fmt) {
     case 'int':  return String(Math.round(val));
     case 'fix1': return Number(val).toFixed(1);
+    case 'fix2': return Number(val).toFixed(2);
     case 'fix3': return Number(val).toFixed(3);
     case 'str':  return String(val);
     case 'bool': return val ? 'true' : 'false';
+    case 'label_ru':
+      // profile / russell objects → their Russian label + a hint detail.
+      if (!val || typeof val !== 'object') return '—';
+      if (val.profile_label_ru) return `${val.profile_label_ru} · ${val.da_band}DA·${val._5ht_band}5HT`;
+      if (val.label_ru) return `${val.label_ru} · V${(+val.valence).toFixed(2)} A${(+val.arousal).toFixed(2)}`;
+      return '—';
     case 'shifts': {
       // coupling_top_shifts — list of {pair, delta, direction}.
       if (!Array.isArray(val) || val.length === 0) return '— (no learning yet)';
@@ -2487,7 +2502,8 @@ function _mtreeBuildOnce() {
     for (const f of domain.fields) {
       const key = document.createElement('div');
       key.className = 'mtree-key';
-      key.textContent = f.key;
+      key.textContent = f.ru || f.key;
+      key.title = f.key;  // raw key on hover — devs keep the canonical name
       const val = document.createElement('div');
       const isObj = f.fmt === 'obj' || f.fmt === 'objNullable';
       val.className = 'mtree-val' + (isObj ? ' is-obj' : '') + (f.spark ? ' has-spark' : '');
@@ -2524,7 +2540,10 @@ function renderMetricsTree(s) {
     const fmt = el.dataset.fmt;
     const domain = el.dataset.domain;
     const labels = el.dataset.labels ? el.dataset.labels.split(',') : null;
-    const raw = s[key];
+    // Dotted keys (e.g. «autonomous_life.energy») resolve into nested state.
+    const raw = key.indexOf('.') >= 0
+      ? key.split('.').reduce((o, k) => (o == null ? o : o[k]), s)
+      : s[key];
     let next = _mtreeFormat(raw, fmt, labels);
     const cfg = _MTREE_FIELD_CONFIG[`${domain}::${key}`];
     // Push numeric history once — both spread + sparkline read it.

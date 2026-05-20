@@ -625,6 +625,51 @@ h2 {
   padding: 4px 0;
 }
 
+/* ── Metrics themes (Igor pt #8) — 3 collapsible super-groups: Время /
+   Тело / Под капотом. Wrap the metrics-sections; native <details>. */
+.metrics-theme {
+  margin-bottom: 22px;
+  border: 1px solid var(--border, #27272a);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.012);
+  overflow: hidden;
+}
+.metrics-theme > .metrics-theme-title {
+  cursor: pointer;
+  list-style: none;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--text, #e4e4e7);
+  padding: 13px 16px;
+  background: rgba(255, 255, 255, 0.025);
+  user-select: none;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.metrics-theme > .metrics-theme-title::-webkit-details-marker { display: none; }
+.metrics-theme > .metrics-theme-title::before {
+  content: '▸';
+  font-size: 11px;
+  opacity: 0.6;
+  transition: transform 0.15s ease;
+}
+.metrics-theme[open] > .metrics-theme-title::before { transform: rotate(90deg); }
+.metrics-theme > .metrics-theme-title .muted {
+  font-weight: 400;
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0.2px;
+}
+.metrics-theme[open] > .metrics-theme-title {
+  border-bottom: 1px solid var(--border, #27272a);
+}
+.metrics-theme .metrics-section { margin: 0; padding: 14px 16px; border-top: none; }
+.metrics-theme .metrics-section + .metrics-section {
+  border-top: 1px solid var(--border, #27272a);
+}
+
 /* ── Wave events ────────────────────────────────────────────────────── */
 
 #events-list {
