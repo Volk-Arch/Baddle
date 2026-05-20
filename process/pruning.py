@@ -58,12 +58,22 @@ DECAYABLE_TYPES = frozenset({
     "hypothesis",
     "baddle_response",
     "wave_response",
-    "scout_thought",
-    "pump_node",
+    "scout_seed",       # renamed (был "scout_thought" — отстал от scout.py)
+    "pump_thought",     # renamed (был "pump_node" — отстал от pump.py)
+    "bridge",           # pump bridge-узлы
     "book_text",
+    "synthesis",        # thought_tools / cognitive_engine / dialectic
+    "elaboration",      # thought_tools
+    "thesis",           # thought_tools dialectic
+    "antithesis",       # thought_tools dialectic
+    "consolidated",     # nightly consolidation
+    "raw_idea",         # idea_pool seeds
+    "meta_reflection",  # substrate self-reflection (Igor: пусть выцветает)
 })
-"""Nodes that participate in decay/prune. User input + goals + briefings +
-actions/outcomes are sacred — never decay/prune."""
+"""Nodes that participate in decay/prune — производные мыслительные артефакты
+(LLM-generated). User input + goals + tasks + briefings + actions/outcomes/
+facts — sacred (PROTECTOR_TYPES), never decay/prune. Список синхронизирован
+с реальными node_type (audit 2026-05-20 — таблица отставала от переименований)."""
 
 PROTECTOR_TYPES = frozenset({
     "goal",

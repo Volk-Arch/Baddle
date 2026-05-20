@@ -33,7 +33,7 @@ if TYPE_CHECKING:  # pragma: no cover
 # outcome / signal still excluded — those are inputs / metadata, not
 # substrate's voice.
 EMISSION_GRAPH_TYPES: dict[str, str] = {
-    "scout_thought": "scout",
+    "scout_seed": "scout",      # был "scout_thought" — отстал от scout.py (Igor: вернуть в ленту)
     "pump_thought": "pump",
     "consolidated": "collapse",
     "rem_emotional": "rem",
