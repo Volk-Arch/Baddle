@@ -63,6 +63,7 @@
     <button class="tab" data-tab="wave">Wave</button>
     <button class="tab" data-tab="phase">Зеркало</button>
     <button class="tab" data-tab="metrics">Metrics</button>
+    <button class="tab" data-tab="journal">Журнал</button>
     <button class="tab" data-tab="settings">Settings</button>
   </nav>
 
@@ -240,16 +241,6 @@
             ◊ Режимы мышления
           </button>
         </section>
-
-        <details id="recall-panel" class="full-width">
-          <summary>Узнавания substrate <span class="muted" id="recall-meta">past text re-surfaces при phase-match — узнавания, не мысли</span></summary>
-          <ul id="recall-list" class="recall-list"></ul>
-        </details>
-
-        <details id="thinking-panel" class="full-width">
-          <summary>События substrate <span class="muted">метаболика: режим переходы, S1/S2, intervention сигналы</span></summary>
-          <ul id="thinking-stream"></ul>
-        </details>
 
 
         <section id="drafts-panel" class="full-width" hidden>
@@ -1037,6 +1028,27 @@
       <div class="settings-footer">
         <span id="cfg-status" class="muted"></span>
         <button id="cfg-save">Save</button>
+      </div>
+    </section>
+
+    <!-- ── Журнал tab (Igor pt #6,7) — узнавания + события substrate, редко
+         открываемые логи, убраны с Assistant сюда. -->
+    <section class="tab-content" data-tab="journal" hidden>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Узнавания <span class="muted" id="recall-meta">past text re-surfaces при phase-match — узнавания, не мысли</span></h2>
+        <div class="panel-grid">
+          <section id="recall-panel" class="full-width">
+            <ul id="recall-list" class="recall-list"></ul>
+          </section>
+        </div>
+      </div>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">События substrate <span class="muted">метаболика: режим переходы, S1/S2, intervention сигналы</span></h2>
+        <div class="panel-grid">
+          <section id="thinking-panel" class="full-width">
+            <ul id="thinking-stream"></ul>
+          </section>
+        </div>
       </div>
     </section>
   </main>
