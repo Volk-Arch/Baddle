@@ -1874,6 +1874,27 @@ def api_tasks_capacity(task_id: int):
     return jsonify(rt.task_capacity_check_for_task(task_id))
 
 
+@app.route("/api/events/history", methods=["GET"])
+def api_events_history():
+    """Compressed daily event summaries — substrate's «week+ event history»
+    (event_compressor cold tier). Hot _recent_events buffer caps ~100, this
+    surfaces the folded older history.
+
+    Query: ?days=<1..60> (default 7).
+    Returns {days: <window>, entries: [{date, events_total, events_by_kind,
+    coherence_mean, interventions_total, interventions_by_reason,
+    notable: [...]}, ...]}.
+    """
+    rt = get_runtime()
+    days_raw = request.args.get("days", "7")
+    try:
+        days = max(1, min(60, int(days_raw)))
+    except ValueError:
+        days = 7
+    entries = rt.event_compressor.recent_days(days=days)
+    return jsonify({"days": days, "entries": entries})
+
+
 @app.route("/api/substrate/daily-trends", methods=["GET"])
 def api_substrate_daily_trends():
     """Substrate's chem-axis trajectory over days (Chunk 12). Walks

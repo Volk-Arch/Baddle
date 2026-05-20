@@ -19,6 +19,7 @@ from core.action_log import ActionLog
 from core.category_calibration import CategoryCalibration
 from core.category_readiness import CategoryReadiness
 from core.daily_chem_log import DailyChemLog
+from core.event_compressor import EventCompressor
 from core.char_encoder import CharEncoder
 from core.diffusion_dynamics import total_inhibition
 from core.main_loop import MainLoop
@@ -161,6 +162,9 @@ class Runtime:
         # Runtime.tick, finalized at midnight rollover. Persisted в bundle.
         self.daily_chem_log = DailyChemLog()
         self._daily_chem_sample_every_n_ticks = 50
+        # Event compressor (cold tier) — folds evicted _recent_events +
+        # _recent_interventions into per-day summaries for week+ retention.
+        self.event_compressor = EventCompressor()
         # Goal-driven mood modulation recompute interval (paradigm decision
         # #3) — walks graph nodes так каждые 100 ticks достаточно.
         self._goal_mood_recompute_every_n_ticks = 100
@@ -429,6 +433,7 @@ class Runtime:
             "category_calibration": self.category_calibration.to_dict(),
             "category_readiness": self.category_readiness.to_dict(),
             "daily_chem_log": self.daily_chem_log.to_dict(),
+            "event_compressor": self.event_compressor.to_dict(),
             "last_user_activity_ts": float(self._last_user_activity_ts),
             "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
             "char_encoder": self.char_encoder.to_dict(),
@@ -521,6 +526,9 @@ class Runtime:
         self.daily_chem_log = DailyChemLog.from_dict(
             data.get("daily_chem_log", {})
         )
+        self.event_compressor = EventCompressor.from_dict(
+            data.get("event_compressor", {})
+        )
         try:
             self._last_user_activity_ts = float(
                 data.get("last_user_activity_ts") or 0.0,
@@ -586,6 +594,7 @@ class Runtime:
         self.category_calibration = CategoryCalibration()
         self.category_readiness = CategoryReadiness()
         self.daily_chem_log = DailyChemLog()
+        self.event_compressor = EventCompressor()
         self.hrv_surprise_tracker = HrvSurpriseTracker()
         # focus_residue retired 2026-05-18.
         self._last_hrv_snapshot_ts = -float("inf")
@@ -1132,10 +1141,23 @@ class Runtime:
                         for name, p in self.substrate.posteriors.items()
                     },
                 })
+            # Two-tier event history (event_compressor) — fold evicted hot-
+            # buffer entries into per-day cold summaries before dropping, so
+            # week+ history survives. Fold-date = wall-clock at eviction.
             if len(self._recent_events) > 100:
+                evicted = self._recent_events[:-100]
                 self._recent_events = self._recent_events[-100:]
+                try:
+                    self.event_compressor.fold_events(evicted)
+                except Exception:
+                    pass
             if len(self._recent_interventions) > 50:
+                evicted_itv = self._recent_interventions[:-50]
                 self._recent_interventions = self._recent_interventions[-50:]
+                try:
+                    self.event_compressor.fold_interventions(evicted_itv)
+                except Exception:
+                    pass
 
             # Periodic spontaneous recall check — emit event if fires.
             # Avoids frontend 2s polling. Cadence ~2s at 5Hz tick rate
