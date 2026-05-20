@@ -3933,6 +3933,36 @@ main > section:hover { border: none; }
   border-color: rgba(99, 160, 245, 0.50);
 }
 
+/* Modes dropdown (Igor pt #10) — V1-style меню режимов под кнопкой,
+   раскрывается вверх (кнопка внизу input-панели). */
+.modes-dropdown-wrap { position: relative; display: inline-block; }
+.modes-dropdown {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  margin-bottom: 6px;
+  min-width: 250px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--bg-elev, #131724);
+  border: 1px solid var(--border, #27272a);
+  border-radius: 10px;
+  box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.45));
+  padding: 6px;
+  z-index: 50;
+}
+.modes-dropdown[hidden] { display: none; }
+.modes-menu { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.modes-menu .mode-chip {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--text, #e4e4e7);
+}
+.modes-menu .mode-chip:hover { background: rgba(255, 255, 255, 0.06); }
+
 .modes-modal-body {
   padding: 12px 16px 16px;
   max-height: 70vh;
@@ -3983,6 +4013,9 @@ main > section:hover { border: none; }
   border: 1px solid rgba(99, 160, 245, 0.25);
   border-radius: 6px; font-size: 12px;
 }
+/* Igor pt #9 — баннер «Заметил режим» висел всегда: display:flex перебивал
+   атрибут hidden. Уважаем hidden. */
+.mode-detect-banner[hidden] { display: none !important; }
 .mode-detect-label { color: #cfe2ff; }
 .mode-detect-mode { color: #fde047; font-weight: 600; }
 .mode-detect-args { font-size: 11px; }

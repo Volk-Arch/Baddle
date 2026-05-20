@@ -4023,6 +4023,8 @@ async function loadModes() {
     }).join('');
     list.querySelectorAll('.mode-chip').forEach(el => {
       el.addEventListener('click', () => {
+        const dd = document.getElementById('modes-dropdown');
+        if (dd) dd.hidden = true;  // close dropdown, open the form modal
         openModeForm(el.getAttribute('data-mode'), {});
       });
     });
@@ -4220,7 +4222,20 @@ document.addEventListener('DOMContentLoaded', () => {
   // Modal open/close wiring
   const trigger = document.getElementById('modes-trigger');
   const modalClose = document.getElementById('modes-modal-close');
-  if (trigger) trigger.addEventListener('click', openModesModal);
+  // Modes dropdown (Igor pt #10) — кнопка раскрывает меню режимов (V1-style),
+  // выбор режима → форма в modes-modal (см. loadModes click handler).
+  const modesDropdown = document.getElementById('modes-dropdown');
+  if (trigger && modesDropdown) {
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      modesDropdown.hidden = !modesDropdown.hidden;
+    });
+    document.addEventListener('click', (e) => {
+      if (!modesDropdown.hidden && !modesDropdown.contains(e.target) && e.target !== trigger) {
+        modesDropdown.hidden = true;
+      }
+    });
+  }
   if (modalClose) modalClose.addEventListener('click', closeModesModal);
   // Click backdrop к close
   const modalBackdrop = document.querySelector('#modes-modal .modal-backdrop');

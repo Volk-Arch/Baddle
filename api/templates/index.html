@@ -158,7 +158,6 @@
         <button id="modes-modal-close" class="icon-btn" title="Close">✕</button>
       </div>
       <div class="modes-modal-body">
-        <ul id="modes-list" class="tools-list tools-chips"></ul>
         <div id="mode-form" class="mode-form" hidden>
           <div class="mode-form-header">
             <h3 id="mode-form-title">—</h3>
@@ -234,12 +233,17 @@
             <button id="mode-detect-cancel" type="button" class="chip">Просто чат</button>
           </div>
           <ul id="tools-list" class="tools-list tools-chips"></ul>
-          <!-- Mode selector trigger — opens modal с 11 thinking modes
-               + dynamic form. V1-style всплывашка (Igor pt #10). -->
-          <button id="modes-trigger" type="button" class="modes-trigger"
-                  title="◊ 11 thinking modes — structured tasks">
-            ◊ Режимы мышления
-          </button>
+          <!-- Mode selector — dropdown в стиле V1 (Igor pt #10). Кнопка
+               раскрывает меню режимов; выбор → форма (modes-modal). -->
+          <div class="modes-dropdown-wrap">
+            <button id="modes-trigger" type="button" class="modes-trigger"
+                    title="◊ 11 thinking modes — structured tasks">
+              ◊ Режимы мышления ▾
+            </button>
+            <div id="modes-dropdown" class="modes-dropdown" hidden>
+              <ul id="modes-list" class="modes-menu"></ul>
+            </div>
+          </div>
         </section>
 
 
