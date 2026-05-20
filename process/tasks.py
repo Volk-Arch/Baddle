@@ -156,6 +156,7 @@ def add_task(
     interest: float | None = None,
     contours: dict | None = None,
     origin: str = ORIGIN_USER,
+    weekend_ok: bool = False,
 ) -> int:
     """Register new task node. Returns graph node id.
 
@@ -194,6 +195,7 @@ def add_task(
         "abandoned_ts": None,
         "abandon_reason": None,
         "origin": origin,
+        "weekend_ok": bool(weekend_ok),
     }
 
     # Power inputs — only seed when каller passed at least one explicitly,

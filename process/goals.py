@@ -32,6 +32,7 @@ from process.task_power import (
     estimate_task_cost,
     normalize_contours,
 )
+from process.tasks import ORIGIN_SUBSTRATE, ORIGIN_USER
 
 
 GOAL_STATUSES = ("active", "done", "missed")
@@ -148,6 +149,7 @@ def add_goal(
     schedule: str | None = None,
     polarity: str | None = None,
     category: str | None = None,
+    origin: str = ORIGIN_USER,
 ) -> int:
     """Register new goal — baddle predicts user will complete by deadline.
 
@@ -165,14 +167,20 @@ def add_goal(
         «3×/week»). Display + future scheduling hook.
     polarity: "avoid" | "prefer" for constraint — semantic of the boundary.
     category: work / health / social / learning / food (or custom).
+    origin: "user" (default) — user-set goal. "substrate" — baddle's own
+        self-set goal (recovery / curiosity arc), surfaced in its own UI
+        lane, never feeds capacity_pressure (user-state metric).
 
     Returns: graph node id.
     """
     if kind not in GOAL_KINDS:
         kind = "oneshot"
+    if origin not in (ORIGIN_USER, ORIGIN_SUBSTRATE):
+        raise ValueError(f"invalid origin: {origin!r}")
     extras: dict[str, Any] = {
         "status": "active",
         "kind": kind,
+        "origin": origin,
         "alpha": float(alpha),
         "beta": float(beta),
         "deadline_ts": deadline_ts,
@@ -202,10 +210,12 @@ def list_goals(
     status: str | None = None,
     limit: int | None = None,
     kind: str | None = None,
+    origin: str | None = None,
 ) -> list[Node]:
     """Filtered live goal nodes. status ∈ {active, done, missed} or None=all.
     kind ∈ {oneshot, recurring, constraint} or None=all (back-compat: nodes
-    без kind treated as oneshot)."""
+    без kind treated as oneshot). origin ∈ {user, substrate} or None=all
+    (back-compat: nodes без origin treated as user)."""
     out: list[Node] = []
     for n in graph.nodes:
         if n.type != "goal" or n.scope != "graph":
@@ -213,6 +223,8 @@ def list_goals(
         if status is not None and n.extras.get("status") != status:
             continue
         if kind is not None and n.extras.get("kind", "oneshot") != kind:
+            continue
+        if origin is not None and n.extras.get("origin", ORIGIN_USER) != origin:
             continue
         out.append(n)
     if limit is not None:
@@ -369,6 +381,11 @@ def check_deadlines(
         if n.type != "goal" or n.scope != "graph":
             continue
         if n.extras.get("status") != "active":
+            continue
+        # Substrate's own goals are resolved solely by maybe_resolve_own_goals
+        # (process/self_goals) — keep them out of the user-deadline auto-miss
+        # path (which also fires outcome-miss disruption).
+        if n.extras.get("origin", ORIGIN_USER) != ORIGIN_USER:
             continue
         # Recurring + constraint never auto-miss — they persist (instances /
         # violations accumulate, no terminal deadline).

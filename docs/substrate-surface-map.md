@@ -61,10 +61,9 @@ salience floor (sync_regime-driven). UI surfaces these in chat-thread
 | `antenna` | `long_period_observer.observations()` | 1.00 | Week-scale balance drift / variance shrink (1/h gated) |
 | `spontaneous` | `_recent_events[kind=='spontaneous']` | 0.90 | Z-score outlier phase memory match (~2s tick check) |
 | `collapse` | `consolidated` graph nodes | 0.85 | REM creative consolidation synthesis |
-| `rem` | `rem_emotional` + `rem_creative` graph nodes | 0.85 | 24h circadian REM cycle |
 | `draft` | `pending_json(graph)` workspace drafts | 0.80 | observation_suggestion / goal_draft (antenna or intent_router) |
 | `idea` | `raw_idea` graph nodes | 0.65 | User-seeded idea pool entries |
-| `scout` | `scout_thought` graph nodes | 0.55 | Curiosity-scout autonomous LLM probe (FLOW + idle + bandwidth) |
+| `scout` | `scout_seed` graph nodes | 0.55 | Curiosity-scout autonomous LLM probe (FLOW + idle + bandwidth) |
 | `pump` | `pump_thought` graph nodes | 0.55 | Iterative elaboration via cognitive_engine |
 
 **Salience formula:** `kind_weight × exp(−age_seconds / 3600)`.

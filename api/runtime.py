@@ -168,6 +168,10 @@ class Runtime:
         # Goal-driven mood modulation recompute interval (paradigm decision
         # #3) — walks graph nodes так каждые 100 ticks достаточно.
         self._goal_mood_recompute_every_n_ticks = 100
+        # Self-goal loop interval (process/self_goals) — substrate sets +
+        # resolves its OWN goals. Walks graph nodes; internal cooldowns make
+        # the actual set rare, so every ~600 ticks (~2min @ 5Hz) is plenty.
+        self._self_goal_check_every_n_ticks = 600
         # Mood-recovery cooldown counter (process/mood_recovery.py).
         # Transient; не persisted.
         self._last_mood_recovery_tick: int = -10**9
@@ -872,6 +876,7 @@ class Runtime:
             from process.introspection import (
                 maybe_reflect_on_4f_patterns,
                 maybe_reflect_on_habits,
+                maybe_reflect_on_day,
             )
             from process.wave_search import maybe_wave_search
             maybe_scout(self)
@@ -885,6 +890,10 @@ class Runtime:
             # (weekday × hour-of-day). 24h interval + 15-completion + 30%
             # share gates so it surfaces только real patterns.
             maybe_reflect_on_habits(self)
+            # Day journal — on evenings of low-valence days substrate writes
+            # «что за день» от своей прожитой траектории (DailyChemLog +
+            # event_compressor). Once-per-day + evening + valence gates.
+            maybe_reflect_on_day(self)
             # Daily chem aggregate sample (Chunk 12) — every Nth tick
             # push chem + energy + valence + balance к ringbuffer. Rollover
             # at midnight automatic.
@@ -913,6 +922,26 @@ class Runtime:
                 maybe_end_of_day_satisfaction(self)
             except Exception:
                 pass
+            # Self-goal loop (process/self_goals) — substrate sets + resolves
+            # its OWN goals from character-weighted drives. Resolve first
+            # (close yesterday's), then maybe set a new one. Internal
+            # cooldown/cap keep setting rare.
+            if (self.loop.tick_count
+                    % self._self_goal_check_every_n_ticks == 0):
+                try:
+                    from process.self_goals import (
+                        maybe_act_for_user,
+                        maybe_resolve_own_goals,
+                        maybe_set_own_goal,
+                    )
+                    maybe_resolve_own_goals(self)
+                    maybe_set_own_goal(self)
+                    # Assertiveness step 2 — baddle acts in the user's world
+                    # (reversible) when it senses depletion. Gated by
+                    # assertiveness (silent → out of your world).
+                    maybe_act_for_user(self)
+                except Exception:
+                    pass
 
             # HRV simulator (если enabled) — pushes RR events до tick
             self.hrv_sim.tick(self.loop.ts)
@@ -2528,15 +2557,18 @@ class Runtime:
         return submit_feedback(self, node_id, rating, note)
 
     def _update_goal_mood_modulation(self) -> None:
-        """Recompute valence bias modulation от goals state (paradigm
-        decision #3 V1 port). Writes к substrate.valence_bias_modulation;
+        """Recompute valence bias modulation — goal-state drag/lift (paradigm
+        decision #3 V1 port) PLUS attention coupling (user neglect →
+        understimulation → real mood dip, so «baddle просел из-за тебя» is
+        mechanical not narrative). Writes к substrate.valence_bias_modulation;
         main_loop reads на next step_valence call."""
         import time as _time
         from process.goals import goal_mood_modulation
+        from process.self_goals import understimulation_offset
         try:
-            self.substrate.valence_bias_modulation = goal_mood_modulation(
-                self.graph, now_ts=_time.time(),
-            )
+            mod = goal_mood_modulation(self.graph, now_ts=_time.time())
+            mod += understimulation_offset(self)
+            self.substrate.valence_bias_modulation = mod
         except Exception:
             self.substrate.valence_bias_modulation = 0.0
 

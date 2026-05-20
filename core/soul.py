@@ -68,6 +68,13 @@ class Substrate:
     # open backlog + close deadlines (substrate worried), positive когда
     # recent completions cluster. Clamped к [-0.05, +0.02] — subtle.
     valence_bias_modulation: float = 0.0
+    # Character — assertiveness ∈ [0,1]: how LOUDLY baddle's own voice pushes
+    # into the user's attention (self-goals, plan proposals, observations).
+    # Low = quiet/available-on-look; high = speaks up / argues. First manual
+    # «character» knob; the drive-mix (self_preservation/growth) stays auto-
+    # mirrored от the personality radar. Persisted. См. process/self_goals
+    # voice_level. Action-over-user-tasks is a later, separate capability.
+    assertiveness: float = 0.5
 
     @classmethod
     def fresh(
@@ -119,6 +126,7 @@ class Substrate:
             "cortical_resonator": self.cortical_resonator.to_dict(),
             "energy": self.energy,
             "valence": self.valence,
+            "assertiveness": self.assertiveness,
         }
 
     @classmethod
@@ -147,6 +155,7 @@ class Substrate:
             cortical_resonator=CorticalResonator.from_dict(d["cortical_resonator"]),
             energy=float(d.get("energy", 1.0)),
             valence=float(d.get("valence", 0.0)),
+            assertiveness=float(d.get("assertiveness", 0.5)),
         )
 
     def save(self, path: Path | str) -> None:

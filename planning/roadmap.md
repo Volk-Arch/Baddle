@@ -41,25 +41,6 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [x] **Metrics redistribution + UI consolidation** (Igor feedback #3 / pt #8
-      + follow-ups) — DONE 2026-05-20. Detail: memory
-      `project_metrics_redistribution_20260520.md` +
-      `project_ui_consolidation_20260520.md`. Что landed:
-      - **Metrics**: 12 секций → 3 темы (Время/Тело/Под капотом collapsed) +
-        дерево RU/band/spark + группа «Самочувствие» + панель **«Влияние»**
-        (driver-строки из формул + couplings). hero-строка отклонена Igor'ом
-        → вместо неё **окно изменений** на strip.
-      - **Header** = substrate-бар: avatar-glow (клик→Metrics) + named_state +
-        смена-состояния инлайн + listening. Большой strip-блок растворён.
-      - **Вкладки**: Assistant · Goals · Wave · **Зеркало** (Phase + personality
-        radar + neurochem radar) · Metrics · **Журнал** (узнавания + события) ·
-        **Settings** (V1-попапы: LLM / Аудио / Состояние).
-      - **chat-app layout** (ввод прикреплён к низу, чат на всю высоту).
-      - **Task runner V1** (play/pause/next/stop, старт из панели).
-      - Wave-quality → Wave. detail-modal удалён. Settings очищен от метрик.
-      - **Cones V1-style** (pt #9) — оба конуса (Resonator field + Resonator
-        quality) градиент-заливка + glow apex (`_drawResonatorCone`).
-
 - [ ] **UI cards в стиле V1** (Igor pt #2 — хвост) — emissions/chat как
       карточки-bubbles. Header/tabs/task-runner/goals-kinds уже done.
       Остаётся: cards-стиль emissions/chat. Spec: `card-branching-design.md`.

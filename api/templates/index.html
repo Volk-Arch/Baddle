@@ -318,14 +318,20 @@
     <!-- ── Goals tab (predictive form lands in Phase 2) ─────────────── -->
     <section class="tab-content" data-tab="goals" hidden>
       <div class="panel-grid">
-        <section id="briefing-panel" class="full-width">
-          <h2>Утренний briefing <span class="muted" id="briefing-regime">—</span>
+        <details id="briefing-panel" class="full-width" style="order:5">
+          <summary>Утренний briefing <span class="muted" id="briefing-regime">—</span></summary>
+          <div style="margin-top:6px">
             <button id="briefing-refresh" class="icon-btn" title="Обновить briefing">↻</button>
-          </h2>
-          <pre id="briefing-text" class="briefing-text muted">—</pre>
-        </section>
-        <section id="goals-panel" class="full-width">
-          <h2>Goals <span class="muted" id="goals-meta"></span></h2>
+            <pre id="briefing-text" class="briefing-text muted">—</pre>
+          </div>
+        </details>
+        <div id="goals-modal" class="modal" hidden>
+          <div class="modal-backdrop" data-settings-close></div>
+          <div id="goals-panel" class="modal-card modal-wide">
+            <div class="modal-header">
+              <h2>Цели · Привычки · Ограничения <span class="muted" id="goals-meta"></span></h2>
+              <button class="icon-btn" data-settings-close title="Close">✕</button>
+            </div>
           <div id="goals-capacity-strip" class="goals-capacity-strip">
             <span id="goals-capacity-verdict" class="capacity-verdict">—</span>
             <span id="goals-capacity-detail" class="capacity-detail muted">—</span>
@@ -400,10 +406,15 @@
             <summary>История <span class="muted" id="goals-history-meta"></span></summary>
             <ul id="goals-history-list"></ul>
           </details>
+          </div>
+        </div>
+        <section id="self-goals-panel" class="full-width" style="order:2;border-left:3px solid #22d3ee;padding-left:12px">
+          <h2>◊ Цели baddle <span class="muted" id="self-goals-meta"></span></h2>
+          <p class="muted" style="font-size:12px;margin:4px 0">собственные цели субстрата — он ставит их сам из своего состояния и сам закрывает. конкурируют за внимание, не за твою capacity.</p>
+          <ul id="self-goals-list"></ul>
         </section>
-        <section id="tasks-panel" class="full-width">
+        <section id="tasks-panel" class="full-width" style="order:1">
           <h2>Задачи <span class="muted" id="tasks-meta">—</span></h2>
-          <p class="muted" style="font-size:12px;margin:4px 0">concrete work items. на день автоматически от capacity_pressure + sync_regime.</p>
 
           <!-- Task runner (V1 killer feature) — «что делаю сейчас» + live
                timer + Начать/Следующая/Закончить/Стоп. -->
@@ -430,6 +441,12 @@
             <button id="tasks-today-refresh" class="icon-btn" title="Пересчитать на день">↻</button>
           </div>
 
+          <div class="tasks-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">
+            <button id="task-add-toggle" type="button" class="chip" onclick="var w=document.getElementById('task-add-wrap'); if(w) w.hidden=!w.hidden;">＋ задача</button>
+            <button type="button" class="chip" data-open-modal="goals-modal">🎯 Цели</button>
+          </div>
+
+          <div id="task-add-wrap" hidden>
           <form id="activity-quick-form" class="inline-form" title="Quick activity — substrate сам поймёт intent (делаю / закончил / пауза)">
             <input id="activity-quick-input" type="text" placeholder="делаю код-ревью · закончил отчёт · пауза..." style="flex:1;min-width:120px">
             <button type="submit" title="Auto: substrate fuzzy-match'ит или создаёт task">⚡</button>
@@ -447,6 +464,7 @@
               <option value="food">food</option>
             </select>
             <input id="task-minutes" type="number" placeholder="мин" style="width:60px" min="1" title="оценка минут">
+            <label class="muted" style="font-size:12px;display:flex;align-items:center;gap:3px" title="можно делать на выходных (по умолчанию выходные только для не-рабочих задач)"><input id="task-weekend-ok" type="checkbox"> вых</label>
             <button type="submit">+</button>
           </form>
           <div class="goal-power-inputs" title="Сложность + Power inputs (опционально)">
@@ -456,14 +474,43 @@
             <label>int <input id="task-interest" type="range" min="0" max="1" step="0.05" value="0.5" title="Interest"></label>
           </div>
           <div id="task-category-hint" class="muted task-category-hint" hidden></div>
+          </div>
 
           <div class="tasks-list-header">
             <button id="tasks-dayplan-btn" type="button" class="chip" title="Распределение задач по утро / день / вечер">◊ план дня</button>
+            <button id="tasks-portfolio-btn" type="button" class="chip" title="Все задачи по дням недели — бюджет по ритму, концентрация по режиму">◊ план недели</button>
             <button id="tasks-timeline-btn" type="button" class="chip" title="Что делал за последние дни">◊ что было</button>
             <button id="tasks-insights-btn" type="button" class="chip" title="Что substrate замечает за тобой">◊ замечает</button>
           </div>
           <ul id="tasks-list"></ul>
         </section>
+        <div id="portfolio-modal" class="modal" hidden>
+          <div class="modal-backdrop" data-settings-close></div>
+          <div class="modal-card modal-wide">
+            <div class="modal-header">
+              <h2>◊ План недели</h2>
+              <button class="icon-btn" data-settings-close title="Close">✕</button>
+            </div>
+            <p class="muted" style="font-size:12px;margin:0 0 6px" id="portfolio-meta">—</p>
+            <div id="portfolio-body"></div>
+          </div>
+        </div>
+        <div id="plan-edit-modal" class="modal" hidden>
+          <div class="modal-backdrop" data-settings-close></div>
+          <div class="modal-card">
+            <div class="modal-header">
+              <h2>План задачи</h2>
+              <button class="icon-btn" data-settings-close title="Close">✕</button>
+            </div>
+            <p class="muted" style="font-size:12px;margin:0 0 6px" id="plan-edit-title">—</p>
+            <div id="plan-edit-rows"></div>
+            <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+              <button id="plan-edit-add" type="button" class="chip">+ день</button>
+              <button id="plan-edit-replan" type="button" class="chip">↻ пересчитать авто</button>
+              <button id="plan-edit-save" type="button" class="btn-positive">Сохранить</button>
+            </div>
+          </div>
+        </div>
 
       </div>
     </section>
@@ -1021,6 +1068,14 @@
               </button>
               <a href="/about" class="util-btn" style="text-decoration:none" title="Как устроен Baddle">? О Baddle</a>
             </div>
+          </div>
+          <div class="settings-section">
+            <h3 style="margin:0 0 6px">Характер</h3>
+            <label style="display:flex;align-items:center;gap:8px">Напористость
+              <input id="cfg-assertiveness" type="range" min="0" max="1" step="0.05" value="0.5" style="flex:1">
+              <span id="cfg-assertiveness-val" class="muted">0.5</span>
+            </label>
+            <p class="muted" style="font-size:12px;margin:4px 0 0">насколько громко baddle подаёт свой голос: молчит → намёк → говорит → спорит. тихо — можно пропустить; громко — «за день не закрыть, вот план».</p>
           </div>
         </div>
       </div>

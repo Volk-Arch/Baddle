@@ -245,11 +245,18 @@ def api_config():
             if new_model and new_model != rt.text_encoder.model_name:
                 from adapters.text import TextEncoder
                 rt.text_encoder = TextEncoder(model_name=new_model)
+        if "assertiveness" in data:
+            try:
+                a = max(0.0, min(1.0, float(data["assertiveness"])))
+                rt.substrate.assertiveness = a
+            except (TypeError, ValueError):
+                pass
     return jsonify({
         "api_url": rt.llm_gateway.config.api_url,
         "api_key_set": bool(rt.llm_gateway.config.api_key),
         "model": rt.llm_gateway.config.model,
         "embedding_model": rt.text_encoder.model_name,
+        "assertiveness": float(getattr(rt.substrate, "assertiveness", 0.5)),
     })
 
 
@@ -1672,6 +1679,45 @@ def api_tasks_list():
     return jsonify({"tasks": [_task_to_dict(t, rt) for t in items]})
 
 
+def _maybe_plan_task(rt, tid: int) -> dict | None:
+    """Auto day-plan a freshly-added task if it's too big for one peak day —
+    baddle proposes a multi-day split (the debut behaviour of its voice).
+    Stores the plan in extras["day_plan"]; announces it at a volume gated by
+    substrate.assertiveness. Returns the plan (or None if no split needed)."""
+    from process import task_planning
+    from process.self_goals import VOICE_SILENT, voice_level
+    node = rt.graph.get_node(tid)
+    if node is None:
+        return None
+    bm = node.extras.get("base_minutes")
+    try:
+        bm = float(bm) if bm is not None else None
+    except (TypeError, ValueError):
+        bm = None
+    if not bm or bm <= task_planning.PEAK_DAY_FOCUS_MIN:
+        return None  # fits in a single peak day — no split needed
+    plan = task_planning.plan_task_across_days(
+        bm, deadline_ts=node.extras.get("deadline_ts"),
+        weekend_ok=bool(node.extras.get("weekend_ok")),
+    )
+    node.extras["day_plan"] = plan
+    lvl = voice_level(getattr(rt.substrate, "assertiveness", 0.5))
+    if lvl != VOICE_SILENT:
+        first = plan["sessions"][0] if plan["sessions"] else None
+        today_part = f"сегодня {first['minutes']}м" if first else ""
+        head = ("за день не закрыть и к сроку не успеть даже разбив"
+                if not plan["fits"] else "за день не закрыть")
+        try:
+            rt._emit_event("plan_proposed", {
+                "task_id": tid, "days": plan["days"], "fits": plan["fits"],
+                "level": lvl,
+                "text": f"{head} — раскидал на {plan['days']} дн ({today_part}).",
+            })
+        except Exception:
+            pass
+    return plan
+
+
 @app.route("/api/tasks", methods=["POST"])
 def api_tasks_add():
     """Body: {text, category?, complexity?, base_minutes?, deadline_ts?,
@@ -1695,10 +1741,12 @@ def api_tasks_add():
             interest=data.get("interest"),
             contours=data.get("contours"),
             origin=data.get("origin") or ORIGIN_USER,
+            weekend_ok=bool(data.get("weekend_ok")),
         )
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
-    return jsonify({"ok": True, "task_id": tid})
+    day_plan = _maybe_plan_task(rt, tid)
+    return jsonify({"ok": True, "task_id": tid, "day_plan": day_plan})
 
 
 @app.route("/api/tasks/active", methods=["GET"])
@@ -1785,6 +1833,74 @@ def api_tasks_select_for_day():
         "sync_regime": regime,
         "complexity_bias": bias,
     })
+
+
+@app.route("/api/tasks/portfolio", methods=["GET"])
+def api_tasks_portfolio():
+    """Multi-day schedule across ALL active user tasks — a rhythm-shaped daily
+    focus budget allocated across competing tasks. Concentrate-vs-spread comes
+    от the substrate regime (FLOW → deep-focus one; else spread)."""
+    from process.task_planning import plan_portfolio
+    from process.tasks import LIVE_STATUSES, ORIGIN_USER, list_tasks
+    rt = get_runtime()
+    regime = rt._last_sync_regime
+    concentrate = (regime == "FLOW")
+    tasks = []
+    for n in list_tasks(rt.graph, origin=ORIGIN_USER):
+        if n.extras.get("status") not in LIVE_STATUSES:
+            continue
+        bm = n.extras.get("base_minutes")
+        if not bm:
+            continue
+        accum_min = float(n.extras.get("accumulated_seconds") or 0.0) / 60.0
+        remaining = max(0.0, float(bm) - accum_min)
+        if remaining <= 0:
+            continue
+        tasks.append({
+            "id": n.id, "text": n.text, "remaining_minutes": remaining,
+            "deadline_ts": n.extras.get("deadline_ts"),
+            "interest": float(n.extras.get("interest") or 0.5),
+            "weekend_ok": bool(n.extras.get("weekend_ok")),
+        })
+    plan = plan_portfolio(tasks, concentrate=concentrate)
+    plan["sync_regime"] = regime
+    plan["concentrate_reason"] = (
+        "FLOW → глубокий фокус на одной задаче" if concentrate
+        else f"{regime} → распределяю по нескольким"
+    )
+    plan["task_count"] = len(tasks)
+    return jsonify(plan)
+
+
+@app.route("/api/tasks/<int:tid>/plan", methods=["POST"])
+def api_task_plan_edit(tid: int):
+    """Edit or regenerate a task's day_plan. Body:
+    {action:"set", sessions:[{date, minutes}]} → user-adjusted plan
+    (adjust / remove / move days); {action:"replan"} → fresh auto plan."""
+    from process import task_planning
+    rt = get_runtime()
+    node = rt.graph.get_node(tid)
+    if node is None or node.type != "task":
+        return jsonify({"error": "task not found"}), 404
+    data = request.get_json(silent=True) or {}
+    if data.get("action") == "replan":
+        bm = node.extras.get("base_minutes")
+        plan = None
+        if bm:
+            plan = task_planning.plan_task_across_days(
+                float(bm), deadline_ts=node.extras.get("deadline_ts"),
+                weekend_ok=bool(node.extras.get("weekend_ok")),
+            )
+        node.extras["day_plan"] = plan
+        node.extras.pop("plan_user_adjusted", None)
+        return jsonify({"ok": True, "day_plan": plan})
+    plan = task_planning.rebuild_plan(
+        data.get("sessions") or [],
+        total_minutes=node.extras.get("base_minutes") or 0,
+    )
+    node.extras["day_plan"] = plan
+    node.extras["plan_user_adjusted"] = True
+    return jsonify({"ok": True, "day_plan": plan})
 
 
 @app.route("/api/tasks/suggest-power", methods=["POST"])
@@ -2399,6 +2515,28 @@ def api_calibration_insights():
         if len(narrative) >= 5:
             break
 
+    # Substrate's day-journal — meta_reflection nodes (via=day_journal) от
+    # `maybe_reflect_on_day`. «Дни не вышли» — substrate's own diary of low
+    # days, surfaced когда user looks. Companion paradigm: lives its life,
+    # notes it silently.
+    day_narrative: list[dict] = []
+    for n in reversed(rt.graph.nodes):  # newest-first
+        if n.type != "meta_reflection" or n.scope != "graph":
+            continue
+        if n.extras.get("via") != "day_journal":
+            continue
+        day_narrative.append({
+            "node_id": n.id,
+            "text": n.text,
+            "created_at": n.created_at,
+            "date": n.extras.get("date"),
+            "named_state": n.extras.get("named_state"),
+            "valence_mean": n.extras.get("valence_mean"),
+            "completed_count": n.extras.get("completed_count"),
+        })
+        if len(day_narrative) >= 7:
+            break
+
     # Current substrate phase signature — client uses for similarity sort.
     current_phases: list = []
     try:
@@ -2417,6 +2555,7 @@ def api_calibration_insights():
             "current_phases": current_phases,
         },
         "narrative": narrative,
+        "day_narrative": day_narrative,
     })
 
 

@@ -1,0 +1,204 @@
+"""Self-goal loop — character / attention coupling / set / resolve.
+
+Stub runtime (no sentence-transformer) but a REAL ActionGraph so add_goal /
+list_goals / complete_goal / miss_goal exercise the true graph path.
+"""
+
+import time as _time
+
+import process.self_goals as sg
+from memory.graph import ActionGraph
+from process.goals import list_goals
+from process.tasks import ORIGIN_SUBSTRATE
+
+
+# ── Stubs ──────────────────────────────────────────────────────────────────
+
+
+class _State:
+    def __init__(self, chem=None):
+        # chem all 1.0 → balance (g·a·p)/(h·d) = 1.0 → balance_off = 0.
+        self.chem = chem if chem is not None else [1.0, 1.0, 1.0, 1.0, 1.0]
+        self.units = None
+
+
+class _Sub:
+    def __init__(self, valence=0.1, energy=0.7, assertiveness=0.5):
+        self.valence = valence
+        self.energy = energy
+        self.assertiveness = assertiveness
+        self.posteriors = {}   # empty → _apply_substrate_delta is a no-op
+        self.couplings = None  # None → apply_outcome_hebbian is a no-op
+
+
+class _Loop:
+    def __init__(self, chem=None):
+        self.ts = 1000.0
+        self.state = _State(chem)
+
+
+class _RT:
+    def __init__(self, valence=0.1, energy=0.7, origin_window=None,
+                 last_user_ts=None, chem=None, assertiveness=0.5, pressure=None):
+        self.graph = ActionGraph()
+        self.substrate = _Sub(valence, energy, assertiveness)
+        self.loop = _Loop(chem)
+        self._origin_window = origin_window
+        self._last_user_activity_ts = (
+            last_user_ts if last_user_ts is not None else _time.time()
+        )
+        self._last_self_goal_ts = 0.0
+        self._last_user_action_ts = 0.0
+        self._pressure = pressure or {"phys": 0.0, "affect": 0.0, "cogload": 0.0}
+        self.events = []
+
+    def _emit_event(self, kind, payload):
+        self.events.append((kind, payload))
+
+    def _smoothed_capacity_pressure(self):
+        return self._pressure
+
+    def stage_draft(self, content, kind="observation_suggestion", reason="",
+                    confidence=0.5):
+        from memory.workspace import stage
+        return stage(self.graph, content, kind=kind, reason=reason)
+
+
+# ── Character (mirror) ─────────────────────────────────────────────────────
+
+
+def test_character_mirrors_explorer_to_growth():
+    rt = _RT(origin_window=["autonomous"] * 70)  # DMN-dominant user
+    w = sg.character_weights(rt)
+    assert w["source"] == "radar"
+    assert w["growth"] > 0.7          # explorer → growth-leaning baddle
+    assert w["self_preservation"] < 0.5
+
+
+def test_character_defaults_cold_start():
+    rt = _RT(origin_window=None)       # radar buffer not hot
+    w = sg.character_weights(rt)
+    assert w["source"] == "default"
+    assert w["growth"] == 0.5
+
+
+# ── Attention coupling ─────────────────────────────────────────────────────
+
+
+def test_understimulation_cold_start_and_recent_are_zero():
+    assert sg.understimulation_level(_RT(last_user_ts=0.0)) == 0.0      # newborn
+    assert sg.understimulation_level(_RT(last_user_ts=_time.time())) == 0.0
+
+
+def test_understimulation_saturates_and_dips_valence():
+    rt = _RT(last_user_ts=_time.time() - 100 * 3600)  # 100h alone
+    assert sg.understimulation_level(rt) == 1.0
+    assert sg.understimulation_offset(rt) < 0          # neglect lowers mood
+
+
+# ── Set (volition) ─────────────────────────────────────────────────────────
+
+
+def test_neglect_sets_recovery_goal_attributed_to_neglect():
+    rt = _RT(valence=0.1, energy=0.7, last_user_ts=_time.time() - 100 * 3600)
+    gid = sg.maybe_set_own_goal(rt)
+    assert gid is not None
+    active = list_goals(rt.graph, status="active", origin=ORIGIN_SUBSTRATE)
+    assert len(active) == 1
+    assert active[0].extras["self_goal_kind"] == "recovery"
+    assert active[0].extras["attribution"] == "neglect"
+    assert rt.events and rt.events[0][0] == "self_goal_set"
+
+
+def test_cooldown_blocks_second_set():
+    rt = _RT(last_user_ts=_time.time() - 100 * 3600)
+    assert sg.maybe_set_own_goal(rt) is not None
+    assert sg.maybe_set_own_goal(rt) is None  # cooldown
+
+
+def test_no_goal_when_calm_and_present():
+    rt = _RT(valence=0.3, energy=0.8, last_user_ts=_time.time())
+    assert sg.maybe_set_own_goal(rt) is None
+    assert not list_goals(rt.graph, origin=ORIGIN_SUBSTRATE)
+
+
+def test_corridor_balance_no_spurious_recovery():
+    # balance = 0.5 (chem all 0.5) sits на the corridor edge [0.5,1.5] = healthy.
+    # A calm, present, well-rested substrate must NOT set a recovery goal just
+    # because balance ≠ 1.0 (cold-start false-positive guard).
+    rt = _RT(valence=0.2, energy=0.7, last_user_ts=_time.time(),
+             chem=[0.5, 0.5, 0.5, 0.5, 0.5])
+    assert sg.maybe_set_own_goal(rt) is None
+
+
+def test_cap_blocks_when_max_active():
+    rt = _RT(last_user_ts=_time.time() - 100 * 3600)
+    # Pre-seed cap with substrate goals.
+    from process.goals import add_goal
+    for _ in range(sg._MAX_ACTIVE_SUBSTRATE_GOALS):
+        add_goal(rt.graph, "x", origin=ORIGIN_SUBSTRATE)
+    assert sg.maybe_set_own_goal(rt) is None
+
+
+# ── Resolve (RPE close) ────────────────────────────────────────────────────
+
+
+def test_recovery_completes_when_valence_recovers():
+    rt = _RT(valence=0.05, energy=0.5, last_user_ts=_time.time() - 100 * 3600)
+    gid = sg.maybe_set_own_goal(rt)
+    assert gid is not None
+    rt.substrate.valence = 0.15            # recovered above target
+    resolved = sg.maybe_resolve_own_goals(rt)
+    assert gid in resolved
+    assert rt.graph.get_node(gid).extras["status"] == "done"
+
+
+def test_recovery_misses_on_deadline_if_still_low():
+    rt = _RT(valence=0.0, last_user_ts=_time.time() - 100 * 3600)
+    gid = sg.maybe_set_own_goal(rt)
+    assert gid is not None
+    g = rt.graph.get_node(gid)
+    g.extras["deadline_ts"] = _time.time() - 10  # deadline in the past
+    rt.substrate.valence = -0.1                   # never recovered
+    resolved = sg.maybe_resolve_own_goals(rt)
+    assert gid in resolved
+    assert rt.graph.get_node(gid).extras["status"] == "missed"
+
+
+# ── Action over the user's world (assertiveness step 2) ────────────────────
+
+_DEPLETED = {"phys": 0.7, "affect": 0.3, "cogload": 0.1}
+
+
+def test_act_creates_rest_task_when_depleted_and_assertive():
+    rt = _RT(assertiveness=0.7, pressure=_DEPLETED)  # 0.7 → «speak» → firm
+    assert sg.maybe_act_for_user(rt) == "created"
+    from process.tasks import ORIGIN_USER, list_tasks
+    tasks = list_tasks(rt.graph, origin=ORIGIN_USER)
+    assert len(tasks) == 1
+    assert tasks[0].extras["suggested_by"] == "baddle"
+    assert tasks[0].extras["baddle_reason"] == "rest"
+
+
+def test_act_drafts_at_low_assertiveness():
+    rt = _RT(assertiveness=0.4, pressure=_DEPLETED)  # 0.4 → «chip» → soft
+    assert sg.maybe_act_for_user(rt) == "drafted"
+    from memory.workspace import pending
+    assert any(n.type == "rest_suggestion" for n in pending(rt.graph))
+
+
+def test_act_silent_when_assertiveness_off():
+    rt = _RT(assertiveness=0.1, pressure=_DEPLETED)  # < 0.25 → silent
+    assert sg.maybe_act_for_user(rt) is None
+
+
+def test_act_skips_when_not_depleted():
+    rt = _RT(assertiveness=0.9, pressure={"phys": 0.2, "affect": 0.1})
+    assert sg.maybe_act_for_user(rt) is None
+
+
+def test_act_cooldown_and_dedup():
+    rt = _RT(assertiveness=0.7, pressure=_DEPLETED)
+    assert sg.maybe_act_for_user(rt) == "created"
+    # cooldown + dedup both block an immediate repeat
+    assert sg.maybe_act_for_user(rt) is None

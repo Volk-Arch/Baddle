@@ -36,8 +36,6 @@ EMISSION_GRAPH_TYPES: dict[str, str] = {
     "scout_seed": "scout",      # был "scout_thought" — отстал от scout.py (Igor: вернуть в ленту)
     "pump_thought": "pump",
     "consolidated": "collapse",
-    "rem_emotional": "rem",
-    "rem_creative": "rem",
     "raw_idea": "idea",
     "baddle_response": "chat",
     "wave_response": "chat",
@@ -52,7 +50,6 @@ EMISSION_KIND_SALIENCE: dict[str, float] = {
     "antenna":     1.00,   # outside-view companion observation
     "spontaneous": 0.90,   # z-score outlier phase recall
     "collapse":    0.85,   # consolidation synthesis
-    "rem":         0.85,   # nightly creative output
     "draft":       0.80,   # pending user review
     "idea":        0.65,   # user-seeded pool entry
     "scout":       0.55,   # adjacent thought

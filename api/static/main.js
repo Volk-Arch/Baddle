@@ -2821,6 +2821,9 @@ function renderTasks(tasks) {
   list.querySelectorAll('[data-task-action]').forEach(btn => {
     btn.addEventListener('click', handleTaskAction);
   });
+  list.querySelectorAll('[data-plan-edit]').forEach(btn => {
+    btn.addEventListener('click', () => openPlanEdit(parseInt(btn.dataset.planEdit, 10)));
+  });
 }
 
 function renderTaskItem(t) {
@@ -2858,6 +2861,14 @@ function renderTaskItem(t) {
     const emoji = lbl === 'fight' ? '✊' : lbl === 'flight' ? '🏃' : '🧊';
     histTag = ` <span class="chip task-historical-4f task-h4f-${lbl}" title="substrate помнит ${lbl} в похожем состоянии (sim ${sim})">${emoji}</span>`;
   }
+  // Weekend-OK flag — task may be scheduled on weekends.
+  const weekendTag = t.weekend_ok
+    ? ` <span class="chip" style="font-size:11px" title="можно на выходных">вых</span>` : '';
+  // Baddle-suggested task (assertiveness action over the user's world).
+  let baddleTag = '';
+  if (t.suggested_by === 'baddle') {
+    baddleTag = ` <span class="chip" style="color:#22d3ee;border-color:#1a4a55" title="baddle предложил это сам (из твоего состояния)">◊ baddle</span>`;
+  }
   let actions = '';
   if (!['done', 'abandoned'].includes(t.status)) {
     if (t.status === 'in_progress') {
@@ -2871,11 +2882,36 @@ function renderTaskItem(t) {
       actions += `<button class="btn-danger" data-task-action="abandon" data-id="${t.id}" title="отказаться">✕</button>`;
     }
   }
+  // Multi-day plan rows (baddle split a big task across days по ритму).
+  let planRows = '';
+  const plan = t.day_plan;
+  if (plan && plan.sessions && plan.sessions.length) {
+    const adj = plan.user_adjusted ? ' · правлено' : '';
+    const head = (plan.fits
+      ? `◊ раскидано на ${plan.days} дн`
+      : `◊ ${plan.days} дн · ⚠ к сроку не успеть даже так`) + adj
+      + ` <button class="icon-btn" data-plan-edit="${t.id}" title="редактировать план" style="font-size:11px;padding:0 4px">✏</button>`;
+    const rows = plan.sessions.map(s => {
+      const isWknd = (s.label || '').indexOf('выходной') === 0;
+      const col = isWknd ? '#c98a8a' : 'var(--text, #ccc)';
+      const blocks = (s.blocks && s.blocks.length)
+        ? s.blocks.join(' ☕ ') + 'м'
+        : `${s.minutes}м`;
+      return `<div style="display:flex;gap:8px;justify-content:space-between;color:${col}">`
+        + `<span>${s.date.slice(5)} ${s.weekday}</span>`
+        + `<span title="блоки фокуса ≤90м, ☕ = перерыв 20м">${blocks}</span>`
+        + `<span class="muted">${escapeHtml(s.label || '')}</span></div>`;
+    }).join('');
+    planRows = `<div class="task-dayplan" style="margin-top:4px;padding-left:8px;`
+      + `border-left:2px solid #2a3550;font-size:12px">`
+      + `<div class="muted" style="margin-bottom:2px">${head}</div>${rows}</div>`;
+  }
   const cls = `task-item task-${t.status}` + (t.touched_today ? ' task-touched' : '');
   return `<li class="${cls}">
     ${statusBadge}
-    <span class="task-text">${escapeHtml(t.text)}</span>${cat}${est}${readyTag}${histTag}${dl}${touched}
+    <span class="task-text">${escapeHtml(t.text)}</span>${cat}${est}${readyTag}${histTag}${dl}${touched}${weekendTag}${baddleTag}
     <span class="task-actions">${actions}</span>
+    ${planRows}
   </li>`;
 }
 
@@ -2917,6 +2953,8 @@ if (taskAddForm) {
     if (vEl) body.v = parseFloat(vEl.value);
     if (uEl) body.u = parseFloat(uEl.value);
     if (iEl) body.interest = parseFloat(iEl.value);
+    const wkEl = document.getElementById('task-weekend-ok');
+    if (wkEl && wkEl.checked) body.weekend_ok = true;
     try {
       const r = await fetch('/api/tasks', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -2927,6 +2965,7 @@ if (taskAddForm) {
         inp.value = '';
         const minEl = document.getElementById('task-minutes');
         if (minEl) minEl.value = '';
+        if (wkEl) wkEl.checked = false;
         loadGoalsTasks();
       }
     } catch (e) { console.error(e); }
@@ -2937,6 +2976,138 @@ const tasksTodayRefresh = document.getElementById('tasks-today-refresh');
 if (tasksTodayRefresh) {
   tasksTodayRefresh.addEventListener('click', loadTasksToday);
 }
+
+// ── Portfolio (план недели) — все задачи по дням, бюджет по ритму ──────────
+async function openPortfolio() {
+  const modal = document.getElementById('portfolio-modal');
+  if (!modal) return;
+  modal.hidden = false;
+  const body = document.getElementById('portfolio-body');
+  const meta = document.getElementById('portfolio-meta');
+  if (body) body.innerHTML = '<div class="muted" style="padding:8px">Считаю…</div>';
+  try {
+    const p = await (await fetch('/api/tasks/portfolio')).json();
+    if (meta) {
+      meta.textContent = `${p.task_count} задач · ${p.concentrate_reason}`
+        + (p.weekend_override ? ' · выходные включены (дедлайн)' : '');
+    }
+    if (body) body.innerHTML = renderPortfolio(p);
+  } catch (e) {
+    if (body) body.innerHTML = '<div class="muted">не загрузилось</div>';
+    console.error(e);
+  }
+}
+
+function renderPortfolio(p) {
+  const sched = p.schedule || [];
+  if (!sched.length) {
+    return '<div class="muted" style="padding:8px">Нет задач с оценкой минут для планирования.</div>';
+  }
+  let html = '';
+  for (const d of sched) {
+    const isWknd = (d.label || '').indexOf('выходной') === 0;
+    const dayCol = isWknd ? '#c98a8a' : 'var(--accent, #22d3ee)';
+    const items = d.items.map(it => {
+      const blocks = (it.blocks && it.blocks.length)
+        ? it.blocks.join(' ☕ ') + 'м'
+        : `${it.minutes}м`;
+      return `<div style="display:flex;justify-content:space-between;gap:8px;padding-left:10px">`
+        + `<span>${escapeHtml(it.text)}</span>`
+        + `<span class="muted" title="блоки ≤90м, ☕ = перерыв 20м">${blocks}</span></div>`;
+    }).join('');
+    html += `<div style="margin-bottom:8px"><div style="color:${dayCol};font-weight:600">`
+      + `${d.date.slice(5)} ${d.weekday} · ${(d.total / 60).toFixed(1)}ч `
+      + `<span class="muted" style="font-weight:400">${escapeHtml(d.label || '')}</span></div>${items}</div>`;
+  }
+  if (p.at_risk && p.at_risk.length) {
+    const risks = p.at_risk.map(a =>
+      `<li>${escapeHtml(a.text)} — остаётся ${a.remaining}м к сроку</li>`).join('');
+    html += `<div style="margin-top:8px;color:#c98a8a"><b>⚠ Не успеть к сроку:</b>`
+      + `<ul style="margin:4px 0">${risks}</ul></div>`;
+  }
+  return html;
+}
+
+const tasksPortfolioBtn = document.getElementById('tasks-portfolio-btn');
+if (tasksPortfolioBtn) tasksPortfolioBtn.addEventListener('click', openPortfolio);
+
+// ── Plan editing (#1) — adjust / remove / move day-plan sessions ───────────
+let _planEditTaskId = null;
+
+function openPlanEdit(taskId) {
+  const t = (tasksCache || []).find(x => x.id === taskId);
+  const modal = document.getElementById('plan-edit-modal');
+  if (!t || !modal) return;
+  _planEditTaskId = taskId;
+  const title = document.getElementById('plan-edit-title');
+  if (title) title.textContent = t.text;
+  const rows = (t.day_plan && t.day_plan.sessions)
+    ? t.day_plan.sessions.map(s => ({ date: s.date, minutes: s.minutes })) : [];
+  _renderPlanEditRows(rows);
+  modal.hidden = false;
+}
+
+function _renderPlanEditRows(rows) {
+  const c = document.getElementById('plan-edit-rows');
+  if (!c) return;
+  c.innerHTML = rows.map((r, i) =>
+    `<div style="display:flex;gap:6px;align-items:center;margin-bottom:4px">`
+    + `<input type="date" value="${r.date}" data-pe-date="${i}">`
+    + `<input type="number" min="0" step="5" value="${r.minutes}" style="width:70px" data-pe-min="${i}">`
+    + `<span class="muted">м</span>`
+    + `<button type="button" class="icon-btn" data-pe-remove="${i}" title="убрать день">✕</button></div>`
+  ).join('') || '<div class="muted">нет сессий — добавь день</div>';
+  c.querySelectorAll('[data-pe-remove]').forEach(b => b.addEventListener('click', () => {
+    const cur = _collectPlanEditRows();
+    cur.splice(parseInt(b.dataset.peRemove, 10), 1);
+    _renderPlanEditRows(cur);
+  }));
+}
+
+function _collectPlanEditRows() {
+  const c = document.getElementById('plan-edit-rows');
+  if (!c) return [];
+  const dates = [...c.querySelectorAll('[data-pe-date]')];
+  const mins = [...c.querySelectorAll('[data-pe-min]')];
+  return dates.map((d, i) => ({ date: d.value, minutes: parseInt(mins[i].value || '0', 10) }));
+}
+
+async function _savePlanEdit() {
+  if (_planEditTaskId == null) return;
+  const sessions = _collectPlanEditRows().filter(r => r.date && r.minutes > 0);
+  try {
+    await fetch(`/api/tasks/${_planEditTaskId}/plan`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'set', sessions }),
+    });
+    document.getElementById('plan-edit-modal').hidden = true;
+    loadGoalsTasks();
+  } catch (e) { console.error(e); }
+}
+
+async function _replanPlanEdit() {
+  if (_planEditTaskId == null) return;
+  try {
+    await fetch(`/api/tasks/${_planEditTaskId}/plan`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'replan' }),
+    });
+    const r = await (await fetch('/api/tasks?origin=user')).json();
+    const t = (r.tasks || []).find(x => x.id === _planEditTaskId);
+    const rows = (t && t.day_plan && t.day_plan.sessions)
+      ? t.day_plan.sessions.map(s => ({ date: s.date, minutes: s.minutes })) : [];
+    _renderPlanEditRows(rows);
+  } catch (e) { console.error(e); }
+}
+
+document.getElementById('plan-edit-save')?.addEventListener('click', _savePlanEdit);
+document.getElementById('plan-edit-replan')?.addEventListener('click', _replanPlanEdit);
+document.getElementById('plan-edit-add')?.addEventListener('click', () => {
+  const cur = _collectPlanEditRows();
+  const last = cur.length ? cur[cur.length - 1].date : new Date().toISOString().slice(0, 10);
+  cur.push({ date: last, minutes: 60 });
+  _renderPlanEditRows(cur);
+});
 
 // ── Task runner (V1 killer feature) — «что делаю сейчас» + live timer ────
 
@@ -3349,6 +3520,31 @@ function renderInsightsBody(data) {
   } else if ((totals.fight || 0) + (totals.flight || 0) + (totals.freeze || 0) >= 5) {
     html += '<h3 class="insights-section-h">Substrate замечает</h3>';
     html += '<p class="muted narrative-pending">Substrate накопил паттерны но ещё не оформил мысль. Подожди до следующего тика — журнал пишется когда LLM свободен.</p>';
+  }
+
+  // Substrate's day-journal — «дни не вышли» (process/introspection.maybe_reflect_on_day).
+  // Reuses narrative-* CSS. Each entry = substrate's own diary of a low day.
+  const dayNarr = data.day_narrative || [];
+  if (dayNarr.length > 0) {
+    html += '<h3 class="insights-section-h">Дни не вышли</h3>';
+    html += '<div class="narrative-stack">';
+    dayNarr.forEach((d, i) => {
+      const ts = d.date || (d.created_at ? new Date(d.created_at).toLocaleDateString() : '');
+      const opacity = 1.0 - (i * 0.12);
+      const cls = i === 0 ? 'narrative-entry narrative-fresh' : 'narrative-entry';
+      const stateRu = NAMED_STATE_RU[d.named_state] || d.named_state || '';
+      const metaBits = [];
+      if (stateRu) metaBits.push(stateRu);
+      if (d.completed_count !== undefined && d.completed_count !== null) {
+        metaBits.push(d.completed_count > 0 ? `закрыто ${d.completed_count}` : 'ничего не закрыто');
+      }
+      const meta = metaBits.join(' · ');
+      html += `<div class="${cls}" style="opacity:${opacity}">
+        <div class="narrative-text">${escapeHtml(d.text)}</div>
+        <div class="narrative-meta muted">${ts}${meta ? ' · ' + meta : ''}</div>
+      </div>`;
+    });
+    html += '</div>';
   }
 
   // Substrate readiness strip — «am I ready для this category right now?»
@@ -4416,8 +4612,12 @@ function renderGoals(goals) {
     if (!raw) return 0;
     return typeof raw === 'string' ? Date.parse(raw) : raw * 1000;
   };
-  const active = goals.filter(g => g.status === 'active');
-  const history = goals
+  // Substrate's own goals render in their own lane (renderSelfGoals) — keep
+  // them out of the user's 3 sections + history.
+  renderSelfGoals(goals.filter(g => g.origin === 'substrate'));
+  const userGoals = goals.filter(g => g.origin !== 'substrate');
+  const active = userGoals.filter(g => g.status === 'active');
+  const history = userGoals
     .filter(g => g.status === 'done' || g.status === 'missed')
     .sort((a, b) => _closedAt(b) - _closedAt(a));
 
@@ -4551,6 +4751,71 @@ function _renderGoalRow(g, withActions) {
   return li;
 }
 
+// ── Substrate's own goals — «Цели baddle» lane ────────────────────────────
+// Substrate sets + resolves these itself (process/self_goals). Not user-
+// actionable: no buttons, no capacity badge. Reuses .goal-item styling.
+
+const SELF_GOAL_KIND_RU = {
+  recovery: { emoji: '🩹', label: 'восстановление' },
+  arc: { emoji: '🌿', label: 'рост' },
+};
+const SELF_GOAL_ATTRIB_RU = {
+  neglect: 'давно не общались',
+  depletion: 'нет сил',
+  low_valence: 'тяжёлый период',
+};
+
+function renderSelfGoals(selfGoals) {
+  const list = document.getElementById('self-goals-list');
+  const meta = document.getElementById('self-goals-meta');
+  if (!list) return;
+  const active = selfGoals.filter(g => g.status === 'active');
+  const _closedMs = g => {
+    const raw = g.done_ts || g.missed_ts;
+    if (!raw) return 0;
+    return typeof raw === 'string' ? Date.parse(raw) : raw * 1000;
+  };
+  const resolved = selfGoals
+    .filter(g => g.status === 'done' || g.status === 'missed')
+    .sort((a, b) => _closedMs(b) - _closedMs(a))
+    .slice(0, 3);
+  list.innerHTML = '';
+  if (!active.length && !resolved.length) {
+    list.innerHTML = '<li class="muted" style="padding:6px">baddle пока не ставил себе целей</li>';
+  } else {
+    for (const g of active) list.appendChild(_renderSelfGoalRow(g, false));
+    for (const g of resolved) list.appendChild(_renderSelfGoalRow(g, true));
+  }
+  if (meta) meta.textContent = active.length ? `(${active.length})` : '';
+}
+
+function _renderSelfGoalRow(g, faded) {
+  const li = document.createElement('li');
+  li.className = `goal-item goal-${g.status}`;
+  if (faded) li.style.opacity = '0.5';
+  const k = SELF_GOAL_KIND_RU[g.self_goal_kind] || { emoji: '◊', label: g.self_goal_kind || '' };
+  const belief = g.belief || { mean: 0.5 };
+  const pct = Math.round(belief.mean * 100);
+  const barColor = belief.mean > 0.5 ? 'var(--accent)' : 'var(--danger, #e57)';
+  const statusIcon = g.status === 'done' ? '✓' : g.status === 'missed' ? '✕' : '◯';
+  const metaBits = [`${k.emoji} ${k.label}`];
+  const attrib = g.attribution ? (SELF_GOAL_ATTRIB_RU[g.attribution] || g.attribution) : '';
+  if (attrib) metaBits.push(attrib);
+  if (g.status === 'active') {
+    metaBits.push(`вера ${pct}%`);
+  } else {
+    metaBits.push(g.status === 'done' ? 'справился' : 'не вышло');
+  }
+  const showBar = g.status === 'active';
+  li.innerHTML = `
+    <div class="gt-text">
+      <span class="gt-title">${statusIcon} ${escapeHtml(g.text)}</span>
+      ${showBar ? `<div class="goal-bar" style="background:linear-gradient(to right, ${barColor} ${pct}%, var(--surface-2, #222) ${pct}%);height:3px;border-radius:2px;margin-top:3px"></div>` : ''}
+      <span class="gt-meta">${metaBits.join(' · ')}</span>
+    </div>`;
+  return li;
+}
+
 async function handleGoalAction(action, id) {
   try {
     let url;
@@ -4665,8 +4930,31 @@ async function loadConfig() {
     _ensureSelectHasOption(document.getElementById('cfg-model-select'), d.model || '');
     _ensureSelectHasOption(document.getElementById('cfg-embed-select'), d.embedding_model || '');
     document.getElementById('cfg-status').textContent = d.api_key_set ? '(key set)' : '(no key)';
+    const aEl = document.getElementById('cfg-assertiveness');
+    if (aEl && d.assertiveness !== undefined && d.assertiveness !== null) {
+      aEl.value = d.assertiveness;
+      const v = document.getElementById('cfg-assertiveness-val');
+      if (v) v.textContent = parseFloat(d.assertiveness).toFixed(2);
+    }
     return d;
   } catch (e) { console.error(e); return null; }
+}
+
+// Assertiveness slider — POST on change (character knob; voice volume).
+const _cfgAssertiveness = document.getElementById('cfg-assertiveness');
+if (_cfgAssertiveness) {
+  const _aVal = document.getElementById('cfg-assertiveness-val');
+  _cfgAssertiveness.addEventListener('input', () => {
+    if (_aVal) _aVal.textContent = parseFloat(_cfgAssertiveness.value).toFixed(2);
+  });
+  _cfgAssertiveness.addEventListener('change', async () => {
+    try {
+      await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({assertiveness: parseFloat(_cfgAssertiveness.value)}),
+      });
+    } catch (e) { console.error(e); }
+  });
 }
 
 async function loadLlmModels() {
