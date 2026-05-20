@@ -5610,6 +5610,17 @@ document.querySelectorAll('[data-settings-close]').forEach(el => {
   });
 });
 
+// Generic modal open (Igor #1/#2) — кнопки Идея / Загрузить в Assistant.
+document.querySelectorAll('[data-open-modal]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-open-modal');
+    const m = document.getElementById(id);
+    if (!m) return;
+    m.removeAttribute('hidden');
+    if (id === 'idea-modal' && typeof loadIdeaPool === 'function') loadIdeaPool();
+  });
+});
+
 // Memory timeline filter buttons (V1 dashboard parity)
 document.querySelectorAll('[data-memory-filter]').forEach(btn => {
   btn.addEventListener('click', () => {

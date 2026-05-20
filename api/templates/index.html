@@ -67,6 +67,46 @@
     <button class="tab" data-tab="settings">Settings</button>
   </nav>
 
+  <!-- Идея + Загрузить — модалки из Assistant (Igor #1/#2). Контент перенесён
+       из Goals (ideas) и Wave (book ingest). -->
+  <div id="idea-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-settings-close></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Брось идею <span class="muted" style="font-size:13px;font-weight:normal">substrate развернёт через hybrid_think → черновик</span></h2>
+        <button class="icon-btn" data-settings-close title="Close">✕</button>
+      </div>
+      <div class="settings-section">
+        <form id="idea-form" class="inline-form">
+          <input id="idea-input" type="text" placeholder="брось сырую идею — substrate развернёт её...">
+          <button type="submit">Развей</button>
+        </form>
+        <div id="idea-status" class="muted" style="font-size:12px;margin-top:6px"></div>
+        <ul id="ideas-list" class="ideas-list"></ul>
+      </div>
+    </div>
+  </div>
+
+  <div id="ingest-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-settings-close></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Загрузить текст <span class="muted" style="font-size:13px;font-weight:normal">прогнать через волновую → семантическая память</span></h2>
+        <button class="icon-btn" data-settings-close title="Close">✕</button>
+      </div>
+      <div class="settings-section">
+        <textarea id="book-text" placeholder="Вставь главу / стих / статью..." rows="8"></textarea>
+        <div class="book-actions">
+          <input id="book-source" type="text" placeholder="source label (e.g. 'borges-aleph')" class="book-source-input">
+          <input id="book-file" type="file" accept=".txt,text/plain" hidden>
+          <button id="book-file-btn" type="button" class="book-feed-btn" title="Загрузить .txt — содержимое попадёт в textarea">📂 Файл</button>
+          <button id="book-feed-btn" class="book-feed-btn">▶ Прогнать через волновую</button>
+          <span id="book-status" class="muted"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Day planning modal (Chunk 11) — 3-block distribution by contour. -->
   <div id="dayplan-modal" class="modal" hidden>
     <div class="modal-backdrop"></div>
@@ -231,6 +271,10 @@
                 <ul id="modes-list" class="modes-menu"></ul>
               </div>
             </div>
+            <button type="button" class="modes-trigger" data-open-modal="idea-modal"
+                    title="Брось сырую идею — substrate развернёт её">💡 Идея</button>
+            <button type="button" class="modes-trigger" data-open-modal="ingest-modal"
+                    title="Загрузить текст в волновую память">📂 Загрузить</button>
             <ul id="tools-list" class="tools-list tools-chips"></ul>
           </div>
         </section>
@@ -393,15 +437,6 @@
           <ul id="tasks-list"></ul>
         </section>
 
-        <section id="ideas-panel" class="full-width">
-          <h2>Идеи <span class="muted">substrate развивает через hybrid_think → workspace draft</span></h2>
-          <form id="idea-form" class="inline-form">
-            <input id="idea-input" type="text" placeholder="брось сырую идею — substrate развернёт её...">
-            <button type="submit">Развей</button>
-          </form>
-          <div id="idea-status" class="muted" style="font-size:12px;margin-top:6px"></div>
-          <ul id="ideas-list" class="ideas-list"></ul>
-        </section>
       </div>
     </section>
 
@@ -562,26 +597,6 @@
         </div>
       </div>
 
-      <div class="metrics-section">
-        <h2 class="metrics-section-title">Вход <span class="muted">feed substrate — text ingestion populates wave memory</span></h2>
-        <div class="panel-grid">
-          <section id="book-ingest-panel" class="full-width">
-            <h2>Feed text → wave <span class="muted">populates semantic memory · scout/pump/chat will draw от ingested material</span></h2>
-            <textarea id="book-text" placeholder="Вставь главу / стих / статью..."
-                      rows="6"></textarea>
-            <div class="book-actions">
-              <input id="book-source" type="text" placeholder="source label (e.g. 'borges-aleph')"
-                     class="book-source-input">
-              <!-- File picker — .txt content loaded into textarea, source = filename без ext -->
-              <input id="book-file" type="file" accept=".txt,text/plain" hidden>
-              <button id="book-file-btn" type="button" class="book-feed-btn"
-                      title="Загрузить .txt файл — содержимое попадёт в textarea, можно отредактировать перед feed">📂 Загрузить файл</button>
-              <button id="book-feed-btn" class="book-feed-btn">▶ Прогнать через волновую</button>
-              <span id="book-status" class="muted"></span>
-            </div>
-          </section>
-        </div>
-      </div>
     </section>
 
     <!-- ── Phase tab ──────────────────────────────────────────────── -->
