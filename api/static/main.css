@@ -2268,6 +2268,18 @@ main > section:hover { border: none; }
 .chat-active-btn:hover { color: var(--text); background: var(--bg-elev-2); }
 .chat-active-btn-ok { color: var(--positive); border-color: rgba(52, 211, 153, 0.3); }
 .chat-active-btn-stop { color: var(--negative); border-color: rgba(248, 113, 113, 0.3); }
+.chat-active-btn-play { color: var(--positive, #34d399); border-color: rgba(52, 211, 153, 0.35); }
+.chat-active-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-elev-2, rgba(255, 255, 255, 0.05));
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 4px 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+}
 
 /* Task card calibration chip — substrate's «~N мин» learned estimate. */
 .chip.task-eff {

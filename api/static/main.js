@@ -2962,6 +2962,21 @@ function _currentElapsed() {
   return _activeElapsed + (performance.now() - _activeFetchedAt) / 1000;
 }
 
+function _toggleHidden(id, hide) {
+  const el = document.getElementById(id);
+  if (el) el.hidden = !!hide;
+}
+
+// Chat mini-runner start flow — ▶ play раскрывает инлайн-инпут.
+function _chatOpenStart() {
+  const input = document.getElementById('chat-active-input');
+  if (!input) return;
+  _toggleHidden('chat-active-play', true);
+  _toggleHidden('chat-active-name', true);
+  input.hidden = false;
+  input.focus();
+}
+
 function _renderActiveTask() {
   const bar = document.getElementById('activity-bar');
   const nameEl = document.getElementById('activity-name');
@@ -2987,15 +3002,25 @@ function _renderActiveTask() {
 
   if (active) {
     if (nameEl) nameEl.textContent = _activeTask.text || '—';
-    // chat mini-panel.
-    if (chatPanel) {
-      chatPanel.hidden = false;
-      const cn = document.getElementById('chat-active-name');
-      if (cn) cn.textContent = _activeTask.text || '—';
-    }
   } else {
     if (nameEl && (!startInput || startInput.hidden)) nameEl.textContent = 'Нет активной задачи';
-    if (chatPanel) chatPanel.hidden = true;
+  }
+  // chat mini-runner (Assistant) — всегда видим (V1-style): idle → ▶ play
+  // (+ инлайн-инпут); active → name + timer + ⏸ pause / ⏭ next / ⏹ stop.
+  if (chatPanel) {
+    const cInput = document.getElementById('chat-active-input');
+    const inputOpen = !!(cInput && !cInput.hidden);
+    const cName = document.getElementById('chat-active-name');
+    _toggleHidden('chat-active-play', active || inputOpen);
+    _toggleHidden('chat-active-timer', !active);
+    _toggleHidden('chat-active-pause', !active);
+    _toggleHidden('chat-active-next', !active);
+    _toggleHidden('chat-active-stop', !active);
+    if (cName) {
+      cName.hidden = inputOpen;
+      if (active) cName.textContent = _activeTask.text || '—';
+      else if (!inputOpen) cName.textContent = 'Нет активной задачи';
+    }
   }
   // Timer tick immediate.
   _tickActiveTimer();
@@ -3036,6 +3061,8 @@ async function _activityStart(text) {
   } catch (e) { console.error(e); }
   const input = document.getElementById('activity-start-input');
   if (input) { input.value = ''; input.hidden = true; }
+  const cInput = document.getElementById('chat-active-input');
+  if (cInput) { cInput.value = ''; cInput.hidden = true; }
   await loadActiveTask();
   loadTasks();
 }
@@ -3100,13 +3127,21 @@ function _activityHelp() {
   if (finishBtn) finishBtn.addEventListener('click', _activityFinish);
   if (stopBtn) stopBtn.addEventListener('click', _activityStop);
   if (helpBtn) helpBtn.addEventListener('click', _activityHelp);
-  // chat mini-panel buttons.
-  const cn = document.getElementById('chat-active-next');
-  const cf = document.getElementById('chat-active-finish');
-  const cs = document.getElementById('chat-active-stop');
-  if (cn) cn.addEventListener('click', _activityNext);
-  if (cf) cf.addEventListener('click', _activityFinish);
-  if (cs) cs.addEventListener('click', _activityStop);
+  // chat mini-runner buttons (V1-style): ▶ play→start · ⏸ pause→touch ·
+  // ⏭ next→finish+next · ⏹ stop→complete (done).
+  const cPlay = document.getElementById('chat-active-play');
+  const cInput = document.getElementById('chat-active-input');
+  const cPause = document.getElementById('chat-active-pause');
+  const cNext = document.getElementById('chat-active-next');
+  const cStop = document.getElementById('chat-active-stop');
+  if (cPlay) cPlay.addEventListener('click', _chatOpenStart);
+  if (cInput) cInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); const v = cInput.value; cInput.value = ''; cInput.hidden = true; _activityStart(v); }
+    else if (e.key === 'Escape') { cInput.value = ''; cInput.hidden = true; _renderActiveTask(); }
+  });
+  if (cPause) cPause.addEventListener('click', _activityStop);
+  if (cNext) cNext.addEventListener('click', _activityNext);
+  if (cStop) cStop.addEventListener('click', _activityFinish);
 })();
 
 // Quick activity input — substrate detects intent (делаю/закончил/пауза)

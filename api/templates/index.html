@@ -194,16 +194,19 @@
     <!-- ── Assistant tab — substrate avatar + input + response + thinking ── -->
     <section class="tab-content" data-tab="assistant">
       <div class="panel-grid">
-        <!-- Активная задача (Igor pt #8) — V1-style мини-бар НАД «Substrate
-             говорит». Hidden когда нет задачи в работе. -->
-        <div id="chat-active-task" class="chat-active-task full-width" hidden>
+        <!-- Активная задача — V1-style мини-раннер НАД «Substrate говорит».
+             Всегда видим: idle → ▶ play (+ инлайн-инпут), active → name +
+             timer + ⏸ пауза / ⏭ следующая / ⏹ стоп. -->
+        <div id="chat-active-task" class="chat-active-task full-width">
           <span class="activity-dot"></span>
-          <span id="chat-active-name" class="chat-active-name">—</span>
-          <span id="chat-active-timer" class="chat-active-timer">00:00:00</span>
+          <button id="chat-active-play" class="chat-active-btn chat-active-btn-play" title="Начать задачу">▶</button>
+          <input id="chat-active-input" class="chat-active-input" type="text" placeholder="что делаешь? — Enter" hidden>
+          <span id="chat-active-name" class="chat-active-name">Нет активной задачи</span>
+          <span id="chat-active-timer" class="chat-active-timer" hidden>00:00:00</span>
           <span class="chat-active-spacer"></span>
-          <button id="chat-active-next" class="chat-active-btn" title="Закончить и начать новую">↻</button>
-          <button id="chat-active-finish" class="chat-active-btn chat-active-btn-ok" title="Завершить">✓</button>
-          <button id="chat-active-stop" class="chat-active-btn chat-active-btn-stop" title="Пауза">⏹</button>
+          <button id="chat-active-pause" class="chat-active-btn" title="Пауза" hidden>⏸</button>
+          <button id="chat-active-next" class="chat-active-btn" title="Следующая" hidden>⏭</button>
+          <button id="chat-active-stop" class="chat-active-btn chat-active-btn-stop" title="Стоп — задача закрыта" hidden>⏹</button>
         </div>
         <section id="emissions-panel" class="full-width">
           <h2>Substrate говорит
