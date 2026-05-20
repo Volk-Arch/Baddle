@@ -813,6 +813,7 @@ function renderState(s) {
   renderGoalsCapacityStrip(s);
   renderMetricsTree(s);
   renderInfluence(s);
+  renderWaveQuality(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.
@@ -2205,13 +2206,6 @@ const DOMAINS_TREE = [
     {key: 'hrv_bands', fmt: 'obj'},
     {key: 'hrv_surprise', fmt: 'fix3'},
   ]},
-  // ── WAVE QUALITY — resonator sharpness (collapsed) ──
-  {id: 'wave', label: 'Wave quality', hint: 'distinctness · aperture · spectral FFT', fields: [
-    {key: 'distinctness', fmt: 'fix3', spark: true},
-    {key: 'aperture_radians', fmt: 'fix3', spark: true},
-    {key: 'spectral_body', fmt: 'obj'},
-    {key: 'spectral_cortical', fmt: 'obj'},
-  ]},
   // ── LEARNING · MOTION — substrate's adaptation footprint (collapsed) ──
   {id: 'learning', label: 'Learning · motion', hint: 'coupling shifts · chem trajectory · recent thoughts', fields: [
     {key: 'coupling_top_shifts', fmt: 'shifts'},
@@ -2673,6 +2667,38 @@ function renderInfluence(s) {
     `<div class="infl-block"><div class="infl-head">Сейчас — что гонит метрики</div>${nowRows}</div>` +
     `<div class="infl-block"><div class="infl-head">Выученные связи — что на что влияет</div>` +
     `${cplRows || '<div class="muted">couplings ещё не surfaced</div>'}</div>`;
+}
+
+// ── Качество волны (Igor pt #6) — перенесено из Metrics tree в Wave tab.
+// distinctness / aperture / spectral FFT + PLV (phase-locking ритмов).
+function renderWaveQuality(s) {
+  const el = document.getElementById('wave-quality-content');
+  if (!el || !s) return;
+  const f3 = v => typeof v === 'number' ? v.toFixed(3) : '—';
+  const ap = typeof s.aperture_radians === 'number'
+    ? `${(s.aperture_radians * 180 / Math.PI).toFixed(0)}°`
+    : '—';
+  const apSub = typeof s.aperture_radians === 'number' ? `${s.aperture_radians.toFixed(2)} rad` : 'NE-driven cone';
+  const sc = s.spectral_cortical || {};
+  const plv = (s.spectral_body || {}).plv || {};
+  el.innerHTML =
+    `<div class="metric-row">
+      <div class="metric-tile"><div class="metric-label">Distinctness</div>
+        <div class="metric-value">${f3(s.distinctness)}</div>
+        <div class="metric-sub muted">резкость паттерна</div></div>
+      <div class="metric-tile"><div class="metric-label">Aperture</div>
+        <div class="metric-value">${ap}</div>
+        <div class="metric-sub muted">${apSub}</div></div>
+      <div class="metric-tile"><div class="metric-label">Cortical peak</div>
+        <div class="metric-value">${sc.peak_freq ?? '—'}</div>
+        <div class="metric-sub muted">uniformity ${f3(sc.uniformity)}</div></div>
+    </div>
+    <div class="wq-plv">
+      <div class="wq-plv-head muted">Phase-locking (PLV) — связность ритмов</div>
+      <div class="wq-plv-row"><span>дыхание ↔ кортекс</span><span>${f3(plv.breath_cortical)}</span></div>
+      <div class="wq-plv-row"><span>дыхание ↔ сердце</span><span>${f3(plv.breath_hr)}</span></div>
+      <div class="wq-plv-row"><span>сердце ↔ кортекс</span><span>${f3(plv.hr_cortical)}</span></div>
+    </div>`;
 }
 
 function renderGoalsCapacityStrip(s) {

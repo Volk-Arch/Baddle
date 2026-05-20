@@ -731,6 +731,18 @@ h2 {
 .infl-cpl-amp .infl-cpl-val { color: #2ecc71; }
 .infl-cpl-sup .infl-cpl-val { color: #e74c3c; }
 
+/* Wave quality PLV rows (Igor pt #6, moved to Wave tab). */
+.wq-plv { margin-top: 12px; }
+.wq-plv-head { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 6px; }
+.wq-plv-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 0;
+  font-size: 13px;
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+.wq-plv-row span:last-child { font-family: var(--font-mono, monospace); color: var(--accent-2, #22d3ee); }
+
 /* ── Wave events ────────────────────────────────────────────────────── */
 
 #events-list {
