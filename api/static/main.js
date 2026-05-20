@@ -2106,10 +2106,10 @@ const DOMAINS_TREE = [
     {key: 'sync_regime', fmt: 'str'},
     {key: 'dominant_loop', fmt: 'str'},
     {key: 'loop_activations', fmt: 'histogram'},
-    {key: 'balance', fmt: 'fix3', range: {ok: [0.5, 1.5]}, spread: true},
-    {key: 'coherence_R', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spread: true},
-    {key: 'pattern_health', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spread: true},
-    {key: 'q_factor', fmt: 'fix3', range: {ok: [0.2, 1.0]}, spread: true},
+    {key: 'balance', fmt: 'fix3', range: {ok: [0.5, 1.5]}, spark: true},
+    {key: 'coherence_R', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spark: true},
+    {key: 'pattern_health', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spark: true},
+    {key: 'q_factor', fmt: 'fix3', range: {ok: [0.2, 1.0]}, spark: true},
     {key: 'capacity_pressure', fmt: 'pressure', range: {ok: [0.0, 0.4], warnHigh: 0.7}},
   ]},
   // ── STATE — what substrate looks like right now (open by default) ──
@@ -2146,8 +2146,8 @@ const DOMAINS_TREE = [
   ]},
   // ── WAVE QUALITY — resonator sharpness (collapsed) ──
   {id: 'wave', label: 'Wave quality', hint: 'distinctness · aperture · spectral FFT', fields: [
-    {key: 'distinctness', fmt: 'fix3', spread: true},
-    {key: 'aperture_radians', fmt: 'fix3'},
+    {key: 'distinctness', fmt: 'fix3', spark: true},
+    {key: 'aperture_radians', fmt: 'fix3', spark: true},
     {key: 'spectral_body', fmt: 'obj'},
     {key: 'spectral_cortical', fmt: 'obj'},
   ]},
@@ -2372,9 +2372,12 @@ const _MTREE_FIELD_CONFIG = (() => {
 // inline на numeric vitals → «0.52 ±0.03» = «substrate stable» / «±0.20» =
 // «volatile». Only tracked for fields that opt in via `spread: true`.
 const _MTREE_HISTORY = new Map();  // key → number[]
-const _MTREE_HISTORY_LEN = 30;     // ~30 polls @ 1Hz = 30s window
+const _MTREE_HISTORY_LEN = 40;     // ~40 polls @ 1Hz window (sparkline + spread)
 
-function _trackSpread(key, val) {
+// Push one value к а metric's rolling buffer. Single source — both spread
+// (std) and sparkline (Chunk C, pt #8) read the same buffer. Returns buffer
+// or null for non-numeric.
+function _pushHistory(key, val) {
   if (typeof val !== 'number' || !Number.isFinite(val)) return null;
   let buf = _MTREE_HISTORY.get(key);
   if (!buf) {
@@ -2383,10 +2386,37 @@ function _trackSpread(key, val) {
   }
   buf.push(val);
   if (buf.length > _MTREE_HISTORY_LEN) buf.shift();
-  if (buf.length < 3) return null;  // не enough data
+  return buf;
+}
+
+function _spreadStd(buf) {
+  if (!buf || buf.length < 3) return null;
   const mean = buf.reduce((a, b) => a + b, 0) / buf.length;
   const variance = buf.reduce((a, b) => a + (b - mean) ** 2, 0) / buf.length;
   return Math.sqrt(variance);
+}
+
+// Render а tiny sparkline + min/max bounds into а spark leaf cell (pt #8
+// «не plain числа, min/max/dynamics»). buf = number[] rolling history.
+function _updateSparkline(el, buf) {
+  const line = el.querySelector('.mtree-spark-line');
+  const bounds = el.querySelector('.mtree-bounds');
+  if (!line || !buf || buf.length < 2) return;
+  const min = Math.min(...buf);
+  const max = Math.max(...buf);
+  const range = (max - min) || 1;
+  const w = 60, h = 16, pad = 1;
+  const stepX = (w - 2 * pad) / (buf.length - 1);
+  const pts = buf.map((v, i) => {
+    const x = pad + i * stepX;
+    const y = h - pad - ((v - min) / range) * (h - 2 * pad);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  line.setAttribute('points', pts);
+  if (bounds) {
+    const dec = (max < 10) ? 2 : 0;
+    bounds.textContent = `${min.toFixed(dec)}–${max.toFixed(dec)}`;
+  }
 }
 
 function _mtreeBuildOnce() {
@@ -2408,12 +2438,23 @@ function _mtreeBuildOnce() {
       key.className = 'mtree-key';
       key.textContent = f.key;
       const val = document.createElement('div');
-      val.className = 'mtree-val' + (f.fmt === 'obj' || f.fmt === 'objNullable' ? ' is-obj' : '');
+      const isObj = f.fmt === 'obj' || f.fmt === 'objNullable';
+      val.className = 'mtree-val' + (isObj ? ' is-obj' : '') + (f.spark ? ' has-spark' : '');
       val.dataset.field = f.key;
       val.dataset.fmt = f.fmt;
       val.dataset.domain = domain.id;
       if (f.labels) val.dataset.labels = f.labels.join(',');
-      val.textContent = '—';
+      if (f.spark) {
+        // Spark leaf (pt #8) — value text + inline sparkline + min/max bounds.
+        val.innerHTML =
+          '<span class="mtree-num">—</span>' +
+          '<svg class="mtree-spark" viewBox="0 0 60 16" preserveAspectRatio="none">' +
+          '<polyline class="mtree-spark-line" fill="none" stroke="currentColor" stroke-width="1"/>' +
+          '</svg>' +
+          '<span class="mtree-bounds muted"></span>';
+      } else {
+        val.textContent = '—';
+      }
       grid.appendChild(key);
       grid.appendChild(val);
     }
@@ -2435,15 +2476,22 @@ function renderMetricsTree(s) {
     const raw = s[key];
     let next = _mtreeFormat(raw, fmt, labels);
     const cfg = _MTREE_FIELD_CONFIG[`${domain}::${key}`];
-    // Spread indicator — rolling std over last ~30 polls for opt-in fields.
-    // Plain text, no HTML — keeps textContent simple + no escaping needed.
+    // Push numeric history once — both spread + sparkline read it.
+    const buf = (cfg && (cfg.spread || cfg.spark))
+      ? _pushHistory(`${domain}::${key}`, raw) : null;
+    // Spread indicator — rolling std appended inline.
     if (cfg && cfg.spread) {
-      const std = _trackSpread(`${domain}::${key}`, raw);
-      if (std !== null) {
-        next += ` ±${std.toFixed(3)}`;
-      }
+      const std = _spreadStd(buf);
+      if (std !== null) next += ` ±${std.toFixed(3)}`;
     }
-    if (el.textContent !== next) el.textContent = next;
+    if (cfg && cfg.spark) {
+      // Spark leaf — value text in .mtree-num, sparkline + bounds rendered.
+      const numEl = el.querySelector('.mtree-num');
+      if (numEl && numEl.textContent !== next) numEl.textContent = next;
+      if (buf) _updateSparkline(el, buf);
+    } else {
+      if (el.textContent !== next) el.textContent = next;
+    }
     // Apply range-based glance class (strip prior, re-apply current).
     if (cfg) {
       el.classList.remove('is-ok', 'is-warn', 'is-bad');
@@ -2865,7 +2913,7 @@ function renderInsightsBody(data) {
     html += '</div>';
   } else if ((totals.fight || 0) + (totals.flight || 0) + (totals.freeze || 0) >= 5) {
     html += '<h3 class="insights-section-h">Substrate замечает</h3>';
-    html += '<p class="muted narrative-pending">Substrate накопил паттерны но ещё не оформил мысль. Подожди до следующего tick'а — журнал пишется когда LLM свободен.</p>';
+    html += '<p class="muted narrative-pending">Substrate накопил паттерны но ещё не оформил мысль. Подожди до следующего тика — журнал пишется когда LLM свободен.</p>';
   }
 
   // Substrate readiness strip — «am I ready для this category right now?»

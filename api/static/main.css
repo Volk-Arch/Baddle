@@ -3047,6 +3047,30 @@ main > section:hover { border: none; }
 .metrics-tree .mtree-val.is-ok   { color: #4ade80; }  /* in healthy range */
 .metrics-tree .mtree-val.is-warn { color: #fbbf24; }  /* outside ok range */
 .metrics-tree .mtree-val.is-bad  { color: #ef4444; }  /* past warn-high */
+
+/* Spark leaf (pt #8) — value + inline sparkline + min/max bounds. */
+.metrics-tree .mtree-val.has-spark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  overflow: visible;
+}
+.metrics-tree .mtree-num {
+  min-width: 44px;
+  font-variant-numeric: tabular-nums;
+}
+.metrics-tree .mtree-spark {
+  width: 60px;
+  height: 16px;
+  flex: 0 0 auto;
+  opacity: 0.85;
+}
+.metrics-tree .mtree-bounds {
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
 @media (max-width: 760px) {
   .metrics-tree { grid-template-columns: 1fr; }
 }
