@@ -55,13 +55,15 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       (V2 single-resonator). `/analogy/answer` endpoint + 16-question
       library. Useful for «sync deficit» recovery.
 
-- [x] **H. Daily summary / week trends** (2026-05-19/20) — DailyChemLog
-      (Chunk 12) per-day chem/energy/valence/balance means + completed
-      tally, `/api/substrate/daily-trends`, chem-trends sparkline в
-      timeline modal. `event_compressor` (2026-05-20) — two-tier event
-      history (hot FIFO + per-day compressed summaries, `/api/events/
-      history`). «search by state» остаётся open (см. Active below если
-      нужно — query days by chem/named_state filter).
+- [x] **H. Daily summary / week trends** (2026-05-19/20) — FULLY DONE.
+      DailyChemLog (Chunk 12) per-day chem/energy/valence/balance means
+      + completed tally, `/api/substrate/daily-trends`, chem-trends
+      sparkline в timeline modal. `event_compressor` (2026-05-20) —
+      two-tier event history (hot FIFO + per-day compressed summaries,
+      `/api/events/history`, surfaced как «◊ substrate» row в timeline
+      modal). «search by state» — `/api/substrate/search-days` (named_state
+      derived от chem_means via live fuzzy formulas, OR axis range) +
+      dropdown filter в timeline modal (highlight matching days).
 
 - [ ] **Multi-profile cognitive simulation** — **unblocked 2026-05-16**.
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
