@@ -55,25 +55,23 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       (V2 single-resonator). `/analogy/answer` endpoint + 16-question
       library. Useful for «sync deficit» recovery.
 
-- [ ] **H. Daily summary / week trends** (~4-5ч · embodied diary) —
-      substrate's chem/posterior trajectory over days. Daily chip
-      (balance avg), week sparklines, search by state.
-      Files: `api/runtime.py state_history buffer` + `/api/metrics/daily`.
-      Sub-task: port V1 `event_compressor.py` — current `_recent_events`
-      capped к 100, недостаточно для week+ history.
+- [x] **H. Daily summary / week trends** (2026-05-19/20) — DailyChemLog
+      (Chunk 12) per-day chem/energy/valence/balance means + completed
+      tally, `/api/substrate/daily-trends`, chem-trends sparkline в
+      timeline modal. `event_compressor` (2026-05-20) — two-tier event
+      history (hot FIFO + per-day compressed summaries, `/api/events/
+      history`). «search by state» остаётся open (см. Active below если
+      нужно — query days by chem/named_state filter).
 
 - [ ] **Multi-profile cognitive simulation** — **unblocked 2026-05-16**.
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
       bundle, switcher в Settings modal. Seed kernels (gain/plasticity
       high для «Творец», hyst/damping high для «Аналитик»).
 
-- [ ] **Day planning surface** — V1's day-block planning. Composes
-      `capacity_pressure` + `dominant_loop` + `goals_carry_over` (the
-      latter replaced retired focus_residue). Foundation pieces ready
-      after Full goal/task port (2026-05-19) — `/api/tasks/select-for-
-      day` + tasks panel UI already serve current-day selection. This
-      bullet narrows к multi-block day visualization (morning / afternoon
-      / evening pressure curves, planned tasks per block).
+- [x] **Day planning surface** (2026-05-19 — Chunk 11) —
+      `process.tasks.plan_day_blocks` distributes select_tasks_for_day по
+      contour к утро/день/вечер blocks (cogload/phys/affect anchors,
+      circadian-aligned). `/api/tasks/day-planning` + 3-column modal.
 
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
