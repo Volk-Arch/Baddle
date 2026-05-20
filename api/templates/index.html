@@ -403,6 +403,17 @@
             <span id="unread-badge" class="unread-badge" hidden title="новые эмиссии">0</span>
             <button id="emissions-mark-seen" class="icon-btn" title="Отметить прочитанным">✓</button>
           </h2>
+          <!-- Active-task mini-panel — persistent while working, visible
+               в чате. Mirror of activity-bar runner (V1 chat-active-task). -->
+          <div id="chat-active-task" class="chat-active-task" hidden>
+            <span class="activity-dot"></span>
+            <span id="chat-active-name" class="chat-active-name">—</span>
+            <span id="chat-active-timer" class="chat-active-timer">00:00:00</span>
+            <span class="chat-active-spacer"></span>
+            <button id="chat-active-next" class="chat-active-btn" title="Закончить и начать новую">↻</button>
+            <button id="chat-active-finish" class="chat-active-btn chat-active-btn-ok" title="Завершить">✓</button>
+            <button id="chat-active-stop" class="chat-active-btn chat-active-btn-stop" title="Пауза">⏹</button>
+          </div>
           <div id="chat-thread" class="chat-thread" aria-live="polite"></div>
           <!-- Pending status — sendChat() updates this slot before the
                server returns; chat-thread above refreshes когда reply
@@ -486,6 +497,25 @@
         <section id="tasks-panel" class="full-width">
           <h2>Задачи <span class="muted" id="tasks-meta">—</span></h2>
           <p class="muted" style="font-size:12px;margin:4px 0">concrete work items. на день автоматически от capacity_pressure + sync_regime.</p>
+
+          <!-- Task runner (V1 killer feature) — «что делаю сейчас» + live
+               timer + Начать/Следующая/Закончить/Стоп. -->
+          <div id="activity-bar" class="activity-bar activity-idle">
+            <div class="activity-main">
+              <span class="activity-dot"></span>
+              <span id="activity-name" class="activity-name">Нет активной задачи</span>
+              <span id="activity-timer" class="activity-timer">00:00:00</span>
+            </div>
+            <div class="activity-controls">
+              <input id="activity-start-input" class="activity-start-input" type="text"
+                     placeholder="Что делаешь? Enter → старт" maxlength="200" hidden>
+              <button id="activity-start-btn" class="activity-btn activity-btn-primary" title="Начать новую задачу">＋ Начать</button>
+              <button id="activity-next-btn" class="activity-btn" title="Закончить текущую и начать новую" hidden>↻ Следующая</button>
+              <button id="activity-finish-btn" class="activity-btn activity-btn-positive" title="Завершить задачу" hidden>✓ Закончить</button>
+              <button id="activity-help-btn" class="activity-btn" title="Спросить substrate про эту задачу" hidden>? Помощь</button>
+              <button id="activity-stop-btn" class="activity-btn activity-btn-danger" title="Пауза без завершения" hidden>⏹</button>
+            </div>
+          </div>
 
           <div id="tasks-today-strip" class="goals-capacity-strip">
             <strong>На сегодня:</strong>

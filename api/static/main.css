@@ -1974,6 +1974,143 @@ main > section:hover { border: none; }
 #tasks-today-list .chip { font-size: 11px; cursor: default; }
 #tasks-today-list .chip:hover { transform: none; }
 
+/* Task runner (V1 killer feature) — «что делаю сейчас» + live timer. */
+.activity-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin: 4px 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+  transition: border-color 0.2s, background 0.2s;
+}
+.activity-bar.activity-running {
+  border-color: rgba(34, 211, 238, 0.5);
+  background: rgba(34, 211, 238, 0.06);
+}
+.activity-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.activity-dot {
+  width: 9px; height: 9px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--text-faint);
+}
+.activity-running .activity-dot {
+  background: #22d3ee;
+  box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.6);
+  animation: activityPulse 2s ease-out infinite;
+}
+@keyframes activityPulse {
+  0%   { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.5); }
+  70%  { box-shadow: 0 0 0 7px rgba(34, 211, 238, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0); }
+}
+.activity-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-idle .activity-name { font-weight: normal; color: var(--text-dim); }
+.activity-timer {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-2, #22d3ee);
+  flex: 0 0 auto;
+}
+.activity-idle .activity-timer { color: var(--text-faint); }
+.activity-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.activity-start-input {
+  font-size: 13px;
+  padding: 5px 10px;
+  min-width: 200px;
+  background: var(--bg-elev-2, #1a1a1a);
+  color: var(--text);
+  border: 1px solid var(--border-strong, #444);
+  border-radius: 6px;
+}
+.activity-btn {
+  font-size: 12px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.activity-btn:hover {
+  color: var(--text);
+  background: var(--bg-elev-2);
+  border-color: var(--border-strong);
+}
+.activity-btn-primary {
+  color: var(--accent-2, #22d3ee);
+  border-color: rgba(34, 211, 238, 0.4);
+}
+.activity-btn-positive {
+  color: var(--positive);
+  border-color: rgba(52, 211, 153, 0.4);
+}
+.activity-btn-danger {
+  color: var(--negative);
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+/* Chat-tab active-task mini-panel — persistent while working. */
+.chat-active-task {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  border-left: 3px solid #22d3ee;
+  background: rgba(34, 211, 238, 0.06);
+  font-size: 13px;
+}
+.chat-active-name {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-active-timer {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-2, #22d3ee);
+}
+.chat-active-spacer { flex: 1; }
+.chat-active-btn {
+  font-size: 13px;
+  padding: 3px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.chat-active-btn:hover { color: var(--text); background: var(--bg-elev-2); }
+.chat-active-btn-ok { color: var(--positive); border-color: rgba(52, 211, 153, 0.3); }
+.chat-active-btn-stop { color: var(--negative); border-color: rgba(248, 113, 113, 0.3); }
+
 /* Task card calibration chip — substrate's «~N мин» learned estimate. */
 .chip.task-eff {
   font-size: 10px;

@@ -111,6 +111,8 @@ function selectTab(name) {
   if (name === 'wave') loadWave();
   if (name === 'phase') loadPhase();
   if (name === 'metrics') loadMetrics();
+  // Active-task runner — chat mini-panel needs refresh on Assistant tab.
+  if (name === 'assistant' && typeof loadActiveTask === 'function') loadActiveTask();
 }
 
 async function refreshState() {
@@ -2539,6 +2541,7 @@ async function loadGoalsTasks() {
   } catch (e) { console.error(e); }
   loadTasks();
   loadTasksToday();
+  loadActiveTask();
 }
 
 // ── Tasks (V1 goal/task port — Chunk 7 UI) ────────────────────────────────
@@ -2719,6 +2722,188 @@ const tasksTodayRefresh = document.getElementById('tasks-today-refresh');
 if (tasksTodayRefresh) {
   tasksTodayRefresh.addEventListener('click', loadTasksToday);
 }
+
+// ── Task runner (V1 killer feature) — «что делаю сейчас» + live timer ────
+
+let _activeTask = null;        // {id, text, ...} or null
+let _activeElapsed = 0;        // server elapsed_seconds at last fetch
+let _activeFetchedAt = 0;      // performance.now() at last fetch (ms)
+
+function _fmtTimer(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(h)}:${pad(m)}:${pad(sec)}`;
+}
+
+async function loadActiveTask() {
+  try {
+    const r = await fetch('/api/tasks/active');
+    const d = await r.json();
+    if (d.task) {
+      _activeTask = d.task;
+      _activeElapsed = d.elapsed_seconds || 0;
+      _activeFetchedAt = performance.now();
+    } else {
+      _activeTask = null;
+    }
+    _renderActiveTask();
+  } catch (e) { console.error(e); }
+}
+
+function _currentElapsed() {
+  if (!_activeTask) return 0;
+  return _activeElapsed + (performance.now() - _activeFetchedAt) / 1000;
+}
+
+function _renderActiveTask() {
+  const bar = document.getElementById('activity-bar');
+  const nameEl = document.getElementById('activity-name');
+  const timerEl = document.getElementById('activity-timer');
+  const startBtn = document.getElementById('activity-start-btn');
+  const nextBtn = document.getElementById('activity-next-btn');
+  const finishBtn = document.getElementById('activity-finish-btn');
+  const helpBtn = document.getElementById('activity-help-btn');
+  const stopBtn = document.getElementById('activity-stop-btn');
+  const startInput = document.getElementById('activity-start-input');
+  const chatPanel = document.getElementById('chat-active-task');
+
+  const active = !!_activeTask;
+  if (bar) bar.classList.toggle('activity-idle', !active);
+  if (bar) bar.classList.toggle('activity-running', active);
+  // Active-mode buttons.
+  if (nextBtn) nextBtn.hidden = !active;
+  if (finishBtn) finishBtn.hidden = !active;
+  if (helpBtn) helpBtn.hidden = !active;
+  if (stopBtn) stopBtn.hidden = !active;
+  // Start button: hidden during active (use Следующая instead), unless input open.
+  if (startBtn) startBtn.hidden = active || (startInput && !startInput.hidden);
+
+  if (active) {
+    if (nameEl) nameEl.textContent = _activeTask.text || '—';
+    // chat mini-panel.
+    if (chatPanel) {
+      chatPanel.hidden = false;
+      const cn = document.getElementById('chat-active-name');
+      if (cn) cn.textContent = _activeTask.text || '—';
+    }
+  } else {
+    if (nameEl && (!startInput || startInput.hidden)) nameEl.textContent = 'Нет активной задачи';
+    if (chatPanel) chatPanel.hidden = true;
+  }
+  // Timer tick immediate.
+  _tickActiveTimer();
+}
+
+function _tickActiveTimer() {
+  const timerEl = document.getElementById('activity-timer');
+  const chatTimer = document.getElementById('chat-active-timer');
+  const t = _activeTask ? _fmtTimer(_currentElapsed()) : '00:00:00';
+  if (timerEl) timerEl.textContent = t;
+  if (chatTimer) chatTimer.textContent = t;
+}
+
+// 1Hz live timer — only repaints text, no network.
+setInterval(() => { if (_activeTask) _tickActiveTimer(); }, 1000);
+
+// Start flow — reveal input, Enter creates+starts via activity router.
+function _openStartInput() {
+  const input = document.getElementById('activity-start-input');
+  const startBtn = document.getElementById('activity-start-btn');
+  const nameEl = document.getElementById('activity-name');
+  if (!input) return;
+  input.hidden = false;
+  if (startBtn) startBtn.hidden = true;
+  if (nameEl) nameEl.textContent = '';
+  input.focus();
+}
+
+async function _activityStart(text) {
+  const t = (text || '').trim();
+  if (!t) return;
+  // Route through activity (intent=start → create/fuzzy-match + start).
+  try {
+    await fetch('/api/activity', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text: t, intent: 'start'}),
+    });
+  } catch (e) { console.error(e); }
+  const input = document.getElementById('activity-start-input');
+  if (input) { input.value = ''; input.hidden = true; }
+  await loadActiveTask();
+  loadTasks();
+}
+
+async function _activityFinish() {
+  if (!_activeTask) return;
+  try {
+    await fetch(`/api/tasks/${_activeTask.id}/complete`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+    });
+  } catch (e) { console.error(e); }
+  await loadActiveTask();
+  loadGoalsTasks();
+}
+
+async function _activityStop() {
+  if (!_activeTask) return;
+  try {
+    // touch = pause with touched_today flag (V1 «switch» semantic).
+    await fetch(`/api/tasks/${_activeTask.id}/touch`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+    });
+  } catch (e) { console.error(e); }
+  await loadActiveTask();
+  loadGoalsTasks();
+}
+
+async function _activityNext() {
+  // Finish current, then open start input for the next.
+  await _activityFinish();
+  _openStartInput();
+}
+
+function _activityHelp() {
+  if (!_activeTask) return;
+  // Jump to Assistant tab + prefill chat with task context.
+  const tab = document.querySelector('.tab[data-tab="assistant"]');
+  if (tab) tab.click();
+  const chatInput = document.getElementById('chat-input');
+  if (chatInput) {
+    chatInput.value = `Помоги с задачей: «${_activeTask.text}». `;
+    chatInput.focus();
+  }
+}
+
+// Wire activity-bar buttons.
+(() => {
+  const startBtn = document.getElementById('activity-start-btn');
+  const startInput = document.getElementById('activity-start-input');
+  const nextBtn = document.getElementById('activity-next-btn');
+  const finishBtn = document.getElementById('activity-finish-btn');
+  const stopBtn = document.getElementById('activity-stop-btn');
+  const helpBtn = document.getElementById('activity-help-btn');
+  if (startBtn) startBtn.addEventListener('click', _openStartInput);
+  if (startInput) {
+    startInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); _activityStart(startInput.value); }
+      else if (e.key === 'Escape') { startInput.hidden = true; _renderActiveTask(); }
+    });
+  }
+  if (nextBtn) nextBtn.addEventListener('click', _activityNext);
+  if (finishBtn) finishBtn.addEventListener('click', _activityFinish);
+  if (stopBtn) stopBtn.addEventListener('click', _activityStop);
+  if (helpBtn) helpBtn.addEventListener('click', _activityHelp);
+  // chat mini-panel buttons.
+  const cn = document.getElementById('chat-active-next');
+  const cf = document.getElementById('chat-active-finish');
+  const cs = document.getElementById('chat-active-stop');
+  if (cn) cn.addEventListener('click', _activityNext);
+  if (cf) cf.addEventListener('click', _activityFinish);
+  if (cs) cs.addEventListener('click', _activityStop);
+})();
 
 // Quick activity input — substrate detects intent (делаю/закончил/пауза)
 // и сам fuzzy-matches OR creates task. Single field, no Power inputs.
@@ -5602,6 +5787,10 @@ refreshLlmStatus();
 refreshSaveStatus();
 loadCorticalForAvatar();
 startAvatarAnimation();
+// Task runner — initial active-task load + 10s safety poll (resyncs server
+// elapsed; the 1Hz timer extrapolates between polls).
+loadActiveTask();
+setInterval(loadActiveTask, 10000);
 
 // Poll save status every 15s — shows «saved Nm ago» drifting up;
 // background auto-save thread refreshes it каждые 5 минут.

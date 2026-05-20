@@ -1684,6 +1684,40 @@ def api_tasks_add():
     return jsonify({"ok": True, "task_id": tid})
 
 
+@app.route("/api/tasks/active", methods=["GET"])
+def api_tasks_active():
+    """Current in_progress task + server-computed elapsed_seconds — powers
+    the task-runner live timer без client clock skew. Returns {task: null}
+    when nothing running, else {task: {...}, elapsed_seconds}.
+
+    elapsed = accumulated_seconds + (now − last_start_ts). If multiple
+    in_progress (shouldn't happen), returns the most recently started.
+    """
+    import time as _time
+    from process.tasks import ORIGIN_USER, STATUS_IN_PROGRESS, list_tasks
+    rt = get_runtime()
+    running = list_tasks(rt.graph, status=STATUS_IN_PROGRESS, origin=ORIGIN_USER)
+    if not running:
+        return jsonify({"task": None})
+    # Most recently started wins.
+    running.sort(
+        key=lambda n: float(n.extras.get("last_start_ts") or 0.0), reverse=True,
+    )
+    node = running[0]
+    accum = float(node.extras.get("accumulated_seconds") or 0.0)
+    last_start = node.extras.get("last_start_ts")
+    elapsed = accum
+    if last_start is not None:
+        try:
+            elapsed = accum + max(0.0, _time.time() - float(last_start))
+        except (TypeError, ValueError):
+            elapsed = accum
+    return jsonify({
+        "task": _task_to_dict(node, rt),
+        "elapsed_seconds": round(elapsed, 1),
+    })
+
+
 @app.route("/api/tasks/stats", methods=["GET"])
 def api_tasks_stats():
     from process.tasks import task_stats
