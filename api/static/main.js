@@ -197,23 +197,23 @@ function updateThreadStatus(s) {
   let cls = '';
   if (now - _threadActivity.lastThinkIteration < 2500) {
     const n = _threadActivity.lastIterCount;
-    meta = n > 0 ? `◊ converging... ${n} iter` : '◊ converging...';
+    meta = n > 0 ? `converging... ${n} iter` : 'converging...';
     cls = 'is-converging';
   } else if (now - _threadActivity.lastThinkComplete < 3500) {
-    meta = '◊ converged';
+    meta = 'converged';
     cls = 'is-complete';
   } else if (now - _threadActivity.lastWaveRecall < 5000
              && _threadActivity.lastWaveRecallText) {
     const snippet = _threadActivity.lastWaveRecallText.slice(0, 70);
-    meta = `◊ resonance: «${snippet}»`;
+    meta = `resonance: «${snippet}»`;
     cls = 'is-resonance';
   } else if (now - _threadActivity.lastSpontaneous < 6000
              && _threadActivity.lastSpontaneousText) {
     const snippet = _threadActivity.lastSpontaneousText.slice(0, 70);
-    meta = `◊ recall: «${snippet}»`;
+    meta = `recall: «${snippet}»`;
     cls = 'is-resonance';
   } else {
-    meta = '◊ listening';
+    meta = 'listening';
   }
   metaEl.textContent = meta;
   metaEl.className = 'strip-meta' + (cls ? ' ' + cls : '');
