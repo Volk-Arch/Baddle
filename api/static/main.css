@@ -91,18 +91,39 @@ header {
 .header-substrate {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  align-items: center;        /* центрируем блок статуса (Igor) */
+  text-align: center;
+  gap: 4px;
   flex: 1 1 320px;
   min-width: 240px;
 }
 .header-substrate .header-state-row {
   display: flex;
   align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
   gap: 7px;
 }
 .header-substrate .strip-state-emoji { font-size: 16px; line-height: 1; }
 .header-substrate .strip-changes { margin: 1px 0; }
-.header-substrate .strip-meta { font-size: 11px; }
+/* Listening — аккуратный pill-индикатор присутствия (Igor «получше»).
+   Статичный (без infinite-анимации — она роняет screenshot-rasterizer);
+   живость даёт avatar + смена текста (converging/recall). Цвет текста — от
+   is-converging/is-resonance/is-complete. */
+.header-substrate .strip-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: center;
+  font-size: 11px;
+  font-style: normal;
+  letter-spacing: 0.3px;
+  padding: 3px 12px;
+  border-radius: 100px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--border, #2a3340);
+  max-width: 100%;
+}
 
 /* Eng instrumentation now lives inside Settings tab (Igor pt #1) — let it
    wrap freely instead of the old single header row. */

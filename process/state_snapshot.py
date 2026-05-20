@@ -402,9 +402,9 @@ def _coupling_shifts(rt: "Runtime", ctx: dict) -> dict:
     «learning footprint» одним списком. Walks the whole Hopfield w matrix
     (off-diagonal), diffs против а fresh biology_init, ranks by |delta|.
 
-    Per planning/metrics-tree-audit.md ADD. Companion-paradigm: literal
-    surface of what Hebbian actually moved через substrate's lived
-    experience, не the hardcoded 4-pair subset in autonomous_life.
+    Companion-paradigm: literal surface of what Hebbian actually moved
+    через substrate's lived experience, не the hardcoded 4-pair subset in
+    autonomous_life.
     """
     import numpy as np
     from core.couplings import CouplingMatrix
