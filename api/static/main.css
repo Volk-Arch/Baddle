@@ -4014,6 +4014,34 @@ main > section:hover { border: none; }
 .input-actions-row .modes-trigger { margin-top: 0; }
 .input-actions-row .tools-list.tools-chips { margin-top: 0; }
 
+/* Settings launcher (Igor pt #2) — V1-style кнопки, открывают per-topic попапы. */
+.settings-launcher {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 480px;
+  margin-top: 8px;
+}
+.settings-launch-btn {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas: "icon text" "icon sub";
+  column-gap: 12px;
+  align-items: center;
+  text-align: left;
+  padding: 13px 16px;
+  background: var(--bg-elev, #131724);
+  border: 1px solid var(--border, #27272a);
+  border-radius: 10px;
+  color: var(--text, #e4e4e7);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+.settings-launch-btn:hover { border-color: var(--accent, #60a5fa); background: rgba(99, 160, 245, 0.06); }
+.settings-launch-btn .sl-icon { grid-area: icon; font-size: 22px; }
+.settings-launch-btn .sl-text { grid-area: text; font-size: 14px; font-weight: 600; }
+.settings-launch-btn .sl-sub  { grid-area: sub; font-size: 11px; }
+
 .modes-modal-body {
   padding: 12px 16px 16px;
   max-height: 70vh;

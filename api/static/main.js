@@ -239,7 +239,6 @@ function selectTab(name) {
   if (name === 'wave') loadWave();
   if (name === 'phase') loadPhase();
   if (name === 'metrics') loadMetrics();
-  if (name === 'settings') loadConfig();
   // Active-task runner — chat mini-panel needs refresh on Assistant tab.
   if (name === 'assistant' && typeof loadActiveTask === 'function') loadActiveTask();
 }
@@ -828,7 +827,9 @@ function renderState(s) {
   }
 
   const hrvFlag = s.hrv_sim_enabled ? `· HRV ${s.hrv_buffer}` : '';
-  document.getElementById('counts').textContent =
+  // #counts больше нет в UI (метрики переехали в Metrics tree) — guard.
+  const countsEl = document.getElementById('counts');
+  if (countsEl) countsEl.textContent =
     `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} · dispatched: ${s.dispatcher_signals.committed_total} · cw active: ${s.counter_wave_active} ${hrvFlag}`;
 
   const hrvBtn = document.getElementById('hrv-sim-btn');
@@ -5653,6 +5654,27 @@ if (_avatarEl) {
   _avatarEl.setAttribute('title', 'все метрики + динамика → Metrics');
   _avatarEl.addEventListener('click', () => selectTab('metrics'));
 }
+
+// Settings popups (Igor pt #2) — V1-style: launcher-кнопки открывают
+// per-topic модалки. loadConfig/refreshLlmStatus при открытии LLM-попапа.
+document.querySelectorAll('[data-settings-open]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-settings-open');
+    const m = document.getElementById(id);
+    if (!m) return;
+    m.removeAttribute('hidden');
+    if (id === 'settings-llm-modal') {
+      loadConfig();
+      if (typeof refreshLlmStatus === 'function') refreshLlmStatus();
+    }
+  });
+});
+document.querySelectorAll('[data-settings-close]').forEach(el => {
+  el.addEventListener('click', () => {
+    const m = el.closest('.modal');
+    if (m) m.setAttribute('hidden', '');
+  });
+});
 
 // Memory timeline filter buttons (V1 dashboard parity)
 document.querySelectorAll('[data-memory-filter]').forEach(btn => {
