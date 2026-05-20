@@ -9,12 +9,46 @@
 <div id="app">
   <header>
     <div class="brand">
-      <div class="brand-logo">◊</div>
+      <!-- Avatar moved to header (Igor pt #2, V1-style). Animated, clickable
+           → Metrics. IDs preserved so updateAvatarTargets keeps driving it. -->
+      <svg id="substrate-avatar" class="avatar-mini avatar-header" viewBox="-130 -130 260 260" xmlns="http://www.w3.org/2000/svg" title="все метрики + динамика → Metrics">
+        <defs>
+          <radialGradient id="avatarHalo" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="currentColor" stop-opacity="0.55"/>
+            <stop offset="60%" stop-color="currentColor" stop-opacity="0.18"/>
+            <stop offset="100%" stop-color="currentColor" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="avatarCore" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="currentColor" stop-opacity="0.95"/>
+            <stop offset="100%" stop-color="currentColor" stop-opacity="0.2"/>
+          </radialGradient>
+        </defs>
+        <circle id="avatar-halo" cx="0" cy="0" r="110" fill="url(#avatarHalo)" style="color:#3b82f6"/>
+        <circle id="avatar-bloom" cx="0" cy="0" r="0" fill="none" stroke="#fde047" stroke-width="3" opacity="0"/>
+        <circle id="avatar-chat-ripple" cx="0" cy="0" r="0" fill="none" stroke="#7dd3fc" stroke-width="2" opacity="0"/>
+        <circle id="avatar-typing-ring" cx="0" cy="0" r="0" fill="none" stroke="#a78bfa" stroke-width="1.6" opacity="0" stroke-dasharray="3,5"/>
+        <circle id="avatar-memory-ghost" cx="0" cy="0" r="0" fill="none" stroke="#c4b5fd" stroke-width="2.6" opacity="0" stroke-dasharray="4,4"/>
+        <text id="avatar-memory-label" x="0" y="-90" fill="#c4b5fd" text-anchor="middle" font-size="9" opacity="0" font-style="italic"></text>
+        <g id="avatar-cortical-dots"></g>
+        <circle id="avatar-breath-ring" cx="0" cy="0" r="60" fill="none" stroke="currentColor" stroke-width="3.2" opacity="0.5" style="color:#22d3ee"/>
+        <circle id="avatar-core" cx="0" cy="0" r="42" fill="url(#avatarCore)" style="color:#22d3ee"/>
+        <circle id="avatar-heart" cx="0" cy="0" r="11" fill="#fde047"/>
+      </svg>
       <div class="brand-text">
         <strong>Baddle</strong>
         <span class="brand-version">v2</span>
+        <span id="state-label" class="brand-state">—</span>
       </div>
-      <span id="state-label" class="brand-state">—</span>
+    </div>
+    <!-- Substrate status (Igor pt #3/#4) — named_state + окно изменений +
+         listening, перенесены из strip-блока в header. -->
+    <div class="header-substrate">
+      <div class="header-state-row">
+        <span id="strip-state-emoji" class="strip-state-emoji">◊</span>
+        <span id="strip-state-name" class="strip-state-name" title="named_state — доминирующее fuzzy-настроение substrate">—</span>
+      </div>
+      <div id="strip-changes" class="strip-changes" aria-live="polite" title="что у substrate поменялось — переходы + значимые сдвиги"></div>
+      <div id="strip-meta" class="strip-meta" title="голос substrate — convergence / recall / posture">◊ listening</div>
     </div>
     <!-- Engineer panel — instrumentation behind a toggle. Default view
          stays calm: substrate name + state caption + settings. -->
@@ -315,47 +349,6 @@
     <!-- ── Assistant tab — substrate avatar + input + response + thinking ── -->
     <section class="tab-content" data-tab="assistant">
       <div class="panel-grid">
-        <section id="substrate-avatar-panel" class="substrate-strip full-width">
-          <svg id="substrate-avatar" class="avatar-mini" viewBox="-130 -130 260 260" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <radialGradient id="avatarHalo" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="currentColor" stop-opacity="0.55"/>
-                <stop offset="60%" stop-color="currentColor" stop-opacity="0.18"/>
-                <stop offset="100%" stop-color="currentColor" stop-opacity="0"/>
-              </radialGradient>
-              <radialGradient id="avatarCore" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="currentColor" stop-opacity="0.95"/>
-                <stop offset="100%" stop-color="currentColor" stop-opacity="0.2"/>
-              </radialGradient>
-            </defs>
-            <circle id="avatar-halo" cx="0" cy="0" r="110" fill="url(#avatarHalo)" style="color:#3b82f6"/>
-            <circle id="avatar-bloom" cx="0" cy="0" r="0" fill="none" stroke="#fde047" stroke-width="3" opacity="0"/>
-            <circle id="avatar-chat-ripple" cx="0" cy="0" r="0" fill="none" stroke="#7dd3fc" stroke-width="2" opacity="0"/>
-            <circle id="avatar-typing-ring" cx="0" cy="0" r="0" fill="none" stroke="#a78bfa" stroke-width="1.6" opacity="0" stroke-dasharray="3,5"/>
-            <circle id="avatar-memory-ghost" cx="0" cy="0" r="0" fill="none" stroke="#c4b5fd" stroke-width="2.6" opacity="0" stroke-dasharray="4,4"/>
-            <text id="avatar-memory-label" x="0" y="-90" fill="#c4b5fd" text-anchor="middle" font-size="9" opacity="0" font-style="italic"></text>
-            <g id="avatar-cortical-dots"></g>
-            <circle id="avatar-breath-ring" cx="0" cy="0" r="60" fill="none" stroke="currentColor" stroke-width="3.2" opacity="0.5" style="color:#22d3ee"/>
-            <circle id="avatar-core" cx="0" cy="0" r="42" fill="url(#avatarCore)" style="color:#22d3ee"/>
-            <circle id="avatar-heart" cx="0" cy="0" r="11" fill="#fde047"/>
-          </svg>
-          <div class="strip-info">
-            <!-- Row 1: WHERE — current state identity -->
-            <div class="strip-state-row">
-              <span id="strip-state-emoji" class="strip-state-emoji">◊</span>
-              <span id="strip-state-name" class="strip-state-name" title="named_state — substrate's dominant fuzzy mood (argmax of 8 chem-formula memberships)">—</span>
-            </div>
-            <!-- Окно изменений — последние значимые переходы / сдвиги
-                 substrate'а (detected client-side в _detectChanges, main.js).
-                 Голые метрики переехали в Metrics tab; здесь — что и куда
-                 поменялось, по-человечески. -->
-            <div id="strip-changes" class="strip-changes" aria-live="polite"
-                 title="что у substrate поменялось — переходы состояния и значимые сдвиги"></div>
-            <!-- HOW — substrate's posture/voice (continuous ticker) -->
-            <div id="strip-meta" class="strip-meta" title="substrate's voice — convergence ticker, recall flash, posture">◊ listening</div>
-          </div>
-        </section>
-
         <section id="emissions-panel" class="full-width">
           <h2>Substrate говорит
             <span class="muted" id="thread-meta">диалог + эмиссии в одной timeline</span>
