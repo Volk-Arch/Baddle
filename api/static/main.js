@@ -376,62 +376,75 @@ function renderBar(name, val, posterior, klass) {
     </div>`;
 }
 
+// V1-style resonator cone (ported from v1/static/js/cone_live.js, Igor) —
+// gradient fill + state color + glow apex. Общий для Wave «Resonator field»
+// и Metrics «Resonator quality». БЕЗ CSS filter (screenshot-rasterizer-safe):
+// glow = translucent halo circles, не drop-shadow.
+const _NS_SVG = 'http://www.w3.org/2000/svg';
+function _coneEl(tag, attrs) {
+  const e = document.createElementNS(_NS_SVG, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+// opts: aperture 0..1 (раствор) · length 0..1 · valence -1..1 (наклон apex) ·
+// state (named_state → цвет) · gamma 0.3..2 (сила свечения). SVG viewBox 0 0 200 200.
+function _drawResonatorCone(svg, opts) {
+  if (!svg) return;
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  const aperture = Math.max(0, Math.min(1, opts.aperture != null ? opts.aperture : 0.5));
+  const lengthF = Math.max(0, Math.min(1, opts.length != null ? opts.length : 0.7));
+  const valence = Math.max(-1, Math.min(1, opts.valence || 0));
+  const gamma = Math.max(0.3, Math.min(2, opts.gamma != null ? opts.gamma : 1));
+  const color = STATE_COLORS[opts.state] || '#3b82f6';
+  const size = 200, cx = size / 2;
+  const apexX = cx + valence * size * 0.10;
+  const apexY = size * 0.20;
+  const halfRad = (8 + aperture * 44) * Math.PI / 180;   // 8°..52°
+  const len = size * 0.84 * (0.45 + lengthF * 0.45);
+  const baseY = apexY + len;
+  const spread = len * Math.tan(halfRad);
+  const uid = svg.id || 'cone';
+
+  const defs = _coneEl('defs', {});
+  const grad = _coneEl('linearGradient', { id: `${uid}-grad`, x1: '0.5', y1: '0', x2: '0.5', y2: '1', gradientUnits: 'objectBoundingBox' });
+  grad.appendChild(_coneEl('stop', { offset: '0%', 'stop-color': color, 'stop-opacity': '0.85' }));
+  grad.appendChild(_coneEl('stop', { offset: '55%', 'stop-color': color, 'stop-opacity': '0.22' }));
+  grad.appendChild(_coneEl('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': '0.04' }));
+  defs.appendChild(grad);
+  const rg = _coneEl('radialGradient', { id: `${uid}-aura`, cx: '50%', cy: '50%', r: '50%' });
+  rg.appendChild(_coneEl('stop', { offset: '0%', 'stop-color': color, 'stop-opacity': (0.30 * gamma).toFixed(2) }));
+  rg.appendChild(_coneEl('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': '0' }));
+  defs.appendChild(rg);
+  svg.appendChild(defs);
+
+  const auraR = 26 + gamma * 16;
+  svg.appendChild(_coneEl('circle', { cx: apexX.toFixed(1), cy: apexY.toFixed(1), r: auraR.toFixed(1), fill: `url(#${uid}-aura)` }));
+  svg.appendChild(_coneEl('path', {
+    d: `M${apexX.toFixed(1)},${apexY.toFixed(1)} L${(cx - spread).toFixed(1)},${baseY.toFixed(1)} L${(cx + spread).toFixed(1)},${baseY.toFixed(1)} Z`,
+    fill: `url(#${uid}-grad)`, stroke: color, 'stroke-width': '1.6', 'stroke-linejoin': 'round',
+  }));
+  const dotR = 2.5 + gamma * 1.6;
+  svg.appendChild(_coneEl('circle', { cx: apexX.toFixed(1), cy: apexY.toFixed(1), r: (dotR * 2.4).toFixed(1), fill: color, opacity: '0.18' }));
+  svg.appendChild(_coneEl('circle', { cx: apexX.toFixed(1), cy: apexY.toFixed(1), r: dotR.toFixed(1), fill: color }));
+}
+
 function renderCone(s) {
-  const shape = document.getElementById('cone-shape');
-  if (!shape) return;
-  // Aperture (chem[2]) → cone half-angle [10°, 60°]
-  const aperture = s.chem[2];
-  const halfAngle = 10 + aperture * 50;
-  const apexY = 20;
-  const baseY = 180;
-  const height = baseY - apexY;
-  const halfBase = height * Math.tan(halfAngle * Math.PI / 180);
-  // Valence tilt — apex shifts horizontally (positive valence → right)
-  const valence = s.aux[0];
-  const apexX = 100 + (valence - 0.5) * 30;
-  const points = `${apexX},${apexY} ${100 - halfBase},${baseY} ${100 + halfBase},${baseY}`;
-  shape.setAttribute('points', points);
-
-  // Dual-apex pump indicator: when burnout high, show secondary darker cone
-  // offset (split feel — substrate overloaded into two attractors)
-  const burnout = s.aux[2] || 0;
-  const shape2 = document.getElementById('cone-shape-2');
-  if (shape2) {
-    if (burnout > 0.3) {
-      const apex2X = 100 - (valence - 0.5) * 30;
-      const points2 = `${apex2X},${apexY} ${100 - halfBase},${baseY} ${100 + halfBase},${baseY}`;
-      shape2.setAttribute('points', points2);
-      shape2.setAttribute('opacity', Math.min(0.35, burnout * 0.5));
-    } else {
-      shape2.setAttribute('opacity', '0');
-    }
+  const svg = document.getElementById('cone-svg');
+  const aperture = (s.chem && typeof s.chem[2] === 'number') ? s.chem[2] : 0.5;
+  const valence0 = (s.aux && typeof s.aux[0] === 'number') ? s.aux[0] : 0.5;
+  if (svg) {
+    _drawResonatorCone(svg, {
+      aperture,
+      length: 0.45 + (typeof s.coherence_R === 'number' ? s.coherence_R : 0.5) * 0.5,
+      valence: valence0 * 2 - 1,
+      state: s.named_state,
+      gamma: Math.max(0.4, Math.min(2, s.balance || 1)),
+    });
   }
-
-  // Color от named_state
-  const color = STATE_COLORS[s.named_state] || '#3b82f6';
-  shape.setAttribute('fill', color);
-  if (shape2) shape2.setAttribute('fill', color);
-  // Aura inherits через currentColor — set svg color; radius modulated by balance
-  const aura = document.getElementById('cone-aura');
-  if (aura) {
-    aura.style.color = color;
-    const balanceFactor = Math.min(1.5, Math.max(0.3, s.balance || 0.5));
-    aura.setAttribute('r', (60 + balanceFactor * 35).toFixed(1));
-  }
-  // Center marker: y shifted by valence, x by agency
-  const valenceY = 100 - (s.aux[0] - 0.5) * 60;
-  const agencyX = 100 + (s.aux[1] - 0.5) * 40;
-  const center = document.getElementById('cone-center');
-  if (center) {
-    center.setAttribute('cy', valenceY);
-    center.setAttribute('cx', agencyX);
-    center.setAttribute('fill', s.aux[0] > 0.5 ? '#e4e4e7' : '#a1a1aa');
-  }
-
   const label = document.getElementById('cone-label');
   if (label) {
     label.textContent =
-      `${s.named_state} · aperture ${aperture.toFixed(2)} · valence ${valence.toFixed(2)}`;
+      `${s.named_state} · aperture ${aperture.toFixed(2)} · valence ${valence0.toFixed(2)}`;
   }
   const meta = document.getElementById('cone-meta');
   if (meta) meta.textContent = `balance ${(s.balance || 0).toFixed(2)}`;
@@ -1860,17 +1873,15 @@ function renderCompanionMetrics(s) {
   _txt('metric-q-factor', q.toFixed(3));
   _txt('metric-aperture', `${(ap * 180 / Math.PI).toFixed(0)}°`);
   _txt('metric-pattern-health', `${Math.round(ph * 100)}%`);
-  // Aperture cone fan
-  const fan = document.getElementById('aperture-fan');
-  if (fan) {
-    const r = 50;
-    const halfAp = ap / 2;
-    const x1 = r * Math.cos(Math.PI / 2 - halfAp);
-    const y1 = -r * Math.sin(Math.PI / 2 - halfAp);
-    const x2 = r * Math.cos(Math.PI / 2 + halfAp);
-    const y2 = -r * Math.sin(Math.PI / 2 + halfAp);
-    fan.setAttribute('d', `M 0 0 L ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 0 0 ${x2.toFixed(1)} ${y2.toFixed(1)} Z`);
-  }
+  // Aperture cone — V1-style (Igor): раствор от aperture, свечение от
+  // q_factor, длина от pattern_health, цвет от named_state.
+  _drawResonatorCone(document.getElementById('aperture-cone'), {
+    aperture: Math.max(0, Math.min(1, ap / (Math.PI / 2))),
+    length: 0.45 + ph * 0.5,
+    valence: 0,
+    state: s.named_state,
+    gamma: Math.max(0.4, Math.min(2, 0.5 + q * 1.5)),
+  });
 
   // Stuck observation
   const stEl = document.getElementById('stuck-content');
