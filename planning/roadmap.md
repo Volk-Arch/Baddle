@@ -41,22 +41,29 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [~] **Metrics redistribution** (Igor feedback #3 / pt #8) — IN PROGRESS.
-      «чистое значение не информативно, нужна динамика; на главной
-      открываешь — понимаешь что с тобой». Inventory + рамка
-      распределения зафиксированы: **`planning/ui-surface-inventory-
-      20260520.md`**. Ось: now-glance (strip) / now-full (detail modal) /
-      over-time+mechanism (Metrics tab). Next: hero narrative-строка +
-      trend-чипы на strip · Metrics 11 секций → 3 (Время/Тело/Под капотом).
-      sparklines per leaf уже landed (audit C). Open Qs в inventory файле.
+- [x] **Metrics redistribution + UI consolidation** (Igor feedback #3 / pt #8
+      + follow-ups) — DONE 2026-05-20. Detail: memory
+      `project_metrics_redistribution_20260520.md` +
+      `project_ui_consolidation_20260520.md`. Что landed:
+      - **Metrics**: 12 секций → 3 темы (Время/Тело/Под капотом collapsed) +
+        дерево RU/band/spark + группа «Самочувствие» + панель **«Влияние»**
+        (driver-строки из формул + couplings). hero-строка отклонена Igor'ом
+        → вместо неё **окно изменений** на strip.
+      - **Header** = substrate-бар: avatar-glow (клик→Metrics) + named_state +
+        смена-состояния инлайн + listening. Большой strip-блок растворён.
+      - **Вкладки**: Assistant · Goals · Wave · **Зеркало** (Phase + personality
+        radar + neurochem radar) · Metrics · **Журнал** (узнавания + события) ·
+        **Settings** (V1-попапы: LLM / Аудио / Состояние).
+      - **chat-app layout** (ввод прикреплён к низу, чат на всю высоту).
+      - **Task runner V1** (play/pause/next/stop, старт из панели).
+      - Wave-quality → Wave. detail-modal удалён. Settings очищен от метрик.
+      - **Cones V1-style** (pt #9) — оба конуса (Resonator field + Resonator
+        quality) градиент-заливка + glow apex (`_drawResonatorCone`).
 
-- [ ] **UI cards в стиле V1** (Igor pt #2) — substrate-strip + chat-thread
-      + emissions cards redesign. Task runner (#1) + goals V1 kinds (#2)
-      уже landed 2026-05-20 (см. session note). Остаётся: cards-стиль
-      emissions/chat. V1 reference в `v1/templates/index.html`.
-- [ ] **Phase cone V1-style** (Igor pt #9) — beautiful cone vis like V1
-      had. Reference: `v1/templates/index.html` cone-panel. Возможно Wave
-      + Phase слить в одну вкладку «Резонатор» (см. inventory файл).
+- [ ] **UI cards в стиле V1** (Igor pt #2 — хвост) — emissions/chat как
+      карточки-bubbles. Header/tabs/task-runner/goals-kinds уже done.
+      Остаётся: cards-стиль emissions/chat. Spec: `card-branching-design.md`.
+      V1 reference `v1/templates/index.html`.
 
 - [ ] **V1-port #1 transfer/analogies + refine** — port probe/score/
       refine pattern from `v1/transfer/analogies.py`. **Drop chem-blend**
