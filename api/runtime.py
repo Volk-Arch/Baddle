@@ -1104,6 +1104,11 @@ class Runtime:
                 "pe": pe_mag,
                 "valence": float(self.loop.state.aux[0]),
                 "F": F,
+                # Autonomous-life Layers 2+3 — для auto_life_trajectory
+                # projection (metrics audit B). energy = reservoir,
+                # mood = Layer 3 AR(1) weather (distinct от aux[0] affect).
+                "energy": float(getattr(self.substrate, "energy", 0.5)),
+                "mood": float(getattr(self.substrate, "valence", 0.0)),
             })
             # Body rolling buffer для FFT lens (workstream b spectral).
             self._body_buffer.append(

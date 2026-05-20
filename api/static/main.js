@@ -2151,10 +2151,18 @@ const DOMAINS_TREE = [
     {key: 'spectral_body', fmt: 'obj'},
     {key: 'spectral_cortical', fmt: 'obj'},
   ]},
+  // ── LEARNING · MOTION — substrate's adaptation footprint (collapsed) ──
+  {id: 'learning', label: 'Learning · motion', hint: 'coupling shifts · chem trajectory · recent thoughts', fields: [
+    {key: 'coupling_top_shifts', fmt: 'shifts'},
+    {key: 'chem_trajectory_bbox', fmt: 'bbox'},
+    {key: 'recent_thoughts', fmt: 'thoughts'},
+    {key: 'recent_recall_resonance', fmt: 'resonance'},
+  ]},
   // ── MEMORY / SUBSYSTEMS — store + buffer counts (collapsed) ──
   {id: 'memory', label: 'Memory · subsystems', hint: 'graph · phase memory · dispatcher · counters', fields: [
     {key: 'graph_nodes', fmt: 'int'},
     {key: 'phase_memory', fmt: 'int'},
+    {key: 'phase_memory_stats', fmt: 'memstats'},
     {key: 'dispatcher_signals', fmt: 'obj'},
     {key: 'counter_wave_active', fmt: 'int'},
     {key: 'hrv_buffer', fmt: 'int'},
@@ -2183,6 +2191,39 @@ function _mtreeFormat(val, fmt, labels) {
     case 'fix3': return Number(val).toFixed(3);
     case 'str':  return String(val);
     case 'bool': return val ? 'true' : 'false';
+    case 'shifts': {
+      // coupling_top_shifts — list of {pair, delta, direction}.
+      if (!Array.isArray(val) || val.length === 0) return '— (no learning yet)';
+      return val.slice(0, 3).map(s => {
+        const arrow = s.delta > 0 ? '↑' : '↓';
+        return `${s.pair} ${arrow}${Math.abs(s.delta).toFixed(3)}`;
+      }).join(' · ');
+    }
+    case 'bbox': {
+      // chem_trajectory_bbox — {span_peak, path_length, net_displacement}.
+      if (!val || typeof val !== 'object') return '—';
+      return `peak ${(+val.span_peak).toFixed(2)} · path ${(+val.path_length).toFixed(2)} · net ${(+val.net_displacement).toFixed(2)}`;
+    }
+    case 'memstats': {
+      if (!val || typeof val !== 'object') return '—';
+      const srcs = Object.entries(val.by_source || {})
+        .sort((a, b) => b[1] - a[1]).slice(0, 3)
+        .map(([s, n]) => `${s}:${n}`).join(' ');
+      return `${val.total} total · ${srcs || '—'}`;
+    }
+    case 'thoughts': {
+      // recent_thoughts — list of {type, text}.
+      if (!Array.isArray(val) || val.length === 0) return '— (тихо)';
+      const last = val[0];
+      return `${val.length} · last: ${last.type} «${(last.text || '').slice(0, 30)}»`;
+    }
+    case 'resonance': {
+      // recent_recall_resonance — list of {text, similarity}.
+      if (!Array.isArray(val) || val.length === 0) return '— (нет резонанса)';
+      return val.slice(0, 2).map(r =>
+        `${(r.similarity).toFixed(2)} «${(r.text || '').slice(0, 24)}»`
+      ).join(' · ');
+    }
     case 'count': {
       if (Array.isArray(val)) return `${val.length} items`;
       if (val && typeof val === 'object') return `${Object.keys(val).length} keys`;
