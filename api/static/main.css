@@ -670,6 +670,35 @@ h2 {
   border-top: 1px solid var(--border, #27272a);
 }
 
+/* ── Влияние · driver-lines + couplings (Igor pt #8 «как на что влияет»). */
+.infl-block { margin-bottom: 14px; }
+.infl-block:last-child { margin-bottom: 0; }
+.infl-head {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--text-muted, #a1a1aa);
+  margin-bottom: 8px;
+}
+.infl-row, .infl-cpl {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.infl-row + .infl-row, .infl-cpl + .infl-cpl {
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+.infl-metric { color: var(--text, #e4e4e7); min-width: 190px; }
+.infl-arrow { color: var(--accent-2, #22d3ee); font-weight: 600; }
+.infl-driver { color: #fbbf24; font-family: var(--font-mono, monospace); font-size: 12px; }
+.infl-cpl-pair { min-width: 210px; color: var(--text, #e4e4e7); }
+.infl-cpl-val { font-family: var(--font-mono, monospace); font-size: 12px; }
+.infl-cpl-amp .infl-cpl-val { color: #2ecc71; }
+.infl-cpl-sup .infl-cpl-val { color: #e74c3c; }
+
 /* ── Wave events ────────────────────────────────────────────────────── */
 
 #events-list {

@@ -811,6 +811,7 @@ function renderState(s) {
   updateThreadStatus(s);
   renderGoalsCapacityStrip(s);
   renderMetricsTree(s);
+  renderInfluence(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.
@@ -2569,6 +2570,108 @@ function renderMetricsTree(s) {
       if (cls) el.classList.add(cls);
     }
   });
+}
+
+// ── Влияние · «что на что влияет» (Igor pt #8 — driver-строки) ─────────────
+// Derived causality, paradigm-clean: все строки из реальных формул, без
+// магических чисел. chem[i] ↔ нейромедиатор (RGK spec, core/projections.py):
+//   chem[0]=DA(gain) · chem[1]=5HT(hyst) · chem[2]=NE(aperture) ·
+//   chem[3]=ACh(plast) · chem[4]=GABA(damping).
+//   balance = (DA·NE·ACh)/(5HT·GABA). named_state — fuzzy rules над chem.
+
+// Какие оси гонят balance из коридора [0.5, 1.5].
+function _balanceDriver(chem) {
+  if (!Array.isArray(chem) || chem.length < 5) return '';
+  const [da, _5ht, ne, ach, gaba] = chem;
+  const bal = (da * ne * ach) / Math.max(_5ht * gaba, 0.01);
+  const num = [['DA', da], ['NE', ne], ['ACh', ach]];   // высоко → balance вверх
+  const den = [['5HT', _5ht], ['GABA', gaba]];          // низко → balance вверх
+  if (bal > 1.5) {
+    const hiNum = num.slice().sort((a, b) => b[1] - a[1])[0];
+    const loDen = den.slice().sort((a, b) => a[1] - b[1])[0];
+    return `${hiNum[0]}↑ · ${loDen[0]}↓`;
+  }
+  if (bal < 0.5) {
+    const loNum = num.slice().sort((a, b) => a[1] - b[1])[0];
+    const hiDen = den.slice().sort((a, b) => b[1] - a[1])[0];
+    return `${loNum[0]}↓ · ${hiDen[0]}↑`;
+  }
+  return 'в коридоре';
+}
+
+// Chem drivers per named_state — прямо из fuzzy-правил membership
+// (core/projections.py named_state_proximities).
+const _STATE_DRIVER_RU = {
+  flow: 'DA·ACh при среднем NE/5HT',
+  stable: '5HT·GABA · низкий NE',
+  focus: 'NE↑ · 5HT↓',
+  explore: 'ACh↑ · NE↓',
+  overload: 'NE↑ · GABA↓ · 5HT↓',
+  apathy: 'DA↓ · NE↓ · ACh↓',
+  burnout: 'DA↓ · NE↑ · ACh↓',
+  insight: 'DA↑ · ACh↑ · NE↓',
+};
+
+// Доминирующий контур ёмкости + его настоящий драйвер. NB: energy НЕ входит
+// в capacity напрямую (модулирует baseline chem) — не фейкаем эту связь.
+function _capacityDriver(cap) {
+  if (!cap || typeof cap !== 'object') return '';
+  const e = [
+    ['тело (burnout/HRV)', cap.phys],
+    ['аффект (valence↓)', cap.affect],
+    ['LLM-нагрузка', cap.cogload],
+  ].filter(x => typeof x[1] === 'number');
+  if (!e.length) return '';
+  e.sort((a, b) => b[1] - a[1]);
+  const [why, val] = e[0];
+  return val < 0.3 ? 'свободно' : `${why} ${val.toFixed(2)}`;
+}
+
+// Выученные chem-couplings → человеческие направленные связи. value>0
+// усиливает, <0 тормозит (core/couplings.py). delta = Hebbian-сдвиг от baseline.
+const _COUPLING_RU = {
+  da_ne:      ['дофамин', 'норадреналин'],
+  da_5ht:     ['дофамин', 'серотонин'],
+  da_valence: ['дофамин', 'настроение'],
+  burnout_da: ['выгорание', 'дофамин'],
+};
+
+function renderInfluence(s) {
+  const el = document.getElementById('influence-content');
+  if (!el || !s) return;
+  const chem = s.chem || [];
+  const hasChem = Array.isArray(chem) && chem.length >= 5;
+  const bal = hasChem ? (chem[0] * chem[2] * chem[3]) / Math.max(chem[1] * chem[4], 0.01) : null;
+  const balBand = bal == null ? '' : bal < 0.5 ? 'спад' : bal > 1.5 ? 'перегрев' : 'норма';
+  const ns = s.named_state || '—';
+  const cap = s.capacity_pressure || {};
+
+  const _now = (metric, driver) =>
+    `<div class="infl-row"><span class="infl-metric">${metric}</span>` +
+    `<span class="infl-arrow">←</span>` +
+    `<span class="infl-driver">${escapeHtml(driver || '—')}</span></div>`;
+  const nowRows =
+    (bal != null ? _now(`баланс ${bal > 99 ? '>99' : bal.toFixed(2)} <span class="muted">(${balBand})</span>`, _balanceDriver(chem)) : '') +
+    _now(`состояние ${escapeHtml(NAMED_STATE_RU[ns] || ns)}`, _STATE_DRIVER_RU[ns]) +
+    _now('ёмкость', _capacityDriver(cap));
+
+  const cpl = (s.autonomous_life || {}).couplings || {};
+  const cplRows = Object.keys(_COUPLING_RU).filter(k => cpl[k]).map(k => {
+    const [a, b] = _COUPLING_RU[k];
+    const v = +cpl[k].value;
+    const d = +cpl[k].delta;
+    const amp = v >= 0;
+    const learned = Math.abs(d) >= 0.001
+      ? ` <span class="muted">· выучено ${d >= 0 ? '+' : ''}${d.toFixed(3)}</span>` : '';
+    return `<div class="infl-cpl infl-cpl-${amp ? 'amp' : 'sup'}">` +
+      `<span class="infl-cpl-pair">${escapeHtml(a)} ${amp ? '→' : '⊣'} ${escapeHtml(b)}</span>` +
+      `<span class="infl-cpl-val">${v >= 0 ? '+' : ''}${v.toFixed(2)} ${amp ? 'усиливает' : 'тормозит'}</span>${learned}</div>`;
+  }).join('');
+
+  el.innerHTML =
+    `<div class="infl-block"><div class="infl-head">Сейчас — что гонит метрики</div>${nowRows}</div>` +
+    `<div class="infl-block"><div class="infl-head">Выученные связи — что на что влияет</div>` +
+    `${cplRows || '<div class="muted">couplings ещё не surfaced</div>'}</div>`;
 }
 
 function renderGoalsCapacityStrip(s) {
