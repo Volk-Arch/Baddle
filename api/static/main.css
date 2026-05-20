@@ -718,6 +718,26 @@ h2 {
 .memory-weight-weak { color: var(--text-faint); }
 .memory-weight-mid { color: #c4b5fd; }
 .memory-weight-strong { color: #fde047; font-weight: 600; }
+/* Goals kind sections (V1 port — цели / привычки / ограничения). */
+.goals-kind-block {
+  margin: 6px 0 14px;
+}
+.goals-kind-title {
+  font-size: 13px;
+  margin: 0 0 6px;
+  font-weight: 600;
+  color: var(--text);
+}
+.goals-kind-title .muted {
+  font-size: 11px;
+  font-weight: normal;
+}
+.goal-kind-badge {
+  font-variant-numeric: tabular-nums;
+}
+.goal-kind-badge.kind-recurring { color: #34d399; }
+.goal-kind-badge.kind-constraint { color: #fb923c; }
+
 .goals-history { margin-top: 12px; }
 .goals-history summary {
   cursor: pointer;

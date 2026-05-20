@@ -473,22 +473,76 @@
         </section>
         <section id="goals-panel" class="full-width">
           <h2>Goals <span class="muted" id="goals-meta"></span></h2>
-          <p class="muted" style="font-size:12px;margin:4px 0">predictive: baddle prognoses что выполнишь. ✓ ⇒ valence/agency boost · ✕ или просрочка ⇒ dip.</p>
           <div id="goals-capacity-strip" class="goals-capacity-strip">
             <span id="goals-capacity-verdict" class="capacity-verdict">—</span>
             <span id="goals-capacity-detail" class="capacity-detail muted">—</span>
           </div>
-          <form id="goal-add-form" class="inline-form">
-            <input id="goal-input" type="text" placeholder="новая цель...">
-            <input id="goal-deadline" type="datetime-local" title="deadline (optional)">
-            <button type="submit">+</button>
-          </form>
-          <div class="goal-power-inputs" title="Power vector — оценка нагрузки задачи (опционально)">
-            <label>V <input id="goal-v" type="range" min="0" max="1" step="0.05" value="0.5" title="Volume — объём задачи"></label>
-            <label>U <input id="goal-u" type="range" min="0" max="1" step="0.05" value="0.3" title="Uncertainty — неизвестные"></label>
-            <label>int <input id="goal-interest" type="range" min="0" max="1" step="0.05" value="0.5" title="Interest — мотивация / тяга"></label>
+
+          <!-- 🎯 Цели (oneshot) — predict completion by deadline. -->
+          <div class="goals-kind-block">
+            <h3 class="goals-kind-title">🎯 Цели <span class="muted">разовые · ✓ ⇒ valence/agency boost · просрочка ⇒ dip</span></h3>
+            <form id="goal-add-form" class="inline-form">
+              <input id="goal-input" type="text" placeholder="новая цель..." style="flex:1;min-width:120px">
+              <select id="goal-category" title="категория">
+                <option value="">кат</option>
+                <option value="work">work</option>
+                <option value="health">health</option>
+                <option value="social">social</option>
+                <option value="learning">learning</option>
+                <option value="food">food</option>
+              </select>
+              <input id="goal-deadline" type="datetime-local" title="deadline (optional)">
+              <button type="submit">+</button>
+            </form>
+            <div class="goal-power-inputs" title="Power vector — оценка нагрузки (опционально)">
+              <label>V <input id="goal-v" type="range" min="0" max="1" step="0.05" value="0.5" title="Volume — объём"></label>
+              <label>U <input id="goal-u" type="range" min="0" max="1" step="0.05" value="0.3" title="Uncertainty — неизвестные"></label>
+              <label>интерес <input id="goal-interest" type="range" min="0" max="1" step="0.05" value="0.5" title="Interest — мотивация / тяга"></label>
+            </div>
+            <ul id="goals-list"></ul>
           </div>
-          <ul id="goals-list"></ul>
+
+          <!-- ♻ Привычки (recurring) — instances accumulate, never close. -->
+          <div class="goals-kind-block">
+            <h3 class="goals-kind-title">♻ Привычки <span class="muted">recurring · ✓ выполнил ⇒ instance + mood lift</span></h3>
+            <form id="recurring-add-form" class="inline-form">
+              <input id="recurring-input" type="text" placeholder="новая привычка..." style="flex:1;min-width:120px">
+              <select id="recurring-category" title="категория">
+                <option value="">кат</option>
+                <option value="work">work</option>
+                <option value="health">health</option>
+                <option value="social">social</option>
+                <option value="learning">learning</option>
+                <option value="food">food</option>
+              </select>
+              <input id="recurring-schedule" type="text" placeholder="daily · 3×/нед" style="width:90px" title="расписание (свободный текст)">
+              <button type="submit">+</button>
+            </form>
+            <ul id="recurring-list"></ul>
+          </div>
+
+          <!-- ⛔ Ограничения (constraints) — violations accumulate. -->
+          <div class="goals-kind-block">
+            <h3 class="goals-kind-title">⛔ Ограничения <span class="muted">constraint · нарушил ⇒ violation + anti-attractor</span></h3>
+            <form id="constraint-add-form" class="inline-form">
+              <input id="constraint-input" type="text" placeholder="новое ограничение..." style="flex:1;min-width:120px">
+              <select id="constraint-category" title="категория">
+                <option value="">кат</option>
+                <option value="work">work</option>
+                <option value="health">health</option>
+                <option value="social">social</option>
+                <option value="learning">learning</option>
+                <option value="food">food</option>
+              </select>
+              <select id="constraint-polarity" title="полярность">
+                <option value="avoid">избегать</option>
+                <option value="prefer">придерживаться</option>
+              </select>
+              <button type="submit">+</button>
+            </form>
+            <ul id="constraint-list"></ul>
+          </div>
+
           <details id="goals-history" class="goals-history">
             <summary>История <span class="muted" id="goals-history-meta"></span></summary>
             <ul id="goals-history-list"></ul>

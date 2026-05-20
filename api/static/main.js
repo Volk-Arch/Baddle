@@ -4142,34 +4142,45 @@ async function maybeShowModeDetectBanner(text) {
 }
 
 function renderGoals(goals) {
-  const list = document.getElementById('goals-list');
   const meta = document.getElementById('goals-meta');
   const histList = document.getElementById('goals-history-list');
   const histMeta = document.getElementById('goals-history-meta');
   const histDetails = document.getElementById('goals-history');
-  if (!list) return;
-  const active = goals.filter(g => g.status === 'active');
   const _closedAt = (g) => {
     const raw = g.done_ts || g.missed_ts;
     if (!raw) return 0;
     return typeof raw === 'string' ? Date.parse(raw) : raw * 1000;
   };
+  const active = goals.filter(g => g.status === 'active');
   const history = goals
     .filter(g => g.status === 'done' || g.status === 'missed')
     .sort((a, b) => _closedAt(b) - _closedAt(a));
 
-  list.innerHTML = '';
-  if (meta) meta.textContent = active.length ? `(${active.length} active)` : '';
-  if (!active.length) {
-    list.innerHTML = '<li class="muted" style="padding:8px">(нет активных целей)</li>';
-  } else {
-    for (const g of active) list.appendChild(_renderGoalRow(g, true));
-    list.querySelectorAll('[data-goal-action]').forEach(btn => {
-      btn.addEventListener('click', () => handleGoalAction(
-        btn.dataset.goalAction, parseInt(btn.dataset.id, 10),
-      ));
-    });
+  // Split active by kind → 3 lists. Missing kind = oneshot (back-compat).
+  const _kindOf = g => g.kind || 'oneshot';
+  const sections = {
+    oneshot: {el: document.getElementById('goals-list'), empty: '(нет активных целей)'},
+    recurring: {el: document.getElementById('recurring-list'), empty: '(нет привычек)'},
+    constraint: {el: document.getElementById('constraint-list'), empty: '(нет ограничений)'},
+  };
+  for (const [kind, sec] of Object.entries(sections)) {
+    if (!sec.el) continue;
+    const items = active.filter(g => _kindOf(g) === kind);
+    sec.el.innerHTML = '';
+    if (!items.length) {
+      sec.el.innerHTML = `<li class="muted" style="padding:6px">${sec.empty}</li>`;
+    } else {
+      for (const g of items) sec.el.appendChild(_renderGoalRow(g, true));
+    }
   }
+  if (meta) meta.textContent = active.length ? `(${active.length} active)` : '';
+
+  // Wire all action buttons across the 3 lists.
+  document.querySelectorAll('#goals-panel [data-goal-action]').forEach(btn => {
+    btn.addEventListener('click', () => handleGoalAction(
+      btn.dataset.goalAction, parseInt(btn.dataset.id, 10),
+    ));
+  });
 
   if (histDetails) {
     if (!history.length) {
@@ -4236,17 +4247,40 @@ function _renderGoalRow(g, withActions) {
       `</div>`
     ).join('')
   }</div>`;
+  const kind = g.kind || 'oneshot';
+  // Kind-specific count badge appended к meta line.
+  let kindBadge = '';
+  if (kind === 'recurring') {
+    const n = g.instance_count || 0;
+    const sched = g.schedule ? ` · ${escapeHtml(g.schedule)}` : '';
+    kindBadge = `<span class="goal-kind-badge kind-recurring" title="выполнено раз">♻ ${n}${sched}</span>`;
+  } else if (kind === 'constraint') {
+    const n = g.violation_count || 0;
+    const pol = g.polarity === 'prefer' ? 'придерж.' : 'избегать';
+    kindBadge = `<span class="goal-kind-badge kind-constraint" title="нарушений: ${n} · ${pol}">⛔ ${n}</span>`;
+  }
+  const fullMeta = kindBadge ? `${metaLine} · ${kindBadge}` : metaLine;
   const actions = [];
   if (withActions && g.status === 'active') {
-    actions.push(`<button class="btn-positive" data-goal-action="complete" data-id="${g.id}">✓</button>`);
-    actions.push(`<button class="btn-danger" data-goal-action="miss" data-id="${g.id}">✕</button>`);
+    if (kind === 'recurring') {
+      actions.push(`<button class="btn-positive" data-goal-action="instance" data-id="${g.id}" title="отметить выполнение">✓ выполнил</button>`);
+      actions.push(`<button class="btn-danger" data-goal-action="miss" data-id="${g.id}" title="забросить привычку">✕</button>`);
+    } else if (kind === 'constraint') {
+      actions.push(`<button class="btn-danger" data-goal-action="violation" data-id="${g.id}" title="отметить нарушение">нарушил</button>`);
+      actions.push(`<button data-goal-action="miss" data-id="${g.id}" title="снять ограничение">✕</button>`);
+    } else {
+      actions.push(`<button class="btn-positive" data-goal-action="complete" data-id="${g.id}">✓</button>`);
+      actions.push(`<button class="btn-danger" data-goal-action="miss" data-id="${g.id}">✕</button>`);
+    }
   }
+  // Constraints don't carry meaningful Power cost — skip contour bar.
+  const showContour = kind !== 'constraint';
   li.innerHTML = `
     <div class="gt-text">
       <span class="gt-title">${escapeHtml(g.text)}</span>
       <div class="goal-bar" style="background:linear-gradient(to right, ${barColor} ${pct}%, var(--surface-2, #222) ${pct}%);height:3px;border-radius:2px;margin-top:3px"></div>
-      ${contourBar}
-      <span class="gt-meta">${metaLine}</span>
+      ${showContour ? contourBar : ''}
+      <span class="gt-meta">${fullMeta}</span>
     </div>
     <div class="gt-actions">${actions.join('')}</div>`;
   return li;
@@ -4257,6 +4291,8 @@ async function handleGoalAction(action, id) {
     let url;
     if (action === 'complete') url = `/api/goals/${id}/complete`;
     else if (action === 'miss') url = `/api/goals/${id}/miss`;
+    else if (action === 'instance') url = `/api/goals/${id}/instance`;
+    else if (action === 'violation') url = `/api/goals/${id}/violation`;
     else return;
     await fetch(url, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -5465,6 +5501,8 @@ if (goalAddForm) {
     if (vEl) body.v = parseFloat(vEl.value);
     if (uEl) body.u = parseFloat(uEl.value);
     if (iEl) body.interest = parseFloat(iEl.value);
+    const cat = document.getElementById('goal-category')?.value;
+    if (cat) body.category = cat;
     const r = await fetch('/api/goals', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(body),
@@ -5474,6 +5512,56 @@ if (goalAddForm) {
       input.value = '';
       const dl = document.getElementById('goal-deadline');
       if (dl) dl.value = '';
+      await loadGoalsTasks();
+    }
+  });
+}
+
+// Recurring (привычка) add form.
+const recurringAddForm = document.getElementById('recurring-add-form');
+if (recurringAddForm) {
+  recurringAddForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('recurring-input');
+    const text = (input?.value || '').trim();
+    if (!text) return;
+    const body = {text, kind: 'recurring'};
+    const cat = document.getElementById('recurring-category')?.value;
+    if (cat) body.category = cat;
+    const sched = document.getElementById('recurring-schedule')?.value.trim();
+    if (sched) body.schedule = sched;
+    const r = await fetch('/api/goals', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    if ((await r.json()).ok) {
+      input.value = '';
+      const sc = document.getElementById('recurring-schedule');
+      if (sc) sc.value = '';
+      await loadGoalsTasks();
+    }
+  });
+}
+
+// Constraint (ограничение) add form.
+const constraintAddForm = document.getElementById('constraint-add-form');
+if (constraintAddForm) {
+  constraintAddForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('constraint-input');
+    const text = (input?.value || '').trim();
+    if (!text) return;
+    const body = {text, kind: 'constraint'};
+    const cat = document.getElementById('constraint-category')?.value;
+    if (cat) body.category = cat;
+    const pol = document.getElementById('constraint-polarity')?.value;
+    if (pol) body.polarity = pol;
+    const r = await fetch('/api/goals', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    if ((await r.json()).ok) {
+      input.value = '';
       await loadGoalsTasks();
     }
   });
