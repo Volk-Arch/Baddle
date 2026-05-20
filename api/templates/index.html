@@ -60,7 +60,7 @@
     <button class="tab active" data-tab="assistant">Assistant</button>
     <button class="tab" data-tab="goals">Goals</button>
     <button class="tab" data-tab="wave">Wave</button>
-    <button class="tab" data-tab="phase">Phase</button>
+    <button class="tab" data-tab="phase">Зеркало</button>
     <button class="tab" data-tab="metrics">Metrics</button>
     <button class="tab" data-tab="settings">Settings</button>
   </nav>
@@ -604,8 +604,19 @@
          attractor structure + named-state regions + drift gradient field.
          Projected к 2D via fixed PCA basis от named-state semantic peaks. -->
     <section class="tab-content" data-tab="phase" hidden>
+      <!-- Зеркало (Igor pt #7) — вкладка о тебе. Personality radar (переехал
+           из Metrics) сверху + phase-space (как двигаешься) ниже. -->
       <div class="metrics-section">
-        <h2 class="metrics-section-title">Phase space <span class="muted">5D chem → 2D projection · substrate motion view</span></h2>
+        <h2 class="metrics-section-title">Личность <span class="muted">6 осей · где ты живёшь — substrate показывает тебя самому себе</span></h2>
+        <div class="panel-grid">
+          <section id="personality-panel" class="full-width">
+            <h2>Personality radar <span class="muted">Концептуалист↔Сенсорик · Поглощённость↔Поиск · и др.</span></h2>
+            <div id="personality-scales" class="personality-scales"></div>
+          </section>
+        </div>
+      </div>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Как ты двигаешься <span class="muted">5D chem → 2D phase-space · траектория substrate</span></h2>
         <div class="panel-grid">
           <section id="phase-panel" class="full-width">
             <p class="muted" style="font-size:12px;margin:4px 0 8px">
@@ -775,16 +786,6 @@
           <section id="aux-panel">
             <h2>Aux + posteriors</h2>
             <div id="aux-bars"></div>
-          </section>
-        </div>
-      </div>
-
-      <div class="metrics-section">
-        <h2 class="metrics-section-title">Substrate as mirror <span class="muted">substrate shows you to yourself</span></h2>
-        <div class="panel-grid">
-          <section id="personality-panel" class="full-width">
-            <h2>Personality radar <span class="muted">6 осей · где ты живёшь</span></h2>
-            <div id="personality-scales" class="personality-scales"></div>
           </section>
         </div>
       </div>
