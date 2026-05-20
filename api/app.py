@@ -1496,9 +1496,10 @@ def api_goals_list():
     from process.goals import list_goals
     rt = get_runtime()
     status = request.args.get("status")
+    kind = request.args.get("kind")
     limit_raw = request.args.get("limit")
     limit = int(limit_raw) if limit_raw else None
-    goals = list_goals(rt.graph, status=status, limit=limit)
+    goals = list_goals(rt.graph, status=status, limit=limit, kind=kind)
     out = []
     for g in goals:
         d = _goal_to_dict(g)
@@ -1533,9 +1534,25 @@ def api_goals_add():
         rt.graph, text,
         deadline_ts=deadline_ts,
         completion_delta=completion_delta,
+        kind=data.get("kind", "oneshot"),
+        schedule=data.get("schedule"),
+        polarity=data.get("polarity"),
+        category=data.get("category"),
         **power_kw,
     )
     return jsonify({"ok": True, "goal_id": gid})
+
+
+@app.route("/api/goals/<int:goal_id>/instance", methods=["POST"])
+def api_goals_instance(goal_id: int):
+    """Recurring goal — record one kept instance («сделал привычку»)."""
+    return jsonify({"ok": get_runtime().record_goal_instance(goal_id)})
+
+
+@app.route("/api/goals/<int:goal_id>/violation", methods=["POST"])
+def api_goals_violation(goal_id: int):
+    """Constraint goal — record one violation («нарушил границу»)."""
+    return jsonify({"ok": get_runtime().record_goal_violation(goal_id)})
 
 
 @app.route("/api/goals/stats", methods=["GET"])

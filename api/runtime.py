@@ -1298,6 +1298,46 @@ class Runtime:
             self._fire_outcome_miss_disruption(goal_id)
         return ok
 
+    def record_goal_instance(self, goal_id: int) -> bool:
+        """Recurring goal kept («сделал привычку»). Increment instance +
+        positive substrate delta + outcome Hebbian + DA-side RPE. SSE emit.
+        """
+        from process.goals import record_instance as _instance
+        ok = _instance(
+            self.graph, goal_id,
+            substrate=self.substrate, state=self.loop.state,
+        )
+        if ok:
+            node = self.graph.get_node(goal_id)
+            # Habit kept = positive outcome → task-style RPE (expected from
+            # belief, actual 1.0).
+            if node is not None:
+                node.extras.setdefault("expected_success", 0.7)
+                self._attribute_task_rpe(node, "complete")
+            self._emit_event("intervention", {
+                "intervention_kind": "outcome_complete",
+                "urgency": 0.3,
+                "loop_ts": float(self.loop.ts),
+                "source": "outcome",
+                "reason": "habit_instance",
+                "goal_id": goal_id,
+            })
+        return ok
+
+    def record_goal_violation(self, goal_id: int) -> bool:
+        """Constraint goal violated («нарушил границу»). Increment violation
+        + negative substrate delta + anti-attractor RPE + Layer 4 disrupt.
+        """
+        from process.goals import record_violation as _violation
+        node = self.graph.get_node(goal_id)
+        ok = _violation(self.graph, goal_id, substrate=self.substrate)
+        if ok:
+            if node is not None:
+                node.extras.setdefault("expected_success", 0.7)
+                self._attribute_task_rpe(node, "abandon")  # violation = neg outcome
+            self._fire_outcome_miss_disruption(goal_id)
+        return ok
+
     def _fire_outcome_miss_disruption(self, goal_id: int) -> None:
         """Layer 4 trigger: missed goal → exploration boost (perturb K +
         counter_wave + SSE), tagged source='outcome_miss' + goal_id.

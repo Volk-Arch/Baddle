@@ -36,6 +36,11 @@ from process.task_power import (
 
 GOAL_STATUSES = ("active", "done", "missed")
 
+# Goal kinds (V1 port — 2026-05-20). oneshot closes via complete/miss;
+# recurring (привычка) accumulates instances, stays active; constraint
+# (граница) accumulates violations, stays active.
+GOAL_KINDS = ("oneshot", "recurring", "constraint")
+
 # Layer 4 outcome-attributed Hebbian — fired on goal completion. lr_outcome
 # 2e-5 (matches per-tick Hebbian magnitude, но applied once per completion
 # event — substrate «remembers» the state pattern что worked). Mean-centered
@@ -139,6 +144,10 @@ def add_goal(
     u: float = DEFAULT_U,
     interest: float = DEFAULT_INTEREST,
     contours: dict | None = None,
+    kind: str = "oneshot",
+    schedule: str | None = None,
+    polarity: str | None = None,
+    category: str | None = None,
 ) -> int:
     """Register new goal — baddle predicts user will complete by deadline.
 
@@ -149,11 +158,21 @@ def add_goal(
         uncertainty, motivation, and where the cost lands (phys/affect/
         cogload). Defaults seed a midrange estimate; the static per-contour
         cost is `process/task_power.estimate_task_cost`.
+    kind: "oneshot" (default — closes via complete/miss) | "recurring"
+        (привычка — instances accumulate, stays active) | "constraint"
+        (граница — violations accumulate, stays active).
+    schedule: free-form cadence label for recurring (e.g. «daily»,
+        «3×/week»). Display + future scheduling hook.
+    polarity: "avoid" | "prefer" for constraint — semantic of the boundary.
+    category: work / health / social / learning / food (or custom).
 
     Returns: graph node id.
     """
+    if kind not in GOAL_KINDS:
+        kind = "oneshot"
     extras: dict[str, Any] = {
         "status": "active",
+        "kind": kind,
         "alpha": float(alpha),
         "beta": float(beta),
         "deadline_ts": deadline_ts,
@@ -164,7 +183,17 @@ def add_goal(
         "U": float(u),
         "interest": float(interest),
         "contours": normalize_contours(contours),
+        "category": category,
     }
+    # Kind-specific fields.
+    if kind == "recurring":
+        extras["schedule"] = schedule
+        extras["instance_count"] = 0
+        extras["last_instance_ts"] = None
+    elif kind == "constraint":
+        extras["polarity"] = polarity or "avoid"
+        extras["violation_count"] = 0
+        extras["last_violation_ts"] = None
     return graph.add_node(text, node_type="goal", topic="goal", extras=extras)
 
 
@@ -172,13 +201,18 @@ def list_goals(
     graph: ActionGraph,
     status: str | None = None,
     limit: int | None = None,
+    kind: str | None = None,
 ) -> list[Node]:
-    """Filtered live goal nodes. status ∈ {active, done, missed} or None=all."""
+    """Filtered live goal nodes. status ∈ {active, done, missed} or None=all.
+    kind ∈ {oneshot, recurring, constraint} or None=all (back-compat: nodes
+    без kind treated as oneshot)."""
     out: list[Node] = []
     for n in graph.nodes:
         if n.type != "goal" or n.scope != "graph":
             continue
         if status is not None and n.extras.get("status") != status:
+            continue
+        if kind is not None and n.extras.get("kind", "oneshot") != kind:
             continue
         out.append(n)
     if limit is not None:
@@ -229,6 +263,66 @@ def complete_goal(
     return True
 
 
+def record_instance(
+    graph: ActionGraph,
+    goal_id: int,
+    substrate: Any = None,
+    state: Any = None,
+) -> bool:
+    """Recurring goal — record one kept instance («сделал привычку сегодня»).
+
+    Increments instance_count, stays active (recurring never auto-closes).
+    Positive substrate delta + Layer 4 outcome Hebbian — same «this worked»
+    reinforcement as oneshot completion. Habit consistency lifts mood
+    through existing primitives, no magic numbers.
+
+    Returns False if goal not found / not recurring / terminal.
+    """
+    n = _get_goal(graph, goal_id)
+    if n is None or n.extras.get("status") != "active":
+        return False
+    if n.extras.get("kind") != "recurring":
+        return False
+    n.extras["instance_count"] = int(n.extras.get("instance_count", 0)) + 1
+    n.extras["last_instance_ts"] = _now_iso()
+    # α += 1 — habit kept reinforces baddle's «user follows through» belief.
+    n.extras["alpha"] = float(n.extras.get("alpha", DEFAULT_ALPHA)) + 1.0
+    _apply_substrate_delta(
+        substrate, n.extras.get("completion_delta") or {}, invert=False,
+    )
+    apply_outcome_hebbian(substrate, state)
+    return True
+
+
+def record_violation(
+    graph: ActionGraph,
+    goal_id: int,
+    substrate: Any = None,
+) -> bool:
+    """Constraint goal — record one violation («нарушил границу»).
+
+    Increments violation_count, stays active (constraint persists).
+    Negative substrate delta (inverted completion_delta) — violation
+    pushes valence/agency posteriors к the «missed» end, same PE signal
+    as a missed oneshot. Anti-attractor learning, no magic numbers.
+
+    Returns False if goal not found / not constraint / terminal.
+    """
+    n = _get_goal(graph, goal_id)
+    if n is None or n.extras.get("status") != "active":
+        return False
+    if n.extras.get("kind") != "constraint":
+        return False
+    n.extras["violation_count"] = int(n.extras.get("violation_count", 0)) + 1
+    n.extras["last_violation_ts"] = _now_iso()
+    # β += 1 — violation erodes baddle's «boundary held» belief.
+    n.extras["beta"] = float(n.extras.get("beta", DEFAULT_BETA)) + 1.0
+    _apply_substrate_delta(
+        substrate, n.extras.get("completion_delta") or {}, invert=True,
+    )
+    return True
+
+
 def miss_goal(
     graph: ActionGraph,
     goal_id: int,
@@ -275,6 +369,10 @@ def check_deadlines(
         if n.type != "goal" or n.scope != "graph":
             continue
         if n.extras.get("status") != "active":
+            continue
+        # Recurring + constraint never auto-miss — they persist (instances /
+        # violations accumulate, no terminal deadline).
+        if n.extras.get("kind", "oneshot") != "oneshot":
             continue
         deadline = n.extras.get("deadline_ts")
         if deadline is None or now < float(deadline):
