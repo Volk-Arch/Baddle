@@ -2,8 +2,19 @@
 
 > 2026-05-18 audit per Igor's request: «сгруппировать метрики — глобальные,
 > от них проекции, для будущей сессии». Prep для metrics-tab redesign
-> (Igor's pt #8). Current state: 19 state_snapshot domains in flat dict,
-> no source/derivation hierarchy visible.
+> (Igor's pt #8).
+>
+> **STATUS: ACTED ON 2026-05-20 (todo-26).**
+> - A — CONSOLIDATE: flat 28-field DETAIL split into 5 themed subtrees
+>   (Posteriors / HRV state / Wave quality / Memory / Raw). 9 themed
+>   groups total. `horizon` dropped от tree (redundant с horizon_state).
+> - B — ADD: 6 projections landed (coupling_top_shifts · chem_trajectory_
+>   bbox · phase_memory_stats · recent_recall_resonance · recent_thoughts
+>   · auto_life_trajectory). New «Learning · motion» tree group.
+> - C — sparklines per leaf: vitals + wave-quality fields render inline
+>   SVG sparkline + min/max bounds от rolling history (pt #8 «не plain
+>   числа»).
+> Doc kept as structural reference (primary/derived classification).
 
 ---
 
