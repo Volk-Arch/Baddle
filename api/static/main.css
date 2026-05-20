@@ -516,6 +516,8 @@ header {
   max-width: 480px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
 }
+/* Широкая модалка (Igor #5 — кластер резонанса, канвас 800px). */
+.modal-wide .modal-card { max-width: 900px; width: 92vw; }
 .modal-header {
   display: flex;
   justify-content: space-between;
@@ -3231,10 +3233,21 @@ main > section:hover { border: none; }
   transition: points 0.3s ease;
 }
 
+/* Компактнее (Igor #3) — круг был 220px на всю ширину, занимал много. */
 #phase-circle {
   width: 100%;
-  height: 220px;
+  max-width: 180px;
+  height: 170px;
   display: block;
+  margin: 0 auto;
+}
+/* Компактнее (Igor #4) — constellation ограничен, центрирован. */
+#memory-constellation {
+  width: 100%;
+  max-width: 230px;
+  height: auto;
+  display: block;
+  margin: 0 auto;
 }
 #phase-circle circle, #phase-circle line { transition: all 0.3s ease; }
 .phase-dot {

@@ -5101,6 +5101,36 @@ if (_wcInput) _wcInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') runWaveCluster();
 });
 
+// Узлы можно таскать (Igor #5). Map screen→canvas coords, grab nearest node.
+(() => {
+  const cv = document.getElementById('wave-cluster-canvas');
+  if (!cv) return;
+  let drag = null;
+  const pos = (e) => {
+    const r = cv.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * (cv.width / r.width),
+             y: (e.clientY - r.top) * (cv.height / r.height) };
+  };
+  cv.addEventListener('mousedown', (e) => {
+    const p = pos(e);
+    let best = null, bestD = 1e9;
+    for (const n of _wcNodes) {
+      const d = Math.hypot(n.x - p.x, n.y - p.y);
+      if (d < bestD) { bestD = d; best = n; }
+    }
+    if (best && bestD < 28) { drag = best; cv.style.cursor = 'grabbing'; }
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!drag) return;
+    const p = pos(e);
+    drag.x = p.x; drag.y = p.y; drag.vx = 0; drag.vy = 0;
+    if (_wcSimRAF === null) _renderWaveClusterFrame([], false);  // re-render если sim застыл
+  });
+  window.addEventListener('mouseup', () => {
+    if (drag) { drag = null; cv.style.cursor = 'grab'; }
+  });
+})();
+
 // ── Probe-set validation diagnostic ────────────────────────────────────
 // Runs canonical probes against /api/validate_resonance, renders table:
 // probe · hits · top-1 sim · top-K snippets. Substrate's «coverage» в

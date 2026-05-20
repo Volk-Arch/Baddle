@@ -107,6 +107,34 @@
     </div>
   </div>
 
+  <!-- Кластер резонанса — всплывающий граф (Igor #5). Канвас + probe +
+       diagnostic (collapsed). Узлы можно таскать (_wcDrag). -->
+  <div id="wave-cluster-modal" class="modal modal-wide" hidden>
+    <div class="modal-backdrop" data-settings-close></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Кластер резонанса <span class="muted" style="font-size:13px;font-weight:normal">probe → phase-resonant фрагменты памяти · тащи узлы</span></h2>
+        <button class="icon-btn" data-settings-close title="Close">✕</button>
+      </div>
+      <div class="settings-section">
+        <div style="display:flex;gap:8px;align-items:center;margin:0 0 10px">
+          <input id="wave-cluster-probe" type="text" placeholder="деньги, страх, фокус..." style="flex:1;padding:6px 10px;background:#161b22;color:#cfe2ff;border:1px solid #2a3340;border-radius:4px">
+          <button id="wave-cluster-go" type="button" style="padding:6px 14px;background:#2a3340;color:#cfe2ff;border:none;border-radius:4px;cursor:pointer">Найти</button>
+        </div>
+        <canvas id="wave-cluster-canvas" width="800" height="560" style="display:block;margin:0 auto;background:#0d1117;border-radius:8px;max-width:100%;height:auto;cursor:grab"></canvas>
+        <div id="wave-cluster-status" class="muted" style="text-align:center;font-size:11px;margin-top:6px">введи запрос наверху</div>
+        <details style="margin-top:14px">
+          <summary class="muted" style="font-size:11px;cursor:pointer">Probe set diagnostic — 8 canonical probes vs память</summary>
+          <div style="display:flex;align-items:center;gap:10px;margin:8px 0 6px">
+            <button id="probe-validate-btn" type="button" style="padding:5px 12px;background:#2a3340;color:#cfe2ff;border:none;border-radius:4px;cursor:pointer;font-size:12px">▶ Probe set</button>
+          </div>
+          <div id="probe-validate-status" class="muted" style="font-size:11px;margin-bottom:6px"></div>
+          <div id="probe-validate-results" style="display:none;max-height:50vh;overflow-y:auto;background:#0d1117;border-radius:6px;padding:8px"></div>
+        </details>
+      </div>
+    </div>
+  </div>
+
   <!-- Day planning modal (Chunk 11) — 3-block distribution by contour. -->
   <div id="dayplan-modal" class="modal" hidden>
     <div class="modal-backdrop"></div>
@@ -573,26 +601,13 @@
       </div>
 
       <div class="metrics-section">
-        <h2 class="metrics-section-title">Кластер резонанса <span class="muted">probe text → find_resonant top-K → force-directed cluster</span></h2>
+        <h2 class="metrics-section-title">Кластер резонанса <span class="muted">probe → find_resonant → force-directed граф (всплывает)</span></h2>
         <div class="panel-grid">
-          <section id="wave-cluster-panel" class="full-width">
-            <p class="muted" style="font-size:12px;margin:4px 0 8px">
-              Введи слово / фразу → substrate возвращает phase-resonant фрагменты от своей памяти. Probe в центре, items orbital — ближе = выше similarity. Items repel друг друга, формируя кластер.
+          <section class="full-width">
+            <p class="muted" style="font-size:12px;margin:4px 0 10px">
+              Введи слово / фразу → substrate возвращает phase-resonant фрагменты своей памяти, кластером вокруг probe.
             </p>
-            <div style="display:flex;gap:8px;align-items:center;margin:8px 0">
-              <input id="wave-cluster-probe" type="text" placeholder="деньги, страх, фокус..." style="flex:1;padding:6px 10px;background:#161b22;color:#cfe2ff;border:1px solid #2a3340;border-radius:4px">
-              <button id="wave-cluster-go" type="button" style="padding:6px 14px;background:#2a3340;color:#cfe2ff;border:none;border-radius:4px;cursor:pointer">Найти</button>
-            </div>
-            <canvas id="wave-cluster-canvas" width="800" height="560" style="display:block;margin:0 auto;background:#0d1117;border-radius:8px;max-width:100%;height:auto"></canvas>
-            <div id="wave-cluster-status" class="muted" style="text-align:center;font-size:11px;margin-top:6px">введи запрос наверху</div>
-            <div style="margin-top:16px;padding-top:12px;border-top:1px solid #1f2630">
-              <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-                <button id="probe-validate-btn" type="button" style="padding:5px 12px;background:#2a3340;color:#cfe2ff;border:none;border-radius:4px;cursor:pointer;font-size:12px">▶ Probe set</button>
-                <span class="muted" style="font-size:11px">diagnostic — 8 canonical probes vs substrate's memory · отдельно от cluster output</span>
-              </div>
-              <div id="probe-validate-status" class="muted" style="font-size:11px;margin-bottom:6px"></div>
-              <div id="probe-validate-results" style="display:none;max-height:50vh;overflow-y:auto;background:#0d1117;border-radius:6px;padding:8px"></div>
-            </div>
+            <button type="button" class="modes-trigger" data-open-modal="wave-cluster-modal">◊ Открыть кластер резонанса</button>
           </section>
         </div>
       </div>
