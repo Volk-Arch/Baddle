@@ -2996,14 +2996,16 @@ async function loadTimeline() {
   const body = document.getElementById('timeline-body');
   if (body) body.innerHTML = '<div class="muted" style="padding:12px">Загружаем…</div>';
   try {
-    // Parallel fetch: tasks timeline + substrate chem trends.
-    const [taskR, trendR] = await Promise.all([
+    // Parallel fetch: tasks timeline + substrate chem trends + event history.
+    const [taskR, trendR, eventsR] = await Promise.all([
       fetch(`/api/tasks/timeline?days=${timelineCurrentDays}`),
       fetch(`/api/substrate/daily-trends?days=${timelineCurrentDays}`),
+      fetch(`/api/events/history?days=${timelineCurrentDays}`),
     ]);
     const data = await taskR.json();
     const trends = await trendR.json();
-    if (body) body.innerHTML = renderTimelineBody(data, trends);
+    const events = await eventsR.json();
+    if (body) body.innerHTML = renderTimelineBody(data, trends, events);
   } catch (e) {
     if (body) body.innerHTML = '<div class="muted">не загрузилось</div>';
     console.error(e);
@@ -3028,9 +3030,16 @@ function formatDayLabel(dateStr) {
   return d.toLocaleDateString('ru', {weekday: 'short', day: 'numeric', month: 'short'});
 }
 
-function renderTimelineBody(data, trendsData) {
+function renderTimelineBody(data, trendsData, eventsData) {
   const days = (data && data.days) || [];
   if (days.length === 0) return '<div class="muted">пусто</div>';
+
+  // Event-history summaries keyed by date (substrate's wave events +
+  // interventions per day — event_compressor cold tier).
+  const eventsByDate = {};
+  ((eventsData && eventsData.entries) || []).forEach(e => {
+    eventsByDate[e.date] = e;
+  });
 
   // Aggregate top-of-modal summary across все loaded days.
   let weekCompleted = 0, weekAbandoned = 0, weekMinutes = 0;
@@ -3083,9 +3092,13 @@ function renderTimelineBody(data, trendsData) {
 
   days.forEach(d => {
     const t = d.totals;
-    const hasActivity = (
+    const ev = eventsByDate[d.date];
+    const hasTaskActivity = (
       t.completed_count + t.abandoned_count + t.deferred_count
       + t.touched_count + t.in_progress_count
+    ) > 0;
+    const hasEventActivity = ev && (
+      (ev.events_total || 0) + (ev.interventions_total || 0)
     ) > 0;
     html += '<section class="timeline-day">';
     html += `<header class="timeline-day-header">`;
@@ -3093,8 +3106,11 @@ function renderTimelineBody(data, trendsData) {
     html += `<span class="muted timeline-day-date">${d.date}</span>`;
     html += `</header>`;
 
-    if (!hasActivity) {
+    if (!hasTaskActivity && !hasEventActivity) {
       html += '<div class="timeline-empty muted">— ничего не отмечено</div>';
+    } else if (!hasTaskActivity) {
+      // Substrate experienced things даже без user task activity.
+      html += renderSubstrateEventRow(ev);
     } else {
       // Day totals strip.
       const parts = [];
@@ -3137,9 +3153,51 @@ function renderTimelineBody(data, trendsData) {
         </li>`;
       });
       html += '</ul>';
+
+      // Substrate event row — what substrate experienced that day.
+      if (hasEventActivity) {
+        html += renderSubstrateEventRow(ev);
+      }
     }
     html += '</section>';
   });
+  return html;
+}
+
+// Substrate event summary row — what substrate experienced that day
+// (event_compressor cold tier: wave events + interventions + notable).
+function renderSubstrateEventRow(ev) {
+  if (!ev) return '';
+  let html = '<div class="timeline-substrate-row">';
+  const parts = [];
+  // Event kinds (recall / focus / dissonance).
+  const byKind = ev.events_by_kind || {};
+  Object.entries(byKind).sort((a, b) => b[1] - a[1]).forEach(([k, n]) => {
+    parts.push(`${k} ${n}`);
+  });
+  if (ev.coherence_mean != null) {
+    parts.push(`coh ${ev.coherence_mean.toFixed(2)}`);
+  }
+  // Intervention reasons.
+  const byReason = ev.interventions_by_reason || {};
+  Object.entries(byReason).sort((a, b) => b[1] - a[1]).forEach(([r, n]) => {
+    parts.push(`${r} ${n}`);
+  });
+  html += `<div class="timeline-substrate-label muted">◊ substrate: ${parts.join(' · ') || '—'}</div>`;
+  // Notable moments — substrate's high-salience events kept verbatim.
+  const notable = (ev.notable || []).filter(n => (n.text || '').trim() || n.kind.startsWith('intervention:'));
+  if (notable.length > 0) {
+    html += '<ul class="timeline-notable">';
+    notable.slice(0, 3).forEach(n => {
+      const txt = (n.text || '').trim();
+      const label = n.kind.startsWith('intervention:')
+        ? n.kind.replace('intervention:', '⚡ ')
+        : `◊ ${escapeHtml(txt)}`;
+      html += `<li class="muted">${label}</li>`;
+    });
+    html += '</ul>';
+  }
+  html += '</div>';
   return html;
 }
 

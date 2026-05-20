@@ -2394,6 +2394,29 @@ main > section:hover { border: none; }
   font-size: 10px;
 }
 
+/* Substrate event row — what substrate experienced that day. */
+.timeline-substrate-row {
+  margin: 6px 0 2px;
+  padding: 5px 8px;
+  border-left: 2px solid rgba(167, 139, 250, 0.35);
+  background: rgba(167, 139, 250, 0.03);
+  border-radius: 0 4px 4px 0;
+}
+.timeline-substrate-label {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.timeline-notable {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 0;
+  font-size: 11px;
+}
+.timeline-notable li {
+  padding: 1px 0;
+  font-style: italic;
+}
+
 /* Day planning modal (Chunk 11) — 3-block distribution view. */
 .dayplan-summary {
   display: flex;
