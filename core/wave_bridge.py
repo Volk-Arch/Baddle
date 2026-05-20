@@ -174,6 +174,13 @@ def query_action_graph(graph) -> SourceQueryFn:
         for node in graph.nodes:
             if node.scope == "deleted":
                 continue
+            # Signal-event nodes («signal:novelty/recall/dissonance») —
+            # substrate's dispatcher event-log (timeline/dedup/history), НЕ
+            # семантическая память. Их текст = литерал-метка, эмбедится
+            # одинаково → дубли-шум в резонансе. Держим в графе (event-log),
+            # но из resonance retrieval исключаем у источника.
+            if node.type == "signal":
+                continue
             tag = (node.extras or {}).get("phases_at_creation")
             if not tag:
                 continue

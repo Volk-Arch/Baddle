@@ -2490,17 +2490,12 @@ def api_resonant():
         [s.strip() for s in sources_param.split(",") if s.strip()]
         if sources_param else None
     )
-    # Over-fetch, отбросить substrate-internal signal-event узлы
-    # («signal:novelty/recall/dissonance» — plumbing, не семантическая память;
-    # они засоряли кластер резонанса, Igor), затем trim к top_k.
+    # signal-event узлы исключены из резонанса у источника
+    # (core/wave_bridge.query_action_graph пропускает type=="signal").
     items = rt.find_resonant(
-        query_text=q, top_k=top_k * 3,
+        query_text=q, top_k=top_k,
         sources=sources, min_similarity=min_sim,
     )
-    items = [
-        it for it in items
-        if not str(it.get("text", "")).startswith("signal:")
-    ][:top_k]
     return jsonify({"items": items, "sources": rt.wave_bridge.sources()})
 
 
