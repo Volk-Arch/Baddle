@@ -345,53 +345,12 @@
               <span id="strip-state-emoji" class="strip-state-emoji">◊</span>
               <span id="strip-state-name" class="strip-state-name" title="named_state — substrate's dominant fuzzy mood (argmax of 8 chem-formula memberships)">—</span>
             </div>
-            <!-- Row 2: PULL — direction substrate's trajectory tugs -->
-            <div class="strip-chip-row strip-chip-pull">
-              <span class="chip chip-pull" id="chip-sync-regime" data-chip="sync_regime" title="sync_regime — role mode: FLOW (passive resonance) · REST (winding down) · PROTECT (counter-wave) · CONFESS (reverse)">—</span>
-              <span class="chip chip-pull" id="chip-dominant-loop" data-chip="dominant_loop" title="dominant_loop — competitive activation argmax: R1_Flow · R2_Stress · B1_Homeostasis · B3_Recovery">—</span>
-              <span class="chip chip-pull" id="chip-activity-zone" data-chip="activity_zone" title="activity_zone — load bucket on chem L1 norm: rest · light · active · intense">—</span>
-            </div>
-            <!-- Row 3: WHERE (detail) — substrate's body-state numbers as colored pills -->
-            <div class="strip-chip-row strip-chip-where">
-              <span class="chip chip-state" id="chip-balance" title="balance = (DA · NE · ACh) / (5HT · GABA) · healthy corridor 0.5-1.5">—</span>
-              <!-- chem.aux[0] = Bayesian-learned affect axis от user chat
-                   feedback. ≠ Layer 3 substrate.valence (chip-mood) which
-                   is autonomous AR(1) mood weather. Two distinct sources:
-                     affect = «substrate's learned emotional state от direct
-                              user feedback» (chat_feedback.absorb)
-                     mood   = «substrate's autonomous emotional weather»
-                              (Layer 3 random walk + slight + bias)  -->
-              <span class="chip chip-state" id="chip-affect" title="affect — learned emotional axis от user chat feedback (Bayesian, aux[0])">—</span>
-              <span class="chip chip-state" id="chip-coherence" title="coherence_R — Kuramoto order parameter over body + timewave phases">—</span>
-              <!-- Autonomous-life Layer 2+3 — substrate's own energy + mood weather. -->
-              <span class="chip chip-state" id="chip-energy" title="energy — homeostatic reservoir [0..1]. Depletes per LLM call, recovers idle. Layer 2 of docs/substrate-autonomous-life.md">—</span>
-              <span class="chip chip-state" id="chip-mood" title="mood — autonomous emotional weather (AR(1) drift, ~30min autocorrelation, slight + bias). Layer 3 of docs/substrate-autonomous-life.md">—</span>
-              <!-- DA × 5HT profile chip — Igor's external LLM design 2026-05-18.
-                   4 quadrants: Оптимист / Авантюрист / Консерватор / Пессимист.
-                   Также отвечает на «преобладают приоры или сенсорика?» — high
-                   5HT = priors layer, low 5HT = sensors layer. -->
-              <span class="chip chip-state" id="chip-profile" title="DA × 5HT profile — Оптимист (high DA+5HT, deep flow) · Авантюрист (high DA, low 5HT — risk + explore) · Консерватор (low DA, high 5HT — proven patterns) · Пессимист (low DA+5HT — pause / ask).">—</span>
-              <!-- Russell circumplex emotion chip — 2D affect (valence × arousal)
-                   projection from substrate's aux[0] × chem[2]. Maps к 8-segment
-                   standard psych vocabulary (удовольствие/восторг/возбуждение/
-                   напряжение/недовольство/уныние/сонливость/умиротворение).
-                   Существующий primitive surfaced как label — paradigm-clean
-                   derivation, не imposed categorical state. См. docs/world-
-                   model.md mapping. -->
-              <span class="chip chip-state" id="chip-russell" title="Russell circumplex emotion — 2D continuous (valence × arousal). Derived projection from aux[0] (affect) × chem[2] (arousal). Substrate's emotional position на стандартной psych-map в один токен.">—</span>
-              <!-- 4F stress attribution counter — substrate's silent pattern
-                   notice (fight/flight/freeze under burnout-load). Click →
-                   insights modal с recent entries. Hidden when no events. -->
-              <span class="chip chip-4f" id="chip-4f" data-chip="4f" title="4F атрибуция — substrate quietly noted fight/flight/freeze patterns. Click for context." hidden>—</span>
-              <!-- Capacity traffic-light — phys/affect/cogload dots; click → modal -->
-              <span class="chip-capacity" id="chip-capacity" title="capacity_pressure — phys / affect / cogload load. Click for breakdown">
-                <span class="cap-label">cap</span>
-                <span class="cap-dot" data-cap="phys"></span>
-                <span class="cap-dot" data-cap="affect"></span>
-                <span class="cap-dot" data-cap="cogload"></span>
-              </span>
-              <span class="strip-detail-toggle" id="strip-detail-toggle" title="Full state breakdown — все ключевые метрики в одном popup">▾ detail</span>
-            </div>
+            <!-- Окно изменений — последние значимые переходы / сдвиги
+                 substrate'а (detected client-side в _detectChanges, main.js).
+                 Голые метрики переехали в Metrics tab; здесь — что и куда
+                 поменялось, по-человечески. -->
+            <div id="strip-changes" class="strip-changes" aria-live="polite"
+                 title="что у substrate поменялось — переходы состояния и значимые сдвиги"></div>
             <!-- HOW — substrate's posture/voice (continuous ticker) -->
             <div id="strip-meta" class="strip-meta" title="substrate's voice — convergence ticker, recall flash, posture">◊ listening</div>
           </div>

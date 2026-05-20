@@ -3320,6 +3320,50 @@ main > section:hover { border: none; }
 .substrate-strip .strip-meta.is-resonance  { color: #fde047; }
 .substrate-strip .strip-meta.is-complete   { color: #a78bfa; }
 
+/* ── Change-window (#strip-changes) — substrate's recent transitions /
+   swings. Replaces the strip's scattered chip-numbers: «что и куда
+   поменялось» по-человечески (Igor pt #8). Full metrics → Metrics tab. */
+.substrate-strip .strip-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 3px 0 1px;
+}
+.strip-change {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 12.5px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  border-left: 2px solid var(--border, #3f3f46);
+  background: rgba(255, 255, 255, 0.025);
+  animation: stripChangeIn 0.4s ease;
+}
+.strip-change-arrow { opacity: 0.75; font-weight: 600; }
+.strip-change-text  { flex: 1; min-width: 0; color: var(--text, #e4e4e7); }
+.strip-change-time  {
+  font-size: 10.5px;
+  color: var(--text-muted, #a1a1aa);
+  font-style: italic;
+  white-space: nowrap;
+}
+.strip-change-bad  { border-left-color: #e74c3c; background: rgba(231, 76, 60, 0.07); }
+.strip-change-bad  .strip-change-arrow { color: #e74c3c; }
+.strip-change-good { border-left-color: #2ecc71; background: rgba(46, 204, 113, 0.07); }
+.strip-change-good .strip-change-arrow { color: #2ecc71; }
+.strip-change-neutral .strip-change-arrow { color: var(--accent-2, #22d3ee); }
+.strip-change-empty {
+  font-size: 12px;
+  color: var(--text-muted, #a1a1aa);
+  font-style: italic;
+  padding: 2px 2px;
+}
+@keyframes stripChangeIn {
+  from { opacity: 0; transform: translateY(-3px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
 /* ── Chat-thread (Assistant tab — bubble layout) ────────────────────────
    Replaces emissions-list ul. Chat turns + autonomous emissions render
    как bubbles в one scrollable timeline, interspersed by ts. Long

@@ -27,6 +27,19 @@ const STATE_EMOJI = {
   insight:  '◇',    // outlined diamond
 };
 
+// Human RU labels for substrate's categorical facets — used in the
+// change-window (#strip-changes) и в strip headline. Rules-based, no LLM.
+const NAMED_STATE_RU = {
+  flow: 'поток', stable: 'ровно', focus: 'фокус', explore: 'поиск',
+  overload: 'перегрузка', apathy: 'апатия', burnout: 'выгорание', insight: 'озарение',
+};
+const REGIME_RU = {
+  FLOW: 'поток', REST: 'отдых', PROTECT: 'защита', CONFESS: 'раскрытие',
+};
+const ZONE_RU = {
+  rest: 'покой', light: 'лёгкая', active: 'активная', intense: 'интенсив',
+};
+
 // Live «о чём думает substrate» status (Assistant chunks B + wave-UI-fix).
 // Surfaces both **event-driven** state и **continuous** wave signal (fix
 // для wave UI discretization paradigm leak, см. memory
@@ -49,6 +62,111 @@ const _threadActivity = {
   lastWaveRecallText: '',
 };
 
+// ── Change-window (#strip-changes) ──────────────────────────────────
+// Substrate's recent *transitions* + significant *swings*, detected
+// client-side by diffing successive state polls. Rules-based, no LLM.
+// Categorical facets (named_state / sync_regime / activity_zone) fire on
+// any change; energy / capacity fire on band-crossing — so raw-value
+// noise is filtered, only meaningful moves surface. Replaces the strip's
+// scattered chip-numbers с «что и куда поменялось» (Igor pt #8).
+const _changeLog = [];     // newest-first {ts, text, tone}
+const _changeWatch = {};   // facet → last categorical/band value
+const _CHANGE_LOG_CAP = 12;
+const _STRESS_STATES = new Set(['overload', 'burnout', 'apathy']);
+const _CALM_STATES = new Set(['flow', 'stable', 'insight']);
+
+function _energyBand(e) {
+  if (typeof e !== 'number') return null;
+  if (e < 0.3) return 'устал';
+  if (e < 0.6) return 'низко';
+  if (e < 0.85) return 'норма';
+  return 'свежо';
+}
+function _capacityBand(cap) {
+  // worst-contour-wins, matches pressureColor thresholds.
+  if (!cap || typeof cap !== 'object') return null;
+  let worst = 0;
+  for (const k of ['phys', 'affect', 'cogload']) {
+    const v = +cap[k];
+    if (Number.isFinite(v) && v > worst) worst = v;
+  }
+  if (worst >= 0.75) return 'перегруз';
+  if (worst >= 0.5) return 'на пределе';
+  return 'норма';
+}
+function _pushChange(text, tone) {
+  _changeLog.unshift({ ts: Date.now(), text, tone: tone || '' });
+  if (_changeLog.length > _CHANGE_LOG_CAP) _changeLog.length = _CHANGE_LOG_CAP;
+}
+
+// Diff this state against the last seen; emit human RU change lines.
+// First call only seeds the baseline (no spurious changes on load).
+function _detectChanges(s) {
+  if (!s) return;
+  const w = _changeWatch;
+
+  const ns = s.named_state;
+  if (ns && w.named_state && w.named_state !== ns) {
+    const tone = _STRESS_STATES.has(ns) ? 'bad' : _CALM_STATES.has(ns) ? 'good' : '';
+    _pushChange(`состояние: ${NAMED_STATE_RU[w.named_state] || w.named_state} → ${NAMED_STATE_RU[ns] || ns}`, tone);
+  }
+  if (ns) w.named_state = ns;
+
+  const rg = s.sync_regime;
+  if (rg && w.sync_regime && w.sync_regime !== rg) {
+    const tone = rg === 'PROTECT' ? 'bad' : rg === 'FLOW' ? 'good' : '';
+    _pushChange(`режим: ${REGIME_RU[w.sync_regime] || w.sync_regime} → ${REGIME_RU[rg] || rg}`, tone);
+  }
+  if (rg) w.sync_regime = rg;
+
+  const az = s.activity_zone;
+  if (az && w.activity_zone && w.activity_zone !== az) {
+    const tone = az === 'intense' ? 'bad' : az === 'rest' ? 'good' : '';
+    _pushChange(`нагрузка: ${ZONE_RU[w.activity_zone] || w.activity_zone} → ${ZONE_RU[az] || az}`, tone);
+  }
+  if (az) w.activity_zone = az;
+
+  const al = s.autonomous_life || {};
+  const eb = _energyBand(al.energy);
+  if (eb && w.energy_band && w.energy_band !== eb) {
+    const order = ['устал', 'низко', 'норма', 'свежо'];
+    const tone = order.indexOf(eb) < order.indexOf(w.energy_band) ? 'bad' : 'good';
+    _pushChange(`энергия: ${w.energy_band} → ${eb}`, tone);
+  }
+  if (eb) w.energy_band = eb;
+
+  const cb = _capacityBand(s.capacity_pressure);
+  if (cb && w.capacity_band && w.capacity_band !== cb) {
+    const order = ['норма', 'на пределе', 'перегруз'];
+    const tone = order.indexOf(cb) > order.indexOf(w.capacity_band) ? 'bad' : 'good';
+    _pushChange(`ёмкость: ${w.capacity_band} → ${cb}`, tone);
+  }
+  if (cb) w.capacity_band = cb;
+}
+
+function _relTime(ts) {
+  const ds = Math.max(0, (Date.now() - ts) / 1000);
+  if (ds < 45) return 'только что';
+  if (ds < 3600) return `${Math.round(ds / 60)} мин назад`;
+  return `${Math.round(ds / 3600)} ч назад`;
+}
+
+function _renderChangeWindow() {
+  const el = document.getElementById('strip-changes');
+  if (!el) return;
+  if (!_changeLog.length) {
+    el.innerHTML = '<div class="strip-change-empty">◊ наблюдаю — пока всё ровно</div>';
+    return;
+  }
+  el.innerHTML = _changeLog.slice(0, 2).map(c =>
+    `<div class="strip-change strip-change-${c.tone || 'neutral'}">` +
+      `<span class="strip-change-arrow">→</span>` +
+      `<span class="strip-change-text">${escapeHtml(c.text)}</span>` +
+      `<span class="strip-change-time">${escapeHtml(_relTime(c.ts))}</span>` +
+    `</div>`
+  ).join('');
+}
+
 function updateThreadStatus(s) {
   if (!s) return;
   const emojiEl = document.getElementById('strip-state-emoji');
@@ -60,7 +178,7 @@ function updateThreadStatus(s) {
   if (emojiEl) emojiEl.textContent = STATE_EMOJI[named] || '◊';
   // Chip-style named_state — same shape as sync_regime, color per state.
   // Replaces plain colored text (Igor's «Focus etc в стиле sync_regime»).
-  nameEl.textContent = named;
+  nameEl.textContent = NAMED_STATE_RU[named] || named;
   nameEl.style.color = '';  // clear inline — CSS class drives now
   const STATES = ['flow','stable','focus','explore','overload','apathy','burnout','insight'];
   nameEl.classList.add('chip-named');
@@ -94,6 +212,11 @@ function updateThreadStatus(s) {
   }
   metaEl.textContent = meta;
   metaEl.className = 'strip-meta' + (cls ? ' ' + cls : '');
+
+  // Change-window — substrate's recent transitions / swings (replaces the
+  // strip's scattered chip-numbers; full metrics live in Metrics tab).
+  _detectChanges(s);
+  _renderChangeWindow();
 }
 let currentTab = 'assistant';
 let goalsCache = [];
@@ -1182,80 +1305,6 @@ function drawAvatar(elapsed) {
     }
   }
 
-  // Substrate-strip chips — balance / valence / coherence as band-colored
-  // pills (chip-state). JS sets text + band class по value.
-  // Balance can blow up (formula divides by hyst·damping; if axes drift
-  // to zero под anti-attractor pressure, denominator floor 1e-6 yields
-  // millions). Clip к readable range, mark extreme bands as depleted.
-  const balanceDisplay = (() => {
-    if (typeof balance !== 'number' || !Number.isFinite(balance)) return '—';
-    if (balance > 99) return '>99';
-    if (balance < 0.01) return '<0.01';
-    return balance.toFixed(2);
-  })();
-  _renderStripStateChip('chip-balance', 'balance', balanceDisplay, _bandBalance(balance));
-  const affectCentered = valence - 0.5;  // aux[0] 0..1 → display -.50..+.50
-  // Renamed chip-valence → chip-affect (2026-05-18 dualism cleanup):
-  // this reads chem.aux[0] which is substrate's Bayesian-learned affect
-  // axis от user chat_feedback — NOT same as Layer 3 substrate.valence
-  // («mood weather», shown in chip-mood). Two distinct signals.
-  _renderStripStateChip('chip-affect', 'affect',
-    affectCentered.toFixed(2), _bandValence(affectCentered));
-  // Coherence — chip label includes band word (coherent/scattered/mid/locked)
-  const _coh = avatarAnim.curCoherence ?? null;
-  const cohBand = _bandCoherence(_coh);
-  const cohWord = _coh == null ? 'coh'
-    : (_coh < 0.3 ? 'scattered' : _coh < 0.5 ? 'low coh'
-      : _coh < 0.75 ? 'coherent' : 'locked');
-  _renderStripStateChip('chip-coherence', cohWord,
-    _coh !== null ? _coh.toFixed(2) : '—', cohBand);
-  // Autonomous-life Layer 2 + 3 chips — substrate's own energy / mood weather
-  // (separate от chem-derived valence chip outermost-left). See
-  // docs/substrate-autonomous-life.md.
-  const al = (avatarAnim.lastFullState || {}).autonomous_life;
-  if (al && typeof al.energy === 'number') {
-    const energy = al.energy;
-    // Bands: tired (<0.3), low (<0.6), ok (<0.85), fresh (≥0.85)
-    const eBand = energy < 0.3 ? 'low' : energy < 0.6 ? 'mid' : energy < 0.85 ? 'ok' : 'high';
-    const eWord = energy < 0.3 ? 'tired' : energy < 0.6 ? 'low' : energy < 0.85 ? 'energy' : 'fresh';
-    _renderStripStateChip('chip-energy', eWord, energy.toFixed(2), eBand);
-  }
-  if (al && typeof al.valence === 'number') {
-    const mood = al.valence;
-    // Bands: down (<-0.2), neutral (-0.2..+0.2), up (>+0.2)
-    const mBand = mood < -0.2 ? 'low' : mood > 0.2 ? 'high' : 'mid';
-    const mWord = mood < -0.2 ? 'хмуро' : mood > 0.2 ? 'ясно' : 'mood';
-    _renderStripStateChip('chip-mood', mWord, (mood >= 0 ? '+' : '') + mood.toFixed(2), mBand);
-  }
-  // DA × 5HT profile chip — Igor's external LLM design 2026-05-18.
-  // 4 quadrants color-mapped: Оптимист (high) · Авантюрист / Консерватор (mid)
-  // · Пессимист (low). Дополнительно отвечает на «приоры vs сенсорика».
-  if (al && al.profile && al.profile.profile_label_ru) {
-    const p = al.profile;
-    const pBand = (
-      p.profile === 'optimist' ? 'high' :
-      p.profile === 'pessimist' ? 'low' :
-      'mid'
-    );
-    _renderStripStateChip('chip-profile', p.profile_label_ru,
-      `${p.da_band[0]}DA·${p._5ht_band[0]}5HT`, pBand);
-  }
-  // Russell circumplex emotion chip — 2D continuous projection over
-  // aux[0] (valence) × chem[2] (arousal), surfaced as 8-segment label.
-  // Center magnitude < 0.15 → «нейтрально». Quadrant maps к color
-  // band (joy/calm = high · tense = low · sad = low · neutral = mid).
-  if (al && al.russell && al.russell.label_ru) {
-    const r = al.russell;
-    const rBand = (
-      r.quadrant === 'joy' ? 'high' :
-      r.quadrant === 'tense' || r.quadrant === 'sad' ? 'low' :
-      'mid'
-    );
-    const coord = `V${r.valence>=0?'+':''}${r.valence.toFixed(2)} A${r.arousal>=0?'+':''}${r.arousal.toFixed(2)}`;
-    _renderStripStateChip('chip-russell', r.label_ru, coord, rBand);
-  }
-  // Capacity traffic-light dots
-  _renderCapacityDots(avatarAnim.curCapacityPressure);
 }
 
 // Band classifiers — colored pill ranges.
@@ -5464,6 +5513,15 @@ if (bookFileBtn && bookFileInput) {
 document.querySelectorAll('.tab').forEach(btn => {
   btn.addEventListener('click', () => selectTab(btn.dataset.tab));
 });
+
+// Avatar → Metrics tab. The strip shows только живое (avatar + изменения +
+// listening); full breakdown / dynamics live в Metrics. Click avatar to dive.
+const _avatarEl = document.getElementById('substrate-avatar');
+if (_avatarEl) {
+  _avatarEl.style.cursor = 'pointer';
+  _avatarEl.setAttribute('title', 'все метрики + динамика → Metrics');
+  _avatarEl.addEventListener('click', () => selectTab('metrics'));
+}
 
 // Memory timeline filter buttons (V1 dashboard parity)
 document.querySelectorAll('[data-memory-filter]').forEach(btn => {
