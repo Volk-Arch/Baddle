@@ -2131,30 +2131,41 @@ const DOMAINS_TREE = [
   {id: 'personality', label: 'Personality radar', hint: '6 bipolar axes (own widget)', fields: [
     {key: 'radar_scales', fmt: 'count'},
   ]},
-  // ── DETAIL — collapsed by default ──
-  {id: 'detail', label: 'Detail', hint: 'posteriors · spectral · subsystem · raw vectors', fields: [
+  // ── POSTERIORS — kernel-bank-derived (collapsed) ──
+  {id: 'posteriors', label: 'Posteriors', hint: 'kernel banks · 4F · syndromes · scales', fields: [
     {key: 'posteriors', fmt: 'count'},
     {key: 'four_f_response', fmt: 'obj'},
     {key: 'syndrome_proximities', fmt: 'obj'},
     {key: 'balance_scales', fmt: 'count'},
+  ]},
+  // ── HRV STATE — heart-rhythm derived (collapsed) ──
+  {id: 'hrv', label: 'HRV state', hint: 'frequency regime · bands · surprise', fields: [
     {key: 'frequency_proximities', fmt: 'obj'},
     {key: 'hrv_bands', fmt: 'obj'},
     {key: 'hrv_surprise', fmt: 'fix3'},
+  ]},
+  // ── WAVE QUALITY — resonator sharpness (collapsed) ──
+  {id: 'wave', label: 'Wave quality', hint: 'distinctness · aperture · spectral FFT', fields: [
+    {key: 'distinctness', fmt: 'fix3', spread: true},
     {key: 'aperture_radians', fmt: 'fix3'},
-    {key: 'distinctness', fmt: 'fix3'},
-    {key: 'horizon_state', fmt: 'str'},
-    {key: 'origin', fmt: 'str'},
-    {key: 'horizon', fmt: 'str'},
     {key: 'spectral_body', fmt: 'obj'},
     {key: 'spectral_cortical', fmt: 'obj'},
+  ]},
+  // ── MEMORY / SUBSYSTEMS — store + buffer counts (collapsed) ──
+  {id: 'memory', label: 'Memory · subsystems', hint: 'graph · phase memory · dispatcher · counters', fields: [
     {key: 'graph_nodes', fmt: 'int'},
     {key: 'phase_memory', fmt: 'int'},
     {key: 'dispatcher_signals', fmt: 'obj'},
     {key: 'counter_wave_active', fmt: 'int'},
     {key: 'hrv_buffer', fmt: 'int'},
     {key: 'hrv_sim_enabled', fmt: 'bool'},
+  ]},
+  // ── RAW — vectors + meta (collapsed) ──
+  {id: 'raw', label: 'Raw', hint: 'aux/body vectors · outcome · policy · cognition · clock', fields: [
     {key: 'aux', fmt: 'vec', labels: ['val', 'agen', 'burn']},
     {key: 'body', fmt: 'vec'},
+    {key: 'horizon_state', fmt: 'str'},
+    {key: 'origin', fmt: 'str'},
     {key: 'outcome', fmt: 'obj'},
     {key: 'policy', fmt: 'obj'},
     {key: 'cognition', fmt: 'obj'},
