@@ -154,30 +154,35 @@ function _relTime(ts) {
 function _renderChangeWindow() {
   const el = document.getElementById('strip-changes');
   if (!el) return;
+  // Inline (Igor pt #3): latest change only, рядом с named_state.
+  let html;
   if (!_changeLog.length) {
-    el.innerHTML = '<div class="strip-change-empty">◊ наблюдаю — пока всё ровно</div>';
-    return;
+    html = '<span class="strip-change-empty">всё ровно</span>';
+  } else {
+    const c = _changeLog[0];
+    html =
+      `<span class="strip-change strip-change-${c.tone || 'neutral'}">` +
+        `<span class="strip-change-arrow">→</span>` +
+        `<span class="strip-change-text">${escapeHtml(c.text)}</span>` +
+        `<span class="strip-change-time">${escapeHtml(_relTime(c.ts))}</span>` +
+      `</span>`;
   }
-  el.innerHTML = _changeLog.slice(0, 2).map(c =>
-    `<div class="strip-change strip-change-${c.tone || 'neutral'}">` +
-      `<span class="strip-change-arrow">→</span>` +
-      `<span class="strip-change-text">${escapeHtml(c.text)}</span>` +
-      `<span class="strip-change-time">${escapeHtml(_relTime(c.ts))}</span>` +
-    `</div>`
-  ).join('');
+  // Guard against re-render churn (Igor pt #4 «постоянно мигает»):
+  // _renderChangeWindow runs every poll; rebuild DOM only when content actually
+  // changes (incl. relative-time tick), so the entrance never replays.
+  if (el._lastHtml === html) return;
+  el._lastHtml = html;
+  el.innerHTML = html;
 }
 
 function updateThreadStatus(s) {
   if (!s) return;
-  const emojiEl = document.getElementById('strip-state-emoji');
   const nameEl  = document.getElementById('strip-state-name');
   const metaEl  = document.getElementById('strip-meta');
   if (!nameEl || !metaEl) return;
 
   const named = s.named_state || '—';
-  if (emojiEl) emojiEl.textContent = STATE_EMOJI[named] || '◊';
-  // Chip-style named_state — same shape as sync_regime, color per state.
-  // Replaces plain colored text (Igor's «Focus etc в стиле sync_regime»).
+  // Chip-style named_state — color per state (эмодзи-значок убран, Igor pt #2).
   nameEl.textContent = NAMED_STATE_RU[named] || named;
   nameEl.style.color = '';  // clear inline — CSS class drives now
   const STATES = ['flow','stable','focus','explore','overload','apathy','burnout','insight'];

@@ -43,11 +43,12 @@
     <!-- Substrate status (Igor pt #3/#4) — named_state + окно изменений +
          listening, перенесены из strip-блока в header. -->
     <div class="header-substrate">
+      <!-- named_state + последняя смена состояния в одной строке (Igor pt #2/#3).
+           Эмодзи-значок убран. -->
       <div class="header-state-row">
-        <span id="strip-state-emoji" class="strip-state-emoji">◊</span>
         <span id="strip-state-name" class="strip-state-name" title="named_state — доминирующее fuzzy-настроение substrate">—</span>
+        <span id="strip-changes" class="strip-changes-inline" aria-live="polite" title="последняя смена состояния / значимый сдвиг"></span>
       </div>
-      <div id="strip-changes" class="strip-changes" aria-live="polite" title="что у substrate поменялось — переходы + значимые сдвиги"></div>
       <div id="strip-meta" class="strip-meta" title="голос substrate — convergence / recall / posture">◊ listening</div>
     </div>
   </header>

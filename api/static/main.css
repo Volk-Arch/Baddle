@@ -56,13 +56,21 @@ header {
   gap: 12px;
 }
 
-/* Avatar in header (Igor pt #2) — small, animated, clickable → Metrics. */
+/* Avatar in header (Igor pt #2) — compact, animated, clickable → Metrics.
+   Богаче визуал (pt #1): дыхание + пульсирующая аура-glow, hover усиливает.
+   SVG-внутренности (halo / cortical-dots) живут от JS поверх этого. */
 .avatar-header {
-  width: 50px;
-  height: 50px;
+  width: 58px;
+  height: 58px;
   flex: none;
   cursor: pointer;
   overflow: visible;
+  filter: drop-shadow(0 0 9px rgba(34, 211, 238, 0.5));
+  transition: transform 0.3s ease, filter 0.3s ease;
+}
+.avatar-header:hover {
+  transform: scale(1.08);
+  filter: drop-shadow(0 0 15px rgba(34, 211, 238, 0.85));
 }
 
 /* Substrate status area in header (Igor pt #3/#4) — named_state + окно
@@ -3441,45 +3449,38 @@ main > section:hover { border: none; }
 /* ── Change-window (#strip-changes) — substrate's recent transitions /
    swings. Replaces the strip's scattered chip-numbers: «что и куда
    поменялось» по-человечески (Igor pt #8). Full metrics → Metrics tab. */
-.substrate-strip .strip-changes {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 3px 0 1px;
-}
+/* Смена состояния — инлайн рядом с named_state (Igor pt #3), компактно,
+   без анимации (pt #4 «постоянно мигает» — фикс: guard в _renderChangeWindow
+   + нет entrance-анимации). */
+.strip-changes-inline { display: inline-flex; align-items: baseline; min-width: 0; }
 .strip-change {
-  display: flex;
+  display: inline-flex;
   align-items: baseline;
-  gap: 7px;
-  font-size: 12.5px;
-  padding: 3px 9px;
-  border-radius: 7px;
-  border-left: 2px solid var(--border, #3f3f46);
-  background: rgba(255, 255, 255, 0.025);
-  animation: stripChangeIn 0.4s ease;
+  gap: 6px;
+  font-size: 12px;
+  min-width: 0;
 }
-.strip-change-arrow { opacity: 0.75; font-weight: 600; }
-.strip-change-text  { flex: 1; min-width: 0; color: var(--text, #e4e4e7); }
-.strip-change-time  {
-  font-size: 10.5px;
+.strip-change-arrow { font-weight: 600; }
+.strip-change-text  {
   color: var(--text-muted, #a1a1aa);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.strip-change-time  {
+  font-size: 10px;
+  color: var(--text-faint, #71717a);
   font-style: italic;
   white-space: nowrap;
 }
-.strip-change-bad  { border-left-color: #e74c3c; background: rgba(231, 76, 60, 0.07); }
-.strip-change-bad  .strip-change-arrow { color: #e74c3c; }
-.strip-change-good { border-left-color: #2ecc71; background: rgba(46, 204, 113, 0.07); }
+.strip-change-bad  .strip-change-arrow,
+.strip-change-bad  .strip-change-text { color: #e74c3c; }
 .strip-change-good .strip-change-arrow { color: #2ecc71; }
 .strip-change-neutral .strip-change-arrow { color: var(--accent-2, #22d3ee); }
 .strip-change-empty {
-  font-size: 12px;
-  color: var(--text-muted, #a1a1aa);
+  font-size: 11px;
+  color: var(--text-faint, #71717a);
   font-style: italic;
-  padding: 2px 2px;
-}
-@keyframes stripChangeIn {
-  from { opacity: 0; transform: translateY(-3px); }
-  to   { opacity: 1; transform: translateY(0); }
 }
 
 /* ── Chat-thread (Assistant tab — bubble layout) ────────────────────────
