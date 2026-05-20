@@ -247,7 +247,11 @@ class ActionGraph:
         # Per § Unifying principle move 2: every node = core-sample by
         # construction.
         merged_extras: dict[str, Any] = {}
-        if self.phase_stamper is not None:
+        # Skip auto-stamp для signal-event нод — они исключены из резонанса
+        # (core/wave_bridge.query_action_graph), фазовый stamp им не нужен.
+        # Экономим cortical_text encode + память extras (сигналы ~10/min).
+        # Данные диспетчера (kind/urgency/...) приходят в `extras` ниже.
+        if self.phase_stamper is not None and node_type != "signal":
             try:
                 stamp = self.phase_stamper()
                 if stamp:
