@@ -4856,117 +4856,6 @@ document.getElementById('chat-form').addEventListener('submit', async (e) => {
 // при открытии вкладки (см. selectTab). 👁 engineer-toggle убран: инструментарий
 // (sparkline/LLM/counts/audio/mic/wave) всегда виден в Settings tab.
 
-// ── Extended-metrics modal (key-state at glance, walking-tabs alternative) ──
-
-function openMetricsDetail() {
-  const modal = document.getElementById('metrics-detail-modal');
-  if (!modal) return;
-  modal.removeAttribute('hidden');
-  _renderMetricsDetail();
-}
-
-function closeMetricsDetail() {
-  const modal = document.getElementById('metrics-detail-modal');
-  if (modal) modal.setAttribute('hidden', '');
-}
-
-function _renderMetricsDetail() {
-  const body = document.getElementById('metrics-detail-body');
-  const stateLabel = document.getElementById('metrics-detail-state');
-  if (!body) return;
-  const s = avatarAnim.lastFullState;
-  if (!s) {
-    body.innerHTML = '<div class="muted" style="padding:12px">substrate just woke up — refresh</div>';
-    return;
-  }
-  // Vocab label
-  if (stateLabel) {
-    const parts = [];
-    if (s.named_state) parts.push(s.named_state);
-    if (s.sync_regime) parts.push(s.sync_regime);
-    if (s.dominant_loop) parts.push(s.dominant_loop);
-    stateLabel.textContent = parts.join(' · ');
-  }
-
-  const cap = s.capacity_pressure || {};
-  const loops = s.loop_activations || {};
-  const curiosity = s.curiosity || {};
-  const cortical = s.cortical || {};
-  const outcome = s.outcome || {};
-
-  function row(label, value, hint='') {
-    const val = (value === undefined || value === null) ? '—' : value;
-    const hintHtml = hint ? `<span class="muted" style="font-size:10px">${escapeHtml(hint)}</span>` : '';
-    return `<div class="metric-row"><span class="label">${escapeHtml(label)}</span><span>${escapeHtml(String(val))} ${hintHtml}</span></div>`;
-  }
-  function fix(v, n=2) { return typeof v === 'number' ? v.toFixed(n) : '—'; }
-  function pct(v) { return typeof v === 'number' ? Math.round(v*100)+'%' : '—'; }
-
-  body.innerHTML = `
-    <div class="metrics-detail-section">
-      <h3>Identity</h3>
-      ${row('named_state', s.named_state, 'argmax 8 fuzzy memberships')}
-      ${row('sync_regime', s.sync_regime, 'role mode')}
-      ${row('dominant_loop', s.dominant_loop, 'loop_engine argmax')}
-      ${row('activity_zone', s.activity_zone, 'chem L1 norm bucket')}
-      ${row('horizon_state', s.horizon_state || '—', 'most-deviated axis')}
-    </div>
-
-    <div class="metrics-detail-section">
-      <h3>Chemistry</h3>
-      ${row('balance', fix(s.balance), '(DA·NE·ACh)/(5HT·GABA), healthy 0.5-1.5')}
-      ${row('valence', fix(((s.aux||[0])[0])-0.5), 'emotional tone -0.5..+0.5')}
-      ${row('chem vector', JSON.stringify((s.chem||[]).map(v=>+v.toFixed(2))), 'gain·hyst·aperture·plasticity·damping')}
-    </div>
-
-    <div class="metrics-detail-section">
-      <h3>Wave layer</h3>
-      ${row('coherence_R', fix(s.coherence_R, 3), 'body+timewave Kuramoto')}
-      ${row('pattern_health', pct(s.pattern_health), 'Hebbian lr modulator')}
-      ${row('q_factor', fix(s.q_factor, 3), 'cone sharpness')}
-      ${row('distinctness', fix(s.distinctness, 3), 'phase distance richness')}
-      ${row('cortical', `${cortical.active_units||'?'}/${cortical.n_units||'?'} · coh ${fix(cortical.coherence,2)}`, 'N=64 phase ring')}
-    </div>
-
-    <div class="metrics-detail-section">
-      <h3>Capacity pressure</h3>
-      ${row('phys', fix(cap.phys, 2) + (cap.phys >= 0.75 ? ' 🔴' : cap.phys >= 0.5 ? ' 🟡' : ' 🟢'))}
-      ${row('affect', fix(cap.affect, 2) + (cap.affect >= 0.75 ? ' 🔴' : cap.affect >= 0.5 ? ' 🟡' : ' 🟢'))}
-      ${row('cogload', fix(cap.cogload, 2) + (cap.cogload >= 0.75 ? ' 🔴' : cap.cogload >= 0.5 ? ' 🟡' : ' 🟢'))}
-    </div>
-
-    <div class="metrics-detail-section">
-      <h3>Loop activations (4 competing modes)</h3>
-      ${Object.entries(loops).map(([k,v]) => row(k, pct(v))).join('')}
-    </div>
-
-    <div class="metrics-detail-section">
-      <h3>Drive / outcome</h3>
-      ${row('curiosity score', pct(curiosity.score), `idle ${Math.round(curiosity.idle_seconds||0)}s · n:${curiosity.explore_count||0}`)}
-      ${row('success_rate', pct(outcome.success_rate), `${outcome.completed||0} done · ${outcome.missed||0} missed`)}
-      ${row('PE F', fix(s.F, 3), 'free energy proxy')}
-    </div>
-
-    <div class="metrics-detail-section">
-      <h3>Time</h3>
-      ${row('clock', s.clock || '—')}
-      ${row('frequency_regime', s.frequency_regime || '—')}
-    </div>
-  `;
-}
-
-const _mdToggle = document.getElementById('strip-detail-toggle');
-if (_mdToggle) _mdToggle.addEventListener('click', openMetricsDetail);
-const _mdClose = document.getElementById('metrics-detail-close');
-if (_mdClose) _mdClose.addEventListener('click', closeMetricsDetail);
-const _mdBackdrop = document.querySelector('#metrics-detail-modal .modal-backdrop');
-if (_mdBackdrop) _mdBackdrop.addEventListener('click', closeMetricsDetail);
-
-// Click on capacity chip itself также opens detail (for the «traffic light»
-// hint Igor mentioned — convenient access to per-contour breakdown)
-const _capChip = document.getElementById('chip-capacity');
-if (_capChip) _capChip.addEventListener('click', openMetricsDetail);
-
 // ── Wave cluster viz ───────────────────────────────────────────────────
 // User probe text → /api/resonant → radial cluster: probe at center,
 // items orbital by (1 - similarity). Angle от content hash for stable
@@ -5622,7 +5511,6 @@ eventBus.on('spontaneous', (em) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeWaveSearch();
-    closeMetricsDetail();
   }
 });
 document.getElementById('cfg-save').addEventListener('click', async () => {
