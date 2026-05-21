@@ -2758,6 +2758,7 @@ async function loadGoalsTasks() {
   loadTasksToday();
   loadActiveTask();
   loadChangelog();
+  loadOwnWeek();
 }
 
 // ── Tasks (V1 goal/task port — Chunk 7 UI) ────────────────────────────────
@@ -4854,6 +4855,43 @@ function renderChangelog(entries) {
     list.appendChild(li);
   }
   if (meta) meta.textContent = `(${entries.length})`;
+}
+
+// ── Substrate's own week — multi-day inner trajectory (/api/substrate/daily-trends)
+async function loadOwnWeek() {
+  try {
+    const r = await fetch('/api/substrate/daily-trends?days=7');
+    renderOwnWeek((await r.json()).entries || []);
+  } catch (e) { /* quiet — non-critical */ }
+}
+
+function renderOwnWeek(entries) {
+  const body = document.getElementById('ownweek-body');
+  const meta = document.getElementById('ownweek-meta');
+  if (!body) return;
+  if (!entries.length) {
+    body.innerHTML = '<div class="muted" style="padding:6px">baddle ещё не прожил ни дня</div>';
+    if (meta) meta.textContent = '';
+    return;
+  }
+  // Trajectory sparkline (reuse the timeline's chem/energy/valence chart —
+  // entries carry their own dates, so pass them as the ordering list too).
+  let html = renderChemTrends(entries, entries);
+  // Compact per-day rows (newest-first).
+  html += '<ul style="list-style:none;padding:0;margin:6px 0 0">';
+  for (const e of entries) {
+    const en = Math.round((e.energy_mean ?? 0) * 100);
+    const val = (e.valence_mean ?? 0).toFixed(2);
+    const done = e.completed_count || 0;
+    html += `<li style="display:flex;gap:10px;align-items:baseline;padding:2px 4px;font-size:12px">`
+      + `<span class="muted" style="min-width:96px">${escapeHtml(formatDayLabel(e.date))}</span>`
+      + `<span style="color:#34d399">⚡ ${en}%</span>`
+      + `<span style="color:#22d3ee">☻ ${val}</span>`
+      + `<span class="muted">✓ ${done}</span></li>`;
+  }
+  html += '</ul>';
+  body.innerHTML = html;
+  if (meta) meta.textContent = `(${entries.length}д)`;
 }
 
 async function handleGoalAction(action, id) {
