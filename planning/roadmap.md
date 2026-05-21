@@ -41,28 +41,6 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [x] **UI cards в стиле V1 / Slack-треды** (Igor pt #2) — **DONE.** «↳» ветвь
-      (`branched_from` + тредированный ответ) · «◊» резонансные ноды → продолжить ·
-      «🧵N» → модалка треда (lineage, depth-отступы) · mode-dropdown (ветвь через
-      режим мышления → `rt.think`). **Треды A✅·B✅·C✅:** A = вид; B = thread-scoped
-      LLM-контекст (`thread_history` lineage → `history_override` + автоколлапс
-      `_summarize_turns`); C = wave-focus spotlight (`focus_thread` гасит глобальный
-      RAG+волну, опора только на тред — на уровне ретрива, состояние субстрата не
-      трогается). + text-dedup + visual polish (кнопки притушены→hover).
-      `branch_from_card`/`card_resonance`/`card_thread`/`_branch_via_mode`;
-      `/api/card/{branch,resonance,thread}` + `/api/threads/edges`. Memory:
-      `project_card_branching_20260521`.
-
-- [x] **transfer/analogies — DONE (v2 «камертон»)** — one tuning-fork engine
-      (`process/analogy.py`): forks = the user's OWN well-known nodes whose
-      phase portrait reproduces a target (resonance × familiarity, no chem-blend,
-      no 16-question library). 3 surfaces: **Voice** (`/api/analogy` + modal +
-      per-reply 🎚 chat rephrase, auto/manual anchor) · **Probe** (`maybe_probe`
-      reaches out on a deficit family → 🎚 камертон in the feed) · **internal
-      Bridge** (`maybe_bridge` on divergence-stuck → analogy_bridge graph node,
-      never user-facing). Open tuning: phase resonance is coarse on 8-d — kept
-      pure-phase (the v2 criterion); revisit only if ordering hurts.
-
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
       bundle, switcher в Settings modal. Seed kernels (gain/plasticity
@@ -81,8 +59,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [ ] **Озвучка** — Wave to speech
 
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
-
-- [ ] **[card-branching-design.md](card-branching-design.md)** — v1 UI spec + если без reply смотреть что срезонировало, есть ли такие графы, предложить продолжить
 
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
       end-to-end; catches integration drift unit suite misses.
