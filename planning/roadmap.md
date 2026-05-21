@@ -71,6 +71,8 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       whole + the lived corpus, which a demo can't copy.
       Memory: `project_analogy_engine_20260521` · `project_card_branching_20260521`.
 
+- [ ] **Метрики baddle** - Дать возможность Baddle самому отвечать на вопросы про свои состояния
+
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
       bundle, switcher в Settings modal. Seed kernels (gain/plasticity
