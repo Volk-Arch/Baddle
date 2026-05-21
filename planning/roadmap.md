@@ -61,6 +61,14 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       physics nodes for accuracy. Buildable on existing primitives — only the
       provenance tag + the fork-exclusion are new. Second-order: the substrate
       then dreams about its own physics (scout/pump/REM/bridge over those nodes).
+      **Demo + IP boundary (curate the ingest corpus):** physics/vision IN (the
+      «what is this organism» — paradigm · rgk-spec · resonance-model · cone ·
+      substrate-now), code/implementation OUT (`*-design.md`, architecture-rules,
+      runtime internals). A newcomer FEELS it + grasps the vision in their own
+      language, but the substrate stays mute on the «how» → a strong **code-free
+      demo** that self-selects «those who get it» (the handoff filter). The moat
+      isn't the concepts (you're showing them) — it's the assembled, tuned, living
+      whole + the lived corpus, which a demo can't copy.
       Memory: `project_analogy_engine_20260521` · `project_card_branching_20260521`.
 
 - [ ] **Multi-profile cognitive simulation** —
