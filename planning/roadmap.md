@@ -57,12 +57,12 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       exciting the analogy yields a *similar phase portrait*, not just graph
       similarity. See `project_divergence_convergence_cone.md` (memory).
 
-- [ ] **Multi-profile cognitive simulation** — **unblocked 2026-05-16**.
+- [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
       bundle, switcher в Settings modal. Seed kernels (gain/plasticity
       high для «Творец», hyst/damping high для «Аналитик»).
 
-- [ ] **G. Video / webcam input** (6-8ч) — `getUserMedia({video})` →
+- [ ] **G. Video / webcam input** — `getUserMedia({video})` →
       cortical slot [19, 24) (reserved). Brightness / motion / hue / edge
       density → 5-d phases. Webcam tile в Assistant tab (~120px corner).
 
@@ -80,13 +80,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
       end-to-end; catches integration drift unit suite misses.
-
-- [ ] **Substrate's «own week» panel** — multi-day trajectory viz of baddle's
-      energy / valence / self-goals / RPE / mood_recovery over days. Data already
-      persisted (DailyChemLog + /api/substrate/daily-trends + change-log) — just a
-      viz. (The rest of the «substrate's own goals / arcs» frontier SHIPPED as
-      baddle-life slices 1-5: self-goals as drivers · journals · morning/evening
-      recap · recovery + curiosity arcs · Hebbian on user-arc resonance.)
 
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
