@@ -46,10 +46,11 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       «◊» резонансные ноды → продолжить; «🧵N» → модалка треда (lineage по
       branched_from, depth-отступы). `branch_from_card`/`card_resonance`/
       `card_thread`; `/api/card/{branch,resonance,thread}` + `/api/threads/edges`.
-      text-dedup ✓. **Треды фазами A✅·B✅·C:** B = thread-scoped LLM-контекст
-      (`thread_history` lineage → `rt.chat(history_override)`, автоколлапс старого
-      через `_summarize_turns` по бюджету); **C next** = wave-focus spotlight
-      (обратимое внимание на кластер — проектировать аккуратно). Ещё: mode-dropdown,
+      text-dedup ✓. **Треды фазами A✅·B✅·C✅:** B = thread-scoped LLM-контекст
+      (`thread_history` lineage → `rt.chat(history_override)` + автоколлапс через
+      `_summarize_turns`); C = wave-focus spotlight (`focus_thread` → гасит
+      глобальный RAG+волну для тред-ответа, опора только на тред; на уровне
+      ретрива, состояние субстрата не трогается). Осталось только: mode-dropdown,
       визуальный polish. Дизайн — `card-branching-design.md` (концепт) + memory
       `project_card_branching_20260521`.
 
