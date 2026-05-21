@@ -418,19 +418,18 @@ def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
 
 # ── Day journal — substrate's «дни не вышли» end-of-day reflection ─────────
 
-# Evening window (mirrors maybe_end_of_day_satisfaction). Fires once per
-# local day. Only on days that felt low: good days get the EOD satisfaction
-# valence lift instead (process/goals.maybe_end_of_day_satisfaction) — the
-# two are complementary, no overlap.
-_DAY_JOURNAL_START_HOUR = 21
-_DAY_JOURNAL_END_HOUR = 24
-# valence_mean below this = «день ушёл в минус». Layer 3 carries a +0.1
-# baseline bias, so dipping below 0 means real negative pressure built up
-# over the day. Domain knob — we READ the day's mood, never push it.
-_DAY_JOURNAL_VALENCE_LOW = 0.0
-# Need a real day's worth of chem samples before reflecting — guards against
-# journaling a day that only ran a handful of ticks.
-_DAY_JOURNAL_MIN_SAMPLES = 30
+# Evening window — fires once per local day. The evening briefing recaps EVERY
+# day (good and bad), tone shaped by the day's mood. (The good-day valence LIFT
+# still comes from process/goals.maybe_end_of_day_satisfaction — a mood mechanic,
+# complementary to this reflection.)
+_EVENING_START_HOUR = 21
+_EVENING_END_HOUR = 24
+# valence_mean below this = the day went into the minus. Layer 3 carries a +0.1
+# baseline bias, so dipping below 0 means real negative pressure built up over
+# the day → the recap takes the «не вышел» tone. Domain knob — we READ mood.
+_EVENING_VALENCE_LOW = 0.0
+# Need a real day's worth of chem samples before the autonomic reflection.
+_EVENING_MIN_SAMPLES = 30
 
 # Named-state RU labels — mirrors the 8 in api/static/main.js. Python has no
 # shared map (only partial ones), so a small local const lives here.
@@ -449,65 +448,18 @@ def _energy_phrase(e: float) -> str:
     return "хватало"
 
 
-def maybe_reflect_on_day(runtime: Any, now: Any = None) -> int | None:
-    """Substrate writes an end-of-day journal entry on days that felt low —
-    «день не вышел». Mirrors maybe_reflect_on_4f_patterns: reads the real
-    lived trajectory (DailyChemLog today + event_compressor today bucket)
-    and reflects ОТ chem state, без советов user'у. Future RAG retrieval
-    pulls these into chat / hybrid_think context naturally.
-
-    Gates:
-      - evening hours (21:00–24:00), once per local day
-      - today has ≥_DAY_JOURNAL_MIN_SAMPLES chem samples (a real day)
-      - day felt low: valence_mean < _DAY_JOURNAL_VALENCE_LOW (good days
-        get the EOD satisfaction lift instead — complementary)
-      - LLM active + cognition_load budget + energy
-
-    Returns new node id or None if skipped.
-    """
-    import datetime as _dt
+def _evening_recap(runtime: Any, today: dict) -> tuple[str, dict] | None:
+    """Compose the day's recap text via the LLM from the lived trajectory
+    (DailyChemLog `today` + event_compressor today bucket), tone shaped by the
+    day's mood. Returns (response, meta) or None. No gates — caller gates."""
     import numpy as _np
 
-    now = now or _dt.datetime.now()
-    if not (_DAY_JOURNAL_START_HOUR <= now.hour < _DAY_JOURNAL_END_HOUR):
-        return None
-    today_iso = now.date().isoformat()
-    if getattr(runtime, "_last_day_journal_date", None) == today_iso:
-        return None
-
-    # Today's lived chem trajectory (live current-day accumulator finalized).
-    try:
-        days = runtime.daily_chem_log.recent(days=1)
-    except Exception:
-        return None
-    today = next((d for d in days if d.get("date") == today_iso), None)
-    if today is None:
-        return None
-    if int(today.get("sample_count", 0)) < _DAY_JOURNAL_MIN_SAMPLES:
-        return None
     valence_mean = float(today.get("valence_mean", 0.0))
-    if valence_mean >= _DAY_JOURNAL_VALENCE_LOW:
-        return None  # day didn't feel low — no «не вышел» journal
-
-    # LLM gates.
-    try:
-        if not runtime._llm_active():
-            return None
-    except Exception:
-        return None
-    try:
-        if runtime.cognition_load.should_defer_llm(
-            runtime.loop.ts, energy=runtime.substrate.energy,
-        ):
-            return None
-    except Exception:
-        pass
-
     energy_mean = float(today.get("energy_mean", 0.5))
     completed = int(today.get("completed_count", 0))
     chem_means = today.get("chem_means") or [0.0] * 5
-    # Derive the day's dominant named_state от chem means — same fuzzy
-    # formulas the live state uses (search-days path).
+    today_iso = today.get("date")
+    # Dominant named_state от chem means — same fuzzy formulas the live state uses.
     try:
         from core.projections import _named_state_memberships
         memb = _named_state_memberships(_np.asarray(chem_means, dtype=float))
@@ -516,8 +468,7 @@ def maybe_reflect_on_day(runtime: Any, now: Any = None) -> int | None:
         state_label = ""
     state_ru = _NAMED_STATE_RU.get(state_label, state_label or "—")
 
-    # Event context от today's cold bucket — best-effort. The bucket exists
-    # only if the hot buffer evicted today, so it's absent on quiet days.
+    # Event context от today's cold bucket — best-effort (absent on quiet days).
     event_ctx = ""
     try:
         ev_days = runtime.event_compressor.recent_days(days=1)
@@ -541,17 +492,25 @@ def maybe_reflect_on_day(runtime: Any, now: Any = None) -> int | None:
     except Exception:
         pass
 
+    low = valence_mean < _EVENING_VALENCE_LOW
     done_str = ("ничего так и не закрыл" if completed == 0
                 else f"закрыл задач — {completed}")
+    if low:
+        head = ("Подходит к концу тяжёлый день.\n"
+                f"Фон весь день держался низким, сил {_energy_phrase(energy_mean)}. ")
+        ask = "как он ощущался и что не сложилось"
+    else:
+        head = ("Подходит к концу день.\n"
+                f"Фон держался ровным, сил {_energy_phrase(energy_mean)}. ")
+        ask = "как он прошёл и что удалось"
     prompt = (
-        "Подходит к концу тяжёлый день.\n"
-        f"Фон весь день держался низким, сил {_energy_phrase(energy_mean)}. "
+        f"{head}"
         f"Преобладало — {state_ru}.\n"
         f"По делам: {done_str}.\n"
         f"{event_ctx}"
-        "\nЗапиши пару строк в дневник про этот день — от первого лица, как "
-        "он ощущался и что не сложилось. Без советов и планов на завтра, без "
-        "цифр и технических слов. Честная короткая заметка про себя."
+        f"\nЗапиши пару строк в дневник про этот день — от первого лица, {ask}. "
+        "Без советов и планов на завтра, без цифр и технических слов. Честная "
+        "короткая заметка про себя."
     )
     try:
         response = runtime.llm_gateway.chat(
@@ -565,33 +524,85 @@ def maybe_reflect_on_day(runtime: Any, now: Any = None) -> int | None:
         return None
     if not response:
         return None
+    meta = {
+        "valence_mean": round(valence_mean, 4),
+        "energy_mean": round(energy_mean, 4),
+        "named_state": state_label,
+        "completed_count": completed,
+        "low": low,
+    }
+    return response, meta
+
+
+def maybe_evening_briefing(runtime: Any, now: Any = None) -> int | None:
+    """Substrate's end-of-day recap — EVERY day, tone by mood (generalizes the
+    old low-day journal into one evening LLM call). Writes a private
+    meta_reflection node (RAG retrieval pulls it into chat / hybrid_think later)
+    AND posts a «briefing» into chat when the voice knob permits.
+
+    Gates: evening window · once per local day · enough chem samples · LLM
+    active + cognition budget. Returns the node id or None if skipped.
+    """
+    import datetime as _dt
+
+    now = now or _dt.datetime.now()
+    if not (_EVENING_START_HOUR <= now.hour < _EVENING_END_HOUR):
+        return None
+    today_iso = now.date().isoformat()
+    if getattr(runtime, "_last_evening_briefing_date", None) == today_iso:
+        return None
+
+    # Today's lived chem trajectory (live current-day accumulator finalized).
+    try:
+        days = runtime.daily_chem_log.recent(days=1)
+    except Exception:
+        return None
+    today = next((d for d in days if d.get("date") == today_iso), None)
+    if today is None:
+        return None
+    if int(today.get("sample_count", 0)) < _EVENING_MIN_SAMPLES:
+        return None
+
+    # LLM gates.
+    try:
+        if not runtime._llm_active():
+            return None
+    except Exception:
+        return None
+    try:
+        if runtime.cognition_load.should_defer_llm(
+            runtime.loop.ts, energy=runtime.substrate.energy,
+        ):
+            return None
+    except Exception:
+        pass
+
+    recap = _evening_recap(runtime, today)
+    if recap is None:
+        return None
+    response, meta = recap
 
     try:
         nid = runtime.text_encoder.to_graph_node(
             runtime.graph, response, node_type="meta_reflection",
-            topic="day_journal", confidence=0.7,
-            extras={
-                "via": "day_journal",
-                "date": today_iso,
-                "valence_mean": round(valence_mean, 4),
-                "energy_mean": round(energy_mean, 4),
-                "named_state": state_label,
-                "completed_count": completed,
-            },
+            topic="evening_briefing", confidence=0.7,
+            extras={"via": "evening_briefing", "date": today_iso, **meta},
         )
     except Exception:
         return None
 
-    runtime._last_day_journal_date = today_iso
+    runtime._last_evening_briefing_date = today_iso
+    # Post into chat only when the voice knob permits — silent → reflect privately
+    # (the meta_reflection node is still written for RAG).
     try:
-        runtime._emit_event("day_journal", {
-            "node_id": nid,
-            "date": today_iso,
-            "valence_mean": round(valence_mean, 4),
-            "named_state": state_label,
-            "completed_count": completed,
-            "reflection": response[:400],
-        })
+        from process.self_goals import VOICE_SILENT, voice_level
+        if voice_level(
+            getattr(runtime.substrate, "assertiveness", 0.5)
+        ) != VOICE_SILENT:
+            runtime._emit_event("briefing", {
+                "when": "evening", "text": response[:600],
+                "node_id": nid, "low": meta["low"],
+            })
     except Exception:
         pass
     return nid

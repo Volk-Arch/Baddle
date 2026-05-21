@@ -1,13 +1,17 @@
-"""maybe_reflect_on_day — gating + materialization logic (stub runtime).
+"""maybe_evening_briefing — gating + recap + chat post (stub runtime).
 
-Day-journal = substrate's «дни не вышли» end-of-day reflection. Tested with
-a stub runtime so no sentence-transformer load (per test discipline). Time-
-of-day gate driven via the `now` param.
+Evening briefing = substrate's end-of-day recap EVERY day (tone by mood). It
+writes a meta_reflection node (RAG) and posts a 'briefing' to chat (voice-gated).
+Stub runtime so no sentence-transformer load; time-of-day via the `now` param.
 """
 
 import datetime as _dt
 
-from process.introspection import maybe_reflect_on_day, _DAY_JOURNAL_MIN_SAMPLES
+from process.introspection import (
+    _EVENING_MIN_SAMPLES,
+    _evening_recap,
+    maybe_evening_briefing,
+)
 
 
 # ── Stubs ──────────────────────────────────────────────────────────────────
@@ -50,7 +54,9 @@ class _StubCognitionLoad:
 
 
 class _StubSubstrate:
-    energy = 0.5
+    def __init__(self, assertiveness=0.5):
+        self.energy = 0.5
+        self.assertiveness = assertiveness
 
 
 class _StubTextEncoder:
@@ -73,13 +79,13 @@ class _StubLoop:
 
 
 class _StubRuntime:
-    def __init__(self, entry, *, llm_active=True, defer=False,
-                 ev_days=None, resp="Тяжёлый день, ничего не сложилось."):
+    def __init__(self, entry, *, llm_active=True, defer=False, ev_days=None,
+                 resp="Тяжёлый день, ничего не сложилось.", assertiveness=0.5):
         self.daily_chem_log = _StubDailyChemLog(entry)
         self.event_compressor = _StubEventCompressor(ev_days)
         self.llm_gateway = _StubLLM(resp)
         self.cognition_load = _StubCognitionLoad(defer)
-        self.substrate = _StubSubstrate()
+        self.substrate = _StubSubstrate(assertiveness)
         self.text_encoder = _StubTextEncoder()
         self.loop = _StubLoop()
         self.graph = object()
@@ -113,56 +119,66 @@ _TODAY = _EVENING.date().isoformat()
 # ── Tests ──────────────────────────────────────────────────────────────────
 
 
-def test_fires_on_low_valence_day():
+def test_recaps_low_day_and_posts_to_chat():
     rt = _StubRuntime(_entry(_TODAY, valence_mean=-0.1))
-    nid = maybe_reflect_on_day(rt, now=_EVENING)
+    nid = maybe_evening_briefing(rt, now=_EVENING)
     assert nid == 1
     node = rt.text_encoder.created[0]
     assert node["type"] == "meta_reflection"
-    assert node["topic"] == "day_journal"
-    assert node["extras"]["via"] == "day_journal"
-    assert node["extras"]["date"] == _TODAY
-    # marker set + event emitted
-    assert rt._last_day_journal_date == _TODAY
-    assert rt.events and rt.events[0][0] == "day_journal"
+    assert node["topic"] == "evening_briefing"
+    assert node["extras"]["via"] == "evening_briefing"
+    assert node["extras"]["low"] is True
+    assert rt._last_evening_briefing_date == _TODAY
+    assert rt.events and rt.events[0][0] == "briefing"
+    assert rt.events[0][1]["when"] == "evening"
 
 
-def test_skips_good_day():
+def test_recaps_good_day_too():
+    # NEW vs the old low-day journal: good days ALSO get a recap (positive tone).
     rt = _StubRuntime(_entry(_TODAY, valence_mean=0.2))
-    assert maybe_reflect_on_day(rt, now=_EVENING) is None
-    assert rt.llm_gateway.calls == 0  # no LLM spent on a good day
+    nid = maybe_evening_briefing(rt, now=_EVENING)
+    assert nid == 1
+    assert rt.text_encoder.created[0]["extras"]["low"] is False
+    assert rt.llm_gateway.calls == 1
+    assert "удалось" in rt.llm_gateway.last_prompt   # good-day framing
+
+
+def test_silent_writes_node_but_no_chat_post():
+    rt = _StubRuntime(_entry(_TODAY), assertiveness=0.1)   # silent
+    nid = maybe_evening_briefing(rt, now=_EVENING)
+    assert nid == 1                     # reflection node still written (RAG)
+    assert not rt.events                # but nothing posted to chat
 
 
 def test_skips_thin_day():
-    rt = _StubRuntime(_entry(_TODAY, sample_count=_DAY_JOURNAL_MIN_SAMPLES - 1))
-    assert maybe_reflect_on_day(rt, now=_EVENING) is None
+    rt = _StubRuntime(_entry(_TODAY, sample_count=_EVENING_MIN_SAMPLES - 1))
+    assert maybe_evening_briefing(rt, now=_EVENING) is None
     assert rt.llm_gateway.calls == 0
 
 
 def test_skips_outside_evening():
     rt = _StubRuntime(_entry(_TODAY))
     midday = _dt.datetime(2026, 5, 20, 14, 0)
-    assert maybe_reflect_on_day(rt, now=midday) is None
+    assert maybe_evening_briefing(rt, now=midday) is None
     assert rt.llm_gateway.calls == 0
 
 
 def test_once_per_day():
     rt = _StubRuntime(_entry(_TODAY))
-    assert maybe_reflect_on_day(rt, now=_EVENING) == 1
-    # second call same day — marker blocks it, no second LLM call
-    assert maybe_reflect_on_day(rt, now=_EVENING) is None
+    assert maybe_evening_briefing(rt, now=_EVENING) == 1
+    assert maybe_evening_briefing(rt, now=_EVENING) is None   # marker blocks
     assert rt.llm_gateway.calls == 1
 
 
 def test_skips_when_llm_inactive():
     rt = _StubRuntime(_entry(_TODAY), llm_active=False)
-    assert maybe_reflect_on_day(rt, now=_EVENING) is None
+    assert maybe_evening_briefing(rt, now=_EVENING) is None
     assert rt.llm_gateway.calls == 0
 
 
 def test_skips_when_overloaded():
     rt = _StubRuntime(_entry(_TODAY), defer=True)
-    assert maybe_reflect_on_day(rt, now=_EVENING) is None
+    assert maybe_evening_briefing(rt, now=_EVENING) is None
     assert rt.llm_gateway.calls == 0
 
 
@@ -173,10 +189,17 @@ def test_event_context_folds_in():
         "interventions_by_reason": {"4f_flight": 2, "4f_freeze": 1},
     }]
     rt = _StubRuntime(_entry(_TODAY), ev_days=ev)
-    nid = maybe_reflect_on_day(rt, now=_EVENING)
-    assert nid == 1
-    # the prompt the substrate saw is grounded in the day's rough events
+    assert maybe_evening_briefing(rt, now=_EVENING) == 1
     prompt = rt.llm_gateway.last_prompt
     assert "сбивался (4)" in prompt
     assert "бросал начатое (2)" in prompt
     assert "замирал (1)" in prompt
+
+
+def test_evening_recap_compose_is_gate_free():
+    # _evening_recap (used by the manual endpoint) composes without gates.
+    rt = _StubRuntime(_entry(_TODAY))
+    out = _evening_recap(rt, _entry(_TODAY))
+    assert out is not None
+    text, meta = out
+    assert text and meta["low"] is True

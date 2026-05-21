@@ -2529,15 +2529,14 @@ def api_calibration_insights():
         if len(narrative) >= 5:
             break
 
-    # Substrate's day-journal — meta_reflection nodes (via=day_journal) от
-    # `maybe_reflect_on_day`. «Дни не вышли» — substrate's own diary of low
-    # days, surfaced когда user looks. Companion paradigm: lives its life,
-    # notes it silently.
+    # Substrate's evening diary — meta_reflection nodes (via=evening_briefing)
+    # от `maybe_evening_briefing`. The day's recap, surfaced когда user looks
+    # (also posted to chat that evening). Companion paradigm: lives its life.
     day_narrative: list[dict] = []
     for n in reversed(rt.graph.nodes):  # newest-first
         if n.type != "meta_reflection" or n.scope != "graph":
             continue
-        if n.extras.get("via") != "day_journal":
+        if n.extras.get("via") != "evening_briefing":
             continue
         day_narrative.append({
             "node_id": n.id,
@@ -2579,6 +2578,36 @@ def api_briefing_morning():
     surface, shaped by the substrate's current state. REST → skip;
     FLOW → ambitious; PROTECT/CONFESS → gentle + decompose hints."""
     return jsonify(get_runtime().morning_briefing())
+
+
+@app.route("/api/briefing/evening", methods=["GET"])
+def api_briefing_evening():
+    """On-demand evening recap — composes the day's reflection via the LLM from
+    today's lived trajectory. Manual call BYPASSES the autonomic time/once/
+    sample gates (the hook posts it once per evening); LLM is still required.
+    Returns {text, ...meta} or {skip: reason}."""
+    import datetime as _dt
+
+    from process.introspection import _evening_recap
+    rt = get_runtime()
+    try:
+        if not rt._llm_active():
+            return jsonify({"skip": "llm_inactive"})
+    except Exception:
+        return jsonify({"skip": "llm_inactive"})
+    today_iso = _dt.datetime.now().date().isoformat()
+    try:
+        days = rt.daily_chem_log.recent(days=1)
+    except Exception:
+        return jsonify({"skip": "no_day_yet"})
+    today = next((d for d in days if d.get("date") == today_iso), None)
+    if today is None:
+        return jsonify({"skip": "no_day_yet"})
+    recap = _evening_recap(rt, today)
+    if recap is None:
+        return jsonify({"skip": "compose_failed"})
+    text, meta = recap
+    return jsonify({"text": text, **meta})
 
 
 @app.route("/api/tools", methods=["GET"])

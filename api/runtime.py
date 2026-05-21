@@ -884,9 +884,9 @@ class Runtime:
             from process.curiosity import maybe_scout
             from process.idea_pool import maybe_cultivate_autonomous
             from process.introspection import (
+                maybe_evening_briefing,
                 maybe_reflect_on_4f_patterns,
                 maybe_reflect_on_habits,
-                maybe_reflect_on_day,
             )
             from process.wave_search import maybe_wave_search
             maybe_scout(self)
@@ -900,10 +900,11 @@ class Runtime:
             # (weekday × hour-of-day). 24h interval + 15-completion + 30%
             # share gates so it surfaces только real patterns.
             maybe_reflect_on_habits(self)
-            # Day journal — on evenings of low-valence days substrate writes
+            # Evening briefing — once per evening the substrate recaps the day
             # «что за день» от своей прожитой траектории (DailyChemLog +
-            # event_compressor). Once-per-day + evening + valence gates.
-            maybe_reflect_on_day(self)
+            # event_compressor), tone by mood; writes a reflection node + posts
+            # it to chat (voice-gated). Generalizes the old low-day journal.
+            maybe_evening_briefing(self)
             # Daily chem aggregate sample (Chunk 12) — every Nth tick
             # push chem + energy + valence + balance к ringbuffer. Rollover
             # at midnight automatic.
