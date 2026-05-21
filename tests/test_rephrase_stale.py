@@ -64,8 +64,9 @@ def _old_iso(hours):
             - _dt.timedelta(hours=hours)).isoformat()
 
 
-def _add(rt, text="старая мысль", node_type="scout_seed", age_h=10):
-    nid = rt.graph.add_node(text, node_type=node_type, embedding=[0.0, 1.0])
+def _add(rt, text="старая мысль", node_type="scout_seed", age_h=10, conf=0.5):
+    nid = rt.graph.add_node(text, node_type=node_type, confidence=conf,
+                            embedding=[0.0, 1.0])
     rt.graph.get_node(nid).created_at = _old_iso(age_h)
     return nid
 
@@ -124,3 +125,26 @@ def test_skips_non_rephrasable_type():
     _add(rt, node_type="baddle_response", age_h=10)   # substrate's own reply
     assert ins.maybe_rephrase_stale(rt) is None
     assert rt.llm_gateway.calls == 0
+
+
+def test_skips_prune_candidate_low_confidence():
+    # A node already below the prune confidence floor is left to die — no point
+    # spending an LLM call; rephrase refreshes still-valuable dormant thoughts.
+    rt = _RT()
+    _add(rt, age_h=40, conf=0.1)
+    assert ins.maybe_rephrase_stale(rt) is None
+    assert rt.llm_gateway.calls == 0
+
+
+def test_rephrase_preserves_prune_clock():
+    # Igor's concern: rephrase must NOT refresh last_accessed, else a rephrased
+    # node would look fresh to pruning and never decay/prune.
+    rt = _RT()
+    nid = _add(rt, age_h=40, conf=0.6)
+    node = rt.graph.get_node(nid)
+    node.last_accessed = _old_iso(40)             # genuinely old → prune-eligible
+    before_la, before_created = node.last_accessed, node.created_at
+    assert ins.maybe_rephrase_stale(rt) == nid    # it IS rephrased
+    node = rt.graph.get_node(nid)
+    assert node.last_accessed == before_la        # but the prune clock is intact
+    assert node.created_at == before_created
