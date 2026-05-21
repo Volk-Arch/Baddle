@@ -6043,6 +6043,108 @@ document.querySelectorAll('[data-open-modal]').forEach(btn => {
   });
 });
 
+// Analogy (камертон) — substrate conveys a concept via the user's OWN
+// well-known nodes (phase-portrait resonance). Degrades to forks-only offline.
+let _analogyRephrase = false;
+
+function openAnalogyModal({rephrase = false, target = '', contextLabel = ''} = {}) {
+  const modal = document.getElementById('analogy-modal');
+  if (!modal) return;
+  _analogyRephrase = rephrase;
+  const input = document.getElementById('analogy-input');
+  const anchor = document.getElementById('analogy-anchor');
+  const ctx = document.getElementById('analogy-context');
+  const statusEl = document.getElementById('analogy-status');
+  const explEl = document.getElementById('analogy-explanation');
+  const forksEl = document.getElementById('analogy-forks');
+  if (input) { input.value = target || ''; input.toggleAttribute('hidden', !!rephrase); }
+  if (anchor) anchor.value = '';
+  if (statusEl) statusEl.textContent = '';
+  if (explEl) explEl.textContent = '';
+  if (forksEl) forksEl.innerHTML = '';
+  if (ctx) {
+    if (contextLabel) { ctx.textContent = contextLabel; ctx.removeAttribute('hidden'); }
+    else { ctx.textContent = ''; ctx.setAttribute('hidden', ''); }
+  }
+  modal.removeAttribute('hidden');
+  if (rephrase && anchor) anchor.focus();
+  else if (input) input.focus();
+}
+
+async function submitAnalogy() {
+  const input = document.getElementById('analogy-input');
+  const anchorEl = document.getElementById('analogy-anchor');
+  const statusEl = document.getElementById('analogy-status');
+  const explEl = document.getElementById('analogy-explanation');
+  const forksEl = document.getElementById('analogy-forks');
+  const target = (input?.value || '').trim();
+  const anchor = (anchorEl?.value || '').trim();
+  if (!target) return;
+  statusEl.textContent = 'настраиваю камертон...';
+  explEl.textContent = '';
+  forksEl.innerHTML = '';
+  try {
+    const r = await fetch('/api/analogy', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({target, anchor, lang: 'ru', rephrase: _analogyRephrase}),
+    });
+    const d = await r.json();
+    if (!d.ok) { statusEl.textContent = '⚠ ' + (d.error || 'failed'); return; }
+    const forks = d.forks || [];
+    if (!forks.length) {
+      statusEl.textContent = anchor
+        ? `◊ в теме «${anchor}» substrate пока не знает достаточно — попробуй другую опору или оставь пусто`
+        : '◊ substrate пока не знает достаточно твоего мира, чтобы это связать';
+      return;
+    }
+    if (d.explanation) {
+      statusEl.textContent = '';
+      explEl.textContent = d.explanation;
+    } else if (d.reason === 'llm_offline') {
+      statusEl.textContent = '◊ LLM офлайн — вот что срезонировало из твоего:';
+    } else {
+      statusEl.textContent = '';
+    }
+    for (const f of forks) {
+      const li = document.createElement('li');
+      const pct = Math.round((f.resonance || 0) * 100);
+      const fam = Math.round((f.familiarity || 0) * 100);
+      li.innerHTML = `<div>${escapeHtml(f.text)}</div>` +
+        `<div class="muted" style="font-size:11px">камертон · резонанс ${pct}% · знаком ${fam}%</div>`;
+      forksEl.appendChild(li);
+    }
+  } catch (e) {
+    statusEl.textContent = '⚠ ' + e.message;
+  }
+}
+const analogyForm = document.getElementById('analogy-form');
+if (analogyForm) {
+  analogyForm.addEventListener('submit', (e) => { e.preventDefault(); submitAnalogy(); });
+}
+// Toolbar «🎚 Аналогия» — standalone mode (target = the concept you type).
+const analogyToolbarBtn = document.querySelector('[data-open-modal="analogy-modal"]');
+if (analogyToolbarBtn) {
+  analogyToolbarBtn.addEventListener('click', () => openAnalogyModal({rephrase: false}));
+}
+// Per-reply «объясни иначе» in chat — delegation (bubbles rebuilt via innerHTML).
+// Re-explains the reply via known nodes; empty anchor = auto, typed = manual domain.
+const chatThreadEl = document.getElementById('chat-thread');
+if (chatThreadEl) {
+  chatThreadEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('.bubble-analogy');
+    if (!btn) return;
+    const bubble = btn.closest('.thread-bubble');
+    const textEl = bubble && bubble.querySelector('.bubble-text');
+    const reply = textEl ? textEl.textContent.trim() : '';
+    if (!reply) return;
+    openAnalogyModal({
+      rephrase: true,
+      target: reply,
+      contextLabel: 'Перефразирую ответ — оставь опору пустой (подберу сам) или впиши свою тему',
+    });
+  });
+}
+
 // Memory timeline filter buttons (V1 dashboard parity)
 document.querySelectorAll('[data-memory-filter]').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -6212,6 +6314,7 @@ const EMISSIONS_LS_KEY = 'baddle_emissions_last_seen';
 const EMISSION_KIND_META = {
   antenna:      {emoji: '👁',  label: 'antenna',     hint: 'long-period observation'},
   briefing:     {emoji: '🌅', label: 'briefing',    hint: 'утренний / вечерний'},
+  analogy_probe:{emoji: '🎚', label: 'камертон',    hint: 'тянется к тебе через знакомое'},
   life:         {emoji: '◊',  label: 'жизнь',       hint: 'своя цель · план · действие'},
   spontaneous:  {emoji: '✨', label: 'spontaneous', hint: 'z-score outlier recall'},
   scout:        {emoji: '🧭', label: 'scout',       hint: 'adjacent thought'},
@@ -6403,10 +6506,15 @@ async function loadChatThread() {
         if (it.ts > lastSeen) { cls.push('is-new'); newEmissionCount++; }
       }
       const age = _formatEmissionAge(it.ts);
+      // Per-reply «объясни иначе» — substrate re-explains via the user's own
+      // known nodes (tuning fork). Delegated click handler below.
+      const analogyBtn = it.role === 'baddle'
+        ? `<button class="bubble-analogy" type="button" title="объясни иначе — через то, что я уже знаю" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:13px;padding:0 0 0 6px;line-height:1">🎚</button>`
+        : '';
       // Compact header row (meta + age inline) над text — bubble takes
       // ~2 lines minimum для short messages вместо 3.
       return `<div class="${cls.join(' ')}">
-        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span><span class="bubble-text">${escapeHtml(it.text)}</span>
+        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span>${analogyBtn}<span class="bubble-text">${escapeHtml(it.text)}</span>
       </div>`;
     }).join('');
 

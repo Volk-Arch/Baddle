@@ -2682,6 +2682,35 @@ def api_resonant():
     return jsonify({"items": items, "sources": rt.wave_bridge.sources()})
 
 
+@app.route("/api/analogy", methods=["POST"])
+def api_analogy():
+    """Tuning fork — substrate explains a concept through the user's OWN
+    well-known nodes (a structurally-isomorphic pattern of familiar
+    oscillators that reproduces the target's phase portrait).
+
+    Request: {target: str, top_k?: int, lang?: "ru"|"en"}
+    Response: {ok, target, forks: [...], explanation?, reason}
+
+    Degrades to forks-only when the LLM is offline, and to empty forks when
+    the substrate doesn't yet hold enough of the user's world to bridge.
+    """
+    rt = get_runtime()
+    d = request.get_json(force=True, silent=True) or {}
+    target = (d.get("target") or "").strip()
+    if not target:
+        return jsonify({"ok": False, "error": "missing target"}), 400
+    anchor = (d.get("anchor") or "").strip()  # manual domain; empty = auto
+    rephrase = bool(d.get("rephrase", False))  # chat «объясни иначе» path
+    top_k = max(1, min(8, int(d.get("top_k", 3))))
+    lang = (d.get("lang") or "ru").strip()
+    from process.analogy import explain_by_analogy
+    result = explain_by_analogy(
+        rt, target, anchor_text=anchor, top_k=top_k, lang=lang,
+        rephrase=rephrase,
+    )
+    return jsonify({"ok": True, **result})
+
+
 @app.route("/api/debug/fire_wave_search", methods=["POST"])
 def api_debug_fire_wave_search():
     """Diagnostic — synchronously invoke maybe_wave_search, return result.
@@ -2711,6 +2740,69 @@ def api_debug_fire_wave_search():
         "nodes_after": nodes_after,
         "new_nodes": nodes_after - nodes_before,
         "last_wave_search_ts": rt._last_wave_search_ts,
+    })
+
+
+@app.route("/api/debug/fire_analogy_probe", methods=["POST"])
+def api_debug_fire_analogy_probe():
+    """Diagnostic — force-fire the analogy probe (bypasses cooldown / deficit
+    gates) and report the deficit read + chosen tuning forks + posted text.
+    Verifies the probe surfaces in the chat feed in the substrate's voice."""
+    from process.analogy import detect_deficit, maybe_probe, tuning_fork_for_state
+    rt = get_runtime()
+    kind, level = detect_deficit(rt)
+    forks = tuning_fork_for_state(rt, top_k=3)
+    text = None
+    try:
+        text = maybe_probe(rt, force=True)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e),
+                        "deficit": kind, "level": round(level, 3),
+                        "forks": forks}), 500
+    return jsonify({
+        "ok": True,
+        "fired": bool(text),
+        "deficit": kind,
+        "level": round(level, 3),
+        "forks": forks,
+        "text": text,
+    })
+
+
+@app.route("/api/debug/fire_bridge", methods=["POST"])
+def api_debug_fire_bridge():
+    """Diagnostic — force-fire the internal analogy bridge. Optional `target`
+    plants a recent autonomic thought so the bridge has something to ground.
+    Confirms the analogy_bridge node + edges are created and that it stays
+    internal (never a chat emission)."""
+    from process.analogy import _recent_stuck_target, maybe_bridge
+    rt = get_runtime()
+    d = request.get_json(force=True, silent=True) or {}
+    seed = (d.get("target") or "").strip()
+    if seed:
+        try:
+            rt.text_encoder.to_graph_node(
+                rt.graph, seed, node_type="scout_seed", topic="debug",
+                confidence=0.5,
+            )
+        except Exception:
+            pass
+    target_text, _tid = _recent_stuck_target(rt)
+    try:
+        nid = maybe_bridge(rt, force=True)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e), "target": target_text}), 500
+    node = rt.graph.get_node(nid) if nid is not None else None
+    edges_to_bridge = [
+        e for e in rt.graph.get_edges("branched_from") if e[1] == nid
+    ]
+    return jsonify({
+        "ok": True,
+        "created": nid is not None,
+        "node_id": nid,
+        "target": target_text,
+        "bridge_text": (node.text if node else None),
+        "edges_to_bridge": edges_to_bridge,
     })
 
 

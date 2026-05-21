@@ -903,9 +903,14 @@ class Runtime:
                 maybe_reflect_on_habits,
             )
             from process.wave_search import maybe_wave_search
+            from process.analogy import maybe_bridge
             maybe_scout(self)
             maybe_cultivate_autonomous(self)
             maybe_wave_search(self)
+            # Internal analogy bridge — when divergence-stuck, ground the stuck
+            # thought in a familiar cluster from the user's world (own cooldown;
+            # graph-only, never reaches the chat voice feed).
+            maybe_bridge(self)
             # 4F journal — periodic «substrate notices its own patterns»
             # writing meta_reflection node. Internal 6h interval + 5-event
             # threshold + LLM/energy gates keep это rare.
@@ -973,6 +978,11 @@ class Runtime:
                     # (LLM + 2h cooldown gated). Keeps the graph fresh.
                     from process.introspection import maybe_rephrase_stale
                     maybe_rephrase_stale(self)
+                    # Analogy probe — on a real deficit the substrate reaches
+                    # out via a tuning fork from the user's own world (own 6h
+                    # cooldown + assertiveness + deficit-level gates).
+                    from process.analogy import maybe_probe
+                    maybe_probe(self)
                 except Exception:
                     pass
 

@@ -107,6 +107,29 @@
     </div>
   </div>
 
+  <!-- Аналогия (камертон) — substrate объясняет понятие через узлы, которые
+       ты уже хорошо знаешь (резонанс фазового портрета). -->
+  <div id="analogy-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-settings-close></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Объясни через знакомое <span class="muted" style="font-size:13px;font-weight:normal">substrate строит камертон из того, что ты уже знаешь</span></h2>
+        <button class="icon-btn" data-settings-close title="Close">✕</button>
+      </div>
+      <div class="settings-section">
+        <div id="analogy-context" class="muted" style="font-size:12px;margin-bottom:6px" hidden></div>
+        <form id="analogy-form" class="inline-form" style="flex-wrap:wrap;gap:6px">
+          <input id="analogy-input" type="text" placeholder="незнакомое понятие — substrate свяжет его с твоим миром..." style="flex:1 1 100%">
+          <input id="analogy-anchor" type="text" placeholder="опора: пусто = подберу сам · или впиши свою тему/домен" style="flex:1 1 65%">
+          <button type="submit">Связать</button>
+        </form>
+        <div id="analogy-status" class="muted" style="font-size:12px;margin-top:6px"></div>
+        <div id="analogy-explanation" style="margin-top:10px;line-height:1.5;white-space:pre-wrap"></div>
+        <ul id="analogy-forks" class="ideas-list" style="margin-top:10px"></ul>
+      </div>
+    </div>
+  </div>
+
   <!-- Кластер резонанса — всплывающий граф (Igor #5). Канвас + probe +
        diagnostic (collapsed). Узлы можно таскать (_wcDrag). -->
   <div id="wave-cluster-modal" class="modal modal-wide" hidden>
@@ -303,6 +326,8 @@
                     title="Брось сырую идею — substrate развернёт её">💡 Идея</button>
             <button type="button" class="modes-trigger" data-open-modal="ingest-modal"
                     title="Загрузить текст в волновую память">📂 Загрузить</button>
+            <button type="button" class="modes-trigger" data-open-modal="analogy-modal"
+                    title="Объясни через то, что ты уже знаешь — substrate строит камертон">🎚 Аналогия</button>
             <ul id="tools-list" class="tools-list tools-chips"></ul>
           </div>
         </section>
