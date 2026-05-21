@@ -93,6 +93,15 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_DATA_PATH = _REPO_ROOT / "data" / "v2" / "baddle.json"
 BUNDLE_VERSION = "baddle-v2.0"
 
+# Emitted-event kinds that fold into the daily cold tier (event_compressor) so
+# the own-week overlay has per-day "what baddle lived" counts. The rest of
+# _emitted_events (wave_event / intervention dups — already folded via
+# _recent_events / _recent_interventions) just drop on eviction.
+_LIFECYCLE_FOLD_KINDS = frozenset({
+    "self_goal_set", "self_goal_resolved", "plan_proposed", "user_action",
+    "briefing", "mood_recovery", "rephrase",
+})
+
 
 def default_data_path() -> Path:
     """Resolve persistence path: env override → packaged default."""
@@ -296,8 +305,10 @@ class Runtime:
         self._recent_events: list = []
         # Hot history of ALL emitted events (everything _emit_event sends, not
         # just wave events) — the change-log + emission feed read this. SSE is
-        # transient; this is the queryable buffer. Bounded; oldest drop.
-        self._emitted_events: deque = deque(maxlen=200)
+        # transient; this is the queryable buffer. Trimmed each tick; the
+        # lifecycle subset folds into the event_compressor cold tier first so
+        # per-day "what baddle lived" survives (own-week overlay).
+        self._emitted_events: list = []
         self._recent_interventions: list = []
         # Per-tick origin sample for the DMN↔TPN bias axis (radar B). Bounded
         # rolling window — at the 5 Hz default tick rate, 300 samples ≈ 60 s.
@@ -1239,6 +1250,18 @@ class Runtime:
                 self._recent_interventions = self._recent_interventions[-50:]
                 try:
                     self.event_compressor.fold_interventions(evicted_itv)
+                except Exception:
+                    pass
+            # Lifecycle/inner-life events fold into the same cold tier so the
+            # own-week overlay has per-day counts (others just drop).
+            if len(self._emitted_events) > 100:
+                evicted_em = self._emitted_events[:-100]
+                self._emitted_events = self._emitted_events[-100:]
+                try:
+                    life = [e for e in evicted_em
+                            if e.get("kind") in _LIFECYCLE_FOLD_KINDS]
+                    if life:
+                        self.event_compressor.fold_events(life)
                 except Exception:
                     pass
 

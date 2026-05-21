@@ -4857,15 +4857,28 @@ function renderChangelog(entries) {
   if (meta) meta.textContent = `(${entries.length})`;
 }
 
-// ── Substrate's own week — multi-day inner trajectory (/api/substrate/daily-trends)
+// ── Substrate's own week — multi-day inner trajectory + lived-life overlay
+const OWNWEEK_LIFE = {
+  self_goal_set: '🎯 цель',
+  self_goal_resolved: '✓ закрыл',
+  mood_recovery: '💚 восстановление',
+  plan_proposed: '📋 план',
+  user_action: '→ действие',
+  briefing: '🌅 briefing',
+  rephrase: '↻ переосмыслил',
+};
+
 async function loadOwnWeek() {
   try {
-    const r = await fetch('/api/substrate/daily-trends?days=7');
-    renderOwnWeek((await r.json()).entries || []);
+    const [tr, ev] = await Promise.all([
+      fetch('/api/substrate/daily-trends?days=7'),
+      fetch('/api/events/history?days=7'),
+    ]);
+    renderOwnWeek((await tr.json()).entries || [], (await ev.json()).entries || []);
   } catch (e) { /* quiet — non-critical */ }
 }
 
-function renderOwnWeek(entries) {
+function renderOwnWeek(entries, eventDays) {
   const body = document.getElementById('ownweek-body');
   const meta = document.getElementById('ownweek-meta');
   if (!body) return;
@@ -4874,10 +4887,12 @@ function renderOwnWeek(entries) {
     if (meta) meta.textContent = '';
     return;
   }
-  // Trajectory sparkline (reuse the timeline's chem/energy/valence chart —
-  // entries carry their own dates, so pass them as the ordering list too).
+  // Per-day lived-life counts (event_compressor cold tier) keyed by date.
+  const lifeByDate = {};
+  (eventDays || []).forEach(d => { lifeByDate[d.date] = d.events_by_kind || {}; });
+  // Trajectory sparkline (reuse the timeline chart — entries carry their own
+  // dates, so pass them as the ordering list too).
   let html = renderChemTrends(entries, entries);
-  // Compact per-day rows (newest-first).
   html += '<ul style="list-style:none;padding:0;margin:6px 0 0">';
   for (const e of entries) {
     const en = Math.round((e.energy_mean ?? 0) * 100);
@@ -4888,6 +4903,17 @@ function renderOwnWeek(entries) {
       + `<span style="color:#34d399">⚡ ${en}%</span>`
       + `<span style="color:#22d3ee">☻ ${val}</span>`
       + `<span class="muted">✓ ${done}</span></li>`;
+    // Lived-life overlay — what baddle did that day (its goals/recovery/etc.).
+    const byKind = lifeByDate[e.date] || {};
+    const parts = [];
+    for (const [k, label] of Object.entries(OWNWEEK_LIFE)) {
+      const n = byKind[k] || 0;
+      if (n > 0) parts.push(label + (n > 1 ? ' ' + n : ''));
+    }
+    if (parts.length) {
+      html += `<li style="padding:0 4px 5px 106px;font-size:11px;color:#22d3ee;opacity:0.8">`
+        + `${escapeHtml(parts.join(' · '))}</li>`;
+    }
   }
   html += '</ul>';
   body.innerHTML = html;

@@ -32,6 +32,22 @@ def test_fold_events_tallies_by_kind(ec):
     assert d["coherence_mean"] == pytest.approx(0.525, abs=1e-3)
 
 
+def test_fold_lifecycle_kinds_for_own_week(ec):
+    # The own-week overlay reads per-day events_by_kind for inner-life kinds —
+    # confirm lifecycle events fold into the same cold tier as wave events.
+    evicted = [
+        {"kind": "self_goal_set", "ts": 1.0},
+        {"kind": "self_goal_resolved", "ts": 2.0},
+        {"kind": "mood_recovery", "ts": 3.0},
+        {"kind": "self_goal_set", "ts": 4.0},
+    ]
+    ec.fold_events(evicted, day_iso="2026-05-21")
+    d = ec.recent_days(days=1, today="2026-05-21")[0]
+    assert d["events_by_kind"] == {
+        "self_goal_set": 2, "self_goal_resolved": 1, "mood_recovery": 1,
+    }
+
+
 def test_fold_events_empty_noop(ec):
     ec.fold_events([], day_iso="2026-05-19")
     assert ec.recent_days(days=1, today="2026-05-19") == []
