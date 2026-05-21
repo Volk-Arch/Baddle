@@ -291,6 +291,10 @@ class Runtime:
         self._tick_paused: bool = False
         self.tick_interval_seconds: float = 0.2  # 5 Hz default
         self._recent_events: list = []
+        # Hot history of ALL emitted events (everything _emit_event sends, not
+        # just wave events) — the change-log + emission feed read this. SSE is
+        # transient; this is the queryable buffer. Bounded; oldest drop.
+        self._emitted_events: deque = deque(maxlen=200)
         self._recent_interventions: list = []
         # Per-tick origin sample for the DMN↔TPN bias axis (radar B). Bounded
         # rolling window — at the 5 Hz default tick rate, 300 samples ≈ 60 s.
@@ -615,6 +619,7 @@ class Runtime:
         self.dispatcher.graph = self.graph
         # Clear transient buffers
         self._recent_events.clear()
+        self._emitted_events.clear()
         self._recent_interventions.clear()
         self._active_sessions.clear()
         self._tick_history.clear()
@@ -945,6 +950,10 @@ class Runtime:
                     # (reversible) when it senses depletion. Gated by
                     # assertiveness (silent → out of your world).
                     maybe_act_for_user(self)
+                    # Morning briefing — once per morning, posted to chat
+                    # (rules-based; gated by window + once/day + voice).
+                    from process.briefings import maybe_morning_briefing
+                    maybe_morning_briefing(self)
                 except Exception:
                     pass
 
@@ -2670,6 +2679,13 @@ class Runtime:
         # Envelope fields (kind / ts) spread LAST — a payload field named
         # "kind" must never clobber the event kind the subscribers route on.
         evt = {**payload, "kind": kind, "ts": _time.time()}
+        # Buffer EVERY emitted event for history — the change-log + emission
+        # feed query this; SSE delivery below is transient (live subscribers
+        # only). Bounded deque; oldest drop.
+        try:
+            self._emitted_events.append(evt)
+        except Exception:
+            pass
         for q in list(self._event_subscribers):
             try:
                 q.put_nowait(evt)

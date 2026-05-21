@@ -19,7 +19,8 @@ class _Sub:
 
 class _RT:
     def __init__(self, events, assertiveness):
-        self._recent_events = events
+        self._emitted_events = events       # lifecycle/briefing read this
+        self._recent_events = []            # spontaneous step reads this
         self.long_period_observer = _Obs()
         self.graph = ActionGraph()
         self._last_sync_regime = "FLOW"
@@ -54,3 +55,20 @@ def test_lifecycle_voice_text_frames_resolved_and_terses():
     long = {"kind": "self_goal_set", "text": "a" * 100}
     terse = emissions._lifecycle_voice_text(long, True)
     assert terse.endswith("…") and len(terse) <= 60
+
+
+def test_emit_event_buffers_to_emitted_events():
+    """Contract: _emit_event must buffer EVERY event for history (not just push
+    to SSE), else the change-log + emission feed never see lifecycle events."""
+    from collections import deque
+
+    from api.runtime import Runtime
+
+    class _Stub:
+        _event_subscribers = []
+        _emitted_events = deque(maxlen=200)
+
+    s = _Stub()
+    Runtime._emit_event(s, "self_goal_set", {"text": "X"})
+    assert [e["kind"] for e in s._emitted_events] == ["self_goal_set"]
+    assert s._emitted_events[0]["text"] == "X"

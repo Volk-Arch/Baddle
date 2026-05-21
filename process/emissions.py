@@ -47,6 +47,7 @@ EMISSION_GRAPH_TYPES: dict[str, str] = {
 # autonomic work. Floor 0.5 для unknown kinds.
 EMISSION_KIND_SALIENCE: dict[str, float] = {
     "chat":        1.00,   # substrate's reactive voice к user
+    "briefing":    1.00,   # proactive daily ritual — morning posture / evening recap
     "antenna":     1.00,   # outside-view companion observation
     "life":        0.95,   # baddle's volitional voice — own goals/plans/actions
     "spontaneous": 0.90,   # z-score outlier phase recall
@@ -195,7 +196,7 @@ def collect(
         lvl = voice_level(getattr(rt.substrate, "assertiveness", 0.5))
         if lvl != VOICE_SILENT:
             terse = lvl == VOICE_CHIP
-            for evt in rt._recent_events:
+            for evt in rt._emitted_events:
                 if evt.get("kind") not in _LIFECYCLE_KINDS:
                     continue
                 vtext = _lifecycle_voice_text(evt, terse)
@@ -209,6 +210,23 @@ def collect(
                 })
     except Exception:
         pass
+
+    # 6. Daily briefings — morning posture / evening recap, posted proactively
+    # (already gated at emission by window + once/day + voice). Surface here so
+    # they flow through the same chat merge.
+    for evt in rt._emitted_events:
+        if evt.get("kind") != "briefing":
+            continue
+        text = str(evt.get("text") or "").strip()
+        if not text:
+            continue
+        out.append({
+            "kind": "briefing",
+            "ts": float(evt.get("ts") or 0.0),
+            "text": text[:600],
+            "ref_id": None,
+            "when": evt.get("when"),
+        })
 
     # § Salience gating. Each emission scored = kind_weight × age_decay;
     # substrate sync_regime sets a floor (PROTECT curates aggressively,

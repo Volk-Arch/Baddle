@@ -579,7 +579,7 @@ def lifecycle_log(rt: Any, limit: int = 30) -> list[dict]:
     Filters the hot `_recent_events` buffer to lifecycle kinds and shapes each
     into {ts, icon, text}. Best-effort — never raises into the request path."""
     try:
-        events = list(getattr(rt, "_recent_events", None) or [])
+        events = list(getattr(rt, "_emitted_events", None) or [])
     except Exception:
         return []
     out: list[dict] = []

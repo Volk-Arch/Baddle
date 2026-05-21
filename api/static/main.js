@@ -6147,6 +6147,7 @@ const EMISSIONS_LS_KEY = 'baddle_emissions_last_seen';
 // thread (canonical surface), not as emissions.
 const EMISSION_KIND_META = {
   antenna:      {emoji: '👁',  label: 'antenna',     hint: 'long-period observation'},
+  briefing:     {emoji: '🌅', label: 'briefing',    hint: 'утренний / вечерний'},
   life:         {emoji: '◊',  label: 'жизнь',       hint: 'своя цель · план · действие'},
   spontaneous:  {emoji: '✨', label: 'spontaneous', hint: 'z-score outlier recall'},
   scout:        {emoji: '🧭', label: 'scout',       hint: 'adjacent thought'},

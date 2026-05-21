@@ -345,7 +345,7 @@ def test_arc_not_complete_with_offtopic_nodes():
 
 def test_lifecycle_log_filters_and_shapes_newest_first():
     class _R:
-        _recent_events = [
+        _emitted_events = [
             {"kind": "self_goal_set", "ts": 1.0, "text": "Хочу разобраться: X"},
             {"kind": "wave_search", "ts": 2.0},                # not lifecycle
             {"kind": "user_action", "ts": 3.0, "action": "created", "text": "Отдохни"},
@@ -360,7 +360,7 @@ def test_lifecycle_log_filters_and_shapes_newest_first():
 
 def test_lifecycle_log_respects_limit():
     class _R:
-        _recent_events = [{"kind": "self_goal_set", "ts": float(i), "text": f"g{i}"}
+        _emitted_events = [{"kind": "self_goal_set", "ts": float(i), "text": f"g{i}"}
                           for i in range(10)]
     assert len(sg.lifecycle_log(_R(), limit=3)) == 3
 
