@@ -41,6 +41,28 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
+- [ ] **Self-ingest → substrate onboards newcomers** (the transmission / handoff
+      mechanism — «мир должен этим пользоваться»). Run the project's OWN physics
+      through itself: `ingest_book` the theory (`docs/paradigm.md` · `rgk-spec` ·
+      `fep-subtractive-derivation` · `resonance-model` · `cone-design` ·
+      `substrate-now` · `diffusion-paradigm`) so the substrate holds a model of
+      itself; then a newcomer asks «что ты / what is a phase portrait» and it
+      explains its physics **through what the newcomer already knows** — the
+      analogy «камертон» (`process/analogy.py`). The project becomes its own
+      self-explaining tutor: onboarding by use, per-person, resonant.
+      **Доделать правильно — provenance split (the crux):** the project-physics
+      corpus is SELF-KNOWLEDGE (target + RAG material), NOT the receiver's
+      familiar forks. Tag it distinctly at ingest (`source="baddle-physics"` /
+      a `corpus="self"` flag / its own node_type) and EXCLUDE it from
+      `find_tuning_forks` (`is_known_node`) — else the engine bridges
+      project→project (explaining the physics with the physics — useless). Forks
+      must come from the NEWCOMER's world (their chat + what they ingest), so the
+      bridge runs concept → their world. RAG (`retrieve_similar`) still uses the
+      physics nodes for accuracy. Buildable on existing primitives — only the
+      provenance tag + the fork-exclusion are new. Second-order: the substrate
+      then dreams about its own physics (scout/pump/REM/bridge over those nodes).
+      Memory: `project_analogy_engine_20260521` · `project_card_branching_20260521`.
+
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
       bundle, switcher в Settings modal. Seed kernels (gain/plasticity
