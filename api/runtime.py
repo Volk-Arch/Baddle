@@ -1002,9 +1002,13 @@ class Runtime:
             for sig in interventions:
                 # G1 counter_wave — bias offset
                 self.counter_wave.apply_signal(sig, self.substrate)
-                # G8 novelty — phase K perturbation
+                # G8 novelty — stuck-state escape: shake BOTH the phase field
+                # (perturb_K) AND the chem axes (perturb_chem annealing kick),
+                # so a detected chem attractor (e.g. low-5HT basin) breaks too.
                 if sig.kind == "novelty":
                     self.substrate.phase_dynamics.perturb_K(magnitude=0.1)
+                    from core.diffusion_dynamics import perturb_chem
+                    perturb_chem(self.loop.state)
                 self.dispatcher.receive(sig)
                 self._recent_interventions.append({
                     "ts": sig.ts, "kind": sig.kind, "urgency": sig.urgency,
