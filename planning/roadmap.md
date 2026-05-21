@@ -41,17 +41,16 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **UI cards в стиле V1 / Slack-треды** (Igor pt #2) — **branch + resonance
-      + threads Phase A DONE**: «↳» ветвь (`branched_from` + тредированный ответ);
-      «◊» резонансные ноды → продолжить; «🧵N» → модалка треда (lineage по
-      branched_from, depth-отступы). `branch_from_card`/`card_resonance`/
-      `card_thread`; `/api/card/{branch,resonance,thread}` + `/api/threads/edges`.
-      text-dedup ✓. **Треды фазами A✅·B✅·C✅:** B = thread-scoped LLM-контекст
-      (`thread_history` lineage → `rt.chat(history_override)` + автоколлапс через
-      `_summarize_turns`); C = wave-focus spotlight (`focus_thread` → гасит
-      глобальный RAG+волну для тред-ответа, опора только на тред; на уровне
-      ретрива, состояние субстрата не трогается). Осталось только: mode-dropdown,
-      визуальный polish. Дизайн — `card-branching-design.md` (концепт) + memory
+- [x] **UI cards в стиле V1 / Slack-треды** (Igor pt #2) — **DONE.** «↳» ветвь
+      (`branched_from` + тредированный ответ) · «◊» резонансные ноды → продолжить ·
+      «🧵N» → модалка треда (lineage, depth-отступы) · mode-dropdown (ветвь через
+      режим мышления → `rt.think`). **Треды A✅·B✅·C✅:** A = вид; B = thread-scoped
+      LLM-контекст (`thread_history` lineage → `history_override` + автоколлапс
+      `_summarize_turns`); C = wave-focus spotlight (`focus_thread` гасит глобальный
+      RAG+волну, опора только на тред — на уровне ретрива, состояние субстрата не
+      трогается). + text-dedup + visual polish (кнопки притушены→hover).
+      `branch_from_card`/`card_resonance`/`card_thread`/`_branch_via_mode`;
+      `/api/card/{branch,resonance,thread}` + `/api/threads/edges`. Memory:
       `project_card_branching_20260521`.
 
 - [x] **transfer/analogies — DONE (v2 «камертон»)** — one tuning-fork engine
