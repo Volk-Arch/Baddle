@@ -56,36 +56,15 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       bundle, switcher в Settings modal. Seed kernels (gain/plasticity
       high для «Творец», hyst/damping high для «Аналитик»).
 
-- [-] **N>3 body phases expansion** — blocked: hardware. body[3]
-      (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
-      sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
-
-- [-] **Posterior real-data calibration** — 1-2 weeks daily use needed
-
-- [-] **HRV breath_phase noisy при real Polar** — alternative peak detection
-
-- [-] **Long-run drift validation** — 30-60min automated с metrics
-
-- [-] **F. Real Polar BLE** (~3-4ч, blocked: hardware) — Web Bluetooth
-      page, RR intervals → `POST /api/sensor/hrv`, body[1] hr_phase
-      real-time. Requires Polar device + permissions UX.
-
 - [ ] **G. Video / webcam input** (6-8ч) — `getUserMedia({video})` →
       cortical slot [19, 24) (reserved). Brightness / motion / hue / edge
       density → 5-d phases. Webcam tile в Assistant tab (~120px corner).
-
-- [-] **Char-level encoder ST cutover** — primitive shipped (`core/char_encoder.py`).
-      Cutover gated на substrate's accumulated corpus: rank-correlation > 0.7
-      vs ST on probe set (tens of thousands chars от daily use). Then `git rm`
-      ST, switch consumers к `rt.char_encoder.embed()` per direct-rewrite rule. char_encoder cos-similarity rank-correlates с ST > 0.7 на probe set.
 
 - [ ] **EN i18n** — Defer до B2C — single-user RU production. Second EN user materializes
 
 - [ ] **/no_think** — On для Qwen3. Switch к non-thinking model
 
 - [ ] **Непрерывный ввод** — Без enter
-
-- [ ] **Нейро эпилепсия** — Проверить как работает выдергивание из зацикливаний, может добавить шум
 
 - [ ] **Управление параметрами LLM** — Не только top k и temperature, чем еще можно управлять из конуса
 
@@ -104,3 +83,22 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       viz. (The rest of the «substrate's own goals / arcs» frontier SHIPPED as
       baddle-life slices 1-5: self-goals as drivers · journals · morning/evening
       recap · recovery + curiosity arcs · Hebbian on user-arc resonance.)
+
+- [-] **N>3 body phases expansion** — blocked: hardware. body[3]
+      (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
+      sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
+
+- [-] **Posterior real-data calibration** — 1-2 weeks daily use needed
+
+- [-] **HRV breath_phase noisy при real Polar** — alternative peak detection
+
+- [-] **Long-run drift validation** — 30-60min automated с metrics
+
+- [-] **F. Real Polar BLE** (~3-4ч, blocked: hardware) — Web Bluetooth
+      page, RR intervals → `POST /api/sensor/hrv`, body[1] hr_phase
+      real-time. Requires Polar device + permissions UX.
+
+- [-] **Char-level encoder ST cutover** — primitive shipped (`core/char_encoder.py`).
+      Cutover gated на substrate's accumulated corpus: rank-correlation > 0.7
+      vs ST on probe set (tens of thousands chars от daily use). Then `git rm`
+      ST, switch consumers к `rt.char_encoder.embed()` per direct-rewrite rule. char_encoder cos-similarity rank-correlates с ST > 0.7 на probe set.
