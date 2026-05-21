@@ -66,6 +66,9 @@ def api_chat():
     text = (data.get("text") or "").strip()
     if not text:
         return jsonify({"error": "empty text"}), 400
+    # Mark wall-clock user activity (Chunk 10c — welcome-back delta detector).
+    # Snapshot BEFORE we update the marker so the LLM prompt sees the absence
+    # gap; updated after prompt build via `rt._mark_user_activity()`.
     wave_only_kwarg = bool(data.get("wave_only", False))
     # Session threading — session_id groups chat turns; prev_session_indices
     # is the client-held resume handle (chat node ids от a prior session).
@@ -156,6 +159,12 @@ def api_chat():
     if session_id:
         result["session_id"] = session_id
         result["session_indices"] = rt.session_indices(session_id)
+    # Mark user activity AFTER chat builds — substrate's response includes
+    # «absence delta» когда applicable (one-shot per gap).
+    try:
+        rt._mark_user_activity()
+    except Exception:
+        pass
     return jsonify(result)
 
 
@@ -236,11 +245,18 @@ def api_config():
             if new_model and new_model != rt.text_encoder.model_name:
                 from adapters.text import TextEncoder
                 rt.text_encoder = TextEncoder(model_name=new_model)
+        if "assertiveness" in data:
+            try:
+                a = max(0.0, min(1.0, float(data["assertiveness"])))
+                rt.substrate.assertiveness = a
+            except (TypeError, ValueError):
+                pass
     return jsonify({
         "api_url": rt.llm_gateway.config.api_url,
         "api_key_set": bool(rt.llm_gateway.config.api_key),
         "model": rt.llm_gateway.config.model,
         "embedding_model": rt.text_encoder.model_name,
+        "assertiveness": float(getattr(rt.substrate, "assertiveness", 0.5)),
     })
 
 
@@ -1487,9 +1503,10 @@ def api_goals_list():
     from process.goals import list_goals
     rt = get_runtime()
     status = request.args.get("status")
+    kind = request.args.get("kind")
     limit_raw = request.args.get("limit")
     limit = int(limit_raw) if limit_raw else None
-    goals = list_goals(rt.graph, status=status, limit=limit)
+    goals = list_goals(rt.graph, status=status, limit=limit, kind=kind)
     out = []
     for g in goals:
         d = _goal_to_dict(g)
@@ -1524,9 +1541,25 @@ def api_goals_add():
         rt.graph, text,
         deadline_ts=deadline_ts,
         completion_delta=completion_delta,
+        kind=data.get("kind", "oneshot"),
+        schedule=data.get("schedule"),
+        polarity=data.get("polarity"),
+        category=data.get("category"),
         **power_kw,
     )
     return jsonify({"ok": True, "goal_id": gid})
+
+
+@app.route("/api/goals/<int:goal_id>/instance", methods=["POST"])
+def api_goals_instance(goal_id: int):
+    """Recurring goal — record one kept instance («сделал привычку»)."""
+    return jsonify({"ok": get_runtime().record_goal_instance(goal_id)})
+
+
+@app.route("/api/goals/<int:goal_id>/violation", methods=["POST"])
+def api_goals_violation(goal_id: int):
+    """Constraint goal — record one violation («нарушил границу»)."""
+    return jsonify({"ok": get_runtime().record_goal_violation(goal_id)})
 
 
 @app.route("/api/goals/stats", methods=["GET"])
@@ -1548,12 +1581,1033 @@ def api_goals_miss(goal_id: int):
     return jsonify({"ok": get_runtime().miss_goal(goal_id)})
 
 
+# ── Tasks (V1 goal/task port — Chunk 3) ───────────────────────────────────
+
+
+_HISTORICAL_4F_MIN_SIMILARITY = 0.7
+
+
+def _task_to_dict(t, rt: Any | None = None) -> dict:
+    from process.task_power import estimate_task_cost
+    out = {
+        "id": t.id,
+        "text": t.text,
+        "type": t.type,
+        "created_at": t.created_at,
+        **t.extras,
+    }
+    # Static cost present once Power inputs estimated (V present).
+    if "V" in t.extras:
+        out["cost"] = estimate_task_cost(t)
+    # Per-category calibration hint (Chunk 7b) — surface ratio_mean +
+    # effective_minutes when the category has enough completions. Cheap
+    # dict lookup — caller passes rt; without it, skip enrichment.
+    if rt is not None:
+        cat = t.extras.get("category")
+        cal = getattr(rt, "category_calibration", None)
+        if cal is not None and cat is not None:
+            stats = cal.estimation_ratio_stats(cat)
+            if stats is not None and stats["count"] > 0:
+                ratio = float(stats["mean_ratio"])
+                out["category_ratio_mean"] = ratio
+                out["category_ratio_count"] = stats["count"]
+                base_min = t.extras.get("base_minutes")
+                if base_min is not None:
+                    try:
+                        out["effective_minutes_est"] = int(
+                            round(float(base_min) * ratio)
+                        )
+                    except (TypeError, ValueError):
+                        pass
+        # Per-category readiness chip (decision #4) — substrate's «am I
+        # в right chem state для this cat?». Canonical-cats only.
+        readiness_obj = getattr(rt, "category_readiness", None)
+        if readiness_obj is not None and cat is not None:
+            try:
+                from core.category_readiness import CANONICAL_CATEGORIES
+                if cat in CANONICAL_CATEGORIES:
+                    out["category_readiness"] = readiness_obj.readiness(
+                        cat, rt.loop.state.chem,
+                    )
+            except Exception:
+                pass
+        # Historical 4F tag (Chunk 8e) — if а 4f_* action_log entry has
+        # similar phase signature к this task's phases_at_creation, surface
+        # «substrate помнит freeze в похожем состоянии». Circular similarity
+        # over phase signatures — paradigm-pure (already the universal
+        # address space).
+        phases = t.extras.get("phases_at_creation")
+        if phases:
+            try:
+                results = rt.action_log.query_similar(
+                    phases, k=10, metric="circular",
+                    min_similarity=_HISTORICAL_4F_MIN_SIMILARITY,
+                )
+            except Exception:
+                results = []
+            # Filter only к 4f_* entries; pick best.
+            for _idx, sim, entry in results:
+                if entry.action.startswith("4f_"):
+                    out["historical_4f"] = {
+                        "label": entry.action[3:],
+                        "similarity": round(float(sim), 3),
+                        "tick": entry.tick,
+                    }
+                    break
+    return out
+
+
+@app.route("/api/tasks", methods=["GET"])
+def api_tasks_list():
+    """Query: status, category, origin (default user), deadline_before_ts,
+    limit. Returns {tasks: [...]}."""
+    from process.tasks import ORIGIN_USER, list_tasks
+    rt = get_runtime()
+    status = request.args.get("status") or None
+    category = request.args.get("category") or None
+    origin = request.args.get("origin") or ORIGIN_USER
+    if origin == "all":
+        origin = None
+    dl_raw = request.args.get("deadline_before_ts")
+    deadline_before_ts = float(dl_raw) if dl_raw else None
+    limit_raw = request.args.get("limit")
+    limit = int(limit_raw) if limit_raw else None
+    items = list_tasks(
+        rt.graph, status=status, category=category, origin=origin,
+        deadline_before_ts=deadline_before_ts, limit=limit,
+    )
+    return jsonify({"tasks": [_task_to_dict(t, rt) for t in items]})
+
+
+def _maybe_plan_task(rt, tid: int) -> dict | None:
+    """Auto day-plan a freshly-added task if it's too big for one peak day —
+    baddle proposes a multi-day split (the debut behaviour of its voice).
+    Stores the plan in extras["day_plan"]; announces it at a volume gated by
+    substrate.assertiveness. Returns the plan (or None if no split needed)."""
+    from process import task_planning
+    from process.self_goals import VOICE_SILENT, voice_level
+    node = rt.graph.get_node(tid)
+    if node is None:
+        return None
+    bm = node.extras.get("base_minutes")
+    try:
+        bm = float(bm) if bm is not None else None
+    except (TypeError, ValueError):
+        bm = None
+    if not bm or bm <= task_planning.PEAK_DAY_FOCUS_MIN:
+        return None  # fits in a single peak day — no split needed
+    plan = task_planning.plan_task_across_days(
+        bm, deadline_ts=node.extras.get("deadline_ts"),
+        weekend_ok=bool(node.extras.get("weekend_ok")),
+    )
+    node.extras["day_plan"] = plan
+    lvl = voice_level(getattr(rt.substrate, "assertiveness", 0.5))
+    if lvl != VOICE_SILENT:
+        first = plan["sessions"][0] if plan["sessions"] else None
+        today_part = f"сегодня {first['minutes']}м" if first else ""
+        head = ("за день не закрыть и к сроку не успеть даже разбив"
+                if not plan["fits"] else "за день не закрыть")
+        try:
+            rt._emit_event("plan_proposed", {
+                "task_id": tid, "days": plan["days"], "fits": plan["fits"],
+                "level": lvl,
+                "text": f"{head} — раскидал на {plan['days']} дн ({today_part}).",
+            })
+        except Exception:
+            pass
+    return plan
+
+
+@app.route("/api/tasks", methods=["POST"])
+def api_tasks_add():
+    """Body: {text, category?, complexity?, base_minutes?, deadline_ts?,
+    parent_goal_ids?, v?, u?, interest?, contours?, origin?}."""
+    from process.tasks import ORIGIN_USER, add_task
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "text required"}), 400
+    rt = get_runtime()
+    try:
+        tid = add_task(
+            rt.graph, text,
+            category=data.get("category"),
+            complexity=data.get("complexity"),
+            base_minutes=data.get("base_minutes"),
+            deadline_ts=data.get("deadline_ts"),
+            parent_goal_ids=data.get("parent_goal_ids"),
+            v=data.get("v") if data.get("v") is not None else data.get("V"),
+            u=data.get("u") if data.get("u") is not None else data.get("U"),
+            interest=data.get("interest"),
+            contours=data.get("contours"),
+            origin=data.get("origin") or ORIGIN_USER,
+            weekend_ok=bool(data.get("weekend_ok")),
+        )
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    day_plan = _maybe_plan_task(rt, tid)
+    return jsonify({"ok": True, "task_id": tid, "day_plan": day_plan})
+
+
+@app.route("/api/tasks/active", methods=["GET"])
+def api_tasks_active():
+    """Current in_progress task + server-computed elapsed_seconds — powers
+    the task-runner live timer без client clock skew. Returns {task: null}
+    when nothing running, else {task: {...}, elapsed_seconds}.
+
+    elapsed = accumulated_seconds + (now − last_start_ts). If multiple
+    in_progress (shouldn't happen), returns the most recently started.
+    """
+    import time as _time
+    from process.tasks import ORIGIN_USER, STATUS_IN_PROGRESS, list_tasks
+    rt = get_runtime()
+    running = list_tasks(rt.graph, status=STATUS_IN_PROGRESS, origin=ORIGIN_USER)
+    if not running:
+        return jsonify({"task": None})
+    # Most recently started wins.
+    running.sort(
+        key=lambda n: float(n.extras.get("last_start_ts") or 0.0), reverse=True,
+    )
+    node = running[0]
+    accum = float(node.extras.get("accumulated_seconds") or 0.0)
+    last_start = node.extras.get("last_start_ts")
+    elapsed = accum
+    if last_start is not None:
+        try:
+            elapsed = accum + max(0.0, _time.time() - float(last_start))
+        except (TypeError, ValueError):
+            elapsed = accum
+    return jsonify({
+        "task": _task_to_dict(node, rt),
+        "elapsed_seconds": round(elapsed, 1),
+    })
+
+
+@app.route("/api/tasks/stats", methods=["GET"])
+def api_tasks_stats():
+    from process.tasks import task_stats
+    rt = get_runtime()
+    origin = request.args.get("origin")
+    if origin == "all":
+        origin = None
+    return jsonify(task_stats(rt.graph, origin=origin))
+
+
+@app.route("/api/tasks/backlog-for-day", methods=["GET"])
+def api_tasks_backlog():
+    """Query: date (YYYY-MM-DD), origin. Returns priority-sorted backlog."""
+    from process.tasks import ORIGIN_USER, list_backlog_for_day
+    rt = get_runtime()
+    target_date = request.args.get("date") or None
+    origin = request.args.get("origin") or ORIGIN_USER
+    if origin == "all":
+        origin = None
+    items = list_backlog_for_day(
+        rt.graph, target_date=target_date, origin=origin,
+    )
+    return jsonify({"tasks": [_task_to_dict(t, rt) for t in items]})
+
+
+@app.route("/api/tasks/select-for-day", methods=["GET"])
+def api_tasks_select_for_day():
+    """Capacity-aware daily pick. Query: date, max_count, origin."""
+    from process.tasks import ORIGIN_USER, select_tasks_for_day
+    rt = get_runtime()
+    target_date = request.args.get("date") or None
+    origin = request.args.get("origin") or ORIGIN_USER
+    if origin == "all":
+        origin = None
+    max_count_raw = request.args.get("max_count")
+    max_count = int(max_count_raw) if max_count_raw else None
+    pressure = rt._smoothed_capacity_pressure()
+    regime = rt._last_sync_regime
+    bias = rt._task_complexity_bias()
+    items = select_tasks_for_day(
+        rt.graph, pressure, sync_regime=regime,
+        max_count=max_count, target_date=target_date, origin=origin,
+        complexity_bias=bias,
+    )
+    return jsonify({
+        "tasks": [_task_to_dict(t, rt) for t in items],
+        "pressure": pressure,
+        "sync_regime": regime,
+        "complexity_bias": bias,
+    })
+
+
+@app.route("/api/tasks/portfolio", methods=["GET"])
+def api_tasks_portfolio():
+    """Multi-day schedule across ALL active user tasks — a rhythm-shaped daily
+    focus budget allocated across competing tasks. Concentrate-vs-spread comes
+    от the substrate regime (FLOW → deep-focus one; else spread)."""
+    from process.task_planning import plan_portfolio
+    from process.tasks import LIVE_STATUSES, ORIGIN_USER, list_tasks
+    rt = get_runtime()
+    regime = rt._last_sync_regime
+    concentrate = (regime == "FLOW")
+    tasks = []
+    for n in list_tasks(rt.graph, origin=ORIGIN_USER):
+        if n.extras.get("status") not in LIVE_STATUSES:
+            continue
+        bm = n.extras.get("base_minutes")
+        if not bm:
+            continue
+        accum_min = float(n.extras.get("accumulated_seconds") or 0.0) / 60.0
+        remaining = max(0.0, float(bm) - accum_min)
+        if remaining <= 0:
+            continue
+        tasks.append({
+            "id": n.id, "text": n.text, "remaining_minutes": remaining,
+            "deadline_ts": n.extras.get("deadline_ts"),
+            "interest": float(n.extras.get("interest") or 0.5),
+            "weekend_ok": bool(n.extras.get("weekend_ok")),
+        })
+    plan = plan_portfolio(tasks, concentrate=concentrate)
+    plan["sync_regime"] = regime
+    plan["concentrate_reason"] = (
+        "FLOW → глубокий фокус на одной задаче" if concentrate
+        else f"{regime} → распределяю по нескольким"
+    )
+    plan["task_count"] = len(tasks)
+    return jsonify(plan)
+
+
+@app.route("/api/tasks/<int:tid>/plan", methods=["POST"])
+def api_task_plan_edit(tid: int):
+    """Edit or regenerate a task's day_plan. Body:
+    {action:"set", sessions:[{date, minutes}]} → user-adjusted plan
+    (adjust / remove / move days); {action:"replan"} → fresh auto plan."""
+    from process import task_planning
+    rt = get_runtime()
+    node = rt.graph.get_node(tid)
+    if node is None or node.type != "task":
+        return jsonify({"error": "task not found"}), 404
+    data = request.get_json(silent=True) or {}
+    if data.get("action") == "replan":
+        bm = node.extras.get("base_minutes")
+        plan = None
+        if bm:
+            plan = task_planning.plan_task_across_days(
+                float(bm), deadline_ts=node.extras.get("deadline_ts"),
+                weekend_ok=bool(node.extras.get("weekend_ok")),
+            )
+        node.extras["day_plan"] = plan
+        node.extras.pop("plan_user_adjusted", None)
+        return jsonify({"ok": True, "day_plan": plan})
+    plan = task_planning.rebuild_plan(
+        data.get("sessions") or [],
+        total_minutes=node.extras.get("base_minutes") or 0,
+    )
+    node.extras["day_plan"] = plan
+    node.extras["plan_user_adjusted"] = True
+    return jsonify({"ok": True, "day_plan": plan})
+
+
+@app.route("/api/tasks/suggest-power", methods=["POST"])
+def api_tasks_suggest_power():
+    """Body: {text, category?}. LLM-classified V/U + goal coverage."""
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "text required"}), 400
+    rt = get_runtime()
+    return jsonify(rt.suggest_task_power(text, category=data.get("category")))
+
+
+@app.route("/api/tasks/reset-touched", methods=["POST"])
+def api_tasks_reset_touched():
+    """Clear touched_today flag on all live tasks. Manual / cron trigger."""
+    from process.tasks import reset_touched_flags
+    rt = get_runtime()
+    return jsonify({"ok": True, "cleared": reset_touched_flags(rt.graph)})
+
+
+@app.route("/api/tasks/<int:task_id>", methods=["GET"])
+def api_tasks_get(task_id: int):
+    from process.tasks import get_task
+    rt = get_runtime()
+    t = get_task(rt.graph, task_id)
+    if t is None:
+        return jsonify({"error": "task not found"}), 404
+    return jsonify({"task": _task_to_dict(t, rt)})
+
+
+@app.route("/api/tasks/<int:task_id>/schedule", methods=["POST"])
+def api_tasks_schedule(task_id: int):
+    """Body: {for_date?: 'YYYY-MM-DD'} (default today)."""
+    from process.tasks import schedule_task
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    if not schedule_task(rt.graph, task_id, for_date=data.get("for_date")):
+        return jsonify({"error": "task not found or terminal"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/start", methods=["POST"])
+def api_tasks_start(task_id: int):
+    from process.tasks import start_task
+    rt = get_runtime()
+    if not start_task(rt.graph, task_id):
+        return jsonify({"error": "task not found or terminal"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/stop", methods=["POST"])
+def api_tasks_stop(task_id: int):
+    from process.tasks import stop_task
+    rt = get_runtime()
+    if not stop_task(rt.graph, task_id):
+        return jsonify({"error": "task not in_progress"}), 409
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/touch", methods=["POST"])
+def api_tasks_touch(task_id: int):
+    """Pause without finishing (V1 «switch» semantics) — sets touched_today.
+    Second touch без progress + substrate stress → 4F freeze attribution."""
+    rt = get_runtime()
+    if not rt.touch_task(task_id):
+        return jsonify({"error": "task not in_progress"}), 409
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/complete", methods=["POST"])
+def api_tasks_complete(task_id: int):
+    rt = get_runtime()
+    if not rt.complete_task(task_id):
+        return jsonify({"error": "task not found or terminal"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/defer", methods=["POST"])
+def api_tasks_defer(task_id: int):
+    """Body: {new_deadline_ts?: float}."""
+    from process.tasks import defer_task
+    data = request.get_json(silent=True) or {}
+    new_dl = data.get("new_deadline_ts")
+    rt = get_runtime()
+    if not defer_task(
+        rt.graph, task_id,
+        new_deadline_ts=float(new_dl) if new_dl is not None else None,
+    ):
+        return jsonify({"error": "task not found or terminal"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/abandon", methods=["POST"])
+def api_tasks_abandon(task_id: int):
+    """Body: {reason?: str}."""
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    if not rt.abandon_task(task_id, reason=data.get("reason")):
+        return jsonify({"error": "task not found or terminal"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/goals", methods=["POST"])
+def api_tasks_set_goals(task_id: int):
+    """Body: {goal_ids: list[int]}. Replace parent_goal_ids."""
+    from process.tasks import set_task_goals
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    if not set_task_goals(rt.graph, task_id, data.get("goal_ids") or []):
+        return jsonify({"error": "task not found"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/estimates", methods=["POST"])
+def api_tasks_estimates(task_id: int):
+    """Body: {v?, u?, interest?, complexity?, contours?, base_minutes?}."""
+    from process.tasks import update_task_estimates
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    if not update_task_estimates(
+        rt.graph, task_id,
+        v=data.get("v") if data.get("v") is not None else data.get("V"),
+        u=data.get("u") if data.get("u") is not None else data.get("U"),
+        interest=data.get("interest"),
+        complexity=data.get("complexity"),
+        contours=data.get("contours"),
+        base_minutes=data.get("base_minutes"),
+    ):
+        return jsonify({"error": "task not found or no valid fields"}), 400
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/<int:task_id>/capacity", methods=["GET"])
+def api_tasks_capacity(task_id: int):
+    """Capacity verdict for a task — Phase 3e gate, task version."""
+    rt = get_runtime()
+    return jsonify(rt.task_capacity_check_for_task(task_id))
+
+
+@app.route("/api/substrate/search-days", methods=["GET"])
+def api_substrate_search_days():
+    """«Search by state» — find days matching а named_state OR chem-axis
+    range filter (closes H. Daily summary). Derives each day's dominant
+    named_state от DailyChemLog chem_means via the same fuzzy formulas
+    used live (`core.projections._named_state_memberships`).
+
+    Query (одно из):
+      ?named_state=flow      — days где derived dominant state == flow
+      ?axis=valence&min=0.3  — days где that mean ≥ min (axis ∈ valence /
+                                energy / balance / da / 5ht / ne / ach / gaba)
+      ?axis=balance&max=0.5  — days где that mean ≤ max
+    Plus ?days=<1..60> (default 30) window.
+
+    Returns {matches: [{date, named_state, chem_means, energy_mean,
+    valence_mean, balance_mean, completed_count}], filter: {...}, scanned}.
+    """
+    import numpy as _np
+    from core.projections import _named_state_memberships
+    rt = get_runtime()
+    days_raw = request.args.get("days", "30")
+    try:
+        days = max(1, min(60, int(days_raw)))
+    except ValueError:
+        days = 30
+    want_state = (request.args.get("named_state") or "").strip().lower() or None
+    axis = (request.args.get("axis") or "").strip().lower() or None
+    min_v = request.args.get("min")
+    max_v = request.args.get("max")
+    try:
+        min_v = float(min_v) if min_v is not None else None
+    except ValueError:
+        min_v = None
+    try:
+        max_v = float(max_v) if max_v is not None else None
+    except ValueError:
+        max_v = None
+
+    # Axis name → which daily field / chem index.
+    _CHEM_IDX = {"da": 0, "5ht": 1, "ne": 2, "ach": 3, "gaba": 4}
+
+    def _derive_state(chem_means):
+        try:
+            memb = _named_state_memberships(_np.asarray(chem_means, dtype=float))
+            return max(memb.items(), key=lambda kv: float(kv[1]))[0]
+        except Exception:
+            return None
+
+    def _axis_value(entry, chem_means):
+        if axis in ("valence", "energy", "balance"):
+            return entry.get(f"{axis}_mean")
+        if axis in _CHEM_IDX:
+            idx = _CHEM_IDX[axis]
+            if len(chem_means) > idx:
+                return float(chem_means[idx])
+        return None
+
+    entries = rt.daily_chem_log.recent(days=days)
+    matches = []
+    for e in entries:
+        chem_means = e.get("chem_means") or [0.0] * 5
+        state = _derive_state(chem_means)
+        ok = True
+        if want_state is not None:
+            ok = (state == want_state)
+        elif axis is not None:
+            val = _axis_value(e, chem_means)
+            if val is None:
+                ok = False
+            else:
+                if min_v is not None and val < min_v:
+                    ok = False
+                if max_v is not None and val > max_v:
+                    ok = False
+        if ok:
+            matches.append({
+                "date": e.get("date"),
+                "named_state": state,
+                "chem_means": chem_means,
+                "energy_mean": e.get("energy_mean"),
+                "valence_mean": e.get("valence_mean"),
+                "balance_mean": e.get("balance_mean"),
+                "completed_count": e.get("completed_count"),
+            })
+    return jsonify({
+        "matches": matches,
+        "filter": {
+            "named_state": want_state, "axis": axis,
+            "min": min_v, "max": max_v, "days": days,
+        },
+        "scanned": len(entries),
+    })
+
+
+@app.route("/api/events/history", methods=["GET"])
+def api_events_history():
+    """Compressed daily event summaries — substrate's «week+ event history»
+    (event_compressor cold tier). Hot _recent_events buffer caps ~100, this
+    surfaces the folded older history.
+
+    Query: ?days=<1..60> (default 7).
+    Returns {days: <window>, entries: [{date, events_total, events_by_kind,
+    coherence_mean, interventions_total, interventions_by_reason,
+    notable: [...]}, ...]}.
+    """
+    rt = get_runtime()
+    days_raw = request.args.get("days", "7")
+    try:
+        days = max(1, min(60, int(days_raw)))
+    except ValueError:
+        days = 7
+    entries = rt.event_compressor.recent_days(days=days)
+    return jsonify({"days": days, "entries": entries})
+
+
+@app.route("/api/goals/changelog", methods=["GET"])
+def api_goals_changelog():
+    """baddle's recent volitional life — own goals set/closed, plans proposed,
+    actions taken in the user's world — as a read-only, newest-first change-log
+    (the Goals tab's quiet record). Query: ?limit=<1..100> (default 30)."""
+    rt = get_runtime()
+    try:
+        limit = max(1, min(100, int(request.args.get("limit", "30"))))
+    except ValueError:
+        limit = 30
+    from process.self_goals import lifecycle_log
+    return jsonify({"entries": lifecycle_log(rt, limit=limit)})
+
+
+@app.route("/api/substrate/daily-trends", methods=["GET"])
+def api_substrate_daily_trends():
+    """Substrate's chem-axis trajectory over days (Chunk 12). Walks
+    rt.daily_chem_log finalized + live entries within window. Empty days
+    NOT filled here — client renders gaps от date arithmetic.
+
+    Query: ?days=<1..60> (default 7).
+    Returns {days: <window>, entries: [{date, chem_means, energy_mean,
+    valence_mean, balance_mean, sample_count, completed_count}, ...]}.
+    """
+    rt = get_runtime()
+    days_raw = request.args.get("days", "7")
+    try:
+        days = max(1, min(60, int(days_raw)))
+    except ValueError:
+        days = 7
+    entries = rt.daily_chem_log.recent(days=days)
+    return jsonify({
+        "days": days,
+        "entries": entries,
+    })
+
+
+@app.route("/api/tasks/day-planning", methods=["GET"])
+def api_tasks_day_planning():
+    """Distribute today's selected tasks across утро/день/вечер blocks
+    by preferred contour (Chunk 11). Substrate-aware: cogload-heavy
+    tasks land morning (peak focus), phys midday, affect evening.
+
+    Query: ?date=YYYY-MM-DD, ?origin=user|all.
+    Returns {blocks: [{name, label_ru, hour_range, preferred_contour,
+    tasks: [task_dict, ...], count}], total_selected, pressure, sync_regime}.
+    """
+    from process.tasks import ORIGIN_USER, plan_day_blocks
+    rt = get_runtime()
+    target_date = request.args.get("date") or None
+    origin = request.args.get("origin") or ORIGIN_USER
+    if origin == "all":
+        origin = None
+    pressure = rt._smoothed_capacity_pressure()
+    regime = rt._last_sync_regime
+    bias = rt._task_complexity_bias()
+    plan = plan_day_blocks(
+        rt.graph, pressure, sync_regime=regime,
+        target_date=target_date, origin=origin,
+        complexity_bias=bias,
+    )
+    # Convert task nodes к dicts (enriched с calibration).
+    for block in plan["blocks"]:
+        block["tasks"] = [_task_to_dict(t, rt) for t in block["tasks"]]
+    return jsonify({
+        **plan,
+        "pressure": pressure,
+        "sync_regime": regime,
+    })
+
+
+@app.route("/api/tasks/timeline", methods=["GET"])
+def api_tasks_timeline():
+    """Daily activity timeline — что делал вечером / за неделю (Chunk 9a).
+
+    Walks completed / abandoned / touched / still-in-progress tasks within
+    the lookback window, groups by local date, computes day-level totals
+    (completed_count · abandoned_count · total_minutes · category breakdown).
+
+    Query: ?days=<int> — lookback window in days (default 7, max 30).
+           ?origin=user (default) | substrate | all.
+
+    Returns {days: [{date, events: [...], totals: {...}}, ...]}.
+    """
+    import datetime as _dt
+    from process.tasks import ORIGIN_USER
+    rt = get_runtime()
+    days_raw = request.args.get("days", "7")
+    try:
+        days = max(1, min(30, int(days_raw)))
+    except ValueError:
+        days = 7
+    origin = request.args.get("origin") or ORIGIN_USER
+    if origin == "all":
+        origin = None
+
+    today = _dt.date.today()
+    earliest = today - _dt.timedelta(days=days - 1)
+
+    def _parse_iso(s):
+        if not s:
+            return None
+        try:
+            return _dt.datetime.fromisoformat(s)
+        except (TypeError, ValueError):
+            return None
+
+    def _local_date(dt):
+        if dt is None:
+            return None
+        if dt.tzinfo is not None:
+            dt = dt.astimezone().replace(tzinfo=None)
+        return dt.date()
+
+    # Collect events per-task. One task can contribute multiple events
+    # (created, touched, completed) but most relevant is the terminal one.
+    by_day: dict[str, dict] = {}
+
+    def _day_bucket(date_obj):
+        key = date_obj.isoformat()
+        b = by_day.setdefault(key, {
+            "date": key,
+            "events": [],
+            "totals": {
+                "completed_count": 0, "abandoned_count": 0,
+                "deferred_count": 0, "touched_count": 0,
+                "in_progress_count": 0,
+                "total_minutes": 0.0,
+                "by_category": {},
+            },
+        })
+        return b
+
+    for n in rt.graph.nodes:
+        if n.type != "task" or n.scope != "graph":
+            continue
+        if origin is not None and n.extras.get("origin", ORIGIN_USER) != origin:
+            continue
+
+        status = n.extras.get("status")
+        cat = n.extras.get("category") or "_none"
+        accum_min = float(n.extras.get("accumulated_seconds") or 0.0) / 60.0
+
+        # Pick the event timestamp by status (terminal preferred).
+        event_dt = None
+        event_kind = None
+        if status == "done":
+            event_dt = _parse_iso(n.extras.get("done_ts"))
+            event_kind = "completed"
+        elif status == "abandoned":
+            event_dt = _parse_iso(n.extras.get("abandoned_ts"))
+            event_kind = "abandoned"
+        elif status == "deferred":
+            event_dt = _parse_iso(n.extras.get("deferred_ts"))
+            event_kind = "deferred"
+        elif status == "in_progress":
+            ls = n.extras.get("last_start_ts")
+            if ls is not None:
+                try:
+                    event_dt = _dt.datetime.fromtimestamp(float(ls))
+                except (TypeError, ValueError, OSError):
+                    event_dt = None
+            event_kind = "in_progress"
+        else:
+            # backlog / scheduled — surface если touched_today fired.
+            tt = n.extras.get("last_touched_ts")
+            if tt:
+                event_dt = _parse_iso(tt)
+                event_kind = "touched"
+
+        d = _local_date(event_dt)
+        if d is None or d < earliest or d > today:
+            continue
+
+        bucket = _day_bucket(d)
+        bucket["events"].append({
+            "task_id": n.id,
+            "text": n.text,
+            "category": n.extras.get("category"),
+            "kind": event_kind,
+            "ts": event_dt.isoformat() if event_dt else None,
+            "minutes": round(accum_min, 1),
+            "base_minutes": n.extras.get("base_minutes"),
+            "abandon_reason": n.extras.get("abandon_reason"),
+        })
+
+        t = bucket["totals"]
+        if event_kind == "completed":
+            t["completed_count"] += 1
+        elif event_kind == "abandoned":
+            t["abandoned_count"] += 1
+        elif event_kind == "deferred":
+            t["deferred_count"] += 1
+        elif event_kind == "touched":
+            t["touched_count"] += 1
+        elif event_kind == "in_progress":
+            t["in_progress_count"] += 1
+        t["total_minutes"] += accum_min
+        cat_bucket = t["by_category"].setdefault(cat, {
+            "count": 0, "minutes": 0.0,
+        })
+        cat_bucket["count"] += 1
+        cat_bucket["minutes"] += accum_min
+
+    # Build response — descending by date, gaps included as empty days.
+    days_list = []
+    for i in range(days):
+        d = today - _dt.timedelta(days=i)
+        key = d.isoformat()
+        bucket = by_day.get(key)
+        if bucket is None:
+            days_list.append({
+                "date": key,
+                "events": [],
+                "totals": {
+                    "completed_count": 0, "abandoned_count": 0,
+                    "deferred_count": 0, "touched_count": 0,
+                    "in_progress_count": 0,
+                    "total_minutes": 0.0,
+                    "by_category": {},
+                },
+            })
+        else:
+            # Sort events within day by timestamp (most recent first).
+            bucket["events"].sort(
+                key=lambda e: e.get("ts") or "", reverse=True,
+            )
+            bucket["totals"]["total_minutes"] = round(
+                bucket["totals"]["total_minutes"], 1,
+            )
+            for cat_b in bucket["totals"]["by_category"].values():
+                cat_b["minutes"] = round(cat_b["minutes"], 1)
+            days_list.append(bucket)
+
+    return jsonify({"days": days_list, "window_days": days})
+
+
+@app.route("/api/activity", methods=["POST"])
+def api_activity():
+    """Activity intent router — free-form text «делаю X / закончил X / пауза»
+    → task lifecycle action. Auto-creates new task if no fuzzy match on start.
+
+    Body: {text, intent?, category?, base_minutes?}.
+      intent ∈ {"start", "pause", "done"} — auto-detected if omitted.
+
+    Returns {ok, action, task_id, matched, created, task_text}.
+    """
+    from process.activity import route_activity
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "text required"}), 400
+    rt = get_runtime()
+    result = route_activity(
+        rt, text,
+        intent=data.get("intent"),
+        category=data.get("category"),
+        base_minutes=data.get("base_minutes"),
+    )
+    try:
+        rt._mark_user_activity()
+    except Exception:
+        pass
+    return jsonify(result)
+
+
+@app.route("/api/calibration/insights", methods=["GET"])
+def api_calibration_insights():
+    """Substrate's per-category learned priors + 4F daily counts (Chunk 7a).
+
+    Surfaces what CategoryCalibration has accumulated — per-cat estimation
+    ratio (Welford log-space) + contour distribution (EMA) + overrun rates
+    keyed by bucket. Plus daily counts of 4F attributions (fight / flight /
+    freeze) over the last N days from action_log.
+
+    Companion paradigm: substrate notes the pattern, surfaces когда
+    user looks. Не диагностика — just substrate's own learned-stats reading.
+    """
+    import datetime as _dt
+    import time as _time
+    rt = get_runtime()
+    cal = rt.category_calibration
+
+    # Per-category insights table.
+    categories: dict[str, dict] = {}
+    all_cats: set[str] = set()
+    all_cats.update(cal.estimation_ratio.keys())
+    all_cats.update(cal.contours.keys())
+    for (cat, _bucket) in cal.overrun.keys():
+        all_cats.add(cat)
+    # Also include all canonical-readiness cats so substrate shows its
+    # «work-ready / social-ready» surface даже без completion data.
+    from core.category_readiness import CANONICAL_CATEGORIES
+    readiness = getattr(rt, "category_readiness", None)
+    if readiness is not None:
+        all_cats.update(CANONICAL_CATEGORIES)
+    current_chem = rt.loop.state.chem
+    for cat in sorted(all_cats):
+        entry: dict[str, Any] = {"category": cat}
+        stats = cal.estimation_ratio_stats(cat)
+        if stats is not None:
+            entry["count"] = stats["count"]
+            entry["ratio_mean"] = stats["mean_ratio"]
+            entry["stdev_log"] = stats["stdev_log"]
+        if cat in cal.contours:
+            entry["contours"] = dict(cal.contours[cat])
+        overrun_by_bucket: dict[str, float] = {}
+        for (c, b), rate in cal.overrun.items():
+            if c == cat:
+                overrun_by_bucket[b] = float(rate)
+        if overrun_by_bucket:
+            entry["overrun_by_bucket"] = overrun_by_bucket
+        # Substrate's readiness ∈ [0, 1] at current chem state (canonical
+        # cats only — formula must exist).
+        if readiness is not None and cat in CANONICAL_CATEGORIES:
+            try:
+                entry["readiness"] = readiness.readiness(cat, current_chem)
+                entry["readiness_obs_count"] = readiness.observation_count(cat)
+            except Exception:
+                pass
+        categories[cat] = entry
+
+    # 4F counts + timeline. Returns up к 50 most recent 4F entries с phase
+    # signature so client can re-sort by similarity к current substrate
+    # state (Chunk 8c).
+    by_day: dict[str, dict[str, int]] = {}
+    recent: list[dict] = []
+    now_wall = _time.time()
+    for entry in rt.action_log.recent(500):  # cap scan size
+        action = entry.action or ""
+        if not action.startswith("4f_"):
+            continue
+        label = action[3:]  # fight / flight / freeze
+        day_key = _dt.date.today().isoformat()  # snapshot ALL (sim time)
+        day_bucket = by_day.setdefault(day_key, {
+            "fight": 0, "flight": 0, "freeze": 0,
+        })
+        day_bucket[label] = day_bucket.get(label, 0) + 1
+        if len(recent) < 50:
+            recent.append({
+                "label": label,
+                "ts": entry.ts,
+                "tick": entry.tick,
+                "sync_regime": entry.sync_regime,
+                "pattern_health": entry.pattern_health,
+                "phase_signature": entry.phase_signature,
+            })
+    # totals across captured entries.
+    totals = {"fight": 0, "flight": 0, "freeze": 0}
+    for day_counts in by_day.values():
+        for lbl, n in day_counts.items():
+            totals[lbl] = totals.get(lbl, 0) + n
+
+    # Substrate's 4F narrative — recent meta_reflection nodes (via=4f_journal).
+    # Companion paradigm: substrate говорит ОТ себя что замечает за собой
+    # после периодического `maybe_reflect_on_4f_patterns` (process/introspection.py).
+    narrative: list[dict] = []
+    for n in reversed(rt.graph.nodes):  # newest-first
+        if n.type != "meta_reflection" or n.scope != "graph":
+            continue
+        if n.extras.get("via") != "4f_journal":
+            continue
+        narrative.append({
+            "node_id": n.id,
+            "text": n.text,
+            "created_at": n.created_at,
+            "counts": n.extras.get("counts"),
+            "regime_tally": n.extras.get("regime_tally"),
+            "events_n": n.extras.get("events_n"),
+        })
+        if len(narrative) >= 5:
+            break
+
+    # Substrate's evening diary — meta_reflection nodes (via=evening_briefing)
+    # от `maybe_evening_briefing`. The day's recap, surfaced когда user looks
+    # (also posted to chat that evening). Companion paradigm: lives its life.
+    day_narrative: list[dict] = []
+    for n in reversed(rt.graph.nodes):  # newest-first
+        if n.type != "meta_reflection" or n.scope != "graph":
+            continue
+        if n.extras.get("via") != "evening_briefing":
+            continue
+        day_narrative.append({
+            "node_id": n.id,
+            "text": n.text,
+            "created_at": n.created_at,
+            "date": n.extras.get("date"),
+            "named_state": n.extras.get("named_state"),
+            "valence_mean": n.extras.get("valence_mean"),
+            "completed_count": n.extras.get("completed_count"),
+        })
+        if len(day_narrative) >= 7:
+            break
+
+    # Current substrate phase signature — client uses for similarity sort.
+    current_phases: list = []
+    try:
+        if hasattr(rt.substrate, "timewaves"):
+            tw_phases = rt.substrate.timewaves.phases()
+            current_phases = list(tw_phases) if tw_phases is not None else []
+    except Exception:
+        pass
+
+    return jsonify({
+        "categories": list(categories.values()),
+        "fourf": {
+            "totals": totals,
+            "by_day": by_day,
+            "recent": recent,
+            "current_phases": current_phases,
+        },
+        "narrative": narrative,
+        "day_narrative": day_narrative,
+    })
+
+
 @app.route("/api/briefing/morning", methods=["GET"])
 def api_briefing_morning():
     """Regime-driven morning briefing (Phase 3f) — which active goals to
     surface, shaped by the substrate's current state. REST → skip;
     FLOW → ambitious; PROTECT/CONFESS → gentle + decompose hints."""
     return jsonify(get_runtime().morning_briefing())
+
+
+@app.route("/api/briefing/evening", methods=["GET"])
+def api_briefing_evening():
+    """On-demand evening recap — composes the day's reflection via the LLM from
+    today's lived trajectory. Manual call BYPASSES the autonomic time/once/
+    sample gates (the hook posts it once per evening); LLM is still required.
+    Returns {text, ...meta} or {skip: reason}."""
+    import datetime as _dt
+
+    from process.introspection import _evening_recap
+    rt = get_runtime()
+    try:
+        if not rt._llm_active():
+            return jsonify({"skip": "llm_inactive"})
+    except Exception:
+        return jsonify({"skip": "llm_inactive"})
+    today_iso = _dt.datetime.now().date().isoformat()
+    try:
+        days = rt.daily_chem_log.recent(days=1)
+    except Exception:
+        return jsonify({"skip": "no_day_yet"})
+    today = next((d for d in days if d.get("date") == today_iso), None)
+    if today is None:
+        return jsonify({"skip": "no_day_yet"})
+    recap = _evening_recap(rt, today)
+    if recap is None:
+        return jsonify({"skip": "compose_failed"})
+    text, meta = recap
+    return jsonify({"text": text, **meta})
 
 
 @app.route("/api/tools", methods=["GET"])
@@ -1618,6 +2672,8 @@ def api_resonant():
         [s.strip() for s in sources_param.split(",") if s.strip()]
         if sources_param else None
     )
+    # signal-event узлы исключены из резонанса у источника
+    # (core/wave_bridge.query_action_graph пропускает type=="signal").
     items = rt.find_resonant(
         query_text=q, top_k=top_k,
         sources=sources, min_similarity=min_sim,

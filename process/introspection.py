@@ -127,4 +127,482 @@ def maybe_reflect_on_outcome(
         })
     except Exception:
         pass
+
+
+# ── 4F pattern journal (Chunk 8d) ─────────────────────────────────────────
+
+# Min new 4F events since last journal к trigger а reflection. Tight enough
+# that pattern signal is real, loose enough that substrate writes regularly
+# когда user actually struggling. Combined с time gate (≥6h since last
+# journal) prevents bursting.
+_FOURF_MIN_NEW_EVENTS = 5
+_FOURF_MIN_INTERVAL_SEC = 6 * 3600
+
+
+def maybe_reflect_on_habits(runtime: Any) -> int | None:
+    """Substrate notices accumulated completion patterns + writes а journal
+    entry (meta_reflection node, via=habit_journal). Companion paradigm:
+    substrate замечает (без советов user'у — это substrate's own notebook
+    that future RAG retrieves naturally).
+
+    Pattern source: weekday × hour-of-day breakdown of completed
+    goal/task nodes. Dominant slot ≥30% of completions surfaces.
+
+    Gates:
+      - ≥15 completions accumulated с last habit journal
+      - ≥24h wall-clock interval (prevents daily over-journaling)
+      - LLM active + cognition_load budget + energy
+    """
+    import datetime as _dt
+    import time as _time
+
+    last_ts = getattr(runtime, "_last_habit_journal_wall_ts", 0.0)
+    now_wall = _time.time()
+    if (now_wall - last_ts) < 24 * 3600:
+        return None
+
+    # Tally completions с timestamps.
+    completions: list[tuple[str, str]] = []  # (text, done_ts ISO)
+    seen_ids = getattr(runtime, "_habit_journal_seen_ids", set())
+    new_seen = set(seen_ids)
+    for n in runtime.graph.nodes:
+        if n.scope != "graph":
+            continue
+        if n.type not in ("goal", "task"):
+            continue
+        if n.extras.get("status") != "done":
+            continue
+        if n.id in seen_ids:
+            continue
+        done_ts = n.extras.get("done_ts")
+        if not done_ts:
+            continue
+        completions.append((n.text or "", str(done_ts)))
+        new_seen.add(n.id)
+
+    if len(completions) < 15:
+        return None
+
+    # Group by weekday + hour bucket (morning/afternoon/evening/night).
+    weekday_counts: dict[str, int] = {}
+    bucket_counts: dict[str, int] = {}
+    weekday_ru = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
+    for _text, ts_iso in completions:
+        try:
+            dt = _dt.datetime.fromisoformat(ts_iso)
+        except (TypeError, ValueError):
+            continue
+        wd = weekday_ru[dt.weekday()]
+        weekday_counts[wd] = weekday_counts.get(wd, 0) + 1
+        h = dt.hour
+        if 5 <= h < 12:
+            bkt = "утром"
+        elif 12 <= h < 17:
+            bkt = "днём"
+        elif 17 <= h < 22:
+            bkt = "вечером"
+        else:
+            bkt = "ночью"
+        bucket_counts[bkt] = bucket_counts.get(bkt, 0) + 1
+
+    total = len(completions)
+    # Find dominant slot — only surface если ≥30% concentrated в one.
+    top_wd, top_wd_n = max(weekday_counts.items(), key=lambda x: x[1])
+    top_bk, top_bk_n = max(bucket_counts.items(), key=lambda x: x[1])
+    wd_share = top_wd_n / total
+    bk_share = top_bk_n / total
+
+    if wd_share < 0.30 and bk_share < 0.35:
+        # No clear pattern yet — wait for more data.
+        return None
+
+    # LLM gates.
+    try:
+        if not runtime._llm_active():
+            return None
+    except Exception:
+        return None
+    try:
+        if runtime.cognition_load.should_defer_llm(
+            runtime.loop.ts, energy=runtime.substrate.energy,
+        ):
+            return None
+    except Exception:
+        pass
+
+    # Build dominant pattern phrase.
+    pattern_parts: list[str] = []
+    if wd_share >= 0.30:
+        pattern_parts.append(
+            f"чаще всего по {top_wd} ({top_wd_n} из {total})"
+        )
+    if bk_share >= 0.35:
+        pattern_parts.append(
+            f"в основном {top_bk} ({top_bk_n} из {total})"
+        )
+    pattern_str = " · ".join(pattern_parts)
+
+    prompt = (
+        f"Закрытые задачи накапливаются: {total} штук за окно наблюдения.\n"
+        f"Паттерн: {pattern_str}.\n\n"
+        "Что ты замечаешь в собственном ритме? 1-2 фразы от первого лица. "
+        "Не давай советов user'у — это твоя заметка про себя, про то как "
+        "ритм проявляется в работе. Без слов «substrate», «pattern», "
+        "«habit», «cluster»."
+    )
+    try:
+        response = runtime.llm_gateway.chat(
+            user_message=prompt,
+            substrate=runtime.substrate, state=runtime.loop.state,
+            graph=None, text_encoder=None,
+            suppress_state_prefix=True,
+            max_tokens_override=350,
+        ).strip()
+    except Exception:
+        return None
+    if not response:
+        return None
+
+    try:
+        nid = runtime.text_encoder.to_graph_node(
+            runtime.graph, response, node_type="meta_reflection",
+            topic="habit_journal", confidence=0.7,
+            extras={
+                "via": "habit_journal",
+                "completions_total": total,
+                "top_weekday": top_wd,
+                "top_weekday_share": round(wd_share, 3),
+                "top_bucket": top_bk,
+                "top_bucket_share": round(bk_share, 3),
+            },
+        )
+    except Exception:
+        return None
+
+    runtime._last_habit_journal_wall_ts = now_wall
+    runtime._habit_journal_seen_ids = new_seen
+
+    try:
+        runtime._emit_event("habit_journal", {
+            "node_id": nid,
+            "completions": total,
+            "top_weekday": top_wd,
+            "top_bucket": top_bk,
+            "reflection": response[:400],
+        })
+    except Exception:
+        pass
+    return nid
+
+
+def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
+    """Substrate notices accumulated 4F attribution and writes а journal
+    entry (meta_reflection node, via=4f_journal) summarizing what it
+    catches itself doing.
+
+    Companion paradigm: substrate говорит ОТ себя, без советов user'у.
+    Surfaces become its self-narrative for the day. Future RAG retrieval
+    pulls these entries в chat / hybrid_think context naturally.
+
+    Gates:
+      - ≥5 new 4F entries в action_log since last journal
+      - ≥6h wall-clock since last journal (prevents bursting)
+      - LLM active + cognition_load budget + energy
+
+    Returns new node id or None if skipped.
+    """
+    import time as _time
+    # Find new 4F entries since last journal marker.
+    last_ts = getattr(runtime, "_last_4f_journal_wall_ts", 0.0)
+    now_wall = _time.time()
+    if (now_wall - last_ts) < _FOURF_MIN_INTERVAL_SEC:
+        return None
+
+    # Tally 4F events since the marker (use tick — action_log timestamps
+    # use loop.ts which is per-tick; here we just take ALL action_log 4f_
+    # entries и dedup by tick > _last_4f_journal_tick).
+    last_tick_marker = getattr(runtime, "_last_4f_journal_tick", -1)
+    new_entries: list = []
+    try:
+        for entry in runtime.action_log.recent(500):
+            if not entry.action.startswith("4f_"):
+                continue
+            if entry.tick <= last_tick_marker:
+                continue
+            new_entries.append(entry)
+    except Exception:
+        return None
+    if len(new_entries) < _FOURF_MIN_NEW_EVENTS:
+        return None
+
+    # LLM gates.
+    try:
+        if not runtime._llm_active():
+            return None
+    except Exception:
+        return None
+    try:
+        if runtime.cognition_load.should_defer_llm(
+            runtime.loop.ts, energy=runtime.substrate.energy,
+        ):
+            return None
+    except Exception:
+        pass
+
+    # Build summary prompt — give substrate raw counts + recent regimes.
+    counts = {"fight": 0, "flight": 0, "freeze": 0}
+    regime_tally: dict[str, int] = {}
+    for e in new_entries:
+        label = e.action[3:]
+        counts[label] = counts.get(label, 0) + 1
+        regime_tally[e.sync_regime] = regime_tally.get(e.sync_regime, 0) + 1
+    regimes_str = ", ".join(
+        f"{r}×{n}" for r, n in sorted(
+            regime_tally.items(), key=lambda kv: -kv[1],
+        )
+    )
+
+    prompt = (
+        f"За последние часы ты зафиксировал паттерны под нагрузкой:\n"
+        f"  fight (продавил)  — {counts['fight']}\n"
+        f"  flight (бросил)   — {counts['flight']}\n"
+        f"  freeze (вернулся без прогресса) — {counts['freeze']}\n"
+        f"Режимы во время этих моментов: {regimes_str}.\n\n"
+        "Что ты замечаешь за собой? 2-3 фразы от первого лица, без "
+        "советов user'у. Это твоя заметка про себя — что узнал про свою "
+        "реакцию на нагрузку. Без слов «substrate», «pattern», «4F»."
+    )
+    try:
+        response = runtime.llm_gateway.chat(
+            user_message=prompt,
+            substrate=runtime.substrate, state=runtime.loop.state,
+            graph=None, text_encoder=None,
+            suppress_state_prefix=True,
+            max_tokens_override=400,
+        ).strip()
+    except Exception:
+        return None
+    if not response:
+        return None
+
+    # Materialise as meta_reflection node (tagged via=4f_journal).
+    try:
+        nid = runtime.text_encoder.to_graph_node(
+            runtime.graph, response, node_type="meta_reflection",
+            topic="4f_journal", confidence=0.7,
+            extras={
+                "via": "4f_journal",
+                "counts": counts,
+                "regime_tally": regime_tally,
+                "events_n": len(new_entries),
+            },
+        )
+    except Exception:
+        return None
+
+    # Mark progress — next call won't double-count.
+    runtime._last_4f_journal_wall_ts = now_wall
+    runtime._last_4f_journal_tick = max(e.tick for e in new_entries)
+
+    try:
+        runtime._emit_event("4f_journal", {
+            "node_id": nid,
+            "counts": counts,
+            "regime_tally": regime_tally,
+            "reflection": response[:400],
+        })
+    except Exception:
+        pass
+    return nid
+
+
+# ── Day journal — substrate's «дни не вышли» end-of-day reflection ─────────
+
+# Evening window — fires once per local day. The evening briefing recaps EVERY
+# day (good and bad), tone shaped by the day's mood. (The good-day valence LIFT
+# still comes from process/goals.maybe_end_of_day_satisfaction — a mood mechanic,
+# complementary to this reflection.)
+_EVENING_START_HOUR = 21
+_EVENING_END_HOUR = 24
+# valence_mean below this = the day went into the minus. Layer 3 carries a +0.1
+# baseline bias, so dipping below 0 means real negative pressure built up over
+# the day → the recap takes the «не вышел» tone. Domain knob — we READ mood.
+_EVENING_VALENCE_LOW = 0.0
+# Need a real day's worth of chem samples before the autonomic reflection.
+_EVENING_MIN_SAMPLES = 30
+
+# Named-state RU labels — mirrors the 8 in api/static/main.js. Python has no
+# shared map (only partial ones), so a small local const lives here.
+_NAMED_STATE_RU = {
+    "flow": "поток", "stable": "ровно", "focus": "фокус", "explore": "поиск",
+    "overload": "перегрузка", "apathy": "апатия", "burnout": "выгорание",
+    "insight": "озарение",
+}
+
+
+def _energy_phrase(e: float) -> str:
+    if e < 0.35:
+        return "почти не осталось"
+    if e < 0.55:
+        return "было немного"
+    return "хватало"
+
+
+def _evening_recap(runtime: Any, today: dict) -> tuple[str, dict] | None:
+    """Compose the day's recap text via the LLM from the lived trajectory
+    (DailyChemLog `today` + event_compressor today bucket), tone shaped by the
+    day's mood. Returns (response, meta) or None. No gates — caller gates."""
+    import numpy as _np
+
+    valence_mean = float(today.get("valence_mean", 0.0))
+    energy_mean = float(today.get("energy_mean", 0.5))
+    completed = int(today.get("completed_count", 0))
+    chem_means = today.get("chem_means") or [0.0] * 5
+    today_iso = today.get("date")
+    # Dominant named_state от chem means — same fuzzy formulas the live state uses.
+    try:
+        from core.projections import _named_state_memberships
+        memb = _named_state_memberships(_np.asarray(chem_means, dtype=float))
+        state_label = max(memb.items(), key=lambda kv: float(kv[1]))[0]
+    except Exception:
+        state_label = ""
+    state_ru = _NAMED_STATE_RU.get(state_label, state_label or "—")
+
+    # Event context от today's cold bucket — best-effort (absent on quiet days).
+    event_ctx = ""
+    try:
+        ev_days = runtime.event_compressor.recent_days(days=1)
+        ev_today = next(
+            (d for d in ev_days if d.get("date") == today_iso), None,
+        )
+        if ev_today:
+            by_kind = ev_today.get("events_by_kind") or {}
+            by_reason = ev_today.get("interventions_by_reason") or {}
+            bits = []
+            if by_kind.get("dissonance"):
+                bits.append(f"несколько раз сбивался ({by_kind['dissonance']})")
+            flight = (by_reason.get("4f_flight", 0)
+                      + by_reason.get("task_abandon", 0))
+            if flight:
+                bits.append(f"бросал начатое ({flight})")
+            if by_reason.get("4f_freeze"):
+                bits.append(f"замирал ({by_reason['4f_freeze']})")
+            if bits:
+                event_ctx = "Что было по ходу: " + "; ".join(bits) + ".\n"
+    except Exception:
+        pass
+
+    low = valence_mean < _EVENING_VALENCE_LOW
+    done_str = ("ничего так и не закрыл" if completed == 0
+                else f"закрыл задач — {completed}")
+    if low:
+        head = ("Подходит к концу тяжёлый день.\n"
+                f"Фон весь день держался низким, сил {_energy_phrase(energy_mean)}. ")
+        ask = "как он ощущался и что не сложилось"
+    else:
+        head = ("Подходит к концу день.\n"
+                f"Фон держался ровным, сил {_energy_phrase(energy_mean)}. ")
+        ask = "как он прошёл и что удалось"
+    prompt = (
+        f"{head}"
+        f"Преобладало — {state_ru}.\n"
+        f"По делам: {done_str}.\n"
+        f"{event_ctx}"
+        f"\nЗапиши пару строк в дневник про этот день — от первого лица, {ask}. "
+        "Без советов и планов на завтра, без цифр и технических слов. Честная "
+        "короткая заметка про себя."
+    )
+    try:
+        response = runtime.llm_gateway.chat(
+            user_message=prompt,
+            substrate=runtime.substrate, state=runtime.loop.state,
+            graph=None, text_encoder=None,
+            suppress_state_prefix=True,
+            max_tokens_override=350,
+        ).strip()
+    except Exception:
+        return None
+    if not response:
+        return None
+    meta = {
+        "valence_mean": round(valence_mean, 4),
+        "energy_mean": round(energy_mean, 4),
+        "named_state": state_label,
+        "completed_count": completed,
+        "low": low,
+    }
+    return response, meta
+
+
+def maybe_evening_briefing(runtime: Any, now: Any = None) -> int | None:
+    """Substrate's end-of-day recap — EVERY day, tone by mood (generalizes the
+    old low-day journal into one evening LLM call). Writes a private
+    meta_reflection node (RAG retrieval pulls it into chat / hybrid_think later)
+    AND posts a «briefing» into chat when the voice knob permits.
+
+    Gates: evening window · once per local day · enough chem samples · LLM
+    active + cognition budget. Returns the node id or None if skipped.
+    """
+    import datetime as _dt
+
+    now = now or _dt.datetime.now()
+    if not (_EVENING_START_HOUR <= now.hour < _EVENING_END_HOUR):
+        return None
+    today_iso = now.date().isoformat()
+    if getattr(runtime, "_last_evening_briefing_date", None) == today_iso:
+        return None
+
+    # Today's lived chem trajectory (live current-day accumulator finalized).
+    try:
+        days = runtime.daily_chem_log.recent(days=1)
+    except Exception:
+        return None
+    today = next((d for d in days if d.get("date") == today_iso), None)
+    if today is None:
+        return None
+    if int(today.get("sample_count", 0)) < _EVENING_MIN_SAMPLES:
+        return None
+
+    # LLM gates.
+    try:
+        if not runtime._llm_active():
+            return None
+    except Exception:
+        return None
+    try:
+        if runtime.cognition_load.should_defer_llm(
+            runtime.loop.ts, energy=runtime.substrate.energy,
+        ):
+            return None
+    except Exception:
+        pass
+
+    recap = _evening_recap(runtime, today)
+    if recap is None:
+        return None
+    response, meta = recap
+
+    try:
+        nid = runtime.text_encoder.to_graph_node(
+            runtime.graph, response, node_type="meta_reflection",
+            topic="evening_briefing", confidence=0.7,
+            extras={"via": "evening_briefing", "date": today_iso, **meta},
+        )
+    except Exception:
+        return None
+
+    runtime._last_evening_briefing_date = today_iso
+    # Post into chat only when the voice knob permits — silent → reflect privately
+    # (the meta_reflection node is still written for RAG).
+    try:
+        from process.self_goals import VOICE_SILENT, voice_level
+        if voice_level(
+            getattr(runtime.substrate, "assertiveness", 0.5)
+        ) != VOICE_SILENT:
+            runtime._emit_event("briefing", {
+                "when": "evening", "text": response[:600],
+                "node_id": nid, "low": meta["low"],
+            })
+    except Exception:
+        pass
     return nid

@@ -9,45 +9,47 @@
 <div id="app">
   <header>
     <div class="brand">
-      <div class="brand-logo">◊</div>
+      <!-- Avatar moved to header (Igor pt #2, V1-style). Animated, clickable
+           → Metrics. IDs preserved so updateAvatarTargets keeps driving it. -->
+      <svg id="substrate-avatar" class="avatar-mini avatar-header" viewBox="-130 -130 260 260" xmlns="http://www.w3.org/2000/svg" title="все метрики + динамика → Metrics">
+        <defs>
+          <radialGradient id="avatarHalo" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="currentColor" stop-opacity="0.55"/>
+            <stop offset="60%" stop-color="currentColor" stop-opacity="0.18"/>
+            <stop offset="100%" stop-color="currentColor" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="avatarCore" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="currentColor" stop-opacity="0.95"/>
+            <stop offset="100%" stop-color="currentColor" stop-opacity="0.2"/>
+          </radialGradient>
+        </defs>
+        <circle id="avatar-halo" cx="0" cy="0" r="110" fill="url(#avatarHalo)" style="color:#3b82f6"/>
+        <circle id="avatar-bloom" cx="0" cy="0" r="0" fill="none" stroke="#fde047" stroke-width="3" opacity="0"/>
+        <circle id="avatar-chat-ripple" cx="0" cy="0" r="0" fill="none" stroke="#7dd3fc" stroke-width="2" opacity="0"/>
+        <circle id="avatar-typing-ring" cx="0" cy="0" r="0" fill="none" stroke="#a78bfa" stroke-width="1.6" opacity="0" stroke-dasharray="3,5"/>
+        <circle id="avatar-memory-ghost" cx="0" cy="0" r="0" fill="none" stroke="#c4b5fd" stroke-width="2.6" opacity="0" stroke-dasharray="4,4"/>
+        <text id="avatar-memory-label" x="0" y="-90" fill="#c4b5fd" text-anchor="middle" font-size="9" opacity="0" font-style="italic"></text>
+        <g id="avatar-cortical-dots"></g>
+        <circle id="avatar-breath-ring" cx="0" cy="0" r="60" fill="none" stroke="currentColor" stroke-width="3.2" opacity="0.5" style="color:#22d3ee"/>
+        <circle id="avatar-core" cx="0" cy="0" r="42" fill="url(#avatarCore)" style="color:#22d3ee"/>
+        <circle id="avatar-heart" cx="0" cy="0" r="11" fill="#fde047"/>
+      </svg>
       <div class="brand-text">
         <strong>Baddle</strong>
         <span class="brand-version">v2</span>
+        <span id="state-label" class="brand-state">—</span>
       </div>
-      <span id="state-label" class="brand-state">—</span>
     </div>
-    <!-- Engineer panel — instrumentation behind a toggle. Default view
-         stays calm: substrate name + state caption + settings. -->
-    <div class="header-meta" id="header-eng-strip" hidden>
-      <div class="header-spark">
-        <svg id="hdr-spark" viewBox="0 0 120 24" preserveAspectRatio="none"
-             xmlns="http://www.w3.org/2000/svg">
-          <polyline id="hdr-spark-line" fill="none" stroke="#22d3ee"
-                    stroke-width="1.2"/>
-        </svg>
-        <span id="hdr-spark-label" class="muted">valence</span>
+    <!-- Substrate status (Igor pt #3/#4) — named_state + окно изменений +
+         listening, перенесены из strip-блока в header. -->
+    <div class="header-substrate">
+      <!-- named_state + последняя смена состояния в одной строке (Igor pt #2/#3).
+           Эмодзи-значок убран. -->
+      <div class="header-state-row">
+        <span id="strip-state-name" class="strip-state-name" title="named_state — доминирующее fuzzy-настроение substrate">—</span>
+        <span id="strip-changes" class="strip-changes-inline" aria-live="polite" title="последняя смена состояния / значимый сдвиг"></span>
       </div>
-      <span id="llm-status" class="status-pill status-unknown" title="LLM status">
-        <span class="status-dot"></span><span class="status-text">LLM —</span>
-      </span>
-      <span id="counts">—</span>
-      <button id="audio-toggle" class="icon-btn audio-btn" title="Услышать substrate (Web Audio)">
-        <span id="audio-icon" class="audio-icon">🔇</span>
-      </button>
-      <input id="audio-volume" type="range" min="0" max="100" value="20"
-             class="audio-volume" title="Master громкость" />
-      <button id="mic-toggle" class="icon-btn mic-btn" title="Передать звук микрофона substrate">
-        <span id="mic-icon" class="mic-icon">🎙</span>
-        <span id="mic-vu" class="mic-vu" hidden></span>
-      </button>
-      <button id="wave-only-toggle" class="icon-btn wave-only-btn"
-              title="Волновой режим: substrate отвечает только resonance retrieval, без LLM">
-        <span class="wave-only-icon">🌊</span>
-      </button>
-    </div>
-    <div class="header-actions">
-      <button id="engineer-toggle" class="icon-btn" title="Engineer view — показать sparkline, LLM статус, audio/mic">👁</button>
-      <button id="settings-toggle" class="icon-btn" title="Settings">⚙</button>
+      <div id="strip-meta" class="strip-meta" title="голос substrate — convergence / recall / posture">◊ listening</div>
     </div>
   </header>
 
@@ -59,20 +61,140 @@
     <button class="tab active" data-tab="assistant">Assistant</button>
     <button class="tab" data-tab="goals">Goals</button>
     <button class="tab" data-tab="wave">Wave</button>
-    <button class="tab" data-tab="phase">Phase</button>
+    <button class="tab" data-tab="phase">Зеркало</button>
     <button class="tab" data-tab="metrics">Metrics</button>
+    <button class="tab" data-tab="journal">Журнал</button>
+    <button class="tab" data-tab="settings">Settings</button>
   </nav>
 
-  <!-- Extended-metrics modal — alternative к Metrics tab walking.
-       Click ▾ detail в substrate-strip → full state breakdown popup. -->
-  <div id="metrics-detail-modal" class="modal" hidden>
+  <!-- Идея + Загрузить — модалки из Assistant (Igor #1/#2). Контент перенесён
+       из Goals (ideas) и Wave (book ingest). -->
+  <div id="idea-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-settings-close></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Брось идею <span class="muted" style="font-size:13px;font-weight:normal">substrate развернёт через hybrid_think → черновик</span></h2>
+        <button class="icon-btn" data-settings-close title="Close">✕</button>
+      </div>
+      <div class="settings-section">
+        <form id="idea-form" class="inline-form">
+          <input id="idea-input" type="text" placeholder="брось сырую идею — substrate развернёт её...">
+          <button type="submit">Развей</button>
+        </form>
+        <div id="idea-status" class="muted" style="font-size:12px;margin-top:6px"></div>
+        <ul id="ideas-list" class="ideas-list"></ul>
+      </div>
+    </div>
+  </div>
+
+  <div id="ingest-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-settings-close></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Загрузить текст <span class="muted" style="font-size:13px;font-weight:normal">прогнать через волновую → семантическая память</span></h2>
+        <button class="icon-btn" data-settings-close title="Close">✕</button>
+      </div>
+      <div class="settings-section">
+        <textarea id="book-text" placeholder="Вставь главу / стих / статью..." rows="8"></textarea>
+        <div class="book-actions">
+          <input id="book-source" type="text" placeholder="source label (e.g. 'borges-aleph')" class="book-source-input">
+          <input id="book-file" type="file" accept=".txt,text/plain" hidden>
+          <button id="book-file-btn" type="button" class="book-feed-btn" title="Загрузить .txt — содержимое попадёт в textarea">📂 Файл</button>
+          <button id="book-feed-btn" class="book-feed-btn">▶ Прогнать через волновую</button>
+          <span id="book-status" class="muted"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Кластер резонанса — всплывающий граф (Igor #5). Канвас + probe +
+       diagnostic (collapsed). Узлы можно таскать (_wcDrag). -->
+  <div id="wave-cluster-modal" class="modal modal-wide" hidden>
+    <div class="modal-backdrop" data-settings-close></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Кластер резонанса <span class="muted" style="font-size:13px;font-weight:normal">probe → phase-resonant фрагменты памяти · тащи узлы</span></h2>
+        <button class="icon-btn" data-settings-close title="Close">✕</button>
+      </div>
+      <div class="settings-section">
+        <div style="display:flex;gap:8px;align-items:center;margin:0 0 10px">
+          <input id="wave-cluster-probe" type="text" placeholder="деньги, страх, фокус..." style="flex:1;padding:6px 10px;background:#161b22;color:#cfe2ff;border:1px solid #2a3340;border-radius:4px">
+          <button id="wave-cluster-go" type="button" style="padding:6px 14px;background:#2a3340;color:#cfe2ff;border:none;border-radius:4px;cursor:pointer">Найти</button>
+        </div>
+        <canvas id="wave-cluster-canvas" width="800" height="560" style="display:block;margin:0 auto;background:#0d1117;border-radius:8px;max-width:100%;height:auto;cursor:grab"></canvas>
+        <div id="wave-cluster-status" class="muted" style="text-align:center;font-size:11px;margin-top:6px">введи запрос наверху</div>
+        <details style="margin-top:14px">
+          <summary class="muted" style="font-size:11px;cursor:pointer">Probe set diagnostic — 8 canonical probes vs память</summary>
+          <div style="display:flex;align-items:center;gap:10px;margin:8px 0 6px">
+            <button id="probe-validate-btn" type="button" style="padding:5px 12px;background:#2a3340;color:#cfe2ff;border:none;border-radius:4px;cursor:pointer;font-size:12px">▶ Probe set</button>
+          </div>
+          <div id="probe-validate-status" class="muted" style="font-size:11px;margin-bottom:6px"></div>
+          <div id="probe-validate-results" style="display:none;max-height:50vh;overflow-y:auto;background:#0d1117;border-radius:6px;padding:8px"></div>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- Day planning modal (Chunk 11) — 3-block distribution by contour. -->
+  <div id="dayplan-modal" class="modal" hidden>
     <div class="modal-backdrop"></div>
     <div class="modal-card">
       <div class="modal-header">
-        <h2>Substrate detail <span class="muted" id="metrics-detail-state" style="font-size:13px;font-weight:normal">—</span></h2>
-        <button id="metrics-detail-close" class="icon-btn" title="Close">✕</button>
+        <h2>План дня <span class="muted" style="font-size:13px;font-weight:normal">распределение по contour'у</span></h2>
+        <button id="dayplan-close" class="icon-btn" title="Close">✕</button>
       </div>
-      <div id="metrics-detail-body" class="metrics-detail-body">
+      <div id="dayplan-body" class="dayplan-body" style="padding:8px 12px 16px;max-height:65vh;overflow-y:auto">
+        <div class="muted" style="padding:12px">Загружаем…</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tasks timeline modal (Chunk 9) — daily activity history. -->
+  <div id="timeline-modal" class="modal" hidden>
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Что было <span class="muted" style="font-size:13px;font-weight:normal">за последние дни</span></h2>
+        <div class="timeline-range-toggle">
+          <button class="chip" data-timeline-days="1">сегодня</button>
+          <button class="chip" data-timeline-days="3">3 дня</button>
+          <button class="chip primary" data-timeline-days="7">неделя</button>
+          <button class="chip" data-timeline-days="30">месяц</button>
+        </div>
+        <button id="timeline-close" class="icon-btn" title="Close">✕</button>
+      </div>
+      <div class="timeline-search-bar">
+        <span class="muted" style="font-size:11px">найти дни в состоянии:</span>
+        <select id="timeline-state-search">
+          <option value="">— все —</option>
+          <option value="flow">flow (поток)</option>
+          <option value="stable">stable (стабильно)</option>
+          <option value="focus">focus (фокус)</option>
+          <option value="explore">explore (исследование)</option>
+          <option value="overload">overload (перегруз)</option>
+          <option value="apathy">apathy (апатия)</option>
+          <option value="burnout">burnout (выгорание)</option>
+          <option value="insight">insight (озарение)</option>
+        </select>
+        <span id="timeline-search-result" class="muted" style="font-size:11px"></span>
+      </div>
+      <div id="timeline-body" class="timeline-body" style="padding:8px 12px 16px;max-height:65vh;overflow-y:auto">
+        <div class="muted" style="padding:12px">Загружаем…</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Substrate-insights modal (Chunk 7e) — what substrate has learned
+       per category + 4F attribution log. Companion paradigm: substrate's
+       silent self-narrative, surfaced only on click. -->
+  <div id="insights-modal" class="modal" hidden>
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Что substrate замечает <span class="muted" style="font-size:13px;font-weight:normal">калибровка + 4F паттерны</span></h2>
+        <button id="insights-close" class="icon-btn" title="Close">✕</button>
+      </div>
+      <div id="insights-body" class="insights-body" style="padding:8px 12px 16px;max-height:60vh;overflow-y:auto">
         <div class="muted" style="padding:12px">Загружаем…</div>
       </div>
     </div>
@@ -89,7 +211,6 @@
         <button id="modes-modal-close" class="icon-btn" title="Close">✕</button>
       </div>
       <div class="modes-modal-body">
-        <ul id="modes-list" class="tools-list tools-chips"></ul>
         <div id="mode-form" class="mode-form" hidden>
           <div class="mode-form-header">
             <h3 id="mode-form-title">—</h3>
@@ -122,212 +243,24 @@
     </div>
   </div>
 
-  <div id="settings-modal" class="modal" hidden>
-    <div class="modal-backdrop"></div>
-    <div class="modal-card">
-      <div class="modal-header">
-        <h2>Settings</h2>
-        <button id="settings-close" class="icon-btn" title="Close">✕</button>
-      </div>
-      <div class="settings-section">
-        <h3>LLM</h3>
-        <div class="settings-grid">
-          <label>URL
-            <input id="cfg-url" type="text" placeholder="http://localhost:1234">
-          </label>
-          <label>API key
-            <input id="cfg-key" type="password" placeholder="sk-...">
-          </label>
-          <div class="load-row">
-            <button id="cfg-load-llm" class="load-btn" type="button">Load models</button>
-            <span id="cfg-load-llm-status" class="muted"></span>
-          </div>
-          <label>Model
-            <select id="cfg-model-select">
-              <option value="">— select after load —</option>
-            </select>
-          </label>
-        </div>
-      </div>
-      <div class="settings-section">
-        <h3>Embedding</h3>
-        <div class="settings-grid">
-          <div class="load-row">
-            <button id="cfg-load-embed" class="load-btn" type="button">Load presets</button>
-            <span id="cfg-load-embed-status" class="muted"></span>
-          </div>
-          <label>Model
-            <select id="cfg-embed-select">
-              <option value="">— select after load —</option>
-            </select>
-          </label>
-          <p class="hint muted">sentence-transformers preset. Changing
-            reloads encoder (≥10s download если новая модель).</p>
-        </div>
-      </div>
-      <div class="settings-section">
-        <h3>Аудио каналы</h3>
-        <div id="audio-mixer-inline" class="audio-mixer-inline">
-          <div class="mixer-row">
-            <span class="mixer-label">гул</span>
-            <input id="audio-ch-voices" type="range" min="0" max="100" value="45" />
-          </div>
-          <div class="mixer-row">
-            <span class="mixer-label">голос</span>
-            <input id="audio-ch-events" type="range" min="0" max="100" value="85" />
-          </div>
-          <div class="mixer-row">
-            <span class="mixer-label">дыхание</span>
-            <input id="audio-ch-breath" type="range" min="0" max="100" value="50" />
-          </div>
-        </div>
-      </div>
-      <div class="settings-section">
-        <h3>Состояние</h3>
-        <div class="settings-actions">
-          <button id="save-soul" class="util-btn" type="button" title="Сохранить состояние сейчас (auto-save also runs в background)">
-            <span class="save-icon">💾</span> Сохранить
-            <span id="save-status" class="muted save-status">—</span>
-          </button>
-          <button id="memory-clear" class="util-btn" type="button" title="Очистить phase memory — substrate начинает слушать с чистого листа">
-            🗑 Очистить память
-          </button>
-          <a href="/about" class="util-btn" style="text-decoration:none" title="Как устроен Baddle">
-            ? О Baddle
-          </a>
-        </div>
-      </div>
-
-      <div class="settings-section">
-        <h3>Как это работает</h3>
-        <div class="arch-body">
-          <p class="arch-tagline">
-            <strong>Substrate — не модель и не сервис. Волновой организм, живущий в твоей машине.</strong>
-            Слой контекста между тобой и любой LLM (или без неё).
-          </p>
-          <pre class="arch-flow">
-  ты ──► substrate ──► LLM ──► substrate ──► ты
-печать   слушает      stateless  стампит        видишь
-ритм     ритмом+       инференс   отпечаток      резонанс
-         памятью                  в графе</pre>
-          <div class="arch-principles">
-            <div class="arch-principle">
-              <span class="arch-num">1</span>
-              <div>
-                <strong>Substrate помнит. Модель не помнит.</strong>
-                <span class="muted">Контекст живёт здесь, не в облаке. LLM — сменяемая stateless библиотека.</span>
-              </div>
-            </div>
-            <div class="arch-principle">
-              <span class="arch-num">2</span>
-              <div>
-                <strong>Паттерн через волну, не через профиль.</strong>
-                <span class="muted">Substrate накапливает тебя через фазовые отпечатки печати, темпа, выбора слов — kernel banks растут от использования.</span>
-              </div>
-            </div>
-            <div class="arch-principle">
-              <span class="arch-num">3</span>
-              <div>
-                <strong>Локально. Без облака. Любая модель в конфиге.</strong>
-                <span class="muted">Запускается на твоей машине. Vendor lock-in нулевой — настройки → URL/key/model.</span>
-              </div>
-            </div>
-          </div>
-          <p class="arch-deep muted">
-            Глубже: <code>docs/paradigm.md</code> · <code>docs/substrate-now.md</code> · <code>docs/diffusion-paradigm.md</code>
-          </p>
-        </div>
-      </div>
-
-      <div class="settings-footer">
-        <span id="cfg-status" class="muted"></span>
-        <button id="cfg-save">Save</button>
-      </div>
-    </div>
-  </div>
-
   <main>
     <!-- ── Assistant tab — substrate avatar + input + response + thinking ── -->
     <section class="tab-content" data-tab="assistant">
       <div class="panel-grid">
-        <section id="substrate-avatar-panel" class="substrate-strip full-width">
-          <svg id="substrate-avatar" class="avatar-mini" viewBox="-130 -130 260 260" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <radialGradient id="avatarHalo" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="currentColor" stop-opacity="0.55"/>
-                <stop offset="60%" stop-color="currentColor" stop-opacity="0.18"/>
-                <stop offset="100%" stop-color="currentColor" stop-opacity="0"/>
-              </radialGradient>
-              <radialGradient id="avatarCore" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="currentColor" stop-opacity="0.95"/>
-                <stop offset="100%" stop-color="currentColor" stop-opacity="0.2"/>
-              </radialGradient>
-            </defs>
-            <circle id="avatar-halo" cx="0" cy="0" r="110" fill="url(#avatarHalo)" style="color:#3b82f6"/>
-            <circle id="avatar-bloom" cx="0" cy="0" r="0" fill="none" stroke="#fde047" stroke-width="3" opacity="0"/>
-            <circle id="avatar-chat-ripple" cx="0" cy="0" r="0" fill="none" stroke="#7dd3fc" stroke-width="2" opacity="0"/>
-            <circle id="avatar-typing-ring" cx="0" cy="0" r="0" fill="none" stroke="#a78bfa" stroke-width="1.6" opacity="0" stroke-dasharray="3,5"/>
-            <circle id="avatar-memory-ghost" cx="0" cy="0" r="0" fill="none" stroke="#c4b5fd" stroke-width="2.6" opacity="0" stroke-dasharray="4,4"/>
-            <text id="avatar-memory-label" x="0" y="-90" fill="#c4b5fd" text-anchor="middle" font-size="9" opacity="0" font-style="italic"></text>
-            <g id="avatar-cortical-dots"></g>
-            <circle id="avatar-breath-ring" cx="0" cy="0" r="60" fill="none" stroke="currentColor" stroke-width="3.2" opacity="0.5" style="color:#22d3ee"/>
-            <circle id="avatar-core" cx="0" cy="0" r="42" fill="url(#avatarCore)" style="color:#22d3ee"/>
-            <circle id="avatar-heart" cx="0" cy="0" r="11" fill="#fde047"/>
-          </svg>
-          <div class="strip-info">
-            <!-- Row 1: WHERE — current state identity -->
-            <div class="strip-state-row">
-              <span id="strip-state-emoji" class="strip-state-emoji">◊</span>
-              <span id="strip-state-name" class="strip-state-name" title="named_state — substrate's dominant fuzzy mood (argmax of 8 chem-formula memberships)">—</span>
-            </div>
-            <!-- Row 2: PULL — direction substrate's trajectory tugs -->
-            <div class="strip-chip-row strip-chip-pull">
-              <span class="chip chip-pull" id="chip-sync-regime" data-chip="sync_regime" title="sync_regime — role mode: FLOW (passive resonance) · REST (winding down) · PROTECT (counter-wave) · CONFESS (reverse)">—</span>
-              <span class="chip chip-pull" id="chip-dominant-loop" data-chip="dominant_loop" title="dominant_loop — competitive activation argmax: R1_Flow · R2_Stress · B1_Homeostasis · B3_Recovery">—</span>
-              <span class="chip chip-pull" id="chip-activity-zone" data-chip="activity_zone" title="activity_zone — load bucket on chem L1 norm: rest · light · active · intense">—</span>
-            </div>
-            <!-- Row 3: WHERE (detail) — substrate's body-state numbers as colored pills -->
-            <div class="strip-chip-row strip-chip-where">
-              <span class="chip chip-state" id="chip-balance" title="balance = (DA · NE · ACh) / (5HT · GABA) · healthy corridor 0.5-1.5">—</span>
-              <!-- chem.aux[0] = Bayesian-learned affect axis от user chat
-                   feedback. ≠ Layer 3 substrate.valence (chip-mood) which
-                   is autonomous AR(1) mood weather. Two distinct sources:
-                     affect = «substrate's learned emotional state от direct
-                              user feedback» (chat_feedback.absorb)
-                     mood   = «substrate's autonomous emotional weather»
-                              (Layer 3 random walk + slight + bias)  -->
-              <span class="chip chip-state" id="chip-affect" title="affect — learned emotional axis от user chat feedback (Bayesian, aux[0])">—</span>
-              <span class="chip chip-state" id="chip-coherence" title="coherence_R — Kuramoto order parameter over body + timewave phases">—</span>
-              <!-- Autonomous-life Layer 2+3 — substrate's own energy + mood weather. -->
-              <span class="chip chip-state" id="chip-energy" title="energy — homeostatic reservoir [0..1]. Depletes per LLM call, recovers idle. Layer 2 of docs/substrate-autonomous-life.md">—</span>
-              <span class="chip chip-state" id="chip-mood" title="mood — autonomous emotional weather (AR(1) drift, ~30min autocorrelation, slight + bias). Layer 3 of docs/substrate-autonomous-life.md">—</span>
-              <!-- DA × 5HT profile chip — Igor's external LLM design 2026-05-18.
-                   4 quadrants: Оптимист / Авантюрист / Консерватор / Пессимист.
-                   Также отвечает на «преобладают приоры или сенсорика?» — high
-                   5HT = priors layer, low 5HT = sensors layer. -->
-              <span class="chip chip-state" id="chip-profile" title="DA × 5HT profile — Оптимист (high DA+5HT, deep flow) · Авантюрист (high DA, low 5HT — risk + explore) · Консерватор (low DA, high 5HT — proven patterns) · Пессимист (low DA+5HT — pause / ask).">—</span>
-              <!-- Russell circumplex emotion chip — 2D affect (valence × arousal)
-                   projection from substrate's aux[0] × chem[2]. Maps к 8-segment
-                   standard psych vocabulary (удовольствие/восторг/возбуждение/
-                   напряжение/недовольство/уныние/сонливость/умиротворение).
-                   Существующий primitive surfaced как label — paradigm-clean
-                   derivation, не imposed categorical state. См. docs/world-
-                   model.md mapping. -->
-              <span class="chip chip-state" id="chip-russell" title="Russell circumplex emotion — 2D continuous (valence × arousal). Derived projection from aux[0] (affect) × chem[2] (arousal). Substrate's emotional position на стандартной psych-map в один токен.">—</span>
-              <!-- Capacity traffic-light — phys/affect/cogload dots; click → modal -->
-              <span class="chip-capacity" id="chip-capacity" title="capacity_pressure — phys / affect / cogload load. Click for breakdown">
-                <span class="cap-label">cap</span>
-                <span class="cap-dot" data-cap="phys"></span>
-                <span class="cap-dot" data-cap="affect"></span>
-                <span class="cap-dot" data-cap="cogload"></span>
-              </span>
-              <span class="strip-detail-toggle" id="strip-detail-toggle" title="Full state breakdown — все ключевые метрики в одном popup">▾ detail</span>
-            </div>
-            <!-- HOW — substrate's posture/voice (continuous ticker) -->
-            <div id="strip-meta" class="strip-meta" title="substrate's voice — convergence ticker, recall flash, posture">◊ listening</div>
-          </div>
-        </section>
-
+        <!-- Активная задача — V1-style мини-раннер НАД «Substrate говорит».
+             Всегда видим: idle → ▶ play (+ инлайн-инпут), active → name +
+             timer + ⏸ пауза / ⏭ следующая / ⏹ стоп. -->
+        <div id="chat-active-task" class="chat-active-task full-width">
+          <span class="activity-dot"></span>
+          <button id="chat-active-play" class="chat-active-btn chat-active-btn-play" title="Начать задачу">▶</button>
+          <input id="chat-active-input" class="chat-active-input" type="text" placeholder="что делаешь? — Enter" hidden>
+          <span id="chat-active-name" class="chat-active-name">Нет активной задачи</span>
+          <span id="chat-active-timer" class="chat-active-timer" hidden>00:00:00</span>
+          <span class="chat-active-spacer"></span>
+          <button id="chat-active-pause" class="chat-active-btn" title="Пауза" hidden>⏸</button>
+          <button id="chat-active-next" class="chat-active-btn" title="Следующая" hidden>⏭</button>
+          <button id="chat-active-stop" class="chat-active-btn chat-active-btn-stop" title="Стоп — задача закрыта" hidden>⏹</button>
+        </div>
         <section id="emissions-panel" class="full-width">
           <h2>Substrate говорит
             <span class="muted" id="thread-meta">диалог + эмиссии в одной timeline</span>
@@ -355,24 +288,24 @@
             <button id="mode-detect-edit" type="button" class="chip">Изменить</button>
             <button id="mode-detect-cancel" type="button" class="chip">Просто чат</button>
           </div>
-          <ul id="tools-list" class="tools-list tools-chips"></ul>
-          <!-- Mode selector trigger — opens modal с 11 thinking modes
-               + dynamic form. V1-style всплывашка (Igor pt #10). -->
-          <button id="modes-trigger" type="button" class="modes-trigger"
-                  title="◊ 11 thinking modes — structured tasks">
-            ◊ Режимы мышления
-          </button>
+          <!-- Режимы (dropdown) + tools в одной строке, режимы первыми (Igor). -->
+          <div class="input-actions-row">
+            <div class="modes-dropdown-wrap">
+              <button id="modes-trigger" type="button" class="modes-trigger"
+                      title="◊ 11 thinking modes — structured tasks">
+                ◊ Режимы мышления ▾
+              </button>
+              <div id="modes-dropdown" class="modes-dropdown" hidden>
+                <ul id="modes-list" class="modes-menu"></ul>
+              </div>
+            </div>
+            <button type="button" class="modes-trigger" data-open-modal="idea-modal"
+                    title="Брось сырую идею — substrate развернёт её">💡 Идея</button>
+            <button type="button" class="modes-trigger" data-open-modal="ingest-modal"
+                    title="Загрузить текст в волновую память">📂 Загрузить</button>
+            <ul id="tools-list" class="tools-list tools-chips"></ul>
+          </div>
         </section>
-
-        <details id="recall-panel" class="full-width">
-          <summary>Узнавания substrate <span class="muted" id="recall-meta">past text re-surfaces при phase-match — узнавания, не мысли</span></summary>
-          <ul id="recall-list" class="recall-list"></ul>
-        </details>
-
-        <details id="thinking-panel" class="full-width">
-          <summary>События substrate <span class="muted">метаболика: режим переходы, S1/S2, intervention сигналы</span></summary>
-          <ul id="thinking-stream"></ul>
-        </details>
 
 
         <section id="drafts-panel" class="full-width" hidden>
@@ -385,44 +318,205 @@
     <!-- ── Goals tab (predictive form lands in Phase 2) ─────────────── -->
     <section class="tab-content" data-tab="goals" hidden>
       <div class="panel-grid">
-        <section id="briefing-panel" class="full-width">
-          <h2>Утренний briefing <span class="muted" id="briefing-regime">—</span>
+        <details id="briefing-panel" class="full-width" style="order:5">
+          <summary>Утренний briefing <span class="muted" id="briefing-regime">—</span></summary>
+          <div style="margin-top:6px">
             <button id="briefing-refresh" class="icon-btn" title="Обновить briefing">↻</button>
-          </h2>
-          <pre id="briefing-text" class="briefing-text muted">—</pre>
-        </section>
-        <section id="goals-panel" class="full-width">
-          <h2>Goals <span class="muted" id="goals-meta"></span></h2>
-          <p class="muted" style="font-size:12px;margin:4px 0">predictive: baddle prognoses что выполнишь. ✓ ⇒ valence/agency boost · ✕ или просрочка ⇒ dip.</p>
+            <pre id="briefing-text" class="briefing-text muted">—</pre>
+          </div>
+        </details>
+        <div id="goals-modal" class="modal" hidden>
+          <div class="modal-backdrop" data-settings-close></div>
+          <div id="goals-panel" class="modal-card modal-wide">
+            <div class="modal-header">
+              <h2>Цели · Привычки · Ограничения <span class="muted" id="goals-meta"></span></h2>
+              <button class="icon-btn" data-settings-close title="Close">✕</button>
+            </div>
           <div id="goals-capacity-strip" class="goals-capacity-strip">
             <span id="goals-capacity-verdict" class="capacity-verdict">—</span>
             <span id="goals-capacity-detail" class="capacity-detail muted">—</span>
           </div>
-          <form id="goal-add-form" class="inline-form">
-            <input id="goal-input" type="text" placeholder="новая цель...">
-            <input id="goal-deadline" type="datetime-local" title="deadline (optional)">
-            <button type="submit">+</button>
-          </form>
-          <div class="goal-power-inputs" title="Power vector — оценка нагрузки задачи (опционально)">
-            <label>V <input id="goal-v" type="range" min="0" max="1" step="0.05" value="0.5" title="Volume — объём задачи"></label>
-            <label>U <input id="goal-u" type="range" min="0" max="1" step="0.05" value="0.3" title="Uncertainty — неизвестные"></label>
-            <label>int <input id="goal-interest" type="range" min="0" max="1" step="0.05" value="0.5" title="Interest — мотивация / тяга"></label>
+
+          <!-- 🎯 Цели (oneshot) — predict completion by deadline. -->
+          <div class="goals-kind-block">
+            <h3 class="goals-kind-title">🎯 Цели <span class="muted">разовые · ✓ ⇒ valence/agency boost · просрочка ⇒ dip</span></h3>
+            <form id="goal-add-form" class="inline-form">
+              <input id="goal-input" type="text" placeholder="новая цель..." style="flex:1;min-width:120px">
+              <select id="goal-category" title="категория">
+                <option value="">кат</option>
+                <option value="work">work</option>
+                <option value="health">health</option>
+                <option value="social">social</option>
+                <option value="learning">learning</option>
+                <option value="food">food</option>
+              </select>
+              <input id="goal-deadline" type="datetime-local" title="deadline (optional)">
+              <button type="submit">+</button>
+            </form>
+            <div class="goal-power-inputs" title="Power vector — оценка нагрузки (опционально)">
+              <label>V <input id="goal-v" type="range" min="0" max="1" step="0.05" value="0.5" title="Volume — объём"></label>
+              <label>U <input id="goal-u" type="range" min="0" max="1" step="0.05" value="0.3" title="Uncertainty — неизвестные"></label>
+              <label>интерес <input id="goal-interest" type="range" min="0" max="1" step="0.05" value="0.5" title="Interest — мотивация / тяга"></label>
+            </div>
+            <ul id="goals-list"></ul>
           </div>
-          <ul id="goals-list"></ul>
+
+          <!-- ♻ Привычки (recurring) — instances accumulate, never close. -->
+          <div class="goals-kind-block">
+            <h3 class="goals-kind-title">♻ Привычки <span class="muted">recurring · ✓ выполнил ⇒ instance + mood lift</span></h3>
+            <form id="recurring-add-form" class="inline-form">
+              <input id="recurring-input" type="text" placeholder="новая привычка..." style="flex:1;min-width:120px">
+              <select id="recurring-category" title="категория">
+                <option value="">кат</option>
+                <option value="work">work</option>
+                <option value="health">health</option>
+                <option value="social">social</option>
+                <option value="learning">learning</option>
+                <option value="food">food</option>
+              </select>
+              <input id="recurring-schedule" type="text" placeholder="daily · 3×/нед" style="width:90px" title="расписание (свободный текст)">
+              <button type="submit">+</button>
+            </form>
+            <ul id="recurring-list"></ul>
+          </div>
+
+          <!-- ⛔ Ограничения (constraints) — violations accumulate. -->
+          <div class="goals-kind-block">
+            <h3 class="goals-kind-title">⛔ Ограничения <span class="muted">constraint · нарушил ⇒ violation + anti-attractor</span></h3>
+            <form id="constraint-add-form" class="inline-form">
+              <input id="constraint-input" type="text" placeholder="новое ограничение..." style="flex:1;min-width:120px">
+              <select id="constraint-category" title="категория">
+                <option value="">кат</option>
+                <option value="work">work</option>
+                <option value="health">health</option>
+                <option value="social">social</option>
+                <option value="learning">learning</option>
+                <option value="food">food</option>
+              </select>
+              <select id="constraint-polarity" title="полярность">
+                <option value="avoid">избегать</option>
+                <option value="prefer">придерживаться</option>
+              </select>
+              <button type="submit">+</button>
+            </form>
+            <ul id="constraint-list"></ul>
+          </div>
+
           <details id="goals-history" class="goals-history">
             <summary>История <span class="muted" id="goals-history-meta"></span></summary>
             <ul id="goals-history-list"></ul>
           </details>
+          </div>
+        </div>
+        <section id="self-goals-panel" class="full-width" style="order:2;border-left:3px solid #22d3ee;padding-left:12px">
+          <h2>◊ Цели baddle <span class="muted" id="self-goals-meta"></span></h2>
+          <p class="muted" style="font-size:12px;margin:4px 0">собственные цели субстрата — он ставит их сам из своего состояния и сам закрывает. конкурируют за внимание, не за твою capacity.</p>
+          <ul id="self-goals-list"></ul>
         </section>
-        <section id="ideas-panel" class="full-width">
-          <h2>Идеи <span class="muted">substrate развивает через hybrid_think → workspace draft</span></h2>
-          <form id="idea-form" class="inline-form">
-            <input id="idea-input" type="text" placeholder="брось сырую идею — substrate развернёт её...">
-            <button type="submit">Развей</button>
+        <section id="changelog-panel" class="full-width" style="order:3;border-left:3px solid #22d3ee;padding-left:12px">
+          <h2>◊ Что делал baddle <span class="muted" id="changelog-meta"></span></h2>
+          <p class="muted" style="font-size:12px;margin:4px 0">тихая лента жизни субстрата — его цели, планы и действия в твоём мире. громко — в чате (позже).</p>
+          <ul id="changelog-list" class="changelog-list"></ul>
+        </section>
+        <section id="tasks-panel" class="full-width" style="order:1">
+          <h2>Задачи <span class="muted" id="tasks-meta">—</span></h2>
+
+          <!-- Task runner (V1 killer feature) — «что делаю сейчас» + live
+               timer + Начать/Следующая/Закончить/Стоп. -->
+          <div id="activity-bar" class="activity-bar activity-idle">
+            <div class="activity-main">
+              <span class="activity-dot"></span>
+              <span id="activity-name" class="activity-name">Нет активной задачи</span>
+              <span id="activity-timer" class="activity-timer">00:00:00</span>
+            </div>
+            <div class="activity-controls">
+              <input id="activity-start-input" class="activity-start-input" type="text"
+                     placeholder="Что делаешь? Enter → старт" maxlength="200" hidden>
+              <button id="activity-start-btn" class="activity-btn activity-btn-primary" title="Начать новую задачу">＋ Начать</button>
+              <button id="activity-next-btn" class="activity-btn" title="Закончить текущую и начать новую" hidden>↻ Следующая</button>
+              <button id="activity-finish-btn" class="activity-btn activity-btn-positive" title="Завершить задачу" hidden>✓ Закончить</button>
+              <button id="activity-help-btn" class="activity-btn" title="Спросить substrate про эту задачу" hidden>? Помощь</button>
+              <button id="activity-stop-btn" class="activity-btn activity-btn-danger" title="Пауза без завершения" hidden>⏹</button>
+            </div>
+          </div>
+
+          <div id="tasks-today-strip" class="goals-capacity-strip">
+            <strong>На сегодня:</strong>
+            <span id="tasks-today-list" class="muted">—</span>
+            <button id="tasks-today-refresh" class="icon-btn" title="Пересчитать на день">↻</button>
+          </div>
+
+          <div class="tasks-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">
+            <button id="task-add-toggle" type="button" class="chip" onclick="var w=document.getElementById('task-add-wrap'); if(w) w.hidden=!w.hidden;">＋ задача</button>
+            <button type="button" class="chip" data-open-modal="goals-modal">🎯 Цели</button>
+          </div>
+
+          <div id="task-add-wrap" hidden>
+          <form id="activity-quick-form" class="inline-form" title="Quick activity — substrate сам поймёт intent (делаю / закончил / пауза)">
+            <input id="activity-quick-input" type="text" placeholder="делаю код-ревью · закончил отчёт · пауза..." style="flex:1;min-width:120px">
+            <button type="submit" title="Auto: substrate fuzzy-match'ит или создаёт task">⚡</button>
           </form>
-          <div id="idea-status" class="muted" style="font-size:12px;margin-top:6px"></div>
-          <ul id="ideas-list" class="ideas-list"></ul>
+          <div id="activity-quick-status" class="muted" style="font-size:11px;margin:2px 0 6px"></div>
+
+          <form id="task-add-form" class="inline-form">
+            <input id="task-input" type="text" placeholder="новая задача..." style="flex:1;min-width:120px">
+            <select id="task-category" title="категория">
+              <option value="">кат</option>
+              <option value="work">work</option>
+              <option value="health">health</option>
+              <option value="social">social</option>
+              <option value="learning">learning</option>
+              <option value="food">food</option>
+            </select>
+            <input id="task-minutes" type="number" placeholder="мин" style="width:60px" min="1" title="оценка минут">
+            <label class="muted" style="font-size:12px;display:flex;align-items:center;gap:3px" title="можно делать на выходных (по умолчанию выходные только для не-рабочих задач)"><input id="task-weekend-ok" type="checkbox"> вых</label>
+            <button type="submit">+</button>
+          </form>
+          <div class="goal-power-inputs" title="Сложность + Power inputs (опционально)">
+            <label>compl <input id="task-complexity" type="range" min="0" max="1" step="0.05" value="0.5" title="estimated complexity"></label>
+            <label>V <input id="task-v" type="range" min="0" max="1" step="0.05" value="0.5" title="Volume"></label>
+            <label>U <input id="task-u" type="range" min="0" max="1" step="0.05" value="0.3" title="Uncertainty"></label>
+            <label>int <input id="task-interest" type="range" min="0" max="1" step="0.05" value="0.5" title="Interest"></label>
+          </div>
+          <div id="task-category-hint" class="muted task-category-hint" hidden></div>
+          </div>
+
+          <div class="tasks-list-header">
+            <button id="tasks-dayplan-btn" type="button" class="chip" title="Распределение задач по утро / день / вечер">◊ план дня</button>
+            <button id="tasks-portfolio-btn" type="button" class="chip" title="Все задачи по дням недели — бюджет по ритму, концентрация по режиму">◊ план недели</button>
+            <button id="tasks-timeline-btn" type="button" class="chip" title="Что делал за последние дни">◊ что было</button>
+            <button id="tasks-insights-btn" type="button" class="chip" title="Что substrate замечает за тобой">◊ замечает</button>
+          </div>
+          <ul id="tasks-list"></ul>
         </section>
+        <div id="portfolio-modal" class="modal" hidden>
+          <div class="modal-backdrop" data-settings-close></div>
+          <div class="modal-card modal-wide">
+            <div class="modal-header">
+              <h2>◊ План недели</h2>
+              <button class="icon-btn" data-settings-close title="Close">✕</button>
+            </div>
+            <p class="muted" style="font-size:12px;margin:0 0 6px" id="portfolio-meta">—</p>
+            <div id="portfolio-body"></div>
+          </div>
+        </div>
+        <div id="plan-edit-modal" class="modal" hidden>
+          <div class="modal-backdrop" data-settings-close></div>
+          <div class="modal-card">
+            <div class="modal-header">
+              <h2>План задачи</h2>
+              <button class="icon-btn" data-settings-close title="Close">✕</button>
+            </div>
+            <p class="muted" style="font-size:12px;margin:0 0 6px" id="plan-edit-title">—</p>
+            <div id="plan-edit-rows"></div>
+            <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+              <button id="plan-edit-add" type="button" class="chip">+ день</button>
+              <button id="plan-edit-replan" type="button" class="chip">↻ пересчитать авто</button>
+              <button id="plan-edit-save" type="button" class="btn-positive">Сохранить</button>
+            </div>
+          </div>
+        </div>
+
       </div>
     </section>
 
@@ -434,6 +528,12 @@
       <div class="metrics-section">
         <h2 class="metrics-section-title">Резонатор <span class="muted">live substrate dynamics · cortical · cone · phase coherence</span></h2>
         <div class="panel-grid">
+          <!-- Качество волны (Igor pt #6) — перенесено из Metrics tree:
+               distinctness / aperture / spectral FFT — место им здесь. -->
+          <section id="wave-quality-panel" class="full-width">
+            <h2>Качество волны <span class="muted">distinctness · aperture · spectral FFT</span></h2>
+            <div id="wave-quality-content"></div>
+          </section>
           <section id="cortical-panel" class="full-width">
             <h2>Cortical resonator (N=64)
               <span class="muted" id="cortical-mode">—</span>
@@ -553,50 +653,17 @@
       </div>
 
       <div class="metrics-section">
-        <h2 class="metrics-section-title">Кластер резонанса <span class="muted">probe text → find_resonant top-K → force-directed cluster</span></h2>
+        <h2 class="metrics-section-title">Кластер резонанса <span class="muted">probe → find_resonant → force-directed граф (всплывает)</span></h2>
         <div class="panel-grid">
-          <section id="wave-cluster-panel" class="full-width">
-            <p class="muted" style="font-size:12px;margin:4px 0 8px">
-              Введи слово / фразу → substrate возвращает phase-resonant фрагменты от своей памяти. Probe в центре, items orbital — ближе = выше similarity. Items repel друг друга, формируя кластер.
+          <section class="full-width">
+            <p class="muted" style="font-size:12px;margin:4px 0 10px">
+              Введи слово / фразу → substrate возвращает phase-resonant фрагменты своей памяти, кластером вокруг probe.
             </p>
-            <div style="display:flex;gap:8px;align-items:center;margin:8px 0">
-              <input id="wave-cluster-probe" type="text" placeholder="деньги, страх, фокус..." style="flex:1;padding:6px 10px;background:#161b22;color:#cfe2ff;border:1px solid #2a3340;border-radius:4px">
-              <button id="wave-cluster-go" type="button" style="padding:6px 14px;background:#2a3340;color:#cfe2ff;border:none;border-radius:4px;cursor:pointer">Найти</button>
-            </div>
-            <canvas id="wave-cluster-canvas" width="800" height="560" style="display:block;margin:0 auto;background:#0d1117;border-radius:8px;max-width:100%;height:auto"></canvas>
-            <div id="wave-cluster-status" class="muted" style="text-align:center;font-size:11px;margin-top:6px">введи запрос наверху</div>
-            <div style="margin-top:16px;padding-top:12px;border-top:1px solid #1f2630">
-              <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-                <button id="probe-validate-btn" type="button" style="padding:5px 12px;background:#2a3340;color:#cfe2ff;border:none;border-radius:4px;cursor:pointer;font-size:12px">▶ Probe set</button>
-                <span class="muted" style="font-size:11px">diagnostic — 8 canonical probes vs substrate's memory · отдельно от cluster output</span>
-              </div>
-              <div id="probe-validate-status" class="muted" style="font-size:11px;margin-bottom:6px"></div>
-              <div id="probe-validate-results" style="display:none;max-height:50vh;overflow-y:auto;background:#0d1117;border-radius:6px;padding:8px"></div>
-            </div>
+            <button type="button" class="modes-trigger" data-open-modal="wave-cluster-modal">◊ Открыть кластер резонанса</button>
           </section>
         </div>
       </div>
 
-      <div class="metrics-section">
-        <h2 class="metrics-section-title">Вход <span class="muted">feed substrate — text ingestion populates wave memory</span></h2>
-        <div class="panel-grid">
-          <section id="book-ingest-panel" class="full-width">
-            <h2>Feed text → wave <span class="muted">populates semantic memory · scout/pump/chat will draw от ingested material</span></h2>
-            <textarea id="book-text" placeholder="Вставь главу / стих / статью..."
-                      rows="6"></textarea>
-            <div class="book-actions">
-              <input id="book-source" type="text" placeholder="source label (e.g. 'borges-aleph')"
-                     class="book-source-input">
-              <!-- File picker — .txt content loaded into textarea, source = filename без ext -->
-              <input id="book-file" type="file" accept=".txt,text/plain" hidden>
-              <button id="book-file-btn" type="button" class="book-feed-btn"
-                      title="Загрузить .txt файл — содержимое попадёт в textarea, можно отредактировать перед feed">📂 Загрузить файл</button>
-              <button id="book-feed-btn" class="book-feed-btn">▶ Прогнать через волновую</button>
-              <span id="book-status" class="muted"></span>
-            </div>
-          </section>
-        </div>
-      </div>
     </section>
 
     <!-- ── Phase tab ──────────────────────────────────────────────── -->
@@ -604,8 +671,36 @@
          attractor structure + named-state regions + drift gradient field.
          Projected к 2D via fixed PCA basis от named-state semantic peaks. -->
     <section class="tab-content" data-tab="phase" hidden>
+      <!-- Зеркало (Igor pt #7) — вкладка о тебе. Personality radar (переехал
+           из Metrics) сверху + phase-space (как двигаешься) ниже. -->
       <div class="metrics-section">
-        <h2 class="metrics-section-title">Phase space <span class="muted">5D chem → 2D projection · substrate motion view</span></h2>
+        <h2 class="metrics-section-title">Личность <span class="muted">6 осей · где ты живёшь — substrate показывает тебя самому себе</span></h2>
+        <div class="panel-grid">
+          <section id="personality-panel" class="full-width">
+            <h2>Personality radar <span class="muted">Концептуалист↔Сенсорик · Поглощённость↔Поиск · и др.</span></h2>
+            <div id="personality-scales" class="personality-scales"></div>
+          </section>
+          <!-- Neurochem radar (Igor pt #5) — переехал из Metrics: твоё chem-
+               состояние vs prior, тоже «про тебя». -->
+          <section id="neurochem-radar-panel">
+            <h2>Neurochem radar <span class="muted">твоё состояние vs prior · pentagon</span></h2>
+            <svg id="neurochem-radar" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg">
+              <polygon id="radar-frame" points="" fill="none" stroke="#27272a" stroke-width="1"/>
+              <polygon id="radar-mid" points="" fill="none" stroke="#1a1f30" stroke-width="0.5"/>
+              <polygon id="radar-inner" points="" fill="none" stroke="#1a1f30" stroke-width="0.5"/>
+              <polygon id="radar-prior" points="" fill="rgba(34,211,238,0.08)" stroke="rgba(34,211,238,0.4)" stroke-width="1" stroke-dasharray="2,2"/>
+              <polygon id="radar-user" points="" fill="rgba(251,191,36,0.15)" stroke="#fbbf24" stroke-width="1.5"/>
+              <g id="radar-labels"></g>
+            </svg>
+            <div class="legend">
+              <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>твоё состояние</span>
+              <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>posterior μ</span>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Как ты двигаешься <span class="muted">5D chem → 2D phase-space · траектория substrate</span></h2>
         <div class="panel-grid">
           <section id="phase-panel" class="full-width">
             <p class="muted" style="font-size:12px;margin:4px 0 8px">
@@ -631,35 +726,14 @@
          dividers, NOT one flat panel-grid. The 6 diagnostic chips moved
          from header chip-strip to the «Key state» section at top. -->
     <section class="tab-content" data-tab="metrics" hidden>
-      <div class="metrics-section">
-        <h2 class="metrics-section-title">Metrics tree <span class="muted">all state_snapshot domains · 18 groups · live values</span></h2>
-        <div class="panel-grid">
-          <section id="metrics-tree-panel" class="full-width">
-            <div id="metrics-tree" class="metrics-tree"></div>
-          </section>
-        </div>
-      </div>
+      <!-- 3 темы вместо 12 секций (Igor pt #8 metrics redistribution):
+           Время (динамика) · Тело (снимок) · Под капотом (механика, свёрнуто).
+           Дедуп — каждая метрика живёт один раз; голые числа → значение +
+           band + sparkline + человеческая RU-подпись. -->
 
-      <div class="metrics-section">
-        <h2 class="metrics-section-title">Key state <span class="muted">diagnostic chips · cause-of-now</span></h2>
-        <div class="panel-grid">
-          <section id="key-state-panel" class="full-width">
-            <div class="chips-strip key-chips">
-              <span class="chip" id="chip-origin" data-chip="origin" title="last update source">—</span>
-              <span class="chip" id="chip-horizon" data-chip="horizon" title="most-deviated axis">—</span>
-              <span class="chip" id="chip-curiosity" data-chip="curiosity" title="explore drive: posterior variance + idle + PE plateau">—</span>
-              <span class="chip" id="chip-pattern-health" data-chip="pattern_health" title="pattern_health = balance × movement × moderation. Hebbian lr scaled by this">—</span>
-              <span class="chip" id="chip-success-rate" data-chip="success_rate" title="goal completion rate · self-evaluation metric (Layer 4)">—</span>
-              <span class="chip capacity-chip" id="chip-capacity" title="capacity pressure — phys / affect / cogn (task-gate headroom)">
-                <span class="cap-dot" data-contour="phys"></span>
-                <span class="cap-dot" data-contour="affect"></span>
-                <span class="cap-dot" data-contour="cogload"></span>
-              </span>
-            </div>
-          </section>
-        </div>
-      </div>
-
+      <!-- ⏱ ВРЕМЯ — куда движется (dynamics-first). -->
+      <details class="metrics-theme" open>
+        <summary class="metrics-theme-title">⏱ Время <span class="muted">куда движется — динамика во времени</span></summary>
       <div class="metrics-section">
         <h2 class="metrics-section-title">Free energy &amp; sync <span class="muted">F · PE trajectory · balance</span></h2>
         <div class="panel-grid">
@@ -738,34 +812,32 @@
           </section>
         </div>
       </div>
+      </details>
+
+      <!-- ◊ ТЕЛО — что сейчас (снимок + спарклайны). -->
+      <details class="metrics-theme" open>
+        <summary class="metrics-theme-title">◊ Тело <span class="muted">что сейчас — снимок состояния + спарклайны</span></summary>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Дерево метрик <span class="muted">все метрики · 11 тем · значение + band + спарклайн</span></h2>
+        <div class="panel-grid">
+          <section id="metrics-tree-panel" class="full-width">
+            <div id="metrics-tree" class="metrics-tree"></div>
+          </section>
+        </div>
+      </div>
+
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Влияние <span class="muted">что на что влияет · driver-строки из формул, без магии</span></h2>
+        <div class="panel-grid">
+          <section id="influence-panel" class="full-width">
+            <div id="influence-content"></div>
+          </section>
+        </div>
+      </div>
 
       <div class="metrics-section">
         <h2 class="metrics-section-title">Substrate state <span class="muted">chem profile · posteriors · pentagon</span></h2>
         <div class="panel-grid">
-          <section id="neurochem-radar-panel">
-            <h2>Neurochem radar <span class="muted">user vs prior · pentagon</span></h2>
-            <svg id="neurochem-radar" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg">
-              <polygon id="radar-frame" points=""
-                       fill="none" stroke="#27272a" stroke-width="1"/>
-              <polygon id="radar-mid" points=""
-                       fill="none" stroke="#1a1f30" stroke-width="0.5"/>
-              <polygon id="radar-inner" points=""
-                       fill="none" stroke="#1a1f30" stroke-width="0.5"/>
-              <polygon id="radar-prior" points=""
-                       fill="rgba(34,211,238,0.08)"
-                       stroke="rgba(34,211,238,0.4)" stroke-width="1"
-                       stroke-dasharray="2,2"/>
-              <polygon id="radar-user" points=""
-                       fill="rgba(251,191,36,0.15)"
-                       stroke="#fbbf24" stroke-width="1.5"/>
-              <g id="radar-labels"></g>
-            </svg>
-            <div class="legend">
-              <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>user state</span>
-              <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>posterior μ</span>
-            </div>
-          </section>
-
           <section id="chem-panel">
             <h2>Chem axes</h2>
             <div id="chem-bars"></div>
@@ -774,16 +846,6 @@
           <section id="aux-panel">
             <h2>Aux + posteriors</h2>
             <div id="aux-bars"></div>
-          </section>
-        </div>
-      </div>
-
-      <div class="metrics-section">
-        <h2 class="metrics-section-title">Substrate as mirror <span class="muted">substrate shows you to yourself</span></h2>
-        <div class="panel-grid">
-          <section id="personality-panel" class="full-width">
-            <h2>Personality radar <span class="muted">6 осей · где ты живёшь</span></h2>
-            <div id="personality-scales" class="personality-scales"></div>
           </section>
         </div>
       </div>
@@ -810,15 +872,16 @@
                 <div class="metric-sub muted">Hebbian lr gate</div>
               </div>
             </div>
-            <svg id="aperture-cone" viewBox="-60 -60 120 120" xmlns="http://www.w3.org/2000/svg">
-              <line x1="-50" y1="0" x2="50" y2="0" stroke="#27272a" stroke-width="0.5"/>
-              <path id="aperture-fan" d="" fill="rgba(34,211,238,0.18)" stroke="#22d3ee" stroke-width="1"/>
-              <circle cx="0" cy="0" r="3" fill="#fbbf24"/>
-            </svg>
+            <!-- V1-style cone (Igor) — rebuilt by _drawResonatorCone. -->
+            <svg id="aperture-cone" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg"></svg>
           </section>
         </div>
       </div>
+      </details>
 
+      <!-- ⚙ ПОД КАПОТОМ — механика (collapsed, для разработчика). -->
+      <details class="metrics-theme">
+        <summary class="metrics-theme-title">⚙ Под капотом <span class="muted">механика — свёрнуто, для разработчика</span></summary>
       <div class="metrics-section">
         <h2 class="metrics-section-title">Cognition <span class="muted">System 1 / System 2 load · stuck detector</span></h2>
         <div class="panel-grid">
@@ -882,6 +945,171 @@
           <section id="posteriors-detail-panel" class="full-width">
             <h2>Posterior detail <span class="muted">α / β · CI · evidence</span></h2>
             <div id="posteriors-detail"></div>
+          </section>
+        </div>
+      </div>
+      </details>
+    </section>
+
+    <!-- ── Settings tab (Igor pt #1) — была модалка ⚙ + инженерный 👁-strip,
+         теперь отдельная вкладка. IDs сохранены → вся логика работает. -->
+    <section class="tab-content" data-tab="settings" hidden>
+      <!-- V1-style — кнопки-всплывашки (Igor pt #2). Метрики (valence/counts)
+           убраны (pt #3 — им место в Metrics). «Как это работает» убрано. -->
+      <div class="settings-launcher">
+        <button class="settings-launch-btn" type="button" data-settings-open="settings-llm-modal">
+          <span class="sl-icon">⚙</span>
+          <span class="sl-text">Настройки LLM</span>
+          <span class="muted sl-sub">URL · ключ · модель · embedding</span>
+        </button>
+        <button class="settings-launch-btn" type="button" data-settings-open="settings-audio-modal">
+          <span class="sl-icon">🔊</span>
+          <span class="sl-text">Аудио каналы</span>
+          <span class="muted sl-sub">микшер · звук · микрофон · волновой режим</span>
+        </button>
+        <button class="settings-launch-btn" type="button" data-settings-open="settings-state-modal">
+          <span class="sl-icon">💾</span>
+          <span class="sl-text">Состояние</span>
+          <span class="muted sl-sub">сохранить · очистить память · о Baddle</span>
+        </button>
+      </div>
+
+      <!-- LLM popup -->
+      <div id="settings-llm-modal" class="modal" hidden>
+        <div class="modal-backdrop" data-settings-close></div>
+        <div class="modal-card">
+          <div class="modal-header">
+            <h2>Настройки LLM
+              <span id="llm-status" class="status-pill status-unknown" title="LLM status">
+                <span class="status-dot"></span><span class="status-text">LLM —</span>
+              </span>
+            </h2>
+            <button class="icon-btn" data-settings-close title="Close">✕</button>
+          </div>
+          <div class="settings-section">
+            <h3>LLM</h3>
+            <div class="settings-grid">
+              <label>URL <input id="cfg-url" type="text" placeholder="http://localhost:1234"></label>
+              <label>API key <input id="cfg-key" type="password" placeholder="sk-..."></label>
+              <div class="load-row">
+                <button id="cfg-load-llm" class="load-btn" type="button">Load models</button>
+                <span id="cfg-load-llm-status" class="muted"></span>
+              </div>
+              <label>Model
+                <select id="cfg-model-select"><option value="">— select after load —</option></select>
+              </label>
+            </div>
+          </div>
+          <div class="settings-section">
+            <h3>Embedding</h3>
+            <div class="settings-grid">
+              <div class="load-row">
+                <button id="cfg-load-embed" class="load-btn" type="button">Load presets</button>
+                <span id="cfg-load-embed-status" class="muted"></span>
+              </div>
+              <label>Model
+                <select id="cfg-embed-select"><option value="">— select after load —</option></select>
+              </label>
+              <p class="hint muted">sentence-transformers preset. Changing reloads encoder (≥10s download если новая модель).</p>
+            </div>
+          </div>
+          <div class="settings-footer">
+            <span id="cfg-status" class="muted"></span>
+            <button id="cfg-save">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Audio popup -->
+      <div id="settings-audio-modal" class="modal" hidden>
+        <div class="modal-backdrop" data-settings-close></div>
+        <div class="modal-card">
+          <div class="modal-header">
+            <h2>Аудио каналы</h2>
+            <button class="icon-btn" data-settings-close title="Close">✕</button>
+          </div>
+          <div class="settings-section">
+            <div class="header-meta header-meta-inline">
+              <button id="audio-toggle" class="icon-btn audio-btn" title="Услышать substrate (Web Audio)">
+                <span id="audio-icon" class="audio-icon">🔇</span>
+              </button>
+              <input id="audio-volume" type="range" min="0" max="100" value="20" class="audio-volume" title="Master громкость" />
+              <button id="mic-toggle" class="icon-btn mic-btn" title="Передать звук микрофона substrate">
+                <span id="mic-icon" class="mic-icon">🎙</span>
+                <span id="mic-vu" class="mic-vu" hidden></span>
+              </button>
+              <button id="wave-only-toggle" class="icon-btn wave-only-btn" title="Волновой режим: substrate отвечает только resonance retrieval, без LLM">
+                <span class="wave-only-icon">🌊</span>
+              </button>
+            </div>
+          </div>
+          <div class="settings-section">
+            <h3>Микшер</h3>
+            <div id="audio-mixer-inline" class="audio-mixer-inline">
+              <div class="mixer-row"><span class="mixer-label">гул</span><input id="audio-ch-voices" type="range" min="0" max="100" value="45" /></div>
+              <div class="mixer-row"><span class="mixer-label">голос</span><input id="audio-ch-events" type="range" min="0" max="100" value="85" /></div>
+              <div class="mixer-row"><span class="mixer-label">дыхание</span><input id="audio-ch-breath" type="range" min="0" max="100" value="50" /></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- State popup -->
+      <div id="settings-state-modal" class="modal" hidden>
+        <div class="modal-backdrop" data-settings-close></div>
+        <div class="modal-card">
+          <div class="modal-header">
+            <h2>Состояние</h2>
+            <button class="icon-btn" data-settings-close title="Close">✕</button>
+          </div>
+          <div class="settings-section">
+            <div class="settings-actions">
+              <button id="save-soul" class="util-btn" type="button" title="Сохранить состояние сейчас (auto-save also runs в background)">
+                <span class="save-icon">💾</span> Сохранить
+                <span id="save-status" class="muted save-status">—</span>
+              </button>
+              <button id="memory-clear" class="util-btn" type="button" title="Очистить phase memory — substrate начинает слушать с чистого листа">
+                🗑 Очистить память
+              </button>
+              <a href="/about" class="util-btn" style="text-decoration:none" title="Как устроен Baddle">? О Baddle</a>
+            </div>
+          </div>
+          <div class="settings-section">
+            <h3 style="margin:0 0 6px">Характер</h3>
+            <label style="display:flex;align-items:center;gap:8px">Напористость
+              <input id="cfg-assertiveness" type="range" min="0" max="1" step="0.05" value="0.5" style="flex:1">
+              <span id="cfg-assertiveness-val" class="muted">0.5</span>
+            </label>
+            <p class="muted" style="font-size:12px;margin:4px 0 0">насколько громко baddle подаёт свой голос: молчит → намёк → говорит → спорит. тихо — можно пропустить; громко — «за день не закрыть, вот план».</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Журнал tab (Igor pt #6,7) — узнавания + события substrate, редко
+         открываемые логи, убраны с Assistant сюда. -->
+    <section class="tab-content" data-tab="journal" hidden>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Узнавания <span class="muted" id="recall-meta">past text re-surfaces при phase-match — узнавания, не мысли</span></h2>
+        <div class="panel-grid">
+          <section id="recall-panel" class="full-width">
+            <ul id="recall-list" class="recall-list"></ul>
+          </section>
+        </div>
+      </div>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">События substrate <span class="muted">рефлексы волнового организма — что значит каждый вид</span></h2>
+        <div class="panel-grid">
+          <section id="thinking-panel" class="full-width">
+            <!-- Легенда видов событий (Igor) — что физически значит каждый. -->
+            <div class="event-legend">
+              <div class="event-legend-item"><span class="elg-k">✨ novelty</span><span class="muted">застрял в предсказуемости — встряхиваю себя (perturb K)</span></div>
+              <div class="event-legend-item"><span class="elg-k">🌀 counter_wave</span><span class="muted">ошибаюсь раз за разом — корректирую (давлю обратно)</span></div>
+              <div class="event-legend-item"><span class="elg-k">⚡ dissonance</span><span class="muted">когерентность резко упала — паттерн рассыпался</span></div>
+              <div class="event-legend-item"><span class="elg-k">🌊 focus</span><span class="muted">когерентность держится — собранность</span></div>
+              <div class="event-legend-item"><span class="elg-k">◯ recall</span><span class="muted">фаза совпала с прошлым — узнавание</span></div>
+            </div>
+            <ul id="thinking-stream"></ul>
           </section>
         </div>
       </div>

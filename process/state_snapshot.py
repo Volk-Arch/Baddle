@@ -373,6 +373,14 @@ def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
                 "init": round(_INIT[name], 4),
                 "delta": round(delta, 4),
             }
+    # auto_life_trajectory (metrics audit B) — energy/mood/valence over
+    # last N tick_history entries. Point estimates above + trend here.
+    traj = list(rt._tick_history)[-60:]
+    trajectory = {
+        "energy": [round(float(h.get("energy", 0.0)), 3) for h in traj],
+        "mood": [round(float(h.get("mood", 0.0)), 3) for h in traj],
+        "valence": [round(float(h.get("valence", 0.0)), 3) for h in traj],
+    } if traj else {"energy": [], "mood": [], "valence": []}
     return {
         "autonomous_life": {
             "energy": round(float(rt.substrate.energy), 4),
@@ -382,7 +390,157 @@ def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
             "russell": russell_emotion(rt.loop.state),
             "couplings": couplings_out,
         },
+        "auto_life_trajectory": trajectory,
     }
+
+
+# ── Metrics audit B — UI-helpful projections (2026-05-20) ───────────────
+
+
+def _coupling_shifts(rt: "Runtime", ctx: dict) -> dict:
+    """Top-5 most-shifted couplings от biology_init baseline — substrate's
+    «learning footprint» одним списком. Walks the whole Hopfield w matrix
+    (off-diagonal), diffs против а fresh biology_init, ranks by |delta|.
+
+    Companion-paradigm: literal surface of what Hebbian actually moved
+    через substrate's lived experience, не the hardcoded 4-pair subset in
+    autonomous_life.
+    """
+    import numpy as np
+    from core.couplings import CouplingMatrix
+    from core.state_vector import AUX_AXES, CHEM_AXES
+    cw = rt.substrate.couplings.w
+    try:
+        baseline = CouplingMatrix.biology_init(n_units=cw.shape[0]).w
+    except Exception:
+        return {"coupling_top_shifts": []}
+    # Axis labels by index (chem 5 + aux 3 + body cos/sin).
+    names = list(CHEM_AXES) + list(AUX_AXES)
+
+    def _label(idx: int) -> str:
+        return names[idx] if idx < len(names) else f"body{idx - len(names)}"
+
+    diff = cw - baseline
+    n = cw.shape[0]
+    shifts = []
+    for i in range(n):
+        for j in range(n):
+            if i == j:
+                continue
+            d = float(diff[i, j])
+            if abs(d) < 1e-4:
+                continue
+            shifts.append((abs(d), i, j, d))
+    shifts.sort(key=lambda x: -x[0])
+    top = []
+    for _absd, i, j, d in shifts[:5]:
+        top.append({
+            "pair": f"{_label(i)}→{_label(j)}",
+            "delta": round(d, 4),
+            "direction": "strengthened" if d > 0 else "weakened",
+            "value": round(float(cw[i, j]), 4),
+        })
+    return {"coupling_top_shifts": top}
+
+
+def _chem_motion(rt: "Runtime", ctx: dict) -> dict:
+    """Chem-trajectory bbox — how much substrate moved recently in 5D chem
+    space. Reads `_chem_trajectory` (wall-ts, chem[5]) over last window;
+    reports per-axis span + total path length + net displacement.
+
+    Per audit ADD «how much substrate moved last N min». High span =
+    substrate exploring; near-zero = settled / stuck.
+    """
+    import numpy as np
+    from core.state_vector import CHEM_AXES
+    traj = list(rt._chem_trajectory)[-300:]  # last ~300 samples
+    if len(traj) < 2:
+        return {"chem_trajectory_bbox": None}
+    chems = np.asarray([c for _ts, c in traj], dtype=float)  # (N, 5)
+    span = (chems.max(axis=0) - chems.min(axis=0))
+    # Path length — sum of consecutive L2 steps.
+    steps = np.linalg.norm(np.diff(chems, axis=0), axis=1)
+    path_len = float(steps.sum())
+    net = float(np.linalg.norm(chems[-1] - chems[0]))
+    return {
+        "chem_trajectory_bbox": {
+            "span": {ax: round(float(span[i]), 4) for i, ax in enumerate(CHEM_AXES)},
+            "span_peak": round(float(span.max()), 4),
+            "path_length": round(path_len, 4),
+            "net_displacement": round(net, 4),
+            "samples": len(traj),
+        },
+    }
+
+
+def _memory_stats(rt: "Runtime", ctx: dict) -> dict:
+    """Phase-memory health + recent recall resonance — per audit ADD.
+
+    phase_memory_stats: total snapshots · per-source breakdown ·
+    recall_rate (recall events / recent window).
+    recent_recall_resonance: top similarities of recent recall events
+    («what's currently resonating»).
+    """
+    pm = rt.substrate.phase_memory
+    total = len(pm)
+    by_source: dict[str, int] = {}
+    try:
+        for snap in pm._snapshots:
+            src = str((snap.context or {}).get("source", "unknown")) or "unknown"
+            by_source[src] = by_source.get(src, 0) + 1
+    except Exception:
+        pass
+    # Recall events from recent buffer + their similarities.
+    recalls = [
+        e for e in rt._recent_events
+        if e.get("kind") == "recall" and e.get("similarity") is not None
+    ]
+    resonance = sorted(
+        (
+            {"text": (e.get("text") or "")[:80],
+             "similarity": round(float(e["similarity"]), 3),
+             "source": e.get("source", "")}
+            for e in recalls
+        ),
+        key=lambda x: -x["similarity"],
+    )[:5]
+    return {
+        "phase_memory_stats": {
+            "total": total,
+            "by_source": by_source,
+            "recent_recalls": len(recalls),
+        },
+        "recent_recall_resonance": resonance,
+    }
+
+
+def _recent_thoughts(rt: "Runtime", ctx: dict) -> dict:
+    """Last 5 substrate-generated graph nodes (scout / pump / REM / idea /
+    meta_reflection) — «what substrate generated unprompted». Per audit ADD.
+
+    Surfaces substrate's autonomous output stream alongside metrics —
+    visible «inner life» one list. Filters к autonomous node types,
+    newest-first by created_at.
+    """
+    _AUTO_TYPES = {
+        "scout", "pump", "rem", "idea", "meta_reflection",
+        "spontaneous", "wave_response", "synth",
+    }
+    out = []
+    for n in reversed(rt.graph.nodes):
+        if n.scope != "graph":
+            continue
+        if n.type not in _AUTO_TYPES:
+            continue
+        out.append({
+            "type": n.type,
+            "text": (n.text or "")[:100],
+            "topic": n.topic or "",
+            "created_at": n.created_at,
+        })
+        if len(out) >= 5:
+            break
+    return {"recent_thoughts": out}
 
 
 def _spectral_body(rt: "Runtime", ctx: dict) -> dict:
@@ -467,6 +625,10 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _cortical,
     _clock,
     _autonomous_life,
+    _coupling_shifts,
+    _chem_motion,
+    _memory_stats,
+    _recent_thoughts,
     _spectral_body,
     _spectral_cortical,
     _text_encoder,

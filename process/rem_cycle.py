@@ -38,6 +38,7 @@ from core.suppression_posterior import HALF_SATURATED, MOSTLY_SATURATED
 REM_COOLDOWN_HOURS = 24.0
 REM_TARGET_HOUR = 3.0  # 3am — middle of typical sleep window
 REM_TRIGGER_HOUR_WINDOW = 1.5  # ±h window around target
+REST_REM_WINDOW_GAIN = 2.0     # active recovery goal widens the nap window
 
 REM_EMO_MAX_PUMPS = 3
 REM_EMO_CONFIDENCE_FLOOR = HALF_SATURATED  # «node confident enough к pump»
@@ -332,8 +333,18 @@ def maybe_run(rt: "Any") -> None:  # noqa: F821 — Runtime-typed at runtime
     """
     from process.pump import pump_node as pump_fn
     try:
+        # Cheap cooldown pre-gate so self-goals are read at most once a day.
+        if rt.loop.ts - rt._last_rem_run_ts < REM_COOLDOWN_HOURS * 3600.0:
+            return
+        # An active recovery goal widens the REM window — when run-down the
+        # substrate naps a little more readily (still 24h-gated, still circadian
+        # nighttime, just a wider band). Favours the restful consolidation cycle.
+        from process.self_goals import behaviour_bias
+        rest = bool(behaviour_bias(rt).get("rest", False))
+        window = REM_TRIGGER_HOUR_WINDOW * (REST_REM_WINDOW_GAIN if rest else 1.0)
         if not should_run_rem(
             rt.substrate.timewaves, rt._last_rem_run_ts, rt.loop.ts,
+            window_hours=window,
         ):
             return
         rt._last_rem_summary = run_rem_cycle(

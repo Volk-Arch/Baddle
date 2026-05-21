@@ -16,6 +16,10 @@ from typing import Any, Optional
 from adapters.hrv_simulator import HRVSimulator
 from adapters.text import TextEncoder
 from core.action_log import ActionLog
+from core.category_calibration import CategoryCalibration
+from core.category_readiness import CategoryReadiness
+from core.daily_chem_log import DailyChemLog
+from core.event_compressor import EventCompressor
 from core.char_encoder import CharEncoder
 from core.diffusion_dynamics import total_inhibition
 from core.main_loop import MainLoop
@@ -143,9 +147,38 @@ class Runtime:
         # of graph; persisted in the bundle. Markov bigrams + episodic K-NN
         # for policy analysis. См. core/action_log.py.
         self.action_log = ActionLog()
+        # Per-category calibration (Chunk 5b) — substrate's learned priors
+        # для estimation accuracy / contour distribution / overrun rate.
+        # Three keyed namespaces persisted в bundle. Absorbed on task
+        # complete (Chunk 5c wiring); queried by select / suggest / match.
+        self.category_calibration = CategoryCalibration()
+        # Per-category fuzzy readiness (paradigm decision #4 V1 port) —
+        # «substrate ready для work-cat right now?» based on Sugeno-style
+        # formula over chem axes + KDE over observed chem-during-completion.
+        # Sibling к CategoryCalibration (output side); this is input side.
+        self.category_readiness = CategoryReadiness()
+        # Daily chem aggregates (Chunk 12) — substrate's «week trend» source.
+        # Sampled every _daily_chem_sample_every_n_ticks (default 50) on
+        # Runtime.tick, finalized at midnight rollover. Persisted в bundle.
+        self.daily_chem_log = DailyChemLog()
+        self._daily_chem_sample_every_n_ticks = 50
+        # Event compressor (cold tier) — folds evicted _recent_events +
+        # _recent_interventions into per-day summaries for week+ retention.
+        self.event_compressor = EventCompressor()
+        # Goal-driven mood modulation recompute interval (paradigm decision
+        # #3) — walks graph nodes так каждые 100 ticks достаточно.
+        self._goal_mood_recompute_every_n_ticks = 100
+        # Self-goal loop interval (process/self_goals) — substrate sets +
+        # resolves its OWN goals. Walks graph nodes; internal cooldowns make
+        # the actual set rare, so every ~600 ticks (~2min @ 5Hz) is plenty.
+        self._self_goal_check_every_n_ticks = 600
         # Mood-recovery cooldown counter (process/mood_recovery.py).
         # Transient; не persisted.
         self._last_mood_recovery_tick: int = -10**9
+        # Welcome-back delta detector (Chunk 10c) — wall-clock ts of last
+        # user-initiated activity (chat / activity router). Build_state_prefix
+        # surfaces «absence delta» когда gap ≥ 6h. Persisted.
+        self._last_user_activity_ts: float = 0.0
         self.text_encoder = TextEncoder()  # lazy model load
         self.counter_wave = CounterWaveLayer()
         self.dispatcher = Dispatcher(graph=self.graph)
@@ -258,6 +291,10 @@ class Runtime:
         self._tick_paused: bool = False
         self.tick_interval_seconds: float = 0.2  # 5 Hz default
         self._recent_events: list = []
+        # Hot history of ALL emitted events (everything _emit_event sends, not
+        # just wave events) — the change-log + emission feed read this. SSE is
+        # transient; this is the queryable buffer. Bounded; oldest drop.
+        self._emitted_events: deque = deque(maxlen=200)
         self._recent_interventions: list = []
         # Per-tick origin sample for the DMN↔TPN bias axis (radar B). Bounded
         # rolling window — at the 5 Hz default tick rate, 300 samples ≈ 60 s.
@@ -279,6 +316,10 @@ class Runtime:
         # + 5 chem axes. maxlen 9000 ≈ 30 min @ 5 Hz tick rate. Transient —
         # restart resets, акceptable для replay-recent demo.
         self._chem_trajectory: deque = deque(maxlen=9000)
+        # Rolling (valence, energy) samples (one per _sample_daily_chem) so the
+        # self-goal drives self-normalize against baddle's OWN distribution
+        # rather than a fixed scale. Rebuilt after reload like the viz buffers.
+        self._drive_history: deque = deque(maxlen=1000)
         # Cortical mean-phase rolling buffer для PLV pairs (workstream b.3).
         # Circular mean of cortical_resonator.phases per tick; PLV пары
         # breath↔cortical / hr↔cortical / breath↔hr computed в snapshot.
@@ -401,6 +442,11 @@ class Runtime:
             "soul": self.substrate.to_dict(),
             "graph": self.graph.to_dict(),
             "action_log": self.action_log.to_dict(),
+            "category_calibration": self.category_calibration.to_dict(),
+            "category_readiness": self.category_readiness.to_dict(),
+            "daily_chem_log": self.daily_chem_log.to_dict(),
+            "event_compressor": self.event_compressor.to_dict(),
+            "last_user_activity_ts": float(self._last_user_activity_ts),
             "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
             "char_encoder": self.char_encoder.to_dict(),
             "loop": {
@@ -483,6 +529,24 @@ class Runtime:
         # Action log — no external refs, safe to reassign. Older bundles
         # без the key load с an empty log (forward-compatible default).
         self.action_log = ActionLog.from_dict(data.get("action_log", {}))
+        self.category_calibration = CategoryCalibration.from_dict(
+            data.get("category_calibration", {})
+        )
+        self.category_readiness = CategoryReadiness.from_dict(
+            data.get("category_readiness", {})
+        )
+        self.daily_chem_log = DailyChemLog.from_dict(
+            data.get("daily_chem_log", {})
+        )
+        self.event_compressor = EventCompressor.from_dict(
+            data.get("event_compressor", {})
+        )
+        try:
+            self._last_user_activity_ts = float(
+                data.get("last_user_activity_ts") or 0.0,
+            )
+        except (TypeError, ValueError):
+            self._last_user_activity_ts = 0.0
         self.hrv_surprise_tracker = HrvSurpriseTracker.from_dict(
             data.get("hrv_surprise_tracker", {})
         )
@@ -539,6 +603,10 @@ class Runtime:
         self.graph = ActionGraph()
         self.graph.phase_stamper = self._stamp_substrate_context
         self.action_log = ActionLog()
+        self.category_calibration = CategoryCalibration()
+        self.category_readiness = CategoryReadiness()
+        self.daily_chem_log = DailyChemLog()
+        self.event_compressor = EventCompressor()
         self.hrv_surprise_tracker = HrvSurpriseTracker()
         # focus_residue retired 2026-05-18.
         self._last_hrv_snapshot_ts = -float("inf")
@@ -551,6 +619,7 @@ class Runtime:
         self.dispatcher.graph = self.graph
         # Clear transient buffers
         self._recent_events.clear()
+        self._emitted_events.clear()
         self._recent_interventions.clear()
         self._active_sessions.clear()
         self._tick_history.clear()
@@ -558,6 +627,7 @@ class Runtime:
         self._posterior_history.clear()
         self._body_buffer.clear()
         self._chem_trajectory.clear()
+        self._drive_history.clear()
         self._cortical_mean_phase_buffer.clear()
         self._last_collapse_ts = None
         self._last_collapse_summary = {}
@@ -813,10 +883,80 @@ class Runtime:
             # — substrate's current phase pulls relevant past content.
             from process.curiosity import maybe_scout
             from process.idea_pool import maybe_cultivate_autonomous
+            from process.introspection import (
+                maybe_evening_briefing,
+                maybe_reflect_on_4f_patterns,
+                maybe_reflect_on_habits,
+            )
             from process.wave_search import maybe_wave_search
             maybe_scout(self)
             maybe_cultivate_autonomous(self)
             maybe_wave_search(self)
+            # 4F journal — periodic «substrate notices its own patterns»
+            # writing meta_reflection node. Internal 6h interval + 5-event
+            # threshold + LLM/energy gates keep это rare.
+            maybe_reflect_on_4f_patterns(self)
+            # Habit journal — substrate notices completion cadence
+            # (weekday × hour-of-day). 24h interval + 15-completion + 30%
+            # share gates so it surfaces только real patterns.
+            maybe_reflect_on_habits(self)
+            # Evening briefing — once per evening the substrate recaps the day
+            # «что за день» от своей прожитой траектории (DailyChemLog +
+            # event_compressor), tone by mood; writes a reflection node + posts
+            # it to chat (voice-gated). Generalizes the old low-day journal.
+            maybe_evening_briefing(self)
+            # Daily chem aggregate sample (Chunk 12) — every Nth tick
+            # push chem + energy + valence + balance к ringbuffer. Rollover
+            # at midnight automatic.
+            if (self.loop.tick_count
+                    % self._daily_chem_sample_every_n_ticks == 0):
+                try:
+                    self._sample_daily_chem()
+                except Exception:
+                    pass
+            # Layer 3 valence bias modulation от goals state (paradigm
+            # decision #3 V1 goal/task port — substrate's autonomous mood
+            # drifts с backlog pressure / deadline urgency / recent lifts).
+            # Recompute every Nth tick — projection over graph is cheap но
+            # walking N tasks every tick wasteful.
+            if (self.loop.tick_count
+                    % self._goal_mood_recompute_every_n_ticks == 0):
+                try:
+                    self._update_goal_mood_modulation()
+                except Exception:
+                    pass
+            # End-of-day satisfaction check — fires once per local day in
+            # evening hours if enough goals resolved AND substrate не
+            # frustrated. Direct positive valence absorb.
+            try:
+                from process.goals import maybe_end_of_day_satisfaction
+                maybe_end_of_day_satisfaction(self)
+            except Exception:
+                pass
+            # Self-goal loop (process/self_goals) — substrate sets + resolves
+            # its OWN goals from character-weighted drives. Resolve first
+            # (close yesterday's), then maybe set a new one. Internal
+            # cooldown/cap keep setting rare.
+            if (self.loop.tick_count
+                    % self._self_goal_check_every_n_ticks == 0):
+                try:
+                    from process.self_goals import (
+                        maybe_act_for_user,
+                        maybe_resolve_own_goals,
+                        maybe_set_own_goal,
+                    )
+                    maybe_resolve_own_goals(self)
+                    maybe_set_own_goal(self)
+                    # Assertiveness step 2 — baddle acts in the user's world
+                    # (reversible) when it senses depletion. Gated by
+                    # assertiveness (silent → out of your world).
+                    maybe_act_for_user(self)
+                    # Morning briefing — once per morning, posted to chat
+                    # (rules-based; gated by window + once/day + voice).
+                    from process.briefings import maybe_morning_briefing
+                    maybe_morning_briefing(self)
+                except Exception:
+                    pass
 
             # HRV simulator (если enabled) — pushes RR events до tick
             self.hrv_sim.tick(self.loop.ts)
@@ -1008,6 +1148,11 @@ class Runtime:
                 "pe": pe_mag,
                 "valence": float(self.loop.state.aux[0]),
                 "F": F,
+                # Autonomous-life Layers 2+3 — для auto_life_trajectory
+                # projection (metrics audit B). energy = reservoir,
+                # mood = Layer 3 AR(1) weather (distinct от aux[0] affect).
+                "energy": float(getattr(self.substrate, "energy", 0.5)),
+                "mood": float(getattr(self.substrate, "valence", 0.0)),
             })
             # Body rolling buffer для FFT lens (workstream b spectral).
             self._body_buffer.append(
@@ -1045,10 +1190,23 @@ class Runtime:
                         for name, p in self.substrate.posteriors.items()
                     },
                 })
+            # Two-tier event history (event_compressor) — fold evicted hot-
+            # buffer entries into per-day cold summaries before dropping, so
+            # week+ history survives. Fold-date = wall-clock at eviction.
             if len(self._recent_events) > 100:
+                evicted = self._recent_events[:-100]
                 self._recent_events = self._recent_events[-100:]
+                try:
+                    self.event_compressor.fold_events(evicted)
+                except Exception:
+                    pass
             if len(self._recent_interventions) > 50:
+                evicted_itv = self._recent_interventions[:-50]
                 self._recent_interventions = self._recent_interventions[-50:]
+                try:
+                    self.event_compressor.fold_interventions(evicted_itv)
+                except Exception:
+                    pass
 
             # Periodic spontaneous recall check — emit event if fires.
             # Avoids frontend 2s polling. Cadence ~2s at 5Hz tick rate
@@ -1124,21 +1282,29 @@ class Runtime:
         """Confirm goal completion. α++ + posterior nudge + Layer 4 outcome
         Hebbian (substrate reinforces state pattern at completion).
 
-        Emits SSE 'outcome' intervention event с reason='goal_complete'
-        для UI surfacing.
+        Task-style RPE binding (Chunk 6) — same multi-source path used by
+        complete_task. Goal carries а Beta(α, β) belief = baddle's
+        prediction, so expected_success defaults к belief mean when no
+        explicit override. Positive RPE = no action (Hebbian already
+        runs); negative → anti-attractor + streak + introspection.
         """
-        from process.goals import complete_goal as _complete
+        from process.goals import complete_goal as _complete, goal_belief
+        node = self.graph.get_node(goal_id)
+        # Snapshot expected BEFORE complete bumps α (else expected = post-
+        # completion belief, defeating prediction-error semantic).
+        if node is not None and node.type == "goal":
+            belief = goal_belief(node)
+            node.extras.setdefault("expected_success", belief["mean"])
         ok = _complete(
             self.graph, goal_id,
             substrate=self.substrate, state=self.loop.state,
         )
         if ok:
-            # Phase 3e — the task's cogload cost leaves cognitive residue
-            # (closes the capacity loop). _complete recorded realized_cost.
-            # focus_residue retired 2026-05-18 — task carry-over когда V1
-            # goal/task port lands will live как projection over goals
-            # history, не stored scalar bumped here. Goal-complete event
-            # still emits (intervention below).
+            self._attribute_task_rpe(node, "complete")
+            try:
+                self.daily_chem_log.record_completion()
+            except Exception:
+                pass
             self._emit_event("intervention", {
                 "intervention_kind": "outcome_complete",
                 "urgency": 0.5,
@@ -1161,10 +1327,58 @@ class Runtime:
         """Mark goal missed. β++ + negative posterior nudge + Layer 4
         force-disrupt (Layer 3 force_fire — exploration boost через
         perturb_K + counter_wave). NO outcome Hebbian (per spec).
+
+        Task-style RPE binding (Chunk 6) — miss = actual 0.0; combined
+        с belief-derived expected_success drives anti-attractor learning.
         """
-        from process.goals import miss_goal as _miss
+        from process.goals import goal_belief, miss_goal as _miss
+        node = self.graph.get_node(goal_id)
+        if node is not None and node.type == "goal":
+            belief = goal_belief(node)
+            node.extras.setdefault("expected_success", belief["mean"])
         ok = _miss(self.graph, goal_id, substrate=self.substrate)
         if ok:
+            self._attribute_task_rpe(node, "abandon")  # miss = abandon-shape outcome
+            self._fire_outcome_miss_disruption(goal_id)
+        return ok
+
+    def record_goal_instance(self, goal_id: int) -> bool:
+        """Recurring goal kept («сделал привычку»). Increment instance +
+        positive substrate delta + outcome Hebbian + DA-side RPE. SSE emit.
+        """
+        from process.goals import record_instance as _instance
+        ok = _instance(
+            self.graph, goal_id,
+            substrate=self.substrate, state=self.loop.state,
+        )
+        if ok:
+            node = self.graph.get_node(goal_id)
+            # Habit kept = positive outcome → task-style RPE (expected from
+            # belief, actual 1.0).
+            if node is not None:
+                node.extras.setdefault("expected_success", 0.7)
+                self._attribute_task_rpe(node, "complete")
+            self._emit_event("intervention", {
+                "intervention_kind": "outcome_complete",
+                "urgency": 0.3,
+                "loop_ts": float(self.loop.ts),
+                "source": "outcome",
+                "reason": "habit_instance",
+                "goal_id": goal_id,
+            })
+        return ok
+
+    def record_goal_violation(self, goal_id: int) -> bool:
+        """Constraint goal violated («нарушил границу»). Increment violation
+        + negative substrate delta + anti-attractor RPE + Layer 4 disrupt.
+        """
+        from process.goals import record_violation as _violation
+        node = self.graph.get_node(goal_id)
+        ok = _violation(self.graph, goal_id, substrate=self.substrate)
+        if ok:
+            if node is not None:
+                node.extras.setdefault("expected_success", 0.7)
+                self._attribute_task_rpe(node, "abandon")  # violation = neg outcome
             self._fire_outcome_miss_disruption(goal_id)
         return ok
 
@@ -1218,15 +1432,27 @@ class Runtime:
     def _capacity_pressure(self) -> dict[str, float]:
         """Live per-contour capacity pressure — `capacity_pressure`
         projection fed substrate's posteriors + HRV coherence + cognition
-        pressure (user-initiated S2 rolling window). focus_residue
-        retired 2026-05-18 — see core/state_metrics.py."""
+        pressure (user-initiated S2 rolling window + goals/tasks carry-
+        over projection — replaces retired focus_residue scalar).
+
+        cogload contour combines:
+          - cognition_load.system2_pressure (rolling LLM-window load)
+          - goals_carry_over (recently-completed work's cogload, time-
+            weighted decay) — pure projection over realized_cost records.
+        Whichever is higher drives the gate.
+        """
+        import time as _time
+        from process.goals import goals_carry_over
         hrv = self._latest_hrv()
+        s2 = self.cognition_load.system2_pressure(self.loop.ts)
+        # done_ts на goal/task is wall-clock (datetime.now ISO) — carry-over
+        # must compare against wall-clock now. loop.ts is simulation time.
+        carry = goals_carry_over(self.graph, now_ts=_time.time())
+        cogload_input = max(s2, carry)
         return capacity_pressure(
             self.substrate.posteriors,
             hrv_coherence=hrv.get("hrv_coherence"),
-            cognition_pressure=self.cognition_load.system2_pressure(
-                self.loop.ts,
-            ),
+            cognition_pressure=cogload_input,
         )
 
     def _smoothed_named_state_proximities(self) -> dict[str, float]:
@@ -1324,6 +1550,514 @@ class Runtime:
             "strain": strain,
             "bucket": bucket,
         }
+
+    # ── Tasks (V1 goal/task port — Chunk 3) ──────────────────────────────
+
+    def complete_task(self, task_id: int) -> bool:
+        """User confirmed task done. Four things land:
+          - realized_cost recorded on the node (process.tasks)
+          - per-category calibration absorbed (Chunk 5c)
+          - 4F attribution if substrate under stress (Chunk 5e — fight)
+          - SSE intervention event emitted
+        """
+        from process.tasks import complete_task as _complete, get_task
+        ok = _complete(
+            self.graph, task_id,
+            substrate=self.substrate, state=self.loop.state,
+        )
+        if ok:
+            node = get_task(self.graph, task_id)
+            self._absorb_task_calibration(node)
+            self._attribute_4f("complete", task_id)
+            self._attribute_task_rpe(node, "complete")
+            try:
+                self.daily_chem_log.record_completion()
+            except Exception:
+                pass
+            self._emit_event("intervention", {
+                "intervention_kind": "outcome_complete",
+                "urgency": 0.4,
+                "loop_ts": float(self.loop.ts),
+                "source": "outcome",
+                "reason": "task_complete",
+                "task_id": task_id,
+            })
+            self._recent_interventions.append({
+                "ts": self.loop.ts,
+                "kind": "outcome_complete",
+                "urgency": 0.4,
+                "reason": "task_complete",
+                "source": "outcome",
+                "task_id": task_id,
+            })
+        return ok
+
+    def abandon_task(self, task_id: int, reason: str | None = None) -> bool:
+        """User abandoned task. Calibration absorb skipped (abandon = «не
+        подходит» signal, not «дольше чем ожидал»). 4F attribution fires
+        if substrate under stress (Chunk 5e — flight pattern).
+        """
+        from process.tasks import abandon_task as _abandon, get_task
+        ok = _abandon(
+            self.graph, task_id, reason=reason, substrate=self.substrate,
+        )
+        if ok:
+            self._attribute_4f("abandon", task_id)
+            # Abandon = actual 0.0 vs expected 0.7 → strong negative RPE,
+            # substrate's biology learns «избегать» через anti-attractor.
+            node = get_task(self.graph, task_id)
+            self._attribute_task_rpe(node, "abandon")
+        return ok
+
+    def touch_task(self, task_id: int) -> bool:
+        """User paused task с touched_today flag. If the task was ALREADY
+        touched_today before this call (repeat pause без progress) AND
+        substrate under stress → 4F freeze attribution. Otherwise no-op
+        beyond the lifecycle state change.
+        """
+        from process.tasks import get_task, touch_task as _touch
+        node = get_task(self.graph, task_id)
+        was_touched = bool(node and node.extras.get("touched_today"))
+        ok = _touch(self.graph, task_id)
+        if ok and was_touched:
+            # Second touch без progress between → freeze pattern.
+            self._attribute_4f("touch_no_progress", task_id)
+        return ok
+
+    # Stress signal threshold — when sum of overload + burnout proximities
+    # crosses this, the substrate is in а stressed config + task outcomes
+    # get tagged как fight/flight/freeze patterns. 0.4 ≈ half-overload OR
+    # half-burnout (loose enough к catch real distress, tight enough so
+    # green/yellow operating doesn't trigger).
+    _4F_STRESS_THRESHOLD = 0.4
+
+    def _attribute_task_rpe(
+        self, node: "Any", outcome: str,
+    ) -> float | None:
+        """Multi-source RPE — task outcome feeds the same hybrid_think
+        machinery (Chunk 6).
+
+        outcome ∈ {"complete", "abandon"}. Computes:
+            expected = node.extras.get("expected_success", 0.7)
+            actual   = 1.0 if completed by deadline (or no deadline)
+                       0.5 if completed late
+                       0.0 if abandoned
+            rpe = actual − expected
+
+        Negative RPE drives substrate's biology через existing primitives
+        (same as cognitive_engine.hybrid_think) — paradigm-pure:
+          - posteriors[axis].absorb(state.chem[i]) per axis → anti-attractor
+            pushes chem AWAY от failed configuration next time similar task.
+            No magic numbers; kernel-bank saturation handles weight.
+          - substrate.negative_rpe_streak counter ramps. ≥3 → frustrated
+            event fires for UI surfacing.
+          - introspection.maybe_reflect_on_outcome fires single LLM call
+            writing meta_reflection graph node (substrate's «what I'd do
+            differently» memory — retrieved through standard RAG next time).
+
+        Positive RPE = no action — Hebbian couplings (per-tick) already
+        reinforce the successful state pattern structurally.
+
+        Returns the RPE value or None if node missing.
+        """
+        if node is None:
+            return None
+        import time as _time
+        expected = float(node.extras.get("expected_success", 0.7))
+        if outcome == "abandon":
+            actual = 0.0
+        else:
+            deadline = node.extras.get("deadline_ts")
+            if deadline is None:
+                actual = 1.0
+            else:
+                try:
+                    actual = 1.0 if _time.time() <= float(deadline) else 0.5
+                except (TypeError, ValueError):
+                    actual = 1.0
+        rpe = actual - expected
+
+        if rpe <= -0.05:
+            from core.state_vector import CHEM_AXES
+            state = self.loop.state
+            for i, axis in enumerate(CHEM_AXES):
+                p = self.substrate.posteriors.get(axis)
+                if p is None:
+                    continue
+                try:
+                    p.absorb(float(state.chem[i]))
+                except Exception:
+                    pass
+            if hasattr(self.substrate, "negative_rpe_streak"):
+                self.substrate.negative_rpe_streak += 1
+            streak = getattr(self.substrate, "negative_rpe_streak", 0)
+            if streak >= 3:
+                try:
+                    self._emit_event("substrate_frustrated", {
+                        "streak": streak,
+                        "last_rpe": round(rpe, 4),
+                        "source": "task_outcome",
+                        "suggestion": (
+                            "Серотонин падает — несколько task outcomes "
+                            "ниже ожидаемого подряд. Пересмотри scope или "
+                            "уменьши volume."
+                        ),
+                    })
+                except Exception:
+                    pass
+            try:
+                from process.introspection import maybe_reflect_on_outcome
+                maybe_reflect_on_outcome(
+                    self,
+                    query=(node.text or "")[:200],
+                    mode_id=f"task_{outcome}",
+                    rpe=rpe,
+                    final_confidence=actual,
+                )
+            except Exception:
+                pass
+        elif rpe > 0.05 and hasattr(self.substrate, "negative_rpe_streak"):
+            self.substrate.negative_rpe_streak = 0
+
+        try:
+            self._emit_event("intervention", {
+                "intervention_kind": "task_rpe",
+                "urgency": 0.3,
+                "loop_ts": float(self.loop.ts),
+                "source": "outcome",
+                "reason": f"task_{outcome}",
+                "task_id": getattr(node, "id", None),
+                "rpe": round(rpe, 4),
+                "expected": expected,
+                "actual": actual,
+            })
+        except Exception:
+            pass
+        return rpe
+
+    def _4f_under_stress(self) -> tuple[bool, float, str | None]:
+        """Returns (is_stressed, severity, dominant_named_state). Stress =
+        named_state proximity к overload OR burnout above threshold, OR
+        sync_regime ∈ {PROTECT, REST} (substrate defending / resting)."""
+        try:
+            prox = self._smoothed_named_state_proximities()
+        except Exception:
+            prox = {}
+        overload = float(prox.get("overload", 0.0))
+        burnout = float(prox.get("burnout", 0.0))
+        severity = max(overload, burnout)
+        regime = getattr(self, "_last_sync_regime", "FLOW")
+        stressed = (
+            severity >= self._4F_STRESS_THRESHOLD
+            or regime in ("PROTECT", "REST")
+        )
+        dominant = (
+            "burnout" if burnout >= overload and burnout > 0 else
+            "overload" if overload > 0 else None
+        )
+        return stressed, severity, dominant
+
+    def _attribute_4f(self, action: str, task_id: int) -> str | None:
+        """Tag а task outcome action with the appropriate 4F response if
+        the substrate is under stress.
+
+          action="complete"           under stress → "fight"  (push through)
+          action="abandon"            under stress → "flight" (escape)
+          action="touch_no_progress"  under stress → "freeze" (return without progress)
+
+        flight + freeze trigger valence anti-attractor absorb — substrate
+        learns «when stressed AND that pattern fires, avoid similar config».
+        fight = positive outcome under load → Hebbian (от complete_task) и
+        action_log entry alone reinforce structurally; no extra push.
+
+        Action_log gets а tagged entry с current phase signature regardless.
+        SSE intervention event emitted для UI surfacing. Returns the 4F
+        label (fight/flight/freeze) or None if not stressed.
+        """
+        stressed, severity, dominant = self._4f_under_stress()
+        if not stressed:
+            return None
+        label_map = {
+            "complete": "fight",
+            "abandon": "flight",
+            "touch_no_progress": "freeze",
+        }
+        label = label_map.get(action)
+        if label is None:
+            return None
+
+        # action_log entry — phase signature stamps the moment.
+        try:
+            phases = self.substrate.timewaves.phases() if hasattr(
+                self.substrate, "timewaves",
+            ) else None
+            self.action_log.record(
+                tick=self.loop.tick_count,
+                ts=self.loop.ts,
+                action=f"4f_{label}",
+                phase_signature=phases,
+                sync_regime=getattr(self, "_last_sync_regime", "FLOW"),
+                pattern_health=float(
+                    getattr(self, "_last_pattern_health", 1.0)
+                ),
+            )
+        except Exception:
+            pass
+
+        # Anti-attractor absorb on flight/freeze — substrate's valence
+        # posterior pulls AWAY от current chem state when stress + give-up
+        # co-occur. No magic chem number — biology-emergent via existing
+        # kernel-bank.
+        if label in ("flight", "freeze"):
+            try:
+                valence_p = self.substrate.posteriors.get("valence")
+                if valence_p is not None:
+                    # Pull valence target to 0.3 (low — substrate notes
+                    # «this config preceded retreat»). The kernel bank
+                    # accumulates these — repeated flight/freeze в similar
+                    # config strengthens the avoidance.
+                    valence_p.absorb(0.3)
+            except Exception:
+                pass
+
+        # SSE event for UI — companion notes the pattern, doesn't ping user.
+        try:
+            self._emit_event("intervention", {
+                "intervention_kind": "4f_attribution",
+                "urgency": 0.3,
+                "loop_ts": float(self.loop.ts),
+                "source": "4f",
+                "reason": f"4f_{label}",
+                "task_id": task_id,
+                "severity": severity,
+                "dominant": dominant,
+            })
+        except Exception:
+            pass
+        return label
+
+    def _absorb_task_calibration(self, node: "Any") -> None:
+        """Feed per-category posteriors после а completion event.
+
+        Three signals:
+          - estimation_ratio = (accumulated_minutes / base_minutes), absorbed
+            if both > 0. Welford log-space accumulator.
+          - contours = realized_cost vector normalized к distribution,
+            absorbed via EMA. Skipped if all-zero (unestimated task).
+          - overrun_rate per (category, bucket), where bucket = current
+            peak-pressure band от task_match.state_bucket. EMA toward
+            True if ratio ≥ OVERRUN_RATIO.
+
+        No-op if node missing or calibration unavailable (defensive).
+        """
+        if node is None:
+            return
+        cal = getattr(self, "category_calibration", None)
+        if cal is None:
+            return
+        from core.category_calibration import overrun_from_ratio
+        from process.task_match import state_bucket
+        cat = node.extras.get("category")
+
+        # Estimation ratio + overrun — both need actual + estimated minutes.
+        accum_sec = float(node.extras.get("accumulated_seconds") or 0.0)
+        base_min_raw = node.extras.get("base_minutes")
+        ratio: float | None = None
+        if accum_sec > 0.0 and base_min_raw is not None:
+            try:
+                base_min = float(base_min_raw)
+                if base_min > 0:
+                    ratio = (accum_sec / 60.0) / base_min
+            except (TypeError, ValueError):
+                ratio = None
+        if ratio is not None and ratio > 0:
+            cal.absorb_estimation_ratio(cat, ratio)
+            # Overrun keyed by current capacity bucket (substrate's load
+            # at completion time — overrun-prone slots emerge naturally).
+            try:
+                pressure = self._smoothed_capacity_pressure()
+                bucket = state_bucket(pressure)
+            except Exception:
+                bucket = None
+            cal.absorb_overrun(cat, bucket, overrun_from_ratio(ratio))
+
+        # Contour distribution — normalize realized_cost к а distribution.
+        rc = node.extras.get("realized_cost")
+        if isinstance(rc, dict):
+            cal.absorb_contours(cat, rc)
+
+        # Per-category readiness (paradigm decision #4) — absorb current
+        # chem state as «substrate was ready для this cat» evidence.
+        # Canonical-cats only (formula must exist) — skip silently otherwise.
+        readiness = getattr(self, "category_readiness", None)
+        if readiness is not None and cat is not None:
+            try:
+                readiness.absorb(cat, self.loop.state.chem)
+            except Exception:
+                pass
+
+    def task_capacity_check_for_task(self, task_id: int) -> dict[str, Any]:
+        """Capacity verdict для a task node — same shape as
+        `task_capacity_check` (goal), но gated by task.type. Tasks without
+        Power inputs return `ok: True, unestimated: True` so UI знает чтобы
+        prompt estimate.
+
+        Surfaces `effective_minutes` (Chunk 5d) когда task has base_minutes
+        — fatigue multiplier × per-category mean_ratio.
+        """
+        from process.task_match import (
+            cognitive_strain_warning,
+            effective_duration_minutes,
+            state_bucket,
+        )
+        from process.task_power import can_take_task, estimate_task_cost
+        node = self.graph.get_node(task_id)
+        if node is None or node.type != "task":
+            return {"ok": False, "error": "not a task node"}
+        if "V" not in node.extras:
+            return {"ok": True, "unestimated": True}
+        cost = estimate_task_cost(node)
+        pressure = self._smoothed_capacity_pressure()
+        regime = self._last_sync_regime
+        ok, blocking = can_take_task(cost, pressure, regime)
+        ns_prox = self._smoothed_named_state_proximities()
+        strain = cognitive_strain_warning(cost, pressure, ns_prox)
+        bucket = state_bucket(pressure)
+        # effective_minutes уважает per-cat estimation ratio (Chunk 5d).
+        category = node.extras.get("category")
+        ratio_mean: float | None = None
+        cal = getattr(self, "category_calibration", None)
+        if cal is not None and category is not None:
+            stats = cal.estimation_ratio_stats(category)
+            if stats is not None:
+                ratio_mean = float(stats["mean_ratio"])
+        eff_min = effective_duration_minutes(
+            node.extras.get("base_minutes"),
+            cost, pressure, ns_prox,
+            category_ratio_mean=ratio_mean,
+        )
+        # Per-category readiness (paradigm decision #4) — substrate's
+        # «am I в right chem state для this cat?». Falls back к 0 for
+        # non-canonical / missing category.
+        readiness_val: float | None = None
+        readiness = getattr(self, "category_readiness", None)
+        if readiness is not None and category is not None:
+            try:
+                readiness_val = readiness.readiness(category, self.loop.state.chem)
+            except Exception:
+                readiness_val = None
+        return {
+            "ok": ok,
+            "blocking_contour": blocking,
+            "cost": cost,
+            "pressure": pressure,
+            "sync_regime": regime,
+            "strain": strain,
+            "bucket": bucket,
+            "effective_minutes": eff_min,
+            "category_ratio_mean": ratio_mean,
+            "category_readiness": readiness_val,
+        }
+
+    def _task_complexity_bias(self) -> dict[str, float]:
+        """Per-category multiplier for daily-selection complexity gate.
+
+        Two sources compose:
+          - `category_recovery_load` (Chunk 5a) — recently-completed categories
+            get bonus → их tasks fall below gate first.
+          - `CategoryCalibration.overrun_rate` (Chunk 5d) — categories with
+            high historical overrun under the CURRENT bucket get additional
+            bonus → «under high-pressure these usually take longer» learning.
+
+        Returns `{category: 1.0 + recovery_w + overrun_bonus}`. Categories
+        unseen by both sources default к 1.0 в caller.
+        """
+        import time as _time
+        from process.task_match import state_bucket
+        from process.tasks import category_recovery_load
+        load = category_recovery_load(self.graph, now_ts=_time.time())
+        bias = {cat: 1.0 + w for cat, w in load.items()}
+        cal = getattr(self, "category_calibration", None)
+        if cal is not None:
+            try:
+                bucket = state_bucket(self._smoothed_capacity_pressure())
+            except Exception:
+                bucket = None
+            if bucket is not None:
+                # Overrun rate ∈ [0, 1] → bonus up к +0.5 of complexity gate.
+                # Compounds с recovery_load.
+                for (cat, b), rate in cal.overrun.items():
+                    if b != bucket:
+                        continue
+                    bias[cat] = bias.get(cat, 1.0) + 0.5 * float(rate)
+        return bias
+
+    def suggest_task_power(
+        self, text: str, category: str | None = None,
+    ) -> dict[str, Any]:
+        """LLM-classified Power inputs (V/U + covers/violates) for an add-task
+        UI flow. interest + contours fall back на substrate posteriors /
+        median-person prior (Chunk 5 surfaces real per-category posteriors).
+
+        Returns `{ok, V?, U?, reason?, covers?, violates?, interest, contours,
+        llm_ok}`. Best-effort — LLM unreachable returns the substrate /
+        prior fallback without V/U fields.
+        """
+        from process.llm_task_power import classify_power_inputs
+        from process.goals import list_goals
+        from process.task_power import DEFAULT_CONTOURS, DEFAULT_INTEREST
+
+        # Collect active goals — slim payload для LLM prompt.
+        open_goals: list[dict] = []
+        try:
+            for g in list_goals(self.graph, status="active", limit=50):
+                open_goals.append({
+                    "id": g.id,
+                    "text": g.text,
+                })
+        except Exception:
+            pass
+
+        llm = classify_power_inputs(
+            self, text, category=category,
+            goals=open_goals or None,
+        )
+
+        # interest stays median-prior (no per-cat interest namespace —
+        # SuppressionPosterior valence kernel already learns from
+        # chat_feedback / goals для overall mood, не per-cat motivation).
+        interest_val = DEFAULT_INTEREST
+        # contours — per-cat EMA от CategoryCalibration (Chunk 5d); falls
+        # back к median-person prior когда the category has no completions.
+        cal = getattr(self, "category_calibration", None)
+        if cal is not None and category is not None:
+            contours = cal.contour_distribution(category, prior=DEFAULT_CONTOURS)
+        else:
+            contours = dict(DEFAULT_CONTOURS)
+
+        out: dict[str, Any] = {
+            "ok": True,
+            "interest": interest_val,
+            "contours": contours,
+            "llm_ok": llm is not None,
+        }
+        # Per-cat estimation calibration hint (если known) — UI surfaces
+        # «обычно у тебя X-задачи занимают 1.3× оценки».
+        if cal is not None and category is not None:
+            stats = cal.estimation_ratio_stats(category)
+            if stats is not None:
+                out["estimation_ratio_mean"] = stats["mean_ratio"]
+                out["estimation_ratio_count"] = stats["count"]
+        if llm is not None:
+            out["V"] = llm["V"]
+            out["U"] = llm["U"]
+            if llm.get("reason"):
+                out["reason"] = llm["reason"]
+            if "covers" in llm:
+                out["covers"] = llm["covers"]
+            if "violates" in llm:
+                out["violates"] = llm["violates"]
+        return out
 
     def morning_briefing(self) -> dict[str, Any]:
         """Regime-driven morning briefing (Phase 3f) — which active goals
@@ -1837,6 +2571,46 @@ class Runtime:
         from process.chat_feedback import submit_feedback
         return submit_feedback(self, node_id, rating, note)
 
+    def _update_goal_mood_modulation(self) -> None:
+        """Recompute valence bias modulation — goal-state drag/lift (paradigm
+        decision #3 V1 port) PLUS attention coupling (user neglect →
+        understimulation → real mood dip, so «baddle просел из-за тебя» is
+        mechanical not narrative). Writes к substrate.valence_bias_modulation;
+        main_loop reads на next step_valence call."""
+        import time as _time
+        from process.goals import goal_mood_modulation
+        from process.self_goals import understimulation_offset
+        try:
+            mod = goal_mood_modulation(self.graph, now_ts=_time.time())
+            mod += understimulation_offset(self)
+            self.substrate.valence_bias_modulation = mod
+        except Exception:
+            self.substrate.valence_bias_modulation = 0.0
+
+    def _sample_daily_chem(self) -> None:
+        """Snapshot current chem axes / energy / valence / balance к daily
+        ringbuffer (Chunk 12). Called every Nth tick. Rollover automatic."""
+        from core.projections import balance as balance_fn
+        state = self.loop.state
+        self.daily_chem_log.record_sample(
+            chem=state.chem,
+            energy=float(getattr(self.substrate, "energy", 0.5)),
+            valence=float(getattr(self.substrate, "valence", 0.0)),
+            balance=float(balance_fn(state)),
+        )
+        # Same sample seeds the self-goal drive baselines (self-normalization).
+        self._drive_history.append((
+            float(getattr(self.substrate, "valence", 0.0)),
+            float(getattr(self.substrate, "energy", 0.5)),
+        ))
+
+    def _mark_user_activity(self) -> None:
+        """Update wall-clock ts of last user interaction. Welcome-back delta
+        (Chunk 10c) reads this to surface absence summary в state_prefix.
+        Fired от chat + activity endpoints."""
+        import time as _time
+        self._last_user_activity_ts = _time.time()
+
     # ── Chat session threading (Phase 3d) ────────────────────────────────
 
     def session_indices(self, session_id: str) -> list[int]:
@@ -1906,6 +2680,13 @@ class Runtime:
         # Envelope fields (kind / ts) spread LAST — a payload field named
         # "kind" must never clobber the event kind the subscribers route on.
         evt = {**payload, "kind": kind, "ts": _time.time()}
+        # Buffer EVERY emitted event for history — the change-log + emission
+        # feed query this; SSE delivery below is transient (live subscribers
+        # only). Bounded deque; oldest drop.
+        try:
+            self._emitted_events.append(evt)
+        except Exception:
+            pass
         for q in list(self._event_subscribers):
             try:
                 q.put_nowait(evt)

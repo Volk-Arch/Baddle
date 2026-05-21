@@ -27,6 +27,19 @@ const STATE_EMOJI = {
   insight:  '◇',    // outlined diamond
 };
 
+// Human RU labels for substrate's categorical facets — used in the
+// change-window (#strip-changes) и в strip headline. Rules-based, no LLM.
+const NAMED_STATE_RU = {
+  flow: 'поток', stable: 'ровно', focus: 'фокус', explore: 'поиск',
+  overload: 'перегрузка', apathy: 'апатия', burnout: 'выгорание', insight: 'озарение',
+};
+const REGIME_RU = {
+  FLOW: 'поток', REST: 'отдых', PROTECT: 'защита', CONFESS: 'раскрытие',
+};
+const ZONE_RU = {
+  rest: 'покой', light: 'лёгкая', active: 'активная', intense: 'интенсив',
+};
+
 // Live «о чём думает substrate» status (Assistant chunks B + wave-UI-fix).
 // Surfaces both **event-driven** state и **continuous** wave signal (fix
 // для wave UI discretization paradigm leak, см. memory
@@ -49,18 +62,128 @@ const _threadActivity = {
   lastWaveRecallText: '',
 };
 
+// ── Change-window (#strip-changes) ──────────────────────────────────
+// Substrate's recent *transitions* + significant *swings*, detected
+// client-side by diffing successive state polls. Rules-based, no LLM.
+// Categorical facets (named_state / sync_regime / activity_zone) fire on
+// any change; energy / capacity fire on band-crossing — so raw-value
+// noise is filtered, only meaningful moves surface. Replaces the strip's
+// scattered chip-numbers с «что и куда поменялось» (Igor pt #8).
+const _changeLog = [];     // newest-first {ts, text, tone}
+const _changeWatch = {};   // facet → last categorical/band value
+const _CHANGE_LOG_CAP = 12;
+const _STRESS_STATES = new Set(['overload', 'burnout', 'apathy']);
+const _CALM_STATES = new Set(['flow', 'stable', 'insight']);
+
+function _energyBand(e) {
+  if (typeof e !== 'number') return null;
+  if (e < 0.3) return 'устал';
+  if (e < 0.6) return 'низко';
+  if (e < 0.85) return 'норма';
+  return 'свежо';
+}
+function _capacityBand(cap) {
+  // worst-contour-wins, matches pressureColor thresholds.
+  if (!cap || typeof cap !== 'object') return null;
+  let worst = 0;
+  for (const k of ['phys', 'affect', 'cogload']) {
+    const v = +cap[k];
+    if (Number.isFinite(v) && v > worst) worst = v;
+  }
+  if (worst >= 0.75) return 'перегруз';
+  if (worst >= 0.5) return 'на пределе';
+  return 'норма';
+}
+function _pushChange(text, tone) {
+  _changeLog.unshift({ ts: Date.now(), text, tone: tone || '' });
+  if (_changeLog.length > _CHANGE_LOG_CAP) _changeLog.length = _CHANGE_LOG_CAP;
+}
+
+// Diff this state against the last seen; emit human RU change lines.
+// First call only seeds the baseline (no spurious changes on load).
+function _detectChanges(s) {
+  if (!s) return;
+  const w = _changeWatch;
+
+  const ns = s.named_state;
+  if (ns && w.named_state && w.named_state !== ns) {
+    const tone = _STRESS_STATES.has(ns) ? 'bad' : _CALM_STATES.has(ns) ? 'good' : '';
+    _pushChange(`состояние: ${NAMED_STATE_RU[w.named_state] || w.named_state} → ${NAMED_STATE_RU[ns] || ns}`, tone);
+  }
+  if (ns) w.named_state = ns;
+
+  const rg = s.sync_regime;
+  if (rg && w.sync_regime && w.sync_regime !== rg) {
+    const tone = rg === 'PROTECT' ? 'bad' : rg === 'FLOW' ? 'good' : '';
+    _pushChange(`режим: ${REGIME_RU[w.sync_regime] || w.sync_regime} → ${REGIME_RU[rg] || rg}`, tone);
+  }
+  if (rg) w.sync_regime = rg;
+
+  const az = s.activity_zone;
+  if (az && w.activity_zone && w.activity_zone !== az) {
+    const tone = az === 'intense' ? 'bad' : az === 'rest' ? 'good' : '';
+    _pushChange(`нагрузка: ${ZONE_RU[w.activity_zone] || w.activity_zone} → ${ZONE_RU[az] || az}`, tone);
+  }
+  if (az) w.activity_zone = az;
+
+  const al = s.autonomous_life || {};
+  const eb = _energyBand(al.energy);
+  if (eb && w.energy_band && w.energy_band !== eb) {
+    const order = ['устал', 'низко', 'норма', 'свежо'];
+    const tone = order.indexOf(eb) < order.indexOf(w.energy_band) ? 'bad' : 'good';
+    _pushChange(`энергия: ${w.energy_band} → ${eb}`, tone);
+  }
+  if (eb) w.energy_band = eb;
+
+  const cb = _capacityBand(s.capacity_pressure);
+  if (cb && w.capacity_band && w.capacity_band !== cb) {
+    const order = ['норма', 'на пределе', 'перегруз'];
+    const tone = order.indexOf(cb) > order.indexOf(w.capacity_band) ? 'bad' : 'good';
+    _pushChange(`ёмкость: ${w.capacity_band} → ${cb}`, tone);
+  }
+  if (cb) w.capacity_band = cb;
+}
+
+function _relTime(ts) {
+  const ds = Math.max(0, (Date.now() - ts) / 1000);
+  if (ds < 45) return 'только что';
+  if (ds < 3600) return `${Math.round(ds / 60)} мин назад`;
+  return `${Math.round(ds / 3600)} ч назад`;
+}
+
+function _renderChangeWindow() {
+  const el = document.getElementById('strip-changes');
+  if (!el) return;
+  // Inline (Igor pt #3): latest change only, рядом с named_state.
+  let html;
+  if (!_changeLog.length) {
+    html = '<span class="strip-change-empty">всё ровно</span>';
+  } else {
+    const c = _changeLog[0];
+    html =
+      `<span class="strip-change strip-change-${c.tone || 'neutral'}">` +
+        `<span class="strip-change-arrow">→</span>` +
+        `<span class="strip-change-text">${escapeHtml(c.text)}</span>` +
+        `<span class="strip-change-time">${escapeHtml(_relTime(c.ts))}</span>` +
+      `</span>`;
+  }
+  // Guard against re-render churn (Igor pt #4 «постоянно мигает»):
+  // _renderChangeWindow runs every poll; rebuild DOM only when content actually
+  // changes (incl. relative-time tick), so the entrance never replays.
+  if (el._lastHtml === html) return;
+  el._lastHtml = html;
+  el.innerHTML = html;
+}
+
 function updateThreadStatus(s) {
   if (!s) return;
-  const emojiEl = document.getElementById('strip-state-emoji');
   const nameEl  = document.getElementById('strip-state-name');
   const metaEl  = document.getElementById('strip-meta');
   if (!nameEl || !metaEl) return;
 
   const named = s.named_state || '—';
-  if (emojiEl) emojiEl.textContent = STATE_EMOJI[named] || '◊';
-  // Chip-style named_state — same shape as sync_regime, color per state.
-  // Replaces plain colored text (Igor's «Focus etc в стиле sync_regime»).
-  nameEl.textContent = named;
+  // Chip-style named_state — color per state (эмодзи-значок убран, Igor pt #2).
+  nameEl.textContent = NAMED_STATE_RU[named] || named;
   nameEl.style.color = '';  // clear inline — CSS class drives now
   const STATES = ['flow','stable','focus','explore','overload','apathy','burnout','insight'];
   nameEl.classList.add('chip-named');
@@ -74,26 +197,31 @@ function updateThreadStatus(s) {
   let cls = '';
   if (now - _threadActivity.lastThinkIteration < 2500) {
     const n = _threadActivity.lastIterCount;
-    meta = n > 0 ? `◊ converging... ${n} iter` : '◊ converging...';
+    meta = n > 0 ? `converging... ${n} iter` : 'converging...';
     cls = 'is-converging';
   } else if (now - _threadActivity.lastThinkComplete < 3500) {
-    meta = '◊ converged';
+    meta = 'converged';
     cls = 'is-complete';
   } else if (now - _threadActivity.lastWaveRecall < 5000
              && _threadActivity.lastWaveRecallText) {
     const snippet = _threadActivity.lastWaveRecallText.slice(0, 70);
-    meta = `◊ resonance: «${snippet}»`;
+    meta = `resonance: «${snippet}»`;
     cls = 'is-resonance';
   } else if (now - _threadActivity.lastSpontaneous < 6000
              && _threadActivity.lastSpontaneousText) {
     const snippet = _threadActivity.lastSpontaneousText.slice(0, 70);
-    meta = `◊ recall: «${snippet}»`;
+    meta = `recall: «${snippet}»`;
     cls = 'is-resonance';
   } else {
-    meta = '◊ listening';
+    meta = 'listening';
   }
   metaEl.textContent = meta;
   metaEl.className = 'strip-meta' + (cls ? ' ' + cls : '');
+
+  // Change-window — substrate's recent transitions / swings (replaces the
+  // strip's scattered chip-numbers; full metrics live in Metrics tab).
+  _detectChanges(s);
+  _renderChangeWindow();
 }
 let currentTab = 'assistant';
 let goalsCache = [];
@@ -111,6 +239,8 @@ function selectTab(name) {
   if (name === 'wave') loadWave();
   if (name === 'phase') loadPhase();
   if (name === 'metrics') loadMetrics();
+  // Active-task runner — chat mini-panel needs refresh on Assistant tab.
+  if (name === 'assistant' && typeof loadActiveTask === 'function') loadActiveTask();
 }
 
 async function refreshState() {
@@ -246,62 +376,75 @@ function renderBar(name, val, posterior, klass) {
     </div>`;
 }
 
+// V1-style resonator cone (ported from v1/static/js/cone_live.js, Igor) —
+// gradient fill + state color + glow apex. Общий для Wave «Resonator field»
+// и Metrics «Resonator quality». БЕЗ CSS filter (screenshot-rasterizer-safe):
+// glow = translucent halo circles, не drop-shadow.
+const _NS_SVG = 'http://www.w3.org/2000/svg';
+function _coneEl(tag, attrs) {
+  const e = document.createElementNS(_NS_SVG, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+// opts: aperture 0..1 (раствор) · length 0..1 · valence -1..1 (наклон apex) ·
+// state (named_state → цвет) · gamma 0.3..2 (сила свечения). SVG viewBox 0 0 200 200.
+function _drawResonatorCone(svg, opts) {
+  if (!svg) return;
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  const aperture = Math.max(0, Math.min(1, opts.aperture != null ? opts.aperture : 0.5));
+  const lengthF = Math.max(0, Math.min(1, opts.length != null ? opts.length : 0.7));
+  const valence = Math.max(-1, Math.min(1, opts.valence || 0));
+  const gamma = Math.max(0.3, Math.min(2, opts.gamma != null ? opts.gamma : 1));
+  const color = STATE_COLORS[opts.state] || '#3b82f6';
+  const size = 200, cx = size / 2;
+  const apexX = cx + valence * size * 0.10;
+  const apexY = size * 0.20;
+  const halfRad = (8 + aperture * 44) * Math.PI / 180;   // 8°..52°
+  const len = size * 0.84 * (0.45 + lengthF * 0.45);
+  const baseY = apexY + len;
+  const spread = len * Math.tan(halfRad);
+  const uid = svg.id || 'cone';
+
+  const defs = _coneEl('defs', {});
+  const grad = _coneEl('linearGradient', { id: `${uid}-grad`, x1: '0.5', y1: '0', x2: '0.5', y2: '1', gradientUnits: 'objectBoundingBox' });
+  grad.appendChild(_coneEl('stop', { offset: '0%', 'stop-color': color, 'stop-opacity': '0.85' }));
+  grad.appendChild(_coneEl('stop', { offset: '55%', 'stop-color': color, 'stop-opacity': '0.22' }));
+  grad.appendChild(_coneEl('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': '0.04' }));
+  defs.appendChild(grad);
+  const rg = _coneEl('radialGradient', { id: `${uid}-aura`, cx: '50%', cy: '50%', r: '50%' });
+  rg.appendChild(_coneEl('stop', { offset: '0%', 'stop-color': color, 'stop-opacity': (0.30 * gamma).toFixed(2) }));
+  rg.appendChild(_coneEl('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': '0' }));
+  defs.appendChild(rg);
+  svg.appendChild(defs);
+
+  const auraR = 26 + gamma * 16;
+  svg.appendChild(_coneEl('circle', { cx: apexX.toFixed(1), cy: apexY.toFixed(1), r: auraR.toFixed(1), fill: `url(#${uid}-aura)` }));
+  svg.appendChild(_coneEl('path', {
+    d: `M${apexX.toFixed(1)},${apexY.toFixed(1)} L${(cx - spread).toFixed(1)},${baseY.toFixed(1)} L${(cx + spread).toFixed(1)},${baseY.toFixed(1)} Z`,
+    fill: `url(#${uid}-grad)`, stroke: color, 'stroke-width': '1.6', 'stroke-linejoin': 'round',
+  }));
+  const dotR = 2.5 + gamma * 1.6;
+  svg.appendChild(_coneEl('circle', { cx: apexX.toFixed(1), cy: apexY.toFixed(1), r: (dotR * 2.4).toFixed(1), fill: color, opacity: '0.18' }));
+  svg.appendChild(_coneEl('circle', { cx: apexX.toFixed(1), cy: apexY.toFixed(1), r: dotR.toFixed(1), fill: color }));
+}
+
 function renderCone(s) {
-  const shape = document.getElementById('cone-shape');
-  if (!shape) return;
-  // Aperture (chem[2]) → cone half-angle [10°, 60°]
-  const aperture = s.chem[2];
-  const halfAngle = 10 + aperture * 50;
-  const apexY = 20;
-  const baseY = 180;
-  const height = baseY - apexY;
-  const halfBase = height * Math.tan(halfAngle * Math.PI / 180);
-  // Valence tilt — apex shifts horizontally (positive valence → right)
-  const valence = s.aux[0];
-  const apexX = 100 + (valence - 0.5) * 30;
-  const points = `${apexX},${apexY} ${100 - halfBase},${baseY} ${100 + halfBase},${baseY}`;
-  shape.setAttribute('points', points);
-
-  // Dual-apex pump indicator: when burnout high, show secondary darker cone
-  // offset (split feel — substrate overloaded into two attractors)
-  const burnout = s.aux[2] || 0;
-  const shape2 = document.getElementById('cone-shape-2');
-  if (shape2) {
-    if (burnout > 0.3) {
-      const apex2X = 100 - (valence - 0.5) * 30;
-      const points2 = `${apex2X},${apexY} ${100 - halfBase},${baseY} ${100 + halfBase},${baseY}`;
-      shape2.setAttribute('points', points2);
-      shape2.setAttribute('opacity', Math.min(0.35, burnout * 0.5));
-    } else {
-      shape2.setAttribute('opacity', '0');
-    }
+  const svg = document.getElementById('cone-svg');
+  const aperture = (s.chem && typeof s.chem[2] === 'number') ? s.chem[2] : 0.5;
+  const valence0 = (s.aux && typeof s.aux[0] === 'number') ? s.aux[0] : 0.5;
+  if (svg) {
+    _drawResonatorCone(svg, {
+      aperture,
+      length: 0.45 + (typeof s.coherence_R === 'number' ? s.coherence_R : 0.5) * 0.5,
+      valence: valence0 * 2 - 1,
+      state: s.named_state,
+      gamma: Math.max(0.4, Math.min(2, s.balance || 1)),
+    });
   }
-
-  // Color от named_state
-  const color = STATE_COLORS[s.named_state] || '#3b82f6';
-  shape.setAttribute('fill', color);
-  if (shape2) shape2.setAttribute('fill', color);
-  // Aura inherits через currentColor — set svg color; radius modulated by balance
-  const aura = document.getElementById('cone-aura');
-  if (aura) {
-    aura.style.color = color;
-    const balanceFactor = Math.min(1.5, Math.max(0.3, s.balance || 0.5));
-    aura.setAttribute('r', (60 + balanceFactor * 35).toFixed(1));
-  }
-  // Center marker: y shifted by valence, x by agency
-  const valenceY = 100 - (s.aux[0] - 0.5) * 60;
-  const agencyX = 100 + (s.aux[1] - 0.5) * 40;
-  const center = document.getElementById('cone-center');
-  if (center) {
-    center.setAttribute('cy', valenceY);
-    center.setAttribute('cx', agencyX);
-    center.setAttribute('fill', s.aux[0] > 0.5 ? '#e4e4e7' : '#a1a1aa');
-  }
-
   const label = document.getElementById('cone-label');
   if (label) {
     label.textContent =
-      `${s.named_state} · aperture ${aperture.toFixed(2)} · valence ${valence.toFixed(2)}`;
+      `${s.named_state} · aperture ${aperture.toFixed(2)} · valence ${valence0.toFixed(2)}`;
   }
   const meta = document.getElementById('cone-meta');
   if (meta) meta.textContent = `balance ${(s.balance || 0).toFixed(2)}`;
@@ -686,6 +829,8 @@ function renderState(s) {
   updateThreadStatus(s);
   renderGoalsCapacityStrip(s);
   renderMetricsTree(s);
+  renderInfluence(s);
+  renderWaveQuality(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.
@@ -695,7 +840,9 @@ function renderState(s) {
   }
 
   const hrvFlag = s.hrv_sim_enabled ? `· HRV ${s.hrv_buffer}` : '';
-  document.getElementById('counts').textContent =
+  // #counts больше нет в UI (метрики переехали в Metrics tree) — guard.
+  const countsEl = document.getElementById('counts');
+  if (countsEl) countsEl.textContent =
     `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} · dispatched: ${s.dispatcher_signals.committed_total} · cw active: ${s.counter_wave_active} ${hrvFlag}`;
 
   const hrvBtn = document.getElementById('hrv-sim-btn');
@@ -1180,80 +1327,6 @@ function drawAvatar(elapsed) {
     }
   }
 
-  // Substrate-strip chips — balance / valence / coherence as band-colored
-  // pills (chip-state). JS sets text + band class по value.
-  // Balance can blow up (formula divides by hyst·damping; if axes drift
-  // to zero под anti-attractor pressure, denominator floor 1e-6 yields
-  // millions). Clip к readable range, mark extreme bands as depleted.
-  const balanceDisplay = (() => {
-    if (typeof balance !== 'number' || !Number.isFinite(balance)) return '—';
-    if (balance > 99) return '>99';
-    if (balance < 0.01) return '<0.01';
-    return balance.toFixed(2);
-  })();
-  _renderStripStateChip('chip-balance', 'balance', balanceDisplay, _bandBalance(balance));
-  const affectCentered = valence - 0.5;  // aux[0] 0..1 → display -.50..+.50
-  // Renamed chip-valence → chip-affect (2026-05-18 dualism cleanup):
-  // this reads chem.aux[0] which is substrate's Bayesian-learned affect
-  // axis от user chat_feedback — NOT same as Layer 3 substrate.valence
-  // («mood weather», shown in chip-mood). Two distinct signals.
-  _renderStripStateChip('chip-affect', 'affect',
-    affectCentered.toFixed(2), _bandValence(affectCentered));
-  // Coherence — chip label includes band word (coherent/scattered/mid/locked)
-  const _coh = avatarAnim.curCoherence ?? null;
-  const cohBand = _bandCoherence(_coh);
-  const cohWord = _coh == null ? 'coh'
-    : (_coh < 0.3 ? 'scattered' : _coh < 0.5 ? 'low coh'
-      : _coh < 0.75 ? 'coherent' : 'locked');
-  _renderStripStateChip('chip-coherence', cohWord,
-    _coh !== null ? _coh.toFixed(2) : '—', cohBand);
-  // Autonomous-life Layer 2 + 3 chips — substrate's own energy / mood weather
-  // (separate от chem-derived valence chip outermost-left). See
-  // docs/substrate-autonomous-life.md.
-  const al = (avatarAnim.lastFullState || {}).autonomous_life;
-  if (al && typeof al.energy === 'number') {
-    const energy = al.energy;
-    // Bands: tired (<0.3), low (<0.6), ok (<0.85), fresh (≥0.85)
-    const eBand = energy < 0.3 ? 'low' : energy < 0.6 ? 'mid' : energy < 0.85 ? 'ok' : 'high';
-    const eWord = energy < 0.3 ? 'tired' : energy < 0.6 ? 'low' : energy < 0.85 ? 'energy' : 'fresh';
-    _renderStripStateChip('chip-energy', eWord, energy.toFixed(2), eBand);
-  }
-  if (al && typeof al.valence === 'number') {
-    const mood = al.valence;
-    // Bands: down (<-0.2), neutral (-0.2..+0.2), up (>+0.2)
-    const mBand = mood < -0.2 ? 'low' : mood > 0.2 ? 'high' : 'mid';
-    const mWord = mood < -0.2 ? 'хмуро' : mood > 0.2 ? 'ясно' : 'mood';
-    _renderStripStateChip('chip-mood', mWord, (mood >= 0 ? '+' : '') + mood.toFixed(2), mBand);
-  }
-  // DA × 5HT profile chip — Igor's external LLM design 2026-05-18.
-  // 4 quadrants color-mapped: Оптимист (high) · Авантюрист / Консерватор (mid)
-  // · Пессимист (low). Дополнительно отвечает на «приоры vs сенсорика».
-  if (al && al.profile && al.profile.profile_label_ru) {
-    const p = al.profile;
-    const pBand = (
-      p.profile === 'optimist' ? 'high' :
-      p.profile === 'pessimist' ? 'low' :
-      'mid'
-    );
-    _renderStripStateChip('chip-profile', p.profile_label_ru,
-      `${p.da_band[0]}DA·${p._5ht_band[0]}5HT`, pBand);
-  }
-  // Russell circumplex emotion chip — 2D continuous projection over
-  // aux[0] (valence) × chem[2] (arousal), surfaced as 8-segment label.
-  // Center magnitude < 0.15 → «нейтрально». Quadrant maps к color
-  // band (joy/calm = high · tense = low · sad = low · neutral = mid).
-  if (al && al.russell && al.russell.label_ru) {
-    const r = al.russell;
-    const rBand = (
-      r.quadrant === 'joy' ? 'high' :
-      r.quadrant === 'tense' || r.quadrant === 'sad' ? 'low' :
-      'mid'
-    );
-    const coord = `V${r.valence>=0?'+':''}${r.valence.toFixed(2)} A${r.arousal>=0?'+':''}${r.arousal.toFixed(2)}`;
-    _renderStripStateChip('chip-russell', r.label_ru, coord, rBand);
-  }
-  // Capacity traffic-light dots
-  _renderCapacityDots(avatarAnim.curCapacityPressure);
 }
 
 // Band classifiers — colored pill ranges.
@@ -1800,17 +1873,15 @@ function renderCompanionMetrics(s) {
   _txt('metric-q-factor', q.toFixed(3));
   _txt('metric-aperture', `${(ap * 180 / Math.PI).toFixed(0)}°`);
   _txt('metric-pattern-health', `${Math.round(ph * 100)}%`);
-  // Aperture cone fan
-  const fan = document.getElementById('aperture-fan');
-  if (fan) {
-    const r = 50;
-    const halfAp = ap / 2;
-    const x1 = r * Math.cos(Math.PI / 2 - halfAp);
-    const y1 = -r * Math.sin(Math.PI / 2 - halfAp);
-    const x2 = r * Math.cos(Math.PI / 2 + halfAp);
-    const y2 = -r * Math.sin(Math.PI / 2 + halfAp);
-    fan.setAttribute('d', `M 0 0 L ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 0 0 ${x2.toFixed(1)} ${y2.toFixed(1)} Z`);
-  }
+  // Aperture cone — V1-style (Igor): раствор от aperture, свечение от
+  // q_factor, длина от pattern_health, цвет от named_state.
+  _drawResonatorCone(document.getElementById('aperture-cone'), {
+    aperture: Math.max(0, Math.min(1, ap / (Math.PI / 2))),
+    length: 0.45 + ph * 0.5,
+    valence: 0,
+    state: s.named_state,
+    gamma: Math.max(0.4, Math.min(2, 0.5 + q * 1.5)),
+  });
 
   // Stuck observation
   const stEl = document.getElementById('stuck-content');
@@ -2099,62 +2170,82 @@ function renderStatTiles(elId, rows) {
 // Each field can specify `range: {ok: [lo, hi]}` — value inside = green, outside = warn.
 // Multi-axis fmts like `pressure` apply ranges per-component.
 const DOMAINS_TREE = [
+  // ── САМОЧУВСТВИЕ — substrate's own energy / mood / profile. Chunk 1 убрал
+  //    эти чипы с главной → канонично живут здесь (dotted keys → autonomous_life). ──
+  {id: 'wellbeing', label: 'Самочувствие', hint: 'энергия · настроение · профиль', open: true, fields: [
+    {key: 'autonomous_life.energy', ru: 'энергия', fmt: 'fix2', range: {ok: [0.3, 1.0]}, spark: true},
+    {key: 'autonomous_life.valence', ru: 'настроение', fmt: 'fix2', range: {ok: [-0.2, 1.0]}, spark: true},
+    {key: 'autonomous_life.profile', ru: 'профиль (DA×5HT)', fmt: 'label_ru'},
+    {key: 'autonomous_life.russell', ru: 'эмоция (Russell)', fmt: 'label_ru'},
+  ]},
   // ── VITALS — glance-level «is substrate healthy?» (open by default) ──
-  {id: 'vitals', label: 'Vitals', hint: 'substrate health at a glance', open: true, fields: [
-    {key: 'named_state', fmt: 'str'},
-    {key: 'named_state_proximities', fmt: 'histogram'},
-    {key: 'sync_regime', fmt: 'str'},
-    {key: 'dominant_loop', fmt: 'str'},
-    {key: 'loop_activations', fmt: 'histogram'},
-    {key: 'balance', fmt: 'fix3', range: {ok: [0.5, 1.5]}, spread: true},
-    {key: 'coherence_R', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spread: true},
-    {key: 'pattern_health', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spread: true},
-    {key: 'q_factor', fmt: 'fix3', range: {ok: [0.2, 1.0]}, spread: true},
-    {key: 'capacity_pressure', fmt: 'pressure', range: {ok: [0.0, 0.4], warnHigh: 0.7}},
+  {id: 'vitals', label: 'Здоровье', hint: 'substrate health at a glance', open: true, fields: [
+    {key: 'named_state', ru: 'состояние', fmt: 'str'},
+    {key: 'named_state_proximities', ru: 'смесь состояний', fmt: 'histogram'},
+    {key: 'sync_regime', ru: 'режим', fmt: 'str'},
+    {key: 'dominant_loop', ru: 'ведущий контур', fmt: 'str'},
+    {key: 'loop_activations', ru: 'активация контуров', fmt: 'histogram'},
+    {key: 'balance', ru: 'баланс', fmt: 'fix3', range: {ok: [0.5, 1.5]}, spark: true},
+    {key: 'coherence_R', ru: 'когерентность', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spark: true},
+    {key: 'pattern_health', ru: 'здоровье паттернов', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spark: true},
+    {key: 'q_factor', ru: 'Q-фактор', fmt: 'fix3', range: {ok: [0.2, 1.0]}, spark: true},
+    {key: 'capacity_pressure', ru: 'ёмкость', fmt: 'pressure', range: {ok: [0.0, 0.4], warnHigh: 0.7}},
   ]},
   // ── STATE — what substrate looks like right now (open by default) ──
-  {id: 'state', label: 'State', hint: 'chem profile + activity + cortical', open: true, fields: [
-    {key: 'chem', fmt: 'vec', labels: ['gain', 'hyst', 'aper', 'plast', 'damp']},
-    {key: 'activity_zone', fmt: 'str'},
-    {key: 'frequency_regime', fmt: 'str'},
-    {key: 'cortical', fmt: 'cortical'},
-    {key: 'clock', fmt: 'clock'},
+  {id: 'state', label: 'Профиль тела', hint: 'chem profile + activity + cortical', open: true, fields: [
+    {key: 'chem', ru: 'нейрохимия', fmt: 'vec', labels: ['gain', 'hyst', 'aper', 'plast', 'damp']},
+    {key: 'activity_zone', ru: 'зона нагрузки', fmt: 'str'},
+    {key: 'frequency_regime', ru: 'ритм (HRV)', fmt: 'str'},
+    {key: 'cortical', ru: 'кортекс', fmt: 'cortical'},
+    {key: 'clock', ru: 'часы', fmt: 'clock'},
   ]},
   // ── ACTIVITY — what's happening (open by default) ──
-  {id: 'activity', label: 'Activity', hint: 'recent events + curiosity + antenna', open: true, fields: [
-    {key: 'recent_events', fmt: 'count'},
-    {key: 'recent_interventions', fmt: 'count'},
-    {key: 'curiosity', fmt: 'curiosity'},
-    {key: 'antenna', fmt: 'antenna'},
+  {id: 'activity', label: 'Что происходит', hint: 'recent events + curiosity + antenna', open: true, fields: [
+    {key: 'recent_events', ru: 'события', fmt: 'count'},
+    {key: 'recent_interventions', ru: 'вмешательства', fmt: 'count'},
+    {key: 'curiosity', ru: 'любопытство', fmt: 'curiosity'},
+    {key: 'antenna', ru: 'антенна', fmt: 'antenna'},
   ]},
   // ── PERSONALITY — own widget, count only here ──
   {id: 'personality', label: 'Personality radar', hint: '6 bipolar axes (own widget)', fields: [
     {key: 'radar_scales', fmt: 'count'},
   ]},
-  // ── DETAIL — collapsed by default ──
-  {id: 'detail', label: 'Detail', hint: 'posteriors · spectral · subsystem · raw vectors', fields: [
+  // ── POSTERIORS — kernel-bank-derived (collapsed) ──
+  {id: 'posteriors', label: 'Posteriors', hint: 'kernel banks · 4F · syndromes · scales', fields: [
     {key: 'posteriors', fmt: 'count'},
     {key: 'four_f_response', fmt: 'obj'},
     {key: 'syndrome_proximities', fmt: 'obj'},
     {key: 'balance_scales', fmt: 'count'},
+  ]},
+  // ── HRV STATE — heart-rhythm derived (collapsed) ──
+  {id: 'hrv', label: 'HRV state', hint: 'frequency regime · bands · surprise', fields: [
     {key: 'frequency_proximities', fmt: 'obj'},
     {key: 'hrv_bands', fmt: 'obj'},
     {key: 'hrv_surprise', fmt: 'fix3'},
-    {key: 'aperture_radians', fmt: 'fix3'},
-    {key: 'distinctness', fmt: 'fix3'},
-    {key: 'horizon_state', fmt: 'str'},
-    {key: 'origin', fmt: 'str'},
-    {key: 'horizon', fmt: 'str'},
-    {key: 'spectral_body', fmt: 'obj'},
-    {key: 'spectral_cortical', fmt: 'obj'},
+  ]},
+  // ── LEARNING · MOTION — substrate's adaptation footprint (collapsed) ──
+  {id: 'learning', label: 'Learning · motion', hint: 'coupling shifts · chem trajectory · recent thoughts', fields: [
+    {key: 'coupling_top_shifts', fmt: 'shifts'},
+    {key: 'chem_trajectory_bbox', fmt: 'bbox'},
+    {key: 'recent_thoughts', fmt: 'thoughts'},
+    {key: 'recent_recall_resonance', fmt: 'resonance'},
+  ]},
+  // ── MEMORY / SUBSYSTEMS — store + buffer counts (collapsed) ──
+  {id: 'memory', label: 'Memory · subsystems', hint: 'graph · phase memory · dispatcher · counters', fields: [
     {key: 'graph_nodes', fmt: 'int'},
     {key: 'phase_memory', fmt: 'int'},
+    {key: 'phase_memory_stats', fmt: 'memstats'},
     {key: 'dispatcher_signals', fmt: 'obj'},
     {key: 'counter_wave_active', fmt: 'int'},
     {key: 'hrv_buffer', fmt: 'int'},
     {key: 'hrv_sim_enabled', fmt: 'bool'},
+  ]},
+  // ── RAW — vectors + meta (collapsed) ──
+  {id: 'raw', label: 'Raw', hint: 'aux/body vectors · outcome · policy · cognition · clock', fields: [
     {key: 'aux', fmt: 'vec', labels: ['val', 'agen', 'burn']},
     {key: 'body', fmt: 'vec'},
+    {key: 'horizon_state', fmt: 'str'},
+    {key: 'origin', fmt: 'str'},
     {key: 'outcome', fmt: 'obj'},
     {key: 'policy', fmt: 'obj'},
     {key: 'cognition', fmt: 'obj'},
@@ -2169,9 +2260,49 @@ function _mtreeFormat(val, fmt, labels) {
   switch (fmt) {
     case 'int':  return String(Math.round(val));
     case 'fix1': return Number(val).toFixed(1);
+    case 'fix2': return Number(val).toFixed(2);
     case 'fix3': return Number(val).toFixed(3);
     case 'str':  return String(val);
     case 'bool': return val ? 'true' : 'false';
+    case 'label_ru':
+      // profile / russell objects → their Russian label + a hint detail.
+      if (!val || typeof val !== 'object') return '—';
+      if (val.profile_label_ru) return `${val.profile_label_ru} · ${val.da_band}DA·${val._5ht_band}5HT`;
+      if (val.label_ru) return `${val.label_ru} · V${(+val.valence).toFixed(2)} A${(+val.arousal).toFixed(2)}`;
+      return '—';
+    case 'shifts': {
+      // coupling_top_shifts — list of {pair, delta, direction}.
+      if (!Array.isArray(val) || val.length === 0) return '— (no learning yet)';
+      return val.slice(0, 3).map(s => {
+        const arrow = s.delta > 0 ? '↑' : '↓';
+        return `${s.pair} ${arrow}${Math.abs(s.delta).toFixed(3)}`;
+      }).join(' · ');
+    }
+    case 'bbox': {
+      // chem_trajectory_bbox — {span_peak, path_length, net_displacement}.
+      if (!val || typeof val !== 'object') return '—';
+      return `peak ${(+val.span_peak).toFixed(2)} · path ${(+val.path_length).toFixed(2)} · net ${(+val.net_displacement).toFixed(2)}`;
+    }
+    case 'memstats': {
+      if (!val || typeof val !== 'object') return '—';
+      const srcs = Object.entries(val.by_source || {})
+        .sort((a, b) => b[1] - a[1]).slice(0, 3)
+        .map(([s, n]) => `${s}:${n}`).join(' ');
+      return `${val.total} total · ${srcs || '—'}`;
+    }
+    case 'thoughts': {
+      // recent_thoughts — list of {type, text}.
+      if (!Array.isArray(val) || val.length === 0) return '— (тихо)';
+      const last = val[0];
+      return `${val.length} · last: ${last.type} «${(last.text || '').slice(0, 30)}»`;
+    }
+    case 'resonance': {
+      // recent_recall_resonance — list of {text, similarity}.
+      if (!Array.isArray(val) || val.length === 0) return '— (нет резонанса)';
+      return val.slice(0, 2).map(r =>
+        `${(r.similarity).toFixed(2)} «${(r.text || '').slice(0, 24)}»`
+      ).join(' · ');
+    }
     case 'count': {
       if (Array.isArray(val)) return `${val.length} items`;
       if (val && typeof val === 'object') return `${Object.keys(val).length} keys`;
@@ -2320,9 +2451,12 @@ const _MTREE_FIELD_CONFIG = (() => {
 // inline на numeric vitals → «0.52 ±0.03» = «substrate stable» / «±0.20» =
 // «volatile». Only tracked for fields that opt in via `spread: true`.
 const _MTREE_HISTORY = new Map();  // key → number[]
-const _MTREE_HISTORY_LEN = 30;     // ~30 polls @ 1Hz = 30s window
+const _MTREE_HISTORY_LEN = 40;     // ~40 polls @ 1Hz window (sparkline + spread)
 
-function _trackSpread(key, val) {
+// Push one value к а metric's rolling buffer. Single source — both spread
+// (std) and sparkline (Chunk C, pt #8) read the same buffer. Returns buffer
+// or null for non-numeric.
+function _pushHistory(key, val) {
   if (typeof val !== 'number' || !Number.isFinite(val)) return null;
   let buf = _MTREE_HISTORY.get(key);
   if (!buf) {
@@ -2331,10 +2465,37 @@ function _trackSpread(key, val) {
   }
   buf.push(val);
   if (buf.length > _MTREE_HISTORY_LEN) buf.shift();
-  if (buf.length < 3) return null;  // не enough data
+  return buf;
+}
+
+function _spreadStd(buf) {
+  if (!buf || buf.length < 3) return null;
   const mean = buf.reduce((a, b) => a + b, 0) / buf.length;
   const variance = buf.reduce((a, b) => a + (b - mean) ** 2, 0) / buf.length;
   return Math.sqrt(variance);
+}
+
+// Render а tiny sparkline + min/max bounds into а spark leaf cell (pt #8
+// «не plain числа, min/max/dynamics»). buf = number[] rolling history.
+function _updateSparkline(el, buf) {
+  const line = el.querySelector('.mtree-spark-line');
+  const bounds = el.querySelector('.mtree-bounds');
+  if (!line || !buf || buf.length < 2) return;
+  const min = Math.min(...buf);
+  const max = Math.max(...buf);
+  const range = (max - min) || 1;
+  const w = 60, h = 16, pad = 1;
+  const stepX = (w - 2 * pad) / (buf.length - 1);
+  const pts = buf.map((v, i) => {
+    const x = pad + i * stepX;
+    const y = h - pad - ((v - min) / range) * (h - 2 * pad);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  line.setAttribute('points', pts);
+  if (bounds) {
+    const dec = (max < 10) ? 2 : 0;
+    bounds.textContent = `${min.toFixed(dec)}–${max.toFixed(dec)}`;
+  }
 }
 
 function _mtreeBuildOnce() {
@@ -2354,14 +2515,26 @@ function _mtreeBuildOnce() {
     for (const f of domain.fields) {
       const key = document.createElement('div');
       key.className = 'mtree-key';
-      key.textContent = f.key;
+      key.textContent = f.ru || f.key;
+      key.title = f.key;  // raw key on hover — devs keep the canonical name
       const val = document.createElement('div');
-      val.className = 'mtree-val' + (f.fmt === 'obj' || f.fmt === 'objNullable' ? ' is-obj' : '');
+      const isObj = f.fmt === 'obj' || f.fmt === 'objNullable';
+      val.className = 'mtree-val' + (isObj ? ' is-obj' : '') + (f.spark ? ' has-spark' : '');
       val.dataset.field = f.key;
       val.dataset.fmt = f.fmt;
       val.dataset.domain = domain.id;
       if (f.labels) val.dataset.labels = f.labels.join(',');
-      val.textContent = '—';
+      if (f.spark) {
+        // Spark leaf (pt #8) — value text + inline sparkline + min/max bounds.
+        val.innerHTML =
+          '<span class="mtree-num">—</span>' +
+          '<svg class="mtree-spark" viewBox="0 0 60 16" preserveAspectRatio="none">' +
+          '<polyline class="mtree-spark-line" fill="none" stroke="currentColor" stroke-width="1"/>' +
+          '</svg>' +
+          '<span class="mtree-bounds muted"></span>';
+      } else {
+        val.textContent = '—';
+      }
       grid.appendChild(key);
       grid.appendChild(val);
     }
@@ -2380,18 +2553,28 @@ function renderMetricsTree(s) {
     const fmt = el.dataset.fmt;
     const domain = el.dataset.domain;
     const labels = el.dataset.labels ? el.dataset.labels.split(',') : null;
-    const raw = s[key];
+    // Dotted keys (e.g. «autonomous_life.energy») resolve into nested state.
+    const raw = key.indexOf('.') >= 0
+      ? key.split('.').reduce((o, k) => (o == null ? o : o[k]), s)
+      : s[key];
     let next = _mtreeFormat(raw, fmt, labels);
     const cfg = _MTREE_FIELD_CONFIG[`${domain}::${key}`];
-    // Spread indicator — rolling std over last ~30 polls for opt-in fields.
-    // Plain text, no HTML — keeps textContent simple + no escaping needed.
+    // Push numeric history once — both spread + sparkline read it.
+    const buf = (cfg && (cfg.spread || cfg.spark))
+      ? _pushHistory(`${domain}::${key}`, raw) : null;
+    // Spread indicator — rolling std appended inline.
     if (cfg && cfg.spread) {
-      const std = _trackSpread(`${domain}::${key}`, raw);
-      if (std !== null) {
-        next += ` ±${std.toFixed(3)}`;
-      }
+      const std = _spreadStd(buf);
+      if (std !== null) next += ` ±${std.toFixed(3)}`;
     }
-    if (el.textContent !== next) el.textContent = next;
+    if (cfg && cfg.spark) {
+      // Spark leaf — value text in .mtree-num, sparkline + bounds rendered.
+      const numEl = el.querySelector('.mtree-num');
+      if (numEl && numEl.textContent !== next) numEl.textContent = next;
+      if (buf) _updateSparkline(el, buf);
+    } else {
+      if (el.textContent !== next) el.textContent = next;
+    }
     // Apply range-based glance class (strip prior, re-apply current).
     if (cfg) {
       el.classList.remove('is-ok', 'is-warn', 'is-bad');
@@ -2399,6 +2582,140 @@ function renderMetricsTree(s) {
       if (cls) el.classList.add(cls);
     }
   });
+}
+
+// ── Влияние · «что на что влияет» (Igor pt #8 — driver-строки) ─────────────
+// Derived causality, paradigm-clean: все строки из реальных формул, без
+// магических чисел. chem[i] ↔ нейромедиатор (RGK spec, core/projections.py):
+//   chem[0]=DA(gain) · chem[1]=5HT(hyst) · chem[2]=NE(aperture) ·
+//   chem[3]=ACh(plast) · chem[4]=GABA(damping).
+//   balance = (DA·NE·ACh)/(5HT·GABA). named_state — fuzzy rules над chem.
+
+// Какие оси гонят balance из коридора [0.5, 1.5].
+function _balanceDriver(chem) {
+  if (!Array.isArray(chem) || chem.length < 5) return '';
+  const [da, _5ht, ne, ach, gaba] = chem;
+  const bal = (da * ne * ach) / Math.max(_5ht * gaba, 0.01);
+  const num = [['DA', da], ['NE', ne], ['ACh', ach]];   // высоко → balance вверх
+  const den = [['5HT', _5ht], ['GABA', gaba]];          // низко → balance вверх
+  if (bal > 1.5) {
+    const hiNum = num.slice().sort((a, b) => b[1] - a[1])[0];
+    const loDen = den.slice().sort((a, b) => a[1] - b[1])[0];
+    return `${hiNum[0]}↑ · ${loDen[0]}↓`;
+  }
+  if (bal < 0.5) {
+    const loNum = num.slice().sort((a, b) => a[1] - b[1])[0];
+    const hiDen = den.slice().sort((a, b) => b[1] - a[1])[0];
+    return `${loNum[0]}↓ · ${hiDen[0]}↑`;
+  }
+  return 'в коридоре';
+}
+
+// Chem drivers per named_state — прямо из fuzzy-правил membership
+// (core/projections.py named_state_proximities).
+const _STATE_DRIVER_RU = {
+  flow: 'DA·ACh при среднем NE/5HT',
+  stable: '5HT·GABA · низкий NE',
+  focus: 'NE↑ · 5HT↓',
+  explore: 'ACh↑ · NE↓',
+  overload: 'NE↑ · GABA↓ · 5HT↓',
+  apathy: 'DA↓ · NE↓ · ACh↓',
+  burnout: 'DA↓ · NE↑ · ACh↓',
+  insight: 'DA↑ · ACh↑ · NE↓',
+};
+
+// Доминирующий контур ёмкости + его настоящий драйвер. NB: energy НЕ входит
+// в capacity напрямую (модулирует baseline chem) — не фейкаем эту связь.
+function _capacityDriver(cap) {
+  if (!cap || typeof cap !== 'object') return '';
+  const e = [
+    ['тело (burnout/HRV)', cap.phys],
+    ['аффект (valence↓)', cap.affect],
+    ['LLM-нагрузка', cap.cogload],
+  ].filter(x => typeof x[1] === 'number');
+  if (!e.length) return '';
+  e.sort((a, b) => b[1] - a[1]);
+  const [why, val] = e[0];
+  return val < 0.3 ? 'свободно' : `${why} ${val.toFixed(2)}`;
+}
+
+// Выученные chem-couplings → человеческие направленные связи. value>0
+// усиливает, <0 тормозит (core/couplings.py). delta = Hebbian-сдвиг от baseline.
+const _COUPLING_RU = {
+  da_ne:      ['дофамин', 'норадреналин'],
+  da_5ht:     ['дофамин', 'серотонин'],
+  da_valence: ['дофамин', 'настроение'],
+  burnout_da: ['выгорание', 'дофамин'],
+};
+
+function renderInfluence(s) {
+  const el = document.getElementById('influence-content');
+  if (!el || !s) return;
+  const chem = s.chem || [];
+  const hasChem = Array.isArray(chem) && chem.length >= 5;
+  const bal = hasChem ? (chem[0] * chem[2] * chem[3]) / Math.max(chem[1] * chem[4], 0.01) : null;
+  const balBand = bal == null ? '' : bal < 0.5 ? 'спад' : bal > 1.5 ? 'перегрев' : 'норма';
+  const ns = s.named_state || '—';
+  const cap = s.capacity_pressure || {};
+
+  const _now = (metric, driver) =>
+    `<div class="infl-row"><span class="infl-metric">${metric}</span>` +
+    `<span class="infl-arrow">←</span>` +
+    `<span class="infl-driver">${escapeHtml(driver || '—')}</span></div>`;
+  const nowRows =
+    (bal != null ? _now(`баланс ${bal > 99 ? '>99' : bal.toFixed(2)} <span class="muted">(${balBand})</span>`, _balanceDriver(chem)) : '') +
+    _now(`состояние ${escapeHtml(NAMED_STATE_RU[ns] || ns)}`, _STATE_DRIVER_RU[ns]) +
+    _now('ёмкость', _capacityDriver(cap));
+
+  const cpl = (s.autonomous_life || {}).couplings || {};
+  const cplRows = Object.keys(_COUPLING_RU).filter(k => cpl[k]).map(k => {
+    const [a, b] = _COUPLING_RU[k];
+    const v = +cpl[k].value;
+    const d = +cpl[k].delta;
+    const amp = v >= 0;
+    const learned = Math.abs(d) >= 0.001
+      ? ` <span class="muted">· выучено ${d >= 0 ? '+' : ''}${d.toFixed(3)}</span>` : '';
+    return `<div class="infl-cpl infl-cpl-${amp ? 'amp' : 'sup'}">` +
+      `<span class="infl-cpl-pair">${escapeHtml(a)} ${amp ? '→' : '⊣'} ${escapeHtml(b)}</span>` +
+      `<span class="infl-cpl-val">${v >= 0 ? '+' : ''}${v.toFixed(2)} ${amp ? 'усиливает' : 'тормозит'}</span>${learned}</div>`;
+  }).join('');
+
+  el.innerHTML =
+    `<div class="infl-block"><div class="infl-head">Сейчас — что гонит метрики</div>${nowRows}</div>` +
+    `<div class="infl-block"><div class="infl-head">Выученные связи — что на что влияет</div>` +
+    `${cplRows || '<div class="muted">couplings ещё не surfaced</div>'}</div>`;
+}
+
+// ── Качество волны (Igor pt #6) — перенесено из Metrics tree в Wave tab.
+// distinctness / aperture / spectral FFT + PLV (phase-locking ритмов).
+function renderWaveQuality(s) {
+  const el = document.getElementById('wave-quality-content');
+  if (!el || !s) return;
+  const f3 = v => typeof v === 'number' ? v.toFixed(3) : '—';
+  const ap = typeof s.aperture_radians === 'number'
+    ? `${(s.aperture_radians * 180 / Math.PI).toFixed(0)}°`
+    : '—';
+  const apSub = typeof s.aperture_radians === 'number' ? `${s.aperture_radians.toFixed(2)} rad` : 'NE-driven cone';
+  const sc = s.spectral_cortical || {};
+  const plv = (s.spectral_body || {}).plv || {};
+  el.innerHTML =
+    `<div class="metric-row">
+      <div class="metric-tile"><div class="metric-label">Distinctness</div>
+        <div class="metric-value">${f3(s.distinctness)}</div>
+        <div class="metric-sub muted">резкость паттерна</div></div>
+      <div class="metric-tile"><div class="metric-label">Aperture</div>
+        <div class="metric-value">${ap}</div>
+        <div class="metric-sub muted">${apSub}</div></div>
+      <div class="metric-tile"><div class="metric-label">Cortical peak</div>
+        <div class="metric-value">${sc.peak_freq ?? '—'}</div>
+        <div class="metric-sub muted">uniformity ${f3(sc.uniformity)}</div></div>
+    </div>
+    <div class="wq-plv">
+      <div class="wq-plv-head muted">Phase-locking (PLV) — связность ритмов</div>
+      <div class="wq-plv-row"><span>дыхание ↔ кортекс</span><span>${f3(plv.breath_cortical)}</span></div>
+      <div class="wq-plv-row"><span>дыхание ↔ сердце</span><span>${f3(plv.breath_hr)}</span></div>
+      <div class="wq-plv-row"><span>сердце ↔ кортекс</span><span>${f3(plv.hr_cortical)}</span></div>
+    </div>`;
 }
 
 function renderGoalsCapacityStrip(s) {
@@ -2437,7 +2754,1454 @@ async function loadGoalsTasks() {
     goalsCache = goals;
     renderGoals(goals);
   } catch (e) { console.error(e); }
+  loadTasks();
+  loadTasksToday();
+  loadActiveTask();
+  loadChangelog();
 }
+
+// ── Tasks (V1 goal/task port — Chunk 7 UI) ────────────────────────────────
+
+let tasksCache = [];
+
+async function loadTasks() {
+  try {
+    const r = await fetch('/api/tasks?origin=user');
+    const tasks = (await r.json()).tasks || [];
+    tasksCache = tasks;
+    renderTasks(tasks);
+    const metaEl = document.getElementById('tasks-meta');
+    if (metaEl) {
+      const live = tasks.filter(t => !['done', 'abandoned'].includes(t.status));
+      const touched = tasks.filter(t => t.touched_today);
+      metaEl.textContent = `${live.length} live · ${touched.length} touched today`;
+    }
+  } catch (e) { console.error(e); }
+}
+
+async function loadTasksToday() {
+  const listEl = document.getElementById('tasks-today-list');
+  if (!listEl) return;
+  try {
+    const r = await fetch('/api/tasks/select-for-day');
+    const d = await r.json();
+    const tasks = d.tasks || [];
+    if (tasks.length === 0) {
+      listEl.textContent = '— (capacity полна или нет live tasks)';
+      listEl.classList.add('muted');
+    } else {
+      listEl.classList.remove('muted');
+      listEl.innerHTML = tasks.map(t => {
+        const cat = t.category ? ` <span class="muted">[${t.category}]</span>` : '';
+        return `<span class="chip" data-task-today="${t.id}">${escapeHtml(t.text)}${cat}</span>`;
+      }).join(' ');
+    }
+  } catch (e) { console.error(e); }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+function renderTasks(tasks) {
+  const list = document.getElementById('tasks-list');
+  if (!list) return;
+  // Newest-first; sort already done by API but keep visual stable.
+  const live = tasks.filter(t => !['done', 'abandoned'].includes(t.status));
+  const recent_done = tasks
+    .filter(t => ['done', 'abandoned'].includes(t.status))
+    .slice(0, 5);
+  const items = [...live, ...recent_done];
+  if (items.length === 0) {
+    list.innerHTML = '<li class="muted">— нет задач</li>';
+    return;
+  }
+  list.innerHTML = items.map(t => renderTaskItem(t)).join('');
+  list.querySelectorAll('[data-task-action]').forEach(btn => {
+    btn.addEventListener('click', handleTaskAction);
+  });
+  list.querySelectorAll('[data-plan-edit]').forEach(btn => {
+    btn.addEventListener('click', () => openPlanEdit(parseInt(btn.dataset.planEdit, 10)));
+  });
+}
+
+function renderTaskItem(t) {
+  const statusBadge = `<span class="task-status task-status-${t.status}">${t.status}</span>`;
+  const cat = t.category
+    ? ` <span class="muted">[${escapeHtml(t.category)}]</span>` : '';
+  const dl = t.deadline_ts
+    ? ` <span class="muted">⏰ ${new Date(t.deadline_ts * 1000).toLocaleDateString()}</span>`
+    : '';
+  const touched = t.touched_today
+    ? ' <span class="chip" title="touched сегодня (switched-away)">↩</span>' : '';
+  // Calibration chip (Chunk 7c) — substrate's «~N мин» when ratio known.
+  let est = '';
+  if (t.effective_minutes_est && t.category_ratio_mean) {
+    const r = t.category_ratio_mean.toFixed(2);
+    const n = t.category_ratio_count;
+    est = ` <span class="chip task-eff" title="substrate ожидает (×${r} калибровка от ${n} задач)">~${t.effective_minutes_est} мин</span>`;
+  } else if (t.base_minutes) {
+    est = ` <span class="muted">${t.base_minutes} мин</span>`;
+  }
+  // Category readiness chip — substrate's «готов сейчас» для cat (paradigm
+  // decision #4). Shown only when readiness data available.
+  let readyTag = '';
+  if (t.category_readiness !== undefined && t.category_readiness !== null) {
+    const r = t.category_readiness;
+    const pct = Math.round(r * 100);
+    const hue = Math.round(r * 120);
+    readyTag = ` <span class="chip task-readiness" style="color:hsl(${hue}, 70%, 65%);border-color:hsl(${hue}, 55%, 40%)" title="substrate готовность ${pct}% (fuzzy formula + observations)">${pct}%</span>`;
+  }
+  // Historical 4F tag (Chunk 8e) — substrate помнит похожее состояние.
+  let histTag = '';
+  if (t.historical_4f) {
+    const lbl = t.historical_4f.label;
+    const sim = t.historical_4f.similarity;
+    const emoji = lbl === 'fight' ? '✊' : lbl === 'flight' ? '🏃' : '🧊';
+    histTag = ` <span class="chip task-historical-4f task-h4f-${lbl}" title="substrate помнит ${lbl} в похожем состоянии (sim ${sim})">${emoji}</span>`;
+  }
+  // Weekend-OK flag — task may be scheduled on weekends.
+  const weekendTag = t.weekend_ok
+    ? ` <span class="chip" style="font-size:11px" title="можно на выходных">вых</span>` : '';
+  // Baddle-suggested task (assertiveness action over the user's world).
+  let baddleTag = '';
+  if (t.suggested_by === 'baddle') {
+    baddleTag = ` <span class="chip" style="color:#22d3ee;border-color:#1a4a55" title="baddle предложил это сам (из твоего состояния)">◊ baddle</span>`;
+  }
+  let actions = '';
+  if (!['done', 'abandoned'].includes(t.status)) {
+    if (t.status === 'in_progress') {
+      actions += `<button class="btn-positive" data-task-action="complete" data-id="${t.id}" title="завершить">✓</button>`;
+      actions += `<button data-task-action="touch" data-id="${t.id}" title="отложить с touched_today">↩</button>`;
+      actions += `<button data-task-action="stop" data-id="${t.id}" title="стоп без флага">■</button>`;
+    } else {
+      actions += `<button data-task-action="start" data-id="${t.id}" title="начать">▶</button>`;
+      actions += `<button class="btn-positive" data-task-action="complete" data-id="${t.id}" title="отметить done">✓</button>`;
+      actions += `<button data-task-action="defer" data-id="${t.id}" title="отложить">⏸</button>`;
+      actions += `<button class="btn-danger" data-task-action="abandon" data-id="${t.id}" title="отказаться">✕</button>`;
+    }
+  }
+  // Multi-day plan rows (baddle split a big task across days по ритму).
+  let planRows = '';
+  const plan = t.day_plan;
+  if (plan && plan.sessions && plan.sessions.length) {
+    const adj = plan.user_adjusted ? ' · правлено' : '';
+    const head = (plan.fits
+      ? `◊ раскидано на ${plan.days} дн`
+      : `◊ ${plan.days} дн · ⚠ к сроку не успеть даже так`) + adj
+      + ` <button class="icon-btn" data-plan-edit="${t.id}" title="редактировать план" style="font-size:11px;padding:0 4px">✏</button>`;
+    const rows = plan.sessions.map(s => {
+      const isWknd = (s.label || '').indexOf('выходной') === 0;
+      const col = isWknd ? '#c98a8a' : 'var(--text, #ccc)';
+      const blocks = (s.blocks && s.blocks.length)
+        ? s.blocks.join(' ☕ ') + 'м'
+        : `${s.minutes}м`;
+      return `<div style="display:flex;gap:8px;justify-content:space-between;color:${col}">`
+        + `<span>${s.date.slice(5)} ${s.weekday}</span>`
+        + `<span title="блоки фокуса ≤90м, ☕ = перерыв 20м">${blocks}</span>`
+        + `<span class="muted">${escapeHtml(s.label || '')}</span></div>`;
+    }).join('');
+    planRows = `<div class="task-dayplan" style="margin-top:4px;padding-left:8px;`
+      + `border-left:2px solid #2a3550;font-size:12px">`
+      + `<div class="muted" style="margin-bottom:2px">${head}</div>${rows}</div>`;
+  }
+  const cls = `task-item task-${t.status}` + (t.touched_today ? ' task-touched' : '');
+  return `<li class="${cls}">
+    ${statusBadge}
+    <span class="task-text">${escapeHtml(t.text)}</span>${cat}${est}${readyTag}${histTag}${dl}${touched}${weekendTag}${baddleTag}
+    <span class="task-actions">${actions}</span>
+    ${planRows}
+  </li>`;
+}
+
+async function handleTaskAction(ev) {
+  const btn = ev.currentTarget;
+  const action = btn.getAttribute('data-task-action');
+  const id = btn.getAttribute('data-id');
+  if (!action || !id) return;
+  const url = `/api/tasks/${id}/${action}`;
+  try {
+    const r = await fetch(url, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({}),
+    });
+    await r.json();
+  } catch (e) { console.error(e); }
+  loadGoalsTasks();
+}
+
+const taskAddForm = document.getElementById('task-add-form');
+if (taskAddForm) {
+  taskAddForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = document.getElementById('task-input');
+    const text = (inp?.value || '').trim();
+    if (!text) return;
+    const body = {text};
+    const cat = document.getElementById('task-category')?.value;
+    if (cat) body.category = cat;
+    const minutes = document.getElementById('task-minutes')?.value;
+    if (minutes) body.base_minutes = parseInt(minutes, 10);
+    const compl = document.getElementById('task-complexity')?.value;
+    if (compl !== undefined && compl !== '') body.complexity = parseFloat(compl);
+    const vEl = document.getElementById('task-v');
+    const uEl = document.getElementById('task-u');
+    const iEl = document.getElementById('task-interest');
+    // Send Power inputs only if at least one slider touched (data-touched attr).
+    // Simpler heuristic: always send them since they have default values.
+    if (vEl) body.v = parseFloat(vEl.value);
+    if (uEl) body.u = parseFloat(uEl.value);
+    if (iEl) body.interest = parseFloat(iEl.value);
+    const wkEl = document.getElementById('task-weekend-ok');
+    if (wkEl && wkEl.checked) body.weekend_ok = true;
+    try {
+      const r = await fetch('/api/tasks', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body),
+      });
+      const d = await r.json();
+      if (d.ok) {
+        inp.value = '';
+        const minEl = document.getElementById('task-minutes');
+        if (minEl) minEl.value = '';
+        if (wkEl) wkEl.checked = false;
+        loadGoalsTasks();
+      }
+    } catch (e) { console.error(e); }
+  });
+}
+
+const tasksTodayRefresh = document.getElementById('tasks-today-refresh');
+if (tasksTodayRefresh) {
+  tasksTodayRefresh.addEventListener('click', loadTasksToday);
+}
+
+// ── Portfolio (план недели) — все задачи по дням, бюджет по ритму ──────────
+async function openPortfolio() {
+  const modal = document.getElementById('portfolio-modal');
+  if (!modal) return;
+  modal.hidden = false;
+  const body = document.getElementById('portfolio-body');
+  const meta = document.getElementById('portfolio-meta');
+  if (body) body.innerHTML = '<div class="muted" style="padding:8px">Считаю…</div>';
+  try {
+    const p = await (await fetch('/api/tasks/portfolio')).json();
+    if (meta) {
+      meta.textContent = `${p.task_count} задач · ${p.concentrate_reason}`
+        + (p.weekend_override ? ' · выходные включены (дедлайн)' : '');
+    }
+    if (body) body.innerHTML = renderPortfolio(p);
+  } catch (e) {
+    if (body) body.innerHTML = '<div class="muted">не загрузилось</div>';
+    console.error(e);
+  }
+}
+
+function renderPortfolio(p) {
+  const sched = p.schedule || [];
+  if (!sched.length) {
+    return '<div class="muted" style="padding:8px">Нет задач с оценкой минут для планирования.</div>';
+  }
+  let html = '';
+  for (const d of sched) {
+    const isWknd = (d.label || '').indexOf('выходной') === 0;
+    const dayCol = isWknd ? '#c98a8a' : 'var(--accent, #22d3ee)';
+    const items = d.items.map(it => {
+      const blocks = (it.blocks && it.blocks.length)
+        ? it.blocks.join(' ☕ ') + 'м'
+        : `${it.minutes}м`;
+      return `<div style="display:flex;justify-content:space-between;gap:8px;padding-left:10px">`
+        + `<span>${escapeHtml(it.text)}</span>`
+        + `<span class="muted" title="блоки ≤90м, ☕ = перерыв 20м">${blocks}</span></div>`;
+    }).join('');
+    html += `<div style="margin-bottom:8px"><div style="color:${dayCol};font-weight:600">`
+      + `${d.date.slice(5)} ${d.weekday} · ${(d.total / 60).toFixed(1)}ч `
+      + `<span class="muted" style="font-weight:400">${escapeHtml(d.label || '')}</span></div>${items}</div>`;
+  }
+  if (p.at_risk && p.at_risk.length) {
+    const risks = p.at_risk.map(a =>
+      `<li>${escapeHtml(a.text)} — остаётся ${a.remaining}м к сроку</li>`).join('');
+    html += `<div style="margin-top:8px;color:#c98a8a"><b>⚠ Не успеть к сроку:</b>`
+      + `<ul style="margin:4px 0">${risks}</ul></div>`;
+  }
+  return html;
+}
+
+const tasksPortfolioBtn = document.getElementById('tasks-portfolio-btn');
+if (tasksPortfolioBtn) tasksPortfolioBtn.addEventListener('click', openPortfolio);
+
+// ── Plan editing (#1) — adjust / remove / move day-plan sessions ───────────
+let _planEditTaskId = null;
+
+function openPlanEdit(taskId) {
+  const t = (tasksCache || []).find(x => x.id === taskId);
+  const modal = document.getElementById('plan-edit-modal');
+  if (!t || !modal) return;
+  _planEditTaskId = taskId;
+  const title = document.getElementById('plan-edit-title');
+  if (title) title.textContent = t.text;
+  const rows = (t.day_plan && t.day_plan.sessions)
+    ? t.day_plan.sessions.map(s => ({ date: s.date, minutes: s.minutes })) : [];
+  _renderPlanEditRows(rows);
+  modal.hidden = false;
+}
+
+function _renderPlanEditRows(rows) {
+  const c = document.getElementById('plan-edit-rows');
+  if (!c) return;
+  c.innerHTML = rows.map((r, i) =>
+    `<div style="display:flex;gap:6px;align-items:center;margin-bottom:4px">`
+    + `<input type="date" value="${r.date}" data-pe-date="${i}">`
+    + `<input type="number" min="0" step="5" value="${r.minutes}" style="width:70px" data-pe-min="${i}">`
+    + `<span class="muted">м</span>`
+    + `<button type="button" class="icon-btn" data-pe-remove="${i}" title="убрать день">✕</button></div>`
+  ).join('') || '<div class="muted">нет сессий — добавь день</div>';
+  c.querySelectorAll('[data-pe-remove]').forEach(b => b.addEventListener('click', () => {
+    const cur = _collectPlanEditRows();
+    cur.splice(parseInt(b.dataset.peRemove, 10), 1);
+    _renderPlanEditRows(cur);
+  }));
+}
+
+function _collectPlanEditRows() {
+  const c = document.getElementById('plan-edit-rows');
+  if (!c) return [];
+  const dates = [...c.querySelectorAll('[data-pe-date]')];
+  const mins = [...c.querySelectorAll('[data-pe-min]')];
+  return dates.map((d, i) => ({ date: d.value, minutes: parseInt(mins[i].value || '0', 10) }));
+}
+
+async function _savePlanEdit() {
+  if (_planEditTaskId == null) return;
+  const sessions = _collectPlanEditRows().filter(r => r.date && r.minutes > 0);
+  try {
+    await fetch(`/api/tasks/${_planEditTaskId}/plan`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'set', sessions }),
+    });
+    document.getElementById('plan-edit-modal').hidden = true;
+    loadGoalsTasks();
+  } catch (e) { console.error(e); }
+}
+
+async function _replanPlanEdit() {
+  if (_planEditTaskId == null) return;
+  try {
+    await fetch(`/api/tasks/${_planEditTaskId}/plan`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'replan' }),
+    });
+    const r = await (await fetch('/api/tasks?origin=user')).json();
+    const t = (r.tasks || []).find(x => x.id === _planEditTaskId);
+    const rows = (t && t.day_plan && t.day_plan.sessions)
+      ? t.day_plan.sessions.map(s => ({ date: s.date, minutes: s.minutes })) : [];
+    _renderPlanEditRows(rows);
+  } catch (e) { console.error(e); }
+}
+
+document.getElementById('plan-edit-save')?.addEventListener('click', _savePlanEdit);
+document.getElementById('plan-edit-replan')?.addEventListener('click', _replanPlanEdit);
+document.getElementById('plan-edit-add')?.addEventListener('click', () => {
+  const cur = _collectPlanEditRows();
+  const last = cur.length ? cur[cur.length - 1].date : new Date().toISOString().slice(0, 10);
+  cur.push({ date: last, minutes: 60 });
+  _renderPlanEditRows(cur);
+});
+
+// ── Task runner (V1 killer feature) — «что делаю сейчас» + live timer ────
+
+let _activeTask = null;        // {id, text, ...} or null
+let _activeElapsed = 0;        // server elapsed_seconds at last fetch
+let _activeFetchedAt = 0;      // performance.now() at last fetch (ms)
+
+function _fmtTimer(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(h)}:${pad(m)}:${pad(sec)}`;
+}
+
+async function loadActiveTask() {
+  try {
+    const r = await fetch('/api/tasks/active');
+    const d = await r.json();
+    if (d.task) {
+      _activeTask = d.task;
+      _activeElapsed = d.elapsed_seconds || 0;
+      _activeFetchedAt = performance.now();
+    } else {
+      _activeTask = null;
+    }
+    _renderActiveTask();
+  } catch (e) { console.error(e); }
+}
+
+function _currentElapsed() {
+  if (!_activeTask) return 0;
+  return _activeElapsed + (performance.now() - _activeFetchedAt) / 1000;
+}
+
+function _toggleHidden(id, hide) {
+  const el = document.getElementById(id);
+  if (el) el.hidden = !!hide;
+}
+
+// Chat mini-runner start flow — ▶ play раскрывает инлайн-инпут.
+function _chatOpenStart() {
+  const input = document.getElementById('chat-active-input');
+  if (!input) return;
+  _toggleHidden('chat-active-play', true);
+  _toggleHidden('chat-active-name', true);
+  input.hidden = false;
+  input.focus();
+}
+
+function _renderActiveTask() {
+  const bar = document.getElementById('activity-bar');
+  const nameEl = document.getElementById('activity-name');
+  const timerEl = document.getElementById('activity-timer');
+  const startBtn = document.getElementById('activity-start-btn');
+  const nextBtn = document.getElementById('activity-next-btn');
+  const finishBtn = document.getElementById('activity-finish-btn');
+  const helpBtn = document.getElementById('activity-help-btn');
+  const stopBtn = document.getElementById('activity-stop-btn');
+  const startInput = document.getElementById('activity-start-input');
+  const chatPanel = document.getElementById('chat-active-task');
+
+  const active = !!_activeTask;
+  if (bar) bar.classList.toggle('activity-idle', !active);
+  if (bar) bar.classList.toggle('activity-running', active);
+  // Active-mode buttons.
+  if (nextBtn) nextBtn.hidden = !active;
+  if (finishBtn) finishBtn.hidden = !active;
+  if (helpBtn) helpBtn.hidden = !active;
+  if (stopBtn) stopBtn.hidden = !active;
+  // Start button: hidden during active (use Следующая instead), unless input open.
+  if (startBtn) startBtn.hidden = active || (startInput && !startInput.hidden);
+
+  if (active) {
+    if (nameEl) nameEl.textContent = _activeTask.text || '—';
+  } else {
+    if (nameEl && (!startInput || startInput.hidden)) nameEl.textContent = 'Нет активной задачи';
+  }
+  // chat mini-runner (Assistant) — всегда видим (V1-style): idle → ▶ play
+  // (+ инлайн-инпут); active → name + timer + ⏸ pause / ⏭ next / ⏹ stop.
+  if (chatPanel) {
+    const cInput = document.getElementById('chat-active-input');
+    const inputOpen = !!(cInput && !cInput.hidden);
+    const cName = document.getElementById('chat-active-name');
+    _toggleHidden('chat-active-play', active || inputOpen);
+    _toggleHidden('chat-active-timer', !active);
+    _toggleHidden('chat-active-pause', !active);
+    _toggleHidden('chat-active-next', !active);
+    _toggleHidden('chat-active-stop', !active);
+    if (cName) {
+      cName.hidden = inputOpen;
+      if (active) cName.textContent = _activeTask.text || '—';
+      else if (!inputOpen) cName.textContent = 'Нет активной задачи';
+    }
+  }
+  // Timer tick immediate.
+  _tickActiveTimer();
+}
+
+function _tickActiveTimer() {
+  const timerEl = document.getElementById('activity-timer');
+  const chatTimer = document.getElementById('chat-active-timer');
+  const t = _activeTask ? _fmtTimer(_currentElapsed()) : '00:00:00';
+  if (timerEl) timerEl.textContent = t;
+  if (chatTimer) chatTimer.textContent = t;
+}
+
+// 1Hz live timer — only repaints text, no network.
+setInterval(() => { if (_activeTask) _tickActiveTimer(); }, 1000);
+
+// Start flow — reveal input, Enter creates+starts via activity router.
+function _openStartInput() {
+  const input = document.getElementById('activity-start-input');
+  const startBtn = document.getElementById('activity-start-btn');
+  const nameEl = document.getElementById('activity-name');
+  if (!input) return;
+  input.hidden = false;
+  if (startBtn) startBtn.hidden = true;
+  if (nameEl) nameEl.textContent = '';
+  input.focus();
+}
+
+async function _activityStart(text) {
+  const t = (text || '').trim();
+  if (!t) return;
+  // Route through activity (intent=start → create/fuzzy-match + start).
+  try {
+    await fetch('/api/activity', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text: t, intent: 'start'}),
+    });
+  } catch (e) { console.error(e); }
+  const input = document.getElementById('activity-start-input');
+  if (input) { input.value = ''; input.hidden = true; }
+  const cInput = document.getElementById('chat-active-input');
+  if (cInput) { cInput.value = ''; cInput.hidden = true; }
+  await loadActiveTask();
+  loadTasks();
+}
+
+async function _activityFinish() {
+  if (!_activeTask) return;
+  try {
+    await fetch(`/api/tasks/${_activeTask.id}/complete`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+    });
+  } catch (e) { console.error(e); }
+  await loadActiveTask();
+  loadGoalsTasks();
+}
+
+async function _activityStop() {
+  if (!_activeTask) return;
+  try {
+    // touch = pause with touched_today flag (V1 «switch» semantic).
+    await fetch(`/api/tasks/${_activeTask.id}/touch`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+    });
+  } catch (e) { console.error(e); }
+  await loadActiveTask();
+  loadGoalsTasks();
+}
+
+async function _activityNext() {
+  // Finish current, then open start input for the next.
+  await _activityFinish();
+  _openStartInput();
+}
+
+function _activityHelp() {
+  if (!_activeTask) return;
+  // Jump to Assistant tab + prefill chat with task context.
+  const tab = document.querySelector('.tab[data-tab="assistant"]');
+  if (tab) tab.click();
+  const chatInput = document.getElementById('chat-input');
+  if (chatInput) {
+    chatInput.value = `Помоги с задачей: «${_activeTask.text}». `;
+    chatInput.focus();
+  }
+}
+
+// Wire activity-bar buttons.
+(() => {
+  const startBtn = document.getElementById('activity-start-btn');
+  const startInput = document.getElementById('activity-start-input');
+  const nextBtn = document.getElementById('activity-next-btn');
+  const finishBtn = document.getElementById('activity-finish-btn');
+  const stopBtn = document.getElementById('activity-stop-btn');
+  const helpBtn = document.getElementById('activity-help-btn');
+  if (startBtn) startBtn.addEventListener('click', _openStartInput);
+  if (startInput) {
+    startInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); _activityStart(startInput.value); }
+      else if (e.key === 'Escape') { startInput.hidden = true; _renderActiveTask(); }
+    });
+  }
+  if (nextBtn) nextBtn.addEventListener('click', _activityNext);
+  if (finishBtn) finishBtn.addEventListener('click', _activityFinish);
+  if (stopBtn) stopBtn.addEventListener('click', _activityStop);
+  if (helpBtn) helpBtn.addEventListener('click', _activityHelp);
+  // chat mini-runner buttons (V1-style): ▶ play→start · ⏸ pause→touch ·
+  // ⏭ next→finish+next · ⏹ stop→complete (done).
+  const cPlay = document.getElementById('chat-active-play');
+  const cInput = document.getElementById('chat-active-input');
+  const cPause = document.getElementById('chat-active-pause');
+  const cNext = document.getElementById('chat-active-next');
+  const cStop = document.getElementById('chat-active-stop');
+  if (cPlay) cPlay.addEventListener('click', _chatOpenStart);
+  if (cInput) cInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); const v = cInput.value; cInput.value = ''; cInput.hidden = true; _activityStart(v); }
+    else if (e.key === 'Escape') { cInput.value = ''; cInput.hidden = true; _renderActiveTask(); }
+  });
+  if (cPause) cPause.addEventListener('click', _activityStop);
+  if (cNext) cNext.addEventListener('click', _activityNext);
+  if (cStop) cStop.addEventListener('click', _activityFinish);
+})();
+
+// Quick activity input — substrate detects intent (делаю/закончил/пауза)
+// и сам fuzzy-matches OR creates task. Single field, no Power inputs.
+const activityQuickForm = document.getElementById('activity-quick-form');
+if (activityQuickForm) {
+  activityQuickForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = document.getElementById('activity-quick-input');
+    const status = document.getElementById('activity-quick-status');
+    const text = (inp?.value || '').trim();
+    if (!text) return;
+    inp.disabled = true;
+    try {
+      const r = await fetch('/api/activity', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({text}),
+      });
+      const d = await r.json();
+      if (d.ok) {
+        inp.value = '';
+        const verb = ({
+          start: d.created ? '+ начал' : '▶ продолжил',
+          pause: '⏸ пауза',
+          done: '✓ закрыл',
+        })[d.action] || d.action;
+        if (status) {
+          status.textContent = `${verb}: ${d.task_text}`;
+          setTimeout(() => { if (status) status.textContent = ''; }, 3500);
+        }
+        loadGoalsTasks();
+      } else if (status) {
+        status.textContent = `не вышло: ${d.error || d.action}`;
+        setTimeout(() => { if (status) status.textContent = ''; }, 3500);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      inp.disabled = false;
+    }
+  });
+}
+
+// ── Calibration insights (Chunk 7d/7e/7f) ──────────────────────────────
+
+let insightsCache = null;
+let insightsCacheTs = 0;
+
+async function loadInsights(force = false) {
+  // 60s cache — cheap dict lookup в-backend, но avoid hammering on tab refresh.
+  const now = Date.now();
+  if (!force && insightsCache && (now - insightsCacheTs) < 60_000) {
+    return insightsCache;
+  }
+  try {
+    const r = await fetch('/api/calibration/insights');
+    insightsCache = await r.json();
+    insightsCacheTs = now;
+  } catch (e) {
+    console.error(e);
+  }
+  return insightsCache;
+}
+
+function renderCategoryHint(category) {
+  const hintEl = document.getElementById('task-category-hint');
+  if (!hintEl) return;
+  if (!category || !insightsCache) {
+    hintEl.hidden = true;
+    return;
+  }
+  const entry = (insightsCache.categories || []).find(c => c.category === category);
+  if (!entry || !entry.count) {
+    hintEl.hidden = true;
+    return;
+  }
+  const parts = [];
+  if (entry.ratio_mean) {
+    const r = entry.ratio_mean.toFixed(2);
+    parts.push(`обычно ×${r} от оценки (n=${entry.count})`);
+  }
+  if (entry.contours) {
+    const c = entry.contours;
+    const dom = Object.entries(c).sort((a, b) => b[1] - a[1])[0];
+    if (dom && dom[1] > 0.4) parts.push(`${dom[0]}-heavy`);
+  }
+  if (parts.length === 0) {
+    hintEl.hidden = true;
+    return;
+  }
+  hintEl.textContent = '◊ ' + parts.join(' · ');
+  hintEl.hidden = false;
+}
+
+const taskCategorySelect = document.getElementById('task-category');
+if (taskCategorySelect) {
+  taskCategorySelect.addEventListener('change', async (e) => {
+    await loadInsights();
+    renderCategoryHint(e.target.value);
+  });
+}
+
+// ── 4F chip в substrate-strip ───────────────────────────────────────────
+
+let _last4FTotals = { fight: 0, flight: 0, freeze: 0 };
+
+function render4FChip(data) {
+  const chip = document.getElementById('chip-4f');
+  if (!chip) return;
+  const totals = (data && data.fourf && data.fourf.totals) || null;
+  if (!totals) {
+    chip.hidden = true;
+    return;
+  }
+  const sum = (totals.fight || 0) + (totals.flight || 0) + (totals.freeze || 0);
+  if (sum === 0) {
+    chip.hidden = true;
+    return;
+  }
+  const parts = [];
+  if (totals.fight) parts.push(`${totals.fight}f`);
+  if (totals.flight) parts.push(`${totals.flight}fl`);
+  if (totals.freeze) parts.push(`${totals.freeze}fr`);
+  chip.textContent = '4F: ' + parts.join('·');
+  chip.hidden = false;
+  // Pulse animation (Chunk 8f) — any label incremented since last view fires.
+  const grew = (
+    (totals.fight  || 0) > (_last4FTotals.fight  || 0) ||
+    (totals.flight || 0) > (_last4FTotals.flight || 0) ||
+    (totals.freeze || 0) > (_last4FTotals.freeze || 0)
+  );
+  if (grew) {
+    chip.classList.remove('pulsing');
+    // Force reflow so re-adding the class restarts the animation.
+    void chip.offsetWidth;
+    chip.classList.add('pulsing');
+    setTimeout(() => chip.classList.remove('pulsing'), 1600);
+  }
+  _last4FTotals = { ...totals };
+}
+
+async function refresh4FChip() {
+  const data = await loadInsights();
+  render4FChip(data);
+}
+
+// Hook the chip к insights modal (click → open).
+const chip4f = document.getElementById('chip-4f');
+if (chip4f) {
+  chip4f.addEventListener('click', () => openInsightsModal());
+}
+
+// ── Insights modal — substrate's full learned-stats surface ─────────────
+
+async function openInsightsModal() {
+  const modal = document.getElementById('insights-modal');
+  if (!modal) return;
+  modal.hidden = false;
+  const body = document.getElementById('insights-body');
+  if (body) body.innerHTML = '<div class="muted" style="padding:12px">Загружаем…</div>';
+  const data = await loadInsights(true);
+  if (body) body.innerHTML = renderInsightsBody(data);
+}
+
+function renderInsightsBody(data) {
+  if (!data) return '<div class="muted">не загрузилось</div>';
+  const cats = data.categories || [];
+  const four = data.fourf || {};
+  const totals = four.totals || {};
+  const recent = four.recent || [];
+  const narrative = data.narrative || [];
+
+  let html = '';
+
+  // Substrate's narrative section — companion voice от 4F journal entries
+  // (process/introspection.maybe_reflect_on_4f_patterns).
+  if (narrative.length > 0) {
+    html += '<h3 class="insights-section-h">Substrate замечает</h3>';
+    html += '<div class="narrative-stack">';
+    narrative.forEach((n, i) => {
+      const ts = n.created_at ? new Date(n.created_at).toLocaleString() : '';
+      const opacity = 1.0 - (i * 0.15);  // older entries fade
+      const cls = i === 0 ? 'narrative-entry narrative-fresh' : 'narrative-entry';
+      const counts = n.counts || {};
+      const breakdown = ['fight', 'flight', 'freeze']
+        .filter(k => counts[k])
+        .map(k => `${k}×${counts[k]}`).join(' · ');
+      html += `<div class="${cls}" style="opacity:${opacity}">
+        <div class="narrative-text">${escapeHtml(n.text)}</div>
+        <div class="narrative-meta muted">${ts}${breakdown ? ' · ' + breakdown : ''}</div>
+      </div>`;
+    });
+    html += '</div>';
+  } else if ((totals.fight || 0) + (totals.flight || 0) + (totals.freeze || 0) >= 5) {
+    html += '<h3 class="insights-section-h">Substrate замечает</h3>';
+    html += '<p class="muted narrative-pending">Substrate накопил паттерны но ещё не оформил мысль. Подожди до следующего тика — журнал пишется когда LLM свободен.</p>';
+  }
+
+  // Substrate's day-journal — «дни не вышли» (process/introspection.maybe_reflect_on_day).
+  // Reuses narrative-* CSS. Each entry = substrate's own diary of a low day.
+  const dayNarr = data.day_narrative || [];
+  if (dayNarr.length > 0) {
+    html += '<h3 class="insights-section-h">Дни не вышли</h3>';
+    html += '<div class="narrative-stack">';
+    dayNarr.forEach((d, i) => {
+      const ts = d.date || (d.created_at ? new Date(d.created_at).toLocaleDateString() : '');
+      const opacity = 1.0 - (i * 0.12);
+      const cls = i === 0 ? 'narrative-entry narrative-fresh' : 'narrative-entry';
+      const stateRu = NAMED_STATE_RU[d.named_state] || d.named_state || '';
+      const metaBits = [];
+      if (stateRu) metaBits.push(stateRu);
+      if (d.completed_count !== undefined && d.completed_count !== null) {
+        metaBits.push(d.completed_count > 0 ? `закрыто ${d.completed_count}` : 'ничего не закрыто');
+      }
+      const meta = metaBits.join(' · ');
+      html += `<div class="${cls}" style="opacity:${opacity}">
+        <div class="narrative-text">${escapeHtml(d.text)}</div>
+        <div class="narrative-meta muted">${ts}${meta ? ' · ' + meta : ''}</div>
+      </div>`;
+    });
+    html += '</div>';
+  }
+
+  // Substrate readiness strip — «am I ready для this category right now?»
+  // Sorted by readiness desc, shows top 8.
+  const readyCats = cats.filter(c => c.readiness !== undefined && c.readiness !== null);
+  if (readyCats.length > 0) {
+    const sorted = readyCats.slice().sort((a, b) => b.readiness - a.readiness).slice(0, 8);
+    html += '<h3 class="insights-section-h">Готовность сейчас</h3>';
+    html += '<p class="muted" style="font-size:11px;margin:2px 0 6px">substrate\'s chem state ↔ category fit. Зелёное = «готов», красное = «не сейчас».</p>';
+    html += '<div class="readiness-strip">';
+    sorted.forEach(c => {
+      const r = c.readiness;
+      const pct = Math.round(r * 100);
+      // Color from red→yellow→green by readiness value.
+      const hue = Math.round(r * 120);  // 0=red, 120=green
+      const cls = r > 0.5 ? 'readiness-hi' : r > 0.25 ? 'readiness-mid' : 'readiness-lo';
+      const obsTxt = c.readiness_obs_count ? ` <span class="muted">(n=${c.readiness_obs_count})</span>` : '';
+      html += `<span class="chip readiness-chip ${cls}" style="border-color:hsl(${hue}, 60%, 45%);color:hsl(${hue}, 70%, 70%)" title="${pct}% readiness · prior formula + observed kernels">${escapeHtml(c.category)} ${pct}%${obsTxt}</span>`;
+    });
+    html += '</div>';
+  }
+
+  // Per-category table (без overrun column — отдельный heatmap below).
+  html += '<h3 class="insights-section-h">По категориям</h3>';
+  if (cats.length === 0) {
+    html += '<p class="muted">Substrate ещё не накопил данных. Закрой несколько задач — он начнёт замечать паттерны.</p>';
+  } else {
+    html += '<table class="insights-table"><thead><tr><th>категория</th><th>n</th><th>ratio</th><th>контуры</th></tr></thead><tbody>';
+    cats.forEach(c => {
+      const ratio = c.ratio_mean
+        ? `<span title="mean log-ratio ${c.stdev_log ? '± ' + c.stdev_log.toFixed(2) : ''}">×${c.ratio_mean.toFixed(2)}</span>`
+        : '—';
+      let contoursTxt = '—';
+      if (c.contours) {
+        contoursTxt = Object.entries(c.contours)
+          .filter(([, v]) => v > 0)
+          .map(([k, v]) => `${k} ${v.toFixed(2)}`)
+          .join(' · ');
+      }
+      // Skip cats без any output-side data (only readiness — already в strip above).
+      if ((c.count || 0) === 0 && !c.contours && !c.overrun_by_bucket) return;
+      html += `<tr>
+        <td>${escapeHtml(c.category)}</td>
+        <td>${c.count || 0}</td>
+        <td>${ratio}</td>
+        <td><span class="muted" style="font-size:11px">${contoursTxt}</span></td>
+      </tr>`;
+    });
+    html += '</tbody></table>';
+  }
+
+  // Overrun heatmap (Chunk 8b) — cat × bucket grid с color intensity.
+  const overrunCats = cats.filter(c => c.overrun_by_bucket);
+  if (overrunCats.length > 0) {
+    html += '<h3 class="insights-section-h">Overrun по нагрузке</h3>';
+    html += '<p class="muted" style="font-size:11px;margin:2px 0 8px">Под какой нагрузкой задачи этой категории выходят за оценку. Зелёный = редко, красный = часто.</p>';
+    html += '<table class="overrun-heatmap"><thead><tr><th></th><th>green</th><th>yellow</th><th>red</th></tr></thead><tbody>';
+    overrunCats.forEach(c => {
+      html += `<tr><td class="heatmap-cat">${escapeHtml(c.category)}</td>`;
+      ['green', 'yellow', 'red'].forEach(bucket => {
+        const rate = (c.overrun_by_bucket || {})[bucket];
+        if (rate === undefined) {
+          html += '<td class="heatmap-cell heatmap-empty">—</td>';
+        } else {
+          const pct = Math.round(rate * 100);
+          // Color от green к red по rate.
+          const r = Math.round(34 + (248 - 34) * rate);
+          const g = Math.round(197 - (197 - 113) * rate);
+          const b = Math.round(94 - (94 - 113) * rate);
+          const bg = `rgba(${r}, ${g}, ${b}, ${0.15 + rate * 0.4})`;
+          html += `<td class="heatmap-cell" style="background:${bg}" title="${bucket} pressure: ${pct}% overrun">${pct}%</td>`;
+        }
+      });
+      html += '</tr>';
+    });
+    html += '</tbody></table>';
+  }
+
+  // 4F section.
+  html += '<h3 class="insights-section-h">4F паттерны</h3>';
+  const sum = (totals.fight || 0) + (totals.flight || 0) + (totals.freeze || 0);
+  if (sum === 0) {
+    html += '<p class="muted">Substrate не зафиксировал stress-паттернов. Fight/flight/freeze срабатывает только когда overload или burnout proximity ≥ 0.4 или sync_regime PROTECT/REST.</p>';
+  } else {
+    html += '<div class="fourf-totals">';
+    html += `<span class="chip">fight ${totals.fight || 0} <span class="muted">(push through)</span></span> `;
+    html += `<span class="chip">flight ${totals.flight || 0} <span class="muted">(abandon)</span></span> `;
+    html += `<span class="chip">freeze ${totals.freeze || 0} <span class="muted">(touch без progress)</span></span>`;
+    html += '</div>';
+    if (recent.length > 0) {
+      // Timeline section с sort toggle (Chunk 8c).
+      html += '<div class="fourf-timeline-header">';
+      html += `<h4 class="muted">Timeline (${recent.length})</h4>`;
+      html += '<div class="fourf-sort-toggle">';
+      html += `<button class="chip ${insightsSortMode === 'tick' ? 'primary' : ''}" data-sort="tick">по времени</button>`;
+      html += `<button class="chip ${insightsSortMode === 'similar' ? 'primary' : ''}" data-sort="similar" title="отсортировать по похожести phase signature на текущее состояние">по похожести</button>`;
+      html += '</div></div>';
+      html += renderFourFTimeline(recent, four.current_phases || []);
+    }
+  }
+  return html;
+}
+
+let insightsSortMode = 'tick';
+
+function renderFourFTimeline(entries, currentPhases) {
+  let sorted = entries.slice();
+  if (insightsSortMode === 'similar' && currentPhases.length > 0) {
+    sorted = sorted.map(e => {
+      const sim = circularSimilarity(e.phase_signature || [], currentPhases);
+      return Object.assign({}, e, { _sim: sim });
+    }).sort((a, b) => b._sim - a._sim);
+  } else {
+    sorted.sort((a, b) => b.tick - a.tick);
+  }
+  let html = '<ul class="fourf-recent">';
+  sorted.forEach(r => {
+    const emoji = r.label === 'fight' ? '✊' : r.label === 'flight' ? '🏃' : '🧊';
+    const simTag = r._sim !== undefined
+      ? ` <span class="muted">(sim ${r._sim.toFixed(2)})</span>` : '';
+    html += `<li><span class="fourf-emoji">${emoji}</span> <strong>${r.label}</strong>${simTag} · tick ${r.tick} · ${r.sync_regime} · health ${r.pattern_health.toFixed(2)}</li>`;
+  });
+  html += '</ul>';
+  return html;
+}
+
+// Circular similarity (JS port of core.phase_memory.circular_similarity).
+// Pure 1 − mean(|cos(Δθ) - 1|) / 2 sort of metric. For our purpose: cosine
+// of phase difference, averaged across components. Returns ∈ [-1, 1] но
+// clamped к [0, 1] для UI display friendliness.
+function circularSimilarity(a, b) {
+  if (!a || !b || a.length === 0 || b.length === 0) return 0;
+  const n = Math.min(a.length, b.length);
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const da = a[i] - b[i];
+    sum += Math.cos(da);
+  }
+  const avg = sum / n;
+  return Math.max(0, (avg + 1) / 2);  // map [-1, 1] → [0, 1]
+}
+
+// Sort toggle clicks — re-render insights с new sort mode.
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.fourf-sort-toggle button[data-sort]');
+  if (!btn) return;
+  const newMode = btn.getAttribute('data-sort');
+  if (newMode === insightsSortMode) return;
+  insightsSortMode = newMode;
+  // Re-render с cached data (no extra fetch).
+  const body = document.getElementById('insights-body');
+  if (body && insightsCache) body.innerHTML = renderInsightsBody(insightsCache);
+});
+
+const insightsClose = document.getElementById('insights-close');
+if (insightsClose) {
+  insightsClose.addEventListener('click', () => {
+    const m = document.getElementById('insights-modal');
+    if (m) m.hidden = true;
+  });
+}
+
+const insightsBtn = document.getElementById('tasks-insights-btn');
+if (insightsBtn) {
+  insightsBtn.addEventListener('click', openInsightsModal);
+}
+
+// ── Tasks timeline modal (Chunk 9) — daily activity view ────────────────
+
+let timelineCurrentDays = 7;
+
+async function openTimelineModal() {
+  const modal = document.getElementById('timeline-modal');
+  if (!modal) return;
+  modal.hidden = false;
+  await loadTimeline();
+}
+
+async function loadTimeline() {
+  const body = document.getElementById('timeline-body');
+  if (body) body.innerHTML = '<div class="muted" style="padding:12px">Загружаем…</div>';
+  try {
+    // Parallel fetch: tasks timeline + substrate chem trends + event history.
+    const [taskR, trendR, eventsR] = await Promise.all([
+      fetch(`/api/tasks/timeline?days=${timelineCurrentDays}`),
+      fetch(`/api/substrate/daily-trends?days=${timelineCurrentDays}`),
+      fetch(`/api/events/history?days=${timelineCurrentDays}`),
+    ]);
+    const data = await taskR.json();
+    const trends = await trendR.json();
+    const events = await eventsR.json();
+    if (body) body.innerHTML = renderTimelineBody(data, trends, events);
+  } catch (e) {
+    if (body) body.innerHTML = '<div class="muted">не загрузилось</div>';
+    console.error(e);
+  }
+  // Update active toggle button.
+  document.querySelectorAll('.timeline-range-toggle button').forEach(b => {
+    b.classList.toggle(
+      'primary',
+      parseInt(b.getAttribute('data-timeline-days'), 10) === timelineCurrentDays,
+    );
+  });
+}
+
+function formatDayLabel(dateStr) {
+  const d = new Date(dateStr + 'T00:00:00');
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - d) / 86400000);
+  if (diff === 0) return 'сегодня';
+  if (diff === 1) return 'вчера';
+  if (diff < 7) return `${diff} дн назад · ${d.toLocaleDateString('ru', {weekday: 'short'})}`;
+  return d.toLocaleDateString('ru', {weekday: 'short', day: 'numeric', month: 'short'});
+}
+
+function renderTimelineBody(data, trendsData, eventsData) {
+  const days = (data && data.days) || [];
+  if (days.length === 0) return '<div class="muted">пусто</div>';
+
+  // Event-history summaries keyed by date (substrate's wave events +
+  // interventions per day — event_compressor cold tier).
+  const eventsByDate = {};
+  ((eventsData && eventsData.entries) || []).forEach(e => {
+    eventsByDate[e.date] = e;
+  });
+
+  // Aggregate top-of-modal summary across все loaded days.
+  let weekCompleted = 0, weekAbandoned = 0, weekMinutes = 0;
+  const weekByCat = {};
+  days.forEach(d => {
+    weekCompleted += d.totals.completed_count || 0;
+    weekAbandoned += d.totals.abandoned_count || 0;
+    weekMinutes += d.totals.total_minutes || 0;
+    Object.entries(d.totals.by_category || {}).forEach(([cat, info]) => {
+      const acc = weekByCat[cat] = weekByCat[cat] || {count: 0, minutes: 0};
+      acc.count += info.count || 0;
+      acc.minutes += info.minutes || 0;
+    });
+  });
+  const weekHours = (weekMinutes / 60).toFixed(1);
+
+  let html = '';
+  html += '<div class="timeline-week-summary">';
+  html += `<span class="chip">✓ ${weekCompleted} <span class="muted">done</span></span> `;
+  html += `<span class="chip">✕ ${weekAbandoned} <span class="muted">abandoned</span></span> `;
+  html += `<span class="chip">${weekHours}h <span class="muted">tracked</span></span>`;
+  html += '</div>';
+
+  // Per-category aggregation strip — substrate's per-cat time spend over
+  // the window. Sorted by minutes desc, capped at top 8 cats.
+  const sortedCats = Object.entries(weekByCat)
+    .filter(([, info]) => info.count > 0)
+    .sort((a, b) => b[1].minutes - a[1].minutes)
+    .slice(0, 8);
+  if (sortedCats.length > 0) {
+    html += '<div class="timeline-week-cats">';
+    sortedCats.forEach(([cat, info]) => {
+      const label = cat === '_none' ? '—' : escapeHtml(cat);
+      const min = Math.round(info.minutes || 0);
+      const minTxt = min > 0 ? ` <span class="muted">${min}м</span>` : '';
+      html += `<span class="chip timeline-cat-chip">${label} ${info.count}${minTxt}</span>`;
+    });
+    html += '</div>';
+  }
+
+  // Sparkline trend — minutes per day, oldest left → newest right.
+  // SVG inline: width auto-scales к container.
+  html += renderTimelineSparkline(days);
+
+  // Substrate chem trends (Chunk 12) — multi-line sparkline of DA / 5HT /
+  // energy / valence mean over days.
+  if (trendsData && trendsData.entries && trendsData.entries.length > 0) {
+    html += renderChemTrends(trendsData.entries, days);
+  }
+
+  days.forEach(d => {
+    const t = d.totals;
+    const ev = eventsByDate[d.date];
+    const hasTaskActivity = (
+      t.completed_count + t.abandoned_count + t.deferred_count
+      + t.touched_count + t.in_progress_count
+    ) > 0;
+    const hasEventActivity = ev && (
+      (ev.events_total || 0) + (ev.interventions_total || 0)
+    ) > 0;
+    html += `<section class="timeline-day" data-date="${d.date}">`;
+    html += `<header class="timeline-day-header">`;
+    html += `<h3>${formatDayLabel(d.date)}</h3>`;
+    html += `<span class="muted timeline-day-date">${d.date}</span>`;
+    html += `</header>`;
+
+    if (!hasTaskActivity && !hasEventActivity) {
+      html += '<div class="timeline-empty muted">— ничего не отмечено</div>';
+    } else if (!hasTaskActivity) {
+      // Substrate experienced things даже без user task activity.
+      html += renderSubstrateEventRow(ev);
+    } else {
+      // Day totals strip.
+      const parts = [];
+      if (t.completed_count) parts.push(`✓ ${t.completed_count}`);
+      if (t.abandoned_count) parts.push(`✕ ${t.abandoned_count}`);
+      if (t.deferred_count) parts.push(`⏸ ${t.deferred_count}`);
+      if (t.touched_count) parts.push(`↩ ${t.touched_count}`);
+      if (t.in_progress_count) parts.push(`▶ ${t.in_progress_count}`);
+      if (t.total_minutes) parts.push(`${Math.round(t.total_minutes)}м tracked`);
+      html += `<div class="timeline-day-totals">${parts.join(' · ')}</div>`;
+
+      // Category breakdown chips.
+      const cats = Object.entries(t.by_category || {}).sort((a, b) => b[1].count - a[1].count);
+      if (cats.length > 0) {
+        html += '<div class="timeline-day-cats">';
+        cats.forEach(([cat, info]) => {
+          const min = Math.round(info.minutes || 0);
+          html += `<span class="chip timeline-cat-chip">${cat === '_none' ? '—' : escapeHtml(cat)} <span class="muted">${info.count}${min ? ' · ' + min + 'м' : ''}</span></span>`;
+        });
+        html += '</div>';
+      }
+
+      // Event list.
+      html += '<ul class="timeline-events">';
+      d.events.forEach(e => {
+        const icon = {
+          completed: '✓', abandoned: '✕', deferred: '⏸',
+          touched: '↩', in_progress: '▶',
+        }[e.kind] || '·';
+        const tsStr = e.ts ? new Date(e.ts).toLocaleTimeString('ru', {hour: '2-digit', minute: '2-digit'}) : '';
+        const catTag = e.category ? ` <span class="muted">[${escapeHtml(e.category)}]</span>` : '';
+        const mins = e.minutes ? ` <span class="muted">${e.minutes}м</span>` : '';
+        const reason = e.abandon_reason ? ` <span class="muted">— ${escapeHtml(e.abandon_reason)}</span>` : '';
+        const baseHint = (e.base_minutes && e.minutes && e.kind === 'completed')
+          ? ` <span class="muted timeline-ratio">(оценка ${e.base_minutes}м)</span>` : '';
+        html += `<li class="timeline-event timeline-${e.kind}">
+          <span class="timeline-icon">${icon}</span>
+          <span class="timeline-time muted">${tsStr}</span>
+          <span class="timeline-text">${escapeHtml(e.text)}</span>${catTag}${mins}${baseHint}${reason}
+        </li>`;
+      });
+      html += '</ul>';
+
+      // Substrate event row — what substrate experienced that day.
+      if (hasEventActivity) {
+        html += renderSubstrateEventRow(ev);
+      }
+    }
+    html += '</section>';
+  });
+  return html;
+}
+
+// Substrate event summary row — what substrate experienced that day
+// (event_compressor cold tier: wave events + interventions + notable).
+function renderSubstrateEventRow(ev) {
+  if (!ev) return '';
+  let html = '<div class="timeline-substrate-row">';
+  const parts = [];
+  // Event kinds (recall / focus / dissonance).
+  const byKind = ev.events_by_kind || {};
+  Object.entries(byKind).sort((a, b) => b[1] - a[1]).forEach(([k, n]) => {
+    parts.push(`${k} ${n}`);
+  });
+  if (ev.coherence_mean != null) {
+    parts.push(`coh ${ev.coherence_mean.toFixed(2)}`);
+  }
+  // Intervention reasons.
+  const byReason = ev.interventions_by_reason || {};
+  Object.entries(byReason).sort((a, b) => b[1] - a[1]).forEach(([r, n]) => {
+    parts.push(`${r} ${n}`);
+  });
+  html += `<div class="timeline-substrate-label muted">◊ substrate: ${parts.join(' · ') || '—'}</div>`;
+  // Notable moments — substrate's high-salience events kept verbatim.
+  const notable = (ev.notable || []).filter(n => (n.text || '').trim() || n.kind.startsWith('intervention:'));
+  if (notable.length > 0) {
+    html += '<ul class="timeline-notable">';
+    notable.slice(0, 3).forEach(n => {
+      const txt = (n.text || '').trim();
+      const label = n.kind.startsWith('intervention:')
+        ? n.kind.replace('intervention:', '⚡ ')
+        : `◊ ${escapeHtml(txt)}`;
+      html += `<li class="muted">${label}</li>`;
+    });
+    html += '</ul>';
+  }
+  html += '</div>';
+  return html;
+}
+
+function renderChemTrends(entries, taskDays) {
+  // entries are newest-first. Build map by date for alignment с taskDays.
+  const byDate = {};
+  entries.forEach(e => { byDate[e.date] = e; });
+  // Use taskDays order (today→past, reverse к oldest→newest для charts).
+  const ordered = taskDays.slice().reverse();
+  const n = ordered.length;
+  if (n === 0) return '';
+
+  // 4 series: DA (chem[0]) · 5HT (chem[1]) · energy · valence shifted к [0,1].
+  const da = ordered.map(d => {
+    const e = byDate[d.date];
+    return e ? (e.chem_means || [0,0,0,0,0])[0] : null;
+  });
+  const sht = ordered.map(d => {
+    const e = byDate[d.date];
+    return e ? (e.chem_means || [0,0,0,0,0])[1] : null;
+  });
+  const energy = ordered.map(d => {
+    const e = byDate[d.date];
+    return e ? e.energy_mean : null;
+  });
+  const valence = ordered.map(d => {
+    const e = byDate[d.date];
+    // valence ∈ [-1, 1] → map к [0, 1] для same scale.
+    return e ? (e.valence_mean + 1) / 2 : null;
+  });
+
+  const w = 280, h = 60, pad = 4;
+  const stepX = n > 1 ? (w - 2 * pad) / (n - 1) : 0;
+  const yScale = v => h - pad - v * (h - 2 * pad);
+
+  function polyline(values, color, label) {
+    const pts = [];
+    values.forEach((v, i) => {
+      if (v === null || v === undefined) return;
+      pts.push(`${pad + i * stepX},${yScale(v)}`);
+    });
+    if (pts.length < 2) return '';
+    return `<polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="1.4" stroke-linejoin="round" opacity="0.85"><title>${label}</title></polyline>`;
+  }
+
+  let svgInner = '';
+  svgInner += polyline(da,      '#fbbf24', 'DA (драйв)');
+  svgInner += polyline(sht,     '#a78bfa', '5HT (уверенность)');
+  svgInner += polyline(energy,  '#34d399', 'energy');
+  svgInner += polyline(valence, '#22d3ee', 'valence (нормализовано)');
+
+  // Pretty legend.
+  let legend = '<div class="chem-trends-legend">';
+  legend += '<span class="chem-leg" style="color:#fbbf24">— DA</span>';
+  legend += '<span class="chem-leg" style="color:#a78bfa">— 5HT</span>';
+  legend += '<span class="chem-leg" style="color:#34d399">— energy</span>';
+  legend += '<span class="chem-leg" style="color:#22d3ee">— valence</span>';
+  legend += '</div>';
+
+  let html = '<div class="chem-trends-wrap">';
+  html += '<div class="chem-trends-label muted">substrate trends · chem axes / energy / valence per day</div>';
+  html += `<svg class="chem-trends-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">`;
+  // Mid line at 0.5 для reference.
+  html += `<line x1="0" x2="${w}" y1="${yScale(0.5)}" y2="${yScale(0.5)}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="2,3" stroke-width="0.5"/>`;
+  html += svgInner;
+  html += '</svg>';
+  html += legend;
+  html += '</div>';
+  return html;
+}
+
+function renderTimelineSparkline(days) {
+  // Reverse to oldest→newest (server gives newest-first).
+  const ordered = days.slice().reverse();
+  const n = ordered.length;
+  if (n === 0) return '';
+  const minutes = ordered.map(d => d.totals.total_minutes || 0);
+  const completes = ordered.map(d => d.totals.completed_count || 0);
+  const max = Math.max(1, ...minutes);
+  // SVG: 100% width via preserveAspectRatio.
+  const w = 280, h = 48, pad = 4;
+  const stepX = n > 1 ? (w - 2 * pad) / (n - 1) : 0;
+  const yScale = (v) => h - pad - ((v / max) * (h - 2 * pad));
+  // Build polyline points + circle markers + bars (minutes shown как line,
+  // dots где completed_count > 0).
+  const points = minutes.map((m, i) => `${pad + i * stepX},${yScale(m)}`).join(' ');
+  const dots = ordered.map((d, i) => {
+    if ((d.totals.completed_count || 0) === 0) return '';
+    const m = minutes[i];
+    const r = Math.min(3.5, 1.5 + Math.sqrt(d.totals.completed_count));
+    const label = formatDayLabel(d.date);
+    const minTxt = Math.round(m);
+    return `<circle cx="${pad + i * stepX}" cy="${yScale(m)}" r="${r.toFixed(1)}" fill="#22d3ee" opacity="0.85"><title>${label}: ${d.totals.completed_count}✓ · ${minTxt}м</title></circle>`;
+  }).join('');
+  // Today indicator: pulse halo on rightmost dot.
+  const todayHalo = ordered.length > 0 && minutes[n - 1] > 0
+    ? `<circle cx="${pad + (n - 1) * stepX}" cy="${yScale(minutes[n - 1])}" r="6" fill="none" stroke="#22d3ee" stroke-width="1" opacity="0.4"/>`
+    : '';
+  // X-axis labels — first, middle, last day.
+  const firstLabel = formatDayLabel(ordered[0].date).split(' ')[0];
+  const lastLabel = formatDayLabel(ordered[n - 1].date).split(' ')[0];
+  let html = '<div class="timeline-sparkline-wrap">';
+  html += `<svg class="timeline-sparkline" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">`;
+  html += `<polyline points="${points}" fill="none" stroke="#22d3ee" stroke-width="1.5" stroke-linejoin="round" opacity="0.7"/>`;
+  html += dots;
+  html += todayHalo;
+  html += '</svg>';
+  html += `<div class="timeline-sparkline-axis muted"><span>${firstLabel}</span><span>минуты/день · ${Math.round(max)}м max</span><span>${lastLabel}</span></div>`;
+  html += '</div>';
+  return html;
+}
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.timeline-range-toggle button[data-timeline-days]');
+  if (!btn) return;
+  const days = parseInt(btn.getAttribute('data-timeline-days'), 10);
+  if (!days || days === timelineCurrentDays) return;
+  timelineCurrentDays = days;
+  // Reset state search on range change.
+  const sel = document.getElementById('timeline-state-search');
+  if (sel) sel.value = '';
+  const resEl = document.getElementById('timeline-search-result');
+  if (resEl) resEl.textContent = '';
+  loadTimeline();
+});
+
+// Search-by-state — highlight days matching а named_state filter (Chunk —
+// closes H. Daily summary «search by state»).
+async function applyStateSearch(state) {
+  const resEl = document.getElementById('timeline-search-result');
+  const sections = document.querySelectorAll('#timeline-body .timeline-day');
+  if (!state) {
+    sections.forEach(s => s.classList.remove('timeline-day-match', 'timeline-day-dim'));
+    if (resEl) resEl.textContent = '';
+    return;
+  }
+  try {
+    const r = await fetch(`/api/substrate/search-days?named_state=${encodeURIComponent(state)}&days=${timelineCurrentDays}`);
+    const d = await r.json();
+    const matchDates = new Set((d.matches || []).map(m => m.date));
+    sections.forEach(s => {
+      const date = s.getAttribute('data-date');
+      if (matchDates.has(date)) {
+        s.classList.add('timeline-day-match');
+        s.classList.remove('timeline-day-dim');
+      } else {
+        s.classList.add('timeline-day-dim');
+        s.classList.remove('timeline-day-match');
+      }
+    });
+    if (resEl) {
+      resEl.textContent = matchDates.size
+        ? `найдено ${matchDates.size} из ${d.scanned}`
+        : `нет дней в «${state}» (сканировано ${d.scanned})`;
+    }
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+const timelineStateSearch = document.getElementById('timeline-state-search');
+if (timelineStateSearch) {
+  timelineStateSearch.addEventListener('change', (e) => {
+    applyStateSearch(e.target.value);
+  });
+}
+
+const timelineBtn = document.getElementById('tasks-timeline-btn');
+if (timelineBtn) {
+  timelineBtn.addEventListener('click', openTimelineModal);
+}
+
+// ── Day planning modal (Chunk 11) — 3-block task distribution ───────────
+
+async function openDayplanModal() {
+  const modal = document.getElementById('dayplan-modal');
+  if (!modal) return;
+  modal.hidden = false;
+  const body = document.getElementById('dayplan-body');
+  if (body) body.innerHTML = '<div class="muted" style="padding:12px">Загружаем…</div>';
+  try {
+    const r = await fetch('/api/tasks/day-planning');
+    const data = await r.json();
+    if (body) body.innerHTML = renderDayplanBody(data);
+  } catch (e) {
+    if (body) body.innerHTML = '<div class="muted">не загрузилось</div>';
+    console.error(e);
+  }
+}
+
+function renderDayplanBody(data) {
+  if (!data || !data.blocks) return '<div class="muted">пусто</div>';
+  const total = data.total_selected || 0;
+  let html = '';
+
+  // Header summary.
+  html += '<div class="dayplan-summary">';
+  html += `<span class="chip">${total} task${total === 1 ? '' : 's'} на день</span> `;
+  html += `<span class="muted">substrate распределяет по доминирующему contour'у</span>`;
+  html += '</div>';
+
+  // Current pressure quick read.
+  const p = data.pressure || {};
+  const peak = Math.max(p.phys || 0, p.affect || 0, p.cogload || 0);
+  const bucket = peak < 0.4 ? 'green' : peak < 0.7 ? 'yellow' : 'red';
+  html += `<div class="muted" style="font-size:11px;margin:4px 0 12px">capacity: ${bucket} · sync_regime: ${data.sync_regime}</div>`;
+
+  // Block columns.
+  html += '<div class="dayplan-grid">';
+  (data.blocks || []).forEach(block => {
+    const accentClass = `dayplan-block-${block.preferred_contour}`;
+    const hours = `${block.hour_range[0]}–${block.hour_range[1]}`;
+    html += `<section class="dayplan-block ${accentClass}">`;
+    html += `<header class="dayplan-block-header">`;
+    html += `<h3>${block.label_ru}</h3>`;
+    html += `<span class="muted">${hours} · ${block.preferred_contour}</span>`;
+    html += `</header>`;
+    if (block.tasks.length === 0) {
+      html += '<div class="dayplan-empty muted">— ничего</div>';
+    } else {
+      html += '<ul class="dayplan-tasks">';
+      block.tasks.forEach(t => {
+        const cat = t.category ? ` <span class="muted">[${escapeHtml(t.category)}]</span>` : '';
+        const min = t.effective_minutes_est
+          ? ` <span class="chip task-eff" style="font-size:10px">~${t.effective_minutes_est}м</span>`
+          : (t.base_minutes ? ` <span class="muted">${t.base_minutes}м</span>` : '');
+        html += `<li class="dayplan-task">
+          <span class="dayplan-task-text">${escapeHtml(t.text)}</span>${cat}${min}
+        </li>`;
+      });
+      html += '</ul>';
+    }
+    html += '</section>';
+  });
+  html += '</div>';
+  return html;
+}
+
+const dayplanBtn = document.getElementById('tasks-dayplan-btn');
+if (dayplanBtn) {
+  dayplanBtn.addEventListener('click', openDayplanModal);
+}
+
+const dayplanClose = document.getElementById('dayplan-close');
+if (dayplanClose) {
+  dayplanClose.addEventListener('click', () => {
+    const m = document.getElementById('dayplan-modal');
+    if (m) m.hidden = true;
+  });
+}
+
+const timelineClose = document.getElementById('timeline-close');
+if (timelineClose) {
+  timelineClose.addEventListener('click', () => {
+    const m = document.getElementById('timeline-modal');
+    if (m) m.hidden = true;
+  });
+}
+
+// Refresh 4F chip alongside the substrate-strip refresh cycle (loadGoalsTasks
+// already fires on tab switch + action; we hook here for proactive refresh).
+const _origLoadGoalsTasks = loadGoalsTasks;
+loadGoalsTasks = async function() {
+  await _origLoadGoalsTasks();
+  refresh4FChip();
+  // Refresh category hint so list updates reflect newly absorbed calibration.
+  const sel = document.getElementById('task-category');
+  if (sel && sel.value) {
+    await loadInsights(true);
+    renderCategoryHint(sel.value);
+  }
+};
 
 // Morning briefing (Phase 3f) — regime-driven task selection.
 async function loadBriefing() {
@@ -2503,6 +4267,8 @@ async function loadModes() {
     }).join('');
     list.querySelectorAll('.mode-chip').forEach(el => {
       el.addEventListener('click', () => {
+        const dd = document.getElementById('modes-dropdown');
+        if (dd) dd.hidden = true;  // close dropdown, open the form modal
         openModeForm(el.getAttribute('data-mode'), {});
       });
     });
@@ -2700,7 +4466,20 @@ document.addEventListener('DOMContentLoaded', () => {
   // Modal open/close wiring
   const trigger = document.getElementById('modes-trigger');
   const modalClose = document.getElementById('modes-modal-close');
-  if (trigger) trigger.addEventListener('click', openModesModal);
+  // Modes dropdown (Igor pt #10) — кнопка раскрывает меню режимов (V1-style),
+  // выбор режима → форма в modes-modal (см. loadModes click handler).
+  const modesDropdown = document.getElementById('modes-dropdown');
+  if (trigger && modesDropdown) {
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      modesDropdown.hidden = !modesDropdown.hidden;
+    });
+    document.addEventListener('click', (e) => {
+      if (!modesDropdown.hidden && !modesDropdown.contains(e.target) && e.target !== trigger) {
+        modesDropdown.hidden = true;
+      }
+    });
+  }
   if (modalClose) modalClose.addEventListener('click', closeModesModal);
   // Click backdrop к close
   const modalBackdrop = document.querySelector('#modes-modal .modal-backdrop');
@@ -2825,34 +4604,49 @@ async function maybeShowModeDetectBanner(text) {
 }
 
 function renderGoals(goals) {
-  const list = document.getElementById('goals-list');
   const meta = document.getElementById('goals-meta');
   const histList = document.getElementById('goals-history-list');
   const histMeta = document.getElementById('goals-history-meta');
   const histDetails = document.getElementById('goals-history');
-  if (!list) return;
-  const active = goals.filter(g => g.status === 'active');
   const _closedAt = (g) => {
     const raw = g.done_ts || g.missed_ts;
     if (!raw) return 0;
     return typeof raw === 'string' ? Date.parse(raw) : raw * 1000;
   };
-  const history = goals
+  // Substrate's own goals render in their own lane (renderSelfGoals) — keep
+  // them out of the user's 3 sections + history.
+  renderSelfGoals(goals.filter(g => g.origin === 'substrate'));
+  const userGoals = goals.filter(g => g.origin !== 'substrate');
+  const active = userGoals.filter(g => g.status === 'active');
+  const history = userGoals
     .filter(g => g.status === 'done' || g.status === 'missed')
     .sort((a, b) => _closedAt(b) - _closedAt(a));
 
-  list.innerHTML = '';
-  if (meta) meta.textContent = active.length ? `(${active.length} active)` : '';
-  if (!active.length) {
-    list.innerHTML = '<li class="muted" style="padding:8px">(нет активных целей)</li>';
-  } else {
-    for (const g of active) list.appendChild(_renderGoalRow(g, true));
-    list.querySelectorAll('[data-goal-action]').forEach(btn => {
-      btn.addEventListener('click', () => handleGoalAction(
-        btn.dataset.goalAction, parseInt(btn.dataset.id, 10),
-      ));
-    });
+  // Split active by kind → 3 lists. Missing kind = oneshot (back-compat).
+  const _kindOf = g => g.kind || 'oneshot';
+  const sections = {
+    oneshot: {el: document.getElementById('goals-list'), empty: '(нет активных целей)'},
+    recurring: {el: document.getElementById('recurring-list'), empty: '(нет привычек)'},
+    constraint: {el: document.getElementById('constraint-list'), empty: '(нет ограничений)'},
+  };
+  for (const [kind, sec] of Object.entries(sections)) {
+    if (!sec.el) continue;
+    const items = active.filter(g => _kindOf(g) === kind);
+    sec.el.innerHTML = '';
+    if (!items.length) {
+      sec.el.innerHTML = `<li class="muted" style="padding:6px">${sec.empty}</li>`;
+    } else {
+      for (const g of items) sec.el.appendChild(_renderGoalRow(g, true));
+    }
   }
+  if (meta) meta.textContent = active.length ? `(${active.length} active)` : '';
+
+  // Wire all action buttons across the 3 lists.
+  document.querySelectorAll('#goals-panel [data-goal-action]').forEach(btn => {
+    btn.addEventListener('click', () => handleGoalAction(
+      btn.dataset.goalAction, parseInt(btn.dataset.id, 10),
+    ));
+  });
 
   if (histDetails) {
     if (!history.length) {
@@ -2919,20 +4713,147 @@ function _renderGoalRow(g, withActions) {
       `</div>`
     ).join('')
   }</div>`;
+  const kind = g.kind || 'oneshot';
+  // Kind-specific count badge appended к meta line.
+  let kindBadge = '';
+  if (kind === 'recurring') {
+    const n = g.instance_count || 0;
+    const sched = g.schedule ? ` · ${escapeHtml(g.schedule)}` : '';
+    kindBadge = `<span class="goal-kind-badge kind-recurring" title="выполнено раз">♻ ${n}${sched}</span>`;
+  } else if (kind === 'constraint') {
+    const n = g.violation_count || 0;
+    const pol = g.polarity === 'prefer' ? 'придерж.' : 'избегать';
+    kindBadge = `<span class="goal-kind-badge kind-constraint" title="нарушений: ${n} · ${pol}">⛔ ${n}</span>`;
+  }
+  const fullMeta = kindBadge ? `${metaLine} · ${kindBadge}` : metaLine;
   const actions = [];
   if (withActions && g.status === 'active') {
-    actions.push(`<button class="btn-positive" data-goal-action="complete" data-id="${g.id}">✓</button>`);
-    actions.push(`<button class="btn-danger" data-goal-action="miss" data-id="${g.id}">✕</button>`);
+    if (kind === 'recurring') {
+      actions.push(`<button class="btn-positive" data-goal-action="instance" data-id="${g.id}" title="отметить выполнение">✓ выполнил</button>`);
+      actions.push(`<button class="btn-danger" data-goal-action="miss" data-id="${g.id}" title="забросить привычку">✕</button>`);
+    } else if (kind === 'constraint') {
+      actions.push(`<button class="btn-danger" data-goal-action="violation" data-id="${g.id}" title="отметить нарушение">нарушил</button>`);
+      actions.push(`<button data-goal-action="miss" data-id="${g.id}" title="снять ограничение">✕</button>`);
+    } else {
+      actions.push(`<button class="btn-positive" data-goal-action="complete" data-id="${g.id}">✓</button>`);
+      actions.push(`<button class="btn-danger" data-goal-action="miss" data-id="${g.id}">✕</button>`);
+    }
   }
+  // Constraints don't carry meaningful Power cost — skip contour bar.
+  const showContour = kind !== 'constraint';
   li.innerHTML = `
     <div class="gt-text">
       <span class="gt-title">${escapeHtml(g.text)}</span>
       <div class="goal-bar" style="background:linear-gradient(to right, ${barColor} ${pct}%, var(--surface-2, #222) ${pct}%);height:3px;border-radius:2px;margin-top:3px"></div>
-      ${contourBar}
-      <span class="gt-meta">${metaLine}</span>
+      ${showContour ? contourBar : ''}
+      <span class="gt-meta">${fullMeta}</span>
     </div>
     <div class="gt-actions">${actions.join('')}</div>`;
   return li;
+}
+
+// ── Substrate's own goals — «Цели baddle» lane ────────────────────────────
+// Substrate sets + resolves these itself (process/self_goals). Not user-
+// actionable: no buttons, no capacity badge. Reuses .goal-item styling.
+
+const SELF_GOAL_KIND_RU = {
+  recovery: { emoji: '🩹', label: 'восстановление' },
+  arc: { emoji: '🌿', label: 'рост' },
+};
+const SELF_GOAL_ATTRIB_RU = {
+  neglect: 'давно не общались',
+  depletion: 'нет сил',
+  low_valence: 'тяжёлый период',
+};
+
+function renderSelfGoals(selfGoals) {
+  const list = document.getElementById('self-goals-list');
+  const meta = document.getElementById('self-goals-meta');
+  if (!list) return;
+  const active = selfGoals.filter(g => g.status === 'active');
+  const _closedMs = g => {
+    const raw = g.done_ts || g.missed_ts;
+    if (!raw) return 0;
+    return typeof raw === 'string' ? Date.parse(raw) : raw * 1000;
+  };
+  const resolved = selfGoals
+    .filter(g => g.status === 'done' || g.status === 'missed')
+    .sort((a, b) => _closedMs(b) - _closedMs(a))
+    .slice(0, 3);
+  list.innerHTML = '';
+  if (!active.length && !resolved.length) {
+    list.innerHTML = '<li class="muted" style="padding:6px">baddle пока не ставил себе целей</li>';
+  } else {
+    for (const g of active) list.appendChild(_renderSelfGoalRow(g, false));
+    for (const g of resolved) list.appendChild(_renderSelfGoalRow(g, true));
+  }
+  if (meta) meta.textContent = active.length ? `(${active.length})` : '';
+}
+
+function _renderSelfGoalRow(g, faded) {
+  const li = document.createElement('li');
+  li.className = `goal-item goal-${g.status}`;
+  if (faded) li.style.opacity = '0.5';
+  const k = SELF_GOAL_KIND_RU[g.self_goal_kind] || { emoji: '◊', label: g.self_goal_kind || '' };
+  const belief = g.belief || { mean: 0.5 };
+  const pct = Math.round(belief.mean * 100);
+  const barColor = belief.mean > 0.5 ? 'var(--accent)' : 'var(--danger, #e57)';
+  const statusIcon = g.status === 'done' ? '✓' : g.status === 'missed' ? '✕' : '◯';
+  const metaBits = [`${k.emoji} ${k.label}`];
+  const attrib = g.attribution ? (SELF_GOAL_ATTRIB_RU[g.attribution] || g.attribution) : '';
+  if (attrib) metaBits.push(attrib);
+  if (g.status === 'active') {
+    metaBits.push(`вера ${pct}%`);
+  } else {
+    metaBits.push(g.status === 'done' ? 'справился' : 'не вышло');
+  }
+  const showBar = g.status === 'active';
+  li.innerHTML = `
+    <div class="gt-text">
+      <span class="gt-title">${statusIcon} ${escapeHtml(g.text)}</span>
+      ${showBar ? `<div class="goal-bar" style="background:linear-gradient(to right, ${barColor} ${pct}%, var(--surface-2, #222) ${pct}%);height:3px;border-radius:2px;margin-top:3px"></div>` : ''}
+      <span class="gt-meta">${metaBits.join(' · ')}</span>
+    </div>`;
+  return li;
+}
+
+// ── Change-log — baddle's lived life (read-only; /api/goals/changelog) ──────
+async function loadChangelog() {
+  try {
+    const r = await fetch('/api/goals/changelog?limit=30');
+    renderChangelog((await r.json()).entries || []);
+  } catch (e) { /* quiet — the change-log is non-critical */ }
+}
+
+function _clRel(ts) {
+  if (!ts) return '';
+  const s = Math.max(0, (Date.now() - ts * 1000) / 1000);
+  if (s < 60) return 'только что';
+  if (s < 3600) return `${Math.floor(s / 60)} мин назад`;
+  if (s < 86400) return `${Math.floor(s / 3600)} ч назад`;
+  return `${Math.floor(s / 86400)} дн назад`;
+}
+
+function renderChangelog(entries) {
+  const list = document.getElementById('changelog-list');
+  const meta = document.getElementById('changelog-meta');
+  if (!list) return;
+  list.innerHTML = '';
+  if (!entries.length) {
+    list.innerHTML = '<li class="muted" style="padding:6px">baddle ещё ничего не делал</li>';
+    if (meta) meta.textContent = '';
+    return;
+  }
+  for (const e of entries) {
+    const li = document.createElement('li');
+    li.style.cssText = 'display:flex;gap:6px;align-items:baseline;padding:3px 4px';
+    li.innerHTML =
+      `<span style="color:#22d3ee">${escapeHtml(e.icon || '◊')}</span>`
+      + `<span style="flex:1">${escapeHtml(e.text || '')}</span>`
+      + `<span class="muted" style="font-size:11px;white-space:nowrap">${escapeHtml(_clRel(e.ts))}</span>`;
+    list.appendChild(li);
+  }
+  if (meta) meta.textContent = `(${entries.length})`;
 }
 
 async function handleGoalAction(action, id) {
@@ -2940,6 +4861,8 @@ async function handleGoalAction(action, id) {
     let url;
     if (action === 'complete') url = `/api/goals/${id}/complete`;
     else if (action === 'miss') url = `/api/goals/${id}/miss`;
+    else if (action === 'instance') url = `/api/goals/${id}/instance`;
+    else if (action === 'violation') url = `/api/goals/${id}/violation`;
     else return;
     await fetch(url, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -3047,8 +4970,31 @@ async function loadConfig() {
     _ensureSelectHasOption(document.getElementById('cfg-model-select'), d.model || '');
     _ensureSelectHasOption(document.getElementById('cfg-embed-select'), d.embedding_model || '');
     document.getElementById('cfg-status').textContent = d.api_key_set ? '(key set)' : '(no key)';
+    const aEl = document.getElementById('cfg-assertiveness');
+    if (aEl && d.assertiveness !== undefined && d.assertiveness !== null) {
+      aEl.value = d.assertiveness;
+      const v = document.getElementById('cfg-assertiveness-val');
+      if (v) v.textContent = parseFloat(d.assertiveness).toFixed(2);
+    }
     return d;
   } catch (e) { console.error(e); return null; }
+}
+
+// Assertiveness slider — POST on change (character knob; voice volume).
+const _cfgAssertiveness = document.getElementById('cfg-assertiveness');
+if (_cfgAssertiveness) {
+  const _aVal = document.getElementById('cfg-assertiveness-val');
+  _cfgAssertiveness.addEventListener('input', () => {
+    if (_aVal) _aVal.textContent = parseFloat(_cfgAssertiveness.value).toFixed(2);
+  });
+  _cfgAssertiveness.addEventListener('change', async () => {
+    try {
+      await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({assertiveness: parseFloat(_cfgAssertiveness.value)}),
+      });
+    } catch (e) { console.error(e); }
+  });
 }
 
 async function loadLlmModels() {
@@ -3245,154 +5191,9 @@ document.getElementById('chat-form').addEventListener('submit', async (e) => {
 // real BLE/sensor pipeline; scout/pump/collapse autonomous через DMN +
 // circadian triggers). Existing endpoints stay для tests / dev.
 
-function openSettings() {
-  const modal = document.getElementById('settings-modal');
-  modal.removeAttribute('hidden');
-  loadConfig();
-}
-function closeSettings() {
-  document.getElementById('settings-modal').setAttribute('hidden', '');
-}
-document.getElementById('settings-toggle').addEventListener('click', openSettings);
-
-// Engineer view toggle — surface instrumentation strip (sparkline, LLM
-// status, counts, audio/mic/wave-only). Default hidden — calm Assistant-
-// first view; click 👁 к reveal debug chrome.
-const _engToggleBtn = document.getElementById('engineer-toggle');
-if (_engToggleBtn) {
-  // Persist preference across reloads via localStorage
-  const STORAGE_KEY = 'baddle.engineerView';
-  const initial = localStorage.getItem(STORAGE_KEY) === '1';
-  const strip = document.getElementById('header-eng-strip');
-  if (initial && strip) {
-    strip.removeAttribute('hidden');
-    _engToggleBtn.classList.add('active');
-  }
-  _engToggleBtn.addEventListener('click', () => {
-    if (!strip) return;
-    const wasHidden = strip.hasAttribute('hidden');
-    if (wasHidden) {
-      strip.removeAttribute('hidden');
-      _engToggleBtn.classList.add('active');
-      localStorage.setItem(STORAGE_KEY, '1');
-    } else {
-      strip.setAttribute('hidden', '');
-      _engToggleBtn.classList.remove('active');
-      localStorage.setItem(STORAGE_KEY, '0');
-    }
-  });
-}
-
-// ── Extended-metrics modal (key-state at glance, walking-tabs alternative) ──
-
-function openMetricsDetail() {
-  const modal = document.getElementById('metrics-detail-modal');
-  if (!modal) return;
-  modal.removeAttribute('hidden');
-  _renderMetricsDetail();
-}
-
-function closeMetricsDetail() {
-  const modal = document.getElementById('metrics-detail-modal');
-  if (modal) modal.setAttribute('hidden', '');
-}
-
-function _renderMetricsDetail() {
-  const body = document.getElementById('metrics-detail-body');
-  const stateLabel = document.getElementById('metrics-detail-state');
-  if (!body) return;
-  const s = avatarAnim.lastFullState;
-  if (!s) {
-    body.innerHTML = '<div class="muted" style="padding:12px">substrate just woke up — refresh</div>';
-    return;
-  }
-  // Vocab label
-  if (stateLabel) {
-    const parts = [];
-    if (s.named_state) parts.push(s.named_state);
-    if (s.sync_regime) parts.push(s.sync_regime);
-    if (s.dominant_loop) parts.push(s.dominant_loop);
-    stateLabel.textContent = parts.join(' · ');
-  }
-
-  const cap = s.capacity_pressure || {};
-  const loops = s.loop_activations || {};
-  const curiosity = s.curiosity || {};
-  const cortical = s.cortical || {};
-  const outcome = s.outcome || {};
-
-  function row(label, value, hint='') {
-    const val = (value === undefined || value === null) ? '—' : value;
-    const hintHtml = hint ? `<span class="muted" style="font-size:10px">${escapeHtml(hint)}</span>` : '';
-    return `<div class="metric-row"><span class="label">${escapeHtml(label)}</span><span>${escapeHtml(String(val))} ${hintHtml}</span></div>`;
-  }
-  function fix(v, n=2) { return typeof v === 'number' ? v.toFixed(n) : '—'; }
-  function pct(v) { return typeof v === 'number' ? Math.round(v*100)+'%' : '—'; }
-
-  body.innerHTML = `
-    <div class="metrics-detail-section">
-      <h3>Identity</h3>
-      ${row('named_state', s.named_state, 'argmax 8 fuzzy memberships')}
-      ${row('sync_regime', s.sync_regime, 'role mode')}
-      ${row('dominant_loop', s.dominant_loop, 'loop_engine argmax')}
-      ${row('activity_zone', s.activity_zone, 'chem L1 norm bucket')}
-      ${row('horizon_state', s.horizon_state || '—', 'most-deviated axis')}
-    </div>
-
-    <div class="metrics-detail-section">
-      <h3>Chemistry</h3>
-      ${row('balance', fix(s.balance), '(DA·NE·ACh)/(5HT·GABA), healthy 0.5-1.5')}
-      ${row('valence', fix(((s.aux||[0])[0])-0.5), 'emotional tone -0.5..+0.5')}
-      ${row('chem vector', JSON.stringify((s.chem||[]).map(v=>+v.toFixed(2))), 'gain·hyst·aperture·plasticity·damping')}
-    </div>
-
-    <div class="metrics-detail-section">
-      <h3>Wave layer</h3>
-      ${row('coherence_R', fix(s.coherence_R, 3), 'body+timewave Kuramoto')}
-      ${row('pattern_health', pct(s.pattern_health), 'Hebbian lr modulator')}
-      ${row('q_factor', fix(s.q_factor, 3), 'cone sharpness')}
-      ${row('distinctness', fix(s.distinctness, 3), 'phase distance richness')}
-      ${row('cortical', `${cortical.active_units||'?'}/${cortical.n_units||'?'} · coh ${fix(cortical.coherence,2)}`, 'N=64 phase ring')}
-    </div>
-
-    <div class="metrics-detail-section">
-      <h3>Capacity pressure</h3>
-      ${row('phys', fix(cap.phys, 2) + (cap.phys >= 0.75 ? ' 🔴' : cap.phys >= 0.5 ? ' 🟡' : ' 🟢'))}
-      ${row('affect', fix(cap.affect, 2) + (cap.affect >= 0.75 ? ' 🔴' : cap.affect >= 0.5 ? ' 🟡' : ' 🟢'))}
-      ${row('cogload', fix(cap.cogload, 2) + (cap.cogload >= 0.75 ? ' 🔴' : cap.cogload >= 0.5 ? ' 🟡' : ' 🟢'))}
-    </div>
-
-    <div class="metrics-detail-section">
-      <h3>Loop activations (4 competing modes)</h3>
-      ${Object.entries(loops).map(([k,v]) => row(k, pct(v))).join('')}
-    </div>
-
-    <div class="metrics-detail-section">
-      <h3>Drive / outcome</h3>
-      ${row('curiosity score', pct(curiosity.score), `idle ${Math.round(curiosity.idle_seconds||0)}s · n:${curiosity.explore_count||0}`)}
-      ${row('success_rate', pct(outcome.success_rate), `${outcome.completed||0} done · ${outcome.missed||0} missed`)}
-      ${row('PE F', fix(s.F, 3), 'free energy proxy')}
-    </div>
-
-    <div class="metrics-detail-section">
-      <h3>Time</h3>
-      ${row('clock', s.clock || '—')}
-      ${row('frequency_regime', s.frequency_regime || '—')}
-    </div>
-  `;
-}
-
-const _mdToggle = document.getElementById('strip-detail-toggle');
-if (_mdToggle) _mdToggle.addEventListener('click', openMetricsDetail);
-const _mdClose = document.getElementById('metrics-detail-close');
-if (_mdClose) _mdClose.addEventListener('click', closeMetricsDetail);
-const _mdBackdrop = document.querySelector('#metrics-detail-modal .modal-backdrop');
-if (_mdBackdrop) _mdBackdrop.addEventListener('click', closeMetricsDetail);
-
-// Click on capacity chip itself также opens detail (for the «traffic light»
-// hint Igor mentioned — convenient access to per-contour breakdown)
-const _capChip = document.getElementById('chip-capacity');
-if (_capChip) _capChip.addEventListener('click', openMetricsDetail);
+// Settings — теперь вкладка (Igor pt #1), не модалка. loadConfig() запускается
+// при открытии вкладки (см. selectTab). 👁 engineer-toggle убран: инструментарий
+// (sparkline/LLM/counts/audio/mic/wave) всегда виден в Settings tab.
 
 // ── Wave cluster viz ───────────────────────────────────────────────────
 // User probe text → /api/resonant → radial cluster: probe at center,
@@ -3627,6 +5428,36 @@ const _wcInput = document.getElementById('wave-cluster-probe');
 if (_wcInput) _wcInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') runWaveCluster();
 });
+
+// Узлы можно таскать (Igor #5). Map screen→canvas coords, grab nearest node.
+(() => {
+  const cv = document.getElementById('wave-cluster-canvas');
+  if (!cv) return;
+  let drag = null;
+  const pos = (e) => {
+    const r = cv.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * (cv.width / r.width),
+             y: (e.clientY - r.top) * (cv.height / r.height) };
+  };
+  cv.addEventListener('mousedown', (e) => {
+    const p = pos(e);
+    let best = null, bestD = 1e9;
+    for (const n of _wcNodes) {
+      const d = Math.hypot(n.x - p.x, n.y - p.y);
+      if (d < bestD) { bestD = d; best = n; }
+    }
+    if (best && bestD < 28) { drag = best; cv.style.cursor = 'grabbing'; }
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!drag) return;
+    const p = pos(e);
+    drag.x = p.x; drag.y = p.y; drag.vx = 0; drag.vy = 0;
+    if (_wcSimRAF === null) _renderWaveClusterFrame([], false);  // re-render если sim застыл
+  });
+  window.addEventListener('mouseup', () => {
+    if (drag) { drag = null; cv.style.cursor = 'grab'; }
+  });
+})();
 
 // ── Probe-set validation diagnostic ────────────────────────────────────
 // Runs canonical probes against /api/validate_resonance, renders table:
@@ -4046,14 +5877,9 @@ eventBus.on('spontaneous', (em) => {
   _lastSpontaneousAt = Date.now();
 });
 
-document.getElementById('settings-close').addEventListener('click', closeSettings);
-document.querySelector('#settings-modal .modal-backdrop')
-  .addEventListener('click', closeSettings);
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    closeSettings();
     closeWaveSearch();
-    closeMetricsDetail();
   }
 });
 document.getElementById('cfg-save').addEventListener('click', async () => {
@@ -4112,6 +5938,47 @@ document.querySelectorAll('.tab').forEach(btn => {
   btn.addEventListener('click', () => selectTab(btn.dataset.tab));
 });
 
+// Avatar → Metrics tab. The strip shows только живое (avatar + изменения +
+// listening); full breakdown / dynamics live в Metrics. Click avatar to dive.
+const _avatarEl = document.getElementById('substrate-avatar');
+if (_avatarEl) {
+  _avatarEl.style.cursor = 'pointer';
+  _avatarEl.setAttribute('title', 'все метрики + динамика → Metrics');
+  _avatarEl.addEventListener('click', () => selectTab('metrics'));
+}
+
+// Settings popups (Igor pt #2) — V1-style: launcher-кнопки открывают
+// per-topic модалки. loadConfig/refreshLlmStatus при открытии LLM-попапа.
+document.querySelectorAll('[data-settings-open]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-settings-open');
+    const m = document.getElementById(id);
+    if (!m) return;
+    m.removeAttribute('hidden');
+    if (id === 'settings-llm-modal') {
+      loadConfig();
+      if (typeof refreshLlmStatus === 'function') refreshLlmStatus();
+    }
+  });
+});
+document.querySelectorAll('[data-settings-close]').forEach(el => {
+  el.addEventListener('click', () => {
+    const m = el.closest('.modal');
+    if (m) m.setAttribute('hidden', '');
+  });
+});
+
+// Generic modal open (Igor #1/#2) — кнопки Идея / Загрузить в Assistant.
+document.querySelectorAll('[data-open-modal]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-open-modal');
+    const m = document.getElementById(id);
+    if (!m) return;
+    m.removeAttribute('hidden');
+    if (id === 'idea-modal' && typeof loadIdeaPool === 'function') loadIdeaPool();
+  });
+});
+
 // Memory timeline filter buttons (V1 dashboard parity)
 document.querySelectorAll('[data-memory-filter]').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -4148,6 +6015,8 @@ if (goalAddForm) {
     if (vEl) body.v = parseFloat(vEl.value);
     if (uEl) body.u = parseFloat(uEl.value);
     if (iEl) body.interest = parseFloat(iEl.value);
+    const cat = document.getElementById('goal-category')?.value;
+    if (cat) body.category = cat;
     const r = await fetch('/api/goals', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(body),
@@ -4157,6 +6026,56 @@ if (goalAddForm) {
       input.value = '';
       const dl = document.getElementById('goal-deadline');
       if (dl) dl.value = '';
+      await loadGoalsTasks();
+    }
+  });
+}
+
+// Recurring (привычка) add form.
+const recurringAddForm = document.getElementById('recurring-add-form');
+if (recurringAddForm) {
+  recurringAddForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('recurring-input');
+    const text = (input?.value || '').trim();
+    if (!text) return;
+    const body = {text, kind: 'recurring'};
+    const cat = document.getElementById('recurring-category')?.value;
+    if (cat) body.category = cat;
+    const sched = document.getElementById('recurring-schedule')?.value.trim();
+    if (sched) body.schedule = sched;
+    const r = await fetch('/api/goals', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    if ((await r.json()).ok) {
+      input.value = '';
+      const sc = document.getElementById('recurring-schedule');
+      if (sc) sc.value = '';
+      await loadGoalsTasks();
+    }
+  });
+}
+
+// Constraint (ограничение) add form.
+const constraintAddForm = document.getElementById('constraint-add-form');
+if (constraintAddForm) {
+  constraintAddForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('constraint-input');
+    const text = (input?.value || '').trim();
+    if (!text) return;
+    const body = {text, kind: 'constraint'};
+    const cat = document.getElementById('constraint-category')?.value;
+    if (cat) body.category = cat;
+    const pol = document.getElementById('constraint-polarity')?.value;
+    if (pol) body.polarity = pol;
+    const r = await fetch('/api/goals', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    if ((await r.json()).ok) {
+      input.value = '';
       await loadGoalsTasks();
     }
   });
@@ -4228,6 +6147,8 @@ const EMISSIONS_LS_KEY = 'baddle_emissions_last_seen';
 // thread (canonical surface), not as emissions.
 const EMISSION_KIND_META = {
   antenna:      {emoji: '👁',  label: 'antenna',     hint: 'long-period observation'},
+  briefing:     {emoji: '🌅', label: 'briefing',    hint: 'утренний / вечерний'},
+  life:         {emoji: '◊',  label: 'жизнь',       hint: 'своя цель · план · действие'},
   spontaneous:  {emoji: '✨', label: 'spontaneous', hint: 'z-score outlier recall'},
   scout:        {emoji: '🧭', label: 'scout',       hint: 'adjacent thought'},
   pump:         {emoji: '💧', label: 'pump',        hint: 'iterative elaboration'},
@@ -4470,6 +6391,10 @@ refreshLlmStatus();
 refreshSaveStatus();
 loadCorticalForAvatar();
 startAvatarAnimation();
+// Task runner — initial active-task load + 10s safety poll (resyncs server
+// elapsed; the 1Hz timer extrapolates between polls).
+loadActiveTask();
+setInterval(loadActiveTask, 10000);
 
 // Poll save status every 15s — shows «saved Nm ago» drifting up;
 // background auto-save thread refreshes it каждые 5 минут.

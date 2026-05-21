@@ -29,9 +29,32 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from core.suppression_posterior import HALF_SATURATED
+from memory.graph import cosine_similarity
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
+
+
+def _most_on_topic(rt: "Runtime", candidates, topic: str):
+    """Among resonant `candidates` [(node_id, phase_sim), ...] pick the one whose
+    node text is closest to `topic` (the active arc focus). Returns
+    (node_id, phase_sim) or None on failure — caller keeps the phase-top default.
+    """
+    try:
+        topic_emb = rt.text_encoder.encode(topic)
+        best = None
+        best_sim = -2.0
+        for nid, phase_sim in candidates:
+            node = rt.graph.get_node(nid)
+            if node is None or node.embedding is None:
+                continue
+            sim = cosine_similarity(node.embedding, topic_emb)
+            if sim > best_sim:
+                best_sim = sim
+                best = (nid, phase_sim)
+        return best
+    except Exception:
+        return None
 
 
 def maybe_wave_search(rt: "Runtime") -> None:
@@ -54,9 +77,14 @@ def maybe_wave_search(rt: "Runtime") -> None:
     ):
         return
 
-    # Cooldown — separate от curiosity (different drive)
+    # Cooldown — separate от curiosity (different drive). An active recovery
+    # goal throttles autonomic LLM (same rest factor as scout), so wave_search
+    # also backs off while the substrate recovers.
+    from process.self_goals import behaviour_bias
     now = rt.loop.ts
-    if now - rt._last_wave_search_ts < rt.wave_search_cooldown_seconds:
+    bias = behaviour_bias(rt)
+    rest_factor = float(bias.get("rest_cooldown_factor", 1.0))
+    if now - rt._last_wave_search_ts < rt.wave_search_cooldown_seconds * rest_factor:
         return
 
     # Idle gate — let user finish typing / interacting
@@ -90,21 +118,29 @@ def maybe_wave_search(rt: "Runtime") -> None:
     if not hits:
         return
 
-    # Top match — pick node id из ranked hits; skip phase_memory entries
-    # that lack node_id, и self-references (recent baddle outputs).
-    node_id = None
+    # Collect valid candidates — skip phase_memory entries that lack node_id and
+    # self-references (recent baddle outputs) to avoid a self-elaboration loop.
+    candidates: list[tuple[int, float]] = []
     for h in hits:
         cand = h.get("node_id") or h.get("id")
         if cand is None:
             continue
         kind = (h.get("kind") or "").lower()
-        # Skip substrate's own recent outputs к prevent self-elaboration loop
         if kind in ("baddle_response", "wave_response", "signal"):
             continue
-        node_id = cand
-        break
-    if node_id is None:
+        candidates.append((int(cand), float(h.get("similarity", 0.0))))
+    if not candidates:
         return
+
+    # Default = top phase-resonant hit. An active arc focuses the association:
+    # prefer the candidate whose content is closest to the arc topic, so
+    # wave_search (like scout) elaborates ON the arc.
+    node_id, similarity = candidates[0]
+    arc_topic = bias.get("arc_topic")
+    if arc_topic:
+        on_topic = _most_on_topic(rt, candidates, arc_topic)
+        if on_topic is not None:
+            node_id, similarity = on_topic
 
     # Elaborate via pump — depth=None lets substrate's plasticity decide
     try:
@@ -120,6 +156,13 @@ def maybe_wave_search(rt: "Runtime") -> None:
 
     if new_ids:
         rt._last_wave_search_ts = float(now)
+        # On-topic tag — pump output under an active arc counts toward its
+        # progress (same arc_pursuit tag the biased scout uses).
+        if arc_topic:
+            for nid in new_ids:
+                node = rt.graph.get_node(nid)
+                if node is not None:
+                    node.extras["arc_pursuit"] = arc_topic
         try:
             rt._record_s2("wave_search")
         except Exception:
@@ -128,7 +171,7 @@ def maybe_wave_search(rt: "Runtime") -> None:
         try:
             rt._emit_event("wave_search", {
                 "seed_node_id": int(node_id),
-                "similarity": float(top.get("similarity", 0.0)),
+                "similarity": float(similarity),
                 "new_node_ids": [int(n) for n in new_ids],
                 "loop_ts": float(now),
             })

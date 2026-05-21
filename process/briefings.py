@@ -103,3 +103,49 @@ def render_briefing(selection: dict[str, Any]) -> str:
             mark, suffix = "•", ""
         lines.append(f"  {mark} {it['text']}{suffix}")
     return "\n".join(lines)
+
+
+# ── Autonomous morning post — once per morning, into the chat feed ──────────
+# The briefing is forward-looking and rules-based (no LLM). Posted proactively
+# as a substrate message so the day opens with baddle's read of where things
+# stand — gated by the morning window + once/day + the assertiveness voice knob
+# (silent → no proactive post; the Goals tab still shows it on demand).
+
+_MORNING_START_HOUR = 6
+_MORNING_END_HOUR = 11
+
+
+def maybe_morning_briefing(rt: Any, now=None) -> str | None:
+    """Post the morning briefing into the chat feed once per morning. Returns
+    the posted text, or None if skipped. Best-effort — never breaks the tick."""
+    import datetime as _dt
+    now = now or _dt.datetime.now()
+    if not (_MORNING_START_HOUR <= now.hour < _MORNING_END_HOUR):
+        return None
+    today_iso = now.date().isoformat()
+    if getattr(rt, "_last_morning_briefing_date", None) == today_iso:
+        return None
+    # Respect the voice knob — silent → baddle doesn't open the day unprompted.
+    try:
+        from process.self_goals import VOICE_SILENT, voice_level
+        if voice_level(getattr(rt.substrate, "assertiveness", 0.5)) == VOICE_SILENT:
+            return None
+    except Exception:
+        pass
+    try:
+        b = rt.morning_briefing()
+    except Exception:
+        return None
+    if not b or b.get("skip"):
+        return None                  # REST day — don't mark, posture may lift later
+    text = (b.get("text") or "").strip()
+    if not text:
+        return None
+    rt._last_morning_briefing_date = today_iso
+    try:
+        rt._emit_event("briefing", {
+            "when": "morning", "text": text[:600], "regime": b.get("regime"),
+        })
+    except Exception:
+        pass
+    return text

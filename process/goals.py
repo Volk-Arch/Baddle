@@ -32,9 +32,15 @@ from process.task_power import (
     estimate_task_cost,
     normalize_contours,
 )
+from process.tasks import ORIGIN_SUBSTRATE, ORIGIN_USER
 
 
 GOAL_STATUSES = ("active", "done", "missed")
+
+# Goal kinds (V1 port — 2026-05-20). oneshot closes via complete/miss;
+# recurring (привычка) accumulates instances, stays active; constraint
+# (граница) accumulates violations, stays active.
+GOAL_KINDS = ("oneshot", "recurring", "constraint")
 
 # Layer 4 outcome-attributed Hebbian — fired on goal completion. lr_outcome
 # 2e-5 (matches per-tick Hebbian magnitude, но applied once per completion
@@ -139,6 +145,11 @@ def add_goal(
     u: float = DEFAULT_U,
     interest: float = DEFAULT_INTEREST,
     contours: dict | None = None,
+    kind: str = "oneshot",
+    schedule: str | None = None,
+    polarity: str | None = None,
+    category: str | None = None,
+    origin: str = ORIGIN_USER,
 ) -> int:
     """Register new goal — baddle predicts user will complete by deadline.
 
@@ -149,11 +160,27 @@ def add_goal(
         uncertainty, motivation, and where the cost lands (phys/affect/
         cogload). Defaults seed a midrange estimate; the static per-contour
         cost is `process/task_power.estimate_task_cost`.
+    kind: "oneshot" (default — closes via complete/miss) | "recurring"
+        (привычка — instances accumulate, stays active) | "constraint"
+        (граница — violations accumulate, stays active).
+    schedule: free-form cadence label for recurring (e.g. «daily»,
+        «3×/week»). Display + future scheduling hook.
+    polarity: "avoid" | "prefer" for constraint — semantic of the boundary.
+    category: work / health / social / learning / food (or custom).
+    origin: "user" (default) — user-set goal. "substrate" — baddle's own
+        self-set goal (recovery / curiosity arc), surfaced in its own UI
+        lane, never feeds capacity_pressure (user-state metric).
 
     Returns: graph node id.
     """
+    if kind not in GOAL_KINDS:
+        kind = "oneshot"
+    if origin not in (ORIGIN_USER, ORIGIN_SUBSTRATE):
+        raise ValueError(f"invalid origin: {origin!r}")
     extras: dict[str, Any] = {
         "status": "active",
+        "kind": kind,
+        "origin": origin,
         "alpha": float(alpha),
         "beta": float(beta),
         "deadline_ts": deadline_ts,
@@ -164,7 +191,17 @@ def add_goal(
         "U": float(u),
         "interest": float(interest),
         "contours": normalize_contours(contours),
+        "category": category,
     }
+    # Kind-specific fields.
+    if kind == "recurring":
+        extras["schedule"] = schedule
+        extras["instance_count"] = 0
+        extras["last_instance_ts"] = None
+    elif kind == "constraint":
+        extras["polarity"] = polarity or "avoid"
+        extras["violation_count"] = 0
+        extras["last_violation_ts"] = None
     return graph.add_node(text, node_type="goal", topic="goal", extras=extras)
 
 
@@ -172,13 +209,22 @@ def list_goals(
     graph: ActionGraph,
     status: str | None = None,
     limit: int | None = None,
+    kind: str | None = None,
+    origin: str | None = None,
 ) -> list[Node]:
-    """Filtered live goal nodes. status ∈ {active, done, missed} or None=all."""
+    """Filtered live goal nodes. status ∈ {active, done, missed} or None=all.
+    kind ∈ {oneshot, recurring, constraint} or None=all (back-compat: nodes
+    без kind treated as oneshot). origin ∈ {user, substrate} or None=all
+    (back-compat: nodes без origin treated as user)."""
     out: list[Node] = []
     for n in graph.nodes:
         if n.type != "goal" or n.scope != "graph":
             continue
         if status is not None and n.extras.get("status") != status:
+            continue
+        if kind is not None and n.extras.get("kind", "oneshot") != kind:
+            continue
+        if origin is not None and n.extras.get("origin", ORIGIN_USER) != origin:
             continue
         out.append(n)
     if limit is not None:
@@ -229,6 +275,66 @@ def complete_goal(
     return True
 
 
+def record_instance(
+    graph: ActionGraph,
+    goal_id: int,
+    substrate: Any = None,
+    state: Any = None,
+) -> bool:
+    """Recurring goal — record one kept instance («сделал привычку сегодня»).
+
+    Increments instance_count, stays active (recurring never auto-closes).
+    Positive substrate delta + Layer 4 outcome Hebbian — same «this worked»
+    reinforcement as oneshot completion. Habit consistency lifts mood
+    through existing primitives, no magic numbers.
+
+    Returns False if goal not found / not recurring / terminal.
+    """
+    n = _get_goal(graph, goal_id)
+    if n is None or n.extras.get("status") != "active":
+        return False
+    if n.extras.get("kind") != "recurring":
+        return False
+    n.extras["instance_count"] = int(n.extras.get("instance_count", 0)) + 1
+    n.extras["last_instance_ts"] = _now_iso()
+    # α += 1 — habit kept reinforces baddle's «user follows through» belief.
+    n.extras["alpha"] = float(n.extras.get("alpha", DEFAULT_ALPHA)) + 1.0
+    _apply_substrate_delta(
+        substrate, n.extras.get("completion_delta") or {}, invert=False,
+    )
+    apply_outcome_hebbian(substrate, state)
+    return True
+
+
+def record_violation(
+    graph: ActionGraph,
+    goal_id: int,
+    substrate: Any = None,
+) -> bool:
+    """Constraint goal — record one violation («нарушил границу»).
+
+    Increments violation_count, stays active (constraint persists).
+    Negative substrate delta (inverted completion_delta) — violation
+    pushes valence/agency posteriors к the «missed» end, same PE signal
+    as a missed oneshot. Anti-attractor learning, no magic numbers.
+
+    Returns False if goal not found / not constraint / terminal.
+    """
+    n = _get_goal(graph, goal_id)
+    if n is None or n.extras.get("status") != "active":
+        return False
+    if n.extras.get("kind") != "constraint":
+        return False
+    n.extras["violation_count"] = int(n.extras.get("violation_count", 0)) + 1
+    n.extras["last_violation_ts"] = _now_iso()
+    # β += 1 — violation erodes baddle's «boundary held» belief.
+    n.extras["beta"] = float(n.extras.get("beta", DEFAULT_BETA)) + 1.0
+    _apply_substrate_delta(
+        substrate, n.extras.get("completion_delta") or {}, invert=True,
+    )
+    return True
+
+
 def miss_goal(
     graph: ActionGraph,
     goal_id: int,
@@ -275,6 +381,15 @@ def check_deadlines(
         if n.type != "goal" or n.scope != "graph":
             continue
         if n.extras.get("status") != "active":
+            continue
+        # Substrate's own goals are resolved solely by maybe_resolve_own_goals
+        # (process/self_goals) — keep them out of the user-deadline auto-miss
+        # path (which also fires outcome-miss disruption).
+        if n.extras.get("origin", ORIGIN_USER) != ORIGIN_USER:
+            continue
+        # Recurring + constraint never auto-miss — they persist (instances /
+        # violations accumulate, no terminal deadline).
+        if n.extras.get("kind", "oneshot") != "oneshot":
             continue
         deadline = n.extras.get("deadline_ts")
         if deadline is None or now < float(deadline):
@@ -332,6 +447,434 @@ def goal_stats(graph: ActionGraph) -> dict[str, Any]:
             active_confidence_sum / active_count, 3
         ) if active_count else 0.5,
     }
+
+
+def goal_mood_modulation(
+    graph: ActionGraph,
+    now_ts: float | None = None,
+    backlog_full_count: int = 10,
+    urgent_window_sec: float = 48 * 3600,
+    recent_lift_window_sec: float = 24 * 3600,
+) -> float:
+    """Layer 3 valence bias modulation от goals state.
+
+    Paradigm decision #3 (V1 goal/task port) — substrate's autonomous mood
+    weather реагирует на user's actual life arc:
+
+      - **Open-goal-count → drag**: every active goal/task adds light
+        pull. ≥backlog_full_count == saturated drag −0.04.
+      - **Deadline urgency → drag**: nearest deadline within urgent_window
+        adds extra pull. Past-deadline = max drag.
+      - **Sustained backlog → 5HT decays naturally**: result of above
+        staying negative over many ticks (AR(1) drifts к biased mean).
+      - **Recent completions → lift**: completed work within recent_lift
+        window adds positive bias (small — Hebbian уже handles big bump
+        on individual completion via _apply_substrate_delta).
+
+    Output clamped к [-0.05, +0.02]. Added к VALENCE_BIAS (default 0.10)
+    в main_loop step_valence call → substrate's mood mean shifts.
+
+    Companion paradigm: substrate's mood SHIFTS quietly, not announces
+    «вы выгораете». UI's chip-mood reflects this naturally.
+    """
+    import time as _time
+    if graph is None:
+        return 0.0
+    now = float(now_ts if now_ts is not None else _time.time())
+
+    active_count = 0
+    nearest_deadline_gap_sec = float("inf")
+    completed_recent = 0
+    for n in graph.nodes:
+        if n.type not in ("goal", "task") or n.scope != "graph":
+            continue
+        status = n.extras.get("status")
+        if status in ("active", "backlog", "scheduled", "in_progress", "deferred"):
+            # Active user-side work — exclude substrate-origin tasks.
+            if n.extras.get("origin", "user") != "user":
+                continue
+            active_count += 1
+            dl = n.extras.get("deadline_ts")
+            if dl is not None:
+                try:
+                    gap = float(dl) - now
+                    if gap < nearest_deadline_gap_sec:
+                        nearest_deadline_gap_sec = gap
+                except (TypeError, ValueError):
+                    pass
+        elif status == "done":
+            done_ts = _parse_done_ts(n.extras.get("done_ts"))
+            if done_ts is None:
+                continue
+            if (now - done_ts) <= recent_lift_window_sec:
+                completed_recent += 1
+
+    # Backlog drag — linearly scales к -0.04 at backlog_full_count.
+    backlog_drag = -0.04 * min(1.0, active_count / max(1, backlog_full_count))
+
+    # Deadline drag — extra pull when nearest deadline within urgent_window.
+    deadline_drag = 0.0
+    if nearest_deadline_gap_sec < urgent_window_sec:
+        if nearest_deadline_gap_sec < 0:
+            deadline_drag = -0.02  # past-deadline weight
+        else:
+            ratio = 1.0 - (nearest_deadline_gap_sec / urgent_window_sec)
+            deadline_drag = -0.02 * max(0.0, min(1.0, ratio))
+
+    # Recent completion lift — small (big lift is via _apply_substrate_delta).
+    completion_lift = min(0.02, 0.005 * completed_recent)
+
+    total = backlog_drag + deadline_drag + completion_lift
+    return max(-0.05, min(0.02, total))
+
+
+def maybe_end_of_day_satisfaction(
+    runtime: Any,
+    completed_threshold: int = 3,
+    start_hour: int = 21,
+    end_hour: int = 24,
+) -> bool:
+    """End-of-day check — fires once per local day (≥21:00 < 24:00) when
+    enough goals/tasks resolved sense applies.
+
+    «If N goals resolved + RPE positive → Layer 3 valence lifted.
+    Substrate удовлетворён днём». Direct posterior absorb к 0.6 valence
+    target — substrate's mood gets one positive nudge per fulfilling day.
+
+    Returns True if absorb fired this call.
+    """
+    import datetime as _dt
+    if runtime is None:
+        return False
+    now = _dt.datetime.now()
+    if not (start_hour <= now.hour < end_hour):
+        return False
+    today_iso = now.date().isoformat()
+    last_fire = getattr(runtime, "_last_eod_satisfaction_date", None)
+    if last_fire == today_iso:
+        return False
+
+    # Count today's completions.
+    today_start = _dt.datetime.combine(now.date(), _dt.time(0, 0)).timestamp()
+    completed_today = 0
+    rpe_signal_negative = False
+    for n in runtime.graph.nodes:
+        if n.type not in ("goal", "task") or n.scope != "graph":
+            continue
+        if n.extras.get("status") != "done":
+            continue
+        if n.extras.get("origin", "user") != "user":
+            continue
+        done_ts = _parse_done_ts(n.extras.get("done_ts"))
+        if done_ts is None:
+            continue
+        if done_ts >= today_start:
+            completed_today += 1
+    if completed_today < completed_threshold:
+        return False
+
+    # Skip if substrate currently very frustrated — wouldn't feel «satisfied».
+    if getattr(runtime.substrate, "negative_rpe_streak", 0) >= 3:
+        rpe_signal_negative = True
+    if rpe_signal_negative:
+        return False
+
+    # Absorb positive — substrate's mood lifted. Day was good.
+    try:
+        valence_p = runtime.substrate.posteriors.get("valence")
+        if valence_p is not None:
+            valence_p.absorb(0.6)
+    except Exception:
+        pass
+    runtime._last_eod_satisfaction_date = today_iso
+    try:
+        runtime._emit_event("end_of_day_satisfaction", {
+            "completed_today": completed_today,
+            "date": today_iso,
+        })
+    except Exception:
+        pass
+    return True
+
+
+def format_goals_summary_for_prompt(
+    graph: ActionGraph,
+    now_ts: float | None = None,
+    lang: str = "ru",
+    max_active: int = 3,
+) -> str | None:
+    """Compact prompt-friendly summary of substrate's «work context».
+
+    For state_prefix injection — substrate sees its own goal/task arc as
+    part of its self-description and lets it ground response tone naturally.
+    Companion paradigm: substrate KNOWS, не nags. Output stays metadata,
+    не «вы должны».
+
+    Returns None если nothing к surface (no active goals/tasks).
+    """
+    import time as _time
+    if graph is None:
+        return None
+    now = float(now_ts if now_ts is not None else _time.time())
+    ru = lang == "ru"
+
+    active_goals: list = []
+    active_tasks: list = []
+    nearest_deadline_dt: float | None = None
+    nearest_node = None
+
+    for n in graph.nodes:
+        if n.scope != "graph":
+            continue
+        if n.type == "goal" and n.extras.get("status") == "active":
+            active_goals.append(n)
+            dl = n.extras.get("deadline_ts")
+            if dl is not None:
+                try:
+                    dl_f = float(dl)
+                except (TypeError, ValueError):
+                    continue
+                if dl_f < (nearest_deadline_dt or float("inf")):
+                    nearest_deadline_dt = dl_f
+                    nearest_node = n
+        elif n.type == "task":
+            status = n.extras.get("status")
+            if status in ("backlog", "scheduled", "in_progress", "deferred"):
+                if n.extras.get("origin", "user") == "user":
+                    active_tasks.append(n)
+                    dl = n.extras.get("deadline_ts")
+                    if dl is not None:
+                        try:
+                            dl_f = float(dl)
+                        except (TypeError, ValueError):
+                            continue
+                        if dl_f < (nearest_deadline_dt or float("inf")):
+                            nearest_deadline_dt = dl_f
+                            nearest_node = n
+
+    total = len(active_goals) + len(active_tasks)
+    if total == 0:
+        return None
+
+    parts: list[str] = []
+    if ru:
+        parts.append(
+            f"{total} активн" + ("ая" if total == 1 else "ых")
+            + (f" (целей {len(active_goals)}, задач {len(active_tasks)})"
+               if active_goals and active_tasks else "")
+        )
+    else:
+        parts.append(
+            f"{total} active"
+            + (f" ({len(active_goals)} goals, {len(active_tasks)} tasks)"
+               if active_goals and active_tasks else "")
+        )
+
+    if nearest_deadline_dt is not None and nearest_node is not None:
+        dt_sec = nearest_deadline_dt - now
+        text = (nearest_node.text or "").strip()[:50]
+        if dt_sec < 0:
+            label = (
+                f"дедлайн «{text}» уже прошёл" if ru
+                else f"deadline «{text}» already passed"
+            )
+        elif dt_sec < 86400:
+            hrs = max(1, int(dt_sec / 3600))
+            label = (
+                f"ближайший дедлайн «{text}» через {hrs}ч" if ru
+                else f"nearest deadline «{text}» in {hrs}h"
+            )
+        else:
+            days = max(1, int(dt_sec / 86400))
+            label = (
+                f"ближайший дедлайн «{text}» через {days}д" if ru
+                else f"nearest deadline «{text}» in {days}d"
+            )
+        parts.append(label)
+
+    # Find а task that's been «going long» — created > 3 days ago, not done.
+    if active_tasks:
+        long_running = None
+        oldest_ts = float("inf")
+        for n in active_tasks:
+            cts = n.extras.get("created_ts")
+            try:
+                cts_f = float(cts) if cts is not None else None
+            except (TypeError, ValueError):
+                cts_f = None
+            if cts_f is None:
+                continue
+            age_days = (now - cts_f) / 86400.0
+            if age_days >= 3.0 and cts_f < oldest_ts:
+                oldest_ts = cts_f
+                long_running = n
+        if long_running is not None:
+            text = (long_running.text or "").strip()[:50]
+            days = int((now - oldest_ts) / 86400.0)
+            parts.append(
+                f"давно идёт «{text}» ({days}д)" if ru
+                else f"long-running «{text}» ({days}d)"
+            )
+
+    return " · ".join(parts)
+
+
+def format_absence_delta_for_prompt(
+    graph: ActionGraph,
+    last_user_ts: float | None,
+    now_ts: float | None = None,
+    lang: str = "ru",
+    min_absence_seconds: float = 6 * 3600,
+) -> str | None:
+    """Welcome-back delta — что произошло since user's last activity.
+
+    Returns one-line summary («тебя не было 8ч · закрыто 2, ждут 3») when
+    absence ≥ threshold, else None. Substrate gets to see this в its own
+    state and responds naturally — не proactive ping.
+    """
+    import time as _time
+    if last_user_ts is None or last_user_ts <= 0:
+        return None
+    now = float(now_ts if now_ts is not None else _time.time())
+    delta_sec = now - float(last_user_ts)
+    if delta_sec < min_absence_seconds:
+        return None
+    ru = lang == "ru"
+
+    # Count completions / abandons / misses since last_user_ts.
+    completed_after = 0
+    abandoned_after = 0
+    pending_active = 0
+    for n in graph.nodes:
+        if n.scope != "graph":
+            continue
+        if n.type not in ("goal", "task"):
+            continue
+        status = n.extras.get("status")
+        if status == "done":
+            done_iso = n.extras.get("done_ts")
+            done_ts = _parse_done_ts(done_iso)
+            if done_ts is not None and done_ts >= last_user_ts:
+                completed_after += 1
+        elif status in ("abandoned", "missed"):
+            ab_iso = n.extras.get("abandoned_ts") or n.extras.get("missed_ts")
+            ab_ts = _parse_done_ts(ab_iso)
+            if ab_ts is not None and ab_ts >= last_user_ts:
+                abandoned_after += 1
+        elif status in ("active", "backlog", "scheduled", "in_progress", "deferred"):
+            pending_active += 1
+
+    if delta_sec < 24 * 3600:
+        hrs = int(delta_sec / 3600)
+        absence_label = f"тебя не было {hrs}ч" if ru else f"away for {hrs}h"
+    else:
+        days = int(delta_sec / 86400)
+        absence_label = f"тебя не было {days}д" if ru else f"away for {days}d"
+
+    parts = [absence_label]
+    if completed_after:
+        parts.append(
+            f"закрыто {completed_after}" if ru else f"closed {completed_after}"
+        )
+    if abandoned_after:
+        parts.append(
+            f"отпало {abandoned_after}" if ru else f"dropped {abandoned_after}"
+        )
+    if pending_active:
+        parts.append(
+            f"ждут {pending_active}" if ru else f"pending {pending_active}"
+        )
+    return " · ".join(parts)
+
+
+def goals_carry_over(
+    graph: ActionGraph,
+    now_ts: float,
+    half_life_seconds: float = 14400.0,
+    contour: str = "cogload",
+) -> float:
+    """Time-weighted sum of recently-completed work's contour cost.
+
+    Replaces retired focus_residue scalar (`aa82d83`, 2026-05-18). Pure
+    projection over the graph's `realized_cost` records — substrate's
+    «cognitive carry» derives от actual completed work history, not от
+    stored scalar bumped per event.
+
+    For each completed goal/task node (status=done) within ~5 half-lives:
+        Δt     = now_ts − parse(done_ts)
+        weight = exp(−Δt / half_life_seconds)
+        contribution = realized_cost[contour] × weight
+
+    Returns the sum, clamped к [0, 1].
+
+    Default half-life 4h: «work completed 4h ago contributes half its
+    cost к carry-over». Substrate's «cognitive day» natural window.
+    Default contour = cogload (replaces focus_residue's role); the gate
+    is per-contour so phys/affect carry-over можно read separately.
+
+    Wired into Runtime._capacity_pressure as а floor for cogload — once
+    goals/tasks accumulate completion history, the contour reads carry-
+    over even between LLM calls.
+    """
+    import math
+    if graph is None or now_ts is None:
+        return 0.0
+    if half_life_seconds <= 0:
+        return 0.0
+    half_life = float(half_life_seconds)
+    # Decay rate такой что Δt = half_life → weight = 0.5 exactly.
+    decay_rate = math.log(2.0) / half_life
+    # Cutoff at 5 half-lives (weight ≈ 0.031) — older drops below noise floor.
+    cutoff_ts = float(now_ts) - 5.0 * half_life
+    total = 0.0
+    for n in graph.nodes:
+        if n.type not in ("goal", "task") or n.scope != "graph":
+            continue
+        if n.extras.get("status") != "done":
+            continue
+        cost = n.extras.get("realized_cost")
+        if not isinstance(cost, dict):
+            continue
+        try:
+            contrib = float(cost.get(contour, 0.0))
+        except (TypeError, ValueError):
+            continue
+        if contrib <= 0.0:
+            continue
+        # done_ts could be ISO string (goals, tasks) or numeric.
+        raw_ts = n.extras.get("done_ts")
+        done_ts = _parse_done_ts(raw_ts)
+        if done_ts is None or done_ts < cutoff_ts:
+            continue
+        dt = float(now_ts) - done_ts
+        if dt < 0:
+            dt = 0.0
+        try:
+            weight = math.exp(-dt * decay_rate)
+        except (OverflowError, ValueError):
+            weight = 0.0
+        total += contrib * weight
+    return max(0.0, min(1.0, total))
+
+
+def _parse_done_ts(raw: Any) -> float | None:
+    """Coerce done_ts (ISO string OR numeric) → unix ts. None on parse fail."""
+    if raw is None:
+        return None
+    if isinstance(raw, (int, float)):
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return None
+    if isinstance(raw, str):
+        try:
+            return _dt.datetime.fromisoformat(raw).timestamp()
+        except ValueError:
+            try:
+                return float(raw)
+            except (TypeError, ValueError):
+                return None
+    return None
 
 
 def maybe_check_deadlines(rt: "Any") -> None:  # noqa: F821

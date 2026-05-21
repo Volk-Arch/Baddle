@@ -118,6 +118,27 @@ gain shift `valence × 0.04` and hyst shift `valence × 0.02`. Positive
 mood → more drive + stability; negative → mild withdrawal. Other axes
 untouched (valence is hedonic tone, orthogonal to arousal/learning).
 
+**Goal-state modulation (paradigm decision #3 V1 port, 2026-05-19):**
+`substrate.valence_bias_modulation ∈ [-0.05, +0.02]` recomputed every
+100 ticks от `process.goals.goal_mood_modulation(graph, now)`. Bias
+applied as `effective_bias = VALENCE_BIAS + modulation`:
+
+- backlog_drag    = `-0.04 × min(1, active_count / 10)` — substrate
+  «worried» when много pending
+- deadline_drag   = `-0.02 × max(0, 1 - nearest_gap / 48h)` — close
+  deadline presses
+- completion_lift = `+0.02 × min(1, recent_24h / 4)` — recent done lifts
+  (small — Hebbian/posterior absorb on individual complete does big bump)
+
+Sustained backlog → AR(1) drifts к biased mean → substrate's mood mean
+shifts. «5HT decays naturally» emergent от lever — no separate hook.
+
+**End-of-day satisfaction:** `process.goals.maybe_end_of_day_satisfaction`
+fires once per local day в 21-24 window. If ≥3 user goals/tasks
+resolved AND substrate not frustrated → `valence_p.absorb(0.6)`.
+Discrete positive nudge per fulfilling day. SSE event
+`end_of_day_satisfaction`.
+
 ## What surfaces в UI
 
 `state_snapshot` exposes `{"autonomous_life": {"energy": x, "valence":

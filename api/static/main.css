@@ -20,6 +20,7 @@
   --shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
+html { height: 100%; }
 body {
   font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
   background:
@@ -31,21 +32,32 @@ body {
   padding: 14px 18px;
   font-size: 13px;
   line-height: 1.5;
+  height: 100%;
 }
 
-#app { max-width: 1320px; margin: 0 auto; }
+/* App = viewport-height flex column (Igor — chat-app layout). Header + nav
+   фиксируются сверху, main скроллится внутри. Assistant растягивает чат на
+   всю высоту, ввод прикреплён к низу. */
+#app {
+  max-width: 1320px;
+  margin: 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
 
 /* ── Header ─────────────────────────────────────────────────────────── */
 
 header {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 24px;
+  gap: 18px;
   background: linear-gradient(180deg, var(--bg-elev) 0%, rgba(19, 23, 36, 0.5) 100%);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 12px 16px;
+  padding: 10px 16px;
   margin-bottom: 14px;
   box-shadow: var(--shadow);
 }
@@ -55,6 +67,76 @@ header {
   align-items: center;
   gap: 12px;
 }
+
+/* Avatar in header (Igor pt #2) — compact, animated, clickable → Metrics.
+   Богаче визуал (pt #1): дыхание + пульсирующая аура-glow, hover усиливает.
+   SVG-внутренности (halo / cortical-dots) живут от JS поверх этого. */
+.avatar-header {
+  width: 58px;
+  height: 58px;
+  flex: none;
+  cursor: pointer;
+  overflow: visible;
+  filter: drop-shadow(0 0 9px rgba(34, 211, 238, 0.5));
+  transition: transform 0.3s ease, filter 0.3s ease;
+}
+.avatar-header:hover {
+  transform: scale(1.08);
+  filter: drop-shadow(0 0 15px rgba(34, 211, 238, 0.85));
+}
+
+/* Substrate status area in header (Igor pt #3/#4) — named_state + окно
+   изменений + listening. Takes the flexible middle; pushes nothing right
+   (eng-strip + actions move to Settings tab in Chunk B). */
+.header-substrate {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 320px;
+  min-width: 240px;
+}
+.header-substrate .header-state-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.header-substrate .strip-state-emoji { font-size: 16px; line-height: 1; }
+.header-substrate .strip-changes { margin: 1px 0; }
+/* Listening — аккуратный pill-индикатор присутствия (Igor «получше»).
+   Статичный (без infinite-анимации — она роняет screenshot-rasterizer);
+   живость даёт avatar + смена текста (converging/recall). Цвет текста — от
+   is-converging/is-resonance/is-complete. */
+.header-substrate .strip-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  font-size: 11px;
+  font-style: normal;
+  letter-spacing: 0.3px;
+  padding: 3px 12px;
+  border-radius: 100px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--border, #2a3340);
+  max-width: 100%;
+}
+/* Чистый status-dot вместо «◊» (Igor — значок странный). Цвет по состоянию. */
+.header-substrate .strip-meta::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+}
+.header-substrate .strip-meta.is-converging::before { background: var(--accent-2, #22d3ee); }
+.header-substrate .strip-meta.is-resonance::before  { background: #fde047; }
+.header-substrate .strip-meta.is-complete::before    { background: #a78bfa; }
+
+/* Eng instrumentation now lives inside Settings tab (Igor pt #1) — let it
+   wrap freely instead of the old single header row. */
+.header-meta-inline { flex-wrap: wrap; gap: 12px; }
 .brand-logo {
   width: 32px;
   height: 32px;
@@ -434,6 +516,8 @@ header {
   max-width: 480px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
 }
+/* Широкая модалка (Igor #5 — кластер резонанса, канвас 800px). */
+.modal-wide .modal-card { max-width: 900px; width: 92vw; }
 .modal-header {
   display: flex;
   justify-content: space-between;
@@ -625,6 +709,92 @@ h2 {
   padding: 4px 0;
 }
 
+/* ── Metrics themes (Igor pt #8) — 3 collapsible super-groups: Время /
+   Тело / Под капотом. Wrap the metrics-sections; native <details>. */
+.metrics-theme {
+  margin-bottom: 22px;
+  border: 1px solid var(--border, #27272a);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.012);
+  overflow: hidden;
+}
+.metrics-theme > .metrics-theme-title {
+  cursor: pointer;
+  list-style: none;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--text, #e4e4e7);
+  padding: 13px 16px;
+  background: rgba(255, 255, 255, 0.025);
+  user-select: none;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.metrics-theme > .metrics-theme-title::-webkit-details-marker { display: none; }
+.metrics-theme > .metrics-theme-title::before {
+  content: '▸';
+  font-size: 11px;
+  opacity: 0.6;
+  transition: transform 0.15s ease;
+}
+.metrics-theme[open] > .metrics-theme-title::before { transform: rotate(90deg); }
+.metrics-theme > .metrics-theme-title .muted {
+  font-weight: 400;
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0.2px;
+}
+.metrics-theme[open] > .metrics-theme-title {
+  border-bottom: 1px solid var(--border, #27272a);
+}
+.metrics-theme .metrics-section { margin: 0; padding: 14px 16px; border-top: none; }
+.metrics-theme .metrics-section + .metrics-section {
+  border-top: 1px solid var(--border, #27272a);
+}
+
+/* ── Влияние · driver-lines + couplings (Igor pt #8 «как на что влияет»). */
+.infl-block { margin-bottom: 14px; }
+.infl-block:last-child { margin-bottom: 0; }
+.infl-head {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--text-muted, #a1a1aa);
+  margin-bottom: 8px;
+}
+.infl-row, .infl-cpl {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.infl-row + .infl-row, .infl-cpl + .infl-cpl {
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+.infl-metric { color: var(--text, #e4e4e7); min-width: 190px; }
+.infl-arrow { color: var(--accent-2, #22d3ee); font-weight: 600; }
+.infl-driver { color: #fbbf24; font-family: var(--font-mono, monospace); font-size: 12px; }
+.infl-cpl-pair { min-width: 210px; color: var(--text, #e4e4e7); }
+.infl-cpl-val { font-family: var(--font-mono, monospace); font-size: 12px; }
+.infl-cpl-amp .infl-cpl-val { color: #2ecc71; }
+.infl-cpl-sup .infl-cpl-val { color: #e74c3c; }
+
+/* Wave quality PLV rows (Igor pt #6, moved to Wave tab). */
+.wq-plv { margin-top: 12px; }
+.wq-plv-head { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 6px; }
+.wq-plv-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 0;
+  font-size: 13px;
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+.wq-plv-row span:last-child { font-family: var(--font-mono, monospace); color: var(--accent-2, #22d3ee); }
+
 /* ── Wave events ────────────────────────────────────────────────────── */
 
 #events-list {
@@ -718,6 +888,26 @@ h2 {
 .memory-weight-weak { color: var(--text-faint); }
 .memory-weight-mid { color: #c4b5fd; }
 .memory-weight-strong { color: #fde047; font-weight: 600; }
+/* Goals kind sections (V1 port — цели / привычки / ограничения). */
+.goals-kind-block {
+  margin: 6px 0 14px;
+}
+.goals-kind-title {
+  font-size: 13px;
+  margin: 0 0 6px;
+  font-weight: 600;
+  color: var(--text);
+}
+.goals-kind-title .muted {
+  font-size: 11px;
+  font-weight: normal;
+}
+.goal-kind-badge {
+  font-variant-numeric: tabular-nums;
+}
+.goal-kind-badge.kind-recurring { color: #34d399; }
+.goal-kind-badge.kind-constraint { color: #fb923c; }
+
 .goals-history { margin-top: 12px; }
 .goals-history summary {
   cursor: pointer;
@@ -1385,33 +1575,6 @@ button:disabled {
 }
 .strip-detail-toggle:hover { background: rgba(99, 160, 245, 0.20); }
 
-/* Extended-metrics modal — extends wave-search-modal pattern */
-.metrics-detail-body {
-  padding: 8px 12px 16px;
-  max-height: 70vh;
-  overflow-y: auto;
-}
-.metrics-detail-section {
-  margin-bottom: 14px;
-}
-.metrics-detail-section h3 {
-  font-size: 11px;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  color: #9aa6b8;
-  margin: 0 0 8px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid #1f2630;
-}
-.metrics-detail-section .metric-row {
-  display: flex;
-  justify-content: space-between;
-  padding: 4px 0;
-  font-size: 12px;
-  color: #cfe2ff;
-}
-.metrics-detail-section .metric-row .label { color: #9aa6b8; }
-
 /* ── Cognition load (System 1/2 bars) ───────────────────────────────── */
 
 .cognition-grid {
@@ -1647,7 +1810,7 @@ button:disabled {
 
 /* ── Main: tab-content holds a panel-grid ───────────────────────────── */
 
-main { display: block; }
+main { display: block; flex: 1; min-height: 0; overflow-y: auto; }
 main > section { background: transparent; border: none; padding: 0; }
 main > section:hover { border: none; }
 
@@ -1879,6 +2042,788 @@ main > section:hover { border: none; }
   border-color: rgba(248, 113, 113, 0.3);
 }
 .gt-actions button.btn-danger:hover { background: rgba(248, 113, 113, 0.1); }
+
+/* ── Tasks panel (V1 goal/task port — Chunk 7) ───────────────────────── */
+
+#tasks-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.task-item {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.02);
+  border-left: 3px solid var(--border);
+  font-size: 12px;
+  transition: background 0.15s, border-color 0.15s;
+}
+.task-item:hover { background: var(--bg-elev-2); }
+.task-item.task-done,
+.task-item.task-abandoned { opacity: 0.55; }
+.task-item.task-in_progress { border-left-color: var(--accent-2); }
+.task-item.task-touched { border-left-style: dashed; }
+.task-status {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  padding: 2px 6px;
+  border-radius: 10px;
+  color: var(--text-faint);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+}
+.task-status-backlog     { color: var(--text-dim); }
+.task-status-scheduled   { color: #cfe2ff; border-color: rgba(99, 160, 245, 0.4); }
+.task-status-in_progress { color: var(--accent-2); border-color: rgba(34, 211, 238, 0.5); }
+.task-status-done        { color: var(--positive); border-color: rgba(52, 211, 153, 0.4); }
+.task-status-deferred    { color: #fde047; border-color: rgba(250, 204, 21, 0.4); }
+.task-status-abandoned   { color: var(--negative); border-color: rgba(248, 113, 113, 0.4); }
+.task-text {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-actions {
+  display: flex;
+  gap: 4px;
+}
+.task-actions button {
+  padding: 3px 8px;
+  font-size: 11px;
+  background: transparent;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: none;
+}
+.task-actions button:hover {
+  color: var(--text);
+  background: var(--bg-elev-2);
+  border-color: var(--border-strong);
+  transform: none;
+}
+.task-actions button.btn-positive {
+  color: var(--positive);
+  border-color: rgba(52, 211, 153, 0.3);
+}
+.task-actions button.btn-positive:hover { background: rgba(52, 211, 153, 0.1); }
+.task-actions button.btn-danger {
+  color: var(--negative);
+  border-color: rgba(248, 113, 113, 0.3);
+}
+.task-actions button.btn-danger:hover { background: rgba(248, 113, 113, 0.1); }
+
+#tasks-today-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(99, 160, 245, 0.04);
+  border-left: 2px solid rgba(99, 160, 245, 0.3);
+  font-size: 12px;
+}
+#tasks-today-list .chip { font-size: 11px; cursor: default; }
+#tasks-today-list .chip:hover { transform: none; }
+
+/* Task runner (V1 killer feature) — «что делаю сейчас» + live timer. */
+.activity-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin: 4px 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+  transition: border-color 0.2s, background 0.2s;
+}
+.activity-bar.activity-running {
+  border-color: rgba(34, 211, 238, 0.5);
+  background: rgba(34, 211, 238, 0.06);
+}
+.activity-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.activity-dot {
+  width: 9px; height: 9px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--text-faint);
+}
+.activity-running .activity-dot {
+  background: #22d3ee;
+  box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.6);
+  animation: activityPulse 2s ease-out infinite;
+}
+@keyframes activityPulse {
+  0%   { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.5); }
+  70%  { box-shadow: 0 0 0 7px rgba(34, 211, 238, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0); }
+}
+.activity-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-idle .activity-name { font-weight: normal; color: var(--text-dim); }
+.activity-timer {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-2, #22d3ee);
+  flex: 0 0 auto;
+}
+.activity-idle .activity-timer { color: var(--text-faint); }
+.activity-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.activity-start-input {
+  font-size: 13px;
+  padding: 5px 10px;
+  min-width: 200px;
+  background: var(--bg-elev-2, #1a1a1a);
+  color: var(--text);
+  border: 1px solid var(--border-strong, #444);
+  border-radius: 6px;
+}
+.activity-btn {
+  font-size: 12px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.activity-btn:hover {
+  color: var(--text);
+  background: var(--bg-elev-2);
+  border-color: var(--border-strong);
+}
+.activity-btn-primary {
+  color: var(--accent-2, #22d3ee);
+  border-color: rgba(34, 211, 238, 0.4);
+}
+.activity-btn-positive {
+  color: var(--positive);
+  border-color: rgba(52, 211, 153, 0.4);
+}
+.activity-btn-danger {
+  color: var(--negative);
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+/* Chat-tab active-task mini-panel — persistent while working. */
+.chat-active-task {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  border-left: 3px solid #22d3ee;
+  background: rgba(34, 211, 238, 0.06);
+  font-size: 13px;
+}
+.chat-active-name {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-active-timer {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-2, #22d3ee);
+}
+.chat-active-spacer { flex: 1; }
+.chat-active-btn {
+  font-size: 13px;
+  padding: 3px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.chat-active-btn:hover { color: var(--text); background: var(--bg-elev-2); }
+.chat-active-btn-ok { color: var(--positive); border-color: rgba(52, 211, 153, 0.3); }
+.chat-active-btn-stop { color: var(--negative); border-color: rgba(248, 113, 113, 0.3); }
+.chat-active-btn-play { color: var(--positive, #34d399); border-color: rgba(52, 211, 153, 0.35); }
+.chat-active-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-elev-2, rgba(255, 255, 255, 0.05));
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 4px 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+}
+
+/* Task card calibration chip — substrate's «~N мин» learned estimate. */
+.chip.task-eff {
+  font-size: 10px;
+  padding: 1px 6px;
+  background: rgba(34, 211, 238, 0.08);
+  border-color: rgba(34, 211, 238, 0.3);
+  color: #7dd3fc;
+  cursor: default;
+}
+.chip.task-eff:hover { transform: none; }
+
+/* Historical 4F tag — substrate's «тут раньше было X» memory (Chunk 8e). */
+.chip.task-historical-4f {
+  font-size: 11px;
+  padding: 1px 5px;
+  cursor: default;
+  background: rgba(167, 139, 250, 0.08);
+  border-color: rgba(167, 139, 250, 0.35);
+}
+.chip.task-historical-4f:hover { transform: none; }
+.task-h4f-fight  { color: #fbbf24; }
+.task-h4f-flight { color: #fb923c; }
+.task-h4f-freeze { color: #93c5fd; }
+
+/* Per-task readiness chip — substrate готов на этот task right now? */
+.chip.task-readiness {
+  font-size: 10px;
+  padding: 1px 5px;
+  background: rgba(255, 255, 255, 0.02);
+  cursor: default;
+  font-variant-numeric: tabular-nums;
+}
+.chip.task-readiness:hover { transform: none; }
+
+/* Readiness strip в insights modal. */
+.readiness-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 0 8px;
+}
+.readiness-chip {
+  font-size: 11px;
+  padding: 3px 8px;
+  cursor: default;
+  font-variant-numeric: tabular-nums;
+}
+.readiness-chip:hover { transform: none; }
+.readiness-hi  { background: rgba(34, 197, 94, 0.08); }
+.readiness-mid { background: rgba(251, 191, 36, 0.08); }
+.readiness-lo  { background: rgba(248, 113, 113, 0.08); }
+
+/* Category hint under add-form — substrate's «обычно ×1.3 от оценки». */
+.task-category-hint {
+  font-size: 11px;
+  padding: 4px 8px;
+  margin: 4px 0 0;
+  border-left: 2px solid rgba(34, 211, 238, 0.3);
+  background: rgba(34, 211, 238, 0.04);
+  border-radius: 0 4px 4px 0;
+  color: #7dd3fc;
+}
+
+.tasks-list-header {
+  display: flex;
+  justify-content: flex-end;
+  margin: 8px 0 4px;
+}
+.tasks-list-header .chip {
+  font-size: 11px;
+}
+
+/* 4F chip — substrate's silent stress-pattern notice. */
+.chip-4f {
+  background: rgba(251, 146, 60, 0.08);
+  border-color: rgba(251, 146, 60, 0.35);
+  color: #fdba74;
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+.chip-4f:hover {
+  background: rgba(251, 146, 60, 0.15);
+}
+@keyframes chip4FPulse {
+  0%   { transform: scale(1); box-shadow: 0 0 0 0 rgba(251, 146, 60, 0.7); }
+  30%  { transform: scale(1.15); box-shadow: 0 0 0 6px rgba(251, 146, 60, 0); }
+  60%  { transform: scale(1.0); box-shadow: 0 0 0 10px rgba(251, 146, 60, 0); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(251, 146, 60, 0); }
+}
+.chip-4f.pulsing {
+  animation: chip4FPulse 1.6s cubic-bezier(0.4, 0.0, 0.2, 1) 1;
+  background: rgba(251, 146, 60, 0.2);
+}
+
+/* Insights modal — calibration table + 4F recent entries. */
+.insights-section-h {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-dim);
+  margin: 12px 0 6px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 4px;
+}
+.insights-section-h:first-child { margin-top: 4px; }
+.insights-table {
+  width: 100%;
+  font-size: 12px;
+  border-collapse: collapse;
+}
+.insights-table th,
+.insights-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.insights-table th {
+  color: var(--text-faint);
+  font-weight: normal;
+  text-transform: lowercase;
+  font-size: 11px;
+}
+.insights-table .overrun-hi { color: var(--negative); }
+.insights-table .overrun-mid { color: #fde047; }
+
+/* Overrun heatmap — cat × bucket grid (Chunk 8b). */
+.overrun-heatmap {
+  border-collapse: collapse;
+  font-size: 12px;
+  margin: 6px 0;
+}
+.overrun-heatmap th,
+.overrun-heatmap td {
+  padding: 4px 12px;
+  text-align: center;
+  border: 1px solid var(--border);
+  min-width: 60px;
+}
+.overrun-heatmap th {
+  color: var(--text-faint);
+  font-weight: normal;
+  font-size: 10px;
+  text-transform: lowercase;
+}
+.overrun-heatmap td.heatmap-cat {
+  text-align: left;
+  color: var(--text);
+  background: transparent;
+  font-weight: bold;
+  font-size: 11px;
+}
+.overrun-heatmap td.heatmap-empty {
+  color: var(--text-faint);
+  background: rgba(255, 255, 255, 0.02);
+}
+.overrun-heatmap td.heatmap-cell {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+.fourf-totals {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 6px 0;
+}
+.fourf-totals .chip { font-size: 11px; cursor: default; }
+.fourf-recent {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+  font-size: 11px;
+}
+.fourf-recent li {
+  padding: 3px 8px;
+  margin: 2px 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.fourf-recent .fourf-emoji {
+  display: inline-block;
+  width: 18px;
+}
+.fourf-timeline-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 12px;
+}
+.fourf-timeline-header h4 {
+  margin: 0;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+.fourf-sort-toggle {
+  display: flex;
+  gap: 4px;
+}
+.fourf-sort-toggle .chip {
+  font-size: 10px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+.fourf-sort-toggle .chip.primary {
+  background: rgba(34, 211, 238, 0.15);
+  border-color: rgba(34, 211, 238, 0.5);
+  color: var(--accent-2);
+}
+
+/* Narrative stack — substrate's 4F journal entries (Chunk 8a). */
+.narrative-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 6px 0;
+}
+.narrative-entry {
+  padding: 8px 12px;
+  border-left: 3px solid rgba(167, 139, 250, 0.4);
+  background: rgba(167, 139, 250, 0.04);
+  border-radius: 0 4px 4px 0;
+}
+.narrative-fresh {
+  border-left-color: rgba(167, 139, 250, 0.7);
+  background: rgba(167, 139, 250, 0.08);
+}
+.narrative-text {
+  font-size: 13px;
+  font-style: italic;
+  color: #c4b5fd;
+  line-height: 1.4;
+}
+.narrative-meta {
+  font-size: 10px;
+  margin-top: 4px;
+  text-transform: lowercase;
+}
+.narrative-pending {
+  padding: 8px 12px;
+  font-size: 12px;
+  font-style: italic;
+  border-left: 2px dashed rgba(167, 139, 250, 0.3);
+}
+
+/* Timeline modal (Chunk 9) — daily activity history. */
+.timeline-range-toggle {
+  display: flex;
+  gap: 4px;
+  margin-right: 8px;
+}
+
+/* Search-by-state bar (closes H. Daily summary). */
+.timeline-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.timeline-search-bar select {
+  font-size: 11px;
+  padding: 2px 6px;
+  background: var(--bg-elev-2, #1a1a1a);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.timeline-day-match {
+  outline: 1px solid rgba(34, 211, 238, 0.4);
+  border-radius: 6px;
+}
+.timeline-day-dim {
+  opacity: 0.35;
+}
+.timeline-range-toggle .chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.timeline-range-toggle .chip.primary {
+  background: rgba(34, 211, 238, 0.15);
+  border-color: rgba(34, 211, 238, 0.5);
+  color: var(--accent-2);
+}
+.timeline-week-summary {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+}
+.timeline-week-summary .chip {
+  cursor: default;
+  font-size: 12px;
+}
+.timeline-week-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 0;
+  margin-bottom: 4px;
+}
+.timeline-week-cats .chip {
+  font-size: 11px;
+  padding: 2px 6px;
+  cursor: default;
+}
+.timeline-sparkline-wrap {
+  margin: 6px 0 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.timeline-sparkline {
+  display: block;
+  width: 100%;
+  height: 48px;
+}
+.timeline-sparkline-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  text-transform: lowercase;
+  letter-spacing: 0.3px;
+  padding-top: 2px;
+}
+
+/* Substrate chem trends (Chunk 12) — 4-series sparkline. */
+.chem-trends-wrap {
+  margin: 6px 0 14px;
+  padding: 6px 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+.chem-trends-label {
+  font-size: 10px;
+  margin-bottom: 4px;
+  text-transform: lowercase;
+  letter-spacing: 0.3px;
+}
+.chem-trends-svg {
+  display: block;
+  width: 100%;
+  height: 60px;
+}
+.chem-trends-legend {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 10px;
+  margin-top: 4px;
+}
+.chem-leg {
+  font-variant-numeric: tabular-nums;
+}
+.timeline-day {
+  margin: 10px 0 18px;
+}
+.timeline-day-header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px dashed var(--border);
+  padding-bottom: 4px;
+}
+.timeline-day-header h3 {
+  font-size: 13px;
+  margin: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text);
+}
+.timeline-day-date {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.timeline-empty {
+  font-size: 11px;
+  padding: 4px 8px;
+  font-style: italic;
+}
+.timeline-day-totals {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+.timeline-day-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 6px;
+}
+.timeline-cat-chip {
+  font-size: 10px;
+  padding: 1px 6px;
+  cursor: default;
+}
+.timeline-events {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+.timeline-event {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  margin: 2px 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.02);
+  border-left: 2px solid var(--border);
+}
+.timeline-event.timeline-completed { border-left-color: rgba(52, 211, 153, 0.5); }
+.timeline-event.timeline-abandoned { border-left-color: rgba(248, 113, 113, 0.5); opacity: 0.75; }
+.timeline-event.timeline-deferred  { border-left-color: rgba(250, 204, 21, 0.5); }
+.timeline-event.timeline-touched   { border-left-color: rgba(251, 146, 60, 0.5); }
+.timeline-event.timeline-in_progress { border-left-color: rgba(34, 211, 238, 0.6); }
+.timeline-icon {
+  display: inline-block;
+  width: 14px;
+  font-size: 12px;
+  text-align: center;
+}
+.timeline-completed .timeline-icon { color: var(--positive); }
+.timeline-abandoned .timeline-icon { color: var(--negative); }
+.timeline-deferred  .timeline-icon { color: #fde047; }
+.timeline-touched   .timeline-icon { color: #fdba74; }
+.timeline-in_progress .timeline-icon { color: var(--accent-2); }
+.timeline-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  min-width: 36px;
+}
+.timeline-text {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.timeline-ratio {
+  font-size: 10px;
+}
+
+/* Substrate event row — what substrate experienced that day. */
+.timeline-substrate-row {
+  margin: 6px 0 2px;
+  padding: 5px 8px;
+  border-left: 2px solid rgba(167, 139, 250, 0.35);
+  background: rgba(167, 139, 250, 0.03);
+  border-radius: 0 4px 4px 0;
+}
+.timeline-substrate-label {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.timeline-notable {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 0;
+  font-size: 11px;
+}
+.timeline-notable li {
+  padding: 1px 0;
+  font-style: italic;
+}
+
+/* Day planning modal (Chunk 11) — 3-block distribution view. */
+.dayplan-summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 4px 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+.dayplan-summary .chip { cursor: default; font-size: 12px; }
+.dayplan-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-top: 6px;
+}
+@media (max-width: 720px) {
+  .dayplan-grid { grid-template-columns: 1fr; }
+}
+.dayplan-block {
+  background: rgba(255, 255, 255, 0.02);
+  border-radius: 6px;
+  padding: 8px 10px;
+  border-top: 3px solid var(--border);
+}
+.dayplan-block-cogload { border-top-color: rgba(34, 211, 238, 0.6); }
+.dayplan-block-phys    { border-top-color: rgba(52, 211, 153, 0.6); }
+.dayplan-block-affect  { border-top-color: rgba(167, 139, 250, 0.6); }
+.dayplan-block-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.dayplan-block-header h3 {
+  margin: 0;
+  font-size: 13px;
+  text-transform: lowercase;
+  letter-spacing: 0.5px;
+}
+.dayplan-block-header .muted {
+  font-size: 10px;
+}
+.dayplan-empty {
+  font-size: 11px;
+  padding: 8px 4px;
+  font-style: italic;
+}
+.dayplan-tasks {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 12px;
+}
+.dayplan-task {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 6px;
+  margin: 2px 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.dayplan-task-text {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* ── Workspace drafts (Phase 3d) ────────────────────────────────────── */
 
@@ -2288,10 +3233,21 @@ main > section:hover { border: none; }
   transition: points 0.3s ease;
 }
 
+/* Компактнее (Igor #3) — круг был 220px на всю ширину, занимал много. */
 #phase-circle {
   width: 100%;
-  height: 220px;
+  max-width: 180px;
+  height: 170px;
   display: block;
+  margin: 0 auto;
+}
+/* Компактнее (Igor #4) — constellation ограничен, центрирован. */
+#memory-constellation {
+  width: 100%;
+  max-width: 230px;
+  height: auto;
+  display: block;
+  margin: 0 auto;
 }
 #phase-circle circle, #phase-circle line { transition: all 0.3s ease; }
 .phase-dot {
@@ -2414,6 +3370,30 @@ main > section:hover { border: none; }
 .metrics-tree .mtree-val.is-ok   { color: #4ade80; }  /* in healthy range */
 .metrics-tree .mtree-val.is-warn { color: #fbbf24; }  /* outside ok range */
 .metrics-tree .mtree-val.is-bad  { color: #ef4444; }  /* past warn-high */
+
+/* Spark leaf (pt #8) — value + inline sparkline + min/max bounds. */
+.metrics-tree .mtree-val.has-spark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  overflow: visible;
+}
+.metrics-tree .mtree-num {
+  min-width: 44px;
+  font-variant-numeric: tabular-nums;
+}
+.metrics-tree .mtree-spark {
+  width: 60px;
+  height: 16px;
+  flex: 0 0 auto;
+  opacity: 0.85;
+}
+.metrics-tree .mtree-bounds {
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
 @media (max-width: 760px) {
   .metrics-tree { grid-template-columns: 1fr; }
 }
@@ -2506,6 +3486,43 @@ main > section:hover { border: none; }
 .substrate-strip .strip-meta.is-resonance  { color: #fde047; }
 .substrate-strip .strip-meta.is-complete   { color: #a78bfa; }
 
+/* ── Change-window (#strip-changes) — substrate's recent transitions /
+   swings. Replaces the strip's scattered chip-numbers: «что и куда
+   поменялось» по-человечески (Igor pt #8). Full metrics → Metrics tab. */
+/* Смена состояния — инлайн рядом с named_state (Igor pt #3), компактно,
+   без анимации (pt #4 «постоянно мигает» — фикс: guard в _renderChangeWindow
+   + нет entrance-анимации). */
+.strip-changes-inline { display: inline-flex; align-items: baseline; min-width: 0; }
+.strip-change {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  min-width: 0;
+}
+.strip-change-arrow { font-weight: 600; }
+.strip-change-text  {
+  color: var(--text-muted, #a1a1aa);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.strip-change-time  {
+  font-size: 10px;
+  color: var(--text-faint, #71717a);
+  font-style: italic;
+  white-space: nowrap;
+}
+.strip-change-bad  .strip-change-arrow,
+.strip-change-bad  .strip-change-text { color: #e74c3c; }
+.strip-change-good .strip-change-arrow { color: #2ecc71; }
+.strip-change-neutral .strip-change-arrow { color: var(--accent-2, #22d3ee); }
+.strip-change-empty {
+  font-size: 11px;
+  color: var(--text-faint, #71717a);
+  font-style: italic;
+}
+
 /* ── Chat-thread (Assistant tab — bubble layout) ────────────────────────
    Replaces emissions-list ul. Chat turns + autonomous emissions render
    как bubbles в one scrollable timeline, interspersed by ts. Long
@@ -2514,12 +3531,40 @@ main > section:hover { border: none; }
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 60vh;
-  min-height: 220px;
+  max-height: 72vh;
+  min-height: 360px;
   overflow-y: auto;
   padding: 4px 2px;
   scroll-behavior: smooth;
 }
+
+/* Assistant chat-app layout (Igor) — ввод прикреплён к низу, «Substrate
+   говорит» растянут на всю доступную высоту. :not([hidden]) обязательно —
+   иначе display:flex перебил бы переключение вкладок (атрибут hidden). */
+.tab-content[data-tab="assistant"]:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.tab-content[data-tab="assistant"] .panel-grid {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.tab-content[data-tab="assistant"] #emissions-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tab-content[data-tab="assistant"] #chat-thread {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+.tab-content[data-tab="assistant"] #input-panel { flex: none; }
 .thread-bubble {
   max-width: 86%;
   padding: 4px 10px;
@@ -2956,6 +4001,99 @@ main > section:hover { border: none; }
   border-color: rgba(99, 160, 245, 0.50);
 }
 
+/* Modes dropdown (Igor pt #10) — V1-style меню режимов под кнопкой,
+   раскрывается вверх (кнопка внизу input-панели). */
+.modes-dropdown-wrap { position: relative; display: inline-block; }
+.modes-dropdown {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  margin-bottom: 6px;
+  min-width: 250px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--bg-elev, #131724);
+  border: 1px solid var(--border, #27272a);
+  border-radius: 10px;
+  box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.45));
+  padding: 6px;
+  z-index: 50;
+}
+.modes-dropdown[hidden] { display: none; }
+.modes-menu { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.modes-menu .mode-chip {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--text, #e4e4e7);
+}
+.modes-menu .mode-chip:hover { background: rgba(255, 255, 255, 0.06); }
+
+/* Режимы + tools в одной строке, режимы первыми (Igor). */
+.input-actions-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.input-actions-row .modes-trigger { margin-top: 0; }
+.input-actions-row .tools-list.tools-chips { margin-top: 0; }
+
+/* Settings launcher (Igor pt #2) — V1-style кнопки, открывают per-topic попапы. */
+.settings-launcher {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 480px;
+  margin-top: 8px;
+}
+.settings-launch-btn {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas: "icon text" "icon sub";
+  column-gap: 12px;
+  align-items: center;
+  text-align: left;
+  padding: 13px 16px;
+  background: var(--bg-elev, #131724);
+  border: 1px solid var(--border, #27272a);
+  border-radius: 10px;
+  color: var(--text, #e4e4e7);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+.settings-launch-btn:hover { border-color: var(--accent, #60a5fa); background: rgba(99, 160, 245, 0.06); }
+.settings-launch-btn .sl-icon { grid-area: icon; font-size: 22px; }
+.settings-launch-btn .sl-text { grid-area: text; font-size: 14px; font-weight: 600; }
+.settings-launch-btn .sl-sub  { grid-area: sub; font-size: 11px; }
+
+/* Легенда видов событий substrate (Igor) — Журнал. */
+.event-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid var(--border, #2a3340);
+  border-radius: 8px;
+}
+.event-legend-item {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.event-legend-item .elg-k {
+  min-width: 132px;
+  color: var(--text, #e4e4e7);
+  font-weight: 600;
+}
+
 .modes-modal-body {
   padding: 12px 16px 16px;
   max-height: 70vh;
@@ -3006,6 +4144,9 @@ main > section:hover { border: none; }
   border: 1px solid rgba(99, 160, 245, 0.25);
   border-radius: 6px; font-size: 12px;
 }
+/* Igor pt #9 — баннер «Заметил режим» висел всегда: display:flex перебивал
+   атрибут hidden. Уважаем hidden. */
+.mode-detect-banner[hidden] { display: none !important; }
 .mode-detect-label { color: #cfe2ff; }
 .mode-detect-mode { color: #fde047; font-weight: 600; }
 .mode-detect-args { font-size: 11px; }
