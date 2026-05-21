@@ -1040,6 +1040,13 @@ class Runtime:
                             self.substrate.wave_observer._coh_history)):
                     self.substrate.phase_dynamics.converge_K()
                     self._last_converge_ts = self.loop.ts
+                    # Record as a substrate self-intervention (sibling of G8
+                    # novelty) so it surfaces in the thinking-stream feed.
+                    self._recent_interventions.append({
+                        "ts": self.loop.ts, "kind": "converge",
+                        "urgency": 0.0, "source": "substrate",
+                    })
+                    self._record_action("intervention:converge")
                     self._emit_event("converge", {"loop_ts": float(self.loop.ts)})
             except Exception:
                 pass

@@ -1214,10 +1214,11 @@ def api_thinking_stream():
             continue
         kind = str(itv.get("kind", "")) or "intervention"
         urgency = float(itv.get("urgency", 0))
-        icon = {"counter_wave": "🌀", "novelty": "✨"}.get(kind, "•")
+        icon = {"counter_wave": "🌀", "novelty": "✨", "converge": "🎯"}.get(kind, "•")
         label = {
             "counter_wave": f"коррекция (urgency {urgency:.2f})",
-            "novelty": f"новизна — встряхиваю K (urgency {urgency:.2f})",
+            "novelty": f"новизна — встряхиваю K + химию (urgency {urgency:.2f})",
+            "converge": "застрял в неопределённости — стягиваю конус (converge K)",
         }.get(kind, f"{kind} urgency {urgency:.2f}")
         items.append({
             "ts": ts, "wall_ts": _loop_to_wall(ts),
