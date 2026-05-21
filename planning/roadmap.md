@@ -66,8 +66,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **Непрерывный ввод** — Без enter
 
-- [ ] **Управление параметрами LLM** — Не только top k и temperature, чем еще можно управлять из конуса
-
 - [ ] **Озвучка** — Wave to speech
 
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
