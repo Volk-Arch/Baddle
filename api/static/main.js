@@ -6154,6 +6154,64 @@ if (chatThreadEl) {
     if (!bubble || bubble.querySelector('.branch-input')) return;  // already open
     _showBranchInput(bubble, nodeId);
   });
+  // «◊ срезонировало» — toggle the card's resonant neighbourhood panel.
+  chatThreadEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('.bubble-resonance');
+    if (!btn) return;
+    const nodeId = parseInt(btn.getAttribute('data-node-id'), 10);
+    if (isNaN(nodeId)) return;
+    const bubble = btn.closest('.thread-bubble');
+    if (!bubble) return;
+    const existing = bubble.querySelector('.card-resonance');
+    if (existing) { existing.remove(); return; }   // toggle off
+    _showCardResonance(bubble, nodeId);
+  });
+  // «↳» on a resonant item → continue (branch) FROM that resonant node.
+  chatThreadEl.addEventListener('click', (e) => {
+    const cont = e.target.closest('.reson-continue');
+    if (!cont) return;
+    const rnid = parseInt(cont.getAttribute('data-node-id'), 10);
+    if (isNaN(rnid)) return;
+    const row = cont.closest('.reson-row');
+    if (row && !row.querySelector('.branch-input')) _showBranchInput(row, rnid);
+  });
+}
+
+async function _showCardResonance(bubble, nodeId) {
+  const panel = document.createElement('div');
+  panel.className = 'card-resonance';
+  panel.style.cssText = 'margin-top:6px;padding:6px 8px;border-left:2px solid var(--border-strong,#3f3f46);background:var(--bg-elev-1);border-radius:6px';
+  panel.innerHTML = '<div class="muted" style="font-size:11px">◊ что срезонировало…</div>';
+  bubble.appendChild(panel);
+  try {
+    const r = await fetch('/api/card/resonance', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({node_id: nodeId, top_k: 5}),
+    });
+    const d = await r.json();
+    if (!d.ok) {
+      panel.innerHTML = `<div class="muted" style="font-size:11px">⚠ ${escapeHtml(d.error || 'failed')}</div>`;
+      return;
+    }
+    const items = d.items || [];
+    if (!items.length) {
+      panel.innerHTML = '<div class="muted" style="font-size:11px">◊ пока ничего не срезонировало</div>';
+      return;
+    }
+    panel.innerHTML = '<div class="muted" style="font-size:11px;margin-bottom:4px">◊ срезонировало — продолжить отсюда:</div>';
+    for (const it of items) {
+      const row = document.createElement('div');
+      row.className = 'reson-row';
+      row.style.cssText = 'display:flex;gap:6px;align-items:flex-start;margin-top:4px';
+      const pct = Math.round((it.similarity || 0) * 100);
+      row.innerHTML =
+        `<button type="button" class="reson-continue" data-node-id="${it.node_id}" title="продолжить отсюда" style="background:none;border:none;color:#60a5fa;cursor:pointer;font-size:12px;padding:0;line-height:1.4">↳</button>` +
+        `<span style="flex:1;font-size:12px">${escapeHtml(it.text.slice(0, 140))} <span class="muted" style="font-size:10px">· ${pct}%</span></span>`;
+      panel.appendChild(row);
+    }
+  } catch (e) {
+    panel.innerHTML = `<div class="muted" style="font-size:11px">⚠ ${escapeHtml(e.message)}</div>`;
+  }
 }
 
 function _showBranchInput(bubble, nodeId) {
@@ -6492,9 +6550,9 @@ async function loadChatThread() {
   const thread = document.getElementById('chat-thread');
   const metaEl = document.getElementById('thread-meta');
   if (!thread) return;
-  // Don't clobber an open branch reply mid-typing (innerHTML rebuild would
-  // wipe it). The periodic + event-driven refreshes resume once it closes.
-  if (thread.querySelector('.branch-input')) return;
+  // Don't clobber an open branch reply / resonance panel (innerHTML rebuild
+  // would wipe it). The periodic + event-driven refreshes resume once closed.
+  if (thread.querySelector('.branch-input') || thread.querySelector('.card-resonance')) return;
   try {
     const [histR, emR] = await Promise.all([
       fetch('/api/chat-history?limit=50'),
@@ -6575,10 +6633,15 @@ async function loadChatThread() {
       const branchBtn = (it.id != null && it.role !== 'user')
         ? `<button class="bubble-branch" type="button" data-node-id="${it.id}" title="продолжить отсюда — ответ ветвится от этой карточки" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:12px;padding:0 0 0 6px;line-height:1">↳</button>`
         : '';
+      // «◊ срезонировало» — the card's resonant neighbourhood as continuation
+      // offers (без reply → куда продолжить). Same branchable bubbles.
+      const resonanceBtn = (it.id != null && it.role !== 'user')
+        ? `<button class="bubble-resonance" type="button" data-node-id="${it.id}" title="что срезонировало — куда продолжить" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:12px;padding:0 0 0 6px;line-height:1">◊</button>`
+        : '';
       // Compact header row (meta + age inline) над text — bubble takes
       // ~2 lines minimum для short messages вместо 3.
       return `<div class="${cls.join(' ')}">
-        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span>${analogyBtn}${branchBtn}<span class="bubble-text">${escapeHtml(it.text)}</span>
+        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span>${analogyBtn}${branchBtn}${resonanceBtn}<span class="bubble-text">${escapeHtml(it.text)}</span>
       </div>`;
     }).join('');
 

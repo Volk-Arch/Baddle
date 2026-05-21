@@ -617,6 +617,31 @@ def api_card_branch():
     return jsonify({"ok": True, **result})
 
 
+@app.route("/api/card/resonance", methods=["POST"])
+def api_card_resonance():
+    """«Что срезонировало» — a card's resonant graph neighbourhood, for the
+    «без reply → предложить продолжить» continuation. Phase-state resonance
+    (semantic fallback). Each item is a node the user can branch FROM.
+
+    Request: {node_id: int, top_k?: int}
+    Response: {ok, node_id, items: [{node_id, text, type, similarity}]}
+    """
+    rt = get_runtime()
+    d = request.get_json(silent=True) or {}
+    try:
+        node_id = int(d.get("node_id", -1))
+    except (TypeError, ValueError):
+        node_id = -1
+    if node_id < 0:
+        return jsonify({"ok": False, "error": "missing node_id"}), 400
+    top_k = max(1, min(8, int(d.get("top_k", 5))))
+    from process.chat import card_resonance
+    items = card_resonance(rt, node_id, top_k=top_k)
+    if items is None:
+        return jsonify({"ok": False, "error": "card node not found"}), 404
+    return jsonify({"ok": True, "node_id": node_id, "items": items})
+
+
 @app.route("/api/feedback", methods=["POST"])
 def api_feedback():
     """Push manual sensor reading (для testing без real Polar).

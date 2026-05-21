@@ -56,3 +56,47 @@ def test_branch_deleted_node_returns_none():
     rt.graph.get_node(card).scope = "deleted"
     assert chatmod.branch_from_card(rt, card, "x") is None
     assert rt.chat_calls == []
+
+
+# ── card_resonance — «что срезонировало» continuation ───────────────────────
+
+def test_card_resonance_excludes_self_and_signal():
+    rt = _ChatRT()
+    card = rt.graph.add_node(
+        "ядро", node_type="baddle_response", embedding=[0.0],
+        extras={"phases_at_creation": [0.1, 0.2]})
+    rt.find_resonant = lambda **kw: [
+        {"similarity": 0.95, "text": "signal:novelty",
+         "payload": {"node_id": 99, "node_type": "signal"}},
+        {"similarity": 0.9, "text": "ядро",
+         "payload": {"node_id": card, "node_type": "baddle_response"}},  # self
+        {"similarity": 0.8, "text": "связанная мысль",
+         "payload": {"node_id": 5, "node_type": "scout_seed"}},
+        {"similarity": 0.7, "text": "ещё одна",
+         "payload": {"node_id": 6, "node_type": "pump_thought"}},
+    ]
+    items = chatmod.card_resonance(rt, card, top_k=5)
+    ids = [it["node_id"] for it in items]
+    assert card not in ids        # self excluded
+    assert 99 not in ids          # signal excluded (text startswith "signal:")
+    assert ids == [5, 6]
+    assert items[0]["similarity"] == 0.8
+
+
+def test_card_resonance_semantic_fallback_when_no_phases():
+    rt = _ChatRT()
+    card = rt.graph.add_node("без фаз", node_type="baddle_response",
+                             embedding=[1.0, 0.0])  # no phases_at_creation
+    other = rt.graph.add_node("похожее", node_type="scout_seed",
+                              embedding=[1.0, 0.0])
+    rt.find_resonant = lambda **kw: []
+    rt.graph.retrieve_similar = lambda emb, **kw: [(other, 0.88), (card, 0.99)]
+    items = chatmod.card_resonance(rt, card, top_k=5)
+    ids = [it["node_id"] for it in items]
+    assert other in ids
+    assert card not in ids        # self excluded
+
+
+def test_card_resonance_unknown_node_returns_none():
+    rt = _ChatRT()
+    assert chatmod.card_resonance(rt, 999) is None

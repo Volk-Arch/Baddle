@@ -539,3 +539,68 @@ def branch_from_card(rt: "Runtime", node_id: int, text: str,
         "state": state,
         "wave_resonance_items": items,
     }
+
+
+def card_resonance(rt: "Runtime", node_id: int, top_k: int = 5,
+                   min_similarity: float = 0.5) -> Optional[list]:
+    """What resonates with a card — its resonant graph neighbourhood, for the
+    «без reply → что срезонировало → продолжить» continuation. Phase-state
+    resonance via the card's creation signature (paradigm-native «срезонировало»);
+    semantic fallback (`retrieve_similar`) when the card carries no phase tag or
+    nothing resonates. Excludes the card itself + signal markers. Returns None
+    if the card node is missing/deleted, else a (possibly empty) list of
+    {node_id, text, type, similarity}.
+    """
+    card = rt.graph.get_node(node_id)
+    if card is None or card.scope == "deleted":
+        return None
+    items: list[dict] = []
+    seen: set[int] = {int(node_id)}
+    probe = (card.extras or {}).get("phases_at_creation")
+    if probe:
+        try:
+            hits = rt.find_resonant(
+                probe_phases=probe, sources=["graph"],
+                top_k=top_k * 3, min_similarity=min_similarity,
+            )
+        except Exception:
+            hits = []
+        for h in hits:
+            payload = h.get("payload") or {}
+            nid = payload.get("node_id")
+            text = str(h.get("text") or "").strip()
+            if nid is None or int(nid) in seen or not text:
+                continue
+            if text.startswith("signal:"):
+                continue
+            seen.add(int(nid))
+            items.append({
+                "node_id": int(nid), "text": text,
+                "type": str(payload.get("node_type") or ""),
+                "similarity": round(float(h.get("similarity") or 0.0), 4),
+            })
+            if len(items) >= top_k:
+                break
+    # Semantic fallback — no phase tag or nothing phase-resonant surfaced.
+    if not items and card.embedding is not None:
+        try:
+            sims = rt.graph.retrieve_similar(
+                card.embedding, top_k=top_k + 1, min_similarity=0.4,
+                scope="graph", exclude_types={"signal"},
+            )
+        except Exception:
+            sims = []
+        for nid, sim in sims:
+            if int(nid) in seen:
+                continue
+            n = rt.graph.get_node(nid)
+            if not (n and n.text and n.text.strip()):
+                continue
+            seen.add(int(nid))
+            items.append({
+                "node_id": int(nid), "text": n.text.strip(),
+                "type": n.type, "similarity": round(float(sim), 4),
+            })
+            if len(items) >= top_k:
+                break
+    return items
