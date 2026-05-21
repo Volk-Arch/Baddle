@@ -2757,6 +2757,7 @@ async function loadGoalsTasks() {
   loadTasks();
   loadTasksToday();
   loadActiveTask();
+  loadChangelog();
 }
 
 // ── Tasks (V1 goal/task port — Chunk 7 UI) ────────────────────────────────
@@ -4814,6 +4815,45 @@ function _renderSelfGoalRow(g, faded) {
       <span class="gt-meta">${metaBits.join(' · ')}</span>
     </div>`;
   return li;
+}
+
+// ── Change-log — baddle's lived life (read-only; /api/goals/changelog) ──────
+async function loadChangelog() {
+  try {
+    const r = await fetch('/api/goals/changelog?limit=30');
+    renderChangelog((await r.json()).entries || []);
+  } catch (e) { /* quiet — the change-log is non-critical */ }
+}
+
+function _clRel(ts) {
+  if (!ts) return '';
+  const s = Math.max(0, (Date.now() - ts * 1000) / 1000);
+  if (s < 60) return 'только что';
+  if (s < 3600) return `${Math.floor(s / 60)} мин назад`;
+  if (s < 86400) return `${Math.floor(s / 3600)} ч назад`;
+  return `${Math.floor(s / 86400)} дн назад`;
+}
+
+function renderChangelog(entries) {
+  const list = document.getElementById('changelog-list');
+  const meta = document.getElementById('changelog-meta');
+  if (!list) return;
+  list.innerHTML = '';
+  if (!entries.length) {
+    list.innerHTML = '<li class="muted" style="padding:6px">baddle ещё ничего не делал</li>';
+    if (meta) meta.textContent = '';
+    return;
+  }
+  for (const e of entries) {
+    const li = document.createElement('li');
+    li.style.cssText = 'display:flex;gap:6px;align-items:baseline;padding:3px 4px';
+    li.innerHTML =
+      `<span style="color:#22d3ee">${escapeHtml(e.icon || '◊')}</span>`
+      + `<span style="flex:1">${escapeHtml(e.text || '')}</span>`
+      + `<span class="muted" style="font-size:11px;white-space:nowrap">${escapeHtml(_clRel(e.ts))}</span>`;
+    list.appendChild(li);
+  }
+  if (meta) meta.textContent = `(${entries.length})`;
 }
 
 async function handleGoalAction(action, id) {

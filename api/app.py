@@ -2156,6 +2156,20 @@ def api_events_history():
     return jsonify({"days": days, "entries": entries})
 
 
+@app.route("/api/goals/changelog", methods=["GET"])
+def api_goals_changelog():
+    """baddle's recent volitional life — own goals set/closed, plans proposed,
+    actions taken in the user's world — as a read-only, newest-first change-log
+    (the Goals tab's quiet record). Query: ?limit=<1..100> (default 30)."""
+    rt = get_runtime()
+    try:
+        limit = max(1, min(100, int(request.args.get("limit", "30"))))
+    except ValueError:
+        limit = 30
+    from process.self_goals import lifecycle_log
+    return jsonify({"entries": lifecycle_log(rt, limit=limit)})
+
+
 @app.route("/api/substrate/daily-trends", methods=["GET"])
 def api_substrate_daily_trends():
     """Substrate's chem-axis trajectory over days (Chunk 12). Walks

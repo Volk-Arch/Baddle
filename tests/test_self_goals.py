@@ -338,3 +338,34 @@ def test_arc_not_complete_with_offtopic_nodes():
                           extras={"arc_pursuit": "different topic"})
     assert gid not in sg.maybe_resolve_own_goals(rt)
     assert rt.graph.get_node(gid).extras["status"] == "active"
+
+
+# ── Lifecycle change-log (Slice 1) ─────────────────────────────────────────
+
+
+def test_lifecycle_log_filters_and_shapes_newest_first():
+    class _R:
+        _recent_events = [
+            {"kind": "self_goal_set", "ts": 1.0, "text": "Хочу разобраться: X"},
+            {"kind": "wave_search", "ts": 2.0},                # not lifecycle
+            {"kind": "user_action", "ts": 3.0, "action": "created", "text": "Отдохни"},
+            {"kind": "self_goal_resolved", "ts": 4.0, "outcome": "completed", "text": "X"},
+        ]
+    log = sg.lifecycle_log(_R(), limit=10)
+    assert len(log) == 3                              # wave_search filtered out
+    assert log[0]["text"].startswith("закрыл: X")     # newest first
+    assert log[0]["icon"] == "✓"
+    assert {e["icon"] for e in log} == {"✓", "→", "◊"}
+
+
+def test_lifecycle_log_respects_limit():
+    class _R:
+        _recent_events = [{"kind": "self_goal_set", "ts": float(i), "text": f"g{i}"}
+                          for i in range(10)]
+    assert len(sg.lifecycle_log(_R(), limit=3)) == 3
+
+
+def test_lifecycle_log_empty_when_no_buffer():
+    class _R:
+        pass
+    assert sg.lifecycle_log(_R()) == []

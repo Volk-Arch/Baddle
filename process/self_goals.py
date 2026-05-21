@@ -538,3 +538,57 @@ def maybe_act_for_user(rt: Any) -> str | None:
     except Exception:
         pass
     return action
+
+
+# ── Read-only change-log — baddle's lived life (Slice 1) ────────────────────
+# The Goals tab is "зашёл посмотреть": a quiet, full record of baddle's
+# volitional life — own goals set/closed, plans proposed, actions taken in the
+# user's world. Reads the hot `_recent_events` buffer (no new store). Slice 2
+# will VOICE the salient ones into chat, gated by assertiveness; this stays the
+# quiet record.
+
+_LIFECYCLE_KINDS = frozenset({
+    "self_goal_set", "self_goal_resolved", "plan_proposed", "user_action",
+})
+
+
+def _lifecycle_entry(e: dict) -> dict | None:
+    """Shape one raw event into a display row {ts, icon, text}, or None."""
+    kind = e.get("kind")
+    ts = float(e.get("ts", 0.0))
+    text = (e.get("text") or "").strip()
+    if kind == "self_goal_set":
+        return {"ts": ts, "icon": "◊", "text": text or "поставил себе цель"}
+    if kind == "self_goal_resolved":
+        ok = e.get("outcome") == "completed"
+        body = text or "цель"
+        return {"ts": ts, "icon": "✓" if ok else "✗",
+                "text": ("закрыл: " if ok else "бросил: ") + body}
+    if kind == "plan_proposed":
+        return {"ts": ts, "icon": "📋", "text": text or "предложил план"}
+    if kind == "user_action":
+        verb = "создал" if e.get("action") == "created" else "предложил"
+        return {"ts": ts, "icon": "→",
+                "text": (f"{verb} в твоём мире: {text}" if text
+                         else f"{verb} действие в твоём мире")}
+    return None
+
+
+def lifecycle_log(rt: Any, limit: int = 30) -> list[dict]:
+    """baddle's recent volitional life as a read-only, newest-first change-log.
+    Filters the hot `_recent_events` buffer to lifecycle kinds and shapes each
+    into {ts, icon, text}. Best-effort — never raises into the request path."""
+    try:
+        events = list(getattr(rt, "_recent_events", None) or [])
+    except Exception:
+        return []
+    out: list[dict] = []
+    for e in reversed(events):                  # newest-first
+        if e.get("kind") not in _LIFECYCLE_KINDS:
+            continue
+        entry = _lifecycle_entry(e)
+        if entry is not None:
+            out.append(entry)
+        if len(out) >= limit:
+            break
+    return out
