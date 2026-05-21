@@ -814,6 +814,13 @@ _LLM_TEMP_MIN = 0.1
 _LLM_TEMP_MAX = 1.5
 _LLM_TOP_P_MIN = 0.7
 _LLM_TOP_P_MAX = 0.95
+# Cone DEPTH (top_k) + ROTATION (penalties) — the other optics axes beyond
+# aperture (temp/top_p). Bounds are API-param ranges (part of the formula, like
+# the temp/top_p bounds), not free coefficients.
+_LLM_TOP_K_MIN = 20            # sharp cone — focused sampling, anti-hallucination
+_LLM_TOP_K_MAX = 100          # wide cone — peek into the "shadows" (rare tokens, DMN)
+_LLM_FREQ_PENALTY_MAX = 0.6   # wide cone rotates the beam — anti-recursion/tautology
+_LLM_PRES_PENALTY_MAX = 0.6   # wide cone explores new tokens (paradigm rotation)
 
 
 def substrate_n_variants(q_factor_value: float, base: int = 3) -> int:
@@ -852,31 +859,37 @@ def substrate_pump_depth(plasticity_confidence: float, base: int = 15) -> int:
 
 
 def substrate_llm_params(q_factor_value: float) -> dict:
-    """Substrate Q-factor → LLM sampling params (temperature / top_p).
+    """Substrate Q-factor → LLM sampling params — the FULL cone→optics map.
 
-    V1-port (audit #9): V1 `horizon.to_llm_params` derived sampling params
-    от `effective_precision` (the cone metric). V2's `q_factor` (precision
-    × coherence) is the natural successor — same «острота конуса» idea с
-    coherence layer added.
+    `q_factor` (precision × coherence) is the «острота конуса» — the cone's
+    sharpness. Every sampling axis is a projection of it (§ Unifying principle):
 
-    Formula (V1 exact):
-      temperature = clamp(1 − Q,           [0.1, 1.5])
-      top_p       = clamp(0.5 + 0.5·Q,     [0.7, 0.95])
+      APERTURE (V1-port #9, exact):
+        temperature = clamp(1 − Q,        [0.1, 1.5])
+        top_p       = clamp(0.5 + 0.5·Q,  [0.7, 0.95])
+      DEPTH:
+        top_k       = MIN + (1−Q)·(MAX−MIN)        — sharp→focused, wide→shadows
+      ROTATION (paradigm shift / escape repetition):
+        frequency_penalty = (1−Q)·MAX              — wide cone, anti-recursion
+        presence_penalty  = (1−Q)·MAX              — wide cone, explore new tokens
 
-    High Q (sharp narrow cone) → low temperature, high top_p (precise
-    sampling). Low Q (blurry / wide) → high temperature, lower top_p
-    (exploratory sampling).
-
-    Composes с § Unifying principle — temperature becomes a projection of
-    substrate state, the fourth proof of the projection-registry idea.
-    Used by `LLMGateway.chat` when `LLMConfig.substrate_modulation=True`.
+    Sharp narrow cone (high Q — laser, code): low temp, high top_p, small top_k,
+    zero penalties (crystal precision). Wide cone (low Q — brainstorm / DMN, and
+    where the substrate drifts when stuck): high temp, larger top_k, penalties up
+    (rotate the beam, explore the periphery). Used by `LLMGateway.chat` when
+    `LLMConfig.substrate_modulation=True`.
     """
     p = max(0.0, min(1.0, float(q_factor_value)))
+    wide = 1.0 - p  # wide-cone / exploratory factor
     temperature = max(_LLM_TEMP_MIN, min(_LLM_TEMP_MAX, 1.0 - p))
     top_p = max(_LLM_TOP_P_MIN, min(_LLM_TOP_P_MAX, 0.5 + 0.5 * p))
+    top_k = int(round(_LLM_TOP_K_MIN + wide * (_LLM_TOP_K_MAX - _LLM_TOP_K_MIN)))
     return {
         "temperature": round(temperature, 3),
         "top_p": round(top_p, 3),
+        "top_k": top_k,
+        "frequency_penalty": round(wide * _LLM_FREQ_PENALTY_MAX, 3),
+        "presence_penalty": round(wide * _LLM_PRES_PENALTY_MAX, 3),
     }
 
 

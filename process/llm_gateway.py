@@ -681,10 +681,14 @@ class LLMGateway:
         # modulation explicitly provides it.
         try:
             if runtime is not None:
+                _po = params_override or {}
                 runtime._last_llm_params = {
-                    "temperature": (params_override or {}).get(
+                    "temperature": _po.get(
                         "temperature", self.config.temperature),
-                    "top_p": (params_override or {}).get("top_p"),
+                    "top_p": _po.get("top_p"),
+                    "top_k": _po.get("top_k"),
+                    "frequency_penalty": _po.get("frequency_penalty"),
+                    "presence_penalty": _po.get("presence_penalty"),
                     "modulated": params_override is not None,
                 }
         except Exception:
@@ -735,9 +739,10 @@ class LLMGateway:
         `max_tokens` overrides `self.config.max_tokens` per-call (used by A3
         substrate-derived response budget).
 
-        `params_override` (V1-port #9): per-call sampling-param overrides
-        for substrate-driven temperature / top_p. None → use static
-        config defaults. Keys honoured: `temperature`, `top_p`.
+        `params_override` (V1-port #9): per-call substrate-driven sampling
+        overrides (the cone→optics map). None → use static config defaults.
+        Keys honoured: `temperature`, `top_p`, `top_k`, `frequency_penalty`,
+        `presence_penalty`.
         """
         override = params_override or {}
         url = f"{self.config.api_url.rstrip('/')}/v1/chat/completions"
@@ -749,6 +754,11 @@ class LLMGateway:
         }
         if "top_p" in override:
             payload["top_p"] = override["top_p"]
+        # Cone depth + rotation (substrate-modulation). LM Studio / llama.cpp
+        # honour top_k + presence/frequency penalty; only set when provided.
+        for _k in ("top_k", "frequency_penalty", "presence_penalty"):
+            if _k in override:
+                payload[_k] = override[_k]
         headers = {"Content-Type": "application/json"}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
