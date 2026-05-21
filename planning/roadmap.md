@@ -41,14 +41,15 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **UI cards в стиле V1** (Igor pt #2 — хвост) — **card-as-branch-point +
-      resonance-continuation DONE**: «↳» на карточке → inline reply →
-      `branched_from` edge + ответ тредится ОТ карточки; «◊» → резонансные ноды
-      карточки → «↳» продолжить от любой (`process/chat.branch_from_card` +
-      `card_resonance`; `/api/card/branch` + `/api/card/resonance`). Остаётся:
-      mode-dropdown (horizon/tournament/dispute) на форме ветвления, визуальный
-      card-polish, text-dedup в card_resonance. Spec `card-branching-design.md`
-      (V1-эра — брать концепт, не пути).
+- [ ] **UI cards в стиле V1 / Slack-треды** (Igor pt #2) — **branch + resonance
+      + threads Phase A DONE**: «↳» ветвь (`branched_from` + тредированный ответ);
+      «◊» резонансные ноды → продолжить; «🧵N» → модалка треда (lineage по
+      branched_from, depth-отступы). `branch_from_card`/`card_resonance`/
+      `card_thread`; `/api/card/{branch,resonance,thread}` + `/api/threads/edges`.
+      text-dedup ✓. **Треды фазами A✅·B·C:** B = thread-scoped LLM-контекст +
+      автоколлапс (consolidate); C = wave-focus spotlight (обратимое внимание на
+      кластер). Ещё: mode-dropdown, визуальный polish. Дизайн —
+      `card-branching-design.md` (концепт) + memory `project_card_branching_20260521`.
 
 - [x] **transfer/analogies — DONE (v2 «камертон»)** — one tuning-fork engine
       (`process/analogy.py`): forks = the user's OWN well-known nodes whose
