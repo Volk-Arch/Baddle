@@ -606,3 +606,91 @@ def maybe_evening_briefing(runtime: Any, now: Any = None) -> int | None:
     except Exception:
         pass
     return nid
+
+
+# ── Autonomous rephrase — revisit a dormant thought ────────────────────────
+# Every so often baddle returns to an old node it hasn't touched in a while and
+# rephrases it (same meaning, fresh surface) — keeps the graph from ossifying and
+# lets a dormant thought re-enter resonance under new phrasing. Composes the
+# rephrase tool + the standard autonomic gate (LLM + budget + cooldown).
+
+_REPHRASE_COOLDOWN_SEC = 2 * 3600          # ≥2h between autonomous rephrases
+_REPHRASE_NODE_COOLDOWN_SEC = 24 * 3600    # don't re-touch the same node <24h
+_REPHRASE_MIN_AGE_SEC = 6 * 3600           # node must be this old = dormant
+_REPHRASABLE_TYPES = frozenset({
+    "scout_seed", "pump_thought", "hypothesis", "thought", "raw_idea",
+})
+
+
+def _node_age_sec(node: Any, now_ts: float) -> float:
+    """Seconds since node creation (created_at ISO). Missing/unparseable → inf
+    (treated as old → eligible)."""
+    import datetime as _dt
+    raw = getattr(node, "created_at", None)
+    if not raw:
+        return float("inf")
+    try:
+        ts = _dt.datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=_dt.timezone.utc)
+        return max(0.0, now_ts - ts.timestamp())
+    except Exception:
+        return float("inf")
+
+
+def maybe_rephrase_stale(runtime: Any) -> int | None:
+    """Rephrase one dormant node — the oldest rephrasable node that's old enough
+    and not rephrased recently. Returns the node id, or None if skipped.
+    Best-effort — never breaks the tick."""
+    import time as _time
+
+    from process.thought_tools import rephrase
+
+    try:
+        if not runtime._llm_active():
+            return None
+    except Exception:
+        return None
+    now = _time.time()
+    if (now - float(getattr(runtime, "_last_rephrase_ts", 0.0))
+            < _REPHRASE_COOLDOWN_SEC):
+        return None
+    try:
+        if runtime.cognition_load.should_defer_llm(
+            runtime.loop.ts, energy=runtime.substrate.energy,
+        ):
+            return None
+    except Exception:
+        pass
+
+    candidate = None
+    for n in runtime.graph.nodes:               # ascending id → oldest first
+        if n.scope != "graph" or n.type not in _REPHRASABLE_TYPES or not n.text:
+            continue
+        if _node_age_sec(n, now) < _REPHRASE_MIN_AGE_SEC:
+            continue
+        if (now - float(n.extras.get("rephrased_ts", 0.0) or 0.0)
+                < _REPHRASE_NODE_COOLDOWN_SEC):
+            continue
+        candidate = n
+        break
+    if candidate is None:
+        return None
+
+    nid = rephrase(
+        runtime.graph, runtime.text_encoder, runtime.llm_gateway,
+        runtime.substrate, runtime.loop.state, candidate.id,
+    )
+    if nid is None:
+        return None
+    runtime._last_rephrase_ts = now
+    node = runtime.graph.get_node(nid)
+    if node is not None:
+        node.extras["rephrased_ts"] = now
+    try:
+        runtime._emit_event("rephrase", {
+            "node_id": nid, "text": (node.text if node else "")[:200],
+        })
+    except Exception:
+        pass
+    return nid

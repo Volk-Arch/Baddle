@@ -955,6 +955,10 @@ class Runtime:
                     # (rules-based; gated by window + once/day + voice).
                     from process.briefings import maybe_morning_briefing
                     maybe_morning_briefing(self)
+                    # Autonomous rephrase — revisit one dormant old node
+                    # (LLM + 2h cooldown gated). Keeps the graph fresh.
+                    from process.introspection import maybe_rephrase_stale
+                    maybe_rephrase_stale(self)
                 except Exception:
                     pass
 
