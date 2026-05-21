@@ -148,7 +148,7 @@ def maybe_scout(rt: "Runtime") -> None:
     # only — seed topic + scout cooldown.
     bias = behaviour_bias(rt)
     cooldown = rt.curiosity_cooldown_seconds * float(
-        bias.get("scout_cooldown_factor", 1.0)
+        bias.get("rest_cooldown_factor", 1.0)
     )
     if not should_explore(
         rt.curiosity, rt.substrate, rt.generator, rt.loop.ts,
@@ -162,6 +162,13 @@ def maybe_scout(rt: "Runtime") -> None:
             rt.substrate, rt.loop.state,
             bias_topic=bias.get("arc_topic"),
         )
+        # Tag on-topic nodes so an arc's progress counts only real work on it.
+        topic = bias.get("arc_topic")
+        if topic and new_ids:
+            for nid in new_ids:
+                node = rt.graph.get_node(nid)
+                if node is not None:
+                    node.extras["arc_pursuit"] = topic
         # Rate-limit ATTEMPTS, не only successes (Igor's catch 2026-05-18).
         rt.curiosity.mark_explored(rt.loop.ts)
         # NO _record_s2 — substrate's autonomic scout is internal effort,

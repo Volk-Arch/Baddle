@@ -312,6 +312,10 @@ class Runtime:
         # + 5 chem axes. maxlen 9000 ≈ 30 min @ 5 Hz tick rate. Transient —
         # restart resets, акceptable для replay-recent demo.
         self._chem_trajectory: deque = deque(maxlen=9000)
+        # Rolling (valence, energy) samples (one per _sample_daily_chem) so the
+        # self-goal drives self-normalize against baddle's OWN distribution
+        # rather than a fixed scale. Rebuilt after reload like the viz buffers.
+        self._drive_history: deque = deque(maxlen=1000)
         # Cortical mean-phase rolling buffer для PLV pairs (workstream b.3).
         # Circular mean of cortical_resonator.phases per tick; PLV пары
         # breath↔cortical / hr↔cortical / breath↔hr computed в snapshot.
@@ -618,6 +622,7 @@ class Runtime:
         self._posterior_history.clear()
         self._body_buffer.clear()
         self._chem_trajectory.clear()
+        self._drive_history.clear()
         self._cortical_mean_phase_buffer.clear()
         self._last_collapse_ts = None
         self._last_collapse_summary = {}
@@ -2583,6 +2588,11 @@ class Runtime:
             valence=float(getattr(self.substrate, "valence", 0.0)),
             balance=float(balance_fn(state)),
         )
+        # Same sample seeds the self-goal drive baselines (self-normalization).
+        self._drive_history.append((
+            float(getattr(self.substrate, "valence", 0.0)),
+            float(getattr(self.substrate, "energy", 0.5)),
+        ))
 
     def _mark_user_activity(self) -> None:
         """Update wall-clock ts of last user interaction. Welcome-back delta

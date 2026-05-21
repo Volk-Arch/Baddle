@@ -25,6 +25,7 @@ from __future__ import annotations
 import time as _time
 from typing import Any
 
+from core.diffusion_dynamics import VALENCE_BIAS
 from process.goals import add_goal, complete_goal, list_goals, miss_goal
 from process.tasks import ORIGIN_SUBSTRATE
 
@@ -119,23 +120,78 @@ def understimulation_offset(rt: Any) -> float:
 
 
 # ── Drives → self-goals (volition) ─────────────────────────────────────────
+# Drives are unit-free tail-pressures ∈ [0,1] = "how far into MY own bad tail is
+# this reading". They self-normalize against the substrate's history
+# (`_drive_history`), so there are no fixed magic scales — only a newborn prior
+# (used until the history is hot) and explicit temperament knobs. set ↔ resolve
+# are mirror images: a goal forms when its drive is high, closes when it relaxes.
 
-_SET_THRESHOLD = 0.45              # weighted drive pressure needed to act
-_SET_COOLDOWN_SEC = 12 * 3600      # ≥12h between forming new self-goals
+# Scale anchors — the substrate's OWN coordinate system, not magic. Valence
+# rests at VALENCE_BIAS (imported, single source); energy midpoint is
+# _ENERGY_NEUTRAL. The *_PRIOR_SPAN are newborn priors — the cold-start scale
+# used only until the substrate has lived enough to know its own variability.
+_ENERGY_NEUTRAL = 0.5
+_PRIOR_VALENCE_SPAN = 0.5
+_PRIOR_ENERGY_SPAN = 0.5
+_DRIVE_MIN_SAMPLES = 60            # history this long → trust self-normalization
+_DRIVE_FULL_SIGMA = 2.0           # this many σ into your tail = full pressure (1.0)
+_SPARE_ENERGY_FLOOR = 0.6         # energy above this = spare capacity to explore
+_SPARE_ENERGY_SPAN = 0.4
+_CURIOSITY_TOPIC_GAIN = 0.6       # how much a concrete topic lifts curiosity
+
+# Temperament / pacing — EXPLICIT character knobs (the future «характер»
+# surface), acting on self-normalized drives. Boldness/pace, not scale magic.
+_ACT_PRESSURE = 0.45              # boldness — act when a drive reaches this
+                                  # fraction of your own bad-tail
+_DRIVE_RELIEVED = 0.15           # drive pressure back below this = recovered
+_SET_COOLDOWN_SEC = 12 * 3600     # ≥12h between forming new self-goals
 _MAX_ACTIVE_SUBSTRATE_GOALS = 3
 _RECOVERY_DEADLINE_SEC = 3 * 24 * 3600   # recovery oneshot deadline
 _ARC_DEADLINE_SEC = 7 * 24 * 3600        # curiosity arc deadline
 _ENERGY_COST_SET = 0.01            # Layer 2 cost of forming an intention
+_ARC_PROGRESS_NODES = 3            # on-topic autonomic nodes since arc = «pursued»
 
-_RECOVERY_VALENCE_TARGET = 0.10    # ≈ back to the +0.1 baseline = recovered
-_ARC_PROGRESS_NODES = 3            # new autonomic nodes since arc = «pursued»
+# attribution (why a recovery was set) → which drive must relax to resolve it.
+_ATTRIBUTION_DRIVE = {
+    "depletion": "energy_low",
+    "neglect": "neglect",
+    "low_valence": "valence_debt",
+}
+
+
+def _tail_pressure(value: float, samples, anchor: float, prior_span: float) -> float:
+    """How far BELOW its norm `value` sits, as a pressure ∈ [0,1].
+
+    Hot (≥ `_DRIVE_MIN_SAMPLES` samples): how many σ below the substrate's own
+    mean, saturating at `_DRIVE_FULL_SIGMA` σ — self-calibrated to baddle's real
+    variability, so no fixed scale. Cold start: a newborn prior (how far below
+    `anchor` over `prior_span`). Either way the scale is principled — learned σ
+    when known, an explicit prior before that — never a buried literal.
+    """
+    if samples and len(samples) >= _DRIVE_MIN_SAMPLES:
+        mean = sum(samples) / len(samples)
+        std = (sum((s - mean) ** 2 for s in samples) / len(samples)) ** 0.5
+        if std > 1e-9:
+            return _clamp01((mean - value) / (_DRIVE_FULL_SIGMA * std))
+        return _clamp01((mean - value) / prior_span)
+    return _clamp01((anchor - value) / prior_span)
 
 
 def _autonomic_node_count(rt: Any) -> int:
-    """Count of substrate autonomic-output nodes — proxy для arc progress."""
+    """Count of substrate autonomic-output nodes — proxy for arc progress."""
     return sum(
         1 for n in rt.graph.nodes
         if n.scope == "graph" and n.type in ("scout_seed", "pump_thought")
+    )
+
+
+def _arc_progress_count(rt: Any, topic: str) -> int:
+    """Count autonomic nodes produced while pursuing THIS arc (tagged
+    `arc_pursuit==topic` by the biased scout) — on-topic progress, so "arc done"
+    means the substrate actually worked on the topic, not any exploration."""
+    return sum(
+        1 for n in rt.graph.nodes
+        if n.scope == "graph" and n.extras.get("arc_pursuit") == topic
     )
 
 
@@ -150,19 +206,26 @@ def _recent_scout_topic(rt: Any) -> str | None:
 
 
 def _drive_pressures(rt: Any) -> dict:
-    """Current unmet-drive pressures от existing substrate signals, ∈ [0,1].
-    READINGS only — no chem is pushed here."""
+    """Current unmet-drive pressures from existing substrate signals, ∈ [0,1].
+    READINGS only — no chem is pushed here. valence_debt / energy_low
+    self-normalize against the substrate's own history (`_drive_history`);
+    balance keeps its principled homeostatic corridor; neglect is hour-based."""
     sub = rt.substrate
     valence = float(getattr(sub, "valence", 0.0))
-    energy = float(getattr(sub, "energy", 0.5))
-    valence_debt = _clamp01(-valence / 0.5)           # below neutral mood
-    energy_low = _clamp01((0.5 - energy) / 0.5)        # below half = depleted
+    energy = float(getattr(sub, "energy", _ENERGY_NEUTRAL))
+    hist = list(getattr(rt, "_drive_history", None) or [])
+    valence_debt = _tail_pressure(
+        valence, [v for (v, _e) in hist], VALENCE_BIAS, _PRIOR_VALENCE_SPAN,
+    )
+    energy_low = _tail_pressure(
+        energy, [e for (_v, e) in hist], _ENERGY_NEUTRAL, _PRIOR_ENERGY_SPAN,
+    )
     try:
         from core.projections import balance as _balance
         bal = float(_balance(rt.loop.state))
-        # Healthy corridor is [0.5, 1.5] (core.projections.balance) — pressure
-        # only OUTSIDE it. A cold-start substrate sitting на the corridor edge
-        # (bal≈0.5) is healthy, not depleted — must not spuriously trigger.
+        # Healthy corridor [0.5, 1.5] is DERIVED from the balance formula
+        # (1.0 = ideal), not a magic scale — pressure only OUTSIDE it. A
+        # cold-start substrate on the corridor edge is healthy, not depleted.
         if bal < 0.5:
             balance_off = _clamp01((0.5 - bal) / 0.5)
         elif bal > 1.5:
@@ -172,9 +235,10 @@ def _drive_pressures(rt: Any) -> dict:
     except Exception:
         balance_off = 0.0
     # growth — spare capacity to explore × having material to explore.
-    spare = _clamp01((energy - 0.6) / 0.4)
+    spare = _clamp01((energy - _SPARE_ENERGY_FLOOR) / _SPARE_ENERGY_SPAN)
     has_topic = 1.0 if _recent_scout_topic(rt) else 0.0
-    curiosity = spare * (0.4 + 0.6 * has_topic)
+    curiosity = spare * ((1.0 - _CURIOSITY_TOPIC_GAIN)
+                         + _CURIOSITY_TOPIC_GAIN * has_topic)
     return {
         "valence_debt": valence_debt,
         "energy_low": energy_low,
@@ -226,9 +290,9 @@ def maybe_set_own_goal(rt: Any) -> int | None:
     have_arc = any(g.extras.get("self_goal_kind") == "arc" for g in active)
 
     candidates: list[tuple[float, str]] = []
-    if not have_recovery and recovery_p >= _SET_THRESHOLD:
+    if not have_recovery and recovery_p >= _ACT_PRESSURE:
         candidates.append((recovery_p, "recovery"))
-    if not have_arc and topic and arc_p >= _SET_THRESHOLD:
+    if not have_arc and topic and arc_p >= _ACT_PRESSURE:
         candidates.append((arc_p, "arc"))
     if not candidates:
         return None
@@ -302,8 +366,9 @@ def _emit_resolved(rt: Any, goal: Any, outcome: str, reason: str) -> None:
 def maybe_resolve_own_goals(rt: Any) -> list[int]:
     """Close the loop — resolve active substrate goals from current state.
 
-    Recovery completes when valence has recovered to baseline; arc completes
-    when the substrate has done enough autonomic work on it. Either misses on
+    Recovery completes when its ORIGINATING drive has relaxed back to normal
+    (depletion→energy, neglect→contact, low_valence→mood); arc completes when
+    the substrate has done enough autonomic work on it. Either misses on
     deadline (couldn't pull itself out / lost interest) → negative RPE. The
     complete/miss path applies the substrate delta + Hebbian (process.goals).
 
@@ -313,20 +378,26 @@ def maybe_resolve_own_goals(rt: Any) -> list[int]:
     if not active:
         return []
     now = _time.time()
-    valence = float(getattr(rt.substrate, "valence", 0.0))
-    cur_nodes = _autonomic_node_count(rt)
+    drives = _drive_pressures(rt)
     resolved: list[int] = []
     for g in active:
         kind = g.extras.get("self_goal_kind")
-        if kind == "recovery" and valence >= _RECOVERY_VALENCE_TARGET:
-            if complete_goal(rt.graph, g.id, substrate=rt.substrate,
-                             state=rt.loop.state):
-                resolved.append(g.id)
-                _emit_resolved(rt, g, "completed", "recovered")
-            continue
+        if kind == "recovery":
+            # Mirror of set: close when the ORIGINATING drive has relaxed back
+            # to ~normal (energy recovered / contact resumed / mood lifted) —
+            # not a fixed valence target. set ↔ resolve are symmetric.
+            drive_key = _ATTRIBUTION_DRIVE.get(
+                g.extras.get("attribution"), "valence_debt",
+            )
+            if drives.get(drive_key, 0.0) <= _DRIVE_RELIEVED:
+                if complete_goal(rt.graph, g.id, substrate=rt.substrate,
+                                 state=rt.loop.state):
+                    resolved.append(g.id)
+                    _emit_resolved(rt, g, "completed", "recovered")
+                continue
         if kind == "arc":
-            seed = int(g.extras.get("arc_seed_count", 0))
-            if cur_nodes - seed >= _ARC_PROGRESS_NODES:
+            topic = g.extras.get("arc_topic")
+            if topic and _arc_progress_count(rt, topic) >= _ARC_PROGRESS_NODES:
                 if complete_goal(rt.graph, g.id, substrate=rt.substrate,
                                  state=rt.loop.state):
                     resolved.append(g.id)
@@ -351,18 +422,18 @@ def maybe_resolve_own_goals(rt: Any) -> list[int]:
 # drive → goal → BEHAVIOUR → resolution → RPE; the behaviour step was the gap.
 # Bias via existing knobs only (seed topic, scout cooldown) — no magic chem.
 
-_REST_SCOUT_COOLDOWN_FACTOR = 3.0   # recovery active → scout this much rarer
+_REST_COOLDOWN_FACTOR = 3.0   # recovery active → autonomic LLM (scout/wave) rarer
 
 
 def behaviour_bias(rt: Any) -> dict:
     """Read active substrate goals → how they should bias autonomic behaviour.
 
-    Returns {arc_topic, rest, scout_cooldown_factor}. Cheap (≤3 active goals),
-    best-effort, side-effect free — safe to call from the per-tick scout hook.
-    The arc topic focuses scouting; the rest flag (+ cooldown factor) throttles
-    it so the substrate can recover.
+    Returns {arc_topic, rest, rest_cooldown_factor}. Cheap (≤3 active goals),
+    best-effort, side-effect free — safe to call from the per-tick autonomic
+    hooks. The arc topic focuses scouting; the rest flag (+ cooldown factor)
+    throttles scout AND wave_search so the substrate can recover.
     """
-    neutral = {"arc_topic": None, "rest": False, "scout_cooldown_factor": 1.0}
+    neutral = {"arc_topic": None, "rest": False, "rest_cooldown_factor": 1.0}
     try:
         active = list_goals(rt.graph, status="active", origin=ORIGIN_SUBSTRATE)
     except Exception:
@@ -380,7 +451,7 @@ def behaviour_bias(rt: Any) -> dict:
     return {
         "arc_topic": arc_topic,
         "rest": rest,
-        "scout_cooldown_factor": _REST_SCOUT_COOLDOWN_FACTOR if rest else 1.0,
+        "rest_cooldown_factor": _REST_COOLDOWN_FACTOR if rest else 1.0,
     }
 
 

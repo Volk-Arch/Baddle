@@ -54,9 +54,13 @@ def maybe_wave_search(rt: "Runtime") -> None:
     ):
         return
 
-    # Cooldown — separate от curiosity (different drive)
+    # Cooldown — separate от curiosity (different drive). An active recovery
+    # goal throttles autonomic LLM (same rest factor as scout), so wave_search
+    # also backs off while the substrate recovers.
+    from process.self_goals import behaviour_bias
     now = rt.loop.ts
-    if now - rt._last_wave_search_ts < rt.wave_search_cooldown_seconds:
+    rest_factor = float(behaviour_bias(rt).get("rest_cooldown_factor", 1.0))
+    if now - rt._last_wave_search_ts < rt.wave_search_cooldown_seconds * rest_factor:
         return
 
     # Idle gate — let user finish typing / interacting

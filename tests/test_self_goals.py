@@ -143,14 +143,39 @@ def test_cap_blocks_when_max_active():
 # ── Resolve (RPE close) ────────────────────────────────────────────────────
 
 
-def test_recovery_completes_when_valence_recovers():
-    rt = _RT(valence=0.05, energy=0.5, last_user_ts=_time.time() - 100 * 3600)
+def test_neglect_recovery_completes_on_contact():
+    # Set by neglect → resolves when CONTACT resumes (the originating drive),
+    # not on valence. set ↔ resolve mirror.
+    rt = _RT(valence=0.05, energy=0.6, last_user_ts=_time.time() - 100 * 3600)
     gid = sg.maybe_set_own_goal(rt)
     assert gid is not None
-    rt.substrate.valence = 0.15            # recovered above target
+    assert rt.graph.get_node(gid).extras["attribution"] == "neglect"
+    rt._last_user_activity_ts = _time.time()   # contact resumed → neglect gone
     resolved = sg.maybe_resolve_own_goals(rt)
     assert gid in resolved
     assert rt.graph.get_node(gid).extras["status"] == "done"
+
+
+def test_depletion_recovery_completes_when_energy_restored():
+    # Set by depletion → resolves when ENERGY recovers, not on valence.
+    rt = _RT(valence=0.1, energy=0.1, last_user_ts=_time.time())  # present, drained
+    gid = sg.maybe_set_own_goal(rt)
+    assert gid is not None
+    assert rt.graph.get_node(gid).extras["attribution"] == "depletion"
+    rt.substrate.energy = 0.7                  # energy restored → drive relieved
+    resolved = sg.maybe_resolve_own_goals(rt)
+    assert gid in resolved
+    assert rt.graph.get_node(gid).extras["status"] == "done"
+
+
+def test_depletion_recovery_does_not_close_on_valence_alone():
+    # The old bug: an energy-set goal closing on valence. Must NOT happen now.
+    rt = _RT(valence=0.1, energy=0.1, last_user_ts=_time.time())
+    gid = sg.maybe_set_own_goal(rt)
+    assert rt.graph.get_node(gid).extras["attribution"] == "depletion"
+    rt.substrate.valence = 0.9                 # mood great but STILL drained
+    assert gid not in sg.maybe_resolve_own_goals(rt)
+    assert rt.graph.get_node(gid).extras["status"] == "active"
 
 
 def test_recovery_misses_on_deadline_if_still_low():
@@ -225,7 +250,7 @@ def _add_recovery(rt):
 
 def test_behaviour_bias_neutral_when_no_goals():
     assert sg.behaviour_bias(_RT()) == {
-        "arc_topic": None, "rest": False, "scout_cooldown_factor": 1.0,
+        "arc_topic": None, "rest": False, "rest_cooldown_factor": 1.0,
     }
 
 
@@ -235,7 +260,7 @@ def test_behaviour_bias_arc_surfaces_topic():
     b = sg.behaviour_bias(rt)
     assert b["arc_topic"] == "phase resonance"
     assert b["rest"] is False
-    assert b["scout_cooldown_factor"] == 1.0
+    assert b["rest_cooldown_factor"] == 1.0
 
 
 def test_behaviour_bias_recovery_requests_rest():
@@ -243,7 +268,7 @@ def test_behaviour_bias_recovery_requests_rest():
     _add_recovery(rt)
     b = sg.behaviour_bias(rt)
     assert b["rest"] is True
-    assert b["scout_cooldown_factor"] > 1.0      # scouts rarer while recovering
+    assert b["rest_cooldown_factor"] > 1.0      # scouts rarer while recovering
     assert b["arc_topic"] is None
 
 
@@ -261,3 +286,45 @@ def test_behaviour_bias_ignores_resolved_arc():
     gid = _add_arc(rt, "done topic")
     rt.graph.get_node(gid).extras["status"] = "done"   # no longer active
     assert sg.behaviour_bias(rt)["arc_topic"] is None
+
+
+# ── Self-normalizing drives (no magic scales) ──────────────────────────────
+
+
+def test_tail_pressure_cold_start_uses_prior():
+    # No history → newborn prior: how far below `anchor` over `prior_span`.
+    assert abs(sg._tail_pressure(0.0, [], anchor=0.1, prior_span=0.5) - 0.2) < 1e-9
+    assert sg._tail_pressure(0.5, [], anchor=0.1, prior_span=0.5) == 0.0  # above
+
+
+def test_tail_pressure_self_normalizes_when_hot():
+    # 120 samples, mean 0.5, std 0.1 → pressure measured in the substrate's OWN
+    # sigma, not the fixed prior (which would give 0.4 at value 0.3).
+    samples = [0.4, 0.6] * sg._DRIVE_MIN_SAMPLES
+    assert sg._tail_pressure(0.3, samples, anchor=0.1, prior_span=0.5) == 1.0  # ~2σ
+    assert sg._tail_pressure(0.5, samples, anchor=0.1, prior_span=0.5) == 0.0  # mean
+    assert sg._tail_pressure(0.7, samples, anchor=0.1, prior_span=0.5) == 0.0  # above
+
+
+# ── On-topic arc progress ──────────────────────────────────────────────────
+
+
+def test_arc_completes_on_topic_progress():
+    rt = _RT()
+    gid = _add_arc(rt, "phase resonance")
+    for i in range(sg._ARC_PROGRESS_NODES):       # on-topic nodes (biased scout)
+        rt.graph.add_node(f"thought {i}", node_type="scout_seed",
+                          extras={"arc_pursuit": "phase resonance"})
+    resolved = sg.maybe_resolve_own_goals(rt)
+    assert gid in resolved
+    assert rt.graph.get_node(gid).extras["status"] == "done"
+
+
+def test_arc_not_complete_with_offtopic_nodes():
+    rt = _RT()
+    gid = _add_arc(rt, "phase resonance")
+    for i in range(sg._ARC_PROGRESS_NODES):       # work on a DIFFERENT topic
+        rt.graph.add_node(f"other {i}", node_type="scout_seed",
+                          extras={"arc_pursuit": "different topic"})
+    assert gid not in sg.maybe_resolve_own_goals(rt)
+    assert rt.graph.get_node(gid).extras["status"] == "active"
