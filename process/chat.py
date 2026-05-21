@@ -200,6 +200,7 @@ def execute(
     session_id: str | None = None,
     prev_session_indices: list[int] | None = None,
     prefer_chat: bool = False,
+    history_override: list[dict] | None = None,
 ) -> tuple[str, dict, int, list[str], list[dict]]:
     """Chat round. Returns (response, state_snapshot, response_node_id,
     wave_resonance_lines, wave_resonance_items).
@@ -218,9 +219,13 @@ def execute(
 
     rt.curiosity.mark_user_activity(rt.loop.ts)
     rt._mark_origin("user_input")
-    # Resolve multi-turn LLM history for this session — seeds a fresh
-    # session от the client's prev_session_indices resume handle.
-    sess_history = session_history(rt, session_id, prev_session_indices)
+    # Resolve multi-turn LLM history. `history_override` (a thread reply passes
+    # the auto-collapsed thread lineage) wins; else the session history seeded
+    # от the client's prev_session_indices resume handle.
+    sess_history = (
+        history_override if history_override is not None
+        else session_history(rt, session_id, prev_session_indices)
+    )
     try:
         rt.streaming_adapter.push_text(text)
     except Exception:
@@ -521,9 +526,13 @@ def branch_from_card(rt: "Runtime", node_id: int, text: str,
     card = rt.graph.get_node(node_id)
     if card is None or card.scope == "deleted":
         return None
+    # Phase B — the reply sees the THREAD's own lineage (auto-collapsed when
+    # long), not the main-channel history. Threads carry their own context.
+    hist = thread_history(rt, node_id)
     before = len(rt.graph.nodes)
     response, state, response_id, resonance, items = rt.chat(
         text, prev_session_indices=[node_id], prefer_chat=prefer_chat,
+        history_override=(hist or None),
     )
     branch_uid = None
     if before < len(rt.graph.nodes):
@@ -686,3 +695,84 @@ def card_thread(rt: "Runtime", node_id: int, max_nodes: int = 60) -> Optional[di
                 depth[c] = depth.get(nid, 0) + 1
                 queue.append(c)
     return {"root_id": root, "focal_id": int(node_id), "nodes": nodes}
+
+
+# ── Thread-scoped LLM context (Phase B) — lineage + auto-collapse ────────────
+# A reply within a thread should see the THREAD's own lineage (root → … →
+# parent), not the main-channel history. When the lineage outgrows the budget,
+# older turns collapse into a recap — the convergence half of the cone cycle
+# applied to a thread (accumulate divergence in the branch → collapse to a gist).
+
+_THREAD_CTX_MAX_CHARS = 6000   # ~token proxy; over this → auto-collapse
+_THREAD_KEEP_RECENT = 6        # last N turns always kept verbatim
+
+
+def thread_lineage(rt: "Runtime", node_id: int) -> list:
+    """Ordered node ids from the thread root down to `node_id` (the ancestor
+    chain via branched_from). [node_id] when it has no parent."""
+    if rt.graph.get_node(int(node_id)) is None:
+        return []
+    parent_of = {c: p for (p, c) in _thread_edges(rt)}
+    chain = [int(node_id)]
+    cur = int(node_id)
+    guard = 0
+    while cur in parent_of and guard < 1000:
+        cur = parent_of[cur]
+        chain.append(cur)
+        guard += 1
+    chain.reverse()
+    return chain
+
+
+def _summarize_turns(rt: "Runtime", turns: list) -> str:
+    """Collapse older thread turns into a short recap. LLM when available
+    (clean summary — state prefix suppressed), truncation fallback offline."""
+    flat = "\n".join(
+        f"{'Ты' if m.get('role') == 'user' else 'Я'}: {m.get('content', '')}"
+        for m in turns
+    )
+    if rt._llm_active():
+        try:
+            s = rt.llm_gateway.chat(
+                flat, rt.substrate, rt.loop.state,
+                graph=None, text_encoder=None, rag_top_k=0, runtime=rt, lang="ru",
+                system_prompt_base=(
+                    "Сожми эту переписку в 2-3 предложения сути — нить и факты, "
+                    "без воды."
+                ),
+                suppress_state_prefix=True,
+            )
+            if s and s.strip():
+                return s.strip()
+        except Exception:
+            pass
+    return (" · ".join((m.get("content") or "")[:80] for m in turns))[:600]
+
+
+def thread_history(
+    rt: "Runtime", node_id: int,
+    char_budget: int = _THREAD_CTX_MAX_CHARS,
+    keep_recent: int = _THREAD_KEEP_RECENT,
+) -> list:
+    """OpenAI-style history for a reply within a thread — the lineage as turns
+    (emission/baddle → assistant, user → user), auto-collapsed when over budget
+    (older turns → one recap message + the recent turns verbatim). [] for a
+    non-thread / missing node."""
+    lineage = thread_lineage(rt, node_id)
+    if not lineage:
+        return []
+    msgs: list = []
+    for nid in lineage:
+        n = rt.graph.get_node(nid)
+        if n is None or n.scope == "deleted" or not (n.text or "").strip():
+            continue
+        role = "user" if n.type == "user_message" else "assistant"
+        msgs.append({"role": role, "content": n.text.strip()})
+    if not msgs:
+        return []
+    total = sum(len(m["content"]) for m in msgs)
+    if total <= char_budget or len(msgs) <= keep_recent:
+        return msgs
+    older, recent = msgs[:-keep_recent], msgs[-keep_recent:]
+    recap = _summarize_turns(rt, older)
+    return [{"role": "user", "content": f"[Контекст этого треда, кратко: {recap}]"}] + recent

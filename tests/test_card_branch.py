@@ -9,13 +9,19 @@ class _ChatRT:
     """Minimal rt — a real graph + a chat() that mimics rt.chat (creates a
     user_message then a baddle_response node) without LLM / ST."""
 
-    def __init__(self):
+    def __init__(self, llm=False):
         self.graph = ActionGraph()
         self.chat_calls = []
+        self._llm = llm
 
-    def chat(self, text, prev_session_indices=None, prefer_chat=False):
+    def _llm_active(self):
+        return self._llm
+
+    def chat(self, text, prev_session_indices=None, prefer_chat=False,
+             history_override=None):
         self.chat_calls.append({
-            "text": text, "prev": prev_session_indices, "prefer_chat": prefer_chat,
+            "text": text, "prev": prev_session_indices,
+            "prefer_chat": prefer_chat, "history": history_override,
         })
         uid = self.graph.add_node(text, node_type="user_message", embedding=[0.0])
         rid = self.graph.add_node(
@@ -159,3 +165,51 @@ def test_card_thread_excludes_bridge_edges():
 def test_card_thread_unknown_node_returns_none():
     rt = _ChatRT()
     assert chatmod.card_thread(rt, 999) is None
+
+
+# ── Phase B — thread-scoped LLM context + auto-collapse ─────────────────────
+
+def test_thread_lineage_order():
+    rt = _ChatRT()
+    a = rt.graph.add_node("корень", node_type="baddle_response", embedding=[0.0])
+    b = rt.graph.add_node("в1", node_type="user_message", embedding=[0.0])
+    c = rt.graph.add_node("в2", node_type="baddle_response", embedding=[0.0])
+    rt.graph.add_edge(a, b, "branched_from")
+    rt.graph.add_edge(b, c, "branched_from")
+    assert chatmod.thread_lineage(rt, c) == [a, b, c]   # root → … → node
+    assert chatmod.thread_lineage(rt, a) == [a]         # root has no parent
+
+
+def test_thread_history_full_under_budget():
+    rt = _ChatRT()
+    a = rt.graph.add_node("корень мысль", node_type="scout_seed", embedding=[0.0])
+    b = rt.graph.add_node("мой вопрос", node_type="user_message", embedding=[0.0])
+    rt.graph.add_edge(a, b, "branched_from")
+    h = chatmod.thread_history(rt, b)
+    assert [m["role"] for m in h] == ["assistant", "user"]  # emission root → assistant
+    assert h[0]["content"] == "корень мысль"
+    assert h[1]["content"] == "мой вопрос"
+
+
+def test_thread_history_autocollapse_over_budget():
+    rt = _ChatRT(llm=False)            # LLM off → truncation recap (deterministic)
+    prev = rt.graph.add_node("X" * 400, node_type="baddle_response", embedding=[0.0])
+    for i in range(20):
+        u = rt.graph.add_node(("u%d " % i) * 60, node_type="user_message", embedding=[0.0])
+        rt.graph.add_edge(prev, u, "branched_from")
+        b = rt.graph.add_node(("b%d " % i) * 60, node_type="baddle_response", embedding=[0.0])
+        rt.graph.add_edge(u, b, "branched_from")
+        prev = b
+    h = chatmod.thread_history(rt, prev, char_budget=1000, keep_recent=4)
+    assert len(h) == 5                                   # 1 recap + 4 recent
+    assert h[0]["content"].startswith("[Контекст этого треда")
+    assert all(m["role"] in ("user", "assistant") for m in h)
+
+
+def test_branch_passes_thread_history():
+    rt = _ChatRT()
+    card = rt.graph.add_node("карточка-мысль", node_type="scout_seed", embedding=[0.0])
+    chatmod.branch_from_card(rt, card, "продолжи")
+    hist = rt.chat_calls[0]["history"]
+    assert hist is not None
+    assert any("карточка-мысль" in (m["content"] or "") for m in hist)
