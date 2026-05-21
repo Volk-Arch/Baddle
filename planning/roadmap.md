@@ -41,13 +41,14 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **UI cards в стиле V1** (Igor pt #2 — хвост) — **card-as-branch-point
-      DONE**: «↳» на карточке (baddle-реплики + graph-node эмиссии) → inline
-      reply → `branched_from` edge + ответ тредится ОТ карточки
-      (`process/chat.branch_from_card` + `/api/card/branch`). Остаётся:
-      resonance-continuation («без reply — что срезонировало, предложить
-      продолжить»), mode-dropdown (horizon/tournament/dispute), визуальный
-      card-polish. Spec `card-branching-design.md` (V1-эра — брать концепт, не пути).
+- [ ] **UI cards в стиле V1** (Igor pt #2 — хвост) — **card-as-branch-point +
+      resonance-continuation DONE**: «↳» на карточке → inline reply →
+      `branched_from` edge + ответ тредится ОТ карточки; «◊» → резонансные ноды
+      карточки → «↳» продолжить от любой (`process/chat.branch_from_card` +
+      `card_resonance`; `/api/card/branch` + `/api/card/resonance`). Остаётся:
+      mode-dropdown (horizon/tournament/dispute) на форме ветвления, визуальный
+      card-polish, text-dedup в card_resonance. Spec `card-branching-design.md`
+      (V1-эра — брать концепт, не пути).
 
 - [x] **transfer/analogies — DONE (v2 «камертон»)** — one tuning-fork engine
       (`process/analogy.py`): forks = the user's OWN well-known nodes whose
