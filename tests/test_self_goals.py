@@ -202,3 +202,62 @@ def test_act_cooldown_and_dedup():
     assert sg.maybe_act_for_user(rt) == "created"
     # cooldown + dedup both block an immediate repeat
     assert sg.maybe_act_for_user(rt) is None
+
+
+# ── Behaviour bias (self-goals as behaviour drivers) ───────────────────────
+
+
+def _add_arc(rt, topic="wave dynamics"):
+    from process.goals import add_goal
+    gid = add_goal(rt.graph, f"explore {topic}", origin=ORIGIN_SUBSTRATE)
+    rt.graph.get_node(gid).extras.update(
+        {"self_goal_kind": "arc", "arc_topic": topic}
+    )
+    return gid
+
+
+def _add_recovery(rt):
+    from process.goals import add_goal
+    gid = add_goal(rt.graph, "recover", origin=ORIGIN_SUBSTRATE)
+    rt.graph.get_node(gid).extras["self_goal_kind"] = "recovery"
+    return gid
+
+
+def test_behaviour_bias_neutral_when_no_goals():
+    assert sg.behaviour_bias(_RT()) == {
+        "arc_topic": None, "rest": False, "scout_cooldown_factor": 1.0,
+    }
+
+
+def test_behaviour_bias_arc_surfaces_topic():
+    rt = _RT()
+    _add_arc(rt, "phase resonance")
+    b = sg.behaviour_bias(rt)
+    assert b["arc_topic"] == "phase resonance"
+    assert b["rest"] is False
+    assert b["scout_cooldown_factor"] == 1.0
+
+
+def test_behaviour_bias_recovery_requests_rest():
+    rt = _RT()
+    _add_recovery(rt)
+    b = sg.behaviour_bias(rt)
+    assert b["rest"] is True
+    assert b["scout_cooldown_factor"] > 1.0      # scouts rarer while recovering
+    assert b["arc_topic"] is None
+
+
+def test_behaviour_bias_arc_and_recovery_compose():
+    rt = _RT()
+    _add_arc(rt, "x topic")
+    _add_recovery(rt)
+    b = sg.behaviour_bias(rt)
+    assert b["arc_topic"] == "x topic"
+    assert b["rest"] is True
+
+
+def test_behaviour_bias_ignores_resolved_arc():
+    rt = _RT()
+    gid = _add_arc(rt, "done topic")
+    rt.graph.get_node(gid).extras["status"] = "done"   # no longer active
+    assert sg.behaviour_bias(rt)["arc_topic"] is None

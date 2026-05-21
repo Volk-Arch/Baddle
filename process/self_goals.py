@@ -341,6 +341,49 @@ def maybe_resolve_own_goals(rt: Any) -> list[int]:
     return resolved
 
 
+# ── Active goals → behaviour bias (the BEHAVIOUR step of the loop) ──────────
+# Setting a self-goal must change what baddle DOES until it resolves, else the
+# goal is mere bookkeeping. An active arc focuses exploration on its topic
+# (scout seeds biased toward it → on-topic scout_seed nodes accumulate → arc
+# reaches its progress condition → reward). An active recovery throttles
+# autonomic effort (longer scout cooldown → less Layer-2 drain → energy/valence
+# recover → recovery reaches its valence target → reward). This closes
+# drive → goal → BEHAVIOUR → resolution → RPE; the behaviour step was the gap.
+# Bias via existing knobs only (seed topic, scout cooldown) — no magic chem.
+
+_REST_SCOUT_COOLDOWN_FACTOR = 3.0   # recovery active → scout this much rarer
+
+
+def behaviour_bias(rt: Any) -> dict:
+    """Read active substrate goals → how they should bias autonomic behaviour.
+
+    Returns {arc_topic, rest, scout_cooldown_factor}. Cheap (≤3 active goals),
+    best-effort, side-effect free — safe to call from the per-tick scout hook.
+    The arc topic focuses scouting; the rest flag (+ cooldown factor) throttles
+    it so the substrate can recover.
+    """
+    neutral = {"arc_topic": None, "rest": False, "scout_cooldown_factor": 1.0}
+    try:
+        active = list_goals(rt.graph, status="active", origin=ORIGIN_SUBSTRATE)
+    except Exception:
+        return neutral
+    arc_topic: str | None = None
+    rest = False
+    for g in active:
+        kind = g.extras.get("self_goal_kind")
+        if kind == "arc" and arc_topic is None:
+            t = (g.extras.get("arc_topic") or "").strip()
+            if t:
+                arc_topic = t
+        elif kind == "recovery":
+            rest = True
+    return {
+        "arc_topic": arc_topic,
+        "rest": rest,
+        "scout_cooldown_factor": _REST_SCOUT_COOLDOWN_FACTOR if rest else 1.0,
+    }
+
+
 # ── Action over the USER's world (assertiveness step 2) ────────────────────
 # Baddle doesn't just speak — it acts in your world when it senses you're
 # depleted. ALWAYS reversible: at lower assertiveness it STAGES a draft you

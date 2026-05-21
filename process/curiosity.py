@@ -134,6 +134,7 @@ def maybe_scout(rt: "Runtime") -> None:
     Silent on failure — tick chain must not break.
     """
     from process.scout import scout_until_no_novelty
+    from process.self_goals import behaviour_bias
 
     if not rt._llm_active():
         return
@@ -141,16 +142,25 @@ def maybe_scout(rt: "Runtime") -> None:
         rt.loop.ts, energy=rt.substrate.energy,
     ):
         return
+    # Active self-goals bias autonomic behaviour (the BEHAVIOUR step of the
+    # self-direction loop): an arc focuses scouting on its topic, a recovery
+    # throttles it (longer cooldown) so the substrate can rest. Existing knobs
+    # only — seed topic + scout cooldown.
+    bias = behaviour_bias(rt)
+    cooldown = rt.curiosity_cooldown_seconds * float(
+        bias.get("scout_cooldown_factor", 1.0)
+    )
     if not should_explore(
         rt.curiosity, rt.substrate, rt.generator, rt.loop.ts,
         threshold=rt.curiosity_threshold,
-        cooldown_seconds=rt.curiosity_cooldown_seconds,
+        cooldown_seconds=cooldown,
     ):
         return
     try:
         new_ids = scout_until_no_novelty(
             rt.graph, rt.text_encoder, rt.llm_gateway,
             rt.substrate, rt.loop.state,
+            bias_topic=bias.get("arc_topic"),
         )
         # Rate-limit ATTEMPTS, не only successes (Igor's catch 2026-05-18).
         rt.curiosity.mark_explored(rt.loop.ts)

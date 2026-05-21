@@ -25,6 +25,25 @@ from memory.graph import ActionGraph, cosine_similarity
 from .llm_gateway import LLMGateway
 
 
+def _pick_seed(pool, bias_embedding, rng: random.Random):
+    """Choose a scout seed from `pool`. With `bias_embedding` (an active arc
+    goal's topic), prefer the recent pool nodes most similar to the topic so
+    exploration orbits it; otherwise pick uniformly at random (the unbiased
+    default). Best-effort — any failure falls back to a uniform pick."""
+    if bias_embedding is None:
+        return rng.choice(pool)
+    try:
+        ranked = sorted(
+            pool,
+            key=lambda n: cosine_similarity(n.embedding, bias_embedding),
+            reverse=True,
+        )
+        top = ranked[: max(3, len(ranked) // 4)]
+        return rng.choice(top)
+    except Exception:
+        return rng.choice(pool)
+
+
 def scout_until_no_novelty(
     graph: ActionGraph,
     encoder: TextEncoder,
@@ -35,6 +54,7 @@ def scout_until_no_novelty(
     max_iterations: int = 15,
     seed_pool_size: int = 20,
     rng: random.Random | None = None,
+    bias_topic: str | None = None,
 ) -> list[int]:
     """V1-style convergence: repeatedly call scout() until LLM saturates.
 
@@ -43,9 +63,19 @@ def scout_until_no_novelty(
     stopped changing). `max_iterations` retained as safety cap.
 
     Каждый successful scout adds к pool, making subsequent attempts
-    richer. Returns list of new node ids.
+    richer. `bias_topic` (an active arc goal's focus) steers seed selection
+    toward that topic so the substrate "works on" its arc. Returns list of new
+    node ids.
     """
     new_ids: list[int] = []
+    # An active arc focuses exploration: encode its topic once and steer every
+    # seed pick toward it (no magic chem — just which seed we elaborate from).
+    bias_emb = None
+    if bias_topic:
+        try:
+            bias_emb = encoder.encode(bias_topic)
+        except Exception:
+            bias_emb = None
     # Adaptive convergence — track recent success/fail (1.0 / 0.0).
     # Plateau (window=4) detects «success rate stopped changing» — typically
     # when LLM saturates и last 4 attempts all returned None (range 0).
@@ -56,6 +86,7 @@ def scout_until_no_novelty(
             novelty_threshold=novelty_threshold,
             n_attempts=1,
             seed_pool_size=seed_pool_size, rng=rng,
+            bias_embedding=bias_emb,
         )
         plateau.observe(0.0 if nid is None else 1.0)
         if nid is not None:
@@ -76,6 +107,7 @@ def scout(
     n_attempts: int = 3,
     seed_pool_size: int = 20,
     rng: random.Random | None = None,
+    bias_embedding=None,
 ) -> Optional[int]:
     """Generate adjacent thought, add к graph if novel enough.
 
@@ -83,6 +115,8 @@ def scout(
         novelty_threshold: 1 - cosine к closest existing > threshold
         n_attempts: retry attempts если LLM produces non-novel
         seed_pool_size: last N nodes from which seed picked
+        bias_embedding: optional arc-topic embedding — biases seed selection
+            toward topic-similar nodes (else uniform random)
 
     Returns new node_id или None.
     """
@@ -96,7 +130,7 @@ def scout(
 
     pool = candidates[-seed_pool_size:]
     for _ in range(n_attempts):
-        seed = rng.choice(pool)
+        seed = _pick_seed(pool, bias_embedding, rng)
         prompt = (
             f'Мысль связана с: «{seed.text}»\n\n'
             'Выдай другую мысль которая может возникнуть в этом контексте — '
