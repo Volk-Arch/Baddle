@@ -306,6 +306,16 @@ def test_tail_pressure_self_normalizes_when_hot():
     assert sg._tail_pressure(0.7, samples, anchor=0.1, prior_span=0.5) == 0.0  # above
 
 
+def test_tail_pressure_above_norm_for_spare():
+    # below=False → pressure when ABOVE the norm (growth/spare capacity).
+    samples = [0.4, 0.6] * sg._DRIVE_MIN_SAMPLES         # mean 0.5, std 0.1
+    f = lambda v: sg._tail_pressure(v, samples, anchor=0.5, prior_span=0.5,
+                                    below=False)
+    assert f(0.7) == 1.0     # 2σ above → full spare
+    assert f(0.5) == 0.0     # at the mean
+    assert f(0.3) == 0.0     # below the mean → no spare
+
+
 # ── On-topic arc progress ──────────────────────────────────────────────────
 
 

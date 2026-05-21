@@ -135,8 +135,6 @@ _PRIOR_VALENCE_SPAN = 0.5
 _PRIOR_ENERGY_SPAN = 0.5
 _DRIVE_MIN_SAMPLES = 60            # history this long → trust self-normalization
 _DRIVE_FULL_SIGMA = 2.0           # this many σ into your tail = full pressure (1.0)
-_SPARE_ENERGY_FLOOR = 0.6         # energy above this = spare capacity to explore
-_SPARE_ENERGY_SPAN = 0.4
 _CURIOSITY_TOPIC_GAIN = 0.6       # how much a concrete topic lifts curiosity
 
 # Temperament / pacing — EXPLICIT character knobs (the future «характер»
@@ -159,22 +157,25 @@ _ATTRIBUTION_DRIVE = {
 }
 
 
-def _tail_pressure(value: float, samples, anchor: float, prior_span: float) -> float:
-    """How far BELOW its norm `value` sits, as a pressure ∈ [0,1].
+def _tail_pressure(value: float, samples, anchor: float, prior_span: float,
+                   below: bool = True) -> float:
+    """How far into a tail `value` sits vs its norm, as a pressure ∈ [0,1].
 
-    Hot (≥ `_DRIVE_MIN_SAMPLES` samples): how many σ below the substrate's own
-    mean, saturating at `_DRIVE_FULL_SIGMA` σ — self-calibrated to baddle's real
-    variability, so no fixed scale. Cold start: a newborn prior (how far below
-    `anchor` over `prior_span`). Either way the scale is principled — learned σ
-    when known, an explicit prior before that — never a buried literal.
+    `below=True` → pressure when value is LOW (distress: valence/energy);
+    `below=False` → pressure when value is HIGH (spare capacity = energy above
+    your norm). Hot (≥ `_DRIVE_MIN_SAMPLES`): how many σ past the substrate's own
+    mean, saturating at `_DRIVE_FULL_SIGMA` σ — self-calibrated, no fixed scale.
+    Cold start: a newborn prior over `prior_span` from `anchor`. Either way the
+    scale is principled — learned σ when known, an explicit prior before that.
     """
+    sign = 1.0 if below else -1.0
     if samples and len(samples) >= _DRIVE_MIN_SAMPLES:
         mean = sum(samples) / len(samples)
         std = (sum((s - mean) ** 2 for s in samples) / len(samples)) ** 0.5
         if std > 1e-9:
-            return _clamp01((mean - value) / (_DRIVE_FULL_SIGMA * std))
-        return _clamp01((mean - value) / prior_span)
-    return _clamp01((anchor - value) / prior_span)
+            return _clamp01(sign * (mean - value) / (_DRIVE_FULL_SIGMA * std))
+        return _clamp01(sign * (mean - value) / prior_span)
+    return _clamp01(sign * (anchor - value) / prior_span)
 
 
 def _autonomic_node_count(rt: Any) -> int:
@@ -234,8 +235,11 @@ def _drive_pressures(rt: Any) -> dict:
             balance_off = 0.0
     except Exception:
         balance_off = 0.0
-    # growth — spare capacity to explore × having material to explore.
-    spare = _clamp01((energy - _SPARE_ENERGY_FLOOR) / _SPARE_ENERGY_SPAN)
+    # growth — spare capacity (energy ABOVE your own norm) × material to explore.
+    spare = _tail_pressure(
+        energy, [e for (_v, e) in hist], _ENERGY_NEUTRAL, _PRIOR_ENERGY_SPAN,
+        below=False,
+    )
     has_topic = 1.0 if _recent_scout_topic(rt) else 0.0
     curiosity = spare * ((1.0 - _CURIOSITY_TOPIC_GAIN)
                          + _CURIOSITY_TOPIC_GAIN * has_topic)
