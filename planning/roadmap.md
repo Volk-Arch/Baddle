@@ -46,16 +46,15 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       Остаётся: cards-стиль emissions/chat. Spec: `card-branching-design.md`.
       V1 reference `v1/templates/index.html`.
 
-- [ ] **V1-port #1 transfer/analogies + refine** — port probe/score/
-      refine pattern from `v1/transfer/analogies.py`. **Drop chem-blend**
-      (V2 single-resonator). `/analogy/answer` endpoint + 16-question
-      library. Useful for «sync deficit» recovery.
-      **v2 framing (Igor's insight):** an analogy = a structurally isomorphic
-      pattern built from nodes the receiver ALREADY knows well (a tuning fork /
-      sympathetic resonance — reproduce the target's phase pattern in a mind
-      that lacks its oscillators). So the v2 success criterion is RESONANCE:
-      exciting the analogy yields a *similar phase portrait*, not just graph
-      similarity. See `project_divergence_convergence_cone.md` (memory).
+- [x] **transfer/analogies — DONE (v2 «камертон»)** — one tuning-fork engine
+      (`process/analogy.py`): forks = the user's OWN well-known nodes whose
+      phase portrait reproduces a target (resonance × familiarity, no chem-blend,
+      no 16-question library). 3 surfaces: **Voice** (`/api/analogy` + modal +
+      per-reply 🎚 chat rephrase, auto/manual anchor) · **Probe** (`maybe_probe`
+      reaches out on a deficit family → 🎚 камертон in the feed) · **internal
+      Bridge** (`maybe_bridge` on divergence-stuck → analogy_bridge graph node,
+      never user-facing). Open tuning: phase resonance is coarse on 8-d — kept
+      pure-phase (the v2 criterion); revisit only if ordering hurts.
 
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
