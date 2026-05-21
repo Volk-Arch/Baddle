@@ -507,6 +507,7 @@ class LLMGateway:
         history: list[dict] | None = None,
         exclude_rag_node_ids: set[int] | None = None,
         suppress_state_prefix: bool = False,
+        suppress_wave: bool = False,
         max_tokens_override: int | None = None,
     ) -> str:
         """Chat round. System prompt = base + state prefix + wave resonance
@@ -546,7 +547,8 @@ class LLMGateway:
         # substrate context — НЕ output template (drop sim scores чтобы
         # LLM не echoed «(0.83) …» format).
         wave_context = ""
-        if (text_encoder is not None and runtime is not None
+        if (not suppress_wave
+                and text_encoder is not None and runtime is not None
                 and getattr(substrate, "phase_memory", None) is not None
                 and len(substrate.phase_memory) > 0):
             try:

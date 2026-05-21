@@ -18,10 +18,11 @@ class _ChatRT:
         return self._llm
 
     def chat(self, text, prev_session_indices=None, prefer_chat=False,
-             history_override=None):
+             history_override=None, focus_thread=False):
         self.chat_calls.append({
             "text": text, "prev": prev_session_indices,
             "prefer_chat": prefer_chat, "history": history_override,
+            "focus": focus_thread,
         })
         uid = self.graph.add_node(text, node_type="user_message", embedding=[0.0])
         rid = self.graph.add_node(
@@ -213,3 +214,11 @@ def test_branch_passes_thread_history():
     hist = rt.chat_calls[0]["history"]
     assert hist is not None
     assert any("карточка-мысль" in (m["content"] or "") for m in hist)
+
+
+def test_branch_enables_thread_focus():
+    """Phase C — a thread reply requests the spotlight (suppress the rest)."""
+    rt = _ChatRT()
+    card = rt.graph.add_node("карточка", node_type="scout_seed", embedding=[0.0])
+    chatmod.branch_from_card(rt, card, "вопрос")
+    assert rt.chat_calls[0]["focus"] is True

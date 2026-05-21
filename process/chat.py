@@ -201,6 +201,7 @@ def execute(
     prev_session_indices: list[int] | None = None,
     prefer_chat: bool = False,
     history_override: list[dict] | None = None,
+    focus_thread: bool = False,
 ) -> tuple[str, dict, int, list[str], list[dict]]:
     """Chat round. Returns (response, state_snapshot, response_node_id,
     wave_resonance_lines, wave_resonance_items).
@@ -484,10 +485,17 @@ def execute(
     # (recent recall + today's consolidation) + A3 response budget.
     # System 2 — LLM chat round (expensive deliberate mode)
     rt._record_s2("chat:llm")
+    _llm_kwargs = dict(runtime=rt, lang="ru", history=sess_history)
+    if focus_thread:
+        # Thread spotlight (Phase C, «нейромаршрутизация») — suppress the global
+        # graph; the reply leans ONLY on the thread lineage (history). Posner-
+        # style attention at the RETRIEVAL level — reversible per-reply, the
+        # substrate's intrinsic dynamics are untouched (autonomy preserved).
+        _llm_kwargs["rag_top_k"] = 0
+        _llm_kwargs["suppress_wave"] = True
     _u, response_nid, response = rt.llm_gateway.chat_and_record(
         text, rt.substrate, rt.loop.state,
-        graph=rt.graph, text_encoder=rt.text_encoder,
-        runtime=rt, lang="ru", history=sess_history,
+        graph=rt.graph, text_encoder=rt.text_encoder, **_llm_kwargs,
     )
     # Phase signature universal — auto-stamp at add_node tagged user_nid +
     # response_nid с substrate context (per § Unifying principle move 2).
@@ -533,6 +541,7 @@ def branch_from_card(rt: "Runtime", node_id: int, text: str,
     response, state, response_id, resonance, items = rt.chat(
         text, prev_session_indices=[node_id], prefer_chat=prefer_chat,
         history_override=(hist or None),
+        focus_thread=True,   # Phase C — spotlight on the thread, suppress the rest
     )
     branch_uid = None
     if before < len(rt.graph.nodes):

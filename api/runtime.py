@@ -2693,6 +2693,7 @@ class Runtime:
         prev_session_indices: list[int] | None = None,
         prefer_chat: bool = False,
         history_override: list[dict] | None = None,
+        focus_thread: bool = False,
     ) -> tuple[str, dict, int, list[str], list[dict]]:
         """Chat round — delegates к `process.chat.execute`.
 
@@ -2713,6 +2714,7 @@ class Runtime:
             prev_session_indices=prev_session_indices,
             prefer_chat=prefer_chat,
             history_override=history_override,
+            focus_thread=focus_thread,
         )
         # Also absorb substrate's own response — both sides of dialogue feed
         # the basis. response = result[0].
