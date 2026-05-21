@@ -48,6 +48,7 @@ EMISSION_GRAPH_TYPES: dict[str, str] = {
 EMISSION_KIND_SALIENCE: dict[str, float] = {
     "chat":        1.00,   # substrate's reactive voice к user
     "antenna":     1.00,   # outside-view companion observation
+    "life":        0.95,   # baddle's volitional voice — own goals/plans/actions
     "spontaneous": 0.90,   # z-score outlier phase recall
     "collapse":    0.85,   # consolidation synthesis
     "draft":       0.80,   # pending user review
@@ -79,6 +80,21 @@ def emission_salience(kind: str, ts: float, now_ts: float) -> float:
     base = EMISSION_KIND_SALIENCE.get(kind, 0.5)
     age = max(0.0, float(now_ts) - float(ts))
     return base * math.exp(-age / EMISSION_HALF_LIFE_SECONDS)
+
+
+def _lifecycle_voice_text(evt: dict, terse: bool) -> str:
+    """baddle's volitional event in its own voice — the payload `text` is already
+    first-person. Resolved goals get a short outcome frame; chip-level voice is
+    truncated to a one-liner."""
+    text = (evt.get("text") or "").strip()
+    if not text:
+        return ""
+    if evt.get("kind") == "self_goal_resolved":
+        text = ("Получилось: " if evt.get("outcome") == "completed"
+                else "Не вышло: ") + text
+    if terse and len(text) > 60:
+        return text[:57].rstrip() + "…"
+    return text[:300]
 
 
 def _iso_to_epoch(iso: str) -> float | None:
@@ -166,6 +182,33 @@ def collect(
             "ref_id": d.get("id"),
             "draft_kind": d.get("kind", ""),
         })
+
+    # 5. Lifecycle voice — baddle's volitional life (own goals set/closed, plans
+    # proposed, actions taken in the user's world), gated by assertiveness:
+    # silent → stays in the Goals change-log only; louder → speaks here. Reuses
+    # voice_level (the one knob). The quiet full record lives in lifecycle_log;
+    # this is the salient, voiced view (DRY: one event stream, two views).
+    try:
+        from process.self_goals import (
+            _LIFECYCLE_KINDS, VOICE_CHIP, VOICE_SILENT, voice_level,
+        )
+        lvl = voice_level(getattr(rt.substrate, "assertiveness", 0.5))
+        if lvl != VOICE_SILENT:
+            terse = lvl == VOICE_CHIP
+            for evt in rt._recent_events:
+                if evt.get("kind") not in _LIFECYCLE_KINDS:
+                    continue
+                vtext = _lifecycle_voice_text(evt, terse)
+                if not vtext:
+                    continue
+                out.append({
+                    "kind": "life",
+                    "ts": float(evt.get("ts") or 0.0),
+                    "text": vtext,
+                    "ref_id": evt.get("node_id"),
+                })
+    except Exception:
+        pass
 
     # § Salience gating. Each emission scored = kind_weight × age_decay;
     # substrate sync_regime sets a floor (PROTECT curates aggressively,
