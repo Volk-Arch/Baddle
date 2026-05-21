@@ -519,8 +519,41 @@ def execute(
             wave_resonance_lines, wave_resonance_items)
 
 
+def _branch_via_mode(rt: "Runtime", node_id: int, text: str, mode: str) -> dict:
+    """Branch via a thinking mode (horizon / tournament / dispute) — records the
+    question + the mode's answer as a threaded turn (both `branched_from`), so a
+    deep-mode branch sits in the thread tree like a chat branch. rt.think runs
+    the convergence engine with the mode; its own deep artifacts also land in the
+    graph (visible in the thinking-stream)."""
+    uid = rt.text_encoder.to_graph_node(
+        rt.graph, text, node_type="user_message", topic="chat",
+        extras={"parent_card_id": node_id, "mode": mode},
+    )
+    rt.graph.add_edge(node_id, uid, "branched_from")
+    final = None
+    think_node_id = -1
+    try:
+        think = rt.think(text, mode_id=mode) or {}
+        final = think.get("final_text")
+        think_node_id = think.get("final_node_id", -1)
+    except Exception:
+        final = None
+    rid = -1
+    if final and final.strip():
+        rid = rt.text_encoder.to_graph_node(
+            rt.graph, final.strip(), node_type="baddle_response", topic="chat",
+        )
+        rt.graph.add_edge(uid, rid, "branched_from")
+    return {
+        "branch_node_id": uid, "response": (final or None),
+        "response_id": rid, "state": rt.state_snapshot(),
+        "mode": mode, "think_node_id": think_node_id,
+    }
+
+
 def branch_from_card(rt: "Runtime", node_id: int, text: str,
-                     prefer_chat: bool = True) -> Optional[dict]:
+                     prefer_chat: bool = True,
+                     mode: str | None = None) -> Optional[dict]:
     """Card-as-branch-point — the user replies FROM a card (an emission or a
     prior turn). The substrate's reply is threaded from that node and a
     `branched_from` edge records the branch — clicking a resonant card and
@@ -534,6 +567,10 @@ def branch_from_card(rt: "Runtime", node_id: int, text: str,
     card = rt.graph.get_node(node_id)
     if card is None or card.scope == "deleted":
         return None
+    # Mode branch — continue via a thinking mode (deep dive) instead of a chat
+    # reply. Records its own threaded question+answer turn.
+    if mode:
+        return _branch_via_mode(rt, node_id, text, mode)
     # Phase B — the reply sees the THREAD's own lineage (auto-collapsed when
     # long), not the main-channel history. Threads carry their own context.
     hist = thread_history(rt, node_id)

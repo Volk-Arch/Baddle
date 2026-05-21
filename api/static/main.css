@@ -3626,6 +3626,21 @@ main > section:hover { border: none; }
 .thread-bubble.is-new {
   box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.45);
 }
+/* Card action buttons (🎚 ↳ ◊ 🧵) — dim at rest, reveal on hover. Declutters
+   the feed; !important overrides the inline opacity set in main.js. */
+.thread-bubble .bubble-analogy,
+.thread-bubble .bubble-branch,
+.thread-bubble .bubble-resonance,
+.thread-bubble .bubble-thread {
+  opacity: 0.28 !important;
+  transition: opacity 0.15s ease;
+}
+.thread-bubble:hover .bubble-analogy,
+.thread-bubble:hover .bubble-branch,
+.thread-bubble:hover .bubble-resonance,
+.thread-bubble:hover .bubble-thread {
+  opacity: 0.82 !important;
+}
 .thread-empty {
   align-self: center;
   color: var(--text-muted, #a1a1aa);

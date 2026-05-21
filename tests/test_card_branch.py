@@ -5,6 +5,16 @@ import process.chat as chatmod
 from memory.graph import ActionGraph
 
 
+class _StubEnc:
+    """Stub text encoder — to_graph_node without sentence-transformer."""
+
+    def to_graph_node(self, graph, text, node_type="user_message", topic="chat",
+                      confidence=0.5, extras=None):
+        return graph.add_node(
+            text, node_type=node_type, confidence=confidence,
+            embedding=[0.0], topic=topic, extras=extras)
+
+
 class _ChatRT:
     """Minimal rt — a real graph + a chat() that mimics rt.chat (creates a
     user_message then a baddle_response node) without LLM / ST."""
@@ -12,10 +22,21 @@ class _ChatRT:
     def __init__(self, llm=False):
         self.graph = ActionGraph()
         self.chat_calls = []
+        self.think_calls = []
         self._llm = llm
+        self.text_encoder = _StubEnc()
 
     def _llm_active(self):
         return self._llm
+
+    def state_snapshot(self):
+        return {}
+
+    def think(self, query, mode_id=None, args=None):
+        self.think_calls.append({"query": query, "mode_id": mode_id})
+        nid = self.graph.add_node(
+            "итог режима", node_type="consolidated", embedding=[0.0])
+        return {"final_text": "итог режима: " + query, "final_node_id": nid}
 
     def chat(self, text, prev_session_indices=None, prefer_chat=False,
              history_override=None, focus_thread=False):
@@ -222,3 +243,20 @@ def test_branch_enables_thread_focus():
     card = rt.graph.add_node("карточка", node_type="scout_seed", embedding=[0.0])
     chatmod.branch_from_card(rt, card, "вопрос")
     assert rt.chat_calls[0]["focus"] is True
+
+
+def test_branch_via_mode_records_threaded_turn():
+    """A mode branch runs rt.think(mode_id) and records a threaded question +
+    answer (card → user_message → baddle_response), not a chat turn."""
+    rt = _ChatRT()
+    card = rt.graph.add_node("карточка", node_type="baddle_response", embedding=[0.0])
+    out = chatmod.branch_from_card(rt, card, "разбери глубже", mode="horizon")
+    assert out["mode"] == "horizon"
+    assert rt.chat_calls == []                       # chat path not used
+    assert rt.think_calls and rt.think_calls[0]["mode_id"] == "horizon"
+    edges = rt.graph.get_edges("branched_from")
+    uid, rid = out["branch_node_id"], out["response_id"]
+    assert (card, uid) in edges and (uid, rid) in edges
+    q = rt.graph.get_node(uid)
+    assert q.type == "user_message" and q.extras.get("mode") == "horizon"
+    assert rt.graph.get_node(rid).type == "baddle_response"

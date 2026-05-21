@@ -601,10 +601,17 @@ def api_card_branch():
         node_id = -1
     if node_id < 0 or not text:
         return jsonify({"ok": False, "error": "missing node_id or text"}), 400
+    # Optional thinking mode (horizon / tournament / dispute) — deep-dive branch.
+    mode = (d.get("mode") or "").strip() or None
+    if mode is not None:
+        from process.modes import get_mode
+        if get_mode(mode) is None:
+            mode = None                          # unknown → plain chat branch
     from process.chat import branch_from_card
     try:
         result = branch_from_card(
             rt, node_id, text, prefer_chat=bool(d.get("prefer_chat", True)),
+            mode=mode,
         )
     except RuntimeError as e:
         return jsonify({"ok": False, "error": str(e)}), 503

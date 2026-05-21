@@ -6258,10 +6258,18 @@ function _showBranchInput(bubble, nodeId) {
   const ui = document.createElement('div');
   ui.className = 'branch-input';
   ui.style.cssText = 'margin-top:6px;display:flex;gap:6px;align-items:flex-start';
+  ui.style.flexWrap = 'wrap';
   ui.innerHTML =
     '<textarea rows="2" placeholder="продолжить отсюда — что спросить / углубить?" ' +
-    'style="flex:1;background:var(--bg-elev-1);color:var(--text);border:1px solid var(--border);' +
+    'style="flex:1 1 100%;background:var(--bg-elev-1);color:var(--text);border:1px solid var(--border);' +
     'border-radius:6px;padding:5px;font-size:12px;font-family:inherit;resize:vertical;box-sizing:border-box"></textarea>' +
+    '<select class="branch-mode" title="режим продолжения" ' +
+    'style="flex:1 1 auto;background:var(--bg-elev-1);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px;font-size:11px">' +
+    '<option value="">↩ ответ (чат)</option>' +
+    '<option value="horizon">↓ углубить</option>' +
+    '<option value="tournament">⊕ альтернативы</option>' +
+    '<option value="dispute">⚔ оспорить</option>' +
+    '</select>' +
     '<button type="button" class="branch-send" title="ветвь от этой карточки (Ctrl/Cmd+Enter)" ' +
     'style="background:var(--accent,#2563eb);color:#fff;border:none;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer">↳</button>';
   bubble.appendChild(ui);
@@ -6271,11 +6279,12 @@ function _showBranchInput(bubble, nodeId) {
   const submit = async () => {
     const text = (ta.value || '').trim();
     if (text.length < 2) { ta.focus(); return; }
+    const mode = (ui.querySelector('.branch-mode') || {}).value || undefined;
     send.disabled = true; send.textContent = '…';
     try {
       const r = await fetch('/api/card/branch', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({node_id: nodeId, text}),
+        body: JSON.stringify({node_id: nodeId, text, mode}),
       });
       const d = await r.json();
       if (d.ok) {
