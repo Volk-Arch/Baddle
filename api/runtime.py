@@ -266,6 +266,9 @@ class Runtime:
         self._last_wave_search_ts: float = -float("inf")
         self.wave_search_cooldown_seconds: float = 300.0    # 5 min
         self.wave_search_idle_threshold_seconds: float = 30.0  # let user finish
+        # Divergence-stuck → converge_K (symmetric to the G8 novelty noise).
+        self._last_converge_ts: float = -float("inf")
+        self.converge_cooldown_seconds: float = 120.0
         # Provenance — who triggered the most recent substrate state change
         # (chat/sensor/autonomous/feedback/decay). Reset к "decay" если no
         # input для long period.
@@ -1024,6 +1027,22 @@ class Runtime:
                 self._record_s1(f"intervention:{sig.kind}")
                 # Episodic log — substrate took an action this tick
                 self._record_action(f"intervention:{sig.kind}")
+
+            # Divergence-stuck → force convergence (symmetric to the G8 novelty
+            # noise): coherence stayed low, the cone won't collapse → tighten
+            # Kuramoto coupling so phases pull together. Own cooldown; pairs
+            # homeostatically with _adaptive_sigma_phase (loosens an over-lock).
+            try:
+                from core.phase_dynamics import is_divergence_stuck
+                if (self.loop.ts - self._last_converge_ts
+                        >= self.converge_cooldown_seconds
+                        and is_divergence_stuck(
+                            self.substrate.wave_observer._coh_history)):
+                    self.substrate.phase_dynamics.converge_K()
+                    self._last_converge_ts = self.loop.ts
+                    self._emit_event("converge", {"loop_ts": float(self.loop.ts)})
+            except Exception:
+                pass
 
             # Layer 3 active disruption retired в c.6 — subtractive paradigm
             # makes attractor structurally hard к form (state denoises к
