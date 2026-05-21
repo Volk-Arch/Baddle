@@ -50,6 +50,12 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       refine pattern from `v1/transfer/analogies.py`. **Drop chem-blend**
       (V2 single-resonator). `/analogy/answer` endpoint + 16-question
       library. Useful for «sync deficit» recovery.
+      **v2 framing (Igor's insight):** an analogy = a structurally isomorphic
+      pattern built from nodes the receiver ALREADY knows well (a tuning fork /
+      sympathetic resonance — reproduce the target's phase pattern in a mind
+      that lacks its oscillators). So the v2 success criterion is RESONANCE:
+      exciting the analogy yields a *similar phase portrait*, not just graph
+      similarity. See `project_divergence_convergence_cone.md` (memory).
 
 - [ ] **Multi-profile cognitive simulation** — **unblocked 2026-05-16**.
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
