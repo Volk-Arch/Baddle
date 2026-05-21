@@ -504,3 +504,38 @@ def execute(
             pass
     return (response, rt.state_snapshot(), response_nid,
             wave_resonance_lines, wave_resonance_items)
+
+
+def branch_from_card(rt: "Runtime", node_id: int, text: str,
+                     prefer_chat: bool = True) -> Optional[dict]:
+    """Card-as-branch-point — the user replies FROM a card (an emission or a
+    prior turn). The substrate's reply is threaded from that node and a
+    `branched_from` edge records the branch — clicking a resonant card and
+    answering there spawns a graph branch from it. Returns the branch result,
+    or None if the card node is missing / deleted.
+
+    Reuses `rt.chat` (sentiment, session threading, save). The new user node it
+    creates (at index = the node count captured before the call) becomes the
+    branch child of the card.
+    """
+    card = rt.graph.get_node(node_id)
+    if card is None or card.scope == "deleted":
+        return None
+    before = len(rt.graph.nodes)
+    response, state, response_id, resonance, items = rt.chat(
+        text, prev_session_indices=[node_id], prefer_chat=prefer_chat,
+    )
+    branch_uid = None
+    if before < len(rt.graph.nodes):
+        node = rt.graph.get_node(before)
+        if node is not None and node.type == "user_message":
+            rt.graph.add_edge(node_id, before, "branched_from")
+            node.extras["parent_card_id"] = node_id
+            branch_uid = before
+    return {
+        "branch_node_id": branch_uid,
+        "response": response,
+        "response_id": response_id,
+        "state": state,
+        "wave_resonance_items": items,
+    }

@@ -6143,6 +6143,59 @@ if (chatThreadEl) {
       contextLabel: 'Перефразирую ответ — оставь опору пустой (подберу сам) или впиши свою тему',
     });
   });
+  // Card-as-branch-point — «↳ продолжить» on a card → inline reply that
+  // threads a chat turn FROM that node (a branched_from edge in the graph).
+  chatThreadEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('.bubble-branch');
+    if (!btn) return;
+    const nodeId = parseInt(btn.getAttribute('data-node-id'), 10);
+    if (isNaN(nodeId)) return;
+    const bubble = btn.closest('.thread-bubble');
+    if (!bubble || bubble.querySelector('.branch-input')) return;  // already open
+    _showBranchInput(bubble, nodeId);
+  });
+}
+
+function _showBranchInput(bubble, nodeId) {
+  const ui = document.createElement('div');
+  ui.className = 'branch-input';
+  ui.style.cssText = 'margin-top:6px;display:flex;gap:6px;align-items:flex-start';
+  ui.innerHTML =
+    '<textarea rows="2" placeholder="продолжить отсюда — что спросить / углубить?" ' +
+    'style="flex:1;background:var(--bg-elev-1);color:var(--text);border:1px solid var(--border);' +
+    'border-radius:6px;padding:5px;font-size:12px;font-family:inherit;resize:vertical;box-sizing:border-box"></textarea>' +
+    '<button type="button" class="branch-send" title="ветвь от этой карточки (Ctrl/Cmd+Enter)" ' +
+    'style="background:var(--accent,#2563eb);color:#fff;border:none;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer">↳</button>';
+  bubble.appendChild(ui);
+  const ta = ui.querySelector('textarea');
+  const send = ui.querySelector('.branch-send');
+  ta.focus();
+  const submit = async () => {
+    const text = (ta.value || '').trim();
+    if (text.length < 2) { ta.focus(); return; }
+    send.disabled = true; send.textContent = '…';
+    try {
+      const r = await fetch('/api/card/branch', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({node_id: nodeId, text}),
+      });
+      const d = await r.json();
+      if (d.ok) {
+        ui.remove();                                   // unblocks the 30s refresh
+        if (typeof loadChatThread === 'function') await loadChatThread();
+      } else {
+        send.disabled = false; send.textContent = '↳';
+        ta.style.borderColor = '#f87171';
+      }
+    } catch (e) {
+      send.disabled = false; send.textContent = '↳';
+      ta.style.borderColor = '#f87171';
+    }
+  };
+  send.addEventListener('click', submit);
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
+  });
 }
 
 // Memory timeline filter buttons (V1 dashboard parity)
@@ -6439,6 +6492,9 @@ async function loadChatThread() {
   const thread = document.getElementById('chat-thread');
   const metaEl = document.getElementById('thread-meta');
   if (!thread) return;
+  // Don't clobber an open branch reply mid-typing (innerHTML rebuild would
+  // wipe it). The periodic + event-driven refreshes resume once it closes.
+  if (thread.querySelector('.branch-input')) return;
   try {
     const [histR, emR] = await Promise.all([
       fetch('/api/chat-history?limit=50'),
@@ -6468,6 +6524,7 @@ async function loadChatThread() {
         role: m.role === 'user' ? 'user' : 'baddle',
         text: m.text || '',
         ts: _tsEpoch(m.ts),
+        id: (m.id != null ? m.id : null),       // graph node id → branchable
       });
     }
     for (const e of emissions) {
@@ -6476,6 +6533,7 @@ async function loadChatThread() {
         kind: e.kind,
         text: e.text || '',
         ts: _tsEpoch(e.ts),
+        id: (e.ref_id != null ? e.ref_id : null), // graph-node emissions branchable
       });
     }
     items.sort((a, b) => a.ts - b.ts);
@@ -6511,10 +6569,16 @@ async function loadChatThread() {
       const analogyBtn = it.role === 'baddle'
         ? `<button class="bubble-analogy" type="button" title="объясни иначе — через то, что я уже знаю" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:13px;padding:0 0 0 6px;line-height:1">🎚</button>`
         : '';
+      // Card-as-branch-point — reply FROM this card → a branch in the graph.
+      // Branchable when the bubble carries a graph node id (baddle turns +
+      // graph-node emissions: scout/pump/collapse/idea).
+      const branchBtn = (it.id != null && it.role !== 'user')
+        ? `<button class="bubble-branch" type="button" data-node-id="${it.id}" title="продолжить отсюда — ответ ветвится от этой карточки" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:12px;padding:0 0 0 6px;line-height:1">↳</button>`
+        : '';
       // Compact header row (meta + age inline) над text — bubble takes
       // ~2 lines minimum для short messages вместо 3.
       return `<div class="${cls.join(' ')}">
-        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span>${analogyBtn}<span class="bubble-text">${escapeHtml(it.text)}</span>
+        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span>${analogyBtn}${branchBtn}<span class="bubble-text">${escapeHtml(it.text)}</span>
       </div>`;
     }).join('');
 

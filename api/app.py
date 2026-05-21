@@ -583,6 +583,40 @@ def api_chat_history():
     return jsonify({"messages": msgs[-limit:]})
 
 
+@app.route("/api/card/branch", methods=["POST"])
+def api_card_branch():
+    """Card-as-branch-point — the user replies FROM a card (an emission or a
+    prior turn). Threads the substrate's reply from that node and records a
+    `branched_from` edge (clicking a resonant card + answering = a graph branch).
+
+    Request: {node_id: int, text: str}
+    Response: {ok, branch_node_id, response, response_id, state}
+    """
+    rt = get_runtime()
+    d = request.get_json(silent=True) or {}
+    text = (d.get("text") or "").strip()
+    try:
+        node_id = int(d.get("node_id", -1))
+    except (TypeError, ValueError):
+        node_id = -1
+    if node_id < 0 or not text:
+        return jsonify({"ok": False, "error": "missing node_id or text"}), 400
+    from process.chat import branch_from_card
+    try:
+        result = branch_from_card(
+            rt, node_id, text, prefer_chat=bool(d.get("prefer_chat", True)),
+        )
+    except RuntimeError as e:
+        return jsonify({"ok": False, "error": str(e)}), 503
+    if result is None:
+        return jsonify({"ok": False, "error": "card node not found"}), 404
+    try:
+        rt.save()
+    except Exception:
+        pass
+    return jsonify({"ok": True, **result})
+
+
 @app.route("/api/feedback", methods=["POST"])
 def api_feedback():
     """Push manual sensor reading (для testing без real Polar).
