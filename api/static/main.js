@@ -6175,6 +6175,46 @@ if (chatThreadEl) {
     const row = cont.closest('.reson-row');
     if (row && !row.querySelector('.branch-input')) _showBranchInput(row, rnid);
   });
+  // 🧵 → open the thread view (the «отдельный чат» / ветвь графа).
+  chatThreadEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('.bubble-thread');
+    if (!btn) return;
+    const nid = parseInt(btn.getAttribute('data-node-id'), 10);
+    if (!isNaN(nid)) _openThreadView(nid);
+  });
+}
+
+async function _openThreadView(nodeId) {
+  const modal = document.getElementById('thread-modal');
+  const body = document.getElementById('thread-body');
+  const meta = document.getElementById('thread-meta-label');
+  if (!modal || !body) return;
+  body.innerHTML = '<div class="muted" style="font-size:12px">загружаю тред…</div>';
+  modal.removeAttribute('hidden');
+  try {
+    const r = await fetch('/api/card/thread', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({node_id: nodeId}),
+    });
+    const d = await r.json();
+    if (!d.ok) { body.innerHTML = `<div class="muted">⚠ ${escapeHtml(d.error || 'failed')}</div>`; return; }
+    const nodes = d.nodes || [];
+    if (meta) meta.textContent = `${nodes.length} узлов · ветвь от #${d.root_id}`;
+    if (!nodes.length) { body.innerHTML = '<div class="muted">тред пуст</div>'; return; }
+    body.innerHTML = nodes.map(n => {
+      const pad = 6 + (n.depth || 0) * 16;
+      const color = n.role === 'user' ? 'var(--accent-2,#22d3ee)'
+        : (n.role === 'baddle' ? '#fde047' : 'var(--text-muted,#a1a1aa)');
+      const label = n.role === 'user' ? 'ты' : (n.role === 'baddle' ? '◊ baddle' : '◊');
+      const focal = (n.id === d.focal_id) ? 'box-shadow:0 0 0 1px rgba(34,211,238,0.55);' : '';
+      return `<div style="margin:4px 0 4px ${pad}px;padding:5px 8px;border-left:2px solid ${color};background:var(--bg-elev-1);border-radius:6px;${focal}">` +
+        `<div style="font-size:10px;color:${color}">${label}</div>` +
+        `<div style="font-size:12px;white-space:pre-wrap">${escapeHtml(n.text)}</div>` +
+        `</div>`;
+    }).join('');
+  } catch (e) {
+    body.innerHTML = `<div class="muted">⚠ ${escapeHtml(e.message)}</div>`;
+  }
 }
 
 async function _showCardResonance(bubble, nodeId) {
@@ -6554,12 +6594,21 @@ async function loadChatThread() {
   // would wipe it). The periodic + event-driven refreshes resume once closed.
   if (thread.querySelector('.branch-input') || thread.querySelector('.card-resonance')) return;
   try {
-    const [histR, emR] = await Promise.all([
+    const [histR, emR, edgesR] = await Promise.all([
       fetch('/api/chat-history?limit=50'),
       fetch('/api/emissions?limit=50'),
+      fetch('/api/threads/edges'),
     ]);
     const hist = await histR.json();
     const em = await emR.json();
+    // Thread structure → per-card child-count + has-parent for the 🧵 chip.
+    const edgesData = await edgesR.json().catch(() => ({edges: []}));
+    const _childCount = {};
+    const _hasParent = {};
+    for (const pair of (edgesData.edges || [])) {
+      _childCount[pair[0]] = (_childCount[pair[0]] || 0) + 1;
+      _hasParent[pair[1]] = true;
+    }
     const messages = hist.messages || [];
     // kind=chat emissions are baddle_response/wave_response nodes —
     // already в chat-history as role=baddle. Dedup by dropping them
@@ -6638,10 +6687,17 @@ async function loadChatThread() {
       const resonanceBtn = (it.id != null && it.role !== 'user')
         ? `<button class="bubble-resonance" type="button" data-node-id="${it.id}" title="что срезонировало — куда продолжить" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:12px;padding:0 0 0 6px;line-height:1">◊</button>`
         : '';
+      // 🧵 — this card is part of a thread (has continuations or a parent).
+      // Click → the thread view (the «отдельный чат» / «↑ к родителю»).
+      const _tn = (it.id != null) ? (_childCount[it.id] || 0) : 0;
+      const _inThread = (it.id != null) && (_tn > 0 || _hasParent[it.id]);
+      const threadBtn = _inThread
+        ? `<button class="bubble-thread" type="button" data-node-id="${it.id}" title="открыть тред — ветвь графа" style="float:right;background:none;border:none;cursor:pointer;opacity:0.6;font-size:11px;padding:0 0 0 6px;line-height:1">🧵${_tn > 0 ? _tn : ''}</button>`
+        : '';
       // Compact header row (meta + age inline) над text — bubble takes
       // ~2 lines minimum для short messages вместо 3.
       return `<div class="${cls.join(' ')}">
-        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span>${analogyBtn}${branchBtn}${resonanceBtn}<span class="bubble-text">${escapeHtml(it.text)}</span>
+        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span>${analogyBtn}${branchBtn}${resonanceBtn}${threadBtn}<span class="bubble-text">${escapeHtml(it.text)}</span>
       </div>`;
     }).join('');
 

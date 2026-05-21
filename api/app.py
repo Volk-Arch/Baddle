@@ -642,6 +642,39 @@ def api_card_resonance():
     return jsonify({"ok": True, "node_id": node_id, "items": items})
 
 
+@app.route("/api/threads/edges", methods=["GET"])
+def api_threads_edges():
+    """Conversational branch edges (branched_from where the child is a chat
+    node — excludes analogy bridges). The feed builds its 🧵 indicators from
+    these: child-count per node + which nodes have a parent."""
+    rt = get_runtime()
+    from process.chat import _thread_edges
+    return jsonify({"edges": _thread_edges(rt)})
+
+
+@app.route("/api/card/thread", methods=["POST"])
+def api_card_thread():
+    """The conversational thread containing a node — root + descendant subtree,
+    depth-ordered. Powers the «отдельный чат» thread view + «↑ к родителю».
+
+    Request: {node_id: int}
+    Response: {ok, root_id, focal_id, nodes: [{id, role, text, ts, depth, parent_id}]}
+    """
+    rt = get_runtime()
+    d = request.get_json(silent=True) or {}
+    try:
+        node_id = int(d.get("node_id", -1))
+    except (TypeError, ValueError):
+        node_id = -1
+    if node_id < 0:
+        return jsonify({"ok": False, "error": "missing node_id"}), 400
+    from process.chat import card_thread
+    t = card_thread(rt, node_id)
+    if t is None:
+        return jsonify({"ok": False, "error": "card node not found"}), 404
+    return jsonify({"ok": True, **t})
+
+
 @app.route("/api/feedback", methods=["POST"])
 def api_feedback():
     """Push manual sensor reading (для testing без real Polar).

@@ -532,6 +532,10 @@ def branch_from_card(rt: "Runtime", node_id: int, text: str,
             rt.graph.add_edge(node_id, before, "branched_from")
             node.extras["parent_card_id"] = node_id
             branch_uid = before
+            # The substrate's reply continues the branch — keep it in the
+            # thread tree (so a thread view shows the full side conversation).
+            if isinstance(response_id, int) and response_id >= 0:
+                rt.graph.add_edge(branch_uid, response_id, "branched_from")
     return {
         "branch_node_id": branch_uid,
         "response": response,
@@ -556,6 +560,9 @@ def card_resonance(rt: "Runtime", node_id: int, top_k: int = 5,
         return None
     items: list[dict] = []
     seen: set[int] = {int(node_id)}
+    # Text-dedup — same-text nodes (e.g. user_message + its hypothesis twin)
+    # collapse to one continuation offer. The card's own text is pre-seeded.
+    seen_texts: set[str] = {str(card.text or "").strip().lower()}
     probe = (card.extras or {}).get("phases_at_creation")
     if probe:
         try:
@@ -571,9 +578,10 @@ def card_resonance(rt: "Runtime", node_id: int, top_k: int = 5,
             text = str(h.get("text") or "").strip()
             if nid is None or int(nid) in seen or not text:
                 continue
-            if text.startswith("signal:"):
+            if text.startswith("signal:") or text.lower() in seen_texts:
                 continue
             seen.add(int(nid))
+            seen_texts.add(text.lower())
             items.append({
                 "node_id": int(nid), "text": text,
                 "type": str(payload.get("node_type") or ""),
@@ -596,11 +604,85 @@ def card_resonance(rt: "Runtime", node_id: int, top_k: int = 5,
             n = rt.graph.get_node(nid)
             if not (n and n.text and n.text.strip()):
                 continue
+            ntext = n.text.strip()
+            if ntext.lower() in seen_texts:
+                continue
             seen.add(int(nid))
+            seen_texts.add(ntext.lower())
             items.append({
-                "node_id": int(nid), "text": n.text.strip(),
+                "node_id": int(nid), "text": ntext,
                 "type": n.type, "similarity": round(float(sim), 4),
             })
             if len(items) >= top_k:
                 break
     return items
+
+
+# ── Threads — graph navigation over the branch structure (Slack-style) ──────
+# A thread = the branched_from subtree of conversational nodes (the side
+# conversation that forked from a card). Built over edges that already exist;
+# analogy bridges (branched_from edges whose child is an analogy_bridge node)
+# are excluded — those are internal transfer, not conversation.
+
+_THREAD_CHILD_TYPES = frozenset({"user_message", "baddle_response", "wave_response"})
+
+
+def _thread_edges(rt: "Runtime") -> list:
+    """branched_from edges that form conversational threads — child is a chat
+    node (excludes bridge / analogy edges). Returns [(parent, child), …]."""
+    out: list = []
+    for (p, c) in rt.graph.get_edges("branched_from"):
+        cn = rt.graph.get_node(c)
+        if cn is not None and cn.scope != "deleted" and cn.type in _THREAD_CHILD_TYPES:
+            out.append((int(p), int(c)))
+    return out
+
+
+def _node_role(n) -> str:
+    if n.type == "user_message":
+        return "user"
+    if n.type in ("baddle_response", "wave_response"):
+        return "baddle"
+    return "node"
+
+
+def card_thread(rt: "Runtime", node_id: int, max_nodes: int = 60) -> Optional[dict]:
+    """The conversational thread containing `node_id` — walk branched_from up to
+    the root, then collect the root's descendant subtree (depth-ordered). The
+    «отдельный чат» view + «↑ к родителю» navigation read this. Returns
+    {root_id, focal_id, nodes:[{id, role, text, ts, depth, parent_id}]} or None.
+    """
+    if rt.graph.get_node(int(node_id)) is None:
+        return None
+    edges = _thread_edges(rt)
+    parent_of = {c: p for (p, c) in edges}
+    children_of: dict = {}
+    for (p, c) in edges:
+        children_of.setdefault(p, []).append(c)
+
+    root = int(node_id)
+    guard = 0
+    while root in parent_of and guard < 1000:
+        root = parent_of[root]
+        guard += 1
+
+    nodes: list = []
+    depth = {root: 0}
+    queue = [root]
+    visited = {root}
+    while queue and len(nodes) < max_nodes:
+        nid = queue.pop(0)
+        n = rt.graph.get_node(nid)
+        if n is not None and n.scope != "deleted" and (n.text or "").strip():
+            nodes.append({
+                "id": int(nid), "role": _node_role(n),
+                "text": (n.text or "").strip()[:400],
+                "ts": n.created_at, "depth": depth.get(nid, 0),
+                "parent_id": parent_of.get(nid),
+            })
+        for c in sorted(children_of.get(nid, [])):
+            if c not in visited:
+                visited.add(c)
+                depth[c] = depth.get(nid, 0) + 1
+                queue.append(c)
+    return {"root_id": root, "focal_id": int(node_id), "nodes": nodes}

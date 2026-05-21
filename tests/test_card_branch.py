@@ -36,8 +36,11 @@ def test_branch_creates_edge_and_parent_extra():
     assert uid is not None
     # reply threaded from the card
     assert rt.chat_calls[0]["prev"] == [card]
-    # branched_from edge: card → the new user node
-    assert (card, uid) in rt.graph.get_edges("branched_from")
+    # branched_from edges: card → user node, and user node → the reply (so the
+    # thread tree holds the full side conversation).
+    edges = rt.graph.get_edges("branched_from")
+    assert (card, uid) in edges
+    assert (uid, out["response_id"]) in edges
     bn = rt.graph.get_node(uid)
     assert bn.type == "user_message"
     assert bn.extras.get("parent_card_id") == card
@@ -100,3 +103,59 @@ def test_card_resonance_semantic_fallback_when_no_phases():
 def test_card_resonance_unknown_node_returns_none():
     rt = _ChatRT()
     assert chatmod.card_resonance(rt, 999) is None
+
+
+def test_card_resonance_dedups_same_text():
+    rt = _ChatRT()
+    card = rt.graph.add_node(
+        "ядро", node_type="baddle_response", embedding=[0.0],
+        extras={"phases_at_creation": [0.1, 0.2]})
+    rt.find_resonant = lambda **kw: [
+        {"similarity": 0.9, "text": "повтор",
+         "payload": {"node_id": 5, "node_type": "user_message"}},
+        {"similarity": 0.85, "text": "повтор",        # same text → deduped
+         "payload": {"node_id": 6, "node_type": "hypothesis"}},
+        {"similarity": 0.8, "text": "иное",
+         "payload": {"node_id": 7, "node_type": "scout_seed"}},
+    ]
+    ids = [it["node_id"] for it in chatmod.card_resonance(rt, card, top_k=5)]
+    assert ids == [5, 7]
+
+
+# ── card_thread — Slack-style thread navigation over branched_from ───────────
+
+def test_card_thread_walks_root_and_subtree():
+    rt = _ChatRT()
+    card = rt.graph.add_node("корень", node_type="scout_seed", embedding=[0.0])
+    u1 = rt.graph.add_node("вопрос 1", node_type="user_message", embedding=[0.0])
+    b1 = rt.graph.add_node("ответ 1", node_type="baddle_response", embedding=[0.0])
+    u2 = rt.graph.add_node("вопрос 2", node_type="user_message", embedding=[0.0])
+    rt.graph.add_edge(card, u1, "branched_from")
+    rt.graph.add_edge(u1, b1, "branched_from")
+    rt.graph.add_edge(b1, u2, "branched_from")
+    # from any thread node, the thread roots at `card` + holds the subtree.
+    t = chatmod.card_thread(rt, b1)
+    assert t["root_id"] == card
+    assert t["focal_id"] == b1
+    assert [n["id"] for n in t["nodes"]] == [card, u1, b1, u2]   # BFS depth order
+    by_id = {n["id"]: n for n in t["nodes"]}
+    assert by_id[card]["depth"] == 0 and by_id[u2]["depth"] == 3
+    assert by_id[u1]["role"] == "user" and by_id[b1]["role"] == "baddle"
+    assert by_id[card]["role"] == "node"          # scout_seed → generic
+
+
+def test_card_thread_excludes_bridge_edges():
+    rt = _ChatRT()
+    card = rt.graph.add_node("корень", node_type="baddle_response", embedding=[0.0])
+    u = rt.graph.add_node("ветка", node_type="user_message", embedding=[0.0])
+    bridge = rt.graph.add_node("мост", node_type="analogy_bridge", embedding=[0.0])
+    rt.graph.add_edge(card, u, "branched_from")        # thread edge
+    rt.graph.add_edge(card, bridge, "branched_from")   # bridge edge → excluded
+    ids = [n["id"] for n in chatmod.card_thread(rt, card)["nodes"]]
+    assert u in ids
+    assert bridge not in ids
+
+
+def test_card_thread_unknown_node_returns_none():
+    rt = _ChatRT()
+    assert chatmod.card_thread(rt, 999) is None

@@ -130,6 +130,21 @@
     </div>
   </div>
 
+  <!-- Тред (Slack-style) — ветвь графа: root → потомки по branched_from.
+       Открывается из 🧵-индикатора на карточке. -->
+  <div id="thread-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-settings-close></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>🧵 Тред <span class="muted" id="thread-meta-label" style="font-size:13px;font-weight:normal">ветвь графа</span></h2>
+        <button class="icon-btn" data-settings-close title="Close">✕</button>
+      </div>
+      <div class="settings-section">
+        <div id="thread-body" class="thread-body"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Кластер резонанса — всплывающий граф (Igor #5). Канвас + probe +
        diagnostic (collapsed). Узлы можно таскать (_wcDrag). -->
   <div id="wave-cluster-modal" class="modal modal-wide" hidden>
