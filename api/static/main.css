@@ -77,12 +77,19 @@ header {
   flex: none;
   cursor: pointer;
   overflow: visible;
+  position: relative;
+  z-index: 1;
+  transform-origin: top left;          /* grow down-right → stays on screen */
   filter: drop-shadow(0 0 9px rgba(34, 211, 238, 0.5));
-  transition: transform 0.3s ease, filter 0.3s ease;
+  transition: transform 0.25s ease, filter 0.25s ease;
 }
+/* Hover — enlarge the living avatar as an overlay above everything, so you can
+   watch it beat + breathe up close. Grows from its top-left corner; the same SVG
+   keeps animating (drawAvatar), just bigger. */
 .avatar-header:hover {
-  transform: scale(1.08);
-  filter: drop-shadow(0 0 15px rgba(34, 211, 238, 0.85));
+  transform: scale(3.4);
+  z-index: 200;
+  filter: drop-shadow(0 0 22px rgba(34, 211, 238, 0.9));
 }
 
 /* Substrate status area in header (Igor pt #3/#4) — named_state + окно
