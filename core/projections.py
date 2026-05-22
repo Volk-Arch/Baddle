@@ -39,6 +39,46 @@ def _near(x, target):
     return np.maximum(0.0, 1.0 - 2.0 * np.abs(np.asarray(x) - float(target)))
 
 
+# ── Named-state rules — one structured source ──────────────────────────────
+# Each named state = product of fuzzy factors over the 5 chem axes. Structured
+# (not inline products) so BOTH the membership AND the binding-constraint
+# attribution («не flow because NE off-target») derive from ONE definition —
+# no drift between «what the state is» and «what's limiting it».
+# chem axes: 0=gain(DA/drive) · 1=hyst(5HT/stability) · 2=aperture(NE/arousal)
+#            · 3=plasticity(ACh/learning) · 4=damping(GABA/recovery).
+# factor = (axis, mode, target): mode ∈ {"hi": x, "lo": 1−x, "near": _near(x,t)}.
+_AXIS_RU = {0: "DA", 1: "5HT", 2: "NE", 3: "ACh", 4: "GABA"}
+_WANT_RU = {"hi": "выше", "lo": "ниже", "near": "≈"}
+
+_STATE_RULES: dict[str, tuple[tuple[int, str, float | None], ...]] = {
+    # Engaged drive + learning, balanced arousal/stability
+    "flow":     ((0, "hi", None), (3, "hi", None), (2, "near", 0.6), (1, "near", 0.6)),
+    # Stability + rest, low arousal
+    "stable":   ((1, "hi", None), (4, "hi", None), (2, "lo", None)),
+    # High arousal, no brakes (low hyst), moderate plasticity
+    "focus":    ((2, "near", 0.85), (1, "lo", None), (3, "near", 0.4)),
+    # Learning, low arousal (wide cone), moderate drive
+    "explore":  ((3, "hi", None), (2, "lo", None), (0, "near", 0.6)),
+    # Extreme arousal + no inhibition (low damping AND low hyst)
+    "overload": ((2, "near", 1.0), (4, "lo", None), (1, "lo", None)),
+    # No drive, no arousal, no learning capacity
+    "apathy":   ((0, "lo", None), (2, "lo", None), (3, "lo", None)),
+    # Depleted but aroused — paradoxical, can't learn
+    "burnout":  ((0, "lo", None), (2, "hi", None), (3, "lo", None)),
+    # Max drive + max learning, narrow focus (low arousal)
+    "insight":  ((0, "hi", None), (3, "hi", None), (2, "lo", None)),
+}
+
+
+def _factor_value(x, mode: str, target):
+    """One fuzzy factor's membership ∈ [0, 1]. Vectorized (scalar or ndarray)."""
+    if mode == "hi":
+        return x
+    if mode == "lo":
+        return 1.0 - x
+    return _near(x, target)
+
+
 def _named_state_memberships(state):
     """Fuzzy memberships of each named state given current chem profile.
 
@@ -71,29 +111,13 @@ def _named_state_memberships(state):
     check P2 + spec sanity test.
     """
     chem = state.chem if hasattr(state, "chem") else np.asarray(state)
-    g = chem[..., 0]
-    h = chem[..., 1]
-    a = chem[..., 2]
-    p = chem[..., 3]
-    d = chem[..., 4]
-    raw = {
-        # Engaged drive + learning, balanced arousal/stability
-        "flow":     g * p * _near(a, 0.6) * _near(h, 0.6),
-        # Stability + rest, low arousal
-        "stable":   h * d * (1 - a),
-        # High arousal, no brakes (low hyst), moderate plasticity
-        "focus":    _near(a, 0.85) * (1 - h) * _near(p, 0.4),
-        # Learning, low arousal (wide cone), moderate drive
-        "explore":  p * (1 - a) * _near(g, 0.6),
-        # Extreme arousal + no inhibition (low damping AND low hyst)
-        "overload": _near(a, 1.0) * (1 - d) * (1 - h),
-        # No drive, no arousal, no learning capacity
-        "apathy":   (1 - g) * (1 - a) * (1 - p),
-        # Depleted but aroused — paradoxical, can't learn
-        "burnout":  (1 - g) * a * (1 - p),
-        # Max drive + max learning, narrow focus (low arousal)
-        "insight":  g * p * (1 - a),
-    }
+    raw = {}
+    for name, factors in _STATE_RULES.items():
+        m = None
+        for axis, mode, target in factors:
+            f = _factor_value(chem[..., axis], mode, target)
+            m = f if m is None else m * f
+        raw[name] = m
     # Scalar path: caller passed StateVector, expects dict of floats.
     if hasattr(state, "chem"):
         return {k: float(v) for k, v in raw.items()}
@@ -137,6 +161,86 @@ def named_state_proximities(state: StateVector) -> dict[str, float]:
     mem = _named_state_memberships(state)
     total = sum(mem.values()) or 1.0
     return {n: round(v / total, 4) for n, v in mem.items()}
+
+
+# Symmetric balance corridor [0.5, 2.0] in multiplicative space = ±ln2 in log.
+# `balance` is a product ratio, so «distance from healthy» belongs in log space:
+# ×k and ÷k are equal-magnitude excursions only after ln(). Shared by the
+# attribution decomposition AND the loop-engine homeostasis membership.
+BALANCE_LOG_CORRIDOR = math.log(2.0)
+
+
+def balance_log(state: StateVector) -> float:
+    """ln(balance) — symmetric around 0 (healthy balance = 1.0).
+
+    `balance` = `(DA·NE·ACh)/(5HT·GABA)` is a product ratio whose «distance from
+    healthy» is multiplicative: ×1.5 and ÷1.5 are equal-magnitude excursions, but
+    the linear value reads them as +0.5 vs −0.33. ln() makes them symmetric
+    (+0.405 vs −0.405) and additive over axes:
+    `+ln DA +ln NE +ln ACh −ln 5HT −ln GABA`. Each axis floored at 0.01 so the
+    log stays finite at the interior clip floor.
+    """
+    g, h, a, p, d = (max(float(v), 0.01) for v in state.chem)
+    return math.log(g) + math.log(a) + math.log(p) - math.log(h) - math.log(d)
+
+
+def balance_contributions(state: StateVector) -> dict:
+    """Per-axis signed contribution to ln(balance) — «кто вносит вклад».
+
+    The additive log decomposition: each axis's term pushes balance up (+) or
+    down (−); they sum к `balance_log`. The dominant driver = the axis whose
+    term most strongly pushes balance in its CURRENT deviation direction (the
+    «guilty» axis — e.g. balance↓ из-за ACh). `band` reads the symmetric
+    corridor [0.5, 2.0]: норма inside, спад below, перегрев above.
+    """
+    g, h, a, p, d = (max(float(v), 0.01) for v in state.chem)
+    terms = {
+        "DA": math.log(g), "NE": math.log(a), "ACh": math.log(p),
+        "5HT": -math.log(h), "GABA": -math.log(d),
+    }
+    values = {"DA": g, "NE": a, "ACh": p, "5HT": h, "GABA": d}
+    bl = sum(terms.values())
+    band = (
+        "перегрев" if bl > BALANCE_LOG_CORRIDOR
+        else "спад" if bl < -BALANCE_LOG_CORRIDOR
+        else "норма"
+    )
+    direction = 1.0 if bl >= 0 else -1.0
+    axis, term = max(terms.items(), key=lambda kv: direction * kv[1])
+    return {
+        "balance_log": round(bl, 4),
+        "terms": {k: round(v, 4) for k, v in terms.items()},
+        "dominant_axis": axis,
+        "dominant_term": round(term, 4),
+        "dominant_value": round(values[axis], 3),
+        "direction": "up" if bl >= 0 else "down",
+        "band": band,
+    }
+
+
+def named_state_binding(state: StateVector, name: str | None = None) -> dict:
+    """The binding constraint on a named state — its smallest fuzzy factor.
+
+    Each named state's membership is a product of fuzzy factors (`_STATE_RULES`);
+    the smallest factor is what most limits it — «не flow because NE off-target».
+    Returns which axis binds + what it wants (выше / ниже / ≈target). `name`
+    defaults к the current argmax `named_state`.
+    """
+    if name not in _STATE_RULES:
+        name = named_state(state)
+    chem = state.chem
+    evaluated = [
+        (float(_factor_value(float(chem[axis]), mode, target)), axis, mode, target)
+        for axis, mode, target in _STATE_RULES[name]
+    ]
+    val, axis, mode, target = min(evaluated, key=lambda e: e[0])
+    want = _WANT_RU[mode] + (f"{target}" if mode == "near" else "")
+    return {
+        "state": name,
+        "axis": _AXIS_RU[axis],
+        "factor": round(val, 3),
+        "want": want,
+    }
 
 
 _ACTIVITY_BASELINE_SUM = 5 * 0.5         # 5 chem axes × baseline midpoint

@@ -37,12 +37,14 @@ from core.projections import (
     activity_zone_rich,
     aperture_radians,
     balance,
+    balance_contributions,
     dmn_tpn_scale,
     dopamine_serotonin_profile,
     engagement_scale,
     focus_scale,
     frequency_proximities,
     frequency_regime,
+    named_state_binding,
     posterior_confidence,
     q_factor,
     russell_emotion,
@@ -140,6 +142,22 @@ def _named(rt: "Runtime", ctx: dict) -> dict:
         "horizon_state": rt._current_horizon_state(),
         "aperture_radians": aperture_radians(rt.loop.state),
         "q_factor": ctx["q_factor"],
+    }
+
+
+def _attribution(rt: "Runtime", ctx: dict) -> dict:
+    """Contribution attribution — «кто вносит вклад». The dominant driver of
+    `balance` (additive log decomposition → the «guilty» axis) + the binding
+    constraint on the current named_state (its smallest fuzzy factor). All from
+    the real formulas (core/projections), no magic. Feeds the «Влияние» panel +
+    the quiet header readout. Decomposes against the smoothed named_state the UI
+    shows, so the explanation matches the label."""
+    st = rt.loop.state
+    return {
+        "attribution": {
+            "balance": balance_contributions(st),
+            "named_state": named_state_binding(st, rt._smoothed_named_state()),
+        },
     }
 
 
@@ -610,6 +628,7 @@ def _text_encoder(rt: "Runtime", ctx: dict) -> dict:
 DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _kinematic,
     _named,
+    _attribution,
     _capacity,
     _frequency,
     _precision_map,

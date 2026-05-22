@@ -26,6 +26,7 @@ import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
+from core.projections import BALANCE_LOG_CORRIDOR
 from core.suppression_posterior import CLT_MIN_EVIDENCE
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -54,6 +55,18 @@ def _near(x: float, target: float) -> float:
     return max(0.0, 1.0 - 2.0 * abs(float(x) - float(target)))
 
 
+def _near_balance_log(balance_log_val: float) -> float:
+    """Homeostasis membership for `balance`, compared in LOG space ∈ [0, 1].
+
+    `balance` is a product ratio `(DA·NE·ACh)/(5HT·GABA)`, so «near healthy 1.0»
+    belongs in log space: the old `_near(balance, 1.0)` (linear corridor [0.5, 1.5])
+    scored multiplicatively-equal excursions unequally (×1.5 → 0 but ÷1.5 → 0.33).
+    `_near` on `ln(balance)` is symmetric — reaches 0 at the corridor edge
+    balance∈{0.5, 2.0} (±ln2). See core.projections.balance_log.
+    """
+    return max(0.0, 1.0 - abs(float(balance_log_val)) / BALANCE_LOG_CORRIDOR)
+
+
 # ── Substrate read — gather signals для loop activations ───────────────
 
 
@@ -65,7 +78,7 @@ def _read_substrate(rt: "Runtime") -> dict[str, float]:
     named_state_proximities / balance / sync_error proxy).
     """
     from core.projections import (
-        balance, named_state_proximities, frequency_proximities,
+        balance, balance_log, named_state_proximities, frequency_proximities,
     )
 
     posteriors = rt.substrate.posteriors
@@ -126,6 +139,7 @@ def _read_substrate(rt: "Runtime") -> dict[str, float]:
         "ns_burnout": ns_burnout, "ns_apathy": ns_apathy,
         "sync_err": sync_err,
         "balance": float(balance(rt.loop.state)),
+        "balance_log": float(balance_log(rt.loop.state)),
     }
 
 
@@ -176,7 +190,7 @@ def _activate_b1_homeostasis(s: dict) -> float:
     moderately active, fallback когда other loops don't dominate.
     """
     factors = [
-        _near(s["balance"], 1.0),
+        _near_balance_log(s["balance_log"]),
         1.0 - s["capacity_pressure"],
         1.0 - s["sync_err"],
         _near(s["agency"], 0.5),
@@ -195,7 +209,7 @@ def _activate_b3_recovery(s: dict) -> float:
     factors = [
         s["capacity_pressure"],
         (s["burnout"] + s["ns_burnout"] + s["ns_apathy"]) / 3.0,
-        1.0 - _near(s["balance"], 1.0),
+        1.0 - _near_balance_log(s["balance_log"]),
         1.0 - s["drive"],
         s["ns_burnout"],  # weight burnout-region recognition explicitly
     ]
