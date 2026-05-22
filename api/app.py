@@ -2905,6 +2905,32 @@ def api_debug_fire_bridge():
     })
 
 
+@app.route("/api/debug/fire_capacity_forecast", methods=["POST"])
+def api_debug_fire_capacity_forecast():
+    """Diagnostic — run the capacity forecast over a (rising) contour history and
+    report the early warning. Optional `cogload` = a list of samples; default is a
+    synthetic rising series (current below threshold, heading over). Emits the
+    `capacity_forecast` event so the observe-only surface can be checked."""
+    from process.capacity_forecast import forecast_capacity
+    rt = get_runtime()
+    d = request.get_json(silent=True) or {}
+    series = d.get("cogload") or [
+        0.30, 0.33, 0.37, 0.41, 0.45, 0.49, 0.52, 0.55, 0.57, 0.58,
+    ]
+    history = [
+        {"phys": 0.2, "affect": 0.2, "cogload": float(v)} for v in series
+    ]
+    warns = forecast_capacity(history)
+    if warns:
+        try:
+            rt._emit_event("capacity_forecast", {
+                **warns[0], "horizon": 30, "all": warns, "debug": True,
+            })
+        except Exception:
+            pass
+    return jsonify({"ok": True, "fired": bool(warns), "warnings": warns})
+
+
 @app.route("/api/debug/last_llm_prompt", methods=["GET"])
 def api_debug_last_llm_prompt():
     """Diagnostic — last LLM system prompt + RAG/wave-line counts.

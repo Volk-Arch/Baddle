@@ -933,6 +933,15 @@ class Runtime:
                     self._sample_daily_chem()
                 except Exception:
                     pass
+            # Capacity forecast (observe-only) — anticipatory overload warning
+            # over the user's capacity contours. Self-gated to a coarse interval;
+            # emits a capacity_forecast event, takes no action (reactive path
+            # stays). См. process/capacity_forecast.py.
+            try:
+                from process.capacity_forecast import maybe_forecast_capacity
+                maybe_forecast_capacity(self)
+            except Exception:
+                pass
             # Layer 3 valence bias modulation от goals state (paradigm
             # decision #3 V1 goal/task port — substrate's autonomous mood
             # drifts с backlog pressure / deadline urgency / recent lifts).
