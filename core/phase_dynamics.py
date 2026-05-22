@@ -170,6 +170,69 @@ def is_divergence_stuck(
     return (sum(recent) / len(recent)) < floor
 
 
+# Anticipatory divergence — fire the convergence escape BEFORE the full window
+# confirms stuck («не давать скатиться»). Shorter fit window + a forward
+# projection: only a steep enough decline reaches the floor within the horizon.
+_DIVERGENCE_APPROACH_WINDOW = 10   # recent samples for the trend fit (~2s @ 5Hz)
+_DIVERGENCE_APPROACH_HORIZON = 8   # samples projected ahead (~1.6s @ 5Hz)
+
+
+def is_divergence_approaching(
+    coh_history,
+    window: int = _DIVERGENCE_APPROACH_WINDOW,
+    horizon: int = _DIVERGENCE_APPROACH_HORIZON,
+    floor: float = _DIVERGENCE_COH_FLOOR,
+    min_samples: int = _DIVERGENCE_APPROACH_WINDOW,
+) -> bool:
+    """True iff coherence is TRENDING toward the floor — a least-squares slope
+    over the recent window projects it below `floor` within `horizon`, while it's
+    still ABOVE the floor (not already stuck — `is_divergence_stuck` covers that).
+
+    Anticipatory sibling of `is_divergence_stuck`: the reactive detector waits for
+    the whole window to average below the floor; this catches a steep slide earlier
+    so the existing `converge_K` fires before the cone collapses to chaos. The
+    forward projection keeps it robust to noise — sensitivity scales with proximity
+    to the floor: a shallow dip from high coherence won't reach the floor in
+    `horizon`, only a genuinely steep decline (or one already near the floor) does.
+    """
+    if not coh_history:
+        return False
+    recent = list(coh_history)[-window:]
+    if len(recent) < min_samples:
+        return False
+    cur = recent[-1]
+    if cur < floor:
+        return False                       # already below → reactive path owns it
+    slope = float(
+        np.polyfit(np.arange(len(recent)), np.asarray(recent, dtype=float), 1)[0]
+    )
+    if slope >= 0.0:
+        return False                       # not declining
+    return (cur + slope * horizon) < floor
+
+
+def converge_reason(
+    coh_history,
+    ts: float,
+    last_converge_ts: float,
+    cooldown: float,
+) -> str | None:
+    """Decide whether — and why — to fire `converge_K` this tick.
+
+    Returns "stuck" (reactive — coherence already low all window) or "approaching"
+    (anticipatory — trending toward the floor, fire the same escape earlier so it
+    doesn't slide there), else None. Stuck takes precedence. ONE cooldown covers
+    both, so an early anticipatory fire doesn't immediately re-fire reactively
+    (converge_K is cumulative; _adaptive_sigma_phase loosens any over-lock)."""
+    if ts - last_converge_ts < cooldown:
+        return None
+    if is_divergence_stuck(coh_history):
+        return "stuck"
+    if is_divergence_approaching(coh_history):
+        return "approaching"
+    return None
+
+
 def distinctness(phases: np.ndarray) -> float:
     """Mean off-diagonal sin²(phase_j - phase_i) — V1 RelationalResonator metric.
 

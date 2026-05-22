@@ -1058,26 +1058,34 @@ class Runtime:
                 # Episodic log — substrate took an action this tick
                 self._record_action(f"intervention:{sig.kind}")
 
-            # Divergence-stuck → force convergence (symmetric to the G8 novelty
-            # noise): coherence stayed low, the cone won't collapse → tighten
-            # Kuramoto coupling so phases pull together. Own cooldown; pairs
-            # homeostatically with _adaptive_sigma_phase (loosens an over-lock).
+            # Divergence → force convergence (symmetric to the G8 novelty noise):
+            # the cone won't collapse → tighten Kuramoto coupling so phases pull
+            # together. Own cooldown; pairs homeostatically with
+            # _adaptive_sigma_phase (loosens an over-lock). Two triggers:
+            # `is_divergence_stuck` (reactive — already low all window) AND
+            # `is_divergence_approaching` (anticipatory — coherence trending toward
+            # the floor, fire the SAME escape earlier so it doesn't slide there).
             try:
-                from core.phase_dynamics import is_divergence_stuck
-                if (self.loop.ts - self._last_converge_ts
-                        >= self.converge_cooldown_seconds
-                        and is_divergence_stuck(
-                            self.substrate.wave_observer._coh_history)):
+                from core.phase_dynamics import converge_reason
+                reason = converge_reason(
+                    self.substrate.wave_observer._coh_history,
+                    self.loop.ts, self._last_converge_ts,
+                    self.converge_cooldown_seconds,
+                )
+                if reason:
                     self.substrate.phase_dynamics.converge_K()
                     self._last_converge_ts = self.loop.ts
                     # Record as a substrate self-intervention (sibling of G8
                     # novelty) so it surfaces in the thinking-stream feed.
+                    # reason = "stuck" (reactive) | "approaching" (anticipatory).
                     self._recent_interventions.append({
                         "ts": self.loop.ts, "kind": "converge",
-                        "urgency": 0.0, "source": "substrate",
+                        "urgency": 0.0, "source": "substrate", "reason": reason,
                     })
                     self._record_action("intervention:converge")
-                    self._emit_event("converge", {"loop_ts": float(self.loop.ts)})
+                    self._emit_event("converge", {
+                        "loop_ts": float(self.loop.ts), "reason": reason,
+                    })
             except Exception:
                 pass
 
