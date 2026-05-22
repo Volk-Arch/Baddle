@@ -858,6 +858,27 @@ function renderChips(s) {
   }
 }
 
+// Sync the avatar-legend swatches to the avatar's LIVE colors (named_state hue /
+// valence drive core·ring·halo·heart; cortical dots are E cyan / I coral) so the
+// legend matches what's actually on screen. Cheap; called per poll.
+function _syncLegendColors() {
+  const legend = document.querySelector('.avatar-legend');
+  if (!legend) return;
+  const keys = legend.querySelectorAll('.al-key');
+  if (keys.length < 5) return;
+  const sc = id => { const el = document.getElementById(id); return (el && el.style.color) || ''; };
+  const heartEl = document.getElementById('avatar-heart');
+  const dotEl = document.querySelector('#avatar-cortical-dots circle');
+  const cols = [
+    sc('avatar-core'),                                   // ядро
+    sc('avatar-breath-ring'),                            // кольцо
+    heartEl ? (heartEl.getAttribute('fill') || '') : '', // сердце
+    sc('avatar-halo'),                                   // гало
+    dotEl ? (dotEl.getAttribute('fill') || '') : '',     // точки
+  ];
+  keys.forEach((k, i) => { if (cols[i]) k.style.color = cols[i]; });
+}
+
 function renderState(s) {
   // Phase-space trajectory accumulation — every state poll feeds projection
   // (cheap no-op when basis not yet fetched / no chem field).
@@ -873,6 +894,7 @@ function renderState(s) {
   updateAvatarTargets(s);
   renderChips(s);
   updateThreadStatus(s);
+  _syncLegendColors();
   renderGoalsCapacityStrip(s);
   renderMetricsTree(s);
   renderInfluence(s);
@@ -1254,12 +1276,15 @@ function drawAvatar(elapsed) {
   halo.style.color = color;
   halo.setAttribute('opacity', (0.45 + 0.25 * Math.sin(breathPhase * 0.5)).toFixed(2));
 
-  // Breath ring expands & contracts с breath (mini-strip avatar — bigger
-  // baseline + thicker stroke = «пульсирующее сердце» feel)
-  breathRing.setAttribute('r', (58 + breathPulse * 10).toFixed(1));
+  // Breath ring — the visible «breathing line»: a DEEP, clear expand/contract
+  // (deeper during the pacer). breathOsc ∈ [−1,1]; inhale = wider + brighter.
+  const breathOsc = Math.sin(breathPhase);
+  const breathAmp = _breathPacer ? 17 : 12;          // radius swing ~24px / ~34px paced
+  breathRing.setAttribute('r', (60 + breathOsc * breathAmp).toFixed(1));
   breathRing.style.color = color;
   const dampen = chem[4] || 0.5;
-  breathRing.setAttribute('opacity', (0.4 + (1 - dampen) * 0.45).toFixed(2));
+  const breathGlow = 0.42 + (0.5 + 0.5 * breathOsc) * (0.35 + (1 - dampen) * 0.18);
+  breathRing.setAttribute('opacity', Math.min(0.95, breathGlow).toFixed(2));
 
   // Core — pulse with hr phase (body[1]) at the living heart rate.
   const hrPhase = body[1] + avatarAnim.hrPhaseAcc;
