@@ -73,53 +73,23 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **Метрики baddle** - Дать возможность Baddle самому отвечать на вопросы про свои состояния
 
-- [ ] **Biological time + two-way entrainment** (needs-design; think-through with
-      Igor done — captured below). **Через-линия:** baddle's «time» becomes
-      physiological + the body-resonance loop closes with the user — distinct
-      rhythms (heart · breath · thought) + Kuramoto entrainment both ways. The most
-      «alive» move + a signature demo.
-      **Build ON (exists, don't reinvent):** body phases (breath/hr/typing —
-      intrinsic Kuramoto + OPTIONAL HRV injection) · TimeWaves (circ/ultra/infra) ·
-      `hrv_sim` + Polar BLE (`[-]` deferred, hardware) · `breathing-mode.md` spec ·
-      the avatar's narrow/expand cycle (already half a pulse) · cortical (ms) vs
-      chem (min) timescales already distinct.
-      **Design (converged):**
-      - **Intrinsic-first.** baddle's OWN heart (`body[1]`) + breath (`body[0]`)
-        oscillators, frequency modulated by arousal/chem (aroused → faster, calm →
-        slower = a living heart). Autonomous — runs without the user
-        (continuous-existence invariant; user = vector, not source). hr_phase is
-        already intrinsic; Polar is only an optional injection.
-      - **Expressed via the avatar** — drive the narrow/expand cycle from body
-        phases: beat ← hr-oscillator, slow expand/contract ← breath. The substrate
-        literally beats + breathes on screen.
-      - **Expose state at biological cadence, not the raw tick** (smooth outward) —
-        fixes «состояние меняется слишком быстро».
-      - **Thought rhythm ≠ breath rhythm** — cognition keeps its own cadence.
-      - **S/PS (симпатика/парасимпатика) = a PROJECTION** (named-state-like) from
-        HRV + chem (loop_engine R2_Stress vs B3_Recovery already encode the
-        duality), NOT a new axis (anti-bloat).
-      - **Entrainment, optional, never required:** Polar HR in → Kuramoto pulls
-        baddle's pulse toward the user's (avatar visibly syncs); breath pacer out →
-        user entrains to baddle's visible breath (coherence breathing).
-      **Gotchas (the «подумать»):**
-      - **TICK ≠ HEARTBEAT.** The numerical tick (5Hz) is the SDE integration step —
-        keep it regular (stability). Drive the EXPRESSED pulse from the hr
-        oscillator; do NOT pace integration by the heartbeat (breaks the math).
-      - **BP sensor gap.** «систолическое × пульс / 100» (rate-pressure product)
-        needs blood pressure Polar doesn't give → use HRV instead (low HRV =
-        sympathetic load = better overload proxy) → feed it into the
-        predictive-capacity candidate above, not a BP formula.
-      **Hardware split:**
-      - **Now (no hardware):** intrinsic hr/breath → avatar pulse+breath ·
-        arousal→frequency modulation · expose-state-at-bio-cadence · thought≠breath ·
-        breath pacer (baddle→user) · S/PS readout.
-      - **Gated on real Polar (deferred):** user HR → baddle entrainment · HRV-driven
-        overload.
+- [ ] **Biological time + two-way entrainment** — **core ✅ DONE (2026-05-22):**
+      the avatar beats + breathes at the substrate's chem-modulated rate.
+      `core/projections.bio_rhythm` (heart/breath rate — arousal NE faster, recovery
+      GABA slows; ~56 calm … ~112 aroused bpm) · `autonomic_tone` (симпатика↔
+      парасимпатика lean — a projection of NE vs GABA, no new axis) · `_bio` snapshot
+      domain → `s.bio` · avatar pulses at `s.bio.*_hz` (phase accumulated per frame,
+      anchored on the real body phase, no jump on rate change) · Wave-tab readout
+      (сердце · дыхание · ВНС). **EXPRESSED rate only — SDE/body integration
+      untouched (gotcha: tick ≠ heartbeat).**
+      **Remaining (buildable, no hardware):** expose-state-at-bio-cadence (smooth
+      «состояние меняется слишком быстро») · breath pacer (baddle→user, coherence
+      breathing) · thought rhythm ≠ breath rhythm.
+      **Deferred (Polar hardware):** user HR → baddle entrainment (Kuramoto pulls
+      baddle's pulse toward the user's) · HRV-driven overload (low HRV = sympathetic
+      load → feed the capacity predictor; BP rate-pressure-product not available).
       **Why:** closes the bodily resonance loop — ты дышишь с ним, он бьётся с тобой
-      (Kuramoto between two organisms) = signature demo + makes baddle feel ALIVE
-      (biological time, not a fast machine clock) + measurable (HRV coherence
-      before/after = validation, prime directive). The buildable-now core is
-      hardware-independent.
+      = signature demo + makes baddle feel ALIVE (biological time, not a machine clock).
 
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
