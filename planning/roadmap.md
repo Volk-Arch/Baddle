@@ -89,11 +89,19 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
         history → linear projection → warn when a rising contour reaches the
         threshold within horizon while still below it. `maybe_forecast_capacity`
         samples coarsely (~60s) + emits a `capacity_forecast` event in the tick;
-        `/api/debug/fire_capacity_forecast` to verify. **Remaining:** wire the
-        warning to voice/action (assertiveness-gated — surface it / let
-        `maybe_act_for_user` act on the trajectory, not just the peak); when real
-        Polar lands, feed HRV-derived capacity. (Reactive `maybe_act_for_user`
-        path stays as-is for now.)
+        `/api/debug/fire_capacity_forecast` to verify. **Header chip DONE** —
+        the substrate-bar shows «◊ к пределу: [contour] ~Nм» when a contour heads
+        to overload (state_snapshot.capacity_forecast → `_renderCapacityForecast`,
+        urgency-colored, hidden otherwise; live status decoupled from the emit
+        cooldown). **Remaining — reaction model** (assertiveness-gated, LIGHTER
+        than the reactive peak — it's «heading toward», not «there»):
+        (1) **behavioral ease-off** = anticipatory «slow down WITH you» — feed the
+        forecast into the existing user-burnout→`_idle_multiplier` empathy so
+        baddle holds back pings / softens tone BEFORE the crash (the paradigm-native
+        core, NOT a nag); (2) **voice** (speak+) — a gentle in-feed note FROM chem
+        state; (3) **action** (argue) — stage a rest-draft EARLY (before
+        `maybe_act_for_user`'s on-peak). silent → chip only. When real Polar lands,
+        feed HRV-derived capacity. (Reactive `maybe_act_for_user` stays as-is.)
       - **Зачем / приоритет:** оба «делают восприятие честнее» (balance = self-read,
         capacity = user-read). **Предиктор — ✅ DONE** (observe-only) — упреждение
         вместо реакции, ядро companion-тезиса. **Следующий — balance-log** (тише):
