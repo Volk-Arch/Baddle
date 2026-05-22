@@ -151,25 +151,56 @@ function _relTime(ts) {
   return `${Math.round(ds / 3600)} ч назад`;
 }
 
-function _renderChangeWindow() {
-  const el = document.getElementById('strip-changes');
+// Header «движение» line — folds the last change + what drives balance
+// (attribution) + where capacity heads (forecast) into ONE quiet telemetry row
+// (was 3 stacked chips → «свалка»). Segments appear only when relevant,
+// dot-separated; color only where urgent. Subordinate to the state pill +
+// listening above (living-organism vocab, not a metrics pile).
+function _renderMotionLine(s) {
+  const el = document.getElementById('header-motion');
   if (!el) return;
-  // Inline (Igor pt #3): latest change only, рядом с named_state.
-  let html;
-  if (!_changeLog.length) {
-    html = '<span class="strip-change-empty">всё ровно</span>';
-  } else {
+  const parts = [];
+
+  // 1) последняя смена — latest transition (state / regime / energy / capacity).
+  if (_changeLog.length) {
     const c = _changeLog[0];
-    html =
-      `<span class="strip-change strip-change-${c.tone || 'neutral'}">` +
-        `<span class="strip-change-arrow">→</span>` +
-        `<span class="strip-change-text">${escapeHtml(c.text)}</span>` +
-        `<span class="strip-change-time">${escapeHtml(_relTime(c.ts))}</span>` +
-      `</span>`;
+    parts.push(
+      `<span class="motion-seg motion-${c.tone || 'neutral'}">` +
+        `<span class="motion-arrow">→</span>${escapeHtml(c.text)}` +
+        `<span class="motion-time">${escapeHtml(_relTime(c.ts))}</span>` +
+      `</span>`,
+    );
   }
-  // Guard against re-render churn (Igor pt #4 «постоянно мигает»):
-  // _renderChangeWindow runs every poll; rebuild DOM only when content actually
-  // changes (incl. relative-time tick), so the entrance never replays.
+
+  // 2) что ведёт баланс — attribution, only out of the corridor (else quiet).
+  const ab = s && (s.attribution || {}).balance;
+  if (ab && ab.dominant_axis && ab.band !== 'норма') {
+    const arrow = (+ab.dominant_value >= 0.5) ? '↑' : '↓';
+    const tone = ab.band === 'спад' ? 'bad' : 'warn';
+    parts.push(
+      `<span class="motion-seg motion-${tone}">ведёт ${escapeHtml(ab.dominant_axis)}${arrow}` +
+      ` <span class="motion-sub">${escapeHtml(ab.band)}</span></span>`,
+    );
+  }
+
+  // 3) куда идёт ёмкость — forecast, only when a contour heads into overload.
+  const f = s && s.capacity_forecast;
+  if (f && f.contour) {
+    const RU = {phys: 'тело', affect: 'настрой', cogload: 'когнагрузка'};
+    const n = f.samples_to_overload;
+    const mins = (n != null) ? Math.max(1, Math.round(n)) : null;
+    const tone = (mins != null && mins <= 5) ? 'bad' : 'warn';
+    parts.push(
+      `<span class="motion-seg motion-${tone}">к пределу ${escapeHtml(RU[f.contour] || f.contour)}` +
+      `${mins != null ? ` ~${mins}м` : ''}</span>`,
+    );
+  }
+
+  const html = parts.length
+    ? parts.join('<span class="motion-dot">·</span>')
+    : '<span class="motion-empty">всё ровно</span>';
+  // Churn guard (Igor «постоянно мигает»): rebuild only when content changes
+  // (incl. relative-time tick) so the line never flickers on every poll.
   if (el._lastHtml === html) return;
   el._lastHtml = html;
   el.innerHTML = html;
@@ -218,26 +249,11 @@ function updateThreadStatus(s) {
   metaEl.textContent = meta;
   metaEl.className = 'strip-meta' + (cls ? ' ' + cls : '');
 
-  // Change-window — substrate's recent transitions / swings (replaces the
-  // strip's scattered chip-numbers; full metrics live in Metrics tab).
+  // Motion line — last change + what drives balance + where capacity heads,
+  // folded into ONE quiet telemetry row (was 3 stacked chips). Full metrics
+  // live in the Metrics tab; here it's the substrate's «becoming» glance.
   _detectChanges(s);
-  _renderChangeWindow();
-  _renderCapacityForecast(s);
-}
-
-// Anticipatory overload forecast (observe-only) — header chip. Shows when a
-// capacity contour is heading into overload; hidden otherwise. Sooner = redder.
-function _renderCapacityForecast(s) {
-  const el = document.getElementById('capacity-forecast-chip');
-  if (!el) return;
-  const f = s && s.capacity_forecast;
-  if (!f || !f.contour) { el.setAttribute('hidden', ''); el.textContent = ''; return; }
-  const RU = {phys: 'тело', affect: 'настрой', cogload: 'когнагрузка'};
-  const n = f.samples_to_overload;
-  const mins = (n != null) ? Math.max(1, Math.round(n)) : null;
-  el.textContent = `◊ к пределу: ${RU[f.contour] || f.contour}${mins != null ? ` ~${mins}м` : ''}`;
-  el.style.color = (mins != null && mins <= 5) ? '#f87171' : '#fbbf24';
-  el.removeAttribute('hidden');
+  _renderMotionLine(s);
 }
 let currentTab = 'assistant';
 let goalsCache = [];
@@ -2605,40 +2621,9 @@ function renderMetricsTree(s) {
 // магических чисел. chem[i] ↔ нейромедиатор (RGK spec, core/projections.py):
 //   chem[0]=DA(gain) · chem[1]=5HT(hyst) · chem[2]=NE(aperture) ·
 //   chem[3]=ACh(plast) · chem[4]=GABA(damping).
-//   balance = (DA·NE·ACh)/(5HT·GABA). named_state — fuzzy rules над chem.
-
-// Какие оси гонят balance из коридора [0.5, 1.5].
-function _balanceDriver(chem) {
-  if (!Array.isArray(chem) || chem.length < 5) return '';
-  const [da, _5ht, ne, ach, gaba] = chem;
-  const bal = (da * ne * ach) / Math.max(_5ht * gaba, 0.01);
-  const num = [['DA', da], ['NE', ne], ['ACh', ach]];   // высоко → balance вверх
-  const den = [['5HT', _5ht], ['GABA', gaba]];          // низко → balance вверх
-  if (bal > 1.5) {
-    const hiNum = num.slice().sort((a, b) => b[1] - a[1])[0];
-    const loDen = den.slice().sort((a, b) => a[1] - b[1])[0];
-    return `${hiNum[0]}↑ · ${loDen[0]}↓`;
-  }
-  if (bal < 0.5) {
-    const loNum = num.slice().sort((a, b) => a[1] - b[1])[0];
-    const hiDen = den.slice().sort((a, b) => b[1] - a[1])[0];
-    return `${loNum[0]}↓ · ${hiDen[0]}↑`;
-  }
-  return 'в коридоре';
-}
-
-// Chem drivers per named_state — прямо из fuzzy-правил membership
-// (core/projections.py named_state_proximities).
-const _STATE_DRIVER_RU = {
-  flow: 'DA·ACh при среднем NE/5HT',
-  stable: '5HT·GABA · низкий NE',
-  focus: 'NE↑ · 5HT↓',
-  explore: 'ACh↑ · NE↓',
-  overload: 'NE↑ · GABA↓ · 5HT↓',
-  apathy: 'DA↓ · NE↓ · ACh↓',
-  burnout: 'DA↓ · NE↑ · ACh↓',
-  insight: 'DA↑ · ACh↑ · NE↓',
-};
+// «Кто вносит вклад» (balance log-decomposition + named_state binding factor)
+// считается в Python — core/projections.balance_contributions / named_state_binding,
+// surfaced как s.attribution. JS только рисует — формула живёт в одном месте.
 
 // Доминирующий контур ёмкости + его настоящий драйвер. NB: energy НЕ входит
 // в capacity напрямую (модулирует baseline chem) — не фейкаем эту связь.
@@ -2670,17 +2655,31 @@ function renderInfluence(s) {
   const chem = s.chem || [];
   const hasChem = Array.isArray(chem) && chem.length >= 5;
   const bal = hasChem ? (chem[0] * chem[2] * chem[3]) / Math.max(chem[1] * chem[4], 0.01) : null;
-  const balBand = bal == null ? '' : bal < 0.5 ? 'спад' : bal > 1.5 ? 'перегрев' : 'норма';
   const ns = s.named_state || '—';
   const cap = s.capacity_pressure || {};
+  // «Кто вносит вклад» — derived in Python (s.attribution), see core/projections.
+  const ab = (s.attribution || {}).balance || {};
+  const an = (s.attribution || {}).named_state || {};
+
+  // balance driver: log-symmetric band; out-of-corridor names the «guilty» axis.
+  const balBand = ab.band || (bal == null ? '' : bal < 0.5 ? 'спад' : bal > 1.5 ? 'перегрев' : 'норма');
+  let balDriver = 'в коридоре';
+  if (ab.dominant_axis && balBand !== 'норма') {
+    const arrow = (+ab.dominant_value >= 0.5) ? '↑' : '↓';
+    balDriver = `${ab.dominant_axis}${arrow} ${(+ab.dominant_value).toFixed(2)}`;
+  }
+  // named_state driver: the binding constraint = its smallest fuzzy factor.
+  const stateDriver = an.axis
+    ? `${an.axis} ${(+an.factor).toFixed(2)} · хочет ${an.want}`
+    : '—';
 
   const _now = (metric, driver) =>
     `<div class="infl-row"><span class="infl-metric">${metric}</span>` +
     `<span class="infl-arrow">←</span>` +
     `<span class="infl-driver">${escapeHtml(driver || '—')}</span></div>`;
   const nowRows =
-    (bal != null ? _now(`баланс ${bal > 99 ? '>99' : bal.toFixed(2)} <span class="muted">(${balBand})</span>`, _balanceDriver(chem)) : '') +
-    _now(`состояние ${escapeHtml(NAMED_STATE_RU[ns] || ns)}`, _STATE_DRIVER_RU[ns]) +
+    (bal != null ? _now(`баланс ${bal > 99 ? '>99' : bal.toFixed(2)} <span class="muted">(${balBand})</span>`, balDriver) : '') +
+    _now(`состояние ${escapeHtml(NAMED_STATE_RU[ns] || ns)}`, stateDriver) +
     _now('ёмкость', _capacityDriver(cap));
 
   const cpl = (s.autonomous_life || {}).couplings || {};

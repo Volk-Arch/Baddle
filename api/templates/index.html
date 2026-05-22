@@ -40,21 +40,19 @@
         <span id="state-label" class="brand-state">—</span>
       </div>
     </div>
-    <!-- Substrate status (Igor pt #3/#4) — named_state + окно изменений +
-         listening, перенесены из strip-блока в header. -->
+    <!-- Substrate status — two calm tiers, not a chip pile (living organism):
+         1) «сейчас» = state pill + listening · 2) «движение» = one quiet line
+         folding last-change + what drives balance + where capacity heads. -->
     <div class="header-substrate">
-      <!-- named_state + последняя смена состояния в одной строке (Igor pt #2/#3).
-           Эмодзи-значок убран. -->
+      <!-- «сейчас» — what the substrate IS + that it's present/listening. -->
       <div class="header-state-row">
         <span id="strip-state-name" class="strip-state-name" title="named_state — доминирующее fuzzy-настроение substrate">—</span>
-        <span id="strip-changes" class="strip-changes-inline" aria-live="polite" title="последняя смена состояния / значимый сдвиг"></span>
+        <div id="strip-meta" class="strip-meta" title="голос substrate — convergence / recall / posture">◊ listening</div>
       </div>
-      <div id="strip-meta" class="strip-meta" title="голос substrate — convergence / recall / posture">◊ listening</div>
-      <!-- Anticipatory overload forecast (observe-only) — appears when a capacity
-           contour is heading into overload; hidden otherwise. -->
-      <div id="capacity-forecast-chip" class="capacity-forecast-chip" hidden
-           title="предиктор перегрузки — приближение к пределу по контуру"
-           style="font-size:11px;margin-top:3px;letter-spacing:0.02em"></div>
+      <!-- «движение» — последняя смена · что ведёт баланс · куда идёт ёмкость,
+           в одну тихую строку (сегменты появляются по условию, цвет — где важно). -->
+      <div id="header-motion" class="header-motion" aria-live="polite"
+           title="движение substrate — последняя смена · что ведёт баланс · куда идёт ёмкость"></div>
     </div>
   </header>
 

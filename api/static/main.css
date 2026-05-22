@@ -97,12 +97,10 @@ header {
 }
 .header-substrate .header-state-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 10px;
 }
-.header-substrate .strip-state-emoji { font-size: 16px; line-height: 1; }
-.header-substrate .strip-changes { margin: 1px 0; }
 /* Listening — аккуратный pill-индикатор присутствия (Igor «получше»).
    Статичный (без infinite-анимации — она роняет screenshot-rasterizer);
    живость даёт avatar + смена текста (converging/recall). Цвет текста — от
@@ -111,14 +109,15 @@ header {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  align-self: flex-start;
-  font-size: 11px;
+  align-self: center;
+  font-size: 12px;
   font-style: normal;
-  letter-spacing: 0.3px;
-  padding: 3px 12px;
+  font-weight: 600;
+  padding: 4px 12px;
   border-radius: 100px;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid var(--border, #2a3340);
+  background: rgba(120, 130, 150, 0.10);   /* same neutral chrome as the state pill */
+  border: 1px solid rgba(120, 130, 150, 0.35);
+  line-height: 1.4;
   max-width: 100%;
 }
 /* Чистый status-dot вместо «◊» (Igor — значок странный). Цвет по состоянию. */
@@ -1515,11 +1514,12 @@ button:disabled {
   align-items: center;
   gap: 6px;
   padding: 4px 12px;
-  border-radius: 14px;
+  border-radius: 100px;            /* capsule — matches the listening pill */
   border: 1px solid rgba(120, 130, 150, 0.35);
   background: rgba(120, 130, 150, 0.10);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
+  line-height: 1.4;
   font-family: inherit;
 }
 .strip-state-name.state-flow     { border-color: rgba(46, 204, 113, 0.5); background: rgba(46, 204, 113, 0.10); color: #2ecc71; }
@@ -3486,42 +3486,35 @@ main > section:hover { border: none; }
 .substrate-strip .strip-meta.is-resonance  { color: #fde047; }
 .substrate-strip .strip-meta.is-complete   { color: #a78bfa; }
 
-/* ── Change-window (#strip-changes) — substrate's recent transitions /
-   swings. Replaces the strip's scattered chip-numbers: «что и куда
-   поменялось» по-человечески (Igor pt #8). Full metrics → Metrics tab. */
-/* Смена состояния — инлайн рядом с named_state (Igor pt #3), компактно,
-   без анимации (pt #4 «постоянно мигает» — фикс: guard в _renderChangeWindow
-   + нет entrance-анимации). */
-.strip-changes-inline { display: inline-flex; align-items: baseline; min-width: 0; }
-.strip-change {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 12px;
-  min-width: 0;
-}
-.strip-change-arrow { font-weight: 600; }
-.strip-change-text  {
+/* ── Header «движение» line (#header-motion) — folds last-change + what drives
+   balance (attribution) + where capacity heads (forecast) into ONE quiet
+   telemetry row (was 3 stacked chips → «свалка»). Subordinate to the state pill
+   + listening above; color only where urgent. No animation (Igor «постоянно
+   мигает» — churn-guarded in _renderMotionLine). */
+.header-substrate .header-motion {
+  font-size: 11.5px;
+  line-height: 1.5;
   color: var(--text-muted, #a1a1aa);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  letter-spacing: 0.02em;
+  min-height: 17px;            /* reserve a line so the block doesn't jump */
 }
-.strip-change-time  {
+.header-motion .motion-seg { white-space: nowrap; }
+.header-motion .motion-dot { margin: 0 7px; color: var(--text-faint, #71717a); }
+.header-motion .motion-arrow { font-weight: 600; margin-right: 4px; }
+.header-motion .motion-time {
+  margin-left: 5px;
   font-size: 10px;
-  color: var(--text-faint, #71717a);
   font-style: italic;
-  white-space: nowrap;
-}
-.strip-change-bad  .strip-change-arrow,
-.strip-change-bad  .strip-change-text { color: #e74c3c; }
-.strip-change-good .strip-change-arrow { color: #2ecc71; }
-.strip-change-neutral .strip-change-arrow { color: var(--accent-2, #22d3ee); }
-.strip-change-empty {
-  font-size: 11px;
   color: var(--text-faint, #71717a);
-  font-style: italic;
 }
+.header-motion .motion-sub { opacity: 0.8; }
+.header-motion .motion-empty { color: var(--text-faint, #71717a); font-style: italic; }
+/* urgent segments (driving спад/перегрев · forecast) — colored whole; */
+.header-motion .motion-bad  { color: #f87171; }
+.header-motion .motion-warn { color: #fbbf24; }
+/* change tones — color the arrow only, the text stays muted. */
+.header-motion .motion-good .motion-arrow    { color: #34d399; }
+.header-motion .motion-neutral .motion-arrow { color: var(--accent-2, #22d3ee); }
 
 /* ── Chat-thread (Assistant tab — bubble layout) ────────────────────────
    Replaces emissions-list ul. Chat turns + autonomous emissions render
