@@ -75,14 +75,12 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **Physics refinements** (divergence-session critique + `baddle_demo.py`,
       verified against real code). Two items:
-      - **balance in log-space.** `balance()` is linear `(DA·NE·ACh)/(5HT·GABA)`,
-        fed into `near(balance,1.0)` (loop_engine R1/B1/B3). Real asymmetry:
-        multiplicatively-equal excursions score unequally (×1.5 → near=0, but
-        ÷1.5=0.67 → near≈0.34); corridor [0.5,1.5] also asymmetric in log
-        (symmetric = [0.5,2.0]). Fix = compare in `ln(balance)` / a log-`near`.
-        **Calibration-sensitive** — re-tunes Welford loop activations → do it
-        deliberately with a live drift check, not as a tail. (NB: the demo shows
-        mult > additive, NOT the log benefit — separate claims.)
+      - **balance in log-space — ✅ DONE.** `balance_log()` (core/projections) +
+        a log-symmetric `near` (`process/loop_engine._near_balance_log`) in B1/B3 —
+        corridor now [0.5, 2.0] (±ln2), so ×k and ÷k excursions score equally
+        (was: ×1.5→near=0 but ÷1.5→0.34). Drift-checked live: no dominant-loop
+        flips, gentle B1↑/B3↓ on the high side (the intended fix), Welford
+        re-settles. (The demo's mult>additive is a separate claim, untouched.)
       - **Predictive overload / capacity (phase trajectory) — DONE (observe-only).**
         `process/capacity_forecast.py`: per-contour (phys/affect/cogload)
         least-squares slope (noise-robust smoothed derivative) over a rolling
@@ -103,29 +101,20 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
         `maybe_act_for_user`'s on-peak). silent → chip only. When real Polar lands,
         feed HRV-derived capacity. (Reactive `maybe_act_for_user` stays as-is.)
       - **Зачем / приоритет:** оба «делают восприятие честнее» (balance = self-read,
-        capacity = user-read). **Предиктор — ✅ DONE** (observe-only) — упреждение
-        вместо реакции, ядро companion-тезиса. **Следующий — balance-log** (тише):
-        симметричная саморегуляция (excit=inhib в выборе loops) + разложимость
-        «какая ось виновата» → в панель «Влияние»; но рекалибрует Welford-loops →
-        осознанно. Оба улучшают качество измерений, на которых стоит вся
-        архитектура (prime directive / sync_error).
+        capacity = user-read). **Предиктор ✅ + balance-log ✅ DONE.** Остаётся
+        только **reaction-model** для предиктора (ease-off / voice / action — см.
+        выше). Улучшают качество измерений, на которых стоит вся архитектура
+        (prime directive / sync_error).
 
-- [ ] **Contribution attribution — «кто вносит вклад»** (display). Show the
-      dominant driver of the substrate's current state — which chem axis / coupling
-      pushes it: «balance ↓ из-за ACh», «drive ведёт DA», per-contour «cogload ←
-      switches». All from real formulas, no magic:
-      - **balance:** additive in log (`ln DA + ln NE + ln ACh − ln 5HT − ln GABA`)
-        → per-axis contribution = its log-deviation from the healthy anchor; argmax
-        = the «guilty» axis. **Synergy with the log-balance item above** — that
-        change makes this decomposition clean.
-      - **named_state:** the fuzzy membership is a product of `near()` terms → the
-        smallest factor is the binding constraint («не flow because aperture low»).
-      - **drive / mood / capacity:** reuse `autonomous_life.couplings`
-        (da_ne / da_5ht / …) + the existing «Влияние» panel's driver rows (already
-        real-formula-derived) — rank + surface the top.
-      **Where:** extend the «Влияние» panel (Metrics) + optionally a compact header
-      readout (like the forecast chip — «◊ ведёт: DA»). Makes the substrate's
-      self-read not just visible but EXPLAINED.
+- [x] **Contribution attribution — «кто вносит вклад» — ✅ DONE.** «Влияние» панель
+      + тихий хедер-чип «◊ ведёт: DA↓ · баланс спад» (виден только вне коридора).
+      Всё из формул, без магии: balance = аддитивная log-декомпозиция
+      (`core/projections.balance_contributions` → виноватая ось) · named_state =
+      наименьший fuzzy-фактор (`named_state_binding` → «упирается в NE»). Считается
+      в Python (домен `_attribution`), JS только рисует. Выкинут JS-эвристик
+      `_balanceDriver` + хардкод `_STATE_DRIVER_RU`. `_named_state_memberships`
+      переведён на структурную таблицу `_STATE_RULES` (один источник: membership
+      И binding). Synergy с log-balance: общая лог-декомпозиция.
 
 - [ ] **Biological time + two-way entrainment** (needs-design; think-through with
       Igor done — captured below). **Через-линия:** baddle's «time» becomes
