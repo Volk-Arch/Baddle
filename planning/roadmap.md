@@ -73,6 +73,28 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **Метрики baddle** - Дать возможность Baddle самому отвечать на вопросы про свои состояния
 
+- [ ] **Physics refinements** (divergence-session critique + `baddle_demo.py`,
+      verified against real code). Two items:
+      - **balance in log-space.** `balance()` is linear `(DA·NE·ACh)/(5HT·GABA)`,
+        fed into `near(balance,1.0)` (loop_engine R1/B1/B3). Real asymmetry:
+        multiplicatively-equal excursions score unequally (×1.5 → near=0, but
+        ÷1.5=0.67 → near≈0.34); corridor [0.5,1.5] also asymmetric in log
+        (symmetric = [0.5,2.0]). Fix = compare in `ln(balance)` / a log-`near`.
+        **Calibration-sensitive** — re-tunes Welford loop activations → do it
+        deliberately with a live drift check, not as a tail. (NB: the demo shows
+        mult > additive, NOT the log benefit — separate claims.)
+      - **Predictive overload / capacity (phase trajectory).** Today
+        named_state / sync_regime / overload are POINT-IN-TIME (current state.chem
+        only, no lookahead). Add an early-warning predictor over the USER
+        `capacity_pressure` contours (companion-fit; substrate overload
+        self-recovers structurally, less urgent): per-contour double-smoothed
+        velocity → project → fire when the trajectory enters the overload REGION
+        within horizon (region-crossing, NOT naive `value+vel·H` — linear
+        extrapolation only holds on linear ramps). Ingredient exists —
+        `phase_space.gradient_5d` (drift, currently viz-only). Build observe-only
+        first (event, no action); horizon tunable. (No per-axis velocity is
+        computed for control today — so it's "not wired yet", not "misused".)
+
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
       bundle, switcher в Settings modal. Seed kernels (gain/plasticity
