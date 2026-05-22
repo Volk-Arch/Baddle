@@ -752,11 +752,22 @@ def api_polar_connect():
     """Start the Polar H10 BLE adapter (scan + connect + stream) in the background."""
     import asyncio
     import threading
+    import sys
     rt = get_runtime()
     existing = getattr(rt, "_polar_adapter", None)
     if existing is not None and existing.is_connected:
         return jsonify({"ok": True, "already_connected": True,
                         "battery": existing.battery_level})
+    # Stop any stale adapter/thread before starting a fresh one.
+    if existing is not None:
+        prev_loop = getattr(rt, "_polar_loop", None)
+        try:
+            if prev_loop is not None:
+                prev_loop.call_soon_threadsafe(existing.request_stop)
+            else:
+                existing.request_stop()
+        except Exception:
+            pass
     try:
         from adapters.polar import PolarH10Adapter
     except Exception as e:
@@ -765,7 +776,12 @@ def api_polar_connect():
     rt._polar_adapter = adapter
 
     def _runner():
-        loop = asyncio.new_event_loop()
+        # bleak's BLE backend on Windows needs the Proactor loop (V1 HRVManager
+        # did the same) — without it the connect silently fails on Windows.
+        if sys.platform.startswith("win") and hasattr(asyncio, "ProactorEventLoop"):
+            loop = asyncio.ProactorEventLoop()
+        else:
+            loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         rt._polar_loop = loop
         try:
