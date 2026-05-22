@@ -73,36 +73,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **Метрики baddle** - Дать возможность Baddle самому отвечать на вопросы про свои состояния
 
-- [x] **Physics refinements — ✅ DONE** (divergence-session critique). Three parts:
-      - **balance in log-space** — `balance_log()` (core/projections) + a
-        log-symmetric `near` (`loop_engine._near_balance_log`) in B1/B3; corridor
-        [0.5, 2.0] (±ln2), so ×k and ÷k excursions score equally (was: ×1.5→0 but
-        ÷1.5→0.34). Drift-checked: no loop flips, gentle B1↑/B3↓ on the high side.
-      - **predictive overload / capacity** — `process/capacity_forecast.py`
-        (per-contour least-squares slope → projection → warn before threshold) +
-        the header readout. **Observe-only — stays a chip.** The user-facing
-        reaction (ease-off / voice / rest-draft toward the USER) was NOT pursued.
-      - **reaction — reframed (Igor 2026-05-22): substrate self-recovery, NOT the
-        user.** «Не к юзеру; голос тише не надо. Есть механизмы вывода из состояний —
-        они должны включаться раньше, не давать скатиться.» The anticipation belongs
-        to the substrate's OWN escape mechanisms firing EARLIER, by trajectory.
-        **First hook ✅** — anticipatory converge: `phase_dynamics.is_divergence_
-        approaching` (slope on `_coh_history` projects below floor within horizon,
-        still above it) + `converge_reason` (cooldown + stuck/approaching) → the
-        existing `converge_K` fires before `is_divergence_stuck` confirms; the
-        `converge` event/intervention carries `reason: stuck|approaching`.
-        mood_recovery already near-instant (threshold-crossing) → left as-is.
-
-- [x] **Contribution attribution — «кто вносит вклад» — ✅ DONE.** «Влияние» панель
-      + тихий хедер-чип «◊ ведёт: DA↓ · баланс спад» (виден только вне коридора).
-      Всё из формул, без магии: balance = аддитивная log-декомпозиция
-      (`core/projections.balance_contributions` → виноватая ось) · named_state =
-      наименьший fuzzy-фактор (`named_state_binding` → «упирается в NE»). Считается
-      в Python (домен `_attribution`), JS только рисует. Выкинут JS-эвристик
-      `_balanceDriver` + хардкод `_STATE_DRIVER_RU`. `_named_state_memberships`
-      переведён на структурную таблицу `_STATE_RULES` (один источник: membership
-      И binding). Synergy с log-balance: общая лог-декомпозиция.
-
 - [ ] **Biological time + two-way entrainment** (needs-design; think-through with
       Igor done — captured below). **Через-линия:** baddle's «time» becomes
       physiological + the body-resonance loop closes with the user — distinct
