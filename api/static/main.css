@@ -99,6 +99,43 @@ header {
   z-index: 200;
   filter: drop-shadow(0 0 18px rgba(52, 211, 153, 0.7));
 }
+/* Solid backdrop — fades in on hover/pacing so the enlarged avatar reads clearly
+   instead of bleeding through to the page. */
+#avatar-backdrop { opacity: 0; transition: opacity 0.2s ease; }
+.avatar-header:hover #avatar-backdrop,
+.avatar-header.paced #avatar-backdrop { opacity: 0.93; }
+/* Breath ring = the «breathing line» — thicker when enlarged so it's unmistakable. */
+.avatar-header:hover #avatar-breath-ring,
+.avatar-header.paced #avatar-breath-ring { stroke-width: 6; }
+
+/* Avatar legend — hover the name to see what each part of the avatar means. */
+.brand-text { position: relative; }
+.avatar-legend {
+  display: none;
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 300;
+  width: 320px;
+  padding: 10px 13px;
+  background: rgba(13, 17, 23, 0.97);
+  border: 1px solid var(--border, #2a3340);
+  border-radius: 8px;
+  box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.45));
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-muted, #a1a1aa);
+  white-space: normal;
+}
+.brand-text:hover .avatar-legend { display: block; }
+.avatar-legend .al-title {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-faint, #71717a);
+  margin-bottom: 5px;
+}
+.avatar-legend .al-key { font-weight: 600; margin-right: 5px; }
 
 /* Substrate status area in header (Igor pt #3/#4) — named_state + окно
    изменений + listening. Takes the flexible middle; pushes nothing right

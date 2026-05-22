@@ -1125,6 +1125,9 @@ function updateAvatarTargets(s) {
     } else if (e.kind === 'recall') {
       const label = (e.text || '').slice(0, 40);
       triggerMemoryGhost(label || 'воспоминание');
+      // Surface the recall in the listening line (strip-meta), not as avatar text.
+      _threadActivity.lastSpontaneous = Date.now();
+      _threadActivity.lastSpontaneousText = label || 'воспоминание';
     }
   }
 }
@@ -1379,11 +1382,9 @@ function drawAvatar(elapsed) {
       const ghostOp = phase < 0.15 ? (phase / 0.15) * 0.7 : (1 - (phase - 0.15) / 0.85) * 0.7;
       ghost.setAttribute('r', ghostR.toFixed(1));
       ghost.setAttribute('opacity', ghostOp.toFixed(2));
-      if (ghostLabelEl) {
-        ghostLabelEl.textContent = '◇ ' + (avatarAnim.ghostLabel || 'воспоминание');
-        const labelOp = phase < 0.2 ? (phase / 0.2) : (1 - (phase - 0.2) / 0.8);
-        ghostLabelEl.setAttribute('opacity', (Math.max(0, labelOp) * 0.9).toFixed(2));
-      }
+      // Recall text lives in the listening line now (strip-meta), not floating
+      // on the avatar — keep only the subtle violet ring blip here.
+      if (ghostLabelEl) ghostLabelEl.setAttribute('opacity', '0');
     }
   }
 
