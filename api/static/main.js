@@ -266,6 +266,10 @@ function updateThreadStatus(s) {
   _renderMotionLine(s);
 }
 let currentTab = 'assistant';
+// Breath pacer (coherence breathing OUT) — when on, the avatar breathes at ~6/min
+// and locks enlarged; you breathe with the ring. Polar (if connected) measures the
+// resulting HRV-coherence rise. Read by drawAvatar + the breath-pacer button.
+let _breathPacer = false;
 let goalsCache = [];
 
 function selectTab(name) {
@@ -1234,7 +1238,9 @@ function drawAvatar(elapsed) {
   // body phase (body[0] breath · body[1] hr).
   const _dtBio = Math.max(0, elapsed - (avatarAnim._lastBioElapsed ?? elapsed));
   avatarAnim._lastBioElapsed = elapsed;
-  const breathFreq = avatarAnim.breathHz || 0.18;
+  // Breath pacer overrides the rate to the coherence-breathing rhythm (~6/min);
+  // otherwise the living chem-modulated rate.
+  const breathFreq = _breathPacer ? 0.1 : (avatarAnim.breathHz || 0.18);
   const hrFreq = avatarAnim.hrHz || 1.0;
   avatarAnim.breathPhaseAcc = (avatarAnim.breathPhaseAcc || 0) + breathFreq * _dtBio * 2 * Math.PI;
   avatarAnim.hrPhaseAcc = (avatarAnim.hrPhaseAcc || 0) + hrFreq * _dtBio * 2 * Math.PI;
@@ -2738,6 +2744,11 @@ function renderWaveQuality(s) {
   const bio = s.bio || {};
   const auto = bio.autonomic || {};
   const f0 = v => typeof v === 'number' ? v.toFixed(0) : '—';
+  // Entrainment readout — your real pulse + HRV coherence (Polar), next to baddle's.
+  const ps = (typeof _polarStatus !== 'undefined' && _polarStatus) ? _polarStatus : {};
+  const polarLine = (ps.connected && ps.hr != null)
+    ? `<div class="wq-plv-row"><span>твой пульс (Polar)</span><span>${Math.round(ps.hr)} уд/мин${ps.coherence != null ? ` · когерентность ${(+ps.coherence).toFixed(2)}` : ''}</span></div>`
+    : '';
   el.innerHTML =
     `<div class="metric-row">
       <div class="metric-tile"><div class="metric-label">Distinctness</div>
@@ -2755,6 +2766,7 @@ function renderWaveQuality(s) {
       <div class="wq-plv-row"><span>сердце</span><span>${f0(bio.hr_bpm)} уд/мин</span></div>
       <div class="wq-plv-row"><span>дыхание</span><span>${f0(bio.breath_per_min)} /мин</span></div>
       <div class="wq-plv-row"><span>ВНС · симп ↔ парасимп</span><span>${escapeHtml(auto.tone_ru || '—')}</span></div>
+      ${polarLine}
     </div>
     <div class="wq-plv">
       <div class="wq-plv-head muted">Phase-locking (PLV) — связность ритмов</div>
@@ -7399,4 +7411,20 @@ let _polarStatus = { connected: false };
 
   refreshStatus();
   setInterval(refreshStatus, 4000);
+})();
+
+// ── Breath pacer toggle («Дышать вместе») — coherence breathing OUT. The avatar
+// breathes at ~6/min (drawAvatar reads _breathPacer) and locks enlarged so the
+// ring is a clear cue you breathe with; with Polar on, the Wave-tab readout shows
+// HRV-coherence rising as you sync. Click again to exit.
+(function initBreathPacer() {
+  const btn = document.getElementById('breath-pacer-btn');
+  const avatar = document.getElementById('substrate-avatar');
+  if (!btn || !avatar) return;
+  btn.addEventListener('click', () => {
+    _breathPacer = !_breathPacer;
+    avatar.classList.toggle('paced', _breathPacer);
+    btn.classList.toggle('is-active', _breathPacer);
+    btn.textContent = _breathPacer ? '● дышим вместе' : 'Дышать вместе';
+  });
 })();

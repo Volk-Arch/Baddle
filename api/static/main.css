@@ -91,6 +91,14 @@ header {
   z-index: 200;
   filter: drop-shadow(0 0 22px rgba(34, 211, 238, 0.9));
 }
+/* Breath pacer — lock the avatar enlarged (smaller than hover) so the breath ring
+   is a clear ~6/min cue you breathe with; stays clear of the bottom actions row. */
+.avatar-header.paced,
+.avatar-header.paced:hover {
+  transform: scale(2.4);
+  z-index: 200;
+  filter: drop-shadow(0 0 18px rgba(52, 211, 153, 0.7));
+}
 
 /* Substrate status area in header (Igor pt #3/#4) — named_state + окно
    изменений + listening. Takes the flexible middle; pushes nothing right
@@ -4017,6 +4025,11 @@ main > section:hover { border: none; }
 .modes-trigger:hover {
   background: rgba(99, 160, 245, 0.20);
   border-color: rgba(99, 160, 245, 0.50);
+}
+.modes-trigger.is-active {
+  background: rgba(52, 211, 153, 0.18);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #34d399;
 }
 
 /* Modes dropdown (Igor pt #10) — V1-style меню режимов под кнопкой,
