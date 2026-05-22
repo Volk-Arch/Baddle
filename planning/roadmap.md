@@ -120,8 +120,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
 
-- [ ] **Тул серч** — По умолчанию отключить, сделать тогглом переключение, а то сейчас на привет целое исследование
-
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
 
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
