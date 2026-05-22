@@ -201,22 +201,34 @@ def pick_mode_with_args(
     loop_activations: dict[str, float] | None = None,
     runtime: object | None = None,
 ) -> tuple[Tool | None, dict]:
-    """One-shot mode classification + arg extraction.
+    """One-shot mode classification + arg extraction — LLM-first.
 
-    Returns `(tool, args)`. Tool is None когда no catalog match — caller
-    falls back к plain chat. Args may be empty if extraction failed —
-    UI confirmation form is the recovery path.
+    Returns `(tool, args)`. Tool is None когда no mode fits — caller falls back к
+    plain chat. Args may be empty if extraction failed — the UI confirmation form
+    is the recovery path.
 
-    Rules-first: `pick_tool` keyword + state-affinity. When rules return
-    None AND `runtime` is given AND the text is non-trivial AND LLM is
-    reachable, ONE classify call asks the LLM к pick а mode (or «none»).
-    Single LLM call only on rules miss — cheap, не shadowing the fast
-    path. Substrate's energy reservoir absorbs the cost (Layer 2).
+    LLM-first (Igor 2026-05-22, «keyword ужасно»): when the LLM is active and the
+    text is non-trivial (≥ `_LLM_CLASSIFY_MIN_CHARS`), ONE classify call asks the
+    LLM к pick the best-fit mode (or «none») — understanding intent rather than
+    crude substring matching. Short / casual text → plain chat без an LLM call.
+    The keyword + state-affinity `pick_tool` is the OFFLINE fallback only — used
+    when no LLM is reachable (tests / LLM down) so detection degrades gracefully
+    instead of vanishing. This call only runs когда tool-search is ON (opt-in), so
+    the per-message LLM cost is the user's deliberate choice.
     """
-    tool = pick_tool(text, loop_activations=loop_activations)
-    if tool is None and runtime is not None and _llm_classify_eligible(text):
-        tool = _llm_classify_mode(text, runtime)
-    if tool is None:
+    llm_on = bool(
+        runtime is not None
+        and getattr(runtime, "_llm_active", None) is not None
+        and runtime._llm_active()
+    )
+    tool: Tool | None = None
+    if llm_on:
+        if _llm_classify_eligible(text):
+            tool = _llm_classify_mode(text, runtime)
+    else:
+        # No LLM — keyword + state-affinity fallback (graceful degradation).
+        tool = pick_tool(text, loop_activations=loop_activations)
+    if tool is None or not tool.mode_id:
         return None, {}
     return tool, prefill_args(tool, text)
 
@@ -300,6 +312,12 @@ def _llm_classify_mode(text: str, runtime: object) -> Tool | None:
             state=loop.state,
             graph=None,
             text_encoder=None,
+            # Clean classification — suppress the substrate self-description prefix
+            # (the «отвечай ИЗ состояния, как живой собеседник» frame would make the
+            # LLM answer conversationally instead of returning one mode id). On the
+            # hot path (LLM-first) this contamination matters.
+            suppress_state_prefix=True,
+            system_prompt_base="Ты — классификатор thinking-mode. Ответь строго одним словом.",
         ).strip().lower()
     except Exception:
         return None
