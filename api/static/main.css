@@ -3491,14 +3491,17 @@ main > section:hover { border: none; }
    telemetry row (was 3 stacked chips → «свалка»). Subordinate to the state pill
    + listening above; color only where urgent. No animation (Igor «постоянно
    мигает» — churn-guarded in _renderMotionLine). */
-.header-substrate .header-motion {
+.header-substrate .header-motion,
+.header-substrate .header-forecast {
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--text-muted, #a1a1aa);
   letter-spacing: 0.02em;
-  min-height: 17px;            /* reserve a line so the block doesn't jump */
 }
-.header-motion .motion-seg { white-space: nowrap; }
+.header-substrate .header-motion { min-height: 17px; }  /* reserve a line so it doesn't jump */
+.header-substrate .header-forecast { margin-top: 1px; }
+.header-motion .motion-seg,
+.header-forecast .motion-seg { white-space: nowrap; }
 .header-motion .motion-dot { margin: 0 7px; color: var(--text-faint, #71717a); }
 .header-motion .motion-arrow { font-weight: 600; margin-right: 4px; }
 .header-motion .motion-time {
@@ -3509,9 +3512,9 @@ main > section:hover { border: none; }
 }
 .header-motion .motion-sub { opacity: 0.8; }
 .header-motion .motion-empty { color: var(--text-faint, #71717a); font-style: italic; }
-/* urgent segments (driving спад/перегрев · forecast) — colored whole; */
-.header-motion .motion-bad  { color: #f87171; }
-.header-motion .motion-warn { color: #fbbf24; }
+/* urgent segments (driving спад/перегрев · forecast) — colored whole; both lines. */
+.header-substrate .motion-bad  { color: #f87171; }
+.header-substrate .motion-warn { color: #fbbf24; }
 /* change tones — color the arrow only, the text stays muted. */
 .header-motion .motion-good .motion-arrow    { color: #34d399; }
 .header-motion .motion-neutral .motion-arrow { color: var(--accent-2, #22d3ee); }

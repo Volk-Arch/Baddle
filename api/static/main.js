@@ -151,16 +151,37 @@ function _relTime(ts) {
   return `${Math.round(ds / 3600)} ч назад`;
 }
 
-// Header «движение» line — folds the last change + what drives balance
-// (attribution) + where capacity heads (forecast) into ONE quiet telemetry row
-// (was 3 stacked chips → «свалка»). Segments appear only when relevant,
-// dot-separated; color only where urgent. Subordinate to the state pill +
-// listening above (living-organism vocab, not a metrics pile).
+// Header «движение» + «прогноз» — two quiet lines (was a chip pile → «свалка»):
+//   движение = last change + what drives balance (the now / recent),
+//   прогноз  = where capacity heads (the predictive forecast) on its OWN line,
+//             shown only when a contour climbs toward the limit.
+// Segments appear only when relevant; color only where urgent. Subordinate to the
+// state pill + listening above (living-organism vocab, not a metrics pile).
 function _renderMotionLine(s) {
   const el = document.getElementById('header-motion');
   if (!el) return;
-  const parts = [];
 
+  // ── прогноз (predictive) — its own line, shown only when heading to overload.
+  const fcEl = document.getElementById('header-forecast');
+  let fcHtml = '';
+  const f = s && s.capacity_forecast;
+  if (f && f.contour) {
+    const RU = {phys: 'тело', affect: 'настрой', cogload: 'когнагрузка'};
+    const n = f.samples_to_overload;
+    const mins = (n != null) ? Math.max(1, Math.round(n)) : null;
+    const tone = (mins != null && mins <= 5) ? 'bad' : 'warn';
+    fcHtml =
+      `<span class="motion-seg motion-${tone}">◊ к пределу ${escapeHtml(RU[f.contour] || f.contour)}` +
+      `${mins != null ? ` ~${mins}м` : ''}</span>`;
+  }
+  if (fcEl && fcEl._lastHtml !== fcHtml) {
+    fcEl._lastHtml = fcHtml;
+    fcEl.innerHTML = fcHtml;
+    fcEl.toggleAttribute('hidden', !fcHtml);   // collapse the line when empty
+  }
+
+  // ── движение — last change + what drives balance.
+  const parts = [];
   // 1) последняя смена — latest transition (state / regime / energy / capacity).
   if (_changeLog.length) {
     const c = _changeLog[0];
@@ -171,7 +192,6 @@ function _renderMotionLine(s) {
       `</span>`,
     );
   }
-
   // 2) что ведёт баланс — attribution, only out of the corridor (else quiet).
   const ab = s && (s.attribution || {}).balance;
   if (ab && ab.dominant_axis && ab.band !== 'норма') {
@@ -183,27 +203,17 @@ function _renderMotionLine(s) {
     );
   }
 
-  // 3) куда идёт ёмкость — forecast, only when a contour heads into overload.
-  const f = s && s.capacity_forecast;
-  if (f && f.contour) {
-    const RU = {phys: 'тело', affect: 'настрой', cogload: 'когнагрузка'};
-    const n = f.samples_to_overload;
-    const mins = (n != null) ? Math.max(1, Math.round(n)) : null;
-    const tone = (mins != null && mins <= 5) ? 'bad' : 'warn';
-    parts.push(
-      `<span class="motion-seg motion-${tone}">к пределу ${escapeHtml(RU[f.contour] || f.contour)}` +
-      `${mins != null ? ` ~${mins}м` : ''}</span>`,
-    );
-  }
-
+  // «всё ровно» only when nothing is moving AND nothing is forecast (else the
+  // forecast line carries the signal and this line stays empty/collapsed).
   const html = parts.length
     ? parts.join('<span class="motion-dot">·</span>')
-    : '<span class="motion-empty">всё ровно</span>';
+    : (fcHtml ? '' : '<span class="motion-empty">всё ровно</span>');
   // Churn guard (Igor «постоянно мигает»): rebuild only when content changes
   // (incl. relative-time tick) so the line never flickers on every poll.
   if (el._lastHtml === html) return;
   el._lastHtml = html;
   el.innerHTML = html;
+  el.toggleAttribute('hidden', !html);          // collapse when empty (forecast-only)
 }
 
 function updateThreadStatus(s) {
