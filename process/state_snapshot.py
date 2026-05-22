@@ -36,8 +36,10 @@ from core.projections import (
     activity_zone,
     activity_zone_rich,
     aperture_radians,
+    autonomic_tone,
     balance,
     balance_contributions,
+    bio_rhythm,
     dmn_tpn_scale,
     dopamine_serotonin_profile,
     engagement_scale,
@@ -159,6 +161,15 @@ def _attribution(rt: "Runtime", ctx: dict) -> dict:
             "named_state": named_state_binding(st, rt._smoothed_named_state()),
         },
     }
+
+
+def _bio(rt: "Runtime", ctx: dict) -> dict:
+    """Biological time — the substrate's living heart + breath rate (chem-modulated,
+    EXPRESSED) + the autonomic симпатика↔парасимпатика lean. The avatar beats /
+    breathes at these rates; the SDE/body integration stays at the regular tick
+    (gotcha: tick ≠ heartbeat). See core.projections.bio_rhythm / autonomic_tone."""
+    st = rt.loop.state
+    return {"bio": {**bio_rhythm(st), "autonomic": autonomic_tone(st)}}
 
 
 def _capacity(rt: "Runtime", ctx: dict) -> dict:
@@ -629,6 +640,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _kinematic,
     _named,
     _attribution,
+    _bio,
     _capacity,
     _frequency,
     _precision_map,

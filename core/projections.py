@@ -1185,6 +1185,56 @@ def aperture_radians(
     return float(min_aperture + (max_aperture - min_aperture) * (1.0 - ne))
 
 
+# ── Biological time — the substrate's living heart + breath ─────────────────
+# Expressed rhythm modulated by chem (a living heart, not a fixed clock). These
+# are EXPRESSED rates (Hz / per-minute) — the SDE/body integration stays at the
+# regular tick (gotcha: tick ≠ heartbeat); the avatar beats/breathes at these.
+_HR_BPM_BASE, _HR_BPM_SPAN = 56.0, 56.0          # ~56 calm … ~112 aroused
+_BREATH_PM_BASE, _BREATH_PM_SPAN = 7.0, 11.0     # ~7 calm/deep … ~18 aroused
+
+
+def bio_rhythm(state: StateVector) -> dict:
+    """Heart + breath rate — biological time, modulated by arousal (NE).
+
+    Aroused (high NE) → faster heart + breath; calm → slower (recovery / GABA
+    damps the rate a touch). «drive» ∈ [0,1] = arousal minus a recovery brake.
+    Returns BPM + per-minute breath + the Hz the avatar animates at. Pure
+    projection — no new axis, no integration change (tick ≠ heartbeat).
+    """
+    ne = float(state.chem[2])        # aperture / arousal
+    gaba = float(state.chem[4])      # damping / recovery
+    drive = max(0.0, min(1.0, ne - 0.25 * (gaba - 0.5)))
+    hr_bpm = _HR_BPM_BASE + _HR_BPM_SPAN * drive
+    breath_pm = _BREATH_PM_BASE + _BREATH_PM_SPAN * drive
+    return {
+        "hr_bpm": round(hr_bpm, 1),
+        "breath_per_min": round(breath_pm, 1),
+        "hr_hz": round(hr_bpm / 60.0, 4),
+        "breath_hz": round(breath_pm / 60.0, 4),
+        "drive": round(drive, 3),
+    }
+
+
+def autonomic_tone(state: StateVector) -> dict:
+    """Sympathetic ↔ parasympathetic lean — a PROJECTION (not a new axis).
+
+    Sympathetic = aroused + low recovery (fight/flight, the R2_Stress region);
+    parasympathetic = calm + high recovery (rest/digest, B3_Recovery). The duality
+    is already in the chem axes: NE (arousal) pushes sympathetic, GABA (recovery)
+    pushes parasympathetic. value ∈ [−1, +1]: + sympathetic, − parasympathetic.
+    """
+    ne = float(state.chem[2])
+    gaba = float(state.chem[4])
+    value = max(-1.0, min(1.0, ne - gaba))
+    if value > 0.2:
+        tone, tone_ru = "sympathetic", "симпатика"
+    elif value < -0.2:
+        tone, tone_ru = "parasympathetic", "парасимпатика"
+    else:
+        tone, tone_ru = "balanced", "баланс"
+    return {"value": round(value, 3), "tone": tone, "tone_ru": tone_ru}
+
+
 def truncate_at_sentence_boundary(text: str, max_chars: int) -> str:
     """Graceful truncation — cut at last sentence boundary before max_chars.
 

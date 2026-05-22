@@ -1099,6 +1099,12 @@ function updateAvatarTargets(s) {
   avatarAnim.targetBalance = typeof s.balance === 'number' ? s.balance : avatarAnim.targetBalance;
   if (typeof s.coherence_R === 'number') avatarAnim.curCoherence = s.coherence_R;
   if (s.capacity_pressure) avatarAnim.curCapacityPressure = s.capacity_pressure;
+  // Living bio-rhythm — the avatar beats/breathes at the substrate's chem-modulated
+  // rate (aroused → faster). EXPRESSED rate only (tick ≠ heartbeat).
+  if (s.bio) {
+    if (typeof s.bio.hr_hz === 'number') avatarAnim.hrHz = s.bio.hr_hz;
+    if (typeof s.bio.breath_hz === 'number') avatarAnim.breathHz = s.bio.breath_hz;
+  }
   // Snapshot for modal
   avatarAnim.lastFullState = s;
   // Recall trigger — scan recent_events for new recall kind
@@ -1222,10 +1228,17 @@ function drawAvatar(elapsed) {
   const lightness = 38 + Math.min(1.2, Math.max(0.3, balance)) * 12;  // ~[42, 56]
   const color = `hsl(${hue}, ${sat.toFixed(0)}%, ${lightness.toFixed(0)}%)`;
 
-  // Breath phase drives slow halo pulse — body[0] is breath phase
-  // Continuous animation: combine real body phase + small time-driven oscillation
-  const breathFreq = 0.18;  // ~breath/breath_period sec
-  const breathPhase = body[0] + elapsed * breathFreq * 2 * Math.PI;
+  // Living bio-rhythm — beat + breath advance at the substrate's chem-modulated
+  // rate (avatarAnim.hrHz / breathHz from s.bio). Accumulate phase per frame so a
+  // rate change never jumps (only future increments change). Anchored on the real
+  // body phase (body[0] breath · body[1] hr).
+  const _dtBio = Math.max(0, elapsed - (avatarAnim._lastBioElapsed ?? elapsed));
+  avatarAnim._lastBioElapsed = elapsed;
+  const breathFreq = avatarAnim.breathHz || 0.18;
+  const hrFreq = avatarAnim.hrHz || 1.0;
+  avatarAnim.breathPhaseAcc = (avatarAnim.breathPhaseAcc || 0) + breathFreq * _dtBio * 2 * Math.PI;
+  avatarAnim.hrPhaseAcc = (avatarAnim.hrPhaseAcc || 0) + hrFreq * _dtBio * 2 * Math.PI;
+  const breathPhase = body[0] + avatarAnim.breathPhaseAcc;
   const breathPulse = 1 + 0.18 * Math.sin(breathPhase);
   const haloR = 105 + breathPulse * 8;
   halo.setAttribute('r', haloR.toFixed(1));
@@ -1239,9 +1252,8 @@ function drawAvatar(elapsed) {
   const dampen = chem[4] || 0.5;
   breathRing.setAttribute('opacity', (0.4 + (1 - dampen) * 0.45).toFixed(2));
 
-  // Core — pulse with hr phase (body[1])
-  const hrFreq = 1.0;
-  const hrPhase = body[1] + elapsed * hrFreq * 2 * Math.PI;
+  // Core — pulse with hr phase (body[1]) at the living heart rate.
+  const hrPhase = body[1] + avatarAnim.hrPhaseAcc;
   const hrPulse = 1 + 0.14 * Math.sin(hrPhase);
   const coreR = 38 + hrPulse * 6;
   core.setAttribute('r', coreR.toFixed(1));
@@ -2723,6 +2735,9 @@ function renderWaveQuality(s) {
   const apSub = typeof s.aperture_radians === 'number' ? `${s.aperture_radians.toFixed(2)} rad` : 'NE-driven cone';
   const sc = s.spectral_cortical || {};
   const plv = (s.spectral_body || {}).plv || {};
+  const bio = s.bio || {};
+  const auto = bio.autonomic || {};
+  const f0 = v => typeof v === 'number' ? v.toFixed(0) : '—';
   el.innerHTML =
     `<div class="metric-row">
       <div class="metric-tile"><div class="metric-label">Distinctness</div>
@@ -2734,6 +2749,12 @@ function renderWaveQuality(s) {
       <div class="metric-tile"><div class="metric-label">Cortical peak</div>
         <div class="metric-value">${sc.peak_freq ?? '—'}</div>
         <div class="metric-sub muted">uniformity ${f3(sc.uniformity)}</div></div>
+    </div>
+    <div class="wq-plv">
+      <div class="wq-plv-head muted">Биологическое время — живой ритм (быстрее при возбуждении)</div>
+      <div class="wq-plv-row"><span>сердце</span><span>${f0(bio.hr_bpm)} уд/мин</span></div>
+      <div class="wq-plv-row"><span>дыхание</span><span>${f0(bio.breath_per_min)} /мин</span></div>
+      <div class="wq-plv-row"><span>ВНС · симп ↔ парасимп</span><span>${escapeHtml(auto.tone_ru || '—')}</span></div>
     </div>
     <div class="wq-plv">
       <div class="wq-plv-head muted">Phase-locking (PLV) — связность ритмов</div>
