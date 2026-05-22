@@ -71,34 +71,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       whole + the lived corpus, which a demo can't copy.
       Memory: `project_analogy_engine_20260521` · `project_card_branching_20260521`.
 
-- [ ] **Метрики baddle** - Дать возможность Baddle самому отвечать на вопросы про свои состояния
-
-- [ ] **Biological time + two-way entrainment** — **core ✅ DONE (2026-05-22):**
-      the avatar beats + breathes at the substrate's chem-modulated rate.
-      `core/projections.bio_rhythm` (heart/breath rate — arousal NE faster, recovery
-      GABA slows; ~56 calm … ~112 aroused bpm) · `autonomic_tone` (симпатика↔
-      парасимпатика lean — a projection of NE vs GABA, no new axis) · `_bio` snapshot
-      domain → `s.bio` · avatar pulses at `s.bio.*_hz` (phase accumulated per frame,
-      anchored on the real body phase, no jump on rate change) · Wave-tab readout
-      (сердце · дыхание · ВНС). **EXPRESSED rate only — SDE/body integration
-      untouched (gotcha: tick ≠ heartbeat).**
-      **Two-way Polar loop ✅ WIRED (2026-05-22):**
-      - **IN** — NO formula (Igor's paradigm catch): HR is a wave, it already shifts
-        state via the existing paths. `/api/sensor/polar/{connect,disconnect,status}`
-        start the existing `PolarH10Adapter` (bleak, daemon thread) → RR/HRV → the
-        same sensor_stream the simulator feeds → Path A (RR → body breath/hr phase →
-        Kuramoto + coherence) + Path B (HRV → posteriors → chem). Sim-verified: calm
-        coherent HRV → 5HT↑, NE↓ → bio slows. Settings «Тело · Polar H10» control.
-      - **OUT** — breath pacer «Дышать вместе»: avatar breathes at ~6/min + locks
-        enlarged (ring = the cue) · Wave-tab readout «твой пульс (Polar) ·
-        когерентность» next to baddle's. The loop closes (coherence breathing).
-      - **Device-test pending (Igor's H10):** the BLE connect itself — logic + UI
-        verified on the HRV simulator; real-device run is Igor's.
-      **Remaining (buildable, no hardware):** expose-state-at-bio-cadence (smooth
-      «состояние меняется слишком быстро» — Igor: probably skip) · thought ≠ breath.
-      **Deferred (Polar hardware extras):** HRV-driven overload (low HRV → feed the
-      capacity predictor).
-
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
       bundle, switcher в Settings modal. Seed kernels (gain/plasticity
