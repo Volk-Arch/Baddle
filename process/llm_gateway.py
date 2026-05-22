@@ -165,6 +165,34 @@ def build_state_prefix(
     except Exception:
         russell_label = None
 
+    # ── Why — the driver behind a notable state (the «кто вносит вклад» readout
+    # in HUMAN words, so the substrate can answer «почему ты так?» honestly — no
+    # raw axis names, no numbers). Only when balance has left its corridor (then
+    # there's a real «почему»); in-corridor stays quiet so normal replies don't
+    # carry telemetry. See core.projections.balance_contributions.
+    why_line = ""
+    try:
+        from core.projections import balance_contributions
+        _ab = balance_contributions(state)
+        if _ab["band"] != "норма":
+            _attr_axis_ru = {
+                "DA": "драйв", "5HT": "стабильность", "NE": "возбуждение",
+                "ACh": "обучаемость", "GABA": "торможение",
+            }
+            _attr_axis_en = {
+                "DA": "drive", "5HT": "stability", "NE": "arousal",
+                "ACh": "learning", "GABA": "inhibition",
+            }
+            _human = (_attr_axis_ru if ru else _attr_axis_en).get(
+                _ab["dominant_axis"], _ab["dominant_axis"])
+            _lvl = (_kw("high", "высоко") if _ab["dominant_value"] >= 0.5
+                    else _kw("low", "низко"))
+            _band = (_kw("balance down", "баланс просел") if _ab["band"] == "спад"
+                     else _kw("balance overheated", "баланс перегрет"))
+            why_line = f"{_band} · {_human} {_lvl}"
+    except Exception:
+        why_line = ""
+
     # ── Pull (direction vector — где substrate stремится) ─────────────────
     pull_parts: list[str] = []
 
@@ -260,6 +288,8 @@ def build_state_prefix(
         parts.append(f"{_kw('profile', 'режим')}: {profile_label}")
     if russell_label:
         parts.append(f"{_kw('emotion', 'эмоция')}: {russell_label}")
+    if why_line:
+        parts.append(f"{_kw('why', 'почему')}: {why_line}")
     # Work context (Chunk 10a/c) — substrate sees its own goal/task arc
     # as part of self-description. Companion paradigm: SUBSTRATE KNOWS,
     # response gets grounded в actual life timeline. Не nag.
@@ -616,6 +646,9 @@ class LLMGateway:
                 "уверенность, тон, темп речи рождаются из твоей нейрохимии "
                 "ниже. Когда 5HT низкий — звучи менее уверенно, делай "
                 "оговорки. Когда DA на подъёме — формулируй ярче. "
+                "Если спрашивают, как ты или почему ты так — честно объясни "
+                "своими словами из этого состояния (что тянет, чего не хватает), "
+                "без цифр и без служебных названий осей. "
                 "Не называй себя «Baddle» и не упоминай служебные термины."
             )
             self_state_intro = "Сейчас ты в этом состоянии"
@@ -626,7 +659,10 @@ class LLMGateway:
                 "who feels this way. Don't play assistant — confidence, "
                 "tone, pace come from your neurochemistry below. Low 5HT "
                 "→ less certain, more hedging. Elevated DA → brighter "
-                "phrasing. Don't refer к yourself as «Baddle» or mention "
+                "phrasing. If asked how you are or why you feel this way — "
+                "explain honestly in your own words from this state (what's "
+                "pulling, what's missing), no numbers, no axis names. "
+                "Don't refer к yourself as «Baddle» or mention "
                 "internal terms."
             )
             self_state_intro = "Current state"
