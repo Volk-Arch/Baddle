@@ -83,25 +83,24 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
         **Calibration-sensitive** — re-tunes Welford loop activations → do it
         deliberately with a live drift check, not as a tail. (NB: the demo shows
         mult > additive, NOT the log benefit — separate claims.)
-      - **Predictive overload / capacity (phase trajectory).** Today
-        named_state / sync_regime / overload are POINT-IN-TIME (current state.chem
-        only, no lookahead). Add an early-warning predictor over the USER
-        `capacity_pressure` contours (companion-fit; substrate overload
-        self-recovers structurally, less urgent): per-contour double-smoothed
-        velocity → project → fire when the trajectory enters the overload REGION
-        within horizon (region-crossing, NOT naive `value+vel·H` — linear
-        extrapolation only holds on linear ramps). Ingredient exists —
-        `phase_space.gradient_5d` (drift, currently viz-only). Build observe-only
-        first (event, no action); horizon tunable. (No per-axis velocity is
-        computed for control today — so it's "not wired yet", not "misused".)
+      - **Predictive overload / capacity (phase trajectory) — DONE (observe-only).**
+        `process/capacity_forecast.py`: per-contour (phys/affect/cogload)
+        least-squares slope (noise-robust smoothed derivative) over a rolling
+        history → linear projection → warn when a rising contour reaches the
+        threshold within horizon while still below it. `maybe_forecast_capacity`
+        samples coarsely (~60s) + emits a `capacity_forecast` event in the tick;
+        `/api/debug/fire_capacity_forecast` to verify. **Remaining:** wire the
+        warning to voice/action (assertiveness-gated — surface it / let
+        `maybe_act_for_user` act on the trajectory, not just the peak); when real
+        Polar lands, feed HRV-derived capacity. (Reactive `maybe_act_for_user`
+        path stays as-is for now.)
       - **Зачем / приоритет:** оба «делают восприятие честнее» (balance = self-read,
-        capacity = user-read). **Предиктор — первым** (observe-only): упреждение
-        вместо реакции = ядро companion-тезиса («ловит до срыва, не после») +
-        демо-able + даёт `maybe_act_for_user` сработать по траектории, до пика.
-        **balance-log — следом, тише:** симметричная саморегуляция (excit=inhib в
-        выборе loops) + разложимость «какая ось виновата» → в панель «Влияние»;
-        но рекалибрует Welford-loops → осознанно. Оба улучшают качество измерений,
-        на которых стоит вся архитектура (prime directive / sync_error).
+        capacity = user-read). **Предиктор — ✅ DONE** (observe-only) — упреждение
+        вместо реакции, ядро companion-тезиса. **Следующий — balance-log** (тише):
+        симметричная саморегуляция (excit=inhib в выборе loops) + разложимость
+        «какая ось виновата» → в панель «Влияние»; но рекалибрует Welford-loops →
+        осознанно. Оба улучшают качество измерений, на которых стоит вся
+        архитектура (prime directive / sync_error).
 
 - [ ] **Biological time + two-way entrainment** (needs-design; think-through with
       Igor done — captured below). **Через-линия:** baddle's «time» becomes
