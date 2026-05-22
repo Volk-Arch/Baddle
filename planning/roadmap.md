@@ -82,14 +82,22 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       anchored on the real body phase, no jump on rate change) · Wave-tab readout
       (сердце · дыхание · ВНС). **EXPRESSED rate only — SDE/body integration
       untouched (gotcha: tick ≠ heartbeat).**
+      **Two-way Polar loop ✅ WIRED (2026-05-22):**
+      - **IN** — NO formula (Igor's paradigm catch): HR is a wave, it already shifts
+        state via the existing paths. `/api/sensor/polar/{connect,disconnect,status}`
+        start the existing `PolarH10Adapter` (bleak, daemon thread) → RR/HRV → the
+        same sensor_stream the simulator feeds → Path A (RR → body breath/hr phase →
+        Kuramoto + coherence) + Path B (HRV → posteriors → chem). Sim-verified: calm
+        coherent HRV → 5HT↑, NE↓ → bio slows. Settings «Тело · Polar H10» control.
+      - **OUT** — breath pacer «Дышать вместе»: avatar breathes at ~6/min + locks
+        enlarged (ring = the cue) · Wave-tab readout «твой пульс (Polar) ·
+        когерентность» next to baddle's. The loop closes (coherence breathing).
+      - **Device-test pending (Igor's H10):** the BLE connect itself — logic + UI
+        verified on the HRV simulator; real-device run is Igor's.
       **Remaining (buildable, no hardware):** expose-state-at-bio-cadence (smooth
-      «состояние меняется слишком быстро») · breath pacer (baddle→user, coherence
-      breathing) · thought rhythm ≠ breath rhythm.
-      **Deferred (Polar hardware):** user HR → baddle entrainment (Kuramoto pulls
-      baddle's pulse toward the user's) · HRV-driven overload (low HRV = sympathetic
-      load → feed the capacity predictor; BP rate-pressure-product not available).
-      **Why:** closes the bodily resonance loop — ты дышишь с ним, он бьётся с тобой
-      = signature demo + makes baddle feel ALIVE (biological time, not a machine clock).
+      «состояние меняется слишком быстро» — Igor: probably skip) · thought ≠ breath.
+      **Deferred (Polar hardware extras):** HRV-driven overload (low HRV → feed the
+      capacity predictor).
 
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
@@ -107,6 +115,12 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [ ] **Непрерывный ввод** — Без enter
 
 - [ ] **Озвучка** — Wave to speech
+
+- [ ] **Вычистить промпты** — Упростить
+
+- [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
+
+- [ ] **Тул серч** — По умолчанию отключить, сделать тогглом переключение, а то сейчас на привет целое исследование
 
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
 
