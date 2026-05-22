@@ -4068,6 +4068,19 @@ main > section:hover { border: none; }
   border-color: rgba(52, 211, 153, 0.55);
   color: #34d399;
 }
+/* Tool-search toggle — sits atop the modes dropdown. */
+.modes-toolsearch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  font-size: 11px;
+  color: var(--text-muted, #a1a1aa);
+  border-bottom: 1px solid var(--border, #2a3340);
+  cursor: pointer;
+  user-select: none;
+}
+.modes-toolsearch input { cursor: pointer; margin: 0; }
 
 /* Modes dropdown (Igor pt #10) — V1-style меню режимов под кнопкой,
    раскрывается вверх (кнопка внизу input-панели). */

@@ -270,6 +270,10 @@ let currentTab = 'assistant';
 // and locks enlarged; you breathe with the ring. Polar (if connected) measures the
 // resulting HRV-coherence rise. Read by drawAvatar + the breath-pacer button.
 let _breathPacer = false;
+// Tool-search — when ON, free-text chat auto-detects a thinking mode and confirms
+// via the banner before running; when OFF, modes are launched only manually from
+// the режимы dropdown. Persisted; default OFF (no surprise research cycles).
+let _toolSearchOn = (() => { try { return localStorage.getItem('toolSearch') === '1'; } catch (e) { return false; } })();
 let goalsCache = [];
 
 function selectTab(name) {
@@ -5325,15 +5329,29 @@ document.getElementById('chat-form').addEventListener('submit', async (e) => {
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
-  // V1-port mode dispatch (chunk 2 UI) — check intent first; if a thinking
-  // mode matched, show confirmation banner and defer firing. User then
-  // chooses: Запустить → /api/think directly · Изменить → form with
-  // prefilled args · Просто чат → /api/chat с prefer_chat=true (server
-  // skips auto mode-tool dispatch).
-  const detected = await maybeShowModeDetectBanner(text);
-  if (detected) return;
-  sendChat(text);
+  // Tool-search (toggle in the режимы dropdown). ON → auto-detect a thinking mode
+  // and confirm via the banner before firing (Запустить → /api/think · Изменить →
+  // prefilled form · Просто чат → plain). OFF → modes only launched manually from
+  // the dropdown. Either way /api/chat carries prefer_chat, so the SERVER never
+  // surprise-runs a cycle («на привет целое исследование») — detection is the
+  // frontend's job, gated by the toggle.
+  if (_toolSearchOn) {
+    const detected = await maybeShowModeDetectBanner(text);
+    if (detected) return;
+  }
+  sendChat(text, { preferChat: true });
 });
+
+// Tool-search toggle (in the режимы dropdown) — reflect + persist the choice.
+(function initToolSearchToggle() {
+  const t = document.getElementById('toolsearch-toggle');
+  if (!t) return;
+  t.checked = _toolSearchOn;
+  t.addEventListener('change', () => {
+    _toolSearchOn = t.checked;
+    try { localStorage.setItem('toolSearch', _toolSearchOn ? '1' : '0'); } catch (e) {}
+  });
+})();
 
 // Manual controls removed (auto-tick runs continuously; sensor input via
 // real BLE/sensor pipeline; scout/pump/collapse autonomous через DMN +
