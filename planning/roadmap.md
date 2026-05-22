@@ -110,6 +110,23 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
         осознанно. Оба улучшают качество измерений, на которых стоит вся
         архитектура (prime directive / sync_error).
 
+- [ ] **Contribution attribution — «кто вносит вклад»** (display). Show the
+      dominant driver of the substrate's current state — which chem axis / coupling
+      pushes it: «balance ↓ из-за ACh», «drive ведёт DA», per-contour «cogload ←
+      switches». All from real formulas, no magic:
+      - **balance:** additive in log (`ln DA + ln NE + ln ACh − ln 5HT − ln GABA`)
+        → per-axis contribution = its log-deviation from the healthy anchor; argmax
+        = the «guilty» axis. **Synergy with the log-balance item above** — that
+        change makes this decomposition clean.
+      - **named_state:** the fuzzy membership is a product of `near()` terms → the
+        smallest factor is the binding constraint («не flow because aperture low»).
+      - **drive / mood / capacity:** reuse `autonomous_life.couplings`
+        (da_ne / da_5ht / …) + the existing «Влияние» panel's driver rows (already
+        real-formula-derived) — rank + surface the top.
+      **Where:** extend the «Влияние» panel (Metrics) + optionally a compact header
+      readout (like the forecast chip — «◊ ведёт: DA»). Makes the substrate's
+      self-read not just visible but EXPLAINED.
+
 - [ ] **Biological time + two-way entrainment** (needs-design; think-through with
       Igor done — captured below). **Через-линия:** baddle's «time» becomes
       physiological + the body-resonance loop closes with the user — distinct
