@@ -2921,6 +2921,7 @@ def api_debug_fire_capacity_forecast():
         {"phys": 0.2, "affect": 0.2, "cogload": float(v)} for v in series
     ]
     warns = forecast_capacity(history)
+    rt._capacity_forecast_latest = (warns[0] if warns else None)  # header reads this
     if warns:
         try:
             rt._emit_event("capacity_forecast", {

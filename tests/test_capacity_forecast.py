@@ -78,6 +78,9 @@ def test_maybe_forecast_emits_and_sets_cooldown():
     assert top is not None and top["contour"] == "cogload"
     assert events and events[0][0] == "capacity_forecast"
     assert rt._last_capacity_forecast_ts == 1000.0
+    # live status stored for the header (decoupled from the emit-cooldown)
+    assert rt._capacity_forecast_latest is not None
+    assert rt._capacity_forecast_latest["contour"] == "cogload"
 
 
 def test_maybe_forecast_interval_gate():

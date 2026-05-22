@@ -222,6 +222,22 @@ function updateThreadStatus(s) {
   // strip's scattered chip-numbers; full metrics live in Metrics tab).
   _detectChanges(s);
   _renderChangeWindow();
+  _renderCapacityForecast(s);
+}
+
+// Anticipatory overload forecast (observe-only) — header chip. Shows when a
+// capacity contour is heading into overload; hidden otherwise. Sooner = redder.
+function _renderCapacityForecast(s) {
+  const el = document.getElementById('capacity-forecast-chip');
+  if (!el) return;
+  const f = s && s.capacity_forecast;
+  if (!f || !f.contour) { el.setAttribute('hidden', ''); el.textContent = ''; return; }
+  const RU = {phys: 'тело', affect: 'настрой', cogload: 'когнагрузка'};
+  const n = f.samples_to_overload;
+  const mins = (n != null) ? Math.max(1, Math.round(n)) : null;
+  el.textContent = `◊ к пределу: ${RU[f.contour] || f.contour}${mins != null ? ` ~${mins}м` : ''}`;
+  el.style.color = (mins != null && mins <= 5) ? '#f87171' : '#fbbf24';
+  el.removeAttribute('hidden');
 }
 let currentTab = 'assistant';
 let goalsCache = [];

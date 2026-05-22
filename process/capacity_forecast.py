@@ -109,15 +109,18 @@ def maybe_forecast_capacity(rt: "Runtime", force: bool = False):
         hist = rt._capacity_history = deque(maxlen=_HISTORY)
     hist.append({k: float(cap.get(k, 0.0)) for k in CONTOURS})
 
+    warns = forecast_capacity(list(hist))
+    # Live status for the header — refreshed every run, decoupled from the
+    # event-emit cooldown (so the chip tracks the current trajectory).
+    rt._capacity_forecast_latest = (warns[0] if warns else None)
+    if not warns:
+        return None
+    top = warns[0]
     now = float(getattr(getattr(rt, "loop", None), "ts", 0.0) or 0.0)
     if not force and (
         now - float(getattr(rt, "_last_capacity_forecast_ts", 0.0)) < _COOLDOWN_SEC
     ):
-        return None
-    warns = forecast_capacity(list(hist))
-    if not warns:
-        return None
-    top = warns[0]
+        return top                          # status updated; event still on cooldown
     rt._last_capacity_forecast_ts = now
     try:
         rt._emit_event("capacity_forecast", {

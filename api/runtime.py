@@ -3239,7 +3239,10 @@ class Runtime:
         Unifying principle).
         """
         from process.state_snapshot import snapshot
-        return snapshot(self)
+        snap = snapshot(self)
+        # Anticipatory overload forecast (observe-only) — header chip reads this.
+        snap["capacity_forecast"] = getattr(self, "_capacity_forecast_latest", None)
+        return snap
 
 
     def _curiosity_score(self) -> float:
