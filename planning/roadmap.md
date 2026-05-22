@@ -94,6 +94,14 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
         `phase_space.gradient_5d` (drift, currently viz-only). Build observe-only
         first (event, no action); horizon tunable. (No per-axis velocity is
         computed for control today — so it's "not wired yet", not "misused".)
+      - **Зачем / приоритет:** оба «делают восприятие честнее» (balance = self-read,
+        capacity = user-read). **Предиктор — первым** (observe-only): упреждение
+        вместо реакции = ядро companion-тезиса («ловит до срыва, не после») +
+        демо-able + даёт `maybe_act_for_user` сработать по траектории, до пика.
+        **balance-log — следом, тише:** симметричная саморегуляция (excit=inhib в
+        выборе loops) + разложимость «какая ось виновата» → в панель «Влияние»;
+        но рекалибрует Welford-loops → осознанно. Оба улучшают качество измерений,
+        на которых стоит вся архитектура (prime directive / sync_error).
 
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
