@@ -742,6 +742,82 @@ def api_sensor_keystroke():
     return jsonify({"ok": True, "n": n, "stream_size": len(rt.sensor_stream)})
 
 
+# ── Polar H10 — real HR/HRV → the same sensor_stream the simulator feeds.
+# The user's heart wave influences the substrate ORGANICALLY (no formula): Path A
+# (RR → body[0]/body[1] breath/hr phase → Kuramoto + coherence) + Path B (HRV →
+# posteriors → chem). The adapter runs its own asyncio loop in a daemon thread;
+# BLE deps (bleak/bleakheart) are the adapter's lazy import. См. adapters/polar.py.
+@app.route("/api/sensor/polar/connect", methods=["POST"])
+def api_polar_connect():
+    """Start the Polar H10 BLE adapter (scan + connect + stream) in the background."""
+    import asyncio
+    import threading
+    rt = get_runtime()
+    existing = getattr(rt, "_polar_adapter", None)
+    if existing is not None and existing.is_connected:
+        return jsonify({"ok": True, "already_connected": True,
+                        "battery": existing.battery_level})
+    try:
+        from adapters.polar import PolarH10Adapter
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"polar import failed: {e}"}), 500
+    adapter = PolarH10Adapter(rt.sensor_stream)
+    rt._polar_adapter = adapter
+
+    def _runner():
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        rt._polar_loop = loop
+        try:
+            if loop.run_until_complete(adapter.connect()):
+                loop.run_until_complete(adapter.run())
+        except Exception:
+            pass
+        finally:
+            try:
+                loop.run_until_complete(adapter.disconnect())
+            except Exception:
+                pass
+            loop.close()
+            rt._polar_loop = None
+
+    t = threading.Thread(target=_runner, name="polar-h10", daemon=True)
+    rt._polar_thread = t
+    t.start()
+    # connect() scans up to ~10s asynchronously — return now; client polls /status.
+    return jsonify({"ok": True, "connecting": True})
+
+
+@app.route("/api/sensor/polar/disconnect", methods=["POST"])
+def api_polar_disconnect():
+    """Signal the Polar adapter to stop (thread-safe) + BLE disconnect."""
+    rt = get_runtime()
+    adapter = getattr(rt, "_polar_adapter", None)
+    loop = getattr(rt, "_polar_loop", None)
+    if adapter is not None:
+        if loop is not None:
+            loop.call_soon_threadsafe(adapter.request_stop)
+        else:
+            adapter.request_stop()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/sensor/polar/status", methods=["GET"])
+def api_polar_status():
+    """Polar connection + live HR / coherence (UI status + entrainment readout)."""
+    rt = get_runtime()
+    adapter = getattr(rt, "_polar_adapter", None)
+    hrv = rt._latest_hrv()
+    return jsonify({
+        "connected": bool(adapter is not None and adapter.is_connected),
+        "battery": getattr(adapter, "battery_level", None) if adapter else None,
+        "rr_buffer": len(adapter.rr_buffer) if adapter is not None else 0,
+        "hr": hrv.get("heart_rate"),
+        "coherence": hrv.get("hrv_coherence"),
+        "rmssd": hrv.get("hrv_rmssd"),
+    })
+
+
 @app.route("/api/stream/events")
 def api_stream_events():
     """SSE — push substrate events к client as they fire. Used by frontend

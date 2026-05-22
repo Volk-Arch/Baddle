@@ -1026,6 +1026,22 @@
         </button>
       </div>
 
+      <!-- Тело · Polar H10 — реальный пульс/HRV → тот же поток, что и симулятор.
+           Сердце пользователя влияет на состояние органически: Path A (RR → фаза
+           дыхания/сердца → Kuramoto + coherence) + Path B (HRV → posteriors → chem).
+           Без формулы — притяжение эмерджентно из волн. -->
+      <div class="settings-section" id="polar-section" style="margin-top:14px">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <strong style="font-size:13px">Тело · Polar H10</strong>
+          <button id="polar-connect" type="button">Подключить</button>
+          <button id="polar-disconnect" type="button" hidden>Отключить</button>
+          <span id="polar-status" class="muted" style="font-size:12px">не подключён</span>
+        </div>
+        <div class="muted" style="font-size:11px;margin-top:5px">
+          реальный RR/HRV → фаза дыхания + сердца + chem. Сердце ведёт состояние само, через волны.
+        </div>
+      </div>
+
       <!-- LLM popup -->
       <div id="settings-llm-modal" class="modal" hidden>
         <div class="modal-backdrop" data-settings-close></div>

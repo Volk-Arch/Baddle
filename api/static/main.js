@@ -7352,3 +7352,51 @@ function _renderPhaseLegend() {
     'projection basis fixed от named-state semantic peaks · trajectory accumulates client-side от /api/state' +
     '</div>';
 }
+
+// ── Polar H10 — connect / disconnect + live status (Settings · «Тело»).
+// Real HR/HRV → the same sensor stream the simulator feeds → Path A (body breath/
+// hr phase) + Path B (chem). Connect runs server-side (bleak); we poll status.
+// `_polarStatus` is read by the Wave-tab bio readout (твой пульс · когерентность).
+let _polarStatus = { connected: false };
+(function initPolar() {
+  const connectBtn = document.getElementById('polar-connect');
+  const disconnectBtn = document.getElementById('polar-disconnect');
+  const statusEl = document.getElementById('polar-status');
+  if (!connectBtn || !disconnectBtn || !statusEl) return;
+
+  async function refreshStatus() {
+    try {
+      const r = await fetch('/api/sensor/polar/status');
+      const s = await r.json();
+      _polarStatus = s;
+      const on = !!s.connected;
+      disconnectBtn.toggleAttribute('hidden', !on);
+      connectBtn.toggleAttribute('hidden', on);
+      if (on) {
+        const bits = ['подключён'];
+        if (s.battery != null) bits.push(`батарея ${s.battery}%`);
+        if (s.hr != null) bits.push(`${Math.round(s.hr)} уд/мин`);
+        if (s.coherence != null) bits.push(`когерентность ${(+s.coherence).toFixed(2)}`);
+        statusEl.textContent = bits.join(' · ');
+        statusEl.style.color = '#34d399';
+      } else {
+        statusEl.textContent = connectBtn._connecting ? 'подключение… (скан до 10с)' : 'не подключён';
+        statusEl.style.color = '';
+      }
+    } catch (e) { /* server offline — leave as is */ }
+  }
+
+  connectBtn.addEventListener('click', async () => {
+    connectBtn._connecting = true;
+    statusEl.textContent = 'подключение… (скан до 10с)';
+    try { await fetch('/api/sensor/polar/connect', { method: 'POST' }); } catch (e) {}
+    setTimeout(() => { connectBtn._connecting = false; refreshStatus(); }, 11000);
+  });
+  disconnectBtn.addEventListener('click', async () => {
+    try { await fetch('/api/sensor/polar/disconnect', { method: 'POST' }); } catch (e) {}
+    setTimeout(refreshStatus, 600);
+  });
+
+  refreshStatus();
+  setInterval(refreshStatus, 4000);
+})();
