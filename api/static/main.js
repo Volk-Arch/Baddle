@@ -904,6 +904,7 @@ function renderState(s) {
   renderInfluence(s);
   renderWaveQuality(s);
   renderSpectrum(s);
+  renderFragility(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.
@@ -3045,6 +3046,44 @@ function _drawSpectrum() {
        <div class="wq-plv-row"><span>дыхание · совпадение</span><span>${humanSig ? f2(r.breath) : '—'}</span></div>
        <div class="wq-plv-row"><span>сердце · совпадение</span><span>${humanSig ? f2(r.heart) : '—'}</span></div>`;
   }
+}
+
+// Fragility index — critical-slowing-down readout (observe-only). The «how
+// brittle right now» third observable beside balance + phase trajectory.
+function renderFragility(s) {
+  const el = document.getElementById('fragility-content');
+  if (!el) return;
+  const fr = s && s.fragility;
+  if (!fr) {
+    el.innerHTML = '<div class="muted" style="font-size:12px">копится история… нужно несколько минут хим-траектории для оценки восстановления</div>';
+    return;
+  }
+  const idx = fr.index || 0;
+  const col = idx > 0.6 ? '#f87171' : idx > 0.3 ? '#f59e0b' : '#34d399';
+  const axes = (fr.rising_axes || []);
+  const axesTxt = axes.length ? axes.join(' · ') : '—';
+  const order = ['gain', 'hyst', 'aperture', 'plasticity', 'damping'];
+  const pa = fr.per_axis || {};
+  let rows = '';
+  for (const k of order) {
+    const a = pa[k]; if (!a) continue;
+    rows += `<div class="wq-plv-row"><span>${escapeHtml(a.ru)}${a.rising ? ' ↑' : ''}</span>` +
+      `<span style="color:${a.rising ? '#f59e0b' : '#71717a'}">AC ${(a.autocorr || 0).toFixed(2)}</span></div>`;
+  }
+  el.innerHTML =
+    `<div class="metric-row">
+       <div class="metric-tile"><div class="metric-label">Индекс</div>
+         <div class="metric-value" style="color:${col}">${Math.round(idx * 100)}%</div>
+         <div class="metric-sub muted">${escapeHtml(fr.band || '')}</div></div>
+       <div class="metric-tile"><div class="metric-label">Замедляются</div>
+         <div class="metric-value" style="font-size:15px">${fr.n_rising || 0} / 5</div>
+         <div class="metric-sub muted">${escapeHtml(axesTxt)}</div></div>
+     </div>
+     <div class="wq-plv">
+       <div class="wq-plv-head muted">Восстановление по осям (лаг-1 автокорреляция; ↑ = медленнее восстанавливается)</div>
+       ${rows}
+     </div>
+     <div class="muted" style="font-size:11px;margin-top:6px">вероятностный ранний сигнал, не прогноз срыва · сигнал = согласованный рост по нескольким осям</div>`;
 }
 
 function renderGoalsCapacityStrip(s) {

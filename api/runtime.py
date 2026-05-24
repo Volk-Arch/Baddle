@@ -942,6 +942,15 @@ class Runtime:
                 maybe_forecast_capacity(self)
             except Exception:
                 pass
+            # Fragility index (observe-only) — critical-slowing-down early warning
+            # (rising autocorrelation + variance, coordinated across chem axes).
+            # The «how brittle right now» third observable beside balance +
+            # trajectory. Self-gated, emits a `fragility` signal, no action.
+            try:
+                from process.fragility import maybe_assess_fragility
+                maybe_assess_fragility(self)
+            except Exception:
+                pass
             # Layer 3 valence bias modulation от goals state (paradigm
             # decision #3 V1 goal/task port — substrate's autonomous mood
             # drifts с backlog pressure / deadline urgency / recent lifts).
@@ -3261,6 +3270,8 @@ class Runtime:
         snap = snapshot(self)
         # Anticipatory overload forecast (observe-only) — header chip reads this.
         snap["capacity_forecast"] = getattr(self, "_capacity_forecast_latest", None)
+        # Fragility index (observe-only) — critical-slowing-down EWS readout.
+        snap["fragility"] = getattr(self, "_fragility_latest", None)
         return snap
 
 
