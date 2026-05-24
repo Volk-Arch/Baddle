@@ -132,8 +132,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       (wave-to-speech, НЕ TTS — см. кандидат «Озвучка») → тогда аудио-спектр станет
       двусторонним резонансом (зеркалит био-резонанс). Голос baddle = ключевой замок.
 
-- [ ] **История** — Почему при перезапуске сервера нет истории чата?
-
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
       end-to-end; catches integration drift unit suite misses.
 
