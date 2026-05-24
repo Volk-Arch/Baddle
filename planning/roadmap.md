@@ -80,7 +80,7 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       cortical slot [19, 24) (reserved). Brightness / motion / hue / edge
       density → 5-d phases. Webcam tile в Assistant tab (~120px corner).
 
-- [ ] **EN i18n** — Defer до B2C — single-user RU production. Second EN user materializes
+- [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
 
 - [ ] **/no_think** — on by default (`LLMConfig.no_think=True` → `/no_think`
       директива) + stray `<think>…</think>` теперь чистятся на пути чата
@@ -117,9 +117,15 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       услышанного голоса юзера через `playClipThroughFormants`).
       Memory: project_resonance_spectrum_20260524 · project_voice_attempt_outcome.
 
-- [ ] **Режимы** — Не протаскивать состояние (усталость итп) в режимные запросы. Подумать.
-
-- [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
+- [ ] **Режимы** — Не протаскивать состояние (усталость итп) в режимные запросы.
+      Анализ 2026-05-24: ТОН уже чист — все режимы зовут LLM с `suppress_state_prefix`
+      (cognitive_engine/task_power/intent_router/introspection). Единственный канал
+      утечки — `substrate_modulation` (Q-factor → temperature/top_p) в `chat()`,
+      применяется и к режимам: усталый/некогерентный субстрат (низкий Q) → высокая
+      температура → структурная задача сэмплится сумбурнее. Развилка (НЕ решена):
+      A — снимать Q-сэмплинг вместе с префиксом (suppress = «делай чисто»);
+      B — сэмплинг по природе режима (конвергентные→фокус, дивергентные→шире);
+      C — пол по Q для задач; D — ничего (чистота парадигмы).
 
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
 
@@ -132,20 +138,7 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
 
-- [-] **Хрупкость** — Этапы 1-4 сделаны 2026-05-24: индекс = critical slowing down
-      (AC + дисперсия + время восстановления, согласованно по осям, observe);
-      голос ОТ baddle в state-prefix; робастный acceleration-aware предиктор в
-      capacity_forecast; и **действие** — при band «хрупко» собственный `converge_K`
-      субстрата срабатывает раньше и мягче (само-восстановление, НЕ тише голос —
-      feedback_self_recovery_anticipatory). Консервативно: только сильная band,
-      gentler magnitude. memory: project_fragility_index_20260524 (из resist.txt).
-      Остаётся только калибровка порогов на реальном использовании.
-
-- [-] **Posterior real-data calibration** — 1-2 weeks daily use needed
-
 - [-] **HRV breath_phase noisy при real Polar** — alternative peak detection
-
-- [-] **Long-run drift validation** — 30-60min automated с metrics
 
 - [-] **F. Real Polar BLE** (~3-4ч, blocked: hardware) — Web Bluetooth
       page, RR intervals → `POST /api/sensor/hrv`, body[1] hr_phase
