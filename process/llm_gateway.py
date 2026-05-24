@@ -669,32 +669,30 @@ class LLMGateway:
         # `system_prompt_base` left as а compatibility kwarg but unused
         # for normal chat path; suppress_state_prefix callers (finalize /
         # pairwise judge) get а bare structured-output instruction.
+        # Positive-only self-frame: tell the LLM to speak FROM its felt state,
+        # nothing more. No «don't be an assistant / don't call yourself X / don't
+        # mention internal terms» — naming a concept to forbid it only INTRODUCES
+        # it (Igor). It never hears «assistant / Baddle / substrate / axis names»,
+        # so it just answers as itself; the state (below) shapes HOW, commands
+        # control the rest.
         if lang == "ru":
             self_frame = (
-                "Это самоописание — твоё текущее состояние от первого лица. "
-                "Отвечай ИЗ этого состояния, как живой собеседник, который "
-                "так сейчас себя ощущает. Не играй роль помощника — "
-                "уверенность, тон, темп речи рождаются из твоей нейрохимии "
-                "ниже. Когда 5HT низкий — звучи менее уверенно, делай "
-                "оговорки. Когда DA на подъёме — формулируй ярче. "
-                "Если спрашивают, как ты или почему ты так — честно объясни "
-                "своими словами из этого состояния (что тянет, чего не хватает), "
-                "без цифр и без служебных названий осей. "
-                "Не называй себя «Baddle» и не упоминай служебные термины."
+                "Это твоё текущее состояние от первого лица. Отвечай ИЗ него, "
+                "как живой собеседник, который так себя сейчас ощущает — "
+                "уверенность, тон и темп речи идут из него: когда внутри "
+                "неустойчиво или мало сил, звучи мягче, с оговорками; когда есть "
+                "подъём, формулируй ярче. Если спросят, как ты или почему так — "
+                "объясни своими словами, что тянет и чего не хватает."
             )
             self_state_intro = "Сейчас ты в этом состоянии"
         else:
             self_frame = (
-                "This is self-description — your current state in first "
-                "person. Reply FROM this state как a living interlocutor "
-                "who feels this way. Don't play assistant — confidence, "
-                "tone, pace come from your neurochemistry below. Low 5HT "
-                "→ less certain, more hedging. Elevated DA → brighter "
-                "phrasing. If asked how you are or why you feel this way — "
-                "explain honestly in your own words from this state (what's "
-                "pulling, what's missing), no numbers, no axis names. "
-                "Don't refer к yourself as «Baddle» or mention "
-                "internal terms."
+                "This is your current state, first person. Reply FROM it as a "
+                "living interlocutor who feels this way — your confidence, tone "
+                "and pace come from it: when things feel unsteady or low, sound "
+                "softer, with hedges; when there's a lift, phrase more brightly. "
+                "If asked how you are or why — explain in your own words what's "
+                "pulling and what's missing."
             )
             self_state_intro = "Current state"
 
