@@ -169,10 +169,10 @@ function _renderMotionLine(s) {
     const RU = {phys: 'тело', affect: 'настрой', cogload: 'когнагрузка'};
     const n = f.samples_to_overload;
     const mins = (n != null) ? Math.max(1, Math.round(n)) : null;
-    const tone = (mins != null && mins <= 5) ? 'bad' : 'warn';
+    const tone = (f.accelerating || (mins != null && mins <= 5)) ? 'bad' : 'warn';
     fcHtml =
       `<span class="motion-seg motion-${tone}">◊ к пределу ${escapeHtml(RU[f.contour] || f.contour)}` +
-      `${mins != null ? ` ~${mins}м` : ''}</span>`;
+      `${mins != null ? ` ~${mins}м` : ''}${f.accelerating ? ' · ускоряется' : ''}</span>`;
   }
   if (fcEl && fcEl._lastHtml !== fcHtml) {
     fcEl._lastHtml = fcHtml;

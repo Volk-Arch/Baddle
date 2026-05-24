@@ -21,11 +21,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
 
 
 CONTOURS = ("phys", "affect", "cogload")
+
+# Second-derivative magnitude (per step²) above which a rise is «accelerating» —
+# the dangerous case the linear projection underestimates.
+_ACCEL_MIN = 0.002
 
 # Capacity moves slowly (kernel accumulation over tasks/hours) → sample coarse,
 # not every 5Hz tick. 300 ticks ≈ 60s; a 30-sample horizon ≈ 30 min lookahead.
@@ -50,6 +56,42 @@ def _slope(values: list) -> float:
     return (num / den) if den else 0.0
 
 
+def _project_crossing(
+    vals: list, horizon: int, threshold: float,
+) -> tuple:
+    """Earliest step (1..horizon) the trajectory ENTERS the risk region
+    (≥ threshold), and the velocity + acceleration.
+
+    Robust version of the one-step `value + velocity·horizon`: a pure linear
+    projection underestimates ACCELERATING collapse. So we also fit a quadratic
+    and, when it bends UP (curvature > 0), walk the projected path step-by-step
+    for the first crossing while it's heading into the region. The reported
+    crossing is the SOONER of linear/quadratic (earlier warning is safer); the
+    quadratic only ever pulls the warning earlier, never suppresses a linear one.
+    Returns (t_cross | None, slope, accel).
+    """
+    n = len(vals)
+    slope = _slope(vals)
+    cur = vals[-1]
+    accel = 0.0
+    lin_t = ((threshold - cur) / slope) if slope > 0 else None
+    if lin_t is not None and lin_t > horizon:
+        lin_t = None
+    quad_t = None
+    if n >= 3:
+        c, b, a = (float(v) for v in np.polyfit(np.arange(n), vals, 2))
+        accel = 2.0 * c                    # second derivative (per step²)
+        if c > 0:                          # bends up → accelerating
+            for t in range(1, horizon + 1):
+                x = (n - 1) + t
+                v = a + b * x + c * x * x
+                if v >= threshold and (b + 2.0 * c * x) > 0:
+                    quad_t = float(t)
+                    break
+    candidates = [t for t in (lin_t, quad_t) if t is not None and t > 0]
+    return (min(candidates) if candidates else None), slope, accel
+
+
 def forecast_capacity(
     history: list,
     horizon: int = _HORIZON,
@@ -59,8 +101,10 @@ def forecast_capacity(
     """Per-contour early warning. `history` = [{contour: value}, …] oldest→newest.
 
     Returns warnings for contours that are (a) NOT already over `threshold`
-    (the reactive path handles those), (b) rising (positive slope), (c) whose
-    linear projection reaches `threshold` within `horizon`. Soonest-first.
+    (the reactive path handles those) and (b) whose trajectory crosses into the
+    risk region within `horizon` — by a linear projection OR, for accelerating
+    rises, a quadratic one (see `_project_crossing`). Soonest-first; each carries
+    an `accelerating` flag.
     """
     if len(history) < min_samples:
         return []
@@ -70,18 +114,19 @@ def forecast_capacity(
         cur = vals[-1]
         if cur >= threshold:
             continue                       # already over → not a forecast
-        slope = _slope(vals)
-        if slope <= 0:
-            continue                       # not rising toward the line
-        projected = cur + slope * horizon
-        if projected < threshold:
-            continue                       # won't reach the line within horizon
+        t_cross, slope, accel = _project_crossing(vals, horizon, threshold)
+        if t_cross is None:
+            continue                       # won't reach the region within horizon
+        if slope <= 0 and accel <= 0:
+            continue                       # not heading up at all
         out.append({
             "contour": contour,
             "current": round(cur, 4),
             "velocity": round(slope, 6),
-            "projected": round(projected, 4),
-            "samples_to_overload": round((threshold - cur) / slope, 1),
+            "accel": round(accel, 6),
+            "projected": round(cur + slope * horizon, 4),
+            "samples_to_overload": round(t_cross, 1),
+            "accelerating": bool(accel > _ACCEL_MIN),
         })
     out.sort(key=lambda w: w["samples_to_overload"])
     return out
@@ -128,6 +173,7 @@ def maybe_forecast_capacity(rt: "Runtime", force: bool = False):
             "current": top["current"],
             "projected": top["projected"],
             "samples_to_overload": top["samples_to_overload"],
+            "accelerating": top.get("accelerating", False),
             "horizon": _HORIZON,
             "all": warns,
         })

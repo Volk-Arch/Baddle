@@ -49,6 +49,25 @@ def test_rising_but_wont_reach_no_warn():
         horizon=30, threshold=0.6) == []
 
 
+def test_accelerating_warns_sooner_than_linear():
+    # same endpoints (0.30→0.51, cur 0.51 < 0.6), but one accelerates (convex up)
+    accel = cf.forecast_capacity(
+        _hist([0.30, 0.31, 0.33, 0.37, 0.43, 0.51]), horizon=30, threshold=0.6)
+    linear = cf.forecast_capacity(
+        _hist([0.30, 0.342, 0.384, 0.426, 0.468, 0.51]), horizon=30, threshold=0.6)
+    assert accel and linear
+    assert accel[0]["accelerating"] is True
+    assert linear[0]["accelerating"] is False
+    # the acceleration-aware crossing fires earlier than the linear projection
+    assert accel[0]["samples_to_overload"] < linear[0]["samples_to_overload"]
+
+
+def test_linear_rising_not_flagged_accelerating():
+    w = cf.forecast_capacity(
+        _hist([0.30, 0.35, 0.40, 0.45, 0.50, 0.55]), horizon=30, threshold=0.6)
+    assert w and w[0]["accelerating"] is False
+
+
 def test_too_few_samples():
     assert cf.forecast_capacity(_hist([0.3, 0.5]), min_samples=5) == []
 
