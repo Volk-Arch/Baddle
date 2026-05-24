@@ -1190,6 +1190,7 @@ function startAvatarAnimation() {
     const elapsed = (t - avatarAnim.startT) / 1000;
     interpAvatar(0.08);
     drawAvatar(elapsed);
+    try { drawVoiceSpectrum(); } catch (e) { /* non-critical */ }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
@@ -3085,6 +3086,79 @@ function renderFragility(s) {
        ${rows}
      </div>
      <div class="muted" style="font-size:11px;margin-top:6px">вероятностный ранний сигнал, не прогноз срыва · сигнал = согласованный рост по нескольким осям</div>`;
+}
+
+// Voice audio-spectrum — live FFT off the mic AnalyserNode (browser-only). The
+// audio modality of the resonance idea: a log-frequency analyzer of the human
+// voice (20 Hz – 20 kHz). One-sided for now (baddle emits no audio yet) — becomes
+// a two-way resonance once baddle learns to speak. Drawn from the avatar rAF loop.
+let _voiceFreqBuf = null;
+
+function drawVoiceSpectrum() {
+  const canvas = document.getElementById('voice-spectrum-canvas');
+  if (!canvas || canvas.offsetParent === null) return;   // hidden tab → skip
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const padL = 6, padR = 6, padT = 8, padB = 16;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const an = (typeof micState !== 'undefined' && micState) ? micState.analyser : null;
+  const nyq = (an && an.context) ? an.context.sampleRate / 2 : 22050;
+  const fmin = 20, fmax = Math.min(20000, nyq);
+  const lmin = Math.log10(fmin), lmax = Math.log10(fmax);
+  const xAt = f => padL + (Math.log10(f) - lmin) / (lmax - lmin) * plotW;
+  const yAt = v => padT + (1 - Math.max(0, Math.min(1, v))) * plotH;
+
+  ctx.strokeStyle = '#1a1f30'; ctx.lineWidth = 0.5;
+  ctx.fillStyle = '#52525b'; ctx.font = '9px ui-monospace, monospace'; ctx.textAlign = 'center';
+  for (const t of [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
+    if (t < fmin || t > fmax) continue;
+    const x = xAt(t);
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+    ctx.fillText(t >= 1000 ? (t / 1000) + 'k' : String(t), x, H - 4);
+  }
+  ctx.fillStyle = '#71717a'; ctx.textAlign = 'right';
+  ctx.fillText('Гц', W - padR, H - 4);
+
+  if (!an) {
+    ctx.fillStyle = '#71717a'; ctx.textAlign = 'center';
+    ctx.font = '11px ui-monospace, monospace';
+    ctx.fillText('включи микрофон 🎤 — baddle услышит твой голос', W / 2, H / 2);
+    return;
+  }
+  const n = an.frequencyBinCount;
+  if (!_voiceFreqBuf || _voiceFreqBuf.length !== n) _voiceFreqBuf = new Uint8Array(n);
+  an.getByteFrequencyData(_voiceFreqBuf);
+  const binHz = nyq / n;
+  const cols = plotW | 0;
+  const pts = new Array(cols + 1);
+  let peakV = 0, peakF = 0;
+  for (let px = 0; px <= cols; px++) {
+    const f = Math.pow(10, lmin + (px / cols) * (lmax - lmin));
+    const bin = Math.min(n - 1, Math.max(0, Math.round(f / binHz)));
+    const v = _voiceFreqBuf[bin] / 255;
+    pts[px] = v;
+    if (v > peakV) { peakV = v; peakF = f; }
+  }
+  ctx.beginPath(); ctx.moveTo(padL, yAt(0));
+  for (let px = 0; px <= cols; px++) ctx.lineTo(padL + px, yAt(pts[px]));
+  ctx.lineTo(padL + cols, yAt(0)); ctx.closePath();
+  ctx.fillStyle = 'rgba(245,158,11,0.12)'; ctx.fill();
+  ctx.beginPath();
+  for (let px = 0; px <= cols; px++) {
+    const y = yAt(pts[px]);
+    if (px === 0) ctx.moveTo(padL, y); else ctx.lineTo(padL + px, y);
+  }
+  ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 1.3; ctx.stroke();
+  if (peakV > 0.25 && peakF > 0) {
+    const x = xAt(peakF), right = x > W - 80;
+    ctx.strokeStyle = '#f59e0b'; ctx.globalAlpha = 0.5; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    ctx.fillStyle = '#f59e0b'; ctx.textAlign = right ? 'right' : 'left';
+    const lbl = peakF >= 1000 ? (peakF / 1000).toFixed(1) + 'k Гц' : Math.round(peakF) + ' Гц';
+    ctx.fillText('пик ' + lbl, right ? x - 3 : x + 3, padT + 10);
+  }
 }
 
 function renderGoalsCapacityStrip(s) {
