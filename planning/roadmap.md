@@ -112,16 +112,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       услышанного голоса юзера через `playClipThroughFormants`).
       Memory: project_resonance_spectrum_20260524 · project_voice_attempt_outcome.
 
-- [ ] **Режимы** — Не протаскивать состояние (усталость итп) в режимные запросы.
-      Анализ 2026-05-24: ТОН уже чист — все режимы зовут LLM с `suppress_state_prefix`
-      (cognitive_engine/task_power/intent_router/introspection). Единственный канал
-      утечки — `substrate_modulation` (Q-factor → temperature/top_p) в `chat()`,
-      применяется и к режимам: усталый/некогерентный субстрат (низкий Q) → высокая
-      температура → структурная задача сэмплится сумбурнее. Развилка (НЕ решена):
-      A — снимать Q-сэмплинг вместе с префиксом (suppress = «делай чисто»);
-      B — сэмплинг по природе режима (конвергентные→фокус, дивергентные→шире);
-      C — пол по Q для задач; D — ничего (чистота парадигмы).
-
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
 
 - [ ] **Код** — Самоописывающийся код
@@ -132,12 +122,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
-
-- [-] **HRV breath_phase noisy при real Polar** — alternative peak detection
-
-- [-] **F. Real Polar BLE** (~3-4ч, blocked: hardware) — Web Bluetooth
-      page, RR intervals → `POST /api/sensor/hrv`, body[1] hr_phase
-      real-time. Requires Polar device + permissions UX.
 
 - [-] **Char-level encoder ST cutover** — primitive shipped (`core/char_encoder.py`).
       Cutover gated на substrate's accumulated corpus: rank-correlation > 0.7
