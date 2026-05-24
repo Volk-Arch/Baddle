@@ -69,6 +69,7 @@ DECAYABLE_TYPES = frozenset({
     "consolidated",     # nightly consolidation
     "raw_idea",         # idea_pool seeds
     "meta_reflection",  # substrate self-reflection (Igor: пусть выцветает)
+    "analogy_bridge",   # internal analogical transfer (process/analogy.maybe_bridge)
 })
 """Nodes that participate in decay/prune — производные мыслительные артефакты
 (LLM-generated). User input + goals + tasks + briefings + actions/outcomes/

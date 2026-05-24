@@ -39,6 +39,46 @@ def _near(x, target):
     return np.maximum(0.0, 1.0 - 2.0 * np.abs(np.asarray(x) - float(target)))
 
 
+# ── Named-state rules — one structured source ──────────────────────────────
+# Each named state = product of fuzzy factors over the 5 chem axes. Structured
+# (not inline products) so BOTH the membership AND the binding-constraint
+# attribution («не flow because NE off-target») derive from ONE definition —
+# no drift between «what the state is» and «what's limiting it».
+# chem axes: 0=gain(DA/drive) · 1=hyst(5HT/stability) · 2=aperture(NE/arousal)
+#            · 3=plasticity(ACh/learning) · 4=damping(GABA/recovery).
+# factor = (axis, mode, target): mode ∈ {"hi": x, "lo": 1−x, "near": _near(x,t)}.
+_AXIS_RU = {0: "DA", 1: "5HT", 2: "NE", 3: "ACh", 4: "GABA"}
+_WANT_RU = {"hi": "выше", "lo": "ниже", "near": "≈"}
+
+_STATE_RULES: dict[str, tuple[tuple[int, str, float | None], ...]] = {
+    # Engaged drive + learning, balanced arousal/stability
+    "flow":     ((0, "hi", None), (3, "hi", None), (2, "near", 0.6), (1, "near", 0.6)),
+    # Stability + rest, low arousal
+    "stable":   ((1, "hi", None), (4, "hi", None), (2, "lo", None)),
+    # High arousal, no brakes (low hyst), moderate plasticity
+    "focus":    ((2, "near", 0.85), (1, "lo", None), (3, "near", 0.4)),
+    # Learning, low arousal (wide cone), moderate drive
+    "explore":  ((3, "hi", None), (2, "lo", None), (0, "near", 0.6)),
+    # Extreme arousal + no inhibition (low damping AND low hyst)
+    "overload": ((2, "near", 1.0), (4, "lo", None), (1, "lo", None)),
+    # No drive, no arousal, no learning capacity
+    "apathy":   ((0, "lo", None), (2, "lo", None), (3, "lo", None)),
+    # Depleted but aroused — paradoxical, can't learn
+    "burnout":  ((0, "lo", None), (2, "hi", None), (3, "lo", None)),
+    # Max drive + max learning, narrow focus (low arousal)
+    "insight":  ((0, "hi", None), (3, "hi", None), (2, "lo", None)),
+}
+
+
+def _factor_value(x, mode: str, target):
+    """One fuzzy factor's membership ∈ [0, 1]. Vectorized (scalar or ndarray)."""
+    if mode == "hi":
+        return x
+    if mode == "lo":
+        return 1.0 - x
+    return _near(x, target)
+
+
 def _named_state_memberships(state):
     """Fuzzy memberships of each named state given current chem profile.
 
@@ -71,29 +111,13 @@ def _named_state_memberships(state):
     check P2 + spec sanity test.
     """
     chem = state.chem if hasattr(state, "chem") else np.asarray(state)
-    g = chem[..., 0]
-    h = chem[..., 1]
-    a = chem[..., 2]
-    p = chem[..., 3]
-    d = chem[..., 4]
-    raw = {
-        # Engaged drive + learning, balanced arousal/stability
-        "flow":     g * p * _near(a, 0.6) * _near(h, 0.6),
-        # Stability + rest, low arousal
-        "stable":   h * d * (1 - a),
-        # High arousal, no brakes (low hyst), moderate plasticity
-        "focus":    _near(a, 0.85) * (1 - h) * _near(p, 0.4),
-        # Learning, low arousal (wide cone), moderate drive
-        "explore":  p * (1 - a) * _near(g, 0.6),
-        # Extreme arousal + no inhibition (low damping AND low hyst)
-        "overload": _near(a, 1.0) * (1 - d) * (1 - h),
-        # No drive, no arousal, no learning capacity
-        "apathy":   (1 - g) * (1 - a) * (1 - p),
-        # Depleted but aroused — paradoxical, can't learn
-        "burnout":  (1 - g) * a * (1 - p),
-        # Max drive + max learning, narrow focus (low arousal)
-        "insight":  g * p * (1 - a),
-    }
+    raw = {}
+    for name, factors in _STATE_RULES.items():
+        m = None
+        for axis, mode, target in factors:
+            f = _factor_value(chem[..., axis], mode, target)
+            m = f if m is None else m * f
+        raw[name] = m
     # Scalar path: caller passed StateVector, expects dict of floats.
     if hasattr(state, "chem"):
         return {k: float(v) for k, v in raw.items()}
@@ -137,6 +161,86 @@ def named_state_proximities(state: StateVector) -> dict[str, float]:
     mem = _named_state_memberships(state)
     total = sum(mem.values()) or 1.0
     return {n: round(v / total, 4) for n, v in mem.items()}
+
+
+# Symmetric balance corridor [0.5, 2.0] in multiplicative space = ±ln2 in log.
+# `balance` is a product ratio, so «distance from healthy» belongs in log space:
+# ×k and ÷k are equal-magnitude excursions only after ln(). Shared by the
+# attribution decomposition AND the loop-engine homeostasis membership.
+BALANCE_LOG_CORRIDOR = math.log(2.0)
+
+
+def balance_log(state: StateVector) -> float:
+    """ln(balance) — symmetric around 0 (healthy balance = 1.0).
+
+    `balance` = `(DA·NE·ACh)/(5HT·GABA)` is a product ratio whose «distance from
+    healthy» is multiplicative: ×1.5 and ÷1.5 are equal-magnitude excursions, but
+    the linear value reads them as +0.5 vs −0.33. ln() makes them symmetric
+    (+0.405 vs −0.405) and additive over axes:
+    `+ln DA +ln NE +ln ACh −ln 5HT −ln GABA`. Each axis floored at 0.01 so the
+    log stays finite at the interior clip floor.
+    """
+    g, h, a, p, d = (max(float(v), 0.01) for v in state.chem)
+    return math.log(g) + math.log(a) + math.log(p) - math.log(h) - math.log(d)
+
+
+def balance_contributions(state: StateVector) -> dict:
+    """Per-axis signed contribution to ln(balance) — «кто вносит вклад».
+
+    The additive log decomposition: each axis's term pushes balance up (+) or
+    down (−); they sum к `balance_log`. The dominant driver = the axis whose
+    term most strongly pushes balance in its CURRENT deviation direction (the
+    «guilty» axis — e.g. balance↓ из-за ACh). `band` reads the symmetric
+    corridor [0.5, 2.0]: норма inside, спад below, перегрев above.
+    """
+    g, h, a, p, d = (max(float(v), 0.01) for v in state.chem)
+    terms = {
+        "DA": math.log(g), "NE": math.log(a), "ACh": math.log(p),
+        "5HT": -math.log(h), "GABA": -math.log(d),
+    }
+    values = {"DA": g, "NE": a, "ACh": p, "5HT": h, "GABA": d}
+    bl = sum(terms.values())
+    band = (
+        "перегрев" if bl > BALANCE_LOG_CORRIDOR
+        else "спад" if bl < -BALANCE_LOG_CORRIDOR
+        else "норма"
+    )
+    direction = 1.0 if bl >= 0 else -1.0
+    axis, term = max(terms.items(), key=lambda kv: direction * kv[1])
+    return {
+        "balance_log": round(bl, 4),
+        "terms": {k: round(v, 4) for k, v in terms.items()},
+        "dominant_axis": axis,
+        "dominant_term": round(term, 4),
+        "dominant_value": round(values[axis], 3),
+        "direction": "up" if bl >= 0 else "down",
+        "band": band,
+    }
+
+
+def named_state_binding(state: StateVector, name: str | None = None) -> dict:
+    """The binding constraint on a named state — its smallest fuzzy factor.
+
+    Each named state's membership is a product of fuzzy factors (`_STATE_RULES`);
+    the smallest factor is what most limits it — «не flow because NE off-target».
+    Returns which axis binds + what it wants (выше / ниже / ≈target). `name`
+    defaults к the current argmax `named_state`.
+    """
+    if name not in _STATE_RULES:
+        name = named_state(state)
+    chem = state.chem
+    evaluated = [
+        (float(_factor_value(float(chem[axis]), mode, target)), axis, mode, target)
+        for axis, mode, target in _STATE_RULES[name]
+    ]
+    val, axis, mode, target = min(evaluated, key=lambda e: e[0])
+    want = _WANT_RU[mode] + (f"{target}" if mode == "near" else "")
+    return {
+        "state": name,
+        "axis": _AXIS_RU[axis],
+        "factor": round(val, 3),
+        "want": want,
+    }
 
 
 _ACTIVITY_BASELINE_SUM = 5 * 0.5         # 5 chem axes × baseline midpoint
@@ -511,27 +615,6 @@ def project(domain: str, state: StateVector, **kwargs) -> dict:
     return {}
 
 
-def target_response_length(state: StateVector) -> int:
-    """Substrate state → LLM max response char budget (V1 wave-overlay A3).
-
-    Wave determines «сколько LLM should say» от user's current capacity.
-    Overload/intense → terse (capacity protection). Flow/explore/insight →
-    fuller depth allowed. Apathy → short (не overwhelm). Stable midground.
-
-    Callers convert chars → tokens (~4 chars/token) для LLM max_tokens override.
-    См. v1/wave_engine/state_prefix.py:200-236.
-    """
-    zone = activity_zone(state)
-    ns = named_state(state)
-    if zone == "intense" or ns in ("overload", "burnout"):
-        return 80
-    if ns == "apathy":
-        return 120
-    if ns in ("flow", "explore", "insight"):
-        return 400
-    return 200
-
-
 SYNC_REGIMES = ("FLOW", "REST", "PROTECT", "CONFESS")
 
 
@@ -814,6 +897,13 @@ _LLM_TEMP_MIN = 0.1
 _LLM_TEMP_MAX = 1.5
 _LLM_TOP_P_MIN = 0.7
 _LLM_TOP_P_MAX = 0.95
+# Cone DEPTH (top_k) + ROTATION (penalties) — the other optics axes beyond
+# aperture (temp/top_p). Bounds are API-param ranges (part of the formula, like
+# the temp/top_p bounds), not free coefficients.
+_LLM_TOP_K_MIN = 20            # sharp cone — focused sampling, anti-hallucination
+_LLM_TOP_K_MAX = 100          # wide cone — peek into the "shadows" (rare tokens, DMN)
+_LLM_FREQ_PENALTY_MAX = 0.6   # wide cone rotates the beam — anti-recursion/tautology
+_LLM_PRES_PENALTY_MAX = 0.6   # wide cone explores new tokens (paradigm rotation)
 
 
 def substrate_n_variants(q_factor_value: float, base: int = 3) -> int:
@@ -852,31 +942,37 @@ def substrate_pump_depth(plasticity_confidence: float, base: int = 15) -> int:
 
 
 def substrate_llm_params(q_factor_value: float) -> dict:
-    """Substrate Q-factor → LLM sampling params (temperature / top_p).
+    """Substrate Q-factor → LLM sampling params — the FULL cone→optics map.
 
-    V1-port (audit #9): V1 `horizon.to_llm_params` derived sampling params
-    от `effective_precision` (the cone metric). V2's `q_factor` (precision
-    × coherence) is the natural successor — same «острота конуса» idea с
-    coherence layer added.
+    `q_factor` (precision × coherence) is the «острота конуса» — the cone's
+    sharpness. Every sampling axis is a projection of it (§ Unifying principle):
 
-    Formula (V1 exact):
-      temperature = clamp(1 − Q,           [0.1, 1.5])
-      top_p       = clamp(0.5 + 0.5·Q,     [0.7, 0.95])
+      APERTURE (V1-port #9, exact):
+        temperature = clamp(1 − Q,        [0.1, 1.5])
+        top_p       = clamp(0.5 + 0.5·Q,  [0.7, 0.95])
+      DEPTH:
+        top_k       = MIN + (1−Q)·(MAX−MIN)        — sharp→focused, wide→shadows
+      ROTATION (paradigm shift / escape repetition):
+        frequency_penalty = (1−Q)·MAX              — wide cone, anti-recursion
+        presence_penalty  = (1−Q)·MAX              — wide cone, explore new tokens
 
-    High Q (sharp narrow cone) → low temperature, high top_p (precise
-    sampling). Low Q (blurry / wide) → high temperature, lower top_p
-    (exploratory sampling).
-
-    Composes с § Unifying principle — temperature becomes a projection of
-    substrate state, the fourth proof of the projection-registry idea.
-    Used by `LLMGateway.chat` when `LLMConfig.substrate_modulation=True`.
+    Sharp narrow cone (high Q — laser, code): low temp, high top_p, small top_k,
+    zero penalties (crystal precision). Wide cone (low Q — brainstorm / DMN, and
+    where the substrate drifts when stuck): high temp, larger top_k, penalties up
+    (rotate the beam, explore the periphery). Used by `LLMGateway.chat` when
+    `LLMConfig.substrate_modulation=True`.
     """
     p = max(0.0, min(1.0, float(q_factor_value)))
+    wide = 1.0 - p  # wide-cone / exploratory factor
     temperature = max(_LLM_TEMP_MIN, min(_LLM_TEMP_MAX, 1.0 - p))
     top_p = max(_LLM_TOP_P_MIN, min(_LLM_TOP_P_MAX, 0.5 + 0.5 * p))
+    top_k = int(round(_LLM_TOP_K_MIN + wide * (_LLM_TOP_K_MAX - _LLM_TOP_K_MIN)))
     return {
         "temperature": round(temperature, 3),
         "top_p": round(top_p, 3),
+        "top_k": top_k,
+        "frequency_penalty": round(wide * _LLM_FREQ_PENALTY_MAX, 3),
+        "presence_penalty": round(wide * _LLM_PRES_PENALTY_MAX, 3),
     }
 
 
@@ -1066,6 +1162,56 @@ def aperture_radians(
     """
     ne = float(max(0.0, min(1.0, state.chem[2])))
     return float(min_aperture + (max_aperture - min_aperture) * (1.0 - ne))
+
+
+# ── Biological time — the substrate's living heart + breath ─────────────────
+# Expressed rhythm modulated by chem (a living heart, not a fixed clock). These
+# are EXPRESSED rates (Hz / per-minute) — the SDE/body integration stays at the
+# regular tick (gotcha: tick ≠ heartbeat); the avatar beats/breathes at these.
+_HR_BPM_BASE, _HR_BPM_SPAN = 56.0, 56.0          # ~56 calm … ~112 aroused
+_BREATH_PM_BASE, _BREATH_PM_SPAN = 7.0, 11.0     # ~7 calm/deep … ~18 aroused
+
+
+def bio_rhythm(state: StateVector) -> dict:
+    """Heart + breath rate — biological time, modulated by arousal (NE).
+
+    Aroused (high NE) → faster heart + breath; calm → slower (recovery / GABA
+    damps the rate a touch). «drive» ∈ [0,1] = arousal minus a recovery brake.
+    Returns BPM + per-minute breath + the Hz the avatar animates at. Pure
+    projection — no new axis, no integration change (tick ≠ heartbeat).
+    """
+    ne = float(state.chem[2])        # aperture / arousal
+    gaba = float(state.chem[4])      # damping / recovery
+    drive = max(0.0, min(1.0, ne - 0.25 * (gaba - 0.5)))
+    hr_bpm = _HR_BPM_BASE + _HR_BPM_SPAN * drive
+    breath_pm = _BREATH_PM_BASE + _BREATH_PM_SPAN * drive
+    return {
+        "hr_bpm": round(hr_bpm, 1),
+        "breath_per_min": round(breath_pm, 1),
+        "hr_hz": round(hr_bpm / 60.0, 4),
+        "breath_hz": round(breath_pm / 60.0, 4),
+        "drive": round(drive, 3),
+    }
+
+
+def autonomic_tone(state: StateVector) -> dict:
+    """Sympathetic ↔ parasympathetic lean — a PROJECTION (not a new axis).
+
+    Sympathetic = aroused + low recovery (fight/flight, the R2_Stress region);
+    parasympathetic = calm + high recovery (rest/digest, B3_Recovery). The duality
+    is already in the chem axes: NE (arousal) pushes sympathetic, GABA (recovery)
+    pushes parasympathetic. value ∈ [−1, +1]: + sympathetic, − parasympathetic.
+    """
+    ne = float(state.chem[2])
+    gaba = float(state.chem[4])
+    value = max(-1.0, min(1.0, ne - gaba))
+    if value > 0.2:
+        tone, tone_ru = "sympathetic", "симпатика"
+    elif value < -0.2:
+        tone, tone_ru = "parasympathetic", "парасимпатика"
+    else:
+        tone, tone_ru = "balanced", "баланс"
+    return {"value": round(value, 3), "tone": tone, "tone_ru": tone_ru}
 
 
 def truncate_at_sentence_boundary(text: str, max_chars: int) -> str:

@@ -77,6 +77,23 @@ class PhaseTextAdapter:
         phases = (squashed + 1.0) * np.pi  # [0, 2π]
         return phases
 
+    def encode_embedding(self, embedding: "np.ndarray | list[float]") -> np.ndarray:
+        """Project a precomputed embedding → N phase channels (no re-encode).
+
+        Same projection as `encode`, minus the text_encoder step — lets a
+        caller reuse a graph node's stored embedding to recover its semantic
+        phase portrait cheaply (used by the analogy tuning-fork engine to
+        score many nodes per query без LLM/ST round-trips). Deterministic.
+        """
+        emb_arr = np.asarray(embedding, dtype=float)
+        if emb_arr.ndim != 1 or emb_arr.size == 0:
+            return np.zeros(self.n_phases, dtype=float)
+        if emb_arr.shape[0] != self._embed_dim:
+            self._build_projection(emb_arr.shape[0])
+        projected = (self._projection @ emb_arr) * self._scale  # N-dim
+        squashed = np.tanh(projected)  # [-1, 1]
+        return (squashed + 1.0) * np.pi  # [0, 2π]
+
     def encode_batch(
         self, texts: list[str], text_encoder: TextEncoder,
     ) -> np.ndarray:

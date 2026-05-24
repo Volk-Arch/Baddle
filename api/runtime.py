@@ -93,6 +93,15 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_DATA_PATH = _REPO_ROOT / "data" / "v2" / "baddle.json"
 BUNDLE_VERSION = "baddle-v2.0"
 
+# Emitted-event kinds that fold into the daily cold tier (event_compressor) so
+# the own-week overlay has per-day "what baddle lived" counts. The rest of
+# _emitted_events (wave_event / intervention dups — already folded via
+# _recent_events / _recent_interventions) just drop on eviction.
+_LIFECYCLE_FOLD_KINDS = frozenset({
+    "self_goal_set", "self_goal_resolved", "plan_proposed", "user_action",
+    "briefing", "mood_recovery", "rephrase",
+})
+
 
 def default_data_path() -> Path:
     """Resolve persistence path: env override → packaged default."""
@@ -266,6 +275,9 @@ class Runtime:
         self._last_wave_search_ts: float = -float("inf")
         self.wave_search_cooldown_seconds: float = 300.0    # 5 min
         self.wave_search_idle_threshold_seconds: float = 30.0  # let user finish
+        # Divergence-stuck → converge_K (symmetric to the G8 novelty noise).
+        self._last_converge_ts: float = -float("inf")
+        self.converge_cooldown_seconds: float = 120.0
         # Provenance — who triggered the most recent substrate state change
         # (chat/sensor/autonomous/feedback/decay). Reset к "decay" если no
         # input для long period.
@@ -293,8 +305,10 @@ class Runtime:
         self._recent_events: list = []
         # Hot history of ALL emitted events (everything _emit_event sends, not
         # just wave events) — the change-log + emission feed read this. SSE is
-        # transient; this is the queryable buffer. Bounded; oldest drop.
-        self._emitted_events: deque = deque(maxlen=200)
+        # transient; this is the queryable buffer. Trimmed each tick; the
+        # lifecycle subset folds into the event_compressor cold tier first so
+        # per-day "what baddle lived" survives (own-week overlay).
+        self._emitted_events: list = []
         self._recent_interventions: list = []
         # Per-tick origin sample for the DMN↔TPN bias axis (radar B). Bounded
         # rolling window — at the 5 Hz default tick rate, 300 samples ≈ 60 s.
@@ -889,9 +903,14 @@ class Runtime:
                 maybe_reflect_on_habits,
             )
             from process.wave_search import maybe_wave_search
+            from process.analogy import maybe_bridge
             maybe_scout(self)
             maybe_cultivate_autonomous(self)
             maybe_wave_search(self)
+            # Internal analogy bridge — when divergence-stuck, ground the stuck
+            # thought in a familiar cluster from the user's world (own cooldown;
+            # graph-only, never reaches the chat voice feed).
+            maybe_bridge(self)
             # 4F journal — periodic «substrate notices its own patterns»
             # writing meta_reflection node. Internal 6h interval + 5-event
             # threshold + LLM/energy gates keep это rare.
@@ -914,6 +933,24 @@ class Runtime:
                     self._sample_daily_chem()
                 except Exception:
                     pass
+            # Capacity forecast (observe-only) — anticipatory overload warning
+            # over the user's capacity contours. Self-gated to a coarse interval;
+            # emits a capacity_forecast event, takes no action (reactive path
+            # stays). См. process/capacity_forecast.py.
+            try:
+                from process.capacity_forecast import maybe_forecast_capacity
+                maybe_forecast_capacity(self)
+            except Exception:
+                pass
+            # Fragility index (observe-only) — critical-slowing-down early warning
+            # (rising autocorrelation + variance, coordinated across chem axes).
+            # The «how brittle right now» third observable beside balance +
+            # trajectory. Self-gated, emits a `fragility` signal, no action.
+            try:
+                from process.fragility import maybe_assess_fragility
+                maybe_assess_fragility(self)
+            except Exception:
+                pass
             # Layer 3 valence bias modulation от goals state (paradigm
             # decision #3 V1 goal/task port — substrate's autonomous mood
             # drifts с backlog pressure / deadline urgency / recent lifts).
@@ -955,6 +992,15 @@ class Runtime:
                     # (rules-based; gated by window + once/day + voice).
                     from process.briefings import maybe_morning_briefing
                     maybe_morning_briefing(self)
+                    # Autonomous rephrase — revisit one dormant old node
+                    # (LLM + 2h cooldown gated). Keeps the graph fresh.
+                    from process.introspection import maybe_rephrase_stale
+                    maybe_rephrase_stale(self)
+                    # Analogy probe — on a real deficit the substrate reaches
+                    # out via a tuning fork from the user's own world (own 6h
+                    # cooldown + assertiveness + deficit-level gates).
+                    from process.analogy import maybe_probe
+                    maybe_probe(self)
                 except Exception:
                     pass
 
@@ -998,9 +1044,13 @@ class Runtime:
             for sig in interventions:
                 # G1 counter_wave — bias offset
                 self.counter_wave.apply_signal(sig, self.substrate)
-                # G8 novelty — phase K perturbation
+                # G8 novelty — stuck-state escape: shake BOTH the phase field
+                # (perturb_K) AND the chem axes (perturb_chem annealing kick),
+                # so a detected chem attractor (e.g. low-5HT basin) breaks too.
                 if sig.kind == "novelty":
                     self.substrate.phase_dynamics.perturb_K(magnitude=0.1)
+                    from core.diffusion_dynamics import perturb_chem
+                    perturb_chem(self.loop.state)
                 self.dispatcher.receive(sig)
                 self._recent_interventions.append({
                     "ts": sig.ts, "kind": sig.kind, "urgency": sig.urgency,
@@ -1016,6 +1066,46 @@ class Runtime:
                 self._record_s1(f"intervention:{sig.kind}")
                 # Episodic log — substrate took an action this tick
                 self._record_action(f"intervention:{sig.kind}")
+
+            # Divergence → force convergence (symmetric to the G8 novelty noise):
+            # the cone won't collapse → tighten Kuramoto coupling so phases pull
+            # together. Own cooldown; pairs homeostatically with
+            # _adaptive_sigma_phase (loosens an over-lock). Two triggers:
+            # `is_divergence_stuck` (reactive — already low all window) AND
+            # `is_divergence_approaching` (anticipatory — coherence trending toward
+            # the floor, fire the SAME escape earlier so it doesn't slide there).
+            try:
+                from core.phase_dynamics import converge_reason
+                # Fragility graduates from observe-only → gentle ACTION: when the
+                # critical-slowing-down EWS reads «хрупко» (strong, coordinated),
+                # the substrate's OWN self-recovery fires earlier (not a quieter
+                # voice — feedback_self_recovery_anticipatory). Conservative: only
+                # the strongest band, gentler magnitude.
+                _fr = getattr(self, "_fragility_latest", None)
+                _fragile = bool(_fr and _fr.get("band") == "хрупко")
+                reason = converge_reason(
+                    self.substrate.wave_observer._coh_history,
+                    self.loop.ts, self._last_converge_ts,
+                    self.converge_cooldown_seconds,
+                    fragile=_fragile,
+                )
+                if reason:
+                    self.substrate.phase_dynamics.converge_K(
+                        0.06 if reason == "fragility" else 0.1)
+                    self._last_converge_ts = self.loop.ts
+                    # Record as a substrate self-intervention (sibling of G8
+                    # novelty) so it surfaces in the thinking-stream feed.
+                    # reason = "stuck" (reactive) | "approaching" (anticipatory).
+                    self._recent_interventions.append({
+                        "ts": self.loop.ts, "kind": "converge",
+                        "urgency": 0.0, "source": "substrate", "reason": reason,
+                    })
+                    self._record_action("intervention:converge")
+                    self._emit_event("converge", {
+                        "loop_ts": float(self.loop.ts), "reason": reason,
+                    })
+            except Exception:
+                pass
 
             # Layer 3 active disruption retired в c.6 — subtractive paradigm
             # makes attractor structurally hard к form (state denoises к
@@ -1205,6 +1295,18 @@ class Runtime:
                 self._recent_interventions = self._recent_interventions[-50:]
                 try:
                     self.event_compressor.fold_interventions(evicted_itv)
+                except Exception:
+                    pass
+            # Lifecycle/inner-life events fold into the same cold tier so the
+            # own-week overlay has per-day counts (others just drop).
+            if len(self._emitted_events) > 100:
+                evicted_em = self._emitted_events[:-100]
+                self._emitted_events = self._emitted_events[-100:]
+                try:
+                    life = [e for e in evicted_em
+                            if e.get("kind") in _LIFECYCLE_FOLD_KINDS]
+                    if life:
+                        self.event_compressor.fold_events(life)
                 except Exception:
                     pass
 
@@ -2625,6 +2727,8 @@ class Runtime:
         session_id: str | None = None,
         prev_session_indices: list[int] | None = None,
         prefer_chat: bool = False,
+        history_override: list[dict] | None = None,
+        focus_thread: bool = False,
     ) -> tuple[str, dict, int, list[str], list[dict]]:
         """Chat round — delegates к `process.chat.execute`.
 
@@ -2644,6 +2748,8 @@ class Runtime:
             session_id=session_id,
             prev_session_indices=prev_session_indices,
             prefer_chat=prefer_chat,
+            history_override=history_override,
+            focus_thread=focus_thread,
         )
         # Also absorb substrate's own response — both sides of dialogue feed
         # the basis. response = result[0].
@@ -2864,6 +2970,17 @@ class Runtime:
         """
         snapshots = self.sensor_stream.recent(kinds={"hrv_snapshot"})
         return dict(snapshots[-1].metrics) if snapshots else {}
+
+    def _latest_rr_buffer(self) -> list:
+        """Raw RR intervals (ms) — the human's heart signal for the resonance
+        analyzer. Prefers a connected Polar adapter; falls back to the HRV
+        simulator buffer (the H10-free test driver)."""
+        adapter = getattr(self, "_polar_adapter", None)
+        if adapter is not None and getattr(adapter, "is_connected", False):
+            buf = adapter.rr_buffer
+            if buf:
+                return list(buf)
+        return list(getattr(self.hrv_sim, "_rr_buffer", []))
 
     def _maybe_feed_hrv_surprise(self) -> None:
         """Fold a fresh HRV snapshot into the time-of-day baseline tracker.
@@ -3159,7 +3276,12 @@ class Runtime:
         Unifying principle).
         """
         from process.state_snapshot import snapshot
-        return snapshot(self)
+        snap = snapshot(self)
+        # Anticipatory overload forecast (observe-only) — header chip reads this.
+        snap["capacity_forecast"] = getattr(self, "_capacity_forecast_latest", None)
+        # Fragility index (observe-only) — critical-slowing-down EWS readout.
+        snap["fragility"] = getattr(self, "_fragility_latest", None)
+        return snap
 
 
     def _curiosity_score(self) -> float:

@@ -41,68 +41,89 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **UI cards в стиле V1** (Igor pt #2 — хвост) — emissions/chat как
-      карточки-bubbles. Header/tabs/task-runner/goals-kinds уже done.
-      Остаётся: cards-стиль emissions/chat. Spec: `card-branching-design.md`.
-      V1 reference `v1/templates/index.html`.
+- [ ] **Self-ingest → substrate onboards newcomers** (the transmission / handoff
+      mechanism — «мир должен этим пользоваться»). Run the project's OWN physics
+      through itself: `ingest_book` the theory (`docs/paradigm.md` · `rgk-spec` ·
+      `fep-subtractive-derivation` · `resonance-model` · `cone-design` ·
+      `substrate-now` · `diffusion-paradigm`) so the substrate holds a model of
+      itself; then a newcomer asks «что ты / what is a phase portrait» and it
+      explains its physics **through what the newcomer already knows** — the
+      analogy «камертон» (`process/analogy.py`). The project becomes its own
+      self-explaining tutor: onboarding by use, per-person, resonant.
+      **Доделать правильно — provenance split (the crux):** the project-physics
+      corpus is SELF-KNOWLEDGE (target + RAG material), NOT the receiver's
+      familiar forks. Tag it distinctly at ingest (`source="baddle-physics"` /
+      a `corpus="self"` flag / its own node_type) and EXCLUDE it from
+      `find_tuning_forks` (`is_known_node`) — else the engine bridges
+      project→project (explaining the physics with the physics — useless). Forks
+      must come from the NEWCOMER's world (their chat + what they ingest), so the
+      bridge runs concept → their world. RAG (`retrieve_similar`) still uses the
+      physics nodes for accuracy. Buildable on existing primitives — only the
+      provenance tag + the fork-exclusion are new. Second-order: the substrate
+      then dreams about its own physics (scout/pump/REM/bridge over those nodes).
+      **Demo + IP boundary (curate the ingest corpus):** physics/vision IN (the
+      «what is this organism» — paradigm · rgk-spec · resonance-model · cone ·
+      substrate-now), code/implementation OUT (`*-design.md`, architecture-rules,
+      runtime internals). A newcomer FEELS it + grasps the vision in their own
+      language, but the substrate stays mute on the «how» → a strong **code-free
+      demo** that self-selects «those who get it» (the handoff filter). The moat
+      isn't the concepts (you're showing them) — it's the assembled, tuned, living
+      whole + the lived corpus, which a demo can't copy.
+      Memory: `project_analogy_engine_20260521` · `project_card_branching_20260521`.
 
-- [ ] **V1-port #1 transfer/analogies + refine** — port probe/score/
-      refine pattern from `v1/transfer/analogies.py`. **Drop chem-blend**
-      (V2 single-resonator). `/analogy/answer` endpoint + 16-question
-      library. Useful for «sync deficit» recovery.
-
-- [ ] **Multi-profile cognitive simulation** — **unblocked 2026-05-16**.
+- [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
       bundle, switcher в Settings modal. Seed kernels (gain/plasticity
       high для «Творец», hyst/damping high для «Аналитик»).
+
+- [ ] **G. Video / webcam input** — `getUserMedia({video})` →
+      cortical slot [19, 24) (reserved). Brightness / motion / hue / edge
+      density → 5-d phases. Webcam tile в Assistant tab (~120px corner).
+
+- [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
+
+- [ ] **Непрерывный ввод** — Без enter
+
+- [ ] **Озвучка — wave-to-speech (НЕ TTS)** — собственный голос baddle = его волны,
+      а не прикрученный диктор. **Инсайт (обсуждено 2026-05-24):** чистый формантный
+      синт даёт только гласные-просодию («неандерталец» — провал захода 2026-05-15;
+      `_synthPhoneme`/`playClipThroughFormants`/`speakText` были в `audio.js`,
+      выпилены — см. git history). **Согласные ≠ форманты** (Igor): взрывные =
+      смыкание (прерывание волны) + бурст; щелевые = турбулентный шум в сужении;
+      звонкость = смычка связок; носовые = нёбная занавеска. → моделировать
+      АРТИКУЛЯЦИЮ, не резонанс.
+      **Подход C (артикуляционный тракт):** адаптировать Pink Trombone (открытый JS
+      Web Audio: глоттис + сужения + шум + нос); согласные рождаются из физики
+      (полное смыкание→взрывной, узкое сужение+поток→щелевой). Роли: субстрат =
+      глоттис (высота ← хим/bio) + темп (← дыхание) + чёткость артикуляции (← хим)
+      + дрожь (← хрупкость); LLM-текст → фонемы (g2p, НЕ TTS-движок) = партитура
+      жестов (звук генерит физика тракта, не предобученный голос).
+      **Стадийно:**
+      • **M0 (коротко, ~1-2 чанка):** Pink Trombone + глоттис от субстрата → живой
+        гласно-аффективный волновой голос; его спектр → ДВУСТОРОННИЙ резонанс в уже
+        готовой аудио-панели. Без проблемы согласных.
+      • **M1+ (долго, многосессионно):** фонемы→артикуляционные цели + тайминг +
+        коартикуляция + русская настройка согласных → разборчивые слова. Слог по
+        слуху; согласные = стена (та же, что в 2026-05-15).
+      **Стратегия:** возможно ПРОДУКТ = выразительный голос (несёт состояние, как
+      сердце/дыхание), слова остаются текстом в UI → тогда M0 ≈ вся фича.
+      **Альтернативы:** (B) Klatt source-filter (шум+гейтинг+бурсты — быстрее к
+      разборчивости, менее волново); гранулярное эхо (артикулировать зёрнами
+      услышанного голоса юзера через `playClipThroughFormants`).
+      Memory: project_resonance_spectrum_20260524 · project_voice_attempt_outcome.
+
+- [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
+
+- [ ] **Код** — Самоописывающийся код
+
+- [ ] **Human-double tests** — synthetic user replays week-of-usage
+      end-to-end; catches integration drift unit suite misses.
 
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
 
-- [-] **Posterior real-data calibration** — 1-2 weeks daily use needed
-
-- [-] **HRV breath_phase noisy при real Polar** — alternative peak detection
-
-- [-] **Long-run drift validation** — 30-60min automated с metrics
-
-- [-] **F. Real Polar BLE** (~3-4ч, blocked: hardware) — Web Bluetooth
-      page, RR intervals → `POST /api/sensor/hrv`, body[1] hr_phase
-      real-time. Requires Polar device + permissions UX.
-
-- [ ] **G. Video / webcam input** (6-8ч) — `getUserMedia({video})` →
-      cortical slot [19, 24) (reserved). Brightness / motion / hue / edge
-      density → 5-d phases. Webcam tile в Assistant tab (~120px corner).
-
 - [-] **Char-level encoder ST cutover** — primitive shipped (`core/char_encoder.py`).
       Cutover gated на substrate's accumulated corpus: rank-correlation > 0.7
       vs ST on probe set (tens of thousands chars от daily use). Then `git rm`
       ST, switch consumers к `rt.char_encoder.embed()` per direct-rewrite rule. char_encoder cos-similarity rank-correlates с ST > 0.7 на probe set.
-
-- [ ] **EN i18n** — Defer до B2C — single-user RU production. Second EN user materializes
-
-- [ ] **/no_think** — On для Qwen3. Switch к non-thinking model
-
-- [ ] **Непрерывный ввод** — Без enter
-
-- [ ] **Нейро эпилепсия** — Проверить как работает выдергивание из зацикливаний, может добавить шум
-
-- [ ] **Переформулировка** — Делать rephrase нод периодически если давно не трогалась
-
-- [ ] **Управление параметрами LLM** — Не только top k и temperature, чем еще можно управлять из конуса
-
-- [ ] **Озвучка** — Wave to speech
-
-- [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
-
-- [ ] **[card-branching-design.md](card-branching-design.md)** — v1 UI spec + если без reply смотреть что срезонировало, есть ли такие графы, предложить продолжить
-
-- [ ] **Human-double tests** — synthetic user replays week-of-usage
-      end-to-end; catches integration drift unit suite misses.
-
-- [ ] **Substrate's «own week» panel** — multi-day trajectory viz of baddle's
-      energy / valence / self-goals / RPE / mood_recovery over days. Data already
-      persisted (DailyChemLog + /api/substrate/daily-trends + change-log) — just a
-      viz. (The rest of the «substrate's own goals / arcs» frontier SHIPPED as
-      baddle-life slices 1-5: self-goals as drivers · journals · morning/evening
-      recap · recovery + curiosity arcs · Hebbian on user-arc resonance.)

@@ -200,6 +200,8 @@ def execute(
     session_id: str | None = None,
     prev_session_indices: list[int] | None = None,
     prefer_chat: bool = False,
+    history_override: list[dict] | None = None,
+    focus_thread: bool = False,
 ) -> tuple[str, dict, int, list[str], list[dict]]:
     """Chat round. Returns (response, state_snapshot, response_node_id,
     wave_resonance_lines, wave_resonance_items).
@@ -218,9 +220,13 @@ def execute(
 
     rt.curiosity.mark_user_activity(rt.loop.ts)
     rt._mark_origin("user_input")
-    # Resolve multi-turn LLM history for this session — seeds a fresh
-    # session от the client's prev_session_indices resume handle.
-    sess_history = session_history(rt, session_id, prev_session_indices)
+    # Resolve multi-turn LLM history. `history_override` (a thread reply passes
+    # the auto-collapsed thread lineage) wins; else the session history seeded
+    # от the client's prev_session_indices resume handle.
+    sess_history = (
+        history_override if history_override is not None
+        else session_history(rt, session_id, prev_session_indices)
+    )
     try:
         rt.streaming_adapter.push_text(text)
     except Exception:
@@ -479,10 +485,17 @@ def execute(
     # (recent recall + today's consolidation) + A3 response budget.
     # System 2 — LLM chat round (expensive deliberate mode)
     rt._record_s2("chat:llm")
+    _llm_kwargs = dict(runtime=rt, lang="ru", history=sess_history)
+    if focus_thread:
+        # Thread spotlight (Phase C, «нейромаршрутизация») — suppress the global
+        # graph; the reply leans ONLY on the thread lineage (history). Posner-
+        # style attention at the RETRIEVAL level — reversible per-reply, the
+        # substrate's intrinsic dynamics are untouched (autonomy preserved).
+        _llm_kwargs["rag_top_k"] = 0
+        _llm_kwargs["suppress_wave"] = True
     _u, response_nid, response = rt.llm_gateway.chat_and_record(
         text, rt.substrate, rt.loop.state,
-        graph=rt.graph, text_encoder=rt.text_encoder,
-        runtime=rt, lang="ru", history=sess_history,
+        graph=rt.graph, text_encoder=rt.text_encoder, **_llm_kwargs,
     )
     # Phase signature universal — auto-stamp at add_node tagged user_nid +
     # response_nid с substrate context (per § Unifying principle move 2).
@@ -504,3 +517,308 @@ def execute(
             pass
     return (response, rt.state_snapshot(), response_nid,
             wave_resonance_lines, wave_resonance_items)
+
+
+def _branch_via_mode(rt: "Runtime", node_id: int, text: str, mode: str) -> dict:
+    """Branch via a thinking mode (horizon / tournament / dispute) — records the
+    question + the mode's answer as a threaded turn (both `branched_from`), so a
+    deep-mode branch sits in the thread tree like a chat branch. rt.think runs
+    the convergence engine with the mode; its own deep artifacts also land in the
+    graph (visible in the thinking-stream)."""
+    uid = rt.text_encoder.to_graph_node(
+        rt.graph, text, node_type="user_message", topic="chat",
+        extras={"parent_card_id": node_id, "mode": mode},
+    )
+    rt.graph.add_edge(node_id, uid, "branched_from")
+    final = None
+    think_node_id = -1
+    try:
+        think = rt.think(text, mode_id=mode) or {}
+        final = think.get("final_text")
+        think_node_id = think.get("final_node_id", -1)
+    except Exception:
+        final = None
+    rid = -1
+    if final and final.strip():
+        rid = rt.text_encoder.to_graph_node(
+            rt.graph, final.strip(), node_type="baddle_response", topic="chat",
+        )
+        rt.graph.add_edge(uid, rid, "branched_from")
+    return {
+        "branch_node_id": uid, "response": (final or None),
+        "response_id": rid, "state": rt.state_snapshot(),
+        "mode": mode, "think_node_id": think_node_id,
+    }
+
+
+def branch_from_card(rt: "Runtime", node_id: int, text: str,
+                     prefer_chat: bool = True,
+                     mode: str | None = None) -> Optional[dict]:
+    """Card-as-branch-point — the user replies FROM a card (an emission or a
+    prior turn). The substrate's reply is threaded from that node and a
+    `branched_from` edge records the branch — clicking a resonant card and
+    answering there spawns a graph branch from it. Returns the branch result,
+    or None if the card node is missing / deleted.
+
+    Reuses `rt.chat` (sentiment, session threading, save). The new user node it
+    creates (at index = the node count captured before the call) becomes the
+    branch child of the card.
+    """
+    card = rt.graph.get_node(node_id)
+    if card is None or card.scope == "deleted":
+        return None
+    # Mode branch — continue via a thinking mode (deep dive) instead of a chat
+    # reply. Records its own threaded question+answer turn.
+    if mode:
+        return _branch_via_mode(rt, node_id, text, mode)
+    # Phase B — the reply sees the THREAD's own lineage (auto-collapsed when
+    # long), not the main-channel history. Threads carry their own context.
+    hist = thread_history(rt, node_id)
+    before = len(rt.graph.nodes)
+    response, state, response_id, resonance, items = rt.chat(
+        text, prev_session_indices=[node_id], prefer_chat=prefer_chat,
+        history_override=(hist or None),
+        focus_thread=True,   # Phase C — spotlight on the thread, suppress the rest
+    )
+    branch_uid = None
+    if before < len(rt.graph.nodes):
+        node = rt.graph.get_node(before)
+        if node is not None and node.type == "user_message":
+            rt.graph.add_edge(node_id, before, "branched_from")
+            node.extras["parent_card_id"] = node_id
+            branch_uid = before
+            # The substrate's reply continues the branch — keep it in the
+            # thread tree (so a thread view shows the full side conversation).
+            if isinstance(response_id, int) and response_id >= 0:
+                rt.graph.add_edge(branch_uid, response_id, "branched_from")
+    return {
+        "branch_node_id": branch_uid,
+        "response": response,
+        "response_id": response_id,
+        "state": state,
+        "wave_resonance_items": items,
+    }
+
+
+def card_resonance(rt: "Runtime", node_id: int, top_k: int = 5,
+                   min_similarity: float = 0.5) -> Optional[list]:
+    """What resonates with a card — its resonant graph neighbourhood, for the
+    «без reply → что срезонировало → продолжить» continuation. Phase-state
+    resonance via the card's creation signature (paradigm-native «срезонировало»);
+    semantic fallback (`retrieve_similar`) when the card carries no phase tag or
+    nothing resonates. Excludes the card itself + signal markers. Returns None
+    if the card node is missing/deleted, else a (possibly empty) list of
+    {node_id, text, type, similarity}.
+    """
+    card = rt.graph.get_node(node_id)
+    if card is None or card.scope == "deleted":
+        return None
+    items: list[dict] = []
+    seen: set[int] = {int(node_id)}
+    # Text-dedup — same-text nodes (e.g. user_message + its hypothesis twin)
+    # collapse to one continuation offer. The card's own text is pre-seeded.
+    seen_texts: set[str] = {str(card.text or "").strip().lower()}
+    probe = (card.extras or {}).get("phases_at_creation")
+    if probe:
+        try:
+            hits = rt.find_resonant(
+                probe_phases=probe, sources=["graph"],
+                top_k=top_k * 3, min_similarity=min_similarity,
+            )
+        except Exception:
+            hits = []
+        for h in hits:
+            payload = h.get("payload") or {}
+            nid = payload.get("node_id")
+            text = str(h.get("text") or "").strip()
+            if nid is None or int(nid) in seen or not text:
+                continue
+            if text.startswith("signal:") or text.lower() in seen_texts:
+                continue
+            seen.add(int(nid))
+            seen_texts.add(text.lower())
+            items.append({
+                "node_id": int(nid), "text": text,
+                "type": str(payload.get("node_type") or ""),
+                "similarity": round(float(h.get("similarity") or 0.0), 4),
+            })
+            if len(items) >= top_k:
+                break
+    # Semantic fallback — no phase tag or nothing phase-resonant surfaced.
+    if not items and card.embedding is not None:
+        try:
+            sims = rt.graph.retrieve_similar(
+                card.embedding, top_k=top_k + 1, min_similarity=0.4,
+                scope="graph", exclude_types={"signal"},
+            )
+        except Exception:
+            sims = []
+        for nid, sim in sims:
+            if int(nid) in seen:
+                continue
+            n = rt.graph.get_node(nid)
+            if not (n and n.text and n.text.strip()):
+                continue
+            ntext = n.text.strip()
+            if ntext.lower() in seen_texts:
+                continue
+            seen.add(int(nid))
+            seen_texts.add(ntext.lower())
+            items.append({
+                "node_id": int(nid), "text": ntext,
+                "type": n.type, "similarity": round(float(sim), 4),
+            })
+            if len(items) >= top_k:
+                break
+    return items
+
+
+# ── Threads — graph navigation over the branch structure (Slack-style) ──────
+# A thread = the branched_from subtree of conversational nodes (the side
+# conversation that forked from a card). Built over edges that already exist;
+# analogy bridges (branched_from edges whose child is an analogy_bridge node)
+# are excluded — those are internal transfer, not conversation.
+
+_THREAD_CHILD_TYPES = frozenset({"user_message", "baddle_response", "wave_response"})
+
+
+def _thread_edges(rt: "Runtime") -> list:
+    """branched_from edges that form conversational threads — child is a chat
+    node (excludes bridge / analogy edges). Returns [(parent, child), …]."""
+    out: list = []
+    for (p, c) in rt.graph.get_edges("branched_from"):
+        cn = rt.graph.get_node(c)
+        if cn is not None and cn.scope != "deleted" and cn.type in _THREAD_CHILD_TYPES:
+            out.append((int(p), int(c)))
+    return out
+
+
+def _node_role(n) -> str:
+    if n.type == "user_message":
+        return "user"
+    if n.type in ("baddle_response", "wave_response"):
+        return "baddle"
+    return "node"
+
+
+def card_thread(rt: "Runtime", node_id: int, max_nodes: int = 60) -> Optional[dict]:
+    """The conversational thread containing `node_id` — walk branched_from up to
+    the root, then collect the root's descendant subtree (depth-ordered). The
+    «отдельный чат» view + «↑ к родителю» navigation read this. Returns
+    {root_id, focal_id, nodes:[{id, role, text, ts, depth, parent_id}]} or None.
+    """
+    if rt.graph.get_node(int(node_id)) is None:
+        return None
+    edges = _thread_edges(rt)
+    parent_of = {c: p for (p, c) in edges}
+    children_of: dict = {}
+    for (p, c) in edges:
+        children_of.setdefault(p, []).append(c)
+
+    root = int(node_id)
+    guard = 0
+    while root in parent_of and guard < 1000:
+        root = parent_of[root]
+        guard += 1
+
+    nodes: list = []
+    depth = {root: 0}
+    queue = [root]
+    visited = {root}
+    while queue and len(nodes) < max_nodes:
+        nid = queue.pop(0)
+        n = rt.graph.get_node(nid)
+        if n is not None and n.scope != "deleted" and (n.text or "").strip():
+            nodes.append({
+                "id": int(nid), "role": _node_role(n),
+                "text": (n.text or "").strip()[:400],
+                "ts": n.created_at, "depth": depth.get(nid, 0),
+                "parent_id": parent_of.get(nid),
+            })
+        for c in sorted(children_of.get(nid, [])):
+            if c not in visited:
+                visited.add(c)
+                depth[c] = depth.get(nid, 0) + 1
+                queue.append(c)
+    return {"root_id": root, "focal_id": int(node_id), "nodes": nodes}
+
+
+# ── Thread-scoped LLM context (Phase B) — lineage + auto-collapse ────────────
+# A reply within a thread should see the THREAD's own lineage (root → … →
+# parent), not the main-channel history. When the lineage outgrows the budget,
+# older turns collapse into a recap — the convergence half of the cone cycle
+# applied to a thread (accumulate divergence in the branch → collapse to a gist).
+
+_THREAD_CTX_MAX_CHARS = 6000   # ~token proxy; over this → auto-collapse
+_THREAD_KEEP_RECENT = 6        # last N turns always kept verbatim
+
+
+def thread_lineage(rt: "Runtime", node_id: int) -> list:
+    """Ordered node ids from the thread root down to `node_id` (the ancestor
+    chain via branched_from). [node_id] when it has no parent."""
+    if rt.graph.get_node(int(node_id)) is None:
+        return []
+    parent_of = {c: p for (p, c) in _thread_edges(rt)}
+    chain = [int(node_id)]
+    cur = int(node_id)
+    guard = 0
+    while cur in parent_of and guard < 1000:
+        cur = parent_of[cur]
+        chain.append(cur)
+        guard += 1
+    chain.reverse()
+    return chain
+
+
+def _summarize_turns(rt: "Runtime", turns: list) -> str:
+    """Collapse older thread turns into a short recap. LLM when available
+    (clean summary — state prefix suppressed), truncation fallback offline."""
+    flat = "\n".join(
+        f"{'Ты' if m.get('role') == 'user' else 'Я'}: {m.get('content', '')}"
+        for m in turns
+    )
+    if rt._llm_active():
+        try:
+            s = rt.llm_gateway.chat(
+                flat, rt.substrate, rt.loop.state,
+                graph=None, text_encoder=None, rag_top_k=0, runtime=rt, lang="ru",
+                system_prompt_base=(
+                    "Сожми эту переписку в 2-3 предложения сути — нить и факты, "
+                    "без воды."
+                ),
+                suppress_state_prefix=True,
+            )
+            if s and s.strip():
+                return s.strip()
+        except Exception:
+            pass
+    return (" · ".join((m.get("content") or "")[:80] for m in turns))[:600]
+
+
+def thread_history(
+    rt: "Runtime", node_id: int,
+    char_budget: int = _THREAD_CTX_MAX_CHARS,
+    keep_recent: int = _THREAD_KEEP_RECENT,
+) -> list:
+    """OpenAI-style history for a reply within a thread — the lineage as turns
+    (emission/baddle → assistant, user → user), auto-collapsed when over budget
+    (older turns → one recap message + the recent turns verbatim). [] for a
+    non-thread / missing node."""
+    lineage = thread_lineage(rt, node_id)
+    if not lineage:
+        return []
+    msgs: list = []
+    for nid in lineage:
+        n = rt.graph.get_node(nid)
+        if n is None or n.scope == "deleted" or not (n.text or "").strip():
+            continue
+        role = "user" if n.type == "user_message" else "assistant"
+        msgs.append({"role": role, "content": n.text.strip()})
+    if not msgs:
+        return []
+    total = sum(len(m["content"]) for m in msgs)
+    if total <= char_budget or len(msgs) <= keep_recent:
+        return msgs
+    older, recent = msgs[:-keep_recent], msgs[-keep_recent:]
+    recap = _summarize_turns(rt, older)
+    return [{"role": "user", "content": f"[Контекст этого треда, кратко: {recap}]"}] + recent

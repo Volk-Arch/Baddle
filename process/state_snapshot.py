@@ -36,13 +36,17 @@ from core.projections import (
     activity_zone,
     activity_zone_rich,
     aperture_radians,
+    autonomic_tone,
     balance,
+    balance_contributions,
+    bio_rhythm,
     dmn_tpn_scale,
     dopamine_serotonin_profile,
     engagement_scale,
     focus_scale,
     frequency_proximities,
     frequency_regime,
+    named_state_binding,
     posterior_confidence,
     q_factor,
     russell_emotion,
@@ -51,7 +55,15 @@ from core.projections import (
 from process.capacity_policy import get_policy
 from process.curiosity import should_explore
 from process.loop_engine import select_dominant
-from process.spectral import body_spectrum, cortical_spectrum, phase_locking_value
+from process.spectral import (
+    baddle_spectrum,
+    body_spectrum,
+    cortical_spectrum,
+    human_spectrum,
+    log_freq_grid,
+    phase_locking_value,
+    resonance,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -141,6 +153,31 @@ def _named(rt: "Runtime", ctx: dict) -> dict:
         "aperture_radians": aperture_radians(rt.loop.state),
         "q_factor": ctx["q_factor"],
     }
+
+
+def _attribution(rt: "Runtime", ctx: dict) -> dict:
+    """Contribution attribution — «кто вносит вклад». The dominant driver of
+    `balance` (additive log decomposition → the «guilty» axis) + the binding
+    constraint on the current named_state (its smallest fuzzy factor). All from
+    the real formulas (core/projections), no magic. Feeds the «Влияние» panel +
+    the quiet header readout. Decomposes against the smoothed named_state the UI
+    shows, so the explanation matches the label."""
+    st = rt.loop.state
+    return {
+        "attribution": {
+            "balance": balance_contributions(st),
+            "named_state": named_state_binding(st, rt._smoothed_named_state()),
+        },
+    }
+
+
+def _bio(rt: "Runtime", ctx: dict) -> dict:
+    """Biological time — the substrate's living heart + breath rate (chem-modulated,
+    EXPRESSED) + the autonomic симпатика↔парасимпатика lean. The avatar beats /
+    breathes at these rates; the SDE/body integration stays at the regular tick
+    (gotcha: tick ≠ heartbeat). See core.projections.bio_rhythm / autonomic_tone."""
+    st = rt.loop.state
+    return {"bio": {**bio_rhythm(st), "autonomic": autonomic_tone(st)}}
 
 
 def _capacity(rt: "Runtime", ctx: dict) -> dict:
@@ -580,6 +617,39 @@ def _spectral_cortical(rt: "Runtime", ctx: dict) -> dict:
     return {"spectral_cortical": cortical_spectrum(phases)}
 
 
+def _spectrum(rt: "Runtime", ctx: dict) -> dict:
+    """Resonance analyzer — human (RR) vs baddle (body + cortical) on ONE log-
+    frequency axis 0.02-2.5 Hz. breath/heart = the bio band where human↔baddle
+    resonance physically lives (read where the two traces overlap); cortical
+    «thinking» = baddle's high band (the resonator's natural velocities run faster
+    than the body rhythms, up toward the 2.5 Hz tick Nyquist). resonance = peak
+    alignment in the overlap. All math in process.spectral (single source)."""
+    grid = log_freq_grid()
+    cort = getattr(rt.substrate, "cortical_resonator", None)
+    bio = bio_rhythm(rt.loop.state)
+    baddle = baddle_spectrum(
+        bio.get("breath_hz"), bio.get("hr_hz"),
+        cortical_velocities=getattr(cort, "last_velocity", None),
+        cortical_activation=getattr(cort, "activation", None),
+        chem_traj=getattr(rt, "_chem_trajectory", None),
+        grid=grid,
+    )
+    # Last ~96 RR only — the full 240-sample buffer (~2-4 min) makes the breath
+    # peak lag minutes behind a rhythm change; 96 still resolves down to 0.08 Hz
+    # but responds to «отклик к RR» in ~1 min.
+    human = human_spectrum(rt._latest_rr_buffer()[-96:], grid=grid)
+    return {
+        "spectrum": {
+            # full precision — the slow decades (1e-6 Hz) round to 0.0 at 4dp,
+            # which breaks log(x) on the axis.
+            "grid": [float(f) for f in grid],
+            "baddle": baddle,
+            "human": human,
+            "resonance": resonance(human["peaks"], baddle["peaks"]),
+        },
+    }
+
+
 def _text_encoder(rt: "Runtime", ctx: dict) -> dict:
     """Char-level encoder learning state — total chars absorbed + basis status.
 
@@ -610,6 +680,8 @@ def _text_encoder(rt: "Runtime", ctx: dict) -> dict:
 DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _kinematic,
     _named,
+    _attribution,
+    _bio,
     _capacity,
     _frequency,
     _precision_map,
@@ -631,6 +703,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _recent_thoughts,
     _spectral_body,
     _spectral_cortical,
+    _spectrum,
     _text_encoder,
 ]
 

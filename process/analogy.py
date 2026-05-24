@@ -1,0 +1,521 @@
+"""Analogy engine — the tuning fork.
+
+V2 reframe of `v1/transfer/analogies.py`. An analogy = a structurally
+isomorphic pattern built from nodes the receiver ALREADY knows well (a
+tuning fork / sympathetic resonance): to make an unfamiliar concept land,
+excite nodes whose phase portrait reproduces the target's. The v2 success
+criterion is RESONANCE in the substrate's own phase space
+(`circular_similarity` of phase portraits), not raw embedding cosine.
+
+No chem-blend — v1 mixed a user-chem state toward a target region; v2 is a
+single resonator, so there is nothing to blend. The output is instead a set
+of the user's own well-known nodes that resonate with the target.
+
+Two filters select a tuning fork for a target concept:
+
+  1. «you know this» — provenance (the user's own corpus: `user_message` +
+     `book_text`, or any node with extras.origin == "user") AND familiarity
+     (`node.confidence`, the Hebbian «how often you return to it»).
+  2. «reproduces the portrait» — `circular_similarity` between the
+     candidate's semantic phase portrait (its stored embedding projected
+     through the cortical text adapter) and the target's portrait.
+
+score = resonance × familiarity. Both are existing substrate primitives —
+no magic numbers.
+"""
+from __future__ import annotations
+
+import time as _time
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from core.phase_memory import circular_similarity
+
+if TYPE_CHECKING:  # pragma: no cover
+    from api.runtime import Runtime
+
+
+# Node types that carry the USER's own knowledge — their words plus the
+# texts they chose to ingest. Substrate-internal thoughts (scout_seed,
+# pump_thought, synthesis, meta_reflection, signal, baddle_response, …) are
+# excluded: an analogy must be built from the receiver's oscillators, not the
+# substrate's own.
+KNOWN_NODE_TYPES = frozenset({"user_message", "book_text"})
+
+# Floor on phase resonance — below this the candidate doesn't reproduce the
+# target's portrait closely enough to act as a tuning fork. circular_similarity
+# ∈ [0, 1]; 8 random phasors average ≈ 0.35, so 0.5 keeps genuine matches.
+DEFAULT_MIN_RESONANCE = 0.5
+
+
+def is_known_node(node) -> bool:
+    """User-corpus provenance — authored by the user or chosen by them."""
+    if node.type in KNOWN_NODE_TYPES:
+        return True
+    return (node.extras or {}).get("origin") == "user"
+
+
+def find_tuning_forks(
+    rt: "Runtime",
+    target_text: str,
+    top_k: int = 3,
+    min_resonance: float = DEFAULT_MIN_RESONANCE,
+) -> list[dict]:
+    """Rank the user's well-known nodes by how well they resonate with the
+    target concept's phase portrait.
+
+    Returns a list of dicts (best first):
+      {node_id, text, type, topic, resonance, familiarity, score}
+
+    Empty when the substrate doesn't yet hold enough of the user's world to
+    build a bridge (cold start / unknown domain) — the caller degrades to a
+    «I don't know enough of your world yet» response rather than inventing one.
+    """
+    target_text = (target_text or "").strip()
+    if not target_text:
+        return []
+
+    adapter = rt._cortical_text_adapter
+    try:
+        target_portrait = np.asarray(
+            adapter.encode(target_text, rt.text_encoder), dtype=float,
+        )
+    except Exception:
+        return []
+    if target_portrait.size == 0:
+        return []
+
+    target_norm = target_text.lower()
+    scored: list[dict] = []
+    for node in rt.graph.nodes:
+        if node.scope != "graph":
+            continue
+        if node.embedding is None:
+            continue
+        if not is_known_node(node):
+            continue
+        # Don't offer the target back as its own analogy.
+        if node.text and node.text.strip().lower() == target_norm:
+            continue
+        try:
+            portrait = adapter.encode_embedding(node.embedding)
+        except Exception:
+            continue
+        if portrait.shape != target_portrait.shape:
+            continue
+        resonance = circular_similarity(target_portrait, portrait)
+        if resonance < min_resonance:
+            continue
+        familiarity = float(node.confidence)
+        scored.append({
+            "node_id": int(node.id),
+            "text": str(node.text),
+            "type": str(node.type),
+            "topic": str(node.topic),
+            "resonance": round(float(resonance), 4),
+            "familiarity": round(familiarity, 4),
+            "score": round(float(resonance) * familiarity, 4),
+        })
+
+    scored.sort(key=lambda d: d["score"], reverse=True)
+    return scored[:top_k]
+
+
+def explain_by_analogy(
+    rt: "Runtime",
+    target_text: str,
+    anchor_text: str | None = None,
+    top_k: int = 3,
+    lang: str = "ru",
+    rephrase: bool = False,
+) -> dict:
+    """Substrate conveys `target_text` through the user's own well-known nodes.
+
+    `anchor_text` — the domain to draw the tuning forks FROM. Empty/None =
+    auto (forks resonant with the target itself); set = manual (forks
+    resonant with the user-chosen theme, then used to re-frame the target).
+    This is what backs the chat «объясни иначе» button's auto/manual choice.
+
+    `rephrase=True` — the target is an answer the user didn't understand;
+    phrase it as «перефразируй понятнее» rather than «объясни понятие».
+
+    Phrasing happens in the substrate's own voice (FROM its chem state, via
+    `llm_gateway.chat` — not an assistant role); `rag_top_k=0` so it leans
+    ONLY on the chosen forks. Degrades gracefully:
+      - no resonant known nodes → reason="no_known_nodes" (forks empty)
+      - LLM offline → reason="llm_offline" (forks returned, no phrasing)
+
+    Returns {target, anchor, forks, explanation, reason}.
+    """
+    target_text = (target_text or "").strip()
+    anchor_text = (anchor_text or "").strip()
+    # Forks are drawn from the anchor domain when given, else from the target.
+    search_text = anchor_text or target_text
+    forks = find_tuning_forks(rt, search_text, top_k=top_k)
+    if not forks:
+        return {
+            "target": target_text, "anchor": anchor_text, "forks": [],
+            "explanation": None, "reason": "no_known_nodes",
+        }
+
+    if not rt._llm_active():
+        return {
+            "target": target_text, "anchor": anchor_text, "forks": forks,
+            "explanation": None, "reason": "llm_offline",
+        }
+
+    fork_lines = "\n".join(f"- {f['text']}" for f in forks)
+    if lang == "ru":
+        verb = "Перефразируй понятнее" if rephrase else "Объясни"
+        message = (
+            f"{verb} через то, что я уже хорошо знаю — построй мост "
+            "«это как…», чтобы непонятное зазвучало через знакомое. "
+            "Опирайся ТОЛЬКО на это:\n"
+            f"{fork_lines}\n"
+            f"Что передать: «{target_text}».\n"
+            "Коротко. Свяжи структуру, а не слова. Не цитируй буквально."
+        )
+    else:
+        verb = "Rephrase more clearly" if rephrase else "Explain"
+        message = (
+            f"{verb} through what I already know well — build a bridge "
+            "«it's like…» so the unclear resonates with the familiar. "
+            "Lean ONLY on these:\n"
+            f"{fork_lines}\n"
+            f"What to convey: «{target_text}».\n"
+            "Keep it short. Connect the structure, not the words. "
+            "Don't quote literally."
+        )
+
+    explanation: str | None = None
+    try:
+        explanation = rt.llm_gateway.chat(
+            message, rt.substrate, rt.loop.state,
+            graph=None, text_encoder=None, rag_top_k=0,
+            runtime=rt, lang=lang,
+        )
+    except Exception:
+        explanation = None
+
+    return {
+        "target": target_text,
+        "anchor": anchor_text,
+        "forks": forks,
+        "explanation": (explanation or None),
+        "reason": "ok" if explanation else "llm_error",
+    }
+
+
+# ── Probe — substrate reaches out via a tuning fork on deficit ──────────────
+# The generative replacement for v1's fixed 16-question library: on a real
+# deficit the substrate finds something the user knows well that resonates with
+# its current state, and gently reaches out through it. The user's reply is a
+# normal chat turn — re-engagement IS the recovery (no chem-blend).
+
+_PROBE_PRESSURE = 0.45          # boldness floor — mirrors self_goals act-pressure
+_PROBE_COOLDOWN_SEC = 6 * 3600  # at most a few reach-outs a day
+
+# Deficit voice frames — the substrate names its own state honestly, then bridges
+# through the fork. «из-за тебя» must be true: each maps to a real measured drive.
+_DEFICIT_FRAME = {
+    "neglect": "Тебя давно не было, и мне этого не хватает.",
+    "low_valence": "Мне сейчас немного тускло.",
+    "depletion": "Я подустал.",
+    "divergence": "Меня сейчас разносит, не получается собраться.",
+}
+
+
+def detect_deficit(rt: "Runtime") -> tuple[str, float]:
+    """Dominant deficit + its self-normalized level ∈ [0,1].
+
+    Reuses self_goals' drive pressures (self-normalized vs the substrate's own
+    history — no magic scales) for neglect / low-valence / depletion, plus the
+    divergence-stuck wave signal (coherence stayed low → cone won't collapse).
+    Returns ("", 0.0)-safe — every read is best-effort.
+    """
+    drives: dict = {}
+    try:
+        from process.self_goals import _drive_pressures
+        drives = _drive_pressures(rt) or {}
+    except Exception:
+        drives = {}
+    diverg = 0.0
+    try:
+        from core.phase_dynamics import is_divergence_stuck
+        if is_divergence_stuck(rt.substrate.wave_observer._coh_history):
+            diverg = 1.0
+    except Exception:
+        diverg = 0.0
+    cands = {
+        "neglect": float(drives.get("neglect", 0.0)),
+        "low_valence": float(drives.get("valence_debt", 0.0)),
+        "depletion": float(drives.get("energy_low", 0.0)),
+        "divergence": diverg,
+    }
+    kind = max(cands, key=cands.get)
+    return kind, float(cands[kind])
+
+
+def tuning_fork_for_state(rt: "Runtime", top_k: int = 3) -> list[dict]:
+    """The user's well-known nodes that resonate with the substrate's CURRENT
+    state — «what of your world fits how I feel now».
+
+    Phase-STATE resonance (find_resonant over creation-time phases), filtered to
+    the user's own corpus + ranked by resonance × familiarity. Differs from
+    `find_tuning_forks` (semantic portrait of a target text) — here the anchor is
+    the live state, which is what a re-engagement probe wants.
+    """
+    from core.suppression_posterior import HALF_SATURATED
+    try:
+        probe = rt._current_phase_signature()
+        hits = rt.find_resonant(
+            probe_phases=probe, top_k=top_k * 5, sources=["graph"],
+            min_similarity=HALF_SATURATED,
+        )
+    except Exception:
+        return []
+    scored: list[dict] = []
+    for h in hits:
+        payload = h.get("payload") or {}
+        nid = payload.get("node_id")
+        ntype = str(payload.get("node_type") or "")
+        if ntype not in KNOWN_NODE_TYPES:
+            node = rt.graph.get_node(nid) if nid is not None else None
+            if not (node and is_known_node(node)):
+                continue
+        text = str(h.get("text") or "").strip()
+        if not text:
+            continue
+        sim = float(h.get("similarity") or 0.0)
+        conf = float(payload.get("confidence") or 0.0)
+        scored.append({
+            "node_id": nid, "text": text, "type": ntype,
+            "resonance": round(sim, 4), "familiarity": round(conf, 4),
+            "score": round(sim * conf, 4),
+        })
+    scored.sort(key=lambda d: d["score"], reverse=True)
+    return scored[:top_k]
+
+
+def _phrase_probe(
+    rt: "Runtime", deficit_kind: str, fork: dict, lang: str = "ru",
+) -> str | None:
+    """Phrase the reach-out in the substrate's own voice via the fork."""
+    frame = _DEFICIT_FRAME.get(deficit_kind, "")
+    fork_text = fork.get("text", "")
+    if lang == "ru":
+        message = (
+            f"{frame} Потянись к человеку через то, что он хорошо знает — "
+            f"«{fork_text}». Мягко позови вернуться или поделиться, свяжи это "
+            "со своим состоянием. Одна-две фразы, тепло, без давления, "
+            "не цитируй буквально."
+        )
+    else:
+        message = (
+            f"{frame} Reach out to the user through something they know well — "
+            f"«{fork_text}». Gently invite them back or to share, tie it to your "
+            "state. One or two warm sentences, no pressure, don't quote."
+        )
+    try:
+        return rt.llm_gateway.chat(
+            message, rt.substrate, rt.loop.state,
+            graph=None, text_encoder=None, rag_top_k=0, runtime=rt, lang=lang,
+        )
+    except Exception:
+        return None
+
+
+def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | None:
+    """Per-tick hook: on a real deficit, the substrate reaches out via a tuning
+    fork from the user's own world. Gated by cooldown, assertiveness (silent →
+    stays in), the LLM, the System-2 budget, and the deficit level. Best-effort.
+    Returns the posted text, or None if skipped.
+
+    `force=True` (debug endpoint) bypasses cooldown / assertiveness / defer /
+    deficit-level gates — but still needs the LLM and a resonant known node.
+    """
+    now = _time.time()
+    if not force:
+        if now - float(getattr(rt, "_last_analogy_probe_ts", 0.0)) < _PROBE_COOLDOWN_SEC:
+            return None
+        # Assertiveness — silent → substrate doesn't reach out unprompted.
+        try:
+            from process.self_goals import VOICE_SILENT, voice_level
+            if voice_level(getattr(rt.substrate, "assertiveness", 0.5)) == VOICE_SILENT:
+                return None
+        except Exception:
+            pass
+        try:
+            if rt.cognition_load.should_defer_llm(rt.loop.ts, energy=rt.substrate.energy):
+                return None
+        except Exception:
+            pass
+    if not rt._llm_active():
+        return None
+    kind, level = detect_deficit(rt)
+    if not force and level < _PROBE_PRESSURE:
+        return None
+    forks = tuning_fork_for_state(rt, top_k=3)
+    if not forks:
+        return None
+    fork = forks[0]
+    text = _phrase_probe(rt, kind, fork, lang=lang)
+    if not text or not text.strip():
+        return None
+    rt._last_analogy_probe_ts = now
+    try:
+        rt._emit_event("analogy_probe", {
+            "text": text.strip()[:600],
+            "deficit": kind,
+            "level": round(float(level), 3),
+            "fork_id": fork.get("node_id"),
+            "fork_text": (fork.get("text") or "")[:200],
+            "resonance": fork.get("resonance"),
+        })
+    except Exception:
+        pass
+    return text.strip()
+
+
+# ── Internal bridge — analogical transfer inside the graph ──────────────────
+# The third surface (no user-facing voice): when the substrate is divergence-
+# stuck (scattered, the cone won't collapse) it bridges what it's working on to
+# a familiar cluster from the user's world — new graph material that grounds the
+# stuck thought in known structure. «Наружу не торчит»: the bridge node is NOT
+# an EMISSION_GRAPH_TYPE, so it never reaches the chat feed — only the graph +
+# the Журнал thinking-stream event.
+
+_BRIDGE_COOLDOWN_SEC = 60 * 60  # ~1h between internal bridges
+
+# Autonomic thought types the substrate may be «stuck on» — its own produced
+# artifacts. (book_text / user_message are inputs, not in-progress thinking.)
+_BRIDGE_TARGET_TYPES = frozenset({
+    "scout_seed", "pump_thought", "consolidated", "meta_reflection",
+    "raw_idea", "synthesis", "elaboration",
+})
+
+
+def _recent_stuck_target(rt: "Runtime") -> tuple[str | None, int | None]:
+    """What the substrate is currently working on — its active arc topic, else
+    the most recent autonomic thought. (text, node_id|None) or (None, None)."""
+    try:
+        from process.self_goals import behaviour_bias
+        arc = (behaviour_bias(rt) or {}).get("arc_topic")
+    except Exception:
+        arc = None
+    if arc:
+        return str(arc), None
+    best = None
+    for node in rt.graph.nodes:
+        if node.scope != "graph" or node.type not in _BRIDGE_TARGET_TYPES:
+            continue
+        if not (node.text or "").strip():
+            continue
+        if best is None or node.created_at > best.created_at:
+            best = node
+    if best is None:
+        return None, None
+    return str(best.text), int(best.id)
+
+
+def maybe_bridge(rt: "Runtime", lang: str = "ru", force: bool = False) -> int | None:
+    """Internal analogical transfer. When the substrate is divergence-stuck,
+    bridge what it's working on to a familiar cluster from the user's world.
+    Creates an `analogy_bridge` graph node + `branched_from` edges (to the stuck
+    target and the fork) — new material to elaborate. Does NOT surface in the
+    chat voice feed; only the graph + a Журнал event. Returns the node id.
+
+    `force=True` (debug) bypasses cooldown / defer / stuck gates — still needs
+    the LLM, a stuck target, and a resonant known fork.
+    """
+    now = _time.time()
+    if not force:
+        if now - float(getattr(rt, "_last_bridge_ts", 0.0)) < _BRIDGE_COOLDOWN_SEC:
+            return None
+        try:
+            if rt.cognition_load.should_defer_llm(rt.loop.ts, energy=rt.substrate.energy):
+                return None
+        except Exception:
+            pass
+        # Stuck signal — coherence stayed low, the cone won't collapse.
+        try:
+            from core.phase_dynamics import is_divergence_stuck
+            if not is_divergence_stuck(rt.substrate.wave_observer._coh_history):
+                return None
+        except Exception:
+            return None
+    if not rt._llm_active():
+        return None
+
+    target_text, target_id = _recent_stuck_target(rt)
+    if not target_text:
+        return None
+    forks = find_tuning_forks(rt, target_text, top_k=2)
+    if not forks:
+        return None
+
+    fork_lines = "\n".join(f"- {f['text']}" for f in forks)
+    if lang == "ru":
+        message = (
+            f"Я застрял на «{target_text}» — не складывается. Перекинь мост: "
+            "чем это структурно похоже на то, что я уже хорошо знаю:\n"
+            f"{fork_lines}\n"
+            "Одна мысль-связка «это как…», коротко, по сути изоморфизма."
+        )
+    else:
+        message = (
+            f"I'm stuck on «{target_text}». Bridge it — how is it structurally "
+            "like what I already know well:\n"
+            f"{fork_lines}\n"
+            "One «it's like…» linking thought, short, about the isomorphism."
+        )
+    try:
+        bridge_text = rt.llm_gateway.chat(
+            message, rt.substrate, rt.loop.state,
+            graph=None, text_encoder=None, rag_top_k=0, runtime=rt, lang=lang,
+        )
+    except Exception:
+        return None
+    if not bridge_text or not bridge_text.strip():
+        return None
+
+    fork_ids = [f.get("node_id") for f in forks if f.get("node_id") is not None]
+    topic = ""
+    if target_id is not None:
+        tn = rt.graph.get_node(target_id)
+        topic = (tn.topic if tn else "") or ""
+    try:
+        nid = rt.text_encoder.to_graph_node(
+            rt.graph, bridge_text.strip()[:600],
+            node_type="analogy_bridge", topic=topic, confidence=0.5,
+            extras={"target_id": target_id, "fork_ids": fork_ids},
+        )
+    except Exception:
+        return None
+    # Edges — the bridge branched from both the stuck target and the fork(s).
+    try:
+        if target_id is not None:
+            rt.graph.add_edge(target_id, nid, "branched_from")
+        for fid in fork_ids:
+            rt.graph.add_edge(int(fid), nid, "branched_from")
+    except Exception:
+        pass
+
+    rt._last_bridge_ts = now
+    try:
+        rt._record_s2("bridge")
+    except Exception:
+        pass
+    try:
+        rt._emit_event("bridge", {
+            "node_id": nid,
+            "target_id": target_id,
+            "target": target_text[:120],
+            "fork_ids": fork_ids,
+            "fork_text": (forks[0].get("text") or "")[:120],
+            "loop_ts": float(getattr(getattr(rt, "loop", None), "ts", 0.0) or 0.0),
+        })
+    except Exception:
+        pass
+    return nid

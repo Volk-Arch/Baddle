@@ -22,6 +22,13 @@ from .state_vector import BODY_PHASES, StateVector
 # from classical Kuramoto. Faster intrinsic drift than V2's prior 0.1 default.
 DEFAULT_INTRINSIC_SCALE = 1.0 / math.sqrt(2.0 * math.pi)
 
+# Divergence-stuck detection — symmetric counterpart to the over-sync escape
+# (_adaptive_sigma_phase boosts noise when coherence stays HIGH). When coherence
+# stays LOW the cone won't collapse: chaos, too many variants, no decision.
+_DIVERGENCE_WINDOW = 20        # coherence-history window (≈4s @ 5Hz tick)
+_DIVERGENCE_COH_FLOOR = 0.25   # sustained coherence below this = can't converge
+                               # (~half the HALF_SATURATED midpoint)
+
 
 class PhaseDynamics:
     """Kuramoto-style coupling на body phases.
@@ -86,6 +93,20 @@ class PhaseDynamics:
         np.clip(self.K, -1.0, 1.0, out=self.K)
         np.fill_diagonal(self.K, 0.0)
 
+    def converge_K(self, magnitude: float = 0.1) -> None:
+        """Force convergence: raise net coupling so phases pull together.
+
+        Symmetric counterpart to `perturb_K` — used when the substrate is stuck
+        in DIVERGENCE (coherence stays low, the cone won't collapse to a
+        decision). Adds a uniform positive offset to the off-diagonal coupling,
+        strengthening Kuramoto attraction → faster synchronization → the cone
+        narrows. Clamped + zero diagonal preserved; deterministic (no noise).
+        """
+        off = ~np.eye(self.K.shape[0], dtype=bool)
+        self.K[off] += magnitude
+        np.clip(self.K, -1.0, 1.0, out=self.K)
+        np.fill_diagonal(self.K, 0.0)
+
     def hebbian_update(
         self,
         phases: np.ndarray,
@@ -130,6 +151,92 @@ class PhaseDynamics:
 def kuramoto_order_parameter(phases: np.ndarray) -> float:
     """R = |⟨e^iφ⟩| ∈ [0, 1]. 1 = perfect sync, 0 = uniform scatter."""
     return float(np.abs(np.exp(1j * phases).mean()))
+
+
+def is_divergence_stuck(
+    coh_history,
+    window: int = _DIVERGENCE_WINDOW,
+    floor: float = _DIVERGENCE_COH_FLOOR,
+    min_samples: int = _DIVERGENCE_WINDOW,
+) -> bool:
+    """True iff coherence has stayed LOW over the recent window — the substrate
+    can't collapse the cone (too divergent / chaotic). Symmetric to the over-
+    sync case `_adaptive_sigma_phase` handles. Needs `min_samples` of history."""
+    if not coh_history:
+        return False
+    recent = list(coh_history)[-window:]
+    if len(recent) < min_samples:
+        return False
+    return (sum(recent) / len(recent)) < floor
+
+
+# Anticipatory divergence — fire the convergence escape BEFORE the full window
+# confirms stuck («не давать скатиться»). Shorter fit window + a forward
+# projection: only a steep enough decline reaches the floor within the horizon.
+_DIVERGENCE_APPROACH_WINDOW = 10   # recent samples for the trend fit (~2s @ 5Hz)
+_DIVERGENCE_APPROACH_HORIZON = 8   # samples projected ahead (~1.6s @ 5Hz)
+
+
+def is_divergence_approaching(
+    coh_history,
+    window: int = _DIVERGENCE_APPROACH_WINDOW,
+    horizon: int = _DIVERGENCE_APPROACH_HORIZON,
+    floor: float = _DIVERGENCE_COH_FLOOR,
+    min_samples: int = _DIVERGENCE_APPROACH_WINDOW,
+) -> bool:
+    """True iff coherence is TRENDING toward the floor — a least-squares slope
+    over the recent window projects it below `floor` within `horizon`, while it's
+    still ABOVE the floor (not already stuck — `is_divergence_stuck` covers that).
+
+    Anticipatory sibling of `is_divergence_stuck`: the reactive detector waits for
+    the whole window to average below the floor; this catches a steep slide earlier
+    so the existing `converge_K` fires before the cone collapses to chaos. The
+    forward projection keeps it robust to noise — sensitivity scales with proximity
+    to the floor: a shallow dip from high coherence won't reach the floor in
+    `horizon`, only a genuinely steep decline (or one already near the floor) does.
+    """
+    if not coh_history:
+        return False
+    recent = list(coh_history)[-window:]
+    if len(recent) < min_samples:
+        return False
+    cur = recent[-1]
+    if cur < floor:
+        return False                       # already below → reactive path owns it
+    slope = float(
+        np.polyfit(np.arange(len(recent)), np.asarray(recent, dtype=float), 1)[0]
+    )
+    if slope >= 0.0:
+        return False                       # not declining
+    return (cur + slope * horizon) < floor
+
+
+def converge_reason(
+    coh_history,
+    ts: float,
+    last_converge_ts: float,
+    cooldown: float,
+    fragile: bool = False,
+) -> str | None:
+    """Decide whether — and why — to fire `converge_K` this tick.
+
+    Returns "stuck" (reactive — coherence already low all window), "approaching"
+    (anticipatory — coherence trending toward the floor), or "fragility"
+    (anticipatory — critical-slowing-down EWS says the substrate is brittle, so its
+    OWN self-recovery fires earlier, before a transition; NOT a quieter voice — see
+    feedback_self_recovery_anticipatory), else None. Precedence stuck > approaching
+    > fragility (the coherence signals are direct; fragility is the broader EWS).
+    ONE cooldown covers all, so an early anticipatory fire doesn't immediately
+    re-fire (converge_K is cumulative; _adaptive_sigma_phase loosens any over-lock)."""
+    if ts - last_converge_ts < cooldown:
+        return None
+    if is_divergence_stuck(coh_history):
+        return "stuck"
+    if is_divergence_approaching(coh_history):
+        return "approaching"
+    if fragile:
+        return "fragility"
+    return None
 
 
 def distinctness(phases: np.ndarray) -> float:

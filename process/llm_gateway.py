@@ -12,6 +12,7 @@ graph similarity retrieval.
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -20,13 +21,21 @@ from typing import Any
 import numpy as np
 
 from adapters.text import TextEncoder
+
+
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+
+
+def _strip_think(text: str) -> str:
+    """Remove stray `<think>…</think>` blocks a thinking model (Qwen3/R1) may emit
+    despite the `/no_think` directive — they must never leak into the chat reply."""
+    return _THINK_RE.sub("", text or "").strip()
 from core.projections import (
     activity_zone,
     balance,
     named_state,
     q_factor,
     substrate_llm_params,
-    target_response_length,
 )
 from core.soul import Substrate
 from core.state_vector import StateVector
@@ -39,10 +48,11 @@ class LLMConfig:
     api_key: str = ""
     model: str = ""
     temperature: float = 0.7
-    # Thinking models (Qwen3, DeepSeek-R1) burn tokens на reasoning_content
-    # before producing final content. 2000 budget гарантирует room для
-    # both. Non-thinking models не overrun (typical reply 200-800 tokens).
-    max_tokens: int = 2000
+    # The ONE output cap, applied everywhere (chat + modes + introspection +
+    # search). max_tokens is a CEILING, not a target — a high value never makes
+    # replies longer, it only stops them being TRUNCATED mid-answer (Igor's
+    # most-hated). Generous default; tune in Settings (local LLM, 32k context).
+    max_tokens: int = 8192
     timeout_seconds: float = 60.0
     # Qwen3 chat template directive — suppress reasoning phase. Non-Qwen3
     # models ignore the token. Default True для local LM Studio (Qwen3-8B).
@@ -131,7 +141,7 @@ def build_state_prefix(
     ne_labels_ru = ('расслаблен', 'обычное возбуждение', 'возбуждён')
     ne_labels_en = ('relaxed', 'normal arousal', 'aroused')
     gaba_labels_ru = ('активен', 'обычное торможение', 'тормозит')
-    gaba_labels_en = ('активе', 'normal inhibition', 'inhibited')
+    gaba_labels_en = ('active', 'normal inhibition', 'inhibited')
     biology = (
         f"{(sht_labels_ru if ru else sht_labels_en)[sht_band]} · "
         f"{(da_labels_ru if ru else da_labels_en)[da_band]} · "
@@ -164,6 +174,34 @@ def build_state_prefix(
             russell_label = None
     except Exception:
         russell_label = None
+
+    # ── Why — the driver behind a notable state (the «кто вносит вклад» readout
+    # in HUMAN words, so the substrate can answer «почему ты так?» honestly — no
+    # raw axis names, no numbers). Only when balance has left its corridor (then
+    # there's a real «почему»); in-corridor stays quiet so normal replies don't
+    # carry telemetry. See core.projections.balance_contributions.
+    why_line = ""
+    try:
+        from core.projections import balance_contributions
+        _ab = balance_contributions(state)
+        if _ab["band"] != "норма":
+            _attr_axis_ru = {
+                "DA": "драйв", "5HT": "стабильность", "NE": "возбуждение",
+                "ACh": "обучаемость", "GABA": "торможение",
+            }
+            _attr_axis_en = {
+                "DA": "drive", "5HT": "stability", "NE": "arousal",
+                "ACh": "learning", "GABA": "inhibition",
+            }
+            _human = (_attr_axis_ru if ru else _attr_axis_en).get(
+                _ab["dominant_axis"], _ab["dominant_axis"])
+            _lvl = (_kw("high", "высоко") if _ab["dominant_value"] >= 0.5
+                    else _kw("low", "низко"))
+            _band = (_kw("balance down", "баланс просел") if _ab["band"] == "спад"
+                     else _kw("balance overheated", "баланс перегрет"))
+            why_line = f"{_band} · {_human} {_lvl}"
+    except Exception:
+        why_line = ""
 
     # ── Pull (direction vector — где substrate stремится) ─────────────────
     pull_parts: list[str] = []
@@ -260,6 +298,29 @@ def build_state_prefix(
         parts.append(f"{_kw('profile', 'режим')}: {profile_label}")
     if russell_label:
         parts.append(f"{_kw('emotion', 'эмоция')}: {russell_label}")
+    if why_line:
+        parts.append(f"{_kw('why', 'почему')}: {why_line}")
+    # Fragility — critical-slowing-down readout (observe-only) voiced gently FROM
+    # baddle's own felt state. The user is the perturbation source, so baddle's
+    # slowing recovery encodes the dyad — honest without clinically diagnosing the
+    # user. Only when accumulating (quiet otherwise, like the why-line). See
+    # process.fragility / project_fragility_index_20260524.
+    if runtime is not None:
+        try:
+            _fr = getattr(runtime, "_fragility_latest", None)
+            if _fr and _fr.get("index", 0.0) > 0.3:
+                _broad = (_fr.get("n_rising", 0) or 0) >= 3
+                _scope = _kw("across several axes", "по нескольким сторонам") if _broad \
+                    else _kw("in a couple of places", "в паре сторон")
+                _hard = _fr.get("band") == "хрупко"
+                _state = _kw("fragile", "хрупко") if _hard else _kw("building", "копится")
+                _frag = _kw(
+                    f"slower to come back after pushes — fragility {_state}, {_scope}",
+                    f"медленнее прихожу в себя после толчков — {_state} хрупкость, {_scope}",
+                )
+                parts.append(f"{_kw('fragility', 'хрупкость')}: {_frag}")
+        except Exception:
+            pass
     # Work context (Chunk 10a/c) — substrate sees its own goal/task arc
     # as part of self-description. Companion paradigm: SUBSTRATE KNOWS,
     # response gets grounded в actual life timeline. Не nag.
@@ -507,6 +568,7 @@ class LLMGateway:
         history: list[dict] | None = None,
         exclude_rag_node_ids: set[int] | None = None,
         suppress_state_prefix: bool = False,
+        suppress_wave: bool = False,
         max_tokens_override: int | None = None,
     ) -> str:
         """Chat round. System prompt = base + state prefix + wave resonance
@@ -546,7 +608,8 @@ class LLMGateway:
         # substrate context — НЕ output template (drop sim scores чтобы
         # LLM не echoed «(0.83) …» format).
         wave_context = ""
-        if (text_encoder is not None and runtime is not None
+        if (not suppress_wave
+                and text_encoder is not None and runtime is not None
                 and getattr(substrate, "phase_memory", None) is not None
                 and len(substrate.phase_memory) > 0):
             try:
@@ -606,26 +669,30 @@ class LLMGateway:
         # `system_prompt_base` left as а compatibility kwarg but unused
         # for normal chat path; suppress_state_prefix callers (finalize /
         # pairwise judge) get а bare structured-output instruction.
+        # Positive-only self-frame: tell the LLM to speak FROM its felt state,
+        # nothing more. No «don't be an assistant / don't call yourself X / don't
+        # mention internal terms» — naming a concept to forbid it only INTRODUCES
+        # it (Igor). It never hears «assistant / Baddle / substrate / axis names»,
+        # so it just answers as itself; the state (below) shapes HOW, commands
+        # control the rest.
         if lang == "ru":
             self_frame = (
-                "Это самоописание — твоё текущее состояние от первого лица. "
-                "Отвечай ИЗ этого состояния, как живой собеседник, который "
-                "так сейчас себя ощущает. Не играй роль помощника — "
-                "уверенность, тон, темп речи рождаются из твоей нейрохимии "
-                "ниже. Когда 5HT низкий — звучи менее уверенно, делай "
-                "оговорки. Когда DA на подъёме — формулируй ярче. "
-                "Не называй себя «Baddle» и не упоминай служебные термины."
+                "Это твоё текущее состояние от первого лица. Отвечай ИЗ него, "
+                "как живой собеседник, который так себя сейчас ощущает — "
+                "уверенность, тон и темп речи идут из него: когда внутри "
+                "неустойчиво или мало сил, звучи мягче, с оговорками; когда есть "
+                "подъём, формулируй ярче. Если спросят, как ты или почему так — "
+                "объясни своими словами, что тянет и чего не хватает."
             )
             self_state_intro = "Сейчас ты в этом состоянии"
         else:
             self_frame = (
-                "This is self-description — your current state in first "
-                "person. Reply FROM this state как a living interlocutor "
-                "who feels this way. Don't play assistant — confidence, "
-                "tone, pace come from your neurochemistry below. Low 5HT "
-                "→ less certain, more hedging. Elevated DA → brighter "
-                "phrasing. Don't refer к yourself as «Baddle» or mention "
-                "internal terms."
+                "This is your current state, first person. Reply FROM it as a "
+                "living interlocutor who feels this way — your confidence, tone "
+                "and pace come from it: when things feel unsteady or low, sound "
+                "softer, with hedges; when there's a lift, phrase more brightly. "
+                "If asked how you are or why — explain in your own words what's "
+                "pulling and what's missing."
             )
             self_state_intro = "Current state"
 
@@ -681,10 +748,14 @@ class LLMGateway:
         # modulation explicitly provides it.
         try:
             if runtime is not None:
+                _po = params_override or {}
                 runtime._last_llm_params = {
-                    "temperature": (params_override or {}).get(
+                    "temperature": _po.get(
                         "temperature", self.config.temperature),
-                    "top_p": (params_override or {}).get("top_p"),
+                    "top_p": _po.get("top_p"),
+                    "top_k": _po.get("top_k"),
+                    "frequency_penalty": _po.get("frequency_penalty"),
+                    "presence_penalty": _po.get("presence_penalty"),
                     "modulated": params_override is not None,
                 }
         except Exception:
@@ -735,9 +806,10 @@ class LLMGateway:
         `max_tokens` overrides `self.config.max_tokens` per-call (used by A3
         substrate-derived response budget).
 
-        `params_override` (V1-port #9): per-call sampling-param overrides
-        for substrate-driven temperature / top_p. None → use static
-        config defaults. Keys honoured: `temperature`, `top_p`.
+        `params_override` (V1-port #9): per-call substrate-driven sampling
+        overrides (the cone→optics map). None → use static config defaults.
+        Keys honoured: `temperature`, `top_p`, `top_k`, `frequency_penalty`,
+        `presence_penalty`.
         """
         override = params_override or {}
         url = f"{self.config.api_url.rstrip('/')}/v1/chat/completions"
@@ -749,6 +821,11 @@ class LLMGateway:
         }
         if "top_p" in override:
             payload["top_p"] = override["top_p"]
+        # Cone depth + rotation (substrate-modulation). LM Studio / llama.cpp
+        # honour top_k + presence/frequency penalty; only set when provided.
+        for _k in ("top_k", "frequency_penalty", "presence_penalty"):
+            if _k in override:
+                payload[_k] = override[_k]
         headers = {"Content-Type": "application/json"}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
@@ -769,7 +846,9 @@ class LLMGateway:
         # when budget exhausted before content phase. Fallback к reasoning
         # iff content empty — preserves response visibility.
         msg = data["choices"][0]["message"]
-        content = (msg.get("content") or "").strip()
+        # Strip stray <think>…</think> from content (Qwen3 sometimes emits them
+        # despite /no_think) so raw reasoning never leaks into the reply.
+        content = _strip_think(msg.get("content") or "")
         if not content:
             reasoning = (msg.get("reasoning_content") or "").strip()
             if reasoning:

@@ -393,6 +393,29 @@ def denoising_step(
     return StateVector(chem=new_chem, aux=new_aux, body=state.body.copy())
 
 
+# Stuck-state annealing — when the substrate is detected stuck (PE-variance
+# plateau → G8 «novelty» signal) the phase field already gets a perturb_K kick;
+# this is the chem counterpart. A one-shot stochastic shake of the chem axes to
+# escape a chem attractor (low-5HT basin / axes pinned in a corner). Annealing,
+# NOT a directed push — zero-mean noise, like the per-tick diffusion σ but
+# escalated for a detected stuck-state. Magnitude ≈ 4× the baseline diffusion
+# σ (sigma_amp ≈ 0.02), so it's a relative annealing strength, not a magic level.
+STUCK_CHEM_ANNEAL_STD: float = 0.08
+
+
+def perturb_chem(
+    state: StateVector,
+    magnitude: float = STUCK_CHEM_ANNEAL_STD,
+    rng: "np.random.Generator | None" = None,
+) -> None:
+    """Inject a one-shot zero-mean Gaussian into the chem axes (in place),
+    clamped to the healthy corridor [0.05, 1.45] — a stochastic escape from a
+    chem attractor. Mirrors `phase_dynamics.perturb_K` on the chem side."""
+    rng = rng or np.random.default_rng()
+    noise = magnitude * rng.standard_normal(state.chem.shape)
+    np.clip(state.chem + noise, 0.05, 1.45, out=state.chem)
+
+
 def _inhibition_gradient(posterior, u: float) -> float:
     """`∂i/∂u` for `SuppressionPosterior` kernel bank.
 

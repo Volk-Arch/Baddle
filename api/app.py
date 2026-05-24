@@ -240,6 +240,12 @@ def api_config():
             rt.llm_gateway.config.api_key = str(data["api_key"])
         if "model" in data:
             rt.llm_gateway.config.model = str(data["model"])
+        if "max_tokens" in data:
+            try:
+                rt.llm_gateway.config.max_tokens = max(
+                    256, min(32000, int(data["max_tokens"])))
+            except (TypeError, ValueError):
+                pass
         if "embedding_model" in data:
             new_model = str(data["embedding_model"]).strip()
             if new_model and new_model != rt.text_encoder.model_name:
@@ -255,6 +261,7 @@ def api_config():
         "api_url": rt.llm_gateway.config.api_url,
         "api_key_set": bool(rt.llm_gateway.config.api_key),
         "model": rt.llm_gateway.config.model,
+        "max_tokens": int(rt.llm_gateway.config.max_tokens),
         "embedding_model": rt.text_encoder.model_name,
         "assertiveness": float(getattr(rt.substrate, "assertiveness", 0.5)),
     })
@@ -514,15 +521,29 @@ def api_idea_pool():
 
 @app.route("/api/hrv-sim", methods=["POST"])
 def api_hrv_sim():
-    """Toggle HRV simulator. Body: {action: 'start'|'stop'}."""
+    """Toggle HRV simulator + optionally drive a target rhythm (resonance test —
+    «отклик к RR» without an H10). Body: {action: 'start'|'stop', breath_hz?,
+    baseline_rr_ms?}. Setting breath_hz / baseline_rr_ms steers the synthetic RR
+    so you can watch baddle's spectrum + resonance track the driver."""
     rt = get_runtime()
     data = request.get_json(silent=True) or {}
     action = data.get("action", "")
+    sim = rt.hrv_sim
+    bhz = data.get("breath_hz")
+    if bhz is not None:
+        sim.breath_hz = max(0.05, min(0.5, float(bhz)))
+    rr0 = data.get("baseline_rr_ms")
+    if rr0 is not None:
+        sim.baseline_rr_ms = max(300.0, min(1500.0, float(rr0)))
     if action == "start":
-        rt.hrv_sim.start(rt.loop.ts)
+        sim.start(rt.loop.ts)
     elif action == "stop":
-        rt.hrv_sim.stop()
-    return jsonify({"enabled": rt.hrv_sim.enabled})
+        sim.stop()
+    return jsonify({
+        "enabled": sim.enabled,
+        "breath_hz": sim.breath_hz,
+        "baseline_rr_ms": sim.baseline_rr_ms,
+    })
 
 
 @app.route("/api/wave-thoughts")
@@ -583,6 +604,105 @@ def api_chat_history():
     return jsonify({"messages": msgs[-limit:]})
 
 
+@app.route("/api/card/branch", methods=["POST"])
+def api_card_branch():
+    """Card-as-branch-point — the user replies FROM a card (an emission or a
+    prior turn). Threads the substrate's reply from that node and records a
+    `branched_from` edge (clicking a resonant card + answering = a graph branch).
+
+    Request: {node_id: int, text: str}
+    Response: {ok, branch_node_id, response, response_id, state}
+    """
+    rt = get_runtime()
+    d = request.get_json(silent=True) or {}
+    text = (d.get("text") or "").strip()
+    try:
+        node_id = int(d.get("node_id", -1))
+    except (TypeError, ValueError):
+        node_id = -1
+    if node_id < 0 or not text:
+        return jsonify({"ok": False, "error": "missing node_id or text"}), 400
+    # Optional thinking mode (horizon / tournament / dispute) — deep-dive branch.
+    mode = (d.get("mode") or "").strip() or None
+    if mode is not None:
+        from process.modes import get_mode
+        if get_mode(mode) is None:
+            mode = None                          # unknown → plain chat branch
+    from process.chat import branch_from_card
+    try:
+        result = branch_from_card(
+            rt, node_id, text, prefer_chat=bool(d.get("prefer_chat", True)),
+            mode=mode,
+        )
+    except RuntimeError as e:
+        return jsonify({"ok": False, "error": str(e)}), 503
+    if result is None:
+        return jsonify({"ok": False, "error": "card node not found"}), 404
+    try:
+        rt.save()
+    except Exception:
+        pass
+    return jsonify({"ok": True, **result})
+
+
+@app.route("/api/card/resonance", methods=["POST"])
+def api_card_resonance():
+    """«Что срезонировало» — a card's resonant graph neighbourhood, for the
+    «без reply → предложить продолжить» continuation. Phase-state resonance
+    (semantic fallback). Each item is a node the user can branch FROM.
+
+    Request: {node_id: int, top_k?: int}
+    Response: {ok, node_id, items: [{node_id, text, type, similarity}]}
+    """
+    rt = get_runtime()
+    d = request.get_json(silent=True) or {}
+    try:
+        node_id = int(d.get("node_id", -1))
+    except (TypeError, ValueError):
+        node_id = -1
+    if node_id < 0:
+        return jsonify({"ok": False, "error": "missing node_id"}), 400
+    top_k = max(1, min(8, int(d.get("top_k", 5))))
+    from process.chat import card_resonance
+    items = card_resonance(rt, node_id, top_k=top_k)
+    if items is None:
+        return jsonify({"ok": False, "error": "card node not found"}), 404
+    return jsonify({"ok": True, "node_id": node_id, "items": items})
+
+
+@app.route("/api/threads/edges", methods=["GET"])
+def api_threads_edges():
+    """Conversational branch edges (branched_from where the child is a chat
+    node — excludes analogy bridges). The feed builds its 🧵 indicators from
+    these: child-count per node + which nodes have a parent."""
+    rt = get_runtime()
+    from process.chat import _thread_edges
+    return jsonify({"edges": _thread_edges(rt)})
+
+
+@app.route("/api/card/thread", methods=["POST"])
+def api_card_thread():
+    """The conversational thread containing a node — root + descendant subtree,
+    depth-ordered. Powers the «отдельный чат» thread view + «↑ к родителю».
+
+    Request: {node_id: int}
+    Response: {ok, root_id, focal_id, nodes: [{id, role, text, ts, depth, parent_id}]}
+    """
+    rt = get_runtime()
+    d = request.get_json(silent=True) or {}
+    try:
+        node_id = int(d.get("node_id", -1))
+    except (TypeError, ValueError):
+        node_id = -1
+    if node_id < 0:
+        return jsonify({"ok": False, "error": "missing node_id"}), 400
+    from process.chat import card_thread
+    t = card_thread(rt, node_id)
+    if t is None:
+        return jsonify({"ok": False, "error": "card node not found"}), 404
+    return jsonify({"ok": True, **t})
+
+
 @app.route("/api/feedback", methods=["POST"])
 def api_feedback():
     """Push manual sensor reading (для testing без real Polar).
@@ -641,6 +761,98 @@ def api_sensor_keystroke():
     )
     rt.sensor_stream.push(reading)
     return jsonify({"ok": True, "n": n, "stream_size": len(rt.sensor_stream)})
+
+
+# ── Polar H10 — real HR/HRV → the same sensor_stream the simulator feeds.
+# The user's heart wave influences the substrate ORGANICALLY (no formula): Path A
+# (RR → body[0]/body[1] breath/hr phase → Kuramoto + coherence) + Path B (HRV →
+# posteriors → chem). The adapter runs its own asyncio loop in a daemon thread;
+# BLE deps (bleak/bleakheart) are the adapter's lazy import. См. adapters/polar.py.
+@app.route("/api/sensor/polar/connect", methods=["POST"])
+def api_polar_connect():
+    """Start the Polar H10 BLE adapter (scan + connect + stream) in the background."""
+    import asyncio
+    import threading
+    import sys
+    rt = get_runtime()
+    existing = getattr(rt, "_polar_adapter", None)
+    if existing is not None and existing.is_connected:
+        return jsonify({"ok": True, "already_connected": True,
+                        "battery": existing.battery_level})
+    # Stop any stale adapter/thread before starting a fresh one.
+    if existing is not None:
+        prev_loop = getattr(rt, "_polar_loop", None)
+        try:
+            if prev_loop is not None:
+                prev_loop.call_soon_threadsafe(existing.request_stop)
+            else:
+                existing.request_stop()
+        except Exception:
+            pass
+    try:
+        from adapters.polar import PolarH10Adapter
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"polar import failed: {e}"}), 500
+    adapter = PolarH10Adapter(rt.sensor_stream)
+    rt._polar_adapter = adapter
+
+    def _runner():
+        # bleak's BLE backend on Windows needs the Proactor loop (V1 HRVManager
+        # did the same) — without it the connect silently fails on Windows.
+        if sys.platform.startswith("win") and hasattr(asyncio, "ProactorEventLoop"):
+            loop = asyncio.ProactorEventLoop()
+        else:
+            loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        rt._polar_loop = loop
+        try:
+            if loop.run_until_complete(adapter.connect()):
+                loop.run_until_complete(adapter.run())
+        except Exception:
+            pass
+        finally:
+            try:
+                loop.run_until_complete(adapter.disconnect())
+            except Exception:
+                pass
+            loop.close()
+            rt._polar_loop = None
+
+    t = threading.Thread(target=_runner, name="polar-h10", daemon=True)
+    rt._polar_thread = t
+    t.start()
+    # connect() scans up to ~10s asynchronously — return now; client polls /status.
+    return jsonify({"ok": True, "connecting": True})
+
+
+@app.route("/api/sensor/polar/disconnect", methods=["POST"])
+def api_polar_disconnect():
+    """Signal the Polar adapter to stop (thread-safe) + BLE disconnect."""
+    rt = get_runtime()
+    adapter = getattr(rt, "_polar_adapter", None)
+    loop = getattr(rt, "_polar_loop", None)
+    if adapter is not None:
+        if loop is not None:
+            loop.call_soon_threadsafe(adapter.request_stop)
+        else:
+            adapter.request_stop()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/sensor/polar/status", methods=["GET"])
+def api_polar_status():
+    """Polar connection + live HR / coherence (UI status + entrainment readout)."""
+    rt = get_runtime()
+    adapter = getattr(rt, "_polar_adapter", None)
+    hrv = rt._latest_hrv()
+    return jsonify({
+        "connected": bool(adapter is not None and adapter.is_connected),
+        "battery": getattr(adapter, "battery_level", None) if adapter else None,
+        "rr_buffer": len(adapter.rr_buffer) if adapter is not None else 0,
+        "hr": hrv.get("heart_rate"),
+        "coherence": hrv.get("hrv_coherence"),
+        "rmssd": hrv.get("hrv_rmssd"),
+    })
 
 
 @app.route("/api/stream/events")
@@ -1214,10 +1426,11 @@ def api_thinking_stream():
             continue
         kind = str(itv.get("kind", "")) or "intervention"
         urgency = float(itv.get("urgency", 0))
-        icon = {"counter_wave": "🌀", "novelty": "✨"}.get(kind, "•")
+        icon = {"counter_wave": "🌀", "novelty": "✨", "converge": "🎯"}.get(kind, "•")
         label = {
             "counter_wave": f"коррекция (urgency {urgency:.2f})",
-            "novelty": f"новизна — встряхиваю K (urgency {urgency:.2f})",
+            "novelty": f"новизна — встряхиваю K + химию (urgency {urgency:.2f})",
+            "converge": "застрял в неопределённости — стягиваю конус (converge K)",
         }.get(kind, f"{kind} urgency {urgency:.2f}")
         items.append({
             "ts": ts, "wall_ts": _loop_to_wall(ts),
@@ -2681,6 +2894,35 @@ def api_resonant():
     return jsonify({"items": items, "sources": rt.wave_bridge.sources()})
 
 
+@app.route("/api/analogy", methods=["POST"])
+def api_analogy():
+    """Tuning fork — substrate explains a concept through the user's OWN
+    well-known nodes (a structurally-isomorphic pattern of familiar
+    oscillators that reproduces the target's phase portrait).
+
+    Request: {target: str, top_k?: int, lang?: "ru"|"en"}
+    Response: {ok, target, forks: [...], explanation?, reason}
+
+    Degrades to forks-only when the LLM is offline, and to empty forks when
+    the substrate doesn't yet hold enough of the user's world to bridge.
+    """
+    rt = get_runtime()
+    d = request.get_json(force=True, silent=True) or {}
+    target = (d.get("target") or "").strip()
+    if not target:
+        return jsonify({"ok": False, "error": "missing target"}), 400
+    anchor = (d.get("anchor") or "").strip()  # manual domain; empty = auto
+    rephrase = bool(d.get("rephrase", False))  # chat «объясни иначе» path
+    top_k = max(1, min(8, int(d.get("top_k", 3))))
+    lang = (d.get("lang") or "ru").strip()
+    from process.analogy import explain_by_analogy
+    result = explain_by_analogy(
+        rt, target, anchor_text=anchor, top_k=top_k, lang=lang,
+        rephrase=rephrase,
+    )
+    return jsonify({"ok": True, **result})
+
+
 @app.route("/api/debug/fire_wave_search", methods=["POST"])
 def api_debug_fire_wave_search():
     """Diagnostic — synchronously invoke maybe_wave_search, return result.
@@ -2711,6 +2953,96 @@ def api_debug_fire_wave_search():
         "new_nodes": nodes_after - nodes_before,
         "last_wave_search_ts": rt._last_wave_search_ts,
     })
+
+
+@app.route("/api/debug/fire_analogy_probe", methods=["POST"])
+def api_debug_fire_analogy_probe():
+    """Diagnostic — force-fire the analogy probe (bypasses cooldown / deficit
+    gates) and report the deficit read + chosen tuning forks + posted text.
+    Verifies the probe surfaces in the chat feed in the substrate's voice."""
+    from process.analogy import detect_deficit, maybe_probe, tuning_fork_for_state
+    rt = get_runtime()
+    kind, level = detect_deficit(rt)
+    forks = tuning_fork_for_state(rt, top_k=3)
+    text = None
+    try:
+        text = maybe_probe(rt, force=True)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e),
+                        "deficit": kind, "level": round(level, 3),
+                        "forks": forks}), 500
+    return jsonify({
+        "ok": True,
+        "fired": bool(text),
+        "deficit": kind,
+        "level": round(level, 3),
+        "forks": forks,
+        "text": text,
+    })
+
+
+@app.route("/api/debug/fire_bridge", methods=["POST"])
+def api_debug_fire_bridge():
+    """Diagnostic — force-fire the internal analogy bridge. Optional `target`
+    plants a recent autonomic thought so the bridge has something to ground.
+    Confirms the analogy_bridge node + edges are created and that it stays
+    internal (never a chat emission)."""
+    from process.analogy import _recent_stuck_target, maybe_bridge
+    rt = get_runtime()
+    d = request.get_json(force=True, silent=True) or {}
+    seed = (d.get("target") or "").strip()
+    if seed:
+        try:
+            rt.text_encoder.to_graph_node(
+                rt.graph, seed, node_type="scout_seed", topic="debug",
+                confidence=0.5,
+            )
+        except Exception:
+            pass
+    target_text, _tid = _recent_stuck_target(rt)
+    try:
+        nid = maybe_bridge(rt, force=True)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e), "target": target_text}), 500
+    node = rt.graph.get_node(nid) if nid is not None else None
+    edges_to_bridge = [
+        e for e in rt.graph.get_edges("branched_from") if e[1] == nid
+    ]
+    return jsonify({
+        "ok": True,
+        "created": nid is not None,
+        "node_id": nid,
+        "target": target_text,
+        "bridge_text": (node.text if node else None),
+        "edges_to_bridge": edges_to_bridge,
+    })
+
+
+@app.route("/api/debug/fire_capacity_forecast", methods=["POST"])
+def api_debug_fire_capacity_forecast():
+    """Diagnostic — run the capacity forecast over a (rising) contour history and
+    report the early warning. Optional `cogload` = a list of samples; default is a
+    synthetic rising series (current below threshold, heading over). Emits the
+    `capacity_forecast` event so the observe-only surface can be checked."""
+    from process.capacity_forecast import forecast_capacity
+    rt = get_runtime()
+    d = request.get_json(silent=True) or {}
+    series = d.get("cogload") or [
+        0.30, 0.33, 0.37, 0.41, 0.45, 0.49, 0.52, 0.55, 0.57, 0.58,
+    ]
+    history = [
+        {"phys": 0.2, "affect": 0.2, "cogload": float(v)} for v in series
+    ]
+    warns = forecast_capacity(history)
+    rt._capacity_forecast_latest = (warns[0] if warns else None)  # header reads this
+    if warns:
+        try:
+            rt._emit_event("capacity_forecast", {
+                **warns[0], "horizon": 30, "all": warns, "debug": True,
+            })
+        except Exception:
+            pass
+    return jsonify({"ok": True, "fired": bool(warns), "warnings": warns})
 
 
 @app.route("/api/debug/last_llm_prompt", methods=["GET"])

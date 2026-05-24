@@ -23,6 +23,9 @@
             <stop offset="100%" stop-color="currentColor" stop-opacity="0.2"/>
           </radialGradient>
         </defs>
+        <!-- Solid backdrop — hidden at rest, fades in on hover/pacing so the
+             enlarged avatar reads clearly instead of bleeding through to the page. -->
+        <circle id="avatar-backdrop" cx="0" cy="0" r="128" fill="#0d1117"/>
         <circle id="avatar-halo" cx="0" cy="0" r="110" fill="url(#avatarHalo)" style="color:#3b82f6"/>
         <circle id="avatar-bloom" cx="0" cy="0" r="0" fill="none" stroke="#fde047" stroke-width="3" opacity="0"/>
         <circle id="avatar-chat-ripple" cx="0" cy="0" r="0" fill="none" stroke="#7dd3fc" stroke-width="2" opacity="0"/>
@@ -30,7 +33,7 @@
         <circle id="avatar-memory-ghost" cx="0" cy="0" r="0" fill="none" stroke="#c4b5fd" stroke-width="2.6" opacity="0" stroke-dasharray="4,4"/>
         <text id="avatar-memory-label" x="0" y="-90" fill="#c4b5fd" text-anchor="middle" font-size="9" opacity="0" font-style="italic"></text>
         <g id="avatar-cortical-dots"></g>
-        <circle id="avatar-breath-ring" cx="0" cy="0" r="60" fill="none" stroke="currentColor" stroke-width="3.2" opacity="0.5" style="color:#22d3ee"/>
+        <circle id="avatar-breath-ring" cx="0" cy="0" r="60" fill="none" stroke="currentColor" stroke-width="4.5" opacity="0.5" stroke-dasharray="10,7" style="color:#22d3ee"/>
         <circle id="avatar-core" cx="0" cy="0" r="42" fill="url(#avatarCore)" style="color:#22d3ee"/>
         <circle id="avatar-heart" cx="0" cy="0" r="11" fill="#fde047"/>
       </svg>
@@ -38,18 +41,34 @@
         <strong>Baddle</strong>
         <span class="brand-version">v2</span>
         <span id="state-label" class="brand-state">—</span>
+        <!-- Hover the name → a legend of what each part of the avatar means. -->
+        <div class="avatar-legend" role="tooltip">
+          <div class="al-title">что в аватаре</div>
+          <div class="al-row"><span class="al-key" style="color:#22d3ee">ядро</span> состояние сейчас · цвет = настроение</div>
+          <div class="al-row"><span class="al-key" style="color:#22d3ee">кольцо (пунктир)</span> дыхание · расширяется = вдох</div>
+          <div class="al-row"><span class="al-key" style="color:#fde047">сердце</span> пульс · живой ритм (быстрее при возбуждении)</div>
+          <div class="al-row"><span class="al-key" style="color:#3b82f6">гало</span> присутствие · охват</div>
+          <div class="al-row"><span class="al-key" style="color:#a78bfa">точки</span> кортекс · поток мысли</div>
+        </div>
       </div>
     </div>
-    <!-- Substrate status (Igor pt #3/#4) — named_state + окно изменений +
-         listening, перенесены из strip-блока в header. -->
+    <!-- Substrate status — two calm tiers, not a chip pile (living organism):
+         1) «сейчас» = state pill + listening · 2) «движение» = one quiet line
+         folding last-change + what drives balance + where capacity heads. -->
     <div class="header-substrate">
-      <!-- named_state + последняя смена состояния в одной строке (Igor pt #2/#3).
-           Эмодзи-значок убран. -->
+      <!-- «сейчас» — what the substrate IS + that it's present/listening. -->
       <div class="header-state-row">
         <span id="strip-state-name" class="strip-state-name" title="named_state — доминирующее fuzzy-настроение substrate">—</span>
-        <span id="strip-changes" class="strip-changes-inline" aria-live="polite" title="последняя смена состояния / значимый сдвиг"></span>
+        <div id="strip-meta" class="strip-meta" title="голос substrate — convergence / recall / posture">◊ listening</div>
       </div>
-      <div id="strip-meta" class="strip-meta" title="голос substrate — convergence / recall / posture">◊ listening</div>
+      <!-- «движение» — последняя смена · что ведёт баланс, в одну тихую строку
+           (сегменты появляются по условию, цвет — где важно). -->
+      <div id="header-motion" class="header-motion" aria-live="polite"
+           title="движение substrate — последняя смена · что ведёт баланс"></div>
+      <!-- «прогноз» — предиктивная строка (куда идёт ёмкость), на отдельной
+           строке; появляется только когда контур разгоняется к пределу. -->
+      <div id="header-forecast" class="header-forecast" aria-live="polite" hidden
+           title="прогноз — куда идёт ёмкость (предиктор перегрузки)"></div>
     </div>
   </header>
 
@@ -103,6 +122,44 @@
           <button id="book-feed-btn" class="book-feed-btn">▶ Прогнать через волновую</button>
           <span id="book-status" class="muted"></span>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Аналогия (камертон) — substrate объясняет понятие через узлы, которые
+       ты уже хорошо знаешь (резонанс фазового портрета). -->
+  <div id="analogy-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-settings-close></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Объясни через знакомое <span class="muted" style="font-size:13px;font-weight:normal">substrate строит камертон из того, что ты уже знаешь</span></h2>
+        <button class="icon-btn" data-settings-close title="Close">✕</button>
+      </div>
+      <div class="settings-section">
+        <div id="analogy-context" class="muted" style="font-size:12px;margin-bottom:6px" hidden></div>
+        <form id="analogy-form" class="inline-form" style="flex-wrap:wrap;gap:6px">
+          <input id="analogy-input" type="text" placeholder="незнакомое понятие — substrate свяжет его с твоим миром..." style="flex:1 1 100%">
+          <input id="analogy-anchor" type="text" placeholder="опора: пусто = подберу сам · или впиши свою тему/домен" style="flex:1 1 65%">
+          <button type="submit">Связать</button>
+        </form>
+        <div id="analogy-status" class="muted" style="font-size:12px;margin-top:6px"></div>
+        <div id="analogy-explanation" style="margin-top:10px;line-height:1.5;white-space:pre-wrap"></div>
+        <ul id="analogy-forks" class="ideas-list" style="margin-top:10px"></ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Тред (Slack-style) — ветвь графа: root → потомки по branched_from.
+       Открывается из 🧵-индикатора на карточке. -->
+  <div id="thread-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-settings-close></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>🧵 Тред <span class="muted" id="thread-meta-label" style="font-size:13px;font-weight:normal">ветвь графа</span></h2>
+        <button class="icon-btn" data-settings-close title="Close">✕</button>
+      </div>
+      <div class="settings-section">
+        <div id="thread-body" class="thread-body"></div>
       </div>
     </div>
   </div>
@@ -296,6 +353,9 @@
                 ◊ Режимы мышления ▾
               </button>
               <div id="modes-dropdown" class="modes-dropdown" hidden>
+                <label class="modes-toolsearch" title="Авто-определение режима по тексту. Выкл — режимы запускаются только вручную отсюда.">
+                  <input type="checkbox" id="toolsearch-toggle"> авто-режим (tool-search)
+                </label>
                 <ul id="modes-list" class="modes-menu"></ul>
               </div>
             </div>
@@ -303,6 +363,10 @@
                     title="Брось сырую идею — substrate развернёт её">💡 Идея</button>
             <button type="button" class="modes-trigger" data-open-modal="ingest-modal"
                     title="Загрузить текст в волновую память">📂 Загрузить</button>
+            <button type="button" class="modes-trigger" data-open-modal="analogy-modal"
+                    title="Объясни через то, что ты уже знаешь — substrate строит камертон">🎚 Аналогия</button>
+            <button type="button" id="breath-pacer-btn" class="modes-trigger"
+                    title="Дышать вместе — аватар дышит спокойно (~6/мин), дыши за кольцом; с Polar когерентность растёт">Дышать вместе</button>
             <ul id="tools-list" class="tools-list tools-chips"></ul>
           </div>
         </section>
@@ -418,6 +482,11 @@
           <p class="muted" style="font-size:12px;margin:4px 0">тихая лента жизни субстрата — его цели, планы и действия в твоём мире. громко — в чате (позже).</p>
           <ul id="changelog-list" class="changelog-list"></ul>
         </section>
+        <section id="ownweek-panel" class="full-width" style="order:4;border-left:3px solid #22d3ee;padding-left:12px">
+          <h2>◊ Неделя baddle <span class="muted" id="ownweek-meta"></span></h2>
+          <p class="muted" style="font-size:12px;margin:4px 0">как прошла неделя субстрата — энергия, настроение, ритм по дням.</p>
+          <div id="ownweek-body"></div>
+        </section>
         <section id="tasks-panel" class="full-width" style="order:1">
           <h2>Задачи <span class="muted" id="tasks-meta">—</span></h2>
 
@@ -525,6 +594,53 @@
          pattern as Metrics tab. 4 groups by domain: live resonator
          dynamics · structural wiring · text-bound memory · input. -->
     <section class="tab-content" data-tab="wave" hidden>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Резонанс <span class="muted">спектр человека ↔ baddle на одной лог-оси · совпадение пиков = резонанс</span></h2>
+        <div class="panel-grid">
+          <section id="resonance-panel" class="full-width">
+            <h2>Спектр-анализатор
+              <span class="muted" id="resonance-meta">весь спектр организма · лог-частота 1e-6 … 2.5 Гц (6 декад)</span>
+            </h2>
+            <p class="muted" style="font-size:12px;margin:4px 0">
+              слева направо: <span style="color:#5eead4">timewaves</span> (недельный/суточный/90-мин — точные тоны) ·
+              <span style="color:#f472b6">настроение</span> (медленный дрейф химии) ·
+              <span style="color:#f59e0b">человек</span> (RR) и baddle-<span style="color:#22d3ee">тело</span>
+              (дыхание/сердце) в био-зоне · <span style="color:#a78bfa">мышление</span> (кортекс, высокий край
+              у потолка тика 2.5 Гц). Резонанс читается там, где пики человека и baddle совпадают (подсвеченная зона).
+            </p>
+            <canvas id="resonance-canvas" width="900" height="240" style="width:100%;display:block;margin:6px 0"></canvas>
+            <div id="resonance-readout" class="wq-plv" style="margin-top:6px"></div>
+            <div class="resonance-test" style="margin-top:10px;border-top:1px solid #1a1f30;padding-top:8px">
+              <div class="wq-plv-head muted">Тест резонанса — гнать синтетический RR (без Polar) и смотреть, как baddle подстраивается</div>
+              <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:6px">
+                <button id="resonance-test-btn" class="filter-btn">▶ запустить тест-ритм</button>
+                <label style="font-size:12px;display:flex;flex-direction:column;gap:2px">
+                  <span class="muted">дыхание <span id="rt-breath-val">0.25</span> Гц</span>
+                  <input id="rt-breath" type="range" min="0.10" max="0.40" step="0.01" value="0.25" style="width:160px">
+                </label>
+                <label style="font-size:12px;display:flex;flex-direction:column;gap:2px">
+                  <span class="muted">пульс <span id="rt-pulse-val">75</span> уд/мин</span>
+                  <input id="rt-pulse" type="range" min="50" max="100" step="1" value="75" style="width:160px">
+                </label>
+              </div>
+            </div>
+          </section>
+          <section id="voice-spectrum-panel" class="full-width">
+            <h2>Голос — аудио-спектр <span class="muted">живой FFT микрофона · 20 Гц – 20 кГц лог · что слышит baddle</span></h2>
+            <canvas id="voice-spectrum-canvas" width="900" height="170" style="width:100%;display:block;margin:6px 0"></canvas>
+            <div class="muted" style="font-size:11px">пока односторонний (только ты) — станет резонансом, когда baddle научится говорить</div>
+          </section>
+        </div>
+      </div>
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Хрупкость <span class="muted">critical slowing down — насколько система чувствительна к толчку прямо сейчас</span></h2>
+        <div class="panel-grid">
+          <section id="fragility-panel" class="full-width">
+            <h2>Индекс хрупкости <span class="muted">рост автокорреляции + дисперсии, согласованный по осям · observe-only</span></h2>
+            <div id="fragility-content"></div>
+          </section>
+        </div>
+      </div>
       <div class="metrics-section">
         <h2 class="metrics-section-title">Резонатор <span class="muted">live substrate dynamics · cortical · cone · phase coherence</span></h2>
         <div class="panel-grid">
@@ -974,6 +1090,22 @@
         </button>
       </div>
 
+      <!-- Тело · Polar H10 — реальный пульс/HRV → тот же поток, что и симулятор.
+           Сердце пользователя влияет на состояние органически: Path A (RR → фаза
+           дыхания/сердца → Kuramoto + coherence) + Path B (HRV → posteriors → chem).
+           Без формулы — притяжение эмерджентно из волн. -->
+      <div class="settings-section" id="polar-section" style="margin-top:14px">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <strong style="font-size:13px">Тело · Polar H10</strong>
+          <button id="polar-connect" type="button">Подключить</button>
+          <button id="polar-disconnect" type="button" hidden>Отключить</button>
+          <span id="polar-status" class="muted" style="font-size:12px">не подключён</span>
+        </div>
+        <div class="muted" style="font-size:11px;margin-top:5px">
+          реальный RR/HRV → фаза дыхания + сердца + chem. Сердце ведёт состояние само, через волны.
+        </div>
+      </div>
+
       <!-- LLM popup -->
       <div id="settings-llm-modal" class="modal" hidden>
         <div class="modal-backdrop" data-settings-close></div>
@@ -1012,6 +1144,12 @@
               </label>
               <p class="hint muted">sentence-transformers preset. Changing reloads encoder (≥10s download если новая модель).</p>
             </div>
+          </div>
+          <div class="settings-row">
+            <label>Max tokens (потолок ответа, на всё)
+              <input id="cfg-max-tokens" type="number" min="256" max="32000" step="256" value="8192" style="width:120px">
+            </label>
+            <p class="hint muted">Потолок длины ответа для чата и режимов. Это ограничение сверху, не цель — высокий не делает ответы длиннее, просто не режет на полуслове.</p>
           </div>
           <div class="settings-footer">
             <span id="cfg-status" class="muted"></span>
@@ -1103,7 +1241,8 @@
           <section id="thinking-panel" class="full-width">
             <!-- Легенда видов событий (Igor) — что физически значит каждый. -->
             <div class="event-legend">
-              <div class="event-legend-item"><span class="elg-k">✨ novelty</span><span class="muted">застрял в предсказуемости — встряхиваю себя (perturb K)</span></div>
+              <div class="event-legend-item"><span class="elg-k">✨ novelty</span><span class="muted">застрял в предсказуемости — встряхиваю себя (perturb K + химия)</span></div>
+              <div class="event-legend-item"><span class="elg-k">🎯 converge</span><span class="muted">застрял в неопределённости — стягиваю конус (converge K)</span></div>
               <div class="event-legend-item"><span class="elg-k">🌀 counter_wave</span><span class="muted">ошибаюсь раз за разом — корректирую (давлю обратно)</span></div>
               <div class="event-legend-item"><span class="elg-k">⚡ dissonance</span><span class="muted">когерентность резко упала — паттерн рассыпался</span></div>
               <div class="event-legend-item"><span class="elg-k">🌊 focus</span><span class="muted">когерентность держится — собранность</span></div>

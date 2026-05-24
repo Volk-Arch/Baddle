@@ -151,28 +151,69 @@ function _relTime(ts) {
   return `${Math.round(ds / 3600)} ч назад`;
 }
 
-function _renderChangeWindow() {
-  const el = document.getElementById('strip-changes');
+// Header «движение» + «прогноз» — two quiet lines (was a chip pile → «свалка»):
+//   движение = last change + what drives balance (the now / recent),
+//   прогноз  = where capacity heads (the predictive forecast) on its OWN line,
+//             shown only when a contour climbs toward the limit.
+// Segments appear only when relevant; color only where urgent. Subordinate to the
+// state pill + listening above (living-organism vocab, not a metrics pile).
+function _renderMotionLine(s) {
+  const el = document.getElementById('header-motion');
   if (!el) return;
-  // Inline (Igor pt #3): latest change only, рядом с named_state.
-  let html;
-  if (!_changeLog.length) {
-    html = '<span class="strip-change-empty">всё ровно</span>';
-  } else {
-    const c = _changeLog[0];
-    html =
-      `<span class="strip-change strip-change-${c.tone || 'neutral'}">` +
-        `<span class="strip-change-arrow">→</span>` +
-        `<span class="strip-change-text">${escapeHtml(c.text)}</span>` +
-        `<span class="strip-change-time">${escapeHtml(_relTime(c.ts))}</span>` +
-      `</span>`;
+
+  // ── прогноз (predictive) — its own line, shown only when heading to overload.
+  const fcEl = document.getElementById('header-forecast');
+  let fcHtml = '';
+  const f = s && s.capacity_forecast;
+  if (f && f.contour) {
+    const RU = {phys: 'тело', affect: 'настрой', cogload: 'когнагрузка'};
+    const n = f.samples_to_overload;
+    const mins = (n != null) ? Math.max(1, Math.round(n)) : null;
+    const tone = (f.accelerating || (mins != null && mins <= 5)) ? 'bad' : 'warn';
+    fcHtml =
+      `<span class="motion-seg motion-${tone}">◊ к пределу ${escapeHtml(RU[f.contour] || f.contour)}` +
+      `${mins != null ? ` ~${mins}м` : ''}${f.accelerating ? ' · ускоряется' : ''}</span>`;
   }
-  // Guard against re-render churn (Igor pt #4 «постоянно мигает»):
-  // _renderChangeWindow runs every poll; rebuild DOM only when content actually
-  // changes (incl. relative-time tick), so the entrance never replays.
+  if (fcEl && fcEl._lastHtml !== fcHtml) {
+    fcEl._lastHtml = fcHtml;
+    fcEl.innerHTML = fcHtml;
+    fcEl.toggleAttribute('hidden', !fcHtml);   // collapse the line when empty
+  }
+
+  // ── движение — last change + what drives balance.
+  const parts = [];
+  // 1) последняя смена — latest transition (state / regime / energy / capacity).
+  if (_changeLog.length) {
+    const c = _changeLog[0];
+    parts.push(
+      `<span class="motion-seg motion-${c.tone || 'neutral'}">` +
+        `<span class="motion-arrow">→</span>${escapeHtml(c.text)}` +
+        `<span class="motion-time">${escapeHtml(_relTime(c.ts))}</span>` +
+      `</span>`,
+    );
+  }
+  // 2) что ведёт баланс — attribution, only out of the corridor (else quiet).
+  const ab = s && (s.attribution || {}).balance;
+  if (ab && ab.dominant_axis && ab.band !== 'норма') {
+    const arrow = (+ab.dominant_value >= 0.5) ? '↑' : '↓';
+    const tone = ab.band === 'спад' ? 'bad' : 'warn';
+    parts.push(
+      `<span class="motion-seg motion-${tone}">ведёт ${escapeHtml(ab.dominant_axis)}${arrow}` +
+      ` <span class="motion-sub">${escapeHtml(ab.band)}</span></span>`,
+    );
+  }
+
+  // «всё ровно» only when nothing is moving AND nothing is forecast (else the
+  // forecast line carries the signal and this line stays empty/collapsed).
+  const html = parts.length
+    ? parts.join('<span class="motion-dot">·</span>')
+    : (fcHtml ? '' : '<span class="motion-empty">всё ровно</span>');
+  // Churn guard (Igor «постоянно мигает»): rebuild only when content changes
+  // (incl. relative-time tick) so the line never flickers on every poll.
   if (el._lastHtml === html) return;
   el._lastHtml = html;
   el.innerHTML = html;
+  el.toggleAttribute('hidden', !html);          // collapse when empty (forecast-only)
 }
 
 function updateThreadStatus(s) {
@@ -218,12 +259,21 @@ function updateThreadStatus(s) {
   metaEl.textContent = meta;
   metaEl.className = 'strip-meta' + (cls ? ' ' + cls : '');
 
-  // Change-window — substrate's recent transitions / swings (replaces the
-  // strip's scattered chip-numbers; full metrics live in Metrics tab).
+  // Motion line — last change + what drives balance + where capacity heads,
+  // folded into ONE quiet telemetry row (was 3 stacked chips). Full metrics
+  // live in the Metrics tab; here it's the substrate's «becoming» glance.
   _detectChanges(s);
-  _renderChangeWindow();
+  _renderMotionLine(s);
 }
 let currentTab = 'assistant';
+// Breath pacer (coherence breathing OUT) — when on, the avatar breathes at ~6/min
+// and locks enlarged; you breathe with the ring. Polar (if connected) measures the
+// resulting HRV-coherence rise. Read by drawAvatar + the breath-pacer button.
+let _breathPacer = false;
+// Tool-search — when ON, free-text chat auto-detects a thinking mode and confirms
+// via the banner before running; when OFF, modes are launched only manually from
+// the режимы dropdown. Persisted; default OFF (no surprise research cycles).
+let _toolSearchOn = (() => { try { return localStorage.getItem('toolSearch') === '1'; } catch (e) { return false; } })();
 let goalsCache = [];
 
 function selectTab(name) {
@@ -812,6 +862,27 @@ function renderChips(s) {
   }
 }
 
+// Sync the avatar-legend swatches to the avatar's LIVE colors (named_state hue /
+// valence drive core·ring·halo·heart; cortical dots are E cyan / I coral) so the
+// legend matches what's actually on screen. Cheap; called per poll.
+function _syncLegendColors() {
+  const legend = document.querySelector('.avatar-legend');
+  if (!legend) return;
+  const keys = legend.querySelectorAll('.al-key');
+  if (keys.length < 5) return;
+  const sc = id => { const el = document.getElementById(id); return (el && el.style.color) || ''; };
+  const heartEl = document.getElementById('avatar-heart');
+  const dotEl = document.querySelector('#avatar-cortical-dots circle');
+  const cols = [
+    sc('avatar-core'),                                   // ядро
+    sc('avatar-breath-ring'),                            // кольцо
+    heartEl ? (heartEl.getAttribute('fill') || '') : '', // сердце
+    sc('avatar-halo'),                                   // гало
+    dotEl ? (dotEl.getAttribute('fill') || '') : '',     // точки
+  ];
+  keys.forEach((k, i) => { if (cols[i]) k.style.color = cols[i]; });
+}
+
 function renderState(s) {
   // Phase-space trajectory accumulation — every state poll feeds projection
   // (cheap no-op when basis not yet fetched / no chem field).
@@ -827,10 +898,13 @@ function renderState(s) {
   updateAvatarTargets(s);
   renderChips(s);
   updateThreadStatus(s);
+  _syncLegendColors();
   renderGoalsCapacityStrip(s);
   renderMetricsTree(s);
   renderInfluence(s);
   renderWaveQuality(s);
+  renderSpectrum(s);
+  renderFragility(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.
@@ -1057,6 +1131,12 @@ function updateAvatarTargets(s) {
   avatarAnim.targetBalance = typeof s.balance === 'number' ? s.balance : avatarAnim.targetBalance;
   if (typeof s.coherence_R === 'number') avatarAnim.curCoherence = s.coherence_R;
   if (s.capacity_pressure) avatarAnim.curCapacityPressure = s.capacity_pressure;
+  // Living bio-rhythm — the avatar beats/breathes at the substrate's chem-modulated
+  // rate (aroused → faster). EXPRESSED rate only (tick ≠ heartbeat).
+  if (s.bio) {
+    if (typeof s.bio.hr_hz === 'number') avatarAnim.hrHz = s.bio.hr_hz;
+    if (typeof s.bio.breath_hz === 'number') avatarAnim.breathHz = s.bio.breath_hz;
+  }
   // Snapshot for modal
   avatarAnim.lastFullState = s;
   // Recall trigger — scan recent_events for new recall kind
@@ -1073,6 +1153,9 @@ function updateAvatarTargets(s) {
     } else if (e.kind === 'recall') {
       const label = (e.text || '').slice(0, 40);
       triggerMemoryGhost(label || 'воспоминание');
+      // Surface the recall in the listening line (strip-meta), not as avatar text.
+      _threadActivity.lastSpontaneous = Date.now();
+      _threadActivity.lastSpontaneousText = label || 'воспоминание';
     }
   }
 }
@@ -1107,6 +1190,7 @@ function startAvatarAnimation() {
     const elapsed = (t - avatarAnim.startT) / 1000;
     interpAvatar(0.08);
     drawAvatar(elapsed);
+    try { drawVoiceSpectrum(); } catch (e) { /* non-critical */ }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
@@ -1180,26 +1264,37 @@ function drawAvatar(elapsed) {
   const lightness = 38 + Math.min(1.2, Math.max(0.3, balance)) * 12;  // ~[42, 56]
   const color = `hsl(${hue}, ${sat.toFixed(0)}%, ${lightness.toFixed(0)}%)`;
 
-  // Breath phase drives slow halo pulse — body[0] is breath phase
-  // Continuous animation: combine real body phase + small time-driven oscillation
-  const breathFreq = 0.18;  // ~breath/breath_period sec
-  const breathPhase = body[0] + elapsed * breathFreq * 2 * Math.PI;
+  // Living bio-rhythm — beat + breath advance at the substrate's chem-modulated
+  // rate (avatarAnim.hrHz / breathHz from s.bio). Accumulate phase per frame so a
+  // rate change never jumps (only future increments change). Anchored on the real
+  // body phase (body[0] breath · body[1] hr).
+  const _dtBio = Math.max(0, elapsed - (avatarAnim._lastBioElapsed ?? elapsed));
+  avatarAnim._lastBioElapsed = elapsed;
+  // Breath pacer overrides the rate to the coherence-breathing rhythm (~6/min);
+  // otherwise the living chem-modulated rate.
+  const breathFreq = _breathPacer ? 0.1 : (avatarAnim.breathHz || 0.18);
+  const hrFreq = avatarAnim.hrHz || 1.0;
+  avatarAnim.breathPhaseAcc = (avatarAnim.breathPhaseAcc || 0) + breathFreq * _dtBio * 2 * Math.PI;
+  avatarAnim.hrPhaseAcc = (avatarAnim.hrPhaseAcc || 0) + hrFreq * _dtBio * 2 * Math.PI;
+  const breathPhase = body[0] + avatarAnim.breathPhaseAcc;
   const breathPulse = 1 + 0.18 * Math.sin(breathPhase);
   const haloR = 105 + breathPulse * 8;
   halo.setAttribute('r', haloR.toFixed(1));
   halo.style.color = color;
   halo.setAttribute('opacity', (0.45 + 0.25 * Math.sin(breathPhase * 0.5)).toFixed(2));
 
-  // Breath ring expands & contracts с breath (mini-strip avatar — bigger
-  // baseline + thicker stroke = «пульсирующее сердце» feel)
-  breathRing.setAttribute('r', (58 + breathPulse * 10).toFixed(1));
+  // Breath ring — the visible «breathing line»: a DEEP, clear expand/contract
+  // (deeper during the pacer). breathOsc ∈ [−1,1]; inhale = wider + brighter.
+  const breathOsc = Math.sin(breathPhase);
+  const breathAmp = _breathPacer ? 17 : 12;          // radius swing ~24px / ~34px paced
+  breathRing.setAttribute('r', (60 + breathOsc * breathAmp).toFixed(1));
   breathRing.style.color = color;
   const dampen = chem[4] || 0.5;
-  breathRing.setAttribute('opacity', (0.4 + (1 - dampen) * 0.45).toFixed(2));
+  const breathGlow = 0.42 + (0.5 + 0.5 * breathOsc) * (0.35 + (1 - dampen) * 0.18);
+  breathRing.setAttribute('opacity', Math.min(0.95, breathGlow).toFixed(2));
 
-  // Core — pulse with hr phase (body[1])
-  const hrFreq = 1.0;
-  const hrPhase = body[1] + elapsed * hrFreq * 2 * Math.PI;
+  // Core — pulse with hr phase (body[1]) at the living heart rate.
+  const hrPhase = body[1] + avatarAnim.hrPhaseAcc;
   const hrPulse = 1 + 0.14 * Math.sin(hrPhase);
   const coreR = 38 + hrPulse * 6;
   core.setAttribute('r', coreR.toFixed(1));
@@ -1319,11 +1414,9 @@ function drawAvatar(elapsed) {
       const ghostOp = phase < 0.15 ? (phase / 0.15) * 0.7 : (1 - (phase - 0.15) / 0.85) * 0.7;
       ghost.setAttribute('r', ghostR.toFixed(1));
       ghost.setAttribute('opacity', ghostOp.toFixed(2));
-      if (ghostLabelEl) {
-        ghostLabelEl.textContent = '◇ ' + (avatarAnim.ghostLabel || 'воспоминание');
-        const labelOp = phase < 0.2 ? (phase / 0.2) : (1 - (phase - 0.2) / 0.8);
-        ghostLabelEl.setAttribute('opacity', (Math.max(0, labelOp) * 0.9).toFixed(2));
-      }
+      // Recall text lives in the listening line now (strip-meta), not floating
+      // on the avatar — keep only the subtle violet ring blip here.
+      if (ghostLabelEl) ghostLabelEl.setAttribute('opacity', '0');
     }
   }
 
@@ -2589,40 +2682,9 @@ function renderMetricsTree(s) {
 // магических чисел. chem[i] ↔ нейромедиатор (RGK spec, core/projections.py):
 //   chem[0]=DA(gain) · chem[1]=5HT(hyst) · chem[2]=NE(aperture) ·
 //   chem[3]=ACh(plast) · chem[4]=GABA(damping).
-//   balance = (DA·NE·ACh)/(5HT·GABA). named_state — fuzzy rules над chem.
-
-// Какие оси гонят balance из коридора [0.5, 1.5].
-function _balanceDriver(chem) {
-  if (!Array.isArray(chem) || chem.length < 5) return '';
-  const [da, _5ht, ne, ach, gaba] = chem;
-  const bal = (da * ne * ach) / Math.max(_5ht * gaba, 0.01);
-  const num = [['DA', da], ['NE', ne], ['ACh', ach]];   // высоко → balance вверх
-  const den = [['5HT', _5ht], ['GABA', gaba]];          // низко → balance вверх
-  if (bal > 1.5) {
-    const hiNum = num.slice().sort((a, b) => b[1] - a[1])[0];
-    const loDen = den.slice().sort((a, b) => a[1] - b[1])[0];
-    return `${hiNum[0]}↑ · ${loDen[0]}↓`;
-  }
-  if (bal < 0.5) {
-    const loNum = num.slice().sort((a, b) => a[1] - b[1])[0];
-    const hiDen = den.slice().sort((a, b) => b[1] - a[1])[0];
-    return `${loNum[0]}↓ · ${hiDen[0]}↑`;
-  }
-  return 'в коридоре';
-}
-
-// Chem drivers per named_state — прямо из fuzzy-правил membership
-// (core/projections.py named_state_proximities).
-const _STATE_DRIVER_RU = {
-  flow: 'DA·ACh при среднем NE/5HT',
-  stable: '5HT·GABA · низкий NE',
-  focus: 'NE↑ · 5HT↓',
-  explore: 'ACh↑ · NE↓',
-  overload: 'NE↑ · GABA↓ · 5HT↓',
-  apathy: 'DA↓ · NE↓ · ACh↓',
-  burnout: 'DA↓ · NE↑ · ACh↓',
-  insight: 'DA↑ · ACh↑ · NE↓',
-};
+// «Кто вносит вклад» (balance log-decomposition + named_state binding factor)
+// считается в Python — core/projections.balance_contributions / named_state_binding,
+// surfaced как s.attribution. JS только рисует — формула живёт в одном месте.
 
 // Доминирующий контур ёмкости + его настоящий драйвер. NB: energy НЕ входит
 // в capacity напрямую (модулирует baseline chem) — не фейкаем эту связь.
@@ -2654,17 +2716,31 @@ function renderInfluence(s) {
   const chem = s.chem || [];
   const hasChem = Array.isArray(chem) && chem.length >= 5;
   const bal = hasChem ? (chem[0] * chem[2] * chem[3]) / Math.max(chem[1] * chem[4], 0.01) : null;
-  const balBand = bal == null ? '' : bal < 0.5 ? 'спад' : bal > 1.5 ? 'перегрев' : 'норма';
   const ns = s.named_state || '—';
   const cap = s.capacity_pressure || {};
+  // «Кто вносит вклад» — derived in Python (s.attribution), see core/projections.
+  const ab = (s.attribution || {}).balance || {};
+  const an = (s.attribution || {}).named_state || {};
+
+  // balance driver: log-symmetric band; out-of-corridor names the «guilty» axis.
+  const balBand = ab.band || (bal == null ? '' : bal < 0.5 ? 'спад' : bal > 1.5 ? 'перегрев' : 'норма');
+  let balDriver = 'в коридоре';
+  if (ab.dominant_axis && balBand !== 'норма') {
+    const arrow = (+ab.dominant_value >= 0.5) ? '↑' : '↓';
+    balDriver = `${ab.dominant_axis}${arrow} ${(+ab.dominant_value).toFixed(2)}`;
+  }
+  // named_state driver: the binding constraint = its smallest fuzzy factor.
+  const stateDriver = an.axis
+    ? `${an.axis} ${(+an.factor).toFixed(2)} · хочет ${an.want}`
+    : '—';
 
   const _now = (metric, driver) =>
     `<div class="infl-row"><span class="infl-metric">${metric}</span>` +
     `<span class="infl-arrow">←</span>` +
     `<span class="infl-driver">${escapeHtml(driver || '—')}</span></div>`;
   const nowRows =
-    (bal != null ? _now(`баланс ${bal > 99 ? '>99' : bal.toFixed(2)} <span class="muted">(${balBand})</span>`, _balanceDriver(chem)) : '') +
-    _now(`состояние ${escapeHtml(NAMED_STATE_RU[ns] || ns)}`, _STATE_DRIVER_RU[ns]) +
+    (bal != null ? _now(`баланс ${bal > 99 ? '>99' : bal.toFixed(2)} <span class="muted">(${balBand})</span>`, balDriver) : '') +
+    _now(`состояние ${escapeHtml(NAMED_STATE_RU[ns] || ns)}`, stateDriver) +
     _now('ёмкость', _capacityDriver(cap));
 
   const cpl = (s.autonomous_life || {}).couplings || {};
@@ -2698,6 +2774,14 @@ function renderWaveQuality(s) {
   const apSub = typeof s.aperture_radians === 'number' ? `${s.aperture_radians.toFixed(2)} rad` : 'NE-driven cone';
   const sc = s.spectral_cortical || {};
   const plv = (s.spectral_body || {}).plv || {};
+  const bio = s.bio || {};
+  const auto = bio.autonomic || {};
+  const f0 = v => typeof v === 'number' ? v.toFixed(0) : '—';
+  // Entrainment readout — your real pulse + HRV coherence (Polar), next to baddle's.
+  const ps = (typeof _polarStatus !== 'undefined' && _polarStatus) ? _polarStatus : {};
+  const polarLine = (ps.connected && ps.hr != null)
+    ? `<div class="wq-plv-row"><span>твой пульс (Polar)</span><span>${Math.round(ps.hr)} уд/мин${ps.coherence != null ? ` · когерентность ${(+ps.coherence).toFixed(2)}` : ''}</span></div>`
+    : '';
   el.innerHTML =
     `<div class="metric-row">
       <div class="metric-tile"><div class="metric-label">Distinctness</div>
@@ -2711,11 +2795,370 @@ function renderWaveQuality(s) {
         <div class="metric-sub muted">uniformity ${f3(sc.uniformity)}</div></div>
     </div>
     <div class="wq-plv">
+      <div class="wq-plv-head muted">Биологическое время — живой ритм (быстрее при возбуждении)</div>
+      <div class="wq-plv-row"><span>сердце</span><span>${f0(bio.hr_bpm)} уд/мин</span></div>
+      <div class="wq-plv-row"><span>дыхание</span><span>${f0(bio.breath_per_min)} /мин</span></div>
+      <div class="wq-plv-row"><span>ВНС · симп ↔ парасимп</span><span>${escapeHtml(auto.tone_ru || '—')}</span></div>
+      ${polarLine}
+    </div>
+    <div class="wq-plv">
       <div class="wq-plv-head muted">Phase-locking (PLV) — связность ритмов</div>
       <div class="wq-plv-row"><span>дыхание ↔ кортекс</span><span>${f3(plv.breath_cortical)}</span></div>
       <div class="wq-plv-row"><span>дыхание ↔ сердце</span><span>${f3(plv.breath_hr)}</span></div>
       <div class="wq-plv-row"><span>сердце ↔ кортекс</span><span>${f3(plv.hr_cortical)}</span></div>
     </div>`;
+}
+
+// ── Resonance analyzer — human (RR) ↔ baddle (body + cortical) spectrum ──
+// One log-frequency canvas (0.02–2.5 Hz): baddle's whole fast spectrum (breath /
+// heart / cortical «thinking») + the human's RR spectrum overlaid in the bio
+// band. Marked maxima = the rhythms; resonance = peak alignment where they meet.
+let _resonanceWired = false;
+let _resonanceTestOn = false;
+
+function _postHrvSim(extra) {
+  const b = document.getElementById('rt-breath');
+  const p = document.getElementById('rt-pulse');
+  if (!b || !p) return;
+  const body = Object.assign({
+    breath_hz: parseFloat(b.value),
+    baseline_rr_ms: 60000 / parseFloat(p.value),
+  }, extra || {});
+  fetch('/api/hrv-sim', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => {});
+}
+
+function _wireResonanceTest() {
+  const btn = document.getElementById('resonance-test-btn');
+  const breath = document.getElementById('rt-breath');
+  const pulse = document.getElementById('rt-pulse');
+  if (!btn || !breath || !pulse) return false;
+  btn.addEventListener('click', () => {
+    _resonanceTestOn = !_resonanceTestOn;
+    _postHrvSim({ action: _resonanceTestOn ? 'start' : 'stop' });
+    btn.textContent = _resonanceTestOn ? '⏸ остановить тест-ритм' : '▶ запустить тест-ритм';
+    btn.classList.toggle('active', _resonanceTestOn);
+  });
+  const onSlide = () => {
+    document.getElementById('rt-breath-val').textContent = (+breath.value).toFixed(2);
+    document.getElementById('rt-pulse-val').textContent = Math.round(+pulse.value);
+    if (_resonanceTestOn) _postHrvSim();
+  };
+  breath.addEventListener('input', onSlide);
+  pulse.addEventListener('input', onSlide);
+  return true;
+}
+
+// Analyzer interaction — drag to zoom into a frequency window (cuts the loud
+// timewave «grid» tones + renormalizes so the chosen band fills the height),
+// drag inside a zoomed view to pan it, double-click to reset to the full 6 decades.
+let _lastSpec = null;        // last sp payload (redraw on interaction)
+let _specSel = null;         // {lo, hi} freq window (Hz), or null = full
+let _specDrag = null;        // active drag: {mode:'brush'|'pan', x0, x1, sel0}
+let _specView = null;        // {logmin, logmax, padL, plotW} — for px↔freq in handlers
+let _specCanvasWired = false;
+const _SPEC_FMIN = 1e-6, _SPEC_FMAX = 2.5;
+
+function _wireSpectrumCanvas() {
+  const canvas = document.getElementById('resonance-canvas');
+  if (!canvas) return false;
+  const evX = e => {
+    const r = canvas.getBoundingClientRect();
+    return (e.clientX - r.left) / r.width * canvas.width;
+  };
+  canvas.style.cursor = 'crosshair';
+  canvas.addEventListener('mousedown', e => {
+    _specDrag = _specSel
+      ? { mode: 'pan', x0: evX(e), sel0: { ..._specSel } }
+      : { mode: 'brush', x0: evX(e), x1: evX(e) };
+    e.preventDefault();
+  });
+  window.addEventListener('mousemove', e => {
+    if (!_specDrag || !_specView) return;
+    const x = evX(e);
+    if (_specDrag.mode === 'brush') {
+      _specDrag.x1 = x;
+    } else {
+      const span = Math.log10(_specDrag.sel0.hi) - Math.log10(_specDrag.sel0.lo);
+      let dlog = -(x - _specDrag.x0) / _specView.plotW * span;
+      let nlo = Math.log10(_specDrag.sel0.lo) + dlog;
+      let nhi = Math.log10(_specDrag.sel0.hi) + dlog;
+      const LM = Math.log10(_SPEC_FMIN), LX = Math.log10(_SPEC_FMAX);
+      if (nlo < LM) { nhi += LM - nlo; nlo = LM; }
+      if (nhi > LX) { nlo -= nhi - LX; nhi = LX; }
+      _specSel = { lo: Math.pow(10, nlo), hi: Math.pow(10, nhi) };
+    }
+    _drawSpectrum();
+  });
+  window.addEventListener('mouseup', () => {
+    if (_specDrag && _specDrag.mode === 'brush' && _specView) {
+      const a = Math.min(_specDrag.x0, _specDrag.x1), b = Math.max(_specDrag.x0, _specDrag.x1);
+      if (b - a > 6) {
+        const fx = px => Math.pow(10, _specView.logmin
+          + Math.max(0, Math.min(1, (px - _specView.padL) / _specView.plotW))
+          * (_specView.logmax - _specView.logmin));
+        const lo = fx(a), hi = fx(b);
+        if (hi > lo) _specSel = { lo, hi };
+      }
+    }
+    _specDrag = null;
+    _drawSpectrum();
+  });
+  canvas.addEventListener('dblclick', () => { _specSel = null; _drawSpectrum(); });
+  return true;
+}
+
+function renderSpectrum(s) {
+  if (!_resonanceWired) _resonanceWired = _wireResonanceTest();
+  if (!_specCanvasWired) _specCanvasWired = _wireSpectrumCanvas();
+  if (s && s.spectrum) _lastSpec = s.spectrum;
+  _drawSpectrum();
+}
+
+function _drawSpectrum() {
+  const sp = _lastSpec;
+  const canvas = document.getElementById('resonance-canvas');
+  if (!canvas || !sp) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const padL = 6, padR = 6, padT = 12, padB = 20;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const grid = sp.grid || [];
+  const N = grid.length;
+  if (N < 2) return;
+  const vlo = _specSel ? _specSel.lo : grid[0];
+  const vhi = _specSel ? _specSel.hi : grid[N - 1];
+  const logmin = Math.log10(vlo), logmax = Math.log10(vhi);
+  _specView = { logmin, logmax, padL, plotW };
+  const xAt = f => padL + (Math.log10(f) - logmin) / (logmax - logmin) * plotW;
+  const yAt = p => padT + (1 - Math.max(0, Math.min(1, p))) * plotH;
+  const inView = f => f >= vlo && f <= vhi;
+  // index sub-range within the window (+1 each side for line continuity)
+  let i0 = 0, i1 = N - 1;
+  while (i0 < N - 1 && grid[i0] < vlo) i0++;
+  while (i1 > 0 && grid[i1] > vhi) i1--;
+  i0 = Math.max(0, i0 - 1); i1 = Math.min(N - 1, i1 + 1);
+  const winMax = power => {
+    let m = 0;
+    for (let i = i0; i <= i1; i++) m = Math.max(m, power[i] || 0);
+    return m || 1;
+  };
+
+  // Bio/resonance zone (≥0.05 Hz) — where the human overlaps baddle.
+  const bioX = Math.max(padL, Math.min(padL + plotW, xAt(0.05)));
+  ctx.fillStyle = 'rgba(245,158,11,0.04)';
+  ctx.fillRect(bioX, padT, (padL + plotW) - bioX, plotH);
+
+  // freq grid lines + ticks (filtered to the view; endpoints when zoomed)
+  ctx.strokeStyle = '#1a1f30'; ctx.lineWidth = 0.5;
+  ctx.fillStyle = '#52525b'; ctx.font = '9px ui-monospace, monospace'; ctx.textAlign = 'center';
+  const fmt = t => t < 0.001 ? t.toExponential(0) : (t < 1 ? String(t) : String(t));
+  let nTicks = 0;
+  for (const t of [1e-6, 1e-5, 1e-4, 1e-3, 0.01, 0.1, 1, 2.5]) {
+    if (!inView(t)) continue;
+    const x = xAt(t); nTicks++;
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+    ctx.fillText(fmt(t), x, H - 7);
+  }
+  if (_specSel && nTicks < 3) {  // narrow window — label the edges
+    ctx.fillText(vlo.toPrecision(2), xAt(vlo) + 12, H - 7);
+    ctx.fillText(vhi.toPrecision(2), xAt(vhi) - 12, H - 7);
+  }
+  ctx.fillStyle = '#71717a'; ctx.textAlign = 'right';
+  ctx.fillText('Гц', W - padR, H - 7);
+
+  const trace = (power, fill, stroke, lw) => {
+    if (!power || power.length !== N) return;
+    const m = winMax(power);
+    const py = i => yAt((power[i] || 0) / m);
+    if (fill) {
+      ctx.beginPath(); ctx.moveTo(xAt(grid[i0]), yAt(0));
+      for (let i = i0; i <= i1; i++) ctx.lineTo(xAt(grid[i]), py(i));
+      ctx.lineTo(xAt(grid[i1]), yAt(0)); ctx.closePath();
+      ctx.fillStyle = fill; ctx.fill();
+    }
+    ctx.beginPath();
+    for (let i = i0; i <= i1; i++) {
+      const x = xAt(grid[i]), y = py(i);
+      if (i === i0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke();
+  };
+  trace((sp.baddle || {}).power, 'rgba(34,211,238,0.10)', '#22d3ee', 1.4);
+  const humanSig = sp.human && sp.human.has_signal;
+  if (humanSig) trace(sp.human.power, null, '#f59e0b', 1.6);
+
+  // peak markers — only those inside the view
+  const peakLine = (f, color) => {
+    if (!f || !inView(f)) return;
+    const x = xAt(f);
+    ctx.strokeStyle = color; ctx.globalAlpha = 0.45; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+  };
+  const peakLabel = (f, color, text, y, showFreq = true) => {
+    if (!f || !inView(f)) return;
+    const x = xAt(f), right = x > W - 78;
+    ctx.fillStyle = color; ctx.font = '9px ui-monospace, monospace';
+    ctx.textAlign = right ? 'right' : 'left';
+    const txt = showFreq ? `${text} ${f.toFixed(2)}` : text;
+    ctx.fillText(txt, right ? x - 3 : x + 3, y);
+  };
+  const bpk = (sp.baddle || {}).peaks || {};
+  const hpk = (sp.human || {}).peaks || {};
+  const TW = '#5eead4', MOOD = '#f472b6';
+  peakLine(bpk.infradian, TW); peakLabel(bpk.infradian, TW, 'недельный', padT + 9, false);
+  peakLine(bpk.circadian, TW); peakLabel(bpk.circadian, TW, 'суточный', padT + 21, false);
+  peakLine(bpk.ultradian, TW); peakLabel(bpk.ultradian, TW, '90-мин', padT + 9, false);
+  peakLine(bpk.mood, MOOD); peakLabel(bpk.mood, MOOD, 'настроение', padT + 21, false);
+  peakLine(bpk.thinking, '#a78bfa'); peakLabel(bpk.thinking, '#a78bfa', 'мышление', padT + 9);
+  peakLine(bpk.breath, '#22d3ee'); peakLabel(bpk.breath, '#22d3ee', 'дых', padT + 21);
+  peakLine(bpk.heart, '#22d3ee'); peakLabel(bpk.heart, '#22d3ee', 'сердце', padT + 33);
+  if (humanSig) {
+    peakLine(hpk.breath, '#f59e0b'); peakLabel(hpk.breath, '#f59e0b', 'ты·дых', padT + plotH - 14);
+    peakLine(hpk.heart, '#f59e0b'); peakLabel(hpk.heart, '#f59e0b', 'ты·сердце', padT + plotH - 3);
+  }
+
+  // brush rectangle (during a drag-select)
+  if (_specDrag && _specDrag.mode === 'brush') {
+    const a = Math.min(_specDrag.x0, _specDrag.x1), b = Math.max(_specDrag.x0, _specDrag.x1);
+    ctx.fillStyle = 'rgba(148,163,184,0.18)';
+    ctx.fillRect(a, padT, b - a, plotH);
+    ctx.strokeStyle = 'rgba(148,163,184,0.6)'; ctx.lineWidth = 0.75;
+    ctx.strokeRect(a, padT, b - a, plotH);
+  }
+  // hint
+  ctx.fillStyle = '#52525b'; ctx.font = '9px ui-monospace, monospace'; ctx.textAlign = 'left';
+  ctx.fillText(_specSel ? '2× клик — весь спектр · тащи — сдвиг' : 'выдели мышью — зум', padL + 2, padT + 9);
+
+  // readout — resonance number + per-channel alignment
+  const r = sp.resonance || {};
+  const ro = document.getElementById('resonance-readout');
+  if (ro) {
+    const pct = Math.round((r.value || 0) * 100);
+    const col = r.value > 0.66 ? '#34d399' : r.value > 0.33 ? '#f59e0b' : '#f87171';
+    const lead = r.lead ? ` · ведёт ${r.lead}` : '';
+    const f2 = v => typeof v === 'number' ? v.toFixed(2) : '—';
+    ro.innerHTML =
+      `<div class="wq-plv-row"><span>Резонанс</span><span style="color:${col}">${humanSig ? pct + '% · ' + escapeHtml(r.band || '') + lead : 'нет сигнала человека — запусти тест ниже'}</span></div>
+       <div class="wq-plv-row"><span>дыхание · совпадение</span><span>${humanSig ? f2(r.breath) : '—'}</span></div>
+       <div class="wq-plv-row"><span>сердце · совпадение</span><span>${humanSig ? f2(r.heart) : '—'}</span></div>`;
+  }
+}
+
+// Fragility index — critical-slowing-down readout (observe-only). The «how
+// brittle right now» third observable beside balance + phase trajectory.
+function renderFragility(s) {
+  const el = document.getElementById('fragility-content');
+  if (!el) return;
+  const fr = s && s.fragility;
+  if (!fr) {
+    el.innerHTML = '<div class="muted" style="font-size:12px">копится история… нужно несколько минут хим-траектории для оценки восстановления</div>';
+    return;
+  }
+  const idx = fr.index || 0;
+  const col = idx > 0.6 ? '#f87171' : idx > 0.3 ? '#f59e0b' : '#34d399';
+  const axes = (fr.rising_axes || []);
+  const axesTxt = axes.length ? axes.join(' · ') : '—';
+  const order = ['gain', 'hyst', 'aperture', 'plasticity', 'damping'];
+  const pa = fr.per_axis || {};
+  let rows = '';
+  for (const k of order) {
+    const a = pa[k]; if (!a) continue;
+    const rec = (a.recovery != null && a.recovery > 0) ? ` · возврат ${(+a.recovery).toFixed(1)}` : '';
+    rows += `<div class="wq-plv-row"><span>${escapeHtml(a.ru)}${a.rising ? ' ↑' : ''}</span>` +
+      `<span style="color:${a.rising ? '#f59e0b' : '#71717a'}">AC ${(a.autocorr || 0).toFixed(2)}${rec}</span></div>`;
+  }
+  el.innerHTML =
+    `<div class="metric-row">
+       <div class="metric-tile"><div class="metric-label">Индекс</div>
+         <div class="metric-value" style="color:${col}">${Math.round(idx * 100)}%</div>
+         <div class="metric-sub muted">${escapeHtml(fr.band || '')}</div></div>
+       <div class="metric-tile"><div class="metric-label">Замедляются</div>
+         <div class="metric-value" style="font-size:15px">${fr.n_rising || 0} / 5</div>
+         <div class="metric-sub muted">${escapeHtml(axesTxt)}</div></div>
+     </div>
+     <div class="wq-plv">
+       <div class="wq-plv-head muted">Восстановление по осям (AC = лаг-1 автокорреляция · возврат = тиков назад в коридор; ↑ = медленнее)</div>
+       ${rows}
+     </div>
+     <div class="muted" style="font-size:11px;margin-top:6px">вероятностный ранний сигнал, не прогноз срыва · сигнал = согласованный рост по нескольким осям</div>`;
+}
+
+// Voice audio-spectrum — live FFT off the mic AnalyserNode (browser-only). The
+// audio modality of the resonance idea: a log-frequency analyzer of the human
+// voice (20 Hz – 20 kHz). One-sided for now (baddle emits no audio yet) — becomes
+// a two-way resonance once baddle learns to speak. Drawn from the avatar rAF loop.
+let _voiceFreqBuf = null;
+
+function drawVoiceSpectrum() {
+  const canvas = document.getElementById('voice-spectrum-canvas');
+  if (!canvas || canvas.offsetParent === null) return;   // hidden tab → skip
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const padL = 6, padR = 6, padT = 8, padB = 16;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const an = (typeof micState !== 'undefined' && micState) ? micState.analyser : null;
+  const nyq = (an && an.context) ? an.context.sampleRate / 2 : 22050;
+  const fmin = 20, fmax = Math.min(20000, nyq);
+  const lmin = Math.log10(fmin), lmax = Math.log10(fmax);
+  const xAt = f => padL + (Math.log10(f) - lmin) / (lmax - lmin) * plotW;
+  const yAt = v => padT + (1 - Math.max(0, Math.min(1, v))) * plotH;
+
+  ctx.strokeStyle = '#1a1f30'; ctx.lineWidth = 0.5;
+  ctx.fillStyle = '#52525b'; ctx.font = '9px ui-monospace, monospace'; ctx.textAlign = 'center';
+  for (const t of [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
+    if (t < fmin || t > fmax) continue;
+    const x = xAt(t);
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+    ctx.fillText(t >= 1000 ? (t / 1000) + 'k' : String(t), x, H - 4);
+  }
+  ctx.fillStyle = '#71717a'; ctx.textAlign = 'right';
+  ctx.fillText('Гц', W - padR, H - 4);
+
+  if (!an) {
+    ctx.fillStyle = '#71717a'; ctx.textAlign = 'center';
+    ctx.font = '11px ui-monospace, monospace';
+    ctx.fillText('включи микрофон 🎤 — baddle услышит твой голос', W / 2, H / 2);
+    return;
+  }
+  const n = an.frequencyBinCount;
+  if (!_voiceFreqBuf || _voiceFreqBuf.length !== n) _voiceFreqBuf = new Uint8Array(n);
+  an.getByteFrequencyData(_voiceFreqBuf);
+  const binHz = nyq / n;
+  const cols = plotW | 0;
+  const pts = new Array(cols + 1);
+  let peakV = 0, peakF = 0;
+  for (let px = 0; px <= cols; px++) {
+    const f = Math.pow(10, lmin + (px / cols) * (lmax - lmin));
+    const bin = Math.min(n - 1, Math.max(0, Math.round(f / binHz)));
+    const v = _voiceFreqBuf[bin] / 255;
+    pts[px] = v;
+    if (v > peakV) { peakV = v; peakF = f; }
+  }
+  ctx.beginPath(); ctx.moveTo(padL, yAt(0));
+  for (let px = 0; px <= cols; px++) ctx.lineTo(padL + px, yAt(pts[px]));
+  ctx.lineTo(padL + cols, yAt(0)); ctx.closePath();
+  ctx.fillStyle = 'rgba(245,158,11,0.12)'; ctx.fill();
+  ctx.beginPath();
+  for (let px = 0; px <= cols; px++) {
+    const y = yAt(pts[px]);
+    if (px === 0) ctx.moveTo(padL, y); else ctx.lineTo(padL + px, y);
+  }
+  ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 1.3; ctx.stroke();
+  if (peakV > 0.25 && peakF > 0) {
+    const x = xAt(peakF), right = x > W - 80;
+    ctx.strokeStyle = '#f59e0b'; ctx.globalAlpha = 0.5; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    ctx.fillStyle = '#f59e0b'; ctx.textAlign = right ? 'right' : 'left';
+    const lbl = peakF >= 1000 ? (peakF / 1000).toFixed(1) + 'k Гц' : Math.round(peakF) + ' Гц';
+    ctx.fillText('пик ' + lbl, right ? x - 3 : x + 3, padT + 10);
+  }
 }
 
 function renderGoalsCapacityStrip(s) {
@@ -2758,6 +3201,7 @@ async function loadGoalsTasks() {
   loadTasksToday();
   loadActiveTask();
   loadChangelog();
+  loadOwnWeek();
 }
 
 // ── Tasks (V1 goal/task port — Chunk 7 UI) ────────────────────────────────
@@ -4856,6 +5300,69 @@ function renderChangelog(entries) {
   if (meta) meta.textContent = `(${entries.length})`;
 }
 
+// ── Substrate's own week — multi-day inner trajectory + lived-life overlay
+const OWNWEEK_LIFE = {
+  self_goal_set: '🎯 цель',
+  self_goal_resolved: '✓ закрыл',
+  mood_recovery: '💚 восстановление',
+  plan_proposed: '📋 план',
+  user_action: '→ действие',
+  briefing: '🌅 briefing',
+  rephrase: '↻ переосмыслил',
+};
+
+async function loadOwnWeek() {
+  try {
+    const [tr, ev] = await Promise.all([
+      fetch('/api/substrate/daily-trends?days=7'),
+      fetch('/api/events/history?days=7'),
+    ]);
+    renderOwnWeek((await tr.json()).entries || [], (await ev.json()).entries || []);
+  } catch (e) { /* quiet — non-critical */ }
+}
+
+function renderOwnWeek(entries, eventDays) {
+  const body = document.getElementById('ownweek-body');
+  const meta = document.getElementById('ownweek-meta');
+  if (!body) return;
+  if (!entries.length) {
+    body.innerHTML = '<div class="muted" style="padding:6px">baddle ещё не прожил ни дня</div>';
+    if (meta) meta.textContent = '';
+    return;
+  }
+  // Per-day lived-life counts (event_compressor cold tier) keyed by date.
+  const lifeByDate = {};
+  (eventDays || []).forEach(d => { lifeByDate[d.date] = d.events_by_kind || {}; });
+  // Trajectory sparkline (reuse the timeline chart — entries carry their own
+  // dates, so pass them as the ordering list too).
+  let html = renderChemTrends(entries, entries);
+  html += '<ul style="list-style:none;padding:0;margin:6px 0 0">';
+  for (const e of entries) {
+    const en = Math.round((e.energy_mean ?? 0) * 100);
+    const val = (e.valence_mean ?? 0).toFixed(2);
+    const done = e.completed_count || 0;
+    html += `<li style="display:flex;gap:10px;align-items:baseline;padding:2px 4px;font-size:12px">`
+      + `<span class="muted" style="min-width:96px">${escapeHtml(formatDayLabel(e.date))}</span>`
+      + `<span style="color:#34d399">⚡ ${en}%</span>`
+      + `<span style="color:#22d3ee">☻ ${val}</span>`
+      + `<span class="muted">✓ ${done}</span></li>`;
+    // Lived-life overlay — what baddle did that day (its goals/recovery/etc.).
+    const byKind = lifeByDate[e.date] || {};
+    const parts = [];
+    for (const [k, label] of Object.entries(OWNWEEK_LIFE)) {
+      const n = byKind[k] || 0;
+      if (n > 0) parts.push(label + (n > 1 ? ' ' + n : ''));
+    }
+    if (parts.length) {
+      html += `<li style="padding:0 4px 5px 106px;font-size:11px;color:#22d3ee;opacity:0.8">`
+        + `${escapeHtml(parts.join(' · '))}</li>`;
+    }
+  }
+  html += '</ul>';
+  body.innerHTML = html;
+  if (meta) meta.textContent = `(${entries.length}д)`;
+}
+
 async function handleGoalAction(action, id) {
   try {
     let url;
@@ -4970,6 +5477,8 @@ async function loadConfig() {
     _ensureSelectHasOption(document.getElementById('cfg-model-select'), d.model || '');
     _ensureSelectHasOption(document.getElementById('cfg-embed-select'), d.embedding_model || '');
     document.getElementById('cfg-status').textContent = d.api_key_set ? '(key set)' : '(no key)';
+    const mtEl = document.getElementById('cfg-max-tokens');
+    if (mtEl && d.max_tokens != null) mtEl.value = d.max_tokens;
     const aEl = document.getElementById('cfg-assertiveness');
     if (aEl && d.assertiveness !== undefined && d.assertiveness !== null) {
       aEl.value = d.assertiveness;
@@ -5155,6 +5664,8 @@ async function saveConfig() {
     model: document.getElementById('cfg-model-select').value,
     embedding_model: document.getElementById('cfg-embed-select').value,
   };
+  const mt = parseInt(document.getElementById('cfg-max-tokens').value, 10);
+  if (!isNaN(mt)) data.max_tokens = mt;
   const key = document.getElementById('cfg-key').value.trim();
   if (key) data.api_key = key;
   try {
@@ -5177,15 +5688,29 @@ document.getElementById('chat-form').addEventListener('submit', async (e) => {
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
-  // V1-port mode dispatch (chunk 2 UI) — check intent first; if a thinking
-  // mode matched, show confirmation banner and defer firing. User then
-  // chooses: Запустить → /api/think directly · Изменить → form with
-  // prefilled args · Просто чат → /api/chat с prefer_chat=true (server
-  // skips auto mode-tool dispatch).
-  const detected = await maybeShowModeDetectBanner(text);
-  if (detected) return;
-  sendChat(text);
+  // Tool-search (toggle in the режимы dropdown). ON → auto-detect a thinking mode
+  // and confirm via the banner before firing (Запустить → /api/think · Изменить →
+  // prefilled form · Просто чат → plain). OFF → modes only launched manually from
+  // the dropdown. Either way /api/chat carries prefer_chat, so the SERVER never
+  // surprise-runs a cycle («на привет целое исследование») — detection is the
+  // frontend's job, gated by the toggle.
+  if (_toolSearchOn) {
+    const detected = await maybeShowModeDetectBanner(text);
+    if (detected) return;
+  }
+  sendChat(text, { preferChat: true });
 });
+
+// Tool-search toggle (in the режимы dropdown) — reflect + persist the choice.
+(function initToolSearchToggle() {
+  const t = document.getElementById('toolsearch-toggle');
+  if (!t) return;
+  t.checked = _toolSearchOn;
+  t.addEventListener('change', () => {
+    _toolSearchOn = t.checked;
+    try { localStorage.setItem('toolSearch', _toolSearchOn ? '1' : '0'); } catch (e) {}
+  });
+})();
 
 // Manual controls removed (auto-tick runs continuously; sensor input via
 // real BLE/sensor pipeline; scout/pump/collapse autonomous через DMN +
@@ -5979,6 +6504,268 @@ document.querySelectorAll('[data-open-modal]').forEach(btn => {
   });
 });
 
+// Analogy (камертон) — substrate conveys a concept via the user's OWN
+// well-known nodes (phase-portrait resonance). Degrades to forks-only offline.
+let _analogyRephrase = false;
+
+function openAnalogyModal({rephrase = false, target = '', contextLabel = ''} = {}) {
+  const modal = document.getElementById('analogy-modal');
+  if (!modal) return;
+  _analogyRephrase = rephrase;
+  const input = document.getElementById('analogy-input');
+  const anchor = document.getElementById('analogy-anchor');
+  const ctx = document.getElementById('analogy-context');
+  const statusEl = document.getElementById('analogy-status');
+  const explEl = document.getElementById('analogy-explanation');
+  const forksEl = document.getElementById('analogy-forks');
+  if (input) { input.value = target || ''; input.toggleAttribute('hidden', !!rephrase); }
+  if (anchor) anchor.value = '';
+  if (statusEl) statusEl.textContent = '';
+  if (explEl) explEl.textContent = '';
+  if (forksEl) forksEl.innerHTML = '';
+  if (ctx) {
+    if (contextLabel) { ctx.textContent = contextLabel; ctx.removeAttribute('hidden'); }
+    else { ctx.textContent = ''; ctx.setAttribute('hidden', ''); }
+  }
+  modal.removeAttribute('hidden');
+  if (rephrase && anchor) anchor.focus();
+  else if (input) input.focus();
+}
+
+async function submitAnalogy() {
+  const input = document.getElementById('analogy-input');
+  const anchorEl = document.getElementById('analogy-anchor');
+  const statusEl = document.getElementById('analogy-status');
+  const explEl = document.getElementById('analogy-explanation');
+  const forksEl = document.getElementById('analogy-forks');
+  const target = (input?.value || '').trim();
+  const anchor = (anchorEl?.value || '').trim();
+  if (!target) return;
+  statusEl.textContent = 'настраиваю камертон...';
+  explEl.textContent = '';
+  forksEl.innerHTML = '';
+  try {
+    const r = await fetch('/api/analogy', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({target, anchor, lang: 'ru', rephrase: _analogyRephrase}),
+    });
+    const d = await r.json();
+    if (!d.ok) { statusEl.textContent = '⚠ ' + (d.error || 'failed'); return; }
+    const forks = d.forks || [];
+    if (!forks.length) {
+      statusEl.textContent = anchor
+        ? `◊ в теме «${anchor}» substrate пока не знает достаточно — попробуй другую опору или оставь пусто`
+        : '◊ substrate пока не знает достаточно твоего мира, чтобы это связать';
+      return;
+    }
+    if (d.explanation) {
+      statusEl.textContent = '';
+      explEl.textContent = d.explanation;
+    } else if (d.reason === 'llm_offline') {
+      statusEl.textContent = '◊ LLM офлайн — вот что срезонировало из твоего:';
+    } else {
+      statusEl.textContent = '';
+    }
+    for (const f of forks) {
+      const li = document.createElement('li');
+      const pct = Math.round((f.resonance || 0) * 100);
+      const fam = Math.round((f.familiarity || 0) * 100);
+      li.innerHTML = `<div>${escapeHtml(f.text)}</div>` +
+        `<div class="muted" style="font-size:11px">камертон · резонанс ${pct}% · знаком ${fam}%</div>`;
+      forksEl.appendChild(li);
+    }
+  } catch (e) {
+    statusEl.textContent = '⚠ ' + e.message;
+  }
+}
+const analogyForm = document.getElementById('analogy-form');
+if (analogyForm) {
+  analogyForm.addEventListener('submit', (e) => { e.preventDefault(); submitAnalogy(); });
+}
+// Toolbar «🎚 Аналогия» — standalone mode (target = the concept you type).
+const analogyToolbarBtn = document.querySelector('[data-open-modal="analogy-modal"]');
+if (analogyToolbarBtn) {
+  analogyToolbarBtn.addEventListener('click', () => openAnalogyModal({rephrase: false}));
+}
+// Per-reply «объясни иначе» in chat — delegation (bubbles rebuilt via innerHTML).
+// Re-explains the reply via known nodes; empty anchor = auto, typed = manual domain.
+const chatThreadEl = document.getElementById('chat-thread');
+if (chatThreadEl) {
+  chatThreadEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('.bubble-analogy');
+    if (!btn) return;
+    const bubble = btn.closest('.thread-bubble');
+    const textEl = bubble && bubble.querySelector('.bubble-text');
+    const reply = textEl ? textEl.textContent.trim() : '';
+    if (!reply) return;
+    openAnalogyModal({
+      rephrase: true,
+      target: reply,
+      contextLabel: 'Перефразирую ответ — оставь опору пустой (подберу сам) или впиши свою тему',
+    });
+  });
+  // Card-as-branch-point — «↳ продолжить» on a card → inline reply that
+  // threads a chat turn FROM that node (a branched_from edge in the graph).
+  chatThreadEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('.bubble-branch');
+    if (!btn) return;
+    const nodeId = parseInt(btn.getAttribute('data-node-id'), 10);
+    if (isNaN(nodeId)) return;
+    const bubble = btn.closest('.thread-bubble');
+    if (!bubble || bubble.querySelector('.branch-input')) return;  // already open
+    _showBranchInput(bubble, nodeId);
+  });
+  // «◊ срезонировало» — toggle the card's resonant neighbourhood panel.
+  chatThreadEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('.bubble-resonance');
+    if (!btn) return;
+    const nodeId = parseInt(btn.getAttribute('data-node-id'), 10);
+    if (isNaN(nodeId)) return;
+    const bubble = btn.closest('.thread-bubble');
+    if (!bubble) return;
+    const existing = bubble.querySelector('.card-resonance');
+    if (existing) { existing.remove(); return; }   // toggle off
+    _showCardResonance(bubble, nodeId);
+  });
+  // «↳» on a resonant item → continue (branch) FROM that resonant node.
+  chatThreadEl.addEventListener('click', (e) => {
+    const cont = e.target.closest('.reson-continue');
+    if (!cont) return;
+    const rnid = parseInt(cont.getAttribute('data-node-id'), 10);
+    if (isNaN(rnid)) return;
+    const row = cont.closest('.reson-row');
+    if (row && !row.querySelector('.branch-input')) _showBranchInput(row, rnid);
+  });
+  // 🧵 → open the thread view (the «отдельный чат» / ветвь графа).
+  chatThreadEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('.bubble-thread');
+    if (!btn) return;
+    const nid = parseInt(btn.getAttribute('data-node-id'), 10);
+    if (!isNaN(nid)) _openThreadView(nid);
+  });
+}
+
+async function _openThreadView(nodeId) {
+  const modal = document.getElementById('thread-modal');
+  const body = document.getElementById('thread-body');
+  const meta = document.getElementById('thread-meta-label');
+  if (!modal || !body) return;
+  body.innerHTML = '<div class="muted" style="font-size:12px">загружаю тред…</div>';
+  modal.removeAttribute('hidden');
+  try {
+    const r = await fetch('/api/card/thread', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({node_id: nodeId}),
+    });
+    const d = await r.json();
+    if (!d.ok) { body.innerHTML = `<div class="muted">⚠ ${escapeHtml(d.error || 'failed')}</div>`; return; }
+    const nodes = d.nodes || [];
+    if (meta) meta.textContent = `${nodes.length} узлов · ветвь от #${d.root_id}`;
+    if (!nodes.length) { body.innerHTML = '<div class="muted">тред пуст</div>'; return; }
+    body.innerHTML = nodes.map(n => {
+      const pad = 6 + (n.depth || 0) * 16;
+      const color = n.role === 'user' ? 'var(--accent-2,#22d3ee)'
+        : (n.role === 'baddle' ? '#fde047' : 'var(--text-muted,#a1a1aa)');
+      const label = n.role === 'user' ? 'ты' : (n.role === 'baddle' ? '◊ baddle' : '◊');
+      const focal = (n.id === d.focal_id) ? 'box-shadow:0 0 0 1px rgba(34,211,238,0.55);' : '';
+      return `<div style="margin:4px 0 4px ${pad}px;padding:5px 8px;border-left:2px solid ${color};background:var(--bg-elev-1);border-radius:6px;${focal}">` +
+        `<div style="font-size:10px;color:${color}">${label}</div>` +
+        `<div style="font-size:12px;white-space:pre-wrap">${escapeHtml(n.text)}</div>` +
+        `</div>`;
+    }).join('');
+  } catch (e) {
+    body.innerHTML = `<div class="muted">⚠ ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function _showCardResonance(bubble, nodeId) {
+  const panel = document.createElement('div');
+  panel.className = 'card-resonance';
+  panel.style.cssText = 'margin-top:6px;padding:6px 8px;border-left:2px solid var(--border-strong,#3f3f46);background:var(--bg-elev-1);border-radius:6px';
+  panel.innerHTML = '<div class="muted" style="font-size:11px">◊ что срезонировало…</div>';
+  bubble.appendChild(panel);
+  try {
+    const r = await fetch('/api/card/resonance', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({node_id: nodeId, top_k: 5}),
+    });
+    const d = await r.json();
+    if (!d.ok) {
+      panel.innerHTML = `<div class="muted" style="font-size:11px">⚠ ${escapeHtml(d.error || 'failed')}</div>`;
+      return;
+    }
+    const items = d.items || [];
+    if (!items.length) {
+      panel.innerHTML = '<div class="muted" style="font-size:11px">◊ пока ничего не срезонировало</div>';
+      return;
+    }
+    panel.innerHTML = '<div class="muted" style="font-size:11px;margin-bottom:4px">◊ срезонировало — продолжить отсюда:</div>';
+    for (const it of items) {
+      const row = document.createElement('div');
+      row.className = 'reson-row';
+      row.style.cssText = 'display:flex;gap:6px;align-items:flex-start;margin-top:4px';
+      const pct = Math.round((it.similarity || 0) * 100);
+      row.innerHTML =
+        `<button type="button" class="reson-continue" data-node-id="${it.node_id}" title="продолжить отсюда" style="background:none;border:none;color:#60a5fa;cursor:pointer;font-size:12px;padding:0;line-height:1.4">↳</button>` +
+        `<span style="flex:1;font-size:12px">${escapeHtml(it.text.slice(0, 140))} <span class="muted" style="font-size:10px">· ${pct}%</span></span>`;
+      panel.appendChild(row);
+    }
+  } catch (e) {
+    panel.innerHTML = `<div class="muted" style="font-size:11px">⚠ ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function _showBranchInput(bubble, nodeId) {
+  const ui = document.createElement('div');
+  ui.className = 'branch-input';
+  ui.style.cssText = 'margin-top:6px;display:flex;gap:6px;align-items:flex-start';
+  ui.style.flexWrap = 'wrap';
+  ui.innerHTML =
+    '<textarea rows="2" placeholder="продолжить отсюда — что спросить / углубить?" ' +
+    'style="flex:1 1 100%;background:var(--bg-elev-1);color:var(--text);border:1px solid var(--border);' +
+    'border-radius:6px;padding:5px;font-size:12px;font-family:inherit;resize:vertical;box-sizing:border-box"></textarea>' +
+    '<select class="branch-mode" title="режим продолжения" ' +
+    'style="flex:1 1 auto;background:var(--bg-elev-1);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px;font-size:11px">' +
+    '<option value="">↩ ответ (чат)</option>' +
+    '<option value="horizon">↓ углубить</option>' +
+    '<option value="tournament">⊕ альтернативы</option>' +
+    '<option value="dispute">⚔ оспорить</option>' +
+    '</select>' +
+    '<button type="button" class="branch-send" title="ветвь от этой карточки (Ctrl/Cmd+Enter)" ' +
+    'style="background:var(--accent,#2563eb);color:#fff;border:none;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer">↳</button>';
+  bubble.appendChild(ui);
+  const ta = ui.querySelector('textarea');
+  const send = ui.querySelector('.branch-send');
+  ta.focus();
+  const submit = async () => {
+    const text = (ta.value || '').trim();
+    if (text.length < 2) { ta.focus(); return; }
+    const mode = (ui.querySelector('.branch-mode') || {}).value || undefined;
+    send.disabled = true; send.textContent = '…';
+    try {
+      const r = await fetch('/api/card/branch', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({node_id: nodeId, text, mode}),
+      });
+      const d = await r.json();
+      if (d.ok) {
+        ui.remove();                                   // unblocks the 30s refresh
+        if (typeof loadChatThread === 'function') await loadChatThread();
+      } else {
+        send.disabled = false; send.textContent = '↳';
+        ta.style.borderColor = '#f87171';
+      }
+    } catch (e) {
+      send.disabled = false; send.textContent = '↳';
+      ta.style.borderColor = '#f87171';
+    }
+  };
+  send.addEventListener('click', submit);
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
+  });
+}
+
 // Memory timeline filter buttons (V1 dashboard parity)
 document.querySelectorAll('[data-memory-filter]').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -6148,6 +6935,7 @@ const EMISSIONS_LS_KEY = 'baddle_emissions_last_seen';
 const EMISSION_KIND_META = {
   antenna:      {emoji: '👁',  label: 'antenna',     hint: 'long-period observation'},
   briefing:     {emoji: '🌅', label: 'briefing',    hint: 'утренний / вечерний'},
+  analogy_probe:{emoji: '🎚', label: 'камертон',    hint: 'тянется к тебе через знакомое'},
   life:         {emoji: '◊',  label: 'жизнь',       hint: 'своя цель · план · действие'},
   spontaneous:  {emoji: '✨', label: 'spontaneous', hint: 'z-score outlier recall'},
   scout:        {emoji: '🧭', label: 'scout',       hint: 'adjacent thought'},
@@ -6272,13 +7060,25 @@ async function loadChatThread() {
   const thread = document.getElementById('chat-thread');
   const metaEl = document.getElementById('thread-meta');
   if (!thread) return;
+  // Don't clobber an open branch reply / resonance panel (innerHTML rebuild
+  // would wipe it). The periodic + event-driven refreshes resume once closed.
+  if (thread.querySelector('.branch-input') || thread.querySelector('.card-resonance')) return;
   try {
-    const [histR, emR] = await Promise.all([
+    const [histR, emR, edgesR] = await Promise.all([
       fetch('/api/chat-history?limit=50'),
       fetch('/api/emissions?limit=50'),
+      fetch('/api/threads/edges'),
     ]);
     const hist = await histR.json();
     const em = await emR.json();
+    // Thread structure → per-card child-count + has-parent for the 🧵 chip.
+    const edgesData = await edgesR.json().catch(() => ({edges: []}));
+    const _childCount = {};
+    const _hasParent = {};
+    for (const pair of (edgesData.edges || [])) {
+      _childCount[pair[0]] = (_childCount[pair[0]] || 0) + 1;
+      _hasParent[pair[1]] = true;
+    }
     const messages = hist.messages || [];
     // kind=chat emissions are baddle_response/wave_response nodes —
     // already в chat-history as role=baddle. Dedup by dropping them
@@ -6301,6 +7101,7 @@ async function loadChatThread() {
         role: m.role === 'user' ? 'user' : 'baddle',
         text: m.text || '',
         ts: _tsEpoch(m.ts),
+        id: (m.id != null ? m.id : null),       // graph node id → branchable
       });
     }
     for (const e of emissions) {
@@ -6309,6 +7110,7 @@ async function loadChatThread() {
         kind: e.kind,
         text: e.text || '',
         ts: _tsEpoch(e.ts),
+        id: (e.ref_id != null ? e.ref_id : null), // graph-node emissions branchable
       });
     }
     items.sort((a, b) => a.ts - b.ts);
@@ -6339,10 +7141,33 @@ async function loadChatThread() {
         if (it.ts > lastSeen) { cls.push('is-new'); newEmissionCount++; }
       }
       const age = _formatEmissionAge(it.ts);
+      // Per-reply «объясни иначе» — substrate re-explains via the user's own
+      // known nodes (tuning fork). Delegated click handler below.
+      const analogyBtn = it.role === 'baddle'
+        ? `<button class="bubble-analogy" type="button" title="объясни иначе — через то, что я уже знаю" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:13px;padding:0 0 0 6px;line-height:1">🎚</button>`
+        : '';
+      // Card-as-branch-point — reply FROM this card → a branch in the graph.
+      // Branchable when the bubble carries a graph node id (baddle turns +
+      // graph-node emissions: scout/pump/collapse/idea).
+      const branchBtn = (it.id != null && it.role !== 'user')
+        ? `<button class="bubble-branch" type="button" data-node-id="${it.id}" title="продолжить отсюда — ответ ветвится от этой карточки" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:12px;padding:0 0 0 6px;line-height:1">↳</button>`
+        : '';
+      // «◊ срезонировало» — the card's resonant neighbourhood as continuation
+      // offers (без reply → куда продолжить). Same branchable bubbles.
+      const resonanceBtn = (it.id != null && it.role !== 'user')
+        ? `<button class="bubble-resonance" type="button" data-node-id="${it.id}" title="что срезонировало — куда продолжить" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:12px;padding:0 0 0 6px;line-height:1">◊</button>`
+        : '';
+      // 🧵 — this card is part of a thread (has continuations or a parent).
+      // Click → the thread view (the «отдельный чат» / «↑ к родителю»).
+      const _tn = (it.id != null) ? (_childCount[it.id] || 0) : 0;
+      const _inThread = (it.id != null) && (_tn > 0 || _hasParent[it.id]);
+      const threadBtn = _inThread
+        ? `<button class="bubble-thread" type="button" data-node-id="${it.id}" title="открыть тред — ветвь графа" style="float:right;background:none;border:none;cursor:pointer;opacity:0.6;font-size:11px;padding:0 0 0 6px;line-height:1">🧵${_tn > 0 ? _tn : ''}</button>`
+        : '';
       // Compact header row (meta + age inline) над text — bubble takes
       // ~2 lines minimum для short messages вместо 3.
       return `<div class="${cls.join(' ')}">
-        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span><span class="bubble-text">${escapeHtml(it.text)}</span>
+        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span>${analogyBtn}${branchBtn}${resonanceBtn}${threadBtn}<span class="bubble-text">${escapeHtml(it.text)}</span>
       </div>`;
     }).join('');
 
@@ -6942,3 +7767,67 @@ function _renderPhaseLegend() {
     'projection basis fixed от named-state semantic peaks · trajectory accumulates client-side от /api/state' +
     '</div>';
 }
+
+// ── Polar H10 — connect / disconnect + live status (Settings · «Тело»).
+// Real HR/HRV → the same sensor stream the simulator feeds → Path A (body breath/
+// hr phase) + Path B (chem). Connect runs server-side (bleak); we poll status.
+// `_polarStatus` is read by the Wave-tab bio readout (твой пульс · когерентность).
+let _polarStatus = { connected: false };
+(function initPolar() {
+  const connectBtn = document.getElementById('polar-connect');
+  const disconnectBtn = document.getElementById('polar-disconnect');
+  const statusEl = document.getElementById('polar-status');
+  if (!connectBtn || !disconnectBtn || !statusEl) return;
+
+  async function refreshStatus() {
+    try {
+      const r = await fetch('/api/sensor/polar/status');
+      const s = await r.json();
+      _polarStatus = s;
+      const on = !!s.connected;
+      disconnectBtn.toggleAttribute('hidden', !on);
+      connectBtn.toggleAttribute('hidden', on);
+      if (on) {
+        const bits = ['подключён'];
+        if (s.battery != null) bits.push(`батарея ${s.battery}%`);
+        if (s.hr != null) bits.push(`${Math.round(s.hr)} уд/мин`);
+        if (s.coherence != null) bits.push(`когерентность ${(+s.coherence).toFixed(2)}`);
+        statusEl.textContent = bits.join(' · ');
+        statusEl.style.color = '#34d399';
+      } else {
+        statusEl.textContent = connectBtn._connecting ? 'подключение… (скан до 10с)' : 'не подключён';
+        statusEl.style.color = '';
+      }
+    } catch (e) { /* server offline — leave as is */ }
+  }
+
+  connectBtn.addEventListener('click', async () => {
+    connectBtn._connecting = true;
+    statusEl.textContent = 'подключение… (скан до 10с)';
+    try { await fetch('/api/sensor/polar/connect', { method: 'POST' }); } catch (e) {}
+    setTimeout(() => { connectBtn._connecting = false; refreshStatus(); }, 11000);
+  });
+  disconnectBtn.addEventListener('click', async () => {
+    try { await fetch('/api/sensor/polar/disconnect', { method: 'POST' }); } catch (e) {}
+    setTimeout(refreshStatus, 600);
+  });
+
+  refreshStatus();
+  setInterval(refreshStatus, 4000);
+})();
+
+// ── Breath pacer toggle («Дышать вместе») — coherence breathing OUT. The avatar
+// breathes at ~6/min (drawAvatar reads _breathPacer) and locks enlarged so the
+// ring is a clear cue you breathe with; with Polar on, the Wave-tab readout shows
+// HRV-coherence rising as you sync. Click again to exit.
+(function initBreathPacer() {
+  const btn = document.getElementById('breath-pacer-btn');
+  const avatar = document.getElementById('substrate-avatar');
+  if (!btn || !avatar) return;
+  btn.addEventListener('click', () => {
+    _breathPacer = !_breathPacer;
+    avatar.classList.toggle('paced', _breathPacer);
+    btn.classList.toggle('is-active', _breathPacer);
+    btn.textContent = _breathPacer ? '● дышим вместе' : 'Дышать вместе';
+  });
+})();
