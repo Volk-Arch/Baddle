@@ -141,7 +141,7 @@ def build_state_prefix(
     ne_labels_ru = ('расслаблен', 'обычное возбуждение', 'возбуждён')
     ne_labels_en = ('relaxed', 'normal arousal', 'aroused')
     gaba_labels_ru = ('активен', 'обычное торможение', 'тормозит')
-    gaba_labels_en = ('активе', 'normal inhibition', 'inhibited')
+    gaba_labels_en = ('active', 'normal inhibition', 'inhibited')
     biology = (
         f"{(sht_labels_ru if ru else sht_labels_en)[sht_band]} · "
         f"{(da_labels_ru if ru else da_labels_en)[da_band]} · "
