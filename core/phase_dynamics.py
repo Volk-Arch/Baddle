@@ -216,20 +216,26 @@ def converge_reason(
     ts: float,
     last_converge_ts: float,
     cooldown: float,
+    fragile: bool = False,
 ) -> str | None:
     """Decide whether — and why — to fire `converge_K` this tick.
 
-    Returns "stuck" (reactive — coherence already low all window) or "approaching"
-    (anticipatory — trending toward the floor, fire the same escape earlier so it
-    doesn't slide there), else None. Stuck takes precedence. ONE cooldown covers
-    both, so an early anticipatory fire doesn't immediately re-fire reactively
-    (converge_K is cumulative; _adaptive_sigma_phase loosens any over-lock)."""
+    Returns "stuck" (reactive — coherence already low all window), "approaching"
+    (anticipatory — coherence trending toward the floor), or "fragility"
+    (anticipatory — critical-slowing-down EWS says the substrate is brittle, so its
+    OWN self-recovery fires earlier, before a transition; NOT a quieter voice — see
+    feedback_self_recovery_anticipatory), else None. Precedence stuck > approaching
+    > fragility (the coherence signals are direct; fragility is the broader EWS).
+    ONE cooldown covers all, so an early anticipatory fire doesn't immediately
+    re-fire (converge_K is cumulative; _adaptive_sigma_phase loosens any over-lock)."""
     if ts - last_converge_ts < cooldown:
         return None
     if is_divergence_stuck(coh_history):
         return "stuck"
     if is_divergence_approaching(coh_history):
         return "approaching"
+    if fragile:
+        return "fragility"
     return None
 
 

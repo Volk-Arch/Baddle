@@ -1076,13 +1076,22 @@ class Runtime:
             # the floor, fire the SAME escape earlier so it doesn't slide there).
             try:
                 from core.phase_dynamics import converge_reason
+                # Fragility graduates from observe-only → gentle ACTION: when the
+                # critical-slowing-down EWS reads «хрупко» (strong, coordinated),
+                # the substrate's OWN self-recovery fires earlier (not a quieter
+                # voice — feedback_self_recovery_anticipatory). Conservative: only
+                # the strongest band, gentler magnitude.
+                _fr = getattr(self, "_fragility_latest", None)
+                _fragile = bool(_fr and _fr.get("band") == "хрупко")
                 reason = converge_reason(
                     self.substrate.wave_observer._coh_history,
                     self.loop.ts, self._last_converge_ts,
                     self.converge_cooldown_seconds,
+                    fragile=_fragile,
                 )
                 if reason:
-                    self.substrate.phase_dynamics.converge_K()
+                    self.substrate.phase_dynamics.converge_K(
+                        0.06 if reason == "fragility" else 0.1)
                     self._last_converge_ts = self.loop.ts
                     # Record as a substrate self-intervention (sibling of G8
                     # novelty) so it surfaces in the thinking-stream feed.

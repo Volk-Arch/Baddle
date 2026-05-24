@@ -118,3 +118,21 @@ def test_converge_reason_approaching_after_cooldown():
 
 def test_converge_reason_calm_is_none():
     assert converge_reason(_CALM, ts=200.0, last_converge_ts=50.0, cooldown=120.0) is None
+
+
+def test_converge_reason_fragility_when_calm_but_fragile():
+    # Coherence calm (no stuck/approaching), but the EWS says brittle → the
+    # substrate's own self-recovery fires earlier on fragility.
+    assert converge_reason(
+        _CALM, ts=200.0, last_converge_ts=50.0, cooldown=120.0, fragile=True) == "fragility"
+
+
+def test_converge_reason_fragility_respects_cooldown():
+    assert converge_reason(
+        _CALM, ts=100.0, last_converge_ts=50.0, cooldown=120.0, fragile=True) is None
+
+
+def test_converge_reason_stuck_precedes_fragility():
+    # Direct coherence signals win over the broader EWS.
+    assert converge_reason(
+        _STUCK, ts=200.0, last_converge_ts=50.0, cooldown=120.0, fragile=True) == "stuck"
