@@ -2849,9 +2849,74 @@ function _wireResonanceTest() {
   return true;
 }
 
+// Analyzer interaction — drag to zoom into a frequency window (cuts the loud
+// timewave «grid» tones + renormalizes so the chosen band fills the height),
+// drag inside a zoomed view to pan it, double-click to reset to the full 6 decades.
+let _lastSpec = null;        // last sp payload (redraw on interaction)
+let _specSel = null;         // {lo, hi} freq window (Hz), or null = full
+let _specDrag = null;        // active drag: {mode:'brush'|'pan', x0, x1, sel0}
+let _specView = null;        // {logmin, logmax, padL, plotW} — for px↔freq in handlers
+let _specCanvasWired = false;
+const _SPEC_FMIN = 1e-6, _SPEC_FMAX = 2.5;
+
+function _wireSpectrumCanvas() {
+  const canvas = document.getElementById('resonance-canvas');
+  if (!canvas) return false;
+  const evX = e => {
+    const r = canvas.getBoundingClientRect();
+    return (e.clientX - r.left) / r.width * canvas.width;
+  };
+  canvas.style.cursor = 'crosshair';
+  canvas.addEventListener('mousedown', e => {
+    _specDrag = _specSel
+      ? { mode: 'pan', x0: evX(e), sel0: { ..._specSel } }
+      : { mode: 'brush', x0: evX(e), x1: evX(e) };
+    e.preventDefault();
+  });
+  window.addEventListener('mousemove', e => {
+    if (!_specDrag || !_specView) return;
+    const x = evX(e);
+    if (_specDrag.mode === 'brush') {
+      _specDrag.x1 = x;
+    } else {
+      const span = Math.log10(_specDrag.sel0.hi) - Math.log10(_specDrag.sel0.lo);
+      let dlog = -(x - _specDrag.x0) / _specView.plotW * span;
+      let nlo = Math.log10(_specDrag.sel0.lo) + dlog;
+      let nhi = Math.log10(_specDrag.sel0.hi) + dlog;
+      const LM = Math.log10(_SPEC_FMIN), LX = Math.log10(_SPEC_FMAX);
+      if (nlo < LM) { nhi += LM - nlo; nlo = LM; }
+      if (nhi > LX) { nlo -= nhi - LX; nhi = LX; }
+      _specSel = { lo: Math.pow(10, nlo), hi: Math.pow(10, nhi) };
+    }
+    _drawSpectrum();
+  });
+  window.addEventListener('mouseup', () => {
+    if (_specDrag && _specDrag.mode === 'brush' && _specView) {
+      const a = Math.min(_specDrag.x0, _specDrag.x1), b = Math.max(_specDrag.x0, _specDrag.x1);
+      if (b - a > 6) {
+        const fx = px => Math.pow(10, _specView.logmin
+          + Math.max(0, Math.min(1, (px - _specView.padL) / _specView.plotW))
+          * (_specView.logmax - _specView.logmin));
+        const lo = fx(a), hi = fx(b);
+        if (hi > lo) _specSel = { lo, hi };
+      }
+    }
+    _specDrag = null;
+    _drawSpectrum();
+  });
+  canvas.addEventListener('dblclick', () => { _specSel = null; _drawSpectrum(); });
+  return true;
+}
+
 function renderSpectrum(s) {
   if (!_resonanceWired) _resonanceWired = _wireResonanceTest();
-  const sp = s && s.spectrum;
+  if (!_specCanvasWired) _specCanvasWired = _wireSpectrumCanvas();
+  if (s && s.spectrum) _lastSpec = s.spectrum;
+  _drawSpectrum();
+}
+
+function _drawSpectrum() {
+  const sp = _lastSpec;
   const canvas = document.getElementById('resonance-canvas');
   if (!canvas || !sp) return;
   const ctx = canvas.getContext('2d');
@@ -2862,40 +2927,61 @@ function renderSpectrum(s) {
   const grid = sp.grid || [];
   const N = grid.length;
   if (N < 2) return;
-  const logmin = Math.log10(grid[0]), logmax = Math.log10(grid[N - 1]);
+  const vlo = _specSel ? _specSel.lo : grid[0];
+  const vhi = _specSel ? _specSel.hi : grid[N - 1];
+  const logmin = Math.log10(vlo), logmax = Math.log10(vhi);
+  _specView = { logmin, logmax, padL, plotW };
   const xAt = f => padL + (Math.log10(f) - logmin) / (logmax - logmin) * plotW;
   const yAt = p => padT + (1 - Math.max(0, Math.min(1, p))) * plotH;
+  const inView = f => f >= vlo && f <= vhi;
+  // index sub-range within the window (+1 each side for line continuity)
+  let i0 = 0, i1 = N - 1;
+  while (i0 < N - 1 && grid[i0] < vlo) i0++;
+  while (i1 > 0 && grid[i1] > vhi) i1--;
+  i0 = Math.max(0, i0 - 1); i1 = Math.min(N - 1, i1 + 1);
+  const winMax = power => {
+    let m = 0;
+    for (let i = i0; i <= i1; i++) m = Math.max(m, power[i] || 0);
+    return m || 1;
+  };
 
-  // Bio/resonance zone (≥0.05 Hz) — where the human overlaps baddle; the slow +
-  // thinking bands left/right of it are baddle's solo self-portrait.
-  const bioX = xAt(0.05);
+  // Bio/resonance zone (≥0.05 Hz) — where the human overlaps baddle.
+  const bioX = Math.max(padL, Math.min(padL + plotW, xAt(0.05)));
   ctx.fillStyle = 'rgba(245,158,11,0.04)';
   ctx.fillRect(bioX, padT, (padL + plotW) - bioX, plotH);
 
-  // freq grid lines + ticks (6 decades, log)
+  // freq grid lines + ticks (filtered to the view; endpoints when zoomed)
   ctx.strokeStyle = '#1a1f30'; ctx.lineWidth = 0.5;
   ctx.fillStyle = '#52525b'; ctx.font = '9px ui-monospace, monospace'; ctx.textAlign = 'center';
+  const fmt = t => t < 0.001 ? t.toExponential(0) : (t < 1 ? String(t) : String(t));
+  let nTicks = 0;
   for (const t of [1e-6, 1e-5, 1e-4, 1e-3, 0.01, 0.1, 1, 2.5]) {
-    if (t < grid[0] || t > grid[N - 1]) continue;
-    const x = xAt(t);
+    if (!inView(t)) continue;
+    const x = xAt(t); nTicks++;
     ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
-    ctx.fillText(t < 0.001 ? t.toExponential(0) : String(t), x, H - 7);
+    ctx.fillText(fmt(t), x, H - 7);
+  }
+  if (_specSel && nTicks < 3) {  // narrow window — label the edges
+    ctx.fillText(vlo.toPrecision(2), xAt(vlo) + 12, H - 7);
+    ctx.fillText(vhi.toPrecision(2), xAt(vhi) - 12, H - 7);
   }
   ctx.fillStyle = '#71717a'; ctx.textAlign = 'right';
   ctx.fillText('Гц', W - padR, H - 7);
 
   const trace = (power, fill, stroke, lw) => {
     if (!power || power.length !== N) return;
+    const m = winMax(power);
+    const py = i => yAt((power[i] || 0) / m);
     if (fill) {
-      ctx.beginPath(); ctx.moveTo(xAt(grid[0]), yAt(0));
-      for (let i = 0; i < N; i++) ctx.lineTo(xAt(grid[i]), yAt(power[i]));
-      ctx.lineTo(xAt(grid[N - 1]), yAt(0)); ctx.closePath();
+      ctx.beginPath(); ctx.moveTo(xAt(grid[i0]), yAt(0));
+      for (let i = i0; i <= i1; i++) ctx.lineTo(xAt(grid[i]), py(i));
+      ctx.lineTo(xAt(grid[i1]), yAt(0)); ctx.closePath();
       ctx.fillStyle = fill; ctx.fill();
     }
     ctx.beginPath();
-    for (let i = 0; i < N; i++) {
-      const x = xAt(grid[i]), y = yAt(power[i]);
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    for (let i = i0; i <= i1; i++) {
+      const x = xAt(grid[i]), y = py(i);
+      if (i === i0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     }
     ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke();
   };
@@ -2903,16 +2989,16 @@ function renderSpectrum(s) {
   const humanSig = sp.human && sp.human.has_signal;
   if (humanSig) trace(sp.human.power, null, '#f59e0b', 1.6);
 
-  // peak markers — baddle labels along the top, human along the bottom
+  // peak markers — only those inside the view
   const peakLine = (f, color) => {
-    if (!f) return;
+    if (!f || !inView(f)) return;
     const x = xAt(f);
     ctx.strokeStyle = color; ctx.globalAlpha = 0.45; ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
     ctx.setLineDash([]); ctx.globalAlpha = 1;
   };
   const peakLabel = (f, color, text, y, showFreq = true) => {
-    if (!f) return;
+    if (!f || !inView(f)) return;
     const x = xAt(f), right = x > W - 78;
     ctx.fillStyle = color; ctx.font = '9px ui-monospace, monospace';
     ctx.textAlign = right ? 'right' : 'left';
@@ -2921,13 +3007,11 @@ function renderSpectrum(s) {
   };
   const bpk = (sp.baddle || {}).peaks || {};
   const hpk = (sp.human || {}).peaks || {};
-  // deep clock rhythms (timewaves) + slow mood — baddle's solo low end
   const TW = '#5eead4', MOOD = '#f472b6';
   peakLine(bpk.infradian, TW); peakLabel(bpk.infradian, TW, 'недельный', padT + 9, false);
   peakLine(bpk.circadian, TW); peakLabel(bpk.circadian, TW, 'суточный', padT + 21, false);
   peakLine(bpk.ultradian, TW); peakLabel(bpk.ultradian, TW, '90-мин', padT + 9, false);
   peakLine(bpk.mood, MOOD); peakLabel(bpk.mood, MOOD, 'настроение', padT + 21, false);
-  // fast band — body + thinking (right third)
   peakLine(bpk.thinking, '#a78bfa'); peakLabel(bpk.thinking, '#a78bfa', 'мышление', padT + 9);
   peakLine(bpk.breath, '#22d3ee'); peakLabel(bpk.breath, '#22d3ee', 'дых', padT + 21);
   peakLine(bpk.heart, '#22d3ee'); peakLabel(bpk.heart, '#22d3ee', 'сердце', padT + 33);
@@ -2935,6 +3019,18 @@ function renderSpectrum(s) {
     peakLine(hpk.breath, '#f59e0b'); peakLabel(hpk.breath, '#f59e0b', 'ты·дых', padT + plotH - 14);
     peakLine(hpk.heart, '#f59e0b'); peakLabel(hpk.heart, '#f59e0b', 'ты·сердце', padT + plotH - 3);
   }
+
+  // brush rectangle (during a drag-select)
+  if (_specDrag && _specDrag.mode === 'brush') {
+    const a = Math.min(_specDrag.x0, _specDrag.x1), b = Math.max(_specDrag.x0, _specDrag.x1);
+    ctx.fillStyle = 'rgba(148,163,184,0.18)';
+    ctx.fillRect(a, padT, b - a, plotH);
+    ctx.strokeStyle = 'rgba(148,163,184,0.6)'; ctx.lineWidth = 0.75;
+    ctx.strokeRect(a, padT, b - a, plotH);
+  }
+  // hint
+  ctx.fillStyle = '#52525b'; ctx.font = '9px ui-monospace, monospace'; ctx.textAlign = 'left';
+  ctx.fillText(_specSel ? '2× клик — весь спектр · тащи — сдвиг' : 'выдели мышью — зум', padL + 2, padT + 9);
 
   // readout — resonance number + per-channel alignment
   const r = sp.resonance || {};
