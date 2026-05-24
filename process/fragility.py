@@ -44,6 +44,7 @@ _N_BLOCKS = 6              # consecutive blocks → the EWS trend across them
 _MIN_PER_BLOCK = 18
 _AC_TREND_MIN = 0.01      # AC slope/block below this = noise, not a real rise
 _AC_TREND_REF = 0.06      # AC slope/block that counts as a full «rising» score
+_REC_TREND_MIN = 0.05     # recovery-time slope/block that corroborates a rise
 _MIN_RISING = 2           # coordinated rise needs at least this many axes
 _EPS = 1e-9
 
@@ -82,6 +83,31 @@ def _detrend(x: np.ndarray) -> np.ndarray:
     return x - np.polyval(np.polyfit(idx, x, 1), idx)
 
 
+def _recovery_time(residuals: np.ndarray) -> float:
+    """Mean steps for a detrended series to return inside its corridor after an
+    excursion — the literal «за сколько тиков ось вернулась». The USER is the
+    perturbation source, so this measures how slowly baddle comes back from a
+    push; rising over time = critical slowing down. 0 = no excursions (fast)."""
+    x = np.asarray(residuals, dtype=float)
+    sigma = float(np.std(x))
+    if x.size < 4 or sigma <= _EPS:
+        return 0.0
+    push, back = sigma, 0.5 * sigma
+    times: list = []
+    i, n = 1, x.size
+    while i < n:
+        if abs(x[i]) > push:                 # a push out of the corridor
+            j = i + 1
+            while j < n and abs(x[j]) > back:  # …count until it's back inside
+                j += 1
+            if j < n:
+                times.append(j - i)
+            i = j + 1
+        else:
+            i += 1
+    return float(np.mean(times)) if times else 0.0
+
+
 def fragility_index(
     window, decimate: int = _DECIMATE, n_blocks: int = _N_BLOCKS,
     min_per_block: int = _MIN_PER_BLOCK,
@@ -111,19 +137,30 @@ def fragility_index(
     per_axis: dict = {}
     rising: list = []
     for k, name in enumerate(AXES):
-        ac_series = [_lag1_autocorr(_detrend(b[:, k])) for b in blocks]
-        var_series = [float(np.var(_detrend(b[:, k]))) for b in blocks]
+        resid = [_detrend(b[:, k]) for b in blocks]
+        ac_series = [_lag1_autocorr(r) for r in resid]
+        var_series = [float(np.var(r)) for r in resid]
+        rec_series = [_recovery_time(r) for r in resid]
         ac_level = float(np.mean(ac_series[-2:]))
         ac_trend = _slope(ac_series)
         var_trend = _slope(var_series)
-        is_rising = (ac_trend > _AC_TREND_MIN) and (var_trend > _EPS)
+        rec_level = float(np.mean(rec_series[-2:]))
+        rec_trend = _slope(rec_series)
+        # Recovery slowing corroborates variance — both are «slow to return».
+        rec_rising = rec_trend > _REC_TREND_MIN
+        is_rising = (ac_trend > _AC_TREND_MIN) and ((var_trend > _EPS) or rec_rising)
+        strength = max(0.0, min(1.0, ac_trend / _AC_TREND_REF))
+        if rec_rising:                       # recovery also slowing → stronger signal
+            strength = min(1.0, strength * 1.25)
         per_axis[name] = {
             "ru": AXES_RU[name],
             "autocorr": round(ac_level, 3),
             "ac_trend": round(ac_trend, 4),
             "var_trend": round(var_trend, 6),
+            "recovery": round(rec_level, 2),
+            "rec_trend": round(rec_trend, 4),
             "rising": bool(is_rising),
-            "strength": round(max(0.0, min(1.0, ac_trend / _AC_TREND_REF)), 3),
+            "strength": round(strength, 3),
         }
         if is_rising:
             rising.append(name)

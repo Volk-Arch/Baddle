@@ -3067,8 +3067,9 @@ function renderFragility(s) {
   let rows = '';
   for (const k of order) {
     const a = pa[k]; if (!a) continue;
+    const rec = (a.recovery != null && a.recovery > 0) ? ` · возврат ${(+a.recovery).toFixed(1)}` : '';
     rows += `<div class="wq-plv-row"><span>${escapeHtml(a.ru)}${a.rising ? ' ↑' : ''}</span>` +
-      `<span style="color:${a.rising ? '#f59e0b' : '#71717a'}">AC ${(a.autocorr || 0).toFixed(2)}</span></div>`;
+      `<span style="color:${a.rising ? '#f59e0b' : '#71717a'}">AC ${(a.autocorr || 0).toFixed(2)}${rec}</span></div>`;
   }
   el.innerHTML =
     `<div class="metric-row">
@@ -3080,7 +3081,7 @@ function renderFragility(s) {
          <div class="metric-sub muted">${escapeHtml(axesTxt)}</div></div>
      </div>
      <div class="wq-plv">
-       <div class="wq-plv-head muted">Восстановление по осям (лаг-1 автокорреляция; ↑ = медленнее восстанавливается)</div>
+       <div class="wq-plv-head muted">Восстановление по осям (AC = лаг-1 автокорреляция · возврат = тиков назад в коридор; ↑ = медленнее)</div>
        ${rows}
      </div>
      <div class="muted" style="font-size:11px;margin-top:6px">вероятностный ранний сигнал, не прогноз срыва · сигнал = согласованный рост по нескольким осям</div>`;

@@ -290,6 +290,27 @@ def build_state_prefix(
         parts.append(f"{_kw('emotion', 'эмоция')}: {russell_label}")
     if why_line:
         parts.append(f"{_kw('why', 'почему')}: {why_line}")
+    # Fragility — critical-slowing-down readout (observe-only) voiced gently FROM
+    # baddle's own felt state. The user is the perturbation source, so baddle's
+    # slowing recovery encodes the dyad — honest without clinically diagnosing the
+    # user. Only when accumulating (quiet otherwise, like the why-line). See
+    # process.fragility / project_fragility_index_20260524.
+    if runtime is not None:
+        try:
+            _fr = getattr(runtime, "_fragility_latest", None)
+            if _fr and _fr.get("index", 0.0) > 0.3:
+                _broad = (_fr.get("n_rising", 0) or 0) >= 3
+                _scope = _kw("across several axes", "по нескольким сторонам") if _broad \
+                    else _kw("in a couple of places", "в паре сторон")
+                _hard = _fr.get("band") == "хрупко"
+                _state = _kw("fragile", "хрупко") if _hard else _kw("building", "копится")
+                _frag = _kw(
+                    f"slower to come back after pushes — fragility {_state}, {_scope}",
+                    f"медленнее прихожу в себя после толчков — {_state} хрупкость, {_scope}",
+                )
+                parts.append(f"{_kw('fragility', 'хрупкость')}: {_frag}")
+        except Exception:
+            pass
     # Work context (Chunk 10a/c) — substrate sees its own goal/task arc
     # as part of self-description. Companion paradigm: SUBSTRATE KNOWS,
     # response gets grounded в actual life timeline. Не nag.
