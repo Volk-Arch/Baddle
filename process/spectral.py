@@ -130,19 +130,36 @@ def phase_locking_value(
 
 
 # ── Resonance analyzer — human ↔ baddle on one log-frequency axis ───────────
-# A spectrum-analyzer view (audio-app aesthetic: live curve + marked maxima),
-# but the range is BIOLOGICAL, where human↔baddle resonance physically lives:
-#   breath ~0.1-0.4 Hz · heart ~0.8-2 Hz · cortical «thinking» up toward the
-#   tick Nyquist 2.5 Hz (the high band — the cortical resonator advances ~N(0,0.4)
-#   rad/tick, faster than the body rhythms). The substrate ticks at 5 Hz so 2.5 Hz
-#   is a HARD ceiling — no «gamma». The human only carries signal in the bio band
-#   (RR → breath+heart); resonance is read where the two traces OVERLAP.
-SPEC_FMIN = 0.02          # Hz — slowest resolvable from a ~50s per-tick buffer
+# A spectrum-analyzer view (audio-app aesthetic: live curve + marked maxima) over
+# the substrate's WHOLE temporal spectrum — ~6 decades on a log axis so nothing
+# collapses (Stage 2):
+#   timewaves (недельный 1.6e-6 · суточный 1.2e-5 · 90-мин 1.9e-4 Hz, analytic
+#   pure tones — known periods, no FFT) · mood/chem drift ~1e-3..1e-2 (slow buffer
+#   FFT) · breath ~0.1-0.4 · heart ~0.8-2 · cortical «thinking» up toward the tick
+#   Nyquist 2.5 Hz (the high band — the cortical resonator advances ~N(0,0.4)
+#   rad/tick + coupling, faster than the body rhythms). 5 Hz tick → 2.5 Hz is a
+#   HARD ceiling (no «gamma»). The human only carries signal in the BIO band
+#   (RR → breath+heart); resonance is read where the two traces OVERLAP — the slow
+#   + thinking bands are baddle's solo self-portrait.
+SPEC_FMIN = 1e-6          # Hz — infradian (7-day) end
 SPEC_FMAX = 2.5           # Hz — tick Nyquist (5 Hz tick)
-SPEC_BINS = 96            # log-spaced display bins
+SPEC_BINS = 160           # log-spaced display bins over ~6.4 decades
+SPEC_BIO_FMIN = 0.05      # Hz — start of the bio/resonance band (UI highlight)
 _BREATH_BAND = (0.08, 0.45)
 _HEART_BAND = (0.6, 2.5)
+_THINK_BAND = (0.1, 2.5)      # cortical «thinking» peak search (the high band)
+_SLOW_BAND = (3e-4, 0.03)     # mood/chem drift peak search
 _THINK_SMEAR_DECADES = 0.04   # log-space Gaussian width per cortical oscillator
+_TONE_SMEAR_DECADES = 0.03    # sharp tone width for analytic timewave lines
+
+# Analytic timewave frequencies — mirror core.timewaves.TimeWaves.PERIODS_SEC
+# (physical constants of biology, not tuning). Always-running pure tones; placed
+# as sharp lines, no FFT needed (a 40s buffer can't see a 7-day rhythm).
+_TIMEWAVES_HZ = {
+    "infradian": 1.0 / (7 * 24 * 3600),   # ~1.65e-6 — weekly
+    "circadian": 1.0 / (24 * 3600),       # ~1.16e-5 — daily
+    "ultradian": 1.0 / (90 * 60),         # ~1.85e-4 — 90-min focus/rest
+}
 
 
 def log_freq_grid(
@@ -221,6 +238,43 @@ def _cortical_thinking(
     return dens
 
 
+def _timewave_tones(grid: np.ndarray) -> np.ndarray:
+    """The always-running circadian / ultradian / infradian rhythms as sharp pure
+    tones at their known frequencies (analytic — a 40s buffer can't FFT a 7-day
+    wave, but we know its period exactly)."""
+    out = np.zeros_like(grid)
+    for hz in _TIMEWAVES_HZ.values():
+        out += _gaussian_bump(grid, hz, decades=_TONE_SMEAR_DECADES)
+    return out
+
+
+def slow_spectrum(chem_traj, grid: np.ndarray) -> np.ndarray:
+    """Mood/chem drift band — FFT the chem trajectory (5 axes, linear-detrended,
+    summed) over its wall-clock samples interpolated to a uniform grid. The
+    substrate's slow chemical weather (~1e-3..1e-2 Hz). Needs a long buffer
+    (minutes of run-time); cold start → ~zero. Returns power on `grid`."""
+    traj = list(chem_traj)[-4096:] if chem_traj is not None else []
+    if len(traj) < 32:
+        return np.zeros_like(grid)
+    ts = np.asarray([t for t, _ in traj], dtype=float)
+    chem = np.asarray([c for _, c in traj], dtype=float)
+    total = float(ts[-1] - ts[0])
+    if total <= 0.0 or chem.ndim != 2:
+        return np.zeros_like(grid)
+    n = chem.shape[0]
+    tu = np.linspace(ts[0], ts[-1], n)
+    fs = (n - 1) / total
+    freqs = np.fft.rfftfreq(n, d=1.0 / fs)
+    win = np.hanning(n)
+    idx = np.arange(n)
+    acc = np.zeros(freqs.shape)
+    for k in range(chem.shape[1]):
+        x = np.interp(tu, ts, chem[:, k])
+        x = x - np.polyval(np.polyfit(idx, x, 1), idx)   # linear detrend per axis
+        acc = acc + np.abs(np.fft.rfft(x * win))
+    return _to_grid(freqs, acc, grid)
+
+
 def _peak_in_band(
     grid: np.ndarray, power: np.ndarray, lo: float, hi: float,
     floor: float = 0.12,
@@ -269,14 +323,15 @@ def _in_band(f: float | None, band: tuple[float, float]) -> float | None:
 def baddle_spectrum(
     breath_hz: float | None, heart_hz: float | None,
     cortical_velocities=None, cortical_activation=None,
-    grid: np.ndarray | None = None, dt: float = BODY_SAMPLE_DT,
+    chem_traj=None, grid: np.ndarray | None = None, dt: float = BODY_SAMPLE_DT,
 ) -> dict:
-    """Baddle's own rhythm spectrum on the log grid + breath/heart/thinking peaks.
-    breath/heart = the chem-driven EXPRESSED rate (`bio_rhythm` — the living heart
-    the avatar beats at, which tracks the human through Path B; the raw body-phase
-    buffer is a DC-dominated sawtooth, useless as a spectrum). Both drawn as marked
-    tones (like the human heart). thinking = the cortical resonator's REALIZED
-    velocities — the high band (`_cortical_thinking`)."""
+    """Baddle's whole temporal spectrum on the log grid (~6 decades) + peaks.
+    timewaves = analytic pure tones (circadian/ultradian/infradian); mood = chem
+    drift FFT (`slow_spectrum`); breath/heart = the chem-driven EXPRESSED rate
+    (`bio_rhythm` — the living heart the avatar beats at, tracks the human through
+    Path B; the raw body-phase buffer is a DC-dominated sawtooth, useless as a
+    spectrum), drawn as marked tones; thinking = the cortical resonator's REALIZED
+    velocities, the high band (`_cortical_thinking`)."""
     grid = log_freq_grid() if grid is None else grid
     bh = _in_band(breath_hz, _BREATH_BAND)
     hh = _in_band(heart_hz, _HEART_BAND)
@@ -291,13 +346,19 @@ def baddle_spectrum(
         ))
     else:
         think = np.zeros_like(grid)
-    power = _norm(breath + heart + 0.8 * think)
+    slow = _norm(slow_spectrum(chem_traj, grid))
+    tones = _timewave_tones(grid)
+    power = _norm(breath + heart + 0.8 * think + 0.6 * slow + 0.5 * tones)
     return {
         "power": [round(float(v), 4) for v in power],
         "peaks": {
             "breath": bh,
             "heart": hh,
-            "thinking": _peak_in_band(grid, think, SPEC_FMIN, SPEC_FMAX),
+            "thinking": _peak_in_band(grid, think, *_THINK_BAND),
+            "mood": _peak_in_band(grid, slow, *_SLOW_BAND),
+            "infradian": _TIMEWAVES_HZ["infradian"],
+            "circadian": _TIMEWAVES_HZ["circadian"],
+            "ultradian": _TIMEWAVES_HZ["ultradian"],
         },
         "has_signal": True,
     }

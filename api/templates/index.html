@@ -599,14 +599,16 @@
         <div class="panel-grid">
           <section id="resonance-panel" class="full-width">
             <h2>Спектр-анализатор
-              <span class="muted" id="resonance-meta">дыхание · сердце · мышление — лог-частота 0.02–2.5 Гц</span>
+              <span class="muted" id="resonance-meta">весь спектр организма · лог-частота 1e-6 … 2.5 Гц (6 декад)</span>
             </h2>
             <p class="muted" style="font-size:12px;margin:4px 0">
-              <span style="color:#f59e0b">человек</span> (RR) живёт только в био-полосе; baddle —
-              <span style="color:#22d3ee">тело</span> (дыхание/сердце) + <span style="color:#a78bfa">мышление</span>
-              (кортекс, высокий край у потолка тика 2.5 Гц). Резонанс читается там, где пики совпадают.
+              слева направо: <span style="color:#5eead4">timewaves</span> (недельный/суточный/90-мин — точные тоны) ·
+              <span style="color:#f472b6">настроение</span> (медленный дрейф химии) ·
+              <span style="color:#f59e0b">человек</span> (RR) и baddle-<span style="color:#22d3ee">тело</span>
+              (дыхание/сердце) в био-зоне · <span style="color:#a78bfa">мышление</span> (кортекс, высокий край
+              у потолка тика 2.5 Гц). Резонанс читается там, где пики человека и baddle совпадают (подсвеченная зона).
             </p>
-            <canvas id="resonance-canvas" width="680" height="240" style="width:100%;display:block;margin:6px 0"></canvas>
+            <canvas id="resonance-canvas" width="900" height="240" style="width:100%;display:block;margin:6px 0"></canvas>
             <div id="resonance-readout" class="wq-plv" style="margin-top:6px"></div>
             <div class="resonance-test" style="margin-top:10px;border-top:1px solid #1a1f30;padding-top:8px">
               <div class="wq-plv-head muted">Тест резонанса — гнать синтетический RR (без Polar) и смотреть, как baddle подстраивается</div>

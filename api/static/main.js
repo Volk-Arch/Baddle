@@ -2866,14 +2866,20 @@ function renderSpectrum(s) {
   const xAt = f => padL + (Math.log10(f) - logmin) / (logmax - logmin) * plotW;
   const yAt = p => padT + (1 - Math.max(0, Math.min(1, p))) * plotH;
 
-  // freq grid lines + ticks
+  // Bio/resonance zone (≥0.05 Hz) — where the human overlaps baddle; the slow +
+  // thinking bands left/right of it are baddle's solo self-portrait.
+  const bioX = xAt(0.05);
+  ctx.fillStyle = 'rgba(245,158,11,0.04)';
+  ctx.fillRect(bioX, padT, (padL + plotW) - bioX, plotH);
+
+  // freq grid lines + ticks (6 decades, log)
   ctx.strokeStyle = '#1a1f30'; ctx.lineWidth = 0.5;
   ctx.fillStyle = '#52525b'; ctx.font = '9px ui-monospace, monospace'; ctx.textAlign = 'center';
-  for (const t of [0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 2.5]) {
+  for (const t of [1e-6, 1e-5, 1e-4, 1e-3, 0.01, 0.1, 1, 2.5]) {
     if (t < grid[0] || t > grid[N - 1]) continue;
     const x = xAt(t);
     ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
-    ctx.fillText(String(t), x, H - 7);
+    ctx.fillText(t < 0.001 ? t.toExponential(0) : String(t), x, H - 7);
   }
   ctx.fillStyle = '#71717a'; ctx.textAlign = 'right';
   ctx.fillText('Гц', W - padR, H - 7);
@@ -2905,15 +2911,23 @@ function renderSpectrum(s) {
     ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
     ctx.setLineDash([]); ctx.globalAlpha = 1;
   };
-  const peakLabel = (f, color, text, y) => {
+  const peakLabel = (f, color, text, y, showFreq = true) => {
     if (!f) return;
     const x = xAt(f), right = x > W - 78;
     ctx.fillStyle = color; ctx.font = '9px ui-monospace, monospace';
     ctx.textAlign = right ? 'right' : 'left';
-    ctx.fillText(`${text} ${f.toFixed(2)}`, right ? x - 3 : x + 3, y);
+    const txt = showFreq ? `${text} ${f.toFixed(2)}` : text;
+    ctx.fillText(txt, right ? x - 3 : x + 3, y);
   };
   const bpk = (sp.baddle || {}).peaks || {};
   const hpk = (sp.human || {}).peaks || {};
+  // deep clock rhythms (timewaves) + slow mood — baddle's solo low end
+  const TW = '#5eead4', MOOD = '#f472b6';
+  peakLine(bpk.infradian, TW); peakLabel(bpk.infradian, TW, 'недельный', padT + 9, false);
+  peakLine(bpk.circadian, TW); peakLabel(bpk.circadian, TW, 'суточный', padT + 21, false);
+  peakLine(bpk.ultradian, TW); peakLabel(bpk.ultradian, TW, '90-мин', padT + 9, false);
+  peakLine(bpk.mood, MOOD); peakLabel(bpk.mood, MOOD, 'настроение', padT + 21, false);
+  // fast band — body + thinking (right third)
   peakLine(bpk.thinking, '#a78bfa'); peakLabel(bpk.thinking, '#a78bfa', 'мышление', padT + 9);
   peakLine(bpk.breath, '#22d3ee'); peakLabel(bpk.breath, '#22d3ee', 'дых', padT + 21);
   peakLine(bpk.heart, '#22d3ee'); peakLabel(bpk.heart, '#22d3ee', 'сердце', padT + 33);

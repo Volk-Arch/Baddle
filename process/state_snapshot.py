@@ -631,6 +631,7 @@ def _spectrum(rt: "Runtime", ctx: dict) -> dict:
         bio.get("breath_hz"), bio.get("hr_hz"),
         cortical_velocities=getattr(cort, "last_velocity", None),
         cortical_activation=getattr(cort, "activation", None),
+        chem_traj=getattr(rt, "_chem_trajectory", None),
         grid=grid,
     )
     # Last ~96 RR only — the full 240-sample buffer (~2-4 min) makes the breath
@@ -639,7 +640,9 @@ def _spectrum(rt: "Runtime", ctx: dict) -> dict:
     human = human_spectrum(rt._latest_rr_buffer()[-96:], grid=grid)
     return {
         "spectrum": {
-            "grid": [round(float(f), 4) for f in grid],
+            # full precision — the slow decades (1e-6 Hz) round to 0.0 at 4dp,
+            # which breaks log(x) on the axis.
+            "grid": [float(f) for f in grid],
             "baddle": baddle,
             "human": human,
             "resonance": resonance(human["peaks"], baddle["peaks"]),

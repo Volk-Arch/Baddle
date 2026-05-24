@@ -11,10 +11,12 @@ import numpy as np
 from process.spectral import (
     SPEC_FMAX,
     SPEC_FMIN,
+    _TIMEWAVES_HZ,
     baddle_spectrum,
     human_spectrum,
     log_freq_grid,
     resonance,
+    slow_spectrum,
     _peak_align,
 )
 
@@ -35,11 +37,37 @@ def _near(found, target, tol_oct=0.16):
     assert abs(math.log2(found / target)) < tol_oct, f"{found} vs {target}"
 
 
-def test_log_grid_spans_bio_range():
+def test_log_grid_spans_full_range():
     grid = log_freq_grid()
     assert np.isclose(grid[0], SPEC_FMIN)
     assert np.isclose(grid[-1], SPEC_FMAX)
     assert np.all(np.diff(grid) > 0)
+    # ~6 decades: timewaves (1e-6) up to the tick Nyquist (2.5 Hz)
+    assert np.log10(grid[-1] / grid[0]) > 5.0
+
+
+def test_timewave_peaks_present_at_known_freqs():
+    b = baddle_spectrum(0.25, 1.0)
+    for name in ("infradian", "circadian", "ultradian"):
+        assert np.isclose(b["peaks"][name], _TIMEWAVES_HZ[name])
+
+
+def test_slow_spectrum_detects_chem_oscillation():
+    # one chem axis oscillating at 0.01 Hz over 300s → mood peak there
+    n, dt, f0 = 600, 0.5, 0.01
+    traj = []
+    for i in range(n):
+        t = i * dt
+        chem = [0.5 + 0.2 * math.sin(2 * math.pi * f0 * t), 0.5, 0.5, 0.5, 0.5]
+        traj.append((t, chem))
+    b = baddle_spectrum(0.25, 1.0, chem_traj=traj)
+    _near(b["peaks"]["mood"], f0, tol_oct=0.4)
+
+
+def test_slow_spectrum_empty_on_cold_start():
+    grid = log_freq_grid()
+    assert not np.any(slow_spectrum([], grid))
+    assert not np.any(slow_spectrum(None, grid))
 
 
 def test_human_breath_peak_tracks_modulation():
