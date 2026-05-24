@@ -240,6 +240,12 @@ def api_config():
             rt.llm_gateway.config.api_key = str(data["api_key"])
         if "model" in data:
             rt.llm_gateway.config.model = str(data["model"])
+        if "max_tokens" in data:
+            try:
+                rt.llm_gateway.config.max_tokens = max(
+                    256, min(32000, int(data["max_tokens"])))
+            except (TypeError, ValueError):
+                pass
         if "embedding_model" in data:
             new_model = str(data["embedding_model"]).strip()
             if new_model and new_model != rt.text_encoder.model_name:
@@ -255,6 +261,7 @@ def api_config():
         "api_url": rt.llm_gateway.config.api_url,
         "api_key_set": bool(rt.llm_gateway.config.api_key),
         "model": rt.llm_gateway.config.model,
+        "max_tokens": int(rt.llm_gateway.config.max_tokens),
         "embedding_model": rt.text_encoder.model_name,
         "assertiveness": float(getattr(rt.substrate, "assertiveness", 0.5)),
     })

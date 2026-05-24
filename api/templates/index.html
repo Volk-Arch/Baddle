@@ -1145,6 +1145,12 @@
               <p class="hint muted">sentence-transformers preset. Changing reloads encoder (≥10s download если новая модель).</p>
             </div>
           </div>
+          <div class="settings-row">
+            <label>Max tokens (потолок ответа, на всё)
+              <input id="cfg-max-tokens" type="number" min="256" max="32000" step="256" value="8192" style="width:120px">
+            </label>
+            <p class="hint muted">Потолок длины ответа для чата и режимов. Это ограничение сверху, не цель — высокий не делает ответы длиннее, просто не режет на полуслове.</p>
+          </div>
           <div class="settings-footer">
             <span id="cfg-status" class="muted"></span>
             <button id="cfg-save">Save</button>

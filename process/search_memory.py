@@ -123,7 +123,6 @@ def search_memory(runtime: Any, query: str) -> dict:
             state=runtime.loop.state,
             graph=None, text_encoder=None,
             suppress_state_prefix=True,
-            max_tokens_override=1500,
         ).strip()
     except Exception as e:
         response = f"⚠ LLM compile failed: {e}. Сырые resonance entries:\n{bullets}"

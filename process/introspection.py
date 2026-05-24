@@ -92,7 +92,6 @@ def maybe_reflect_on_outcome(
             substrate=runtime.substrate, state=runtime.loop.state,
             graph=None, text_encoder=None,
             suppress_state_prefix=True,
-            max_tokens_override=300,
         ).strip()
     except Exception:
         return None
@@ -256,7 +255,6 @@ def maybe_reflect_on_habits(runtime: Any) -> int | None:
             substrate=runtime.substrate, state=runtime.loop.state,
             graph=None, text_encoder=None,
             suppress_state_prefix=True,
-            max_tokens_override=350,
         ).strip()
     except Exception:
         return None
@@ -378,7 +376,6 @@ def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
             substrate=runtime.substrate, state=runtime.loop.state,
             graph=None, text_encoder=None,
             suppress_state_prefix=True,
-            max_tokens_override=400,
         ).strip()
     except Exception:
         return None
@@ -518,7 +515,6 @@ def _evening_recap(runtime: Any, today: dict) -> tuple[str, dict] | None:
             substrate=runtime.substrate, state=runtime.loop.state,
             graph=None, text_encoder=None,
             suppress_state_prefix=True,
-            max_tokens_override=350,
         ).strip()
     except Exception:
         return None

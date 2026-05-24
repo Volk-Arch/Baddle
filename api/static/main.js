@@ -5477,6 +5477,8 @@ async function loadConfig() {
     _ensureSelectHasOption(document.getElementById('cfg-model-select'), d.model || '');
     _ensureSelectHasOption(document.getElementById('cfg-embed-select'), d.embedding_model || '');
     document.getElementById('cfg-status').textContent = d.api_key_set ? '(key set)' : '(no key)';
+    const mtEl = document.getElementById('cfg-max-tokens');
+    if (mtEl && d.max_tokens != null) mtEl.value = d.max_tokens;
     const aEl = document.getElementById('cfg-assertiveness');
     if (aEl && d.assertiveness !== undefined && d.assertiveness !== null) {
       aEl.value = d.assertiveness;
@@ -5662,6 +5664,8 @@ async function saveConfig() {
     model: document.getElementById('cfg-model-select').value,
     embedding_model: document.getElementById('cfg-embed-select').value,
   };
+  const mt = parseInt(document.getElementById('cfg-max-tokens').value, 10);
+  if (!isNaN(mt)) data.max_tokens = mt;
   const key = document.getElementById('cfg-key').value.trim();
   if (key) data.api_key = key;
   try {

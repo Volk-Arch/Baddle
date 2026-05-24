@@ -545,10 +545,8 @@ def _finalize(
     top_k = ranked[:FINAL_SYNTHESIS_K]
     # LLM compile pass — one call, returns the structured answer. Uses
     # `suppress_state_prefix=True` so substrate's «You feel: …» preamble
-    # doesn't leak into the user-facing output (was hallucinating
-    # «Substrate» as a thing к work with). Per-strategy max-token
-    # budget (winner / ranked get long-form budget — pros + cons + esse).
-    from process.modes import finalize_max_tokens
+    # doesn't leak into the user-facing output. Output length = the single
+    # config.max_tokens (no per-strategy cap — one Settings knob, no truncation).
     try:
         bullets = "\n".join(f"{i + 1}. {n.text}" for i, n in enumerate(top_k))
         prompt = finalize_prompt(finalize_strategy, thought.query, bullets)
@@ -557,7 +555,6 @@ def _finalize(
             substrate=runtime.substrate, state=runtime.loop.state,
             graph=None, text_encoder=None,
             suppress_state_prefix=True,
-            max_tokens_override=finalize_max_tokens(finalize_strategy),
         ).strip()
     except Exception:
         response = ""

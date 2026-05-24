@@ -615,27 +615,6 @@ def project(domain: str, state: StateVector, **kwargs) -> dict:
     return {}
 
 
-def target_response_length(state: StateVector) -> int:
-    """Substrate state → LLM max response char budget (V1 wave-overlay A3).
-
-    Wave determines «сколько LLM should say» от user's current capacity.
-    Overload/intense → terse (capacity protection). Flow/explore/insight →
-    fuller depth allowed. Apathy → short (не overwhelm). Stable midground.
-
-    Callers convert chars → tokens (~4 chars/token) для LLM max_tokens override.
-    См. v1/wave_engine/state_prefix.py:200-236.
-    """
-    zone = activity_zone(state)
-    ns = named_state(state)
-    if zone == "intense" or ns in ("overload", "burnout"):
-        return 80
-    if ns == "apathy":
-        return 120
-    if ns in ("flow", "explore", "insight"):
-        return 400
-    return 200
-
-
 SYNC_REGIMES = ("FLOW", "REST", "PROTECT", "CONFESS")
 
 

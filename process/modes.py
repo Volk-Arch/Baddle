@@ -540,26 +540,11 @@ _FINALIZE_PROMPTS = {
 }
 
 
-# Per-strategy max-token budget — winner / dialectic / brainstorm want
-# long-form structured output (would get truncated under the default
-# chat budget). LLMConfig.max_tokens (~512) is sized для chat replies,
-# не essays.
-FINALIZE_MAX_TOKENS = {
-    "compile": 2500,
-    "ordered": 2500,
-    "ranked": 2500,
-    "winner": 3000,
-    "brainstorm": 2500,
-    "dialectic": 3000,
-}
-
-
 def finalize_prompt(strategy: str, query: str, bullets: str) -> str:
-    """Render the finalize LLM prompt по strategy. Falls back к compile."""
+    """Render the finalize LLM prompt по strategy. Falls back к compile.
+
+    Output length is NOT capped per-strategy any more — every answer path uses
+    the single `LLMConfig.max_tokens` (Settings). max_tokens is a ceiling, not a
+    target; one generous knob avoids mid-answer truncation everywhere."""
     template = _FINALIZE_PROMPTS.get(strategy) or _FINALIZE_PROMPTS["compile"]
     return template.format(query=query, bullets=bullets)
-
-
-def finalize_max_tokens(strategy: str) -> int:
-    """Per-strategy max-token budget. Falls back к compile."""
-    return FINALIZE_MAX_TOKENS.get(strategy, FINALIZE_MAX_TOKENS["compile"])

@@ -36,7 +36,6 @@ from core.projections import (
     named_state,
     q_factor,
     substrate_llm_params,
-    target_response_length,
 )
 from core.soul import Substrate
 from core.state_vector import StateVector
@@ -49,10 +48,11 @@ class LLMConfig:
     api_key: str = ""
     model: str = ""
     temperature: float = 0.7
-    # Thinking models (Qwen3, DeepSeek-R1) burn tokens на reasoning_content
-    # before producing final content. 2000 budget гарантирует room для
-    # both. Non-thinking models не overrun (typical reply 200-800 tokens).
-    max_tokens: int = 2000
+    # The ONE output cap, applied everywhere (chat + modes + introspection +
+    # search). max_tokens is a CEILING, not a target — a high value never makes
+    # replies longer, it only stops them being TRUNCATED mid-answer (Igor's
+    # most-hated). Generous default; tune in Settings (local LLM, 32k context).
+    max_tokens: int = 8192
     timeout_seconds: float = 60.0
     # Qwen3 chat template directive — suppress reasoning phase. Non-Qwen3
     # models ignore the token. Default True для local LM Studio (Qwen3-8B).
