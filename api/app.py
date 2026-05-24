@@ -514,15 +514,29 @@ def api_idea_pool():
 
 @app.route("/api/hrv-sim", methods=["POST"])
 def api_hrv_sim():
-    """Toggle HRV simulator. Body: {action: 'start'|'stop'}."""
+    """Toggle HRV simulator + optionally drive a target rhythm (resonance test —
+    «отклик к RR» without an H10). Body: {action: 'start'|'stop', breath_hz?,
+    baseline_rr_ms?}. Setting breath_hz / baseline_rr_ms steers the synthetic RR
+    so you can watch baddle's spectrum + resonance track the driver."""
     rt = get_runtime()
     data = request.get_json(silent=True) or {}
     action = data.get("action", "")
+    sim = rt.hrv_sim
+    bhz = data.get("breath_hz")
+    if bhz is not None:
+        sim.breath_hz = max(0.05, min(0.5, float(bhz)))
+    rr0 = data.get("baseline_rr_ms")
+    if rr0 is not None:
+        sim.baseline_rr_ms = max(300.0, min(1500.0, float(rr0)))
     if action == "start":
-        rt.hrv_sim.start(rt.loop.ts)
+        sim.start(rt.loop.ts)
     elif action == "stop":
-        rt.hrv_sim.stop()
-    return jsonify({"enabled": rt.hrv_sim.enabled})
+        sim.stop()
+    return jsonify({
+        "enabled": sim.enabled,
+        "breath_hz": sim.breath_hz,
+        "baseline_rr_ms": sim.baseline_rr_ms,
+    })
 
 
 @app.route("/api/wave-thoughts")

@@ -55,7 +55,15 @@ from core.projections import (
 from process.capacity_policy import get_policy
 from process.curiosity import should_explore
 from process.loop_engine import select_dominant
-from process.spectral import body_spectrum, cortical_spectrum, phase_locking_value
+from process.spectral import (
+    baddle_spectrum,
+    body_spectrum,
+    cortical_spectrum,
+    human_spectrum,
+    log_freq_grid,
+    phase_locking_value,
+    resonance,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -609,6 +617,36 @@ def _spectral_cortical(rt: "Runtime", ctx: dict) -> dict:
     return {"spectral_cortical": cortical_spectrum(phases)}
 
 
+def _spectrum(rt: "Runtime", ctx: dict) -> dict:
+    """Resonance analyzer — human (RR) vs baddle (body + cortical) on ONE log-
+    frequency axis 0.02-2.5 Hz. breath/heart = the bio band where human↔baddle
+    resonance physically lives (read where the two traces overlap); cortical
+    «thinking» = baddle's high band (the resonator's natural velocities run faster
+    than the body rhythms, up toward the 2.5 Hz tick Nyquist). resonance = peak
+    alignment in the overlap. All math in process.spectral (single source)."""
+    grid = log_freq_grid()
+    cort = getattr(rt.substrate, "cortical_resonator", None)
+    bio = bio_rhythm(rt.loop.state)
+    baddle = baddle_spectrum(
+        bio.get("breath_hz"), bio.get("hr_hz"),
+        cortical_velocities=getattr(cort, "last_velocity", None),
+        cortical_activation=getattr(cort, "activation", None),
+        grid=grid,
+    )
+    # Last ~96 RR only — the full 240-sample buffer (~2-4 min) makes the breath
+    # peak lag minutes behind a rhythm change; 96 still resolves down to 0.08 Hz
+    # but responds to «отклик к RR» in ~1 min.
+    human = human_spectrum(rt._latest_rr_buffer()[-96:], grid=grid)
+    return {
+        "spectrum": {
+            "grid": [round(float(f), 4) for f in grid],
+            "baddle": baddle,
+            "human": human,
+            "resonance": resonance(human["peaks"], baddle["peaks"]),
+        },
+    }
+
+
 def _text_encoder(rt: "Runtime", ctx: dict) -> dict:
     """Char-level encoder learning state — total chars absorbed + basis status.
 
@@ -662,6 +700,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _recent_thoughts,
     _spectral_body,
     _spectral_cortical,
+    _spectrum,
     _text_encoder,
 ]
 

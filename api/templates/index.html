@@ -595,6 +595,37 @@
          dynamics · structural wiring · text-bound memory · input. -->
     <section class="tab-content" data-tab="wave" hidden>
       <div class="metrics-section">
+        <h2 class="metrics-section-title">Резонанс <span class="muted">спектр человека ↔ baddle на одной лог-оси · совпадение пиков = резонанс</span></h2>
+        <div class="panel-grid">
+          <section id="resonance-panel" class="full-width">
+            <h2>Спектр-анализатор
+              <span class="muted" id="resonance-meta">дыхание · сердце · мышление — лог-частота 0.02–2.5 Гц</span>
+            </h2>
+            <p class="muted" style="font-size:12px;margin:4px 0">
+              <span style="color:#f59e0b">человек</span> (RR) живёт только в био-полосе; baddle —
+              <span style="color:#22d3ee">тело</span> (дыхание/сердце) + <span style="color:#a78bfa">мышление</span>
+              (кортекс, высокий край у потолка тика 2.5 Гц). Резонанс читается там, где пики совпадают.
+            </p>
+            <canvas id="resonance-canvas" width="680" height="240" style="width:100%;display:block;margin:6px 0"></canvas>
+            <div id="resonance-readout" class="wq-plv" style="margin-top:6px"></div>
+            <div class="resonance-test" style="margin-top:10px;border-top:1px solid #1a1f30;padding-top:8px">
+              <div class="wq-plv-head muted">Тест резонанса — гнать синтетический RR (без Polar) и смотреть, как baddle подстраивается</div>
+              <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:6px">
+                <button id="resonance-test-btn" class="filter-btn">▶ запустить тест-ритм</button>
+                <label style="font-size:12px;display:flex;flex-direction:column;gap:2px">
+                  <span class="muted">дыхание <span id="rt-breath-val">0.25</span> Гц</span>
+                  <input id="rt-breath" type="range" min="0.10" max="0.40" step="0.01" value="0.25" style="width:160px">
+                </label>
+                <label style="font-size:12px;display:flex;flex-direction:column;gap:2px">
+                  <span class="muted">пульс <span id="rt-pulse-val">75</span> уд/мин</span>
+                  <input id="rt-pulse" type="range" min="50" max="100" step="1" value="75" style="width:160px">
+                </label>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="metrics-section">
         <h2 class="metrics-section-title">Резонатор <span class="muted">live substrate dynamics · cortical · cone · phase coherence</span></h2>
         <div class="panel-grid">
           <!-- Качество волны (Igor pt #6) — перенесено из Metrics tree:

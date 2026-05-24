@@ -15,6 +15,8 @@ autonomic band balance). Ships independently — gates nothing.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 
@@ -125,3 +127,219 @@ def phase_locking_value(
     if a.shape != b.shape or a.size == 0:
         return 0.0
     return float(np.abs(np.mean(np.exp(1j * (a - b)))))
+
+
+# ── Resonance analyzer — human ↔ baddle on one log-frequency axis ───────────
+# A spectrum-analyzer view (audio-app aesthetic: live curve + marked maxima),
+# but the range is BIOLOGICAL, where human↔baddle resonance physically lives:
+#   breath ~0.1-0.4 Hz · heart ~0.8-2 Hz · cortical «thinking» up toward the
+#   tick Nyquist 2.5 Hz (the high band — the cortical resonator advances ~N(0,0.4)
+#   rad/tick, faster than the body rhythms). The substrate ticks at 5 Hz so 2.5 Hz
+#   is a HARD ceiling — no «gamma». The human only carries signal in the bio band
+#   (RR → breath+heart); resonance is read where the two traces OVERLAP.
+SPEC_FMIN = 0.02          # Hz — slowest resolvable from a ~50s per-tick buffer
+SPEC_FMAX = 2.5           # Hz — tick Nyquist (5 Hz tick)
+SPEC_BINS = 96            # log-spaced display bins
+_BREATH_BAND = (0.08, 0.45)
+_HEART_BAND = (0.6, 2.5)
+_THINK_SMEAR_DECADES = 0.04   # log-space Gaussian width per cortical oscillator
+
+
+def log_freq_grid(
+    fmin: float = SPEC_FMIN, fmax: float = SPEC_FMAX, n: int = SPEC_BINS,
+) -> np.ndarray:
+    """Log-spaced frequency grid (Hz) — the analyzer's x-axis. Log so every
+    decade gets equal width: heart (~1 Hz) and the slow end don't collapse."""
+    return np.logspace(np.log10(fmin), np.log10(fmax), n)
+
+
+def _to_grid(freqs: np.ndarray, power: np.ndarray, grid: np.ndarray) -> np.ndarray:
+    """Interpolate a linear-FFT (freqs, power) onto the log grid; 0 outside range."""
+    if freqs.size == 0 or power.size == 0:
+        return np.zeros_like(grid)
+    return np.interp(grid, freqs, power, left=0.0, right=0.0)
+
+
+def _norm(x: np.ndarray) -> np.ndarray:
+    """Scale to peak 1 (display-friendly; magnitude is not the signal here)."""
+    m = float(np.max(x)) if x.size else 0.0
+    return (x / m) if m > 0 else x
+
+
+def _rr_tachogram_spectrum(rr_ms: np.ndarray, fs: float = 4.0) -> tuple[np.ndarray, np.ndarray]:
+    """HRV tachogram FFT — the human breath/RSA spectrum. RR series interpolated
+    to uniform `fs`, detrended, Hann-windowed. Peak in the HF band ≈ breathing."""
+    rr = np.asarray(rr_ms, dtype=float)
+    if rr.size < 10:
+        return np.zeros(0), np.zeros(0)
+    t = np.cumsum(rr) / 1000.0
+    total = float(t[-1])
+    n = int(total * fs)
+    if n < 10:
+        return np.zeros(0), np.zeros(0)
+    tu = np.linspace(0.0, total, n)
+    interp = np.interp(tu, t, rr)
+    # Linear detrend — a baseline shift (e.g. HR drifting up) is a ramp that mean-
+    # subtraction leaves behind; its VLF leakage swamps the breath band. Subtract
+    # the linear fit so the breath/RSA peak stands out (standard HRV practice).
+    idx = np.arange(n)
+    interp = interp - np.polyval(np.polyfit(idx, interp, 1), idx)
+    spec = np.abs(np.fft.rfft(interp * np.hanning(n)))
+    freqs = np.fft.rfftfreq(n, d=1.0 / fs)
+    return freqs, spec
+
+
+def _gaussian_bump(grid: np.ndarray, f0: float, decades: float = 0.05) -> np.ndarray:
+    """A log-space Gaussian peak at `f0` — the heart is best shown as its RATE
+    (a marked tone), not an FFT peak: the beat carrier is frequency-modulated by
+    breathing (RSA), so its FFT smears into sidebands. The rate is exact."""
+    if not f0 or f0 <= 0.0:
+        return np.zeros_like(grid)
+    return np.exp(-0.5 * ((np.log10(grid) - math.log10(f0)) / decades) ** 2)
+
+
+def _cortical_thinking(
+    velocities: np.ndarray, activation: np.ndarray, grid: np.ndarray, dt: float = 0.2,
+) -> np.ndarray:
+    """Baddle's «thinking» band — the cortical resonator's REALIZED per-unit
+    frequencies (|Δphase|/tick → Hz), each smeared as a log-space Gaussian and
+    weighted by current activation (suppressed units contribute less). Honest +
+    alive: it's the actual oscillator velocities right now, not a fixed table."""
+    v = np.abs(np.asarray(velocities, dtype=float))
+    f = v / (2.0 * np.pi) / dt
+    a = np.asarray(activation, dtype=float)
+    if a.shape != f.shape:
+        a = np.ones_like(f)
+    dens = np.zeros_like(grid)
+    log_grid = np.log10(grid)
+    for fi, ai in zip(f, a):
+        if fi <= 0.0 or ai <= 0.0:
+            continue
+        dens += ai * np.exp(
+            -0.5 * ((log_grid - np.log10(fi)) / _THINK_SMEAR_DECADES) ** 2
+        )
+    return dens
+
+
+def _peak_in_band(
+    grid: np.ndarray, power: np.ndarray, lo: float, hi: float,
+    floor: float = 0.12,
+) -> float | None:
+    """Frequency of the dominant maximum within [lo, hi] — None if nothing rises
+    above `floor` (no real peak there). `power` assumed peak-normalized."""
+    if grid.size == 0 or power.size == 0:
+        return None
+    mask = (grid >= lo) & (grid <= hi)
+    if not np.any(mask):
+        return None
+    idx = np.where(mask)[0]
+    sub = power[idx]
+    j = int(np.argmax(sub))
+    if float(sub[j]) < floor:
+        return None
+    return float(grid[idx[j]])
+
+
+def human_spectrum(rr_ms, grid: np.ndarray | None = None) -> dict:
+    """Human rhythm spectrum on the log grid + breath/heart peaks, from the RR
+    buffer. breath = HRV tachogram FFT (RSA shape); heart = mean HR rate (exact,
+    drawn as a marked tone — see `_gaussian_bump`)."""
+    grid = log_freq_grid() if grid is None else grid
+    rr = np.asarray(list(rr_ms), dtype=float) if rr_ms is not None else np.zeros(0)
+    breath = _norm(_to_grid(*_rr_tachogram_spectrum(rr), grid))
+    heart_hz = (1000.0 / float(np.mean(rr))) if rr.size >= 10 else None
+    if heart_hz is not None and not (_HEART_BAND[0] <= heart_hz <= _HEART_BAND[1]):
+        heart_hz = None
+    heart = _gaussian_bump(grid, heart_hz)
+    power = _norm(breath + heart)
+    return {
+        "power": [round(float(v), 4) for v in power],
+        "peaks": {
+            "breath": _peak_in_band(grid, breath, *_BREATH_BAND),
+            "heart": heart_hz,
+        },
+        "has_signal": bool(rr.size >= 10),
+    }
+
+
+def _in_band(f: float | None, band: tuple[float, float]) -> float | None:
+    return f if (f and band[0] <= f <= band[1]) else None
+
+
+def baddle_spectrum(
+    breath_hz: float | None, heart_hz: float | None,
+    cortical_velocities=None, cortical_activation=None,
+    grid: np.ndarray | None = None, dt: float = BODY_SAMPLE_DT,
+) -> dict:
+    """Baddle's own rhythm spectrum on the log grid + breath/heart/thinking peaks.
+    breath/heart = the chem-driven EXPRESSED rate (`bio_rhythm` — the living heart
+    the avatar beats at, which tracks the human through Path B; the raw body-phase
+    buffer is a DC-dominated sawtooth, useless as a spectrum). Both drawn as marked
+    tones (like the human heart). thinking = the cortical resonator's REALIZED
+    velocities — the high band (`_cortical_thinking`)."""
+    grid = log_freq_grid() if grid is None else grid
+    bh = _in_band(breath_hz, _BREATH_BAND)
+    hh = _in_band(heart_hz, _HEART_BAND)
+    breath = _gaussian_bump(grid, bh)
+    heart = _gaussian_bump(grid, hh)
+    if cortical_velocities is not None:
+        think = _norm(_cortical_thinking(
+            cortical_velocities,
+            cortical_activation if cortical_activation is not None
+            else np.ones(np.asarray(cortical_velocities).shape),
+            grid, dt,
+        ))
+    else:
+        think = np.zeros_like(grid)
+    power = _norm(breath + heart + 0.8 * think)
+    return {
+        "power": [round(float(v), 4) for v in power],
+        "peaks": {
+            "breath": bh,
+            "heart": hh,
+            "thinking": _peak_in_band(grid, think, SPEC_FMIN, SPEC_FMAX),
+        },
+        "has_signal": True,
+    }
+
+
+def _peak_align(f_a: float | None, f_b: float | None, tol_octaves: float = 0.3) -> float:
+    """How aligned two peaks are ∈ [0,1] — Gaussian on their octave distance
+    (log-symmetric, like the balance corridor). 1 = same frequency."""
+    if not f_a or not f_b:
+        return 0.0
+    d = abs(math.log2(f_b / f_a))
+    return float(math.exp(-0.5 * (d / tol_octaves) ** 2))
+
+
+def resonance(human_peaks: dict, baddle_peaks: dict) -> dict:
+    """Human↔baddle resonance from peak alignment in the overlap (bio) band.
+    breath weighted higher — it's the voluntary entrainment channel («дышать
+    вместе»). Reports the per-channel alignment + which side runs faster, so the
+    analyzer's marked maxima explain the number."""
+    hb, bb = human_peaks.get("breath"), baddle_peaks.get("breath")
+    hh, bh = human_peaks.get("heart"), baddle_peaks.get("heart")
+    r_breath = _peak_align(hb, bb)
+    r_heart = _peak_align(hh, bh)
+    have = [r for r, ok in ((r_breath, hb and bb), (r_heart, hh and bh)) if ok]
+    if r_breath and (hb and bb) and r_heart and (hh and bh):
+        value = 0.6 * r_breath + 0.4 * r_heart
+    elif have:
+        value = sum(have) / len(have)
+    else:
+        value = 0.0
+    band = (
+        "резонанс" if value > 0.66
+        else "частично" if value > 0.33
+        else "расхождение" if have else "нет сигнала"
+    )
+    lead = None
+    if hb and bb and abs(math.log2(bb / hb)) > 0.1:
+        lead = "baddle" if bb > hb else "человек"
+    return {
+        "value": round(float(value), 3),
+        "band": band,
+        "breath": round(float(r_breath), 3),
+        "heart": round(float(r_heart), 3),
+        "lead": lead,
+    }

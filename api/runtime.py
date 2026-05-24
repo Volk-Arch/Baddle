@@ -2953,6 +2953,17 @@ class Runtime:
         snapshots = self.sensor_stream.recent(kinds={"hrv_snapshot"})
         return dict(snapshots[-1].metrics) if snapshots else {}
 
+    def _latest_rr_buffer(self) -> list:
+        """Raw RR intervals (ms) — the human's heart signal for the resonance
+        analyzer. Prefers a connected Polar adapter; falls back to the HRV
+        simulator buffer (the H10-free test driver)."""
+        adapter = getattr(self, "_polar_adapter", None)
+        if adapter is not None and getattr(adapter, "is_connected", False):
+            buf = adapter.rr_buffer
+            if buf:
+                return list(buf)
+        return list(getattr(self.hrv_sim, "_rr_buffer", []))
+
     def _maybe_feed_hrv_surprise(self) -> None:
         """Fold a fresh HRV snapshot into the time-of-day baseline tracker.
 

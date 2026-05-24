@@ -84,6 +84,11 @@ class CorticalResonator:
         self.prev_channel_phases = np.zeros(self.n_channels)
         self._first_step = True
 
+        # Realized per-unit angular velocity last tick (rad/tick = the actual
+        # phase advance incl. coupling, not just intrinsic). Read by the
+        # resonance analyzer for the cortical «thinking» frequency band.
+        self.last_velocity = np.zeros(n_units)
+
         # Dale's law — per-column consistent sign (E or I)
         self.is_excitatory = rng.uniform(0, 1, n_units) < excitatory_ratio
         self._sign = np.where(self.is_excitatory, 1.0, -1.0)
@@ -165,6 +170,7 @@ class CorticalResonator:
             drive = drive * self.activation
 
         # 3. collapse — phase advances by drive (стабилизация). No dt — single tick = single event.
+        self.last_velocity = drive
         self.phases = (self.phases + drive) % (2 * np.pi)
 
         # STDP-like asymmetric plasticity (cross-time).
@@ -333,5 +339,6 @@ class CorticalResonator:
         inst.prev_phases = inst.phases.copy()
         inst.prev_channel_phases = np.zeros(inst.n_channels)
         inst._first_step = True
+        inst.last_velocity = np.zeros(inst.n_units)
         inst._plasticity_scale = 1.0 / np.sqrt(inst.n_units)
         return inst

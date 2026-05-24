@@ -903,6 +903,7 @@ function renderState(s) {
   renderMetricsTree(s);
   renderInfluence(s);
   renderWaveQuality(s);
+  renderSpectrum(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.
@@ -2804,6 +2805,136 @@ function renderWaveQuality(s) {
       <div class="wq-plv-row"><span>дыхание ↔ сердце</span><span>${f3(plv.breath_hr)}</span></div>
       <div class="wq-plv-row"><span>сердце ↔ кортекс</span><span>${f3(plv.hr_cortical)}</span></div>
     </div>`;
+}
+
+// ── Resonance analyzer — human (RR) ↔ baddle (body + cortical) spectrum ──
+// One log-frequency canvas (0.02–2.5 Hz): baddle's whole fast spectrum (breath /
+// heart / cortical «thinking») + the human's RR spectrum overlaid in the bio
+// band. Marked maxima = the rhythms; resonance = peak alignment where they meet.
+let _resonanceWired = false;
+let _resonanceTestOn = false;
+
+function _postHrvSim(extra) {
+  const b = document.getElementById('rt-breath');
+  const p = document.getElementById('rt-pulse');
+  if (!b || !p) return;
+  const body = Object.assign({
+    breath_hz: parseFloat(b.value),
+    baseline_rr_ms: 60000 / parseFloat(p.value),
+  }, extra || {});
+  fetch('/api/hrv-sim', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => {});
+}
+
+function _wireResonanceTest() {
+  const btn = document.getElementById('resonance-test-btn');
+  const breath = document.getElementById('rt-breath');
+  const pulse = document.getElementById('rt-pulse');
+  if (!btn || !breath || !pulse) return false;
+  btn.addEventListener('click', () => {
+    _resonanceTestOn = !_resonanceTestOn;
+    _postHrvSim({ action: _resonanceTestOn ? 'start' : 'stop' });
+    btn.textContent = _resonanceTestOn ? '⏸ остановить тест-ритм' : '▶ запустить тест-ритм';
+    btn.classList.toggle('active', _resonanceTestOn);
+  });
+  const onSlide = () => {
+    document.getElementById('rt-breath-val').textContent = (+breath.value).toFixed(2);
+    document.getElementById('rt-pulse-val').textContent = Math.round(+pulse.value);
+    if (_resonanceTestOn) _postHrvSim();
+  };
+  breath.addEventListener('input', onSlide);
+  pulse.addEventListener('input', onSlide);
+  return true;
+}
+
+function renderSpectrum(s) {
+  if (!_resonanceWired) _resonanceWired = _wireResonanceTest();
+  const sp = s && s.spectrum;
+  const canvas = document.getElementById('resonance-canvas');
+  if (!canvas || !sp) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const padL = 6, padR = 6, padT = 12, padB = 20;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const grid = sp.grid || [];
+  const N = grid.length;
+  if (N < 2) return;
+  const logmin = Math.log10(grid[0]), logmax = Math.log10(grid[N - 1]);
+  const xAt = f => padL + (Math.log10(f) - logmin) / (logmax - logmin) * plotW;
+  const yAt = p => padT + (1 - Math.max(0, Math.min(1, p))) * plotH;
+
+  // freq grid lines + ticks
+  ctx.strokeStyle = '#1a1f30'; ctx.lineWidth = 0.5;
+  ctx.fillStyle = '#52525b'; ctx.font = '9px ui-monospace, monospace'; ctx.textAlign = 'center';
+  for (const t of [0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 2.5]) {
+    if (t < grid[0] || t > grid[N - 1]) continue;
+    const x = xAt(t);
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+    ctx.fillText(String(t), x, H - 7);
+  }
+  ctx.fillStyle = '#71717a'; ctx.textAlign = 'right';
+  ctx.fillText('Гц', W - padR, H - 7);
+
+  const trace = (power, fill, stroke, lw) => {
+    if (!power || power.length !== N) return;
+    if (fill) {
+      ctx.beginPath(); ctx.moveTo(xAt(grid[0]), yAt(0));
+      for (let i = 0; i < N; i++) ctx.lineTo(xAt(grid[i]), yAt(power[i]));
+      ctx.lineTo(xAt(grid[N - 1]), yAt(0)); ctx.closePath();
+      ctx.fillStyle = fill; ctx.fill();
+    }
+    ctx.beginPath();
+    for (let i = 0; i < N; i++) {
+      const x = xAt(grid[i]), y = yAt(power[i]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke();
+  };
+  trace((sp.baddle || {}).power, 'rgba(34,211,238,0.10)', '#22d3ee', 1.4);
+  const humanSig = sp.human && sp.human.has_signal;
+  if (humanSig) trace(sp.human.power, null, '#f59e0b', 1.6);
+
+  // peak markers — baddle labels along the top, human along the bottom
+  const peakLine = (f, color) => {
+    if (!f) return;
+    const x = xAt(f);
+    ctx.strokeStyle = color; ctx.globalAlpha = 0.45; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+  };
+  const peakLabel = (f, color, text, y) => {
+    if (!f) return;
+    const x = xAt(f), right = x > W - 78;
+    ctx.fillStyle = color; ctx.font = '9px ui-monospace, monospace';
+    ctx.textAlign = right ? 'right' : 'left';
+    ctx.fillText(`${text} ${f.toFixed(2)}`, right ? x - 3 : x + 3, y);
+  };
+  const bpk = (sp.baddle || {}).peaks || {};
+  const hpk = (sp.human || {}).peaks || {};
+  peakLine(bpk.thinking, '#a78bfa'); peakLabel(bpk.thinking, '#a78bfa', 'мышление', padT + 9);
+  peakLine(bpk.breath, '#22d3ee'); peakLabel(bpk.breath, '#22d3ee', 'дых', padT + 21);
+  peakLine(bpk.heart, '#22d3ee'); peakLabel(bpk.heart, '#22d3ee', 'сердце', padT + 33);
+  if (humanSig) {
+    peakLine(hpk.breath, '#f59e0b'); peakLabel(hpk.breath, '#f59e0b', 'ты·дых', padT + plotH - 14);
+    peakLine(hpk.heart, '#f59e0b'); peakLabel(hpk.heart, '#f59e0b', 'ты·сердце', padT + plotH - 3);
+  }
+
+  // readout — resonance number + per-channel alignment
+  const r = sp.resonance || {};
+  const ro = document.getElementById('resonance-readout');
+  if (ro) {
+    const pct = Math.round((r.value || 0) * 100);
+    const col = r.value > 0.66 ? '#34d399' : r.value > 0.33 ? '#f59e0b' : '#f87171';
+    const lead = r.lead ? ` · ведёт ${r.lead}` : '';
+    const f2 = v => typeof v === 'number' ? v.toFixed(2) : '—';
+    ro.innerHTML =
+      `<div class="wq-plv-row"><span>Резонанс</span><span style="color:${col}">${humanSig ? pct + '% · ' + escapeHtml(r.band || '') + lead : 'нет сигнала человека — запусти тест ниже'}</span></div>
+       <div class="wq-plv-row"><span>дыхание · совпадение</span><span>${humanSig ? f2(r.breath) : '—'}</span></div>
+       <div class="wq-plv-row"><span>сердце · совпадение</span><span>${humanSig ? f2(r.heart) : '—'}</span></div>`;
+  }
 }
 
 function renderGoalsCapacityStrip(s) {
