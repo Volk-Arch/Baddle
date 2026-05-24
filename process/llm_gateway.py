@@ -12,6 +12,7 @@ graph similarity retrieval.
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -20,6 +21,15 @@ from typing import Any
 import numpy as np
 
 from adapters.text import TextEncoder
+
+
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+
+
+def _strip_think(text: str) -> str:
+    """Remove stray `<think>…</think>` blocks a thinking model (Qwen3/R1) may emit
+    despite the `/no_think` directive — they must never leak into the chat reply."""
+    return _THINK_RE.sub("", text or "").strip()
 from core.projections import (
     activity_zone,
     balance,
@@ -838,7 +848,9 @@ class LLMGateway:
         # when budget exhausted before content phase. Fallback к reasoning
         # iff content empty — preserves response visibility.
         msg = data["choices"][0]["message"]
-        content = (msg.get("content") or "").strip()
+        # Strip stray <think>…</think> from content (Qwen3 sometimes emits them
+        # despite /no_think) so raw reasoning never leaks into the reply.
+        content = _strip_think(msg.get("content") or "")
         if not content:
             reasoning = (msg.get("reasoning_content") or "").strip()
             if reasoning:

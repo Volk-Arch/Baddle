@@ -82,7 +82,10 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **EN i18n** — Defer до B2C — single-user RU production. Second EN user materializes
 
-- [ ] **/no_think** — On для Qwen3. Switch к non-thinking model
+- [ ] **/no_think** — on by default (`LLMConfig.no_think=True` → `/no_think`
+      директива) + stray `<think>…</think>` теперь чистятся на пути чата
+      (2026-05-24, `_strip_think`). Осталось опционально: рантайм-тумблер /
+      переключение самой модели.
 
 - [ ] **Непрерывный ввод** — Без enter
 
@@ -123,14 +126,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
 
 - [ ] **Код** — Самоописывающийся код
-
-- [ ] **Спектр — модальности** — сделано 2026-05-24: резонанс + 6-декадный
-      «спектр организма» (Стадии 1+2) + **аудио-спектр голоса** (живой FFT с
-      микрофона, лог 20Гц–20кГц, чисто фронт через AnalyserNode; пока
-      односторонний — только человек) (memory: project_resonance_spectrum_20260524).
-      Дальше: видео (вебкамера → кортекс) → **научить baddle говорить**
-      (wave-to-speech, НЕ TTS — см. кандидат «Озвучка») → тогда аудио-спектр станет
-      двусторонним резонансом (зеркалит био-резонанс). Голос baddle = ключевой замок.
 
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
       end-to-end; catches integration drift unit suite misses.
