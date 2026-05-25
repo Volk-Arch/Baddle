@@ -134,30 +134,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 ## Architecture / integrity (2026-05-25 audit)
 
-### Primitive-integrity fixes — «no magic-number triggers» (audit 2026-05-25)
-Core principle: behaviour EMERGES from primitives (response ∝ a MEASURED primitive ×
-structural gain), NOT `if metric > threshold: param += delta`. Such hardcoded conditional
-nudges are a «slice» of a primitive we never found. Audit caught (fix top-down):
-- [x] **cortical_tone** — was `if dR>0.012: converge_K(0.02) / perturb_K(0.02)` + cooldown
-      → now CONTINUOUS signed coupling `ΔK = k_gain·dR` (self-extinguishing, no threshold).
-- [x] **goal_mood_modulation + end_of_day_satisfaction** — DONE. `goal_mood_modulation` (summed
-      −0.04/−0.02/0.005 deltas) → `goal_pressure(graph)∈[0,1]` (one measured backlog load,
-      deadline urgency folded into the per-goal weight) coupled by `GOAL_PRESSURE_GAIN`;
-      completion relief emerges as the load drops. `end_of_day_satisfaction`'s `absorb(0.6)`
-      removed (now a once-per-day marker event; the mood lift emerges from completions).
-- [x] **response magnitudes** — DONE (the two real ones). `converge_K(0.06/0.1)` two-value
-      switch → magnitude ∝ MEASURED severity (`converge_K_gain · severity`: fragility-index for
-      fragility, coherence-deficit `1−coh` for stuck/approaching). Completion reward
-      `absorb(0.65/0.35)` → RPE-scaled: `target = 0.5 + (axis_target−0.5)·rpe`, `rpe = outcome −
-      goal_belief` (Schultz/Montague — a doubted completion lifts strongly, an expected one
-      barely; the old fixed targets are now the max-surprise extremes). LEFT AS STRUCTURAL (not
-      a violation): `perturb_K(0.1/0.2)` escape-kicks = a single escape strength (like σ), not a
-      per-condition delta; `self_goals` understim envelope (already scales from measured neglect).
-Exemplar to copy: `core/appraisal.py` (all ∝ surprise, anchored to `RUSSELL_FELT_FLOOR`).
-**Audit complete** — the three flagged violations fixed; remaining numbers are structural
-constants (physics params) or pure-display thresholds, not magic-number triggers.
-
-
 - [-] **gap B couple-candidate — `long_period_observer.variance_shrink`** → gentle perturb_K
       (re-open): baddle's OWN week-scale rigidity, the slow-timescale sibling of
       fragility→converge_K. Deferred (week-scale → not live-verifiable in a session).
@@ -179,11 +155,12 @@ constants (physics params) or pure-display thresholds, not magic-number triggers
 Verdict: core is REAL (integrated SDE substrate · prime-directive PE loop · projections
 = f(state) · wave→LLM is mechanistic via `substrate_llm_params(Q)`→sampling). Weak
 spots = seams between subsystems, not hollow primitives.
-- [-] **Seam #1 text-resonance rides the external embedder** — `circular_similarity` runs
-      on phases that are a PROJECTION of the embedder's semantics; pure char-resonance is
-      topic-blind (measured). So «wave memory» for TEXT is semantic-similarity in phase
-      clothing. Fix = word-level self-grown encoder (already a roadmap item) OR just name
-      it semantic. Decide intent.
-- [-] **Seam #4 diffusion/subtractive paradigm = mostly aspirational** — «substrate as a
-      generative model in phase space» has ONE realized piece (subtractive cortical).
-      Decide: build the next pieces, or treat diffusion as a framing metaphor.
+- [x] **Seam #1 text-resonance** — RESOLVED by naming (2026-05-25). Not fakery: `PhaseMemory`'s
+      wave dynamics (Hopfield superposition / weight-eviction / resonance recall) are native; the
+      embedder is a PERCEPTION ORGAN — only text-SEMANTICS are perceived (char self-grown was
+      measured topic-blind). See `docs/encoders-pipeline.md` § «Wave memory for text». (Word-level
+      encoder stays unbuilt — char failed, big/uncertain.)
+- [x] **Seam #4 diffusion/subtractive** — RESOLVED by naming. Subtractive STATE-sampling is real +
+      pervasive (whole chem/aux Langevin SDE on SuppressionPosterior, Hopfield dropped); the
+      «generative model in phase space» is INSPIRATION, not a built content-generator (output stays
+      wave→LLM→wave). See `docs/diffusion-paradigm.md` § «Realized vs aspirational».

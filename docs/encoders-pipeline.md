@@ -68,3 +68,19 @@ char is the substrate's own, self-grown sense of language — its home is the wa
 / cortical domain (live input, resonance texture), where form/rhythm is exactly
 what you want. The semantic embedder is an external meaning model for topical
 recall, where char-level granularity is not enough. Keep both, each in its job.
+
+## «Wave memory for text» — what's native, what's perceived (seam, named 2026-05-25)
+
+The embedder is a **perception organ**, not the memory. It transduces text → meaning-phases,
+exactly as the audio / HRV / char adapters transduce their signals into the substrate's phase
+space. The MEMORY itself — `core/phase_memory.PhaseMemory` — is the substrate's OWN resonant
+store: superposition-on-add reinforces ONE attractor (repeats don't multiply entries),
+weight-eviction = forgetting, `circular_similarity` recall = resonance. Those dynamics are
+native and run identically on body / timewave / audio / HRV phases, which ARE substrate-grown.
+
+So «wave memory for text» is honest as a MECHANISM (a real Hopfield resonant store) — only the
+text's SEMANTIC discrimination is imported from the embedder organ (char-level self-grown
+semantics was measured topic-blind, ≈0.03; a word-level encoder is the only path to native
+text-meaning, and it's unbuilt). **Name it precisely:** not «the substrate's own memory of
+MEANING», but «the substrate's resonant memory, *addressed by* perceived meaning». The wave is
+ours; the meaning of text is perceived — like sound or a heartbeat.

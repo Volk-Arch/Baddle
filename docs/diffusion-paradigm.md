@@ -28,6 +28,23 @@ saturation math (α = 1/30 CLT-derived).
 
 ---
 
+## Realized vs aspirational — honest scope (named 2026-05-25)
+
+**REAL + pervasive (subtractive):** the chem/aux evolution IS the subtractive SDE —
+`du/dt = (baseline−u)·γ − ∇i_θ(u) + bias + σ·dW` Langevin-samples `q(s) ∝ exp(−i_θ(s))`
+from the inhibition-kernel bank (anti-attractor by structure; Hopfield coupling dropped;
+no magic gain knob). The cortical resonator denoises subtractively too. So the substrate
+genuinely **samples its own STATE** from a learned distribution — this part is shipped.
+
+**ASPIRATIONAL (framing):** «substrate as a *generative model in phase space*» that
+reverse-diffuses rich structured THOUGHTS / OUTPUTS (the diffusion-image-model analogy) is
+NOT built. The substrate SETTLES its low-dimensional state; it does not generate language —
+output generation is still wave→LLM→wave. So «generative» / «generation = sampling from the
+kernel store» below means **state-sampling**, not content-generation. Treat the grand
+generative-in-phase-space vision as inspiration, not a shipped mechanism.
+
+---
+
 ## The 5 simplifications (why subtractive)
 
 ### 1. Anti-attractor = property, not feature
