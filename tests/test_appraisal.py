@@ -1,0 +1,43 @@
+"""Directional appraisal — surprise → arousal (NE/ACh) + signed valence
+(own ΔF + Yerkes-Dodson). Pure functions + the runtime application."""
+import numpy as np
+
+from core.appraisal import appraise_valence, arousal_offsets, yerkes_dodson
+from api.runtime import Runtime
+
+
+def test_yerkes_dodson_inverted_u():
+    assert abs(yerkes_dodson(0.3) - 1.0) < 1e-9        # peak at the optimum
+    assert abs(yerkes_dodson(0.0)) < 1e-9              # 0 at zero
+    assert abs(yerkes_dodson(0.6)) < 1e-9              # 0 at 2·optimum
+    assert yerkes_dodson(0.9) < 0                       # negative past 2·optimum (overwhelm)
+
+
+def test_arousal_scales_with_surprise():
+    assert arousal_offsets(0.0) == (0.0, 0.0)
+    ne, ach = arousal_offsets(1.0)
+    assert ne > ach > 0                                 # NE leads, ACh smaller
+
+
+def test_valence_cold_start_is_yerkes_dodson():
+    # delta_f = 0 (cold substrate) → valence is the Yerkes-Dodson term only.
+    assert appraise_valence(0.3, 0.0) > 0               # moderate surprise → engaged
+    assert appraise_valence(0.95, 0.0) < 0              # extreme surprise → unease
+
+
+def test_valence_delta_f_friston_preference():
+    # Moving toward the attractor (F↓, Δ<0) is pleasant; away (F↑) unpleasant.
+    toward = appraise_valence(0.3, -0.5)
+    away = appraise_valence(0.3, +0.5)
+    assert toward > away
+
+
+def test_surprising_input_raises_arousal():
+    rt = Runtime(auto_load=False)
+    rt._cortical_text_adapter.encode = lambda t, e, v=np.zeros(8): v
+    rt._absorb_input_surprise("a")                      # expectation = zeros
+    rt._cortical_text_adapter.encode = lambda t, e, v=np.full(8, np.pi): v
+    ap_before = float(rt.loop.state.chem[2])            # aperture (NE)
+    rt._absorb_input_surprise("b")
+    assert float(rt.loop.state.chem[2]) > ap_before     # surprise → arousal up
+    assert "valence" in rt._last_input_surprise

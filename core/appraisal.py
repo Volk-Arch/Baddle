@@ -1,0 +1,69 @@
+"""Input appraisal — the substrate's directional response to surprise.
+
+Surprise is a measured model-violation (input vs a running input-expectation). It
+drives the substrate's chemistry through THEORY-GROUNDED couplings (principle #1 —
+a parameter with a theoretical basis doesn't negotiate), never magic per-event
+pushes (principle #5):
+
+- AROUSAL (unsigned): unexpected uncertainty → **noradrenaline** (NE / aperture) ↑
+  (Yu & Dayan 2005), plus a learning-gate bump on **acetylcholine** (ACh /
+  plasticity) — encode the novel. Works from tick 0.
+- VALENCE (signed) — the organism's OWN appraisal of being moved (NOT an
+  evaluation of the user; the user is a force, not a goal):
+  - **own ΔF** (Friston preference): moved toward the attractor (F↓) = pleasant;
+    thrown off it (F↑) = unpleasant. Experience-dependent (needs a learned
+    posterior landscape → ~0 on a cold substrate).
+  - **Yerkes-Dodson** cold-start: engagement peaks at MODERATE surprise, turns to
+    unease at EXTREME surprise (inverted-U). Works from tick 0; the optimum is an
+    auto-calibratable structural constant (feedback_auto_calibration_pattern).
+
+Pure functions here (testable, single source); the runtime applies the arousal to
+the chem axes and measures ΔF around it.
+"""
+
+from __future__ import annotations
+
+# Structural couplings — auto-calibratable, NOT per-event magic (same status as
+# σ / γ / converge_K). Surprise ∈ [0, 1].
+AROUSAL_NE: float = 0.08        # NE (aperture) gain per unit surprise
+AROUSAL_ACH: float = 0.04       # ACh (plasticity) learning-gate gain
+VALENCE_DF_WEIGHT: float = 0.5  # weight on -ΔF (Friston preference)
+VALENCE_YD_WEIGHT: float = 0.06  # weight on the Yerkes-Dodson cold-start term
+SURPRISE_OPTIMUM: float = 0.3   # Yerkes-Dodson engagement peak (arousal optimum)
+
+
+def yerkes_dodson(surprise: float, optimum: float = SURPRISE_OPTIMUM) -> float:
+    """Inverted-U engagement curve. +1 at `optimum`, 0 at 0 and 2·optimum,
+    increasingly negative past 2·optimum (overwhelm/unease at extreme surprise)."""
+    s = max(0.0, float(surprise))
+    o = max(1e-6, float(optimum))
+    return 1.0 - ((s - o) / o) ** 2
+
+
+def appraise_valence(
+    surprise: float,
+    delta_f: float,
+    df_weight: float = VALENCE_DF_WEIGHT,
+    yd_weight: float = VALENCE_YD_WEIGHT,
+    optimum: float = SURPRISE_OPTIMUM,
+) -> float:
+    """Signed valence nudge = own-ΔF (Friston preference) + Yerkes-Dodson shim.
+
+    `delta_f` = F_after − F_before across the arousal shove. F lower = closer to
+    the attractor (preferred), so moving toward lower F (Δ<0) is pleasant → −Δ>0.
+    On a cold substrate ΔF≈0, so the Yerkes-Dodson term carries valence.
+    """
+    return -df_weight * float(delta_f) + yd_weight * yerkes_dodson(surprise, optimum)
+
+
+def arousal_offsets(
+    surprise: float,
+    ne_gain: float = AROUSAL_NE,
+    ach_gain: float = AROUSAL_ACH,
+) -> tuple[float, float]:
+    """(NE/aperture, ACh/plasticity) chem offsets for a given surprise.
+
+    Surprise → arousal (NE) + a learning-gate bump (ACh). Unsigned, ≥ 0.
+    """
+    s = max(0.0, float(surprise))
+    return ne_gain * s, ach_gain * s

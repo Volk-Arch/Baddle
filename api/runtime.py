@@ -896,13 +896,13 @@ class Runtime:
         else:
             prox = float(phase_proximity(phases, exp))  # +1 coincide, -1 opposite
             surprise = max(0.0, min(1.0, (1.0 - prox) / 2.0))
-        mag = self._input_surprise_coupling * surprise
-        if mag > 1e-4:
-            try:
-                from core.diffusion_dynamics import perturb_chem
-                perturb_chem(self.loop.state, magnitude=mag)
-            except Exception:
-                pass
+        # Directional appraisal (V3): surprise → NE/ACh arousal + signed valence
+        # (own ΔF + Yerkes-Dodson), replacing the v1 zero-mean annealing.
+        appraisal: dict = {}
+        try:
+            appraisal = self._appraise_and_apply(surprise)
+        except Exception:
+            pass
         # Habituate — circular-EMA the expectation toward this input.
         a = self._input_expectation_alpha
         if exp is None or getattr(exp, "shape", None) != phases.shape:
@@ -913,13 +913,42 @@ class Runtime:
             self._input_expectation = _np.arctan2(s, c) % (2 * _np.pi)
         self._last_input_surprise = {
             "surprise": round(float(surprise), 3),
-            "magnitude": round(float(mag), 4),
+            **appraisal,
             "ts": float(self.loop.ts),
         }
         try:
             self._emit_event("input_surprise", dict(self._last_input_surprise))
         except Exception:
             pass
+
+    def _appraise_and_apply(self, surprise: float) -> dict:
+        """Directional appraisal of an input surprise (V3) — applied to chem.
+
+        AROUSAL: surprise → NE (aperture) + ACh (plasticity) ↑ (Yu-Dayan). VALENCE
+        (signed): own ΔF across the arousal shove (Friston preference; ~0 cold) +
+        Yerkes-Dodson inverted-U cold-start. The user is a FORCE — this is the
+        organism's OWN reaction to being moved, not an evaluation of the user.
+        Theory-grounded couplings (principle #1), not magic pushes. Returns the
+        components for the snapshot. See core/appraisal.py."""
+        import numpy as _np
+        from core.diffusion_dynamics import total_inhibition
+        from core.appraisal import arousal_offsets, appraise_valence
+        st = self.loop.state
+        post = self.substrate.posteriors
+        s = max(0.0, min(1.0, float(surprise)))
+        f0 = total_inhibition(st, post)
+        ne, ach = arousal_offsets(s)
+        # CHEM_AXES = (gain, hyst, aperture[NE]=2, plasticity[ACh]=3, damping)
+        st.chem[2] = float(_np.clip(st.chem[2] + ne, 0.05, 1.45))
+        st.chem[3] = float(_np.clip(st.chem[3] + ach, 0.05, 1.45))
+        f1 = total_inhibition(st, post)
+        valence = appraise_valence(s, f1 - f0)
+        st.aux[0] = float(_np.clip(st.aux[0] + valence, -0.95, 1.45))  # aux[0]=valence
+        return {
+            "arousal": round(float(ne), 4),
+            "delta_f": round(float(f1 - f0), 4),
+            "valence": round(float(valence), 4),
+        }
 
     def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:
         """V1 audio path — waveform → cortical resonator slot [11, 19) +
