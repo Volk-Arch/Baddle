@@ -192,6 +192,15 @@ class Runtime:
         # the autonomous DMN's LLM hooks pause so the single LLM worker serves
         # the chat (the DMN runs at rest). 0 disables the gate.
         self._user_present_window_seconds: float = 90.0
+        # Live-typing tone — the cortical field's response to the in-progress
+        # chat buffer pre-tunes the felt cone (converge=engagement /
+        # diverge=openness). Flag set by feed_live_text; event-based + cooldown
+        # so K never drifts; _last_cortical_tone is the observable for the chip.
+        self._live_typing_active: bool = False
+        self._cortical_tone_coh_ema: float = 0.0
+        self._last_cortical_tone_ts: float = 0.0
+        self._cortical_tone_cooldown: float = 2.0
+        self._last_cortical_tone: dict | None = None
         # Semantic embedder — pluggable, selected by BADDLE_TEXT_ENCODER env
         # (st|api|char). Default ST (sentence-transformer) keeps tests offline +
         # deterministic. See docs/encoders-pipeline.md.
@@ -777,14 +786,70 @@ class Runtime:
         text = (buffer or "").strip()
         if not text:
             self._set_cortical_input_slot(0, 8, phases=_np.zeros(8))
+            self._live_typing_active = False
+            self._last_cortical_tone = None  # chip goes quiet when buffer clears
             return {"ok": True, "cleared": True}
         try:
             emb = self.char_encoder.embed(text)
             phases = self._cortical_char_adapter.encode_embedding(emb)
             self._set_cortical_input_slot(0, 8, phases=phases)
+            self._live_typing_active = True  # tick pre-tunes the cone while typing
+            self._mark_user_activity()       # typing = presence (gates DMN + tone)
             return {"ok": True, "phases": [round(float(p), 4) for p in phases]}
         except Exception as e:
             return {"ok": False, "error": str(e)}
+
+    def _apply_cortical_tone(self) -> None:
+        """Live typing pre-tunes the felt cone (cortical → substrate tone).
+
+        While the user is actively typing, the cortical field's response to the
+        in-progress buffer biases the substrate's OWN convergence↔divergence
+        cone: a topic that 'clicks' (cortical coherence rising) leans toward
+        CONVERGENCE (engagement); a scattered / novel field leans toward
+        DIVERGENCE (openness). Routed through the existing gentle K levers
+        (converge_K / perturb_K — same ones fragility / novelty use), event-based
+        with a cooldown + tiny magnitude so K never drifts. _last_cortical_tone
+        is the observable the input chip reads."""
+        import time as _t
+        if not self._live_typing_active or not self._user_present():
+            return
+        cr = self.substrate.cortical_resonator
+        try:
+            R = float(cr.coherence())
+            D = float(cr.distinctness())
+        except Exception:
+            return
+        prev = self._cortical_tone_coh_ema or R
+        self._cortical_tone_coh_ema = 0.85 * prev + 0.15 * R
+        dR = R - prev  # coherence rising = the field is settling on your text
+        now = _t.time()
+        if now - self._last_cortical_tone_ts < self._cortical_tone_cooldown:
+            return
+        mag = 0.02
+        effect = None
+        # Relative to the field's OWN drift (absolute coherence is always low on
+        # a 64-unit field): your text making it COHERE = the topic clicking
+        # (engagement → converge); SCATTER = novel / unsettled (openness → diverge).
+        if dR > 0.012:
+            self.substrate.phase_dynamics.converge_K(mag)
+            effect = "engagement"
+        elif dR < -0.012:
+            self.substrate.phase_dynamics.perturb_K(mag)
+            effect = "openness"
+        if effect is None:
+            return
+        self._last_cortical_tone_ts = now
+        self._last_cortical_tone = {
+            "effect": effect,
+            "magnitude": round(mag, 3),
+            "coherence": round(R, 3),
+            "distinctness": round(D, 3),
+            "ts": now,
+        }
+        try:
+            self._emit_event("cortical_tone", dict(self._last_cortical_tone))
+        except Exception:
+            pass
 
     def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:
         """V1 audio path — waveform → cortical resonator slot [11, 19) +
@@ -1104,6 +1169,11 @@ class Runtime:
                 self.substrate.cortical_resonator.step(self._cortical_channels)
             except Exception:
                 pass  # don't break tick chain — resonator failure isolated
+            # Live typing pre-tunes the felt cone (cortical → substrate tone).
+            try:
+                self._apply_cortical_tone()
+            except Exception:
+                pass
             bias_force = self.counter_wave.bias_offset()
             predicted = self.generator.predict_next(
                 self.loop.state, self.substrate.posteriors,
@@ -3352,6 +3422,8 @@ class Runtime:
         snap["capacity_forecast"] = getattr(self, "_capacity_forecast_latest", None)
         # Fragility index (observe-only) — critical-slowing-down EWS readout.
         snap["fragility"] = getattr(self, "_fragility_latest", None)
+        # Live-typing tone (cortical→substrate) — the input influence chip reads this.
+        snap["cortical_tone"] = getattr(self, "_last_cortical_tone", None)
         return snap
 
 

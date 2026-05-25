@@ -905,6 +905,7 @@ function renderState(s) {
   renderWaveQuality(s);
   renderSpectrum(s);
   renderFragility(s);
+  renderInputTone(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.
@@ -3047,6 +3048,27 @@ function _drawSpectrum() {
        <div class="wq-plv-row"><span>дыхание · совпадение</span><span>${humanSig ? f2(r.breath) : '—'}</span></div>
        <div class="wq-plv-row"><span>сердце · совпадение</span><span>${humanSig ? f2(r.heart) : '—'}</span></div>`;
   }
+}
+
+// Live-typing tone — the cortical field's response to your in-progress text
+// pre-tunes the felt cone (engagement = converge, openness = diverge). Fades a
+// few seconds after you stop typing (server stamps ts; goes quiet on send).
+function renderInputTone(s) {
+  const el = document.getElementById('input-tone');
+  if (!el) return;
+  const t = s && s.cortical_tone;
+  const fresh = t && t.ts && (Date.now() / 1000 - t.ts) < 4.0;
+  if (!fresh) { el.hidden = true; el.textContent = ''; return; }
+  if (t.effect === 'engagement') {
+    el.textContent = '◊ тема складывается · вовлечённость ▲';
+    el.style.color = '#34d399';
+  } else if (t.effect === 'openness') {
+    el.textContent = '◊ новое · открытость ▲';
+    el.style.color = '#60a5fa';
+  } else {
+    el.hidden = true; el.textContent = ''; return;
+  }
+  el.hidden = false;
 }
 
 // Fragility index — critical-slowing-down readout (observe-only). The «how
