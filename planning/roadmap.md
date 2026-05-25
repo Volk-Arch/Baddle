@@ -69,6 +69,17 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       demo** that self-selects «those who get it» (the handoff filter). The moat
       isn't the concepts (you're showing them) — it's the assembled, tuned, living
       whole + the lived corpus, which a demo can't copy.
+      **= авто-бутстрап ПУСТОГО состояния (Igor 2026-05-25):** свежая установка /
+      новый юзер = пустые память + RAG + холодный char-encoder. Субстрат
+      cold-start-native — РАБОТАЕТ из нуля сам (Substrate.fresh на no-bundle;
+      пустой RAG = тонкое grounding, не падение; холодный char = грубо но работает;
+      пустые kernels → низкая precision → исследующая/неуверенная стойка = «мы
+      только познакомились»). Чтобы пустота не была «слепой» — self-ingest на ПЕРВОМ
+      запуске даёт субстрату СЕБЯ: RAG/резонанс достаёт его само-модель → он
+      представляется + объясняет себя (камертон) ещё до любой user-памяти. Дальше
+      само-зреет от использования. Запускать АВТОМАТИЧЕСКИ на первом старте.
+      (Доп.: тёплая cold-стойка по умолчанию, чтобы первые ответы не были
+      рассеянными при холодном Q + max_tokens 8192.)
       Memory: `project_analogy_engine_20260521` · `project_card_branching_20260521`.
 
 - [ ] **Multi-profile cognitive simulation** —
@@ -76,20 +87,14 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       bundle, switcher в Settings modal. Seed kernels (gain/plasticity
       high для «Творец», hyst/damping high для «Аналитик»).
 
+- [ ] **Human-double tests** — synthetic user replays week-of-usage
+      end-to-end; catches integration drift unit suite misses.
+
 - [ ] **G. Video / webcam input** — `getUserMedia({video})` →
       cortical slot [19, 24) (reserved). Brightness / motion / hue / edge
       density → 5-d phases. Webcam tile в Assistant tab (~120px corner).
 
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
-
-- [ ] **Непрерывный ввод** — сделано 2026-05-25: субстрат «чувствует»
-      незакоммиченный буфер ЖИВЬЁМ — char-encoder embed(буфер) → кортекс текст-слот
-      [0,8), дебаунс 250мс, ТРАНЗИЕНТНО (без phase_memory → не всплывает в RAG,
-      коммит в память только на отправке; правки/backspace само-чинятся). Enter
-      оставили намеренно (надёжнее паузы). char-encoder получил первого живого
-      потребителя в кортексе + зреет с отправок к ST-cutover. (`feed_live_text`,
-      `_cortical_char_adapter`, `/api/input/live`.) Осталось опц.: «без enter»
-      (коммит-по-паузе) — отложено, Enter детерминированнее.
 
 - [ ] **Озвучка — wave-to-speech (НЕ TTS)** — собственный голос baddle = его волны,
       а не прикрученный диктор. **Инсайт (обсуждено 2026-05-24):** чистый формантный
@@ -122,9 +127,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
 
 - [ ] **Код** — Самоописывающийся код
-
-- [ ] **Human-double tests** — synthetic user replays week-of-usage
-      end-to-end; catches integration drift unit suite misses.
 
 - [-] **N>3 body phases expansion** — blocked: hardware. body[3]
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
