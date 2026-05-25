@@ -1139,6 +1139,19 @@ class Runtime:
                 self._cortical_channels[n_input:n_input + tw_phases.shape[0]] = (
                     tw_phases % (2 * _np_ck.pi)
                 )
+                # Body → cortex (seam #2 — two-way with cortical-tone): the
+                # physiological rhythm (breath/hr/typing) drives the reserved
+                # body channels so the cortex PERCEIVES the body. With
+                # _apply_cortical_tone (cortex coherence → body coupling K) the
+                # loop is two-way → the 3 branches (text [0,8) + body [8,11) +
+                # time) genuinely converge in the one N=64 resonator.
+                _bs, _be = self.CORTICAL_HRV_SLOTS
+                _body = _np_ck.asarray(self.loop.state.body, dtype=float)
+                _n_body = min(_be - _bs, _body.shape[0])
+                if _n_body > 0:
+                    self._cortical_channels[_bs:_bs + _n_body] = (
+                        _body[:_n_body] % (2 * _np_ck.pi)
+                    )
                 self.substrate.cortical_resonator.step(self._cortical_channels)
             except Exception:
                 pass  # don't break tick chain — resonator failure isolated
