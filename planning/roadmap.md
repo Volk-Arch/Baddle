@@ -174,3 +174,26 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [ ] **gap D char-cost note** — char `absorb` grows an SVD basis whose only live
       consumer is the live-input cortical feed. Fine (cheap); if ever simplifying,
       live-input could use cold `phase_sequence` without the growth.
+
+### Coherence / seams (2026-05-25 — «связность всех идей» audit)
+Verdict: core is REAL (integrated SDE substrate · prime-directive PE loop · projections
+= f(state) · wave→LLM is mechanistic via `substrate_llm_params(Q)`→sampling). Weak
+spots = seams between subsystems, not hollow primitives.
+- [x] **Seam #2 body↔cortex two-way** — DONE. Cortex was semi-detached (text/audio/time
+      channels, not body). Now body[3] feeds the reserved cortical channels [8,11) each
+      tick (perceive the body); with cortical-tone (cortex coherence → body K) the loop
+      is two-way → 3 branches converge in the one N=64 resonator. Live-verified.
+- [-] **Seam #1 text-resonance rides the external embedder** — `circular_similarity` runs
+      on phases that are a PROJECTION of the embedder's semantics; pure char-resonance is
+      topic-blind (measured). So «wave memory» for TEXT is semantic-similarity in phase
+      clothing. Fix = word-level self-grown encoder (already a roadmap item) OR just name
+      it semantic. Decide intent.
+- [-] **Seam #3 LLM→wave return is principled-but-slow** — by principle #5 (no magic chem
+      pushes) a chat moves the organism only via Hebbian-on-success + posteriors-on-PE +
+      goal outcomes, not per-turn reward. So casual chat barely moves the chemistry;
+      «learns YOU» = accumulated phase_memory + couplings over time. If a tighter
+      per-turn coupling is wanted, add a gentle valence/PE from reply outcome — but weigh
+      against principle #5 (Igor's call).
+- [-] **Seam #4 diffusion/subtractive paradigm = mostly aspirational** — «substrate as a
+      generative model in phase space» has ONE realized piece (subtractive cortical).
+      Decide: build the next pieces, or treat diffusion as a framing metaphor.
