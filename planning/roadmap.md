@@ -132,35 +132,11 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
 
-- [x] **Char-level encoder — ST cutover RESOLVED (2026-05-25)** → fork **B** + extended.
-      Measured: char-level recall is topic-blind (separation ~0.03 cold / ~0.04 warmed;
-      a word-wave DFT prototype was WORSE) — form, not meaning. So the semantic role
-      stays an embedder; char keeps the wave/cortex home. The semantic role moved OFF
-      the hardcoded sentence-transformer MiniLM onto a pluggable backend: `APIEmbedder`
-      (OpenAI /v1/embeddings — LM Studio's Nomic MoE 768-d, sep ~0.34), selectable via
-      BADDLE_TEXT_ENCODER=api or Settings; default boots Nomic. char got a REAL job —
-      live typing → cortical field → felt-cone pre-tuning (cortical→substrate tone:
-      engagement/openness). See docs/encoders-pipeline.md. Auto-cutover (A) killed by data.
-
 ## Architecture / integrity (2026-05-25 audit)
 
-- [x] **#1 Autonomic scaffold** — DONE. `process/autonomic.py`: a Drive registry +
-      `run_autonomic(rt)` owns the policy in ONE place (presence pause + the System-2
-      LLM arbiter: `_llm_active` + `should_defer_llm` computed once, applied via
-      `Drive.needs_llm`). Lifted the copy-pasted gate out of scout / idea_pool /
-      reflect_4f / reflect_habits (maybe_bridge keeps its own — standalone-callable).
-      Per-loop cooldowns stay (stamp-on-success). Tick readable; net −17 LOC.
-- [x] **gap A LLM arbiter** — folded into #1 (single arbitration point in run_autonomic).
-- [-] **gap B observable→influence audit** — DONE (decision). Felt-coupling is complete
-      for the fast signals: divergence + **fragility** «хрупко» → converge_K
-      (converge_reason), cortical-tone → converge/perturb, PE-interventions, goal-mood,
-      sensors (HRV/audio Path A/B). Correctly DISPLAY-ONLY: spectral/resonance +
-      attribution (analysis views), bio_rhythm/autonomic_tone (expressed projections),
-      **capacity_forecast** (about the USER; user-capacity reaction was declined — voice
-      is a separate later step, not felt-coupling). One open COUPLE candidate:
-      **long_period_observer `variance_shrink`** (baddle's OWN week-scale rigidity) →
-      gentle perturb_K (re-open) — slow-timescale sibling of fragility→converge.
-      Deferred (week-scale → not live-verifiable in a session).
+- [-] **gap B couple-candidate — `long_period_observer.variance_shrink`** → gentle perturb_K
+      (re-open): baddle's OWN week-scale rigidity, the slow-timescale sibling of
+      fragility→converge_K. Deferred (week-scale → not live-verifiable in a session).
 - [ ] **#2 runtime.py god-object** (3435 LOC) — tick block extracted (#1); further
       extract find_resonant / drafts / sensors. Cosmetic, low priority.
 - [ ] **#3 app.py → blueprints** (3179 LOC) — split routes by domain (chat / config /
@@ -179,83 +155,25 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 Verdict: core is REAL (integrated SDE substrate · prime-directive PE loop · projections
 = f(state) · wave→LLM is mechanistic via `substrate_llm_params(Q)`→sampling). Weak
 spots = seams between subsystems, not hollow primitives.
-- [x] **Seam #2 body↔cortex two-way** — DONE. Cortex was semi-detached (text/audio/time
-      channels, not body). Now body[3] feeds the reserved cortical channels [8,11) each
-      tick (perceive the body); with cortical-tone (cortex coherence → body K) the loop
-      is two-way → 3 branches converge in the one N=64 resonator. Live-verified.
 - [-] **Seam #1 text-resonance rides the external embedder** — `circular_similarity` runs
       on phases that are a PROJECTION of the embedder's semantics; pure char-resonance is
       topic-blind (measured). So «wave memory» for TEXT is semantic-similarity in phase
       clothing. Fix = word-level self-grown encoder (already a roadmap item) OR just name
       it semantic. Decide intent.
-- [x] **ROOT — user push = surprise → chem (active inference)** — DONE v1. The meta-fix
-      behind the seams (Igor: every bolt-on temptation = a missing emergent mechanism).
-      `_absorb_input_surprise`: a committed message is a FORCE — surprise = phase_proximity
-      distance of its phase sig from a running input-expectation (minimal predict-input) →
-      `perturb_chem` ∝ surprise → chemistry rattled, then resettles by own dynamics
-      (valence/balance = own ΔF). Expectation habituates (learns the «weather»). No magic
-      push (annealing; magnitude = measured surprise). Realises prime-directive
-      d(prediction, user_action) on the chem side. Live: novel→0.205, repeats→0.177→0.151.
-      **v1 caveats — now both RESOLVED:** zero-mean annealing → directional surprise→NE/ACh
-      + signed valence (V3 arc, below); one flat EMA → state-conditional predict-input (below).
-- [x] **Seam #3 conversation moves the chemistry** — addressed by the ROOT (input side).
-      The LLM-RESPONSE→wave side stays principled-slow (Hebbian/posteriors/goal-outcomes,
-      principle #5) — the response is the substrate's OWN, not a force, so it isn't
-      surprise-shoved. Per-turn reward stays OFF (would fight #5).
 - [-] **Seam #4 diffusion/subtractive paradigm = mostly aspirational** — «substrate as a
       generative model in phase space» has ONE realized piece (subtractive cortical).
       Decide: build the next pieces, or treat diffusion as a framing metaphor.
 
-### V3 «user push» directional arc — SHIPPED (2026-05-25, production)
-The ROOT's directional upgrade Igor chose («полноценно, продакшен»):
-- [x] **Chunk 1 — directional chemistry** (`core/appraisal.py`): surprise → NE(aperture)+
-      ACh(plasticity) arousal (Yu-Dayan) + signed valence = own ΔF (Friston) + Yerkes-Dodson
-      inverted-U cold-start. Replaces the v1 zero-mean annealing.
-- [x] **Chunk 2 — identity channel** (`core/stylometry.py`): stylometry (length/punct/case/
-      word-shape/lang/expressiveness) ⊕ typing CADENCE (client mean/std/CV, privacy) = the
-      «hand». form_distance (euclidean) from the habitual signature → form-surprise → running
-      unfamiliarity. char's WHO job (semantic = WHAT). char.embed alone is person-blind.
-- [x] **Chunk 3 — recognition voice**: unfamiliarity ≥ 0.2 → build_state_prefix «непривычно»
-      clause (substrate gently asks «это точно ты?» FROM felt unease) + UI chip. Live demo
-      works: habituate a hand → a different style+cadence → «◊ не узнаю почерк · это точно ты?».
-Tunable: form-surprise tops ~0.23 for a same-language hand (threshold 0.2). Future: per-profile
-identity (multi-user); arousal felt per-event (NE) like valence now is; the Friston ΔF term felt
-on a warm substrate.
-
-### State-conditional predict-input — DONE (active-inference deepening)
-The ROOT's «one flat EMA» caveat resolved. Surprise is now a prediction error computed
-under the substrate's current PRECISION (Q-factor), not against a single unconditional
-expectation:
-- [x] **Two predictors** (`runtime._absorb_input_surprise`): the slow «weather» baseline
-      (`_input_expectation`, α=0.9) + a NEW fast «current thread» (`_context_expectation`,
-      α=0.5). Both habituate; seeded together on the first input.
-- [x] **Precision weight** (`core.appraisal.precision_weighted_surprise`): `prox = focus·
-      prox_context + (1−focus)·prox_global`, focus = `q_factor` read BEFORE the arousal bump
-      (no tight one-tick feedback). Focused (high Q) → trusts the sharp local predictor → a
-      topic JUMP rattles it; cold/open (Q≈0) → falls back to the broad baseline → hard to
-      surprise. Cold-start native: «мы только познакомились → трудно удивить».
-- [x] **Felt + shown**: snapshot `input_surprise` now carries focus/prox_global/prox_context;
-      a `#surprise-chip` speaks ONLY when focused — «в одной нити · предугадал» (on-thread) vs
-      «был сосредоточен — смена темы встряхнула» (jump). Existing 4 surprise tests stay green
-      (Q=0 cold = prior behaviour). Tunable: chip thresholds (focus≥0.25, jolt>0.45 / <0.2).
-      Future: state-conditional could also key the EMA by mode/named_state, not just precision.
-
-### Push made felt — DONE (directional valence reaches the felt range)
-The «signed» half of the appraisal was invisible: peak Yerkes-Dodson valence (0.06) sat below
-the affect observability floor, so being moved pleasantly vs unpleasantly never coloured the
-substrate. The whole felt/observable chain was already wired (valence ≡ aux[0] → avatar cone
-saturation + `russell_emotion` label in the LLM prefix + `autonomous_life.russell`) — only the
-magnitude was too small. Fix = principled calibration, not a new surface:
-- [x] **Anchor** (`core.projections.RUSSELL_FELT_FLOOR` = 0.15, promoted from a literal):
-      `core.appraisal.VALENCE_YD_WEIGHT` 0.06 → **0.15**, so a push at the YD optimum (peak=1.0)
-      exactly reaches the floor → felt; overwhelm (YD<0) crosses into felt unease. A test asserts
-      the two stay linked (`VALENCE_YD_WEIGHT >= RUSSELL_FELT_FLOOR`) — single source of truth
-      without a runtime import. NOT a magic number (the AVOID-list kind) — it's coupled to the
-      observability floor.
-- [x] **Live-verified** (:5055, wave_only): an engaged conversation lifts aux[0] 0 → ~0.2
-      (russell mag 0.105 → 0.30, label «нейтрально» → «восторг»), then **plateaus — decay
-      balances the nudges, no runaway** (no acute/mood split needed). Overwhelm→negative is
-      unit-tested (`_appraise_and_apply(0.95)` → aux[0]<0); not reproducible live because text on
-      a warm context-EMA rarely exceeds surprise 0.6. 449 tests green.
-- [-] Arousal (NE) still moves little per-event (felt continuously via aperture→sampling, not
-      per-push in the biology band). Left as-is — the chosen gap was the signed valence.
+### Active-inference spine — remaining futures
+The user-push arc is SHIPPED (surprise→chem · identity «hand» · recognition voice ·
+state-conditional predict-input under precision · directional valence made felt) — detail in
+git (the V3-arc commits · ce3b318 · 8c767eb) + MEMORY. Open next steps:
+- [ ] **Per-profile identity (multi-user)** — `_identity_expectation` is one flat EMA → a 2nd
+      user = perpetual unfamiliarity. A set of known «hands» + nearest-match vs a new profile
+      («о, это [другой знакомый]» vs «незнакомец»). Extends the «это точно ты?» demo.
+- [ ] **Arousal felt per-event** — NE moves little per push (felt continuously via
+      aperture→sampling, not in the biology band); give it a per-event felt bump like valence.
+- [ ] **EMA keyed by mode/named_state** — predict-input is precision-weighted; could ALSO key
+      the expectation by discrete hidden state → P(input | mode), not just by Q.
+- [ ] **Friston ΔF felt on a warm substrate** — the −ΔF valence term is ~0 cold; verify/tune it
+      colours valence once posteriors form (toward attractor = pleasant, away = unpleasant).
