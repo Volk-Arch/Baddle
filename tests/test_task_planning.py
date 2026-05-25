@@ -130,7 +130,11 @@ def test_portfolio_at_risk_flagged():
 
 
 def test_atom_weekend_ok_uses_weekends():
-    p = plan_task_across_days(600, weekend_ok=True)
+    # Start on a Saturday so the (weekend_ok-eligible) weekend day is filled first
+    # — deterministic regardless of which weekday the suite runs on. Was flaky:
+    # from a Mon-start a short task finishes in weekdays before reaching a weekend.
+    p = plan_task_across_days(
+        600, weekend_ok=True, start_date=_dt.date(2026, 5, 23))  # 2026-05-23 = Sat
     assert any(_is_weekend(s["date"]) for s in p["sessions"])
 
 
