@@ -6388,6 +6388,23 @@ if (_chatForm) _chatForm.addEventListener('submit', _markUserActivity);
 const _chatInput = document.getElementById('chat-input');
 if (_chatInput) _chatInput.addEventListener('input', _markUserActivity);
 
+// Continuous input — the substrate «feels» the uncommitted buffer LIVE (cortical
+// text slot via the char encoder), transient (no memory until send). Debounced;
+// recomputed from the full current value so backspace self-corrects.
+let _liveInputTimer = null;
+function _sendLiveInput() {
+  _liveInputTimer = null;
+  if (!_chatInput) return;
+  fetch('/api/input/live', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ buffer: _chatInput.value || '' }),
+  }).catch(() => {});
+}
+if (_chatInput) _chatInput.addEventListener('input', () => {
+  if (_liveInputTimer) clearTimeout(_liveInputTimer);
+  _liveInputTimer = setTimeout(_sendLiveInput, 250);
+});
+
 // Spontaneous recall surface — substrate's z-score-outlier voice now
 // lands в chat-thread as a kind=spontaneous bubble (via eventBus →
 // loadChatThread refresh + /api/emissions feed). The strip-meta flashes

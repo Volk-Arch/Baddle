@@ -723,6 +723,17 @@ def api_feedback():
     return jsonify({"ok": True, "stream_size": len(rt.sensor_stream)})
 
 
+@app.route("/api/input/live", methods=["POST"])
+def api_input_live():
+    """Continuous input — the current (uncommitted) chat buffer colours the
+    cortical text slot live via the char encoder. TRANSIENT (no phase_memory) — the
+    text is committed to memory only on send, so it never self-surfaces in RAG.
+    Body: {buffer: str}. См. Runtime.feed_live_text."""
+    rt = get_runtime()
+    data = request.get_json(silent=True) or {}
+    return jsonify(rt.feed_live_text(str(data.get("buffer", ""))))
+
+
 @app.route("/api/sensor/keystroke", methods=["POST"])
 def api_sensor_keystroke():
     """Push batched keystroke events → body[2] typing_rate phase.

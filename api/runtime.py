@@ -371,6 +371,14 @@ class Runtime:
         self._cortical_text_adapter = PhaseTextAdapter(
             n_phases=8, projection_seed=42,
         )
+        # Live continuous-input adapter — the CHAR encoder (not ST) feeds the text
+        # slot [0,8) AS the user types (transient, no phase_memory). Separate
+        # instance sized to the char output_dim so it doesn't thrash the ST
+        # adapter's projection (encode_embedding rebuilds on dim mismatch). See
+        # feed_live_text + the char-encoder/continuous-input synergy.
+        self._cortical_char_adapter = PhaseTextAdapter(
+            n_phases=8, projection_seed=42, embed_dim=self.char_encoder.output_dim,
+        )
         # Audio prosody adapter — fills slot [11, 19). Caller invokes
         # Runtime.feed_audio(waveform) к update audio channels.
         from adapters.phase_audio import AudioPhaseAdapter
@@ -729,6 +737,29 @@ class Runtime:
                 arr % (2 * _np.pi)
             )
             # Remaining slot positions keep previous values (no zero-clobber)
+
+    def feed_live_text(self, buffer: str) -> dict:
+        """Continuous input — the CURRENT (uncommitted) chat buffer colours the
+        cortical text slot [0,8) LIVE as the user types, via the CHAR encoder.
+
+        TRANSIENT by design: NO phase_memory write — so the just-typed text never
+        surfaces in the LLM's RAG (it's committed to memory only on send). Computed
+        from the FULL current buffer each call, so edits / backspace self-correct
+        (the influence always reflects what's on screen now). Empty buffer → zero
+        the text slot (channel silent). The char encoder fits continuous input
+        (incremental, per-char) + grows from sends toward the eventual ST cutover."""
+        import numpy as _np
+        text = (buffer or "").strip()
+        if not text:
+            self._set_cortical_input_slot(0, 8, phases=_np.zeros(8))
+            return {"ok": True, "cleared": True}
+        try:
+            emb = self.char_encoder.embed(text)
+            phases = self._cortical_char_adapter.encode_embedding(emb)
+            self._set_cortical_input_slot(0, 8, phases=phases)
+            return {"ok": True, "phases": [round(float(p), 4) for p in phases]}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:
         """V1 audio path — waveform → cortical resonator slot [11, 19) +
