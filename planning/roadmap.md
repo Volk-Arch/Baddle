@@ -169,8 +169,6 @@ The user-push arc is SHIPPED (surprise→chem · identity «hand» · recognitio
 state-conditional predict-input under precision · directional valence made felt · multi-profile
 identity = a set of known hands) — detail in git (the V3-arc commits · ce3b318 · 8c767eb · the
 multi-profile commit · identity-persistence commit) + MEMORY. Open next steps:
-- [ ] **Arousal felt per-event** — NE moves little per push (felt continuously via
-      aperture→sampling, not in the biology band); give it a per-event felt bump like valence.
 - [ ] **EMA keyed by mode/named_state** — predict-input is precision-weighted; could ALSO key
       the expectation by discrete hidden state → P(input | mode), not just by Q.
 - [ ] **Friston ΔF felt on a warm substrate** — the −ΔF valence term is ~0 cold; verify/tune it

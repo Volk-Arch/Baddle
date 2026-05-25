@@ -25,8 +25,12 @@ from __future__ import annotations
 
 # Structural couplings — auto-calibratable, NOT per-event magic (same status as
 # σ / γ / converge_K). Surprise ∈ [0, 1].
-AROUSAL_NE: float = 0.08        # NE (aperture) gain per unit surprise
-AROUSAL_ACH: float = 0.04       # ACh (plasticity) learning-gate gain
+# NE gain anchored to the affect floor like valence: russell arousal = (chem[2]−0.5)·2,
+# so a JOLT (surprise ≈ 0.6) reaches RUSSELL_FELT_FLOOR (0.15) when 2·NE·0.6 = 0.15 →
+# NE ≈ 0.125. A clear jolt is felt at once (a startle); typical text (surprise ~0.1–0.35)
+# still accumulates rather than spiking — arousal is tonic-by-build, phasic on a real jolt.
+AROUSAL_NE: float = 0.125       # NE (aperture) gain per unit surprise
+AROUSAL_ACH: float = 0.06       # ACh (plasticity) learning-gate gain (~half NE)
 VALENCE_DF_WEIGHT: float = 0.5  # weight on -ΔF (Friston preference)
 # Anchored to the affect observability floor (core.projections.RUSSELL_FELT_FLOOR
 # = 0.15): a push at the Yerkes-Dodson optimum (peak = 1.0) yields valence = this

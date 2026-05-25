@@ -23,6 +23,13 @@ def test_arousal_scales_with_surprise():
     assert ne > ach > 0                                 # NE leads, ACh smaller
 
 
+def test_jolt_arousal_reaches_felt_floor():
+    # A clear jolt (surprise ≈ 0.6) lifts russell arousal = (chem[2]−0.5)·2 = 2·NE·s
+    # to the observability floor → felt at once (the startle), mirroring valence.
+    ne, _ = arousal_offsets(0.6)
+    assert 2.0 * ne >= RUSSELL_FELT_FLOOR
+
+
 def test_valence_cold_start_is_yerkes_dodson():
     # delta_f = 0 (cold substrate) → valence is the Yerkes-Dodson term only.
     assert appraise_valence(0.3, 0.0) > 0               # moderate surprise → engaged
