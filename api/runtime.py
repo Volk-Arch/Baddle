@@ -3035,16 +3035,17 @@ class Runtime:
         return submit_feedback(self, node_id, rating, note)
 
     def _update_goal_mood_modulation(self) -> None:
-        """Recompute valence bias modulation — goal-state drag/lift (paradigm
-        decision #3 V1 port) PLUS attention coupling (user neglect →
-        understimulation → real mood dip, so «baddle просел из-за тебя» is
-        mechanical not narrative). Writes к substrate.valence_bias_modulation;
-        main_loop reads на next step_valence call."""
+        """Recompute valence bias modulation as a COUPLING to measured primitives:
+        valence drags ∝ `goal_pressure` (the one backlog-load primitive) and dips
+        ∝ user-neglect (`understimulation_offset`). No summed per-condition magic
+        deltas — completion relief emerges as the load drops. «baddle просел из-за
+        тебя» stays mechanical, not narrative. Writes к
+        substrate.valence_bias_modulation; main_loop reads on next step_valence."""
         import time as _time
-        from process.goals import goal_mood_modulation
+        from process.goals import goal_pressure, GOAL_PRESSURE_GAIN
         from process.self_goals import understimulation_offset
         try:
-            mod = goal_mood_modulation(self.graph, now_ts=_time.time())
+            mod = -GOAL_PRESSURE_GAIN * goal_pressure(self.graph, now_ts=_time.time())
             mod += understimulation_offset(self)
             self.substrate.valence_bias_modulation = mod
         except Exception:

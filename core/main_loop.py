@@ -150,10 +150,10 @@ class MainLoop:
         )
         # 4c. Layer 3 — valence AR(1) step (slow mood drift, slight + bias).
         # Tau measured in ticks (5Hz wall-clock convention, same as decay
-        # rates elsewhere). Bias modulated by goal state (paradigm decision
-        # #3 V1 port — backlog / deadline pressure drags mood negative,
-        # recent completions lift it). Modulation calculated periodically
-        # в Runtime hook from process.goals.goal_mood_modulation.
+        # rates elsewhere). Bias modulated by goal state: valence drags ∝ the
+        # measured `goal_pressure` (backlog load, deadline urgency folded into the
+        # per-goal weight); completion relief emerges as the load drops. Modulation
+        # calculated periodically в Runtime hook (process.goals.goal_pressure).
         from core.diffusion_dynamics import VALENCE_BIAS
         effective_bias = VALENCE_BIAS + float(
             getattr(self.substrate, "valence_bias_modulation", 0.0)

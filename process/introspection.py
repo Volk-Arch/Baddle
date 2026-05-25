@@ -394,9 +394,9 @@ def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
 # ── Day journal — substrate's «дни не вышли» end-of-day reflection ─────────
 
 # Evening window — fires once per local day. The evening briefing recaps EVERY
-# day (good and bad), tone shaped by the day's mood. (The good-day valence LIFT
-# still comes from process/goals.maybe_end_of_day_satisfaction — a mood mechanic,
-# complementary to this reflection.)
+# day (good and bad), tone shaped by the day's mood. (The good-day mood EMERGES from
+# the day's completions — outcome posteriors + a dropping goal_pressure — not a bolted-on
+# absorb; maybe_end_of_day_satisfaction is just a once-per-day marker event now.)
 _EVENING_START_HOUR = 21
 _EVENING_END_HOUR = 24
 # valence_mean below this = the day went into the minus. Layer 3 carries a +0.1

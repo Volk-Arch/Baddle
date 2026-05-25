@@ -140,10 +140,11 @@ structural gain), NOT `if metric > threshold: param += delta`. Such hardcoded co
 nudges are a «slice» of a primitive we never found. Audit caught (fix top-down):
 - [x] **cortical_tone** — was `if dR>0.012: converge_K(0.02) / perturb_K(0.02)` + cooldown
       → now CONTINUOUS signed coupling `ΔK = k_gain·dR` (self-extinguishing, no threshold).
-- [ ] **goal_mood_modulation + end_of_day_satisfaction** (`process/goals.py:513-528,577-586`)
-      — a pile of summed hardcoded valence deltas (−0.04 backlog · −0.02 deadline · 0.005
-      completion) + threshold-gated `absorb(0.6)`. Collapse to ONE measured «backlog pressure»
-      coupling (and let the day-satisfaction fall out of accumulated outcome, not a threshold).
+- [x] **goal_mood_modulation + end_of_day_satisfaction** — DONE. `goal_mood_modulation` (summed
+      −0.04/−0.02/0.005 deltas) → `goal_pressure(graph)∈[0,1]` (one measured backlog load,
+      deadline urgency folded into the per-goal weight) coupled by `GOAL_PRESSURE_GAIN`;
+      completion relief emerges as the load drops. `end_of_day_satisfaction`'s `absorb(0.6)`
+      removed (now a once-per-day marker event; the mood lift emerges from completions).
 - [ ] **response magnitudes** — `converge_K(0.06/0.1)` · `perturb_K(0.1/0.2)` · reward
       `absorb(0.65/0.6)`: the TRIGGERS are emergent (PE / coherence-history / outcome) but the
       RESPONSE size is a fixed constant; scale magnitude from the driving primitive (PE /
