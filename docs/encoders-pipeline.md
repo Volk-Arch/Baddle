@@ -88,9 +88,15 @@ ours; the meaning of text is perceived — like sound or a heartbeat.
 **Measured (2026-05-25) — the wave channel adds nothing over cosine FOR TEXT.** On an ingested
 corpus, `_wave_resonance_lines` (circular_similarity on the 8-d phase projection) and
 `graph.retrieve_similar` (cosine on the full embedding) returned the SAME top result on 4/4
-queries — only the less-relevant mid-ranks reorder (8-d projection noise). Both run in chat and
-both feed the LLM, so a grounded answer can't be credited to «resonance» over RAG: for text it's
-one semantic signal in two clothes.
+queries — but that was COARSE (4 far-apart topics, trivially separable even in 8-d). Both run in
+chat and both feed the LLM, so a grounded answer can't be credited to «resonance» over RAG.
+
+**But 8-d is NOT a faithful 768→8 compression (measured at scale).** On a real 260-sentence corpus,
+nearest-neighbour agreement between 8-d-phase circular_similarity and full-dim cosine is only
+~20% at N=10 → ~10% at N≥100 (random baseline 1/(N−1): ~1% at N=100). So 8-d phase keeps a COARSE
+topic signal (≈10× above chance) but loses the embedder's FINE structure (magnitude dropped + a
+random 384/768→8 projection — Johnson-Lindenstrauss only preserves ~tens of points at 8-d). It's a
+cheap coarse topical hash, not a victory; the full-dim cosine RAG does the real text retrieval.
 
 **Conversely (measured 2026-05-25) — on NON-text phases the wave path does what cosine CANNOT:**
 (1) those snapshots carry NO embedding → cosine is structurally N/A; phase_memory is the only
@@ -98,6 +104,8 @@ recall. (2) `circular_similarity` recalls by RHYTHM on pure phases (query noisy 
 calm@morning 0.998 · aroused@morning 0.39 · calm@evening 0.02 — no embedder anywhere). (3)
 `phase_proximity` captures TIME: A vs A+π (opposite moment) → circular_similarity =+1.0 («identical»,
 FOOLED) but phase_proximity =−1.0 («opposite», CORRECT) — a temporal/phase structure semantics has
-no analog for. **Verdict: wave ≈ cosine for TEXT (semantics in phase clothing), wave > cosine for
-body/timewave/audio (native rhythm + time).** The wave organism is real where it's native; for text
-it's the embedder's meaning, honestly named.
+no analog for. **Verdict: for TEXT the 8-d wave is a COARSE topic-hash of the embedder's meaning
+(≈cosine only when topics are few/far; ~10–20% NN fidelity at scale) — the full-dim cosine RAG does
+the real text retrieval. For body/timewave/audio the wave path is genuinely native (rhythm + time,
+no cosine analog).** The wave organism is real where it's native; for text it's a lossy echo of the
+embedder's meaning, honestly named.
