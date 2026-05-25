@@ -84,3 +84,11 @@ semantics was measured topic-blind, ≈0.03; a word-level encoder is the only pa
 text-meaning, and it's unbuilt). **Name it precisely:** not «the substrate's own memory of
 MEANING», but «the substrate's resonant memory, *addressed by* perceived meaning». The wave is
 ours; the meaning of text is perceived — like sound or a heartbeat.
+
+**Measured (2026-05-25) — the wave channel adds nothing over cosine FOR TEXT.** On an ingested
+corpus, `_wave_resonance_lines` (circular_similarity on the 8-d phase projection) and
+`graph.retrieve_similar` (cosine on the full embedding) returned the SAME top result on 4/4
+queries — only the less-relevant mid-ranks reorder (8-d projection noise). Both run in chat and
+both feed the LLM, so a grounded answer can't be credited to «resonance» over RAG: for text it's
+one semantic signal in two clothes. The wave path earns its keep on NON-text phases
+(body/timewave/audio — substrate-native, not embedder-projected) + the Hopfield store dynamics.
