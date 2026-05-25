@@ -201,6 +201,15 @@ class Runtime:
         self._last_cortical_tone_ts: float = 0.0
         self._cortical_tone_cooldown: float = 2.0
         self._last_cortical_tone: dict | None = None
+        # User push = vector, not goal (autonomy-framing). A committed message is
+        # a FORCE: surprise vs a running input-expectation (minimal predict-input)
+        # drives a perturb_chem shove ∝ surprise — the chemistry gets rattled by
+        # how much the input violated expectation, then resettles by its own
+        # dynamics. The expectation habituates → learns the user's «weather».
+        self._input_expectation = None      # circular-EMA of input phase sigs
+        self._last_input_surprise: dict | None = None
+        self._input_surprise_coupling: float = 0.08  # max shove ≈ stuck-anneal std
+        self._input_expectation_alpha: float = 0.9   # habituation rate (slow)
         # Semantic embedder — pluggable, selected by BADDLE_TEXT_ENCODER env
         # (st|api|char). Default ST (sentence-transformer) keeps tests offline +
         # deterministic. See docs/encoders-pipeline.md.
@@ -848,6 +857,67 @@ class Runtime:
         }
         try:
             self._emit_event("cortical_tone", dict(self._last_cortical_tone))
+        except Exception:
+            pass
+
+    def _absorb_input_surprise(self, text: str) -> None:
+        """User push = a FORCE on the chemistry, not the substrate's goal.
+
+        A committed message is perceived as its phase signature; SURPRISE = how
+        far that is from the substrate's running input-expectation (a minimal
+        predict-input: circular-EMA of recent inputs). Surprise drives a one-shot
+        `perturb_chem` shove ∝ surprise — the chemistry gets RATTLED in
+        proportion to how much the input violated expectation; then it resettles
+        by its own dynamics (valence/balance emerge — own ΔF, «against its
+        will»). The expectation habituates toward the input → a familiar user
+        stops rattling it (it learns the user's «weather»). No magic chem push,
+        no semantic mapping: the force is annealing (perturb_chem, zero-mean),
+        its MAGNITUDE the measured surprise — the prime directive's
+        `d(prediction, user_action)` realised on the chem side."""
+        import numpy as _np
+        text = (text or "").strip()
+        if not text:
+            return
+        try:
+            phases = _np.asarray(
+                self._cortical_text_adapter.encode(text, self.text_encoder),
+                dtype=float,
+            ) % (2 * _np.pi)
+        except Exception:
+            return
+        if phases.size == 0:
+            return
+        # phase_proximity = mean(cos(Δ)) ∈ [-1,1] = per-channel CLOSENESS (NOT
+        # circular_similarity, which is shift-invariant — uniform Δ reads as 1).
+        from core.phase_memory import phase_proximity
+        exp = self._input_expectation
+        if exp is None or getattr(exp, "shape", None) != phases.shape:
+            surprise = 0.0  # first input — nothing to be surprised against yet
+        else:
+            prox = float(phase_proximity(phases, exp))  # +1 coincide, -1 opposite
+            surprise = max(0.0, min(1.0, (1.0 - prox) / 2.0))
+        mag = self._input_surprise_coupling * surprise
+        if mag > 1e-4:
+            try:
+                from core.diffusion_dynamics import perturb_chem
+                perturb_chem(self.loop.state, magnitude=mag)
+            except Exception:
+                pass
+        # Habituate — circular-EMA the expectation toward this input.
+        a = self._input_expectation_alpha
+        if exp is None or getattr(exp, "shape", None) != phases.shape:
+            self._input_expectation = phases.copy()
+        else:
+            c = a * _np.cos(exp) + (1 - a) * _np.cos(phases)
+            s = a * _np.sin(exp) + (1 - a) * _np.sin(phases)
+            self._input_expectation = _np.arctan2(s, c) % (2 * _np.pi)
+        self._last_input_surprise = {
+            "surprise": round(float(surprise), 3),
+            "magnitude": round(float(mag), 4),
+            "ts": float(self.loop.ts),
+        }
+        try:
+            self._emit_event("input_surprise", dict(self._last_input_surprise))
         except Exception:
             pass
 
@@ -2870,6 +2940,9 @@ class Runtime:
         # Substrate absorbs user text → char_encoder grows over time
         if text:
             self.char_encoder.absorb(text)
+            # User push = a force: surprise vs expectation rattles the chemistry
+            # (perturb_chem ∝ surprise), then it resettles by its own dynamics.
+            self._absorb_input_surprise(text)
         result = execute(
             self, text, wave_only=wave_only,
             session_id=session_id,
@@ -3410,6 +3483,8 @@ class Runtime:
         snap["fragility"] = getattr(self, "_fragility_latest", None)
         # Live-typing tone (cortical→substrate) — the input influence chip reads this.
         snap["cortical_tone"] = getattr(self, "_last_cortical_tone", None)
+        # User push (input surprise) — the conversation's force on the chemistry.
+        snap["input_surprise"] = getattr(self, "_last_input_surprise", None)
         return snap
 
 
