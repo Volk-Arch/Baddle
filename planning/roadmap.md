@@ -132,19 +132,45 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
 
-- [-] **Char-level encoder ST cutover** — primitive shipped (`core/char_encoder.py`);
-      char now ALSO has a live home in the cortex (continuous input, 2026-05-25).
-      «Cutover» = re-embed query + ALL graph nodes ST→char (32-d ≠ 384-d, can't mix;
-      consumers: node.embedding gen runtime.py:3195/3219, RAG llm_gateway:635,
-      app.py:104) — a migration, not a flag. **Развилка (Igor 2026-05-25, не решена):**
-      • **A — само-разрешающийся авто-cutover** (если самодостаточность = выкинуть
-        внешнюю ST-модель — твёрдая цель): периодически мерить rank-corr ST↔char
-        (расширить `validate_resonance`); char перерос порог → система сама
-        переключает эмбеддинги + переэмбеддит узлы, ST → dormant. Пункт растворяется
-        в встроенном созревании (ложится на «no needs-data phase»,
-        feedback_auto_calibration_pattern). Минус: реальная сборка (миграция).
-      • **B — снять пункт как комплементарность** (если ST в RAG ок): ST = семантический
-        ретривер (RAG), char = волновая область (кортекс/непрерывный ввод — уже его
-        дом). Не дублируют → cutover не нужен, пункт убрать. Минус: остаётся внешняя
-        NN-зависимость.
-      Лин: A по духу (раздаваемый self-contained организм), B — честное «снять сейчас».
+- [x] **Char-level encoder — ST cutover RESOLVED (2026-05-25)** → fork **B** + extended.
+      Measured: char-level recall is topic-blind (separation ~0.03 cold / ~0.04 warmed;
+      a word-wave DFT prototype was WORSE) — form, not meaning. So the semantic role
+      stays an embedder; char keeps the wave/cortex home. The semantic role moved OFF
+      the hardcoded sentence-transformer MiniLM onto a pluggable backend: `APIEmbedder`
+      (OpenAI /v1/embeddings — LM Studio's Nomic MoE 768-d, sep ~0.34), selectable via
+      BADDLE_TEXT_ENCODER=api or Settings; default boots Nomic. char got a REAL job —
+      live typing → cortical field → felt-cone pre-tuning (cortical→substrate tone:
+      engagement/openness). See docs/encoders-pipeline.md. Auto-cutover (A) killed by data.
+
+## Architecture / integrity (2026-05-25 audit)
+
+- [x] **#1 Autonomic scaffold** — DONE. `process/autonomic.py`: a Drive registry +
+      `run_autonomic(rt)` owns the policy in ONE place (presence pause + the System-2
+      LLM arbiter: `_llm_active` + `should_defer_llm` computed once, applied via
+      `Drive.needs_llm`). Lifted the copy-pasted gate out of scout / idea_pool /
+      reflect_4f / reflect_habits (maybe_bridge keeps its own — standalone-callable).
+      Per-loop cooldowns stay (stamp-on-success). Tick readable; net −17 LOC.
+- [x] **gap A LLM arbiter** — folded into #1 (single arbitration point in run_autonomic).
+- [-] **gap B observable→influence audit** — DONE (decision). Felt-coupling is complete
+      for the fast signals: divergence + **fragility** «хрупко» → converge_K
+      (converge_reason), cortical-tone → converge/perturb, PE-interventions, goal-mood,
+      sensors (HRV/audio Path A/B). Correctly DISPLAY-ONLY: spectral/resonance +
+      attribution (analysis views), bio_rhythm/autonomic_tone (expressed projections),
+      **capacity_forecast** (about the USER; user-capacity reaction was declined — voice
+      is a separate later step, not felt-coupling). One open COUPLE candidate:
+      **long_period_observer `variance_shrink`** (baddle's OWN week-scale rigidity) →
+      gentle perturb_K (re-open) — slow-timescale sibling of fragility→converge.
+      Deferred (week-scale → not live-verifiable in a session).
+- [ ] **#2 runtime.py god-object** (3435 LOC) — tick block extracted (#1); further
+      extract find_resonant / drafts / sensors. Cosmetic, low priority.
+- [ ] **#3 app.py → blueprints** (3179 LOC) — split routes by domain (chat / config /
+      sensors / tasks / wave). Mechanical, low risk.
+- [ ] **#4 snapshot bolt-ons → DOMAINS** — `runtime.state_snapshot` appends
+      capacity_forecast / fragility / cortical_tone after the DOMAINS walk; move them
+      into the registry so DOMAINS stays the single source.
+- [ ] **gap C embedder health + fallback** — APIEmbedder returns zeros on failure
+      (RAG/wave silently degrade). Add an «embedder offline» signal + auto-fallback to
+      char when the API is unreachable.
+- [ ] **gap D char-cost note** — char `absorb` grows an SVD basis whose only live
+      consumer is the live-input cortical feed. Fine (cheap); if ever simplifying,
+      live-input could use cold `phase_sequence` without the growth.
