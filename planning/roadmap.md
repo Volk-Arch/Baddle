@@ -132,7 +132,19 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
 
-- [-] **Char-level encoder ST cutover** — primitive shipped (`core/char_encoder.py`).
-      Cutover gated на substrate's accumulated corpus: rank-correlation > 0.7
-      vs ST on probe set (tens of thousands chars от daily use). Then `git rm`
-      ST, switch consumers к `rt.char_encoder.embed()` per direct-rewrite rule. char_encoder cos-similarity rank-correlates с ST > 0.7 на probe set.
+- [-] **Char-level encoder ST cutover** — primitive shipped (`core/char_encoder.py`);
+      char now ALSO has a live home in the cortex (continuous input, 2026-05-25).
+      «Cutover» = re-embed query + ALL graph nodes ST→char (32-d ≠ 384-d, can't mix;
+      consumers: node.embedding gen runtime.py:3195/3219, RAG llm_gateway:635,
+      app.py:104) — a migration, not a flag. **Развилка (Igor 2026-05-25, не решена):**
+      • **A — само-разрешающийся авто-cutover** (если самодостаточность = выкинуть
+        внешнюю ST-модель — твёрдая цель): периодически мерить rank-corr ST↔char
+        (расширить `validate_resonance`); char перерос порог → система сама
+        переключает эмбеддинги + переэмбеддит узлы, ST → dormant. Пункт растворяется
+        в встроенном созревании (ложится на «no needs-data phase»,
+        feedback_auto_calibration_pattern). Минус: реальная сборка (миграция).
+      • **B — снять пункт как комплементарность** (если ST в RAG ок): ST = семантический
+        ретривер (RAG), char = волновая область (кортекс/непрерывный ввод — уже его
+        дом). Не дублируют → cutover не нужен, пункт убрать. Минус: остаётся внешняя
+        NN-зависимость.
+      Лин: A по духу (раздаваемый self-contained организм), B — честное «снять сейчас».
