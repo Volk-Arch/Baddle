@@ -192,14 +192,16 @@ class Runtime:
         # the autonomous DMN's LLM hooks pause so the single LLM worker serves
         # the chat (the DMN runs at rest). 0 disables the gate.
         self._user_present_window_seconds: float = 90.0
-        # Live-typing tone — the cortical field's response to the in-progress
-        # chat buffer pre-tunes the felt cone (converge=engagement /
-        # diverge=openness). Flag set by feed_live_text; event-based + cooldown
-        # so K never drifts; _last_cortical_tone is the observable for the chip.
+        # Live-typing tone — the cortical field's response to the in-progress chat
+        # buffer pre-tunes the felt cone (converge=engagement / diverge=openness).
+        # CONTINUOUS coupling: ΔK = k_gain · dR (signed, ∝ the measured coherence
+        # drift) — self-extinguishing, no threshold / cooldown / fixed delta.
+        # `_cortical_tone_coh_ema` defines dR (drift vs the field's own recent mean).
         self._live_typing_active: bool = False
         self._cortical_tone_coh_ema: float = 0.0
-        self._last_cortical_tone_ts: float = 0.0
-        self._cortical_tone_cooldown: float = 2.0
+        self._cortical_tone_ema_rate: float = 0.15   # EMA rate for the drift baseline
+        self._cortical_tone_k_gain: float = 0.1      # structural coupling gain (∝ dR)
+        self._cortical_tone_show_eps: float = 0.005  # display-only: chip label gate
         self._last_cortical_tone: dict | None = None
         # User push = vector, not goal (autonomy-framing). A committed message is
         # a FORCE: surprise vs a running input-expectation (minimal predict-input)
@@ -861,14 +863,17 @@ class Runtime:
     def _apply_cortical_tone(self) -> None:
         """Live typing pre-tunes the felt cone (cortical → substrate tone).
 
-        While the user is actively typing, the cortical field's response to the
-        in-progress buffer biases the substrate's OWN convergence↔divergence
-        cone: a topic that 'clicks' (cortical coherence rising) leans toward
-        CONVERGENCE (engagement); a scattered / novel field leans toward
-        DIVERGENCE (openness). Routed through the existing gentle K levers
-        (converge_K / perturb_K — same ones fragility / novelty use), event-based
-        with a cooldown + tiny magnitude so K never drifts. _last_cortical_tone
-        is the observable the input chip reads."""
+        While the user types, the cortical field's coherence DRIFT couples into the
+        substrate's OWN convergence↔divergence cone every tick — a topic that
+        'clicks' (coherence rising vs its own recent mean) leans toward CONVERGENCE
+        (engagement); a scattering field leans toward DIVERGENCE (openness). The
+        coupling is CONTINUOUS and signed: ΔK = k_gain · dR — proportional to the
+        MEASURED drift, so it self-extinguishes as dR→0 and rises/falls cancel (K
+        never ratchets). No threshold, no cooldown, no fixed delta — the appraisal
+        pattern (response ∝ a measured primitive). converge_K takes a signed
+        magnitude (negative = uniform loosen), so one call spans both directions.
+        _last_cortical_tone is the observable the chip reads (sign of the drift,
+        gated by a DISPLAY-only epsilon — no state mutation hangs on it)."""
         import time as _t
         if not self._live_typing_active or not self._user_present():
             return
@@ -879,31 +884,21 @@ class Runtime:
         except Exception:
             return
         prev = self._cortical_tone_coh_ema or R
-        self._cortical_tone_coh_ema = 0.85 * prev + 0.15 * R
-        dR = R - prev  # coherence rising = the field is settling on your text
-        now = _t.time()
-        if now - self._last_cortical_tone_ts < self._cortical_tone_cooldown:
+        a = self._cortical_tone_ema_rate
+        self._cortical_tone_coh_ema = (1.0 - a) * prev + a * R
+        dR = R - prev  # coherence rising vs the field's OWN recent mean
+        # Continuous signed coupling into the cone (k_gain · dR). Absolute coherence
+        # is always low on a 64-unit field, so it's the DRIFT that carries the tone.
+        self.substrate.phase_dynamics.converge_K(self._cortical_tone_k_gain * dR)
+        # Observable for the chip — sign of the drift, shown only when notable.
+        if abs(dR) < self._cortical_tone_show_eps:
             return
-        mag = 0.02
-        effect = None
-        # Relative to the field's OWN drift (absolute coherence is always low on
-        # a 64-unit field): your text making it COHERE = the topic clicking
-        # (engagement → converge); SCATTER = novel / unsettled (openness → diverge).
-        if dR > 0.012:
-            self.substrate.phase_dynamics.converge_K(mag)
-            effect = "engagement"
-        elif dR < -0.012:
-            self.substrate.phase_dynamics.perturb_K(mag)
-            effect = "openness"
-        if effect is None:
-            return
-        self._last_cortical_tone_ts = now
         self._last_cortical_tone = {
-            "effect": effect,
-            "magnitude": round(mag, 3),
+            "effect": "engagement" if dR > 0 else "openness",
+            "magnitude": round(abs(self._cortical_tone_k_gain * dR), 4),
             "coherence": round(R, 3),
             "distinctness": round(D, 3),
-            "ts": now,
+            "ts": _t.time(),
         }
         try:
             self._emit_event("cortical_tone", dict(self._last_cortical_tone))

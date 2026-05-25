@@ -134,6 +134,23 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 ## Architecture / integrity (2026-05-25 audit)
 
+### Primitive-integrity fixes — «no magic-number triggers» (audit 2026-05-25)
+Core principle: behaviour EMERGES from primitives (response ∝ a MEASURED primitive ×
+structural gain), NOT `if metric > threshold: param += delta`. Such hardcoded conditional
+nudges are a «slice» of a primitive we never found. Audit caught (fix top-down):
+- [x] **cortical_tone** — was `if dR>0.012: converge_K(0.02) / perturb_K(0.02)` + cooldown
+      → now CONTINUOUS signed coupling `ΔK = k_gain·dR` (self-extinguishing, no threshold).
+- [ ] **goal_mood_modulation + end_of_day_satisfaction** (`process/goals.py:513-528,577-586`)
+      — a pile of summed hardcoded valence deltas (−0.04 backlog · −0.02 deadline · 0.005
+      completion) + threshold-gated `absorb(0.6)`. Collapse to ONE measured «backlog pressure»
+      coupling (and let the day-satisfaction fall out of accumulated outcome, not a threshold).
+- [ ] **response magnitudes** — `converge_K(0.06/0.1)` · `perturb_K(0.1/0.2)` · reward
+      `absorb(0.65/0.6)`: the TRIGGERS are emergent (PE / coherence-history / outcome) but the
+      RESPONSE size is a fixed constant; scale magnitude from the driving primitive (PE /
+      urgency / drive / prediction-error size). Borderline: `self_goals` understim envelope.
+Exemplar to copy: `core/appraisal.py` (all ∝ surprise, anchored to `RUSSELL_FELT_FLOOR`).
+
+
 - [-] **gap B couple-candidate — `long_period_observer.variance_shrink`** → gentle perturb_K
       (re-open): baddle's OWN week-scale rigidity, the slow-timescale sibling of
       fragility→converge_K. Deferred (week-scale → not live-verifiable in a session).
@@ -163,13 +180,3 @@ spots = seams between subsystems, not hollow primitives.
 - [-] **Seam #4 diffusion/subtractive paradigm = mostly aspirational** — «substrate as a
       generative model in phase space» has ONE realized piece (subtractive cortical).
       Decide: build the next pieces, or treat diffusion as a framing metaphor.
-
-### Active-inference spine — remaining futures
-The user-push arc is SHIPPED (surprise→chem · identity «hand» · recognition voice ·
-state-conditional predict-input under precision · directional valence made felt · multi-profile
-identity = a set of known hands) — detail in git (the V3-arc commits · ce3b318 · 8c767eb · the
-multi-profile commit · identity-persistence commit) + MEMORY. Open next steps:
-- [ ] **EMA keyed by mode/named_state** — predict-input is precision-weighted; could ALSO key
-      the expectation by discrete hidden state → P(input | mode), not just by Q.
-- [ ] **Friston ΔF felt on a warm substrate** — the −ΔF valence term is ~0 cold; verify/tune it
-      colours valence once posteriors form (toward attractor = pleasant, away = unpleasant).
