@@ -2706,6 +2706,7 @@ class Runtime:
         self, text: str, source: str = "book", max_sentences: int = 500,
         ticks_per_fragment: int = 1,
         hebbian_boost_lr: float = 0.005,
+        node_type: str = "book_text",
     ) -> list[int]:
         """V1-style text↔wave ingestion. Each sentence is a phase rhythm
         presented к substrate alongside the current time wave.
@@ -2733,6 +2734,10 @@ class Runtime:
             ticks_per_fragment: substrate ticks between fragments (≥0). Default 1.
             hebbian_boost_lr: extra Hebbian learning rate applied per fragment
                 (on top of the normal in-tick lr). 0 disables boost.
+            node_type: graph node type for the fragments. Default "book_text" (a
+                KNOWN fork-source). Pass `analogy.SELF_CORPUS_NODE_TYPE` for the
+                substrate's own physics corpus → excluded from `find_tuning_forks`
+                (no physics→physics bridging) but still in RAG.
 
         Returns new graph node ids.
         """
@@ -2754,10 +2759,12 @@ class Runtime:
         new_ids: list[int] = []
 
         for idx, sentence in enumerate(sentences):
-            # 1. Semantic memory node
+            # 1. Semantic memory node. node_type defaults to "book_text" (a KNOWN
+            # fork-source); pass SELF_CORPUS_NODE_TYPE for the self-physics corpus so
+            # is_known_node excludes it from the analogy forks (still RAG-retrievable).
             nid = self.text_encoder.to_graph_node(
                 self.graph, sentence,
-                node_type="book_text", topic="book", confidence=0.6,
+                node_type=node_type, topic="book", confidence=0.6,
                 extras={
                     "source": source,
                     "sentence_idx": idx,

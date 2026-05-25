@@ -41,15 +41,12 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [-] **Self-ingest (short note)** — run the project's curated physics docs through `ingest_book`
-      under a DISTINCT `node_type` (NOT `book_text` — that one IS in `KNOWN_NODE_TYPES`, a legit
-      fork-source, so naive ingest would make the камертон bridge physics→physics). The ONE real
-      change: give `ingest_book` a `node_type` param (default `book_text`) + ingest the self-corpus
-      as e.g. `self_physics` (∉ `KNOWN_NODE_TYPES`) → `is_known_node`=False → out of the forks, but
-      still in RAG (`retrieve_similar` takes all types by default). RAG self-explanation («что ты»)
-      then works as-is; optional auto-on-first-boot. Igor runs the docs himself when wanted. Full
-      vision (transmission / handoff / IP-boundary / cold-start bootstrap) → memory
-      `project_self_ingest_vision`.
+- [-] **Self-ingest** — ENABLER DONE: `ingest_book(node_type=…)` + `analogy.SELF_CORPUS_NODE_TYPE`
+      («self_physics» ∉ `KNOWN_NODE_TYPES` → out of the камертон forks, still in RAG). So a physics
+      corpus can now be ingested without polluting the analogy forks (physics→physics). Remaining =
+      CONTENT only: which curated physics docs + optional auto-on-first-boot — Igor runs them through
+      when wanted. RAG self-explanation («что ты») works as-is. Full vision (transmission / handoff /
+      IP-boundary / cold-start bootstrap) → memory `project_self_ingest_vision`.
 
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
