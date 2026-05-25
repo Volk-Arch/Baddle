@@ -1106,6 +1106,21 @@ class Runtime:
             "wall_ts": float(_time.time()),   # wall-clock for date/time memory search
         }
 
+    def _state_phase_signature(self) -> "np.ndarray":
+        """The substrate's felt MOMENT as PHASES — body rhythm ⊕ affect (valence,
+        arousal), so state-resonance recall can use native `phase_proximity` («what
+        surfaced when I felt like NOW») instead of a felt-dict distance. body[0..2]
+        are already oscillator phases; valence (aux[0]∈[-1,1]) and arousal
+        (chem[2] around 0.5) are mapped to [0,2π]. 5-d; affect weighted higher at
+        match time. Same space store↔query (both call this)."""
+        import numpy as _np
+        st = self.loop.state
+        val = max(-1.0, min(1.0, float(st.aux[0])))
+        aro = max(-1.0, min(1.0, (float(st.chem[2]) - 0.5) * 2.0))
+        body = _np.asarray(st.body, dtype=float)[:3]
+        affect = _np.array([(val + 1.0) * _np.pi, (aro + 1.0) * _np.pi])
+        return _np.concatenate([body, affect]) % (2 * _np.pi)
+
     def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:
         """V1 audio path — waveform → cortical resonator slot [11, 19) +
         gentle body blend + optional phase_memory snapshot.

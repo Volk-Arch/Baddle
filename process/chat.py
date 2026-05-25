@@ -71,10 +71,16 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
     adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
     # Felt MOMENT of this message — bound to each snapshot so a later recall carries
     # «this came up when I felt X» (V1 episodic). Same stamp for all of one message.
+    # felt = dict (display + date/time filter); state_phases = the moment as PHASES
+    # (body ⊕ affect) for native phase_proximity state-resonance.
     try:
         felt = rt._felt_stamp()
     except Exception:
         felt = None
+    try:
+        state_phases = [float(p) for p in rt._state_phase_signature()]
+    except Exception:
+        state_phases = None
     for sentence in sentences:
         try:
             text_phases = adapter.encode(sentence, rt.text_encoder)
@@ -92,7 +98,8 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
                     "text": sentence[:300],
                     "source": source,
                     "kind": "sentence",
-                    "felt": felt,   # the moment's state (episodic binding)
+                    "felt": felt,                 # the moment's state (display + time)
+                    "state_phases": state_phases,  # the moment as phases (resonance)
                 },
             )
         except Exception:

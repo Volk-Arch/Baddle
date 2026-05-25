@@ -85,40 +85,42 @@ def _snap_in_time(snap, tf: dict) -> bool:
 
 
 def state_resonant_memories(runtime: Any, top_k: int = 3) -> list[dict]:
-    """«What comes up when I feel like NOW» — rank stored DIALOGUE snapshots by how
-    close their felt-stamp is to the substrate's CURRENT felt state (valence +
-    balance + named_state). Matches the MOOD/MOMENT, not the topic — the wave
-    path's native, RAG-impossible job. Returns [{text, distance, felt}] best-first;
-    empty when no stamped memories yet."""
+    """«What surfaces when I feel like NOW» — rank stored DIALOGUE snapshots by NATIVE
+    `phase_proximity` between the substrate's CURRENT state-phase signature (body ⊕
+    affect, `_state_phase_signature`) and each snapshot's stored `state_phases`.
+    Matches the felt MOMENT by RESONANCE (not a dict distance, not the topic) — the
+    wave path's native, RAG-impossible job. Affect (valence/arousal) weighted above
+    body rhythm. Returns [{text, resonance, felt}] best-first (higher = closer)."""
+    import numpy as np
+    from core.phase_memory import phase_proximity
     memory = getattr(runtime.substrate, "phase_memory", None)
     if memory is None or len(memory) == 0:
         return []
     try:
-        now_felt = runtime._felt_stamp()
+        now_sig = np.asarray(runtime._state_phase_signature(), dtype=float)
     except Exception:
         return []
-    nv = float(now_felt.get("valence", 0.0))
-    nb = float(now_felt.get("balance", 1.0))
-    ns = now_felt.get("named_state")
+    weights = np.array([1.0, 1.0, 1.0, 2.0, 2.0])   # affect > body rhythm
     scored: list[tuple[float, str, dict]] = []
     for snap in memory._snapshots:
         ctx = snap.context or {}
-        felt = ctx.get("felt")
+        sig = ctx.get("state_phases")
         text = str(ctx.get("text", "")).strip()
-        if not felt or len(text) < 3:
+        if not sig or len(text) < 3:
             continue
-        dist = (abs(float(felt.get("valence", 0.0)) - nv)
-                + abs(float(felt.get("balance", 1.0)) - nb)
-                + (0.0 if felt.get("named_state") == ns else 0.5))
-        scored.append((dist, text, felt))
-    scored.sort(key=lambda x: x[0])
+        sig_arr = np.asarray(sig, dtype=float)
+        if sig_arr.shape != now_sig.shape:
+            continue
+        res = float(phase_proximity(now_sig, sig_arr, weights=weights))
+        scored.append((res, text, ctx.get("felt") or {}))
+    scored.sort(key=lambda x: x[0], reverse=True)    # higher proximity = closer moment
     out: list[dict] = []
     seen: set[str] = set()
-    for dist, text, felt in scored:
+    for res, text, felt in scored:
         if text.lower() in seen:
             continue
         seen.add(text.lower())
-        out.append({"text": text[:200], "distance": round(dist, 3), "felt": felt})
+        out.append({"text": text[:200], "resonance": round(res, 3), "felt": felt})
         if len(out) >= top_k:
             break
     return out
