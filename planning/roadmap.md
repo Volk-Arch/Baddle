@@ -188,12 +188,21 @@ spots = seams between subsystems, not hollow primitives.
       topic-blind (measured). So «wave memory» for TEXT is semantic-similarity in phase
       clothing. Fix = word-level self-grown encoder (already a roadmap item) OR just name
       it semantic. Decide intent.
-- [-] **Seam #3 LLM→wave return is principled-but-slow** — by principle #5 (no magic chem
-      pushes) a chat moves the organism only via Hebbian-on-success + posteriors-on-PE +
-      goal outcomes, not per-turn reward. So casual chat barely moves the chemistry;
-      «learns YOU» = accumulated phase_memory + couplings over time. If a tighter
-      per-turn coupling is wanted, add a gentle valence/PE from reply outcome — but weigh
-      against principle #5 (Igor's call).
+- [x] **ROOT — user push = surprise → chem (active inference)** — DONE v1. The meta-fix
+      behind the seams (Igor: every bolt-on temptation = a missing emergent mechanism).
+      `_absorb_input_surprise`: a committed message is a FORCE — surprise = phase_proximity
+      distance of its phase sig from a running input-expectation (minimal predict-input) →
+      `perturb_chem` ∝ surprise → chemistry rattled, then resettles by own dynamics
+      (valence/balance = own ΔF). Expectation habituates (learns the «weather»). No magic
+      push (annealing; magnitude = measured surprise). Realises prime-directive
+      d(prediction, user_action) on the chem side. Live: novel→0.205, repeats→0.177→0.151.
+      **v1 minimal — future:** annealing is zero-mean (rattles, not directed); a
+      theory-grounded surprise→NE/ACh direction (principle #1-protected) would give
+      directional valence; predict-input is one EMA (could be state-conditional).
+- [x] **Seam #3 conversation moves the chemistry** — addressed by the ROOT (input side).
+      The LLM-RESPONSE→wave side stays principled-slow (Hebbian/posteriors/goal-outcomes,
+      principle #5) — the response is the substrate's OWN, not a force, so it isn't
+      surprise-shoved. Per-turn reward stays OFF (would fight #5).
 - [-] **Seam #4 diffusion/subtractive paradigm = mostly aspirational** — «substrate as a
       generative model in phase space» has ONE realized piece (subtractive cortical).
       Decide: build the next pieces, or treat diffusion as a framing metaphor.
