@@ -221,7 +221,7 @@ class Runtime:
         self._identity_alpha: float = 0.92           # signature habituation (slow)
         self._identity_unfam_alpha: float = 0.5      # unfamiliarity smoothing
         self._identity_form_weight: float = 1.5      # form drives the unease end
-        self._identity_familiar_threshold: float = 0.25
+        self._identity_familiar_threshold: float = 0.2  # unfamiliarity → recognition
         # Semantic embedder — pluggable, selected by BADDLE_TEXT_ENCODER env
         # (st|api|char). Default ST (sentence-transformer) keeps tests offline +
         # deterministic. See docs/encoders-pipeline.md.

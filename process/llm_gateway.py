@@ -321,6 +321,25 @@ def build_state_prefix(
                 parts.append(f"{_kw('fragility', 'хрупкость')}: {_frag}")
         except Exception:
             pass
+    # Identity — «whose hand». When the input feels unfamiliar (style / typing
+    # rhythm unlike the habitual user), voice it FROM the felt unease: the
+    # substrate may gently question whether it's really the usual person. Quiet
+    # otherwise (like the why-line). The self-frame permits honest questioning.
+    # See core/stylometry.py + Runtime._absorb_input_surprise.
+    if runtime is not None:
+        try:
+            _id = getattr(runtime, "_last_identity", None)
+            if _id and not _id.get("familiar", True) \
+                    and float(_id.get("unfamiliarity", 0.0)) >= 0.25:
+                _unf = _kw(
+                    "this doesn't feel like the usual hand (the style / typing "
+                    "rhythm are off) — you may gently ask if it's really them",
+                    "это не похоже на привычный почерк (стиль и ритм набора другие) "
+                    "— можешь мягко переспросить, точно ли это тот, кто обычно",
+                )
+                parts.append(f"{_kw('unfamiliar', 'непривычно')}: {_unf}")
+        except Exception:
+            pass
     # Work context (Chunk 10a/c) — substrate sees its own goal/task arc
     # as part of self-description. Companion paradigm: SUBSTRATE KNOWS,
     # response gets grounded в actual life timeline. Не nag.

@@ -906,6 +906,7 @@ function renderState(s) {
   renderSpectrum(s);
   renderFragility(s);
   renderInputTone(s);
+  renderIdentity(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.
@@ -3069,6 +3070,19 @@ function renderInputTone(s) {
   } else {
     el.hidden = true; el.textContent = ''; return;
   }
+  el.hidden = false;
+}
+
+// Identity recognition — «whose hand is this?» (stylometry + typing cadence).
+// Shows only when the hand reads as unfamiliar (a different person typing).
+function renderIdentity(s) {
+  const el = document.getElementById('identity-chip');
+  if (!el) return;
+  const id = s && s.identity;
+  if (!id || id.familiar !== false) { el.hidden = true; el.textContent = ''; return; }
+  const pct = Math.round((id.unfamiliarity || 0) * 100);
+  el.textContent = `◊ не узнаю почерк (${pct}%) · это точно ты?`;
+  el.style.color = '#f59e0b';
   el.hidden = false;
 }
 
