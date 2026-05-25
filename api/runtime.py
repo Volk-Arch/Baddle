@@ -209,7 +209,15 @@ class Runtime:
         self._input_expectation = None      # circular-EMA of input phase sigs
         self._last_input_surprise: dict | None = None
         self._input_surprise_coupling: float = 0.08  # (legacy v1 anneal scale)
-        self._input_expectation_alpha: float = 0.9   # habituation rate (slow)
+        self._input_expectation_alpha: float = 0.9   # habituation rate (slow «weather»)
+        # State-conditional predict-input: a SECOND, fast expectation tracks the
+        # CURRENT thread; the substrate's precision (Q-factor) weights the sharp
+        # local predictor vs the broad baseline, so surprise = prediction error
+        # under the precision it had when the input arrived (active inference).
+        # Cold/open substrate (Q≈0) → falls back to the baseline (hard to surprise);
+        # focused substrate (high Q) → a topic jump rattles it.
+        self._context_expectation = None    # fast circular-EMA = the current thread
+        self._context_expectation_alpha: float = 0.5  # ~2-3 message memory
         # Identity channel — «whose hand» (stylometry + typing cadence). char.embed
         # is person-blind; this is the person-discriminative signature. Distance
         # from the habitual user's running signature = form-surprise → feeds V3
@@ -875,17 +883,18 @@ class Runtime:
     def _absorb_input_surprise(self, text: str) -> None:
         """User push = a FORCE on the chemistry, not the substrate's goal.
 
-        A committed message is perceived as its phase signature; SURPRISE = how
-        far that is from the substrate's running input-expectation (a minimal
-        predict-input: circular-EMA of recent inputs). Surprise drives a one-shot
-        `perturb_chem` shove ∝ surprise — the chemistry gets RATTLED in
-        proportion to how much the input violated expectation; then it resettles
-        by its own dynamics (valence/balance emerge — own ΔF, «against its
-        will»). The expectation habituates toward the input → a familiar user
-        stops rattling it (it learns the user's «weather»). No magic chem push,
-        no semantic mapping: the force is annealing (perturb_chem, zero-mean),
-        its MAGNITUDE the measured surprise — the prime directive's
-        `d(prediction, user_action)` realised on the chem side."""
+        A committed message is perceived as its phase signature; SURPRISE = a
+        prediction error against the substrate's predict-input, computed under its
+        current PRECISION (active inference): two expectations — a slow «weather»
+        baseline + a fast «current thread» — blended by the Q-factor (focused →
+        trusts the sharp local predictor, so a topic jump rattles it; cold/open →
+        falls back to the broad baseline, hard to surprise). Surprise then drives
+        a DIRECTIONAL appraisal (`_appraise_and_apply`: NE/ACh arousal + signed
+        valence = own ΔF + Yerkes-Dodson) — the chemistry is moved «against its
+        will», then resettles by its own dynamics. Both expectations habituate →
+        a familiar user on a familiar thread stops rattling it. Realises the prime
+        directive's `d(prediction, user_action)` on the chem side. See
+        core/appraisal.py + the identity channel (core/stylometry.py)."""
         import numpy as _np
         text = (text or "").strip()
         if not text:
@@ -899,15 +908,34 @@ class Runtime:
             return
         if phases.size == 0:
             return
-        # phase_proximity = mean(cos(Δ)) ∈ [-1,1] = per-channel CLOSENESS (NOT
-        # circular_similarity, which is shift-invariant — uniform Δ reads as 1).
+        # State-conditional surprise (active inference): predict the input from TWO
+        # expectations — the slow «weather» baseline + the fast «current thread» —
+        # and weight them by the substrate's current precision (Q-factor read BEFORE
+        # the arousal bump). phase_proximity = mean(cos Δ) ∈ [-1,1] per-channel
+        # CLOSENESS (NOT circular_similarity, which is shift-invariant).
         from core.phase_memory import phase_proximity
+        from core.projections import q_factor
+        from core.appraisal import precision_weighted_surprise
         exp = self._input_expectation
+        ctx = self._context_expectation
+        focus = 0.0
+        prox_global = prox_context = 1.0
         if exp is None or getattr(exp, "shape", None) != phases.shape:
             surprise = 0.0  # first input — nothing to be surprised against yet
         else:
-            prox = float(phase_proximity(phases, exp))  # +1 coincide, -1 opposite
-            surprise = max(0.0, min(1.0, (1.0 - prox) / 2.0))
+            prox_global = float(phase_proximity(phases, exp))  # vs the «weather»
+            prox_context = (  # vs the current thread (falls back cold)
+                float(phase_proximity(phases, ctx))
+                if ctx is not None and getattr(ctx, "shape", None) == phases.shape
+                else prox_global)
+            try:
+                focus = float(q_factor(
+                    self.substrate.posteriors,
+                    body_phases=self.loop.state.body,
+                    timewave_phases=self.substrate.timewaves.phases()))
+            except Exception:
+                focus = 0.0
+            surprise = precision_weighted_surprise(prox_global, prox_context, focus)
         # Identity channel — «whose hand is this?» (stylometry + typing cadence;
         # char.embed is person-blind). form_surprise = distance from the habitual
         # user's running signature → feeds the appraisal (a stranger = high
@@ -945,16 +973,29 @@ class Runtime:
             appraisal = self._appraise_and_apply(total_surprise)
         except Exception:
             pass
-        # Habituate — circular-EMA the semantic expectation toward this input.
+        # Habituate BOTH predictors toward this input (circular-EMA = mean of unit
+        # vectors): the slow «weather» baseline + the fast «current thread» the
+        # precision blend leans on. Seeded together on the first input.
         a = self._input_expectation_alpha
         if exp is None or getattr(exp, "shape", None) != phases.shape:
             self._input_expectation = phases.copy()
+            self._context_expectation = phases.copy()
         else:
             c = a * _np.cos(exp) + (1 - a) * _np.cos(phases)
             s = a * _np.sin(exp) + (1 - a) * _np.sin(phases)
             self._input_expectation = _np.arctan2(s, c) % (2 * _np.pi)
+            ca, cx = self._context_expectation_alpha, self._context_expectation
+            if cx is None or getattr(cx, "shape", None) != phases.shape:
+                self._context_expectation = phases.copy()
+            else:
+                cc = ca * _np.cos(cx) + (1 - ca) * _np.cos(phases)
+                cs = ca * _np.sin(cx) + (1 - ca) * _np.sin(phases)
+                self._context_expectation = _np.arctan2(cs, cc) % (2 * _np.pi)
         self._last_input_surprise = {
             "surprise": round(float(surprise), 3),
+            "focus": round(float(focus), 3),
+            "prox_global": round(float(prox_global), 3),
+            "prox_context": round(float(prox_context), 3),
             "form_surprise": round(float(form_surprise), 3),
             "total": round(float(total_surprise), 3),
             **appraisal,

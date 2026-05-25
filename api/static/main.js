@@ -907,6 +907,7 @@ function renderState(s) {
   renderFragility(s);
   renderInputTone(s);
   renderIdentity(s);
+  renderInputSurprise(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.
@@ -3084,6 +3085,39 @@ function renderIdentity(s) {
   el.textContent = `◊ не узнаю почерк (${pct}%) · это точно ты?`;
   el.style.color = '#f59e0b';
   el.hidden = false;
+}
+
+// State-conditional surprise — your committed message landed under the substrate's
+// PRECISION (Q): it predicts the next input from a sharp «current thread» + a broad
+// «weather», weighted by how focused it is. So it only SPEAKS when it was focused
+// (had a sharp prediction) — did you confirm the thread (in sync) or jump (jolt)?
+// Open / cold = quiet (no committed prediction to confirm or violate). Fires on a
+// NEW committed message (ts change), shown briefly, then fades.
+let _lastSurpriseTs = 0;
+let _surpriseHideTimer = null;
+function renderInputSurprise(s) {
+  const el = document.getElementById('surprise-chip');
+  if (!el) return;
+  const su = s && s.input_surprise;
+  if (!su || !su.ts || su.ts === _lastSurpriseTs) return;  // only react to a new message
+  const first = (_lastSurpriseTs === 0);
+  _lastSurpriseTs = su.ts;
+  if (first) return;                                        // don't flash a stale one on load
+  const focus = su.focus || 0;
+  const jolt = su.surprise || 0;
+  let txt = '', col = '';
+  if (focus >= 0.25 && jolt > 0.45) {                       // focused + a jump → rattled
+    txt = `◊ был сосредоточен — резкая смена темы встряхнула (${Math.round(jolt * 100)}%)`;
+    col = '#f59e0b';
+  } else if (focus >= 0.25 && jolt < 0.2) {                 // focused + on-thread → in sync
+    txt = '◊ мы в одной нити · я тебя предугадал';
+    col = '#34d399';
+  } else { el.hidden = true; el.textContent = ''; return; } // open / cold / middling → quiet
+  el.textContent = txt;
+  el.style.color = col;
+  el.hidden = false;
+  if (_surpriseHideTimer) clearTimeout(_surpriseHideTimer);
+  _surpriseHideTimer = setTimeout(() => { el.hidden = true; el.textContent = ''; }, 6000);
 }
 
 // Fragility index — critical-slowing-down readout (observe-only). The «how

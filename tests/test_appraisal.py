@@ -2,7 +2,9 @@
 (own ΔF + Yerkes-Dodson). Pure functions + the runtime application."""
 import numpy as np
 
-from core.appraisal import appraise_valence, arousal_offsets, yerkes_dodson
+from core.appraisal import (
+    appraise_valence, arousal_offsets, precision_weighted_surprise, yerkes_dodson,
+)
 from api.runtime import Runtime
 
 
@@ -30,6 +32,16 @@ def test_valence_delta_f_friston_preference():
     toward = appraise_valence(0.3, -0.5)
     away = appraise_valence(0.3, +0.5)
     assert toward > away
+
+
+def test_precision_weighted_surprise_blends_by_focus():
+    # Probe matches the «weather» (prox_global=+1) but jumps from the «thread»
+    # (prox_context=-1): an OPEN substrate (focus=0) shrugs, a FOCUSED one jolts.
+    assert precision_weighted_surprise(1.0, -1.0, 0.0) == 0.0   # trust the weather
+    assert precision_weighted_surprise(1.0, -1.0, 1.0) == 1.0   # trust the thread
+    assert abs(precision_weighted_surprise(1.0, -1.0, 0.5) - 0.5) < 1e-9
+    # Clamps to [0,1] for out-of-range focus.
+    assert 0.0 <= precision_weighted_surprise(-1.0, -1.0, 2.0) <= 1.0
 
 
 def test_surprising_input_raises_arousal():

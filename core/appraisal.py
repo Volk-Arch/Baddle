@@ -67,3 +67,28 @@ def arousal_offsets(
     """
     s = max(0.0, float(surprise))
     return ne_gain * s, ach_gain * s
+
+
+def precision_weighted_surprise(
+    prox_global: float,
+    prox_context: float,
+    focus: float,
+) -> float:
+    """State-conditional surprise — prediction error under the substrate's precision.
+
+    Active inference: the higher level's precision gates the lower-level prediction
+    error. Here the input is predicted by a MIXTURE of two predictors and the
+    substrate's current precision (`focus` = Q-factor ∈ [0,1]) picks between them:
+
+    - `prox_context` — closeness to the FAST «current thread» expectation (sharp,
+      local). Trusted when the substrate is sharply tuned (high Q / focused).
+    - `prox_global` — closeness to the SLOW «weather» baseline (broad). Fallen back
+      to when the substrate is diffuse / cold / open (low Q).
+
+    So a topic JUMP surprises a focused substrate (it expected the thread) but barely
+    rattles an open / cold one (it predicted broadly). Each prox ∈ [-1,1] (mean cos Δ,
+    phase_proximity); surprise = (1 − blended_prox)/2 ∈ [0,1].
+    """
+    f = max(0.0, min(1.0, float(focus)))
+    prox = f * float(prox_context) + (1.0 - f) * float(prox_global)
+    return max(0.0, min(1.0, (1.0 - prox) / 2.0))

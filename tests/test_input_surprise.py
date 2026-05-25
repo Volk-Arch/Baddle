@@ -2,6 +2,7 @@
 chemistry via perturb_chem ∝ surprise, then it resettles; expectation habituates."""
 import numpy as np
 
+import core.projections as proj
 from api.runtime import Runtime
 
 
@@ -52,3 +53,25 @@ def test_habituation_lowers_surprise():
         rt._absorb_input_surprise("same")
         s.append(rt._last_input_surprise["surprise"])
     assert s[-1] < s[0]  # expectation drifts toward it → surprise decays
+
+
+def test_focus_raises_surprise_on_a_thread_jump(monkeypatch):
+    # State-conditional predict-input: the substrate's precision (Q) weights the
+    # sharp «current thread» predictor vs the broad «weather» baseline. A probe
+    # that matches the weather but jumps from the thread → an OPEN substrate (Q=0)
+    # shrugs; a FOCUSED one (Q=1) is jolted (it had committed to the thread).
+    def probe_surprise(focus):
+        rt = Runtime(auto_load=False)
+        _stub_phases(rt, np.full(8, np.pi))           # probe = π
+        rt._input_expectation = np.full(8, np.pi)     # weather centered at the probe
+        rt._context_expectation = np.zeros(8)         # current thread elsewhere
+        monkeypatch.setattr(proj, "q_factor", lambda *a, **k: focus)
+        rt._absorb_input_surprise("probe")
+        return rt._last_input_surprise
+
+    open_s = probe_surprise(0.0)
+    focused_s = probe_surprise(1.0)
+    assert open_s["surprise"] < 0.05              # probe == weather → open shrugs
+    assert focused_s["surprise"] > 0.95           # jump from the thread → focused jolts
+    assert focused_s["focus"] == 1.0
+    assert focused_s["surprise"] > open_s["surprise"]

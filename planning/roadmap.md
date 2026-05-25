@@ -196,9 +196,8 @@ spots = seams between subsystems, not hollow primitives.
       (valence/balance = own ΔF). Expectation habituates (learns the «weather»). No magic
       push (annealing; magnitude = measured surprise). Realises prime-directive
       d(prediction, user_action) on the chem side. Live: novel→0.205, repeats→0.177→0.151.
-      **v1 minimal — future:** annealing is zero-mean (rattles, not directed); a
-      theory-grounded surprise→NE/ACh direction (principle #1-protected) would give
-      directional valence; predict-input is one EMA (could be state-conditional).
+      **v1 caveats — now both RESOLVED:** zero-mean annealing → directional surprise→NE/ACh
+      + signed valence (V3 arc, below); one flat EMA → state-conditional predict-input (below).
 - [x] **Seam #3 conversation moves the chemistry** — addressed by the ROOT (input side).
       The LLM-RESPONSE→wave side stays principled-slow (Hebbian/posteriors/goal-outcomes,
       principle #5) — the response is the substrate's OWN, not a force, so it isn't
@@ -220,5 +219,23 @@ The ROOT's directional upgrade Igor chose («полноценно, продак�
       clause (substrate gently asks «это точно ты?» FROM felt unease) + UI chip. Live demo
       works: habituate a hand → a different style+cadence → «◊ не узнаю почерк · это точно ты?».
 Tunable: form-surprise tops ~0.23 for a same-language hand (threshold 0.2); valence goes
-negative only when total surprise > ~0.6 (very different hand). Future: state-conditional
-predict-input; per-profile identity (multi-user).
+negative only when total surprise > ~0.6 (very different hand). Future: per-profile
+identity (multi-user); directional-valence tuning (felt across the normal range).
+
+### State-conditional predict-input — DONE (active-inference deepening)
+The ROOT's «one flat EMA» caveat resolved. Surprise is now a prediction error computed
+under the substrate's current PRECISION (Q-factor), not against a single unconditional
+expectation:
+- [x] **Two predictors** (`runtime._absorb_input_surprise`): the slow «weather» baseline
+      (`_input_expectation`, α=0.9) + a NEW fast «current thread» (`_context_expectation`,
+      α=0.5). Both habituate; seeded together on the first input.
+- [x] **Precision weight** (`core.appraisal.precision_weighted_surprise`): `prox = focus·
+      prox_context + (1−focus)·prox_global`, focus = `q_factor` read BEFORE the arousal bump
+      (no tight one-tick feedback). Focused (high Q) → trusts the sharp local predictor → a
+      topic JUMP rattles it; cold/open (Q≈0) → falls back to the broad baseline → hard to
+      surprise. Cold-start native: «мы только познакомились → трудно удивить».
+- [x] **Felt + shown**: snapshot `input_surprise` now carries focus/prox_global/prox_context;
+      a `#surprise-chip` speaks ONLY when focused — «в одной нити · предугадал» (on-thread) vs
+      «был сосредоточен — смена темы встряхнула» (jump). Existing 4 surprise tests stay green
+      (Q=0 cold = prior behaviour). Tunable: chip thresholds (focus≥0.25, jolt>0.45 / <0.2).
+      Future: state-conditional could also key the EMA by mode/named_state, not just precision.
