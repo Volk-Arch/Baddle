@@ -1021,40 +1021,13 @@ class Runtime:
                 except Exception:
                     pass
 
-            # Autonomous LLM probes — curiosity scout + idea pool
-            # cultivation + wave-driven graph development. Each has own
-            # cooldown + gate (LLM available, System 2 budget, drive
-            # condition). Wave search composes find_resonant + pump_node
-            # — substrate's current phase pulls relevant past content.
-            from process.curiosity import maybe_scout
-            from process.idea_pool import maybe_cultivate_autonomous
-            from process.introspection import (
-                maybe_evening_briefing,
-                maybe_reflect_on_4f_patterns,
-                maybe_reflect_on_habits,
-            )
-            from process.wave_search import maybe_wave_search
-            from process.analogy import maybe_bridge
-            # Pause the DMN's LLM hooks while the user is actively here — the
-            # single LLM worker then serves the chat, not background thought
-            # (the DMN runs at rest). Cheap non-LLM observers below stay on.
-            user_present = self._user_present()
-            if not user_present:
-                maybe_scout(self)
-                maybe_cultivate_autonomous(self)
-                maybe_wave_search(self)
-                # Internal analogy bridge — when divergence-stuck, ground the
-                # stuck thought in a familiar cluster from the user's world (own
-                # cooldown; graph-only, never reaches the chat voice feed).
-                maybe_bridge(self)
-                # 4F journal — periodic «substrate notices its own patterns»
-                # writing meta_reflection node. Internal 6h interval + 5-event
-                # threshold + LLM/energy gates keep это rare.
-                maybe_reflect_on_4f_patterns(self)
-                # Habit journal — substrate notices completion cadence
-                # (weekday × hour-of-day). 24h interval + 15-completion + 30%
-                # share gates so it surfaces только real patterns.
-                maybe_reflect_on_habits(self)
+            # Autonomous background cognition — scout / idea-pool / wave-search /
+            # analogy bridge / reflections. LLM-firing drives pause while the user
+            # is actively here (DMN runs at rest, chat owns the worker); the drive
+            # registry + central gating live in process/autonomic.
+            from process.autonomic import run_autonomic
+            from process.introspection import maybe_evening_briefing
+            run_autonomic(self)
             # Evening briefing — once per evening the substrate recaps the day
             # «что за день» от своей прожитой траектории (DailyChemLog +
             # event_compressor), tone by mood; writes a reflection node + posts
@@ -1110,7 +1083,7 @@ class Runtime:
             # its OWN goals from character-weighted drives. Resolve first
             # (close yesterday's), then maybe set a new one. Internal
             # cooldown/cap keep setting rare. Paused while the user is here.
-            if (not user_present and self.loop.tick_count
+            if (not self._user_present() and self.loop.tick_count
                     % self._self_goal_check_every_n_ticks == 0):
                 try:
                     from process.self_goals import (
