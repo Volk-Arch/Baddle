@@ -41,46 +41,12 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **Self-ingest → substrate onboards newcomers** (the transmission / handoff
-      mechanism — «мир должен этим пользоваться»). Run the project's OWN physics
-      through itself: `ingest_book` the theory (`docs/paradigm.md` · `rgk-spec` ·
-      `fep-subtractive-derivation` · `resonance-model` · `cone-design` ·
-      `substrate-now` · `diffusion-paradigm`) so the substrate holds a model of
-      itself; then a newcomer asks «что ты / what is a phase portrait» and it
-      explains its physics **through what the newcomer already knows** — the
-      analogy «камертон» (`process/analogy.py`). The project becomes its own
-      self-explaining tutor: onboarding by use, per-person, resonant.
-      **Доделать правильно — provenance split (the crux):** the project-physics
-      corpus is SELF-KNOWLEDGE (target + RAG material), NOT the receiver's
-      familiar forks. Tag it distinctly at ingest (`source="baddle-physics"` /
-      a `corpus="self"` flag / its own node_type) and EXCLUDE it from
-      `find_tuning_forks` (`is_known_node`) — else the engine bridges
-      project→project (explaining the physics with the physics — useless). Forks
-      must come from the NEWCOMER's world (their chat + what they ingest), so the
-      bridge runs concept → their world. RAG (`retrieve_similar`) still uses the
-      physics nodes for accuracy. Buildable on existing primitives — only the
-      provenance tag + the fork-exclusion are new. Second-order: the substrate
-      then dreams about its own physics (scout/pump/REM/bridge over those nodes).
-      **Demo + IP boundary (curate the ingest corpus):** physics/vision IN (the
-      «what is this organism» — paradigm · rgk-spec · resonance-model · cone ·
-      substrate-now), code/implementation OUT (`*-design.md`, architecture-rules,
-      runtime internals). A newcomer FEELS it + grasps the vision in their own
-      language, but the substrate stays mute on the «how» → a strong **code-free
-      demo** that self-selects «those who get it» (the handoff filter). The moat
-      isn't the concepts (you're showing them) — it's the assembled, tuned, living
-      whole + the lived corpus, which a demo can't copy.
-      **= авто-бутстрап ПУСТОГО состояния (Igor 2026-05-25):** свежая установка /
-      новый юзер = пустые память + RAG + холодный char-encoder. Субстрат
-      cold-start-native — РАБОТАЕТ из нуля сам (Substrate.fresh на no-bundle;
-      пустой RAG = тонкое grounding, не падение; холодный char = грубо но работает;
-      пустые kernels → низкая precision → исследующая/неуверенная стойка = «мы
-      только познакомились»). Чтобы пустота не была «слепой» — self-ingest на ПЕРВОМ
-      запуске даёт субстрату СЕБЯ: RAG/резонанс достаёт его само-модель → он
-      представляется + объясняет себя (камертон) ещё до любой user-памяти. Дальше
-      само-зреет от использования. Запускать АВТОМАТИЧЕСКИ на первом старте.
-      (Доп.: тёплая cold-стойка по умолчанию, чтобы первые ответы не были
-      рассеянными при холодном Q + max_tokens 8192.)
-      Memory: `project_analogy_engine_20260521` · `project_card_branching_20260521`.
+- [-] **Self-ingest (short note)** — run the project's curated physics docs through
+      `ingest_book` with a NON-user origin (so `is_known_node` keeps them out of the analogy
+      forks — the only real new code, ~2 lines). Then RAG self-explanation («что ты») works
+      as-is and the камертон bridges concept → newcomer's world; optional auto-on-first-boot.
+      Igor runs the docs through it himself when wanted. Full vision (transmission / handoff /
+      IP-boundary / cold-start bootstrap) → memory `project_self_ingest_vision`.
 
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
@@ -90,39 +56,17 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
       end-to-end; catches integration drift unit suite misses.
 
-- [ ] **G. Video / webcam input** — `getUserMedia({video})` →
-      cortical slot [19, 24) (reserved). Brightness / motion / hue / edge
-      density → 5-d phases. Webcam tile в Assistant tab (~120px corner).
+- [-] **Video input — DROPPED.** Low-level webcam stats (brightness/motion/hue → 5-d phases)
+      = signal without content; presence + rhythm already covered (typing · HRV · audio). If
+      video ever matters it's facial-EMOTION (a separate, bigger candidate: face model +
+      privacy), not pixel stats.
 
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
 
-- [ ] **Озвучка — wave-to-speech (НЕ TTS)** — собственный голос baddle = его волны,
-      а не прикрученный диктор. **Инсайт (обсуждено 2026-05-24):** чистый формантный
-      синт даёт только гласные-просодию («неандерталец» — провал захода 2026-05-15;
-      `_synthPhoneme`/`playClipThroughFormants`/`speakText` были в `audio.js`,
-      выпилены — см. git history). **Согласные ≠ форманты** (Igor): взрывные =
-      смыкание (прерывание волны) + бурст; щелевые = турбулентный шум в сужении;
-      звонкость = смычка связок; носовые = нёбная занавеска. → моделировать
-      АРТИКУЛЯЦИЮ, не резонанс.
-      **Подход C (артикуляционный тракт):** адаптировать Pink Trombone (открытый JS
-      Web Audio: глоттис + сужения + шум + нос); согласные рождаются из физики
-      (полное смыкание→взрывной, узкое сужение+поток→щелевой). Роли: субстрат =
-      глоттис (высота ← хим/bio) + темп (← дыхание) + чёткость артикуляции (← хим)
-      + дрожь (← хрупкость); LLM-текст → фонемы (g2p, НЕ TTS-движок) = партитура
-      жестов (звук генерит физика тракта, не предобученный голос).
-      **Стадийно:**
-      • **M0 (коротко, ~1-2 чанка):** Pink Trombone + глоттис от субстрата → живой
-        гласно-аффективный волновой голос; его спектр → ДВУСТОРОННИЙ резонанс в уже
-        готовой аудио-панели. Без проблемы согласных.
-      • **M1+ (долго, многосессионно):** фонемы→артикуляционные цели + тайминг +
-        коартикуляция + русская настройка согласных → разборчивые слова. Слог по
-        слуху; согласные = стена (та же, что в 2026-05-15).
-      **Стратегия:** возможно ПРОДУКТ = выразительный голос (несёт состояние, как
-      сердце/дыхание), слова остаются текстом в UI → тогда M0 ≈ вся фича.
-      **Альтернативы:** (B) Klatt source-filter (шум+гейтинг+бурсты — быстрее к
-      разборчивости, менее волново); гранулярное эхо (артикулировать зёрнами
-      услышанного голоса юзера через `playClipThroughFormants`).
-      Memory: project_resonance_spectrum_20260524 · project_voice_attempt_outcome.
+- [-] **Voice (wave-to-speech) — DROPPED.** Pure-wave / formant synth can't carry semantics
+      (settled — `project_voice_attempt_outcome`; consonants = a wall, the 2026-05-15 «неандерталец»).
+      «голос baddle = его волны» is aspiration, not a path. If a voice ever happens it's TTS
+      modulated by substrate prosody (state → pitch / tempo / tremor), not wave-synth. Not pursued.
 
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
 
@@ -132,7 +76,7 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
       sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
 
-## Architecture / integrity (2026-05-25 audit)
+## Architecture / integrity
 
 - [-] **gap B couple-candidate — `long_period_observer.variance_shrink`** → gentle perturb_K
       (re-open): baddle's OWN week-scale rigidity, the slow-timescale sibling of
@@ -150,17 +94,3 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [ ] **gap D char-cost note** — char `absorb` grows an SVD basis whose only live
       consumer is the live-input cortical feed. Fine (cheap); if ever simplifying,
       live-input could use cold `phase_sequence` without the growth.
-
-### Coherence / seams (2026-05-25 — «связность всех идей» audit)
-Verdict: core is REAL (integrated SDE substrate · prime-directive PE loop · projections
-= f(state) · wave→LLM is mechanistic via `substrate_llm_params(Q)`→sampling). Weak
-spots = seams between subsystems, not hollow primitives.
-- [x] **Seam #1 text-resonance** — RESOLVED by naming (2026-05-25). Not fakery: `PhaseMemory`'s
-      wave dynamics (Hopfield superposition / weight-eviction / resonance recall) are native; the
-      embedder is a PERCEPTION ORGAN — only text-SEMANTICS are perceived (char self-grown was
-      measured topic-blind). See `docs/encoders-pipeline.md` § «Wave memory for text». (Word-level
-      encoder stays unbuilt — char failed, big/uncertain.)
-- [x] **Seam #4 diffusion/subtractive** — RESOLVED by naming. Subtractive STATE-sampling is real +
-      pervasive (whole chem/aux Langevin SDE on SuppressionPosterior, Hopfield dropped); the
-      «generative model in phase space» is INSPIRATION, not a built content-generator (output stays
-      wave→LLM→wave). See `docs/diffusion-paradigm.md` § «Realized vs aspirational».
