@@ -215,19 +215,8 @@ def maybe_reflect_on_habits(runtime: Any) -> int | None:
         # No clear pattern yet — wait for more data.
         return None
 
-    # LLM gates.
-    try:
-        if not runtime._llm_active():
-            return None
-    except Exception:
-        return None
-    try:
-        if runtime.cognition_load.should_defer_llm(
-            runtime.loop.ts, energy=runtime.substrate.energy,
-        ):
-            return None
-    except Exception:
-        pass
+    # LLM-available + System-2 budget gates centralised in
+    # process.autonomic.run_autonomic (fires only when both pass).
 
     # Build dominant pattern phrase.
     pattern_parts: list[str] = []
@@ -333,19 +322,8 @@ def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
     if len(new_entries) < _FOURF_MIN_NEW_EVENTS:
         return None
 
-    # LLM gates.
-    try:
-        if not runtime._llm_active():
-            return None
-    except Exception:
-        return None
-    try:
-        if runtime.cognition_load.should_defer_llm(
-            runtime.loop.ts, energy=runtime.substrate.energy,
-        ):
-            return None
-    except Exception:
-        pass
+    # LLM-available + System-2 budget gates centralised in
+    # process.autonomic.run_autonomic (fires only when both pass).
 
     # Build summary prompt — give substrate raw counts + recent regimes.
     counts = {"fight": 0, "flight": 0, "freeze": 0}

@@ -30,6 +30,7 @@ class Drive:
     name: str
     fire: Callable[["Runtime"], None]
     pause_when_present: bool = True
+    needs_llm: bool = True  # gated on _llm_active + System-2 budget centrally
 
 
 _DRIVES: "list[Drive] | None" = None
@@ -67,8 +68,20 @@ def run_autonomic(rt: "Runtime") -> None:
     block. Failures isolated per drive.
     """
     present = rt._user_present()
+    # Single arbitration point for autonomic LLM (the System-2 «scheduler»):
+    # an LLM-touching drive runs only when the user is away (chat owns the one
+    # worker), the LLM is reachable, and System-2 has budget. Lifted here OUT of
+    # every loop's copy-pasted preamble.
+    try:
+        llm_ok = rt._llm_active() and not rt.cognition_load.should_defer_llm(
+            rt.loop.ts, energy=rt.substrate.energy,
+        )
+    except Exception:
+        llm_ok = False
     for d in _drives():
         if d.pause_when_present and present:
+            continue
+        if d.needs_llm and not llm_ok:
             continue
         try:
             d.fire(rt)
