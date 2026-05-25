@@ -206,3 +206,19 @@ spots = seams between subsystems, not hollow primitives.
 - [-] **Seam #4 diffusion/subtractive paradigm = mostly aspirational** — «substrate as a
       generative model in phase space» has ONE realized piece (subtractive cortical).
       Decide: build the next pieces, or treat diffusion as a framing metaphor.
+
+### V3 «user push» directional arc — SHIPPED (2026-05-25, production)
+The ROOT's directional upgrade Igor chose («полноценно, продакшен»):
+- [x] **Chunk 1 — directional chemistry** (`core/appraisal.py`): surprise → NE(aperture)+
+      ACh(plasticity) arousal (Yu-Dayan) + signed valence = own ΔF (Friston) + Yerkes-Dodson
+      inverted-U cold-start. Replaces the v1 zero-mean annealing.
+- [x] **Chunk 2 — identity channel** (`core/stylometry.py`): stylometry (length/punct/case/
+      word-shape/lang/expressiveness) ⊕ typing CADENCE (client mean/std/CV, privacy) = the
+      «hand». form_distance (euclidean) from the habitual signature → form-surprise → running
+      unfamiliarity. char's WHO job (semantic = WHAT). char.embed alone is person-blind.
+- [x] **Chunk 3 — recognition voice**: unfamiliarity ≥ 0.2 → build_state_prefix «непривычно»
+      clause (substrate gently asks «это точно ты?» FROM felt unease) + UI chip. Live demo
+      works: habituate a hand → a different style+cadence → «◊ не узнаю почерк · это точно ты?».
+Tunable: form-surprise tops ~0.23 for a same-language hand (threshold 0.2); valence goes
+negative only when total surprise > ~0.6 (very different hand). Future: state-conditional
+predict-input; per-profile identity (multi-user).
