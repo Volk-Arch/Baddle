@@ -195,7 +195,8 @@ class Runtime:
         #          not meaning) from tick 0. Wraps the same char_encoder absorb()
         #          feeds, so retrieval basis == learned basis.
         #   api  — an OpenAI-compatible /v1/embeddings server (LM Studio etc.) via
-        #          BADDLE_API_URL + BADDLE_EMBED_MODEL — the user's own embedder.
+        #          BADDLE_EMBED_MODEL on the same server as chat (BADDLE_LLM_URL /
+        #          BADDLE_LLM_API_KEY) — the user's own embedder.
         _enc_mode = os.environ.get("BADDLE_TEXT_ENCODER", "").strip().lower()
         if _enc_mode == "char":
             from adapters.text import CharTextEncoder
@@ -203,9 +204,9 @@ class Runtime:
         elif _enc_mode == "api":
             from adapters.text import APIEmbedder
             self.text_encoder = APIEmbedder(
-                api_url=os.environ.get("BADDLE_API_URL", "http://localhost:1234"),
+                api_url=os.environ.get("BADDLE_LLM_URL", "http://localhost:1234"),
                 model=os.environ.get("BADDLE_EMBED_MODEL", ""),
-                api_key=os.environ.get("BADDLE_API_KEY", ""),
+                api_key=os.environ.get("BADDLE_LLM_API_KEY", ""),
             )
         else:
             self.text_encoder = TextEncoder()  # lazy model load

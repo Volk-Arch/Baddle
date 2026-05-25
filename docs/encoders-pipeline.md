@@ -51,8 +51,8 @@ guards mismatched dims (→ 0), so a clean switch is cold / fresh data.
 ## Selection
 
 - **Boot**: `BADDLE_TEXT_ENCODER` = `st` (default) | `api` | `char`.
-  `api` reads `BADDLE_API_URL` + `BADDLE_EMBED_MODEL` (+ `BADDLE_API_KEY`).
-  Default stays `st` so tests run offline + deterministic.
+  `api` reads `BADDLE_EMBED_MODEL` on the same server as chat (`BADDLE_LLM_URL`
+  / `BADDLE_LLM_API_KEY`). Default stays `st` so tests run offline + deterministic.
 - **Live**: `POST /api/config` `embedding_model` =
   - `"char (self-grown)"` → CharTextEncoder
   - an ST preset name → TextEncoder
