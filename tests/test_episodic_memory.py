@@ -37,3 +37,38 @@ def test_recall_surfaces_the_felt_stamp():
     )
     assert lines, "no resonance lines surfaced"
     assert any("тогда:" in ln for ln in lines)       # episodic stamp shown to the LLM
+
+
+def test_parse_time_filter_tod_and_date():
+    from process.search_memory import _parse_time_filter
+    assert 8 in _parse_time_filter("что я говорил утром")["hours"]
+    assert 19 in _parse_time_filter("вечером было")["hours"]
+    assert _parse_time_filter("просто вопрос") is None
+    tf = _parse_time_filter("что было вчера")
+    assert "since" in tf and "until" in tf
+
+
+def test_snap_in_time_filters_by_felt_stamp():
+    from types import SimpleNamespace
+    from process.search_memory import _snap_in_time
+    morning = SimpleNamespace(context={"felt": {"hour": 8, "wall_ts": 1000.0}})
+    evening = SimpleNamespace(context={"felt": {"hour": 20, "wall_ts": 2000.0}})
+    tf = {"hours": set(range(5, 12))}
+    assert _snap_in_time(morning, tf)
+    assert not _snap_in_time(evening, tf)
+    # date window
+    assert _snap_in_time(morning, {"since": 500.0, "until": 1500.0})
+    assert not _snap_in_time(evening, {"since": 500.0, "until": 1500.0})
+
+
+def test_state_resonance_ranks_by_felt_closeness():
+    from process.search_memory import state_resonant_memories
+    rt = Runtime(auto_load=False)
+    rt.loop.state.aux[0] = -0.6                       # heavy mood at store
+    ingest_text_to_wave(rt, "Было тяжело и тревожно в тот момент.", source="user")
+    rt.loop.state.aux[0] = 0.6                        # pleasant mood at store
+    ingest_text_to_wave(rt, "А потом стало радостно и совсем легко.", source="user")
+    rt.loop.state.aux[0] = -0.55                      # now I feel heavy again
+    res = state_resonant_memories(rt, top_k=2)
+    assert res, "no state-resonant memories"
+    assert "тяжело" in res[0]["text"]                # the heavy memory surfaces first

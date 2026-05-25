@@ -447,8 +447,10 @@ def execute(
         except Exception:
             response_nid = -1
         record_session_turn(rt, session_id, user_nid, response_nid)
+        # 5th element is wave_resonance_items everywhere (the walk `chain` is already
+        # in response_text) — keep the «что отозвалось» channel consistent across modes.
         return (response_text, rt.state_snapshot(), response_nid,
-                wave_resonance_lines, chain)
+                wave_resonance_lines, wave_resonance_items)
 
     # V1-style wave-proxy first responder
     wave_response: Optional[str] = None

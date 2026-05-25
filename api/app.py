@@ -1060,6 +1060,17 @@ def api_book_feed():
     })
 
 
+@app.route("/api/memory/state-resonance", methods=["GET"])
+def api_memory_state_resonance():
+    """«What surfaces when I feel like NOW» — dialogue memories whose stored felt-stamp
+    is closest to the substrate's CURRENT felt state (matches mood/moment, not topic).
+    Returns {ok, memories: [{text, distance, felt}]}."""
+    from process.search_memory import state_resonant_memories
+    rt = get_runtime()
+    top_k = max(1, min(10, int(request.args.get("top_k", 3))))
+    return jsonify({"ok": True, "memories": state_resonant_memories(rt, top_k=top_k)})
+
+
 @app.route("/api/wave/thinking")
 def api_wave_thinking():
     """Continuous resonance: what wave engine «hears» в PhaseMemory + recent

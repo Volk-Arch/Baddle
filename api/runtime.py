@@ -1091,6 +1091,7 @@ class Runtime:
         later recall carries «when I felt this» (V1 episodic binding: text bound to
         its time + state). Cheap + JSON-serializable; lives in the phase_memory
         snapshot context, surfaced by _wave_resonance_lines / search_memory."""
+        import time as _time
         from core.projections import named_state, balance
         st = self.loop.state
         try:
@@ -1102,6 +1103,7 @@ class Runtime:
             "named_state": named_state(st),
             "balance": round(float(balance(st)), 3),
             "hour": hour,
+            "wall_ts": float(_time.time()),   # wall-clock for date/time memory search
         }
 
     def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:

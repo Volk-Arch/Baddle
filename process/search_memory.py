@@ -38,6 +38,92 @@ _TOP_K = 5
 _MIN_SIMILARITY = 0.3
 
 
+def _parse_time_filter(query: str) -> "dict | None":
+    """Light NL → time scope for memory search. Recognises Russian time-of-day
+    (утро/день/вечер/ночь → hour set) + сегодня/вчера (date range, wall-clock).
+    Returns {hours?, since?, until?} or None — the precision lives in the stored
+    felt-stamp (wall_ts/hour); this just turns words into a window."""
+    import datetime as _dt
+    q = (query or "").lower()
+    tf: dict = {}
+    if "утр" in q:
+        tf["hours"] = set(range(5, 12))
+    elif "вечер" in q:
+        tf["hours"] = set(range(17, 23))
+    elif "ноч" in q:
+        tf["hours"] = set(list(range(23, 24)) + list(range(0, 5)))
+    elif "днём" in q or "днем" in q or " день" in q:
+        tf["hours"] = set(range(12, 17))
+    now = _dt.datetime.now()
+    midnight = _dt.datetime.combine(now.date(), _dt.time(0, 0))
+    if "сегодня" in q:
+        tf["since"] = midnight.timestamp()
+    elif "вчера" in q:
+        tf["since"] = (midnight - _dt.timedelta(days=1)).timestamp()
+        tf["until"] = midnight.timestamp()
+    return tf or None
+
+
+def _snap_in_time(snap, tf: dict) -> bool:
+    """True if a snapshot's felt-stamp falls in the time window. Only stamped
+    dialogue snapshots carry wall_ts/hour; undated (corpus/observer) snapshots
+    are excluded when a date/hour constraint is present."""
+    felt = (getattr(snap, "context", None) or {}).get("felt") or {}
+    if "hours" in tf:
+        h = felt.get("hour")
+        if h is None or int(h) not in tf["hours"]:
+            return False
+    wall = felt.get("wall_ts")
+    if "since" in tf or "until" in tf:
+        if wall is None:
+            return False
+        if "since" in tf and wall < tf["since"]:
+            return False
+        if "until" in tf and wall >= tf["until"]:
+            return False
+    return True
+
+
+def state_resonant_memories(runtime: Any, top_k: int = 3) -> list[dict]:
+    """«What comes up when I feel like NOW» — rank stored DIALOGUE snapshots by how
+    close their felt-stamp is to the substrate's CURRENT felt state (valence +
+    balance + named_state). Matches the MOOD/MOMENT, not the topic — the wave
+    path's native, RAG-impossible job. Returns [{text, distance, felt}] best-first;
+    empty when no stamped memories yet."""
+    memory = getattr(runtime.substrate, "phase_memory", None)
+    if memory is None or len(memory) == 0:
+        return []
+    try:
+        now_felt = runtime._felt_stamp()
+    except Exception:
+        return []
+    nv = float(now_felt.get("valence", 0.0))
+    nb = float(now_felt.get("balance", 1.0))
+    ns = now_felt.get("named_state")
+    scored: list[tuple[float, str, dict]] = []
+    for snap in memory._snapshots:
+        ctx = snap.context or {}
+        felt = ctx.get("felt")
+        text = str(ctx.get("text", "")).strip()
+        if not felt or len(text) < 3:
+            continue
+        dist = (abs(float(felt.get("valence", 0.0)) - nv)
+                + abs(float(felt.get("balance", 1.0)) - nb)
+                + (0.0 if felt.get("named_state") == ns else 0.5))
+        scored.append((dist, text, felt))
+    scored.sort(key=lambda x: x[0])
+    out: list[dict] = []
+    seen: set[str] = set()
+    for dist, text, felt in scored:
+        if text.lower() in seen:
+            continue
+        seen.add(text.lower())
+        out.append({"text": text[:200], "distance": round(dist, 3), "felt": felt})
+        if len(out) >= top_k:
+            break
+    return out
+
+
 def search_memory(runtime: Any, query: str) -> dict:
     """Wave-first memory retrieval + LLM compile.
 
@@ -73,13 +159,20 @@ def search_memory(runtime: Any, query: str) -> dict:
             "retrieved": retrieved_items,
         }
 
-    # 2. Phase-memory retrieve — top-K resonant entries
+    # 2. Phase-memory retrieve — top-K resonant entries. Optional time scope
+    #    (date / time-of-day parsed from the query): widen the pool, filter by the
+    #    stored felt-stamp's wall-clock, keep the top resonant in-window.
+    time_filter = _parse_time_filter(query)
     try:
         hits = memory.retrieve(
-            query_phases, top_k=_TOP_K, min_similarity=_MIN_SIMILARITY,
+            query_phases,
+            top_k=60 if time_filter else _TOP_K,
+            min_similarity=0.0 if time_filter else _MIN_SIMILARITY,
         )
     except Exception:
         hits = []
+    if time_filter:
+        hits = [h for h in hits if _snap_in_time(h[2], time_filter)][:_TOP_K]
 
     for idx, sim, snap in hits:
         ctx = snap.context or {}
