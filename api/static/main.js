@@ -3080,11 +3080,21 @@ function renderIdentity(s) {
   const el = document.getElementById('identity-chip');
   if (!el) return;
   const id = s && s.identity;
-  if (!id || id.familiar !== false) { el.hidden = true; el.textContent = ''; return; }
-  const pct = Math.round((id.unfamiliarity || 0) * 100);
-  el.textContent = `◊ не узнаю почерк (${pct}%) · это точно ты?`;
-  el.style.color = '#f59e0b';
-  el.hidden = false;
+  if (!id) { el.hidden = true; el.textContent = ''; return; }
+  if (id.switched) {                          // recognised a DIFFERENT known hand
+    el.textContent = '◊ узнаю — это снова знакомая рука';
+    el.style.color = '#34d399';
+    el.hidden = false;
+    return;
+  }
+  if (id.familiar === false) {                 // far from every known hand
+    const pct = Math.round((id.unfamiliarity || 0) * 100);
+    el.textContent = `◊ не узнаю почерк (${pct}%) · это точно ты?`;
+    el.style.color = '#f59e0b';
+    el.hidden = false;
+    return;
+  }
+  el.hidden = true; el.textContent = '';       // it's you — quiet
 }
 
 // State-conditional surprise — your committed message landed under the substrate's

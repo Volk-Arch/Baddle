@@ -219,10 +219,14 @@ class Runtime:
         self._context_expectation = None    # fast circular-EMA = the current thread
         self._context_expectation_alpha: float = 0.5  # ~2-3 message memory
         # Identity channel — «whose hand» (stylometry + typing cadence). char.embed
-        # is person-blind; this is the person-discriminative signature. Distance
-        # from the habitual user's running signature = form-surprise → feeds V3
-        # (stranger → unease) + the recognition voice.
-        self._identity_expectation = None
+        # is person-blind; this is the person-discriminative signature. Multi-PROFILE:
+        # a set of known «hands» (centroids), not one flat expectation — so a 2nd user
+        # isn't perpetual unfamiliarity but recognised as a different known hand. Each
+        # input → nearest known hand: recognised (close) habituates it; a sustained
+        # stranger (far from ALL) spawns a new profile. Distance to the nearest known =
+        # form-surprise → feeds V3 (stranger → unease) + the recognition voice.
+        self._identity_profiles: list[dict] = []     # [{"sig": vec, "n": int}, …]
+        self._active_profile: int | None = None      # index of the current hand
         self._identity_unfamiliarity: float = 0.0
         self._last_identity: dict | None = None
         self._pending_cadence: dict | None = None   # client typing-rhythm stats
@@ -230,6 +234,9 @@ class Runtime:
         self._identity_unfam_alpha: float = 0.5      # unfamiliarity smoothing
         self._identity_form_weight: float = 1.5      # form drives the unease end
         self._identity_familiar_threshold: float = 0.2  # unfamiliarity → recognition
+        self._identity_known_threshold: float = 0.25    # within = this known hand
+        self._identity_spawn_threshold: float = 0.30    # sustained stranger → new hand
+        self._identity_max_profiles: int = 5            # cap on remembered hands
         # Semantic embedder — pluggable, selected by BADDLE_TEXT_ENCODER env
         # (st|api|char). Default ST (sentence-transformer) keeps tests offline +
         # deterministic. See docs/encoders-pipeline.md.
@@ -946,21 +953,46 @@ class Runtime:
         try:
             from core.stylometry import form_distance, identity_vector
             ivec = identity_vector(text, cad)
-            ie = self._identity_expectation
-            if ie is None or getattr(ie, "shape", None) != ivec.shape:
-                self._identity_expectation = ivec.copy()
+            profs = self._identity_profiles
+            prev_active = self._active_profile
+            spawned = False
+            if not profs:
+                # first hand ever — seed it (nothing to be unfamiliar against yet)
+                profs.append({"sig": ivec.copy(), "n": 1})
+                self._active_profile = 0
             else:
-                form_surprise = form_distance(ivec, ie)
-                ia = self._identity_alpha
-                self._identity_expectation = ia * ie + (1.0 - ia) * ivec
-            ua = self._identity_unfam_alpha
-            self._identity_unfamiliarity = (
-                ua * self._identity_unfamiliarity + (1.0 - ua) * form_surprise)
+                # nearest known hand by «hand» distance = form-surprise vs the closest
+                dists = [form_distance(ivec, p["sig"]) for p in profs]
+                nearest = min(range(len(profs)), key=lambda i: dists[i])
+                form_surprise = float(dists[nearest])
+                ua = self._identity_unfam_alpha
+                self._identity_unfamiliarity = (
+                    ua * self._identity_unfamiliarity + (1.0 - ua) * form_surprise)
+                if form_surprise <= self._identity_known_threshold:
+                    # recognised this known hand → habituate it, make it active
+                    ia, p = self._identity_alpha, profs[nearest]
+                    p["sig"] = ia * p["sig"] + (1.0 - ia) * ivec
+                    p["n"] += 1
+                    self._active_profile = nearest
+                elif (self._identity_unfamiliarity > self._identity_spawn_threshold
+                      and len(profs) < self._identity_max_profiles):
+                    # a SUSTAINED stranger (far from all known) → a new hand is born
+                    profs.append({"sig": ivec.copy(), "n": 1})
+                    self._active_profile = len(profs) - 1
+                    spawned = True
+                # else: far but not yet sustained → stay unfamiliar, corrupt nothing
+            switched = bool(
+                prev_active is not None and not spawned
+                and self._active_profile != prev_active
+                and form_surprise <= self._identity_known_threshold)
             self._last_identity = {
                 "form_surprise": round(float(form_surprise), 3),
                 "unfamiliarity": round(float(self._identity_unfamiliarity), 3),
                 "familiar": bool(
                     self._identity_unfamiliarity < self._identity_familiar_threshold),
+                "active_profile": self._active_profile,
+                "n_profiles": len(profs),
+                "switched": switched,
             }
         except Exception:
             pass

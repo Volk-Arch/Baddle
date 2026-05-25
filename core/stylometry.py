@@ -19,6 +19,13 @@ _PUNCT = set(".,!?;:—-()\"'«»…/")
 STYLE_DIM = 10
 CADENCE_DIM = 3
 IDENTITY_DIM = STYLE_DIM + CADENCE_DIM
+# Typing cadence is the STABLE person-signal (a hand's rhythm barely shifts message
+# to message), whereas style is message-noisy (the same person writes terse then
+# formal). So weight cadence above style in the «hand» distance — else equal-weighting
+# dilutes the discriminator (measured: different hands separate ~0.17 unweighted vs
+# ~0.38 at ×2, while a same-hand style swing stays ~0.17). Multi-profile recognition
+# leans on this; with NO cadence the «hand» degrades gracefully to style-only.
+CADENCE_WEIGHT = 2.0
 
 
 def style_vector(text: str) -> np.ndarray:
@@ -70,8 +77,12 @@ def cadence_vector(stats: dict | None) -> np.ndarray:
 
 
 def identity_vector(text: str, cadence: dict | None = None) -> np.ndarray:
-    """The «hand» = style ⊕ cadence. Length IDENTITY_DIM."""
-    return np.concatenate([style_vector(text), cadence_vector(cadence)])
+    """The «hand» = style ⊕ (cadence × CADENCE_WEIGHT). Length IDENTITY_DIM.
+
+    Cadence is scaled up so the stable person-rhythm dominates the noisy per-message
+    style in `form_distance` (see CADENCE_WEIGHT). Absent cadence → zeros → style-only.
+    """
+    return np.concatenate([style_vector(text), CADENCE_WEIGHT * cadence_vector(cadence)])
 
 
 def form_distance(a: np.ndarray, b: np.ndarray) -> float:

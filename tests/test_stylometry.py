@@ -57,3 +57,32 @@ def test_familiar_hand_stays_low():
         rt._absorb_input_surprise("ок норм да збс")
     assert rt._last_identity["form_surprise"] < 0.1
     assert rt._last_identity["familiar"] is True
+
+
+def test_second_hand_spawns_profile_and_switch_recognised():
+    # Multi-profile: a sustained 2nd hand becomes its OWN known profile (not perpetual
+    # unfamiliarity); returning to the first hand is recognised as a switch. Cadence
+    # (typing rhythm) is the discriminator — two people type at different speeds.
+    rt = Runtime(auto_load=False)
+    rt._cortical_text_adapter.encode = lambda t, e: np.zeros(8)  # isolate identity
+    A, A_cad = "ок норм да збс", {"mean": 120, "std": 30}        # fast terse hand
+    B, B_cad = ("Здравствуйте! Не могли бы Вы, пожалуйста, уточнить детали запроса?",
+                {"mean": 420, "std": 160})                       # slow formal hand
+
+    def push(text, cad):
+        rt._pending_cadence = dict(cad)
+        rt._absorb_input_surprise(text)
+
+    for _ in range(4):                          # hand A → one known profile
+        push(A, A_cad)
+    assert rt._last_identity["n_profiles"] == 1
+    assert rt._last_identity["active_profile"] == 0
+    assert rt._last_identity["familiar"] is True
+    for _ in range(5):                          # hand B sustained → a 2nd profile is born
+        push(B, B_cad)
+    assert rt._last_identity["n_profiles"] == 2
+    assert rt._last_identity["active_profile"] == 1
+    push(A, A_cad)                              # back to A → recognised as a switch
+    assert rt._last_identity["active_profile"] == 0
+    assert rt._last_identity["switched"] is True
+    assert rt._last_identity["familiar"] is True
