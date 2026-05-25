@@ -350,6 +350,7 @@ class Runtime:
         # Divergence-stuck → converge_K (symmetric to the G8 novelty noise).
         self._last_converge_ts: float = -float("inf")
         self.converge_cooldown_seconds: float = 120.0
+        self.converge_K_gain: float = 0.11   # structural: converge_K = gain · severity
         # Provenance — who triggered the most recent substrate state change
         # (chat/sensor/autonomous/feedback/decay). Reset к "decay" если no
         # input для long period.
@@ -1451,8 +1452,17 @@ class Runtime:
                     fragile=_fragile,
                 )
                 if reason:
+                    # Magnitude ∝ MEASURED severity, not a two-value switch: fragility
+                    # → the EWS index; stuck/approaching → the coherence deficit (how far
+                    # below where the cone should hold). Deeper trouble → stronger pull.
+                    if reason == "fragility":
+                        severity = float((_fr or {}).get("index", 0.0))
+                    else:
+                        _coh = self.substrate.wave_observer._coh_history
+                        severity = (max(0.0, min(1.0, 1.0 - float(_coh[-1])))
+                                    if _coh else 0.5)
                     self.substrate.phase_dynamics.converge_K(
-                        0.06 if reason == "fragility" else 0.1)
+                        self.converge_K_gain * severity)
                     self._last_converge_ts = self.loop.ts
                     # Record as a substrate self-intervention (sibling of G8
                     # novelty) so it surfaces in the thinking-stream feed.

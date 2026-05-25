@@ -75,22 +75,27 @@ def _get_goal(graph: ActionGraph, goal_id: int) -> Node | None:
     return n
 
 
-def _apply_substrate_delta(substrate: Any, delta: dict, invert: bool = False) -> None:
-    """Apply posterior nudge per delta {axis_name: target_mean}.
+def _apply_substrate_delta(substrate: Any, delta: dict, rpe: float = 1.0) -> None:
+    """Apply an RPE-scaled posterior nudge per delta {axis_name: max-surprise target}.
 
-    invert=True flips target via (1 - target) — used при miss to push
-    posteriors к opposite end (e.g. valence 0.65 → 0.35 on miss).
-
-    Kernel-bank absorb (subtractive paradigm — workstream c.2).
+    The reward is proportional to the PREDICTION ERROR (Schultz/Montague): an
+    UNEXPECTED outcome moves the posteriors fully, an expected one barely. Per axis:
+    `target = 0.5 + (axis_target − 0.5)·rpe` — so the configured `axis_target` (e.g.
+    valence 0.65) is the reward at MAX surprise (rpe = ±1), and an expected outcome
+    (rpe ≈ 0) leaves the posterior ~neutral. `rpe = outcome − goal_belief` (signed):
+    completing a DOUBTED goal lifts strongly, missing an EXPECTED one dips strongly —
+    and the sign replaces the old `invert` flag (a miss is just a negative rpe). No
+    fixed 0.65/0.35 magic targets. Kernel-bank absorb (subtractive paradigm — c.2).
     """
     if substrate is None:
         return
+    r = max(-1.0, min(1.0, float(rpe)))
     for axis_name, target in delta.items():
         p = substrate.posteriors.get(axis_name)
         if p is None:
             continue
-        t = 1.0 - float(target) if invert else float(target)
-        p.absorb(t)
+        t = 0.5 + (float(target) - 0.5) * r
+        p.absorb(max(0.0, min(1.0, t)))
 
 
 def apply_outcome_hebbian(
@@ -257,6 +262,7 @@ def complete_goal(
     n = _get_goal(graph, goal_id)
     if n is None or n.extras.get("status") != "active":
         return False
+    rpe = 1.0 - goal_belief(n)["mean"]   # completion surprise vs the prior belief
     n.extras["alpha"] = float(n.extras.get("alpha", DEFAULT_ALPHA)) + 1.0
     n.extras["status"] = "done"
     n.extras["done_ts"] = _now_iso()
@@ -266,8 +272,7 @@ def complete_goal(
     # 2026-05-18 — see core/state_metrics.py).
     n.extras["realized_cost"] = estimate_task_cost(n)
     _apply_substrate_delta(
-        substrate, n.extras.get("completion_delta") or {},
-        invert=False,
+        substrate, n.extras.get("completion_delta") or {}, rpe=rpe,
     )
     # Layer 4 — outcome-attributed Hebbian (skip if state не provided —
     # legacy callers / tests without runtime context still work).
@@ -295,12 +300,13 @@ def record_instance(
         return False
     if n.extras.get("kind") != "recurring":
         return False
+    rpe = 1.0 - goal_belief(n)["mean"]   # habit kept (outcome 1) vs the prior
     n.extras["instance_count"] = int(n.extras.get("instance_count", 0)) + 1
     n.extras["last_instance_ts"] = _now_iso()
     # α += 1 — habit kept reinforces baddle's «user follows through» belief.
     n.extras["alpha"] = float(n.extras.get("alpha", DEFAULT_ALPHA)) + 1.0
     _apply_substrate_delta(
-        substrate, n.extras.get("completion_delta") or {}, invert=False,
+        substrate, n.extras.get("completion_delta") or {}, rpe=rpe,
     )
     apply_outcome_hebbian(substrate, state)
     return True
@@ -325,12 +331,13 @@ def record_violation(
         return False
     if n.extras.get("kind") != "constraint":
         return False
+    rpe = -goal_belief(n)["mean"]   # violation = failure (outcome 0) vs «boundary held»
     n.extras["violation_count"] = int(n.extras.get("violation_count", 0)) + 1
     n.extras["last_violation_ts"] = _now_iso()
     # β += 1 — violation erodes baddle's «boundary held» belief.
     n.extras["beta"] = float(n.extras.get("beta", DEFAULT_BETA)) + 1.0
     _apply_substrate_delta(
-        substrate, n.extras.get("completion_delta") or {}, invert=True,
+        substrate, n.extras.get("completion_delta") or {}, rpe=rpe,
     )
     return True
 
@@ -356,12 +363,12 @@ def miss_goal(
     n = _get_goal(graph, goal_id)
     if n is None or n.extras.get("status") != "active":
         return False
+    rpe = -goal_belief(n)["mean"]   # miss = failure (outcome 0) vs the prior belief
     n.extras["beta"] = float(n.extras.get("beta", DEFAULT_BETA)) + 1.0
     n.extras["status"] = "missed"
     n.extras["missed_ts"] = _now_iso()
     _apply_substrate_delta(
-        substrate, n.extras.get("completion_delta") or {},
-        invert=True,
+        substrate, n.extras.get("completion_delta") or {}, rpe=rpe,
     )
     return True
 

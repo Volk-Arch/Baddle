@@ -145,11 +145,17 @@ nudges are a «slice» of a primitive we never found. Audit caught (fix top-down
       deadline urgency folded into the per-goal weight) coupled by `GOAL_PRESSURE_GAIN`;
       completion relief emerges as the load drops. `end_of_day_satisfaction`'s `absorb(0.6)`
       removed (now a once-per-day marker event; the mood lift emerges from completions).
-- [ ] **response magnitudes** — `converge_K(0.06/0.1)` · `perturb_K(0.1/0.2)` · reward
-      `absorb(0.65/0.6)`: the TRIGGERS are emergent (PE / coherence-history / outcome) but the
-      RESPONSE size is a fixed constant; scale magnitude from the driving primitive (PE /
-      urgency / drive / prediction-error size). Borderline: `self_goals` understim envelope.
+- [x] **response magnitudes** — DONE (the two real ones). `converge_K(0.06/0.1)` two-value
+      switch → magnitude ∝ MEASURED severity (`converge_K_gain · severity`: fragility-index for
+      fragility, coherence-deficit `1−coh` for stuck/approaching). Completion reward
+      `absorb(0.65/0.35)` → RPE-scaled: `target = 0.5 + (axis_target−0.5)·rpe`, `rpe = outcome −
+      goal_belief` (Schultz/Montague — a doubted completion lifts strongly, an expected one
+      barely; the old fixed targets are now the max-surprise extremes). LEFT AS STRUCTURAL (not
+      a violation): `perturb_K(0.1/0.2)` escape-kicks = a single escape strength (like σ), not a
+      per-condition delta; `self_goals` understim envelope (already scales from measured neglect).
 Exemplar to copy: `core/appraisal.py` (all ∝ surprise, anchored to `RUSSELL_FELT_FLOOR`).
+**Audit complete** — the three flagged violations fixed; remaining numbers are structural
+constants (physics params) or pure-display thresholds, not magic-number triggers.
 
 
 - [-] **gap B couple-candidate — `long_period_observer.variance_shrink`** → gentle perturb_K
