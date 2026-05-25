@@ -3,8 +3,10 @@
 import numpy as np
 
 from core.appraisal import (
-    appraise_valence, arousal_offsets, precision_weighted_surprise, yerkes_dodson,
+    VALENCE_YD_WEIGHT, appraise_valence, arousal_offsets,
+    precision_weighted_surprise, yerkes_dodson,
 )
+from core.projections import RUSSELL_FELT_FLOOR, russell_emotion
 from api.runtime import Runtime
 
 
@@ -32,6 +34,29 @@ def test_valence_delta_f_friston_preference():
     toward = appraise_valence(0.3, -0.5)
     away = appraise_valence(0.3, +0.5)
     assert toward > away
+
+
+def test_peak_engagement_reaches_felt_floor():
+    # The valence gain is anchored to the affect observability floor: a push at the
+    # Yerkes-Dodson optimum must produce a valence that actually surfaces (not «нейтрально»).
+    assert VALENCE_YD_WEIGHT >= RUSSELL_FELT_FLOOR          # linkage invariant
+    assert appraise_valence(0.3, 0.0) >= RUSSELL_FELT_FLOOR  # peak valence crosses the floor
+
+
+def test_engaged_push_lifts_valence_into_felt_range():
+    # A single optimal-engagement push should move the FELT state across the floor →
+    # russell_emotion stops reading «нейтрально» (the sign now colours the substrate).
+    rt = Runtime(auto_load=False)
+    rt._appraise_and_apply(0.3)
+    assert float(rt.loop.state.aux[0]) >= RUSSELL_FELT_FLOOR * 0.9
+    assert russell_emotion(rt.loop.state)["label_ru"] != "нейтрально"
+
+
+def test_overwhelming_push_dips_valence_negative():
+    # Extreme surprise (past 2·optimum) → Yerkes-Dodson negative → felt unease.
+    rt = Runtime(auto_load=False)
+    rt._appraise_and_apply(0.95)
+    assert float(rt.loop.state.aux[0]) < 0
 
 
 def test_precision_weighted_surprise_blends_by_focus():

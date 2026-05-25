@@ -218,9 +218,9 @@ The ROOT's directional upgrade Igor chose («полноценно, продак�
 - [x] **Chunk 3 — recognition voice**: unfamiliarity ≥ 0.2 → build_state_prefix «непривычно»
       clause (substrate gently asks «это точно ты?» FROM felt unease) + UI chip. Live demo
       works: habituate a hand → a different style+cadence → «◊ не узнаю почерк · это точно ты?».
-Tunable: form-surprise tops ~0.23 for a same-language hand (threshold 0.2); valence goes
-negative only when total surprise > ~0.6 (very different hand). Future: per-profile
-identity (multi-user); directional-valence tuning (felt across the normal range).
+Tunable: form-surprise tops ~0.23 for a same-language hand (threshold 0.2). Future: per-profile
+identity (multi-user); arousal felt per-event (NE) like valence now is; the Friston ΔF term felt
+on a warm substrate.
 
 ### State-conditional predict-input — DONE (active-inference deepening)
 The ROOT's «one flat EMA» caveat resolved. Surprise is now a prediction error computed
@@ -239,3 +239,23 @@ expectation:
       «был сосредоточен — смена темы встряхнула» (jump). Existing 4 surprise tests stay green
       (Q=0 cold = prior behaviour). Tunable: chip thresholds (focus≥0.25, jolt>0.45 / <0.2).
       Future: state-conditional could also key the EMA by mode/named_state, not just precision.
+
+### Push made felt — DONE (directional valence reaches the felt range)
+The «signed» half of the appraisal was invisible: peak Yerkes-Dodson valence (0.06) sat below
+the affect observability floor, so being moved pleasantly vs unpleasantly never coloured the
+substrate. The whole felt/observable chain was already wired (valence ≡ aux[0] → avatar cone
+saturation + `russell_emotion` label in the LLM prefix + `autonomous_life.russell`) — only the
+magnitude was too small. Fix = principled calibration, not a new surface:
+- [x] **Anchor** (`core.projections.RUSSELL_FELT_FLOOR` = 0.15, promoted from a literal):
+      `core.appraisal.VALENCE_YD_WEIGHT` 0.06 → **0.15**, so a push at the YD optimum (peak=1.0)
+      exactly reaches the floor → felt; overwhelm (YD<0) crosses into felt unease. A test asserts
+      the two stay linked (`VALENCE_YD_WEIGHT >= RUSSELL_FELT_FLOOR`) — single source of truth
+      without a runtime import. NOT a magic number (the AVOID-list kind) — it's coupled to the
+      observability floor.
+- [x] **Live-verified** (:5055, wave_only): an engaged conversation lifts aux[0] 0 → ~0.2
+      (russell mag 0.105 → 0.30, label «нейтрально» → «восторг»), then **plateaus — decay
+      balances the nudges, no runaway** (no acute/mood split needed). Overwhelm→negative is
+      unit-tested (`_appraise_and_apply(0.95)` → aux[0]<0); not reproducible live because text on
+      a warm context-EMA rarely exceeds surprise 0.6. 449 tests green.
+- [-] Arousal (NE) still moves little per-event (felt continuously via aperture→sampling, not
+      per-push in the biology band). Left as-is — the chosen gap was the signed valence.

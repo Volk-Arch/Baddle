@@ -28,7 +28,13 @@ from __future__ import annotations
 AROUSAL_NE: float = 0.08        # NE (aperture) gain per unit surprise
 AROUSAL_ACH: float = 0.04       # ACh (plasticity) learning-gate gain
 VALENCE_DF_WEIGHT: float = 0.5  # weight on -ΔF (Friston preference)
-VALENCE_YD_WEIGHT: float = 0.06  # weight on the Yerkes-Dodson cold-start term
+# Anchored to the affect observability floor (core.projections.RUSSELL_FELT_FLOOR
+# = 0.15): a push at the Yerkes-Dodson optimum (peak = 1.0) yields valence = this
+# weight, so peak engagement REACHES the felt floor (registers as pleasure / colours
+# the avatar), and overwhelm (YD < 0) crosses into felt unease — the «signed» half of
+# the appraisal stops being invisible. A test keeps the two values linked. Was 0.06
+# (peak 0.06 < floor → directional valence never surfaced).
+VALENCE_YD_WEIGHT: float = 0.15
 SURPRISE_OPTIMUM: float = 0.3   # Yerkes-Dodson engagement peak (arousal optimum)
 
 
