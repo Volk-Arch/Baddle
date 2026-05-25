@@ -75,6 +75,9 @@ def api_chat():
     text = (data.get("text") or "").strip()
     if not text:
         return jsonify({"error": "empty text"}), 400
+    # Typing cadence (client-computed inter-keystroke stats) → identity channel.
+    _cad = data.get("cadence")
+    get_runtime()._pending_cadence = _cad if isinstance(_cad, dict) else None
     # Mark wall-clock user activity (Chunk 10c — welcome-back delta detector).
     # Snapshot BEFORE we update the marker so the LLM prompt sees the absence
     # gap; updated after prompt build via `rt._mark_user_activity()`.

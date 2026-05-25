@@ -1006,6 +1006,7 @@ async function sendChat(text, opts) {
   try {
     const body = {text, wave_only: waveOnlyMode};
     if (opts.preferChat) body.prefer_chat = true;
+    try { const _cad = _consumeCadence(); if (_cad) body.cadence = _cad; } catch (e) {}
     const r = await fetch('/api/chat', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -6426,6 +6427,28 @@ if (_chatInput) _chatInput.addEventListener('input', () => {
   if (_liveInputTimer) clearTimeout(_liveInputTimer);
   _liveInputTimer = setTimeout(_sendLiveInput, 250);
 });
+
+// Typing cadence — inter-keystroke rhythm, the strongest identity signal.
+// Privacy: we send SUMMARY STATS (mean/std/n), never the keystrokes. Folds into
+// the substrate's identity channel («whose hand is this?»), consumed on send.
+let _keyStamps = [];
+if (_chatInput) _chatInput.addEventListener('keydown', () => {
+  _keyStamps.push(performance.now());
+  if (_keyStamps.length > 200) _keyStamps.shift();
+});
+function _consumeCadence() {
+  if (_keyStamps.length < 3) { _keyStamps = []; return null; }
+  const iv = [];
+  for (let i = 1; i < _keyStamps.length; i++) {
+    const d = _keyStamps[i] - _keyStamps[i - 1];
+    if (d > 0 && d < 3000) iv.push(d);   // drop >3s pauses (not rhythm)
+  }
+  _keyStamps = [];
+  if (iv.length < 2) return null;
+  const mean = iv.reduce((a, b) => a + b, 0) / iv.length;
+  const varc = iv.reduce((a, b) => a + (b - mean) * (b - mean), 0) / iv.length;
+  return { mean: Math.round(mean), std: Math.round(Math.sqrt(varc)), n: iv.length };
+}
 
 // Spontaneous recall surface — substrate's z-score-outlier voice now
 // lands в chat-thread as a kind=spontaneous bubble (via eventBus →

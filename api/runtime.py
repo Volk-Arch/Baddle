@@ -208,8 +208,20 @@ class Runtime:
         # dynamics. The expectation habituates → learns the user's «weather».
         self._input_expectation = None      # circular-EMA of input phase sigs
         self._last_input_surprise: dict | None = None
-        self._input_surprise_coupling: float = 0.08  # max shove ≈ stuck-anneal std
+        self._input_surprise_coupling: float = 0.08  # (legacy v1 anneal scale)
         self._input_expectation_alpha: float = 0.9   # habituation rate (slow)
+        # Identity channel — «whose hand» (stylometry + typing cadence). char.embed
+        # is person-blind; this is the person-discriminative signature. Distance
+        # from the habitual user's running signature = form-surprise → feeds V3
+        # (stranger → unease) + the recognition voice.
+        self._identity_expectation = None
+        self._identity_unfamiliarity: float = 0.0
+        self._last_identity: dict | None = None
+        self._pending_cadence: dict | None = None   # client typing-rhythm stats
+        self._identity_alpha: float = 0.92           # signature habituation (slow)
+        self._identity_unfam_alpha: float = 0.5      # unfamiliarity smoothing
+        self._identity_form_weight: float = 1.5      # form drives the unease end
+        self._identity_familiar_threshold: float = 0.25
         # Semantic embedder — pluggable, selected by BADDLE_TEXT_ENCODER env
         # (st|api|char). Default ST (sentence-transformer) keeps tests offline +
         # deterministic. See docs/encoders-pipeline.md.
@@ -896,14 +908,44 @@ class Runtime:
         else:
             prox = float(phase_proximity(phases, exp))  # +1 coincide, -1 opposite
             surprise = max(0.0, min(1.0, (1.0 - prox) / 2.0))
-        # Directional appraisal (V3): surprise → NE/ACh arousal + signed valence
-        # (own ΔF + Yerkes-Dodson), replacing the v1 zero-mean annealing.
-        appraisal: dict = {}
+        # Identity channel — «whose hand is this?» (stylometry + typing cadence;
+        # char.embed is person-blind). form_surprise = distance from the habitual
+        # user's running signature → feeds the appraisal (a stranger = high
+        # form-surprise → extreme TOTAL → Yerkes-Dodson unease) + the chunk-3 voice.
+        cad = self._pending_cadence
+        self._pending_cadence = None  # consume this message's typing rhythm
+        form_surprise = 0.0
         try:
-            appraisal = self._appraise_and_apply(surprise)
+            from core.stylometry import form_distance, identity_vector
+            ivec = identity_vector(text, cad)
+            ie = self._identity_expectation
+            if ie is None or getattr(ie, "shape", None) != ivec.shape:
+                self._identity_expectation = ivec.copy()
+            else:
+                form_surprise = form_distance(ivec, ie)
+                ia = self._identity_alpha
+                self._identity_expectation = ia * ie + (1.0 - ia) * ivec
+            ua = self._identity_unfam_alpha
+            self._identity_unfamiliarity = (
+                ua * self._identity_unfamiliarity + (1.0 - ua) * form_surprise)
+            self._last_identity = {
+                "form_surprise": round(float(form_surprise), 3),
+                "unfamiliarity": round(float(self._identity_unfamiliarity), 3),
+                "familiar": bool(
+                    self._identity_unfamiliarity < self._identity_familiar_threshold),
+            }
         except Exception:
             pass
-        # Habituate — circular-EMA the expectation toward this input.
+        # Directional appraisal (V3): TOTAL surprise = semantic + identity·weight
+        # → NE/ACh arousal + signed valence (own ΔF + Yerkes-Dodson).
+        total_surprise = max(0.0, min(
+            1.0, surprise + self._identity_form_weight * form_surprise))
+        appraisal: dict = {}
+        try:
+            appraisal = self._appraise_and_apply(total_surprise)
+        except Exception:
+            pass
+        # Habituate — circular-EMA the semantic expectation toward this input.
         a = self._input_expectation_alpha
         if exp is None or getattr(exp, "shape", None) != phases.shape:
             self._input_expectation = phases.copy()
@@ -913,6 +955,8 @@ class Runtime:
             self._input_expectation = _np.arctan2(s, c) % (2 * _np.pi)
         self._last_input_surprise = {
             "surprise": round(float(surprise), 3),
+            "form_surprise": round(float(form_surprise), 3),
+            "total": round(float(total_surprise), 3),
             **appraisal,
             "ts": float(self.loop.ts),
         }
@@ -3514,6 +3558,8 @@ class Runtime:
         snap["cortical_tone"] = getattr(self, "_last_cortical_tone", None)
         # User push (input surprise) — the conversation's force on the chemistry.
         snap["input_surprise"] = getattr(self, "_last_input_surprise", None)
+        # Identity — «whose hand» (stylometry+cadence); unfamiliarity → recognition.
+        snap["identity"] = getattr(self, "_last_identity", None)
         return snap
 
 
