@@ -41,12 +41,7 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [-] **Self-ingest** — ENABLER DONE: `ingest_book(node_type=…)` + `analogy.SELF_CORPUS_NODE_TYPE`
-      («self_physics» ∉ `KNOWN_NODE_TYPES` → out of the камертон forks, still in RAG). So a physics
-      corpus can now be ingested without polluting the analogy forks (physics→physics). Remaining =
-      CONTENT only: which curated physics docs + optional auto-on-first-boot — Igor runs them through
-      when wanted. RAG self-explanation («что ты») works as-is. Full vision (transmission / handoff /
-      IP-boundary / cold-start bootstrap) → memory `project_self_ingest_vision`.
+- [-] **Self-ingest** — Загрузить документацию
 
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
@@ -70,6 +65,38 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       cycle + a GSR sensor) would give (a) a richer MEASURED body model and (b) re-unlock asymmetric
       K. **Blocked:** needs the extra biosensors (hardware), and the felt-behaviour payoff is
       unverified. Kept as a genuine architectural direction, not a priority.
+
+## Next-session candidates — «what else like today» (2026-05-25 handoff)
+Today's arc was a LENS, not a one-off: **measure the claim · name it honestly · port what V1 lost.**
+It produced the magic-number audit (3 fixes), the measured seam verdicts (wave=cosine for text,
+wave>cosine for body/time), and the restored V1 episodic memory. There are very likely more such
+things. Highest-yield next:
+
+- [ ] **V1 capability audit** (probably the biggest seam). Episodic-memory + asymmetric-K were V1
+      capabilities LOST in the V2 rewrite — found only because we went looking. Systematically diff
+      `v1/src/` (wave_engine · substrate · process · transfer · sensors) against V2: list what V1 could
+      do that V2 can't / does worse, judge each (port · honestly-drop · already-better). Known-lost so
+      far: asymmetric-K / STDP cross-time (N>3, hardware-gated) · voice (dropped) · n_phases=24 input
+      channels (V2 body=3). Use the litmus: don't dismiss a V1 capability without verification
+      (`feedback_v1_port_litmus` · `feedback_dont_dismiss_v1_capability`).
+
+- [ ] **Continue the primitive-integrity sweep.** The 2026-05-25 audit fixed the 3 CLEAR magic-number
+      triggers but was time-boxed. Re-sweep deeper: behaviour-gating hardcoded thresholds / cooldowns /
+      windows used as DECISIONS (vs structural constants), more summed-delta mood/energy nudges, any
+      `if metric>X: param+=Y` outside the audited files. Exemplar to copy: `core/appraisal.py`
+      (response ∝ a measured primitive × structural gain).
+
+- [ ] **Episodic memory polish** (today's chunk follow-ups). Surface state-resonance in the UI / make
+      it spontaneous («это напоминает, когда ты…») · add timewave to `_state_phase_signature` (V1
+      time-binding → «состояние В ЭТО время») · richer RU date NL in `_parse_time_filter` (now only
+      утро/вечер/…/сегодня/вчера) · localize `named_state` for RU display (flow→поток) · verify
+      `wave_resonance_items` renders in the UI at 64-d · the chat semantic wave-hint still does
+      `circular_similarity` recall (now carries the felt stamp so not pure redundancy — confirm it
+      earns its place beside RAG).
+
+- [ ] **Honest-naming open decisions** (also in §Coherence): seam #1 word-level self-grown encoder
+      (the only path to NATIVE text meaning — big, char failed) · seam #4 a concrete generative-in-
+      phase-space piece, or keep «generative» as framing. Both = «make it real or name it».
 
 ## Architecture / integrity
 
