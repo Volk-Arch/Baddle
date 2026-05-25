@@ -16,6 +16,7 @@ from flask import Flask, Response, jsonify, render_template, request
 from flask_sock import Sock
 
 from .runtime import Runtime
+from adapters.text import CHAR_ENCODER_LABEL
 
 
 app = Flask(__name__)
@@ -211,6 +212,7 @@ def api_llm_models():
 # Suggested sentence-transformer embedding models. Не fetched live — HF Hub
 # doesn't expose simple list endpoint. Keep curated.
 EMBEDDING_PRESETS = [
+    CHAR_ENCODER_LABEL,
     "all-MiniLM-L6-v2",
     "all-mpnet-base-v2",
     "paraphrase-multilingual-MiniLM-L12-v2",
@@ -248,7 +250,11 @@ def api_config():
                 pass
         if "embedding_model" in data:
             new_model = str(data["embedding_model"]).strip()
-            if new_model and new_model != rt.text_encoder.model_name:
+            if new_model == CHAR_ENCODER_LABEL:
+                from adapters.text import CharTextEncoder
+                if not isinstance(rt.text_encoder, CharTextEncoder):
+                    rt.text_encoder = CharTextEncoder(rt.char_encoder)
+            elif new_model and new_model != rt.text_encoder.model_name:
                 from adapters.text import TextEncoder
                 rt.text_encoder = TextEncoder(model_name=new_model)
         if "assertiveness" in data:

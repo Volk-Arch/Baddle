@@ -188,7 +188,16 @@ class Runtime:
         # user-initiated activity (chat / activity router). Build_state_prefix
         # surfaces «absence delta» когда gap ≥ 6h. Persisted.
         self._last_user_activity_ts: float = 0.0
-        self.text_encoder = TextEncoder()  # lazy model load
+        # Text encoder — external sentence-transformer (semantic) by default.
+        # BADDLE_TEXT_ENCODER=char swaps in the substrate's OWN char encoder
+        # (self-grown, no external NN) from tick 0 — the cold-start drop-ST
+        # experiment. Wraps the same char_encoder that absorb() feeds, so the
+        # retrieval basis and the learned basis are one object.
+        if os.environ.get("BADDLE_TEXT_ENCODER", "").strip().lower() == "char":
+            from adapters.text import CharTextEncoder
+            self.text_encoder = CharTextEncoder(self.char_encoder)
+        else:
+            self.text_encoder = TextEncoder()  # lazy model load
         self.counter_wave = CounterWaveLayer()
         self.dispatcher = Dispatcher(graph=self.graph)
         self.generator = Generator()
