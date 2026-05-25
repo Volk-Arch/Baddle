@@ -1086,6 +1086,24 @@ class Runtime:
             "valence": round(float(valence), 4),
         }
 
+    def _felt_stamp(self) -> dict:
+        """The substrate's felt MOMENT — stamped onto a stored text snapshot so a
+        later recall carries «when I felt this» (V1 episodic binding: text bound to
+        its time + state). Cheap + JSON-serializable; lives in the phase_memory
+        snapshot context, surfaced by _wave_resonance_lines / search_memory."""
+        from core.projections import named_state, balance
+        st = self.loop.state
+        try:
+            hour = int(self._current_hour())
+        except Exception:
+            hour = -1
+        return {
+            "valence": round(float(st.aux[0]), 3),
+            "named_state": named_state(st),
+            "balance": round(float(balance(st)), 3),
+            "hour": hour,
+        }
+
     def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:
         """V1 audio path — waveform → cortical resonator slot [11, 19) +
         gentle body blend + optional phase_memory snapshot.
@@ -2743,7 +2761,7 @@ class Runtime:
         """
         import numpy as _np
 
-        from adapters.phase_text import PhaseTextAdapter
+        from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
         from process.book_ingest import split_sentences
         from sensors.stream import SensorReading
 
@@ -2755,7 +2773,7 @@ class Runtime:
         # 8-d text encoding — wider semantic resolution than 3-d (raised от
         # body shape). 384-d → 8 phases via QR-orthonormal — Russian-Russian
         # poetry lines теперь различимы (раньше collapsed в 3-d cluster).
-        adapter = PhaseTextAdapter(n_phases=8)
+        adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
         new_ids: list[int] = []
 
         for idx, sentence in enumerate(sentences):

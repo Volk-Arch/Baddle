@@ -27,6 +27,15 @@ from .text import TextEncoder
 # adapter detects + rebuilds on first encode().
 _DEFAULT_EMBED_DIM = 384
 
+# Phase dimension for the TEXT phase_memory recall path (store + query must match).
+# Measured: nearest-neighbour fidelity vs full cosine climbs 8d≈11% → 64d≈48% →
+# 128d≈70% (phases drop magnitude → ~80% ceiling). 8 was the bottleneck. 64 = the
+# usable knee for fuzzy associative recall (RAG still owns precise semantic recall;
+# the wave path's real job is episodic/state-bound recall). NOT the cortical-slot
+# adapters (those stay 8, reserved). Changing this is a clean-start for old text
+# snapshots (shape-guarded → inert, regrow from use).
+TEXT_PHASE_DIM = 64
+
 
 class PhaseTextAdapter:
     """Projects sentence-transformer embedding к N phase channels.

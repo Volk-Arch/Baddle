@@ -433,10 +433,10 @@ def _wave_resonance_lines(
     try:
         adapter = getattr(runtime, "_resonance_text_adapter", None)
         if adapter is None:
-            from adapters.phase_text import PhaseTextAdapter
-            # 8-d encoding — wider semantic resolution. Same projection_seed
-            # as storage path так чтобы query и stored phases lie на same basis.
-            adapter = PhaseTextAdapter(n_phases=8, projection_seed=42)
+            from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
+            # Higher-d text phases (TEXT_PHASE_DIM). Same projection_seed as the
+            # storage path so query & stored phases lie on the same basis.
+            adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
             runtime._resonance_text_adapter = adapter
         text_phases = adapter.encode(user_message, text_encoder)
         text_phases = np.asarray(text_phases, dtype=float) % (2 * np.pi)
@@ -459,10 +459,9 @@ def _wave_resonance_lines(
         if not text or _text_polluted(text):
             continue
         snap_phases = np.asarray(snap.phases, dtype=float)
-        # Match shape — text-bound entries должны быть 8-d text-encoded
-        # (post-restructure). Skip otherwise-shaped (voice 8-d audio,
-        # legacy 6-d body+tw — last ones drop через memory clear).
-        if snap_phases.shape[0] != 8:
+        # Match the QUERY's dimension (TEXT_PHASE_DIM); skip otherwise-shaped
+        # snapshots (audio, body+tw, old-dim text from before a clean-start change).
+        if snap_phases.shape[0] != text_phases.shape[0]:
             continue
         sim = float(circular_similarity(text_phases, snap_phases))
         if sim < min_similarity:
@@ -474,11 +473,20 @@ def _wave_resonance_lines(
     lines: list[str] = []
     seen_texts: set[str] = set()
     for sim, snap in scored:
-        text_str = str((snap.context or {}).get("text", "")).strip()
+        ctx = snap.context or {}
+        text_str = str(ctx.get("text", "")).strip()
         if len(text_str) < 3 or text_str.lower() in seen_texts:
             continue
         seen_texts.add(text_str.lower())
-        lines.append(f"  • {text_str[:140]}")
+        # Episodic stamp — «when I felt this» (V1 binding). Only dialogue snapshots
+        # carry `felt`; ingested reference corpus doesn't.
+        felt = ctx.get("felt") or {}
+        suffix = ""
+        if felt.get("named_state"):
+            v = float(felt.get("valence", 0.0) or 0.0)
+            mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
+            suffix = f"  ⟨тогда: {felt['named_state']}, {mood}⟩"
+        lines.append(f"  • {text_str[:140]}{suffix}")
         if len(lines) >= top_k:
             break
     return lines
@@ -514,10 +522,10 @@ def wave_resonance_lines_with_phases(
     try:
         adapter = getattr(runtime, "_resonance_text_adapter", None)
         if adapter is None:
-            from adapters.phase_text import PhaseTextAdapter
-            # 8-d encoding — wider semantic resolution. Same projection_seed
-            # as storage path так чтобы query и stored phases lie на same basis.
-            adapter = PhaseTextAdapter(n_phases=8, projection_seed=42)
+            from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
+            # Higher-d text phases (TEXT_PHASE_DIM). Same projection_seed as the
+            # storage path so query & stored phases lie on the same basis.
+            adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
             runtime._resonance_text_adapter = adapter
         text_phases = adapter.encode(user_message, text_encoder)
         text_phases = np.asarray(text_phases, dtype=float) % (2 * np.pi)
@@ -532,10 +540,9 @@ def wave_resonance_lines_with_phases(
         if not text or _text_polluted(text):
             continue
         snap_phases = np.asarray(snap.phases, dtype=float)
-        # Match shape — text-bound entries должны быть 8-d text-encoded
-        # (post-restructure). Skip otherwise-shaped (voice 8-d audio,
-        # legacy 6-d body+tw — last ones drop через memory clear).
-        if snap_phases.shape[0] != 8:
+        # Match the QUERY's dimension (TEXT_PHASE_DIM); skip otherwise-shaped
+        # snapshots (audio, body+tw, old-dim text from before a clean-start change).
+        if snap_phases.shape[0] != text_phases.shape[0]:
             continue
         sim = float(circular_similarity(text_phases, snap_phases))
         if sim < min_similarity:

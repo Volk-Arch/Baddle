@@ -60,11 +60,11 @@ def search_memory(runtime: Any, query: str) -> dict:
             "retrieved": retrieved_items,
         }
 
-    # 1. Encode query → 8-d phase signature (same space as text-bound
-    #    phase_memory entries от ingest_text_to_wave).
-    from adapters.phase_text import PhaseTextAdapter
+    # 1. Encode query → TEXT_PHASE_DIM phase signature (same space as the
+    #    text-bound phase_memory entries from ingest_text_to_wave).
+    from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
     try:
-        adapter = PhaseTextAdapter(n_phases=8)
+        adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
         query_phases = adapter.encode(query, runtime.text_encoder)
         query_phases = np.asarray(query_phases, dtype=float) % (2 * np.pi)
     except Exception:
@@ -91,6 +91,7 @@ def search_memory(runtime: Any, query: str) -> dict:
             "similarity": round(float(sim), 4),
             "ts": float(snap.ts),
             "source": str(ctx.get("source", "")),
+            "felt": ctx.get("felt"),   # episodic stamp — «when I felt this»
         })
 
     if not retrieved_items:
@@ -99,9 +100,17 @@ def search_memory(runtime: Any, query: str) -> dict:
             "retrieved": retrieved_items,
         }
 
-    # 3. Build compile prompt — LLM stitches retrieved memories
+    # 3. Build compile prompt — LLM stitches retrieved memories. Each carries its
+    # episodic stamp («when I felt this») so the answer can reference the moment.
+    def _felt_str(m):
+        f = m.get("felt") or {}
+        if f.get("named_state"):
+            v = float(f.get("valence", 0) or 0)
+            mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
+            return f" ⟨тогда: {f['named_state']}, {mood}⟩"
+        return ""
     bullets = "\n".join(
-        f"- ({m['similarity']:.2f}) {m['text']}"
+        f"- ({m['similarity']:.2f}) {m['text']}{_felt_str(m)}"
         for m in retrieved_items
     )
     prompt = (
