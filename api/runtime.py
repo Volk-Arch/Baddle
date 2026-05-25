@@ -188,14 +188,25 @@ class Runtime:
         # user-initiated activity (chat / activity router). Build_state_prefix
         # surfaces «absence delta» когда gap ≥ 6h. Persisted.
         self._last_user_activity_ts: float = 0.0
-        # Text encoder — external sentence-transformer (semantic) by default.
-        # BADDLE_TEXT_ENCODER=char swaps in the substrate's OWN char encoder
-        # (self-grown, no external NN) from tick 0 — the cold-start drop-ST
-        # experiment. Wraps the same char_encoder that absorb() feeds, so the
-        # retrieval basis and the learned basis are one object.
-        if os.environ.get("BADDLE_TEXT_ENCODER", "").strip().lower() == "char":
+        # Semantic embedder — pluggable, selected by BADDLE_TEXT_ENCODER env
+        # (st|api|char). Default ST (sentence-transformer) keeps tests offline +
+        # deterministic. See docs/encoders-pipeline.md.
+        #   char — substrate's OWN char encoder (self-grown, no external NN; form
+        #          not meaning) from tick 0. Wraps the same char_encoder absorb()
+        #          feeds, so retrieval basis == learned basis.
+        #   api  — an OpenAI-compatible /v1/embeddings server (LM Studio etc.) via
+        #          BADDLE_API_URL + BADDLE_EMBED_MODEL — the user's own embedder.
+        _enc_mode = os.environ.get("BADDLE_TEXT_ENCODER", "").strip().lower()
+        if _enc_mode == "char":
             from adapters.text import CharTextEncoder
             self.text_encoder = CharTextEncoder(self.char_encoder)
+        elif _enc_mode == "api":
+            from adapters.text import APIEmbedder
+            self.text_encoder = APIEmbedder(
+                api_url=os.environ.get("BADDLE_API_URL", "http://localhost:1234"),
+                model=os.environ.get("BADDLE_EMBED_MODEL", ""),
+                api_key=os.environ.get("BADDLE_API_KEY", ""),
+            )
         else:
             self.text_encoder = TextEncoder()  # lazy model load
         self.counter_wave = CounterWaveLayer()

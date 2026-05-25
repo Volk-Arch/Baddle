@@ -1,9 +1,20 @@
-"""Text encoder adapter — sentence-transformer wrapper для substrate input.
+"""Text encoder adapters — the substrate's pluggable SEMANTIC embedder.
 
-Frozen pretrained weights. Encodes text → embedding (numpy array). Stored
-в action graph nodes; retrievable via cosine similarity для RAG context.
+Encodes text → embedding (numpy array), stored in action-graph nodes and
+projected to wave phase signatures; retrieved via cosine / circular similarity
+for RAG + wave-resonance context. Three interchangeable backends, same
+encode / encode_batch / to_graph_node / model_name surface:
 
-См. ../../docs/target-architecture.md § Layer 2.
+- TextEncoder    — sentence-transformer (local frozen weights, MiniLM default).
+                   Needs an HF model download; the original semantic path.
+- APIEmbedder    — an OpenAI-compatible /v1/embeddings server (LM Studio etc.).
+                   No local download; uses the user's own embedding model.
+- CharTextEncoder — the substrate's self-grown char encoder (no external NN;
+                   form not meaning — see docs/encoders-pipeline.md).
+
+Selection: BADDLE_TEXT_ENCODER env (st|api|char) at boot, or live via
+/api/config embedding_model. See docs/encoders-pipeline.md for the full
+responsibility + influence map. См. docs/target-architecture.md § Layer 2.
 """
 
 from __future__ import annotations
@@ -117,6 +128,94 @@ class CharTextEncoder:
         if not texts:
             return np.zeros((0, self._char.output_dim), dtype=np.float32)
         return np.stack([self._char.embed(t) for t in texts])
+
+    def to_graph_node(
+        self,
+        graph: ActionGraph,
+        text: str,
+        node_type: str = "user_message",
+        topic: str = "chat",
+        confidence: float = 0.5,
+        extras: dict[str, Any] | None = None,
+    ) -> int:
+        """Encode text + add node к graph. Returns node_id."""
+        emb = self.encode(text)
+        return graph.add_node(
+            text=text,
+            node_type=node_type,
+            confidence=confidence,
+            embedding=emb.tolist(),
+            topic=topic,
+            extras=extras,
+        )
+
+
+class APIEmbedder:
+    """Semantic embedder backed by an OpenAI-compatible /v1/embeddings server.
+
+    Drop-in for TextEncoder — same encode / encode_batch / to_graph_node /
+    model_name surface. POSTs to {api_url}/v1/embeddings with the chosen
+    embedding model (e.g. LM Studio's text-embedding-nomic-embed-text-v2-moe,
+    768-d). No local download — uses the user's OWN running embedder, so the
+    semantic path works where the sentence-transformer MiniLM never loads.
+
+    Graceful: a failed request → a zero vector of the known dim (cosine treats
+    it as no-match) instead of raising, so chat / ingest hot paths never crash
+    when the server is unreachable. `_dim` is corrected from the first success.
+    """
+
+    def __init__(
+        self,
+        api_url: str = "http://localhost:1234",
+        model: str = "",
+        api_key: str = "",
+        dim: int = 768,
+        timeout: float = 30.0,
+    ):
+        self.api_url = (api_url or "").rstrip("/")
+        self.model_name = model  # reported by /api/config GET
+        self.api_key = api_key or ""
+        self._dim = int(dim)
+        self.timeout = float(timeout)
+
+    def _ensure_model(self) -> None:
+        """No local model to load — interface parity with TextEncoder."""
+
+    def _request(self, inputs: list[str]) -> list | None:
+        """POST inputs → list of embedding vectors, or None on any failure."""
+        import json
+        import urllib.request
+
+        url = f"{self.api_url}/v1/embeddings"
+        body = json.dumps({"model": self.model_name, "input": inputs}).encode("utf-8")
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                d = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return None
+        data = d.get("data") or []
+        vecs = [item.get("embedding") for item in data if item.get("embedding")]
+        if vecs:
+            self._dim = len(vecs[0])
+        return vecs or None
+
+    def encode(self, text: str) -> np.ndarray:
+        vecs = self._request([text])
+        if not vecs:
+            return np.zeros(self._dim, dtype=np.float32)
+        return np.asarray(vecs[0], dtype=np.float32)
+
+    def encode_batch(self, texts: list[str]) -> np.ndarray:
+        if not texts:
+            return np.zeros((0, self._dim), dtype=np.float32)
+        vecs = self._request(list(texts))
+        if not vecs or len(vecs) != len(texts):
+            return np.zeros((len(texts), self._dim), dtype=np.float32)
+        return np.asarray(vecs, dtype=np.float32)
 
     def to_graph_node(
         self,
