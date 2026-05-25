@@ -68,3 +68,36 @@ def test_to_graph_node_stores_embedding():
     assert node is not None
     assert node.text == "text here"
     assert list(node.embedding) == [0.5, 0.5]
+
+
+def test_encode_caches_repeated_text():
+    emb = APIEmbedder(model="m")
+    payload = {"data": [{"embedding": [0.1, 0.2, 0.3]}]}
+    calls = {"n": 0}
+
+    def _count(req, timeout=None):
+        calls["n"] += 1
+        return _FakeResp(payload)
+
+    with patch("urllib.request.urlopen", _count):
+        a = emb.encode("same text")
+        b = emb.encode("same text")          # served from cache → no 2nd request
+        emb.encode("other text")             # distinct → 2nd request
+    assert calls["n"] == 2
+    assert np.allclose(a, b)
+
+
+def test_failed_encode_not_cached():
+    emb = APIEmbedder(model="m", dim=4)
+
+    def _boom(req, timeout=None):
+        raise OSError("down")
+
+    with patch("urllib.request.urlopen", _boom):
+        v = emb.encode("q")
+    assert float(np.linalg.norm(v)) == 0.0
+    # a later success for the same text must NOT be shadowed by a cached zero
+    payload = {"data": [{"embedding": [1.0, 0.0, 0.0, 0.0]}]}
+    with patch("urllib.request.urlopen", lambda req, timeout=None: _FakeResp(payload)):
+        v2 = emb.encode("q")
+    assert float(np.linalg.norm(v2)) == 1.0

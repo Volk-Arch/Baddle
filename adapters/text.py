@@ -29,6 +29,31 @@ if TYPE_CHECKING:  # pragma: no cover
     from core.char_encoder import CharEncoder
 
 
+class _EncodeCache:
+    """Bounded text→vector cache for FROZEN (deterministic) encoders.
+
+    Embeddings of identical text are identical, yet autonomous loops re-encode
+    stable strings every fire (analogy target, wave-search arc topic) and a
+    single chat encodes its message ~3× (novelty check + RAG + wave). Caching
+    skips the recompute — critical for APIEmbedder, where each miss is an
+    LM Studio round-trip. NOT used by the char encoder (its basis grows, so the
+    same text encodes differently over time). FIFO eviction."""
+
+    def __init__(self, size: int = 512):
+        self._size = int(size)
+        self._d: dict[str, np.ndarray] = {}
+
+    def get(self, key: str) -> "np.ndarray | None":
+        return self._d.get(key)
+
+    def put(self, key: str, val: np.ndarray) -> None:
+        if key in self._d:
+            return
+        if len(self._d) >= self._size:
+            self._d.pop(next(iter(self._d)))  # evict oldest (insertion order)
+        self._d[key] = val
+
+
 DEFAULT_MODEL = "all-MiniLM-L6-v2"
 
 
@@ -47,6 +72,7 @@ class TextEncoder:
 
     def __init__(self, model_name: str = DEFAULT_MODEL):
         self.model_name = model_name
+        self._cache = _EncodeCache()
 
     @property
     def _model(self):
@@ -62,8 +88,13 @@ class TextEncoder:
         _ = self._model
 
     def encode(self, text: str) -> np.ndarray:
-        """Text → embedding (numpy 1D float)."""
-        return self._model.encode(text, convert_to_numpy=True)
+        """Text → embedding (numpy 1D float). Cached (frozen weights)."""
+        hit = self._cache.get(text)
+        if hit is not None:
+            return hit
+        out = self._model.encode(text, convert_to_numpy=True)
+        self._cache.put(text, out)
+        return out
 
     def encode_batch(self, texts: list[str]) -> np.ndarray:
         """Batch encode. Returns (N, D) array."""
@@ -177,6 +208,7 @@ class APIEmbedder:
         self.api_key = api_key or ""
         self._dim = int(dim)
         self.timeout = float(timeout)
+        self._cache = _EncodeCache()
 
     def _ensure_model(self) -> None:
         """No local model to load — interface parity with TextEncoder."""
@@ -204,10 +236,15 @@ class APIEmbedder:
         return vecs or None
 
     def encode(self, text: str) -> np.ndarray:
+        hit = self._cache.get(text)
+        if hit is not None:
+            return hit
         vecs = self._request([text])
         if not vecs:
-            return np.zeros(self._dim, dtype=np.float32)
-        return np.asarray(vecs[0], dtype=np.float32)
+            return np.zeros(self._dim, dtype=np.float32)  # don't cache failures
+        out = np.asarray(vecs[0], dtype=np.float32)
+        self._cache.put(text, out)
+        return out
 
     def encode_batch(self, texts: list[str]) -> np.ndarray:
         if not texts:
