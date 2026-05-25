@@ -41,12 +41,15 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [-] **Self-ingest (short note)** — run the project's curated physics docs through
-      `ingest_book` with a NON-user origin (so `is_known_node` keeps them out of the analogy
-      forks — the only real new code, ~2 lines). Then RAG self-explanation («что ты») works
-      as-is and the камертон bridges concept → newcomer's world; optional auto-on-first-boot.
-      Igor runs the docs through it himself when wanted. Full vision (transmission / handoff /
-      IP-boundary / cold-start bootstrap) → memory `project_self_ingest_vision`.
+- [-] **Self-ingest (short note)** — run the project's curated physics docs through `ingest_book`
+      under a DISTINCT `node_type` (NOT `book_text` — that one IS in `KNOWN_NODE_TYPES`, a legit
+      fork-source, so naive ingest would make the камертон bridge physics→physics). The ONE real
+      change: give `ingest_book` a `node_type` param (default `book_text`) + ingest the self-corpus
+      as e.g. `self_physics` (∉ `KNOWN_NODE_TYPES`) → `is_known_node`=False → out of the forks, but
+      still in RAG (`retrieve_similar` takes all types by default). RAG self-explanation («что ты»)
+      then works as-is; optional auto-on-first-boot. Igor runs the docs himself when wanted. Full
+      vision (transmission / handoff / IP-boundary / cold-start bootstrap) → memory
+      `project_self_ingest_vision`.
 
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
@@ -56,17 +59,7 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
       end-to-end; catches integration drift unit suite misses.
 
-- [-] **Video input — DROPPED.** Low-level webcam stats (brightness/motion/hue → 5-d phases)
-      = signal without content; presence + rhythm already covered (typing · HRV · audio). If
-      video ever matters it's facial-EMOTION (a separate, bigger candidate: face model +
-      privacy), not pixel stats.
-
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
-
-- [-] **Voice (wave-to-speech) — DROPPED.** Pure-wave / formant synth can't carry semantics
-      (settled — `project_voice_attempt_outcome`; consonants = a wall, the 2026-05-15 «неандерталец»).
-      «голос baddle = его волны» is aspiration, not a path. If a voice ever happens it's TTS
-      modulated by substrate prosody (state → pitch / tempo / tremor), not wave-synth. Not pursued.
 
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
 
