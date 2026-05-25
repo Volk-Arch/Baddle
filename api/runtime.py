@@ -188,6 +188,10 @@ class Runtime:
         # user-initiated activity (chat / activity router). Build_state_prefix
         # surfaces «absence delta» когда gap ≥ 6h. Persisted.
         self._last_user_activity_ts: float = 0.0
+        # Presence window — while the user interacted within this many seconds,
+        # the autonomous DMN's LLM hooks pause so the single LLM worker serves
+        # the chat (the DMN runs at rest). 0 disables the gate.
+        self._user_present_window_seconds: float = 90.0
         # Semantic embedder — pluggable, selected by BADDLE_TEXT_ENCODER env
         # (st|api|char). Default ST (sentence-transformer) keeps tests offline +
         # deterministic. See docs/encoders-pipeline.md.
@@ -856,6 +860,16 @@ class Runtime:
             return True
         return bool(getattr(cfg, "api_key", ""))
 
+    def _user_present(self, window: float | None = None) -> bool:
+        """True if the user interacted within the presence window — used to pause
+        the autonomous DMN's LLM hooks so the chat owns the single LLM worker.
+        Window <= 0 disables the gate (the DMN is always free to run)."""
+        import time as _t
+        w = self._user_present_window_seconds if window is None else window
+        if w <= 0:
+            return False
+        return (_t.time() - float(self._last_user_activity_ts)) < float(w)
+
     def consume_streaming(self, n_steps: int = 1) -> int:
         """V1-style streaming advance — lightweight (без Langevin/DMN/LLM).
 
@@ -956,21 +970,26 @@ class Runtime:
             )
             from process.wave_search import maybe_wave_search
             from process.analogy import maybe_bridge
-            maybe_scout(self)
-            maybe_cultivate_autonomous(self)
-            maybe_wave_search(self)
-            # Internal analogy bridge — when divergence-stuck, ground the stuck
-            # thought in a familiar cluster from the user's world (own cooldown;
-            # graph-only, never reaches the chat voice feed).
-            maybe_bridge(self)
-            # 4F journal — periodic «substrate notices its own patterns»
-            # writing meta_reflection node. Internal 6h interval + 5-event
-            # threshold + LLM/energy gates keep это rare.
-            maybe_reflect_on_4f_patterns(self)
-            # Habit journal — substrate notices completion cadence
-            # (weekday × hour-of-day). 24h interval + 15-completion + 30%
-            # share gates so it surfaces только real patterns.
-            maybe_reflect_on_habits(self)
+            # Pause the DMN's LLM hooks while the user is actively here — the
+            # single LLM worker then serves the chat, not background thought
+            # (the DMN runs at rest). Cheap non-LLM observers below stay on.
+            user_present = self._user_present()
+            if not user_present:
+                maybe_scout(self)
+                maybe_cultivate_autonomous(self)
+                maybe_wave_search(self)
+                # Internal analogy bridge — when divergence-stuck, ground the
+                # stuck thought in a familiar cluster from the user's world (own
+                # cooldown; graph-only, never reaches the chat voice feed).
+                maybe_bridge(self)
+                # 4F journal — periodic «substrate notices its own patterns»
+                # writing meta_reflection node. Internal 6h interval + 5-event
+                # threshold + LLM/energy gates keep это rare.
+                maybe_reflect_on_4f_patterns(self)
+                # Habit journal — substrate notices completion cadence
+                # (weekday × hour-of-day). 24h interval + 15-completion + 30%
+                # share gates so it surfaces только real patterns.
+                maybe_reflect_on_habits(self)
             # Evening briefing — once per evening the substrate recaps the day
             # «что за день» от своей прожитой траектории (DailyChemLog +
             # event_compressor), tone by mood; writes a reflection node + posts
@@ -1025,8 +1044,8 @@ class Runtime:
             # Self-goal loop (process/self_goals) — substrate sets + resolves
             # its OWN goals from character-weighted drives. Resolve first
             # (close yesterday's), then maybe set a new one. Internal
-            # cooldown/cap keep setting rare.
-            if (self.loop.tick_count
+            # cooldown/cap keep setting rare. Paused while the user is here.
+            if (not user_present and self.loop.tick_count
                     % self._self_goal_check_every_n_ticks == 0):
                 try:
                     from process.self_goals import (

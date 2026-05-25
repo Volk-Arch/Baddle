@@ -61,6 +61,14 @@ def api_tick():
     return jsonify(rt.state_snapshot())
 
 
+# Chat → think escalation: deepen a novel query into a convergence run ONLY when
+# the substrate has accumulated material to converge on (not a cold/near-empty
+# store), and cap the iterations so one chat never monopolises the single LLM
+# worker. Без этого холодный стор → каждый чат уходил в 30-итерационный think.
+_CHAT_ESCALATE_MAX_ITER = 6
+_CHAT_ESCALATE_MIN_NODES = 25
+
+
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
     data = request.get_json(silent=True) or {}
@@ -106,13 +114,16 @@ def api_chat():
             similar = rt.graph.retrieve_similar(emb, top_k=1, min_similarity=0.0)
             top_sim = float(similar[0][1]) if similar else 0.0
             topic_novel = (1.0 - top_sim) > getattr(rt, "curiosity_threshold", 0.6)
-        escalate = bandwidth_ok and topic_novel
+        # Only deepen when there's actually material to converge on — a cold /
+        # near-empty store does a fast single-shot chat instead of a slow think.
+        store_has_material = len(rt.graph.nodes) >= _CHAT_ESCALATE_MIN_NODES
+        escalate = bandwidth_ok and topic_novel and store_has_material
     except Exception:
         escalate = False
 
     try:
         if escalate:
-            think = rt.think(text, max_iter=30)
+            think = rt.think(text, max_iter=_CHAT_ESCALATE_MAX_ITER)
             response = think.get("final_text") or "...substrate сходится тих"
             state = rt.state_snapshot()
             response_id = think.get("final_node_id", -1) or -1
