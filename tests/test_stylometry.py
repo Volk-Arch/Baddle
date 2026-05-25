@@ -86,3 +86,35 @@ def test_second_hand_spawns_profile_and_switch_recognised():
     assert rt._last_identity["active_profile"] == 0
     assert rt._last_identity["switched"] is True
     assert rt._last_identity["familiar"] is True
+
+
+def test_identity_profiles_persist_across_save_load(tmp_path):
+    # Known «hands» survive a restart — recognition isn't relearned from scratch.
+    A, A_cad = "ок норм да збс", {"mean": 120, "std": 30}
+    B, B_cad = ("Здравствуйте! Не могли бы Вы, пожалуйста, уточнить детали запроса?",
+                {"mean": 420, "std": 160})
+
+    def push(rt_, text, cad):
+        rt_._cortical_text_adapter.encode = lambda t, e: np.zeros(8)
+        rt_._pending_cadence = dict(cad)
+        rt_._absorb_input_surprise(text)
+
+    rt = Runtime(auto_load=False)
+    for _ in range(4):
+        push(rt, A, A_cad)
+    for _ in range(5):
+        push(rt, B, B_cad)
+    assert rt._last_identity["n_profiles"] == 2
+    saved_sig0 = rt._identity_profiles[0]["sig"].copy()
+
+    path = tmp_path / "bundle.json"
+    assert rt.save(str(path))["ok"] is True
+
+    rt2 = Runtime(auto_load=False)               # fresh boot, then hydrate
+    assert rt2.load(str(path))["ok"] is True
+    assert len(rt2._identity_profiles) == 2
+    assert np.allclose(rt2._identity_profiles[0]["sig"], saved_sig0)
+
+    push(rt2, A, A_cad)                           # the first hand is still known
+    assert rt2._last_identity["familiar"] is True
+    assert rt2._last_identity["n_profiles"] == 2  # no spurious new profile

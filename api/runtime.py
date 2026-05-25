@@ -541,6 +541,16 @@ class Runtime:
             "last_user_activity_ts": float(self._last_user_activity_ts),
             "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
             "char_encoder": self.char_encoder.to_dict(),
+            # Identity profiles — the known «hands» survive a restart so recognition
+            # isn't relearned from scratch each boot. Centroids → plain lists.
+            "identity": {
+                "profiles": [
+                    {"sig": [float(x) for x in p["sig"]], "n": int(p["n"])}
+                    for p in self._identity_profiles
+                ],
+                "active": self._active_profile,
+                "unfamiliarity": float(self._identity_unfamiliarity),
+            },
             "loop": {
                 "ts": float(self.loop.ts),
                 "tick_count": int(self.loop.tick_count),
@@ -647,6 +657,19 @@ class Runtime:
         char_enc_data = data.get("char_encoder")
         if char_enc_data:
             self.char_encoder = CharEncoder.from_dict(char_enc_data)
+        # Identity profiles — known «hands» (forward-compatible: old bundles → empty,
+        # recognition re-learns from use). Centroids back to arrays.
+        import numpy as _np_id
+        idn = data.get("identity") or {}
+        self._identity_profiles = [
+            {"sig": _np_id.asarray(p["sig"], dtype=float), "n": int(p.get("n", 1))}
+            for p in (idn.get("profiles") or []) if p.get("sig")
+        ]
+        self._active_profile = idn.get("active")
+        try:
+            self._identity_unfamiliarity = float(idn.get("unfamiliarity") or 0.0)
+        except (TypeError, ValueError):
+            self._identity_unfamiliarity = 0.0
         self._last_hrv_snapshot_ts = -float("inf")
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.

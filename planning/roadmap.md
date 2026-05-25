@@ -168,11 +168,7 @@ spots = seams between subsystems, not hollow primitives.
 The user-push arc is SHIPPED (surprise→chem · identity «hand» · recognition voice ·
 state-conditional predict-input under precision · directional valence made felt · multi-profile
 identity = a set of known hands) — detail in git (the V3-arc commits · ce3b318 · 8c767eb · the
-multi-profile commit) + MEMORY. Open next steps:
-- [ ] **Persist identity profiles** — the known «hands» (`_identity_profiles`) are
-      session-transient (like the old single EMA); persist across restart so recognition
-      survives a reboot. Also: cadence is required for separation (style alone overlaps) — a
-      no-cadence client degrades to one hand; richer cadence features would sharpen it.
+multi-profile commit · identity-persistence commit) + MEMORY. Open next steps:
 - [ ] **Arousal felt per-event** — NE moves little per push (felt continuously via
       aperture→sampling, not in the biology band); give it a per-event felt bump like valence.
 - [ ] **EMA keyed by mode/named_state** — predict-input is precision-weighted; could ALSO key
