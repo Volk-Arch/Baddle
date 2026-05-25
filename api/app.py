@@ -1035,9 +1035,13 @@ def api_book_feed():
     if not text:
         return jsonify({"ok": False, "error": "text required"}), 400
     source = str(data.get("source", "book"))
+    # node_type: "book_text" (default, a known fork-source) or the self-physics
+    # corpus type (analogy.SELF_CORPUS_NODE_TYPE) → kept out of the analogy forks.
+    node_type = str(data.get("node_type", "book_text"))
     max_sentences = max(1, min(2000, int(data.get("max_sentences", 500))))
     rt = get_runtime()
-    new_ids = rt.ingest_book(text, source=source, max_sentences=max_sentences)
+    new_ids = rt.ingest_book(
+        text, source=source, max_sentences=max_sentences, node_type=node_type)
     # Char encoder absorbs book text — large corpus feed accelerates basis growth
     try:
         rt.char_encoder.absorb(text)
