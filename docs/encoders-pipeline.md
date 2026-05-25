@@ -90,5 +90,14 @@ corpus, `_wave_resonance_lines` (circular_similarity on the 8-d phase projection
 `graph.retrieve_similar` (cosine on the full embedding) returned the SAME top result on 4/4
 queries — only the less-relevant mid-ranks reorder (8-d projection noise). Both run in chat and
 both feed the LLM, so a grounded answer can't be credited to «resonance» over RAG: for text it's
-one semantic signal in two clothes. The wave path earns its keep on NON-text phases
-(body/timewave/audio — substrate-native, not embedder-projected) + the Hopfield store dynamics.
+one semantic signal in two clothes.
+
+**Conversely (measured 2026-05-25) — on NON-text phases the wave path does what cosine CANNOT:**
+(1) those snapshots carry NO embedding → cosine is structurally N/A; phase_memory is the only
+recall. (2) `circular_similarity` recalls by RHYTHM on pure phases (query noisy «calm@morning» →
+calm@morning 0.998 · aroused@morning 0.39 · calm@evening 0.02 — no embedder anywhere). (3)
+`phase_proximity` captures TIME: A vs A+π (opposite moment) → circular_similarity =+1.0 («identical»,
+FOOLED) but phase_proximity =−1.0 («opposite», CORRECT) — a temporal/phase structure semantics has
+no analog for. **Verdict: wave ≈ cosine for TEXT (semantics in phase clothing), wave > cosine for
+body/timewave/audio (native rhythm + time).** The wave organism is real where it's native; for text
+it's the embedder's meaning, honestly named.
