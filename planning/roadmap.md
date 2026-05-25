@@ -72,9 +72,14 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **Код** — Самоописывающийся код
 
-- [-] **N>3 body phases expansion** — blocked: hardware. body[3]
-      (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
-      sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
+- [-] **N>3 body phases — deferred (hardware-gated).** Now `body[3]` = breath · hr · typing.
+      **What it was in V1:** cross-time STDP coupling — asymmetric W with Dale's-law sign columns —
+      that learned the TEMPORAL DIRECTION among rhythms («breath leads hr» vs the reverse). V2's
+      symmetric K can't represent that (`cos` is even → coupling is symmetric), so the capability
+      was lost in the rewrite. **Why expand:** N=5-10 (real Polar RSA-peak / micro-rest / sleep
+      cycle + a GSR sensor) would give (a) a richer MEASURED body model and (b) re-unlock asymmetric
+      K. **Blocked:** needs the extra biosensors (hardware), and the felt-behaviour payoff is
+      unverified. Kept as a genuine architectural direction, not a priority.
 
 ## Architecture / integrity
 
