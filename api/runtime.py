@@ -3435,25 +3435,30 @@ class Runtime:
         )
 
     def _current_phase_signature(self) -> "np.ndarray":
-        """Canonical 8-d cortical_text phase signature — substrate's current
-        semantic context. Used для universal-address phase tagging on node
-        creation + as default probe для find_resonant.
+        """Substrate's current felt-context signature — 5-d body⊕affect.
 
-        Per companion paradigm (8-d text encoding restructure): cortical_text
-        slot [0, 8) holds current semantic phase representation.
+        Delegates к `_state_phase_signature()`. Used для universal-address
+        phase tagging on node creation (`phases_at_creation`), as default
+        probe для `find_resonant`, and to stamp the substrate context на
+        action_log entries — «what was the felt moment when this happened».
+
+        History: was a 5-d slice of the «cortical_text» slot pre-todo-29
+        (and after the phonemic switch, the slot reference (`CORTICAL_TEXT_
+        SLOTS`) stopped existing — every call AttributeError'd silently,
+        swallowed by callers' try/except. Action log stamping и universal-
+        address tagging quietly broke until the gap E audit caught it).
         """
-        import numpy as _np
-        lo, hi = self.CORTICAL_TEXT_SLOTS
-        return _np.asarray(self._cortical_channels[lo:hi], dtype=float).copy()
+        return self._state_phase_signature()
 
     def _record_action(
         self, action: str, outcome_rpe: float | None = None,
     ) -> None:
         """Log one significant-tick action к the episodic ActionLog.
 
-        Captures the substrate context (8-d phase signature, sync_regime,
-        pattern_health) at the moment the action fired. Failures isolated —
-        episodic logging must never break the tick chain.
+        Captures the substrate context (5-d felt phase signature от
+        `_current_phase_signature`, sync_regime, pattern_health) at the moment
+        the action fired. Failures isolated — episodic logging must never
+        break the tick chain.
         """
         try:
             self.action_log.record(
@@ -3605,12 +3610,14 @@ class Runtime:
     ) -> list[dict]:
         """Cross-subsystem phase coherence query.
 
-        If `query_text` provided, encode → 8-d phases via PhaseTextAdapter.
-        Otherwise если `probe_phases` provided, use it directly.
-        Otherwise fall back к current substrate signature
-        (`_current_phase_signature`).
+        If `probe_phases` provided — use directly. Else если `query_text`
+        provided — encode → 21-d phonemic phases via PhoneticTextAdapter (text
+        → IPA → cochlear). Otherwise fall back к current substrate's 5-d felt
+        signature (`_current_phase_signature` → `_state_phase_signature`).
 
         Returns ranked list with cross-source items per WaveBridge contract.
+        WaveBridge filters sources by matching shape — a probe matches only
+        sources registered at the same dimension.
         """
         import numpy as _np
         if probe_phases is not None:

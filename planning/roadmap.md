@@ -81,11 +81,14 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       `/api/voice/say`); strike from the lost list. Use the litmus: don't dismiss a V1 capability
       without verification (`feedback_v1_port_litmus` · `feedback_dont_dismiss_v1_capability`).
 
-- [ ] **Continue the primitive-integrity sweep.** The 2026-05-25 audit fixed the 3 CLEAR magic-number
-      triggers but was time-boxed. Re-sweep deeper: behaviour-gating hardcoded thresholds / cooldowns /
-      windows used as DECISIONS (vs structural constants), more summed-delta mood/energy nudges, any
-      `if metric>X: param+=Y` outside the audited files. Exemplar to copy: `core/appraisal.py`
-      (response ∝ a measured primitive × structural gain).
+- [x] **Primitive-integrity sweep — done 2026-05-26.** Re-scanned process/ + core/ за
+      аудитом 2026-05-25. Зачищено: introspection meta-reflection confidence (4 paths) —
+      теперь ∝ measured signal magnitude (|rpe|, pattern share, 4F concentration, valence
+      mean); phase_memory adaptive cutoff (mean+2σ) + Hebbian replay boost. Остальные
+      кандидаты defensible: fragility band / capacity_forecast accel / loop_engine
+      inhibition gap / emissions REGIME_FLOOR / pruning lifecycle / self_goals._ACT_PRESSURE
+      — character knobs / display thresholds / lifecycle conventions, не magic-number
+      violations. Commits ef78ef3 + bd5ed0a.
 
 - [ ] **Episodic memory polish.** After todo-29 fixed the wave_walk shape gate (was rejecting all
       64-d snapshots silently) and the split_sentences min_chars (was dropping short utterances),
@@ -116,13 +119,25 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [ ] **gap C embedder health + fallback** — APIEmbedder returns zeros on failure
       (RAG/wave silently degrade). Add an «embedder offline» signal + auto-fallback to
       char when the API is unreachable.
-- [ ] **gap E silent-ingest pattern** — todo-29 surfaced two cases где ingest/retrieval
-      failed silently (try/except swallowing exceptions): `split_sentences(min_chars=10)`
-      dropped short chat inputs; `wave_walk`'s `!= 8` shape gate rejected all 64-d
-      snapshots after the dim bump. Both lived undetected for sessions. Audit
-      `process/chat.py`, `process/llm_gateway.py`, `process/search_memory.py` для
-      try/except blocks that hide actual failures — convert к explicit signals so
-      future drift surfaces fast instead of degrading silently к «...тишина...».
+- [-] **gap E silent-ingest pattern — partly closed 2026-05-26.** Audited весь codebase
+      на stale dimensions + silent excepts. Зачинено:
+      - `process/chat.py wave_walk` 8-d shape gate (todo-29, commit 3bcff26)
+      - `process/chat.py split_sentences(min_chars=10)` dropping short inputs (todo-29)
+      - `process/spontaneous.py spontaneous_recall` cortical[0:8] stale slot — 64-d
+        snapshots silently filtered out for weeks (commit ccddc79)
+      - `api/runtime.py _current_phase_signature` undefined CORTICAL_TEXT_SLOTS attribute —
+        AttributeError каждый вызов, swallowed by всеми callers' try/except → action_log
+        silently empty, phases_at_creation never tagged. Commit pending.
+      
+      **Remaining silent excepts** (audit deferred — not blocker-class):
+      - `process/cognitive_engine.py` ~4 spots `except Exception: pass` на LLM/introspection
+      - `process/analogy.py` 6 spots `except: return None/[]` в embedding/retrieval pipeline
+      - `process/search_memory.py` graceful polite errors that mask real shape mismatches
+      - `process/state_snapshot.py:450` CouplingMatrix init swallow
+      - `process/autonomic.py` 2 drive-firing swallows
+      
+      All graceful (no crashes), но hide drift. Move toward explicit diagnostic signals
+      когда the silent path is the only failure surface. Defer until concrete pain.
 - [ ] **gap D char-cost note** — char `absorb` grows an SVD basis whose only live
       consumer is the live-input cortical feed. Fine (cheap); if ever simplifying,
       live-input could use cold `phase_sequence` without the growth.
