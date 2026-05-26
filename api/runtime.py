@@ -438,33 +438,25 @@ class Runtime:
         self._cortical_channels: _np_init.ndarray = _np_init.zeros(
             self.substrate.cortical_resonator.n_channels,
         )
-        # Per-modality adapter producing N=8 phases для text input slot (0-7).
-        # Distinct от streaming_adapter которое driving body[3].
-        from adapters.phase_text import PhaseTextAdapter
-        self._cortical_text_adapter = PhaseTextAdapter(
-            n_phases=8, projection_seed=42,
-        )
-        # Live continuous-input adapter — the CHAR encoder (not ST) feeds the text
-        # slot [0,8) AS the user types (transient, no phase_memory). Separate
-        # instance sized to the char output_dim so it doesn't thrash the ST
-        # adapter's projection (encode_embedding rebuilds on dim mismatch). See
-        # feed_live_text + the char-encoder/continuous-input synergy.
-        self._cortical_char_adapter = PhaseTextAdapter(
-            n_phases=8, projection_seed=42, embed_dim=self.char_encoder.output_dim,
-        )
-        # Audio prosody adapter — fills slot [11, 19). Caller invokes
-        # Runtime.feed_audio(waveform) к update audio channels.
-        from adapters.phase_audio import AudioPhaseAdapter
-        self._cortical_audio_adapter = AudioPhaseAdapter(n_phases=8)
-        # Slot allocation (V1 layout):
-        # [0, 8)   text
-        # [8, 11)  HRV (currently routed via Path A → body[3]; slots reserved)
-        # [11, 19) audio prosody (Phase D wires AudioPhaseAdapter)
-        # [19, 24) reserved (future video)
-        # [24, 27) time channels (circadian/ultradian/infradian) — auto-filled
-        self.CORTICAL_TEXT_SLOTS = (0, 8)
-        self.CORTICAL_HRV_SLOTS = (8, 11)
-        self.CORTICAL_AUDIO_SLOTS = (11, 19)
+        # Phonemic input — text and audio share ONE function into the cortical
+        # input. Text → IPA → pseudo-audio → cochlear → 21-d phases; microphone
+        # waveform → SAME cochlear → 21-d phases. Substrate doesn't distinguish
+        # source. Replaces the V1-era split text(8)/audio(8) projection slots —
+        # embedder-projection lost 99% of the information and audio/text lived
+        # in different geometries. See docs/encoders-pipeline.md.
+        # Episodic text path (PhaseTextAdapter(64) → phase_memory + felt_stamp)
+        # is unaffected — that runs from process/chat.py + process/llm_gateway.py
+        # against the embedder directly, not through the cortical input slots.
+        from adapters.phase_text_phonemic import PhoneticTextAdapter, PHONEMIC_DIM
+        from adapters.phase_cochlear import CochlearPhaseAdapter
+        self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)
+        self._cortical_audio_adapter = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
+        # Slot allocation:
+        # [0, 21)   phonemic input — text-as-audio + microphone audio share these
+        # [21, 24)  body broadcast — body[3] (breath/hr/typing) → cortex
+        # [24, 27)  time channels (circadian/ultradian/infradian) — auto-filled
+        self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)
+        self.CORTICAL_BODY_SLOTS = (PHONEMIC_DIM, PHONEMIC_DIM + 3)
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic
@@ -835,31 +827,25 @@ class Runtime:
             # Remaining slot positions keep previous values (no zero-clobber)
 
     def feed_live_text(self, buffer: str) -> dict:
-        """Continuous input — the CURRENT (uncommitted) chat buffer colours the
-        cortical text slot [0,8) LIVE as the user types, via the CHAR encoder.
+        """Live-typing presence signal — flag + activity mark only.
 
-        TRANSIENT by design: NO phase_memory write — so the just-typed text never
-        surfaces in the LLM's RAG (it's committed to memory only on send). Computed
-        from the FULL current buffer each call, so edits / backspace self-correct
-        (the influence always reflects what's on screen now). Empty buffer → zero
-        the text slot (channel silent). The char encoder fits continuous input
-        (incremental, per-char) + grows from sends toward the eventual ST cutover."""
-        import numpy as _np
+        In the phonemic-channel layout the cortical input is written ONLY on
+        commit (Enter): substrate hears the message as a single audio-like
+        event, the way ears do, not letter-by-letter. Live typing still
+        registers PRESENCE — typing cadence flows separately into body[2] via
+        the typing_phase adapter (POST /api/sensor/keystroke) — and gates
+        cortical-tone coupling on a real user being there. Backspace / edits
+        don't have to self-correct anymore because nothing is being written
+        к cortical slots from the buffer.
+        """
         text = (buffer or "").strip()
         if not text:
-            self._set_cortical_input_slot(0, 8, phases=_np.zeros(8))
             self._live_typing_active = False
-            self._last_cortical_tone = None  # chip goes quiet when buffer clears
+            self._last_cortical_tone = None
             return {"ok": True, "cleared": True}
-        try:
-            emb = self.char_encoder.embed(text)
-            phases = self._cortical_char_adapter.encode_embedding(emb)
-            self._set_cortical_input_slot(0, 8, phases=phases)
-            self._live_typing_active = True  # tick pre-tunes the cone while typing
-            self._mark_user_activity()       # typing = presence (gates DMN + tone)
-            return {"ok": True, "phases": [round(float(p), 4) for p in phases]}
-        except Exception as e:
-            return {"ok": False, "error": str(e)}
+        self._live_typing_active = True   # tick pre-tunes the cone while typing
+        self._mark_user_activity()        # typing = presence (gates DMN + tone)
+        return {"ok": True}
 
     def _apply_cortical_tone(self) -> None:
         """Live typing pre-tunes the felt cone (cortical → substrate tone).
@@ -927,7 +913,7 @@ class Runtime:
             return
         try:
             phases = _np.asarray(
-                self._cortical_text_adapter.encode(text, self.text_encoder),
+                self._cortical_text_adapter.encode(text),
                 dtype=float,
             ) % (2 * _np.pi)
         except Exception:
@@ -1122,54 +1108,31 @@ class Runtime:
         return _np.concatenate([body, affect]) % (2 * _np.pi)
 
     def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:
-        """V1 audio path — waveform → cortical resonator slot [11, 19) +
-        gentle body blend + optional phase_memory snapshot.
+        """Audio path — waveform → cochlear → cortical phonemic slots.
 
-        Encodes 6 lightweight spectral features (energy, variance, centroid,
-        ZCR, rolloff, spread) + 2 cross-terms → 8 phases. First 3 phases ALSO
-        blended в body (~15%) — substrate's body state responds к mic input.
+        Microphone audio goes through the SAME CochlearPhaseAdapter that text
+        uses on commit (via text → IPA → pseudo-audio). Substrate's cortex sees
+        text and voice as one stream, written к the same input range
+        CORTICAL_PHONEMIC_SLOTS. No body blend — body stays strictly physiology
+        (breath/hr from RR, typing cadence from keystrokes); audio influences
+        body only emergently через cortical coherence, not by phase mixing.
 
-        store_memory=True: additionally store body+timewaves phases as
-        phase_memory entry с source="voice", text=«голос HH:MM». User's
-        actual voice waves stored verbatim — substrate retrieves через
-        phase similarity без STT/text intermediate (pure wave learning).
+        store_memory=True: reserved for future verbatim voice-wave storage
+        (currently unused — speech output dropped).
 
-        Returns: {"slot_start", "slot_end", "phases", "body_blend",
-                  "stored_memory": bool}.
+        Returns: {"slot_start", "slot_end", "phases", "stored_memory": bool}.
         """
         import numpy as _np
         try:
             phases = self._cortical_audio_adapter.encode(_np.asarray(waveform))
         except Exception:
             phases = self._cortical_audio_adapter.encode_silent()
-        start, end = self.CORTICAL_AUDIO_SLOTS
+        start, end = self.CORTICAL_PHONEMIC_SLOTS
         self._set_cortical_input_slot(start, end, phases=phases)
-
-        # Body blend — first 3 audio phases nudge breath/hr/typing
-        # (соответствие энергия→дыхание, variance→hr, centroid→typing).
-        # Subtle (15%) — mic «присутствие в комнате», не override state.
-        body_blend = 0.0
-        try:
-            audio_phs = _np.asarray(phases, dtype=float)
-            n_body = self.loop.state.body.shape[0]
-            if audio_phs.shape[0] >= n_body:
-                body_blend = 0.15
-                body = self.loop.state.body
-                a = audio_phs[:n_body] % (2 * _np.pi)
-                cos_b = (1 - body_blend) * _np.cos(body) + body_blend * _np.cos(a)
-                sin_b = (1 - body_blend) * _np.sin(body) + body_blend * _np.sin(a)
-                self.loop.state.body = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
-        except Exception:
-            pass
-
-        # Voice fragments not stored — substrate's listening surfaces via
-        # body blend (физический response) + cortical_audio slot (input
-        # encoding). Speech output dropped, no SSE consumer remains.
         return {
             "slot_start": start,
             "slot_end": end,
             "phases": phases.tolist(),
-            "body_blend": body_blend,
             "stored_memory": False,
         }
 
@@ -1410,12 +1373,12 @@ class Runtime:
                     tw_phases % (2 * _np_ck.pi)
                 )
                 # Body → cortex (seam #2 — two-way with cortical-tone): the
-                # physiological rhythm (breath/hr/typing) drives the reserved
-                # body channels so the cortex PERCEIVES the body. With
+                # physiological rhythm (breath/hr/typing) drives the body
+                # channels so the cortex PERCEIVES the body. With
                 # _apply_cortical_tone (cortex coherence → body coupling K) the
-                # loop is two-way → the 3 branches (text [0,8) + body [8,11) +
-                # time) genuinely converge in the one N=64 resonator.
-                _bs, _be = self.CORTICAL_HRV_SLOTS
+                # loop is two-way → phonemic input + body + time genuinely
+                # converge in the one N=64 resonator.
+                _bs, _be = self.CORTICAL_BODY_SLOTS
                 _body = _np_ck.asarray(self.loop.state.body, dtype=float)
                 _n_body = min(_be - _bs, _body.shape[0])
                 if _n_body > 0:
@@ -3522,11 +3485,11 @@ class Runtime:
             probe = _np.asarray(probe_phases, dtype=float)
         elif query_text is not None and query_text.strip():
             try:
-                # PhaseTextAdapter.encode signature: (text, text_encoder).
-                # Missing 2nd arg silently fell к current_phase_signature
-                # (TypeError swallowed) — making all probes collapse к
-                # substrate's current state. Fixed 2026-05-17.
-                probe = self._cortical_text_adapter.encode(query_text, self.text_encoder)
+                # PhoneticTextAdapter.encode signature: (text,). text → IPA →
+                # pseudo-audio → cochlear → 21-d phases. Same shape as the
+                # cortical_resonator's phonemic slot so the probe can be
+                # compared apples-to-apples с stored phase signatures.
+                probe = self._cortical_text_adapter.encode(query_text)
             except Exception:
                 probe = self._current_phase_signature()
         else:

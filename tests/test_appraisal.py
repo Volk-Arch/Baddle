@@ -78,9 +78,9 @@ def test_precision_weighted_surprise_blends_by_focus():
 
 def test_surprising_input_raises_arousal():
     rt = Runtime(auto_load=False)
-    rt._cortical_text_adapter.encode = lambda t, e, v=np.zeros(8): v
+    rt._cortical_text_adapter.encode = lambda t, v=np.zeros(21): v
     rt._absorb_input_surprise("a")                      # expectation = zeros
-    rt._cortical_text_adapter.encode = lambda t, e, v=np.full(8, np.pi): v
+    rt._cortical_text_adapter.encode = lambda t, v=np.full(21, np.pi): v
     ap_before = float(rt.loop.state.chem[2])            # aperture (NE)
     rt._absorb_input_surprise("b")
     assert float(rt.loop.state.chem[2]) > ap_before     # surprise → arousal up

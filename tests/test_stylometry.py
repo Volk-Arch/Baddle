@@ -40,7 +40,7 @@ def test_identity_vector_length_and_self_distance():
 
 def test_unfamiliarity_rises_for_a_different_hand():
     rt = Runtime(auto_load=False)
-    rt._cortical_text_adapter.encode = lambda t, e: np.zeros(8)  # isolate identity
+    rt._cortical_text_adapter.encode = lambda t: np.zeros(21)  # isolate identity
     for _ in range(4):
         rt._absorb_input_surprise("ок норм да збс")     # habituate a terse hand
     familiar = rt._identity_unfamiliarity
@@ -52,7 +52,7 @@ def test_unfamiliarity_rises_for_a_different_hand():
 
 def test_familiar_hand_stays_low():
     rt = Runtime(auto_load=False)
-    rt._cortical_text_adapter.encode = lambda t, e: np.zeros(8)
+    rt._cortical_text_adapter.encode = lambda t: np.zeros(21)
     for _ in range(5):
         rt._absorb_input_surprise("ок норм да збс")
     assert rt._last_identity["form_surprise"] < 0.1
@@ -64,7 +64,7 @@ def test_second_hand_spawns_profile_and_switch_recognised():
     # unfamiliarity); returning to the first hand is recognised as a switch. Cadence
     # (typing rhythm) is the discriminator — two people type at different speeds.
     rt = Runtime(auto_load=False)
-    rt._cortical_text_adapter.encode = lambda t, e: np.zeros(8)  # isolate identity
+    rt._cortical_text_adapter.encode = lambda t: np.zeros(21)  # isolate identity
     A, A_cad = "ок норм да збс", {"mean": 120, "std": 30}        # fast terse hand
     B, B_cad = ("Здравствуйте! Не могли бы Вы, пожалуйста, уточнить детали запроса?",
                 {"mean": 420, "std": 160})                       # slow formal hand
@@ -95,7 +95,7 @@ def test_identity_profiles_persist_across_save_load(tmp_path):
                 {"mean": 420, "std": 160})
 
     def push(rt_, text, cad):
-        rt_._cortical_text_adapter.encode = lambda t, e: np.zeros(8)
+        rt_._cortical_text_adapter.encode = lambda t: np.zeros(21)
         rt_._pending_cadence = dict(cad)
         rt_._absorb_input_surprise(text)
 

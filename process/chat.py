@@ -245,13 +245,13 @@ def execute(
         rt.streaming_adapter.push_text(text)
     except Exception:
         pass
-    # Cortical resonator text slot — encode user text → 8 phases → slot [0,8)
+    # Phonemic cortical input — text → IPA → pseudo-audio → cochlear → phases
+    # → slot [0, PHONEMIC_DIM). Substrate hears the message as audio, the same
+    # way microphone audio enters (feed_audio uses the SAME adapter slot).
     try:
-        text_cortical = rt._cortical_text_adapter.encode(
-            text, rt.text_encoder,
-        )
+        text_cortical = rt._cortical_text_adapter.encode(text)
         rt._set_cortical_input_slot(
-            *rt.CORTICAL_TEXT_SLOTS, phases=text_cortical,
+            *rt.CORTICAL_PHONEMIC_SLOTS, phases=text_cortical,
         )
     except Exception:
         pass

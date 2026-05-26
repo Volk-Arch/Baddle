@@ -24,9 +24,11 @@ from core.phoneme_synthesizer import text_to_audio
 from adapters.phase_cochlear import CochlearPhaseAdapter
 
 
-# Cortical-input dimensionality — must equal CorticalResonator's n_input_channels.
-# Centralised here so future width changes don't ripple through call sites.
-PHONEMIC_DIM = 24
+# Cortical-input dimensionality for the phonemic slot. Centralised so width
+# changes don't ripple through call sites. Sits inside CorticalResonator's
+# 24 total input channels — the remaining 3 carry body broadcast
+# (breath/hr/typing → cortex perception of the body).
+PHONEMIC_DIM = 21
 
 
 class _BoundedCache:
