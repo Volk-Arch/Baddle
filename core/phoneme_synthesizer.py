@@ -90,8 +90,21 @@ FORMANTS: dict[str, tuple[str, float, float, float, float]] = {
 
 # Stress marker — sets a one-shot flag for the next vowel; skipped otherwise.
 STRESS = "ˈ"
-# Markers we don't render — palatalization, length, secondary stress, quotes.
-SKIP = set("ˌːʲʰ\"'")
+# Palatalization marker — raises F2 of the PRECEDING consonant (Russian
+# softness: пять ≠ пат, день ≠ дан). Sub-IPA modifier, handled inline by
+# ipa_to_audio rather than as a phoneme on its own.
+PALATAL = "ʲ"
+# Other markers we don't render — secondary stress, length, aspirate, quotes.
+SKIP = set("ˌːʰ\"'")
+
+# Palatalization formant shifts. For non-stops (nasals/liquids/fricatives) the
+# F2 rise is the perceptual signature of «soft» — ~+25% takes an alveolar F2
+# (~1700 Hz) toward palatal F2 (~2200 Hz). For STOPS we also raise F1 — that's
+# what controls burst centre frequency in the synth (palatal stops have a
+# higher-pitched burst, ~3500 → ~4000+ Hz for a soft т).
+PALATAL_F1_MULT = 1.15  # applied to stops; mild on others
+PALATAL_F2_MULT = 1.25
+PALATAL_F3_MULT = 1.10
 
 
 # ── Building blocks ─────────────────────────────────────────────────────────
@@ -160,13 +173,24 @@ def _render_phoneme(
     symbol: str,
     stressed: bool,
     rng: np.random.RandomState,
+    palatalized: bool = False,
 ) -> np.ndarray:
-    """One IPA symbol → waveform. Unknown / skipped → tiny silence."""
+    """One IPA symbol → waveform. Unknown / skipped → tiny silence.
+
+    `palatalized=True` (the symbol was followed by ʲ) raises F2 (and slightly
+    F3) — the «soft» Russian consonant signature. Applied only to consonants;
+    vowels ignore it (palatalization on a vowel in espeak's RU output is
+    usually carried by the preceding consonant)."""
     spec = FORMANTS.get(symbol)
     if spec is None:
         return np.zeros(int(0.005 * SR), dtype=np.float32)
 
     kind, F1, F2, F3, voicing = spec
+    if palatalized and kind != "V":
+        if kind == "S":
+            F1 = F1 * PALATAL_F1_MULT  # stops use F1 for burst — must shift
+        F2 = F2 * PALATAL_F2_MULT
+        F3 = F3 * PALATAL_F3_MULT
 
     if kind == "V":
         dur = VOWEL_DUR + (STRESSED_BONUS if stressed else 0.0)
@@ -225,10 +249,11 @@ def _crossfade_concat(chunks: list[np.ndarray]) -> np.ndarray:
 def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
     """IPA string → waveform (mono float32, sample rate SR).
 
-    Honours ˈ stress (next vowel lengthened) and crossfades phoneme boundaries.
-    `seed` controls the breath-pace RNG (jitter on F0 / formants) — same seed
-    + same text → identical waveform, so downstream cochlear → phases is
-    deterministic for tests / cache lookups."""
+    Honours ˈ stress (next vowel lengthened), ʲ palatalization of consonants
+    (F2/F3 lifted), and crossfades phoneme boundaries. `seed` controls the
+    breath-pace RNG (jitter on F0 / formants) — same seed + same text →
+    identical waveform, so downstream cochlear → phases is deterministic for
+    tests / cache lookups."""
     rng = np.random.RandomState(int(seed))
     chunks: list[np.ndarray] = []
     next_stressed = False
@@ -237,6 +262,11 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
         ch = ipa[i]
         if ch == STRESS:
             next_stressed = True
+            i += 1
+            continue
+        if ch == PALATAL:
+            # Lone ʲ (no consonant in front) — skip; palatalization is consumed
+            # one char back in the consonant branch below.
             i += 1
             continue
         if ch in SKIP or ch.isspace():
@@ -251,8 +281,15 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
         if sym is None:
             sym = ch
             i += 1
+        # Peek for ʲ — palatalize this consonant if so (and consume the ʲ).
+        palatalized = False
+        if i < len(ipa) and ipa[i] == PALATAL:
+            palatalized = True
+            i += 1
         is_vowel = FORMANTS.get(sym, ("",))[0] == "V"
-        chunks.append(_render_phoneme(sym, is_vowel and next_stressed, rng))
+        chunks.append(
+            _render_phoneme(sym, is_vowel and next_stressed, rng, palatalized)
+        )
         if is_vowel:
             next_stressed = False
     if not chunks:
