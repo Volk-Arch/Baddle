@@ -38,7 +38,6 @@ from scipy.io import wavfile
 from adapters.phase_audio import AudioPhaseAdapter
 from adapters.phase_cochlear import CochlearPhaseAdapter
 from adapters.text import APIEmbedder
-from core.phoneme_ensemble import PhonemeEnsemble
 
 
 SR = 22050
@@ -359,7 +358,6 @@ def main():
     emb = APIEmbedder(api_url=api_url, model=model, api_key=api_key, timeout=60.0)
     audio_adapter = AudioPhaseAdapter(n_phases=8)
     cochlear = CochlearPhaseAdapter(n_channels=24, sr=SR)
-    ensemble = PhonemeEnsemble(frame_dt=0.01)  # 100 Hz frame rate
 
     all_words = sorted({w for pairs in PROBES.values() for pair in pairs for w in pair})
     print(f"Encoding {len(all_words)} words …")
@@ -371,46 +369,19 @@ def main():
 
     ipa: dict[str, str] = {}
     audio: dict[str, np.ndarray] = {}
-    framed: dict[str, np.ndarray] = {}
     audio_phase: dict[str, np.ndarray] = {}
+    coch_phases: dict[str, np.ndarray] = {}
     coch_complex: dict[str, np.ndarray] = {}
     for w in all_words:
         ipa[w] = phon(w)
         audio[w] = ipa_to_audio(ipa[w])
         audio_phase[w] = audio_adapter.encode(audio[w])
-        coch_complex[w] = cochlear.encode_complex(audio[w])
-        framed[w] = cochlear.encode_complex_frames(audio[w], hop_ms=10.0)
+        coch_phases[w] = cochlear.encode(audio[w])           # production phase output
+        coch_complex[w] = cochlear.encode_complex(audio[w])  # for measurement-only metric
         write_wav(os.path.join(wav_dir, f"{w}.wav"), audio[w])
     print(f"WAVs in {wav_dir}\n")
 
-    # ── Phase 1: baseline — no learning, fresh K
-    ensemble.reset_K()
-    ens_pre: dict[str, np.ndarray] = {}
-    for w in all_words:
-        ens_pre[w] = ensemble.process(framed[w], learn=False)["final_phases"]
-    K_initial = ensemble.dyn.K.copy()
-
-    # ── Phase 2: train. Multiple epochs, shuffled per epoch (so the network
-    # isn't biased by probe-order). Hebbian update on every frame.
-    N_EPOCHS = 4
-    LR = 0.0003
-    rng = np.random.default_rng(11)
-    print(f"Training {N_EPOCHS} epochs × {len(all_words)} words @ lr={LR} …")
-    for ep in range(N_EPOCHS):
-        order = list(all_words)
-        rng.shuffle(order)
-        for w in order:
-            ensemble.process(framed[w], learn=True, lr=LR)
-    K_trained = ensemble.dyn.K.copy()
-    print(f"K |mean| {np.abs(K_initial).mean():.4f} → {np.abs(K_trained).mean():.4f}  "
-          f"max {np.abs(K_initial).max():.4f} → {np.abs(K_trained).max():.4f}\n")
-
-    # ── Phase 3: post-training measurement — frozen K
-    ens_post: dict[str, np.ndarray] = {}
-    for w in all_words:
-        ens_post[w] = ensemble.process(framed[w], learn=False)["final_phases"]
-
-    rows: list[tuple[str, str, str, float, float, float, float, float, float, float]] = []
+    rows: list[tuple[str, str, str, float, float, float, float, float, float]] = []
     for group, pairs in PROBES.items():
         print(f"── {group}")
         for w1, w2 in pairs:
@@ -418,47 +389,40 @@ def main():
             d_ipa = levenshtein(p1, p2) / max(len(p1), len(p2), 1)
             d_sem = 1.0 - cos_sim(sem_vec[w1], sem_vec[w2])
             d_ph8 = circular_phase_distance(audio_phase[w1], audio_phase[w2])
-            d_ph24 = complex_phase_distance(coch_complex[w1], coch_complex[w2])
+            d_coch = circular_phase_distance(coch_phases[w1], coch_phases[w2])
             d_env = envelope_distance(coch_complex[w1], coch_complex[w2])
-            d_ens_pre = circular_phase_distance(ens_pre[w1], ens_pre[w2])
-            d_ens_post = circular_phase_distance(ens_post[w1], ens_post[w2])
-            rows.append((group, w1, w2, d_ipa, d_sem, d_ph8, d_ph24, d_env,
-                         d_ens_pre, d_ens_post))
+            d_cmplx = complex_phase_distance(coch_complex[w1], coch_complex[w2])
+            rows.append((group, w1, w2, d_ipa, d_sem, d_ph8, d_coch, d_env, d_cmplx))
             print(f"  {w1:10s} ~ {w2:10s}  ipa={d_ipa:.3f}  sem={d_sem:.3f}  "
-                  f"ens_pre={d_ens_pre:.3f}  ens_post={d_ens_post:.3f}")
+                  f"ph8={d_ph8:.3f}  coch={d_coch:.3f}")
         print()
 
     # Group means
     print("── means by group")
-    print(f"  {'GROUP':10s}  {'ipa':>5s}  {'sem':>5s}  {'ph8':>5s}  {'env':>5s}  "
-          f"{'pre':>5s}  {'post':>5s}  {'Δ':>6s}")
+    print(f"  {'GROUP':10s}  {'ipa':>5s}  {'sem':>5s}  {'ph8':>5s}  {'coch':>5s}  "
+          f"{'env':>5s}  {'cmplx':>5s}")
     for group in PROBES:
         gs = [r for r in rows if r[0] == group]
         if not gs:
             continue
-        m_ipa = float(np.mean([r[3] for r in gs]))
-        m_sem = float(np.mean([r[4] for r in gs]))
-        m_ph8 = float(np.mean([r[5] for r in gs]))
-        m_env = float(np.mean([r[7] for r in gs]))
-        m_pre = float(np.mean([r[8] for r in gs]))
-        m_post = float(np.mean([r[9] for r in gs]))
-        print(f"  {group:10s}  {m_ipa:5.3f}  {m_sem:5.3f}  {m_ph8:5.3f}  {m_env:5.3f}  "
-              f"{m_pre:5.3f}  {m_post:5.3f}  {m_post - m_pre:+6.3f}")
+        means = [float(np.mean([r[i] for r in gs])) for i in (3, 4, 5, 6, 7, 8)]
+        m_ipa, m_sem, m_ph8, m_coch, m_env, m_cmplx = means
+        print(f"  {group:10s}  {m_ipa:5.3f}  {m_sem:5.3f}  {m_ph8:5.3f}  "
+              f"{m_coch:5.3f}  {m_env:5.3f}  {m_cmplx:5.3f}")
 
     cols = {
         "ipa": np.array([r[3] for r in rows]),
         "sem": np.array([r[4] for r in rows]),
         "ph8": np.array([r[5] for r in rows]),
-        "ph24": np.array([r[6] for r in rows]),
+        "coch": np.array([r[6] for r in rows]),
         "env": np.array([r[7] for r in rows]),
-        "pre": np.array([r[8] for r in rows]),
-        "post": np.array([r[9] for r in rows]),
+        "cmplx": np.array([r[8] for r in rows]),
     }
     def pearson(a, b):
         a = a - a.mean(); b = b - b.mean()
         return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9))
     print()
-    for k in ("ph8", "env", "pre", "post"):
+    for k in ("ph8", "coch", "env", "cmplx"):
         print(f"  {k:6s} vs ipa = {pearson(cols[k], cols['ipa']):+.3f}   "
               f"{k:6s} vs sem = {pearson(cols[k], cols['sem']):+.3f}")
 
@@ -472,10 +436,10 @@ def main():
 
     fig, axes = plt.subplots(2, 2, figsize=(16, 13))
     panels = [
-        ("ipa edit (normalised)",   3, 8, "ENSEMBLE PRE-train (no learning)  vs phoneme-edit", "ens_pre"),
-        ("1 − cos(embedder)",       4, 8, "ENSEMBLE PRE-train  vs embedder",                   "ens_pre"),
-        ("ipa edit (normalised)",   3, 9, "ENSEMBLE POST-train (Hebbian) vs phoneme-edit",     "ens_post"),
-        ("1 − cos(embedder)",       4, 9, "ENSEMBLE POST-train  vs embedder",                  "ens_post"),
+        ("ipa edit (normalised)",   3, 5, "AudioPhase 8d vs phoneme-edit",                 "phase8"),
+        ("ipa edit (normalised)",   3, 6, "CochlearPhase 24d (production) vs phoneme-edit", "coch24"),
+        ("1 − cos(embedder)",       4, 6, "CochlearPhase 24d vs embedder",                  "coch24"),
+        ("ipa edit (normalised)",   3, 8, "complex (env-weighted, measurement) vs phoneme-edit", "cmplx"),
     ]
     for ax, (xlabel, xi, yi, title, ylabel) in zip(axes.flatten(), panels):
         for group, color in GROUP_COLOR.items():

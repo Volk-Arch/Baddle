@@ -130,10 +130,11 @@ class CochlearPhaseAdapter:
         """Returns (n_channels,) phases ∈ [0, 2π). AudioPhaseAdapter parity.
 
         Maps per-channel envelope ENERGY (not Hilbert circular-mean phase) to
-        phase via tanh on the channel's deviation from the bank's mean. This
-        is the AudioPhaseAdapter convention (feature → tanh → phase) — same
-        kind of channel produces same phase, distinct activations produce
-        distinct phases, and silent signal collapses к the zero-vector.
+        phase via log-envelope + per-signal z-score + tanh. Equivalent to
+        log-mel-style features (the standard speech-processing reduction
+        that mirrors real cochlear log compression) normalised across the
+        bank так каждый сигнал использует full [0, 2π) range — quiet bands
+        sit near 0, loud bands near 2π, regardless of overall signal volume.
 
         Why not Hilbert mean phase: on short signals (~300 ms) low-freq
         channels integrate too few carrier cycles for a meaningful circular
@@ -141,19 +142,28 @@ class CochlearPhaseAdapter:
         DISCRIMINATING phases, not the instantaneous phase of the analytic
         signal. encode_complex() retains the analytic form for callers that
         want envelope-weighted similarity metrics (measurement, retrieval).
+
+        Why log + z-score: real cochlear hair-cell output is logarithmic in
+        intensity (a vowel peak vs near-silence spans ~4 orders of magnitude;
+        linear normalisation crushes everything into extremes). z-scoring on
+        the log scale then puts the channel ranking (which bands are loud
+        RELATIVE к the signal's typical loudness) into a bounded form ready
+        to map к phase via tanh.
         """
         c = self.encode_complex(audio)
         if not np.any(np.abs(c) > 1e-9):
             return np.zeros(self.n_channels)
         env = np.abs(c)
-        env_mean = float(env.mean())
-        if env_mean < 1e-9:
+        # Logarithmic compression — log1p so silent channels go к 0 cleanly.
+        # Scale by 1000 brings typical envelope range (~1e-4 .. ~1) into a
+        # ~7-decade log span before z-score, similar to human cochlear nucleus.
+        log_env = np.log1p(env * 1000.0)
+        mu = float(log_env.mean())
+        sigma = float(log_env.std())
+        if sigma < 1e-9:
             return np.zeros(self.n_channels)
-        # Z-score-ish: each channel's deviation from the signal's mean energy,
-        # squashed by tanh. Scale 2.0 chosen so a 2× louder-than-mean channel
-        # sits near +1 (i.e. phase ≈ 2π); a half-mean channel near −1 (phase ≈ 0).
-        rel = env / env_mean - 1.0
-        squashed = np.tanh(2.0 * rel)
+        z = (log_env - mu) / sigma     # signal-internal z-score, mean 0 std 1
+        squashed = np.tanh(z)          # ≈ [-0.76 .. +0.76] at z=±1, near limits at z=±2
         phases = (squashed + 1.0) * np.pi
         return phases % (2 * np.pi)
 
