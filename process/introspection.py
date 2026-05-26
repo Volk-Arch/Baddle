@@ -97,14 +97,16 @@ def maybe_reflect_on_outcome(
         return None
     if not response:
         return None
-    # Materialise as graph node — topic carries query keywords for
-    # natural RAG retrieval; node type «meta_reflection» so future
-    # surfaces can filter / weight if needed. Confidence ≈ 0.7 —
-    # substrate trusts its own learning more than а random thought.
+    # Materialise as graph node. Confidence scales с |rpe| — the measured
+    # signal that triggered the reflection (Schultz/Montague RPE magnitude:
+    # stronger surprise → more trustworthy lesson). rpe ∈ [-1, 1] so
+    # |rpe| ∈ [0, 1] is the per-reflection weight; downstream tournament /
+    # RAG ranking weights this against other graph nodes via node.confidence.
+    conf = min(1.0, abs(float(rpe)))
     try:
         nid = runtime.text_encoder.to_graph_node(
             runtime.graph, response, node_type="meta_reflection",
-            topic=label, confidence=0.7,
+            topic=label, confidence=conf,
             extras={
                 "via": "introspection",
                 "original_query": query[:200],
@@ -250,10 +252,14 @@ def maybe_reflect_on_habits(runtime: Any) -> int | None:
     if not response:
         return None
 
+    # Confidence ∝ pattern concentration — substrate trusts the journal
+    # entry в proportion к how concentrated the measured pattern was. Both
+    # shares ∈ [0, 1]; max is the dominant axis (day-of-week or hour-bucket).
+    conf = max(wd_share, bk_share)
     try:
         nid = runtime.text_encoder.to_graph_node(
             runtime.graph, response, node_type="meta_reflection",
-            topic="habit_journal", confidence=0.7,
+            topic="habit_journal", confidence=conf,
             extras={
                 "via": "habit_journal",
                 "completions_total": total,
@@ -360,11 +366,16 @@ def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
     if not response:
         return None
 
-    # Materialise as meta_reflection node (tagged via=4f_journal).
+    # Confidence ∝ 4F concentration — share of the dominant response (fight /
+    # flight / freeze). High concentration → the pattern is one thing; spread
+    # ≈ 0.33 each → low confidence (no dominant response). Total counts > 0
+    # guaranteed by the _FOURF_MIN_NEW_EVENTS gate above.
+    _4f_total = max(1, sum(counts.values()))
+    conf = max(counts.values()) / _4f_total
     try:
         nid = runtime.text_encoder.to_graph_node(
             runtime.graph, response, node_type="meta_reflection",
-            topic="4f_journal", confidence=0.7,
+            topic="4f_journal", confidence=conf,
             extras={
                 "via": "4f_journal",
                 "counts": counts,
@@ -556,10 +567,16 @@ def maybe_evening_briefing(runtime: Any, now: Any = None) -> int | None:
         return None
     response, meta = recap
 
+    # Confidence ∝ emotional signal magnitude — |valence_mean| says how
+    # decisively the day landed off the +0.1 baseline bias. A wobble around
+    # zero gets low confidence (mixed day, the recap is tentative); a day
+    # that swung strongly (positive ≥ 0.3 or negative ≤ -0.3) gets high
+    # confidence в the recap's emotional truth. Cap at 1.0; valence ∈ [-1, 1].
+    conf = min(1.0, abs(float(meta.get("valence_mean", 0.0))) * 2.0)
     try:
         nid = runtime.text_encoder.to_graph_node(
             runtime.graph, response, node_type="meta_reflection",
-            topic="evening_briefing", confidence=0.7,
+            topic="evening_briefing", confidence=conf,
             extras={"via": "evening_briefing", "date": today_iso, **meta},
         )
     except Exception:

@@ -68,7 +68,8 @@ class _StubTextEncoder:
         nid = len(self.created) + 1
         self.created.append({
             "id": nid, "text": text, "type": node_type,
-            "topic": topic, "extras": extras or {},
+            "topic": topic, "confidence": confidence,
+            "extras": extras or {},
         })
         return nid
 
@@ -203,3 +204,26 @@ def test_evening_recap_compose_is_gate_free():
     assert out is not None
     text, meta = out
     assert text and meta["low"] is True
+
+
+def test_confidence_scales_with_valence_magnitude():
+    # Confidence ∝ |valence_mean| · 2 (clamped к 1.0) — the emotional signal
+    # magnitude that triggers the recap is the same primitive the recap's
+    # weight is proportional к. Replaces the old fixed 0.7.
+    rt_wobble = _StubRuntime(_entry(_TODAY, valence_mean=0.1))
+    rt_strong = _StubRuntime(_entry(_TODAY, valence_mean=-0.4))
+    rt_peak   = _StubRuntime(_entry(_TODAY, valence_mean=0.9))
+
+    maybe_evening_briefing(rt_wobble, now=_EVENING)
+    maybe_evening_briefing(rt_strong, now=_EVENING)
+    maybe_evening_briefing(rt_peak, now=_EVENING)
+
+    wobble_conf = rt_wobble.text_encoder.created[0]["confidence"]
+    strong_conf = rt_strong.text_encoder.created[0]["confidence"]
+    peak_conf   = rt_peak.text_encoder.created[0]["confidence"]
+
+    assert wobble_conf == 0.2          # |0.1| * 2
+    assert strong_conf == 0.8          # |−0.4| * 2
+    assert peak_conf == 1.0            # |0.9| * 2 clamped
+    # No more fixed 0.7 на all reflections — the magnitude carries through.
+    assert wobble_conf < strong_conf < peak_conf
