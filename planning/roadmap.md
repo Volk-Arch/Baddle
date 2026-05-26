@@ -55,8 +55,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
 
-- [ ] **Код** — Самоописывающийся код
-
 - [-] **N>3 body phases — deferred (hardware-gated).** Now `body[3]` = breath · hr · typing.
       **What it was in V1:** cross-time STDP coupling — asymmetric W with Dale's-law sign columns —
       that learned the TEMPORAL DIRECTION among rhythms («breath leads hr» vs the reverse). V2's
