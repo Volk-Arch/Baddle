@@ -60,7 +60,10 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
     from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
     from process.book_ingest import split_sentences
 
-    sentences = split_sentences(text, max_sentences=10)
+    # min_chars=2 для chat: book_ingest's default 10 filtered «привет» (6 chars)
+    # — Igor sent 10x «привет», none reached phase_memory, retrieval always
+    # returned «тишина» because nothing matching ever got stored.
+    sentences = split_sentences(text, min_chars=2, max_sentences=10)
     if not sentences:
         return
     # Filter polluted sentences before ingest
@@ -172,7 +175,11 @@ def wave_walk(
             if str(ctx.get("source", "")) == "voice":
                 continue  # voice fragments are audio-encoded, not text
             snap_phases = _np.asarray(snap.phases, dtype=float)
-            if snap_phases.shape[0] != 8:
+            # Match the QUERY's dim (TEXT_PHASE_DIM, 64) — stale `!= 8` check
+            # was rejecting EVERY stored snapshot since todo-28 bumped phases
+            # 8→64. That's why wave_walk returned empty chain — and the chat
+            # response was «...тишина...» on every send, including 10x «привет».
+            if snap_phases.shape[0] != cursor_phases.shape[0]:
                 continue
             sim = float(circular_similarity(cursor_phases, snap_phases))
             if sim < min_similarity:
