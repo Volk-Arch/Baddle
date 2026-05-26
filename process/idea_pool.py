@@ -148,12 +148,8 @@ def maybe_cultivate_autonomous(rt: "Runtime") -> None:
     """
     from process.curiosity import should_explore
 
-    if not rt._llm_active():
-        return
-    if rt.cognition_load.should_defer_llm(
-        rt.loop.ts, energy=rt.substrate.energy,
-    ):
-        return
+    # LLM-available + System-2 budget gates centralised in
+    # process.autonomic.run_autonomic (this hook fires only when both pass).
     if (rt.loop.ts - rt._last_idea_cultivation_ts
             < rt.idea_cultivation_cooldown_seconds):
         return

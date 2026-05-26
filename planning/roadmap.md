@@ -41,89 +41,76 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **Self-ingest → substrate onboards newcomers** (the transmission / handoff
-      mechanism — «мир должен этим пользоваться»). Run the project's OWN physics
-      through itself: `ingest_book` the theory (`docs/paradigm.md` · `rgk-spec` ·
-      `fep-subtractive-derivation` · `resonance-model` · `cone-design` ·
-      `substrate-now` · `diffusion-paradigm`) so the substrate holds a model of
-      itself; then a newcomer asks «что ты / what is a phase portrait» and it
-      explains its physics **through what the newcomer already knows** — the
-      analogy «камертон» (`process/analogy.py`). The project becomes its own
-      self-explaining tutor: onboarding by use, per-person, resonant.
-      **Доделать правильно — provenance split (the crux):** the project-physics
-      corpus is SELF-KNOWLEDGE (target + RAG material), NOT the receiver's
-      familiar forks. Tag it distinctly at ingest (`source="baddle-physics"` /
-      a `corpus="self"` flag / its own node_type) and EXCLUDE it from
-      `find_tuning_forks` (`is_known_node`) — else the engine bridges
-      project→project (explaining the physics with the physics — useless). Forks
-      must come from the NEWCOMER's world (their chat + what they ingest), so the
-      bridge runs concept → their world. RAG (`retrieve_similar`) still uses the
-      physics nodes for accuracy. Buildable on existing primitives — only the
-      provenance tag + the fork-exclusion are new. Second-order: the substrate
-      then dreams about its own physics (scout/pump/REM/bridge over those nodes).
-      **Demo + IP boundary (curate the ingest corpus):** physics/vision IN (the
-      «what is this organism» — paradigm · rgk-spec · resonance-model · cone ·
-      substrate-now), code/implementation OUT (`*-design.md`, architecture-rules,
-      runtime internals). A newcomer FEELS it + grasps the vision in their own
-      language, but the substrate stays mute on the «how» → a strong **code-free
-      demo** that self-selects «those who get it» (the handoff filter). The moat
-      isn't the concepts (you're showing them) — it's the assembled, tuned, living
-      whole + the lived corpus, which a demo can't copy.
-      Memory: `project_analogy_engine_20260521` · `project_card_branching_20260521`.
+- [-] **Self-ingest** — Загрузить документацию
 
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
       bundle, switcher в Settings modal. Seed kernels (gain/plasticity
       high для «Творец», hyst/damping high для «Аналитик»).
 
-- [ ] **G. Video / webcam input** — `getUserMedia({video})` →
-      cortical slot [19, 24) (reserved). Brightness / motion / hue / edge
-      density → 5-d phases. Webcam tile в Assistant tab (~120px corner).
-
-- [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
-
-- [ ] **Непрерывный ввод** — Без enter
-
-- [ ] **Озвучка — wave-to-speech (НЕ TTS)** — собственный голос baddle = его волны,
-      а не прикрученный диктор. **Инсайт (обсуждено 2026-05-24):** чистый формантный
-      синт даёт только гласные-просодию («неандерталец» — провал захода 2026-05-15;
-      `_synthPhoneme`/`playClipThroughFormants`/`speakText` были в `audio.js`,
-      выпилены — см. git history). **Согласные ≠ форманты** (Igor): взрывные =
-      смыкание (прерывание волны) + бурст; щелевые = турбулентный шум в сужении;
-      звонкость = смычка связок; носовые = нёбная занавеска. → моделировать
-      АРТИКУЛЯЦИЮ, не резонанс.
-      **Подход C (артикуляционный тракт):** адаптировать Pink Trombone (открытый JS
-      Web Audio: глоттис + сужения + шум + нос); согласные рождаются из физики
-      (полное смыкание→взрывной, узкое сужение+поток→щелевой). Роли: субстрат =
-      глоттис (высота ← хим/bio) + темп (← дыхание) + чёткость артикуляции (← хим)
-      + дрожь (← хрупкость); LLM-текст → фонемы (g2p, НЕ TTS-движок) = партитура
-      жестов (звук генерит физика тракта, не предобученный голос).
-      **Стадийно:**
-      • **M0 (коротко, ~1-2 чанка):** Pink Trombone + глоттис от субстрата → живой
-        гласно-аффективный волновой голос; его спектр → ДВУСТОРОННИЙ резонанс в уже
-        готовой аудио-панели. Без проблемы согласных.
-      • **M1+ (долго, многосессионно):** фонемы→артикуляционные цели + тайминг +
-        коартикуляция + русская настройка согласных → разборчивые слова. Слог по
-        слуху; согласные = стена (та же, что в 2026-05-15).
-      **Стратегия:** возможно ПРОДУКТ = выразительный голос (несёт состояние, как
-      сердце/дыхание), слова остаются текстом в UI → тогда M0 ≈ вся фича.
-      **Альтернативы:** (B) Klatt source-filter (шум+гейтинг+бурсты — быстрее к
-      разборчивости, менее волново); гранулярное эхо (артикулировать зёрнами
-      услышанного голоса юзера через `playClipThroughFormants`).
-      Memory: project_resonance_spectrum_20260524 · project_voice_attempt_outcome.
-
-- [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
-
-- [ ] **Код** — Самоописывающийся код
-
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
       end-to-end; catches integration drift unit suite misses.
 
-- [-] **N>3 body phases expansion** — blocked: hardware. body[3]
-      (breath/hr/typing) → 5-10. Real Polar adds RSA peak / micro-rest /
-      sleep cycle / GSR. N=5-10 unlocks asymmetric K (V1 STDP cross-time).
+- [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
 
-- [-] **Char-level encoder ST cutover** — primitive shipped (`core/char_encoder.py`).
-      Cutover gated на substrate's accumulated corpus: rank-correlation > 0.7
-      vs ST on probe set (tens of thousands chars от daily use). Then `git rm`
-      ST, switch consumers к `rt.char_encoder.embed()` per direct-rewrite rule. char_encoder cos-similarity rank-correlates с ST > 0.7 на probe set.
+- [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
+
+- [-] **N>3 body phases — deferred (hardware-gated).** Now `body[3]` = breath · hr · typing.
+      **What it was in V1:** cross-time STDP coupling — asymmetric W with Dale's-law sign columns —
+      that learned the TEMPORAL DIRECTION among rhythms («breath leads hr» vs the reverse). V2's
+      symmetric K can't represent that (`cos` is even → coupling is symmetric), so the capability
+      was lost in the rewrite. **Why expand:** N=5-10 (real Polar RSA-peak / micro-rest / sleep
+      cycle + a GSR sensor) would give (a) a richer MEASURED body model and (b) re-unlock asymmetric
+      K. **Blocked:** needs the extra biosensors (hardware), and the felt-behaviour payoff is
+      unverified. Kept as a genuine architectural direction, not a priority.
+
+## Next-session candidates — «what else like today» (2026-05-25 handoff)
+Today's arc was a LENS, not a one-off: **measure the claim · name it honestly · port what V1 lost.**
+It produced the magic-number audit (3 fixes), the measured seam verdicts (wave=cosine for text,
+wave>cosine for body/time), and the restored V1 episodic memory. There are very likely more such
+things. Highest-yield next:
+
+- [ ] **V1 capability audit** (probably the biggest seam). Episodic-memory + asymmetric-K were V1
+      capabilities LOST in the V2 rewrite — found only because we went looking. Systematically diff
+      `v1/src/` (wave_engine · substrate · process · transfer · sensors) against V2: list what V1 could
+      do that V2 can't / does worse, judge each (port · honestly-drop · already-better). Known-lost so
+      far: asymmetric-K / STDP cross-time (N>3, hardware-gated) · voice (dropped) · n_phases=24 input
+      channels (V2 body=3). Use the litmus: don't dismiss a V1 capability without verification
+      (`feedback_v1_port_litmus` · `feedback_dont_dismiss_v1_capability`).
+
+- [ ] **Continue the primitive-integrity sweep.** The 2026-05-25 audit fixed the 3 CLEAR magic-number
+      triggers but was time-boxed. Re-sweep deeper: behaviour-gating hardcoded thresholds / cooldowns /
+      windows used as DECISIONS (vs structural constants), more summed-delta mood/energy nudges, any
+      `if metric>X: param+=Y` outside the audited files. Exemplar to copy: `core/appraisal.py`
+      (response ∝ a measured primitive × structural gain).
+
+- [ ] **Episodic memory polish** (today's chunk follow-ups). Surface state-resonance in the UI / make
+      it spontaneous («это напоминает, когда ты…») · add timewave to `_state_phase_signature` (V1
+      time-binding → «состояние В ЭТО время») · richer RU date NL in `_parse_time_filter` (now only
+      утро/вечер/…/сегодня/вчера) · localize `named_state` for RU display (flow→поток) · verify
+      `wave_resonance_items` renders in the UI at 64-d · the chat semantic wave-hint still does
+      `circular_similarity` recall (now carries the felt stamp so not pure redundancy — confirm it
+      earns its place beside RAG).
+
+- [ ] **Honest-naming open decisions** (also in §Coherence): seam #1 word-level self-grown encoder
+      (the only path to NATIVE text meaning — big, char failed) · seam #4 a concrete generative-in-
+      phase-space piece, or keep «generative» as framing. Both = «make it real or name it».
+
+## Architecture / integrity
+
+- [-] **gap B couple-candidate — `long_period_observer.variance_shrink`** → gentle perturb_K
+      (re-open): baddle's OWN week-scale rigidity, the slow-timescale sibling of
+      fragility→converge_K. Deferred (week-scale → not live-verifiable in a session).
+- [ ] **#2 runtime.py god-object** (3435 LOC) — tick block extracted (#1); further
+      extract find_resonant / drafts / sensors. Cosmetic, low priority.
+- [ ] **#3 app.py → blueprints** (3179 LOC) — split routes by domain (chat / config /
+      sensors / tasks / wave). Mechanical, low risk.
+- [ ] **#4 snapshot bolt-ons → DOMAINS** — `runtime.state_snapshot` appends
+      capacity_forecast / fragility / cortical_tone after the DOMAINS walk; move them
+      into the registry so DOMAINS stays the single source.
+- [ ] **gap C embedder health + fallback** — APIEmbedder returns zeros on failure
+      (RAG/wave silently degrade). Add an «embedder offline» signal + auto-fallback to
+      char when the API is unreachable.
+- [ ] **gap D char-cost note** — char `absorb` grows an SVD basis whose only live
+      consumer is the live-input cortical feed. Fine (cheap); if ever simplifying,
+      live-input could use cold `phase_sequence` without the growth.

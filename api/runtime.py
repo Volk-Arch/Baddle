@@ -188,7 +188,79 @@ class Runtime:
         # user-initiated activity (chat / activity router). Build_state_prefix
         # surfaces «absence delta» когда gap ≥ 6h. Persisted.
         self._last_user_activity_ts: float = 0.0
-        self.text_encoder = TextEncoder()  # lazy model load
+        # Presence window — while the user interacted within this many seconds,
+        # the autonomous DMN's LLM hooks pause so the single LLM worker serves
+        # the chat (the DMN runs at rest). 0 disables the gate.
+        self._user_present_window_seconds: float = 90.0
+        # Live-typing tone — the cortical field's response to the in-progress chat
+        # buffer pre-tunes the felt cone (converge=engagement / diverge=openness).
+        # CONTINUOUS coupling: ΔK = k_gain · dR (signed, ∝ the measured coherence
+        # drift) — self-extinguishing, no threshold / cooldown / fixed delta.
+        # `_cortical_tone_coh_ema` defines dR (drift vs the field's own recent mean).
+        self._live_typing_active: bool = False
+        self._cortical_tone_coh_ema: float = 0.0
+        self._cortical_tone_ema_rate: float = 0.15   # EMA rate for the drift baseline
+        self._cortical_tone_k_gain: float = 0.1      # structural coupling gain (∝ dR)
+        self._cortical_tone_show_eps: float = 0.005  # display-only: chip label gate
+        self._last_cortical_tone: dict | None = None
+        # User push = vector, not goal (autonomy-framing). A committed message is
+        # a FORCE: surprise vs a running input-expectation (minimal predict-input)
+        # drives a perturb_chem shove ∝ surprise — the chemistry gets rattled by
+        # how much the input violated expectation, then resettles by its own
+        # dynamics. The expectation habituates → learns the user's «weather».
+        self._input_expectation = None      # circular-EMA of input phase sigs
+        self._last_input_surprise: dict | None = None
+        self._input_surprise_coupling: float = 0.08  # (legacy v1 anneal scale)
+        self._input_expectation_alpha: float = 0.9   # habituation rate (slow «weather»)
+        # State-conditional predict-input: a SECOND, fast expectation tracks the
+        # CURRENT thread; the substrate's precision (Q-factor) weights the sharp
+        # local predictor vs the broad baseline, so surprise = prediction error
+        # under the precision it had when the input arrived (active inference).
+        # Cold/open substrate (Q≈0) → falls back to the baseline (hard to surprise);
+        # focused substrate (high Q) → a topic jump rattles it.
+        self._context_expectation = None    # fast circular-EMA = the current thread
+        self._context_expectation_alpha: float = 0.5  # ~2-3 message memory
+        # Identity channel — «whose hand» (stylometry + typing cadence). char.embed
+        # is person-blind; this is the person-discriminative signature. Multi-PROFILE:
+        # a set of known «hands» (centroids), not one flat expectation — so a 2nd user
+        # isn't perpetual unfamiliarity but recognised as a different known hand. Each
+        # input → nearest known hand: recognised (close) habituates it; a sustained
+        # stranger (far from ALL) spawns a new profile. Distance to the nearest known =
+        # form-surprise → feeds V3 (stranger → unease) + the recognition voice.
+        self._identity_profiles: list[dict] = []     # [{"sig": vec, "n": int}, …]
+        self._active_profile: int | None = None      # index of the current hand
+        self._identity_unfamiliarity: float = 0.0
+        self._last_identity: dict | None = None
+        self._pending_cadence: dict | None = None   # client typing-rhythm stats
+        self._identity_alpha: float = 0.92           # signature habituation (slow)
+        self._identity_unfam_alpha: float = 0.5      # unfamiliarity smoothing
+        self._identity_form_weight: float = 1.5      # form drives the unease end
+        self._identity_familiar_threshold: float = 0.2  # unfamiliarity → recognition
+        self._identity_known_threshold: float = 0.25    # within = this known hand
+        self._identity_spawn_threshold: float = 0.30    # sustained stranger → new hand
+        self._identity_max_profiles: int = 5            # cap on remembered hands
+        # Semantic embedder — pluggable, selected by BADDLE_TEXT_ENCODER env
+        # (st|api|char). Default ST (sentence-transformer) keeps tests offline +
+        # deterministic. See docs/encoders-pipeline.md.
+        #   char — substrate's OWN char encoder (self-grown, no external NN; form
+        #          not meaning) from tick 0. Wraps the same char_encoder absorb()
+        #          feeds, so retrieval basis == learned basis.
+        #   api  — an OpenAI-compatible /v1/embeddings server (LM Studio etc.) via
+        #          BADDLE_EMBED_MODEL on the same server as chat (BADDLE_LLM_URL /
+        #          BADDLE_LLM_API_KEY) — the user's own embedder.
+        _enc_mode = os.environ.get("BADDLE_TEXT_ENCODER", "").strip().lower()
+        if _enc_mode == "char":
+            from adapters.text import CharTextEncoder
+            self.text_encoder = CharTextEncoder(self.char_encoder)
+        elif _enc_mode == "api":
+            from adapters.text import APIEmbedder
+            self.text_encoder = APIEmbedder(
+                api_url=os.environ.get("BADDLE_LLM_URL", "http://localhost:1234"),
+                model=os.environ.get("BADDLE_EMBED_MODEL", ""),
+                api_key=os.environ.get("BADDLE_LLM_API_KEY", ""),
+            )
+        else:
+            self.text_encoder = TextEncoder()  # lazy model load
         self.counter_wave = CounterWaveLayer()
         self.dispatcher = Dispatcher(graph=self.graph)
         self.generator = Generator()
@@ -278,6 +350,7 @@ class Runtime:
         # Divergence-stuck → converge_K (symmetric to the G8 novelty noise).
         self._last_converge_ts: float = -float("inf")
         self.converge_cooldown_seconds: float = 120.0
+        self.converge_K_gain: float = 0.11   # structural: converge_K = gain · severity
         # Provenance — who triggered the most recent substrate state change
         # (chat/sensor/autonomous/feedback/decay). Reset к "decay" если no
         # input для long period.
@@ -371,6 +444,14 @@ class Runtime:
         self._cortical_text_adapter = PhaseTextAdapter(
             n_phases=8, projection_seed=42,
         )
+        # Live continuous-input adapter — the CHAR encoder (not ST) feeds the text
+        # slot [0,8) AS the user types (transient, no phase_memory). Separate
+        # instance sized to the char output_dim so it doesn't thrash the ST
+        # adapter's projection (encode_embedding rebuilds on dim mismatch). See
+        # feed_live_text + the char-encoder/continuous-input synergy.
+        self._cortical_char_adapter = PhaseTextAdapter(
+            n_phases=8, projection_seed=42, embed_dim=self.char_encoder.output_dim,
+        )
         # Audio prosody adapter — fills slot [11, 19). Caller invokes
         # Runtime.feed_audio(waveform) к update audio channels.
         from adapters.phase_audio import AudioPhaseAdapter
@@ -463,6 +544,16 @@ class Runtime:
             "last_user_activity_ts": float(self._last_user_activity_ts),
             "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
             "char_encoder": self.char_encoder.to_dict(),
+            # Identity profiles — the known «hands» survive a restart so recognition
+            # isn't relearned from scratch each boot. Centroids → plain lists.
+            "identity": {
+                "profiles": [
+                    {"sig": [float(x) for x in p["sig"]], "n": int(p["n"])}
+                    for p in self._identity_profiles
+                ],
+                "active": self._active_profile,
+                "unfamiliarity": float(self._identity_unfamiliarity),
+            },
             "loop": {
                 "ts": float(self.loop.ts),
                 "tick_count": int(self.loop.tick_count),
@@ -569,6 +660,19 @@ class Runtime:
         char_enc_data = data.get("char_encoder")
         if char_enc_data:
             self.char_encoder = CharEncoder.from_dict(char_enc_data)
+        # Identity profiles — known «hands» (forward-compatible: old bundles → empty,
+        # recognition re-learns from use). Centroids back to arrays.
+        import numpy as _np_id
+        idn = data.get("identity") or {}
+        self._identity_profiles = [
+            {"sig": _np_id.asarray(p["sig"], dtype=float), "n": int(p.get("n", 1))}
+            for p in (idn.get("profiles") or []) if p.get("sig")
+        ]
+        self._active_profile = idn.get("active")
+        try:
+            self._identity_unfamiliarity = float(idn.get("unfamiliarity") or 0.0)
+        except (TypeError, ValueError):
+            self._identity_unfamiliarity = 0.0
         self._last_hrv_snapshot_ts = -float("inf")
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
@@ -730,6 +834,293 @@ class Runtime:
             )
             # Remaining slot positions keep previous values (no zero-clobber)
 
+    def feed_live_text(self, buffer: str) -> dict:
+        """Continuous input — the CURRENT (uncommitted) chat buffer colours the
+        cortical text slot [0,8) LIVE as the user types, via the CHAR encoder.
+
+        TRANSIENT by design: NO phase_memory write — so the just-typed text never
+        surfaces in the LLM's RAG (it's committed to memory only on send). Computed
+        from the FULL current buffer each call, so edits / backspace self-correct
+        (the influence always reflects what's on screen now). Empty buffer → zero
+        the text slot (channel silent). The char encoder fits continuous input
+        (incremental, per-char) + grows from sends toward the eventual ST cutover."""
+        import numpy as _np
+        text = (buffer or "").strip()
+        if not text:
+            self._set_cortical_input_slot(0, 8, phases=_np.zeros(8))
+            self._live_typing_active = False
+            self._last_cortical_tone = None  # chip goes quiet when buffer clears
+            return {"ok": True, "cleared": True}
+        try:
+            emb = self.char_encoder.embed(text)
+            phases = self._cortical_char_adapter.encode_embedding(emb)
+            self._set_cortical_input_slot(0, 8, phases=phases)
+            self._live_typing_active = True  # tick pre-tunes the cone while typing
+            self._mark_user_activity()       # typing = presence (gates DMN + tone)
+            return {"ok": True, "phases": [round(float(p), 4) for p in phases]}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def _apply_cortical_tone(self) -> None:
+        """Live typing pre-tunes the felt cone (cortical → substrate tone).
+
+        While the user types, the cortical field's coherence DRIFT couples into the
+        substrate's OWN convergence↔divergence cone every tick — a topic that
+        'clicks' (coherence rising vs its own recent mean) leans toward CONVERGENCE
+        (engagement); a scattering field leans toward DIVERGENCE (openness). The
+        coupling is CONTINUOUS and signed: ΔK = k_gain · dR — proportional to the
+        MEASURED drift, so it self-extinguishes as dR→0 and rises/falls cancel (K
+        never ratchets). No threshold, no cooldown, no fixed delta — the appraisal
+        pattern (response ∝ a measured primitive). converge_K takes a signed
+        magnitude (negative = uniform loosen), so one call spans both directions.
+        _last_cortical_tone is the observable the chip reads (sign of the drift,
+        gated by a DISPLAY-only epsilon — no state mutation hangs on it)."""
+        import time as _t
+        if not self._live_typing_active or not self._user_present():
+            return
+        cr = self.substrate.cortical_resonator
+        try:
+            R = float(cr.coherence())
+            D = float(cr.distinctness())
+        except Exception:
+            return
+        prev = self._cortical_tone_coh_ema or R
+        a = self._cortical_tone_ema_rate
+        self._cortical_tone_coh_ema = (1.0 - a) * prev + a * R
+        dR = R - prev  # coherence rising vs the field's OWN recent mean
+        # Continuous signed coupling into the cone (k_gain · dR). Absolute coherence
+        # is always low on a 64-unit field, so it's the DRIFT that carries the tone.
+        self.substrate.phase_dynamics.converge_K(self._cortical_tone_k_gain * dR)
+        # Observable for the chip — sign of the drift, shown only when notable.
+        if abs(dR) < self._cortical_tone_show_eps:
+            return
+        self._last_cortical_tone = {
+            "effect": "engagement" if dR > 0 else "openness",
+            "magnitude": round(abs(self._cortical_tone_k_gain * dR), 4),
+            "coherence": round(R, 3),
+            "distinctness": round(D, 3),
+            "ts": _t.time(),
+        }
+        try:
+            self._emit_event("cortical_tone", dict(self._last_cortical_tone))
+        except Exception:
+            pass
+
+    def _absorb_input_surprise(self, text: str) -> None:
+        """User push = a FORCE on the chemistry, not the substrate's goal.
+
+        A committed message is perceived as its phase signature; SURPRISE = a
+        prediction error against the substrate's predict-input, computed under its
+        current PRECISION (active inference): two expectations — a slow «weather»
+        baseline + a fast «current thread» — blended by the Q-factor (focused →
+        trusts the sharp local predictor, so a topic jump rattles it; cold/open →
+        falls back to the broad baseline, hard to surprise). Surprise then drives
+        a DIRECTIONAL appraisal (`_appraise_and_apply`: NE/ACh arousal + signed
+        valence = own ΔF + Yerkes-Dodson) — the chemistry is moved «against its
+        will», then resettles by its own dynamics. Both expectations habituate →
+        a familiar user on a familiar thread stops rattling it. Realises the prime
+        directive's `d(prediction, user_action)` on the chem side. See
+        core/appraisal.py + the identity channel (core/stylometry.py)."""
+        import numpy as _np
+        text = (text or "").strip()
+        if not text:
+            return
+        try:
+            phases = _np.asarray(
+                self._cortical_text_adapter.encode(text, self.text_encoder),
+                dtype=float,
+            ) % (2 * _np.pi)
+        except Exception:
+            return
+        if phases.size == 0:
+            return
+        # State-conditional surprise (active inference): predict the input from TWO
+        # expectations — the slow «weather» baseline + the fast «current thread» —
+        # and weight them by the substrate's current precision (Q-factor read BEFORE
+        # the arousal bump). phase_proximity = mean(cos Δ) ∈ [-1,1] per-channel
+        # CLOSENESS (NOT circular_similarity, which is shift-invariant).
+        from core.phase_memory import phase_proximity
+        from core.projections import q_factor
+        from core.appraisal import precision_weighted_surprise
+        exp = self._input_expectation
+        ctx = self._context_expectation
+        focus = 0.0
+        prox_global = prox_context = 1.0
+        if exp is None or getattr(exp, "shape", None) != phases.shape:
+            surprise = 0.0  # first input — nothing to be surprised against yet
+        else:
+            prox_global = float(phase_proximity(phases, exp))  # vs the «weather»
+            prox_context = (  # vs the current thread (falls back cold)
+                float(phase_proximity(phases, ctx))
+                if ctx is not None and getattr(ctx, "shape", None) == phases.shape
+                else prox_global)
+            try:
+                focus = float(q_factor(
+                    self.substrate.posteriors,
+                    body_phases=self.loop.state.body,
+                    timewave_phases=self.substrate.timewaves.phases()))
+            except Exception:
+                focus = 0.0
+            surprise = precision_weighted_surprise(prox_global, prox_context, focus)
+        # Identity channel — «whose hand is this?» (stylometry + typing cadence;
+        # char.embed is person-blind). form_surprise = distance from the habitual
+        # user's running signature → feeds the appraisal (a stranger = high
+        # form-surprise → extreme TOTAL → Yerkes-Dodson unease) + the chunk-3 voice.
+        cad = self._pending_cadence
+        self._pending_cadence = None  # consume this message's typing rhythm
+        form_surprise = 0.0
+        try:
+            from core.stylometry import form_distance, identity_vector
+            ivec = identity_vector(text, cad)
+            profs = self._identity_profiles
+            prev_active = self._active_profile
+            spawned = False
+            if not profs:
+                # first hand ever — seed it (nothing to be unfamiliar against yet)
+                profs.append({"sig": ivec.copy(), "n": 1})
+                self._active_profile = 0
+            else:
+                # nearest known hand by «hand» distance = form-surprise vs the closest
+                dists = [form_distance(ivec, p["sig"]) for p in profs]
+                nearest = min(range(len(profs)), key=lambda i: dists[i])
+                form_surprise = float(dists[nearest])
+                ua = self._identity_unfam_alpha
+                self._identity_unfamiliarity = (
+                    ua * self._identity_unfamiliarity + (1.0 - ua) * form_surprise)
+                if form_surprise <= self._identity_known_threshold:
+                    # recognised this known hand → habituate it, make it active
+                    ia, p = self._identity_alpha, profs[nearest]
+                    p["sig"] = ia * p["sig"] + (1.0 - ia) * ivec
+                    p["n"] += 1
+                    self._active_profile = nearest
+                elif (self._identity_unfamiliarity > self._identity_spawn_threshold
+                      and len(profs) < self._identity_max_profiles):
+                    # a SUSTAINED stranger (far from all known) → a new hand is born
+                    profs.append({"sig": ivec.copy(), "n": 1})
+                    self._active_profile = len(profs) - 1
+                    spawned = True
+                # else: far but not yet sustained → stay unfamiliar, corrupt nothing
+            switched = bool(
+                prev_active is not None and not spawned
+                and self._active_profile != prev_active
+                and form_surprise <= self._identity_known_threshold)
+            self._last_identity = {
+                "form_surprise": round(float(form_surprise), 3),
+                "unfamiliarity": round(float(self._identity_unfamiliarity), 3),
+                "familiar": bool(
+                    self._identity_unfamiliarity < self._identity_familiar_threshold),
+                "active_profile": self._active_profile,
+                "n_profiles": len(profs),
+                "switched": switched,
+            }
+        except Exception:
+            pass
+        # Directional appraisal (V3): TOTAL surprise = semantic + identity·weight
+        # → NE/ACh arousal + signed valence (own ΔF + Yerkes-Dodson).
+        total_surprise = max(0.0, min(
+            1.0, surprise + self._identity_form_weight * form_surprise))
+        appraisal: dict = {}
+        try:
+            appraisal = self._appraise_and_apply(total_surprise)
+        except Exception:
+            pass
+        # Habituate BOTH predictors toward this input (circular-EMA = mean of unit
+        # vectors): the slow «weather» baseline + the fast «current thread» the
+        # precision blend leans on. Seeded together on the first input.
+        a = self._input_expectation_alpha
+        if exp is None or getattr(exp, "shape", None) != phases.shape:
+            self._input_expectation = phases.copy()
+            self._context_expectation = phases.copy()
+        else:
+            c = a * _np.cos(exp) + (1 - a) * _np.cos(phases)
+            s = a * _np.sin(exp) + (1 - a) * _np.sin(phases)
+            self._input_expectation = _np.arctan2(s, c) % (2 * _np.pi)
+            ca, cx = self._context_expectation_alpha, self._context_expectation
+            if cx is None or getattr(cx, "shape", None) != phases.shape:
+                self._context_expectation = phases.copy()
+            else:
+                cc = ca * _np.cos(cx) + (1 - ca) * _np.cos(phases)
+                cs = ca * _np.sin(cx) + (1 - ca) * _np.sin(phases)
+                self._context_expectation = _np.arctan2(cs, cc) % (2 * _np.pi)
+        self._last_input_surprise = {
+            "surprise": round(float(surprise), 3),
+            "focus": round(float(focus), 3),
+            "prox_global": round(float(prox_global), 3),
+            "prox_context": round(float(prox_context), 3),
+            "form_surprise": round(float(form_surprise), 3),
+            "total": round(float(total_surprise), 3),
+            **appraisal,
+            "ts": float(self.loop.ts),
+        }
+        try:
+            self._emit_event("input_surprise", dict(self._last_input_surprise))
+        except Exception:
+            pass
+
+    def _appraise_and_apply(self, surprise: float) -> dict:
+        """Directional appraisal of an input surprise (V3) — applied to chem.
+
+        AROUSAL: surprise → NE (aperture) + ACh (plasticity) ↑ (Yu-Dayan). VALENCE
+        (signed): own ΔF across the arousal shove (Friston preference; ~0 cold) +
+        Yerkes-Dodson inverted-U cold-start. The user is a FORCE — this is the
+        organism's OWN reaction to being moved, not an evaluation of the user.
+        Theory-grounded couplings (principle #1), not magic pushes. Returns the
+        components for the snapshot. See core/appraisal.py."""
+        import numpy as _np
+        from core.diffusion_dynamics import total_inhibition
+        from core.appraisal import arousal_offsets, appraise_valence
+        st = self.loop.state
+        post = self.substrate.posteriors
+        s = max(0.0, min(1.0, float(surprise)))
+        f0 = total_inhibition(st, post)
+        ne, ach = arousal_offsets(s)
+        # CHEM_AXES = (gain, hyst, aperture[NE]=2, plasticity[ACh]=3, damping)
+        st.chem[2] = float(_np.clip(st.chem[2] + ne, 0.05, 1.45))
+        st.chem[3] = float(_np.clip(st.chem[3] + ach, 0.05, 1.45))
+        f1 = total_inhibition(st, post)
+        valence = appraise_valence(s, f1 - f0)
+        st.aux[0] = float(_np.clip(st.aux[0] + valence, -0.95, 1.45))  # aux[0]=valence
+        return {
+            "arousal": round(float(ne), 4),
+            "delta_f": round(float(f1 - f0), 4),
+            "valence": round(float(valence), 4),
+        }
+
+    def _felt_stamp(self) -> dict:
+        """The substrate's felt MOMENT — stamped onto a stored text snapshot so a
+        later recall carries «when I felt this» (V1 episodic binding: text bound to
+        its time + state). Cheap + JSON-serializable; lives in the phase_memory
+        snapshot context, surfaced by _wave_resonance_lines / search_memory."""
+        import time as _time
+        from core.projections import named_state, balance
+        st = self.loop.state
+        try:
+            hour = int(self._current_hour())
+        except Exception:
+            hour = -1
+        return {
+            "valence": round(float(st.aux[0]), 3),
+            "named_state": named_state(st),
+            "balance": round(float(balance(st)), 3),
+            "hour": hour,
+            "wall_ts": float(_time.time()),   # wall-clock for date/time memory search
+        }
+
+    def _state_phase_signature(self) -> "np.ndarray":
+        """The substrate's felt MOMENT as PHASES — body rhythm ⊕ affect (valence,
+        arousal), so state-resonance recall can use native `phase_proximity` («what
+        surfaced when I felt like NOW») instead of a felt-dict distance. body[0..2]
+        are already oscillator phases; valence (aux[0]∈[-1,1]) and arousal
+        (chem[2] around 0.5) are mapped to [0,2π]. 5-d; affect weighted higher at
+        match time. Same space store↔query (both call this)."""
+        import numpy as _np
+        st = self.loop.state
+        val = max(-1.0, min(1.0, float(st.aux[0])))
+        aro = max(-1.0, min(1.0, (float(st.chem[2]) - 0.5) * 2.0))
+        body = _np.asarray(st.body, dtype=float)[:3]
+        affect = _np.array([(val + 1.0) * _np.pi, (aro + 1.0) * _np.pi])
+        return _np.concatenate([body, affect]) % (2 * _np.pi)
+
     def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:
         """V1 audio path — waveform → cortical resonator slot [11, 19) +
         gentle body blend + optional phase_memory snapshot.
@@ -803,6 +1194,16 @@ class Runtime:
         if "localhost" in url or "127.0.0.1" in url:
             return True
         return bool(getattr(cfg, "api_key", ""))
+
+    def _user_present(self, window: float | None = None) -> bool:
+        """True if the user interacted within the presence window — used to pause
+        the autonomous DMN's LLM hooks so the chat owns the single LLM worker.
+        Window <= 0 disables the gate (the DMN is always free to run)."""
+        import time as _t
+        w = self._user_present_window_seconds if window is None else window
+        if w <= 0:
+            return False
+        return (_t.time() - float(self._last_user_activity_ts)) < float(w)
 
     def consume_streaming(self, n_steps: int = 1) -> int:
         """V1-style streaming advance — lightweight (без Langevin/DMN/LLM).
@@ -890,35 +1291,13 @@ class Runtime:
                 except Exception:
                     pass
 
-            # Autonomous LLM probes — curiosity scout + idea pool
-            # cultivation + wave-driven graph development. Each has own
-            # cooldown + gate (LLM available, System 2 budget, drive
-            # condition). Wave search composes find_resonant + pump_node
-            # — substrate's current phase pulls relevant past content.
-            from process.curiosity import maybe_scout
-            from process.idea_pool import maybe_cultivate_autonomous
-            from process.introspection import (
-                maybe_evening_briefing,
-                maybe_reflect_on_4f_patterns,
-                maybe_reflect_on_habits,
-            )
-            from process.wave_search import maybe_wave_search
-            from process.analogy import maybe_bridge
-            maybe_scout(self)
-            maybe_cultivate_autonomous(self)
-            maybe_wave_search(self)
-            # Internal analogy bridge — when divergence-stuck, ground the stuck
-            # thought in a familiar cluster from the user's world (own cooldown;
-            # graph-only, never reaches the chat voice feed).
-            maybe_bridge(self)
-            # 4F journal — periodic «substrate notices its own patterns»
-            # writing meta_reflection node. Internal 6h interval + 5-event
-            # threshold + LLM/energy gates keep это rare.
-            maybe_reflect_on_4f_patterns(self)
-            # Habit journal — substrate notices completion cadence
-            # (weekday × hour-of-day). 24h interval + 15-completion + 30%
-            # share gates so it surfaces только real patterns.
-            maybe_reflect_on_habits(self)
+            # Autonomous background cognition — scout / idea-pool / wave-search /
+            # analogy bridge / reflections. LLM-firing drives pause while the user
+            # is actively here (DMN runs at rest, chat owns the worker); the drive
+            # registry + central gating live in process/autonomic.
+            from process.autonomic import run_autonomic
+            from process.introspection import maybe_evening_briefing
+            run_autonomic(self)
             # Evening briefing — once per evening the substrate recaps the day
             # «что за день» от своей прожитой траектории (DailyChemLog +
             # event_compressor), tone by mood; writes a reflection node + posts
@@ -973,8 +1352,8 @@ class Runtime:
             # Self-goal loop (process/self_goals) — substrate sets + resolves
             # its OWN goals from character-weighted drives. Resolve first
             # (close yesterday's), then maybe set a new one. Internal
-            # cooldown/cap keep setting rare.
-            if (self.loop.tick_count
+            # cooldown/cap keep setting rare. Paused while the user is here.
+            if (not self._user_present() and self.loop.tick_count
                     % self._self_goal_check_every_n_ticks == 0):
                 try:
                     from process.self_goals import (
@@ -1030,9 +1409,27 @@ class Runtime:
                 self._cortical_channels[n_input:n_input + tw_phases.shape[0]] = (
                     tw_phases % (2 * _np_ck.pi)
                 )
+                # Body → cortex (seam #2 — two-way with cortical-tone): the
+                # physiological rhythm (breath/hr/typing) drives the reserved
+                # body channels so the cortex PERCEIVES the body. With
+                # _apply_cortical_tone (cortex coherence → body coupling K) the
+                # loop is two-way → the 3 branches (text [0,8) + body [8,11) +
+                # time) genuinely converge in the one N=64 resonator.
+                _bs, _be = self.CORTICAL_HRV_SLOTS
+                _body = _np_ck.asarray(self.loop.state.body, dtype=float)
+                _n_body = min(_be - _bs, _body.shape[0])
+                if _n_body > 0:
+                    self._cortical_channels[_bs:_bs + _n_body] = (
+                        _body[:_n_body] % (2 * _np_ck.pi)
+                    )
                 self.substrate.cortical_resonator.step(self._cortical_channels)
             except Exception:
                 pass  # don't break tick chain — resonator failure isolated
+            # Live typing pre-tunes the felt cone (cortical → substrate tone).
+            try:
+                self._apply_cortical_tone()
+            except Exception:
+                pass
             bias_force = self.counter_wave.bias_offset()
             predicted = self.generator.predict_next(
                 self.loop.state, self.substrate.posteriors,
@@ -1090,8 +1487,17 @@ class Runtime:
                     fragile=_fragile,
                 )
                 if reason:
+                    # Magnitude ∝ MEASURED severity, not a two-value switch: fragility
+                    # → the EWS index; stuck/approaching → the coherence deficit (how far
+                    # below where the cone should hold). Deeper trouble → stronger pull.
+                    if reason == "fragility":
+                        severity = float((_fr or {}).get("index", 0.0))
+                    else:
+                        _coh = self.substrate.wave_observer._coh_history
+                        severity = (max(0.0, min(1.0, 1.0 - float(_coh[-1])))
+                                    if _coh else 0.5)
                     self.substrate.phase_dynamics.converge_K(
-                        0.06 if reason == "fragility" else 0.1)
+                        self.converge_K_gain * severity)
                     self._last_converge_ts = self.loop.ts
                     # Record as a substrate self-intervention (sibling of G8
                     # novelty) so it surfaces in the thinking-stream feed.
@@ -2335,6 +2741,7 @@ class Runtime:
         self, text: str, source: str = "book", max_sentences: int = 500,
         ticks_per_fragment: int = 1,
         hebbian_boost_lr: float = 0.005,
+        node_type: str = "book_text",
     ) -> list[int]:
         """V1-style text↔wave ingestion. Each sentence is a phase rhythm
         presented к substrate alongside the current time wave.
@@ -2362,12 +2769,16 @@ class Runtime:
             ticks_per_fragment: substrate ticks between fragments (≥0). Default 1.
             hebbian_boost_lr: extra Hebbian learning rate applied per fragment
                 (on top of the normal in-tick lr). 0 disables boost.
+            node_type: graph node type for the fragments. Default "book_text" (a
+                KNOWN fork-source). Pass `analogy.SELF_CORPUS_NODE_TYPE` for the
+                substrate's own physics corpus → excluded from `find_tuning_forks`
+                (no physics→physics bridging) but still in RAG.
 
         Returns new graph node ids.
         """
         import numpy as _np
 
-        from adapters.phase_text import PhaseTextAdapter
+        from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
         from process.book_ingest import split_sentences
         from sensors.stream import SensorReading
 
@@ -2379,14 +2790,16 @@ class Runtime:
         # 8-d text encoding — wider semantic resolution than 3-d (raised от
         # body shape). 384-d → 8 phases via QR-orthonormal — Russian-Russian
         # poetry lines теперь различимы (раньше collapsed в 3-d cluster).
-        adapter = PhaseTextAdapter(n_phases=8)
+        adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
         new_ids: list[int] = []
 
         for idx, sentence in enumerate(sentences):
-            # 1. Semantic memory node
+            # 1. Semantic memory node. node_type defaults to "book_text" (a KNOWN
+            # fork-source); pass SELF_CORPUS_NODE_TYPE for the self-physics corpus so
+            # is_known_node excludes it from the analogy forks (still RAG-retrievable).
             nid = self.text_encoder.to_graph_node(
                 self.graph, sentence,
-                node_type="book_text", topic="book", confidence=0.6,
+                node_type=node_type, topic="book", confidence=0.6,
                 extras={
                     "source": source,
                     "sentence_idx": idx,
@@ -2674,16 +3087,17 @@ class Runtime:
         return submit_feedback(self, node_id, rating, note)
 
     def _update_goal_mood_modulation(self) -> None:
-        """Recompute valence bias modulation — goal-state drag/lift (paradigm
-        decision #3 V1 port) PLUS attention coupling (user neglect →
-        understimulation → real mood dip, so «baddle просел из-за тебя» is
-        mechanical not narrative). Writes к substrate.valence_bias_modulation;
-        main_loop reads на next step_valence call."""
+        """Recompute valence bias modulation as a COUPLING to measured primitives:
+        valence drags ∝ `goal_pressure` (the one backlog-load primitive) and dips
+        ∝ user-neglect (`understimulation_offset`). No summed per-condition magic
+        deltas — completion relief emerges as the load drops. «baddle просел из-за
+        тебя» stays mechanical, not narrative. Writes к
+        substrate.valence_bias_modulation; main_loop reads on next step_valence."""
         import time as _time
-        from process.goals import goal_mood_modulation
+        from process.goals import goal_pressure, GOAL_PRESSURE_GAIN
         from process.self_goals import understimulation_offset
         try:
-            mod = goal_mood_modulation(self.graph, now_ts=_time.time())
+            mod = -GOAL_PRESSURE_GAIN * goal_pressure(self.graph, now_ts=_time.time())
             mod += understimulation_offset(self)
             self.substrate.valence_bias_modulation = mod
         except Exception:
@@ -2743,6 +3157,9 @@ class Runtime:
         # Substrate absorbs user text → char_encoder grows over time
         if text:
             self.char_encoder.absorb(text)
+            # User push = a force: surprise vs expectation rattles the chemistry
+            # (perturb_chem ∝ surprise), then it resettles by its own dynamics.
+            self._absorb_input_surprise(text)
         result = execute(
             self, text, wave_only=wave_only,
             session_id=session_id,
@@ -3281,6 +3698,12 @@ class Runtime:
         snap["capacity_forecast"] = getattr(self, "_capacity_forecast_latest", None)
         # Fragility index (observe-only) — critical-slowing-down EWS readout.
         snap["fragility"] = getattr(self, "_fragility_latest", None)
+        # Live-typing tone (cortical→substrate) — the input influence chip reads this.
+        snap["cortical_tone"] = getattr(self, "_last_cortical_tone", None)
+        # User push (input surprise) — the conversation's force on the chemistry.
+        snap["input_surprise"] = getattr(self, "_last_input_surprise", None)
+        # Identity — «whose hand» (stylometry+cadence); unfamiliarity → recognition.
+        snap["identity"] = getattr(self, "_last_identity", None)
         return snap
 
 

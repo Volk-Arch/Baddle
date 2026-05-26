@@ -110,8 +110,11 @@ def bayesian_update_distinct(
 
 
 def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
-    """Cosine similarity. Returns 0 для degenerate cases (empty / zero-norm)."""
+    """Cosine similarity. Returns 0 для degenerate cases (empty / zero-norm /
+    mismatched dims — e.g. a store mixing ST-384 and char-32 embeddings)."""
     if len(a) == 0 or len(b) == 0:
+        return 0.0
+    if len(a) != len(b):
         return 0.0
     dot = float(np.dot(a, b))
     norm = float(np.linalg.norm(a) * np.linalg.norm(b))

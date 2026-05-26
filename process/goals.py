@@ -75,22 +75,27 @@ def _get_goal(graph: ActionGraph, goal_id: int) -> Node | None:
     return n
 
 
-def _apply_substrate_delta(substrate: Any, delta: dict, invert: bool = False) -> None:
-    """Apply posterior nudge per delta {axis_name: target_mean}.
+def _apply_substrate_delta(substrate: Any, delta: dict, rpe: float = 1.0) -> None:
+    """Apply an RPE-scaled posterior nudge per delta {axis_name: max-surprise target}.
 
-    invert=True flips target via (1 - target) — used при miss to push
-    posteriors к opposite end (e.g. valence 0.65 → 0.35 on miss).
-
-    Kernel-bank absorb (subtractive paradigm — workstream c.2).
+    The reward is proportional to the PREDICTION ERROR (Schultz/Montague): an
+    UNEXPECTED outcome moves the posteriors fully, an expected one barely. Per axis:
+    `target = 0.5 + (axis_target − 0.5)·rpe` — so the configured `axis_target` (e.g.
+    valence 0.65) is the reward at MAX surprise (rpe = ±1), and an expected outcome
+    (rpe ≈ 0) leaves the posterior ~neutral. `rpe = outcome − goal_belief` (signed):
+    completing a DOUBTED goal lifts strongly, missing an EXPECTED one dips strongly —
+    and the sign replaces the old `invert` flag (a miss is just a negative rpe). No
+    fixed 0.65/0.35 magic targets. Kernel-bank absorb (subtractive paradigm — c.2).
     """
     if substrate is None:
         return
+    r = max(-1.0, min(1.0, float(rpe)))
     for axis_name, target in delta.items():
         p = substrate.posteriors.get(axis_name)
         if p is None:
             continue
-        t = 1.0 - float(target) if invert else float(target)
-        p.absorb(t)
+        t = 0.5 + (float(target) - 0.5) * r
+        p.absorb(max(0.0, min(1.0, t)))
 
 
 def apply_outcome_hebbian(
@@ -257,6 +262,7 @@ def complete_goal(
     n = _get_goal(graph, goal_id)
     if n is None or n.extras.get("status") != "active":
         return False
+    rpe = 1.0 - goal_belief(n)["mean"]   # completion surprise vs the prior belief
     n.extras["alpha"] = float(n.extras.get("alpha", DEFAULT_ALPHA)) + 1.0
     n.extras["status"] = "done"
     n.extras["done_ts"] = _now_iso()
@@ -266,8 +272,7 @@ def complete_goal(
     # 2026-05-18 — see core/state_metrics.py).
     n.extras["realized_cost"] = estimate_task_cost(n)
     _apply_substrate_delta(
-        substrate, n.extras.get("completion_delta") or {},
-        invert=False,
+        substrate, n.extras.get("completion_delta") or {}, rpe=rpe,
     )
     # Layer 4 — outcome-attributed Hebbian (skip if state не provided —
     # legacy callers / tests without runtime context still work).
@@ -295,12 +300,13 @@ def record_instance(
         return False
     if n.extras.get("kind") != "recurring":
         return False
+    rpe = 1.0 - goal_belief(n)["mean"]   # habit kept (outcome 1) vs the prior
     n.extras["instance_count"] = int(n.extras.get("instance_count", 0)) + 1
     n.extras["last_instance_ts"] = _now_iso()
     # α += 1 — habit kept reinforces baddle's «user follows through» belief.
     n.extras["alpha"] = float(n.extras.get("alpha", DEFAULT_ALPHA)) + 1.0
     _apply_substrate_delta(
-        substrate, n.extras.get("completion_delta") or {}, invert=False,
+        substrate, n.extras.get("completion_delta") or {}, rpe=rpe,
     )
     apply_outcome_hebbian(substrate, state)
     return True
@@ -325,12 +331,13 @@ def record_violation(
         return False
     if n.extras.get("kind") != "constraint":
         return False
+    rpe = -goal_belief(n)["mean"]   # violation = failure (outcome 0) vs «boundary held»
     n.extras["violation_count"] = int(n.extras.get("violation_count", 0)) + 1
     n.extras["last_violation_ts"] = _now_iso()
     # β += 1 — violation erodes baddle's «boundary held» belief.
     n.extras["beta"] = float(n.extras.get("beta", DEFAULT_BETA)) + 1.0
     _apply_substrate_delta(
-        substrate, n.extras.get("completion_delta") or {}, invert=True,
+        substrate, n.extras.get("completion_delta") or {}, rpe=rpe,
     )
     return True
 
@@ -356,12 +363,12 @@ def miss_goal(
     n = _get_goal(graph, goal_id)
     if n is None or n.extras.get("status") != "active":
         return False
+    rpe = -goal_belief(n)["mean"]   # miss = failure (outcome 0) vs the prior belief
     n.extras["beta"] = float(n.extras.get("beta", DEFAULT_BETA)) + 1.0
     n.extras["status"] = "missed"
     n.extras["missed_ts"] = _now_iso()
     _apply_substrate_delta(
-        substrate, n.extras.get("completion_delta") or {},
-        invert=True,
+        substrate, n.extras.get("completion_delta") or {}, rpe=rpe,
     )
     return True
 
@@ -449,83 +456,61 @@ def goal_stats(graph: ActionGraph) -> dict[str, Any]:
     }
 
 
-def goal_mood_modulation(
+# Structural coupling gain: a FULL backlog (pressure 1.0) drags valence by this much.
+# One constant, like sigma/gamma — not a per-condition magic delta.
+GOAL_PRESSURE_GAIN: float = 0.05
+
+
+def goal_pressure(
     graph: ActionGraph,
     now_ts: float | None = None,
     backlog_full_count: int = 10,
     urgent_window_sec: float = 48 * 3600,
-    recent_lift_window_sec: float = 24 * 3600,
 ) -> float:
-    """Layer 3 valence bias modulation от goals state.
+    """Measured backlog LOAD ∈ [0, 1] — the substrate's ONE goal-pressure primitive.
 
-    Paradigm decision #3 (V1 goal/task port) — substrate's autonomous mood
-    weather реагирует на user's actual life arc:
+    Each active user goal/task weighs 1.0, plus up to 1.0 MORE as its deadline looms
+    (within urgent_window; past-deadline = full extra) — urgency folded into the
+    per-goal WEIGHT (a measurement), not a separate mood-delta. Normalised by the
+    «full backlog» count.
 
-      - **Open-goal-count → drag**: every active goal/task adds light
-        pull. ≥backlog_full_count == saturated drag −0.04.
-      - **Deadline urgency → drag**: nearest deadline within urgent_window
-        adds extra pull. Past-deadline = max drag.
-      - **Sustained backlog → 5HT decays naturally**: result of above
-        staying negative over many ticks (AR(1) drifts к biased mean).
-      - **Recent completions → lift**: completed work within recent_lift
-        window adds positive bias (small — Hebbian уже handles big bump
-        on individual completion via _apply_substrate_delta).
+    Valence couples to this single primitive in the runtime
+    (`-GOAL_PRESSURE_GAIN · pressure`), REPLACING the old pile of summed hand-tuned
+    drags (backlog −0.04 + deadline −0.02 + completion +0.005). Completion RELIEF now
+    emerges for free: finishing work drops the load → mood returns toward baseline (the
+    big per-completion lift lives in the outcome posterior, not a mood delta here).
 
-    Output clamped к [-0.05, +0.02]. Added к VALENCE_BIAS (default 0.10)
-    в main_loop step_valence call → substrate's mood mean shifts.
-
-    Companion paradigm: substrate's mood SHIFTS quietly, not announces
-    «вы выгораете». UI's chip-mood reflects this naturally.
+    Companion paradigm: the substrate's mood SHIFTS quietly with the load; the UI
+    chip-mood reflects it (no «вы выгораете» announcement). Added к VALENCE_BIAS
+    (default 0.10) in main_loop step_valence via substrate.valence_bias_modulation.
     """
     import time as _time
     if graph is None:
         return 0.0
     now = float(now_ts if now_ts is not None else _time.time())
 
-    active_count = 0
-    nearest_deadline_gap_sec = float("inf")
-    completed_recent = 0
+    load = 0.0
     for n in graph.nodes:
         if n.type not in ("goal", "task") or n.scope != "graph":
             continue
-        status = n.extras.get("status")
-        if status in ("active", "backlog", "scheduled", "in_progress", "deferred"):
-            # Active user-side work — exclude substrate-origin tasks.
-            if n.extras.get("origin", "user") != "user":
-                continue
-            active_count += 1
-            dl = n.extras.get("deadline_ts")
-            if dl is not None:
-                try:
-                    gap = float(dl) - now
-                    if gap < nearest_deadline_gap_sec:
-                        nearest_deadline_gap_sec = gap
-                except (TypeError, ValueError):
-                    pass
-        elif status == "done":
-            done_ts = _parse_done_ts(n.extras.get("done_ts"))
-            if done_ts is None:
-                continue
-            if (now - done_ts) <= recent_lift_window_sec:
-                completed_recent += 1
+        if n.extras.get("status") not in (
+            "active", "backlog", "scheduled", "in_progress", "deferred"):
+            continue
+        if n.extras.get("origin", "user") != "user":  # exclude substrate-origin work
+            continue
+        weight = 1.0
+        dl = n.extras.get("deadline_ts")
+        if dl is not None:
+            try:
+                gap = float(dl) - now
+                if gap < urgent_window_sec:
+                    # 0 → 1 extra as the deadline nears; past-deadline = full +1.
+                    weight += 1.0 - max(0.0, gap) / urgent_window_sec
+            except (TypeError, ValueError):
+                pass
+        load += weight
 
-    # Backlog drag — linearly scales к -0.04 at backlog_full_count.
-    backlog_drag = -0.04 * min(1.0, active_count / max(1, backlog_full_count))
-
-    # Deadline drag — extra pull when nearest deadline within urgent_window.
-    deadline_drag = 0.0
-    if nearest_deadline_gap_sec < urgent_window_sec:
-        if nearest_deadline_gap_sec < 0:
-            deadline_drag = -0.02  # past-deadline weight
-        else:
-            ratio = 1.0 - (nearest_deadline_gap_sec / urgent_window_sec)
-            deadline_drag = -0.02 * max(0.0, min(1.0, ratio))
-
-    # Recent completion lift — small (big lift is via _apply_substrate_delta).
-    completion_lift = min(0.02, 0.005 * completed_recent)
-
-    total = backlog_drag + deadline_drag + completion_lift
-    return max(-0.05, min(0.02, total))
+    return min(1.0, load / max(1, backlog_full_count))
 
 
 def maybe_end_of_day_satisfaction(
@@ -534,14 +519,14 @@ def maybe_end_of_day_satisfaction(
     start_hour: int = 21,
     end_hour: int = 24,
 ) -> bool:
-    """End-of-day check — fires once per local day (≥21:00 < 24:00) when
-    enough goals/tasks resolved sense applies.
+    """End-of-day MARKER — fires once per local day (≥21:00 < 24:00) when enough
+    user goals/tasks resolved + the substrate isn't currently frustrated.
 
-    «If N goals resolved + RPE positive → Layer 3 valence lifted.
-    Substrate удовлетворён днём». Direct posterior absorb к 0.6 valence
-    target — substrate's mood gets one positive nudge per fulfilling day.
-
-    Returns True if absorb fired this call.
+    Emits an `end_of_day_satisfaction` event for the evening recap's tone. The mood
+    lift itself is NOT bolted on here — it EMERGES from the day's work: each completion
+    already lifted valence via its outcome posterior, and a cleared backlog dropped
+    `goal_pressure` (so the drag relaxed). No magic `absorb(0.6)` (was a threshold-gated
+    fixed nudge — the anti-pattern). Returns True if the marker fired this call.
     """
     import datetime as _dt
     if runtime is None:
@@ -573,19 +558,13 @@ def maybe_end_of_day_satisfaction(
     if completed_today < completed_threshold:
         return False
 
-    # Skip if substrate currently very frustrated — wouldn't feel «satisfied».
+    # Skip if substrate currently very frustrated — wouldn't read as a «good day».
     if getattr(runtime.substrate, "negative_rpe_streak", 0) >= 3:
         rpe_signal_negative = True
     if rpe_signal_negative:
         return False
 
-    # Absorb positive — substrate's mood lifted. Day was good.
-    try:
-        valence_p = runtime.substrate.posteriors.get("valence")
-        if valence_p is not None:
-            valence_p.absorb(0.6)
-    except Exception:
-        pass
+    # Mark the day (no mood mutation — the lift emerged from the completions).
     runtime._last_eod_satisfaction_date = today_iso
     try:
         runtime._emit_event("end_of_day_satisfaction", {

@@ -43,6 +43,12 @@ if TYPE_CHECKING:  # pragma: no cover
 # substrate's own.
 KNOWN_NODE_TYPES = frozenset({"user_message", "book_text"})
 
+# The substrate's OWN physics corpus (self-ingest) — deliberately NOT a known type, so
+# `is_known_node` excludes it from `find_tuning_forks`. The substrate must explain its physics
+# THROUGH the newcomer's world, never bridge physics→physics. Still retrievable for RAG
+# (`retrieve_similar` takes all types by default). Ingest via `ingest_book(node_type=…)`.
+SELF_CORPUS_NODE_TYPE = "self_physics"
+
 # Floor on phase resonance — below this the candidate doesn't reproduce the
 # target's portrait closely enough to act as a tuning fork. circular_similarity
 # ∈ [0, 1]; 8 random phasors average ≈ 0.35, so 0.5 keeps genuine matches.

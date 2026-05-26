@@ -57,7 +57,7 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
     if not text or not text.strip():
         return
     import numpy as _np
-    from adapters.phase_text import PhaseTextAdapter
+    from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
     from process.book_ingest import split_sentences
 
     sentences = split_sentences(text, max_sentences=10)
@@ -67,8 +67,20 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
     sentences = [s for s in sentences if not is_text_polluted(s)]
     if not sentences:
         return
-    # 8-d text encoding — pure semantic signature, no body hijack.
-    adapter = PhaseTextAdapter(n_phases=8)
+    # Higher-d text phases (TEXT_PHASE_DIM) — pure semantic signature, no body hijack.
+    adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
+    # Felt MOMENT of this message — bound to each snapshot so a later recall carries
+    # «this came up when I felt X» (V1 episodic). Same stamp for all of one message.
+    # felt = dict (display + date/time filter); state_phases = the moment as PHASES
+    # (body ⊕ affect) for native phase_proximity state-resonance.
+    try:
+        felt = rt._felt_stamp()
+    except Exception:
+        felt = None
+    try:
+        state_phases = [float(p) for p in rt._state_phase_signature()]
+    except Exception:
+        state_phases = None
     for sentence in sentences:
         try:
             text_phases = adapter.encode(sentence, rt.text_encoder)
@@ -86,6 +98,8 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
                     "text": sentence[:300],
                     "source": source,
                     "kind": "sentence",
+                    "felt": felt,                 # the moment's state (display + time)
+                    "state_phases": state_phases,  # the moment as phases (resonance)
                 },
             )
         except Exception:
@@ -121,8 +135,8 @@ def wave_walk(
 
     adapter = getattr(rt, "_resonance_text_adapter", None)
     if adapter is None:
-        from adapters.phase_text import PhaseTextAdapter
-        adapter = PhaseTextAdapter(n_phases=8, projection_seed=42)
+        from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
+        adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
         rt._resonance_text_adapter = adapter
 
     # Encode user query в same 8-d text space as stored entries
@@ -440,8 +454,10 @@ def execute(
         except Exception:
             response_nid = -1
         record_session_turn(rt, session_id, user_nid, response_nid)
+        # 5th element is wave_resonance_items everywhere (the walk `chain` is already
+        # in response_text) — keep the «что отозвалось» channel consistent across modes.
         return (response_text, rt.state_snapshot(), response_nid,
-                wave_resonance_lines, chain)
+                wave_resonance_lines, wave_resonance_items)
 
     # V1-style wave-proxy first responder
     wave_response: Optional[str] = None

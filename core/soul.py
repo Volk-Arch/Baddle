@@ -61,12 +61,12 @@ class Substrate:
     # positive RPE. ≥ 3 triggers а «frustrated» SSE event для user.
     # Transient — не persisted across saves (session-scoped meta).
     negative_rpe_streak: int = 0
-    # Layer 3 valence bias modulation (paradigm decision #3 — V1 goal/task
-    # port). Recalculated periodically from goals state via
-    # `process.goals.goal_mood_modulation`. Net effect: substrate's
-    # autonomous mood (step_valence) baseline drifts negative когда много
-    # open backlog + close deadlines (substrate worried), positive когда
-    # recent completions cluster. Clamped к [-0.05, +0.02] — subtle.
+    # Layer 3 valence bias modulation — a COUPLING to measured primitives, not
+    # summed magic deltas. Recalculated periodically: valence drags ∝
+    # `process.goals.goal_pressure` (backlog load + deadline urgency) and dips ∝
+    # user-neglect (`self_goals.understimulation_offset`). Net effect: the
+    # substrate's autonomous mood baseline drifts negative under a heavy backlog
+    # / looming deadlines; completion relief emerges as the load drops. Subtle.
     valence_bias_modulation: float = 0.0
     # Character — assertiveness ∈ [0,1]: how LOUDLY baddle's own voice pushes
     # into the user's attention (self-goals, plan proposals, observations).

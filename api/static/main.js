@@ -905,6 +905,9 @@ function renderState(s) {
   renderWaveQuality(s);
   renderSpectrum(s);
   renderFragility(s);
+  renderInputTone(s);
+  renderIdentity(s);
+  renderInputSurprise(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.
@@ -1005,6 +1008,7 @@ async function sendChat(text, opts) {
   try {
     const body = {text, wave_only: waveOnlyMode};
     if (opts.preferChat) body.prefer_chat = true;
+    try { const _cad = _consumeCadence(); if (_cad) body.cadence = _cad; } catch (e) {}
     const r = await fetch('/api/chat', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -3047,6 +3051,83 @@ function _drawSpectrum() {
        <div class="wq-plv-row"><span>дыхание · совпадение</span><span>${humanSig ? f2(r.breath) : '—'}</span></div>
        <div class="wq-plv-row"><span>сердце · совпадение</span><span>${humanSig ? f2(r.heart) : '—'}</span></div>`;
   }
+}
+
+// Live-typing tone — the cortical field's response to your in-progress text
+// pre-tunes the felt cone (engagement = converge, openness = diverge). Fades a
+// few seconds after you stop typing (server stamps ts; goes quiet on send).
+function renderInputTone(s) {
+  const el = document.getElementById('input-tone');
+  if (!el) return;
+  const t = s && s.cortical_tone;
+  const fresh = t && t.ts && (Date.now() / 1000 - t.ts) < 4.0;
+  if (!fresh) { el.hidden = true; el.textContent = ''; return; }
+  if (t.effect === 'engagement') {
+    el.textContent = '◊ тема складывается · вовлечённость ▲';
+    el.style.color = '#34d399';
+  } else if (t.effect === 'openness') {
+    el.textContent = '◊ новое · открытость ▲';
+    el.style.color = '#60a5fa';
+  } else {
+    el.hidden = true; el.textContent = ''; return;
+  }
+  el.hidden = false;
+}
+
+// Identity recognition — «whose hand is this?» (stylometry + typing cadence).
+// Shows only when the hand reads as unfamiliar (a different person typing).
+function renderIdentity(s) {
+  const el = document.getElementById('identity-chip');
+  if (!el) return;
+  const id = s && s.identity;
+  if (!id) { el.hidden = true; el.textContent = ''; return; }
+  if (id.switched) {                          // recognised a DIFFERENT known hand
+    el.textContent = '◊ узнаю — это снова знакомая рука';
+    el.style.color = '#34d399';
+    el.hidden = false;
+    return;
+  }
+  if (id.familiar === false) {                 // far from every known hand
+    const pct = Math.round((id.unfamiliarity || 0) * 100);
+    el.textContent = `◊ не узнаю почерк (${pct}%) · это точно ты?`;
+    el.style.color = '#f59e0b';
+    el.hidden = false;
+    return;
+  }
+  el.hidden = true; el.textContent = '';       // it's you — quiet
+}
+
+// State-conditional surprise — your committed message landed under the substrate's
+// PRECISION (Q): it predicts the next input from a sharp «current thread» + a broad
+// «weather», weighted by how focused it is. So it only SPEAKS when it was focused
+// (had a sharp prediction) — did you confirm the thread (in sync) or jump (jolt)?
+// Open / cold = quiet (no committed prediction to confirm or violate). Fires on a
+// NEW committed message (ts change), shown briefly, then fades.
+let _lastSurpriseTs = 0;
+let _surpriseHideTimer = null;
+function renderInputSurprise(s) {
+  const el = document.getElementById('surprise-chip');
+  if (!el) return;
+  const su = s && s.input_surprise;
+  if (!su || !su.ts || su.ts === _lastSurpriseTs) return;  // only react to a new message
+  const first = (_lastSurpriseTs === 0);
+  _lastSurpriseTs = su.ts;
+  if (first) return;                                        // don't flash a stale one on load
+  const focus = su.focus || 0;
+  const jolt = su.surprise || 0;
+  let txt = '', col = '';
+  if (focus >= 0.25 && jolt > 0.45) {                       // focused + a jump → rattled
+    txt = `◊ был сосредоточен — резкая смена темы встряхнула (${Math.round(jolt * 100)}%)`;
+    col = '#f59e0b';
+  } else if (focus >= 0.25 && jolt < 0.2) {                 // focused + on-thread → in sync
+    txt = '◊ мы в одной нити · я тебя предугадал';
+    col = '#34d399';
+  } else { el.hidden = true; el.textContent = ''; return; } // open / cold / middling → quiet
+  el.textContent = txt;
+  el.style.color = col;
+  el.hidden = false;
+  if (_surpriseHideTimer) clearTimeout(_surpriseHideTimer);
+  _surpriseHideTimer = setTimeout(() => { el.hidden = true; el.textContent = ''; }, 6000);
 }
 
 // Fragility index — critical-slowing-down readout (observe-only). The «how
@@ -6387,6 +6468,45 @@ const _chatForm = document.getElementById('chat-form');
 if (_chatForm) _chatForm.addEventListener('submit', _markUserActivity);
 const _chatInput = document.getElementById('chat-input');
 if (_chatInput) _chatInput.addEventListener('input', _markUserActivity);
+
+// Continuous input — the substrate «feels» the uncommitted buffer LIVE (cortical
+// text slot via the char encoder), transient (no memory until send). Debounced;
+// recomputed from the full current value so backspace self-corrects.
+let _liveInputTimer = null;
+function _sendLiveInput() {
+  _liveInputTimer = null;
+  if (!_chatInput) return;
+  fetch('/api/input/live', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ buffer: _chatInput.value || '' }),
+  }).catch(() => {});
+}
+if (_chatInput) _chatInput.addEventListener('input', () => {
+  if (_liveInputTimer) clearTimeout(_liveInputTimer);
+  _liveInputTimer = setTimeout(_sendLiveInput, 250);
+});
+
+// Typing cadence — inter-keystroke rhythm, the strongest identity signal.
+// Privacy: we send SUMMARY STATS (mean/std/n), never the keystrokes. Folds into
+// the substrate's identity channel («whose hand is this?»), consumed on send.
+let _keyStamps = [];
+if (_chatInput) _chatInput.addEventListener('keydown', () => {
+  _keyStamps.push(performance.now());
+  if (_keyStamps.length > 200) _keyStamps.shift();
+});
+function _consumeCadence() {
+  if (_keyStamps.length < 3) { _keyStamps = []; return null; }
+  const iv = [];
+  for (let i = 1; i < _keyStamps.length; i++) {
+    const d = _keyStamps[i] - _keyStamps[i - 1];
+    if (d > 0 && d < 3000) iv.push(d);   // drop >3s pauses (not rhythm)
+  }
+  _keyStamps = [];
+  if (iv.length < 2) return null;
+  const mean = iv.reduce((a, b) => a + b, 0) / iv.length;
+  const varc = iv.reduce((a, b) => a + (b - mean) * (b - mean), 0) / iv.length;
+  return { mean: Math.round(mean), std: Math.round(Math.sqrt(varc)), n: iv.length };
+}
 
 // Spontaneous recall surface — substrate's z-score-outlier voice now
 // lands в chat-thread as a kind=spontaneous bubble (via eventBus →

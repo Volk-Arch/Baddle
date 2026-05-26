@@ -16,6 +16,7 @@ from flask import Flask, Response, jsonify, render_template, request
 from flask_sock import Sock
 
 from .runtime import Runtime
+from adapters.text import CHAR_ENCODER_LABEL, CharTextEncoder, APIEmbedder
 
 
 app = Flask(__name__)
@@ -60,12 +61,23 @@ def api_tick():
     return jsonify(rt.state_snapshot())
 
 
+# Chat → think escalation: deepen a novel query into a convergence run ONLY when
+# the substrate has accumulated material to converge on (not a cold/near-empty
+# store), and cap the iterations so one chat never monopolises the single LLM
+# worker. Без этого холодный стор → каждый чат уходил в 30-итерационный think.
+_CHAT_ESCALATE_MAX_ITER = 6
+_CHAT_ESCALATE_MIN_NODES = 25
+
+
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
     if not text:
         return jsonify({"error": "empty text"}), 400
+    # Typing cadence (client-computed inter-keystroke stats) → identity channel.
+    _cad = data.get("cadence")
+    get_runtime()._pending_cadence = _cad if isinstance(_cad, dict) else None
     # Mark wall-clock user activity (Chunk 10c — welcome-back delta detector).
     # Snapshot BEFORE we update the marker so the LLM prompt sees the absence
     # gap; updated after prompt build via `rt._mark_user_activity()`.
@@ -105,13 +117,16 @@ def api_chat():
             similar = rt.graph.retrieve_similar(emb, top_k=1, min_similarity=0.0)
             top_sim = float(similar[0][1]) if similar else 0.0
             topic_novel = (1.0 - top_sim) > getattr(rt, "curiosity_threshold", 0.6)
-        escalate = bandwidth_ok and topic_novel
+        # Only deepen when there's actually material to converge on — a cold /
+        # near-empty store does a fast single-shot chat instead of a slow think.
+        store_has_material = len(rt.graph.nodes) >= _CHAT_ESCALATE_MIN_NODES
+        escalate = bandwidth_ok and topic_novel and store_has_material
     except Exception:
         escalate = False
 
     try:
         if escalate:
-            think = rt.think(text, max_iter=30)
+            think = rt.think(text, max_iter=_CHAT_ESCALATE_MAX_ITER)
             response = think.get("final_text") or "...substrate сходится тих"
             state = rt.state_snapshot()
             response_id = think.get("final_node_id", -1) or -1
@@ -168,23 +183,18 @@ def api_chat():
     return jsonify(result)
 
 
-@app.route("/api/llm/models", methods=["POST"])
-def api_llm_models():
-    """Fetch available models от LLM server. Body: {api_url, api_key?}.
+def _openai_models(api_url: str, api_key: str = "") -> tuple[list[str], str | None]:
+    """GET {api_url}/v1/models (OpenAI-compatible). Returns (model_ids, error).
 
-    Calls OpenAI-compatible GET /v1/models. Returns {ok, models: [...]} or
-    {ok: False, error}. Lets settings UI populate dropdown without manual typing.
+    Shared by /api/llm/models (chat) and /api/embedding/models (embedders).
     """
     import json as _json
     import urllib.error
     import urllib.request
 
-    data = request.get_json(silent=True) or {}
-    api_url = (data.get("api_url") or "").strip()
-    api_key = (data.get("api_key") or "").strip()
-    if not api_url:
-        return jsonify({"ok": False, "error": "api_url required"}), 400
-    url = api_url.rstrip("/")
+    url = (api_url or "").rstrip("/")
+    if not url:
+        return [], "api_url required"
     if not url.endswith("/v1"):
         url = url + "/v1"
     url = url + "/models"
@@ -196,21 +206,40 @@ def api_llm_models():
         with urllib.request.urlopen(req, timeout=10.0) as resp:
             d = _json.loads(resp.read().decode("utf-8"))
     except urllib.error.URLError as e:
-        return jsonify({"ok": False, "error": f"fetch failed: {e}"})
+        return [], f"fetch failed: {e}"
     except Exception as e:
-        return jsonify({"ok": False, "error": str(e)})
+        return [], str(e)
     items = d.get("data") or d.get("models") or []
-    model_ids = sorted(
+    ids = sorted(
         m.get("id") if isinstance(m, dict) else str(m)
         for m in items
         if (isinstance(m, dict) and m.get("id")) or isinstance(m, str)
     )
-    return jsonify({"ok": True, "models": model_ids})
+    return ids, None
+
+
+@app.route("/api/llm/models", methods=["POST"])
+def api_llm_models():
+    """Fetch available models от LLM server. Body: {api_url, api_key?}.
+
+    Calls OpenAI-compatible GET /v1/models. Returns {ok, models: [...]} or
+    {ok: False, error}. Lets settings UI populate dropdown without manual typing.
+    """
+    data = request.get_json(silent=True) or {}
+    api_url = (data.get("api_url") or "").strip()
+    api_key = (data.get("api_key") or "").strip()
+    if not api_url:
+        return jsonify({"ok": False, "error": "api_url required"}), 400
+    models, err = _openai_models(api_url, api_key)
+    if err:
+        return jsonify({"ok": False, "error": err})
+    return jsonify({"ok": True, "models": models})
 
 
 # Suggested sentence-transformer embedding models. Не fetched live — HF Hub
 # doesn't expose simple list endpoint. Keep curated.
 EMBEDDING_PRESETS = [
+    CHAR_ENCODER_LABEL,
     "all-MiniLM-L6-v2",
     "all-mpnet-base-v2",
     "paraphrase-multilingual-MiniLM-L12-v2",
@@ -224,8 +253,19 @@ EMBEDDING_PRESETS = [
 
 @app.route("/api/embedding/models", methods=["GET"])
 def api_embedding_models():
-    """Curated sentence-transformer presets для embedding settings."""
-    return jsonify({"ok": True, "models": EMBEDDING_PRESETS})
+    """char + ST presets, plus any LIVE embedding models from the configured
+    OpenAI-compatible server (LM Studio etc.), filtered to ids containing
+    'embed'. Lets the user pick their OWN running embedder, not just MiniLM."""
+    models = list(EMBEDDING_PRESETS)
+    try:
+        cfg = get_runtime().llm_gateway.config
+        live, _err = _openai_models(cfg.api_url, cfg.api_key)
+        for m in live:
+            if "embed" in m.lower() and m not in models:
+                models.append(m)
+    except Exception:
+        pass
+    return jsonify({"ok": True, "models": models})
 
 
 @app.route("/api/config", methods=["GET", "POST"])
@@ -238,6 +278,12 @@ def api_config():
             rt.llm_gateway.config.api_url = str(data["api_url"])
         if "api_key" in data:
             rt.llm_gateway.config.api_key = str(data["api_key"])
+        # Keep an active API embedder pointed at the same server as chat.
+        if ("api_url" in data or "api_key" in data) and isinstance(
+            rt.text_encoder, APIEmbedder
+        ):
+            rt.text_encoder.api_url = rt.llm_gateway.config.api_url.rstrip("/")
+            rt.text_encoder.api_key = rt.llm_gateway.config.api_key
         if "model" in data:
             rt.llm_gateway.config.model = str(data["model"])
         if "max_tokens" in data:
@@ -249,8 +295,19 @@ def api_config():
         if "embedding_model" in data:
             new_model = str(data["embedding_model"]).strip()
             if new_model and new_model != rt.text_encoder.model_name:
-                from adapters.text import TextEncoder
-                rt.text_encoder = TextEncoder(model_name=new_model)
+                if new_model == CHAR_ENCODER_LABEL:
+                    rt.text_encoder = CharTextEncoder(rt.char_encoder)
+                elif new_model in EMBEDDING_PRESETS:
+                    from adapters.text import TextEncoder
+                    rt.text_encoder = TextEncoder(model_name=new_model)
+                else:
+                    # Not char, not an ST preset → a live LM Studio embedding
+                    # model id; use the API embedder on the chat gateway's server.
+                    rt.text_encoder = APIEmbedder(
+                        api_url=rt.llm_gateway.config.api_url,
+                        model=new_model,
+                        api_key=rt.llm_gateway.config.api_key,
+                    )
         if "assertiveness" in data:
             try:
                 a = max(0.0, min(1.0, float(data["assertiveness"])))
@@ -263,6 +320,11 @@ def api_config():
         "model": rt.llm_gateway.config.model,
         "max_tokens": int(rt.llm_gateway.config.max_tokens),
         "embedding_model": rt.text_encoder.model_name,
+        "embedding_backend": (
+            "char" if isinstance(rt.text_encoder, CharTextEncoder)
+            else "api" if isinstance(rt.text_encoder, APIEmbedder)
+            else "st"
+        ),
         "assertiveness": float(getattr(rt.substrate, "assertiveness", 0.5)),
     })
 
@@ -723,6 +785,17 @@ def api_feedback():
     return jsonify({"ok": True, "stream_size": len(rt.sensor_stream)})
 
 
+@app.route("/api/input/live", methods=["POST"])
+def api_input_live():
+    """Continuous input — the current (uncommitted) chat buffer colours the
+    cortical text slot live via the char encoder. TRANSIENT (no phase_memory) — the
+    text is committed to memory only on send, so it never self-surfaces in RAG.
+    Body: {buffer: str}. См. Runtime.feed_live_text."""
+    rt = get_runtime()
+    data = request.get_json(silent=True) or {}
+    return jsonify(rt.feed_live_text(str(data.get("buffer", ""))))
+
+
 @app.route("/api/sensor/keystroke", methods=["POST"])
 def api_sensor_keystroke():
     """Push batched keystroke events → body[2] typing_rate phase.
@@ -962,9 +1035,13 @@ def api_book_feed():
     if not text:
         return jsonify({"ok": False, "error": "text required"}), 400
     source = str(data.get("source", "book"))
+    # node_type: "book_text" (default, a known fork-source) or the self-physics
+    # corpus type (analogy.SELF_CORPUS_NODE_TYPE) → kept out of the analogy forks.
+    node_type = str(data.get("node_type", "book_text"))
     max_sentences = max(1, min(2000, int(data.get("max_sentences", 500))))
     rt = get_runtime()
-    new_ids = rt.ingest_book(text, source=source, max_sentences=max_sentences)
+    new_ids = rt.ingest_book(
+        text, source=source, max_sentences=max_sentences, node_type=node_type)
     # Char encoder absorbs book text — large corpus feed accelerates basis growth
     try:
         rt.char_encoder.absorb(text)
@@ -981,6 +1058,17 @@ def api_book_feed():
         "first_id": new_ids[0] if new_ids else None,
         "last_id": new_ids[-1] if new_ids else None,
     })
+
+
+@app.route("/api/memory/state-resonance", methods=["GET"])
+def api_memory_state_resonance():
+    """«What surfaces when I feel like NOW» — dialogue memories whose stored felt-stamp
+    is closest to the substrate's CURRENT felt state (matches mood/moment, not topic).
+    Returns {ok, memories: [{text, distance, felt}]}."""
+    from process.search_memory import state_resonant_memories
+    rt = get_runtime()
+    top_k = max(1, min(10, int(request.args.get("top_k", 3))))
+    return jsonify({"ok": True, "memories": state_resonant_memories(rt, top_k=top_k)})
 
 
 @app.route("/api/wave/thinking")

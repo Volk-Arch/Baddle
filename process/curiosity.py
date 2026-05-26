@@ -136,12 +136,8 @@ def maybe_scout(rt: "Runtime") -> None:
     from process.scout import scout_until_no_novelty
     from process.self_goals import behaviour_bias
 
-    if not rt._llm_active():
-        return
-    if rt.cognition_load.should_defer_llm(
-        rt.loop.ts, energy=rt.substrate.energy,
-    ):
-        return
+    # LLM-available + System-2 budget gates are centralised in
+    # process.autonomic.run_autonomic (this hook fires only when both pass).
     # Active self-goals bias autonomic behaviour (the BEHAVIOUR step of the
     # self-direction loop): an arc focuses scouting on its topic, a recovery
     # throttles it (longer cooldown) so the substrate can rest. Existing knobs

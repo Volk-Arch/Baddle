@@ -976,6 +976,14 @@ def substrate_llm_params(q_factor_value: float) -> dict:
     }
 
 
+# Russell magnitude below this = центр circumplex = «нейтрально» (no committed
+# emotion). Doubles as the affect observability FLOOR: a (valence, arousal) shorter
+# than this doesn't surface a label / colour. The appraisal anchors its valence gain
+# to this so a push at peak engagement actually reaches it (core.appraisal —
+# VALENCE_YD_WEIGHT). One source of truth; a test asserts the two stay linked.
+RUSSELL_FELT_FLOOR: float = 0.15
+
+
 def russell_emotion(state) -> dict:
     """Russell's circumplex of affect + Mehrabian VAD — substrate's emotion
     как 2D continuous projection (3D с dominance).
@@ -1017,8 +1025,8 @@ def russell_emotion(state) -> dict:
     magnitude = math.sqrt(valence ** 2 + arousal ** 2)
 
     # 8-segment standard Russell labels (each segment ±22.5° wide).
-    # Magnitude < 0.15 → центр circumplex = «нейтрально» (no commitment
-    # к а specific emotion).
+    # Magnitude < RUSSELL_FELT_FLOOR → центр circumplex = «нейтрально» (no
+    # commitment к а specific emotion).
     segments_ru = (
         (0,   "удовольствие"),    # +V, ~0 A
         (45,  "восторг"),          # +V, +A
@@ -1030,7 +1038,7 @@ def russell_emotion(state) -> dict:
         (315, "умиротворение"),    # +V, -A
     )
     label_ru = "нейтрально"
-    if magnitude >= 0.15:
+    if magnitude >= RUSSELL_FELT_FLOOR:
         best_diff = 360.0
         for seg_angle, seg_label in segments_ru:
             diff = abs(angle - seg_angle)

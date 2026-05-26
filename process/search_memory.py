@@ -38,6 +38,94 @@ _TOP_K = 5
 _MIN_SIMILARITY = 0.3
 
 
+def _parse_time_filter(query: str) -> "dict | None":
+    """Light NL → time scope for memory search. Recognises Russian time-of-day
+    (утро/день/вечер/ночь → hour set) + сегодня/вчера (date range, wall-clock).
+    Returns {hours?, since?, until?} or None — the precision lives in the stored
+    felt-stamp (wall_ts/hour); this just turns words into a window."""
+    import datetime as _dt
+    q = (query or "").lower()
+    tf: dict = {}
+    if "утр" in q:
+        tf["hours"] = set(range(5, 12))
+    elif "вечер" in q:
+        tf["hours"] = set(range(17, 23))
+    elif "ноч" in q:
+        tf["hours"] = set(list(range(23, 24)) + list(range(0, 5)))
+    elif "днём" in q or "днем" in q or " день" in q:
+        tf["hours"] = set(range(12, 17))
+    now = _dt.datetime.now()
+    midnight = _dt.datetime.combine(now.date(), _dt.time(0, 0))
+    if "сегодня" in q:
+        tf["since"] = midnight.timestamp()
+    elif "вчера" in q:
+        tf["since"] = (midnight - _dt.timedelta(days=1)).timestamp()
+        tf["until"] = midnight.timestamp()
+    return tf or None
+
+
+def _snap_in_time(snap, tf: dict) -> bool:
+    """True if a snapshot's felt-stamp falls in the time window. Only stamped
+    dialogue snapshots carry wall_ts/hour; undated (corpus/observer) snapshots
+    are excluded when a date/hour constraint is present."""
+    felt = (getattr(snap, "context", None) or {}).get("felt") or {}
+    if "hours" in tf:
+        h = felt.get("hour")
+        if h is None or int(h) not in tf["hours"]:
+            return False
+    wall = felt.get("wall_ts")
+    if "since" in tf or "until" in tf:
+        if wall is None:
+            return False
+        if "since" in tf and wall < tf["since"]:
+            return False
+        if "until" in tf and wall >= tf["until"]:
+            return False
+    return True
+
+
+def state_resonant_memories(runtime: Any, top_k: int = 3) -> list[dict]:
+    """«What surfaces when I feel like NOW» — rank stored DIALOGUE snapshots by NATIVE
+    `phase_proximity` between the substrate's CURRENT state-phase signature (body ⊕
+    affect, `_state_phase_signature`) and each snapshot's stored `state_phases`.
+    Matches the felt MOMENT by RESONANCE (not a dict distance, not the topic) — the
+    wave path's native, RAG-impossible job. Affect (valence/arousal) weighted above
+    body rhythm. Returns [{text, resonance, felt}] best-first (higher = closer)."""
+    import numpy as np
+    from core.phase_memory import phase_proximity
+    memory = getattr(runtime.substrate, "phase_memory", None)
+    if memory is None or len(memory) == 0:
+        return []
+    try:
+        now_sig = np.asarray(runtime._state_phase_signature(), dtype=float)
+    except Exception:
+        return []
+    weights = np.array([1.0, 1.0, 1.0, 2.0, 2.0])   # affect > body rhythm
+    scored: list[tuple[float, str, dict]] = []
+    for snap in memory._snapshots:
+        ctx = snap.context or {}
+        sig = ctx.get("state_phases")
+        text = str(ctx.get("text", "")).strip()
+        if not sig or len(text) < 3:
+            continue
+        sig_arr = np.asarray(sig, dtype=float)
+        if sig_arr.shape != now_sig.shape:
+            continue
+        res = float(phase_proximity(now_sig, sig_arr, weights=weights))
+        scored.append((res, text, ctx.get("felt") or {}))
+    scored.sort(key=lambda x: x[0], reverse=True)    # higher proximity = closer moment
+    out: list[dict] = []
+    seen: set[str] = set()
+    for res, text, felt in scored:
+        if text.lower() in seen:
+            continue
+        seen.add(text.lower())
+        out.append({"text": text[:200], "resonance": round(res, 3), "felt": felt})
+        if len(out) >= top_k:
+            break
+    return out
+
+
 def search_memory(runtime: Any, query: str) -> dict:
     """Wave-first memory retrieval + LLM compile.
 
@@ -60,11 +148,11 @@ def search_memory(runtime: Any, query: str) -> dict:
             "retrieved": retrieved_items,
         }
 
-    # 1. Encode query → 8-d phase signature (same space as text-bound
-    #    phase_memory entries от ingest_text_to_wave).
-    from adapters.phase_text import PhaseTextAdapter
+    # 1. Encode query → TEXT_PHASE_DIM phase signature (same space as the
+    #    text-bound phase_memory entries from ingest_text_to_wave).
+    from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
     try:
-        adapter = PhaseTextAdapter(n_phases=8)
+        adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
         query_phases = adapter.encode(query, runtime.text_encoder)
         query_phases = np.asarray(query_phases, dtype=float) % (2 * np.pi)
     except Exception:
@@ -73,13 +161,20 @@ def search_memory(runtime: Any, query: str) -> dict:
             "retrieved": retrieved_items,
         }
 
-    # 2. Phase-memory retrieve — top-K resonant entries
+    # 2. Phase-memory retrieve — top-K resonant entries. Optional time scope
+    #    (date / time-of-day parsed from the query): widen the pool, filter by the
+    #    stored felt-stamp's wall-clock, keep the top resonant in-window.
+    time_filter = _parse_time_filter(query)
     try:
         hits = memory.retrieve(
-            query_phases, top_k=_TOP_K, min_similarity=_MIN_SIMILARITY,
+            query_phases,
+            top_k=60 if time_filter else _TOP_K,
+            min_similarity=0.0 if time_filter else _MIN_SIMILARITY,
         )
     except Exception:
         hits = []
+    if time_filter:
+        hits = [h for h in hits if _snap_in_time(h[2], time_filter)][:_TOP_K]
 
     for idx, sim, snap in hits:
         ctx = snap.context or {}
@@ -91,6 +186,7 @@ def search_memory(runtime: Any, query: str) -> dict:
             "similarity": round(float(sim), 4),
             "ts": float(snap.ts),
             "source": str(ctx.get("source", "")),
+            "felt": ctx.get("felt"),   # episodic stamp — «when I felt this»
         })
 
     if not retrieved_items:
@@ -99,9 +195,17 @@ def search_memory(runtime: Any, query: str) -> dict:
             "retrieved": retrieved_items,
         }
 
-    # 3. Build compile prompt — LLM stitches retrieved memories
+    # 3. Build compile prompt — LLM stitches retrieved memories. Each carries its
+    # episodic stamp («when I felt this») so the answer can reference the moment.
+    def _felt_str(m):
+        f = m.get("felt") or {}
+        if f.get("named_state"):
+            v = float(f.get("valence", 0) or 0)
+            mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
+            return f" ⟨тогда: {f['named_state']}, {mood}⟩"
+        return ""
     bullets = "\n".join(
-        f"- ({m['similarity']:.2f}) {m['text']}"
+        f"- ({m['similarity']:.2f}) {m['text']}{_felt_str(m)}"
         for m in retrieved_items
     )
     prompt = (
