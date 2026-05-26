@@ -37,13 +37,12 @@ STOP_BURST = 0.045        # was 0.022 — burst is the perceptual signal, give i
 STOP_RELEASE_TAIL = 0.030 # raised-cosine fade-out on the burst — was 0.018, abrupt
 TRAILING_SILENCE = 0.050  # appended to every utterance so the «cutoff» registers
                           # as natural end, not the digital snap Igor heard
-CROSSFADE = 0.035         # raised-cosine fade between adjacent phonemes.
-                          # Was 0.015 — too short, ear heard a brief dip in
-                          # energy between phonemes («новый должен начинаться
-                          # пока предыдущий не закончился»). Real coarticulation
-                          # overlaps ~30-50 ms; 35 ms keeps short chunks
-                          # (glide, stop burst) audible via the min(prev, next, fade)
-                          # cap in _crossfade_concat.
+CROSSFADE = 0.045         # raised-cosine fade between adjacent phonemes.
+                          # Real coarticulation overlaps ~30-50 ms; 45 keeps
+                          # short chunks (Y-glide ~55, stop burst ~45) audible
+                          # via the 40 %-of-chunk cap in _crossfade_concat —
+                          # without that cap, anything <2×CROSSFADE would be
+                          # fully consumed by the fade.
 F0_JITTER = 0.02          # ±2% breath-paced drift on F0
 FORMANT_JITTER = 0.02     # ±2% breath-paced drift on each formant
 
@@ -261,11 +260,11 @@ def _render_palatal_glide(rng: np.random.RandomState) -> np.ndarray:
 def _crossfade_concat(chunks: list[np.ndarray]) -> np.ndarray:
     """Concatenate with raised-cosine crossfade.
 
-    Crossfade length adapts: capped at CROSSFADE, then к half of whichever
-    neighbour is shorter — so a short chunk (Y-glide ~55 ms, stop burst
-    ~45 ms) never gets more than half of itself eaten by the overlap, and
-    the audible portion survives. Earlier `min(fade, len(prev), len(nxt))`
-    would consume the entire short chunk при large CROSSFADE.
+    Crossfade length adapts: capped at CROSSFADE, then к 40 % of whichever
+    neighbour is shorter. With CROSSFADE 45 ms and a 55 ms Y-glide the cap
+    is 22 ms — фаза fades 22 ms on each side, ~11 ms of clean colour
+    survives. A stop burst (45 ms) gets 18 ms on each side, ~9 ms audible
+    centre. Pure half-cap would have consumed the entire short chunk.
     """
     if not chunks:
         return np.zeros(0, dtype=np.float32)
@@ -273,7 +272,7 @@ def _crossfade_concat(chunks: list[np.ndarray]) -> np.ndarray:
     fade_n = int(CROSSFADE * SR)
     for nxt in chunks[1:]:
         nxt = nxt.astype(np.float32)
-        n = min(fade_n, len(out) // 2, len(nxt) // 2)
+        n = min(fade_n, int(len(out) * 0.4), int(len(nxt) * 0.4))
         if n < 2:
             out = np.concatenate([out, nxt])
             continue
