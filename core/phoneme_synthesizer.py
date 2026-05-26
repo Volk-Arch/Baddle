@@ -98,6 +98,50 @@ FORMANTS: dict[str, tuple[str, float, float, float, float]] = {
     "tʃ": ("S", 2500, 3500, 4500, 0.0),
 }
 
+# LOCUS = the formant target that vowel formants point TOWARD when adjacent
+# к this consonant. Drives coarticulation: vowel's F1/F2/F3 start at the
+# preceding consonant's locus, slide к the vowel's own target over the first
+# ~25 % of duration, hold steady, then slide к the following consonant's
+# locus in the last ~25 %. The signature of natural «smearing» — without it
+# every phoneme has rigid formants and the ear hears boundaries.
+#
+# Loci by place of articulation (classical Russian phonetics + general F2
+# locus literature): bilabial low F2, alveolar mid, velar high, palatal
+# highest. F1 locus near 300 Hz (closure point); F3 around 2500 Hz unless
+# the consonant clearly pulls it (palatal raises F3 too).
+LOCUS: dict[str, tuple[float, float, float]] = {
+    # Stops
+    "p": (300, 800, 2500),  "b": (300, 800, 2500),    # bilabial
+    "t": (300, 1800, 2700), "d": (300, 1800, 2700),   # alveolar
+    "k": (300, 2000, 2500), "ɡ": (300, 2000, 2500),   # velar
+    "g": (300, 2000, 2500),
+    # Fricatives
+    "f": (300,  900, 2500), "v": (300, 1000, 2500),
+    "s": (300, 1900, 2800), "z": (300, 1900, 2800),
+    "ʃ": (300, 2200, 2700), "ʒ": (300, 2200, 2700),
+    "x": (300, 1500, 2500), "h": (300, 1500, 2500),
+    # Nasals / liquids / glides
+    "m": (300, 1000, 2200),
+    "n": (300, 1800, 2400),
+    "ɭ": (300, 1500, 2700), "l": (300, 1500, 2700),
+    "r": (300, 1300, 2200),
+    "j": (300, 2300, 3000),
+    # Affricates
+    "ts": (300, 2000, 2800),
+    "tʃ": (300, 2300, 2700),
+}
+
+# Palatalization lifts the locus's F2 (and a little F3) — the same «soft»
+# colour the Y-glide carries, but applied к the formant transition rather
+# than as a separate insert.
+def _locus_for(sym: str, palatalized: bool) -> tuple[float, float, float]:
+    f1, f2, f3 = LOCUS.get(sym, (300.0, 1500.0, 2500.0))
+    if palatalized:
+        f2 = min(f2 * 1.30, 2400.0)
+        f3 = min(f3 * 1.10, 3200.0)
+    return f1, f2, f3
+
+
 # Stress marker — sets a one-shot flag for the next vowel; skipped otherwise.
 STRESS = "ˈ"
 # Palatalization marker — raises F2 of the PRECEDING consonant (Russian
@@ -157,6 +201,49 @@ def _formant_filter(
     return out
 
 
+def _glide_trajectory(
+    target: float, n: int, start: float | None, end: float | None,
+    transition_frac: float = 0.25,
+) -> np.ndarray:
+    """Build a time-varying formant array: start → target (raised-cosine glide
+    over ~transition_frac of duration) → steady → target → end (same on the
+    out side). Either endpoint = None means «no neighbour» — that side stays
+    at target (no transition). Drives vowel-side coarticulation: vowel
+    formants point at the adjacent consonants' loci at the edges, holding
+    steady in the middle."""
+    arr = np.full(n, target, dtype=np.float64)
+    t_in = int(n * transition_frac)
+    t_out = int(n * transition_frac)
+    if t_in > 1 and start is not None and abs(start - target) > 1e-6:
+        ramp = 0.5 - 0.5 * np.cos(np.pi * np.arange(t_in) / t_in)
+        arr[:t_in] = start + (target - start) * ramp
+    if t_out > 1 and end is not None and abs(end - target) > 1e-6:
+        ramp = 0.5 - 0.5 * np.cos(np.pi * np.arange(t_out) / t_out)
+        arr[-t_out:] = target + (end - target) * ramp
+    return arr
+
+
+def _formant_filter_dynamic(
+    source: np.ndarray,
+    formant_trajectories: list[np.ndarray],
+    rng: np.random.RandomState,
+) -> np.ndarray:
+    """Like _formant_filter but each formant is a per-sample array. Phase
+    integrates via cumsum so smooth frequency transitions stay click-free."""
+    n = len(source)
+    t = np.arange(n) / SR
+    out = np.zeros(n)
+    for j, F_t in enumerate(formant_trajectories):
+        amp = 1.0 / (j + 1)
+        wobble = FORMANT_JITTER * np.sin(
+            2 * np.pi * (3 + rng.rand() * 4) * t + rng.rand() * 6.28
+        )
+        F_eff = F_t * (1.0 + wobble)
+        phase = 2 * np.pi * np.cumsum(F_eff) / SR
+        out += amp * source * np.sin(phase)
+    return out
+
+
 def _noise_band(n: int, low: float, high: float, rng: np.random.RandomState) -> np.ndarray:
     """White noise band-limited to [low, high] Hz via real-FFT mask."""
     x = rng.randn(n)
@@ -184,13 +271,18 @@ def _render_phoneme(
     stressed: bool,
     rng: np.random.RandomState,
     palatalized: bool = False,
+    prev_locus: tuple[float, float, float] | None = None,
+    next_locus: tuple[float, float, float] | None = None,
 ) -> np.ndarray:
     """One IPA symbol → waveform. Unknown / skipped → tiny silence.
 
     `palatalized=True` (the symbol was followed by ʲ) raises F2 (and slightly
-    F3) — the «soft» Russian consonant signature. Applied only to consonants;
-    vowels ignore it (palatalization on a vowel in espeak's RU output is
-    usually carried by the preceding consonant)."""
+    F3) — the «soft» Russian consonant signature. Applied only к consonants.
+
+    `prev_locus` / `next_locus` provide formant targets toward which vowel
+    formants glide at the edges (coarticulation). Each is (F1, F2, F3) tuple
+    from `_locus_for(neighbour_consonant)`, or None when there's no consonant
+    on that side. Consonants ignore loci."""
     spec = FORMANTS.get(symbol)
     if spec is None:
         return np.zeros(int(0.005 * SR), dtype=np.float32)
@@ -206,7 +298,14 @@ def _render_phoneme(
         dur = VOWEL_DUR + (STRESSED_BONUS if stressed else 0.0)
         n = int(dur * SR)
         src = _voiced_source(n, F0_BASE, rng)
-        wave = _formant_filter(src, (F1, F2, F3), rng) * voicing
+        # Formant trajectories — glide IN from prev consonant locus, hold,
+        # glide OUT to next consonant locus. Each formant treated independently.
+        prev1, prev2, prev3 = prev_locus if prev_locus else (None, None, None)
+        next1, next2, next3 = next_locus if next_locus else (None, None, None)
+        f1_t = _glide_trajectory(F1, n, prev1, next1)
+        f2_t = _glide_trajectory(F2, n, prev2, next2)
+        f3_t = _glide_trajectory(F3, n, prev3, next3)
+        wave = _formant_filter_dynamic(src, [f1_t, f2_t, f3_t], rng) * voicing
         wave *= _envelope(n, 0.025, 0.035)
 
     elif kind == "N":
@@ -293,9 +392,10 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
     identical waveform, so downstream cochlear → phases is deterministic for
     tests / cache lookups."""
     rng = np.random.RandomState(int(seed))
-    chunks: list[np.ndarray] = []
+    # Pass 1 — parse IPA into a list of phoneme tuples so we can look at
+    # neighbours when rendering vowels (formant glides need both sides).
+    parsed: list[tuple[str, bool, bool, str]] = []  # (sym, palatalized, stressed, kind)
     next_stressed = False
-    last_was_vowel = False
     i = 0
     while i < len(ipa):
         ch = ipa[i]
@@ -304,8 +404,6 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
             i += 1
             continue
         if ch == PALATAL:
-            # Lone ʲ (no consonant in front) — skip; palatalization is consumed
-            # one char back in the consonant branch below.
             i += 1
             continue
         if ch in SKIP or ch.isspace():
@@ -320,31 +418,43 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
         if sym is None:
             sym = ch
             i += 1
-        # Peek for ʲ — palatalize this consonant if so (and consume the ʲ).
         palatalized = False
         if i < len(ipa) and ipa[i] == PALATAL:
             palatalized = True
             i += 1
-        is_vowel = FORMANTS.get(sym, ("",))[0] == "V"
-        # Y-glide is the perceptual carrier of «softness». Insert it BEFORE
-        # the palatalized consonant if the preceding sound was a vowel
-        # («мать» = м-а-й-тʲ — final stop coloured by the dying vowel)
-        # AND AFTER if a vowel follows («пять» = п-й-а-тʲ — onset coloured).
+        kind = FORMANTS.get(sym, ("",))[0]
+        is_vowel = kind == "V"
+        parsed.append((sym, palatalized, is_vowel and next_stressed, kind))
+        if is_vowel:
+            next_stressed = False
+
+    # Pass 2 — render with neighbour-aware loci + Y-glide insertion.
+    chunks: list[np.ndarray] = []
+    last_was_vowel = False
+    for idx, (sym, palatalized, stressed, kind) in enumerate(parsed):
+        is_vowel = kind == "V"
+        # Locate prev/next CONSONANT neighbour for vowel glides
+        prev_locus = None
+        next_locus = None
+        if is_vowel:
+            if idx > 0:
+                p_sym, p_pal, _, p_kind = parsed[idx - 1]
+                if p_kind != "V" and p_kind != "":
+                    prev_locus = _locus_for(p_sym, p_pal)
+            if idx < len(parsed) - 1:
+                n_sym, n_pal, _, n_kind = parsed[idx + 1]
+                if n_kind != "V" and n_kind != "":
+                    next_locus = _locus_for(n_sym, n_pal)
+        # Y-glide BEFORE palatalized consonant if preceded by a vowel («мать»)
         if palatalized and not is_vowel and last_was_vowel:
             chunks.append(_render_palatal_glide(rng))
         chunks.append(
-            _render_phoneme(sym, is_vowel and next_stressed, rng, palatalized)
+            _render_phoneme(sym, stressed, rng, palatalized, prev_locus, next_locus)
         )
+        # Y-glide AFTER palatalized consonant if followed by a vowel («пять»)
         if palatalized and not is_vowel:
-            j = i
-            while j < len(ipa) and ipa[j] in SKIP | {PALATAL, STRESS}:
-                j += 1
-            if j < len(ipa):
-                next_sym = ipa[j:j + 2] if ipa[j:j + 2] in FORMANTS else ipa[j]
-                if FORMANTS.get(next_sym, ("",))[0] == "V":
-                    chunks.append(_render_palatal_glide(rng))
-        if is_vowel:
-            next_stressed = False
+            if idx < len(parsed) - 1 and parsed[idx + 1][3] == "V":
+                chunks.append(_render_palatal_glide(rng))
         last_was_vowel = is_vowel
     if not chunks:
         return np.zeros(int(0.05 * SR), dtype=np.float32)
