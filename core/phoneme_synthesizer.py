@@ -29,11 +29,14 @@ import numpy as np
 # ── Synthesis parameters ────────────────────────────────────────────────────
 SR = 22050
 F0_BASE = 120.0           # voiced source fundamental (Hz)
-VOWEL_DUR = 0.16          # base vowel length (sec)
-STRESSED_BONUS = 0.06     # extra on the vowel after ˈ
+VOWEL_DUR = 0.13          # base vowel length — was 0.16, made «суп» u sound bloated
+STRESSED_BONUS = 0.045    # was 0.06 — same compactness reason
 CONS_DUR = 0.09
-STOP_CLOSURE = 0.015     # was 0.04 — final stops were lost behind it
-STOP_BURST = 0.045       # was 0.022 — burst is the perceptual signal, give it room
+STOP_CLOSURE = 0.015      # was 0.04 — final stops were lost behind it
+STOP_BURST = 0.045        # was 0.022 — burst is the perceptual signal, give it room
+STOP_RELEASE_TAIL = 0.030 # raised-cosine fade-out on the burst — was 0.018, abrupt
+TRAILING_SILENCE = 0.050  # appended to every utterance so the «cutoff» registers
+                          # as natural end, not the digital snap Igor heard
 CROSSFADE = 0.015         # raised-cosine fade between adjacent phonemes
 F0_JITTER = 0.02          # ±2% breath-paced drift on F0
 FORMANT_JITTER = 0.02     # ±2% breath-paced drift on each formant
@@ -223,7 +226,7 @@ def _render_phoneme(
         burst *= np.exp(-np.arange(b) / (b * 0.9))
         if voicing > 0:
             burst += _voiced_source(b, F0_BASE, rng) * voicing * 0.5
-        burst *= _envelope(b, 0.001, 0.018)
+        burst *= _envelope(b, 0.001, STOP_RELEASE_TAIL)
         wave = np.concatenate([closure, burst])
     else:
         wave = np.zeros(int(0.005 * SR))
@@ -331,7 +334,13 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
         last_was_vowel = is_vowel
     if not chunks:
         return np.zeros(int(0.05 * SR), dtype=np.float32)
-    return _crossfade_concat(chunks)
+    out = _crossfade_concat(chunks)
+    # Trailing silence — without this, even a smoothly enveloped final stop
+    # ends in <3 ms of audible signal followed by zero, which the ear hears
+    # as a digital cutoff. ~50 ms of silence lets the brain register the
+    # end naturally (Igor's «цифровой обрыв»).
+    tail = np.zeros(int(TRAILING_SILENCE * SR), dtype=np.float32)
+    return np.concatenate([out, tail])
 
 
 # ── G2P entry point ─────────────────────────────────────────────────────────
