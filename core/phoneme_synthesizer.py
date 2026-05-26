@@ -226,10 +226,17 @@ def _render_voiced_with_formants(
         amp_t = np.zeros(n)
         for F_t in formants_dynamic:
             amp_t += np.exp(-((h_freq_t - F_t) / formant_bw) ** 2)
-        amp_t *= 1.0 / k                       # spectral tilt — lower harmonics louder
+        amp_t *= 1.0 / (k * k)                 # steeper spectral tilt (1/k², not 1/k)
         out += amp_t * np.sin(k * phase_fund)
     shimmer = 1.0 + 0.03 * np.sin(2 * np.pi * (3 + rng.rand() * 2) * t)
-    return (out / 3.0) * shimmer
+    out = out * shimmer
+    # Peak cap — harmonic sum can still overshoot. Cap к 1.2 — matches the
+    # softer 1/k² tilt's typical peak; vowels and stops thereby have
+    # comparable raw peaks for the global normaliser.
+    peak = float(np.max(np.abs(out))) + 1e-9
+    if peak > 1.2:
+        out = out * (1.2 / peak)
+    return out
 
 
 def _formant_filter(
@@ -374,31 +381,40 @@ def _render_phoneme(
 
     elif kind == "F":
         n = int(CONS_DUR * SR)
-        wave = _noise_band(n, (F1 + F2) * 0.4, (F2 + F3) * 0.6, rng) * 0.4
+        # Fricative noise was loud (0.4) and uncapped, generating sample-к-
+        # sample diffs ~1.9 в /vʲ/ alone — that was the «цифровые вставки»
+        # Igor heard inside «привет» on the v consonant. Halved amplitude
+        # and added the same kind of post-cap stops have (0.45 vs vowels'
+        # ~1.0). Fricative still audible — just doesn't slap above the speech.
+        wave = _noise_band(n, (F1 + F2) * 0.4, (F2 + F3) * 0.6, rng) * 0.2
         if voicing > 0:
-            wave += _voiced_source(n, F0_BASE, rng) * voicing * 0.3
+            wave += _voiced_source(n, F0_BASE, rng) * voicing * 0.25
         wave *= _envelope(n, 0.015, 0.020)
+        peak = float(np.max(np.abs(wave))) + 1e-9
+        if peak > 0.45:
+            wave = wave * (0.45 / peak)
 
     elif kind == "S":
         c = int(STOP_CLOSURE * SR)
         b = int(STOP_BURST * SR)
         closure = np.zeros(c)
-        burst = _noise_band(b, F1 * 0.5, F1 * 2.5, rng) * 0.7
+        # Stop burst is intrinsically a noise transient — adjacent-sample
+        # diffs are large по definition (noise has no smoothness). In a
+        # real human voice the burst is BRIEF и QUIET against the vowels;
+        # mine was loud (0.7 amplitude, cap 1.8) which made sample-к-sample
+        # steps stand out — Igor heard those as the «цифровые вставки» що
+        # remained after other fixes. Drop burst к 0.3 amplitude and cap к
+        # 0.6 (vs vowels ~1.5). The burst is still audible as a release —
+        # just не как a click on top of the speech.
+        burst = _noise_band(b, F1 * 0.5, F1 * 2.5, rng) * 0.3
         burst *= np.exp(-np.arange(b) / (b * 0.9))
         if voicing > 0:
-            burst += _voiced_source(b, F0_BASE, rng) * voicing * 0.35
-        burst *= _envelope(b, 0.005, STOP_RELEASE_TAIL)
+            burst += _voiced_source(b, F0_BASE, rng) * voicing * 0.25
+        burst *= _envelope(b, 0.008, STOP_RELEASE_TAIL)
         wave = np.concatenate([closure, burst])
-        # Cap burst peak к stay below vowels' raw peak (vowels ~3-5 raw before
-        # the /api/voice/say global normalisation). Without this the burst
-        # dominates the peak detector, normalisation scales everything down,
-        # and the burst-spike в the resulting WAV reads as «громкий пик» к
-        # the ear (Igor's «2 пика в привет как дела»). 1.8 is below typical
-        # vowel peaks so the global normalize leaves bursts perceptually
-        # equal к vowels, not louder.
         peak = float(np.max(np.abs(wave))) + 1e-9
-        if peak > 1.8:
-            wave = wave * (1.8 / peak)
+        if peak > 0.6:
+            wave = wave * (0.6 / peak)
     else:
         wave = np.zeros(int(0.005 * SR))
 
@@ -536,17 +552,25 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
     if not chunks:
         return np.zeros(int(0.05 * SR), dtype=np.float32)
     out = _crossfade_concat(chunks)
-    # Anti-alias low-pass — formant glides and the wideband stop bursts can
-    # produce per-sample swings approaching Nyquist (find_clicks.py showed
-    # sample steps up к 1.0 in the [-1,1] range — signal flipping full swing
-    # in one sample, registered к the ear as «цифровые вставки»). Speech
-    # information lives below 5 kHz; a 6 kHz Butterworth low-pass kills
-    # near-Nyquist content while leaving all formants intact.
+    # Anti-alias low-pass — formant glides + wideband stop bursts produce
+    # per-sample swings approaching Nyquist. Speech intelligibility lives
+    # below 4 kHz (telephone band); 4.5 kHz cutoff с order-6 Butterworth
+    # gives a steep enough rolloff (~36 dB/oct) to actually kill the high-
+    # frequency content. 6 kHz @ order 4 wasn't enough — sample steps stayed
+    # at 2 после filtering.
     from scipy.signal import butter, filtfilt
-    b, a = butter(4, 6000.0 / (SR / 2.0), btype="low")
+    b, a = butter(6, 4500.0 / (SR / 2.0), btype="low")
     out = filtfilt(b, a, out.astype(np.float64)).astype(np.float32)
-    # Trailing silence — gives the brain a natural «end of utterance» cue
-    # instead of the digital cutoff Igor heard on stop-final words.
+    # Final peak cap — filtfilt + harmonic sum + crossfade can each contribute
+    # к momentary overshoots above the per-chunk caps. find_clicks.py showed
+    # sample steps 3.3 raw in «привет» — signal swinging ±2.8 в a few samples,
+    # which after global normalize-к-peak becomes the loudest event in the
+    # WAV and the ear hears it as a click («цифровые вставки»). Soft-clip at
+    # 1.2 (tanh-style smoothing) brings rogue peaks back к the chunk-cap
+    # range без adding new sharp transitions.
+    cap = 1.2
+    out = np.tanh(out / cap) * cap
+    # Trailing silence — gives the brain a natural «end of utterance» cue.
     tail = np.zeros(int(TRAILING_SILENCE * SR), dtype=np.float32)
     return np.concatenate([out, tail])
 
