@@ -41,26 +41,31 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
+> ### What shipped in todo-29 (2026-05-26)
+> Phonemic switch: text and audio share ONE cochlear path к cortex.
+> Substrate now SPEAKS through the same formant synth via `/api/voice/say`.
+> Continuation + synthesis verified through phase_memory recall (6/6 + 3/5
+> EXACT). See [docs/text-phoneme-channel.md](../docs/text-phoneme-channel.md)
+> + [docs/wave-recall-flow.md](../docs/wave-recall-flow.md). Substrate
+> amnesia bug fixed (split_sentences min_chars, wave_walk shape gate).
+> Voice quality polished по 4 rounds of human-recording diffs.
+
 - [ ] **Phonemic ↔ semantic association (substrate learns кот=кошка)** —
-      Phonemic path teaches substrate FORMS; кот and кошка stay different
-      shapes there (cochlear distance ~0.16). But человек knows they
-      refer to the SAME thing — that's a learned phonemic→concept binding
-      («cat»/«kitty» bind to one concept-node). Two ways to give substrate
-      that capacity:
+      The natural sequel к the phonemic switch. Phonemic path teaches FORMS
+      (кот ≈ код at sim 1.0; кот vs кошка at ~0.16). Human binds these к
+      one concept; substrate needs к learn the same association. Two paths:
       - **(II) RAG activations into cortical channel.** On each message,
-        beside phonemic phases, also activate the cortical units that
-        correspond to the top-K retrieved RAG nodes. STDP then ties the
-        phonemic pattern к the node activations; over time «кот» and
-        «кошка» evoke the same activation cluster. Cleanest path — adds
-        a slot, doesn't change semantics. Medium chunk.
-      - **(III) Subvocal echo.** On each user-message, take top-K RAG
-        node texts, phonemise each, mix-in to the cortical phonemic input
-        as a fainter overlay. Substrate hears «echo of related concepts»
-        alongside the message — like a brain that internally rehearses
-        associations. Smaller chunk; might saturate the channel.
-      Reason for parking: substrate doesn't need to know everything at
-      once — it should LEARN through life like a person. Active for the
-      session after V1-audit polish.
+        beside phonemic phases, also activate cortical units corresponding к
+        top-K retrieved RAG nodes. CorticalResonator's STDP ties the phonemic
+        pattern к the node activations; over time «кот» and «кошка» evoke
+        the same activation cluster. Cleanest path — adds a slot, doesn't
+        change semantics. Medium chunk.
+      - **(III) Subvocal echo.** On each user-message, take top-K RAG node
+        texts, phonemise each, mix-in к the cortical phonemic input as a
+        fainter overlay. Substrate hears «echo of related concepts» rather
+        than activates concept nodes directly. Smaller chunk; might saturate.
+      Parking reason: substrate should learn through life like a person,
+      not be preloaded. Active candidate for the next session.
 
 - [-] **Self-ingest** — Загрузить документацию
 
@@ -94,10 +99,12 @@ things. Highest-yield next:
 - [ ] **V1 capability audit** (probably the biggest seam). Episodic-memory + asymmetric-K were V1
       capabilities LOST in the V2 rewrite — found only because we went looking. Systematically diff
       `v1/src/` (wave_engine · substrate · process · transfer · sensors) against V2: list what V1 could
-      do that V2 can't / does worse, judge each (port · honestly-drop · already-better). Known-lost so
-      far: asymmetric-K / STDP cross-time (N>3, hardware-gated) · voice (dropped) · n_phases=24 input
-      channels (V2 body=3). Use the litmus: don't dismiss a V1 capability without verification
-      (`feedback_v1_port_litmus` · `feedback_dont_dismiss_v1_capability`).
+      do that V2 can't / does worse, judge each (port · honestly-drop · already-better). Known-lost
+      remaining: asymmetric-K / STDP cross-time (N>3, hardware-gated) · n_phases=24 input channels
+      cleanly used (V2 now has 21 phonemic + 3 body + 3 time = 27, but the SHAPE — phonemic-as-text
+      input — is a re-invention, not V1 parity). Voice — **restored в todo-29** (formant synth +
+      `/api/voice/say`); strike from the lost list. Use the litmus: don't dismiss a V1 capability
+      without verification (`feedback_v1_port_litmus` · `feedback_dont_dismiss_v1_capability`).
 
 - [ ] **Continue the primitive-integrity sweep.** The 2026-05-25 audit fixed the 3 CLEAR magic-number
       triggers but was time-boxed. Re-sweep deeper: behaviour-gating hardcoded thresholds / cooldowns /
@@ -105,17 +112,19 @@ things. Highest-yield next:
       `if metric>X: param+=Y` outside the audited files. Exemplar to copy: `core/appraisal.py`
       (response ∝ a measured primitive × structural gain).
 
-- [ ] **Episodic memory polish** (today's chunk follow-ups). Surface state-resonance in the UI / make
-      it spontaneous («это напоминает, когда ты…») · add timewave to `_state_phase_signature` (V1
-      time-binding → «состояние В ЭТО время») · richer RU date NL in `_parse_time_filter` (now only
-      утро/вечер/…/сегодня/вчера) · localize `named_state` for RU display (flow→поток) · verify
-      `wave_resonance_items` renders in the UI at 64-d · the chat semantic wave-hint still does
-      `circular_similarity` recall (now carries the felt stamp so not pure redundancy — confirm it
-      earns its place beside RAG).
+- [ ] **Episodic memory polish.** After todo-29 fixed the wave_walk shape gate (was rejecting all
+      64-d snapshots silently) and the split_sentences min_chars (was dropping short utterances),
+      recall actually works end-to-end. Remaining UX-side: surface state-resonance в the UI
+      spontaneously («это напоминает, когда ты…») · add timewave к `_state_phase_signature` (V1
+      time-binding → «состояние В ЭТО время») · richer RU date NL в `_parse_time_filter` (now only
+      утро/вечер/…/сегодня/вчера) · localize `named_state` for RU display (flow → поток).
 
-- [ ] **Honest-naming open decisions** (also in §Coherence): seam #1 word-level self-grown encoder
-      (the only path to NATIVE text meaning — big, char failed) · seam #4 a concrete generative-in-
-      phase-space piece, or keep «generative» as framing. Both = «make it real or name it».
+- [ ] **Honest-naming open decisions**: seam #1 word-level self-grown encoder remains open — the
+      todo-29 phonemic switch added a path for substrate к hear FORM natively (no embedder needed
+      for cortical input), but MEANING still comes through the embedder (RAG + phase_memory's QR
+      projection of Nomic). Pure self-grown semantic representation is still the unanswered piece.
+      Seam #4 — a concrete generative-in-phase-space piece, or keep «generative» as framing.
+      Both = «make it real or name it».
 
 ## Architecture / integrity
 
@@ -132,6 +141,14 @@ things. Highest-yield next:
 - [ ] **gap C embedder health + fallback** — APIEmbedder returns zeros on failure
       (RAG/wave silently degrade). Add an «embedder offline» signal + auto-fallback to
       char when the API is unreachable.
+
+- [ ] **gap E silent-ingest pattern** — todo-29 surfaced two cases где ingest/retrieval
+      failed silently (try/except swallowing exceptions): `split_sentences(min_chars=10)`
+      dropped short chat inputs; `wave_walk`'s `!= 8` shape gate rejected all 64-d
+      snapshots after the dim bump. Both lived undetected for sessions. Audit
+      `process/chat.py`, `process/llm_gateway.py`, `process/search_memory.py` для
+      try/except blocks that hide actual failures — convert к explicit signals so
+      future drift surfaces fast instead of degrading silently к «...тишина...».
 - [ ] **gap D char-cost note** — char `absorb` grows an SVD basis whose only live
       consumer is the live-input cortical feed. Fine (cheap); if ever simplifying,
       live-input could use cold `phase_sequence` without the growth.
