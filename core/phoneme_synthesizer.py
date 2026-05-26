@@ -32,8 +32,8 @@ F0_BASE = 120.0           # voiced source fundamental (Hz)
 VOWEL_DUR = 0.16          # base vowel length (sec)
 STRESSED_BONUS = 0.06     # extra on the vowel after ˈ
 CONS_DUR = 0.09
-STOP_CLOSURE = 0.04
-STOP_BURST = 0.022
+STOP_CLOSURE = 0.015     # was 0.04 — final stops were lost behind it
+STOP_BURST = 0.045       # was 0.022 — burst is the perceptual signal, give it room
 CROSSFADE = 0.015         # raised-cosine fade between adjacent phonemes
 F0_JITTER = 0.02          # ±2% breath-paced drift on F0
 FORMANT_JITTER = 0.02     # ±2% breath-paced drift on each formant
@@ -216,11 +216,14 @@ def _render_phoneme(
         c = int(STOP_CLOSURE * SR)
         b = int(STOP_BURST * SR)
         closure = np.zeros(c)
-        burst = _noise_band(b, F1 * 0.5, F1 * 2.5, rng) * 0.6
-        burst *= np.exp(-np.arange(b) / (b * 0.5))
+        burst = _noise_band(b, F1 * 0.5, F1 * 2.5, rng) * 1.0
+        # Slower decay (b * 0.9 vs old 0.5) — burst doesn't snap к zero,
+        # carries the place-of-articulation cue for longer; voiced stops also
+        # get a longer voicing tail.
+        burst *= np.exp(-np.arange(b) / (b * 0.9))
         if voicing > 0:
-            burst += _voiced_source(b, F0_BASE, rng) * voicing * 0.4
-        burst *= _envelope(b, 0.001, 0.008)
+            burst += _voiced_source(b, F0_BASE, rng) * voicing * 0.5
+        burst *= _envelope(b, 0.001, 0.018)
         wave = np.concatenate([closure, burst])
     else:
         wave = np.zeros(int(0.005 * SR))
@@ -229,16 +232,20 @@ def _render_phoneme(
 
 
 def _render_palatal_glide(rng: np.random.RandomState) -> np.ndarray:
-    """Brief Y-glide (~25 ms) — the «й» transition that gives Russian soft
+    """Y-glide (~55 ms) — the «й» transition that gives Russian soft
     consonants their perceptual signature when followed by a vowel («пять»
     ≈ п-й-ать). The ear hears this glide more than the consonant's own
-    formant shift; without it palatalization stays inaudible behind the
-    longer vowel that follows."""
-    n = int(0.025 * SR)
-    src = _voiced_source(n, F0_BASE, rng) * 0.7
+    formant shift.
+
+    Length is generous on purpose: two 15 ms crossfades (with the preceding
+    consonant + the following vowel) eat 30 ms; the audible glide is what
+    remains. At 55 ms ≈ 25 ms of clean palatal colour survives, which is
+    enough for Russian ears to register «soft»."""
+    n = int(0.055 * SR)
+    src = _voiced_source(n, F0_BASE, rng) * 0.9
     # Palatal formants (high F2): F1=250 (close), F2=2300 (palatal), F3=3000
-    wave = _formant_filter(src, (250.0, 2300.0, 3000.0), rng) * 0.85
-    wave *= _envelope(n, 0.004, 0.010)
+    wave = _formant_filter(src, (250.0, 2300.0, 3000.0), rng) * 1.05
+    wave *= _envelope(n, 0.008, 0.018)
     return wave.astype(np.float32)
 
 
@@ -271,6 +278,7 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
     rng = np.random.RandomState(int(seed))
     chunks: list[np.ndarray] = []
     next_stressed = False
+    last_was_vowel = False
     i = 0
     while i < len(ipa):
         ch = ipa[i]
@@ -301,12 +309,15 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
             palatalized = True
             i += 1
         is_vowel = FORMANTS.get(sym, ("",))[0] == "V"
+        # Y-glide is the perceptual carrier of «softness». Insert it BEFORE
+        # the palatalized consonant if the preceding sound was a vowel
+        # («мать» = м-а-й-тʲ — final stop coloured by the dying vowel)
+        # AND AFTER if a vowel follows («пять» = п-й-а-тʲ — onset coloured).
+        if palatalized and not is_vowel and last_was_vowel:
+            chunks.append(_render_palatal_glide(rng))
         chunks.append(
             _render_phoneme(sym, is_vowel and next_stressed, rng, palatalized)
         )
-        # After a palatalized CONSONANT that's followed by a vowel, insert a
-        # brief Y-glide — that's where the ear actually picks up «soft»
-        # (formant transition into the vowel, not the consonant alone).
         if palatalized and not is_vowel:
             j = i
             while j < len(ipa) and ipa[j] in SKIP | {PALATAL, STRESS}:
@@ -317,6 +328,7 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
                     chunks.append(_render_palatal_glide(rng))
         if is_vowel:
             next_stressed = False
+        last_was_vowel = is_vowel
     if not chunks:
         return np.zeros(int(0.05 * SR), dtype=np.float32)
     return _crossfade_concat(chunks)
