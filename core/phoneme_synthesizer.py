@@ -37,11 +37,13 @@ STOP_BURST = 0.045        # was 0.022 — burst is the perceptual signal, give i
 STOP_RELEASE_TAIL = 0.030 # raised-cosine fade-out on the burst — was 0.018, abrupt
 TRAILING_SILENCE = 0.050  # appended to every utterance so the «cutoff» registers
                           # as natural end, not the digital snap Igor heard
-CROSSFADE = 0.045         # raised-cosine fade between adjacent phonemes.
-                          # Real coarticulation overlaps ~30-50 ms; 45 keeps
-                          # short chunks (Y-glide ~55, stop burst ~45) audible
-                          # via the 40 %-of-chunk cap in _crossfade_concat —
-                          # without that cap, anything <2×CROSSFADE would be
+CROSSFADE = 0.035         # raised-cosine fade between adjacent phonemes.
+                          # 45 ms was tried and made short words feel rushed —
+                          # too much of each phoneme dissolved into its
+                          # neighbours. 35 ms keeps boundaries continuous
+                          # without compressing perceived word length. The
+                          # 40 %-cap in _crossfade_concat protects short chunks
+                          # (Y-glide ~55 ms, stop burst ~45 ms) from being
                           # fully consumed by the fade.
 F0_JITTER = 0.02          # ±2% breath-paced drift on F0
 FORMANT_JITTER = 0.02     # ±2% breath-paced drift on each formant
