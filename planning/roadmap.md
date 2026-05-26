@@ -81,28 +81,12 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       `/api/voice/say`); strike from the lost list. Use the litmus: don't dismiss a V1 capability
       without verification (`feedback_v1_port_litmus` · `feedback_dont_dismiss_v1_capability`).
 
-- [x] **Primitive-integrity sweep — done 2026-05-26.** Re-scanned process/ + core/ за
-      аудитом 2026-05-25. Зачищено: introspection meta-reflection confidence (4 paths) —
-      теперь ∝ measured signal magnitude (|rpe|, pattern share, 4F concentration, valence
-      mean); phase_memory adaptive cutoff (mean+2σ) + Hebbian replay boost. Остальные
-      кандидаты defensible: fragility band / capacity_forecast accel / loop_engine
-      inhibition gap / emissions REGIME_FLOOR / pruning lifecycle / self_goals._ACT_PRESSURE
-      — character knobs / display thresholds / lifecycle conventions, не magic-number
-      violations. Commits ef78ef3 + bd5ed0a.
-
 - [ ] **Episodic memory polish.** After todo-29 fixed the wave_walk shape gate (was rejecting all
       64-d snapshots silently) and the split_sentences min_chars (was dropping short utterances),
       recall actually works end-to-end. Remaining UX-side: surface state-resonance в the UI
       spontaneously («это напоминает, когда ты…») · add timewave к `_state_phase_signature` (V1
       time-binding → «состояние В ЭТО время») · richer RU date NL в `_parse_time_filter` (now only
       утро/вечер/…/сегодня/вчера) · localize `named_state` for RU display (flow → поток).
-
-- [ ] **Honest-naming open decisions**: seam #1 word-level self-grown encoder remains open — the
-      todo-29 phonemic switch added a path for substrate к hear FORM natively (no embedder needed
-      for cortical input), but MEANING still comes through the embedder (RAG + phase_memory's QR
-      projection of Nomic). Pure self-grown semantic representation is still the unanswered piece.
-      Seam #4 — a concrete generative-in-phase-space piece, or keep «generative» as framing.
-      Both = «make it real or name it».
 
 ## Architecture / integrity
 
