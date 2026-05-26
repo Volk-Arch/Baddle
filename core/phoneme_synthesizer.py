@@ -610,9 +610,18 @@ def _phonemize_one(text: str, language: str = "ru") -> str:
 
 
 def text_to_audio(text: str, language: str = "ru", seed: int = 7) -> np.ndarray:
-    """text → IPA → pseudo-audio waveform. Empty text → zeros (50 ms)."""
+    """text → IPA → pseudo-audio waveform. Empty text → zeros (50 ms).
+
+    Repeated identical letters (e.g. «шшшш», «оооо») are collapsed before
+    phonemize: espeak transcribes «шшшш» as ʃˌɑʃˌɑʃˌɑʃˈɑ — inserting a
+    phantom vowel /ɑ/ between every duplicate consonant, which the ear
+    hears as «ш-а-ш-а-ш-а» (Igor's «разрывно 3 раза»). Collapsing к a
+    single «ш» renders one clean fricative.
+    """
+    import re
     text = (text or "").strip()
     if not text:
         return np.zeros(int(0.05 * SR), dtype=np.float32)
+    text = re.sub(r"(\w)\1{2,}", r"\1", text, flags=re.IGNORECASE | re.UNICODE)
     ipa = _phonemize_one(text, language=language)
     return ipa_to_audio(ipa, seed=seed)
