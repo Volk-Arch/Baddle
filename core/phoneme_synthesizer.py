@@ -383,16 +383,22 @@ def _render_phoneme(
         c = int(STOP_CLOSURE * SR)
         b = int(STOP_BURST * SR)
         closure = np.zeros(c)
-        # Burst noise was 1.0 amplitude with 1 ms attack — that fast onset on
-        # broadband high-freq noise sounded like a digital tick. Smoother
-        # attack (5 ms) + lower peak (0.7) — burst still audible but doesn't
-        # «цокает» on top of the formant-bearing vowel.
         burst = _noise_band(b, F1 * 0.5, F1 * 2.5, rng) * 0.7
         burst *= np.exp(-np.arange(b) / (b * 0.9))
         if voicing > 0:
             burst += _voiced_source(b, F0_BASE, rng) * voicing * 0.35
         burst *= _envelope(b, 0.005, STOP_RELEASE_TAIL)
         wave = np.concatenate([closure, burst])
+        # Cap burst peak к stay below vowels' raw peak (vowels ~3-5 raw before
+        # the /api/voice/say global normalisation). Without this the burst
+        # dominates the peak detector, normalisation scales everything down,
+        # and the burst-spike в the resulting WAV reads as «громкий пик» к
+        # the ear (Igor's «2 пика в привет как дела»). 1.8 is below typical
+        # vowel peaks so the global normalize leaves bursts perceptually
+        # equal к vowels, not louder.
+        peak = float(np.max(np.abs(wave))) + 1e-9
+        if peak > 1.8:
+            wave = wave * (1.8 / peak)
     else:
         wave = np.zeros(int(0.005 * SR))
 
