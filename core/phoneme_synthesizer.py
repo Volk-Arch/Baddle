@@ -29,14 +29,16 @@ import numpy as np
 # ── Synthesis parameters ────────────────────────────────────────────────────
 SR = 22050
 F0_BASE = 120.0           # voiced source fundamental (Hz)
-VOWEL_DUR = 0.13          # base vowel length — was 0.16, made «суп» u sound bloated
-STRESSED_BONUS = 0.045    # was 0.06 — same compactness reason
+# Durations matched к Igor's recorded sample (compare_human_synth.py — synth
+# was 0.6-0.85× human on stop-final words). Stressed vowels needed substantially
+# more length; final stops needed longer closure + burst combination.
+VOWEL_DUR = 0.13          # unstressed vowel base
+STRESSED_BONUS = 0.070    # compromise — 0.09 made пат / multi-word phrases too long
 CONS_DUR = 0.09
-STOP_CLOSURE = 0.015      # was 0.04 — final stops were lost behind it
-STOP_BURST = 0.045        # was 0.022 — burst is the perceptual signal, give it room
-STOP_RELEASE_TAIL = 0.030 # raised-cosine fade-out on the burst — was 0.018, abrupt
-TRAILING_SILENCE = 0.050  # appended to every utterance so the «cutoff» registers
-                          # as natural end, not the digital snap Igor heard
+STOP_CLOSURE = 0.022      # closure noticeable but doesn't fatten short words
+STOP_BURST = 0.050
+STOP_RELEASE_TAIL = 0.035
+TRAILING_SILENCE = 0.055
 CROSSFADE = 0.035         # raised-cosine fade between adjacent phonemes.
                           # 45 ms was tried and made short words feel rushed —
                           # too much of each phoneme dissolved into its
@@ -164,18 +166,64 @@ PALATAL_F3_MULT = 1.10
 # ── Building blocks ─────────────────────────────────────────────────────────
 
 def _voiced_source(n: int, f0: float, rng: np.random.RandomState) -> np.ndarray:
-    """Glottal-ish source: 6 harmonics, 1/k roll-off, slow drift in F0 +
-    a tiny shimmer on amplitude. Breath-paced (≈4-7 Hz) — not buzzy."""
+    """Plain glottal harmonic series (no formant shaping) — used by fricatives /
+    stops where the voicing tail rides on a wide noise band, не by formants.
+
+    For vowels and nasals/liquids, use `_render_voiced_with_formants` instead —
+    it builds source AND formant-resonance shaping in one pass so the
+    harmonic structure is preserved (no AM sidebands).
+    """
     t = np.arange(n) / SR
     drift = F0_JITTER * (
         np.sin(2 * np.pi * (4 + rng.rand() * 3) * t + rng.rand() * 6.28)
         + 0.5 * np.sin(2 * np.pi * (1 + rng.rand() * 2) * t + rng.rand() * 6.28)
     )
     f0_t = f0 * (1.0 + drift)
-    phase = 2 * np.pi * np.cumsum(f0_t) / SR  # integrate frequency → phase
+    phase = 2 * np.pi * np.cumsum(f0_t) / SR
     out = np.zeros(n)
     for k in range(1, 7):
         out += (1.0 / k) * np.sin(k * phase)
+    shimmer = 1.0 + 0.03 * np.sin(2 * np.pi * (3 + rng.rand() * 2) * t)
+    return (out / 3.0) * shimmer
+
+
+def _render_voiced_with_formants(
+    n: int, f0: float,
+    formants_dynamic: list[np.ndarray],
+    rng: np.random.RandomState,
+    formant_bw: float = 150.0,
+    n_harmonics: int = 30,
+) -> np.ndarray:
+    """Source-filter additive synthesis — clean formants, no AM splatter.
+
+    Builds the glottal harmonic series (1..n_harmonics × F0) AND shapes each
+    harmonic's amplitude by Gaussian proximity к each formant (exp(-Δ²/bw²)).
+    Gaussian falls off much faster than Lorentzian (1/(1+Δ²/bw²)) — harmonics
+    более чем 2 bw away from any formant get exp(-4)≈0.02 amplitude, so the
+    spectrum actually GAPS between formants instead of carrying a broadband
+    Lorentzian skirt. Match к human-speech formants which have sharp peaks
+    + visible silence в the inter-formant valleys (see compare_human_synth.png).
+
+    formants_dynamic: list of (n,)-shape arrays — F1(t), F2(t), F3(t). Time-
+    varying so vowel formants can glide к neighbour-consonant loci.
+    """
+    t = np.arange(n) / SR
+    drift = F0_JITTER * (
+        np.sin(2 * np.pi * (4 + rng.rand() * 3) * t + rng.rand() * 6.28)
+        + 0.5 * np.sin(2 * np.pi * (1 + rng.rand() * 2) * t + rng.rand() * 6.28)
+    )
+    f0_t = f0 * (1.0 + drift)
+    phase_fund = 2 * np.pi * np.cumsum(f0_t) / SR
+    out = np.zeros(n)
+    for k in range(1, n_harmonics + 1):
+        h_freq_t = f0_t * k                    # k-th harmonic instantaneous freq
+        if h_freq_t.mean() > SR * 0.45:        # over Nyquist — skip
+            break
+        amp_t = np.zeros(n)
+        for F_t in formants_dynamic:
+            amp_t += np.exp(-((h_freq_t - F_t) / formant_bw) ** 2)
+        amp_t *= 1.0 / k                       # spectral tilt — lower harmonics louder
+        out += amp_t * np.sin(k * phase_fund)
     shimmer = 1.0 + 0.03 * np.sin(2 * np.pi * (3 + rng.rand() * 2) * t)
     return (out / 3.0) * shimmer
 
@@ -297,21 +345,27 @@ def _render_phoneme(
     if kind == "V":
         dur = VOWEL_DUR + (STRESSED_BONUS if stressed else 0.0)
         n = int(dur * SR)
-        src = _voiced_source(n, F0_BASE, rng)
-        # Formant trajectories — glide IN from prev consonant locus, hold,
-        # glide OUT to next consonant locus. Each formant treated independently.
         prev1, prev2, prev3 = prev_locus if prev_locus else (None, None, None)
         next1, next2, next3 = next_locus if next_locus else (None, None, None)
         f1_t = _glide_trajectory(F1, n, prev1, next1)
         f2_t = _glide_trajectory(F2, n, prev2, next2)
         f3_t = _glide_trajectory(F3, n, prev3, next3)
-        wave = _formant_filter_dynamic(src, [f1_t, f2_t, f3_t], rng) * voicing
+        # Source-filter additive (clean formants, no AM sidebands).
+        wave = _render_voiced_with_formants(
+            n, F0_BASE, [f1_t, f2_t, f3_t], rng,
+        ) * voicing
         wave *= _envelope(n, 0.025, 0.035)
 
     elif kind == "N":
         n = int(VOWEL_DUR * 0.8 * SR)
-        src = _voiced_source(n, F0_BASE, rng) * 0.6
-        wave = _formant_filter(src, (F1, F2, F3), rng) * voicing
+        # Nasals / liquids — same source-filter path as vowels (voiced + formant
+        # resonance), но без coarticulation glides — formants static.
+        f1_t = np.full(n, F1)
+        f2_t = np.full(n, F2)
+        f3_t = np.full(n, F3)
+        wave = _render_voiced_with_formants(
+            n, F0_BASE, [f1_t, f2_t, f3_t], rng,
+        ) * voicing * 0.7
         wave *= _envelope(n, 0.020, 0.025)
 
     elif kind == "F":
