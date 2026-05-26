@@ -228,6 +228,20 @@ def _render_phoneme(
     return wave.astype(np.float32)
 
 
+def _render_palatal_glide(rng: np.random.RandomState) -> np.ndarray:
+    """Brief Y-glide (~25 ms) — the «й» transition that gives Russian soft
+    consonants their perceptual signature when followed by a vowel («пять»
+    ≈ п-й-ать). The ear hears this glide more than the consonant's own
+    formant shift; without it palatalization stays inaudible behind the
+    longer vowel that follows."""
+    n = int(0.025 * SR)
+    src = _voiced_source(n, F0_BASE, rng) * 0.7
+    # Palatal formants (high F2): F1=250 (close), F2=2300 (palatal), F3=3000
+    wave = _formant_filter(src, (250.0, 2300.0, 3000.0), rng) * 0.85
+    wave *= _envelope(n, 0.004, 0.010)
+    return wave.astype(np.float32)
+
+
 def _crossfade_concat(chunks: list[np.ndarray]) -> np.ndarray:
     """Concatenate with raised-cosine crossfade — eliminates click artefacts."""
     if not chunks:
@@ -290,6 +304,17 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
         chunks.append(
             _render_phoneme(sym, is_vowel and next_stressed, rng, palatalized)
         )
+        # After a palatalized CONSONANT that's followed by a vowel, insert a
+        # brief Y-glide — that's where the ear actually picks up «soft»
+        # (formant transition into the vowel, not the consonant alone).
+        if palatalized and not is_vowel:
+            j = i
+            while j < len(ipa) and ipa[j] in SKIP | {PALATAL, STRESS}:
+                j += 1
+            if j < len(ipa):
+                next_sym = ipa[j:j + 2] if ipa[j:j + 2] in FORMANTS else ipa[j]
+                if FORMANTS.get(next_sym, ("",))[0] == "V":
+                    chunks.append(_render_palatal_glide(rng))
         if is_vowel:
             next_stressed = False
     if not chunks:
