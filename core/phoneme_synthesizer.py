@@ -39,6 +39,10 @@ STOP_CLOSURE = 0.022      # closure noticeable but doesn't fatten short words
 STOP_BURST = 0.050
 STOP_RELEASE_TAIL = 0.035
 TRAILING_SILENCE = 0.055
+WORD_GAP = 0.090          # silence inserted between IPA words (espeak's space).
+                          # Without it final stops of one word collide with the
+                          # initial cons of the next — Igor heard a click
+                          # between «привет» and «как».
 CROSSFADE = 0.035         # raised-cosine fade between adjacent phonemes.
                           # 45 ms was tried and made short words feel rushed —
                           # too much of each phoneme dissolved into its
@@ -448,7 +452,11 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
     rng = np.random.RandomState(int(seed))
     # Pass 1 — parse IPA into a list of phoneme tuples so we can look at
     # neighbours when rendering vowels (formant glides need both sides).
-    parsed: list[tuple[str, bool, bool, str]] = []  # (sym, palatalized, stressed, kind)
+    # Word boundaries (whitespace in IPA) become a special "_WORD_GAP" marker so
+    # pass 2 can insert silence between words — без этого final stop of one
+    # word and initial cons of the next collide and the burst boundary clicks.
+    WORD_GAP_MARK = "_WORD_GAP"
+    parsed: list[tuple[str, bool, bool, str]] = []
     next_stressed = False
     i = 0
     while i < len(ipa):
@@ -460,7 +468,12 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
         if ch == PALATAL:
             i += 1
             continue
-        if ch in SKIP or ch.isspace():
+        if ch.isspace():
+            if parsed and parsed[-1][0] != WORD_GAP_MARK:
+                parsed.append((WORD_GAP_MARK, False, False, ""))
+            i += 1
+            continue
+        if ch in SKIP:
             i += 1
             continue
         sym: Optional[str] = None
@@ -486,6 +499,10 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
     chunks: list[np.ndarray] = []
     last_was_vowel = False
     for idx, (sym, palatalized, stressed, kind) in enumerate(parsed):
+        if sym == WORD_GAP_MARK:
+            chunks.append(np.zeros(int(WORD_GAP * SR), dtype=np.float32))
+            last_was_vowel = False
+            continue
         is_vowel = kind == "V"
         # Locate prev/next CONSONANT neighbour for vowel glides
         prev_locus = None
