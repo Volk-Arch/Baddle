@@ -1169,15 +1169,15 @@
         <div class="modal-backdrop" data-settings-close></div>
         <div class="modal-card">
           <div class="modal-header">
-            <h2>Аудио каналы</h2>
+            <h2>Голос substrate</h2>
             <button class="icon-btn" data-settings-close title="Close">✕</button>
           </div>
           <div class="settings-section">
             <div class="header-meta header-meta-inline">
-              <button id="audio-toggle" class="icon-btn audio-btn" title="Услышать substrate (Web Audio)">
-                <span id="audio-icon" class="audio-icon">🔇</span>
+              <button id="audio-toggle" class="icon-btn audio-btn is-on" title="Substrate говорит на каждый ответ (формантный синтез)">
+                <span id="audio-icon" class="audio-icon">🔊</span>
               </button>
-              <input id="audio-volume" type="range" min="0" max="100" value="20" class="audio-volume" title="Master громкость" />
+              <input id="audio-volume" type="range" min="0" max="100" value="70" class="audio-volume" title="Громкость голоса substrate" />
               <button id="mic-toggle" class="icon-btn mic-btn" title="Передать звук микрофона substrate">
                 <span id="mic-icon" class="mic-icon">🎙</span>
                 <span id="mic-vu" class="mic-vu" hidden></span>
@@ -1185,14 +1185,6 @@
               <button id="wave-only-toggle" class="icon-btn wave-only-btn" title="Волновой режим: substrate отвечает только resonance retrieval, без LLM">
                 <span class="wave-only-icon">🌊</span>
               </button>
-            </div>
-          </div>
-          <div class="settings-section">
-            <h3>Микшер</h3>
-            <div id="audio-mixer-inline" class="audio-mixer-inline">
-              <div class="mixer-row"><span class="mixer-label">гул</span><input id="audio-ch-voices" type="range" min="0" max="100" value="45" /></div>
-              <div class="mixer-row"><span class="mixer-label">голос</span><input id="audio-ch-events" type="range" min="0" max="100" value="85" /></div>
-              <div class="mixer-row"><span class="mixer-label">дыхание</span><input id="audio-ch-breath" type="range" min="0" max="100" value="50" /></div>
             </div>
           </div>
         </div>

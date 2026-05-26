@@ -1068,15 +1068,15 @@ function renderResponse(text, nodeId, waveOnly, items) {
 
 // Substrate's own voice — POST text → /api/voice/say returns WAV, play it.
 // Cached blob URL per text so repeats don't re-synthesise (matches the
-// PhoneticTextAdapter cache on the server side). Volume from the voices
-// mixer slider; globally muted when audio-toggle says off.
+// PhoneticTextAdapter cache on the server side). Volume from the master
+// audio-volume slider; globally muted when audio-toggle isn't is-on.
 const _voiceCache = new Map();
 const _voiceCacheMax = 64;
 async function playSubstrateVoice(text) {
   const audioBtn = document.getElementById('audio-toggle');
-  if (audioBtn && audioBtn.getAttribute('aria-pressed') === 'false') return;
-  const voicesSlider = document.getElementById('audio-ch-voices');
-  const gain = voicesSlider ? (+voicesSlider.value / 100) : 0.85;
+  if (audioBtn && !audioBtn.classList.contains('is-on')) return;
+  const volSlider = document.getElementById('audio-volume');
+  const gain = volSlider ? (+volSlider.value / 100) : 0.7;
   if (gain <= 0) return;
   let url = _voiceCache.get(text);
   if (!url) {
@@ -6247,58 +6247,31 @@ if (saveSoulBtn) saveSoulBtn.addEventListener('click', saveSoul);
 // ── Audio toggle + volume ────────────────────────────────────────────────
 
 async function toggleAudio() {
-  const audio = window.__baddleAudio;
   const btn = document.getElementById('audio-toggle');
   const icon = document.getElementById('audio-icon');
-  if (!audio || !btn) return;
-  if (!audio.isAvailable()) {
-    btn.title = 'Web Audio не поддерживается в этом браузере';
-    return;
-  }
-  if (audio.running) {
-    await audio.stop();
-    icon.textContent = '🔇';
+  if (!btn) return;
+  // The toggle now controls SUBSTRATE'S VOICE (formant synth playback via
+  // playSubstrateVoice). The legacy __baddleAudio ambient/mixer is gone —
+  // user wanted only the voice. is-on class is the source of truth that
+  // playSubstrateVoice reads.
+  if (btn.classList.contains('is-on')) {
     btn.classList.remove('is-on');
-    btn.title = 'Услышать substrate';
+    if (icon) icon.textContent = '🔇';
+    btn.title = 'Включить голос substrate';
   } else {
-    await audio.start();
-    icon.textContent = '🔊';
     btn.classList.add('is-on');
-    btn.title = 'Substrate звучит — клик чтобы заглушить';
-    // Real-time echo больше не auto-wires — пользователь выбирает 🔁 или 🪞.
-    // Kick off immediately — don't wait for next poll cycle
-    try {
-      const cr = await (await fetch('/api/cortical/snapshot')).json();
-      audio.updateCortical(cr);
-      const st = await (await fetch('/api/state')).json();
-      audio.updateState(st);
-    } catch (e) { /* polls will catch up */ }
+    if (icon) icon.textContent = '🔊';
+    btn.title = 'Substrate говорит на каждый ответ';
   }
 }
 
 const audioBtn = document.getElementById('audio-toggle');
 if (audioBtn) audioBtn.addEventListener('click', toggleAudio);
 
-const audioVol = document.getElementById('audio-volume');
-if (audioVol) {
-  audioVol.addEventListener('input', (e) => {
-    const v = +e.target.value / 100;
-    if (window.__baddleAudio) window.__baddleAudio.setVolume(v);
-  });
-}
-
-// Mixer popover: per-channel gains (voices / events / breath)
-function _bindMixerChannel(id, channel) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.addEventListener('input', (e) => {
-    const v = +e.target.value / 100;
-    if (window.__baddleAudio) window.__baddleAudio.setChannelVolume(channel, v);
-  });
-}
-_bindMixerChannel('audio-ch-voices', 'voices');
-_bindMixerChannel('audio-ch-events', 'events');
-_bindMixerChannel('audio-ch-breath', 'breath');
+// audio-volume slider value is read live by playSubstrateVoice — no binding
+// needed here. The legacy mixer (audio-ch-voices/events/breath) was removed
+// from the UI; ambient/event sounds are gone, only the substrate's own
+// voice (via /api/voice/say) remains.
 
 // Audio mixer toggle removed — sliders теперь live inline в Settings
 // modal под секцией «Аудио каналы». `_bindMixerChannel` calls above
