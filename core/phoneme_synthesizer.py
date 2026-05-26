@@ -379,14 +379,15 @@ def _render_phoneme(
         c = int(STOP_CLOSURE * SR)
         b = int(STOP_BURST * SR)
         closure = np.zeros(c)
-        burst = _noise_band(b, F1 * 0.5, F1 * 2.5, rng) * 1.0
-        # Slower decay (b * 0.9 vs old 0.5) — burst doesn't snap к zero,
-        # carries the place-of-articulation cue for longer; voiced stops also
-        # get a longer voicing tail.
+        # Burst noise was 1.0 amplitude with 1 ms attack — that fast onset on
+        # broadband high-freq noise sounded like a digital tick. Smoother
+        # attack (5 ms) + lower peak (0.7) — burst still audible but doesn't
+        # «цокает» on top of the formant-bearing vowel.
+        burst = _noise_band(b, F1 * 0.5, F1 * 2.5, rng) * 0.7
         burst *= np.exp(-np.arange(b) / (b * 0.9))
         if voicing > 0:
-            burst += _voiced_source(b, F0_BASE, rng) * voicing * 0.5
-        burst *= _envelope(b, 0.001, STOP_RELEASE_TAIL)
+            burst += _voiced_source(b, F0_BASE, rng) * voicing * 0.35
+        burst *= _envelope(b, 0.005, STOP_RELEASE_TAIL)
         wave = np.concatenate([closure, burst])
     else:
         wave = np.zeros(int(0.005 * SR))
@@ -400,14 +401,13 @@ def _render_palatal_glide(rng: np.random.RandomState) -> np.ndarray:
     ≈ п-й-ать). The ear hears this glide more than the consonant's own
     formant shift.
 
-    Length is generous on purpose: two 15 ms crossfades (with the preceding
-    consonant + the following vowel) eat 30 ms; the audible glide is what
-    remains. At 55 ms ≈ 25 ms of clean palatal colour survives, which is
-    enough for Russian ears to register «soft»."""
+    Uses the same source-filter additive path as vowels (clean formants,
+    no AM splatter) — earlier version still called the legacy _formant_filter
+    which was contributing к the «цокания» Igor reported."""
     n = int(0.055 * SR)
-    src = _voiced_source(n, F0_BASE, rng) * 0.9
     # Palatal formants (high F2): F1=250 (close), F2=2300 (palatal), F3=3000
-    wave = _formant_filter(src, (250.0, 2300.0, 3000.0), rng) * 1.05
+    formants = [np.full(n, 250.0), np.full(n, 2300.0), np.full(n, 3000.0)]
+    wave = _render_voiced_with_formants(n, F0_BASE, formants, rng) * 0.9
     wave *= _envelope(n, 0.008, 0.018)
     return wave.astype(np.float32)
 
