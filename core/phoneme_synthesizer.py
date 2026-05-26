@@ -85,8 +85,8 @@ FORMANTS: dict[str, tuple[str, float, float, float, float]] = {
     # Fricatives
     "f":  ("F", 2000, 3500, 5500, 0.0),
     "v":  ("F", 1500, 3000, 5000, 0.7),
-    "s":  ("F", 5000, 7000, 8000, 0.0),
-    "z":  ("F", 4500, 6500, 7500, 0.7),
+    "s":  ("F", 4500, 5500, 6500, 0.0),   # lowered от 5/7/8 — real /s/ peaks
+    "z":  ("F", 4000, 5000, 6000, 0.7),   # ~5 kHz, not 7; also survives lowpass
     "ʃ":  ("F", 2500, 3500, 4500, 0.0),
     "ʒ":  ("F", 2500, 3500, 4500, 0.7),
     "x":  ("F", 1500, 2500, 4000, 0.0),
@@ -218,15 +218,20 @@ def _render_voiced_with_formants(
     )
     f0_t = f0 * (1.0 + drift)
     phase_fund = 2 * np.pi * np.cumsum(f0_t) / SR
+    # Per-formant weight — modest F2/F3 boost к remove F1 dominance («гулко»)
+    # without making vowels too bright. Aggressive boost (0.8/1.4/1.2) pushed
+    # «а»'s mid band к 0.37 vs human's 0.09 — too much.
+    formant_weights = (1.0, 1.2, 1.1)
     out = np.zeros(n)
     for k in range(1, n_harmonics + 1):
         h_freq_t = f0_t * k                    # k-th harmonic instantaneous freq
         if h_freq_t.mean() > SR * 0.45:        # over Nyquist — skip
             break
         amp_t = np.zeros(n)
-        for F_t in formants_dynamic:
-            amp_t += np.exp(-((h_freq_t - F_t) / formant_bw) ** 2)
-        amp_t *= 1.0 / (k * k)                 # steeper spectral tilt (1/k², not 1/k)
+        for j, F_t in enumerate(formants_dynamic):
+            w = formant_weights[j] if j < len(formant_weights) else 1.0
+            amp_t += w * np.exp(-((h_freq_t - F_t) / formant_bw) ** 2)
+        amp_t *= 1.0 / (k * k)                 # spectral tilt (1/k², voice-like)
         out += amp_t * np.sin(k * phase_fund)
     shimmer = 1.0 + 0.03 * np.sin(2 * np.pi * (3 + rng.rand() * 2) * t)
     out = out * shimmer
@@ -381,11 +386,6 @@ def _render_phoneme(
 
     elif kind == "F":
         n = int(CONS_DUR * SR)
-        # Fricative noise was loud (0.4) and uncapped, generating sample-к-
-        # sample diffs ~1.9 в /vʲ/ alone — that was the «цифровые вставки»
-        # Igor heard inside «привет» on the v consonant. Halved amplitude
-        # and added the same kind of post-cap stops have (0.45 vs vowels'
-        # ~1.0). Fricative still audible — just doesn't slap above the speech.
         wave = _noise_band(n, (F1 + F2) * 0.4, (F2 + F3) * 0.6, rng) * 0.2
         if voicing > 0:
             wave += _voiced_source(n, F0_BASE, rng) * voicing * 0.25
@@ -393,19 +393,19 @@ def _render_phoneme(
         peak = float(np.max(np.abs(wave))) + 1e-9
         if peak > 0.45:
             wave = wave * (0.45 / peak)
+        # Per-chunk lowpass at 8 kHz — preserves /s/, /ʃ/ shipping (4-8 kHz)
+        # while still killing near-Nyquist. The global lowpass downstream is
+        # too aggressive for fricatives (compare3.py: /s/ band 5-8 kHz was
+        # being CUT by the 4.5 kHz global filter, leaving silence).
+        from scipy.signal import butter, filtfilt
+        if len(wave) > 32:
+            bf, af = butter(4, 8000.0 / (SR / 2.0), btype="low")
+            wave = filtfilt(bf, af, wave.astype(np.float64)).astype(np.float32)
 
     elif kind == "S":
         c = int(STOP_CLOSURE * SR)
         b = int(STOP_BURST * SR)
         closure = np.zeros(c)
-        # Stop burst is intrinsically a noise transient — adjacent-sample
-        # diffs are large по definition (noise has no smoothness). In a
-        # real human voice the burst is BRIEF и QUIET against the vowels;
-        # mine was loud (0.7 amplitude, cap 1.8) which made sample-к-sample
-        # steps stand out — Igor heard those as the «цифровые вставки» що
-        # remained after other fixes. Drop burst к 0.3 amplitude and cap к
-        # 0.6 (vs vowels ~1.5). The burst is still audible as a release —
-        # just не как a click on top of the speech.
         burst = _noise_band(b, F1 * 0.5, F1 * 2.5, rng) * 0.3
         burst *= np.exp(-np.arange(b) / (b * 0.9))
         if voicing > 0:
@@ -415,6 +415,13 @@ def _render_phoneme(
         peak = float(np.max(np.abs(wave))) + 1e-9
         if peak > 0.6:
             wave = wave * (0.6 / peak)
+        # Per-chunk anti-alias — burst noise can extend к 8 kHz для high-F1
+        # stops. 6 kHz cutoff kills the near-Nyquist part causing sample-к-
+        # sample clicks (compare3.py: «па та ка» step 0.4-0.6 mostly от bursts).
+        from scipy.signal import butter, filtfilt
+        if len(wave) > 32:
+            bf, af = butter(4, 6000.0 / (SR / 2.0), btype="low")
+            wave = filtfilt(bf, af, wave.astype(np.float64)).astype(np.float32)
     else:
         wave = np.zeros(int(0.005 * SR))
 
@@ -552,25 +559,16 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
     if not chunks:
         return np.zeros(int(0.05 * SR), dtype=np.float32)
     out = _crossfade_concat(chunks)
-    # Anti-alias low-pass — formant glides + wideband stop bursts produce
-    # per-sample swings approaching Nyquist. Speech intelligibility lives
-    # below 4 kHz (telephone band); 4.5 kHz cutoff с order-6 Butterworth
-    # gives a steep enough rolloff (~36 dB/oct) to actually kill the high-
-    # frequency content. 6 kHz @ order 4 wasn't enough — sample steps stayed
-    # at 2 после filtering.
+    # Final anti-alias 5.5 kHz lowpass + per-chunk filters в the fricative
+    # / stop branches together. /s/ band was moved lower (4-7 kHz) so it
+    # survives the 5.5 kHz cutoff while still sitting above /ʃ/.
     from scipy.signal import butter, filtfilt
-    b, a = butter(6, 4500.0 / (SR / 2.0), btype="low")
+    b, a = butter(6, 5500.0 / (SR / 2.0), btype="low")
     out = filtfilt(b, a, out.astype(np.float64)).astype(np.float32)
-    # Final peak cap — filtfilt + harmonic sum + crossfade can each contribute
-    # к momentary overshoots above the per-chunk caps. find_clicks.py showed
-    # sample steps 3.3 raw in «привет» — signal swinging ±2.8 в a few samples,
-    # which after global normalize-к-peak becomes the loudest event in the
-    # WAV and the ear hears it as a click («цифровые вставки»). Soft-clip at
-    # 1.2 (tanh-style smoothing) brings rogue peaks back к the chunk-cap
-    # range без adding new sharp transitions.
+    # Soft-clip к catch crossfade overshoots без sharp transitions.
     cap = 1.2
     out = np.tanh(out / cap) * cap
-    # Trailing silence — gives the brain a natural «end of utterance» cue.
+    # Trailing silence — natural «end of utterance» cue.
     tail = np.zeros(int(TRAILING_SILENCE * SR), dtype=np.float32)
     return np.concatenate([out, tail])
 
