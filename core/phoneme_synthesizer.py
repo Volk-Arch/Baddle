@@ -536,10 +536,17 @@ def ipa_to_audio(ipa: str, seed: int = 7) -> np.ndarray:
     if not chunks:
         return np.zeros(int(0.05 * SR), dtype=np.float32)
     out = _crossfade_concat(chunks)
-    # Trailing silence — without this, even a smoothly enveloped final stop
-    # ends in <3 ms of audible signal followed by zero, which the ear hears
-    # as a digital cutoff. ~50 ms of silence lets the brain register the
-    # end naturally (Igor's «цифровой обрыв»).
+    # Anti-alias low-pass — formant glides and the wideband stop bursts can
+    # produce per-sample swings approaching Nyquist (find_clicks.py showed
+    # sample steps up к 1.0 in the [-1,1] range — signal flipping full swing
+    # in one sample, registered к the ear as «цифровые вставки»). Speech
+    # information lives below 5 kHz; a 6 kHz Butterworth low-pass kills
+    # near-Nyquist content while leaving all formants intact.
+    from scipy.signal import butter, filtfilt
+    b, a = butter(4, 6000.0 / (SR / 2.0), btype="low")
+    out = filtfilt(b, a, out.astype(np.float64)).astype(np.float32)
+    # Trailing silence — gives the brain a natural «end of utterance» cue
+    # instead of the digital cutoff Igor heard on stop-final words.
     tail = np.zeros(int(TRAILING_SILENCE * SR), dtype=np.float32)
     return np.concatenate([out, tail])
 
