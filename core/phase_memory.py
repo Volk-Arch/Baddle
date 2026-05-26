@@ -22,6 +22,13 @@ from typing import Any
 import numpy as np
 
 
+# Adaptive threshold constants. Structural — `mean + 2σ` is the canonical
+# outlier criterion (≈97.5% below in a Gaussian); below 10 samples the
+# statistics are too noisy к trust, so the adaptive raise gates on size.
+_ADAPTIVE_MIN_SAMPLES: int = 10
+_ADAPTIVE_SIGMA_K: float = 2.0
+
+
 @dataclass
 class PhaseSnapshot:
     """One stored phase pattern + temporal + contextual metadata."""
@@ -199,16 +206,28 @@ class PhaseMemory:
         min_similarity: float = 0.7,
         min_age_seconds: float | None = None,
         now: float | None = None,
+        adaptive: bool = True,
+        replay_boost: float = 0.1,
     ) -> list[tuple[int, float, PhaseSnapshot]]:
         """V1 circular-similarity retrieval. Returns sorted (idx, sim, snap) desc.
 
         Args:
-            query_phases: current phase vector
-            top_k: max results
-            min_similarity: cutoff (V1 circular_similarity range [0, 1])
-            min_age_seconds: skip snapshots newer than this (avoid recalling
-                «just now»)
-            now: timestamp для age filter
+            query_phases: current phase vector.
+            top_k: max results.
+            min_similarity: hard floor (V1 circular_similarity range [0, 1]).
+                When `adaptive=True`, the effective cutoff is
+                `max(min_similarity, mean+2σ over candidates)`, so this is
+                the floor — adaptive can only raise it.
+            min_age_seconds: skip snapshots newer than this.
+            now: timestamp для age filter.
+            adaptive: when True (default), raise the cutoff above the
+                distribution's own background noise via the canonical
+                outlier criterion (mean+2σ). Disable for tests / probes
+                that want raw similarity ranking.
+            replay_boost: weight bump applied к each returned snapshot —
+                Hebbian replay: a recalled memory strengthens. Frequently
+                retrieved snapshots survive eviction; never-recalled fade.
+                Set 0.0 to disable.
         """
         if not self._snapshots:
             return []
@@ -216,19 +235,47 @@ class PhaseMemory:
         if q.size == 0:
             return []
 
-        results: list[tuple[int, float, PhaseSnapshot]] = []
+        # Pass 1 — score every shape-matching candidate (no similarity filter
+        # yet — adaptive threshold needs the full distribution).
+        candidates: list[tuple[int, float, PhaseSnapshot]] = []
         for idx, snap in enumerate(self._snapshots):
             if min_age_seconds is not None and now is not None:
                 if now - snap.ts < min_age_seconds:
                     continue
-            s = snap.phases
-            if s.shape != q.shape:
+            if snap.phases.shape != q.shape:
                 continue
-            sim = circular_similarity(q, s)
-            if sim >= min_similarity:
-                results.append((idx, sim, snap))
-        results.sort(key=lambda x: x[1], reverse=True)
-        return results[:top_k]
+            sim = circular_similarity(q, snap.phases)
+            candidates.append((idx, sim, snap))
+
+        if not candidates:
+            return []
+
+        # Adaptive floor — outlier criterion on the candidates' own
+        # distribution. With ≥10 samples (statistical significance), the
+        # cutoff rises к where the resonant outliers sit; sharp resonance
+        # tightens the filter, broad noise → falls back to min_similarity.
+        effective_min = float(min_similarity)
+        if adaptive and len(candidates) >= _ADAPTIVE_MIN_SAMPLES:
+            sims = np.array([c[1] for c in candidates], dtype=float)
+            effective_min = max(
+                effective_min,
+                float(sims.mean() + _ADAPTIVE_SIGMA_K * sims.std()),
+            )
+
+        hits = [(i, s, snap) for (i, s, snap) in candidates
+                if s >= effective_min]
+        hits.sort(key=lambda x: x[1], reverse=True)
+        hits = hits[:top_k]
+
+        # Hebbian replay — a recall strengthens the recalled snapshot.
+        # Weight feeds eviction (lowest evicted first): retrieved memories
+        # accumulate weight relative к stale-and-forgotten ones, mirroring
+        # consolidation-by-use в biological hippocampus.
+        if replay_boost > 0.0:
+            for _, _, snap in hits:
+                snap.weight += float(replay_boost)
+
+        return hits
 
     def clear(self) -> None:
         self._snapshots.clear()
