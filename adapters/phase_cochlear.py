@@ -127,9 +127,35 @@ class CochlearPhaseAdapter:
         return out
 
     def encode(self, audio: Optional[np.ndarray]) -> np.ndarray:
-        """Returns (n_channels,) phases ∈ [0, 2π). AudioPhaseAdapter parity."""
+        """Returns (n_channels,) phases ∈ [0, 2π). AudioPhaseAdapter parity.
+
+        Maps per-channel envelope ENERGY (not Hilbert circular-mean phase) to
+        phase via tanh on the channel's deviation from the bank's mean. This
+        is the AudioPhaseAdapter convention (feature → tanh → phase) — same
+        kind of channel produces same phase, distinct activations produce
+        distinct phases, and silent signal collapses к the zero-vector.
+
+        Why not Hilbert mean phase: on short signals (~300 ms) low-freq
+        channels integrate too few carrier cycles for a meaningful circular
+        mean — they saturate near π regardless of input. Cortical input wants
+        DISCRIMINATING phases, not the instantaneous phase of the analytic
+        signal. encode_complex() retains the analytic form for callers that
+        want envelope-weighted similarity metrics (measurement, retrieval).
+        """
         c = self.encode_complex(audio)
-        return np.angle(c) % (2 * np.pi)
+        if not np.any(np.abs(c) > 1e-9):
+            return np.zeros(self.n_channels)
+        env = np.abs(c)
+        env_mean = float(env.mean())
+        if env_mean < 1e-9:
+            return np.zeros(self.n_channels)
+        # Z-score-ish: each channel's deviation from the signal's mean energy,
+        # squashed by tanh. Scale 2.0 chosen so a 2× louder-than-mean channel
+        # sits near +1 (i.e. phase ≈ 2π); a half-mean channel near −1 (phase ≈ 0).
+        rel = env / env_mean - 1.0
+        squashed = np.tanh(2.0 * rel)
+        phases = (squashed + 1.0) * np.pi
+        return phases % (2 * np.pi)
 
     def encode_complex_framed(
         self,
