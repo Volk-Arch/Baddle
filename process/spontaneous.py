@@ -1,13 +1,18 @@
 """Spontaneous emission — V1 generator.spontaneous() porteр.
 
-Surface a past pattern when current phase config matches it as a
-z-score outlier above the rest of memory. Anti-duplicate gate prevents
-re-firing same emission on consecutive ticks while phase config stable.
+Surface a past pattern when current felt-state matches a stored snapshot as a
+z-score outlier above the rest of memory. Anti-duplicate gate prevents re-firing
+same emission on consecutive ticks while state stable.
 
-«Wave engine думает о…» — content surfaces сама когда current state
-resonates с specific memory.
+«Wave engine думает о…» — content surfaces сама когда current state resonates
+с specific memory. DMN-like mood-congruent autonomous recall: substrate в
+idle reaches for memories STAMPED with a similar felt moment (Bower's mood-
+congruent recall).
 
-См. v1/src/wave_engine/generator.py spontaneous (lines 121-166).
+Query — `_state_phase_signature` (5-d body⊕affect) против `snap.context
+['state_phases']`. Same pattern as `state_resonant_memories` (search_memory.py),
+different sink: this fires as emission stream on z-score outlier, state_resonant
+is an explicit pull. См. v1/src/wave_engine/generator.py spontaneous (lines 121-166).
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ from typing import Optional
 
 import numpy as np
 
+from core.phase_memory import phase_proximity
 from core.suppression_posterior import NEAR_SATURATED
 
 
@@ -25,6 +31,12 @@ SPONTANEOUS_Z_THRESHOLD = 2.0   # 2σ outlier — universal stats convention
 SPONTANEOUS_DUP_THRESHOLD = NEAR_SATURATED  # ≈ 0.95 «near-duplicate» gate
 SPONTANEOUS_MIN_AGE_SECONDS = 2.0  # skip «just-arrived» entries (domain)
 
+# State signature weights — affect (valence/arousal) drives mood-congruent
+# recall more strongly than body rhythm; same convention как state_resonant_
+# memories (search_memory.py:103). 5-d shape from _state_phase_signature:
+# body[0..3] + affect[2].
+_STATE_WEIGHTS = np.array([1.0, 1.0, 1.0, 2.0, 2.0])
+
 
 def spontaneous_recall(
     runtime,
@@ -33,16 +45,19 @@ def spontaneous_recall(
     min_age_seconds: float = SPONTANEOUS_MIN_AGE_SECONDS,
     exclude_sources: Optional[set] = None,
 ) -> Optional[dict]:
-    """Returns z-score outlier text-bound memory entry OR None.
+    """Returns z-score outlier state-stamped memory entry OR None.
 
-    Pipeline (V1 generator.spontaneous):
-      1. Build current phase probe (body + timewaves)
-      2. Retrieve all text-bound entries past min_age
+    Pipeline:
+      1. Build state query from `_state_phase_signature` (5-d body⊕affect).
+      2. Score every text+state-stamped snapshot via `phase_proximity` — same
+         metric the explicit `state_resonant_memories` retrieval uses.
       3. Filter out exclude_sources (default {'voice'} — substrate doesn't
-         echo own voice frames, only meaningful text emerges spontaneously)
-      4. Anti-duplicate: skip if current ≈ last emission signature
-      5. Z-score: top_sim - rest_mean / rest_std > threshold
-      6. Mark signature, return {text, sim, z, age, source}
+         echo own voice frames; only meaningful text emerges spontaneously).
+      4. Anti-duplicate: skip if current state ≈ last emission signature.
+      5. Z-score: (top - rest_mean) / rest_std > threshold — emission fires
+         only когда ONE memory резонирует резко sharper than the rest. No
+         outlier → silence (idle), не lazy top-1 emission.
+      6. Mark signature, return {text, proximity, z, age, source}.
     """
     if exclude_sources is None:
         exclude_sources = {"voice"}
@@ -50,45 +65,56 @@ def spontaneous_recall(
     if len(memory) < SPONTANEOUS_MIN_MEMORY:
         return None
 
-    # Query от substrate's current semantic context — cortical_text slot
-    # [0,8). 8-d encoding matches stored text-bound entries (post-restructure).
-    cortical = getattr(runtime, "_cortical_channels", None)
-    if cortical is None or cortical.shape[0] < 8:
+    # State-phase query — substrate's «как мне сейчас». DMN-like recall reaches
+    # для memories stamped с a similar felt moment.
+    try:
+        query = np.asarray(runtime._state_phase_signature(), dtype=float)
+    except Exception:
         return None
-    query = np.asarray(cortical[0:8], dtype=float) % (2 * np.pi)
-    # No context yet — zero slot means no text input has happened
-    if float(np.abs(query).sum()) < 0.01:
+    if query.size == 0:
         return None
+
     now = runtime.loop.ts
 
-    # Anti-duplicate: same query как last emission → skip
+    # Anti-duplicate: same state как last emission → skip (substrate's mood
+    # hasn't moved, no new emission). Compared в state-space, not phase-space.
     last_sig = getattr(runtime, "_spontaneous_last_signature", None)
     if last_sig is not None and last_sig.shape == query.shape:
-        from core.phase_memory import circular_similarity
-        if circular_similarity(query, last_sig) > duplicate_threshold:
+        # phase_proximity ∈ [-1,1]; threshold convention близко с circular_sim.
+        if float(phase_proximity(query, last_sig, weights=_STATE_WEIGHTS)) \
+                > duplicate_threshold:
             return None
 
-    results = memory.retrieve(
-        query, top_k=len(memory), min_similarity=0.0,
-        min_age_seconds=min_age_seconds, now=now,
-    )
-    # Filter к text-bound entries, exclude noisy/echo sources
-    text_matches = [
-        (sim, snap) for _idx, sim, snap in results
-        if snap.context and snap.context.get("text")
-           and snap.context.get("source") not in exclude_sources
-    ]
-    if len(text_matches) < 3:
+    # Score every text-bound state-stamped snapshot. min_age skips «just-
+    # arrived» (don't immediately recall what was just stored).
+    scored: list[tuple[float, "PhaseSnapshot"]] = []
+    for snap in memory._snapshots:
+        ctx = snap.context or {}
+        text = str(ctx.get("text", "")).strip()
+        if not text or ctx.get("source") in exclude_sources:
+            continue
+        sig = ctx.get("state_phases")
+        if not sig:
+            continue
+        sig_arr = np.asarray(sig, dtype=float)
+        if sig_arr.shape != query.shape:
+            continue
+        if min_age_seconds is not None and (now - snap.ts) < min_age_seconds:
+            continue
+        prox = float(phase_proximity(query, sig_arr, weights=_STATE_WEIGHTS))
+        scored.append((prox, snap))
+
+    if len(scored) < 3:
         return None  # need enough rest для statistically meaningful z
 
-    sims = np.array([s for s, _ in text_matches])
-    top_sim, top_snap = text_matches[0]
-    rest = sims[1:]
+    scored.sort(key=lambda x: x[0], reverse=True)
+    top_prox, top_snap = scored[0]
+    rest = np.array([p for p, _ in scored[1:]], dtype=float)
     rest_mean = float(rest.mean())
     rest_std = float(rest.std())
     if rest_std < 1e-6:
         return None  # degenerate distribution — no signal
-    z = (top_sim - rest_mean) / rest_std
+    z = (top_prox - rest_mean) / rest_std
     if z <= z_threshold:
         return None
 
@@ -98,7 +124,7 @@ def spontaneous_recall(
         "text": str(top_snap.context.get("text", ""))[:200],
         "source": str(top_snap.context.get("source", "")),
         "kind": str(top_snap.context.get("kind", "")),
-        "sim": float(top_sim),
+        "sim": float(top_prox),
         "z": float(z),
         "age_seconds": float(max(0.0, now - top_snap.ts)),
     }
