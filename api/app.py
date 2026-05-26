@@ -314,6 +314,11 @@ def api_config():
                 rt.substrate.assertiveness = a
             except (TypeError, ValueError):
                 pass
+        # Persist чтобы выбор пережил рестарт (env-var still overrides at boot).
+        try:
+            rt.persist_runtime_config()
+        except Exception:
+            pass
     return jsonify({
         "api_url": rt.llm_gateway.config.api_url,
         "api_key_set": bool(rt.llm_gateway.config.api_key),

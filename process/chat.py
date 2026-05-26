@@ -263,6 +263,30 @@ def execute(
     except Exception:
         pass
 
+    # RAG cortical input — top-K graph retrievals as stable per-node phases.
+    # Lights up alongside the phonemic pattern so CorticalResonator's STDP can
+    # tie phonemic form к the activation cluster of «which past nodes resonate
+    # with this message». «Кот» and «кошка» retrieve overlapping nodes → over
+    # time both phonemic patterns bind к the same units (form↔concept).
+    # Exclude baddle's own outputs (same as LLM gateway) to avoid self-mimicry.
+    try:
+        from adapters.phase_rag import RAG_DIM, encode_retrieved
+        if rt.graph is not None and rt.text_encoder is not None:
+            query_emb = rt.text_encoder.encode(text)
+            retrieved = rt.graph.retrieve_similar(
+                query_emb,
+                top_k=RAG_DIM,
+                min_similarity=0.4,
+                scope="graph",
+                exclude_types={"baddle_response", "wave_response", "signal"},
+            )
+            rag_phases = encode_retrieved(retrieved, n_channels=RAG_DIM)
+            rt._set_cortical_input_slot(
+                *rt.CORTICAL_RAG_SLOTS, phases=rag_phases,
+            )
+    except Exception:
+        pass
+
     # Compute wave resonance — phase_memory snapshots что отозвались.
     # Same retrieval как LLM context gets. Surface к user explicitly.
     # Structured items carry stored phases — client renders bound text

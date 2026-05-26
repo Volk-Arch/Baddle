@@ -91,7 +91,45 @@ def _default_llm_config() -> LLMConfig:
 # или explicit Runtime(data_path=).
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_DATA_PATH = _REPO_ROOT / "data" / "v2" / "baddle.json"
+# Runtime config — LLM + embedder settings persisted separately от substrate
+# bundle. Config = app settings (which model, which embedder, api_url/key),
+# bundle = substrate's lived state (waves, graph, memory). Distinct domains
+# с distinct lifecycles (config rarely changes, bundle every save_interval).
+# Precedence at boot: ENV var > config file > built-in default.
+_RUNTIME_CONFIG_PATH = _REPO_ROOT / "data" / "v2" / "runtime_config.json"
 BUNDLE_VERSION = "baddle-v2.0"
+
+
+def _load_runtime_config_file() -> dict | None:
+    """Read persisted runtime config от _RUNTIME_CONFIG_PATH.
+
+    Returns the parsed dict, или None если file missing / corrupt / wrong shape.
+    """
+    if not _RUNTIME_CONFIG_PATH.exists():
+        return None
+    try:
+        with _RUNTIME_CONFIG_PATH.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _save_runtime_config_file(data: dict) -> bool:
+    """Atomic JSON write of `data` к _RUNTIME_CONFIG_PATH (tmp + os.replace)."""
+    try:
+        _RUNTIME_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(data, ensure_ascii=False, indent=2)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8",
+            dir=_RUNTIME_CONFIG_PATH.parent, delete=False, suffix=".tmp",
+        ) as tmp:
+            tmp.write(payload)
+            tmp_path = tmp.name
+        os.replace(tmp_path, _RUNTIME_CONFIG_PATH)
+        return True
+    except Exception:
+        return False
 
 # Emitted-event kinds that fold into the daily cold tier (event_compressor) so
 # the own-week overlay has per-day "what baddle lived" counts. The rest of
@@ -305,6 +343,11 @@ class Runtime:
         self._sync_regime_pending: Optional[str] = None
         self._sync_regime_pending_ticks: int = 0
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
+        # Apply persisted runtime config (LLM URL/key/model + embedder choice
+        # + assertiveness) от prior /api/config POSTs. Env-var still wins, so
+        # dev override через BADDLE_* env stays effective for single runs.
+        if llm_config is None:    # explicit llm_config arg = test path, skip
+            self._apply_runtime_config_file()
         self.loop = MainLoop(
             substrate=self.substrate,
             sensor_stream=self.sensor_stream,
@@ -449,14 +492,17 @@ class Runtime:
         # against the embedder directly, not through the cortical input slots.
         from adapters.phase_text_phonemic import PhoneticTextAdapter, PHONEMIC_DIM
         from adapters.phase_cochlear import CochlearPhaseAdapter
+        from adapters.phase_rag import RAG_DIM
         self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)
         self._cortical_audio_adapter = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
-        # Slot allocation:
-        # [0, 21)   phonemic input — text-as-audio + microphone audio share these
+        # Slot allocation (input channels [0, n_input_channels)):
+        # [0, 21)   phonemic — text-as-audio + microphone share these (cochlear)
         # [21, 24)  body broadcast — body[3] (breath/hr/typing) → cortex
-        # [24, 27)  time channels (circadian/ultradian/infradian) — auto-filled
+        # [24, 28)  RAG — top-K graph retrieval node phases (stable hash)
+        # [28, 31)  time (circadian/ultradian/infradian) — auto-filled каждый tick
         self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)
         self.CORTICAL_BODY_SLOTS = (PHONEMIC_DIM, PHONEMIC_DIM + 3)
+        self.CORTICAL_RAG_SLOTS = (PHONEMIC_DIM + 3, PHONEMIC_DIM + 3 + RAG_DIM)
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic
@@ -801,6 +847,92 @@ class Runtime:
         """Stop save daemon — delegates к `api.daemons.stop_auto_save`."""
         from api.daemons import stop_auto_save
         stop_auto_save(self)
+
+    # ── Runtime config persistence (LLM + embedder + assertiveness) ──────
+
+    def _runtime_config_snapshot(self) -> dict:
+        """Current LLM + embedder state → serializable dict (app settings only).
+
+        Substrate state (assertiveness, etc.) lives в the bundle через
+        Substrate.to_dict — not duplicated here, чтобы избежать конфликта
+        bundle ↔ runtime_config при разном содержимом.
+        """
+        from adapters.text import APIEmbedder, CharTextEncoder
+        return {
+            "llm": {
+                "api_url": self.llm_gateway.config.api_url,
+                "api_key": self.llm_gateway.config.api_key,
+                "model": self.llm_gateway.config.model,
+                "max_tokens": int(self.llm_gateway.config.max_tokens),
+            },
+            "embedder": {
+                "backend": (
+                    "char" if isinstance(self.text_encoder, CharTextEncoder)
+                    else "api" if isinstance(self.text_encoder, APIEmbedder)
+                    else "st"
+                ),
+                "model": getattr(self.text_encoder, "model_name", ""),
+            },
+        }
+
+    def persist_runtime_config(self) -> bool:
+        """Snapshot + atomic write к _RUNTIME_CONFIG_PATH. Called after
+        /api/config POST so the chosen LLM/embedder survives the next restart.
+        Returns True on success."""
+        return _save_runtime_config_file(self._runtime_config_snapshot())
+
+    def _apply_runtime_config_file(self) -> None:
+        """Override defaults с values от _RUNTIME_CONFIG_PATH.
+
+        Precedence: config-file > env-var > built-in default. Env-vars are
+        launch-time initial defaults (e.g. baddle-v2-preview launch.json sets
+        BADDLE_TEXT_ENCODER=api); the file is what the user chose through
+        /api/config и хочет видеть после рестарта. Missing / corrupt file
+        silently skipped — env defaults stay.
+        """
+        cfg = _load_runtime_config_file()
+        if cfg is None:
+            return
+
+        llm = cfg.get("llm") or {}
+        if isinstance(llm, dict):
+            if "api_url" in llm:
+                self.llm_gateway.config.api_url = str(llm["api_url"])
+            if "api_key" in llm:
+                self.llm_gateway.config.api_key = str(llm["api_key"])
+            if "model" in llm:
+                self.llm_gateway.config.model = str(llm["model"])
+            if "max_tokens" in llm:
+                try:
+                    self.llm_gateway.config.max_tokens = max(
+                        256, min(32000, int(llm["max_tokens"])),
+                    )
+                except (TypeError, ValueError):
+                    pass
+
+        emb = cfg.get("embedder") or {}
+        if isinstance(emb, dict):
+            backend = str(emb.get("backend", "")).strip().lower()
+            model = str(emb.get("model", "")).strip()
+            try:
+                if backend == "char":
+                    from adapters.text import CharTextEncoder
+                    self.text_encoder = CharTextEncoder(self.char_encoder)
+                elif backend == "api" and model:
+                    from adapters.text import APIEmbedder
+                    self.text_encoder = APIEmbedder(
+                        api_url=self.llm_gateway.config.api_url,
+                        model=model,
+                        api_key=self.llm_gateway.config.api_key,
+                    )
+                elif backend == "st" and model:
+                    from adapters.text import TextEncoder
+                    self.text_encoder = TextEncoder(model_name=model)
+                # backend == "st" без model → env-default ST уже стоит
+            except Exception:
+                # Config-file назвал недоступный embedder — env-default stays.
+                pass
+
 
     def _set_cortical_input_slot(
         self, start: int, end: int, phases: "np.ndarray",
