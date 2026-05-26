@@ -41,6 +41,27 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
+- [ ] **Phonemic ↔ semantic association (substrate learns кот=кошка)** —
+      Phonemic path teaches substrate FORMS; кот and кошка stay different
+      shapes there (cochlear distance ~0.16). But человек knows they
+      refer to the SAME thing — that's a learned phonemic→concept binding
+      («cat»/«kitty» bind to one concept-node). Two ways to give substrate
+      that capacity:
+      - **(II) RAG activations into cortical channel.** On each message,
+        beside phonemic phases, also activate the cortical units that
+        correspond to the top-K retrieved RAG nodes. STDP then ties the
+        phonemic pattern к the node activations; over time «кот» and
+        «кошка» evoke the same activation cluster. Cleanest path — adds
+        a slot, doesn't change semantics. Medium chunk.
+      - **(III) Subvocal echo.** On each user-message, take top-K RAG
+        node texts, phonemise each, mix-in to the cortical phonemic input
+        as a fainter overlay. Substrate hears «echo of related concepts»
+        alongside the message — like a brain that internally rehearses
+        associations. Smaller chunk; might saturate the channel.
+      Reason for parking: substrate doesn't need to know everything at
+      once — it should LEARN through life like a person. Active for the
+      session after V1-audit polish.
+
 - [-] **Self-ingest** — Загрузить документацию
 
 - [ ] **Multi-profile cognitive simulation** —

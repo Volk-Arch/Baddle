@@ -1000,15 +1000,54 @@ def ws_audio(ws):
         pass
 
 
+@app.route("/api/voice/say", methods=["POST"])
+def api_voice_say():
+    """Substrate's own voice — text → formant-synthesised WAV.
+
+    Symmetry: substrate hears AND speaks through the same phoneme path.
+    Microphone audio → CochlearPhaseAdapter → cortex; cortex's textual
+    output → phoneme_synthesizer.text_to_audio → audible waveform → user's
+    ears. Same function in both directions.
+
+    Body: {"text": "..."}  — typically substrate's reply / a one-shot phrase.
+    Returns: audio/wav stream (16-bit mono, 22050 Hz).
+
+    NOT TTS quality — it's a perceptual stand-in: substrate's actual
+    formant synthesis, not a neural voice model. Same coarse robot-cousin
+    sound the cochlear path hears.
+    """
+    import io as _io
+    from scipy.io import wavfile as _wavfile
+    from core.phoneme_synthesizer import text_to_audio, SR
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"ok": False, "error": "text required"}), 400
+    try:
+        wave = text_to_audio(text)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
+    if wave.size == 0:
+        return jsonify({"ok": False, "error": "empty waveform"}), 500
+    import numpy as _np
+    peak = float(_np.max(_np.abs(wave))) or 1.0
+    pcm = (wave / peak * 0.85 * 32767).astype(_np.int16)
+    buf = _io.BytesIO()
+    _wavfile.write(buf, SR, pcm)
+    buf.seek(0)
+    return app.response_class(buf.read(), mimetype="audio/wav")
+
+
 @app.route("/api/sensor/audio", methods=["POST"])
 def api_sensor_audio():
-    """Push audio waveform → cortical resonator slot [11, 19) (V1 AudioPhase).
+    """Push audio waveform → cortical resonator slot [0, 21) (phonemic input).
 
     Body: {"waveform": [float, ...]}  — typically 256-2048 samples от
     getUserMedia + AnalyserNode downsampled.
 
-    Returns: {ok, slot_start, slot_end, phases: 8 values}. Substrate hears
-    audio prosody on next tick.
+    Returns: {ok, slot_start, slot_end, phases: 21 values}. Substrate hears
+    audio prosody on next tick через CochlearPhaseAdapter (same function
+    text takes — text/audio share one path).
     """
     import numpy as _np
 
