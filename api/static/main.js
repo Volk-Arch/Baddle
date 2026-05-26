@@ -1036,9 +1036,13 @@ async function sendChat(text, opts) {
         .slice(0, 40);
       triggerMemoryGhost(firstLine || 'отозвалось');
     }
-    // Substrate's audible response — только ambient cortical organ
-    // (updateCortical poll). Speech synthesis dropped — resonance items
-    // surface visually below, не озвучиваются.
+    // Substrate's own voice — formant synth, same function as the cochlear
+    // path it hears through (symmetric one-function-for-text-and-audio).
+    // Skip empty / wave-only replies. Mute via audio-toggle or the
+    // audio-ch-voices mixer slider; respects both.
+    try {
+      if (d.response && !d.wave_only) playSubstrateVoice(d.response);
+    } catch (e) {}
     if (d.state) renderState(d.state);
   } catch (e) {
     renderResponse('⚠ ' + e.message, null);
@@ -1060,6 +1064,41 @@ function renderResponse(text, nodeId, waveOnly, items) {
   const slot = document.getElementById('response-meta-slot');
   if (slot) slot.textContent = '';
   if (typeof loadChatThread === 'function') loadChatThread();
+}
+
+// Substrate's own voice — POST text → /api/voice/say returns WAV, play it.
+// Cached blob URL per text so repeats don't re-synthesise (matches the
+// PhoneticTextAdapter cache on the server side). Volume from the voices
+// mixer slider; globally muted when audio-toggle says off.
+const _voiceCache = new Map();
+const _voiceCacheMax = 64;
+async function playSubstrateVoice(text) {
+  const audioBtn = document.getElementById('audio-toggle');
+  if (audioBtn && audioBtn.getAttribute('aria-pressed') === 'false') return;
+  const voicesSlider = document.getElementById('audio-ch-voices');
+  const gain = voicesSlider ? (+voicesSlider.value / 100) : 0.85;
+  if (gain <= 0) return;
+  let url = _voiceCache.get(text);
+  if (!url) {
+    const r = await fetch('/api/voice/say', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text}),
+    });
+    if (!r.ok) return;
+    const blob = await r.blob();
+    url = URL.createObjectURL(blob);
+    if (_voiceCache.size >= _voiceCacheMax) {
+      const oldest = _voiceCache.keys().next().value;
+      const oldUrl = _voiceCache.get(oldest);
+      try { URL.revokeObjectURL(oldUrl); } catch (e) {}
+      _voiceCache.delete(oldest);
+    }
+    _voiceCache.set(text, url);
+  }
+  const a = new Audio(url);
+  a.volume = Math.max(0, Math.min(1, gain));
+  a.play().catch(() => {});  // autoplay restrictions — silently ignore
 }
 
 async function submitFeedbackInline(nodeId, rating, actionsEl) {
