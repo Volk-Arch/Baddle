@@ -1,290 +1,203 @@
 # Architectural directions
 
-Open seams that wouldn't fit on [roadmap.md](roadmap.md) — long-arc paradigm
-questions, not tactical TODOs. Each entry: what we have today, candidate
-direction, what we'd gain, what it'd cost.
+Open seams + the one big move. **Substrate должна BE a process, не HAVE
+algorithms.**
 
-The throughline: **substrate should BE a process, not HAVE algorithms**.
-Where current code has explicit functions, magic constants, or behavioural
-rules that could plausibly emerge from substrate's own dynamics — that's a
-seam.
-
-> ## A litmus test (Igor 2026-05-26)
+> ## ⊙ THE LITMUS (Igor 2026-05-26)
 >
 > «Если мы делаем что-то эмерджентным — кода должно становиться меньше,
 > а у нас только больше и больше».
 >
 > A real emergent replacement DELETES the explicit version. If a chunk adds
 > code without removing the algorithm it was supposed to subsume, that's
-> feature creep masquerading as emergence. Each seam below should land net
-> negative — the candidate direction must specify what it removes, not just
-> what it adds.
+> feature creep wearing эмерджентного. Each direction below must specify
+> what it REMOVES, not just what it adds.
 
 ---
 
-## Open seams (emergent paradigm wins)
+## ★ THE BIG MOVE — Substrate's memory IS the cortex
 
-### 1. wave_walk → cortex resonance (recall as field dynamics)
+**One refactor that subsumes 3 other seams + removes ~600-1000 LOC.**
 
-**Today.** Two separate mechanisms:
-- `core/phase_memory.py` — append-only store of (text, phases, felt_stamp) snapshots
-- `process/chat.py:wave_walk` — explicit scan + circular_similarity + cursor drift
-- `core/cortical_resonator.py` — 64-unit phase resonator с STDP plasticity
-  (a third store of associations, in W_internal)
+### Today there are three association stores doing overlapping jobs:
 
-**Direction.** Drop `wave_walk` as a separate algorithm. The CorticalResonator's
-STDP-learned `W_internal` and `W_in` ARE long-term memory. Recall = run the
-resonator a few ticks с the query on cortical inputs, sample successive
-trajectories — that IS the chain. Encode = the same step, just с STDP active.
+- `core/phase_memory.py` (~270 LoC) — append-only (text, phases, felt_stamp)
+  snapshots. Recalled by `wave_walk` + `_wave_resonance_lines` + `search_memory`.
+- `core/cortical_resonator.py` — 64-unit phase resonator с STDP plasticity.
+  `W_internal` + `W_in` already learn associations from cortical inputs
+  (phonemic + body + RAG + time). After chunk II (2026-05-26) substrate is
+  already learning кот↔кошка binding through STDP, не через lookup.
+- `memory/graph.py` — structured graph (goals, tasks, scout_seed, baddle_response,
+  user_message). Both episodic-text-snapshot AND a knowledge graph.
 
-**Gain.** One process instead of two. `min_similarity`, `body_blend`, `n_steps`
-disappear — they're properties of the field's dynamics. Memory ≡ learning ≡
-recall, by construction.
+The cortex's STDP weights ARE long-term associative memory by design. The
+other two stores are bolt-ons that grew before the cortex could carry the
+load. Now it can.
 
-**Cost.** Major refactor. phase_memory becomes legacy/storage-only (or removed).
-chat.py's recall path rewires к cortex sampling. Need к verify cortex's W matrices
-actually capture the kind of associations phase_memory currently holds (we partly
-started this with the RAG-cortical channel в chunk II, 2026-05-26 — that taught
-cortex to bind concept к phonemic form through STDP).
+### The move
 
-**Status.** Open seam. Adjacent prep done: chunk II added RAG channels к cortex,
-substrate now learns кот↔кошка binding through STDP, not lookup. The full
-collapse of phase_memory + wave_walk into cortex is the long arc.
+- **Recall = run cortex a few ticks с query on cortical inputs, sample
+  successive trajectories.** That IS the chain. No separate scan, no cursor
+  drift, no `min_similarity` magic.
+- **Encode = the same step, just с STDP active** (i.e. always).
+- **phase_memory becomes legacy** — either deleted or kept only as a write-
+  only audit log (felt_stamp survives via cortex's state-tagged STDP).
+- **Graph stays** as structured store (goals/tasks/explicit relations).
+  Associative recall of «what does this remind me of» goes через cortex.
 
----
+### What gets deleted
 
-### 2. Self-grown semantic encoder (replace embedder dependence)
+| File / function | LoC | Notes |
+|---|---|---|
+| `core/phase_memory.py` | ~270 | Or shrunk к bare append-log |
+| `process/chat.py:wave_walk` | ~120 | Replaced by cortex sample helper |
+| `process/llm_gateway.py:_wave_resonance_lines` + `_with_phases` | ~150 | Cortex query produces both lines + phases |
+| `process/search_memory.py:search_memory` | ~120 | Cortex query replaces explicit retrieval |
+| `process/chat.py:ingest_text_to_wave` + `ingest_response_to_wave` | ~50 | Cortex already absorbs через cortical channel |
+| `process/spontaneous.py:spontaneous_recall` | ~100 | Substrate at rest = cortex idle dynamics naturally surface patterns |
+| Adjacent tests | ~200 | |
+| **Total** | **~1000** | |
 
-**Today.** Substrate hears FORM natively (cochlear path, todo-29 phonemic
-switch) — no embedder needed for the cortical input. But MEANING still comes
-through the embedder:
-- RAG over graph nodes uses Nomic 768-d cosine
-- `phase_memory.PhaseTextAdapter(TEXT_PHASE_DIM=64)` projects Nomic embeddings
-  via QR — measured as a coarse topic-hash, не a semantic compression
-  (8d≈11% → 64d≈48% NN agreement vs full cosine RAG)
-- The char_encoder is self-grown but form-only (topic-blind by measurement)
+### What this subsumes from other seams
 
-**Direction.** Two paths, complementary:
-- **STDP-learned semantics via RAG-cortical channel** (started 2026-05-26 chunk II).
-  Substrate's cortex sees retrieved-node phases alongside phonemic form. Over
-  time STDP ties phonemic patterns к the unit cluster that activates когда
-  certain nodes retrieve. After enough learning the embedder becomes
-  scaffolding the substrate has internalised.
-- **Word-level self-grown encoder** — extend char_encoder из form-only к
-  word-cooccurrence-based semantics. Substrate's OWN basis grows from use.
+- **#2 Self-grown semantic encoder (partly).** Cortex W IS the substrate's own
+  learned semantic space — embedder becomes scaffolding the substrate has
+  internalised. Open part remaining: word-level cooccurrence (char_encoder
+  upgrade) — independent of this move.
+- **#5 Scout/pump → wave memory.** phase_memory disappears, so the «scout
+  doesn't reach wave» gap closes by construction. Scout's graph nodes
+  enter cortex via the RAG channel (chunk II infrastructure).
+- **#7 Memory-pressure → decay rate.** STDP homeostatic normalization
+  (`_normalize_rows` — already в cortex) IS the decay mechanism. No
+  separate scheduler, no DECAY_PER_RUN constant. Substrate's «forgetting»
+  is the natural mathematical relaxation of unused weights.
 
-**Gain.** Substrate's recall становится substrate's own — no external 768-d
-geometry shaping what «similar» means. Closes the «substrate думает на чужом
-language» seam.
+### Concrete steps (multi-session, не один chunk)
 
-**Cost.** Both paths slow-burn — STDP needs lots of dialog to converge;
-word-level encoder needs corpus large enough к catch cooccurrences.
+1. **Measure first.** Can cortex actually represent what phase_memory
+   currently holds? Probe: feed N texts through cortical channel, check
+   if substrate can «remember» them via cortex sample. If yes → ship; if
+   not → identify what's missing (likely felt_stamp binding мост).
+2. **Build the cortex query helper.** `cortex_recall(rt, query_text,
+   n_steps=3) -> list[snippet]`. Internals: encode query → cortical
+   input → step resonator → sample successive states → decode back
+   к text via reverse-STDP or via stored node references (need design).
+3. **Cut over wave_walk** first (smallest blast radius). Replace internals
+   с cortex_recall. Tests confirm chain quality стабильно.
+4. **Cut over _wave_resonance_lines + search_memory.** Both become thin
+   wrappers около cortex_recall.
+5. **Drop phase_memory** (or shrink). Felt_stamp data что нужно — мигрирует
+   к cortex state tagging.
+6. **Drop spontaneous_recall + ingest_*_to_wave.** Substrate at rest =
+   cortex idle dynamics. Substrate's own outputs already enter cortex via
+   the cortical input slot, не нужно extra ingest step.
 
-**Status.** STDP path opened (chunk II); word-level path open.
+### Cost / risk
 
----
+- Major refactor; touches 7-10 files. Bundle / persistence shape changes.
+- Requires careful measurement at step 1 — нельзя предположить что cortex
+  capture's all phase_memory functionality. Might need cortex changes too
+  (e.g. дополнительные channels для felt_stamp axes).
+- Several existing user-facing flows (`/api/search`, чат «что отозвалось»
+  channel) need their substrate-side to be re-wired without UX regression.
 
-### 5. Scout/pump → phase_memory ingest
-
-**Today.**
-- LLM chat response → `ingest_response_to_wave` → phase_memory ✓
-- Substrate's autonomic scout/pump → graph node only → phase_memory ✗
-
-Scout's discoveries surface через RAG (graph.retrieve_similar) в LLM prompts
-but не через wave (phase_memory.retrieve) в wave_walk/wave_resonance.
-Substrate's autonomic thoughts don't enter its own wave-memory.
-
-**Direction.** After `graph.add_node` in scout/pump, also call
-`ingest_text_to_wave(rt, scout_text, source="scout_seed")`. Autonomic
-thoughts become wave-recallable.
-
-**Gain.** Cohesion между substrate's autonomic thinking и wave-memory recall.
-Scout's «мысли» can resurface as resonance, не just RAG hit.
-
-**Cost.** ~3 LoC per scout/pump path. Watch for feedback amplification —
-substrate could re-elaborate its own previous scout outputs and inflate the
-graph.
-
-**Status.** Open.
-
----
-
-### 6. Chem-derived journal triggers (replace tick-counters)
-
-**Today.** Introspection journals fire on event/time counts:
-- `maybe_reflect_on_outcome` — RPE-gate only (already measured, good)
-- `maybe_reflect_on_habits` — `≥15 completions + ≥24h interval`
-- `maybe_reflect_on_4f_patterns` — `≥5 events + ≥6h interval`
-- `maybe_evening_briefing` — wall-clock hour window
-
-**Direction.** Trigger когда substrate's «what could I notice» measurement
-crosses its own self-measured baseline:
-- habit_journal triggers когда pattern_concentration (wd_share / bk_share)
-  crosses some threshold ABOVE its rolling mean — substrate notices when
-  there's actually a pattern, не on schedule
-- 4f_journal когда 4F-dominance ratio peaks
-- evening_briefing когда the day's valence/energy variance settles
-  («закончился день» = signal, not 21:00)
-
-**Gain.** Substrate writes when есть О чём, not when timer fires.
-
-**Cost.** Medium — need self-measured baselines (Welford or similar).
-
-**Status.** Open.
+**Status.** This is the linchpin. Worth a focused multi-session effort.
+Everything below is either subsumed by it или independent.
 
 ---
 
-### 7. Memory-pressure → decay rate
+## Independent seams (не subsumed by the big move)
 
-**Today.** `process/pruning.py:DECAY_PER_RUN = 0.005` — calibrated к ~100-day
-half-life. Same for all substrates regardless of memory load.
+### 6. Chem-derived journal triggers
 
-**Direction.** `decay_per_run = baseline · (phase_memory_fullness)²`.
-Substrate forgets faster когда переполнен; slower когда есть room.
+Today: `maybe_reflect_on_habits` / `maybe_reflect_on_4f_patterns` /
+`maybe_evening_briefing` fire on event counts + time windows. Magic
+`≥15 completions + ≥24h`, etc.
 
-**Gain.** Substrate's «forgetting» adapts к its own state. No need to tune
-DECAY_PER_RUN per use case.
+Direction: trigger когда substrate's «what could I notice» measurement
+crosses its own self-measured baseline (pattern concentration, 4F dominance
+ratio, day's variance settling). Substrate writes when есть О чём, не on
+timer.
 
-**Cost.** Tiny. Watch for runaway feedback (decay accelerates → frees space
-→ decay slows back down — natural homeostasis if formulated right).
+Removes: hardcoded interval/count constants (~6 magic numbers across 3
+functions). Adds: rolling baseline tracker (small). Net: small negative или
+wash. Independent from the big move.
 
-**Status.** Open.
+### 8. V1 capability audit
 
----
+Three V1 capabilities были «lost and found» в V2 rewrite (voice / episodic /
+asymmetric-K). Systematic diff `v1/src/` vs V2 — what V1 could do that V2
+can't или does worse.
 
-### 8. V1 capability audit (port what V2 lost)
+Known-lost remaining: asymmetric-K STDP cross-time (N>3, hardware-gated).
+Litmus: don't dismiss V1 capability без verification ([feedback_v1_port_litmus](../memory/feedback_v1_port_litmus.md)).
 
-**Today.** Three V1 capabilities были «lost and found» в the V2 rewrite —
-discovered only через targeted audits:
-- Voice path (formant synth) — restored todo-29
-- Episodic memory с felt_stamp — restored todo-28
-- Asymmetric-K / STDP cross-time для body — found, deferred (hardware-gated)
-
-**Direction.** Systematically diff `v1/src/` (wave_engine · substrate · process
-· transfer · sensors) против V2. List what V1 could do that V2 can't или does
-worse. Judge each: port · honestly-drop · already-better.
-
-Known-lost remaining:
-- asymmetric-K / STDP cross-time (N>3, hardware-gated — needs Polar RSA-peak
-  + GSR sensor)
-- n_phases=24 cleanly used (V2 now 21 phonemic + 3 body + 4 RAG + 3 time = 31,
-  but RAG-as-concept-channel is a new construction not in V1)
-
-Use the litmus: don't dismiss a V1 capability without verification
-([feedback_v1_port_litmus](../memory/feedback_v1_port_litmus.md) +
-[feedback_dont_dismiss_v1_capability](../memory/feedback_dont_dismiss_v1_capability.md)).
-
-**Gain.** Recovers paradigm-fit features lost к rewrite churn.
-
-**Cost.** Multi-session sweep.
-
-**Status.** Open.
+Not subsumed by anything; multi-session sweep когда appetite позволит.
 
 ---
 
-## Architecture / integrity (known costs, deferred)
+## Architecture / integrity (deferred — low priority)
 
-### #2 runtime.py god-object (3435 LOC)
-Tick block extracted (#1 done). Further extract: `find_resonant` / drafts /
-sensors. Cosmetic, low priority.
-
-### #3 app.py → blueprints (3179 LOC)
-Split routes by domain (chat / config / sensors / tasks / wave). Mechanical,
-low risk.
-
-### #4 snapshot bolt-ons → DOMAINS
-`runtime.state_snapshot` appends `capacity_forecast` / `fragility` /
-`cortical_tone` after the DOMAINS walk; move them into the registry so DOMAINS
-stays the single source.
-
-### gap B couple-candidate — `long_period_observer.variance_shrink` → perturb_K
-Re-open: baddle's OWN week-scale rigidity, the slow-timescale sibling of
-fragility→converge_K. Deferred (week-scale → not live-verifiable in a session).
-
-### gap C embedder health + fallback
-APIEmbedder returns zeros on failure (RAG/wave silently degrade). Add an
-«embedder offline» signal + auto-fallback to char when the API is unreachable.
-
-### gap D char-cost note
-char `absorb` grows an SVD basis whose only live consumer is the live-input
-cortical feed. Fine (cheap); if ever simplifying, live-input could use cold
-`phase_sequence` without the growth.
-
-### Remaining silent excepts (partial gap E — deferred)
-All graceful (no crashes), but hide drift. Move toward explicit diagnostic
-signals когда the silent path is the only failure surface. Defer until
-concrete pain.
-- `process/cognitive_engine.py` ~4 spots `except Exception: pass` on LLM/introspection
-- `process/analogy.py` 6 spots `except: return None/[]` in embedding/retrieval pipeline
-- `process/search_memory.py` graceful polite errors that mask real shape mismatches
-- `process/state_snapshot.py:450` CouplingMatrix init swallow
-- `process/autonomic.py` 2 drive-firing swallows
+- **runtime.py god-object** (3435 LOC) — extract `find_resonant` / drafts /
+  sensors. Cosmetic. Subsumed mostly by the big move (recall paths collapse).
+- **app.py → blueprints** (3179 LOC) — split routes by domain. Mechanical.
+- **snapshot bolt-ons → DOMAINS** — `state_snapshot` appends
+  capacity_forecast/fragility/cortical_tone после DOMAINS walk; move к
+  registry so DOMAINS stays single source.
+- **gap B couple-candidate** — `long_period_observer.variance_shrink` →
+  gentle perturb_K. Week-scale, не live-verifiable в session.
+- **gap C embedder health + fallback** — APIEmbedder zeros on failure
+  silently. Add «embedder offline» signal + auto-fallback к char.
+- **gap D char-cost note** — char `absorb` grows SVD basis; only live
+  consumer is live-input cortical feed. Fine; if simplifying, live-input
+  could use cold `phase_sequence`.
+- **Remaining silent excepts (partial gap E)** — `cognitive_engine` (~4),
+  `analogy` (6), `search_memory` (graceful errors), `state_snapshot:450`,
+  `autonomic` (2). All graceful, но hide drift. Defer until concrete pain.
 
 ---
 
 ## Recently closed (audit history)
 
+### Big-move adjacent prep (2026-05-26)
+- **chunk II RAG → cortical channel** — substrate now learns кот↔кошка
+  binding through STDP, не lookup. Cortex W gained semantic content. Without
+  this, the big move couldn't work — cortex wouldn't have meaning bound к its
+  units.
+- **dialog RPE feedback loop** — substrate's response IS prediction; user's
+  reply = ground truth; RPE → 5HT axis; LTP/LTD на chain snaps. Closed the
+  conversation-scale active inference loop.
+- **5HT-modulated recall threshold** — sigma_k = base · (1.5 − chem[1]).
+  Substrate's recall boldness emerges от dialog success rate.
+
+### Subsumed-not-added (THE LITMUS in action — 2026-05-26)
+- **Chem-derived emission floor** (−7 LoC) — replaced
+  `EMISSION_REGIME_FLOOR = {4 entries}` с `EMISSION_FLOOR_MAX · (1 − DA·5HT)`.
+- **Lateral inhibition subsumes seen_texts** (−5 LoC) — chunk #13 added
+  continuous inhibition, и seen_texts dedup naturally dropped out.
+
 ### Gap E silent-ingest pattern — 4 instances fixed (2026-05-26)
-- `process/chat.py wave_walk` 8-d shape gate (todo-29, commit 3bcff26)
-- `process/chat.py split_sentences(min_chars=10)` dropping short inputs (todo-29)
-- `process/spontaneous.py spontaneous_recall` cortical[0:8] stale slot — 64-d
-  snapshots silently filtered out for weeks (commit ccddc79)
-- `api/runtime.py _current_phase_signature` undefined CORTICAL_TEXT_SLOTS
-  attribute — AttributeError каждый вызов, swallowed → action_log silently
-  empty, phases_at_creation never tagged (commit 8228528)
+- `wave_walk` stale 8-d shape gate (commit 3bcff26)
+- `split_sentences(min_chars=10)` dropping short inputs (todo-29)
+- `spontaneous_recall` cortical[0:8] stale slot (commit ccddc79)
+- `_current_phase_signature` undefined CORTICAL_TEXT_SLOTS — AttributeError
+  silently swallowed → action_log empty (commit 8228528)
 
 ### Primitive-integrity sweep — done (2026-05-26)
-Re-scanned process/ + core/ за аудитом 2026-05-25. Fixed: introspection
-meta-reflection confidence (4 paths) ∝ measured signal magnitude; phase_memory
-adaptive cutoff (mean+2σ) + Hebbian replay boost (commits ef78ef3 + bd5ed0a).
-Remaining candidates were defensible: fragility band / capacity_forecast accel
-/ loop_engine inhibition gap / pruning lifecycle / self_goals._ACT_PRESSURE —
-character knobs / display thresholds / lifecycle conventions, не magic-number
-violations.
+introspection meta-reflection confidence (4 paths) ∝ measured signal
+magnitude; phase_memory adaptive cutoff (mean+2σ) + Hebbian replay boost.
+Remaining candidates defensible (character knobs / display thresholds).
 
-### Chem-derived emission floor — done (2026-05-26)
-Replaced `EMISSION_REGIME_FLOOR = {"FLOW": 0.05, ..., "PROTECT": 0.25}` (4-entry
-dict + categorical regime lookup) с `EMISSION_FLOOR_MAX · (1 − DA · 5HT)` —
-one chem-derived formula. Substrate's own state determines emission politeness,
-не a categorical regime label looked up в a hardcoded table. Net: -7 lines.
-First seam where «remove the algorithm» discipline (Igor's litmus) made the
-change actually emergent rather than additive.
+### Honest-naming seams — closed (2026-05-26)
+- seam #1 (self-grown encoder): partly opened by RAG-cortical STDP;
+  remaining word-level path collected under #2 above
+- seam #4 (generative-in-phase-space): settled — wave_walk + LLM coloring
+  ARE generative paths. Keep «generative» as framing.
 
-### Lateral inhibition subsumes seen_texts dedup (2026-05-26)
-Removed `seen_texts: set[str]` from `process/chat.wave_walk`. After chunk #13
-added continuous lateral inhibition (effective = sim · (1 − max_sim_to_history)),
-exact-text duplicates have phases ≈ identical → inhibition ≈ 1.0 → effective
-≈ 0 — the dedup naturally drops out. Net: -5 lines.
-
-### 5HT-modulated recall threshold — done (2026-05-26)
-`phase_memory.retrieve` now accepts a `confidence` param (default 0.5 = neutral).
-Substrate-aware callers (search_memory) pass `chem[1]`. Adaptive sigma_k =
-`_ADAPTIVE_SIGMA_K_BASE · (1.5 − confidence)`. High 5HT → sigma_k ≈ 1 (looser,
-substrate смелее далёкие ассоциации surfacing); low → sigma_k ≈ 3 (stricter,
-только обвилdные resonances). Closes the dialog RPE → 5HT loop properly — now
-serotonin doesn't just shift, it shapes substrate's recall boldness. Не all
-callers wired yet (wave_walk и _wave_resonance_lines scan manually); they'd
-need separate modulation как followup.
-
-### **N>3 body phases — deferred (hardware-gated).** Now `body[3]` = breath · hr · typing.
-      **What it was in V1:** cross-time STDP coupling — asymmetric W with Dale's-law sign columns —
-      that learned the TEMPORAL DIRECTION among rhythms («breath leads hr» vs the reverse). V2's
-      symmetric K can't represent that (`cos` is even → coupling is symmetric), so the capability
-      was lost in the rewrite. **Why expand:** N=5-10 (real Polar RSA-peak / micro-rest / sleep
-      cycle + a GSR sensor) would give (a) a richer MEASURED body model and (b) re-unlock asymmetric
-      K. **Blocked:** needs the extra biosensors (hardware), and the felt-behaviour payoff is
-      unverified. Kept as a genuine architectural direction, not a priority.
-
-### **Episodic memory polish.** After todo-29 fixed the wave_walk shape gate (was rejecting all
-      64-d snapshots silently) and the split_sentences min_chars (was dropping short utterances),
-      recall actually works end-to-end. Remaining UX-side: surface state-resonance в the UI
-      spontaneously («это напоминает, когда ты…») · add timewave к `_state_phase_signature` (V1
-      time-binding → «состояние В ЭТО время») · richer RU date NL в `_parse_time_filter` (now only
-      утро/вечер/…/сегодня/вчера) · localize `named_state` for RU display (flow → поток).
-
-### **(III) Subvocal echo** — alternative / additional path: phonemise top-K
-      RAG node texts, mix-in к cortical phonemic input as a fainter overlay.
-      Substrate hears «echo of related concepts» as form, not as separate
-      concept channel. Smaller chunk; risks saturating phonemic if not
-      attenuated. Parked — (II) shipped the binding through dedicated slots
-      first; (III) would be a complementary form-level resonance.
+### Honest deferrals (informational)
+- **N>3 body phases** — V1 had asymmetric-K cross-time STDP; lost в V2 (cos
+  is even → coupling symmetric). Re-enable would need Polar RSA-peak + GSR
+  sensor hardware. Architectural direction not priority.
+- **Episodic memory polish** — recall works end-to-end after todo-29 fixes.
+  UX surface (state-resonance spontaneously, timewave в state_phase_signature,
+  RU date NL, localize named_state) remains; tactical, not architectural.
