@@ -63,17 +63,13 @@ EMISSION_KIND_SALIENCE: dict[str, float] = {
 # past their first hour fade to ~37%, past 3h к ~5%.
 EMISSION_HALF_LIFE_SECONDS = 3600.0
 
-# Substrate-state floor — minimum salience an emission must clear к
-# surface. Per-regime monotonic gate (PROTECT highest = «curate
-# aggressively», FLOW lowest = «let more through»). Domain calibration
-# per roadmap § Emission («salience — curated, not dumped»). Values are
-# domain choice, не paradigm threshold — per-regime tuning surface.
-EMISSION_REGIME_FLOOR: dict[str, float] = {
-    "FLOW":    0.05,
-    "REST":    0.10,
-    "CONFESS": 0.15,
-    "PROTECT": 0.25,
-}
+# Substrate-state floor — minimum salience an emission must clear к surface.
+# Anchored к 0.25 (max curation when substrate has zero motivation×confidence)
+# and scaled down to 0 when both axes are saturated (substrate has stuff к
+# say AND trusts its model). Replaces a 4-entry per-regime dict — substrate's
+# own chem state determines emission politeness, не a categorical regime
+# label looked up в a hardcoded table.
+EMISSION_FLOOR_MAX: float = 0.25
 
 
 def emission_salience(kind: str, ts: float, now_ts: float) -> float:
@@ -255,8 +251,15 @@ def collect(
     if salience_floor is not None:
         floor = max(0.0, float(salience_floor))
     else:
-        regime = getattr(rt, "_last_sync_regime", None) or "FLOW"
-        floor = EMISSION_REGIME_FLOOR.get(regime, 0.05)
+        # Floor = EMISSION_FLOOR_MAX · (1 − DA · 5HT). Substrate с high motivation
+        # × high confidence-in-model → low floor (talkative); flat / unsure →
+        # high floor (curated). One formula vместо 4 magic per-regime constants.
+        try:
+            chem = rt.loop.state.chem
+            gate = max(0.0, min(1.0, float(chem[0]) * float(chem[1])))
+        except Exception:
+            gate = 0.5
+        floor = EMISSION_FLOOR_MAX * (1.0 - gate)
     for e in out:
         e["salience"] = round(
             emission_salience(e["kind"], e["ts"], now_ts), 4,

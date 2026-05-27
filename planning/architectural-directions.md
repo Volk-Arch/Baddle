@@ -84,33 +84,6 @@ word-level encoder needs corpus large enough к catch cooccurrences.
 
 ---
 
-### 3. Chem-derived emission floor (replace `EMISSION_REGIME_FLOOR`)
-
-**Today.** `process/emissions.py:71` has 4 magic floors per substrate regime:
-```python
-EMISSION_REGIME_FLOOR = {"FLOW": 0.05, "REST": 0.10,
-                          "CONFESS": 0.15, "PROTECT": 0.25}
-```
-Salience must clear the regime's floor to surface as an emission. Igor's
-comment в the code explicitly calls this a «domain choice, не paradigm
-threshold».
-
-**Direction.** Replace с `floor = f(substrate's current state)`. Candidates:
-- `floor = baseline · (1 − arousal)` — high arousal → low floor (substrate
-  talkative); low arousal → high floor (substrate quiet)
-- `floor = baseline · (1 − 5HT)` — high serotonin → smelly emission;
-  low → cautious
-- combination: `floor = baseline · (1 − arousal·5HT)`
-
-**Gain.** 4 magic constants → 1 formula + 1 anchor. Regime emerges от chem
-state, не declared categorically.
-
-**Cost.** Tiny — ~5 LoC. Needs probing to find the right anchor.
-
-**Status.** Open.
-
----
-
 ### 4. 5HT-modulated recall threshold (serotonin codes confidence properly)
 
 **Today.** After chunk #12 (2026-05-26) dialog RPE perturbs chem[1] (5HT axis).
@@ -297,8 +270,20 @@ Re-scanned process/ + core/ за аудитом 2026-05-25. Fixed: introspection
 meta-reflection confidence (4 paths) ∝ measured signal magnitude; phase_memory
 adaptive cutoff (mean+2σ) + Hebbian replay boost (commits ef78ef3 + bd5ed0a).
 Remaining candidates were defensible: fragility band / capacity_forecast accel
-/ loop_engine inhibition gap / emissions REGIME_FLOOR / pruning lifecycle /
-self_goals._ACT_PRESSURE — character knobs / display thresholds / lifecycle
-conventions, не magic-number violations. (Note: EMISSION_REGIME_FLOOR moved
-into «emergent direction» seam #3 above — not a violation, but a candidate
-для simplification through chem state.)
+/ loop_engine inhibition gap / pruning lifecycle / self_goals._ACT_PRESSURE —
+character knobs / display thresholds / lifecycle conventions, не magic-number
+violations.
+
+### Chem-derived emission floor — done (2026-05-26)
+Replaced `EMISSION_REGIME_FLOOR = {"FLOW": 0.05, ..., "PROTECT": 0.25}` (4-entry
+dict + categorical regime lookup) с `EMISSION_FLOOR_MAX · (1 − DA · 5HT)` —
+one chem-derived formula. Substrate's own state determines emission politeness,
+не a categorical regime label looked up в a hardcoded table. Net: -7 lines.
+First seam where «remove the algorithm» discipline (Igor's litmus) made the
+change actually emergent rather than additive.
+
+### Lateral inhibition subsumes seen_texts dedup (2026-05-26)
+Removed `seen_texts: set[str]` from `process/chat.wave_walk`. After chunk #13
+added continuous lateral inhibition (effective = sim · (1 − max_sim_to_history)),
+exact-text duplicates have phases ≈ identical → inhibition ≈ 1.0 → effective
+≈ 0 — the dedup naturally drops out. Net: -5 lines.

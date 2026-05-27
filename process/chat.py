@@ -156,7 +156,6 @@ def wave_walk(
     chain: list[dict] = []
     chain_snap_refs: list = []         # mutable refs — used by dialog RPE LTP/LTD
     chosen_phases_history: list = []   # for lateral inhibition (see below)
-    seen_texts: set[str] = set()
     now = float(rt.loop.ts)
 
     for _step in range(n_steps):
@@ -171,7 +170,7 @@ def wave_walk(
             if not text:
                 continue
             text_str = str(text).strip()
-            if text_str.lower() in seen_texts or len(text_str) < 3:
+            if len(text_str) < 3:
                 continue
             if is_text_polluted(text_str):
                 continue
@@ -211,7 +210,6 @@ def wave_walk(
 
         ctx = best_snap.context or {}
         text_str = str(ctx.get("text", "")).strip()
-        seen_texts.add(text_str.lower())
 
         chain.append({
             "text": text_str[:200],
