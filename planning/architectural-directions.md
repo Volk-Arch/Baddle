@@ -247,27 +247,6 @@ this defines how strength shifts).
 
 ---
 
-## ✓ Scout/pump → wave ingest (done 2026-05-26)
-
-Substrate's autonomic thoughts encoded в both organs:
-- graph (semantic) — already had via `to_graph_node`
-- phase_memory (felt-context recall) — now via `_ingest_autonomic_to_wave`
-
-Helper в Runtime: iterates new node ids, gets text от graph, calls
-`ingest_text_to_wave` с source tag (`scout_seed` / `pump_thought`). Wired
-в 3 sites: `runtime.scout()`, `runtime.pump()`, `curiosity.maybe_scout`
-(autonomic daytime). REM-internal pump intentionally skipped — that path
-is for Big Move 1 (REM-driven consolidation), не raw ingest.
-
-Substrate's «помню как-то думал об этом» теперь works when state resonates
-с the moment of the autonomic thought, не only when query semantically
-matches it. Same thought, two encodings — way brain does it.
-
-Tests (3 new): explicit ingest populates phase_memory с source tag; empty/
-None/non-existent ids safe; pump source separately tagged. 500 tests green.
-
----
-
 ## Independent
 
 ### V1 capability audit
@@ -297,47 +276,27 @@ STDP cross-time (N>3, hardware-gated). Multi-session sweep когда appetite
 
 ---
 
-## Recently closed (audit history)
+## Paradigm decisions (don't re-derive)
 
-### Two collapse attempts — both rejected (2026-05-26)
-- «Substrate's memory IS the cortex» — wrong organ для episodic. Probe
-  (`scripts/cortex_memory_probe.py`) showed STDP stores SOMETHING but cortex
-  is for current-state processing.
-- «Collapse phase_memory + graph» — different recall mechanisms = different
-  organs, не overlapping schemas. Phase-resonance would become tag-on-node,
-  losing phase-as-primary-key nature.
-- Three-store separation (cortex/hippocampus/neocortex) confirmed paradigm-
-  correct. Wins live в missing flow between organs (REM consolidation), не
-  collapsing them.
+- **Three-store separation confirmed (2026-05-26).** Two collapse attempts
+  rejected: «memory IS cortex» (wrong organ — cortex is for current-state
+  processing, hippocampus does episodic; probe `scripts/cortex_memory_probe.py`
+  showed STDP stores something но cortex's W не right substrate для episodic
+  memory); «collapse phase_memory + graph» (different recall mechanisms
+  = different organs, не overlapping schemas — phase-resonance would
+  become tag-on-node, losing phase-as-primary-key nature). Wins live в
+  flow between organs, не collapsing them.
 
-### Big-move adjacent prep (2026-05-26)
-- **chunk II RAG → cortical channel** — substrate learns кот↔кошка through
-  STDP в cortex. Useful для perceptual binding; не substitute для episodic memory.
-- **dialog RPE feedback loop** — substrate's response IS prediction; RPE →
-  5HT axis; LTP/LTD на chain snaps. Closes conversation-scale active
-  inference loop.
-- **5HT-modulated recall threshold** — sigma_k = base · (1.5 − chem[1]).
-  Substrate's recall boldness emerges от dialog success rate. Same chem-
-  modulation pattern Big Move 4 generalises к decay.
+- **chem state governs behaviour (ongoing pattern).** Already wired:
+  dialog RPE → 5HT axis; 5HT modulates adaptive recall threshold; chem-
+  derived emission floor; cortex STDP learns кот↔кошка binding. Same
+  pattern generalises к Big Moves 2, 3, 4.
 
-### Subsumed-not-added (THE LITMUS в action — 2026-05-26)
-- **Chem-derived emission floor** (−7 LoC) — replaced 4-entry
-  `EMISSION_REGIME_FLOOR` dict с `EMISSION_FLOOR_MAX · (1 − DA·5HT)`.
-- **Lateral inhibition subsumes seen_texts** (−5 LoC).
+## Honest deferrals
 
-### Gap E silent-ingest pattern — 4 instances fixed (2026-05-26)
-- `wave_walk` stale 8-d shape gate (commit 3bcff26)
-- `split_sentences(min_chars=10)` dropping short inputs (todo-29)
-- `spontaneous_recall` cortical[0:8] stale slot (commit ccddc79)
-- `_current_phase_signature` undefined CORTICAL_TEXT_SLOTS (commit 8228528)
-
-### Primitive-integrity sweep — done (2026-05-26)
-introspection meta-reflection confidence (4 paths) ∝ measured signal;
-phase_memory adaptive cutoff + Hebbian replay boost. Remaining candidates
-defensible (character knobs / display thresholds).
-
-### Honest deferrals
 - **N>3 body phases** — V1 asymmetric-K cross-time STDP lost в V2 (cos
-  symmetric). Re-enable needs Polar RSA-peak + GSR hardware.
-- **Episodic memory polish** — recall works after todo-29 fixes. UX surface
-  remains tactical, не architectural.
+  symmetric → coupling symmetric). Re-enable needs Polar RSA-peak + GSR
+  hardware. Architectural direction not priority.
+- **Episodic memory polish** — recall works after todo-29 fixes. UX
+  surface (spontaneous state-resonance, timewave в state_phase_signature,
+  RU date NL, localize named_state) remains tactical, не architectural.
