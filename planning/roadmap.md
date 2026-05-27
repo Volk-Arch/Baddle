@@ -15,6 +15,15 @@
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
+- [ ] **Prediction-loop panel** — substrate's real prediction signals
+      (dialog RPE / input_surprise / HRV PE / predict-input EMA) surface
+      в UI вместо устаревших Bayesian posteriors trail. Substrate
+      предсказывает себя и user input — отображение должно показывать
+      этот active inference loop, не статичный μ/σ kernel snapshot.
+      Design: «Substrate predicts» panel в Metrics tab — last response IS
+      prediction; user message arrival is ground truth; RPE shifts 5HT;
+      input_surprise spikes на topic jumps. Continuous + event-driven.
+
 - [ ] **Self-ingest** — Загрузить документацию
 
 - [ ] **Multi-profile cognitive simulation** —
