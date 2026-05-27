@@ -266,7 +266,7 @@ serotonin doesn't just shift, it shapes substrate's recall boldness. Не all
 callers wired yet (wave_walk и _wave_resonance_lines scan manually); they'd
 need separate modulation как followup.
 
-- [-] **N>3 body phases — deferred (hardware-gated).** Now `body[3]` = breath · hr · typing.
+### **N>3 body phases — deferred (hardware-gated).** Now `body[3]` = breath · hr · typing.
       **What it was in V1:** cross-time STDP coupling — asymmetric W with Dale's-law sign columns —
       that learned the TEMPORAL DIRECTION among rhythms («breath leads hr» vs the reverse). V2's
       symmetric K can't represent that (`cos` is even → coupling is symmetric), so the capability
@@ -275,14 +275,14 @@ need separate modulation как followup.
       K. **Blocked:** needs the extra biosensors (hardware), and the felt-behaviour payoff is
       unverified. Kept as a genuine architectural direction, not a priority.
 
-- [ ] **Episodic memory polish.** After todo-29 fixed the wave_walk shape gate (was rejecting all
+### **Episodic memory polish.** After todo-29 fixed the wave_walk shape gate (was rejecting all
       64-d snapshots silently) and the split_sentences min_chars (was dropping short utterances),
       recall actually works end-to-end. Remaining UX-side: surface state-resonance в the UI
       spontaneously («это напоминает, когда ты…») · add timewave к `_state_phase_signature` (V1
       time-binding → «состояние В ЭТО время») · richer RU date NL в `_parse_time_filter` (now only
       утро/вечер/…/сегодня/вчера) · localize `named_state` for RU display (flow → поток).
 
-- [ ] **(III) Subvocal echo** — alternative / additional path: phonemise top-K
+### **(III) Subvocal echo** — alternative / additional path: phonemise top-K
       RAG node texts, mix-in к cortical phonemic input as a fainter overlay.
       Substrate hears «echo of related concepts» as form, not as separate
       concept channel. Smaller chunk; risks saturating phonemic if not
