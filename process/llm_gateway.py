@@ -479,14 +479,20 @@ def _wave_resonance_lines(
         if len(text_str) < 3 or text_str.lower() in seen_texts:
             continue
         seen_texts.add(text_str.lower())
-        # Episodic stamp — «when I felt this» (V1 binding). Only dialogue snapshots
-        # carry `felt`; ingested reference corpus doesn't.
-        felt = ctx.get("felt") or {}
+        # Episodic stamp — «when I felt this» (V1 binding). Derive named_state
+        # + mood from stored chem+valence (raw slice; named_state handles bare
+        # arrays). Only dialogue snapshots carry `chem`; reference corpus doesn't.
         suffix = ""
-        if felt.get("named_state"):
-            v = float(felt.get("valence", 0.0) or 0.0)
-            mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
-            suffix = f"  ⟨тогда: {felt['named_state']}, {mood}⟩"
+        chem = ctx.get("chem")
+        if chem:
+            try:
+                from core.projections import named_state as _named_state
+                ns = _named_state(np.asarray(chem, dtype=float))
+                v = float(ctx.get("valence") or 0.0)
+                mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
+                suffix = f"  ⟨тогда: {ns}, {mood}⟩"
+            except Exception:
+                pass
         lines.append(f"  • {text_str[:140]}{suffix}")
         chosen_refs.append(snap)
         if len(lines) >= top_k:

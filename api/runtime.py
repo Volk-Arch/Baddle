@@ -1336,26 +1336,6 @@ class Runtime:
             "valence": round(float(valence), 4),
         }
 
-    def _felt_stamp(self) -> dict:
-        """The substrate's felt MOMENT — stamped onto a stored text snapshot so a
-        later recall carries «when I felt this» (V1 episodic binding: text bound to
-        its time + state). Cheap + JSON-serializable; lives in the phase_memory
-        snapshot context, surfaced by _wave_resonance_lines / search_memory."""
-        import time as _time
-        from core.projections import named_state, balance
-        st = self.loop.state
-        try:
-            hour = int(self._current_hour())
-        except Exception:
-            hour = -1
-        return {
-            "valence": round(float(st.aux[0]), 3),
-            "named_state": named_state(st),
-            "balance": round(float(balance(st)), 3),
-            "hour": hour,
-            "wall_ts": float(_time.time()),   # wall-clock for date/time memory search
-        }
-
     def _state_phase_signature(self) -> "np.ndarray":
         """The substrate's felt MOMENT as PHASES — body rhythm ⊕ affect (valence,
         arousal), so state-resonance recall can use native `phase_proximity` («what

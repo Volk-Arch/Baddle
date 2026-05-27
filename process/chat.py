@@ -72,14 +72,18 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
         return
     # Higher-d text phases (TEXT_PHASE_DIM) — pure semantic signature, no body hijack.
     adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
-    # Felt MOMENT of this message — bound to each snapshot so a later recall carries
-    # «this came up when I felt X» (V1 episodic). Same stamp for all of one message.
-    # felt = dict (display + date/time filter); state_phases = the moment as PHASES
-    # (body ⊕ affect) for native phase_proximity state-resonance.
+    # Felt MOMENT of this message — bound к each snapshot so a later recall
+    # carries «когда я это пережил» (V1 episodic). Store raw state slice
+    # (chem + valence) + state_phases. Display fields (named_state, hour,
+    # mood label) derive on read через projections.py + snap.ts — no
+    # pre-computed felt dict, no abstraction layer над chem.
     try:
-        felt = rt._felt_stamp()
+        st = rt.loop.state
+        chem = [float(x) for x in st.chem]
+        valence = float(st.aux[0])
     except Exception:
-        felt = None
+        chem = None
+        valence = None
     try:
         state_phases = [float(p) for p in rt._state_phase_signature()]
     except Exception:
@@ -101,7 +105,8 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
                     "text": sentence[:300],
                     "source": source,
                     "kind": "sentence",
-                    "felt": felt,                 # the moment's state (display + time)
+                    "chem": chem,                  # raw 5-axis chem at moment
+                    "valence": valence,            # raw aux[0] valence
                     "state_phases": state_phases,  # the moment as phases (resonance)
                 },
             )

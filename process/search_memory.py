@@ -65,23 +65,44 @@ def _parse_time_filter(query: str) -> "dict | None":
 
 
 def _snap_in_time(snap, tf: dict) -> bool:
-    """True if a snapshot's felt-stamp falls in the time window. Only stamped
-    dialogue snapshots carry wall_ts/hour; undated (corpus/observer) snapshots
-    are excluded when a date/hour constraint is present."""
-    felt = (getattr(snap, "context", None) or {}).get("felt") or {}
+    """True if a snapshot's timestamp falls в the time window. snap.ts is the
+    wall clock at storage; hour derives from it. Undated snaps (no ts) excluded
+    when a date/hour constraint is present."""
+    import datetime as _dt
+    ts = getattr(snap, "ts", None)
+    if ts is None or ts <= 0:
+        return "hours" not in tf and "since" not in tf and "until" not in tf
     if "hours" in tf:
-        h = felt.get("hour")
-        if h is None or int(h) not in tf["hours"]:
+        try:
+            h = _dt.datetime.fromtimestamp(float(ts)).hour
+        except Exception:
             return False
-    wall = felt.get("wall_ts")
-    if "since" in tf or "until" in tf:
-        if wall is None:
+        if h not in tf["hours"]:
             return False
-        if "since" in tf and wall < tf["since"]:
-            return False
-        if "until" in tf and wall >= tf["until"]:
-            return False
+    if "since" in tf and ts < tf["since"]:
+        return False
+    if "until" in tf and ts >= tf["until"]:
+        return False
     return True
+
+
+def _felt_view(ctx: dict) -> dict:
+    """Display view of a snapshot's felt moment — derived от raw stored chem
+    + valence on read. Replaces the precomputed felt dict (Big Move 3 — chem
+    IS the felt state, no separate abstraction)."""
+    chem = ctx.get("chem")
+    if not chem:
+        return {}
+    try:
+        import numpy as _np
+        from core.projections import named_state as _named_state
+        v = float(ctx.get("valence") or 0.0)
+        return {
+            "valence": round(v, 3),
+            "named_state": _named_state(_np.asarray(chem, dtype=float)),
+        }
+    except Exception:
+        return {}
 
 
 def state_resonant_memories(runtime: Any, top_k: int = 3) -> list[dict]:
@@ -112,7 +133,7 @@ def state_resonant_memories(runtime: Any, top_k: int = 3) -> list[dict]:
         if sig_arr.shape != now_sig.shape:
             continue
         res = float(phase_proximity(now_sig, sig_arr, weights=weights))
-        scored.append((res, text, ctx.get("felt") or {}))
+        scored.append((res, text, _felt_view(ctx)))
     scored.sort(key=lambda x: x[0], reverse=True)    # higher proximity = closer moment
     out: list[dict] = []
     seen: set[str] = set()
@@ -196,7 +217,7 @@ def search_memory(runtime: Any, query: str) -> dict:
             "similarity": round(float(sim), 4),
             "ts": float(snap.ts),
             "source": str(ctx.get("source", "")),
-            "felt": ctx.get("felt"),   # episodic stamp — «when I felt this»
+            "felt": _felt_view(ctx),   # derived от raw chem+valence stored на snap
         })
 
     if not retrieved_items:
