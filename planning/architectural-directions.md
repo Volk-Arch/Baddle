@@ -72,27 +72,22 @@ appetite позволит. Litmus: don't dismiss V1 capability без verificati
 
 ---
 
-## Architecture / integrity (deferred — low priority)
+## Deferred
 
-- **runtime.py god-object** (3435 LOC) — extract `find_resonant` / drafts /
-  sensors. Cosmetic.
-- **app.py → blueprints** (3179 LOC) — split routes по domain. Mechanical.
-- **snapshot bolt-ons → DOMAINS** — `state_snapshot` appends after walk;
-  move into registry.
-- **gap B couple-candidate** — `long_period_observer.variance_shrink` →
-  gentle perturb_K. Week-scale, не live-verifiable в session.
-- **gap D char-cost note** — char `absorb` grows SVD basis; only live
-  consumer is cortical feed. Fine.
-- **Remaining silent excepts (partial gap E)** — `cognitive_engine` (~4),
-  `analogy` (6), `search_memory` (graceful errors), `state_snapshot:450`,
-  `autonomic` (2). All graceful, но hide drift. Defer until concrete pain.
-
----
-
-## Honest deferrals
-
-- **N>3 body phases** — V1 asymmetric-K lost в V2 rewrite (cos symmetric).
-  Hardware-gated.
-- **Episodic memory polish** — recall works after todo-29 fixes. UX surface
-  (state-resonance spontaneously, timewave в state_phase_signature, RU date
-  NL, localize named_state) remains tactical.
+- **N>3 body phases** *(hardware-gated)* — V1 asymmetric-K lost в V2 rewrite
+  (`cos` symmetric → coupling symmetric). Needs Polar RSA-peak + GSR sensor.
+- **runtime.py god-object** *(cosmetic)* — 3435 LOC; further extract
+  `find_resonant` / drafts / sensors.
+- **app.py → blueprints** *(mechanical)* — 3179 LOC; split routes по
+  domain (chat / config / sensors / tasks / wave).
+- **snapshot bolt-ons → DOMAINS** *(organisational)* — `state_snapshot`
+  appends after the DOMAINS walk; move into registry so DOMAINS stays
+  single source.
+- **gap B couple-candidate** *(week-scale, не live-verifiable)* —
+  `long_period_observer.variance_shrink` → gentle perturb_K.
+- **gap D char-cost note** *(niche)* — char `absorb` grows SVD basis; only
+  live consumer is cortical feed. Fine; if simplifying, live-input could
+  use cold `phase_sequence`.
+- **Remaining silent excepts (partial gap E)** *(graceful, defer until
+  concrete pain)* — `cognitive_engine` (~4), `analogy` (6), `search_memory`
+  (graceful errors), `state_snapshot:450`, `autonomic` (2).

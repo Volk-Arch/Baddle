@@ -28,3 +28,10 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
 
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
+
+- [ ] **Episodic memory polish** — recall works end-to-end after todo-29 fixes.
+      UX surface remaining: surface state-resonance в the UI spontaneously
+      («это напоминает, когда ты…») · add timewave к `_state_phase_signature`
+      (V1 time-binding → «состояние В ЭТО время») · richer RU date NL в
+      `_parse_time_filter` (now only утро/вечер/…/сегодня/вчера) · localize
+      `named_state` для RU display (flow → поток).
