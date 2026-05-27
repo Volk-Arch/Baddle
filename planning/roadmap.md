@@ -15,7 +15,7 @@
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [-] **Self-ingest** — Загрузить документацию
+- [ ] **Self-ingest** — Загрузить документацию
 
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
@@ -28,5 +28,3 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
 
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
-
----
