@@ -312,13 +312,10 @@ class Runtime:
         # «Два контура мышления». System 1 = automatic wave events; System 2
         # = LLM probes. Surfaced для UI cost-awareness + LLM budget gating.
         self.cognition_load = CognitionLoad()
-        # R-C sync_regime tracker (resonance-model.md § «Две роли одного
-        # резонатора»). FLOW / REST / PROTECT / CONFESS — derived от
-        # substrate state + recent dissonance count. Transition events
-        # emitted через SSE.
-        self._last_sync_regime: str = "FLOW"
-        self._last_sync_regime_change_ts: float = 0.0
-        self._recent_regime_changes: deque[dict] = deque(maxlen=20)
+        # sync_regime label теперь computed live от smoothed named_state —
+        # see Runtime._current_sync_regime. No cached attrs / SSE watcher;
+        # change-strip в UI detects transitions через polling. UI label only
+        # (decision-layer reads named_state_proximities directly).
         # Pre-work § projection smoothing (docs/diffusion-paradigm.md).
         # Transient EMA buffers + sync_regime hysteresis counter. Kill
         # bucket-boundary flicker без changing substrate dynamics.
@@ -332,8 +329,6 @@ class Runtime:
         # job. Tool affinity + llm posture теперь blend по named_state
         # proximities (continuous Mode Blender).
         self._capacity_pressure_ema: dict[str, float] = {}
-        self._sync_regime_pending: Optional[str] = None
-        self._sync_regime_pending_ticks: int = 0
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         # Apply persisted runtime config (LLM URL/key/model + embedder choice
         # + assertiveness) от prior /api/config POSTs. Env-var still wins, so
@@ -800,17 +795,12 @@ class Runtime:
         # System 1/2 cognition load — drop event history
         self.cognition_load.reset()
         # R-C sync_regime tracker reset
-        self._last_sync_regime = "FLOW"
-        self._last_sync_regime_change_ts = 0.0
-        self._recent_regime_changes.clear()
         # Projection smoothing buffers — empty restarts from raw observation
         self._named_state_prox_ema = {}
         self._last_smoothed_named_state = None
         self._named_state_pending = None
         self._named_state_pending_ticks = 0
         self._capacity_pressure_ema = {}
-        self._sync_regime_pending = None
-        self._sync_regime_pending_ticks = 0
         return {"ok": True}
 
     def persistence_status(self) -> dict[str, Any]:
@@ -1919,15 +1909,13 @@ class Runtime:
             # urge dispatch (process.autonomic) — chem state decides when
             # к fire, не magic cooldowns.
 
-            # Biological antenna + sync_regime change watcher + projection
-            # smoothing — extracted hooks (2026-05-15 / pre-work
-            # 2026-05-16). Each silent on failure (tick chain protected).
+            # Biological antenna + projection smoothing — extracted hooks
+            # (2026-05-15 / pre-work 2026-05-16). Each silent on failure
+            # (tick chain protected).
             from process.long_period_observer import maybe_tick as maybe_antenna
             from process.projection_smoothing import maybe_smooth_projections
-            from process.sync_regime_watcher import maybe_detect_change
             maybe_antenna(self)
             maybe_smooth_projections(self)
-            maybe_detect_change(self)
 
             # Origin sample for radar axis B (DMN↔TPN bias). Sample the
             # current origin at the END of each tick — after any event
@@ -2205,7 +2193,7 @@ class Runtime:
             "blocking_contour": blocking,
             "cost": cost,
             "pressure": pressure,
-            "sync_regime": self._last_sync_regime,
+            "sync_regime": self._current_sync_regime(),
             "strain": strain,
             "bucket": bucket,
         }
@@ -2405,7 +2393,7 @@ class Runtime:
         overload = float(prox.get("overload", 0.0))
         burnout = float(prox.get("burnout", 0.0))
         severity = max(overload, burnout)
-        regime = getattr(self, "_last_sync_regime", "FLOW")
+        regime = self._current_sync_regime()
         stressed = (
             severity >= self._4F_STRESS_THRESHOLD
             or regime in ("PROTECT", "REST")
@@ -2455,7 +2443,7 @@ class Runtime:
                 ts=self.loop.ts,
                 action=f"4f_{label}",
                 phase_signature=phases,
-                sync_regime=getattr(self, "_last_sync_regime", "FLOW"),
+                sync_regime=self._current_sync_regime(),
                 pattern_health=float(
                     getattr(self, "_last_pattern_health", 1.0)
                 ),
@@ -3524,7 +3512,7 @@ class Runtime:
                 ts=self.loop.ts,
                 action=action,
                 phase_signature=self._current_phase_signature(),
-                sync_regime=self._last_sync_regime,
+                sync_regime=self._current_sync_regime(),
                 pattern_health=self._current_pattern_health(),
                 outcome_rpe=outcome_rpe,
             )
@@ -3588,6 +3576,16 @@ class Runtime:
             for name, p in self.substrate.posteriors.items()
         }
 
+    def _current_sync_regime(self) -> str:
+        """sync_regime UI label derived live от smoothed named_state — no
+        cached attribute, no SSE watcher. Inherits UI hysteresis от
+        `_smoothed_named_state()` (already EMA + N-tick committed)."""
+        from core.projections import sync_regime as _sync_regime_proj
+        return _sync_regime_proj(
+            self.loop.state,
+            named_state_override=self._smoothed_named_state(),
+        )
+
     def _current_horizon_state(self) -> str:
         """Cognitive-control horizon state (Phase 3c) — derived from mean
         posterior precision + HRV coherence + recent prediction-error
@@ -3634,7 +3632,7 @@ class Runtime:
         """
         out: dict = {
             "phases_ts": float(self.loop.ts),
-            "sync_regime": str(self._last_sync_regime),
+            "sync_regime": str(self._current_sync_regime()),
             "pattern_health": float(self._current_pattern_health()),
         }
         try:

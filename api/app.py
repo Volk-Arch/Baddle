@@ -104,7 +104,7 @@ def api_chat():
     convergence_meta: dict | None = None
     try:
         bandwidth_ok = (
-            getattr(rt, "_last_sync_regime", "FLOW") == "FLOW"
+            rt._current_sync_regime() == "FLOW"
             and not effective_wave_only
             and rt._llm_active()
             and not rt.cognition_load.should_defer_llm(
@@ -1610,20 +1610,6 @@ def api_thinking_stream():
                 "icon": "👁",
             })
 
-        # 8. R-C sync_regime transitions
-        for tr in list(rt._recent_regime_changes):
-            ts = float(tr.get("ts", 0.0))
-            if ts < since:
-                continue
-            to_regime = str(tr.get("to", "FLOW"))
-            from_regime = str(tr.get("from", "FLOW"))
-            icon = REGIME_TR_ICON.get(to_regime, "•")
-            items.append({
-                "ts": ts, "wall_ts": _loop_to_wall(ts),
-                "kind": "regime",
-                "text": f"режим {from_regime} → {to_regime}",
-                "icon": icon,
-            })
     except Exception:
         pass
 
@@ -2176,7 +2162,7 @@ def api_tasks_select_for_day():
     return jsonify({
         "tasks": [_task_to_dict(t, rt) for t in items],
         "pressure": pressure,
-        "sync_regime": rt._last_sync_regime,
+        "sync_regime": rt._current_sync_regime(),
         "complexity_bias": bias,
     })
 
@@ -2189,7 +2175,7 @@ def api_tasks_portfolio():
     from process.task_planning import plan_portfolio
     from process.tasks import LIVE_STATUSES, ORIGIN_USER, list_tasks
     rt = get_runtime()
-    regime = rt._last_sync_regime
+    regime = rt._current_sync_regime()
     concentrate = (regime == "FLOW")
     tasks = []
     for n in list_tasks(rt.graph, origin=ORIGIN_USER):

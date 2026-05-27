@@ -215,7 +215,7 @@ def build_state_prefix(
     sync_regime = None
     if runtime is not None:
         try:
-            sync_regime = getattr(runtime, "_last_sync_regime", None)
+            sync_regime = runtime._current_sync_regime() if hasattr(runtime, "_current_sync_regime") else None
         except Exception:
             pass
 

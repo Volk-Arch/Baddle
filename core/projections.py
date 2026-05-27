@@ -569,33 +569,32 @@ def project(domain: str, state: StateVector, **kwargs) -> dict:
 SYNC_REGIMES = ("FLOW", "REST", "PROTECT", "CONFESS")
 
 
-def sync_regime(state: StateVector) -> str:
-    """Per `docs/resonance-model.md` § «Две роли одного резонатора»:
+def sync_regime(
+    state: StateVector,
+    named_state_override: str | None = None,
+) -> str:
+    """UI label — substrate's «role mode» от named_state argmax + activity zone.
+
+    Per `docs/resonance-model.md` § «Две роли одного резонатора»:
 
     | regime  | роль резонатора                                                |
     |---------|----------------------------------------------------------------|
-    | FLOW    | Пассивный резонанс — юзер + система sync, Baddle усиливает волну |
+    | FLOW    | Пассивный резонанс — substrate усиливает волну                 |
     | REST    | Выход из обоих режимов — оба снижают активность                |
-    | PROTECT | Контрволна — Baddle берёт управление, инвертирует юзерский хаос |
-    | CONFESS | Обратная контрволна — Baddle тормозит сам себя, фаза к юзеру    |
+    | PROTECT | Контрволна — substrate берёт управление, инвертирует хаос      |
+    | CONFESS | Обратная контрволна — substrate тормозит сам себя              |
 
-    Classification (pure state projection):
-    - **PROTECT**: overload / burnout named state (substrate's chem signature
-      matches stressed region)
-    - **CONFESS**: apathy named state (low activation + low valence)
-    - **REST**: chem activation low (`rest` zone — chem sum below baseline)
-    - **FLOW**: default (flow / focus / stable / explore / insight)
+    UI label only (Rule 8 exception). Decision-layer reads named_state
+    proximities directly via capacity_policy.get_policy(state). Pass
+    `named_state_override` (e.g., from `_smoothed_named_state()`) to inherit
+    UI hysteresis вместо re-deriving raw на every read.
 
-    c.6 paradigm correction: was gated on `recent_dissonance_count >=
-    dissonance_threshold=3` (magic). Dropped — substrate's anti-attractor
-    is structural (subtractive frame), wave dissonance events feed
-    other channels (`focus_residue.bump_dissonance` + Generator G1
-    `counter_wave`) but не drive sync_regime classification directly.
-    Pure state projection — paradigm-clean.
-
-    Returns one of `SYNC_REGIMES`.
+    Returns one of {"FLOW", "REST", "PROTECT", "CONFESS"}.
     """
-    ns = named_state(state)
+    ns = (
+        named_state_override if named_state_override is not None
+        else named_state(state)
+    )
     if ns in ("overload", "burnout"):
         return "PROTECT"
     if ns == "apathy":

@@ -259,12 +259,12 @@ def _antenna(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _regime(rt: "Runtime", ctx: dict) -> dict:
-    """R-C sync_regime + change ts + capacity policy + cognition load.
-    sync_regime label стays for UI; policy теперь continuous (от proximities)."""
+    """R-C sync_regime + capacity policy + cognition load.
+    sync_regime label стays for UI (computed live от smoothed named_state);
+    policy continuous (от proximities)."""
     return {
         "cognition": rt.cognition_load.snapshot(rt.loop.ts),
-        "sync_regime": rt._last_sync_regime,
-        "sync_regime_change_ts": float(rt._last_sync_regime_change_ts),
+        "sync_regime": rt._current_sync_regime(),
         "policy": get_policy(rt.loop.state),
     }
 
