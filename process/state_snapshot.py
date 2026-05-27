@@ -34,7 +34,6 @@ from core.precision_map import (
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
 from core.projections import (
     activity_zone,
-    activity_zone_rich,
     aperture_radians,
     autonomic_tone,
     balance,
@@ -45,7 +44,6 @@ from core.projections import (
     frequency_regime,
     named_state_binding,
     q_factor,
-    russell_emotion,
 )
 from process.capacity_policy import get_policy
 from process.spectral import (
@@ -166,11 +164,10 @@ def _bio(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _capacity(rt: "Runtime", ctx: dict) -> dict:
-    """Activity zone + HRV-aware rich zone + per-contour capacity pressure.
-    Smoothed `capacity_pressure` per pre-work § projection smoothing."""
+    """Activity zone + per-contour capacity pressure. Smoothed
+    `capacity_pressure` per pre-work § projection smoothing."""
     return {
         "activity_zone": activity_zone(rt.loop.state),
-        "activity_zone_rich": activity_zone_rich(rt.loop.state, ctx["hrv_coh"]),
         "capacity_pressure": rt._smoothed_capacity_pressure(),
     }
 
@@ -359,7 +356,6 @@ def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
             "valence": round(float(rt.substrate.valence), 4),
             "negative_rpe_streak": int(rt.substrate.negative_rpe_streak),
             "profile": dopamine_serotonin_profile(rt.loop.state),
-            "russell": russell_emotion(rt.loop.state),
             "couplings": couplings_out,
         },
         "auto_life_trajectory": trajectory,

@@ -265,59 +265,6 @@ def activity_zone(state: StateVector) -> str:
     return "intense"
 
 
-# (active, hrv_ok) → (zone, advice, emoji). V1 rgk.py:1818 — 2D HRV-aware
-# activity classification. Advice in Russian, matching V1.
-_ACTIVITY_ZONE_RICH: dict[tuple[bool, bool], tuple[str, str, str]] = {
-    (False, True): (
-        "recovery", "Хорошее время для отдыха или медитации.", "🟢",
-    ),
-    (False, False): (
-        "stress_rest",
-        "Тело напряжено без нагрузки — подыши минуту.", "🟡",
-    ),
-    (True, True): (
-        "healthy_load", "Хороший ритм — используй его для работы.", "🔵",
-    ),
-    (True, False): (
-        "overload",
-        "Высокая активность при низком HRV — риск перегрузки, притормози.",
-        "🔴",
-    ),
-}
-
-
-def activity_zone_rich(
-    state: StateVector, hrv_coherence: float | None,
-) -> dict | None:
-    """HRV-aware activity zone — 2D (activity × HRV coherence).
-
-    V1 crossed an accelerometer activity magnitude with HRV coherence; V2
-    has no accelerometer, so it uses the chem-activation `activity_zone` as
-    the activity axis and the HRV snapshot's coherence as the recovery axis:
-
-      | active? | HRV ok? | zone         |
-      |---------|---------|--------------|
-      |   no    |   yes   | recovery     |
-      |   no    |   no    | stress_rest  |
-      |   yes   |   yes   | healthy_load |
-      |   yes   |   no    | overload     |
-
-    Returns {zone, advice, emoji, active, hrv_ok}, or None when there is no
-    HRV signal (the plain `activity_zone` projection still applies then).
-    Per V1 rgk.py — restores the HRV-aware version V2 had degraded к the
-    chem-L1-norm `activity_zone`.
-    """
-    if hrv_coherence is None:
-        return None
-    active = activity_zone(state) in ("active", "intense")
-    hrv_ok = float(hrv_coherence) >= 0.5
-    zone, advice, emoji = _ACTIVITY_ZONE_RICH[(active, hrv_ok)]
-    return {
-        "zone": zone, "advice": advice, "emoji": emoji,
-        "active": active, "hrv_ok": hrv_ok,
-    }
-
-
 def _kernel_bank_pressure(posterior, direction: str) -> float:
     """Sum of kernel weights on the unhealthy half of the axis ∈ [0, 1].
 
@@ -524,46 +471,6 @@ def horizon_state(
     if novelty is not None and novelty < 0.3:
         return "integration"
     return "exploration" if precision < 0.5 else "integration"
-
-
-def project(domain: str, state: StateVector, **kwargs) -> dict:
-    """Unified projector — one entry point for a grouped subset of
-    projections.
-
-    V1 had a scattered `project(domain)`; V2 keeps the convenience-grouping
-    but over the co-located `core/projections.py` primitives.
-    `domain` ∈ {named_state, capacity, frequency}. `kwargs` carries the
-    non-state inputs a domain needs (hrv_coherence / hrv_rmssd / ne).
-    Unknown domains return {}.
-    """
-    if domain == "named_state":
-        return {
-            "named_state": named_state(state),
-            "balance": balance(state),
-        }
-    if domain == "capacity":
-        return {
-            "activity_zone": activity_zone(state),
-            "activity_zone_rich": activity_zone_rich(
-                state, kwargs.get("hrv_coherence"),
-            ),
-            "capacity_pressure": capacity_pressure(
-                kwargs.get("posteriors") or {},
-                hrv_coherence=kwargs.get("hrv_coherence"),
-                cognition_pressure=kwargs.get("cognition_pressure", 0.0),
-            ),
-        }
-    if domain == "frequency":
-        ne = float(kwargs.get("ne", state.chem[2]))
-        hrv_coh = kwargs.get("hrv_coherence")
-        hrv_rmssd = kwargs.get("hrv_rmssd")
-        return {
-            "frequency_regime": frequency_regime(hrv_coh, hrv_rmssd, ne),
-            "frequency_proximities": frequency_proximities(
-                hrv_coh, hrv_rmssd, ne,
-            ),
-        }
-    return {}
 
 
 SYNC_REGIMES = ("FLOW", "REST", "PROTECT", "CONFESS")
