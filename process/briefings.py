@@ -1,34 +1,32 @@
-"""Morning briefing — regime-driven task selection + RU template.
+"""Morning briefing — substrate-state-driven task selection + RU template.
 
 Forward-looking, NOT V1's backward yesterday-recap (`yesterday_summary.py`):
 the briefing reads the substrate's *current* state and shapes which active
 goals to surface. Composes on Phase 3e — `estimate_task_cost` +
-`can_take_task` give the per-goal capacity verdict; the regime decides the
-overall posture:
+`can_take_task` give the per-goal capacity verdict; substrate's continuous
+policy (от `capacity_policy.get_policy(state)`) shapes the posture:
 
-  REST            → skip — don't push tasks when the substrate is resting
-  FLOW            → ambitious — surface all active goals, heaviest first
-  PROTECT/CONFESS → gentle — fitting tasks first; tasks that fail the gate
-                    are flagged `decompose` (break into micro-steps)
+  policy.tone == "focused" → ambitious — heaviest first
+  policy.tone == "gentle"  → gentle — fitting first, lightest within
+  policy.budget_iter << 10 → skip — substrate too quiet к push tasks
 
-`dominant_loop` refines the regime through `capacity_policy.get_policy`
-(FLOW under an R2_Stress loop → PROTECT) so the briefing posture matches
-the LLM-budget posture. Pure functions — the Runtime gathers the live
-state + active goals.
+Substrate's «defending» chem state tightens `headroom_factor` so the gate
+naturally drops over-budget tasks. UI opener label still uses sync_regime()
+projection (UI labels OK — Rule 8 exception).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from core.projections import sync_regime
+from core.state_vector import StateVector
 from memory.graph import Node
 from process.capacity_policy import get_policy
 from process.task_power import can_take_task, estimate_task_cost
 
 
-# Regime → briefing opener (RU). Projection-derived tone — NOT a hardcoded
-# recovery-% threshold (V1 io/routes/briefings.py baked «if recovery >= 80%
-# …» into the template; that is the debt the V3 plan flags).
+# UI opener — keyed by `sync_regime()` projection (UI label). Display only.
 _REGIME_OPENER = {
     "FLOW": "Ресурс есть — можно браться за крупное.",
     "PROTECT": "Субстрат бережётся — только то, что точно по силам.",
@@ -36,47 +34,53 @@ _REGIME_OPENER = {
     "REST": "Отдых. Сегодня без задач.",
 }
 
+# Below this LLM-iteration budget the substrate is too quiet к push tasks.
+# Derived от continuous policy.budget_iter (chem-state blend; defensive
+# anchors carry 8, engaged 50). 10 captures «mostly defensive» regions.
+_QUIET_BUDGET = 10
+
 
 def select_tasks_for_briefing(
     goals: list[Node],
-    sync_regime: str,
-    dominant_loop: str | None,
+    state: StateVector,
     capacity_pressure: dict[str, float],
 ) -> dict[str, Any]:
-    """Pick + shape active goals for a briefing, regime-driven.
+    """Pick + shape active goals for а briefing — substrate-state-driven.
 
-    `dominant_loop` refines the regime via `capacity_policy.get_policy`
-    (FLOW + R2_Stress → PROTECT). Returns `{regime, skip, tasks}` — `skip`
-    (REST) means no briefing. Each task: `{goal_id, text, cost, fits,
-    blocking_contour, decompose}`, ordered FLOW-ambitious (heaviest first)
-    or gently (fitting tasks first, lightest within each group).
+    Returns `{regime, skip, tasks}` где `regime` = `sync_regime()` UI label
+    (display only). `skip` true когда substrate's continuous policy budget
+    is below the quiet threshold; `tasks` ordered ambitious vs gentle by
+    policy tone (focused vs gentle).
     """
-    policy = get_policy(sync_regime, dominant_loop)
-    regime = "PROTECT" if policy.get("refined_from") else sync_regime
+    policy = get_policy(state)
+    regime_label = sync_regime(state)
 
-    if regime == "REST":
-        return {"regime": regime, "skip": True, "tasks": []}
+    if policy["budget_iter"] < _QUIET_BUDGET:
+        return {"regime": regime_label, "skip": True, "tasks": []}
+
+    headroom = float(policy["headroom_factor"])
+    gentle = policy["tone"] == "gentle"
 
     items: list[dict] = []
     for g in goals:
         cost = estimate_task_cost(g)
-        ok, blocking = can_take_task(cost, capacity_pressure, regime)
+        ok, blocking = can_take_task(cost, capacity_pressure, headroom)
         items.append({
             "goal_id": g.id,
             "text": g.text,
             "cost": cost,
             "fits": ok,
             "blocking_contour": blocking,
-            "decompose": (not ok) and regime in ("PROTECT", "CONFESS"),
+            "decompose": (not ok) and gentle,
         })
 
-    if regime == "FLOW":
+    if not gentle:
         items.sort(key=lambda it: -sum(it["cost"].values()))  # ambitious
     else:
-        # PROTECT / CONFESS — fitting tasks first, lightest within each group
+        # gentle — fitting tasks first, lightest within each group
         items.sort(key=lambda it: (not it["fits"], sum(it["cost"].values())))
 
-    return {"regime": regime, "skip": False, "tasks": items}
+    return {"regime": regime_label, "skip": False, "tasks": items}
 
 
 def render_briefing(selection: dict[str, Any]) -> str:

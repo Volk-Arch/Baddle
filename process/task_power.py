@@ -42,16 +42,10 @@ DEFAULT_U = 0.3
 DEFAULT_INTEREST = 0.5
 DEFAULT_CONTOURS = {"phys": 0.20, "affect": 0.30, "cogload": 0.50}
 
-# sync_regime → headroom factor. The gate's available headroom per contour
-# is `(1 − pressure) × factor` — PROTECT halves it (the substrate is
-# defending, take less on), FLOW leaves it full. Per docs/power.md
-# § «closure с capacity zones».
-REGIME_HEADROOM = {
-    "FLOW": 1.0,
-    "REST": 0.7,
-    "PROTECT": 0.5,
-    "CONFESS": 0.8,
-}
+# Headroom factor comes от `capacity_policy.get_policy(state)["headroom_factor"]`
+# — continuous blend по named_state_proximities (8 anchors). Substrate's
+# «defending» chem states tighten the factor naturally without regime-label
+# dispatch. Per docs/power.md § «closure с capacity zones» + Rule 8.
 
 
 def _clamp01(x: float) -> float:
@@ -120,18 +114,21 @@ def estimate_task_cost(goal: Node) -> dict[str, float]:
 def can_take_task(
     cost: dict[str, float],
     pressure: dict[str, float],
-    sync_regime: str = "FLOW",
+    headroom_factor: float = 1.0,
 ) -> tuple[bool, str | None]:
     """Capacity gate — is there headroom for this task's cost right now?
 
-    For each contour, available headroom is `(1 − pressure) × regime_factor`.
+    For each contour, available headroom is `(1 − pressure) × headroom_factor`.
     A task blocks if any contour's cost exceeds its headroom; the worst-
-    margin contour is returned for UI messaging. PROTECT / REST tighten the
-    factor — the substrate is defending or resting, so it can take less on.
+    margin contour is returned for UI messaging.
+
+    `headroom_factor` ∈ [0, 1] — substrate's continuous «available capacity»
+    multiplier от `capacity_policy.get_policy(state)["headroom_factor"]`.
+    Defensive chem states tighten the gate; engaged states leave it full.
 
     Returns `(ok, blocking_contour)` — `(True, None)` when the task fits.
     """
-    factor = REGIME_HEADROOM.get(sync_regime, 1.0)
+    factor = float(max(0.0, min(1.0, headroom_factor)))
     worst_contour: str | None = None
     worst_margin = 0.0
     for name in CAPACITY_CONTOURS:

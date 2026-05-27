@@ -2205,6 +2205,7 @@ class Runtime:
             cognitive_strain_warning,
             state_bucket,
         )
+        from process.capacity_policy import get_policy
         from process.task_power import can_take_task, estimate_task_cost
         node = self.graph.get_node(goal_id)
         if node is None or node.type != "goal":
@@ -2212,8 +2213,8 @@ class Runtime:
         cost = estimate_task_cost(node)
         # Smoothed projections — UX-stable goal-card pressure / strain chip.
         pressure = self._smoothed_capacity_pressure()
-        regime = self._last_sync_regime
-        ok, blocking = can_take_task(cost, pressure, regime)
+        headroom = float(get_policy(self.loop.state)["headroom_factor"])
+        ok, blocking = can_take_task(cost, pressure, headroom)
         ns_prox = self._smoothed_named_state_proximities()
         strain = cognitive_strain_warning(cost, pressure, ns_prox)
         bucket = state_bucket(pressure)
@@ -2222,7 +2223,7 @@ class Runtime:
             "blocking_contour": blocking,
             "cost": cost,
             "pressure": pressure,
-            "sync_regime": regime,
+            "sync_regime": self._last_sync_regime,
             "strain": strain,
             "bucket": bucket,
         }
@@ -2586,6 +2587,7 @@ class Runtime:
             effective_duration_minutes,
             state_bucket,
         )
+        from process.capacity_policy import get_policy
         from process.task_power import can_take_task, estimate_task_cost
         node = self.graph.get_node(task_id)
         if node is None or node.type != "task":
@@ -2594,8 +2596,8 @@ class Runtime:
             return {"ok": True, "unestimated": True}
         cost = estimate_task_cost(node)
         pressure = self._smoothed_capacity_pressure()
-        regime = self._last_sync_regime
-        ok, blocking = can_take_task(cost, pressure, regime)
+        headroom = float(get_policy(self.loop.state)["headroom_factor"])
+        ok, blocking = can_take_task(cost, pressure, headroom)
         ns_prox = self._smoothed_named_state_proximities()
         strain = cognitive_strain_warning(cost, pressure, ns_prox)
         bucket = state_bucket(pressure)
@@ -2744,8 +2746,7 @@ class Runtime:
         from process.goals import list_goals
         selection = select_tasks_for_briefing(
             list_goals(self.graph, status="active"),
-            self._last_sync_regime,
-            self._current_dominant_loop(),
+            self.loop.state,
             self._smoothed_capacity_pressure(),
         )
         return {
@@ -2832,11 +2833,9 @@ class Runtime:
         # System 2 — deliberate multi-iteration LLM-mediated reasoning
         self._record_s2("cognitive_engine")
         self._record_action("think")
-        # Capacity policy caps the deliberate-LLM budget per sync_regime —
-        # PROTECT / REST keep the loop short (substrate defensive / resting).
-        effective_max_iter = policy_max_iter(
-            self._last_sync_regime, max_iter, self._current_dominant_loop(),
-        )
+        # Capacity policy caps the deliberate-LLM budget по substrate's
+        # continuous chem state — defensive states shrink the loop naturally.
+        effective_max_iter = policy_max_iter(self.loop.state, max_iter)
         result = hybrid_think(
             self, query, max_iter=effective_max_iter,
             on_iteration=lambda entry: self._emit_event(

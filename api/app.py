@@ -2156,6 +2156,7 @@ def api_tasks_backlog():
 @app.route("/api/tasks/select-for-day", methods=["GET"])
 def api_tasks_select_for_day():
     """Capacity-aware daily pick. Query: date, max_count, origin."""
+    from process.capacity_policy import get_policy
     from process.tasks import ORIGIN_USER, select_tasks_for_day
     rt = get_runtime()
     target_date = request.args.get("date") or None
@@ -2165,17 +2166,17 @@ def api_tasks_select_for_day():
     max_count_raw = request.args.get("max_count")
     max_count = int(max_count_raw) if max_count_raw else None
     pressure = rt._smoothed_capacity_pressure()
-    regime = rt._last_sync_regime
+    headroom = float(get_policy(rt.loop.state)["headroom_factor"])
     bias = rt._task_complexity_bias()
     items = select_tasks_for_day(
-        rt.graph, pressure, sync_regime=regime,
+        rt.graph, pressure, headroom_factor=headroom,
         max_count=max_count, target_date=target_date, origin=origin,
         complexity_bias=bias,
     )
     return jsonify({
         "tasks": [_task_to_dict(t, rt) for t in items],
         "pressure": pressure,
-        "sync_regime": regime,
+        "sync_regime": rt._last_sync_regime,
         "complexity_bias": bias,
     })
 
@@ -2548,6 +2549,7 @@ def api_tasks_day_planning():
     Returns {blocks: [{name, label_ru, hour_range, preferred_contour,
     tasks: [task_dict, ...], count}], total_selected, pressure, sync_regime}.
     """
+    from process.capacity_policy import get_policy
     from process.tasks import ORIGIN_USER, plan_day_blocks
     rt = get_runtime()
     target_date = request.args.get("date") or None
@@ -2555,10 +2557,10 @@ def api_tasks_day_planning():
     if origin == "all":
         origin = None
     pressure = rt._smoothed_capacity_pressure()
-    regime = rt._last_sync_regime
+    headroom = float(get_policy(rt.loop.state)["headroom_factor"])
     bias = rt._task_complexity_bias()
     plan = plan_day_blocks(
-        rt.graph, pressure, sync_regime=regime,
+        rt.graph, pressure, headroom_factor=headroom,
         target_date=target_date, origin=origin,
         complexity_bias=bias,
     )
