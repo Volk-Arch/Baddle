@@ -171,50 +171,6 @@ Big Move 1 (REM is one of the autonomic functions chem-gated).
 
 ---
 
-## ★★★ Big Move 4 — Per-store dynamics ALL chem-modulated
-
-**No more magic decay rates, retention caps, or eviction policies. Each
-store's behaviour emerges от substrate's chem state.**
-
-### Today
-
-- `phase_memory.max_size = 10000` (hard cap — paradigm-arbitrary)
-- `phase_memory` eviction = lowest-weight first (explicit policy)
-- `pruning.DECAY_PER_RUN = 0.005` (calibrated к 100-day half-life — magic
-  rate)
-- `pruning.CONTENT_AGE_DAYS = 30` (magic minimum)
-- `pruning.CONTENT_CONFIDENCE_THRESHOLD = 0.3` (magic floor)
-- Each store has its own policy table.
-
-### Direction
-
-- **No hard caps** (substrate stores until disk limit — hardware constraint,
-  не paradigm).
-- **Decay = f(chem state)** для each store. Same pattern як 5HT-modulated
-  recall threshold (chunk #17). High 5HT (substrate confident in current
-  model) → memories stable; low 5HT (substrate uncertain) → memories more
-  volatile, easier to forget. One mechanism, applied per store.
-- **Eviction emerges**: below confidence floor (also chem-derived) → release
-  on disk pressure. Default = keep around (cheap).
-- **Granularity emerges от use**: REM-driven consolidation (Big Move 1)
-  merges co-recalled entries; substrate's recall granularity shapes по
-  use pattern.
-
-### What gets deleted
-
-- ~5 magic constants in pruning.py
-- phase_memory.max_size hard cap + eviction logic ~50 LoC
-- Magic decay scheduling
-- **Net ~−80 LoC** + cleaner emergent shape
-
-**Cost.** Need probe: does chem-modulated decay produce sensible long-run
-behaviour (memories survive useful, forget noise)? Live-verifiable.
-
-**Status.** Open. Synergy с Big Move 1 (REM consolidation reads strength;
-this defines how strength shifts).
-
----
-
 ## Independent
 
 ### V1 capability audit
