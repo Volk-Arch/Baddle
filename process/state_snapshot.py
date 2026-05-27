@@ -173,16 +173,6 @@ def _quality(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _antenna(rt: "Runtime", ctx: dict) -> dict:
-    """Biological antenna — long-period observer buffer + recent obs."""
-    return {
-        "antenna": {
-            "buffer_size": rt.long_period_observer.buffer_size,
-            "recent": rt.long_period_observer.recent_observations(limit=5),
-        },
-    }
-
-
 def _regime(rt: "Runtime", ctx: dict) -> dict:
     """R-C sync_regime + capacity policy + cognition load.
     sync_regime label стays for UI (computed live от smoothed named_state);
@@ -511,7 +501,6 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _posteriors,
     _events,
     _quality,
-    _antenna,
     _regime,
     _subsystem_counts,
     _cortical,

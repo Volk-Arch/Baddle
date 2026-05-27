@@ -451,11 +451,6 @@ class Runtime:
         # Circular mean of cortical_resonator.phases per tick; PLV пары
         # breath↔cortical / hr↔cortical / breath↔hr computed в snapshot.
         self._cortical_mean_phase_buffer: deque = deque(maxlen=_BODY_BUF)
-        # Posterior history — sparse sampling for convergence trail viz.
-        # Every N ticks → snapshot {ts, axis: {mean, variance, evidence}}.
-        # maxlen 300 × every 20 ticks @5Hz = ~20 min visible window.
-        self._posterior_history: deque[dict] = deque(maxlen=300)
-        self._posterior_sample_every_n_ticks: int = 20
         # V1-style streaming: words flow через adapter, advanced via
         # consume_streaming() — lightweight (no Langevin/DMN/LLM). Background
         # auto-tick polls consume_streaming periodically.
@@ -774,7 +769,6 @@ class Runtime:
         self._active_sessions.clear()
         self._tick_history.clear()
         self._origin_window.clear()
-        self._posterior_history.clear()
         self._body_buffer.clear()
         self._chem_trajectory.clear()
         self._drive_history.clear()
@@ -1841,21 +1835,6 @@ class Runtime:
             except Exception:
                 pass
 
-            # Posterior convergence sample — sparse (every N ticks).
-            if (self.loop.tick_count
-                    % self._posterior_sample_every_n_ticks == 0):
-                self._posterior_history.append({
-                    "ts": float(self.loop.ts),
-                    "tick": self.loop.tick_count,
-                    "axes": {
-                        name: {
-                            "mean": float(p.mean),
-                            "variance": float(p.variance),
-                            "evidence": int(p.evidence_count),
-                        }
-                        for name, p in self.substrate.posteriors.items()
-                    },
-                })
             # Two-tier event history (event_compressor) — fold evicted hot-
             # buffer entries into per-day cold summaries before dropping, so
             # week+ history survives. Fold-date = wall-clock at eviction.

@@ -1783,18 +1783,15 @@ function renderCorticalCircle(d) {
 
 async function loadMetrics() {
   try {
-    const [mR, trajR, phR, stateR] = await Promise.all([
+    const [mR, trajR, stateR] = await Promise.all([
       fetch('/api/metrics'),
       fetch('/api/trajectory?limit=200'),
-      fetch('/api/posteriors/history'),
       fetch('/api/state'),
     ]);
     const m = await mR.json();
     const traj = (await trajR.json()).trajectory || [];
-    const ph = await phR.json();
     const state = await stateR.json();
     renderMetrics(m, traj);
-    renderPosteriorTrail(ph);
     renderCompanionMetrics(state);
   } catch (e) { console.error(e); }
 }
@@ -1856,86 +1853,6 @@ function renderCompanionMetrics(s) {
     }
   }
 
-  // Biological antenna
-  const antList = document.getElementById('antenna-list');
-  if (antList) {
-    const items = (s.antenna && s.antenna.recent) || [];
-    if (!items.length) {
-      antList.innerHTML = '<li class="muted" style="padding:8px;font-size:12px">накапливаю данные · нужен ~1ч производственного use для первого emit</li>';
-    } else {
-      antList.innerHTML = items.map(it => {
-        const ts = formatWallClockTs((it.ts || 0));
-        return `<li class="antenna-item">
-          <span class="antenna-icon">👁</span>
-          <span class="antenna-text">${escapeHtml(it.text || '')}</span>
-          <span class="antenna-ts">${ts}</span>
-        </li>`;
-      }).join('');
-    }
-  }
-}
-
-function renderPosteriorTrail(ph) {
-  const grid = document.getElementById('posteriors-trail-grid');
-  if (!grid) return;
-  const axes = ph.axes || {};
-  const names = Object.keys(axes);
-  if (!names.length) {
-    grid.innerHTML = '<div class="muted" style="padding:8px;font-size:12px">substrate ещё не накопил историю posteriors — подожди несколько тиков</div>';
-    return;
-  }
-  // Cold-start: history endpoint returns prior values without evidence —
-  // flat polylines look like «не работает». Show explicit message instead.
-  const totalEvidence = names.reduce((acc, n) => {
-    const evs = (axes[n] || {}).evidences || [];
-    return acc + (evs.length ? Math.max(...evs) : 0);
-  }, 0);
-  if (totalEvidence === 0) {
-    grid.innerHTML = '<div class="muted" style="padding:8px;font-size:12px">' +
-      'posteriors на prior — substrate ещё не получил evidence (HRV / chat / sensors). ' +
-      'Trail заполнится по мере накопления.</div>';
-    return;
-  }
-  const W = 200, H = 60;
-  const cards = [];
-  for (const axis of names) {
-    const data = axes[axis] || {};
-    const variances = data.variances || [];
-    const means = data.means || [];
-    const evidences = data.evidences || [];
-    const lastEv = evidences.length ? evidences[evidences.length - 1] : 0;
-    const lastVar = variances.length ? variances[variances.length - 1] : 0;
-    const lastMean = means.length ? means[means.length - 1] : 0.5;
-
-    // Variance scale — normalize к [0, max_observed] for visible shape
-    const maxVar = Math.max(0.001, ...variances);
-    const varPoints = variances.map((v, i) => {
-      const x = variances.length > 1 ? (i / (variances.length - 1)) * W : 0;
-      const y = H - (v / maxVar) * (H - 6) - 3;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(' ');
-
-    // Mean drift overlay — normalized [0, 1] к chart height
-    const meanPoints = means.map((mn, i) => {
-      const x = means.length > 1 ? (i / (means.length - 1)) * W : 0;
-      const y = H - mn * (H - 6) - 3;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(' ');
-
-    cards.push(`
-      <div class="post-trail-card">
-        <div class="post-trail-header">
-          <span class="post-trail-name">${escapeHtml(axis)}</span>
-          <span class="post-trail-meta">μ=${lastMean.toFixed(2)} · σ²=${lastVar.toFixed(3)} · n=${lastEv}</span>
-        </div>
-        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="post-trail-svg">
-          <polyline points="${varPoints}" fill="none" stroke="#22d3ee" stroke-width="1.4" opacity="0.85"/>
-          <polyline points="${meanPoints}" fill="none" stroke="#fbbf24" stroke-width="1" opacity="0.5" stroke-dasharray="2,2"/>
-        </svg>
-      </div>
-    `);
-  }
-  grid.innerHTML = cards.join('');
 }
 
 function renderMetrics(m, traj) {
@@ -2027,9 +1944,6 @@ function renderMetrics(m, traj) {
     peLine.setAttribute('points', points);
   }
 
-  // Posteriors detail
-  renderPosteriorsDetail(m.posteriors || {});
-
   // Goal stats
   renderStatTiles('goal-stats-content', formatGoalStats(m.goals || {}));
 
@@ -2043,30 +1957,6 @@ function renderMetrics(m, traj) {
     ['graph nodes (live)', m.graph_size],
   ];
   renderStatTiles('intv-stats-content', rows);
-}
-
-function renderPosteriorsDetail(posteriors) {
-  const root = document.getElementById('posteriors-detail');
-  if (!root) return;
-  root.innerHTML = '';
-  for (const [name, p] of Object.entries(posteriors)) {
-    const row = document.createElement('div');
-    row.className = 'post-row';
-    const ciW = (p.ci_upper - p.ci_lower) * 100;
-    const ciL = p.ci_lower * 100;
-    const meanPos = p.mean * 100;
-    const priorPos = p.prior_mean * 100;
-    row.innerHTML = `
-      <span class="post-name">${name}</span>
-      <div class="post-bar">
-        <div class="post-bar-ci" style="left:${ciL.toFixed(1)}%; width:${ciW.toFixed(1)}%"></div>
-        <div class="post-bar-prior" style="left:${priorPos.toFixed(1)}%"></div>
-        <div class="post-bar-mean" style="left:${meanPos.toFixed(1)}%"></div>
-      </div>
-      <span class="post-numbers">μ=${p.mean.toFixed(2)} σ=${p.sigma.toFixed(2)}</span>
-      <span class="post-evidence ${p.is_confident ? 'confident' : ''}">n=${p.evidence_count}</span>`;
-    root.appendChild(row);
-  }
 }
 
 function formatGoalStats(g) {

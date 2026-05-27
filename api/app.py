@@ -1373,45 +1373,6 @@ def api_memory_timeline():
     })
 
 
-@app.route("/api/posteriors/history", methods=["GET"])
-def api_posteriors_history():
-    """Sparse posterior convergence trail per axis.
-
-    Returns {ticks, axes: {axis_name: {means, variances, evidences}}}
-    where means/variances/evidences are aligned arrays sorted by tick.
-
-    Source: Runtime._posterior_history (sampled every N ticks via tick()).
-    Visualizes substrate's Bayesian learning — variance shrinks as
-    evidence accumulates → convergence visible.
-    """
-    rt = get_runtime()
-    history = list(rt._posterior_history)
-    if not history:
-        return jsonify({"ticks": [], "axes": {}})
-
-    ticks = [h["tick"] for h in history]
-    timestamps = [h["ts"] for h in history]
-
-    # Bucket per axis
-    axes_out: dict = {}
-    sample_axes = list(history[0]["axes"].keys())
-    for axis in sample_axes:
-        means = [h["axes"].get(axis, {}).get("mean", 0.5) for h in history]
-        variances = [h["axes"].get(axis, {}).get("variance", 0.0) for h in history]
-        evidences = [h["axes"].get(axis, {}).get("evidence", 0) for h in history]
-        axes_out[axis] = {
-            "means": means,
-            "variances": variances,
-            "evidences": evidences,
-        }
-
-    return jsonify({
-        "ticks": ticks,
-        "timestamps": timestamps,
-        "axes": axes_out,
-    })
-
-
 @app.route("/api/cortical/snapshot", methods=["GET"])
 def api_cortical_snapshot():
     """Raw cortical_resonator state — phases + activation per unit.
