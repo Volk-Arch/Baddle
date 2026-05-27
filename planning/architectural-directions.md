@@ -234,8 +234,6 @@ STDP cross-time (N>3, hardware-gated). Multi-session sweep когда appetite
   registry.
 - **gap B couple-candidate** — `long_period_observer.variance_shrink` →
   gentle perturb_K. Week-scale, не live-verifiable в session.
-- **gap C embedder health + fallback** — APIEmbedder zeros silently. Add
-  «offline» signal + auto-fallback к char.
 - **gap D char-cost note** — char `absorb` grows SVD basis; only live
   consumer is cortical feed. Fine.
 - **Remaining silent excepts (partial gap E)** — `cognitive_engine` (~4),
