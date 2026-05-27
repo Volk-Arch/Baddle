@@ -106,7 +106,113 @@ Everything below is either subsumed by it или independent.
 
 ---
 
-## Independent seams (не subsumed by the big move)
+## ★★ Big Move 2 — Autonomic firing IS chem state
+
+**One change that collapses ~10 per-function timer-gated «should I fire»
+blocks к one dispatch principle.**
+
+### Today: each autonomic function carries its own gate
+
+15+ files (`autonomic.py`, `scout.py`, `pump.py`, `rem_cycle.py`,
+`introspection.py`, `spontaneous.py`, `fragility.py`, `capacity_forecast.py`,
+`analogy.py`, `mood_recovery.py`, `idea_pool.py`, `generator.py`,
+`curiosity.py`, `self_goals.py`) each implements its own gating:
+
+- per-tick interval check (`_ASSESS_EVERY_N_TICKS = 100` × N variants)
+- per-function cooldown (`_COOLDOWN_SEC = 1200` × N variants)
+- event/count thresholds (`_FOURF_MIN_NEW_EVENTS = 5`)
+- LLM-active gate + energy gate + cognition_load gate
+
+≈100 LoC of scattered gating logic + ≈20 magic interval/threshold constants.
+
+### Direction: substrate's nervous system decides когда что делать
+
+Each autonomic function declares **«what state inclines me к fire»** —
+a small chem-derived urge function:
+
+- scout: urge ∝ DA · (1 − recent_scout_density). High motivation +
+  haven't scouted recently → fire.
+- pump: urge ∝ DA · ACh. High plasticity-gated motivation → elaborate.
+- REM: urge ∝ (1 − energy) · time_since_last_rem. Tired + overdue.
+- introspection journals: urge ∝ |accumulated_RPE|. Substrate notices
+  when there's actually something к notice.
+- mood_recovery: urge ∝ (1 − chem_balance). Out-of-corridor → recover.
+- spontaneous_recall: subsumed by big move #1 (cortex idle dynamics).
+- fragility / capacity_forecast: subsumed by big move #1 (cortex IS the
+  ongoing observable — sampling its state IS the assessment).
+
+Single dispatch loop in main_loop: each tick, compute every function's
+urge, fire the highest-urge function if its urge exceeds substrate's own
+«action threshold» (which is ALSO chem-derived — high DA = act easily,
+low = hold back).
+
+### What gets deleted
+
+- Per-function `_check_interval_ticks`, `_COOLDOWN_SEC`, count-based gates:
+  ≈100 LoC + ≈20 magic constants
+- Multiple parallel timer trackers в runtime (`_last_*_ts` fields × N)
+- Centralised dispatch ≈30 LoC added → **net −70 LoC**
+
+### What this means behaviourally
+
+Substrate becomes genuinely volitional: it does what its chem state pulls
+it toward, не «time fired at 4am do REM». Tired substrate sleeps even at
+2pm; energetic one explores even at 4am. Felt-behaviour AND emergent code-
+shape both improve.
+
+**Cost.** Medium — touches every autonomic file but each touch is small
+(declare urge, drop gating). Need careful migration: probe that дurges-
+derived schedule produces reasonable cadence (else autonomic либо silent
+либо thrashing).
+
+**Status.** Open. Adjacent prep: chem axes are already meaningful (DA, 5HT,
+NE, ACh, GABA — each axis has its bio-grounded interpretation). After
+chunk #12 + 5HT-modulated threshold, chem state ALREADY shapes some
+substrate behaviour. This generalises it.
+
+---
+
+## ★★★ Big Move 3 — felt_stamp IS chem state (drop the abstraction)
+
+**Small but clarifying — collapses an abstraction layer.**
+
+### Today
+
+`Runtime._felt_stamp()` returns a dict `{valence, named_state, balance,
+hour, wall_ts}`. Stored в each phase_memory snapshot as `context['felt']`.
+Used by `state_resonance` и evening_briefing.
+
+But valence/balance are derived от chem; named_state is derived от chem
+(via `_named_state_memberships`). Effectively felt_stamp IS chem state,
+projected. Two stores doing one thing.
+
+### Direction
+
+Drop `_felt_stamp` method. Snapshots store chem state directly (or via
+the existing `state_phases` 5-d signature). Consumers derive valence /
+named_state on read через existing projections (`projections.py` already
+has them).
+
+After Big Move #1 (substrate's memory IS cortex) this is moot — cortex
+STDP-binds chem state implicitly via state-tagged channels. So Big Move 3
+is either a step EN ROUTE к #1 or it lives as standalone simplification
+if #1 stays open.
+
+### What gets deleted
+
+- `Runtime._felt_stamp` method ≈30 LoC
+- felt dict construction в every ingest path ≈20 LoC across 3 files
+- Adjacent serialization / migration code ≈20 LoC
+- **net ≈ −70 LoC**
+
+**Cost.** Tiny. Risk: state_resonance / briefing readers need refactor к
+read from state_phases + projections instead of felt dict — straightforward.
+
+**Status.** Open. Either prep step для Big Move #1 или standalone.
+
+---
+
+## Independent seams (не subsumed by the big moves)
 
 ### 6. Chem-derived journal triggers
 
