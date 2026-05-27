@@ -952,6 +952,36 @@ class Runtime:
                 pass
 
 
+    def _ingest_autonomic_to_wave(
+        self, new_node_ids: list[int] | None, source: str,
+    ) -> None:
+        """Substrate's autonomic outputs (scout_seed / pump_thought) enter the
+        hippocampal store too, not just neocortex. The same way an idea you
+        just had в the shower can later resurface as «помню, я думал об этом»
+        from felt-context resonance, не only as semantic recall.
+
+        Bridges old «scout writes к graph but never к phase_memory» gap so
+        the substrate's autonomic thinking has lasting felt trace.
+        Best-effort; never breaks the caller's tick chain.
+        """
+        if not new_node_ids:
+            return
+        try:
+            from process.chat import ingest_text_to_wave
+        except Exception:
+            return
+        for nid in new_node_ids:
+            try:
+                node = self.graph.get_node(int(nid))
+            except Exception:
+                continue
+            if node is None or not getattr(node, "text", None):
+                continue
+            try:
+                ingest_text_to_wave(self, str(node.text), source=source)
+            except Exception:
+                continue
+
     # ── Dialog-level RPE feedback loop ────────────────────────────────────
 
     def _dialog_resonance_adapter(self):
@@ -2795,6 +2825,9 @@ class Runtime:
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
         )
+        # Substrate's autonomic thoughts enter wave-memory too — recallable
+        # by felt-context, не only by semantic cosine.
+        self._ingest_autonomic_to_wave(new_ids, source="scout_seed")
         return new_ids
 
     def pump(self, seed_node_id: int, depth: int = 15) -> list[int]:
@@ -2811,6 +2844,7 @@ class Runtime:
             self.substrate, self.loop.state,
             seed_node_id=seed_node_id, depth=depth,
         )
+        self._ingest_autonomic_to_wave(new_ids, source="pump_thought")
         return new_ids
 
     def collapse(self, threshold: float = 0.85, min_cluster_size: int = 2) -> list[int]:

@@ -165,6 +165,9 @@ def maybe_scout(rt: "Runtime") -> None:
                 node = rt.graph.get_node(nid)
                 if node is not None:
                     node.extras["arc_pursuit"] = topic
+        # Substrate's autonomic scout thoughts enter wave-memory too —
+        # recallable by felt-context later, not only by semantic cosine.
+        rt._ingest_autonomic_to_wave(new_ids, source="scout_seed")
         # Rate-limit ATTEMPTS, не only successes (Igor's catch 2026-05-18).
         rt.curiosity.mark_explored(rt.loop.ts)
         # NO _record_s2 — substrate's autonomic scout is internal effort,

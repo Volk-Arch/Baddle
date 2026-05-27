@@ -247,41 +247,24 @@ this defines how strength shifts).
 
 ---
 
-## ★★★★★ Small move — Scout/pump → wave ingest
+## ✓ Scout/pump → wave ingest (done 2026-05-26)
 
-**Closes information cycle gap. Not subsumed by any other move because
-stores stay separate.**
+Substrate's autonomic thoughts encoded в both organs:
+- graph (semantic) — already had via `to_graph_node`
+- phase_memory (felt-context recall) — now via `_ingest_autonomic_to_wave`
 
-### Today
+Helper в Runtime: iterates new node ids, gets text от graph, calls
+`ingest_text_to_wave` с source tag (`scout_seed` / `pump_thought`). Wired
+в 3 sites: `runtime.scout()`, `runtime.pump()`, `curiosity.maybe_scout`
+(autonomic daytime). REM-internal pump intentionally skipped — that path
+is for Big Move 1 (REM-driven consolidation), не raw ingest.
 
-- LLM chat response → `ingest_response_to_wave` → phase_memory ✓
-- Substrate's autonomic scout/pump → graph node только → phase_memory ✗
+Substrate's «помню как-то думал об этом» теперь works when state resonates
+с the moment of the autonomic thought, не only when query semantically
+matches it. Same thought, two encodings — way brain does it.
 
-Scout's discoveries surface через RAG (graph.retrieve_similar) в LLM
-prompts but не через wave (phase_memory.retrieve). Substrate's autonomic
-thoughts don't enter its own wave-memory.
-
-### Direction
-
-After `to_graph_node(...)` in scout/pump callers, also call
-`ingest_text_to_wave(rt, scout_text, source="scout_seed" / "pump_thought")`.
-Substrate's autonomic thoughts become wave-recallable AND retain semantic
-visibility — same thought encoded в both organs the way brain does (явное
-наблюдение → felt encoding в hippocampus + semantic encoding в neocortex).
-
-### What gets added/removed
-
-- ~3 LoC per scout/pump caller (3 sites)
-- **Net ~+10 LoC** — small add, but closes real functional gap
-
-### Why not anti-litmus
-
-LITMUS asks «is this adding alongside existing OR replacing». Here scout
-output was simply MISSING от phase_memory — not «we have two ways к do
-this, добавляя third». The «replace» semantics: replace «scout invisible
-к wave» с «scout visible к wave». Bug fix, не feature.
-
-**Status.** Open. Quick win (~3 LoC × 3 sites + tests).
+Tests (3 new): explicit ingest populates phase_memory с source tag; empty/
+None/non-existent ids safe; pump source separately tagged. 500 tests green.
 
 ---
 
