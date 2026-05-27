@@ -42,7 +42,9 @@ from core.wave_bridge import (
 )
 from memory.graph import ActionGraph
 from process.counter_wave import CounterWaveLayer
-from process.dispatcher import Dispatcher, Signal, signal_from_wave_event
+from process.dispatcher import (
+    Dispatcher, Signal, _WAVE_EVENT_URGENCY, signal_from_wave_event,
+)
 from process.curiosity import CuriosityState, should_explore
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
@@ -55,7 +57,10 @@ from process.consolidate import (
     collapse_until_no_more_clusters as collapse_converge_fn,
 )
 from process.pump import pump_node as pump_fn
-from process.scout import scout_until_no_novelty as scout_converge_fn
+from process.scout import (
+    scout as scout_fn,
+    scout_until_no_novelty as scout_converge_fn,
+)
 from sensors.stream import SensorStream
 
 
@@ -364,6 +369,13 @@ class Runtime:
         # Single signal blending posterior variance + idle + PE plateau.
         self.curiosity = CuriosityState()
         self.curiosity_threshold: float = 0.6
+        # G4 System-1 → System-2 bridge: wave-event-triggered LLM probe.
+        # Wave dissonance = substrate's resonator detected pattern collapse;
+        # LLM probe investigates. Event-driven (separate cycle от chem-urge
+        # drives); own cooldown rate-limits bridge firings.
+        self._last_wave_probe_ts: float = -float("inf")
+        self.wave_probe_urgency_threshold: float = 0.75
+        self.wave_probe_cooldown_seconds: float = 90.0
         # Idea-pool autonomous cultivation (candidate J full mode) — picks
         # one pending pool seed during idle ticks. Cadence managed by chem-
         # urge dispatch (process.autonomic), not magic cooldown.
@@ -1739,10 +1751,36 @@ class Runtime:
                 })
                 # System 1 — wave events (focus / dissonance / recall) — cheap auto
                 self._record_s1(f"wave:{evt.kind}")
-                # Dissonance reaction: no explicit probe here. Substrate's
-                # chem perturbs от dissonance via Hebbian + dispatcher; scout
-                # drive's DA urge rises naturally → autonomic dispatcher
-                # fires scout when chem state pulls toward exploration.
+                # System 1 → System 2 bridge: wave dissonance = pattern
+                # collapse signal от substrate's own resonator; LLM probe
+                # explores что произошло. Different cycle от chem-urge
+                # drives — event-triggered, не tick-urge-driven. Own
+                # cooldown rate-limits the bridge (wave events fire often;
+                # LLM probes can't).
+                if (
+                    self._llm_active()
+                    and not self.cognition_load.should_defer_llm(
+                        self.loop.ts, energy=self.substrate.energy,
+                    )
+                    and evt.kind == "dissonance"
+                    and (self.loop.ts - self._last_wave_probe_ts
+                         >= self.wave_probe_cooldown_seconds)
+                ):
+                    urgency = _WAVE_EVENT_URGENCY.get(evt.kind, 0.5)
+                    if urgency >= self.wave_probe_urgency_threshold:
+                        try:
+                            nid = scout_fn(
+                                self.graph, self.text_encoder, self.llm_gateway,
+                                self.substrate, self.loop.state,
+                            )
+                            if nid is not None:
+                                self._last_wave_probe_ts = self.loop.ts
+                                n = self.graph.get_node(nid)
+                                if n is not None:
+                                    n.extras["trigger"] = "wave_dissonance"
+                                    n.extras["trigger_ts"] = self.loop.ts
+                        except Exception:
+                            pass
 
             # Hebbian update — small lr + mean-centered (baseline) prevents
             # runaway. С raw outer(u,u) units c positive baseline 0.5 always
