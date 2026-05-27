@@ -171,39 +171,7 @@ Big Move 1 (REM is one of the autonomic functions chem-gated).
 
 ---
 
-## ★★★ Big Move 3 — felt_stamp IS chem state
-
-**Drop redundant abstraction.**
-
-### Today
-
-`Runtime._felt_stamp()` returns dict `{valence, named_state, balance, hour,
-wall_ts}`. Stored в each phase_memory snapshot (and в graph node extras).
-But valence/balance/named_state are ALL derived от chem (via
-`_named_state_memberships`, `projections.py`).
-
-### Direction
-
-Drop `_felt_stamp` method. Store chem snapshot directly (via existing
-`state_phases` 5-d signature OR raw chem). Consumers derive valence /
-named_state on read через projections.py — already have those functions.
-
-### What gets deleted
-
-- `Runtime._felt_stamp` method ~30 LoC
-- felt dict construction в every ingest path ~20 LoC across 3 files
-- Adjacent serialization / migration code ~20 LoC
-- **Net ~−70 LoC**
-
-**Cost.** Tiny. Risk: state_resonance / evening_briefing readers refactor —
-straightforward.
-
-**Status.** Open. Standalone OR prep for Big Move 1 (cleaner extras shape
-before REM consolidation logic).
-
----
-
-## ★★★★ Big Move 4 — Per-store dynamics ALL chem-modulated
+## ★★★ Big Move 4 — Per-store dynamics ALL chem-modulated
 
 **No more magic decay rates, retention caps, or eviction policies. Each
 store's behaviour emerges от substrate's chem state.**
