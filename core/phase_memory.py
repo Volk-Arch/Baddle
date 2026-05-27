@@ -31,6 +31,15 @@ import numpy as np
 _ADAPTIVE_MIN_SAMPLES: int = 10
 _ADAPTIVE_SIGMA_K_BASE: float = 2.0
 
+# Hippocampus → neocortex consolidation. Per biology: a snap that has been
+# replayed enough times has transferred its content к semantic graph (через
+# replay-driven confidence boost — wired в core.wave_replay). Such a snap
+# is «consolidated» — eligible for release от hippocampus when capacity
+# pressure forces eviction. Threshold ≥ 3 replays approximates biological
+# multi-session consolidation (early sleep cycles strengthen recent
+# episodes; after a few cycles content settles в cortex).
+CONSOLIDATION_REPLAY_THRESHOLD: int = 3
+
 
 @dataclass
 class PhaseSnapshot:
@@ -190,16 +199,33 @@ class PhaseMemory:
             self._snapshots.append(snap)
             return
 
-        # At capacity — evict lowest-weight entry; ties → oldest.
-        min_idx = 0
-        for i in range(1, len(self._snapshots)):
-            cur = self._snapshots[i]
-            cand = self._snapshots[min_idx]
-            if cur.weight < cand.weight or (
-                cur.weight == cand.weight and cur.ts < cand.ts
-            ):
-                min_idx = i
-        del self._snapshots[min_idx]
+        # At capacity — eviction priority:
+        #   (1) consolidated snaps first (replay_count ≥ threshold) —
+        #       content transferred к semantic graph already, hippocampus
+        #       releases по biology. Among consolidated → oldest first
+        #       (longest-released).
+        #   (2) else lowest-weight; ties → oldest. Same as pre-consolidation
+        #       behaviour for snaps that haven't reached the graph yet.
+        consolidated_idxs = [
+            i for i, s in enumerate(self._snapshots)
+            if int(s.context.get("replay_count", 0))
+            >= CONSOLIDATION_REPLAY_THRESHOLD
+        ]
+        if consolidated_idxs:
+            # Pick oldest consolidated (longest-released).
+            evict_idx = min(
+                consolidated_idxs, key=lambda i: self._snapshots[i].ts,
+            )
+        else:
+            evict_idx = 0
+            for i in range(1, len(self._snapshots)):
+                cur = self._snapshots[i]
+                cand = self._snapshots[evict_idx]
+                if cur.weight < cand.weight or (
+                    cur.weight == cand.weight and cur.ts < cand.ts
+                ):
+                    evict_idx = i
+        del self._snapshots[evict_idx]
         self._snapshots.append(snap)
 
     def retrieve(
