@@ -69,6 +69,8 @@ def maybe_wave_search(rt: "Runtime") -> None:
 
     Returns silently on any failure — tick chain must not break.
     """
+    from process.self_goals import behaviour_bias
+
     if not rt._llm_active():
         return
     if rt.cognition_load.should_defer_llm(
@@ -76,6 +78,7 @@ def maybe_wave_search(rt: "Runtime") -> None:
     ):
         return
 
+    bias = behaviour_bias(rt)
     now = rt.loop.ts
 
     # Idle gate — let user finish typing / interacting
