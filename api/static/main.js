@@ -2140,8 +2140,6 @@ const DOMAINS_TREE = [
     {key: 'named_state', ru: 'состояние', fmt: 'str'},
     {key: 'named_state_proximities', ru: 'смесь состояний', fmt: 'histogram'},
     {key: 'sync_regime', ru: 'режим', fmt: 'str'},
-    {key: 'dominant_loop', ru: 'ведущий контур', fmt: 'str'},
-    {key: 'loop_activations', ru: 'активация контуров', fmt: 'histogram'},
     {key: 'balance', ru: 'баланс', fmt: 'fix3', range: {ok: [0.5, 1.5]}, spark: true},
     {key: 'coherence_R', ru: 'когерентность', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spark: true},
     {key: 'pattern_health', ru: 'здоровье паттернов', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spark: true},
@@ -2162,10 +2160,6 @@ const DOMAINS_TREE = [
     {key: 'recent_interventions', ru: 'вмешательства', fmt: 'count'},
     {key: 'curiosity', ru: 'любопытство', fmt: 'curiosity'},
     {key: 'antenna', ru: 'антенна', fmt: 'antenna'},
-  ]},
-  // ── PERSONALITY — own widget, count only here ──
-  {id: 'personality', label: 'Personality radar', hint: '6 bipolar axes (own widget)', fields: [
-    {key: 'radar_scales', fmt: 'count'},
   ]},
   // ── POSTERIORS — kernel-bank-derived (collapsed) ──
   {id: 'posteriors', label: 'Posteriors', hint: 'kernel banks · 4F · syndromes · scales', fields: [
@@ -5995,7 +5989,6 @@ async function openWaveSearch() {
     if (s.named_state) parts.push(s.named_state);
     if (s.sync_regime) parts.push(s.sync_regime);
     if (s.activity_zone) parts.push(s.activity_zone);
-    if (s.dominant_loop) parts.push(s.dominant_loop);
     stateLabel.textContent = parts.join(' · ');
   } catch (e) { stateLabel.textContent = ''; }
   // Fetch resonant items — lower min_similarity so cold-start substrate

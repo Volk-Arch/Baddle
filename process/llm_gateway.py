@@ -206,30 +206,42 @@ def build_state_prefix(
     # ── Pull (direction vector — где substrate stремится) ─────────────────
     pull_parts: list[str] = []
 
-    # Dominant loop — role mode trajectory (R1_Flow / R2_Stress / B1 / B3)
-    dominant = None
+    # Dominant named_state anchor — substrate's primary felt-mode pull.
+    # Replaces V1 loop_engine 4-class dominant_loop with the same continuous
+    # Mode Blender pattern (proximities → argmax) we applied к sync_regime.
+    from core.projections import named_state_proximities
+    proximities = named_state_proximities(state)
+    dominant_anchor = max(proximities, key=proximities.get) if proximities else None
     sync_regime = None
     if runtime is not None:
         try:
-            dominant = runtime._current_dominant_loop()
             sync_regime = getattr(runtime, "_last_sync_regime", None)
         except Exception:
             pass
 
-    loop_pull_ru = {
-        'R1_Flow':       'к потоку, в резонанс',
-        'R2_Stress':     'к разрядке, снизить arousal',
-        'B1_Homeostasis': 'к равновесию, держать середину',
-        'B3_Recovery':   'к восстановлению, тише',
+    anchor_pull_ru = {
+        'flow':     'к потоку, в резонанс',
+        'focus':    'к собранному вниманию',
+        'stable':   'к равновесию, держать середину',
+        'explore':  'к поиску, расширению',
+        'insight':  'к консолидации, прояснению',
+        'overload': 'к разрядке, снизить arousal',
+        'burnout':  'к выходу из истощения, тише',
+        'apathy':   'к восстановлению, тише',
     }
-    loop_pull_en = {
-        'R1_Flow':       'toward flow, into resonance',
-        'R2_Stress':     'toward release, lowering arousal',
-        'B1_Homeostasis': 'toward balance, holding midpoint',
-        'B3_Recovery':   'toward recovery, quieter',
+    anchor_pull_en = {
+        'flow':     'toward flow, into resonance',
+        'focus':    'toward gathered attention',
+        'stable':   'toward balance, holding midpoint',
+        'explore':  'toward exploration, widening',
+        'insight':  'toward consolidation, crystallising',
+        'overload': 'toward release, lowering arousal',
+        'burnout':  'toward exit from depletion, quieter',
+        'apathy':   'toward recovery, quieter',
     }
-    if dominant:
-        pull_label = (loop_pull_ru if ru else loop_pull_en).get(dominant, dominant)
+    if dominant_anchor:
+        pull_label = (anchor_pull_ru if ru else anchor_pull_en).get(
+            dominant_anchor, dominant_anchor)
         pull_parts.append(pull_label)
 
     # Top chem-gradient axis — direction substrate's chem hочет двигаться
@@ -261,19 +273,28 @@ def build_state_prefix(
 
     # ── How — behavioural posture hint ────────────────────────────────────
     posture_ru = {
-        'R1_Flow':       'отвечай вовлечённо, плети связи, иди глубже',
-        'R2_Stress':     'отвечай кратко, снижай arousal, упрощай',
-        'B1_Homeostasis': 'отвечай нейтрально, мягко исследуй',
-        'B3_Recovery':   'отвечай тише и медленнее, давай пространство дышать, без лишних предложений',
+        'flow':     'отвечай вовлечённо, плети связи, иди глубже',
+        'focus':    'отвечай вовлечённо, плети связи, иди глубже',
+        'explore':  'отвечай вовлечённо, плети связи, иди глубже',
+        'insight':  'отвечай вовлечённо, плети связи, иди глубже',
+        'stable':   'отвечай нейтрально, мягко исследуй',
+        'overload': 'отвечай кратко, снижай arousal, упрощай',
+        'burnout':  'отвечай кратко, снижай arousal, упрощай',
+        'apathy':   'отвечай тише и медленнее, давай пространство дышать, без лишних предложений',
     }
     posture_en = {
-        'R1_Flow':       'reply engaged, weave connections, go deeper',
-        'R2_Stress':     'reply concise, lower arousal tone, simplify',
-        'B1_Homeostasis': 'reply neutral, gentle exploration',
-        'B3_Recovery':   'reply quieter and slower, allow rest, fewer suggestions',
+        'flow':     'reply engaged, weave connections, go deeper',
+        'focus':    'reply engaged, weave connections, go deeper',
+        'explore':  'reply engaged, weave connections, go deeper',
+        'insight':  'reply engaged, weave connections, go deeper',
+        'stable':   'reply neutral, gentle exploration',
+        'overload': 'reply concise, lower arousal tone, simplify',
+        'burnout':  'reply concise, lower arousal tone, simplify',
+        'apathy':   'reply quieter and slower, allow rest, fewer suggestions',
     }
     base_posture = (posture_ru if ru else posture_en).get(
-        dominant, _kw('reply naturally, follow user lead', 'отвечай естественно, иди за пользователем'))
+        dominant_anchor,
+        _kw('reply naturally, follow user lead', 'отвечай естественно, иди за пользователем'))
 
     # sync_regime stance modifier — _kw signature is (en, ru), не (ru, en)
     if sync_regime == 'PROTECT':

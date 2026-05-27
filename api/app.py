@@ -501,9 +501,9 @@ def api_intent():
     if not text:
         return jsonify({"mode_id": None})
     rt = get_runtime()
-    loop_activations = getattr(rt, "_last_loop_activations", None)
+    proximities = rt._smoothed_named_state_proximities()
     tool, args = pick_mode_with_args(
-        text, loop_activations=loop_activations, runtime=rt,
+        text, proximities=proximities, runtime=rt,
     )
     if tool is None or not tool.mode_id:
         return jsonify({"mode_id": None})
@@ -2975,8 +2975,8 @@ def api_tools_pick():
     if not text:
         return jsonify({"error": "text required"}), 400
     rt = get_runtime()
-    loop_acts = getattr(rt, "_loop_activations", None) if rt else None
-    tool = pick_tool(text, loop_activations=loop_acts)
+    prox = rt._smoothed_named_state_proximities() if rt else None
+    tool = pick_tool(text, proximities=prox)
     return jsonify({"picked": tool.to_dict() if tool else None})
 
 

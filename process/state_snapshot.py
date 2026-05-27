@@ -49,7 +49,6 @@ from core.projections import (
 )
 from process.capacity_policy import get_policy
 from process.curiosity import should_explore
-from process.loop_engine import select_dominant
 from process.spectral import (
     baddle_spectrum,
     body_spectrum,
@@ -83,12 +82,6 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
     freq_regime = frequency_regime(hrv_coh, hrv_rmssd, ne)
     # Smoothed named_state for downstream (UI radar trait split).
     ns_smoothed = rt._smoothed_named_state()
-    # Dominant loop derives from loop_engine competitive activations
-    # (V1 port — 4-loop weighted fuzzy product + Welford adaptive).
-    # Activations live на Runtime, populated в tick by `loop_engine.
-    # activate_loops`. State_snapshot just selects argmax.
-    loop_activations = dict(getattr(rt, "_loop_activations", {}) or {})
-    dom_loop = select_dominant(loop_activations) if loop_activations else "B1_Homeostasis"
     precision_dict = rt._precision_dict()
     prox = precision_proximities(*rt.loop.state.chem, precision_dict)
     # Trait variant — neutral chem, same posterior precision.
@@ -111,8 +104,6 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
         "hrv_rmssd": hrv_rmssd,
         "ne": ne,
         "freq_regime": freq_regime,
-        "dom_loop": dom_loop,
-        "loop_activations": loop_activations,
         "precision_dict": precision_dict,
         "prox": prox,
         "prox_trait": prox_trait,
@@ -200,9 +191,10 @@ def _frequency(rt: "Runtime", ctx: dict) -> dict:
             ctx["hrv_coh"], ctx["hrv_rmssd"], ctx["ne"],
         ),
         "hrv_surprise": round(ctx["hrv_surp"], 4),
-        "dominant_loop": ctx["dom_loop"],
-        "loop_activations": ctx["loop_activations"],
         # focus_residue retired 2026-05-18 — see core/state_metrics.py.
+        # dominant_loop / loop_activations dropped 2026-05-27 (loop_engine
+        # deleted — named_state proximities cover the same continuous
+        # ground without the 4-class label cascade).
         "hrv_bands": bands,
     }
 

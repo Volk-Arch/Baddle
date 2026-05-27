@@ -327,12 +327,10 @@ class Runtime:
         self._last_smoothed_named_state: Optional[str] = None
         self._named_state_pending: Optional[str] = None
         self._named_state_pending_ticks: int = 0
-        # Loop engine state (V1 port — 4-loop competitive activation).
-        from process.loop_engine import make_calibrations
-        self._loop_calibrations = make_calibrations()
-        self._loop_activations: dict[str, float] = {}
-        self._prev_loop_activations: Optional[dict[str, float]] = None
-        self._prev_loop_sync_err: Optional[float] = None
+        # Loop engine deleted 2026-05-27 — 4-class classifier (R1_Flow/
+        # R2_Stress/B1_Homeostasis/B3_Recovery) duplicated named_state's
+        # job. Tool affinity + llm posture теперь blend по named_state
+        # proximities (continuous Mode Blender).
         self._capacity_pressure_ema: dict[str, float] = {}
         self._sync_regime_pending: Optional[str] = None
         self._sync_regime_pending_ticks: int = 0
@@ -810,12 +808,6 @@ class Runtime:
         self._last_smoothed_named_state = None
         self._named_state_pending = None
         self._named_state_pending_ticks = 0
-        # Loop engine state (V1 port) reset
-        from process.loop_engine import make_calibrations
-        self._loop_calibrations = make_calibrations()
-        self._loop_activations = {}
-        self._prev_loop_activations = None
-        self._prev_loop_sync_err = None
         self._capacity_pressure_ema = {}
         self._sync_regime_pending = None
         self._sync_regime_pending_ticks = 0
@@ -1931,18 +1923,11 @@ class Runtime:
             # smoothing — extracted hooks (2026-05-15 / pre-work
             # 2026-05-16). Each silent on failure (tick chain protected).
             from process.long_period_observer import maybe_tick as maybe_antenna
-            from process.loop_engine import activate_loops
             from process.projection_smoothing import maybe_smooth_projections
             from process.sync_regime_watcher import maybe_detect_change
             maybe_antenna(self)
             maybe_smooth_projections(self)
             maybe_detect_change(self)
-            # Loop engine — 4-loop competitive activation (V1 port).
-            # Read after smoothing (uses smoothed named_state_prox + capacity).
-            try:
-                self._loop_activations = activate_loops(self)
-            except Exception:
-                pass  # silent — never break tick
 
             # Origin sample for radar axis B (DMN↔TPN bias). Sample the
             # current origin at the END of each tick — after any event
@@ -3594,16 +3579,6 @@ class Runtime:
         except Exception:
             pass
 
-    def _current_dominant_loop(self) -> str:
-        """Dominant loop label от V1 loop_engine port (`24bb744`) —
-        argmax of competitive activations + lateral inhibition fallback
-        к `B1_Homeostasis`. Reads `self._loop_activations` populated each
-        tick by `process.loop_engine.activate_loops`. Empty (pre-tick)
-        → `B1_Homeostasis` default.
-        """
-        from process.loop_engine import select_dominant
-        return select_dominant(self._loop_activations or {})
-
     def _precision_dict(self) -> dict:
         """Per-axis precision ∈ [0, 1] (narrow posterior CI = high) — the
         input the precision_map anchors weight against (Phase 3c).
@@ -3835,10 +3810,13 @@ class Runtime:
                 "reason": reason, "loop_ts": float(self.loop.ts),
             })
         elif intent == "command":
-            # Pass loop_activations — substrate's «mood» informs tool pick
-            # (probabilistic state-affinity beyond keyword match). Keyword
-            # match still dominates when explicit user intent present.
-            tool = pick_tool(text, loop_activations=self._loop_activations or None)
+            # Pass substrate's named_state proximities — «mood» informs tool
+            # pick (state-affinity beyond keyword match). Keyword still
+            # dominates when explicit user intent present.
+            tool = pick_tool(
+                text,
+                proximities=self._smoothed_named_state_proximities(),
+            )
             if tool is not None:
                 result["picked_tool"] = tool.to_dict()
         return result

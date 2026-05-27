@@ -471,55 +471,6 @@ def frequency_regime(
     return "mixed"
 
 
-LOOP_LABELS = ("R1_Flow", "R2_Stress", "B1_Homeostasis", "B3_Recovery")
-
-
-def dominant_loop(
-    state: StateVector,
-    freq_regime: str,
-    regime: str,
-    named_state_override: str | None = None,
-) -> str:
-    """The substrate's dominant operating loop — V1's loop-engine label.
-
-    V1 ran a 5-contour activation-function competition; V2 derives the
-    label from projections it already has — `sync_regime` (`regime`)
-    carries the coarse signal, `frequency_regime` (`freq_regime`) +
-    `activity_zone` + `named_state` add the finer within-regime distinction
-    (e.g. active deep-work flow R1_Flow vs idle homeostatic stable
-    B1_Homeostasis — both «FLOW» к sync_regime alone).
-
-      - R2_Stress      — aroused / reactive (PROTECT, short_wave, overload)
-      - B3_Recovery    — winding down (REST / CONFESS, burnout, long+rest)
-      - R1_Flow        — active productive flow (flow state / active zone)
-      - B1_Homeostasis — the default stable attractor
-
-    `named_state_override` lets callers feed an EMA-smoothed `named_state`
-    (Pre-work § projection smoothing) so the dominant loop label inherits
-    the smoothing instead of re-deriving от raw chem each tick.
-
-    Per V3 merger plan Phase 3c + V1 capacity/loop_engine.py
-    (the full activation-function engine — «maybe V4» — is not ported).
-    """
-    ns = named_state_override if named_state_override is not None else named_state(state)
-    zone = activity_zone(state)
-    if (
-        regime == "PROTECT"
-        or freq_regime == "short_wave"
-        or ns == "overload"
-    ):
-        return "R2_Stress"
-    if (
-        regime in ("REST", "CONFESS")
-        or ns == "burnout"
-        or (freq_regime == "long_wave" and zone == "rest")
-    ):
-        return "B3_Recovery"
-    if ns == "flow" or zone in ("active", "intense"):
-        return "R1_Flow"
-    return "B1_Homeostasis"
-
-
 HORIZON_STATES = (
     "exploration", "execution", "recovery", "integration",
     "stabilize", "conflict", "protective_freeze",
