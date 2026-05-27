@@ -25,10 +25,16 @@ log = logging.getLogger(__name__)
 
 # ── Tunable thresholds (V1 carry-over, tested at ~100-day half-life) ──
 
-DECAY_PER_RUN = 0.005
-"""Confidence decay per nightly run. V1 calibrated к ~100 days untouched
-hypothesis → prune threshold (0.8 start → 0.3 prune). Safe pair с
-touch boost 0.02: one access per 4 days keeps node alive."""
+DECAY_PER_RUN_BASE = 0.005
+"""Structural base decay rate. V1-calibrated к ~100-day half-life
+(0.8 start → 0.3 prune threshold). Callers MAY pass a chem-modulated rate:
+substrate-aware caller computes `DECAY_PER_RUN_BASE · (1.5 − chem[1])` so
+high 5HT (substrate stable, confident в priors) → slower decay (memories
+stable); low 5HT (volatile, uncertain) → faster decay (substrate forgets
+easier). Same chem-modulation pattern as recall threshold (chunk #17)."""
+
+# Backward-compat alias — existing default-arg callers see the base rate.
+DECAY_PER_RUN = DECAY_PER_RUN_BASE
 
 DECAY_MIN_CONFIDENCE = 0.05
 """Floor — confidence не опускается ниже. Forgotten nodes держат chance

@@ -315,8 +315,15 @@ def run_rem_cycle(
         summary["pruning"] = {"skipped": True}
     else:
         try:
-            from process.pruning import consolidate_all
-            summary["pruning"] = consolidate_all(graph)
+            from process.pruning import consolidate_all, DECAY_PER_RUN_BASE
+            # 5HT-modulated decay rate — substrate's confidence shapes
+            # retention. Same chem-modulation pattern as recall threshold.
+            try:
+                ht5 = float(state.chem[1])
+            except Exception:
+                ht5 = 0.5
+            decay_rate = DECAY_PER_RUN_BASE * max(0.0, 1.5 - ht5)
+            summary["pruning"] = consolidate_all(graph, decay_per_run=decay_rate)
         except Exception as e:
             summary["pruning"] = {"error": str(e)}
 

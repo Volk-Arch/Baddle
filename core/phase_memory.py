@@ -131,7 +131,7 @@ class PhaseMemory:
 
     def __init__(
         self,
-        max_size: int = 10000,
+        max_size: int = 50000,
         merge_threshold: float = 0.85,
     ):
         self.max_size = max_size
@@ -316,10 +316,11 @@ class PhaseMemory:
     @classmethod
     def from_dict(cls, d: dict) -> "PhaseMemory":
         # Migrate older bundles forward — never shrink cap below current
-        # default. Older saves stored max_size=1000; raising default к 10000
-        # should apply ко всем loaded substrates тоже.
-        saved = int(d.get("max_size", 10000))
-        max_size = max(saved, 10000)
+        # default. Older saves stored smaller cap; raising default к 50000 (Big
+        # Move 4 — structural retention budget cap, не absurd hard limit) should
+        # apply ко всем loaded substrates тоже.
+        saved = int(d.get("max_size", 50000))
+        max_size = max(saved, 50000)
         threshold = float(d.get("merge_threshold", 0.85))
         instance = cls(max_size=max_size, merge_threshold=threshold)
         for s_d in d.get("snapshots", []):
