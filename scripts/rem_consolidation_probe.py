@@ -254,6 +254,76 @@ def measurement_3_boost_differentiation(
     }
 
 
+# ── Measurement 4 — wired wave_replay end-to-end ──────────────────────────
+
+
+def measurement_4_wired_wave_replay(rt: Runtime, m1_result: dict) -> dict:
+    """Drive the real wired flow: add phase_memory snapshots matching 3
+    target nodes' phases_at_creation, reset confidences, call wave_replay
+    с graph=rt.graph, verify consolidated_nodes returned + confidences rose."""
+    node_ids = m1_result["_node_ids"]
+    phases = [np.asarray(p, dtype=float) for p in m1_result["_phases"]]
+    target_idxs = [0, 2, 4]
+    nontarget_idxs = [1, 3, 5]
+
+    # Reset confidences для clean baseline
+    for nid in node_ids:
+        node = rt.graph.get_node(nid)
+        if node is not None:
+            node.confidence = 0.5
+
+    # Clear phase_memory + plant snaps matching 3 targets
+    rt.substrate.phase_memory.clear()
+    for t_idx in target_idxs:
+        for k in range(3):  # 3 snaps per target (weight accumulates via merge)
+            rt.substrate.phase_memory.add(
+                phases=phases[t_idx], ts=float(k),
+                context={"text": f"replay_seed_{t_idx}_{k}"},
+            )
+
+    conf_before = {nid: rt.graph.get_node(nid).confidence for nid in node_ids}
+
+    # Run wave_replay — wired flow
+    rng = np.random.default_rng(seed=42)
+    result = wave_replay_fn(
+        rt.loop.state, rt.substrate.phase_dynamics,
+        rt.substrate.phase_memory,
+        n_replays=10, replay_ticks=5,
+        couplings=rt.substrate.couplings,
+        rng=rng,
+        graph=rt.graph,
+        consolidation_boost=0.03,
+        consolidation_threshold=0.7,
+    )
+
+    conf_after = {nid: rt.graph.get_node(nid).confidence for nid in node_ids}
+    target_gain = float(np.mean([
+        conf_after[node_ids[i]] - conf_before[node_ids[i]] for i in target_idxs
+    ]))
+    nontarget_gain = float(np.mean([
+        conf_after[node_ids[i]] - conf_before[node_ids[i]]
+        for i in nontarget_idxs
+    ]))
+
+    return {
+        "replays_done": result.get("replays"),
+        "consolidated_nodes": dict(result.get("consolidated_nodes", {})),
+        "n_consolidated": len(result.get("consolidated_nodes", {})),
+        "target_gain_mean": target_gain,
+        "nontarget_gain_mean": nontarget_gain,
+        "differentiation_margin": float(target_gain - nontarget_gain),
+        "verdict": (
+            "GOOD" if target_gain > nontarget_gain + 0.02 and target_gain > 0.02
+            else "WEAK"
+        ),
+        "interpretation": (
+            "wired wave_replay strengthens target graph nodes selectively"
+            if target_gain > nontarget_gain + 0.02 and target_gain > 0.02
+            else "wired flow не differentiates — debug needed"
+        ),
+    }
+
+
 # ── Main ──────────────────────────────────────────────────────────────────
 
 
@@ -285,24 +355,35 @@ def main() -> None:
         print(f"  {k}: {v}")
 
     print("\n" + "═" * 70)
+    print("MEASUREMENT 4 — wired wave_replay end-to-end")
+    print("═" * 70)
+    r4 = measurement_4_wired_wave_replay(rt, m1_result=r1)
+    for k, v in r4.items():
+        print(f"  {k}: {v}")
+
+    print("\n" + "═" * 70)
     print("VERDICT")
     print("═" * 70)
-    verdicts = [r1["verdict"], r2["verdict"], r3["verdict"]]
+    verdicts = [r1["verdict"], r2["verdict"], r3["verdict"], r4["verdict"]]
     score = sum(1 for v in verdicts if v == "GOOD")
-    print(f"  {score}/3 GOOD")
+    print(f"  {score}/4 GOOD")
     print(f"  per-test: {verdicts}")
-    if score == 3:
-        print("  → replay→graph confidence link viable as-is с existing primitives.")
-        print("    Next: wire mechanism into rem_cycle, add consolidation marker.")
+    if score == 4:
+        print("  → mechanism wired end-to-end. wave_replay strengthens graph")
+        print("    selectively через phases_at_creation matching. Next: add")
+        print("    consolidation marker (replay_count) → eligible eviction.")
     elif r1["verdict"] == "WEAK":
         print("  → phase signature не достаточно distinct — REM consolidation")
         print("    needs richer signature OR different match strategy.")
     elif r2["verdict"] == "WEAK":
         print("  → match selectivity weak — threshold tuning / signature dim")
         print("    needs adjustment before mechanism viable.")
-    else:
+    elif r3["verdict"] == "WEAK":
         print("  → boost effect insufficient — params (threshold, gain) need")
         print("    tuning, or mechanism needs additional gates.")
+    else:
+        print("  → wired flow не differentiates (m1-m3 GOOD but m4 fails).")
+        print("    Debug wave_replay integration vs mock loop.")
 
 
 if __name__ == "__main__":

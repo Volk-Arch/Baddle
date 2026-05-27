@@ -289,6 +289,7 @@ def run_rem_cycle(
                 n_replays=n_replays, replay_ticks=replay_ticks,
                 couplings=substrate.couplings,
                 health_score=health_score,
+                graph=graph,
             )
         except Exception as e:
             summary["wave_replay"] = {"error": str(e)}

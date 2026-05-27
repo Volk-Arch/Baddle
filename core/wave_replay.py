@@ -34,6 +34,11 @@ DEFAULT_REPLAY_TICKS = 20
 DEFAULT_REPLAY_LR = 0.01
 
 
+DEFAULT_CONSOLIDATION_BOOST = 0.02
+DEFAULT_CONSOLIDATION_THRESHOLD = 0.7
+DEFAULT_CONSOLIDATION_TOP_K = 5
+
+
 def replay(
     state: StateVector,
     phase_dynamics: PhaseDynamics,
@@ -44,8 +49,13 @@ def replay(
     couplings: Any = None,
     rng: np.random.Generator | None = None,
     health_score: float = 1.0,
+    graph: Any = None,
+    consolidation_boost: float = DEFAULT_CONSOLIDATION_BOOST,
+    consolidation_threshold: float = DEFAULT_CONSOLIDATION_THRESHOLD,
+    consolidation_top_k: int = DEFAULT_CONSOLIDATION_TOP_K,
 ) -> dict:
-    """Replay random phase_memory snapshots — Hebbian strengthening.
+    """Replay random phase_memory snapshots — Hebbian strengthening +
+    hippocampus→neocortex consolidation when `graph` provided.
 
     Per replay:
       1. Random snapshot sampled от phase_memory
@@ -54,6 +64,12 @@ def replay(
          — deterministic re-experience)
       4. Hebbian update K on body phases each tick
       5. (Optional) Hebbian update couplings.w на state.units каждый tick
+      6. (Optional) Hippocampus→neocortex consolidation: query graph for
+         nodes whose phases_at_creation matches snap.phases via
+         circular_similarity; bump their confidence by `consolidation_boost`.
+         Mark snap с replay_count++. Probe-verified mechanism (2d2a96a):
+         REM picks high-weight phase_memory, replay strengthens semantic
+         graph for nodes felt under similar substrate context.
 
     Asymmetric coupling: `health_score` ∈ [0, 1] scales effective Hebbian
     lr — REM during pathological substrate state replays patterns with
@@ -61,14 +77,16 @@ def replay(
     Default 1.0 для backward compat. Per wave-paradigm.md § meta-mechanism.
 
     Returns {"replays": int, "snapshot_ts": list[float], "ticks_per": int,
-    "effective_lr": float}.
+    "effective_lr": float, "consolidated_nodes": dict[int, int],
+    "consolidation_threshold": float}.
     """
     if rng is None:
         rng = np.random.default_rng()
     if n_replays <= 0 or replay_ticks <= 0:
         return {
             "replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks,
-            "effective_lr": 0.0,
+            "effective_lr": 0.0, "consolidated_nodes": {},
+            "consolidation_threshold": float(consolidation_threshold),
         }
     effective_lr = float(hebbian_lr) * float(max(0.0, min(1.0, health_score)))
 
@@ -76,8 +94,16 @@ def replay(
     if not snaps:
         return {
             "replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks,
-            "effective_lr": effective_lr,
+            "effective_lr": effective_lr, "consolidated_nodes": {},
+            "consolidation_threshold": float(consolidation_threshold),
         }
+
+    consolidate = graph is not None and consolidation_boost > 0.0
+    query_fn = None
+    if consolidate:
+        from .wave_bridge import query_action_graph
+        query_fn = query_action_graph(graph)
+    consolidated_nodes: dict[int, int] = {}
 
     n_body = state.body.shape[0]
     n_total = len(snaps)
@@ -116,10 +142,40 @@ def replay(
                 np.fill_diagonal(couplings.w, 0.0)
         replayed_ts.append(float(snap.ts))
 
+        # Hippocampus → neocortex: replayed felt-moment strengthens semantic
+        # graph nodes whose phases_at_creation resonates с this snap. Mechanism
+        # verified в probe 2d2a96a — circular_similarity ≥ threshold selects
+        # related-felt-moment nodes sharply (margin ~0.4 от neighbours).
+        if consolidate and query_fn is not None:
+            try:
+                hits = query_fn(
+                    snap.phases,
+                    min_similarity=consolidation_threshold,
+                    top_k=consolidation_top_k,
+                )
+                for h in hits:
+                    nid = int(h["payload"]["node_id"])
+                    node = graph.get_node(nid)
+                    if node is None or node.scope == "deleted":
+                        continue
+                    node.confidence = float(min(
+                        1.0,
+                        float(node.confidence) + float(consolidation_boost),
+                    ))
+                    consolidated_nodes[nid] = (
+                        consolidated_nodes.get(nid, 0) + 1
+                    )
+                snap.context["replay_count"] = int(
+                    snap.context.get("replay_count", 0),
+                ) + 1
+            except Exception as e:
+                log.debug("[wave_replay] consolidation failed for snap: %s", e)
+
     if replayed_ts:
         log.info(
-            "[wave_replay] replayed %d snapshots × %d ticks",
-            len(replayed_ts), replay_ticks,
+            "[wave_replay] replayed %d snapshots × %d ticks (consolidated "
+            "%d graph nodes)",
+            len(replayed_ts), replay_ticks, len(consolidated_nodes),
         )
 
     return {
@@ -127,4 +183,6 @@ def replay(
         "snapshot_ts": replayed_ts,
         "ticks_per": replay_ticks,
         "effective_lr": effective_lr,
+        "consolidated_nodes": consolidated_nodes,
+        "consolidation_threshold": float(consolidation_threshold),
     }
