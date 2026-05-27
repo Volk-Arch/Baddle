@@ -155,14 +155,16 @@ def wave_walk(
 
     chain: list[dict] = []
     chain_snap_refs: list = []         # mutable refs — used by dialog RPE LTP/LTD
+    chosen_phases_history: list = []   # for lateral inhibition (see below)
     seen_texts: set[str] = set()
     now = float(rt.loop.ts)
 
     for _step in range(n_steps):
         # Scan text-bound — circular_similarity на 8-d text encoding.
         # Skip polluted («(N.NN) ...») entries.
-        best_sim = -1.0
+        best_sim = -1.0      # effective sim AFTER lateral inhibition
         best_snap = None
+        best_raw_sim = -1.0  # untouched sim для chain payload
         for snap in memory._snapshots:
             ctx = snap.context or {}
             text = ctx.get("text")
@@ -185,8 +187,23 @@ def wave_walk(
             sim = float(circular_similarity(cursor_phases, snap_phases))
             if sim < min_similarity:
                 continue
-            if sim > best_sim:
-                best_sim = sim
+            # Lateral inhibition — already-chosen snaps suppress nearby
+            # candidates. Multiplicative gate: effective = sim · (1 −
+            # max_sim_to_history). Bounded в [0, sim]: paraphrase близкий
+            # к already-chosen → effective ≈ 0; distant candidate → effective
+            # ≈ sim (untouched). Chain naturally diversifies без seen_texts
+            # hack (seen_texts остаётся как exact-string belt-and-suspenders).
+            if chosen_phases_history:
+                max_sim_to_history = max(
+                    float(circular_similarity(snap_phases, prev))
+                    for prev in chosen_phases_history
+                )
+                effective = sim * (1.0 - max_sim_to_history)
+            else:
+                effective = sim
+            if effective > best_sim:
+                best_sim = effective
+                best_raw_sim = sim
                 best_snap = snap
 
         if best_snap is None:
@@ -199,11 +216,12 @@ def wave_walk(
         chain.append({
             "text": text_str[:200],
             "phases": [float(p) for p in best_snap.phases],
-            "similarity": round(best_sim, 3),
+            "similarity": round(best_raw_sim, 3),
             "age_seconds": round(max(0.0, now - best_snap.ts), 2),
             "source": str(ctx.get("source", "")),
         })
         chain_snap_refs.append(best_snap)
+        chosen_phases_history.append(_np.asarray(best_snap.phases, dtype=float))
 
         # Cursor drifts towards chosen item's phases — next retrieval seen
         # от new position. Substrate's «thread of thought» walks через
