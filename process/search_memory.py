@@ -165,11 +165,21 @@ def search_memory(runtime: Any, query: str) -> dict:
     #    (date / time-of-day parsed from the query): widen the pool, filter by the
     #    stored felt-stamp's wall-clock, keep the top resonant in-window.
     time_filter = _parse_time_filter(query)
+    # Substrate's confidence (5HT axis, chem[1]) modulates adaptive sigma_k —
+    # high 5HT → looser threshold (substrate смелее, далёкие ассоциации
+    # surface); low → stricter (только очевидное). The dialog RPE loop
+    # (api/runtime.py _apply_dialog_feedback) feeds 5HT, so substrate's recall
+    # boldness emerges from its dialog success rate.
+    try:
+        confidence = float(runtime.loop.state.chem[1])
+    except Exception:
+        confidence = 0.5
     try:
         hits = memory.retrieve(
             query_phases,
             top_k=60 if time_filter else _TOP_K,
             min_similarity=0.0 if time_filter else _MIN_SIMILARITY,
+            confidence=confidence,
         )
     except Exception:
         hits = []

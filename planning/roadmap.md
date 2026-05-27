@@ -41,13 +41,6 @@
 ## Active Candidates (new capability / adapter additions)
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **(III) Subvocal echo** — alternative / additional path: phonemise top-K
-      RAG node texts, mix-in к cortical phonemic input as a fainter overlay.
-      Substrate hears «echo of related concepts» as form, not as separate
-      concept channel. Smaller chunk; risks saturating phonemic if not
-      attenuated. Parked — (II) shipped the binding through dedicated slots
-      first; (III) would be a complementary form-level resonance.
-
 - [-] **Self-ingest** — Загрузить документацию
 
 - [ ] **Multi-profile cognitive simulation** —
@@ -62,28 +55,4 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
 
-- [-] **N>3 body phases — deferred (hardware-gated).** Now `body[3]` = breath · hr · typing.
-      **What it was in V1:** cross-time STDP coupling — asymmetric W with Dale's-law sign columns —
-      that learned the TEMPORAL DIRECTION among rhythms («breath leads hr» vs the reverse). V2's
-      symmetric K can't represent that (`cos` is even → coupling is symmetric), so the capability
-      was lost in the rewrite. **Why expand:** N=5-10 (real Polar RSA-peak / micro-rest / sleep
-      cycle + a GSR sensor) would give (a) a richer MEASURED body model and (b) re-unlock asymmetric
-      K. **Blocked:** needs the extra biosensors (hardware), and the felt-behaviour payoff is
-      unverified. Kept as a genuine architectural direction, not a priority.
-
-- [ ] **Episodic memory polish.** After todo-29 fixed the wave_walk shape gate (was rejecting all
-      64-d snapshots silently) and the split_sentences min_chars (was dropping short utterances),
-      recall actually works end-to-end. Remaining UX-side: surface state-resonance в the UI
-      spontaneously («это напоминает, когда ты…») · add timewave к `_state_phase_signature` (V1
-      time-binding → «состояние В ЭТО время») · richer RU date NL в `_parse_time_filter` (now only
-      утро/вечер/…/сегодня/вчера) · localize `named_state` for RU display (flow → поток).
-
 ---
-
-> **Architecture / integrity items + paradigm seams** moved к
-> [architectural-directions.md](architectural-directions.md) —
-> open long-arc directions (wave_walk → cortex resonance, 5HT-modulated
-> threshold, chem-derived emission floor, scout→wave, V1 audit, etc.) plus
-> known-cost deferred items (god-objects, gap C, gap D, gap E remaining) and
-> the audit history (gap E closed × 4, primitive-integrity sweep done).
-> Roadmap keeps tactical TODOs only.

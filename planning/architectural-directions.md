@@ -84,38 +84,6 @@ word-level encoder needs corpus large enough к catch cooccurrences.
 
 ---
 
-### 4. 5HT-modulated recall threshold (serotonin codes confidence properly)
-
-**Today.** After chunk #12 (2026-05-26) dialog RPE perturbs chem[1] (5HT axis).
-But recall mechanics don't read 5HT:
-- `phase_memory.retrieve` adaptive cutoff = `mean + 2σ` (data-driven, no state)
-- `wave_walk min_similarity = 0.20` hardcoded
-- `_wave_resonance_lines min_similarity = 0.25` hardcoded
-
-So 5HT moves with dialog outcomes but doesn't shape substrate's behaviour.
-Serotonin «codes confidence» only когда recall genuinely changes по нему.
-
-**Direction.** Modulate adaptive sigma_k by 5HT:
-```python
-sigma_k = _ADAPTIVE_SIGMA_K * (1.5 - chem[1])
-# 5HT=0.5 (neutral) → 1.0× = unchanged
-# 5HT=1.0 (high) → 0.5× = looser (smelly recall, далёкие ассоциации)
-# 5HT=0.0 (low) → 1.5× = stricter (только очевидное)
-```
-
-Same modulation for wave_walk's `min_similarity`. Substrate becomes
-genuinely bolder/cautious based on dialog success rate (which feeds 5HT
-through the RPE loop already built).
-
-**Gain.** Closes the dialog feedback loop properly. Substrate adapts its
-recall boldness к its model's track record.
-
-**Cost.** ~10 LoC. Caller-side modulation (no phase_memory api change).
-
-**Status.** Open. Natural followup к chunk #12.
-
----
-
 ### 5. Scout/pump → phase_memory ingest
 
 **Today.**
@@ -287,3 +255,36 @@ Removed `seen_texts: set[str]` from `process/chat.wave_walk`. After chunk #13
 added continuous lateral inhibition (effective = sim · (1 − max_sim_to_history)),
 exact-text duplicates have phases ≈ identical → inhibition ≈ 1.0 → effective
 ≈ 0 — the dedup naturally drops out. Net: -5 lines.
+
+### 5HT-modulated recall threshold — done (2026-05-26)
+`phase_memory.retrieve` now accepts a `confidence` param (default 0.5 = neutral).
+Substrate-aware callers (search_memory) pass `chem[1]`. Adaptive sigma_k =
+`_ADAPTIVE_SIGMA_K_BASE · (1.5 − confidence)`. High 5HT → sigma_k ≈ 1 (looser,
+substrate смелее далёкие ассоциации surfacing); low → sigma_k ≈ 3 (stricter,
+только обвилdные resonances). Closes the dialog RPE → 5HT loop properly — now
+serotonin doesn't just shift, it shapes substrate's recall boldness. Не all
+callers wired yet (wave_walk и _wave_resonance_lines scan manually); they'd
+need separate modulation как followup.
+
+- [-] **N>3 body phases — deferred (hardware-gated).** Now `body[3]` = breath · hr · typing.
+      **What it was in V1:** cross-time STDP coupling — asymmetric W with Dale's-law sign columns —
+      that learned the TEMPORAL DIRECTION among rhythms («breath leads hr» vs the reverse). V2's
+      symmetric K can't represent that (`cos` is even → coupling is symmetric), so the capability
+      was lost in the rewrite. **Why expand:** N=5-10 (real Polar RSA-peak / micro-rest / sleep
+      cycle + a GSR sensor) would give (a) a richer MEASURED body model and (b) re-unlock asymmetric
+      K. **Blocked:** needs the extra biosensors (hardware), and the felt-behaviour payoff is
+      unverified. Kept as a genuine architectural direction, not a priority.
+
+- [ ] **Episodic memory polish.** After todo-29 fixed the wave_walk shape gate (was rejecting all
+      64-d snapshots silently) and the split_sentences min_chars (was dropping short utterances),
+      recall actually works end-to-end. Remaining UX-side: surface state-resonance в the UI
+      spontaneously («это напоминает, когда ты…») · add timewave к `_state_phase_signature` (V1
+      time-binding → «состояние В ЭТО время») · richer RU date NL в `_parse_time_filter` (now only
+      утро/вечер/…/сегодня/вчера) · localize `named_state` for RU display (flow → поток).
+
+- [ ] **(III) Subvocal echo** — alternative / additional path: phonemise top-K
+      RAG node texts, mix-in к cortical phonemic input as a fainter overlay.
+      Substrate hears «echo of related concepts» as form, not as separate
+      concept channel. Smaller chunk; risks saturating phonemic if not
+      attenuated. Parked — (II) shipped the binding through dedicated slots
+      first; (III) would be a complementary form-level resonance.

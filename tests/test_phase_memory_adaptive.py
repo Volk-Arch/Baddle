@@ -71,6 +71,30 @@ def test_adaptive_skips_when_too_few_samples():
         assert sim >= 0.5
 
 
+def test_confidence_modulates_adaptive_strictness():
+    """Substrate's 5HT axis (confidence) modulates sigma_k. High confidence
+    → looser threshold (more hits pass); low → stricter (fewer pass)."""
+    mem = PhaseMemory(max_size=100)
+    query = np.zeros(8)
+    # Spread distribution — broad similarities, gives σ что-то к work c.
+    mem.add(phases=query.copy(), ts=0.0, context={"text": "perfect"})
+    _seed_uniform(mem, 19, seed=2)
+
+    # Low confidence — stricter (sigma_k ≈ 3): few hits.
+    low_hits = mem.retrieve(query, top_k=20, min_similarity=0.0,
+                            adaptive=True, confidence=0.0, replay_boost=0.0)
+    # High confidence — looser (sigma_k ≈ 1): more hits.
+    high_hits = mem.retrieve(query, top_k=20, min_similarity=0.0,
+                             adaptive=True, confidence=1.0, replay_boost=0.0)
+    assert len(high_hits) >= len(low_hits), (
+        f"high-confidence ({len(high_hits)}) should pass ≥ low-conf "
+        f"({len(low_hits)}) hits"
+    )
+    # The outlier (perfect match, sim=1.0) should pass both.
+    assert any(h[1] == 1.0 for h in low_hits)
+    assert any(h[1] == 1.0 for h in high_hits)
+
+
 def test_adaptive_never_lowers_min_similarity():
     """Adaptive can only RAISE the floor — caller's min_similarity stays a hard
     minimum. If the distribution mean+2σ falls below it, min_similarity wins."""

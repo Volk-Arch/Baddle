@@ -25,8 +25,11 @@ import numpy as np
 # Adaptive threshold constants. Structural — `mean + 2σ` is the canonical
 # outlier criterion (≈97.5% below in a Gaussian); below 10 samples the
 # statistics are too noisy к trust, so the adaptive raise gates on size.
+# The sigma multiplier is the BASE — substrate-aware callers modulate it
+# via `confidence` (chem[1] / 5HT axis): high confidence relaxes the bar
+# (smelly recall, далёкие ассоциации); low tightens it.
 _ADAPTIVE_MIN_SAMPLES: int = 10
-_ADAPTIVE_SIGMA_K: float = 2.0
+_ADAPTIVE_SIGMA_K_BASE: float = 2.0
 
 
 @dataclass
@@ -207,6 +210,7 @@ class PhaseMemory:
         min_age_seconds: float | None = None,
         now: float | None = None,
         adaptive: bool = True,
+        confidence: float = 0.5,
         replay_boost: float = 0.1,
     ) -> list[tuple[int, float, PhaseSnapshot]]:
         """V1 circular-similarity retrieval. Returns sorted (idx, sim, snap) desc.
@@ -216,14 +220,20 @@ class PhaseMemory:
             top_k: max results.
             min_similarity: hard floor (V1 circular_similarity range [0, 1]).
                 When `adaptive=True`, the effective cutoff is
-                `max(min_similarity, mean+2σ over candidates)`, so this is
-                the floor — adaptive can only raise it.
+                `max(min_similarity, mean+sigma_k·σ over candidates)`, so this
+                is the floor — adaptive can only raise it.
             min_age_seconds: skip snapshots newer than this.
             now: timestamp для age filter.
             adaptive: when True (default), raise the cutoff above the
                 distribution's own background noise via the canonical
-                outlier criterion (mean+2σ). Disable for tests / probes
-                that want raw similarity ranking.
+                outlier criterion. Disable for tests / probes that want
+                raw similarity ranking.
+            confidence: substrate's confidence-in-model ∈ [0, 1] (typically
+                chem[1] / 5HT axis). Modulates sigma_k = base · (1.5 −
+                confidence). High confidence → looser threshold (smelly
+                recall, далёкие ассоциации); low → stricter (only obvious
+                resonance). Default 0.5 = neutral, behaviour unchanged
+                от substrate-agnostic callers (tests, agnostic probes).
             replay_boost: weight bump applied к each returned snapshot —
                 Hebbian replay: a recalled memory strengthens. Frequently
                 retrieved snapshots survive eviction; never-recalled fade.
@@ -254,12 +264,17 @@ class PhaseMemory:
         # distribution. With ≥10 samples (statistical significance), the
         # cutoff rises к where the resonant outliers sit; sharp resonance
         # tightens the filter, broad noise → falls back to min_similarity.
+        # sigma_k modulated by substrate's confidence (5HT axis): high
+        # confidence relaxes the bar, low tightens. Default confidence=0.5
+        # = base sigma_k unchanged.
         effective_min = float(min_similarity)
         if adaptive and len(candidates) >= _ADAPTIVE_MIN_SAMPLES:
             sims = np.array([c[1] for c in candidates], dtype=float)
+            conf = max(0.0, min(1.0, float(confidence)))
+            sigma_k = _ADAPTIVE_SIGMA_K_BASE * (1.5 - conf)
             effective_min = max(
                 effective_min,
-                float(sims.mean() + _ADAPTIVE_SIGMA_K * sims.std()),
+                float(sims.mean() + sigma_k * sims.std()),
             )
 
         hits = [(i, s, snap) for (i, s, snap) in candidates
