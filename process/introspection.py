@@ -631,7 +631,6 @@ def maybe_rephrase_stale(runtime: Any) -> int | None:
     Best-effort — never breaks the tick."""
     import time as _time
 
-    from process.pruning import CONTENT_CONFIDENCE_THRESHOLD
     from process.thought_tools import rephrase
 
     try:
@@ -655,11 +654,10 @@ def maybe_rephrase_stale(runtime: Any) -> int | None:
     for n in runtime.graph.nodes:               # ascending id → oldest first
         if n.scope != "graph" or n.type not in _REPHRASABLE_TYPES or not n.text:
             continue
-        # Skip prune-bound nodes — rephrase refreshes still-valuable dormant
-        # thoughts, it does NOT resurrect dying ones. (rephrase never bumps
-        # last_accessed, so the prune clock keeps ticking regardless.)
-        if float(getattr(n, "confidence", 1.0)) < CONTENT_CONFIDENCE_THRESHOLD:
-            continue
+        # No absolute prune-bound gate — prune теперь relative (per-cycle
+        # median, не fixed threshold). Rephrase any dormant rephrasable;
+        # if it's already below median и untouched it'll go at next REM
+        # regardless of whether we rephrase it.
         if _node_age_sec(n, now) < _REPHRASE_MIN_AGE_SEC:
             continue
         if (now - float(n.extras.get("rephrased_ts", 0.0) or 0.0)

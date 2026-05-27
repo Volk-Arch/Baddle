@@ -153,6 +153,8 @@ def replay(
                     min_similarity=consolidation_threshold,
                     top_k=consolidation_top_k,
                 )
+                from memory.graph import _now_iso
+                _touch_ts = _now_iso()
                 for h in hits:
                     nid = int(h["payload"]["node_id"])
                     node = graph.get_node(nid)
@@ -162,6 +164,9 @@ def replay(
                         1.0,
                         float(node.confidence) + float(consolidation_boost),
                     ))
+                    # Mark node touched — substrate's relative-prune cycle
+                    # reads last_accessed to skip recently-active nodes.
+                    node.last_accessed = _touch_ts
                     consolidated_nodes[nid] = (
                         consolidated_nodes.get(nid, 0) + 1
                     )
