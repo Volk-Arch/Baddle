@@ -8,356 +8,353 @@ HAVE algorithms.**
 > «Если мы делаем что-то эмерджентным — кода должно становиться меньше,
 > а у нас только больше и больше».
 >
-> A real emergent replacement DELETES the explicit version. If a chunk adds
-> code without removing the algorithm it was supposed to subsume — that's
-> feature creep wearing эмерджентного. Each direction below must specify
-> what it REMOVES, not just what it adds.
+> Litmus isn't just LoC count — it's emergent-vs-explicit. A change passes
+> when (а) it replaces explicit algorithm/magic-constant с substrate's own
+> dynamics, AND (б) net LoC doesn't grow except когда the replaced concept
+> was missing entirely (e.g. proper consolidation cycle). If it just adds a
+> new feature handle alongside the old one — that's feature creep wearing
+> эмерджентного. Each direction must specify what it REMOVES.
 
 ---
 
-## Foundational frame — biological decomposition
+## Foundational frame — three memory organs, kept separate
 
-Substrate's architecture has a **three-store memory structure** that mirrors
-brain anatomy. These stores are paradigm-correct AS SEPARATE — collapsing
-them violates biology AND function:
+Substrate's architecture mirrors brain anatomy. These three stores are
+**different organs by recall mechanism**, не overlapping schemas. Collapsing
+them violates biology AND function.
 
-| Brain region | What it does | V2 analog |
+| Brain region | Recall mechanism | V2 analog |
 |---|---|---|
-| **Sensory/motor cortex** | Real-time processing, perceptual binding, current state attention | `core/cortical_resonator.py` (CorticalResonator: 64 units; STDP learns associations from current input streams — cochlear/body/RAG/time) |
-| **Hippocampus** | Episodic memory binding (context + time + felt-stamp) — recent memory buffer | `core/phase_memory.py` (snapshots: text + state_phases + felt_stamp + weight) |
-| **Neocortex** | Consolidated semantic representations (concepts, relations, schemas) — long-term store | `memory/graph.py` (graph nodes + relations + decay) |
+| **Sensory/motor cortex** | Realtime resonance — what current input evokes through STDP-learned W | `core/cortical_resonator.py` (64 units, STDP) — perception + current state |
+| **Hippocampus** | Phase/context-bound — «когда мне было так как сейчас, всплывает» (felt-state primary key) | `core/phase_memory.py` (snapshots: text + phases + felt_stamp + state_phases) |
+| **Neocortex** | Semantic/relational — «это близко по смыслу» / «связано с» (embedding cosine + graph traversal) | `memory/graph.py` (nodes с embedding + relations + decay) |
 
-They TALK к each other (replay, retrieve) but do not collapse. Sleep
-consolidation transfers episodic → semantic. Catastrophic interference is the
-penalty for collapsing hippocampus into cortex.
+Fields overlap (e.g. both phase_memory snapshots AND graph nodes hold text);
+recall mechanisms don't (one queries by phase resonance, the other by
+embedding cosine + relations). Different primary keys = different organs.
 
-**A prior version of this doc proposed Big Move «substrate's memory IS the
-cortex» — that was wrong.** Probe (`scripts/cortex_memory_probe.py`)
-confirmed STDP stores some signature, but cortex is the wrong organ for
-episodic memory; that's hippocampus's job. Today's three stores are correct
-по структуре; the emergent wins come from cleaning OVERLAP between stores,
-не collapsing them.
+**Two prior attempts к collapse stores were rejected:**
+
+1. «Substrate's memory IS the cortex» (Big Move 1 v1) — wrong: cortex is
+   for current-state processing, не episodic storage. Probe confirmed STDP
+   stores SOMETHING (`scripts/cortex_memory_probe.py` measurement 5: cos(W_A1,
+   W_A2)=0.937 vs cos(W_A1, W_B)=0.899), но cortex is wrong organ для
+   episodic — that's hippocampus.
+2. «Collapse phase_memory + graph into one store» (Big Move 1 v2) — wrong:
+   different recall mechanisms means different organs, not overlapping
+   schemas. Phase-resonance recall would become tag-on-node, losing
+   phase-as-primary-key nature.
+
+The wins live в (a) the MISSING flow between organs (REM consolidation),
+(b) substrate's chem governing each store's dynamics, и (c) removing
+in-organ redundant abstractions.
 
 ---
 
-## ★ Big Move 1 — Collapse phase_memory + graph into one hippocampal store
+## ★ Big Move 1 — REM consolidation (hippocampus → neocortex)
 
-**The two stores currently do overlapping hippocampus-jobs.**
+**The biggest missing biological flow. Adds code AND deletes more (net
+small, paradigm-huge).**
 
 ### Today
 
-- `phase_memory` snapshot = `{text, phases, ts, context: {felt, state_phases,
-  source}, weight}`
-- `graph` node = `{text, embedding, type, confidence, extras: {felt, ...},
-  phases_at_creation, ts}`
+- `phase_memory` (hippocampus) grows append-only с lowest-weight eviction.
+- `graph` (neocortex) decays slowly (~100-day half-life) с pruning.
+- `process/rem_cycle.py` does «creative merge» — partial neocortex
+  consolidation.
+- **NO «replay» loop**: high-weight hippocampal entries никогда не drive
+  neocortex strengthening. Episodic stays episodic until evicted; semantic
+  stays semantic; они не cross-pollinate.
 
-Same fields под разными именами. Both store text + phase signature + felt
-stamp + a strength/confidence field. Both are queried for «what does the
-substrate remember about X». Both grow + decay.
-
-This is two hippocampus-analogs doing one job. Real hippocampus is one
-store, queried multiple ways.
-
-### Direction
-
-Every phase_memory snapshot becomes a graph node:
-- `text` → `node.text` (already)
-- `context.felt` → `node.extras.felt` (already)
-- `context.state_phases` → `node.extras.state_phases`
-- `phases` (the 64-d QR projection) → `node.extras.phase_signature` или
-  store via `_stamp_substrate_context.phases_at_creation` (already wired)
-- `weight` → `node.confidence` (already a strength field)
-
-Recall queries the graph through whichever index fits the query:
-- semantic similarity → `graph.retrieve_similar` (cosine on embedding)
-- phase resonance → new helper iterates graph nodes' phase_signature
-- state resonance → new helper iterates state_phases
-- temporal → graph nodes have ts; sort + filter
-
-ONE store, multiple indices. Standard relational hippocampus model.
-
-### What gets deleted
-
-| File / function | LoC | Notes |
-|---|---|---|
-| `core/phase_memory.py` | ~270 | Logic migrates к graph helpers |
-| `process/chat.py:wave_walk` | ~120 | Replaced by graph-phase-query helper |
-| `process/llm_gateway.py:_wave_resonance_lines` + `_with_phases` | ~150 | Same |
-| `process/search_memory.py:search_memory` | ~120 | Same |
-| `process/chat.py:ingest_text_to_wave + ingest_response_to_wave` | ~50 | Replaced by `graph.add_node` с phases_at_creation tag (already tagged via `_stamp_substrate_context`) |
-| Adjacent tests | ~150 | |
-| **Total** | **~860** | Plus simpler bundle (one store к persist) |
-
-### What this subsumes
-
-- **Old #5 Scout/pump → phase_memory** — gap disappears: scout already writes
-  к graph, so substrate's autonomic thoughts ARE recallable via the same
-  store as user-message snapshots. No second-store-to-also-write.
-- **Old #7 Memory-pressure decay** — graph already has its own decay (process/
-  pruning.py) tuned for ~100-day half-life. phase_memory's separate cap +
-  weight-eviction disappears; one consolidation policy.
-
-### Cost / risk
-
-- Touches 5-7 files (read paths + write paths + persistence).
-- Bundle format change → existing saves rebuilt by re-ingesting.
-- Graph node count grows substantially (each chat message + scout output
-  + observer event becomes a node). Need к verify retrieve_similar
-  performance still acceptable at ~10x current node counts.
-- Felt_stamp wiring carries through unchanged (lives в extras now).
-
-**Status.** Open. Most LoC-removing single move that's paradigm-correct.
-
----
-
-## ★★ Big Move 2 — Hippocampal-to-neocortical consolidation (REM replay)
-
-**Real episodic-to-semantic transition. Substrate's hippocampus offloads to
-neocortex through sleep replay, как в brain.**
-
-### Today
-
-- `process/rem_cycle.py` does «creative merge» (combines similar nodes into
-  synthesis) — partial neocortex consolidation.
-- `process/pruning.py` decays + evicts.
-- But there's NO «sleep replay where old hippocampal entries get rehearsed
-  through cortex и strengthen related graph structure» loop. Episodic stays
-  episodic until pruned away or LLM-summarised.
-
-Real brain: hippocampus replays recent episodes during sleep. Cortex sees
-the replay AS IF perceiving fresh input. STDP strengthens distributed
-neocortical representation. Eventually hippocampal entry can be released
-(memory now lives в semantic distributed form).
+Real brain: hippocampus replays recent experiences during sleep. Cortex
+sees the replay AS IF perceiving fresh input. STDP strengthens distributed
+neocortical representation. Eventually the hippocampal entry can be
+released — memory now lives в semantic distributed form, available для
+recall by semantic association (not just felt-context).
 
 ### Direction
 
-REM cycle picks high-weight recent (hippocampal store) entries, REPLAYS them
-through cortex (feeds their phases into cortical channels с STDP on),
-strengthening cortex's W matrices. Then either:
-- mark entry as «consolidated» (kept в hippocampal store but lower priority
-  for further replay), or
-- drop entry (memory now lives in distributed cortex W + related graph
-  nodes' boosted confidence)
+REM cycle (already exists) picks high-weight recent phase_memory entries
+during sleep, replays them through cortex (feeds phases into cortical
+channels с STDP on). The replay events also boost related graph nodes'
+confidence (via embedding similarity — replay strengthens semantic
+connections). After N replays, hippocampal entry can be marked consolidated
+или dropped — substrate «remembers it» через neocortex now.
 
-Emergent forgetting: entries not replayed (not deemed worth consolidating
-by REM heuristic) decay naturally. Substrate's «memories I keep» = ones REM
-chose to replay enough times.
+Substrate's emergent behaviour: ассоциации which были initially felt-bound
+(«this came up when I was upset») gradually become semantic («this is
+related к that» — без felt context anchor).
 
 ### What gets deleted
 
-- `process/pruning.py:DECAY_PER_RUN` magic decay rate — replaced by «if not
-  consolidated by REM, decays» natural rule. ~30 LoC.
-- Adjacent tick-based pruning logic in main_loop.
+- `process/pruning.py`'s explicit `DECAY_PER_RUN` schedule for nodes —
+  decay emerges от non-replay (REM didn't replay this → it fades). ~30 LoC
+  removed.
+- `phase_memory` eviction policy (lowest-weight) — replaced с «consolidated
+  → released» natural flow. ~20 LoC.
+- Magic constants: `CONTENT_AGE_DAYS=30`, `CONTENT_CONFIDENCE_THRESHOLD=0.3`,
+  `phase_memory.max_size=10000` — все go (substrate's natural use governs
+  retention).
 
-### What gets added (offset against above)
+### What gets added
 
-- REM replay loop ~50 LoC.
+- REM replay loop ~60 LoC.
 - Consolidation marker on nodes ~5 LoC.
 
-**Net: small positive LoC, but substrate gains genuine memory consolidation
-cycle.** Worth it for paradigm-fit, не for code size.
+**Net:** ~+15 LoC, ~−15 magic constants. Net LoC near zero, paradigm gain
+huge — substrate gains real episodic-к-semantic transition.
 
 ### Cost / risk
 
-- Depends on Big Move 1 being done OR adapted к work on dual stores.
-- Need probe: does REM replay actually strengthen distributed cortex
-  representation in a measurable way?
+- Need probe: does REM replay actually strengthen distributed graph
+  connections в measurable way (boost confidence of relevant nodes vs
+  irrelevant)?
+- REM frequency / replay budget — best derived от chem state (REM fires
+  когда (1-energy) · time-since-last grows — uses chem signal already
+  available). Subsumed by Big Move 2.
+- Without proper replay, releasing hippocampal entries = data loss. Carefully
+  measure consolidation strength before drop.
 
-**Status.** Open. Best done после Big Move 1 (works на единый hippocampal
-store).
+**Status.** Open. Highest paradigm value. Multi-session.
 
 ---
 
-## ★★★ Big Move 3 — Autonomic firing IS chem state
+## ★★ Big Move 2 — Autonomic firing IS chem state
 
-**One change collapses ~10 per-function timer-gated «should I fire» blocks к
-one dispatch principle.**
+**~10 per-function timer-gated «should I fire» blocks → one chem-derived
+dispatch principle.**
 
 ### Today
 
 15+ files (`autonomic.py`, `scout.py`, `pump.py`, `rem_cycle.py`,
 `introspection.py`, `spontaneous.py`, `fragility.py`, `capacity_forecast.py`,
 `analogy.py`, `mood_recovery.py`, `idea_pool.py`, `generator.py`,
-`curiosity.py`, `self_goals.py`) each implements its own gating:
-
-- per-tick interval check (`_ASSESS_EVERY_N_TICKS = 100` × N variants)
-- per-function cooldown (`_COOLDOWN_SEC = 1200` × N variants)
-- event/count thresholds (`_FOURF_MIN_NEW_EVENTS = 5`)
+`curiosity.py`, `self_goals.py`) each implements own gating:
+- per-tick interval check (`_ASSESS_EVERY_N_TICKS=100` × N variants)
+- per-function cooldown (`_COOLDOWN_SEC=1200` × N variants)
+- event/count thresholds (`_FOURF_MIN_NEW_EVENTS=5`)
 - LLM-active gate + energy gate + cognition_load gate
 
-≈100 LoC of scattered gating logic + ≈20 magic interval/threshold constants.
+≈100 LoC scattered gating + ≈20 magic interval/threshold constants.
 
 ### Direction
 
-Each autonomic function declares **«what state inclines me к fire»** — small
-chem-derived urge function:
-
+Each autonomic function declares its chem-derived **urge function**:
 - scout: urge ∝ DA · (1 − recent_scout_density)
 - pump: urge ∝ DA · ACh
 - REM: urge ∝ (1 − energy) · time_since_last_rem
 - introspection journals: urge ∝ |accumulated_RPE|
 - mood_recovery: urge ∝ (1 − chem_balance)
 
-Single dispatch loop в main_loop: each tick, compute every function's urge,
-fire highest-urge function if its urge exceeds substrate's own action
-threshold (also chem-derived — high DA = act easily, low = hold back).
+Single dispatch в main_loop: each tick compute every function's urge, fire
+highest-urge function if it exceeds substrate's own action threshold (also
+chem-derived — high DA = act easily, low = hold back).
 
 ### What gets deleted
 
-- Per-function gating constants + interval checks: ~100 LoC + ~20 magic
-  numbers
-- Multiple parallel timer trackers в runtime (`_last_*_ts` fields × N)
-- Centralised dispatch ~30 LoC added → **net −70 LoC**
+- Per-function gating constants + interval checks: ~100 LoC + ~20 magic numbers
+- Multiple parallel timer trackers (`_last_*_ts` fields × N) в runtime
+- Centralised dispatch ~30 LoC added → **net ~−70 LoC**
 
-### What this means behaviourally
+### Behavioural gain
 
-Substrate becomes genuinely volitional: it does what its chem state pulls
-it toward, не «timer fired at 4am do REM». Tired substrate sleeps even at
-2pm; energetic explores even at 4am. Felt-behaviour AND emergent code-shape
-both improve.
+Substrate genuinely volitional: does what chem state pulls toward, не «timer
+fired at 4am do REM». Tired substrate sleeps even at 2pm; energetic explores
+even at 4am.
 
-**Cost.** Medium — touches every autonomic file but each touch is small
-(declare urge, drop gating). Probe нужно: urges produce reasonable cadence
-(не autonomic silent или thrashing).
+**Cost.** Medium — touches every autonomic file but each touch small (declare
+urge, drop gating). Probe: urges produce reasonable cadence (не autonomic
+silent или thrashing).
 
-**Status.** Open. Orthogonal к memory work (Big Moves 1-2) — can ship
-independently.
+**Status.** Open. Orthogonal к memory work — can ship independently или AFTER
+Big Move 1 (REM is one of the autonomic functions chem-gated).
 
 ---
 
-## ★★★★ Big Move 4 — felt_stamp IS chem state (drop the abstraction)
+## ★★★ Big Move 3 — felt_stamp IS chem state
 
-**Small but clarifying — collapses an abstraction layer.**
+**Drop redundant abstraction.**
 
 ### Today
 
 `Runtime._felt_stamp()` returns dict `{valence, named_state, balance, hour,
-wall_ts}`. Stored в each phase_memory snapshot (и в graph node extras).
-Used by state_resonance + evening_briefing.
-
-But valence/balance/named_state are all derived от chem (via
-`_named_state_memberships`, projections.py). Two stores doing one thing.
+wall_ts}`. Stored в each phase_memory snapshot (and в graph node extras).
+But valence/balance/named_state are ALL derived от chem (via
+`_named_state_memberships`, `projections.py`).
 
 ### Direction
 
-Drop `_felt_stamp` method. Store chem snapshot directly (or via
-`state_phases` 5-d signature). Consumers derive valence/named_state on read
-через projections.py — they already have those functions.
-
-After Big Move 1 (collapse stores) this becomes simpler — graph node extras
-holds chem snapshot directly, projections compute valence/named_state when
-consumer needs them.
+Drop `_felt_stamp` method. Store chem snapshot directly (via existing
+`state_phases` 5-d signature OR raw chem). Consumers derive valence /
+named_state on read через projections.py — already have those functions.
 
 ### What gets deleted
 
 - `Runtime._felt_stamp` method ~30 LoC
 - felt dict construction в every ingest path ~20 LoC across 3 files
 - Adjacent serialization / migration code ~20 LoC
-- **Net: ~−70 LoC**
+- **Net ~−70 LoC**
 
-**Cost.** Tiny. Risk: state_resonance/briefing readers need refactor —
+**Cost.** Tiny. Risk: state_resonance / evening_briefing readers refactor —
 straightforward.
 
-**Status.** Open. Either prep step для Big Move 1 (cleaner extras shape) or
-standalone.
+**Status.** Open. Standalone OR prep for Big Move 1 (cleaner extras shape
+before REM consolidation logic).
 
 ---
 
-## Independent seams
+## ★★★★ Big Move 4 — Per-store dynamics ALL chem-modulated
+
+**No more magic decay rates, retention caps, or eviction policies. Each
+store's behaviour emerges от substrate's chem state.**
+
+### Today
+
+- `phase_memory.max_size = 10000` (hard cap — paradigm-arbitrary)
+- `phase_memory` eviction = lowest-weight first (explicit policy)
+- `pruning.DECAY_PER_RUN = 0.005` (calibrated к 100-day half-life — magic
+  rate)
+- `pruning.CONTENT_AGE_DAYS = 30` (magic minimum)
+- `pruning.CONTENT_CONFIDENCE_THRESHOLD = 0.3` (magic floor)
+- Each store has its own policy table.
+
+### Direction
+
+- **No hard caps** (substrate stores until disk limit — hardware constraint,
+  не paradigm).
+- **Decay = f(chem state)** для each store. Same pattern як 5HT-modulated
+  recall threshold (chunk #17). High 5HT (substrate confident in current
+  model) → memories stable; low 5HT (substrate uncertain) → memories more
+  volatile, easier to forget. One mechanism, applied per store.
+- **Eviction emerges**: below confidence floor (also chem-derived) → release
+  on disk pressure. Default = keep around (cheap).
+- **Granularity emerges от use**: REM-driven consolidation (Big Move 1)
+  merges co-recalled entries; substrate's recall granularity shapes по
+  use pattern.
+
+### What gets deleted
+
+- ~5 magic constants in pruning.py
+- phase_memory.max_size hard cap + eviction logic ~50 LoC
+- Magic decay scheduling
+- **Net ~−80 LoC** + cleaner emergent shape
+
+**Cost.** Need probe: does chem-modulated decay produce sensible long-run
+behaviour (memories survive useful, forget noise)? Live-verifiable.
+
+**Status.** Open. Synergy с Big Move 1 (REM consolidation reads strength;
+this defines how strength shifts).
+
+---
+
+## ★★★★★ Small move — Scout/pump → wave ingest
+
+**Closes information cycle gap. Not subsumed by any other move because
+stores stay separate.**
+
+### Today
+
+- LLM chat response → `ingest_response_to_wave` → phase_memory ✓
+- Substrate's autonomic scout/pump → graph node только → phase_memory ✗
+
+Scout's discoveries surface через RAG (graph.retrieve_similar) в LLM
+prompts but не через wave (phase_memory.retrieve). Substrate's autonomic
+thoughts don't enter its own wave-memory.
+
+### Direction
+
+After `to_graph_node(...)` in scout/pump callers, also call
+`ingest_text_to_wave(rt, scout_text, source="scout_seed" / "pump_thought")`.
+Substrate's autonomic thoughts become wave-recallable AND retain semantic
+visibility — same thought encoded в both organs the way brain does (явное
+наблюдение → felt encoding в hippocampus + semantic encoding в neocortex).
+
+### What gets added/removed
+
+- ~3 LoC per scout/pump caller (3 sites)
+- **Net ~+10 LoC** — small add, but closes real functional gap
+
+### Why not anti-litmus
+
+LITMUS asks «is this adding alongside existing OR replacing». Here scout
+output was simply MISSING от phase_memory — not «we have two ways к do
+this, добавляя third». The «replace» semantics: replace «scout invisible
+к wave» с «scout visible к wave». Bug fix, не feature.
+
+**Status.** Open. Quick win (~3 LoC × 3 sites + tests).
+
+---
+
+## Independent
 
 ### V1 capability audit
-
 Three V1 capabilities были «lost and found» в V2 rewrite (voice / episodic /
-asymmetric-K). Systematic diff `v1/src/` vs V2.
-
-Known-lost remaining: asymmetric-K STDP cross-time (N>3, hardware-gated).
-Litmus: don't dismiss V1 capability without verification
-([feedback_v1_port_litmus](../memory/feedback_v1_port_litmus.md)).
-
-Multi-session sweep when appetite позволит.
-
-### Chem-derived journal triggers
-
-Today: `maybe_reflect_on_habits` / `maybe_reflect_on_4f_patterns` /
-`maybe_evening_briefing` fire on event counts + time windows.
-
-Subsumed by Big Move 3 (autonomic firing IS chem state) — journal triggers
-become chem-derived urges like everything else.
+asymmetric-K). Systematic diff `v1/src/` vs V2. Known-lost: asymmetric-K
+STDP cross-time (N>3, hardware-gated). Multi-session sweep когда appetite
+позволит.
 
 ---
 
 ## Architecture / integrity (deferred — low priority)
 
 - **runtime.py god-object** (3435 LOC) — extract `find_resonant` / drafts /
-  sensors. Cosmetic. Subsumed partly by Big Move 1 (recall paths collapse).
-- **app.py → blueprints** (3179 LOC) — split routes by domain. Mechanical.
-- **snapshot bolt-ons → DOMAINS** — `state_snapshot` appends
-  capacity_forecast/fragility/cortical_tone после DOMAINS walk; move к
-  registry so DOMAINS stays single source.
+  sensors. Cosmetic.
+- **app.py → blueprints** (3179 LOC) — split routes по domain. Mechanical.
+- **snapshot bolt-ons → DOMAINS** — move append-after-walk fields into
+  registry.
 - **gap B couple-candidate** — `long_period_observer.variance_shrink` →
   gentle perturb_K. Week-scale, не live-verifiable в session.
-- **gap C embedder health + fallback** — APIEmbedder zeros on failure
-  silently. Add «embedder offline» signal + auto-fallback к char.
+- **gap C embedder health + fallback** — APIEmbedder zeros silently. Add
+  «offline» signal + auto-fallback к char.
 - **gap D char-cost note** — char `absorb` grows SVD basis; only live
-  consumer is live-input cortical feed. Fine; if simplifying, live-input
-  could use cold `phase_sequence`.
+  consumer is cortical feed. Fine.
 - **Remaining silent excepts (partial gap E)** — `cognitive_engine` (~4),
   `analogy` (6), `search_memory` (graceful errors), `state_snapshot:450`,
-  `autonomic` (2). All graceful, но hide drift. Defer until concrete pain.
+  `autonomic` (2). All graceful, but hide drift. Defer until concrete pain.
 
 ---
 
 ## Recently closed (audit history)
 
-### Cortex-as-memory probe — direction rejected (2026-05-26)
-Tested «substrate's memory IS the cortex» hypothesis с
-`scripts/cortex_memory_probe.py`. STDP DOES store distinguishable per-input
-W structure (measurement 5: cos(W_A1, W_A2) = 0.937 vs cos(W_A1, W_B) = 0.899).
-But that doesn't make cortex the right organ для episodic memory — that's
-hippocampus's job in brain (specialised для context/time/felt binding,
-catastrophic-interference-resistant). Direction reframed: keep three-store
-structure (cortex/hippocampus/neocortex), clean overlap между phase_memory
-+ graph (Big Move 1) и add proper consolidation (Big Move 2).
+### Two collapse attempts — both rejected (2026-05-26)
+- «Substrate's memory IS the cortex» — wrong organ для episodic. Probe
+  (`scripts/cortex_memory_probe.py`) showed STDP stores SOMETHING but cortex
+  is for current-state processing.
+- «Collapse phase_memory + graph» — different recall mechanisms = different
+  organs, не overlapping schemas. Phase-resonance would become tag-on-node,
+  losing phase-as-primary-key nature.
+- Three-store separation (cortex/hippocampus/neocortex) confirmed paradigm-
+  correct. Wins live в missing flow between organs (REM consolidation), не
+  collapsing them.
 
 ### Big-move adjacent prep (2026-05-26)
-- **chunk II RAG → cortical channel** — substrate learns кот↔кошка binding
-  through STDP, не lookup. Cortex W gained semantic content via STDP, useful
-  for cortical processing of related concepts, не для wholesale memory replace.
-- **dialog RPE feedback loop** — substrate's response IS prediction; user's
-  reply = ground truth; RPE → 5HT axis; LTP/LTD на chain snaps. Closes
-  conversation-scale active inference loop.
+- **chunk II RAG → cortical channel** — substrate learns кот↔кошка through
+  STDP в cortex. Useful для perceptual binding; не substitute для episodic memory.
+- **dialog RPE feedback loop** — substrate's response IS prediction; RPE →
+  5HT axis; LTP/LTD на chain snaps. Closes conversation-scale active
+  inference loop.
 - **5HT-modulated recall threshold** — sigma_k = base · (1.5 − chem[1]).
-  Substrate's recall boldness emerges от dialog success rate.
+  Substrate's recall boldness emerges от dialog success rate. Same chem-
+  modulation pattern Big Move 4 generalises к decay.
 
-### Subsumed-not-added (THE LITMUS in action — 2026-05-26)
-- **Chem-derived emission floor** (−7 LoC) — replaced
-  `EMISSION_REGIME_FLOOR = {4 entries}` с `EMISSION_FLOOR_MAX · (1 − DA·5HT)`.
-- **Lateral inhibition subsumes seen_texts** (−5 LoC) — chunk #13 added
-  continuous inhibition, и seen_texts dedup naturally dropped out.
+### Subsumed-not-added (THE LITMUS в action — 2026-05-26)
+- **Chem-derived emission floor** (−7 LoC) — replaced 4-entry
+  `EMISSION_REGIME_FLOOR` dict с `EMISSION_FLOOR_MAX · (1 − DA·5HT)`.
+- **Lateral inhibition subsumes seen_texts** (−5 LoC).
 
 ### Gap E silent-ingest pattern — 4 instances fixed (2026-05-26)
 - `wave_walk` stale 8-d shape gate (commit 3bcff26)
 - `split_sentences(min_chars=10)` dropping short inputs (todo-29)
 - `spontaneous_recall` cortical[0:8] stale slot (commit ccddc79)
-- `_current_phase_signature` undefined CORTICAL_TEXT_SLOTS — AttributeError
-  silently swallowed → action_log empty (commit 8228528)
+- `_current_phase_signature` undefined CORTICAL_TEXT_SLOTS (commit 8228528)
 
 ### Primitive-integrity sweep — done (2026-05-26)
-introspection meta-reflection confidence (4 paths) ∝ measured signal
-magnitude; phase_memory adaptive cutoff (mean+2σ) + Hebbian replay boost.
-Remaining candidates defensible (character knobs / display thresholds).
+introspection meta-reflection confidence (4 paths) ∝ measured signal;
+phase_memory adaptive cutoff + Hebbian replay boost. Remaining candidates
+defensible (character knobs / display thresholds).
 
-### Honest-naming seams — closed (2026-05-26)
-- seam #1 (self-grown encoder): partly opened by RAG-cortical STDP в cortex
-  (chunk II). Cortex's STDP-bound associations supplement embedder для
-  perceptual binding; semantic memory stays в graph + embedder.
-- seam #4 (generative-in-phase-space): settled — wave_walk + LLM coloring
-  ARE generative paths.
-
-### Honest deferrals (informational)
-- **N>3 body phases** — V1 had asymmetric-K cross-time STDP; lost в V2
-  (`cos` is even → coupling symmetric). Re-enable needs Polar RSA-peak +
-  GSR sensor hardware. Architectural direction not priority.
-- **Episodic memory polish** — recall works end-to-end after todo-29 fixes.
-  UX surface (state-resonance spontaneously, timewave в state_phase_signature,
-  RU date NL, localize named_state) remains; tactical, not architectural.
+### Honest deferrals
+- **N>3 body phases** — V1 asymmetric-K cross-time STDP lost в V2 (cos
+  symmetric). Re-enable needs Polar RSA-peak + GSR hardware.
+- **Episodic memory polish** — recall works after todo-29 fixes. UX surface
+  remains tactical, не architectural.
