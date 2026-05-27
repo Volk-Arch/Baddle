@@ -3809,118 +3809,52 @@ main > section:hover { border: none; }
   white-space: nowrap;
 }
 
-/* ── Personality radar (Wave 1: ось A populated, остальные pending) ── */
+/* ── Substrate state proximities (8 named_state fuzzy memberships) ── */
 .personality-scales {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 6px;
 }
-.personality-axis {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 14px;
-  background: var(--bg-elev-1);
-}
-.personality-axis.pending { opacity: 0.55; }
-.personality-axis.live { border-color: rgba(34, 211, 238, 0.3); }
-.personality-axis .axis-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  margin-bottom: 8px;
-}
-.personality-axis .axis-label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text);
-}
-.personality-axis .axis-note {
-  font-size: 11px;
-  font-style: italic;
-}
-.personality-axis .axis-position {
-  font-family: var(--font-mono, monospace);
-  font-size: 12px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--bg-elev-2);
-  color: var(--text-muted, #a1a1aa);
-}
-.personality-axis .axis-position.left  { color: #fbbf24; }
-.personality-axis .axis-position.right { color: #22d3ee; }
-.personality-axis .axis-position.balanced { color: #a1a1aa; }
-.personality-axis .axis-bar {
+.prox-row {
   display: grid;
-  grid-template-columns: 1fr 3fr 1fr;
+  grid-template-columns: 80px 1fr 48px;
   align-items: center;
   gap: 10px;
+  padding: 4px 10px;
+  border-radius: 6px;
 }
-.personality-axis .pole {
-  display: flex;
-  flex-direction: column;
+.prox-row.dominant {
+  background: rgba(34, 211, 238, 0.08);
+}
+.prox-label {
   font-size: 12px;
-  line-height: 1.2;
+  color: var(--text-muted, #a1a1aa);
+  text-align: right;
 }
-.personality-axis .pole.left  { text-align: right; }
-.personality-axis .pole.right { text-align: left; }
-.personality-axis .pole.active { color: var(--text); font-weight: 500; }
-.personality-axis .pole-sub {
-  font-size: 10px;
-  margin-top: 2px;
+.prox-row.dominant .prox-label {
+  color: #22d3ee;
+  font-weight: 500;
 }
-.personality-axis .bar-track {
+.prox-bar {
   position: relative;
-  height: 10px;
-  border-radius: 5px;
-  background: linear-gradient(
-    to right,
-    rgba(251, 191, 36, 0.18) 0%,
-    rgba(63, 63, 70, 0.4) 50%,
-    rgba(34, 211, 238, 0.18) 100%
-  );
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(63, 63, 70, 0.4);
+  overflow: hidden;
 }
-.personality-axis .bar-center {
-  position: absolute;
-  left: 50%;
-  top: -2px;
-  bottom: -2px;
-  width: 1px;
-  background: var(--border-strong);
+.prox-fill {
+  height: 100%;
+  background: linear-gradient(to right, rgba(34, 211, 238, 0.5), rgba(34, 211, 238, 0.9));
+  transition: width 0.4s ease-out;
 }
-.personality-axis .bar-marker {
-  position: absolute;
-  top: 50%;
-  width: 14px;
-  height: 14px;
-  margin-left: -7px;
-  margin-top: -7px;
-  border-radius: 50%;
-  background: var(--accent-2, #22d3ee);
-  box-shadow: 0 0 8px rgba(34, 211, 238, 0.5);
-  transition: left 0.4s ease-out;
+.prox-row.dominant .prox-fill {
+  background: linear-gradient(to right, rgba(251, 191, 36, 0.6), rgba(251, 191, 36, 1));
 }
-.personality-axis .bar-marker.balanced {
-  background: #a1a1aa;
-  box-shadow: 0 0 4px rgba(161, 161, 170, 0.3);
-}
-/* Trait marker — faded backdrop the state dot orbits around (priors
-   layer vs likelihood layer in the radar). Smaller + dashed border so
-   the eye reads it as «obычная позиция», not a competing dot. */
-.personality-axis .bar-trait-marker {
-  position: absolute;
-  top: 50%;
-  width: 10px;
-  height: 10px;
-  margin-left: -5px;
-  margin-top: -5px;
-  border-radius: 50%;
-  background: transparent;
-  border: 1.5px dashed rgba(161, 161, 170, 0.55);
-  pointer-events: auto;
-  transition: left 0.6s ease-out;
-}
-.personality-axis.pending .bar-track {
-  background: rgba(63, 63, 70, 0.25);
+.prox-value {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: var(--text-muted, #a1a1aa);
+  text-align: right;
 }
 
 /* ── Metrics tab ────────────────────────────────────────────────────── */

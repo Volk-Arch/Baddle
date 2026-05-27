@@ -83,7 +83,7 @@ function _energyBand(e) {
   return 'свежо';
 }
 function _capacityBand(cap) {
-  // worst-contour-wins, matches pressureColor thresholds.
+  // worst-contour-wins.
   if (!cap || typeof cap !== 'object') return null;
   let worst = 0;
   for (const k of ['phys', 'affect', 'cogload']) {
@@ -649,217 +649,39 @@ function renderNeurochemRadar(s) {
   }
 }
 
-// Personality radar — 6 bipolar scales. Each axis reads from
-// `s.radar_scales[ax.key]` (single read path; runtime.state_snapshot
-// composes the dict from precision_scales + direct projections). Missing
-// key → placeholder render with `note`.
-// См. memory/project_personality_radar_axes_20260515. Labels are
-// personality-style; clinical terms forbidden in UI per
-// feedback_adhd_modeling + precision_map docstring «direction shift, not
-// diagnosis».
-const PERSONALITY_AXES = [
-  { key: 'truth_source',
-    label: 'A · Концептуалист ↔ Сенсорик',
-    left:  { text: 'Концептуалист', sub: 'priors доминируют' },
-    right: { text: 'Сенсорик', sub: 'сигналы доминируют' } },
-  { key: 'tpn_dmn',
-    label: 'B · Поглощённость ↔ Свободный поиск',
-    left:  { text: 'Поглощённость задачей', sub: 'TPN bias' },
-    right: { text: 'Свободный поиск', sub: 'DMN bias' },
-    note: 'нужен metric DMN-dwell + task-hold' },
-  { key: 'engagement',
-    label: 'C · Активность ↔ Покой',
-    left:  { text: 'Активность', sub: 'Σ precision high' },
-    right: { text: 'Покой', sub: 'precision flat' } },
-  { key: 'agency',
-    label: 'D · Своя ось ↔ Внешняя',
-    left:  { text: 'Свои приоритеты', sub: 'self-driven' },
-    right: { text: 'Внешняя ось', sub: 'other-driven' },
-    note: 'wire pending' },
-  { key: 'focus',
-    label: 'E · Фокус ↔ Многомерность',
-    left:  { text: 'Фокус', sub: 'узкий конус (Q high)' },
-    right: { text: 'Многомерность', sub: 'широкий спектр (Q low)' } },
-  { key: 'tempo',
-    label: 'F · Стабильный темп ↔ Спайки',
-    left:  { text: 'Стабильный темп', sub: 'tonic' },
-    right: { text: 'Спайки', sub: 'phasic' },
-    note: 'HRV frequency_regime — derive bipolar' },
+// Substrate state — 8 named_state fuzzy memberships (proximities) as
+// horizontal bars. Replaces the 6-axis personality radar — each radar axis
+// was another projection of the same chem state; the proximity vector IS
+// substrate's «mix», directly. Igor 2026-05-27: «самое полезное это named
+// state». Sugeno-style fuzzy membership per anchor; argmax = named_state
+// label (header). Reads `s.named_state_proximities` (sum to 1).
+const NAMED_STATE_DECOR = [
+  { key: 'flow',     label: 'flow',     tip: 'DA·NE high, 5HT·GABA low — sustained engagement' },
+  { key: 'focus',    label: 'focus',    tip: 'moderate-high activation, narrowed attention' },
+  { key: 'stable',   label: 'stable',   tip: 'baseline, no strong direction' },
+  { key: 'explore',  label: 'explore',  tip: 'high plasticity, low hyst, learning mode' },
+  { key: 'insight',  label: 'insight',  tip: 'pump/scout consolidation moment' },
+  { key: 'overload', label: 'overload', tip: 'too much activation, capacity exceeded' },
+  { key: 'apathy',   label: 'apathy',   tip: 'low activation, low arousal' },
+  { key: 'burnout',  label: 'burnout',  tip: 'depleted DA, high 5HT/GABA' },
 ];
 
-function renderPersonalityRadar(s) {
+function renderSubstrateProximities(s) {
   const root = document.getElementById('personality-scales');
   if (!root) return;
-  const scales = s.radar_scales || {};
-  root.innerHTML = PERSONALITY_AXES.map((ax) => {
-    return renderPersonalityAxis(ax, scales[ax.key] || null);
-  }).join('');
-}
-
-function renderPersonalityAxis(ax, live) {
-  if (!live) {
+  const prox = s.named_state_proximities || {};
+  const dominant = s.named_state || '';
+  root.innerHTML = NAMED_STATE_DECOR.map((a) => {
+    const v = typeof prox[a.key] === 'number' ? prox[a.key] : 0;
+    const pct = Math.max(0, Math.min(100, v * 100));
+    const isDominant = a.key === dominant;
     return `
-      <div class="personality-axis pending">
-        <div class="axis-header">
-          <span class="axis-label">${ax.label}</span>
-          <span class="axis-note muted">${escapeHtml(ax.note || 'TBD')}</span>
-        </div>
-        <div class="axis-bar">
-          <span class="pole left muted">${ax.left.text}</span>
-          <div class="bar-track"><div class="bar-center"></div></div>
-          <span class="pole right muted">${ax.right.text}</span>
-        </div>
+      <div class="prox-row ${isDominant ? 'dominant' : ''}" title="${escapeHtml(a.tip)}">
+        <span class="prox-label">${a.label}</span>
+        <div class="prox-bar"><div class="prox-fill" style="width:${pct.toFixed(1)}%"></div></div>
+        <span class="prox-value">${(v * 100).toFixed(0)}%</span>
       </div>`;
-  }
-  const position = typeof live.position === 'number' ? live.position : 0;
-  // position [-1, +1] → marker offset [0, 100]%
-  const markerLeftPct = ((position + 1) / 2) * 100;
-  const dominantSide = live.dominant_side || 'balanced';
-  const advice = live.advice || '';
-  // Trait/state split: optional faded backdrop marker at trait_position
-  // (slow personality baseline) — state dot orbits around it. Only
-  // present for A/D/E per memory project_personality_radar_axes.
-  let traitMarker = '';
-  if (typeof live.trait_position === 'number') {
-    const traitLeftPct = ((live.trait_position + 1) / 2) * 100;
-    traitMarker = `<div class="bar-trait-marker" style="left:${traitLeftPct.toFixed(1)}%" title="Личная база (trait): ${live.trait_position.toFixed(2)}"></div>`;
-  }
-  return `
-    <div class="personality-axis live" title="${escapeHtml(advice)}">
-      <div class="axis-header">
-        <span class="axis-label">${ax.label}</span>
-        <span class="axis-position ${dominantSide}">${position.toFixed(2)}</span>
-      </div>
-      <div class="axis-bar">
-        <span class="pole left ${dominantSide === 'left' ? 'active' : ''}">
-          ${ax.left.text}<span class="pole-sub muted">${ax.left.sub}</span>
-        </span>
-        <div class="bar-track">
-          <div class="bar-center"></div>
-          ${traitMarker}
-          <div class="bar-marker ${live.balanced ? 'balanced' : ''}" style="left:${markerLeftPct.toFixed(1)}%"></div>
-        </div>
-        <span class="pole right ${dominantSide === 'right' ? 'active' : ''}">
-          ${ax.right.text}<span class="pole-sub muted">${ax.right.sub}</span>
-        </span>
-      </div>
-    </div>`;
-}
-
-const CHIP_TOOLTIPS = {
-  named_state: {
-    flow: 'flow — DA·NE high, 5HT·GABA low — sustained engagement',
-    focus: 'focus — moderate-high activation, narrowed attention',
-    stable: 'stable — baseline, no strong direction',
-    explore: 'explore — high plasticity, low hyst, learning mode',
-    overload: 'overload — too much activation, capacity exceeded',
-    apathy: 'apathy — low activation, low arousal',
-    burnout: 'burnout — depleted DA, high 5HT/GABA',
-    insight: 'insight — pump/scout consolidation moment',
-  },
-  activity_zone: {
-    rest: 'rest — chem sum < 1.8 (parasympathetic baseline)',
-    light: 'light — chem sum 1.8-2.5 (normal awake)',
-    active: 'active — chem sum 2.5-3.2 (engaged work)',
-    intense: 'intense — chem sum > 3.2 (sustained high arousal)',
-  },
-  origin: {
-    user_input: 'user_input — last update от chat message',
-    sensor: 'sensor — last update от sensor reading',
-    hrv: 'hrv — last update от HRV stream',
-    autonomous: 'autonomous — last update от scout/pump/collapse',
-    feedback: 'feedback — last update от user accept/reject',
-    decay: 'decay — no input for >60s, drifting',
-    init: 'init — system just started',
-  },
-  dominant_loop: {
-    R1_Flow: 'R1_Flow — active productive flow',
-    R2_Stress: 'R2_Stress — aroused / reactive (overload, short_wave)',
-    B1_Homeostasis: 'B1_Homeostasis — the default stable attractor',
-    B3_Recovery: 'B3_Recovery — winding down (rest, burnout)',
-  },
-};
-
-function chipTooltip(category, value) {
-  const tt = CHIP_TOOLTIPS[category];
-  if (!tt) return value;
-  return tt[value] || `${category}: ${value}`;
-}
-
-const REGIME_DECOR = {
-  FLOW: { icon: '🌊', label: 'FLOW', tip: 'пассивный резонанс — substrate усиливает волну' },
-  REST: { icon: '💤', label: 'REST', tip: 'низкая активация обоих контуров' },
-  PROTECT: { icon: '🛡', label: 'PROTECT', tip: 'counter-wave — substrate инвертирует хаос' },
-  CONFESS: { icon: '🙏', label: 'CONFESS', tip: 'substrate тормозит, фаза к юзеру' },
-};
-
-// Capacity pressure → color: low (green) → amber → red (high). Phase 3e.
-function pressureColor(p) {
-  const v = Math.max(0, Math.min(1, p || 0));
-  if (v < 0.4) return '#34d399';   // green — headroom
-  if (v < 0.7) return '#fbbf24';   // amber — filling up
-  return '#f87171';                // red — pressured
-}
-
-function renderChips(s) {
-  const cur = s.curiosity || {};
-  const curScore = typeof cur.score === 'number' ? `${Math.round(cur.score * 100)}%` : '—';
-  const curMeta = `idle ${Math.round(cur.idle_seconds || 0)}s · ${cur.explore_count || 0} explored`;
-
-  // Regime chip — decorated с icon + label + className
-  const regime = s.sync_regime || 'FLOW';
-  const regEl = document.getElementById('chip-sync-regime');
-  if (regEl) {
-    const dec = REGIME_DECOR[regime] || REGIME_DECOR.FLOW;
-    regEl.textContent = `${dec.icon} ${dec.label}`;
-    regEl.title = dec.tip;
-    regEl.classList.remove('regime-flow', 'regime-rest', 'regime-protect', 'regime-confess');
-    regEl.classList.add(`regime-${regime.toLowerCase()}`);
-  }
-
-  // Pattern health — render as percentage с цветом по value
-  const phEl = document.getElementById('chip-pattern-health');
-  if (phEl) {
-    const ph = typeof s.pattern_health === 'number' ? s.pattern_health : 1.0;
-    phEl.textContent = `${Math.round(ph * 100)}%`;
-    phEl.title = `pattern_health = ${ph.toFixed(3)} · Hebbian lr scaled by this`;
-  }
-
-  // Outcome success_rate
-  const srEl = document.getElementById('chip-success-rate');
-  if (srEl && s.outcome) {
-    const sr = s.outcome.success_rate || 0;
-    const total = (s.outcome.completed || 0) + (s.outcome.missed || 0);
-    srEl.textContent = total > 0 ? `${Math.round(sr * 100)}%` : '—';
-    srEl.title = `${s.outcome.completed || 0} done · ${s.outcome.missed || 0} missed · ${s.outcome.active || 0} active`;
-  }
-
-  // Capacity pressure dots — phys / affect / cogload (Phase 3e)
-  const cap = s.capacity_pressure || {};
-  for (const contour of ['phys', 'affect', 'cogload']) {
-    const dot = document.querySelector(
-      `#chip-capacity .cap-dot[data-contour="${contour}"]`,
-    );
-    if (!dot) continue;
-    const p = typeof cap[contour] === 'number' ? cap[contour] : 0;
-    dot.style.background = pressureColor(p);
-    dot.title = `${contour}: ${Math.round(p * 100)}% pressure`;
-  }
-
-  const chips = [
-    ['chip-named-state', 'named_state', s.named_state],
-    ['chip-activity-zone', 'activity_zone', s.activity_zone],
-    ['chip-origin', 'origin', s.origin],
-    ['chip-horizon', 'horizon', s.horizon],
-    ['chip-curiosity', 'curiosity', curScore, curMeta],
-    ['chip-dominant-loop', 'dominant_loop', s.dominant_loop],
-  ];
-  for (const [id, category, value, tooltipExtra] of chips) {
-    const el = document.getElementById(id);
-    if (!el || value === undefined) continue;
-    el.textContent = value;
-    el.title = tooltipExtra || chipTooltip(category, value);
-  }
+  }).join('');
 }
 
 // Sync the avatar-legend swatches to the avatar's LIVE colors (named_state hue /
@@ -896,7 +718,6 @@ function renderState(s) {
     `${clk}tick ${s.tick}`;
 
   updateAvatarTargets(s);
-  renderChips(s);
   updateThreadStatus(s);
   _syncLegendColors();
   renderGoalsCapacityStrip(s);
@@ -930,7 +751,7 @@ function renderState(s) {
 
   renderCone(s);
   renderNeurochemRadar(s);
-  renderPersonalityRadar(s);
+  renderSubstrateProximities(s);
 
   const chem = document.getElementById('chem-bars');
   if (chem) chem.innerHTML = CHEM_NAMES.map((n, i) => renderBar(n, s.chem[i], s.posteriors[n], '')).join('');

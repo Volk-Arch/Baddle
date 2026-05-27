@@ -29,11 +29,8 @@ from core.precision_map import (
     renormalised_subset,
 )
 from core.projections import (
-    activity_zone, activity_zone_rich, aperture_radians, balance,
-    capacity_pressure, dmn_tpn_scale, engagement_scale,
-    focus_scale, frequency_proximities, frequency_regime, horizon_state,
-    named_state, named_state_proximities, posterior_confidence, project,
-    q_factor, sync_regime, tempo_scale,
+    balance, capacity_pressure, horizon_state, named_state,
+    named_state_proximities, posterior_confidence, q_factor,
 )
 from core.soul import Substrate
 from core.state_metrics import HrvSurpriseTracker

@@ -764,81 +764,6 @@ def _scale_dict(
     return out
 
 
-def engagement_scale(posteriors: dict) -> dict:
-    """Σ precision — Активность ↔ Покой (radar axis C).
-
-    Per planning radar memory: mean posterior confidence across the 5 chem
-    posteriors. High mean = sharp posteriors all around = «engaged» substrate
-    («Активность» pole). Low mean = wide CIs everywhere ≈ V1's
-    flat_precision anchor (depressive-like flatness) («Покой» pole).
-
-    Cold-start posteriors are wide → engagement reads low at first; settles
-    к the personal baseline as evidence accumulates (SuppressionPosterior
-    kernel bank densifies). Pure projection: NO anchor proximity, NO
-    state.chem read.
-    """
-    keys = ("gain", "hyst", "aperture", "plasticity", "damping")
-    confs = [
-        posterior_confidence((posteriors or {}).get(k)) for k in keys
-    ]
-    mean_conf = sum(confs) / max(1, len(confs))
-    # high mean → engaged → left pole → negative position
-    position = 1.0 - 2.0 * mean_conf
-    return _scale_dict(
-        key="engagement",
-        label="Активность ↔ Покой",
-        left={
-            "key": "active", "label": "Активность", "emoji": "⚡",
-            "advice": "Время для отдыха. Снизь нагрузку, дай posteriors остыть.",
-        },
-        right={
-            "key": "calm", "label": "Покой", "emoji": "🌙",
-            "advice": "Можно прибавить engagement — sharp posteriors говорят «ты готов».",
-        },
-        position=position,
-    )
-
-
-def focus_scale(
-    q_factor_value: float,
-    mean_posterior_precision: float | None = None,
-) -> dict:
-    """Q-factor → Фокус ↔ Многомерность (radar axis E).
-
-    Per docs/resonance-model.md § Конус как резонатор: Q = precision ×
-    coherence. High Q = sharp narrow cone = «Фокус» pole. Low Q = wide /
-    blurry = «Многомерность» pole. Pure projection of the already-computed
-    `q_factor` projection.
-
-    `mean_posterior_precision` (optional) — average posterior_confidence
-    across the chem axes (the «priors layer»). If given, surfaces as
-    `trait_position` — the slow «focusing habit» baseline, separable от
-    the instantaneous coherence contribution that makes up the rest of
-    Q. UI renders trait as a faded marker the state-dot orbits.
-    """
-    q = max(0.0, min(1.0, float(q_factor_value)))
-    # high Q → focused → left pole → negative position
-    position = 1.0 - 2.0 * q
-    trait_position: float | None = None
-    if mean_posterior_precision is not None:
-        p = max(0.0, min(1.0, float(mean_posterior_precision)))
-        trait_position = 1.0 - 2.0 * p
-    return _scale_dict(
-        key="focus",
-        label="Фокус ↔ Многомерность",
-        left={
-            "key": "narrow", "label": "Фокус", "emoji": "🔍",
-            "advice": "Полезно расширить взгляд — wide cone catches what's missed.",
-        },
-        right={
-            "key": "wide", "label": "Многомерность", "emoji": "🌈",
-            "advice": "Полезно сузить конус — narrow focus crystallises insight.",
-        },
-        position=position,
-        trait_position=trait_position,
-    )
-
-
 def dmn_tpn_scale(
     origin_window,
     min_samples: int = 60,
@@ -1119,36 +1044,6 @@ def dopamine_serotonin_profile(state) -> dict:
     }
 
 
-def tempo_scale(frequency_prox: dict) -> dict | None:
-    """HRV carrier balance → Стабильный темп ↔ Спайки (radar axis F).
-
-    Composes on `frequency_proximities` (already computed for the frequency
-    regime). `long_wave` = relaxed/tonic carrier; `short_wave` = aroused/
-    phasic. Position = short − long ∈ [−1, +1]: high `long_wave` pulls
-    toward the «Стабильный темп» pole, high `short_wave` toward «Спайки».
-
-    Returns None when there is no HRV signal (`frequency_prox` empty) —
-    the radar render falls back к the placeholder for axis F until a sensor
-    is wired.
-    """
-    if not frequency_prox:
-        return None
-    long_w = float(frequency_prox.get("long_wave", 0.0))
-    short_w = float(frequency_prox.get("short_wave", 0.0))
-    position = short_w - long_w
-    return _scale_dict(
-        key="tempo",
-        label="Стабильный темп ↔ Спайки",
-        left={
-            "key": "tonic", "label": "Стабильный темп", "emoji": "🌀",
-            "advice": "Полезно немного дискретности — короткие спайки активности освежают.",
-        },
-        right={
-            "key": "phasic", "label": "Спайки", "emoji": "⚡",
-            "advice": "Полезно tonic-окно — длинная стабильная фаза для consolidation.",
-        },
-        position=position,
-    )
 
 
 def aperture_radians(

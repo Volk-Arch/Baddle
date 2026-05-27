@@ -40,17 +40,12 @@ from core.projections import (
     balance,
     balance_contributions,
     bio_rhythm,
-    dmn_tpn_scale,
     dopamine_serotonin_profile,
-    engagement_scale,
-    focus_scale,
     frequency_proximities,
     frequency_regime,
     named_state_binding,
-    posterior_confidence,
     q_factor,
     russell_emotion,
-    tempo_scale,
 )
 from process.capacity_policy import get_policy
 from process.curiosity import should_explore
@@ -220,42 +215,6 @@ def _precision_map(rt: "Runtime", ctx: dict) -> dict:
         "syndrome_proximities": renormalised_subset(ctx["prox"], SIGNATURE_KEYS),
         "balance_scales": precision_scales(ctx["prox"]),
     }
-
-
-def _radar(rt: "Runtime", ctx: dict) -> dict:
-    """Personality radar — 6 axes (anchor-based + engagement + focus +
-    tempo + DMN/TPN). Trait/state split on A/D/E."""
-    # Build с trait_position for A/D first (precision_scales applied к
-    # neutral-chem proximities isolates slow-precision contribution).
-    bs = precision_scales(ctx["prox"])
-    bs_trait = precision_scales(ctx["prox_trait"])
-    trait_by_key = {s["key"]: s["position"] for s in bs_trait}
-    for s in bs:
-        if s["key"] in ("truth_source", "agency"):
-            t = trait_by_key.get(s["key"])
-            if t is not None:
-                s["trait_position"] = t
-    radar = {s["key"]: s for s in bs}
-    radar["engagement"] = engagement_scale(rt.substrate.posteriors)
-    # E trait — mean posterior_confidence (pure precision; coherence
-    # contribution к Q is the «state» half, kept в `position`).
-    chem_axes = ("gain", "hyst", "aperture", "plasticity", "damping")
-    mean_prec = (
-        sum(posterior_confidence(rt.substrate.posteriors.get(k))
-            for k in chem_axes) / max(1, len(chem_axes))
-    )
-    radar["focus"] = focus_scale(
-        ctx["q_factor"], mean_posterior_precision=mean_prec,
-    )
-    tempo = tempo_scale(frequency_proximities(
-        ctx["hrv_coh"], ctx["hrv_rmssd"], ctx["ne"],
-    ))
-    if tempo is not None:
-        radar["tempo"] = tempo
-    tpn = dmn_tpn_scale(rt._origin_window)
-    if tpn is not None:
-        radar["tpn_dmn"] = tpn
-    return {"radar_scales": radar}
 
 
 def _posteriors(rt: "Runtime", ctx: dict) -> dict:
@@ -698,9 +657,11 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _attribution,
     _bio,
     _capacity,
+    # _radar dropped 2026-05-27 — UI personality radar (6 derived scales)
+    # replaced с named_state proximity bars (substrate's own 8-anchor mix).
+
     _frequency,
     _precision_map,
-    _radar,
     _posteriors,
     _origin_horizon,
     _events,
