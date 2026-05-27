@@ -31,38 +31,6 @@ collapsing them.
 
 ---
 
-## ★ Big Move — REM consolidation (hippocampus → neocortex)
-
-**The missing biological flow. Substrate's episodic-to-semantic transition
-через sleep replay.**
-
-### Today
-- `phase_memory` grows + evicts; `graph` decays slowly; они NOT cross-
-  pollinate. Episodic stays episodic until evicted; semantic stays semantic.
-- `process/rem_cycle.py` does «creative merge» — partial step but no real
-  replay loop.
-
-### Direction
-REM picks high-weight recent `phase_memory` entries, replays через cortex
-(feeds phases into cortical channels с STDP on). Replay events boost related
-`graph` node confidence via embedding similarity. After N replays
-hippocampal entry can be marked consolidated → dropped. Substrate's «this
-was felt then; now it's just known».
-
-### Removes
-- `pruning.DECAY_PER_RUN_BASE` schedule (decay emerges от non-replay)
-- `phase_memory.max_size` cap + eviction policy («consolidated → released»)
-- `CONTENT_AGE_DAYS`, `CONTENT_CONFIDENCE_THRESHOLD` magic constants
-
-### Adds
-- REM replay loop (~60 LoC), consolidation marker on nodes (~5 LoC)
-
-**Net:** small positive LoC, paradigm gain large. Probe нужен: replay
-actually strengthens relevant graph confidence? Drop hippocampal entries
-only after measurable consolidation.
-
----
-
 ## V1 capability audit
 
 Diff `v1/src/` против V2. Known-lost: asymmetric-K STDP cross-time (N>3,
