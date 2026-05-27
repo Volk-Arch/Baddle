@@ -104,6 +104,39 @@ load. Now it can.
 **Status.** This is the linchpin. Worth a focused multi-session effort.
 Everything below is either subsumed by it или independent.
 
+### Probe finding (2026-05-26 — `scripts/cortex_memory_probe.py`)
+
+Ran 5 measurements к answer «can cortex carry phase_memory's job»:
+
+| # | Test | Verdict | Detail |
+|---|---|---|---|
+| 1 | Distinguishability (6 distinct texts) | GOOD | cortex states std=0.13, range 0.18-0.74 |
+| 2 | Recall (revisit same text) | WEAK | sim_A1_A2 = 0.14 vs sim_A1_B = 0.13 — direction positive but signal tiny |
+| 3 | Generalization (кот/кошка) | WEAK | sim_cat = 0.17 vs sim_far = 0.15 — positive direction but tiny |
+| 4 | Decay (memory under interference) | GOOD | sim_persist = 0.54 after 8 intervening texts |
+| 5 | **W direct comparison** (cortex reset between trainings) | **GOOD** | cos(W_A1, W_A2) = 0.937 vs cos(W_A1, W_B) = 0.899 |
+
+**Key insight**: STDP DOES store distinguishable per-input W structure
+(measurement 5). But phase-based readouts (final phases, free-running) extract
+the signal weakly (delta ~0.02-0.04 over noise floor ~0.15). Phases are
+dominated by current sensory drive, не by W-learned patterns.
+
+**Implication for Big Move #1**: don't rebuild cortex — change readout. The
+question becomes «what's the best W-matrix-based readout?»:
+- (a) Store per-memory W snapshot, recall = find closest W к query-trained
+  W. Heavy (W is 64×31 = ~2k floats per memory).
+- (b) Activation pattern fingerprint — which units fire strongly under
+  query priming = the recall key. Lighter, biologically apt.
+- (c) **Radical**: drop text recall entirely. wave_walk's text bullets («•
+  thought 1 • 2 • 3») become substrate's voiced response — LLM colored by
+  current cortex state via state_prefix. No «recall» step; substrate just
+  speaks от its current resonance. This is what Igor's original suggestion
+  pointed at: «recall = свободные колебания резонатора при подаче query».
+
+(c) requires UX decision (chat shows just substrate's voice, не a bullet
+list of recalled snippets). Biggest LoC removal, biggest emergent gain,
+biggest UX delta.
+
 ---
 
 ## ★★ Big Move 2 — Autonomic firing IS chem state
