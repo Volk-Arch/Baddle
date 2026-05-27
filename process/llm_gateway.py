@@ -471,6 +471,7 @@ def _wave_resonance_lines(
     scored.sort(key=lambda x: x[0], reverse=True)
 
     lines: list[str] = []
+    chosen_refs: list = []     # exposed для dialog RPE LTP/LTD
     seen_texts: set[str] = set()
     for sim, snap in scored:
         ctx = snap.context or {}
@@ -487,8 +488,16 @@ def _wave_resonance_lines(
             mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
             suffix = f"  ⟨тогда: {felt['named_state']}, {mood}⟩"
         lines.append(f"  • {text_str[:140]}{suffix}")
+        chosen_refs.append(snap)
         if len(lines) >= top_k:
             break
+    # Expose chosen snaps as the «what influenced this response» refs для
+    # dialog-level RPE LTP/LTD on the next turn. wave_walk overrides this в
+    # the wave_only path; в LLM/wave_proxy paths these stay as the influence.
+    try:
+        runtime._last_chain_snap_refs = list(chosen_refs)
+    except Exception:
+        pass
     return lines
 
 

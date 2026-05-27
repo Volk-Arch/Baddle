@@ -561,9 +561,10 @@ def execute(
             pass
         # System 1 — wave-only chat path (no LLM, pure wave_walk)
         rt._record_s1("chat:wave_only")
-        # Dialog RPE tracking: wave_proxy didn't use wave_walk chain, so no
-        # chain refs к feed back. Track response anyway для next-turn RPE.
-        rt._track_response_for_dialog_rpe(wave_response, [])
+        # Dialog RPE tracking: wave_proxy didn't run wave_walk, but the
+        # early _wave_resonance_lines call (line 278) set _last_chain_snap_refs
+        # к the snaps surfaced for the user — LTP/LTD reaches those.
+        rt._track_response_for_dialog_rpe(wave_response, rt._last_chain_snap_refs)
         return (wave_response, rt.state_snapshot(), response_nid,
                 wave_resonance_lines, wave_resonance_items)
 
@@ -601,10 +602,12 @@ def execute(
             ingest_response_to_wave(rt, response)
         except Exception:
             pass
-    # Dialog RPE tracking: LLM path doesn't expose chain snap refs (RAG hits
-    # used the LLM prompt only), so chain_refs empty — LTP/LTD won't fire next
-    # turn, but RPE→5HT still does. Future: extend tracking к RAG hits.
-    rt._track_response_for_dialog_rpe(response or "", [])
+    # Dialog RPE tracking: LLM path used _wave_resonance_lines (inside
+    # llm_gateway.chat) which set _last_chain_snap_refs к the snaps that
+    # entered the LLM's prompt context — LTP/LTD applies к those when the
+    # next user message arrives. RAG-on-graph hits are tracked separately
+    # via node.confidence Bayesian updates (process/goals._apply_substrate_delta).
+    rt._track_response_for_dialog_rpe(response or "", rt._last_chain_snap_refs)
     return (response, rt.state_snapshot(), response_nid,
             wave_resonance_lines, wave_resonance_items)
 
