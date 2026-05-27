@@ -48,7 +48,6 @@ from core.projections import (
     russell_emotion,
 )
 from process.capacity_policy import get_policy
-from process.curiosity import should_explore
 from process.spectral import (
     baddle_spectrum,
     body_spectrum,
@@ -278,21 +277,6 @@ def _subsystem_counts(rt: "Runtime", ctx: dict) -> dict:
         "counter_wave_active": rt.counter_wave.active_count,
         "hrv_sim_enabled": rt.hrv_sim.enabled,
         "hrv_buffer": len(rt.hrv_sim._rr_buffer),
-    }
-
-
-def _curiosity(rt: "Runtime", ctx: dict) -> dict:
-    """Curiosity — idle / explore count / score / should_explore."""
-    return {
-        "curiosity": {
-            "idle_seconds": rt.curiosity.idle_seconds(rt.loop.ts),
-            "explore_count": rt.curiosity.explore_count,
-            "score": rt._curiosity_score(),
-            "should_explore": should_explore(
-                rt.curiosity, rt.substrate, rt.generator, rt.loop.ts,
-                threshold=rt.curiosity_threshold,
-            ),
-        },
     }
 
 
@@ -661,7 +645,6 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _antenna,
     _regime,
     _subsystem_counts,
-    _curiosity,
     _cortical,
     _clock,
     _autonomous_life,

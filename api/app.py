@@ -99,8 +99,7 @@ def api_chat():
     # curiosity threshold = «substrate doesn't have ready material»),
     # escalate к hybrid_think convergence. Otherwise single-shot.
     # No hardcoded trigger words — substrate's own resonance с the
-    # topic decides depth (per «1 точка входа» principle). Thresholds
-    # come от existing Runtime.curiosity_threshold; nothing new.
+    # topic decides depth. HALF_SATURATED novelty cutoff (1 − sim ≥ 0.6).
     convergence_meta: dict | None = None
     try:
         bandwidth_ok = (
@@ -113,10 +112,11 @@ def api_chat():
         )
         topic_novel = False
         if bandwidth_ok and rt.text_encoder is not None:
+            from core.suppression_posterior import HALF_SATURATED
             emb = rt.text_encoder.encode(text)
             similar = rt.graph.retrieve_similar(emb, top_k=1, min_similarity=0.0)
             top_sim = float(similar[0][1]) if similar else 0.0
-            topic_novel = (1.0 - top_sim) > getattr(rt, "curiosity_threshold", 0.6)
+            topic_novel = (1.0 - top_sim) > HALF_SATURATED
         # Only deepen when there's actually material to converge on — a cold /
         # near-empty store does a fast single-shot chat instead of a slow think.
         store_has_material = len(rt.graph.nodes) >= _CHAT_ESCALATE_MIN_NODES

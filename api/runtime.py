@@ -42,7 +42,7 @@ from process.counter_wave import CounterWaveLayer
 from process.dispatcher import (
     Dispatcher, Signal, _WAVE_EVENT_URGENCY, signal_from_wave_event,
 )
-from process.curiosity import CuriosityState, should_explore
+from process.curiosity import CuriosityState
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.book_ingest import ingest_text as _ingest_text_fn
@@ -358,7 +358,6 @@ class Runtime:
         # Curiosity — unified explore drive (replaces DMN).
         # Single signal blending posterior variance + idle + PE plateau.
         self.curiosity = CuriosityState()
-        self.curiosity_threshold: float = 0.6
         # G4 System-1 → System-2 bridge: wave-event-triggered LLM probe.
         # Wave dissonance = substrate's resonator detected pattern collapse;
         # LLM probe investigates. Event-driven (separate cycle от chem-urge
@@ -3847,9 +3846,3 @@ class Runtime:
         return snapshot(self)
 
 
-    def _curiosity_score(self) -> float:
-        from process.curiosity import explore_score
-        return explore_score(
-            self.substrate, self.generator,
-            self.curiosity.idle_seconds(self.loop.ts),
-        )

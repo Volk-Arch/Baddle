@@ -137,19 +137,12 @@ def pool(rt: "Runtime", pending_only: bool = False) -> list[dict]:
 
 
 def maybe_cultivate_autonomous(rt: "Runtime") -> None:
-    """Per-tick autonomous-picker hook (candidate J full mode).
+    """Per-tick autonomous-picker hook (autonomic Drive fire fn).
 
-    Substrate picks one pending pool seed during idle ticks and develops
-    it via `cultivate`. Urge-dispatch (process.autonomic) decides when to
-    fire. Gates: LLM available + System 2 has budget + curiosity present.
+    Substrate picks one pending pool seed and develops it via `cultivate`.
+    Urge-dispatch (process.autonomic) decides when to fire; gates LLM-
+    available + System-2 budget centralised там. Silent on failure.
     """
-    from process.curiosity import should_explore
-
-    if not should_explore(
-        rt.curiosity, rt.substrate, rt.generator, rt.loop.ts,
-        threshold=rt.curiosity_threshold,
-    ):
-        return
     seed_id = pick_seed(rt)
     if seed_id is None:
         return
@@ -160,8 +153,7 @@ def maybe_cultivate_autonomous(rt: "Runtime") -> None:
             max_iter=rt.idea_cultivation_max_iter,
         )
         # NO _record_s2 — autonomic idea cultivation is substrate's
-        # internal effort, not user cognitive load. См. Igor's catch
-        # 2026-05-18 about capacity_pressure being user-state.
+        # internal effort, not user cognitive load.
     except Exception:
         pass
 
