@@ -81,7 +81,7 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 ---
 
 > **Architecture / integrity items + paradigm seams** moved к
-> [docs/architectural-directions.md](../docs/architectural-directions.md) —
+> [architectural-directions.md](architectural-directions.md) —
 > open long-arc directions (wave_walk → cortex resonance, 5HT-modulated
 > threshold, chem-derived emission floor, scout→wave, V1 audit, etc.) plus
 > known-cost deferred items (god-objects, gap C, gap D, gap E remaining) and

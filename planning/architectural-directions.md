@@ -1,6 +1,6 @@
 # Architectural directions
 
-Open seams that wouldn't fit on `planning/roadmap.md` — long-arc paradigm
+Open seams that wouldn't fit on [roadmap.md](roadmap.md) — long-arc paradigm
 questions, not tactical TODOs. Each entry: what we have today, candidate
 direction, what we'd gain, what it'd cost.
 
@@ -8,6 +8,17 @@ The throughline: **substrate should BE a process, not HAVE algorithms**.
 Where current code has explicit functions, magic constants, or behavioural
 rules that could plausibly emerge from substrate's own dynamics — that's a
 seam.
+
+> ## A litmus test (Igor 2026-05-26)
+>
+> «Если мы делаем что-то эмерджентным — кода должно становиться меньше,
+> а у нас только больше и больше».
+>
+> A real emergent replacement DELETES the explicit version. If a chunk adds
+> code without removing the algorithm it was supposed to subsume, that's
+> feature creep masquerading as emergence. Each seam below should land net
+> negative — the candidate direction must specify what it removes, not just
+> what it adds.
 
 ---
 
