@@ -80,9 +80,6 @@ appetite позволит. Litmus: don't dismiss V1 capability без verificati
   `find_resonant` / drafts / sensors.
 - **app.py → blueprints** *(mechanical)* — 3179 LOC; split routes по
   domain (chat / config / sensors / tasks / wave).
-- **snapshot bolt-ons → DOMAINS** *(organisational)* — `state_snapshot`
-  appends after the DOMAINS walk; move into registry so DOMAINS stays
-  single source.
 - **gap B couple-candidate** *(week-scale, не live-verifiable)* —
   `long_period_observer.variance_shrink` → gentle perturb_K.
 - **gap D char-cost note** *(niche)* — char `absorb` grows SVD basis; only

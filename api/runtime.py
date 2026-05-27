@@ -3872,18 +3872,7 @@ class Runtime:
         Unifying principle).
         """
         from process.state_snapshot import snapshot
-        snap = snapshot(self)
-        # Anticipatory overload forecast (observe-only) — header chip reads this.
-        snap["capacity_forecast"] = getattr(self, "_capacity_forecast_latest", None)
-        # Fragility index (observe-only) — critical-slowing-down EWS readout.
-        snap["fragility"] = getattr(self, "_fragility_latest", None)
-        # Live-typing tone (cortical→substrate) — the input influence chip reads this.
-        snap["cortical_tone"] = getattr(self, "_last_cortical_tone", None)
-        # User push (input surprise) — the conversation's force on the chemistry.
-        snap["input_surprise"] = getattr(self, "_last_input_surprise", None)
-        # Identity — «whose hand» (stylometry+cadence); unfamiliarity → recognition.
-        snap["identity"] = getattr(self, "_last_identity", None)
-        return snap
+        return snapshot(self)
 
 
     def _curiosity_score(self) -> float:
