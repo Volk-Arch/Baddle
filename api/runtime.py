@@ -372,24 +372,18 @@ class Runtime:
         # Single signal blending posterior variance + idle + PE plateau.
         self.curiosity = CuriosityState()
         self.curiosity_threshold: float = 0.6
-        self.curiosity_cooldown_seconds: float = 120.0
         # G4 wave-event-triggered probe: separate cooldown от DMN idle probe
         self._last_wave_probe_ts: float = -float("inf")
         self.wave_probe_urgency_threshold: float = 0.75
         self.wave_probe_cooldown_seconds: float = 90.0
         # Idea-pool autonomous cultivation (candidate J full mode) — picks
-        # one pending pool seed during idle ticks, cultivates it через
-        # hybrid_think. Slow cadence: ideas develop better без burst-firing.
-        self._last_idea_cultivation_ts: float = -float("inf")
-        self.idea_cultivation_cooldown_seconds: float = 600.0   # 10 min
+        # one pending pool seed during idle ticks. Cadence managed by chem-
+        # urge dispatch (process.autonomic), not magic cooldown.
         self.idea_cultivation_max_iter: int = 20
         # Wave-driven graph development — substrate's current phase signature
-        # → find_resonant → pump_node elaborates resonant past content.
-        # Closes autonomous «associative thought» loop. Slow cadence так substrate
-        # doesn't burst-elaborate same hot region.
-        self._last_wave_search_ts: float = -float("inf")
-        self.wave_search_cooldown_seconds: float = 300.0    # 5 min
-        self.wave_search_idle_threshold_seconds: float = 30.0  # let user finish
+        # → find_resonant → pump_node elaborates resonant past content. Idle
+        # threshold lets user finish typing before substrate yanks attention.
+        self.wave_search_idle_threshold_seconds: float = 30.0
         # Divergence-stuck → converge_K (symmetric to the G8 novelty noise).
         self._last_converge_ts: float = -float("inf")
         self.converge_cooldown_seconds: float = 120.0

@@ -3060,13 +3060,10 @@ def api_debug_fire_wave_search():
     """Diagnostic — synchronously invoke maybe_wave_search, return result.
 
     Useful для verifying gates pass + identifying silent exception в
-    autonomic loop. Bypasses idle/cooldown gates by temporarily resetting
-    them.
+    autonomic loop. Bypasses idle gate by faking user_activity_ts.
     """
     from process.wave_search import maybe_wave_search
     rt = get_runtime()
-    # Reset gates к force eligibility
-    rt._last_wave_search_ts = -float("inf")
     rt.curiosity.last_user_activity_ts = rt.loop.ts - 1000.0
     nodes_before = len(rt.graph.nodes)
     try:
@@ -3083,7 +3080,6 @@ def api_debug_fire_wave_search():
         "nodes_before": nodes_before,
         "nodes_after": nodes_after,
         "new_nodes": nodes_after - nodes_before,
-        "last_wave_search_ts": rt._last_wave_search_ts,
     })
 
 

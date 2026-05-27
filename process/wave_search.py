@@ -63,7 +63,6 @@ def maybe_wave_search(rt: "Runtime") -> None:
     Gates (all must hold):
       - LLM available
       - System 2 has budget (cognition_load.should_defer_llm == False)
-      - Cooldown passed (`rt.wave_search_cooldown_seconds` since last fire)
       - User idle ≥ `rt.wave_search_idle_threshold_seconds` (don't yank
         attention while user types)
       - PhaseMemory has content (cold-start avoids)
@@ -77,8 +76,6 @@ def maybe_wave_search(rt: "Runtime") -> None:
     ):
         return
 
-    # Cooldown removed — autonomic urge dispatch (chem-derived) picks the
-    # winning drive per tick; thrashing prevented centrally.
     now = rt.loop.ts
 
     # Idle gate — let user finish typing / interacting
@@ -149,7 +146,6 @@ def maybe_wave_search(rt: "Runtime") -> None:
         return
 
     if new_ids:
-        rt._last_wave_search_ts = float(now)
         # On-topic tag — pump output under an active arc counts toward its
         # progress (same arc_pursuit tag the biased scout uses).
         if arc_topic:
