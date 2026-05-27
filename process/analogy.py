@@ -447,8 +447,9 @@ def maybe_bridge(rt: "Runtime", lang: str = "ru", force: bool = False) -> int | 
     """
     now = _time.time()
     if not force:
-        if now - float(getattr(rt, "_last_bridge_ts", 0.0)) < _BRIDGE_COOLDOWN_SEC:
-            return None
+        # Cooldown removed — autonomic urge dispatch (chem-derived) decides
+        # when bridge-building wins this tick. Cognition_load gate stays as
+        # substantive constraint.
         try:
             if rt.cognition_load.should_defer_llm(rt.loop.ts, energy=rt.substrate.energy):
                 return None

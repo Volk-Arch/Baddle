@@ -137,7 +137,9 @@ def maybe_reflect_on_outcome(
 # когда user actually struggling. Combined с time gate (≥6h since last
 # journal) prevents bursting.
 _FOURF_MIN_NEW_EVENTS = 5
-_FOURF_MIN_INTERVAL_SEC = 6 * 3600
+# Time-based cooldowns removed — autonomic urge dispatch (chem-derived) picks
+# one drive per tick, so journals fire by chem-pulled urge AND substantive
+# events-accumulated signal. No magic-N-hour gates.
 
 
 def maybe_reflect_on_habits(runtime: Any) -> int | None:
@@ -299,18 +301,12 @@ def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
 
     Gates:
       - ≥5 new 4F entries в action_log since last journal
-      - ≥6h wall-clock since last journal (prevents bursting)
       - LLM active + cognition_load budget + energy
 
     Returns new node id or None if skipped.
     """
     import time as _time
-    # Find new 4F entries since last journal marker.
-    last_ts = getattr(runtime, "_last_4f_journal_wall_ts", 0.0)
     now_wall = _time.time()
-    if (now_wall - last_ts) < _FOURF_MIN_INTERVAL_SEC:
-        return None
-
     # Tally 4F events since the marker (use tick — action_log timestamps
     # use loop.ts which is per-tick; here we just take ALL action_log 4f_
     # entries и dedup by tick > _last_4f_journal_tick).

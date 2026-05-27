@@ -108,18 +108,15 @@ def should_explore(
     generator,
     ts: float,
     threshold: float = HALF_SATURATED,
-    cooldown_seconds: float = 120.0,
 ) -> bool:
     """Single explore predicate.
 
-    Returns True iff:
-      - cooldown passed since last_explore_ts
-      - explore_score >= threshold
-
-    Caller scouts когда True + calls `curiosity.mark_explored(ts)` after.
+    Returns True iff explore_score >= threshold. Thrashing prevention lives
+    в autonomic.run_autonomic (one drive per tick, chem-derived urge picks
+    which one) — no magic cooldown here. Caller scouts когда True + calls
+    `curiosity.mark_explored(ts)` after; mark_explored resets idle so
+    explore_score naturally drops just-after-firing.
     """
-    if float(ts) - curiosity.last_explore_ts < cooldown_seconds:
-        return False
     idle = curiosity.idle_seconds(ts)
     return explore_score(substrate, generator, idle) >= threshold
 
@@ -138,18 +135,13 @@ def maybe_scout(rt: "Runtime") -> None:
 
     # LLM-available + System-2 budget gates are centralised in
     # process.autonomic.run_autonomic (this hook fires only when both pass).
-    # Active self-goals bias autonomic behaviour (the BEHAVIOUR step of the
-    # self-direction loop): an arc focuses scouting on its topic, a recovery
-    # throttles it (longer cooldown) so the substrate can rest. Existing knobs
-    # only — seed topic + scout cooldown.
+    # Cooldown removed — urge dispatch (chem-derived) picks one drive per
+    # tick, so scout fires когда DA-state pulls toward exploration AND
+    # explore_score (substrate's own «boredness» signal) crosses threshold.
     bias = behaviour_bias(rt)
-    cooldown = rt.curiosity_cooldown_seconds * float(
-        bias.get("rest_cooldown_factor", 1.0)
-    )
     if not should_explore(
         rt.curiosity, rt.substrate, rt.generator, rt.loop.ts,
         threshold=rt.curiosity_threshold,
-        cooldown_seconds=cooldown,
     ):
         return
     try:

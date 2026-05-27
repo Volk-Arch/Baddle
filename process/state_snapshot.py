@@ -339,7 +339,6 @@ def _curiosity(rt: "Runtime", ctx: dict) -> dict:
             "should_explore": should_explore(
                 rt.curiosity, rt.substrate, rt.generator, rt.loop.ts,
                 threshold=rt.curiosity_threshold,
-                cooldown_seconds=rt.curiosity_cooldown_seconds,
             ),
         },
     }
