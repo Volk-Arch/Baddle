@@ -40,8 +40,6 @@ from core.projections import (
     balance_contributions,
     bio_rhythm,
     dopamine_serotonin_profile,
-    frequency_proximities,
-    frequency_regime,
     named_state_binding,
     q_factor,
 )
@@ -74,23 +72,12 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
     body = rt.loop.state.body
     hrv = rt._latest_hrv()
     hrv_coh = hrv.get("hrv_coherence")
-    hrv_rmssd = hrv.get("hrv_rmssd")
-    ne = float(rt.loop.state.chem[2])
-    freq_regime = frequency_regime(hrv_coh, hrv_rmssd, ne)
-    # Smoothed named_state for downstream (UI radar trait split).
-    ns_smoothed = rt._smoothed_named_state()
     precision_dict = rt._precision_dict()
     prox = precision_proximities(*rt.loop.state.chem, precision_dict)
-    # Trait variant — neutral chem, same posterior precision.
-    prox_trait = precision_proximities(0.5, 0.5, 0.5, 0.5, 0.5, precision_dict)
     qf = q_factor(
         rt.substrate.posteriors,
         body_phases=rt.loop.state.body,
         timewave_phases=rt.substrate.timewaves.phases(),
-    )
-    hrv_surp = (
-        rt.hrv_surprise_tracker.surprise(float(hrv_coh), rt._current_hour())
-        if hrv_coh is not None else 0.0
     )
     return {
         "body": body,
@@ -98,14 +85,9 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
         "dist": float(distinctness(body)),
         "hrv": hrv,
         "hrv_coh": hrv_coh,
-        "hrv_rmssd": hrv_rmssd,
-        "ne": ne,
-        "freq_regime": freq_regime,
         "precision_dict": precision_dict,
         "prox": prox,
-        "prox_trait": prox_trait,
         "q_factor": qf,
-        "hrv_surp": hrv_surp,
     }
 
 
@@ -126,13 +108,12 @@ def _kinematic(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _named(rt: "Runtime", ctx: dict) -> dict:
-    """Named-state proximities + balance + horizon + aperture. Smoothed
-    `named_state` + proximities per pre-work § projection smoothing."""
+    """Named-state proximities + balance + aperture. Smoothed `named_state`
+    + proximities per pre-work § projection smoothing."""
     return {
         "balance": balance(rt.loop.state),
         "named_state": rt._smoothed_named_state(),
         "named_state_proximities": rt._smoothed_named_state_proximities(),
-        "horizon_state": rt._current_horizon_state(),
         "aperture_radians": aperture_radians(rt.loop.state),
         "q_factor": ctx["q_factor"],
     }
@@ -172,29 +153,6 @@ def _capacity(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _frequency(rt: "Runtime", ctx: dict) -> dict:
-    """HRV-derived frequency carrier regime + proximities + time-of-day
-    surprise + HRV autonomic band powers (b.4 — raw VLF/LF/HF + LF/HF
-    ratio from RR buffer)."""
-    from adapters.hrv_metrics import calculate_hrv_band_powers
-    rr_buf = list(getattr(rt.hrv_sim, "_rr_buffer", []))
-    bands = calculate_hrv_band_powers(rr_buf) if rr_buf else {
-        "vlf": None, "lf": None, "hf": None, "lf_hf_ratio": None,
-    }
-    return {
-        "frequency_regime": ctx["freq_regime"],
-        "frequency_proximities": frequency_proximities(
-            ctx["hrv_coh"], ctx["hrv_rmssd"], ctx["ne"],
-        ),
-        "hrv_surprise": round(ctx["hrv_surp"], 4),
-        # focus_residue retired 2026-05-18 — see core/state_metrics.py.
-        # dominant_loop / loop_activations dropped 2026-05-27 (loop_engine
-        # deleted — named_state proximities cover the same continuous
-        # ground without the 4-class label cascade).
-        "hrv_bands": bands,
-    }
-
-
 def _precision_map(rt: "Runtime", ctx: dict) -> dict:
     """Precision-weighted state map — 4F trauma-response + syndrome
     signatures + 4 bipolar balance scales (precision_scales)."""
@@ -216,14 +174,6 @@ def _posteriors(rt: "Runtime", ctx: dict) -> dict:
             }
             for name, p in rt.substrate.posteriors.items()
         },
-    }
-
-
-def _origin_horizon(rt: "Runtime", ctx: dict) -> dict:
-    """Substrate's current «where am I looking» + horizon chip."""
-    return {
-        "origin": rt._current_origin(),
-        "horizon": rt._horizon_chip(),
     }
 
 
@@ -632,10 +582,8 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     # _radar dropped 2026-05-27 — UI personality radar (6 derived scales)
     # replaced с named_state proximity bars (substrate's own 8-anchor mix).
 
-    _frequency,
     _precision_map,
     _posteriors,
-    _origin_horizon,
     _events,
     _quality,
     _antenna,

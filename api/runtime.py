@@ -29,7 +29,7 @@ from core.precision_map import (
     renormalised_subset,
 )
 from core.projections import (
-    balance, capacity_pressure, horizon_state, named_state,
+    balance, capacity_pressure, named_state,
     named_state_proximities, posterior_confidence, q_factor,
 )
 from core.soul import Substrate
@@ -3367,28 +3367,6 @@ class Runtime:
             return "decay"
         return self._last_origin
 
-    def _horizon_chip(self) -> str:
-        """Most-deviated chem/aux axis surface as «current horizon».
-
-        Returns 'axis-direction' (e.g. 'gain-high') или 'neutral' если
-        все axes within ±0.15 of midpoint.
-        """
-        from core.state_vector import AUX_AXES, CHEM_AXES
-        names = CHEM_AXES + AUX_AXES
-        values = list(self.loop.state.chem) + list(self.loop.state.aux)
-        best_axis: Optional[str] = None
-        best_dir = ""
-        best_dev = 0.15
-        for name, val in zip(names, values):
-            dev = abs(float(val) - 0.5)
-            if dev > best_dev:
-                best_dev = dev
-                best_axis = name
-                best_dir = "high" if val >= 0.5 else "low"
-        if best_axis is None:
-            return "neutral"
-        return f"{best_axis}-{best_dir}"
-
     def trajectory(self, limit: int = 100) -> list[dict]:
         """Return recent N tick history entries."""
         return list(self._tick_history)[-limit:]
@@ -3583,38 +3561,6 @@ class Runtime:
         return _sync_regime_proj(
             self.loop.state,
             named_state_override=self._smoothed_named_state(),
-        )
-
-    def _current_horizon_state(self) -> str:
-        """Cognitive-control horizon state (Phase 3c) — derived from mean
-        posterior precision + HRV coherence + recent prediction-error
-        trajectory.
-
-        c.6 retired the «freeze» gate (was driven by Layer 3 stuck_detector
-        observations). Subtractive frame: substrate's denoising step makes
-        frozen state structurally hard — the «protective_freeze» branch is
-        unreachable now. `horizon_state` falls through к the precision /
-        surprise / novelty regular logic.
-        """
-        precision_vals = list(self._precision_dict().values())
-        precision = (
-            sum(precision_vals) / len(precision_vals)
-            if precision_vals else 0.5
-        )
-        hrv_coh = self._latest_hrv().get("hrv_coherence")
-        freeze = False  # Layer 3 retired в c.6
-        pes = [h["pe"] for h in self._tick_history if "pe" in h]
-        recent_surprise = (
-            max(0.0, pes[-1] - pes[-2]) if len(pes) >= 2 else 0.0
-        )
-        pe_degrading = False
-        if len(pes) >= 15:
-            recent = sum(pes[-5:]) / 5.0
-            older = sum(pes[-15:-5]) / 10.0
-            pe_degrading = recent > older * 1.15
-        return horizon_state(
-            precision, hrv_coherence=hrv_coh, freeze_active=freeze,
-            recent_surprise=recent_surprise, pe_degrading=pe_degrading,
         )
 
     def _stamp_substrate_context(self) -> dict:
