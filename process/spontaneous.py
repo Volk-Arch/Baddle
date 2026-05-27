@@ -208,3 +208,19 @@ def time_keyed_recall(runtime) -> Optional[dict]:
             "node_id": int(node_id),
         }
     return None
+
+
+def maybe_fire_time_recall(runtime) -> None:
+    """Per-tick autonomous time-keyed recall (autonomic Drive fire fn).
+
+    Wraps `time_keyed_recall` and emits spontaneous event если found.
+    Surfacing condition (recall actually happens) handled by the recall
+    fn itself; this hook just adapts shape для urge-dispatch + event bus.
+    """
+    try:
+        tr = time_keyed_recall(runtime)
+        if tr and tr.get("text"):
+            runtime._emit_event("spontaneous", tr)
+            runtime._record_s1("time_recall")
+    except Exception:
+        pass

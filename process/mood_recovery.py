@@ -15,6 +15,10 @@ processes it через existing primitives:
 
 No `da_bump += 0.06`. Just surface а past «I solved this» memory.
 Substrate's chem moves via dynamics, не magic numbers.
+
+Fires via autonomic urge dispatch (process.autonomic) — urge ∝ (0.4 −
+chem[1])/0.4, so low 5HT raises the drive. No cooldown; thrashing
+prevention via «one drive per tick max» в the dispatcher.
 """
 
 from __future__ import annotations
@@ -24,18 +28,8 @@ from typing import Any
 from process.spontaneous import spontaneous_recall
 
 
-# Threshold below which substrate's 5HT counts as «doubting» (matches
-# the doubt/certain band split в build_state_prefix biology readout).
-_LOW_5HT_THRESHOLD = 0.4
-
-# Cooldown в ticks — don't fire recovery more than once per ~5sec
-# at 5Hz tick rate.
-_RECOVERY_COOLDOWN_TICKS = 25
-
-
-def maybe_fire_mood_recovery(runtime: Any) -> dict | None:
-    """Check substrate's 5HT — if sustained low and cooldown elapsed,
-    fire а spontaneous recall. Returns the recall dict или None.
+def maybe_fire_mood_recovery(runtime: Any) -> None:
+    """Surface а past «I solved this» memory.
 
     NO direct chem push. Recall emission flows через runtime's existing
     spontaneous-event pathway: emit event → UI surfaces к user →
@@ -44,31 +38,16 @@ def maybe_fire_mood_recovery(runtime: Any) -> dict | None:
     handle any other surfacing.
     """
     try:
-        state = runtime.loop.state
-        five_ht = float(state.chem[1])
-        if five_ht >= _LOW_5HT_THRESHOLD:
-            return None
-        last_tick = getattr(runtime, "_last_mood_recovery_tick", -10**9)
-        tick_now = int(getattr(runtime.loop, "tick_count", 0))
-        if tick_now - last_tick < _RECOVERY_COOLDOWN_TICKS:
-            return None
         recall = spontaneous_recall(runtime)
-        runtime._last_mood_recovery_tick = tick_now
         if not recall or not recall.get("text"):
-            return None
-        # Emit observable — UI / user sees substrate reaching для past
-        # success memory. Subsequent dynamics (Hebbian on co-occurring
-        # chem state during recall, denoise drift, etc.) handle any
-        # actual mood shift через biology, not а number.
-        try:
-            runtime._emit_event("mood_recovery", {
-                "5ht": five_ht,
-                "recall_text": recall.get("text", "")[:200],
-                "recall_z": recall.get("z"),
-                "tick": tick_now,
-            })
-        except Exception:
-            pass
-        return recall
+            return
+        five_ht = float(runtime.loop.state.chem[1])
+        runtime._emit_event("mood_recovery", {
+            "5ht": five_ht,
+            "recall_text": recall.get("text", "")[:200],
+            "recall_z": recall.get("z"),
+            "tick": int(getattr(runtime.loop, "tick_count", 0)),
+        })
+        runtime._record_s1("mood_recovery")
     except Exception:
-        return None
+        pass

@@ -110,6 +110,29 @@ def _urge_reflect(rt: "Runtime") -> float:
         return 0.25
 
 
+def _urge_mood_recovery(rt: "Runtime") -> float:
+    """Low-5HT distress — substrate's anti-depression behaviour. Urge ramps
+    linearly от 0 at 5HT=0.4 (doubt/certain band split, V2 paradigm) к 1 at
+    5HT=0.0. Above the doubt band → no urge."""
+    try:
+        return max(0.0, (0.4 - float(rt.loop.state.chem[1])) / 0.4)
+    except Exception:
+        return 0.0
+
+
+def _urge_time_recall(rt: "Runtime") -> float:
+    """Rhythmic «déjà vu» — substrate vacillates back to similar past times-
+    of-day when settled and learning-open. Urge ∝ ACh × (1 − NE) — calm
+    learning-readiness state."""
+    try:
+        chem = rt.loop.state.chem
+        ach = float(chem[3])
+        ne_calm = max(0.0, 1.0 - float(chem[2]))
+        return ach * ne_calm
+    except Exception:
+        return 0.25
+
+
 def _drives() -> "list[Drive]":
     """The registry (built once). Lazy imports avoid import-time cycles."""
     global _DRIVES
@@ -121,6 +144,8 @@ def _drives() -> "list[Drive]":
             maybe_reflect_on_4f_patterns,
             maybe_reflect_on_habits,
         )
+        from process.mood_recovery import maybe_fire_mood_recovery
+        from process.spontaneous import maybe_fire_time_recall
         from process.wave_search import maybe_wave_search
 
         _DRIVES = [
@@ -130,6 +155,14 @@ def _drives() -> "list[Drive]":
             Drive("analogy_bridge", _urge_analogy_bridge, maybe_bridge),
             Drive("reflect_4f", _urge_reflect, maybe_reflect_on_4f_patterns),
             Drive("reflect_habits", _urge_reflect, maybe_reflect_on_habits),
+            Drive(
+                "mood_recovery", _urge_mood_recovery, maybe_fire_mood_recovery,
+                pause_when_present=False, needs_llm=False,
+            ),
+            Drive(
+                "time_recall", _urge_time_recall, maybe_fire_time_recall,
+                needs_llm=False,
+            ),
         ]
     return _DRIVES
 

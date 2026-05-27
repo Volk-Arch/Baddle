@@ -42,9 +42,7 @@ from core.wave_bridge import (
 )
 from memory.graph import ActionGraph
 from process.counter_wave import CounterWaveLayer
-from process.dispatcher import (
-    Dispatcher, Signal, _WAVE_EVENT_URGENCY, signal_from_wave_event,
-)
+from process.dispatcher import Dispatcher, Signal, signal_from_wave_event
 from process.curiosity import CuriosityState, should_explore
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
@@ -57,10 +55,7 @@ from process.consolidate import (
     collapse_until_no_more_clusters as collapse_converge_fn,
 )
 from process.pump import pump_node as pump_fn
-from process.scout import (
-    scout as scout_fn,
-    scout_until_no_novelty as scout_converge_fn,
-)
+from process.scout import scout_until_no_novelty as scout_converge_fn
 from sensors.stream import SensorStream
 
 
@@ -219,9 +214,6 @@ class Runtime:
         # resolves its OWN goals. Walks graph nodes; internal cooldowns make
         # the actual set rare, so every ~600 ticks (~2min @ 5Hz) is plenty.
         self._self_goal_check_every_n_ticks = 600
-        # Mood-recovery cooldown counter (process/mood_recovery.py).
-        # Transient; не persisted.
-        self._last_mood_recovery_tick: int = -10**9
         # Welcome-back delta detector (Chunk 10c) — wall-clock ts of last
         # user-initiated activity (chat / activity router). Build_state_prefix
         # surfaces «absence delta» когда gap ≥ 6h. Persisted.
@@ -372,10 +364,6 @@ class Runtime:
         # Single signal blending posterior variance + idle + PE plateau.
         self.curiosity = CuriosityState()
         self.curiosity_threshold: float = 0.6
-        # G4 wave-event-triggered probe: separate cooldown от DMN idle probe
-        self._last_wave_probe_ts: float = -float("inf")
-        self.wave_probe_urgency_threshold: float = 0.75
-        self.wave_probe_cooldown_seconds: float = 90.0
         # Idea-pool autonomous cultivation (candidate J full mode) — picks
         # one pending pool seed during idle ticks. Cadence managed by chem-
         # urge dispatch (process.autonomic), not magic cooldown.
@@ -545,12 +533,9 @@ class Runtime:
         self._spontaneous_check_interval_ticks: int = 10  # check каждые ~2s at 5Hz
         # Time-keyed rhythmic «déjà vu» recall — parallel к spontaneous но
         # probes via TimeWaves circadian/weekly carriers, surfaces graph
-        # nodes от similar past time-of-day. Slower cadence + idle gate.
-        self._last_time_recall_ts: float = -float("inf")
+        # nodes от similar past time-of-day. Fires via autonomic urge
+        # dispatch (see process.autonomic).
         self._time_recall_last_node_id: int | None = None
-        self._time_recall_check_interval_ticks: int = 150   # ~30s @ 5Hz
-        self.time_recall_cooldown_seconds: float = 600.0    # 10 min between
-        self.time_recall_idle_threshold_seconds: float = 60.0  # only at rest
 
         # Register WaveBridge sources — phase_memory snapshots + graph nodes
         # с phases_at_creation tag. Universal cross-subsystem coherence query.
@@ -1754,38 +1739,10 @@ class Runtime:
                 })
                 # System 1 — wave events (focus / dissonance / recall) — cheap auto
                 self._record_s1(f"wave:{evt.kind}")
-                # G4 wave-event-triggered LLM probe — fires on dissonance с
-                # urgency > threshold + own cooldown. Reuses scout() pipeline.
-                # Gate on _llm_active() — без api_key HTTP socket times out 30s.
-                if (
-                    self._llm_active()
-                    # Cognition-load budget gate — same as curiosity_scout
-                    and not self.cognition_load.should_defer_llm(
-                        self.loop.ts, energy=self.substrate.energy,
-                    )
-                    and evt.kind == "dissonance"
-                    and (self.loop.ts - self._last_wave_probe_ts
-                         >= self.wave_probe_cooldown_seconds)
-                ):
-                    urgency = _WAVE_EVENT_URGENCY.get(evt.kind, 0.5)
-                    if urgency >= self.wave_probe_urgency_threshold:
-                        try:
-                            nid = scout_fn(
-                                self.graph, self.text_encoder, self.llm_gateway,
-                                self.substrate, self.loop.state,
-                            )
-                            # NO _record_s2 — G4 probe is substrate's
-                            # autonomic wave-event response, not user
-                            # cognitive load. Igor 2026-05-18 paradigm
-                            # split: user vs substrate metrics.
-                            if nid is not None:
-                                self._last_wave_probe_ts = self.loop.ts
-                                n = self.graph.get_node(nid)
-                                if n is not None:
-                                    n.extras["trigger"] = "wave_dissonance"
-                                    n.extras["trigger_ts"] = self.loop.ts
-                        except Exception:
-                            pass
+                # Dissonance reaction: no explicit probe here. Substrate's
+                # chem perturbs от dissonance via Hebbian + dispatcher; scout
+                # drive's DA urge rises naturally → autonomic dispatcher
+                # fires scout when chem state pulls toward exploration.
 
             # Hebbian update — small lr + mean-centered (baseline) prevents
             # runaway. С raw outer(u,u) units c positive baseline 0.5 always
@@ -1931,37 +1888,9 @@ class Runtime:
                 except Exception:
                     pass
 
-            # Mood-recovery loop (process/mood_recovery.py) — biological
-            # anti-depression behaviour. Когда chem[1] (5HT) sustained
-            # low, substrate self-soothes через spontaneous recall + DA
-            # bump. Cooldown-gated так it doesn't spam.
-            try:
-                from process.mood_recovery import maybe_fire_mood_recovery
-                rec = maybe_fire_mood_recovery(self)
-                if rec is not None:
-                    self._record_s1("mood_recovery")
-            except Exception:
-                pass
-
-            # Time-keyed rhythmic «déjà vu» — graph nodes от similar
-            # circadian/weekly point. Slower cadence (~30s @ 5Hz =
-            # every 150 ticks) + cooldown + idle gate. Surfaces as
-            # spontaneous emission с source='time_recall'.
-            if (self.loop.tick_count
-                    % self._time_recall_check_interval_ticks == 0
-                and (self.loop.ts - self._last_time_recall_ts)
-                    >= self.time_recall_cooldown_seconds
-                and self.curiosity.idle_seconds(self.loop.ts)
-                    >= self.time_recall_idle_threshold_seconds):
-                try:
-                    from process.spontaneous import time_keyed_recall
-                    tr = time_keyed_recall(self)
-                    if tr and tr.get("text"):
-                        self._last_time_recall_ts = float(self.loop.ts)
-                        self._emit_event("spontaneous", tr)
-                        self._record_s1("time_recall")
-                except Exception:
-                    pass
+            # Mood-recovery + time-keyed recall теперь ride на autonomic
+            # urge dispatch (process.autonomic) — chem state decides when
+            # к fire, не magic cooldowns.
 
             # Biological antenna + sync_regime change watcher + projection
             # smoothing — extracted hooks (2026-05-15 / pre-work
