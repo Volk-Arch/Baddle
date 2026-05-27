@@ -24,13 +24,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable
 
-from core.precision_map import (
-    FOUR_F_KEYS,
-    SIGNATURE_KEYS,
-    precision_proximities,
-    precision_scales,
-    renormalised_subset,
-)
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
 from core.projections import (
     activity_zone,
@@ -72,8 +65,6 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
     body = rt.loop.state.body
     hrv = rt._latest_hrv()
     hrv_coh = hrv.get("hrv_coherence")
-    precision_dict = rt._precision_dict()
-    prox = precision_proximities(*rt.loop.state.chem, precision_dict)
     qf = q_factor(
         rt.substrate.posteriors,
         body_phases=rt.loop.state.body,
@@ -85,8 +76,6 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
         "dist": float(distinctness(body)),
         "hrv": hrv,
         "hrv_coh": hrv_coh,
-        "precision_dict": precision_dict,
-        "prox": prox,
         "q_factor": qf,
     }
 
@@ -150,16 +139,6 @@ def _capacity(rt: "Runtime", ctx: dict) -> dict:
     return {
         "activity_zone": activity_zone(rt.loop.state),
         "capacity_pressure": rt._smoothed_capacity_pressure(),
-    }
-
-
-def _precision_map(rt: "Runtime", ctx: dict) -> dict:
-    """Precision-weighted state map — 4F trauma-response + syndrome
-    signatures + 4 bipolar balance scales (precision_scales)."""
-    return {
-        "four_f_response": renormalised_subset(ctx["prox"], FOUR_F_KEYS),
-        "syndrome_proximities": renormalised_subset(ctx["prox"], SIGNATURE_KEYS),
-        "balance_scales": precision_scales(ctx["prox"]),
     }
 
 
@@ -292,14 +271,6 @@ def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
                 "init": round(_INIT[name], 4),
                 "delta": round(delta, 4),
             }
-    # auto_life_trajectory (metrics audit B) — energy/mood/valence over
-    # last N tick_history entries. Point estimates above + trend here.
-    traj = list(rt._tick_history)[-60:]
-    trajectory = {
-        "energy": [round(float(h.get("energy", 0.0)), 3) for h in traj],
-        "mood": [round(float(h.get("mood", 0.0)), 3) for h in traj],
-        "valence": [round(float(h.get("valence", 0.0)), 3) for h in traj],
-    } if traj else {"energy": [], "mood": [], "valence": []}
     return {
         "autonomous_life": {
             "energy": round(float(rt.substrate.energy), 4),
@@ -308,7 +279,6 @@ def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
             "profile": dopamine_serotonin_profile(rt.loop.state),
             "couplings": couplings_out,
         },
-        "auto_life_trajectory": trajectory,
     }
 
 
@@ -388,47 +358,6 @@ def _chem_motion(rt: "Runtime", ctx: dict) -> dict:
             "net_displacement": round(net, 4),
             "samples": len(traj),
         },
-    }
-
-
-def _memory_stats(rt: "Runtime", ctx: dict) -> dict:
-    """Phase-memory health + recent recall resonance — per audit ADD.
-
-    phase_memory_stats: total snapshots · per-source breakdown ·
-    recall_rate (recall events / recent window).
-    recent_recall_resonance: top similarities of recent recall events
-    («what's currently resonating»).
-    """
-    pm = rt.substrate.phase_memory
-    total = len(pm)
-    by_source: dict[str, int] = {}
-    try:
-        for snap in pm._snapshots:
-            src = str((snap.context or {}).get("source", "unknown")) or "unknown"
-            by_source[src] = by_source.get(src, 0) + 1
-    except Exception:
-        pass
-    # Recall events from recent buffer + their similarities.
-    recalls = [
-        e for e in rt._recent_events
-        if e.get("kind") == "recall" and e.get("similarity") is not None
-    ]
-    resonance = sorted(
-        (
-            {"text": (e.get("text") or "")[:80],
-             "similarity": round(float(e["similarity"]), 3),
-             "source": e.get("source", "")}
-            for e in recalls
-        ),
-        key=lambda x: -x["similarity"],
-    )[:5]
-    return {
-        "phase_memory_stats": {
-            "total": total,
-            "by_source": by_source,
-            "recent_recalls": len(recalls),
-        },
-        "recent_recall_resonance": resonance,
     }
 
 
@@ -579,10 +508,6 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _attribution,
     _bio,
     _capacity,
-    # _radar dropped 2026-05-27 — UI personality radar (6 derived scales)
-    # replaced с named_state proximity bars (substrate's own 8-anchor mix).
-
-    _precision_map,
     _posteriors,
     _events,
     _quality,
@@ -594,7 +519,6 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _autonomous_life,
     _coupling_shifts,
     _chem_motion,
-    _memory_stats,
     _recent_thoughts,
     _spectral_body,
     _spectral_cortical,

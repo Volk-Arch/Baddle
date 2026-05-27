@@ -24,10 +24,6 @@ from core.char_encoder import CharEncoder
 from core.diffusion_dynamics import total_inhibition
 from core.main_loop import MainLoop
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
-from core.precision_map import (
-    FOUR_F_KEYS, SIGNATURE_KEYS, precision_proximities, precision_scales,
-    renormalised_subset,
-)
 from core.projections import (
     balance, capacity_pressure, named_state,
     named_state_proximities, posterior_confidence, q_factor,
