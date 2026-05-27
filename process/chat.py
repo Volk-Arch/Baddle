@@ -154,6 +154,7 @@ def wave_walk(
         return []
 
     chain: list[dict] = []
+    chain_snap_refs: list = []         # mutable refs — used by dialog RPE LTP/LTD
     seen_texts: set[str] = set()
     now = float(rt.loop.ts)
 
@@ -202,6 +203,7 @@ def wave_walk(
             "age_seconds": round(max(0.0, now - best_snap.ts), 2),
             "source": str(ctx.get("source", "")),
         })
+        chain_snap_refs.append(best_snap)
 
         # Cursor drifts towards chosen item's phases — next retrieval seen
         # от new position. Substrate's «thread of thought» walks через
@@ -211,6 +213,8 @@ def wave_walk(
         sin_b = (1 - body_blend) * _np.sin(cursor_phases) + body_blend * _np.sin(chosen_phases)
         cursor_phases = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
 
+    # Side-effect: expose chain snap refs за dialog RPE LTP/LTD next turn.
+    rt._last_chain_snap_refs = chain_snap_refs
     return chain
 
 
@@ -241,6 +245,17 @@ def execute(
 
     rt.curiosity.mark_user_activity(rt.loop.ts)
     rt._mark_origin("user_input")
+
+    # Dialog-level RPE: substrate's last response was a prediction of what
+    # follows; this user message is ground truth. Compute RPE BEFORE the new
+    # response generates — perturbs 5HT axis and LTP/LTD's last chain snaps.
+    # No-op on the first turn (last_response_phases is None).
+    try:
+        _dialog_rpe = rt._compute_dialog_rpe(text)
+        rt._apply_dialog_feedback(_dialog_rpe)
+    except Exception:
+        pass
+
     # Resolve multi-turn LLM history. `history_override` (a thread reply passes
     # the auto-collapsed thread lineage) wins; else the session history seeded
     # от the client's prev_session_indices resume handle.
@@ -485,6 +500,9 @@ def execute(
         except Exception:
             response_nid = -1
         record_session_turn(rt, session_id, user_nid, response_nid)
+        # Track response + chain refs for next-turn dialog RPE. wave_walk
+        # already set _last_chain_snap_refs as a side effect.
+        rt._track_response_for_dialog_rpe(response_text, rt._last_chain_snap_refs)
         # 5th element is wave_resonance_items everywhere (the walk `chain` is already
         # in response_text) — keep the «что отозвалось» channel consistent across modes.
         return (response_text, rt.state_snapshot(), response_nid,
@@ -525,6 +543,9 @@ def execute(
             pass
         # System 1 — wave-only chat path (no LLM, pure wave_walk)
         rt._record_s1("chat:wave_only")
+        # Dialog RPE tracking: wave_proxy didn't use wave_walk chain, so no
+        # chain refs к feed back. Track response anyway для next-turn RPE.
+        rt._track_response_for_dialog_rpe(wave_response, [])
         return (wave_response, rt.state_snapshot(), response_nid,
                 wave_resonance_lines, wave_resonance_items)
 
@@ -562,6 +583,10 @@ def execute(
             ingest_response_to_wave(rt, response)
         except Exception:
             pass
+    # Dialog RPE tracking: LLM path doesn't expose chain snap refs (RAG hits
+    # used the LLM prompt only), so chain_refs empty — LTP/LTD won't fire next
+    # turn, but RPE→5HT still does. Future: extend tracking к RAG hits.
+    rt._track_response_for_dialog_rpe(response or "", [])
     return (response, rt.state_snapshot(), response_nid,
             wave_resonance_lines, wave_resonance_items)
 

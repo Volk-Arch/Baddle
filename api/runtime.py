@@ -394,6 +394,24 @@ class Runtime:
         self._last_converge_ts: float = -float("inf")
         self.converge_cooldown_seconds: float = 120.0
         self.converge_K_gain: float = 0.11   # structural: converge_K = gain · severity
+        # Dialog-level RPE feedback loop. Substrate's last response IS a
+        # prediction of what the user continues with; their actual next message
+        # = ground truth. RPE = circular_similarity(now_user, last_response).
+        # Drives (a) 5HT chem-axis perturbation (substrate's confidence-in-
+        # model — own relaxation gives EMA semantics) and (b) LTP/LTD on the
+        # last wave_walk chain's snapshots (used memories strengthen when they
+        # anticipated user well, fade when missed). Closes active inference
+        # at the conversation scale (per-message already closed by
+        # _input_expectation).
+        import numpy as _np_init
+        self._last_response_phases: "_np_init.ndarray | None" = None
+        self._last_chain_snap_refs: list = []
+        # Structural gains anchored к chem perturbation scale (sigma_amp ≈ 0.02
+        # baseline; 0.05 ~2.5× — felt feedback, не overwhelming). LTP gain
+        # equals replay_boost (phase_memory.retrieve), so RPE-driven feedback
+        # is comparable к recall-driven LTP.
+        self.dialog_rpe_5ht_gain: float = 0.05
+        self.dialog_rpe_ltp_gain: float = 0.1
         # Provenance — who triggered the most recent substrate state change
         # (chat/sensor/autonomous/feedback/decay). Reset к "decay" если no
         # input для long period.
@@ -933,6 +951,90 @@ class Runtime:
                 # Config-file назвал недоступный embedder — env-default stays.
                 pass
 
+
+    # ── Dialog-level RPE feedback loop ────────────────────────────────────
+
+    def _dialog_resonance_adapter(self):
+        """Cached PhaseTextAdapter (64-d) для both ends of the dialog RPE
+        loop — encode substrate's last response + the user's current input
+        в the same projection space as stored text-bound phase_memory."""
+        adapter = getattr(self, "_resonance_text_adapter", None)
+        if adapter is None:
+            from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
+            adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
+            self._resonance_text_adapter = adapter
+        return adapter
+
+    def _compute_dialog_rpe(self, current_text: str) -> "float | None":
+        """RPE = circular_similarity(current_user_phases, last_response_phases)
+        ∈ [0, 1]. Returns None если no prior response (first turn — nothing к
+        predict against)."""
+        import numpy as _np
+        from core.phase_memory import circular_similarity
+        if self._last_response_phases is None:
+            return None
+        if not (current_text and current_text.strip()):
+            return None
+        try:
+            cur = self._dialog_resonance_adapter().encode(
+                current_text, self.text_encoder,
+            )
+            cur = _np.asarray(cur, dtype=float) % (2 * _np.pi)
+        except Exception:
+            return None
+        if cur.shape != self._last_response_phases.shape:
+            return None
+        return float(circular_similarity(cur, self._last_response_phases))
+
+    def _apply_dialog_feedback(self, rpe: "float | None") -> None:
+        """Push dialog RPE через two channels:
+        (a) chem[1] (5HT axis) — confidence-in-model; substrate's own
+            relaxation к baseline integrates the EMA. Pos RPE → 5HT up;
+            neg → down. Anchored к neutral ≈ 0.5 (circ_sim midpoint).
+        (b) LTP/LTD на phase_memory snaps used в the last wave_walk chain —
+            weights drift by `gain · centered_rpe`. Positive: anticipated-
+            well snaps strengthen, survive eviction longer. Negative: missed
+            snaps fade. Prune emerges from this без separate mechanism.
+        """
+        if rpe is None:
+            return
+        delta = float(rpe) - 0.5    # center к 0; range ≈ [-0.5, +0.5]
+        # (a) 5HT axis nudge — clipped к chem corridor.
+        try:
+            chem = self.loop.state.chem
+            new_5ht = float(chem[1]) + self.dialog_rpe_5ht_gain * delta
+            chem[1] = max(0.05, min(1.45, new_5ht))
+        except Exception:
+            pass
+        # (b) LTP/LTD on tracked chain snaps. Weight floor at 0; eviction
+        # naturally picks lowest-weight first, so persistently-missed snaps
+        # fade out completely without explicit deletion.
+        for snap in list(self._last_chain_snap_refs):
+            try:
+                w = float(getattr(snap, "weight", 1.0))
+                snap.weight = max(0.0, w + self.dialog_rpe_ltp_gain * delta)
+            except Exception:
+                pass
+
+    def _track_response_for_dialog_rpe(
+        self, response_text: str, chain_snap_refs: list | None = None,
+    ) -> None:
+        """Snapshot the response's 64-d projection + chain snap refs за
+        next-message RPE computation. Empty / failed response → reset (no
+        prediction → no RPE next turn). chain_snap_refs may be empty
+        (LLM path без wave_walk)."""
+        import numpy as _np
+        text = (response_text or "").strip()
+        if not text:
+            self._last_response_phases = None
+            self._last_chain_snap_refs = []
+            return
+        try:
+            ph = self._dialog_resonance_adapter().encode(text, self.text_encoder)
+            self._last_response_phases = _np.asarray(ph, dtype=float) % (2 * _np.pi)
+        except Exception:
+            self._last_response_phases = None
+        self._last_chain_snap_refs = list(chain_snap_refs or [])
 
     def _set_cortical_input_slot(
         self, start: int, end: int, phases: "np.ndarray",
