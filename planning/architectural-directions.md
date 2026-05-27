@@ -119,58 +119,6 @@ huge — substrate gains real episodic-к-semantic transition.
 
 ---
 
-## ★★ Big Move 2 — Autonomic firing IS chem state
-
-**~10 per-function timer-gated «should I fire» blocks → one chem-derived
-dispatch principle.**
-
-### Today
-
-15+ files (`autonomic.py`, `scout.py`, `pump.py`, `rem_cycle.py`,
-`introspection.py`, `spontaneous.py`, `fragility.py`, `capacity_forecast.py`,
-`analogy.py`, `mood_recovery.py`, `idea_pool.py`, `generator.py`,
-`curiosity.py`, `self_goals.py`) each implements own gating:
-- per-tick interval check (`_ASSESS_EVERY_N_TICKS=100` × N variants)
-- per-function cooldown (`_COOLDOWN_SEC=1200` × N variants)
-- event/count thresholds (`_FOURF_MIN_NEW_EVENTS=5`)
-- LLM-active gate + energy gate + cognition_load gate
-
-≈100 LoC scattered gating + ≈20 magic interval/threshold constants.
-
-### Direction
-
-Each autonomic function declares its chem-derived **urge function**:
-- scout: urge ∝ DA · (1 − recent_scout_density)
-- pump: urge ∝ DA · ACh
-- REM: urge ∝ (1 − energy) · time_since_last_rem
-- introspection journals: urge ∝ |accumulated_RPE|
-- mood_recovery: urge ∝ (1 − chem_balance)
-
-Single dispatch в main_loop: each tick compute every function's urge, fire
-highest-urge function if it exceeds substrate's own action threshold (also
-chem-derived — high DA = act easily, low = hold back).
-
-### What gets deleted
-
-- Per-function gating constants + interval checks: ~100 LoC + ~20 magic numbers
-- Multiple parallel timer trackers (`_last_*_ts` fields × N) в runtime
-- Centralised dispatch ~30 LoC added → **net ~−70 LoC**
-
-### Behavioural gain
-
-Substrate genuinely volitional: does what chem state pulls toward, не «timer
-fired at 4am do REM». Tired substrate sleeps even at 2pm; energetic explores
-even at 4am.
-
-**Cost.** Medium — touches every autonomic file but each touch small (declare
-urge, drop gating). Probe: urges produce reasonable cadence (не autonomic
-silent или thrashing).
-
-**Status.** Open. Orthogonal к memory work — can ship independently или AFTER
-Big Move 1 (REM is one of the autonomic functions chem-gated).
-
----
-
 ## Independent
 
 ### V1 capability audit
