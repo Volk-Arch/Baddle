@@ -71,16 +71,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       K. **Blocked:** needs the extra biosensors (hardware), and the felt-behaviour payoff is
       unverified. Kept as a genuine architectural direction, not a priority.
 
-- [ ] **V1 capability audit** (probably the biggest seam). Episodic-memory + asymmetric-K were V1
-      capabilities LOST in the V2 rewrite — found only because we went looking. Systematically diff
-      `v1/src/` (wave_engine · substrate · process · transfer · sensors) against V2: list what V1 could
-      do that V2 can't / does worse, judge each (port · honestly-drop · already-better). Known-lost
-      remaining: asymmetric-K / STDP cross-time (N>3, hardware-gated) · n_phases=24 input channels
-      cleanly used (V2 now has 21 phonemic + 3 body + 4 RAG + 3 time = 31, with RAG-as-concept-channel
-      a new construction not in V1). Voice — **restored в todo-29** (formant synth +
-      `/api/voice/say`); strike from the lost list. Use the litmus: don't dismiss a V1 capability
-      without verification (`feedback_v1_port_litmus` · `feedback_dont_dismiss_v1_capability`).
-
 - [ ] **Episodic memory polish.** After todo-29 fixed the wave_walk shape gate (was rejecting all
       64-d snapshots silently) and the split_sentences min_chars (was dropping short utterances),
       recall actually works end-to-end. Remaining UX-side: surface state-resonance в the UI
@@ -88,40 +78,12 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       time-binding → «состояние В ЭТО время») · richer RU date NL в `_parse_time_filter` (now only
       утро/вечер/…/сегодня/вчера) · localize `named_state` for RU display (flow → поток).
 
-## Architecture / integrity
+---
 
-- [-] **gap B couple-candidate — `long_period_observer.variance_shrink`** → gentle perturb_K
-      (re-open): baddle's OWN week-scale rigidity, the slow-timescale sibling of
-      fragility→converge_K. Deferred (week-scale → not live-verifiable in a session).
-- [ ] **#2 runtime.py god-object** (3435 LOC) — tick block extracted (#1); further
-      extract find_resonant / drafts / sensors. Cosmetic, low priority.
-- [ ] **#3 app.py → blueprints** (3179 LOC) — split routes by domain (chat / config /
-      sensors / tasks / wave). Mechanical, low risk.
-- [ ] **#4 snapshot bolt-ons → DOMAINS** — `runtime.state_snapshot` appends
-      capacity_forecast / fragility / cortical_tone after the DOMAINS walk; move them
-      into the registry so DOMAINS stays the single source.
-- [ ] **gap C embedder health + fallback** — APIEmbedder returns zeros on failure
-      (RAG/wave silently degrade). Add an «embedder offline» signal + auto-fallback to
-      char when the API is unreachable.
-- [-] **gap E silent-ingest pattern — partly closed 2026-05-26.** Audited весь codebase
-      на stale dimensions + silent excepts. Зачинено:
-      - `process/chat.py wave_walk` 8-d shape gate (todo-29, commit 3bcff26)
-      - `process/chat.py split_sentences(min_chars=10)` dropping short inputs (todo-29)
-      - `process/spontaneous.py spontaneous_recall` cortical[0:8] stale slot — 64-d
-        snapshots silently filtered out for weeks (commit ccddc79)
-      - `api/runtime.py _current_phase_signature` undefined CORTICAL_TEXT_SLOTS attribute —
-        AttributeError каждый вызов, swallowed by всеми callers' try/except → action_log
-        silently empty, phases_at_creation never tagged. Commit pending.
-      
-      **Remaining silent excepts** (audit deferred — not blocker-class):
-      - `process/cognitive_engine.py` ~4 spots `except Exception: pass` на LLM/introspection
-      - `process/analogy.py` 6 spots `except: return None/[]` в embedding/retrieval pipeline
-      - `process/search_memory.py` graceful polite errors that mask real shape mismatches
-      - `process/state_snapshot.py:450` CouplingMatrix init swallow
-      - `process/autonomic.py` 2 drive-firing swallows
-      
-      All graceful (no crashes), но hide drift. Move toward explicit diagnostic signals
-      когда the silent path is the only failure surface. Defer until concrete pain.
-- [ ] **gap D char-cost note** — char `absorb` grows an SVD basis whose only live
-      consumer is the live-input cortical feed. Fine (cheap); if ever simplifying,
-      live-input could use cold `phase_sequence` without the growth.
+> **Architecture / integrity items + paradigm seams** moved к
+> [docs/architectural-directions.md](../docs/architectural-directions.md) —
+> open long-arc directions (wave_walk → cortex resonance, 5HT-modulated
+> threshold, chem-derived emission floor, scout→wave, V1 audit, etc.) plus
+> known-cost deferred items (god-objects, gap C, gap D, gap E remaining) and
+> the audit history (gap E closed × 4, primitive-integrity sweep done).
+> Roadmap keeps tactical TODOs only.
