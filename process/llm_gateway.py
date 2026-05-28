@@ -559,6 +559,105 @@ def _wave_resonance_lines(
     return lines
 
 
+def state_resonance_lines(
+    runtime: Any,
+    substrate: Substrate,
+    top_k: int = 3,
+) -> list[str]:
+    """Felt-similarity recall — past phase_memory snaps whose stored
+    `context.state_phases` resonate с substrate's current felt moment.
+
+    Parallel к `_wave_resonance_lines` (which probes by text/semantic
+    encoding); this probes by SUBSTRATE STATE itself. When current state
+    is felt-distinctive AND past holds similar moments, those moments
+    surface as recall context.
+
+    **Emergent state-aware response:** when user asks «как ты?» the
+    semantic recall might be weak (no past «как ты» text content), но
+    current substrate state is in SOME felt configuration — state-probe
+    finds past snaps recorded under similar configuration, и LLM gets
+    «I've felt like this before: [past content]» context. Substrate's
+    answer to «как ты» emerges from these resonant felt moments, не от
+    explicit narration of chem axes.
+
+    Substrate-relative threshold (`mean + 2σ`) — fires только on outlier
+    matches. Quiet when current state is common или past sparse — no
+    false positives.
+
+    Uses `phase_proximity` (not circular_similarity) per
+    `_state_phase_signature` docstring — affect axes need «same moment»
+    metric, not shift-invariant.
+    """
+    import numpy as _np
+    from core.phase_memory import (
+        adaptive_resonance_threshold,
+        phase_proximity,
+    )
+
+    memory = getattr(substrate, "phase_memory", None)
+    if memory is None or len(memory) < 5:
+        return []
+
+    try:
+        current = _np.asarray(
+            runtime._state_phase_signature(), dtype=float,
+        ) % (2 * _np.pi)
+    except Exception:
+        return []
+    if current.size == 0:
+        return []
+
+    scored: list[tuple[float, object]] = []
+    for snap in memory._snapshots:
+        ctx = snap.context or {}
+        sp = ctx.get("state_phases")
+        if not sp:
+            continue
+        sp_arr = _np.asarray(sp, dtype=float)
+        if sp_arr.shape != current.shape:
+            continue
+        sim = max(0.0, float(phase_proximity(current, sp_arr)))
+        scored.append((sim, snap))
+
+    if not scored:
+        return []
+
+    sims = _np.asarray([s[0] for s in scored], dtype=float)
+    effective_min = adaptive_resonance_threshold(sims, sigma_k=2.0)
+    if effective_min <= 0:
+        return []  # warmup / too few samples — quiet
+
+    hits = [(sim, snap) for (sim, snap) in scored if sim >= effective_min]
+    hits.sort(key=lambda x: -x[0])
+
+    lines: list[str] = []
+    seen: set[str] = set()
+    for _sim, snap in hits[:top_k]:
+        ctx = snap.context or {}
+        text = str(ctx.get("text", "")).strip()
+        if len(text) < 3:
+            continue
+        text_lower = text.lower()
+        if text_lower in seen or _text_polluted(text):
+            continue
+        seen.add(text_lower)
+        # Voice the recalled moment FROM substrate's felt-stamp at that ts.
+        suffix = ""
+        chem = ctx.get("chem")
+        if chem:
+            try:
+                from core.projections import named_state as _named_state
+                ns = _named_state(_np.asarray(chem, dtype=float))
+                v = float(ctx.get("valence") or 0.0)
+                mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
+                suffix = f"  ⟨когда было: {ns}, {mood}⟩"
+            except Exception:
+                pass
+        lines.append(f"  • {text[:140]}{suffix}")
+
+    return lines
+
+
 def _text_polluted(text: str) -> bool:
     """Reject similarity-prefix leaks. Mirrors Runtime._is_text_polluted."""
     if not text:
@@ -721,6 +820,36 @@ class LLMGateway:
                                   "при this query. Use as context, "
                                   "don't quote literally]")
                     wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
+            except Exception:
+                pass
+
+        # State-resonance — past felt-similar moments. Emergent answer к
+        # state-curious queries без surface_state_to_llm: substrate's current
+        # state resonates с past phase_memory snaps recorded под similar
+        # felt configuration. Quiet когда current state common или past sparse.
+        # См. state_resonance_lines docstring.
+        if (runtime is not None
+                and getattr(substrate, "phase_memory", None) is not None
+                and len(substrate.phase_memory) >= 5):
+            try:
+                state_lines = state_resonance_lines(
+                    runtime, substrate, top_k=3,
+                )
+                if state_lines:
+                    if lang == "ru":
+                        s_header = (
+                            "[Felt-резонанс — substrate помнит моменты "
+                            "когда было похоже как сейчас. Substrate IS "
+                            "process — отвечай ИЗ этих моментов, не цитируй]"
+                        )
+                    else:
+                        s_header = (
+                            "[Felt resonance — substrate's memory of similar "
+                            "past moments. Respond FROM these, don't quote.]"
+                        )
+                    wave_context += (
+                        f"\n\n{s_header}\n" + "\n".join(state_lines)
+                    )
             except Exception:
                 pass
 
