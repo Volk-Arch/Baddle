@@ -6588,30 +6588,33 @@ async function loadChatThread() {
       // Per-reply «объясни иначе» — substrate re-explains via the user's own
       // known nodes (tuning fork). Delegated click handler below.
       const analogyBtn = it.role === 'baddle'
-        ? `<button class="bubble-analogy" type="button" title="объясни иначе — через то, что я уже знаю" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:13px;padding:0 0 0 6px;line-height:1">🎚</button>`
+        ? `<button class="bubble-analogy bubble-action" type="button" title="объясни иначе — через то, что я уже знаю">иначе</button>`
         : '';
       // Card-as-branch-point — reply FROM this card → a branch in the graph.
       // Branchable when the bubble carries a graph node id (baddle turns +
       // graph-node emissions: scout/pump/collapse/idea).
       const branchBtn = (it.id != null && it.role !== 'user')
-        ? `<button class="bubble-branch" type="button" data-node-id="${it.id}" title="продолжить отсюда — ответ ветвится от этой карточки" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:12px;padding:0 0 0 6px;line-height:1">↳</button>`
+        ? `<button class="bubble-branch bubble-action" type="button" data-node-id="${it.id}" title="продолжить отсюда — ответ ветвится от этой карточки">продолжить</button>`
         : '';
       // «◊ срезонировало» — the card's resonant neighbourhood as continuation
       // offers (без reply → куда продолжить). Same branchable bubbles.
       const resonanceBtn = (it.id != null && it.role !== 'user')
-        ? `<button class="bubble-resonance" type="button" data-node-id="${it.id}" title="что срезонировало — куда продолжить" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:12px;padding:0 0 0 6px;line-height:1">◊</button>`
+        ? `<button class="bubble-resonance bubble-action" type="button" data-node-id="${it.id}" title="что срезонировало — куда продолжить">срезонировало</button>`
         : '';
       // 🧵 — this card is part of a thread (has continuations or a parent).
       // Click → the thread view (the «отдельный чат» / «↑ к родителю»).
       const _tn = (it.id != null) ? (_childCount[it.id] || 0) : 0;
       const _inThread = (it.id != null) && (_tn > 0 || _hasParent[it.id]);
       const threadBtn = _inThread
-        ? `<button class="bubble-thread" type="button" data-node-id="${it.id}" title="открыть тред — ветвь графа" style="float:right;background:none;border:none;cursor:pointer;opacity:0.6;font-size:11px;padding:0 0 0 6px;line-height:1">🧵${_tn > 0 ? _tn : ''}</button>`
+        ? `<button class="bubble-thread bubble-action" type="button" data-node-id="${it.id}" title="открыть тред — ветвь графа">тред${_tn > 0 ? ' ' + _tn : ''}</button>`
         : '';
-      // Compact header row (meta + age inline) над text — bubble takes
-      // ~2 lines minimum для short messages вместо 3.
+      // Footer-only action row: any non-empty buttons render as a footer
+      // strip below the text. Header keeps meta + age inline.
+      const footerBtns = [analogyBtn, branchBtn, resonanceBtn, threadBtn].filter(Boolean).join('');
+      const footer = footerBtns
+        ? `<div class="bubble-footer">${footerBtns}</div>` : '';
       return `<div class="${cls.join(' ')}">
-        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span>${analogyBtn}${branchBtn}${resonanceBtn}${threadBtn}<span class="bubble-text">${escapeHtml(it.text)}</span>
+        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span><span class="bubble-text">${escapeHtml(it.text)}</span>${footer}
       </div>`;
     }).join('');
 
