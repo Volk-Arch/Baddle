@@ -1218,6 +1218,32 @@ h2 {
   white-space: pre-wrap;
   word-break: break-word;
 }
+.chat-thread .bubble-footer {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(99, 160, 245, 0.08);
+}
+.chat-thread .bubble-action {
+  padding: 4px 10px;
+  background: rgba(99, 160, 245, 0.08);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: #93b9f9;
+  cursor: pointer;
+  font-size: 11px;
+  font-family: inherit;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  transition: background 150ms ease, color 150ms ease;
+}
+.chat-thread .bubble-action:hover {
+  background: rgba(99, 160, 245, 0.20);
+  color: #e5edff;
+}
 
 /* «Как это работает» disclosure — chatfeed audit «покажите архитектуру» surface.
    Calm, readable, paradigm-clean explanation. */
@@ -3809,118 +3835,52 @@ main > section:hover { border: none; }
   white-space: nowrap;
 }
 
-/* ── Personality radar (Wave 1: ось A populated, остальные pending) ── */
+/* ── Substrate state proximities (8 named_state fuzzy memberships) ── */
 .personality-scales {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 6px;
 }
-.personality-axis {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 14px;
-  background: var(--bg-elev-1);
-}
-.personality-axis.pending { opacity: 0.55; }
-.personality-axis.live { border-color: rgba(34, 211, 238, 0.3); }
-.personality-axis .axis-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  margin-bottom: 8px;
-}
-.personality-axis .axis-label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text);
-}
-.personality-axis .axis-note {
-  font-size: 11px;
-  font-style: italic;
-}
-.personality-axis .axis-position {
-  font-family: var(--font-mono, monospace);
-  font-size: 12px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--bg-elev-2);
-  color: var(--text-muted, #a1a1aa);
-}
-.personality-axis .axis-position.left  { color: #fbbf24; }
-.personality-axis .axis-position.right { color: #22d3ee; }
-.personality-axis .axis-position.balanced { color: #a1a1aa; }
-.personality-axis .axis-bar {
+.prox-row {
   display: grid;
-  grid-template-columns: 1fr 3fr 1fr;
+  grid-template-columns: 80px 1fr 48px;
   align-items: center;
   gap: 10px;
+  padding: 4px 10px;
+  border-radius: 6px;
 }
-.personality-axis .pole {
-  display: flex;
-  flex-direction: column;
+.prox-row.dominant {
+  background: rgba(34, 211, 238, 0.08);
+}
+.prox-label {
   font-size: 12px;
-  line-height: 1.2;
+  color: var(--text-muted, #a1a1aa);
+  text-align: right;
 }
-.personality-axis .pole.left  { text-align: right; }
-.personality-axis .pole.right { text-align: left; }
-.personality-axis .pole.active { color: var(--text); font-weight: 500; }
-.personality-axis .pole-sub {
-  font-size: 10px;
-  margin-top: 2px;
+.prox-row.dominant .prox-label {
+  color: #22d3ee;
+  font-weight: 500;
 }
-.personality-axis .bar-track {
+.prox-bar {
   position: relative;
-  height: 10px;
-  border-radius: 5px;
-  background: linear-gradient(
-    to right,
-    rgba(251, 191, 36, 0.18) 0%,
-    rgba(63, 63, 70, 0.4) 50%,
-    rgba(34, 211, 238, 0.18) 100%
-  );
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(63, 63, 70, 0.4);
+  overflow: hidden;
 }
-.personality-axis .bar-center {
-  position: absolute;
-  left: 50%;
-  top: -2px;
-  bottom: -2px;
-  width: 1px;
-  background: var(--border-strong);
+.prox-fill {
+  height: 100%;
+  background: linear-gradient(to right, rgba(34, 211, 238, 0.5), rgba(34, 211, 238, 0.9));
+  transition: width 0.4s ease-out;
 }
-.personality-axis .bar-marker {
-  position: absolute;
-  top: 50%;
-  width: 14px;
-  height: 14px;
-  margin-left: -7px;
-  margin-top: -7px;
-  border-radius: 50%;
-  background: var(--accent-2, #22d3ee);
-  box-shadow: 0 0 8px rgba(34, 211, 238, 0.5);
-  transition: left 0.4s ease-out;
+.prox-row.dominant .prox-fill {
+  background: linear-gradient(to right, rgba(251, 191, 36, 0.6), rgba(251, 191, 36, 1));
 }
-.personality-axis .bar-marker.balanced {
-  background: #a1a1aa;
-  box-shadow: 0 0 4px rgba(161, 161, 170, 0.3);
-}
-/* Trait marker — faded backdrop the state dot orbits around (priors
-   layer vs likelihood layer in the radar). Smaller + dashed border so
-   the eye reads it as «obычная позиция», not a competing dot. */
-.personality-axis .bar-trait-marker {
-  position: absolute;
-  top: 50%;
-  width: 10px;
-  height: 10px;
-  margin-left: -5px;
-  margin-top: -5px;
-  border-radius: 50%;
-  background: transparent;
-  border: 1.5px dashed rgba(161, 161, 170, 0.55);
-  pointer-events: auto;
-  transition: left 0.6s ease-out;
-}
-.personality-axis.pending .bar-track {
-  background: rgba(63, 63, 70, 0.25);
+.prox-value {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: var(--text-muted, #a1a1aa);
+  text-align: right;
 }
 
 /* ── Metrics tab ────────────────────────────────────────────────────── */
@@ -4049,24 +4009,28 @@ main > section:hover { border: none; }
 
 .modes-trigger {
   margin-top: 8px;
-  padding: 6px 12px;
-  background: rgba(99, 160, 245, 0.10);
-  border: 1px solid rgba(99, 160, 245, 0.30);
-  border-radius: 6px;
+  padding: 8px 14px;
+  background: rgba(99, 160, 245, 0.12);
+  border: 1px solid transparent;
+  border-radius: 999px;
   color: #cfe2ff;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 13px;
   font-family: inherit;
-  transition: background 120ms ease;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background 150ms ease, color 150ms ease;
 }
 .modes-trigger:hover {
-  background: rgba(99, 160, 245, 0.20);
-  border-color: rgba(99, 160, 245, 0.50);
+  background: rgba(99, 160, 245, 0.22);
+  color: #e5edff;
 }
 .modes-trigger.is-active {
-  background: rgba(52, 211, 153, 0.18);
-  border-color: rgba(52, 211, 153, 0.55);
-  color: #34d399;
+  background: rgba(52, 211, 153, 0.22);
+  color: #6ee7b7;
 }
 /* Tool-search toggle — sits atop the modes dropdown. */
 .modes-toolsearch {
@@ -4235,4 +4199,37 @@ main > section:hover { border: none; }
   background: rgba(99, 160, 245, 0.18);
   border-color: rgba(99, 160, 245, 0.5);
   color: #cfe2ff;
+}
+
+/* Hub-волна fired — substrate's prediction-loop pulse. NE-coloured glow
+   that fades over ~2.4s, matching the natural NE decay через chem mean
+   reversion. Fires when LocusCoeruleus.trigger creates a new last_trigger
+   event (dialog/task/self/self-trend RPE source). */
+@keyframes hub-fire-pulse {
+  0% {
+    background-color: rgba(251, 191, 36, 0.04);
+    border-color: rgba(251, 191, 36, 0.30);
+  }
+  25% {
+    background-color: rgba(251, 191, 36, 0.22);
+    border-color: rgba(251, 191, 36, 0.95);
+  }
+  100% {
+    background-color: transparent;
+    border-color: transparent;
+  }
+}
+#prediction-loop-panel.is-hub-firing {
+  animation: hub-fire-pulse 2.4s ease-out;
+  border: 2px solid transparent;
+  border-radius: 12px;
+}
+#prediction-loop-panel.is-hub-firing #pl-trigger-source {
+  color: #fbbf24;
+  font-weight: 700;
+  transition: color 240ms ease;
+}
+#prediction-loop-panel.is-hub-firing #pl-ne-bar {
+  background: #fbbf24 !important;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
 }

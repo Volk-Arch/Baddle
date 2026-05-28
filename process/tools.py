@@ -38,8 +38,10 @@ class Tool:
     handler: str                # dispatch target label
     v: float = 0.3              # Power volume estimate
     u: float = 0.3              # Power uncertainty estimate
-    # Per-loop affinity ∈ [0, 1] — «how well this tool fits each substrate
-    # state». Domain choice (which tools serve which moods).
+    # Per-anchor affinity ∈ [0, 1] — «how well this tool fits each substrate
+    # state», keyed by named_state anchors (flow/focus/stable/explore/
+    # insight/overload/burnout/apathy). Domain choice (which tools serve
+    # which moods).
     affinity: tuple[tuple[str, float], ...] = ()
     # Mode integration — set when this tool wraps а thinking mode.
     mode_id: str = ""
@@ -75,8 +77,9 @@ _UTILITY_TOOLS: tuple[Tool, ...] = (
         handler="search_memory",
         v=0.2, u=0.2,
         affinity=(
-            ("R1_Flow", 0.7), ("R2_Stress", 0.3),
-            ("B1_Homeostasis", 0.9), ("B3_Recovery", 0.5),
+            ("flow", 0.7), ("focus", 0.7), ("stable", 0.9),
+            ("explore", 0.6), ("insight", 0.5),
+            ("overload", 0.3), ("burnout", 0.3), ("apathy", 0.5),
         ),
     ),
     Tool(
@@ -87,8 +90,9 @@ _UTILITY_TOOLS: tuple[Tool, ...] = (
         handler="schedule_reminder",
         v=0.2, u=0.2,
         affinity=(
-            ("R1_Flow", 0.5), ("R2_Stress", 0.4),
-            ("B1_Homeostasis", 0.8), ("B3_Recovery", 0.6),
+            ("flow", 0.5), ("focus", 0.5), ("stable", 0.8),
+            ("explore", 0.4), ("insight", 0.4),
+            ("overload", 0.4), ("burnout", 0.4), ("apathy", 0.6),
         ),
     ),
 )
@@ -130,14 +134,16 @@ def get_tool(name: str) -> Tool | None:
 
 
 def _state_affinity_score(
-    tool: Tool, loop_activations: dict[str, float] | None,
+    tool: Tool, proximities: dict[str, float] | None,
 ) -> float:
-    """Σ_j loop_activation(j) · affinity(tool, j). ∈ [0, 1]."""
-    if not loop_activations or not tool.affinity:
+    """Σ_a named_state_proximity(a) · affinity(tool, a). ∈ [0, 1].
+    Continuous Mode Blender: tool affinity tuples keyed by named_state
+    anchors blend by substrate's current fuzzy «mix»."""
+    if not proximities or not tool.affinity:
         return 0.0
     return sum(
-        float(loop_activations.get(loop, 0.0)) * aff
-        for loop, aff in tool.affinity
+        float(proximities.get(anchor, 0.0)) * aff
+        for anchor, aff in tool.affinity
     )
 
 
@@ -154,12 +160,12 @@ def _keyword_score(tool: Tool, low_text: str) -> int:
 
 def pick_tool(
     text: str,
-    loop_activations: dict[str, float] | None = None,
+    proximities: dict[str, float] | None = None,
 ) -> Tool | None:
     """Probabilistic tool selection — keyword match + state-affinity.
 
     Score combines (a) keyword match count (integer ~0-3, explicit user
-    intent) и (b) substrate's loop activation × per-tool affinity
+    intent) и (b) substrate's named_state proximities × per-tool affinity
     (float ~0-1, autonomous «mood-fit»). Argmax wins; zero score → None
     (no tool fits, caller falls к plain chat).
 
@@ -172,7 +178,7 @@ def pick_tool(
     best_score = 0.0
     for t in CATALOG:
         keyword_score = _keyword_score(t, low)
-        state_score = _state_affinity_score(t, loop_activations)
+        state_score = _state_affinity_score(t, proximities)
         score = keyword_score + state_score
         if score > best_score:
             best_score = score

@@ -68,9 +68,10 @@ salience floor (sync_regime-driven). UI surfaces these in chat-thread
 
 **Salience formula:** `kind_weight × exp(−age_seconds / 3600)`.
 
-**Substrate-state floor** (`EMISSION_REGIME_FLOOR`): FLOW=0.05 ·
-REST=0.10 · CONFESS=0.15 · PROTECT=0.25. PROTECT curates aggressively;
-FLOW lets more through.
+**Substrate-state floor**: `EMISSION_FLOOR_MAX · (1 − DA · 5HT)` ∈ [0, 0.25].
+Substrate с high motivation × high confidence-in-model (FLOW-like) → ≈ 0
+(talkative); flat / unsure (PROTECT-like) → 0.25 (curated). Chem-derived
+formula replaces a 4-entry per-regime dict (2026-05-26 cleanup).
 
 **chat-thread dedup:** UI filters `kind=='chat'` out of emissions (chat
 turns come от `/api/chat-history` separately) so chat replies render как

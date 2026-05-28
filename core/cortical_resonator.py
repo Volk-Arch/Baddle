@@ -30,14 +30,18 @@ class CorticalResonator:
       prev_phases / prev_channel_phases — для cross-time STDP
 
     Multi-modal channels layout (caller orchestrates slot allocation):
-      [0 .. n_input_channels)         input modalities (text/HRV/audio/video)
+      [0 .. n_input_channels)         input modalities (phonemic / body / RAG)
       [n_input_channels .. n_channels) time channels (circadian/ultradian/infradian)
+
+    Default 28 input channels = 21 phonemic (text+audio shared cochlear path) +
+    3 body broadcast (breath/hr/typing) + 4 RAG (top-K retrieval node phases).
+    Каller orchestrates the slot allocation via api/runtime.py's CORTICAL_*_SLOTS.
     """
 
     def __init__(
         self,
         n_units: int = 64,
-        n_input_channels: int = 24,
+        n_input_channels: int = 28,
         n_time_channels: int = 3,
         excitatory_ratio: float | None = None,
         seed: int = 42,

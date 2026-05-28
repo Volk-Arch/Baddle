@@ -24,37 +24,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable
 
-from core.precision_map import (
-    FOUR_F_KEYS,
-    SIGNATURE_KEYS,
-    precision_proximities,
-    precision_scales,
-    renormalised_subset,
-)
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
 from core.projections import (
     activity_zone,
-    activity_zone_rich,
     aperture_radians,
     autonomic_tone,
     balance,
     balance_contributions,
     bio_rhythm,
-    dmn_tpn_scale,
     dopamine_serotonin_profile,
-    engagement_scale,
-    focus_scale,
-    frequency_proximities,
-    frequency_regime,
     named_state_binding,
-    posterior_confidence,
     q_factor,
-    russell_emotion,
-    tempo_scale,
 )
 from process.capacity_policy import get_policy
-from process.curiosity import should_explore
-from process.loop_engine import select_dominant
 from process.spectral import (
     baddle_spectrum,
     body_spectrum,
@@ -83,29 +65,10 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
     body = rt.loop.state.body
     hrv = rt._latest_hrv()
     hrv_coh = hrv.get("hrv_coherence")
-    hrv_rmssd = hrv.get("hrv_rmssd")
-    ne = float(rt.loop.state.chem[2])
-    freq_regime = frequency_regime(hrv_coh, hrv_rmssd, ne)
-    # Smoothed named_state for downstream (UI radar trait split).
-    ns_smoothed = rt._smoothed_named_state()
-    # Dominant loop derives from loop_engine competitive activations
-    # (V1 port — 4-loop weighted fuzzy product + Welford adaptive).
-    # Activations live на Runtime, populated в tick by `loop_engine.
-    # activate_loops`. State_snapshot just selects argmax.
-    loop_activations = dict(getattr(rt, "_loop_activations", {}) or {})
-    dom_loop = select_dominant(loop_activations) if loop_activations else "B1_Homeostasis"
-    precision_dict = rt._precision_dict()
-    prox = precision_proximities(*rt.loop.state.chem, precision_dict)
-    # Trait variant — neutral chem, same posterior precision.
-    prox_trait = precision_proximities(0.5, 0.5, 0.5, 0.5, 0.5, precision_dict)
     qf = q_factor(
         rt.substrate.posteriors,
         body_phases=rt.loop.state.body,
         timewave_phases=rt.substrate.timewaves.phases(),
-    )
-    hrv_surp = (
-        rt.hrv_surprise_tracker.surprise(float(hrv_coh), rt._current_hour())
-        if hrv_coh is not None else 0.0
     )
     return {
         "body": body,
@@ -113,16 +76,7 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
         "dist": float(distinctness(body)),
         "hrv": hrv,
         "hrv_coh": hrv_coh,
-        "hrv_rmssd": hrv_rmssd,
-        "ne": ne,
-        "freq_regime": freq_regime,
-        "dom_loop": dom_loop,
-        "loop_activations": loop_activations,
-        "precision_dict": precision_dict,
-        "prox": prox,
-        "prox_trait": prox_trait,
         "q_factor": qf,
-        "hrv_surp": hrv_surp,
     }
 
 
@@ -143,13 +97,12 @@ def _kinematic(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _named(rt: "Runtime", ctx: dict) -> dict:
-    """Named-state proximities + balance + horizon + aperture. Smoothed
-    `named_state` + proximities per pre-work § projection smoothing."""
+    """Named-state proximities + balance + aperture. Smoothed `named_state`
+    + proximities per pre-work § projection smoothing."""
     return {
         "balance": balance(rt.loop.state),
         "named_state": rt._smoothed_named_state(),
         "named_state_proximities": rt._smoothed_named_state_proximities(),
-        "horizon_state": rt._current_horizon_state(),
         "aperture_radians": aperture_radians(rt.loop.state),
         "q_factor": ctx["q_factor"],
     }
@@ -181,81 +134,12 @@ def _bio(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _capacity(rt: "Runtime", ctx: dict) -> dict:
-    """Activity zone + HRV-aware rich zone + per-contour capacity pressure.
-    Smoothed `capacity_pressure` per pre-work § projection smoothing."""
+    """Activity zone + per-contour capacity pressure. Smoothed
+    `capacity_pressure` per pre-work § projection smoothing."""
     return {
         "activity_zone": activity_zone(rt.loop.state),
-        "activity_zone_rich": activity_zone_rich(rt.loop.state, ctx["hrv_coh"]),
         "capacity_pressure": rt._smoothed_capacity_pressure(),
     }
-
-
-def _frequency(rt: "Runtime", ctx: dict) -> dict:
-    """HRV-derived frequency carrier regime + proximities + time-of-day
-    surprise + HRV autonomic band powers (b.4 — raw VLF/LF/HF + LF/HF
-    ratio from RR buffer)."""
-    from adapters.hrv_metrics import calculate_hrv_band_powers
-    rr_buf = list(getattr(rt.hrv_sim, "_rr_buffer", []))
-    bands = calculate_hrv_band_powers(rr_buf) if rr_buf else {
-        "vlf": None, "lf": None, "hf": None, "lf_hf_ratio": None,
-    }
-    return {
-        "frequency_regime": ctx["freq_regime"],
-        "frequency_proximities": frequency_proximities(
-            ctx["hrv_coh"], ctx["hrv_rmssd"], ctx["ne"],
-        ),
-        "hrv_surprise": round(ctx["hrv_surp"], 4),
-        "dominant_loop": ctx["dom_loop"],
-        "loop_activations": ctx["loop_activations"],
-        # focus_residue retired 2026-05-18 — see core/state_metrics.py.
-        "hrv_bands": bands,
-    }
-
-
-def _precision_map(rt: "Runtime", ctx: dict) -> dict:
-    """Precision-weighted state map — 4F trauma-response + syndrome
-    signatures + 4 bipolar balance scales (precision_scales)."""
-    return {
-        "four_f_response": renormalised_subset(ctx["prox"], FOUR_F_KEYS),
-        "syndrome_proximities": renormalised_subset(ctx["prox"], SIGNATURE_KEYS),
-        "balance_scales": precision_scales(ctx["prox"]),
-    }
-
-
-def _radar(rt: "Runtime", ctx: dict) -> dict:
-    """Personality radar — 6 axes (anchor-based + engagement + focus +
-    tempo + DMN/TPN). Trait/state split on A/D/E."""
-    # Build с trait_position for A/D first (precision_scales applied к
-    # neutral-chem proximities isolates slow-precision contribution).
-    bs = precision_scales(ctx["prox"])
-    bs_trait = precision_scales(ctx["prox_trait"])
-    trait_by_key = {s["key"]: s["position"] for s in bs_trait}
-    for s in bs:
-        if s["key"] in ("truth_source", "agency"):
-            t = trait_by_key.get(s["key"])
-            if t is not None:
-                s["trait_position"] = t
-    radar = {s["key"]: s for s in bs}
-    radar["engagement"] = engagement_scale(rt.substrate.posteriors)
-    # E trait — mean posterior_confidence (pure precision; coherence
-    # contribution к Q is the «state» half, kept в `position`).
-    chem_axes = ("gain", "hyst", "aperture", "plasticity", "damping")
-    mean_prec = (
-        sum(posterior_confidence(rt.substrate.posteriors.get(k))
-            for k in chem_axes) / max(1, len(chem_axes))
-    )
-    radar["focus"] = focus_scale(
-        ctx["q_factor"], mean_posterior_precision=mean_prec,
-    )
-    tempo = tempo_scale(frequency_proximities(
-        ctx["hrv_coh"], ctx["hrv_rmssd"], ctx["ne"],
-    ))
-    if tempo is not None:
-        radar["tempo"] = tempo
-    tpn = dmn_tpn_scale(rt._origin_window)
-    if tpn is not None:
-        radar["tpn_dmn"] = tpn
-    return {"radar_scales": radar}
 
 
 def _posteriors(rt: "Runtime", ctx: dict) -> dict:
@@ -269,14 +153,6 @@ def _posteriors(rt: "Runtime", ctx: dict) -> dict:
             }
             for name, p in rt.substrate.posteriors.items()
         },
-    }
-
-
-def _origin_horizon(rt: "Runtime", ctx: dict) -> dict:
-    """Substrate's current «where am I looking» + horizon chip."""
-    return {
-        "origin": rt._current_origin(),
-        "horizon": rt._horizon_chip(),
     }
 
 
@@ -297,23 +173,14 @@ def _quality(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _antenna(rt: "Runtime", ctx: dict) -> dict:
-    """Biological antenna — long-period observer buffer + recent obs."""
-    return {
-        "antenna": {
-            "buffer_size": rt.long_period_observer.buffer_size,
-            "recent": rt.long_period_observer.recent_observations(limit=5),
-        },
-    }
-
-
 def _regime(rt: "Runtime", ctx: dict) -> dict:
-    """R-C sync_regime + change ts + capacity policy + cognition load."""
+    """R-C sync_regime + capacity policy + cognition load.
+    sync_regime label стays for UI (computed live от smoothed named_state);
+    policy continuous (от proximities)."""
     return {
         "cognition": rt.cognition_load.snapshot(rt.loop.ts),
-        "sync_regime": rt._last_sync_regime,
-        "sync_regime_change_ts": float(rt._last_sync_regime_change_ts),
-        "policy": get_policy(rt._last_sync_regime, ctx["dom_loop"]),
+        "sync_regime": rt._current_sync_regime(),
+        "policy": get_policy(rt.loop.state),
     }
 
 
@@ -326,22 +193,6 @@ def _subsystem_counts(rt: "Runtime", ctx: dict) -> dict:
         "counter_wave_active": rt.counter_wave.active_count,
         "hrv_sim_enabled": rt.hrv_sim.enabled,
         "hrv_buffer": len(rt.hrv_sim._rr_buffer),
-    }
-
-
-def _curiosity(rt: "Runtime", ctx: dict) -> dict:
-    """Curiosity — idle / explore count / score / should_explore."""
-    return {
-        "curiosity": {
-            "idle_seconds": rt.curiosity.idle_seconds(rt.loop.ts),
-            "explore_count": rt.curiosity.explore_count,
-            "score": rt._curiosity_score(),
-            "should_explore": should_explore(
-                rt.curiosity, rt.substrate, rt.generator, rt.loop.ts,
-                threshold=rt.curiosity_threshold,
-                cooldown_seconds=rt.curiosity_cooldown_seconds,
-            ),
-        },
     }
 
 
@@ -376,58 +227,18 @@ def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
     chem[1] (5HT/hyst). RPE drives chem[0] (DA/gain) directly; biology
     couplings propagate downstream. Read 5HT / DA value от chem array.
 
-    `couplings` surfaces 4 key learned cross-couplings из substrate's
-    Hopfield matrix w[i,j] (core/couplings.py:biology_init). Hebbian
-    per-tick update shifts these toward substrate's lived experience —
-    initial mutual-inhibition defaults gradually adapt к the chem
-    patterns substrate experiences successfully. `delta` shows
-    deviation от the biology_init initial value, surfacing literal
-    «learning» в the chem couplings layer."""
-    cw = rt.substrate.couplings.w
-    # Biology_init defaults — same indices + signs as core/couplings.py
-    # biology_pairs (DA=0, 5HT=1, NE=2, ACh=3, GABA=4, valence=5,
-    # agency=6, burnout=7).
-    _SCALE = 0.3  # matches biology_init default scale
-    _INIT = {
-        "da_5ht":   -_SCALE,         # mutual inhibition (gain↔hyst)
-        "da_ne":    +_SCALE,         # catecholamine co-activation
-        "da_valence": +_SCALE * 0.3,  # motivation→affect
-        "burnout_da": -_SCALE * 0.4,  # exhaustion drains drive
-    }
-    pairs = {
-        "da_5ht":     (0, 1),
-        "da_ne":      (0, 2),
-        "da_valence": (0, 5),
-        "burnout_da": (7, 0),
-    }
-    couplings_out: dict = {}
-    for name, (i, j) in pairs.items():
-        if i < cw.shape[0] and j < cw.shape[1]:
-            current = float(cw[i, j])
-            delta = current - _INIT[name]
-            couplings_out[name] = {
-                "value": round(current, 4),
-                "init": round(_INIT[name], 4),
-                "delta": round(delta, 4),
-            }
-    # auto_life_trajectory (metrics audit B) — energy/mood/valence over
-    # last N tick_history entries. Point estimates above + trend here.
-    traj = list(rt._tick_history)[-60:]
-    trajectory = {
-        "energy": [round(float(h.get("energy", 0.0)), 3) for h in traj],
-        "mood": [round(float(h.get("mood", 0.0)), 3) for h in traj],
-        "valence": [round(float(h.get("valence", 0.0)), 3) for h in traj],
-    } if traj else {"energy": [], "mood": [], "valence": []}
+    Couplings surface dropped here in favour of `coupling_top_shifts`
+    (emergent top-5 от substrate's actual Hopfield matrix). The hardcoded
+    4-pair view was paradigm-misleading — substrate has 8×8 matrix; UI
+    should follow что Hebbian actually learned, не curated subset.
+    (Igor 2026-05-28 — final emergent surface fix.)"""
     return {
         "autonomous_life": {
             "energy": round(float(rt.substrate.energy), 4),
             "valence": round(float(rt.substrate.valence), 4),
             "negative_rpe_streak": int(rt.substrate.negative_rpe_streak),
             "profile": dopamine_serotonin_profile(rt.loop.state),
-            "russell": russell_emotion(rt.loop.state),
-            "couplings": couplings_out,
         },
-        "auto_life_trajectory": trajectory,
     }
 
 
@@ -507,47 +318,6 @@ def _chem_motion(rt: "Runtime", ctx: dict) -> dict:
             "net_displacement": round(net, 4),
             "samples": len(traj),
         },
-    }
-
-
-def _memory_stats(rt: "Runtime", ctx: dict) -> dict:
-    """Phase-memory health + recent recall resonance — per audit ADD.
-
-    phase_memory_stats: total snapshots · per-source breakdown ·
-    recall_rate (recall events / recent window).
-    recent_recall_resonance: top similarities of recent recall events
-    («what's currently resonating»).
-    """
-    pm = rt.substrate.phase_memory
-    total = len(pm)
-    by_source: dict[str, int] = {}
-    try:
-        for snap in pm._snapshots:
-            src = str((snap.context or {}).get("source", "unknown")) or "unknown"
-            by_source[src] = by_source.get(src, 0) + 1
-    except Exception:
-        pass
-    # Recall events from recent buffer + their similarities.
-    recalls = [
-        e for e in rt._recent_events
-        if e.get("kind") == "recall" and e.get("similarity") is not None
-    ]
-    resonance = sorted(
-        (
-            {"text": (e.get("text") or "")[:80],
-             "similarity": round(float(e["similarity"]), 3),
-             "source": e.get("source", "")}
-            for e in recalls
-        ),
-        key=lambda x: -x["similarity"],
-    )[:5]
-    return {
-        "phase_memory_stats": {
-            "total": total,
-            "by_source": by_source,
-            "recent_recalls": len(recalls),
-        },
-        "recent_recall_resonance": resonance,
     }
 
 
@@ -674,6 +444,98 @@ def _text_encoder(rt: "Runtime", ctx: dict) -> dict:
     }}
 
 
+def _maturity(rt: "Runtime", ctx: dict) -> dict:
+    """Substrate's emergent maturity signals — surfaces «is substrate
+    genuinely composing» (novelty_score on wave_walk chain) и «does
+    substrate know when to stay silent» (silent / total wave_walk ratio).
+
+    Both grow meaningfully only after substrate accumulates phase_memory.
+    Per Igor's discussion 2026-05-28 («metric novelty_score» / «silence
+    pattern at large memory»).
+    """
+    novelty = getattr(rt, "_last_wave_walk_novelty", None)
+    calls = int(getattr(rt, "_wave_walk_calls", 0))
+    silent = int(getattr(rt, "_wave_walk_silent", 0))
+    return {
+        "maturity": {
+            "novelty_last_chain": (
+                None if novelty is None else round(float(novelty), 3)
+            ),
+            "wave_walk_calls": calls,
+            "wave_walk_silent": silent,
+            "silence_ratio": (
+                None if calls < 5 else round(silent / calls, 3)
+            ),
+        },
+    }
+
+
+def _prediction_loop(rt: "Runtime", ctx: dict) -> dict:
+    """Substrate's three-RPE prediction surface — NE level, hub amplitude
+    (derived), self_RPE distribution, last hub trigger.
+
+    Surface for the «Substrate predicts» UI panel — substrate compares its
+    predictions (dialog response, task outcome, own chem trajectory) к
+    reality; large discrepancies bump NE; hub-волна ignites; old coherence
+    cluster dissolves. Three loops feeding one mechanism.
+    """
+    import numpy as _np
+    from core.locus_coeruleus import (
+        FORCING_NE_THRESHOLD,
+        NE_BASELINE,
+    )
+    from core.phase_memory import adaptive_resonance_threshold
+
+    lc = rt.substrate.locus_coeruleus
+    chem = rt.loop.state.chem
+    ne = float(chem[2])
+    ne_excess = max(0.0, ne - NE_BASELINE)
+    hub_amp = float(lc.amplitude(chem))
+    hub_active = hub_amp >= FORCING_NE_THRESHOLD
+
+    # Self-RPE distributions — one-tick (spikes) и multi-tick (drifts).
+    def _summary(history_attr: str) -> tuple[list[float], float]:
+        history = list(getattr(rt.loop, history_attr, []))
+        if not history:
+            return [], 0.0
+        sims = _np.asarray(history, dtype=float)
+        threshold = float(adaptive_resonance_threshold(sims, sigma_k=2.0))
+        return history[-30:], threshold
+
+    one_recent, one_threshold = _summary("_self_rpe_history")
+    multi_recent, multi_threshold = _summary("_self_rpe_multi_history")
+
+    return {
+        "prediction_loop": {
+            "ne": round(ne, 3),
+            "ne_baseline": NE_BASELINE,
+            "ne_excess": round(ne_excess, 3),
+            "hub_amplitude": round(hub_amp, 3),
+            "hub_active": hub_active,
+            "self_rpe_recent": [round(float(x), 4) for x in one_recent],
+            "self_rpe_threshold": round(one_threshold, 4),
+            "self_rpe_multi_recent": [round(float(x), 4) for x in multi_recent],
+            "self_rpe_multi_threshold": round(multi_threshold, 4),
+            "last_trigger": lc.last_trigger,
+        },
+    }
+
+
+def _latest_observers(rt: "Runtime", ctx: dict) -> dict:
+    """Latest values stashed by per-tick observers (capacity_forecast,
+    fragility EWS, cortical_tone, input_surprise, identity). Each runs
+    elsewhere и stashes its latest на Runtime; this domain just surfaces
+    them so the snapshot stays a single source rather than relying on
+    bolt-on appends in Runtime.state_snapshot."""
+    return {
+        "capacity_forecast": getattr(rt, "_capacity_forecast_latest", None),
+        "fragility": getattr(rt, "_fragility_latest", None),
+        "cortical_tone": getattr(rt, "_last_cortical_tone", None),
+        "input_surprise": getattr(rt, "_last_input_surprise", None),
+        "identity": getattr(rt, "_last_identity", None),
+    }
+
+
 # ── Registry ───────────────────────────────────────────────────────────
 
 
@@ -683,28 +545,24 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _attribution,
     _bio,
     _capacity,
-    _frequency,
-    _precision_map,
-    _radar,
     _posteriors,
-    _origin_horizon,
     _events,
     _quality,
-    _antenna,
     _regime,
     _subsystem_counts,
-    _curiosity,
     _cortical,
     _clock,
     _autonomous_life,
     _coupling_shifts,
     _chem_motion,
-    _memory_stats,
     _recent_thoughts,
     _spectral_body,
     _spectral_cortical,
     _spectrum,
     _text_encoder,
+    _prediction_loop,
+    _maturity,
+    _latest_observers,
 ]
 
 

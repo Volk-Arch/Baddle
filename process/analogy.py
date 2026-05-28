@@ -3,9 +3,12 @@
 V2 reframe of `v1/transfer/analogies.py`. An analogy = a structurally
 isomorphic pattern built from nodes the receiver ALREADY knows well (a
 tuning fork / sympathetic resonance): to make an unfamiliar concept land,
-excite nodes whose phase portrait reproduces the target's. The v2 success
-criterion is RESONANCE in the substrate's own phase space
-(`circular_similarity` of phase portraits), not raw embedding cosine.
+excite nodes whose meaning resonates with the target's. Resonance is
+embedder-cosine on the stored node embedding vs the target text's
+embedding, mapped to [0, 1] — measuring SEMANTIC proximity, the right
+geometry for a meaning-based analogy («camertone» finds meaning-resonant
+nodes, not phonetic rhymes). The old 8-d phase-portrait projection is gone
+with the phonemic switch — that geometry was form, not meaning.
 
 No chem-blend — v1 mixed a user-chem state toward a target region; v2 is a
 single resonator, so there is nothing to blend. The output is instead a set
@@ -16,9 +19,8 @@ Two filters select a tuning fork for a target concept:
   1. «you know this» — provenance (the user's own corpus: `user_message` +
      `book_text`, or any node with extras.origin == "user") AND familiarity
      (`node.confidence`, the Hebbian «how often you return to it»).
-  2. «reproduces the portrait» — `circular_similarity` between the
-     candidate's semantic phase portrait (its stored embedding projected
-     through the cortical text adapter) and the target's portrait.
+  2. «reproduces the meaning» — embedder cosine between the candidate's
+     stored embedding and the target text's embedding, normalised to [0, 1].
 
 score = resonance × familiarity. Both are existing substrate primitives —
 no magic numbers.
@@ -29,8 +31,6 @@ import time as _time
 from typing import TYPE_CHECKING
 
 import numpy as np
-
-from core.phase_memory import circular_similarity
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -49,9 +49,9 @@ KNOWN_NODE_TYPES = frozenset({"user_message", "book_text"})
 # (`retrieve_similar` takes all types by default). Ingest via `ingest_book(node_type=…)`.
 SELF_CORPUS_NODE_TYPE = "self_physics"
 
-# Floor on phase resonance — below this the candidate doesn't reproduce the
-# target's portrait closely enough to act as a tuning fork. circular_similarity
-# ∈ [0, 1]; 8 random phasors average ≈ 0.35, so 0.5 keeps genuine matches.
+# Floor on semantic resonance (normalised cosine ∈ [0, 1]). 0.5 = orthogonal
+# embeddings — below that the candidate doesn't share the meaning enough to
+# act as a tuning fork. Above 0.5 = the embeddings genuinely cluster.
 DEFAULT_MIN_RESONANCE = 0.5
 
 
@@ -82,14 +82,19 @@ def find_tuning_forks(
     if not target_text:
         return []
 
-    adapter = rt._cortical_text_adapter
+    # Analogy resonance was previously computed as circular_similarity over
+    # an 8-d phase portrait (embedder → QR → phases). With the phonemic switch
+    # those low-d phases are gone and node embeddings can't be re-synthesised
+    # phonetically (the source text isn't retrievable from an embedding). Use
+    # the embedder cosine directly — it's a SEMANTIC analogy anyway («camertone»
+    # finds meaning-resonant nodes, not phonetic rhymes), so cosine on the
+    # 768-d Nomic embedding is a more honest signal than the prior 8-d projection.
     try:
-        target_portrait = np.asarray(
-            adapter.encode(target_text, rt.text_encoder), dtype=float,
-        )
+        target_emb = np.asarray(rt.text_encoder.encode(target_text), dtype=float)
     except Exception:
         return []
-    if target_portrait.size == 0:
+    target_norm_v = float(np.linalg.norm(target_emb))
+    if target_emb.size == 0 or target_norm_v < 1e-9:
         return []
 
     target_norm = target_text.lower()
@@ -104,13 +109,18 @@ def find_tuning_forks(
         # Don't offer the target back as its own analogy.
         if node.text and node.text.strip().lower() == target_norm:
             continue
-        try:
-            portrait = adapter.encode_embedding(node.embedding)
-        except Exception:
+        emb = np.asarray(node.embedding, dtype=float)
+        if emb.size == 0 or emb.shape != target_emb.shape:
             continue
-        if portrait.shape != target_portrait.shape:
+        node_norm_v = float(np.linalg.norm(emb))
+        if node_norm_v < 1e-9:
             continue
-        resonance = circular_similarity(target_portrait, portrait)
+        # Map cosine ∈ [-1, +1] → resonance ∈ [0, 1] so min_resonance=0
+        # admits everything (including anti-correlated nodes) and 1.0 means
+        # identical. Preserves the original circular_similarity-based
+        # threshold semantics where min_resonance=0.999 ≈ «only near-identical».
+        cosine = float(np.dot(target_emb, emb) / (target_norm_v * node_norm_v))
+        resonance = (cosine + 1.0) * 0.5
         if resonance < min_resonance:
             continue
         familiarity = float(node.confidence)
@@ -219,8 +229,17 @@ def explain_by_analogy(
 # its current state, and gently reaches out through it. The user's reply is a
 # normal chat turn — re-engagement IS the recovery (no chem-blend).
 
-_PROBE_PRESSURE = 0.45          # boldness floor — mirrors self_goals act-pressure
 _PROBE_COOLDOWN_SEC = 6 * 3600  # at most a few reach-outs a day
+
+
+def _probe_pressure_floor(rt: "Runtime") -> float:
+    """Boldness floor — derived от substrate's assertiveness character knob.
+    Higher assertiveness → lower threshold → bolder probing. Couples the
+    user-facing slider к probe behaviour, matching how the same slider
+    already gates `voice_level` (silent/chip/speak/argue).
+    """
+    a = float(getattr(rt.substrate, "assertiveness", 0.5))
+    return 1.0 - max(0.0, min(1.0, a))
 
 # Deficit voice frames — the substrate names its own state honestly, then bridges
 # through the fork. «из-за тебя» must be true: each maps to a real measured drive.
@@ -272,12 +291,10 @@ def tuning_fork_for_state(rt: "Runtime", top_k: int = 3) -> list[dict]:
     `find_tuning_forks` (semantic portrait of a target text) — here the anchor is
     the live state, which is what a re-engagement probe wants.
     """
-    from core.suppression_posterior import HALF_SATURATED
     try:
         probe = rt._current_phase_signature()
         hits = rt.find_resonant(
             probe_phases=probe, top_k=top_k * 5, sources=["graph"],
-            min_similarity=HALF_SATURATED,
         )
     except Exception:
         return []
@@ -360,7 +377,7 @@ def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | N
     if not rt._llm_active():
         return None
     kind, level = detect_deficit(rt)
-    if not force and level < _PROBE_PRESSURE:
+    if not force and level < _probe_pressure_floor(rt):
         return None
     forks = tuning_fork_for_state(rt, top_k=3)
     if not forks:
@@ -437,8 +454,9 @@ def maybe_bridge(rt: "Runtime", lang: str = "ru", force: bool = False) -> int | 
     """
     now = _time.time()
     if not force:
-        if now - float(getattr(rt, "_last_bridge_ts", 0.0)) < _BRIDGE_COOLDOWN_SEC:
-            return None
+        # Cooldown removed — autonomic urge dispatch (chem-derived) decides
+        # when bridge-building wins this tick. Cognition_load gate stays as
+        # substantive constraint.
         try:
             if rt.cognition_load.should_defer_llm(rt.loop.ts, energy=rt.substrate.energy):
                 return None

@@ -28,7 +28,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from core.suppression_posterior import HALF_SATURATED
 from memory.graph import cosine_similarity
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -63,13 +62,14 @@ def maybe_wave_search(rt: "Runtime") -> None:
     Gates (all must hold):
       - LLM available
       - System 2 has budget (cognition_load.should_defer_llm == False)
-      - Cooldown passed (`rt.wave_search_cooldown_seconds` since last fire)
       - User idle ≥ `rt.wave_search_idle_threshold_seconds` (don't yank
         attention while user types)
       - PhaseMemory has content (cold-start avoids)
 
     Returns silently on any failure — tick chain must not break.
     """
+    from process.self_goals import behaviour_bias
+
     if not rt._llm_active():
         return
     if rt.cognition_load.should_defer_llm(
@@ -77,15 +77,8 @@ def maybe_wave_search(rt: "Runtime") -> None:
     ):
         return
 
-    # Cooldown — separate от curiosity (different drive). An active recovery
-    # goal throttles autonomic LLM (same rest factor as scout), so wave_search
-    # also backs off while the substrate recovers.
-    from process.self_goals import behaviour_bias
-    now = rt.loop.ts
     bias = behaviour_bias(rt)
-    rest_factor = float(bias.get("rest_cooldown_factor", 1.0))
-    if now - rt._last_wave_search_ts < rt.wave_search_cooldown_seconds * rest_factor:
-        return
+    now = rt.loop.ts
 
     # Idle gate — let user finish typing / interacting
     idle = rt.curiosity.idle_seconds(now)
@@ -110,7 +103,6 @@ def maybe_wave_search(rt: "Runtime") -> None:
             probe_phases=probe,
             top_k=5,
             sources=["graph"],
-            min_similarity=HALF_SATURATED,
         )
     except Exception:
         return
@@ -155,7 +147,6 @@ def maybe_wave_search(rt: "Runtime") -> None:
         return
 
     if new_ids:
-        rt._last_wave_search_ts = float(now)
         # On-topic tag — pump output under an active arc counts toward its
         # progress (same arc_pursuit tag the biased scout uses).
         if arc_topic:

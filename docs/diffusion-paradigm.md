@@ -134,7 +134,7 @@ Categories:
 | **Paradigm violations (deleted)** | `inhibition_gain=0.002`, `_INITIAL_PRIOR_WEIGHT=5.0`, `_FRESH_KERNEL_WEIGHT=1.0`, `_STRENGTHEN_INCREMENT=1.0`, `_NAMED_STATE_SCALE=0.3`, `_PRECISION_SHARP/WIDE/COLLAPSED/LOW_CUTOFF`, `PROXIMITY_SOFTMAX_SCALE`, `dissonance_threshold=3`, Layer 3 detection thresholds (7), 40 anchor coords | ✓ Eliminated |
 | **Structural references (kept)** | `HALF_SATURATED=0.5`, `MOSTLY_SATURATED≈0.87`, `NEAR_SATURATED≈0.95`, `_SATURATION_ALPHA=1/30`, `CLT_MIN_EVIDENCE=30`, `_PRECISION_MIDPOINT=0.5`, `_ACTIVITY_BASELINE_SUM=5×0.5` | ✓ Single source of truth |
 | **Physical timescales (kept)** | `γ=0.5` (mean reversion), `σ=0.02` (noise temp), `dt=0.05` (5Hz tick), decay rate `1e-5` (4h half-life), `_DRIFT_OUTLIER_SIGMA=2.0` (stats convention) | Physics, not magic |
-| **Domain calibrations (kept, documented)** | `pruning.CONTENT_CONFIDENCE_THRESHOLD=0.3` (100-day half-life), per-regime `EMISSION_REGIME_FLOOR` / `filter_urgency_floor` dicts, `task_match.BUCKET_LOW/HIGH` UI buckets, `generator.stuck_variance_threshold=0.001` | Honest domain choice |
+| **Domain calibrations (kept, documented)** | `pruning.CONTENT_CONFIDENCE_THRESHOLD=0.3` (100-day half-life), per-regime `filter_urgency_floor` dict, `task_match.BUCKET_LOW/HIGH` UI buckets, `generator.stuck_variance_threshold=0.001`. (`EMISSION_REGIME_FLOOR` was here — replaced 2026-05-26 с `EMISSION_FLOOR_MAX · (1 − DA·5HT)` chem-derived formula.) | Honest domain choice |
 | **Adaptive fallback (kept)** | `long_period_observer.drift_threshold=0.15` (identity-before-CLT fallback only) | Auto-calibrating |
 
 ---

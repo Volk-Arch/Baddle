@@ -32,11 +32,6 @@ if TYPE_CHECKING:  # pragma: no cover
 # kills boundary-residence flicker effectively.
 DEFAULT_EMA_ALPHA = 0.15
 
-# sync_regime transition requires N consecutive ticks observing the new
-# regime before flipping. ~1.6s @ 5Hz — kills FLOW↔PROTECT edge thrash
-# без noticeable lag in legitimate transitions.
-SYNC_REGIME_HYSTERESIS_TICKS = 8
-
 # named_state transition requires N consecutive ticks observing the new
 # top-prox anchor before label commits. ~5s @ 5Hz — wider than sync_regime
 # because named_state at chem-centroid (cold-start) flips rapidly между
@@ -68,10 +63,10 @@ def _ema_dict(
 def maybe_smooth_projections(rt: "Runtime") -> None:
     """Per-tick — fold current observation into the EMA buffers.
 
-    Hooks: `named_state_proximities` EMA, `capacity_pressure` EMA. The
-    `sync_regime` hysteresis lives в `sync_regime_watcher` (gate at the
-    transition point, не EMA over states). Silent on failure — tick chain
-    must not break.
+    Hooks: `named_state_proximities` EMA, `capacity_pressure` EMA.
+    sync_regime label теперь derives live от smoothed named_state
+    (Runtime._current_sync_regime), no separate watcher. Silent on
+    failure — tick chain must not break.
     """
     try:
         prox = named_state_proximities(rt.loop.state)

@@ -198,7 +198,7 @@ def prefill_args(tool: Tool, text: str) -> dict:
 
 def pick_mode_with_args(
     text: str,
-    loop_activations: dict[str, float] | None = None,
+    proximities: dict[str, float] | None = None,
     runtime: object | None = None,
 ) -> tuple[Tool | None, dict]:
     """One-shot mode classification + arg extraction — LLM-first.
@@ -227,7 +227,7 @@ def pick_mode_with_args(
             tool = _llm_classify_mode(text, runtime)
     else:
         # No LLM — keyword + state-affinity fallback (graceful degradation).
-        tool = pick_tool(text, loop_activations=loop_activations)
+        tool = pick_tool(text, proximities=proximities)
     if tool is None or not tool.mode_id:
         return None, {}
     return tool, prefill_args(tool, text)

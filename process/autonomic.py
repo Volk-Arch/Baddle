@@ -1,12 +1,16 @@
-"""Autonomic drives — the substrate's background cognition, centralised.
+"""Autonomic drives — substrate's background cognition, urge-dispatched.
 
-`Runtime.tick` used to call a pile of `maybe_*(rt)` hooks inline, each repeating
-the same gating (LLM available, System-2 budget, cooldown, presence). This module
-owns the SEQUENCE + the common policy in one place: LLM-firing drives pause while
-the user is actively here (the DMN runs at rest, so the single LLM worker serves
-the chat). Each drive still keeps its own cooldown / drive condition for now —
-those migrate into the registry incrementally. Per-drive failures are isolated so
-the tick chain never breaks.
+Each tick computes every drive's chem-derived URGE (want-к-fire score ∈ [0, 1])
+and fires the HIGHEST-urge drive if it crosses substrate's action threshold
+(also chem-derived). One drive fires per tick max. No per-drive interval
+timers or cooldown clocks — substrate's nervous system decides when к do
+what, через its own chem state.
+
+Behavioural gain: tired substrate sleeps when tired (high REM-urge от
+1−energy), не «timer fired at 4am». Curious substrate scouts when curious
+(high DA), не «cooldown elapsed». Per-drive substantive gates (user-
+presence, LLM-active, cognition_load budget) stay — those are real
+constraints, не thrashing prevention.
 """
 
 from __future__ import annotations
@@ -18,22 +22,115 @@ if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
 
 
+# Action threshold — substrate fires когда the top urge exceeds this. Anchored
+# к neutral chem state's typical urge magnitude. Modulated by chem so high-DA
+# substrate acts on weaker urges (eager), low-DA holds back (hesitant).
+_ACTION_THRESHOLD_BASE: float = 0.3
+
+
+def _action_threshold(rt: "Runtime") -> float:
+    """Chem-modulated minimum urge required к fire. High DA (motivation) →
+    lower bar; low DA → higher bar. substrate's «boldness» knob via chem."""
+    try:
+        da = float(rt.loop.state.chem[0])
+    except Exception:
+        da = 0.5
+    return _ACTION_THRESHOLD_BASE * max(0.0, 1.5 - da)
+
+
 @dataclass(frozen=True)
 class Drive:
     """One autonomic background loop.
 
-    `fire(rt)` does the work (keeps its own cooldown / drive gate). When
-    `pause_when_present` is True the drive touches the LLM, so it's skipped while
-    the user is actively interacting (chat owns the single LLM worker).
+    - `urge(rt)`: chem-derived want-к-fire score ∈ [0, 1]. Highest-urge drive
+      that passes substantive gates fires this tick (один за tick).
+    - `fire(rt)`: does the work. Substantive gates (cognition_load, recent
+      progress) may still abort внутри fire — that's real constraints, не
+      thrashing.
+    - `pause_when_present`: True for LLM-touching drives (chat owns LLM
+      когда user present).
+    - `needs_llm`: gated centrally on `_llm_active` + cognition_load.
     """
 
     name: str
+    urge: Callable[["Runtime"], float]
     fire: Callable[["Runtime"], None]
     pause_when_present: bool = True
-    needs_llm: bool = True  # gated on _llm_active + System-2 budget centrally
+    needs_llm: bool = True
 
 
 _DRIVES: "list[Drive] | None" = None
+
+
+def _urge_scout(rt: "Runtime") -> float:
+    """Curiosity drive — DA (motivation) directly. High DA → urge к explore."""
+    try:
+        return float(rt.loop.state.chem[0])
+    except Exception:
+        return 0.5
+
+
+def _urge_idea_pool(rt: "Runtime") -> float:
+    """Cultivation — DA · ACh (motivation × plasticity-gate). Substrate в
+    learning-ready state с motivation → cultivate ideas."""
+    try:
+        chem = rt.loop.state.chem
+        return float(chem[0]) * float(chem[3])
+    except Exception:
+        return 0.25
+
+
+def _urge_wave_search(rt: "Runtime") -> float:
+    """Wave-search — DA (motivation к dig in own memory). Same axis as scout."""
+    try:
+        return float(rt.loop.state.chem[0])
+    except Exception:
+        return 0.5
+
+
+def _urge_analogy_bridge(rt: "Runtime") -> float:
+    """Analogy — DA · ACh, mirrors idea_pool: bridge-building is a kind of
+    «learn-by-connecting» under motivation × plasticity."""
+    try:
+        chem = rt.loop.state.chem
+        return float(chem[0]) * float(chem[3])
+    except Exception:
+        return 0.25
+
+
+def _urge_reflect(rt: "Runtime") -> float:
+    """Introspection — fires когда there's a signal worth noticing. Proxy:
+    arousal (NE / chem[2]) shifted from baseline — substrate's noticed something
+    salient. Plus mild ACh weight (reflection IS a learning act)."""
+    try:
+        chem = rt.loop.state.chem
+        ne_arousal = abs(float(chem[2]) - 0.5) * 2.0  # 0 at rest, 1 at extremes
+        return ne_arousal * float(chem[3])
+    except Exception:
+        return 0.25
+
+
+def _urge_mood_recovery(rt: "Runtime") -> float:
+    """Low-5HT distress — substrate's anti-depression behaviour. Urge ramps
+    linearly от 0 at 5HT=0.4 (doubt/certain band split, V2 paradigm) к 1 at
+    5HT=0.0. Above the doubt band → no urge."""
+    try:
+        return max(0.0, (0.4 - float(rt.loop.state.chem[1])) / 0.4)
+    except Exception:
+        return 0.0
+
+
+def _urge_time_recall(rt: "Runtime") -> float:
+    """Rhythmic «déjà vu» — substrate vacillates back to similar past times-
+    of-day when settled and learning-open. Urge ∝ ACh × (1 − NE) — calm
+    learning-readiness state."""
+    try:
+        chem = rt.loop.state.chem
+        ach = float(chem[3])
+        ne_calm = max(0.0, 1.0 - float(chem[2]))
+        return ach * ne_calm
+    except Exception:
+        return 0.25
 
 
 def _drives() -> "list[Drive]":
@@ -47,43 +144,69 @@ def _drives() -> "list[Drive]":
             maybe_reflect_on_4f_patterns,
             maybe_reflect_on_habits,
         )
+        from process.mood_recovery import maybe_fire_mood_recovery
+        from process.spontaneous import maybe_fire_time_recall
         from process.wave_search import maybe_wave_search
 
         _DRIVES = [
-            Drive("scout", maybe_scout),
-            Drive("idea_pool", maybe_cultivate_autonomous),
-            Drive("wave_search", maybe_wave_search),
-            Drive("analogy_bridge", maybe_bridge),
-            Drive("reflect_4f", maybe_reflect_on_4f_patterns),
-            Drive("reflect_habits", maybe_reflect_on_habits),
+            Drive("scout", _urge_scout, maybe_scout),
+            Drive("idea_pool", _urge_idea_pool, maybe_cultivate_autonomous),
+            Drive("wave_search", _urge_wave_search, maybe_wave_search),
+            Drive("analogy_bridge", _urge_analogy_bridge, maybe_bridge),
+            Drive("reflect_4f", _urge_reflect, maybe_reflect_on_4f_patterns),
+            Drive("reflect_habits", _urge_reflect, maybe_reflect_on_habits),
+            Drive(
+                "mood_recovery", _urge_mood_recovery, maybe_fire_mood_recovery,
+                pause_when_present=False, needs_llm=False,
+            ),
+            Drive(
+                "time_recall", _urge_time_recall, maybe_fire_time_recall,
+                needs_llm=False,
+            ),
         ]
     return _DRIVES
 
 
 def run_autonomic(rt: "Runtime") -> None:
-    """Run the background-cognition drives with central gating.
+    """Dispatch background cognition by chem-derived urge.
 
-    LLM-firing drives are skipped while the user is present (chat owns the
-    worker; the DMN runs at rest). Order preserved from the old inline tick
-    block. Failures isolated per drive.
+    Compute every drive's urge; pick highest among eligible (passes user-
+    presence + LLM-active gates); fire it if urge exceeds substrate's action
+    threshold. One drive per tick at most. Substrate's chem state IS the
+    schedule — when DA high, urges high → some drive fires; when DA low, no
+    drive crosses threshold → quiet substrate.
+
+    Failures isolated per drive.
     """
     present = rt._user_present()
-    # Single arbitration point for autonomic LLM (the System-2 «scheduler»):
-    # an LLM-touching drive runs only when the user is away (chat owns the one
-    # worker), the LLM is reachable, and System-2 has budget. Lifted here OUT of
-    # every loop's copy-pasted preamble.
     try:
         llm_ok = rt._llm_active() and not rt.cognition_load.should_defer_llm(
             rt.loop.ts, energy=rt.substrate.energy,
         )
     except Exception:
         llm_ok = False
+
+    eligible: list[tuple[float, Drive]] = []
     for d in _drives():
         if d.pause_when_present and present:
             continue
         if d.needs_llm and not llm_ok:
             continue
         try:
-            d.fire(rt)
+            score = float(d.urge(rt))
         except Exception:
-            pass
+            continue
+        eligible.append((score, d))
+
+    if not eligible:
+        return
+
+    eligible.sort(key=lambda kv: -kv[0])
+    top_urge, top_drive = eligible[0]
+    if top_urge < _action_threshold(rt):
+        return    # nothing pulls strongly enough — substrate quiet this tick
+
+    try:
+        top_drive.fire(rt)
+    except Exception:
+        pass

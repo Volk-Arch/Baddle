@@ -99,12 +99,11 @@ def api_chat():
     # curiosity threshold = «substrate doesn't have ready material»),
     # escalate к hybrid_think convergence. Otherwise single-shot.
     # No hardcoded trigger words — substrate's own resonance с the
-    # topic decides depth (per «1 точка входа» principle). Thresholds
-    # come от existing Runtime.curiosity_threshold; nothing new.
+    # topic decides depth. HALF_SATURATED novelty cutoff (1 − sim ≥ 0.6).
     convergence_meta: dict | None = None
     try:
         bandwidth_ok = (
-            getattr(rt, "_last_sync_regime", "FLOW") == "FLOW"
+            rt._current_sync_regime() == "FLOW"
             and not effective_wave_only
             and rt._llm_active()
             and not rt.cognition_load.should_defer_llm(
@@ -113,10 +112,11 @@ def api_chat():
         )
         topic_novel = False
         if bandwidth_ok and rt.text_encoder is not None:
+            from core.suppression_posterior import HALF_SATURATED
             emb = rt.text_encoder.encode(text)
             similar = rt.graph.retrieve_similar(emb, top_k=1, min_similarity=0.0)
             top_sim = float(similar[0][1]) if similar else 0.0
-            topic_novel = (1.0 - top_sim) > getattr(rt, "curiosity_threshold", 0.6)
+            topic_novel = (1.0 - top_sim) > HALF_SATURATED
         # Only deepen when there's actually material to converge on — a cold /
         # near-empty store does a fast single-shot chat instead of a slow think.
         store_has_material = len(rt.graph.nodes) >= _CHAT_ESCALATE_MIN_NODES
@@ -314,6 +314,18 @@ def api_config():
                 rt.substrate.assertiveness = a
             except (TypeError, ValueError):
                 pass
+        if "surface_state_to_llm" in data:
+            try:
+                rt.substrate.surface_state_to_llm = bool(
+                    data["surface_state_to_llm"]
+                )
+            except (TypeError, ValueError):
+                pass
+        # Persist чтобы выбор пережил рестарт (env-var still overrides at boot).
+        try:
+            rt.persist_runtime_config()
+        except Exception:
+            pass
     return jsonify({
         "api_url": rt.llm_gateway.config.api_url,
         "api_key_set": bool(rt.llm_gateway.config.api_key),
@@ -326,6 +338,9 @@ def api_config():
             else "st"
         ),
         "assertiveness": float(getattr(rt.substrate, "assertiveness", 0.5)),
+        "surface_state_to_llm": bool(getattr(
+            rt.substrate, "surface_state_to_llm", False,
+        )),
     })
 
 
@@ -496,9 +511,9 @@ def api_intent():
     if not text:
         return jsonify({"mode_id": None})
     rt = get_runtime()
-    loop_activations = getattr(rt, "_last_loop_activations", None)
+    proximities = rt._smoothed_named_state_proximities()
     tool, args = pick_mode_with_args(
-        text, loop_activations=loop_activations, runtime=rt,
+        text, proximities=proximities, runtime=rt,
     )
     if tool is None or not tool.mode_id:
         return jsonify({"mode_id": None})
@@ -1000,15 +1015,54 @@ def ws_audio(ws):
         pass
 
 
+@app.route("/api/voice/say", methods=["POST"])
+def api_voice_say():
+    """Substrate's own voice — text → formant-synthesised WAV.
+
+    Symmetry: substrate hears AND speaks through the same phoneme path.
+    Microphone audio → CochlearPhaseAdapter → cortex; cortex's textual
+    output → phoneme_synthesizer.text_to_audio → audible waveform → user's
+    ears. Same function in both directions.
+
+    Body: {"text": "..."}  — typically substrate's reply / a one-shot phrase.
+    Returns: audio/wav stream (16-bit mono, 22050 Hz).
+
+    NOT TTS quality — it's a perceptual stand-in: substrate's actual
+    formant synthesis, not a neural voice model. Same coarse robot-cousin
+    sound the cochlear path hears.
+    """
+    import io as _io
+    from scipy.io import wavfile as _wavfile
+    from core.phoneme_synthesizer import text_to_audio, SR
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"ok": False, "error": "text required"}), 400
+    try:
+        wave = text_to_audio(text)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
+    if wave.size == 0:
+        return jsonify({"ok": False, "error": "empty waveform"}), 500
+    import numpy as _np
+    peak = float(_np.max(_np.abs(wave))) or 1.0
+    pcm = (wave / peak * 0.85 * 32767).astype(_np.int16)
+    buf = _io.BytesIO()
+    _wavfile.write(buf, SR, pcm)
+    buf.seek(0)
+    return app.response_class(buf.read(), mimetype="audio/wav")
+
+
 @app.route("/api/sensor/audio", methods=["POST"])
 def api_sensor_audio():
-    """Push audio waveform → cortical resonator slot [11, 19) (V1 AudioPhase).
+    """Push audio waveform → cortical resonator slot [0, 21) (phonemic input).
 
     Body: {"waveform": [float, ...]}  — typically 256-2048 samples от
     getUserMedia + AnalyserNode downsampled.
 
-    Returns: {ok, slot_start, slot_end, phases: 8 values}. Substrate hears
-    audio prosody on next tick.
+    Returns: {ok, slot_start, slot_end, phases: 21 values}. Substrate hears
+    audio prosody on next tick через CochlearPhaseAdapter (same function
+    text takes — text/audio share one path).
     """
     import numpy as _np
 
@@ -1329,45 +1383,6 @@ def api_memory_timeline():
     })
 
 
-@app.route("/api/posteriors/history", methods=["GET"])
-def api_posteriors_history():
-    """Sparse posterior convergence trail per axis.
-
-    Returns {ticks, axes: {axis_name: {means, variances, evidences}}}
-    where means/variances/evidences are aligned arrays sorted by tick.
-
-    Source: Runtime._posterior_history (sampled every N ticks via tick()).
-    Visualizes substrate's Bayesian learning — variance shrinks as
-    evidence accumulates → convergence visible.
-    """
-    rt = get_runtime()
-    history = list(rt._posterior_history)
-    if not history:
-        return jsonify({"ticks": [], "axes": {}})
-
-    ticks = [h["tick"] for h in history]
-    timestamps = [h["ts"] for h in history]
-
-    # Bucket per axis
-    axes_out: dict = {}
-    sample_axes = list(history[0]["axes"].keys())
-    for axis in sample_axes:
-        means = [h["axes"].get(axis, {}).get("mean", 0.5) for h in history]
-        variances = [h["axes"].get(axis, {}).get("variance", 0.0) for h in history]
-        evidences = [h["axes"].get(axis, {}).get("evidence", 0) for h in history]
-        axes_out[axis] = {
-            "means": means,
-            "variances": variances,
-            "evidences": evidences,
-        }
-
-    return jsonify({
-        "ticks": ticks,
-        "timestamps": timestamps,
-        "axes": axes_out,
-    })
-
-
 @app.route("/api/cortical/snapshot", methods=["GET"])
 def api_cortical_snapshot():
     """Raw cortical_resonator state — phases + activation per unit.
@@ -1566,20 +1581,6 @@ def api_thinking_stream():
                 "icon": "👁",
             })
 
-        # 8. R-C sync_regime transitions
-        for tr in list(rt._recent_regime_changes):
-            ts = float(tr.get("ts", 0.0))
-            if ts < since:
-                continue
-            to_regime = str(tr.get("to", "FLOW"))
-            from_regime = str(tr.get("from", "FLOW"))
-            icon = REGIME_TR_ICON.get(to_regime, "•")
-            items.append({
-                "ts": ts, "wall_ts": _loop_to_wall(ts),
-                "kind": "regime",
-                "text": f"режим {from_regime} → {to_regime}",
-                "icon": icon,
-            })
     except Exception:
         pass
 
@@ -1885,9 +1886,6 @@ def api_goals_miss(goal_id: int):
 # ── Tasks (V1 goal/task port — Chunk 3) ───────────────────────────────────
 
 
-_HISTORICAL_4F_MIN_SIMILARITY = 0.7
-
-
 def _task_to_dict(t, rt: Any | None = None) -> dict:
     from process.task_power import estimate_task_cost
     out = {
@@ -1942,7 +1940,6 @@ def _task_to_dict(t, rt: Any | None = None) -> dict:
             try:
                 results = rt.action_log.query_similar(
                     phases, k=10, metric="circular",
-                    min_similarity=_HISTORICAL_4F_MIN_SIMILARITY,
                 )
             except Exception:
                 results = []
@@ -2112,6 +2109,7 @@ def api_tasks_backlog():
 @app.route("/api/tasks/select-for-day", methods=["GET"])
 def api_tasks_select_for_day():
     """Capacity-aware daily pick. Query: date, max_count, origin."""
+    from process.capacity_policy import get_policy
     from process.tasks import ORIGIN_USER, select_tasks_for_day
     rt = get_runtime()
     target_date = request.args.get("date") or None
@@ -2121,17 +2119,17 @@ def api_tasks_select_for_day():
     max_count_raw = request.args.get("max_count")
     max_count = int(max_count_raw) if max_count_raw else None
     pressure = rt._smoothed_capacity_pressure()
-    regime = rt._last_sync_regime
+    headroom = float(get_policy(rt.loop.state)["headroom_factor"])
     bias = rt._task_complexity_bias()
     items = select_tasks_for_day(
-        rt.graph, pressure, sync_regime=regime,
+        rt.graph, pressure, headroom_factor=headroom,
         max_count=max_count, target_date=target_date, origin=origin,
         complexity_bias=bias,
     )
     return jsonify({
         "tasks": [_task_to_dict(t, rt) for t in items],
         "pressure": pressure,
-        "sync_regime": regime,
+        "sync_regime": rt._current_sync_regime(),
         "complexity_bias": bias,
     })
 
@@ -2144,7 +2142,7 @@ def api_tasks_portfolio():
     from process.task_planning import plan_portfolio
     from process.tasks import LIVE_STATUSES, ORIGIN_USER, list_tasks
     rt = get_runtime()
-    regime = rt._last_sync_regime
+    regime = rt._current_sync_regime()
     concentrate = (regime == "FLOW")
     tasks = []
     for n in list_tasks(rt.graph, origin=ORIGIN_USER):
@@ -2504,6 +2502,7 @@ def api_tasks_day_planning():
     Returns {blocks: [{name, label_ru, hour_range, preferred_contour,
     tasks: [task_dict, ...], count}], total_selected, pressure, sync_regime}.
     """
+    from process.capacity_policy import get_policy
     from process.tasks import ORIGIN_USER, plan_day_blocks
     rt = get_runtime()
     target_date = request.args.get("date") or None
@@ -2511,10 +2510,10 @@ def api_tasks_day_planning():
     if origin == "all":
         origin = None
     pressure = rt._smoothed_capacity_pressure()
-    regime = rt._last_sync_regime
+    headroom = float(get_policy(rt.loop.state)["headroom_factor"])
     bias = rt._task_complexity_bias()
     plan = plan_day_blocks(
-        rt.graph, pressure, sync_regime=regime,
+        rt.graph, pressure, headroom_factor=headroom,
         target_date=target_date, origin=origin,
         complexity_bias=bias,
     )
@@ -2929,8 +2928,8 @@ def api_tools_pick():
     if not text:
         return jsonify({"error": "text required"}), 400
     rt = get_runtime()
-    loop_acts = getattr(rt, "_loop_activations", None) if rt else None
-    tool = pick_tool(text, loop_activations=loop_acts)
+    prox = rt._smoothed_named_state_proximities() if rt else None
+    tool = pick_tool(text, proximities=prox)
     return jsonify({"picked": tool.to_dict() if tool else None})
 
 
@@ -3016,13 +3015,10 @@ def api_debug_fire_wave_search():
     """Diagnostic — synchronously invoke maybe_wave_search, return result.
 
     Useful для verifying gates pass + identifying silent exception в
-    autonomic loop. Bypasses idle/cooldown gates by temporarily resetting
-    them.
+    autonomic loop. Bypasses idle gate by faking user_activity_ts.
     """
     from process.wave_search import maybe_wave_search
     rt = get_runtime()
-    # Reset gates к force eligibility
-    rt._last_wave_search_ts = -float("inf")
     rt.curiosity.last_user_activity_ts = rt.loop.ts - 1000.0
     nodes_before = len(rt.graph.nodes)
     try:
@@ -3039,7 +3035,6 @@ def api_debug_fire_wave_search():
         "nodes_before": nodes_before,
         "nodes_after": nodes_after,
         "new_nodes": nodes_after - nodes_before,
-        "last_wave_search_ts": rt._last_wave_search_ts,
     })
 
 

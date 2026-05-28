@@ -60,7 +60,10 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
     from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
     from process.book_ingest import split_sentences
 
-    sentences = split_sentences(text, max_sentences=10)
+    # min_chars=2 для chat: book_ingest's default 10 filtered «привет» (6 chars)
+    # — Igor sent 10x «привет», none reached phase_memory, retrieval always
+    # returned «тишина» because nothing matching ever got stored.
+    sentences = split_sentences(text, min_chars=2, max_sentences=10)
     if not sentences:
         return
     # Filter polluted sentences before ingest
@@ -69,14 +72,18 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
         return
     # Higher-d text phases (TEXT_PHASE_DIM) — pure semantic signature, no body hijack.
     adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
-    # Felt MOMENT of this message — bound to each snapshot so a later recall carries
-    # «this came up when I felt X» (V1 episodic). Same stamp for all of one message.
-    # felt = dict (display + date/time filter); state_phases = the moment as PHASES
-    # (body ⊕ affect) for native phase_proximity state-resonance.
+    # Felt MOMENT of this message — bound к each snapshot so a later recall
+    # carries «когда я это пережил» (V1 episodic). Store raw state slice
+    # (chem + valence) + state_phases. Display fields (named_state, hour,
+    # mood label) derive on read через projections.py + snap.ts — no
+    # pre-computed felt dict, no abstraction layer над chem.
     try:
-        felt = rt._felt_stamp()
+        st = rt.loop.state
+        chem = [float(x) for x in st.chem]
+        valence = float(st.aux[0])
     except Exception:
-        felt = None
+        chem = None
+        valence = None
     try:
         state_phases = [float(p) for p in rt._state_phase_signature()]
     except Exception:
@@ -87,6 +94,17 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
             text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
         except Exception:
             continue
+        # Phonetic encoding — same sentence через cochlear pathway. Stored as
+        # context field, не сама phase signature (semantic stays primary
+        # address). Future wave_walk can modulate semantic recall by phonetic
+        # similarity (precision weighting). См. feedback_two_pathway_encoding.
+        cochlear_phases: list[float] | None = None
+        try:
+            cochlear = rt._cortical_text_adapter.encode(sentence)
+            cochlear_phases = [float(p) for p in
+                               _np.asarray(cochlear, dtype=float) % (2 * _np.pi)]
+        except Exception:
+            cochlear_phases = None
         try:
             rt.tick(1)
         except Exception:
@@ -98,8 +116,10 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
                     "text": sentence[:300],
                     "source": source,
                     "kind": "sentence",
-                    "felt": felt,                 # the moment's state (display + time)
+                    "chem": chem,                  # raw 5-axis chem at moment
+                    "valence": valence,            # raw aux[0] valence
                     "state_phases": state_phases,  # the moment as phases (resonance)
+                    "cochlear_phases": cochlear_phases,  # «how it sounded»
                 },
             )
         except Exception:
@@ -146,39 +166,84 @@ def wave_walk(
     except Exception:
         return []
 
+    # Phonetic «how it sounds» encoding — used as precision modulator
+    # in selection. Two-pathway design (см. feedback_two_pathway_encoding):
+    # semantic stays primary address, phonetic boosts confidence on matches.
+    query_cochlear: "_np.ndarray | None" = None
+    try:
+        cochlear_raw = rt._cortical_text_adapter.encode(user_text)
+        query_cochlear = _np.asarray(cochlear_raw, dtype=float) % (2 * _np.pi)
+    except Exception:
+        query_cochlear = None
+
     memory = getattr(rt.substrate, "phase_memory", None)
     if memory is None or len(memory) < 1:
         return []
 
     chain: list[dict] = []
-    seen_texts: set[str] = set()
+    chain_snap_refs: list = []         # mutable refs — used by dialog RPE LTP/LTD
+    chosen_phases_history: list = []   # for lateral inhibition (see below)
     now = float(rt.loop.ts)
 
     for _step in range(n_steps):
         # Scan text-bound — circular_similarity на 8-d text encoding.
         # Skip polluted («(N.NN) ...») entries.
-        best_sim = -1.0
+        best_sim = -1.0      # effective sim AFTER lateral inhibition
         best_snap = None
+        best_raw_sim = -1.0  # untouched sim для chain payload
         for snap in memory._snapshots:
             ctx = snap.context or {}
             text = ctx.get("text")
             if not text:
                 continue
             text_str = str(text).strip()
-            if text_str.lower() in seen_texts or len(text_str) < 3:
+            if len(text_str) < 3:
                 continue
             if is_text_polluted(text_str):
                 continue
             if str(ctx.get("source", "")) == "voice":
                 continue  # voice fragments are audio-encoded, not text
             snap_phases = _np.asarray(snap.phases, dtype=float)
-            if snap_phases.shape[0] != 8:
+            # Match the QUERY's dim (TEXT_PHASE_DIM, 64) — stale `!= 8` check
+            # was rejecting EVERY stored snapshot since todo-28 bumped phases
+            # 8→64. That's why wave_walk returned empty chain — and the chat
+            # response was «...тишина...» on every send, including 10x «привет».
+            if snap_phases.shape[0] != cursor_phases.shape[0]:
                 continue
             sim = float(circular_similarity(cursor_phases, snap_phases))
             if sim < min_similarity:
                 continue
-            if sim > best_sim:
-                best_sim = sim
+            # Phonetic precision modulation (two-pathway): if snap carries
+            # cochlear phases AND query encoded phonetically, multiply
+            # semantic sim by phonetic precision factor (0.5 + 0.5·phonetic).
+            # Phonetic match keeps sim intact; phonetic mismatch halves it
+            # (still kept above floor if semantic strong, just lower priority).
+            phon_snap = (snap.context or {}).get("cochlear_phases")
+            if query_cochlear is not None and phon_snap:
+                try:
+                    phon_arr = _np.asarray(phon_snap, dtype=float)
+                    if phon_arr.shape == query_cochlear.shape:
+                        phon_sim = float(circular_similarity(query_cochlear, phon_arr))
+                        sim = sim * (0.5 + 0.5 * phon_sim)
+                except Exception:
+                    pass
+            # Lateral inhibition — already-chosen snaps suppress nearby
+            # candidates. Multiplicative gate: effective = sim · (1 −
+            # max_sim_to_history). Bounded в [0, sim]: paraphrase близкий
+            # к already-chosen → effective ≈ 0; distant candidate → effective
+            # ≈ sim (untouched). Chain naturally diversifies без seen_texts
+            # hack (seen_texts остаётся как exact-string belt-and-suspenders).
+            if chosen_phases_history:
+                max_sim_to_history = max(
+                    float(circular_similarity(snap_phases, prev))
+                    for prev in chosen_phases_history
+                )
+                effective = sim * (1.0 - max_sim_to_history)
+            else:
+                effective = sim
+            if effective > best_sim:
+                best_sim = effective
+                best_raw_sim = sim
                 best_snap = snap
 
         if best_snap is None:
@@ -186,15 +251,16 @@ def wave_walk(
 
         ctx = best_snap.context or {}
         text_str = str(ctx.get("text", "")).strip()
-        seen_texts.add(text_str.lower())
 
         chain.append({
             "text": text_str[:200],
             "phases": [float(p) for p in best_snap.phases],
-            "similarity": round(best_sim, 3),
+            "similarity": round(best_raw_sim, 3),
             "age_seconds": round(max(0.0, now - best_snap.ts), 2),
             "source": str(ctx.get("source", "")),
         })
+        chain_snap_refs.append(best_snap)
+        chosen_phases_history.append(_np.asarray(best_snap.phases, dtype=float))
 
         # Cursor drifts towards chosen item's phases — next retrieval seen
         # от new position. Substrate's «thread of thought» walks через
@@ -203,6 +269,34 @@ def wave_walk(
         cos_b = (1 - body_blend) * _np.cos(cursor_phases) + body_blend * _np.cos(chosen_phases)
         sin_b = (1 - body_blend) * _np.sin(cursor_phases) + body_blend * _np.sin(chosen_phases)
         cursor_phases = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
+
+    # Side-effect: expose chain snap refs за dialog RPE LTP/LTD next turn.
+    rt._last_chain_snap_refs = chain_snap_refs
+
+    # Diagnostic metrics — visible substrate maturity signals.
+    # novelty_score: fraction of chain fragments that came от distinct
+    # source-time buckets (5s window groups sentences-from-same-message).
+    # 0 = all from one source («echo of single past moment»), 1.0 = stitched
+    # across N distinct sources («composed from many»). High score → real
+    # spreading activation / cross-message inference, low → just paraphrase.
+    if len(chain) >= 2:
+        ts_buckets = set()
+        for snap in chain_snap_refs:
+            ts_buckets.add(int(float(getattr(snap, "ts", 0.0)) // 5))
+        rt._last_wave_walk_novelty = (
+            (len(ts_buckets) - 1) / (len(chain) - 1)
+        )
+    else:
+        rt._last_wave_walk_novelty = 0.0
+
+    # silence_ratio: substrate's «I don't have to echo every question»
+    # maturity signal. Big memory → silent more often. Tracked rolling.
+    try:
+        rt._wave_walk_calls = int(getattr(rt, "_wave_walk_calls", 0)) + 1
+        if not chain:
+            rt._wave_walk_silent = int(getattr(rt, "_wave_walk_silent", 0)) + 1
+    except Exception:
+        pass
 
     return chain
 
@@ -234,6 +328,17 @@ def execute(
 
     rt.curiosity.mark_user_activity(rt.loop.ts)
     rt._mark_origin("user_input")
+
+    # Dialog-level RPE: substrate's last response was a prediction of what
+    # follows; this user message is ground truth. Compute RPE BEFORE the new
+    # response generates — perturbs 5HT axis and LTP/LTD's last chain snaps.
+    # No-op on the first turn (last_response_phases is None).
+    try:
+        _dialog_rpe = rt._compute_dialog_rpe(text)
+        rt._apply_dialog_feedback(_dialog_rpe)
+    except Exception:
+        pass
+
     # Resolve multi-turn LLM history. `history_override` (a thread reply passes
     # the auto-collapsed thread lineage) wins; else the session history seeded
     # от the client's prev_session_indices resume handle.
@@ -245,14 +350,51 @@ def execute(
         rt.streaming_adapter.push_text(text)
     except Exception:
         pass
-    # Cortical resonator text slot — encode user text → 8 phases → slot [0,8)
+    # Phonemic cortical input — text → IPA → pseudo-audio → cochlear → phases
+    # → slot [0, PHONEMIC_DIM). Substrate hears the message as audio, the same
+    # way microphone audio enters (feed_audio uses the SAME adapter slot).
     try:
-        text_cortical = rt._cortical_text_adapter.encode(
-            text, rt.text_encoder,
-        )
+        text_cortical = rt._cortical_text_adapter.encode(text)
         rt._set_cortical_input_slot(
-            *rt.CORTICAL_TEXT_SLOTS, phases=text_cortical,
+            *rt.CORTICAL_PHONEMIC_SLOTS, phases=text_cortical,
         )
+    except Exception:
+        pass
+
+    # RAG cortical input — top-K graph retrievals as stable per-node phases.
+    # Lights up alongside the phonemic pattern so CorticalResonator's STDP can
+    # tie phonemic form к the activation cluster of «which past nodes resonate
+    # with this message». «Кот» and «кошка» retrieve overlapping nodes → over
+    # time both phonemic patterns bind к the same units (form↔concept).
+    # Exclude baddle's own outputs (same as LLM gateway) to avoid self-mimicry.
+    # RAG retrieval — drives BOTH cortex slot (here) AND LLM context (in
+    # llm_gateway). Over-fetch к max(RAG_DIM, LLM rag default) and stash на
+    # runtime для llm_gateway re-use. F11 audit close: one graph walk per
+    # chat turn instead of two.
+    try:
+        from adapters.phase_rag import RAG_DIM, encode_retrieved
+        if rt.graph is not None and rt.text_encoder is not None:
+            query_emb = rt.text_encoder.encode(text)
+            # Over-fetch: enough для cortex (RAG_DIM) + LLM (~3-5 typical)
+            # с buffer для dedup trim downstream.
+            overfetch = max(RAG_DIM, 8)
+            retrieved = rt.graph.retrieve_similar(
+                query_emb,
+                top_k=overfetch,
+                min_similarity=0.4,
+                scope="graph",
+                exclude_types={"baddle_response", "wave_response", "signal"},
+            )
+            rag_phases = encode_retrieved(retrieved[:RAG_DIM], n_channels=RAG_DIM)
+            rt._set_cortical_input_slot(
+                *rt.CORTICAL_RAG_SLOTS, phases=rag_phases,
+            )
+            # Stash for llm_gateway — avoids second graph walk per turn.
+            rt._last_rag_cache = {
+                "query_emb": query_emb,
+                "retrieved": retrieved,
+                "min_similarity": 0.4,
+            }
     except Exception:
         pass
 
@@ -269,12 +411,10 @@ def execute(
             wave_resonance_lines_with_phases,
         )
         wave_resonance_lines = _wave_resonance_lines(
-            text, rt, rt.substrate, rt.text_encoder,
-            top_k=3, min_similarity=0.25,
+            text, rt, rt.substrate, rt.text_encoder, top_k=3,
         )
         wave_resonance_items = wave_resonance_lines_with_phases(
-            text, rt, rt.substrate, rt.text_encoder,
-            top_k=3, min_similarity=0.25,
+            text, rt, rt.substrate, rt.text_encoder, top_k=3,
         )
     except Exception:
         wave_resonance_lines = []
@@ -323,6 +463,13 @@ def execute(
             except Exception:
                 pass
             record_session_turn(rt, session_id, user_nid, response_nid)
+            # F1 (audit 2026-05-28): tool-routed responses also predict the
+            # user's next reply — bring under dialog-RPE umbrella. Without
+            # this, the next turn's RPE compares к stale `_last_response_phases`
+            # from a different prior path, skewing 5HT/NE updates.
+            rt._track_response_for_dialog_rpe(
+                response_text, getattr(rt, "_last_chain_snap_refs", []),
+            )
             return (response_text, rt.state_snapshot(), response_nid,
                     wave_resonance_lines, wave_resonance_items)
 
@@ -400,6 +547,10 @@ def execute(
                 pass
             record_session_turn(rt, session_id, user_nid, response_nid)
             rt._record_s2("chat:cognitive_engine")
+            # F1: dialog-RPE tracking — same closure as search_memory branch.
+            rt._track_response_for_dialog_rpe(
+                response_text, getattr(rt, "_last_chain_snap_refs", []),
+            )
             return (response_text, rt.state_snapshot(), response_nid,
                     wave_resonance_lines, wave_resonance_items)
     except Exception:
@@ -454,6 +605,9 @@ def execute(
         except Exception:
             response_nid = -1
         record_session_turn(rt, session_id, user_nid, response_nid)
+        # Track response + chain refs for next-turn dialog RPE. wave_walk
+        # already set _last_chain_snap_refs as a side effect.
+        rt._track_response_for_dialog_rpe(response_text, rt._last_chain_snap_refs)
         # 5th element is wave_resonance_items everywhere (the walk `chain` is already
         # in response_text) — keep the «что отозвалось» channel consistent across modes.
         return (response_text, rt.state_snapshot(), response_nid,
@@ -494,6 +648,14 @@ def execute(
             pass
         # System 1 — wave-only chat path (no LLM, pure wave_walk)
         rt._record_s1("chat:wave_only")
+        # Dialog RPE tracking — wave_proxy stashes the snaps it actually
+        # used к `_last_wave_proxy_snap_refs` (F3 audit close), so LTP/LTD
+        # targets THOSE refs, не whatever side-effect earlier
+        # `_wave_resonance_lines` call left behind.
+        rt._track_response_for_dialog_rpe(
+            wave_response,
+            getattr(rt, "_last_wave_proxy_snap_refs", []),
+        )
         return (wave_response, rt.state_snapshot(), response_nid,
                 wave_resonance_lines, wave_resonance_items)
 
@@ -531,6 +693,12 @@ def execute(
             ingest_response_to_wave(rt, response)
         except Exception:
             pass
+    # Dialog RPE tracking: LLM path used _wave_resonance_lines (inside
+    # llm_gateway.chat) which set _last_chain_snap_refs к the snaps that
+    # entered the LLM's prompt context — LTP/LTD applies к those when the
+    # next user message arrives. RAG-on-graph hits are tracked separately
+    # via node.confidence Bayesian updates (process/goals._apply_substrate_delta).
+    rt._track_response_for_dialog_rpe(response or "", rt._last_chain_snap_refs)
     return (response, rt.state_snapshot(), response_nid,
             wave_resonance_lines, wave_resonance_items)
 
@@ -616,8 +784,7 @@ def branch_from_card(rt: "Runtime", node_id: int, text: str,
     }
 
 
-def card_resonance(rt: "Runtime", node_id: int, top_k: int = 5,
-                   min_similarity: float = 0.5) -> Optional[list]:
+def card_resonance(rt: "Runtime", node_id: int, top_k: int = 5) -> Optional[list]:
     """What resonates with a card — its resonant graph neighbourhood, for the
     «без reply → что срезонировало → продолжить» continuation. Phase-state
     resonance via the card's creation signature (paradigm-native «срезонировало»);
@@ -638,8 +805,7 @@ def card_resonance(rt: "Runtime", node_id: int, top_k: int = 5,
     if probe:
         try:
             hits = rt.find_resonant(
-                probe_phases=probe, sources=["graph"],
-                top_k=top_k * 3, min_similarity=min_similarity,
+                probe_phases=probe, sources=["graph"], top_k=top_k * 3,
             )
         except Exception:
             hits = []

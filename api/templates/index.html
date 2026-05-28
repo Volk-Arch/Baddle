@@ -796,10 +796,10 @@
       <!-- Зеркало (Igor pt #7) — вкладка о тебе. Personality radar (переехал
            из Metrics) сверху + phase-space (как двигаешься) ниже. -->
       <div class="metrics-section">
-        <h2 class="metrics-section-title">Личность <span class="muted">6 осей · где ты живёшь — substrate показывает тебя самому себе</span></h2>
+        <h2 class="metrics-section-title">Substrate state <span class="muted">8 fuzzy memberships — substrate's «mix» прямо</span></h2>
         <div class="panel-grid">
           <section id="personality-panel" class="full-width">
-            <h2>Personality radar <span class="muted">Концептуалист↔Сенсорик · Поглощённость↔Поиск · и др.</span></h2>
+            <h2>Named state proximities <span class="muted">flow · focus · stable · explore · insight · overload · apathy · burnout</span></h2>
             <div id="personality-scales" class="personality-scales"></div>
           </section>
           <!-- Neurochem radar (Igor pt #5) — переехал из Metrics: твоё chem-
@@ -940,15 +940,6 @@
       <details class="metrics-theme" open>
         <summary class="metrics-theme-title">◊ Тело <span class="muted">что сейчас — снимок состояния + спарклайны</span></summary>
       <div class="metrics-section">
-        <h2 class="metrics-section-title">Дерево метрик <span class="muted">все метрики · 11 тем · значение + band + спарклайн</span></h2>
-        <div class="panel-grid">
-          <section id="metrics-tree-panel" class="full-width">
-            <div id="metrics-tree" class="metrics-tree"></div>
-          </section>
-        </div>
-      </div>
-
-      <div class="metrics-section">
         <h2 class="metrics-section-title">Влияние <span class="muted">что на что влияет · driver-строки из формул, без магии</span></h2>
         <div class="panel-grid">
           <section id="influence-panel" class="full-width">
@@ -999,13 +990,68 @@
           </section>
         </div>
       </div>
+
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Substrate предсказывает <span class="muted">3 петли активного вывода — diaog · task · self · → NE → hub-волна</span></h2>
+        <div class="panel-grid">
+          <section id="prediction-loop-panel" class="full-width">
+            <h2>Prediction loop <span class="muted">когда subst не угадал — NE bumps, hub рассыпает старый паттерн</span></h2>
+            <div class="metric-row">
+              <div class="metric-tile">
+                <div class="metric-label">NE (chem[2])</div>
+                <div class="metric-value" id="pl-ne">—</div>
+                <div class="metric-sub muted">baseline 0.5; excess → hub</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">Hub amplitude</div>
+                <div class="metric-value" id="pl-hub-amp">—</div>
+                <div class="metric-sub muted" id="pl-hub-state">silent</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">Self-RPE (spike)</div>
+                <div class="metric-value" id="pl-self-rpe">—</div>
+                <div class="metric-sub muted" id="pl-self-threshold">—</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">Self-trend (drift)</div>
+                <div class="metric-value" id="pl-self-rpe-multi">—</div>
+                <div class="metric-sub muted" id="pl-self-multi-threshold">—</div>
+              </div>
+            </div>
+            <div class="metric-row">
+              <div class="cognition-channel" style="flex:1">
+                <div class="cognition-label">NE excess <span class="muted" id="pl-ne-excess">—</span></div>
+                <div class="cognition-bar"><div class="cognition-fill" id="pl-ne-bar" style="background:#fbbf24;width:0%"></div></div>
+              </div>
+            </div>
+            <div class="metric-row">
+              <div style="flex:1">
+                <div class="metric-label">Last trigger <span class="muted" id="pl-trigger-source">—</span></div>
+                <div class="metric-sub muted" id="pl-trigger-meta">пока никто не предсказывал мимо</div>
+              </div>
+            </div>
+            <div class="metric-row">
+              <div class="metric-tile">
+                <div class="metric-label">Composition (novelty)</div>
+                <div class="metric-value" id="pl-novelty">—</div>
+                <div class="metric-sub muted">last chain — sources stitched</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">Silence ratio</div>
+                <div class="metric-value" id="pl-silence">—</div>
+                <div class="metric-sub muted" id="pl-silence-meta">tracks maturity</div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
       </details>
 
       <!-- ⚙ ПОД КАПОТОМ — механика (collapsed, для разработчика). -->
       <details class="metrics-theme">
         <summary class="metrics-theme-title">⚙ Под капотом <span class="muted">механика — свёрнуто, для разработчика</span></summary>
       <div class="metrics-section">
-        <h2 class="metrics-section-title">Cognition <span class="muted">System 1 / System 2 load · stuck detector</span></h2>
+        <h2 class="metrics-section-title">Cognition <span class="muted">System 1 / System 2 load</span></h2>
         <div class="panel-grid">
           <section id="cognition-panel" class="full-width">
             <h2>Cognition load <span class="muted">System 1 (auto wave) / System 2 (LLM probes · 7±2 capacity)</span></h2>
@@ -1024,10 +1070,6 @@
             </div>
           </section>
 
-          <section id="stuck-panel" class="full-width">
-            <h2>Stuck detector <span class="muted">Layer 3 active disruption</span></h2>
-            <div id="stuck-content" class="muted">substrate ещё разгоняется</div>
-          </section>
         </div>
       </div>
 
@@ -1049,27 +1091,9 @@
             <div id="intv-stats-content"></div>
           </section>
 
-          <section id="antenna-panel" class="full-width">
-            <h2>Биологическая антенна <span class="muted">long-period observations (week-scale)</span></h2>
-            <ul id="antenna-list" class="antenna-list"></ul>
-          </section>
         </div>
       </div>
 
-      <div class="metrics-section">
-        <h2 class="metrics-section-title">Convergence <span class="muted">posteriors learn over time → CI narrows</span></h2>
-        <div class="panel-grid">
-          <section id="posteriors-trail-panel" class="full-width">
-            <h2>Posterior trail <span class="muted">variance shrinks as substrate learns → convergence visible</span></h2>
-            <div id="posteriors-trail-grid" class="posteriors-trail-grid"></div>
-          </section>
-
-          <section id="posteriors-detail-panel" class="full-width">
-            <h2>Posterior detail <span class="muted">α / β · CI · evidence</span></h2>
-            <div id="posteriors-detail"></div>
-          </section>
-        </div>
-      </div>
       </details>
     </section>
 
@@ -1169,15 +1193,15 @@
         <div class="modal-backdrop" data-settings-close></div>
         <div class="modal-card">
           <div class="modal-header">
-            <h2>Аудио каналы</h2>
+            <h2>Голос substrate</h2>
             <button class="icon-btn" data-settings-close title="Close">✕</button>
           </div>
           <div class="settings-section">
             <div class="header-meta header-meta-inline">
-              <button id="audio-toggle" class="icon-btn audio-btn" title="Услышать substrate (Web Audio)">
-                <span id="audio-icon" class="audio-icon">🔇</span>
+              <button id="audio-toggle" class="icon-btn audio-btn is-on" title="Substrate говорит на каждый ответ (формантный синтез)">
+                <span id="audio-icon" class="audio-icon">🔊</span>
               </button>
-              <input id="audio-volume" type="range" min="0" max="100" value="20" class="audio-volume" title="Master громкость" />
+              <input id="audio-volume" type="range" min="0" max="100" value="70" class="audio-volume" title="Громкость голоса substrate" />
               <button id="mic-toggle" class="icon-btn mic-btn" title="Передать звук микрофона substrate">
                 <span id="mic-icon" class="mic-icon">🎙</span>
                 <span id="mic-vu" class="mic-vu" hidden></span>
@@ -1185,14 +1209,6 @@
               <button id="wave-only-toggle" class="icon-btn wave-only-btn" title="Волновой режим: substrate отвечает только resonance retrieval, без LLM">
                 <span class="wave-only-icon">🌊</span>
               </button>
-            </div>
-          </div>
-          <div class="settings-section">
-            <h3>Микшер</h3>
-            <div id="audio-mixer-inline" class="audio-mixer-inline">
-              <div class="mixer-row"><span class="mixer-label">гул</span><input id="audio-ch-voices" type="range" min="0" max="100" value="45" /></div>
-              <div class="mixer-row"><span class="mixer-label">голос</span><input id="audio-ch-events" type="range" min="0" max="100" value="85" /></div>
-              <div class="mixer-row"><span class="mixer-label">дыхание</span><input id="audio-ch-breath" type="range" min="0" max="100" value="50" /></div>
             </div>
           </div>
         </div>
@@ -1225,6 +1241,11 @@
               <span id="cfg-assertiveness-val" class="muted">0.5</span>
             </label>
             <p class="muted" style="font-size:12px;margin:4px 0 0">насколько громко baddle подаёт свой голос: молчит → намёк → говорит → спорит. тихо — можно пропустить; громко — «за день не закрыть, вот план».</p>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:12px">
+              <input id="cfg-surface-state" type="checkbox" style="margin:0">
+              <span>Говорить о своём состоянии</span>
+            </label>
+            <p class="muted" style="font-size:12px;margin:4px 0 0">когда включено — substrate в каждом ответе LLM проговаривает свою нейрохимию / настроение / усталость. Выключено (по умолчанию) — substrate отвечает на пользователя, состояние тихо влияет на recall и волну, но не становится темой разговора.</p>
           </div>
         </div>
       </div>

@@ -22,6 +22,25 @@ from typing import Any
 import numpy as np
 
 
+# Adaptive threshold constants. Structural — `mean + 2σ` is the canonical
+# outlier criterion (≈97.5% below in a Gaussian); below 10 samples the
+# statistics are too noisy к trust, so the adaptive raise gates on size.
+# The sigma multiplier is the BASE — substrate-aware callers modulate it
+# via `confidence` (chem[1] / 5HT axis): high confidence relaxes the bar
+# (smelly recall, далёкие ассоциации); low tightens it.
+_ADAPTIVE_MIN_SAMPLES: int = 10
+_ADAPTIVE_SIGMA_K_BASE: float = 2.0
+
+# Hippocampus → neocortex consolidation. Per biology: a snap that has been
+# replayed enough times has transferred its content к semantic graph (через
+# replay-driven confidence boost — wired в core.wave_replay). Such a snap
+# is «consolidated» — eligible for release от hippocampus when capacity
+# pressure forces eviction. Threshold ≥ 3 replays approximates biological
+# multi-session consolidation (early sleep cycles strengthen recent
+# episodes; after a few cycles content settles в cortex).
+CONSOLIDATION_REPLAY_THRESHOLD: int = 3
+
+
 @dataclass
 class PhaseSnapshot:
     """One stored phase pattern + temporal + contextual metadata."""
@@ -29,6 +48,46 @@ class PhaseSnapshot:
     ts: float
     context: dict[str, Any] = field(default_factory=dict)
     weight: float = 1.0
+
+
+def adaptive_resonance_threshold(
+    sims: np.ndarray,
+    sigma_k: float = 2.0,
+    min_samples: int = _ADAPTIVE_MIN_SAMPLES,
+    hard_floor: float = 0.0,
+    robust: bool = False,
+) -> float:
+    """Substrate-relative cutoff via outlier criterion on candidate sims.
+
+    Returns `hard_floor` if fewer than `min_samples` candidates (statistics
+    too noisy к trust).
+
+    Two modes:
+      `robust=False` (default) — `mean + sigma_k · σ`. Best for unimodal
+        distributions (broad noise + few resonant outliers — the canonical
+        recall case). sigma_k=2.0 ≈ 97.5% outlier criterion.
+      `robust=True` — `median + sigma_k · MAD` (median absolute deviation).
+        Necessary для BIMODAL distributions where a strong-match cluster
+        inflates the mean past 1.0 → threshold blows past max → 0 hits.
+        Median не shifts с outlier cluster; MAD captures spread without
+        being dominated by it. Use для state-resonance probes where
+        current substrate state often matches multiple past snaps strongly.
+
+    Callers aware of substrate's chem state pass a modulated sigma_k (e.g.
+    `2.0 · (1.5 − chem[1])` so high 5HT relaxes the bar, low tightens).
+
+    Used by `PhaseMemory.retrieve` (default mode), `wave_bridge.query_*`,
+    `action_log.query_similar`, `state_resonance_lines` (robust mode) —
+    one primitive, applied wherever resonance candidates need filtering.
+    """
+    arr = np.asarray(sims, dtype=float)
+    if arr.size < min_samples:
+        return float(hard_floor)
+    if robust:
+        median = float(np.median(arr))
+        mad = float(np.median(np.abs(arr - median)))
+        return float(max(hard_floor, median + sigma_k * mad))
+    return float(max(hard_floor, arr.mean() + sigma_k * arr.std()))
 
 
 def circular_similarity(a: np.ndarray, b: np.ndarray) -> float:
@@ -121,7 +180,7 @@ class PhaseMemory:
 
     def __init__(
         self,
-        max_size: int = 10000,
+        max_size: int = 50000,
         merge_threshold: float = 0.85,
     ):
         self.max_size = max_size
@@ -180,16 +239,33 @@ class PhaseMemory:
             self._snapshots.append(snap)
             return
 
-        # At capacity — evict lowest-weight entry; ties → oldest.
-        min_idx = 0
-        for i in range(1, len(self._snapshots)):
-            cur = self._snapshots[i]
-            cand = self._snapshots[min_idx]
-            if cur.weight < cand.weight or (
-                cur.weight == cand.weight and cur.ts < cand.ts
-            ):
-                min_idx = i
-        del self._snapshots[min_idx]
+        # At capacity — eviction priority:
+        #   (1) consolidated snaps first (replay_count ≥ threshold) —
+        #       content transferred к semantic graph already, hippocampus
+        #       releases по biology. Among consolidated → oldest first
+        #       (longest-released).
+        #   (2) else lowest-weight; ties → oldest. Same as pre-consolidation
+        #       behaviour for snaps that haven't reached the graph yet.
+        consolidated_idxs = [
+            i for i, s in enumerate(self._snapshots)
+            if int(s.context.get("replay_count", 0))
+            >= CONSOLIDATION_REPLAY_THRESHOLD
+        ]
+        if consolidated_idxs:
+            # Pick oldest consolidated (longest-released).
+            evict_idx = min(
+                consolidated_idxs, key=lambda i: self._snapshots[i].ts,
+            )
+        else:
+            evict_idx = 0
+            for i in range(1, len(self._snapshots)):
+                cur = self._snapshots[i]
+                cand = self._snapshots[evict_idx]
+                if cur.weight < cand.weight or (
+                    cur.weight == cand.weight and cur.ts < cand.ts
+                ):
+                    evict_idx = i
+        del self._snapshots[evict_idx]
         self._snapshots.append(snap)
 
     def retrieve(
@@ -199,16 +275,35 @@ class PhaseMemory:
         min_similarity: float = 0.7,
         min_age_seconds: float | None = None,
         now: float | None = None,
+        adaptive: bool = True,
+        confidence: float = 0.5,
+        replay_boost: float = 0.1,
     ) -> list[tuple[int, float, PhaseSnapshot]]:
         """V1 circular-similarity retrieval. Returns sorted (idx, sim, snap) desc.
 
         Args:
-            query_phases: current phase vector
-            top_k: max results
-            min_similarity: cutoff (V1 circular_similarity range [0, 1])
-            min_age_seconds: skip snapshots newer than this (avoid recalling
-                «just now»)
-            now: timestamp для age filter
+            query_phases: current phase vector.
+            top_k: max results.
+            min_similarity: hard floor (V1 circular_similarity range [0, 1]).
+                When `adaptive=True`, the effective cutoff is
+                `max(min_similarity, mean+sigma_k·σ over candidates)`, so this
+                is the floor — adaptive can only raise it.
+            min_age_seconds: skip snapshots newer than this.
+            now: timestamp для age filter.
+            adaptive: when True (default), raise the cutoff above the
+                distribution's own background noise via the canonical
+                outlier criterion. Disable for tests / probes that want
+                raw similarity ranking.
+            confidence: substrate's confidence-in-model ∈ [0, 1] (typically
+                chem[1] / 5HT axis). Modulates sigma_k = base · (1.5 −
+                confidence). High confidence → looser threshold (smelly
+                recall, далёкие ассоциации); low → stricter (only obvious
+                resonance). Default 0.5 = neutral, behaviour unchanged
+                от substrate-agnostic callers (tests, agnostic probes).
+            replay_boost: weight bump applied к each returned snapshot —
+                Hebbian replay: a recalled memory strengthens. Frequently
+                retrieved snapshots survive eviction; never-recalled fade.
+                Set 0.0 to disable.
         """
         if not self._snapshots:
             return []
@@ -216,19 +311,48 @@ class PhaseMemory:
         if q.size == 0:
             return []
 
-        results: list[tuple[int, float, PhaseSnapshot]] = []
+        # Pass 1 — score every shape-matching candidate (no similarity filter
+        # yet — adaptive threshold needs the full distribution).
+        candidates: list[tuple[int, float, PhaseSnapshot]] = []
         for idx, snap in enumerate(self._snapshots):
             if min_age_seconds is not None and now is not None:
                 if now - snap.ts < min_age_seconds:
                     continue
-            s = snap.phases
-            if s.shape != q.shape:
+            if snap.phases.shape != q.shape:
                 continue
-            sim = circular_similarity(q, s)
-            if sim >= min_similarity:
-                results.append((idx, sim, snap))
-        results.sort(key=lambda x: x[1], reverse=True)
-        return results[:top_k]
+            sim = circular_similarity(q, snap.phases)
+            candidates.append((idx, sim, snap))
+
+        if not candidates:
+            return []
+
+        # Adaptive floor via shared `adaptive_resonance_threshold` primitive
+        # (substrate-relative outlier criterion). sigma_k modulated by 5HT
+        # confidence: high → looser threshold (smelly recall), low → stricter.
+        effective_min = float(min_similarity)
+        if adaptive:
+            conf = max(0.0, min(1.0, float(confidence)))
+            sigma_k = _ADAPTIVE_SIGMA_K_BASE * (1.5 - conf)
+            effective_min = adaptive_resonance_threshold(
+                np.array([c[1] for c in candidates], dtype=float),
+                sigma_k=sigma_k,
+                hard_floor=effective_min,
+            )
+
+        hits = [(i, s, snap) for (i, s, snap) in candidates
+                if s >= effective_min]
+        hits.sort(key=lambda x: x[1], reverse=True)
+        hits = hits[:top_k]
+
+        # Hebbian replay — a recall strengthens the recalled snapshot.
+        # Weight feeds eviction (lowest evicted first): retrieved memories
+        # accumulate weight relative к stale-and-forgotten ones, mirroring
+        # consolidation-by-use в biological hippocampus.
+        if replay_boost > 0.0:
+            for _, _, snap in hits:
+                snap.weight += float(replay_boost)
+
+        return hits
 
     def clear(self) -> None:
         self._snapshots.clear()
@@ -254,10 +378,11 @@ class PhaseMemory:
     @classmethod
     def from_dict(cls, d: dict) -> "PhaseMemory":
         # Migrate older bundles forward — never shrink cap below current
-        # default. Older saves stored max_size=1000; raising default к 10000
-        # should apply ко всем loaded substrates тоже.
-        saved = int(d.get("max_size", 10000))
-        max_size = max(saved, 10000)
+        # default. Older saves stored smaller cap; raising default к 50000 (Big
+        # Move 4 — structural retention budget cap, не absurd hard limit) should
+        # apply ко всем loaded substrates тоже.
+        saved = int(d.get("max_size", 50000))
+        max_size = max(saved, 50000)
         threshold = float(d.get("merge_threshold", 0.85))
         instance = cls(max_size=max_size, merge_threshold=threshold)
         for s_d in d.get("snapshots", []):

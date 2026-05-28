@@ -57,6 +57,13 @@ class _EncodeCache:
 DEFAULT_MODEL = "all-MiniLM-L6-v2"
 
 
+class EmbedderUnavailable(RuntimeError):
+    """Raised when an external embedder (LM Studio / Nomic) can't be reached.
+    Callers wrap encode() в try/except и degrade gracefully (skip ingest,
+    return empty chain). The exception is the loud signal — substrate's
+    honest «...тишина...» response is the user-visible signal."""
+
+
 class TextEncoder:
     """Sentence-transformer text encoder. Lazy model load + class-level cache.
 
@@ -190,9 +197,13 @@ class APIEmbedder:
     768-d). No local download — uses the user's OWN running embedder, so the
     semantic path works where the sentence-transformer MiniLM never loads.
 
-    Graceful: a failed request → a zero vector of the known dim (cosine treats
-    it as no-match) instead of raising, so chat / ingest hot paths never crash
-    when the server is unreachable. `_dim` is corrected from the first success.
+    Loud-on-failure: a failed request → `EmbedderUnavailable` exception (not
+    silent zeros — that caused identical-phase collapse where every text
+    encoded to the same `(0, 0, ..., 0) → π·N` vector and wave_walk returned
+    one snapshot repeatedly). Callers wrap encode() в try/except already;
+    failure → ingest skipped, chain empty, substrate honestly «...тишина...»
+    rather than producing falsely-coherent recall on phantom embeddings.
+    `_dim` is corrected от the first success.
     """
 
     def __init__(
@@ -241,7 +252,11 @@ class APIEmbedder:
             return hit
         vecs = self._request([text])
         if not vecs:
-            return np.zeros(self._dim, dtype=np.float32)  # don't cache failures
+            raise EmbedderUnavailable(
+                f"APIEmbedder unreachable at {self.api_url} "
+                f"(model={self.model_name!r}). Substrate's wave path skipped — "
+                f"better honest silence than zero-vector collapse."
+            )
         out = np.asarray(vecs[0], dtype=np.float32)
         self._cache.put(text, out)
         return out
@@ -251,7 +266,10 @@ class APIEmbedder:
             return np.zeros((0, self._dim), dtype=np.float32)
         vecs = self._request(list(texts))
         if not vecs or len(vecs) != len(texts):
-            return np.zeros((len(texts), self._dim), dtype=np.float32)
+            raise EmbedderUnavailable(
+                f"APIEmbedder unreachable at {self.api_url} "
+                f"(model={self.model_name!r})"
+            )
         return np.asarray(vecs, dtype=np.float32)
 
     def to_graph_node(

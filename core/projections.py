@@ -265,59 +265,6 @@ def activity_zone(state: StateVector) -> str:
     return "intense"
 
 
-# (active, hrv_ok) → (zone, advice, emoji). V1 rgk.py:1818 — 2D HRV-aware
-# activity classification. Advice in Russian, matching V1.
-_ACTIVITY_ZONE_RICH: dict[tuple[bool, bool], tuple[str, str, str]] = {
-    (False, True): (
-        "recovery", "Хорошее время для отдыха или медитации.", "🟢",
-    ),
-    (False, False): (
-        "stress_rest",
-        "Тело напряжено без нагрузки — подыши минуту.", "🟡",
-    ),
-    (True, True): (
-        "healthy_load", "Хороший ритм — используй его для работы.", "🔵",
-    ),
-    (True, False): (
-        "overload",
-        "Высокая активность при низком HRV — риск перегрузки, притормози.",
-        "🔴",
-    ),
-}
-
-
-def activity_zone_rich(
-    state: StateVector, hrv_coherence: float | None,
-) -> dict | None:
-    """HRV-aware activity zone — 2D (activity × HRV coherence).
-
-    V1 crossed an accelerometer activity magnitude with HRV coherence; V2
-    has no accelerometer, so it uses the chem-activation `activity_zone` as
-    the activity axis and the HRV snapshot's coherence as the recovery axis:
-
-      | active? | HRV ok? | zone         |
-      |---------|---------|--------------|
-      |   no    |   yes   | recovery     |
-      |   no    |   no    | stress_rest  |
-      |   yes   |   yes   | healthy_load |
-      |   yes   |   no    | overload     |
-
-    Returns {zone, advice, emoji, active, hrv_ok}, or None when there is no
-    HRV signal (the plain `activity_zone` projection still applies then).
-    Per V1 rgk.py — restores the HRV-aware version V2 had degraded к the
-    chem-L1-norm `activity_zone`.
-    """
-    if hrv_coherence is None:
-        return None
-    active = activity_zone(state) in ("active", "intense")
-    hrv_ok = float(hrv_coherence) >= 0.5
-    zone, advice, emoji = _ACTIVITY_ZONE_RICH[(active, hrv_ok)]
-    return {
-        "zone": zone, "advice": advice, "emoji": emoji,
-        "active": active, "hrv_ok": hrv_ok,
-    }
-
-
 def _kernel_bank_pressure(posterior, direction: str) -> float:
     """Sum of kernel weights on the unhealthy half of the axis ∈ [0, 1].
 
@@ -412,239 +359,35 @@ def capacity_pressure(
 FREQUENCY_REGIMES = ("long_wave", "short_wave", "mixed", "flat")
 
 
-def _freq_sigmoid(x: float) -> float:
-    """Steep sigmoid (gain 6) — ~0.05-unit transition band. V1 rgk.py."""
-    return 1.0 / (1.0 + math.exp(-6.0 * float(x)))
-
-
-def frequency_proximities(
-    hrv_coherence: float | None,
-    hrv_rmssd: float | None,
-    ne: float,
-) -> dict[str, float]:
-    """Continuous carrier-frequency proximities — long_wave / short_wave.
-
-    Per `docs/resonance-model.md` § «ВНС как переключатель несущей» + V1
-    rgk.py. `long_wave` = relaxed / reflective carrier (high HRV coherence
-    AND high RMSSD AND low NE — all three crossed); `short_wave` = aroused /
-    reactive (low coherence OR high NE). Both ∈ [0, 1].
-
-    Returns {} when there is no HRV signal — the caller reads that as the
-    «flat» regime. `ne` is the substrate's NE axis (state.chem[2]).
-    """
-    if hrv_coherence is None or hrv_rmssd is None:
-        return {}
-    rmssd_norm = float(hrv_rmssd) / 80.0
-    ne = max(0.0, min(1.0, float(ne)))
-    long_wave = min(
-        _freq_sigmoid(float(hrv_coherence) - 0.6),
-        _freq_sigmoid(rmssd_norm - 0.375),
-        _freq_sigmoid(0.5 - ne),
-    )
-    short_wave = max(
-        _freq_sigmoid(0.4 - float(hrv_coherence)),
-        _freq_sigmoid(ne - 0.75),
-    )
-    return {
-        "long_wave": round(long_wave, 3),
-        "short_wave": round(short_wave, 3),
-    }
-
-
-def frequency_regime(
-    hrv_coherence: float | None,
-    hrv_rmssd: float | None,
-    ne: float,
-) -> str:
-    """Discrete carrier-frequency label from `frequency_proximities`.
-
-    `long_wave` / `short_wave` when that proximity dominates (> 0.5),
-    `mixed` otherwise; `flat` when there is no HRV signal at all.
-    """
-    prox = frequency_proximities(hrv_coherence, hrv_rmssd, ne)
-    if not prox:
-        return "flat"
-    if prox["long_wave"] > 0.5:
-        return "long_wave"
-    if prox["short_wave"] > 0.5:
-        return "short_wave"
-    return "mixed"
-
-
-LOOP_LABELS = ("R1_Flow", "R2_Stress", "B1_Homeostasis", "B3_Recovery")
-
-
-def dominant_loop(
-    state: StateVector,
-    freq_regime: str,
-    regime: str,
-    named_state_override: str | None = None,
-) -> str:
-    """The substrate's dominant operating loop — V1's loop-engine label.
-
-    V1 ran a 5-contour activation-function competition; V2 derives the
-    label from projections it already has — `sync_regime` (`regime`)
-    carries the coarse signal, `frequency_regime` (`freq_regime`) +
-    `activity_zone` + `named_state` add the finer within-regime distinction
-    (e.g. active deep-work flow R1_Flow vs idle homeostatic stable
-    B1_Homeostasis — both «FLOW» к sync_regime alone).
-
-      - R2_Stress      — aroused / reactive (PROTECT, short_wave, overload)
-      - B3_Recovery    — winding down (REST / CONFESS, burnout, long+rest)
-      - R1_Flow        — active productive flow (flow state / active zone)
-      - B1_Homeostasis — the default stable attractor
-
-    `named_state_override` lets callers feed an EMA-smoothed `named_state`
-    (Pre-work § projection smoothing) so the dominant loop label inherits
-    the smoothing instead of re-deriving от raw chem each tick.
-
-    Per V3 merger plan Phase 3c + V1 capacity/loop_engine.py
-    (the full activation-function engine — «maybe V4» — is not ported).
-    """
-    ns = named_state_override if named_state_override is not None else named_state(state)
-    zone = activity_zone(state)
-    if (
-        regime == "PROTECT"
-        or freq_regime == "short_wave"
-        or ns == "overload"
-    ):
-        return "R2_Stress"
-    if (
-        regime in ("REST", "CONFESS")
-        or ns == "burnout"
-        or (freq_regime == "long_wave" and zone == "rest")
-    ):
-        return "B3_Recovery"
-    if ns == "flow" or zone in ("active", "intense"):
-        return "R1_Flow"
-    return "B1_Homeostasis"
-
-
-HORIZON_STATES = (
-    "exploration", "execution", "recovery", "integration",
-    "stabilize", "conflict", "protective_freeze",
-)
-
-
-def horizon_state(
-    precision: float,
-    hrv_coherence: float | None = None,
-    freeze_active: bool = False,
-    recent_surprise: float = 0.0,
-    pe_degrading: bool = False,
-    novelty: float | None = None,
-) -> str:
-    """Cognitive-control horizon state — V1's CognitiveState state machine
-    rendered as a pure projection.
-
-    V1's `horizon.py` is a stateful controller (hysteresis + 2-tick
-    debounce); that machinery is controller plumbing, not the readout —
-    V2's continuous substrate damps jitter on its own, so this keeps the
-    entry-threshold logic without the debounce.
-
-    Priority: protective_freeze > stabilize (HRV) > conflict > recovery >
-    precision-driven (exploration / execution / integration).
-
-    Single-resonator reframe (the companion paradigm dropped V1's dual
-    resonator): V1's `conflict` was user↔system chem divergence; V2's is
-    the substrate's own prediction model degrading (`pe_degrading` — recent
-    PE rising above baseline).
-
-    c.6 retirement: V1's `protective_freeze` was driven by Layer 3
-    `StuckPatternDetector`; substrate-paradigm-clean subtractive frame
-    makes attractor structurally hard, Layer 3 retired. `freeze_active`
-    parameter retained для API stability but callers pass False (= state
-    unreachable). Will retire fully когда horizon_state next refactored.
-
-    Per V3 merger plan Phase 3c + V1 substrate/horizon.py.
-    """
-    if freeze_active:
-        return "protective_freeze"
-    if hrv_coherence is not None and hrv_coherence < 0.3:
-        return "stabilize"
-    if pe_degrading:
-        return "conflict"
-    if recent_surprise > 0.3:
-        return "recovery"
-    if precision < 0.4:
-        return "exploration"
-    if precision > 0.7:
-        return "execution"
-    if novelty is not None and novelty < 0.3:
-        return "integration"
-    return "exploration" if precision < 0.5 else "integration"
-
-
-def project(domain: str, state: StateVector, **kwargs) -> dict:
-    """Unified projector — one entry point for a grouped subset of
-    projections.
-
-    V1 had a scattered `project(domain)`; V2 keeps the convenience-grouping
-    but over the co-located `core/projections.py` primitives.
-    `domain` ∈ {named_state, capacity, frequency}. `kwargs` carries the
-    non-state inputs a domain needs (hrv_coherence / hrv_rmssd / ne).
-    Unknown domains return {}.
-    """
-    if domain == "named_state":
-        return {
-            "named_state": named_state(state),
-            "balance": balance(state),
-        }
-    if domain == "capacity":
-        return {
-            "activity_zone": activity_zone(state),
-            "activity_zone_rich": activity_zone_rich(
-                state, kwargs.get("hrv_coherence"),
-            ),
-            "capacity_pressure": capacity_pressure(
-                kwargs.get("posteriors") or {},
-                hrv_coherence=kwargs.get("hrv_coherence"),
-                cognition_pressure=kwargs.get("cognition_pressure", 0.0),
-            ),
-        }
-    if domain == "frequency":
-        ne = float(kwargs.get("ne", state.chem[2]))
-        hrv_coh = kwargs.get("hrv_coherence")
-        hrv_rmssd = kwargs.get("hrv_rmssd")
-        return {
-            "frequency_regime": frequency_regime(hrv_coh, hrv_rmssd, ne),
-            "frequency_proximities": frequency_proximities(
-                hrv_coh, hrv_rmssd, ne,
-            ),
-        }
-    return {}
-
-
 SYNC_REGIMES = ("FLOW", "REST", "PROTECT", "CONFESS")
 
 
-def sync_regime(state: StateVector) -> str:
-    """Per `docs/resonance-model.md` § «Две роли одного резонатора»:
+def sync_regime(
+    state: StateVector,
+    named_state_override: str | None = None,
+) -> str:
+    """UI label — substrate's «role mode» от named_state argmax + activity zone.
+
+    Per `docs/resonance-model.md` § «Две роли одного резонатора»:
 
     | regime  | роль резонатора                                                |
     |---------|----------------------------------------------------------------|
-    | FLOW    | Пассивный резонанс — юзер + система sync, Baddle усиливает волну |
+    | FLOW    | Пассивный резонанс — substrate усиливает волну                 |
     | REST    | Выход из обоих режимов — оба снижают активность                |
-    | PROTECT | Контрволна — Baddle берёт управление, инвертирует юзерский хаос |
-    | CONFESS | Обратная контрволна — Baddle тормозит сам себя, фаза к юзеру    |
+    | PROTECT | Контрволна — substrate берёт управление, инвертирует хаос      |
+    | CONFESS | Обратная контрволна — substrate тормозит сам себя              |
 
-    Classification (pure state projection):
-    - **PROTECT**: overload / burnout named state (substrate's chem signature
-      matches stressed region)
-    - **CONFESS**: apathy named state (low activation + low valence)
-    - **REST**: chem activation low (`rest` zone — chem sum below baseline)
-    - **FLOW**: default (flow / focus / stable / explore / insight)
+    UI label only (Rule 8 exception). Decision-layer reads named_state
+    proximities directly via capacity_policy.get_policy(state). Pass
+    `named_state_override` (e.g., from `_smoothed_named_state()`) to inherit
+    UI hysteresis вместо re-deriving raw на every read.
 
-    c.6 paradigm correction: was gated on `recent_dissonance_count >=
-    dissonance_threshold=3` (magic). Dropped — substrate's anti-attractor
-    is structural (subtractive frame), wave dissonance events feed
-    other channels (`focus_residue.bump_dissonance` + Generator G1
-    `counter_wave`) but не drive sync_regime classification directly.
-    Pure state projection — paradigm-clean.
-
-    Returns one of `SYNC_REGIMES`.
+    Returns one of {"FLOW", "REST", "PROTECT", "CONFESS"}.
     """
-    ns = named_state(state)
+    ns = (
+        named_state_override if named_state_override is not None
+        else named_state(state)
+    )
     if ns in ("overload", "burnout"):
         return "PROTECT"
     if ns == "apathy":
@@ -764,81 +507,6 @@ def _scale_dict(
     return out
 
 
-def engagement_scale(posteriors: dict) -> dict:
-    """Σ precision — Активность ↔ Покой (radar axis C).
-
-    Per planning radar memory: mean posterior confidence across the 5 chem
-    posteriors. High mean = sharp posteriors all around = «engaged» substrate
-    («Активность» pole). Low mean = wide CIs everywhere ≈ V1's
-    flat_precision anchor (depressive-like flatness) («Покой» pole).
-
-    Cold-start posteriors are wide → engagement reads low at first; settles
-    к the personal baseline as evidence accumulates (SuppressionPosterior
-    kernel bank densifies). Pure projection: NO anchor proximity, NO
-    state.chem read.
-    """
-    keys = ("gain", "hyst", "aperture", "plasticity", "damping")
-    confs = [
-        posterior_confidence((posteriors or {}).get(k)) for k in keys
-    ]
-    mean_conf = sum(confs) / max(1, len(confs))
-    # high mean → engaged → left pole → negative position
-    position = 1.0 - 2.0 * mean_conf
-    return _scale_dict(
-        key="engagement",
-        label="Активность ↔ Покой",
-        left={
-            "key": "active", "label": "Активность", "emoji": "⚡",
-            "advice": "Время для отдыха. Снизь нагрузку, дай posteriors остыть.",
-        },
-        right={
-            "key": "calm", "label": "Покой", "emoji": "🌙",
-            "advice": "Можно прибавить engagement — sharp posteriors говорят «ты готов».",
-        },
-        position=position,
-    )
-
-
-def focus_scale(
-    q_factor_value: float,
-    mean_posterior_precision: float | None = None,
-) -> dict:
-    """Q-factor → Фокус ↔ Многомерность (radar axis E).
-
-    Per docs/resonance-model.md § Конус как резонатор: Q = precision ×
-    coherence. High Q = sharp narrow cone = «Фокус» pole. Low Q = wide /
-    blurry = «Многомерность» pole. Pure projection of the already-computed
-    `q_factor` projection.
-
-    `mean_posterior_precision` (optional) — average posterior_confidence
-    across the chem axes (the «priors layer»). If given, surfaces as
-    `trait_position` — the slow «focusing habit» baseline, separable от
-    the instantaneous coherence contribution that makes up the rest of
-    Q. UI renders trait as a faded marker the state-dot orbits.
-    """
-    q = max(0.0, min(1.0, float(q_factor_value)))
-    # high Q → focused → left pole → negative position
-    position = 1.0 - 2.0 * q
-    trait_position: float | None = None
-    if mean_posterior_precision is not None:
-        p = max(0.0, min(1.0, float(mean_posterior_precision)))
-        trait_position = 1.0 - 2.0 * p
-    return _scale_dict(
-        key="focus",
-        label="Фокус ↔ Многомерность",
-        left={
-            "key": "narrow", "label": "Фокус", "emoji": "🔍",
-            "advice": "Полезно расширить взгляд — wide cone catches what's missed.",
-        },
-        right={
-            "key": "wide", "label": "Многомерность", "emoji": "🌈",
-            "advice": "Полезно сузить конус — narrow focus crystallises insight.",
-        },
-        position=position,
-        trait_position=trait_position,
-    )
-
-
 def dmn_tpn_scale(
     origin_window,
     min_samples: int = 60,
@@ -941,38 +609,68 @@ def substrate_pump_depth(plasticity_confidence: float, base: int = 15) -> int:
     return max(max(3, base - 5), min(base + 5, n))
 
 
-def substrate_llm_params(q_factor_value: float) -> dict:
-    """Substrate Q-factor → LLM sampling params — the FULL cone→optics map.
+def substrate_llm_params(q_factor_value: float, state=None) -> dict:
+    """Substrate Q-factor + chem state → LLM sampling params.
 
-    `q_factor` (precision × coherence) is the «острота конуса» — the cone's
-    sharpness. Every sampling axis is a projection of it (§ Unifying principle):
+    Two layers compose:
+    1. **Q-factor (cone optics)** — precision × coherence sharpness, projects
+       к every sampling axis (V1-port #9):
+         APERTURE:
+           temperature = clamp(1 − Q,        [0.1, 1.5])
+           top_p       = clamp(0.5 + 0.5·Q,  [0.7, 0.95])
+         DEPTH:
+           top_k       = MIN + (1−Q)·(MAX−MIN)
+         ROTATION:
+           frequency_penalty = (1−Q)·MAX
+           presence_penalty  = (1−Q)·MAX
 
-      APERTURE (V1-port #9, exact):
-        temperature = clamp(1 − Q,        [0.1, 1.5])
-        top_p       = clamp(0.5 + 0.5·Q,  [0.7, 0.95])
-      DEPTH:
-        top_k       = MIN + (1−Q)·(MAX−MIN)        — sharp→focused, wide→shadows
-      ROTATION (paradigm shift / escape repetition):
-        frequency_penalty = (1−Q)·MAX              — wide cone, anti-recursion
-        presence_penalty  = (1−Q)·MAX              — wide cone, explore new tokens
+    2. **Chem-axis nudges** (Igor 2026-05-28 «не говорить о состоянии,
+       управлять параметрами»). When `state` provided, each chem axis directly
+       shifts sampling distribution без entering prompt content:
+         NE excess (chem[2] > 0.5) — temperature ↑ (surprise spreads sampling),
+                                     top_p ↓ (focus loosens)
+         5HT deficit (chem[1] < 0.5) — temperature ↑ (low confidence widens)
+         ACh excess (chem[3] > 0.5) — freq_penalty ↑ (encoding mode favours
+                                      fresh content, suppresses repetition)
 
-    Sharp narrow cone (high Q — laser, code): low temp, high top_p, small top_k,
-    zero penalties (crystal precision). Wide cone (low Q — brainstorm / DMN, and
-    where the substrate drifts when stuck): high temp, larger top_k, penalties up
-    (rotate the beam, explore the periphery). Used by `LLMGateway.chat` when
-    `LLMConfig.substrate_modulation=True`.
+    Result: substrate's neurochemistry colours response через decoding
+    distribution, не через verbal narration of its state.
+
+    Used by `LLMGateway.chat` when `LLMConfig.substrate_modulation=True`.
+    Legacy callers без state still work (chem nudges skipped).
     """
     p = max(0.0, min(1.0, float(q_factor_value)))
     wide = 1.0 - p  # wide-cone / exploratory factor
     temperature = max(_LLM_TEMP_MIN, min(_LLM_TEMP_MAX, 1.0 - p))
     top_p = max(_LLM_TOP_P_MIN, min(_LLM_TOP_P_MAX, 0.5 + 0.5 * p))
     top_k = int(round(_LLM_TOP_K_MIN + wide * (_LLM_TOP_K_MAX - _LLM_TOP_K_MIN)))
+    freq_penalty = wide * _LLM_FREQ_PENALTY_MAX
+    pres_penalty = wide * _LLM_PRES_PENALTY_MAX
+
+    if state is not None:
+        try:
+            chem = state.chem
+            # NE excess — surprise / arousal directly spreads distribution.
+            ne_excess = max(0.0, float(chem[2]) - 0.5)
+            temperature = min(_LLM_TEMP_MAX, temperature + ne_excess * 0.4)
+            top_p = max(_LLM_TOP_P_MIN, top_p - ne_excess * 0.08)
+            # 5HT deficit — low confidence widens cone.
+            sht_deficit = max(0.0, 0.5 - float(chem[1]))
+            temperature = min(_LLM_TEMP_MAX, temperature + sht_deficit * 0.3)
+            # ACh excess — encoding mode suppresses repetition (fresh content).
+            ach_excess = max(0.0, float(chem[3]) - 0.5)
+            freq_penalty = min(
+                _LLM_FREQ_PENALTY_MAX, freq_penalty + ach_excess * 0.4,
+            )
+        except Exception:
+            pass  # malformed state → fall back к Q-only
+
     return {
         "temperature": round(temperature, 3),
         "top_p": round(top_p, 3),
         "top_k": top_k,
-        "frequency_penalty": round(wide * _LLM_FREQ_PENALTY_MAX, 3),
-        "presence_penalty": round(wide * _LLM_PRES_PENALTY_MAX, 3),
+        "frequency_penalty": round(freq_penalty, 3),
+        "presence_penalty": round(pres_penalty, 3),
     }
 
 
@@ -1119,36 +817,6 @@ def dopamine_serotonin_profile(state) -> dict:
     }
 
 
-def tempo_scale(frequency_prox: dict) -> dict | None:
-    """HRV carrier balance → Стабильный темп ↔ Спайки (radar axis F).
-
-    Composes on `frequency_proximities` (already computed for the frequency
-    regime). `long_wave` = relaxed/tonic carrier; `short_wave` = aroused/
-    phasic. Position = short − long ∈ [−1, +1]: high `long_wave` pulls
-    toward the «Стабильный темп» pole, high `short_wave` toward «Спайки».
-
-    Returns None when there is no HRV signal (`frequency_prox` empty) —
-    the radar render falls back к the placeholder for axis F until a sensor
-    is wired.
-    """
-    if not frequency_prox:
-        return None
-    long_w = float(frequency_prox.get("long_wave", 0.0))
-    short_w = float(frequency_prox.get("short_wave", 0.0))
-    position = short_w - long_w
-    return _scale_dict(
-        key="tempo",
-        label="Стабильный темп ↔ Спайки",
-        left={
-            "key": "tonic", "label": "Стабильный темп", "emoji": "🌀",
-            "advice": "Полезно немного дискретности — короткие спайки активности освежают.",
-        },
-        right={
-            "key": "phasic", "label": "Спайки", "emoji": "⚡",
-            "advice": "Полезно tonic-окно — длинная стабильная фаза для consolidation.",
-        },
-        position=position,
-    )
 
 
 def aperture_radians(

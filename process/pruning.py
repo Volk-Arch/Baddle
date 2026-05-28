@@ -1,15 +1,17 @@
-"""Content-graph pruning + Hebbian confidence decay.
+"""Substrate-balanced graph pruning — relative, не absolute thresholds.
 
-Port of v1/src/memory/consolidation.py (decay_unused_nodes +
-consolidate_content_graph). Substitutes V1 _graph dict + _remove_node
-с V2 ActionGraph + soft-delete (scope='deleted').
+Per Igor 2026-05-27: V1's 100-day half-life + 30-day age + 0.3 confidence
+threshold were calibration constants under biology cosplay, not real biology.
+Real cycle: substrate strengthens used content (confidence climbs via touch
++ replay); unused stays at baseline. Pruning at REM cycle drops nodes that
+weren't touched since the previous REM AND sit below the active distribution's
+median confidence — relative, не magic-threshold-driven.
 
-«Забывание — это фича, не баг». Без decay+prune граф растёт linearly,
-attention diluted by stale candidates.
+No automatic decay (confidence subtraction). Confidence only goes UP from
+use; «fading» is the relative position drop as other nodes climb.
 
 Triggers:
-  - Manual: prune_graph(graph) endpoint
-  - Nightly: process/night_cycle.py wires это в REM cycle
+  - Nightly: REM cycle calls `consolidate_all(graph, previous_rem_ts)`
 """
 
 from __future__ import annotations
@@ -22,35 +24,6 @@ from memory.graph import ActionGraph
 
 log = logging.getLogger(__name__)
 
-
-# ── Tunable thresholds (V1 carry-over, tested at ~100-day half-life) ──
-
-DECAY_PER_RUN = 0.005
-"""Confidence decay per nightly run. V1 calibrated к ~100 days untouched
-hypothesis → prune threshold (0.8 start → 0.3 prune). Safe pair с
-touch boost 0.02: one access per 4 days keeps node alive."""
-
-DECAY_MIN_CONFIDENCE = 0.05
-"""Floor — confidence не опускается ниже. Forgotten nodes держат chance
-re-activation via random encounter, но remain under prune threshold."""
-
-DECAY_GRACE_DAYS = 1.0
-"""Grace period: новые ноды не decay'ятся первые сутки после created/
-last_accessed. Даёт время natural access pattern до начала decay."""
-
-CONTENT_CONFIDENCE_THRESHOLD = 0.3
-"""Below this → prune candidate (if also old + unprotected). Domain
-calibration к ~100-day half-life DECAY_PER_RUN; operational lifecycle
-threshold, не paradigm primitive."""
-
-CONTENT_AGE_DAYS = 30.0
-"""Min age (last_accessed or created) before prune eligible."""
-
-SIGNAL_MAX_AGE_DAYS = 7.0
-"""Signal-event ноды (dispatcher event-log: signal:novelty/recall/...) —
-НЕ семантическая память, ценны только недавние (timeline). Они не в
-DECAYABLE/PROTECTOR, поэтому без отдельной чистки растут безгранично
-(диспетчер коммитит каждый принятый сигнал, до ~10/min). Prune старше окна."""
 
 # V2 type taxonomy → decay/prune behavior
 DECAYABLE_TYPES = frozenset({
@@ -71,10 +44,9 @@ DECAYABLE_TYPES = frozenset({
     "meta_reflection",  # substrate self-reflection (Igor: пусть выцветает)
     "analogy_bridge",   # internal analogical transfer (process/analogy.maybe_bridge)
 })
-"""Nodes that participate in decay/prune — производные мыслительные артефакты
+"""Nodes that participate в decay/prune — производные мыслительные артефакты
 (LLM-generated). User input + goals + tasks + briefings + actions/outcomes/
-facts — sacred (PROTECTOR_TYPES), never decay/prune. Список синхронизирован
-с реальными node_type (audit 2026-05-20 — таблица отставала от переименований)."""
+facts — sacred (PROTECTOR_TYPES), never decay/prune."""
 
 PROTECTOR_TYPES = frozenset({
     "goal",
@@ -97,11 +69,18 @@ PROTECTOR_RELATIONS = frozenset({
 """Relations that, when from a PROTECTOR_TYPES source, shield target."""
 
 
-# ── Age helper ────────────────────────────────────────────────────────────
+# Signal-event log — short retention (UI timeline only), not semantic memory.
+# Kept as а small absolute window because signal nodes don't participate в
+# the relative-confidence cycle (no use, no replay, just timeline ledger).
+# Operational constraint (UI buffer), not paradigm.
+SIGNAL_MAX_AGE_DAYS = 7.0
 
 
-def _age_days(iso_timestamp: str | None) -> Optional[float]:
-    """Days between iso_timestamp and now (UTC). None если не парсится."""
+# ── Helpers ───────────────────────────────────────────────────────────────
+
+
+def _parse_iso(iso_timestamp: str | None) -> Optional[_dt.datetime]:
+    """Parse ISO timestamp к timezone-aware datetime. None если не парсится."""
     if not iso_timestamp:
         return None
     try:
@@ -110,75 +89,17 @@ def _age_days(iso_timestamp: str | None) -> Optional[float]:
         )
         if ts.tzinfo is None:
             ts = ts.replace(tzinfo=_dt.timezone.utc)
-        return (_dt.datetime.now(_dt.timezone.utc) - ts).total_seconds() / 86400.0
+        return ts
     except Exception:
         return None
 
 
-# ── Hebbian decay ─────────────────────────────────────────────────────────
-
-
-def decay_unused_nodes(
-    graph: ActionGraph,
-    decay_per_run: float = DECAY_PER_RUN,
-    min_confidence: float = DECAY_MIN_CONFIDENCE,
-    grace_days: float = DECAY_GRACE_DAYS,
-    decayable_types: frozenset[str] = DECAYABLE_TYPES,
-    dry_run: bool = False,
-) -> dict:
-    """Decay confidence у DECAYABLE_TYPES nodes без recent access.
-
-    Hebbian-правило: touch() boosts confidence (см. ActionGraph.touch).
-    Без touch — slow decay. Свежие nodes (age < grace_days) untouched.
-    Floor at min_confidence — даже забытые сохраняют chance re-activation.
-
-    Returns:
-        {decayed: int, indices: list[int], min_confidence_after: float,
-         decay_per_run: float, grace_days: float, dry_run: bool}
-    """
-    decayed_count = 0
-    decayed_indices: list[int] = []
-    min_after = 1.0
-
-    for node in graph.nodes:
-        if node.scope == "deleted":
-            continue
-        if node.type not in decayable_types:
-            continue
-        age = _age_days(node.last_accessed or node.created_at)
-        if age is None or age < grace_days:
-            continue
-        if node.confidence <= min_confidence:
-            continue
-
-        new_conf = max(min_confidence, round(node.confidence - decay_per_run, 3))
-        if new_conf >= node.confidence:
-            continue
-
-        if not dry_run:
-            node.confidence = new_conf
-        decayed_count += 1
-        decayed_indices.append(node.id)
-        if new_conf < min_after:
-            min_after = new_conf
-
-    if decayed_count and not dry_run:
-        log.info(
-            "[pruning] decay applied to %d nodes (-%.3f each, min %.3f)",
-            decayed_count, decay_per_run, min_after,
-        )
-
-    return {
-        "decayed": decayed_count,
-        "indices": decayed_indices[:50],
-        "min_confidence_after": min_after if decayed_count else 0.0,
-        "decay_per_run": decay_per_run,
-        "grace_days": grace_days,
-        "dry_run": dry_run,
-    }
-
-
-# ── Content-graph prune ───────────────────────────────────────────────────
+def _age_days(iso_timestamp: str | None) -> Optional[float]:
+    """Days between iso_timestamp and now (UTC). None если не парсится."""
+    ts = _parse_iso(iso_timestamp)
+    if ts is None:
+        return None
+    return (_dt.datetime.now(_dt.timezone.utc) - ts).total_seconds() / 86400.0
 
 
 def _collect_protected_targets(graph: ActionGraph) -> set[int]:
@@ -197,46 +118,83 @@ def _collect_protected_targets(graph: ActionGraph) -> set[int]:
     return protected
 
 
+# ── Relative prune — substrate-balanced cycle ─────────────────────────────
+
+
+CIRCADIAN_HOURS: float = 24.0
+"""REM cycle period (biological circadian). Pruning window — nodes not
+touched в last CIRCADIAN_HOURS counted as «didn't survive this cycle».
+Hours, not days; substrate's natural rhythm, не magic constant."""
+
+
 def consolidate_content_graph(
     graph: ActionGraph,
-    confidence_threshold: float = CONTENT_CONFIDENCE_THRESHOLD,
-    age_days: float = CONTENT_AGE_DAYS,
+    cycle_hours: float = CIRCADIAN_HOURS,
     decayable_types: frozenset[str] = DECAYABLE_TYPES,
     dry_run: bool = False,
 ) -> dict:
-    """Soft-delete weak DECAYABLE nodes that:
-      - confidence < confidence_threshold
-      - last_accessed (or created) older than age_days
-      - NOT protected by edge from PROTECTOR_TYPES (см. PROTECTOR_RELATIONS)
+    """Soft-delete decayable nodes that:
+      - NOT touched in last `cycle_hours` (last_accessed older than cutoff)
+      - AND below the active distribution's median `replay_touches`
+      - AND not protected by edge from PROTECTOR_TYPES
 
-    Soft-delete = scope='deleted' (V2 convention), preserves edge integrity.
+    «Substrate-balanced» — relative thresholds от own distribution (median),
+    not magic-calibrated constants. Cycle window IS the biological circadian
+    period (24h, matches REM_COOLDOWN_HOURS); each REM, untouched-below-
+    median fade out; recently-used ones survive.
+
+    `replay_touches` IS the usage signal — incremented by `wave_replay`
+    consolidation when REM matches a snap к the node. Substrate's lived
+    data, не arbitrary `+0.02` confidence boost (Igor 2026-05-27).
+    `confidence` field is Bayes-only (hypothesis/evidence updates).
 
     Returns:
         {removed: int, candidates: list[int], total_before: int,
-         total_active_after: int, dry_run: bool}
+         total_active_after: int, median_touches: float, dry_run: bool}
     """
     total_before = sum(1 for n in graph.nodes if n.scope != "deleted")
     if total_before == 0:
         return {
             "removed": 0, "candidates": [],
             "total_before": 0, "total_active_after": 0,
-            "dry_run": dry_run,
+            "median_touches": 0.0, "dry_run": dry_run,
         }
 
+    cutoff = (
+        _dt.datetime.now(_dt.timezone.utc)
+        - _dt.timedelta(hours=float(cycle_hours))
+    )
     protected = _collect_protected_targets(graph)
 
-    candidates: list[int] = []
+    # Active decayable distribution — replay_touches counts that participate
+    # в the relative comparison.
+    active: list = []
     for node in graph.nodes:
         if node.scope == "deleted":
             continue
         if node.type not in decayable_types:
             continue
-        if node.confidence >= confidence_threshold:
-            continue
         if node.id in protected:
             continue
-        age = _age_days(node.last_accessed or node.created_at)
-        if age is None or age < age_days:
+        active.append(node)
+
+    if not active:
+        return {
+            "removed": 0, "candidates": [],
+            "total_before": total_before, "total_active_after": total_before,
+            "median_touches": 0.0, "dry_run": dry_run,
+        }
+
+    touches = sorted(int(n.replay_touches) for n in active)
+    median = touches[len(touches) // 2]
+
+    candidates: list[int] = []
+    for node in active:
+        if int(node.replay_touches) >= median:
+            continue
+        ts = _parse_iso(node.last_accessed or node.created_at)
+        if ts is None or ts >= cutoff:
+            # Touched within current circadian cycle → survived
             continue
         candidates.append(node.id)
 
@@ -246,6 +204,7 @@ def consolidate_content_graph(
             "candidates": candidates,
             "total_before": total_before,
             "total_active_after": total_before,
+            "median_touches": float(median),
             "dry_run": True,
         }
 
@@ -255,8 +214,9 @@ def consolidate_content_graph(
     total_active_after = sum(1 for n in graph.nodes if n.scope != "deleted")
     if candidates:
         log.info(
-            "[pruning] content pruned %d nodes (%d active before → %d after)",
-            len(candidates), total_before, total_active_after,
+            "[pruning] relative prune dropped %d nodes (median_touches=%.1f; "
+            "%d active before → %d after)",
+            len(candidates), median, total_before, total_active_after,
         )
 
     return {
@@ -264,6 +224,7 @@ def consolidate_content_graph(
         "candidates": candidates,
         "total_before": total_before,
         "total_active_after": total_active_after,
+        "median_touches": float(median),
         "dry_run": False,
     }
 
@@ -278,9 +239,9 @@ def prune_signal_nodes(
 ) -> dict:
     """Soft-delete signal-event nodes (type='signal') older than max_age_days.
 
-    Event-log, не контент: короткий retention, без confidence/protection
-    проверок (они не decayable и не protected, иначе копились бы вечно).
-    Recent сигналы остаются для timeline; старше окна — архивируются.
+    Event-log (timeline ledger), не контент: short retention without
+    confidence/protection checks. Recent signals stay для timeline; older
+    archived. Operational UI constraint, not paradigm primitive.
     """
     candidates: list[int] = []
     for node in graph.nodes:
@@ -312,31 +273,12 @@ def prune_signal_nodes(
 
 def consolidate_all(
     graph: ActionGraph,
-    decay_per_run: float = DECAY_PER_RUN,
-    decay_min_confidence: float = DECAY_MIN_CONFIDENCE,
-    decay_grace_days: float = DECAY_GRACE_DAYS,
-    confidence_threshold: float = CONTENT_CONFIDENCE_THRESHOLD,
-    age_days: float = CONTENT_AGE_DAYS,
+    cycle_hours: float = CIRCADIAN_HOURS,
     dry_run: bool = False,
 ) -> dict:
-    """Sequential: (1) decay → (2) prune. Order matters — decay drops
-    weakly-used nodes под threshold, then prune archives them.
-
-    Returns: {"decay": <decay_result>, "prune": <prune_result>}.
-    """
-    decay = decay_unused_nodes(
-        graph,
-        decay_per_run=decay_per_run,
-        min_confidence=decay_min_confidence,
-        grace_days=decay_grace_days,
-        dry_run=dry_run,
-    )
+    """REM-cycle pruning step. Relative prune + signal-log cleanup."""
     prune = consolidate_content_graph(
-        graph,
-        confidence_threshold=confidence_threshold,
-        age_days=age_days,
-        dry_run=dry_run,
+        graph, cycle_hours=cycle_hours, dry_run=dry_run,
     )
-    # Signal-event log — отдельная короткая чистка (не decayable/protected).
     signals = prune_signal_nodes(graph, dry_run=dry_run)
-    return {"decay": decay, "prune": prune, "signals": signals, "dry_run": dry_run}
+    return {"prune": prune, "signals": signals, "dry_run": dry_run}

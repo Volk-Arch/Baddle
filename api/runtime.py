@@ -24,16 +24,9 @@ from core.char_encoder import CharEncoder
 from core.diffusion_dynamics import total_inhibition
 from core.main_loop import MainLoop
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
-from core.precision_map import (
-    FOUR_F_KEYS, SIGNATURE_KEYS, precision_proximities, precision_scales,
-    renormalised_subset,
-)
 from core.projections import (
-    activity_zone, activity_zone_rich, aperture_radians, balance,
-    capacity_pressure, dmn_tpn_scale, engagement_scale,
-    focus_scale, frequency_proximities, frequency_regime, horizon_state,
-    named_state, named_state_proximities, posterior_confidence, project,
-    q_factor, sync_regime, tempo_scale,
+    balance, capacity_pressure, named_state,
+    named_state_proximities, posterior_confidence, q_factor,
 )
 from core.soul import Substrate
 from core.state_metrics import HrvSurpriseTracker
@@ -45,7 +38,7 @@ from process.counter_wave import CounterWaveLayer
 from process.dispatcher import (
     Dispatcher, Signal, _WAVE_EVENT_URGENCY, signal_from_wave_event,
 )
-from process.curiosity import CuriosityState, should_explore
+from process.curiosity import CuriosityState
 from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.book_ingest import ingest_text as _ingest_text_fn
@@ -91,7 +84,45 @@ def _default_llm_config() -> LLMConfig:
 # или explicit Runtime(data_path=).
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_DATA_PATH = _REPO_ROOT / "data" / "v2" / "baddle.json"
+# Runtime config — LLM + embedder settings persisted separately от substrate
+# bundle. Config = app settings (which model, which embedder, api_url/key),
+# bundle = substrate's lived state (waves, graph, memory). Distinct domains
+# с distinct lifecycles (config rarely changes, bundle every save_interval).
+# Precedence at boot: ENV var > config file > built-in default.
+_RUNTIME_CONFIG_PATH = _REPO_ROOT / "data" / "v2" / "runtime_config.json"
 BUNDLE_VERSION = "baddle-v2.0"
+
+
+def _load_runtime_config_file() -> dict | None:
+    """Read persisted runtime config от _RUNTIME_CONFIG_PATH.
+
+    Returns the parsed dict, или None если file missing / corrupt / wrong shape.
+    """
+    if not _RUNTIME_CONFIG_PATH.exists():
+        return None
+    try:
+        with _RUNTIME_CONFIG_PATH.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _save_runtime_config_file(data: dict) -> bool:
+    """Atomic JSON write of `data` к _RUNTIME_CONFIG_PATH (tmp + os.replace)."""
+    try:
+        _RUNTIME_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(data, ensure_ascii=False, indent=2)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8",
+            dir=_RUNTIME_CONFIG_PATH.parent, delete=False, suffix=".tmp",
+        ) as tmp:
+            tmp.write(payload)
+            tmp_path = tmp.name
+        os.replace(tmp_path, _RUNTIME_CONFIG_PATH)
+        return True
+    except Exception:
+        return False
 
 # Emitted-event kinds that fold into the daily cold tier (event_compressor) so
 # the own-week overlay has per-day "what baddle lived" counts. The rest of
@@ -181,9 +212,6 @@ class Runtime:
         # resolves its OWN goals. Walks graph nodes; internal cooldowns make
         # the actual set rare, so every ~600 ticks (~2min @ 5Hz) is plenty.
         self._self_goal_check_every_n_ticks = 600
-        # Mood-recovery cooldown counter (process/mood_recovery.py).
-        # Transient; не persisted.
-        self._last_mood_recovery_tick: int = -10**9
         # Welcome-back delta detector (Chunk 10c) — wall-clock ts of last
         # user-initiated activity (chat / activity router). Build_state_prefix
         # surfaces «absence delta» когда gap ≥ 6h. Persisted.
@@ -198,6 +226,26 @@ class Runtime:
         # drift) — self-extinguishing, no threshold / cooldown / fixed delta.
         # `_cortical_tone_coh_ema` defines dR (drift vs the field's own recent mean).
         self._live_typing_active: bool = False
+        # User-input recency for cortical-tone gate. Three modalities now
+        # gated в parity (Igor 2026-05-28): typing (via `_live_typing_active`),
+        # mic audio (via `_last_audio_ts`), and HRV/RR sensor input (via
+        # `loop._last_rr_inject_ts`). Без any of these, cortex's intrinsic
+        # STDP+recurrent noise (probe: idle dR ~0.08) would drag body K.
+        self._last_audio_ts: float = -float("inf")
+        self._audio_active_window_s: float = 1.0
+        self._rr_active_window_s: float = 2.0  # HRV slower than audio/typing
+        # Prospective outcome RPE — substrate predicts outcomes based on
+        # action_log entries с similar phase signature. When aggregate
+        # prospective_rpe drops below substrate's rolling expectation
+        # (negative outlier vs mean) AND below absolute floor, LC fires
+        # с source="prospective". Substrate genuinely recognizes «this
+        # config tends к bad outcomes» BEFORE acting — closes the loop
+        # event→consequence vector → future feedback (Igor 2026-05-28).
+        self._prospective_rpe_history: list[float] = []
+        self._prospective_rpe_history_cap: int = 100
+        self._prospective_check_interval_ticks: int = 50  # ~10s @ 5Hz
+        self._PROSPECTIVE_MIN_SAMPLES: int = 10
+        self.prospective_rpe_ne_gain: float = 0.4
         self._cortical_tone_coh_ema: float = 0.0
         self._cortical_tone_ema_rate: float = 0.15   # EMA rate for the drift baseline
         self._cortical_tone_k_gain: float = 0.1      # structural coupling gain (∝ dR)
@@ -280,13 +328,10 @@ class Runtime:
         # «Два контура мышления». System 1 = automatic wave events; System 2
         # = LLM probes. Surfaced для UI cost-awareness + LLM budget gating.
         self.cognition_load = CognitionLoad()
-        # R-C sync_regime tracker (resonance-model.md § «Две роли одного
-        # резонатора»). FLOW / REST / PROTECT / CONFESS — derived от
-        # substrate state + recent dissonance count. Transition events
-        # emitted через SSE.
-        self._last_sync_regime: str = "FLOW"
-        self._last_sync_regime_change_ts: float = 0.0
-        self._recent_regime_changes: deque[dict] = deque(maxlen=20)
+        # sync_regime label теперь computed live от smoothed named_state —
+        # see Runtime._current_sync_regime. No cached attrs / SSE watcher;
+        # change-strip в UI detects transitions через polling. UI label only
+        # (decision-layer reads named_state_proximities directly).
         # Pre-work § projection smoothing (docs/diffusion-paradigm.md).
         # Transient EMA buffers + sync_regime hysteresis counter. Kill
         # bucket-boundary flicker без changing substrate dynamics.
@@ -295,16 +340,17 @@ class Runtime:
         self._last_smoothed_named_state: Optional[str] = None
         self._named_state_pending: Optional[str] = None
         self._named_state_pending_ticks: int = 0
-        # Loop engine state (V1 port — 4-loop competitive activation).
-        from process.loop_engine import make_calibrations
-        self._loop_calibrations = make_calibrations()
-        self._loop_activations: dict[str, float] = {}
-        self._prev_loop_activations: Optional[dict[str, float]] = None
-        self._prev_loop_sync_err: Optional[float] = None
+        # Loop engine deleted 2026-05-27 — 4-class classifier (R1_Flow/
+        # R2_Stress/B1_Homeostasis/B3_Recovery) duplicated named_state's
+        # job. Tool affinity + llm posture теперь blend по named_state
+        # proximities (continuous Mode Blender).
         self._capacity_pressure_ema: dict[str, float] = {}
-        self._sync_regime_pending: Optional[str] = None
-        self._sync_regime_pending_ticks: int = 0
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
+        # Apply persisted runtime config (LLM URL/key/model + embedder choice
+        # + assertiveness) от prior /api/config POSTs. Env-var still wins, so
+        # dev override через BADDLE_* env stays effective for single runs.
+        if llm_config is None:    # explicit llm_config arg = test path, skip
+            self._apply_runtime_config_file()
         self.loop = MainLoop(
             substrate=self.substrate,
             sensor_stream=self.sensor_stream,
@@ -328,29 +374,53 @@ class Runtime:
         # Curiosity — unified explore drive (replaces DMN).
         # Single signal blending posterior variance + idle + PE plateau.
         self.curiosity = CuriosityState()
-        self.curiosity_threshold: float = 0.6
-        self.curiosity_cooldown_seconds: float = 120.0
-        # G4 wave-event-triggered probe: separate cooldown от DMN idle probe
+        # G4 System-1 → System-2 bridge: wave-event-triggered LLM probe.
+        # Wave dissonance = substrate's resonator detected pattern collapse;
+        # LLM probe investigates. Event-driven (separate cycle от chem-urge
+        # drives); own cooldown rate-limits bridge firings.
         self._last_wave_probe_ts: float = -float("inf")
         self.wave_probe_urgency_threshold: float = 0.75
         self.wave_probe_cooldown_seconds: float = 90.0
         # Idea-pool autonomous cultivation (candidate J full mode) — picks
-        # one pending pool seed during idle ticks, cultivates it через
-        # hybrid_think. Slow cadence: ideas develop better без burst-firing.
-        self._last_idea_cultivation_ts: float = -float("inf")
-        self.idea_cultivation_cooldown_seconds: float = 600.0   # 10 min
+        # one pending pool seed during idle ticks. Cadence managed by chem-
+        # urge dispatch (process.autonomic), not magic cooldown.
         self.idea_cultivation_max_iter: int = 20
         # Wave-driven graph development — substrate's current phase signature
-        # → find_resonant → pump_node elaborates resonant past content.
-        # Closes autonomous «associative thought» loop. Slow cadence так substrate
-        # doesn't burst-elaborate same hot region.
-        self._last_wave_search_ts: float = -float("inf")
-        self.wave_search_cooldown_seconds: float = 300.0    # 5 min
-        self.wave_search_idle_threshold_seconds: float = 30.0  # let user finish
+        # → find_resonant → pump_node elaborates resonant past content. Idle
+        # threshold lets user finish typing before substrate yanks attention.
+        self.wave_search_idle_threshold_seconds: float = 30.0
         # Divergence-stuck → converge_K (symmetric to the G8 novelty noise).
         self._last_converge_ts: float = -float("inf")
         self.converge_cooldown_seconds: float = 120.0
         self.converge_K_gain: float = 0.11   # structural: converge_K = gain · severity
+        # Dialog-level RPE feedback loop. Substrate's last response IS a
+        # prediction of what the user continues with; their actual next message
+        # = ground truth. RPE = circular_similarity(now_user, last_response).
+        # Drives (a) 5HT chem-axis perturbation (substrate's confidence-in-
+        # model — own relaxation gives EMA semantics) and (b) LTP/LTD on the
+        # last wave_walk chain's snapshots (used memories strengthen when they
+        # anticipated user well, fade when missed). Closes active inference
+        # at the conversation scale (per-message already closed by
+        # _input_expectation).
+        import numpy as _np_init
+        self._last_response_phases: "_np_init.ndarray | None" = None
+        self._last_chain_snap_refs: list = []
+        # Structural gains anchored к chem perturbation scale (sigma_amp ≈ 0.02
+        # baseline; 0.05 ~2.5× — felt feedback, не overwhelming). LTP gain
+        # equals replay_boost (phase_memory.retrieve), so RPE-driven feedback
+        # is comparable к recall-driven LTP. NE gain anchors hub-волна
+        # response: large RPE → bigger NE bump → louder hub forcing.
+        self.dialog_rpe_5ht_gain: float = 0.05
+        self.dialog_rpe_ltp_gain: float = 0.1
+        self.dialog_rpe_ne_gain: float = 0.3
+        self.task_rpe_ne_gain: float = 0.5
+        # F5 (audit 2026-05-28) — dialog RPE prediction expires after this
+        # window; comparing against a response from many minutes ago skews
+        # 5HT/NE with stale signal. 5 минут — reasonable «one chat session»
+        # window: short retries close в window, long pauses drop the stale
+        # reference.
+        self._last_response_ts: float = -float("inf")
+        self._dialog_rpe_max_age_s: float = 300.0
         # Provenance — who triggered the most recent substrate state change
         # (chat/sensor/autonomous/feedback/decay). Reset к "decay" если no
         # input для long period.
@@ -411,11 +481,6 @@ class Runtime:
         # Circular mean of cortical_resonator.phases per tick; PLV пары
         # breath↔cortical / hr↔cortical / breath↔hr computed в snapshot.
         self._cortical_mean_phase_buffer: deque = deque(maxlen=_BODY_BUF)
-        # Posterior history — sparse sampling for convergence trail viz.
-        # Every N ticks → snapshot {ts, axis: {mean, variance, evidence}}.
-        # maxlen 300 × every 20 ticks @5Hz = ~20 min visible window.
-        self._posterior_history: deque[dict] = deque(maxlen=300)
-        self._posterior_sample_every_n_ticks: int = 20
         # V1-style streaming: words flow через adapter, advanced via
         # consume_streaming() — lightweight (no Langevin/DMN/LLM). Background
         # auto-tick polls consume_streaming periodically.
@@ -438,33 +503,28 @@ class Runtime:
         self._cortical_channels: _np_init.ndarray = _np_init.zeros(
             self.substrate.cortical_resonator.n_channels,
         )
-        # Per-modality adapter producing N=8 phases для text input slot (0-7).
-        # Distinct от streaming_adapter которое driving body[3].
-        from adapters.phase_text import PhaseTextAdapter
-        self._cortical_text_adapter = PhaseTextAdapter(
-            n_phases=8, projection_seed=42,
-        )
-        # Live continuous-input adapter — the CHAR encoder (not ST) feeds the text
-        # slot [0,8) AS the user types (transient, no phase_memory). Separate
-        # instance sized to the char output_dim so it doesn't thrash the ST
-        # adapter's projection (encode_embedding rebuilds on dim mismatch). See
-        # feed_live_text + the char-encoder/continuous-input synergy.
-        self._cortical_char_adapter = PhaseTextAdapter(
-            n_phases=8, projection_seed=42, embed_dim=self.char_encoder.output_dim,
-        )
-        # Audio prosody adapter — fills slot [11, 19). Caller invokes
-        # Runtime.feed_audio(waveform) к update audio channels.
-        from adapters.phase_audio import AudioPhaseAdapter
-        self._cortical_audio_adapter = AudioPhaseAdapter(n_phases=8)
-        # Slot allocation (V1 layout):
-        # [0, 8)   text
-        # [8, 11)  HRV (currently routed via Path A → body[3]; slots reserved)
-        # [11, 19) audio prosody (Phase D wires AudioPhaseAdapter)
-        # [19, 24) reserved (future video)
-        # [24, 27) time channels (circadian/ultradian/infradian) — auto-filled
-        self.CORTICAL_TEXT_SLOTS = (0, 8)
-        self.CORTICAL_HRV_SLOTS = (8, 11)
-        self.CORTICAL_AUDIO_SLOTS = (11, 19)
+        # Phonemic input — text and audio share ONE function into the cortical
+        # input. Text → IPA → pseudo-audio → cochlear → 21-d phases; microphone
+        # waveform → SAME cochlear → 21-d phases. Substrate doesn't distinguish
+        # source. Replaces the V1-era split text(8)/audio(8) projection slots —
+        # embedder-projection lost 99% of the information and audio/text lived
+        # in different geometries. See docs/encoders-pipeline.md.
+        # Episodic text path (PhaseTextAdapter(64) → phase_memory + felt_stamp)
+        # is unaffected — that runs from process/chat.py + process/llm_gateway.py
+        # against the embedder directly, not through the cortical input slots.
+        from adapters.phase_text_phonemic import PhoneticTextAdapter, PHONEMIC_DIM
+        from adapters.phase_cochlear import CochlearPhaseAdapter
+        from adapters.phase_rag import RAG_DIM
+        self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)
+        self._cortical_audio_adapter = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
+        # Slot allocation (input channels [0, n_input_channels)):
+        # [0, 21)   phonemic — text-as-audio + microphone share these (cochlear)
+        # [21, 24)  body broadcast — body[3] (breath/hr/typing) → cortex
+        # [24, 28)  RAG — top-K graph retrieval node phases (stable hash)
+        # [28, 31)  time (circadian/ultradian/infradian) — auto-filled каждый tick
+        self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)
+        self.CORTICAL_BODY_SLOTS = (PHONEMIC_DIM, PHONEMIC_DIM + 3)
+        self.CORTICAL_RAG_SLOTS = (PHONEMIC_DIM + 3, PHONEMIC_DIM + 3 + RAG_DIM)
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic
@@ -495,12 +555,9 @@ class Runtime:
         self._spontaneous_check_interval_ticks: int = 10  # check каждые ~2s at 5Hz
         # Time-keyed rhythmic «déjà vu» recall — parallel к spontaneous но
         # probes via TimeWaves circadian/weekly carriers, surfaces graph
-        # nodes от similar past time-of-day. Slower cadence + idle gate.
-        self._last_time_recall_ts: float = -float("inf")
+        # nodes от similar past time-of-day. Fires via autonomic urge
+        # dispatch (see process.autonomic).
         self._time_recall_last_node_id: int | None = None
-        self._time_recall_check_interval_ticks: int = 150   # ~30s @ 5Hz
-        self.time_recall_cooldown_seconds: float = 600.0    # 10 min between
-        self.time_recall_idle_threshold_seconds: float = 60.0  # only at rest
 
         # Register WaveBridge sources — phase_memory snapshots + graph nodes
         # с phases_at_creation tag. Universal cross-subsystem coherence query.
@@ -628,6 +685,7 @@ class Runtime:
         self.substrate.timewaves = new_substrate.timewaves
         self.substrate.phase_memory = new_substrate.phase_memory
         self.substrate.cortical_resonator = new_substrate.cortical_resonator
+        self.substrate.locus_coeruleus = new_substrate.locus_coeruleus
         # Restore graph nodes/edges into existing instance
         self.graph.nodes = new_graph.nodes
         self.graph.edges = new_graph.edges
@@ -742,7 +800,6 @@ class Runtime:
         self._active_sessions.clear()
         self._tick_history.clear()
         self._origin_window.clear()
-        self._posterior_history.clear()
         self._body_buffer.clear()
         self._chem_trajectory.clear()
         self._drive_history.clear()
@@ -758,23 +815,12 @@ class Runtime:
         # System 1/2 cognition load — drop event history
         self.cognition_load.reset()
         # R-C sync_regime tracker reset
-        self._last_sync_regime = "FLOW"
-        self._last_sync_regime_change_ts = 0.0
-        self._recent_regime_changes.clear()
         # Projection smoothing buffers — empty restarts from raw observation
         self._named_state_prox_ema = {}
         self._last_smoothed_named_state = None
         self._named_state_pending = None
         self._named_state_pending_ticks = 0
-        # Loop engine state (V1 port) reset
-        from process.loop_engine import make_calibrations
-        self._loop_calibrations = make_calibrations()
-        self._loop_activations = {}
-        self._prev_loop_activations = None
-        self._prev_loop_sync_err = None
         self._capacity_pressure_ema = {}
-        self._sync_regime_pending = None
-        self._sync_regime_pending_ticks = 0
         return {"ok": True}
 
     def persistence_status(self) -> dict[str, Any]:
@@ -810,6 +856,294 @@ class Runtime:
         from api.daemons import stop_auto_save
         stop_auto_save(self)
 
+    # ── Runtime config persistence (LLM + embedder + assertiveness) ──────
+
+    def _runtime_config_snapshot(self) -> dict:
+        """Current LLM + embedder state → serializable dict (app settings only).
+
+        Substrate state (assertiveness, etc.) lives в the bundle через
+        Substrate.to_dict — not duplicated here, чтобы избежать конфликта
+        bundle ↔ runtime_config при разном содержимом.
+        """
+        from adapters.text import APIEmbedder, CharTextEncoder
+        return {
+            "llm": {
+                "api_url": self.llm_gateway.config.api_url,
+                "api_key": self.llm_gateway.config.api_key,
+                "model": self.llm_gateway.config.model,
+                "max_tokens": int(self.llm_gateway.config.max_tokens),
+            },
+            "embedder": {
+                "backend": (
+                    "char" if isinstance(self.text_encoder, CharTextEncoder)
+                    else "api" if isinstance(self.text_encoder, APIEmbedder)
+                    else "st"
+                ),
+                "model": getattr(self.text_encoder, "model_name", ""),
+            },
+        }
+
+    def persist_runtime_config(self) -> bool:
+        """Snapshot + atomic write к _RUNTIME_CONFIG_PATH. Called after
+        /api/config POST so the chosen LLM/embedder survives the next restart.
+        Returns True on success."""
+        return _save_runtime_config_file(self._runtime_config_snapshot())
+
+    def _apply_runtime_config_file(self) -> None:
+        """Override defaults с values от _RUNTIME_CONFIG_PATH.
+
+        Precedence: config-file > env-var > built-in default. Env-vars are
+        launch-time initial defaults (e.g. baddle-v2-preview launch.json sets
+        BADDLE_TEXT_ENCODER=api); the file is what the user chose through
+        /api/config и хочет видеть после рестарта. Missing / corrupt file
+        silently skipped — env defaults stay.
+        """
+        cfg = _load_runtime_config_file()
+        if cfg is None:
+            return
+
+        llm = cfg.get("llm") or {}
+        if isinstance(llm, dict):
+            if "api_url" in llm:
+                self.llm_gateway.config.api_url = str(llm["api_url"])
+            if "api_key" in llm:
+                self.llm_gateway.config.api_key = str(llm["api_key"])
+            if "model" in llm:
+                self.llm_gateway.config.model = str(llm["model"])
+            if "max_tokens" in llm:
+                try:
+                    self.llm_gateway.config.max_tokens = max(
+                        256, min(32000, int(llm["max_tokens"])),
+                    )
+                except (TypeError, ValueError):
+                    pass
+
+        emb = cfg.get("embedder") or {}
+        if isinstance(emb, dict):
+            backend = str(emb.get("backend", "")).strip().lower()
+            model = str(emb.get("model", "")).strip()
+            try:
+                if backend == "char":
+                    from adapters.text import CharTextEncoder
+                    self.text_encoder = CharTextEncoder(self.char_encoder)
+                elif backend == "api" and model:
+                    from adapters.text import APIEmbedder
+                    self.text_encoder = APIEmbedder(
+                        api_url=self.llm_gateway.config.api_url,
+                        model=model,
+                        api_key=self.llm_gateway.config.api_key,
+                    )
+                elif backend == "st" and model:
+                    from adapters.text import TextEncoder
+                    self.text_encoder = TextEncoder(model_name=model)
+                # backend == "st" без model → env-default ST уже стоит
+            except Exception:
+                # Config-file назвал недоступный embedder — env-default stays.
+                pass
+
+
+    def _ingest_autonomic_to_wave(
+        self, new_node_ids: list[int] | None, source: str,
+    ) -> None:
+        """Substrate's autonomic outputs (scout_seed / pump_thought) enter the
+        hippocampal store too, not just neocortex. The same way an idea you
+        just had в the shower can later resurface as «помню, я думал об этом»
+        from felt-context resonance, не only as semantic recall.
+
+        Bridges old «scout writes к graph but never к phase_memory» gap so
+        the substrate's autonomic thinking has lasting felt trace.
+        Best-effort; never breaks the caller's tick chain.
+        """
+        if not new_node_ids:
+            return
+        try:
+            from process.chat import ingest_text_to_wave
+        except Exception:
+            return
+        for nid in new_node_ids:
+            try:
+                node = self.graph.get_node(int(nid))
+            except Exception:
+                continue
+            if node is None or not getattr(node, "text", None):
+                continue
+            try:
+                ingest_text_to_wave(self, str(node.text), source=source)
+            except Exception:
+                continue
+
+    # ── Dialog-level RPE feedback loop ────────────────────────────────────
+
+    def _dialog_resonance_adapter(self):
+        """Cached PhaseTextAdapter (64-d) для both ends of the dialog RPE
+        loop — encode substrate's last response + the user's current input
+        в the same projection space as stored text-bound phase_memory."""
+        adapter = getattr(self, "_resonance_text_adapter", None)
+        if adapter is None:
+            from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
+            adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
+            self._resonance_text_adapter = adapter
+        return adapter
+
+    def _compute_dialog_rpe(self, current_text: str) -> "float | None":
+        """RPE = circular_similarity(current_user_phases, last_response_phases)
+        ∈ [0, 1]. Returns None если no prior response (first turn — nothing
+        к predict against) OR last prediction stale (F5 audit gate —
+        comparing against a response from minutes ago skews 5HT/NE)."""
+        import numpy as _np
+        import time as _t
+        from core.phase_memory import circular_similarity
+        if self._last_response_phases is None:
+            return None
+        # F5 — age gate. After `_dialog_rpe_max_age_s` seconds without a
+        # follow-up, treat the prediction as expired (no fresh prediction
+        # → no RPE). Substrate quiet rather than chasing skewed signal.
+        if (
+            _t.time() - float(self._last_response_ts)
+            > float(self._dialog_rpe_max_age_s)
+        ):
+            return None
+        if not (current_text and current_text.strip()):
+            return None
+        try:
+            cur = self._dialog_resonance_adapter().encode(
+                current_text, self.text_encoder,
+            )
+            cur = _np.asarray(cur, dtype=float) % (2 * _np.pi)
+        except Exception:
+            return None
+        if cur.shape != self._last_response_phases.shape:
+            return None
+        return float(circular_similarity(cur, self._last_response_phases))
+
+    def _apply_dialog_feedback(self, rpe: "float | None") -> None:
+        """Push dialog RPE через three channels:
+        (a) chem[1] (5HT axis) — confidence-in-model; substrate's own
+            relaxation к baseline integrates the EMA. Pos RPE → 5HT up;
+            neg → down. Anchored к neutral ≈ 0.5 (circ_sim midpoint).
+        (b) LTP/LTD на phase_memory snaps used в the last wave_walk chain —
+            weights drift by `gain · centered_rpe`. Positive: anticipated-
+            well snaps strengthen, survive eviction longer. Negative: missed
+            snaps fade. Prune emerges from this без separate mechanism.
+        (c) NE (chem[2]) → LocusCoeruleus hub-волна. Surprise magnitude
+            |delta| bumps NE; hub forcing (slow pacemaker) emerges в next
+            phase steps, ripping apart errant gamma cluster через
+            destructive interference. Decay через chem mean-reversion.
+        """
+        if rpe is None:
+            return
+        delta = float(rpe) - 0.5    # center к 0; range ≈ [-0.5, +0.5]
+        chem = self.loop.state.chem
+        # (a) 5HT axis nudge — clipped к chem corridor.
+        try:
+            new_5ht = float(chem[1]) + self.dialog_rpe_5ht_gain * delta
+            chem[1] = max(0.05, min(1.45, new_5ht))
+        except Exception:
+            pass
+        # (b) LTP/LTD on tracked chain snaps. Weight floor at 0; eviction
+        # naturally picks lowest-weight first, so persistently-missed snaps
+        # fade out completely without explicit deletion.
+        for snap in list(self._last_chain_snap_refs):
+            try:
+                w = float(getattr(snap, "weight", 1.0))
+                snap.weight = max(0.0, w + self.dialog_rpe_ltp_gain * delta)
+            except Exception:
+                pass
+        # (c) NE bump → hub-волна activates. Magnitude (not sign) drives
+        # arousal: both positive surprise and disappointment are «something
+        # I didn't predict». LocusCoeruleus.trigger handles clamping.
+        try:
+            self.substrate.locus_coeruleus.trigger(
+                chem, abs(delta), gain=self.dialog_rpe_ne_gain,
+                source="dialog", ts=self.loop.ts,
+            )
+        except Exception:
+            pass
+
+    def _check_prospective_outcome_rpe(self) -> None:
+        """Substrate predicts outcome от action_log entries с similar phase
+        signature. If aggregate prospective_rpe is a substrate-relative
+        negative outlier AND below absolute floor, LC fires source='prospective'.
+
+        Substrate genuinely recognizes «I've been в this felt-config before и
+        it tended to go badly» — hub-волна fires BEFORE acting, breaking the
+        recurring pattern proactively. Closes the «event → consequence vector
+        → future feedback» loop Igor 2026-05-28 identified as last gap.
+
+        Gated by warmup + interval + minimum action_log size.
+        """
+        import numpy as _np
+        if self.loop.tick_count < self.loop._SELF_RPE_WARMUP_TICKS:
+            return
+        if (self.loop.tick_count
+                % self._prospective_check_interval_ticks) != 0:
+            return
+        if len(self.action_log) < self._PROSPECTIVE_MIN_SAMPLES:
+            return
+        try:
+            probe = self._current_phase_signature()
+            hits = self.action_log.query_similar(
+                probe, k=10, metric="circular",
+            )
+        except Exception:
+            return
+        if not hits:
+            return
+        # Aggregate outcome_rpe weighted by similarity.
+        weights, weighted_rpes = [], []
+        for _idx, sim, entry in hits:
+            if entry.outcome_rpe is None:
+                continue
+            weights.append(float(sim))
+            weighted_rpes.append(float(sim) * float(entry.outcome_rpe))
+        if not weights:
+            return
+        prospective_rpe = sum(weighted_rpes) / max(sum(weights), 1e-9)
+        self._prospective_rpe_history.append(prospective_rpe)
+        if len(self._prospective_rpe_history) > self._prospective_rpe_history_cap:
+            self._prospective_rpe_history.pop(0)
+        if len(self._prospective_rpe_history) < self._PROSPECTIVE_MIN_SAMPLES:
+            return
+        # Substrate-relative negative outlier: prospective_rpe значимо ниже
+        # substrate's rolling expectation. Absolute floor (-0.1) keeps
+        # paradigm honest — small fluctuations don't fire.
+        arr = _np.asarray(self._prospective_rpe_history, dtype=float)
+        threshold = float(arr.mean() - 2.0 * arr.std())
+        if prospective_rpe < threshold and prospective_rpe < -0.1:
+            try:
+                self.substrate.locus_coeruleus.trigger(
+                    self.loop.state.chem, abs(prospective_rpe),
+                    gain=self.prospective_rpe_ne_gain,
+                    source="prospective", ts=self.loop.ts,
+                )
+            except Exception:
+                pass
+
+    def _track_response_for_dialog_rpe(
+        self, response_text: str, chain_snap_refs: list | None = None,
+    ) -> None:
+        """Snapshot the response's 64-d projection + chain snap refs + ts
+        за next-message RPE computation. Empty / failed response → reset
+        (no prediction → no RPE next turn). chain_snap_refs may be empty
+        (LLM path без wave_walk)."""
+        import numpy as _np
+        import time as _t
+        text = (response_text or "").strip()
+        if not text:
+            self._last_response_phases = None
+            self._last_chain_snap_refs = []
+            self._last_response_ts = -float("inf")
+            return
+        try:
+            ph = self._dialog_resonance_adapter().encode(text, self.text_encoder)
+            self._last_response_phases = _np.asarray(ph, dtype=float) % (2 * _np.pi)
+        except Exception:
+            self._last_response_phases = None
+        self._last_chain_snap_refs = list(chain_snap_refs or [])
+        # F5 (audit 2026-05-28) — track wall-time of this prediction so
+        # `_compute_dialog_rpe` can drop stale references когда user pauses.
+        self._last_response_ts = float(_t.time())
+
     def _set_cortical_input_slot(
         self, start: int, end: int, phases: "np.ndarray",
     ) -> None:
@@ -835,31 +1169,25 @@ class Runtime:
             # Remaining slot positions keep previous values (no zero-clobber)
 
     def feed_live_text(self, buffer: str) -> dict:
-        """Continuous input — the CURRENT (uncommitted) chat buffer colours the
-        cortical text slot [0,8) LIVE as the user types, via the CHAR encoder.
+        """Live-typing presence signal — flag + activity mark only.
 
-        TRANSIENT by design: NO phase_memory write — so the just-typed text never
-        surfaces in the LLM's RAG (it's committed to memory only on send). Computed
-        from the FULL current buffer each call, so edits / backspace self-correct
-        (the influence always reflects what's on screen now). Empty buffer → zero
-        the text slot (channel silent). The char encoder fits continuous input
-        (incremental, per-char) + grows from sends toward the eventual ST cutover."""
-        import numpy as _np
+        In the phonemic-channel layout the cortical input is written ONLY on
+        commit (Enter): substrate hears the message as a single audio-like
+        event, the way ears do, not letter-by-letter. Live typing still
+        registers PRESENCE — typing cadence flows separately into body[2] via
+        the typing_phase adapter (POST /api/sensor/keystroke) — and gates
+        cortical-tone coupling on a real user being there. Backspace / edits
+        don't have to self-correct anymore because nothing is being written
+        к cortical slots from the buffer.
+        """
         text = (buffer or "").strip()
         if not text:
-            self._set_cortical_input_slot(0, 8, phases=_np.zeros(8))
             self._live_typing_active = False
-            self._last_cortical_tone = None  # chip goes quiet when buffer clears
+            self._last_cortical_tone = None
             return {"ok": True, "cleared": True}
-        try:
-            emb = self.char_encoder.embed(text)
-            phases = self._cortical_char_adapter.encode_embedding(emb)
-            self._set_cortical_input_slot(0, 8, phases=phases)
-            self._live_typing_active = True  # tick pre-tunes the cone while typing
-            self._mark_user_activity()       # typing = presence (gates DMN + tone)
-            return {"ok": True, "phases": [round(float(p), 4) for p in phases]}
-        except Exception as e:
-            return {"ok": False, "error": str(e)}
+        self._live_typing_active = True   # tick pre-tunes the cone while typing
+        self._mark_user_activity()        # typing = presence (gates DMN + tone)
+        return {"ok": True}
 
     def _apply_cortical_tone(self) -> None:
         """Live typing pre-tunes the felt cone (cortical → substrate tone).
@@ -876,8 +1204,26 @@ class Runtime:
         _last_cortical_tone is the observable the chip reads (sign of the drift,
         gated by a DISPLAY-only epsilon — no state mutation hangs on it)."""
         import time as _t
-        if not self._live_typing_active or not self._user_present():
+        # Gate honours three user-input modalities — typing (writes phonemic
+        # slots via PhoneticTextAdapter), mic audio (writes same slots via
+        # CochlearPhaseAdapter), AND RR/HRV (writes body[0,1] phases via
+        # `_inject_hrv_phases`, body slots feed cortex too). Все три = ways
+        # user влияет on substrate. Outside any user input, cortex's intrinsic
+        # STDP + recurrent dynamics produce continuous noise (probe: idle dR
+        # ≈ 0.08 vs ≈ 0.15 active — gate protects body K from ungated drift).
+        # F2 audit close + Igor 2026-05-28 RR parity.
+        audio_recent = (
+            (self.loop.ts - self._last_audio_ts)
+            < self._audio_active_window_s
+        )
+        rr_recent = (
+            (self.loop.ts - getattr(self.loop, "_last_rr_inject_ts", -float("inf")))
+            < self._rr_active_window_s
+        )
+        if not (self._live_typing_active or audio_recent or rr_recent):
             return
+        # Any of the three modalities active IS user presence — fast-loop
+        # check, не the 90s DMN presence window. Skip _user_present() здесь.
         cr = self.substrate.cortical_resonator
         try:
             R = float(cr.coherence())
@@ -927,7 +1273,7 @@ class Runtime:
             return
         try:
             phases = _np.asarray(
-                self._cortical_text_adapter.encode(text, self.text_encoder),
+                self._cortical_text_adapter.encode(text),
                 dtype=float,
             ) % (2 * _np.pi)
         except Exception:
@@ -1086,26 +1432,6 @@ class Runtime:
             "valence": round(float(valence), 4),
         }
 
-    def _felt_stamp(self) -> dict:
-        """The substrate's felt MOMENT — stamped onto a stored text snapshot so a
-        later recall carries «when I felt this» (V1 episodic binding: text bound to
-        its time + state). Cheap + JSON-serializable; lives in the phase_memory
-        snapshot context, surfaced by _wave_resonance_lines / search_memory."""
-        import time as _time
-        from core.projections import named_state, balance
-        st = self.loop.state
-        try:
-            hour = int(self._current_hour())
-        except Exception:
-            hour = -1
-        return {
-            "valence": round(float(st.aux[0]), 3),
-            "named_state": named_state(st),
-            "balance": round(float(balance(st)), 3),
-            "hour": hour,
-            "wall_ts": float(_time.time()),   # wall-clock for date/time memory search
-        }
-
     def _state_phase_signature(self) -> "np.ndarray":
         """The substrate's felt MOMENT as PHASES — body rhythm ⊕ affect (valence,
         arousal), so state-resonance recall can use native `phase_proximity` («what
@@ -1122,54 +1448,39 @@ class Runtime:
         return _np.concatenate([body, affect]) % (2 * _np.pi)
 
     def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:
-        """V1 audio path — waveform → cortical resonator slot [11, 19) +
-        gentle body blend + optional phase_memory snapshot.
+        """Audio path — waveform → cochlear → cortical phonemic slots.
 
-        Encodes 6 lightweight spectral features (energy, variance, centroid,
-        ZCR, rolloff, spread) + 2 cross-terms → 8 phases. First 3 phases ALSO
-        blended в body (~15%) — substrate's body state responds к mic input.
+        Microphone audio goes through the SAME CochlearPhaseAdapter that text
+        uses on commit (via text → IPA → pseudo-audio). Substrate's cortex sees
+        text and voice as one stream, written к the same input range
+        CORTICAL_PHONEMIC_SLOTS. No body blend — body stays strictly physiology
+        (breath/hr from RR, typing cadence from keystrokes); audio influences
+        body only emergently через cortical coherence, not by phase mixing.
 
-        store_memory=True: additionally store body+timewaves phases as
-        phase_memory entry с source="voice", text=«голос HH:MM». User's
-        actual voice waves stored verbatim — substrate retrieves через
-        phase similarity без STT/text intermediate (pure wave learning).
+        store_memory=True: reserved for future verbatim voice-wave storage
+        (currently unused — speech output dropped).
 
-        Returns: {"slot_start", "slot_end", "phases", "body_blend",
-                  "stored_memory": bool}.
+        Returns: {"slot_start", "slot_end", "phases", "stored_memory": bool}.
         """
         import numpy as _np
         try:
             phases = self._cortical_audio_adapter.encode(_np.asarray(waveform))
         except Exception:
             phases = self._cortical_audio_adapter.encode_silent()
-        start, end = self.CORTICAL_AUDIO_SLOTS
+        start, end = self.CORTICAL_PHONEMIC_SLOTS
         self._set_cortical_input_slot(start, end, phases=phases)
-
-        # Body blend — first 3 audio phases nudge breath/hr/typing
-        # (соответствие энергия→дыхание, variance→hr, centroid→typing).
-        # Subtle (15%) — mic «присутствие в комнате», не override state.
-        body_blend = 0.0
+        # Mark recent audio so `_apply_cortical_tone` honours mic как
+        # user-stimulated input path (parity с typing). Also mark user
+        # activity — voice IS presence.
         try:
-            audio_phs = _np.asarray(phases, dtype=float)
-            n_body = self.loop.state.body.shape[0]
-            if audio_phs.shape[0] >= n_body:
-                body_blend = 0.15
-                body = self.loop.state.body
-                a = audio_phs[:n_body] % (2 * _np.pi)
-                cos_b = (1 - body_blend) * _np.cos(body) + body_blend * _np.cos(a)
-                sin_b = (1 - body_blend) * _np.sin(body) + body_blend * _np.sin(a)
-                self.loop.state.body = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
+            self._last_audio_ts = float(self.loop.ts)
+            self._mark_user_activity()
         except Exception:
             pass
-
-        # Voice fragments not stored — substrate's listening surfaces via
-        # body blend (физический response) + cortical_audio slot (input
-        # encoding). Speech output dropped, no SSE consumer remains.
         return {
             "slot_start": start,
             "slot_end": end,
             "phases": phases.tolist(),
-            "body_blend": body_blend,
             "stored_memory": False,
         }
 
@@ -1410,12 +1721,12 @@ class Runtime:
                     tw_phases % (2 * _np_ck.pi)
                 )
                 # Body → cortex (seam #2 — two-way with cortical-tone): the
-                # physiological rhythm (breath/hr/typing) drives the reserved
-                # body channels so the cortex PERCEIVES the body. With
+                # physiological rhythm (breath/hr/typing) drives the body
+                # channels so the cortex PERCEIVES the body. With
                 # _apply_cortical_tone (cortex coherence → body coupling K) the
-                # loop is two-way → the 3 branches (text [0,8) + body [8,11) +
-                # time) genuinely converge in the one N=64 resonator.
-                _bs, _be = self.CORTICAL_HRV_SLOTS
+                # loop is two-way → phonemic input + body + time genuinely
+                # converge in the one N=64 resonator.
+                _bs, _be = self.CORTICAL_BODY_SLOTS
                 _body = _np_ck.asarray(self.loop.state.body, dtype=float)
                 _n_body = min(_be - _bs, _body.shape[0])
                 if _n_body > 0:
@@ -1553,12 +1864,14 @@ class Runtime:
                 })
                 # System 1 — wave events (focus / dissonance / recall) — cheap auto
                 self._record_s1(f"wave:{evt.kind}")
-                # G4 wave-event-triggered LLM probe — fires on dissonance с
-                # urgency > threshold + own cooldown. Reuses scout() pipeline.
-                # Gate on _llm_active() — без api_key HTTP socket times out 30s.
+                # System 1 → System 2 bridge: wave dissonance = pattern
+                # collapse signal от substrate's own resonator; LLM probe
+                # explores что произошло. Different cycle от chem-urge
+                # drives — event-triggered, не tick-urge-driven. Own
+                # cooldown rate-limits the bridge (wave events fire often;
+                # LLM probes can't).
                 if (
                     self._llm_active()
-                    # Cognition-load budget gate — same as curiosity_scout
                     and not self.cognition_load.should_defer_llm(
                         self.loop.ts, energy=self.substrate.energy,
                     )
@@ -1573,10 +1886,6 @@ class Runtime:
                                 self.graph, self.text_encoder, self.llm_gateway,
                                 self.substrate, self.loop.state,
                             )
-                            # NO _record_s2 — G4 probe is substrate's
-                            # autonomic wave-event response, not user
-                            # cognitive load. Igor 2026-05-18 paradigm
-                            # split: user vs substrate metrics.
                             if nid is not None:
                                 self._last_wave_probe_ts = self.loop.ts
                                 n = self.graph.get_node(nid)
@@ -1671,21 +1980,6 @@ class Runtime:
             except Exception:
                 pass
 
-            # Posterior convergence sample — sparse (every N ticks).
-            if (self.loop.tick_count
-                    % self._posterior_sample_every_n_ticks == 0):
-                self._posterior_history.append({
-                    "ts": float(self.loop.ts),
-                    "tick": self.loop.tick_count,
-                    "axes": {
-                        name: {
-                            "mean": float(p.mean),
-                            "variance": float(p.variance),
-                            "evidence": int(p.evidence_count),
-                        }
-                        for name, p in self.substrate.posteriors.items()
-                    },
-                })
             # Two-tier event history (event_compressor) — fold evicted hot-
             # buffer entries into per-day cold summaries before dropping, so
             # week+ history survives. Fold-date = wall-clock at eviction.
@@ -1716,6 +2010,16 @@ class Runtime:
                 except Exception:
                     pass
 
+            # Prospective outcome check — substrate predicts от action_log.
+            # If similar past phase configs aggregate to a substrate-relative
+            # negative outlier, LC fires preemptively. Substrate recognizes
+            # recurring bad patterns BEFORE acting (Igor 2026-05-28 close к
+            # «event → consequence vector → future feedback» loop).
+            try:
+                self._check_prospective_outcome_rpe()
+            except Exception:
+                pass
+
             # Periodic spontaneous recall check — emit event if fires.
             # Avoids frontend 2s polling. Cadence ~2s at 5Hz tick rate
             # (10 ticks). Anti-duplicate inside spontaneous_recall itself.
@@ -1727,57 +2031,32 @@ class Runtime:
                         self._emit_event("spontaneous", em)
                         # System 1 — spontaneous memory emission
                         self._record_s1("spontaneous")
+                        # F6 (audit 2026-05-28): substrate's autonomous voice
+                        # IS a prediction too — bring it under the dialog-RPE
+                        # umbrella. User's next message will compare against
+                        # this spontaneous text, just like an LLM/wave reply.
+                        # Substrate's «hypothesis voiced» rides full active
+                        # inference loop, не special case.
+                        try:
+                            self._track_response_for_dialog_rpe(
+                                em.get("text") or "", [],
+                            )
+                        except Exception:
+                            pass
                 except Exception:
                     pass
 
-            # Mood-recovery loop (process/mood_recovery.py) — biological
-            # anti-depression behaviour. Когда chem[1] (5HT) sustained
-            # low, substrate self-soothes через spontaneous recall + DA
-            # bump. Cooldown-gated так it doesn't spam.
-            try:
-                from process.mood_recovery import maybe_fire_mood_recovery
-                rec = maybe_fire_mood_recovery(self)
-                if rec is not None:
-                    self._record_s1("mood_recovery")
-            except Exception:
-                pass
+            # Mood-recovery + time-keyed recall теперь ride на autonomic
+            # urge dispatch (process.autonomic) — chem state decides when
+            # к fire, не magic cooldowns.
 
-            # Time-keyed rhythmic «déjà vu» — graph nodes от similar
-            # circadian/weekly point. Slower cadence (~30s @ 5Hz =
-            # every 150 ticks) + cooldown + idle gate. Surfaces as
-            # spontaneous emission с source='time_recall'.
-            if (self.loop.tick_count
-                    % self._time_recall_check_interval_ticks == 0
-                and (self.loop.ts - self._last_time_recall_ts)
-                    >= self.time_recall_cooldown_seconds
-                and self.curiosity.idle_seconds(self.loop.ts)
-                    >= self.time_recall_idle_threshold_seconds):
-                try:
-                    from process.spontaneous import time_keyed_recall
-                    tr = time_keyed_recall(self)
-                    if tr and tr.get("text"):
-                        self._last_time_recall_ts = float(self.loop.ts)
-                        self._emit_event("spontaneous", tr)
-                        self._record_s1("time_recall")
-                except Exception:
-                    pass
-
-            # Biological antenna + sync_regime change watcher + projection
-            # smoothing — extracted hooks (2026-05-15 / pre-work
-            # 2026-05-16). Each silent on failure (tick chain protected).
+            # Biological antenna + projection smoothing — extracted hooks
+            # (2026-05-15 / pre-work 2026-05-16). Each silent on failure
+            # (tick chain protected).
             from process.long_period_observer import maybe_tick as maybe_antenna
-            from process.loop_engine import activate_loops
             from process.projection_smoothing import maybe_smooth_projections
-            from process.sync_regime_watcher import maybe_detect_change
             maybe_antenna(self)
             maybe_smooth_projections(self)
-            maybe_detect_change(self)
-            # Loop engine — 4-loop competitive activation (V1 port).
-            # Read after smoothing (uses smoothed named_state_prox + capacity).
-            try:
-                self._loop_activations = activate_loops(self)
-            except Exception:
-                pass  # silent — never break tick
 
             # Origin sample for radar axis B (DMN↔TPN bias). Sample the
             # current origin at the END of each tick — after any event
@@ -2037,6 +2316,7 @@ class Runtime:
             cognitive_strain_warning,
             state_bucket,
         )
+        from process.capacity_policy import get_policy
         from process.task_power import can_take_task, estimate_task_cost
         node = self.graph.get_node(goal_id)
         if node is None or node.type != "goal":
@@ -2044,8 +2324,8 @@ class Runtime:
         cost = estimate_task_cost(node)
         # Smoothed projections — UX-stable goal-card pressure / strain chip.
         pressure = self._smoothed_capacity_pressure()
-        regime = self._last_sync_regime
-        ok, blocking = can_take_task(cost, pressure, regime)
+        headroom = float(get_policy(self.loop.state)["headroom_factor"])
+        ok, blocking = can_take_task(cost, pressure, headroom)
         ns_prox = self._smoothed_named_state_proximities()
         strain = cognitive_strain_warning(cost, pressure, ns_prox)
         bucket = state_bucket(pressure)
@@ -2054,7 +2334,7 @@ class Runtime:
             "blocking_contour": blocking,
             "cost": cost,
             "pressure": pressure,
-            "sync_regime": regime,
+            "sync_regime": self._current_sync_regime(),
             "strain": strain,
             "bucket": bucket,
         }
@@ -2185,6 +2465,18 @@ class Runtime:
                     actual = 1.0
         rpe = actual - expected
 
+        # NE bump on task surprise — large |RPE| triggers LocusCoeruleus
+        # hub-волна (network reset on prediction mismatch, either polarity).
+        if abs(rpe) >= 0.05:
+            try:
+                self.substrate.locus_coeruleus.trigger(
+                    self.loop.state.chem, abs(rpe),
+                    gain=self.task_rpe_ne_gain,
+                    source="task", ts=self.loop.ts,
+                )
+            except Exception:
+                pass
+
         if rpe <= -0.05:
             from core.state_vector import CHEM_AXES
             state = self.loop.state
@@ -2211,6 +2503,20 @@ class Runtime:
                             "уменьши volume."
                         ),
                     })
+                except Exception:
+                    pass
+                # F4 (audit 2026-05-28): substrate notices its own meta-error
+                # — 3+ negative RPE outcomes in a row — through the SAME hub
+                # mechanism as per-event RPE. Closes meta-loop: substrate's
+                # own frustration becomes a NE bump → hub-волна → reset of
+                # the failing pattern. Without this, frustration only fires
+                # SSE for user; substrate keeps grinding с same chem config.
+                try:
+                    self.substrate.locus_coeruleus.trigger(
+                        self.loop.state.chem, abs(rpe),
+                        gain=self.task_rpe_ne_gain,
+                        source="frustration_streak", ts=self.loop.ts,
+                    )
                 except Exception:
                     pass
             try:
@@ -2254,7 +2560,7 @@ class Runtime:
         overload = float(prox.get("overload", 0.0))
         burnout = float(prox.get("burnout", 0.0))
         severity = max(overload, burnout)
-        regime = getattr(self, "_last_sync_regime", "FLOW")
+        regime = self._current_sync_regime()
         stressed = (
             severity >= self._4F_STRESS_THRESHOLD
             or regime in ("PROTECT", "REST")
@@ -2304,7 +2610,7 @@ class Runtime:
                 ts=self.loop.ts,
                 action=f"4f_{label}",
                 phase_signature=phases,
-                sync_regime=getattr(self, "_last_sync_regime", "FLOW"),
+                sync_regime=self._current_sync_regime(),
                 pattern_health=float(
                     getattr(self, "_last_pattern_health", 1.0)
                 ),
@@ -2418,6 +2724,7 @@ class Runtime:
             effective_duration_minutes,
             state_bucket,
         )
+        from process.capacity_policy import get_policy
         from process.task_power import can_take_task, estimate_task_cost
         node = self.graph.get_node(task_id)
         if node is None or node.type != "task":
@@ -2426,8 +2733,8 @@ class Runtime:
             return {"ok": True, "unestimated": True}
         cost = estimate_task_cost(node)
         pressure = self._smoothed_capacity_pressure()
-        regime = self._last_sync_regime
-        ok, blocking = can_take_task(cost, pressure, regime)
+        headroom = float(get_policy(self.loop.state)["headroom_factor"])
+        ok, blocking = can_take_task(cost, pressure, headroom)
         ns_prox = self._smoothed_named_state_proximities()
         strain = cognitive_strain_warning(cost, pressure, ns_prox)
         bucket = state_bucket(pressure)
@@ -2576,8 +2883,7 @@ class Runtime:
         from process.goals import list_goals
         selection = select_tasks_for_briefing(
             list_goals(self.graph, status="active"),
-            self._last_sync_regime,
-            self._current_dominant_loop(),
+            self.loop.state,
             self._smoothed_capacity_pressure(),
         )
         return {
@@ -2598,6 +2904,9 @@ class Runtime:
             self.graph, self.text_encoder, self.llm_gateway,
             self.substrate, self.loop.state,
         )
+        # Substrate's autonomic thoughts enter wave-memory too — recallable
+        # by felt-context, не only by semantic cosine.
+        self._ingest_autonomic_to_wave(new_ids, source="scout_seed")
         return new_ids
 
     def pump(self, seed_node_id: int, depth: int = 15) -> list[int]:
@@ -2614,6 +2923,7 @@ class Runtime:
             self.substrate, self.loop.state,
             seed_node_id=seed_node_id, depth=depth,
         )
+        self._ingest_autonomic_to_wave(new_ids, source="pump_thought")
         return new_ids
 
     def collapse(self, threshold: float = 0.85, min_cluster_size: int = 2) -> list[int]:
@@ -2660,11 +2970,9 @@ class Runtime:
         # System 2 — deliberate multi-iteration LLM-mediated reasoning
         self._record_s2("cognitive_engine")
         self._record_action("think")
-        # Capacity policy caps the deliberate-LLM budget per sync_regime —
-        # PROTECT / REST keep the loop short (substrate defensive / resting).
-        effective_max_iter = policy_max_iter(
-            self._last_sync_regime, max_iter, self._current_dominant_loop(),
-        )
+        # Capacity policy caps the deliberate-LLM budget по substrate's
+        # continuous chem state — defensive states shrink the loop naturally.
+        effective_max_iter = policy_max_iter(self.loop.state, max_iter)
         result = hybrid_think(
             self, query, max_iter=effective_max_iter,
             on_iteration=lambda entry: self._emit_event(
@@ -2879,7 +3187,7 @@ class Runtime:
         self, top_k: int = 5, min_age_seconds: float = 1.0,
     ) -> dict[str, Any]:
         """V1-style continuous resonance — what the wave engine currently
-        «hears» in PhaseMemory at sub-threshold (no recall_min_similarity gate).
+        «hears» in PhaseMemory (raw resonance, no event-emission gate).
 
         These matches don't fire recall WaveEvents but indicate what
         patterns are passively resonating с the current phase configuration.
@@ -3227,28 +3535,6 @@ class Runtime:
             return "decay"
         return self._last_origin
 
-    def _horizon_chip(self) -> str:
-        """Most-deviated chem/aux axis surface as «current horizon».
-
-        Returns 'axis-direction' (e.g. 'gain-high') или 'neutral' если
-        все axes within ±0.15 of midpoint.
-        """
-        from core.state_vector import AUX_AXES, CHEM_AXES
-        names = CHEM_AXES + AUX_AXES
-        values = list(self.loop.state.chem) + list(self.loop.state.aux)
-        best_axis: Optional[str] = None
-        best_dir = ""
-        best_dev = 0.15
-        for name, val in zip(names, values):
-            dev = abs(float(val) - 0.5)
-            if dev > best_dev:
-                best_dev = dev
-                best_axis = name
-                best_dir = "high" if val >= 0.5 else "low"
-        if best_axis is None:
-            return "neutral"
-        return f"{best_axis}-{best_dir}"
-
     def trajectory(self, limit: int = 100) -> list[dict]:
         """Return recent N tick history entries."""
         return list(self._tick_history)[-limit:]
@@ -3340,25 +3626,30 @@ class Runtime:
         )
 
     def _current_phase_signature(self) -> "np.ndarray":
-        """Canonical 8-d cortical_text phase signature — substrate's current
-        semantic context. Used для universal-address phase tagging on node
-        creation + as default probe для find_resonant.
+        """Substrate's current felt-context signature — 5-d body⊕affect.
 
-        Per companion paradigm (8-d text encoding restructure): cortical_text
-        slot [0, 8) holds current semantic phase representation.
+        Delegates к `_state_phase_signature()`. Used для universal-address
+        phase tagging on node creation (`phases_at_creation`), as default
+        probe для `find_resonant`, and to stamp the substrate context на
+        action_log entries — «what was the felt moment when this happened».
+
+        History: was a 5-d slice of the «cortical_text» slot pre-todo-29
+        (and after the phonemic switch, the slot reference (`CORTICAL_TEXT_
+        SLOTS`) stopped existing — every call AttributeError'd silently,
+        swallowed by callers' try/except. Action log stamping и universal-
+        address tagging quietly broke until the gap E audit caught it).
         """
-        import numpy as _np
-        lo, hi = self.CORTICAL_TEXT_SLOTS
-        return _np.asarray(self._cortical_channels[lo:hi], dtype=float).copy()
+        return self._state_phase_signature()
 
     def _record_action(
         self, action: str, outcome_rpe: float | None = None,
     ) -> None:
         """Log one significant-tick action к the episodic ActionLog.
 
-        Captures the substrate context (8-d phase signature, sync_regime,
-        pattern_health) at the moment the action fired. Failures isolated —
-        episodic logging must never break the tick chain.
+        Captures the substrate context (5-d felt phase signature от
+        `_current_phase_signature`, sync_regime, pattern_health) at the moment
+        the action fired. Failures isolated — episodic logging must never
+        break the tick chain.
         """
         try:
             self.action_log.record(
@@ -3366,7 +3657,7 @@ class Runtime:
                 ts=self.loop.ts,
                 action=action,
                 phase_signature=self._current_phase_signature(),
-                sync_regime=self._last_sync_regime,
+                sync_regime=self._current_sync_regime(),
                 pattern_health=self._current_pattern_health(),
                 outcome_rpe=outcome_rpe,
             )
@@ -3421,16 +3712,6 @@ class Runtime:
         except Exception:
             pass
 
-    def _current_dominant_loop(self) -> str:
-        """Dominant loop label от V1 loop_engine port (`24bb744`) —
-        argmax of competitive activations + lateral inhibition fallback
-        к `B1_Homeostasis`. Reads `self._loop_activations` populated each
-        tick by `process.loop_engine.activate_loops`. Empty (pre-tick)
-        → `B1_Homeostasis` default.
-        """
-        from process.loop_engine import select_dominant
-        return select_dominant(self._loop_activations or {})
-
     def _precision_dict(self) -> dict:
         """Per-axis precision ∈ [0, 1] (narrow posterior CI = high) — the
         input the precision_map anchors weight against (Phase 3c).
@@ -3440,36 +3721,14 @@ class Runtime:
             for name, p in self.substrate.posteriors.items()
         }
 
-    def _current_horizon_state(self) -> str:
-        """Cognitive-control horizon state (Phase 3c) — derived from mean
-        posterior precision + HRV coherence + recent prediction-error
-        trajectory.
-
-        c.6 retired the «freeze» gate (was driven by Layer 3 stuck_detector
-        observations). Subtractive frame: substrate's denoising step makes
-        frozen state structurally hard — the «protective_freeze» branch is
-        unreachable now. `horizon_state` falls through к the precision /
-        surprise / novelty regular logic.
-        """
-        precision_vals = list(self._precision_dict().values())
-        precision = (
-            sum(precision_vals) / len(precision_vals)
-            if precision_vals else 0.5
-        )
-        hrv_coh = self._latest_hrv().get("hrv_coherence")
-        freeze = False  # Layer 3 retired в c.6
-        pes = [h["pe"] for h in self._tick_history if "pe" in h]
-        recent_surprise = (
-            max(0.0, pes[-1] - pes[-2]) if len(pes) >= 2 else 0.0
-        )
-        pe_degrading = False
-        if len(pes) >= 15:
-            recent = sum(pes[-5:]) / 5.0
-            older = sum(pes[-15:-5]) / 10.0
-            pe_degrading = recent > older * 1.15
-        return horizon_state(
-            precision, hrv_coherence=hrv_coh, freeze_active=freeze,
-            recent_surprise=recent_surprise, pe_degrading=pe_degrading,
+    def _current_sync_regime(self) -> str:
+        """sync_regime UI label derived live от smoothed named_state — no
+        cached attribute, no SSE watcher. Inherits UI hysteresis от
+        `_smoothed_named_state()` (already EMA + N-tick committed)."""
+        from core.projections import sync_regime as _sync_regime_proj
+        return _sync_regime_proj(
+            self.loop.state,
+            named_state_override=self._smoothed_named_state(),
         )
 
     def _stamp_substrate_context(self) -> dict:
@@ -3486,7 +3745,7 @@ class Runtime:
         """
         out: dict = {
             "phases_ts": float(self.loop.ts),
-            "sync_regime": str(self._last_sync_regime),
+            "sync_regime": str(self._current_sync_regime()),
             "pattern_health": float(self._current_pattern_health()),
         }
         try:
@@ -3506,27 +3765,29 @@ class Runtime:
         probe_phases: "np.ndarray | None" = None,
         top_k: int = 10,
         sources: list[str] | None = None,
-        min_similarity: float = 0.7,
+        min_similarity: float = 0.0,
     ) -> list[dict]:
         """Cross-subsystem phase coherence query.
 
-        If `query_text` provided, encode → 8-d phases via PhaseTextAdapter.
-        Otherwise если `probe_phases` provided, use it directly.
-        Otherwise fall back к current substrate signature
-        (`_current_phase_signature`).
+        If `probe_phases` provided — use directly. Else если `query_text`
+        provided — encode → 21-d phonemic phases via PhoneticTextAdapter (text
+        → IPA → cochlear). Otherwise fall back к current substrate's 5-d felt
+        signature (`_current_phase_signature` → `_state_phase_signature`).
 
         Returns ranked list with cross-source items per WaveBridge contract.
+        WaveBridge filters sources by matching shape — a probe matches only
+        sources registered at the same dimension.
         """
         import numpy as _np
         if probe_phases is not None:
             probe = _np.asarray(probe_phases, dtype=float)
         elif query_text is not None and query_text.strip():
             try:
-                # PhaseTextAdapter.encode signature: (text, text_encoder).
-                # Missing 2nd arg silently fell к current_phase_signature
-                # (TypeError swallowed) — making all probes collapse к
-                # substrate's current state. Fixed 2026-05-17.
-                probe = self._cortical_text_adapter.encode(query_text, self.text_encoder)
+                # PhoneticTextAdapter.encode signature: (text,). text → IPA →
+                # pseudo-audio → cochlear → 21-d phases. Same shape as the
+                # cortical_resonator's phonemic slot so the probe can be
+                # compared apples-to-apples с stored phase signatures.
+                probe = self._cortical_text_adapter.encode(query_text)
             except Exception:
                 probe = self._current_phase_signature()
         else:
@@ -3540,7 +3801,7 @@ class Runtime:
         self,
         week_offset_seconds: float | None = None,
         top_k: int = 10,
-        min_similarity: float = 0.6,
+        min_similarity: float = 0.0,
     ) -> list[dict]:
         """Time-keyed recall (Phase 3g) — graph nodes created at a similar
         point in the circadian / weekly cycles. Useful for «оценка
@@ -3660,10 +3921,13 @@ class Runtime:
                 "reason": reason, "loop_ts": float(self.loop.ts),
             })
         elif intent == "command":
-            # Pass loop_activations — substrate's «mood» informs tool pick
-            # (probabilistic state-affinity beyond keyword match). Keyword
-            # match still dominates when explicit user intent present.
-            tool = pick_tool(text, loop_activations=self._loop_activations or None)
+            # Pass substrate's named_state proximities — «mood» informs tool
+            # pick (state-affinity beyond keyword match). Keyword still
+            # dominates when explicit user intent present.
+            tool = pick_tool(
+                text,
+                proximities=self._smoothed_named_state_proximities(),
+            )
             if tool is not None:
                 result["picked_tool"] = tool.to_dict()
         return result
@@ -3693,23 +3957,6 @@ class Runtime:
         Unifying principle).
         """
         from process.state_snapshot import snapshot
-        snap = snapshot(self)
-        # Anticipatory overload forecast (observe-only) — header chip reads this.
-        snap["capacity_forecast"] = getattr(self, "_capacity_forecast_latest", None)
-        # Fragility index (observe-only) — critical-slowing-down EWS readout.
-        snap["fragility"] = getattr(self, "_fragility_latest", None)
-        # Live-typing tone (cortical→substrate) — the input influence chip reads this.
-        snap["cortical_tone"] = getattr(self, "_last_cortical_tone", None)
-        # User push (input surprise) — the conversation's force on the chemistry.
-        snap["input_surprise"] = getattr(self, "_last_input_surprise", None)
-        # Identity — «whose hand» (stylometry+cadence); unfamiliarity → recognition.
-        snap["identity"] = getattr(self, "_last_identity", None)
-        return snap
+        return snapshot(self)
 
 
-    def _curiosity_score(self) -> float:
-        from process.curiosity import explore_score
-        return explore_score(
-            self.substrate, self.generator,
-            self.curiosity.idle_seconds(self.loop.ts),
-        )

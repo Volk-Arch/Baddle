@@ -38,7 +38,12 @@ _ACCEL_MIN = 0.002
 _SAMPLE_EVERY_N_TICKS = 300
 _HISTORY = 60                   # ~1h of samples kept
 _HORIZON = 30                   # samples projected ahead (~30 min)
-_THRESHOLD = 0.6                # overload region (matches the rest-pressure gate)
+# Domain boundary — saturation fraction where overflow zone begins. Coherent
+# across the capacity system: matches `self_goals._REST_PRESSURE_THRESHOLD` AND
+# `capacity_policy._HEADROOM_PER_ANCHOR['overload']` = 0.6. Не magic recall-
+# style threshold (capacity_pressure ∈ [0, 1] bounded saturation; 0.6 = 60%
+# saturated = «start worrying»), а explicit domain calibration.
+_THRESHOLD = 0.6
 _MIN_SAMPLES = 5
 _COOLDOWN_SEC = 30 * 60
 

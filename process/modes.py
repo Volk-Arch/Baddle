@@ -133,16 +133,19 @@ class Mode:
 # modes fit B1_Homeostasis.
 
 _AFF_DEEP = (
-    ("R1_Flow", 1.0), ("R2_Stress", 0.1),
-    ("B1_Homeostasis", 0.4), ("B3_Recovery", 0.7),
+    ("flow", 1.0), ("focus", 1.0), ("insight", 0.9), ("explore", 0.8),
+    ("stable", 0.4), ("apathy", 0.7),
+    ("overload", 0.1), ("burnout", 0.1),
 )
 _AFF_LIGHT = (
-    ("R1_Flow", 0.6), ("R2_Stress", 0.3),
-    ("B1_Homeostasis", 0.9), ("B3_Recovery", 0.5),
+    ("flow", 0.6), ("focus", 0.6), ("insight", 0.5), ("explore", 0.7),
+    ("stable", 0.9), ("apathy", 0.5),
+    ("overload", 0.3), ("burnout", 0.3),
 )
 _AFF_CREATIVE = (
-    ("R1_Flow", 0.9), ("R2_Stress", 0.2),
-    ("B1_Homeostasis", 0.6), ("B3_Recovery", 0.8),
+    ("flow", 0.9), ("focus", 0.6), ("insight", 0.9), ("explore", 1.0),
+    ("stable", 0.6), ("apathy", 0.8),
+    ("overload", 0.2), ("burnout", 0.2),
 )
 
 

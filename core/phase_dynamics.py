@@ -12,6 +12,7 @@ amplitude in [0,1]).
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 
@@ -57,14 +58,28 @@ class PhaseDynamics:
         dt: float = 0.01,
         sigma: float = 0.0,
         rng: np.random.Generator | None = None,
+        forcing: "np.ndarray | None" = None,
+        k_factor: float = 1.0,
     ) -> np.ndarray:
-        """One Kuramoto step. Returns new phases ∈ [0, 2π)."""
+        """One Kuramoto step. Returns new phases ∈ [0, 2π).
+
+        `forcing` — optional per-phase additive drive (e.g. LocusCoeruleus
+        hub forcing). When provided, added to drive alongside ω + Kuramoto
+        coupling. None → no external pacemaker term.
+
+        `k_factor` — scalar multiplier on the coupling matrix K. Allows
+        ACh-driven modulation of recurrent body coupling (Hasselmo
+        encoding↔retrieval gate): high ACh → reduced K → body decouples →
+        bottom-up sensory dominates. Default 1.0 — no modulation.
+        """
         if rng is None:
             rng = np.random.default_rng()
         diff = phases[None, :] - phases[:, None]
         sin_diff = np.sin(diff)
-        coupling_term = (self.K * sin_diff).sum(axis=1)
+        coupling_term = (k_factor * self.K * sin_diff).sum(axis=1)
         drive = self.omega + coupling_term
+        if forcing is not None:
+            drive = drive + np.asarray(forcing, dtype=float)
         new_phases = phases + drive * dt
         if sigma > 0:
             new_phases = new_phases + sigma * np.sqrt(dt) * rng.standard_normal(phases.shape)
@@ -265,7 +280,29 @@ def evolve_body_phases(
     dt: float = 0.01,
     sigma: float = 0.0,
     rng: np.random.Generator | None = None,
+    locus_coeruleus: "Any | None" = None,
 ) -> StateVector:
-    """Evolve body phases of state via PhaseDynamics. Chem/aux untouched."""
-    new_body = phase_dyn.step(state.body, dt=dt, sigma=sigma, rng=rng)
+    """Evolve body phases of state via PhaseDynamics. Chem/aux untouched.
+
+    `locus_coeruleus` — optional LocusCoeruleus pacemaker. When provided:
+    advances its hub phases by dt + injects forcing into the Kuramoto step
+    proportional к NE excess (state.chem[2] − baseline). Silent when NE at
+    baseline — no overhead.
+
+    **ACh modulates recurrent body coupling** (Hasselmo encoding↔retrieval
+    gate): `k_factor = clamp(0.5, 1.5)(1.5 − chem[3])`. High ACh → reduced
+    K → body decouples → bottom-up sensory dominates (encoding mode). Low
+    ACh → tightened K → coherent pattern locks (retrieval / pattern
+    completion). Baseline ACh=0.5 → k_factor=1.0 (no modulation).
+    """
+    forcing = None
+    if locus_coeruleus is not None:
+        locus_coeruleus.step_phases(dt)
+        forcing = locus_coeruleus.forcing(state.body, state.chem)
+    ach = float(state.chem[3])
+    k_factor = max(0.5, min(1.5, 1.5 - ach))
+    new_body = phase_dyn.step(
+        state.body, dt=dt, sigma=sigma, rng=rng, forcing=forcing,
+        k_factor=k_factor,
+    )
     return StateVector(chem=state.chem.copy(), aux=state.aux.copy(), body=new_body)

@@ -1,47 +1,52 @@
 # Roadmap
 
-> ## 📖 Read first (before touching anything)
+> ## ⊙ THE LITMUS
 >
-> 1. **[docs/paradigm.md](../docs/paradigm.md)** — 3 principles:
->    prime directive (sync_error) · unifying principle (substrate as
->    single source) · emission (4th verb). Reference для **что мы
->    измеряем + что есть substrate + как он говорит**.
-> 2. **[docs/substrate-surface-map.md](../docs/substrate-surface-map.md)**
->    — inventory observable channels: 16 state_snapshot domains · 9
->    emission kinds · 9 SSE events · UI surfaces · REST endpoints.
-> 3. **[docs/architecture-rules.md](../docs/architecture-rules.md)** —
->    10 «как делать» rules (anti-bloat, no procedural orchestration,
->    substrate primitives instead of stored constants etc.).
-> 4. **[docs/role-map.md](../docs/role-map.md)** — pipeline (Human →
->    Wave → LLM → Wave → Human) + component responsibilities.
-> 5. **[docs/autonomy-framing.md](../docs/autonomy-framing.md)** —
->    substrate's metrics = ITS state; user push = vector. Companion ≠
->    assistant.
-> 6. **[docs/protocol-vs-app.md](../docs/protocol-vs-app.md)** +
->    **[docs/positioning.md](../docs/positioning.md)** — product
->    positioning.
-> 7. **[docs/wave-paradigm.md](../docs/wave-paradigm.md)** +
->    **[docs/resonance-model.md](../docs/resonance-model.md)** —
->    wave-organism paradigm detail.
-> 8. **[docs/diffusion-paradigm.md](../docs/diffusion-paradigm.md)** —
->    subtractive diffusion paradigm reference + retrospective.
-> 9. **[docs/substrate-now.md](../docs/substrate-now.md)** — substrate
->    current state through formulas (2026-05-16 synthesis).
-> 10. **[docs/c8-health-checks.md](../docs/c8-health-checks.md)** —
->    post-rewrite paradigm verification.
-> 11. **[docs/substrate-autonomous-life.md](../docs/substrate-autonomous-life.md)**
->     — Layers 1-3 + biology-emergent learning (DONE 2026-05-18).
-> 14. [docs/target-architecture.md](../docs/target-architecture.md) — v2 blueprint
-> 15. [docs/architecture-rules.md](../docs/architecture-rules.md) — 10 rules
-> 16. [docs/foundation.md](../docs/foundation.md) — почему проект existence
+> **Если делаем что-то эмерджентным — кода должно становиться меньше.**
+> Каждый chunk либо удаляет explicit algorithm, либо заменяет его на
+> substrate's own dynamics. Добавил code без удаления того что он
+> субсумирует → feature creep wearing эмерджентного.
+>
+> Open architectural seams (где это применимо): [architectural-directions.md](architectural-directions.md).
+> Substrate concepts + paradigm: [../docs/](../docs/) (paradigm.md, substrate-surface-map.md, architecture-rules.md).
 
 ---
-# Candidates
 
-## Active Candidates (new capability / adapter additions)
+## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [-] **Self-ingest** — Загрузить документацию
+- [ ] **Split api/static/main.js** — 7226 LoC monolith → feature modules.
+      Не paradigm shift, organizational — чтобы читаемо. Proposed layout:
+
+      ```
+      api/static/
+      ├── main.js       # entry: init + refreshState orchestrator + eventBus
+      ├── core.js       # escapeHtml, formatWallClockTs, common helpers
+      ├── substrate.js  # avatar SVG, drawAvatar, neurochem radar,
+      │                 # proximities, chem-bars, cortical, cone
+      ├── chat.js       # sendChat, renderResponse, feedback, voice playback
+      ├── tasks.js      # list/add/start/stop/touch/complete/defer/abandon,
+      │                 # portfolio, plan edit, active task strip
+      ├── goals.js      # goals list, self-goals, changelog, own_week, drafts
+      ├── modes.js      # modes modal + intent detect banner + mode form
+      ├── wave.js       # wave-cluster modal, recall history, memory
+      │                 # timeline, constellation
+      ├── metrics.js    # sync error, trajectory, influence, cognition,
+      │                 # wave quality, spectrum, fragility, identity chips
+      ├── modals.js     # generic modal helper + analogy + thread view +
+      │                 # wave-search modals (extract ~80 LoC boilerplate × 7)
+      ├── phase.js      # phase tab visualization (_phaseFetchReplay etc.)
+      ├── settings.js   # config panel, LLM URL/key, embed preset, save/load
+      ├── insights.js   # insights modal, 4F timeline, chem trends
+      ├── audio.js      # (existing — mic + voice)
+      ```
+
+      Same template-rendering pattern + same eventBus subscriptions, just
+      multiple `<script>` tags в index.html (или один bundler step если
+      позже надо). Каждый file ~500 LoC = readable. Extract modal()
+      helper в modals.js по ходу — saves boilerplate.
+
+- [ ] **Self-ingest** — Загрузить документацию
 
 - [ ] **Multi-profile cognitive simulation** —
       Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
@@ -55,62 +60,74 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
 
-- [-] **N>3 body phases — deferred (hardware-gated).** Now `body[3]` = breath · hr · typing.
-      **What it was in V1:** cross-time STDP coupling — asymmetric W with Dale's-law sign columns —
-      that learned the TEMPORAL DIRECTION among rhythms («breath leads hr» vs the reverse). V2's
-      symmetric K can't represent that (`cos` is even → coupling is symmetric), so the capability
-      was lost in the rewrite. **Why expand:** N=5-10 (real Polar RSA-peak / micro-rest / sleep
-      cycle + a GSR sensor) would give (a) a richer MEASURED body model and (b) re-unlock asymmetric
-      K. **Blocked:** needs the extra biosensors (hardware), and the felt-behaviour payoff is
-      unverified. Kept as a genuine architectural direction, not a priority.
+- [ ] **Episodic memory polish** — recall works end-to-end after todo-29 fixes.
+      UX surface remaining: surface state-resonance в the UI spontaneously
+      («это напоминает, когда ты…») · add timewave к `_state_phase_signature`
+      (V1 time-binding → «состояние В ЭТО время») · richer RU date NL в
+      `_parse_time_filter` (now only утро/вечер/…/сегодня/вчера) · localize
+      `named_state` для RU display (flow → поток).
 
-## Next-session candidates — «what else like today» (2026-05-25 handoff)
-Today's arc was a LENS, not a one-off: **measure the claim · name it honestly · port what V1 lost.**
-It produced the magic-number audit (3 fixes), the measured seam verdicts (wave=cosine for text,
-wave>cosine for body/time), and the restored V1 episodic memory. There are very likely more such
-things. Highest-yield next:
 
-- [ ] **V1 capability audit** (probably the biggest seam). Episodic-memory + asymmetric-K were V1
-      capabilities LOST in the V2 rewrite — found only because we went looking. Systematically diff
-      `v1/src/` (wave_engine · substrate · process · transfer · sensors) against V2: list what V1 could
-      do that V2 can't / does worse, judge each (port · honestly-drop · already-better). Known-lost so
-      far: asymmetric-K / STDP cross-time (N>3, hardware-gated) · voice (dropped) · n_phases=24 input
-      channels (V2 body=3). Use the litmus: don't dismiss a V1 capability without verification
-      (`feedback_v1_port_litmus` · `feedback_dont_dismiss_v1_capability`).
 
-- [ ] **Continue the primitive-integrity sweep.** The 2026-05-25 audit fixed the 3 CLEAR magic-number
-      triggers but was time-boxed. Re-sweep deeper: behaviour-gating hardcoded thresholds / cooldowns /
-      windows used as DECISIONS (vs structural constants), more summed-delta mood/energy nudges, any
-      `if metric>X: param+=Y` outside the audited files. Exemplar to copy: `core/appraisal.py`
-      (response ∝ a measured primitive × structural gain).
 
-- [ ] **Episodic memory polish** (today's chunk follow-ups). Surface state-resonance in the UI / make
-      it spontaneous («это напоминает, когда ты…») · add timewave to `_state_phase_signature` (V1
-      time-binding → «состояние В ЭТО время») · richer RU date NL in `_parse_time_filter` (now only
-      утро/вечер/…/сегодня/вчера) · localize `named_state` for RU display (flow→поток) · verify
-      `wave_resonance_items` renders in the UI at 64-d · the chat semantic wave-hint still does
-      `circular_similarity` recall (now carries the felt stamp so not pure redundancy — confirm it
-      earns its place beside RAG).
 
-- [ ] **Honest-naming open decisions** (also in §Coherence): seam #1 word-level self-grown encoder
-      (the only path to NATIVE text meaning — big, char failed) · seam #4 a concrete generative-in-
-      phase-space piece, or keep «generative» as framing. Both = «make it real or name it».
 
-## Architecture / integrity
 
-- [-] **gap B couple-candidate — `long_period_observer.variance_shrink`** → gentle perturb_K
-      (re-open): baddle's OWN week-scale rigidity, the slow-timescale sibling of
-      fragility→converge_K. Deferred (week-scale → not live-verifiable in a session).
-- [ ] **#2 runtime.py god-object** (3435 LOC) — tick block extracted (#1); further
-      extract find_resonant / drafts / sensors. Cosmetic, low priority.
-- [ ] **#3 app.py → blueprints** (3179 LOC) — split routes by domain (chat / config /
-      sensors / tasks / wave). Mechanical, low risk.
-- [ ] **#4 snapshot bolt-ons → DOMAINS** — `runtime.state_snapshot` appends
-      capacity_forecast / fragility / cortical_tone after the DOMAINS walk; move them
-      into the registry so DOMAINS stays the single source.
-- [ ] **gap C embedder health + fallback** — APIEmbedder returns zeros on failure
-      (RAG/wave silently degrade). Add an «embedder offline» signal + auto-fallback to
-      char when the API is unreachable.
-- [ ] **gap D char-cost note** — char `absorb` grows an SVD basis whose only live
-      consumer is the live-input cortical feed. Fine (cheap); if ever simplifying,
-      live-input could use cold `phase_sequence` without the growth.
+# Architectural directions
+
+Open big moves. **Substrate должна BE a process, не HAVE algorithms.**
+
+> ## ⊙ THE LITMUS
+>
+> «Если мы делаем что-то эмерджентным — кода должно становиться меньше».
+>
+> Litmus = emergent-vs-explicit. A change passes when (а) replaces explicit
+> algorithm / magic-constant с substrate's own dynamics, AND (б) net LoC не
+> grows unless the replaced concept was missing entirely. Otherwise = feature
+> creep wearing эмерджентного. Each direction must specify what it REMOVES.
+
+---
+
+## Foundational frame (don't re-derive)
+
+Substrate's three memory organs map к brain anatomy. **Different recall
+mechanisms = different organs**, не overlapping schemas. Keep separate.
+
+| Organ | Recall mechanism | V2 analog |
+|---|---|---|
+| Sensory/motor cortex | Realtime resonance через STDP-learned W | `core/cortical_resonator.py` |
+| Hippocampus | Phase/context-bound («когда мне было так — всплывает») | `core/phase_memory.py` |
+| Neocortex | Semantic/relational (cosine + graph traversal) | `memory/graph.py` |
+
+Two prior collapse attempts rejected (cortex IS memory, phase_memory+graph
+merge — wrong paradigm directions; probe `scripts/cortex_memory_probe.py`
+confirmed). Wins live в FLOW between organs (REM consolidation), не
+collapsing them.
+
+---
+
+## V1 capability audit
+
+Diff `v1/src/` против V2. Known-lost: asymmetric-K STDP cross-time (N>3,
+hardware-gated — needs Polar RSA-peak + GSR). Multi-session sweep когда
+appetite позволит. Litmus: don't dismiss V1 capability без verification
+([feedback_v1_port_litmus](../memory/feedback_v1_port_litmus.md)).
+
+---
+
+## Deferred
+
+- **N>3 body phases** *(hardware-gated)* — V1 asymmetric-K lost в V2 rewrite
+  (`cos` symmetric → coupling symmetric). Needs Polar RSA-peak + GSR sensor.
+- **runtime.py god-object** *(cosmetic)* — 3435 LOC; further extract
+  `find_resonant` / drafts / sensors.
+- **app.py → blueprints** *(mechanical)* — 3179 LOC; split routes по
+  domain (chat / config / sensors / tasks / wave).
+- **gap B couple-candidate** *(week-scale, не live-verifiable)* —
+  `long_period_observer.variance_shrink` → gentle perturb_K.
+- **gap D char-cost note** *(niche)* — char `absorb` grows SVD basis; only
+  live consumer is cortical feed. Fine; if simplifying, live-input could
+  use cold `phase_sequence`.
+- **Remaining silent excepts (partial gap E)** *(graceful, defer until
+  concrete pain)* — `cognitive_engine` (~4), `analogy` (6), `search_memory`
+  (graceful errors), `state_snapshot:450`, `autonomic` (2).

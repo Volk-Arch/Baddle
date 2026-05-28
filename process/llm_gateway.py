@@ -87,7 +87,16 @@ def build_state_prefix(
     rather than telemetry.
 
     `lang` switches keyword labels EN ⇄ RU.
+
+    Substrate's `surface_state_to_llm` knob gates the entire prefix —
+    when False (default per Igor 2026-05-28), returns empty string.
+    Substrate IS a process: its state shapes recall + dynamics + hub-
+    волна already, без becoming conversation topic for the LLM. The
+    LLM gets bare user query + wave_resonance context, без biology
+    readout that would make every response self-referential.
     """
+    if not bool(getattr(substrate, "surface_state_to_llm", False)):
+        return ""
     ru = lang == "ru"
 
     def _kw(en: str, ru_text: str) -> str:
@@ -206,30 +215,42 @@ def build_state_prefix(
     # ── Pull (direction vector — где substrate stремится) ─────────────────
     pull_parts: list[str] = []
 
-    # Dominant loop — role mode trajectory (R1_Flow / R2_Stress / B1 / B3)
-    dominant = None
+    # Dominant named_state anchor — substrate's primary felt-mode pull.
+    # Replaces V1 loop_engine 4-class dominant_loop with the same continuous
+    # Mode Blender pattern (proximities → argmax) we applied к sync_regime.
+    from core.projections import named_state_proximities
+    proximities = named_state_proximities(state)
+    dominant_anchor = max(proximities, key=proximities.get) if proximities else None
     sync_regime = None
     if runtime is not None:
         try:
-            dominant = runtime._current_dominant_loop()
-            sync_regime = getattr(runtime, "_last_sync_regime", None)
+            sync_regime = runtime._current_sync_regime() if hasattr(runtime, "_current_sync_regime") else None
         except Exception:
             pass
 
-    loop_pull_ru = {
-        'R1_Flow':       'к потоку, в резонанс',
-        'R2_Stress':     'к разрядке, снизить arousal',
-        'B1_Homeostasis': 'к равновесию, держать середину',
-        'B3_Recovery':   'к восстановлению, тише',
+    anchor_pull_ru = {
+        'flow':     'к потоку, в резонанс',
+        'focus':    'к собранному вниманию',
+        'stable':   'к равновесию, держать середину',
+        'explore':  'к поиску, расширению',
+        'insight':  'к консолидации, прояснению',
+        'overload': 'к разрядке, снизить arousal',
+        'burnout':  'к выходу из истощения, тише',
+        'apathy':   'к восстановлению, тише',
     }
-    loop_pull_en = {
-        'R1_Flow':       'toward flow, into resonance',
-        'R2_Stress':     'toward release, lowering arousal',
-        'B1_Homeostasis': 'toward balance, holding midpoint',
-        'B3_Recovery':   'toward recovery, quieter',
+    anchor_pull_en = {
+        'flow':     'toward flow, into resonance',
+        'focus':    'toward gathered attention',
+        'stable':   'toward balance, holding midpoint',
+        'explore':  'toward exploration, widening',
+        'insight':  'toward consolidation, crystallising',
+        'overload': 'toward release, lowering arousal',
+        'burnout':  'toward exit from depletion, quieter',
+        'apathy':   'toward recovery, quieter',
     }
-    if dominant:
-        pull_label = (loop_pull_ru if ru else loop_pull_en).get(dominant, dominant)
+    if dominant_anchor:
+        pull_label = (anchor_pull_ru if ru else anchor_pull_en).get(
+            dominant_anchor, dominant_anchor)
         pull_parts.append(pull_label)
 
     # Top chem-gradient axis — direction substrate's chem hочет двигаться
@@ -261,19 +282,28 @@ def build_state_prefix(
 
     # ── How — behavioural posture hint ────────────────────────────────────
     posture_ru = {
-        'R1_Flow':       'отвечай вовлечённо, плети связи, иди глубже',
-        'R2_Stress':     'отвечай кратко, снижай arousal, упрощай',
-        'B1_Homeostasis': 'отвечай нейтрально, мягко исследуй',
-        'B3_Recovery':   'отвечай тише и медленнее, давай пространство дышать, без лишних предложений',
+        'flow':     'отвечай вовлечённо, плети связи, иди глубже',
+        'focus':    'отвечай вовлечённо, плети связи, иди глубже',
+        'explore':  'отвечай вовлечённо, плети связи, иди глубже',
+        'insight':  'отвечай вовлечённо, плети связи, иди глубже',
+        'stable':   'отвечай нейтрально, мягко исследуй',
+        'overload': 'отвечай кратко, снижай arousal, упрощай',
+        'burnout':  'отвечай кратко, снижай arousal, упрощай',
+        'apathy':   'отвечай тише и медленнее, давай пространство дышать, без лишних предложений',
     }
     posture_en = {
-        'R1_Flow':       'reply engaged, weave connections, go deeper',
-        'R2_Stress':     'reply concise, lower arousal tone, simplify',
-        'B1_Homeostasis': 'reply neutral, gentle exploration',
-        'B3_Recovery':   'reply quieter and slower, allow rest, fewer suggestions',
+        'flow':     'reply engaged, weave connections, go deeper',
+        'focus':    'reply engaged, weave connections, go deeper',
+        'explore':  'reply engaged, weave connections, go deeper',
+        'insight':  'reply engaged, weave connections, go deeper',
+        'stable':   'reply neutral, gentle exploration',
+        'overload': 'reply concise, lower arousal tone, simplify',
+        'burnout':  'reply concise, lower arousal tone, simplify',
+        'apathy':   'reply quieter and slower, allow rest, fewer suggestions',
     }
     base_posture = (posture_ru if ru else posture_en).get(
-        dominant, _kw('reply naturally, follow user lead', 'отвечай естественно, иди за пользователем'))
+        dominant_anchor,
+        _kw('reply naturally, follow user lead', 'отвечай естественно, иди за пользователем'))
 
     # sync_regime stance modifier — _kw signature is (en, ru), не (ru, en)
     if sync_regime == 'PROTECT':
@@ -300,6 +330,29 @@ def build_state_prefix(
         parts.append(f"{_kw('emotion', 'эмоция')}: {russell_label}")
     if why_line:
         parts.append(f"{_kw('why', 'почему')}: {why_line}")
+    # Hub-волна state — when NE excess past forcing threshold, substrate's
+    # gamma cluster getting disrupted (Locus Coeruleus phasic reset). Voiced
+    # FROM the felt event: «something just rattled me — internal/external».
+    # Quiet when hub silent. См. project_hub_locus_coeruleus_20260528.
+    if runtime is not None:
+        try:
+            from core.locus_coeruleus import FORCING_NE_THRESHOLD
+            lc = runtime.substrate.locus_coeruleus
+            amp = lc.amplitude(state.chem)
+            if amp >= FORCING_NE_THRESHOLD:
+                lt = lc.last_trigger or {}
+                src = (lt.get("source") or "").strip()
+                src_label = {
+                    "dialog": _kw("dialog miss", "не угадал пользователя"),
+                    "task": _kw("task miss", "не вышло как ожидал"),
+                    "self": _kw("internal spike", "внутри что-то дёрнулось"),
+                    "self-trend": _kw("internal drift", "внутри что-то плывёт"),
+                }.get(src, _kw("recent error", "недавняя ошибка"))
+                parts.append(
+                    f"{_kw('reset firing', 'сброс активен')}: {src_label}"
+                )
+        except Exception:
+            pass
     # Fragility — critical-slowing-down readout (observe-only) voiced gently FROM
     # baddle's own felt state. The user is the perturbation source, so baddle's
     # slowing recovery encodes the dyad — honest without clinically diagnosing the
@@ -413,7 +466,6 @@ def _wave_resonance_lines(
     substrate: Substrate,
     text_encoder: TextEncoder,
     top_k: int = 3,
-    min_similarity: float = 0.25,
 ) -> list[str]:
     """Encode user_message → phase pattern; retrieve resonant phase_memory.
 
@@ -422,9 +474,10 @@ def _wave_resonance_lines(
 
     Encoding: user text → 3-phase body-analogue via PhaseTextAdapter, joined
     с current timewaves для match phase_memory snapshot shape (6 elements).
-    Retrieval: V1 circular_similarity, min_age 5s (skip just-written).
+    Retrieval: V1 circular_similarity + substrate-relative adaptive cutoff
+    (`mean + 2σ` outlier criterion on candidate distribution).
     """
-    from core.phase_memory import circular_similarity
+    from core.phase_memory import adaptive_resonance_threshold, circular_similarity
 
     memory = getattr(substrate, "phase_memory", None)
     if memory is None or len(memory) < 3:
@@ -444,10 +497,6 @@ def _wave_resonance_lines(
         return []
 
     now = float(getattr(runtime.loop, "ts", 0.0))
-    # No min_age — chat-time retrieval хочет «associative memory».
-    # Retrieve big batch w/o threshold filter; sorting + min_similarity
-    # gate applied after. Иначе snapshots без context.text edят top-K и
-    # text-bound теряются.
     # Pre-filter text-bound snapshots; sim на first 3 dims (text only —
     # skip timewaves drift). Without pre-filter, auto-observer snapshots
     # (no text, 1000s of them) eat top-K budget and text-bound buried.
@@ -464,31 +513,165 @@ def _wave_resonance_lines(
         if snap_phases.shape[0] != text_phases.shape[0]:
             continue
         sim = float(circular_similarity(text_phases, snap_phases))
-        if sim < min_similarity:
-            continue
         scored.append((sim, snap))
 
+    if scored:
+        # Substrate-relative cutoff — mean + 2σ outlier criterion.
+        sims = np.array([s[0] for s in scored], dtype=float)
+        effective_min = adaptive_resonance_threshold(sims)
+        scored = [(sim, snap) for (sim, snap) in scored if sim >= effective_min]
     scored.sort(key=lambda x: x[0], reverse=True)
 
     lines: list[str] = []
+    chosen_refs: list = []     # exposed для dialog RPE LTP/LTD
     seen_texts: set[str] = set()
+    # Felt-stamp suffix gated by surface_state_to_llm — substrate's past
+    # named_state / mood label leaks state metadata к LLM if surfaced when
+    # the user has chosen «substrate quiet о состоянии». Default off, suffix
+    # dropped — substrate's recall reaches LLM как pure content, без named
+    # felt-context. (Igor 2026-05-28 — flag bypass via recall metadata.)
+    surface_felt = bool(
+        getattr(substrate, "surface_state_to_llm", False)
+    )
     for sim, snap in scored:
         ctx = snap.context or {}
         text_str = str(ctx.get("text", "")).strip()
         if len(text_str) < 3 or text_str.lower() in seen_texts:
             continue
         seen_texts.add(text_str.lower())
-        # Episodic stamp — «when I felt this» (V1 binding). Only dialogue snapshots
-        # carry `felt`; ingested reference corpus doesn't.
-        felt = ctx.get("felt") or {}
         suffix = ""
-        if felt.get("named_state"):
-            v = float(felt.get("valence", 0.0) or 0.0)
-            mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
-            suffix = f"  ⟨тогда: {felt['named_state']}, {mood}⟩"
+        if surface_felt:
+            # Episodic stamp — «when I felt this» (V1 binding).
+            chem = ctx.get("chem")
+            if chem:
+                try:
+                    from core.projections import named_state as _named_state
+                    ns = _named_state(np.asarray(chem, dtype=float))
+                    v = float(ctx.get("valence") or 0.0)
+                    mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
+                    suffix = f"  ⟨тогда: {ns}, {mood}⟩"
+                except Exception:
+                    pass
         lines.append(f"  • {text_str[:140]}{suffix}")
+        chosen_refs.append(snap)
         if len(lines) >= top_k:
             break
+    # Expose chosen snaps as the «what influenced this response» refs для
+    # dialog-level RPE LTP/LTD on the next turn. wave_walk overrides this в
+    # the wave_only path; в LLM/wave_proxy paths these stay as the influence.
+    try:
+        runtime._last_chain_snap_refs = list(chosen_refs)
+    except Exception:
+        pass
+    return lines
+
+
+def state_resonance_lines(
+    runtime: Any,
+    substrate: Substrate,
+    top_k: int = 3,
+) -> list[str]:
+    """Felt-similarity recall — past phase_memory snaps whose stored
+    `context.state_phases` resonate с substrate's current felt moment.
+
+    Parallel к `_wave_resonance_lines` (which probes by text/semantic
+    encoding); this probes by SUBSTRATE STATE itself. When current state
+    is felt-distinctive AND past holds similar moments, those moments
+    surface as recall context.
+
+    **Emergent state-aware response:** when user asks «как ты?» the
+    semantic recall might be weak (no past «как ты» text content), но
+    current substrate state is in SOME felt configuration — state-probe
+    finds past snaps recorded under similar configuration, и LLM gets
+    «I've felt like this before: [past content]» context. Substrate's
+    answer to «как ты» emerges from these resonant felt moments, не от
+    explicit narration of chem axes.
+
+    Substrate-relative threshold (`mean + 2σ`) — fires только on outlier
+    matches. Quiet when current state is common или past sparse — no
+    false positives.
+
+    Uses `phase_proximity` (not circular_similarity) per
+    `_state_phase_signature` docstring — affect axes need «same moment»
+    metric, not shift-invariant.
+    """
+    import numpy as _np
+    from core.phase_memory import adaptive_resonance_threshold, phase_proximity
+
+    memory = getattr(substrate, "phase_memory", None)
+    if memory is None or len(memory) < 5:
+        return []
+
+    try:
+        current = _np.asarray(
+            runtime._state_phase_signature(), dtype=float,
+        ) % (2 * _np.pi)
+    except Exception:
+        return []
+    if current.size == 0:
+        return []
+
+    scored: list[tuple[float, object]] = []
+    for snap in memory._snapshots:
+        ctx = snap.context or {}
+        sp = ctx.get("state_phases")
+        if not sp:
+            continue
+        sp_arr = _np.asarray(sp, dtype=float)
+        if sp_arr.shape != current.shape:
+            continue
+        sim = max(0.0, float(phase_proximity(current, sp_arr)))
+        scored.append((sim, snap))
+
+    if not scored:
+        return []
+
+    # State-probe distribution is BIMODAL by nature (some past snaps match
+    # current felt config strongly, others are «opposite» moments near 0).
+    # `adaptive_resonance_threshold` с robust=True uses median+MAD instead
+    # of mean+σ — robust к bimodality, doesn't inflate threshold past max
+    # when matches cluster. Substrate-relative paradigm primitive, не magic
+    # floor. (Igor 2026-05-28: substrate познаёт себя через резонанс.)
+    sims_arr = _np.asarray([s[0] for s in scored], dtype=float)
+    effective_min = adaptive_resonance_threshold(
+        sims_arr, sigma_k=1.0, min_samples=5, robust=True,
+    )
+    hits = [(sim, snap) for (sim, snap) in scored if sim >= effective_min]
+    hits.sort(key=lambda x: -x[0])
+
+    # Felt-stamp suffix gated by surface_state_to_llm flag — see comment в
+    # _wave_resonance_lines. State_resonance fires regardless (recall by
+    # current felt-state IS substrate's emergent self-grounding even с
+    # flag off), but named_state/mood labels stay quiet to honor user's
+    # «substrate is process, not narrator» choice.
+    surface_felt = bool(
+        getattr(substrate, "surface_state_to_llm", False)
+    )
+    lines: list[str] = []
+    seen: set[str] = set()
+    for _sim, snap in hits[:top_k]:
+        ctx = snap.context or {}
+        text = str(ctx.get("text", "")).strip()
+        if len(text) < 3:
+            continue
+        text_lower = text.lower()
+        if text_lower in seen or _text_polluted(text):
+            continue
+        seen.add(text_lower)
+        suffix = ""
+        if surface_felt:
+            chem = ctx.get("chem")
+            if chem:
+                try:
+                    from core.projections import named_state as _named_state
+                    ns = _named_state(_np.asarray(chem, dtype=float))
+                    v = float(ctx.get("valence") or 0.0)
+                    mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
+                    suffix = f"  ⟨когда было: {ns}, {mood}⟩"
+                except Exception:
+                    pass
+        lines.append(f"  • {text[:140]}{suffix}")
+
     return lines
 
 
@@ -506,14 +689,13 @@ def wave_resonance_lines_with_phases(
     substrate: Substrate,
     text_encoder: TextEncoder,
     top_k: int = 3,
-    min_similarity: float = 0.25,
 ) -> list[dict]:
     """Same retrieval как _wave_resonance_lines но returns structured items:
     {text, phases, similarity, age_seconds, source}. Used by /api/chat →
     client speech synthesis: каждая stored phase pattern становится
     substrate's «голос» (pent tonal phrase), text displayed synchronously.
     """
-    from core.phase_memory import circular_similarity
+    from core.phase_memory import adaptive_resonance_threshold, circular_similarity
 
     memory = getattr(substrate, "phase_memory", None)
     if memory is None or len(memory) < 3:
@@ -545,10 +727,13 @@ def wave_resonance_lines_with_phases(
         if snap_phases.shape[0] != text_phases.shape[0]:
             continue
         sim = float(circular_similarity(text_phases, snap_phases))
-        if sim < min_similarity:
-            continue
         scored.append((sim, snap))
 
+    if scored:
+        # Substrate-relative cutoff — mean + 2σ outlier criterion.
+        sims = np.array([s[0] for s in scored], dtype=float)
+        effective_min = adaptive_resonance_threshold(sims)
+        scored = [(sim, snap) for (sim, snap) in scored if sim >= effective_min]
     scored.sort(key=lambda x: x[0], reverse=True)
 
     out: list[dict] = []
@@ -640,8 +825,7 @@ class LLMGateway:
                 and len(substrate.phase_memory) > 0):
             try:
                 wave_lines = _wave_resonance_lines(
-                    user_message, runtime, substrate, text_encoder,
-                    top_k=3, min_similarity=0.4,
+                    user_message, runtime, substrate, text_encoder, top_k=3,
                 )
                 if wave_lines:
                     if lang == "ru":
@@ -656,19 +840,74 @@ class LLMGateway:
             except Exception:
                 pass
 
+        # State-resonance — past felt-similar moments. Emergent answer к
+        # state-curious queries без surface_state_to_llm: substrate's current
+        # state resonates с past phase_memory snaps recorded под similar
+        # felt configuration. Quiet когда current state common или past sparse.
+        # См. state_resonance_lines docstring.
+        if (runtime is not None
+                and getattr(substrate, "phase_memory", None) is not None
+                and len(substrate.phase_memory) >= 5):
+            try:
+                state_lines = state_resonance_lines(
+                    runtime, substrate, top_k=3,
+                )
+                if state_lines:
+                    # Header gated on surface_state_to_llm — explicit state
+                    # framing only when user has opted in; otherwise neutral
+                    # «similar past moments as content» packaging.
+                    surface = bool(getattr(
+                        substrate, "surface_state_to_llm", False,
+                    ))
+                    if lang == "ru":
+                        s_header = (
+                            "[Felt-резонанс — substrate помнит моменты "
+                            "когда было похоже как сейчас. Substrate IS "
+                            "process — отвечай ИЗ этих моментов, не цитируй]"
+                            if surface else
+                            "[Похожие моменты — используй как контекст, "
+                            "не цитируй буквально]"
+                        )
+                    else:
+                        s_header = (
+                            "[Felt resonance — substrate's memory of similar "
+                            "past moments. Respond FROM these, don't quote.]"
+                            if surface else
+                            "[Similar past moments — context only, don't quote.]"
+                        )
+                    wave_context += (
+                        f"\n\n{s_header}\n" + "\n".join(state_lines)
+                    )
+            except Exception:
+                pass
+
         rag_context = ""
         if graph is not None and text_encoder is not None and rag_top_k > 0:
-            query_emb = text_encoder.encode(user_message)
-            # Exclude baddle's own outputs — prevents feedback loop where
-            # LLM mimicks past formatting quirks from accumulated responses.
-            similar = graph.retrieve_similar(
-                query_emb,
-                top_k=rag_top_k + 2,  # +2 buffer для dedup трim
-                min_similarity=rag_min_similarity,
-                scope="graph",
-                exclude_types={"baddle_response", "wave_response", "signal"},
-                exclude_ids=exclude_rag_node_ids,
-            )
+            # F11 (audit 2026-05-28) — re-use chat.py's RAG retrieval if it
+            # ran already this turn (cortex slot writing). Filter cached
+            # results к honour `exclude_rag_node_ids` (just-created user_nid)
+            # which cortex pass didn't apply. Falls back к fresh retrieve когда
+            # cache absent (autonomic chat callers / scout / etc.).
+            cache = getattr(runtime, "_last_rag_cache", None) if runtime else None
+            if (cache and cache.get("min_similarity") == rag_min_similarity):
+                cached_hits = cache.get("retrieved") or []
+                exclude_set = set(exclude_rag_node_ids or ())
+                similar = [
+                    (nid, sim) for (nid, sim) in cached_hits
+                    if nid not in exclude_set
+                ][:rag_top_k + 2]
+            else:
+                query_emb = text_encoder.encode(user_message)
+                # Exclude baddle's own outputs — prevents feedback loop where
+                # LLM mimicks past formatting quirks from accumulated responses.
+                similar = graph.retrieve_similar(
+                    query_emb,
+                    top_k=rag_top_k + 2,  # +2 buffer для dedup трim
+                    min_similarity=rag_min_similarity,
+                    scope="graph",
+                    exclude_types={"baddle_response", "wave_response", "signal"},
+                    exclude_ids=exclude_rag_node_ids,
+                )
             if similar:
                 rag_lines: list[str] = []
                 seen_texts: set[str] = set()
@@ -764,7 +1003,9 @@ class LLMGateway:
                     body_phases=state.body,
                     timewave_phases=substrate.timewaves.phases(),
                 )
-                params_override = substrate_llm_params(q)
+                # Pass state — chem-axis nudges layer atop Q optics
+                # (Igor 2026-05-28 «параметрами, а не текстом»).
+                params_override = substrate_llm_params(q, state=state)
             except Exception:
                 params_override = None  # any failure → fall back к static
 

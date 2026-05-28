@@ -137,42 +137,23 @@ def pool(rt: "Runtime", pending_only: bool = False) -> list[dict]:
 
 
 def maybe_cultivate_autonomous(rt: "Runtime") -> None:
-    """Per-tick autonomous-picker hook (candidate J full mode).
+    """Per-tick autonomous-picker hook (autonomic Drive fire fn).
 
-    Substrate picks one pending pool seed during idle ticks and develops
-    it via `cultivate`. Cooldown keeps cadence slow (10 min default) —
-    ideas need room to settle, not burst-fired. Gates: LLM available +
-    System 2 has budget + curiosity drive present.
-
-    Mutates `rt._last_idea_cultivation_ts` on success.
+    Substrate picks one pending pool seed and develops it via `cultivate`.
+    Urge-dispatch (process.autonomic) decides when to fire; gates LLM-
+    available + System-2 budget centralised там. Silent on failure.
     """
-    from process.curiosity import should_explore
-
-    # LLM-available + System-2 budget gates centralised in
-    # process.autonomic.run_autonomic (this hook fires only when both pass).
-    if (rt.loop.ts - rt._last_idea_cultivation_ts
-            < rt.idea_cultivation_cooldown_seconds):
-        return
-    if not should_explore(
-        rt.curiosity, rt.substrate, rt.generator, rt.loop.ts,
-        threshold=rt.curiosity_threshold,
-        cooldown_seconds=rt.curiosity_cooldown_seconds,
-    ):
-        return
     seed_id = pick_seed(rt)
     if seed_id is None:
         return
     try:
-        result = cultivate(
+        cultivate(
             rt,
             seed_id=seed_id,
             max_iter=rt.idea_cultivation_max_iter,
         )
-        if "error" not in result:
-            rt._last_idea_cultivation_ts = rt.loop.ts
-            # NO _record_s2 — autonomic idea cultivation is substrate's
-            # internal effort, not user cognitive load. См. Igor's catch
-            # 2026-05-18 about capacity_pressure being user-state.
+        # NO _record_s2 — autonomic idea cultivation is substrate's
+        # internal effort, not user cognitive load.
     except Exception:
         pass
 

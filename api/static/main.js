@@ -83,7 +83,7 @@ function _energyBand(e) {
   return 'свежо';
 }
 function _capacityBand(cap) {
-  // worst-contour-wins, matches pressureColor thresholds.
+  // worst-contour-wins.
   if (!cap || typeof cap !== 'object') return null;
   let worst = 0;
   for (const k of ['phys', 'affect', 'cogload']) {
@@ -649,217 +649,39 @@ function renderNeurochemRadar(s) {
   }
 }
 
-// Personality radar — 6 bipolar scales. Each axis reads from
-// `s.radar_scales[ax.key]` (single read path; runtime.state_snapshot
-// composes the dict from precision_scales + direct projections). Missing
-// key → placeholder render with `note`.
-// См. memory/project_personality_radar_axes_20260515. Labels are
-// personality-style; clinical terms forbidden in UI per
-// feedback_adhd_modeling + precision_map docstring «direction shift, not
-// diagnosis».
-const PERSONALITY_AXES = [
-  { key: 'truth_source',
-    label: 'A · Концептуалист ↔ Сенсорик',
-    left:  { text: 'Концептуалист', sub: 'priors доминируют' },
-    right: { text: 'Сенсорик', sub: 'сигналы доминируют' } },
-  { key: 'tpn_dmn',
-    label: 'B · Поглощённость ↔ Свободный поиск',
-    left:  { text: 'Поглощённость задачей', sub: 'TPN bias' },
-    right: { text: 'Свободный поиск', sub: 'DMN bias' },
-    note: 'нужен metric DMN-dwell + task-hold' },
-  { key: 'engagement',
-    label: 'C · Активность ↔ Покой',
-    left:  { text: 'Активность', sub: 'Σ precision high' },
-    right: { text: 'Покой', sub: 'precision flat' } },
-  { key: 'agency',
-    label: 'D · Своя ось ↔ Внешняя',
-    left:  { text: 'Свои приоритеты', sub: 'self-driven' },
-    right: { text: 'Внешняя ось', sub: 'other-driven' },
-    note: 'wire pending' },
-  { key: 'focus',
-    label: 'E · Фокус ↔ Многомерность',
-    left:  { text: 'Фокус', sub: 'узкий конус (Q high)' },
-    right: { text: 'Многомерность', sub: 'широкий спектр (Q low)' } },
-  { key: 'tempo',
-    label: 'F · Стабильный темп ↔ Спайки',
-    left:  { text: 'Стабильный темп', sub: 'tonic' },
-    right: { text: 'Спайки', sub: 'phasic' },
-    note: 'HRV frequency_regime — derive bipolar' },
+// Substrate state — 8 named_state fuzzy memberships (proximities) as
+// horizontal bars. Replaces the 6-axis personality radar — each radar axis
+// was another projection of the same chem state; the proximity vector IS
+// substrate's «mix», directly. Igor 2026-05-27: «самое полезное это named
+// state». Sugeno-style fuzzy membership per anchor; argmax = named_state
+// label (header). Reads `s.named_state_proximities` (sum to 1).
+const NAMED_STATE_DECOR = [
+  { key: 'flow',     label: 'flow',     tip: 'DA·NE high, 5HT·GABA low — sustained engagement' },
+  { key: 'focus',    label: 'focus',    tip: 'moderate-high activation, narrowed attention' },
+  { key: 'stable',   label: 'stable',   tip: 'baseline, no strong direction' },
+  { key: 'explore',  label: 'explore',  tip: 'high plasticity, low hyst, learning mode' },
+  { key: 'insight',  label: 'insight',  tip: 'pump/scout consolidation moment' },
+  { key: 'overload', label: 'overload', tip: 'too much activation, capacity exceeded' },
+  { key: 'apathy',   label: 'apathy',   tip: 'low activation, low arousal' },
+  { key: 'burnout',  label: 'burnout',  tip: 'depleted DA, high 5HT/GABA' },
 ];
 
-function renderPersonalityRadar(s) {
+function renderSubstrateProximities(s) {
   const root = document.getElementById('personality-scales');
   if (!root) return;
-  const scales = s.radar_scales || {};
-  root.innerHTML = PERSONALITY_AXES.map((ax) => {
-    return renderPersonalityAxis(ax, scales[ax.key] || null);
-  }).join('');
-}
-
-function renderPersonalityAxis(ax, live) {
-  if (!live) {
+  const prox = s.named_state_proximities || {};
+  const dominant = s.named_state || '';
+  root.innerHTML = NAMED_STATE_DECOR.map((a) => {
+    const v = typeof prox[a.key] === 'number' ? prox[a.key] : 0;
+    const pct = Math.max(0, Math.min(100, v * 100));
+    const isDominant = a.key === dominant;
     return `
-      <div class="personality-axis pending">
-        <div class="axis-header">
-          <span class="axis-label">${ax.label}</span>
-          <span class="axis-note muted">${escapeHtml(ax.note || 'TBD')}</span>
-        </div>
-        <div class="axis-bar">
-          <span class="pole left muted">${ax.left.text}</span>
-          <div class="bar-track"><div class="bar-center"></div></div>
-          <span class="pole right muted">${ax.right.text}</span>
-        </div>
+      <div class="prox-row ${isDominant ? 'dominant' : ''}" title="${escapeHtml(a.tip)}">
+        <span class="prox-label">${a.label}</span>
+        <div class="prox-bar"><div class="prox-fill" style="width:${pct.toFixed(1)}%"></div></div>
+        <span class="prox-value">${(v * 100).toFixed(0)}%</span>
       </div>`;
-  }
-  const position = typeof live.position === 'number' ? live.position : 0;
-  // position [-1, +1] → marker offset [0, 100]%
-  const markerLeftPct = ((position + 1) / 2) * 100;
-  const dominantSide = live.dominant_side || 'balanced';
-  const advice = live.advice || '';
-  // Trait/state split: optional faded backdrop marker at trait_position
-  // (slow personality baseline) — state dot orbits around it. Only
-  // present for A/D/E per memory project_personality_radar_axes.
-  let traitMarker = '';
-  if (typeof live.trait_position === 'number') {
-    const traitLeftPct = ((live.trait_position + 1) / 2) * 100;
-    traitMarker = `<div class="bar-trait-marker" style="left:${traitLeftPct.toFixed(1)}%" title="Личная база (trait): ${live.trait_position.toFixed(2)}"></div>`;
-  }
-  return `
-    <div class="personality-axis live" title="${escapeHtml(advice)}">
-      <div class="axis-header">
-        <span class="axis-label">${ax.label}</span>
-        <span class="axis-position ${dominantSide}">${position.toFixed(2)}</span>
-      </div>
-      <div class="axis-bar">
-        <span class="pole left ${dominantSide === 'left' ? 'active' : ''}">
-          ${ax.left.text}<span class="pole-sub muted">${ax.left.sub}</span>
-        </span>
-        <div class="bar-track">
-          <div class="bar-center"></div>
-          ${traitMarker}
-          <div class="bar-marker ${live.balanced ? 'balanced' : ''}" style="left:${markerLeftPct.toFixed(1)}%"></div>
-        </div>
-        <span class="pole right ${dominantSide === 'right' ? 'active' : ''}">
-          ${ax.right.text}<span class="pole-sub muted">${ax.right.sub}</span>
-        </span>
-      </div>
-    </div>`;
-}
-
-const CHIP_TOOLTIPS = {
-  named_state: {
-    flow: 'flow — DA·NE high, 5HT·GABA low — sustained engagement',
-    focus: 'focus — moderate-high activation, narrowed attention',
-    stable: 'stable — baseline, no strong direction',
-    explore: 'explore — high plasticity, low hyst, learning mode',
-    overload: 'overload — too much activation, capacity exceeded',
-    apathy: 'apathy — low activation, low arousal',
-    burnout: 'burnout — depleted DA, high 5HT/GABA',
-    insight: 'insight — pump/scout consolidation moment',
-  },
-  activity_zone: {
-    rest: 'rest — chem sum < 1.8 (parasympathetic baseline)',
-    light: 'light — chem sum 1.8-2.5 (normal awake)',
-    active: 'active — chem sum 2.5-3.2 (engaged work)',
-    intense: 'intense — chem sum > 3.2 (sustained high arousal)',
-  },
-  origin: {
-    user_input: 'user_input — last update от chat message',
-    sensor: 'sensor — last update от sensor reading',
-    hrv: 'hrv — last update от HRV stream',
-    autonomous: 'autonomous — last update от scout/pump/collapse',
-    feedback: 'feedback — last update от user accept/reject',
-    decay: 'decay — no input for >60s, drifting',
-    init: 'init — system just started',
-  },
-  dominant_loop: {
-    R1_Flow: 'R1_Flow — active productive flow',
-    R2_Stress: 'R2_Stress — aroused / reactive (overload, short_wave)',
-    B1_Homeostasis: 'B1_Homeostasis — the default stable attractor',
-    B3_Recovery: 'B3_Recovery — winding down (rest, burnout)',
-  },
-};
-
-function chipTooltip(category, value) {
-  const tt = CHIP_TOOLTIPS[category];
-  if (!tt) return value;
-  return tt[value] || `${category}: ${value}`;
-}
-
-const REGIME_DECOR = {
-  FLOW: { icon: '🌊', label: 'FLOW', tip: 'пассивный резонанс — substrate усиливает волну' },
-  REST: { icon: '💤', label: 'REST', tip: 'низкая активация обоих контуров' },
-  PROTECT: { icon: '🛡', label: 'PROTECT', tip: 'counter-wave — substrate инвертирует хаос' },
-  CONFESS: { icon: '🙏', label: 'CONFESS', tip: 'substrate тормозит, фаза к юзеру' },
-};
-
-// Capacity pressure → color: low (green) → amber → red (high). Phase 3e.
-function pressureColor(p) {
-  const v = Math.max(0, Math.min(1, p || 0));
-  if (v < 0.4) return '#34d399';   // green — headroom
-  if (v < 0.7) return '#fbbf24';   // amber — filling up
-  return '#f87171';                // red — pressured
-}
-
-function renderChips(s) {
-  const cur = s.curiosity || {};
-  const curScore = typeof cur.score === 'number' ? `${Math.round(cur.score * 100)}%` : '—';
-  const curMeta = `idle ${Math.round(cur.idle_seconds || 0)}s · ${cur.explore_count || 0} explored`;
-
-  // Regime chip — decorated с icon + label + className
-  const regime = s.sync_regime || 'FLOW';
-  const regEl = document.getElementById('chip-sync-regime');
-  if (regEl) {
-    const dec = REGIME_DECOR[regime] || REGIME_DECOR.FLOW;
-    regEl.textContent = `${dec.icon} ${dec.label}`;
-    regEl.title = dec.tip;
-    regEl.classList.remove('regime-flow', 'regime-rest', 'regime-protect', 'regime-confess');
-    regEl.classList.add(`regime-${regime.toLowerCase()}`);
-  }
-
-  // Pattern health — render as percentage с цветом по value
-  const phEl = document.getElementById('chip-pattern-health');
-  if (phEl) {
-    const ph = typeof s.pattern_health === 'number' ? s.pattern_health : 1.0;
-    phEl.textContent = `${Math.round(ph * 100)}%`;
-    phEl.title = `pattern_health = ${ph.toFixed(3)} · Hebbian lr scaled by this`;
-  }
-
-  // Outcome success_rate
-  const srEl = document.getElementById('chip-success-rate');
-  if (srEl && s.outcome) {
-    const sr = s.outcome.success_rate || 0;
-    const total = (s.outcome.completed || 0) + (s.outcome.missed || 0);
-    srEl.textContent = total > 0 ? `${Math.round(sr * 100)}%` : '—';
-    srEl.title = `${s.outcome.completed || 0} done · ${s.outcome.missed || 0} missed · ${s.outcome.active || 0} active`;
-  }
-
-  // Capacity pressure dots — phys / affect / cogload (Phase 3e)
-  const cap = s.capacity_pressure || {};
-  for (const contour of ['phys', 'affect', 'cogload']) {
-    const dot = document.querySelector(
-      `#chip-capacity .cap-dot[data-contour="${contour}"]`,
-    );
-    if (!dot) continue;
-    const p = typeof cap[contour] === 'number' ? cap[contour] : 0;
-    dot.style.background = pressureColor(p);
-    dot.title = `${contour}: ${Math.round(p * 100)}% pressure`;
-  }
-
-  const chips = [
-    ['chip-named-state', 'named_state', s.named_state],
-    ['chip-activity-zone', 'activity_zone', s.activity_zone],
-    ['chip-origin', 'origin', s.origin],
-    ['chip-horizon', 'horizon', s.horizon],
-    ['chip-curiosity', 'curiosity', curScore, curMeta],
-    ['chip-dominant-loop', 'dominant_loop', s.dominant_loop],
-  ];
-  for (const [id, category, value, tooltipExtra] of chips) {
-    const el = document.getElementById(id);
-    if (!el || value === undefined) continue;
-    el.textContent = value;
-    el.title = tooltipExtra || chipTooltip(category, value);
-  }
+  }).join('');
 }
 
 // Sync the avatar-legend swatches to the avatar's LIVE colors (named_state hue /
@@ -896,11 +718,9 @@ function renderState(s) {
     `${clk}tick ${s.tick}`;
 
   updateAvatarTargets(s);
-  renderChips(s);
   updateThreadStatus(s);
   _syncLegendColors();
   renderGoalsCapacityStrip(s);
-  renderMetricsTree(s);
   renderInfluence(s);
   renderWaveQuality(s);
   renderSpectrum(s);
@@ -930,7 +750,7 @@ function renderState(s) {
 
   renderCone(s);
   renderNeurochemRadar(s);
-  renderPersonalityRadar(s);
+  renderSubstrateProximities(s);
 
   const chem = document.getElementById('chem-bars');
   if (chem) chem.innerHTML = CHEM_NAMES.map((n, i) => renderBar(n, s.chem[i], s.posteriors[n], '')).join('');
@@ -1036,9 +856,13 @@ async function sendChat(text, opts) {
         .slice(0, 40);
       triggerMemoryGhost(firstLine || 'отозвалось');
     }
-    // Substrate's audible response — только ambient cortical organ
-    // (updateCortical poll). Speech synthesis dropped — resonance items
-    // surface visually below, не озвучиваются.
+    // Substrate's own voice — formant synth, same function as the cochlear
+    // path it hears through (symmetric one-function-for-text-and-audio).
+    // Skip empty / wave-only replies. Mute via audio-toggle or the
+    // audio-ch-voices mixer slider; respects both.
+    try {
+      if (d.response && !d.wave_only) playSubstrateVoice(d.response);
+    } catch (e) {}
     if (d.state) renderState(d.state);
   } catch (e) {
     renderResponse('⚠ ' + e.message, null);
@@ -1060,6 +884,41 @@ function renderResponse(text, nodeId, waveOnly, items) {
   const slot = document.getElementById('response-meta-slot');
   if (slot) slot.textContent = '';
   if (typeof loadChatThread === 'function') loadChatThread();
+}
+
+// Substrate's own voice — POST text → /api/voice/say returns WAV, play it.
+// Cached blob URL per text so repeats don't re-synthesise (matches the
+// PhoneticTextAdapter cache on the server side). Volume from the master
+// audio-volume slider; globally muted when audio-toggle isn't is-on.
+const _voiceCache = new Map();
+const _voiceCacheMax = 64;
+async function playSubstrateVoice(text) {
+  const audioBtn = document.getElementById('audio-toggle');
+  if (audioBtn && !audioBtn.classList.contains('is-on')) return;
+  const volSlider = document.getElementById('audio-volume');
+  const gain = volSlider ? (+volSlider.value / 100) : 0.7;
+  if (gain <= 0) return;
+  let url = _voiceCache.get(text);
+  if (!url) {
+    const r = await fetch('/api/voice/say', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text}),
+    });
+    if (!r.ok) return;
+    const blob = await r.blob();
+    url = URL.createObjectURL(blob);
+    if (_voiceCache.size >= _voiceCacheMax) {
+      const oldest = _voiceCache.keys().next().value;
+      const oldUrl = _voiceCache.get(oldest);
+      try { URL.revokeObjectURL(oldUrl); } catch (e) {}
+      _voiceCache.delete(oldest);
+    }
+    _voiceCache.set(text, url);
+  }
+  const a = new Audio(url);
+  a.volume = Math.max(0, Math.min(1, gain));
+  a.play().catch(() => {});  // autoplay restrictions — silently ignore
 }
 
 async function submitFeedbackInline(nodeId, rating, actionsEl) {
@@ -1924,18 +1783,15 @@ function renderCorticalCircle(d) {
 
 async function loadMetrics() {
   try {
-    const [mR, trajR, phR, stateR] = await Promise.all([
+    const [mR, trajR, stateR] = await Promise.all([
       fetch('/api/metrics'),
       fetch('/api/trajectory?limit=200'),
-      fetch('/api/posteriors/history'),
       fetch('/api/state'),
     ]);
     const m = await mR.json();
     const traj = (await trajR.json()).trajectory || [];
-    const ph = await phR.json();
     const state = await stateR.json();
     renderMetrics(m, traj);
-    renderPosteriorTrail(ph);
     renderCompanionMetrics(state);
   } catch (e) { console.error(e); }
 }
@@ -1980,29 +1836,8 @@ function renderCompanionMetrics(s) {
     gamma: Math.max(0.4, Math.min(2, 0.5 + q * 1.5)),
   });
 
-  // Stuck observation
-  const stEl = document.getElementById('stuck-content');
-  if (stEl) {
-    const o = s.stuck_observation;
-    if (!o) {
-      stEl.innerHTML = '<span class="muted">substrate ещё разгоняется (warm-up)</span>';
-    } else {
-      const reason = o.consecutive_stuck > 0
-        ? `<span class="stuck-reason">building ${o.consecutive_stuck}</span>`
-        : '<span class="stuck-reason" style="background:rgba(52,211,153,0.12);color:#34d399">clear</span>';
-      stEl.innerHTML = `
-        ${reason}
-        <div style="margin-top:6px">
-          state traj: <strong>${(o.state_traj_norm || 0).toFixed(3)}</strong> ·
-          event rate: <strong>${(o.event_rate || 0).toFixed(3)}</strong>/tick ·
-          post var avg: <strong>${(o.posterior_var_avg || 0).toFixed(3)}</strong>
-        </div>
-        <div class="muted" style="font-size:11px;margin-top:4px">
-          balance ${(o.balance || 1).toFixed(2)} · valence ${(o.valence || 0.5).toFixed(2)} ·
-          coherence ${(o.coherence || 0).toFixed(2)}
-        </div>`;
-    }
-  }
+  // Prediction-loop panel — 3 RPE sources → NE → hub-волна
+  renderPredictionLoop(s.prediction_loop, s.maturity);
 
   // Outcome panel
   const outEl = document.getElementById('outcome-content');
@@ -2021,86 +1856,65 @@ function renderCompanionMetrics(s) {
     }
   }
 
-  // Biological antenna
-  const antList = document.getElementById('antenna-list');
-  if (antList) {
-    const items = (s.antenna && s.antenna.recent) || [];
-    if (!items.length) {
-      antList.innerHTML = '<li class="muted" style="padding:8px;font-size:12px">накапливаю данные · нужен ~1ч производственного use для первого emit</li>';
-    } else {
-      antList.innerHTML = items.map(it => {
-        const ts = formatWallClockTs((it.ts || 0));
-        return `<li class="antenna-item">
-          <span class="antenna-icon">👁</span>
-          <span class="antenna-text">${escapeHtml(it.text || '')}</span>
-          <span class="antenna-ts">${ts}</span>
-        </li>`;
-      }).join('');
-    }
-  }
 }
 
-function renderPosteriorTrail(ph) {
-  const grid = document.getElementById('posteriors-trail-grid');
-  if (!grid) return;
-  const axes = ph.axes || {};
-  const names = Object.keys(axes);
-  if (!names.length) {
-    grid.innerHTML = '<div class="muted" style="padding:8px;font-size:12px">substrate ещё не накопил историю posteriors — подожди несколько тиков</div>';
-    return;
+let _lastTriggerTs = null;
+function renderPredictionLoop(pl, maturity) {
+  if (!pl) return;
+  const _txt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  const _bar = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = `${Math.min(100, Math.max(0, pct))}%`; };
+  _txt('pl-ne', (pl.ne ?? 0).toFixed(3));
+  const hubAmp = pl.hub_amplitude ?? 0;
+  _txt('pl-hub-amp', hubAmp.toFixed(3));
+  _txt('pl-hub-state', pl.hub_active ? 'active — hub-волна давит' : 'silent');
+  const lastRpe = (pl.self_rpe_recent && pl.self_rpe_recent.length)
+    ? pl.self_rpe_recent[pl.self_rpe_recent.length - 1] : 0;
+  _txt('pl-self-rpe', (lastRpe || 0).toFixed(4));
+  _txt('pl-self-threshold', `порог ${(pl.self_rpe_threshold || 0).toFixed(4)}`);
+  const lastRpeMulti = (pl.self_rpe_multi_recent && pl.self_rpe_multi_recent.length)
+    ? pl.self_rpe_multi_recent[pl.self_rpe_multi_recent.length - 1] : 0;
+  _txt('pl-self-rpe-multi', (lastRpeMulti || 0).toFixed(4));
+  _txt('pl-self-multi-threshold', `порог ${(pl.self_rpe_multi_threshold || 0).toFixed(4)}`);
+  // NE excess bar: max useful range ≈ 0.5 (chem[2]=1.0 = max excess 0.5)
+  const excess = pl.ne_excess ?? 0;
+  _txt('pl-ne-excess', `+${excess.toFixed(3)}`);
+  _bar('pl-ne-bar', excess * 200);  // 0.5 → 100%
+  // Last trigger card — pulse animation when a NEW trigger fires.
+  const t = pl.last_trigger;
+  if (t) {
+    const sourceLabel = {
+      dialog: 'dialog — не угадал ответ user',
+      task: 'task — outcome ≠ expected',
+      self: 'self — собственный прогноз chem мимо',
+      'self-trend': 'self-trend — chem поплыла не туда',
+    }[t.source] || t.source;
+    _txt('pl-trigger-source', sourceLabel);
+    _txt('pl-trigger-meta', `magnitude ${(t.magnitude || 0).toFixed(4)} · NE → ${(t.ne_after || 0).toFixed(3)}${t.ts !== null ? ` · @ ${t.ts.toFixed(1)}s` : ''}`);
+    // Pulse animation only on new trigger event (ts changed since last render).
+    if (t.ts !== null && t.ts !== _lastTriggerTs) {
+      const panel = document.getElementById('prediction-loop-panel');
+      if (panel) {
+        panel.classList.add('is-hub-firing');
+        setTimeout(() => panel.classList.remove('is-hub-firing'), 2400);
+      }
+      _lastTriggerTs = t.ts;
+    }
+  } else {
+    _txt('pl-trigger-source', '—');
+    _txt('pl-trigger-meta', 'пока никто не предсказывал мимо');
   }
-  // Cold-start: history endpoint returns prior values without evidence —
-  // flat polylines look like «не работает». Show explicit message instead.
-  const totalEvidence = names.reduce((acc, n) => {
-    const evs = (axes[n] || {}).evidences || [];
-    return acc + (evs.length ? Math.max(...evs) : 0);
-  }, 0);
-  if (totalEvidence === 0) {
-    grid.innerHTML = '<div class="muted" style="padding:8px;font-size:12px">' +
-      'posteriors на prior — substrate ещё не получил evidence (HRV / chat / sensors). ' +
-      'Trail заполнится по мере накопления.</div>';
-    return;
+  // Maturity — novelty + silence_ratio (Igor's diagnostic metrics)
+  const m = maturity || {};
+  const nov = m.novelty_last_chain;
+  _txt('pl-novelty', nov === null || nov === undefined ? '—' : nov.toFixed(3));
+  const sr = m.silence_ratio;
+  if (sr === null || sr === undefined) {
+    _txt('pl-silence', '—');
+    _txt('pl-silence-meta', `${m.wave_walk_calls ?? 0} calls — warming up`);
+  } else {
+    _txt('pl-silence', `${(sr * 100).toFixed(0)}%`);
+    _txt('pl-silence-meta', `${m.wave_walk_silent ?? 0} silent / ${m.wave_walk_calls ?? 0} total`);
   }
-  const W = 200, H = 60;
-  const cards = [];
-  for (const axis of names) {
-    const data = axes[axis] || {};
-    const variances = data.variances || [];
-    const means = data.means || [];
-    const evidences = data.evidences || [];
-    const lastEv = evidences.length ? evidences[evidences.length - 1] : 0;
-    const lastVar = variances.length ? variances[variances.length - 1] : 0;
-    const lastMean = means.length ? means[means.length - 1] : 0.5;
-
-    // Variance scale — normalize к [0, max_observed] for visible shape
-    const maxVar = Math.max(0.001, ...variances);
-    const varPoints = variances.map((v, i) => {
-      const x = variances.length > 1 ? (i / (variances.length - 1)) * W : 0;
-      const y = H - (v / maxVar) * (H - 6) - 3;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(' ');
-
-    // Mean drift overlay — normalized [0, 1] к chart height
-    const meanPoints = means.map((mn, i) => {
-      const x = means.length > 1 ? (i / (means.length - 1)) * W : 0;
-      const y = H - mn * (H - 6) - 3;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(' ');
-
-    cards.push(`
-      <div class="post-trail-card">
-        <div class="post-trail-header">
-          <span class="post-trail-name">${escapeHtml(axis)}</span>
-          <span class="post-trail-meta">μ=${lastMean.toFixed(2)} · σ²=${lastVar.toFixed(3)} · n=${lastEv}</span>
-        </div>
-        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="post-trail-svg">
-          <polyline points="${varPoints}" fill="none" stroke="#22d3ee" stroke-width="1.4" opacity="0.85"/>
-          <polyline points="${meanPoints}" fill="none" stroke="#fbbf24" stroke-width="1" opacity="0.5" stroke-dasharray="2,2"/>
-        </svg>
-      </div>
-    `);
-  }
-  grid.innerHTML = cards.join('');
 }
 
 function renderMetrics(m, traj) {
@@ -2192,9 +2006,6 @@ function renderMetrics(m, traj) {
     peLine.setAttribute('points', points);
   }
 
-  // Posteriors detail
-  renderPosteriorsDetail(m.posteriors || {});
-
   // Goal stats
   renderStatTiles('goal-stats-content', formatGoalStats(m.goals || {}));
 
@@ -2208,30 +2019,6 @@ function renderMetrics(m, traj) {
     ['graph nodes (live)', m.graph_size],
   ];
   renderStatTiles('intv-stats-content', rows);
-}
-
-function renderPosteriorsDetail(posteriors) {
-  const root = document.getElementById('posteriors-detail');
-  if (!root) return;
-  root.innerHTML = '';
-  for (const [name, p] of Object.entries(posteriors)) {
-    const row = document.createElement('div');
-    row.className = 'post-row';
-    const ciW = (p.ci_upper - p.ci_lower) * 100;
-    const ciL = p.ci_lower * 100;
-    const meanPos = p.mean * 100;
-    const priorPos = p.prior_mean * 100;
-    row.innerHTML = `
-      <span class="post-name">${name}</span>
-      <div class="post-bar">
-        <div class="post-bar-ci" style="left:${ciL.toFixed(1)}%; width:${ciW.toFixed(1)}%"></div>
-        <div class="post-bar-prior" style="left:${priorPos.toFixed(1)}%"></div>
-        <div class="post-bar-mean" style="left:${meanPos.toFixed(1)}%"></div>
-      </div>
-      <span class="post-numbers">μ=${p.mean.toFixed(2)} σ=${p.sigma.toFixed(2)}</span>
-      <span class="post-evidence ${p.is_confident ? 'confident' : ''}">n=${p.evidence_count}</span>`;
-    root.appendChild(row);
-  }
 }
 
 function formatGoalStats(g) {
@@ -2256,430 +2043,6 @@ function renderStatTiles(elId, rows) {
 
 // ── Goals (predictive form lands in Phase 2) ─────────────────────────
 
-// ── Metrics tree (DOMAINS registry made visible) ──────────────────────
-//
-// Per docs/paradigm.md § Unifying principle: state_snapshot из 16 domains
-// (process/state_snapshot.py). Tree mirrors that registry — each domain
-// = collapsible block, fields = leaf rows. Live values updated на каждом
-// state poll. UI structure built once on init; updates touch only value
-// text (no re-render perf hit).
-
-// Each field can specify `range: {ok: [lo, hi]}` — value inside = green, outside = warn.
-// Multi-axis fmts like `pressure` apply ranges per-component.
-const DOMAINS_TREE = [
-  // ── САМОЧУВСТВИЕ — substrate's own energy / mood / profile. Chunk 1 убрал
-  //    эти чипы с главной → канонично живут здесь (dotted keys → autonomous_life). ──
-  {id: 'wellbeing', label: 'Самочувствие', hint: 'энергия · настроение · профиль', open: true, fields: [
-    {key: 'autonomous_life.energy', ru: 'энергия', fmt: 'fix2', range: {ok: [0.3, 1.0]}, spark: true},
-    {key: 'autonomous_life.valence', ru: 'настроение', fmt: 'fix2', range: {ok: [-0.2, 1.0]}, spark: true},
-    {key: 'autonomous_life.profile', ru: 'профиль (DA×5HT)', fmt: 'label_ru'},
-    {key: 'autonomous_life.russell', ru: 'эмоция (Russell)', fmt: 'label_ru'},
-  ]},
-  // ── VITALS — glance-level «is substrate healthy?» (open by default) ──
-  {id: 'vitals', label: 'Здоровье', hint: 'substrate health at a glance', open: true, fields: [
-    {key: 'named_state', ru: 'состояние', fmt: 'str'},
-    {key: 'named_state_proximities', ru: 'смесь состояний', fmt: 'histogram'},
-    {key: 'sync_regime', ru: 'режим', fmt: 'str'},
-    {key: 'dominant_loop', ru: 'ведущий контур', fmt: 'str'},
-    {key: 'loop_activations', ru: 'активация контуров', fmt: 'histogram'},
-    {key: 'balance', ru: 'баланс', fmt: 'fix3', range: {ok: [0.5, 1.5]}, spark: true},
-    {key: 'coherence_R', ru: 'когерентность', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spark: true},
-    {key: 'pattern_health', ru: 'здоровье паттернов', fmt: 'fix3', range: {ok: [0.4, 1.0]}, spark: true},
-    {key: 'q_factor', ru: 'Q-фактор', fmt: 'fix3', range: {ok: [0.2, 1.0]}, spark: true},
-    {key: 'capacity_pressure', ru: 'ёмкость', fmt: 'pressure', range: {ok: [0.0, 0.4], warnHigh: 0.7}},
-  ]},
-  // ── STATE — what substrate looks like right now (open by default) ──
-  {id: 'state', label: 'Профиль тела', hint: 'chem profile + activity + cortical', open: true, fields: [
-    {key: 'chem', ru: 'нейрохимия', fmt: 'vec', labels: ['gain', 'hyst', 'aper', 'plast', 'damp']},
-    {key: 'activity_zone', ru: 'зона нагрузки', fmt: 'str'},
-    {key: 'frequency_regime', ru: 'ритм (HRV)', fmt: 'str'},
-    {key: 'cortical', ru: 'кортекс', fmt: 'cortical'},
-    {key: 'clock', ru: 'часы', fmt: 'clock'},
-  ]},
-  // ── ACTIVITY — what's happening (open by default) ──
-  {id: 'activity', label: 'Что происходит', hint: 'recent events + curiosity + antenna', open: true, fields: [
-    {key: 'recent_events', ru: 'события', fmt: 'count'},
-    {key: 'recent_interventions', ru: 'вмешательства', fmt: 'count'},
-    {key: 'curiosity', ru: 'любопытство', fmt: 'curiosity'},
-    {key: 'antenna', ru: 'антенна', fmt: 'antenna'},
-  ]},
-  // ── PERSONALITY — own widget, count only here ──
-  {id: 'personality', label: 'Personality radar', hint: '6 bipolar axes (own widget)', fields: [
-    {key: 'radar_scales', fmt: 'count'},
-  ]},
-  // ── POSTERIORS — kernel-bank-derived (collapsed) ──
-  {id: 'posteriors', label: 'Posteriors', hint: 'kernel banks · 4F · syndromes · scales', fields: [
-    {key: 'posteriors', fmt: 'count'},
-    {key: 'four_f_response', fmt: 'obj'},
-    {key: 'syndrome_proximities', fmt: 'obj'},
-    {key: 'balance_scales', fmt: 'count'},
-  ]},
-  // ── HRV STATE — heart-rhythm derived (collapsed) ──
-  {id: 'hrv', label: 'HRV state', hint: 'frequency regime · bands · surprise', fields: [
-    {key: 'frequency_proximities', fmt: 'obj'},
-    {key: 'hrv_bands', fmt: 'obj'},
-    {key: 'hrv_surprise', fmt: 'fix3'},
-  ]},
-  // ── LEARNING · MOTION — substrate's adaptation footprint (collapsed) ──
-  {id: 'learning', label: 'Learning · motion', hint: 'coupling shifts · chem trajectory · recent thoughts', fields: [
-    {key: 'coupling_top_shifts', fmt: 'shifts'},
-    {key: 'chem_trajectory_bbox', fmt: 'bbox'},
-    {key: 'recent_thoughts', fmt: 'thoughts'},
-    {key: 'recent_recall_resonance', fmt: 'resonance'},
-  ]},
-  // ── MEMORY / SUBSYSTEMS — store + buffer counts (collapsed) ──
-  {id: 'memory', label: 'Memory · subsystems', hint: 'graph · phase memory · dispatcher · counters', fields: [
-    {key: 'graph_nodes', fmt: 'int'},
-    {key: 'phase_memory', fmt: 'int'},
-    {key: 'phase_memory_stats', fmt: 'memstats'},
-    {key: 'dispatcher_signals', fmt: 'obj'},
-    {key: 'counter_wave_active', fmt: 'int'},
-    {key: 'hrv_buffer', fmt: 'int'},
-    {key: 'hrv_sim_enabled', fmt: 'bool'},
-  ]},
-  // ── RAW — vectors + meta (collapsed) ──
-  {id: 'raw', label: 'Raw', hint: 'aux/body vectors · outcome · policy · cognition · clock', fields: [
-    {key: 'aux', fmt: 'vec', labels: ['val', 'agen', 'burn']},
-    {key: 'body', fmt: 'vec'},
-    {key: 'horizon_state', fmt: 'str'},
-    {key: 'origin', fmt: 'str'},
-    {key: 'outcome', fmt: 'obj'},
-    {key: 'policy', fmt: 'obj'},
-    {key: 'cognition', fmt: 'obj'},
-    {key: 'activity_zone_rich', fmt: 'obj'},
-    {key: 'tick', fmt: 'int'},
-    {key: 'ts', fmt: 'fix1'},
-  ]},
-];
-
-function _mtreeFormat(val, fmt, labels) {
-  if (val === null || val === undefined) return '—';
-  switch (fmt) {
-    case 'int':  return String(Math.round(val));
-    case 'fix1': return Number(val).toFixed(1);
-    case 'fix2': return Number(val).toFixed(2);
-    case 'fix3': return Number(val).toFixed(3);
-    case 'str':  return String(val);
-    case 'bool': return val ? 'true' : 'false';
-    case 'label_ru':
-      // profile / russell objects → their Russian label + a hint detail.
-      if (!val || typeof val !== 'object') return '—';
-      if (val.profile_label_ru) return `${val.profile_label_ru} · ${val.da_band}DA·${val._5ht_band}5HT`;
-      if (val.label_ru) return `${val.label_ru} · V${(+val.valence).toFixed(2)} A${(+val.arousal).toFixed(2)}`;
-      return '—';
-    case 'shifts': {
-      // coupling_top_shifts — list of {pair, delta, direction}.
-      if (!Array.isArray(val) || val.length === 0) return '— (no learning yet)';
-      return val.slice(0, 3).map(s => {
-        const arrow = s.delta > 0 ? '↑' : '↓';
-        return `${s.pair} ${arrow}${Math.abs(s.delta).toFixed(3)}`;
-      }).join(' · ');
-    }
-    case 'bbox': {
-      // chem_trajectory_bbox — {span_peak, path_length, net_displacement}.
-      if (!val || typeof val !== 'object') return '—';
-      return `peak ${(+val.span_peak).toFixed(2)} · path ${(+val.path_length).toFixed(2)} · net ${(+val.net_displacement).toFixed(2)}`;
-    }
-    case 'memstats': {
-      if (!val || typeof val !== 'object') return '—';
-      const srcs = Object.entries(val.by_source || {})
-        .sort((a, b) => b[1] - a[1]).slice(0, 3)
-        .map(([s, n]) => `${s}:${n}`).join(' ');
-      return `${val.total} total · ${srcs || '—'}`;
-    }
-    case 'thoughts': {
-      // recent_thoughts — list of {type, text}.
-      if (!Array.isArray(val) || val.length === 0) return '— (тихо)';
-      const last = val[0];
-      return `${val.length} · last: ${last.type} «${(last.text || '').slice(0, 30)}»`;
-    }
-    case 'resonance': {
-      // recent_recall_resonance — list of {text, similarity}.
-      if (!Array.isArray(val) || val.length === 0) return '— (нет резонанса)';
-      return val.slice(0, 2).map(r =>
-        `${(r.similarity).toFixed(2)} «${(r.text || '').slice(0, 24)}»`
-      ).join(' · ');
-    }
-    case 'count': {
-      if (Array.isArray(val)) return `${val.length} items`;
-      if (val && typeof val === 'object') return `${Object.keys(val).length} keys`;
-      return String(val);
-    }
-    case 'vec': {
-      if (!Array.isArray(val)) return String(val);
-      const items = val.map((v, i) => {
-        const num = (typeof v === 'number') ? v.toFixed(2) : String(v);
-        return labels && labels[i] ? `${labels[i]}:${num}` : num;
-      });
-      return `[${items.join(' ')}]`;
-    }
-    case 'obj': {
-      if (val === null) return '∅';
-      if (Array.isArray(val)) return `[${val.length}]`;
-      if (typeof val !== 'object') return String(val);
-      const entries = Object.entries(val).slice(0, 8).map(([k, v]) => {
-        let vs;
-        if (typeof v === 'number') vs = v.toFixed(2);
-        else if (typeof v === 'object') vs = Array.isArray(v) ? `[${v.length}]` : '{…}';
-        else vs = String(v);
-        return `${k}:${vs}`;
-      });
-      const more = Object.keys(val).length > 8 ? ` +${Object.keys(val).length - 8}` : '';
-      return entries.join(' · ') + more;
-    }
-    case 'objNullable':
-      return val === null || val === undefined ? '∅' : _mtreeFormat(val, 'obj');
-    case 'pressure': {
-      // capacity_pressure { phys, affect, cogload } — compact glanceable.
-      if (!val || typeof val !== 'object') return '—';
-      return ['phys', 'affect', 'cogload'].map(k =>
-        `${k}:${(+val[k] || 0).toFixed(2)}`
-      ).join(' · ');
-    }
-    case 'cortical': {
-      if (!val || typeof val !== 'object') return '—';
-      const coh = (+val.coherence || 0).toFixed(2);
-      const ac = (+val.active_coherence || 0).toFixed(2);
-      return `coh:${coh} · active_coh:${ac} · units:${val.active_units}/${val.n_units}`;
-    }
-    case 'curiosity': {
-      if (!val || typeof val !== 'object') return '—';
-      const explore = val.should_explore ? '◉ explore' : '○ idle';
-      const score = (+val.score || 0).toFixed(2);
-      const idle = Math.round(+val.idle_seconds || 0);
-      return `score:${score} · idle:${idle}s · ${explore} · n:${val.explore_count || 0}`;
-    }
-    case 'antenna': {
-      if (!val || typeof val !== 'object') return '—';
-      const recent = val.recent || [];
-      const last = recent[0];
-      const tail = last ? ` · last: ${last.kind}` : '';
-      return `buf:${val.buffer_size} · obs:${recent.length}${tail}`;
-    }
-    case 'clock': {
-      if (val === null || val === undefined) return '—';
-      if (typeof val === 'string') return val;
-      if (typeof val === 'object') {
-        return Object.entries(val).map(([k, v]) => `${k}:${v}`).join(' · ');
-      }
-      return String(val);
-    }
-    case 'histogram': {
-      // Distribution renderer — proximity dict {label: ∈ [0, 1]} → inline
-      // unicode bars + percent. Argmax highlighted [BRACKETS].
-      // Used для `named_state_proximities` к visualise substrate's «state
-      // mix» (Igor's «не одно состояние а histogram»).
-      if (!val || typeof val !== 'object') return '—';
-      const NS_ORDER = [
-        'flow', 'stable', 'focus', 'explore',
-        'overload', 'apathy', 'burnout', 'insight',
-      ];
-      const SHORT = {
-        // Named states (8)
-        flow: 'fl', stable: 'st', focus: 'fo', explore: 'ex',
-        overload: 'ov', apathy: 'ap', burnout: 'bu', insight: 'in',
-        // Loop engine (V1 port — 4 loops)
-        R1_Flow: 'R1', R2_Stress: 'R2',
-        B1_Homeostasis: 'B1', B3_Recovery: 'B3',
-      };
-      // Block-elements bars (▁..█) showed как squares в Windows default
-      // fonts. Use clean ASCII percent format instead — argmax highlighted
-      // с [BRACKETS]. Substrate's «mix» readable at glance везде.
-      const entries = Object.keys(val);
-      const order = NS_ORDER.every(k => k in val) ? NS_ORDER : entries;
-      let max_k = order[0];
-      let max_v = -1;
-      for (const k of order) {
-        const v = +val[k];
-        if (Number.isFinite(v) && v > max_v) { max_v = v; max_k = k; }
-      }
-      return order.map(k => {
-        const v = +val[k] || 0;
-        const pct = Math.round(v * 100);
-        const label = SHORT[k] || k.slice(0, 2);
-        const tag = k === max_k ? `[${label.toUpperCase()}]` : label;
-        return `${tag}:${String(pct).padStart(2)}`;
-      }).join(' ');
-    }
-    default: return String(val);
-  }
-}
-
-
-function _mtreeRangeClass(val, field) {
-  // Returns 'is-ok' | 'is-warn' | 'is-bad' | '' для glance-level coloring.
-  if (val === null || val === undefined) return '';
-  if (!field.range) return '';
-  const r = field.range;
-  // Multi-component (pressure): worst-axis-wins.
-  if (field.fmt === 'pressure') {
-    if (typeof val !== 'object') return '';
-    let worst = 'is-ok';
-    for (const k of Object.keys(val)) {
-      const v = +val[k];
-      if (!Number.isFinite(v)) continue;
-      if (r.warnHigh && v >= r.warnHigh) return 'is-bad';
-      if (r.ok && (v < r.ok[0] || v > r.ok[1])) worst = 'is-warn';
-    }
-    return worst;
-  }
-  // Scalar: ok-range → green, outside → yellow.
-  const v = +val;
-  if (!Number.isFinite(v)) return '';
-  if (r.ok && v >= r.ok[0] && v <= r.ok[1]) return 'is-ok';
-  if (r.warnHigh && v >= r.warnHigh) return 'is-bad';
-  return 'is-warn';
-}
-
-// Map field key → field-config (for class lookup during render).
-const _MTREE_FIELD_CONFIG = (() => {
-  const m = {};
-  for (const d of DOMAINS_TREE) {
-    for (const f of d.fields) {
-      m[`${d.id}::${f.key}`] = f;
-    }
-  }
-  return m;
-})();
-
-
-// Rolling history per metric — for «spread over period» indicator
-// («разброс» per Igor's UI cleanup request). Last N polls; std appended
-// inline на numeric vitals → «0.52 ±0.03» = «substrate stable» / «±0.20» =
-// «volatile». Only tracked for fields that opt in via `spread: true`.
-const _MTREE_HISTORY = new Map();  // key → number[]
-const _MTREE_HISTORY_LEN = 40;     // ~40 polls @ 1Hz window (sparkline + spread)
-
-// Push one value к а metric's rolling buffer. Single source — both spread
-// (std) and sparkline (Chunk C, pt #8) read the same buffer. Returns buffer
-// or null for non-numeric.
-function _pushHistory(key, val) {
-  if (typeof val !== 'number' || !Number.isFinite(val)) return null;
-  let buf = _MTREE_HISTORY.get(key);
-  if (!buf) {
-    buf = [];
-    _MTREE_HISTORY.set(key, buf);
-  }
-  buf.push(val);
-  if (buf.length > _MTREE_HISTORY_LEN) buf.shift();
-  return buf;
-}
-
-function _spreadStd(buf) {
-  if (!buf || buf.length < 3) return null;
-  const mean = buf.reduce((a, b) => a + b, 0) / buf.length;
-  const variance = buf.reduce((a, b) => a + (b - mean) ** 2, 0) / buf.length;
-  return Math.sqrt(variance);
-}
-
-// Render а tiny sparkline + min/max bounds into а spark leaf cell (pt #8
-// «не plain числа, min/max/dynamics»). buf = number[] rolling history.
-function _updateSparkline(el, buf) {
-  const line = el.querySelector('.mtree-spark-line');
-  const bounds = el.querySelector('.mtree-bounds');
-  if (!line || !buf || buf.length < 2) return;
-  const min = Math.min(...buf);
-  const max = Math.max(...buf);
-  const range = (max - min) || 1;
-  const w = 60, h = 16, pad = 1;
-  const stepX = (w - 2 * pad) / (buf.length - 1);
-  const pts = buf.map((v, i) => {
-    const x = pad + i * stepX;
-    const y = h - pad - ((v - min) / range) * (h - 2 * pad);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(' ');
-  line.setAttribute('points', pts);
-  if (bounds) {
-    const dec = (max < 10) ? 2 : 0;
-    bounds.textContent = `${min.toFixed(dec)}–${max.toFixed(dec)}`;
-  }
-}
-
-function _mtreeBuildOnce() {
-  // Build DOM structure once; subsequent updates fill values only.
-  const root = document.getElementById('metrics-tree');
-  if (!root || root.childNodes.length) return; // already built
-  for (const domain of DOMAINS_TREE) {
-    const det = document.createElement('details');
-    det.className = 'mtree-domain';
-    det.dataset.domain = domain.id;
-    if (domain.open) det.open = true;
-    const summary = document.createElement('summary');
-    summary.innerHTML = `${domain.label} <span class="mtree-hint">${escapeHtml(domain.hint)}</span>`;
-    det.appendChild(summary);
-    const grid = document.createElement('div');
-    grid.className = 'mtree-fields';
-    for (const f of domain.fields) {
-      const key = document.createElement('div');
-      key.className = 'mtree-key';
-      key.textContent = f.ru || f.key;
-      key.title = f.key;  // raw key on hover — devs keep the canonical name
-      const val = document.createElement('div');
-      const isObj = f.fmt === 'obj' || f.fmt === 'objNullable';
-      val.className = 'mtree-val' + (isObj ? ' is-obj' : '') + (f.spark ? ' has-spark' : '');
-      val.dataset.field = f.key;
-      val.dataset.fmt = f.fmt;
-      val.dataset.domain = domain.id;
-      if (f.labels) val.dataset.labels = f.labels.join(',');
-      if (f.spark) {
-        // Spark leaf (pt #8) — value text + inline sparkline + min/max bounds.
-        val.innerHTML =
-          '<span class="mtree-num">—</span>' +
-          '<svg class="mtree-spark" viewBox="0 0 60 16" preserveAspectRatio="none">' +
-          '<polyline class="mtree-spark-line" fill="none" stroke="currentColor" stroke-width="1"/>' +
-          '</svg>' +
-          '<span class="mtree-bounds muted"></span>';
-      } else {
-        val.textContent = '—';
-      }
-      grid.appendChild(key);
-      grid.appendChild(val);
-    }
-    det.appendChild(grid);
-    root.appendChild(det);
-  }
-}
-
-function renderMetricsTree(s) {
-  const root = document.getElementById('metrics-tree');
-  if (!root || !s) return;
-  _mtreeBuildOnce();
-  // Walk all value slots, fill from snapshot + apply range coloring + spread.
-  root.querySelectorAll('.mtree-val').forEach(el => {
-    const key = el.dataset.field;
-    const fmt = el.dataset.fmt;
-    const domain = el.dataset.domain;
-    const labels = el.dataset.labels ? el.dataset.labels.split(',') : null;
-    // Dotted keys (e.g. «autonomous_life.energy») resolve into nested state.
-    const raw = key.indexOf('.') >= 0
-      ? key.split('.').reduce((o, k) => (o == null ? o : o[k]), s)
-      : s[key];
-    let next = _mtreeFormat(raw, fmt, labels);
-    const cfg = _MTREE_FIELD_CONFIG[`${domain}::${key}`];
-    // Push numeric history once — both spread + sparkline read it.
-    const buf = (cfg && (cfg.spread || cfg.spark))
-      ? _pushHistory(`${domain}::${key}`, raw) : null;
-    // Spread indicator — rolling std appended inline.
-    if (cfg && cfg.spread) {
-      const std = _spreadStd(buf);
-      if (std !== null) next += ` ±${std.toFixed(3)}`;
-    }
-    if (cfg && cfg.spark) {
-      // Spark leaf — value text in .mtree-num, sparkline + bounds rendered.
-      const numEl = el.querySelector('.mtree-num');
-      if (numEl && numEl.textContent !== next) numEl.textContent = next;
-      if (buf) _updateSparkline(el, buf);
-    } else {
-      if (el.textContent !== next) el.textContent = next;
-    }
-    // Apply range-based glance class (strip prior, re-apply current).
-    if (cfg) {
-      el.classList.remove('is-ok', 'is-warn', 'is-bad');
-      const cls = _mtreeRangeClass(raw, cfg);
-      if (cls) el.classList.add(cls);
-    }
-  });
-}
 
 // ── Влияние · «что на что влияет» (Igor pt #8 — driver-строки) ─────────────
 // Derived causality, paradigm-clean: все строки из реальных формул, без
@@ -2705,13 +2068,27 @@ function _capacityDriver(cap) {
   return val < 0.3 ? 'свободно' : `${why} ${val.toFixed(2)}`;
 }
 
-// Выученные chem-couplings → человеческие направленные связи. value>0
-// усиливает, <0 тормозит (core/couplings.py). delta = Hebbian-сдвиг от baseline.
-const _COUPLING_RU = {
-  da_ne:      ['дофамин', 'норадреналин'],
-  da_5ht:     ['дофамин', 'серотонин'],
-  da_valence: ['дофамин', 'настроение'],
-  burnout_da: ['выгорание', 'дофамин'],
+// Выученные chem-couplings — surface emergent от substrate's actual matrix,
+// не curated 4-pair list. `coupling_top_shifts` от backend returns top-5
+// most-Hebbian-shifted pairs from biology_init baseline. Substrate's
+// «выученные связи» = whichever pairs Hebbian actually moved.
+// Axis name → Russian label for display.
+const _AXIS_RU = {
+  gain:        'дофамин',
+  hyst:        'серотонин',
+  aperture:    'норадреналин',
+  plasticity:  'ацетилхолин',
+  damping:     'ГАМК',
+  valence:     'настроение',
+  agency:      'агентность',
+  burnout:     'выгорание',
+  // body phase slots (cos channels 0-2, sin channels 3-5)
+  body0:       'дыхание',
+  body1:       'пульс',
+  body2:       'печатание',
+  body3:       'дыхание~',  // sin counterpart
+  body4:       'пульс~',
+  body5:       'печатание~',
 };
 
 function renderInfluence(s) {
@@ -2747,17 +2124,22 @@ function renderInfluence(s) {
     _now(`состояние ${escapeHtml(NAMED_STATE_RU[ns] || ns)}`, stateDriver) +
     _now('ёмкость', _capacityDriver(cap));
 
-  const cpl = (s.autonomous_life || {}).couplings || {};
-  const cplRows = Object.keys(_COUPLING_RU).filter(k => cpl[k]).map(k => {
-    const [a, b] = _COUPLING_RU[k];
-    const v = +cpl[k].value;
-    const d = +cpl[k].delta;
+  // Emergent surface — top-5 actually-shifted couplings from substrate's
+  // matrix. Pair labels parsed «axis→axis» format. Direction from current
+  // value sign (amp/sup). Delta shows Hebbian learning magnitude.
+  const shifts = s.coupling_top_shifts || [];
+  const cplRows = shifts.map(item => {
+    const [aRaw, bRaw] = String(item.pair || '').split('→');
+    const a = _AXIS_RU[aRaw] || aRaw || '?';
+    const b = _AXIS_RU[bRaw] || bRaw || '?';
+    const v = +item.value;
+    const d = +item.delta;
     const amp = v >= 0;
-    const learned = Math.abs(d) >= 0.001
+    const learnedStr = Math.abs(d) >= 0.001
       ? ` <span class="muted">· выучено ${d >= 0 ? '+' : ''}${d.toFixed(3)}</span>` : '';
     return `<div class="infl-cpl infl-cpl-${amp ? 'amp' : 'sup'}">` +
       `<span class="infl-cpl-pair">${escapeHtml(a)} ${amp ? '→' : '⊣'} ${escapeHtml(b)}</span>` +
-      `<span class="infl-cpl-val">${v >= 0 ? '+' : ''}${v.toFixed(2)} ${amp ? 'усиливает' : 'тормозит'}</span>${learned}</div>`;
+      `<span class="infl-cpl-val">${v >= 0 ? '+' : ''}${v.toFixed(2)} ${amp ? 'усиливает' : 'тормозит'}</span>${learnedStr}</div>`;
   }).join('');
 
   el.innerHTML =
@@ -5566,6 +4948,10 @@ async function loadConfig() {
       const v = document.getElementById('cfg-assertiveness-val');
       if (v) v.textContent = parseFloat(d.assertiveness).toFixed(2);
     }
+    const sEl = document.getElementById('cfg-surface-state');
+    if (sEl && d.surface_state_to_llm !== undefined) {
+      sEl.checked = !!d.surface_state_to_llm;
+    }
     return d;
   } catch (e) { console.error(e); return null; }
 }
@@ -5582,6 +4968,20 @@ if (_cfgAssertiveness) {
       await fetch('/api/config', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({assertiveness: parseFloat(_cfgAssertiveness.value)}),
+      });
+    } catch (e) { console.error(e); }
+  });
+}
+
+// Surface-state toggle — controls whether substrate's chem/biology lines
+// land в LLM prompt. Off (default) → substrate IS process, не narrator.
+const _cfgSurfaceState = document.getElementById('cfg-surface-state');
+if (_cfgSurfaceState) {
+  _cfgSurfaceState.addEventListener('change', async () => {
+    try {
+      await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({surface_state_to_llm: !!_cfgSurfaceState.checked}),
       });
     } catch (e) { console.error(e); }
   });
@@ -6135,7 +5535,6 @@ async function openWaveSearch() {
     if (s.named_state) parts.push(s.named_state);
     if (s.sync_regime) parts.push(s.sync_regime);
     if (s.activity_zone) parts.push(s.activity_zone);
-    if (s.dominant_loop) parts.push(s.dominant_loop);
     stateLabel.textContent = parts.join(' · ');
   } catch (e) { stateLabel.textContent = ''; }
   // Fetch resonant items — lower min_similarity so cold-start substrate
@@ -6208,58 +5607,31 @@ if (saveSoulBtn) saveSoulBtn.addEventListener('click', saveSoul);
 // ── Audio toggle + volume ────────────────────────────────────────────────
 
 async function toggleAudio() {
-  const audio = window.__baddleAudio;
   const btn = document.getElementById('audio-toggle');
   const icon = document.getElementById('audio-icon');
-  if (!audio || !btn) return;
-  if (!audio.isAvailable()) {
-    btn.title = 'Web Audio не поддерживается в этом браузере';
-    return;
-  }
-  if (audio.running) {
-    await audio.stop();
-    icon.textContent = '🔇';
+  if (!btn) return;
+  // The toggle now controls SUBSTRATE'S VOICE (formant synth playback via
+  // playSubstrateVoice). The legacy __baddleAudio ambient/mixer is gone —
+  // user wanted only the voice. is-on class is the source of truth that
+  // playSubstrateVoice reads.
+  if (btn.classList.contains('is-on')) {
     btn.classList.remove('is-on');
-    btn.title = 'Услышать substrate';
+    if (icon) icon.textContent = '🔇';
+    btn.title = 'Включить голос substrate';
   } else {
-    await audio.start();
-    icon.textContent = '🔊';
     btn.classList.add('is-on');
-    btn.title = 'Substrate звучит — клик чтобы заглушить';
-    // Real-time echo больше не auto-wires — пользователь выбирает 🔁 или 🪞.
-    // Kick off immediately — don't wait for next poll cycle
-    try {
-      const cr = await (await fetch('/api/cortical/snapshot')).json();
-      audio.updateCortical(cr);
-      const st = await (await fetch('/api/state')).json();
-      audio.updateState(st);
-    } catch (e) { /* polls will catch up */ }
+    if (icon) icon.textContent = '🔊';
+    btn.title = 'Substrate говорит на каждый ответ';
   }
 }
 
 const audioBtn = document.getElementById('audio-toggle');
 if (audioBtn) audioBtn.addEventListener('click', toggleAudio);
 
-const audioVol = document.getElementById('audio-volume');
-if (audioVol) {
-  audioVol.addEventListener('input', (e) => {
-    const v = +e.target.value / 100;
-    if (window.__baddleAudio) window.__baddleAudio.setVolume(v);
-  });
-}
-
-// Mixer popover: per-channel gains (voices / events / breath)
-function _bindMixerChannel(id, channel) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.addEventListener('input', (e) => {
-    const v = +e.target.value / 100;
-    if (window.__baddleAudio) window.__baddleAudio.setChannelVolume(channel, v);
-  });
-}
-_bindMixerChannel('audio-ch-voices', 'voices');
-_bindMixerChannel('audio-ch-events', 'events');
-_bindMixerChannel('audio-ch-breath', 'breath');
+// audio-volume slider value is read live by playSubstrateVoice — no binding
+// needed here. The legacy mixer (audio-ch-voices/events/breath) was removed
+// from the UI; ambient/event sounds are gone, only the substrate's own
+// voice (via /api/voice/say) remains.
 
 // Audio mixer toggle removed — sliders теперь live inline в Settings
 // modal под секцией «Аудио каналы». `_bindMixerChannel` calls above
@@ -7264,30 +6636,33 @@ async function loadChatThread() {
       // Per-reply «объясни иначе» — substrate re-explains via the user's own
       // known nodes (tuning fork). Delegated click handler below.
       const analogyBtn = it.role === 'baddle'
-        ? `<button class="bubble-analogy" type="button" title="объясни иначе — через то, что я уже знаю" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:13px;padding:0 0 0 6px;line-height:1">🎚</button>`
+        ? `<button class="bubble-analogy bubble-action" type="button" title="объясни иначе — через то, что я уже знаю">иначе</button>`
         : '';
       // Card-as-branch-point — reply FROM this card → a branch in the graph.
       // Branchable when the bubble carries a graph node id (baddle turns +
       // graph-node emissions: scout/pump/collapse/idea).
       const branchBtn = (it.id != null && it.role !== 'user')
-        ? `<button class="bubble-branch" type="button" data-node-id="${it.id}" title="продолжить отсюда — ответ ветвится от этой карточки" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:12px;padding:0 0 0 6px;line-height:1">↳</button>`
+        ? `<button class="bubble-branch bubble-action" type="button" data-node-id="${it.id}" title="продолжить отсюда — ответ ветвится от этой карточки">продолжить</button>`
         : '';
       // «◊ срезонировало» — the card's resonant neighbourhood as continuation
       // offers (без reply → куда продолжить). Same branchable bubbles.
       const resonanceBtn = (it.id != null && it.role !== 'user')
-        ? `<button class="bubble-resonance" type="button" data-node-id="${it.id}" title="что срезонировало — куда продолжить" style="float:right;background:none;border:none;cursor:pointer;opacity:0.5;font-size:12px;padding:0 0 0 6px;line-height:1">◊</button>`
+        ? `<button class="bubble-resonance bubble-action" type="button" data-node-id="${it.id}" title="что срезонировало — куда продолжить">срезонировало</button>`
         : '';
       // 🧵 — this card is part of a thread (has continuations or a parent).
       // Click → the thread view (the «отдельный чат» / «↑ к родителю»).
       const _tn = (it.id != null) ? (_childCount[it.id] || 0) : 0;
       const _inThread = (it.id != null) && (_tn > 0 || _hasParent[it.id]);
       const threadBtn = _inThread
-        ? `<button class="bubble-thread" type="button" data-node-id="${it.id}" title="открыть тред — ветвь графа" style="float:right;background:none;border:none;cursor:pointer;opacity:0.6;font-size:11px;padding:0 0 0 6px;line-height:1">🧵${_tn > 0 ? _tn : ''}</button>`
+        ? `<button class="bubble-thread bubble-action" type="button" data-node-id="${it.id}" title="открыть тред — ветвь графа">тред${_tn > 0 ? ' ' + _tn : ''}</button>`
         : '';
-      // Compact header row (meta + age inline) над text — bubble takes
-      // ~2 lines minimum для short messages вместо 3.
+      // Footer-only action row: any non-empty buttons render as a footer
+      // strip below the text. Header keeps meta + age inline.
+      const footerBtns = [analogyBtn, branchBtn, resonanceBtn, threadBtn].filter(Boolean).join('');
+      const footer = footerBtns
+        ? `<div class="bubble-footer">${footerBtns}</div>` : '';
       return `<div class="${cls.join(' ')}">
-        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span>${analogyBtn}${branchBtn}${resonanceBtn}${threadBtn}<span class="bubble-text">${escapeHtml(it.text)}</span>
+        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span><span class="bubble-text">${escapeHtml(it.text)}</span>${footer}
       </div>`;
     }).join('');
 

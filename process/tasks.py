@@ -658,7 +658,7 @@ def _peak_pressure(capacity_pressure: dict[str, float]) -> float:
 def select_tasks_for_day(
     graph: ActionGraph,
     capacity_pressure: dict[str, float],
-    sync_regime: str = "FLOW",
+    headroom_factor: float = 1.0,
     max_count: int | None = None,
     target_date: str | None = None,
     now_ts: float | None = None,
@@ -675,15 +675,15 @@ def select_tasks_for_day(
       1. Bias-adjusted complexity ≤ max_complexity (None → 0.5 default).
          complexity_bias map (per-category multiplier) is Chunk 5 surface;
          missing entry = 1.0 (no bias).
-      2. Vector cost filter — `can_take_task(cost, pressure, sync_regime)`
-         drops tasks whose cost exceeds any contour's headroom (sync_regime
-         tightens headroom in PROTECT/REST).
+      2. Vector cost filter — `can_take_task(cost, pressure, headroom_factor)`
+         drops tasks whose cost exceeds any contour's headroom. Defensive
+         substrate chem states shrink the factor via capacity_policy.
       3. Category diversification — one of each category first, then fill
          by priority. Tasks без category share the "_none" slot.
 
     capacity_pressure: per-contour dict from `core.projections.capacity_pressure`.
-    sync_regime: substrate regime (FLOW/REST/PROTECT/CONFESS) — affects
-    available headroom via REGIME_HEADROOM.
+    headroom_factor: ∈ [0, 1] continuous substrate gate — от
+        `capacity_policy.get_policy(state)["headroom_factor"]`.
     max_count: override gradient cap (still bounded by _MAX_COUNT_CEILING).
     """
     peak = _peak_pressure(capacity_pressure)
@@ -720,7 +720,7 @@ def select_tasks_for_day(
         if "V" not in n.extras:
             return True  # not-yet-estimated — let UI flow handle later
         cost = estimate_task_cost(n)
-        ok, _blocking = can_take_task(cost, capacity_pressure, sync_regime)
+        ok, _blocking = can_take_task(cost, capacity_pressure, headroom_factor)
         return ok
 
     filtered = [n for n in filtered if _within_capacity(n)]
@@ -777,7 +777,7 @@ def _preferred_contour(task: Node) -> str:
 def plan_day_blocks(
     graph: ActionGraph,
     capacity_pressure: dict[str, float],
-    sync_regime: str = "FLOW",
+    headroom_factor: float = 1.0,
     target_date: str | None = None,
     now_ts: float | None = None,
     complexity_bias: dict[str, float] | None = None,
@@ -798,7 +798,7 @@ def plan_day_blocks(
        unassigned_count: int, total_selected: int}
     """
     selected = select_tasks_for_day(
-        graph, capacity_pressure, sync_regime=sync_regime,
+        graph, capacity_pressure, headroom_factor=headroom_factor,
         max_count=None,  # use natural gradient
         target_date=target_date, now_ts=now_ts,
         complexity_bias=complexity_bias, origin=origin,

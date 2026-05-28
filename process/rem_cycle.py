@@ -289,6 +289,7 @@ def run_rem_cycle(
                 n_replays=n_replays, replay_ticks=replay_ticks,
                 couplings=substrate.couplings,
                 health_score=health_score,
+                graph=graph,
             )
         except Exception as e:
             summary["wave_replay"] = {"error": str(e)}
@@ -316,6 +317,10 @@ def run_rem_cycle(
     else:
         try:
             from process.pruning import consolidate_all
+            # Relative prune (substrate-balanced) — drops decayable nodes
+            # not touched в last circadian cycle AND below median confidence.
+            # No chem-modulated decay rate — confidence only goes UP via use;
+            # «fading» emerges relatively as other nodes get strengthened.
             summary["pruning"] = consolidate_all(graph)
         except Exception as e:
             summary["pruning"] = {"error": str(e)}

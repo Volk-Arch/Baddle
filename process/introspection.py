@@ -97,14 +97,16 @@ def maybe_reflect_on_outcome(
         return None
     if not response:
         return None
-    # Materialise as graph node — topic carries query keywords for
-    # natural RAG retrieval; node type «meta_reflection» so future
-    # surfaces can filter / weight if needed. Confidence ≈ 0.7 —
-    # substrate trusts its own learning more than а random thought.
+    # Materialise as graph node. Confidence scales с |rpe| — the measured
+    # signal that triggered the reflection (Schultz/Montague RPE magnitude:
+    # stronger surprise → more trustworthy lesson). rpe ∈ [-1, 1] so
+    # |rpe| ∈ [0, 1] is the per-reflection weight; downstream tournament /
+    # RAG ranking weights this against other graph nodes via node.confidence.
+    conf = min(1.0, abs(float(rpe)))
     try:
         nid = runtime.text_encoder.to_graph_node(
             runtime.graph, response, node_type="meta_reflection",
-            topic=label, confidence=0.7,
+            topic=label, confidence=conf,
             extras={
                 "via": "introspection",
                 "original_query": query[:200],
@@ -135,7 +137,9 @@ def maybe_reflect_on_outcome(
 # когда user actually struggling. Combined с time gate (≥6h since last
 # journal) prevents bursting.
 _FOURF_MIN_NEW_EVENTS = 5
-_FOURF_MIN_INTERVAL_SEC = 6 * 3600
+# Time-based cooldowns removed — autonomic urge dispatch (chem-derived) picks
+# one drive per tick, so journals fire by chem-pulled urge AND substantive
+# events-accumulated signal. No magic-N-hour gates.
 
 
 def maybe_reflect_on_habits(runtime: Any) -> int | None:
@@ -250,10 +254,14 @@ def maybe_reflect_on_habits(runtime: Any) -> int | None:
     if not response:
         return None
 
+    # Confidence ∝ pattern concentration — substrate trusts the journal
+    # entry в proportion к how concentrated the measured pattern was. Both
+    # shares ∈ [0, 1]; max is the dominant axis (day-of-week or hour-bucket).
+    conf = max(wd_share, bk_share)
     try:
         nid = runtime.text_encoder.to_graph_node(
             runtime.graph, response, node_type="meta_reflection",
-            topic="habit_journal", confidence=0.7,
+            topic="habit_journal", confidence=conf,
             extras={
                 "via": "habit_journal",
                 "completions_total": total,
@@ -293,18 +301,12 @@ def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
 
     Gates:
       - ≥5 new 4F entries в action_log since last journal
-      - ≥6h wall-clock since last journal (prevents bursting)
       - LLM active + cognition_load budget + energy
 
     Returns new node id or None if skipped.
     """
     import time as _time
-    # Find new 4F entries since last journal marker.
-    last_ts = getattr(runtime, "_last_4f_journal_wall_ts", 0.0)
     now_wall = _time.time()
-    if (now_wall - last_ts) < _FOURF_MIN_INTERVAL_SEC:
-        return None
-
     # Tally 4F events since the marker (use tick — action_log timestamps
     # use loop.ts which is per-tick; here we just take ALL action_log 4f_
     # entries и dedup by tick > _last_4f_journal_tick).
@@ -360,11 +362,16 @@ def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
     if not response:
         return None
 
-    # Materialise as meta_reflection node (tagged via=4f_journal).
+    # Confidence ∝ 4F concentration — share of the dominant response (fight /
+    # flight / freeze). High concentration → the pattern is one thing; spread
+    # ≈ 0.33 each → low confidence (no dominant response). Total counts > 0
+    # guaranteed by the _FOURF_MIN_NEW_EVENTS gate above.
+    _4f_total = max(1, sum(counts.values()))
+    conf = max(counts.values()) / _4f_total
     try:
         nid = runtime.text_encoder.to_graph_node(
             runtime.graph, response, node_type="meta_reflection",
-            topic="4f_journal", confidence=0.7,
+            topic="4f_journal", confidence=conf,
             extras={
                 "via": "4f_journal",
                 "counts": counts,
@@ -556,10 +563,16 @@ def maybe_evening_briefing(runtime: Any, now: Any = None) -> int | None:
         return None
     response, meta = recap
 
+    # Confidence ∝ emotional signal magnitude — |valence_mean| says how
+    # decisively the day landed off the +0.1 baseline bias. A wobble around
+    # zero gets low confidence (mixed day, the recap is tentative); a day
+    # that swung strongly (positive ≥ 0.3 or negative ≤ -0.3) gets high
+    # confidence в the recap's emotional truth. Cap at 1.0; valence ∈ [-1, 1].
+    conf = min(1.0, abs(float(meta.get("valence_mean", 0.0))) * 2.0)
     try:
         nid = runtime.text_encoder.to_graph_node(
             runtime.graph, response, node_type="meta_reflection",
-            topic="evening_briefing", confidence=0.7,
+            topic="evening_briefing", confidence=conf,
             extras={"via": "evening_briefing", "date": today_iso, **meta},
         )
     except Exception:
@@ -618,7 +631,6 @@ def maybe_rephrase_stale(runtime: Any) -> int | None:
     Best-effort — never breaks the tick."""
     import time as _time
 
-    from process.pruning import CONTENT_CONFIDENCE_THRESHOLD
     from process.thought_tools import rephrase
 
     try:
@@ -642,11 +654,10 @@ def maybe_rephrase_stale(runtime: Any) -> int | None:
     for n in runtime.graph.nodes:               # ascending id → oldest first
         if n.scope != "graph" or n.type not in _REPHRASABLE_TYPES or not n.text:
             continue
-        # Skip prune-bound nodes — rephrase refreshes still-valuable dormant
-        # thoughts, it does NOT resurrect dying ones. (rephrase never bumps
-        # last_accessed, so the prune clock keeps ticking regardless.)
-        if float(getattr(n, "confidence", 1.0)) < CONTENT_CONFIDENCE_THRESHOLD:
-            continue
+        # No absolute prune-bound gate — prune теперь relative (per-cycle
+        # median, не fixed threshold). Rephrase any dormant rephrasable;
+        # if it's already below median и untouched it'll go at next REM
+        # regardless of whether we rephrase it.
         if _node_age_sec(n, now) < _REPHRASE_MIN_AGE_SEC:
             continue
         if (now - float(n.extras.get("rephrased_ts", 0.0) or 0.0)

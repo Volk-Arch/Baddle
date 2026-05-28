@@ -140,12 +140,19 @@ def _iso_gap_seconds(iso_a: str, iso_b: str) -> float | None:
         return None
 
 
-TOUCH_BOOST_DEFAULT = 0.02
-
-
 @dataclass
 class Node:
-    """Graph node — thought / action / outcome / hypothesis / etc."""
+    """Graph node — thought / action / outcome / hypothesis / etc.
+
+    Two trust signals, paradigm-distinct:
+      * `confidence` (float) — Bayesian belief; updated через `bayes_update` /
+        `bump_evidence` when hypothesis-evidence pairs land. Most nodes never
+        receive Bayes updates → stay at default 0.5.
+      * `replay_touches` (int) — usage counter, incremented by `wave_replay`
+        consolidation when REM matches a snap к this node. Accumulates от
+        substrate's lived experience. Pruning median operates here —
+        substrate-relative «what's actually being used».
+    """
 
     id: int
     text: str
@@ -153,6 +160,7 @@ class Node:
     confidence: float = 0.5
     alpha: float = 2.5
     beta: float = 2.5
+    replay_touches: int = 0
     embedding: list[float] | None = None
     topic: str = ""
     scope: str = "graph"  # "graph" | "workspace" | "deleted"
@@ -169,6 +177,7 @@ class Node:
             "confidence": self.confidence,
             "alpha": self.alpha,
             "beta": self.beta,
+            "replay_touches": self.replay_touches,
             "embedding": list(self.embedding) if self.embedding is not None else None,
             "topic": self.topic,
             "scope": self.scope,
@@ -188,6 +197,7 @@ class Node:
             confidence=float(d.get("confidence", 0.5)),
             alpha=float(d.get("alpha", 2.5)),
             beta=float(d.get("beta", 2.5)),
+            replay_touches=int(d.get("replay_touches", 0)),
             embedding=list(emb) if emb is not None else None,
             topic=str(d.get("topic", "")),
             scope=str(d.get("scope", "graph")),
@@ -571,18 +581,6 @@ class ActionGraph:
                 return None
         self.add_edge(prior_id, new_node_id, "followed_by")
         return prior_id
-
-    # ── Touch (Hebbian) ───────────────────────────────────────────────────
-
-    def touch(self, node_id: int, boost: float = TOUCH_BOOST_DEFAULT) -> bool:
-        """Update last_accessed + slight confidence boost (Hebbian reinforcement)."""
-        node = self.get_node(node_id)
-        if node is None:
-            return False
-        node.last_accessed = _now_iso()
-        if boost > 0:
-            node.confidence = round(min(1.0, node.confidence + boost), 3)
-        return True
 
     # ── Similarity retrieval ──────────────────────────────────────────────
 
