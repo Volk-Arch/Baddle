@@ -293,7 +293,6 @@ def measurement_4_wired_wave_replay(rt: Runtime, m1_result: dict) -> dict:
         rng=rng,
         graph=rt.graph,
         consolidation_boost=0.03,
-        consolidation_threshold=0.7,
     )
 
     conf_after = {nid: rt.graph.get_node(nid).confidence for nid in node_ids}

@@ -50,6 +50,32 @@ class PhaseSnapshot:
     weight: float = 1.0
 
 
+def adaptive_resonance_threshold(
+    sims: np.ndarray,
+    sigma_k: float = 2.0,
+    min_samples: int = _ADAPTIVE_MIN_SAMPLES,
+    hard_floor: float = 0.0,
+) -> float:
+    """Substrate-relative cutoff via outlier criterion `mean + sigma_k · σ`.
+
+    Returns `hard_floor` if fewer than `min_samples` candidates (statistics
+    too noisy к trust). Otherwise `max(hard_floor, sims.mean() + sigma_k ·
+    sims.std())` — adaptive can only raise the cutoff above the
+    distribution's own background.
+
+    `sigma_k` defaults to 2.0 (≈97.5% outlier криterion in Gaussian). Callers
+    aware of substrate's chem state pass a modulated sigma_k (e.g.
+    `2.0 · (1.5 − chem[1])` so high 5HT relaxes the bar, low tightens).
+
+    Used by `PhaseMemory.retrieve` AND `wave_bridge.query_action_graph` —
+    one primitive, applied wherever resonance candidates need filtering.
+    """
+    arr = np.asarray(sims, dtype=float)
+    if arr.size < min_samples:
+        return float(hard_floor)
+    return float(max(hard_floor, arr.mean() + sigma_k * arr.std()))
+
+
 def circular_similarity(a: np.ndarray, b: np.ndarray) -> float:
     """V1 circular similarity = |⟨e^i·(a-b)⟩| ∈ [0, 1].
 
@@ -286,21 +312,17 @@ class PhaseMemory:
         if not candidates:
             return []
 
-        # Adaptive floor — outlier criterion on the candidates' own
-        # distribution. With ≥10 samples (statistical significance), the
-        # cutoff rises к where the resonant outliers sit; sharp resonance
-        # tightens the filter, broad noise → falls back to min_similarity.
-        # sigma_k modulated by substrate's confidence (5HT axis): high
-        # confidence relaxes the bar, low tightens. Default confidence=0.5
-        # = base sigma_k unchanged.
+        # Adaptive floor via shared `adaptive_resonance_threshold` primitive
+        # (substrate-relative outlier criterion). sigma_k modulated by 5HT
+        # confidence: high → looser threshold (smelly recall), low → stricter.
         effective_min = float(min_similarity)
-        if adaptive and len(candidates) >= _ADAPTIVE_MIN_SAMPLES:
-            sims = np.array([c[1] for c in candidates], dtype=float)
+        if adaptive:
             conf = max(0.0, min(1.0, float(confidence)))
             sigma_k = _ADAPTIVE_SIGMA_K_BASE * (1.5 - conf)
-            effective_min = max(
-                effective_min,
-                float(sims.mean() + sigma_k * sims.std()),
+            effective_min = adaptive_resonance_threshold(
+                np.array([c[1] for c in candidates], dtype=float),
+                sigma_k=sigma_k,
+                hard_floor=effective_min,
             )
 
         hits = [(i, s, snap) for (i, s, snap) in candidates

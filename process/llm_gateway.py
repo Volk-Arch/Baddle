@@ -434,7 +434,6 @@ def _wave_resonance_lines(
     substrate: Substrate,
     text_encoder: TextEncoder,
     top_k: int = 3,
-    min_similarity: float = 0.25,
 ) -> list[str]:
     """Encode user_message → phase pattern; retrieve resonant phase_memory.
 
@@ -443,9 +442,10 @@ def _wave_resonance_lines(
 
     Encoding: user text → 3-phase body-analogue via PhaseTextAdapter, joined
     с current timewaves для match phase_memory snapshot shape (6 elements).
-    Retrieval: V1 circular_similarity, min_age 5s (skip just-written).
+    Retrieval: V1 circular_similarity + substrate-relative adaptive cutoff
+    (`mean + 2σ` outlier criterion on candidate distribution).
     """
-    from core.phase_memory import circular_similarity
+    from core.phase_memory import adaptive_resonance_threshold, circular_similarity
 
     memory = getattr(substrate, "phase_memory", None)
     if memory is None or len(memory) < 3:
@@ -465,10 +465,6 @@ def _wave_resonance_lines(
         return []
 
     now = float(getattr(runtime.loop, "ts", 0.0))
-    # No min_age — chat-time retrieval хочет «associative memory».
-    # Retrieve big batch w/o threshold filter; sorting + min_similarity
-    # gate applied after. Иначе snapshots без context.text edят top-K и
-    # text-bound теряются.
     # Pre-filter text-bound snapshots; sim на first 3 dims (text only —
     # skip timewaves drift). Without pre-filter, auto-observer snapshots
     # (no text, 1000s of them) eat top-K budget and text-bound buried.
@@ -485,10 +481,13 @@ def _wave_resonance_lines(
         if snap_phases.shape[0] != text_phases.shape[0]:
             continue
         sim = float(circular_similarity(text_phases, snap_phases))
-        if sim < min_similarity:
-            continue
         scored.append((sim, snap))
 
+    if scored:
+        # Substrate-relative cutoff — mean + 2σ outlier criterion.
+        sims = np.array([s[0] for s in scored], dtype=float)
+        effective_min = adaptive_resonance_threshold(sims)
+        scored = [(sim, snap) for (sim, snap) in scored if sim >= effective_min]
     scored.sort(key=lambda x: x[0], reverse=True)
 
     lines: list[str] = []
@@ -542,14 +541,13 @@ def wave_resonance_lines_with_phases(
     substrate: Substrate,
     text_encoder: TextEncoder,
     top_k: int = 3,
-    min_similarity: float = 0.25,
 ) -> list[dict]:
     """Same retrieval как _wave_resonance_lines но returns structured items:
     {text, phases, similarity, age_seconds, source}. Used by /api/chat →
     client speech synthesis: каждая stored phase pattern становится
     substrate's «голос» (pent tonal phrase), text displayed synchronously.
     """
-    from core.phase_memory import circular_similarity
+    from core.phase_memory import adaptive_resonance_threshold, circular_similarity
 
     memory = getattr(substrate, "phase_memory", None)
     if memory is None or len(memory) < 3:
@@ -581,10 +579,13 @@ def wave_resonance_lines_with_phases(
         if snap_phases.shape[0] != text_phases.shape[0]:
             continue
         sim = float(circular_similarity(text_phases, snap_phases))
-        if sim < min_similarity:
-            continue
         scored.append((sim, snap))
 
+    if scored:
+        # Substrate-relative cutoff — mean + 2σ outlier criterion.
+        sims = np.array([s[0] for s in scored], dtype=float)
+        effective_min = adaptive_resonance_threshold(sims)
+        scored = [(sim, snap) for (sim, snap) in scored if sim >= effective_min]
     scored.sort(key=lambda x: x[0], reverse=True)
 
     out: list[dict] = []
@@ -676,8 +677,7 @@ class LLMGateway:
                 and len(substrate.phase_memory) > 0):
             try:
                 wave_lines = _wave_resonance_lines(
-                    user_message, runtime, substrate, text_encoder,
-                    top_k=3, min_similarity=0.4,
+                    user_message, runtime, substrate, text_encoder, top_k=3,
                 )
                 if wave_lines:
                     if lang == "ru":

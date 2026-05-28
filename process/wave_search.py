@@ -28,7 +28,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from core.suppression_posterior import HALF_SATURATED
 from memory.graph import cosine_similarity
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -104,7 +103,6 @@ def maybe_wave_search(rt: "Runtime") -> None:
             probe_phases=probe,
             top_k=5,
             sources=["graph"],
-            min_similarity=HALF_SATURATED,
         )
     except Exception:
         return

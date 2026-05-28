@@ -25,7 +25,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
         _DRIVE_RELIEVED, _NEGLECT_ONSET_HOURS, etc.) — explicit «character»
         knobs per docstring; paradigm-exception. Keep но document.
       - `process/analogy._PROBE_PRESSURE = 0.45`,
-        `process/search_memory._MIN_SIMILARITY = 0.3`,
         `process/capacity_forecast._THRESHOLD = 0.6` — single absolute
         thresholds, small surface each.
       - `core/couplings.biology_init` scale (0.3) + sub-multipliers

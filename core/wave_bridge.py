@@ -80,7 +80,7 @@ class WaveBridge:
         probe_phases: np.ndarray,
         sources: list[str] | None = None,
         top_k: int = 10,
-        min_similarity: float = 0.7,
+        min_similarity: float = 0.0,
         per_source_top_k: int | None = None,
     ) -> list[dict[str, Any]]:
         """Query всех registered sources (or subset) + return ranked results.
@@ -166,11 +166,17 @@ def query_action_graph(graph) -> SourceQueryFn:
 
     Iterates nodes; skips deleted, untagged, or shape-mismatched. Uses
     circular_similarity (V1 math) to preserve phase periodicity.
+
+    Threshold is substrate-relative — adaptive `mean + 2σ` outlier criterion
+    on the candidates' own distribution (same primitive `phase_memory.retrieve`
+    uses). `min_similarity` parameter becomes a hard floor that adaptive can
+    only raise. Sharp resonance tightens the filter automatically; broad
+    noise → falls back к the floor.
     """
-    from .phase_memory import circular_similarity
+    from .phase_memory import adaptive_resonance_threshold, circular_similarity
 
     def _fn(probe: np.ndarray, min_similarity: float, top_k: int) -> list[dict]:
-        results: list[dict] = []
+        candidates: list[tuple[float, dict]] = []
         for node in graph.nodes:
             if node.scope == "deleted":
                 continue
@@ -188,9 +194,7 @@ def query_action_graph(graph) -> SourceQueryFn:
             if phases.shape != probe.shape:
                 continue
             sim = circular_similarity(probe, phases)
-            if sim < min_similarity:
-                continue
-            results.append({
+            candidates.append((sim, {
                 "similarity": float(sim),
                 "kind": "graph_node",
                 "text": str(node.text)[:200],
@@ -201,7 +205,16 @@ def query_action_graph(graph) -> SourceQueryFn:
                     "topic": str(node.topic),
                     "confidence": float(node.confidence),
                 },
-            })
+            }))
+
+        if not candidates:
+            return []
+
+        sims = np.array([c[0] for c in candidates], dtype=float)
+        effective_min = adaptive_resonance_threshold(
+            sims, hard_floor=float(min_similarity),
+        )
+        results = [item for (sim, item) in candidates if sim >= effective_min]
         results.sort(key=lambda r: r["similarity"], reverse=True)
         return results[:top_k]
     return _fn
@@ -229,8 +242,12 @@ def query_timewaves(graph, weights=DEFAULT_TIMEWAVE_WEIGHTS) -> SourceQueryFn:
     query via `find_resonant(probe, sources=["timewaves"])` so 8-d
     semantic probes don't reach here — the shape guard skips them anyway.
     Negative proximity (opposite moments) clamps к 0 — not a match.
+
+    Threshold substrate-relative — adaptive `mean + 2σ` outlier criterion
+    same primitive as `query_action_graph` (metric-agnostic). `min_similarity`
+    parameter is a hard floor adaptive can only raise.
     """
-    from .phase_memory import phase_proximity
+    from .phase_memory import adaptive_resonance_threshold, phase_proximity
     from .timewaves import TimeWaves, week_seconds_from_iso
 
     w = np.asarray(weights, dtype=float)
@@ -238,7 +255,7 @@ def query_timewaves(graph, weights=DEFAULT_TIMEWAVE_WEIGHTS) -> SourceQueryFn:
     def _fn(probe: np.ndarray, min_similarity: float, top_k: int) -> list[dict]:
         if probe.shape != (TimeWaves.N_CHANNELS,):
             return []  # not a timewave probe — semantic 8-d skipped here
-        results: list[dict] = []
+        candidates: list[tuple[float, dict]] = []
         for node in graph.nodes:
             if node.scope == "deleted":
                 continue
@@ -247,9 +264,7 @@ def query_timewaves(graph, weights=DEFAULT_TIMEWAVE_WEIGHTS) -> SourceQueryFn:
                 continue
             sig = TimeWaves.phases_at(week_secs)
             sim = max(0.0, phase_proximity(probe, sig, weights=w))
-            if sim < min_similarity:
-                continue
-            results.append({
+            candidates.append((sim, {
                 "similarity": float(sim),
                 "kind": "timewave_node",
                 "text": str(node.text)[:200],
@@ -258,7 +273,16 @@ def query_timewaves(graph, weights=DEFAULT_TIMEWAVE_WEIGHTS) -> SourceQueryFn:
                     "node_id": int(node.id),
                     "node_type": str(node.type),
                 },
-            })
+            }))
+
+        if not candidates:
+            return []
+
+        sims = np.array([c[0] for c in candidates], dtype=float)
+        effective_min = adaptive_resonance_threshold(
+            sims, hard_floor=float(min_similarity),
+        )
+        results = [item for (sim, item) in candidates if sim >= effective_min]
         results.sort(key=lambda r: r["similarity"], reverse=True)
         return results[:top_k]
     return _fn

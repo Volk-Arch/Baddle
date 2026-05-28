@@ -31,11 +31,9 @@ from typing import Any
 import numpy as np
 
 
-# Retrieval parameters — top-K matches that surface, similarity floor
-# kept low (0.3) so user's natural-language query, which won't match
-# exact past phase, still surfaces semantically close memories.
+# Retrieval batch size. Threshold substrate-relative via adaptive
+# `mean + 2σ` cutoff inside memory.retrieve (5HT-modulated).
 _TOP_K = 5
-_MIN_SIMILARITY = 0.3
 
 
 def _parse_time_filter(query: str) -> "dict | None":
@@ -199,7 +197,6 @@ def search_memory(runtime: Any, query: str) -> dict:
         hits = memory.retrieve(
             query_phases,
             top_k=60 if time_filter else _TOP_K,
-            min_similarity=0.0 if time_filter else _MIN_SIMILARITY,
             confidence=confidence,
         )
     except Exception:

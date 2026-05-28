@@ -336,12 +336,10 @@ def execute(
             wave_resonance_lines_with_phases,
         )
         wave_resonance_lines = _wave_resonance_lines(
-            text, rt, rt.substrate, rt.text_encoder,
-            top_k=3, min_similarity=0.25,
+            text, rt, rt.substrate, rt.text_encoder, top_k=3,
         )
         wave_resonance_items = wave_resonance_lines_with_phases(
-            text, rt, rt.substrate, rt.text_encoder,
-            top_k=3, min_similarity=0.25,
+            text, rt, rt.substrate, rt.text_encoder, top_k=3,
         )
     except Exception:
         wave_resonance_lines = []
@@ -696,8 +694,7 @@ def branch_from_card(rt: "Runtime", node_id: int, text: str,
     }
 
 
-def card_resonance(rt: "Runtime", node_id: int, top_k: int = 5,
-                   min_similarity: float = 0.5) -> Optional[list]:
+def card_resonance(rt: "Runtime", node_id: int, top_k: int = 5) -> Optional[list]:
     """What resonates with a card — its resonant graph neighbourhood, for the
     «без reply → что срезонировало → продолжить» continuation. Phase-state
     resonance via the card's creation signature (paradigm-native «срезонировало»);
@@ -718,8 +715,7 @@ def card_resonance(rt: "Runtime", node_id: int, top_k: int = 5,
     if probe:
         try:
             hits = rt.find_resonant(
-                probe_phases=probe, sources=["graph"],
-                top_k=top_k * 3, min_similarity=min_similarity,
+                probe_phases=probe, sources=["graph"], top_k=top_k * 3,
             )
         except Exception:
             hits = []

@@ -1876,9 +1876,6 @@ def api_goals_miss(goal_id: int):
 # ── Tasks (V1 goal/task port — Chunk 3) ───────────────────────────────────
 
 
-_HISTORICAL_4F_MIN_SIMILARITY = 0.7
-
-
 def _task_to_dict(t, rt: Any | None = None) -> dict:
     from process.task_power import estimate_task_cost
     out = {
@@ -1933,7 +1930,6 @@ def _task_to_dict(t, rt: Any | None = None) -> dict:
             try:
                 results = rt.action_log.query_similar(
                     phases, k=10, metric="circular",
-                    min_similarity=_HISTORICAL_4F_MIN_SIMILARITY,
                 )
             except Exception:
                 results = []

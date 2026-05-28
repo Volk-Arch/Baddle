@@ -137,12 +137,13 @@ class ActionLog:
         Returns [(index, similarity, entry)] sorted by similarity desc.
         Entries без a phase signature or с a mismatched shape are skipped.
         """
+        from .phase_memory import adaptive_resonance_threshold
         probe = np.asarray(probe_phases, dtype=float)
         if probe.size == 0:
             return []
         sim_fn = phase_proximity if metric == "proximity" else circular_similarity
         horizon = max(0, len(self._entries) - int(exclude_recent))
-        results: list[tuple[int, float, ActionLogEntry]] = []
+        candidates: list[tuple[int, float, ActionLogEntry]] = []
         for idx in range(horizon):
             entry = self._entries[idx]
             if not entry.phase_signature:
@@ -151,8 +152,21 @@ class ActionLog:
             if sig.shape != probe.shape:
                 continue
             sim = sim_fn(probe, sig)
-            if sim >= min_similarity:
-                results.append((idx, float(sim), entry))
+            candidates.append((idx, float(sim), entry))
+
+        if not candidates:
+            return []
+
+        # Substrate-relative cutoff — adaptive `mean + 2σ` outlier criterion;
+        # `min_similarity` is a hard floor adaptive can only raise.
+        sims = np.array([c[1] for c in candidates], dtype=float)
+        effective_min = adaptive_resonance_threshold(
+            sims, hard_floor=float(min_similarity),
+        )
+        results = [
+            (idx, sim, entry) for (idx, sim, entry) in candidates
+            if sim >= effective_min
+        ]
         results.sort(key=lambda x: x[1], reverse=True)
         return results[:k]
 

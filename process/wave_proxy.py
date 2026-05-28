@@ -221,7 +221,7 @@ def try_time_anchored(runtime, message: str) -> Optional[str]:
         return None
     try:
         results = runtime.resonant_at_time(
-            week_offset_seconds=None, top_k=5, min_similarity=0.5,
+            week_offset_seconds=None, top_k=5,
         )
     except Exception:
         return None
@@ -293,7 +293,7 @@ def try_chronological(runtime, message: str) -> Optional[str]:
         if target_secs is None:
             return None
         results = runtime.resonant_at_time(
-            week_offset_seconds=target_secs, top_k=5, min_similarity=0.5,
+            week_offset_seconds=target_secs, top_k=5,
         )
     except Exception:
         return None

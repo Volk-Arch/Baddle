@@ -282,12 +282,10 @@ def tuning_fork_for_state(rt: "Runtime", top_k: int = 3) -> list[dict]:
     `find_tuning_forks` (semantic portrait of a target text) — here the anchor is
     the live state, which is what a re-engagement probe wants.
     """
-    from core.suppression_posterior import HALF_SATURATED
     try:
         probe = rt._current_phase_signature()
         hits = rt.find_resonant(
             probe_phases=probe, top_k=top_k * 5, sources=["graph"],
-            min_similarity=HALF_SATURATED,
         )
     except Exception:
         return []

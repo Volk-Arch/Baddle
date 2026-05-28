@@ -42,10 +42,6 @@ class WaveObserver:
         focus_persist_count: int = 5,
         window_size: int = 10,
         memory: PhaseMemory | None = None,
-        recall_min_similarity: float = 0.85,  # lowered from 0.92 — too
-        # strict для cold-start substrate где phase memory sparse;
-        # 0.85 surfaces «узнавания» more readily while still requiring
-        # meaningful phase coherence.
         recall_min_age_seconds: float = 60.0,
         record_to_memory: bool = True,
     ):
@@ -54,7 +50,6 @@ class WaveObserver:
         self.focus_persist_count = focus_persist_count
         self.window_size = window_size
         self.memory = memory
-        self.recall_min_similarity = recall_min_similarity
         self.recall_min_age_seconds = recall_min_age_seconds
         self.record_to_memory = record_to_memory
         self._coh_history: list[float] = []
@@ -94,12 +89,12 @@ class WaveObserver:
         else:
             self._consecutive_focus = 0
 
-        # Recall — query PhaseMemory ДО recording (avoid self-match)
+        # Recall — query PhaseMemory ДО recording (avoid self-match).
+        # Adaptive substrate-relative cutoff inside retrieve.
         if self.memory is not None and len(self.memory) > 0:
             similar = self.memory.retrieve(
                 phases,
                 top_k=1,
-                min_similarity=self.recall_min_similarity,
                 min_age_seconds=self.recall_min_age_seconds,
                 now=ts,
             )
@@ -134,7 +129,6 @@ class WaveObserver:
             "focus_threshold": self.focus_threshold,
             "focus_persist_count": self.focus_persist_count,
             "window_size": self.window_size,
-            "recall_min_similarity": self.recall_min_similarity,
             "recall_min_age_seconds": self.recall_min_age_seconds,
             "record_to_memory": self.record_to_memory,
             "_coh_history": list(self._coh_history),
@@ -159,7 +153,6 @@ class WaveObserver:
             focus_persist_count=int(d.get("focus_persist_count", 5)),
             window_size=int(d.get("window_size", 10)),
             memory=memory,
-            recall_min_similarity=float(d.get("recall_min_similarity", 0.92)),
             recall_min_age_seconds=float(d.get("recall_min_age_seconds", 60.0)),
             record_to_memory=bool(d.get("record_to_memory", True)),
         )

@@ -133,7 +133,6 @@ def spontaneous_recall(
 # ── Time-keyed «rhythmic déjà vu» recall ──────────────────────────────────
 
 
-TIME_RECALL_MIN_SIMILARITY = 0.7   # circadian-resonance threshold (domain)
 TIME_RECALL_MIN_GRAPH_NODES = 10   # below this — substrate too sparse
 TIME_RECALL_MIN_NODE_AGE_HOURS = 2.0  # don't déjà vu «sec ago» creations
 
@@ -165,9 +164,7 @@ def time_keyed_recall(runtime) -> Optional[dict]:
 
     try:
         hits = runtime.resonant_at_time(
-            week_offset_seconds=None,
-            top_k=10,
-            min_similarity=TIME_RECALL_MIN_SIMILARITY,
+            week_offset_seconds=None, top_k=10,
         )
     except Exception:
         return None

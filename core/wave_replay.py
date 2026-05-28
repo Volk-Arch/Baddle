@@ -35,7 +35,6 @@ DEFAULT_REPLAY_LR = 0.01
 
 
 DEFAULT_CONSOLIDATION_BOOST = 0.02
-DEFAULT_CONSOLIDATION_THRESHOLD = 0.7
 DEFAULT_CONSOLIDATION_TOP_K = 5
 
 
@@ -51,7 +50,6 @@ def replay(
     health_score: float = 1.0,
     graph: Any = None,
     consolidation_boost: float = DEFAULT_CONSOLIDATION_BOOST,
-    consolidation_threshold: float = DEFAULT_CONSOLIDATION_THRESHOLD,
     consolidation_top_k: int = DEFAULT_CONSOLIDATION_TOP_K,
 ) -> dict:
     """Replay random phase_memory snapshots — Hebbian strengthening +
@@ -65,11 +63,13 @@ def replay(
       4. Hebbian update K on body phases each tick
       5. (Optional) Hebbian update couplings.w на state.units каждый tick
       6. (Optional) Hippocampus→neocortex consolidation: query graph for
-         nodes whose phases_at_creation matches snap.phases via
-         circular_similarity; bump their confidence by `consolidation_boost`.
-         Mark snap с replay_count++. Probe-verified mechanism (2d2a96a):
-         REM picks high-weight phase_memory, replay strengthens semantic
-         graph for nodes felt under similar substrate context.
+         nodes whose phases_at_creation matches snap.phases via substrate-
+         relative adaptive cutoff (mean + 2σ on the candidate distribution —
+         см. `query_action_graph`). Matched nodes get confidence +=
+         `consolidation_boost`. Mark snap с replay_count++. Probe-verified
+         mechanism (2d2a96a): REM picks high-weight phase_memory, replay
+         strengthens semantic graph for nodes felt under similar substrate
+         context.
 
     Asymmetric coupling: `health_score` ∈ [0, 1] scales effective Hebbian
     lr — REM during pathological substrate state replays patterns with
@@ -77,8 +77,7 @@ def replay(
     Default 1.0 для backward compat. Per wave-paradigm.md § meta-mechanism.
 
     Returns {"replays": int, "snapshot_ts": list[float], "ticks_per": int,
-    "effective_lr": float, "consolidated_nodes": dict[int, int],
-    "consolidation_threshold": float}.
+    "effective_lr": float, "consolidated_nodes": dict[int, int]}.
     """
     if rng is None:
         rng = np.random.default_rng()
@@ -86,7 +85,6 @@ def replay(
         return {
             "replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks,
             "effective_lr": 0.0, "consolidated_nodes": {},
-            "consolidation_threshold": float(consolidation_threshold),
         }
     effective_lr = float(hebbian_lr) * float(max(0.0, min(1.0, health_score)))
 
@@ -95,7 +93,6 @@ def replay(
         return {
             "replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks,
             "effective_lr": effective_lr, "consolidated_nodes": {},
-            "consolidation_threshold": float(consolidation_threshold),
         }
 
     consolidate = graph is not None and consolidation_boost > 0.0
@@ -144,13 +141,15 @@ def replay(
 
         # Hippocampus → neocortex: replayed felt-moment strengthens semantic
         # graph nodes whose phases_at_creation resonates с this snap. Mechanism
-        # verified в probe 2d2a96a — circular_similarity ≥ threshold selects
-        # related-felt-moment nodes sharply (margin ~0.4 от neighbours).
+        # verified в probe 2d2a96a — substrate-relative cutoff (`mean + 2σ`
+        # in `query_action_graph`) selects related-felt-moment nodes sharply
+        # (probe margin ~0.4 от neighbours). hard_floor=0.0 — adaptive
+        # decides где правильный порог исходя из distribution.
         if consolidate and query_fn is not None:
             try:
                 hits = query_fn(
                     snap.phases,
-                    min_similarity=consolidation_threshold,
+                    min_similarity=0.0,
                     top_k=consolidation_top_k,
                 )
                 from memory.graph import _now_iso
@@ -189,5 +188,4 @@ def replay(
         "ticks_per": replay_ticks,
         "effective_lr": effective_lr,
         "consolidated_nodes": consolidated_nodes,
-        "consolidation_threshold": float(consolidation_threshold),
     }

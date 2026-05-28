@@ -2994,7 +2994,7 @@ class Runtime:
         self, top_k: int = 5, min_age_seconds: float = 1.0,
     ) -> dict[str, Any]:
         """V1-style continuous resonance — what the wave engine currently
-        «hears» in PhaseMemory at sub-threshold (no recall_min_similarity gate).
+        «hears» in PhaseMemory (raw resonance, no event-emission gate).
 
         These matches don't fire recall WaveEvents but indicate what
         patterns are passively resonating с the current phase configuration.
@@ -3572,7 +3572,7 @@ class Runtime:
         probe_phases: "np.ndarray | None" = None,
         top_k: int = 10,
         sources: list[str] | None = None,
-        min_similarity: float = 0.7,
+        min_similarity: float = 0.0,
     ) -> list[dict]:
         """Cross-subsystem phase coherence query.
 
@@ -3608,7 +3608,7 @@ class Runtime:
         self,
         week_offset_seconds: float | None = None,
         top_k: int = 10,
-        min_similarity: float = 0.6,
+        min_similarity: float = 0.0,
     ) -> list[dict]:
         """Time-keyed recall (Phase 3g) — graph nodes created at a similar
         point in the circadian / weekly cycles. Useful for «оценка
