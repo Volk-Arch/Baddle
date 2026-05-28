@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .cortical_resonator import CorticalResonator
 from .couplings import CouplingMatrix
+from .locus_coeruleus import LocusCoeruleus
 from .phase_dynamics import PhaseDynamics
 from .phase_memory import PhaseMemory
 from .posteriors import make_default_posteriors
@@ -26,7 +27,7 @@ from .timewaves import TimeWaves
 from .wave_observer import WaveObserver
 
 
-SOUL_VERSION = "0.7"  # bumped — RPE goes к chem[0] (DA); 5HT IS expectation
+SOUL_VERSION = "0.8"  # bumped — LocusCoeruleus pacemaker layer added
 
 
 @dataclass
@@ -40,6 +41,7 @@ class Substrate:
     timewaves: TimeWaves
     phase_memory: PhaseMemory
     cortical_resonator: CorticalResonator
+    locus_coeruleus: LocusCoeruleus
     # Autonomous-life scalars (Layers 2 + 3 от docs/substrate-autonomous-life.md).
     # Slow-evolving substrate state — persisted с the soul. `energy` depletes
     # за LLM calls (push at LLMGateway.chat), recovers idle (per-tick в
@@ -112,6 +114,7 @@ class Substrate:
             cortical_resonator=CorticalResonator(
                 seed=seed, subtractive=subtractive_cortex,
             ),
+            locus_coeruleus=LocusCoeruleus(seed=seed),
         )
 
     def to_dict(self) -> dict:
@@ -124,6 +127,7 @@ class Substrate:
             "timewaves": self.timewaves.to_dict(),
             "phase_memory": self.phase_memory.to_dict(),
             "cortical_resonator": self.cortical_resonator.to_dict(),
+            "locus_coeruleus": self.locus_coeruleus.to_dict(),
             "energy": self.energy,
             "valence": self.valence,
             "assertiveness": self.assertiveness,
@@ -153,6 +157,7 @@ class Substrate:
             timewaves=TimeWaves.from_dict(d["timewaves"]),
             phase_memory=phase_memory,
             cortical_resonator=CorticalResonator.from_dict(d["cortical_resonator"]),
+            locus_coeruleus=LocusCoeruleus.from_dict(d["locus_coeruleus"]),
             energy=float(d.get("energy", 1.0)),
             valence=float(d.get("valence", 0.0)),
             assertiveness=float(d.get("assertiveness", 0.5)),

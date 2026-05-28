@@ -388,9 +388,12 @@ class Runtime:
         # Structural gains anchored к chem perturbation scale (sigma_amp ≈ 0.02
         # baseline; 0.05 ~2.5× — felt feedback, не overwhelming). LTP gain
         # equals replay_boost (phase_memory.retrieve), so RPE-driven feedback
-        # is comparable к recall-driven LTP.
+        # is comparable к recall-driven LTP. NE gain anchors hub-волна
+        # response: large RPE → bigger NE bump → louder hub forcing.
         self.dialog_rpe_5ht_gain: float = 0.05
         self.dialog_rpe_ltp_gain: float = 0.1
+        self.dialog_rpe_ne_gain: float = 0.3
+        self.task_rpe_ne_gain: float = 0.5
         # Provenance — who triggered the most recent substrate state change
         # (chat/sensor/autonomous/feedback/decay). Reset к "decay" если no
         # input для long period.
@@ -655,6 +658,7 @@ class Runtime:
         self.substrate.timewaves = new_substrate.timewaves
         self.substrate.phase_memory = new_substrate.phase_memory
         self.substrate.cortical_resonator = new_substrate.cortical_resonator
+        self.substrate.locus_coeruleus = new_substrate.locus_coeruleus
         # Restore graph nodes/edges into existing instance
         self.graph.nodes = new_graph.nodes
         self.graph.edges = new_graph.edges
@@ -976,7 +980,7 @@ class Runtime:
         return float(circular_similarity(cur, self._last_response_phases))
 
     def _apply_dialog_feedback(self, rpe: "float | None") -> None:
-        """Push dialog RPE через two channels:
+        """Push dialog RPE через three channels:
         (a) chem[1] (5HT axis) — confidence-in-model; substrate's own
             relaxation к baseline integrates the EMA. Pos RPE → 5HT up;
             neg → down. Anchored к neutral ≈ 0.5 (circ_sim midpoint).
@@ -984,13 +988,17 @@ class Runtime:
             weights drift by `gain · centered_rpe`. Positive: anticipated-
             well snaps strengthen, survive eviction longer. Negative: missed
             snaps fade. Prune emerges from this без separate mechanism.
+        (c) NE (chem[2]) → LocusCoeruleus hub-волна. Surprise magnitude
+            |delta| bumps NE; hub forcing (slow pacemaker) emerges в next
+            phase steps, ripping apart errant gamma cluster через
+            destructive interference. Decay через chem mean-reversion.
         """
         if rpe is None:
             return
         delta = float(rpe) - 0.5    # center к 0; range ≈ [-0.5, +0.5]
+        chem = self.loop.state.chem
         # (a) 5HT axis nudge — clipped к chem corridor.
         try:
-            chem = self.loop.state.chem
             new_5ht = float(chem[1]) + self.dialog_rpe_5ht_gain * delta
             chem[1] = max(0.05, min(1.45, new_5ht))
         except Exception:
@@ -1004,6 +1012,15 @@ class Runtime:
                 snap.weight = max(0.0, w + self.dialog_rpe_ltp_gain * delta)
             except Exception:
                 pass
+        # (c) NE bump → hub-волна activates. Magnitude (not sign) drives
+        # arousal: both positive surprise and disappointment are «something
+        # I didn't predict». LocusCoeruleus.trigger handles clamping.
+        try:
+            self.substrate.locus_coeruleus.trigger(
+                chem, abs(delta), gain=self.dialog_rpe_ne_gain,
+            )
+        except Exception:
+            pass
 
     def _track_response_for_dialog_rpe(
         self, response_text: str, chain_snap_refs: list | None = None,
@@ -2297,6 +2314,17 @@ class Runtime:
                 except (TypeError, ValueError):
                     actual = 1.0
         rpe = actual - expected
+
+        # NE bump on task surprise — large |RPE| triggers LocusCoeruleus
+        # hub-волна (network reset on prediction mismatch, either polarity).
+        if abs(rpe) >= 0.05:
+            try:
+                self.substrate.locus_coeruleus.trigger(
+                    self.loop.state.chem, abs(rpe),
+                    gain=self.task_rpe_ne_gain,
+                )
+            except Exception:
+                pass
 
         if rpe <= -0.05:
             from core.state_vector import CHEM_AXES

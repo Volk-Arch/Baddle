@@ -12,6 +12,7 @@ amplitude in [0,1]).
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 
@@ -57,14 +58,22 @@ class PhaseDynamics:
         dt: float = 0.01,
         sigma: float = 0.0,
         rng: np.random.Generator | None = None,
+        forcing: "np.ndarray | None" = None,
     ) -> np.ndarray:
-        """One Kuramoto step. Returns new phases ∈ [0, 2π)."""
+        """One Kuramoto step. Returns new phases ∈ [0, 2π).
+
+        `forcing` — optional per-phase additive drive (e.g. LocusCoeruleus
+        hub forcing). When provided, added to drive alongside ω + Kuramoto
+        coupling. None → no external pacemaker term.
+        """
         if rng is None:
             rng = np.random.default_rng()
         diff = phases[None, :] - phases[:, None]
         sin_diff = np.sin(diff)
         coupling_term = (self.K * sin_diff).sum(axis=1)
         drive = self.omega + coupling_term
+        if forcing is not None:
+            drive = drive + np.asarray(forcing, dtype=float)
         new_phases = phases + drive * dt
         if sigma > 0:
             new_phases = new_phases + sigma * np.sqrt(dt) * rng.standard_normal(phases.shape)
@@ -265,7 +274,20 @@ def evolve_body_phases(
     dt: float = 0.01,
     sigma: float = 0.0,
     rng: np.random.Generator | None = None,
+    locus_coeruleus: "Any | None" = None,
 ) -> StateVector:
-    """Evolve body phases of state via PhaseDynamics. Chem/aux untouched."""
-    new_body = phase_dyn.step(state.body, dt=dt, sigma=sigma, rng=rng)
+    """Evolve body phases of state via PhaseDynamics. Chem/aux untouched.
+
+    `locus_coeruleus` — optional LocusCoeruleus pacemaker. When provided:
+    advances its hub phases by dt + injects forcing into the Kuramoto step
+    proportional к NE excess (state.chem[2] − baseline). Silent when NE at
+    baseline — no overhead.
+    """
+    forcing = None
+    if locus_coeruleus is not None:
+        locus_coeruleus.step_phases(dt)
+        forcing = locus_coeruleus.forcing(state.body, state.chem)
+    new_body = phase_dyn.step(
+        state.body, dt=dt, sigma=sigma, rng=rng, forcing=forcing,
+    )
     return StateVector(chem=state.chem.copy(), aux=state.aux.copy(), body=new_body)

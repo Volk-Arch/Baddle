@@ -172,6 +172,7 @@ class MainLoop:
         self.state = evolve_body_phases(
             self.state, self.substrate.phase_dynamics,
             dt=dt, sigma=adaptive_sigma, rng=rng,
+            locus_coeruleus=self.substrate.locus_coeruleus,
         )
 
         # 6. TimeWaves advance
