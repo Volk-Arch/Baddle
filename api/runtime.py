@@ -401,6 +401,13 @@ class Runtime:
         self.dialog_rpe_ltp_gain: float = 0.1
         self.dialog_rpe_ne_gain: float = 0.3
         self.task_rpe_ne_gain: float = 0.5
+        # F5 (audit 2026-05-28) — dialog RPE prediction expires after this
+        # window; comparing against a response from many minutes ago skews
+        # 5HT/NE with stale signal. 5 минут — reasonable «one chat session»
+        # window: short retries close в window, long pauses drop the stale
+        # reference.
+        self._last_response_ts: float = -float("inf")
+        self._dialog_rpe_max_age_s: float = 300.0
         # Provenance — who triggered the most recent substrate state change
         # (chat/sensor/autonomous/feedback/decay). Reset к "decay" если no
         # input для long period.
@@ -967,11 +974,21 @@ class Runtime:
 
     def _compute_dialog_rpe(self, current_text: str) -> "float | None":
         """RPE = circular_similarity(current_user_phases, last_response_phases)
-        ∈ [0, 1]. Returns None если no prior response (first turn — nothing к
-        predict against)."""
+        ∈ [0, 1]. Returns None если no prior response (first turn — nothing
+        к predict against) OR last prediction stale (F5 audit gate —
+        comparing against a response from minutes ago skews 5HT/NE)."""
         import numpy as _np
+        import time as _t
         from core.phase_memory import circular_similarity
         if self._last_response_phases is None:
+            return None
+        # F5 — age gate. After `_dialog_rpe_max_age_s` seconds without a
+        # follow-up, treat the prediction as expired (no fresh prediction
+        # → no RPE). Substrate quiet rather than chasing skewed signal.
+        if (
+            _t.time() - float(self._last_response_ts)
+            > float(self._dialog_rpe_max_age_s)
+        ):
             return None
         if not (current_text and current_text.strip()):
             return None
@@ -1033,15 +1050,17 @@ class Runtime:
     def _track_response_for_dialog_rpe(
         self, response_text: str, chain_snap_refs: list | None = None,
     ) -> None:
-        """Snapshot the response's 64-d projection + chain snap refs за
-        next-message RPE computation. Empty / failed response → reset (no
-        prediction → no RPE next turn). chain_snap_refs may be empty
+        """Snapshot the response's 64-d projection + chain snap refs + ts
+        за next-message RPE computation. Empty / failed response → reset
+        (no prediction → no RPE next turn). chain_snap_refs may be empty
         (LLM path без wave_walk)."""
         import numpy as _np
+        import time as _t
         text = (response_text or "").strip()
         if not text:
             self._last_response_phases = None
             self._last_chain_snap_refs = []
+            self._last_response_ts = -float("inf")
             return
         try:
             ph = self._dialog_resonance_adapter().encode(text, self.text_encoder)
@@ -1049,6 +1068,9 @@ class Runtime:
         except Exception:
             self._last_response_phases = None
         self._last_chain_snap_refs = list(chain_snap_refs or [])
+        # F5 (audit 2026-05-28) — track wall-time of this prediction so
+        # `_compute_dialog_rpe` can drop stale references когда user pauses.
+        self._last_response_ts = float(_t.time())
 
     def _set_cortical_input_slot(
         self, start: int, end: int, phases: "np.ndarray",

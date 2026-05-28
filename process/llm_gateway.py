@@ -883,17 +883,31 @@ class LLMGateway:
 
         rag_context = ""
         if graph is not None and text_encoder is not None and rag_top_k > 0:
-            query_emb = text_encoder.encode(user_message)
-            # Exclude baddle's own outputs — prevents feedback loop where
-            # LLM mimicks past formatting quirks from accumulated responses.
-            similar = graph.retrieve_similar(
-                query_emb,
-                top_k=rag_top_k + 2,  # +2 buffer для dedup трim
-                min_similarity=rag_min_similarity,
-                scope="graph",
-                exclude_types={"baddle_response", "wave_response", "signal"},
-                exclude_ids=exclude_rag_node_ids,
-            )
+            # F11 (audit 2026-05-28) — re-use chat.py's RAG retrieval if it
+            # ran already this turn (cortex slot writing). Filter cached
+            # results к honour `exclude_rag_node_ids` (just-created user_nid)
+            # which cortex pass didn't apply. Falls back к fresh retrieve когда
+            # cache absent (autonomic chat callers / scout / etc.).
+            cache = getattr(runtime, "_last_rag_cache", None) if runtime else None
+            if (cache and cache.get("min_similarity") == rag_min_similarity):
+                cached_hits = cache.get("retrieved") or []
+                exclude_set = set(exclude_rag_node_ids or ())
+                similar = [
+                    (nid, sim) for (nid, sim) in cached_hits
+                    if nid not in exclude_set
+                ][:rag_top_k + 2]
+            else:
+                query_emb = text_encoder.encode(user_message)
+                # Exclude baddle's own outputs — prevents feedback loop where
+                # LLM mimicks past formatting quirks from accumulated responses.
+                similar = graph.retrieve_similar(
+                    query_emb,
+                    top_k=rag_top_k + 2,  # +2 buffer для dedup трim
+                    min_similarity=rag_min_similarity,
+                    scope="graph",
+                    exclude_types={"baddle_response", "wave_response", "signal"},
+                    exclude_ids=exclude_rag_node_ids,
+                )
             if similar:
                 rag_lines: list[str] = []
                 seen_texts: set[str] = set()

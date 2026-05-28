@@ -367,21 +367,34 @@ def execute(
     # with this message». «Кот» and «кошка» retrieve overlapping nodes → over
     # time both phonemic patterns bind к the same units (form↔concept).
     # Exclude baddle's own outputs (same as LLM gateway) to avoid self-mimicry.
+    # RAG retrieval — drives BOTH cortex slot (here) AND LLM context (in
+    # llm_gateway). Over-fetch к max(RAG_DIM, LLM rag default) and stash на
+    # runtime для llm_gateway re-use. F11 audit close: one graph walk per
+    # chat turn instead of two.
     try:
         from adapters.phase_rag import RAG_DIM, encode_retrieved
         if rt.graph is not None and rt.text_encoder is not None:
             query_emb = rt.text_encoder.encode(text)
+            # Over-fetch: enough для cortex (RAG_DIM) + LLM (~3-5 typical)
+            # с buffer для dedup trim downstream.
+            overfetch = max(RAG_DIM, 8)
             retrieved = rt.graph.retrieve_similar(
                 query_emb,
-                top_k=RAG_DIM,
+                top_k=overfetch,
                 min_similarity=0.4,
                 scope="graph",
                 exclude_types={"baddle_response", "wave_response", "signal"},
             )
-            rag_phases = encode_retrieved(retrieved, n_channels=RAG_DIM)
+            rag_phases = encode_retrieved(retrieved[:RAG_DIM], n_channels=RAG_DIM)
             rt._set_cortical_input_slot(
                 *rt.CORTICAL_RAG_SLOTS, phases=rag_phases,
             )
+            # Stash for llm_gateway — avoids second graph walk per turn.
+            rt._last_rag_cache = {
+                "query_emb": query_emb,
+                "retrieved": retrieved,
+                "min_similarity": 0.4,
+            }
     except Exception:
         pass
 
@@ -635,10 +648,14 @@ def execute(
             pass
         # System 1 — wave-only chat path (no LLM, pure wave_walk)
         rt._record_s1("chat:wave_only")
-        # Dialog RPE tracking: wave_proxy didn't run wave_walk, but the
-        # early _wave_resonance_lines call (line 278) set _last_chain_snap_refs
-        # к the snaps surfaced for the user — LTP/LTD reaches those.
-        rt._track_response_for_dialog_rpe(wave_response, rt._last_chain_snap_refs)
+        # Dialog RPE tracking — wave_proxy stashes the snaps it actually
+        # used к `_last_wave_proxy_snap_refs` (F3 audit close), so LTP/LTD
+        # targets THOSE refs, не whatever side-effect earlier
+        # `_wave_resonance_lines` call left behind.
+        rt._track_response_for_dialog_rpe(
+            wave_response,
+            getattr(rt, "_last_wave_proxy_snap_refs", []),
+        )
         return (wave_response, rt.state_snapshot(), response_nid,
                 wave_resonance_lines, wave_resonance_items)
 

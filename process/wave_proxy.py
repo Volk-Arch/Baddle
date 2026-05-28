@@ -88,7 +88,11 @@ def _format_age(age_seconds: float) -> str:
 
 def try_recall(runtime) -> Optional[list[dict]]:
     """Run recall на current phase config. Returns substantive matches list
-    (sim, age, text, source) или None если memory too sparse.
+    (sim, age, text, source, _snap) или None если memory too sparse.
+
+    Each dict carries `_snap` — direct PhaseSnapshot reference for downstream
+    dialog-RPE LTP/LTD tracking (F3 closure, Igor 2026-05-28). Display
+    formatters ignore underscore-prefixed keys.
 
     Filters:
       - min_age_seconds — skip только-что записанные snapshots
@@ -123,6 +127,7 @@ def try_recall(runtime) -> Optional[list[dict]]:
             "text": str(text)[:300],
             "source": source,
             "kind": str((snap.context or {}).get("kind", "")),
+            "_snap": snap,
         })
         if len(substantive) >= RECALL_MAX_SURFACES:
             break
@@ -151,6 +156,12 @@ def _format_card(matches: list[dict]) -> str:
 def try_handle(runtime, message: str) -> Optional[str]:
     """Main entry. Returns chat response string если wave-handled, иначе None.
 
+    Stashes the snaps it actually used to `runtime._last_wave_proxy_snap_refs`
+    when the semantic-recall path fires — so caller's dialog-RPE tracking
+    targets the right LTP/LTD snaps, не whatever earlier side-effect left
+    in `_last_chain_snap_refs` (F3 audit close, Igor 2026-05-28). Other
+    paths (chronological / time-anchored) clear the stash к empty.
+
     Pipeline (priority order — most specific first):
       1. Chronological («вчера / N дней назад») → resonant_at_time(target)
       2. Time-anchored («обычно по утрам / в это время») → resonant_at_time(now)
@@ -160,11 +171,13 @@ def try_handle(runtime, message: str) -> Optional[str]:
     # 1. Chronological — explicit past moment («вчера», «N дней назад»)
     chrono = try_chronological(runtime, message)
     if chrono is not None:
+        runtime._last_wave_proxy_snap_refs = []
         return chrono
 
     # 2. Time-anchored — same-time-of-day pattern («обычно по утрам»)
     anchored = try_time_anchored(runtime, message)
     if anchored is not None:
+        runtime._last_wave_proxy_snap_refs = []
         return anchored
 
     # 3. Semantic recall — current phase pattern («помнишь когда…»)
@@ -173,6 +186,9 @@ def try_handle(runtime, message: str) -> Optional[str]:
     matches = try_recall(runtime)
     if not matches:
         return None
+    runtime._last_wave_proxy_snap_refs = [
+        m["_snap"] for m in matches if m.get("_snap") is not None
+    ]
     return _format_card(matches)
 
 
