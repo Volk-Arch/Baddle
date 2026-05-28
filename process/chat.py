@@ -94,6 +94,17 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
             text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
         except Exception:
             continue
+        # Phonetic encoding — same sentence через cochlear pathway. Stored as
+        # context field, не сама phase signature (semantic stays primary
+        # address). Future wave_walk can modulate semantic recall by phonetic
+        # similarity (precision weighting). См. feedback_two_pathway_encoding.
+        cochlear_phases: list[float] | None = None
+        try:
+            cochlear = rt._cortical_text_adapter.encode(sentence)
+            cochlear_phases = [float(p) for p in
+                               _np.asarray(cochlear, dtype=float) % (2 * _np.pi)]
+        except Exception:
+            cochlear_phases = None
         try:
             rt.tick(1)
         except Exception:
@@ -108,6 +119,7 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
                     "chem": chem,                  # raw 5-axis chem at moment
                     "valence": valence,            # raw aux[0] valence
                     "state_phases": state_phases,  # the moment as phases (resonance)
+                    "cochlear_phases": cochlear_phases,  # «how it sounded»
                 },
             )
         except Exception:
@@ -154,6 +166,16 @@ def wave_walk(
     except Exception:
         return []
 
+    # Phonetic «how it sounds» encoding — used as precision modulator
+    # in selection. Two-pathway design (см. feedback_two_pathway_encoding):
+    # semantic stays primary address, phonetic boosts confidence on matches.
+    query_cochlear: "_np.ndarray | None" = None
+    try:
+        cochlear_raw = rt._cortical_text_adapter.encode(user_text)
+        query_cochlear = _np.asarray(cochlear_raw, dtype=float) % (2 * _np.pi)
+    except Exception:
+        query_cochlear = None
+
     memory = getattr(rt.substrate, "phase_memory", None)
     if memory is None or len(memory) < 1:
         return []
@@ -191,6 +213,20 @@ def wave_walk(
             sim = float(circular_similarity(cursor_phases, snap_phases))
             if sim < min_similarity:
                 continue
+            # Phonetic precision modulation (two-pathway): if snap carries
+            # cochlear phases AND query encoded phonetically, multiply
+            # semantic sim by phonetic precision factor (0.5 + 0.5·phonetic).
+            # Phonetic match keeps sim intact; phonetic mismatch halves it
+            # (still kept above floor if semantic strong, just lower priority).
+            phon_snap = (snap.context or {}).get("cochlear_phases")
+            if query_cochlear is not None and phon_snap:
+                try:
+                    phon_arr = _np.asarray(phon_snap, dtype=float)
+                    if phon_arr.shape == query_cochlear.shape:
+                        phon_sim = float(circular_similarity(query_cochlear, phon_arr))
+                        sim = sim * (0.5 + 0.5 * phon_sim)
+                except Exception:
+                    pass
             # Lateral inhibition — already-chosen snaps suppress nearby
             # candidates. Multiplicative gate: effective = sim · (1 −
             # max_sim_to_history). Bounded в [0, sim]: paraphrase близкий
