@@ -2068,13 +2068,27 @@ function _capacityDriver(cap) {
   return val < 0.3 ? 'свободно' : `${why} ${val.toFixed(2)}`;
 }
 
-// Выученные chem-couplings → человеческие направленные связи. value>0
-// усиливает, <0 тормозит (core/couplings.py). delta = Hebbian-сдвиг от baseline.
-const _COUPLING_RU = {
-  da_ne:      ['дофамин', 'норадреналин'],
-  da_5ht:     ['дофамин', 'серотонин'],
-  da_valence: ['дофамин', 'настроение'],
-  burnout_da: ['выгорание', 'дофамин'],
+// Выученные chem-couplings — surface emergent от substrate's actual matrix,
+// не curated 4-pair list. `coupling_top_shifts` от backend returns top-5
+// most-Hebbian-shifted pairs from biology_init baseline. Substrate's
+// «выученные связи» = whichever pairs Hebbian actually moved.
+// Axis name → Russian label for display.
+const _AXIS_RU = {
+  gain:        'дофамин',
+  hyst:        'серотонин',
+  aperture:    'норадреналин',
+  plasticity:  'ацетилхолин',
+  damping:     'ГАМК',
+  valence:     'настроение',
+  agency:      'агентность',
+  burnout:     'выгорание',
+  // body phase slots (cos channels 0-2, sin channels 3-5)
+  body0:       'дыхание',
+  body1:       'пульс',
+  body2:       'печатание',
+  body3:       'дыхание~',  // sin counterpart
+  body4:       'пульс~',
+  body5:       'печатание~',
 };
 
 function renderInfluence(s) {
@@ -2110,17 +2124,22 @@ function renderInfluence(s) {
     _now(`состояние ${escapeHtml(NAMED_STATE_RU[ns] || ns)}`, stateDriver) +
     _now('ёмкость', _capacityDriver(cap));
 
-  const cpl = (s.autonomous_life || {}).couplings || {};
-  const cplRows = Object.keys(_COUPLING_RU).filter(k => cpl[k]).map(k => {
-    const [a, b] = _COUPLING_RU[k];
-    const v = +cpl[k].value;
-    const d = +cpl[k].delta;
+  // Emergent surface — top-5 actually-shifted couplings from substrate's
+  // matrix. Pair labels parsed «axis→axis» format. Direction from current
+  // value sign (amp/sup). Delta shows Hebbian learning magnitude.
+  const shifts = s.coupling_top_shifts || [];
+  const cplRows = shifts.map(item => {
+    const [aRaw, bRaw] = String(item.pair || '').split('→');
+    const a = _AXIS_RU[aRaw] || aRaw || '?';
+    const b = _AXIS_RU[bRaw] || bRaw || '?';
+    const v = +item.value;
+    const d = +item.delta;
     const amp = v >= 0;
-    const learned = Math.abs(d) >= 0.001
+    const learnedStr = Math.abs(d) >= 0.001
       ? ` <span class="muted">· выучено ${d >= 0 ? '+' : ''}${d.toFixed(3)}</span>` : '';
     return `<div class="infl-cpl infl-cpl-${amp ? 'amp' : 'sup'}">` +
       `<span class="infl-cpl-pair">${escapeHtml(a)} ${amp ? '→' : '⊣'} ${escapeHtml(b)}</span>` +
-      `<span class="infl-cpl-val">${v >= 0 ? '+' : ''}${v.toFixed(2)} ${amp ? 'усиливает' : 'тормозит'}</span>${learned}</div>`;
+      `<span class="infl-cpl-val">${v >= 0 ? '+' : ''}${v.toFixed(2)} ${amp ? 'усиливает' : 'тормозит'}</span>${learnedStr}</div>`;
   }).join('');
 
   el.innerHTML =
