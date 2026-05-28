@@ -525,26 +525,33 @@ def _wave_resonance_lines(
     lines: list[str] = []
     chosen_refs: list = []     # exposed для dialog RPE LTP/LTD
     seen_texts: set[str] = set()
+    # Felt-stamp suffix gated by surface_state_to_llm — substrate's past
+    # named_state / mood label leaks state metadata к LLM if surfaced when
+    # the user has chosen «substrate quiet о состоянии». Default off, suffix
+    # dropped — substrate's recall reaches LLM как pure content, без named
+    # felt-context. (Igor 2026-05-28 — flag bypass via recall metadata.)
+    surface_felt = bool(
+        getattr(substrate, "surface_state_to_llm", False)
+    )
     for sim, snap in scored:
         ctx = snap.context or {}
         text_str = str(ctx.get("text", "")).strip()
         if len(text_str) < 3 or text_str.lower() in seen_texts:
             continue
         seen_texts.add(text_str.lower())
-        # Episodic stamp — «when I felt this» (V1 binding). Derive named_state
-        # + mood from stored chem+valence (raw slice; named_state handles bare
-        # arrays). Only dialogue snapshots carry `chem`; reference corpus doesn't.
         suffix = ""
-        chem = ctx.get("chem")
-        if chem:
-            try:
-                from core.projections import named_state as _named_state
-                ns = _named_state(np.asarray(chem, dtype=float))
-                v = float(ctx.get("valence") or 0.0)
-                mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
-                suffix = f"  ⟨тогда: {ns}, {mood}⟩"
-            except Exception:
-                pass
+        if surface_felt:
+            # Episodic stamp — «when I felt this» (V1 binding).
+            chem = ctx.get("chem")
+            if chem:
+                try:
+                    from core.projections import named_state as _named_state
+                    ns = _named_state(np.asarray(chem, dtype=float))
+                    v = float(ctx.get("valence") or 0.0)
+                    mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
+                    suffix = f"  ⟨тогда: {ns}, {mood}⟩"
+                except Exception:
+                    pass
         lines.append(f"  • {text_str[:140]}{suffix}")
         chosen_refs.append(snap)
         if len(lines) >= top_k:
@@ -632,6 +639,14 @@ def state_resonance_lines(
     hits = [(sim, snap) for (sim, snap) in scored if sim >= effective_min]
     hits.sort(key=lambda x: -x[0])
 
+    # Felt-stamp suffix gated by surface_state_to_llm flag — see comment в
+    # _wave_resonance_lines. State_resonance fires regardless (recall by
+    # current felt-state IS substrate's emergent self-grounding even с
+    # flag off), but named_state/mood labels stay quiet to honor user's
+    # «substrate is process, not narrator» choice.
+    surface_felt = bool(
+        getattr(substrate, "surface_state_to_llm", False)
+    )
     lines: list[str] = []
     seen: set[str] = set()
     for _sim, snap in hits[:top_k]:
@@ -643,18 +658,18 @@ def state_resonance_lines(
         if text_lower in seen or _text_polluted(text):
             continue
         seen.add(text_lower)
-        # Voice the recalled moment FROM substrate's felt-stamp at that ts.
         suffix = ""
-        chem = ctx.get("chem")
-        if chem:
-            try:
-                from core.projections import named_state as _named_state
-                ns = _named_state(_np.asarray(chem, dtype=float))
-                v = float(ctx.get("valence") or 0.0)
-                mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
-                suffix = f"  ⟨когда было: {ns}, {mood}⟩"
-            except Exception:
-                pass
+        if surface_felt:
+            chem = ctx.get("chem")
+            if chem:
+                try:
+                    from core.projections import named_state as _named_state
+                    ns = _named_state(_np.asarray(chem, dtype=float))
+                    v = float(ctx.get("valence") or 0.0)
+                    mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
+                    suffix = f"  ⟨когда было: {ns}, {mood}⟩"
+                except Exception:
+                    pass
         lines.append(f"  • {text[:140]}{suffix}")
 
     return lines
@@ -838,16 +853,27 @@ class LLMGateway:
                     runtime, substrate, top_k=3,
                 )
                 if state_lines:
+                    # Header gated on surface_state_to_llm — explicit state
+                    # framing only when user has opted in; otherwise neutral
+                    # «similar past moments as content» packaging.
+                    surface = bool(getattr(
+                        substrate, "surface_state_to_llm", False,
+                    ))
                     if lang == "ru":
                         s_header = (
                             "[Felt-резонанс — substrate помнит моменты "
                             "когда было похоже как сейчас. Substrate IS "
                             "process — отвечай ИЗ этих моментов, не цитируй]"
+                            if surface else
+                            "[Похожие моменты — используй как контекст, "
+                            "не цитируй буквально]"
                         )
                     else:
                         s_header = (
                             "[Felt resonance — substrate's memory of similar "
                             "past moments. Respond FROM these, don't quote.]"
+                            if surface else
+                            "[Similar past moments — context only, don't quote.]"
                         )
                     wave_context += (
                         f"\n\n{s_header}\n" + "\n".join(state_lines)
