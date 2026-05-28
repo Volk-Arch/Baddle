@@ -198,7 +198,7 @@ def measurement_3_boost_differentiation(
     conf_before = {nid: rt.graph.get_node(nid).confidence for nid in node_ids}
 
     query_fn = query_action_graph(rt.graph)
-    bumps_per_node: dict[int, int] = {nid: 0 for nid in node_ids}
+    touches_before = {nid: int(rt.graph.get_node(nid).replay_touches) for nid in node_ids}
 
     for t_idx in target_idxs:
         target_phases = phases[t_idx]
@@ -210,46 +210,44 @@ def measurement_3_boost_differentiation(
                 node = rt.graph.get_node(nid)
                 if node is None:
                     continue
-                node.confidence = float(min(1.0,
-                                            node.confidence + boost_per_replay))
-                bumps_per_node[nid] = bumps_per_node.get(nid, 0) + 1
+                node.replay_touches = int(node.replay_touches) + 1
 
-    conf_after = {nid: rt.graph.get_node(nid).confidence for nid in node_ids}
+    touches_after = {nid: int(rt.graph.get_node(nid).replay_touches) for nid in node_ids}
     target_gains = [
-        conf_after[node_ids[i]] - conf_before[node_ids[i]] for i in target_idxs
+        touches_after[node_ids[i]] - touches_before[node_ids[i]]
+        for i in target_idxs
     ]
     nontarget_gains = [
-        conf_after[node_ids[i]] - conf_before[node_ids[i]]
+        touches_after[node_ids[i]] - touches_before[node_ids[i]]
         for i in nontarget_idxs
     ]
+
+    target_mean = float(np.mean(target_gains))
+    nontarget_mean = float(np.mean(nontarget_gains))
 
     return {
         "target_idxs": target_idxs,
         "nontarget_idxs": nontarget_idxs,
-        "target_gain_mean": float(np.mean(target_gains)),
+        "target_gain_mean": target_mean,
         "target_gain_max": float(max(target_gains)),
-        "nontarget_gain_mean": float(np.mean(nontarget_gains)),
+        "nontarget_gain_mean": nontarget_mean,
         "nontarget_gain_max": float(max(nontarget_gains)),
-        "differentiation_margin": (
-            float(np.mean(target_gains) - np.mean(nontarget_gains))
-        ),
-        "bumps_per_node": bumps_per_node,
-        "conf_before": conf_before,
-        "conf_after": conf_after,
+        "differentiation_margin": target_mean - nontarget_mean,
+        "touches_before": touches_before,
+        "touches_after": touches_after,
         "verdict": (
             "GOOD" if (
-                np.mean(target_gains) > np.mean(nontarget_gains) + 0.05
-                and np.mean(target_gains) > 0.05
+                target_mean > nontarget_mean + 1
+                and target_mean > 0
             )
             else "WEAK"
         ),
         "interpretation": (
-            "targeted nodes gain confidence selectively — consolidation "
-            "mechanism viable"
-            if np.mean(target_gains) > np.mean(nontarget_gains) + 0.05
-            and np.mean(target_gains) > 0.05
-            else "no meaningful differentiation — threshold / boost params "
-                 "OR phase signature resolution insufficient"
+            "targeted nodes accumulate replay_touches selectively — "
+            "consolidation mechanism viable"
+            if target_mean > nontarget_mean + 1 and target_mean > 0
+            else "no meaningful differentiation — sim_threshold gating OR "
+                 "phase signature resolution insufficient"
         ),
     }
 
@@ -259,18 +257,18 @@ def measurement_3_boost_differentiation(
 
 def measurement_4_wired_wave_replay(rt: Runtime, m1_result: dict) -> dict:
     """Drive the real wired flow: add phase_memory snapshots matching 3
-    target nodes' phases_at_creation, reset confidences, call wave_replay
-    с graph=rt.graph, verify consolidated_nodes returned + confidences rose."""
+    target nodes' phases_at_creation, reset replay_touches, call wave_replay
+    с graph=rt.graph, verify consolidated_nodes returned + replay_touches rose."""
     node_ids = m1_result["_node_ids"]
     phases = [np.asarray(p, dtype=float) for p in m1_result["_phases"]]
     target_idxs = [0, 2, 4]
     nontarget_idxs = [1, 3, 5]
 
-    # Reset confidences для clean baseline
+    # Reset replay_touches для clean baseline
     for nid in node_ids:
         node = rt.graph.get_node(nid)
         if node is not None:
-            node.confidence = 0.5
+            node.replay_touches = 0
 
     # Clear phase_memory + plant snaps matching 3 targets
     rt.substrate.phase_memory.clear()
@@ -281,7 +279,7 @@ def measurement_4_wired_wave_replay(rt: Runtime, m1_result: dict) -> dict:
                 context={"text": f"replay_seed_{t_idx}_{k}"},
             )
 
-    conf_before = {nid: rt.graph.get_node(nid).confidence for nid in node_ids}
+    touches_before = {nid: int(rt.graph.get_node(nid).replay_touches) for nid in node_ids}
 
     # Run wave_replay — wired flow
     rng = np.random.default_rng(seed=42)
@@ -292,15 +290,14 @@ def measurement_4_wired_wave_replay(rt: Runtime, m1_result: dict) -> dict:
         couplings=rt.substrate.couplings,
         rng=rng,
         graph=rt.graph,
-        consolidation_boost=0.03,
     )
 
-    conf_after = {nid: rt.graph.get_node(nid).confidence for nid in node_ids}
+    touches_after = {nid: int(rt.graph.get_node(nid).replay_touches) for nid in node_ids}
     target_gain = float(np.mean([
-        conf_after[node_ids[i]] - conf_before[node_ids[i]] for i in target_idxs
+        touches_after[node_ids[i]] - touches_before[node_ids[i]] for i in target_idxs
     ]))
     nontarget_gain = float(np.mean([
-        conf_after[node_ids[i]] - conf_before[node_ids[i]]
+        touches_after[node_ids[i]] - touches_before[node_ids[i]]
         for i in nontarget_idxs
     ]))
 
@@ -312,7 +309,7 @@ def measurement_4_wired_wave_replay(rt: Runtime, m1_result: dict) -> dict:
         "nontarget_gain_mean": nontarget_gain,
         "differentiation_margin": float(target_gain - nontarget_gain),
         "verdict": (
-            "GOOD" if target_gain > nontarget_gain + 0.02 and target_gain > 0.02
+            "GOOD" if target_gain > nontarget_gain + 1 and target_gain > 0
             else "WEAK"
         ),
         "interpretation": (

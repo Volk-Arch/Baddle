@@ -34,7 +34,6 @@ DEFAULT_REPLAY_TICKS = 20
 DEFAULT_REPLAY_LR = 0.01
 
 
-DEFAULT_CONSOLIDATION_BOOST = 0.02
 DEFAULT_CONSOLIDATION_TOP_K = 5
 
 
@@ -49,7 +48,6 @@ def replay(
     rng: np.random.Generator | None = None,
     health_score: float = 1.0,
     graph: Any = None,
-    consolidation_boost: float = DEFAULT_CONSOLIDATION_BOOST,
     consolidation_top_k: int = DEFAULT_CONSOLIDATION_TOP_K,
 ) -> dict:
     """Replay random phase_memory snapshots — Hebbian strengthening +
@@ -64,12 +62,14 @@ def replay(
       5. (Optional) Hebbian update couplings.w на state.units каждый tick
       6. (Optional) Hippocampus→neocortex consolidation: query graph for
          nodes whose phases_at_creation matches snap.phases via substrate-
-         relative adaptive cutoff (mean + 2σ on the candidate distribution —
-         см. `query_action_graph`). Matched nodes get confidence +=
-         `consolidation_boost`. Mark snap с replay_count++. Probe-verified
-         mechanism (2d2a96a): REM picks high-weight phase_memory, replay
-         strengthens semantic graph for nodes felt under similar substrate
-         context.
+         relative adaptive cutoff (`mean + 2σ` on the candidate distribution —
+         см. `query_action_graph`). Matched nodes get `replay_touches += 1` +
+         last_accessed touched. Mark snap с replay_count++. Probe-verified
+         (2d2a96a): substrate-relative cutoff selects related-felt-moment
+         nodes sharply. `replay_touches` distribution → median feeds
+         pruning, replacing the V1-era arbitrary `+0.02` confidence boost
+         (Igor 2026-05-27 «node confidence should derive от lived data,
+         не stored scalar»).
 
     Asymmetric coupling: `health_score` ∈ [0, 1] scales effective Hebbian
     lr — REM during pathological substrate state replays patterns with
@@ -95,7 +95,7 @@ def replay(
             "effective_lr": effective_lr, "consolidated_nodes": {},
         }
 
-    consolidate = graph is not None and consolidation_boost > 0.0
+    consolidate = graph is not None
     query_fn = None
     if consolidate:
         from .wave_bridge import query_action_graph
@@ -159,10 +159,9 @@ def replay(
                     node = graph.get_node(nid)
                     if node is None or node.scope == "deleted":
                         continue
-                    node.confidence = float(min(
-                        1.0,
-                        float(node.confidence) + float(consolidation_boost),
-                    ))
+                    # Substrate's lived experience IS the trust signal —
+                    # bump usage counter, not a magic +0.02 confidence push.
+                    node.replay_touches = int(node.replay_touches) + 1
                     # Mark node touched — substrate's relative-prune cycle
                     # reads last_accessed to skip recently-active nodes.
                     node.last_accessed = _touch_ts

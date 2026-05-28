@@ -204,6 +204,7 @@ def query_action_graph(graph) -> SourceQueryFn:
                     "node_type": str(node.type),
                     "topic": str(node.topic),
                     "confidence": float(node.confidence),
+                    "replay_touches": int(node.replay_touches),
                 },
             }))
 

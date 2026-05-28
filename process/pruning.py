@@ -135,7 +135,7 @@ def consolidate_content_graph(
 ) -> dict:
     """Soft-delete decayable nodes that:
       - NOT touched in last `cycle_hours` (last_accessed older than cutoff)
-      - AND below the active distribution's median confidence
+      - AND below the active distribution's median `replay_touches`
       - AND not protected by edge from PROTECTOR_TYPES
 
     «Substrate-balanced» — relative thresholds от own distribution (median),
@@ -143,16 +143,21 @@ def consolidate_content_graph(
     period (24h, matches REM_COOLDOWN_HOURS); each REM, untouched-below-
     median fade out; recently-used ones survive.
 
+    `replay_touches` IS the usage signal — incremented by `wave_replay`
+    consolidation when REM matches a snap к the node. Substrate's lived
+    data, не arbitrary `+0.02` confidence boost (Igor 2026-05-27).
+    `confidence` field is Bayes-only (hypothesis/evidence updates).
+
     Returns:
         {removed: int, candidates: list[int], total_before: int,
-         total_active_after: int, median_confidence: float, dry_run: bool}
+         total_active_after: int, median_touches: float, dry_run: bool}
     """
     total_before = sum(1 for n in graph.nodes if n.scope != "deleted")
     if total_before == 0:
         return {
             "removed": 0, "candidates": [],
             "total_before": 0, "total_active_after": 0,
-            "median_confidence": 0.0, "dry_run": dry_run,
+            "median_touches": 0.0, "dry_run": dry_run,
         }
 
     cutoff = (
@@ -161,7 +166,7 @@ def consolidate_content_graph(
     )
     protected = _collect_protected_targets(graph)
 
-    # Active decayable distribution — confidence values that participate
+    # Active decayable distribution — replay_touches counts that participate
     # в the relative comparison.
     active: list = []
     for node in graph.nodes:
@@ -177,15 +182,15 @@ def consolidate_content_graph(
         return {
             "removed": 0, "candidates": [],
             "total_before": total_before, "total_active_after": total_before,
-            "median_confidence": 0.0, "dry_run": dry_run,
+            "median_touches": 0.0, "dry_run": dry_run,
         }
 
-    confidences = sorted(float(n.confidence) for n in active)
-    median = confidences[len(confidences) // 2]
+    touches = sorted(int(n.replay_touches) for n in active)
+    median = touches[len(touches) // 2]
 
     candidates: list[int] = []
     for node in active:
-        if float(node.confidence) >= median:
+        if int(node.replay_touches) >= median:
             continue
         ts = _parse_iso(node.last_accessed or node.created_at)
         if ts is None or ts >= cutoff:
@@ -199,7 +204,7 @@ def consolidate_content_graph(
             "candidates": candidates,
             "total_before": total_before,
             "total_active_after": total_before,
-            "median_confidence": float(median),
+            "median_touches": float(median),
             "dry_run": True,
         }
 
@@ -209,7 +214,7 @@ def consolidate_content_graph(
     total_active_after = sum(1 for n in graph.nodes if n.scope != "deleted")
     if candidates:
         log.info(
-            "[pruning] relative prune dropped %d nodes (median=%.3f; "
+            "[pruning] relative prune dropped %d nodes (median_touches=%.1f; "
             "%d active before → %d after)",
             len(candidates), median, total_before, total_active_after,
         )
@@ -219,7 +224,7 @@ def consolidate_content_graph(
         "candidates": candidates,
         "total_before": total_before,
         "total_active_after": total_active_after,
-        "median_confidence": float(median),
+        "median_touches": float(median),
         "dry_run": False,
     }
 
