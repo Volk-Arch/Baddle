@@ -589,10 +589,7 @@ def state_resonance_lines(
     metric, not shift-invariant.
     """
     import numpy as _np
-    from core.phase_memory import (
-        adaptive_resonance_threshold,
-        phase_proximity,
-    )
+    from core.phase_memory import phase_proximity
 
     memory = getattr(substrate, "phase_memory", None)
     if memory is None or len(memory) < 5:
@@ -622,12 +619,15 @@ def state_resonance_lines(
     if not scored:
         return []
 
-    sims = _np.asarray([s[0] for s in scored], dtype=float)
-    effective_min = adaptive_resonance_threshold(sims, sigma_k=2.0)
-    if effective_min <= 0:
-        return []  # warmup / too few samples — quiet
-
-    hits = [(sim, snap) for (sim, snap) in scored if sim >= effective_min]
+    # State-resonance threshold uses phase_proximity's PHYSICAL floor (0.5)
+    # — above this means «within ~60° of identical», below = «too far».
+    # `adaptive_resonance_threshold` mean+2σ doesn't fit здесь: state probe
+    # часто produces bimodal distribution (strong match cluster + noise
+    # cluster) → mean inflated by matches → threshold blows past 1.0 → 0
+    # hits when real matches exist. Physical floor + top-K is the natural
+    # «what's closest to me right now» query (Igor 2026-05-28: substrate
+    # познаёт себя через резонанс).
+    hits = [(sim, snap) for (sim, snap) in scored if sim > 0.5]
     hits.sort(key=lambda x: -x[0])
 
     lines: list[str] = []
