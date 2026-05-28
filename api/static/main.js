@@ -1858,6 +1858,7 @@ function renderCompanionMetrics(s) {
 
 }
 
+let _lastTriggerTs = null;
 function renderPredictionLoop(pl, maturity) {
   if (!pl) return;
   const _txt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
@@ -1878,16 +1879,26 @@ function renderPredictionLoop(pl, maturity) {
   const excess = pl.ne_excess ?? 0;
   _txt('pl-ne-excess', `+${excess.toFixed(3)}`);
   _bar('pl-ne-bar', excess * 200);  // 0.5 → 100%
-  // Last trigger card
+  // Last trigger card — pulse animation when a NEW trigger fires.
   const t = pl.last_trigger;
   if (t) {
     const sourceLabel = {
       dialog: 'dialog — не угадал ответ user',
       task: 'task — outcome ≠ expected',
       self: 'self — собственный прогноз chem мимо',
+      'self-trend': 'self-trend — chem поплыла не туда',
     }[t.source] || t.source;
     _txt('pl-trigger-source', sourceLabel);
     _txt('pl-trigger-meta', `magnitude ${(t.magnitude || 0).toFixed(4)} · NE → ${(t.ne_after || 0).toFixed(3)}${t.ts !== null ? ` · @ ${t.ts.toFixed(1)}s` : ''}`);
+    // Pulse animation only on new trigger event (ts changed since last render).
+    if (t.ts !== null && t.ts !== _lastTriggerTs) {
+      const panel = document.getElementById('prediction-loop-panel');
+      if (panel) {
+        panel.classList.add('is-hub-firing');
+        setTimeout(() => panel.classList.remove('is-hub-firing'), 2400);
+      }
+      _lastTriggerTs = t.ts;
+    }
   } else {
     _txt('pl-trigger-source', '—');
     _txt('pl-trigger-meta', 'пока никто не предсказывал мимо');

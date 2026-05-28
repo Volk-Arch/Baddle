@@ -4200,3 +4200,36 @@ main > section:hover { border: none; }
   border-color: rgba(99, 160, 245, 0.5);
   color: #cfe2ff;
 }
+
+/* Hub-волна fired — substrate's prediction-loop pulse. NE-coloured glow
+   that fades over ~2.4s, matching the natural NE decay через chem mean
+   reversion. Fires when LocusCoeruleus.trigger creates a new last_trigger
+   event (dialog/task/self/self-trend RPE source). */
+@keyframes hub-fire-pulse {
+  0% {
+    background-color: rgba(251, 191, 36, 0.04);
+    border-color: rgba(251, 191, 36, 0.30);
+  }
+  25% {
+    background-color: rgba(251, 191, 36, 0.22);
+    border-color: rgba(251, 191, 36, 0.95);
+  }
+  100% {
+    background-color: transparent;
+    border-color: transparent;
+  }
+}
+#prediction-loop-panel.is-hub-firing {
+  animation: hub-fire-pulse 2.4s ease-out;
+  border: 2px solid transparent;
+  border-radius: 12px;
+}
+#prediction-loop-panel.is-hub-firing #pl-trigger-source {
+  color: #fbbf24;
+  font-weight: 700;
+  transition: color 240ms ease;
+}
+#prediction-loop-panel.is-hub-firing #pl-ne-bar {
+  background: #fbbf24 !important;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
+}
