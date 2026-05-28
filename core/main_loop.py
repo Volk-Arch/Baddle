@@ -27,6 +27,7 @@ from .diffusion_dynamics import (
     step_valence,
 )
 from .phase_dynamics import evolve_body_phases
+from .phase_memory import adaptive_resonance_threshold
 from .soul import Substrate
 from .state_vector import StateVector
 from .wave_observer import WaveEvent
@@ -75,6 +76,16 @@ class MainLoop:
         self.ts: float = 0.0
         self.tick_count: int = 0
         self._last_seen_ts: float = -float("inf")
+        # Substrate self-prediction RPE — третий trigger source для
+        # LocusCoeruleus (after dialog/task RPE). Substrate's «no-surprise»
+        # prediction = pure mean-reversion от current chem к baseline.
+        # Discrepancy от actual chem (which includes noise + posterior push +
+        # bias_force) IS substrate's internal surprise — closes confidence-
+        # from-cycle paradigm. Substrate-relative threshold via shared
+        # adaptive_resonance_threshold primitive.
+        self._self_rpe_history: list[float] = []
+        self._self_rpe_history_cap: int = 100
+        self.self_rpe_ne_gain: float = 0.5
 
     def tick(
         self,
@@ -136,12 +147,30 @@ class MainLoop:
             )
         except Exception:
             baseline_chem = None  # fallback к static 0.5 if timewaves broken
+        # Substrate self-prediction — its «no-surprise» model of own chem
+        # evolution is pure mean-reversion к baseline. Snapshot prev + compute
+        # expected; after the step, discrepancy IS self-RPE.
+        prev_chem = self.state.chem.copy()
+        baseline_for_pred = (
+            baseline_chem if baseline_chem is not None
+            else np.full_like(prev_chem, 0.5)
+        )
+        expected_chem = baseline_for_pred + (
+            (prev_chem - baseline_for_pred) * np.exp(-self.gamma * dt)
+        )
+
         self.state = denoising_step(
             self.state, self.substrate.posteriors,
             gamma=self.gamma, bias_force=bias_force,
             dt=dt, sigma=self.sigma_amp, rng=rng,
             baseline_chem=baseline_chem,
         )
+
+        # Self-prediction RPE — substrate notices что actual evolution
+        # diverged от own mean-reversion model. Noise + posterior push +
+        # bias_force all contribute. Trigger hub when discrepancy outlies
+        # rolling distribution (substrate-relative).
+        self._check_self_prediction_rpe(expected_chem)
 
         # 4b. Layer 2 — idle energy recovery (depletion happens push-based
         # at LLMGateway.chat). Capped к 1.0 («fully rested»).
@@ -205,6 +234,30 @@ class MainLoop:
             "state": self.state,
             "events": events,
         }
+
+    def _check_self_prediction_rpe(self, expected_chem: np.ndarray) -> None:
+        """Compare actual chem (post-step) к substrate's mean-reversion
+        prediction. When discrepancy outlies the rolling distribution,
+        trigger LocusCoeruleus — substrate noticed «something I didn't
+        anticipate в myself». Sources: posterior inhibition kernel hit,
+        outlier noise excursion, bias_force от intervention layer.
+
+        Substrate-relative threshold (mean + 2σ) — same primitive as recall.
+        Sub-warmup (< min_samples) или sub-threshold → silent.
+        """
+        self_rpe = float(np.mean(np.abs(self.state.chem - expected_chem)))
+        self._self_rpe_history.append(self_rpe)
+        if len(self._self_rpe_history) > self._self_rpe_history_cap:
+            self._self_rpe_history.pop(0)
+        sims = np.asarray(self._self_rpe_history, dtype=float)
+        threshold = adaptive_resonance_threshold(sims, sigma_k=2.0)
+        if threshold > 0 and self_rpe > threshold:
+            try:
+                self.substrate.locus_coeruleus.trigger(
+                    self.state.chem, self_rpe, gain=self.self_rpe_ne_gain,
+                )
+            except Exception:
+                pass
 
     def _adaptive_sigma_phase(self) -> float:
         """Coherence-driven phase exploration noise.
