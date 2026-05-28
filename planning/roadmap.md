@@ -67,6 +67,12 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       `_parse_time_filter` (now only утро/вечер/…/сегодня/вчера) · localize
       `named_state` для RU display (flow → поток).
 
+
+
+
+
+
+
 # Architectural directions
 
 Open big moves. **Substrate должна BE a process, не HAVE algorithms.**

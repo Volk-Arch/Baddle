@@ -3983,24 +3983,28 @@ main > section:hover { border: none; }
 
 .modes-trigger {
   margin-top: 8px;
-  padding: 6px 12px;
-  background: rgba(99, 160, 245, 0.10);
-  border: 1px solid rgba(99, 160, 245, 0.30);
-  border-radius: 6px;
+  padding: 8px 14px;
+  background: rgba(99, 160, 245, 0.12);
+  border: 1px solid transparent;
+  border-radius: 999px;
   color: #cfe2ff;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 13px;
   font-family: inherit;
-  transition: background 120ms ease;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background 150ms ease, color 150ms ease;
 }
 .modes-trigger:hover {
-  background: rgba(99, 160, 245, 0.20);
-  border-color: rgba(99, 160, 245, 0.50);
+  background: rgba(99, 160, 245, 0.22);
+  color: #e5edff;
 }
 .modes-trigger.is-active {
-  background: rgba(52, 211, 153, 0.18);
-  border-color: rgba(52, 211, 153, 0.55);
-  color: #34d399;
+  background: rgba(52, 211, 153, 0.22);
+  color: #6ee7b7;
 }
 /* Tool-search toggle — sits atop the modes dropdown. */
 .modes-toolsearch {

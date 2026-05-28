@@ -87,7 +87,16 @@ def build_state_prefix(
     rather than telemetry.
 
     `lang` switches keyword labels EN ⇄ RU.
+
+    Substrate's `surface_state_to_llm` knob gates the entire prefix —
+    when False (default per Igor 2026-05-28), returns empty string.
+    Substrate IS a process: its state shapes recall + dynamics + hub-
+    волна already, без becoming conversation topic for the LLM. The
+    LLM gets bare user query + wave_resonance context, без biology
+    readout that would make every response self-referential.
     """
+    if not bool(getattr(substrate, "surface_state_to_llm", False)):
+        return ""
     ru = lang == "ru"
 
     def _kw(en: str, ru_text: str) -> str:

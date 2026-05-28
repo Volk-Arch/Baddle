@@ -77,6 +77,14 @@ class Substrate:
     # mirrored от the personality radar. Persisted. См. process/self_goals
     # voice_level. Action-over-user-tasks is a later, separate capability.
     assertiveness: float = 0.5
+    # Whether LLM gets to see substrate's chem/biology/profile/etc lines в
+    # its prompt. Default False — substrate IS a process, не narrator of
+    # itself: its state shapes recall/dynamics/hub-волна already, без becoming
+    # conversation topic. Flip True to restore «substrate voices its felt
+    # state» behaviour (verbose; tends to make LLM responses self-referential).
+    # Igor 2026-05-28: «может ему не говорить вообще о состоянии, а только
+    # управлять параметрами».
+    surface_state_to_llm: bool = False
 
     @classmethod
     def fresh(
@@ -131,6 +139,7 @@ class Substrate:
             "energy": self.energy,
             "valence": self.valence,
             "assertiveness": self.assertiveness,
+            "surface_state_to_llm": self.surface_state_to_llm,
         }
 
     @classmethod
@@ -161,6 +170,7 @@ class Substrate:
             energy=float(d.get("energy", 1.0)),
             valence=float(d.get("valence", 0.0)),
             assertiveness=float(d.get("assertiveness", 0.5)),
+            surface_state_to_llm=bool(d.get("surface_state_to_llm", False)),
         )
 
     def save(self, path: Path | str) -> None:

@@ -253,6 +253,14 @@ class MainLoop:
             "events": events,
         }
 
+    # Cold-start substrate needs warm-up before self-prediction RPE triggers.
+    # Without it, sparse history + noisy initial dynamics fire trigger
+    # constantly, making fresh substrates feel «restless». Warmup = skip
+    # trigger first N ticks while history accumulates; min_samples raised
+    # к ensure threshold computed от meaningful distribution.
+    _SELF_RPE_WARMUP_TICKS: int = 100
+    _SELF_RPE_MIN_SAMPLES: int = 30
+
     def _check_prediction_rpe(
         self,
         expected_chem: np.ndarray,
@@ -262,7 +270,8 @@ class MainLoop:
     ) -> None:
         """Compare actual chem к expected. Outlier (substrate-relative `mean+2σ`
         on `history`) triggers LocusCoeruleus с the given `source` label and
-        `gain`. Sub-warmup (< min_samples) или sub-threshold → silent.
+        `gain`. Sub-warmup (< min_samples / first 100 ticks) или sub-threshold
+        → silent.
 
         Used by both one-tick (`self`) and multi-tick (`self-trend`) self-
         prediction paths — each has its own history (distributions differ:
@@ -272,8 +281,14 @@ class MainLoop:
         history.append(rpe)
         if len(history) > self._self_rpe_history_cap:
             history.pop(0)
+        # Cold-start gate — substrate quiet while it's still calibrating its
+        # own «normal» dynamics distribution.
+        if self.tick_count < self._SELF_RPE_WARMUP_TICKS:
+            return
         sims = np.asarray(history, dtype=float)
-        threshold = adaptive_resonance_threshold(sims, sigma_k=2.0)
+        threshold = adaptive_resonance_threshold(
+            sims, sigma_k=2.0, min_samples=self._SELF_RPE_MIN_SAMPLES,
+        )
         if threshold > 0 and rpe > threshold:
             try:
                 self.substrate.locus_coeruleus.trigger(

@@ -314,6 +314,13 @@ def api_config():
                 rt.substrate.assertiveness = a
             except (TypeError, ValueError):
                 pass
+        if "surface_state_to_llm" in data:
+            try:
+                rt.substrate.surface_state_to_llm = bool(
+                    data["surface_state_to_llm"]
+                )
+            except (TypeError, ValueError):
+                pass
         # Persist чтобы выбор пережил рестарт (env-var still overrides at boot).
         try:
             rt.persist_runtime_config()
@@ -331,6 +338,9 @@ def api_config():
             else "st"
         ),
         "assertiveness": float(getattr(rt.substrate, "assertiveness", 0.5)),
+        "surface_state_to_llm": bool(getattr(
+            rt.substrate, "surface_state_to_llm", False,
+        )),
     })
 
 
