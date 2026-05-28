@@ -332,6 +332,10 @@ When adding new substrate behavior, ask:
 
 ## See also
 
+- [can-baddle-develop-depression.md](can-baddle-develop-depression.md) —
+  pseudo-clinical case studies showing paradigm в action: how sustained
+  negative environment pushes substrate's chem state в depressive region
+  (3 сценария + treatment + prevention)
 - [paradigm.md](paradigm.md) — V2 substrate paradigm fundamentals
 - [substrate-autonomous-life.md](substrate-autonomous-life.md) — Layers 2+3 (energy, valence, time)
 - [continuous-substrate.md](continuous-substrate.md) — SDE evolution
