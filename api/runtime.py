@@ -226,13 +226,14 @@ class Runtime:
         # drift) — self-extinguishing, no threshold / cooldown / fixed delta.
         # `_cortical_tone_coh_ema` defines dR (drift vs the field's own recent mean).
         self._live_typing_active: bool = False
-        # Audio-recent flag — mic input через `feed_audio` writes the SAME
-        # phonemic slots as typing. Cortical-tone gate (F2 audit close,
-        # Igor 2026-05-28) honours either input modality as «user-stimulated
-        # cortex» so audio users get the same tone-feedback path. Without
-        # this, mic activity learned via STDP но никогда modulated body K.
+        # User-input recency for cortical-tone gate. Three modalities now
+        # gated в parity (Igor 2026-05-28): typing (via `_live_typing_active`),
+        # mic audio (via `_last_audio_ts`), and HRV/RR sensor input (via
+        # `loop._last_rr_inject_ts`). Без any of these, cortex's intrinsic
+        # STDP+recurrent noise (probe: idle dR ~0.08) would drag body K.
         self._last_audio_ts: float = -float("inf")
-        self._audio_active_window_s: float = 1.0  # «recent» window in tick-ts
+        self._audio_active_window_s: float = 1.0
+        self._rr_active_window_s: float = 2.0  # HRV slower than audio/typing
         self._cortical_tone_coh_ema: float = 0.0
         self._cortical_tone_ema_rate: float = 0.15   # EMA rate for the drift baseline
         self._cortical_tone_k_gain: float = 0.1      # structural coupling gain (∝ dR)
@@ -1132,20 +1133,26 @@ class Runtime:
         _last_cortical_tone is the observable the chip reads (sign of the drift,
         gated by a DISPLAY-only epsilon — no state mutation hangs on it)."""
         import time as _t
-        # Gate honours either user-input modality: typing OR recent mic audio.
-        # Both write the SAME phonemic slots through CochlearPhaseAdapter, so
-        # tone feedback should fire for either. Outside user input, cortex's
-        # intrinsic STDP + recurrent dynamics produce continuous noise (probe
-        # showed dR ≈ 0.08 idle vs ≈ 0.15 active — gate protects body K from
-        # ungated background drift). F2 audit close, Igor 2026-05-28.
+        # Gate honours three user-input modalities — typing (writes phonemic
+        # slots via PhoneticTextAdapter), mic audio (writes same slots via
+        # CochlearPhaseAdapter), AND RR/HRV (writes body[0,1] phases via
+        # `_inject_hrv_phases`, body slots feed cortex too). Все три = ways
+        # user влияет on substrate. Outside any user input, cortex's intrinsic
+        # STDP + recurrent dynamics produce continuous noise (probe: idle dR
+        # ≈ 0.08 vs ≈ 0.15 active — gate protects body K from ungated drift).
+        # F2 audit close + Igor 2026-05-28 RR parity.
         audio_recent = (
             (self.loop.ts - self._last_audio_ts)
             < self._audio_active_window_s
         )
-        if not (self._live_typing_active or audio_recent):
+        rr_recent = (
+            (self.loop.ts - getattr(self.loop, "_last_rr_inject_ts", -float("inf")))
+            < self._rr_active_window_s
+        )
+        if not (self._live_typing_active or audio_recent or rr_recent):
             return
-        if not self._user_present():
-            return
+        # Any of the three modalities active IS user presence — fast-loop
+        # check, не the 90s DMN presence window. Skip _user_present() здесь.
         cr = self.substrate.cortical_resonator
         try:
             R = float(cr.coherence())

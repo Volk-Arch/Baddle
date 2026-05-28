@@ -169,14 +169,15 @@ chem evolution (Langevin):
 
 ### L7 — Cortical → body (user-stimulated)
 ```
-typing OR mic audio активны:
+typing OR mic audio OR RR sensor активны (within their windows):
   → cortex's coherence drift dR
   → converge_K(k_gain · dR)
   → body Kuramoto coupling shift
   signed: dR>0 = engagement, dR<0 = openness
   Self-extinguishing: dR→0 при settling
 Gate: protected against intrinsic cortical noise (probe: idle dR ~0.08
-not zero; gate keeps body K stable when no user-input).
+not zero; gate keeps body K stable when no user-input). Three modalities
+gated с parity — all three are ways user влияет на substrate.
 ```
 
 ### L8 — Input surprise (user message)
@@ -257,6 +258,7 @@ Status legend: ✅ closed · ⚠ diagnostic-only (по design) · 🔵 informati
 | REM consolidation | ✅ | L10 |
 | Cortical tone (typing) | ✅ | L7 |
 | Cortical tone (mic) | ✅ | L7 — F2 fix |
+| Cortical tone (HRV/RR) | ✅ | L7 — 3rd user-input modality parity |
 | Input surprise | ✅ | L8 — directional appraisal |
 | Sampling-param coloring | ✅ | L9 — closes through L1 |
 | RAG cortex slot | ✅ | Shared with LLM context (F11) |
