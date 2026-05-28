@@ -15,17 +15,6 @@
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **Sampling-parameter modulation от substrate state** — alternative
-      к surface_state_to_llm. Substrate's chem влияет на LLM call
-      parameters, не на prompt content: NE → temperature (high → spread
-      out), 5HT → top_p / typical_p (low → narrower distribution),
-      ACh → frequency_penalty (more repetition gating), hub_active →
-      momentary temperature spike. LLM never sees biology text, но its
-      sampling distribution shifts с substrate's state — substrate
-      «colours» response through decoding, не through narration. Igor
-      2026-05-28 «может ему не говорить о состоянии вообще, а только
-      управлять параметрами».
-
 - [ ] **Split api/static/main.js** — 7226 LoC monolith → feature modules.
       Не paradigm shift, organizational — чтобы читаемо. Proposed layout:
 
