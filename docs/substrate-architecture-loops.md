@@ -222,7 +222,23 @@ night_cycle.run (every ~24h, low pattern_health gating):
 → next-day recall uses learned patterns
 ```
 
-### L11 — Energy / valence (autonomous life)
+### L11 — Prospective outcome (preemptive hub)
+```
+every ~50 ticks (~10s @ 5Hz):
+  probe = _current_phase_signature() (5-d body⊕affect)
+  hits = action_log.query_similar(probe, k=10) — past actions in similar config
+  prospective_rpe = Σ sim·outcome_rpe / Σ sim — weighted aggregate
+  rolling history (cap 100, min_samples 10)
+  → if prospective_rpe < mean − 2σ AND < −0.1 absolute:
+       NE += prospective_ne_gain · |prospective_rpe| → hub
+       source='prospective'
+```
+Substrate recognizes «this felt-config tends к bad outcomes» BEFORE acting.
+Closes the «event → consequence vector → future feedback» loop — substrate
+not only reacts к failure (L1/L2/L3) but predicts and preempts based on
+lived history.
+
+### L12 — Energy / valence (autonomous life)
 ```
 LLM call → substrate.energy -= ENERGY_COST_LLM_CALL
 each tick → substrate.energy += ENERGY_RECOVERY_PER_TICK (caps at 1.0)

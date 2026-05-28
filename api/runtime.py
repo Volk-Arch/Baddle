@@ -234,6 +234,18 @@ class Runtime:
         self._last_audio_ts: float = -float("inf")
         self._audio_active_window_s: float = 1.0
         self._rr_active_window_s: float = 2.0  # HRV slower than audio/typing
+        # Prospective outcome RPE — substrate predicts outcomes based on
+        # action_log entries с similar phase signature. When aggregate
+        # prospective_rpe drops below substrate's rolling expectation
+        # (negative outlier vs mean) AND below absolute floor, LC fires
+        # с source="prospective". Substrate genuinely recognizes «this
+        # config tends к bad outcomes» BEFORE acting — closes the loop
+        # event→consequence vector → future feedback (Igor 2026-05-28).
+        self._prospective_rpe_history: list[float] = []
+        self._prospective_rpe_history_cap: int = 100
+        self._prospective_check_interval_ticks: int = 50  # ~10s @ 5Hz
+        self._PROSPECTIVE_MIN_SAMPLES: int = 10
+        self.prospective_rpe_ne_gain: float = 0.4
         self._cortical_tone_coh_ema: float = 0.0
         self._cortical_tone_ema_rate: float = 0.15   # EMA rate for the drift baseline
         self._cortical_tone_k_gain: float = 0.1      # structural coupling gain (∝ dR)
@@ -1047,6 +1059,65 @@ class Runtime:
             )
         except Exception:
             pass
+
+    def _check_prospective_outcome_rpe(self) -> None:
+        """Substrate predicts outcome от action_log entries с similar phase
+        signature. If aggregate prospective_rpe is a substrate-relative
+        negative outlier AND below absolute floor, LC fires source='prospective'.
+
+        Substrate genuinely recognizes «I've been в this felt-config before и
+        it tended to go badly» — hub-волна fires BEFORE acting, breaking the
+        recurring pattern proactively. Closes the «event → consequence vector
+        → future feedback» loop Igor 2026-05-28 identified as last gap.
+
+        Gated by warmup + interval + minimum action_log size.
+        """
+        import numpy as _np
+        if self.loop.tick_count < self.loop._SELF_RPE_WARMUP_TICKS:
+            return
+        if (self.loop.tick_count
+                % self._prospective_check_interval_ticks) != 0:
+            return
+        if len(self.action_log) < self._PROSPECTIVE_MIN_SAMPLES:
+            return
+        try:
+            probe = self._current_phase_signature()
+            hits = self.action_log.query_similar(
+                probe, k=10, metric="circular",
+            )
+        except Exception:
+            return
+        if not hits:
+            return
+        # Aggregate outcome_rpe weighted by similarity.
+        weights, weighted_rpes = [], []
+        for _idx, sim, entry in hits:
+            if entry.outcome_rpe is None:
+                continue
+            weights.append(float(sim))
+            weighted_rpes.append(float(sim) * float(entry.outcome_rpe))
+        if not weights:
+            return
+        prospective_rpe = sum(weighted_rpes) / max(sum(weights), 1e-9)
+        self._prospective_rpe_history.append(prospective_rpe)
+        if len(self._prospective_rpe_history) > self._prospective_rpe_history_cap:
+            self._prospective_rpe_history.pop(0)
+        if len(self._prospective_rpe_history) < self._PROSPECTIVE_MIN_SAMPLES:
+            return
+        # Substrate-relative negative outlier: prospective_rpe значимо ниже
+        # substrate's rolling expectation. Absolute floor (-0.1) keeps
+        # paradigm honest — small fluctuations don't fire.
+        arr = _np.asarray(self._prospective_rpe_history, dtype=float)
+        threshold = float(arr.mean() - 2.0 * arr.std())
+        if prospective_rpe < threshold and prospective_rpe < -0.1:
+            try:
+                self.substrate.locus_coeruleus.trigger(
+                    self.loop.state.chem, abs(prospective_rpe),
+                    gain=self.prospective_rpe_ne_gain,
+                    source="prospective", ts=self.loop.ts,
+                )
+            except Exception:
+                pass
 
     def _track_response_for_dialog_rpe(
         self, response_text: str, chain_snap_refs: list | None = None,
@@ -1938,6 +2009,16 @@ class Runtime:
                         self.event_compressor.fold_events(life)
                 except Exception:
                     pass
+
+            # Prospective outcome check — substrate predicts от action_log.
+            # If similar past phase configs aggregate to a substrate-relative
+            # negative outlier, LC fires preemptively. Substrate recognizes
+            # recurring bad patterns BEFORE acting (Igor 2026-05-28 close к
+            # «event → consequence vector → future feedback» loop).
+            try:
+                self._check_prospective_outcome_rpe()
+            except Exception:
+                pass
 
             # Periodic spontaneous recall check — emit event if fires.
             # Avoids frontend 2s polling. Cadence ~2s at 5Hz tick rate
