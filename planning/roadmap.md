@@ -15,26 +15,6 @@
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **Confidence-from-cycle paradigm** — Igor 2026-05-27 «нет никакой
-      уверенности 0.8, любая оценка строится из DA→ожидание→
-      выполнилось/нет→5HT цикла». 5HT IS substrate's aggregate
-      «my model predicts well» signal. Currently partially wired:
-      dialog RPE shifts chem[1] (5HT) с gain 0.05; task complete/abandon
-      triggers posterior absorb per axis; ActionLog stores phase_sig +
-      sync_regime + outcome_rpe per action.
-
-      Open: graph node `confidence` scalar (in ActionGraph.Node) still
-      updated через touch boost + RPE attribution, но boost magnitudes
-      arbitrary. Per paradigm — node confidence should be aggregate от
-      ActionLog entries touching that node (vector of «was this used
-      and did outcome confirm»). Confidence emerges as relative position
-      in distribution of «how often confirmed», не stored scalar.
-
-      Probably needs probe: measure if existing RPE-driven absorb
-      already gives this behaviour, or graph.touch's arbitrary boost
-      breaks the emergence. См. также substrate-balanced pruning
-      (3a0316b) — same pattern (relative median, не absolute floor).
-
 - [ ] **Split api/static/main.js** — 7226 LoC monolith → feature modules.
       Не paradigm shift, organizational — чтобы читаемо. Proposed layout:
 
@@ -86,3 +66,62 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       (V1 time-binding → «состояние В ЭТО время») · richer RU date NL в
       `_parse_time_filter` (now only утро/вечер/…/сегодня/вчера) · localize
       `named_state` для RU display (flow → поток).
+
+# Architectural directions
+
+Open big moves. **Substrate должна BE a process, не HAVE algorithms.**
+
+> ## ⊙ THE LITMUS
+>
+> «Если мы делаем что-то эмерджентным — кода должно становиться меньше».
+>
+> Litmus = emergent-vs-explicit. A change passes when (а) replaces explicit
+> algorithm / magic-constant с substrate's own dynamics, AND (б) net LoC не
+> grows unless the replaced concept was missing entirely. Otherwise = feature
+> creep wearing эмерджентного. Each direction must specify what it REMOVES.
+
+---
+
+## Foundational frame (don't re-derive)
+
+Substrate's three memory organs map к brain anatomy. **Different recall
+mechanisms = different organs**, не overlapping schemas. Keep separate.
+
+| Organ | Recall mechanism | V2 analog |
+|---|---|---|
+| Sensory/motor cortex | Realtime resonance через STDP-learned W | `core/cortical_resonator.py` |
+| Hippocampus | Phase/context-bound («когда мне было так — всплывает») | `core/phase_memory.py` |
+| Neocortex | Semantic/relational (cosine + graph traversal) | `memory/graph.py` |
+
+Two prior collapse attempts rejected (cortex IS memory, phase_memory+graph
+merge — wrong paradigm directions; probe `scripts/cortex_memory_probe.py`
+confirmed). Wins live в FLOW between organs (REM consolidation), не
+collapsing them.
+
+---
+
+## V1 capability audit
+
+Diff `v1/src/` против V2. Known-lost: asymmetric-K STDP cross-time (N>3,
+hardware-gated — needs Polar RSA-peak + GSR). Multi-session sweep когда
+appetite позволит. Litmus: don't dismiss V1 capability без verification
+([feedback_v1_port_litmus](../memory/feedback_v1_port_litmus.md)).
+
+---
+
+## Deferred
+
+- **N>3 body phases** *(hardware-gated)* — V1 asymmetric-K lost в V2 rewrite
+  (`cos` symmetric → coupling symmetric). Needs Polar RSA-peak + GSR sensor.
+- **runtime.py god-object** *(cosmetic)* — 3435 LOC; further extract
+  `find_resonant` / drafts / sensors.
+- **app.py → blueprints** *(mechanical)* — 3179 LOC; split routes по
+  domain (chat / config / sensors / tasks / wave).
+- **gap B couple-candidate** *(week-scale, не live-verifiable)* —
+  `long_period_observer.variance_shrink` → gentle perturb_K.
+- **gap D char-cost note** *(niche)* — char `absorb` grows SVD basis; only
+  live consumer is cortical feed. Fine; if simplifying, live-input could
+  use cold `phase_sequence`.
+- **Remaining silent excepts (partial gap E)** *(graceful, defer until
+  concrete pain)* — `cognitive_engine` (~4), `analogy` (6), `search_memory`
+  (graceful errors), `state_snapshot:450`, `autonomic` (2).
