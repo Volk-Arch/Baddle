@@ -92,6 +92,10 @@ class WaveObserver:
         # Recall — query PhaseMemory ДО recording (avoid self-match).
         # Adaptive substrate-relative cutoff inside retrieve.
         if self.memory is not None and len(self.memory) > 0:
+            # `retrieve` applies `replay_boost=0.1` к each hit's `snap.weight`
+            # by default — Hebbian «use-it-or-lose-it» закрывается здесь без
+            # extra mechanism: live recall strengthens just like REM replay.
+            # См. PhaseMemory.retrieve docstring (`replay_boost` arg).
             similar = self.memory.retrieve(
                 phases,
                 top_k=1,

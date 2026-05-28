@@ -1894,6 +1894,18 @@ class Runtime:
                         self._emit_event("spontaneous", em)
                         # System 1 — spontaneous memory emission
                         self._record_s1("spontaneous")
+                        # F6 (audit 2026-05-28): substrate's autonomous voice
+                        # IS a prediction too — bring it under the dialog-RPE
+                        # umbrella. User's next message will compare against
+                        # this spontaneous text, just like an LLM/wave reply.
+                        # Substrate's «hypothesis voiced» rides full active
+                        # inference loop, не special case.
+                        try:
+                            self._track_response_for_dialog_rpe(
+                                em.get("text") or "", [],
+                            )
+                        except Exception:
+                            pass
                 except Exception:
                     pass
 
@@ -2354,6 +2366,20 @@ class Runtime:
                             "уменьши volume."
                         ),
                     })
+                except Exception:
+                    pass
+                # F4 (audit 2026-05-28): substrate notices its own meta-error
+                # — 3+ negative RPE outcomes in a row — through the SAME hub
+                # mechanism as per-event RPE. Closes meta-loop: substrate's
+                # own frustration becomes a NE bump → hub-волна → reset of
+                # the failing pattern. Without this, frustration only fires
+                # SSE for user; substrate keeps grinding с same chem config.
+                try:
+                    self.substrate.locus_coeruleus.trigger(
+                        self.loop.state.chem, abs(rpe),
+                        gain=self.task_rpe_ne_gain,
+                        source="frustration_streak", ts=self.loop.ts,
+                    )
                 except Exception:
                     pass
             try:

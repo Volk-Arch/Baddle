@@ -450,6 +450,13 @@ def execute(
             except Exception:
                 pass
             record_session_turn(rt, session_id, user_nid, response_nid)
+            # F1 (audit 2026-05-28): tool-routed responses also predict the
+            # user's next reply — bring under dialog-RPE umbrella. Without
+            # this, the next turn's RPE compares к stale `_last_response_phases`
+            # from a different prior path, skewing 5HT/NE updates.
+            rt._track_response_for_dialog_rpe(
+                response_text, getattr(rt, "_last_chain_snap_refs", []),
+            )
             return (response_text, rt.state_snapshot(), response_nid,
                     wave_resonance_lines, wave_resonance_items)
 
@@ -527,6 +534,10 @@ def execute(
                 pass
             record_session_turn(rt, session_id, user_nid, response_nid)
             rt._record_s2("chat:cognitive_engine")
+            # F1: dialog-RPE tracking — same closure as search_memory branch.
+            rt._track_response_for_dialog_rpe(
+                response_text, getattr(rt, "_last_chain_snap_refs", []),
+            )
             return (response_text, rt.state_snapshot(), response_nid,
                     wave_resonance_lines, wave_resonance_items)
     except Exception:
