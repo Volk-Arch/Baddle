@@ -1018,6 +1018,7 @@ class Runtime:
         try:
             self.substrate.locus_coeruleus.trigger(
                 chem, abs(delta), gain=self.dialog_rpe_ne_gain,
+                source="dialog", ts=self.loop.ts,
             )
         except Exception:
             pass
@@ -2322,6 +2323,7 @@ class Runtime:
                 self.substrate.locus_coeruleus.trigger(
                     self.loop.state.chem, abs(rpe),
                     gain=self.task_rpe_ne_gain,
+                    source="task", ts=self.loop.ts,
                 )
             except Exception:
                 pass

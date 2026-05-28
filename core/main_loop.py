@@ -255,6 +255,7 @@ class MainLoop:
             try:
                 self.substrate.locus_coeruleus.trigger(
                     self.state.chem, self_rpe, gain=self.self_rpe_ne_gain,
+                    source="self", ts=self.ts,
                 )
             except Exception:
                 pass

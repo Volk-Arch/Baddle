@@ -1836,6 +1836,9 @@ function renderCompanionMetrics(s) {
     gamma: Math.max(0.4, Math.min(2, 0.5 + q * 1.5)),
   });
 
+  // Prediction-loop panel — 3 RPE sources → NE → hub-волна
+  renderPredictionLoop(s.prediction_loop);
+
   // Outcome panel
   const outEl = document.getElementById('outcome-content');
   if (outEl) {
@@ -1853,6 +1856,38 @@ function renderCompanionMetrics(s) {
     }
   }
 
+}
+
+function renderPredictionLoop(pl) {
+  if (!pl) return;
+  const _txt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  const _bar = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = `${Math.min(100, Math.max(0, pct))}%`; };
+  _txt('pl-ne', (pl.ne ?? 0).toFixed(3));
+  const hubAmp = pl.hub_amplitude ?? 0;
+  _txt('pl-hub-amp', hubAmp.toFixed(3));
+  _txt('pl-hub-state', pl.hub_active ? 'active — hub-волна давит' : 'silent');
+  const lastRpe = (pl.self_rpe_recent && pl.self_rpe_recent.length)
+    ? pl.self_rpe_recent[pl.self_rpe_recent.length - 1] : 0;
+  _txt('pl-self-rpe', (lastRpe || 0).toFixed(4));
+  _txt('pl-self-threshold', `порог ${(pl.self_rpe_threshold || 0).toFixed(4)}`);
+  // NE excess bar: max useful range ≈ 0.5 (chem[2]=1.0 = max excess 0.5)
+  const excess = pl.ne_excess ?? 0;
+  _txt('pl-ne-excess', `+${excess.toFixed(3)}`);
+  _bar('pl-ne-bar', excess * 200);  // 0.5 → 100%
+  // Last trigger card
+  const t = pl.last_trigger;
+  if (t) {
+    const sourceLabel = {
+      dialog: 'dialog — не угадал ответ user',
+      task: 'task — outcome ≠ expected',
+      self: 'self — собственный прогноз chem мимо',
+    }[t.source] || t.source;
+    _txt('pl-trigger-source', sourceLabel);
+    _txt('pl-trigger-meta', `magnitude ${(t.magnitude || 0).toFixed(4)} · NE → ${(t.ne_after || 0).toFixed(3)}${t.ts !== null ? ` · @ ${t.ts.toFixed(1)}s` : ''}`);
+  } else {
+    _txt('pl-trigger-source', '—');
+    _txt('pl-trigger-meta', 'пока никто не предсказывал мимо');
+  }
 }
 
 function renderMetrics(m, traj) {

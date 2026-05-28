@@ -474,6 +474,53 @@ def _text_encoder(rt: "Runtime", ctx: dict) -> dict:
     }}
 
 
+def _prediction_loop(rt: "Runtime", ctx: dict) -> dict:
+    """Substrate's three-RPE prediction surface — NE level, hub amplitude
+    (derived), self_RPE distribution, last hub trigger.
+
+    Surface for the «Substrate predicts» UI panel — substrate compares its
+    predictions (dialog response, task outcome, own chem trajectory) к
+    reality; large discrepancies bump NE; hub-волна ignites; old coherence
+    cluster dissolves. Three loops feeding one mechanism.
+    """
+    import numpy as _np
+    from core.locus_coeruleus import (
+        FORCING_NE_THRESHOLD,
+        NE_BASELINE,
+    )
+    from core.phase_memory import adaptive_resonance_threshold
+
+    lc = rt.substrate.locus_coeruleus
+    chem = rt.loop.state.chem
+    ne = float(chem[2])
+    ne_excess = max(0.0, ne - NE_BASELINE)
+    hub_amp = float(lc.amplitude(chem))
+    hub_active = hub_amp >= FORCING_NE_THRESHOLD
+
+    # Self-RPE distribution from MainLoop's rolling history.
+    history = list(getattr(rt.loop, "_self_rpe_history", []))
+    if history:
+        sims = _np.asarray(history, dtype=float)
+        threshold = float(adaptive_resonance_threshold(sims, sigma_k=2.0))
+        recent = history[-30:]  # last ~6s at 5Hz
+    else:
+        threshold = 0.0
+        recent = []
+
+    return {
+        "prediction_loop": {
+            "ne": round(ne, 3),
+            "ne_baseline": NE_BASELINE,
+            "ne_excess": round(ne_excess, 3),
+            "hub_amplitude": round(hub_amp, 3),
+            "hub_active": hub_active,
+            "self_rpe_recent": [round(float(x), 4) for x in recent],
+            "self_rpe_threshold": round(threshold, 4),
+            "last_trigger": lc.last_trigger,
+        },
+    }
+
+
 def _latest_observers(rt: "Runtime", ctx: dict) -> dict:
     """Latest values stashed by per-tick observers (capacity_forecast,
     fragility EWS, cortical_tone, input_surprise, identity). Each runs
@@ -513,6 +560,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _spectral_cortical,
     _spectrum,
     _text_encoder,
+    _prediction_loop,
     _latest_observers,
 ]
 

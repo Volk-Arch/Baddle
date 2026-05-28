@@ -90,6 +90,9 @@ class LocusCoeruleus:
         self.hub_freqs = self._rng.uniform(
             HUB_FREQ_LO, HUB_FREQ_HI, self.n_hubs,
         )
+        # Last trigger event — one of the 3 RPE sources fired NE bump. UI
+        # surface via state_snapshot. Transient — не persisted across loads.
+        self.last_trigger: dict | None = None
 
     def step_phases(self, dt: float) -> None:
         """Advance hub phases by dt — slow oscillators с small inter-hub
@@ -138,6 +141,8 @@ class LocusCoeruleus:
         chem: np.ndarray,
         error_magnitude: float,
         gain: float = 0.3,
+        source: str = "unknown",
+        ts: float | None = None,
     ) -> None:
         """Surprise → bump NE up + randomize hub phases. Body phases NOT
         touched — forcing arrives через next phase_dynamics.step.
@@ -150,12 +155,20 @@ class LocusCoeruleus:
         firing event, не continuation of previous burst's phase.
 
         `error_magnitude` ≥ 0 (магнитуда, не signed RPE — direction is
-        irrelevant for arousal, only size of mismatch).
+        irrelevant for arousal, only size of mismatch). `source` labels
+        which RPE channel fired (dialog / task / self) for UI surface.
         """
-        bump = float(gain) * float(max(0.0, error_magnitude))
+        magnitude = float(max(0.0, error_magnitude))
+        bump = float(gain) * magnitude
         new_ne = float(chem[NE_AXIS]) + bump
         chem[NE_AXIS] = float(max(0.05, min(1.45, new_ne)))
         self.hub_phases = self._rng.uniform(0.0, 2.0 * np.pi, self.n_hubs)
+        self.last_trigger = {
+            "source": str(source),
+            "ts": float(ts) if ts is not None else None,
+            "magnitude": round(magnitude, 4),
+            "ne_after": round(float(chem[NE_AXIS]), 3),
+        }
 
     def to_dict(self) -> dict:
         return {
@@ -177,4 +190,5 @@ class LocusCoeruleus:
         # RNG state не persisted — trigger phase randomization stochastic
         # by design (each LC burst is fresh, не reproducible).
         instance._rng = np.random.default_rng()
+        instance.last_trigger = None
         return instance
