@@ -55,24 +55,38 @@ def adaptive_resonance_threshold(
     sigma_k: float = 2.0,
     min_samples: int = _ADAPTIVE_MIN_SAMPLES,
     hard_floor: float = 0.0,
+    robust: bool = False,
 ) -> float:
-    """Substrate-relative cutoff via outlier criterion `mean + sigma_k · σ`.
+    """Substrate-relative cutoff via outlier criterion on candidate sims.
 
     Returns `hard_floor` if fewer than `min_samples` candidates (statistics
-    too noisy к trust). Otherwise `max(hard_floor, sims.mean() + sigma_k ·
-    sims.std())` — adaptive can only raise the cutoff above the
-    distribution's own background.
+    too noisy к trust).
 
-    `sigma_k` defaults to 2.0 (≈97.5% outlier криterion in Gaussian). Callers
-    aware of substrate's chem state pass a modulated sigma_k (e.g.
+    Two modes:
+      `robust=False` (default) — `mean + sigma_k · σ`. Best for unimodal
+        distributions (broad noise + few resonant outliers — the canonical
+        recall case). sigma_k=2.0 ≈ 97.5% outlier criterion.
+      `robust=True` — `median + sigma_k · MAD` (median absolute deviation).
+        Necessary для BIMODAL distributions where a strong-match cluster
+        inflates the mean past 1.0 → threshold blows past max → 0 hits.
+        Median не shifts с outlier cluster; MAD captures spread without
+        being dominated by it. Use для state-resonance probes where
+        current substrate state often matches multiple past snaps strongly.
+
+    Callers aware of substrate's chem state pass a modulated sigma_k (e.g.
     `2.0 · (1.5 − chem[1])` so high 5HT relaxes the bar, low tightens).
 
-    Used by `PhaseMemory.retrieve` AND `wave_bridge.query_action_graph` —
+    Used by `PhaseMemory.retrieve` (default mode), `wave_bridge.query_*`,
+    `action_log.query_similar`, `state_resonance_lines` (robust mode) —
     one primitive, applied wherever resonance candidates need filtering.
     """
     arr = np.asarray(sims, dtype=float)
     if arr.size < min_samples:
         return float(hard_floor)
+    if robust:
+        median = float(np.median(arr))
+        mad = float(np.median(np.abs(arr - median)))
+        return float(max(hard_floor, median + sigma_k * mad))
     return float(max(hard_floor, arr.mean() + sigma_k * arr.std()))
 
 
