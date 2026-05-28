@@ -226,6 +226,13 @@ class Runtime:
         # drift) — self-extinguishing, no threshold / cooldown / fixed delta.
         # `_cortical_tone_coh_ema` defines dR (drift vs the field's own recent mean).
         self._live_typing_active: bool = False
+        # Audio-recent flag — mic input через `feed_audio` writes the SAME
+        # phonemic slots as typing. Cortical-tone gate (F2 audit close,
+        # Igor 2026-05-28) honours either input modality as «user-stimulated
+        # cortex» so audio users get the same tone-feedback path. Without
+        # this, mic activity learned via STDP но никогда modulated body K.
+        self._last_audio_ts: float = -float("inf")
+        self._audio_active_window_s: float = 1.0  # «recent» window in tick-ts
         self._cortical_tone_coh_ema: float = 0.0
         self._cortical_tone_ema_rate: float = 0.15   # EMA rate for the drift baseline
         self._cortical_tone_k_gain: float = 0.1      # structural coupling gain (∝ dR)
@@ -1103,7 +1110,19 @@ class Runtime:
         _last_cortical_tone is the observable the chip reads (sign of the drift,
         gated by a DISPLAY-only epsilon — no state mutation hangs on it)."""
         import time as _t
-        if not self._live_typing_active or not self._user_present():
+        # Gate honours either user-input modality: typing OR recent mic audio.
+        # Both write the SAME phonemic slots through CochlearPhaseAdapter, so
+        # tone feedback should fire for either. Outside user input, cortex's
+        # intrinsic STDP + recurrent dynamics produce continuous noise (probe
+        # showed dR ≈ 0.08 idle vs ≈ 0.15 active — gate protects body K from
+        # ungated background drift). F2 audit close, Igor 2026-05-28.
+        audio_recent = (
+            (self.loop.ts - self._last_audio_ts)
+            < self._audio_active_window_s
+        )
+        if not (self._live_typing_active or audio_recent):
+            return
+        if not self._user_present():
             return
         cr = self.substrate.cortical_resonator
         try:
@@ -1350,6 +1369,14 @@ class Runtime:
             phases = self._cortical_audio_adapter.encode_silent()
         start, end = self.CORTICAL_PHONEMIC_SLOTS
         self._set_cortical_input_slot(start, end, phases=phases)
+        # Mark recent audio so `_apply_cortical_tone` honours mic как
+        # user-stimulated input path (parity с typing). Also mark user
+        # activity — voice IS presence.
+        try:
+            self._last_audio_ts = float(self.loop.ts)
+            self._mark_user_activity()
+        except Exception:
+            pass
         return {
             "slot_start": start,
             "slot_end": end,
