@@ -609,38 +609,68 @@ def substrate_pump_depth(plasticity_confidence: float, base: int = 15) -> int:
     return max(max(3, base - 5), min(base + 5, n))
 
 
-def substrate_llm_params(q_factor_value: float) -> dict:
-    """Substrate Q-factor → LLM sampling params — the FULL cone→optics map.
+def substrate_llm_params(q_factor_value: float, state=None) -> dict:
+    """Substrate Q-factor + chem state → LLM sampling params.
 
-    `q_factor` (precision × coherence) is the «острота конуса» — the cone's
-    sharpness. Every sampling axis is a projection of it (§ Unifying principle):
+    Two layers compose:
+    1. **Q-factor (cone optics)** — precision × coherence sharpness, projects
+       к every sampling axis (V1-port #9):
+         APERTURE:
+           temperature = clamp(1 − Q,        [0.1, 1.5])
+           top_p       = clamp(0.5 + 0.5·Q,  [0.7, 0.95])
+         DEPTH:
+           top_k       = MIN + (1−Q)·(MAX−MIN)
+         ROTATION:
+           frequency_penalty = (1−Q)·MAX
+           presence_penalty  = (1−Q)·MAX
 
-      APERTURE (V1-port #9, exact):
-        temperature = clamp(1 − Q,        [0.1, 1.5])
-        top_p       = clamp(0.5 + 0.5·Q,  [0.7, 0.95])
-      DEPTH:
-        top_k       = MIN + (1−Q)·(MAX−MIN)        — sharp→focused, wide→shadows
-      ROTATION (paradigm shift / escape repetition):
-        frequency_penalty = (1−Q)·MAX              — wide cone, anti-recursion
-        presence_penalty  = (1−Q)·MAX              — wide cone, explore new tokens
+    2. **Chem-axis nudges** (Igor 2026-05-28 «не говорить о состоянии,
+       управлять параметрами»). When `state` provided, each chem axis directly
+       shifts sampling distribution без entering prompt content:
+         NE excess (chem[2] > 0.5) — temperature ↑ (surprise spreads sampling),
+                                     top_p ↓ (focus loosens)
+         5HT deficit (chem[1] < 0.5) — temperature ↑ (low confidence widens)
+         ACh excess (chem[3] > 0.5) — freq_penalty ↑ (encoding mode favours
+                                      fresh content, suppresses repetition)
 
-    Sharp narrow cone (high Q — laser, code): low temp, high top_p, small top_k,
-    zero penalties (crystal precision). Wide cone (low Q — brainstorm / DMN, and
-    where the substrate drifts when stuck): high temp, larger top_k, penalties up
-    (rotate the beam, explore the periphery). Used by `LLMGateway.chat` when
-    `LLMConfig.substrate_modulation=True`.
+    Result: substrate's neurochemistry colours response через decoding
+    distribution, не через verbal narration of its state.
+
+    Used by `LLMGateway.chat` when `LLMConfig.substrate_modulation=True`.
+    Legacy callers без state still work (chem nudges skipped).
     """
     p = max(0.0, min(1.0, float(q_factor_value)))
     wide = 1.0 - p  # wide-cone / exploratory factor
     temperature = max(_LLM_TEMP_MIN, min(_LLM_TEMP_MAX, 1.0 - p))
     top_p = max(_LLM_TOP_P_MIN, min(_LLM_TOP_P_MAX, 0.5 + 0.5 * p))
     top_k = int(round(_LLM_TOP_K_MIN + wide * (_LLM_TOP_K_MAX - _LLM_TOP_K_MIN)))
+    freq_penalty = wide * _LLM_FREQ_PENALTY_MAX
+    pres_penalty = wide * _LLM_PRES_PENALTY_MAX
+
+    if state is not None:
+        try:
+            chem = state.chem
+            # NE excess — surprise / arousal directly spreads distribution.
+            ne_excess = max(0.0, float(chem[2]) - 0.5)
+            temperature = min(_LLM_TEMP_MAX, temperature + ne_excess * 0.4)
+            top_p = max(_LLM_TOP_P_MIN, top_p - ne_excess * 0.08)
+            # 5HT deficit — low confidence widens cone.
+            sht_deficit = max(0.0, 0.5 - float(chem[1]))
+            temperature = min(_LLM_TEMP_MAX, temperature + sht_deficit * 0.3)
+            # ACh excess — encoding mode suppresses repetition (fresh content).
+            ach_excess = max(0.0, float(chem[3]) - 0.5)
+            freq_penalty = min(
+                _LLM_FREQ_PENALTY_MAX, freq_penalty + ach_excess * 0.4,
+            )
+        except Exception:
+            pass  # malformed state → fall back к Q-only
+
     return {
         "temperature": round(temperature, 3),
         "top_p": round(top_p, 3),
         "top_k": top_k,
-        "frequency_penalty": round(wide * _LLM_FREQ_PENALTY_MAX, 3),
-        "presence_penalty": round(wide * _LLM_PRES_PENALTY_MAX, 3),
+        "frequency_penalty": round(freq_penalty, 3),
+        "presence_penalty": round(pres_penalty, 3),
     }
 
 

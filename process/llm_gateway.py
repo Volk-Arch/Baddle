@@ -832,7 +832,9 @@ class LLMGateway:
                     body_phases=state.body,
                     timewave_phases=substrate.timewaves.phases(),
                 )
-                params_override = substrate_llm_params(q)
+                # Pass state — chem-axis nudges layer atop Q optics
+                # (Igor 2026-05-28 «параметрами, а не текстом»).
+                params_override = substrate_llm_params(q, state=state)
             except Exception:
                 params_override = None  # any failure → fall back к static
 

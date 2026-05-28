@@ -4918,6 +4918,10 @@ async function loadConfig() {
       const v = document.getElementById('cfg-assertiveness-val');
       if (v) v.textContent = parseFloat(d.assertiveness).toFixed(2);
     }
+    const sEl = document.getElementById('cfg-surface-state');
+    if (sEl && d.surface_state_to_llm !== undefined) {
+      sEl.checked = !!d.surface_state_to_llm;
+    }
     return d;
   } catch (e) { console.error(e); return null; }
 }
@@ -4934,6 +4938,20 @@ if (_cfgAssertiveness) {
       await fetch('/api/config', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({assertiveness: parseFloat(_cfgAssertiveness.value)}),
+      });
+    } catch (e) { console.error(e); }
+  });
+}
+
+// Surface-state toggle — controls whether substrate's chem/biology lines
+// land в LLM prompt. Off (default) → substrate IS process, не narrator.
+const _cfgSurfaceState = document.getElementById('cfg-surface-state');
+if (_cfgSurfaceState) {
+  _cfgSurfaceState.addEventListener('change', async () => {
+    try {
+      await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({surface_state_to_llm: !!_cfgSurfaceState.checked}),
       });
     } catch (e) { console.error(e); }
   });

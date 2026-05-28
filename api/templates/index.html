@@ -1241,6 +1241,11 @@
               <span id="cfg-assertiveness-val" class="muted">0.5</span>
             </label>
             <p class="muted" style="font-size:12px;margin:4px 0 0">насколько громко baddle подаёт свой голос: молчит → намёк → говорит → спорит. тихо — можно пропустить; громко — «за день не закрыть, вот план».</p>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:12px">
+              <input id="cfg-surface-state" type="checkbox" style="margin:0">
+              <span>Говорить о своём состоянии</span>
+            </label>
+            <p class="muted" style="font-size:12px;margin:4px 0 0">когда включено — substrate в каждом ответе LLM проговаривает свою нейрохимию / настроение / усталость. Выключено (по умолчанию) — substrate отвечает на пользователя, состояние тихо влияет на recall и волну, но не становится темой разговора.</p>
           </div>
         </div>
       </div>
