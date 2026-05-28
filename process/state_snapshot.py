@@ -497,15 +497,17 @@ def _prediction_loop(rt: "Runtime", ctx: dict) -> dict:
     hub_amp = float(lc.amplitude(chem))
     hub_active = hub_amp >= FORCING_NE_THRESHOLD
 
-    # Self-RPE distribution from MainLoop's rolling history.
-    history = list(getattr(rt.loop, "_self_rpe_history", []))
-    if history:
+    # Self-RPE distributions — one-tick (spikes) и multi-tick (drifts).
+    def _summary(history_attr: str) -> tuple[list[float], float]:
+        history = list(getattr(rt.loop, history_attr, []))
+        if not history:
+            return [], 0.0
         sims = _np.asarray(history, dtype=float)
         threshold = float(adaptive_resonance_threshold(sims, sigma_k=2.0))
-        recent = history[-30:]  # last ~6s at 5Hz
-    else:
-        threshold = 0.0
-        recent = []
+        return history[-30:], threshold
+
+    one_recent, one_threshold = _summary("_self_rpe_history")
+    multi_recent, multi_threshold = _summary("_self_rpe_multi_history")
 
     return {
         "prediction_loop": {
@@ -514,8 +516,10 @@ def _prediction_loop(rt: "Runtime", ctx: dict) -> dict:
             "ne_excess": round(ne_excess, 3),
             "hub_amplitude": round(hub_amp, 3),
             "hub_active": hub_active,
-            "self_rpe_recent": [round(float(x), 4) for x in recent],
-            "self_rpe_threshold": round(threshold, 4),
+            "self_rpe_recent": [round(float(x), 4) for x in one_recent],
+            "self_rpe_threshold": round(one_threshold, 4),
+            "self_rpe_multi_recent": [round(float(x), 4) for x in multi_recent],
+            "self_rpe_multi_threshold": round(multi_threshold, 4),
             "last_trigger": lc.last_trigger,
         },
     }

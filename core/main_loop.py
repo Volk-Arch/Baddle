@@ -76,16 +76,26 @@ class MainLoop:
         self.ts: float = 0.0
         self.tick_count: int = 0
         self._last_seen_ts: float = -float("inf")
-        # Substrate self-prediction RPE — третий trigger source для
+        # Substrate self-prediction RPE — third + fourth trigger sources для
         # LocusCoeruleus (after dialog/task RPE). Substrate's «no-surprise»
         # prediction = pure mean-reversion от current chem к baseline.
-        # Discrepancy от actual chem (which includes noise + posterior push +
-        # bias_force) IS substrate's internal surprise — closes confidence-
-        # from-cycle paradigm. Substrate-relative threshold via shared
-        # adaptive_resonance_threshold primitive.
+        # Two horizons:
+        #   self      — one-tick discrepancy (catches noise spikes, posterior push,
+        #               bias_force events)
+        #   self-trend — N-tick discrepancy (catches slow drifts substrate didn't
+        #               anticipate over a ~2s window)
+        # Substrate-relative threshold via shared adaptive_resonance_threshold
+        # primitive (mean + 2σ per distribution).
+        from collections import deque
         self._self_rpe_history: list[float] = []
+        self._self_rpe_multi_history: list[float] = []
         self._self_rpe_history_cap: int = 100
         self.self_rpe_ne_gain: float = 0.5
+        self.self_rpe_multi_ne_gain: float = 0.6  # drifts more severe than spikes
+        self.MULTI_TICK_HORIZON: int = 10        # ~2s @ 5Hz
+        self._pending_self_predictions: deque = deque(
+            maxlen=self.MULTI_TICK_HORIZON * 3,
+        )
 
     def tick(
         self,
@@ -167,10 +177,18 @@ class MainLoop:
         )
 
         # Self-prediction RPE — substrate notices что actual evolution
-        # diverged от own mean-reversion model. Noise + posterior push +
-        # bias_force all contribute. Trigger hub when discrepancy outlies
-        # rolling distribution (substrate-relative).
-        self._check_self_prediction_rpe(expected_chem)
+        # diverged от own mean-reversion model.
+        # One-tick: catches noise + posterior push + bias_force spikes.
+        # Multi-tick (N=MULTI_TICK_HORIZON ahead): catches slow drifts.
+        self._check_prediction_rpe(
+            expected_chem,
+            history=self._self_rpe_history,
+            source="self",
+            gain=self.self_rpe_ne_gain,
+        )
+        self._schedule_and_check_multi_tick_prediction(
+            baseline_for_pred, dt,
+        )
 
         # 4b. Layer 2 — idle energy recovery (depletion happens push-based
         # at LLMGateway.chat). Capped к 1.0 («fully rested»).
@@ -235,30 +253,72 @@ class MainLoop:
             "events": events,
         }
 
-    def _check_self_prediction_rpe(self, expected_chem: np.ndarray) -> None:
-        """Compare actual chem (post-step) к substrate's mean-reversion
-        prediction. When discrepancy outlies the rolling distribution,
-        trigger LocusCoeruleus — substrate noticed «something I didn't
-        anticipate в myself». Sources: posterior inhibition kernel hit,
-        outlier noise excursion, bias_force от intervention layer.
+    def _check_prediction_rpe(
+        self,
+        expected_chem: np.ndarray,
+        history: list[float],
+        source: str,
+        gain: float,
+    ) -> None:
+        """Compare actual chem к expected. Outlier (substrate-relative `mean+2σ`
+        on `history`) triggers LocusCoeruleus с the given `source` label and
+        `gain`. Sub-warmup (< min_samples) или sub-threshold → silent.
 
-        Substrate-relative threshold (mean + 2σ) — same primitive as recall.
-        Sub-warmup (< min_samples) или sub-threshold → silent.
+        Used by both one-tick (`self`) and multi-tick (`self-trend`) self-
+        prediction paths — each has its own history (distributions differ:
+        multi-tick discrepancies amplify drifts; one-tick captures spikes).
         """
-        self_rpe = float(np.mean(np.abs(self.state.chem - expected_chem)))
-        self._self_rpe_history.append(self_rpe)
-        if len(self._self_rpe_history) > self._self_rpe_history_cap:
-            self._self_rpe_history.pop(0)
-        sims = np.asarray(self._self_rpe_history, dtype=float)
+        rpe = float(np.mean(np.abs(self.state.chem - expected_chem)))
+        history.append(rpe)
+        if len(history) > self._self_rpe_history_cap:
+            history.pop(0)
+        sims = np.asarray(history, dtype=float)
         threshold = adaptive_resonance_threshold(sims, sigma_k=2.0)
-        if threshold > 0 and self_rpe > threshold:
+        if threshold > 0 and rpe > threshold:
             try:
                 self.substrate.locus_coeruleus.trigger(
-                    self.state.chem, self_rpe, gain=self.self_rpe_ne_gain,
-                    source="self", ts=self.ts,
+                    self.state.chem, rpe, gain=gain,
+                    source=source, ts=self.ts,
                 )
             except Exception:
                 pass
+
+    def _schedule_and_check_multi_tick_prediction(
+        self,
+        baseline_for_pred: np.ndarray,
+        dt: float,
+    ) -> None:
+        """FIFO queue of N-tick-ahead chem predictions. Each tick:
+          (1) schedule new — predict where chem will be N ticks из current
+              state (closed form mean-reversion);
+          (2) check matured — if front-of-queue target_tick == current_tick,
+              compare predicted к actual via _check_prediction_rpe under
+              the «self-trend» label.
+
+        Catches slow drifts (chem heading wrong direction over ~2s window)
+        that one-tick spikes miss.
+        """
+        n_ahead = self.MULTI_TICK_HORIZON
+        dt_horizon = float(dt) * n_ahead
+        predicted = baseline_for_pred + (
+            (self.state.chem - baseline_for_pred) * np.exp(-self.gamma * dt_horizon)
+        )
+        self._pending_self_predictions.append({
+            "target_tick": self.tick_count + n_ahead,
+            "chem": predicted.copy(),
+        })
+
+        # FIFO order — earliest target_tick matures first.
+        if self._pending_self_predictions:
+            front = self._pending_self_predictions[0]
+            if front["target_tick"] <= self.tick_count:
+                self._pending_self_predictions.popleft()
+                self._check_prediction_rpe(
+                    front["chem"],
+                    history=self._self_rpe_multi_history,
+                    source="self-trend",
+                    gain=self.self_rpe_multi_ne_gain,
+                )
 
     def _adaptive_sigma_phase(self) -> float:
         """Coherence-driven phase exploration noise.

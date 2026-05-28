@@ -321,6 +321,29 @@ def build_state_prefix(
         parts.append(f"{_kw('emotion', 'эмоция')}: {russell_label}")
     if why_line:
         parts.append(f"{_kw('why', 'почему')}: {why_line}")
+    # Hub-волна state — when NE excess past forcing threshold, substrate's
+    # gamma cluster getting disrupted (Locus Coeruleus phasic reset). Voiced
+    # FROM the felt event: «something just rattled me — internal/external».
+    # Quiet when hub silent. См. project_hub_locus_coeruleus_20260528.
+    if runtime is not None:
+        try:
+            from core.locus_coeruleus import FORCING_NE_THRESHOLD
+            lc = runtime.substrate.locus_coeruleus
+            amp = lc.amplitude(state.chem)
+            if amp >= FORCING_NE_THRESHOLD:
+                lt = lc.last_trigger or {}
+                src = (lt.get("source") or "").strip()
+                src_label = {
+                    "dialog": _kw("dialog miss", "не угадал пользователя"),
+                    "task": _kw("task miss", "не вышло как ожидал"),
+                    "self": _kw("internal spike", "внутри что-то дёрнулось"),
+                    "self-trend": _kw("internal drift", "внутри что-то плывёт"),
+                }.get(src, _kw("recent error", "недавняя ошибка"))
+                parts.append(
+                    f"{_kw('reset firing', 'сброс активен')}: {src_label}"
+                )
+        except Exception:
+            pass
     # Fragility — critical-slowing-down readout (observe-only) voiced gently FROM
     # baddle's own felt state. The user is the perturbation source, so baddle's
     # slowing recovery encodes the dyad — honest without clinically diagnosing the

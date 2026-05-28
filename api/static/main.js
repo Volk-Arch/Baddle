@@ -1870,6 +1870,10 @@ function renderPredictionLoop(pl) {
     ? pl.self_rpe_recent[pl.self_rpe_recent.length - 1] : 0;
   _txt('pl-self-rpe', (lastRpe || 0).toFixed(4));
   _txt('pl-self-threshold', `порог ${(pl.self_rpe_threshold || 0).toFixed(4)}`);
+  const lastRpeMulti = (pl.self_rpe_multi_recent && pl.self_rpe_multi_recent.length)
+    ? pl.self_rpe_multi_recent[pl.self_rpe_multi_recent.length - 1] : 0;
+  _txt('pl-self-rpe-multi', (lastRpeMulti || 0).toFixed(4));
+  _txt('pl-self-multi-threshold', `порог ${(pl.self_rpe_multi_threshold || 0).toFixed(4)}`);
   // NE excess bar: max useful range ≈ 0.5 (chem[2]=1.0 = max excess 0.5)
   const excess = pl.ne_excess ?? 0;
   _txt('pl-ne-excess', `+${excess.toFixed(3)}`);
