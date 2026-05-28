@@ -1837,7 +1837,7 @@ function renderCompanionMetrics(s) {
   });
 
   // Prediction-loop panel — 3 RPE sources → NE → hub-волна
-  renderPredictionLoop(s.prediction_loop);
+  renderPredictionLoop(s.prediction_loop, s.maturity);
 
   // Outcome panel
   const outEl = document.getElementById('outcome-content');
@@ -1858,7 +1858,7 @@ function renderCompanionMetrics(s) {
 
 }
 
-function renderPredictionLoop(pl) {
+function renderPredictionLoop(pl, maturity) {
   if (!pl) return;
   const _txt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
   const _bar = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = `${Math.min(100, Math.max(0, pct))}%`; };
@@ -1891,6 +1891,18 @@ function renderPredictionLoop(pl) {
   } else {
     _txt('pl-trigger-source', '—');
     _txt('pl-trigger-meta', 'пока никто не предсказывал мимо');
+  }
+  // Maturity — novelty + silence_ratio (Igor's diagnostic metrics)
+  const m = maturity || {};
+  const nov = m.novelty_last_chain;
+  _txt('pl-novelty', nov === null || nov === undefined ? '—' : nov.toFixed(3));
+  const sr = m.silence_ratio;
+  if (sr === null || sr === undefined) {
+    _txt('pl-silence', '—');
+    _txt('pl-silence-meta', `${m.wave_walk_calls ?? 0} calls — warming up`);
+  } else {
+    _txt('pl-silence', `${(sr * 100).toFixed(0)}%`);
+    _txt('pl-silence-meta', `${m.wave_walk_silent ?? 0} silent / ${m.wave_walk_calls ?? 0} total`);
   }
 }
 

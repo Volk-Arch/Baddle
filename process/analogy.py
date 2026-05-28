@@ -229,8 +229,17 @@ def explain_by_analogy(
 # its current state, and gently reaches out through it. The user's reply is a
 # normal chat turn — re-engagement IS the recovery (no chem-blend).
 
-_PROBE_PRESSURE = 0.45          # boldness floor — mirrors self_goals act-pressure
 _PROBE_COOLDOWN_SEC = 6 * 3600  # at most a few reach-outs a day
+
+
+def _probe_pressure_floor(rt: "Runtime") -> float:
+    """Boldness floor — derived от substrate's assertiveness character knob.
+    Higher assertiveness → lower threshold → bolder probing. Couples the
+    user-facing slider к probe behaviour, matching how the same slider
+    already gates `voice_level` (silent/chip/speak/argue).
+    """
+    a = float(getattr(rt.substrate, "assertiveness", 0.5))
+    return 1.0 - max(0.0, min(1.0, a))
 
 # Deficit voice frames — the substrate names its own state honestly, then bridges
 # through the fork. «из-за тебя» must be true: each maps to a real measured drive.
@@ -368,7 +377,7 @@ def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | N
     if not rt._llm_active():
         return None
     kind, level = detect_deficit(rt)
-    if not force and level < _PROBE_PRESSURE:
+    if not force and level < _probe_pressure_floor(rt):
         return None
     forks = tuning_fork_for_state(rt, top_k=3)
     if not forks:

@@ -15,25 +15,6 @@
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **Remaining non-primitive sites** — accumulated audit findings.
-      Не paradigm-critical, но к собрать когда appetite. Sites:
-      - `core/category_readiness.py` — per-category chem-profile sigs
-        (`work: high DA + high 5HT + focused NE...`) hardcoded comb's
-        per category. Pattern same as named_state Sugeno fuzzy
-        membership — could mirror that, named_state-style.
-      - `process/self_goals.py` temperament knobs (_ACT_PRESSURE,
-        _DRIVE_RELIEVED, _NEGLECT_ONSET_HOURS, etc.) — explicit «character»
-        knobs per docstring; paradigm-exception. Keep но document.
-      - `process/analogy._PROBE_PRESSURE = 0.45`,
-        `process/capacity_forecast._THRESHOLD = 0.6` — single absolute
-        thresholds, small surface each.
-      - `core/couplings.biology_init` scale (0.3) + sub-multipliers
-        (0.5/0.3/0.4/0.2) — biology calibration. Could derive from
-        balance corridor + axis count, но probably fine as-is.
-      - `activity_zone` 3-bucket label — UI display only after sweeps;
-        could derive continuously от chem.sum или drop когда change-strip
-        finds другой signal.
-
 - [ ] **Confidence-from-cycle paradigm** — Igor 2026-05-27 «нет никакой
       уверенности 0.8, любая оценка строится из DA→ожидание→
       выполнилось/нет→5HT цикла». 5HT IS substrate's aggregate

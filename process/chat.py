@@ -236,6 +236,32 @@ def wave_walk(
 
     # Side-effect: expose chain snap refs за dialog RPE LTP/LTD next turn.
     rt._last_chain_snap_refs = chain_snap_refs
+
+    # Diagnostic metrics — visible substrate maturity signals.
+    # novelty_score: fraction of chain fragments that came от distinct
+    # source-time buckets (5s window groups sentences-from-same-message).
+    # 0 = all from one source («echo of single past moment»), 1.0 = stitched
+    # across N distinct sources («composed from many»). High score → real
+    # spreading activation / cross-message inference, low → just paraphrase.
+    if len(chain) >= 2:
+        ts_buckets = set()
+        for snap in chain_snap_refs:
+            ts_buckets.add(int(float(getattr(snap, "ts", 0.0)) // 5))
+        rt._last_wave_walk_novelty = (
+            (len(ts_buckets) - 1) / (len(chain) - 1)
+        )
+    else:
+        rt._last_wave_walk_novelty = 0.0
+
+    # silence_ratio: substrate's «I don't have to echo every question»
+    # maturity signal. Big memory → silent more often. Tracked rolling.
+    try:
+        rt._wave_walk_calls = int(getattr(rt, "_wave_walk_calls", 0)) + 1
+        if not chain:
+            rt._wave_walk_silent = int(getattr(rt, "_wave_walk_silent", 0)) + 1
+    except Exception:
+        pass
+
     return chain
 
 
