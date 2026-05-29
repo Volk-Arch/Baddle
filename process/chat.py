@@ -35,6 +35,10 @@ def is_text_polluted(text: str) -> bool:
     # «(N.NN) ...» pattern
     if re.match(r'^\(\d+(\.\d+)?\)', s):
         return True
+    # Non-answer placeholders («…тишина… …») are not memories — never store or
+    # recall them, else empty-memory silence pollutes future resonance.
+    if s.lower().lstrip("…. ").startswith("тишина"):
+        return True
     return False
 
 
@@ -182,6 +186,7 @@ def wave_walk(
 
     chain: list[dict] = []
     chain_snap_refs: list = []         # mutable refs — used by dialog RPE LTP/LTD
+    chosen_ids: set = set()            # snap identities already in the chain
     chosen_phases_history: list = []   # for lateral inhibition (see below)
     now = float(rt.loop.ts)
 
@@ -192,6 +197,10 @@ def wave_walk(
         best_snap = None
         best_raw_sim = -1.0  # untouched sim для chain payload
         for snap in memory._snapshots:
+            if id(snap) in chosen_ids:
+                continue  # never re-pick a snap already in the chain (lateral
+                          # inhibition zeroes its effective sim, but a lone match
+                          # would still win vs the -1 init → 3× echo). Exact skip.
             ctx = snap.context or {}
             text = ctx.get("text")
             if not text:
@@ -260,6 +269,7 @@ def wave_walk(
             "source": str(ctx.get("source", "")),
         })
         chain_snap_refs.append(best_snap)
+        chosen_ids.add(id(best_snap))
         chosen_phases_history.append(_np.asarray(best_snap.phases, dtype=float))
 
         # Cursor drifts towards chosen item's phases — next retrieval seen
@@ -655,22 +665,24 @@ def execute(
             response_text = marker + "\n".join(f"  • {it['text']}" for it in chain)
         else:
             response_text = "…тишина… (substrate не помнит ничего похожего)"
-        # Persist wave-walk output as wave_response node так chat-thread
-        # surface'ит обе стороны диалога симметрично с LLM-mode. Тишина
-        # тоже substrate's voice — persist даже когда chain пустой, чтобы
-        # session indices не плавали по count в зависимости от substrate's
-        # memory state.
+        # Persist the wave answer as a wave_response node so the chat thread
+        # surfaces both sides symmetrically with LLM-mode — BUT only a real
+        # answer. A «…тишина…» non-answer is NOT a recallable memory: persisting
+        # it (phase-stamped) leaked silence into future resonance (find_resonant
+        # surfaced the «тишина» node). Empty chain → no node (response_nid = -1,
+        # already a handled case in record_session_turn).
         response_nid = -1
-        try:
-            response_nid = rt.text_encoder.to_graph_node(
-                rt.graph, response_text, node_type="wave_response",
-                topic="chat", confidence=0.7,
-                extras={"source": "wave_walk"},
-            )
-            # Phase-tag automatic via graph.phase_stamper (auto-stamp at
-            # creation per § Unifying principle move 2).
-        except Exception:
-            response_nid = -1
+        if chain:
+            try:
+                response_nid = rt.text_encoder.to_graph_node(
+                    rt.graph, response_text, node_type="wave_response",
+                    topic="chat", confidence=0.7,
+                    extras={"source": "wave_walk"},
+                )
+                # Phase-tag automatic via graph.phase_stamper (auto-stamp at
+                # creation per § Unifying principle move 2).
+            except Exception:
+                response_nid = -1
         record_session_turn(rt, session_id, user_nid, response_nid)
         # Track response + chain refs for next-turn dialog RPE. wave_walk
         # already set _last_chain_snap_refs as a side effect.

@@ -676,11 +676,15 @@ def state_resonance_lines(
 
 
 def _text_polluted(text: str) -> bool:
-    """Reject similarity-prefix leaks. Mirrors Runtime._is_text_polluted."""
+    """Reject similarity-prefix leaks + non-answer placeholders («…тишина…»).
+    Mirrors process.chat.is_text_polluted."""
     if not text:
         return True
     import re as _re
-    return bool(_re.match(r'^\s*\(\d+(\.\d+)?\)', text.strip()))
+    s = text.strip()
+    if _re.match(r'^\s*\(\d+(\.\d+)?\)', s):
+        return True
+    return s.lower().lstrip("…. ").startswith("тишина")
 
 
 def wave_resonance_lines_with_phases(
