@@ -174,7 +174,7 @@ class ActionLog:
         """Markov bigram counts — transitions[from_action][to_action] = count.
 
         Built from the consecutive-entry action sequence. Policy analysis
-        primitive — «after counter_wave, what does the substrate do next?»
+        primitive — «after a novelty kick, what does the substrate do next?»
         """
         transitions: dict[str, dict[str, int]] = {}
         prev: str | None = None

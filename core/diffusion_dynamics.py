@@ -11,8 +11,8 @@ Where:
 - `γ` — denoise rate (relax toward baseline; replaces additive anchor α).
 - `∇i_θ(u)` — gradient of suppression at `u` from `SuppressionPosterior` bank.
   Pushes state AWAY from kernel-rich regions (anti-attractor by structure).
-- `bias_force` — external nudge vector (e.g., `counter_wave_layer.bias_offset()`
-  для Layer 4 outcome-feedback Hebbian; orthogonal к structural anti-attractor).
+- `bias_force` — optional external nudge vector (general SDE input; no live
+  caller after the PE-cluster collapse, orthogonal к structural anti-attractor).
 - `σ · dW` — exploration noise (Euler-Maruyama).
 
 Per `docs/fep-subtractive-derivation.md` § 2.3 free energy form `F_sub =
@@ -344,7 +344,7 @@ def denoising_step(
             if post is not None:
                 grad_i_aux[i] = _inhibition_gradient(post, state.aux[i])
 
-    # 3. External bias (counter_wave intervention или similar). Body slots
+    # 3. External bias (optional nudge vector; no live caller). Body slots
     # ignored — bias_force vector matches full StateVector layout but only
     # chem + aux slots influence the step.
     if bias_force is not None:
