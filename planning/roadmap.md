@@ -96,13 +96,11 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 Smaller open fixes the 13-question audit surfaced:
 
-- [ ] **Q1 — sound not remembered** — `feed_audio` hardcodes
-      `store_memory=False` (api/runtime.py); mic audio modulates cortex one tick
-      then vanishes. Fix: honour the dead flag → audio recallable via existing
-      machinery (~1 line). Couples with Q10.
-- [ ] **Q10 — replay is body-only (N=3)** — `wave_replay` doesn't replay the
-      cortical/phonemic field, so audio/phonemic never consolidates. Do after
-      Q1 stores audio. (Replay itself works — REM-driven.)
+- [ ] **Q1 sound memory + Q10 phonemic replay** — **design spec ready:**
+      [sound-memory-design.md](sound-memory-design.md). Store mic audio as a
+      cochlear `phase_memory` snap (honour the dead `store_memory` flag); recall
+      via `find_resonant`'s existing cochlear probe; Q10 extends `wave_replay` to
+      the phonemic field. Handed off to another session to implement.
 
 ---
 
