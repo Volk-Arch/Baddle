@@ -92,20 +92,14 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 ---
 
-## Self-reasoning audit (2026-05-29) — open items
+## Self-reasoning audit — remaining mechanical items
 
-13-question audit (Igor) mapped the substrate: self-**regulating** ✅ /
-**knowing** 🟡 / **representing** ❌ / **deciding-content** 🟡. Shipped this
-session: felt-sense (Q6 long-term/depression, Q7 reflect-on-state, Q8-feeling),
-Cluster C gate + honest recall-grounding (Q11/Q12/Q13). Still open:
+Smaller open fixes the 13-question audit surfaced:
 
-- [ ] **Q8-continuity — self-signature («я существую»)** — persistent self
-      (mirror of the user `identity_vector`); the *I-am-a-continuous-entity*
-      facet. Felt-sense did the *feeling* facet. **In progress.**
 - [ ] **Q1 — sound not remembered** — `feed_audio` hardcodes
       `store_memory=False` (api/runtime.py); mic audio modulates cortex one tick
       then vanishes. Fix: honour the dead flag → audio recallable via existing
-      machinery (~1 line). Couples with Q10-scope.
+      machinery (~1 line). Couples with Q10.
 - [ ] **Q2 — own breath/heart not in the waves** — `bio_rhythm` (projections)
       is a READOUT (hr/breath from NE); the Kuramoto `body[0]=breath`/`[1]=hr`
       run on random omega (or sensor). Fix: pace omega from bio_rhythm so the
@@ -121,17 +115,9 @@ Cluster C gate + honest recall-grounding (Q11/Q12/Q13). Still open:
       (emits SSE, hopes user replies); `perturb_chem` (basin escape) keys off
       phase-novelty, not low-5HT distress. Fix: wire distress → perturb. (Felt-
       sense's burnout→DA partly covers the long-term side.)
-- [ ] **Q9 — anticipatory response-scoring** — «не отвечай так, упадёт arousal»
-      needs candidate responses to score by predicted self-effect (action_log
-      `outcome_rpe`). Bigger — needs candidate generation on the chat path; L11
-      prospective already anticipates at the STATE level.
-- [ ] **Q10-scope — replay is body-only (N=3)** — `wave_replay` doesn't replay
-      the cortical/phonemic field, so audio/phonemic never consolidates. Do
-      after Q1 stores audio. (Replay itself works — REM-driven.)
-- [-] **Q5 — sensorics external/internal-priors metric** — deleted display
-      orphan (commit 08dca16); leave deleted — ACh `k_factor` + precision-
-      weighted surprise already embody the gate. Rebuild only if a UI surface
-      is wanted.
+- [ ] **Q10 — replay is body-only (N=3)** — `wave_replay` doesn't replay the
+      cortical/phonemic field, so audio/phonemic never consolidates. Do after
+      Q1 stores audio. (Replay itself works — REM-driven.)
 
 ---
 
