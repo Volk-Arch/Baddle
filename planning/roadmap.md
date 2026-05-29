@@ -39,13 +39,18 @@ modules. The shape:
   ✅ Done 2026-05-29: dispatcher, generator+counter_wave (PE-cluster), curiosity
   dissolved (~−657 LoC); autonomic kept (already chem-driven) but coherence-routed
   to fix dup-urge starvation. See `project_todo30_s1_collapses` memory.
-- Make S1's remaining gates substrate-relative (no magic floors): `mood_recovery`'s
-  `0.4` distress anchor · introspection's magic-N triggers. (`sync_regime` →
-  continuous scrutinized 2026-05-29: largely already done — the per-regime
-  emission/headroom floors were dissolved into chem/proximity blends by the Mode
-  Blender; the surviving label is a thin derived projection over named_state,
-  used legitimately for UI + LLM symbiosis-posture. Forcing the rest continuous
-  would re-introduce magic where none remains — left.)
+- S1 gate-polish — **SCRUTINIZED 2026-05-29, all left as honest calibrations**
+  (the audit's «make everything substrate-relative» instinct overreached):
+  - `sync_regime` → continuous: per-regime emission/headroom floors already
+    dissolved by the Mode Blender; the surviving label is a thin derived
+    projection over named_state (UI + LLM symbiosis-posture). Forcing the rest
+    continuous would re-introduce magic where none remains.
+  - `mood_recovery` `0.4`: a named 5HT doubt-band anchor (single use in the
+    autonomic urge — like NE-baseline 0.5 / action-floor), not distribution-magic;
+    substrate-relative would need a 5HT history buffer = creep.
+  - introspection magic-N (`5`-event batch · `0.30/0.35` pattern shares · evening
+    + cooldown windows): human-cadence + S2 reflection-content calibrations —
+    «leave S2 alone». Not S1 substrate-dynamics gates.
 - The S1→S2→S1 sequential pipe + maturity-weighting IS the target. Model = the
   Cluster C confidence gate (`process/chat._recall_is_confident`); `wave_proxy`
   semantic regex was folded into it (−115 LoC). The `escalate` gate is a candidate
