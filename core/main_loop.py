@@ -158,7 +158,7 @@ class MainLoop:
             baseline_chem = autonomous_baseline(
                 circadian_phase=float(phases[0]),
                 energy=self.substrate.energy,
-                valence=self.substrate.valence,
+                felt=self.substrate.felt,
                 ultradian_phase=float(phases[1]),
                 infradian_phase=float(phases[2]),
             )

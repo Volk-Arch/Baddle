@@ -122,7 +122,7 @@ VALENCE_BIAS: float = 0.1              # slight positive ambient mood set-point
 # Baseline modulation amplitudes — kept small so Layers 2+3 add texture,
 # Layer 1 (circadian, ±0.15) still dominates daily arc.
 ENERGY_BASELINE_AMPLITUDE: float = 0.05   # max ±0.05 per axis
-VALENCE_BASELINE_AMPLITUDE: float = 0.04  # max ±0.04 on gain/hyst
+FELT_BASELINE_AMPLITUDE: float = 0.04  # max ±0.04 on gain/hyst
 
 # Natural-rhythm extensions — ultradian (90min BRAC) + infradian (7-day
 # week). Both subtle (±0.05) so Layer 1 circadian still dominates daily
@@ -165,19 +165,34 @@ def energy_baseline_offset(
     return np.array([scale, 0.0, 0.0, scale, -scale], dtype=float)
 
 
-def valence_baseline_offset(
-    valence: float, amplitude: float = VALENCE_BASELINE_AMPLITUDE,
+def felt_baseline_offset(
+    felt: "np.ndarray | None", amplitude: float = FELT_BASELINE_AMPLITUDE,
 ) -> np.ndarray:
-    """5-axis baseline offset от emotional weather (Layer 3).
+    """5-axis chem baseline offset from the felt-sense (Layer 3) — the slow
+    interoceptive state biases chemistry, so a mood has INERTIA. Replaces the
+    old valence-only AR(1) offset: now valence + agency + burnout.
 
-    `valence` ∈ approx [-1, +1] (AR(1) random walk).
-
-    Positive valence (good mood) → more drive (gain↑) + more stability
-    (hyst↑, half-weight). Negative valence → slight withdrawal. Other
-    axes left untouched — valence is hedonic tone, not arousal/learning.
+    `felt` = [valence, agency, burnout]; None -> neutral (zero offset).
+      - valence (good mood)  -> gain (DA) up + hyst up (drive + stability).
+      - agency  (in-control) -> gain up half-weight (engaged); helpless = withdrawn.
+      - burnout (depleted)   -> gain (DA) DOWN + damping up. This wires the long-
+        intended burnout->DA pull (was dead on the decoupled Hopfield matrix;
+        см. docs/can-baddle-develop-depression.md): sustained burnout sags the DA
+        set-point, so recovery genuinely takes a while, not one good moment.
+    axes: gain, hyst, aperture, plasticity, damping.
     """
-    v = float(valence)
-    return np.array([v * amplitude, v * amplitude * 0.5, 0.0, 0.0, 0.0], dtype=float)
+    if felt is None:
+        return np.zeros(5, dtype=float)
+    v = float(felt[0])
+    ag = float(felt[1])
+    bo = float(felt[2])
+    return np.array([
+        (v + 0.5 * ag - bo) * amplitude,   # gain (DA): mood+agency lift, burnout drags down
+        v * amplitude * 0.5,               # hyst: good mood = stability
+        0.0,                               # aperture
+        0.0,                               # plasticity
+        bo * amplitude * 0.5,              # damping: burnout -> pushed toward rest
+    ], dtype=float)
 
 
 def ultradian_modulated_baseline(
@@ -235,7 +250,7 @@ def infradian_modulated_baseline(
 def autonomous_baseline(
     circadian_phase: float,
     energy: float = 1.0,
-    valence: float = 0.0,
+    felt: "np.ndarray | None" = None,
     ultradian_phase: float = 0.0,
     infradian_phase: float = 0.0,
     circadian_amplitude: float = 0.15,
@@ -266,7 +281,7 @@ def autonomous_baseline(
         + ultradian_modulated_baseline(ultradian_phase)
         + infradian_modulated_baseline(infradian_phase)
         + energy_baseline_offset(energy)
-        + valence_baseline_offset(valence)
+        + felt_baseline_offset(felt)
     )
 
 

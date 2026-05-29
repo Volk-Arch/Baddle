@@ -110,7 +110,7 @@ def _week_seconds(dt: _dt.datetime) -> float:
 
 def forecast_day_drive(date: _dt.date) -> float:
     """Predicted productive-drive (gain baseline) for a calendar date, averaged
-    over work hours. Rhythm-only — energy/valence held neutral so the variation
+    over work hours. Rhythm-only — energy/felt held neutral so the variation
     comes purely от the circadian + infradian waves. Weekend damping + mid-week
     peak emerge naturally (infradian modulates gain)."""
     samples: list[float] = []
@@ -118,7 +118,7 @@ def forecast_day_drive(date: _dt.date) -> float:
         t = _week_seconds(_dt.datetime(date.year, date.month, date.day, hour))
         circ, ultra, infra = TimeWaves.phases_at(t)
         base = autonomous_baseline(
-            circ, energy=0.5, valence=0.0,
+            circ, energy=0.5,
             ultradian_phase=ultra, infradian_phase=infra,
         )
         samples.append(float(base[0]))  # gain axis (DA / drive)

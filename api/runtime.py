@@ -1435,18 +1435,26 @@ class Runtime:
         }
 
     def _state_phase_signature(self) -> "np.ndarray":
-        """The substrate's felt MOMENT as PHASES — body rhythm ⊕ affect (valence,
-        arousal), so state-resonance recall can use native `phase_proximity` («what
-        surfaced when I felt like NOW») instead of a felt-dict distance. body[0..2]
-        are already oscillator phases; valence (aux[0]∈[-1,1]) and arousal
-        (chem[2] around 0.5) are mapped to [0,2π]. 5-d; affect weighted higher at
-        match time. Same space store↔query (both call this)."""
+        """The substrate's felt MOMENT as PHASES — body rhythm ⊕ affect, so
+        state-resonance recall uses native `phase_proximity` («what surfaced when
+        I felt like NOW»). body[0..2] are oscillator phases; the felt-sense
+        (aux = valence/agency/burnout) plus arousal (chem[2]) are the slow affect,
+        each mapped to [0,2π]. 7-d — the WHOLE felt-sense is now part of the recall
+        address, so «when I felt like this» includes how depleted / in-control I
+        felt, not just valence. Same space store↔query (both call this)."""
         import numpy as _np
         st = self.loop.state
-        val = max(-1.0, min(1.0, float(st.aux[0])))
+        val = max(-1.0, min(1.0, float(st.aux[0])))        # valence ∈ [-1,1]
+        agency = max(-1.0, min(1.0, float(st.aux[1])))     # agency  ∈ [-1,1]
+        burnout = max(0.0, min(1.0, float(st.aux[2])))     # burnout ∈ [0,1]
         aro = max(-1.0, min(1.0, (float(st.chem[2]) - 0.5) * 2.0))
         body = _np.asarray(st.body, dtype=float)[:3]
-        affect = _np.array([(val + 1.0) * _np.pi, (aro + 1.0) * _np.pi])
+        affect = _np.array([
+            (val + 1.0) * _np.pi,
+            (aro + 1.0) * _np.pi,
+            (agency + 1.0) * _np.pi,
+            burnout * 2.0 * _np.pi,
+        ])
         return _np.concatenate([body, affect]) % (2 * _np.pi)
 
     def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:

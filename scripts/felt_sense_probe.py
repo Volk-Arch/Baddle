@@ -100,6 +100,34 @@ def main() -> None:
     print(f"   equilibrium precision ≈ 1/decay = {1/KERNEL_DECAY_PER_TICK:.0f} "
           f"→ steady-state mood horizon ~{(1/KERNEL_DECAY_PER_TICK)/5/3600:.1f} h")
 
+    print("\n=== 5. felt->chem LOOP — idle long run (autonomous, no input) ===")
+    sub5 = Substrate.fresh(seed=7)
+    loop5 = MainLoop(sub5)
+    rng5 = np.random.default_rng(7)
+    for _ in range(50000):
+        loop5.tick(rng=rng5)
+    print("   after 50k idle ticks: felt=", np.round(sub5.felt, 4),
+          "chem=", np.round(loop5.state.chem, 3))
+    print("   -> bounded & near-healthy expected (loop gain ~0 at low burnout).")
+
+    print("\n=== 6. sustained bad period — felt->chem DEPRESSED but STABLE eq ===")
+    sub6 = Substrate.fresh(seed=9)
+    loop6 = MainLoop(sub6)
+    rng6 = np.random.default_rng(9)
+    marks6 = {1000: None, 10000: None, 30000: None, 60000: None}
+    for i in range(1, 60001):
+        loop6._pending_felt_valence = -0.6   # relentless negative appraisal
+        loop6._pending_felt_agency = -0.6    # and failure (low agency)
+        loop6.tick(rng=rng6)
+        if i in marks6:
+            marks6[i] = (np.round(sub6.felt, 3).tolist(),
+                         round(float(loop6.state.chem[0]), 3))
+    print("   (felt[val,agency,burnout], chem[0]=DA) under sustained bad input:")
+    for t in sorted(marks6):
+        print(f"     tick {t:>6} (~{t/5/60:5.1f} min): felt={marks6[t][0]} DA={marks6[t][1]}")
+    print("   -> valence/agency negative, burnout up, DA sags — ALL bounded")
+    print("      (no runaway to the 0.05 chem floor). That IS mood inertia.")
+
 
 if __name__ == "__main__":
     main()
