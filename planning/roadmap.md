@@ -1,16 +1,25 @@
 # Roadmap
 
 > ## ⊙ THE LITMUS
->
+> **Substrate должна BE a process, не HAVE algorithms.**
 > **Если делаем что-то эмерджентным — кода должно становиться меньше.**
-> Каждый chunk либо удаляет explicit algorithm, либо заменяет его на
-> substrate's own dynamics. Добавил code без удаления того что он
-> субсумирует → feature creep wearing эмерджентного.
+> Litmus = emergent-vs-explicit. A change passes when (а) replaces explicit
+> algorithm / magic-constant с substrate's own dynamics, AND (б) net LoC не
+> grows unless the replaced concept was missing entirely. Otherwise = feature
+> creep wearing эмерджентного. Each direction must specify what it REMOVES.
 >
-> Open architectural seams (где это применимо): [architectural-directions.md](architectural-directions.md).
 > Substrate concepts + paradigm: [../docs/](../docs/) (paradigm.md, substrate-surface-map.md, architecture-rules.md).
 
----
+## Foundational frame (don't re-derive)
+
+Substrate's three memory organs map к brain anatomy. **Different recall
+mechanisms = different organs**, не overlapping schemas. Keep separate.
+
+| Organ | Recall mechanism | V2 analog |
+|---|---|---|
+| Sensory/motor cortex | Realtime resonance через STDP-learned W | `core/cortical_resonator.py` |
+| Hippocampus | Phase/context-bound («когда мне было так — всплывает») | `core/phase_memory.py` |
+| Neocortex | Semantic/relational (cosine + graph traversal) | `memory/graph.py` |
 
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
@@ -67,51 +76,11 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       `_parse_time_filter` (now only утро/вечер/…/сегодня/вчера) · localize
       `named_state` для RU display (flow → поток).
 
-
-
-
-
-
-
-# Architectural directions
-
-Open big moves. **Substrate должна BE a process, не HAVE algorithms.**
-
-> ## ⊙ THE LITMUS
->
-> «Если мы делаем что-то эмерджентным — кода должно становиться меньше».
->
-> Litmus = emergent-vs-explicit. A change passes when (а) replaces explicit
-> algorithm / magic-constant с substrate's own dynamics, AND (б) net LoC не
-> grows unless the replaced concept was missing entirely. Otherwise = feature
-> creep wearing эмерджентного. Each direction must specify what it REMOVES.
-
----
-
-## Foundational frame (don't re-derive)
-
-Substrate's three memory organs map к brain anatomy. **Different recall
-mechanisms = different organs**, не overlapping schemas. Keep separate.
-
-| Organ | Recall mechanism | V2 analog |
-|---|---|---|
-| Sensory/motor cortex | Realtime resonance через STDP-learned W | `core/cortical_resonator.py` |
-| Hippocampus | Phase/context-bound («когда мне было так — всплывает») | `core/phase_memory.py` |
-| Neocortex | Semantic/relational (cosine + graph traversal) | `memory/graph.py` |
-
-Two prior collapse attempts rejected (cortex IS memory, phase_memory+graph
-merge — wrong paradigm directions; probe `scripts/cortex_memory_probe.py`
-confirmed). Wins live в FLOW between organs (REM consolidation), не
-collapsing them.
-
----
-
-## V1 capability audit
-
-Diff `v1/src/` против V2. Known-lost: asymmetric-K STDP cross-time (N>3,
-hardware-gated — needs Polar RSA-peak + GSR). Multi-session sweep когда
-appetite позволит. Litmus: don't dismiss V1 capability без verification
-([feedback_v1_port_litmus](../memory/feedback_v1_port_litmus.md)).
+- [ ] **V1 capability audit** - 
+      Diff `v1/src/` против V2. Known-lost: asymmetric-K STDP cross-time (N>3,
+      hardware-gated — needs Polar RSA-peak + GSR). Multi-session sweep когда
+      appetite позволит. Litmus: don't dismiss V1 capability без verification
+      ([feedback_v1_port_litmus](../memory/feedback_v1_port_litmus.md)).
 
 ---
 
