@@ -828,15 +828,32 @@ class LLMGateway:
                     user_message, runtime, substrate, text_encoder, top_k=3,
                 )
                 if wave_lines:
+                    # Substrate's own recall surfaced — it LEADS; the LLM
+                    # verbalizes/extends it rather than answering independently
+                    # (Q12/Q13: the wave content commitment precedes the verbal
+                    # layer — «decision before thought»).
                     if lang == "ru":
-                        header = ("[В резонансе всплыло — substrate помнит "
-                                  "эти моменты при текущем стимуле. "
-                                  "Используй как контекст, не цитируй буквально]")
+                        header = ("[Это всплыло у тебя само при этом вопросе — "
+                                  "обопрись на это и разверни своими словами, "
+                                  "не цитируй буквально]")
                     else:
-                        header = ("[Wave resonance — substrate remembers these "
-                                  "при this query. Use as context, "
+                        header = ("[This surfaced in you at this query — lean on "
+                                  "it and extend it in your own words, "
                                   "don't quote literally]")
                     wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
+                else:
+                    # Substrate HAS memories but none resonate with this query —
+                    # honest ignorance (Q11): it consulted System 2 *because* it
+                    # doesn't know this itself. Answer from general knowledge,
+                    # don't fabricate a personal memory of it.
+                    if lang == "ru":
+                        wave_context = ("\n\n[По этому у тебя нет резонанса в "
+                                        "памяти — отвечай из общего знания, "
+                                        "честно, не выдумывай, будто «помнишь» это]")
+                    else:
+                        wave_context = ("\n\n[No resonant memory for this — answer "
+                                        "from general knowledge, honestly; don't "
+                                        "fabricate a personal memory of it]")
             except Exception:
                 pass
 
