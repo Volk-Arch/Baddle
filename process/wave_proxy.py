@@ -1,29 +1,28 @@
-"""Wave proxy — first-responder для memory-query intents.
+"""Wave proxy — first-responder for TIME-KEYED recall intents.
 
-Wave architecture не replacement, а **proxy** между user и LLM. Берёт на
-себя семантические классы где её substrate натурально fit:
+The substrate answers these from its own memory, skipping the LLM round-trip:
 
-  - **Semantic recall** (Role 1) — «помнишь когда…», «вспомни», «было ли…»
-    → PhaseMemory matches current substrate state.
   - **Time-anchored** (Role 4) — «обычно по утрам», «в это время дня»
-    → resonant_at_time(now) surfaces nodes created at similar circadian
+    → resonant_at_time(now) surfaces nodes created at a similar circadian
     phase in past sessions.
-  - **Chronological** (Role 5) — «вчера», «N дней/часов назад», «на
-    прошлой неделе» → resonant_at_time(target_offset) surfaces nodes
-    from the target moment's circadian/weekly signature.
+  - **Chronological** (Role 5) — «вчера», «N дней/часов назад», «на прошлой
+    неделе» → resonant_at_time(target_offset) surfaces nodes from the target
+    moment's circadian/weekly signature.
 
-All three skip the LLM round-trip — substrate-native answers.
+Semantic recall («помнишь когда…», Role 1) used to live here too, gated by a
+keyword regex. It is now subsumed by the Cluster C confidence gate
+(process/chat._recall_is_confident): the substrate answers from its own memory
+whenever recall is outlier-strong — by recognition, not a keyword, with a weight
+that grows as it matures (System 1 taking over from System 2 over time). Only
+time-keyed recall stays here, because wave_walk (the gate's recall) can't
+reconstruct «вчера / по утрам» — that needs the timewave-source query.
 
 Pattern в chat handler:
 
-    handled = WaveProxy.try_handle(rt, message)
+    handled = try_handle(rt, message)
     if handled is not None:
-        return handled  # wave answered
+        return handled  # wave answered (time-keyed)
     # else: continue к LLM chat
-
-См. v1/src/wave_engine/proxy.py (lines 1-200 = Role 1; 196-605 = Roles
-4 & 5) — same intent-gate + retrieval flow, ported к V2 runtime API
-backed by `b4bcb8d` timewave-source.
 """
 
 from __future__ import annotations
@@ -32,46 +31,8 @@ import datetime as _dt
 import re
 from typing import Optional
 
-import numpy as np
 
-
-# ── Intent detection ─────────────────────────────────────────────────────
-
-
-_MEMORY_QUERY_PATTERNS = (
-    r"\bпомнишь\b",
-    r"\bне\s+помнишь\b",
-    r"\bвспомни\b",
-    r"\bвспомните\b",
-    r"\bбыло\s+ли\b",
-    r"\bбыло\s+такое\b",
-    r"\bприпомни\b",
-    r"\bкогда\s+я\s+.*\?",       # «когда я делал X?»
-    r"\bпохоже\s+на\s+",          # «похоже на …»
-    # English fallback
-    r"\bremember\s+when\b",
-    r"\bdo\s+you\s+remember\b",
-    r"\bwas\s+there\s+a\s+time\b",
-)
-
-
-def is_memory_query(message: str) -> bool:
-    """Deterministic intent detection — regex match. Не LLM call."""
-    msg = (message or "").strip().lower()
-    if not msg:
-        return False
-    return any(re.search(p, msg, flags=re.IGNORECASE) for p in _MEMORY_QUERY_PATTERNS)
-
-
-# ── Recall handler ──────────────────────────────────────────────────────
-
-
-# V1 conventions (proxy.py:86-89)
-RECALL_TOP_K = 5
-RECALL_MIN_MEMORY = 5     # sub-this — substrate too sparse, passthrough
-RECALL_MIN_AGE_SECONDS = 5.0   # skip «just now» entries — recall есть memory, не echo
-RECALL_MIN_WORD_LEN = 3   # skip filler/single chars
-RECALL_MAX_SURFACES = 3   # top-3 в reply card
+# ── Age formatting (shared by the time-keyed cards below) ──────────────────
 
 
 def _format_age(age_seconds: float) -> str:
@@ -86,87 +47,15 @@ def _format_age(age_seconds: float) -> str:
     return f"~{int(age // 86400)} дн назад"
 
 
-def try_recall(runtime) -> Optional[list[dict]]:
-    """Run recall на current phase config. Returns substantive matches list
-    (sim, age, text, source, _snap) или None если memory too sparse.
-
-    Each dict carries `_snap` — direct PhaseSnapshot reference for downstream
-    dialog-RPE LTP/LTD tracking (F3 closure, Igor 2026-05-28). Display
-    formatters ignore underscore-prefixed keys.
-
-    Filters:
-      - min_age_seconds — skip только-что записанные snapshots
-      - text exists в context — only word/sentence-bound entries
-      - text len ≥ RECALL_MIN_WORD_LEN — drop filler
-    """
-    memory = runtime.substrate.phase_memory
-    if len(memory) < RECALL_MIN_MEMORY:
-        return None
-
-    body = runtime.loop.state.body
-    tw_phases = runtime.substrate.timewaves.phases()
-    combined = np.concatenate([body, tw_phases])
-    now = runtime.loop.ts
-
-    # V1 circular_similarity-based retrieve, с age + text filters
-    results = memory.retrieve(
-        combined, top_k=RECALL_TOP_K * 3,  # over-fetch к compensate filter
-        min_similarity=0.0,
-        min_age_seconds=RECALL_MIN_AGE_SECONDS, now=now,
-    )
-
-    substantive: list[dict] = []
-    for _idx, sim, snap in results:
-        text = (snap.context or {}).get("text") if snap.context else None
-        if not text or len(str(text).strip()) < RECALL_MIN_WORD_LEN:
-            continue
-        source = str((snap.context or {}).get("source", ""))
-        substantive.append({
-            "similarity": float(sim),
-            "age_seconds": float(max(0.0, now - snap.ts)),
-            "text": str(text)[:300],
-            "source": source,
-            "kind": str((snap.context or {}).get("kind", "")),
-            "_snap": snap,
-        })
-        if len(substantive) >= RECALL_MAX_SURFACES:
-            break
-
-    return substantive if substantive else None
-
-
-def _format_card(matches: list[dict]) -> str:
-    """Format recall matches as chat-friendly response card."""
-    lines = ["Из памяти:"]
-    for m in matches:
-        sim_pct = int(round(m["similarity"] * 100))
-        age = _format_age(m["age_seconds"])
-        prefix = ""
-        if m["kind"] == "word":
-            prefix = "🔹 «"
-            suffix = "»"
-        else:
-            prefix = "📌 "
-            suffix = ""
-        src = f" [{m['source']}]" if m["source"] else ""
-        lines.append(f"{prefix}{m['text']}{suffix}{src} — {sim_pct}% совпадение, {age}")
-    return "\n".join(lines)
-
-
 def try_handle(runtime, message: str) -> Optional[str]:
-    """Main entry. Returns chat response string если wave-handled, иначе None.
+    """Main entry. Returns a chat response string if wave-handled, else None.
 
-    Stashes the snaps it actually used to `runtime._last_wave_proxy_snap_refs`
-    when the semantic-recall path fires — so caller's dialog-RPE tracking
-    targets the right LTP/LTD snaps, не whatever earlier side-effect left
-    in `_last_chain_snap_refs` (F3 audit close, Igor 2026-05-28). Other
-    paths (chronological / time-anchored) clear the stash к empty.
-
-    Pipeline (priority order — most specific first):
+    Both time-keyed paths clear `runtime._last_wave_proxy_snap_refs` to empty
+    (they surface graph nodes via the timewave source, not LTP/LTD-tracked
+    phase_memory snaps). Pipeline (priority order — most specific first):
       1. Chronological («вчера / N дней назад») → resonant_at_time(target)
       2. Time-anchored («обычно по утрам / в это время») → resonant_at_time(now)
-      3. Semantic recall («помнишь / вспомни») → PhaseMemory match
-      4. Otherwise None — chat pipeline continues к LLM.
+      3. Otherwise None — chat continues to the confidence gate / LLM.
     """
     # 1. Chronological — explicit past moment («вчера», «N дней назад»)
     chrono = try_chronological(runtime, message)
@@ -180,16 +69,13 @@ def try_handle(runtime, message: str) -> Optional[str]:
         runtime._last_wave_proxy_snap_refs = []
         return anchored
 
-    # 3. Semantic recall — current phase pattern («помнишь когда…»)
-    if not is_memory_query(message):
-        return None
-    matches = try_recall(runtime)
-    if not matches:
-        return None
-    runtime._last_wave_proxy_snap_refs = [
-        m["_snap"] for m in matches if m.get("_snap") is not None
-    ]
-    return _format_card(matches)
+    # Semantic «помнишь…» recall is subsumed by the Cluster C confidence gate
+    # (process/chat._recall_is_confident): the substrate answers from its OWN
+    # memory whenever recall is outlier-strong — by recognition, not keyword, and
+    # with a weight that grows as it matures (System-1 takes over from System-2
+    # over time). Only time-keyed recall (above — wave_walk can't reconstruct
+    # «вчера / по утрам») lives here now.
+    return None
 
 
 # ── Time-anchored recall (Role 4) — «обычно по утрам / в это время» ──────
