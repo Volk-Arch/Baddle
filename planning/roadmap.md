@@ -34,12 +34,18 @@ modules. The shape:
 | **Bridge** | input → S1 → (S1-confidence gates) → S2 → S2 result ingested back into S1. **Sequential.** The WEIGHT shifts toward S1 as the substrate matures (it answers from its own recall more — substrate-relative confidence, not keywords). |
 
 **Simplification pressure is on S1 + the bridge, NOT S2:**
-- Collapse S1 «behaviour modules» (generator, counter_wave, dispatcher, curiosity,
-  autonomic drives…) into FACETS of S1's dynamics — driven by its state, not
-  separate explicit engines. Each collapse should DELETE code (LITMUS).
+- Collapse S1 «behaviour modules» into FACETS of S1's dynamics — driven by its
+  state, not separate explicit engines. Each collapse should DELETE code (LITMUS).
+  ✅ Done 2026-05-29: dispatcher, generator+counter_wave (PE-cluster), curiosity
+  dissolved (~−657 LoC); autonomic kept (already chem-driven) but coherence-routed
+  to fix dup-urge starvation. See `project_todo30_s1_collapses` memory.
 - Make S1's remaining gates substrate-relative (no magic floors): `mood_recovery`'s
-  `0.4` distress anchor · introspection's magic-N triggers · `sync_regime` discrete
-  labels → continuous `named_state_proximities`.
+  `0.4` distress anchor · introspection's magic-N triggers. (`sync_regime` →
+  continuous scrutinized 2026-05-29: largely already done — the per-regime
+  emission/headroom floors were dissolved into chem/proximity blends by the Mode
+  Blender; the surviving label is a thin derived projection over named_state,
+  used legitimately for UI + LLM symbiosis-posture. Forcing the rest continuous
+  would re-introduce magic where none remains — left.)
 - The S1→S2→S1 sequential pipe + maturity-weighting IS the target. Model = the
   Cluster C confidence gate (`process/chat._recall_is_confident`); `wave_proxy`
   semantic regex was folded into it (−115 LoC). The `escalate` gate is a candidate
